@@ -1350,6 +1350,25 @@ struct ChgLog::Recon {
         return it != v.end() && it->key == key ? &*it : nullptr;
     }
     bool removals() const { return !d.read_only && d.tracks && d.status == ScanStatus::Done; }
+    bool held(const std::string& name, LogBy& by) const
+    {
+        for (size_t end = d.hint ? name.size() : 0; end;) {
+            auto it = d.hint->find(name.substr(0, end));
+            if (it != d.hint->end()) {
+                by = it->second;
+                return true;
+            }
+            end = name.rfind('/', end - 1);
+            end = end == std::string::npos ? 0 : end;
+        }
+        return false;
+    }
+    LogProv prov(const std::string& name) const
+    {
+        LogProv p;
+        held(name, p.by_kind);
+        return p;
+    }
 };
 
 std::vector<uint8_t> log_bytes(const LogEntry& e)
@@ -1591,6 +1610,8 @@ void ChgLog::mount(const std::string& root, const std::string& dir, const CardPi
     card_ = s;
     if (recon_next_ && recon_next_->d.card != s->id)
         recon_next_.reset();
+    if (recon_next_)
+        recon_next_->d.hint.reset();
     s->want = s->usable;
     open(s);
 }
@@ -2975,7 +2996,12 @@ LogPut ChgLog::found(uint64_t card, LogKind kind, uint64_t key, const LogItem& i
         if (!present)
             return LogPut::Older;
         it.flags = seeding(kind) ? kLogSeed : kLogFound;
-        return change(card, kind, key, it, prov);
+        if (it.flags == kLogFound)
+            return change(card, kind, key, it, prov);
+        LogProv seed = prov;
+        seed.by_kind = LogBy::Unknown;
+        seed.by = 0;
+        return change(card, kind, key, it, seed);
     }
     LogEntry e;
     bool live = !cur.tomb && log_parse(cur.entry, e) && !(e.item.flags & kLogGone);
@@ -3114,6 +3140,7 @@ void ChgLog::reconcile(const LogDiff& d)
         m.read_only = d.read_only;
         m.partial = m.partial && d.partial;
         m.tracks = d.tracks;
+        m.hint = m.hint && d.hint ? d.hint : nullptr;
     }
     std::vector<Recon::Move>& all = recon_next_->moves;
     all.insert(all.end(), std::make_move_iterator(moves.begin()), std::make_move_iterator(moves.end()));
@@ -3344,7 +3371,7 @@ bool ChgLog::recon_step(Recon& r)
             it.mtime = n.mtime;
             it.name = n.path;
             it.flags = !f && r.seed ? kLogSeed : kLogFound;
-            LogProv pv;
+            LogProv pv = it.flags == kLogFound ? r.prov(n.path) : LogProv();
             pv.at = n.mtime * 1000;
             if (note(change(card, LogKind::File, n.key, it, pv)) == LogPut::Full)
                 r.owe.push_back(p ? *p : Recon::Read{n.key, 0, 0, false, false, {}});
@@ -3368,7 +3395,7 @@ bool ChgLog::recon_step(Recon& r)
         LogItem it;
         it.flags = kLogGone | kLogFound;
         it.name = e.item.name;
-        note(change(card, LogKind::File, key, it, LogProv{}));
+        note(change(card, LogKind::File, key, it, r.prov(it.name)));
     };
     if (r.phase == kReSweep) {
         size_t end = std::min(r.table.size(), r.at + kSlice);
@@ -3474,7 +3501,7 @@ bool ChgLog::recon_step(Recon& r)
         it.crc = side && read ? crc32(b.data(), b.size()) : 0;
         it.name = path;
         it.flags = !f && r.seed ? kLogSeed : kLogFound;
-        LogProv pv;
+        LogProv pv = it.flags == kLogFound ? r.prov(path) : LogProv();
         pv.at = mtime * 1000;
         note(change(card, LogKind::File, key, it, pv));
     };
@@ -3644,7 +3671,8 @@ bool ChgLog::recon_lists(Recon& r)
         if (p == LogPut::Full || p == LogPut::NotReady)
             r.lists_clean = false;
     };
-    if (d.playlists.empty() && d.partial) {
+    bool hinted = d.partial && d.hint;
+    if (d.playlists.empty() && d.partial && !hinted) {
         r.phase = kReEnd;
         return false;
     }
@@ -3681,7 +3709,6 @@ bool ChgLog::recon_lists(Recon& r)
         }
         return false;
     }
-    LogProv pv;
     auto drop_rows = [&](const std::string& list, const std::unordered_set<uint64_t>& keep) {
         auto it = r.rows.find(list);
         if (it == r.rows.end())
@@ -3689,6 +3716,7 @@ bool ChgLog::recon_lists(Recon& r)
         LogItem gone;
         gone.flags = kLogGone;
         gone.name = list;
+        LogProv pv = r.prov(list);
         for (uint64_t k : it->second)
             if (!keep.count(k))
                 note(found(card, LogKind::PlRow, k, gone, pv));
@@ -3706,6 +3734,7 @@ bool ChgLog::recon_lists(Recon& r)
                 continue;
             LogItem li;
             li.name = list;
+            LogProv pv = r.prov(list);
             auto have = r.lists.find(lk);
             if (!st) {
                 li.flags = kLogGone;
@@ -3717,7 +3746,7 @@ bool ChgLog::recon_lists(Recon& r)
             }
             if (have == r.lists.end()) {
                 li.flags = seeding(LogKind::Playlist) ? kLogSeed : kLogFound;
-                note(change(card, LogKind::Playlist, lk, li, pv));
+                note(change(card, LogKind::Playlist, lk, li, li.flags == kLogFound ? pv : LogProv()));
             } else {
                 note(found(card, LogKind::Playlist, lk, li, pv, &have->second));
             }
@@ -3739,7 +3768,7 @@ bool ChgLog::recon_lists(Recon& r)
                 prev = k;
                 if (!logged.count(k)) {
                     ri.flags = seeding(LogKind::PlRow) ? kLogSeed : kLogFound;
-                    note(change(card, LogKind::PlRow, k, ri, pv));
+                    note(change(card, LogKind::PlRow, k, ri, ri.flags == kLogFound ? pv : LogProv()));
                 } else {
                     note(found(card, LogKind::PlRow, k, ri, pv));
                 }
@@ -3748,23 +3777,26 @@ bool ChgLog::recon_lists(Recon& r)
         }
         if (r.at < d.playlists.size())
             return false;
-        r.phase = d.partial ? kReEnd : kReListsGone;
+        r.phase = d.partial && !hinted ? kReEnd : kReListsGone;
         return false;
     }
+    LogBy by = LogBy::Unknown;
     for (const auto& x : r.lists) {
         LogEntry e;
         if (r.listed.count(x.first) || x.second.tomb || !log_parse(x.second.entry, e) ||
-            (e.item.flags & kLogGone) || !x.second.here || !r.removals() || !gone_from(r.s->root, e.item.name))
+            (e.item.flags & kLogGone) || !x.second.here || !r.removals() ||
+            (d.partial && !r.held(e.item.name, by)) || !gone_from(r.s->root, e.item.name))
             continue;
         LogItem li;
         li.flags = kLogGone;
         li.name = e.item.name;
-        note(found(card, LogKind::Playlist, x.first, li, pv, &x.second));
+        note(found(card, LogKind::Playlist, x.first, li, r.prov(li.name), &x.second));
     }
     for (const auto& x : r.rows)
-        if (!r.listed.count(hash64(x.first)) && r.removals() && gone_from(r.s->root, x.first))
+        if (!r.listed.count(hash64(x.first)) && r.removals() && (!d.partial || r.held(x.first, by)) &&
+            gone_from(r.s->root, x.first))
             drop_rows(x.first, {});
-    if (r.removals() && r.lists_clean) {
+    if (r.removals() && r.lists_clean && !d.partial) {
         walked(LogKind::Playlist);
         walked(LogKind::PlRow);
     }

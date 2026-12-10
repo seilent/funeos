@@ -14048,7 +14048,9 @@ int main(int argc, char** argv)
         cards->set_outer([&persist, &rd] { return (uint32_t)persist.card_writes() + rd.mtp_events.load(); });
         rd.set_web(cards.get());
         companion.set_cards(cards.get());
-        companion.set_web_rescan([&rd](const std::vector<std::string>& paths, bool all) { rd.web_paths(paths, all); });
+        companion.set_web_rescan([&rd](const std::vector<std::string>& paths, bool all, const std::vector<LogBy>& by) {
+            rd.web_paths(paths, all, by);
+        });
         companion.set_booked([m = svc.get()] { return m ? m->booked() : 0; });
         cards->set_build(hash64(FUNEOS_VERSION));
         WebHostOptions wo;

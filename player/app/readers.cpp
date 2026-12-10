@@ -303,19 +303,19 @@ void Readers::mtp_paths(const std::vector<std::string>& paths, bool all)
     if (safe || stopped)
         return;
     if (all)
-        library->rescan();
+        library->rescan_sourceless();
     else
         library->rescan_paths(paths);
 }
 
-void Readers::web_paths(const std::vector<std::string>& paths, bool all)
+void Readers::web_paths(const std::vector<std::string>& paths, bool all, const std::vector<LogBy>& by)
 {
     if (safe || stopped)
         return;
     if (all)
-        library->rescan();
+        library->rescan_sourceless();
     else
-        library->rescan_paths(paths);
+        library->rescan_paths(paths, by);
 }
 
 void Readers::mtp_end(const MtpEnd& e, bool mounted)
@@ -326,7 +326,7 @@ void Readers::mtp_end(const MtpEnd& e, bool mounted)
     log_info("funeos: mtp session end%s%s%s\n", e.unexpected ? ", unexpected" : "", e.eq ? ", eq relist" : "",
              e.art ? ", artist walk" : "");
     if (e.unexpected && !safe)
-        library->rescan();
+        library->rescan_sourceless();
     if (e.eq && eq)
         eq->relist(mounted);
     if (e.art)

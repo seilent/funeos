@@ -2,6 +2,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -50,6 +51,8 @@ struct LogProv {
     std::string source, credit;
 };
 
+using LogHint = std::map<std::string, LogBy>;
+
 struct LogDiff {
     std::shared_ptr<const Snapshot> now, before;
     IdMoves moves;
@@ -59,6 +62,7 @@ struct LogDiff {
     uint64_t card = 0;
     std::vector<SideFile> side;
     std::vector<std::string> walked, playlists, lrc_dirs;
+    std::shared_ptr<const LogHint> hint;
 };
 
 struct LogSeam {

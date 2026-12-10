@@ -201,6 +201,22 @@ uint32_t Library::rescan(bool confirm)
     return n;
 }
 
+uint32_t Library::rescan_sourceless()
+{
+    uint32_t n;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        touched_by_.clear();
+        sourceless_ = true;
+        want(false);
+        full_ = true;
+        touched_.clear();
+        n = ask();
+    }
+    cv_.notify_all();
+    return n;
+}
+
 uint32_t Library::rebuild()
 {
     uint32_t n;
@@ -266,19 +282,30 @@ std::string Library::scan_card() const
     return raw_card_;
 }
 
-void Library::rescan_paths(const std::vector<std::string>& paths)
+void Library::rescan_paths(const std::vector<std::string>& paths, const std::vector<LogBy>& by)
 {
     {
         std::lock_guard<std::mutex> l(mu_);
-        if (!full_) {
-            for (const std::string& p : paths) {
-                if (p.size() <= o_.root.size() || p.compare(0, o_.root.size(), o_.root) != 0 || p[o_.root.size()] != '/')
-                    continue;
-                std::string rel = p.substr(o_.root.size() + 1);
-                if (rel.empty() || rel[0] == '.' || rel.find("/.") != std::string::npos)
-                    continue;
+        if (by.empty()) {
+            touched_by_.clear();
+            sourceless_ = true;
+        }
+        bool keep = !sourceless_;
+        for (size_t i = 0; i < paths.size() && (!full_ || (keep && i < by.size())); i++) {
+            const std::string& p = paths[i];
+            if (p.size() <= o_.root.size() || p.compare(0, o_.root.size(), o_.root) != 0 || p[o_.root.size()] != '/')
+                continue;
+            std::string rel = p.substr(o_.root.size() + 1);
+            if (rel.empty() || rel[0] == '.' || rel.find("/.") != std::string::npos)
+                continue;
+            if (keep && i < by.size())
+                touched_by_[rel] = by[i];
+            if (!full_)
                 touched_.push_back(rel);
-            }
+        }
+        if (touched_by_.size() > kTouchedMax)
+            touched_by_.clear();
+        if (!full_) {
             if (touched_.size() > kTouchedMax) {
                 full_ = true;
                 touched_.clear();
@@ -300,6 +327,8 @@ void Library::hold(bool on)
         cancel_ = on;
         holding_ = on;
         if (on) {
+            touched_by_.clear();
+            sourceless_ = true;
             gen_++;
             done_ = ArtistKeys{};
             done_ready_ = false;
@@ -327,6 +356,8 @@ void Library::card(const CardReq& r)
         answer_ = ScanStatus::CardOut;
         confirm_ = true;
         touched_.clear();
+        touched_by_.clear();
+        sourceless_ = false;
         full_ = false;
         reparse_ = false;
         cancel_ = true;
@@ -636,11 +667,12 @@ void Library::run()
     for (;;) {
         enum class Job { Card, Formatted, Artists, Mount, Scan } job;
         ScanOptions so;
+        LogHint sources;
         CardReq req;
         std::string names;
         std::vector<CardId> fmt;
         uint32_t gen, want = 0, asked = 0;
-        bool lent = false;
+        bool lent = false, sourceless = false;
         std::string mark0;
         {
             std::unique_lock<std::mutex> l(mu_);
@@ -687,6 +719,9 @@ void Library::run()
                     so.touched.erase(std::unique(so.touched.begin(), so.touched.end()), so.touched.end());
                 }
                 touched_.clear();
+                sources.swap(touched_by_);
+                sourceless = sourceless_;
+                sourceless_ = false;
                 full_ = false;
             }
         }
@@ -798,6 +833,7 @@ void Library::run()
             std::lock_guard<std::mutex> l(mu_);
             now_card = gen == card_gen_;
             quitting = quit_;
+            sourceless = sourceless || sourceless_;
             diff.card = now_card ? mseq_.card.id : 0;
             fresh = fresh && now_card;
             last_ = st;
@@ -857,6 +893,7 @@ void Library::run()
             fails_ += !again && now_card && st.status == ScanStatus::Failed;
             rebuilding_ = 0;
             if (again) {
+                sourceless_ = sourceless;
                 this->want(so.confirm);
                 reparse_ = reparse_ || so.reparse;
                 if (so.partial && !full_)
@@ -887,6 +924,8 @@ void Library::run()
             diff.lrc_dirs = st.lrc_dirs;
             diff.tracks = next->tracks();
             diff.playlists = st.playlists;
+            if (!sources.empty() && !sourceless)
+                diff.hint = std::make_shared<const LogHint>(std::move(sources));
             log_seam.reconcile(diff);
         }
         if (fresh)

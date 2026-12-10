@@ -888,7 +888,7 @@ void LinkServer::card_done(CardWait& cw, int64_t now)
         app_.web_list_gone(cw.source);
     if (((op == k::trash || op == k::restore) && job.lists) || (c.type == m::PL_EDIT && !job.count && cw.unlisted))
         app_.web_lists_changed();
-    run_changed(job.changed);
+    run_changed(job.changed, cw.by);
     for (RunSess& r : run_.sess) {
         if (!cur || r.gen != gen)
             continue;
@@ -1286,7 +1286,7 @@ void LinkServer::drain_tick(int64_t now)
         }
         if (restore_->lists)
             app_.web_lists_changed();
-        run_changed(restore_->changed);
+        run_changed(restore_->changed, LogBy::Unit);
     }
     if (restore_ && restore_->ready())
         restore_.reset();
@@ -1312,20 +1312,23 @@ void LinkServer::run_end()
         return;
     log_info("funeos: web write run ended, %zu paths%s\n", run_.paths.size(), run_.all ? ", full rescan" : "");
     if (web_rescan_ && (run_.all || !run_.paths.empty()))
-        web_rescan_(run_.paths, run_.all);
+        web_rescan_(run_.paths, run_.all, run_.by);
     run_ = WebRun();
 }
 
-void LinkServer::run_changed(const std::vector<std::string>& changed)
+void LinkServer::run_changed(const std::vector<std::string>& changed, LogBy by)
 {
     if (!run_.open) {
+        bool all = changed.size() > kBatchMax;
         if (web_rescan_ && !changed.empty())
-            web_rescan_(changed, changed.size() > kBatchMax);
+            web_rescan_(changed, all, std::vector<LogBy>(all ? 0 : changed.size(), by));
     } else if (run_.paths.size() + changed.size() > kBatchMax) {
         run_.all = true;
         std::vector<std::string>().swap(run_.paths);
+        std::vector<LogBy>().swap(run_.by);
     } else if (!run_.all) {
         run_.paths.insert(run_.paths.end(), changed.begin(), changed.end());
+        run_.by.insert(run_.by.end(), changed.size(), by);
     }
 }
 
@@ -2712,7 +2715,7 @@ void LinkServer::up_poll(int64_t now)
                 }
             if (!job.drop_paths.empty())
                 app_.web_drop(job.drop_tracks, job.drop_paths);
-            run_changed(job.changed);
+            run_changed(job.changed, link_by(LinkClass::web));
             if (!job.trashed.empty())
                 trashed_ = true;
             run_.last = now;

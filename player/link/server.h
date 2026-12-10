@@ -295,7 +295,10 @@ public:
     void open_web(int fd, const std::string& ip, int64_t now);
     void set_web(WebAuth* w);
     void set_cards(WebCards* c);
-    void set_web_rescan(std::function<void(const std::vector<std::string>&, bool)> f) { web_rescan_ = std::move(f); }
+    void set_web_rescan(std::function<void(const std::vector<std::string>&, bool, const std::vector<LogBy>&)> f)
+    {
+        web_rescan_ = std::move(f);
+    }
     void set_booked(std::function<uint64_t()> f) { booked_ = std::move(f); }
     void set_streams(WebStreams* s) { streams_ = s; }
     void web_page(bool open);
@@ -502,7 +505,7 @@ private:
     void drain_tick(int64_t now);
     void card_prep(int64_t now);
     void run_end();
-    void run_changed(const std::vector<std::string>& changed);
+    void run_changed(const std::vector<std::string>& changed, LogBy by);
     std::shared_ptr<WebCardJob> restore_step();
     std::shared_ptr<WebCardJob> empty_step();
     std::string web_label(const Peer& p) const;
@@ -1040,6 +1043,7 @@ private:
         uint32_t jobs = 0, id = 0, audible = 0, play = 0;
         std::vector<RunSess> sess;
         std::vector<std::string> paths;
+        std::vector<LogBy> by;
     };
     struct TrashRun {
         std::vector<uint32_t> ids;
@@ -1077,7 +1081,7 @@ private:
     std::optional<uint64_t> sum_for_;
     bool drain_due_ = false, trashed_ = false, copy_wait_ = false;
     TrashRun restore_run_, empty_run_;
-    std::function<void(const std::vector<std::string>&, bool)> web_rescan_;
+    std::function<void(const std::vector<std::string>&, bool, const std::vector<LogBy>&)> web_rescan_;
     std::function<uint64_t()> booked_;
     std::unique_ptr<Upload> up_;
     std::vector<UpJob> up_jobs_, put_checks_;

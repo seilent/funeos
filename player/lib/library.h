@@ -121,8 +121,9 @@ public:
     bool start(const ScanOptions& o, Persist* persist, bool scan_now, bool cards = false);
     void stop();
     uint32_t rescan(bool confirm = false);
+    uint32_t rescan_sourceless();
     uint32_t rebuild();
-    void rescan_paths(const std::vector<std::string>& paths);
+    void rescan_paths(const std::vector<std::string>& paths, const std::vector<LogBy>& by = {});
     uint32_t requested() const;
     uint32_t scan_done() const;
     ScanStatus scan_status() const;
@@ -207,6 +208,8 @@ private:
     uint32_t raw_fails_ = 0;
     uint32_t rebuilding_ = 0;
     std::vector<std::string> touched_;
+    LogHint touched_by_;
+    bool sourceless_ = false;
     bool cards_ = false, card_want_ = false, mount_want_ = false, touching_ = false, scan_ok_ = true;
     CardReq req_;
     std::string names_;

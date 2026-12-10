@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "../lib/cards.h"
+#include "../lib/logseam.h"
 #include "../lib/util.h"
 #include "../sys/sys.h"
 
@@ -63,7 +64,7 @@ struct Readers : SysReaders {
     void card_formatting() override;
     void card_error() override;
     void mtp_paths(const std::vector<std::string>& paths, bool all) override;
-    void web_paths(const std::vector<std::string>& paths, bool all);
+    void web_paths(const std::vector<std::string>& paths, bool all, const std::vector<LogBy>& by);
     void set_web(CardUser* w);
     void mtp_end(const MtpEnd& e, bool mounted) override;
     void mtp_art() override;

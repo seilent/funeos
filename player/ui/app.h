@@ -84,7 +84,7 @@
 namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
-enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac, Stream, Rescan, Service, SvcArtist, SvcAlbum, SvcLogin, AlbumCol, Apps, Led, Web, Books, Wb };
+enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac, Stream, Rescan, Service, SvcArtist, SvcAlbum, SvcLogin, AlbumCol, Apps, Led, Web, Books, Wb, SearchHits };
 enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown, Guard, Adjust };
 enum class StoreForm { Usb, Formatting, WorkingUsb, WorkingCard, Mounting };
 constexpr uint8_t kIdleInput = 1, kIdleFinger = 2, kIdleSettle = 4, kIdleOver = 8, kIdleHome = 16, kIdlePage = 32,
@@ -93,9 +93,11 @@ constexpr uint8_t kIdleInput = 1, kIdleFinger = 2, kIdleSettle = 4, kIdleOver = 
 struct WordPath {
     fx x0 = 0, s0 = kOne, x1 = 0, s1 = kOne;
     bool on = false;
+    fx r0 = fx_int(kPortraitW), r1 = fx_int(kPortraitW);
     bool operator==(const WordPath& o) const
     {
-        return on == o.on && (!on || (x0 == o.x0 && s0 == o.s0 && x1 == o.x1 && s1 == o.s1));
+        return on == o.on &&
+               (!on || (x0 == o.x0 && s0 == o.s0 && x1 == o.x1 && s1 == o.s1 && r0 == o.r0 && r1 == o.r1));
     }
 };
 
@@ -911,6 +913,8 @@ public:
         }
         if (!rest_owns(PageId::Search))
             search_hub_.invalidate();
+        if (!rest_owns(PageId::SearchHits))
+            hits_hub_.invalidate();
         if (!rest_owns(PageId::Books))
             books_hub_.invalidate();
         np_.invalidate("art_ready");
@@ -1184,6 +1188,7 @@ public:
     Hub& books_hub() { return books_hub_; }
     const std::string& search_query() const { return search_query_; }
     void shot_query(const std::string& q) { search_query_ = q; }
+    void shot_search_kbd(bool on) { search_kbd_ = on; }
     std::shared_ptr<const SearchIndex> search_index() const { return search_index_; }
     void set_search_index(std::shared_ptr<const SearchIndex> index) { pending_search_ = std::move(index); }
     void open_search(int64_t now);
@@ -1702,7 +1707,7 @@ public:
     bool shot_scratch_bound()
     {
         Surface s = layer_[0].surface();
-        return hub_.scratch_on(s) && search_hub_.scratch_on(s) && books_hub_.scratch_on(s);
+        return hub_.scratch_on(s) && search_hub_.scratch_on(s) && hits_hub_.scratch_on(s) && books_hub_.scratch_on(s);
     }
     uint32_t shot_gpu_ver(uint16_t layer) const
     {
@@ -2295,15 +2300,32 @@ private:
     void settle_phase();
     void hub_select(int64_t now, bool knob);
     void hub_ring(int64_t now, bool knob);
-    Hub& hub_at(PageId id) { return id == PageId::Search ? search_hub_ : id == PageId::Books ? books_hub_ : hub_; }
+    Hub& hub_at(PageId id)
+    {
+        return id == PageId::Search       ? search_hub_
+               : id == PageId::SearchHits ? hits_hub_
+               : id == PageId::Books      ? books_hub_
+                                          : hub_;
+    }
     const Hub& hub_at(PageId id) const
     {
-        return id == PageId::Search ? search_hub_ : id == PageId::Books ? books_hub_ : hub_;
+        return id == PageId::Search       ? search_hub_
+               : id == PageId::SearchHits ? hits_hub_
+               : id == PageId::Books      ? books_hub_
+                                          : hub_;
     }
-    static bool hub_page(PageId id) { return id == PageId::Hub || id == PageId::Search || id == PageId::Books; }
+    static bool hub_page(PageId id)
+    {
+        return id == PageId::Hub || id == PageId::Search || id == PageId::SearchHits || id == PageId::Books;
+    }
     void search_keyboard(int64_t now);
     void run_search(int64_t now);
     void search_tick(int64_t now);
+    void search_words();
+    void search_back_clear();
+    void search_arm_clear();
+    bool search_clear_due() const;
+    bool hits_drop_due() const;
     std::string search_word(const SearchHits& h) const;
     std::vector<uint32_t> go_targets(const Snapshot& lib, uint32_t track) const;
     void open_track_artists(int64_t now);
@@ -3232,7 +3254,7 @@ private:
         enum class Kind : uint8_t { Pivot, Header, Row };
         std::string text;
         TextStyle st;
-        fx x = 0, y = 0, s = kOne, look = kOne;
+        fx x = 0, y = 0, s = kOne, look = kOne, cut = fx_int(kPortraitW);
         int pivot = -1, row = -1;
         Kind kind = Kind::Header;
     };
@@ -3243,7 +3265,7 @@ private:
     bool row_side(PageId id, const StackEntry& e, MorphSide& s);
     bool morph_pair(PageId from, PageId to, bool push, MorphSide& a, MorphSide& b, WordPath& path,
                     const StackEntry* row = nullptr);
-    bool row_word(PageId id, int row, std::string& text, TextStyle& st, fx& x, fx& base, fx& look);
+    bool row_word(PageId id, int row, std::string& text, TextStyle& st, fx& x, fx& base, fx& look, int* cut = nullptr);
     void hide_row_word(PageId id, int row);
     ListView* list_view(PageId id);
     ListView* rest_list(PageId id);
@@ -4071,6 +4093,7 @@ private:
         switch (id) {
         case PageId::Hub:
         case PageId::Search:
+        case PageId::SearchHits:
         case PageId::Books:
             f(hub_at(id));
             return true;
@@ -4269,6 +4292,7 @@ private:
     TileCache& tiles_;
     Hub hub_;
     Hub search_hub_;
+    Hub hits_hub_;
     Hub books_hub_;
     std::shared_ptr<const SearchIndex> search_index_, pending_search_;
     mutable SearchWorker search_worker_;
@@ -4277,7 +4301,7 @@ private:
     uint32_t search_dropped_ = 0;
     std::string search_query_, search_typed_;
     int64_t search_due_ = -1;
-    bool search_kbd_ = false;
+    bool search_kbd_ = false, search_push_ = false, search_clear_ = false;
     std::vector<uint32_t> go_artists_;
     std::vector<Item> items_;
     Phase phase_ = Phase::HomeEnter;
@@ -4962,16 +4986,19 @@ private:
         std::string text;
         TextStyle st;
         uint32_t move = 0;
-        bool resident = false, ready = false, hold = false;
+        bool resident = false, ready = false, hold = false, trim = false;
+        int reach = 0;
         uint64_t seen = 0, born = 0;
         WordPath path;
         Raster r[2];
         std::shared_ptr<Job> job;
     };
     static void word_compose(WordSet::Raster* r);
+    static int word_raster(const WordSet& w, fx s, fx x);
+    fx word_x(int g, int64_t t, fx s) const;
 #ifdef FD_GL
     static uint32_t word_img(const WordSet& w, int k, int level, Rect cut = Rect{});
-    Rect word_cut(int g, const WordSet::Raster& r, int k, int level) const;
+    Rect word_cut(int g, const WordSet& w, int k, int level) const;
     bool word_next(int g, const WordSet& w, int& k, int& level) const;
     bool gpu_word_put(Presenter& p, int set, int k, uint32_t keep, int64_t& budget);
 #endif
@@ -5042,7 +5069,7 @@ private:
         std::string row_text;
         TextStyle row_st;
         fx row_x = 0, row_y = 0, row_look = kOne;
-        int row_bottom = kPortraitH;
+        int row_bottom = kPortraitH, row_right = kPortraitW;
         PageId hide_page = PageId::Hub;
         int hide_row = -1;
         fx tile_s = kOne, tile_x = 0, tile_y = 0;
@@ -5159,7 +5186,7 @@ private:
     InkRecs content_recs_;
     std::vector<WordSet> words_;
     bool word_build(WordSet& w, bool now = false);
-    const MipLayer* word_layer(int set, fx s, int& raster);
+    const MipLayer* word_layer(int set, fx s, fx x, int& raster);
     const MipLayer* word_view(WordSet::Raster& r);
     uint32_t move_renders_ = 0, move_reglyphs_ = 0, move_slices_ = 0, word_builds_ = 0, move_seq_ = 0;
     std::vector<Icon> icons_;
@@ -5496,6 +5523,7 @@ private:
         switch (id) {
         case PageId::Hub:
         case PageId::Search:
+        case PageId::SearchHits:
         case PageId::Books:
             return go(hub_at(id));
         case PageId::Artist:

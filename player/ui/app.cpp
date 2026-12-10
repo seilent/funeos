@@ -107,7 +107,8 @@ constexpr RowCase kRowCases[] = {{PageId::Artist, role::pivotActive.tcase, role:
                                  {PageId::CompanionPair, role::settingsItem.tcase, role::settingsItem.weight},
                                  {PageId::List, role::listCollection.tcase, role::listCollection.weight},
                                  {PageId::Service, role::listPrimary.tcase, role::listPrimary.weight},
-                                 {PageId::SvcLogin, role::listPrimary.tcase, role::listPrimary.weight}};
+                                 {PageId::SvcLogin, role::listPrimary.tcase, role::listPrimary.weight},
+                                 {PageId::SearchHits, role::listPrimary.tcase, role::listPrimary.weight}};
 
 constexpr fx dev_u(int tenths) { return (fx)((int64_t)tenths * kOne * 15 / 170); }
 constexpr fx kWbX0 = dev_u(93), kWbX1 = dev_u(2599);
@@ -524,7 +525,8 @@ const char* phase_name(Phase p)
 
 App::App(Fonts& fonts, TileCache& tiles)
     : fonts_(fonts), tiles_(tiles), hub_(fonts, tiles, glyphs_), search_hub_(fonts, tiles, glyphs_, HubSet::Search),
-      books_hub_(fonts, tiles, glyphs_, HubSet::Books), np_(fonts, tiles, glyphs_),
+      hits_hub_(fonts, tiles, glyphs_, HubSet::Search, false), books_hub_(fonts, tiles, glyphs_, HubSet::Books),
+      np_(fonts, tiles, glyphs_),
       artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), albcol_(fonts, tiles, glyphs_),
       queue_(fonts, tiles, glyphs_), settings_(fonts),
       playlists_(fonts, tiles, glyphs_), list_page_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), eq_(fonts),
@@ -615,6 +617,8 @@ void App::start(int64_t now)
     hub_.set_scratch(layer_[0].surface(), content_.surface());
     search_hub_.start();
     search_hub_.set_scratch(layer_[0].surface(), content_.surface());
+    hits_hub_.start();
+    hits_hub_.set_scratch(layer_[0].surface(), content_.surface());
     books_hub_.start();
     books_hub_.set_scratch(layer_[0].surface(), content_.surface());
     search_worker_.start();
@@ -7296,8 +7300,10 @@ void App::back(int64_t now)
     if (phase_ == Phase::Np)
         np_back(now);
     else if (phase_ == Phase::Page && over_ == Over::None && !(hub_page(top()) && hub_at(top()).up(now)) &&
-             !(top() == PageId::Service && svc_page_.up(now)))
+             !(top() == PageId::Service && svc_page_.up(now))) {
+        search_back_clear();
         pop_page(now);
+    }
 }
 
 const char* App::page_name() const
@@ -7335,6 +7341,8 @@ const char* App::page_name() const
         return "wifi";
     case PageId::Search:
         return "search";
+    case PageId::SearchHits:
+        return "searchhits";
     case PageId::Books:
         return "books";
     case PageId::UsbDac:
@@ -7370,6 +7378,7 @@ void App::render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_fo
     switch (id) {
     case PageId::Hub:
     case PageId::Search:
+    case PageId::SearchHits:
     case PageId::Books:
         hub_at(id).render(c, now, bare, hide_focus, covered);
         break;
@@ -7455,6 +7464,7 @@ Rect App::update_page(PageId id, Canvas& c, int64_t now)
     switch (id) {
     case PageId::Hub:
     case PageId::Search:
+    case PageId::SearchHits:
     case PageId::Books:
         hub_at(id).step(now);
         return hub_at(id).update(c, now);
@@ -7565,6 +7575,7 @@ const ThumbFade* App::page_fade(PageId id) const
     switch (id) {
     case PageId::Hub:
     case PageId::Search:
+    case PageId::SearchHits:
     case PageId::Books:
         return &hub_at(id).thumb_fade();
     case PageId::Artist:
@@ -7624,6 +7635,7 @@ bool App::page_animating(PageId id, int64_t now, bool pan) const
     switch (id) {
     case PageId::Hub:
     case PageId::Search:
+    case PageId::SearchHits:
     case PageId::Books:
         return hub_at(id).animating(now);
     case PageId::Artist:
@@ -7685,6 +7697,7 @@ bool App::page_in_motion(PageId id, int64_t now) const
     switch (id) {
     case PageId::Hub:
     case PageId::Search:
+    case PageId::SearchHits:
     case PageId::Books:
         return hub_at(id).in_motion(now);
     case PageId::Artist:
@@ -7750,6 +7763,7 @@ bool App::page_idle(PageId id, int64_t now) const
     switch (id) {
     case PageId::Hub:
     case PageId::Search:
+    case PageId::SearchHits:
     case PageId::Books:
         return hub_at(id).idle(now);
     case PageId::Artist:
@@ -7814,6 +7828,7 @@ bool App::page_held(PageId id, int64_t now, HeldRows* out) const
         switch (id) {
         case PageId::Hub:
         case PageId::Search:
+        case PageId::SearchHits:
         case PageId::Books:
             return hub_at(id).still(now);
         case PageId::Artist:
@@ -7926,6 +7941,10 @@ void App::pop_page(int64_t now, bool morph)
     prof::Scope pp(prof::PopPage);
     if (stack_.empty())
         return;
+    if (top() == PageId::SearchHits && stack_.size() > 1 && stack_[stack_.size() - 2].id == PageId::Search)
+        search_arm_clear();
+    if (top() == PageId::Search)
+        search_push_ = search_land_ = false;
     turns_++;
     kbd_.close();
     if (over_ == Over::Keyboard) {
@@ -8038,6 +8057,7 @@ void App::land_pages()
     pdrag_ = false;
     hub_.land();
     search_hub_.land();
+    hits_hub_.land();
     books_hub_.land();
     artist_.land();
     history_.land();
@@ -8357,6 +8377,7 @@ void App::playing_rows()
 {
     hub_.playing_changed();
     search_hub_.playing_changed();
+    hits_hub_.playing_changed();
     if (books_on())
         books_hub_.playing_changed();
     artist_.playing_changed();
@@ -8543,6 +8564,8 @@ void App::np_return(int64_t now)
 
 void App::turn_reverse(int64_t now)
 {
+    if (pending_page_ == PageId::SearchHits && top() == PageId::Search)
+        search_arm_clear();
     page_leave(pending_page_, now);
     replacing_ = false;
     reset_presses();
@@ -8713,7 +8736,7 @@ void App::card_gone(int64_t now)
     albcol_drop();
     auto music = [](PageId p) {
         return p == PageId::Artist || p == PageId::Album || p == PageId::AlbumCol || p == PageId::List ||
-               p == PageId::Search;
+               p == PageId::Search || p == PageId::SearchHits;
     };
     if (stack_.empty() || !music(top())) {
         gone_pop_ = false;
@@ -20243,6 +20266,7 @@ bool App::pressed_item() const
     switch (top()) {
     case PageId::Hub:
     case PageId::Search:
+    case PageId::SearchHits:
     case PageId::Books:
         return hub_at(top()).pressed_item();
     case PageId::Artist:
@@ -20336,6 +20360,7 @@ void App::take_touch(bool np)
     jump_.cancel_touch();
     hub_.cancel_touch();
     search_hub_.cancel_touch();
+    hits_hub_.cancel_touch();
     books_hub_.cancel_touch();
     artist_.cancel_touch();
     album_.cancel_touch();
@@ -20450,6 +20475,7 @@ void App::hold_presses(int64_t now)
     np_.hold_presses(now);
     hub_.hold_presses(now);
     search_hub_.hold_presses(now);
+    hits_hub_.hold_presses(now);
     books_hub_.hold_presses(now);
     artist_.hold_presses(now);
     album_.hold_presses(now);
@@ -20476,8 +20502,9 @@ bool App::presses_rest(int64_t now) const
 
 bool App::page_presses_rest(int64_t now) const
 {
-    return hub_.presses_rest(now) && search_hub_.presses_rest(now) && books_hub_.presses_rest(now) &&
-           artist_.presses_rest(now) && album_.presses_rest(now) && albcol_.presses_rest(now) &&
+    return hub_.presses_rest(now) && search_hub_.presses_rest(now) && hits_hub_.presses_rest(now) &&
+           books_hub_.presses_rest(now) && artist_.presses_rest(now) && album_.presses_rest(now) &&
+           albcol_.presses_rest(now) &&
            queue_.presses_rest(now) && playlists_.presses_rest(now) && list_page_.presses_rest(now) &&
            history_.presses_rest(now) &&
            stream_page_.presses_rest(now) && apps_page_.presses_rest(now) &&
@@ -20505,6 +20532,7 @@ void App::reset_page_presses()
 {
     hub_.reset_presses();
     search_hub_.reset_presses();
+    hits_hub_.reset_presses();
     books_hub_.reset_presses();
     artist_.reset_presses();
     album_.reset_presses();
@@ -20534,6 +20562,7 @@ void App::select_edge(bool down, int64_t now)
         jump_.key_up(now);
         hub_.key_up(now);
         search_hub_.key_up(now);
+        hits_hub_.key_up(now);
         books_hub_.key_up(now);
         artist_.key_up(now);
         album_.key_up(now);
@@ -20595,6 +20624,7 @@ void App::select_edge(bool down, int64_t now)
     switch (top()) {
     case PageId::Hub:
     case PageId::Search:
+    case PageId::SearchHits:
     case PageId::Books:
         hub_at(top()).key_down(now);
         break;
@@ -20920,7 +20950,7 @@ void App::open_jump(int64_t now)
     else
         hub_at(top()).sections(avail);
     int section = col ? albcol_.focus_section() : hub_at(top()).focus_section();
-    jump_.open(avail, section, top() != PageId::Books && !(col && albcol_.books()));
+    jump_.open(avail, section, top() != PageId::Books && top() != PageId::SearchHits && !(col && albcol_.books()));
     begin_overlay(Over::Jump, now);
     jump_take(jump_);
     {
@@ -21225,7 +21255,7 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
     case Keyboard::Act::Back:
         if (kbd_.request().target == KbTarget::Search) {
             search_due_ = -1;
-            if (search_query_.empty())
+            if (search_query_.empty() || search_clear_)
                 pop_page(now);
             else
                 close_keyboard(now);
@@ -21265,12 +21295,15 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
         if (target == KbTarget::Search) {
             search_query_ = text;
             search_due_ = -1;
-            search_land_ = !text.empty();
+            search_clear_ = false;
+            search_land_ = search_push_ = !text.empty();
             run_search(now);
-            if (text.empty())
+            if (text.empty()) {
                 pop_page(now);
-            else
-                close_keyboard(now);
+                return;
+            }
+            search_words();
+            close_keyboard(now);
             return;
         }
         if (target == KbTarget::WifiSsid) {
@@ -21882,7 +21915,8 @@ void App::open_search(int64_t now)
         over_moving_ = over_closing_ = false;
         full_redraw("open_search");
     }
-    if (phase_ != Phase::Page || (!hub_page(top()) && top() != PageId::AlbumCol) || over_ != Over::None)
+    if (phase_ != Phase::Page || (!hub_page(top()) && top() != PageId::AlbumCol) || top() == PageId::SearchHits ||
+        over_ != Over::None)
         return;
     search_kbd_ = true;
     if (top() == PageId::Search)
@@ -21908,23 +21942,78 @@ void App::search_keyboard(int64_t now)
         prep1_ = {};
         return;
     }
+    search_push_ = false;
     kbd_.set_word(word);
     prep_take(Over::Keyboard, key);
-    search_typed_ = search_query_;
+    search_typed_ = kbd_.text();
     search_due_ = now;
 }
 
 void App::run_search(int64_t now)
 {
     std::shared_ptr<const SearchHits> h = search_hits(search_query_);
+    bool up = in_stack(PageId::SearchHits) ||
+              (phase_ == Phase::PageExit && !popping_ && pending_page_ == PageId::SearchHits);
+    bool hits = search_push_ || up;
     search_hub_.set_search(hub_.library(), h, search_query_, now);
+    if (hits)
+        hits_hub_.set_search(hub_.library(), h, search_query_, now);
     if (h && search_land_) {
         search_land_ = false;
-        int pv = search_hub_.hit_pivot();
-        search_hub_.set_pivot(pv < 0 ? 0 : pv);
-        search_hub_.pane().set_focus(0, 0, now, false);
-        search_hub_.pane().scroll().set(0);
+        const ListModel* shown = up ? hits_hub_.pane().model() : nullptr;
+        bool keep = shown && shown->count() > 0;
+        int pv = keep ? hits_hub_.pivot() : search_hub_.hit_pivot();
+        auto land = [&](Hub& hub) {
+            hub.set_pivot(pv < 0 ? 0 : pv);
+            hub.pane().set_focus(0, 0, now, false);
+            hub.pane().scroll().set(0);
+        };
+        land(search_hub_);
+        if (hits && !keep)
+            land(hits_hub_);
     }
+}
+
+void App::search_words()
+{
+    if (!forms_.word_morph || stack_.empty() || top() != PageId::Search)
+        return;
+    push_row_ = 0;
+    StackEntry e = stack_entry_for(PageId::SearchHits, PageId::Search);
+    push_row_ = -1;
+    MorphSide a, b;
+    WordPath path;
+    if (!morph_pair(PageId::Search, PageId::SearchHits, true, a, b, path, &e))
+        return;
+    if (!row_warm_seq_) {
+        row_warm_seq_ = move_seq_ + 1;
+        row_warm_up_ = false;
+    }
+    word_want(b.text, b.st, row_warm_seq_, false, path);
+    words_tick();
+}
+
+void App::search_back_clear()
+{
+    if (top() == PageId::Search && search_push_)
+        search_clear_ = true;
+}
+
+void App::search_arm_clear()
+{
+    search_clear_ = search_kbd_ = true;
+    search_land_ = false;
+}
+
+bool App::search_clear_due() const
+{
+    bool rest = over_ == Over::Keyboard && !over_moving_ && kbd_.active() && kbd_.request().target == KbTarget::Search;
+    return search_clear_ && (rest || (page_settled() && !in_stack(PageId::Search)));
+}
+
+bool App::hits_drop_due() const
+{
+    return !hits_hub_.query().empty() && !search_push_ && page_settled() && !in_stack(PageId::SearchHits);
 }
 
 size_t App::search_cache_bytes() const
@@ -21979,6 +22068,14 @@ void App::search_poll(int64_t now)
 void App::search_tick(int64_t now)
 {
     search_poll(now);
+    if (search_push_ && phase_ == Phase::Page && over_ == Over::None) {
+        search_push_ = false;
+        if (top() == PageId::Search && !storage_ && !search_query_.empty()) {
+            hits_hub_.open_first(now, search_hub_.pivot());
+            push_row_ = 0;
+            push_page(PageId::SearchHits, now);
+        }
+    }
     if (search_kbd_ && phase_ == Phase::Page && top() != PageId::Search)
         search_kbd_ = false;
     if (search_kbd_ && phase_ == Phase::Page && over_ == Over::None && !storage_) {
@@ -21986,6 +22083,13 @@ void App::search_tick(int64_t now)
         search_keyboard(now);
         own_open_ = false;
     }
+    if (search_clear_due()) {
+        search_clear_ = false;
+        search_query_.clear();
+        run_search(now);
+    }
+    if (hits_drop_due())
+        hits_hub_.set_search(Snapshot::empty(), nullptr, std::string(), now);
     if (over_ != Over::Keyboard || !kbd_.active() || kbd_.request().target != KbTarget::Search)
         return;
     if (kbd_.text() != search_typed_) {
@@ -23977,6 +24081,7 @@ void App::user_back(int64_t now)
         guard_leave(top(), GuardGo::Leave, now);
         return;
     }
+    search_back_clear();
     pop_page(now);
 }
 
@@ -25696,6 +25801,7 @@ void App::set_player(Player* p)
     np_.set_player(p);
     hub_.set_player(p);
     search_hub_.set_player(p);
+    hits_hub_.set_player(p);
     books_hub_.set_player(p);
     artist_.set_player(p);
     list_page_.set_player(p);
@@ -26465,6 +26571,7 @@ void App::full_redraw(const char* site)
     full_ = page_full_ = front_dirty_ = true;
     hub_.invalidate();
     search_hub_.invalidate();
+    hits_hub_.invalidate();
     books_hub_.invalidate();
     np_.invalidate(site, true);
     artist_.invalidate();
@@ -27787,9 +27894,13 @@ int64_t App::wake_step() const
     take(np_.press_due(now_));
     take(hub_.press_due(now_));
     take(search_hub_.press_due(now_));
+    take(hits_hub_.press_due(now_));
     take(books_hub_.press_due(now_));
     take(search_due_);
-    if (search_kbd_ && phase_ == Phase::Page && top() == PageId::Search && over_ == Over::None && !storage_)
+    if ((search_kbd_ || search_push_) && phase_ == Phase::Page && top() == PageId::Search && over_ == Over::None &&
+        !storage_)
+        take(now_ + 1);
+    if (search_clear_due() || hits_drop_due())
         take(now_ + 1);
     take(artist_.press_due(now_));
     take(album_.press_due(now_));
@@ -28617,6 +28728,7 @@ void App::open_now_playing(int64_t now, bool knob)
         switch (top()) {
         case PageId::Hub:
         case PageId::Search:
+        case PageId::SearchHits:
         case PageId::Books:
         case PageId::History:
         case PageId::Queue:
@@ -28817,6 +28929,7 @@ void App::page_mark(PageId id, DrawMark& m, bool set)
     switch (id) {
     case PageId::Hub:
     case PageId::Search:
+    case PageId::SearchHits:
     case PageId::Books:
         pick(hub_at(id));
         break;
@@ -34273,7 +34386,7 @@ bool App::word_next(int g, const WordSet& w, int& k, int& level) const
     int64_t end = std::max(move_.end_at(), move_.part_end(part));
     for (int64_t t = mv_.shown + 2; t <= end; t += 2) {
         fx s = move_.at(part, Prop::S, t);
-        int nk = s >= kOne / 4 || w.r[1].px == w.r[0].px ? 0 : 1;
+        int nk = word_raster(w, s, word_x(g, t, s));
         fx rs = nk ? fx_div(fx_mul(s, fx_int(w.r[0].px)), fx_int(std::max(1, w.r[1].px))) : s;
         int nl = rs <= kOne / 2 ? 1 : 0;
         if (nk != k || nl != level) {
@@ -34285,15 +34398,16 @@ bool App::word_next(int g, const WordSet& w, int& k, int& level) const
     return false;
 }
 
-Rect App::word_cut(int g, const WordSet::Raster& r, int k, int level) const
+Rect App::word_cut(int g, const WordSet& w, int k, int level) const
 {
     if (k != 0)
         return {};
+    const WordSet::Raster& r = w.r[0];
     constexpr double kMargin = 4;
     double lo = 1e9, hi = -1e9;
     auto take = [&](fx x, fx s) {
         double sd = (double)s / kOne, xd = (double)x / kOne;
-        if (sd < 0.25 || (level ? sd > 33.0 / 64 : sd < 31.0 / 64))
+        if (word_raster(w, s, x) != 0 || (level ? sd > 33.0 / 64 : sd < 31.0 / 64))
             return;
         lo = std::min(lo, r.pen - (xd + kMargin) / sd);
         hi = std::max(hi, r.pen + (kPortraitW + kMargin - xd) / sd);
@@ -34302,19 +34416,8 @@ Rect App::word_cut(int g, const WordSet::Raster& r, int k, int level) const
         Part part = g == 0 ? Part::Word : g == 1 ? Part::Zoom : Part::LeaveWord;
         int64_t end = std::max(move_.end_at(), move_.part_end(part));
         for (int64_t t = move_.t0();; t = std::min(t + 2, end)) {
-            fx s = move_.at(part, Prop::S, t), x = 0;
-            if (g == 0) {
-                x = move_.at(Part::Word, Prop::X, t);
-            } else if (g == 1) {
-                fx px = move_.at(Part::Zoom, Prop::PX, t);
-                x = px + fx_mul(mv_.zoom_pen - px, s);
-            } else {
-                fx px = move_.at(Part::LeaveWord, Prop::PX, t);
-                if (px == 0 && move_.at(Part::LeaveWord, Prop::PY, t) == 0)
-                    px = mv_.zx;
-                x = px + fx_mul(mv_.leave_pen - px, s) + move_.at(Part::LeaveWord, Prop::X, t);
-            }
-            take(x, s);
+            fx s = move_.at(part, Prop::S, t);
+            take(word_x(g, t, s), s);
             if (t >= end)
                 break;
         }
@@ -34367,7 +34470,7 @@ void App::gpu_words(const Frame& f)
             WordSet::Raster& r = words_[(size_t)u.set].r[u.k];
             const MipLayer* ml = word_view(r);
             if (gl_pan_geom(u.level ? ml->l1 : ml->l0).w > gpu_size(gl::WordA).w)
-                u.cut = word_cut(u.g, r, u.k, u.level);
+                u.cut = word_cut(u.g, words_[(size_t)u.set], u.k, u.level);
             u.img = word_img(words_[(size_t)u.set], u.k, u.level, u.cut);
         }
         use[n++] = u;
@@ -34421,7 +34524,7 @@ void App::gpu_words(const Frame& f)
         WordSet::Raster& r = words_[(size_t)nx.set].r[nx.k];
         const MipLayer* ml = word_view(r);
         nx.cut = gl_pan_geom(nx.level ? ml->l1 : ml->l0).w > gpu_size(gl::WordA).w
-                     ? word_cut(nx.g, r, nx.k, nx.level)
+                     ? word_cut(nx.g, words_[(size_t)nx.set], nx.k, nx.level)
                      : Rect{};
         nx.img = word_img(words_[(size_t)nx.set], nx.k, nx.level, nx.cut);
         int warm = 0;
@@ -35579,8 +35682,8 @@ int App::word_want(const std::string& text, const TextStyle& st, uint32_t move, 
         rs.px = r.px;
         rs.track64 = k ? st.track64 / 4 : st.track64;
         GlyphRun run = fonts_.run(rs, text, Dir::Auto);
-        bool any = false;
-        Rect ink;
+        std::vector<Rect> inks;
+        std::vector<bool> heads;
         if (k == 0)
             keep.assign(run.g.size(), true);
         for (size_t j = 0; j < run.g.size(); j++) {
@@ -35592,33 +35695,54 @@ int App::word_want(const std::string& text, const TextStyle& st, uint32_t move, 
             g.y = rg.dy64 >> 6;
             Rect box;
             bool has = fonts_.glyph_box(g.face, r.px, (int)g.gid, box) && !box.empty();
+            bool head = true;
             if (k == 0 && clip && has) {
-                auto seen = [&](fx x, fx s) {
-                    fx lo = x + fx_mul(fx_int(g.x + box.x0), s), hi = x + fx_mul(fx_int(g.x + box.x1), s);
-                    return hi > 0 && lo < fx_int(kPortraitW);
+                auto seen = [&](fx x, fx s, fx cut) {
+                    int64_t lo = x + (int64_t)(g.x + box.x0) * s, hi = x + (int64_t)(g.x + box.x1) * s;
+                    return hi > 0 && lo < cut;
                 };
-                keep[j] = seen(path.x0, path.s0) || seen(path.x1, path.s1);
+                bool a = seen(path.x0, path.s0, path.r0), b = seen(path.x1, path.s1, path.r1);
+                keep[j] = a || b;
+                head = (a && path.s0 >= kOne / 4) || (b && path.s1 >= kOne / 4);
                 if (!keep[j])
                     w.path = path;
             }
             if (j < keep.size() && !keep[j])
                 continue;
-            if (!has) {
-                g.got = true;
-                r.g.push_back(std::move(g));
-                continue;
-            }
-            Rect b{g.x + box.x0, g.y + box.y0, g.x + box.x1, g.y + box.y1};
-            ink = any ? ink.unite(b) : b;
-            any = true;
+            inks.push_back(has ? Rect{g.x + box.x0, g.y + box.y0, g.x + box.x1, g.y + box.y1} : Rect{});
+            heads.push_back(head);
+            g.got = !has;
             r.g.push_back(std::move(g));
         }
-        if (!any)
+        auto fit = [&] {
+            Rect ink;
+            for (const Rect& b : inks)
+                if (!b.empty())
+                    ink = ink.empty() ? b : ink.unite(b);
+            r.pen = -ink.x0 + 1;
+            r.base = -ink.y0 + 1;
+            r.w = ink.x1 - ink.x0 + 2;
+            r.h = ink.y1 - ink.y0 + 2;
+            return !ink.empty();
+        };
+        if (!fit())
             return -1;
-        r.pen = -ink.x0 + 1;
-        r.base = -ink.y0 + 1;
-        r.w = ink.x1 - ink.x0 + 2;
-        r.h = ink.y1 - ink.y0 + 2;
+        while (k == 0 && clip && (size_t)r.w * r.h > kWordArea) {
+            size_t far = inks.size();
+            for (size_t j = 0; j < inks.size(); j++)
+                if (!inks[j].empty() && !heads[j] && (far == inks.size() || inks[j].x0 > inks[far].x0))
+                    far = j;
+            if (far == inks.size())
+                return -1;
+            w.trim = true;
+            w.reach = inks[far].x0;
+            w.path = path;
+            inks.erase(inks.begin() + (long)far);
+            heads.erase(heads.begin() + (long)far);
+            r.g.erase(r.g.begin() + (long)far);
+            if (!fit())
+                return -1;
+        }
         if ((size_t)r.w * r.h > kWordArea)
             return -1;
     }
@@ -35835,14 +35959,34 @@ void App::words_free(uint32_t move)
             w.move = 0;
 }
 
-const MipLayer* App::word_layer(int set, fx s, int& raster)
+int App::word_raster(const WordSet& w, fx s, fx x)
+{
+    bool whole = !w.trim || x + (int64_t)w.reach * s >= fx_int(kPortraitW);
+    return (s >= kOne / 4 && whole) || w.r[1].px == w.r[0].px ? 0 : 1;
+}
+
+fx App::word_x(int g, int64_t t, fx s) const
+{
+    if (g == 0)
+        return move_.at(Part::Word, Prop::X, t);
+    if (g == 1) {
+        fx px = move_.at(Part::Zoom, Prop::PX, t);
+        return px + fx_mul(mv_.zoom_pen - px, s);
+    }
+    fx px = move_.at(Part::LeaveWord, Prop::PX, t);
+    if (px == 0 && move_.at(Part::LeaveWord, Prop::PY, t) == 0)
+        px = mv_.zx;
+    return px + fx_mul(mv_.leave_pen - px, s) + move_.at(Part::LeaveWord, Prop::X, t);
+}
+
+const MipLayer* App::word_layer(int set, fx s, fx x, int& raster)
 {
     if (set < 0)
         return nullptr;
     WordSet& w = words_[(size_t)set];
     if (!w.ready)
         return nullptr;
-    raster = s >= kOne / 4 || w.r[1].px == w.r[0].px ? 0 : 1;
+    raster = word_raster(w, s, x);
     return word_view(w.r[raster]);
 }
 
@@ -37376,7 +37520,8 @@ bool App::row_side(PageId id, const StackEntry& e, MorphSide& s)
     std::string text;
     TextStyle st;
     fx x = 0, y = 0, look = kOne;
-    if (!row_word(id, e.row, text, st, x, y, look) || text != e.row_word)
+    int cut = kPortraitW;
+    if (!row_word(id, e.row, text, st, x, y, look, &cut) || text != e.row_word)
         return false;
     s = MorphSide{};
     s.kind = MorphSide::Kind::Row;
@@ -37385,6 +37530,7 @@ bool App::row_side(PageId id, const StackEntry& e, MorphSide& s)
     s.look = look;
     s.x = x;
     s.y = y;
+    s.cut = fx_int(cut);
     s.row = e.row;
     return true;
 }
@@ -37412,17 +37558,18 @@ bool App::morph_pair(PageId from, PageId to, bool push, MorphSide& a, MorphSide&
             m->st.px = hpx;
         }
     }
-    path = a.x <= b.x ? WordPath{a.x, a.s, b.x, b.s, true} : WordPath{b.x, b.s, a.x, a.s, true};
+    path = a.x <= b.x ? WordPath{a.x, a.s, b.x, b.s, true, a.cut, b.cut}
+                      : WordPath{b.x, b.s, a.x, a.s, true, b.cut, a.cut};
     return true;
 }
 
-bool App::row_word(PageId id, int row, std::string& text, TextStyle& st, fx& x, fx& base, fx& look)
+bool App::row_word(PageId id, int row, std::string& text, TextStyle& st, fx& x, fx& base, fx& look, int* cut)
 {
     Scope scope(page_fit(id), "move");
     if (id == PageId::Settings)
         return settings_.row_word(row, text, st, x, base, look);
     ListView* v = list_view(id);
-    return v && list_row_word(fonts_, *v, row, text, st, x, base, look);
+    return v && list_row_word(fonts_, *v, row, text, st, x, base, look, cut);
 }
 
 void App::hide_row_word(PageId id, int row)
@@ -37466,6 +37613,7 @@ ListView* App::list_view(PageId id)
     switch (id) {
     case PageId::Hub:
     case PageId::Search:
+    case PageId::SearchHits:
     case PageId::Books:
         return &hub_at(id).pane();
     case PageId::Artist:
@@ -37838,7 +37986,7 @@ void App::move_start(MoveKind k, int64_t now)
                 const MorphSide& r = push ? a : b;
                 PageId rp = push ? from : to;
                 std::string text;
-                row_word(rp, r.row, text, m.row_st, m.row_x, m.row_y, m.row_look);
+                row_word(rp, r.row, text, m.row_st, m.row_x, m.row_y, m.row_look, &m.row_right);
                 m.row_text = r.text;
                 m.hide_page = rp;
                 m.hide_row = r.row;
@@ -38729,7 +38877,7 @@ void App::move_ops(Frame& f, int64_t at)
     auto sprite = [&](uint16_t op, uint16_t base, const std::string& text, const TextStyle& st, fx s, fx x, fx y,
                       int a, const WordPath& path, int bottom) {
         int set = word_find(text, st, path), k = 0;
-        const MipLayer* l = word_layer(set, s, k);
+        const MipLayer* l = word_layer(set, s, x, k);
         if (!l)
             return false;
         const WordSet::Raster& r = words_[(size_t)set].r[k];
@@ -38745,7 +38893,12 @@ void App::move_ops(Frame& f, int64_t at)
         o->src = Rect{0, 0, r.w, r.h};
         o->xf = Xform::of(pr);
         o->a = a;
-        o->clip = Rect{0, 0, kPortraitW, std::clamp(bottom, 0, kPortraitH)};
+        fx right = fx_int(base == kMvRowWord ? m.row_right : kPortraitW);
+        if (path.on && path.r0 < fx_int(kPortraitW))
+            right = std::min(right, x + fx_mul(fx_div(path.r0 - path.x0, path.s0), s));
+        if (path.on && path.r1 < fx_int(kPortraitW))
+            right = std::min(right, x + fx_mul(fx_div(path.r1 - path.x1, path.s1), s));
+        o->clip = Rect{0, 0, std::clamp(fx_round(right), 0, kPortraitW), std::clamp(bottom, 0, kPortraitH)};
         o->sample = word_sample;
         o->level = mip_pick(o->src, pr, kMipSwitch);
         return true;
@@ -38761,6 +38914,12 @@ void App::move_ops(Frame& f, int64_t at)
         int bottom = m.arrive_kind == MorphSide::Kind::Row
                          ? m.row_bottom
                          : fx_round(fx_lerp(fx_int(kPortraitH), y + fx_mul(hext, s), header_end ? p : kOne - p));
+        if (header_end && pva > 0) {
+            fx ps = v.at(Part::Pivots, Prop::S, at), oy = v.at(Part::Pivots, Prop::PY, at);
+            bottom = std::min(bottom, fx_round(oy + fx_mul(fx_int(m.pivrow_y) - oy, ps)));
+        } else if (header_end && !pivrow && v.at(Part::Pivots, Prop::A, at) > 0) {
+            bottom = std::min(bottom, std_px(tok::pivotTop) + fx_round(v.at(Part::Pivots, Prop::Y, at)));
+        }
         int wa = alpha256(fx_mul(m.word_look, v.at(Part::Word, Prop::A, at)));
         mv_.arrive_sprite = wa > 0 && sprite(kMoveWord, kMvWord, m.word, m.word_st, s, x, y, wa, m.morph_path, bottom);
     }
@@ -38804,13 +38963,10 @@ void App::move_ops(Frame& f, int64_t at)
             mv_.start_drawn = true;
     }
     if (!m.leave_word.empty() && v.at(Part::LeaveWord, Prop::A, at) > 0) {
-        fx s = v.at(Part::LeaveWord, Prop::S, at), px = v.at(Part::LeaveWord, Prop::PX, at),
-           py = v.at(Part::LeaveWord, Prop::PY, at);
-        if (px == 0 && py == 0) {
-            px = m.zx;
+        fx s = v.at(Part::LeaveWord, Prop::S, at), py = v.at(Part::LeaveWord, Prop::PY, at);
+        if (py == 0 && v.at(Part::LeaveWord, Prop::PX, at) == 0)
             py = m.zy;
-        }
-        fx x = px + fx_mul(m.leave_pen - px, s) + v.at(Part::LeaveWord, Prop::X, at);
+        fx x = word_x(2, at, s);
         fx y = py + fx_mul(m.leave_base - py, s) + v.at(Part::LeaveWord, Prop::Y, at);
         int a = alpha256(fx_mul(m.leave_lit ? tok::alpha_full : header_alpha(m.from), v.at(Part::LeaveWord, Prop::A, at)));
         mv_.leave_sprite =
@@ -38818,9 +38974,9 @@ void App::move_ops(Frame& f, int64_t at)
                    fx_round(y + fx_mul(hext, s)));
     }
     if (!m.zoom.empty() && v.at(Part::Zoom, Prop::A, at) > 0 && v.at(Part::Header, Prop::A, at) <= 0) {
-        fx s = v.at(Part::Zoom, Prop::S, at), px = v.at(Part::Zoom, Prop::PX, at), py = v.at(Part::Zoom, Prop::PY, at);
+        fx s = v.at(Part::Zoom, Prop::S, at), py = v.at(Part::Zoom, Prop::PY, at);
         fx y = py + fx_mul(m.zoom_base - py, s);
-        sprite(kMoveZoom, kMvZoom, m.zoom, m.zoom_st, s, px + fx_mul(m.zoom_pen - px, s), y,
+        sprite(kMoveZoom, kMvZoom, m.zoom, m.zoom_st, s, word_x(1, at, s), y,
                alpha256(fx_mul(header_alpha(m.to), v.at(Part::Zoom, Prop::A, at))), m.zoom_path,
                fx_round(y + fx_mul(hext, s)));
     }
@@ -39426,6 +39582,7 @@ void App::albcol_hide_clear()
     artist_.hide_tile(kNone);
     hub_.hide_tile(kNone);
     search_hub_.hide_tile(kNone);
+    hits_hub_.hide_tile(kNone);
     books_hub_.hide_tile(kNone);
 }
 
@@ -42605,7 +42762,7 @@ std::string App::kb_key(const KbRequest& r, bool toast, fx bottom)
 
 std::string App::search_open_word() const
 {
-    if (search_query_.empty())
+    if (search_query_.empty() || search_clear_)
         return {};
     std::shared_ptr<const SearchHits> h = search_hits(search_query_);
     return h ? search_word(*h) : std::string();
@@ -42616,7 +42773,7 @@ KbRequest App::search_request() const
     KbRequest r;
     r.target = KbTarget::Search;
     r.title = "search";
-    r.initial = search_query_;
+    r.initial = search_clear_ ? std::string() : search_query_;
     r.max = kSearchMaxBytes;
     return r;
 }
@@ -42745,7 +42902,7 @@ void App::jump_coming(int64_t now)
     else
         hub_at(top()).sections(avail);
     int section = col ? albcol_.focus_section() : hub_at(top()).focus_section();
-    bool search = top() != PageId::Books && !(col && albcol_.books());
+    bool search = top() != PageId::Books && top() != PageId::SearchHits && !(col && albcol_.books());
     if (jrest_on_ && jrest_page_ == top() && jrest_focus_ == section && jump_key_of(avail, search) == jcontent_key_)
         return;
     JumpGrid g = jump_;
@@ -43360,6 +43517,7 @@ void App::close_card_overlays(int64_t now)
     if (search) {
         kbd_.close();
         search_due_ = -1;
+        search_push_ = false;
     }
     adjust_close(false, now);
     close_value_sheet(false, true, now);
@@ -43450,6 +43608,7 @@ void App::apply_library(int64_t now)
     pending_artists_.reset();
     hub_.set_artists(artists_, now, false);
     search_hub_.set_artists(artists_, now, false);
+    hits_hub_.set_artists(artists_, now, false);
     artist_.set_artists(artists_, now, false);
     hub_.set_library(pending_, now, std::move(pending_folders_));
     if (books_on())
@@ -43579,6 +43738,7 @@ void App::artists_changed(int64_t now)
     rt_give();
     hub_.set_artists(artists_, now);
     search_hub_.set_artists(artists_, now);
+    hits_hub_.set_artists(artists_, now);
     artist_.set_artists(artists_, now, in_stack(PageId::Artist));
     if (!artists_ && hub_.library()) {
         uint64_t various = artist_key(*hub_.library(), kVariousRow);
@@ -44843,6 +45003,7 @@ const Chrome* App::page_chrome(PageId id) const
     switch (id) {
     case PageId::Hub:
     case PageId::Search:
+    case PageId::SearchHits:
     case PageId::Books:
         return &hub_at(id).chrome();
     case PageId::Artist:
@@ -44888,6 +45049,7 @@ bool App::switch_pivot_of(PageId id, int d, int64_t now, bool loop)
     switch (id) {
     case PageId::Hub:
     case PageId::Search:
+    case PageId::SearchHits:
     case PageId::Books:
         hub_at(id).switch_pivot(step(hub_at(id).pivot(), hub_at(id).pivots()), now, d);
         break;
@@ -45350,8 +45512,9 @@ uint32_t App::twin_why() const
 
 void App::drop_unpress()
 {
-    for (PageId id : {PageId::Hub, PageId::Search, PageId::Books, PageId::Artist, PageId::History, PageId::Eq,
-                      PageId::Bt, PageId::UsbDac, PageId::Settings, PageId::Wifi, PageId::Service, PageId::SvcArtist})
+    for (PageId id : {PageId::Hub, PageId::Search, PageId::SearchHits, PageId::Books, PageId::Artist, PageId::History,
+                      PageId::Eq, PageId::Bt, PageId::UsbDac, PageId::Settings, PageId::Wifi, PageId::Service,
+                      PageId::SvcArtist})
         with_pivot_page(id, [](auto& pg) { pg.drop_unpress(); });
 }
 
@@ -46539,6 +46702,7 @@ ArtCells* App::page_art(PageId id)
     switch (id) {
     case PageId::Hub:
     case PageId::Search:
+    case PageId::SearchHits:
     case PageId::Books:
         return &hub_at(id).art_cells();
     case PageId::Artist:
@@ -49331,6 +49495,7 @@ bool App::swipe_can_act(Swipe s) const
     switch (top()) {
     case PageId::Hub:
     case PageId::Search:
+    case PageId::SearchHits:
     case PageId::Books:
         n = hub_at(top()).pivots();
         break;
@@ -50927,16 +51092,17 @@ void App::open_settings_page(int64_t now)
 void App::open_search_page(int64_t now)
 {
     PageId mode = jump_mode();
-    if (jump_blocked(PageId::Search)) {
+    PageId to = in_stack(PageId::SearchHits) ? PageId::SearchHits : PageId::Search;
+    if (jump_blocked(to)) {
         guard_leave(mode, GuardGo::Search, now);
         return;
     }
-    search_kbd_ = true;
+    search_kbd_ = to == PageId::Search;
     if (!in_stack(PageId::Search)) {
         run_search(now);
         search_hub_.open_first(now, search_carry());
     }
-    pd_page(PageId::Search, now);
+    pd_page(to, now);
     if (mode == PageId::UsbDac && phase_ == Phase::PageExit && !popping_)
         leave_mode_page(PageId::UsbDac);
 }
@@ -51001,6 +51167,7 @@ void App::nav_layout()
     set_content_bottom(b);
     hub_.set_bottom(b);
     search_hub_.set_bottom(b);
+    hits_hub_.set_bottom(b);
     books_hub_.set_bottom(b);
     for (DetailPage* pg :
          std::initializer_list<DetailPage*>{&artist_, &album_, &albcol_, &queue_, &playlists_, &list_page_, &history_,
@@ -51033,7 +51200,7 @@ unsigned App::nav_set_of(bool home, PageId id) const
         live = id != PageId::Bt && prefs().bt_radio;
         break;
     case NavButton::Search:
-        live = id != PageId::Search;
+        live = id != PageId::Search && id != PageId::SearchHits;
         break;
     case NavButton::Settings:
         live = id != PageId::Settings;

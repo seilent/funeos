@@ -266,8 +266,8 @@ EOF
                 hook_kernel entry "$dir/fw/$f/cut/second" "$t/fw/$f"
                 read -r want size <<< "$(hook_kernel fv "$f" dtb)"
                 python3 - "$out/boot-$f.img" "$s" "$dir/fw/$f/cut/kernel" "$dir/fw/$f/cut/second" "$dir/ramdisk.img" "$boot_max" \
-                    "$t/fw/$f/entry" "$want" "$size" "$f" "$repo/build/dx160/logo.bmp.gz" "$(hook_kernel kv logo)" <<'EOF' ||
-                    die "boot-$f.img check failed"
+                    "$t/fw/$f/entry" "$want" "$size" "$f" "$repo/build/dx160/logo.bmp.gz" \
+                    "$(hook_kernel kv logo)" <<'EOF' || die "boot-$f.img check failed"
 import gzip, hashlib, struct, sys
 img, stock, kern, sec, rd, cap, ent, dsha, dsize, fw, gz, lmd5 = sys.argv[1:13]
 b = open(img, "rb").read()

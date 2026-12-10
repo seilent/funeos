@@ -166,10 +166,11 @@ constexpr MvDeckSet kTapeDecks[] = {
     {MvRole::Outro, {kTapeOutro, kTapeOutro}, kTapeOutroLines, 1, MvStep::Block, kMvAny, kMvAny, false, true, 0},
 };
 
-constexpr MvEvent tape_card(MvMark at, MvRole role, int32_t dur_ms)
+constexpr MvEvent tape_card(MvMark at, MvRole role)
 {
     MvEvent e{MvEvKind::Fill, MvEvGroup::Under, at};
-    e.dur_ms = dur_ms;
+    e.dur_ms = 1600;
+    e.shown = true;
     e.a = kOne;
     e.b = kOne;
     e.rgb = kTapeCard;
@@ -225,11 +226,11 @@ constexpr MvPart kTapeSpotIn = {MvPlace::Home, mv_fr(0.45), mv_fr(0.35)},
                  kTapeSpotOn = {MvPlace::Home, kHalf, mv_fr(0.45)};
 
 constexpr MvEvent kTapeEvents[] = {
-    tape_card(MvMark::LineStart, MvRole::Intro, 420),
-    tape_card(MvMark::Change, MvRole::Intro, 600),
-    tape_card(MvMark::Change, MvRole::Verse, 600),
-    tape_card(MvMark::Change, MvRole::Chorus, 600),
-    tape_card(MvMark::Change, MvRole::Bridge, 600),
+    tape_card(MvMark::LineStart, MvRole::Intro),
+    tape_card(MvMark::Change, MvRole::Intro),
+    tape_card(MvMark::Change, MvRole::Verse),
+    tape_card(MvMark::Change, MvRole::Chorus),
+    tape_card(MvMark::Change, MvRole::Bridge),
     tape_bars(),
     {MvEvKind::Fill, MvEvGroup::Over, MvMark::Entry, 0, 0, 1250, (uint8_t)Curve::EaseIn, mv_fr(0.8), 0, kTapeRed},
     {MvEvKind::Fill, MvEvGroup::Over, MvMark::Entry, 0, 0, 420, 0, kOne, 0, 0xffffff},

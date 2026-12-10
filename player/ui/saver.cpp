@@ -9817,6 +9817,28 @@ void Saver::mv_cues(MvPlan& p)
         auto group = [](MvRole r) {
             return r == MvRole::Tail ? MvRole::Chorus : r == MvRole::PreEnd ? MvRole::Pre : r;
         };
+        auto shown_end = [&](size_t i) {
+            int64_t to = mv_off_at(p, (int)i) + mv_out(p, (int)i);
+            for (size_t n = i + 1; n < p.lines.size(); n++)
+                if (!p.lines[n].blank) {
+                    to = std::min(to, p.lines[n].ms);
+                    break;
+                }
+            return to + ev.tail_ms;
+        };
+        bool card = ev.shown && ev.dur_ms > 0;
+        auto opens = [&](size_t i) {
+            return std::any_of(p.runs.begin(), p.runs.end(), [i](const std::vector<int>& r) { return r[0] == (int)i; });
+        };
+        auto hold = [&](size_t i, int64_t end) {
+            MvCue& c = p.cues.back();
+            c.to = std::max(c.to, end);
+            for (const std::vector<int>& r : p.runs)
+                if (r[0] > (int)i)
+                    c.to = std::min(c.to, p.lines[(size_t)r[0]].ms);
+            if (c.to >= end)
+                p.lines[i].carded = std::max(p.lines[i].carded, end);
+        };
         switch (ev.at) {
         case MvMark::TrackStart:
             add(0, -1, 0);
@@ -9867,24 +9889,19 @@ void Saver::mv_cues(MvPlan& p)
                 for (size_t q = p.cues.size(); ev.dur_ms < 0 && !ev.each && q-- > 0 && !last;)
                     if (p.cues[q].ev == e)
                         last = &p.cues[q];
-                int64_t to = l.ms + (ev.sung ? l.sung : l.hold) + ev.tail_ms;
-                if (ev.shown) {
-                    to = mv_off_at(p, (int)i) + mv_out(p, (int)i);
-                    for (size_t n = i + 1; n < p.lines.size(); n++)
-                        if (!p.lines[n].blank) {
-                            to = std::min(to, p.lines[n].ms);
-                            break;
-                        }
-                    to += ev.tail_ms;
-                }
+                int64_t to = ev.shown ? shown_end(i) : l.ms + (ev.sung ? l.sung : l.hold) + ev.tail_ms;
                 if (last && l.ms + ev.offset_ms - last->to < mv_gap_ms(k)) {
                     last->to = to;
                     continue;
                 }
+                if (card && opens(i))
+                    continue;
                 size_t before = p.cues.size();
                 add(l.ms, (int)i, l.run);
                 if (ev.dur_ms < 0 && p.cues.size() > before)
                     p.cues.back().to = to;
+                if (card && p.cues.size() > before)
+                    hold(i, to);
             }
             break;
         case MvMark::Change:
@@ -9893,9 +9910,11 @@ void Saver::mv_cues(MvPlan& p)
                 if (l.blank)
                     continue;
                 if (prev != SIZE_MAX && group(p.lines[prev].role) != group(l.role) &&
-                    (ev.role == MvRole::Count || group(p.lines[prev].role) == group(ev.role))) {
+                    (ev.role == MvRole::Count || group(p.lines[prev].role) == group(ev.role)) && !(card && opens(i))) {
                     size_t before = p.cues.size();
                     add(l.ms, (int)i, l.run);
+                    if (card && p.cues.size() > before)
+                        hold(i, shown_end(i));
                     if (ev.dur_ms < 0 && ev.role != MvRole::Count && p.cues.size() > before) {
                         p.cues.back().to = -1;
                         for (size_t x = i + 1; x < p.lines.size() && p.cues.back().to < 0; x++)
@@ -11623,7 +11642,7 @@ int64_t Saver::mv_cut_in(const std::shared_ptr<const MvPlan>& p, int i) const
         return -1;
     const std::vector<MvTake>& t = mv_takes(p);
     int k = mv_take_of(p, b->ms);
-    return k >= 0 && t[(size_t)k].block == (int)(b - q.blocks.begin()) ? t[(size_t)k].at : -1;
+    return k >= 0 && t[(size_t)k].block == (int)(b - q.blocks.begin()) ? std::max(t[(size_t)k].at, l.carded) : -1;
 }
 
 int Saver::mv_take_of(const std::shared_ptr<const MvPlan>& p, int64_t ms) const

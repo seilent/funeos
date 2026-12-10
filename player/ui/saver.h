@@ -225,6 +225,7 @@ public:
         int main = -1, sub = -1, tr = -1, ruby = -1, pair = -1, tall = 0, low = 0, units = 0;
         MvKind kind = MvKind::Small;
         bool chorus = false, entry = false, gap = false, blank = true, cut = false, half = false, shot = false;
+        int64_t carded = -1;
         MvRole role = MvRole::Count;
         int run = 0, index = -1, span = -1, part_first = -1, part_last = -1;
         uint8_t layout = 0, deck = kMvNone, part = 0, parts = 1;

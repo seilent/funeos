@@ -309,7 +309,7 @@ constexpr bool mv_valid(const MvLook& k)
             return false;
     for (uint16_t e = 0; e < k.n_events; e++) {
         const MvEvent& v = k.events[e];
-        if (v.pre_span && !v.lead)
+        if ((v.pre_span && !v.lead) || (v.shown && v.at == MvMark::Change && v.dur_ms <= 0))
             return false;
         if (!id(v.layout) || !id(v.word) ||
             ((v.kind == MvEvKind::Sprite || v.kind == MvEvKind::Prism) && v.sprite >= k.n_sprites) ||

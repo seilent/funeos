@@ -35,6 +35,20 @@ card_holds() {
     }
 }
 
+card_adbd() {
+    local n u x
+    case $(ls -l "$1/exe" 2> /dev/null) in
+        *" -> /usr/bin/adbd" | *" -> /sbin/adbd") ;;
+        *) return 1 ;;
+    esac
+    u=
+    while read -r n u x; do
+        [ "$n" = Uid: ] && break
+        u=
+    done 2> /dev/null < "$1/status"
+    [ "$u" = 0 ]
+}
+
 card_holders() {
     local m=$1 at=$2 skip=" 1 ${3:-} " p f c s
     p=$$
@@ -54,7 +68,7 @@ card_holders() {
         case $skip in *" $p "*) continue ;; esac
         c=
         read -r c 2> /dev/null < "$f/comm"
-        [ "$c" != adbd ] || continue
+        [ "$c" != adbd ] || ! card_adbd "$f" || continue
         card_holds "$p" "$m" "$at" || continue
         s=$(card_start "$p" "$at")
         echo "$p ${s:-?} ${c:-?}"

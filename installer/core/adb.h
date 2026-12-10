@@ -23,7 +23,7 @@ using Sink = std::function<bool(const uint8_t*, size_t)>;
 using Source = std::function<bool(std::string&)>;
 using Stop = std::function<bool()>;
 
-constexpr uint64_t adb_rate_ms(uint64_t idle_ms, uint64_t bytes) { return idle_ms + bytes * 1000 / kAdbFloorRate; }
+constexpr uint64_t adb_rate_ms(uint64_t idle_ms, uint64_t bytes) { return idle_ms + bytes / (kAdbFloorRate / 1000); }
 
 struct AdbMsg {
     uint32_t cmd = 0, arg0 = 0, arg1 = 0;

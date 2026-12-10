@@ -16,7 +16,7 @@
 namespace fd::inst {
 
 constexpr const char* kSdcard = "/sdcard";
-constexpr uint64_t kPartChunk = 64ull << 20, kDumpIdleMs = 120000;
+constexpr uint64_t kPartChunk = 64ull << 20, kDumpIdleMs = 120000, kFileMax = 1ull << 40;
 
 std::string safe_name(const std::string& name);
 size_t utf8_at(const std::string& s, size_t i, uint32_t& cp);

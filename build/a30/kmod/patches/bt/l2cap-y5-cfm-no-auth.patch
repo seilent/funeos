@@ -8,9 +8,8 @@ the authentication failed, while one deferred and still in BT_CONNECT2 got SEC_B
 
 CVE: none
 Upstream: none
-Taken from: none, our own fix, written beside the V1 and R1 form,
- kernel/patches/0078-Bluetooth-L2CAP-Keep-a-channel-pending-on-a-security-confirm-without-authentication.patch at
- 602ef058de on branch v1r1-l2cap-cves, whose number may change
+Taken from: none, our own fix, written beside the V1 and R1 form, "Bluetooth: L2CAP: Keep a channel pending on a
+ security confirm without authentication", which tests HCI_CONN_AUTH and HCI_CONN_ENCRYPT
 Dropped: none
 Changes: our own fix, as no upstream, 4.4.y or CIP commit makes this check and no CNA record names it. This tree tests
  HCI_LM_AUTH and HCI_LM_ENCRYPT in hcon->link_mode (l2cap_core.c:6778-6781) where 4.4 tests HCI_CONN_AUTH and

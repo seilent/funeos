@@ -15,13 +15,13 @@ Changes: our own fix, as no upstream, 4.4.y or CIP commit closes it and no CNA r
  carries BT_SK_DEFER_PEND from l2cap_sock_new_connection_cb (l2cap_sock.c:990) until l2cap_sock_defer_cb clears it
  (:1139). bt_accept_dequeue (af_bluetooth.c:218-222) steps over such a child under a listener with deferred setup
  before it takes the child's lock, but for one that is BT_CONNECTED or BT_CLOSED, and holds it in every state but
- BT_CONNECTED (:233-235), so one left in BT_DISCONN after a failed check (l2cap_core.c:6806) is not handed out. Both
+ BT_CONNECTED (:233-235), so one left in BT_DISCONN after a failed check (l2cap_core.c:6814) is not handed out. Both
  new_connection callers set the child's state before they release the parent's lock (l2cap_core.c:3873 to :3944,
  :1420 to :1439), so no child is seen in BT_OPEN here. The cleanup calls with no newsock still walk every child.
  RFCOMM and SCO children never carry the bit, so their deferred accept hands out its children as before. In this
  tree new_connection_cb runs under its caller's lock_sock of the parent (l2cap_core.c:3873, :1420), and defer_cb
  takes no socket lock of its own: each defer call runs under its caller's lock, the child's in l2cap_conn_start
- (:1322, the call at :1328) and l2cap_security_cfm (:6792, the call at :6799), the parent's in l2cap_connect (:3873,
+ (:1322, the call at :1328) and l2cap_security_cfm (:6800, the call at :6807), the parent's in l2cap_connect (:3873,
  the call at :3917), and the locked second test in bt_accept_dequeue relies on those locks. l2cap_connect's AMP
  branch is inline (:3923) and stays off while enable_hs is off.
 Needs: l2cap-9a-signal-rsp-state.patch (CVE-2026-99794, upstream 6320736af7dc, the V1 and R1 0068) for its effect:

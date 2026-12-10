@@ -253,59 +253,7 @@ const char* kFsStripMixX = "precision mediump float;\n"
                            "  vec4 u = texture2D(s1, clamp(v1, c1.xy, c1.zw)); u.a = max(u.a, opq.y);\n"
                            "  vec4 c = (u + t * (1.0 - u.a)) * a; gl_FragColor = vec4(c.rgb, c.a * k); }\n";
 
-const char* kFsMixUni = "uniform sampler2D s0;\n"
-                        "uniform sampler2D s1;\n"
-                        "uniform sampler2D s2;\n"
-                        "uniform float a;\n"
-                        "uniform float k;\n"
-                        "uniform vec4 c0;\n"
-                        "uniform vec4 c1;\n"
-                        "uniform vec4 col;\n"
-                        "uniform vec4 mx;\n"
-                        "varying highp vec2 v0;\n"
-                        "varying highp vec2 v1;\n";
-
-const char* kFsMixInt = "vec3 q(vec4 t) { return floor(t.rgb * 255.0 + 0.5); }\n"
-                        "vec3 mixq(vec3 d, vec3 s, float w) { return d + floor((s - d) * w / 256.0); }\n"
-                        "vec4 outq(vec3 v, float k) { return vec4(v / 255.0, k); }\n";
-
-const char* kFsMixFloat = "vec3 q(vec4 t) { return t.rgb; }\n"
-                          "vec3 mixq(vec3 d, vec3 s, float w) { return mix(d, s, w / 256.0); }\n"
-                          "vec4 outq(vec3 v, float k) { return vec4(v, k); }\n";
-
-const char* kFsMixMain = "void main() { vec3 v = q(texture2D(s0, clamp(v0, c0.xy, c0.zw)));\n"
-                         "  v = mixq(v, q(texture2D(s1, clamp(v1, c1.xy, c1.zw))), mx.x);\n";
-
-const char* kFsMixThird = "  v = mixq(v, q(texture2D(s2, clamp(v1, c1.xy, c1.zw))), mx.y);\n";
-
-const char* kFsMixTail = "  v = mixq(v, q(col), mx.z);\n"
-                         "  gl_FragColor = outq(v, a * k); }\n";
-
-const char* kFsMixTwo = "  float w = 1.0 - mx.z / 256.0;\n"
-                        "  gl_FragColor = vec4(v * w, w * k); }\n";
-
-const char* kFsMixOne = "void main() { vec3 v = q(texture2D(s2, clamp(v1, c1.xy, c1.zw)));\n"
-                        "  v = mixq(v, q(col), mx.z);\n"
-                        "  float w = mx.y / 256.0;\n"
-                        "  gl_FragColor = vec4(v * w, w * k); }\n";
-
-const char* kVsList = "attribute vec2 p;\n"
-                      "attribute vec2 t;\n"
-                      "uniform mat4 m;\n"
-                      "varying highp vec2 v0;\n"
-                      "void main() { gl_Position = m * vec4(p, 0.0, 1.0); v0 = t; }\n";
-
-const char* kFsList = FRAG("uniform sampler2D s0;\n"
-                           "uniform vec4 col;\n"
-                           "uniform float a;\n"
-                           "uniform float k;\n"
-                           "uniform vec4 sel;\n"
-                           "varying highp vec2 v0;\n"
-                           "void main() { float c = dot(texture2D(s0, v0), sel) * a;\n"
-                           "  gl_FragColor = vec4(col.rgb * c, c * k); }\n");
-
 const float kQuad[] = {0, 0, 1, 0, 0, 1, 1, 1};
-const float kIdent[] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 
 constexpr size_t kOwnRoom = 28672;
 constexpr size_t kSayRoom = 4096;
@@ -471,7 +419,7 @@ ssize_t recv_msg(void* m, size_t cap, int* fd)
 struct Prog {
     GLuint id = 0;
     GLint p = -1, m = -1, col = -1, k = -1, a = -1, s0 = -1, s1 = -1, s2 = -1, st0 = -1, st1 = -1, c0 = -1, c1 = -1,
-          sel = -1, mx = -1, t = -1, st2 = -1, c2 = -1, scr = -1, wt = -1, opq = -1, ex = -1;
+          sel = -1, st2 = -1, c2 = -1, scr = -1, wt = -1, opq = -1, ex = -1;
 };
 
 struct Buf {
@@ -490,15 +438,12 @@ struct Gpu {
     Gl gl{};
     EGLDisplay dpy = nullptr;
     EGLContext ctx = nullptr;
-    Prog fill, tex, expo, strip, cover, ground, box, scrim, mix, mix2, mix3, mix1, list, mixn[3];
-    bool strip_on = true, snap_on = true, mix_probe = false, own_tex = false, no_clear = false, slot_read = false;
+    Prog fill, tex, expo, strip, cover, ground, box, scrim, mix, mixn[3];
+    bool strip_on = true, snap_on = true, own_tex = false, no_clear = false, slot_read = false;
     int draw_time = 0, timed = 0, frame_time = 0, frame_lines = 0, tail_lines = 0;
     GLint max_tex = 0;
     std::vector<double> draw_us;
-    int mix_form = 0;
     Buf mixh;
-    int list_tile = 0;
-    std::vector<float> list_v;
     float lin_off = fd::kGlLinOff, tie = 0, vw = 0, vh = 0;
     std::map<uint32_t, Buf> bufs;
     GLuint prog = 0, unit_tex[kUnits] = {};
@@ -604,9 +549,7 @@ Prog make_prog(Gl& gl, const char* fs, const char* vs = kVs)
     p.wt = gl.GetUniformLocation(p.id, "wt");
     p.opq = gl.GetUniformLocation(p.id, "opq");
     p.sel = gl.GetUniformLocation(p.id, "sel");
-    p.mx = gl.GetUniformLocation(p.id, "mx");
     p.ex = gl.GetUniformLocation(p.id, "ex");
-    p.t = gl.GetAttribLocation(p.id, "t");
     if (p.p < 0 || p.m < 0 || p.k < 0)
         init_fail(gp::kErrGl, "program locations");
     gl.UseProgram(p.id);
@@ -700,7 +643,7 @@ const Prog& prog_of(Gpu& g, const GlDraw& d)
     case GlOp::ScrimMix:
         return g.scrim;
     case GlOp::StripMix:
-        return !g.mix_probe ? g.mix : d.m[8] > 0 && g.mix_form != 5 ? g.mix3 : g.mix2;
+        return g.mix;
     case GlOp::Strip:
         if (g.strip_on && d.filter == GlFilter::Nearest && d.fmt == fd::GlFmt::Opaque)
             return g.strip;
@@ -765,47 +708,6 @@ void own_copy(Gpu& g, Buf& b)
     g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
-void draw_list(Gpu& g, const GlDraw& d)
-{
-    const Prog& p = g.list;
-    use(g, p);
-    Buf& b = g.bufs[d.src[0]];
-    bind_unit(g, 0, b, GL_NEAREST);
-    float x0 = (d.m[12] + 1) * g.vw / 2, y0 = (d.m[13] + 1) * g.vh / 2, w = d.m[0] * g.vw / 2, h = d.m[5] * g.vh / 2;
-    const fd::GlRect& s = d.sub[0];
-    int t = g.list_tile;
-    g.list_v.clear();
-    for (int ty = 0; ty < (int)h; ty += t)
-        for (int tx = 0; tx < (int)w; tx += t) {
-            float ax = x0 + tx, ay = y0 + ty, bx = std::min(x0 + w, ax + t), by = std::min(y0 + h, ay + t);
-            float u0 = (s.x0 + tx) / (float)b.w, v0 = (s.y0 + ty) / (float)b.h;
-            float u1 = (s.x0 + tx + (bx - ax)) / (float)b.w, v1 = (s.y0 + ty + (by - ay)) / (float)b.h;
-            const float c[6][4] = {{ax, ay, u0, v0}, {bx, ay, u1, v0}, {ax, by, u0, v1},
-                                   {bx, ay, u1, v0}, {bx, by, u1, v1}, {ax, by, u0, v1}};
-            for (const auto& q : c) {
-                g.list_v.push_back(2 * q[0] / g.vw - 1);
-                g.list_v.push_back(2 * q[1] / g.vh - 1);
-                g.list_v.push_back(q[2]);
-                g.list_v.push_back(q[3]);
-            }
-        }
-    if (g.list_v.empty())
-        return;
-    g.gl.UniformMatrix4fv(p.m, 1, 0, kIdent);
-    g.gl.Uniform1f(p.k, 1);
-    g.gl.Uniform1f(p.a, d.alpha / (float)fd::kGlAlphaOne);
-    g.gl.Uniform4f(p.col, (d.color >> 16 & 0xFF) / 255.0f, (d.color >> 8 & 0xFF) / 255.0f, (d.color & 0xFF) / 255.0f,
-                   (d.color >> 24) / 255.0f);
-    int lane = fd::gl_lane(d.fmt);
-    g.gl.Uniform4f(p.sel, lane == 0, lane == 1, lane == 2, lane == 3);
-    g.gl.VertexAttribPointer((GLuint)p.p, 2, GL_FLOAT, 0, 16, g.list_v.data());
-    g.gl.VertexAttribPointer((GLuint)p.t, 2, GL_FLOAT, 0, 16, g.list_v.data() + 2);
-    g.gl.EnableVertexAttribArray((GLuint)p.t);
-    blend(g, true);
-    g.gl.DrawArrays(GL_TRIANGLES, 0, (GLsizei)(g.list_v.size() / 4));
-    g.prog = 0;
-}
-
 void draw_box(Gpu& g, const GlDraw& d)
 {
     const Prog& p = g.box;
@@ -826,14 +728,8 @@ void draw(Gpu& g, const GlDraw& d)
         draw_box(g, d);
         return;
     }
-    if (g.list_tile > 0 && d.op == GlOp::Quad && fd::gl_lane(d.fmt) >= 0 && aligned(d.m) && g.vw > 0 &&
-        d.m[0] > 0 && d.m[5] > 0) {
-        draw_list(g, d);
-        return;
-    }
     const Prog& p = prog_of(g, d);
-    bool two = g.mix_form == 5 && d.op == GlOp::StripMix;
-    bool on = blend_of(d) || two;
+    bool on = blend_of(d);
     float a = d.alpha / (float)fd::kGlAlphaOne;
     use(g, p);
     float m[16];
@@ -883,10 +779,6 @@ void draw(Gpu& g, const GlDraw& d)
             }
             tap_rect(g, k ? q.c1 : q.c0, b, fd::gl_tap(d, k), d.filter == GlFilter::Linear || snap);
         }
-        if (&q == &g.mix3)
-            bind_unit(g, 2, g.bufs[(uint32_t)d.m[8]], f);
-        if (q.mx >= 0)
-            g.gl.Uniform4f(q.mx, d.m[9], d.m[11], (float)d.alpha, 0);
         if (q.ex >= 0)
             g.gl.Uniform4f(q.ex, d.gain / (float)fd::kGlAlphaOne, (float)d.lift, 0, 0);
         if constexpr (!fd::board::kGlFragHigh)
@@ -899,12 +791,6 @@ void draw(Gpu& g, const GlDraw& d)
     };
     setup(p);
     blend(g, on);
-    g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-    if (!two || d.m[8] <= 0)
-        return;
-    use(g, g.mix1);
-    setup(g.mix1);
-    bind_unit(g, 2, g.bufs[(uint32_t)d.m[8]], f);
     g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
@@ -1291,41 +1177,6 @@ void up(Gpu& g)
     if (const char* t = getenv("FUNEOS_GL_TIE")) {
         g.tie = (float)atoi(t) / 4096.0f;
         say("FUNEOS_GL_TIE %d/4096 texel", atoi(t));
-    }
-    g.mix_probe = getenv("FUNEOS_GL_MIXPROBE") != nullptr;
-    if (g.mix_probe) {
-        int form = atoi(getenv("FUNEOS_GL_MIXPROBE"));
-        g.mix_form = form;
-        bool medium = form == 3 || form == 4, flt = form == 2 || form == 4 || form == 5;
-        if constexpr (!fd::board::kGlFragHigh)
-            if (!flt)
-                init_fail(gp::kErrSetup, "FUNEOS_GL_MIXPROBE %d mixes integers past binary16, not a mediump form",
-                          form);
-        std::string prec = medium ? "precision mediump float;\n" : FRAG("");
-        std::string head = prec + kFsMixUni + (flt ? kFsMixFloat : kFsMixInt) + kFsMixMain;
-        std::string two = head + (form == 5 ? kFsMixTwo : kFsMixTail);
-        std::string three = head + kFsMixThird + kFsMixTail;
-        std::string one = prec + kFsMixUni + kFsMixFloat + kFsMixOne;
-        g.mix2 = make_prog(g.gl, two.c_str());
-        g.mix3 = make_prog(g.gl, three.c_str());
-        g.mix1 = make_prog(g.gl, one.c_str());
-        if (g.mix2.mx < 0 || g.mix3.mx < 0 || g.mix3.s2 < 0 || g.mix2.st1 < 0 || g.mix3.st1 < 0 || g.mix1.s2 < 0 ||
-            g.mix1.st1 < 0 || g.mix1.mx < 0)
-            init_fail(gp::kErrGl, "program locations");
-        if (form == 5)
-            say("FUNEOS_GL_MIXPROBE 5, StripMix draws run the two fetch float mix probe, the dim through the blend "
-                "against the ground clear, m[8] the third source in a one fetch pass blended at m[11]");
-        else
-            say("FUNEOS_GL_MIXPROBE %d, StripMix draws run the %s %s mix probe, m[8] the third source, m[9] and m[11] "
-                "the alphas, alpha the dim", form, flt ? "float" : "integer", medium ? "mediump" : "highp");
-    }
-    if (const char* lt = getenv("FUNEOS_GL_QUADLIST")) {
-        g.list_tile = std::clamp(atoi(lt), 0, 1024);
-        g.list = make_prog(g.gl, kFsList, kVsList);
-        if (g.list.t < 0 || g.list.sel < 0 || g.list.col < 0 || g.list.a < 0 || g.list.s0 < 0)
-            init_fail(gp::kErrGl, "program locations");
-        say("FUNEOS_GL_QUADLIST %d, lane Quad draws run as one triangle list of %d px tiles", g.list_tile,
-            g.list_tile);
     }
     if (const char* dt = getenv("FUNEOS_GL_DRAWTIME")) {
         g.draw_time = std::clamp(atoi(dt), 1, 1000);
@@ -1812,23 +1663,6 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         bad("slot read", f.type, (ssize_t)n);
     std::set<uint32_t> fresh;
     gp::rebinds(c, [&](uint32_t id) { fresh.insert(id); });
-    for (uint32_t i = 0; g.mix_probe && i < c.count; i++) {
-        const GlDraw& d = c.draws[i];
-        if (d.op != GlOp::StripMix)
-            continue;
-        if (!(d.m[9] >= 0 && d.m[9] <= 256 && d.m[11] >= 0 && d.m[11] <= 256 && d.m[8] >= 0))
-            bad("mix probe alphas", f.type, (ssize_t)n);
-        if (d.m[8] == 0)
-            continue;
-        auto s = g.bufs.find((uint32_t)d.m[8]);
-        const Buf& b1 = g.bufs[d.src[1]];
-        if (d.m[8] != std::floor(d.m[8]) || d.m[8] > 1e6f || s == g.bufs.end() || s->first == c.target ||
-            (s->second.role != gp::Role::Layer && s->second.role != gp::Role::Group) || s->second.w != b1.w ||
-            s->second.h != b1.h)
-            bad("mix probe source", f.type, (ssize_t)n);
-        if (d.dirty >> 1 & 1)
-            fresh.insert(s->first);
-    }
     if constexpr (kUp)
         upload(g, (const unsigned char*)&f + gp::frame_bytes(f.cmd.count));
     else

@@ -1,0 +1,186 @@
+l2cap_sock_shutdown waits for the ERTM acknowledgements, for 10 s at most, and for the linger time holding only the
+socket lock, and takes conn->chan_lock and the channel lock only around l2cap_chan_close. Before, it held both across
+__l2cap_wait_ack, whose loop ended only on the last acknowledgement, a deleted channel, a signal or a socket error, and
+across the linger wait, while the acknowledgement, the disconnect response, the retransmission and monitor timers and
+l2cap_conn_del each needed one of those locks: a peer that stopped acknowledging an ERTM channel the unit was closing
+held the receive work, and every L2CAP frame behind it, until the closing task took a signal, and a socket with
+SO_LINGER held it for its linger time.
+A backport of upstream commits 2baea85dec1aebe0b100d4836dee8bcf29a51e94, "Bluetooth: L2CAP ERTM shutdown protect sk and
+chan", f65468f6e26c3bd05e642e10e80a485b99b7de05, "Bluetooth: Make __l2cap_wait_ack more efficient",
+cb02a25583b59ce48267472cd092485d754964f9, "Bluetooth: __l2cap_wait_ack() use msecs_to_jiffies()",
+e432c72c464d2deb6c66d1e2a5f548dc1f0ef4dc, "Bluetooth: __l2cap_wait_ack() add defensive timeout",
+e7456437c15a2fd42cedd25c2b12b06876f285f0, "Bluetooth: Unwind l2cap_sock_shutdown()",
+04ba72e6b24f1e0e2221fcd73f08782870473fa1, "Bluetooth: Reorganize mutex lock in l2cap_sock_shutdown()", and
+9f7378a9d6ced1784e08d3e21a9ddb769523baf2, "Bluetooth: l2cap_disconnection_req priority over shutdown", in the form they
+leave l2cap_sock_shutdown and __l2cap_wait_ack in 4.4.94. 451e4c6c6b3fd1a9f446a10eb9f6d4c2c476043c, "Bluetooth: Add
+BT_DBG to l2cap_sock_shutdown()", which the later ones sit on, is left out, as are all the BT_DBG lines of these commits
+and of 4.4.94's form. __l2cap_wait_ack stays in l2cap_core.c, where this tree has it, and keeps
+l2cap-x5-conn-ref.patch's FLAG_DEL test beside f65468f6e26c's state test. The linger wait keeps this tree's test: 4.4.94
+also skips it for an exiting task, by 093facf3634da1b0c2cc7ed106f1983da901bbab, "Bluetooth: never linger on process
+exit", which predates these commits, and that test is left out.
+This tree's l2cap_sock_shutdown read chan->conn with no lock, and the reorganized form still drops the channel lock
+between that read and the close, so a connect() on the same socket could add the channel to a connection in between, and
+l2cap_chan_close would then unlink it without conn->chan_lock (CVE-2026-139085). A local change closes that: when the
+channel gained a connection meanwhile, l2cap_sock_shutdown takes that connection's lock and then the channel lock again
+before the close. A channel joins a connection once (l2cap-y1-chan-add-once.patch), so one retake is enough. The
+record's own fix, an l2cap_chan_close_unlocked() helper, is not in the upstream mirror read for this set.
+The close runs in the order l2cap_conn_del takes the locks: conn->chan_lock, then the channel lock, then the socket lock
+in l2cap_sock_teardown_cb. No CVE id is known for the seven upstream commits. Upstream comments left out: the ones they
+add.
+
+--- a/include/net/bluetooth/l2cap.h
++++ b/include/net/bluetooth/l2cap.h
+@@ -55,6 +55,8 @@
+ #define L2CAP_INFO_TIMEOUT		msecs_to_jiffies(4000)
+ #define L2CAP_MOVE_TIMEOUT		msecs_to_jiffies(4000)
+ #define L2CAP_MOVE_ERTX_TIMEOUT		msecs_to_jiffies(60000)
++#define L2CAP_WAIT_ACK_POLL_PERIOD	msecs_to_jiffies(200)
++#define L2CAP_WAIT_ACK_TIMEOUT		msecs_to_jiffies(10000)
+ 
+ #define L2CAP_A2MP_DEFAULT_MTU		670
+ 
+@@ -800,7 +802,7 @@
+ bool l2cap_is_socket(struct socket *sock);
+ 
+ void __l2cap_connect_rsp_defer(struct l2cap_chan *chan);
+-int __l2cap_wait_ack(struct sock *sk);
++int __l2cap_wait_ack(struct sock *sk, struct l2cap_chan *chan);
+ 
+ int l2cap_add_psm(struct l2cap_chan *chan, bdaddr_t *src, __le16 psm);
+ int l2cap_add_scid(struct l2cap_chan *chan,  __u16 scid);
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -1954,19 +1954,18 @@
+ 	return err;
+ }
+ 
+-int __l2cap_wait_ack(struct sock *sk)
++int __l2cap_wait_ack(struct sock *sk, struct l2cap_chan *chan)
+ {
+-	struct l2cap_chan *chan = l2cap_pi(sk)->chan;
+ 	DECLARE_WAITQUEUE(wait, current);
+ 	int err = 0;
+-	int timeo = HZ/5;
++	int timeo = L2CAP_WAIT_ACK_POLL_PERIOD;
++	unsigned long timeout = jiffies + L2CAP_WAIT_ACK_TIMEOUT;
+ 
+ 	add_wait_queue(sk_sleep(sk), &wait);
+ 	set_current_state(TASK_INTERRUPTIBLE);
+-	while (chan->unacked_frames > 0 && chan->conn &&
+-	       !test_bit(FLAG_DEL, &chan->flags)) {
++	do {
+ 		if (!timeo)
+-			timeo = HZ/5;
++			timeo = L2CAP_WAIT_ACK_POLL_PERIOD;
+ 
+ 		if (signal_pending(current)) {
+ 			err = sock_intr_errno(timeo);
+@@ -1981,7 +1980,16 @@
+ 		err = sock_error(sk);
+ 		if (err)
+ 			break;
+-	}
++
++		if (time_after(jiffies, timeout)) {
++			err = -ENOLINK;
++			break;
++		}
++
++	} while (chan->unacked_frames > 0 &&
++		 chan->state == BT_CONNECTED &&
++		 !test_bit(FLAG_DEL, &chan->flags));
++
+ 	set_current_state(TASK_RUNNING);
+ 	remove_wait_queue(sk_sleep(sk), &wait);
+ 	return err;
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -885,38 +885,70 @@
+ 	if (!sk)
+ 		return 0;
+ 
++	lock_sock(sk);
++
++	if (sk->sk_shutdown)
++		goto shutdown_already;
++
++	sock_hold(sk);
++
+ 	chan = l2cap_pi(sk)->chan;
++	l2cap_chan_hold(chan);
++
++	if (chan->mode == L2CAP_MODE_ERTM &&
++	    chan->unacked_frames > 0 &&
++	    chan->state == BT_CONNECTED) {
++		err = __l2cap_wait_ack(sk, chan);
++
++		if (sk->sk_shutdown)
++			goto has_shutdown;
++	}
++
++	sk->sk_shutdown = SHUTDOWN_MASK;
++	release_sock(sk);
++
++	l2cap_chan_lock(chan);
+ 	conn = chan->conn;
++	if (conn)
++		l2cap_conn_get(conn);
++	l2cap_chan_unlock(chan);
+ 
+ 	if (conn)
+ 		mutex_lock(&conn->chan_lock);
+ 
+ 	l2cap_chan_lock(chan);
+-	lock_sock(sk);
+ 
+-	if (!sk->sk_shutdown) {
+-		if (chan->mode == L2CAP_MODE_ERTM)
+-			err = __l2cap_wait_ack(sk);
+-
+-		sk->sk_shutdown = SHUTDOWN_MASK;
+-
+-		release_sock(sk);
+-		l2cap_chan_close(chan, 0);
+-		lock_sock(sk);
+-
+-		if (sock_flag(sk, SOCK_LINGER) && sk->sk_lingertime)
+-			err = bt_sock_wait_state(sk, BT_CLOSED,
+-						 sk->sk_lingertime);
++	if (!conn && chan->conn) {
++		conn = chan->conn;
++		l2cap_conn_get(conn);
++		l2cap_chan_unlock(chan);
++		mutex_lock(&conn->chan_lock);
++		l2cap_chan_lock(chan);
+ 	}
+ 
++	l2cap_chan_close(chan, 0);
++	l2cap_chan_unlock(chan);
++
++	if (conn) {
++		mutex_unlock(&conn->chan_lock);
++		l2cap_conn_put(conn);
++	}
++
++	lock_sock(sk);
++
++	if (sock_flag(sk, SOCK_LINGER) && sk->sk_lingertime)
++		err = bt_sock_wait_state(sk, BT_CLOSED,
++					 sk->sk_lingertime);
++
++has_shutdown:
++	l2cap_chan_put(chan);
++	sock_put(sk);
++
++shutdown_already:
+ 	if (!err && sk->sk_err)
+ 		err = -sk->sk_err;
+ 
+ 	release_sock(sk);
+-	l2cap_chan_unlock(chan);
+-
+-	if (conn)
+-		mutex_unlock(&conn->chan_lock);
+ 
+ 	return err;
+ }

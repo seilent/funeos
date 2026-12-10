@@ -4,7 +4,7 @@ procedure. An Encryption Change with status 0 and encryption off, or an Encrypti
 0, no longer releases it, and neither does a later authentication with no encryption step after either of them.
 Before, such a confirm released a deferred child with no security run: one configured into BT_CONFIG stayed up after
 the authentication failed, while one deferred and still in BT_CONNECT2 got SEC_BLOCK on the failure
-(l2cap_core.c:6814-6816).
+(l2cap_core.c:6823-6825).
 
 CVE: none
 Upstream: none
@@ -12,24 +12,25 @@ Taken from: none, our own fix, written beside the V1 and R1 form,
  kernel/patches/0078-Bluetooth-L2CAP-Keep-a-channel-pending-on-a-security-confirm-without-authentication.patch at
  602ef058de on branch v1r1-l2cap-cves, whose number may change
 Dropped: none
-Changes: our own fix, as no upstream, 4.4.y or CIP commit makes this check and no CNA record names it. This tree
- tests HCI_LM_AUTH and HCI_LM_ENCRYPT in hcon->link_mode (l2cap_core.c:6769-6772) where 4.4 tests its flag bits.
- Upstream 8746f135bb01 turns an Encryption Change that leaves an SSP link unencrypted into an authentication
- failure; this patch also covers legacy links and the key refresh, which that check does not. Every status 0 confirm
- of a real security run comes with both bits: an Encryption Change with encryption on sets them (hci_event.c:2113-2114)
- and confirms at :2155, or through the key size read (:2131-2133), whose answer confirms at :723 and clears encryption
- only on a nonzero status (:713-714); an Authentication Complete success sets HCI_LM_AUTH (:2012), and its confirm is
- held while encryption is pending (hci_core.h:918, in hci_proto_auth_cfm, called at :957) until the Encryption Change
- it starts (hci_event.c:2043-2049); a Key Refresh sets neither (:3200-3203) and confirms (:3218) only on a link whose
- bits came from that Encryption Change or from security mode 3 (:1800-1801). LE is off on this unit. A skipped channel
- goes on as before on its next confirm: a success with both bits starts the connection (l2cap_core.c:6791) or defers
- or configures the child (:6807, :6809), a failure sets the disconnect timer (:6793) or answers SEC_BLOCK and
- disconnects (:6814-6816), and with neither the channel timer (40 s, l2cap_sock.c:1254; armed at l2cap_core.c:1915
- and :3907) closes it. BT_SECURITY_LOW is left out by choice: hci_conn_security asks for authentication at LOW on an
- SSP link (hci_conn.c:713-718), and a LOW channel such as the player's own (player/bt/l2cap.cpp:136) needs no
- encryption, so it is released as before.
+Changes: our own fix, as no upstream, 4.4.y or CIP commit makes this check and no CNA record names it. This tree tests
+ HCI_LM_AUTH and HCI_LM_ENCRYPT in hcon->link_mode (l2cap_core.c:6778-6781) where 4.4 tests HCI_CONN_AUTH and
+ HCI_CONN_ENCRYPT. Upstream 8746f135bb01 turns an Encryption Change that leaves an SSP link unencrypted into an
+ authentication failure; this patch also covers legacy links and the key refresh, which that check does not. Every
+ status 0 confirm of a real security run comes with both bits: an Encryption Change with encryption on sets them
+ (hci_event.c:2113-2114) and confirms at :2155 when the key size read is skipped (:2131-2133) or cannot be sent (:2141),
+ or through the key size read (:2136-2144), whose answer confirms at :723 and clears encryption only on a nonzero status
+ (:713-714); an Authentication Complete success sets HCI_LM_AUTH (:2012), and its confirm is held while encryption is
+ pending (hci_core.h:918, in hci_proto_auth_cfm, called at :957) until the Encryption Change it starts
+ (hci_event.c:2043-2049); a Key Refresh sets neither (:3200-3203); a real one runs only on an encrypted link, whose bits
+ came from an Encryption Change (:2113-2114) or from security mode 3 (:1801-1805), and its confirm (:3218) releases only
+ there. LE is off on this unit. A skipped channel goes on as before on its next confirm: a success with both bits starts
+ the connection (l2cap_core.c:6800) or defers or configures the child (:6816, :6818), a failure sets the disconnect
+ timer (:6802) or answers SEC_BLOCK and disconnects (:6823-6825), and with neither the channel timer (40 s,
+ l2cap_sock.c:1254; armed at l2cap_core.c:1915 and :3907) closes it. BT_SECURITY_LOW is left out by choice:
+ hci_conn_security asks for authentication at LOW on an SSP link (hci_conn.c:713-718), and a LOW channel such as the
+ player's own (player/bt/l2cap.cpp:136) needs no encryption, so it is released as before.
 Needs: l2cap-y4-defer-pend.patch for its effect on deferred children; without it this patch still holds outgoing
- BT_CONNECT channels (l2cap_core.c:6789-6794) and children that are not deferred (:6808-6812), and it applies without
+ BT_CONNECT channels (l2cap_core.c:6798-6803) and children that are not deferred (:6817-6821), and it applies without
  it
 
 --- a/net/bluetooth/l2cap_core.c

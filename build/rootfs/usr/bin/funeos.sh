@@ -1540,6 +1540,13 @@ gate_msg() {
     local a b c
     say "crash net: $1, no recovery"
     echo $blv 2> /dev/null > "$bl"
+    if [ -n "${3:-}" ]; then
+        a=
+        [ $fam != mt8590 ] || a="hold power for 12 s to restart"
+        card_close 30 deadend:gate
+        bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "$2" "$3" ${a:+"$a"}
+        return 1
+    fi
     { read -r a; read -r b; read -r c; } << EOF
 $(fix_words)
 EOF
@@ -1601,7 +1608,7 @@ recovery_gate() {
     else
         x=
         read -r x 2>/dev/null < "$lun"
-        [ -z "$x" ] || { gate_msg "card exported" "usb storage on"; return 1; }
+        [ -z "$x" ] || { gate_msg "card exported" "usb storage on" "eject on the host first"; return 1; }
         [ $hung = 0 ] || { gate_msg "card device hung" "card not responding"; return 1; }
         dev=$r/dev/mmcblk0p1
         [ -e "$dev" ] || dev=$r/dev/mmcblk0
@@ -4070,7 +4077,7 @@ launch() {
             ul=
             read -r ul 2> /dev/null < "$lun"
             if [ -n "$ul" ]; then
-                gate_msg "card exported" "usb storage on"
+                gate_msg "card exported" "usb storage on" "eject on the host first"
                 quit "exit $status, recovery not taken, card exported"
             fi
             say "exit $status, recovery"

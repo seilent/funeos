@@ -1215,7 +1215,9 @@ recovery() {
         return 2
     fi
     if [ $fam != x1600 ] && [ -e "$r/proc/jz/reset/reset" ]; then
+        card_unrw
         gate_ro || rc=$?
+        [ $rc = 1 ] || card_close 30
         if [ $rc = 1 ]; then
             why="card $asd not remounted read only, recovery reset not written"
         elif ! bounded sync; then
@@ -1242,8 +1244,15 @@ EOF
             "recovery does not start" "$a" ${b:+"$b"} ${c:+"$c"}
         quit "recovery does not start"
     fi
+    rc=0
+    card_close 30 || rc=$?
     rm -rf "$lock"
-    "$r/sbin/reboot"
+    if [ $rc = 1 ]; then
+        bounded "$r/usr/bin/funeos-syncfs" "$r/data"
+        "$r/sbin/reboot" -n -f
+    else
+        "$r/sbin/reboot"
+    fi
     exit 0
 }
 
@@ -1491,6 +1500,15 @@ gate_back() {
     gate_own=
 }
 
+card_unrw() {
+    [ $fam = ap80 ] || return 0
+    case $(mnt_opts "$asd") in *,rw,*) ;; *) return 0 ;; esac
+    mtp_strays
+    bounded "$r/usr/bin/funeos-syncfs" "$asd" && bounded "$r/bin/umount" "$asd" && return 0
+    say "card $asd not unmounted from rw"
+    return 0
+}
+
 gate_ro() {
     local v= m x o= mo= i=
     [ -r "$r/proc/mounts" ] || return 1
@@ -1514,6 +1532,7 @@ recovery_gate() {
     mtp_strays
     read -r seq 2>/dev/null < "$r/etc/funeos/seq"
     case $seq in '' | *[!0-9]*) seq=0 ;; esac
+    card_unrw
     gate_ro || rc=$?
     [ $rc != 1 ] || { gate_msg "card $asd not remounted read only" "card busy"; return 1; }
     if [ $rc = 0 ]; then
@@ -3463,7 +3482,7 @@ cmd_rcard() {
 }
 
 launch() {
-    local n c mx mode bin arg p u first=0 why scr b1=0 hand
+    local n c mx mode bin arg p u first=0 why scr b1=0 hand ul
     cd /
     umask 022
     echo 1 2> /dev/null > "$r/proc/sys/fs/protected_symlinks"
@@ -3830,6 +3849,12 @@ launch() {
         fi
         if [ -e "$t/funeos.recovery" ]; then
             put_n 0
+            ul=
+            read -r ul 2> /dev/null < "$g/f_mass_storage/lun/file"
+            if [ -n "$ul" ]; then
+                gate_msg "card exported" "usb storage on"
+                quit "exit $status, recovery not taken, card exported"
+            fi
             say "exit $status, recovery"
             recovery
             continue

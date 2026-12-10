@@ -1259,16 +1259,20 @@ void Engine::prime_loop()
             }
         }, gone);
         std::unique_ptr<Decoder> dec;
+        std::string err;
         if (src) {
             src->set_waiter(&waiter);
             primes_.fetch_add(1);
             int64_t head = src->size() >= 0 ? std::min<int64_t>(kPrimeHead, src->size()) : kPrimeHead;
             if (waiter.wait(*src, 0, head)) {
                 fd::crash::PathScope at(path.c_str());
-                std::string err;
                 dec = make_decoder(src.get(), err, dop);
-                if (dec && begin_ms && !dec->seek(uint64_t(begin_ms) * dec->format().rate / 1000))
+                if (!dec && err.empty())
+                    err = "open failed";
+                if (dec && begin_ms && !dec->seek(uint64_t(begin_ms) * dec->format().rate / 1000)) {
                     dec.reset();
+                    err = "seek failed";
+                }
                 if (dec && gone())
                     dec.reset();
             }
@@ -1286,6 +1290,7 @@ void Engine::prime_loop()
                 keep = true;
             } else if (prime_want_.load() == id) {
                 prime_done_ = id;
+                prime_err_ = std::move(err);
             }
         }
         if (keep)
@@ -1306,6 +1311,7 @@ void Engine::prime_post(uint32_t id, std::shared_ptr<StreamSource> src, const st
         std::lock_guard<std::mutex> g(prime_mu_);
         old = std::move(prime_dec_);
         prime_done_ = 0;
+        prime_err_.clear();
         prime_next_ = id;
         prime_want_ = id;
         prime_src_ = std::move(src);
@@ -1327,6 +1333,7 @@ void Engine::prime_cancel()
         old = std::move(prime_dec_);
         src = std::move(prime_src_);
         prime_done_ = 0;
+        prime_err_.clear();
         prime_next_ = 0;
         prime_want_ = 0;
     }
@@ -1345,6 +1352,12 @@ bool Engine::prime_peek(uint32_t id, PcmFormat& fmt, uint64_t& length, bool& dsd
     return true;
 }
 
+std::string Engine::prime_error(uint32_t id)
+{
+    std::lock_guard<std::mutex> g(prime_mu_);
+    return prime_done_ == id && !prime_dec_ ? prime_err_ : std::string();
+}
+
 std::unique_ptr<Decoder> Engine::prime_take(uint32_t id)
 {
     std::unique_lock<std::mutex> lk(prime_mu_);
@@ -1353,6 +1366,7 @@ std::unique_ptr<Decoder> Engine::prime_take(uint32_t id)
         d = std::move(prime_dec_);
     prime_want_ = 0;
     prime_done_ = 0;
+    prime_err_.clear();
     if (prime_next_ == id)
         prime_next_ = 0;
     prime_src_.reset();
@@ -2229,8 +2243,14 @@ void Engine::decode_loop()
             PcmFormat pf;
             uint64_t plen = 0;
             bool pdsd = false;
-            if (!primed_for(cur + 1) || !prime_peek(prime_job, pf, plen, pdsd))
+            if (!primed_for(cur + 1))
                 return false;
+            if (!prime_peek(prime_job, pf, plen, pdsd)) {
+                std::string why = prime_error(prime_job);
+                if (!why.empty())
+                    fprintf(stderr, "funeos: fade %s: %s, no fade\n", e.path.c_str(), why.c_str());
+                return false;
+            }
             uint64_t lo = uint64_t(e.begin_ms) * pf.rate / 1000;
             uint64_t hi = e.end_ms ? uint64_t(e.end_ms) * pf.rate / 1000 : plen;
             if (pdsd || !joinable(pf, dec->format()) || hi <= lo || hi - lo < 2 * len)

@@ -662,6 +662,7 @@ private:
                     bool dop);
     void prime_cancel();
     bool prime_peek(uint32_t id, PcmFormat& fmt, uint64_t& length, bool& dsd);
+    std::string prime_error(uint32_t id);
     std::unique_ptr<Decoder> prime_take(uint32_t id);
     void output_loop();
     void mixer_loop();
@@ -880,6 +881,7 @@ private:
     uint32_t prime_begin_ms_ = 0;
     bool prime_dop_ = false;
     std::unique_ptr<Decoder> prime_dec_;
+    std::string prime_err_;
     std::atomic<uint32_t> primes_{0};
     std::atomic<uint32_t> primed_{0};
     std::atomic<bool> out_hold_{false};

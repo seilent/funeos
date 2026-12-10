@@ -3,7 +3,7 @@ set -euo pipefail
 umask 022
 
 here=$(cd "$(dirname "$0")" && pwd)
-tc=${FUNEOS_A105_TC:-/mnt/repo/nw-a105/kbuild/tc/gcc49}
+tc=${FUNEOS_A105_TC:-}
 sha=cd8942393d154c3ff72dd0c85cd32b7b0a3c60e20afd89e7b40a7d2454319d3f
 proj=/mnt/slave/workspace/izumo-android-common/projects
 ksrc=vendor/nxp-opensource/kernel_imx
@@ -29,7 +29,7 @@ this script, else the repo's kernel/boards/a105/kernel.txt), writes hash to
 WORK/stage/ktree, and in the repo checks the ktree line of
 build/a105/image.conf against hash. hash prints the sha256 of the files here
 but kernel.txt.
-Toolchain: \$FUNEOS_A105_TC (default $tc).
+Toolchain: \$FUNEOS_A105_TC, required by the full build.
 EOF
     exit 2
 }
@@ -100,6 +100,16 @@ table=${3:-$here/kernel.txt}
 [[ -f $tgz ]] || die "no tarball $tgz"
 [[ $mode == tree || -f $table ]] || die "no kernel table $table"
 echo "$sha  $tgz" | sha256sum -c --status || die "sha256 mismatch for $tgz"
+if [[ $mode == all ]]; then
+    [[ -n $tc ]] || die "FUNEOS_A105_TC is not set: the dir of the android-9.0.0_r61 aarch64 gcc 4.9"
+    tcdir=$(cd "$tc" && pwd) || die "no toolchain dir $tc"
+    tc=$tcdir
+    export FUNEOS_A105_TC=$tc
+    gccv=$("$tc/bin/aarch64-linux-android-gcc" --version) || die "$tc gcc --version failed"
+    gccv=$(sed -n 1p <<< "$gccv")
+    [[ -n $gccv ]] || die "$tc gcc --version prints nothing"
+    [[ $gccv == *'4.9.x 20150123 (prerelease)'* ]] || die "$tc is not the android-9.0.0_r61 aarch64 gcc 4.9"
+fi
 
 names=$(grep -v -e '^#' -e '^$' "$here/patches/series" | LC_ALL=C sort)
 [[ $names == "$(find "$here/patches" -name '*.patch' -printf '%f\n' | LC_ALL=C sort)" ]] ||
@@ -123,8 +133,6 @@ rev=$(awk '$1 == "rev" {print $2}' "$table")
 release=$(awk '$1 == "release" {print $2}' "$table")
 cfg=$(awk '$1 == "config" {print $2}' "$table")
 [[ -n $rev && -n $release && -n $cfg ]] || die "$table has no rev, release or config row"
-"$tc/bin/aarch64-linux-android-gcc" --version | head -1 | grep -qF '4.9.x 20150123 (prerelease)' ||
-    die "$tc is not the android-9.0.0_r61 aarch64 gcc 4.9"
 mkdir -p "$w/mnt" "$w/tree/$kobj"
 unshare -rmu --propagation private bash "$here/build.sh" --ns "$w" "$rev" "$cfg"
 

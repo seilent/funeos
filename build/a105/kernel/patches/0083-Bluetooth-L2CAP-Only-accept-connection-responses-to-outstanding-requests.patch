@@ -1,0 +1,90 @@
+From a518b9a9ef6ee3b18ecdf6ba5360c608aaf969e9 Mon Sep 17 00:00:00 2001
+From: Siwei Zhang <oss@fourdim.xyz>
+Date: Tue, 13 Oct 2026 11:36:37 -0400
+Subject: [PATCH] Bluetooth: L2CAP: Only accept connection responses to
+ outstanding requests
+CVE: CVE-2026-99793
+Dropped: 8 added comment lines (l2cap_chan_connect_pending, __l2cap_get_connect_chan_by_ident, l2cap_connect_create_rsp)
+Changes: __must_hold(&conn->lock) is left out, 4.14 has no conn->lock; a9f9eeb5344f's one line is taken in, upstream's final form of the check in l2cap_connect_create_rsp, for parity with the V1 and R1, no security claim; l2cap_send_create_chan_req sets no CONF_CONNECT_PEND, so a Create Channel Response is never accepted now, a dead path with BT_HS off
+
+commit a518b9a9ef6ee3b18ecdf6ba5360c608aaf969e9 upstream.
+commit a9f9eeb5344fc7dc625e5700ccf09891bc2603b5 upstream, folded in.
+
+An outgoing channel waits in BT_CONNECT until security
+and the feature mask exchange complete, and only then
+sends its connection request. A peer can answer it
+before that with a connection response matching our
+source CID. The channel then moves to BT_CONFIG,
+completes configuration and becomes connected before
+security has completed. If security then fails,
+l2cap_security_cfm() leaves the connected channel
+alone, so it stays up on a link that did not reach
+the required security level.
+
+A connection response with a zero source CID is
+matched by identifier. Another channel can hold the
+same identifier for a response it still has to send,
+so the lookup can pick the wrong channel.
+
+Only accept a connection response while our request
+is outstanding, and only look at such channels when
+matching by identifier.
+
+Fixes: 1da177e4c3f4 ("Linux-2.6.12-rc2")
+Cc: stable@vger.kernel.org
+Assisted-by: Claude:claude-opus-5-5
+Signed-off-by: Siwei Zhang <oss@fourdim.xyz>
+Signed-off-by: Luiz Augusto von Dentz <luiz.von.dentz@intel.com>
+---
+ net/bluetooth/l2cap_core.c | 22 ++++++++++++++++++++--
+ 1 file changed, 20 insertions(+), 2 deletions(-)
+
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+index 7ea13c0fad4473..210d1507af7ee7 100644
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -163,6 +163,24 @@ static struct l2cap_chan *__l2cap_get_ch
+ 	return NULL;
+ }
+ 
++static bool l2cap_chan_connect_pending(struct l2cap_chan *chan)
++{
++	return chan->state == BT_CONNECT &&
++	       test_bit(CONF_CONNECT_PEND, &chan->conf_state);
++}
++
++static struct l2cap_chan *__l2cap_get_connect_chan_by_ident(struct l2cap_conn *conn,
++							    u8 ident)
++{
++	struct l2cap_chan *c;
++
++	list_for_each_entry(c, &conn->chan_l, list) {
++		if (c->ident == ident && l2cap_chan_connect_pending(c))
++			return c;
++	}
++	return NULL;
++}
++
+ static struct l2cap_chan *l2cap_get_chan_by_ident(struct l2cap_conn *conn,
+ 						  u8 ident)
+ {
+@@ -4048,7 +4066,7 @@ static int l2cap_connect_create_rsp(stru
+ 			goto unlock;
+ 		}
+ 	} else {
+-		chan = __l2cap_get_chan_by_ident(conn, cmd->ident);
++		chan = __l2cap_get_connect_chan_by_ident(conn, cmd->ident);
+ 		if (!chan) {
+ 			err = -EBADSLT;
+ 			goto unlock;
+@@ -4065,7 +4083,7 @@ static int l2cap_connect_create_rsp(stru
+ 
+ 	l2cap_chan_lock(chan);
+ 
+-	if (chan->state != BT_CONNECT)
++	if (!l2cap_chan_connect_pending(chan) || chan->ident != cmd->ident)
+ 		goto done;
+ 
+ 	switch (result) {
+-- 
+2.34.1

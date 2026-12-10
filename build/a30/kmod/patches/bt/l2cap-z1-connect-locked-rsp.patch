@@ -1,0 +1,58 @@
+l2cap_connect keeps conn->chan_lock and the listener's channel lock until it has sent its Connection Response, its
+information request and its configuration request, so the new channel it reads and marks CONF_REQ_SENT stays alive
+across them (CVE-2024-36013). Before, it dropped both locks first, and a close of the listener, which since
+l2cap-y8-cleanup-listen.patch closes each queued child by its channel timer, could free a child still pending between
+the unlock and the read of chan->conf_state and its set_bit.
+A backport of upstream commit 4d7b41c0e43995b0e992b9f8903109275744b658, "Bluetooth: L2CAP: Fix slab-use-after-free in
+l2cap_connect()". The exit for a listener that failed l2cap-y7-global-chan-lock.patch's test now sends the response with
+both locks held and drops them at the end, as the others do; the exit with no listener still holds none. Its change of
+l2cap_connect to return void is left out: l2cap_create_channel_req still uses the returned channel for an AMP
+controller, a path it refuses while enable_hs is off. That path is not fixed, as only root can open it: with enable_hs
+turned on and an AMP controller up, l2cap_create_channel_req writes to the returned channel after both locks are
+dropped, and a close of the listener in between can free it by its channel timer. The units keep High Speed off. The
+response and the two requests take only spinlocks, conn->lock in l2cap_get_ident and the ACL data queue's lock in
+hci_queue_acl, which nothing nests under, so the lock order stays conn->chan_lock, then the channel lock.
+
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -3919,7 +3919,7 @@
+ 
+ 	if (pchan->state != BT_LISTEN || !pchan->data) {
+ 		result = L2CAP_CR_BAD_PSM;
+-		goto unlock;
++		goto sendresp;
+ 	}
+ 
+ 	lock_sock(parent);
+@@ -3994,10 +3994,6 @@
+ 
+ response:
+ 	release_sock(parent);
+-unlock:
+-	l2cap_chan_unlock(pchan);
+-	mutex_unlock(&conn->chan_lock);
+-	l2cap_chan_put(pchan);
+ 
+ sendresp:
+ 	rsp.scid   = cpu_to_le16(scid);
+@@ -4006,6 +4002,9 @@
+ 	rsp.status = cpu_to_le16(status);
+ 	l2cap_send_cmd(conn, cmd->ident, rsp_code, sizeof(rsp), &rsp);
+ 
++	if (!pchan)
++		return NULL;
++
+ 	if (result == L2CAP_CR_PEND && status == L2CAP_CS_NO_INFO) {
+ 		struct l2cap_info_req info;
+ 		info.type = __constant_cpu_to_le16(L2CAP_IT_FEAT_MASK);
+@@ -4028,6 +4027,10 @@
+ 		chan->num_conf_req++;
+ 	}
+ 
++	l2cap_chan_unlock(pchan);
++	mutex_unlock(&conn->chan_lock);
++	l2cap_chan_put(pchan);
++
+ 	return chan;
+ }
+ 

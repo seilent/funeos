@@ -3933,19 +3933,28 @@ bool NowPlaying::np_layer(uint16_t id, LayerRef& r) const
 {
     Scope scope(Fit::Kept, "np");
     const Image* g = nullptr;
+    uint32_t gen = 0;
     bool cover = id >= kNpArt0 && id < kNpArt0 + kCovers;
-    if (id >= kNpBd0 && id < kNpBd0 + kNpBds)
+    if (id >= kNpBd0 && id < kNpBd0 + kNpBds) {
         g = bd_ring_[id - kNpBd0].lock().get();
-    else if (id == kTailNpBdRest)
+        gen = bd_ring_ver_[id - kNpBd0];
+    } else if (id == kTailNpBdRest) {
         g = rest_bd().get();
-    else if (id == kNpMix)
+        if (g != rest_bd_px_)
+            return false;
+        gen = rest_bd_ver_;
+    } else if (id == kNpMix) {
         g = bd_frame(kBdFrames - 1);
-    else if (cover)
+        gen = bd_ver_[kBdFrames - 1];
+    } else if (cover) {
         g = cover_img(id - kNpArt0);
+        gen = cover_ver_[id - kNpArt0];
+    }
     if (!g)
         return false;
     r.s = frame_view(g);
     r.keyed = false;
+    r.gen = gen;
     if (cover) {
         r.ox = cover_[id - kNpArt0].x;
         r.oy = art_rect().y0;

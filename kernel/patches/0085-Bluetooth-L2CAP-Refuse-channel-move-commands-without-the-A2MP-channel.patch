@@ -1,0 +1,77 @@
+From: seilent <github@seilent.net>
+Date: Thu, 10 Dec 2026 09:36:02 +0900
+Subject: [PATCH] Bluetooth: L2CAP: Refuse channel move commands without the
+ A2MP channel
+
+A Move Channel Response, Move Channel Confirmation or Move Channel
+Confirmation Response is refused while the A2MP fixed channel is not
+offered, as a Move Channel Request already is: l2cap_move_channel_rsp
+and l2cap_move_channel_confirm_rsp drop it, and
+l2cap_move_channel_confirm answers it with a Command Reject. None of
+them reaches a channel then, so none touches a channel's timer or ident;
+l2cap_move_continue and l2cap_move_fail are reached only through
+l2cap_move_channel_rsp. Before, with High Speed off, a Move Channel
+Confirmation Response naming our channel id cleared the channel timer,
+so a channel waiting for its security check or its configuration, or a
+connected channel whose encryption went off, stayed until the link
+dropped, a held incoming channel keeping one of its listener's backlog
+slots; a Move Channel Response, by our channel id or by the peer's own
+command id, re-armed the timer to 4 s and rewrote the channel's ident,
+so a peer repeating it kept the channel too.
+
+CVE: none
+Upstream: none; e7b02296fb40 ("Bluetooth: Remove BT_HS") has the same
+ effect by removing High Speed, so every move command is unknown there
+Taken from: none, our own fix
+Dropped: none
+Changes: our own fix, as no 4.4.y or CIP commit makes this check and no
+ CNA record names it; e7b02296fb40 removes High Speed whole and is not
+ backported. The test and its place match l2cap_move_channel_req's:
+ after the length check and BT_DBG. With High Speed off no channel is in
+ a move state l2cap_move_continue handles, so its default arm and
+ l2cap_move_fail answer a Move Channel Response with a Move Channel
+ Confirmation through l2cap_send_move_chan_cfm, which puts a new ident in
+ chan->ident and sets the timer to L2CAP_MOVE_TIMEOUT; that ident is the
+ one a held channel's Connection Response goes out under and the one
+ l2cap_connect_create_rsp checks a response against. Only
+ l2cap_move_channel_confirm_rsp clears the timer and leaves none. Nothing
+ here starts a move: l2cap_move_start on a BR/EDR channel only sets its
+ move state, the AMP link events are not built, and a Move Channel
+ Request is refused, so no legitimate Move response or confirmation
+ arrives. With it, a channel 0078 holds ends on its timer
+Needs: 0084 for its effect, which keeps the A2MP fixed channel off while
+ CONFIG_BT_HS is off; it applies without it
+---
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -5210,6 +5210,9 @@ static int l2cap_move_channel_rsp(struct l2cap_conn *conn,
+ 
+ 	BT_DBG("icid 0x%4.4x, result 0x%4.4x", icid, result);
+ 
++	if (!(conn->local_fixed_chan & L2CAP_FC_A2MP))
++		return 0;
++
+ 	if (result == L2CAP_MR_SUCCESS || result == L2CAP_MR_PEND)
+ 		l2cap_move_continue(conn, icid, result);
+ 	else
+@@ -5234,6 +5237,9 @@ static int l2cap_move_channel_confirm(struct l2cap_conn *conn,
+ 
+ 	BT_DBG("icid 0x%4.4x, result 0x%4.4x", icid, result);
+ 
++	if (!(conn->local_fixed_chan & L2CAP_FC_A2MP))
++		return -EINVAL;
++
+ 	chan = l2cap_get_chan_by_dcid(conn, icid);
+ 	if (!chan) {
+ 		/* Spec requires a response even if the icid was not found */
+@@ -5276,6 +5282,9 @@ static inline int l2cap_move_channel_confirm_rsp(struct l2cap_conn *conn,
+ 
+ 	BT_DBG("icid 0x%4.4x", icid);
+ 
++	if (!(conn->local_fixed_chan & L2CAP_FC_A2MP))
++		return 0;
++
+ 	chan = l2cap_get_chan_by_scid(conn, icid);
+ 	if (!chan)
+ 		return 0;

@@ -2828,8 +2828,9 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
         MipView v = painted_view(band_, Rect{e.r.x0, e.r.y0 + y0 - ext0, e.r.x1, e.r.y0 + y0 - ext0 + kGpuPageBand});
         v.r = v.src = Rect{e.r.x0, e.r.y0 - ext0, e.r.x1, e.r.y1 + ext1};
         prof::Scope pc(prof::Copy);
-        int64_t up = gl_pan_cover_at(v, e.r.y0, Rect{e.r.x0 - 1, e.r.y0 - 1 + r0, e.r.x1 + 1, e.r.y0 - 1 + r1}, wr.px,
-                                     wr.n, wr.stride, wr.fold);
+        int64_t up = gl_pan_cover_at(v, e.r.y0, slot.h, band_.buf.h,
+                                     Rect{e.r.x0 - 1, e.r.y0 - 1 + r0, e.r.x1 + 1, e.r.y0 - 1 + r1}, wr.px, wr.n,
+                                     wr.stride, wr.fold);
         int64_t t2 = prof::mono_ns();
         scratch_copy_ns_ += t2 - t1;
         copy_ns_ = t2 - t1;

@@ -16,6 +16,51 @@ bounded_run() {
     wait "$p"
 }
 
+card_start() {
+    local s
+    s=$(cat "$2/$1/stat" 2> /dev/null) || return 0
+    s=${s##*\)}
+    set -f
+    set -- $s
+    set +f
+    echo "${20:-}"
+}
+
+card_holds() {
+    { ls -ld "$3/$1/cwd" "$3/$1/root"; ls -l "$3/$1/fd"; } 2> /dev/null | {
+        while IFS= read -r l; do
+            case $l in *" -> $2" | *" -> $2/"*) exit 0 ;; esac
+        done
+        exit 1
+    }
+}
+
+card_holders() {
+    local m=$1 at=$2 skip=" 1 ${3:-} " p f c s
+    p=$$
+    while :; do
+        case $p in '' | 0 | 1 | *[!0-9]*) break ;; esac
+        case $skip in *" $p "*) break ;; esac
+        skip="$skip$p "
+        s=$(cat "$at/$p/stat" 2> /dev/null) || break
+        s=${s##*\)}
+        set -f
+        set -- $s
+        set +f
+        p=${2:-}
+    done
+    for f in "$at"/[0-9]*; do
+        p=${f##*/}
+        case $skip in *" $p "*) continue ;; esac
+        c=
+        read -r c 2> /dev/null < "$f/comm"
+        [ "$c" != adbd ] || continue
+        card_holds "$p" "$m" "$at" || continue
+        s=$(card_start "$p" "$at")
+        echo "$p ${s:-?} ${c:-?}"
+    done
+}
+
 funeos_players() {
     local w="$1/usr/bin/funeos $2/dev/funeos $2/player/funeos" at=$3 b=$4 f a p x
     for f in "$at"/[0-9]*/cmdline; do

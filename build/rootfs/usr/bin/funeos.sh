@@ -1995,7 +1995,7 @@ bounded_for() {
     local s=$1 c=$2 p i=0 a b st x
     shift 2
     bleft=
-    "$c" "$@" < /dev/null >> "$log" 2>&1 &
+    "$c" "$@" 3>&- < /dev/null >> "$log" 2>&1 &
     p=$!
     while read -r a b st x 2>/dev/null < "/proc/$p/stat" && [ "$st" != Z ]; do
         if [ $i -ge $((s * 5)) ]; then
@@ -2893,6 +2893,102 @@ runmount() {
     return 1
 }
 
+mnt_opts() {
+    local x m o z=
+    while read -r x m x o x; do
+        [ "$m" = "$1" ] && z=,$o,
+    done < "$r/proc/mounts"
+    [ -n "$z" ] && echo "$z"
+}
+
+card_shut() {
+    local m=$1 h= p s n
+    "$r/bin/umount" "$m"
+    mnt_opts "$m" > /dev/null || return 0
+    "$r/bin/mount" -o remount,ro "$m"
+    case $(mnt_opts "$m") in *,ro,*) return 10 ;; esac
+    while read -r p s n; do
+        [ -z "$p" ] || h="$h${h:+ }$p:$n"
+    done << EOF
+$(card_holders "$m" "$pr")
+EOF
+    put "$t/funeos.cardheld" "${h:-none}"
+    return 11
+}
+
+card_said() {
+    local h=
+    case $2 in
+        0) tell "card $1 closed: unmounted" ;;
+        10) tell "card $1 closed: read only" ;;
+        11)
+            read -r h 2> /dev/null < "$t/funeos.cardheld"
+            tell "card $1 closed: still rw, held by ${h:-none}"
+            ;;
+        *) tell "card $1 not closed, exit $2" ;;
+    esac
+    case $2 in 0 | 10) ;; *) return 0 ;; esac
+    if [ "$1" = "$asd" ] && [ $2 = 10 ]; then
+        case $3 in *,rw,*) true > "$t/funeos.cardro" ;; *) [ "$gate_v" != "$asd" ] || true > "$t/funeos.cardro" ;; esac
+    fi
+    if [ "$1" = "$gate_v" ] && { [ $2 = 0 ] || [ -z "$gate_own" ]; }; then
+        gate_v=
+        gate_own=
+    fi
+    return 0
+}
+
+card_close() {
+    local w=$1 s=$(($1 + 20)) v o= rc
+    [ $fam != mt8590 ] || return 0
+    set --
+    o=$(mnt_opts "$asd") && set -- "$asd"
+    [ -z "$gate_own" ] || ! mnt_opts "$gate_v" > /dev/null || set -- "$@" "$gate_v"
+    [ $# -gt 0 ] || return 0
+    if [ $hung != 0 ]; then
+        tell "card close skipped, a bounded call left running"
+        return 2
+    fi
+    mtp_strays
+    [ $fam = ap80 ] || svc_strays
+    rm -f "$t/funeos.cardheld"
+    if [ $fam = x1600 ]; then
+        rc=0
+        bounded_for $s sh "$r/usr/libexec/funeos-cardfw" -w "$w" close || rc=$?
+        if [ -n "$bleft" ]; then
+            tell "card $asd closed: left running after $s s"
+            return 1
+        fi
+        case $rc in
+            12 | 13)
+                bounded_for 10 "$r/usr/bin/funeos-syncfs" "$asd"
+                if [ -n "$bleft" ]; then
+                    tell "card $asd closed: left running after 10 s"
+                    return 1
+                fi
+                tell "card $asd closed: synced, writer lock held, not unmounted"
+                ;;
+            *) card_said "$asd" $rc "$o" ;;
+        esac
+        return 0
+    fi
+    for v in "$@"; do
+        bounded_for 10 "$r/usr/bin/funeos-syncfs" "$v"
+        if [ -n "$bleft" ]; then
+            tell "card $v closed: left running after 10 s"
+            return 1
+        fi
+        rc=0
+        bounded_for 10 card_shut "$v" || rc=$?
+        if [ -n "$bleft" ]; then
+            tell "card $v closed: left running after 10 s"
+            return 1
+        fi
+        card_said "$v" $rc "$o"
+    done
+    return 0
+}
+
 rrec() {
     rm -f "$t/funeos-rescue.card"
     if put "$t/funeos-rescue.card" "$*"; then
@@ -3420,6 +3516,10 @@ launch() {
         exit 1
     fi
     lock_take || exit 0
+    if [ -e "$t/funeos.cardro" ]; then
+        bounded "$r/bin/mount" -o remount,rw "$asd" || say "card $asd not remounted rw after its close"
+        rm -f "$t/funeos.cardro"
+    fi
     dlm_stop
     [ $fam = mt8590 ] && [ -z "$r" ] && { gadget_mt; data_mt; }
     data_here

@@ -13,6 +13,7 @@ said=$d/cardfw.said
 note=$d/cardfw.charge
 gd=$r/sys/kernel/config/usb_gadget/adb_demo
 wait_s=30
+dl=
 locked=0
 term=0
 child=
@@ -49,6 +50,7 @@ usage: funeos-cardfw [-c CARD] check [--drop] BOARD...
        funeos-cardfw [-c CARD] [-w SECS] backup | logs [full]
        funeos-cardfw [-c CARD] [-w SECS] resolve BOARD | keeproot BOARD [PICK] | keepk BOARD PATH
        funeos-cardfw [-c CARD] [-w SECS] flash BOARD PATH [--unsigned] [--nok] | moveupdate BOARD
+       funeos-cardfw [-c CARD] [-w SECS] close
        funeos-cardfw unit [light] | tar [TABLE] | boot Recovery|Normal | charge on NAME | charge off
        funeos-cardfw usbdebug pin [XBUILD] | undo [settle] | drop
 EOF
@@ -213,6 +215,12 @@ ungate() {
     command exec 8>&-
 }
 
+up_s() {
+    local u x
+    read -r u x < "$r/proc/uptime"
+    echo "${u%%.*}"
+}
+
 lock() {
     local i=0 p q s
     [ $locked = 0 ] || return 0
@@ -262,9 +270,9 @@ lock() {
             fi
         fi
         ungate
-        if [ $i -ge "$wait_s" ]; then
+        if [ $i -ge "$wait_s" ] || { [ -n "$dl" ] && [ "$(up_s)" -ge "$dl" ]; }; then
             say "card writer lock held by ${p:-no pid}"
-            return 1
+            return 2
         fi
         sleep 1
         i=$((i + 1))
@@ -272,8 +280,11 @@ lock() {
 }
 
 writable() {
-    card_rw "$c" || { say "card $c not mounted rw"; return 1; }
-    lock
+    lock || return
+    card_rw "$c" && return 0
+    unlock
+    say "card $c not mounted rw"
+    return 1
 }
 
 put_image() {
@@ -1699,6 +1710,29 @@ cmd_stopped() {
     cmd_check --drop "$b"
 }
 
+cmd_close() {
+    local rc h= p s n
+    [ $# = 0 ] || usage
+    dl=$(($(up_s) + wait_s))
+    lock || { rc=$?; [ $rc = 2 ] && return 12; return 13; }
+    [ -r "$r/proc/mounts" ] || { say "mounts not read, card $c not closed"; return 1; }
+    mount_opts "$c" > /dev/null || { say "card $c not mounted"; return 0; }
+    "$r/usr/bin/funeos-syncfs" "$c" || { say "card $c not synced, not closed"; return 1; }
+    "$r/bin/umount" "$c" 2> /dev/null
+    mount_opts "$c" > /dev/null || { say "card $c unmounted"; return 0; }
+    "$r/bin/mount" -o remount,ro "$c" 2> /dev/null
+    case ,$(mount_opts "$c"), in *,ro,*) say "card $c read only, umount refused"; return 10 ;; esac
+    . "$r/usr/libexec/funeos-bounded.sh"
+    while read -r p s n; do
+        [ -z "$p" ] || h="$h${h:+ }$p:$n"
+    done << EOF
+$(card_holders "$c" "$pr")
+EOF
+    echo "${h:-none}" > "$t/funeos.cardheld"
+    say "card $c still rw, held by ${h:-none}"
+    return 11
+}
+
 umtprd_on() {
     local p x
     p=
@@ -2090,7 +2124,7 @@ case $v in
     unit) cmd_unit "$@"; exit 0 ;;
     tar) cmd_tar "$@"; exit $? ;;
     check | twin | place | mark | unmark | flashed | stopped | boot | charge | usbdebug | resolve | keeproot | keepk | \
-        flash | moveupdate | dropsig | droptwin | prune) ;;
+        flash | moveupdate | dropsig | droptwin | prune | close) ;;
     backup | logs)
         trap on_exit EXIT
         trap 'term=1' HUP INT TERM
@@ -2124,6 +2158,7 @@ case $v in
     dropsig) cmd_dropsig "$@" || rc=$? ;;
     droptwin) cmd_droptwin "$@" || rc=$? ;;
     prune) cmd_prune "$@" || rc=$? ;;
+    close) cmd_close "$@" || rc=$? ;;
 esac
 on_exit
 echo "cardfw: end $v rc $rc"

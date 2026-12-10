@@ -8,6 +8,7 @@ adb_bin=${FUNEOS_ADB:-adb}
 sadb=${FUNEOS_FLASH_HOST_ADB:-adb}
 conf=${FUNEOS_FLASH_CONF:-$HOME/.config/funeos/flash.conf}
 flash_cmd= flash_host= flash_data= flash_tmp= flash_tree= flash_stock=
+flash_flock= flash_flock_md5= flash_plslot= flash_plslot_md5=
 [[ ! -f $conf || -L $conf || ! -O $conf ]] || . "$conf"
 read -r -a bh <<< "${FUNEOS_FLASH_CMD:-$flash_cmd}"
 shost=${FUNEOS_FLASH_HOST-$flash_host}
@@ -23,6 +24,10 @@ job_s=${FUNEOS_FLASH_JOB_S:-900}
 poll=${FUNEOS_FLASH_POLL:-2}
 adb_s=${FUNEOS_FLASH_ADB_S:-300}
 stmp=${FUNEOS_FLASH_TMP:-$flash_tmp}
+hflock=${FUNEOS_FLASH_FLOCK:-$flash_flock}
+hflock_md5=${FUNEOS_FLASH_FLOCK_MD5:-$flash_flock_md5}
+hplslot=${FUNEOS_FLASH_PLSLOT:-$flash_plslot}
+hplslot_md5=${FUNEOS_FLASH_PLSLOT_MD5:-$flash_plslot_md5}
 src=$repo/build/x1600/rootfs/usr/libexec/funeos-cardfw
 R='${FUNEOS_ROOT:-}'
 lite='systemd-run --user --scope -q -p MemoryMax=2G -p CPUWeight=50'
@@ -45,7 +50,11 @@ usage: player/dev/flash.sh plan BOARD
 BOARD is a row of player/board/boards.txt with a flash_rest. IMG is a path on the build host, DESCRIBE the version it carries.
 The build host, its tmp dir, the data store, the build host tree this tree is synced to before fw.sh info and the stock
 unpack linked as its work/ come from ~/.config/funeos/flash.conf (flash_cmd, flash_host, flash_tmp, flash_data,
-flash_tree, flash_stock; FUNEOS_FLASH_CONF names another file) or the FUNEOS_FLASH_* variables.
+flash_tree, flash_stock; FUNEOS_FLASH_CONF names another file) or the FUNEOS_FLASH_* variables. flash_flock and
+flash_plslot name a funeos-flock and a funeos-plslot on the build host by absolute path, each pinned by its md5 in
+flash_flock_md5 and flash_plslot_md5. One is pushed, with the unit on the build host's adb, only to a unit whose image
+lacks it (for funeos-plslot, one that removes every go back record) and only when this tree's player/out (or
+FUNEOS_PLAYER_OUT) holds no build of it.
 EOF
     exit 2
 }
@@ -191,6 +200,49 @@ put_file() {
     S "rm -f $t"
 }
 
+pair_check() {
+    local k=$1 p=$2 m=$3 e=${1^^}
+    [[ -z $p$m || (-n $p && -n $m) ]] || die "flash_$k and flash_${k}_md5 go together: set both or neither in" \
+        "$(lp "$conf") (or FUNEOS_FLASH_$e and FUNEOS_FLASH_${e}_MD5)"
+    [[ -z $p || $p == /* ]] || die "flash_$k $p is not an absolute path on the build host"
+    [[ -z $m || $m =~ ^[0-9a-f]{32}$ ]] || die "flash_${k}_md5 $m is not an md5"
+}
+
+host_md5() {
+    local n=$1 p=$2 m=$3 have
+    have=$(S "md5sum < $(printf '%q' "$p") 2> /dev/null; true" | cut -c1-32) ||
+        die "$n $p: its md5 not read on the build host"
+    [[ $have == "$m" ]] || die "$n $p on the build host has md5 ${have:-none}, flash_${n#funeos-}_md5 is $m"
+}
+
+tool_put() {
+    local n=$1 dst=$2 k=${1#funeos-} src p= m= have from
+    src=$(dirname "$(board_factspath)")/$board_arch/$n
+    case $n in
+        funeos-flock) p=$hflock m=$hflock_md5 ;;
+        funeos-plslot) p=$hplslot m=$hplslot_md5 ;;
+    esac
+    if [[ -f $src ]]; then
+        m=$(md5sum < "$src" | cut -c1-32) from="the tree has"
+        put_file "$src" "$dst"
+    else
+        [[ -n $p ]] || die "$3, and no $(lp "$src"): set flash_$k and flash_${k}_md5 in $(lp "$conf")" \
+            "(or FUNEOS_FLASH_${k^^} and FUNEOS_FLASH_${k^^}_MD5)"
+        if [[ $where == laptop ]]; then
+            ((${#bh[@]})) || die "$n comes from $p on the build host and no build host is set: set flash_cmd and" \
+                "flash_host in $(lp "$conf") (or FUNEOS_FLASH_CMD)"
+            die "$ser is on the laptop adb: $n comes from $p on the build host, plug the unit into the build host's USB"
+        fi
+        host_md5 "$n" "$p" "$m"
+        from="flash_${k}_md5 is"
+        S "timeout $adb_s $sadb -s $ser push $(printf '%q' "$p") $dst > /dev/null" ||
+            die "$n $p not pushed from the build host"
+    fi
+    have=$(D "chmod 700 $R$dst && md5sum < $R$dst; true" | cut -c1-32)
+    [[ $have == "$m" ]] || die "pushed $n md5 ${have:-none}, $from $m${4:-}"
+    [[ -f $src ]] || say "$n from $p on the build host, md5 $m"
+}
+
 rundir() {
     [[ -z $rdm ]] || return 0
     [[ $(D "rm -rf $R$rd; mkdir -m 700 $R$rd && echo ok; true") == ok ]] || return 1
@@ -198,7 +250,7 @@ rundir() {
 }
 
 helper() {
-    local want have fl
+    local want have
     want=$(md5sum < "$src" | cut -c1-32)
     have=$(D "md5sum < $R/usr/libexec/funeos-cardfw 2> /dev/null; true" | cut -c1-32)
     T= HE=
@@ -213,17 +265,12 @@ helper() {
     H=$R$rd/funeos-cardfw
     have=$(D "[ -x $R/usr/bin/funeos-flock ] && echo yes; true") || die "the unit's funeos-flock not looked for over adb"
     [[ $have != yes ]] || return 0
-    fl=$(dirname "$(board_factspath)")/$board_arch/funeos-flock
-    [[ -f $fl ]] || die "no funeos-flock on the unit for the pushed funeos-cardfw, and no $(lp "$fl")"
-    want=$(md5sum < "$fl" | cut -c1-32)
-    put_file "$fl" $rd/funeos-flock
-    have=$(D "chmod 700 $R$rd/funeos-flock && md5sum < $R$rd/funeos-flock; true" | cut -c1-32)
-    [[ $have == "$want" ]] || die "pushed funeos-flock md5 ${have:-none}, the tree has $want"
+    tool_put funeos-flock $rd/funeos-flock "no funeos-flock on the unit for the pushed funeos-cardfw"
     HE="FUNEOS_FLOCK=$R$rd/funeos-flock "
 }
 
 slot_off() {
-    local f=$R/usr/bin/funeos-plslot w=$R/data/funeos src want out found left
+    local f=$R/usr/bin/funeos-plslot w=$R/data/funeos out found left
     local why="no funeos-plslot on the unit to remove its player package or go back records"
     found=$(D "for p in $w/player $w/player.new $w/player.gone; do [ -e \$p ] || [ -L \$p ] && echo slot; done; for p in $w/player.prev $w/player.prev.next $w/player.allow $w/player.back; do [ -e \$p ] || [ -L \$p ] && echo rec; done; true") ||
         die "the unit's player package not looked for over adb, not flashed"
@@ -234,14 +281,9 @@ slot_off() {
         why="the unit's funeos-plslot does not remove every go back record"
     fi
     if [[ $out != yes ]]; then
-        src=$(dirname "$(board_factspath)")/$board_arch/funeos-plslot
-        [[ -f $src ]] || die "$why, and no $(lp "$src")"
-        want=$(md5sum < "$src" | cut -c1-32)
         rundir || die "the unit's $rd not made fresh"
-        put_file "$src" $rd/funeos-plslot
+        tool_put funeos-plslot $rd/funeos-plslot "$why" ", not flashed"
         f=$R$rd/funeos-plslot
-        out=$(D "chmod 700 $f && md5sum < $f; true" | cut -c1-32)
-        [[ $out == "$want" ]] || die "pushed funeos-plslot md5 ${out:-none}, the tree has $want, not flashed"
     fi
     out=$(D "$f remove flash 2>&1; echo rc \$?") || die "funeos-plslot remove flash got no answer over adb, not flashed"
     sed '/^rc [0-9]*$/d; s/^/  /' <<< "$out"
@@ -987,6 +1029,8 @@ flash_ready() {
     [[ $(fact card) == rw && $(fact busy) == none ]] || die "card $(fact card), busy $(fact busy), not flashed"
     [[ $(fact devbin) == no ]] || die "a dev binary in /data/funeos/dev, removed under the lock first, not flashed"
     utk=$(fact testkey) pv=$(fact volume) ps=$(fact status)
+    [[ -z $hplslot || -f $(dirname "$(board_factspath)")/$board_arch/funeos-plslot ]] ||
+        host_md5 funeos-plslot "$hplslot" "$hplslot_md5"
     flag_on
     pause_player "$pv" "$ps"
     judge_sigs "$desc" "$utk"
@@ -1215,6 +1259,8 @@ board=${2:-}
 what="flash.sh $v"
 [[ -n $board ]] && board_facts "$board" 2> /dev/null && [[ $board_flash_rest != - ]] || usage
 [[ $owner =~ ^[A-Za-z0-9._-]+$ ]] || { echo "flash.sh: bad FUNEOS_DEVLOCK_OWNER '$owner'" >&2; exit 2; }
+pair_check flock "$hflock" "$hflock_md5"
+pair_check plslot "$hplslot" "$hplslot_md5"
 case $v in
     plan) (($# == 2)) || usage; cmd_plan ;;
     flash)

@@ -12904,9 +12904,8 @@ static_assert(kLauncherIface == 3);
 int main(int argc, char** argv)
 {
 #ifdef FD_GL
-    if constexpr (board::kGlLoss == board::GlLoss::End)
-        if (argc > 1 && strcmp(argv[1], "--pool") == 0)
-            return run_pool();
+    if (argc > 1 && strcmp(argv[1], "--pool") == 0)
+        return run_pool();
 #endif
     int64_t at_main = clock_ms(CLOCK_BOOTTIME);
     bool safe = argc > 1 && strcmp(argv[1], "--safe") == 0;

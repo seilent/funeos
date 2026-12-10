@@ -40,16 +40,15 @@ if ((lsmode == 2)); then
     done
 fi
 [[ $what != values ]] || { "$repo/build/lib/values.sh" "$board" "${board_flags[@]}"; exit 0; }
-glend=0
+glpool=0
 if ((lsmode == 0)) && [[ $what != arch ]]; then
     "$repo/build/lib/facts.sh" "$board"
     "$here/tools/boardifs.sh" "$here"
     [[ -f $out/board.facts ]] || { echo "build.sh: build/lib/facts.sh wrote no $out/board.facts" >&2; exit 1; }
     glrc=0
     glv=$("$repo/build/lib/trait.sh" "$board" kGlLoss 2>&1) || glrc=$?
-    ((glrc != 1)) || glv=Cpu
     ((glrc <= 1)) || { echo "$glv" >&2; exit 1; }
-    [[ $glv != End ]] || glend=1
+    ((glrc)) || glpool=1
 fi
 ((lsmode != 1)) || exec {lsfd}>&1 1>&2
 export BOARD=$board
@@ -1252,7 +1251,7 @@ build_host() {
     dbus_for "$bt_out/host"
     compile g++ "$host" "" "${san[@]}" "${dbus_inc[@]}"
     [[ $board == pb ]] && ((lsmode == 0)) && no_hw nm "$host/funeos"
-    if ((glend && lsmode == 0)) && [[ $htarget == host ]]; then
+    if ((glpool && lsmode == 0)) && [[ $htarget == host ]]; then
         "$host/funeos" --pool > "$host/pool.txt" ||
             { echo "build.sh: $host/funeos --pool: the gpu pool is over kGpuPoolKb or its buffer files over kGlBufKb," \
                 "see $host/pool.txt" >&2; exit 1; }

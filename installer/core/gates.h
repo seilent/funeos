@@ -139,6 +139,7 @@ extern const char* const kA30RestoreCut;
 extern const char* const kA30CutUnread;
 extern const char* const kA30CutRelease;
 extern const char* const kA30BackupFuneos;
+extern const char* const kA30CidTwice;
 extern const char* const kA30OtherUnit;
 extern const char* const kA30NotModel;
 extern const char* const kA30OtherModel;

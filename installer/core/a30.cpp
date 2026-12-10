@@ -1519,8 +1519,13 @@ Flow::Step Flow::a30_step(const Seen& s)
     if (!a30_driver(w) || !a30_enter(s, m, w))
         return w;
     std::string why, key = a30_key(m.emmc().cid, why);
+    if (!key.empty() && memcmp(m.emmc().cid, m.emmc().result_ids, kCidLen) != 0) {
+        key.clear();
+        why = kA30CidTwice;
+    }
     if (key.empty())
-        io_.log.line("a30 emmc cid " + hex(m.emmc().cid, kCidLen));
+        io_.log.line("a30 emmc cid " + hex(m.emmc().cid, kCidLen) + ", sync emmc cid " +
+                     hex(m.emmc().result_ids, sizeof m.emmc().result_ids));
     bool begun =
         !key.empty() && a30_expect(key, w) && bind(key, w) && a30_labels(w) && a30_folder(w) && begin(s, "", w);
     if (begun && serial_.empty())
@@ -1725,9 +1730,9 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
         return false;
     }
     const MtkEmmc& em = m.emmc();
-    io_.log.say("a30 emmc status %08x, user area %llu, emmc cid %s, firmware %s", em.status,
+    io_.log.say("a30 emmc status %08x, user area %llu, emmc cid %s, sync emmc cid %s, firmware %s", em.status,
                 (unsigned long long)em.ua_size, hex(em.cid, sizeof em.cid).c_str(),
-                hex(em.fw_version, sizeof em.fw_version).c_str());
+                hex(em.result_ids, sizeof em.result_ids).c_str(), hex(em.fw_version, sizeof em.fw_version).c_str());
     std::vector<std::pair<const NvpNode*, std::vector<uint8_t>>> nodes;
     auto refuse = [&](const std::string& key, const std::vector<std::string>& values, const std::string& text) {
         for (const auto& n : nodes)

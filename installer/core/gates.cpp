@@ -232,6 +232,7 @@ const char* const kA30CutRelease = "An install of funeOS {0} on this player was 
                                    "installer needs that {1}: {2} To put Sony's firmware back instead, {3}.";
 const char* const kA30BackupFuneos =
     "This player runs funeOS, and a backup saves Sony's firmware only. Its Sony backup is the one made at install.";
+const char* const kA30CidTwice = "The player's two copies of its eMMC CID do not match.";
 const char* const kA30OtherUnit = "The player in download mode is not the one the installer started with. Nothing was "
                                   "written. Run the installer again.";
 const char* const kA30NotModel = "This player is not an NW-A30 or an NW-A50 series player, the models this installer "

@@ -137,6 +137,19 @@ const char* name(board::LogCopy v)
     return nullptr;
 }
 
+const char* name(board::SetupForm v)
+{
+    switch (v) {
+    case board::SetupForm::None:
+        return "None";
+    case board::SetupForm::Split:
+        return "Split";
+    case board::SetupForm::Format:
+        return "Format";
+    }
+    return nullptr;
+}
+
 [[noreturn]] void fail(const char* key, const char* why)
 {
     fprintf(stderr, "funeos-facts: %s %s\n", key, why);
@@ -215,19 +228,6 @@ const char* name(board::Display v)
         return "Drm";
     case board::Display::Wayland:
         return "Wayland";
-    }
-    return nullptr;
-}
-
-const char* name(board::SetupForm v)
-{
-    switch (v) {
-    case board::SetupForm::None:
-        return "None";
-    case board::SetupForm::Split:
-        return "Split";
-    case board::SetupForm::Format:
-        return "Format";
     }
     return nullptr;
 }
@@ -547,6 +547,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     num("kScreenW", board::kScreenW);
     num("kScreenH", board::kScreenH);
     text("kMount", board::kMount);
+    flag("kMtp", board::kMtp);
     num("kMtpId", board::kMtpId);
     num("kWebId", board::kWebId);
     text("kVfatData", board::kVfatData);
@@ -559,6 +560,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     text("kUpdateKind", name(board::kUpdateKind));
     text("kUpdateFile", board::kUpdateFile);
     text("kSignFile", board::kSignFile);
+    text("kMkfs", board::kMkfs);
     text("kMkfsExfat", board::kMkfsExfat);
     list("kRecoveryNames", board::kRecoveryNames);
     flag("kPlayerPkg", board::kPlayerPkg);
@@ -580,6 +582,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     flag("kPcmNeedsJack", board::kPcmNeedsJack);
     flag("kRescue", board::kRescue);
     text("kLogCopy", name(board::kLogCopy));
+    text("kSetupForm", name(board::kSetupForm));
     flag("kBtCleared", board::kBtCleared);
     flag("kQwerty", board::kQwerty);
     flag("kCompanionCleared", board::kCompanionCleared);

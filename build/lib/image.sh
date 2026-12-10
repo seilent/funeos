@@ -768,6 +768,9 @@ EOF
     sudo -n cmp -s "$t/rn/bin/busybox" "$dir/gen/bin/busybox" || die "bin/busybox is not the build/pkg/busybox.sh one"
     ! sudo -n cmp -s "$t/rn/bin/busybox" "$u/rootfs/bin/busybox" || die "bin/busybox is the stock one"
     sudo -n python3 "$repo/build/lib/bblinks.py" "$t/rs" "$t/rn" || die "a stock busybox link does not reach an applet"
+    sudo -n env FUNEOS_PLAYER_OUT="${FUNEOS_PLAYER_OUT:-$repo/player/out}" python3 "$repo/build/lib/shcmds.py" \
+        --stock "$t/rs" "$t/rn" "$t/rn/bin/busybox" "$b" ||
+        die "shcmds.py failed, see its lines above"
     echo "fw-$b: bin/busybox busybox.sh $arch $(sudo -n md5sum < "$t/rn/bin/busybox" | cut -c1-32)"
     sudo -n cmp -s "$t/rn/usr/bin/bootmode.sh" "$repo/build/x1600/rootfs/usr/bin/bootmode.sh" ||
         die "usr/bin/bootmode.sh is not the build/x1600/rootfs one"
@@ -1534,6 +1537,8 @@ EOF
     else
         "$repo/build/lib/devcheck.sh" "$t/rn" "$bb/busybox.config" || die "/dev is not the kernel's devtmpfs alone"
     fi
+    python3 "$repo/build/lib/shcmds.py" "$t/rn" "$bb/busybox.links" "$b" ||
+        die "shcmds.py failed, see its lines above"
     launch_check "$t/rn"
     if package bt; then
         python3 - "$t/rn" "$b" usr/bin/funeos usr/libexec/funeos-bt/bluetoothd usr/libexec/funeos-bt/bluealsad <<'EOF' || die "a system bus client dials another socket than the bus listens on"

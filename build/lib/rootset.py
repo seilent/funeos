@@ -3,6 +3,9 @@ import re
 import subprocess
 import sys
 
+sys.dont_write_bytecode = True
+from shparse import SH_BUILTINS, SH_KEYWORDS, applet_table, path_norm, path_resolve, path_target, sh_command, sh_parse
+
 rootfs, out, variant, deleted_file, manifest = sys.argv[1:6]
 orphans = sys.argv[6:] == ["--orphans"]
 image_root = sys.argv[7] if sys.argv[6:7] == ["--image"] and len(sys.argv) == 8 else None
@@ -80,11 +83,6 @@ HELPERS = {
     "kPlayerPkg": ["usr/bin/funeos-plslot"],
 }
 SH_PATH = ["bin", "sbin", "usr/bin", "usr/sbin"]
-SH_KEYWORDS = {"if", "then", "else", "elif", "fi", "do", "done", "while", "until", "!", "{", "}", "time"}
-SH_BUILTINS = {".", ":", "[", "alias", "bg", "break", "cd", "chdir", "command", "continue", "echo", "eval", "exec",
-               "exit", "export", "false", "fg", "getopts", "hash", "jobs", "kill", "let", "local", "printf", "pwd",
-               "read", "readonly", "return", "set", "shift", "source", "test", "times", "trap", "true", "type",
-               "ulimit", "umask", "unalias", "unset", "wait"}
 INITTAB_ACTIONS = {"sysinit", "wait", "once", "respawn", "askfirst", "shutdown", "restart", "ctrlaltdel"}
 SH_NEEDS = {"mount": ("-a", "etc/fstab"), "swapon": ("-a", "etc/fstab"), "swapoff": ("-a", "etc/fstab"),
             "ifup": (None, "etc/network/interfaces"), "ifdown": (None, "etc/network/interfaces")}
@@ -104,220 +102,6 @@ def trait_helpers(board):
     return need
 
 
-def sh_close(text, i, pair):
-    depth = 0
-    while i < len(text):
-        c = text[i]
-        if c == "\\":
-            i += 2
-            continue
-        if c == "'" and pair == "()":
-            i = text.find("'", i + 1)
-            if i < 0:
-                return len(text)
-        elif c == pair[0]:
-            depth += 1
-        elif c == pair[1]:
-            depth -= 1
-            if depth <= 0:
-                return i
-        i += 1
-    return len(text)
-
-
-def sh_dollar(text, i, subs):
-    if text.startswith("$((", i):
-        return sh_close(text, i + 1, "()") + 1
-    if text.startswith("$(", i):
-        j = sh_close(text, i + 1, "()")
-        subs.append(text[i + 2:j])
-        return j + 1
-    if text.startswith("${", i):
-        return sh_close(text, i + 1, "{}") + 1
-    m = re.match(r"[A-Za-z0-9_?@#*!$-]?[A-Za-z0-9_]*", text[i + 1:])
-    return i + 1 + len(m.group(0))
-
-
-def sh_word(text, i, subs):
-    buf, dyn = [], False
-    while i < len(text):
-        c = text[i]
-        if c in " \t\n;&|()<>":
-            break
-        if c == "\\":
-            if text[i + 1:i + 2] != "\n":
-                buf.append(text[i + 1:i + 2])
-            i += 2
-        elif c == "'":
-            j = text.find("'", i + 1)
-            j = len(text) if j < 0 else j
-            buf.append(text[i + 1:j])
-            i = j + 1
-        elif c == '"':
-            i += 1
-            while i < len(text) and text[i] != '"':
-                if text[i] == "\\":
-                    buf.append(text[i + 1:i + 2])
-                    i += 2
-                elif text[i] == "$":
-                    dyn = True
-                    i = sh_dollar(text, i, subs)
-                elif text[i] == "`":
-                    j = text.find("`", i + 1)
-                    j = len(text) if j < 0 else j
-                    subs.append(text[i + 1:j])
-                    dyn = True
-                    i = j + 1
-                else:
-                    buf.append(text[i])
-                    i += 1
-            i += 1
-        elif c == "$":
-            dyn = True
-            i = sh_dollar(text, i, subs)
-        elif c == "`":
-            j = text.find("`", i + 1)
-            j = len(text) if j < 0 else j
-            subs.append(text[i + 1:j])
-            dyn = True
-            i = j + 1
-        else:
-            buf.append(c)
-            i += 1
-    return "".join(buf), dyn, i
-
-
-def sh_tokens(text, subs):
-    toks, docs, i = [], [], 0
-    while i < len(text):
-        c = text[i]
-        if c in " \t":
-            i += 1
-        elif c == "\\" and text[i + 1:i + 2] == "\n":
-            i += 2
-        elif c == "#":
-            j = text.find("\n", i)
-            i = len(text) if j < 0 else j
-        elif c == "\n":
-            toks.append(("op", "\n"))
-            i += 1
-            for delim, dash in docs:
-                while i < len(text):
-                    j = text.find("\n", i)
-                    j = len(text) if j < 0 else j
-                    line = text[i:j]
-                    i = j + 1
-                    if (line.lstrip("\t") if dash else line) == delim:
-                        break
-            docs = []
-        elif c in ";&|":
-            two = text[i:i + 2]
-            if two in (";;", "&&", "||"):
-                toks.append(("op", two))
-                i += 2
-            elif two == "&>":
-                i = sh_redirect(text, i + 2, subs, docs, False)
-            else:
-                toks.append(("op", c))
-                i += 1
-        elif c == "(" and text.startswith("((", i):
-            i = sh_close(text, i, "()") + 1
-        elif c in "()":
-            toks.append(("op", c))
-            i += 1
-        elif c in "<>":
-            j = i
-            while j < len(text) and text[j] in "<>&|-":
-                j += 1
-            op = text[i:j]
-            i = sh_redirect(text, j, subs, docs, op.startswith("<<") and not op.startswith("<<<"), op.startswith("<<-"))
-        else:
-            w, dyn, j = sh_word(text, i, subs)
-            if w.isdigit() and not dyn and j < len(text) and text[j] in "<>":
-                i = j
-                continue
-            toks.append(("w", w, dyn))
-            i = j
-    return toks
-
-
-def sh_redirect(text, i, subs, docs, doc, dash=False):
-    while i < len(text) and text[i] in " \t":
-        i += 1
-    w, _, i = sh_word(text, i, subs if not doc else [])
-    if doc:
-        docs.append((w, dash))
-    return i
-
-
-def sh_parse(text, funcs):
-    subs = []
-    toks = sh_tokens(text, subs)
-    cmds, cmd, case = [], [], []
-
-    def end():
-        nonlocal cmd
-        words = cmd
-        cmd = []
-        while words and not words[0][1] and words[0][0] in SH_KEYWORDS:
-            words = words[1:]
-        if words and not words[0][1] and words[0][0] == "for":
-            return
-        while words and not words[0][1] and re.match(r"[A-Za-z_][A-Za-z0-9_]*=", words[0][0]):
-            words = words[1:]
-        if words and words[0][0] == "function":
-            funcs.add(words[1][0] if len(words) > 1 else "")
-        elif words:
-            cmds.append(words)
-
-    k = 0
-    while k < len(toks):
-        t = toks[k]
-        k += 1
-        if t[0] == "op":
-            op = t[1]
-            if cmd and cmd[0] == ("[[", False) and cmd[-1] != ("]]", False) and op in ("&&", "||", "(", ")"):
-                continue
-            if case and case[-1] == "pat":
-                if op == ")":
-                    case[-1] = "body"
-                    cmd = []
-                continue
-            if case and case[-1] == "head":
-                continue
-            if op == "(" and len(cmd) == 1 and k < len(toks) and toks[k] == ("op", ")"):
-                funcs.add(cmd[0][0])
-                cmd = []
-                k += 1
-                continue
-            end()
-            if op == ";;" and case:
-                case[-1] = "pat"
-            continue
-        w = (t[1], t[2])
-        if case and case[-1] == "pat":
-            if w == ("esac", False) and not cmd:
-                case.pop()
-            else:
-                cmd.append(w)
-            continue
-        if case and case[-1] == "head":
-            if w == ("in", False):
-                case[-1] = "pat"
-            continue
-        if not cmd and w == ("case", False):
-            case.append("head")
-            continue
-        if not cmd and w == ("esac", False) and case:
-            case.pop()
-            continue
-        cmd.append(w)
-    end()
-    for s in subs:
-        cmds += sh_parse(s, funcs)
-    return cmds
-
-
 def own_rootfs(root, board, manifest):
     cfg = OWN[board]
     hdr = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "player/board",
@@ -334,41 +118,16 @@ def own_rootfs(root, board, manifest):
         for line in f:
             built.add(line.split(" ", 1)[0][2:])
 
-    def norm(p):
-        return os.path.normpath("/" + p.lstrip("/"))[1:]
+    norm = path_norm
 
     def target(q):
-        t = os.readlink(os.path.join(root, q))
-        return norm(t if t.startswith("/") else os.path.join(os.path.dirname(q), t))
+        return path_target(root, q)
 
     def place(a, cwd):
         return norm(a) if a.startswith("/") else norm(os.path.join(cwd, a)) if cwd is not None else None
 
     def resolve(p):
-        parts = p.split("/")
-        done, depth = [], 0
-        while parts:
-            x = parts.pop(0)
-            if x in ("", "."):
-                continue
-            if x == "..":
-                done = done[:-1]
-                continue
-            if depth > 16:
-                return None
-            done.append(x)
-            q = "/".join(done)
-            full = os.path.join(root, q)
-            if os.path.islink(full):
-                depth += 1
-                n = target(q)
-                if n.startswith(cfg["outside"]):
-                    return None
-                parts = n.split("/") + parts
-                done = []
-            elif not os.path.lexists(full):
-                return None
-        return "/".join(done)
+        return path_resolve(root, p, cfg["outside"])
 
     def real(p):
         r = resolve(p)
@@ -400,9 +159,7 @@ def own_rootfs(root, board, manifest):
     def applets(r):
         if r not in tables:
             with open(os.path.join(root, r), "rb") as f:
-                d = f.read()
-            i = d.find(b"[\0[[\0")
-            tables[r] = set(d[i:d.index(b"\0\0", i)].decode().split("\0")) if i >= 0 else set()
+                tables[r] = applet_table(f.read()) or set()
         return tables[r]
 
     need = {}
@@ -450,32 +207,9 @@ def own_rootfs(root, board, manifest):
         for d in re.findall(r"(?:^|[\s:=])PATH=([^\s;]+)", text):
             path = path + [x.lstrip("/") for x in d.strip("'\"").split(":") if x.startswith("/")]
         for words in cmds:
-            k = 0
-            while k < len(words):
-                w, dyn = words[k]
-                if dyn:
-                    break
-                if w in ("nohup", "setsid", "nice", "env", "timeout") and w not in funcs:
-                    tool(w, by, cwd, path)
-                if w in ("exec", "nohup", "setsid"):
-                    k += 1
-                elif w == "command" and k + 1 < len(words) and words[k + 1][0] not in ("-v", "-V"):
-                    k += 1
-                elif w == "nice":
-                    k += 3 if k + 1 < len(words) and words[k + 1][0] == "-n" else 1
-                elif w == "env":
-                    k += 1
-                    while k < len(words) and not words[k][1] and ("=" in words[k][0] or words[k][0].startswith("-")):
-                        k += 1
-                elif w == "timeout":
-                    k += 1
-                    secs = 1
-                    while k < len(words) and not words[k][1] and words[k][0].startswith("-"):
-                        secs = secs and words[k][0] != "-t"
-                        k += 2 if words[k][0] in ("-s", "-k", "-t") else 1
-                    k += secs
-                else:
-                    break
+            wraps, k = sh_command(words, funcs)
+            for i in wraps:
+                tool(words[i][0], by, cwd, path)
             if k >= len(words) or words[k][1]:
                 continue
             w, args = words[k][0], [a for a, dyn in words[k + 1:] if not dyn]

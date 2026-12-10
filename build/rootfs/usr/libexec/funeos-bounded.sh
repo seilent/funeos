@@ -61,6 +61,31 @@ card_holders() {
     done
 }
 
+cardrec_line() {
+    local b= u= x
+    read -r b 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
+    read -r u x 2> /dev/null < "$r/proc/uptime"
+    echo "${b:-none} $1 at $(date +%s) up ${u:-?} then $2: $3" | cut -b 1-1019
+}
+
+cardrec_put() {
+    local f=$1/sd.close.$2.tmp
+    [ -d "$1" ] || return 1
+    rm -f "$f" && (umask 077 && echo "$3" | cut -b 1-1024 > "$f") && mv -f "$f" "$1/sd.close" &&
+        "$r/usr/bin/funeos-syncfs" "$r/data" && return 0
+    rm -f "$f"
+    return 1
+}
+
+cardrec_drop() {
+    local a= x
+    case $2 in '' | none) return 0 ;; esac
+    read -r a x 2> /dev/null < "$1/sd.close"
+    [ "$a" = "$2" ] || return 0
+    rm -f "$1/sd.close" || return 1
+    "$r/usr/bin/funeos-syncfs" "$r/data" || return 2
+}
+
 funeos_players() {
     local w="$1/usr/bin/funeos $2/dev/funeos $2/player/funeos" at=$3 b=$4 f a p x
     for f in "$at"/[0-9]*/cmdline; do

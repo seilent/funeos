@@ -102,6 +102,11 @@ holdbad=
 hung=0
 tainted_seen=0
 bleft=
+clist=
+ckeep=
+cpend=
+crecn=0
+cleft=
 tstuck=
 asked=0
 refilled=0
@@ -271,7 +276,7 @@ gl_restart() {
             tell "gl helper stuck, syncfs and sysrq restart"
             bounded_for 5 "$r/usr/bin/funeos-syncfs" "$r/data"
             hung=$h
-            card_close 5
+            card_close 5 glrestart
             hung=$h
             [ -w "$r/proc/sysrq-trigger" ] && echo b 2> /dev/null > "$r/proc/sysrq-trigger"
             say "sysrq restart not taken, the crash net goes on"
@@ -741,7 +746,7 @@ dreboot() {
         hold_say dreboot "child $child $why, reboot held by dev/holdreboot at the reboot"
         return 1
     fi
-    card_close 5
+    card_close 5 hang
     say dreboot
     if [ $fam = mt8590 ]; then
         mt_off "not responding"
@@ -815,7 +820,7 @@ taint_reboot() {
     if oops_card; then
         say "kernel tainted $tv, the oops names the card's path, card not closed"
     else
-        card_close 5
+        card_close 5 taint
     fi
     p=$(wdt_pid) && kill -9 "$p"
     "$r/sbin/reboot" -n -f
@@ -1227,7 +1232,7 @@ on_term() {
 }
 
 recovery() {
-    local a b c rc=0 why=
+    local a b c rc=0 why= rk=
     if [ $fam = mt8590 ]; then
         rm -rf "$lock"
         mt_off "no recovery menu"
@@ -1235,6 +1240,7 @@ recovery() {
     fi
     if reboot_held; then
         hold_say recovery "recovery held by dev/holdreboot"
+        cpend=
         return 2
     fi
     if slot player player.new player.gone player.prev player.prev.next player.allow player.back && ! plslot 30 remove flash; then
@@ -1252,12 +1258,16 @@ recovery() {
     fi
     if reboot_held; then
         hold_say recovery "recovery held by dev/holdreboot at the reboot, boot mode set to recovery"
+        cpend=
         return 2
     fi
     if [ $fam != x1600 ] && [ -e "$r/proc/jz/reset/reset" ]; then
         card_unrw
         gate_ro || rc=$?
-        [ $rc = 1 ] || card_close 30
+        if [ $rc != 1 ]; then
+            card_close 30 reset
+            [ -z "$ckeep" ] || rk=$clist
+        fi
         if [ $rc = 1 ]; then
             why="card $asd not remounted read only, recovery reset not written"
         elif ! bounded sync; then
@@ -1280,13 +1290,14 @@ recovery() {
         { read -r a; read -r b; read -r c; } << EOF
 $(fix_words)
 EOF
-        card_close 30
+        [ -z "$rk" ] || cpend=$rk
+        card_close 30 deadend:recovery
         bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "stopped" \
             "recovery does not start" "$a" ${b:+"$b"} ${c:+"$c"}
         quit "recovery does not start"
     fi
     rc=0
-    card_close 30 || rc=$?
+    card_close 30 recovery || rc=$?
     rm -rf "$lock"
     if [ $rc = 1 ]; then
         bounded "$r/usr/bin/funeos-syncfs" "$r/data"
@@ -1526,7 +1537,7 @@ gate_msg() {
     { read -r a; read -r b; read -r c; } << EOF
 $(fix_words)
 EOF
-    card_close 30
+    card_close 30 deadend:gate
     bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "start failed" "$2" "$a" \
         ${b:+"$b"} ${c:+"$c"}
     return 1
@@ -1540,6 +1551,7 @@ gate_back() {
     fi
     gate_v=
     gate_own=
+    cpend=
 }
 
 card_unrw() {
@@ -1547,7 +1559,8 @@ card_unrw() {
     case $(mnt_opts "$asd") in *,rw,*) ;; *) return 0 ;; esac
     mtp_strays
     bounded "$r/usr/bin/funeos-syncfs" "$asd" && bounded "$r/bin/umount" "$asd" && return 0
-    say "card $asd not unmounted from rw"
+    cpend="card $asd not unmounted from rw"
+    say "$cpend"
     return 0
 }
 
@@ -1644,7 +1657,7 @@ to_rec() {
     local i=0 rc=0 l2="$2" e="$4"
     if ! put_n 0; then
         say "$1, runs not reset"
-        card_close 30
+        card_close 30 deadend:torec
         a105_msg "$l2" "hold volume down at power on" "then pick BOOT ANDROID"
         quit "$3" off
     fi
@@ -1678,11 +1691,11 @@ to_rec() {
     fi
     if [ $rc = 3 ]; then
         say "$1, crash net, no boot try left"
-        card_close 30
+        card_close 30 deadend:torec
         a105_msg "$l2" "android starts at the next power on"
     else
         say "$1, crash net, recovery not written"
-        card_close 30
+        card_close 30 deadend:torec
         a105_msg "$l2" "hold volume down at power on" "then pick BOOT ANDROID"
     fi
     quit "$3" off
@@ -1742,7 +1755,7 @@ crash_dead() {
 $(fix_words)
 EOF
     echo $blv 2> /dev/null > "$bl"
-    card_close 30
+    card_close 30 deadend:crash
     if [ $fam = mt8590 ] && [ -n "$dlm" ]; then
         dlm_watch "${3:-start failed}" ${2:+"$2"}
     else
@@ -2833,7 +2846,7 @@ settle() {
         return 0
     fi
     echo $blv 2> /dev/null > "$bl"
-    card_close 30
+    card_close 30 deadend:settle
     bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "start failed" \
         "data repair failed"
     quit "data dir not settled" off
@@ -2968,6 +2981,26 @@ runmount() {
     return 1
 }
 
+rescue_close() {
+    local h= rc=0
+    clist= ckeep=
+    bleft=
+    runmount || rc=$?
+    [ -z "$bleft" ] || clist="card $sd umount left running after 10 s" ckeep=1
+    if sd_on; then
+        rm -f "$t/funeos.cardheld"
+        bounded_for 10 card_held "$sd"
+        if [ -n "$bleft" ]; then
+            h="unread, scan left running after 10 s"
+        else
+            read -r h 2> /dev/null < "$t/funeos.cardheld"
+        fi
+        clist="$clist${clist:+; }card $sd not unmounted, held by ${h:-none}" ckeep=1
+    fi
+    [ -z "$ckeep" ] || say "$clist"
+    card_rec rescue $rc
+}
+
 mnt_opts() {
     local x m o z=
     while read -r x m x o x; do
@@ -2977,30 +3010,82 @@ mnt_opts() {
 }
 
 card_shut() {
-    local m=$1 h= p s n
+    local m=$1
     "$r/bin/umount" "$m"
     mnt_opts "$m" > /dev/null || return 0
     "$r/bin/mount" -o remount,ro "$m"
     case $(mnt_opts "$m") in *,ro,*) return 10 ;; esac
+    card_held "$m"
+    return 11
+}
+
+card_held() {
+    local h= p s n
     while read -r p s n; do
         [ -z "$p" ] || h="$h${h:+ }$p:$n"
     done << EOF
-$(card_holders "$m" "$pr")
+$(card_holders "$1" "$pr")
 EOF
     put "$t/funeos.cardheld" "${h:-none}"
-    return 11
+}
+
+close_out() {
+    tell "$1"
+    clist="$clist${clist:+; }$1${2:+ (was $2)}"
+    case $1 in *" closed: unmounted") ;; *) ckeep=1 ;; esac
+}
+
+card_rec() {
+    local h=$hung l=$bleft e= b=
+    case $1 in
+        glrestart) e="sysrq b" ;;
+        hang)
+            e="reboot -n -f"
+            [ ! -e "$t/funeos.poweroff" ] || e="poweroff -n -f"
+            ;;
+        taint) e="reboot -n -f" ;;
+        reset) e="the reset write" ;;
+        recovery)
+            e=init
+            [ $2 != 1 ] || e="reboot -n -f"
+            ;;
+        rescue) e=init ;;
+        poweroff)
+            e=rcK
+            if [ $fam = x1600 ] || [ $fam = ap80 ]; then
+                e=init
+                [ $2 != 1 ] || e="poweroff -n -f"
+            fi
+            ;;
+        deadend:*) e="the screen" ;;
+    esac
+    if [ -n "$ckeep" ]; then
+        crecn=$((crecn + 1))
+        bounded_for 5 cardrec_put "$d" "$$.$crecn" "$(cardrec_line "$1" "$e" "$clist")" ||
+            say "card close record not written to $d/sd.close"
+    elif [ $h = 0 ] && [ -z "$cleft" ]; then
+        read -r b 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
+        bounded_for 5 cardrec_drop "$d" "${b:-none}"
+        case $? in
+            0) ;;
+            2) say "card close record removed, /data not synced" ;;
+            *) say "card close record not dropped from $d/sd.close" ;;
+        esac
+    fi
+    hung=$h
+    bleft=$l
 }
 
 card_said() {
     local h=
     case $2 in
-        0) tell "card $1 closed: unmounted" ;;
-        10) tell "card $1 closed: read only" ;;
+        0) close_out "card $1 closed: unmounted" $4 ;;
+        10) close_out "card $1 closed: read only" $4 ;;
         11)
             read -r h 2> /dev/null < "$t/funeos.cardheld"
-            tell "card $1 closed: still rw, held by ${h:-none}"
+            close_out "card $1 closed: still rw, held by ${h:-none}" $4
             ;;
-        *) tell "card $1 not closed, exit $2" ;;
+        *) close_out "card $1 not closed, exit $2" $4 ;;
     esac
     case $2 in 0 | 10) ;; *) return 0 ;; esac
     if [ "$1" = "$asd" ] && [ $2 = 10 ]; then
@@ -3014,18 +3099,22 @@ card_said() {
 }
 
 card_close() {
-    local w=$1 s=$(($1 + 20)) v o= rc
+    local w=$1 k=$2 s=$(($1 + 20)) v o= rc x=ro y
     [ $fam != mt8590 ] || return 0
+    clist=$cpend ckeep=${cpend:+1} cpend=
     set --
     o=$(mnt_opts "$asd") && set -- "$asd"
+    case $o in *,rw,*) x=rw ;; esac
     [ -z "$gate_own" ] || ! mnt_opts "$gate_v" > /dev/null || set -- "$@" "$gate_v"
-    [ $# -gt 0 ] || return 0
+    [ $# -gt 0 ] || { card_rec "$k" 0; return 0; }
     if [ $hung != 0 ]; then
-        tell "card close skipped, a bounded call left running"
+        close_out "card close skipped, a bounded call left running"
+        card_rec "$k" 2
         return 2
     fi
     if card_stuck; then
-        tell "card stuck: no completions over the D window, not closed"
+        close_out "card stuck: no completions over the D window, not closed"
+        card_rec "$k" 2
         return 2
     fi
     mtp_strays
@@ -3035,36 +3124,48 @@ card_close() {
         rc=0
         bounded_for $s sh "$r/usr/libexec/funeos-cardfw" -w "$w" close || rc=$?
         if [ -n "$bleft" ]; then
-            tell "card $asd closed: left running after $s s"
+            close_out "card $asd closed: left running after $s s" $x
+            cleft=1
+            card_rec "$k" 1
             return 1
         fi
         case $rc in
             12 | 13)
                 bounded_for 10 "$r/usr/bin/funeos-syncfs" "$asd"
                 if [ -n "$bleft" ]; then
-                    tell "card $asd closed: left running after 10 s"
+                    close_out "card $asd closed: left running after 10 s" $x
+                    cleft=1
+                    card_rec "$k" 1
                     return 1
                 fi
-                tell "card $asd closed: synced, writer lock held, not unmounted"
+                close_out "card $asd closed: synced, writer lock held, not unmounted" $x
                 ;;
-            *) card_said "$asd" $rc "$o" ;;
+            *) card_said "$asd" $rc "$o" $x ;;
         esac
+        card_rec "$k" 0
         return 0
     fi
     for v in "$@"; do
+        y=ro
+        [ "$v" != "$asd" ] || y=$x
         bounded_for 10 "$r/usr/bin/funeos-syncfs" "$v"
         if [ -n "$bleft" ]; then
-            tell "card $v closed: left running after 10 s"
+            close_out "card $v closed: left running after 10 s" $y
+            cleft=1
+            card_rec "$k" 1
             return 1
         fi
         rc=0
         bounded_for 10 card_shut "$v" || rc=$?
         if [ -n "$bleft" ]; then
-            tell "card $v closed: left running after 10 s"
+            close_out "card $v closed: left running after 10 s" $y
+            cleft=1
+            card_rec "$k" 1
             return 1
         fi
-        card_said "$v" $rc "$o"
+        card_said "$v" $rc "$o" $y
     done
+    card_rec "$k" 0
     return 0
 }
 
@@ -3390,7 +3491,7 @@ rexit() {
                 say "rescue exit 11, reboot"
                 vwait
                 lun_clear
-                runmount
+                rescue_close
                 fix_card cut
                 rm -rf "$lock"
                 "$r/sbin/reboot"
@@ -3400,7 +3501,7 @@ rexit() {
                 say "rescue exit 12, poweroff"
                 vwait
                 lun_clear
-                runmount
+                rescue_close
                 put_n 0
                 fix_card cut
                 rm -rf "$lock"
@@ -3932,7 +4033,7 @@ launch() {
             say "exit $status, poweroff"
             [ $fam = a105 ] && [ $hbs = 1 ] && [ -z "$(norefill)" ] && true > "$t/funeos.userdown"
             rc=0
-            card_close 30 || rc=$?
+            card_close 30 poweroff || rc=$?
             fix_card cut
             rm -rf "$lock"
             [ $fam = a105 ] || wdt_stop

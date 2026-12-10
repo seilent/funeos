@@ -29,7 +29,7 @@ lite='systemd-run --user --scope -q -p MemoryMax=2G -p CPUWeight=50'
 card=/usr/data/mnt/sd_0
 lock=/tmp/funeos-devlock
 rd=/data/funeos-flash
-board= ser= where= H= T= tabled= locked=0 flagged=0 facts= x_twin= x_md5= x_build= x_size= x_testkey= x_trailer= k_line= x_left= parked=
+board= ser= where= H= HE= T= tabled= locked=0 flagged=0 facts= x_twin= x_md5= x_build= x_size= x_testkey= x_trailer= k_line= x_left= parked=
 x_fwsig= xj= judged= held= tlpid= tlw= tlr= pinned= pinrc= quiet= pf= rdm= jw= jout= xl=X rmode= rwt=-1
 
 usage() {
@@ -198,10 +198,10 @@ rundir() {
 }
 
 helper() {
-    local want have
+    local want have fl
     want=$(md5sum < "$src" | cut -c1-32)
     have=$(D "md5sum < $R/usr/libexec/funeos-cardfw 2> /dev/null; true" | cut -c1-32)
-    T=
+    T= HE=
     if [[ $have == "$want" ]]; then
         H=$R/usr/libexec/funeos-cardfw
         return 0
@@ -211,6 +211,15 @@ helper() {
     have=$(D "chmod 600 $R$rd/funeos-cardfw && md5sum < $R$rd/funeos-cardfw; true" | cut -c1-32)
     [[ $have == "$want" ]] || die "pushed funeos-cardfw md5 ${have:-none}, the tree has $want"
     H=$R$rd/funeos-cardfw
+    have=$(D "[ -x $R/usr/bin/funeos-flock ] && echo yes; true") || die "the unit's funeos-flock not looked for over adb"
+    [[ $have != yes ]] || return 0
+    fl=$(dirname "$(board_factspath)")/$board_arch/funeos-flock
+    [[ -f $fl ]] || die "no funeos-flock on the unit for the pushed funeos-cardfw, and no $(lp "$fl")"
+    want=$(md5sum < "$fl" | cut -c1-32)
+    put_file "$fl" $rd/funeos-flock
+    have=$(D "chmod 700 $R$rd/funeos-flock && md5sum < $R$rd/funeos-flock; true" | cut -c1-32)
+    [[ $have == "$want" ]] || die "pushed funeos-flock md5 ${have:-none}, the tree has $want"
+    HE="FUNEOS_FLOCK=$R$rd/funeos-flock "
 }
 
 slot_off() {
@@ -281,7 +290,7 @@ judge_sigs() {
     [[ $(D "chmod 700 $R/tmp/funeos-xfwsig && md5sum < $R/tmp/funeos-xfwsig; true" | cut -c1-32) == "$x_fwsig" ]] ||
         die "$desc's funeos-fwsig on the unit is not $x_fwsig, not flashed"
     while IFS= read -r n; do
-        out=$(D "sh $H dropsig $board $n $R/tmp/funeos-xfwsig; echo rc \$?") || die "dropsig $n got no answer over adb, not flashed"
+        out=$(D "${HE}sh $H dropsig $board $n $R/tmp/funeos-xfwsig; echo rc \$?") || die "dropsig $n got no answer over adb, not flashed"
         rc=$(sed -n 's/^rc \([0-9]*\)$/\1/p' <<< "$out" | tail -n 1)
         sed '/^rc [0-9]*$/d; s/^/  /' <<< "$out"
         if [[ $rc == 0 ]]; then
@@ -296,7 +305,7 @@ judge_sigs() {
 sig_held() {
     local out n=$held
     held=
-    out=$(D "sh $H dropsig $1 $board $n; echo rc \$?") || return 1
+    out=$(D "${HE}sh $H dropsig $1 $board $n; echo rc \$?") || return 1
     sed '/^rc [0-9]*$/d; s/^/  /' <<< "$out"
     [[ $(sed -n 's/^rc \([0-9]*\)$/\1/p' <<< "$out" | tail -n 1) == 0 ]]
 }
@@ -335,7 +344,7 @@ helper_drop() {
 
 unit() {
     local f
-    f=$(D "sh $H unit ${1:-}") && [[ -n $f ]] || return 1
+    f=$(D "${HE}sh $H unit ${1:-}") && [[ -n $f ]] || return 1
     [[ ${f##*$'\n'} == "cardlock "* ]] ||
         { say "a unit read of $(printf %s "$f" | wc -c) bytes ends at '${f##*$'\n'}', not its cardlock line: not taken"; return 1; }
     facts=$f
@@ -348,7 +357,7 @@ job() {
     rundir || { say "funeos-cardfw $*: the unit's $rd not made fresh" >&2; return 1; }
     D "rm -f $R$rd/cardfw-job.log; true" > /dev/null
     jw=$*
-    A shell "umask 077; cd / && sh -c 'nohup setsid sh ${pf:-$H} $* > $R$rd/cardfw-job.log 2>&1 < /dev/null &'; sleep 1" > /dev/null 2>&1 || true
+    A shell "umask 077; cd / && sh -c '${HE}nohup setsid sh ${pf:-$H} $* > $R$rd/cardfw-job.log 2>&1 < /dev/null &'; sleep 1" > /dev/null 2>&1 || true
     t0=$SECONDS
     until out=$(D "[ -e $R$rd/cardfw-job.log ] && echo started; true"); do
         ((SECONDS - t0 < job_s)) || { say "funeos-cardfw $*: its start not read in $job_s s, adb gone" >&2; exit 1; }
@@ -555,13 +564,13 @@ mode_check() {
 stale_flag() {
     [[ $(fact charge) == mine ]] || return 0
     say "a charge flag from an earlier run, removed"
-    D "sh $H charge off" > /dev/null
+    D "${HE}sh $H charge off" > /dev/null
 }
 
 flag_on() {
     local t0
     mode_check && return 0
-    D "sh $H charge on $owner" | sed 's/^/  /'
+    D "${HE}sh $H charge on $owner" | sed 's/^/  /'
     flagged=1
     t0=$SECONDS
     while ((SECONDS - t0 < 60)); do
@@ -581,7 +590,7 @@ flag_off() {
         return 0
     fi
     while ((SECONDS - t0 < 60)); do
-        if up && [[ $(D "sh $H charge off >/dev/null && echo ok; true") == ok ]]; then
+        if up && [[ $(D "${HE}sh $H charge off >/dev/null && echo ok; true") == ok ]]; then
             flagged=0
             sleep "$poll"
             t0=$SECONDS
@@ -682,7 +691,7 @@ plan_checks() {
 cmd_plan() {
     pre
     stale_flag
-    D "sh $H unmark stale" | sed 's/^/  /'
+    D "${HE}sh $H unmark stale" | sed 's/^/  /'
     pin_left || true
     unit
     local rc=0
@@ -695,7 +704,7 @@ cmd_plan() {
 
 boot_mode() {
     local m
-    m=$(D "sh $H boot $1")
+    m=$(D "${HE}sh $H boot $1")
     sed 's/^/  /' <<< "$m"
     grep -qx "cardfw: bootmode.sh $1 rc 0, mtd5 reads $2" <<< "$m"
 }
@@ -733,7 +742,7 @@ revert() {
         rmode=
     fi
     if job place "$board" K; then
-        D "sh $H unmark" > /dev/null
+        D "${HE}sh $H unmark" > /dev/null
         x_left=
         say "K back as $board.upt"
     else
@@ -793,7 +802,7 @@ restore_wait() {
                     blocked "usb $(fact usb), busy $(fact busy)"
                 fi
                 job place "$board" K || blocked "place K on the rw card failed"
-                D "sh $H unmark" > /dev/null
+                D "${HE}sh $H unmark" > /dev/null
                 say "K back by place K on the rw card after $g"
                 return 0
             fi
@@ -839,7 +848,7 @@ stopped_place() {
     parked=1
     ((rc != 3)) || blocked "the card check or a repair blocks the write"
     ((rc == 0)) || blocked "place K with funeOS stopped failed"
-    D "sh $H unmark" > /dev/null
+    D "${HE}sh $H unmark" > /dev/null
     say "K back by place K with funeOS stopped"
 }
 
@@ -866,7 +875,7 @@ tar_pull() {
     name=$(date -u +%Y%m%dT%H%M%SZ)-$desc.tar
     p=$dir/$name
     S "umask 077 && mkdir -p $dir && chmod 700 $dir"
-    S "umask 077 && $sadb -s $ser shell 'umask 077; sh $H tar${T:+ $T}' | tr -d '\\r' > $p.b64" ||
+    S "umask 077 && $sadb -s $ser shell 'umask 077; ${HE}sh $H tar${T:+ $T}' | tr -d '\\r' > $p.b64" ||
         { S "rm -f $p.b64"; die "the /data tar did not come over adb"; }
     S "t=\$(sed -n 's/^cardfw: tar //p' $p.b64) && grep -E '^[A-Za-z0-9+/=]+\$' $p.b64 | base64 -d > $p.part &&
         [ \"\$(wc -c < $p.part | tr -d ' ')\" = \"\${t% *}\" ] && [ \"\$(md5sum < $p.part | cut -c1-32)\" = \"\${t#* }\" ] &&
@@ -910,7 +919,7 @@ pause_player() {
     [[ $v != 0 || $s == playing ]] || return 0
     l=$(fact launcher)
     if ((!flagged)) && [[ $(fact charge) == none ]]; then
-        a=$(D "sh $H charge on $owner") || a=
+        a=$(D "${HE}sh $H charge on $owner") || a=
         [[ -z $a ]] || sed 's/^/  /' <<< "$a"
         flagged=1
         [[ $a == *"cardfw: charge flag set"* ]] || die "the charge flag not set before the pause, not flashed"
@@ -947,7 +956,7 @@ flash_start() {
     info "$@"
     pre copy
     stale_flag
-    D "sh $H unmark stale" | sed 's/^/  /'
+    D "${HE}sh $H unmark stale" | sed 's/^/  /'
     unit || die "no complete unit read, not flashed"
     plan_checks || die "plan checks failed, not flashed"
 }
@@ -1036,7 +1045,7 @@ recovery_boot() {
 pin_drop() {
     local a
     [[ -n $pinned ]] || return 0
-    a=$(D "sh $H usbdebug drop") || a=
+    a=$(D "${HE}sh $H usbdebug drop") || a=
     [[ -z $a ]] || sed 's/^/  /' <<< "$a"
     if [[ $a == *"cardfw: end usbdebug rc 0"* ]]; then
         pinned=
@@ -1067,15 +1076,15 @@ cmd_flash() {
     (($(fact cardfree) * 1024 >= 2 * x_size + 67108864)) ||
         die "card free $(fact cardfree) KB, want two images and 64 MB"
     flash_ready "$img" "$desc"
-    D "sh $H mark $board $x_build" | sed 's/^/  /'
-    [[ $(D "sh $H unit" | awk '$1 == "marker" {print $NF}') == "$x_build" ]] || die "restore marker not written"
+    D "${HE}sh $H mark $board $x_build" | sed 's/^/  /'
+    [[ $(D "${HE}sh $H unit" | awk '$1 == "marker" {print $NF}') == "$x_build" ]] || die "restore marker not written"
     say "do not pull the card until this run ends"
     x_left=1
     job place "$board" X "$x_twin" "$x_md5" || revert "place X failed"
     recovery_boot "$desc" "K is not back" "run flash.sh place-k $board" \
         "$board.upt is X and the restore marker stays"
     map_image "$x_build"
-    D "sh $H flashed $x_twin $x_md5 $x_build" | sed 's/^/  /'
+    D "${HE}sh $H flashed $x_twin $x_md5 $x_build" | sed 's/^/  /'
     pin_drop
     restore_wait
     x_left=
@@ -1102,7 +1111,7 @@ cmd_reflash_k() {
     recovery_boot "$desc" "K's boot is not checked" "run flash.sh plan $board" \
         "$board.upt is K and no restore marker is set"
     map_image "$x_build"
-    D "sh $H flashed $x_twin $x_md5 $x_build" | sed 's/^/  /'
+    D "${HE}sh $H flashed $x_twin $x_md5 $x_build" | sed 's/^/  /'
     pin_drop
     card_wait
     after
@@ -1115,7 +1124,7 @@ cmd_promote() {
     local img=$1 desc=$2 rc
     info "$img" "$desc"
     pre
-    D "sh $H unmark stale" | sed 's/^/  /'
+    D "${HE}sh $H unmark stale" | sed 's/^/  /'
     unit
     promo || die "promotion checks failed"
     card_idle "not promoted"
@@ -1141,7 +1150,7 @@ cmd_place_k() {
         [[ $(fact busy) != *lun* && $(fact usb) != *storage* && $(fact usb) != *umtprd* ]] ||
             blocked "usb $(fact usb), busy $(fact busy)"
         job place "$board" K || die "place K failed"
-        D "sh $H unmark" > /dev/null
+        D "${HE}sh $H unmark" > /dev/null
     elif [[ $(fact launcher) == no && $(fact player) == none ]]; then
         stopped_place
     else
@@ -1174,7 +1183,7 @@ cmd_first() {
 cmd_pindrop() {
     local a
     pre
-    a=$(D "sh $H usbdebug drop") || a=
+    a=$(D "${HE}sh $H usbdebug drop") || a=
     [[ -z $a ]] || sed 's/^/  /' <<< "$a"
     [[ $a == *"cardfw: end usbdebug rc 0"* ]] || die "the usbDebug pin backup not dropped${a:+, see above}"
     say "settings.ini kept as it is, its usbDebug pin backup and record removed"

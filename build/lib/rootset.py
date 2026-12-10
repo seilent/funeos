@@ -10,7 +10,7 @@ image_root = sys.argv[7] if sys.argv[6:7] == ["--image"] and len(sys.argv) == 8 
 STAGE_ROOTS = [
     "init", "sbin/init", "bin/sh", "etc/init.d/rcS", "etc/init.d/rcK",
     "etc/init.d/S05adb", "sbin/usb_adb_enable.sh", "etc/init.d/S92_03_start_music_player", "usr/bin/funeos.sh", "usr/bin/funeos",
-    "usr/bin/funeos-fbmsg", "usr/bin/funeos-fatck", "usr/bin/funeos-syncfs",
+    "usr/bin/funeos-fbmsg", "usr/bin/funeos-fatck", "usr/bin/funeos-syncfs", "usr/bin/funeos-flock",
     "usr/bin/funeos-fwsig", "usr/bin/adbd", "usr/bin/adbon", "sbin/hwclock",
     "sbin/watchdog", "bin/mount", "bin/umount", "sbin/reboot", "sbin/poweroff", "bin/kill", "usr/bin/tail",
     "bin/dd", "usr/bin/od", "usr/bin/tr", "usr/bin/head", "bin/sed", "bin/grep", "usr/bin/killall", "usr/bin/setsid",

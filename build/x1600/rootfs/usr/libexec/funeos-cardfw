@@ -191,13 +191,17 @@ lockpid() {
 }
 
 gate() {
-    local g=$t/${lk##*/}.gate um i=0
+    local g=$t/${lk##*/}.gate um i=0 rc
     rootdir "$t" || { say "run dir $t missing, lock ${lk##*/} not taken"; return 1; }
     um=$(umask)
     umask 077
     command exec 8> "$g" || { umask "$um"; say "lock gate ${g##*/} not opened"; return 1; }
     umask "$um"
-    while ! flock -n 8; do
+    while :; do
+        rc=0
+        "${FUNEOS_FLOCK:-$r/usr/bin/funeos-flock}" -n 8 || rc=$?
+        [ $rc != 0 ] || return 0
+        [ $rc = 1 ] || { command exec 8>&-; say "lock gate ${g##*/}: funeos-flock exit $rc"; return 1; }
         i=$((i + 1))
         [ $i -lt 5 ] || { command exec 8>&-; say "lock gate ${g##*/} busy"; return 1; }
         sleep 1

@@ -1139,6 +1139,7 @@ compile() {
     pool binary "$dir/funeos-fatls" "$cxx" "$@" "$ob/tools_fatls.cpp.o" "$ob"/sys_{fat,fatdir}.cpp.o "$ob"/lib_util.cpp.o
     pool binary "$dir/funeos-syncfs" "$cxx" "$@" "$ob/tools_syncfs.cpp.o"
     pool binary "$dir/funeos-socid" "$cxx" "$@" "$ob/tools_socid.cpp.o"
+    pool binary "$dir/funeos-flock" "$cxx" "$@" "$ob/tools_flock.cpp.o"
     local kern=()
     [[ $board == a105 ]] && kern=("$ob/gfx_kernels.cpp.o")
     pool binary "$dir/funeos-gfxbench" "$cxx" "$@" "$ob/tools_gfxbench.cpp.o" "$ob"/gfx_{backdrop,canvas,compose,glyph,mip,present,rscratch,stb,warp,xform}.cpp.o \
@@ -1648,7 +1649,7 @@ build_dev() {
         "$bin/$tc_host-strip" "$d/funeos" "$d/funeos-gen" \
             "$d/funeos-btcheck" "$d/funeos-bipcheck" "$d/funeos-fbprobe" "$d/funeos-fbband" \
             "$d/funeos-fbmsg" "$d/funeos-fblogo" "$d/funeos-fatck" "$d/funeos-fatls" "$d/funeos-gfxbench" \
-            "$d/funeos-fwsig" "$d/funeos-socid" \
+            "$d/funeos-fwsig" "$d/funeos-socid" "$d/funeos-flock" \
             "$d/funeos-flipprobe" "$d/funeos-tornprobe" "$d/funeos-wdt" "$d/funeos-render" \
             "$d/funeos-generic"
         [[ ${pred[pkg]} == 1 ]] && "$bin/$tc_host-strip" "$d/funeos-plslot"

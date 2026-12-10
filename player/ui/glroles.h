@@ -80,10 +80,6 @@ namespace gl {
 enum Key : int {
     QpL0 = 1,
     QpL1,
-    MenuL0,
-    MenuL1,
-    PanRing,
-    Mark,
     Toast
 };
 

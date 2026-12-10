@@ -25,7 +25,8 @@ constexpr uint16_t kPivHead = 96, kPivStripA = 97, kPivStripB = 98, kPivPaneC = 
 constexpr uint16_t kQpPage0 = 180, kQpPageIds = 8;
 constexpr uint16_t kLayerMenu = 1, kLayerQp = 2, kLayerMark = 3, kLayerPanRing = 4, kLayerHomeMark = 5,
                    kLayerHomeRing = 6, kLayerQpCut = 7, kLayerPeek = 8, kLayerGlow = 9, kLayerTileGlow = 11,
-                   kLayerItem = 16, kLayerHomeHalo = 189, kLayerHomeDisc = 190;
+                   kLayerQp0 = 13, kLayerMenu1 = 14, kLayerMark1 = 15, kLayerItem = 16, kLayerHomeHalo = 189,
+                   kLayerHomeDisc = 190;
 constexpr uint16_t kSysHead = 285, kSysLine = 286, kSysRow = 287, kSysLogo = 288, kSysGround = 290;
 constexpr uint16_t kLockSheet = 293, kLockPage = 294, kLockLyric0 = 295;
 

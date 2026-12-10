@@ -111,7 +111,7 @@ struct GpuKeyDef {
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
 constexpr int kGpuPageBand = 160;
 
-inline constexpr std::array<GpuKeyDef, 65> kGpuIdDefs{{
+inline constexpr std::array<GpuKeyDef, 70> kGpuIdDefs{{
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsPeek, 1, false, GpuKind::Scratch},     {kClsSub, 1, false, GpuKind::Scratch},
@@ -146,6 +146,9 @@ inline constexpr std::array<GpuKeyDef, 65> kGpuIdDefs{{
     {kClsScreen, 1, false, GpuKind::Band, 0, false, false, true},
     {kClsScreen, 1, false, GpuKind::Band, 0, false, false, true},
     {kClsTileGlow, 2, false, GpuKind::Painted}, {kClsTileGlow, 2, false, GpuKind::Painted},
+    {kClsScreen, 2, false, GpuKind::Master},    {kClsHalf, 2, false, GpuKind::Master},
+    {kClsPanRing, 2, false, GpuKind::Master},   {kClsMark, 1, false, GpuKind::Master},
+    {kClsMark, 1, false, GpuKind::Master},
 }};
 constexpr int kGpuIdKey0 = kGpuLastKey + 1, kGpuKeys = kGpuLastKey + (int)kGpuIdDefs.size();
 
@@ -173,19 +176,12 @@ constexpr GpuKeyDef gpu_key_def(int key)
         return {kClsPanel, 2};
     case gl::QpL1:
         return {kClsQph, 2};
-    case gl::MenuL0:
     case gl::MvB0:
     case gl::MvB1:
     case kGpuProbeKey:
         return {kClsScreen, 2};
     case gl::Np:
         return {kClsNpSnap, board::kGlUpSpans > 0 ? 2 : 1};
-    case gl::MenuL1:
-        return {kClsHalf, 2};
-    case gl::PanRing:
-        return {kClsPanRing, 2};
-    case gl::Mark:
-        return {kClsMark, 2};
     case gl::Toast:
         return {kClsToast, 2, true, GpuKind::Scratch, kTailToast};
     case gl::ToastGlow:
@@ -431,7 +427,7 @@ struct GlUps {
 };
 
 struct GlPanUps {
-    int64_t ahead = 0, visible = 0, ring = 0, press = 0, press_owed = 0, focus = 0, focus_owed = 0;
+    int64_t ahead = 0, visible = 0, press = 0, press_owed = 0;
 };
 
 struct GlHeld {
@@ -544,6 +540,7 @@ public:
         copy = std::exchange(scratch_copy_ns_, 0);
     }
     void masters_ahead(const FrameSources& src, int64_t& budget);
+    void master_ink(int key);
     void master_warm(const FrameSources& src, uint16_t layer, uint32_t version, int64_t& budget, bool both = false);
     void pin(const uint16_t* keys, int n);
     bool span_post();
@@ -566,7 +563,6 @@ public:
     GpuStats stats() const;
     bool pan_fill(int s, const MipView& v, int avail, int budget, Rect hole);
     bool pan_put(int s, const MipView& v, const Rect* rs, int n, bool both, Rect hole);
-    bool pan_flat(int s, const MipView& v);
     bool pan_want(int s, Rect hole);
     bool pan_half(int s, Rect hole);
     void pan_bins(int s);
@@ -577,6 +573,9 @@ public:
         const char* why = nullptr;
     };
     bool slot_read(int s, SlotRead& out);
+    bool master_read(uint16_t layer, SlotRead& out);
+    GlPanTex master_tex(uint16_t layer) const;
+    bool master_held(uint16_t layer) const;
     bool pan_wanted(int s) const { return pan_want_[s]; }
     int pan_rows(int s) const { return pan_rows_[s]; }
     uint32_t pan_version(int s) const { return pan_ver_[s]; }
@@ -892,6 +891,7 @@ private:
         table_.flat(K, j, seq, gpu_key((uint16_t)K, f.l), f.l.ver);
     }
     bool half_ready(int s);
+    bool read_buf(int key, int j, const GlPanTex& t, SlotRead& out);
     int half_buf(int s, bool owed) const;
     GpuPost half_post(int s, int j);
 
@@ -938,11 +938,11 @@ private:
     uint16_t hold_ids_[16] = {};
     uint32_t hold_vers_[16] = {};
     int hold_rows_[16] = {}, hold_n_ = 0;
-    GlPanTex pan_tex_[5];
-    int pan_rows_[5] = {};
-    uint32_t pan_ver_[5] = {};
-    bool pan_bad_ = false, pan_want_[5] = {};
-    PanHalf half_[2];
+    GlPanTex pan_tex_[2];
+    int pan_rows_[2] = {};
+    uint32_t pan_ver_[2] = {};
+    bool pan_bad_ = false, pan_want_[2] = {};
+    PanHalf half_[1];
     std::vector<uint32_t> flats_, strip_col_;
     int64_t part_put_ = 0, put_owed_ = 0;
     int64_t scratch_paint_ns_ = 0, scratch_copy_ns_ = 0, band_ns_ = 0, band_b_ = 0, copy_ns_ = 0, copy_b_ = 0;

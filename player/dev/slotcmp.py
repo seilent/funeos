@@ -87,9 +87,6 @@ def check(l0, l1, cpu):
     gens = [f['gen'] for f in (l0, l1, cpu) if f['px'] is not None]
     if len(set(gens)) > 1:
         raise Bad('the files are of different dumps, gen %s' % ' '.join(str(g) for g in gens))
-    if l1['frm'] != l0['version']:
-        raise Bad('%s derives from level 0 version %d, %s is version %d' % (NAMES[1], l1['frm'], NAMES[0],
-                                                                            l0['version']))
     if cpu['px'] is not None and [cpu[k] for k in ('w', 'h', 'x0', 'y0')] != [l1[k] for k in ('w', 'h', 'x0', 'y0')]:
         raise Bad('%s is %dx%d at %d,%d, %s %dx%d at %d,%d' % (NAMES[2], cpu['w'], cpu['h'], cpu['x0'], cpu['y0'],
                                                                NAMES[1], l1['w'], l1['h'], l1['x0'], l1['y0']))

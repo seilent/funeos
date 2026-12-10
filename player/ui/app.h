@@ -1296,6 +1296,8 @@ public:
     const FrameSources& shot_toast_src() const { return toast_src_; }
     static_assert(layer_in(LayerBlock::Home, kLayerMenu) && layer_in(LayerBlock::Home, kLayerGlow + 1) &&
                       layer_in(LayerBlock::Home, kLayerTileGlow + 1) &&
+                      layer_in(LayerBlock::Home, kLayerQp0) && layer_in(LayerBlock::Home, kLayerMenu1) &&
+                      layer_in(LayerBlock::Home, kLayerMark1) &&
                       layer_ids(LayerBlock::HomeItems).first == kLayerItem &&
                       layer_in(LayerBlock::HomeParts, kLayerHomeHalo) &&
                       layer_in(LayerBlock::HomeParts, kLayerHomeDisc),
@@ -1667,7 +1669,6 @@ public:
         int64_t budget = 8 * kGpuUpTick;
         gpu_put_rects(gl::MvB0, l, leave_owed_, budget, true);
     }
-    size_t shot_gpu_focus_queued() const { return gpu_focus_.size(); }
     bool shot_np_snap_on() const { return np_snap_current(); }
     void shot_np_nosnap(bool on) { shot_np_nosnap_ = on; }
     bool shot_np_flatten(const Surface& dst);
@@ -1724,14 +1725,7 @@ public:
         return 0;
     }
     uint32_t shot_peek_gen() const { return peek_gen_; }
-    bool shot_rest_held(int s) const { return gpu_rest_held(s); }
     void shot_gpu_bad(bool on) { gpu_bad_ = on; }
-    void shot_mark_miss()
-    {
-        shot_mark_miss_ = true;
-        watermark_owed_ = true;
-    }
-    bool shot_mark_current() const { return gpu_mark_set_ && gpu_mark_ver_ == mark_ver_; }
     Rect shot_toast_rect() const { return toast_.rect(); }
     const Toast::Look& shot_toast_look() const { return toast_look_; }
     bool shot_toast_on() const { return toast_on_ && toast_seq_ == frame_seq_; }
@@ -3560,6 +3554,7 @@ private:
         mutable MipLayer cut;
         bool layer(uint16_t id, LayerRef& r) const override;
         bool rects(uint16_t id, const Rect*& out, int& n) const override;
+        bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& out) const override;
         bool extent(uint16_t id, PaintedExt& e) const override;
         Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
     };
@@ -3640,6 +3635,7 @@ private:
     void front_snapped(int64_t at, const char* why, bool pixels);
     bool front_copy(Canvas& c, int64_t now, int menu_a);
     void pan_prep(int64_t now, fx t);
+    bool menu_view(int level) const;
     void pan_head(Frame& f);
     void pan_ops(Frame& f, int64_t now, fx t);
     void pan_compose(const Frame& f, const Surface& dst);
@@ -3649,7 +3645,9 @@ private:
     int mark_alpha(fx t) const;
     Rect watermark_rect() const;
     void pan_ring();
-    void pan_mark();
+    bool pan_mark();
+    Rect mark_box() const;
+    bool mark_owed() const;
     bool ring_current(Rect rr, bool lit) const;
     Rect pan_qp() const;
     void pan_press_pick(bool front, int64_t now);
@@ -3818,25 +3816,11 @@ private:
     bool qp_panel_owed() const;
     void pan_glow_ops(Frame& f);
     int gpu_pan_prep(int64_t now, fx t, Presenter& p);
-    int gpu_front_prep(Presenter& p);
     void gpu_pan_bands();
     void gpu_pan_half();
     bool gpu_fill(int s, const MipView& v, int avail, int budget);
     bool gpu_put(int s, const MipView& v, const Rect* rs, int n, bool both);
-    bool gpu_flat(int s, const MipView& v);
-    struct MarkTex {
-        std::vector<Pix> px;
-        std::vector<uint8_t> m;
-        MipLevel l1;
-        MipView v0, v1;
-        GlSrc src[2];
-        int x0 = 0, y0 = 0;
-    };
-    bool mark_tex(MarkTex& mt);
-    static int64_t mark_write(const MarkTex& mt, uint32_t* const* dst, int n, int stride);
-    bool gpu_mark();
     bool panel_put(Presenter& p, int64_t& budget);
-    int mark_shift() const;
     int gpu_avail(int s) const;
     int gpu_rest_rows(int s) const;
     bool gpu_rest_ready(int s, bool l0 = true) const;
@@ -3855,7 +3839,6 @@ private:
     bool gpu_pan_lag(bool l0 = true) const;
     bool gpu_lag() const;
     bool gpu_focus_due() const;
-    void gpu_focus_put(Presenter& p, int64_t budget);
     int64_t gpu_ahead_wake() const;
     void gpu_ahead_owe();
     void gpu_ahead(Presenter& p);
@@ -3869,6 +3852,7 @@ private:
     using MoveHooks = HomeHooks;
 #endif
     void pan_levels();
+    void menu1_touch(const Rect* rs, int n);
     int menu_focus_levels(int64_t render_at, Rect* out = nullptr);
     void menu_bands(bool all, int bands = kMipBands);
     void level_start(MipLevel& lv, Rect src, bool coverage, uint32_t key, int& done);
@@ -3885,14 +3869,6 @@ private:
         return now;
 #endif
     }
-#ifdef FD_GL
-    int64_t pan_next(int64_t pt) const
-    {
-        if (pan_step_)
-            return pan_begun_ + ((int64_t)(pan_step_n_ + 1) * 1000 + 30) / 60;
-        return pt + (1000 + 30) / 60;
-    }
-#endif
     bool prebuild_rest(int64_t now, bool held = false) const;
     bool prebuild_due(int64_t now) const;
     bool prebuild_runs() const;
@@ -4831,7 +4807,7 @@ private:
     bool pan_cut_on_ = true, pan_ring_on_ = true;
 #ifdef FD_GL
     bool pan_cut_op_ = false;
-    SliceFill menu_fill_, qp_fill_;
+    SliceFill qp_fill_;
     int64_t menu_l0_ = -1;
     const char* pass_term_ = nullptr;
     bool pass_capped_ = false;
@@ -5212,6 +5188,9 @@ private:
     int warm_line_ = -2;
     std::function<int64_t()> warm_clock_;
     MipLevel qp1_, menu1_, mark1_;
+    uint32_t menu1_gen_ = 1, pan_ring_gen_ = 1, mark_gen_ = 1;
+    DamageLog menu_log_[2];
+    MipLayer rm_;
     MipBlocks menu0_, qp0_;
     MipScratch mip_sc_;
     MipLayer lq_, lm_, lr_, lk_;
@@ -5238,8 +5217,6 @@ private:
     uint32_t np_page_gen_ = 0, np_page_ground_ = tok::key_layer, entry_serial_ = 0, under_base_ = 0, under_shown_ = 0;
 #ifdef FD_GL
     Presenter* gpu_p_ = nullptr;
-    std::vector<std::pair<int, Rect>> gpu_focus_;
-    uint32_t gpu_mark_up_ = 0;
     int64_t gpu_ahead_at_ = -1;
     bool gpu_ahead_due_ = false;
     bool gpu_bad_ = false, gpu_live_ = false, menu_master_ = true, shot_gpu_off_ = false, up_probe_on_ = false;
@@ -5253,10 +5230,6 @@ private:
     int64_t up_arrive_ns_ = 0;
     void up_probe(LayerBuf& b, int64_t render_ns, bool arrive);
     Twins twins_;
-    GlSrc gpu_mark_[2];
-    Rect gpu_mark_r_;
-    uint32_t gpu_mark_ver_ = 0;
-    bool gpu_mark_set_ = false;
     GpuLayer gpu_panel_, gpu_ovpage_;
     GpuLayer gpu_mv_[(int)gl::RowTail - (int)gl::Toast];
     HudPut hud_put_[4];
@@ -5298,7 +5271,6 @@ private:
         }
         void next() { ns = std::exchange(lo, 0); }
     } pan_unit_, pan_bin_;
-    std::vector<Rect> pan_owed_;
     uint32_t content_ver_ = 0, leave_ver_ = 0;
     int content_rows_ = 0, leave_rows_ = 0, prep_row_ = -1, twin_focus_ = -1, gprep_holds_ = 0;
     bool twin_on_ = false, twin_delta_ = false, twin_settle_ = false, twin_cpath_ = false, twin_rest_done_ = false,
@@ -5346,7 +5318,6 @@ private:
 #ifndef FD_ALSA
     int64_t shot_pt_ = -1;
     fx shot_t_ = 0;
-    bool shot_mark_miss_ = false;
     std::vector<std::unique_ptr<std::string>> shot_subs_;
 #endif
 #endif

@@ -40,5 +40,5 @@ targets 3 480x800 buffer 1536000
 screen layers 2 480x800 buffer 1536000
 readback buffers 2 480x800 buffer 1536000
 cpu written buffers count 2 copies, the file and its texture
-buffer files 75232 KiB, two sets 150464 KiB, tmpfs 160608 KiB
-pool 157100 KiB bound 159584 KiB
+buffer files 76000 KiB, two sets 152000 KiB, tmpfs 160608 KiB
+pool 157868 KiB bound 159584 KiB

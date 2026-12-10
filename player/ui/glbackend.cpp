@@ -238,6 +238,19 @@ int span_bands(Rect at, Rect slot, Rect* out, int n)
     return n < 0 ? -1 : m;
 }
 
+constexpr int kLandKeys = 15;
+
+const MipView* mip_level(const LayerRef& r)
+{
+    return r.fmt == LayerFmt::Mip && r.mip ? r.level ? &r.mip->l1 : &r.mip->l0 : nullptr;
+}
+
+const void* layer_px(const LayerRef& r)
+{
+    const MipView* v = mip_level(r);
+    return v ? (const void*)v->v : (const void*)r.s.px;
+}
+
 MasterSpan master_span(const FrameSources& src, uint16_t layer, const GpuLayer& l)
 {
     return MasterSpan{&src, layer, Rect{l.v.r.x0 + l.ox, l.v.r.y0 + l.oy, l.v.r.x1 + l.ox, l.v.r.y1 + l.oy},
@@ -625,9 +638,7 @@ void GlBackend::evict(int key, int by)
     evictions_++;
     pool_gen_++;
     table_.release(key);
-    if (key == gl::PanRing && log_info_on())
-        log_info("funeos: gl evict PanRing: rows %d, for key %d\n", pan_rows_[4], by);
-    if (key >= gl::QpL0 && key <= gl::PanRing)
+    if (key >= gl::QpL0 && key <= gl::QpL1)
         pan_stale(key - gl::QpL0);
     if (key < (int)ink_.size())
         std::fill(ink_[(size_t)key].begin(), ink_[(size_t)key].end(), (uint8_t)2);
@@ -868,8 +879,12 @@ bool GlBackend::id_maps(uint16_t layer, const FrameSources& src, PaintedExt& e, 
                                               : GpuKind::Painted;
         return true;
     }
-    if (!src.layer(layer, r) || r.bind == LayerBind::None || !r.s.px)
+    if (!src.layer(layer, r) || r.bind == LayerBind::None || !layer_px(r))
         return false;
+    if (mip_level(r)) {
+        kind = GpuKind::Master;
+        return true;
+    }
     if (r.fmt != LayerFmt::Opaque && r.fmt != LayerFmt::Masked) {
         if (!std::exchange(fmt_said_, true))
             fprintf(stderr, "funeos: gl layer %u asks a bind in format %d\n", (unsigned)layer, (int)r.fmt);
@@ -888,8 +903,9 @@ int GlBackend::id_ask(uint16_t layer, const FrameSources& src)
         return 0;
     int k = 0;
     if (kind == GpuKind::Master) {
-        GlPanTex t = gl_pan_geom(mip_view(r.s, r.mask, r.s.rect(), tok::key_layer));
-        k = id_make(layer, kind, t.w, t.h, r.bind == LayerBind::Live ? 2 : 1, false, false);
+        const MipView* mv = mip_level(r);
+        GlPanTex t = gl_pan_geom(mv ? *mv : mip_view(r.s, r.mask, r.s.rect(), tok::key_layer));
+        k = id_make(layer, kind, t.w, t.h, r.bind == LayerBind::Live ? 2 : 1, mv && layer == kLayerPanRing, false);
     } else {
         k = id_make(layer, kind, e.r.x1 - e.r.x0 + 2, e.r.y1 - e.r.y0 + 2, e.bind == PaintedBind::Twin ? 2 : 0,
                     e.fmt == PaintedFmt::Cover, e.pieces);
@@ -1300,7 +1316,7 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
                     int64_t own = frame ? budget : std::min(budget, cap[pi % np]), had = own;
                     LayerRef l;
                     if (kind == GpuKind::Master) {
-                        if (k >= kGpuIdKey0 && w.src->layer(w.ids[i], l) && l.s.px)
+                        if (k >= kGpuIdKey0 && w.src->layer(w.ids[i], l) && layer_px(l))
                             master_warm(*w.src, w.ids[i], l.gen, own, !frame && table_.bufs(k) > 1);
                     } else if ((kind == GpuKind::Painted || kind == GpuKind::Scratch || kind == GpuKind::Band) &&
                                w.src->extent(w.ids[i], e) && !e.r.empty()) {
@@ -1980,7 +1996,7 @@ bool GlBackend::pan_fill(int s, const MipView& v, int avail, int budget, Rect ho
             pan_bad_ = true;
             return false;
         }
-        if (s == 0 || s == 2) {
+        if (s == 0) {
             GlPanTex t = gl_pan_half(pan_tex_[s]);
             GpuSlotSize half = shape(s + 2);
             if (t.w != half.w || t.h != half.h) {
@@ -1989,7 +2005,7 @@ bool GlBackend::pan_fill(int s, const MipView& v, int avail, int budget, Rect ho
                 pan_bad_ = true;
                 return false;
             }
-            half_[s >> 1].whole[0] = half_[s >> 1].whole[1] = false;
+            half_[0].whole[0] = half_[0].whole[1] = false;
         }
     }
     int to = std::min({h, avail, budget >= h - done ? h : done + budget});
@@ -2011,14 +2027,14 @@ bool GlBackend::pan_fill(int s, const MipView& v, int avail, int budget, Rect ho
 
 bool GlBackend::pan_put(int s, const MipView& v, const Rect* rs, int n, bool both, Rect hole)
 {
-    if (s == 0 || s == 2) {
+    if (s == 0) {
         const GlPanTex& t = pan_tex_[s + 1];
         int ox = (int)t.x0 / 2, oy = (int)t.y0 / 2;
         for (int k = 0; k < n; k++) {
             Rect r = Rect{(rs[k].x0 >> 1) - ox, (rs[k].y0 >> 1) - oy, ((rs[k].x1 + 1) >> 1) - ox,
                           ((rs[k].y1 + 1) >> 1) - oy}
                          .intersect({0, 0, t.w, t.h});
-            for (Rect& o : half_[s >> 1].owe)
+            for (Rect& o : half_[0].owe)
                 o = o.unite(r);
         }
     }
@@ -2060,43 +2076,12 @@ bool GlBackend::pan_put(int s, const MipView& v, const Rect* rs, int n, bool bot
     return true;
 }
 
-bool GlBackend::pan_flat(int s, const MipView& v)
-{
-    GlPanTex& t = pan_tex_[s];
-    if (pan_rows_[s])
-        return true;
-    t = gl_pan_geom(v);
-    GpuSlotSize want = shape(s + 1);
-    if (t.w > want.w || t.h > want.h) {
-        fprintf(stderr, "funeos: gl pan layer %d is %dx%d, its class %dx%d\n", s, t.w, t.h, want.w, want.h);
-        pan_bad_ = true;
-        return false;
-    }
-    t.w = want.w;
-    t.h = want.h;
-    t.sw = want.w;
-    t.sh = want.h;
-    prof::Scope pc(prof::Copy);
-    GpuWrite w;
-    if (!write(s + 1, (uint32_t)s + 1, pan_ver_[s] + 1, true, w))
-        return false;
-    pan_ver_[s]++;
-    int rows = gpu_alloc_h(want);
-    for (uint32_t* b : w.px)
-        for (int y = 0; y < rows; y++)
-            std::fill_n(b + (size_t)y * w.stride, t.w, 0u);
-    int64_t up = gl_pan_cover_rect(v, v.r.grow(1), w.px, 2, w.stride, w.fold);
-    wrote(s + 1, {0, 0, t.w, t.h}, true, up + (int64_t)t.w * rows * 2 * (int64_t)sizeof(uint32_t));
-    pan_rows_[s] = t.h;
-    return true;
-}
-
 void GlBackend::pan_stale(int s)
 {
     pan_rows_[s] = 0;
-    if (s != 1 && s != 3)
+    if (s != 1)
         return;
-    half_[s >> 1] = PanHalf{};
+    half_[0] = PanHalf{};
     pan_ver_[s]++;
     pan_want_[s] = false;
 }
@@ -2108,7 +2093,7 @@ void GlBackend::flats_lost()
         int key = buf_key(id), j = -1;
         for (int k = 0; k < table_.bufs(key); k++)
             j = table_.buf_id(key, k) == id ? k : j;
-        if (key == gl::QpL1 || key == gl::MenuL1)
+        if (key == gl::QpL1)
             pan_stale(key - 1);
         table_.drop(key, j);
         if (j >= 0 && key < (int)groups_.size()) {
@@ -2130,7 +2115,7 @@ bool GlBackend::half_ready(int s)
 
 int GlBackend::half_buf(int s, bool owed) const
 {
-    const PanHalf& h = half_[s >> 1];
+    const PanHalf& h = half_[0];
     int key = s + 1, cur = table_.cur(key);
     uint32_t done = p_->gpu_done_seq();
     for (int k : {std::max(cur, 0), cur < 0 ? 1 : cur ^ 1})
@@ -2142,7 +2127,7 @@ int GlBackend::half_buf(int s, bool owed) const
 
 GpuPost GlBackend::half_post(int s, int j)
 {
-    PanHalf& h = half_[s >> 1];
+    PanHalf& h = half_[0];
     const GlPanTex &t0 = pan_tex_[s - 1], &t = pan_tex_[s];
     Rect all{0, 0, t.w, t.h}, d = h.whole[j] ? h.owe[j].intersect(all) : all;
     if (d.empty())
@@ -2183,7 +2168,7 @@ bool GlBackend::pan_want(int s, Rect hole)
 {
     if (!half_ready(s))
         return false;
-    PanHalf& h = half_[s >> 1];
+    PanHalf& h = half_[0];
     h.hole = hole;
     int j = table_.cur(s + 1);
     if (j >= 0 && h.whole[j] && h.owe[j].empty())
@@ -2197,7 +2182,7 @@ bool GlBackend::pan_half(int s, Rect hole)
 {
     if (!half_ready(s))
         return false;
-    half_[s >> 1].hole = hole;
+    half_[0].hole = hole;
     int j = half_buf(s, true);
     return j >= 0 && half_post(s, j) == GpuPost::Posted;
 }
@@ -2218,22 +2203,58 @@ bool GlBackend::slot_read(int s, SlotRead& out)
 {
     out = SlotRead{};
     const GlPanTex& t = pan_tex_[s];
-    int key = s + 1, j = table_.cur(key), stride = 0;
-    bool half = s == 1 || s == 3;
+    int key = s + 1, j = table_.cur(key);
+    bool half = s == 1;
     if (!open_ || !up())
         out.why = "gl not up";
     else if (t.w <= 0 || pan_rows_[s] < t.h || j < 0 || !held(key, (uint32_t)key, pan_ver_[s]))
         out.why = "not whole";
-    else if (half &&
-             (!half_[s >> 1].whole[j] || !half_[s >> 1].owe[j].empty() || !held(s, (uint32_t)s, pan_ver_[s - 1])))
+    else if (half && (!half_[0].whole[j] || !half_[0].owe[j].empty() || !held(s, (uint32_t)s, pan_ver_[s - 1])))
         out.why = "no current derive";
     if (out.why)
         return false;
+    out.version = pan_ver_[s];
+    out.from = pan_ver_[half ? s - 1 : s];
+    return read_buf(key, j, t, out);
+}
+
+bool GlBackend::master_read(uint16_t layer, SlotRead& out)
+{
+    out = SlotRead{};
+    int key = master_key(layer), j = key > 0 ? table_.cur(key) : -1;
+    const MasterRec* m = key > 0 && key < (int)master_.size() ? &master_[(size_t)key] : nullptr;
+    if (!open_ || !up())
+        out.why = "gl not up";
+    else if (!m || !m->known || j < 0 || !held(key, gpu_key((uint16_t)key, m->l), m->l.ver))
+        out.why = "not whole";
+    if (out.why)
+        return false;
+    out.version = out.from = m->l.ver;
+    return read_buf(key, j, m->l.t, out);
+}
+
+GlPanTex GlBackend::master_tex(uint16_t layer) const
+{
+    int key = master_key(layer);
+    bool known = key > 0 && key < (int)master_.size() && master_[(size_t)key].known;
+    return known ? master_[(size_t)key].l.t : GlPanTex{};
+}
+
+bool GlBackend::master_held(uint16_t layer) const
+{
+    int key = master_key(layer);
+    if (key <= 0 || key >= (int)master_.size())
+        return false;
+    const MasterRec& m = master_[(size_t)key];
+    return m.known && held(key, gpu_key((uint16_t)key, m.l), m.l.ver);
+}
+
+bool GlBackend::read_buf(int key, int j, const GlPanTex& t, SlotRead& out)
+{
+    int stride = 0;
     out.w = t.w;
     out.h = t.h;
     out.twin = j;
-    out.version = pan_ver_[s];
-    out.from = pan_ver_[half ? s - 1 : s];
     uint32_t lost = p_->gpu_lost_gen();
     const uint32_t* px = table_.now(key, &stride, false, nullptr, nullptr, nullptr, nullptr);
     if (px) {
@@ -2317,9 +2338,11 @@ bool GlBackend::master_source(int key, const Op& o, GlSrc& s) const
     else if (o.kind == OpKind::Strip && by_id)
         s = GlSrc{(uint32_t)key, 1, 1, 1, l.t.h - 2, 0, 0, 1, l.opaque ? GlFmt::Opaque : GlFmt::Premul};
     else
-        s = GlSrc{(uint32_t)key, 0, 0, l.t.w, l.t.h, (double)(l.t.x0 + l.ox), (double)(l.t.y0 + l.oy), 1,
-                  !by_id || l.opaque ? GlFmt::Opaque : GlFmt::Premul};
+        s = GlSrc{(uint32_t)key, 0, 0, l.t.w, l.t.h, (double)(l.t.x0 + l.ox), (double)(l.t.y0 + l.oy),
+                  by_id && l.t.w > 0 ? l.t.sw / l.t.w : 1, !by_id || l.opaque ? GlFmt::Opaque : GlFmt::Premul};
     s.hold = !held(key, gpu_key((uint16_t)key, l), by_id ? o.version : l.ver);
+    if (by_id && !s.hold && !l.opaque)
+        s.ink = ink(key, s.bins);
     return true;
 }
 
@@ -2417,7 +2440,8 @@ void GlBackend::master_fit(int key, const LayerRef& r, uint32_t version)
     MasterRec& m = master_[(size_t)key];
     m.prev_ver = m.ver;
     m.prev_lver = m.l.ver;
-    m.l.v = mip_view(r.s, r.mask, r.s.rect(), tok::key_layer);
+    const MipView* mv = key >= kGpuIdKey0 ? mip_level(r) : nullptr;
+    m.l.v = mv ? *mv : mip_view(r.s, r.mask, r.s.rect(), tok::key_layer);
     m.l.t = gl_pan_geom(m.l.v);
     if (gpu_half(key)) {
         mip_build(r.s, nullptr, r.s.rect(), tok::key_layer, m.half);
@@ -2429,10 +2453,10 @@ void GlBackend::master_fit(int key, const LayerRef& r, uint32_t version)
     }
     m.l.ox = r.ox;
     m.l.oy = r.oy;
-    m.l.opaque = key < kGpuIdKey0 || r.fmt != LayerFmt::Masked;
+    m.l.opaque = key < kGpuIdKey0 || (!mv && r.fmt != LayerFmt::Masked);
     m.l.band = key >= kGpuIdKey0;
     fit(m.l, key);
-    m.px = r.s.px;
+    m.px = layer_px(r);
     m.ver = version;
     m.known = true;
 }
@@ -2441,19 +2465,21 @@ void GlBackend::master_sync(int key, const LayerRef& r, uint32_t version)
 {
     MasterRec& m = master_[(size_t)key];
     if (key < kGpuIdKey0) {
-        if (!m.known || m.px != r.s.px || m.ver != version)
+        if (!m.known || m.px != layer_px(r) || m.ver != version)
             master_fit(key, r, version);
     } else {
-        MipView v = mip_view(r.s, r.mask, r.s.rect(), tok::key_layer);
+        const MipView* mv = mip_level(r);
+        MipView v = mv ? *mv : mip_view(r.s, r.mask, r.s.rect(), tok::key_layer);
         GlPanTex t = gl_pan_geom(v);
-        bool relabel = m.known && (r.ox != m.l.ox || r.oy != m.l.oy || (r.fmt != LayerFmt::Masked) != m.l.opaque);
+        bool relabel =
+            !mv && m.known && (r.ox != m.l.ox || r.oy != m.l.oy || (r.fmt != LayerFmt::Masked) != m.l.opaque);
         if (!m.known || relabel || t.w != m.l.t.w || t.h != m.l.t.h || t.x0 != m.l.t.x0 || t.y0 != m.l.t.y0) {
             master_fit(key, r, version);
             m.l.ver = version;
             m.l.gen += relabel;
         } else {
             m.l.v = v;
-            m.px = r.s.px;
+            m.px = layer_px(r);
             m.ver = m.l.ver = version;
         }
     }
@@ -2469,7 +2495,7 @@ bool GlBackend::master_owes(int key, const FrameSources& src) const
         if (key == gl::NpMix && mix_flat_holds(m.ver))
             return false;
     if (key >= kGpuIdKey0)
-        return src.layer(layer_of(key), r) && r.s.px && !m.l.over &&
+        return src.layer(layer_of(key), r) && layer_px(r) && r.bind != LayerBind::None && !m.l.over &&
                (!m.known || m.ver != r.gen || !held(key, gpu_key((uint16_t)key, m.l), m.l.ver));
     return m.known && m.l.painted && m.l.rows < m.l.t.h && src.layer(layer_of(key), r) && r.s.px == m.px;
 }
@@ -2537,7 +2563,7 @@ void GlBackend::masters(const Frame& f, const FrameSources& src, int64_t& budget
             continue;
         done[n++] = key;
         LayerRef r;
-        if (!src.layer(o.layer, r) || !r.s.px)
+        if (!src.layer(o.layer, r) || !layer_px(r) || (key >= kGpuIdKey0 && r.bind == LayerBind::None))
             continue;
         MasterRec& m = master_[(size_t)key];
         master_sync(key, r, key < kGpuIdKey0 ? o.version : r.gen);
@@ -2555,17 +2581,26 @@ void GlBackend::masters(const Frame& f, const FrameSources& src, int64_t& budget
             MasterSpan ms = master_span(src, o.layer, m.l);
             SlotDamage d = ms.damage();
             upload(key, m.l, budget, false, &d);
+            master_ink(key);
         } else {
             upload(key, m.l, budget);
         }
     }
 }
 
+void GlBackend::master_ink(int key)
+{
+    const MasterRec& m = master_[(size_t)key];
+    if (key >= kGpuIdKey0 && m.known && !m.l.opaque && !gpu_fold_rows(shape(key)))
+        ink_scan(key, m.l.v, {}, gpu_key((uint16_t)key, m.l), m.l.ver);
+}
+
 void GlBackend::master_warm(const FrameSources& src, uint16_t layer, uint32_t version, int64_t& budget, bool both)
 {
     int key = master_key(layer);
     LayerRef r;
-    if (!open_ || !key || key >= (int)master_.size() || budget <= 0 || !src.layer(layer, r) || !r.s.px)
+    if (!open_ || !key || key >= (int)master_.size() || budget <= 0 || !src.layer(layer, r) || !layer_px(r) ||
+        (key >= kGpuIdKey0 && r.bind == LayerBind::None))
         return;
     MasterRec& m = master_[(size_t)key];
     master_sync(key, r, version);
@@ -2586,6 +2621,7 @@ void GlBackend::master_warm(const FrameSources& src, uint16_t layer, uint32_t ve
         }
         more = warm_end_ >= 0 && sent > 0 && !done && budget > 0 && !warm_late(budget, 0, std::min(budget, chunk));
     }
+    master_ink(key);
 }
 
 void GlBackend::masters_ahead(const FrameSources& src, int64_t& budget)
@@ -2600,6 +2636,7 @@ void GlBackend::masters_ahead(const FrameSources& src, int64_t& budget)
             MasterSpan ms = master_span(src, layer_of(key), m.l);
             SlotDamage d = ms.damage();
             upload(key, m.l, budget, false, &d);
+            master_ink(key);
             continue;
         }
         if (!m.known || !m.l.painted || m.l.rows >= m.l.t.h)
@@ -2628,7 +2665,7 @@ bool GlBackend::master_whole(const FrameSources& src, uint16_t layer, uint32_t v
 {
     int key = master_key(layer);
     LayerRef r;
-    if (!open_ || !key || key >= (int)master_.size() || !src.layer(layer, r) || !r.s.px)
+    if (!open_ || !key || key >= (int)master_.size() || !src.layer(layer, r) || !layer_px(r))
         return true;
     const MasterRec& m = master_[(size_t)key];
     if (key >= kGpuIdKey0)
@@ -3209,7 +3246,7 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
             want(f.ops[i].layer);
         }
     }
-    uint16_t warm[4], keys[gl::Toast + 8];
+    uint16_t warm[4], keys[kLandKeys];
     int nk = 0;
     int nw = h.warm(warm, 4);
     for (int k = 0; k < nw; k++) {
@@ -3219,7 +3256,7 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
         if (key > 0 && nk < 4)
             keys[nk++] = (uint16_t)key;
     }
-    nk += h.land(keys + nk, gl::Toast + 8 - nk);
+    nk += h.land(keys + nk, kLandKeys - nk);
     if (nk || !warm_[(int)Warm::Move].empty())
         this->warm(Warm::Move, keys, nk);
     ups_.budget = budget;
@@ -3687,7 +3724,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                   "an end board holds while not up, ends on a loss and draws a direct part on the cpu or its layer");
     static_assert(gl_route(board::GlKey::Part) != board::GlRoute::Layer || Presenter::kScanCopy,
                   "a part routed to the screen layer takes the window presenter, which draws its cpu frame there");
-    std::fill_n(pan_want_, 5, false);
+    std::fill_n(pan_want_, 2, false);
     id_ops_.clear();
     busy_now_ = false;
     Try t = !up ? Try::Gone : o.cpu ? Try::Direct : attempt(f, src, p, h, o, stale);
@@ -3882,7 +3919,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         owed_ = owed_.unite(owe());
         return Shown::Held;
     };
-    for (int s : {1, 3}) {
+    for (int s : {1}) {
         if (!post || !pan_want_[s])
             continue;
         int j = half_buf(s, false);

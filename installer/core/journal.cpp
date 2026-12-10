@@ -275,7 +275,9 @@ bool Journal::open(const std::string& path, std::string& why, bool write)
     parse("", bad);
     if (!read_file(path, text, kRecordMax)) {
         if (file_exists(path)) {
-            why = "cannot read " + path;
+            why = is_link(path) ? "The installer's progress file " + path +
+                                      " is a link. Move it away, then run the installer again."
+                                : "cannot read " + path;
             return false;
         }
         if (write && !make_dirs(dir_of(path))) {

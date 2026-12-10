@@ -114,7 +114,9 @@ bool AdbKey::load_or_make(const std::string& path, std::string& why)
         return false;
     }
     if (file_exists(path)) {
-        why = "cannot read " + path;
+        why = is_link(path) ? "The installer's adb key " + path +
+                                  " is a link. Move it away, then run the installer again."
+                            : "cannot read " + path;
         return false;
     }
     if (!generate()) {

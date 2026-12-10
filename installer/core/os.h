@@ -9,6 +9,7 @@
 namespace fd::inst {
 
 enum class Found { Keep, Own, Strict, Fresh };
+enum class Link { Refuse, Follow };
 
 std::string data_dir();
 std::string path_join(const std::string& a, const std::string& b);
@@ -19,7 +20,7 @@ bool file_exists(const std::string& path);
 bool path_missing(const std::string& path);
 bool file_size(const std::string& path, uint64_t& size);
 constexpr uint64_t kReadMax = 1 << 20, kRecordMax = 64ull << 20;
-bool read_file(const std::string& path, std::string& out, uint64_t max = kReadMax);
+bool read_file(const std::string& path, std::string& out, uint64_t max = kReadMax, Link link = Link::Refuse);
 bool write_file(const std::string& path, const std::string& data, bool owner_only = false);
 bool append_sync(const std::string& path, const std::string& data);
 FILE* open_append(const std::string& path);

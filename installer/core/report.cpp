@@ -443,7 +443,7 @@ std::string os_text()
     return "Windows";
 #else
     std::string name = "Linux", rel;
-    if (read_file("/etc/os-release", rel))
+    if (read_file("/etc/os-release", rel, kReadMax, Link::Follow))
         for (const std::string& l : lines_of(rel))
             if (l.rfind("PRETTY_NAME=", 0) == 0) {
                 name = l.substr(12);

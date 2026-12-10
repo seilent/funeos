@@ -403,20 +403,76 @@ FILE* open_new(const std::string& path, bool owner_only)
 }
 #endif
 
-bool read_file(const std::string& path, std::string& out, uint64_t max)
+#ifdef _WIN32
+namespace {
+
+HANDLE read_open(const std::wstring& w, DWORD flags)
+{
+    return w.empty() ? INVALID_HANDLE_VALUE
+                     : CreateFileW(w.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                                   FILE_ATTRIBUTE_NORMAL | flags, nullptr);
+}
+
+bool same_file(HANDLE a, HANDLE b)
+{
+    BY_HANDLE_FILE_INFORMATION x, y;
+    return GetFileInformationByHandle(a, &x) && GetFileInformationByHandle(b, &y) &&
+           x.dwVolumeSerialNumber == y.dwVolumeSerialNumber && x.nFileIndexHigh == y.nFileIndexHigh &&
+           x.nFileIndexLow == y.nFileIndexLow;
+}
+
+HANDLE read_handle(const std::string& path, Link link)
+{
+    std::wstring w = wpath(path);
+    if (link == Link::Follow)
+        return read_open(w, 0);
+    HANDLE name = read_open(w, FILE_FLAG_OPEN_REPARSE_POINT);
+    if (name == INVALID_HANDLE_VALUE)
+        return name;
+    FILE_ATTRIBUTE_TAG_INFO t;
+    if (!GetFileInformationByHandleEx(name, FileAttributeTagInfo, &t, sizeof t)) {
+        CloseHandle(name);
+        return INVALID_HANDLE_VALUE;
+    }
+    if ((t.FileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) == 0)
+        return name;
+    HANDLE h = IsReparseTagNameSurrogate(t.ReparseTag) ? INVALID_HANDLE_VALUE : read_open(w, 0);
+    if (h != INVALID_HANDLE_VALUE && !same_file(name, h)) {
+        CloseHandle(h);
+        h = INVALID_HANDLE_VALUE;
+    }
+    CloseHandle(name);
+    return h;
+}
+
+}
+#endif
+
+bool read_file(const std::string& path, std::string& out, uint64_t max, Link link)
 {
     out.clear();
 #ifdef _WIN32
-    FILE* f = open_file(path, "rb");
-    if (!f)
+    HANDLE h = read_handle(path, link);
+    if (h == INVALID_HANDLE_VALUE)
         return false;
+    int fd = _open_osfhandle((intptr_t)h, _O_RDONLY | _O_BINARY);
+    if (fd < 0) {
+        CloseHandle(h);
+        return false;
+    }
+    FILE* f = _fdopen(fd, "rb");
+    if (!f) {
+        _close(fd);
+        return false;
+    }
     struct _stat64 st;
     if (_fstat64(_fileno(f), &st) != 0 || (st.st_mode & _S_IFMT) != _S_IFREG || (uint64_t)st.st_size > max) {
         fclose(f);
         return false;
     }
 #else
-    int fd = ::open(path.c_str(), O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC);
+    int flags = O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC | (link == Link::Refuse ? O_NOFOLLOW : 0);
+    int fd = ::open(path.c_str(), flags);
     if (fd < 0)
         return false;
     struct stat st;

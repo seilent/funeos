@@ -21,6 +21,11 @@ static_assert(std::size(board::kGlRoutes) == (size_t)board::GlKey::Stale + 1, "a
 
 constexpr int64_t kGpuBeginBytes = ((kGpuBeginMs * 1000000 + kFrameNs - 1) / kFrameNs + 1) * kGpuUpTick;
 
+constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Jump",     "Press",   "NpUnder",
+                                       "NpAhead",  "QpPages",  "Fan",        "BootLogo", "Lock"};
+static_assert(std::size(kWarmByName) == (size_t)WarmBy::Lock + 1, "a log name for every warm set tag");
+constexpr const char* kRestGates[] = {"none", "run", "press", "down", "wait"};
+
 void class_census(int cls, const std::vector<int>& of, const std::vector<int>& owner)
 {
     static int high[kGpuClassesAll] = {};
@@ -936,8 +941,11 @@ void GlBackend::warm_layers(WarmBy by, Warm owner, const FrameSources* src, cons
 {
     auto at = std::find_if(sets_.begin(), sets_.end(), [&](const WarmSet& w) { return w.by == by; });
     if (n <= 0) {
-        if (at != sets_.end())
+        if (at != sets_.end()) {
             sets_.erase(at);
+            if (log_info_on())
+                log_info("funeos: gl warm %s: none\n", kWarmByName[(int)by]);
+        }
         warm_spans();
         return;
     }
@@ -951,6 +959,15 @@ void GlBackend::warm_layers(WarmBy by, Warm owner, const FrameSources* src, cons
     if (at->ids.size() != (size_t)n || !std::equal(at->ids.begin(), at->ids.end(), ids)) {
         at->ids.assign(ids, ids + n);
         at->miss.assign((size_t)n, 0);
+        at->named = prof::mono_ns();
+        at->whole = false;
+        if (log_info_on()) {
+            char b[200];
+            int k = 0;
+            for (int i = 0; i < n && k < (int)sizeof b - 8; i++)
+                k += std::snprintf(b + k, sizeof b - (size_t)k, "%s%u", i ? " " : "", (unsigned)ids[i]);
+            log_info("funeos: gl warm %s: %s\n", kWarmByName[(int)by], b);
+        }
     }
     at->owner = owner;
     at->src = src;
@@ -1082,10 +1099,11 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
                 }
                 GpuKind kind = gpu_key_def(k).kind;
                 uint64_t was = table_.upload();
+                int64_t own = frame ? budget : std::min(budget, kGpuUpTick), had = own;
                 LayerRef l;
                 if (kind == GpuKind::Master) {
                     if (k >= kGpuIdKey0 && w.src->layer(w.ids[i], l) && l.s.px)
-                        master_warm(*w.src, w.ids[i], l.gen, budget);
+                        master_warm(*w.src, w.ids[i], l.gen, own, !frame && table_.bufs(k) > 1);
                 } else if ((kind == GpuKind::Painted || kind == GpuKind::Scratch || kind == GpuKind::Band) &&
                            w.src->extent(w.ids[i], e) && !e.r.empty()) {
                     PaintRec& r = paint_[(size_t)k];
@@ -1093,15 +1111,25 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
                         continue;
                     r.e = e;
                     r.known = true;
+                    uint32_t id = gpu_painted_id(k, e.gen), at = 0, ver = 0;
+                    int stride = 0;
+                    bool whole_at = false,
+                         sw = !frame && std::find(posted_.begin(), posted_.end(), k) != posted_.end() &&
+                              !held(k, id, e.version) &&
+                              table_.now(k, &stride, false, nullptr, &ver, &at, &whole_at) && whole_at && at == id &&
+                              ver != e.version;
+                    int64_t alone = own;
+                    int64_t& allow = joint_ ? own : sw ? alone : left;
                     if (kind == GpuKind::Scratch)
-                        paint_scratch(k, r, *w.src, budget, left, false);
+                        paint_scratch(k, r, *w.src, own, allow, false);
                     else if (kind == GpuKind::Band) {
                         warm_bind_ = frame;
-                        paint_band(k, r, *w.src, budget, left);
+                        paint_band(k, r, *w.src, own, allow);
                         warm_bind_ = false;
                     } else
-                        paint_twin(k, r, *w.src, budget, left);
+                        paint_twin(k, r, *w.src, own, allow);
                 }
+                budget -= had - own;
                 if (std::find(cur_.begin(), cur_.end(), k) == cur_.end())
                     warm_aside_ += table_.upload() - was;
             }
@@ -1111,30 +1139,81 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
     return (int64_t)(table_.upload() - sent);
 }
 
-void GlBackend::rest_step(int64_t)
+void GlBackend::rest_step(const RestTick& tick)
 {
-    if (std::exchange(rest_due_, false))
-        warm_rest();
-}
-
-void GlBackend::warm_rest()
-{
-    if (open_) {
+    if (!tick.pan && std::exchange(rest_due_, false) && open_) {
         pend_free();
         shrink();
+        warm_spans();
     }
-    if (sets_.empty() || !up())
+    if (log_info_on())
+        warm_said();
+    if (tick.pan || !up() || !warm_owed())
         return;
-    int64_t budget = tick_ - ahead_used_;
-    bool was = std::exchange(rest_paint_, true);
-    int64_t up = warm_up(budget, paint_tick_, false);
-    rest_paint_ = was;
+    bool run = run_.path == GpuPath::Gpu && run_.seq != 0 && !directed_;
+    int gate = 0;
+    if ((run || tick.press) && !tick.held && !tick.pan_wait) {
+        rest_at_ = std::max(rest_at_, tick.now + kGpuAheadMs);
+        gate = run ? 1 : 2;
+    } else if (!tick.held && !tick.pan_wait && (tick.down || tick.now < rest_at_)) {
+        gate = tick.down ? 3 : 4;
+    }
+    if (gate) {
+        if (gate != rest_gate_ && log_info_on())
+            log_info("funeos: gl rest: spent 0 of 0, owed %d, stood down %s\n", sets_owed(), kRestGates[gate]);
+        rest_gate_ = gate;
+        return;
+    }
+    rest_at_ = tick.now + kGpuAheadMs;
+    warm_rest(tick);
+}
+
+int GlBackend::sets_owed() const
+{
+    return (int)std::count_if(sets_.begin(), sets_.end(), [&](const WarmSet& w) { return set_owed(w); });
+}
+
+void GlBackend::warm_rest(const RestTick& tick)
+{
+    bool joint = tick.np_touch || (tick.moving && directed_),
+         hold = tick.home_hold && !tick.finger && !tick.down && run_.in_hold && !tick.input;
+    int64_t budget = joint ? std::max<int64_t>(tick_ - ahead_used_, 0)
+                           : kGpuRestTick - (hold ? std::min(twins_owed_, kGpuRestTick) : 0) - ahead_used_;
+    if constexpr (board::kGlUpSpans > 0)
+        budget = std::min(budget, kGpuUpTick);
+    int64_t cap = budget, up = 0;
+    if (budget > 0) {
+        bool was_joint = std::exchange(joint_, joint);
+        bool was_paint = std::exchange(rest_paint_, !tick.finger && (!tick.moving || run_.in_hold));
+        up = warm_up(budget, paint_tick_, false);
+        joint_ = was_joint;
+        rest_paint_ = was_paint;
+    }
     rest_up_ += up;
     spend(up, Spend::Ahead);
     warm_spans();
     if constexpr (board::kGlUpSpans > 0)
         if (table_.ahead_owed())
             span_post();
+    if ((up > 0 || rest_gate_) && log_info_on())
+        log_info("funeos: gl rest: spent %lld of %lld, owed %d, stood down %s\n", (long long)up, (long long)cap,
+                 sets_owed(), kRestGates[0]);
+    rest_gate_ = 0;
+}
+
+void GlBackend::warm_said()
+{
+    int64_t now = prof::mono_ns();
+    for (WarmSet& w : sets_) {
+        bool owed = set_owed(w);
+        if (owed && w.whole) {
+            w.whole = false;
+            w.named = now;
+        } else if (!owed && !w.whole) {
+            w.whole = true;
+            log_info("funeos: gl warm done %s: %.1f ms\n", kWarmByName[(int)w.by], (now - w.named) / 1e6);
+        }
+    }
 }
 
 void GlBackend::warm_spans()
@@ -2220,7 +2299,7 @@ void GlBackend::masters(const Frame& f, const FrameSources& src, int64_t& budget
     }
 }
 
-void GlBackend::master_warm(const FrameSources& src, uint16_t layer, uint32_t version, int64_t& budget)
+void GlBackend::master_warm(const FrameSources& src, uint16_t layer, uint32_t version, int64_t& budget, bool both)
 {
     int key = master_key(layer);
     LayerRef r;
@@ -2236,7 +2315,7 @@ void GlBackend::master_warm(const FrameSources& src, uint16_t layer, uint32_t ve
         int64_t t0 = warm_end_ < 0 ? 0 : prof::mono_ns();
         uint64_t at = table_.upload();
         bool done = gpu_half(key) ? upload_half(key, m, part)
-                                  : upload(key, m.l, part, false, key >= kGpuIdKey0 ? &d : nullptr);
+                                  : upload(key, m.l, part, both, key >= kGpuIdKey0 ? &d : nullptr);
         budget -= was - part;
         int64_t sent = (int64_t)(table_.upload() - at);
         if (warm_end_ >= 0 && sent > 0) {

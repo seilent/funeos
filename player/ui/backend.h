@@ -54,6 +54,12 @@ struct FrameHooks {
     virtual void posted(uint32_t) {}
 };
 
+struct RestTick {
+    int64_t now = 0, spare = 0;
+    bool pan = false, moving = false, press = false, pan_wait = false, home_hold = false, finger = false,
+         np_touch = false, down = false, input = false, held = false;
+};
+
 struct ShowOpts {
     bool commit = false;
     Rect extra;
@@ -81,7 +87,7 @@ public:
 
     static constexpr void warm(Warm, const uint16_t*, int) {}
     void warm_layers(WarmBy by, Warm owner, const FrameSources* src, const uint16_t* ids, int n);
-    void rest_step(int64_t spare);
+    void rest_step(const RestTick& tick);
     bool warm_owed() const;
     bool warm_owed(WarmBy by) const;
     static constexpr int64_t rest_spent() { return 0; }

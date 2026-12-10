@@ -526,7 +526,7 @@ public:
         copy = std::exchange(scratch_copy_ns_, 0);
     }
     void masters_ahead(const FrameSources& src, int64_t& budget);
-    void master_warm(const FrameSources& src, uint16_t layer, uint32_t version, int64_t& budget);
+    void master_warm(const FrameSources& src, uint16_t layer, uint32_t version, int64_t& budget, bool both = false);
     void pin(const uint16_t* keys, int n);
     void span_ahead(const uint16_t* keys, int n, int64_t cap);
     bool span_post();
@@ -542,7 +542,7 @@ public:
     int buf_key(uint32_t id) const;
     void warm(Warm owner, const uint16_t* keys, int n);
     void warm_layers(WarmBy by, Warm owner, const FrameSources* src, const uint16_t* ids, int n);
-    void rest_step(int64_t spare);
+    void rest_step(const RestTick& tick);
     bool warm_owed() const;
     bool warm_owed(WarmBy by) const;
     int64_t rest_spent() const { return ahead_used_ - rest_up_; }
@@ -755,6 +755,8 @@ private:
         const FrameSources* src = nullptr;
         std::vector<uint16_t> ids;
         std::vector<uint32_t> miss;
+        int64_t named = 0;
+        bool whole = false;
     };
     struct PanHalf {
         bool whole[2] = {};
@@ -800,7 +802,9 @@ private:
     void union_keys(std::vector<uint16_t>& out) const;
     int64_t warm_up(int64_t& budget, int64_t left, bool frame, int64_t end = -1);
     bool warm_late(int64_t& budget, int64_t paint, int64_t copy) const;
-    void warm_rest();
+    void warm_rest(const RestTick& tick);
+    void warm_said();
+    int sets_owed() const;
     void warm_spans();
     int64_t paint(const Frame& f, const FrameSources& src, const uint16_t* warm, int nw, int64_t& budget,
                   int64_t allowance = -1, bool ahead = false, int64_t room = 0);
@@ -899,7 +903,8 @@ private:
     std::vector<uint16_t> cur_, posted_, warm_[kWarmOwners], id_layers_;
     std::vector<WarmSet> sets_;
     uint32_t posted_seq_ = 0, frame_ = 0, pool_gen_ = 0;
-    int64_t rest_up_ = 0;
+    int64_t rest_up_ = 0, rest_at_ = -1;
+    int rest_gate_ = 0;
     uint64_t warm_aside_ = 0;
     bool rest_due_ = false, no_key_ = false, src_said_ = false, in_run_ = false, warm_bind_ = false, busy_now_ = false;
     mutable bool fmt_said_ = false;

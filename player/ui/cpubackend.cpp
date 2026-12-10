@@ -227,8 +227,9 @@ void CpuBackend::shed_own()
     }
 }
 
-void CpuBackend::rest_step(int64_t spare)
+void CpuBackend::rest_step(const RestTick& tick)
 {
+    int64_t spare = tick.spare;
     if (spare <= 0 || sc_.windows.empty())
         return;
     int64_t t0 = prof::mono_ns();

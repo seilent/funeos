@@ -809,7 +809,6 @@ constexpr int kWholeDecays = 3;
 #ifdef FD_GL
 constexpr int kGpuBandRows = 160, kGpuPostBands = 48;
 constexpr const char* kPanSlots[] = {"QpL0", "QpL1", "MenuL0", "MenuL1", "PanRing"};
-constexpr int64_t kGpuAheadMs = 16;
 constexpr int64_t kNpExitWaitMs = 1000;
 constexpr int64_t kNpLandWaitMs = 880;
 constexpr int64_t kTwinScanMs = 1000;
@@ -26618,6 +26617,9 @@ void App::tick_at(int64_t now)
     np_under_warm();
     qp_page_tick();
     rest_tick_ = !pan_moving_ && !pan_drag_ && !(animating() && !(rest_wait_ && !rest_busy(top(), now)));
+    RestTick rt;
+    rt.now = now;
+    rt.pan = pan_moving_ || pan_drag_;
 #ifdef FD_GL
     np_.set_covers_ahead(ahead_on_ && phase_ == Phase::Np && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_);
     bool hold_rest = !pan_moving_ && !pan_drag_ && (phase_ == Phase::Home || phase_ == Phase::HomeEnter) && !finger_ &&
@@ -26636,6 +26638,15 @@ void App::tick_at(int64_t now)
         bool lag = up && gpu_lag(),
              run = backend_.path() == GpuPath::Gpu && backend_.run_seq() != 0 && !backend_.directed(),
              press = moving && !presses_rest(now), held = gpu_held_slot() >= 0;
+        rt.moving = moving;
+        rt.press = press;
+        rt.pan_wait = pan_wait_.on;
+        rt.home_hold = (phase_ == Phase::Home || phase_ == Phase::HomeEnter) && undrawn_ >= 2;
+        rt.finger = finger_;
+        rt.np_touch = phase_ == Phase::Np && (touch_held() || np_.interacting(now));
+        rt.down = down_tick_;
+        rt.input = input_waiting_ && input_waiting_();
+        rt.held = held;
         tick_lag_ = lag;
         tick_stale_ = log_info_on() && backend_.warm_owed();
         tick_ahead_ = false;
@@ -26691,7 +26702,8 @@ void App::tick_at(int64_t now)
     kbd_warm();
     fonts_.begin_frame(kGlyphCap);
     lend_planes();
-    backend_.rest_step(rest_tick_ ? band_spare() : 0);
+    rt.spare = rest_tick_ ? band_spare() : 0;
+    backend_.rest_step(rt);
     lend_back();
     if (phase_ != Phase::Home || !qp_front_ || pan_moving_ || pan_drag_ || off_ || saver_shown() || lock_shown_ ||
         over_ != Over::None) {

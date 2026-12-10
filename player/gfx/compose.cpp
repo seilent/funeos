@@ -3418,10 +3418,23 @@ bool odd_pair(const uint16_t* d, const uint16_t* p, const uint16_t* q)
     return (((uintptr_t)d ^ (uintptr_t)p) | ((uintptr_t)d ^ (uintptr_t)q)) & 2;
 }
 
+constexpr int kLine565 = 16, kAhead565 = 64;
+
+[[gnu::always_inline]] inline void ahead_two(const uint16_t* p, const uint16_t* q, int x, int x1)
+{
+    int a = std::min(x + kAhead565, x1 - 1);
+    __builtin_prefetch(p + a);
+    __builtin_prefetch(q + a);
+}
+
 template <bool Keyed>
 [[gnu::section(".saverstart.run_seg")]]
 void run_seg(uint16_t* d, const uint16_t* p, const uint16_t* q, int x, int x1, Run565& rk)
 {
+    if (!Keyed && rk.m.w1 >= 256) {
+        copy_px(d + x, q + x, x1 - x);
+        return;
+    }
     Run565 k = rk;
     if (odd_pair(d + x, p + x, q + x)) {
         for (; x < x1; x++)
@@ -3433,6 +3446,11 @@ void run_seg(uint16_t* d, const uint16_t* p, const uint16_t* q, int x, int x1, R
         d[x] = k.one<Keyed>(p[x], q[x]);
         x++;
     }
+    for (; x + kLine565 <= x1; x += kLine565) {
+        ahead_two(p, q, x, x1);
+        for (int i = x; i < x + kLine565; i += 2)
+            *(PixPair*)(d + i) = k.pair<Keyed>(*(const PixPair*)(p + i), *(const PixPair*)(q + i));
+    }
     for (; x + 1 < x1; x += 2)
         *(PixPair*)(d + x) = k.pair<Keyed>(*(const PixPair*)(p + x), *(const PixPair*)(q + x));
     if (x < x1)
@@ -3441,6 +3459,7 @@ void run_seg(uint16_t* d, const uint16_t* p, const uint16_t* q, int x, int x1, R
 }
 
 template <bool Keyed>
+[[gnu::section(".saverstart.join_seg")]]
 void join_seg(uint16_t* d, const uint16_t* p, const uint16_t* q, int x, int x1, Run565& rk, Join565& rb)
 {
     Run565 k = rk;
@@ -3450,7 +3469,11 @@ void join_seg(uint16_t* d, const uint16_t* p, const uint16_t* q, int x, int x1, 
         d[x] = b.one<Keyed>(k, rb.mp, p[x], q[x], x);
         x++;
     }
-    for (; !odd && x + 1 < x1; x += 2) {
+    for (int next = x; !odd && x + 1 < x1; x += 2) {
+        if (x >= next) {
+            ahead_two(p, q, x, x1);
+            next = x + kLine565;
+        }
         int s0 = b.mx[x], s1 = b.mx[x + 1];
         if (!b.m[s0] && !b.m[s1]) {
             *(PixPair*)(d + x) = k.pair<Keyed>(*(const PixPair*)(p + x), *(const PixPair*)(q + x));
@@ -3546,13 +3569,14 @@ void split_seg(uint16_t* d, const uint16_t* p, const uint16_t* q, int x, int x1,
         d[x] = k.one(p[x], q[x]);
         x++;
     }
-    for (; x + 3 < x1; x += 4) {
-        __builtin_prefetch(p + x + 16);
-        __builtin_prefetch(q + x + 16);
-        uint32_t b0 = *(const PixPair*)(p + x), b1 = *(const PixPair*)(p + x + 2);
-        uint32_t f0 = *(const PixPair*)(q + x), f1 = *(const PixPair*)(q + x + 2);
-        *(PixPair*)(d + x) = k.pair(b0, f0);
-        *(PixPair*)(d + x + 2) = k.pair(b1, f1);
+    for (; x + kLine565 <= x1; x += kLine565) {
+        ahead_two(p, q, x, x1);
+        for (int i = x; i < x + kLine565; i += 4) {
+            uint32_t b0 = *(const PixPair*)(p + i), b1 = *(const PixPair*)(p + i + 2);
+            uint32_t f0 = *(const PixPair*)(q + i), f1 = *(const PixPair*)(q + i + 2);
+            *(PixPair*)(d + i) = k.pair(b0, f0);
+            *(PixPair*)(d + i + 2) = k.pair(b1, f1);
+        }
     }
     for (; x + 1 < x1; x += 2)
         *(PixPair*)(d + x) = k.pair(*(const PixPair*)(p + x), *(const PixPair*)(q + x));

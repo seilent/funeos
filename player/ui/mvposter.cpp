@@ -35,6 +35,16 @@ constexpr MvEvent poster_fill(MvMark at, MvRole role, int32_t offset_ms, int32_t
     return e;
 }
 
+constexpr MvLayout poster_typed(MvLayout k)
+{
+    k.reveal = 1;
+    k.stagger_ms = fx_int(40);
+    k.in_ms = fx_int(125);
+    k.move_ms = fx_int(125);
+    k.fade = true;
+    return k;
+}
+
 constexpr std::array<MvLayout, 8> poster_layouts()
 {
     std::array<MvLayout, 8> a{};
@@ -77,6 +87,9 @@ constexpr std::array<MvLayout, 8> poster_layouts()
     open.rim = true;
     MvLayout& open_rows = a[kPosterOpenRows] = rows;
     open_rows.rim = true;
+    col = poster_typed(col);
+    rows = poster_typed(rows);
+    big = poster_typed(big);
     MvLayout& credits = a[kPosterCredits] =
         poster_cut(MvForm::Block, {MvPlace::Home, mv_fr(0.72), mv_fr(0.3), mv_anchor(kMvMid, kMvMid)}, tok::mvSub);
     credits.line_pitch = mv_fr(2.4);

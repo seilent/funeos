@@ -114,6 +114,7 @@ constexpr std::array<MvLayout, 14> stage_layouts()
     beads.part_dy = kOne;
     beads.lines = 2;
     beads.kept = true;
+    beads.stagger_ms = fx_int(50);
     beads.move_ms = fx_int(33);
     beads.rgb = kStageInk;
     beads.box = {MvBoxKind::Beads, kStageDeep};

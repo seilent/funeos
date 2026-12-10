@@ -68,10 +68,10 @@ constexpr std::array<MvLayout, 12> pillar_layouts()
     corner.kept = true;
     corner.step_y = mv_fr(1.65);
     corner.latin_track = mv_fr(0.12);
-    MvLayout& low = a[kPillarLow] = pillar_base(
-        MvForm::Row, {MvPlace::Home, kHalf, mv_fr(0.955), mv_anchor(kMvMid, kMvBottom)}, tok::mvSub, mv_fr(1.65));
-    low.in_ms = fx_int(42);
-    low.move_ms = fx_int(42);
+    MvLayout& low = a[kPillarLow] = pillar_fade(
+        pillar_base(MvForm::Row, {MvPlace::Home, kHalf, mv_fr(0.955), mv_anchor(kMvMid, kMvBottom)}, tok::mvSub,
+                    mv_fr(1.65)),
+        250);
     low.out_ms = fx_int(42);
     low.latin_track = mv_fr(0.12);
     MvLayout& mid = a[kPillarMid] = pillar_base(
@@ -116,10 +116,10 @@ constexpr std::array<MvLayout, 12> pillar_layouts()
     col.in_ms = fx_int(300);
     col.move_ms = fx_int(300);
     col.fallback = kPillarMid;
-    MvLayout& side = a[kPillarSideL] = pillar_base(
-        MvForm::Row, {MvPlace::Home, mv_fr(0.185), mv_fr(0.66), mv_anchor(kMvLeft, kMvMid)}, tok::mvSub, mv_fr(1.15));
-    side.in_ms = fx_int(42);
-    side.move_ms = fx_int(42);
+    MvLayout& side = a[kPillarSideL] = pillar_fade(
+        pillar_base(MvForm::Row, {MvPlace::Home, mv_fr(0.185), mv_fr(0.66), mv_anchor(kMvLeft, kMvMid)}, tok::mvSub,
+                    mv_fr(1.15)),
+        250);
     side.latin_track = mv_fr(0.03);
     MvLayout& right = a[kPillarSideR] = a[kPillarSideL];
     right.part[0] = {MvPlace::Home, mv_fr(0.906), mv_fr(0.66), mv_anchor(kMvRight, kMvMid)};

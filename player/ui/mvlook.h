@@ -90,6 +90,7 @@ struct MvLayout {
     uint8_t parts = 1;
     fx size = 0, min_size = 0, kana = 0, lead = 0, pitch = 0, line_pitch = 0, step_x = 0, step_y = 0;
     uint8_t fallback = kMvNone, reveal = 0, lines = 1;
+    int8_t bare = -1;
     fx in_ms = 0, move_ms = 0, out_ms = 0, stagger_ms = 0, offset_em = 0;
     MvPart mirror = {};
     uint32_t rgb = 0, rgb_light = 0;
@@ -128,6 +129,7 @@ struct MvLayout {
     uint8_t flat = kMvNone;
     bool own_y = false;
     fx win_dy = 0;
+    bool box_fade = false;
 };
 
 struct MvEvent {
@@ -282,6 +284,12 @@ constexpr bool mv_valid(const MvLook& k)
                 return false;
         }
         if (l.box.pad < 0 || l.win_dy <= -kHalf || l.win_dy >= kHalf)
+            return false;
+        if (l.box_fade && (l.form == MvForm::Row || l.form == MvForm::Block || l.form == MvForm::Card) &&
+            l.offset_em <= 0 && !l.fade && !l.wipe && !l.n_keys)
+            return false;
+        if (l.bare >= 0 && (l.bare >= k.n_layouts || k.layouts[l.bare].form != l.form ||
+                            k.layouts[l.bare].box.kind != l.box.kind))
             return false;
         bool named = false;
         for (uint16_t e = 0; e < k.n_events && !named; e++)

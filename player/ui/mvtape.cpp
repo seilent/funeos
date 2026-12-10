@@ -14,7 +14,7 @@ constexpr uint32_t kTapeInk = 0xfafefd, kTapeBox = 0x1c2122, kTapeLit = 0x2a3330
                    kTapeRed = 0xe86c5a, kTapeTitleInk = 0xf4fdfd, kTapeTitleBox = 0x1a2423;
 constexpr uint8_t kTapeCol = 0, kTapeMid = 1, kTapeStep = 2, kTapeLeft = 3, kTapeRight = 4, kTapeIndent = 5,
                   kTapeBig = 6, kTapeZig = 7, kTapeSide = 8, kTapeWide = 9, kTapeLow = 10, kTapeTitle = 11,
-                  kTapeArtist = 12, kTapeAlbum = 13;
+                  kTapeArtist = 12, kTapeAlbum = 13, kTapeVerseCol = 14, kTapeIntroMid = 15;
 constexpr int32_t kTapeBlack = 2500;
 
 constexpr MvLayout tape_base(MvForm f, MvPart at)
@@ -51,10 +51,30 @@ constexpr MvLayout tape_stack(MvPart at, fx step_x, fx step_y, uint8_t lines)
     return k;
 }
 
-constexpr MvLayout tape_cut(MvLayout k)
+constexpr MvLayout tape_typed(MvLayout k, int in_ms)
+{
+    k.reveal = 1;
+    k.stagger_ms = fx_int(50);
+    k.in_ms = fx_int(in_ms);
+    k.move_ms = fx_int(in_ms);
+    k.fade = true;
+    return k;
+}
+
+constexpr MvLayout tape_faded(MvLayout k)
 {
     k.reveal = 1;
     k.stagger_ms = 0;
+    k.in_ms = fx_int(125);
+    k.move_ms = fx_int(125);
+    return k;
+}
+
+constexpr MvLayout tape_boxed(MvLayout k)
+{
+    k = tape_faded(k);
+    k.fade = true;
+    k.box_fade = true;
     return k;
 }
 
@@ -73,11 +93,11 @@ constexpr MvLayout tape_block(fx size, fx pitch)
     return k;
 }
 
-constexpr std::array<MvLayout, 14> tape_layouts()
+constexpr std::array<MvLayout, 16> tape_layouts()
 {
-    std::array<MvLayout, 14> a{};
+    std::array<MvLayout, 16> a{};
     MvLayout& col = a[kTapeCol] =
-        tape_cut(tape_base(MvForm::Column, {MvPlace::Home, kHalf, kHalf, mv_anchor(kMvMid, kMvMid)}));
+        tape_typed(tape_base(MvForm::Column, {MvPlace::Home, kHalf, kHalf, mv_anchor(kMvMid, kMvMid)}), 83);
     col.pitch = mv_fr(1.5);
     col.fallback = kTapeMid;
     col.box.lead = col.box.tail = mv_fr(0.12);
@@ -85,11 +105,15 @@ constexpr std::array<MvLayout, 14> tape_layouts()
     col.box.bottom = mv_fr(1.015);
     col.box.out = fx_int(83);
     col.box.pad = 0;
+    MvLayout& vcol = a[kTapeVerseCol] = tape_boxed(col);
+    vcol.bare = kTapeCol;
     MvLayout& mid = a[kTapeMid] =
-        tape_cut(tape_base(MvForm::Row, {MvPlace::Home, kHalf, kHalf, mv_anchor(kMvMid, kMvMid)}));
+        tape_faded(tape_base(MvForm::Row, {MvPlace::Home, kHalf, kHalf, mv_anchor(kMvMid, kMvMid)}));
     mid.pitch = mv_fr(1.45);
     mid.kana = mv_fr(0.86);
     mid.latin_track = tok::mvCardNameTracking;
+    a[kTapeIntroMid] = tape_typed(mid, 125);
+    mid.bare = kTapeIntroMid;
     a[kTapeStep] =
         tape_stack({MvPlace::Home, mv_fr(0.1), mv_fr(0.5), mv_anchor(kMvLeft, kMvTop)}, fx_int(3), mv_fr(1.6), 2);
     a[kTapeLeft] = tape_stack({MvPlace::Home, mv_fr(0.1), mv_fr(0.44), mv_anchor(kMvLeft, kMvTop)}, 0, mv_fr(1.8), 3);
@@ -98,7 +122,7 @@ constexpr std::array<MvLayout, 14> tape_layouts()
         tape_stack({MvPlace::Home, mv_fr(0.1), mv_fr(0.47), mv_anchor(kMvLeft, kMvTop)}, mv_fr(1.1), mv_fr(1.85), 2);
     indent.size = fx_int(16);
     MvLayout& big = a[kTapeBig] =
-        tape_cut(tape_base(MvForm::BigRow, {MvPlace::Home, kHalf, kHalf, mv_anchor(kMvMid, kMvMid)}));
+        tape_boxed(tape_base(MvForm::BigRow, {MvPlace::Home, kHalf, kHalf, mv_anchor(kMvMid, kMvMid)}));
     big.size = fx_int(36);
     big.min_size = tok::mvLyric;
     big.lines = 2;
@@ -109,7 +133,7 @@ constexpr std::array<MvLayout, 14> tape_layouts()
     big.box = {MvBoxKind::Cell, kTapeLit, 0, mv_fr(0.06), mv_fr(0.06), mv_fr(0.1), mv_fr(1.04)};
     big.box.pad = mv_fr(0.06);
     MvLayout& zig = a[kTapeZig] =
-        tape_base(MvForm::Row, {MvPlace::Home, mv_fr(0.1), mv_fr(0.36), mv_anchor(kMvLeft, kMvTop)});
+        tape_faded(tape_base(MvForm::Row, {MvPlace::Home, mv_fr(0.1), mv_fr(0.36), mv_anchor(kMvLeft, kMvTop)}));
     zig.size = fx_int(16);
     zig.pitch = mv_fr(1.5);
     zig.kana = mv_fr(0.86);
@@ -150,12 +174,12 @@ constexpr std::array<MvLayout, 14> tape_layouts()
     return a;
 }
 
-constexpr std::array<MvLayout, 14> kTapeLayouts = tape_layouts();
+constexpr std::array<MvLayout, 16> kTapeLayouts = tape_layouts();
 
 constexpr uint8_t kTapeVerseFlat[] = {kTapeStep, kTapeLeft, kTapeMid, kTapeMid, kTapeMid, kTapeMid, kTapeRight,
                                       kTapeIndent},
-                  kTapeVerseKana[] = {kTapeStep, kTapeLeft, kTapeCol, kTapeCol, kTapeCol, kTapeCol, kTapeRight,
-                                      kTapeIndent},
+                  kTapeVerseKana[] = {kTapeStep, kTapeLeft, kTapeVerseCol, kTapeVerseCol, kTapeVerseCol, kTapeVerseCol,
+                                      kTapeRight, kTapeIndent},
                   kTapeVerseLines[] = {2, 3, 1, 1, 1, 1, 2, 2}, kTapeRun[] = {kTapeBig, kTapeZig, kTapeSide},
                   kTapeRunLines[] = {1, 3, 2}, kTapeOutro[] = {kTapeLow}, kTapeOutroLines[] = {4};
 
@@ -298,7 +322,7 @@ constexpr MvLook tape_look()
         k.role[(int)r][0] = flat;
         k.role[(int)r][1] = kana;
     };
-    set(MvRole::Intro, kTapeMid, kTapeCol);
+    set(MvRole::Intro, kTapeMid, kTapeVerseCol);
     set(MvRole::Verse, kTapeLeft, kTapeLeft);
     set(MvRole::Pre, kTapeMid, kTapeMid);
     set(MvRole::PreEnd, kTapeMid, kTapeMid);

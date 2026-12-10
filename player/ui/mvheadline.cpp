@@ -147,6 +147,8 @@ constexpr std::array<MvLayout, 19> head_layouts()
     MvLayout& pill = a[kHeadPill] =
         head_base(MvForm::Card, {MvPlace::Home, kHalf, mv_fr(0.808), mv_anchor(kMvMid, kMvMid)});
     pill.pitch = mv_fr(2.25);
+    pill.in_ms = fx_int(167);
+    pill.move_ms = fx_int(167);
     pill.rgb = 0x131316;
     pill.rgb_light = 0x131316;
     pill.halo = 0;

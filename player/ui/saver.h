@@ -224,7 +224,8 @@ public:
         int64_t ms = 0, show = 0, hold = 0, sung = 0, reveal = 0, last = 0;
         int main = -1, sub = -1, tr = -1, ruby = -1, pair = -1, tall = 0, low = 0, units = 0;
         MvKind kind = MvKind::Small;
-        bool chorus = false, entry = false, gap = false, blank = true, cut = false, half = false, shot = false;
+        bool chorus = false, entry = false, gap = false, blank = true, cut = false, half = false, shot = false,
+             bare = false;
         int64_t carded = -1;
         MvRole role = MvRole::Count;
         int run = 0, index = -1, span = -1, part_first = -1, part_last = -1;
@@ -1160,6 +1161,8 @@ private:
         mutable int ops_peak = 0, ops_room = 0;
         int ink0 = 0, ink1 = 0;
         uint8_t layout = 0;
+        int8_t bare = -1;
+        bool on_card = false;
         bool mirror = false;
         fx grow = 0;
         std::vector<Rect> boxes, stars, hairs;

@@ -1,0 +1,153 @@
+l2cap_connect and l2cap_le_conn_ready take the listener's channel lock under conn->chan_lock, and go on only while the
+listener is in BT_LISTEN and its channel still has its socket; l2cap_connect answers L2CAP_CR_BAD_PSM otherwise.
+l2cap_conless_channel and l2cap_att_channel receive under the channel lock, l2cap_sock_kill clears chan->data under that
+lock before it drops the socket's reference, and l2cap_sock_recv_cb returns -ENXIO for a channel with no socket. The
+reference l2cap-8c-global-chan-hold.patch takes keeps the channel, not its socket, so a close could free the listening
+or bound socket while a Connection Request, an LE connection or a connectionless or ATT frame still used it.
+The channel lock in l2cap_connect, after conn->chan_lock, and in l2cap_le_conn_ready is a backport of upstream commit
+8ffb929098a56939ac71509302eeab5b207bf262, "Bluetooth: Remove parent socket usage from l2cap_core.c". Its move of the
+parent's socket lock into l2cap_sock_new_connection_cb is left out: this tree keeps that lock in the two callers, taken
+under the channel lock as upstream's callback takes it. Leaving it out keeps CVE-2026-64557 closed here: that move
+opened its window, the callback's release_sock(parent) before it returns the child. l2cap_le_conn_ready runs under
+conn->chan_lock and adds the channel with __l2cap_chan_add, from upstream commit
+44f3b0fbaa9bfa7a88577ee8c446d0a78cb1d73a, "Bluetooth: Fix multiple LE socket handling". This tree calls it before
+l2cap_conn_ready takes that lock, so it takes the lock itself, and that commit's ATT client override and its call for
+every LE connection are left out.
+The cleared chan->data and the -ENXIO return (CVE-2024-41062) are a backport of upstream commit
+89e856e124f9ae548572c56b1b70c2255705f8fe, "bluetooth/l2cap: sync sock recv cb and release", in the form of upstream
+commit f1a8f402f13f94263cf349216c257b2985100927, "Bluetooth: L2CAP: Fix deadlock", which moves the channel lock from
+l2cap_sock_recv_cb to l2cap_conless_channel. f1a8f402f13f's hci_core.c, hci_sync.c and hci_sync.h hunks are left out:
+they move hci_dev_cmd onto __hci_cmd_sync_status, which this tree does not have, and belong to upstream's removal of
+hci_request (87be7b189b2c50d4b51512f59e4e97db4eedee8a, "Bluetooth: Fix usage of __hci_cmd_sync_status", and
+92048ab2e2e6cc90ad1cc9f55deb5cec4d731793, "Bluetooth: hci_core: Remove usage of hci_req_sync"), no part of the deadlock
+fix. The unlock on the receive success path is upstream commit c531e63871c0b50c8c4e62c048535a08886fba3e, "Bluetooth:
+l2cap: always unlock channel in l2cap_conless_channel()". l2cap_att_channel, which upstream no longer has, takes the
+l2cap_conless_channel form. l2cap_sock_recv_cb keeps this tree's declarations, as l2cap_pi is a cast.
+The state and socket test under the listener's channel lock is this tree's fix for the listener race of CVE-2026-45835,
+a local change: upstream fixes it with a NULL guard in l2cap_sock_new_connection_cb. The locks are taken in the order
+l2cap_sock_shutdown and l2cap_conn_del take them: conn->chan_lock, the channel lock, the socket lock. No CVE id is known
+for 8ffb929098a5, 44f3b0fbaa9b, f1a8f402f13f or c531e63871c0.
+Upstream comments left out: 89e856e124f9's "Sock is dead, so set chan data to NULL, avoid other task use invalid sock
+pointer." in l2cap_sock_kill, and its comment in l2cap_sock_recv_cb, which f1a8f402f13f removes.
+
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -1423,6 +1423,12 @@
+ 
+ 	parent = pchan->sk;
+ 
++	mutex_lock(&conn->chan_lock);
++	l2cap_chan_lock(pchan);
++
++	if (pchan->state != BT_LISTEN || !pchan->data)
++		goto unlock;
++
+ 	lock_sock(parent);
+ 
+ 	chan = pchan->ops->new_connection(pchan);
+@@ -1437,12 +1443,15 @@
+ 	bacpy(&bt_sk(sk)->src, conn->src);
+ 	bacpy(&bt_sk(sk)->dst, conn->dst);
+ 
+-	l2cap_chan_add(conn, chan);
++	__l2cap_chan_add(conn, chan);
+ 
+ 	l2cap_chan_ready(chan);
+ 
+ clean:
+ 	release_sock(parent);
++unlock:
++	l2cap_chan_unlock(pchan);
++	mutex_unlock(&conn->chan_lock);
+ 	l2cap_chan_put(pchan);
+ }
+ 
+@@ -3898,6 +3907,13 @@
+ 	parent = pchan->sk;
+ 
+ 	mutex_lock(&conn->chan_lock);
++	l2cap_chan_lock(pchan);
++
++	if (pchan->state != BT_LISTEN || !pchan->data) {
++		result = L2CAP_CR_BAD_PSM;
++		goto unlock;
++	}
++
+ 	lock_sock(parent);
+ 
+ 	/* Check if the ACL is secure enough (if not SDP) */
+@@ -3970,6 +3986,8 @@
+ 
+ response:
+ 	release_sock(parent);
++unlock:
++	l2cap_chan_unlock(pchan);
+ 	mutex_unlock(&conn->chan_lock);
+ 	l2cap_chan_put(pchan);
+ 
+@@ -6591,6 +6609,8 @@
+ 
+ 	BT_DBG("chan %p, len %d", chan, skb->len);
+ 
++	l2cap_chan_lock(chan);
++
+ 	if (chan->state != BT_BOUND && chan->state != BT_CONNECTED)
+ 		goto drop;
+ 
+@@ -6598,11 +6618,13 @@
+ 		goto drop;
+ 
+ 	if (!chan->ops->recv(chan, skb)) {
++		l2cap_chan_unlock(chan);
+ 		l2cap_chan_put(chan);
+ 		return;
+ 	}
+ 
+ drop:
++	l2cap_chan_unlock(chan);
+ 	l2cap_chan_put(chan);
+ free_skb:
+ 	kfree_skb(skb);
+@@ -6620,6 +6642,8 @@
+ 
+ 	BT_DBG("chan %p, len %d", chan, skb->len);
+ 
++	l2cap_chan_lock(chan);
++
+ 	if (chan->state != BT_BOUND && chan->state != BT_CONNECTED)
+ 		goto drop;
+ 
+@@ -6627,11 +6651,13 @@
+ 		goto drop;
+ 
+ 	if (!chan->ops->recv(chan, skb)) {
++		l2cap_chan_unlock(chan);
+ 		l2cap_chan_put(chan);
+ 		return;
+ 	}
+ 
+ drop:
++	l2cap_chan_unlock(chan);
+ 	l2cap_chan_put(chan);
+ free_skb:
+ 	kfree_skb(skb);
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -863,6 +863,7 @@
+ 
+ 	BT_DBG("sk %p state %s", sk, state_to_string(sk->sk_state));
+ 
++	l2cap_pi(sk)->chan->data = NULL;
+ 	/* Kill poor orphan */
+ 
+ 	l2cap_chan_put(l2cap_pi(sk)->chan);
+@@ -1000,6 +1001,9 @@
+ 	struct sock *sk = chan->data;
+ 	struct l2cap_pinfo *pi = l2cap_pi(sk);
+ 
++	if (!sk)
++		return -ENXIO;
++
+ 	lock_sock(sk);
+ 
+ 	if (pi->rx_busy_skb) {

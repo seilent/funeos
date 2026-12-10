@@ -50,7 +50,7 @@ using Window = A30Source::Window;
 constexpr uint64_t kChainBytes = 0x500000, kNvpTable = 0x2000, kNvpCluster = 0x2000, kListLine = 256, kWindowLine = 128;
 constexpr uint64_t kProgressMs = 2000, kMb = 1000000, kBlank = 4ull << 20, kEntryMs = 20, kAccessMs = 2000;
 constexpr uint64_t kFormatS2Ms = 600000, kBootS2Ms = 180000, kReactMs = 300000, kDriverW1Ms = 5000, kStoreMs = 2000;
-constexpr uint64_t kIdleD0Ms = 300000;
+constexpr uint64_t kIdleD0Ms = 300000, kContentsTail = 1 << 20;
 constexpr size_t kEbrMax = 64;
 constexpr int kTries = 2;
 const char* const kHeadParts[] = {"bootimg", "tee1", "tee2", "android"};
@@ -1766,10 +1766,6 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
                              [&](const SizeClass& x) { return em.ua_size >= x.lo && em.ua_size < x.hi; });
     if (band == t.classes.end())
         return refuse("model", {"differ user_area"}, kA30NotModel);
-    const LayoutRow& contents = *std::find_if(matched[0]->layout.begin(), matched[0]->layout.end(),
-                                              [](const LayoutRow& x) { return !x.sized; });
-    if (band->sectors > (em.ua_size - std::min(em.ua_size, contents.start)) / kSector)
-        return refuse("model", {"differ contents"}, kA30NotModel);
     const LayoutRow& nvp = *matched[0]->row("nvp");
     std::vector<uint8_t> tab;
     if (!a30_read(m, nvp.start + kNvpTable, kNvpTable, "nvp", tab, w))
@@ -1802,6 +1798,13 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
         return refuse("model", {"differ nvp"}, kA30NotModel);
     if (std::find(own->classes.begin(), own->classes.end(), band->name) == own->classes.end())
         return refuse("model", {"differ class"}, kA30NotModel);
+    const LayoutRow& contents =
+        *std::find_if(own->layout.begin(), own->layout.end(), [](const LayoutRow& x) { return !x.sized; });
+    auto p29 = std::find_if(c.entries.begin(), c.entries.end(), [&](const Entry& x) { return x.pn == contents.pn; });
+    uint64_t span = p29 == c.entries.end() ? 0 : std::min(p29->size, em.ua_size - std::min(em.ua_size, contents.start));
+    uint64_t fat = band->sectors * kSector;
+    if (span < fat || span - fat > kContentsTail)
+        return refuse("layout", {"differ " + own->name + " contents"}, kA30NotModel);
     if (check) {
         a30_set_ = own->name;
         a30_class_ = band->name;

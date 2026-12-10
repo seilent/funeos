@@ -2832,7 +2832,7 @@ bool Flow::a30_logs(Mtk& m, std::string& done, Step& w)
     }
     std::string out = path_join(!io_.folder.empty() ? io_.folder : current_dir(),
                                 "a30check-" + utc_stamp(io_.clock.unix_s()));
-    if (!files.empty() && !make_dirs(out, true)) {
+    if (!files.empty() && !make_dirs(out, true, Found::Fresh)) {
         w = told(Outcome::Failed, "folder", out + " could not be made.", state_name());
         return false;
     }

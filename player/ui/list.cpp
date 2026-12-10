@@ -599,7 +599,7 @@ void ListView::arm_glow(int row, int64_t now)
     glow_.down(row, now);
 }
 
-bool ListView::presses_on_items(int64_t now) const
+bool ListView::presses_on_items(int64_t now, bool all_items) const
 {
     int n = m_ ? m_->count() : 0;
     const PressSlots& ps = presses();
@@ -613,7 +613,7 @@ bool ListView::presses_on_items(int64_t now) const
     };
     for (int r : {focus_row(), focus_moving(now) ? prev_row() : -1, rest_row(), glow_.key(), back_glow_.key(),
                   ps.on.item < 0 ? -1 : ps.on.item / 4, ps.back.item < 0 ? -1 : ps.back.item / 4})
-        if (r >= 0 && (r >= n || !item(r)))
+        if (r >= 0 && (r >= n || !(all_items || item(r))))
             return false;
     return true;
 }

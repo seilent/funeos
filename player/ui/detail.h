@@ -97,6 +97,16 @@ extern const fx kAlbumRingX[3];
 void draw_detail_ring(Canvas& c, GlyphCache& g, const char* glyph, int cx, int cy, int size, bool focused, fx lit,
                       int alpha = 256);
 
+struct TileText {
+    TextStyle ts;
+    std::vector<std::string> lines;
+    std::vector<int> ys;
+    int x64 = 0;
+    Rect clip;
+    fx hi = 0, lo = 0;
+    bool steps = true, glows = true;
+};
+
 struct RingRow {
     const char* const* glyphs = nullptr;
     const fx* xs = nullptr;
@@ -212,7 +222,29 @@ public:
         (void)now;
         return false;
     }
+    virtual uint64_t row_art(int row)
+    {
+        (void)row;
+        return 0;
+    }
     virtual bool tile_rows() const { return false; }
+    virtual bool tile_text(int row, int top, int64_t now, TileText& t)
+    {
+        (void)row;
+        (void)top;
+        (void)now;
+        (void)t;
+        return false;
+    }
+    virtual bool cell_glow(int row, bool focused, fx level, GlowRec& g)
+    {
+        (void)row;
+        (void)focused;
+        (void)level;
+        (void)g;
+        return false;
+    }
+    virtual void glow_holes(std::vector<Rect>& out) { out.clear(); }
     virtual void hold_presses(int64_t now) { pane().hold_presses(now); }
     virtual bool presses_rest(int64_t now) const { return pane().presses().rest(now); }
     virtual int64_t press_due(int64_t now) const { return pane().press_due(now); }
@@ -334,7 +366,11 @@ public:
     ListView& pane() override { return panes_[pivot_]; }
     const ListView& pane() const override { return panes_[pivot_]; }
     bool page_moving(int64_t now) const override { return motion_.active(now) || chrome_.moving(now); }
+    uint64_t row_art(int row) override;
     bool tile_rows() const override { return pivot_ == 0; }
+    bool tile_text(int row, int top, int64_t now, TileText& t) override;
+    bool cell_glow(int row, bool focused, fx level, GlowRec& g) override;
+    void glow_holes(std::vector<Rect>& out) override;
     bool press_served(int64_t now) override;
     int pivot() const { return pivot_; }
     bool rows_local() const override { return pivot_ == 1; }
@@ -479,6 +515,7 @@ private:
     void tile_tail(const AskRows& asks, int64_t now);
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
     void block_rings(Canvas& c, int dy, bool focused);
+    bool album_text(uint32_t album, int top, TileText& t);
     void draw_album_row(Canvas& c, uint32_t album, int top, int row, int64_t now, bool focused, int rank, fx frame,
                         uint32_t hidden, fx ring_lit);
     std::vector<GlowRec> glows_;

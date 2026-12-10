@@ -324,7 +324,7 @@ public:
     fx row_alpha(int row, int64_t now, fx focused, fx other) const;
 
     Row& slot(int row);
-    bool presses_on_items(int64_t now) const;
+    bool presses_on_items(int64_t now, bool all_items = false) const;
     void invalidate();
     void refill(int row);
     size_t slot_count() const { return slots_.size(); }

@@ -332,10 +332,10 @@ bool DetailPage::press_served(int64_t now)
 {
     ListView& p = pane();
     int rr = p.ring_row();
-    if (tile_rows() || (rr >= 0 && p.row_lit(rr, now) > 0) || pressing(now) || pressing(drawn_at_) ||
+    if ((rr >= 0 && p.row_lit(rr, now) > 0) || pressing(now) || pressing(drawn_at_) ||
         (!presses_rest(now) && p.presses().rest(now)))
         return false;
-    return p.presses_on_items(now);
+    return p.presses_on_items(now, tile_rows());
 }
 
 bool DetailPage::still(int64_t now) const
@@ -664,23 +664,18 @@ void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int
     if (album != hidden || hidden_ring_)
         draw_ring(c, "play", x + side - px(tok::detailRingInset) - ring / 2, top + px(tok::detailRingInset) + ring / 2,
                   ring, focused, ring_lit);
-    TextStyle ts = role::detailTitle.style();
-    int tx = px(tok::detailTextX + kArtist.list_x), right = px(canvas_w() - tok::hubEdge);
-    std::vector<std::string> lines = wrap_lines(fonts_, ts, snap_->str(a.title), (right - tx) * 64,
-                                                (size_t)(tok::detailTitleLines >> kFxBits));
+    TileText tt;
+    if (!album_text(album, top, tt))
+        retry_ = true;
+    TextStyle ts = tt.ts;
+    int tx = tt.x64 / 64, right = tt.clip.x1;
+    const std::vector<std::string>& lines = tt.lines;
+    const std::vector<int>& ys = tt.ys;
     fx al = rings_.on ? tok::alpha_high : pane().row_alpha(row, now, tok::alpha_full, tok::alpha_high);
     bool lit = lit_.album(album);
-    Rect clip{tx, top, right, top + px(tok::detailRow)};
+    Rect clip = tt.clip;
     fx pitch = tok::detailTitlePitch;
     fx sub = tok::detailSubPitch;
-    std::vector<int> ys;
-    std::vector<GlyphRun> rs;
-    for (size_t i = 0; i < lines.size(); i++) {
-        ys.push_back(top + px(tok::detailTitleDrop + (fx)i * pitch));
-        rs.push_back(fonts_.run(ts, lines[i], Dir::Auto));
-    }
-    if (!lift_lines(fonts_, rs, ys, tx * 64, clip))
-        retry_ = true;
     PressGlow* glow = lit && !accent_off() ? nullptr : pane().glow(row, now);
     std::vector<GlowText> gt;
     for (size_t i = 0; glow && i < lines.size(); i++)
@@ -697,6 +692,66 @@ void ArtistPage::draw_album_row(Canvas& c, uint32_t album, int top, int row, int
         if (!draw_clipped(c, fonts_, role::detailSub.style(), std::to_string(a.year), tx * 64, base,
                           alpha256(role::detailSub.alpha), {tx, top, right, top + px(tok::detailRow)}, {}, kWhite))
             retry_ = true;
+    }
+}
+
+bool ArtistPage::album_text(uint32_t album, int top, TileText& t)
+{
+    t.ts = role::detailTitle.style();
+    int tx = px(tok::detailTextX + kArtist.list_x), right = px(canvas_w() - tok::hubEdge);
+    t.lines = wrap_lines(fonts_, t.ts, snap_->str(snap_->album(album).title), (right - tx) * 64,
+                         (size_t)(tok::detailTitleLines >> kFxBits));
+    t.x64 = tx * 64;
+    t.clip = Rect{tx, top, right, top + px(tok::detailRow)};
+    t.hi = tok::alpha_full;
+    t.lo = tok::alpha_high;
+    bool lit = lit_.album(album);
+    t.steps = !rings_.on && !lit;
+    t.glows = !lit || accent_off();
+    t.ys.clear();
+    std::vector<GlyphRun> rs;
+    for (size_t i = 0; i < t.lines.size(); i++) {
+        t.ys.push_back(top + px(tok::detailTitleDrop + (fx)i * tok::detailTitlePitch));
+        rs.push_back(fonts_.run(t.ts, t.lines[i], Dir::Auto));
+    }
+    return lift_lines(fonts_, rs, t.ys, t.x64, t.clip);
+}
+
+bool ArtistPage::tile_text(int row, int top, int64_t now, TileText& t)
+{
+    (void)now;
+    uint32_t album = album_at(row);
+    if (album == kNone)
+        return false;
+    Scope scope(Fit::Std, "artist.albums");
+    return album_text(album, top, t);
+}
+
+bool ArtistPage::cell_glow(int row, bool focused, fx level, GlowRec& g)
+{
+    (void)focused;
+    uint32_t album = album_at(row);
+    if (album == kNone || album == hidden_ || row < panes_[0].first_visible() || row > panes_[0].last_visible())
+        return false;
+    Scope scope(Fit::Std, "artist.albums");
+    int side = std_px(tok::tileL), x = px(tok::hubEdge + kArtist.list_x), top = panes_[0].row_px(row);
+    g = tile_glow(tiles_.peek(album, side), tiles_.album_cover(album, side) == CoverTile::None,
+                  Rect{x, top, x + side, top + side}, level);
+    g.clip = content_rect();
+    return true;
+}
+
+void ArtistPage::glow_holes(std::vector<Rect>& out)
+{
+    out.clear();
+    if (pivot_ != 0)
+        return;
+    Scope scope(Fit::Std, "artist.albums");
+    int side = std_px(tok::tileL), x = px(tok::hubEdge + kArtist.list_x);
+    for (int r = panes_[0].first_visible(); r <= panes_[0].last_visible(); r++) {
+        uint32_t album = album_at(r);
+        if (album != kNone && album != hidden_ && tiles_.peek(album, side))
+            out.push_back(Rect{x, panes_[0].row_px(r), x + side, panes_[0].row_px(r) + side});
     }
 }
 
@@ -968,6 +1023,15 @@ Rect press_band_of(const std::vector<Rect>& r, const std::vector<Part>& p)
 }
 
 bool ArtistPage::pressing(int64_t now) const { return rings_.pressing(now); }
+
+uint64_t ArtistPage::row_art(int row)
+{
+    if (pivot_ != 0 || row < 0 || row >= (int)albums_.albums.size())
+        return 0;
+    uint32_t album = albums_.albums[(size_t)row], gen = 0;
+    CoverTile cover = tiles_.album_cover(album, std_px(tok::tileL), &gen);
+    return stamp_mix({(uint64_t)album, (uint64_t)cover, gen});
+}
 
 int64_t ArtistPage::press_due(int64_t now) const { return rings_.due(now, DetailPage::press_due(now)); }
 

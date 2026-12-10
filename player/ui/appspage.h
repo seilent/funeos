@@ -42,7 +42,11 @@ public:
     ListView& pane() override { return list_; }
     const ListView& pane() const override { return list_; }
     bool page_moving(int64_t now) const override { return chrome_.moving(now); }
+    uint64_t row_art(int row) override;
     bool tile_rows() const override { return true; }
+    bool tile_text(int row, int top, int64_t now, TileText& t) override;
+    bool cell_glow(int row, bool focused, fx level, GlowRec& g) override;
+    void glow_holes(std::vector<Rect>& out) override;
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;
@@ -58,6 +62,7 @@ private:
     std::vector<GlowRec> glows_;
     std::vector<Rect> glow_holes_;
     const Image* icon(const AppsRow& r) const;
+    bool row_text(const AppsRow& r, int top, TileText& t);
 
     Chrome chrome_;
     AppRows rows_;

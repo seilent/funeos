@@ -162,6 +162,71 @@ const Image* AppsPage::icon(const AppsRow& r) const
     return it != icons_.end() && it->second.ok && it->second.png == r.icon ? &it->second.img : nullptr;
 }
 
+uint64_t AppsPage::row_art(int row)
+{
+    if (row < 0 || row >= (int)rows_.v.size())
+        return 0;
+    const AppsRow& r = rows_.v[(size_t)row];
+    auto ic = icons_.find(r.id);
+    bool missing = !r.icon || (ic != icons_.end() && ic->second.png == r.icon && !ic->second.ok);
+    return stamp_mix({(uint64_t)(uintptr_t)r.icon.get(), (uint64_t)(icon(r) != nullptr), (uint64_t)missing});
+}
+
+bool AppsPage::row_text(const AppsRow& r, int top, TileText& t)
+{
+    t.ts = role::detailTitle.style();
+    int tx = px(tok::detailTextX), right = px(canvas_w() - tok::hubEdge);
+    int dot = fx_round(fx_mul(tok::capHeight, fx_int(t.ts.px)));
+    t.x64 = (tx + dot) * 64 + fonts_.width64(t.ts, " ");
+    t.lines = wrap_lines(fonts_, t.ts, r.name, right * 64 - t.x64, (size_t)(tok::detailTitleLines >> kFxBits));
+    t.clip = Rect{tx, top, right, top + px(tok::detailRow)};
+    t.hi = tok::alpha_full;
+    t.lo = tok::alpha_high;
+    t.ys.clear();
+    std::vector<GlyphRun> rs;
+    for (size_t i = 0; i < t.lines.size(); i++) {
+        t.ys.push_back(top + px(tok::detailTitleDrop + (fx)i * tok::detailTitlePitch));
+        rs.push_back(fonts_.run(t.ts, t.lines[i], Dir::Auto));
+    }
+    return lift_lines(fonts_, rs, t.ys, t.x64, t.clip);
+}
+
+bool AppsPage::tile_text(int row, int top, int64_t now, TileText& t)
+{
+    (void)now;
+    if (row < 0 || row >= (int)rows_.v.size())
+        return false;
+    Scope scope(Fit::Std, "apps.rows");
+    return row_text(rows_.v[(size_t)row], top, t);
+}
+
+bool AppsPage::cell_glow(int row, bool focused, fx level, GlowRec& g)
+{
+    (void)focused;
+    if (row < 0 || row >= (int)rows_.v.size() || row < list_.first_visible() || row > list_.last_visible())
+        return false;
+    Scope scope(Fit::Std, "apps.rows");
+    const AppsRow& r = rows_.v[(size_t)row];
+    int side = std_px(tok::tileL), x = px(tok::hubEdge), top = list_.row_px(row);
+    auto ic = icons_.find(r.id);
+    bool missing = !r.icon || (ic != icons_.end() && ic->second.png == r.icon && !ic->second.ok);
+    g = tile_glow(icon(r), missing, Rect{x, top, x + side, top + side}, level);
+    g.clip = content_rect();
+    return true;
+}
+
+void AppsPage::glow_holes(std::vector<Rect>& out)
+{
+    out.clear();
+    Scope scope(Fit::Std, "apps.rows");
+    int side = std_px(tok::tileL), x = px(tok::hubEdge);
+    for (int i = list_.first_visible(); i <= list_.last_visible() && i < (int)rows_.v.size(); i++) {
+        const Image* img = icon(rows_.v[(size_t)i]);
+        if (img && img->w == side)
+            out.push_back(Rect{x, list_.row_px(i), x + side, list_.row_px(i) + side});
+    }
+}
+
 void AppsPage::draw_row(Canvas& c, const AppsRow& r, int top, int row, int64_t now)
 {
     Scope scope(Fit::Std, "apps.rows");
@@ -180,26 +245,21 @@ void AppsPage::draw_row(Canvas& c, const AppsRow& r, int top, int row, int64_t n
         g.clip = c.clip();
         glows_.push_back(g);
     }
-    TextStyle ts = role::detailTitle.style();
-    int tx = px(tok::detailTextX);
+    TileText tt;
+    if (!row_text(r, top, tt))
+        retry_ = true;
+    TextStyle ts = tt.ts;
+    int tx = tt.clip.x0;
     int dot = fx_round(fx_mul(tok::capHeight, fx_int(role::detailTitle.style().px)));
     int cap = fx_round(fx_mul(tok::capHeight, fx_int(ts.px)));
     int stroke = std::max(1, dot * px(tok::ringStrokeFocused) / px(tok::rowPlayRing));
-    int nx64 = (tx + dot) * 64 + fonts_.width64(ts, " "), right = px(canvas_w() - tok::hubEdge);
-    std::vector<std::string> lines =
-        wrap_lines(fonts_, ts, r.name, right * 64 - nx64, (size_t)(tok::detailTitleLines >> kFxBits));
+    int nx64 = tt.x64, right = tt.clip.x1;
+    const std::vector<std::string>& lines = tt.lines;
     fx al = list_.row_alpha(row, now, tok::alpha_full, tok::alpha_high);
-    Rect clip{tx, top, right, top + px(tok::detailRow)};
+    Rect clip = tt.clip;
     fx pitch = tok::detailTitlePitch;
     fx subp = tok::detailSubPitch;
-    std::vector<int> ys;
-    std::vector<GlyphRun> rs;
-    for (size_t i = 0; i < lines.size(); i++) {
-        ys.push_back(top + px(tok::detailTitleDrop + (fx)i * pitch));
-        rs.push_back(fonts_.run(ts, lines[i], Dir::Auto));
-    }
-    if (!lift_lines(fonts_, rs, ys, nx64, clip))
-        retry_ = true;
+    const std::vector<int>& ys = tt.ys;
     int base = ys.empty() ? top + px(tok::detailTitleDrop) : ys[0];
     draw_centered(c, glyphs_.ring(dot, stroke), tx + dot / 2, base - (cap + 1) / 2, kWhite, alpha256(tok::alpha_full));
     PressGlow* glow = list_.glow(row, now);

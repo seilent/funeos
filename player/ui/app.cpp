@@ -47163,7 +47163,7 @@ ListView* App::press_list(PageId id)
     if (hub_page(id))
         return &hub_at(id).pane();
     if (DetailPage* d = rest_detail(id))
-        return d->tile_rows() ? nullptr : &d->pane();
+        return &d->pane();
     return id == PageId::Wifi ? &wifi_page_.list() : id == PageId::Bt ? bt_page_.press_list() : nullptr;
 }
 
@@ -47277,6 +47277,9 @@ bool App::press_step_row(PageId id, ListView& v, int r, int64_t now, const RestL
     if (band.empty())
         return false;
     Hub* hub = hub_page(id) ? &hub_at(id) : nullptr;
+    DetailPage* d = hub ? nullptr : rest_detail(id);
+    if (d && d->tile_rows())
+        return press_tile_row(*d, v, r, now, named, band, pr);
     Row& row = v.slot(r);
     bool query = hub && hub->search_row(r);
     if (!query && (row.kind != Row::Item || row.hide || (row.accent && row.ring)))
@@ -47305,13 +47308,46 @@ bool App::press_step_row(PageId id, ListView& v, int r, int64_t now, const RestL
     pr.box = Rect{0, box.y0, kPortraitW, box.y1}.intersect(band);
     if (pr.box.empty())
         return false;
-    uint64_t art = hub ? hub->row_thumb_stamp(r) : 0;
+    uint64_t art = hub ? hub->row_thumb_stamp(r) : d ? d->row_art(r) : 0;
     pr.hide = !query;
     pr.test = pr.strip[0] = box;
     pr.strips = 1;
     pr.slive[0] = pr.live;
     pr.sat[0] = pr.at;
     pr.what = stamp_mix({hash64(row.primary), hash64(row.secondary), art, (uint64_t)(row.ring && r == named.row)});
+    return true;
+}
+
+bool App::press_tile_row(DetailPage& d, ListView& v, int r, int64_t now, const RestLook& named, Rect band,
+                         PressRow& pr)
+{
+    TileText tt;
+    if (!d.tile_text(r, v.row_px(r), now, tt) || !tt.steps || tt.lines.empty())
+        return false;
+    pr.hi = tt.hi;
+    pr.lo = tt.lo;
+    pr.live = v.row_alpha(r, now, pr.hi, pr.lo);
+    pr.at = r == named.rest ? pr.hi : pr.lo;
+    if (alpha256(pr.live) == alpha256(pr.at) || pr.hi == pr.lo)
+        return false;
+    pr.up = pr.live > pr.at;
+    Rect box;
+    uint64_t what = d.row_art(r);
+    for (size_t i = 0; i < tt.lines.size(); i++) {
+        Rect ink = press_ink_box({tt.ts, tt.lines[i], tt.x64, tt.ys[i]});
+        box = box.empty() ? ink : box.unite(ink);
+        what = stamp_mix({what, hash64(tt.lines[i])});
+    }
+    box = box.intersect(tt.clip).intersect(band);
+    pr.box = Rect{0, box.y0, kPortraitW, box.y1}.intersect(band);
+    if (pr.box.empty())
+        return false;
+    pr.hide = false;
+    pr.test = pr.strip[0] = box;
+    pr.strips = 1;
+    pr.slive[0] = pr.live;
+    pr.sat[0] = pr.at;
+    pr.what = stamp_mix({what, (uint64_t)r});
     return true;
 }
 
@@ -47427,6 +47463,17 @@ bool App::press_glow_row(PageId id, ListView& v, int g, int64_t now, std::vector
     a = gl.alpha_at(v.row_lit(r, now), now);
     if (a <= 0 || v.row_rect(r, 0).empty())
         return false;
+    DetailPage* d = hub_page(id) ? nullptr : rest_detail(id);
+    if (d && d->tile_rows()) {
+        TileText tt;
+        if (!d->tile_text(r, top, now, tt) || !tt.glows || tt.lines.empty())
+            return false;
+        t.clear();
+        for (size_t i = 0; i < tt.lines.size(); i++)
+            t.push_back({tt.ts, tt.lines[i], tt.x64, tt.ys[i]});
+        clip = tt.clip;
+        return true;
+    }
     GlowText l;
     if (hub_page(id) && hub_at(id).search_row(r))
         search_glow_text(fonts_, row.primary, top, v.box_l, v.box_r, l, clip);
@@ -47620,15 +47667,15 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
             fx level = item >= 0 && ps.ring(item, now) > 0 ? ps.lit(item, now) : 0;
             bool foc = item / 4 == named.row && item % 4 == named.col;
             GlowRec g;
-            if (level <= 0 ||
-                !(hub ? hub->cell_glow(item / 4, item % 4, foc, level, g)
-                      : id == PageId::AlbumCol && item % 4 == 0 && albcol_.cell_glow(item / 4, foc, level, g)))
+            DetailPage* dp = hub ? nullptr : rest_detail(id);
+            if (level <= 0 || !(hub ? hub->cell_glow(item / 4, item % 4, foc, level, g)
+                                    : dp && item % 4 == 0 && dp->cell_glow(item / 4, foc, level, g)))
                 continue;
             if (!std::exchange(holes, true)) {
                 if (hub)
                     hub->glow_holes(press_holes_);
                 else
-                    albcol_.glow_holes(press_holes_);
+                    dp->glow_holes(press_holes_);
             }
             Rect r = g.r.grow(tile_glow_reach()).intersect(g.clip).intersect(kScreen);
             int k = take(kPressCell - kPressHalo, kPressParts, item);

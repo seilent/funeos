@@ -47,8 +47,8 @@ public:
         (void)now;
         return list_.scroll().moving() || list_.dragging();
     }
-    bool cell_glow(int row, bool focused, fx level, GlowRec& g);
-    void glow_holes(std::vector<Rect>& out);
+    bool cell_glow(int row, bool focused, fx level, GlowRec& g) override;
+    void glow_holes(std::vector<Rect>& out) override;
     RingAt ring_at(int row, bool focused);
     Rect focus_box(int row);
     void jump(int section, int64_t now);

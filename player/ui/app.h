@@ -5648,6 +5648,8 @@ private:
     bool press_parts(PageId id, int64_t now, uint32_t qv);
     template <class V> bool press_parts_on(PageId id, V* v, int64_t now, uint32_t qv);
     bool press_step_row(PageId id, ListView& v, int r, int64_t now, const RestLook& named, Rect body, PressRow& pr);
+    bool press_tile_row(DetailPage& d, ListView& v, int r, int64_t now, const RestLook& named, Rect band,
+                        PressRow& pr);
     bool press_step_row(PageId id, SettingsPage& s, int r, int64_t now, const RestLook& named, Rect body,
                         PressRow& pr);
     bool press_glow_row(PageId id, ListView& v, int g, int64_t now, std::vector<GlowText>& t, Rect& clip, int& a);

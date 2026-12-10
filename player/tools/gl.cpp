@@ -1389,12 +1389,27 @@ void gl_drop(Gpu& g, Buf& b)
     b = Buf{};
 }
 
+bool fd_covers(int fd, const gp::Import& m)
+{
+    uint64_t need = (uint64_t)m.h * m.pitch;
+    struct stat st = {};
+    if (fstat(fd, &st) != 0) {
+        say("import %u %ux%u pitch %u fstat: %s", m.id, m.w, m.h, m.pitch, strerror(errno));
+        return false;
+    }
+    if (st.st_size >= 0 && (uint64_t)st.st_size >= need && static_cast<size_t>(need) == need)
+        return true;
+    say("import %u %ux%u pitch %u needs %llu bytes, fd holds %lld", m.id, m.w, m.h, m.pitch,
+        (unsigned long long)need, (long long)st.st_size);
+    return false;
+}
+
 bool gl_import(Gpu& g, Buf& b, const gp::Import& m, int fd)
 {
     if constexpr (kUp) {
         if (m.role == gp::Role::Dump) {
             size_t size = (size_t)m.h * m.pitch;
-            void* p = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+            void* p = fd_covers(fd, m) ? mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0) : MAP_FAILED;
             close(fd);
             if (p == MAP_FAILED)
                 return false;
@@ -1404,7 +1419,9 @@ bool gl_import(Gpu& g, Buf& b, const gp::Import& m, int fd)
         bool cpu = m.role == gp::Role::Layer;
         if (cpu) {
             size_t size = (size_t)m.h * m.pitch;
-            void* p = m.pitch == m.w * 4 ? mmap(nullptr, size, PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED;
+            void* p = m.pitch == (uint64_t)m.w * 4 && fd_covers(fd, m)
+                          ? mmap(nullptr, size, PROT_READ, MAP_SHARED, fd, 0)
+                          : MAP_FAILED;
             close(fd);
             if (p == MAP_FAILED)
                 return false;

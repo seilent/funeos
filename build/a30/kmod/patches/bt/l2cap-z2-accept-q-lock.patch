@@ -1,0 +1,239 @@
+The accept queue of a listening Bluetooth socket has its own lock, accept_q_lock in struct bt_sock. bt_accept_enqueue
+and bt_accept_unlink change the queue and the backlog under it, and bt_accept_poll walks the queue under it.
+bt_accept_dequeue takes each child by a reference got under it, through bt_accept_get, before it drops the lock and
+locks the child; a child that L2CAP's teardown unlinked meanwhile, under the child's lock, sends the walk back to the
+head. Before, bt_sock_poll and bt_accept_dequeue walked the queue while a child's teardown could unlink that child and
+drop its last reference (CVE-2026-52918), and bt_accept_dequeue could unlink again a child L2CAP's teardown had already
+unlinked. rfcomm_sk_state_change still unlinks and kills a queued child, and sco_conn_del kills one, under the child's
+spinlock alone, which does not wait for bt_accept_dequeue's lock of the child; upstream closes those with
+b7ce436a5d798bc59e71797952566608a4b4626b, "Bluetooth: switch to lock_sock in RFCOMM", and
+27c24fda62b601d6f9ca5e992502578c4310876f, "Bluetooth: switch to lock_sock in SCO", which are left for an item of their
+own.
+A backport of upstream commit e83f5e24da741fa9405aeeff00b08c5ee7c37b88, "Bluetooth: serialize accept_q access", in the
+form of its 5.10.y backport d9ce4de05df2385c19e2c7d12f529144e1a44af1. That form already carried the earlier dequeue
+fixes of upstream commit 27bfbc21a0c0f711fa5382de026c7c0700c9ea28, "Bluetooth: Avoid bt_accept_unlink() double
+unlinking", the reference before the child's lock, the parent test and the restart, and this port brings them with it; a
+BT_CLOSED child is unlinked before its lock is released, as there. No CVE id is known for 27bfbc21a0c0. The lock is
+taken with spin_lock_irqsave in place of spin_lock_bh, as rfcomm_sk_state_change calls bt_accept_unlink with local
+interrupts off. It is initialised where l2cap_sock_alloc, rfcomm_sock_alloc and sco_sock_alloc set up the queue, as this
+tree has no bt_sock_alloc, and the poll reads the child's state with ACCESS_ONCE, this tree's READ_ONCE.
+bt_accept_unlink clears the child's parent inside the queue lock, where upstream clears it after the unlock, as the step
+below calls bt_accept_get without the child's lock.
+l2cap-y4-defer-pend.patch's step over a held child stays outside the child's lock and moves on by the same reference,
+and goes back to the head when that child was unlinked meanwhile, so a nonblocking accept does not return -EAGAIN while
+a connected child is still queued. bt_accept_dequeue hands its caller the walk's reference, in place of
+l2cap-y8-cleanup-listen.patch's sock_hold, and drops it on the closed and the waiting paths, the form the record of
+CVE-2026-64406 gives for the upstream code, whose fix commits are not in the trees read for this set. d9ce4de05df2's
+hunks in bt_accept_enqueue around a child lock and a credential copy this tree does not have, its BT_DBG line and its
+comments are left out. rfcomm_accept_connection's unlocked list_empty() fast check stays as it is.
+
+--- a/include/net/bluetooth/bluetooth.h
++++ b/include/net/bluetooth/bluetooth.h
+@@ -213,6 +213,7 @@
+ 	bdaddr_t    src;
+ 	bdaddr_t    dst;
+ 	struct list_head accept_q;
++	spinlock_t accept_q_lock;
+ 	struct sock *parent;
+ 	unsigned long flags;
+ };
+--- a/net/bluetooth/af_bluetooth.c
++++ b/net/bluetooth/af_bluetooth.c
+@@ -185,48 +185,101 @@
+ 
+ void bt_accept_enqueue(struct sock *parent, struct sock *sk)
+ {
++	struct bt_sock *par = bt_sk(parent);
++	unsigned long flags;
++
+ 	BT_DBG("parent %p, sk %p", parent, sk);
+ 
+ 	sock_hold(sk);
+-	list_add_tail(&bt_sk(sk)->accept_q, &bt_sk(parent)->accept_q);
+ 	bt_sk(sk)->parent = parent;
++
++	spin_lock_irqsave(&par->accept_q_lock, flags);
++	list_add_tail(&bt_sk(sk)->accept_q, &par->accept_q);
+ 	parent->sk_ack_backlog++;
++	spin_unlock_irqrestore(&par->accept_q_lock, flags);
+ }
+ EXPORT_SYMBOL(bt_accept_enqueue);
+ 
+ void bt_accept_unlink(struct sock *sk)
+ {
++	struct sock *parent = bt_sk(sk)->parent;
++	unsigned long flags;
++
+ 	BT_DBG("sk %p state %d", sk, sk->sk_state);
+ 
++	spin_lock_irqsave(&bt_sk(parent)->accept_q_lock, flags);
+ 	list_del_init(&bt_sk(sk)->accept_q);
+-	bt_sk(sk)->parent->sk_ack_backlog--;
++	parent->sk_ack_backlog--;
+ 	bt_sk(sk)->parent = NULL;
++	spin_unlock_irqrestore(&bt_sk(parent)->accept_q_lock, flags);
+ 	sock_put(sk);
+ }
+ EXPORT_SYMBOL(bt_accept_unlink);
+ 
++static struct sock *bt_accept_get(struct sock *parent, struct sock *sk)
++{
++	struct bt_sock *bt = bt_sk(parent);
++	struct sock *next = NULL;
++	unsigned long flags;
++
++	spin_lock_irqsave(&bt->accept_q_lock, flags);
++
++	if (sk) {
++		if (bt_sk(sk)->parent != parent)
++			goto out;
++
++		if (!list_is_last(&bt_sk(sk)->accept_q, &bt->accept_q)) {
++			next = &list_entry(bt_sk(sk)->accept_q.next,
++					   struct bt_sock, accept_q)->sk;
++			sock_hold(next);
++		}
++	} else if (!list_empty(&bt->accept_q)) {
++		next = &list_first_entry(&bt->accept_q,
++					 struct bt_sock, accept_q)->sk;
++		sock_hold(next);
++	}
++
++out:
++	spin_unlock_irqrestore(&bt->accept_q_lock, flags);
++	return next;
++}
++
+ struct sock *bt_accept_dequeue(struct sock *parent, struct socket *newsock)
+ {
+-	struct list_head *p, *n;
+-	struct sock *sk;
++	struct sock *sk, *next;
+ 
+ 	BT_DBG("parent %p", parent);
+ 
+-	list_for_each_safe(p, n, &bt_sk(parent)->accept_q) {
+-		sk = (struct sock *) list_entry(p, struct bt_sock, accept_q);
+-
++restart:
++	for (sk = bt_accept_get(parent, NULL); sk; sk = next) {
+ 		if (newsock &&
+ 		    test_bit(BT_SK_DEFER_SETUP, &bt_sk(parent)->flags) &&
+ 		    test_bit(BT_SK_DEFER_PEND, &bt_sk(sk)->flags) &&
+-		    sk->sk_state != BT_CONNECTED && sk->sk_state != BT_CLOSED)
++		    sk->sk_state != BT_CONNECTED && sk->sk_state != BT_CLOSED) {
++			next = bt_accept_get(parent, sk);
++			if (!next && bt_sk(sk)->parent != parent) {
++				sock_put(sk);
++				goto restart;
++			}
++			sock_put(sk);
+ 			continue;
++		}
+ 
+ 		lock_sock(sk);
+ 
++		if (bt_sk(sk)->parent != parent) {
++			release_sock(sk);
++			sock_put(sk);
++			goto restart;
++		}
++
++		next = bt_accept_get(parent, sk);
++
+ 		/* FIXME: Is this check still needed */
+ 		if (sk->sk_state == BT_CLOSED) {
+-			release_sock(sk);
+ 			bt_accept_unlink(sk);
++			release_sock(sk);
++			sock_put(sk);
+ 			continue;
+ 		}
+ 
+@@ -237,13 +290,14 @@
+ 			if (newsock)
+ 				sock_graft(sk, newsock);
+ 
+-			sock_hold(sk);
+-
+ 			release_sock(sk);
++			if (next)
++				sock_put(next);
+ 			return sk;
+ 		}
+ 
+ 		release_sock(sk);
++		sock_put(sk);
+ 	}
+ 
+ 	return NULL;
+@@ -424,19 +478,30 @@
+ 
+ static inline unsigned int bt_accept_poll(struct sock *parent)
+ {
+-	struct list_head *p, *n;
++	struct bt_sock *bt = bt_sk(parent);
++	struct bt_sock *s;
+ 	struct sock *sk;
++	unsigned int mask = 0;
++	unsigned long flags;
+ 
+-	list_for_each_safe(p, n, &bt_sk(parent)->accept_q) {
+-		sk = (struct sock *) list_entry(p, struct bt_sock, accept_q);
+-		if (sk->sk_state == BT_CONNECTED ||
+-		    (test_bit(BT_SK_DEFER_SETUP, &bt_sk(parent)->flags) &&
+-		     sk->sk_state == BT_CONNECT2 &&
+-		     !test_bit(BT_SK_DEFER_PEND, &bt_sk(sk)->flags)))
+-			return POLLIN | POLLRDNORM;
++	spin_lock_irqsave(&bt->accept_q_lock, flags);
++	list_for_each_entry(s, &bt->accept_q, accept_q) {
++		int state;
++
++		sk = (struct sock *)s;
++		state = ACCESS_ONCE(sk->sk_state);
++
++		if (state == BT_CONNECTED ||
++		    (test_bit(BT_SK_DEFER_SETUP, &bt->flags) &&
++		     state == BT_CONNECT2 &&
++		     !test_bit(BT_SK_DEFER_PEND, &s->flags))) {
++			mask = POLLIN | POLLRDNORM;
++			break;
++		}
+ 	}
++	spin_unlock_irqrestore(&bt->accept_q_lock, flags);
+ 
+-	return 0;
++	return mask;
+ }
+ 
+ unsigned int bt_sock_poll(struct file *file, struct socket *sock,
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -1304,6 +1304,7 @@
+ 
+ 	sock_init_data(sock, sk);
+ 	INIT_LIST_HEAD(&bt_sk(sk)->accept_q);
++	spin_lock_init(&bt_sk(sk)->accept_q_lock);
+ 
+ 	sk->sk_destruct = l2cap_sock_destruct;
+ 	sk->sk_sndtimeo = L2CAP_CONN_TIMEOUT;
+--- a/net/bluetooth/rfcomm/sock.c
++++ b/net/bluetooth/rfcomm/sock.c
+@@ -275,6 +275,7 @@
+ 
+ 	sock_init_data(sock, sk);
+ 	INIT_LIST_HEAD(&bt_sk(sk)->accept_q);
++	spin_lock_init(&bt_sk(sk)->accept_q_lock);
+ 
+ 	d = rfcomm_dlc_alloc(prio);
+ 	if (!d) {
+--- a/net/bluetooth/sco.c
++++ b/net/bluetooth/sco.c
+@@ -411,6 +411,7 @@
+ 
+ 	sock_init_data(sock, sk);
+ 	INIT_LIST_HEAD(&bt_sk(sk)->accept_q);
++	spin_lock_init(&bt_sk(sk)->accept_q_lock);
+ 
+ 	sk->sk_destruct = sco_sock_destruct;
+ 	sk->sk_sndtimeo = SCO_CONN_TIMEOUT;

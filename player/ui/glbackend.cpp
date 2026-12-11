@@ -339,11 +339,7 @@ void GlBackend::attach(Presenter& p, GlTwins& t, const std::vector<GpuSlotSize>&
     open();
 }
 
-GlBackend::~GlBackend()
-{
-    if (open_ && p_)
-        p_->gpu_detach();
-}
+GlBackend::~GlBackend() { detach(); }
 
 void GlBackend::detach()
 {
@@ -3841,6 +3837,12 @@ void GlBackend::lost()
         run_.lost = true;
         paths_.path++;
     }
+    for (int k = 1; k < (int)paint_.size(); k++)
+        if (paint_[(size_t)k].secret) {
+            if (bound(k))
+                evict(k);
+            paint_wipe(paint_[(size_t)k]);
+        }
 }
 
 void GlBackend::tick(bool animating)

@@ -98,3 +98,4 @@
 0099-Bluetooth-RFCOMM-Keep-a-channel-pending-on-a-security-confirm-without-authentication.patch
 0100-Bluetooth-serialize-accept_q-access.patch
 0101-Bluetooth-switch-to-lock_sock-in-RFCOMM.patch
+0102-Bluetooth-fix-UAF-in-l2cap_sock_cleanup_listen-vs-l2cap_conn_del.patch

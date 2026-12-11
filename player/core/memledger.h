@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include "../board/board.h"
+#include "../lib/util.h"
 #include "log.h"
 
 namespace fd::mem {
@@ -172,12 +173,8 @@ inline int meminfo_kbs(const char* path, const char* const* keys, long* kb, int 
 {
     for (int i = 0; i < n; i++)
         kb[i] = -1;
-    FILE* f = fopen(path, "r");
-    if (!f)
-        return 0;
-    char line[256];
     int found = 0;
-    while (found < n && fgets(line, sizeof line, f))
+    each_line(path, [&](const char* line, size_t) {
         for (int i = 0; i < n; i++) {
             size_t k = strlen(keys[i]);
             if (kb[i] < 0 && strncmp(line, keys[i], k) == 0 && sscanf(line + k, "%ld", &kb[i]) == 1) {
@@ -185,7 +182,8 @@ inline int meminfo_kbs(const char* path, const char* const* keys, long* kb, int 
                 break;
             }
         }
-    fclose(f);
+        return found < n;
+    });
     return found;
 }
 
@@ -206,18 +204,15 @@ inline long available_kb(const char* meminfo, bool* estimate = nullptr)
     const char* s = strrchr(meminfo, '/');
     char zone[256];
     snprintf(zone, sizeof zone, "%.*szoneinfo", s ? (int)(s - meminfo + 1) : 0, meminfo);
-    FILE* f = fopen(zone, "r");
-    if (!f)
-        return -1;
-    char line[256];
     long low = 0, pages = 0;
     bool any = false;
-    while (fgets(line, sizeof line, f))
+    each_line(zone, [&](const char* line, size_t) {
         if (sscanf(line, " low %ld", &pages) == 1) {
             low += pages;
             any = true;
         }
-    fclose(f);
+        return true;
+    });
     if (!any)
         return -1;
     low *= sysconf(_SC_PAGESIZE) / 1024;
@@ -230,25 +225,20 @@ inline long available_kb(const char* meminfo, bool* estimate = nullptr)
 
 inline bool anon_swap_kb(const std::string& proc, long* anon, long* swap)
 {
-    long size, resident, shared;
-    FILE* f = fopen((proc + "/statm").c_str(), "r");
-    if (!f)
+    char path[256];
+    long size = 0, resident = 0, shared = 0;
+    int n = 0;
+    snprintf(path, sizeof path, "%s/statm", proc.c_str());
+    each_line(path, [&](const char* line, size_t) {
+        n = sscanf(line, "%ld %ld %ld", &size, &resident, &shared);
         return false;
-    int n = fscanf(f, "%ld %ld %ld", &size, &resident, &shared);
-    fclose(f);
+    });
     if (n != 3 || resident < shared)
         return false;
     *anon = (resident - shared) * (sysconf(_SC_PAGESIZE) / 1024);
     *swap = 0;
-    f = fopen((proc + "/status").c_str(), "r");
-    if (!f)
-        return false;
-    char line[256];
-    while (fgets(line, sizeof line, f))
-        if (sscanf(line, "VmSwap: %ld", swap) == 1)
-            break;
-    fclose(f);
-    return true;
+    snprintf(path, sizeof path, "%s/status", proc.c_str());
+    return each_line(path, [&](const char* line, size_t) { return sscanf(line, "VmSwap: %ld", swap) != 1; });
 }
 
 inline void start_line(const char* meminfo)

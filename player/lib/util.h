@@ -1,5 +1,7 @@
 #pragma once
+#include <cerrno>
 #include <cstdint>
+#include <fcntl.h>
 #include <string>
 #include <string_view>
 #include <sys/types.h>
@@ -89,6 +91,38 @@ inline ssize_t pwrite_at(int fd, const void* p, size_t n, off_t at) { return pla
 bool read_file(const std::string& path, std::vector<uint8_t>& out, size_t cap, int flags = 0);
 std::string read_small(const std::string& path);
 bool settings_trusted(const std::string& dir);
+
+template <class F> bool each_line(const char* path, F&& f)
+{
+    int fd = ::open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    char buf[4096], line[256];
+    size_t held = 0;
+    bool more = true;
+    while (more) {
+        ssize_t got = ::read(fd, buf, sizeof buf);
+        if (got < 0 && errno == EINTR)
+            continue;
+        if (got <= 0)
+            break;
+        for (ssize_t i = 0; i < got && more; i++) {
+            line[held++] = buf[i];
+            if (buf[i] == '\n' || held == sizeof line - 1) {
+                line[held] = 0;
+                more = f(line, held);
+                held = 0;
+            }
+        }
+    }
+    if (more && held) {
+        line[held] = 0;
+        f(line, held);
+    }
+    ::close(fd);
+    return true;
+}
+
 std::string lock_pid(int dirfd, const std::string& path);
 std::string proc_root_cmdline(int dir, size_t cap);
 int renameat_noreplace(int from_dir, const char* from, int to_dir, const char* to);

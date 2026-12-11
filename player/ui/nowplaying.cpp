@@ -28,6 +28,8 @@ constexpr int kTickMs = ms(tok::motion_progress);
 constexpr int kMixBandCount = 4;
 constexpr int64_t kHourMs = 3600000;
 
+int64_t fill_step(int64_t dur, int64_t w) { return dur > 0 ? std::max<int64_t>(1, (w * kTickMs + dur - 1) / dur) : 1; }
+
 Role from_role() { return role::sectionLabel; }
 
 constexpr int kInkThumb = -1;
@@ -560,6 +562,98 @@ int NowPlaying::lyric_index() const
     if (lyrics_->pending)
         return -1;
     return lyrics_->lines.empty() ? kNoLyrics : lrc_at(lyrics_->lines, player_->position_ms());
+}
+
+NowPlaying::PageKey NowPlaying::page_key(int64_t t) const
+{
+    PageKey k;
+    k.track = shown_.track;
+    k.view = variant_ ? 2 : lyrics_shown() ? 1 : 0;
+    std::hash<std::string_view> h;
+    auto mix = [](uint64_t a, uint64_t b) { return (a ^ b) * 1099511628211ull; };
+    auto at = [t](bool moving) { return moving ? (uint64_t)t : 0; };
+    const HeldView* hv = held_view_.on && held_view_.land ? &held_view_ : nullptr;
+    const Drop* d = hv ? &hv->drop : kept_.text >= 0 ? &kept_.drop : nullptr;
+    bool held = slide_held(t), sliding = drag_.live || drag_.d != 0 || slide_busy();
+    auto view_key = [&](const Shown& s, const Drop& dr) {
+        std::string v = s.artist + '\x1f' + s.album_title + '\x1f' + s.title;
+        for (int i = 0; i < next_lines(); i++)
+            v += '\x1f' + (i ? s.later[(size_t)i - 1] : s.next);
+        return v + '\x1f' + std::to_string(px(tok::npTitleY)) + '\x1f' + s.from + '\x1f' +
+               std::to_string(std::max(0, dr.drop)) + ',' + std::to_string(dr.lift) + ',' + std::to_string(dr.down) +
+               '\x1f' + (variant_ ? '1' : '0');
+    };
+    uint64_t idle = (uint32_t)idle_alpha(t);
+    bool on[3] = {}, text[3] = {};
+    const char* names[3] = {};
+    ring_states(on, names, text);
+    k.ring = mix(mix((uint32_t)(knob_shown(t) && !title_focus_ ? ring_ : -1), idle), (uint64_t)svc_heart());
+    for (int i = 0; i < 3; i++)
+        k.ring = mix(mix(k.ring, h(names[i] ? names[i] : "")),
+                     (ring_shown(i) ? 8 : 0) + (on[i] ? 4 : 0) + (text[i] ? 2 : 0) + at(press_[i].moving(t)));
+    if (k.view == 2)
+        k.ring = mix(k.ring, phone_ && phone_->playing());
+    k.status = mix((uint64_t)status_play(), idle);
+    k.status = mix(k.status, battery_ ? (uint32_t)*battery_ : ~0u);
+    k.status = mix(k.status, (bt_glyph_ && *bt_glyph_ ? 1 : 0) + (link_glyph_ && *link_glyph_ ? 2 : 0) +
+                                 (percent_ && *percent_ ? 4 : 0));
+    k.status = mix(mix(k.status, wifi_glyph_ ? (uint32_t)*wifi_glyph_ : ~0u), volume_ ? (uint32_t)*volume_ : ~0u);
+    k.status = mix(k.status, h(clock_ ? std::string_view(*clock_) : std::string_view()));
+    if (hv && !lyrics_shown()) {
+        k.ring = (uint32_t)hv->rest.ring_y;
+        for (const RingLook& r : hv->rest.ring)
+            k.ring = mix(mix(mix(k.ring, h(r.name ? r.name : "")), (uint64_t)(uint32_t)r.ra << 32 | (uint32_t)r.look),
+                         (r.shown ? 8 : 0) + (r.focus ? 4 : 0) + (r.lit ? 2 : 0) + (r.text ? 1 : 0));
+        const StatusSeen& st = hv->status;
+        k.status = mix(mix(mix((uint64_t)st.play, idle), (uint32_t)st.battery), h(st.clock));
+        k.status = mix(mix(mix(k.status, (uint32_t)st.wifi), (uint32_t)st.volume),
+                       (st.bt ? 1 : 0) + (st.link ? 2 : 0) + (st.percent ? 4 : 0));
+    }
+    std::string tk = d      ? view_key(hv ? hv->shown : kept_.shown, *d)
+                     : held ? view_key(held_, drop_rec(held_))
+                            : shown_key();
+    k.look = mix(mix(h(tk), (hv ? hv->rest.mark_on : held ? held_mark_ : mark_shown()) ? 1 : 0),
+                 (uint64_t)title_glow_.key());
+    if (d)
+        k.look = mix(k.look, (uint32_t)(hv ? hv->rest.art_y : px(tok::npArtTop) + art_dy()));
+    k.look = mix(k.look, at(press_[kMarkPress].moving(t) || press_[kBackPress].moving(t) || title_glow_.moving(t) ||
+                            backdrop_fading(t)));
+    k.look = mix(k.look, at(dim_moving(t)));
+    if (k.view == 1) {
+        k.line = (uint64_t)(uint32_t)lyric_index() << 32 | (lyr_moving(t) ? (uint64_t)(uint32_t)t : 0);
+        return k;
+    }
+    Ticks s = hv ? hv->ticks : ticks_at(t);
+    int64_t pos = 0, dur = 0;
+    ticks_clock(t, pos, dur);
+    Rect bar = bar_rect();
+    int64_t q = fill_step(dur, std::max(1, bar.x1 - bar.x0));
+    k.ticks = mix(mix(h(s.left), h(s.rem)), (uint64_t)(s.fill / q));
+    k.ticks = mix(k.ticks, (uint64_t)(uint32_t)s.y * 4 + (s.on ? 2 : 0) + (s.wide ? 1 : 0));
+    k.art = mix(mix(tiles_.rev(), k.view == 2 ? art_gen_ : 0), at(art_ramping(t)));
+    k.art = mix(k.art, hv && hv->rest.glyph);
+    k.art = mix(mix(k.art, at(sliding)), art_blank());
+    return k;
+}
+
+Rect NowPlaying::page_band(const PageKey& a, const PageKey& b) const
+{
+    if (a.track != b.track || a.view != b.view || a.look != b.look)
+        return kScreen;
+    Rect p[kParts];
+    part_rects(p);
+    Rect r;
+    if (a.ticks != b.ticks)
+        r = r.unite(ticks_rect());
+    if (a.ring != b.ring)
+        r = r.unite(p[kPartShuffle]).unite(p[kPartRings]);
+    if (a.status != b.status)
+        r = r.unite(status_rect());
+    if (a.art != b.art)
+        r = r.unite(art_rect());
+    if (a.line != b.line)
+        r = r.unite(lyric_band());
+    return r.empty() ? kScreen : r;
 }
 
 int64_t NowPlaying::line_due(int64_t pos, int64_t seen_at, int64_t now) const
@@ -1430,21 +1524,48 @@ void NowPlaying::set_variant(bool v, int64_t now)
     sync(now);
 }
 
+void NowPlaying::ticks_clock(int64_t now, int64_t& pos, int64_t& dur) const
+{
+    pos = phone_shown()   ? phone_->position_ms(now)
+          : seeking_      ? seek_target()
+          : key_seeking() ? key_seek_->pos
+          : web_shown()   ? web_->position_ms(now)
+          : player_       ? player_->position_ms()
+                          : 0;
+    dur = key_seeking() && !seeking_ ? key_seek_->dur : shown_.dur;
+}
+
 NowPlaying::Ticks NowPlaying::ticks_at(int64_t now) const
 {
     Ticks k;
-    int64_t pos = phone_shown()   ? phone_->position_ms(now)
-                  : seeking_      ? seek_target()
-                  : key_seeking() ? key_seek_->pos
-                  : web_shown()   ? web_->position_ms(now)
-                  : player_       ? player_->position_ms()
-                                  : 0;
-    int64_t dur = key_seeking() && !seeking_ ? key_seek_->dur : shown_.dur;
+    int64_t pos = 0, dur = 0;
+    ticks_clock(now, pos, dur);
     bool held = held_times(now, pos, dur);
     bool nout = held ? held_nout_ : no_output_shown();
     if (variant_ && dur <= 0 && !nout)
         return k;
     return ticks_of(pos, dur, !nout && (held ? held_buf_ : buffering_shown()), nout);
+}
+
+int64_t NowPlaying::ticks_due(int64_t now) const
+{
+    if (!ticking())
+        return -1;
+    int64_t pos = 0, dur = 0;
+    ticks_clock(now, pos, dur);
+    pos = std::max<int64_t>(pos, 0);
+    int64_t d = 1000 - pos % 1000;
+    if (dur > 0 && pos < dur) {
+        Rect bar = bar_rect();
+        int64_t w = std::max(1, bar.x1 - bar.x0), fill = pos * w / dur;
+        d = std::min(d, (dur - pos) % 1000 + 1);
+        int64_t q = fill_step(dur, w), next = ((fill / q + 1) * q * dur + w - 1) / w;
+        d = std::min(d, std::max<int64_t>(next - pos, kTickMs));
+    }
+    uint32_t sp = player_ && !phone_shown() && !web_shown() ? player_->applied_speed() : 100;
+    if (sp > 100)
+        d = d * 100 / sp;
+    return now + std::max<int64_t>(d, 1);
 }
 
 NowPlaying::Ticks NowPlaying::ticks_of(int64_t pos, int64_t dur, bool buffering, bool nout) const

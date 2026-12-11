@@ -353,6 +353,25 @@ public:
     bool twin_band(Canvas& c, int64_t now, Rect band);
     void twin_end();
     Rect lyric_band() const;
+    struct PageKey {
+        uint32_t track = 0xFFFFFFFFu;
+        int view = -1;
+        uint64_t ticks = 0, ring = 0, status = 0, art = 0, line = 0, look = 0;
+        bool operator==(const PageKey& o) const
+        {
+            return track == o.track && view == o.view && ticks == o.ticks && ring == o.ring && status == o.status &&
+                   art == o.art && line == o.line && look == o.look;
+        }
+    };
+    PageKey page_key(int64_t t) const;
+    Rect page_band(const PageKey& a, const PageKey& b) const;
+    int64_t page_due(int64_t pos, int64_t seen_at, int64_t now) const
+    {
+        if (lyr_moving(now))
+            return now;
+        int64_t line = line_due(pos, seen_at, now), tick = ticks_due(now);
+        return line < 0 ? tick : tick < 0 ? line : std::min(line, tick);
+    }
     void land(int64_t now);
     bool tick_due(int64_t now) const { return ticking() && now >= next_tick_; }
     void hold_lines(bool on, int64_t now);
@@ -682,6 +701,7 @@ public:
         volume_ = volume;
     }
     void set_art(const PhoneArt* a) { art_ = a; }
+    void art_moved() { art_gen_++; }
     void set_favorites(const Favorites* f) { favs_ = f; }
     void set_service_heart(const int* state, const std::string* path)
     {
@@ -1074,6 +1094,8 @@ private:
         }
     };
     Ticks ticks_at(int64_t now) const;
+    void ticks_clock(int64_t now, int64_t& pos, int64_t& dur) const;
+    int64_t ticks_due(int64_t now) const;
     Ticks ticks_of(int64_t pos, int64_t dur, bool buffering, bool nout) const;
     void paint_ticks(Canvas& c, const Ticks& k, int oy);
     int rem_x64(const Ticks& k);
@@ -1150,6 +1172,7 @@ private:
     const WebNow* web_ = nullptr;
     WebSend* web_send_ = nullptr;
     const PhoneArt* art_ = nullptr;
+    uint32_t art_gen_ = 0;
     const Favorites* favs_ = nullptr;
     const int* svc_heart_ = nullptr;
     const std::string* svc_path_ = nullptr;

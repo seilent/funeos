@@ -492,78 +492,159 @@ BoxDiv box_div(int n)
 
 uint32_t box_div_passes() { return div_passes.load(std::memory_order_relaxed); }
 
-void glow_coverage(const Coverage& src, int grow, Coverage& out, int hole, int reach)
+namespace {
+
+template <class Quot>
+void box_line(const uint8_t* sp, uint8_t* dp, int r, int len, size_t step, Quot quot)
 {
-    int w = src.w + 2 * grow, h = src.h + 2 * grow;
-    out.w = w;
-    out.h = h;
-    out.rot.assign((size_t)std::max(0, w) * std::max(0, h), 0);
-    if (src.w <= 0 || grow <= 0)
-        return;
-    std::vector<uint8_t> &a = cover_scratch.a, &b = cover_scratch.b;
-    a.assign((size_t)w * h, 0);
-    b.assign((size_t)w * h, 0);
-    for (int y = 0; y < src.h; y++)
-        for (int x = 0; x < src.w; x++)
-            a[(size_t)(y + grow) * w + x + grow] = src.rot[src.index(x, y)];
-    auto pass = [&](const std::vector<uint8_t>& in, std::vector<uint8_t>& to, int r, int len, int lines, size_t step,
-                    size_t line, auto quot) {
-        int n = 2 * r + 1;
-        for (int l = 0; l < lines; l++) {
-            const uint8_t* sp = in.data() + (size_t)l * line;
-            uint8_t* dp = to.data() + (size_t)l * line;
-            int sum = 0;
-            for (int i = 0; i < std::min(r, len); i++)
-                sum += sp[(size_t)i * step];
-            for (int i = 0; i < len; i++) {
-                if (i + r < len)
-                    sum += sp[(size_t)(i + r) * step];
-                if (i - r - 1 >= 0)
-                    sum -= sp[(size_t)(i - r - 1) * step];
-                dp[(size_t)i * step] = (uint8_t)quot((uint32_t)(sum + n / 2));
-            }
-        }
-    };
-    for (int k = 0; k < 3; k++) {
-        int r = reach > 0 ? (reach + 2 - k) / 3 : std::max(1, grow / 3);
-        if (r <= 0)
-            continue;
-        int n = 2 * r + 1;
-        BoxDiv q = box_div(n);
-        auto both = [&](auto quot) {
-            pass(a, b, r, w, h, 1, (size_t)w, quot);
-            pass(b, a, r, h, w, (size_t)w, 1, quot);
-        };
-        if (q.m) {
-            both([q](uint32_t v) { return v * q.m >> q.s; });
-            div_passes.fetch_add(2, std::memory_order_relaxed);
-        } else {
-            both([n](uint32_t v) { return v / (uint32_t)n; });
-        }
+    int n = 2 * r + 1;
+    int sum = 0;
+    for (int i = 0; i < std::min(r, len); i++)
+        sum += sp[(size_t)i * step];
+    for (int i = 0; i < len; i++) {
+        if (i + r < len)
+            sum += sp[(size_t)(i + r) * step];
+        if (i - r - 1 >= 0)
+            sum -= sp[(size_t)(i - r - 1) * step];
+        dp[(size_t)i * step] = (uint8_t)quot((uint32_t)(sum + n / 2));
     }
-    int64_t cut = (int64_t)4 * hole * hole;
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) {
-            int64_t dx = 2 * x + 1 - w, dy = 2 * y + 1 - h;
-            store(out, x, y, hole > 0 && dx * dx + dy * dy < cut ? 0 : a[(size_t)y * w + x]);
-        }
 }
 
-void dilate_coverage(const Coverage& src, int r, Coverage& out)
+}
+
+void GlowBands::begin(const Coverage& src, int grow, Coverage& out, int hole, int reach)
+{
+    src_ = &src;
+    out_ = &out;
+    grow_ = grow;
+    hole_ = hole;
+    reach_ = reach;
+    w_ = src.w + 2 * grow;
+    h_ = src.h + 2 * grow;
+    at_ = 0;
+    out.w = w_;
+    out.h = h_;
+    out.rot.assign((size_t)std::max(0, w_) * std::max(0, h_), 0);
+    stage_ = 8;
+    if (src.w <= 0 || grow <= 0)
+        return;
+    a_.assign((size_t)w_ * h_, 0);
+    b_.assign((size_t)w_ * h_, 0);
+    stage_ = 0;
+}
+
+void GlowBands::enter(int s)
+{
+    for (; s >= 1 && s <= 6; s++) {
+        int k = (s - 1) / 2;
+        r_ = reach_ > 0 ? (reach_ + 2 - k) / 3 : std::max(1, grow_ / 3);
+        if (r_ > 0) {
+            n_ = 2 * r_ + 1;
+            q_ = box_div(n_);
+            break;
+        }
+    }
+    stage_ = s;
+    at_ = 0;
+}
+
+bool GlowBands::step()
+{
+    int w = w_, h = h_;
+    if (stage_ == 0) {
+        if (at_ < src_->h)
+            for (int x = 0; x < src_->w; x++)
+                a_[(size_t)(at_ + grow_) * w + x + grow_] = src_->rot[src_->index(x, at_)];
+        if (++at_ >= src_->h)
+            enter(1);
+    } else if (stage_ <= 6) {
+        bool col = (stage_ - 1) & 1;
+        const std::vector<uint8_t>& in = col ? b_ : a_;
+        std::vector<uint8_t>& to = col ? a_ : b_;
+        size_t line = col ? 1 : (size_t)w, step = col ? (size_t)w : 1;
+        int len = col ? h : w, lines = col ? w : h;
+        const uint8_t* sp = in.data() + (size_t)at_ * line;
+        uint8_t* dp = to.data() + (size_t)at_ * line;
+        if (q_.m) {
+            BoxDiv q = q_;
+            box_line(sp, dp, r_, len, step, [q](uint32_t v) { return v * q.m >> q.s; });
+        } else {
+            uint32_t n = (uint32_t)n_;
+            box_line(sp, dp, r_, len, step, [n](uint32_t v) { return v / n; });
+        }
+        if (++at_ >= lines) {
+            if (q_.m)
+                div_passes.fetch_add(1, std::memory_order_relaxed);
+            enter(stage_ + 1);
+        }
+    } else if (stage_ == 7) {
+        int64_t cut = (int64_t)4 * hole_ * hole_;
+        int y = at_;
+        for (int x = 0; x < w; x++) {
+            int64_t dx = 2 * x + 1 - w, dy = 2 * y + 1 - h;
+            store(*out_, x, y, hole_ > 0 && dx * dx + dy * dy < cut ? 0 : a_[(size_t)y * w + x]);
+        }
+        if (++at_ >= h)
+            stage_ = 8;
+    }
+    return stage_ == 8;
+}
+
+void glow_coverage(const Coverage& src, int grow, Coverage& out, int hole, int reach)
+{
+    GlowBands bands(cover_scratch.a, cover_scratch.b);
+    bands.begin(src, grow, out, hole, reach);
+    while (!bands.step()) {
+    }
+}
+
+void DilateBands::begin(const Coverage& src, int r, Coverage& out)
 {
     out = src;
+    src_ = &src;
+    out_ = &out;
+    r_ = r;
+    stage_ = 4;
+    at_ = 0;
     if (src.w <= 0 || src.h <= 0 || r <= 0)
         return;
-    int w = src.w, h = src.h, k = 2 * r + 1, lw = w + 2 * r, lh = h + 2 * r;
-    std::vector<uint8_t> &a = cover_scratch.a, &b = cover_scratch.b, &line = cover_scratch.line;
-    a.assign((size_t)w * h, 0);
-    b.assign((size_t)w * h, 0);
-    line.assign((size_t)lw, 0);
-    uint8_t* p = line.data();
-    for (int y = 0; y < h; y++)
+    w_ = src.w;
+    h_ = src.h;
+    k_ = 2 * r + 1;
+    lw_ = w_ + 2 * r;
+    lh_ = h_ + 2 * r;
+    a_.assign((size_t)w_ * h_, 0);
+    b_.assign((size_t)w_ * h_, 0);
+    line_.assign((size_t)lw_, 0);
+    stage_ = 0;
+}
+
+bool DilateBands::step()
+{
+    int r = r_, w = w_, h = h_, k = k_, lw = lw_, lh = lh_;
+    std::vector<uint8_t> &a = a_, &b = b_;
+    uint8_t* p = line_.data();
+    auto take = [&](int j) {
+        int y = j - r;
+        if (y < 0 || y >= h)
+            return;
+        const uint8_t* s = &b[(size_t)y * w];
         for (int x = 0; x < w; x++)
-            a[(size_t)y * w + x] = src.rot[src.index(x, y)];
-    for (int y = 0; y < h; y++) {
+            p[x] = std::max(p[x], s[x]);
+    };
+    switch (stage_) {
+    case 0: {
+        int y = at_;
+        for (int x = 0; x < w; x++)
+            a[(size_t)y * w + x] = src_->rot[src_->index(x, y)];
+        if (++at_ >= h) {
+            stage_ = 1;
+            at_ = 0;
+        }
+        break;
+    }
+    case 1: {
+        int y = at_;
         uint8_t* d = &b[(size_t)y * w];
         std::copy_n(&a[(size_t)y * w], w, p + r);
         for (int b0 = (w - 1) / k * k; b0 >= 0; b0 -= k) {
@@ -582,33 +663,50 @@ void dilate_coverage(const Coverage& src, int r, Coverage& out)
                     d[j - 2 * r] = std::max(d[j - 2 * r], m);
             }
         }
+        if (++at_ >= h) {
+            stage_ = 2;
+            at_ = (h - 1) / k * k;
+        }
+        break;
     }
-    auto take = [&](int j) {
-        int y = j - r;
-        if (y < 0 || y >= h)
-            return;
-        const uint8_t* s = &b[(size_t)y * w];
-        for (int x = 0; x < w; x++)
-            p[x] = std::max(p[x], s[x]);
-    };
-    for (int b0 = (h - 1) / k * k; b0 >= 0; b0 -= k) {
+    case 2: {
         std::fill_n(p, w, 0);
-        for (int j = std::min(lh, b0 + k) - 1; j >= b0; j--) {
+        for (int j = std::min(lh, at_ + k) - 1; j >= at_; j--) {
             take(j);
             if (j < h)
                 std::copy_n(p, w, &a[(size_t)j * w]);
         }
+        at_ -= k;
+        if (at_ < 0) {
+            stage_ = 3;
+            at_ = 0;
+        }
+        break;
     }
-    for (int b0 = 0; b0 < lh; b0 += k) {
+    case 3: {
         std::fill_n(p, w, 0);
-        for (int j = b0; j < std::min(lh, b0 + k); j++) {
+        for (int j = at_; j < std::min(lh, at_ + k); j++) {
             take(j);
             if (j < 2 * r)
                 continue;
             const uint8_t* s = &a[(size_t)(j - 2 * r) * w];
             for (int x = 0; x < w; x++)
-                store(out, x, j - 2 * r, std::max(s[x], p[x]));
+                store(*out_, x, j - 2 * r, std::max(s[x], p[x]));
         }
+        at_ += k;
+        if (at_ >= lh)
+            stage_ = 4;
+        break;
+    }
+    }
+    return stage_ == 4;
+}
+
+void dilate_coverage(const Coverage& src, int r, Coverage& out)
+{
+    DilateBands bands(cover_scratch.a, cover_scratch.b, cover_scratch.line);
+    bands.begin(src, r, out);
+    while (!bands.step()) {
     }
 }
 
@@ -647,20 +745,27 @@ void scale_coverage(const Coverage& src, int px, Coverage& out)
     }
 }
 
-void expand_coverage(const Coverage& src, int w, int h, Coverage& out)
+void expand_coverage_rows(const Coverage& src, int w, int h, Coverage& out, int y0, int y1)
 {
-    out.w = w;
-    out.h = h;
-    out.rot.resize((size_t)w * h);
+    if (y0 == 0) {
+        out.w = w;
+        out.h = h;
+        out.rot.resize((size_t)w * h);
+    }
     const uint8_t* s = src.rot.data();
     uint8_t* d = out.rot.data();
     int sw = src.w, sh = src.h, dx = w - sw, dy = h - sh;
     auto from = [](int v, int n, int grow) { return v < n / 2 ? v : v < n / 2 + grow ? n / 2 : v - grow; };
-    for (int y = 0; y < h; y++) {
+    for (int y = y0; y < y1; y++) {
         int sy = from(y, sh, dy);
         for (int x = 0; x < w; x++)
             d[LiveL::index(w, h, x, y)] = s[LiveL::index(sw, sh, from(x, sw, dx), sy)];
     }
+}
+
+void expand_coverage(const Coverage& src, int w, int h, Coverage& out)
+{
+    expand_coverage_rows(src, w, h, out, 0, h);
 }
 
 const Coverage& GlyphCache::arc(int px, int stroke_px, int start_deg, int sweep_deg, fx scale)

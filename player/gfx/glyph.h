@@ -39,6 +39,39 @@ struct BoxDiv {
 BoxDiv box_div(int n);
 uint32_t box_div_passes();
 
+class DilateBands {
+public:
+    DilateBands(std::vector<uint8_t>& a, std::vector<uint8_t>& b, std::vector<uint8_t>& line)
+        : a_(a), b_(b), line_(line)
+    {
+    }
+    void begin(const Coverage& src, int r, Coverage& out);
+    bool step();
+
+private:
+    std::vector<uint8_t> &a_, &b_, &line_;
+    const Coverage* src_ = nullptr;
+    Coverage* out_ = nullptr;
+    int r_ = 0, w_ = 0, h_ = 0, k_ = 0, lw_ = 0, lh_ = 0, stage_ = 4, at_ = 0;
+};
+
+class GlowBands {
+public:
+    GlowBands(std::vector<uint8_t>& a, std::vector<uint8_t>& b) : a_(a), b_(b) {}
+    void begin(const Coverage& src, int grow, Coverage& out, int hole, int reach);
+    bool step();
+
+private:
+    void enter(int stage);
+    std::vector<uint8_t> &a_, &b_;
+    const Coverage* src_ = nullptr;
+    Coverage* out_ = nullptr;
+    BoxDiv q_;
+    int grow_ = 0, hole_ = 0, reach_ = 0, w_ = 0, h_ = 0, n_ = 0, r_ = 0, stage_ = 8, at_ = 0;
+};
+
+void expand_coverage_rows(const Coverage& src, int w, int h, Coverage& out, int y0, int y1);
+
 struct Icon {
     const char* glyph = nullptr;
     int px = 0, stroke = 0;

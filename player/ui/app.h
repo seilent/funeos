@@ -3634,6 +3634,7 @@ private:
     void front_stamp(int64_t now, int64_t at);
     void front_marks(int64_t now);
     void tile_glow_tick(int64_t now);
+    void tile_glow_prewarm(int64_t now);
     bool tile_glow_rest_shape(int& item, GlowRec& g, std::vector<Rect>& holes) const;
     void front_snapped(int64_t at, const char* why, bool pixels);
     bool front_copy(Canvas& c, int64_t now, int menu_a);
@@ -5795,8 +5796,13 @@ private:
         std::vector<Rect> holes;
         uint64_t key = 0;
         uint32_t ver = 0;
+        int item = -1;
     };
     TileGlowRec tile_glow_[2];
+    std::vector<GlowRec> tile_shapes_;
+    uint32_t tile_warm_gen_ = 0, tile_warm_builds_ = 0;
+    pos64 tile_warm_off_ = 0;
+    bool tile_warm_done_ = false, tile_warm_more_ = false;
     std::vector<Rec> paint_recs_;
     uint32_t peek_ver_ = 0, mark_ver_ = 0;
     std::vector<uint32_t> item_ver_;

@@ -27481,6 +27481,10 @@ void App::tick_at(int64_t now)
     svc_fav_tick();
     warm_pass(warm_now_, false);
     fonts_ui(now);
+#ifdef FD_GL
+    if (!backend_.warm_owed())
+        tile_glow_prewarm(now);
+#endif
 }
 
 void App::status_refresh(int64_t now)
@@ -27547,6 +27551,9 @@ int64_t App::wake_step() const
     if (prebuild_due(now_))
         take(prebuild_runs() ? std::max(prebuild_at(), now_ + 16) : prebuild_at());
     if (pan_wait_.on)
+        take(now_ + 16);
+    if (tile_warm_more_ && phase_ == Phase::Home && qp_front_ && !off_ && !saver_shown() && !lock_shown_ &&
+        over_ == Over::None)
         take(now_ + 16);
     if (lock_warm_due_ && !black_pending_)
         take(now_ + 1);
@@ -32452,7 +32459,25 @@ void App::tile_glow_tick(int64_t now)
 {
     Scope scope(Fit::Kept, "qp");
     const PressSlots& ps = qp_.presses();
-    int items[2] = {ps.on.item, ps.back.item}, top = qp_view_top();
+    auto playing = [&](int i) {
+        const QpTile* t = qp_.tile(i);
+        return t && t->section == kPlayingSection;
+    };
+    int items[2] = {-1, -1}, cand[2] = {ps.on.item, ps.back.item}, top = qp_view_top();
+    for (int& c : cand)
+        for (int g = 0; g < 2 && c >= 0; g++)
+            if (items[g] < 0 && tile_glow_[g].item == c) {
+                items[g] = c;
+                c = -1;
+            }
+    for (int& c : cand)
+        if (c >= 0 && playing(c)) {
+            items[items[0] < 0 ? 0 : 1] = c;
+            c = -1;
+        }
+    for (int c : cand)
+        if (c >= 0)
+            items[items[1] < 0 ? 1 : 0] = c;
     bool still = !finger_ && !qp_.scrolling() && !pan_moving_ && !pan_drag_ && presses_rest(now);
     for (int g = 0; g < 2; g++) {
         TileGlowRec& t = tile_glow_[g];
@@ -32476,12 +32501,58 @@ void App::tile_glow_tick(int64_t now)
             if (g == 0 && tile_glow_rest_shape(rest, r, t.holes))
                 r.level = 0;
         }
+        t.item = r.level > 0 && !r.r.empty() ? items[g] : -1;
         uint64_t key = r.r.empty() ? 0 : tile_glow_key(r, t.holes);
         if (key != t.key)
             t.ver++;
         t.key = key;
         t.g = r;
     }
+}
+
+void App::tile_glow_prewarm(int64_t now)
+{
+    Scope scope(Fit::Kept, "qp");
+    if (phase_ != Phase::Home || !qp_front_) {
+        tile_glow_drop_pending();
+        tile_warm_more_ = false;
+    }
+    if (phase_ != Phase::Home || !qp_front_ || !rest_tick_ || finger_ || qp_.scrolling() || pan_moving_ ||
+        pan_drag_ || animating(false) || off_ || saver_shown() || lock_shown_ || over_ != Over::None ||
+        (input_waiting_ && input_waiting_()) || !presses_rest(now))
+        return;
+    if (front_dirty_ || qp_pending_) {
+        tile_warm_done_ = false;
+        return;
+    }
+    if (tile_warm_done_ && tile_warm_gen_ == qp_.layout_gen() && tile_warm_off_ == qp_.offset() &&
+        tile_warm_builds_ == tile_glow_builds())
+        return;
+    tile_shapes_.clear();
+    qp_.glow_shapes(tile_shapes_);
+    int rest = -1;
+    GlowRec rg;
+    tile_holes_.clear();
+    if (tile_glow_rest_shape(rest, rg, tile_holes_))
+        tile_shapes_.insert(tile_shapes_.begin(), rg);
+    int64_t until = prof::mono_ns() + 2000000;
+    for (const GlowRec& g : tile_shapes_) {
+        GlowWarm r = tile_glow_warm(g, until);
+        if (r == GlowWarm::Have)
+            continue;
+        tile_warm_builds_ = tile_glow_builds();
+        if (r == GlowWarm::More || prof::mono_ns() >= until) {
+            tile_warm_more_ = true;
+            tile_warm_done_ = false;
+            return;
+        }
+    }
+    tile_glow_drop_pending();
+    tile_warm_more_ = false;
+    tile_warm_done_ = true;
+    tile_warm_gen_ = qp_.layout_gen();
+    tile_warm_off_ = qp_.offset();
+    tile_warm_builds_ = tile_glow_builds();
 }
 
 Rect App::front_damage(int64_t now)
@@ -36682,7 +36753,7 @@ void App::home_rest_warm()
             ids[n++] = id;
         if (phase_ == Phase::Home && qp_front_)
             for (int g = 0; g < 2; g++)
-                if (!tile_glow_[g].g.r.empty())
+                if (!tile_glow_[g].g.r.empty() && tile_glow_have(tile_glow_[g].g))
                     ids[n++] = (uint16_t)(kLayerTileGlow + g);
     }
     if (n == (int)home_warm_.size() && std::equal(ids, ids + n, home_warm_.begin()))

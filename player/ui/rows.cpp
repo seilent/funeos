@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 
 #include "../core/log.h"
 #include "../core/prof.h"
@@ -1451,52 +1452,229 @@ GlowRec tile_glow(const Image* img, bool box, Rect t, fx level)
 
 int tile_glow_reach() { return px(tok::tileGlowDilate) + px(tok::tileGlow); }
 
-static void tile_glow_whole(int w, int h, int src, int hole, Coverage& out)
-{
-    int d = px(tok::tileGlowDilate), g = px(tok::tileGlow), r = d + g;
+namespace {
+
+struct GlowCoreJob {
+    int w, h, src, hole, d, g, stage = 0, at;
     Coverage s, dil;
-    s.w = w + 2 * d;
-    s.h = h + 2 * d;
-    s.rot.assign((size_t)s.w * s.h, 0);
-    for (int y = d + src; y < d + h - src; y++)
-        for (int x = d + src; x < d + w - src; x++)
-            s.rot[s.index(x, y)] = 255;
-    dilate_coverage(s, d, dil);
-    glow_coverage(dil, g, out, 0, g);
-    for (int y = r + hole; y < r + h - hole; y++)
-        for (int x = r + hole; x < r + w - hole; x++)
-            out.rot[out.index(x, y)] = 0;
+    std::vector<uint8_t> sa, sb, sl;
+    DilateBands dilate;
+    GlowBands glow;
+    std::shared_ptr<Coverage> out;
+
+    GlowCoreJob(int w_, int h_, int src_, int hole_)
+        : w(w_), h(h_), src(src_), hole(hole_), d(px(tok::tileGlowDilate)), g(px(tok::tileGlow)), at(d + src_),
+          dilate(sa, sb, sl), glow(sa, sb), out(std::make_shared<Coverage>())
+    {
+        s.w = w + 2 * d;
+        s.h = h + 2 * d;
+        s.rot.assign((size_t)s.w * s.h, 0);
+    }
+
+    bool step()
+    {
+        int r = d + g;
+        switch (stage) {
+        case 0:
+            if (at < d + h - src) {
+                for (int x = d + src; x < d + w - src; x++)
+                    s.rot[s.index(x, at)] = 255;
+                at++;
+            }
+            if (at >= d + h - src) {
+                dilate.begin(s, d, dil);
+                stage = 1;
+            }
+            return false;
+        case 1:
+            if (dilate.step()) {
+                glow.begin(dil, g, *out, 0, g);
+                stage = 2;
+            }
+            return false;
+        case 2:
+            if (glow.step()) {
+                stage = 3;
+                at = r + hole;
+            }
+            return false;
+        case 3:
+            if (at < r + h - hole) {
+                for (int x = r + hole; x < r + w - hole; x++)
+                    out->rot[out->index(x, at)] = 0;
+                at++;
+            }
+            if (at >= r + h - hole) {
+                std::vector<uint8_t>().swap(s.rot);
+                std::vector<uint8_t>().swap(dil.rot);
+                std::vector<uint8_t>().swap(sa);
+                std::vector<uint8_t>().swap(sb);
+                std::vector<uint8_t>().swap(sl);
+                stage = 4;
+            }
+            return stage == 4;
+        }
+        return true;
+    }
+};
+
+struct GlowCoreEntry {
+    uint64_t k;
+    int reach;
+    std::shared_ptr<Coverage> cov;
+};
+
+struct GlowShapeEntry {
+    uint64_t k;
+    std::shared_ptr<Coverage> cov;
+};
+
+struct GlowShapeJob {
+    uint64_t key = 0;
+    int w = 0, h = 0, src = 0, hole = 0, cw = 0, ch = 0, reach = 0, y = 0, bands = 0;
+    bool active = false, expand = false;
+    int64_t ns = 0;
+    std::unique_ptr<GlowCoreJob> core;
+    std::shared_ptr<Coverage> base, shape;
+};
+
+constexpr size_t kGlowCores = 4;
+constexpr size_t kGlowShapes = 8;
+
+std::vector<GlowCoreEntry> glow_cores;
+std::vector<GlowShapeEntry> glow_shapes;
+GlowShapeJob glow_pending;
+uint32_t tile_glow_built = 0;
+
+uint64_t glow_key(int w, int h, int src, int hole)
+{
+    return (uint64_t)(uint16_t)w << 48 | (uint64_t)(uint16_t)h << 32 | (uint64_t)(uint16_t)src << 16 |
+           (uint16_t)hole;
 }
 
-bool tile_glow_build(int w, int h, int src, int hole, Coverage& out)
+void glow_job_start(GlowShapeJob& j, uint64_t key, int w, int h, int src, int hole)
 {
+    j = GlowShapeJob{};
     int r = tile_glow_reach(), n = 2 * std::max(src + r, hole) + 3;
-    if (w < n || h < n) {
-        tile_glow_whole(w, h, src, hole, out);
-        return false;
+    j.key = key;
+    j.w = w;
+    j.h = h;
+    j.src = src;
+    j.hole = hole;
+    j.reach = r;
+    j.expand = w >= n && h >= n;
+    j.cw = j.expand ? n : w;
+    j.ch = j.expand ? n : h;
+    j.active = true;
+    tile_glow_built++;
+    uint64_t ck = glow_key(j.cw, j.ch, src, hole);
+    for (const GlowCoreEntry& e : glow_cores)
+        if (e.k == ck && e.reach == r)
+            j.base = e.cov;
+    if (!j.base)
+        j.core = std::make_unique<GlowCoreJob>(j.cw, j.ch, src, hole);
+}
+
+bool glow_job_step(GlowShapeJob& j)
+{
+    if (j.core) {
+        if (!j.core->step())
+            return false;
+        uint64_t ck = glow_key(j.cw, j.ch, j.src, j.hole);
+        j.base = j.core->out;
+        j.core.reset();
+        const GlowCoreEntry* have = nullptr;
+        for (const GlowCoreEntry& e : glow_cores)
+            if (e.k == ck && e.reach == j.reach)
+                have = &e;
+        if (have)
+            j.base = have->cov;
+        else {
+            if (glow_cores.size() >= kGlowCores)
+                glow_cores.erase(glow_cores.begin());
+            glow_cores.push_back({ck, j.reach, j.base});
+        }
     }
-    Coverage core;
-    tile_glow_whole(n, n, src, hole, core);
-    expand_coverage(core, w + 2 * r, h + 2 * r, out);
+    if (j.expand) {
+        int ew = j.w + 2 * j.reach, eh = j.h + 2 * j.reach;
+        if (!j.shape)
+            j.shape = std::make_shared<Coverage>();
+        int y1 = std::min(eh, j.y + 1);
+        expand_coverage_rows(*j.base, ew, eh, *j.shape, j.y, y1);
+        j.y = y1;
+        if (y1 < eh)
+            return false;
+    } else
+        j.shape = j.base;
+    if (glow_shapes.size() >= kGlowShapes)
+        glow_shapes.erase(glow_shapes.begin());
+    glow_shapes.push_back({j.key, j.shape});
+    j.base.reset();
+    j.shape.reset();
+    j.active = false;
     return true;
 }
 
+bool glow_job_run(GlowShapeJob& j, int64_t until)
+{
+    int64_t t0 = prof::mono_ns();
+    bool done = false;
+    for (int n = 1; !(done = glow_job_step(j)) && (!until || n++ % 8 || prof::mono_ns() < until);) {
+    }
+    j.ns += prof::mono_ns() - t0;
+    j.bands++;
+    if (done)
+        log_info("funeos: tile glow %dx%d %d %d %.2f ms %s %d bands\n", j.w, j.h, j.src, j.hole, j.ns / 1e6,
+                 j.expand ? "core" : "whole", j.bands);
+    return done;
+}
+
+const Coverage* glow_shape_find(uint64_t k)
+{
+    for (const GlowShapeEntry& e : glow_shapes)
+        if (e.k == k)
+            return e.cov.get();
+    return nullptr;
+}
+
+}
+
+uint32_t tile_glow_builds() { return tile_glow_built; }
+
 static const Coverage& tile_glow_cov(int w, int h, int src, int hole)
 {
-    static std::vector<std::pair<uint64_t, Coverage>> cache;
-    uint64_t k = (uint64_t)(uint16_t)w << 48 | (uint64_t)(uint16_t)h << 32 | (uint64_t)(uint16_t)src << 16 |
-                 (uint16_t)hole;
-    for (const auto& e : cache)
-        if (e.first == k)
-            return e.second;
-    if (cache.size() >= 8)
-        cache.erase(cache.begin());
-    cache.emplace_back(k, Coverage{});
-    int64_t t0 = prof::mono_ns();
-    bool core = tile_glow_build(w, h, src, hole, cache.back().second);
-    log_info("funeos: tile glow %dx%d %d %d %.2f ms %s\n", w, h, src, hole, (prof::mono_ns() - t0) / 1e6,
-             core ? "core" : "whole");
-    return cache.back().second;
+    uint64_t k = glow_key(w, h, src, hole);
+    if (const Coverage* c = glow_shape_find(k))
+        return *c;
+    GlowShapeJob local;
+    GlowShapeJob& j = glow_pending.active && glow_pending.key == k ? glow_pending : local;
+    if (!j.active)
+        glow_job_start(j, k, w, h, src, hole);
+    glow_job_run(j, 0);
+    return *glow_shapes.back().cov;
+}
+
+bool tile_glow_have(const GlowRec& g)
+{
+    int w = g.r.x1 - g.r.x0, h = g.r.y1 - g.r.y0;
+    return w <= 0 || h <= 0 || glow_shape_find(glow_key(w, h, g.src, g.hole));
+}
+
+void tile_glow_drop_pending() { glow_pending = GlowShapeJob{}; }
+
+GlowWarm tile_glow_warm(const GlowRec& g, int64_t until)
+{
+    int w = g.r.x1 - g.r.x0, h = g.r.y1 - g.r.y0;
+    if (w <= 0 || h <= 0)
+        return GlowWarm::Have;
+    uint64_t k = glow_key(w, h, g.src, g.hole);
+    if (glow_shape_find(k))
+        return GlowWarm::Have;
+    if (glow_pending.active && glow_pending.key != k)
+        glow_pending = GlowShapeJob{};
+    if (!glow_pending.active)
+        glow_job_start(glow_pending, k, w, h, g.src, g.hole);
+    return glow_job_run(glow_pending, until) ? GlowWarm::Built : GlowWarm::More;
 }
 
 void draw_press_glow(Canvas& c, const GlowRec& g, const std::vector<Rect>& holes)

@@ -355,6 +355,15 @@ GlowRec Quickplay::glow_of(int i, fx level) const
     return art_tile(i) ? GlowRec{q.r, 0, 0, level} : tile_glow(nullptr, q.cover == CoverTile::None, q.r, level);
 }
 
+void Quickplay::glow_shapes(std::vector<GlowRec>& out) const
+{
+    if (waiting_ || recs_.size() != (size_t)count())
+        return;
+    for (int i = 0; i < count(); i++)
+        if (recs_[(size_t)i].shown)
+            out.push_back(glow_of(i, kOne));
+}
+
 GlowRec Quickplay::glow_at_rest(int item, std::vector<Rect>& holes) const
 {
     if (waiting_ || recs_.size() != (size_t)count() || item < 0 || item >= count() || !recs_[(size_t)item].shown)

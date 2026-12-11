@@ -361,7 +361,7 @@ template <class T, size_t N> std::string fmt(const std::array<T, N>& v)
 std::string fmt(const board::EqCost& v)
 {
     return "{band=" + fmt(v.band) + ",pcm=" + fmt(v.pcm) + ",dsd=" + fmt(v.dsd) + ",out=" + fmt(v.out) + ",pipe=" +
-           fmt(v.pipe) + ",ldac=" + fmt(v.ldac) + ",budget=" + fmt(v.budget) + "}";
+           fmt(v.pipe) + ",ldac=" + fmt(v.ldac) + ",budget=" + fmt(v.budget) + ",phone=" + fmt(v.phone) + "}";
 }
 
 std::string fmt(const board::WvCost& v)
@@ -484,7 +484,7 @@ int values()
     FD_TRAIT(kGround5)
     FD_TRAIT(kFlatRuns) FD_TRAIT(kMoveGroundCut) FD_TRAIT(kGroundInked) FD_TRAIT(kFuseRows) FD_TRAIT(kKeyPressWords)
     FD_TRAIT(kMoveHeadRow) FD_TRAIT(kSaverPhases) FD_TRAIT(kSaverSlotLeadMs) FD_TRAIT(kSaverDropBehind)
-    FD_TRAIT(kBtCleared) FD_TRAIT(kReceiverPeriod) FD_TRAIT(kReceiverPeriods)
+    FD_TRAIT(kBtCleared) FD_TRAIT(kReceiverPeriod) FD_TRAIT(kReceiverPeriods) FD_TRAIT(kHybrid)
     FD_TRAIT(kPcmRateMin) FD_TRAIT(kPcmRateMax) FD_TRAIT(kInternalCardId) FD_TRAIT(kCompanionCleared)
     FD_TRAIT(kPcmRateGaps)
     FD_TRAIT(kPhoneRingKb) FD_TRAIT(kStreamPoolChunks) FD_TRAIT(kStreamMoovKb) FD_TRAIT(kPhoneNextChunks)

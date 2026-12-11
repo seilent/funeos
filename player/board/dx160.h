@@ -144,7 +144,7 @@ constexpr int kVolumeIndexDb2[] = {-255};
 constexpr bool kVolumeCurve = true;
 constexpr int kVolumeFloorDb2 = -132;
 constexpr EqCost kEqCost{0.0096, 0.0317, {21.93, 28.62, 42.46, 60.83}, {2.6, 4.3, 7.4, 9.7, 10.6}, {2.76, 4.82, 10.00, 15.69, 19.96},
-                          10.4, 60};
+                          10.4, 60, 6.4};
 constexpr WvCost kWvCost{0, 0, {0, 0, 0}, 0, 0};
 constexpr bool kPcmCleared = true;
 constexpr bool kUsbCleared = true;
@@ -236,6 +236,7 @@ constexpr int kSaverPhases = 4;
 constexpr int kSaverSlotLeadMs = 0;
 constexpr bool kSaverDropBehind = false;
 constexpr bool kBtCleared = true;
+constexpr bool kHybrid = false;
 constexpr uint32_t kReceiverPeriod = 512;
 constexpr uint32_t kReceiverPeriods = 4;
 constexpr uint32_t kPcmRateMin = 44100;

@@ -314,6 +314,29 @@ uint32_t Resampler::commit(uint32_t frames, int32_t* out, uint32_t cap)
     return made;
 }
 
+uint32_t Resampler::preview(uint32_t frames, int32_t* out, uint32_t cap)
+{
+    if (!active_)
+        return 0;
+    uint32_t have = have_, pos = pos_, frac = frac_;
+    have_ += frames;
+    uint32_t made = produce(out, cap, UINT32_MAX);
+    have_ = have;
+    pos_ = pos;
+    frac_ = frac;
+    return made;
+}
+
+uint32_t Resampler::held_peak() const
+{
+    if (!active_)
+        return 0;
+    uint32_t top = 0;
+    for (uint32_t i = (pos_ - (taps_ / 2 - 1)) * 2; i < have_ * 2; i++)
+        top = std::max(top, uint32_t(buf_[i] < 0 ? -int64_t(buf_[i]) : int64_t(buf_[i])));
+    return top;
+}
+
 uint32_t Resampler::produce_half(int32_t* out, uint32_t cap, uint32_t end)
 {
     const int32_t* c = coef_;

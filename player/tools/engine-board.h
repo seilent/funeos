@@ -11,11 +11,12 @@ constexpr int kDataMode = 0644;
 constexpr bool kDop = false;
 constexpr unsigned kDopMaxRate = 0;
 constexpr EqCost kEqCost{0.0096, 0.0317, {21.93, 28.62, 42.46, 60.83}, {2.6, 4.3, 7.4, 9.7, 10.6}, {2.76, 4.82, 10.00, 15.69, 19.96},
-                          10.4, 60};
+                          10.4, 60, 6.4};
 constexpr bool kHasDre = false;
 constexpr bool kHasFullScale = false;
 constexpr uint32_t kHistFrames = 32768;
 constexpr bool kHosted = true;
+constexpr bool kHybrid = true;
 constexpr int kJackDetectMs = 0;
 constexpr JackKind kJackKind = JackKind::None;
 constexpr uint32_t kLpaBufferMs = 0, kLpaPeriodMs = 0, kLpaNoStepMs = 0;

@@ -446,6 +446,7 @@ public:
     uint32_t live_delay(uint32_t token) const { return token && token == live_tok_ ? live_frames_ : UINT32_MAX; }
     void clear_live_delay() { live_tok_ = 0; }
     bool live_ended(uint32_t token) const { return token && token == live_ended_; }
+    bool lane_ended(uint32_t token) const { return token && token == lane_ended_; }
     bool live_taken(uint32_t token) const { return token && token == session_.took_live(); }
     uint32_t feeds() const { return session_.feeds(); }
     size_t fed_size() const { return session_.fed_size(); }
@@ -693,7 +694,7 @@ private:
     bool held_shot_ = false;
     std::atomic<bool> eq_busy_{false};
     uint32_t rate_ = 0, rate_key_ = 0, last_key_ = 0;
-    uint32_t live_tok_ = 0, live_frames_ = 0, live_ended_ = 0;
+    uint32_t live_tok_ = 0, live_frames_ = 0, live_ended_ = 0, lane_ended_ = 0;
     int out_seen_ = -1;
     uint32_t rerenders_seen_ = 0, fades_ = 0, fade_in_seen_ = 0;
     bool fading_seen_ = false;

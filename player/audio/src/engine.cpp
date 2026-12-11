@@ -122,6 +122,19 @@ int lock_writable(dl_phdr_info* info, size_t, void* data)
     return 1;
 }
 
+inline double live_cost(uint32_t rate)
+{
+    const fd::board::EqCost& c = fd::board::kEqCost;
+    constexpr uint32_t top = 96000;
+    constexpr double at = 44100;
+    auto taps = [](uint32_t in, uint32_t out) {
+        return double(std::min(kRsMaxTaps, std::max(kRsTaps, (kRsTaps * in / out + 7) & ~7u)));
+    };
+    double servo = c.pipe[0] * std::min(rate, top) / at;
+    double stage = rate == top ? 0 : c.pipe[1] * taps(top, rate) * rate / (taps(top, 44100) * at);
+    return c.phone + (servo + stage);
+}
+
 }
 
 void xfade_mix(uint8_t* b, const uint8_t* a, uint32_t frames, const PcmFormat& f, double theta, double step,
@@ -175,6 +188,10 @@ Engine::Engine(Sink* sink, Mixer* mixer) : sink_(sink), mixer_(mixer)
         for (int r = 0; r < kEqRates; r++)
             for (int c = 0; c < kDsdClasses; c++)
                 eq_budget_[o][r][c] = int8_t(eq_budget(EqOut(o) == EqOut::Pipe, kEqRateList[r], c, 0));
+    if constexpr (fd::board::kHybrid)
+        for (int r = 0; r < kEqRates; r++)
+            for (int c = 0; c < kDsdClasses; c++)
+                eq_live_[r][c] = int8_t(eq_budget(false, kEqRateList[r], c, live_cost(kEqRateList[r])));
     ring_.set_wakers(&out_w_, &dec_w_);
     live_ring_.set_wakers(&out_w_, &live_w_);
     ev_fd_ = fd::plat::wake_open();
@@ -216,6 +233,8 @@ Engine::~Engine()
     delete[] live_in_;
     delete[] live_buf_;
     delete[] x_buf_;
+    delete[] mix_in_;
+    delete[] mix_out_;
 }
 
 bool Engine::lock_image(bool lock)
@@ -237,6 +256,15 @@ bool Engine::lock_image(bool lock)
         lock_range(p, "live ring", live_ring_.data(), live_ring_.capacity());
         lock_range(p, "live resampler", live_rs_.coef(), live_rs_.coef_bytes());
         lock_range(p, "live resampler", live_rs_.buf(), live_rs_.buf_bytes());
+        if constexpr (fd::board::kHybrid)
+            for (uint32_t i = 1; i <= 2; i++) {
+                lock_range(p, "mix converter", conv(i).coef(), conv(i).coef_bytes());
+                lock_range(p, "mix converter", conv(i).buf(), conv(i).buf_bytes());
+            }
+        if constexpr (fd::board::kHybrid) {
+            lock_range(p, "mix lane", mix_in_, size_t(kMaxBlock) * 2 * sizeof(int32_t));
+            lock_range(p, "mix lane", mix_out_, size_t(kMaxBlock) * 2 * sizeof(int32_t));
+        }
     }
     lock_range(p, "stage resampler", stage_rs_.coef(), stage_rs_.coef_bytes());
     lock_range(p, "stage resampler", stage_rs_.buf(), stage_rs_.buf_bytes());
@@ -607,7 +635,7 @@ uint32_t Engine::queued_ahead() const
 
 UiGate Engine::ui_rt_ok() const
 {
-    if (live_on_.load())
+    if (live_on_.load() && !(fd::board::kHybrid && live_cur_.load() == live_mix_tok_.load(std::memory_order_acquire)))
         return UiGate::Floor;
     if (paused_.load())
         return UiGate::Ok;
@@ -717,21 +745,25 @@ void Engine::reopen()
     push_cmd(DecodeCmd{DecodeCmd::Reopen, nullptr, nullptr, 0, 0, 0, false});
 }
 
-uint32_t Engine::live(int fd, const PcmFormat& f, const LiveParams& p)
+uint32_t Engine::live(int fd, const PcmFormat& f, const LiveParams& p, bool mix)
 {
     if constexpr (!kLiveThread) {
         ::close(fd);
         return 0;
     }
+    mix = fd::board::kHybrid && mix && !p.paced;
     if (!++live_seq_)
         ++live_seq_;
+    live_mix_tok_.store(mix ? live_seq_ : 0, std::memory_order_release);
     live_pend_ = live_seq_;
     DecodeCmd c{DecodeCmd::Live, nullptr, nullptr, uint32_t(fd), 0, live_seq_, false};
     c.fmt = f;
-    c.fmt.pad = p.paced ? kLivePaced : 0;
+    c.fmt.pad = uint8_t((p.paced ? kLivePaced : 0) | (mix ? kLiveMix : 0));
     c.live = p;
-    paused_ = false;
-    c.order = next_order();
+    if (!mix) {
+        paused_ = false;
+        c.order = next_order();
+    }
     push_cmd(c);
     return live_seq_;
 }
@@ -747,6 +779,17 @@ uint32_t Engine::live_owner() const
     if (p)
         return p;
     return live_on_.load() ? live_cur_.load() : 0;
+}
+
+uint32_t Engine::sole_owner() const
+{
+    uint32_t o = live_owner();
+    return o && o == live_mix_tok_.load(std::memory_order_acquire) ? 0 : o;
+}
+
+void Engine::set_lane_gain(MixLaneId lane, int32_t q)
+{
+    (lane == MixLaneId::Live ? gain_live_ : gain_local_).store(std::clamp(q, 0, kUnityGain), std::memory_order_relaxed);
 }
 
 void Engine::reroute()
@@ -1703,7 +1746,10 @@ void Engine::decode_loop()
     uint32_t held_rate = 0;
     bool held_moved = false;
     uint32_t live_tok = 0;
-    bool live_last = false;
+    bool live_last = false, live_mix = false;
+    uint32_t live_gen = 0, live_rate = 0;
+    uint32_t conv_free = 3, conv_word = 0, conv_tok = 0;
+    bool conv_redo = false;
     uint64_t ring_rate = 0;
     ReadAhead* ra = &ra_;
     bool x_used = false;
@@ -1778,11 +1824,15 @@ void Engine::decode_loop()
     auto drop = [&](uint32_t lo, uint32_t hi, bool flush, int value = 0, bool unquiet = false) {
         OutputCmd c{OutputCmd::Drop, lo, hi, flush, value};
         c.unquiet = unquiet;
-        if (flush) {
+        bool lane = fd::board::kHybrid && live_tok && live_mix;
+        if (lane)
+            c.value |= DropLocal;
+        if (flush && !lane) {
             c.live_lo = kLiveGen;
             c.live_hi = next_live;
-            flush_sent_.store(flush_sent_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
         }
+        if (flush)
+            flush_sent_.store(flush_sent_.load(std::memory_order_relaxed) + 1, std::memory_order_release);
         bool pushed = false;
         while (!(pushed = dec_out_.push(c)) && !quit_)
             sleep_us(1000);
@@ -1791,20 +1841,83 @@ void Engine::decode_loop()
         out_w_.wake(WakeCmd);
     };
     auto cmd_ready = [&]() { return !dec_cmds_.empty() || quit_.load(); };
-    auto idle_wait = [&]() { dec_w_.wait(WakeCmd, second_backstop(), cmd_ready); };
+    auto conv_due = [&]() {
+        if constexpr (fd::board::kHybrid) {
+            bool moved = conv_redo || live_tok != conv_tok || mix_word_.load(std::memory_order_acquire) != conv_word;
+            return live_tok && live_mix && (!conv_retire_.empty() || ((conv_free & 3) && moved));
+        }
+        return false;
+    };
+    auto conv_pass = [&]() {
+        if constexpr (fd::board::kHybrid) {
+            uint32_t i = 0;
+            while (conv_retire_.pop(i)) {
+                uint32_t k = i & ~kConvEnded;
+                if (k < 1 || k > 2)
+                    continue;
+                conv_free |= 1u << (k - 1);
+                conv_state_[k - 1].store(0, std::memory_order_relaxed);
+                if (!(i & kConvEnded) && conv_tag_[k - 1].token == conv_tok && conv_tag_[k - 1].word == conv_word)
+                    conv_redo = true;
+            }
+            if (!live_tok || !live_mix)
+                return;
+            uint32_t w = mix_word_.load(std::memory_order_acquire);
+            if (w == conv_word && live_tok == conv_tok && !conv_redo)
+                return;
+            uint32_t code = w >> 24, out = code && code <= uint32_t(kEqRates) ? kEqRateList[code - 1] : 0;
+            if (out && out != live_rate && !(conv_free & 3))
+                return;
+            conv_word = w;
+            conv_tok = live_tok;
+            conv_redo = false;
+            if (!out || out == live_rate)
+                return;
+            uint32_t k = conv_free & 1 ? 1 : 2;
+            int64_t t0 = mono_ns();
+            if (!conv(k).setup(live_rate, out)) {
+                fprintf(stderr, "funeos: mix converter %u to %u Hz does not fit, the phone lane stays silent\n",
+                        live_rate, out);
+                return;
+            }
+            conv_tag_[k - 1] = ConvTag{live_tok, live_rate, w};
+            conv_free &= ~(1u << (k - 1));
+            conv_state_[k - 1].store(1, std::memory_order_relaxed);
+            uint32_t old = conv_slot_.exchange(k, std::memory_order_acq_rel);
+            if (old >= 1 && old <= 2) {
+                conv_free |= 1u << (old - 1);
+                conv_state_[old - 1].store(0, std::memory_order_relaxed);
+            }
+            out_w_.wake(WakeCmd);
+            if (debug_.load(std::memory_order_relaxed)) {
+                uint32_t n[3] = {};
+                for (int j = 0; j < 2; j++)
+                    n[std::min<uint32_t>(2, conv_state_[j].load(std::memory_order_relaxed))]++;
+                fprintf(stderr,
+                        "funeos: mix converter %u to %u Hz for live %u in %lld us, free %u published %u active %u\n",
+                        live_rate, out, live_tok, (long long)((mono_ns() - t0) / 1000), n[0], n[1], n[2]);
+            }
+        }
+    };
+    auto idle_wait = [&]() {
+        conv_pass();
+        dec_w_.wait(WakeCmd, second_backstop(), [&]() { return cmd_ready() || conv_due(); });
+    };
     auto room_wait = [&](uint32_t need, uint64_t rate, bool batch) {
+        conv_pass();
         ring_.want_room(need);
         int64_t until = room_backstop(ring_, need, rate);
         if (stalled)
             until = std::min(until, mono_ns() + stream_step_ns());
         dec_w_.wait(WakeCmd | WakeRoom, until,
-                    [&]() { return cmd_ready() || batch_on() != batch || ring_.has_room(need); });
+                    [&]() { return cmd_ready() || conv_due() || batch_on() != batch || ring_.has_room(need); });
         ring_.want_room(0);
     };
     double eqb_load = -1;
     uint32_t eqb_rate = 0;
     int eqb_cls = 0;
     int8_t eqb[kEqOuts] = {};
+    int8_t eqb_mix[kEqOuts] = {};
     auto set_eqb = [&](RecHeader* r, double load) {
         int cls = dsd_class(r->fmt);
         if (load != eqb_load || r->fmt.rate != eqb_rate || cls != eqb_cls) {
@@ -1813,8 +1926,15 @@ void Engine::decode_loop()
             eqb_cls = cls;
             for (int o = 0; o < kEqOuts; o++)
                 eqb[o] = load > 0 ? int8_t(eq_budget(EqOut(o) == EqOut::Pipe, eqb_rate, eqb_cls, load)) : -1;
+            if constexpr (fd::board::kHybrid) {
+                double mix = load + live_cost(eqb_rate);
+                for (int o = 0; o < kEqOuts; o++)
+                    eqb_mix[o] = int8_t(eq_budget(EqOut(o) == EqOut::Pipe, eqb_rate, eqb_cls, mix));
+            }
         }
         memcpy(r->eqb, eqb, sizeof eqb);
+        if constexpr (fd::board::kHybrid)
+            memcpy(r->eqb_mix, eqb_mix, sizeof eqb_mix);
     };
     auto put = [&](RecHeader* r) {
         if (r->frames) {
@@ -1895,6 +2015,8 @@ void Engine::decode_loop()
         r->fmt = PcmFormat{};
         r->frames = 0;
         memset(r->eqb, -1, sizeof r->eqb);
+        if constexpr (fd::board::kHybrid)
+            memset(r->eqb_mix, -1, sizeof r->eqb_mix);
         r->start_frame = 0;
         r->stream = 0;
         r->fresh = 0;
@@ -1957,10 +2079,11 @@ void Engine::decode_loop()
         return ring_.capacity() - uint32_t(mark) + 1;
     };
     auto stream_wait = [&](auto ready) {
+        conv_pass();
         uint32_t room = stall_room();
         ring_.want_room(room);
         dec_w_.wait(WakeCmd | WakeData | WakeRoom, mono_ns() + stream_step_ns(),
-                    [&]() { return ready() || (room && ring_.has_room(room)); });
+                    [&]() { return ready() || conv_due() || (room && ring_.has_room(room)); });
         ring_.want_room(0);
     };
     FnWaiter dwait([&](StreamSource& src, int64_t off, int64_t n) {
@@ -2025,6 +2148,7 @@ void Engine::decode_loop()
     };
     auto live_stop = [&](bool drain) {
         uint32_t tok = std::exchange(live_tok, 0u);
+        live_mix = false;
         if (!tok)
             return 0u;
         LiveCmd e{LiveCmd::End};
@@ -2039,17 +2163,23 @@ void Engine::decode_loop()
         return live_gone_.load(std::memory_order_acquire) == tok ? 0u : tok;
     };
     auto start_live = [&](DecodeCmd& c) {
+        bool mix = fd::board::kHybrid && (c.fmt.pad & kLiveMix);
+        uint32_t was = live_tok, was_gen = live_gen;
+        bool was_mix = was && live_mix;
         live_stop(false);
-        dec.reset();
-        free_sources();
-        pending.on = false;
-        reopen_cur = false;
-        flush_all(false, std::exchange(quieted, false));
-        pace.arm(false);
-        if (held)
-            held_track = UINT32_MAX;
+        if (!mix || (was && !was_mix)) {
+            dec.reset();
+            free_sources();
+            pending.on = false;
+            reopen_cur = false;
+            flush_all(false, std::exchange(quieted, false));
+            pace.arm(false);
+            if (held)
+                held_track = UINT32_MAX;
+        }
         int fd = int(c.index);
-        set_nice(-5);
+        if (!mix)
+            set_nice(-5);
         if (void (*fn)() = live_fn_.load())
             fn();
         live_drops_ = 0;
@@ -2065,6 +2195,21 @@ void Engine::decode_loop()
             lock_range(p, "live ring", live_ring_.data(), live_ring_.capacity());
             lock_range(p, "live resampler", live_rs_.coef(), live_rs_.coef_bytes());
             lock_range(p, "live resampler", live_rs_.buf(), live_rs_.buf_bytes());
+            if constexpr (fd::board::kHybrid) {
+                if (live_rs_.coef() && live_rs_.buf())
+                    live_rs_.setup_servo(c.fmt.rate);
+                if (!mix_in_)
+                    mix_in_ = new (std::nothrow) int32_t[kMaxBlock * 2];
+                if (!mix_out_)
+                    mix_out_ = new (std::nothrow) int32_t[kMaxBlock * 2];
+                for (uint32_t i = 1; i <= 2; i++) {
+                    conv(i).alloc();
+                    lock_range(p, "mix converter", conv(i).coef(), conv(i).coef_bytes());
+                    lock_range(p, "mix converter", conv(i).buf(), conv(i).buf_bytes());
+                }
+                lock_range(p, "mix lane", mix_in_, size_t(kMaxBlock) * 2 * sizeof(int32_t));
+                lock_range(p, "mix lane", mix_out_, size_t(kMaxBlock) * 2 * sizeof(int32_t));
+            }
             live_locked_ = !p.err || (!rt_required_ && !p.null);
             if (!live_locked_) {
                 fprintf(stderr, "funeos: engine lock %s %zu KiB: %s, the live stream ends\n", p.what, p.size >> 10,
@@ -2092,9 +2237,13 @@ void Engine::decode_loop()
         s.end_gen = next_live++;
         s.fmt = c.fmt;
         s.live = c.live;
-        OutputCmd go{OutputCmd::Resume, s.gen, c.key, false, 0};
-        go.order = c.order;
+        OutputCmd go{OutputCmd::Resume, s.gen, c.key, false, mix ? kResumeMix : 0};
+        go.order = mix ? 0 : c.order;
         go.live = c.live;
+        if (mix && was_mix) {
+            go.live_lo = was_gen;
+            go.live_hi = was_gen + 2;
+        }
         while (!dec_out_.push(go) && !quit_)
             sleep_us(1000);
         out_w_.wake(WakeCmd);
@@ -2105,7 +2254,11 @@ void Engine::decode_loop()
             sleep_us(1000);
         live_w_.wake(WakeCmd);
         live_tok = c.key;
-        live_last = true;
+        live_mix = mix;
+        live_gen = s.gen;
+        live_rate = c.fmt.rate;
+        if (!mix)
+            live_last = true;
         uint32_t pend = c.key;
         live_pend_.compare_exchange_strong(pend, 0);
     };
@@ -2555,15 +2708,19 @@ void Engine::decode_loop()
     };
 
     while (!quit_) {
-        if (live_tok && live_gone_.load(std::memory_order_acquire) == live_tok)
+        if (live_tok && live_gone_.load(std::memory_order_acquire) == live_tok) {
             live_tok = 0;
+            live_mix = false;
+        }
+        conv_pass();
         DecodeCmd c;
         while (dec_cmds_.pop(c)) {
             dec_w_.worked();
             done++;
             last_end_ = 0;
             if (c.type == DecodeCmd::Live) {
-                drop_tail();
+                if (!(fd::board::kHybrid && (c.fmt.pad & kLiveMix)))
+                    drop_tail();
                 start_live(c);
                 continue;
             }
@@ -2580,18 +2737,19 @@ void Engine::decode_loop()
             }
             if (c.type == DecodeCmd::Edit)
                 dry = 0;
-            if (live_tok && c.type == DecodeCmd::Play) {
+            bool sole = live_tok && !live_mix;
+            if (sole && c.type == DecodeCmd::Play) {
                 uint32_t t = live_stop(false);
                 flush_all(false, std::exchange(quieted, false));
                 if (t)
                     live_ended(t, LiveEnd::Command, 0);
             }
-            if (live_tok && c.type == DecodeCmd::Edit) {
+            if (sole && c.type == DecodeCmd::Edit) {
                 take(c);
                 cur = c.index;
                 continue;
             }
-            if (live_tok && c.type == DecodeCmd::Extend) {
+            if (sole && c.type == DecodeCmd::Extend) {
                 append(c);
                 continue;
             }
@@ -2615,7 +2773,7 @@ void Engine::decode_loop()
                     prime_drop();
                     pending.on = false;
                     reopen_cur = false;
-                    if (!live_tok)
+                    if (!live_tok || live_mix)
                         flush_all();
                     ra_.close_all();
                     xra_.close_all();
@@ -2629,7 +2787,7 @@ void Engine::decode_loop()
                 if (held) {
                     held = false;
                     held_ = false;
-                    if (!live_tok && held_track < queue.size())
+                    if ((!live_tok || live_mix) && held_track < queue.size())
                         open_track(held_track, held_frame, held_rate, held_moved);
                 }
             } else if (held) {
@@ -2752,7 +2910,7 @@ void Engine::decode_loop()
                     end_pending = false;
                     open_track(cur, 0, 0, true);
                 }
-            } else if (c.type == DecodeCmd::Seek && (live_tok || (c.gen && c.gen < floor_gen))) {
+            } else if (c.type == DecodeCmd::Seek && ((live_tok && !live_mix) || (c.gen && c.gen < floor_gen))) {
                 skipped = true;
             } else if (c.type == DecodeCmd::Seek) {
                 stream_fails = 0;
@@ -2828,7 +2986,7 @@ void Engine::decode_loop()
             if (tail)
                 tail->route(!on);
         }
-        if (pending.on && !dec && !held && !live_tok) {
+        if (pending.on && !dec && !held && (!live_tok || live_mix)) {
             Pending pd = pending;
             open_track(pd.i, pd.at, pd.rate, pd.announce);
             continue;
@@ -2863,7 +3021,7 @@ void Engine::decode_loop()
         cmd_done_.store(done, std::memory_order_release);
         read_kib_ = uint32_t((ra_.bytes_read() + xra_.bytes_read()) >> 10);
         read_calls_ = uint32_t(ra_.reads() + xra_.reads());
-        if (live_tok) {
+        if (live_tok && !live_mix) {
             name_dec(nullptr);
             dec_w_.wait(WakeCmd, second_backstop(),
                         [&]() { return cmd_ready() || live_gone_.load(std::memory_order_acquire) == live_tok; });
@@ -2882,6 +3040,8 @@ void Engine::decode_loop()
             r->fmt = PcmFormat{};
             r->frames = 0;
             memset(r->eqb, -1, sizeof r->eqb);
+            if constexpr (fd::board::kHybrid)
+                memset(r->eqb_mix, -1, sizeof r->eqb_mix);
             r->start_frame = 0;
             r->stream = 0;
             r->fresh = 0;
@@ -3028,8 +3188,9 @@ void Engine::decode_loop()
             uint32_t room = cap - high / 2 - (ring_.used_bytes() - std::min(ring_.used_bytes(), filled));
             int64_t to_low = std::max<int64_t>(int64_t(uint64_t(filled - high / 2) * 1000000000ull / rate), 2000000);
             ring_.want_room(room);
-            dec_w_.wait(WakeCmd | WakeRoom, std::min(hold_until, now + to_low),
-                        [&]() { return cmd_ready() || hold_ms_.load() != hold_seen || ring_.has_room(room); });
+            dec_w_.wait(WakeCmd | WakeRoom, std::min(hold_until, now + to_low), [&]() {
+                return cmd_ready() || conv_due() || hold_ms_.load() != hold_seen || ring_.has_room(room);
+            });
             ring_.want_room(0);
             continue;
         }
@@ -3323,6 +3484,8 @@ void Engine::live_loop()
         r->fmt = PcmFormat{};
         r->frames = 0;
         memset(r->eqb, -1, sizeof r->eqb);
+        if constexpr (fd::board::kHybrid)
+            memset(r->eqb_mix, -1, sizeof r->eqb_mix);
         r->start_frame = 0;
         r->stream = 0;
         r->fresh = 0;
@@ -3411,6 +3574,8 @@ void Engine::live_loop()
             r->gain_q = kUnityGain;
             r->tube = kTubeUntagged;
             memset(r->eqb, -1, sizeof r->eqb);
+            if constexpr (fd::board::kHybrid)
+                memset(r->eqb_mix, -1, sizeof r->eqb_mix);
             r->start_frame = frame;
             r->stream = 0;
             r->fresh = 0;

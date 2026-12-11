@@ -17,6 +17,7 @@ enum class LogCopy { None, Cardfw, Datafw };
 
 struct EqCost {
     double band, pcm, dsd[4], out[5], pipe[5], ldac, budget;
+    double phone = 0;
 };
 
 struct WvCost {

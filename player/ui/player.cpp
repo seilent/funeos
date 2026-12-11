@@ -1289,7 +1289,7 @@ void Player::through_add(Append& a)
     if (eng_ && session_.status() != fa::Session::Status::Stopped) {
         requeue();
     } else if (eng_ && session_.ended() && session_.current_key() == a.tail) {
-        if (!session_.yielded() && !eng_->live_owner() && !eng_->output_held() && !(start_hold_ && start_hold_())) {
+        if (!session_.yielded() && !eng_->sole_owner() && !eng_->output_held() && !(start_hold_ && start_hold_())) {
             start_drop("new");
             session_.play_slot(first, 0, line_hold());
         } else {
@@ -3244,6 +3244,11 @@ void Player::drain()
         }
         if (ev.type == fa::EngineEvent::LiveEnded)
             live_ended_ = ev.token;
+        if (ev.type == fa::EngineEvent::LaneEnded) {
+            lane_ended_ = ev.token;
+            if (ev.delay == fa::LaneOpen)
+                fprintf(stderr, "funeos: open failed: live\n");
+        }
         if (ev.type == fa::EngineEvent::Opened && start_push_us_ >= 0 && start_open_us_ < 0 &&
             ev.at_us >= start_push_us_ && ev.track == start_key_)
             start_open_us_ = ev.at_us;

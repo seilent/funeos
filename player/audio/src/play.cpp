@@ -374,6 +374,7 @@ int main(int argc, char** argv)
                 break;
             case EngineEvent::Ended:
             case EngineEvent::LiveEnded:
+            case EngineEvent::LaneEnded:
             case EngineEvent::LiveDelay:
             case EngineEvent::Decoding:
             case EngineEvent::Buffering:

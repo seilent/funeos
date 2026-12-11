@@ -63,7 +63,7 @@ struct EngineEvent {
     enum Type : uint8_t {
         Opened, OpenFailed, Started, Ended, Decoding, DecodeFailed, ReadFailed, LiveEnded, SinkLost,
         LiveDelay, Buffering, BufferingEnd, StallTimeout, Parked, Drained, Reopened, Retuned, LpaFallback, LpaWake,
-        LpaGuard, LpaDeep, LpaTrace
+        LpaGuard, LpaDeep, LpaTrace, LaneEnded
     } type;
     uint32_t gen = 0;
     uint32_t track = 0;
@@ -381,7 +381,13 @@ struct LiveCmd {
     bool drain = false;
 };
 
-enum DropValue : int { DropTrack = 1, DropKeep = 2 };
+enum DropValue : int { DropTrack = 1, DropKeep = 2, DropLocal = 4 };
+
+constexpr int kResumeMix = 1;
+
+enum class MixLaneId : uint8_t { Local, Live };
+
+enum LaneWhy : uint32_t { LaneOpen, LaneRoute };
 
 class Decoder;
 class RouteSink;
@@ -472,9 +478,12 @@ public:
     static int64_t clock_ns(clockid_t id);
     void hold();
     void reopen();
-    uint32_t live(int fd, const PcmFormat& f, const LiveParams& p);
+    uint32_t live(int fd, const PcmFormat& f, const LiveParams& p, bool mix = false);
     void live_end(uint32_t token);
     uint32_t live_owner() const;
+    uint32_t sole_owner() const;
+    bool live_mixed(uint32_t token) const { return token && live_mix_tok_.load(std::memory_order_acquire) == token; }
+    void set_lane_gain(MixLaneId lane, int32_t q);
     void reroute();
     bool poll(EngineEvent& ev);
     int event_fd() const { return fd::plat::wake_fd(ev_fd_); }
@@ -966,6 +975,46 @@ private:
     {
         return live_put_.load(std::memory_order_acquire) - live_took_.load(std::memory_order_acquire);
     }
+
+    static constexpr uint32_t kMixCoefCap = 20480, kMixSpans = 16, kMixReleaseMs = 100, kConvEnded = 4;
+    struct MixSpan {
+        uint64_t from, to;
+    };
+    struct MixLane {
+        bool on = false, joined = false, wait = false, start = false, ramp_in = false, ended = false, lost = false;
+        bool pcm_live = false, hist = false, first = false, dly_post = false, cap_logged = false, tied = false;
+        bool l_paused = false, l_ramp_in = false, l_silent = false, end_due = false, l_head = false, l_late = false;
+        uint32_t tok = 0, gen = 0, rate = 0, consumed = 0, have = 0, conv = 0, t = 0, cap = 0, planned = 0;
+        uint32_t orate = 0, epoch = 0, pub = 0, splices = 0, end_gen = 0, end_why = 0, pre_ms = 0;
+        uint32_t nspan = 0, peak_l = 0, peak_v = 0, quiet_len = 0;
+        uint64_t settle_to = 0, prime_to = 0, end_at = 0, span_from = 0, clean_at = 0, gap_from = 0;
+        int32_t gain_l = kUnityGain, gain_v = kUnityGain, lim = kUnityGain;
+        int8_t eqb[kEqOuts] = {};
+        LiveParams lp{};
+        LiveServo servo;
+        LiveDelayEma dly;
+        MixSpan span[kMixSpans];
+    };
+    struct ConvTag {
+        uint32_t token = 0, rate = 0, word = 0;
+    };
+    Resampler& conv(uint32_t i) { return i == 1 ? conv_a_ : conv_b_; }
+    inline void mix_block(int32_t* w, uint32_t frames, uint32_t ch);
+
+    std::atomic<uint32_t> live_mix_tok_{0};
+    std::atomic<int32_t> gain_local_{kUnityGain};
+    std::atomic<int32_t> gain_live_{kUnityGain};
+    std::atomic<uint32_t> mix_word_{0};
+    std::atomic<uint32_t> conv_slot_{0};
+    std::atomic<uint32_t> conv_state_[2]{};
+    ConvTag conv_tag_[2];
+    Resampler conv_a_{kMixCoefCap, false, false, true};
+    Resampler conv_b_{kMixCoefCap, false, false, true};
+    SpscQueue<uint32_t, 2> conv_retire_;
+    int32_t* mix_in_ = nullptr;
+    int32_t* mix_out_ = nullptr;
+    int8_t eq_live_[kEqRates][kDsdClasses] = {};
+    MixLane mx_;
 };
 
 constexpr int32_t kXfadeGain = 2 * kUnityGain;

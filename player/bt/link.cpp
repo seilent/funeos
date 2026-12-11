@@ -721,11 +721,14 @@ void BtLink::poll(int64_t now)
             } else if ((player_ && player_->playing()) || engine_->live_owner())
                 engine_->resume();
             stale_loss_ = false;
-        } else if (((w & 0xff) == fa::LostStuck || (w & 0xff) == fa::LostOpen || (w & 0xff) == fa::LostAhead) &&
+        } else if ((engine_->live_mixed(live_token_)
+                        ? (w & 0xff) != fa::LostPipe && (w & 0xff) != fa::LostWait
+                        : (w & 0xff) == fa::LostStuck || (w & 0xff) == fa::LostOpen || (w & 0xff) == fa::LostAhead) &&
                    !live_path_.empty() && engine_->loss_token() == live_token_) {
             const char* why = (w & 0xff) == fa::LostStuck  ? "output stuck"
                               : (w & 0xff) == fa::LostOpen ? "output open failed"
-                                                           : "output ran ahead";
+                              : (w & 0xff) == fa::LostAhead ? "output ran ahead"
+                                                            : fa::lost_why_name(w & 0xff);
             std::string phone = phone_of(live_path_);
             bool spent = phone == lost_.phone;
             lost_ = PhoneNote{phone, status_of(phone), false};
@@ -744,6 +747,8 @@ void BtLink::poll(int64_t now)
                    fa::lost_why_name(w & 0xff), (long long)kBtJackParkMs);
         }
     }
+    if (!live_path_.empty() && player_ && player_->lane_ended(live_token_))
+        end_live(true, "output lane ended", now, false, true);
     if (jack_park_ >= 0 &&
         (live_path_.empty() || engine_->loss_word() != jack_word_ || engine_->live_owner() != live_token_))
         jack_park_ = -1;

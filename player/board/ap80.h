@@ -250,6 +250,7 @@ constexpr int kSaverPhases = 4;
 constexpr int kSaverSlotLeadMs = 0;
 constexpr bool kSaverDropBehind = false;
 constexpr bool kBtCleared = true;
+constexpr bool kHybrid = false;
 constexpr uint32_t kReceiverPeriod = 512;
 constexpr uint32_t kReceiverPeriods = 4;
 constexpr uint32_t kPcmRateMin = 0;

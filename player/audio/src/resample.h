@@ -26,6 +26,15 @@ public:
     static bool fits(uint32_t in_rate, uint32_t out_rate, uint32_t coef_cap);
     bool setup(uint32_t in_rate, uint32_t out_rate);
     bool setup_servo(uint32_t rate);
+    bool servo_at(uint32_t rate)
+    {
+        if (!active_ || !servo_)
+            return false;
+        in_rate_ = out_rate_ = rate;
+        set_drift(0);
+        reset();
+        return true;
+    }
     bool steps(uint32_t& out, uint32_t& in) const;
     void set_drift(int32_t ppb);
     void reset();
@@ -34,6 +43,8 @@ public:
     void cut(uint32_t frames);
     int32_t* window(uint32_t& room);
     uint32_t commit(uint32_t frames, int32_t* out, uint32_t cap);
+    uint32_t preview(uint32_t frames, int32_t* out, uint32_t cap);
+    uint32_t held_peak() const;
 
     bool active() const { return active_; }
     bool servo() const { return servo_; }

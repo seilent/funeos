@@ -54,6 +54,7 @@ struct RecHeader {
     int32_t gain_q;
     int32_t tube;
     int8_t eqb[kEqOuts];
+    int8_t eqb_mix[kEqOuts];
     uint64_t start_frame;
     uint32_t stream;
     uint8_t fresh;
@@ -172,6 +173,52 @@ public:
             t += r->size;
         }
         return n;
+    }
+
+    template <typename Dead>
+    uint32_t peak_ahead(uint32_t skip, uint32_t want, Dead dead, uint32_t& seen, bool& dry) const
+    {
+        uint32_t t = tail_.load(std::memory_order_relaxed);
+        uint32_t h = head_.load(std::memory_order_acquire);
+        uint32_t peak = 0;
+        bool head = true;
+        PcmFormat f{};
+        seen = 0;
+        dry = false;
+        while (seen < want) {
+            if (t == h) {
+                dry = true;
+                break;
+            }
+            const RecHeader* r = reinterpret_cast<const RecHeader*>(buf_ + t % cap_);
+            t += r->size;
+            if (r->kind == REC_PAD)
+                continue;
+            uint32_t from = head ? std::min(skip, r->frames) : 0;
+            head = false;
+            if (dead(r->gen))
+                continue;
+            if (r->kind != REC_DATA || (seen && !joinable(f, r->fmt)))
+                break;
+            f = r->fmt;
+            uint32_t m = std::min(r->frames - from, want - seen);
+            const uint8_t* p = reinterpret_cast<const uint8_t*>(r) + sizeof(RecHeader);
+            p += size_t(from) * frame_bytes(r->fmt);
+            uint32_t n = m * r->fmt.channels, top = 0;
+            if (r->fmt.bytes == 2) {
+                const int16_t* s = reinterpret_cast<const int16_t*>(p);
+                for (uint32_t i = 0; i < n; i++)
+                    top = std::max(top, uint32_t(s[i] < 0 ? -int32_t(s[i]) : s[i]) << 12);
+            } else {
+                const int32_t* s = reinterpret_cast<const int32_t*>(p);
+                for (uint32_t i = 0; i < n; i++)
+                    top = std::max(top, uint32_t((s[i] < 0 ? -int64_t(s[i]) : int64_t(s[i])) >> 4));
+            }
+            uint64_t g = (uint64_t(top) * uint32_t(r->gain_q < 0 ? 0 : r->gain_q)) >> 29;
+            peak = std::max(peak, uint32_t(g > UINT32_MAX ? UINT32_MAX : g));
+            seen += m;
+        }
+        return peak;
     }
 
     const RecHeader* peek()

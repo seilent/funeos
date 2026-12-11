@@ -1,0 +1,117 @@
+From: Pauli Virtanen <pav@iki.fi>
+Date: Sun, 9 Aug 2026 20:42:41 +0300
+Subject: [PATCH] Bluetooth: L2CAP: access chan->conn safely in
+ get/setsockopt
+
+The four L2CAP sockopt functions take the channel lock before the
+socket lock, and L2CAP_CONNINFO and the BT_SECURITY setsockopt treat a
+channel marked deleted as one with no connection. l2cap_conn_del sets
+FLAG_DEL under the channel lock before it deletes the hci_conn, so a
+sockopt that passes the test reads a live hci_conn and hci_dev. Before,
+a sockopt under the socket lock alone could pass the test between the
+channel's teardown and its FLAG_DEL and read a deleted hci_conn's
+hci_dev, and the BT_SECURITY setsockopt could start security on the
+link of a channel its own shutdown had deleted.
+
+CVE: CVE-2026-90093; the kernel CNA record names ca2c4c264986 as its fix
+Upstream: ca2c4c26498643f421d35ffe258fafbd3ed461c3
+Taken from: linux-5.10.y c66cd500ba1a58b3798c468fcc774ed2c8c2ec7d
+ (v5.10.273); no CIP or 4.4.y form
+Dropped: the comment of its l2cap_chan_conn helper
+Changes: the FLAG_DEL tests stay inline in place of the helper, as
+ 0090 put them at the BT_SECURITY getsockopt and the BT_FLUSHABLE
+ setsockopt; this patch adds the two sites 0090 left, L2CAP_CONNINFO
+ with -ENOTCONN and the BT_SECURITY setsockopt, and leaves out the
+ helper's lockdep_assert_held. This tree has no BT_PHY. The rest is
+ the channel lock around the four functions, at this tree's lines
+Needs: 0090, whose kept chan->conn and FLAG_DEL these tests read; it
+ applies on 0098's l2cap_sock.c lines
+---
+diff --git a/net/bluetooth/l2cap_sock.c b/net/bluetooth/l2cap_sock.c
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -407,6 +407,7 @@ static int l2cap_sock_getsockopt_old(str
+ 	if (get_user(len, optlen))
+ 		return -EFAULT;
+ 
++	l2cap_chan_lock(chan);
+ 	lock_sock(sk);
+ 
+ 	switch (optname) {
+@@ -476,6 +477,11 @@ static int l2cap_sock_getsockopt_old(str
+ 			break;
+ 		}
+ 
++		if (!chan->conn || test_bit(FLAG_DEL, &chan->flags)) {
++			err = -ENOTCONN;
++			break;
++		}
++
+ 		memset(&cinfo, 0, sizeof(cinfo));
+ 		cinfo.hci_handle = chan->conn->hcon->handle;
+ 		memcpy(cinfo.dev_class, chan->conn->hcon->dev_class, 3);
+@@ -492,6 +498,7 @@ static int l2cap_sock_getsockopt_old(str
+ 	}
+ 
+ 	release_sock(sk);
++	l2cap_chan_unlock(chan);
+ 	return err;
+ }
+ 
+@@ -515,6 +522,7 @@ static int l2cap_sock_getsockopt(struct
+ 	if (get_user(len, optlen))
+ 		return -EFAULT;
+ 
++	l2cap_chan_lock(chan);
+ 	lock_sock(sk);
+ 
+ 	switch (optname) {
+@@ -612,6 +620,7 @@ static int l2cap_sock_getsockopt(struct
+ 	}
+ 
+ 	release_sock(sk);
++	l2cap_chan_unlock(chan);
+ 	return err;
+ }
+ 
+@@ -642,6 +651,7 @@ static int l2cap_sock_setsockopt_old(str
+ 
+ 	BT_DBG("sk %p", sk);
+ 
++	l2cap_chan_lock(chan);
+ 	lock_sock(sk);
+ 
+ 	switch (optname) {
+@@ -740,6 +750,7 @@ static int l2cap_sock_setsockopt_old(str
+ 	}
+ 
+ 	release_sock(sk);
++	l2cap_chan_unlock(chan);
+ 	return err;
+ }
+ 
+@@ -762,6 +773,7 @@ static int l2cap_sock_setsockopt(struct
+ 	if (level != SOL_BLUETOOTH)
+ 		return -ENOPROTOOPT;
+ 
++	l2cap_chan_lock(chan);
+ 	lock_sock(sk);
+ 
+ 	switch (optname) {
+@@ -789,7 +801,7 @@ static int l2cap_sock_setsockopt(struct
+ 
+ 		chan->sec_level = sec.level;
+ 
+-		if (!chan->conn)
++		if (!chan->conn || test_bit(FLAG_DEL, &chan->flags))
+ 			break;
+ 
+ 		conn = chan->conn;
+@@ -946,6 +958,7 @@ static int l2cap_sock_setsockopt(struct
+ 	}
+ 
+ 	release_sock(sk);
++	l2cap_chan_unlock(chan);
+ 	return err;
+ }
+ 

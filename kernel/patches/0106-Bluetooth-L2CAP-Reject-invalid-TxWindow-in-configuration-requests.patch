@@ -1,0 +1,72 @@
+From: Siwei Zhang <oss@fourdim.xyz>
+Date: Tue, 13 Oct 2026 11:36:35 -0400
+Subject: [PATCH] Bluetooth: L2CAP: Reject invalid TxWindow in configuration
+ requests
+
+l2cap_parse_conf_req answers an ERTM request whose TxWindow is 0 or
+above 63 with an unacceptable parameters result and proposes the
+default window, keeping the parameters of an earlier request, and
+l2cap_seq_list_init refuses a zero size. Before, a peer's zero TxWindow
+reached roundup_pow_of_two(0), whose result is undefined, and a window
+above 63 allowed more unacknowledged frames than 6 bit sequence numbers
+tell apart.
+
+CVE: CVE-2026-99807; the kernel CNA record names c5ebb0245fe9 as its fix
+Upstream: c5ebb0245fe927cf5fa33510a9cb2799c4a2dd01
+Taken from: linux-5.10.y e8885e1db7df5be64e82ef2b953b4a32e8b10e0c
+ (v5.10.275); no CIP or 4.4.y form
+Dropped: the comments it adds in l2cap_seq_list_init and
+ l2cap_parse_conf_req
+Changes: none beyond the dropped comments, the hunks at this tree's
+ lines
+Needs: 0104, whose l2cap_core.c is the base
+---
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -341,6 +341,9 @@ static int l2cap_seq_list_init(struct l2
+ {
+ 	size_t alloc_size, i;
+ 
++	if (!size)
++		return -EINVAL;
++
+ 	/* Allocated size is a power of 2 to map sequence numbers
+ 	 * (which may be up to 14 bits) in to a smaller array that is
+ 	 * sized for the negotiated ERTM transmit windows.
+@@ -3516,18 +3519,27 @@ done:
+ 			break;
+ 
+ 		case L2CAP_MODE_ERTM:
+-			if (!test_bit(CONF_EWS_RECV, &chan->conf_state))
+-				chan->remote_tx_win = rfc.txwin_size;
+-			else
+-				rfc.txwin_size = L2CAP_DEFAULT_TX_WINDOW;
+-
+-			chan->remote_max_tx = rfc.max_transmit;
+-
+ 			size = min_t(u16, le16_to_cpu(rfc.max_pdu_size),
+ 				     chan->conn->mtu - L2CAP_EXT_HDR_SIZE -
+ 				     L2CAP_SDULEN_SIZE - L2CAP_FCS_SIZE);
+ 			rfc.max_pdu_size = cpu_to_le16(size);
+-			chan->remote_mps = size;
++
++			if (!rfc.txwin_size ||
++			    rfc.txwin_size > L2CAP_DEFAULT_TX_WINDOW) {
++				result = L2CAP_CONF_UNACCEPT;
++				clear_bit(CONF_LOC_CONF_PEND, &chan->conf_state);
++				clear_bit(CONF_OUTPUT_DONE, &chan->conf_state);
++				rfc.txwin_size = L2CAP_DEFAULT_TX_WINDOW;
++				remote_efs = 0;
++			} else {
++				if (!test_bit(CONF_EWS_RECV, &chan->conf_state))
++					chan->remote_tx_win = rfc.txwin_size;
++				else
++					rfc.txwin_size = L2CAP_DEFAULT_TX_WINDOW;
++
++				chan->remote_max_tx = rfc.max_transmit;
++				chan->remote_mps = size;
++			}
+ 
+ 			__l2cap_set_ertm_timeouts(chan, &rfc);
+ 

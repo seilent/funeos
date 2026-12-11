@@ -3258,7 +3258,7 @@ mtp_stop() {
 }
 
 rcard() {
-    local dev=$r/dev/mmcblk0p1 i=0 u x y f p rc key= kr=0 cls= ro= h rep=0
+    local dev=$r/dev/mmcblk0p1 i=0 u x y f p rc key= kr=0 cls= ro= h rep=0 why=
     lun_clear
     if lun_set; then
         rrec exported
@@ -3371,19 +3371,21 @@ rcard() {
                 bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "checking the card, keep it in"
                 rm -f "$t/funeos-rescue.fatck"
                 rc=0
-                bounded_for 300 "$r/usr/bin/funeos-fatck" --claim "$dev" --out "$t/funeos-rescue.fatck" || rc=$?
+                bounded_for 310 "$r/usr/bin/funeos-fatck" --claim "$dev" --out "$t/funeos-rescue.fatck" \
+                    --bound 300000 || rc=$?
                 if [ -n "$bleft" ]; then
                     rrec none card check still running
                     return 0
                 fi
-                read -r cls x 2> /dev/null < "$t/funeos-rescue.fatck"
+                { read -r cls x; read -r x why; } 2> /dev/null < "$t/funeos-rescue.fatck"
+                [ "$x" = why ] || why=
                 case $cls in '' | *[!0-9]*) cls=none ;; esac
                 if [ "$cls" = 2 ] &&
                     "$r/usr/bin/funeos-fatck" --repairable "$t/funeos-rescue.fatck" --record "$d/fatcheck.vol"; then
                     rep=1
                 fi
                 [ -z "$key" ] || echo "$key $cls $rep" >> "$t/funeos-rescue.checked"
-                say "card check class $cls, exit $rc"
+                say "card check class $cls, exit $rc${why:+, why $why}"
             fi
             case $cls in
                 2)
@@ -3391,7 +3393,7 @@ rcard() {
                     [ "$rep" != 1 ] || ro="card has errors, START FUNEOS repairs"
                     ;;
                 8) ro="card has errors, check it on a computer" ;;
-                0 | 6)
+                *)
                     if [ -s "$d/fatfix.pend" ]; then
                         if [ -z "$key" ]; then
                             say "no card key, funeos-fatck --key exit $kr, kept as a pending repair"

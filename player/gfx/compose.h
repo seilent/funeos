@@ -216,13 +216,18 @@ template <class F = LiveF, class L = LiveL> struct GroundRunT {
 
     GroundRunT(uint32_t k, uint32_t g, bool kd) : key(k), ground(g), keyed(kd) {}
 };
+struct InkGroups;
+constexpr int kGroundLanes = 8;
+constexpr int ground_lane_ints(int w) { return w + 1 + 5 * ((w + 3) / 4 + 2); }
 template <class F = LiveF, class L = LiveL> struct GroundBandT {
     SurfaceT<F, L> s{};
     const uint8_t* mask = nullptr;
     Rect src, clip;
     const int* map_x = nullptr;
     const int* map_y = nullptr;
-    uint32_t key = 0;
+    InkGroups* groups = nullptr;
+    int* scratch = nullptr;
+    uint32_t key = 0, base = 0;
     int a = 0;
 };
 struct GroundRunCount {
@@ -230,7 +235,7 @@ struct GroundRunCount {
 };
 template <class F = LiveF, class L = LiveL>
 GroundRunCount ground_run(const SurfaceT<F, L>& dst, Rect clip, const GroundRunT<F, L>& g,
-                          const GroundBandT<F, L>* band = nullptr);
+                          const GroundBandT<F, L>* bands = nullptr, int nb = 0);
 struct InkGroups {
     const void* px = nullptr;
     const uint8_t* mask = nullptr;

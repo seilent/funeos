@@ -431,19 +431,26 @@ const TurnCol* turn_of(FrameScratch& sc, const Xform& xf, int w, int h, int x0, 
     return sc.turns[0].cols.data();
 }
 
-void maps_of(FrameScratch& sc, fx scale, fx tx, fx ty, int w, int h)
+bool maps_held(const FrameScratch& sc, fx scale, fx tx, fx ty, int w, int h, bool second)
 {
-    if (sc.map_x.size() != (size_t)w || sc.map_y.size() != (size_t)h || sc.map_scale != scale || sc.map_x0 != tx ||
-        sc.map_y0 != ty) {
-        sc.map_x.resize((size_t)w);
-        sc.map_y.resize((size_t)h);
-        scale_taps(sc.map_x.data(), w, tx, scale);
-        scale_taps(sc.map_y.data(), h, ty, scale);
-        sc.map_scale = scale;
-        sc.map_x0 = tx;
-        sc.map_y0 = ty;
-        sc.map_builds++;
-    }
+    const std::vector<int>&mx = second ? sc.map2_x : sc.map_x, &my = second ? sc.map2_y : sc.map_y;
+    return mx.size() == (size_t)w && my.size() == (size_t)h && (second ? sc.map2_scale : sc.map_scale) == scale &&
+           (second ? sc.map2_x0 : sc.map_x0) == tx && (second ? sc.map2_y0 : sc.map_y0) == ty;
+}
+
+void maps_of(FrameScratch& sc, fx scale, fx tx, fx ty, int w, int h, bool second = false)
+{
+    if (maps_held(sc, scale, tx, ty, w, h, second))
+        return;
+    std::vector<int>&mx = second ? sc.map2_x : sc.map_x, &my = second ? sc.map2_y : sc.map_y;
+    mx.resize((size_t)w);
+    my.resize((size_t)h);
+    scale_taps(mx.data(), w, tx, scale);
+    scale_taps(my.data(), h, ty, scale);
+    (second ? sc.map2_scale : sc.map_scale) = scale;
+    (second ? sc.map2_x0 : sc.map_x0) = tx;
+    (second ? sc.map2_y0 : sc.map_y0) = ty;
+    sc.map_builds++;
 }
 
 bool hom_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c)
@@ -905,8 +912,8 @@ struct Plan {
     bool on = false, ground = true, cover = false, cols = false, fuse = false, under = false, own = false,
          strips = false, fold = false, bound = false, page = false;
     int lead = 0, l0 = -1, l1 = -1, b0 = -1, b1 = -1, k0 = -1, k1 = -1, ox0 = 0, ox1 = 0, m0 = -1, m1 = -1;
-    int q0 = -1, q1 = -1, w = -1, wy0 = 0, wy1 = 0;
-    LayerRef ll, bl, ql[2], wl;
+    int q0 = -1, q1 = -1, nw = 0, w[kGroundLanes] = {}, wy0[kGroundLanes] = {}, wy1[kGroundLanes] = {};
+    LayerRef ll, bl, ql[2], wl[kGroundLanes];
     const FrameInk *lt = nullptr, *bt = nullptr;
     BackdropProgram mix;
     Rect mix_r[kMixRects];
@@ -1216,6 +1223,13 @@ bool zoom_op(const Op& o, const LayerRef& l)
 {
     return o.part && o.sample == Sample::Nearest && o.blend == Blend::Over && !o.xf.hom && !o.xf.swivel &&
            o.xf.angle == 0 && o.xf.scale > 0 && l.fmt == LayerFmt::Masked && l.mask;
+}
+
+bool maps_part(const Op& q, const LayerRef& l)
+{
+    const Xform& xf = q.xf;
+    return q.part && !q.copy && !toned(q) && q.sample == Sample::Nearest && !xf.hom && !xf.swivel && xf.angle == 0 &&
+           xf.scale > 0 && l.keyed && l.fmt == LayerFmt::Masked && l.mask;
 }
 
 bool slide_op(const Op& o, const LayerRef& l)
@@ -1631,32 +1645,46 @@ void plan_run(const Frame& f, const FrameSources& src, const FrameScratch& sc, c
     pl.bound = n == 2 && sc.bound && std::is_same_v<LiveF, R565> &&
                keyed_cover(f.ops[first], pl.ql[0], full, f.ground) &&
                keyed_cover(f.ops[first + 1], pl.ql[1], full, f.ground);
-    int w = pl.q1;
-    while (w < f.n && top[w] && f.ops[w].kind != OpKind::Group && !f.ops[w].join)
-        w++;
-    if (!pl.bound || w >= f.n || !top[w] || !f.ops[w].join || f.ops[w].kind != OpKind::Quad ||
-        !src.layer(f.ops[w].layer, pl.wl) || !zoom_op(f.ops[w], pl.wl))
+    if (!pl.bound)
         return;
-    Rect b = geom(f.ops[w]).intersect(full);
-    int y0 = b.y0, y1 = b.y1;
-    for (int i = pl.q1; i < w && y0 < y1; i++) {
-        Rect r = op_bounds(f.ops[i]).intersect(full);
-        if (r.empty() || r.y1 <= y0 || r.y0 >= y1)
+    fx keys[2][3] = {};
+    int nk = 0;
+    for (int w = pl.q1; w < f.n && top[w] && f.ops[w].kind != OpKind::Group && pl.nw < kGroundLanes; w++) {
+        const Op& o = f.ops[w];
+        LayerRef l;
+        if (!o.join || o.kind != OpKind::Quad || o.blend != Blend::Over || alpha5(o.a) == 0 || !src.layer(o.layer, l) ||
+            !maps_part(o, l))
             continue;
-        if (r.y0 <= y0)
-            y0 = r.y1;
-        else if (r.y1 >= y1)
-            y1 = r.y0;
-        else if (r.y0 - y0 >= y1 - r.y1)
-            y1 = r.y0;
-        else
-            y0 = r.y1;
+        fx key[3] = {o.xf.scale, o.xf.x + o.xf.scale * l.ox, o.xf.y + o.xf.scale * l.oy};
+        int mk = 0;
+        while (mk < nk && !std::equal(key, key + 3, keys[mk]))
+            mk++;
+        if (mk == 2)
+            continue;
+        Rect b = geom(o).intersect(full);
+        int y0 = b.y0, y1 = b.y1;
+        for (int i = pl.q1; i < w && y0 < y1; i++) {
+            Rect r = op_bounds(f.ops[i]).intersect(full);
+            if (r.empty() || r.y1 <= y0 || r.y0 >= y1 || r.x1 <= b.x0 || r.x0 >= b.x1)
+                continue;
+            if (r.y0 <= y0)
+                y0 = r.y1;
+            else if (r.y1 >= y1)
+                y1 = r.y0;
+            else if (r.y0 - y0 >= y1 - r.y1)
+                y1 = r.y0;
+            else
+                y0 = r.y1;
+        }
+        if (y0 >= y1)
+            continue;
+        if (mk == nk)
+            std::copy(key, key + 3, keys[nk++]);
+        pl.w[pl.nw] = w;
+        pl.wy0[pl.nw] = y0;
+        pl.wy1[pl.nw] = y1;
+        pl.wl[pl.nw++] = l;
     }
-    if (y0 >= y1)
-        return;
-    pl.w = w;
-    pl.wy0 = y0;
-    pl.wy1 = y1;
 }
 
 bool cover_quad(const Op& q, const LayerRef& l)
@@ -2002,22 +2030,45 @@ void run_draw(const Plan& pl, const Frame& f, Tgt& t, FrameScratch& sc)
         g.flat = flat_of(sc, pl.ql[0]);
     g.bound = pl.bound;
     g.five = f.flags & kFrameFive;
-    GroundBandT<LiveF, LiveL> b;
-    if (pl.w >= 0) {
-        const Op& o = f.ops[pl.w];
-        const LayerRef& l = pl.wl;
+    GroundBandT<LiveF, LiveL> b[kGroundLanes];
+    fx key[kGroundLanes][3];
+    size_t need = 0;
+    bool flip = false;
+    for (int k = 0; k < pl.nw; k++) {
+        const Op& o = f.ops[pl.w[k]];
+        const LayerRef& l = pl.wl[k];
         Rect s = o.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
-        maps_of(sc, o.xf.scale, o.xf.x + o.xf.scale * l.ox, o.xf.y + o.xf.scale * l.oy, t.s.w, t.s.h);
-        b.s = l.s;
-        b.mask = l.mask;
-        b.src = Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy};
-        b.clip = o.clip.intersect(kScreen).intersect(c).intersect(Rect{kNoClip.x0, pl.wy0, kNoClip.x1, pl.wy1});
-        b.map_x = sc.map_x.data();
-        b.map_y = sc.map_y.data();
-        b.key = l.key;
-        b.a = o.a;
+        b[k].src = Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy};
+        need += (size_t)ground_lane_ints(std::max(b[k].src.x1 - b[k].src.x0, 0));
+        key[k][0] = o.xf.scale;
+        key[k][1] = o.xf.x + o.xf.scale * l.ox;
+        key[k][2] = o.xf.y + o.xf.scale * l.oy;
+        bool other = !std::equal(key[k], key[k] + 3, key[0]);
+        flip = flip || maps_held(sc, key[k][0], key[k][1], key[k][2], t.s.w, t.s.h, !other);
     }
-    GroundRunCount n = ground_run(t.s, c, g, pl.w >= 0 ? &b : nullptr);
+    if (sc.lane_at.size() < need)
+        sc.lane_at.resize(need);
+    int* at = sc.lane_at.data();
+    InkGroups* ig = pl.nw ? groups_of(sc, pl.wl[0]) : nullptr;
+    for (int k = 0; k < pl.nw; k++) {
+        const Op& o = f.ops[pl.w[k]];
+        const LayerRef& l = pl.wl[k];
+        bool second = !std::equal(key[k], key[k] + 3, key[0]) != flip;
+        maps_of(sc, key[k][0], key[k][1], key[k][2], t.s.w, t.s.h, second);
+        b[k].s = l.s;
+        b[k].mask = l.mask;
+        b[k].clip =
+            o.clip.intersect(kScreen).intersect(c).intersect(Rect{kNoClip.x0, pl.wy0[k], kNoClip.x1, pl.wy1[k]});
+        b[k].map_x = (second ? sc.map2_x : sc.map_x).data();
+        b[k].map_y = (second ? sc.map2_y : sc.map_y).data();
+        b[k].groups = ig && ig->same(l.s.px, l.mask, l.s.w, l.s.h, l.s.stride) ? ig : nullptr;
+        b[k].scratch = at;
+        b[k].key = l.key;
+        b[k].base = f.ground;
+        b[k].a = o.a;
+        at += ground_lane_ints(std::max(b[k].src.x1 - b[k].src.x0, 0));
+    }
+    GroundRunCount n = ground_run(t.s, c, g, b, pl.nw);
     sc.run_rows += (uint32_t)(c.y1 - c.y0);
     sc.mixed_rows += n.mixed;
     sc.joined_rows += n.joined;
@@ -2559,10 +2610,13 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             continue;
         }
         Rect oc = shift(o.clip, dx, dy).intersect(clip);
-        if (pl && i == pl->w) {
+        int wk = 0;
+        while (pl && wk < pl->nw && pl->w[wk] != i)
+            wk++;
+        if (pl && wk < pl->nw) {
             prof::Scope pw(prof::FrameRows);
-            for (Rect r : {Rect{kNoClip.x0, kNoClip.y0, kNoClip.x1, pl->wy0},
-                           Rect{kNoClip.x0, pl->wy1, kNoClip.x1, kNoClip.y1}})
+            for (Rect r : {Rect{kNoClip.x0, kNoClip.y0, kNoClip.x1, pl->wy0[wk]},
+                           Rect{kNoClip.x0, pl->wy1[wk], kNoClip.x1, kNoClip.y1}})
                 if (!oc.intersect(r).empty())
                     quad_rows(f, o, t, oc.intersect(r), src, sc, ok, nullptr);
             continue;
@@ -2941,7 +2995,9 @@ size_t FrameScratch::bytes() const
                    sizeof(TurnCol) +
                leave_idx.capacity() + part_rows.r16.capacity() * sizeof(PartRow<uint16_t>) +
                part_rows.r32.capacity() * sizeof(PartRow<uint32_t>) +
-               (map_x.capacity() + map_y.capacity() + over_x.capacity() + over_y.capacity()) * sizeof(int) +
+               (map_x.capacity() + map_y.capacity() + map2_x.capacity() + map2_y.capacity() + lane_at.capacity() +
+                over_x.capacity() + over_y.capacity()) *
+                   sizeof(int) +
                scrim.capacity() * sizeof(Pix) + scrim_rows.capacity() + skip.capacity() * sizeof(ColSpan);
     for (const KeptRows& k : rows)
         n += k.rows.capacity() * sizeof(WarpRow);
@@ -3005,12 +3061,16 @@ void FrameScratch::release()
     std::vector<ColSpan>().swap(skip);
     std::vector<int>().swap(map_x);
     std::vector<int>().swap(map_y);
+    std::vector<int>().swap(map2_x);
+    std::vector<int>().swap(map2_y);
+    std::vector<int>().swap(lane_at);
     std::vector<int>().swap(over_x);
     std::vector<int>().swap(over_y);
     drop_scrim();
     drop_flat();
     inked = Inked{};
     map_scale = 0;
+    map2_scale = 0;
     mip.reset();
     lin.reset();
     mv_rows.reset();
@@ -3052,7 +3112,7 @@ template <class F> void FrameScratch::each_vec(F&& f)
     f(part_rows.r16);
     f(part_rows.r32);
     f(skip);
-    for (auto* v : {&map_x, &map_y, &over_x, &over_y})
+    for (auto* v : {&map_x, &map_y, &map2_x, &map2_y, &lane_at, &over_x, &over_y})
         f(*v);
     for (auto* v : {&inked.x0, &inked.x1, &col_q, &col_y0, &col_y1})
         f(*v);
@@ -4008,17 +4068,6 @@ bool frame_draw_ops(const Frame& f, int i0, int i1, Canvas& c, const FrameSource
     bool ok = true;
     draw_range(f, i0, std::min(i1, f.n), t, 0, 0, kScreen, src, sc, 0, 0, -1, ok, nullptr);
     return ok;
-}
-
-namespace {
-
-bool maps_part(const Op& q, const LayerRef& l)
-{
-    const Xform& xf = q.xf;
-    return q.part && !q.copy && !toned(q) && q.sample == Sample::Nearest && !xf.hom && !xf.swivel && xf.angle == 0 &&
-           xf.scale > 0 && l.keyed && l.fmt == LayerFmt::Masked && l.mask;
-}
-
 }
 
 int frame_warm_rows(const Frame& f, const FrameSources& src, FrameScratch& sc)

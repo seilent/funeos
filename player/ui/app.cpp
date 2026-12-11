@@ -13103,7 +13103,7 @@ void App::np_zoom_ops(Frame& f, const NpParts& q, int64_t e)
             o->xf = i == NowPlaying::kPartArt || i == NowPlaying::kPartBar ? art : page;
             o->a = a;
             o->part = true;
-            o->join = i == NowPlaying::kPartArt;
+            o->join = true;
         }
     }
 }

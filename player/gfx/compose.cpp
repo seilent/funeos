@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <new>
 #include <type_traits>
 #include <vector>
 
@@ -324,7 +325,6 @@ bool group_mask(const uint8_t* m, int x, int lw, bool aligned)
     return false;
 }
 
-[[gnu::section(".saverstart.ink_span")]]
 void ink_span(const uint8_t* m, int a, int b, int& f0, int& f1)
 {
     while (a < b && !m[a] && ((uintptr_t)(m + a) & 3))
@@ -545,32 +545,20 @@ int bit_next(const uint32_t* w, int g, int g1, bool set)
     return g1;
 }
 
-template <class F, class Px>
-void masked_rows(const SurfaceT<F, Rows>& layer, const uint8_t* mask, const SurfaceT<F, Rows>& dst, const int* sx,
-                 const int* sy, int xa, int xb, int ya, int yb, Px px, const MapsForms* fm)
-{
-    using T = typename F::T;
-    int e0 = sx[xa], e1 = sx[xb - 1] + 1;
-    bool flat = true, scan = e1 - e0 <= kMaxDim;
-    for (int x = xa + 1; x < xb; x++) {
-        flat = flat && sx[x] == sx[x - 1] + 1;
-        scan = scan && sx[x] >= sx[x - 1];
-    }
-    int ox = sx[xa] - xa, lo[kMaxDim + 1], runs[kMaxDim / 2 + 8], seg[3 * (kMaxDim / 4 + 8)];
-    if (scan)
-        for (int e = e0, x = xa; e <= e1; e++) {
-            while (x < xb && sx[x] < e)
-                x++;
-            lo[e - e0] = x;
-        }
-    InkGroups* ig = fm && scan ? fm->groups : nullptr;
-    bool rep = fm && fm->repeat;
-    int nr = 0, ns = 0, last = INT32_MIN, seen = 0, g0 = e0 >> 2, g1 = (e1 + 3) >> 2;
+struct InkSegs {
+    int* lo = nullptr;
+    int* runs = nullptr;
+    int* seg = nullptr;
+    InkGroups* ig = nullptr;
+    int xa = 0, xb = 0, e0 = 0, e1 = 0, lw = 0, ns = 0, seen = 0;
     long inked = 0;
-    uint32_t r_in = 0, r_solid = 0, r_skip = 0;
-    MapsTally t;
-    PairMemo c;
-    auto put = [&](int a, int b, int kind) {
+    bool flat = false, scan = false, solid = false;
+    uint32_t in = 0, sol = 0, skip = 0, builds = 0;
+
+    void begin(const int* sx, int a, int b);
+    void row(const uint8_t* m, int j);
+    [[gnu::always_inline]] void put(int a, int b, int kind)
+    {
         int x0 = lo[a - e0], x1 = lo[b - e0];
         if (x0 >= x1)
             return;
@@ -578,9 +566,99 @@ void masked_rows(const SurfaceT<F, Rows>& layer, const uint8_t* mask, const Surf
         seg[3 * ns + 1] = x1;
         seg[3 * ns + 2] = kind;
         ns++;
-        r_in += (uint32_t)(x1 - x0);
-        r_solid += kind ? (uint32_t)(x1 - x0) : 0;
-    };
+        in += (uint32_t)(x1 - x0);
+        sol += kind ? (uint32_t)(x1 - x0) : 0;
+    }
+};
+
+[[gnu::section(".saverstart.segs_begin")]]
+void InkSegs::begin(const int* sx, int a, int b)
+{
+    xa = a;
+    xb = b;
+    e0 = sx[xa];
+    e1 = sx[xb - 1] + 1;
+    flat = true;
+    scan = e1 - e0 <= kMaxDim;
+    for (int x = xa + 1; x < xb; x++) {
+        flat = flat && sx[x] == sx[x - 1] + 1;
+        scan = scan && sx[x] >= sx[x - 1];
+    }
+    if (scan)
+        for (int e = e0, x = xa; e <= e1; e++) {
+            while (x < xb && sx[x] < e)
+                x++;
+            lo[e - e0] = x;
+        }
+}
+
+[[gnu::section(".saverstart.segs_row")]]
+void InkSegs::row(const uint8_t* m, int j)
+{
+    int g0 = e0 >> 2, g1 = (e1 + 3) >> 2;
+    ns = 0;
+    in = sol = skip = 0;
+    if (ig) {
+        if (!ig->built[(size_t)j]) {
+            ink_groups_row(*ig, j);
+            builds++;
+        }
+        const uint32_t *ink = ig->ink(j), *full = ig->solid(j);
+        int got = 0;
+        for (int g = bit_next(ink, g0, g1, true); g < g1;) {
+            int e = bit_next(ink, g, g1, false);
+            got += e - g;
+            for (int k = g; k < e;) {
+                bool s = full[k >> 5] >> (k & 31) & 1;
+                int n = bit_next(full, k, e, !s);
+                put(std::max(4 * k, e0), std::min(4 * n, e1), solid && s ? 1 : 0);
+                k = n;
+            }
+            g = bit_next(ink, e, g1, true);
+        }
+        skip = (uint32_t)(g1 - g0 - got);
+    } else if (scan) {
+        int nr = ink_groups<uint16_t>(nullptr, m, 0, e0, e1, lw, runs);
+        if (seen < 8) {
+            for (int k = 0; k < nr; k++)
+                inked += runs[2 * k + 1] - runs[2 * k];
+            if (++seen == 8 && inked * 4 > 3L * 8 * (e1 - e0))
+                scan = false;
+        }
+        int got = 0;
+        for (int k = 0; scan && k < nr; k++) {
+            put(runs[2 * k], runs[2 * k + 1], 0);
+            got += ((runs[2 * k + 1] - 1) >> 2) - (runs[2 * k] >> 2) + 1;
+        }
+        skip = scan ? (uint32_t)(g1 - g0 - got) : 0;
+    }
+    if (!scan) {
+        seg[0] = xa;
+        seg[1] = xb;
+        seg[2] = 0;
+        ns = 1;
+        in = (uint32_t)(xb - xa);
+    }
+}
+
+template <class F, class Px>
+void masked_rows(const SurfaceT<F, Rows>& layer, const uint8_t* mask, const SurfaceT<F, Rows>& dst, const int* sx,
+                 const int* sy, int xa, int xb, int ya, int yb, Px px, const MapsForms* fm)
+{
+    using T = typename F::T;
+    int ox = sx[xa] - xa, lo[kMaxDim + 1], runs[kMaxDim / 2 + 8], seg[3 * (kMaxDim / 4 + 8)];
+    InkSegs ks;
+    ks.lo = lo;
+    ks.runs = runs;
+    ks.seg = seg;
+    ks.lw = layer.w;
+    ks.solid = std::is_same_v<F, R565>;
+    ks.begin(sx, xa, xb);
+    ks.ig = fm && ks.scan ? fm->groups : nullptr;
+    bool flat = ks.flat, rep = fm && fm->repeat;
+    int ns = 0, last = INT32_MIN;
+    MapsTally t;
+    PairMemo c;
     auto solid = [&](auto* d, const auto* l, int x0, int x1) {
         if constexpr (std::is_same_v<F, R565>) {
             int a = px.a, a5 = px.o5.a5;
@@ -628,49 +706,8 @@ void masked_rows(const SurfaceT<F, Rows>& layer, const uint8_t* mask, const Surf
         T* d = dst.row(y);
         if (j != last) {
             last = j;
-            ns = 0;
-            r_in = r_solid = r_skip = 0;
-            if (ig) {
-                if (!ig->built[(size_t)j]) {
-                    ink_groups_row(*ig, j);
-                    t.builds++;
-                }
-                const uint32_t *ink = ig->ink(j), *sol = ig->solid(j);
-                int got = 0;
-                for (int g = bit_next(ink, g0, g1, true); g < g1;) {
-                    int e = bit_next(ink, g, g1, false);
-                    got += e - g;
-                    for (int k = g; k < e;) {
-                        bool s = sol[k >> 5] >> (k & 31) & 1;
-                        int n = bit_next(sol, k, e, !s);
-                        put(std::max(4 * k, e0), std::min(4 * n, e1), std::is_same_v<F, R565> && s ? 1 : 0);
-                        k = n;
-                    }
-                    g = bit_next(ink, e, g1, true);
-                }
-                r_skip = (uint32_t)(g1 - g0 - got);
-            } else if (scan) {
-                nr = ink_groups<T>(nullptr, m, T{}, e0, e1, layer.w, runs);
-                if (seen < 8) {
-                    for (int k = 0; k < nr; k++)
-                        inked += runs[2 * k + 1] - runs[2 * k];
-                    if (++seen == 8 && inked * 4 > 3L * 8 * (e1 - e0))
-                        scan = false;
-                }
-                int got = 0;
-                for (int k = 0; scan && k < nr; k++) {
-                    put(runs[2 * k], runs[2 * k + 1], 0);
-                    got += ((runs[2 * k + 1] - 1) >> 2) - (runs[2 * k] >> 2) + 1;
-                }
-                r_skip = scan ? (uint32_t)(g1 - g0 - got) : 0;
-            }
-            if (!scan) {
-                seg[0] = xa;
-                seg[1] = xb;
-                seg[2] = 0;
-                ns = 1;
-                r_in = (uint32_t)(xb - xa);
-            }
+            ks.row(m, j);
+            ns = ks.ns;
         }
         bool twin = rep && ns && y + 1 < yb && sy[y + 1] == j && same(d, dst.row(y + 1));
         for (int k = 0; k < ns; k++) {
@@ -682,11 +719,11 @@ void masked_rows(const SurfaceT<F, Rows>& layer, const uint8_t* mask, const Surf
             }
             span(d, l, m, seg[3 * k], seg[3 * k + 1]);
         }
-        t.rows += ig != nullptr;
-        t.inked += r_in;
-        t.solid += r_solid;
-        t.mixed += ig ? r_in - r_solid : 0;
-        t.skipped += r_skip;
+        t.rows += ks.ig != nullptr;
+        t.inked += ks.in;
+        t.solid += ks.sol;
+        t.mixed += ks.ig ? ks.in - ks.sol : 0;
+        t.skipped += ks.skip;
         if (twin) {
             T* e = dst.row(y + 1);
             for (int k = 0; k < ns; k++)
@@ -695,6 +732,7 @@ void masked_rows(const SurfaceT<F, Rows>& layer, const uint8_t* mask, const Surf
             y++;
         }
     }
+    t.builds = ks.builds;
     if (fm && fm->tally) {
         MapsTally& o = *fm->tally;
         o.rows += t.rows;
@@ -3399,7 +3437,10 @@ struct Join565 {
     const uint16_t* v = nullptr;
     const uint8_t* m = nullptr;
 
-    Join565(const Mix565& all, const Mix565& under, uint32_t key, int a) : j(all), jf(under), mp(key, a, true) {}
+    Join565(const Mix565& all, const Mix565& under, uint32_t key, int a, uint32_t base, BaseTab* own)
+        : j(all), jf(under), mp(key, a, true, base, own)
+    {
+    }
     template <bool Keyed>
     [[gnu::always_inline]] uint16_t one(Run565& k, MaskedPx<R565>& px, uint16_t g1, uint16_t g2, int x)
     {
@@ -3527,21 +3568,6 @@ struct SplitJoin {
     }
 };
 
-void solid_span(const uint8_t* m, int a, int b, int& f0, int& f1)
-{
-    while (a < b && m[a] != 255)
-        a++;
-    f0 = a;
-    while (a < b && m[a] == 255 && ((uintptr_t)(m + a) & 3))
-        a++;
-    if (a < b && m[a] == 255)
-        while (a + 4 <= b && *(const PixPair*)(m + a) == 0xFFFFFFFFu)
-            a += 4;
-    while (a < b && m[a] == 255)
-        a++;
-    f1 = a;
-}
-
 [[gnu::section(".saverstart.split_seg")]]
 void split_seg(uint16_t* d, const uint16_t* p, const uint16_t* q, int x, int x1, Split5 k)
 {
@@ -3568,53 +3594,88 @@ void split_seg(uint16_t* d, const uint16_t* p, const uint16_t* q, int x, int x1,
         d[x] = k.one(p[x], q[x]);
 }
 
-[[gnu::section(".saverstart.split_edge")]]
-void split_edge(uint16_t* d, const uint16_t* p, const uint16_t* q, int x, int x1, SplitJoin j, MaskedPx<R565>& px)
-{
-    if (x < x1 && ((uintptr_t)(d + x) & 2)) {
-        d[x] = j.one(p[x], q[x], x, px);
-        x++;
-    }
-    for (; x + 1 < x1; x += 2) {
-        int s0 = j.mx[x], s1 = j.mx[x + 1];
-        if (!j.m[s0] && !j.m[s1]) {
-            *(PixPair*)(d + x) = j.k.pair(*(const PixPair*)(p + x), *(const PixPair*)(q + x));
-            continue;
-        }
-        if (j.m[s0] != 255 || j.m[s1] != 255) {
-            d[x] = j.one(p[x], q[x], x, px);
-            d[x + 1] = j.one(p[x + 1], q[x + 1], x + 1, px);
-            continue;
-        }
-        *(PixPair*)(d + x) = j.full(*(const PixPair*)(p + x), *(const PixPair*)(q + x), s0, s1);
-    }
-    if (x < x1)
-        d[x] = j.one(p[x], q[x], x, px);
-}
-
-void split_join(uint16_t* d, const uint16_t* p, const uint16_t* q, int x, int x1, int j0, int j1, SplitJoin j,
+[[gnu::section(".saverstart.split_lane")]]
+void split_lane(uint16_t* d, const uint16_t* p, const uint16_t* q, const int* seg, int ns, SplitJoin j,
                 MaskedPx<R565>& px)
 {
-    if (odd_pair(d + x, p + x, q + x)) {
-        for (; x < x1; x++)
+    if (odd_pair(d, p, q)) {
+        for (int x = seg[0], x1 = seg[3 * ns - 2]; x < x1; x++)
             d[x] = j.one(p[x], q[x], x, px);
         return;
     }
-    if ((uintptr_t)(d + j0) & 2)
-        j0++;
-    if ((uintptr_t)(d + j1) & 2)
-        j1--;
-    if (j0 >= j1)
-        j0 = j1 = x1;
-    split_edge(d, p, q, x, j0, j, px);
-    for (int i = j0; i < j1; i += 2)
-        *(PixPair*)(d + i) = j.full(*(const PixPair*)(p + i), *(const PixPair*)(q + i), j.mx[i], j.mx[i + 1]);
-    split_edge(d, p, q, j1, x1, j, px);
+    for (int x = seg[0]; ns > 0; ns--, seg += 3) {
+        int x1 = seg[0];
+        if (x < x1 && ((uintptr_t)(d + x) & 2)) {
+            d[x] = j.k.one(p[x], q[x]);
+            x++;
+        }
+        for (; x + 1 < x1; x += 2)
+            *(PixPair*)(d + x) = j.k.pair(*(const PixPair*)(p + x), *(const PixPair*)(q + x));
+        if (x < x1)
+            d[x] = j.k.one(p[x], q[x]);
+        x = x1;
+        x1 = seg[1];
+        if (x < x1 && ((uintptr_t)(d + x) & 2)) {
+            d[x] = j.one(p[x], q[x], x, px);
+            x++;
+        }
+        if (seg[2]) {
+            for (; x + 1 < x1; x += 2)
+                *(PixPair*)(d + x) =
+                    j.full(*(const PixPair*)(p + x), *(const PixPair*)(q + x), j.mx[x], j.mx[x + 1]);
+        } else {
+            for (; x + 1 < x1; x += 2) {
+                int s0 = j.mx[x], s1 = j.mx[x + 1];
+                if (!j.m[s0] && !j.m[s1]) {
+                    *(PixPair*)(d + x) = j.k.pair(*(const PixPair*)(p + x), *(const PixPair*)(q + x));
+                    continue;
+                }
+                if (j.m[s0] != 255 || j.m[s1] != 255) {
+                    d[x] = j.one(p[x], q[x], x, px);
+                    d[x + 1] = j.one(p[x + 1], q[x + 1], x + 1, px);
+                    continue;
+                }
+                *(PixPair*)(d + x) = j.full(*(const PixPair*)(p + x), *(const PixPair*)(q + x), s0, s1);
+            }
+        }
+        if (x < x1) {
+            d[x] = j.one(p[x], q[x], x, px);
+            x++;
+        }
+    }
 }
+
+struct Lane565 {
+    const GroundBandT<R565, Rows>* b = nullptr;
+    BaseTab tab;
+    Flat5Memo fl;
+    Join565 jn{Mix565(0, 0, 0, 0, 0), Mix565(0, 0, 0, 0, 0), 0, 0, 0, nullptr};
+    SplitJoin sj{Split5{0}, Split5{0}, Mix565(0, 0, 0, 0, 0)};
+    InkSegs ks;
+    int ya = 0, yb = 0, sy = -1;
+
+    [[gnu::always_inline]] bool at(int y)
+    {
+        int j = b->map_y[y];
+        sj.v = jn.v = b->s.row(j);
+        sj.m = jn.m = b->mask + b->s.row_at(j);
+        if (j != sy) {
+            ks.row(sj.m, j);
+            sy = j;
+        }
+        return ks.ns > 0;
+    }
+};
+
+union LaneSlot {
+    Lane565 l;
+
+    LaneSlot() {}
+};
 
 [[gnu::section(".saverstart.run565")]]
 GroundRunCount run565(const SurfaceT<R565, Rows>& dst, Rect c, const GroundRunT<R565, Rows>& g,
-                      const GroundBandT<R565, Rows>* band)
+                      const GroundBandT<R565, Rows>* bands, int nb)
 {
     GroundRunCount out;
     uint16_t key = pack565(g.key), ground = pack565(g.ground);
@@ -3631,57 +3692,57 @@ GroundRunCount run565(const SurfaceT<R565, Rows>& dst, Rect c, const GroundRunT<
     }
     bool mixed = g.bound && a1 < 256, five = g.five && !g.keyed && g.bound && a1 >= 256 && a2 > 0 && a2 < 256;
     Run565 k(g.keyed ? key : kNoKey565, ground, a1, a2, mixed);
-    int ba = band ? std::clamp(band->a, 0, 256) : 0, wb = 8 * alpha5(ba), s = 256 - wb;
-    int w1 = mixed ? run_w1(a1, a2) : 256 - a2;
-    int u2 = (a2 * s + 128) >> 8, u12 = ((w1 + a2) * s + 128) >> 8, v1 = (a1 * s + 128) >> 8;
-    Join565 b(Mix565(ground, s - u12, u12 - u2, u2, wb), Mix565(ground, s - v1, v1, wb, 0), band ? band->key : 0,
-              ba);
-    int xa = c.x1, xb = c.x1, ya = c.y1, yb = c.y1;
-    Rect bs;
-    if (band && g.bound && ba > 0 && band->mask && band->map_x && band->map_y) {
-        Rect bc = band->clip.intersect(c);
-        bs = band->src.intersect(band->s.rect());
-        if (!bc.empty() && !bs.empty()) {
-            xb = map_range(band->map_x, bc.x0, bc.x1, bs.x0, bs.x1, xa);
-            yb = map_range(band->map_y, bc.y0, bc.y1, bs.y0, bs.y1, ya);
-        }
-        b.mx = band->map_x;
+    int w1 = mixed ? run_w1(a1, a2) : 256 - a2, nl = 0, ord[kGroundLanes] = {};
+    LaneSlot ln[kGroundLanes];
+    for (int i = 0; g.bound && i < nb && nl < kGroundLanes; i++) {
+        const GroundBandT<R565, Rows>& b = bands[i];
+        int ba = std::clamp(b.a, 0, 256), wb = 8 * alpha5(ba), s = 256 - wb;
+        Rect bc = b.clip.intersect(c), bs = b.src.intersect(b.s.rect());
+        if (ba <= 0 || (five && !wb) || !b.mask || !b.map_x || !b.map_y || !b.scratch || bc.empty() || bs.empty())
+            continue;
+        int xa = 0, ya = 0;
+        int xb = map_range(b.map_x, bc.x0, bc.x1, bs.x0, bs.x1, xa);
+        int yb = map_range(b.map_y, bc.y0, bc.y1, bs.y0, bs.y1, ya);
+        if (xa >= xb || ya >= yb)
+            continue;
+        int u2 = (a2 * s + 128) >> 8, u12 = ((w1 + a2) * s + 128) >> 8, v1 = (a1 * s + 128) >> 8, w = bs.x1 - bs.x0;
+        Lane565& l = *new (&ln[nl].l) Lane565;
+        l.b = &b;
+        l.ya = ya;
+        l.yb = yb;
+        l.jn = Join565(Mix565(ground, s - u12, u12 - u2, u2, wb), Mix565(ground, s - v1, v1, wb, 0), b.key, ba,
+                       b.base, &l.tab);
+        l.jn.mp.fl = &l.fl;
+        l.jn.mx = b.map_x;
+        l.sj = SplitJoin{Split5{alpha5(a2)}, Split5{wb >> 3}, k.m, b.map_x};
+        l.ks.lo = b.scratch;
+        l.ks.runs = b.scratch + w + 1;
+        l.ks.seg = l.ks.runs + 2 * ((w + 3) / 4 + 2);
+        l.ks.lw = b.s.w;
+        l.ks.solid = true;
+        l.ks.begin(b.map_x, xa, xb);
+        l.ks.ig = l.ks.scan ? b.groups : nullptr;
+        int o = nl++;
+        for (; o > 0 && ln[ord[o - 1]].l.ks.xa > xa; o--)
+            ord[o] = ord[o - 1];
+        ord[o] = nl - 1;
+        out.joined += (uint32_t)(yb - ya);
     }
-    bool join = xa < xb && ya < yb && (!five || wb > 0);
     if (five) {
         Split5 f5{alpha5(a2)};
-        SplitJoin sj{f5, Split5{wb >> 3}, k.m, b.mx};
-        int sy0 = -1, f0 = 0, f1 = 0, h0 = -1, h1 = -1, j0 = xb, j1 = xb;
-        int e0 = 0, e1 = 0, t0 = -1, t1 = -1, ia = xb, ib = xb;
-        out.joined = xa < xb && ya < yb ? (uint32_t)(yb - ya) : 0;
         for (int y = c.y0; y < c.y1; y++) {
             uint16_t* d = dst.row(y);
             const uint16_t *p = g.s[0].row(y), *q = g.s[1].row(y);
-            if (!join || y < ya || y >= yb) {
-                split_seg(d, p, q, c.x0, c.x1, f5);
-                continue;
+            int x = c.x0;
+            for (int i = 0; i < nl; i++) {
+                Lane565& l = ln[ord[i]].l;
+                if (y < l.ya || y >= l.yb || !l.at(y))
+                    continue;
+                split_seg(d, p, q, x, l.ks.seg[0], f5);
+                split_lane(d, p, q, l.ks.seg, l.ks.ns, l.sj, l.jn.mp);
+                x = l.ks.seg[3 * l.ks.ns - 2];
             }
-            int sy = band->map_y[y];
-            sj.v = band->s.row(sy);
-            sj.m = band->mask + band->s.row_at(sy);
-            if (sy != sy0) {
-                solid_span(sj.m, bs.x0, bs.x1, f0, f1);
-                ink_span(sj.m, bs.x0, bs.x1, e0, e1);
-                sy0 = sy;
-            }
-            if (f0 != h0 || f1 != h1) {
-                j1 = map_range(band->map_x, xa, xb, f0, f1, j0);
-                h0 = f0;
-                h1 = f1;
-            }
-            if (e0 != t0 || e1 != t1) {
-                ib = map_range(band->map_x, xa, xb, e0, e1, ia);
-                t0 = e0;
-                t1 = e1;
-            }
-            split_seg(d, p, q, c.x0, ia, f5);
-            split_join(d, p, q, ia, ib, j0, j1, sj, b.mp);
-            split_seg(d, p, q, ib, c.x1, f5);
+            split_seg(d, p, q, x, c.x1, f5);
         }
         return out;
     }
@@ -3690,17 +3751,19 @@ GroundRunCount run565(const SurfaceT<R565, Rows>& dst, Rect c, const GroundRunT<
         for (int y = c.y0; y < c.y1; y++) {
             uint16_t* d = dst.row(y);
             const uint16_t *p = g.s[0].row(y), *q = g.s[1].row(y);
-            if (!join || y < ya || y >= yb) {
-                run_seg<kd>(d, p, q, c.x0, c.x1, k);
-                continue;
+            int x = c.x0;
+            for (int i = 0; i < nl; i++) {
+                Lane565& l = ln[ord[i]].l;
+                if (y < l.ya || y >= l.yb || !l.at(y))
+                    continue;
+                for (int e = 0; e < l.ks.ns; e++) {
+                    const int* s = l.ks.seg + 3 * e;
+                    run_seg<kd>(d, p, q, x, s[0], k);
+                    join_seg<kd>(d, p, q, s[0], s[1], k, l.jn);
+                    x = s[1];
+                }
             }
-            int sy = band->map_y[y];
-            b.v = band->s.row(sy);
-            b.m = band->mask + band->s.row_at(sy);
-            run_seg<kd>(d, p, q, c.x0, xa, k);
-            join_seg<kd>(d, p, q, xa, xb, k, b);
-            run_seg<kd>(d, p, q, xb, c.x1, k);
-            out.joined++;
+            run_seg<kd>(d, p, q, x, c.x1, k);
         }
     };
     if (g.keyed)
@@ -3748,7 +3811,7 @@ GroundRunCount run888(const SurfaceT<X888, Rows>& dst, Rect c, const GroundRunT<
 
 template <class F, class L>
 GroundRunCount ground_run(const SurfaceT<F, L>& dst, Rect clip, const GroundRunT<F, L>& g,
-                          [[maybe_unused]] const GroundBandT<F, L>* band)
+                          [[maybe_unused]] const GroundBandT<F, L>* bands, [[maybe_unused]] int nb)
 {
     static_assert(std::is_same_v<L, Rows>, "the ground run reads rows");
     prof::Scope ps(prof::Ground);
@@ -3758,7 +3821,7 @@ GroundRunCount ground_run(const SurfaceT<F, L>& dst, Rect clip, const GroundRunT
     if (c.empty() || g.n < 1 || g.n > 2)
         return {};
     if constexpr (std::is_same_v<F, R565>)
-        return run565(dst, c, g, band);
+        return run565(dst, c, g, bands, bands ? nb : 0);
     else
         return run888(dst, c, g);
 }
@@ -5654,9 +5717,9 @@ FD_COMPOSE_ROWS(R565, Rows)
 FD_COMPOSE_PASS(LiveF, Rows)
 
 template GroundRunCount ground_run<X888, Rows>(const SurfaceT<X888, Rows>&, Rect, const GroundRunT<X888, Rows>&,
-                                               const GroundBandT<X888, Rows>*);
+                                               const GroundBandT<X888, Rows>*, int);
 template GroundRunCount ground_run<R565, Rows>(const SurfaceT<R565, Rows>&, Rect, const GroundRunT<R565, Rows>&,
-                                               const GroundBandT<R565, Rows>*);
+                                               const GroundBandT<R565, Rows>*, int);
 
 void np_diff(const Surface& a, const uint8_t* am, const Surface& b, const uint8_t* bm, int boff, Rect rows,
              std::vector<Rect>& out)

@@ -409,8 +409,8 @@ struct FrameScratch {
     KeptRows rows[kKeptRows];
     KeptTurn turns[kKeptTurns];
     std::vector<TurnCol> work;
-    std::vector<int> map_x, map_y;
-    fx map_scale = 0, map_x0 = 0, map_y0 = 0;
+    std::vector<int> map_x, map_y, map2_x, map2_y, lane_at;
+    fx map_scale = 0, map_x0 = 0, map_y0 = 0, map2_scale = 0, map2_x0 = 0, map2_y0 = 0;
     static constexpr uint8_t kRowBuilt = 1, kRowSeen = 2;
     std::vector<Pix> scrim;
     ScrimKey scrim_held, scrim_seen;

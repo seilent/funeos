@@ -49,6 +49,13 @@ SECTIONS
         *(.text*._ZN2fd12_GLOBAL__N_18MaskedPxINS_4R565EE4edgeEtti*)
         *(.text*._ZN2fd4prof5leaveEv*)
         *(.text*._ZN2fd4prof8flt_markEv*)
+        *(.text*._ZN2fd14ink_groups_rowERNS_9InkGroupsEi*)
+        *(.text*._ZN2fd12_GLOBAL__N_18MaskedPxINS_4R565EEC2EjibjPNS0_7BaseTabE*)
+        *(.text*._ZN2fd12_GLOBAL__N_1L8base_tabERNS0_7BaseTabEjj*)
+        *(.text*._ZN2fd12_GLOBAL__N_1L10ink_groupsItEEiPKT_PKhS2_iiiPi*)
+        *(.text*._ZN2fd12_GLOBAL__N_1L11over_groundEttiji*)
+        *(.text*._ZN2fd12over_ground5Ettiti*)
+        *(.text*._ZN2fd8blend565Etti*)
         . = ALIGN(4096);
         __saverstart_end = .;
     }

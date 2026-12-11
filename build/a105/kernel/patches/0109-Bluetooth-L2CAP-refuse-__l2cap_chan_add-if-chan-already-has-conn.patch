@@ -1,0 +1,95 @@
+From 85cc289eb08afa975375f838187369e68b429ee0 Mon Sep 17 00:00:00 2001
+From: Pauli Virtanen <pav@iki.fi>
+Date: Tue, 27 Oct 2026 10:02:40 +0000
+Subject: [PATCH] Bluetooth: L2CAP: refuse __l2cap_chan_add if chan already has
+ conn
+CVE: CVE-2026-99239
+Dropped: 1 added comment line (__l2cap_chan_add)
+Changes: the 5.10.y form (v5.10.273) at this tree's lines; l2cap_chan_connect's pre-check sits after mutex_lock(&conn->chan_lock) and l2cap_chan_lock as in 5.10.y; bind now takes the channel lock before the socket lock, the order teardown_cb, ready_cb, defer_cb and 0103's state_change_cb already hold
+Needs: 0102, whose l2cap_core.c is the base and which carries b66774b48dd9 (the Fixes target), and 0104, whose l2cap_sock.c is the base
+
+commit 86b55991d3cd690e73c5ef8d20b75ae4905b357a upstream.
+
+l2cap_chan may be linked to l2cap_conn at most once. This is assumed in
+several places, eg l2cap_chan_del cleanup.
+
+There is a TOCTOU race where the invariant is violated:
+
+    [Task 1]                          [Task 2]
+    l2cap_chan_connect                l2cap_sock_bind
+      l2cap_chan_lock                   lock_sock
+      l2cap_state_change                if (sk->sk_state != BT_OPEN)
+        chan->state = BT_CONNECT
+        l2cap_sock_state_change_cb      chan->state = BT_BOUND
+                                        sk->sk_state = BT_BOUND
+          lock_sock <------------------ release_sock
+          sk->sk_state = BT_CONNECT
+
+l2cap_sock_connect() does not check sk->sk_state, so since chan->state
+is now BT_BOUND, subsequent connect() ends up with second
+__l2cap_chan_add.
+
+Explicitly document and check the invariant in __l2cap_chan_add with
+WARN_ON_ONCE. The only callsite where it could be hit is
+l2cap_chan_connect, so add pre-check there to avoid relying on
+chan->state. chan->state read/write is not properly guarded currently so
+there can be other TOCTOUC problems.
+
+Add l2cap_lock_chan in l2cap_sock_bind() to guard chan->state write.
+
+Fixes: b66774b48dd9 ("Bluetooth: L2CAP: Fix UAF in channel timeout by holding conn ref")
+Assisted-by: deepseek-4-flash # finding the race condition
+Signed-off-by: Pauli Virtanen <pav@iki.fi>
+Signed-off-by: Luiz Augusto von Dentz <luiz.von.dentz@intel.com>
+[Lee: Resolve context conflict around mutex_lock(&conn->chan_lock) prior to commit 56c2b5831d39 ("Bluetooth: L2CAP: fix out-of-bounds write in l2cap_ecred_connect")]
+Signed-off-by: Lee Jones <lee@kernel.org>
+Signed-off-by: Sasha Levin <sashal@kernel.org>
+---
+ net/bluetooth/l2cap_core.c | 6 +++++-
+ net/bluetooth/l2cap_sock.c | 2 ++
+ 2 files changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -579,6 +579,9 @@ void __l2cap_chan_add(struct l2cap_conn
+ 	BT_DBG("conn %p, psm 0x%2.2x, dcid 0x%4.4x", conn,
+ 	       __le16_to_cpu(chan->psm), chan->dcid);
+ 
++	if (WARN_ON_ONCE(chan->conn || test_bit(FLAG_DEL, &chan->flags)))
++		return;
++
+ 	conn->disc_reason = HCI_ERROR_REMOTE_USER_TERM;
+ 
+ 	chan->conn = l2cap_conn_get(conn);
+@@ -7363,7 +7366,8 @@ int l2cap_chan_connect(struct l2cap_chan
+ 	mutex_lock(&conn->chan_lock);
+ 	l2cap_chan_lock(chan);
+ 
+-	if (cid && __l2cap_get_chan_by_dcid(conn, cid)) {
++	if ((cid && __l2cap_get_chan_by_dcid(conn, cid)) || chan->conn ||
++	    test_bit(FLAG_DEL, &chan->flags)) {
+ 		hci_conn_drop(hcon);
+ 		err = -EBUSY;
+ 		goto chan_unlock;
+diff --git a/net/bluetooth/l2cap_sock.c b/net/bluetooth/l2cap_sock.c
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -108,6 +108,7 @@ static int l2cap_sock_bind(struct socket
+ 			return -EINVAL;
+ 	}
+ 
++	l2cap_chan_lock(chan);
+ 	lock_sock(sk);
+ 
+ 	if (sk->sk_state != BT_OPEN) {
+@@ -169,6 +170,7 @@ static int l2cap_sock_bind(struct socket
+ 
+ done:
+ 	release_sock(sk);
++	l2cap_chan_unlock(chan);
+ 	return err;
+ }
+ 
+-- 
+2.34.1

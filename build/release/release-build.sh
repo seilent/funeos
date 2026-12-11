@@ -117,17 +117,17 @@ for b in "${boards[@]}"; do
             "${files[$b]}" "$ledger" "$kept" "$repo/$board_outdir/host/funeos-fwsig"
         echo "release-build: $b prev input: $kp_rec" | tee -a "$log"
         if [[ -n $kp_env ]]; then
-            step env "$kp_env" "$board_image/fw.sh" all
+            step env BOARD="$b" "$kp_env" "$board_image/fw.sh" all
         else
-            step "$board_image/fw.sh" all
+            step env BOARD="$b" "$board_image/fw.sh" all
         fi
         rf=$repo/work/out/${files[$b]}
         [[ -f $rf ]] || die "$board_image/fw.sh all left no $rf"
         printf '%s %s\n' "$(sha256sum < "$rf" | cut -c1-64)" "$kp_rec" > "$rf.prev"
     elif ((!player)); then
-        step "$board_image/fw.sh" all
+        step env BOARD="$b" "$board_image/fw.sh" all
     elif [[ -f $board_image/image.conf && $(awk '$1 == "base" {print $4}' "$board_image/image.conf") == scratch ]]; then
-        step "$board_image/fw.sh" unpack
+        step env BOARD="$b" "$board_image/fw.sh" unpack
     fi
 done
 elfs=()

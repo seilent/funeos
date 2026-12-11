@@ -7,6 +7,11 @@ repo=$(cd "$here/../../.." && pwd)
 cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 out=${FUNEOS_ADBD_OUT:-$here/out}
 what=${1:-a64}
+if (($# == 0)) && [[ -n ${BOARD:-} ]]; then
+    . "$repo/player/dev/boards.sh"
+    board_facts "$BOARD" || exit 2
+    what=$board_arch
+fi
 
 at=android-tools_4.2.2+git20130218
 at_url=https://launchpad.net/ubuntu/+archive/primary/+files

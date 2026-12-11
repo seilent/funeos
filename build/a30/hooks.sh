@@ -262,6 +262,7 @@ hook_kernel() {
                 [[ $(sha256sum < "$f" | cut -c1-64) == "$m" ]] || die "$f is not sha256 $m, its build/a30/stockfiles.txt row"
                 add "$([[ -x $f ]] && echo 755 || echo 644)" "$f" "$p" stock
             done <<< "$rows"
+            add 644 "$here/licenses/aosp-libglibc_bridge.txt" usr/share/doc/funeos/licenses/aosp-libglibc_bridge.txt license
             add 755 "$bt/bin/funeos-stpbt" usr/libexec/funeos-bt/funeos-stpbt bt
             case $("$repo/build/lib/trait.sh" "$b" kBtCleared) in
                 0) ;;

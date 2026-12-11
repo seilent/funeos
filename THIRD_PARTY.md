@@ -387,6 +387,8 @@ These parts of the images are not built here.
 - android-tools adbd and libcutils: Copyright 2006-2012, The Android Open Source Project, Copyright 2006, Brian
   Swetland <swetland@frotz.net>.
 - libmincrypt: Copyright 2008, The Android Open Source Project.
+- `libglibc_bridge.so` (NW-A30 and NW-A50 series): Copyright (c) 2005-2010, The Android Open Source Project. All rights
+  reserved (in `aosp-libglibc_bridge.txt`).
 - wpa_supplicant: Copyright (c) 2002-2026, Jouni Malinen <j@w1.fi> and contributors. All Rights Reserved.
 - brcm-patchram-plus: Copyright (C) 2009-2011 Broadcom Corporation. I changed `src/main.c`: a `--patchdir` option
   that reads the controller's local name and loads the patch of that name, and an exit on a failed UART read
@@ -414,10 +416,11 @@ Each file in `/usr/share/doc/funeos/licenses/` is named after its component: `mu
 `libldac-dec-notice.txt`, `umtprd.txt`, `mbedtls.txt`, `mtd-utils.txt`, `busybox.txt`, `linux.txt`, `android-tools.txt`,
 `mincrypt.txt`, `e2fsprogs.txt`, `exfatprogs.txt`, `wpa_supplicant.txt`, `libnl.txt`, `brcm_patchram_plus.txt`,
 `expat.txt`, `readline.txt`, `ncurses.txt`, `ca-certificates.txt`, `noto-cjk.txt`, `nanum.txt`, `chatthai.txt`,
-`qcacld.txt`, `glibc.txt`, `libgcc.txt`.
+`qcacld.txt`, `glibc.txt`, `libgcc.txt`, `aosp-libglibc_bridge.txt`.
 `unicode.txt` covers the Unicode data in the FriBidi and HarfBuzz tables and in the tables funeOS generates
 (`unitab.h`, `fontcase.h`, `nfdbase.h` and `jahan.h`). `linux.txt` covers the kernel, its modules and the AIC8800
-modules. `qcacld.txt` is the qcacld-2.0 `NOTICE` and covers the NW-A105's `wlan.ko`.
+modules. `qcacld.txt` is the qcacld-2.0 `NOTICE` and covers the NW-A105's `wlan.ko`. `aosp-libglibc_bridge.txt` is
+the notice Sony's NW-A50 1.02 system gives for `libglibc_bridge.so` in `/system/etc/NOTICE.html.gz`.
 
 ## Patents
 

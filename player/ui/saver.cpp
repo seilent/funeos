@@ -2029,7 +2029,7 @@ void Saver::lay(Lane& l)
         return;
     }
     for (int part = 0; part < 2; part++)
-        if (l.w[part].lay)
+        if (l.w[part].laid)
             reshape(l, part);
     bool timed = sp.src == Src::Time || sp.src2 == Src::Time;
     std::string tm = timed ? time_text() : std::string();
@@ -2061,7 +2061,7 @@ void Saver::reshape(Lane& l, int part)
     Verse& w = l.w[part];
     TextStyle st = part_style(*l.spec, part, cjk_);
     uint32_t n = (uint32_t)w.s.size(), b0 = std::min(l.span[part].b0, n), b1 = std::min(l.span[part].b1, n);
-    w.run = b1 > b0 ? fonts_.run(st, *w.lay, b0, b1) : GlyphRun{};
+    w.run = b1 > b0 ? fonts_.run(st, *verse_lay(w, st), b0, b1) : GlyphRun{};
     w.box.assign(w.run.g.size(), Rect{});
     for (size_t k = 0; k < w.run.g.size(); k++)
         if (!fonts_.glyph_box(w.run.g[k].face, st.px, (int)w.run.g[k].gid, w.box[k]))
@@ -2076,8 +2076,9 @@ void Saver::reshape(Lane& l, int part)
         TextStyle ps = st;
         ps.saver = false;
         uint32_t e = b1 < n ? cluster_end(w.s, b1) : n;
-        pair_cells(fonts_.run(st, *w.lay, b0, e), w.plain ? fonts_.run(ps, *w.plain, b0, e) : GlyphRun{}, w.run, 0,
-                   w.cell, w.cell_w64);
+        GlyphRun pv = fonts_.run(st, *verse_lay(w, st), b0, e);
+        GlyphRun pp = w.paired ? fonts_.run(ps, *verse_lay(w, ps), b0, e) : GlyphRun{};
+        pair_cells(pv, pp, w.run, 0, w.cell, w.cell_w64);
     }
 }
 
@@ -2488,21 +2489,22 @@ bool Saver::ink_run(const GlyphRun& r, int px)
     return false;
 }
 
+std::shared_ptr<const TextLayout> Saver::verse_lay(const Verse& w, const TextStyle& st)
+{
+    return fonts_.layout(st, w.s, Dir::Auto, 1);
+}
+
 bool Saver::shape_word(Verse& w, const Spec& sp, int part, std::string s, int line)
 {
     TextStyle st = part_style(sp, part, cjk_);
     ar_.word_shapes++;
     w = Verse{};
-    w.lay = fonts_.layout(st, s, Dir::Auto, 0);
-    if (sp.cells && st.saver) {
-        TextStyle ps = st;
-        ps.saver = false;
-        w.plain = fonts_.layout(ps, s, Dir::Auto, 0);
-    }
     w.s = std::move(s);
     w.line = line;
     w.shaped = true;
-    if (ink_run(fonts_.run(st, *w.lay, 0, w.s.size()), st.px))
+    w.laid = true;
+    w.paired = sp.cells && st.saver;
+    if (ink_run(fonts_.run(st, *verse_lay(w, st), 0, w.s.size()), st.px))
         return true;
     w = Verse{};
     return false;
@@ -2510,7 +2512,7 @@ bool Saver::shape_word(Verse& w, const Spec& sp, int part, std::string s, int li
 
 int Saver::ink_len(const Verse& w, const TextStyle& st, uint32_t b0, uint32_t b1)
 {
-    GlyphRun r = fonts_.run(st, *w.lay, b0, b1);
+    GlyphRun r = fonts_.run(st, *verse_lay(w, st), b0, b1);
     int x0 = INT32_MAX, x1 = INT32_MIN;
     for (const GlyphRun::G& g : r.g) {
         Rect box;
@@ -2708,7 +2710,7 @@ bool Saver::piece_cut(Lane& l)
     int s = sp.speed >= 0 ? 1 : -1, part = l.two && s > 0 ? 1 : 0;
     Verse& w = l.w[part];
     bool alt = l.period && l.two && (sp.split || sp.even), once = !sp.repeat && l.two && s < 0 && sp.src2 == Src::Time;
-    if (l.pieced || l.skip || !w.lay || (sp.pieces < 2 && !alt && !once) || second_at(l) != kNever)
+    if (l.pieced || l.skip || !w.laid || (sp.pieces < 2 && !alt && !once) || second_at(l) != kNever)
         return false;
     l.pieced = true;
     TextStyle st = part_style(sp, part, cjk_);
@@ -2820,15 +2822,12 @@ void Saver::cull(Lane& l)
             w.run.g.shrink_to_fit();
             w.box.shrink_to_fit();
             w.cell.shrink_to_fit();
-            w.lay.reset();
-            w.plain.reset();
+            w.laid = false;
         }
         lay(l);
     }
-    for (Verse& w : l.w) {
-        w.lay.reset();
-        w.plain.reset();
-    }
+    for (Verse& w : l.w)
+        w.laid = false;
 }
 
 void Saver::arrange(int64_t from)

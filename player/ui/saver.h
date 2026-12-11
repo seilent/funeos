@@ -831,8 +831,7 @@ private:
     struct Verse {
         int line = -1;
         std::string s;
-        bool shaped = false, led = false;
-        std::shared_ptr<const TextLayout> lay, plain;
+        bool shaped = false, led = false, laid = false, paired = false;
         GlyphRun run;
         std::vector<Rect> box;
         std::vector<int> cell;
@@ -981,6 +980,7 @@ private:
     int64_t pos_read() const { return ar_.read ? ar_.read_p : pos_ ? pos_() : -1; }
     void assign();
     int start_line(const Words& w, int64_t p) const;
+    std::shared_ptr<const TextLayout> verse_lay(const Verse& w, const TextStyle& st);
     bool shape_word(Verse& w, const Spec& sp, int part, std::string s, int line);
     int ink_len(const Verse& w, const TextStyle& st, uint32_t b0, uint32_t b1);
     bool ink_run(const GlyphRun& r, int px);

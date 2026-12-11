@@ -655,7 +655,7 @@ expect() {
                 js) etype=application/javascript ;;
                 json) etype=application/json ;;
                 md | sha256) etype=text/plain ;;
-                upt | sig) etype=application/octet-stream ;;
+                upt | upg | sig) etype=application/octet-stream ;;
                 ttf) etype=font/ttf ;;
                 png) etype=image/png ;;
                 *) etype=text/plain ;;
@@ -672,7 +672,7 @@ expect() {
                     rpm) etype=application/x-rpm ;;
                     *) etype=application/octet-stream ;;
                 esac
-            elif [[ $p =~ ^fw/v[0-9][^/]*/[^/]+\.(upt|sig|sha256)$ ]]; then
+            elif [[ $p =~ ^fw/v[0-9][^/]*/[^/]+\.(upt|upg|sig|sha256)$ ]]; then
                 ecache="public, max-age=604800"
             fi
             ;;
@@ -997,7 +997,7 @@ stage() {
         board_facts "$b" 2> /dev/null || die "board $b is not in $a/player/board/boards.txt"
         kind_file "$a" "$b" || die "no release file for $b in $a: no kSignFile, or kUpdateFile and kUpdateKind"
         name=$kf_name kind=$kf_kind
-        [[ $name =~ ^[a-z0-9]+\.upt$ ]] || die "$b updates by $kind $name, the site takes .upt images"
+        [[ $name =~ ^[a-z0-9]+\.up[tg]$ ]] || die "$b updates by $kind $name, the site takes .upt and .upg images"
         ups+=" $name"
         r=$a/$kf_dir sumf=$a/$name.sha256
         [[ " ${kf_parts[*]} " != *" .sha256 "* ]] || sumf=$r/$name.sha256

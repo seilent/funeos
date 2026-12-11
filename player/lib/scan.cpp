@@ -740,7 +740,7 @@ private:
     OldTable oldt_;
     uint32_t old_at_ = 0;
     IdSet ids_;
-    bool ids_ready_ = false, write_failed_ = false, writing_ = false, ours_ = false;
+    bool ids_ready_ = false, old_table_ = false, write_failed_ = false, writing_ = false, ours_ = false;
     dev_t dev0_ = 0;
     std::string paths_path_;
     PathsWriter paths_;
@@ -799,6 +799,7 @@ bool Scan::load_old()
         return false;
     }
     oldt_.build();
+    old_table_ = true;
     return true;
 }
 
@@ -948,7 +949,7 @@ bool Scan::add(Put& p, LibTrack& t, uint32_t old_track, bool reuse, uint32_t alb
     } else {
         if (!ids_ready_) {
             ids_ready_ = true;
-            for (uint32_t i = 0; old_ && i < old_->tracks(); i++)
+            for (uint32_t i = 0; old_ && old_table_ && i < old_->tracks(); i++)
                 ids_.insert(old_->track(i).id & o_.id_mask);
         }
         std::string name_key = track_key(p.rel, track_sub(t));

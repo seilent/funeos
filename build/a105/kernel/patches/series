@@ -96,3 +96,4 @@
 0097-Bluetooth-L2CAP-Refuse-channel-move-commands-without-the-A2MP-channel.patch
 0098-Bluetooth-L2CAP-Keep-a-channel-pending-on-a-security-confirm-without-authentication.patch
 0099-Bluetooth-RFCOMM-Keep-a-channel-pending-on-a-security-confirm-without-authentication.patch
+0100-Bluetooth-serialize-accept_q-access.patch

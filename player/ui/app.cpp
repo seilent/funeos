@@ -21122,9 +21122,9 @@ int App::secrets(Rect out[kSecrets]) const
 {
     int n = 0;
     Rect r;
-    bool under = (over_ == Over::Dialog || lock_shown_) && kbd_.active();
-    if ((over_ == Over::Keyboard || under) && kbd_.secret(r) &&
-        (over_moving_ || over_ == Over::Keyboard || (lock_shown_ && lock_.drawn_offset() > 0)))
+    bool under = over_ != Over::None && over_ != Over::Keyboard && kbd_.active(),
+         locked = lock_shown_ && kbd_.active() && (over_moving_ || lock_.drawn_offset() > 0);
+    if ((over_ == Over::Keyboard || under || locked) && kbd_.secret(r))
         out[n++] = over_moving_ ? kScreen : r;
     if ((pair_code_open() && pair_code_) || (over_ == Over::Dialog && dialog_ == DialogKind::WebPair)) {
         Rect t = menu_.title_rect();

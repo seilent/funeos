@@ -3482,7 +3482,7 @@ template <class P> struct PageLoop {
         twins.setup = &page;
         hooks.t = &twins;
         if (!p.gpu_pool().empty())
-            b.attach(p, twins, App::gpu_classes(probe), gpu_class_bit(kClsScreen));
+            b.attach(p, twins, App::gpu_classes(probe), gpu_class_bit(kClsScreen), probe);
 #endif
         auto owed = [&](int64_t at) { return page.animating(at) || b.due(); };
         while (running) {

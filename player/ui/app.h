@@ -1587,7 +1587,7 @@ public:
     {
         gpu_p_ = p;
         backend_.attach(*p, twins_, gpu_classes(up_probe_on_, kGpuClassCounts.data(), fold_on_),
-                        gpu_class_bit(kClsScreen));
+                        gpu_class_bit(kClsScreen), up_probe_on_);
         home_warm_.clear();
         hud_atlas_say();
     }

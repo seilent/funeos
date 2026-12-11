@@ -487,7 +487,8 @@ public:
         src_.twins = &t;
         src_.gl = this;
     }
-    void attach(Presenter& p, GlTwins& t, const std::vector<GpuSlotSize>& classes, GpuClassMask evict = 0);
+    void attach(Presenter& p, GlTwins& t, const std::vector<GpuSlotSize>& classes, GpuClassMask evict,
+                bool probe);
     void detach();
     void buffers_lost();
     Shown show(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o);
@@ -929,6 +930,7 @@ private:
     std::vector<GpuSlotSize> classes_;
     GpuClassMask evict_ = 0;
     bool open_ = false, pool_fail_ = false, nostale_held_ = false, directed_ = false;
+    bool up_probe_ = false;
     int nostale_key_ = 0;
     uint32_t nostale_ver_ = 0, directs_ = 0;
     SlotTable table_;

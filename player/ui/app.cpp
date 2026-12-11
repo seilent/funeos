@@ -4408,7 +4408,7 @@ bool App::gpu_focus_due() const
 void App::shot_gpu_attach(Presenter* p, const int* counts, GpuClassMask evict)
 {
     gpu_p_ = p;
-    backend_.attach(*p, twins_, gpu_classes(up_probe_on_, counts, fold_on_), evict);
+    backend_.attach(*p, twins_, gpu_classes(up_probe_on_, counts, fold_on_), evict, up_probe_on_);
     home_warm_.clear();
     hud_atlas_say();
 }

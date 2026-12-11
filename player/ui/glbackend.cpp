@@ -304,13 +304,15 @@ int MasterSpan::bands(const void* ctx, uint32_t, uint32_t v0, uint32_t v1, Rect*
     return span_bands(t.at, t.slot, out, t.src->damage_bands(t.layer, v0, v1, out, cap));
 }
 
-void GlBackend::attach(Presenter& p, GlTwins& t, const std::vector<GpuSlotSize>& classes, GpuClassMask evict)
+void GlBackend::attach(Presenter& p, GlTwins& t, const std::vector<GpuSlotSize>& classes, GpuClassMask evict,
+                       bool probe)
 {
     detach();
     p_ = &p;
     set_twins(t);
     classes_ = classes;
     evict_ = evict;
+    up_probe_ = probe;
     recs_.assign((size_t)kGpuKeys + 1, KeyRec{});
     paint_.assign((size_t)kGpuKeys + 1, PaintRec{});
     master_.assign((size_t)kGpuKeys + 1, MasterRec{});
@@ -355,7 +357,7 @@ bool GlBackend::resident(int key) const
 {
     GpuKeyDef d = gpu_key_def(key);
     if (key == kGpuProbeKey)
-        return d.cls >= 0 && d.cls < (int)classes_.size() &&
+        return up_probe_ && d.cls >= 0 && d.cls < (int)classes_.size() &&
                classes_[(size_t)d.cls].bufs >= gpu_class_need(d.cls) + kGpuProbeBufs;
     return d.cls >= 0 && d.resident && !(evict_ & gpu_class_bit(d.cls));
 }
@@ -427,7 +429,8 @@ void GlBackend::demand(int cls, int key)
         n += kept;
     }
     demand_high_ = std::max(demand_high_, n);
-    log_info("funeos: gl class %d demand %d high %d of %d\n", cls, n, demand_high_, kGpuClassCounts[(size_t)cls]);
+    log_info("funeos: gl class %d demand %d high %d of %d\n", cls, n, demand_high_,
+             classes_[(size_t)cls].bufs);
 }
 
 void GlBackend::say_short(int key)

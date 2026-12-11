@@ -85,7 +85,7 @@ private:
     void row_ended(const Ended& e, int64_t now);
     void state_ended(const Ended& e, int64_t now);
     void tool_ended(const Ended& e, int64_t now);
-    void fail_row(Row r, const std::string& rc, const std::string& why, int64_t now);
+    void fail_row(Row r, const std::string& rc, const std::string& why, int64_t now, const char* sub = nullptr);
     void fail_engine(const std::string& row, const std::string& why, int64_t now, const char* sub = nullptr);
     void rebuild(const Row* want = nullptr);
     bool stuck() const;

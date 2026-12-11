@@ -145,9 +145,9 @@ struct EngineRow {
 
 constexpr EngineRow kEngineRows[] = {
     {"install-card", "install to card", "install"}, {"update-blockie", "update blockie", "update"},
-    {"rollback-blockie", "rollback blockie", "rollback"}, {"backup", "backup", "backup"},
-    {"restore", "restore", "restore"}, {"flash-image", "flash image", "flash"}, {"files", "files", "files"},
-    {"erase-card", "erase card", "tools"}};
+    {"rollback-blockie", "roll back blockie", "rollback"}, {"backup", "backup", "backup"},
+    {"restore", "restore", "restore"}, {"flash-image", "install image", "install"}, {"files", "files", "files"},
+    {"erase-card", "erase card", "erase"}};
 
 const std::pair<const char*, const char*> kStepWords[] = {{"erase", "erasing"}};
 
@@ -398,27 +398,27 @@ std::string slot_line(const View& v)
     if (v.park)
         return v.park_line;
     if (v.table_known && !v.table.valid)
-        return "slot table unreadable";
+        return "boot setting unreadable";
     if (v.bcb.kind == BcbKind::Foreign && v.bcb.ask != Ask::None) {
-        const char* what = v.bcb.ask == Ask::Wipe       ? "wipe data"
-                           : v.bcb.ask == Ask::Fastboot ? "fastboot"
-                           : v.bcb.ask == Ask::Sideload ? "sideload"
-                                                        : "update";
-        std::string l = std::string("android asked: ") + what;
+        const char* what = v.bcb.ask == Ask::Wipe       ? "to erase its data"
+                           : v.bcb.ask == Ask::Fastboot ? "for fastboot"
+                           : v.bcb.ask == Ask::Sideload ? "for sideload"
+                                                        : "for an update";
+        std::string l = std::string("android asked ") + what;
         if (!v.bcb.reason.empty())
             l += " (" + v.bcb.reason + ")";
         return l;
     }
     if (v.bcb.kind == BcbKind::Ours && v.bcb.reason == "fallback")
-        return "blockie failed 3 boots";
+        return "blockie did not start 3 times";
     if (v.slot == 'a') {
         if (v.table_known && !v.table.a.successful)
             return "slot a blockie, " + std::to_string(v.table.a.tries) + " boot tries left";
-        return "slot a blockie";
+        return "started from blockie";
     }
     if (v.slot == 'b')
-        return "slot b android";
-    return "no slot in bootconfig";
+        return "started from android";
+    return "started from an unknown system";
 }
 
 bool wipe_disk_ok(const std::string& userdata, const Probe& p, std::string& why)
@@ -642,7 +642,7 @@ const char* row_title(Row r)
     case Row::Android:
         return "boot android";
     case Row::Wipe:
-        return "wipe android data";
+        return "erase android data";
     case Row::PowerOff:
         return "power off";
     case Row::Mount:
@@ -756,7 +756,7 @@ Rows make_rows(const View& v)
         if (android_shown(v))
             add(Row::Android, android);
         if (android_shown(v) && wipe_shown(v)) {
-            std::vector<std::string> wipe{"erases android data"};
+            std::vector<std::string> wipe{"erase android data?"};
             wipe.insert(wipe.end(), android.begin(), android.end());
             if (v.bcb.kind == BcbKind::Foreign && v.bcb.ask == Ask::Wipe)
                 r.focus = (int)r.ids.size();
@@ -772,7 +772,7 @@ Rows make_rows(const View& v)
     if (v.tools.usb && s.p4 == "yes")
         add(Row::UsbStorage, {}, s.mtp == "on" ? "on" : "off");
     if (v.tools.install && !s.card.empty() && !s.card_cid.empty() && s.mtp == "off" && !card_mounted(s)) {
-        add(Row::EraseCard, {"erases the card"}, {}, {size_mb_word(s.card_bytes)});
+        add(Row::EraseCard, {"erase the card?"}, {}, {size_mb_word(s.card_bytes)});
         r.page.back().key = s.card_cid;
     }
     return r;
@@ -794,7 +794,7 @@ std::vector<Item> mount_items(const RecState& s)
         if (rw && m.state != "rw") {
             if (!s.card.empty() && m.node == s.card + "p3") {
                 it.confirm = (int)it.choices.size();
-                it.confirm_ask = "mounts blockie os read write";
+                it.confirm_ask = "allow changes to blockie os?";
             }
             it.choices.push_back("read write");
         }

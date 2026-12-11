@@ -148,7 +148,7 @@ int shot(const std::string& how, const std::string& path)
     } else if (how == "confirmblockie") {
         page.tap_row(at(Row::Blockie), 0);
     } else if (how == "writing") {
-        page.working(row_title(Row::Blockie));
+        page.working("switching to blockie");
     } else if (how == "failed") {
         page.toast(std::string(row_title(Row::Blockie)) + " failed", "misc busy", 0);
     } else if (how == "tools") {
@@ -198,7 +198,7 @@ int shot(const std::string& how, const std::string& path)
         ended("failed",
               "card write failed at block 1048576 of 62333952 after 3 tries, each retry answered with an io error", 0);
     } else if (how == "stopped") {
-        ended("failed", "stopped", 0);
+        ended("failed", "did not finish", 0);
     } else if (!how.compare(0, 5, "mount")) {
         RecState rs = v.rs;
         if (how == "mountlong" && rs.mounts.size() > 1)

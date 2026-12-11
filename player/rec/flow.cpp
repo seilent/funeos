@@ -570,13 +570,13 @@ void Flow::mount_pick(const std::string& node, const std::string& word, int64_t 
     auto it = std::find_if(rows.begin(), rows.end(), [&](const Item& i) { return i.key == node; });
     if (it == rows.end() || std::find(it->choices.begin(), it->choices.end(), word) == it->choices.end()) {
         printf("pbrec: mount %s %s is not on the newest rec-state, refused\n", node.c_str(), word.c_str());
-        fail_row(Row::Mount, "busy", "busy", now);
+        fail_row(Row::Mount, "busy", "busy, try again", now);
         return;
     }
     const char* mode = word == "read only" ? "ro" : word == "read write" ? "rw" : "off";
     lock_test(now);
     if (held_ && !own_mark_) {
-        fail_row(Row::Mount, "busy", "busy", now);
+        fail_row(Row::Mount, "busy", "busy, try again", now);
         if (!progress_)
             attach(now);
         return;
@@ -588,7 +588,7 @@ void Flow::mount_pick(const std::string& node, const std::string& word, int64_t 
         return;
     }
     if (own_mark_ || pending_ || stuck() || writing_ || leaving_ || exit_ >= 0) {
-        fail_row(Row::Mount, "busy", "busy", now);
+        fail_row(Row::Mount, "busy", "busy, try again", now);
         return;
     }
     printf("pbrec: mount %s %s\n", node.c_str(), mode);
@@ -620,7 +620,7 @@ void Flow::pick(Row r, int64_t now)
     if (writing_ || exit_ >= 0 || leaving_)
         return;
     if (held_ && !own_mark_) {
-        fail_row(r, "busy", "busy", now);
+        fail_row(r, "busy", "busy, try again", now);
         if (!progress_)
             attach(now);
         return;
@@ -628,12 +628,12 @@ void Flow::pick(Row r, int64_t now)
     std::vector<Row> ids = make_rows(view_).ids;
     if (std::find(ids.begin(), ids.end(), r) == ids.end()) {
         printf("pbrec: %s is not a row of the newest table, refused\n", row_id(r));
-        fail_row(r, "busy", "busy", now);
+        fail_row(r, "busy", "busy, try again", now);
         return;
     }
     if (own_mark_ || pending_) {
         if (pick_held_ || !mount_held_.empty()) {
-            fail_row(r, "busy", "busy", now);
+            fail_row(r, "busy", "busy, try again", now);
             return;
         }
         printf("pbrec: pick %s waits for rec-mark\n", row_id(r));
@@ -643,7 +643,7 @@ void Flow::pick(Row r, int64_t now)
         return;
     }
     if (stuck() || ((r == Row::Android || r == Row::Wipe) && run_.queued(JobKind::Show))) {
-        fail_row(r, "busy", "busy", now);
+        fail_row(r, "busy", "busy, try again", now);
         return;
     }
     if (rebuild_wanted_)
@@ -655,7 +655,7 @@ void Flow::pick(Row r, int64_t now)
     }
     if (r == Row::UsbStorage || r == Row::EraseCard) {
         if (usb_out()) {
-            fail_row(r, "busy", "busy", now);
+            fail_row(r, "busy", "busy, try again", now);
             return;
         }
         if (r == Row::UsbStorage) {
@@ -665,7 +665,7 @@ void Flow::pick(Row r, int64_t now)
         } else if (pick_cid_.empty() || pick_cid_ != view_.rs.card_cid) {
             printf("pbrec: erase card confirmed for card %s, rec-state now reads %s, refused\n", pick_cid_.c_str(),
                    view_.rs.card_cid.empty() ? "none" : view_.rs.card_cid.c_str());
-            fail_row(r, "busy", "busy", now);
+            fail_row(r, "busy", "busy, try again", now);
         } else {
             engine_pick(row_id(r), {tool("rec-install"), "erase", pick_cid_}, now);
         }
@@ -677,7 +677,7 @@ void Flow::pick(Row r, int64_t now)
             fd = probe_.open_excl ? probe_.open_excl(env_.userdata.c_str())
                                   : ::open(env_.userdata.c_str(), O_RDONLY | O_EXCL | O_CLOEXEC);
         if (fd < 0) {
-            fail_row(r, "busy", "userdata in use", now);
+            fail_row(r, "busy", "android data in use", now);
             return;
         }
         excl_ = fd;
@@ -687,7 +687,10 @@ void Flow::pick(Row r, int64_t now)
     if (r == Row::PowerOff) {
         set_state("powering off");
     } else {
-        page_.working(row_title(r));
+        page_.working(r == Row::Blockie   ? "switching to blockie"
+                      : r == Row::Android ? "switching to android"
+                      : r == Row::Wipe    ? "erasing android data"
+                                          : row_title(r));
         set_state(std::string("writing ") + row_id(r));
     }
     printf("pbrec: pick %s\n", row_id(r));
@@ -715,7 +718,7 @@ void Flow::leave_writes(int64_t now)
         printf("pbrec: engine lock taken before the %s writes, refused\n", row_id(leave_row_));
         lock_test(now);
         shut_excl();
-        fail_row(leave_row_, "busy", "busy", now);
+        fail_row(leave_row_, "busy", "busy, try again", now);
         return;
     }
     for (const std::string& node : own_mounts_)
@@ -742,14 +745,15 @@ void Flow::confirm_state()
         set_state("menu");
 }
 
-void Flow::fail_row(Row r, const std::string& rc, const std::string& why, int64_t now)
+void Flow::fail_row(Row r, const std::string& rc, const std::string& why, int64_t now, const char* sub)
 {
     writing_ = leaving_ = false;
     leave_usb_ = 0;
     quiet_ = now;
     sticky_ = true;
     rebuild(&r);
-    page_.toast(std::string(row_title(r)) + " failed", why, now);
+    page_.toast(r == Row::Mount ? std::string("drive not changed") : std::string(row_title(r)) + " failed",
+                sub ? sub : why, now);
     set_state(std::string("failed ") + row_id(r) + " " + rc);
     printf("pbrec: %s failed rc=%s %s\n", row_id(r), rc.c_str(), why.c_str());
 }
@@ -825,7 +829,7 @@ void Flow::row_ended(const Ended& e, int64_t now)
     if (row_refused_) {
         row_refused_ = false;
         lock_test(now);
-        fail_row(r, "busy", "busy", now);
+        fail_row(r, "busy", "busy, try again", now);
         return;
     }
     if (e.ok) {
@@ -839,11 +843,11 @@ void Flow::row_ended(const Ended& e, int64_t now)
         }
         return;
     }
-    std::string why = e.timeout     ? "timed out"
+    std::string why = e.timeout     ? "took too long"
                       : e.unstarted ? printable(e.err, 96)
                                     : fail_reason(e.job.steps[e.job.at].tool, e.err);
     std::string rc = e.timeout ? "timeout" : e.unstarted || why == "misc busy" ? "busy" : std::to_string(e.rc);
-    fail_row(r, rc, why, now);
+    fail_row(r, rc, why, now, why == "zero failed" ? "" : why == "zero differs" ? "erase not confirmed" : nullptr);
     read_misc(now);
     show();
     if (view_.tools.usb)
@@ -898,7 +902,7 @@ void Flow::tool_ended(const Ended& e, int64_t now)
         set_state(std::string("done ") + row_id(e.job.row));
     } else {
         std::string why = res.compare(0, 5, "fail ") ? "rc " + std::to_string(e.rc) : res.substr(5);
-        page_.toast(std::string(row_title(e.job.row)) + " failed", why, now);
+        page_.toast("drive not changed", e.timeout ? "took too long" : res.compare(0, 5, "fail ") ? "" : why, now);
         set_state(std::string("failed ") + row_id(e.job.row) + " " + why);
         printf("pbrec: %s failed rc=%d %s\n", row_id(e.job.row), e.rc, why.c_str());
     }
@@ -1066,16 +1070,16 @@ void Flow::engine_end(EngineState e, std::string row, bool own, int rc, int64_t 
     std::string title = engine_title(row);
     if (own && !e.valid) {
         std::string why = rc == 127 ? "not started" : "stopped";
-        page_.toast(title + " failed", why, now);
+        page_.toast(title + " failed", rc == 127 ? "did not start" : "did not finish", now);
         set_state("failed " + row + " " + why);
     } else if (e.ended() && e.ok()) {
         page_.toast(title + " done", "", now);
         set_state("done " + row);
     } else {
         std::string why = e.ended() ? e.what() : "stopped";
+        page_.toast(title + " failed", e.ended() ? why : "did not finish", now);
         if (why.empty())
             why = "failed";
-        page_.toast(title + " failed", why, now);
         set_state("failed " + row + " " + why);
     }
 }
@@ -1108,15 +1112,15 @@ void Flow::engine_pick(const std::string& row, std::vector<std::string> argv, in
     std::string why;
     if (!exec_ok(argv[0], probe_.owner, why)) {
         printf("pbrec: %s %s\n", argv[0].c_str(), why.c_str());
-        fail_engine(row, "not started", now);
+        fail_engine(row, "not started", now, "did not start");
         return;
     }
     if (row != "-" && read_int(probe_.usb, 0) != 1) {
-        fail_engine(row, "usb power", now);
+        fail_engine(row, "usb power", now, "plug in a charger");
         return;
     }
     if (mounts_disk(argv[0]) && run_.queued(JobKind::Tool)) {
-        fail_engine(row, "busy", now);
+        fail_engine(row, "busy", now, "busy, try again");
         return;
     }
     if (mounts_disk(argv[0]) && view_.tools.mount) {
@@ -1157,7 +1161,7 @@ void Flow::engine_try(int64_t now)
             ::close(lock_fd_);
         lock_fd_ = -1;
         printf("pbrec: a queue child is stuck, %s not started\n", eng_row_.c_str());
-        fail_engine(eng_row_, "busy", now);
+        fail_engine(eng_row_, "busy", now, "busy, try again");
         return;
     }
     if (!run_.idle() || usb_out())
@@ -1167,7 +1171,7 @@ void Flow::engine_try(int64_t now)
         lock_fd_ = open_lock(lock_path_, why);
         if (lock_fd_ < 0) {
             printf("pbrec: %s not opened: %s\n", lock_path_.c_str(), why.c_str());
-            fail_engine(eng_row_, "busy", now);
+            fail_engine(eng_row_, "busy", now, "busy, try again");
             return;
         }
         lock_until_ = now + kLockRetryMs;
@@ -1178,7 +1182,7 @@ void Flow::engine_try(int64_t now)
         ::close(lock_fd_);
         lock_fd_ = -1;
         printf("pbrec: engine lock held past %lld ms, %s not started\n", (long long)kLockRetryMs, eng_row_.c_str());
-        fail_engine(eng_row_, "busy", now);
+        fail_engine(eng_row_, "busy", now, "busy, try again");
         return;
     }
     bool cut = !cut_.empty() && !env_.pick.empty();
@@ -1306,7 +1310,7 @@ void Flow::usb_tick(int64_t now)
             set_state("done usb-storage");
         } else {
             std::string why = res.empty() ? "no result" : res.compare(0, 5, "fail ") ? res : res.substr(5);
-            page_.toast(std::string(row_title(Row::UsbStorage)) + " failed", why, now);
+            page_.toast(std::string(row_title(Row::UsbStorage)) + " failed", res.empty() ? "did not finish" : why, now);
             set_state("failed usb-storage " + why);
         }
         want_state();

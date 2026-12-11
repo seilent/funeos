@@ -2573,7 +2573,7 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
         for (int i = 0; i < (how == "failed" ? 2 : arg); i++)
             page.event({Ev::Next, 0}, 0);
         if (how == "failed")
-            page.toast("reboot to fastboot failed", "misc not written", 0);
+            page.toast("reboot to fastboot failed", "boot setting not saved", 0);
     } else if (how == "confirm") {
         page.open_confirm(0);
     } else if (how == "crash") {
@@ -3577,8 +3577,9 @@ template <class P> struct PageLoop {
 #ifdef FD_BOARD_A105
 const char* const kSetupWhys[] = {"protective mbr", "primary header crc", "backup entry crc", "primary entry 5 renamed",
     "primary entry 29 present", "primary entry 13 overlaps", "primary userdata not last", "backup sector count",
-    "tail not zero", "no reliable write", "ext_csd unread", "record mismatch", "state old/bad/none", "no room for funeos",
-    "disk unreadable", "mke2fs exit 1", "backup write", "android slot", "stock copy running"};
+    "tail not zero", "no reliable write", "internal storage unreadable", "record mismatch", "state old/bad/none",
+    "no room for fune", "internal storage unreadable", "formatting failed", "backup write",
+    "could not switch to android", "stock copy running"};
 
 void setup_words(const std::vector<SizeChoice>& sizes, std::vector<std::string>& values, std::vector<std::string>& items)
 {
@@ -3610,7 +3611,7 @@ int run_setup_shot(Fonts& fonts, const std::string& path, const std::string& scr
         else if (how == "confirm")
             page.open_confirm(0);
         else if (how == "battery")
-            page.toast(battery_line(), "charge or plug in first", 0);
+            page.toast(battery_line(), "plug it in first", 0);
     } else if (how == "writing") {
         page.working("setting up storage");
     } else if (how == "formatting") {
@@ -3684,7 +3685,7 @@ int run_setup(Fonts& fonts, Presenter& p, bool up_probe, bool& restorable, std::
     if (disk.ok())
         k = setup_check(disk, mode != "normal");
     else
-        k.why = "disk unreadable";
+        k.why = "internal storage unreadable";
     SetupPlan pl = setup_plan(k, mode, restore);
     printf("funeos: setup %s, record %s, data %s%s%s\n", setup_action_name(k.action),
            setup_state_name(k.rec.valid ? k.rec.state : SetupState::None), mode.c_str(), k.why.empty() ? "" : ", ",
@@ -3772,7 +3773,7 @@ int run_setup(Fonts& fonts, Presenter& p, bool up_probe, bool& restorable, std::
         page,
         [&](SetupPage::Act a, int64_t nms) {
             if (a == SetupPage::Act::Start && !setup_battery_ok()) {
-                page.toast(battery_line(), "charge or plug in first", nms);
+                page.toast(battery_line(), "plug it in first", nms);
                 tell("battery");
             } else if (a == SetupPage::Act::Start && !k.sizes.empty()) {
                 Split s = k.sizes[(size_t)page.pick()].split;
@@ -3844,7 +3845,8 @@ template <class P> int run_format(Fonts& fonts, P& p, bool up_probe)
                 std::string l = trim(read_small(root + "/tmp/funeos-data"));
                 rc = x == 0 && l == "formatted" ? 0 : 1;
                 if (rc != 0)
-                    line = l.rfind("choice ", 0) == 0 ? l.substr(7) : "format failed";
+                    line = l.rfind("choice ", 0) == 0 && l != "choice format failed" ? l.substr(7)
+                                                                                     : "formatting failed";
             });
         },
         [&](int64_t nms) {

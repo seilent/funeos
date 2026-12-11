@@ -32,7 +32,7 @@ void SetupPage::choose(std::vector<std::string> values, std::vector<std::string>
     values_ = std::move(values);
     items_ = std::move(items);
     pick_ = std::clamp(pick, 0, std::max(0, (int)values_.size() - 1));
-    line_ = "internal storage for funeos";
+    line_ = "internal storage for fune";
     focus_ = 0;
     down_ = false;
     next_ = Over::None;
@@ -69,7 +69,7 @@ void SetupPage::choice(int64_t now)
     form_ = Form::Blank;
     line_.clear();
     page_dirty_ = true;
-    open(Over::Choice, "erases funeos data", {"erase and format", "boot android", "reboot to fastboot", "power off"},
+    open(Over::Choice, "erase fune data?", {"erase and format", "boot android", "reboot to fastboot", "power off"},
          3, 0, now);
 }
 
@@ -82,9 +82,9 @@ void SetupPage::open_sheet(int64_t now)
 void SetupPage::open_confirm(int64_t now)
 {
     if constexpr (board::kSetupForm == board::SetupForm::Format)
-        open(Over::Confirm, "erases internal storage", {"erase and format", "cancel"}, 1, 0, now);
+        open(Over::Confirm, "erase internal storage?", {"erase and format", "cancel"}, 1, 0, now);
     else
-        open(Over::Confirm, "erases android data", {"erase and set up", "cancel"}, 1, 0, now);
+        open(Over::Confirm, "erase android data?", {"erase and set up", "cancel"}, 1, 0, now);
 }
 
 void SetupPage::toast(const std::string& line, const std::string& sub, int64_t now)

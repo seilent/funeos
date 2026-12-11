@@ -53,6 +53,12 @@ const char* state_word(SetupState s)
     return "none";
 }
 
+std::string failed(const std::string& detail, const char* why)
+{
+    fprintf(stderr, "funeos: setup %s\n", detail.c_str());
+    return why;
+}
+
 GptShape shape_of(const GptCopy& c) { return c.valid ? c.shape : GptShape::Invalid; }
 
 bool write_copy(BlockDev& d, const Sectors& raw, bool primary)
@@ -166,7 +172,7 @@ std::string tail_check(BlockDev& d, const DiskCheck& k)
     for (uint64_t at = from; at <= to;) {
         uint32_t m = (uint32_t)std::min<uint64_t>(kTailChunk, to - at + 1);
         if (!d.read(at, buf.data(), m))
-            return "tail unreadable";
+            return failed("tail unreadable", "internal storage unreadable");
         for (uint32_t i = 0; i < m; i++) {
             uint64_t lba = at + i;
             if (lba >= rec && lba < rec + kRecordSectors)
@@ -296,7 +302,7 @@ DiskCheck setup_check(BlockDev& d, bool full)
     uint64_t n = d.sectors();
     k.lba0.assign(kSector, 0);
     if (n < 4 * kGptAlign || !d.read(0, k.lba0.data(), 1)) {
-        fail(k, "disk unreadable");
+        fail(k, failed("disk unreadable", "internal storage unreadable"));
         return k;
     }
     if (!gpt_mbr_ok(k.lba0.data())) {
@@ -359,7 +365,7 @@ DiskCheck setup_check(BlockDev& d, bool full)
     if (full) {
         uint8_t ext[kSector];
         if (!d.ext_csd(ext)) {
-            fail(k, "ext_csd unread");
+            fail(k, failed("ext_csd unread", "internal storage unreadable"));
             return k;
         }
         if (!reliable_writes(ext)) {
@@ -374,7 +380,7 @@ DiskCheck setup_check(BlockDev& d, bool full)
     }
     k.sizes = gpt_sizes(k.primary, n);
     if (k.sizes.empty()) {
-        fail(k, "no room for funeos");
+        fail(k, "no room for fune");
         return k;
     }
     k.pick = 0;
@@ -490,9 +496,9 @@ std::string setup_format(BlockDev& d, DiskCheck& k, const FormatIo& io)
     const GptPart& f = c.parts[kStockParts];
     int rc = io.run(mke2fs_args(io, f.first, f.last));
     if (rc != 0)
-        return "mke2fs exit " + std::to_string(rc);
+        return failed("mke2fs exit " + std::to_string(rc), "formatting failed");
     if (!io.mount(io.dev, io.mnt))
-        return "mount";
+        return failed("mount", "formatting failed");
     std::string why, dir = io.mnt + "/funeos/setup";
     if (k.rec.payload) {
         Sectors p = k.lba0, rec((size_t)kRecordSectors * kSector);
@@ -503,13 +509,13 @@ std::string setup_format(BlockDev& d, DiskCheck& k, const FormatIo& io)
                           board::kDataMode) ||
             !d.read(record_lba(d.sectors()), rec.data(), (uint32_t)kRecordSectors) ||
             !write_atomic(dir + "/" + kSetupFiles[2], rec.data(), rec.size(), "", board::kDataMode) || !fsync_dir(dir))
-            why = "setup copies";
+            why = failed("setup copies", "formatting failed");
     }
     std::string mark = guid_text(f.guid) + "\n";
     if (why.empty() && (!write_atomic(io.mnt + "/" + kDataMarker, mark.data(), mark.size()) || !fsync_dir(io.mnt)))
-        why = "marker";
+        why = failed("marker", "formatting failed");
     if (!io.umount(io.mnt) && why.empty())
-        why = "umount";
+        why = failed("umount", "formatting failed");
     if (!why.empty())
         return why;
     return setup_done(d, k);
@@ -549,7 +555,7 @@ std::string setup_restore(BlockDev& d, const DiskCheck& k, const RestoreIo& io)
             return "primary write";
     }
     if (!io.stock_slot || !io.stock_slot())
-        return "android slot";
+        return "could not switch to android";
     r.state = SetupState::Restored;
     if (!record_write(d, r, false))
         return "record write";

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -285,7 +286,8 @@ UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel
     if (m == SlotMatch::Cancelled)
         return UptCheck::Cancelled;
     if (m == SlotMatch::Failed) {
-        info->why = why;
+        fprintf(stderr, "funeos: update check, %s\n", why.c_str());
+        info->why = "installed firmware unreadable";
         return UptCheck::Bad;
     }
     info->running = m == SlotMatch::Same;
@@ -383,7 +385,7 @@ std::string upt_keep(const std::string& path, const std::string& dir, const UptK
 
 std::string upt_keep_text(const std::string& why)
 {
-    return why == "no room" ? "no room on funeos data" : "copy to funeos data failed";
+    return why == "no room" ? "not enough room on the dap" : "could not copy a105.upt to the dap";
 }
 
 std::string upt_confirm_text(const UptInfo& info)
@@ -393,7 +395,7 @@ std::string upt_confirm_text(const UptInfo& info)
     if (info.why == "statement key")
         return std::string(board::kUpdateFile) + " has an unknown key";
     if (info.why == upt_error_name(UptError::Seq))
-        return std::string(board::kUpdateFile) + " does not check";
+        return std::string(board::kUpdateFile) + " failed the check";
     return upt_result_text("badsig");
 }
 
@@ -424,23 +426,23 @@ std::string upt_arm_text(const std::string& why)
     if (why == "unsigned, statement key")
         return f + " has an unknown key";
     if (why == "unsigned, statement board")
-        return f + " is for another board";
+        return f + " is not for this model";
     if (why == "unsigned, statement size")
-        return f + " does not check";
+        return f + " failed the check";
     if (why.rfind("unsigned", 0) == 0)
         return f + " is not signed";
     if (why == "older")
         return f + " is older";
     if (why.rfind("model:", 0) == 0)
-        return "model unknown, use the computer";
+        return "model unknown, use a computer";
     if (why == "no file" || why.rfind("file not in ", 0) == 0)
-        return f + " is gone";
+        return f + " not found";
     if (why.rfind("container: ", 0) == 0 || why.rfind("statement seq ", 0) == 0 ||
         why.find(" above its partition") != std::string::npos)
-        return f + " does not check";
+        return f + " failed the check";
     if (why == "the player update was not removed")
-        return why;
-    return "the update record was not written";
+        return "player update not removed";
+    return "it did not start";
 }
 
 std::string upt_result_title(const std::string& word)
@@ -452,14 +454,14 @@ std::string upt_result_text(const std::string& word)
 {
     static const std::pair<const char*, const char*> words[] = {
         {"interrupted", "stopped before it began"},
-        {"battery", "cancelled at low battery"},
+        {"battery", "battery low, plug it in and try again"},
         {"nofile", "a105.upt not found"},
         {"badsig", "a105.upt is not signed"},
         {"seq", "a105.upt is older"},
-        {"size", "a105.upt did not check"},
-        {"stale", "funeos was installed again"},
+        {"size", "a105.upt failed the check"},
+        {"stale", "fune was installed again"},
         {"tries", "it failed 3 times"},
-        {"write", "writing failed"},
+        {"write", "could not write the update"},
         {"arm", "it did not start"},
     };
     if (word.empty() || word == "ok")

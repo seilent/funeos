@@ -70,20 +70,27 @@ bool range_sha(const std::string& dev, uint64_t from, uint64_t n, uint8_t* sha, 
     return ok;
 }
 
+std::string failed(const std::string& detail, const char* why)
+{
+    fprintf(stderr, "funeos-update: %s\n", detail.c_str());
+    return why;
+}
+
 enum class Have { Yes, No, Io };
 
 Have install_record(const UpdEnv& env, uint8_t* s, UpdRecord& r, int& fs, std::string& why)
 {
     AbError e = env.misc.empty() ? AbError::Io : sector_read(env.misc, s, env.io);
     if (e != AbError::Ok) {
-        why = env.misc.empty() ? "no misc partition" : std::string("misc: ") + ab_error_name(e);
+        why = failed(env.misc.empty() ? "no misc partition" : std::string("misc: ") + ab_error_name(e),
+                     "boot setting unreadable");
         return Have::Io;
     }
     AbConfig cfg;
     fs = ab_config(env.ab_conf, env.cmdline, cfg) ? funeos_slot(cfg) : -1;
     if (rec_decode(s, r) != RecRead::Mine || r.kind != RecKind::Install || fs < 0 || cfg.self != SlotRole::Funeos ||
         r.target != fs) {
-        why = "no install record";
+        why = "no install in progress";
         return Have::No;
     }
     why.clear();
@@ -581,7 +588,7 @@ bool Engine::battery(UpdEnd& end)
             }
             if (r_.count > 0)
                 r_.count--;
-            show("powering off, the update goes on with a charger");
+            show("powering off, plug in to go on");
             end = put(BcbCommand::Recovery) ? UpdEnd::PowerOff : UpdEnd::Stop;
             return false;
         }
@@ -824,11 +831,13 @@ UpdEnd Engine::pick()
     ab_config(env_.ab_conf, env_.cmdline, cfg_);
     if (r_.state == RecState::Armed) {
         AbError e = ab_write(env_.misc, fs_, AbEdit::Refill, env_.io);
-        if (e != AbError::Ok)
-            return refuse(std::string("a/b data: ") + ab_error_name(e));
+        if (e != AbError::Ok) {
+            log(std::string("install pick, a/b data not written: ") + ab_error_name(e));
+            return refuse("boot setting not saved");
+        }
         r_.count = 0;
         if (!put(BcbCommand::Recovery))
-            return refuse("misc not written");
+            return refuse("boot setting not saved");
         log("install picked, funeos slot refilled, count 0");
     } else {
         log("install writing, resumed");
@@ -840,8 +849,8 @@ UpdEnd Engine::pick()
         return end;
     if (!source(w)) {
         log("card copy refused: " + w);
-        return refuse(w == "nofile" ? "no a105.upt" : w == "seq" ? "another release" : w == "badsig" ? "not signed"
-                                                                                                      : "not readable");
+        return refuse(w == "nofile" ? "no a105.upt" : w == "seq" ? "file changed" : w == "badsig" ? "not signed"
+                                                                                                   : "unreadable");
     }
     say("card ok");
     if (stop("copied"))
@@ -919,7 +928,7 @@ UpdEnd Engine::run()
     have_ab_ = ae == AbError::Ok;
     if (r_.kind == RecKind::Install && r_.state == RecState::Armed && !have_ab_) {
         log(std::string("install armed, a/b data not read: ") + ab_error_name(ae));
-        return refuse(std::string("a/b data: ") + ab_error_name(ae));
+        return refuse("boot setting unreadable");
     }
     if (r_.kind == RecKind::Install)
         return install_boot();
@@ -1120,11 +1129,11 @@ UpdExit upd_install_exit(const UpdEnv& env, std::string& why)
         return h == Have::Io ? UpdExit::Failed : UpdExit::NoRecord;
     AbError e = ab_read(env.misc, ab, env.io);
     if (e != AbError::Ok) {
-        why = std::string("a/b data: ") + ab_error_name(e);
+        why = failed(std::string("a/b data: ") + ab_error_name(e), "boot setting unreadable");
         return UpdExit::Failed;
     }
     if (!stock_bootable(ab, 1 - fs)) {
-        why = "the android slot is not bootable";
+        why = "android cannot start";
         return UpdExit::NoAndroid;
     }
     uint8_t zero[kMiscSector] = {};
@@ -1132,7 +1141,7 @@ UpdExit upd_install_exit(const UpdEnv& env, std::string& why)
     if (e == AbError::Ok)
         e = ab_write(env.misc, fs, AbEdit::Unbootable, env.io);
     if (e != AbError::Ok) {
-        why = std::string("misc: ") + ab_error_name(e);
+        why = failed(std::string("misc: ") + ab_error_name(e), "boot setting not saved");
         return UpdExit::Failed;
     }
     return UpdExit::Done;
@@ -1205,16 +1214,16 @@ std::string upd_install_off(const UpdEnv& env, UpdOff how, const std::function<v
     bool whole = r.state != RecState::Writing ||
                  (!dev.empty() && part_sha(dev, r.e[0].size, sha, feed, env.io) && memcmp(sha, r.e[0].sha, 32) == 0);
     if (how == UpdOff::Fastboot && !whole)
-        return "the system write is not finished";
+        return "the install is not finished";
     AbError e = ab_write(env.misc, fs, AbEdit::Refill, env.io);
     if (e != AbError::Ok)
-        return std::string("a/b data: ") + ab_error_name(e);
+        return failed(std::string("a/b data: ") + ab_error_name(e), "boot setting not saved");
     if (r.count > 0)
         r.count--;
     BcbCommand c = how == UpdOff::Fastboot ? BcbCommand::Bootloader : whole ? BcbCommand::Clear : BcbCommand::Recovery;
     bcb_compose(s, c, "", &r);
     e = sector_write(env.misc, s, env.io);
-    return e == AbError::Ok ? "" : std::string("misc: ") + ab_error_name(e);
+    return e == AbError::Ok ? "" : failed(std::string("misc: ") + ab_error_name(e), "boot setting not saved");
 }
 
 std::string upd_hold_end(const UpdEnv& env)
@@ -1249,13 +1258,13 @@ const char* upd_card_word(UpdCard c)
     case UpdCard::NoFile:
         return "no a105.upt";
     case UpdCard::Other:
-        return "another release";
+        return "file changed";
     case UpdCard::NotSigned:
         return "not signed";
     case UpdCard::Unreadable:
         break;
     }
-    return "not readable";
+    return "unreadable";
 }
 
 std::string upd_card_seen(const UpdEnv& env, const UpdRecord& r, const std::string& at)
@@ -1346,7 +1355,7 @@ UpdData upd_builtin(const UpdEnv& env, const std::string& at, const UpdHooks& h,
     std::string mark = env.run_dir + "/funeos.writing";
     line.clear();
     if (!touch(mark)) {
-        line = "funeos.writing not written";
+        line = failed("funeos.writing not written", "try again");
         return UpdData::Failed;
     }
     umount(at.c_str());
@@ -1372,17 +1381,17 @@ UpdData upd_builtin(const UpdEnv& env, const std::string& at, const UpdHooks& h,
         r = UpdData::Failed;
         if (line.empty())
             line = !h.run   ? "no runner for funeos-plslot"
-                   : cut    ? "funeos-plslot cut at 30 s"
-                   : sig    ? "funeos-plslot stopped"
-                   : rc < 0 ? "funeos-plslot did not run"
-                            : "funeos-plslot exit " + std::to_string(rc);
+                   : cut    ? failed("funeos-plslot cut at 30 s", "it took too long, try again")
+                   : sig    ? failed("funeos-plslot stopped", "it stopped, try again")
+                   : rc < 0 ? failed("funeos-plslot did not run", "it did not start, try again")
+                            : failed("funeos-plslot exit " + std::to_string(rc), "it failed, try again");
     }
     if (!synced()) {
         r = UpdData::Failed;
-        add("data not synced");
+        add("changes not saved");
     }
     if (umount(at.c_str()) != 0 && !(synced() && umount(at.c_str()) == 0)) {
-        add("data not unmounted");
+        add("storage still in use");
         return UpdData::Failed;
     }
     unlink(mark.c_str());

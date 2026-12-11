@@ -1513,7 +1513,7 @@ void GlBackend::rest_step(const RestTick& tick)
     if ((run || tick.press) && !tick.held && !tick.pan_wait) {
         rest_at_ = std::max(rest_at_, tick.now + kGpuAheadMs);
         gate = run ? 1 : 2;
-    } else if (!tick.held && !tick.pan_wait && (tick.down || tick.now < rest_at_)) {
+    } else if (!tick.held && !tick.pan_wait && (tick.down || tick.input || tick.now < rest_at_)) {
         gate = tick.down ? 3 : 4;
     }
     if (gate) {

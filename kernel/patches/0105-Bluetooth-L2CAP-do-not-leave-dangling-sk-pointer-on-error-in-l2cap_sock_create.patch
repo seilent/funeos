@@ -1,0 +1,35 @@
+From: Ignat Korchagin <ignat@cloudflare.com>
+Date: Mon, 14 Oct 2024 16:38:01 +0100
+Subject: [PATCH] Bluetooth: L2CAP: do not leave dangling sk pointer on error
+ in l2cap_sock_create()
+
+l2cap_sock_alloc clears sock->sk when l2cap_chan_create fails and the
+new sk is freed, and it tests sock first, as the child of an incoming
+connection is allocated with no sock. Before, a failed create left the
+socket pointing at the freed sk.
+
+CVE: CVE-2024-56605, CVE-2024-58009; the kernel CNA records name
+ 7c4f78cdb8e7 and 5f397409f8ee as their fixes
+Upstream: 7c4f78cdb8e7501e9f92d291a7d956591bf73be9, with
+ 5f397409f8ee5bc82901eeaf799e1cbc4f8edcf1
+Taken from: linux-cip linux-4.4.y-cip
+ 3897c258814e5d3fec073cbeb8f9d4613fdef5ce (v4.4-st61) and
+ 2f27186f2c9b6a387c2f3f369a1a2d358442b0a3 (v4.4-st63)
+Dropped: none
+Changes: none beyond the two hunks at this tree's lines, as one patch:
+ 5f397409f8ee fixes 7c4f78cdb8e7's own line, which alone dereferences
+ the NULL sock of an incoming connection whose allocation fails
+Needs: 0103, whose l2cap_sock.c is the base
+---
+diff --git a/net/bluetooth/l2cap_sock.c b/net/bluetooth/l2cap_sock.c
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -1688,6 +1688,8 @@ static struct sock *l2cap_sock_alloc(str
+ 	chan = l2cap_chan_create();
+ 	if (!chan) {
+ 		sk_free(sk);
++		if (sock)
++			sock->sk = NULL;
+ 		return NULL;
+ 	}
+ 

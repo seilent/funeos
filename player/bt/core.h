@@ -478,6 +478,7 @@ private:
     void window_refused(BtWindow w);
     bool pend(const std::string& path) const;
     bool pend_set(const std::string& path, bool on);
+    bool pend_addr(const std::string& a, bool on);
     void pend_sweep();
     void repair_end(bool dropped, const char* why);
     enum class BondKey { Code, None, Unread };
@@ -666,7 +667,7 @@ private:
     std::set<uint32_t> zero_ids_;
     std::string held_dev_, approved_, sink_check_, sink_prev_, held_bind_, approved_prev_, companion_gone_;
     int64_t approved_at_ = -1, bonding_end_ = -1, hold_until_ = -1;
-    std::set<std::string> bonded_at_open_, removing_, keyless_, key_once_, cut_, unkept_;
+    std::set<std::string> bonded_at_open_, removing_, keyless_, key_once_, cut_, unkept_, keyed_;
     std::map<uint32_t, std::string> removes_;
     int64_t start_at_ = 0, exit_at_ = 0, disconnect_until_ = -1, suspend_until_ = -1;
     bool headsets_ = false, headset_gone_ = false, listed_ = false;

@@ -1123,13 +1123,16 @@ void BtCore::agent_sync()
 
 bool BtCore::key_sync()
 {
-    bool on = m_.window != BtWindow::None || !m_.bonding.empty() || cpair_.open;
+    bool up = !hosted_ && !m_.adapter.empty();
+    bool on = up && m_.adapter == "/org/bluez/hci0";
     if (!on && !keys_)
-        return true;
+        return !up;
     if (!on)
         repair_end(false, "key watch off");
+    else if (m_.window == BtWindow::None && m_.bonding.empty() && !cpair_.open)
+        repair_end(false, "pairing states ended");
     keys_ = on;
-    return port_.key_watch(on);
+    return port_.key_watch(on) && on == up;
 }
 
 bool BtCore::asks(const BtDevice& d) const
@@ -1266,12 +1269,13 @@ bool BtCore::pend(const std::string& path) const
     return !a.empty() && std::find(pend_.begin(), pend_.end(), a) != pend_.end();
 }
 
-bool BtCore::pend_set(const std::string& path, bool on)
+bool BtCore::pend_set(const std::string& path, bool on) { return pend_addr(con::path_addr(path), on); }
+
+bool BtCore::pend_addr(const std::string& a, bool on)
 {
-    std::string a = con::path_addr(path);
     if (a.empty())
         return false;
-    if (pend(path) == on)
+    if ((std::find(pend_.begin(), pend_.end(), a) != pend_.end()) == on)
         return true;
     std::vector<std::string> next = pend_;
     if (on)
@@ -1751,6 +1755,7 @@ void BtCore::drop_stack(bool lost, const char* end)
     m_.devices.clear();
     removing_.clear();
     unkept_.clear();
+    keyed_.clear();
     removes_.clear();
     close_pcms("A2DP-source", end);
     m_.pcms.clear();
@@ -4208,17 +4213,25 @@ void BtCore::on_key(const std::string& address, bool stored, int64_t now)
     const BtDevice* r = repair_.dev.empty() ? nullptr : dev(repair_.dev);
     if (r && r->address == address && !repair_.token && stored)
         repair_ = Repair();
-    if (m_.window == BtWindow::None && m_.bonding.empty() && !cpair_.open)
-        return;
+    bool bondable = m_.window != BtWindow::None || !m_.bonding.empty() || cpair_.open;
     if (cpair_.open)
         for (const BtConDevice& c : cons_)
             if (c.address == address && c.paired && c.path != cpair_.held_dev && !removing_.count(c.path)) {
                 con_remove(c.path, "new key in console pair mode");
                 return;
             }
+    bool listed = false;
     for (BtDevice& d : m_.devices) {
         if (d.address != address || removing_.count(d.path))
             continue;
+        listed = true;
+        if (!bondable) {
+            log_info("funeos: bluetooth key for listed %s outside the pairing states, %s\n", bt_masked(address).c_str(),
+                     stored ? "stored" : "not stored");
+            if (!stored)
+                key_unkept(d);
+            return;
+        }
         bool bonding = d.path == m_.bonding;
         if (bonding && key_owed_) {
             key_owed_ = false;
@@ -4266,6 +4279,15 @@ void BtCore::on_key(const std::string& address, bool stored, int64_t now)
         ask_bond(d, true);
         return;
     }
+    if (listed || !stored || !listed_ || m_.adapter.empty())
+        return;
+    std::string obj = address;
+    std::replace(obj.begin(), obj.end(), ':', '_');
+    if (in_flow(m_.adapter + "/dev_" + obj))
+        return;
+    keyed_.insert(address);
+    if (pend_addr(address, true))
+        log_info("funeos: bluetooth key for unlisted %s recorded\n", bt_masked(address).c_str());
 }
 
 void BtCore::key_unkept(BtDevice& d)
@@ -4331,7 +4353,8 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
     if (new_uuids)
         was_uuids = d.uuids;
     strs(p, "UUIDs", d.uuids);
-    if (d.bonded && !was_bonded && !fresh && !in_flow(d.path) && !pend_set(d.path, true)) {
+    bool keyed = fresh && keyed_.erase(d.address) != 0;
+    if (d.bonded && (keyed || (!was_bonded && !fresh)) && !in_flow(d.path) && !pend_set(d.path, true)) {
         remove_device(d.path, "pairing record not written");
         BtEvent e;
         e.type = BtEvent::PairFailed;
@@ -4401,9 +4424,11 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
         d.source_paired = false;
     } else if (d.paired && !was_paired) {
         d.paired_at = now;
-        bool receiver = m_.window == BtWindow::Receiver && !(fresh && kept(d.path));
+        bool receiver = m_.window == BtWindow::Receiver && (keyed || !(fresh && kept(d.path)));
         bool source = (m_.window == BtWindow::Source && d.path == m_.pair_target) || pairing(d.path);
-        if (fresh && pend(d.path)) {
+        if (keyed && !receiver && pend(d.path)) {
+            remove_device(d.path, "paired with no ask");
+        } else if (fresh && pend(d.path) && !keyed) {
             pend_sweep();
         } else if (m_.window == BtWindow::Companion && d.path != m_.bonding) {
             if (!bonded_at_open_.count(d.path) && companion_bond(d, now))

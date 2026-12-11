@@ -1967,7 +1967,9 @@ public:
     void albcol_fire(int64_t now);
     bool albcol_drop();
     void close_overlay(int64_t now);
-    void open_keyboard(KbRequest r, int64_t now);
+    void open_keyboard(KbRequest r, int64_t now, const std::string& word = std::string());
+    static KbRequest kbtest_request();
+    static KbRequest svc_search_request(const SvcPage& pg);
     Keyboard& keyboard() { return kbd_; }
     static constexpr int kSecrets = 2;
     int secrets(Rect out[kSecrets]) const;
@@ -2358,12 +2360,16 @@ private:
     void open_eq_reset(int64_t now);
     void eq_export(int64_t now);
     void open_eq_rename(int64_t now);
+    bool eq_rename_request(KbRequest& r, std::string& path);
     void open_list_rename(int64_t now);
+    const Playlist* list_rename_request(KbRequest& r);
     void run_list_rename(const std::string& name, int64_t now);
     void repoint_list(const std::string& from, const std::string& to, const std::string& name, int64_t now);
     void rename_tick(int64_t now);
     void open_eq_value(int64_t now);
+    bool eq_value_request(const EqPane::ERow& row, int out, KbRequest& r);
     void open_clock_keyboard(SettingsPage::Key k, int64_t now);
+    bool clock_request(SettingsPage::Key k, KbRequest& r);
     void apply_clock(int64_t now);
     bool open_leave(UsbLeave why, int64_t now);
     void show_note(SdNote n, int64_t now);
@@ -2538,6 +2544,7 @@ private:
     void row_tap(int i, int64_t now);
     bool row_typed(int i) const;
     void row_keyboard(int i, int64_t now);
+    bool typed_request(int i, KbRequest& r);
     void row_back(int64_t now);
     void open_type_sheet(int64_t now);
     void type_step(int d, bool hold, int64_t now);
@@ -3028,6 +3035,8 @@ private:
     void adjust_close(bool revert, int64_t now);
     void adjust_event(const Event& e, int64_t now);
     void adjust_typed(int side, int64_t now);
+    bool adjust_request(int side, KbRequest& r);
+    KbRequest balance_request(int s) const;
     void adjust_tick(int64_t now);
     bool adjust_coarse() const;
     void overlay_back(int64_t now);
@@ -3053,6 +3062,7 @@ private:
     bool lyrics_sheet_ok() const;
     void lyrics_step(int d, bool coarse, int64_t now);
     void open_lyrics_keyboard(int64_t now);
+    KbRequest lyrics_request() const;
     void np_under_sheet(int64_t now);
     bool lyrics_read() const;
     bool lyrics_timed() const;
@@ -3116,6 +3126,12 @@ private:
     void prep_tick();
     void home_rest_warm();
     void kbd_warm();
+    void keys_cover();
+    void kbd_step();
+    Keyboard* keypad();
+    bool keys_whole() const;
+    uint32_t keys_version() const;
+    Painted keys_content(uint32_t v, Canvas& c, int ox, int oy, int a);
     void kbd_snap(Canvas& c, int64_t now);
     void press_zoom_tick(int64_t spare);
     void press_home_tick(bool clock, int64_t t0, int64_t budget);
@@ -3386,7 +3402,8 @@ private:
     bool kbd_owed(int64_t now) const
     {
         return over_ == Over::Keyboard && (kbd_.fan_moving(now) || kbd_.fan_look(now).on != kbd_fan_ ||
-                                           kbd_.fan_owed() || kbd_.fan_behind());
+                                           kbd_.fan_owed() || kbd_.fan_behind() ||
+                                           (!kbd_fan_ && keys_version() != keys_named_));
     }
     void pull_ops(Frame& f, const PullDown& pd, int64_t now);
     void over_tail_ops(Frame& f, bool toast, int64_t now);
@@ -3427,7 +3444,10 @@ private:
     bool jump_trails() const;
     bool sheet_thumb(int64_t now, Rect panel);
     Rect jump_damage() const;
-    void search_prepare(int64_t now);
+    void kbd_touch(int64_t now);
+    void kbd_long(int64_t now);
+    bool touch_keyboard(KbRequest& r, std::string& word);
+    void kbd_prepare(KbRequest r, const std::string& word, int64_t now);
     void pull_layer_prep(int64_t now);
     bool prep_take(Over kind, const std::string& key);
     void vol_ops(int64_t now, Presenter& p);
@@ -3722,6 +3742,7 @@ private:
     int panel_rows() const;
     int64_t panel_short(int rows) const;
     bool over_lead(int64_t now);
+    bool kbd_hold();
     int64_t over_owed(int role) const;
     bool over_lag() const;
     void over_ahead();
@@ -4479,7 +4500,10 @@ private:
     Scroll* lift_ = nullptr;
     Menu menu_;
     JumpGrid jump_;
-    Keyboard kbd_;
+    Keyboard kbd_, kbd_prep_;
+    uint32_t keys_named_ = 0;
+    bool keys_wipe_ = false, kbd_hold_ = false, keys_secret_ = false;
+    fx kbd_down_x_ = 0, kbd_down_y_ = 0;
     bool kbd_fan_ = false, kbd_warmed_ = false;
     bool dev_kbd_ = false;
     Rect layer_bounds_;
@@ -5782,7 +5806,7 @@ private:
     ToastKey toast_key_;
     uint32_t toast_ver_ = 0, toast_glow_ver_ = 0, toast_gen_ = 0;
     uint64_t toast_seq_ = 0;
-    bool toast_on_ = false, toast_missed_ = false;
+    bool toast_on_ = false, toast_missed_ = false, keys_missed_ = false;
     uint32_t home_missed_ = 0;
     void toast_step(int64_t t);
     void toast_ops(Frame& f, uint16_t fill_id, uint16_t quad_id, uint16_t glow_id) const;

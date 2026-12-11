@@ -159,6 +159,7 @@ std::vector<SlotBuf> GpuDevice::gpu_pool(std::vector<int>* cls) const
     for (size_t i = 0; i < pool_.size(); i++) {
         const PoolBuf& b = pool_[i];
         out.push_back({b.id, b.px, (int)(b.pitch / 4), b.w, b.logical_h ? b.logical_h : b.h});
+        out.back().bytes = (uint64_t)b.pitch * (uint64_t)b.h;
         if (cls)
             cls->push_back(b.cls);
     }

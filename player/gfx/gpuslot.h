@@ -50,6 +50,7 @@ struct SlotBuf {
     uint32_t* px = nullptr;
     int stride = 0, w = 0, h = 0, ox = 0, oy = 0;
     bool packed = false;
+    uint64_t bytes = 0;
 };
 
 struct SlotDamage {

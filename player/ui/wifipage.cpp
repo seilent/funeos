@@ -374,10 +374,8 @@ WifiPage::Act WifiPage::row_action(int row)
     }
     hidden_ = false;
     target_ = w;
-    if (w.other) {
-        kb_ = KbTarget::WifiSsid;
+    if (row_kb(row, kb_))
         return Act::Keyboard;
-    }
     if (w.connected)
         return Act::Sheet;
     if (pivot_ == Saved) {
@@ -392,10 +390,6 @@ WifiPage::Act WifiPage::row_action(int row)
     }
     if (w.sec == WifiSec::Unsupported || w.state == "connecting")
         return Act::None;
-    if (w.state == "wrong password" || (w.saved < 0 && w.sec == WifiSec::Psk)) {
-        kb_ = KbTarget::WifiPassword;
-        return Act::Keyboard;
-    }
     if (w.saved >= 0) {
         c.type = WifiCommand::Select;
         c.n = w.saved;
@@ -408,20 +402,50 @@ WifiPage::Act WifiPage::row_action(int row)
     return Act::None;
 }
 
-KbRequest WifiPage::keyboard() const
+bool WifiPage::row_kb(int row, KbTarget& kb) const
+{
+    if (row < 0 || row >= rows_.count() || starting() || m_.lost)
+        return false;
+    const WRow& w = rows_.v[(size_t)row];
+    if (w.scan)
+        return false;
+    if (w.other) {
+        kb = KbTarget::WifiSsid;
+        return true;
+    }
+    if (w.connected || pivot_ == Saved || w.sec == WifiSec::Unsupported || w.state == "connecting" ||
+        !(w.state == "wrong password" || (w.saved < 0 && w.sec == WifiSec::Psk)))
+        return false;
+    kb = KbTarget::WifiPassword;
+    return true;
+}
+
+bool WifiPage::pressed_keyboard(KbRequest& r) const
+{
+    int row = touch_list_ ? list_.pressed_row() : -1;
+    KbTarget kb = KbTarget::WifiPassword;
+    if (!row_kb(row, kb) || kb == KbTarget::WifiPassword)
+        return false;
+    r = keyboard_for(kb, rows_.v[(size_t)row].ssid);
+    return true;
+}
+
+KbRequest WifiPage::keyboard() const { return keyboard_for(kb_, target_.ssid); }
+
+KbRequest WifiPage::keyboard_for(KbTarget kb, const std::string& ssid) const
 {
     KbRequest r;
-    r.target = kb_;
-    if (kb_ == KbTarget::WifiSsid) {
+    r.target = kb;
+    if (kb == KbTarget::WifiSsid) {
         r.title = "other network";
         r.initial = ssid_;
         r.min = 1;
         r.max = 32;
         return r;
     }
-    r.title = wifi_shown(target_.ssid);
+    r.title = wifi_shown(ssid);
     r.kind = KbKind::Password;
-    r.initial = typed_for_ == target_.ssid ? typed_ : "";
+    r.initial = typed_for_ == ssid ? typed_ : "";
     r.min = 8;
     r.max = 64;
     r.validate = [](const std::string& s) {

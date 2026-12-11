@@ -6703,6 +6703,17 @@ void App::svc_fetch_fail(SvcPageErr e, int64_t now)
         toast_.show(now, kQueueUnchanged, title);
 }
 
+KbRequest App::svc_search_request(const SvcPage& pg)
+{
+    KbRequest r;
+    r.target = KbTarget::SvcSearch;
+    r.title = "search";
+    r.initial = pg.query();
+    r.min = 1;
+    r.max = 64;
+    return r;
+}
+
 void App::svc_act(SvcPage& pg, DetailPage::Act a, int64_t now, bool knob)
 {
     switch (a) {
@@ -6721,13 +6732,7 @@ void App::svc_act(SvcPage& pg, DetailPage::Act a, int64_t now, bool knob)
     case DetailPage::Act::Open: {
         const SvcView* v = svc_view(pg.id());
         if (pg.want() == SvcPage::Want::Search) {
-            KbRequest r;
-            r.target = KbTarget::SvcSearch;
-            r.title = "search";
-            r.initial = pg.query();
-            r.min = 1;
-            r.max = 64;
-            open_keyboard(std::move(r), now);
+            open_keyboard(svc_search_request(pg), now);
         } else if (v && pg.want() == SvcPage::Want::Artist) {
             if (!press_take(PageId::SvcArtist, svc_key(pg.picked().node)))
                 svc_artist_.open_detail(*v, pg.picked(), now);
@@ -8735,7 +8740,9 @@ void App::lyrics_step(int d, bool coarse, int64_t now)
         lyrics_offset_changed();
 }
 
-void App::open_lyrics_keyboard(int64_t now)
+void App::open_lyrics_keyboard(int64_t now) { open_keyboard(lyrics_request(), now); }
+
+KbRequest App::lyrics_request() const
 {
     KbRequest r;
     r.target = KbTarget::LyricsOffset;
@@ -8750,7 +8757,7 @@ void App::open_lyrics_keyboard(int64_t now)
         int32_t v = 0;
         return lyr_offset_parse(s, v) ? std::string() : std::string("-60000 to +60000 ms");
     };
-    open_keyboard(std::move(r), now);
+    return r;
 }
 
 void App::np_under_sheet(int64_t now)
@@ -10850,28 +10857,42 @@ void App::eq_export(int64_t now)
 
 void App::open_eq_rename(int64_t now)
 {
-    EqPane* q = eq_pane();
-    eq_rename_ = q ? eqs_.preset_path(q->output()) : "";
-    if (eq_rename_.empty())
-        return;
     KbRequest r;
+    if (eq_rename_request(r, eq_rename_))
+        open_keyboard(std::move(r), now);
+}
+
+bool App::eq_rename_request(KbRequest& r, std::string& path)
+{
+    EqPane* q = eq_pane();
+    path = q ? eqs_.preset_path(q->output()) : "";
+    if (path.empty())
+        return false;
     r.target = KbTarget::EqRename;
     r.title = "rename preset";
-    r.initial = eqs_.preset_name(eq_rename_);
+    r.initial = eqs_.preset_name(path);
     r.min = 1;
-    r.validate = [this, path = eq_rename_](const std::string& s) { return eqs_.rename_refusal(path, s); };
-    open_keyboard(std::move(r), now);
+    r.validate = [this, path](const std::string& s) { return eqs_.rename_refusal(path, s); };
+    return true;
 }
 
 void App::open_list_rename(int64_t now)
 {
-    const Playlist* pl = shown_list(sheet_.source);
-    if (!pl || !writable_list(pl->source) || pled_.renaming(pl->source) || !card_writable(now))
+    KbRequest r;
+    const Playlist* pl = list_rename_request(r);
+    if (!pl || !card_writable(now))
         return;
     list_rename_ = pl->source;
     list_rename_name_ = pl->name;
     list_rename_card_ = sys_ ? sys_->card_id() : "";
-    KbRequest r;
+    open_keyboard(std::move(r), now);
+}
+
+const Playlist* App::list_rename_request(KbRequest& r)
+{
+    const Playlist* pl = shown_list(sheet_.source);
+    if (!pl || !writable_list(pl->source) || pled_.renaming(pl->source))
+        return nullptr;
     r.target = KbTarget::PlRename;
     r.title = "rename playlist";
     r.initial = pl->name;
@@ -10879,7 +10900,7 @@ void App::open_list_rename(int64_t now)
     r.validate = [this, source = pl->source](const std::string& s) {
         return pled_.rename_refusal(shown_lists_.get(), source, s);
     };
-    open_keyboard(std::move(r), now);
+    return pl;
 }
 
 void App::run_list_rename(const std::string& name, int64_t now)
@@ -10935,18 +10956,24 @@ void App::rename_tick(int64_t now)
 
 void App::open_eq_value(int64_t now)
 {
+    if (EqPane* q = eq_pane())
+        q->sync(now);
+    KbRequest r;
+    if (eq_value_request(eq_value_, eq_value_out_, r))
+        open_keyboard(std::move(r), now);
+}
+
+bool App::eq_value_request(const EqPane::ERow& row, int out, KbRequest& r)
+{
     EqPane* q = eq_pane();
     int v = 0;
-    if (q)
-        q->sync(now);
-    if (!q || q->output() != eq_value_out_ || !q->value_of(eq_value_, v))
-        return;
-    EqField f = eq_value_.kind == EqPane::ERow::Sub ? eq_value_.field : EqField::Gain;
-    bool preamp = eq_value_.kind == EqPane::ERow::Preamp;
-    KbRequest r;
+    if (!q || q->output() != out || !q->value_of(row, v))
+        return false;
+    EqField f = row.kind == EqPane::ERow::Sub ? row.field : EqField::Gain;
+    bool preamp = row.kind == EqPane::ERow::Preamp;
     r.target = KbTarget::EqValue;
     r.kind = KbKind::Number;
-    r.title = eq_value_.kind == EqPane::ERow::Gain ? "gain" : eq_value_.title;
+    r.title = row.kind == EqPane::ERow::Gain ? "gain" : row.title;
     r.initial = eq_entry_text(f, v);
     r.min = 1;
     r.max = 8;
@@ -10957,19 +10984,24 @@ void App::open_eq_value(int64_t now)
         int x = 0;
         return eq_parse(f, preamp, s, x) ? std::string() : eq_range_text(f, preamp);
     };
-    open_keyboard(std::move(r), now);
+    return true;
 }
 
 void App::open_clock_keyboard(SettingsPage::Key k, int64_t now)
 {
-    if (top() != PageId::Settings || settings_.field() != SettingsPage::Key::None)
+    KbRequest r;
+    if (top() != PageId::Settings || settings_.field() != SettingsPage::Key::None || !clock_request(k, r))
         return;
+    settings_value_ = k;
+    open_keyboard(std::move(r), now);
+}
+
+bool App::clock_request(SettingsPage::Key k, KbRequest& r)
+{
     std::vector<SettingsPage::Item> g = settings_.group(SettingsPage::Key::DateTime);
     auto it = std::find_if(g.begin(), g.end(), [k](const SettingsPage::Item& i) { return i.key == k; });
     if (it == g.end())
-        return;
-    settings_value_ = k;
-    KbRequest r;
+        return false;
     r.target = KbTarget::ClockField;
     r.kind = KbKind::Number;
     r.title = it->title;
@@ -10979,7 +11011,7 @@ void App::open_clock_keyboard(SettingsPage::Key k, int64_t now)
     r.validate = [this, k](const std::string& s) {
         return settings_.clock_refusal(k, s, wall_ ? wall_() : (int64_t)time(nullptr));
     };
-    open_keyboard(std::move(r), now);
+    return true;
 }
 
 bool App::confirm_dialog() const
@@ -17266,6 +17298,14 @@ LedState App::led_state() const
     return s;
 }
 
+KbRequest App::kbtest_request()
+{
+    KbRequest r;
+    r.title = "keyboard test";
+    r.min = 1;
+    return r;
+}
+
 void App::settings_act(SettingsPage::Act a, int64_t now)
 {
     switch (a) {
@@ -17413,13 +17453,9 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         web_opened_at_ = now;
         push_page(PageId::Web, now);
         return;
-    case SettingsPage::Act::KeyboardTest: {
-        KbRequest r;
-        r.title = "keyboard test";
-        r.min = 1;
-        open_keyboard(std::move(r), now);
+    case SettingsPage::Act::KeyboardTest:
+        open_keyboard(kbtest_request(), now);
         return;
-    }
     case SettingsPage::Act::Update:
         if (board::kUpdateKind == board::UpdateKind::None || upd_wait_ || go_checking_ ||
             (sys_ && sys_->update_checking()))
@@ -18483,6 +18519,20 @@ bool App::row_typed(int i) const
     if (sheet_.band)
         return it.field != EqField::Type;
     return it.key >= SettingsPage::Key::Year && it.key <= SettingsPage::Key::Minute;
+}
+
+bool App::typed_request(int i, KbRequest& r)
+{
+    if (!row_typed(i))
+        return false;
+    const RowItem& it = row_items_[(size_t)i];
+    if (sheet_.lyrics) {
+        r = lyrics_request();
+        return true;
+    }
+    if (sheet_.row)
+        return clock_request(it.key, r);
+    return eq_value_request({EqPane::ERow::Sub, sheet_.band_no, it.field, it.title, it.value}, sheet_.band_out, r);
 }
 
 void App::row_keyboard(int i, int64_t now)
@@ -20943,10 +20993,7 @@ bool App::overlay_settle(int64_t now)
         lift_band_ = {};
         if (kbd && !kbd_.active() && kbd_.secret_text()) {
             kbd_.wipe();
-            layer1_gen_++;
-            Canvas lc = layer_canvas(layer_[1]);
-            lc.set_clip(kScreen);
-            lc.fill(kScreen, tok::color_bgElevated);
+            keys_cover();
         }
         if (jump)
             albcol_settle();
@@ -21037,14 +21084,25 @@ bool App::row_reopen(int64_t now)
     return over_ != Over::None;
 }
 
-void App::open_keyboard(KbRequest r, int64_t now)
+void App::open_keyboard(KbRequest r, int64_t now, const std::string& word)
 {
+    bool prep = prep1_.kind == Over::Keyboard,
+         take = prep && !Keyboard::secret_request(r) &&
+                prep1_.key == kb_key(r, toast_.visible(now), surface_bottom()) + '\x1f' + word;
+    if (prep)
+        prep1_ = {};
     if (!page_settled() || over_ != Over::None || storage_)
         return;
     land_saver();
     saver_touch_ = false;
     begin_overlay(Over::Keyboard, now);
     kbd_.open(std::move(r));
+    kbd_.set_word(word);
+    if (take)
+        kbd_.keys_take(kbd_prep_);
+    if (prep)
+        kbd_prep_ = Keyboard();
+    keys_named_ = 0;
 }
 
 int App::secrets(Rect out[kSecrets]) const
@@ -21082,6 +21140,9 @@ void App::resume_keyboard()
     over_moving_ = over_closing_ = rise_tag_ = false;
     over_dirty_ = true;
     toast_drawn_ = false;
+    keys_named_ = 0;
+    if (backend_.gpu_on() && !keys_whole())
+        kbd_.keys_refresh();
 }
 
 void App::close_keyboard(int64_t now)
@@ -21784,17 +21845,10 @@ int App::search_carry() const
 void App::search_keyboard(int64_t now)
 {
     search_kbd_ = false;
-    KbRequest r = search_request();
-    std::string word = search_open_word();
-    std::string key = kb_key(r, toast_.visible(now), surface_bottom()) + '\x1f' + word;
-    open_keyboard(std::move(r), now);
-    if (!kbd_.active()) {
-        prep1_ = {};
+    open_keyboard(search_request(), now, search_open_word());
+    if (!kbd_.active())
         return;
-    }
     search_push_ = false;
-    kbd_.set_word(word);
-    prep_take(Over::Keyboard, key);
     search_typed_ = kbd_.text();
     search_due_ = now;
 }
@@ -23621,7 +23675,25 @@ void App::adjust_typed(int side, int64_t now)
         return;
     }
     adj_side_ = side == 1 ? 1 : side == 0 ? 0 : adj_side_;
-    int b = settings_.prefs().balance, s = adj_side_;
+    open_keyboard(balance_request(adj_side_), now);
+}
+
+bool App::adjust_request(int side, KbRequest& r)
+{
+    if (adj_ == Adj::Field)
+        return typed_request(menu_.edit(), r);
+    if (adj_ == Adj::Eq) {
+        EqPane* q = eq_pane();
+        int i = q ? q->list().focus_row() : -1;
+        return q && i >= 0 && i < (int)q->rows().size() && eq_value_request(q->rows()[(size_t)i], q->output(), r);
+    }
+    r = balance_request(side == 1 ? 1 : side == 0 ? 0 : adj_side_);
+    return true;
+}
+
+KbRequest App::balance_request(int s) const
+{
+    int b = settings_.prefs().balance;
     KbRequest r;
     r.target = KbTarget::Balance;
     r.kind = KbKind::Number;
@@ -23636,7 +23708,7 @@ void App::adjust_typed(int side, int64_t now)
         int h = 0;
         return balance_parse(t, h) ? std::string() : std::string("-10 to 0 db");
     };
-    open_keyboard(std::move(r), now);
+    return r;
 }
 
 void App::knob_back(int64_t now)
@@ -24729,6 +24801,14 @@ void App::run_event(const Event& e, int64_t now)
     if (e.kind == Ev::TouchUp)
         swipe_lift(e, now);
     handle(e, now);
+    if (e.kind == Ev::TouchDown) {
+        kbd_down_x_ = e.x;
+        kbd_down_y_ = e.y;
+        kbd_touch(now);
+    } else if (prep1_.kind == Over::Keyboard &&
+               (e.kind == Ev::TouchUp || (e.kind == Ev::TouchMove && !touch_tap(kbd_down_x_, kbd_down_y_, e.x, e.y)))) {
+        prep1_ = {};
+    }
     if (e.kind == Ev::TouchUp)
         press_up(now);
     if (arm && exit_ready()) {
@@ -25278,12 +25358,8 @@ void App::handle(Event e, int64_t now)
         case Hub::Act::None:
             break;
         }
-        if (e.kind == Ev::TouchDown && phase_ == Phase::Page && hub_page(top())) {
-            if (hub_at(top()).letter_pressed())
-                jump_prepare(now);
-            else if (hub_at(top()).query_pressed())
-                search_prepare(now);
-        }
+        if (e.kind == Ev::TouchDown && phase_ == Phase::Page && hub_page(top()) && hub_at(top()).letter_pressed())
+            jump_prepare(now);
         if (e.kind == Ev::TouchUp)
             prep1_ = {};
         if (prep)
@@ -26300,6 +26376,8 @@ void App::fonts_ready()
         toast_ver_++;
         toast_glow_ver_++;
     }
+    if (Keyboard* k = keypad(); std::exchange(keys_missed_, false) && k)
+        k->keys_refresh();
     if (uint32_t m = std::exchange(home_missed_, 0u)) {
         for (size_t i = 0; i < item_ver_.size() && i < (size_t)kMissGlow; i++)
             if ((m >> i) & 1)
@@ -27451,6 +27529,7 @@ void App::tick_at(int64_t now)
     if (pair_wait_ && !off_ && !po_ && over_ == Over::None && page_settled())
         open_pair_ask(now);
     row_tick(now);
+    kbd_long(now);
     input_depth_++;
     if (lp_armed_ && now - lp_at_ >= ms(tok::input_keyHoldMs))
         long_press(lp_at_ + ms(tok::input_keyHoldMs));
@@ -32143,7 +32222,8 @@ void App::lend_planes(const void* to)
     if (move_.live())
         frames_page_ = -1;
     menu_lent_ = menu_lent_ && page && menu_lend_ == layer1_gen_;
-    const bool on[3] = {over && over_ == Over::Jump && !over_closing_, (over && behind_ < 0) || rest, menu_lent_};
+    const bool on[3] = {over && over_ == Over::Jump && !over_closing_, (over && behind_ < 0) || rest,
+                        menu_lent_ || (over && over_ == Over::Keyboard)};
     FramePlane pl[3];
     for (int i = 0; i < 3; i++) {
         if (gens[i] != lend_seen_[i]) {
@@ -42079,8 +42159,8 @@ void App::over_whole()
 void App::overlay_layer(int64_t now)
 {
     over_banded_ = false;
-    if (over_ == Over::Jump) {
-        if (over_dirty_) {
+    if (over_ == Over::Jump || over_ == Over::Keyboard) {
+        if (over_ == Over::Jump && over_dirty_) {
             jump_take(jump_);
             jump_decos(jump_, now, false);
         }
@@ -42096,7 +42176,7 @@ void App::overlay_layer(int64_t now)
 #else
         bool own = true;
 #endif
-        bool same = over_ != Over::Keyboard && !over_dirty_ && own && layer1_gen_ == over_gen_ &&
+        bool same = !over_dirty_ && own && layer1_gen_ == over_gen_ &&
                     over_stamp_ == ((uint64_t)over_ << 32 | menu_.serial()) && over_focus_drawn_ == menu_.focus() &&
                     menu_.press_only(now);
         Rect band = same ? menu_.row_rect(over_press_drawn_).unite(menu_.row_rect(menu_.pressed())) : Rect{};
@@ -42136,10 +42216,6 @@ void App::overlay_layer(int64_t now)
 Rect App::over_render(LayerBuf& b, int64_t now)
 {
     Canvas lc = layer_canvas(b);
-    if (over_ == Over::Keyboard) {
-        kbd_.render_layer(lc, fonts_, toast_.visible(now));
-        return kScreen;
-    }
     return menu_.render(lc, fonts_, now, false);
 }
 
@@ -42155,10 +42231,10 @@ Toast::Place App::toast_place(int64_t now) const
 namespace {
 
 constexpr uint16_t kOvPage = 64, kOvLayer = 65, kOvCover = 66, kOvGround = 67, kOvParts = 68, kOvThumb = 72,
-                   kOvGridA = 73, kOvGridB = 74, kOvFan = 75, kOvRing = 76;
+                   kOvGridA = 73, kOvGridB = 74, kOvFan = 75, kOvRing = 76, kOvKeys = 77;
 
-static_assert(layer_in(LayerBlock::Overlay, kOvPage) && layer_in(LayerBlock::Overlay, kOvRing) &&
-                  kOvParts < kOvThumb && kOvGridB < kOvFan && kOvFan + 1 == kOvRing,
+static_assert(layer_in(LayerBlock::Overlay, kOvPage) && layer_in(LayerBlock::Overlay, kOvKeys) &&
+                  kOvParts < kOvThumb && kOvGridB < kOvFan && kOvFan + 1 == kOvRing && kOvRing + 1 == kOvKeys,
               "the overlay layer ids sit in the Overlay block");
 
 int fan_sheet(uint16_t id) { return id == kOvFan || id == kOvRing ? id - kOvFan : -1; }
@@ -42169,6 +42245,10 @@ bool App::OverSrc::damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
 {
     if (id == kOvParts)
         return app->jparts_log_.span(v0, v1, r);
+    if (id == kOvKeys) {
+        const Keyboard* k = app->keypad();
+        return k && k->keys_span(v0, v1, r);
+    }
     return (id == kOvLayer || id == kOvCover) && app->over_log_.span(v0, v1, r);
 }
 
@@ -42176,12 +42256,29 @@ int App::OverSrc::damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out,
 {
     if (id == kOvParts)
         return app->jparts_log_.bands(v0, v1, out, cap, true);
+    if (id == kOvKeys) {
+        const Keyboard* k = app->keypad();
+        return k ? k->keys_damage(v0, v1, out, cap) : -1;
+    }
     int k = fan_sheet(id);
     return k >= 0 ? app->kbd_.fan_damage(k, v0, v1, out, cap) : -1;
 }
 
 bool App::OverSrc::extent(uint16_t id, PaintedExt& e) const
 {
+    if (id == kOvKeys) {
+        const Keyboard* k = app->keypad();
+        if (!k)
+            return false;
+        e.r = {0, 0, kPortraitW, app->over_ == Over::Keyboard ? app->menu_.bottom_px() : px(app->surface_bottom())};
+        e.version = k->keys_seq();
+        e.bind = PaintedBind::Twin;
+        e.opaque = e.hold = e.overlap = true;
+        e.secret = k->secret_text() || app->keys_wipe_ || app->keys_secret_;
+        e.nowindow = e.secret;
+        e.wiped = app->keys_wipe_;
+        return true;
+    }
     int k = fan_sheet(id);
     if (k < 0)
         return app->jump_extent(id, e) || app->toast_src_.extent(id, e) ||
@@ -42200,6 +42297,8 @@ Painted App::OverSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
 {
     if (id == kOvGridA || id == kOvGridB)
         return app->jump_content(id, v, c, ox, oy, a);
+    if (id == kOvKeys)
+        return app->keys_content(v, c, ox, oy, a);
     int k = fan_sheet(id);
     if (k < 0)
         return id == kPageList ? app->rest_src_.content(id, v, c, ox, oy, a)
@@ -42212,15 +42311,78 @@ Painted App::OverSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
     return Painted::Done;
 }
 
+void App::keys_cover()
+{
+    layer1_gen_++;
+    Canvas lc = layer_canvas(layer_[1]);
+    lc.set_clip(kScreen);
+    lc.fill(kScreen, tok::color_bgElevated);
+}
+
 void App::kbd_warm()
 {
-    bool on = over_ == Over::Keyboard;
-    if (!on && !kbd_warmed_)
+    bool shut = keys_secret_ && !kbd_.active() && over_ != Over::Keyboard;
+    keys_secret_ = (kbd_.active() || over_ == Over::Keyboard) && kbd_.secret_text();
+    if (shut) {
+        kbd_.wipe();
+        keys_cover();
+        if (over_ != Over::None)
+            over_dirty_ = true;
+        if (backend_.holds_twins()) {
+            kbd_.keys_step(false);
+            keys_wipe_ = true;
+        }
+    }
+    if (keys_wipe_ && backend_.layer_whole(kOvKeys, kbd_.keys_seq())) {
+        keys_wipe_ = false;
+        if (!keys_secret_)
+            backend_.drop_secret(kOvKeys, kbd_.keys_seq());
+    }
+    bool wipe = over_ != Over::Keyboard && keys_wipe_,
+         prep = over_ != Over::Keyboard && !wipe && prep1_.kind == Over::Keyboard,
+         on = over_ == Over::Keyboard || wipe || prep;
+    if (!on && !kbd_warmed_) {
+        if (kbd_prep_.active())
+            kbd_prep_ = Keyboard();
         return;
+    }
     kbd_warmed_ = on;
-    const uint16_t ids[] = {kOvFan, kOvRing};
-    fd::Warm owner = kbd_.fan_ahead() ? fd::Warm::Ahead : fd::Warm::Rest;
-    backend_.warm_layers(WarmBy::Fan, owner, &over_src_, ids, on ? 1 + kbd_.fan_ringed() : 0);
+    if (keys_missed_ && !fonts_.owes()) {
+        keys_missed_ = false;
+        if (Keyboard* k = keypad())
+            k->keys_refresh();
+    }
+    kbd_step();
+    const uint16_t ids[] = {kOvKeys, kOvFan, kOvRing};
+    fd::Warm owner = prep ? fd::Warm::Press : kbd_.fan_ahead() ? fd::Warm::Ahead : fd::Warm::Rest;
+    int n = prep || wipe ? 1 : on ? 2 + kbd_.fan_ringed() : 0,
+        at = n && !wipe && backend_.holds_twins() && nav_on() && !stack_.empty() ? 1 : 0;
+    backend_.warm_layers(WarmBy::Fan, owner, &over_src_, ids + at, n - at);
+    if (!on)
+        kbd_prep_ = Keyboard();
+}
+
+void App::kbd_step()
+{
+    if (Keyboard* k = keypad())
+        k->keys_step(toast_.visible(now_));
+}
+
+Keyboard* App::keypad()
+{
+    return over_ == Over::Keyboard || keys_wipe_ ? &kbd_ : prep1_.kind == Over::Keyboard ? &kbd_prep_ : nullptr;
+}
+
+bool App::keys_whole() const { return backend_.layer_whole(kOvKeys, kbd_.keys_seq()); }
+
+uint32_t App::keys_version() const
+{
+    uint32_t v = kbd_.keys_seq();
+    bool gpu = backend_.gpu_on() && !backend_.cpu_run() && !(nav_on() && !stack_.empty()) && kbd_.active() &&
+               !keys_wipe_;
+    bool older = gpu && keys_named_ && keys_named_ != v && !backend_.layer_whole(kOvKeys, v) &&
+                 backend_.layer_whole(kOvKeys, keys_named_);
+    return older ? keys_named_ : v;
 }
 
 void App::kbd_snap(Canvas& c, int64_t now)
@@ -42410,6 +42572,8 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         over_dirty_ = false;
     if (over_ == Over::Keyboard && (kbd_.fan_behind() || kbd_.fan_owed()))
         kbd_.fan_prep(fonts_);
+    if (over_ == Over::Keyboard)
+        kbd_step();
     overlay_layer(now);
     if (over_ == Over::Sheet && swap_at_ == over_start_ && menu_.panel_h() != swap_h_)
         over_risen_ = over_start_;
@@ -42520,13 +42684,11 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         quad(kOverPage, kOvPage, kScreen, Xform{}, 256);
         lifted();
         fill(kOverScrim, kScreen, under, alpha256(fx_mul(l.alpha, tok::motion_sheetScrim)));
-        Rect kr{0, 0, kPortraitW, std::min(b, kPortraitH - kdy)};
-        over_panel_ = Rect{0, 0, kPortraitW, b};
-        over_need_ = kr.empty() ? 0 : kr.y1;
         if (kbd_fan_)
             fill(kOverPanel, Rect{0, 0, kPortraitW, b}, kbd_.ground(), 256);
-        else
-            quad(kOverPanel, kOvLayer, Rect{0, 0, kPortraitW, b}, Xform::at(0, fx_int(kdy)), alpha256(l.alpha));
+        else if (int ka = alpha256(l.alpha); ka > 0 || !kbd_hold_)
+            if (Op* o = quad(kOverPanel, kOvKeys, Rect{0, 0, kPortraitW, b}, Xform::at(0, fx_int(kdy)), ka))
+                o->version = keys_named_ = keys_version();
     } else if (over_ == Over::Dialog || over_ == Over::Guard) {
         bool back = over_closing_ && back_ms_ >= 0;
         fx t = progress(e, back ? ms(tok::motion_dialogHide) : dur);
@@ -42868,9 +43030,17 @@ bool App::over_lead(int64_t now)
     const GpuLayer& n = gpu_panel_;
     int first = n.t.w > 0 ? std::min(n.t.h, (int)(kGpuUpTick / ((int64_t)n.t.w * (int64_t)sizeof(uint32_t)))) : 0;
     int64_t band = 0;
-    if (over_ == Over::Sheet || over_ == Over::Keyboard)
+    if (over_ == Over::Sheet)
         band = first > 0 ? panel_short(first) : kGpuUpTick;
     return (page > 0 || panel || band > 0) && page + band <= left;
+}
+
+bool App::kbd_hold()
+{
+    kbd_hold_ = over_ == Over::Keyboard && !over_closing_ && !kbd_fan_ && !keys_named_ && backend_.gpu_on() &&
+                !(nav_on() && !stack_.empty()) && !backend_.layer_whole(kOvKeys, kbd_.keys_seq()) &&
+                !backend_.warm_miss(kOvKeys);
+    return kbd_hold_;
 }
 
 bool App::over_lag() const
@@ -43005,35 +43175,81 @@ void App::jump_prepare(int64_t now)
     jump_warm(true);
 }
 
-void App::search_prepare(int64_t now)
+void App::kbd_touch(int64_t now)
 {
+    KbRequest r;
+    std::string word;
+    if (!storage_ && !kbd_.active() && touch_keyboard(r, word) && !Keyboard::secret_request(r))
+        kbd_prepare(std::move(r), word, now);
+}
+
+void App::kbd_long(int64_t now)
+{
+    bool row = over_ == Over::Sheet && lp_armed_ && row_lp_ >= 0, adj = over_ == Over::Adjust && adj_lp_at_ >= 0;
+    int64_t at = row ? lp_at_ : adj ? adj_lp_at_ : -1;
+    if (at < 0 || now - at < ms(tok::input_keyHoldMs) / 2 || prep1_.kind == Over::Keyboard || storage_ ||
+        kbd_.active())
+        return;
+    KbRequest r;
+    if ((row ? typed_request(row_lp_, r) : adjust_request(adj_num_, r)) && !Keyboard::secret_request(r))
+        kbd_prepare(std::move(r), std::string(), now);
+}
+
+bool App::touch_keyboard(KbRequest& r, std::string& word)
+{
+    if (over_ == Over::Sheet) {
+        int i = menu_.pressed();
+        if (rows_open() || i < 0 || i >= (int)sheet_verbs_.size())
+            return false;
+        const std::string& verb = sheet_verbs_[(size_t)i];
+        if (sheet_.eq && verb == "type value")
+            return eq_value_request(eq_value_, eq_value_out_, r);
+        return verb == "rename playlist" && card_ok() && list_rename_request(r);
+    }
+    if (over_ != Over::None || phase_ != Phase::Page || stack_.empty())
+        return false;
+    PageId id = top();
+    if (hub_page(id) && hub_at(id).query_pressed()) {
+        r = search_request();
+        word = search_open_word();
+        return true;
+    }
+    if (id == PageId::Settings && settings_.key_at(settings_.pressed_row()) == SettingsPage::Key::KeyboardTest) {
+        r = kbtest_request();
+        return true;
+    }
+    if (id == PageId::Wifi)
+        return wifi_page_.pressed_keyboard(r);
+    if (SvcPage* pg = svc_on(id); pg && pg->pressed_item() && pg->search_row(pg->pane().pressed_row())) {
+        r = svc_search_request(*pg);
+        return true;
+    }
+    EqPane* q = eq_pane();
+    std::string path;
+    return q && q->rename_pressed() && eq_rename_request(r, path);
+}
+
+void App::kbd_prepare(KbRequest r, const std::string& word, int64_t now)
+{
+    constexpr bool lend = !Backend::kWarm;
+    if (lend && (over_ != Over::None || phase_ != Phase::Page))
+        return;
     prep1_ = {};
-    if constexpr (Backend::kWarm)
-        return;
-    if (over_ != Over::None || phase_ != Phase::Page || storage_ || kbd_.active())
-        return;
     ensure_sprites(now);
     fx bottom = surface_bottom();
     bool toast = toast_.visible(now);
-    KbRequest r = search_request();
-    std::string word = search_open_word();
     std::string key = kb_key(r, toast, bottom) + '\x1f' + word;
-    Keyboard k = kbd_;
-    k.set_bottom(bottom, ppu());
-    k.open(std::move(r));
-    k.set_word(word);
-    uint32_t epoch = fonts_.owed_epoch();
-    {
-        prof::Scope pl(prof::Layer1);
-        fonts_.begin_frame(-1);
+    kbd_prep_ = kbd_;
+    kbd_prep_.set_bottom(bottom, ppu());
+    kbd_prep_.open(std::move(r));
+    kbd_prep_.set_word(word);
+    kbd_prep_.keys_step(toast);
+    if (lend) {
         menu_scratch();
-        Canvas lc = layer_canvas(layer_[1]);
-        k.render(lc, fonts_, false, toast);
-        fonts_.begin_frame(kGlyphCap);
+        lend_menu();
     }
     over_preps_++;
-    if (fonts_.owed_epoch() == epoch)
-        prep1_ = {Over::Keyboard, layer1_gen_, std::move(key)};
+    prep1_ = {Over::Keyboard, 0, std::move(key)};
 }
 
 void App::pull_layer_prep(int64_t now)
@@ -43543,6 +43759,16 @@ void App::draw_overlay(int64_t now, Presenter& p)
     over_leading_ = false;
     if (!over_lowers() && over_ != Over::Volume && over_ != Over::Adjust)
         gpu_cpu_tick();
+    if (over_ == Over::Keyboard && kbd_hold()) {
+        if (!over_moving_) {
+            bool done = false;
+            overlay_ops(over_fr_, now, 0, false, done);
+            over_show(p, now);
+            return;
+        }
+        over_start_ = std::max(over_start_, now);
+        over_lead_at_ = now;
+    }
 #else
     gpu_cpu_tick();
 #endif
@@ -47235,6 +47461,27 @@ Painted App::RestSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
     if (p.move_.live())
         p.albcol_hide(pg);
     return r;
+}
+
+Painted App::keys_content(uint32_t v, Canvas& c, int ox, int oy, int a)
+{
+    Keyboard* k = keypad();
+    if (!k || (v != k->keys_seq() && !(k == &kbd_ && keys_named_ && v == keys_named_)) || a < 256)
+        return Painted::Gone;
+    uint32_t epoch = fonts_.owed_epoch(), deferred = fonts_.deferrals();
+    int budget = fonts_.budget(), press = fonts_.press_budget();
+    fonts_.begin_frame(-1);
+    Canvas o = origin_canvas(c, ox, oy);
+    k->render(o, fonts_, false, k->keys_toast());
+    fonts_.set_budget(budget, press);
+    bool owed = fonts_.owed_epoch() != epoch || fonts_.deferrals() != deferred;
+    if (owed && (k != &kbd_ || !keys_named_ || over_ != Over::Keyboard)) {
+        if (fonts_.owes())
+            keys_missed_ = true;
+        else
+            k->keys_refresh();
+    }
+    return owed ? Painted::Owed : Painted::Done;
 }
 
 Painted App::rest_render(Canvas& c, PageId pg, const RestLook& look, int step, bool up, int hide, bool lit,

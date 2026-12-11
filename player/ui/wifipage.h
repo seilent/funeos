@@ -139,6 +139,7 @@ public:
     bool forget_ready() const;
     void info(std::string& title, std::vector<std::string>& lines, int& mixed_row) const;
     KbRequest keyboard() const;
+    bool pressed_keyboard(KbRequest& r) const;
     Act typed(KbTarget t, const std::string& text);
     Act security(bool open);
     const std::string& typed_ssid() const { return ssid_; }
@@ -166,6 +167,8 @@ private:
     void build(int64_t now);
     void post(WifiCommand c);
     Act row_action(int row);
+    bool row_kb(int row, KbTarget& kb) const;
+    KbRequest keyboard_for(KbTarget kb, const std::string& ssid) const;
     void draw_content(Canvas& c, int64_t now, bool hide_focus);
     void draw_motion(Canvas& c, int64_t now);
     void pivot_band(int64_t now);

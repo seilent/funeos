@@ -77,6 +77,11 @@ public:
         return !list_.moving() && !list_.pressed() && (lit_.row < 0 || lit_.until <= now);
     }
     bool pressed_item() const { return touch_list_ && list_.pressed_row() >= 0; }
+    bool rename_pressed() const
+    {
+        int r = touch_list_ ? list_.pressed_row() : -1;
+        return r >= 0 && r < (int)rows_.v.size() && rows_.v[(size_t)r].kind == ERow::RenamePreset;
+    }
     void drop_touch()
     {
         touch_list_ = touch_down_ = false;

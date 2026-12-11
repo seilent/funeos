@@ -111,7 +111,7 @@ struct GpuKeyDef {
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
 constexpr int kGpuPageBand = 160;
 
-inline constexpr std::array<GpuKeyDef, 73> kGpuIdDefs{{
+inline constexpr std::array<GpuKeyDef, 74> kGpuIdDefs{{
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsPeek, 1, false, GpuKind::Scratch},     {kClsSub, 1, false, GpuKind::Scratch},
@@ -152,6 +152,7 @@ inline constexpr std::array<GpuKeyDef, 73> kGpuIdDefs{{
     {kClsQph, 1, false, GpuKind::Master, 0, false, false, true},
     {kClsQph, 1, false, GpuKind::Master, 0, false, false, true},
     {kClsQph, 1, false, GpuKind::Master, 0, false, false, true},
+    {kClsScreen, 2, false, GpuKind::Painted},
 }};
 constexpr int kGpuIdKey0 = kGpuLastKey + 1, kGpuKeys = kGpuLastKey + (int)kGpuIdDefs.size();
 
@@ -625,6 +626,7 @@ public:
     void rest_step(const RestTick& tick);
     bool warm_owed() const;
     bool warm_owed(WarmBy by) const;
+    bool warm_miss(uint16_t layer) const;
     int64_t rest_spent() const { return ahead_used_ - rest_up_; }
     GpuStats stats() const;
     bool pan_fill(int s, const MipView& v, int avail, int budget, Rect hole);
@@ -752,6 +754,10 @@ public:
     void drop_held();
     GpuPath path() const { return run_.path; }
     bool lands() const { return run_.path == GpuPath::Gpu; }
+    bool cpu_run() const { return run_.path == GpuPath::Cpu; }
+    bool gpu_on() const { return gpu_ready() && !gpu_off(); }
+    static constexpr bool holds_twins() { return true; }
+    void drop_secret(uint16_t layer, uint32_t version);
     uint64_t run_seq() const { return run_.seq; }
     int64_t tick_budget() const { return tick_; }
     int64_t ahead_used() const { return ahead_used_; }
@@ -817,7 +823,7 @@ private:
     };
     struct PaintRec {
         PaintedExt e;
-        bool known = false, have = false, dirty = false, said = false, both = false;
+        bool known = false, have = false, dirty = false, said = false, both = false, secret = false;
         Layer px{0, 0};
         std::vector<uint8_t> cov;
         int cw = 0, ch = 0;
@@ -908,6 +914,7 @@ private:
     void grow(int key, uint32_t layer, uint32_t version, bool stamp);
     void paint_band(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left, bool view = false);
     void paint_twin(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left);
+    static void paint_wipe(PaintRec& r);
     bool painted_source(int key, const Op& o, GlSrc& s) const;
     bool stand_runs(int key, const Op& o) const;
     void take_ext(PaintRec& r, const PaintedExt& e);

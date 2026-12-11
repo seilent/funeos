@@ -2,6 +2,7 @@
 #include <bitset>
 #include <cstdint>
 #include <memory>
+#include <string.h>
 #include <vector>
 
 #include "../core/fx.h"
@@ -251,11 +252,19 @@ struct PaintedExt {
     Rect r;
     uint32_t version = 0, gen = 0;
     bool copy = false, overlap = false, keyed = false, opaque = false, hold = false, resident = false;
-    bool nowindow = false, pieces = false, stamp_move = false;
+    bool nowindow = false, pieces = false, stamp_move = false, secret = false, wiped = false;
     uint32_t epoch = 0;
     PaintedBind bind = PaintedBind::None;
     PaintedFmt fmt = PaintedFmt::Premul;
 };
+
+template <class V> void zero_vec(V& v)
+{
+    if (!v.capacity())
+        return;
+    v.resize(v.capacity());
+    explicit_bzero(v.data(), v.size() * sizeof(*v.data()));
+}
 
 enum class Painted : uint8_t { Done, Owed, Gone };
 

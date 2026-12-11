@@ -94,7 +94,16 @@ public:
     }
     void cancel_touch();
     void render(Canvas& c, Fonts& f, bool under = false, bool toast = false);
-    void render_layer(Canvas& c, Fonts& f, bool toast);
+    void keys_step(bool toast);
+    void keys_take(const Keyboard& k);
+    uint32_t keys_seq() const { return keys_seq_; }
+    void keys_refresh() { keys_fresh_ = true; }
+    bool keys_toast() const { return keys_look_.toast; }
+    bool keys_span(uint32_t v0, uint32_t v1, Rect& r) const { return keys_log_.span(v0, v1, r); }
+    int keys_damage(uint32_t v0, uint32_t v1, Rect* out, int cap) const
+    {
+        return keys_log_.bands(v0, v1, out, cap, true);
+    }
     void fan_ops(Frame& fr, const KbFanLook& l, uint16_t first, uint16_t layer, uint16_t rings) const;
     static Rect fan_slot(int i);
     uint32_t fan_seq(int k) const { return fan_seq_[k]; }
@@ -111,7 +120,8 @@ public:
     uint32_t ground() const { return colors().ground; }
     static constexpr int kFanOps = 16, kFanRing = 10, kFanParts = 12;
     bool secret(Rect& r) const;
-    bool secret_text() const { return password() || req_.target == KbTarget::BtPin; }
+    bool secret_text() const { return secret_request(req_); }
+    static bool secret_request(const KbRequest& r) { return r.kind == KbKind::Password || r.target == KbTarget::BtPin; }
 
     std::vector<Key> keys() const;
     void set_bottom(fx b, fx at);
@@ -160,11 +170,20 @@ private:
         int q = 0;
         uint32_t serial = 0;
     };
+    struct KeysLook {
+        Rect field, keys, down, press, focus, done;
+        KbPalette pal{};
+        std::string word;
+        uint32_t edits = 0, gen = 0;
+        int shift = 0, page = 0, pend = -1;
+        bool hidden = false, toast = false, ready = false, qwerty = false, off = false;
+    };
     std::string label(int code) const;
     bool password() const { return req_.kind == KbKind::Password; }
     bool number() const { return req_.kind == KbKind::Number; }
     bool land() const { return canvas_w_ > canvas_h_; }
     Grid grid() const;
+    template <class F> void each_key(F&& f) const;
     Grid land_grid(fx bottom) const;
     Key field_key() const;
     Key toggle_key() const;
@@ -232,6 +251,10 @@ private:
     Rect fan_box_[kFanParts];
     DamageLog fan_log_[2];
     uint32_t fan_seq_[2] = {}, fan_serial_ = 0;
+    KeysLook keys_look_;
+    DamageLog keys_log_;
+    uint32_t keys_seq_ = 0, edits_ = 0;
+    bool keys_fresh_ = true;
     bool knob_ = false, prep_cover_ = false, prep_ring_ = false, driven_ = false, close_blank_ = false, fan_owed_ = false;
     int down_ = -2;
     fx down_x_ = 0, down_y_ = 0;

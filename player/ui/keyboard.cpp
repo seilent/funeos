@@ -22,6 +22,7 @@ namespace {
 constexpr int ms(fx t) { return t >> kFxBits; }
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
 constexpr int kNoKey = -2, kSlid = -3;
+uint32_t keys_next = 0;
 
 struct Slot {
     int code, col, row, rows, cols = 1;
@@ -437,6 +438,7 @@ void Keyboard::open(KbRequest r)
     page_ = KbLetters;
     shift_ = 0;
     shift_at_ = -1;
+    keys_fresh_ = true;
     reorder(kNoKey);
     cancel_touch();
 }
@@ -474,6 +476,8 @@ void Keyboard::wipe()
         std::fill(s->begin(), s->end(), '\0');
         s->clear();
     }
+    focus_ = password() ? 1 : 0;
+    edits_++;
 }
 
 void Keyboard::set_palette(const KbPalette* p)
@@ -525,19 +529,32 @@ bool Keyboard::commit_pending()
     return was;
 }
 
+template <class F> void Keyboard::each_key(F&& f) const
+{
+    if (qwerty() && !kana()) {
+        for (int i = 0; i < qkeys_n_; i++)
+            f(qkeys_[i]);
+        return;
+    }
+    Grid g = grid();
+    auto put = [&](const Slot& sl) {
+        f(Key{sl.code, g.x + sl.col * (g.kw + tok::qpGutter), g.y + sl.row * (g.kh + tok::qpGutter),
+              sl.cols * g.kw + (sl.cols - 1) * tok::qpGutter, sl.rows * g.kh + (sl.rows - 1) * tok::qpGutter});
+    };
+    if (!number()) {
+        for (const Slot& sl : kSlots)
+            put(sl);
+        return;
+    }
+    for (const Slot& sl : slots_of(true, req_.extras))
+        put(sl);
+}
+
 std::vector<Keyboard::Key> Keyboard::keys() const
 {
     Scope scope(Fit::Kept, "kbd");
     std::vector<Key> out;
-    if (qwerty() && !kana())
-        return std::vector<Key>(qkeys_, qkeys_ + qkeys_n_);
-    Grid g = grid();
-    for (const Slot& sl : slots_of(number(), req_.extras)) {
-        fx x = g.x + sl.col * (g.kw + tok::qpGutter);
-        fx y = g.y + sl.row * (g.kh + tok::qpGutter);
-        out.push_back({sl.code, x, y, sl.cols * g.kw + (sl.cols - 1) * tok::qpGutter,
-                       sl.rows * g.kh + (sl.rows - 1) * tok::qpGutter});
-    }
+    each_key([&](const Key& k) { out.push_back(k); });
     return out;
 }
 
@@ -679,6 +696,7 @@ void Keyboard::type(uint32_t c)
     if (shift_ == 1 && l)
         shift_ = 0;
     text_ += utf8(c);
+    edits_++;
 }
 
 void Keyboard::mark()
@@ -695,6 +713,7 @@ void Keyboard::mark()
     if (text_.empty() || to == last || text_.size() - utf8(last).size() + utf8(to).size() > req_.max)
         return;
     text_ = text_.substr(0, at) + utf8(to);
+    edits_++;
 }
 
 void Keyboard::erase()
@@ -703,6 +722,7 @@ void Keyboard::erase()
         text_.pop_back();
     if (!text_.empty())
         text_.pop_back();
+    edits_++;
 }
 
 const KbFan& Keyboard::layout_for(int code, fx x, fx y, bool cover)
@@ -1616,22 +1636,98 @@ void Keyboard::fan_ops(Frame& fr, const KbFanLook& l, uint16_t first, uint16_t l
     }
 }
 
-void Keyboard::render_layer(Canvas& c, Fonts& f, bool toast)
-{
-    if (!fan())
-        render(c, f, false, toast);
-}
-
 void Keyboard::render(Canvas& c, Fonts& f, bool under, bool toast)
 {
     Scope scope(Fit::Kept, "kbd");
     c.set_clip(kScreen);
+    Rect clip = c.clip();
     c.fill(kScreen, colors().ground);
     draw_field(c, f, under || toast);
     for (const Key& k : keys())
-        draw_key(c, f, k, under);
+        if (!px_rect(k).intersect(clip).empty())
+            draw_key(c, f, k, under);
     if (!under)
         draw_press(c, f);
+}
+
+void Keyboard::keys_step(bool toast)
+{
+    Scope scope(Fit::Kept, "kbd");
+    KeysLook n;
+    int focus = focus_code();
+    each_key([&](const Key& k) {
+        Rect r = px_rect(k);
+        n.keys = n.keys.unite(r);
+        n.down = k.code == down_ ? r : n.down;
+        n.focus = k.code == focus ? r : n.focus;
+        n.done = k.code == Done ? r : n.done;
+    });
+    n.field = px_rect(field_key());
+    if (Key cell{}; press_cell(cell)) {
+        fx g = tok::qpGutter;
+        n.press = px_rect({cell.code, cell.x - g, cell.y - g, cell.w + 2 * g, cell.h + 2 * g});
+    }
+    if (focus == Toggle)
+        n.focus = px_rect(toggle_key());
+    n.pal = colors();
+    bool word = keys_look_.word != word_;
+    n.edits = edits_;
+    n.gen = scheme_gen();
+    n.shift = shift_;
+    n.page = page_;
+    n.pend = pend_code_;
+    n.hidden = hidden_;
+    n.toast = toast;
+    n.ready = ready() || live_done_;
+    n.qwerty = qwerty();
+    n.off = accent_off();
+    const KeysLook& o = keys_look_;
+    const KbPalette &p = o.pal, &q = n.pal;
+    bool pal = p.ground == q.ground && p.key == q.key && p.key_pressed == q.key_pressed && p.key_text == q.key_text &&
+               p.dim == q.dim && p.field == q.field && p.accent == q.accent && p.pick_text == q.pick_text;
+    bool whole = keys_fresh_ || !pal || o.gen != n.gen || o.off != n.off || o.qwerty != n.qwerty ||
+                 !same_rect(o.field, n.field) || !same_rect(o.keys, n.keys);
+    Rect parts[9];
+    int np = 0;
+    auto add = [&](Rect r) {
+        if (!r.empty())
+            parts[np++] = r;
+    };
+    auto moved = [&](Rect a, Rect b) {
+        if (!same_rect(a, b)) {
+            add(a);
+            add(b);
+        }
+    };
+    if (o.edits != n.edits || word || o.pend != n.pend || o.hidden != n.hidden || o.toast != n.toast)
+        add(n.field);
+    if (o.shift != n.shift || o.page != n.page)
+        add(n.keys);
+    if (o.ready != n.ready)
+        add(n.done);
+    moved(o.down, n.down);
+    moved(o.press, n.press);
+    moved(o.focus, n.focus);
+    n.word = word ? word_ : std::move(keys_look_.word);
+    keys_look_ = std::move(n);
+    if (whole) {
+        keys_fresh_ = false;
+        keys_seq_ = ++keys_next;
+        keys_log_.clear();
+    } else if (np) {
+        uint32_t v = ++keys_next;
+        keys_log_.add(keys_seq_, v, parts, np);
+        keys_seq_ = v;
+    }
+}
+
+void Keyboard::keys_take(const Keyboard& k)
+{
+    keys_look_ = k.keys_look_;
+    keys_look_.edits = edits_;
+    keys_log_ = k.keys_log_;
+    keys_seq_ = k.keys_seq_;
+    keys_fresh_ = k.keys_fresh_;
 }
 
 void Keyboard::set_bottom(fx b, fx at)

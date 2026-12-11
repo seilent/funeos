@@ -318,6 +318,8 @@ void GlBackend::attach(Presenter& p, GlTwins& t, const std::vector<GpuSlotSize>&
     evict_ = evict;
     up_probe_ = probe;
     recs_.assign((size_t)kGpuKeys + 1, KeyRec{});
+    for (PaintRec& r : paint_)
+        paint_wipe(r);
     paint_.assign((size_t)kGpuKeys + 1, PaintRec{});
     master_.assign((size_t)kGpuKeys + 1, MasterRec{});
     groups_.clear();
@@ -649,6 +651,10 @@ int GlBackend::claim(int cls, int tiers, int key)
 void GlBackend::evict(int key, int by)
 {
     KeyRec& r = recs_[(size_t)key];
+    if (key < (int)paint_.size() && paint_[(size_t)key].secret && pack_of(key) < 0)
+        for (int j = 0; j < r.n; j++)
+            if (const SlotBuf& b = pool_[(size_t)r.buf[j]]; b.px)
+                explicit_bzero(b.px, (size_t)b.bytes);
     if (int p = pack_of(key); p >= 0) {
         PackRec& pk = packs_[(size_t)p];
         for (uint16_t& k : pk.key)
@@ -1056,6 +1062,7 @@ int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, boo
     if (table_.bound(best))
         evict(best);
     id_layers_[(size_t)(best - kGpuIdKey0)] = layer;
+    paint_wipe(paint_[(size_t)best]);
     paint_[(size_t)best] = PaintRec{};
     master_[(size_t)best] = MasterRec{};
     recs_[(size_t)best].left = recs_[(size_t)best].seen = 0;
@@ -1111,6 +1118,7 @@ int GlBackend::piece_make(uint16_t layer, GpuKind kind, int w)
         if (table_.bound(k))
             evict(k);
         id_layers_[(size_t)(k - kGpuIdKey0)] = layer;
+        paint_wipe(paint_[(size_t)k]);
         paint_[(size_t)k] = PaintRec{};
         master_[(size_t)k] = MasterRec{};
         recs_[(size_t)k].left = recs_[(size_t)k].seen = 0;
@@ -1360,6 +1368,15 @@ bool GlBackend::warm_owed(WarmBy by) const
     for (const WarmSet& w : sets_)
         if (w.by == by)
             return set_owed(w);
+    return false;
+}
+
+bool GlBackend::warm_miss(uint16_t layer) const
+{
+    for (const WarmSet& w : sets_)
+        for (size_t i = 0; i < w.ids.size() && i < w.miss.size(); i++)
+            if (w.ids[i] == layer && w.miss[i] == pool_gen_ + 1)
+                return true;
     return false;
 }
 
@@ -3019,6 +3036,25 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
     }
 }
 
+void GlBackend::paint_wipe(PaintRec& r)
+{
+    if (!r.secret)
+        return;
+    zero_vec(r.px.buf.pix);
+    zero_vec(r.px.mask);
+    zero_vec(r.cov);
+    r.secret = false;
+}
+
+void GlBackend::drop_secret(uint16_t layer, uint32_t version)
+{
+    int k = id_key(layer);
+    if (k <= 0 || k >= (int)paint_.size())
+        return;
+    if (PaintRec& r = paint_[(size_t)k]; r.have && !r.both && !r.dirty && r.ram == version)
+        r.secret = false;
+}
+
 void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left)
 {
     const PaintedExt& e = r.e;
@@ -3031,11 +3067,14 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
     int64_t bpp = one ? 1 : (int64_t)sizeof(uint32_t);
     if (r.dw() != w || r.dh() != h || r.gen != e.gen || r.one != one) {
         if (r.dw() != w || r.dh() != h || r.one != one) {
+            bool held = r.secret;
+            paint_wipe(r);
             r.px = Layer(one ? 0 : w, one ? 0 : h);
             r.cov.assign(one ? (size_t)w * h : 0, 0);
             r.cw = one ? w : 0;
             r.ch = one ? h : 0;
             r.one = one;
+            r.secret = held;
         }
         r.have = r.dirty = false;
         r.gen = e.gen;
@@ -3098,6 +3137,7 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
                 band_b_ = row * n;
             }
             r.calls++;
+            r.secret = r.secret || e.secret;
             r.dirty = true;
             r.waits = a != Painted::Done;
             r.wait_ver = r.want;
@@ -3115,7 +3155,7 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
             Rect acc = r.acc.all();
             if (r.have)
                 r.log.add(r.ram, r.want, r.acc.r, r.acc.n);
-            if (pair && acc.x0 <= all.x0 && acc.y0 <= all.y0 && acc.x1 >= all.x1 && acc.y1 >= all.y1)
+            if (e.wiped || (pair && acc.x0 <= all.x0 && acc.y0 <= all.y0 && acc.x1 >= all.x1 && acc.y1 >= all.y1))
                 r.both = true;
             r.ram = r.want;
             r.have = true;

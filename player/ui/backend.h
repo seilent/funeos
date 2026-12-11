@@ -99,6 +99,11 @@ public:
     }
 
     static constexpr bool lands() { return false; }
+    static constexpr bool cpu_run() { return true; }
+    static constexpr bool gpu_on() { return false; }
+    static constexpr bool holds_twins() { return false; }
+    static void drop_secret(uint16_t, uint32_t) {}
+    static constexpr bool warm_miss(uint16_t) { return false; }
     static constexpr bool land_skip(Presenter&, Land&) { return false; }
     static constexpr bool gpu_off() { return false; }
     static constexpr bool gpu_ready() { return true; }

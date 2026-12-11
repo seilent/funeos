@@ -1454,7 +1454,7 @@ bool mp3(const Reader& r, Tags& t)
     Fields f{r.lyrics};
     int best = 0;
     uint64_t start = 0;
-    for (int k = 0; k < 4; k++) {
+    for (int k = 0; k < kFlacId3Tags; k++) {
         uint64_t n = parse_id3v2(r, start, f, t, best);
         if (!n)
             break;
@@ -2242,7 +2242,7 @@ bool ape(const Reader& r, Tags& t)
     Fields f{r.lyrics};
     int best = 0;
     uint64_t start = 0;
-    for (int k = 0; k < 4; k++) {
+    for (int k = 0; k < kFlacId3Tags; k++) {
         uint64_t n = parse_id3v2(r, start, f, t, best);
         if (!n)
             break;
@@ -2293,7 +2293,7 @@ bool wv(const Reader& r, Tags& t)
     Fields f{r.lyrics};
     int best = 0;
     uint64_t start = 0;
-    for (int k = 0; k < 4; k++) {
+    for (int k = 0; k < kFlacId3Tags; k++) {
         uint64_t n = parse_id3v2(r, start, f, t, best);
         if (!n)
             break;

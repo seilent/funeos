@@ -115,3 +115,4 @@
 0116-Bluetooth-L2CAP-Fix-deadlock.patch
 0117-Bluetooth-L2CAP-do-not-leave-dangling-sk-pointer-on-error-in-l2cap_sock_create.patch
 0118-Bluetooth-L2CAP-Reject-invalid-TxWindow-in-configuration-requests.patch
+0119-Bluetooth-L2CAP-Use-default-TxWindow-for-zero-socket-option.patch

@@ -1,0 +1,140 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Sat, 12 Dec 2026 04:23:10 +0900
+Subject: [PATCH] Bluetooth: L2CAP: refuse connect after shutdown or listen
+CVE: none
+Dropped: none
+Changes: local, three parts: the SOCK_ZAPPED test at the top of l2cap_sock_connect is mainline's form (read at mainline 801fb950cae), its commit not identified from the files on hand; l2cap_chan_connect's state switch and its dst, dst_type, psm and dcid writes run under the channel lock, dropped before the link is made, and the chan->state retest stays under the channel lock beside the conn and FLAG_DEL test; l2cap_sock_listen refuses a channel whose psm differs from its sport or whose dst is set; no upstream form on hand for the last two; the switch's four comments go with the lines they described
+Needs: 0122, whose l2cap_sock.c is the base and whose ZAPPED test the listen test follows; 0120, whose l2cap_core.c is the base; 0109, whose test the retest sits beside; 0115, whose listen holds the channel lock
+
+l2cap_sock_connect tests SOCK_ZAPPED under the socket lock and returns
+-EINVAL when it is set. A socket that shutdown tore down before connect
+keeps its channel off the connection, and its close frees the socket
+with no channel left on the connection's list.
+
+l2cap_chan_connect tests chan->state and writes the destination, PSM
+and DCID under the channel lock, and drops it before it makes the
+link. After the conn and FLAG_DEL test it tests chan->state again and
+returns -EBADFD unless the channel is BT_OPEN or BT_BOUND.
+
+l2cap_sock_listen returns -EBADFD for a channel whose PSM differs from
+its bound PSM or whose destination is set. A listen that races a
+connect on the same socket makes the connect fail with nothing
+written, or is refused itself, so the socket never listens on another
+PSM or for one peer. A connect to BDADDR_ANY on the socket's own bound
+PSM writes nothing listen tests: a listen after it leaves a plain
+listener on that PSM, as a listen alone would, and the retest refuses
+the connect.
+---
+ net/bluetooth/l2cap_core.c | 34 ++++++++++++++++++++--------------
+ net/bluetooth/l2cap_sock.c | 13 +++++++++++++
+ 2 files changed, 33 insertions(+), 14 deletions(-)
+
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -7289,6 +7289,7 @@ int l2cap_chan_connect(struct l2cap_chan
+ 	struct l2cap_conn *conn;
+ 	struct hci_conn *hcon;
+ 	struct hci_dev *hdev;
++	bool can_connect = false;
+ 	int err;
+ 
+ 	BT_DBG("%pMR -> %pMR (type %u) psm 0x%2.2x", &chan->src, dst,
+@@ -7332,35 +7333,34 @@ int l2cap_chan_connect(struct l2cap_chan
+ 		goto done;
+ 	}
+ 
++	l2cap_chan_lock(chan);
++
+ 	switch (chan->state) {
+ 	case BT_CONNECT:
+ 	case BT_CONNECT2:
+ 	case BT_CONFIG:
+-		/* Already connecting */
+ 		err = 0;
+-		goto done;
+-
++		break;
+ 	case BT_CONNECTED:
+-		/* Already connected */
+ 		err = -EISCONN;
+-		goto done;
+-
++		break;
+ 	case BT_OPEN:
+ 	case BT_BOUND:
+-		/* Can connect */
++		can_connect = true;
++		bacpy(&chan->dst, dst);
++		chan->dst_type = dst_type;
++		chan->psm = psm;
++		chan->dcid = cid;
+ 		break;
+-
+ 	default:
+ 		err = -EBADFD;
+-		goto done;
++		break;
+ 	}
+ 
+-	/* Set destination address and psm */
+-	bacpy(&chan->dst, dst);
+-	chan->dst_type = dst_type;
++	l2cap_chan_unlock(chan);
+ 
+-	chan->psm = psm;
+-	chan->dcid = cid;
++	if (!can_connect)
++		goto done;
+ 
+ 	if (bdaddr_type_is_le(dst_type)) {
+ 		/* Convert from L2CAP channel address type to HCI address type
+@@ -7407,6 +7407,12 @@ int l2cap_chan_connect(struct l2cap_chan
+ 		goto chan_unlock;
+ 	}
+ 
++	if (chan->state != BT_OPEN && chan->state != BT_BOUND) {
++		hci_conn_drop(hcon);
++		err = -EBADFD;
++		goto chan_unlock;
++	}
++
+ 	/* Update source addr of the socket */
+ 	bacpy(&chan->src, &hcon->src);
+ 	chan->src_type = bdaddr_src_type(hcon);
+diff --git a/net/bluetooth/l2cap_sock.c b/net/bluetooth/l2cap_sock.c
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -182,9 +182,17 @@ static int l2cap_sock_connect(struct soc
+ 	struct l2cap_chan *chan = l2cap_pi(sk)->chan;
+ 	struct sockaddr_l2 la;
+ 	int len, err = 0;
++	bool zapped;
+ 
+ 	BT_DBG("sk %p", sk);
+ 
++	lock_sock(sk);
++	zapped = sock_flag(sk, SOCK_ZAPPED);
++	release_sock(sk);
++
++	if (zapped)
++		return -EINVAL;
++
+ 	if (!addr || alen < offsetofend(struct sockaddr, sa_family) ||
+ 	    addr->sa_family != AF_BLUETOOTH)
+ 		return -EINVAL;
+@@ -274,6 +282,11 @@ static int l2cap_sock_listen(struct sock
+ 		goto done;
+ 	}
+ 
++	if (chan->psm != chan->sport || bacmp(&chan->dst, BDADDR_ANY)) {
++		err = -EBADFD;
++		goto done;
++	}
++
+ 	if (sk->sk_type != SOCK_SEQPACKET && sk->sk_type != SOCK_STREAM) {
+ 		err = -EINVAL;
+ 		goto done;
+-- 
+2.34.1

@@ -352,6 +352,22 @@ constexpr int gpu_piece_rows(int cls)
     return n;
 }
 
+constexpr bool gpu_rows_bind()
+{
+    for (int c = 0; c < kGpuClassesAll; c++) {
+        int m = 0;
+        for (int k = kGpuIdKey0; k <= kGpuKeys; k++)
+            m = gpu_key_def(k).cls == c && gpu_key_def(k).bufs > m ? gpu_key_def(k).bufs : m;
+        m = std::max(m, std::min(gpu_piece_rows(c), kGlPieces));
+        if (m > 0 && kGpuClassCounts[(size_t)c] < gpu_class_need(c) + m)
+            return false;
+    }
+    return true;
+}
+
+static_assert(gpu_rows_bind(), "every id row binds beside its class's resident keys: the class count holds the "
+                               "resident keys' buffers and the largest id row's or the piece rows'");
+
 static_assert(gpu_piece_rows(kClsQph) <= kGlPieces && gpu_piece_rows(kClsQph) <= kGpuClassCounts[(size_t)kClsQph],
               "the quickplay level's piece rows each bind a buffer of their class and fit one layer's pieces");
 static_assert(gpu_painted_key(kTailToast) == gl::Toast && gpu_painted_key(kTailToastGlow) == gl::ToastGlow &&

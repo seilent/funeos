@@ -30568,8 +30568,10 @@ Rect App::draw_home(int64_t now, Presenter& p)
         bool moved = qp_.step(now);
         bool kept = front_drawn_.ok && front_drawn_.seq + 1 == frame_seq_;
         front_drawn_.seq = frame_seq_;
-        if (!front_dirty_ && !full_ && !moved && !qp_.animating(now))
+        if (!front_dirty_ && !full_ && !moved && !qp_.animating(now)) {
+            tick_nones_ += !backend_.due();
             return {};
+        }
         bool toast = toast_.visible(now);
         bool part = !front_dirty_ && !full_ && !moved && !menu_stale_ && !toast;
         const char* why = full_         ? "full"
@@ -31982,6 +31984,8 @@ fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now
 #endif
     lend_planes();
     fd::Shown s = backend_.show(f, AppSrc(*this, ops), p, now, h, o);
+    tick_nones_ += s == fd::Shown::None;
+    tick_shown_ += s != fd::Shown::None;
     lend_back();
     if (phase_ == Phase::Page && !stack_.empty() && over_ == Over::None && !move_.live())
         frames_page_ = (int)top();
@@ -34196,6 +34200,7 @@ Rect App::np_pose_show(int64_t now, Presenter& p)
     o.extra = page_full_ ? kScreen : Rect{};
     page_full_ = false;
     fd::Shown sh = show(f, move_src_, p, now, h, o);
+    tick_shown_ += sh == fd::Shown::None;
     if (sh == fd::Shown::None || sh == fd::Shown::Held)
         return {};
     return sh == fd::Shown::Cpu ? f.damage : Rect{};
@@ -43235,7 +43240,6 @@ void App::vol_ops(int64_t now, Presenter& p)
             saver_.drew(now);
         if (shown == fd::Shown::Cpu)
             p.present(over_fr_.damage);
-        none_ticks_ += shown == fd::Shown::None;
         fonts_.begin_frame(kGlyphCap);
         over_dirty_ = shown != fd::Shown::Cpu && backend_.due();
         return;
@@ -43289,8 +43293,10 @@ void App::draw_overlay(int64_t now, Presenter& p)
         Rect d = over_dirty_ ? kScreen : pull_.dirty(now);
         PanelLook l = pull_.look(now);
         bool slid = over_dirty_ || l.dy != pull_drawn_.dy || l.alpha != pull_drawn_.alpha;
-        if (d.empty() && !slid)
+        if (d.empty() && !slid) {
+            tick_nones_ += !backend_.due();
             return;
+        }
         if (!d.empty()) {
             over_renders_++;
             fonts_.begin_frame(-1);
@@ -43800,7 +43806,9 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
         backend_.set_framed(false);
         uint32_t directs = backend_.directs();
 #endif
+        tick_nones_ = tick_shown_ = 0;
         frame_at(t, p);
+        none_ticks_ += tick_nones_ && !tick_shown_;
         frame_ns_ = prof::mono_ns() - f0;
         still_tick(p);
 #ifdef FD_GL
@@ -43819,7 +43827,9 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
     backend_.set_framed(false);
     uint32_t directs = backend_.directs();
 #endif
+    tick_nones_ = tick_shown_ = 0;
     frame_at(t, p);
+    none_ticks_ += tick_nones_ && !tick_shown_;
     frame_ns_ = prof::mono_ns() - f0;
     still_tick(p);
 #ifdef FD_GL
@@ -47274,6 +47284,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
             settings_.rows_rest(now);
         else
             with_row_page(id, [&](auto& rp) { rp.rows_rest(now); });
+        tick_nones_ += !backend_.due() && qv == rest_ver_;
         return true;
     }
     FrameHooks hooks;
@@ -48687,8 +48698,10 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
         list_look_ = rest_look_;
     }
     bool moved = m.off != off || list_due_, full = page_full_, toast = rest_toast(now);
-    if (!moved && !stepped && !rest_due_ && !full && t == m.thumb && !toast && list_rest_ver_ == rest_shown_)
+    if (!moved && !stepped && !rest_due_ && !full && t == m.thumb && !toast && list_rest_ver_ == rest_shown_) {
+        tick_nones_ += !backend_.due() && !list_wait_;
         return true;
+    }
     if (m.off != off) {
         Scope scope(page_fit(id), "list");
         with_list_page(id, [&](auto& pg) {
@@ -48721,8 +48734,10 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
         l.add((toast_.visible(now) ? toast_.rect() : Rect{}).unite(toast_drawn_ ? toast_drawn_rect_ : Rect{}));
     for (int i = 0; i < l.n; i++)
         f.damage = f.damage.unite(l.r[i]);
-    if (f.damage.empty())
+    if (f.damage.empty()) {
+        tick_nones_ += !backend_.due();
         return true;
+    }
     FrameHooks hooks;
     fd::Shown s = show(f, rest_src_, p, now, hooks);
     rest_due_ = s != fd::Shown::Cpu && backend_.due();

@@ -15976,7 +15976,7 @@ int main(int argc, char** argv)
             st.frame(ph, work, b, q, p.posted_seq(), p.pan_records(), log_info_on() ? (uint32_t)p.period_us() : 0,
                      app.np_shifts(), app.arrive_misses(), FrameRing::us_of(app.take_leave_band()), np_move,
                      app.none_ticks() != none0, input);
-            if (input >= 0 && p.pan_records() && p.posted_seq() == q && app.none_ticks() == none0)
+            if (input >= 0 && p.pan_records() && p.posted_seq() == q)
                 input_ns = input_ns < 0 ? input : std::min(input_ns, input);
             PaceFrame pace_f;
             if (board::kFbTe && st.on && p.take_pace(pace_f))

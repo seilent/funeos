@@ -1,9 +1,11 @@
-recipe=$repo/build/$b/image.conf
+recipe=${recipe:-$repo/build/$b/image.conf}
 [[ -f $recipe ]] || { echo "fw-$b: no $recipe" >&2; exit 2; }
+rdir=${recipe%/image.conf}
 work=${FUNEOS_WORK:-$repo/work}
 
 conf() {
-    awk -v k="$1" '$1 == k {$1 = ""; print substr($0, 2)}' "$recipe"
+    awk -v k="$1" -v m="$1@$b" '$1 == k || $1 == m {w = $1; $1 = ""; if (w == m) {o = o substr($0, 2) "\n"; f = 1}
+        else d = d substr($0, 2) "\n"} END {printf "%s", (f ? o : d)}' "$recipe"
 }
 
 die() {
@@ -932,7 +934,7 @@ ext4_pack() {
     [[ $journal == yes ]] || o=(-O ^has_journal)
     rm -f "$img"
     truncate -s "$size" "$img"
-    "${pm[@]}" unshare env MKE2FS_CONFIG="$repo/build/$b/rootfs/etc/mke2fs.conf" SOURCE_DATE_EPOCH="$epoch" LC_ALL=C \
+    "${pm[@]}" unshare env MKE2FS_CONFIG="$rdir/rootfs/etc/mke2fs.conf" SOURCE_DATE_EPOCH="$epoch" LC_ALL=C \
         "$e2h/mke2fs" -q -F -t ext4 -T default -b 4096 -m 0 -e remount-ro -U "$u" -E "hash_seed=$s" "${o[@]}" -d "$stage" \
         "$img" $((size / 4096)) > /dev/null ||
         die "mke2fs of ${img##*/} from $stage failed"
@@ -981,7 +983,7 @@ stage_inputs() {
     o=${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b
     adbd=${FUNEOS_ADBD_OUT:-$repo/build/pkg/adbd/out}
     mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out}
-    bb=$(BOARD=$b FUNEOS_WORK=$repo/work "$repo/build/pkg/busybox.sh" "$arch")
+    bb=$(BOARD=${rdir##*/} FUNEOS_WORK=$repo/work "$repo/build/pkg/busybox.sh" "$arch")
     bb=${bb%/bin}
     e2fs=$("$repo/build/pkg/e2fsprogs.sh" "$arch")
     if [[ $arch == a32 ]]; then
@@ -1038,7 +1040,7 @@ stage_inputs() {
     if package mtp; then
         [[ -f $mtp/$arch/umtprd ]] || die "no $mtp/$arch/umtprd, run BOARD=$b player/mtp/build.sh $arch"
     fi
-    [[ -f $bb/busybox.links ]] || die "no $bb/busybox.links, run BOARD=$b build/pkg/busybox.sh $arch"
+    [[ -f $bb/busybox.links ]] || die "no $bb/busybox.links, run BOARD=${rdir##*/} build/pkg/busybox.sh $arch"
     for a in "${accts[@]}"; do
         case $a in
             mtp)
@@ -1046,9 +1048,9 @@ stage_inputs() {
                 [[ $id =~ ^[0-9]+$ ]] || die "no kMtpId in the $b board facts"
                 ;;
             gl)
-                gl=$(sed -n 's/^constexpr int kGlId = \([0-9]*\);$/\1/p' "$repo/player/board/$b.h")
-                [[ -n $gl ]] || die "no kGlId in player/board/$b.h"
-                (( gl > 0 )) || die "kGlId $gl in player/board/$b.h, the gl account needs an id above 0"
+                gl=$("$repo/build/lib/trait.sh" "$b" kGlId || true)
+                [[ $gl =~ ^[0-9]+$ ]] || die "no kGlId in the $b board facts"
+                (( gl > 0 )) || die "kGlId $gl in the $b board facts, the gl account needs an id above 0"
                 ;;
             web)
                 web=$(web_id)
@@ -1242,6 +1244,10 @@ stage_rootfs() {
         done
     done
     while read -r tag path files; do
+        if [[ $tag == *:* ]]; then
+            package "${tag#*:}" || continue
+            tag=${tag%%:*}
+        fi
         if [[ -n $files ]]; then
             for p in $files; do
                 add "$( [[ -x $repo/$path/$p ]] && echo 755 || echo 644)" "$repo/$path/$p" "$p" "$tag"
@@ -1355,7 +1361,7 @@ class_guard() {
     local m s bins tc
     tc=$(trust_class "$o") || exit 1
     for m in "$@"; do
-        [[ -f $m ]] || die "no $m, run build/$b/fw.sh all"
+        [[ -f $m ]] || die "no $m, run BOARD=$b ${rdir#"$repo"/}/fw.sh all"
         s=$(awk '$1 == "./etc/funeos/seq" && $2 == "f" {print $5}' "$m")
         [[ -n $s && -f $s && $(cat "$s") == 0 ]] || continue
         mapfile -t bins < <(awk '$1 ~ /^\.\/usr\/bin\/funeos(-fwsig|-abrefill|-plslot)?$/ && $2 == "f" {print $5}' "$m")
@@ -1472,7 +1478,7 @@ for p in sorted(set(want) - seen):
     print(f"{p}: built, not in the image")
 EOF
     )
-    [[ -z $bad ]] || { echo "$bad" | head -20 >&2; die "image differs from what build/$b/fw.sh rootfs built"; }
+    [[ -z $bad ]] || { echo "$bad" | head -20 >&2; die "image differs from what BOARD=$b ${rdir#"$repo"/}/fw.sh rootfs built"; }
     echo "fw-$b: system.img holds exactly the $(wc -l < "$dir/$b.files") built entries, owner 0:0, modes and contents as built, no setuid or setgid"
     hooks_check "$t/rn/usr/bin/funeos" "usr/bin/funeos in system.img"
     fall_check "$t/rn/usr/resource/fonts"

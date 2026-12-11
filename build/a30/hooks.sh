@@ -1,12 +1,18 @@
 declare -A dmg=([a50-1.02]=NW-A50_V1_02.dmg [a30-1.20]=NW-A30_V1_20.dmg [zx300-2.02]=NW-ZX300_V2_02.dmg)
 declare -A sonykey=([a50-1.02]=nw-a50 [a30-1.20]=nw-a30 [zx300-2.02]=nw-zx300)
 stockfiles=$here/stockfiles.txt
+kp=build/a30/kmod/${kpins##*/}
 btmods=(bluetooth.ko rfcomm.ko hci_vhci.ko)
 wifimods=(compat.ko cfg80211.ko mtk_wmt_wifi_soc.ko wlan_mt.ko)
-mapfile -t oots < <(awk '$1 == "rebuilt" && NF == 4 {print $2}' "$here/kmod/stock.txt")
+package wifi || wifimods=()
+mapfile -t oots < <(awk '$1 == "rebuilt" && NF == 4 {print $2}' "$kpins")
 guarded=(optproc_for_boot.sh optproc_for_boot_1291.sh optproc_for_updater.sh optproc_for_updater_1291.sh
     sony_tovis_updater.sh cxd3778gf_ucom_fwupdate.sh cxd3778gf_ucom_fwerase.sh nfc_cxd225x_updater.sh)
 blobs=('Sony_Tovis_*.bin' cxd3778gf_ucom_fw_00_16.bin cxd225x_firmware.bin cxd225x_config.txt)
+
+a30_stockfiles() {
+    awk -v b="$b" 'NF == 3 || $4 == b {print $1, $2, $3}' "$stockfiles"
+}
 
 a30_pin() {
     local want
@@ -141,8 +147,11 @@ a30_unpacked() {
 }
 
 a30_kmod() {
+    local s=()
     a30_unpacked
-    "$repo/build/a30/kmod/build.sh" "$u/$kern/part" wifi || die "build/a30/kmod/build.sh $u/$kern/part wifi failed"
+    ! package wifi || s=(wifi)
+    FUNEOS_A30_KERNEL_OUT=$km FUNEOS_A30_KPINS=$kpins "$repo/build/a30/kmod/build.sh" "$u/$kern/part" "${s[@]}" ||
+        die "build/a30/kmod/build.sh $u/$kern/part ${s[*]} with $kp failed"
 }
 
 a30_info() {
@@ -196,6 +205,7 @@ hook_kernel() {
     case $op in
         check)
             local f n m
+            [[ -f $kpins ]] || die "no $kp"
             a30_unpacked
             for f in "${btmods[@]}"; do
                 [[ -f $km/modules/$f ]] || die "no $km/modules/$f, run build/a30/fw.sh kmod"
@@ -205,24 +215,26 @@ hook_kernel() {
             done
             for f in "${oots[@]}"; do
                 [[ -f $km/rebuilt/$f && $(md5sum < "$km/stock/modules/$f" | cut -c1-32) == \
-                    $(awk -v m="$f" '$1 == "module" && $2 == m {print $3}' "$here/kmod/stock.txt") ]] ||
-                    die "no $km/rebuilt/$f or no Sony $f at its kmod/stock.txt md5, run build/a30/fw.sh kmod"
+                    $(awk -v m="$f" '$1 == "module" && $2 == m {print $3}' "$kpins") ]] ||
+                    die "no $km/rebuilt/$f or no Sony $f at its $kp md5, run BOARD=$b build/a30/fw.sh kmod"
             done
-            [[ $(md5sum < "$km/stock/config" | cut -c1-32) == $(awk '$1 == "config" {print $3}' "$here/kmod/stock.txt") ]] ||
-                die "no $km/stock/config of the ZX300 2.02 kernel, run build/a30/fw.sh kmod"
-            [[ $(cut -d' ' -f1 "$km/stock/.src" 2> /dev/null) == $(md5sum < "$here/kmod/stock.txt" | cut -c1-32) ]] ||
-                die "the kmod stock stage did not run on this kmod/stock.txt, run build/a30/fw.sh kmod"
+            [[ $(md5sum < "$km/stock/config" | cut -c1-32) == $(awk '$1 == "config" {print $3}' "$kpins") ]] ||
+                die "no $km/stock/config of the $kern kernel, run BOARD=$b build/a30/fw.sh kmod"
+            [[ $(cut -d' ' -f1 "$km/stock/.src" 2> /dev/null) == $(md5sum < "$kpins" | cut -c1-32) ]] ||
+                die "the kmod stock stage did not run on this $kp, run BOARD=$b build/a30/fw.sh kmod"
             [[ -f $stockfiles ]] || die "no $stockfiles"
+            n=$(awk '!(NF == 3 || (NF == 4 && ($4 == "a30" || $4 == "a50"))) {print NR; exit}' "$stockfiles")
+            [[ -z $n ]] || die "build/a30/stockfiles.txt line $n, want PATH SOURCE SHA256 or PATH link TARGET, and a30 or a50 on a one board row"
             while read -r n m; do
                 [[ -n $n ]] || continue
                 [[ $n =~ ^[a-z][A-Za-z0-9._/+-]*$ && $n != */ && $n != *//* && $n != *..* ]] ||
                     die "build/a30/stockfiles.txt image path '$n', want a relative path"
-            done < <(awk '{print $1, $2}' "$stockfiles")
-            [[ -z $(awk '{print $1}' "$stockfiles" | sort | uniq -d) ]] || die "build/a30/stockfiles.txt names an image path twice"
+            done < <(a30_stockfiles | awk '{print $1, $2}')
+            [[ -z $(a30_stockfiles | awk '{print $1}' | sort | uniq -d) ]] || die "build/a30/stockfiles.txt names an image path twice for $b"
             ;;
         inputs)
             local kb
-            [[ -f $bt/bin/funeos-stpbt ]] || die "no $bt/bin/funeos-stpbt, run BOARD=a30 player/bt/build.sh"
+            [[ -f $bt/bin/funeos-stpbt ]] || die "no $bt/bin/funeos-stpbt, run BOARD=$b player/bt/build.sh"
             kb=$(sed -n 's/^kGlBufKb=//p' "$o/board.facts")
             [[ $kb =~ ^[0-9]+$ ]] || die "$o/board.facts has no kGlBufKb"
             grep -qF "size=${kb}k,mode=0700 funeos-gl \"\$d\"" "$here/rootfs/etc/init.d/S10_a30_early" ||
@@ -230,10 +242,11 @@ hook_kernel() {
             ;;
         dirs) ;;
         files)
-            local p s m f id
+            local p s m f id rows
             "$here/ext4check.sh" || die "build/a30/ext4check.sh refuses build/a30/rootfs/etc/mke2fs.conf"
+            rows=$(a30_stockfiles)
             for id in "${ups[@]}"; do
-                grep -q " $id:ramdisk/" "$stockfiles" || continue
+                grep -q " $id:ramdisk/" <<< "$rows" || continue
                 rm -rf "${dir:?}/rd-$id"
                 a30_ramdisk_files "$u/$id/part/2.bin" "$dir/rd-$id"
             done
@@ -246,11 +259,17 @@ hook_kernel() {
                 [[ -f $f && ! -L $f ]] || die "no $f, the source of $p in build/a30/stockfiles.txt"
                 [[ $(sha256sum < "$f" | cut -c1-64) == "$m" ]] || die "$f is not sha256 $m, its build/a30/stockfiles.txt row"
                 add "$([[ -x $f ]] && echo 755 || echo 644)" "$f" "$p" stock
-            done < "$stockfiles"
+            done <<< "$rows"
             add 755 "$bt/bin/funeos-stpbt" usr/libexec/funeos-bt/funeos-stpbt bt
-            for f in "${btmods[@]}"; do
-                add 644 "$km/modules/$f" "usr/libexec/funeos-bt/$f" kmod
-            done
+            case $("$repo/build/lib/trait.sh" "$b" kBtCleared) in
+                0) ;;
+                1)
+                    for f in "${btmods[@]}"; do
+                        add 644 "$km/modules/$f" "usr/libexec/funeos-bt/$f" kmod
+                    done
+                    ;;
+                *) die "no kBtCleared in the $b board facts" ;;
+            esac
             for f in "${wifimods[@]}"; do
                 add 644 "$km/wifi/modules/$f" "usr/libexec/funeos-wifi/$f" kmod
             done
@@ -340,12 +359,12 @@ hook_kernel() {
             p=$(python3 "$repo/build/lib/cpio.py" find "$out/boot.img" "${guarded[@]}") || die "the boot.img ramdisk not read"
             p=${p%%$'\n'*}
             [[ -z $p ]] || die "${p% *} in the boot.img ramdisk names ${p##* }"
-            echo "fw-$b: boot.img the ZX300 2.02 boot but ramdisk_size and id, its ramdisk our early stage" \
+            echo "fw-$b: boot.img the $kern boot but ramdisk_size and id, its ramdisk our early stage" \
                 "($([[ $devroot == 1 ]] && echo "dev root" || echo "the stamped android partition")), no adbd, S05adb," \
                 "player, guarded script$([[ $devroot == 1 ]] || echo " or dev root"); tz.img $tee 5.bin"
             ;;
         name)
-            echo "$(awk '$1 == "banner" {print $4}' "$here/kmod/stock.txt"), Sony $kern"
+            echo "$(awk '$1 == "banner" {print $4}' "$kpins"), Sony $kern"
             ;;
         imglist)
             echo "$out/boot.img $out/tz.img $out/build.txt $out/verified.txt"
@@ -423,10 +442,10 @@ hook_pack() {
 }
 
 hook_verify_extra() {
-    local g v l p s m n f h lw lg bad
-    [[ $(cat "$t/rn/etc/funeos/board") == a30 && $(cat "$t/rn/etc/funeos/trust") == "$(trust_class "$o")" &&
+    local g v l lb p s m n f h lw lg bad
+    [[ $(cat "$t/rn/etc/funeos/board") == "$b" && $(cat "$t/rn/etc/funeos/trust") == "$(trust_class "$o")" &&
         $(cat "$t/rn/etc/funeos/testkey") == "$(testkey_mark "$o")" ]] ||
-        die "etc/funeos board, trust and testkey are not a30 and the player build's class and marker"
+        die "etc/funeos board, trust and testkey are not $b and the player build's class and marker"
     if [[ $devroot == 1 ]]; then
         [[ -f $t/rn/etc/funeos/devroot && ! -L $t/rn/etc/funeos/devroot &&
             $(cat "$t/rn/etc/funeos/devroot") == funeos-devroot-image ]] ||
@@ -439,22 +458,29 @@ hook_verify_extra() {
     fi
     l=$(sed -n 's/^trait kCodecLoader "\(.*\)"$/\1/p' "$repo/player/board/values-a30.txt")
     [[ $l == /etc/funeos/* && -f $t/rn$l && ! -L $t/rn$l && ! -s $t/rn$l ]] &&
-        cmp -s "$t/rn$l" "$repo/build/a30/rootfs$l" || die "kCodecLoader ${l:-unread} is not an empty file of the a30 overlay in the image"
+        cmp -s "$t/rn$l" "$repo/build/a30/rootfs$l" || die "the a30 kCodecLoader mark ${l:-unread} is not an empty file of the a30 overlay in the image"
+    lb=$(sed -n 's/^trait kCodecLoader "\(.*\)"$/\1/p' "$repo/player/board/values-$b.txt")
+    [[ -z $lb || $lb == "$l" ]] || die "kCodecLoader $lb of $b is not the a30 overlay's mark $l"
     [[ -L $t/rn/system/lib/modules && $(readlink "$t/rn/system/lib/modules") == /lib/modules ]] ||
         die "system/lib/modules is not a link to /lib/modules"
     for p in etc/firmware:/system/etc/firmware etc/resolv.conf:/run/resolv.conf; do
         [[ -L $t/rn/${p%%:*} && $(readlink "$t/rn/${p%%:*}") == "${p#*:}" ]] || die "${p%%:*} is not a link to ${p#*:}"
     done
-    for f in "${wifimods[@]}"; do
-        cmp -s "$t/rn/usr/libexec/funeos-wifi/$f" "$km/wifi/modules/$f" ||
-            die "usr/libexec/funeos-wifi/$f in the image is not the build's $km/wifi/modules/$f"
-        [[ ! -e $t/rn/lib/modules/$f && ! -L $t/rn/lib/modules/$f ]] ||
-            die "lib/modules/$f is in the image, where wmt_loader gives it one try at S11"
-    done
-    m=$(awk '$1 == "order" {$1 = ""; print substr($0, 2)}' "$here/kmod/wifi.txt")
-    h=$(sed -n 's/^mtmods="\(.*\)"$/\1/p' "$t/rn/usr/libexec/funeos-wifi/funeos-wifi")
-    [[ -n $m && $m == "${wifimods[*]}" && -n $h && $m == "${h// /.ko }.ko" ]] ||
-        die "build/a30/kmod/wifi.txt order '$m', hooks.sh wifimods '${wifimods[*]}' and the helper's mtmods '$h' differ"
+    if package wifi; then
+        for f in "${wifimods[@]}"; do
+            cmp -s "$t/rn/usr/libexec/funeos-wifi/$f" "$km/wifi/modules/$f" ||
+                die "usr/libexec/funeos-wifi/$f in the image is not the build's $km/wifi/modules/$f"
+            [[ ! -e $t/rn/lib/modules/$f && ! -L $t/rn/lib/modules/$f ]] ||
+                die "lib/modules/$f is in the image, where wmt_loader gives it one try at S11"
+        done
+        m=$(awk '$1 == "order" {$1 = ""; print substr($0, 2)}' "$here/kmod/wifi.txt")
+        h=$(sed -n 's/^mtmods="\(.*\)"$/\1/p' "$t/rn/usr/libexec/funeos-wifi/funeos-wifi")
+        [[ -n $m && $m == "${wifimods[*]}" && -n $h && $m == "${h// /.ko }.ko" ]] ||
+            die "build/a30/kmod/wifi.txt order '$m', hooks.sh wifimods '${wifimods[*]}' and the helper's mtmods '$h' differ"
+    else
+        [[ ! -e $t/rn/usr/libexec/funeos-wifi && ! -e $t/rn/usr/sbin/wpa_supplicant ]] ||
+            die "usr/libexec/funeos-wifi or usr/sbin/wpa_supplicant in a $b image with no wifi package"
+    fi
     for p in usr/bin/adbon sbin/usb_adb_enable.sh dev/usb-ffs; do
         [[ ! -e $t/rn/$p && ! -L $t/rn/$p ]] || die "$p is in the image, the a30's adb is funeos-adb on the android_usb gadget"
     done
@@ -472,14 +498,14 @@ hook_verify_extra() {
     while read -r p s m; do
         [[ $s == link ]] && continue
         [[ $(sha256sum < "$t/rn/$p" | cut -c1-64) == "$m" ]] || die "$p in the image is not sha256 $m, its build/a30/stockfiles.txt row"
-    done < "$stockfiles"
+    done < <(a30_stockfiles)
     for f in "${oots[@]}"; do
         read -r p s m < <(awk -v n="$f" '$1 == n' "$dir/oot.txt") || true
         h=$(md5sum < "$t/rn/lib/modules/$f" | cut -c1-32)
         if [[ $s == sony ]]; then
-            [[ $h == "$m" && $h == $(awk -v k="$f" '$1 == "module" && $2 == k {print $3}' "$here/kmod/stock.txt") ]] &&
+            [[ $h == "$m" && $h == $(awk -v k="$f" '$1 == "module" && $2 == k {print $3}' "$kpins") ]] &&
                 cmp -s "$t/rn/lib/modules/$f" "$km/rebuilt/$f" ||
-                die "lib/modules/$f in the image is not Sony's $f at its kmod/stock.txt md5 and equal to its rebuild"
+                die "lib/modules/$f in the image is not Sony's $f at its $kp md5 and equal to its rebuild"
         else
             [[ $s == ours && $h == "$m" && $h == $(md5sum < "$km/rebuilt/$f" | cut -c1-32) ]] &&
                 ! cmp -s "$km/rebuilt/$f" "$km/stock/modules/$f" ||
@@ -593,26 +619,27 @@ for b in dict.fromkeys(bad):
 EOF
     ) || die "the NEEDED walk of system.img did not run"
     [[ -z $bad ]] || { echo "$bad" | head -20 >&2; die "a dynamic ELF in system.img needs a library or version the image does not hold"; }
-    lw=$(awk '$1 == "load" {print $2, $3}' "$here/kmod/stock.txt")
+    lw=$(awk '$1 == "load" {print $2, $3}' "$kpins")
     lg=$(
         grep -o -E 'lib/modules/[A-Za-z0-9_.-]+\.ko' "$t/rn/etc/init.d/S10_a30_early" | sed 's|.*/||; s|$| S10_a30_early|'
-        awk '$1 == "load" && $3 == "wmt_loader" {print $2, $3}' "$here/kmod/stock.txt"
+        awk '$1 == "load" && $3 == "wmt_loader" {print $2, $3}' "$kpins"
         grep -o -E 'lib/modules/[A-Za-z0-9_.-]+\.ko' "$t/rn/etc/init.d/S12_a30_mods" | sed 's|.*/||; s|$| S12_a30_mods|'
         sed -nE 's/^[[:space:]]*for m in ([a-z0-9_. ]+\.ko); do$/\1/p' "$t/rn/usr/libexec/funeos-bt/funeos-bt" |
             tr ' ' '\n' | sed 's/$/ funeos-bt/'
     )
-    [[ -n $lw && $lg == "$lw" ]] || die "build/a30/kmod/stock.txt load rows ($(paste -sd, <<< "$lw"))" \
+    [[ -n $lw && $lg == "$lw" ]] || die "$kp load rows ($(paste -sd, <<< "$lw"))" \
         "are not the image's insmod order ($(paste -sd, <<< "$lg"))"
-    n=$(awk '$2 != "link" {n++} END {print n + 0}' "$stockfiles")
-    echo "fw-$b: board a30, trust $(cat "$t/rn/etc/funeos/trust"), marker $(cat "$t/rn/etc/funeos/testkey")," \
+    n=$(a30_stockfiles | awk '$2 != "link" {n++} END {print n + 0}')
+    echo "fw-$b: board $b, trust $(cat "$t/rn/etc/funeos/trust"), marker $(cat "$t/rn/etc/funeos/testkey")," \
         "$([[ $devroot == 1 ]] && echo "the dev root mark" || echo "no dev root mark"), kCodecLoader" \
-        "$l empty, system/lib/modules a link to /lib/modules, etc/firmware a link to /system/etc/firmware," \
-        "etc/resolv.conf a link to /run/resolv.conf, ${wifimods[*]} the build's in usr/libexec/funeos-wifi in the order" \
-        "of kmod/wifi.txt and the helper's mtmods, none in" \
-        "lib/modules, S05adb the a30's with no adbon, usb_adb_enable.sh or usb-ffs," \
+        "${lb:-unset}, the mark $l empty, system/lib/modules a link to /lib/modules, etc/firmware a link to" \
+        "/system/etc/firmware, etc/resolv.conf a link to /run/resolv.conf," \
+        "$(package wifi && echo "${wifimods[*]} the build's in usr/libexec/funeos-wifi in the order of kmod/wifi.txt and the helper's mtmods, none in lib/modules" ||
+            echo "no Wi-Fi helper, modules or wpa_supplicant")," \
+        "S05adb the a30's with no adbon, usb_adb_enable.sh or usb-ffs," \
         "gl at $g, usr/bin/funeos-gl 0:0 755, libMali_linux.so md5 $v, $n stock files at their build/a30/stockfiles.txt" \
         "sha256, $(awk '{print $1, $2}' "$dir/oot.txt" | paste -sd, | sed 's/,/, /g') as oot.txt names," \
-        "the kmod/stock.txt load rows the insmod order of S10, wmt_loader, S12 and funeos-bt," \
+        "the $kp load rows the insmod order of S10, wmt_loader, S12 and funeos-bt," \
         "no guarded script or firmware, every NEEDED and version of every dynamic ELF found in the image" \
         "(funeos-gl and libMali with LD_LIBRARY_PATH $("$repo/build/lib/trait.sh" "$b" kGlLibDir), the system/ files" \
         "with /system/lib)"

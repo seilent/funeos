@@ -13,13 +13,19 @@ system/lib/libcxxrt.so.1 a50-1.02:ramdisk/lib/libcxxrt.so.1 20306bc0fb47f1611cec
 system/etc/firmware/WMT_SOC.cfg a50-1.02:system/etc/firmware/WMT_SOC.cfg f4a59b622a4e0c1470e475ce33f3edae43b27f1fbdeba54dc7cf07503d132880
 system/etc/firmware/ROMv2_lm_patch_1_0_hdr.bin a50-1.02:system/etc/firmware/ROMv2_lm_patch_1_0_hdr.bin d04903ffaa7ace69e4b050ea85a01676653f7131359f1be15c057d341dbdc538
 system/etc/firmware/ROMv2_lm_patch_1_1_hdr.bin a50-1.02:system/etc/firmware/ROMv2_lm_patch_1_1_hdr.bin d27ea073a765e6a1f00984176c409792c4ccaac58152826fbd8f223d7bca659a
-system/etc/firmware/WIFI_RAM_CODE_8590 a50-1.02:system/etc/firmware/WIFI_RAM_CODE_8590 04a7df36acf7f366218d8809d3d299cc82127c2afe411b9f00fc2d2482e94df2
-etc/MT6625L_SingleSKU_000.dat a50-1.02:system/etc/MT6625L_SingleSKU_000.dat eb5725d228f193374dc2201e36dbadc104562bcf13a8b746949a57f31ec46cc2
+system/etc/firmware/WIFI_RAM_CODE_8590 a50-1.02:system/etc/firmware/WIFI_RAM_CODE_8590 04a7df36acf7f366218d8809d3d299cc82127c2afe411b9f00fc2d2482e94df2 a30
+etc/MT6625L_SingleSKU_000.dat a50-1.02:system/etc/MT6625L_SingleSKU_000.dat eb5725d228f193374dc2201e36dbadc104562bcf13a8b746949a57f31ec46cc2 a30
 system/usr/share/audio_dac/ov_1291.tbl a50-1.02:system/usr/share/audio_dac/ov_1291.tbl 3000a4edb25f30f54f2e6e930db507fb984faea3d08dd4c39580da73512ea890
 system/usr/share/audio_dac/tc_1291.tbl a50-1.02:system/usr/share/audio_dac/tc_1291.tbl 3dfd8d0c30624b2cb9be81699c4fbe717fb2454ea8f7b83839a411ce90971ff7
-lib/modules/mtk_wmt_detect.ko zx300-2.02:system/lib/modules/mtk_wmt_detect.ko e421f51f7d1b6720588bcffbdc6467acd4f7e484ab86beb14ae6424396771d9e
-lib/modules/mtk_stp_wmt_soc.ko zx300-2.02:system/lib/modules/mtk_stp_wmt_soc.ko 2f46122c45be822036697a4ee777c548dd572b60739b88f9356284692ba7634c
-lib/modules/mtk_stp_bt_soc.ko zx300-2.02:system/lib/modules/mtk_stp_bt_soc.ko a932c99d9ee3723823e924379c27ce565eb423de2e95d5f908cbfefab7dd572d
-lib/modules/icx_nvp_emmc.ko zx300-2.02:system/lib/modules/icx_nvp_emmc.ko ce59b07d8d1676ef950d32c232fd364368e17b0f9ea4849edd6ca392a6afc87e
-lib/modules/cxd3778gf_dnc_core.ko zx300-2.02:system/lib/modules/cxd3778gf_dnc_core.ko 78d2b01b5fa26c7d1f19bf5a15c582796ad358393468740651a2176944170934
-lib/modules/icx_usbscsi.ko zx300-2.02:system/lib/modules/icx_usbscsi.ko dd51ce577977502557378fe84ebe275b0efd610faaadb648a429d979d2708ca7
+lib/modules/mtk_wmt_detect.ko zx300-2.02:system/lib/modules/mtk_wmt_detect.ko e421f51f7d1b6720588bcffbdc6467acd4f7e484ab86beb14ae6424396771d9e a30
+lib/modules/mtk_stp_wmt_soc.ko zx300-2.02:system/lib/modules/mtk_stp_wmt_soc.ko 2f46122c45be822036697a4ee777c548dd572b60739b88f9356284692ba7634c a30
+lib/modules/mtk_stp_bt_soc.ko zx300-2.02:system/lib/modules/mtk_stp_bt_soc.ko a932c99d9ee3723823e924379c27ce565eb423de2e95d5f908cbfefab7dd572d a30
+lib/modules/icx_nvp_emmc.ko zx300-2.02:system/lib/modules/icx_nvp_emmc.ko ce59b07d8d1676ef950d32c232fd364368e17b0f9ea4849edd6ca392a6afc87e a30
+lib/modules/cxd3778gf_dnc_core.ko zx300-2.02:system/lib/modules/cxd3778gf_dnc_core.ko 78d2b01b5fa26c7d1f19bf5a15c582796ad358393468740651a2176944170934 a30
+lib/modules/icx_usbscsi.ko zx300-2.02:system/lib/modules/icx_usbscsi.ko dd51ce577977502557378fe84ebe275b0efd610faaadb648a429d979d2708ca7 a30
+lib/modules/mtk_wmt_detect.ko a50-1.02:system/lib/modules/mtk_wmt_detect.ko 632f0c1a01e9122ba63ff1e756018100132277569f4e07726bd730aa878b2ec8 a50
+lib/modules/mtk_stp_wmt_soc.ko a50-1.02:system/lib/modules/mtk_stp_wmt_soc.ko a25539d2f3aebddc8a4094c44a229f31a796ce1a8501be6a239be962e42c4a77 a50
+lib/modules/mtk_stp_bt_soc.ko a50-1.02:system/lib/modules/mtk_stp_bt_soc.ko 52b327e28e9e1611c7caf0eaf9dcdf64da02c8c52a1320dd6d503d57612b95cc a50
+lib/modules/icx_nvp_emmc.ko a50-1.02:system/lib/modules/icx_nvp_emmc.ko 409c4bd095a5f92bfd2edff0f123d61f920840443d56504a3eba425da3f6f7ac a50
+lib/modules/cxd3778gf_dnc_core.ko a50-1.02:system/lib/modules/cxd3778gf_dnc_core.ko ad437f4a21a66addb8ac58ae14fe1b64e89e0ff48d3b60570684e9c586f3d1ee a50
+lib/modules/icx_usbscsi.ko a50-1.02:system/lib/modules/icx_usbscsi.ko cab9f4fd65c6996f55a94a8a175753ddf412d37fc9609bcb40bece0edf31e58b a50

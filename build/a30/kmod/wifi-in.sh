@@ -3,6 +3,7 @@ set -euo pipefail
 
 jobs=$1 gpl_sha=$2
 a=/a30
+pins=$a/$3
 o=/out
 src=$o/wsrc
 wo=$o/wifi
@@ -15,7 +16,7 @@ wifi() {
 }
 
 export PATH=/tc/bin:$PATH
-pin=$(awk '$1 == "config" {print $3}' "$a/stock.txt")
+pin=$(awk '$1 == "config" {print $3}' "$pins")
 if [[ $(cat "$src/.funeos-gpl" 2> /dev/null) != "$gpl_sha" ]]; then
     echo "wifi: extracting the GPL tree"
     rm -rf "${src:?}"

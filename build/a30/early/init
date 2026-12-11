@@ -46,6 +46,8 @@ done
 [ -n "$a" ] || miss "no /emmc@android"
 [ -b "$a" ] || miss "no block node $a"
 say "system $a"
+bd=$(cat /etc/funeos/board 2> /dev/null)
+[ -n "$bd" ] || miss "no board in the ramdisk"
 if [ -f /usr/libexec/funeos-devroot.sh ]; then
     . /usr/libexec/funeos-devroot.sh
 else
@@ -59,7 +61,7 @@ else
     mount -t ext4 -o ro,noload "$a" /root || miss "$a not mounted"
     [ ! -e /root/etc/funeos/devroot ] || miss "$a holds a dev root image, which this ramdisk does not boot"
 fi
-[ "$(cat /root/etc/funeos/board 2> /dev/null)" = a30 ] || miss "$a holds no a30 system"
+[ "$(cat /root/etc/funeos/board 2> /dev/null)" = "$bd" ] || miss "$a holds no $bd system"
 [ -x /root/sbin/init ] || miss "$a has no /sbin/init"
 say "switch to $a"
 umount /proc

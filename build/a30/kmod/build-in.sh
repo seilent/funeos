@@ -3,6 +3,7 @@ set -euo pipefail
 
 jobs=$1 gpl_sha=$2
 a=/a30
+pins=$a/$3
 o=/out
 src=$o/src
 ours=(net/bluetooth/bluetooth.ko net/bluetooth/rfcomm/rfcomm.ko drivers/bluetooth/hci_vhci.ko)
@@ -112,6 +113,6 @@ while read -r k m t s; do
     [[ -f $d/$m ]] || { echo "kernel: $t built no $m" >&2; exit 1; }
     arm-eabi-strip --strip-debug -o "$o/rebuilt/$m" "$d/$m"
     n=$((n + 1))
-done < "$a/stock.txt"
+done < "$pins"
 echo "kernel: $(ls "$o/modules" | paste -sd' '), $n shipped modules rebuilt: $(ls "$o/rebuilt" | paste -sd' ')"
 echo "kernel: ok"

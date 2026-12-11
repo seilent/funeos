@@ -18,7 +18,9 @@ tc_rev=26e93f6af47f7bd3a9beb5c102a5f45e19bfa38a
 tc_url=https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/arm/arm-eabi-4.8/+archive/$tc_rev.tar.gz
 tc_sum=8f1c04726c628172380b7fe9fc423f1c5e4eb3fe87d85f0e3dd85cdc699c6f19
 v2e=$here/v2e.txt
-pins=$here/stock.txt
+pins=${FUNEOS_A30_KPINS:-$here/stock.txt}
+[[ -f $pins && $(dirname "$(realpath -e "$pins")") == "$(realpath -e "$here")" ]] ||
+    { echo "build/a30/kmod/build.sh: pins file $pins, want a file of build/a30/kmod" >&2; exit 2; }
 
 die() {
     echo "build/a30/kmod/build.sh: $*" >&2
@@ -93,11 +95,11 @@ if [[ ${1:-} == source ]]; then
 fi
 
 (( $# == 1 )) || [[ $# == 2 && $2 == wifi ]] ||
-    { echo "usage: build/a30/kmod/build.sh PARTS [wifi] (PARTS: the dir of Sony's ZX300 2.02 update parts 2.bin and 6.bin)" >&2; exit 2; }
+    { echo "usage: build/a30/kmod/build.sh PARTS [wifi] (PARTS: the dir of Sony's update parts 2.bin and 6.bin pinned by \$FUNEOS_A30_KPINS, default build/a30/kmod/stock.txt)" >&2; exit 2; }
 stage=${2:-}
 boot=$1/2.bin
 sys=$1/6.bin
-command -v debugfs > /dev/null || die "no debugfs to read the ZX300 system image with"
+command -v debugfs > /dev/null || die "no debugfs to read the system image with"
 mkdir -p "$out"
 exec 9> "$out/.lock"
 flock -n 9 || die "another build holds $out/.lock"
@@ -117,8 +119,8 @@ echo "build/a30/kmod/build.sh: toolchain $tcd content $tc_sum"
 
 sources
 
-[[ $(md5sum < "$boot" | cut -c1-32) == "$(pin bootimg)" ]] || die "$boot is not md5 $(pin bootimg), the ZX300 2.02 bootimg"
-[[ $(md5sum < "$sys" | cut -c1-32) == "$(pin system)" ]] || die "$sys is not md5 $(pin system), the ZX300 2.02 system"
+[[ $(md5sum < "$boot" | cut -c1-32) == "$(pin bootimg)" ]] || die "$boot is not md5 $(pin bootimg), the bootimg ${pins##*/} pins"
+[[ $(md5sum < "$sys" | cut -c1-32) == "$(pin system)" ]] || die "$sys is not md5 $(pin system), the system ${pins##*/} pins"
 st=$out/stock
 stamp="$(md5sum < "$pins" | cut -c1-32) $(md5sum < "$v2e" | cut -c1-32)"
 if [[ $(cat "$st/.src" 2> /dev/null) != "$stamp" ]]; then
@@ -244,8 +246,8 @@ wo=$out/wifi
 start=$(date +%s)
 if ! "${pm[@]}" run --rm -v "$here:/a30:ro" -v "$out:/out" -v "$gpl:/gpl.tar.gz:ro" -v "$icx:/icx:ro" \
     -v "$tcd:/tc:ro" "$image" \
-    bash -c 'bash /a30/build-in.sh "$1" "$2" && { [[ $3 != wifi ]] || bash /a30/wifi-in.sh "$1" "$2"; }' bash \
-    "$(nproc)" "$gpl_sha" "$stage" > "$log" 2>&1; then
+    bash -c 'bash /a30/build-in.sh "$1" "$2" "$4" && { [[ $3 != wifi ]] || bash /a30/wifi-in.sh "$1" "$2" "$4"; }' bash \
+    "$(nproc)" "$gpl_sha" "$stage" "${pins##*/}" > "$log" 2>&1; then
     grep -E '^(kernel|wifi):' "$log" || true
     tail -n 30 "$log"
     die "build failed, log $log"

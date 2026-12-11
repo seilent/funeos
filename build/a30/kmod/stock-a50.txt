@@ -1,0 +1,36 @@
+bootimg 2.bin 9f138523b7ba0d8acbdad775f958ccae
+system 6.bin 1f697e43c6af5565589979f1fb9e4b69
+config IKCONFIG 1a220a119c0ce92a7c90a881421c1483
+banner Linux version 3.10.26 (slave@azslave5q) (gcc version 4.8 (GCC) ) #1 SMP PREEMPT Wed Jul 31 16:22:50 JST 2019
+module cxd3778gf_dnc_core.ko b316ed2230969462f34a9a479fc46102
+module gspca_main.ko c9eca8ff08561cb21f1b287189baf56e
+module icx_carddet.ko 74f233c3b16ab5b7db5b267e17472214
+module icx_nvp_emmc.ko 9c0233c4ca8bd89b74fe80feb837c41d
+module icx_usbconn.ko e15b463be94b3a88f0ccb6a23ddf8600
+module icx_usbscsi.ko 5fc6818a2162d242dc59e516b7c0f03d
+module lcd.ko 0945535357ac9487fe14697b525cb235
+module mtk_stp_bt_soc.ko 897b1fc9a5a735e5893e2196dca91d00
+module mtk_stp_wmt_soc.ko bd1e93c09f521df34be0248e8d3e8690
+module mtk_wmt_detect.ko 3ae5adb008742329f451b608814f006d
+module radio-si4708icx.ko e42130b182cbd0aaeff988051353720b
+module wm_key.ko d2406714e59532c8274f94aa08256140
+rebuilt gspca_main.ko
+rebuilt lcd.ko
+rebuilt mtk_stp_bt_soc.ko
+rebuilt mtk_stp_wmt_soc.ko
+rebuilt mtk_wmt_detect.ko
+rebuilt icx_carddet.ko icx_carddet.tar.gz da297aa03a71e67c206050b01d192e3816284f16b077a001233a7ed35f6091eb
+rebuilt icx_usbconn.ko icx_usbconn.tar.gz a6f33fbaf027cf5a714809b9e97897047077acc7f579c94cd8aff724e212e9ff
+rebuilt wm_key.ko icx_key.tar.gz 477e7e8cdfab2694b1613f5c2456a64ad89ee16277d80f03a67a746ddf262eba
+load mtk_wmt_detect.ko S10_a30_early
+load mtk_stp_wmt_soc.ko wmt_loader
+load mtk_stp_bt_soc.ko wmt_loader
+load icx_nvp_emmc.ko S12_a30_mods
+load wm_key.ko S12_a30_mods
+load cxd3778gf_dnc_core.ko S12_a30_mods
+load icx_carddet.ko S12_a30_mods
+load icx_usbconn.ko S12_a30_mods
+load icx_usbscsi.ko S12_a30_mods
+load bluetooth.ko funeos-bt
+load rfcomm.ko funeos-bt
+load hci_vhci.ko funeos-bt

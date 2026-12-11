@@ -49,6 +49,8 @@ A30_ROOTS = [p for p in STAGE_ROOTS if p not in ("sbin/usb_adb_enable.sh", "usr/
 ]
 A30_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "mnt/", "run/")
 A30_MARKERS = DX160_MARKERS
+A50_ROOTS = [p for p in A30_ROOTS if p not in ("usr/libexec/funeos-wifi/funeos-wifi",
+                                               "usr/libexec/funeos-wifi/udhcpc.script", "usr/sbin/wpa_supplicant")]
 
 
 OWN = {
@@ -76,6 +78,8 @@ OWN = {
         "dirs": ["dev", "proc", "sys", "tmp", "run", "data", "system", "lib/modules", "mnt/sd_0", "root"],
     },
 }
+OWN["a50"] = {**OWN["a30"], "roots": A50_ROOTS, "header": "a30",
+              "markers": OWN["a30"]["markers"] | {"usr/libexec/funeos-wifi/funeos-wifi"}}
 HELPERS = {
     "kRescue": ["usr/bin/funeos-rescue"], "kLateStage": ["usr/libexec/funeos-late"],
     "kHasWifi": ["usr/libexec/funeos-wifi/funeos-wifi", "usr/libexec/funeos-wifi/udhcpc.script"],
@@ -105,7 +109,7 @@ def trait_helpers(board):
 def own_rootfs(root, board, manifest):
     cfg = OWN[board]
     hdr = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "player/board",
-                       f"{board}.h")
+                       f"{cfg.get('header', board)}.h")
     if not os.path.isfile(hdr):
         print(f"rootset: {board}: no {hdr}, the account ids come from it")
         return 1
@@ -286,7 +290,7 @@ def own_rootfs(root, board, manifest):
         users = [line.split(":") for line in open(real("etc/passwd")) if line.strip()]
         extra = [u[0] for u in users if len(u) < 3 or u[2] not in ids]
         if extra:
-            bad.append(f"etc/passwd: {', '.join(extra)} not root or an id from player/board/{board}.h")
+            bad.append(f"etc/passwd: {', '.join(extra)} not root or an id from player/board/{cfg.get('header', board)}.h")
         locked = {s[0] for s in (line.split(":") for line in open(real("etc/shadow"))) if
                   len(s) > 1 and s[1][:1] in ("*", "!")}
         if {u[0] for u in users} - locked:

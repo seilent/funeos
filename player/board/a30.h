@@ -75,7 +75,7 @@ constexpr const char* kCodecSys = "";
 constexpr const char* kCodecPower = "";
 constexpr const char* kCodecGain = "";
 constexpr const char* kCodecHardMute = "";
-#if defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
+#if defined(FD_BOARD_A40)
 constexpr const char* kCodecLoader = "";
 #else
 constexpr const char* kCodecLoader = "/etc/funeos/ownroot";
@@ -84,9 +84,15 @@ constexpr const char* kCodecSzcParam = "";
 constexpr int kCodecPcmMuteMs = 0, kCodecRampMuteMs = 0, kCodecDsdMuteMs = 0;
 constexpr bool kPrepareAtWrite = false;
 constexpr const char* kCtlPort = "output device";
-#if defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
+#if defined(FD_BOARD_A40)
 constexpr const char* kCodecKernel = "";
 constexpr CodecTable kCodecTables[] = {{"", "", 0}};
+#elif defined(FD_BOARD_A50)
+constexpr const char* kCodecKernel = "Linux version 3.10.26 (slave@azslave5q) (gcc version 4.8 (GCC) ) #1 SMP PREEMPT Wed Jul 31 16:22:50 JST 2019";
+constexpr CodecTable kCodecTables[] = {
+    {"/run/funeos-codec/ov.tbl", "/proc/icx_audio_cxd3778gf_data/ovt", 2 * 27 * 121 * 13 + 8},
+    {"/system/usr/share/audio_dac/tc_1291.tbl", "/proc/icx_audio_cxd3778gf_data/tct", 9 * 320 + 8},
+};
 #else
 constexpr const char* kCodecKernel = "Linux version 3.10.26 (slave@azslave5h) (gcc version 4.8 (GCC) ) #1 SMP PREEMPT Wed Jul 31 16:24:44 JST 2019";
 constexpr CodecTable kCodecTables[] = {
@@ -164,7 +170,7 @@ constexpr bool kMixerStrict = true;
 constexpr bool kMixerReadback = false;
 constexpr bool kMuteByVolume = false;
 constexpr VolumeLaw kVolumeLaw = VolumeLaw::Index;
-#if defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
+#if defined(FD_BOARD_A40)
 constexpr int kVolumeIndexDb2[] = {-255};
 #else
 constexpr int kVolumeIndexDb2[] = {

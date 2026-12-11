@@ -2,6 +2,8 @@ bootimg 2.bin 9f138523b7ba0d8acbdad775f958ccae
 system 6.bin 1f697e43c6af5565589979f1fb9e4b69
 config IKCONFIG 1a220a119c0ce92a7c90a881421c1483
 banner Linux version 3.10.26 (slave@azslave5q) (gcc version 4.8 (GCC) ) #1 SMP PREEMPT Wed Jul 31 16:22:50 JST 2019
+port ovt 84942
+port tct 2880
 module cxd3778gf_dnc_core.ko b316ed2230969462f34a9a479fc46102
 module gspca_main.ko c9eca8ff08561cb21f1b287189baf56e
 module icx_carddet.ko 74f233c3b16ab5b7db5b267e17472214

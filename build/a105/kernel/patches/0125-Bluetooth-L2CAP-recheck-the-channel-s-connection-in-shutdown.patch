@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Sat, 12 Dec 2026 02:24:15 +0900
+Subject: [PATCH] Bluetooth: L2CAP: recheck the channel's connection in shutdown
+CVE: none
+Dropped: none
+Changes: local, no upstream commit found: mainline's l2cap_sock_shutdown has the same read, unlock and relock, under its conn->lock (read at mainline 801fb950cae); the loop takes conn->chan_lock before the channel lock, the order of l2cap_chan_connect, and holds a reference on each connection it locks
+Needs: 0124, whose l2cap_sock.c is the base; 0123, whose connect this shutdown races; 0102, whose channel holds the reference on its connection that the get relies on
+
+l2cap_sock_shutdown reads chan->conn again after it retakes the
+channel lock. When a connect linked the channel to a connection in
+between, it takes a reference on that connection, drops the channel
+lock and the earlier connection's chan_lock, takes the new chan_lock
+and then the channel lock, and reads again. l2cap_chan_close then runs
+under the chan_lock of the connection the channel is on, and its
+unlink no longer races a receive walking that connection's list.
+---
+ net/bluetooth/l2cap_sock.c | 17 +++++++++++++++++
+ 1 file changed, 17 insertions(+)
+
+diff --git a/net/bluetooth/l2cap_sock.c b/net/bluetooth/l2cap_sock.c
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -1201,6 +1201,23 @@ static int l2cap_sock_shutdown(struct so
+ 		mutex_lock(&conn->chan_lock);
+ 
+ 	l2cap_chan_lock(chan);
++	while (chan->conn != conn) {
++		struct l2cap_conn *cur = chan->conn;
++
++		if (cur)
++			l2cap_conn_get(cur);
++		l2cap_chan_unlock(chan);
++
++		if (conn) {
++			mutex_unlock(&conn->chan_lock);
++			l2cap_conn_put(conn);
++		}
++
++		conn = cur;
++		if (conn)
++			mutex_lock(&conn->chan_lock);
++		l2cap_chan_lock(chan);
++	}
+ 	l2cap_chan_close(chan, 0);
+ 	l2cap_chan_unlock(chan);
+ 
+-- 
+2.34.1

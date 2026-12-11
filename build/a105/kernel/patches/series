@@ -121,3 +121,4 @@
 0122-Bluetooth-L2CAP-refuse-listen-after-shutdown.patch
 0123-Bluetooth-L2CAP-refuse-connect-after-shutdown-or-listen.patch
 0124-Bluetooth-L2CAP-check-the-socket-in-set_shutdown-and-suspend-callbacks.patch
+0125-Bluetooth-L2CAP-recheck-the-channel-s-connection-in-shutdown.patch

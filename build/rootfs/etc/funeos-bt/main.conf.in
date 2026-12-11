@@ -5,6 +5,7 @@ ControllerMode = bredr
 DiscoverableTimeout = 120
 PairableTimeout = 120
 FastConnectable = false
+JustWorksRepairing = confirm
 
 [Policy]
 AutoEnable = false

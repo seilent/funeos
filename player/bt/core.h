@@ -339,6 +339,11 @@ private:
         std::map<std::string, int64_t> due;
         std::set<std::string> given;
     };
+    struct Repair {
+        std::string dev;
+        uint32_t token = 0, call = 0;
+        bool own = false;
+    };
     struct Watch {
         std::string dev, transport;
         bool busy = false;
@@ -474,6 +479,7 @@ private:
     bool pend(const std::string& path) const;
     bool pend_set(const std::string& path, bool on);
     void pend_sweep();
+    void repair_end(bool dropped, const char* why);
     enum class BondKey { Code, None, Unread };
     BondKey code_key(const std::string& path, int& err) const;
     std::string key_why(BondKey key, int err) const;
@@ -605,6 +611,7 @@ private:
     bool admin_ = false, applied_ = false, none_ = false, bals_window_ = false, bals_restore_ = false, rx_run_ = false;
     std::string applied_trust_;
     Trust trust_;
+    Repair repair_;
     Watch watch_;
     Handoff handoff_;
     std::map<uint32_t, std::string> drops_, strays_;

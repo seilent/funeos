@@ -174,12 +174,16 @@ bool Bt::key_watch(bool on)
 
 void Bt::mgmt_in(int64_t now)
 {
-    std::vector<std::pair<std::string, bool>> keys;
+    std::vector<BtMgmtKey> keys;
     mgmt_.read(now, keys);
     if (!mgmt_.waiting() && !keys_)
         mgmt_.close();
-    for (const auto& k : keys)
-        core_.on_key(k.first, k.second, now);
+    for (const auto& k : keys) {
+        if (k.failed)
+            core_.on_auth_failed(k.address);
+        else
+            core_.on_key(k.address, k.stored, now);
+    }
 }
 
 int Bt::run(const std::vector<std::string>& args, std::string* out)

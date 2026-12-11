@@ -21,6 +21,8 @@ const uint16_t kEvComplete = 0x0001;
 const uint16_t kEvStatus = 0x0002;
 const uint16_t kEvNewLinkKey = 0x0009;
 const uint16_t kNewLinkKeyLen = 26;
+const uint16_t kEvAuthFailed = 0x0011;
+const uint16_t kAuthFailedLen = 8;
 const uint16_t kIndex = 0;
 const int kStatusBusy = 0x0a;
 
@@ -60,6 +62,19 @@ bool bt_mgmt_key(const uint8_t* p, size_t n, std::string& address, bool& stored)
     snprintf(a, sizeof a, "%02X:%02X:%02X:%02X:%02X:%02X", p[12], p[11], p[10], p[9], p[8], p[7]);
     address = a;
     stored = p[6] != 0;
+    return true;
+}
+
+bool bt_mgmt_failed(const uint8_t* p, size_t n, std::string& address)
+{
+    if (n < size_t(6 + kAuthFailedLen))
+        return false;
+    uint16_t ev = le16(p), len = le16(p + 4);
+    if (ev != kEvAuthFailed || le16(p + 2) != kIndex || len < kAuthFailedLen || n < size_t(6 + len))
+        return false;
+    char a[18];
+    snprintf(a, sizeof a, "%02X:%02X:%02X:%02X:%02X:%02X", p[11], p[10], p[9], p[8], p[7], p[6]);
+    address = a;
     return true;
 }
 
@@ -123,7 +138,7 @@ void BtMgmt::send(int64_t now)
     waiting_ = true;
 }
 
-void BtMgmt::read(int64_t now, std::vector<std::pair<std::string, bool>>& keys)
+void BtMgmt::read(int64_t now, std::vector<BtMgmtKey>& keys)
 {
     if (fd_ < 0)
         return;
@@ -132,10 +147,14 @@ void BtMgmt::read(int64_t now, std::vector<std::pair<std::string, bool>>& keys)
         ssize_t n = recv(fd_, b, sizeof b, MSG_DONTWAIT);
         if (n <= 0)
             break;
-        std::string a;
-        bool stored = false;
-        if (bt_mgmt_key(b, (size_t)n, a, stored)) {
-            keys.push_back({a, stored});
+        BtMgmtKey k;
+        if (bt_mgmt_key(b, (size_t)n, k.address, k.stored)) {
+            keys.push_back(k);
+            continue;
+        }
+        if (bt_mgmt_failed(b, (size_t)n, k.address)) {
+            k.failed = true;
+            keys.push_back(k);
             continue;
         }
         int st = bt_mgmt_status(b, (size_t)n);

@@ -28,6 +28,7 @@ constexpr int64_t kBtResolveMs = 10000;
 constexpr int64_t kBtAdapterMs = 10000;
 constexpr int64_t kBtGoneMs = 2000;
 constexpr int64_t kBtPairableRetryMs = 1000;
+constexpr int kBtRemoveTries = 3;
 constexpr int64_t kBtConnectWindowMs = 3000;
 constexpr int64_t kBtVolumeGapMs = 100;
 constexpr int64_t kBtVolumeSettleMs = 1000;
@@ -215,6 +216,7 @@ public:
     void on_agent(uint32_t token, const std::string& method, const std::string& device, const std::string& uuid,
                   uint32_t passkey = 0);
     void on_key(const std::string& address, bool stored, int64_t now);
+    void on_auth_failed(const std::string& address);
     void key_lost(int64_t now);
     void on_profile(uint32_t token, const std::string& method, const std::string& device, int fd, int64_t now);
     void set_companion(bool on, const std::string& phone, int64_t now);
@@ -666,9 +668,10 @@ private:
     std::string shown_;
     std::set<uint32_t> zero_ids_;
     std::string held_dev_, approved_, sink_check_, sink_prev_, held_bind_, approved_prev_, companion_gone_;
-    int64_t approved_at_ = -1, bonding_end_ = -1, hold_until_ = -1;
+    int64_t approved_at_ = -1, bonding_end_ = -1, hold_until_ = -1, remove_at_ = -1;
     std::set<std::string> bonded_at_open_, removing_, keyless_, key_once_, cut_, unkept_, keyed_;
     std::map<uint32_t, std::string> removes_;
+    std::map<std::string, int> remove_tries_;
     int64_t start_at_ = 0, exit_at_ = 0, disconnect_until_ = -1, suspend_until_ = -1;
     bool headsets_ = false, headset_gone_ = false, listed_ = false;
     Kept kept_ = Kept::None;

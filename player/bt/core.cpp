@@ -322,8 +322,8 @@ void BtCore::trust_sync(int64_t now)
     }
     bool waiting = false;
     for (BtDevice& d : m_.devices) {
-        bool want = trust_want(d);
-        if (!d.paired || removing_.count(d.path) || trust_.given.count(d.path) || d.trusted == want)
+        bool want = removing_.count(d.path) ? false : trust_want(d);
+        if (!d.paired || trust_.given.count(d.path) || d.trusted == want)
             continue;
         auto due = trust_.due.find(d.path);
         if (pending.count(d.path) || (due != trust_.due.end() && now < due->second)) {
@@ -1569,8 +1569,8 @@ bool BtCore::own(const std::string& path) const
 
 bool BtCore::in_flow(const std::string& path) const
 {
-    return hosted_ || path == m_.bonding || path == approved_ || path == m_.pair_target || path == allowed_headset_ ||
-           own(path) || con_is(path);
+    return hosted_ || path == m_.bonding || path == approved_ || path == m_.pair_target ||
+           (m_.role == BtRole::Headphones && path == allowed_headset_) || own(path) || con_is(path);
 }
 
 void BtCore::host_background()
@@ -1757,6 +1757,8 @@ void BtCore::drop_stack(bool lost, const char* end)
     unkept_.clear();
     keyed_.clear();
     removes_.clear();
+    remove_tries_.clear();
+    remove_at_ = -1;
     close_pcms("A2DP-source", end);
     m_.pcms.clear();
     m_.players.clear();
@@ -2490,10 +2492,25 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
     }
     auto rm = removes_.find(id);
     if (rm != removes_.end()) {
-        if (!r.ok) {
+        if (!r.ok && con_dev(rm->second)) {
             printf("funeos: bluetooth remove %s failed: %s\n", bt_masked(rm->second).c_str(), r.error.c_str());
             removing_.erase(rm->second);
+        } else if (!r.ok && r.error != "org.bluez.Error.DoesNotExist" && dev(rm->second)) {
+            bool rec = pend(rm->second) || pend_set(rm->second, true);
+            printf("funeos: bluetooth remove %s failed: %s, refused %s\n", bt_masked(rm->second).c_str(),
+                   r.error.c_str(), rec ? "until the next start" : "for this session");
+            if (rec) {
+                if (rm->second == repair_.dev) {
+                    repair_.own = false;
+                    repair_end(false, "removal failed");
+                }
+                removing_.erase(rm->second);
+                remove_tries_.erase(rm->second);
+            } else if (++remove_tries_[rm->second] < kBtRemoveTries && remove_at_ < 0) {
+                remove_at_ = now + kBtPairableRetryMs;
+            }
         } else {
+            remove_tries_.erase(rm->second);
             bond_gone(rm->second);
         }
         removes_.erase(rm);
@@ -4114,6 +4131,8 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
             m_.trust_writes++;
             return;
         }
+        if (!why && device == m_.bonding)
+            key_owed_ = true;
         port_.agent_reply(token, !why, "");
         if (why)
             printf("funeos: bluetooth pairing request from %s refused, %s\n", bt_masked(at).c_str(), why);
@@ -4237,6 +4256,15 @@ void BtCore::on_key(const std::string& address, bool stored, int64_t now)
             key_owed_ = false;
             return;
         }
+        if (!d.paired && bonding) {
+            log_info("funeos: bluetooth new key for unpaired %s while bonding\n", bt_masked(address).c_str());
+            end_bonding();
+            if (!stored)
+                key_unkept(d);
+            else if (!pend_set(d.path, true))
+                remove_device(d.path, "pairing record not written");
+            return;
+        }
         if (!d.paired)
             continue;
         if (m_.window == BtWindow::Source) {
@@ -4269,6 +4297,12 @@ void BtCore::on_key(const std::string& address, bool stored, int64_t now)
             key_unkept(d);
             return;
         }
+        if (d.trusted) {
+            if (uint32_t id = set(kBluez, d.path, "org.bluez.Device1", "Trusted", BtArg::var(false))) {
+                trust_.calls[id] = {d.path, false};
+                m_.trust_writes++;
+            }
+        }
         if (bonding) {
             end_bonding();
         } else {
@@ -4288,6 +4322,15 @@ void BtCore::on_key(const std::string& address, bool stored, int64_t now)
     keyed_.insert(address);
     if (pend_addr(address, true))
         log_info("funeos: bluetooth key for unlisted %s recorded\n", bt_masked(address).c_str());
+}
+
+void BtCore::on_auth_failed(const std::string& address)
+{
+    const BtDevice* d = dev(m_.bonding);
+    if (!key_owed_ || !d || d->address != address)
+        return;
+    key_owed_ = false;
+    log_info("funeos: bluetooth pairing of %s failed before its key\n", bt_masked(address).c_str());
 }
 
 void BtCore::key_unkept(BtDevice& d)
@@ -4447,7 +4490,7 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
             if (asks(d))
                 ask_bond(d);
         } else if (!fresh && (!kept(d.path) || pend(d.path)) && d.path != m_.pair_target &&
-                   d.path != allowed_headset_) {
+                   (m_.role != BtRole::Headphones || d.path != allowed_headset_)) {
             remove_device(d.path, "paired outside a window");
         }
     }
@@ -5601,6 +5644,12 @@ void BtCore::tick(int64_t now)
         pairable_sync();
         pairable_again_ = pairable_call_ != 0;
     }
+    if (remove_at_ >= 0 && now >= remove_at_) {
+        remove_at_ = -1;
+        for (const auto& t : remove_tries_)
+            if (t.second < kBtRemoveTries && dev(t.first) && removing_.count(t.first) && !pend(t.first))
+                remove_device(t.first, "removal failed, tried again");
+    }
     if (companion_gone_at_ >= 0 && now >= companion_gone_at_) {
         if (m_.companion_phone == companion_gone_ && !dev(companion_gone_) && !m_.adapter.empty()) {
             m_.companion_phone.clear();
@@ -5766,6 +5815,7 @@ int64_t BtCore::next_at() const
     min(adapter_deadline_);
     min(companion_gone_at_);
     min(pairable_retry_);
+    min(remove_at_);
     if (pol_.phase != 0)
         min(pol_.deadline);
     if (sw_.active)

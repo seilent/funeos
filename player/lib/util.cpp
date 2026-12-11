@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <climits>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <mutex>
@@ -657,18 +658,29 @@ void lower_priority(int nice_value, bool io_idle)
 #ifdef FD_PROCFS
 namespace {
 
+bool status_kb(const char* line, const char* key, long& kb)
+{
+    size_t k = strlen(key);
+    if (strncmp(line, key, k) != 0)
+        return false;
+    char* end = nullptr;
+    long v = strtol(line + k, &end, 10);
+    if (end == line + k)
+        return false;
+    kb = v;
+    return true;
+}
+
 bool status_kbs(const std::string& proc, long& anon, long& swap)
 {
     anon = swap = -1;
-    FILE* f = fopen((proc + "/status").c_str(), "r");
-    if (!f)
-        return false;
-    char line[256];
-    while ((anon < 0 || swap < 0) && fgets(line, sizeof line, f))
-        if (sscanf(line, "RssAnon: %ld", &anon) != 1)
-            sscanf(line, "VmSwap: %ld", &swap);
-    fclose(f);
-    return true;
+    char path[256];
+    snprintf(path, sizeof path, "%s/status", proc.c_str());
+    return each_line(path, [&](const char* line, size_t) {
+        if (!status_kb(line, "RssAnon:", anon))
+            status_kb(line, "VmSwap:", swap);
+        return anon < 0 || swap < 0;
+    });
 }
 
 long statm_kb(const std::string& proc)

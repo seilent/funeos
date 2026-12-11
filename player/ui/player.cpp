@@ -947,13 +947,13 @@ void Player::attach_card(const std::string& dir, bool adopted)
         cancel_append();
         if (!card_.empty())
             first_ = false;
+        if (paths_)
+            own_paths();
         if (!card_.empty() && !q_.empty()) {
             save_queue();
             save_state();
         }
         drop_paths();
-        if (!card_.empty() && q_.empty())
-            save_queue();
         stashed_ = false;
         if (!q_.empty()) {
             bool from_book = book_queue();

@@ -2919,7 +2919,7 @@ bool Op::same(const Op& o) const
            xf == o.xf && a == o.a && same_rect(clip, o.clip) && sample == o.sample && blend == o.blend &&
            rgb == o.rgb && gain == o.gain && lift == o.lift && post_a == o.post_a && post_v == o.post_v &&
            frozen == o.frozen && part == o.part && rest == o.rest && join == o.join && copy == o.copy &&
-           covers == o.covers && level == o.level && area == o.area && over_of == o.over_of;
+           covers == o.covers && level == o.level && area == o.area && over_of == o.over_of && stand == o.stand;
 }
 
 Rect op_bounds(const Op& o) { return o.bounds.empty() ? geom(o) : o.bounds; }

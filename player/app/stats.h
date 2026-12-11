@@ -75,7 +75,7 @@ static_assert(kMoves <= (kWhyMoveMask >> kWhyMoveShift) + 1, "a motion fits bits
 
 #ifdef FD_GL
 struct GpuTick {
-    uint32_t noform, moved, down, failed, parts, painted_frames, fails[kGpuFails];
+    uint32_t noform, moved, down, failed, parts, stand, painted_frames, fails[kGpuFails];
     uint64_t part_px, painted_px, upload, win, before_px, before_up, before_win;
 };
 #endif
@@ -156,6 +156,7 @@ struct FrameRing {
         r.cls.down += c.down;
         r.cls.failed += c.failed;
         r.cls.parts += c.parts;
+        r.cls.stand += c.stand;
         r.cls.part_px += c.part_px;
         bool carry = r.n > 1;
         uint64_t px = c.painted_px + (carry ? c.before_px : 0);
@@ -603,11 +604,11 @@ struct FrameRing {
         int a = snprintf(b + k, n - (size_t)k,
                          ", gpuf %u, cpuf %u (cap %u, paint %u, slot %u, lost %u, path %u), held %u, hold run %u, to "
                          "cpu %u, to gpu %u, stale %u, mixed %u, fault %u, begin %s ms, begin50 %u, arrivemiss %u, "
-                         "direct %u, pool %u, warmmiss %u, parts %u, part px %llu",
+                         "direct %u, pool %u, warmmiss %u, parts %u, part px %llu, stand-in %u",
                          r.gpuf, r.cpuf, r.why[kWhyCap], r.why[kWhyPaint], r.why[kWhySlot], r.why[kWhyLost],
                          r.why[kWhyPath], r.held, r.hold_run, r.to_cpu, r.to_gpu, r.stale, r.mixed, r.fault, bg,
                          r.begin50, r.arrivemiss, r.why[kWhyDirect], r.why[kWhyPool], r.warmmiss, r.cls.parts,
-                         (unsigned long long)r.cls.part_px);
+                         (unsigned long long)r.cls.part_px, r.cls.stand);
         k += a < 0 ? 0 : (size_t)a >= n - (size_t)k ? (int)(n - (size_t)k) - 1 : a;
         a = snprintf(b + k, n - (size_t)k, ", noform %u, moved %u, down %u, failed %u", r.cls.noform, r.cls.moved,
                      r.cls.down, r.cls.failed);
@@ -1140,6 +1141,7 @@ struct Stats {
             tick_cls.moved = a.moved != paths_last.moved;
             tick_cls.down = a.down != paths_last.down;
             tick_cls.parts = a.parts - paths_last.parts;
+            tick_cls.stand = a.stand - paths_last.stand;
             tick_cls.part_px = a.part_px - paths_last.part_px;
             tick_cls.painted_px = (uint32_t)(a.painted_px - a0.painted_px);
             tick_cls.upload = g.upload - g0.upload;

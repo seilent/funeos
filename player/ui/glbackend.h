@@ -530,6 +530,8 @@ public:
     bool held(int key, uint32_t layer, uint32_t version) const;
     bool whole(int key, uint32_t layer) const;
     bool layer_whole(uint16_t layer, uint32_t version) const;
+    uint32_t layer_held(uint16_t layer) const;
+    bool stand_stalled() const { return stand_on_ && stand_idle_ >= kStandTicks; }
     bool pair_held(int key, uint32_t version) const;
     bool pane_held(int key, uint32_t layer, uint32_t version) const { return held(key, layer, version); }
     bool page_twin(int page) const { return twins_ && twins_->page_twin(page); }
@@ -839,11 +841,14 @@ private:
     bool slot_ready(int key, uint32_t& done);
     void paint_scratch(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left, bool lead);
     static int band_rows(int w, int64_t left, int64_t budget);
-    bool grows(int key, uint32_t layer, uint32_t version) const;
-    void grow(int key, uint32_t layer, uint32_t version);
+    bool grows(int key, uint32_t layer, uint32_t version, bool stamp) const;
+    void grow(int key, uint32_t layer, uint32_t version, bool stamp);
     void paint_band(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left, bool view = false);
     void paint_twin(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left);
     bool painted_source(int key, const Op& o, GlSrc& s) const;
+    bool stand_runs(int key, const Op& o) const;
+    void take_ext(PaintRec& r, const PaintedExt& e);
+    void stand_reset();
     bool master_source(int key, const Op& o, GlSrc& s) const;
     bool strip_source(int key, const Op& o, GlSrc& s) const;
     void master_fit(int key, const LayerRef& r, uint32_t version);
@@ -934,7 +939,9 @@ private:
     int rest_gate_ = 0;
     uint64_t warm_aside_ = 0;
     bool rest_due_ = false, no_key_ = false, src_said_ = false, in_run_ = false, warm_bind_ = false, busy_now_ = false;
-    mutable bool fmt_said_ = false;
+    mutable bool fmt_said_ = false, stand_used_ = false, stand_on_ = false, stand_said_ = false;
+    uint32_t stand_idle_ = 0;
+    static constexpr uint32_t kStandTicks = 2;
     std::vector<std::pair<uint16_t, uint32_t>> id_ops_;
     uint16_t hold_ids_[16] = {};
     uint32_t hold_vers_[16] = {};

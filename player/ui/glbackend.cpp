@@ -1335,7 +1335,8 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
                     PaintedExt e;
                     if (end >= 0 && !piece && table_.bufs(k) == 1 &&
                         std::find(posted_.begin(), posted_.end(), k) != posted_.end() &&
-                        !(w.src->extent(w.ids[i], e) && grows(k, gpu_painted_id(k, e.gen), e.version) &&
+                        !(w.src->extent(w.ids[i], e) &&
+                          grows(k, gpu_painted_id(k, e.gen), e.version, e.stamp_move) &&
                           paint_[(size_t)k].nogrow != pool_gen_ + 1))
                         continue;
                     warm_bind_ = frame;
@@ -1358,10 +1359,8 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
                         PaintRec& r = paint_[(size_t)k];
                         if ((r.waits && r.wait_ver == e.version) || (piece && !piece_ext(k, e, Rect{})))
                             continue;
-                        if (!piece) {
-                            r.e = e;
-                            r.known = true;
-                        }
+                        if (!piece)
+                            take_ext(r, e);
                         uint32_t id = gpu_painted_id(k, r.e.gen), at = 0, ver = 0;
                         int stride = 0;
                         bool whole_at = false,
@@ -1435,6 +1434,7 @@ void GlBackend::warm_rest(const RestTick& tick)
     if constexpr (board::kGlUpSpans > 0)
         budget = std::min(budget, kGpuUpTick);
     int64_t cap = budget, up = 0;
+    stand_idle_ += budget > 0 && paint_tick_ > 0 && sets_owed();
     if (budget > 0) {
         bool was_joint = std::exchange(joint_, joint);
         bool was_paint = std::exchange(rest_paint_, !tick.finger && (!tick.moving || run_.in_hold));
@@ -1444,6 +1444,8 @@ void GlBackend::warm_rest(const RestTick& tick)
     }
     rest_up_ += up;
     spend(up, Spend::Ahead);
+    if (!sets_owed())
+        stand_reset();
     warm_spans();
     if constexpr (board::kGlUpSpans > 0)
         if (table_.ahead_owed() && !tick.input && !tick.finger &&
@@ -1632,6 +1634,19 @@ bool GlBackend::layer_whole(uint16_t layer, uint32_t version) const
     int key = twins_ ? twins_->key(layer) : 0;
     const GpuLayer* l = key > 0 ? twins_->twin(layer) : nullptr;
     return l && l->painted && held(key, gpu_key((uint16_t)key, *l), version);
+}
+
+uint32_t GlBackend::layer_held(uint16_t layer) const
+{
+    int key = painted_key(layer), stride = 0;
+    uint32_t at = 0, ver = 0;
+    bool whole = false;
+    if (!key || key >= (int)paint_.size() || !paint_[(size_t)key].known || !open_ || !p_->gpu_up())
+        return 0;
+    return table_.now(key, &stride, false, nullptr, &ver, &at, &whole) && whole &&
+                   at == gpu_painted_id(key, paint_[(size_t)key].e.gen)
+               ? ver
+               : 0;
 }
 
 bool GlBackend::pair_held(int key, uint32_t version) const
@@ -2329,14 +2344,45 @@ bool GlBackend::painted_source(int key, const Op& o, GlSrc& s) const
               r.e.fmt == PaintedFmt::Cover ? GlFmt::Cover : GlFmt::Premul};
     uint32_t id = gpu_painted_id(key, r.e.gen);
     if (!held(key, id, o.version)) {
-        s.stale = !by_id && !gpu_key_def(key).nostale && whole(key, id);
-        s.hold = !s.stale;
+        if (by_id && o.stand && held(key, id, o.stand) && stand_runs(key, o)) {
+            stand_used_ = true;
+        } else {
+            s.stale = !by_id && !gpu_key_def(key).nostale && whole(key, id);
+            s.hold = !s.stale;
+        }
     }
     uint16_t layer = layer_of(key);
     if (!s.stale && !s.hold &&
         (layer == kNpRest || layer == kTailNpRest1 || layer == kNpText0 || layer == kNpText0 + 1 || layer == kNpGlow))
         s.ink = ink(key, s.bins);
     return true;
+}
+
+bool GlBackend::stand_runs(int key, const Op& o) const
+{
+    if (!in_sets(layer_of(key)))
+        return false;
+    if (stand_idle_ < kStandTicks)
+        return true;
+    stand_on_ = false;
+    if (!std::exchange(stand_said_, true))
+        fprintf(stderr, "funeos: gl stand-in: layer %u at %u holds, its stand-in %u, no band rows in %u ticks\n",
+                (unsigned)o.layer, o.version, o.stand, stand_idle_);
+    return false;
+}
+
+void GlBackend::stand_reset()
+{
+    stand_idle_ = 0;
+    stand_said_ = false;
+}
+
+void GlBackend::take_ext(PaintRec& r, const PaintedExt& e)
+{
+    if (r.e.version != e.version)
+        stand_reset();
+    r.e = e;
+    r.known = true;
 }
 
 bool GlBackend::strip_source(int key, const Op& o, GlSrc& s) const
@@ -2782,20 +2828,20 @@ int GlBackend::band_rows(int w, int64_t left, int64_t budget)
     return (int)std::min<int64_t>({kGpuPageBand, left / row, budget / row - 2});
 }
 
-bool GlBackend::grows(int key, uint32_t layer, uint32_t version) const
+bool GlBackend::grows(int key, uint32_t layer, uint32_t version, bool stamp) const
 {
     GpuKeyDef d = gpu_key_def(key);
     uint32_t at = 0, ver = 0;
     int stride = 0;
     bool whole = false;
-    return key >= kGpuIdKey0 && d.kind == GpuKind::Band && !d.piece && open_ && p_->gpu_up() && keep(key) &&
-           table_.bufs(key) == 1 && table_.now(key, &stride, false, nullptr, &ver, &at, &whole) && whole &&
-           at == layer && ver != version;
+    return key >= kGpuIdKey0 && d.kind == GpuKind::Band && !d.piece && open_ && p_->gpu_up() &&
+           (keep(key) || (stamp && in_sets(layer_of(key)))) && table_.bufs(key) == 1 &&
+           table_.now(key, &stride, false, nullptr, &ver, &at, &whole) && whole && at == layer && ver != version;
 }
 
-void GlBackend::grow(int key, uint32_t layer, uint32_t version)
+void GlBackend::grow(int key, uint32_t layer, uint32_t version, bool stamp)
 {
-    if (!grows(key, layer, version))
+    if (!grows(key, layer, version, stamp))
         return;
     int cls = gpu_key_def(key).cls, i = claim(cls, 2, key);
     if (i < 0) {
@@ -2870,7 +2916,7 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
         if (warm_late(budget, bytes, up_bytes) || left < bytes || budget < up_bytes + (joint_ ? bytes : 0))
             return;
         if (done < 0)
-            grow(key, id, e.version);
+            grow(key, id, e.version, e.stamp_move);
         if (!takes(key, id, e.version, piece ? done >= 0 : done > 0))
             return;
         Painted a = Painted::Gone;
@@ -2910,6 +2956,7 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
         copy_b_ = std::max(up, up_bytes);
         Rect paid{0, r0, slot.w, y1 == h ? slot.h : r1};
         wrote(key, {0, r0, w + 2, r1}, full, up, &paid);
+        stand_reset();
         budget -= std::max(up, up_bytes);
         r.t = gl_pan_geom(v);
         if (full)
@@ -3105,10 +3152,8 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
             picks[j].key = 0;
             continue;
         }
-        if (!piece) {
-            r.e = e;
-            r.known = true;
-        }
+        if (!piece)
+            take_ext(r, e);
         uint32_t id = gpu_painted_id(picks[j].key, r.e.gen);
         bool owed_before = gpu_key_def(picks[j].key).kind == GpuKind::Painted && r.px.buf.w > 0 &&
                            !r.left.empty() && r.gen == e.gen;
@@ -3366,6 +3411,7 @@ GlLowered GlBackend::lower(const Frame& f, const FrameSources& src, GlFrameCmd& 
 GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& p, FrameHooks& h, const ShowOpts& o,
                                   GlStale& stale)
 {
+    stand_on_ = stand_on_ && stand_idle_ < kStandTicks;
     stale.reset();
     miss_ = GlMiss{};
     ups_ = GlUps{ahead_used_, spent_[(int)Spend::Ahead], spent_[(int)Spend::Prep]};
@@ -3393,7 +3439,7 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
     }
 #endif
     why_ = 4;
-    pool_fail_ = nostale_held_ = false;
+    pool_fail_ = nostale_held_ = stand_used_ = false;
     lower_at_ = prof::mono_ns();
     GlLowered lw = gl_lower(f, src, src_, cmd_, &stale, &miss_, &flat_);
     if (nostale_held_) {
@@ -4034,6 +4080,8 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                 paths_.parts++;
                 paths_.part_px += (uint32_t)part_px;
             }
+            stand_on_ = std::exchange(stand_used_, false);
+            paths_.stand += stand_on_;
             if (run.path == GpuPath::Cpu) {
                 run.moved = true;
                 paths_.path++;

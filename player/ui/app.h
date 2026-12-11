@@ -3567,12 +3567,14 @@ private:
     int qp_pages() const;
     int qp_page_rows(int p) const;
     int qp_page_of(uint16_t id) const;
+    uint64_t qp_base() const;
     uint32_t qp_page_ver(int p) const;
+    uint32_t qp_stand(int p, uint16_t id, uint32_t cur) const;
     int qp_page_wants(uint16_t* ids, int cap) const;
     void qp_page_owe(int p);
     void qp_page_tick();
     void qp_window();
-    int qp_front_pages(int* pages, uint32_t* vers, bool* waits = nullptr) const;
+    int qp_front_pages(int* pages, uint32_t* vers, uint32_t* stands, bool* waits = nullptr) const;
     struct AppSrc : FrameSources {
         const App& app;
         const FrameSources& ops;
@@ -5772,13 +5774,20 @@ private:
     QpWin qp_win_;
     mutable std::vector<uint32_t> qp_vers_;
     mutable uint64_t qp_vers_key_ = 0;
+    struct QpVerBase {
+        int page = -1;
+        uint32_t ver = 0;
+        uint64_t base = 0, used = 0;
+    };
+    mutable QpVerBase qp_hist_[4 * kQpPageIds];
+    mutable uint64_t qp_hist_use_ = 0;
     std::vector<uint32_t> qp_redo_;
     std::vector<uint8_t> qp_owed_;
     uint64_t qp_redo_base_ = 0;
     bool qp_warm_on_ = false;
     struct QpDrawn {
         int page = -1;
-        uint32_t ver = 0;
+        uint32_t ver = 0, stand = 0;
     } qp_drawn_[kQpPageIds];
     bool qp_pending_ = false;
     std::vector<Rect> tile_holes_;

@@ -104,6 +104,8 @@ public:
     bool warm_owed(WarmBy by) const;
     static constexpr int64_t rest_spent() { return 0; }
     bool layer_whole(uint16_t layer, uint32_t version) const;
+    static constexpr uint32_t layer_held(uint16_t) { return 0; }
+    static constexpr bool stand_stalled() { return false; }
     static constexpr bool pane_held(int, uint32_t, uint32_t) { return true; }
     static constexpr bool page_twin(int) { return false; }
     static constexpr bool rest_warm() { return false; }

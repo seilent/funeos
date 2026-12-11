@@ -26765,9 +26765,12 @@ void App::tick_at(int64_t now)
         qp_pending_ = false;
     } else if (qp_pending_) {
         int pages[2] = {};
-        uint32_t vers[2] = {};
-        for (int i = 0, n = qp_front_pages(pages, vers); i < n; i++)
-            front_dirty_ = front_dirty_ || qp_drawn_[(size_t)(pages[i] % kQpPageIds)].ver != vers[i];
+        uint32_t vers[2] = {}, stands[2] = {};
+        front_dirty_ = front_dirty_ || backend_.stand_stalled();
+        for (int i = 0, n = qp_front_pages(pages, vers, stands); i < n; i++) {
+            const QpDrawn& d = qp_drawn_[(size_t)(pages[i] % kQpPageIds)];
+            front_dirty_ = front_dirty_ || d.ver != vers[i] || d.stand != stands[i];
+        }
     }
     if constexpr (board::kTilePrewarm)
         if (!prewarmed_ && hub_.library() && page_settled() && !animating(false) && now - last_input_ >= kQuietMs) {
@@ -30923,6 +30926,14 @@ int App::qp_page_of(uint16_t id) const
     return layer_in(LayerBlock::QpPage, id) && p < qp_pages() ? p : -1;
 }
 
+uint64_t App::qp_base() const
+{
+    uint64_t base = 1469598103934665603ull;
+    for (uint64_t v : {(uint64_t)qp_gen_, (uint64_t)qp_.layout_gen(), (uint64_t)palette(ui_scheme()).bg})
+        base = (base ^ v) * 1099511628211ull;
+    return base;
+}
+
 uint32_t App::qp_page_ver(int p) const
 {
     auto mix = [](uint64_t h, std::initializer_list<uint64_t> vs) {
@@ -30930,9 +30941,7 @@ uint32_t App::qp_page_ver(int p) const
             h = (h ^ v) * 1099511628211ull;
         return h;
     };
-    uint64_t base = mix(1469598103934665603ull,
-                        {(uint64_t)qp_gen_, (uint64_t)qp_.layout_gen(), (uint64_t)palette(ui_scheme()).bg}),
-             key = mix(base, {tiles_.rev(), tiles_.gen()});
+    uint64_t base = qp_base(), key = mix(base, {tiles_.rev(), tiles_.gen()});
     if (key != qp_vers_key_) {
         qp_vers_key_ = key;
         qp_vers_.assign((size_t)std::max(qp_pages(), 0), 0);
@@ -30946,6 +30955,12 @@ uint32_t App::qp_page_ver(int p) const
                  h = mix(base, {(uint64_t)p, stamp, redo});
         v = (uint32_t)(h ^ h >> 32);
         v = v ? v : 1;
+        QpVerBase* at = std::find_if(std::begin(qp_hist_), std::end(qp_hist_),
+                                     [&](const QpVerBase& b) { return b.page == p && b.ver == v && b.base == base; });
+        if (at == std::end(qp_hist_))
+            at = std::min_element(std::begin(qp_hist_), std::end(qp_hist_),
+                                  [](const QpVerBase& x, const QpVerBase& y) { return x.used < y.used; });
+        *at = {p, v, base, ++qp_hist_use_};
     }
     return v;
 }
@@ -31010,9 +31025,7 @@ void App::qp_page_tick()
         }
     }
     qp_window();
-    uint64_t base = 1469598103934665603ull;
-    for (uint64_t v : {(uint64_t)qp_gen_, (uint64_t)qp_.layout_gen(), (uint64_t)palette(ui_scheme()).bg})
-        base = (base ^ v) * 1099511628211ull;
+    uint64_t base = qp_base();
     if (base != qp_redo_base_) {
         qp_redo_base_ = base;
         qp_redo_.clear();
@@ -31055,7 +31068,21 @@ void App::qp_window()
     qp_win_.base = std::clamp(qp_win_.dir > 0 ? first - 2 : last - 5, 0, std::max(0, pages - (int)kQpPageIds));
 }
 
-int App::qp_front_pages(int* pages, uint32_t* vers, bool* waits) const
+uint32_t App::qp_stand(int p, uint16_t id, uint32_t cur) const
+{
+    uint32_t at = backend_.layer_held(id);
+    if (!at || at == cur)
+        return 0;
+    uint64_t base = qp_base();
+    QpVerBase* hit = std::find_if(std::begin(qp_hist_), std::end(qp_hist_),
+                                  [&](const QpVerBase& b) { return b.page == p && b.ver == at && b.base == base; });
+    if (hit == std::end(qp_hist_))
+        return 0;
+    hit->used = ++qp_hist_use_;
+    return at;
+}
+
+int App::qp_front_pages(int* pages, uint32_t* vers, uint32_t* stands, bool* waits) const
 {
     int np = qp_pages(), n = 0;
     if (waits)
@@ -31069,10 +31096,13 @@ int App::qp_front_pages(int* pages, uint32_t* vers, bool* waits) const
         uint16_t id = (uint16_t)(kQpPage0 + p % kQpPageIds);
         uint32_t cur = qp_page_ver(p), old = d.page == p ? d.ver : 0;
         bool back = old && old != cur && !backend_.layer_whole(id, cur) && backend_.layer_whole(id, old);
+        uint32_t stand = back ? 0 : qp_stand(p, id, cur);
+        stand = stand && !backend_.layer_whole(id, cur) ? stand : 0;
         pages[n] = p;
         vers[n] = back ? old : cur;
+        stands[n] = stand;
         if (waits)
-            *waits = *waits || back;
+            *waits = *waits || back || stand;
     }
     return n;
 }
@@ -31089,6 +31119,7 @@ bool App::HomeSrc::extent(uint16_t id, PaintedExt& e) const
         e.version = a.qp_page_ver(p);
         e.gen = (uint32_t)p + 1;
         e.bind = PaintedBind::Band;
+        e.stamp_move = a.qp_stand(p, id, e.version) != 0;
         return true;
     }
     int view = a.home_view_px();
@@ -32350,9 +32381,9 @@ void App::front_ops(Frame& f, Rect damage)
             o->src = rb;
         }
     int pages[2] = {};
-    uint32_t vers[2] = {};
+    uint32_t vers[2] = {}, stands[2] = {};
     qp_window();
-    int n = qp_front_pages(pages, vers, &qp_pending_), top = qp_view_top();
+    int n = qp_front_pages(pages, vers, stands, &qp_pending_), top = qp_view_top();
     Rect panel = qp_.panel(), menu = projected_bounds(kScreen, menu_projection(kOne)).intersect(kScreen);
     int split = std::clamp(menu.empty() ? panel.x1 : menu.x0, panel.x0, panel.x1);
     for (int i = 0; i < n; i++) {
@@ -32374,8 +32405,9 @@ void App::front_ops(Frame& f, Rect damage)
             q->blend = h ? Blend::Over : Blend::Ground;
             q->clip = c;
             q->version = vers[i];
+            q->stand = stands[i];
         }
-        qp_drawn_[(size_t)k] = {p, vers[i]};
+        qp_drawn_[(size_t)k] = {p, vers[i], stands[i]};
     }
     for (int g = 0; g < 2; g++) {
         const TileGlowRec& t = tile_glow_[g];

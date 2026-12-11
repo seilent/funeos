@@ -25,7 +25,7 @@ struct Op {
     OpKind kind = OpKind::Fill;
     uint16_t id = 0;
     uint16_t layer = 0;
-    uint32_t version = 0;
+    uint32_t version = 0, stand = 0;
     Rect src;
     Rect bounds;
     Xform xf;
@@ -248,7 +248,7 @@ struct PaintedExt {
     Rect r;
     uint32_t version = 0, gen = 0;
     bool copy = false, overlap = false, keyed = false, opaque = false, hold = false, resident = false;
-    bool nowindow = false, pieces = false;
+    bool nowindow = false, pieces = false, stamp_move = false;
     uint32_t epoch = 0;
     PaintedBind bind = PaintedBind::None;
     PaintedFmt fmt = PaintedFmt::Premul;

@@ -2118,8 +2118,13 @@ run_dir() {
                 p=$([ ! -L "$t/$l" ] && cd "$t/$l" 2> /dev/null &&
                     [ "$(find . -maxdepth 0 -type d -user 0 2> /dev/null)" = . ] && [ -f pid ] && [ ! -L pid ] &&
                     head -c 24 pid 2> /dev/null)
-                named "$p" funeos-cardfw || named "$p" funeos || named "$p" funeos-datafw || continue
-                say "run dir $t is not a private directory, lock $l held by $p, kept"
+                if [ -z "$p" ]; then
+                    [ "$(find "$t/$l" -maxdepth 0 -type d -user 0 ! -mmin +1 2> /dev/null)" = "$t/$l" ] || continue
+                    say "run dir $t is not a private directory, lock $l held with no pid, kept"
+                else
+                    named "$p" funeos-cardfw || named "$p" funeos || named "$p" funeos-datafw || continue
+                    say "run dir $t is not a private directory, lock $l held by $p, kept"
+                fi
                 rdkeep=1
                 return 1
             done

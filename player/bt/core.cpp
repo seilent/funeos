@@ -895,7 +895,7 @@ void BtCore::key_missing(const std::string& path, bool user)
 bool BtCore::companion_bond(BtDevice& d, int64_t now)
 {
     if (d.path != approved_) {
-        if (!kept(d.path))
+        if (!kept(d.path) || pend(d.path))
             remove_device(d.path, "window not approved");
         return false;
     }
@@ -4015,6 +4015,24 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
     }
     bool receiver = (m_.window == BtWindow::Receiver || (!m_.bonding.empty() && device == m_.bonding)) &&
                     (method == "RequestConfirmation" || method == "RequestAuthorization");
+    if (receiver && method == "RequestAuthorization" && m_.window != BtWindow::Companion) {
+        const BtDevice* d = dev(device);
+        const char* at = d && !d->address.empty() ? d->address.c_str() : device.c_str();
+        const char* why = nullptr;
+        if (held_)
+            why = "an ask waits for the answer";
+        else if (removing_.count(device))
+            why = "being removed";
+        else if (device != m_.bonding && !pend_set(device, true))
+            why = "record not written";
+        port_.agent_reply(token, !why, "");
+        if (why)
+            printf("funeos: bluetooth pairing request from %s refused, %s\n", bt_masked(at).c_str(), why);
+        else
+            log_info("funeos: bluetooth pairing request from %s accepted, %s\n", bt_masked(at).c_str(),
+                     device == m_.bonding ? "confirmed on the panel" : "asked after the bond");
+        return;
+    }
     if (m_.window == BtWindow::Companion || receiver) {
         if ((method != "RequestConfirmation" && !receiver) || held_) {
             port_.agent_reply(token, false, "");
@@ -4257,6 +4275,8 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
             post(BtEvent::PairFailed, d.path);
             end_bonding();
         }
+        if (!d.paired && !d.bonded && pend(d.path) && !(held_bond_ && held_dev_ == d.path))
+            pend_set(d.path, false);
     }
     if (!fresh && d.paired != was_paired)
         key_once_.erase(d.path);
@@ -4292,7 +4312,8 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
             }
             if (asks(d))
                 ask_bond(d);
-        } else if (!fresh && !kept(d.path) && d.path != m_.pair_target && d.path != allowed_headset_) {
+        } else if (!fresh && (!kept(d.path) || pend(d.path)) && d.path != m_.pair_target &&
+                   d.path != allowed_headset_) {
             remove_device(d.path, "paired outside a window");
         }
     }

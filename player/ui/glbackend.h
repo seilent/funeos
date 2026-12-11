@@ -355,7 +355,8 @@ static_assert(gpu_master_key(kNpBd0 + kNpBds - 1) == gl::NpBd5 && gpu_master_key
               "the master keys name the now playing backdrop and art layers");
 static_assert(kGlFdBase + 2 + kGlFdPerImage * (3 + gpu_pool_bufs() + kGpuProbeBufs) <= (int)board::kGlNofile,
               "the helper's fds for the targets and the pool fit its NOFILE");
-static_assert(3 + gpu_pool_bufs() + kGpuProbeBufs + (int)kGlInFlight <= (int)kGlSockBurst,
+static_assert(3 + kGpuWinLayers + kGpuWinDumps + gpu_pool_bufs() + kGpuProbeBufs + (int)kGlInFlight <=
+                  (int)kGlSockBurst,
               "the import burst and the frames in flight fit the socket buffers");
 
 struct GpuBandList {

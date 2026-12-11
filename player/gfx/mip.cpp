@@ -438,7 +438,7 @@ int bil_a(MipAcc a, int sh)
 struct Lerp {
     uint32_t xk;
     uint32_t a5;
-    uint16_t operator()(uint16_t s) const { return fold565(xk + (((spread565(s) - xk) * a5) >> 5)); }
+    uint16_t operator()(uint16_t s) const { return fold565(xk + (((spread565(s) - xk) * a5 + 0x02008010u) >> 5)); }
 };
 
 Lerp lerp_of(uint16_t k, int a5) { return {spread565(k), (uint32_t)a5}; }

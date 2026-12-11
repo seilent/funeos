@@ -1623,7 +1623,9 @@ void cover565(uint16_t* d, Cov cov, int x0, int x1, int16_t* tab, bool hold, boo
             d[x] = one(d[x], tab[x], th[x & 3]);
     };
     if (black) {
-        unrolled([](uint16_t p, int k, int t) { return fold565(spread565(p) * (uint32_t)((k - t) >> 8) >> 5); });
+        unrolled([](uint16_t p, int k, int t) {
+            return fold565((spread565(p) * (uint32_t)((k - t) >> 8) + 0x02008010u) >> 5);
+        });
         return;
     }
     if (th && Motion && Dither) {

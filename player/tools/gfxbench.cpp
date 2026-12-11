@@ -207,7 +207,7 @@ bool equal_rotated(const Surface32& fb, const uint16_t* dst, int line16)
 inline uint32_t lerp5(uint32_t d, uint32_t s, uint32_t a5)
 {
     uint32_t xd = (d | d << 16) & 0x07E0F81F, xs = (s | s << 16) & 0x07E0F81F;
-    uint32_t x = (xd + (((xs - xd) * a5) >> 5)) & 0x07E0F81F;
+    uint32_t x = (xd + (((xs - xd) * a5 + 0x02008010u) >> 5)) & 0x07E0F81F;
     return (x | x >> 16) & 0xFFFF;
 }
 

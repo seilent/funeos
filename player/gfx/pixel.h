@@ -74,7 +74,7 @@ constexpr int alpha5(int a256) { return a256 >= 256 ? 32 : a256 <= 0 ? 0 : (a256
 inline uint16_t lerp565(uint16_t d, uint16_t s, int a5)
 {
     uint32_t xd = (d | (uint32_t)d << 16) & 0x07E0F81F, xs = (s | (uint32_t)s << 16) & 0x07E0F81F;
-    uint32_t x = (xd + (((xs - xd) * (uint32_t)a5) >> 5)) & 0x07E0F81F;
+    uint32_t x = (xd + (((xs - xd) * (uint32_t)a5 + 0x02008010u) >> 5)) & 0x07E0F81F;
     return (uint16_t)(x | x >> 16);
 }
 

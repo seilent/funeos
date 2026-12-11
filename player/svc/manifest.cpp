@@ -333,13 +333,13 @@ const char* svc_fit_word(const SvcManifest& m, SvcManifestError e)
     switch (e) {
     case SvcManifestError::BandLow:
     case SvcManifestError::ProtoNew:
-        return "newer firmware";
+        return "firmware update needed";
     case SvcManifestError::BandHigh:
     case SvcManifestError::ProtoOld:
     case SvcManifestError::Tls:
-        return "update needed";
+        return "app update needed";
     case SvcManifestError::Api:
-        return m.api > kSvcApiMax ? "newer firmware" : "update needed";
+        return m.api > kSvcApiMax ? "firmware update needed" : "app update needed";
     default:
         return nullptr;
     }

@@ -781,9 +781,9 @@ AppsModel shot_apps(const std::string& how)
         return m;
     }
     m.rows = {app("tidal", "TIDAL", "night owl", 0, true),     app("snake", "SNAKE", "", 1, false),
-              app("paddle", "PADDLE", "stopped", 2, false),    app("chess", "CHESS", "update needed", 3, false),
+              app("paddle", "PADDLE", "stopped", 2, false),    app("chess", "CHESS", "app update needed", 3, false),
               offer("maze", "MAZE", false, ""),                offer("paddle", "PADDLE", true, ""),
-              offer("orbit", "ORBIT", false, "newer firmware")};
+              offer("orbit", "ORBIT", false, "firmware update needed")};
     if (how == "installing") {
         m.rows[4].word = "installing 40 %";
         m.rows[4].installing = true;
@@ -796,7 +796,7 @@ AppsModel shot_apps(const std::string& how)
     } else if (how == "removeplaying") {
         m.rows[0].removable = true;
     } else if (how == "prefsbad" || how == "resetask" || how == "resetsheet" || how == "resetasklong") {
-        m.rows[2].word = "settings not read";
+        m.rows[2].word = "settings unreadable";
         m.rows[2].prefs_bad = true;
         if (how == "resetasklong")
             m.rows[2].name = "THE VERY LONG NAMED SPACE BATTLE ARENA DELUXE EDITION FOR EVERY SINGLE BOARD";
@@ -817,7 +817,7 @@ StreamModel shot_stream(const std::string& how, const std::string& id, const std
     static const std::pair<const char*, const char*> states[] = {
         {"notsigned", "not signed in"}, {"homeout", "not signed in"}, {"signedin", "signed in"},
         {"stopped", "stopped"},         {"broken", "broken"},          {"nocard", "no card"},
-        {"clearing", "clearing"},       {"prefsbad", "settings not read"}};
+        {"clearing", "clearing"},       {"prefsbad", "settings unreadable"}};
     StreamModel m;
     StreamRow svc;
     svc.id = id;

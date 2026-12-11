@@ -182,7 +182,7 @@ void App::copy_logs(bool full, int64_t now)
     if (!sys_ || !card_writable(now))
         return;
     if (!sys_->logs_copy(full)) {
-        toast_.show(now, full ? "copy full logs not done" : "copy logs not done", "try again in a minute");
+        toast_.show(now, full ? "full logs not copied" : "logs not copied", "try again in a minute");
         return;
     }
     logs_full_ = full;
@@ -198,11 +198,11 @@ void App::logs_done(const LogsDone& d, int64_t now)
     const std::string& l = d.line;
     auto has = [&](const char* x) { return l.find(x) != std::string::npos; };
     auto head = [&](const char* x) { return l.rfind(x, 0) == 0; };
-    toast_.show(now, "copy " + what + " not done",
+    toast_.show(now, what + " not copied",
                 head("data dir busy") || head("card writer lock held by") ? "try again in a minute"
                 : head("card free ") && has(", the logs need ")            ? "card full"
                 : head("card ") && has(" not mounted rw")                  ? "card read only"
-                                                                           : "not copied");
+                                                                           : "");
 }
 
 void App::open_backup_sheet(int64_t now)
@@ -227,7 +227,7 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
     };
     std::map<std::string, std::string> head = ini_map(file("backup.ini"));
     if (head["format"] != std::to_string(kBackupFormat) || !b.files.count("settings.ini")) {
-        toast_.show(now, "import failed", "backup not readable");
+        toast_.show(now, "import failed", "backup unreadable");
         return;
     }
     bool same = head["board"] == board::kName;
@@ -512,7 +512,7 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
     log_info("funeos: settings import %s: %zu kept, %zu refused, %d unknown, rc %d\n", b.name.c_str(), kept.size(),
              refused.size(), unknown, (int)r);
     if (r) {
-        toast_.show(now, "import failed", "backup not readable");
+        toast_.show(now, "import failed", "backup unreadable");
         return;
     }
     for (Preset& q : presets)

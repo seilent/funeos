@@ -46,7 +46,7 @@ const char* kLedSlotKeys[] = {"ledIdle", "ledUpTo48k", "ledUpTo192k", "ledHigher
 const char* kLedLevelKeys[] = {"ledIdleLevel", "ledUpTo48kLevel", "ledUpTo192kLevel", "ledHigherLevel",
                                "ledDsdLevel", "ledSbcLevel", "ledAacAptxLevel", "ledLdacLevel",
                                "ledPhoneLevel", "ledUsbAudioLevel", "ledChargingLevel"};
-const char* kLedSlotTitles[] = {"idle", "up to 48k", "up to 192k", "higher", "dsd", "sbc",
+const char* kLedSlotTitles[] = {"idle", "up to 48k", "up to 192k", "above 192k", "dsd", "sbc",
                                 "aac and aptx", "ldac", "phone stream", "usb audio", "charging"};
 static_assert(std::size(kLedSlotKeys) == (size_t)kLedSlots && std::size(kLedSlotTitles) == (size_t)kLedSlots &&
               std::size(kLedLevelKeys) == (size_t)kLedSlots);
@@ -193,7 +193,7 @@ const char* usb_output_word(const Prefs& p, bool headset)
 {
     if (p.usb_output != UsbOutput::Bluetooth)
         return "jack";
-    return headset ? "bluetooth" : "bluetooth (not present)";
+    return headset ? "bluetooth" : "bluetooth (not connected)";
 }
 
 const char* priority_word(OutputPriority v)
@@ -216,7 +216,7 @@ const char* scrobble_shown(Scrobble v)
 
 std::string scrobble_shown(Scrobble v, bool parked)
 {
-    return std::string(scrobble_shown(v)) + (parked && v == Scrobble::On ? " (stopped)" : "");
+    return std::string(scrobble_shown(v)) + (parked && v == Scrobble::On ? " (paused)" : "");
 }
 
 const char* lyrics_style_shown(LyricsStyle v)

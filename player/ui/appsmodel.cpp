@@ -41,16 +41,16 @@ const char* apps_error_word(const std::string& code)
                   {"statement", "bad signature"},
                   {"older", "older than installed"},
                   {"no room", "no room"},
-                  {"board", "wrong board"},
-                  {"fit", "update needed"},
-                  {"busy", "app is busy"},
+                  {"board", "not for this model"},
+                  {"fit", "app update needed"},
+                  {"busy", "app busy"},
                   {"io", "storage error"},
                   {"gone", "not on the card"},
-                  {"removing", "app is being removed"}};
+                  {"removing", "removing"}};
     for (const auto& w : kWords)
         if (code == w.code)
             return w.word;
-    return "damaged package";
+    return "file damaged";
 }
 
 }

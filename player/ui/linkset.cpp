@@ -1000,7 +1000,7 @@ std::vector<LinkEqSlot> App::link_eq_slots() const
     for (int o = 0; o < kEqOutputs; o++)
         out.push_back({eq_output_key(o), row_upper(eq_output_key(o))});
     for (int o = 0; o < kEqOutputs; o++)
-        out.push_back({std::string("ear") + eq_output_key(o), row_upper(std::string("correction ") + eq_output_key(o))});
+        out.push_back({std::string("ear") + eq_output_key(o), row_upper(o ? "correction bluetooth" : "correction jack")});
     return out;
 }
 

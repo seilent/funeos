@@ -7003,7 +7003,7 @@ void SvcManager::apps_hash(Job& j, Done& d)
                 if (s == SvcSig::Proto || s == SvcSig::Band || s == SvcSig::Fit)
                     o.misfit = w ? w : "update needed";
                 if (o.misfit.empty() && o.kind == sp::val::KIND::canvas && o_.canvas_host.empty())
-                    o.misfit = "newer firmware";
+                    o.misfit = "firmware update needed";
                 o.floor = s == SvcSig::Floor || s == SvcSig::Minimum;
                 if (o.floor)
                     o.rel = SvcOfferRel::NotNewer;

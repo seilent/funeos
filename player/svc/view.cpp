@@ -29,7 +29,7 @@ std::string svc_run_word(const SvcInfo& i, bool needs_card, bool login)
     if (i.clearing)
         return "clearing";
     if (i.refused && i.why == "prefs")
-        return "settings not read";
+        return "settings unreadable";
     if (i.refused)
         return "broken";
     if (i.stopped)
@@ -54,9 +54,9 @@ std::string svc_app_word(const SvcInfo& i, const SvcListed& l)
     if (const char* w = svc_fit_word(l.manifest, l.fit))
         return w;
     if (i.refused && i.why == "host")
-        return "newer firmware";
+        return "firmware update needed";
     if (i.refused && i.why == "prefs")
-        return "settings not read";
+        return "settings unreadable";
     if (i.refused)
         return "broken";
     if (i.stopped)
@@ -132,7 +132,7 @@ AppsModel svc_apps_model(const SvcManager& svc, AppsIcons& icons)
         r.kind = a.kind;
         r.pages = a.kind == svcproto::val::KIND::pages;
         r.order = a.order;
-        r.fits = a.state != "newer firmware" && a.state != "update needed";
+        r.fits = a.state != "firmware update needed" && a.state != "app update needed";
         r.removable = a.app;
         r.update_pending = a.update_pending;
         r.installing = a.state == "installing";

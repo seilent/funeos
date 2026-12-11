@@ -216,7 +216,7 @@ std::string svc_state_word(const SvcFeed& f, bool unfinished)
     case SvcPageErr::NoNetwork:
         return "no network";
     case SvcPageErr::Refused:
-        return "refused";
+        return "unavailable";
     case SvcPageErr::NoCard:
         return unfinished ? "format not finished" : "no card";
     case SvcPageErr::None:

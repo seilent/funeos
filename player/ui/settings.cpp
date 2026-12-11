@@ -33,46 +33,46 @@ constexpr int kDropped = board::kHosted ? (int)SettingsPage::Pivot::Connect : -1
 int shown_of(int p) { return kDropped >= 0 && p > kDropped ? p - 1 : p; }
 
 int pivot_at(int shown) { return kDropped >= 0 && shown >= kDropped ? shown + 1 : shown; }
-const char* kUsbNames[] = {"storage", "charge", "audio", "mtp", "prompt"};
+const char* kUsbNames[] = {"storage", "charge", "audio", "mtp", "ask"};
 
 const char* key_sub(SettingsPage::Key k)
 {
     using K = SettingsPage::Key;
     switch (k) {
-    case K::OutputPriority: return "jack or headset when both connect";
+    case K::OutputPriority: return "jack or Bluetooth when both are connected";
     case K::Gain: return "jack level: high 2 V, mid 1 V, low 0.5 V";
-    case K::DsdOutput: return "DoP skips EQ, crossfeed, tube, width";
+    case K::DsdOutput: return "EQ, crossfeed, tube and width are off with DoP";
     case K::JackOutput: return "line out for an amp, coax for a digital input";
     case K::EarEq: return "headphone correction before EQ";
-    case K::Crossfeed: return "blends left and right on the jack";
-    case K::Tube: return "adds tube harmonics on the jack";
-    case K::Width: return "widens or narrows stereo on the jack";
-    case K::Replaygain: return "plays at the ReplayGain tag level";
+    case K::Crossfeed: return "blend left and right on the jack";
+    case K::Tube: return "add tube harmonics on the jack";
+    case K::Width: return "widen or narrow the stereo on the jack";
+    case K::Replaygain: return "even out volume with ReplayGain tags";
     case K::Format: return "erases everything on the card";
-    case K::Artists: return "who the artists list shows";
+    case K::Artists: return "who shows on the artists page";
     case K::PlayThrough: return "what plays when the queue ends";
-    case K::Resume: return "restores the queue at power on";
-    case K::Saver: return "CHARGE shows it on external power";
-    case K::SaverLyricsScene: return "lyrics as the saver text";
-    case K::SaverBlur: return "blurs the photo behind the saver";
-    case K::LyricsStyle: return "the look of lyrics mode";
-    case K::NoSynced: return "lyrics mode with no synced lyrics";
+    case K::Resume: return "pick up where you left off";
+    case K::Saver: return "CHARGE: only while plugged in";
+    case K::SaverLyricsScene: return "show lyrics on the saver";
+    case K::SaverBlur: return "blur the photo behind the saver";
+    case K::LyricsStyle: return "how lyrics show on now playing";
+    case K::NoSynced: return "for songs without synced lyrics";
     case K::MvStyle: return "the look of static mv";
-    case K::Quickplay: return "the tile panel left of home";
-    case K::ArtistPhoto: return "drawn behind now playing";
-    case K::NavButton: return "assignable button on the nav bar";
-    case K::WhenIdle: return "sleep or power off at idle shutdown";
-    case K::ChargeSpeed: return "charge current while funeOS runs";
-    case K::LockKnob: return "volume holds with the screen off";
-    case K::PowerMenu: return "OFF powers off on a power hold";
+    case K::Quickplay: return "pins and history, left of home";
+    case K::ArtistPhoto: return "show it behind now playing";
+    case K::NavButton: return "the extra button on the nav bar";
+    case K::WhenIdle: return "what idle shutdown does";
+    case K::ChargeSpeed: return "how fast it charges while it is on";
+    case K::LockKnob: return "no volume changes with the screen off";
+    case K::PowerMenu: return "OFF: hold power to turn off";
     case K::OffKeys: return "keys that work while the screen is off";
-    case K::Hold: return "locked while the hold switch is on";
-    case K::UsbMode: return "mode when a USB cable plugs in";
+    case K::Hold: return "what the hold switch locks";
+    case K::UsbMode: return "what to do when you plug in USB";
     case K::UsbDebug: return "adb shell over the USB cable";
-    case K::Companion: return "keeps Bluetooth on for funeCOMP";
-    case K::Scrobble: return "sends plays to scrobble services";
+    case K::Companion: return "let funeCOMP connect over Bluetooth";
+    case K::Scrobble: return "send what you play to scrobble services";
 #ifdef FD_BOARD_A105
-    case K::RestoreAndroid: return "erases funeOS data, boots stock next";
+    case K::RestoreAndroid: return "erases fune data, starts Android next";
 #endif
     default: return nullptr;
     }
@@ -390,7 +390,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
     row(Key::Crossfade, "crossfade", off_or(prefs_.crossfade_s, "s"), false);
     pv = Pivot::Library;
     row(Key::Folders, "library folders", "", true);
-    std::string unread = std::to_string(info_.not_read) + " not read";
+    std::string unread = std::to_string(info_.not_read) + " unreadable";
     row(Key::Rescan, "rescan library",
         info_.scanning      ? "scanning"
         : info_.scan_failed ? "scan failed"
@@ -425,8 +425,8 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
     pv = Pivot::Screens;
     row(Key::Saver, "saver", saver_mode_word(prefs_.saver_mode), false);
     if (!host)
-        row(Key::ScreenLock, "lockscreen", prefs_.screen_lock ? "on" : "off", false);
-    row(Key::SaverLyricsScene, "lyrics scene", prefs_.saver_lyrics_scene ? "on" : "off", false);
+        row(Key::ScreenLock, "lock screen", prefs_.screen_lock ? "on" : "off", false);
+    row(Key::SaverLyricsScene, "saver lyrics", prefs_.saver_lyrics_scene ? "on" : "off", false);
     row(Key::SaverBlur, "saver blur", prefs_.saver_blur ? "on" : "off", false);
     row(Key::Quickplay, "quickplay", prefs_.quickplay ? "on" : "off", false);
     if (!host)
@@ -562,7 +562,7 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
     was_focus_ = -1;
     layouts_++;
     std::vector<SRow> out = listed_rows();
-    std::string unread = std::to_string(info_.not_read) + " not read";
+    std::string unread = std::to_string(info_.not_read) + " unreadable";
     for (SRow& r : out) {
         r.lines = {r.title};
         r.sub = key_sub(r.key);
@@ -1750,7 +1750,7 @@ std::vector<SettingsPage::Item> SettingsPage::about_items(const SettingsInfo& in
     if (info.adb_off)
         out.push_back({Key::Adb, "adb", "off", true});
     if (info.unit_low)
-        out.push_back({Key::UnitStorage, "unit storage", "low", true});
+        out.push_back({Key::UnitStorage, "internal storage", "low", true});
     if (!info.go_back && !info.go_why.empty())
         out.push_back({Key::GoBack, "go back", info.go_why, true});
     if (info.news)
@@ -1769,7 +1769,7 @@ std::vector<SettingsPage::Item> SettingsPage::group(Key opener) const
     std::vector<Item> out;
     switch (opener) {
     case Key::Folders:
-        out.push_back({Key::Folder, info_.card_out ? info_.root + " (not present)" : info_.root, "", true, true});
+        out.push_back({Key::Folder, info_.card_out ? info_.root + " (no card)" : info_.root, "", true, true});
         out.push_back({Key::None, "folders starting with . are left out", "", true, true});
         break;
     case Key::About:

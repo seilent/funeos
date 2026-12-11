@@ -4023,14 +4023,17 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
     }
     bool receiver = (m_.window == BtWindow::Receiver || (!m_.bonding.empty() && device == m_.bonding)) &&
                     (method == "RequestConfirmation" || method == "RequestAuthorization");
-    if (receiver && method == "RequestAuthorization" && m_.window != BtWindow::Companion) {
-        const BtDevice* d = dev(device);
-        const char* at = d && !d->address.empty() ? d->address.c_str() : device.c_str();
+    const BtDevice* asker = dev(device);
+    bool again = !m_.bonding.empty() && device == m_.bonding && asker && asker->paired;
+    if (receiver && method == "RequestAuthorization" && (m_.window != BtWindow::Companion || again)) {
+        const char* at = asker && !asker->address.empty() ? asker->address.c_str() : device.c_str();
         const char* why = nullptr;
         if (held_)
             why = "an ask waits for the answer";
         else if (removing_.count(device))
             why = "being removed";
+        else if (again)
+            why = "already paired";
         else if (device != m_.bonding && !pend_set(device, true))
             why = "record not written";
         port_.agent_reply(token, !why, "");

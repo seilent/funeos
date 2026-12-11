@@ -423,6 +423,7 @@ public:
     bool animating(bool pan = true) const;
     const char* animating_term(bool pan = true) const;
     const char* motion_term() const;
+    bool frames_cpu() const { return show_cpu_; }
     bool saver_panning() const { return animating() && !animating(false); }
     Phase phase() const { return phase_; }
     PageId top() const { return stack_.empty() ? PageId::Hub : stack_.back().id; }
@@ -5813,6 +5814,7 @@ private:
     void toast_ops(Frame& f, uint16_t fill_id, uint16_t quad_id, uint16_t glow_id) const;
     Backend backend_;
     uint32_t shows_ = 0, none_ticks_ = 0, tick_nones_ = 0, tick_shown_ = 0;
+    bool show_cpu_ = false;
     fx pan_drawn_ = -1, pan_x0_ = 0, swipe_x_ = 0;
     bool swipe_home_ = false;
     Tween pan_, peek_enter_;

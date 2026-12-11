@@ -15911,7 +15911,7 @@ int main(int argc, char** argv)
         if constexpr (board::kCpuBoost)
             boost_frame(boost, now_ns() / 1000000, player.starting(), drawn, app.move_boost(), term != nullptr);
         if constexpr (kGpuFloorOn)
-            gpu_floor.tick(now_ns() / 1000000, drawn ? term : nullptr);
+            gpu_floor.tick(now_ns() / 1000000, drawn && !app.frames_cpu() ? term : nullptr);
         if (still) {
             want_frame = false;
             prof::idle();

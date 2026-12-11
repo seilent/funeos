@@ -32095,6 +32095,7 @@ fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now
     o.seq = frame_seq_;
     o.tick = tick_ns_;
     o.cpu = o.cpu || (nav_on() && !stack_.empty() && o.nav);
+    show_cpu_ = o.cpu;
 #ifndef FD_ALSA
     if (shot_show_)
         shot_show_(f, AppSrc(*this, ops), o.cpu);

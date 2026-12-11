@@ -21,6 +21,8 @@ namespace fd {
 namespace {
 
 constexpr size_t kTextCap = 256 * 1024;
+constexpr char kPictureKey[] = "METADATA_BLOCK_PICTURE=";
+constexpr size_t kPictureKeyLen = sizeof kPictureKey - 1;
 constexpr size_t kChapIdCap = 64, kTocCap = 64, kChapHead = 1024;
 constexpr uint64_t kSyncScan = 64 * 1024;
 constexpr uint64_t kWvWalk = 4 * 1024 * 1024, kWvSub = 64 * 1024;
@@ -456,6 +458,7 @@ void vorbis_block(Get& get, uint64_t n, Fields& f)
     q += 4;
     std::string kv;
     char key[15];
+    char pk[kPictureKeyLen] = {};
     for (uint32_t i = 0; i < count && q + 4 <= n && get(q, w, 4); i++) {
         uint64_t cl = le32(w);
         q += 4;
@@ -466,8 +469,25 @@ void vorbis_block(Get& get, uint64_t n, Fields& f)
             q += cl;
             continue;
         }
+        size_t hn = 0;
+        if (!f.lyrics_on) {
+            if (cl > kTextCap) {
+                q += cl;
+                continue;
+            }
+            hn = (size_t)std::min<uint64_t>(cl, kPictureKeyLen);
+            if (!get(q, pk, hn))
+                break;
+            size_t lk = lyrics_key(pk, hn);
+            if ((hn == kPictureKeyLen && strncasecmp(pk, kPictureKey, hn) == 0) ||
+                (lk && strncasecmp(pk, "ISRC=", lk) != 0)) {
+                q += cl;
+                continue;
+            }
+        }
+        kv.assign(pk, hn);
         kv.resize((size_t)cl);
-        if (cl && !get(q, &kv[0], (size_t)cl))
+        if (cl > hn && !get(q + hn, &kv[hn], (size_t)cl - hn))
             break;
         q += cl;
         if (utf8_valid(kv.data(), kv.size()))
@@ -999,7 +1019,7 @@ bool flac(const Reader& r, uint64_t start, Tags& t)
                 if (rate)
                     t.dur_ms = (uint32_t)(total * 1000 / rate);
             }
-        } else if (type == 4 && r.lyrics) {
+        } else if (type == 4 && (r.lyrics || len > kTextCap)) {
             auto get = [&r, data](uint64_t o, void* b, size_t k) { return r.get(data + o, b, k); };
             vorbis_block(get, len, f);
         } else if (type == 4 && r.block(data, len, buf)) {
@@ -1031,8 +1051,6 @@ bool flac(const Reader& r, uint64_t start, Tags& t)
 }
 
 constexpr size_t kOggArtCap = 8u << 20;
-constexpr char kPictureKey[] = "METADATA_BLOCK_PICTURE=";
-constexpr size_t kPictureKeyLen = sizeof kPictureKey - 1;
 
 int b64_value(uint8_t c)
 {

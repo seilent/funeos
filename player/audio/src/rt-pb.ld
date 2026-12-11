@@ -42,6 +42,7 @@ SECTIONS
         *(.saverstart.*)
         *(.text*._ZN2fd10ground_runINS_4R565ENS_4RowsEEE*)
         *(.text*._ZN2fd7copy_pxEPtPKti*)
+        *(.text*._ZN2fd7copy_pxEPjPKji*)
         *(.text*._ZN2fd8Blend5654spanEPtPKti*)
         *(.text*._ZNK2fd8Blend5654pairEj*)
         *(.text*._ZN2fd7pack565Ej*)

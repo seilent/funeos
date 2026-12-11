@@ -3964,10 +3964,11 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                     blended += a;
                 if (list)
                     log_info("funeos: gl draw %s %d %u: op %u key %d fmt %u blend %u alpha %u clip %d,%d,%d,%d "
-                             "kpx %lld%s\n",
-                             run.label, run.posts - 1, d, (unsigned)g.op, g.op == GlOp::Fill ? 0 : buf_key(g.src[0]),
-                             (unsigned)g.fmt, (unsigned)g.blend, g.alpha, c.x0, c.y0, c.x1, c.y1,
-                             (long long)(a / 1000), blend ? " blended" : "");
+                             "kpx %lld%s%s\n",
+                             run.label, run.posts - 1, d, (unsigned)g.op,
+                             g.op == GlOp::Fill ? 0 : (int)(g.src[0] & ~kGpuBandSrc), (unsigned)g.fmt,
+                             (unsigned)g.blend, g.alpha, c.x0, c.y0, c.x1, c.y1, (long long)(a / 1000),
+                             blend ? " blended" : "", g.op != GlOp::Fill && (g.src[0] & kGpuBandSrc) ? " band 1" : "");
                 linear += g.filter == GlFilter::Linear;
                 fills += g.op == GlOp::Fill;
             }

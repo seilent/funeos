@@ -3859,9 +3859,9 @@ void App::draw_pan(int64_t now, Presenter& p)
     pan_prep(pt, t);
     Frame& f = backend_.next();
     pan_ops(f, pt, t);
+#ifdef FD_GL
     qp_.presses_shown(now);
     tile_glow_tick(now);
-#ifdef FD_GL
     pan_glow_ops(f);
     struct Prep : HomeHooks {
         int64_t pt;
@@ -30581,9 +30581,11 @@ Rect App::draw_home(int64_t now, Presenter& p)
                   : tiles_.gen() != front_drawn_.tiles      ? "cache"
                                                             : nullptr;
         front_cause_ = why;
+#ifdef FD_GL
         qp_.look_ahead(now, true, false);
         qp_.presses_shown(now);
         tile_glow_tick(now);
+#endif
         front_ops(f, part ? qp_.press_damage() : Rect{});
         tail_ops(f, now);
         struct Front : HomeHooks {

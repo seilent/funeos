@@ -1028,6 +1028,8 @@ void BtCore::pair_confirm(uint32_t token, bool yes, int64_t now)
     if (yes && receiver) {
         m_.bonding = held_dev_;
         key_owed_ = true;
+        const BtDevice* b = dev(held_dev_);
+        bond_link_ = b && b->connected ? b->connected_at : -1;
         m_.pair_confirms++;
         bonding_end_ = std::max(m_.window == BtWindow::Receiver ? m_.window_end : bonding_end_, now + kBtResolveMs);
         if (m_.window == BtWindow::Receiver) {
@@ -1096,7 +1098,7 @@ void BtCore::end_bonding()
     if (held_ && held_dev_ == m_.bonding && m_.window != BtWindow::Receiver)
         refuse_held();
     m_.bonding.clear();
-    bonding_end_ = -1;
+    bonding_end_ = bond_link_ = -1;
     pairable_sync();
     dirty_ = true;
 }
@@ -1203,6 +1205,7 @@ void BtCore::bond_answer(bool yes, int64_t now)
     }
     m_.bonding = path;
     key_owed_ = false;
+    bond_link_ = d && d->connected ? d->connected_at : -1;
     m_.pair_confirms++;
     bonding_end_ = std::max(m_.window_end, now + kBtResolveMs);
     adapter_set("Discoverable", false);
@@ -1749,7 +1752,7 @@ void BtCore::drop_stack(bool lost, const char* end)
     m_.uuids.clear();
     m_.window = m_.pending = BtWindow::None;
     m_.bonding.clear();
-    bonding_end_ = -1;
+    bonding_end_ = bond_link_ = -1;
     m_.pair_target.clear();
     m_.pair_failed.clear();
     m_.devices.clear();
@@ -1961,7 +1964,7 @@ void BtCore::begin_exit(int64_t now)
     zero_ids_.clear();
     m_.window = m_.pending = BtWindow::None;
     m_.bonding.clear();
-    bonding_end_ = -1;
+    bonding_end_ = bond_link_ = -1;
     m_.pair_target.clear();
     pairable_sync();
     for (auto& d : m_.devices)
@@ -4098,6 +4101,7 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
                     (method == "RequestConfirmation" || method == "RequestAuthorization");
     const BtDevice* asker = dev(device);
     bool again = !m_.bonding.empty() && device == m_.bonding && asker && asker->paired;
+    bool moved = device == m_.bonding && !again && !(asker && asker->connected && asker->connected_at == bond_link_);
     if (receiver && method == "RequestAuthorization" && (m_.window != BtWindow::Companion || again)) {
         const char* at = asker && !asker->address.empty() ? asker->address.c_str() : device.c_str();
         bool repair = asker && asker->paired && asker->bonded && device != m_.bonding;
@@ -4109,6 +4113,8 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
             why = "being removed";
         else if (again)
             why = "already paired";
+        else if (moved)
+            why = "link changed";
         else if (repair && !repair_.dev.empty() && repair_.dev != device)
             why = "another re-pair waits for its key";
         else if (device != m_.bonding && !pend_set(device, true))
@@ -4139,6 +4145,8 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
         else
             log_info("funeos: bluetooth pairing request from %s accepted, %s\n", bt_masked(at).c_str(),
                      device == m_.bonding ? "confirmed on the panel" : "asked after the bond");
+        if (moved && !held_ && !repair_.token && !removing_.count(device))
+            end_bonding();
         return;
     }
     if (m_.window == BtWindow::Companion || receiver) {
@@ -4147,6 +4155,17 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
             return;
         }
         const BtDevice* d = dev(device);
+        if (receiver && (again || moved)) {
+            port_.agent_reply(token, false, "");
+            printf("funeos: bluetooth pairing request from %s refused, %s\n",
+                   bt_masked(d && !d->address.empty() ? d->address.c_str() : device.c_str()).c_str(),
+                   again ? "already paired" : "link changed");
+            if (moved) {
+                post(BtEvent::PairFailed, m_.bonding);
+                end_bonding();
+            }
+            return;
+        }
         held_ = token;
         held_dev_ = device;
         BtEvent e;

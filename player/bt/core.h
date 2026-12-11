@@ -668,7 +668,7 @@ private:
     std::string shown_;
     std::set<uint32_t> zero_ids_;
     std::string held_dev_, approved_, sink_check_, sink_prev_, held_bind_, approved_prev_, companion_gone_;
-    int64_t approved_at_ = -1, bonding_end_ = -1, hold_until_ = -1, remove_at_ = -1;
+    int64_t approved_at_ = -1, bonding_end_ = -1, hold_until_ = -1, remove_at_ = -1, bond_link_ = -1;
     std::set<std::string> bonded_at_open_, removing_, keyless_, key_once_, cut_, unkept_, keyed_;
     std::map<uint32_t, std::string> removes_;
     std::map<std::string, int> remove_tries_;

@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <unistd.h>
 
 #include "../core/log.h"
@@ -22,6 +23,24 @@ std::string digits(const std::string& v)
 
 std::string freq(const std::string& path) { return digits(trim(read_small(path))); }
 
+int write_line(const std::string& path, const std::string& v)
+{
+    char line[32];
+    int n = snprintf(line, sizeof line, "%s\n", v.c_str());
+    errno = 0;
+    int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0666);
+    int err = fd >= 0 ? 0 : errno;
+    if (fd >= 0) {
+        errno = 0;
+        if (n <= 0 || (size_t)n >= sizeof line || ::write(fd, line, (size_t)n) != n)
+            err = errno ? errno : EIO;
+        errno = 0;
+        if (::close(fd) != 0 && !err)
+            err = errno ? errno : EIO;
+    }
+    return err;
+}
+
 }
 
 bool CpuBoost::open(const char* policy, const std::string& run)
@@ -34,9 +53,10 @@ bool CpuBoost::open(const char* policy, const std::string& run)
         return false;
     }
     Policy& p = pols_.emplace_back();
-    p.dir = dir;
     p.name = dir.substr(dir.rfind('/') + 1);
     p.path = dir + "/scaling_min_freq";
+    p.max_path = dir + "/scaling_max_freq";
+    p.avail_path = dir + "/scaling_available_frequencies";
     p.max = max;
     p.min = min;
     p.top = freq(dir + "/cpuinfo_max_freq");
@@ -67,17 +87,7 @@ bool CpuBoost::open(const char* policy, const std::string& run)
 
 bool CpuBoost::put(Policy& p, const std::string& v)
 {
-    errno = 0;
-    FILE* f = fopen(p.path.c_str(), "w");
-    int err = f ? 0 : errno;
-    if (f) {
-        errno = 0;
-        if (fprintf(f, "%s\n", v.c_str()) <= 0)
-            err = errno ? errno : EIO;
-        errno = 0;
-        if (fclose(f) != 0 && !err)
-            err = errno ? errno : EIO;
-    }
+    int err = write_line(p.path, v);
     if (!err) {
         p.refused = false;
         return true;
@@ -102,7 +112,7 @@ void CpuBoost::tick(int64_t now, bool drawing)
         for (Policy& p : pols_) {
             if (p.path.empty())
                 continue;
-            std::string max = freq(p.dir + "/scaling_max_freq");
+            std::string max = freq(p.max_path);
             if (!max.empty())
                 p.max = max;
             std::string v = board::kBoostKhz && strtoull(p.max.c_str(), nullptr, 10) > board::kBoostKhz
@@ -152,24 +162,13 @@ void CpuBoost::hold(int64_t now, bool on)
 
 bool CpuBoost::put_max(Policy& p, const std::string& v)
 {
-    std::string path = p.dir + "/scaling_max_freq";
-    errno = 0;
-    FILE* f = fopen(path.c_str(), "w");
-    int err = f ? 0 : errno;
-    if (f) {
-        errno = 0;
-        if (fprintf(f, "%s\n", v.c_str()) <= 0)
-            err = errno ? errno : EIO;
-        errno = 0;
-        if (fclose(f) != 0 && !err)
-            err = errno ? errno : EIO;
-    }
+    int err = write_line(p.max_path, v);
     if (!err) {
         p.max_refused = false;
         return true;
     }
     if (!p.max_refused)
-        fprintf(stderr, "funeos: cpu cap: write %s to %s: %s\n", v.c_str(), path.c_str(), strerror(err));
+        fprintf(stderr, "funeos: cpu cap: write %s to %s: %s\n", v.c_str(), p.max_path.c_str(), strerror(err));
     p.max_refused = true;
     errors_++;
     if (err == ENOENT || err == EACCES)
@@ -217,8 +216,10 @@ void CpuBoost::put_caps()
         if (p.top.empty())
             continue;
         if (p.orig.empty()) {
-            std::string was = freq(p.dir + "/scaling_max_freq"), line = was + "\n";
-            if (was.empty() || !write_atomic(p.mark, line.data(), line.size())) {
+            std::string was = freq(p.max_path);
+            char line[32];
+            int n = was.empty() ? 0 : snprintf(line, sizeof line, "%s\n", was.c_str());
+            if (n <= 0 || (size_t)n >= sizeof line || !write_atomic(p.mark, line, (size_t)n)) {
                 if (!p.max_refused)
                     fprintf(stderr, "funeos: cpu cap: no record of %s max in %s: %s\n", p.name.c_str(),
                             p.mark.c_str(), was.empty() ? "no scaling_max_freq" : strerror(errno));
@@ -233,7 +234,7 @@ void CpuBoost::put_caps()
         unsigned long long floor = strtoull(p.min.c_str(), nullptr, 10);
         unsigned long long orig = strtoull(p.orig.c_str(), nullptr, 10);
         unsigned long long want = std::min(std::max(top * kPercent[cap_] / 100, floor), orig), best = 0;
-        std::string table = trim(read_small(p.dir + "/scaling_available_frequencies"));
+        std::string table = trim(read_small(p.avail_path));
         for (size_t at = 0; at < table.size();) {
             size_t end = table.find_first_not_of("0123456789", at);
             if (end == at) {

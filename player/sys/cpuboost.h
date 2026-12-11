@@ -27,7 +27,7 @@ public:
 
 private:
     struct Policy {
-        std::string dir, name, path, max, min, top, capped, orig, mark;
+        std::string name, path, max_path, avail_path, max, min, top, capped, orig, mark;
         bool on = false, refused = false, max_refused = false;
     };
     bool put(Policy& p, const std::string& v);

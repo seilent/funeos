@@ -102,7 +102,7 @@ for i in "${!boards[@]}"; do
         A105Ab | Sidecar)
             step env BOARD="${boards[i]}" player/bt/build.sh all
             step env BOARD="${boards[i]}" player/mtp/build.sh "$board_arch"
-            ((player)) || step build/pkg/adbd/build.sh
+            ((player)) || step env BOARD="${boards[i]}" build/pkg/adbd/build.sh
             ;;
     esac
 done

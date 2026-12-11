@@ -699,6 +699,7 @@ private:
     uint32_t shown_name(uint32_t row) const;
     void artist_rows();
     bool fills_artist(uint32_t j) const;
+    bool flac_reread(uint32_t j, Format fmt, const char* name) const;
     LibParts serialize();
     void sample();
     bool unchanged() const;
@@ -918,6 +919,19 @@ bool Scan::fills_artist(uint32_t j) const
     return aa != kUnknownArtist && aa != kVariousArtists;
 }
 
+bool Scan::flac_reread(uint32_t j, Format fmt, const char* name) const
+{
+    if (!rules_moved_ || fmt != Format::Flac)
+        return false;
+    const LibTrack& ot = old_->track(j);
+    if (track_sub(ot))
+        return false;
+    if (ot.codec != (uint8_t)Codec::Flac || !ot.dur_ms)
+        return true;
+    return (ot.flags & kNoAlbumTag) && strcmp(old_->str(ot.artist), kUnknownArtist) == 0 &&
+           stem(name) == old_->str(ot.title);
+}
+
 bool Scan::add(Put& p, LibTrack& t, uint32_t old_track, bool reuse, uint32_t album_title, uint32_t album_artist_off,
                const std::vector<std::string>& artist_names)
 {
@@ -1037,7 +1051,7 @@ bool Scan::file(const std::string& rel, const char* name, int64_t mtime, int64_t
     bool kept = old_version == 9 || old_version == kLibVersion;
     const OldRec* old = kept && !fresh ? oldt_.find(key, key2, -1) : nullptr;
     if (old && old->stamp == ((uint32_t)mtime ^ cue_stamp(p.cue_mtime, p.cue_size)) && old->size == (uint32_t)size &&
-        !fills_artist(old->track))
+        !fills_artist(old->track) && !flac_reread(old->track, fmt, name))
         return reuse(p, old->track, st_.reused);
 
     Tags tags;

@@ -70,6 +70,8 @@ L=0
 gl0=0
 xi=""
 xl=""
+il=""
+idn=""
 dm=0
 keepfb=1
 mdmade=0
@@ -98,6 +100,7 @@ say() {
     "WALK_CRASH "[1-9]*) VR="$VR crash" ;;
     "WALK_CARD CHANGED"*) VR="$VR card" ;;
     "WALK_DATA CHANGED"* | "WALK_DATA the after list"*) VR="$VR data" ;;
+    "WALK_IDENT "*) VR="$VR ident" ;;
     "WALK_PLSLOT CHANGED"*) VR="$VR plslot" ;;
     "WALK_NOTE album-too-short"*) VR="$VR album-too-short" ;;
     WALK_END*) WE=1 ;;
@@ -396,9 +399,10 @@ $r
 
 dtag() {
     case $1 in
+    ident/unit | cards/*/chglog.seen) echo state ;;
     svc/*.store* | svc/*.format* | svc/*.floor | svc/apps/* | apps/floor.bin | bt/companion.token* | bt/lib/* | bt/funecon.bonds | bt/pairing.pending | scrob/auth* | web/* | wifi* | settings.ini.pin | bootlogo.* | dev/funecon* | ident/* | cards/*/chglog.*) echo secret ;;
     svc/uids.bin | cards/*/library.bin | cards/*/paths.bin) echo state ;;
-    settings.ini | eqear.ini | eq/* | eq-* | state.json | cards/*/queue.bin | cards/*/spot.json | cards/*/history.bin | cards/*/pins.bin | cards/*/lyroff.bin | cards/*/playlists.bin | cards/*/books.bin | cards/*/through.txt | playlog.bin | playlog.bin.svc | cardlog.bin | cardlog.bin.svc | art/* | svc/*.prefs | svc/events.bin) echo user ;;
+    settings.ini | eqear.ini | eq/* | eq-* | state.json | cards/*/queue.bin | cards/*/spot.json | cards/*/history.bin | cards/*/pins.bin | cards/*/lyroff.bin | cards/*/playlists.bin | cards/*/books.bin | cards/*/through.txt | cards/*/reads.bin | playlog.bin | playlog.bin.svc | cardlog.bin | cardlog.bin.svc | art/* | svc/*.prefs | svc/events.bin) echo user ;;
     .funeos-dir | sdmnt-stray.* | setup/* | model) echo keep ;;
     *) echo state ;;
     esac
@@ -1346,6 +1350,11 @@ fin() {
     release
     wt_flush
     case " $VR " in *" stop "*) parts_end ;; esac
+    if [ "$mode" = walk ] && [ -n "$il" ] && [ -z "$WE" ]; then
+        idscan
+        [ "$idn" = 1 ] &&
+            say "WALK_IDENT a new unit id came up in the walk's log window"
+    fi
     [ "$mode" = walk ] && [ $saved = 1 ] && pidof funeos > /dev/null && memline end
     dm_off
     [ $dm = 1 ] && umount /sys/kernel/debug && dm=0
@@ -1933,6 +1942,7 @@ real_on() {
     stop_player || { say "WALK_STOP funeos did not stop for real output"; exit 5; }
     rm -f "${V:?}/noaudio" "${V:?}/nullsink"
     volume0 || { say "WALK_STOP $D/state.json does not hold volume 0 before real output"; exit 5; }
+    idscan
     gl0=$(logsize)
     start_player || { say "WALK_STOP funeos not up for real output"; exit 5; }
     P=$(pidof funeos)
@@ -2203,6 +2213,13 @@ since() {
     cat "$G"
 }
 
+idscan() {
+    [ -n "$il" ] || return 0
+    since "$il" | grep -aq "funeos: ident: .*a new unit id" && idn=1
+    il=$(logsize)
+    return 0
+}
+
 logsize() {
     set -- $(ls -i "$G" 2> /dev/null)
     li=${1:-0}
@@ -2283,6 +2300,7 @@ restart() {
     [ -n "$2" ] && setkey "$2"
     [ -n "$3" ] && setkey "$3"
     volume0 || { say "WALK_STOP $D/state.json does not hold volume 0 after the restart write"; exit 5; }
+    idscan
     gl0=$(logsize)
     start_player || { say "WALK_STOP funeos not up after the restart"; exit 5; }
     P=$(pidof funeos)
@@ -3079,6 +3097,7 @@ pausehold_route() {
         [ "$sv" = paused ] || { say "WALK_STOP pausehold: $sf status [$sv], want paused"; exit 4; }
     done
     volume0 || { say "WALK_STOP $D/state.json does not hold volume 0 before leg a"; exit 5; }
+    idscan
     gl0=$(logsize)
     lg=$gl0
     upms
@@ -4735,6 +4754,7 @@ fi
 volume0 || { say "WALK_STOP $D/state.json does not hold volume 0 after the write"; exit 5; }
 walk_settings
 gl0=$(logsize)
+il=$gl0
 xl=$gl0
 start_player || { say "WALK_STOP funeos not up after the start"; exit 5; }
 for f in $LOGS; do
@@ -4784,4 +4804,7 @@ books) books_route ;;
 *) walk ;;
 esac
 parts_end
+idscan
+[ "$idn" = 1 ] &&
+    say "WALK_IDENT a new unit id came up in the walk's log window"
 say "WALK_END $n steps"

@@ -166,6 +166,8 @@ struct Frame {
 
 enum class LayerFmt : uint8_t { Opaque, Masked, Mip, Cover, Edges, Solid };
 
+inline constexpr bool opaque_fmt(LayerFmt f) { return f == LayerFmt::Opaque || f == LayerFmt::Solid; }
+
 enum class LayerBind : uint8_t { None, Still, Live };
 
 struct LayerRef {

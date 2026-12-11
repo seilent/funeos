@@ -761,7 +761,6 @@ private:
         GpuLayer l;
         MipLevelT<X888> half;
         uint32_t prev_ver = 0, prev_lver = 0;
-        const void* px = nullptr;
         uint32_t ver = 0;
         bool known = false;
     };
@@ -856,7 +855,7 @@ private:
     bool strip_source(int key, const Op& o, GlSrc& s) const;
     void master_fit(int key, const LayerRef& r, uint32_t version);
     void master_sync(int key, const LayerRef& r, uint32_t version);
-    bool master_owes(int key, const FrameSources& src) const;
+    bool master_owes(int key, const FrameSources& src, bool follow) const;
     bool master_ext(int key, const LayerRef& r, Rect view);
     void master_pieces(const FrameSources& src, uint16_t layer, Rect at, int64_t& budget);
     bool upload_half(int key, MasterRec& m, int64_t& budget);

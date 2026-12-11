@@ -251,6 +251,8 @@ const void* layer_px(const LayerRef& r)
     return v ? (const void*)v->v : (const void*)r.s.px;
 }
 
+bool unbound(int key, const LayerRef& r) { return !gpu_key_def(key).layer && r.bind == LayerBind::None; }
+
 MasterSpan master_span(const FrameSources& src, uint16_t layer, const GpuLayer& l)
 {
     return MasterSpan{&src, layer, Rect{l.v.r.x0 + l.ox, l.v.r.y0 + l.oy, l.v.r.x1 + l.ox, l.v.r.y1 + l.oy},
@@ -1242,7 +1244,7 @@ bool GlBackend::set_owed(const WarmSet& w) const
             return true;
         GpuKind kind = gpu_key_def(k).kind;
         if (kind == GpuKind::Master) {
-            if (k >= kGpuIdKey0 && master_owes(k, *w.src))
+            if (master_owes(k, *w.src, true))
                 return true;
             continue;
         }
@@ -1357,7 +1359,7 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
                         int64_t unlimited = INT64_MAX;
                         if (piece && w.src->layer(w.ids[i], l) && master_ext(k, l, Rect{}))
                             paint_band(k, paint_[(size_t)k], *w.src, own, unlimited, pi < np);
-                        else if (!piece && k >= kGpuIdKey0 && w.src->layer(w.ids[i], l) && layer_px(l))
+                        else if (!piece && w.src->layer(w.ids[i], l) && layer_px(l))
                             master_warm(*w.src, w.ids[i], l.gen, own, !frame && table_.bufs(k) > 1);
                     } else if ((kind == GpuKind::Painted || kind == GpuKind::Scratch || kind == GpuKind::Band) &&
                                w.src->extent(w.ids[i], e) && !e.r.empty()) {
@@ -1634,7 +1636,7 @@ bool GlBackend::layer_whole(uint16_t layer, uint32_t version) const
     }
     if (int key = id_key(layer); key && gpu_key_def(key).kind == GpuKind::Strip)
         return paint_[(size_t)key].known && held(key, gpu_painted_id(key, paint_[(size_t)key].e.gen), version);
-    if (int key = master_key(layer); key >= kGpuIdKey0)
+    if (int key = master_key(layer); key && key < (int)master_.size())
         return held(key, gpu_key((uint16_t)key, master_[(size_t)key].l), version);
     int key = twins_ ? twins_->key(layer) : 0;
     const GpuLayer* l = key > 0 ? twins_->twin(layer) : nullptr;
@@ -1990,7 +1992,7 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
         GpuWrite w;
         if (budget < row || !write(key, id, l.ver, both && !cur, w, true, d))
             return false;
-        bool cols = key >= kGpuIdKey0;
+        bool cols = gpu_key_def(key).kind == GpuKind::Master;
         SpanRows sr = span_rows(w, l.t.w, l.t.h, shape(key), budget, row, cols);
         prof::Scope pc(prof::Copy);
         int64_t up = 0;
@@ -2125,6 +2127,8 @@ void GlBackend::flats_lost()
         for (int k = 0; k < table_.bufs(key); k++)
             j = table_.buf_id(key, k) == id ? k : j;
         table_.drop(key, j);
+        if (key > 0 && key < (int)master_.size())
+            master_[(size_t)key].known = false;
         if (j >= 0 && key < (int)groups_.size()) {
             GroupRec& g = groups_[(size_t)key];
             g.whole[j] = false;
@@ -2270,24 +2274,20 @@ bool GlBackend::master_source(int key, const Op& o, GlSrc& s) const
     if constexpr (board::kGlUpSpans > 0)
         if (mix_flat_src(key, m, o, s))
             return true;
-    bool by_id = key >= kGpuIdKey0;
-    if (by_id && (!m.known || m.l.over || !held(key, gpu_key((uint16_t)key, m.l), o.version))) {
+    if (!m.known || m.l.over || !held(key, gpu_key((uint16_t)key, m.l), o.version)) {
         s = GlSrc{(uint32_t)key};
         s.hold = true;
         return true;
     }
-    if (!by_id && (!m.known || !m.l.painted || m.l.over || m.ver != o.version))
-        return false;
     const GpuLayer& l = m.l;
     if (gpu_half(key))
         s = GlSrc{(uint32_t)key, 0, 0, kGpuPackW, kGpuPackH, (double)l.ox, (double)l.oy, 2, GlFmt::Opaque};
-    else if (o.kind == OpKind::Strip && by_id)
+    else if (o.kind == OpKind::Strip)
         s = GlSrc{(uint32_t)key, 1, 1, 1, l.t.h - 2, 0, 0, 1, l.opaque ? GlFmt::Opaque : GlFmt::Premul};
     else
         s = GlSrc{(uint32_t)key, 0, 0, l.t.w, l.t.h, (double)(l.t.x0 + l.ox), (double)(l.t.y0 + l.oy),
-                  by_id && l.t.w > 0 ? l.t.sw / l.t.w : 1, !by_id || l.opaque ? GlFmt::Opaque : GlFmt::Premul};
-    s.hold = !held(key, gpu_key((uint16_t)key, l), by_id ? o.version : l.ver);
-    if (by_id && !s.hold && !l.opaque)
+                  l.t.w > 0 ? l.t.sw / l.t.w : 1, l.opaque ? GlFmt::Opaque : GlFmt::Premul};
+    if (!l.opaque)
         s.ink = ink(key, s.bins);
     return true;
 }
@@ -2386,7 +2386,7 @@ void GlBackend::master_fit(int key, const LayerRef& r, uint32_t version)
     MasterRec& m = master_[(size_t)key];
     m.prev_ver = m.ver;
     m.prev_lver = m.l.ver;
-    const MipView* mv = key >= kGpuIdKey0 ? mip_level(r) : nullptr;
+    const MipView* mv = mip_level(r);
     m.l.v = mv ? *mv : mip_view(r.s, r.mask, r.s.rect(), tok::key_layer);
     m.l.t = gl_pan_geom(m.l.v);
     if (gpu_half(key)) {
@@ -2399,33 +2399,32 @@ void GlBackend::master_fit(int key, const LayerRef& r, uint32_t version)
     }
     m.l.ox = r.ox;
     m.l.oy = r.oy;
-    m.l.opaque = key < kGpuIdKey0 || (!mv && r.fmt != LayerFmt::Masked);
-    m.l.band = key >= kGpuIdKey0;
+    m.l.opaque = !mv && opaque_fmt(r.fmt);
     fit(m.l, key);
-    m.px = layer_px(r);
-    m.ver = version;
+    m.ver = m.l.ver = version;
     m.known = true;
 }
 
 void GlBackend::master_sync(int key, const LayerRef& r, uint32_t version)
 {
     MasterRec& m = master_[(size_t)key];
-    if (key < kGpuIdKey0) {
-        if (!m.known || m.px != layer_px(r) || m.ver != version)
+    const MipView* mv = mip_level(r);
+    bool opaque = !mv && opaque_fmt(r.fmt);
+    if (gpu_half(key)) {
+        bool relabel = m.known && m.l.opaque != opaque;
+        if (!m.known || m.ver != version || relabel) {
             master_fit(key, r, version);
+            m.l.gen += relabel;
+        }
     } else {
-        const MipView* mv = mip_level(r);
         MipView v = mv ? *mv : mip_view(r.s, r.mask, r.s.rect(), tok::key_layer);
         GlPanTex t = gl_pan_geom(v);
-        bool relabel =
-            !mv && m.known && (r.ox != m.l.ox || r.oy != m.l.oy || (r.fmt != LayerFmt::Masked) != m.l.opaque);
+        bool relabel = !mv && m.known && opaque != m.l.opaque;
         if (!m.known || relabel || t.w != m.l.t.w || t.h != m.l.t.h || t.x0 != m.l.t.x0 || t.y0 != m.l.t.y0) {
             master_fit(key, r, version);
-            m.l.ver = version;
             m.l.gen += relabel;
         } else {
             m.l.v = v;
-            m.px = layer_px(r);
             m.ver = m.l.ver = version;
         }
     }
@@ -2433,7 +2432,7 @@ void GlBackend::master_sync(int key, const LayerRef& r, uint32_t version)
     m.l.oy = r.oy;
 }
 
-bool GlBackend::master_owes(int key, const FrameSources& src) const
+bool GlBackend::master_owes(int key, const FrameSources& src, bool follow) const
 {
     const MasterRec& m = master_[(size_t)key];
     LayerRef r;
@@ -2443,10 +2442,10 @@ bool GlBackend::master_owes(int key, const FrameSources& src) const
     if (int keys[kGlPieces], n = gpu_key_def(key).piece ? piece_keys(layer_of(key), keys) : 0; n > 0)
         return keys[0] == key && src.layer(layer_of(key), r) && layer_px(r) && r.bind != LayerBind::None &&
                !pieces_whole(keys, n, r.gen);
-    if (key >= kGpuIdKey0)
-        return src.layer(layer_of(key), r) && layer_px(r) && r.bind != LayerBind::None && !m.l.over &&
-               (!m.known || m.ver != r.gen || !held(key, gpu_key((uint16_t)key, m.l), m.l.ver));
-    return m.known && m.l.painted && m.l.rows < m.l.t.h && src.layer(layer_of(key), r) && r.s.px == m.px;
+    if (!src.layer(layer_of(key), r) || !layer_px(r) || unbound(key, r) || m.l.over)
+        return false;
+    bool at = m.known && m.ver == r.gen, held_at = at && held(key, gpu_key((uint16_t)key, m.l), m.l.ver);
+    return follow ? !held_at : at && !held_at;
 }
 
 void GlBackend::strips(const Frame& f, const FrameSources& src, int64_t& budget)
@@ -2509,7 +2508,7 @@ void GlBackend::masters(const Frame& f, const FrameSources& src, int64_t& budget
     for (int i = 0; i < f.n; i++) {
         const Op& o = f.ops[i];
         int key = o.kind == OpKind::Quad || o.kind == OpKind::Strip ? master_key(o.layer) : 0;
-        if (!key || (o.kind == OpKind::Strip && key < kGpuIdKey0) || std::find(done, done + n, key) != done + n)
+        if (!key || std::find(done, done + n, key) != done + n)
             continue;
         done[n++] = key;
         if (gpu_key_def(key).piece) {
@@ -2517,10 +2516,10 @@ void GlBackend::masters(const Frame& f, const FrameSources& src, int64_t& budget
             continue;
         }
         LayerRef r;
-        if (!src.layer(o.layer, r) || !layer_px(r) || (key >= kGpuIdKey0 && r.bind == LayerBind::None))
+        if (!src.layer(o.layer, r) || !layer_px(r) || unbound(key, r))
             continue;
         MasterRec& m = master_[(size_t)key];
-        master_sync(key, r, key < kGpuIdKey0 ? o.version : r.gen);
+        master_sync(key, r, r.gen);
         if (gpu_key_def(key).packed && !table_.bound(key))
             for (int j = 0; j + 1 < n; j++)
                 if (gpu_key_def(done[j]).packed && table_.bound(done[j])) {
@@ -2531,13 +2530,11 @@ void GlBackend::masters(const Frame& f, const FrameSources& src, int64_t& budget
             continue;
         if (gpu_half(key)) {
             upload_half(key, m, budget);
-        } else if (key >= kGpuIdKey0) {
+        } else {
             MasterSpan ms = master_span(src, o.layer, m.l);
             SlotDamage d = ms.damage();
             upload(key, m.l, budget, false, &d);
             master_ink(key);
-        } else {
-            upload(key, m.l, budget);
         }
     }
     if (level1) {
@@ -2588,7 +2585,7 @@ void GlBackend::master_pieces(const FrameSources& src, uint16_t layer, Rect at, 
 void GlBackend::master_ink(int key)
 {
     const MasterRec& m = master_[(size_t)key];
-    if (key >= kGpuIdKey0 && m.known && !m.l.opaque && !gpu_fold_rows(shape(key)))
+    if (m.known && !m.l.opaque && !gpu_fold_rows(shape(key)))
         ink_scan(key, m.l.v, {}, gpu_key((uint16_t)key, m.l), m.l.ver);
 }
 
@@ -2597,7 +2594,7 @@ void GlBackend::master_warm(const FrameSources& src, uint16_t layer, uint32_t ve
     int key = master_key(layer);
     LayerRef r;
     if (!open_ || !key || key >= (int)master_.size() || budget <= 0 || !src.layer(layer, r) || !layer_px(r) ||
-        (key >= kGpuIdKey0 && r.bind == LayerBind::None))
+        unbound(key, r))
         return;
     MasterRec& m = master_[(size_t)key];
     master_sync(key, r, version);
@@ -2608,8 +2605,7 @@ void GlBackend::master_warm(const FrameSources& src, uint16_t layer, uint32_t ve
         int64_t part = warm_end_ < 0 ? budget : std::min(budget, chunk), was = part;
         int64_t t0 = warm_end_ < 0 ? 0 : prof::mono_ns();
         uint64_t at = table_.upload();
-        bool done = gpu_half(key) ? upload_half(key, m, part)
-                                  : upload(key, m.l, part, both, key >= kGpuIdKey0 ? &d : nullptr);
+        bool done = gpu_half(key) ? upload_half(key, m, part) : upload(key, m.l, part, both, &d);
         budget -= was - part;
         int64_t sent = (int64_t)(table_.upload() - at);
         if (warm_end_ >= 0 && sent > 0) {
@@ -2626,34 +2622,24 @@ void GlBackend::masters_ahead(const FrameSources& src, int64_t& budget)
     for (int key = 1; key < (int)master_.size() && budget > 0; key++) {
         MasterRec& m = master_[(size_t)key];
         LayerRef r;
-        if (key >= kGpuIdKey0) {
-            if (!master_owes(key, src) || !src.layer(layer_of(key), r))
-                continue;
-            master_sync(key, r, r.gen);
-            MasterSpan ms = master_span(src, layer_of(key), m.l);
-            SlotDamage d = ms.damage();
-            upload(key, m.l, budget, false, &d);
-            master_ink(key);
+        if (!master_owes(key, src, false) || !src.layer(layer_of(key), r))
             continue;
-        }
-        if (!m.known || !m.l.painted || m.l.rows >= m.l.t.h)
-            continue;
-        if constexpr (board::kGlUpSpans > 0)
-            if (key == gl::NpMix && mix_flat_holds(m.ver))
-                continue;
+        master_sync(key, r, r.gen);
         if (gpu_half(key)) {
-            if (m.half.built)
-                upload_half(key, m, budget);
-        } else if (src.layer(layer_of(key), r) && r.s.px == m.px) {
-            upload(key, m.l, budget);
+            upload_half(key, m, budget);
+            continue;
         }
+        MasterSpan ms = master_span(src, layer_of(key), m.l);
+        SlotDamage d = ms.damage();
+        upload(key, m.l, budget, false, &d);
+        master_ink(key);
     }
 }
 
 bool GlBackend::masters_owed(const FrameSources& src) const
 {
     for (int key = 1; key < (int)master_.size(); key++)
-        if (master_owes(key, src))
+        if (master_owes(key, src, false))
             return true;
     return false;
 }
@@ -2664,14 +2650,10 @@ bool GlBackend::master_whole(const FrameSources& src, uint16_t layer, uint32_t v
     LayerRef r;
     if (!open_ || !key || key >= (int)master_.size() || !src.layer(layer, r) || !layer_px(r))
         return true;
-    const MasterRec& m = master_[(size_t)key];
-    if (key >= kGpuIdKey0)
-        return held(key, gpu_key((uint16_t)key, m.l), version);
     if constexpr (board::kGlUpSpans > 0)
         if (key == gl::NpMix && mix_flat_holds(version))
             return true;
-    return m.known && m.px == r.s.px && m.ver == version &&
-           (m.l.over || (m.l.painted && m.l.rows >= m.l.t.h && held(key, gpu_key((uint16_t)key, m.l), m.l.ver)));
+    return held(key, gpu_key((uint16_t)key, master_[(size_t)key].l), version);
 }
 
 void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left,

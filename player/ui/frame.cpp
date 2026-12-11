@@ -295,8 +295,6 @@ namespace {
 
 bool in_place(const Op& o, int level) { return (o.xf.plain() && o.a >= 256 && !o.frozen) || level >= kFrameDepth; }
 
-bool opaque_fmt(LayerFmt f) { return f == LayerFmt::Opaque || f == LayerFmt::Solid; }
-
 Rect range_bounds(const Frame& f, int i0, int i1, int level)
 {
     Rect b;

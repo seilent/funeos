@@ -457,7 +457,8 @@ cmd_pack() {
         [[ ! -L $stage/$p && ! -d $stage/$p ]] || die "overlay path $p replaces a symlink or directory"
         mode=664
         [[ -x $src ]] && mode=775
-        [[ $p == usr/libexec/funeos-svc/* || $p == usr/libexec/funeos-web/* ]] && mode=$((mode == 775 ? 755 : 644))
+        [[ $p == usr/bin/funeos || $p == usr/libexec/funeos-svc/* || $p == usr/libexec/funeos-web/* ]] &&
+            mode=$((mode == 775 ? 755 : 644))
         [[ $p == etc/shadow ]] && mode=600
         [[ $p == bin/busybox ]] && mode=755
         sudo -n install -m "$mode" -o 0 -g 0 "$src" "$stage/$p"

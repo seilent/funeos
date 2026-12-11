@@ -103,3 +103,4 @@
 0104-Bluetooth-L2CAP-Hold-the-listener-while-notifying-child-teardown.patch
 0105-Bluetooth-RFCOMM-Validate-MTU-in-rfcomm_apply_pn-to-prevent-infinite-loop.patch
 0106-Bluetooth-RFCOMM-take-rfcomm_mutex-for-the-deferred-setup-accept.patch
+0107-Bluetooth-RFCOMM-Fix-slab-use-after-free-in-rfcomm_dev_add.patch

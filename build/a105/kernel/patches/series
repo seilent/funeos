@@ -101,3 +101,4 @@
 0102-Bluetooth-fix-UAF-in-l2cap_sock_cleanup_listen-vs-l2cap_conn_del.patch
 0103-Bluetooth-L2CAP-Fix-null-ptr-deref-in-l2cap_sock_new_connection_cb.patch
 0104-Bluetooth-L2CAP-Hold-the-listener-while-notifying-child-teardown.patch
+0105-Bluetooth-RFCOMM-Validate-MTU-in-rfcomm_apply_pn-to-prevent-infinite-loop.patch

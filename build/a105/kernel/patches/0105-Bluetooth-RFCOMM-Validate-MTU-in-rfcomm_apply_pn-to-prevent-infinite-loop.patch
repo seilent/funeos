@@ -1,0 +1,47 @@
+From e7c0aa45ae6c5a338661b23812bfcdef50bf3e96 Mon Sep 17 00:00:00 2001
+From: Hyunwoo Kim <imv4bel@gmail.com>
+Date: Fri, 20 Mar 2026 00:14:58 +0900
+Subject: [PATCH] Bluetooth: RFCOMM: Validate MTU in rfcomm_apply_pn() to
+ prevent infinite loop
+CVE: CVE-2026-90088
+Dropped: 1 added comment line (rfcomm_apply_pn)
+Changes: the 5.10.y form at this tree's lines; RFCOMM_DEFAULT_MTU (127) is this tree's initial d->mtu too (rfcomm_dlc_clear_state)
+Needs: 0101, whose rfcomm/core.c is the base
+
+commit 44c98fd082eafd49d55a8a4077ff488175b2fe24 upstream.
+
+rfcomm_apply_pn() accepts the MTU value from a remote PN (Parameter
+Negotiation) frame without checking for zero. When the remote peer
+sends an MTU of zero, d->mtu is set to 0. This causes the sendmsg
+path to enter an infinite loop when fragmenting data, as each fragment
+has size == min_t(size_t, len, 0) == 0, so the remaining length never
+decreases. The infinite allocation of zero-length skbs exhausts all
+system memory.
+
+Fix by clamping d->mtu to RFCOMM_DEFAULT_MTU when the negotiated
+value is zero, consistent with the initial value assigned in
+rfcomm_dlc_alloc().
+
+Fixes: 1da177e4c3f4 ("Linux-2.6.12-rc2")
+Signed-off-by: Hyunwoo Kim <imv4bel@gmail.com>
+Signed-off-by: Luiz Augusto von Dentz <luiz.von.dentz@intel.com>
+Signed-off-by: Sasha Levin <sashal@kernel.org>
+---
+ net/bluetooth/rfcomm/core.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/net/bluetooth/rfcomm/core.c b/net/bluetooth/rfcomm/core.c
+--- a/net/bluetooth/rfcomm/core.c
++++ b/net/bluetooth/rfcomm/core.c
+@@ -1423,6 +1423,9 @@ static int rfcomm_apply_pn(struct rfcomm
+ 
+ 	d->mtu = __le16_to_cpu(pn->mtu);
+ 
++	if (!d->mtu)
++		d->mtu = RFCOMM_DEFAULT_MTU;
++
+ 	if (cr && d->mtu > s->mtu)
+ 		d->mtu = s->mtu;
+ 
+-- 
+2.34.1

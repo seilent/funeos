@@ -589,6 +589,7 @@ public:
     void master_warm(const FrameSources& src, uint16_t layer, uint32_t version, int64_t& budget, bool both = false);
     void touch(const FrameSources& src, uint16_t layer, const PaintedExt& e);
     void pin(const uint16_t* keys, int n);
+    void span_keys(const uint16_t* keys, int n, bool input);
     bool span_post();
     void pack_near(int key) { pack_hint_ = key; }
     bool snapshot(const Frame& f, const FrameSources& src, int key, uint32_t layer, uint32_t version, Rect damage,

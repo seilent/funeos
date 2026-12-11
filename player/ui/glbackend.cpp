@@ -831,6 +831,16 @@ bool GlBackend::span_post()
     return false;
 }
 
+void GlBackend::span_keys(const uint16_t* keys, int n, bool input)
+{
+    if constexpr (board::kGlUpSpans > 0) {
+        span_ahead(keys, n, kGpuUpTick);
+        if (up() && table_.ahead_owed() && !input &&
+            (!posted_seq_ || (int32_t)(p_->gpu_done_seq() - posted_seq_) >= 0) && p_->gpu_flats_idle())
+            span_post();
+    }
+}
+
 int GlBackend::painted_key(uint16_t layer) const
 {
     if (int k = gpu_painted_key(layer))

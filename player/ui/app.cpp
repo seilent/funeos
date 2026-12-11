@@ -41865,6 +41865,16 @@ Rect App::np_fade_show(int64_t now, Presenter& p)
                 if (id[i] >= kNpArt0 && id[i] < kNpArt0 + kNpArts && (in_wait || !np_.held_other(id[i], ver[i])))
                     backend_.master_warm(np_rest_src_, id[i], ver[i], budget);
             backend_.master_warm(np_rest_src_, kTailNpBdRest, np_.rest_bd_ver(), budget);
+            if constexpr (board::kGlUpSpans > 0) {
+                uint16_t spans[NowPlaying::kFadeKeys];
+                int m = 0;
+                for (int i = 0; i < k; i++) {
+                    int key = id[i] < kNpArt0 || id[i] >= kNpArt0 + kNpArts ? backend_.painted_key(id[i]) : 0;
+                    if (key)
+                        spans[m++] = (uint16_t)key;
+                }
+                backend_.span_keys(spans, m, finger_ || (input_waiting_ && input_waiting_()));
+            }
 #endif
             tick_nones_++;
             return {};

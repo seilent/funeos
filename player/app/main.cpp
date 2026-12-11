@@ -9374,7 +9374,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             acts.push_back({at + 2900, [&app, &broken](int t) {
                                 const std::vector<std::string>& v = app.sheet_verbs();
                                 bool rows = true;
-                                for (const char* row : {"block image", "wrong artist"})
+                                for (const char* row : {"block photo", "wrong artist"})
                                     if (std::find(v.begin(), v.end(), row) == v.end()) {
                                         fprintf(stderr, "funeos: abl keys: no %s row in the key sheet\n", row);
                                         rows = false;
@@ -10101,7 +10101,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             if (how == "btback-back")
                 acts.push_back({ev + 160, [&app](int t) { app.back(t); }});
         } else if (how == "toast-on-b") {
-            acts.push_back({ev, [&app](int t) { app.shot_toast(t, "lyrics mode on", "shows on songs with synced lyrics"); }});
+            acts.push_back({ev, [&app](int t) { app.shot_toast(t, "lyrics on", "shows on songs with synced lyrics"); }});
         } else if (how == "hold-menu") {
             acts.push_back({ev + 500, [&app](int t) { app.event({Ev::PowerHoldShort, t}, t); }});
             acts.push_back({ev + 2000, [&app](int t) { app.event({Ev::PowerHold, t}, t); }});

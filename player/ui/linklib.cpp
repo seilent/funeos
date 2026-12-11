@@ -623,7 +623,7 @@ LinkResult App::link_favs_ready()
 {
     if (favs_ && favs_->failed()) {
         favs_->retry();
-        return LinkResult(proto::err::busy, kFavsUnreadable);
+        return LinkResult(proto::err::busy, "favorites not readable");
     }
     if (!favs_ || !favs_->ready())
         return LinkResult(proto::err::busy, kCardUnavailable);
@@ -642,7 +642,7 @@ LinkResult list_result(ListEdit w)
     case ListEdit::ReadOnly:
         return LinkResult(proto::err::readOnly, "card read only", "check it on a computer");
     case ListEdit::FavsUnreadable:
-        return LinkResult(proto::err::busy, kFavsUnreadable);
+        return LinkResult(proto::err::busy, "favorites not readable");
     case ListEdit::Unreadable:
         return LinkResult(proto::err::busy, "playlist not readable");
     case ListEdit::TooBig:
@@ -830,7 +830,7 @@ LinkResult App::link_action(const LinkCommand& c, int64_t now, LogBy by)
             return LinkResult{proto::err::busy, kCardUnavailable};
         if (favs_->failed()) {
             favs_->retry();
-            return LinkResult{proto::err::busy, kFavsUnreadable};
+            return LinkResult{proto::err::busy, "favorites not readable"};
         }
         bool on = false;
         list_stamp();

@@ -275,7 +275,7 @@ std::vector<std::string> svc_sheet_verbs(const SvcView& v, bool phone)
 {
     std::vector<std::string> out;
     if (v.stopped && !v.prefs_bad)
-        out.push_back("restart service");
+        out.push_back("restart app");
     else if (!v.logging_out && !v.prefs_bad && (v.can_login || v.signed_in == 1))
         out.push_back(v.signed_in == 1 ? "sign out" : "sign in");
     if (phone && !v.prefs_bad)
@@ -284,7 +284,7 @@ std::vector<std::string> svc_sheet_verbs(const SvcView& v, bool phone)
         for (const SvcSettingView& st : v.settings)
             out.push_back(st.label);
     if (svc_dl_row(v))
-        out.push_back("remove all");
+        out.push_back("remove downloads");
     if (v.prefs_bad)
         out.push_back("reset settings");
     out.push_back("clear data");
@@ -339,7 +339,7 @@ void svc_dl_items(uint32_t flags, std::vector<std::string>& out)
 bool svc_dl_verb(const std::string& v)
 {
     return v == "download" || v == "retry download" || v == "download again" || v == "cancel download" ||
-           v == "remove download" || v == "remove";
+           v == "remove download" || v == "remove downloads";
 }
 
 const SvcSettingView* svc_setting(const SvcView& v, const std::string& key)
@@ -5832,7 +5832,7 @@ void App::apps_open(const AppsRow& r, int64_t now)
         return;
     }
     if (r.pages && !prefs().streaming) {
-        toast_.show(now, "streaming is off", "connect > streaming");
+        toast_.show(now, "streaming off", "connect > streaming");
         return;
     }
     if (r.pages) {
@@ -6103,7 +6103,7 @@ void App::svc_note(const SvcNote& n, int64_t now)
         if (n.keys == SvcKeysImport::Saved)
             toast_.show(now, lower(v ? v->name : n.id), c + (n.n == 1 ? " key saved" : " keys saved"));
         else if (n.keys == SvcKeysImport::Bad)
-            toast_.show(now, n.id + ".txt", "line " + c + " not read");
+            toast_.show(now, n.id + ".txt", "line " + c + " unreadable");
         else
             toast_.show(now, n.id + ".txt", "keys not saved");
         return;
@@ -6792,7 +6792,7 @@ void App::svc_sheet_pick(int i, int64_t now)
     }
     const std::string verb = sheet_verbs_[(size_t)i];
     const std::string key = i < (int)svc_keys_.size() ? svc_keys_[(size_t)i] : "";
-    if (key.empty() && verb == "restart service") {
+    if (key.empty() && verb == "restart app") {
         if (apps_send_)
             apps_send_->restart(v->id);
         close_overlay(now);
@@ -6804,7 +6804,7 @@ void App::svc_sheet_pick(int i, int64_t now)
             over_moving_ = over_closing_ = false;
             full_redraw("svc_sheet_pick");
             signout_card_ = sys_ ? sys_->card_id() : "";
-            apps_ask("sign out?", {"downloads on this card are removed"}, kYes, kNo, DialogKind::SvcSignOut, false, now);
+            apps_ask("sign out?", {"you lose the downloads on this card"}, kYes, kNo, DialogKind::SvcSignOut, false, now);
             return;
         }
         const std::string id = v->id;
@@ -6813,7 +6813,7 @@ void App::svc_sheet_pick(int i, int64_t now)
         return;
     }
     if (key.empty() && (verb == "sign in" || verb == "sign in on phone" || verb == "clear data" ||
-                        verb == "remove all" || verb == "reset settings")) {
+                        verb == "remove downloads" || verb == "reset settings")) {
         over_ = Over::None;
         over_moving_ = over_closing_ = false;
         full_redraw("svc_sheet_pick");
@@ -6823,7 +6823,7 @@ void App::svc_sheet_pick(int i, int64_t now)
         } else if (verb == "reset settings") {
             stream_target_ = v->id;
             svc_name_ask(DialogKind::SvcReset, "reset settings?", v->name, kYes, kNo, now);
-        } else if (verb == "remove all") {
+        } else if (verb == "remove downloads") {
             svc_name_ask(DialogKind::SvcRemove, "remove downloads?", v->name, kYes, kNo, now);
         } else {
             svc_login_.open(*v, now, verb == "sign in on phone" && svc_sheet_phone(*v));
@@ -9038,7 +9038,7 @@ bool App::lyrics_toggle_key(int64_t now, bool hold)
             set_lyrics_want(on, now);
         }
         if (was == LyricsForm::Normal && lyrics_form() == LyricsForm::Normal)
-            toast_.show(now, on ? "lyrics mode on" : "lyrics mode off", "");
+            toast_.show(now, on ? "lyrics on" : "lyrics off", "");
         return true;
     }
     bool want = !prefs().lyrics_mode, toast = false;
@@ -9056,7 +9056,7 @@ bool App::lyrics_toggle_key(int64_t now, bool hold)
         lyr_hand_track_ = lyrics_timed() ? kNone : lyrics_.track;
         want = true;
     } else {
-        toast_.show(now, want ? "lyrics mode on" : "lyrics mode off", "");
+        toast_.show(now, want ? "lyrics on" : "lyrics off", "");
         toast = true;
     }
     if (!hold) {
@@ -9122,7 +9122,7 @@ void App::undo_lyrics()
 {
     lyr_hand_track_ = lyr_hold_hand_;
     if (lyr_hold_toast_) {
-        if (toast_.artist().compare(0, 11, "lyrics mode") == 0)
+        if (toast_.artist() == "lyrics on" || toast_.artist() == "lyrics off")
             toast_.hide();
     } else {
         np_.set_lyrics_mode(!np_.lyrics_mode());
@@ -9264,7 +9264,7 @@ void App::auto_notice(int64_t now)
     if (p.minor_updates)
         return;
     fw_dialog(DialogKind::AutoNotice, "auto update", {"", ""}, "turn on", "not now", nullptr, now);
-    menu_.notes({"player updates can install by themselves at idle", "settings > system > about > update firmware"},
+    menu_.notes({"install player updates when not in use", "settings > system > about > update firmware"},
                 {false, false});
 }
 
@@ -9450,7 +9450,7 @@ void App::pl_end(FwQuiet q, const std::string& name, const std::string& pin, int
             return;
         }
         if (w == "battery")
-            note("battery under " + std::to_string(update_battery_min()) + "%", "charge or plug in first");
+            note("battery under " + std::to_string(update_battery_min()) + "%", "plug it in first");
         else
             note(t + " not installed",
                  w == "busy" ? "another install was running" : fw_pl_why(w.empty() ? "rescue" : w, ""));
@@ -9499,14 +9499,14 @@ void App::pl_done(const PlDone& d, int64_t now)
         break;
     case PlJob::Image:
         if (!d.ok) {
-            toast_.show(now, "update failed", base_of(m.name) + " did not check");
+            toast_.show(now, "update failed", base_of(m.name) + " failed the check");
         } else if (m.lines_bad || fw_name(m.version, "", "") != m.version) {
             toast_.show(now, m.title + " not installed", "file damaged");
         } else if (d.list.k_bad) {
             toast_.show(now, "the known good copy is damaged", "");
         } else if (d.list.update && d.list.record) {
-            toast_.show(now, "update.upt blocks flashing",
-                        d.list.update_ours ? "move it aside in recovery firmware" : "remove it on a computer");
+            toast_.show(now, "update.upt in the way",
+                        d.list.update_ours ? "move it aside in recovery" : "remove it on a computer");
         } else {
             pl_prompt_ = m;
             pl_list_ = d.list;
@@ -10690,7 +10690,7 @@ bool App::open_leave(UsbLeave why, int64_t now)
     if (!page_settled() || over_ != Over::None)
         return false;
     leave_why_ = why;
-    open_dialog(DialogKind::Leave, "leave storage?", {kYes, kNo}, 1, now);
+    open_dialog(DialogKind::Leave, "leave usb storage?", {kYes, kNo}, 1, now);
     return true;
 }
 
@@ -10710,11 +10710,11 @@ void App::power_off_item(int64_t now)
 void App::power_suspend(int64_t now)
 {
     if (!sleep_facts_.ride && bt_link_holds()) {
-        toast_.show(now, "bluetooth connected", "disconnect to suspend");
+        toast_.show(now, "bluetooth connected", "disconnect first");
     } else if (!sleep_facts_.ride && bt_holds_sleep()) {
-        toast_.show(now, "bluetooth playing", "pause to suspend");
+        toast_.show(now, "bluetooth playing", "pause first");
     } else if (route_holds_sleep()) {
-        toast_.show(now, "headphones in", "unplug to suspend");
+        toast_.show(now, "jack in use", "unplug first");
     } else if (board::kSleep && sleep_facts_.flag) {
         screen_off(now);
         menu_sleep_ = off_;
@@ -10888,7 +10888,7 @@ void App::run_list_rename(const std::string& name, int64_t now)
     std::string id = list_rename_card_;
     std::function<std::string()> cid = sys_ ? sys_->card_cid() : nullptr;
     if (pled_.rename(from, name, [id, cid] { return !cid || cid() == id; }, to, LogBy::Unit) < 0) {
-        toast_.show(now, "playlist not readable", was);
+        toast_.show(now, "playlist unreadable", was);
         return;
     }
     repoint_list(from, to, name, now);
@@ -11051,7 +11051,7 @@ static const char* web_cause(uint8_t code, const std::string& text)
     if (text == "mtp")
         return "mtp on";
     if (text == "cardfw")
-        return "card being written";
+        return "card busy";
     if (code == proto::err::busy && (text == "card" || text == "hold"))
         return kCardUnavailable;
     if (code == proto::err::busy && text == "queued")
@@ -11388,7 +11388,7 @@ void App::dialog_accept(int64_t now)
 #ifdef FD_BOARD_A105
     } else if (item == "erase and restore") {
         if (restore_ && !restore_())
-            toast_.show(now, "battery under " + std::to_string(update_battery_min()) + "%", "charge or plug in first");
+            toast_.show(now, "battery under " + std::to_string(update_battery_min()) + "%", "plug it in first");
 #endif
     } else if (item == "cancel" && dialog_ == DialogKind::Usb) {
         if (sys_)
@@ -11399,11 +11399,11 @@ void App::dialog_accept(int64_t now)
 void App::show_note(SdNote n, int64_t now)
 {
     static const char* kNote[][2] = {{"storage busy", "close what uses the card"},
-                                     {"no card", "insert an sd card"},
-                                     {"card error", "the card did not mount"},
-                                     {"eject on the host first", "the card stays in storage"},
-                                     {"storage failed", "the card stays on the player"},
-                                     {"formatted", ""},
+                                     {"no card", "insert a card"},
+                                     {"card error", "card unreadable"},
+                                     {"eject on the computer first", "still in usb storage"},
+                                     {"usb storage did not start", ""},
+                                     {"card formatted", ""},
                                      {"formatting failed", ""},
                                      {"card read only", "check it on a computer"},
                                      {"card has errors", "check it on a computer"},
@@ -11411,7 +11411,7 @@ void App::show_note(SdNote n, int64_t now)
                                      {"card not checked", "check it on a computer"},
                                      {"card repaired", "no errors"}};
     if (n == SdNote::RepairBattery) {
-        toast_.show(now, "battery under " + std::to_string(update_battery_min()) + "%", "charge or plug in first");
+        toast_.show(now, "battery under " + std::to_string(update_battery_min()) + "%", "plug it in first");
         return;
     }
     if (n == SdNote::MtpUnavailable) {
@@ -11420,9 +11420,9 @@ void App::show_note(SdNote n, int64_t now)
     }
     if (n == SdNote::FormatUnitFull || n == SdNote::FormatUnitReadOnly || n == SdNote::FormatCapped) {
         toast_.show(now, "formatting failed",
-                    n == SdNote::FormatUnitFull       ? "unit storage full"
-                    : n == SdNote::FormatUnitReadOnly ? "unit storage read only"
-                                                      : "too many formats not finished");
+                    n == SdNote::FormatUnitFull       ? "internal storage full"
+                    : n == SdNote::FormatUnitReadOnly ? "internal storage read only"
+                                                      : "4 other cards still need formatting");
         return;
     }
     if (n == SdNote::FormatUnfinished) {
@@ -11495,8 +11495,8 @@ void App::sys_event(const SysEvent& e, int64_t now)
             if (m.package)
                 m.running = pkg_ && m.version == version_;
         if (fw_list_.update && fw_list_.record) {
-            toast_.show(now, "update.upt blocks flashing",
-                        fw_list_.update_ours ? "move it aside in recovery firmware" : "remove it on a computer");
+            toast_.show(now, "update.upt in the way",
+                        fw_list_.update_ours ? "move it aside in recovery" : "remove it on a computer");
             auto image = [](const FwImage& m) { return !m.package; };
             fw_list_.rows.erase(std::remove_if(fw_list_.rows.begin(), fw_list_.rows.end(), image), fw_list_.rows.end());
         }
@@ -11514,13 +11514,12 @@ void App::sys_event(const SysEvent& e, int64_t now)
             }
             std::string pin = e.img.pin_version.empty() ? "not for this firmware" : "for fune " + e.img.pin_version;
             if (e.upt.why != "cancelled" && w == "battery")
-                toast_.show(now, "battery under " + std::to_string(update_battery_min()) + "%",
-                            "charge or plug in first");
+                toast_.show(now, "battery under " + std::to_string(update_battery_min()) + "%", "plug it in first");
             else
                 toast_.show(now, e.img.title + " not installed",
                             e.upt.why != "cancelled" ? fw_pl_why(w, pin)
                             : board::kPlayerKeepData ? fw_pl_why("busy", "")
-                                                     : "the card was busy, pick it again");
+                                                     : "card busy, pick it again");
             if (e.upt.why != "cancelled" && w != "battery" && w != "space" && w != "fit" && w != "bound" &&
                 w != "busy" && w != "changed" && fw_pl_why(w, "") != fw_pl_why("file", "")) {
                 go_bad_size_ = e.img.size;
@@ -11531,13 +11530,13 @@ void App::sys_event(const SysEvent& e, int64_t now)
         }
         if (e.img.package && !e.ok) {
             toast_.show(now, e.img.title + " not installed",
-                        e.upt.why == "cancelled" ? "the card was busy, pick it again"
+                        e.upt.why == "cancelled" ? "card busy, pick it again"
                                                  : fw_pl_why(e.img.word, "for fune " + e.img.pin_version));
             break;
         }
         if (!e.ok || e.img.lines_bad || (fw_keep_ && (e.img.damaged || e.img.cls != FwClass::Signed))) {
             toast_.show(now, e.img.title + (fw_keep_ ? " not kept" : " not installed"),
-                        e.upt.why == "cancelled" ? "the card was busy, pick it again" : "file damaged");
+                        e.upt.why == "cancelled" ? "card busy, pick it again" : "file damaged");
             break;
         }
         fw_pick_ = e.img;
@@ -11569,9 +11568,9 @@ void App::sys_event(const SysEvent& e, int64_t now)
         else if (e.update == UpdateNote::Missing)
             toast_.show(now, "no update", std::string("put ") + board::kUpdateFile + " on the card");
         else if (e.update == UpdateNote::Bad)
-            toast_.show(now, "update failed", std::string(board::kUpdateFile) + " did not check");
+            toast_.show(now, "update failed", std::string(board::kUpdateFile) + " failed the check");
         else
-            toast_.show(now, "battery under " + std::to_string(update_battery_min()) + "%", "charge or plug in first");
+            toast_.show(now, "battery under " + std::to_string(update_battery_min()) + "%", "plug it in first");
         break;
     }
     case SysEvent::VendorFailed:
@@ -16075,7 +16074,7 @@ static std::string trash_words(const WebTrash& t)
 
 static std::string erasing_words(uint32_t gone)
 {
-    return "erasing " + count_label(gone, "file", "files") + " when playback pauses";
+    return "erasing " + count_label(gone, "file", "files") + " when paused";
 }
 
 static std::string erasing_count(uint32_t gone) { return "erasing " + std::to_string(gone); }
@@ -16097,7 +16096,7 @@ std::string App::web_trash_value() const
     if (sys_ && sys_->card_unfinished())
         return "format not finished";
     if (sys_ && sys_->formatting())
-        return "card format";
+        return "formatting";
     if (link_card_busy())
         return "not ready";
     const WebTrash& t = web_m_.trash;
@@ -16122,7 +16121,7 @@ std::string App::web_card_value() const
     if (web_m_.trash.gone && web_card())
         parts.push_back(erasing_count(web_m_.trash.gone));
     if (web_m_.data_low)
-        parts.push_back("data low");
+        parts.push_back("internal storage low");
     return joined(parts);
 }
 
@@ -16266,7 +16265,7 @@ std::string App::web_address() const
         return a;
     const WifiModel& m = wifi_page_.model();
     if (sys_ && sys_->formatting())
-        return "card format";
+        return "formatting";
     if (m.saved_count == 0)
         return "join a network";
     if (m.lost)
@@ -16276,7 +16275,7 @@ std::string App::web_address() const
     if (m.connected && !m.ip.empty())
         return a.empty() ? "starting" : a;
     if (m.connected)
-        return m.no_address ? "no address" : "starting";
+        return m.no_address ? "no ip address" : "starting";
     return "not connected";
 }
 
@@ -16356,7 +16355,7 @@ void App::web_changing(const std::string& label, int64_t now)
 void App::web_data_low(int64_t now)
 {
     if (!off_)
-        toast_.show(now, "web ui", "data low");
+        toast_.show(now, "web ui", "internal storage low");
 }
 
 void App::web_trash_note(const char* what, uint8_t code, const std::string& text, int64_t now)
@@ -16371,14 +16370,14 @@ void App::web_rows()
     std::vector<LedPage::LRow> r;
     size_t n = web_m_.browsers.size();
     int c = web_m_.sessions;
-    const std::vector<std::string> address = {"starting",      "no address",  "not connected", "unavailable",
-                                              "join a network", "card format", "port 80 busy"};
+    const std::vector<std::string> address = {"starting",      "no ip address", "not connected", "unavailable",
+                                              "join a network", "formatting",    "port 80 busy"};
     const std::vector<std::string> pair = {"waiting for browser", "unavailable"};
-    const std::vector<std::string> account = {"no account", "not ready", "no account, logins slowed",
+    const std::vector<std::string> account = {"no account", "not ready", "no account, too many tries",
                                               "no account, not saved"};
     const std::vector<std::string> browsers = {"none", "not ready", "8 remembered"};
     std::string user = !web_m_.ready ? "not ready" : web_m_.user.empty() ? "no account" : web_m_.user;
-    std::string suffix = std::string(web_m_.ready && web_m_.slowed ? ", logins slowed" : "") +
+    std::string suffix = std::string(web_m_.ready && web_m_.slowed ? ", too many tries" : "") +
                          (web_m_.ready && web_m_.unsaved ? ", not saved" : "");
     std::vector<std::string> values = {
         web_address(),
@@ -16406,9 +16405,10 @@ void App::web_rows()
     row(K::WebBrowsers, "browsers", values[3], browsers);
     row(K::WebConnected, "connected", values[4], {"4 browsers, playing in browser"});
     std::string count = erasing_count(kWebFitCount);
-    std::vector<std::string> changes = {"none", "4 browsers, data low", "in browser, " + count + ", data low",
+    std::vector<std::string> changes = {"none", "4 browsers, internal storage low",
+                                        "in browser, " + count + ", internal storage low",
                                         std::string((size_t)proto::webLabelMaxBytes, 'w') + ", " + count +
-                                            ", data low"};
+                                            ", internal storage low"};
     std::string label = web_m_.changes.size() == 1 ? web_m_.changes[0].label : "";
     if (label.empty())
         row(K::WebChanges, "card changes", values[5], changes);
@@ -16419,7 +16419,7 @@ void App::web_rows()
     files.files = kWebFitCount;
     files.bytes = kWebFitBytes;
     row(K::WebTrash, "trash", values[6],
-        {"none", "no card", "format not finished", "card format", "not ready", trash_words(folders),
+        {"none", "no card", "format not finished", "formatting", "not ready", trash_words(folders),
          trash_words(files) + ", " + count});
     web_page_.set_rows(r, now_);
 }
@@ -16682,7 +16682,7 @@ void App::open_web_info(int64_t now)
         return;
     sheet_ = SheetTarget{};
     sheet_.info = sheet_.web = true;
-    sheet_.title = "logins slowed";
+    sheet_.title = "too many tries";
     sheet_verbs_ = {std::to_string(web_m_.tries) + " tries in " + std::to_string(kWebCapWindowMs / 60000) + " min"};
     sheet_verbs_.insert(sheet_verbs_.end(), web_m_.ips.begin(), web_m_.ips.end());
     sheet_verbs_.push_back("next login in " + std::to_string((web_m_.wait + 59999) / 60000) + " min");
@@ -16748,7 +16748,7 @@ void App::open_web_changes(int64_t now)
         }
     }
     if (web_m_.data_low)
-        add("", "data low", false);
+        add("", "internal storage low", false);
     sheet_path_row_ = -1;
     int first = menu_.first();
     ThumbFade fade = menu_.thumb_fade();
@@ -17133,7 +17133,7 @@ SettingsInfo App::settings_info() const
     i.scrob_parked = scrob_parked_ != 0;
     for (const SvcView& v : svc_views_)
         i.services.push_back({v.id, v.name.empty() ? v.id : v.name,
-                              v.prefs_bad                      ? "settings not read"
+                              v.prefs_bad                      ? "settings unreadable"
                               : v.signed_in != 1 && v.can_login ? "not signed in"
                               : v.signed_in != 1               ? ""
                               : v.account.empty()              ? "signed in"
@@ -17270,7 +17270,7 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         power_suspend(now);
         return;
     case SettingsPage::Act::PowerRecovery:
-        open_dialog(DialogKind::Recovery, "quit to recovery?", {kYes, kNo}, 1, now);
+        open_dialog(DialogKind::Recovery, "open recovery?", {kYes, kNo}, 1, now);
         return;
     case SettingsPage::Act::ExportSettings:
         export_settings(now);
@@ -17326,7 +17326,7 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
             return;
         format_mounted_ = sys_->mounted();
         format_card_ = sys_->card_id();
-        open_dialog(DialogKind::Check, "check micro sd card?", {kYes, kNo}, 1, now);
+        open_dialog(DialogKind::Check, "check card?", {kYes, kNo}, 1, now);
         return;
     case SettingsPage::Act::Format:
         if (!sys_ || !sys_->formattable())
@@ -17338,7 +17338,7 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         if (*board::kMkfsExfat)
             open_format_sheet(format_large_ ? FormatFs::Exfat : sys_->card_fs(), now);
         else if (format_large_)
-            open_dialog(DialogKind::Format, "too large", {"keep card"}, 0, now);
+            open_dialog(DialogKind::Format, "card too large to format", {"close"}, 0, now);
         else
             format_confirm(now);
         return;
@@ -17355,7 +17355,7 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
     case SettingsPage::Act::RestoreAndroid:
         if (!restore_)
             return;
-        open_dialog(DialogKind::Restore, "erases funeos data", {"erase and restore", "cancel"}, 1, now);
+        open_dialog(DialogKind::Restore, "erase fune data?", {"erase and restore", "cancel"}, 1, now);
         return;
     case SettingsPage::Act::PowerReboot:
         open_reboot_sheet(now);
@@ -17767,7 +17767,7 @@ void App::update_start(int64_t now)
     if (!guard)
         return;
     fprintf(stderr, "funeos: update refused, %s\n", guard);
-    toast_.show(now, "update firmware", "the card was busy, try again");
+    toast_.show(now, "update firmware", "card busy, try again");
 }
 
 const FwImage* App::fw_keep_item() const
@@ -17838,7 +17838,7 @@ void App::fw_dialog(DialogKind kind, const std::string& title, std::pair<std::st
 void App::fw_ask(const FwImage& m, bool keep, int64_t now)
 {
     if (keep) {
-        fw_dialog(DialogKind::FwKeep, "keep as known good?", {"recovery puts it back if a later version fails", ""},
+        fw_dialog(DialogKind::FwKeep, "keep as known good?", {"recovery can put it back if a later version fails", ""},
                   kYes, kNo, nullptr, now);
         return;
     }
@@ -17920,7 +17920,7 @@ void App::go_check(int64_t now)
         return;
     go_checking_ = upd_hold_ = false;
     toast_.show(now, go_img_.title + " not installed",
-                board::kPlayerKeepData ? fw_pl_why("busy", "") : "the card was busy, pick it again");
+                board::kPlayerKeepData ? fw_pl_why("busy", "") : "card busy, pick it again");
 }
 
 void App::go_yes(int64_t now)
@@ -17978,7 +17978,7 @@ void App::set_unit_low(bool low, int64_t now)
 {
     if (low && !low_told_) {
         low_told_ = true;
-        toast_.show(now, "unit storage low", "about > built in player frees room");
+        toast_.show(now, "internal storage low", "to free space: about > built in player");
     }
     unit_low_ = low;
 }
@@ -18065,9 +18065,9 @@ void App::open_format_sheet(FormatFs focus, int64_t now)
 void App::format_confirm(int64_t now)
 {
     open_dialog(DialogKind::Format,
-                format_mounted_           ? "format micro sd card?"
+                format_mounted_           ? "format card?"
                 : sys_->card_unfinished() ? "format card again?"
-                                          : "format unread card?",
+                                          : "format unreadable card?",
                 {kYes, kNo}, 1, now);
 }
 
@@ -18333,15 +18333,15 @@ void App::row_accept(int64_t now)
         }
         if (m->word == "pin") {
             toast_.show(now, "for fune " + m->pin_version,
-                        "this unit runs fune " + (sys_ ? fw_shown(sys_->fw_version(), sys_->fw_build(), "") : ""));
+                        "this dap has fune " + (sys_ ? fw_shown(sys_->fw_version(), sys_->fw_build(), "") : ""));
             return;
         }
         if (m->word == "older") {
-            toast_.show(now, m->title + " not installed", "older");
+            toast_.show(now, m->title + " not installed", "older than installed");
             return;
         }
         if (!sys_ || !sys_->fw_check(*m)) {
-            toast_.show(now, m->title + (keep ? " not kept" : " not installed"), "the card was busy, pick it again");
+            toast_.show(now, m->title + (keep ? " not kept" : " not installed"), "card busy, pick it again");
             return;
         }
         fw_checking_ = m->name;
@@ -18672,7 +18672,7 @@ std::string App::sys_line() const
     if (storage_settled())
         return "";
     return storage_form_ == StoreForm::Mounting     ? mount_line()
-           : storage_form_ == StoreForm::Usb        ? "the host has the card"
+           : storage_form_ == StoreForm::Usb        ? "a computer is using the card"
            : storage_form_ == StoreForm::Formatting ? "formatting"
                                                     : "working";
 }
@@ -18715,7 +18715,7 @@ int App::storage_item_base() const
 
 bool App::storage_item(Canvas& c, int ox, int oy, int a)
 {
-    return fonts_.draw(c, sz().settingsItem.style(), "leave storage", to64(tok::hubEdge) + ox * 64,
+    return fonts_.draw(c, sz().settingsItem.style(), "leave usb storage", to64(tok::hubEdge) + ox * 64,
                        storage_item_base() + oy, kWhite, alpha256(sz().settingsItem.alpha) * a / 256);
 }
 
@@ -18737,7 +18737,7 @@ Rect App::sys_row_box() const
 
 std::string App::mount_line() const
 {
-    return sys_ && sys_->card_run_record().trigger == RunTrigger::CheckCard ? "checking sd card" : "mounting sd card";
+    return sys_ && sys_->card_run_record().trigger == RunTrigger::CheckCard ? "checking card" : "reading card";
 }
 
 BandStep App::mount_step() const
@@ -18749,7 +18749,7 @@ BandStep App::mount_step() const
         return {"not answering"};
     if (r.step == RunStep::Scanning || (run_count_ && r.id == run_id_ && r.step == RunStep::Index))
         return {count_label((uint32_t)hub_.found(), "song", "songs"), true};
-    return {"mounting"};
+    return {"reading"};
 }
 
 int App::mount_fill() const
@@ -19617,7 +19617,7 @@ bool App::sheet_target(SheetTarget& t)
         t.title = svc_row_.title;
         svc_target_ = pg->id();
         if (svc_row_.kind == SvcRowKind::Node) {
-            sheet_verbs_ = {"remove"};
+            sheet_verbs_ = {"remove downloads"};
             return true;
         }
         sheet_verbs_ = {"play", "play next", "add to now playing"};
@@ -19828,9 +19828,9 @@ bool App::art_sheet(SheetTarget& t)
             const SvcView* v = svc_view(id);
             sheet_verbs_.push_back(v && !v->name.empty() ? v->name : id);
             t.lead = 1;
-            sheet_verbs_.push_back("block image");
+            sheet_verbs_.push_back("block photo");
             if (pick) {
-                sheet_verbs_.push_back("pick image");
+                sheet_verbs_.push_back("pick photo");
                 art_names_ = {e.name};
                 art_mbids_ = {""};
             }
@@ -19874,11 +19874,11 @@ bool App::art_sheet(SheetTarget& t)
             sheet_verbs_.push_back(e.credit.empty() ? from : from + ", " + e.credit);
             t.lead = 1;
         }
-        sheet_verbs_.push_back("block image");
+        sheet_verbs_.push_back("block photo");
         if (e.wrong && !tagged_mbid)
             sheet_verbs_.push_back("wrong artist");
         if (pick) {
-            sheet_verbs_.push_back("pick image");
+            sheet_verbs_.push_back("pick photo");
             art_names_ = {name};
             art_mbids_ = {mbid};
         }
@@ -19891,7 +19891,7 @@ bool App::art_sheet(SheetTarget& t)
         return false;
     art_names_ = names;
     art_mbids_ = mbids.size() == names.size() ? mbids : std::vector<std::string>(names.size());
-    sheet_verbs_.push_back("pick image");
+    sheet_verbs_.push_back("pick photo");
     t.art = true;
     t.title = trim(tagged);
     art_entry_ = ArtistEntry{};
@@ -19907,7 +19907,7 @@ void App::art_ask(uint8_t type, uint8_t cmd, const std::string& name, const std:
     bool sent = link_ && (type == proto::msg::ART_PICK ? link_->art_pick(name, mbid, now)
                                                        : link_->art_block(cmd, name, art_entry_.mbid, art_entry_.crc, now));
     if (!sent) {
-        toast_.show(now, "phone app not linked", name);
+        toast_.show(now, "phone app not connected", name);
         return;
     }
     art_ask_ = {type, cmd, name, art_entry_.crc};
@@ -19942,7 +19942,7 @@ void App::link_ask_done(const LinkAnswer& a, int64_t now)
         return;
     }
     if (a.kind == LinkAnswer::Closed)
-        text = "phone app not linked";
+        text = "phone app not connected";
     else if (a.kind == LinkAnswer::Error && a.code == e::busy)
         text = "phone busy";
     else if (pick && a.kind == LinkAnswer::Reply)
@@ -19950,11 +19950,13 @@ void App::link_ask_done(const LinkAnswer& a, int64_t now)
     else if (pick && a.kind == LinkAnswer::Error && a.code == e::refused && !said.empty())
         text = said;
     else if (!pick && a.kind == LinkAnswer::Reply)
-        text = art_ask_.cmd == proto::val::BLOCK_CMD::wrongArtist ? "marked wrong artist" : "image blocked";
+        text = art_ask_.cmd == proto::val::BLOCK_CMD::wrongArtist ? "marked wrong artist" : "photo blocked";
     else if (!pick && a.kind == LinkAnswer::Error && a.code == e::staleRev)
         text = "photo changed";
-    else if (!pick && a.kind == LinkAnswer::Error && a.code == e::refused)
-        text = "wrong artist not offered";
+    else if (!pick && a.kind == LinkAnswer::Error && a.code == e::refused) {
+        toast_.show(now, "wrong artist not available", "");
+        return;
+    }
     toast_.show(now, text, art_ask_.name);
 }
 
@@ -20008,14 +20010,14 @@ void App::open_sheet(int64_t now)
 void App::run_sheet_verb(const std::string& verb, int64_t now, bool knob)
 {
     if (sheet_.art) {
-        if (verb == "block image" && (svc_source(art_entry_.source) || unit_source(art_entry_.source))) {
+        if (verb == "block photo" && (svc_source(art_entry_.source) || unit_source(art_entry_.source))) {
             if (!bd_src_ || !bd_src_->block_svc(art_entry_.name))
                 toast_.show(now, eq_card_note(0, sys_ && sys_->card_unfinished()).first, art_entry_.name);
-        } else if (verb == "pick image" && !art_names_.empty())
+        } else if (verb == "pick photo" && !art_names_.empty())
             art_ask(proto::msg::ART_PICK, 0, art_names_[0], art_mbids_[0], now);
-        else if ((verb == "block image" || verb == "wrong artist") && !(link_ && link_->can_ask(proto::msg::ART_BLOCK)))
+        else if ((verb == "block photo" || verb == "wrong artist") && !(link_ && link_->can_ask(proto::msg::ART_BLOCK)))
             block_local(art_entry_.name, art_entry_.crc, now);
-        else if (verb == "block image" || verb == "wrong artist")
+        else if (verb == "block photo" || verb == "wrong artist")
             art_ask(proto::msg::ART_BLOCK,
                     verb == "wrong artist" ? proto::val::BLOCK_CMD::wrongArtist : proto::val::BLOCK_CMD::blockImage,
                     art_entry_.name, "", now);
@@ -21468,7 +21470,7 @@ void App::open_wifi_security(int64_t now)
     sheet_ = SheetTarget{};
     sheet_.wifi = true;
     sheet_.title = wifi_shown(wifi_page_.typed_ssid());
-    sheet_verbs_ = {"open", "password"};
+    sheet_verbs_ = {"no password", "password"};
     menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, false, -1, true);
     begin_overlay(Over::Sheet, now);
 }
@@ -21538,7 +21540,7 @@ void App::accept_menu(int64_t now, bool knob)
             open_picker(now);
             return;
         }
-        if (sheet_.art && verb == "pick image" && art_names_.size() > 1) {
+        if (sheet_.art && verb == "pick photo" && art_names_.size() > 1) {
             open_artists(now);
             return;
         }
@@ -21560,11 +21562,11 @@ void App::accept_menu(int64_t now, bool knob)
                              kNo, now);
             return;
         }
-        if (sheet_.wifi && (verb == "open" || verb == "password")) {
+        if (sheet_.wifi && (verb == "no password" || verb == "password")) {
             over_ = Over::None;
             over_moving_ = over_closing_ = false;
             full_redraw("accept_menu_2");
-            if (wifi_page_.security(verb == "open") == WifiPage::Act::Keyboard)
+            if (wifi_page_.security(verb == "no password") == WifiPage::Act::Keyboard)
                 open_keyboard(wifi_page_.keyboard(), now);
             return;
         }
@@ -21634,7 +21636,7 @@ void App::accept_menu(int64_t now, bool knob)
         }
         if (sheet_.apps && verb == "clear data" && !prefs().streaming) {
             close_overlay(now);
-            toast_.show(now, "streaming is off", "connect > streaming");
+            toast_.show(now, "streaming off", "connect > streaming");
             return;
         }
         if (sheet_.apps && (verb == "clear data" || verb == "remove app" || verb == "reset settings")) {
@@ -21655,7 +21657,7 @@ void App::accept_menu(int64_t now, bool knob)
                 plays = plays || (r.installed && r.id == apps_target_ && r.pages && at.rfind(r.id + ":", 0) == 0);
             std::vector<std::string> leads = {sheet_.title};
             if (plays)
-                leads.push_back("playback stops");
+                leads.push_back("this stops playback");
             apps_ask("remove app?", leads, kYes, kNo, DialogKind::AppRemove, false, now);
             return;
         }
@@ -22380,7 +22382,7 @@ bool App::list_refused(ListEdit w, const std::string& name, int64_t now)
     else if (w == ListEdit::FavsUnreadable)
         toast_.show(now, kFavsUnreadable, "");
     else if (w == ListEdit::Unreadable)
-        toast_.show(now, "playlist not readable", name);
+        toast_.show(now, "playlist unreadable", name);
     return w != ListEdit::Ok;
 }
 
@@ -23094,7 +23096,7 @@ void App::open_np_keys(int64_t now)
     SheetTarget a;
     if (art_sheet(a))
         for (const std::string& v : sheet_verbs_)
-            if (v == "block image" || v == "wrong artist")
+            if (v == "block photo" || v == "wrong artist")
                 art.push_back(v);
     std::shared_ptr<const Snapshot> lib = player_->library();
     uint32_t track = np_.shown_track();
@@ -23155,7 +23157,7 @@ void App::np_key_verb(const std::string& verb, int64_t now)
         close_overlay(now);
         return;
     }
-    if (verb == "block image" || verb == "wrong artist") {
+    if (verb == "block photo" || verb == "wrong artist") {
         sheet_.art = true;
         run_sheet_verb(verb, now, false);
         close_overlay(now);
@@ -23290,7 +23292,7 @@ std::vector<AdjustHud::Col> App::adjust_cols(std::string& line1, std::string& li
         q->value_of(r, v);
         c.push_back({eq_entry_text(EqField::Gain, v), pre ? "preamp db" : "gain db", !eq_at_end(EqField::Gain, pre, v, 1),
                      !eq_at_end(EqField::Gain, pre, v, -1)});
-        line1 = std::string(q->stage() ? "correction eq " : "eq ") + (q->output() % kEqOutputs ? "bluetooth" : "headphones");
+        line1 = std::string(q->stage() ? "correction eq " : "eq ") + (q->output() % kEqOutputs ? "bluetooth" : "jack");
         line2 = pre && !q->peak_line().empty() ? q->peak_line() : r.title + " " + r.value;
         return c;
     }
@@ -25362,7 +25364,7 @@ void App::handle(Event e, int64_t now)
             break;
         case BtPage::Act::NoPhone:
             if (bt_.last_phone.empty())
-                toast_.show(now, "bluetooth", "connect from your device");
+                toast_.show(now, "bluetooth", "connect from your phone");
             else
                 bt_post(BtCommand::PhoneSelect, bt_.last_phone);
             break;
@@ -26618,7 +26620,7 @@ void App::wifi_model(const WifiModel& m, int64_t now)
         if (m.txt == WifiImport::Saved)
             toast_.show(now, "wi-fi", n + (m.txt_n == 1 ? " network saved" : " networks saved"));
         else if (m.txt == WifiImport::Bad)
-            toast_.show(now, "wifi.txt", "line " + n + " not read");
+            toast_.show(now, "wifi.txt", "line " + n + " unreadable");
         else
             toast_.show(now, "wifi.txt", "networks not saved");
     }
@@ -27392,12 +27394,12 @@ void App::tick_at(int64_t now)
         sig::LeftLine l;
         std::string left = pkg_ ? version_ : sys_ && sys_->pl_left(l) ? l.version : "";
         fw_dialog(DialogKind::GoBack, "go back?",
-                  {"fune " + go_img_.version + " runs again", left.empty() ? "" : "fune " + left + " skipped"},
+                  {"back to fune " + go_img_.version, left.empty() ? "" : "fune " + left + " skipped"},
                   kYes, kNo, nullptr, now);
     }
     if (builtin_ask_ && !off_ && !po_ && over_ == Over::None && page_settled()) {
         builtin_ask_ = false;
-        fw_dialog(DialogKind::BuiltIn, "use the built in player?", {"fune " + version_ + " is removed", ""},
+        fw_dialog(DialogKind::BuiltIn, "use the built in player?", {"this removes fune " + version_, ""},
                   kYes, kNo, nullptr, now);
     }
     bool pushed = upt_ready_ && !kbd_.active() && !rescue_;
@@ -27864,7 +27866,7 @@ void App::backdrop_tick(int64_t now)
     bd_src_->set_bt_playing((phone || bt_sending_) && (phone ? phone_view_.playing() : player_ && player_->playing()));
     for (BanDone ban; bd_src_->take_ban(ban);)
         toast_.show(now,
-                    ban.code == PushCode::Ok         ? "image blocked"
+                    ban.code == PushCode::Ok         ? "photo blocked"
                     : ban.code == PushCode::NotFound ? "photo changed"
                     : ban.err == ENOSPC              ? "card full"
                                                      : eq_card_note(ban.err, sys_ && sys_->card_unfinished()).first,
@@ -44849,7 +44851,7 @@ void App::post_output()
     if (!on && !audio_off() && jack_detect_ && bt_.role == BtRole::Headphones)
         for (const BtDevice& d : bt_.devices)
             if (d.connected && bt_sink(d)) {
-                toast_.show(now_, d.alias.empty() ? d.address : d.alias, "headphones in");
+                toast_.show(now_, d.alias.empty() ? d.address : d.alias, "jack in use");
                 break;
             }
     BtCommand c;
@@ -49794,7 +49796,7 @@ bool App::phone_key(const Event& e)
         if (!rx)
             return keys;
         if (!off_)
-            toast_.show(now_, phone_.connected ? phone_.name : "bluetooth", "connect from your device");
+            toast_.show(now_, phone_.connected ? phone_.name : "bluetooth", "connect from your phone");
         return true;
     }
     if (bt_.switching) {
@@ -50334,7 +50336,7 @@ void App::bt_event(const BtEvent& e, int64_t now)
         !in_stack(PageId::CompanionPair)) {
         bool paired = e.type == BtEvent::Paired;
         if (!off_)
-            toast_.show(now, bt_name(e.path), paired ? "paired" : e.value.empty() ? "pair failed" : e.value);
+            toast_.show(now, bt_name(e.path), paired ? "paired" : e.value.empty() ? "could not pair" : e.value);
         if (paired || pair_watch_ == e.path)
             pair_watch_ = paired ? e.path : "";
         if (paired && e.headset)
@@ -50365,7 +50367,7 @@ void App::bt_event(const BtEvent& e, int64_t now)
         }
         const BtDevice* d = bt_device(bt_, e.path);
         if (!off_)
-            toast_.show(now, "phone app", d ? (d->alias.empty() ? d->address : d->alias) : bt_address(e.path));
+            toast_.show(now, "phone app paired", d ? (d->alias.empty() ? d->address : d->alias) : bt_address(e.path));
         return;
     }
     if (e.type == BtEvent::Volume) {
@@ -50386,7 +50388,7 @@ void App::bt_event(const BtEvent& e, int64_t now)
     const BtDevice* d = bt_device(bt_, e.path);
     std::string name = d ? (d->alias.empty() ? d->address : d->alias) : bt_address(e.path);
     if (e.type == BtEvent::PhoneWaits)
-        toast_.show(now, name, "connect from your device");
+        toast_.show(now, name, "connect from your phone");
     else if (e.type == BtEvent::CodeNeeded)
         toast_.show(now, name, "use pair phone app");
     else if (e.type == BtEvent::PickAgain)
@@ -50396,7 +50398,7 @@ void App::bt_event(const BtEvent& e, int64_t now)
     else if (e.type == BtEvent::AudioFailed)
         toast_.show(now, name, "audio failed");
     else
-        toast_.show(now, name, bt_.role == BtRole::Receiver ? "use the transmitter pivot" : "use the receiver pivot");
+        toast_.show(now, name, bt_.role == BtRole::Receiver ? "switch to transmitter mode" : "switch to receiver mode");
 }
 
 void App::pair_link(int64_t now)
@@ -50449,7 +50451,7 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
             close_overlay(now);
         if ((e.value == "cancelled" || waiting) && !off_)
             toast_.show(now, pair_name_.empty() ? bt_address(e.path) : pair_name_,
-                        e.value == "cancelled" && pair_kind_ != BtAsk::Pin ? "did not confirm" : "pair failed");
+                        e.value == "cancelled" && pair_kind_ != BtAsk::Pin ? "did not confirm" : "could not pair");
         return;
     }
     pair_cancel_ = false;
@@ -50465,7 +50467,7 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
         if (bt_send_)
             bt_send_->post(c);
         if (!off_ && prefs().bt_radio)
-            toast_.show(now, e.window == BtWindow::Companion ? "phone app" : "bluetooth", "pairing refused");
+            toast_.show(now, e.window == BtWindow::Companion ? "phone app" : "bluetooth", "busy, try again");
         return;
     }
     pair_token_ = e.token;
@@ -50518,7 +50520,7 @@ void App::open_pin_entry(int64_t now)
     if (storage_) {
         pair_answer(false);
         if (!off_)
-            toast_.show(now, "bluetooth", "pairing refused");
+            toast_.show(now, "bluetooth", "busy, try again");
         return;
     }
     KbRequest r;
@@ -50545,9 +50547,9 @@ void App::open_pin_show(int64_t now)
     snprintf(t, sizeof t, "code %06u", pair_passkey_);
     pair_title_ = t;
     if (pair_name_.empty())
-        open_dialog(DialogKind::PairCode, pair_title_.c_str(), {"keep unpaired"}, 0, now);
+        open_dialog(DialogKind::PairCode, pair_title_.c_str(), {"cancel"}, 0, now);
     else
-        open_dialog(DialogKind::PairCode, pair_title_.c_str(), {pair_name_, "keep unpaired"}, 1, now, 1);
+        open_dialog(DialogKind::PairCode, pair_title_.c_str(), {pair_name_, "cancel"}, 1, now, 1);
 }
 
 void App::pin_close(int64_t now)
@@ -50598,7 +50600,7 @@ void App::pair_window(bool ring, int64_t now)
         return;
     }
     pair_ask_ring_ = ring;
-    open_dialog(DialogKind::PairAsk, "brief audio gaps, pair?", {kYes, kNo}, 1, now);
+    open_dialog(DialogKind::PairAsk, "audio may cut out, pair?", {kYes, kNo}, 1, now);
 }
 
 void App::pair_start(bool ring, int64_t now)
@@ -50635,13 +50637,13 @@ void App::open_pair_code(int64_t now)
             open_dialog(DialogKind::PairCode, pair_title_.c_str(), {kYes, kNo}, 1, now, 0, {}, {}, true);
             return;
         }
-        pair_title_ = pair_replaces_ ? "replace pairing?" : "pair new device?";
+        pair_title_ = pair_replaces_ ? "pair again?" : "pair new device?";
         svc_name_ask(DialogKind::PairCode, pair_title_.c_str(), pair_name_.empty() ? bt_address(pair_path_) : pair_name_,
                      kYes, kNo, now);
         return;
     }
     char t[32];
-    snprintf(t, sizeof t, "pair code %06u?", pair_passkey_);
+    snprintf(t, sizeof t, "pair with code %06u?", pair_passkey_);
     pair_title_ = t;
     if (!pair_name_.empty())
         open_dialog(DialogKind::PairCode, pair_title_.c_str(), {pair_name_, kYes, kNo}, 2, now, 1);
@@ -50808,7 +50810,7 @@ void App::link_live(const std::string& device, bool quiet, int64_t now)
         link_name_ = bt_name(device);
     if (off_ || in_stack(PageId::CompanionPair) || quiet || (device.empty() && !prefs().bt_radio))
         return;
-    toast_.show(now, device.empty() ? "phone app not linked" : "phone app linked", link_name_);
+    toast_.show(now, device.empty() ? "phone app disconnected" : "phone app connected", link_name_);
 }
 
 const PhoneArt* App::link_phone_art() const

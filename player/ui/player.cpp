@@ -909,6 +909,7 @@ bool Player::restore(Resume mode)
     }
     start_drop("new");
     session_.restore(std::move(st), true);
+    queue_gone_ = false;
     if (mode == Resume::Position && !restore_book(saved)) {
         art_restore(false);
         return false;
@@ -951,6 +952,8 @@ void Player::attach_card(const std::string& dir, bool adopted)
             save_state();
         }
         drop_paths();
+        if (!card_.empty() && q_.empty())
+            save_queue();
         stashed_ = false;
         if (!q_.empty()) {
             bool from_book = book_queue();
@@ -975,6 +978,7 @@ void Player::attach_card(const std::string& dir, bool adopted)
         idx_miss_.clear();
         card_ = dir;
         queue_saved_ = false;
+        queue_gone_ = false;
         if (marks_)
             save_ = std::max(save_, marks_->books_save());
     }
@@ -1036,6 +1040,7 @@ void Player::restore_spot(fa::PlayState st)
     save_ = std::max({save_, saved, marks_ ? marks_->books_save() : 0u});
     start_drop("new");
     session_.restore(std::move(st), true);
+    queue_gone_ = false;
     if (mode == Resume::Position && !restore_book(saved)) {
         restore_open_ = false;
         art_restore(false);
@@ -2548,6 +2553,8 @@ bool Player::remove_at(uint32_t slot)
     uint32_t row = q_.row_at(slot);
     if (!q_.remove_slot(slot))
         return false;
+    if (q_.empty())
+        queue_gone_ = true;
     if (row < rows_.size())
         rows_.erase(rows_.begin() + row);
     if (eng_)
@@ -2599,6 +2606,8 @@ void Player::drop_tracks(const std::vector<uint32_t>& tracks, const std::vector<
     }
     if (!gone)
         return;
+    if (q_.empty())
+        queue_gone_ = true;
     if (eng_)
         requeue();
     else if (q_.empty())
@@ -2629,6 +2638,7 @@ void Player::clear()
     std::string qd = cards_ ? card_ : dir_;
     if (persist_ && eng_ && !qd.empty())
         persist_->remove(qd + "/queue.bin", qd);
+    queue_gone_ = false;
     save_state();
     run_held(std::move(keep));
 }
@@ -3620,7 +3630,7 @@ void Player::start_drop(const char* why, bool stop)
 
 bool Player::state_dirty() const
 {
-    bool queue = eng_ && !q_.empty() && (!queue_saved_ || q_.rev() != saved_rev_);
+    bool queue = eng_ && (q_.empty() ? queue_gone_ : (!queue_saved_ || q_.rev() != saved_rev_));
     int64_t at = due();
     return queue || vol_changed_ >= 0 || (at >= 0 && now_ >= at);
 }
@@ -3750,6 +3760,8 @@ void Player::land_paths()
             gone = true;
         }
         drops_.clear();
+        if (gone && q_.empty())
+            queue_gone_ = true;
         if (gone && eng_)
             requeue();
     }
@@ -3785,8 +3797,14 @@ void Player::land_paths()
 uint64_t Player::save_queue(std::vector<uint8_t>* built)
 {
     std::string qd = cards_ ? card_ : dir_;
-    if (batch_ || paths_ || !persist_ || !eng_ || q_.empty() || qd.empty())
+    if (batch_ || paths_ || !persist_ || !eng_ || qd.empty())
         return 0;
+    if (q_.empty()) {
+        if (queue_gone_)
+            persist_->remove(qd + "/queue.bin", qd);
+        queue_gone_ = false;
+        return 0;
+    }
     if (queue_saved_ && q_.rev() == saved_rev_)
         return 0;
     if (!built && encode_hook_)
@@ -3795,6 +3813,7 @@ uint64_t Player::save_queue(std::vector<uint8_t>* built)
         persist_->write(qd + "/queue.bin", built ? std::move(*built) : fa::encode_queue(q_), "", board::kDataMode);
     saved_rev_ = q_.rev();
     queue_saved_ = true;
+    queue_gone_ = false;
     return seq;
 }
 

@@ -706,7 +706,7 @@ private:
          line_live_ask_ = false, line_play_ = false, line_plug_ = false;
     uint32_t rng_ = 1;
     uint32_t saved_rev_ = 0;
-    bool queue_saved_ = false;
+    bool queue_saved_ = false, queue_gone_ = false;
     std::shared_ptr<Build> build_, job_;
     std::shared_ptr<Append> append_, append_job_;
     std::vector<Garbage> garbage_;

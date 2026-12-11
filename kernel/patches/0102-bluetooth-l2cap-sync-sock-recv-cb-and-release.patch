@@ -1,0 +1,40 @@
+From: Edward Adam Davis <eadavis@qq.com>
+Date: Sat, 15 Jun 2024 09:45:54 +0800
+Subject: [PATCH] bluetooth/l2cap: sync sock recv cb and release
+
+l2cap_sock_recv_cb returns -ENXIO for a channel whose socket was
+killed. Since 0092 the kill clears chan->data under the channel lock,
+and the connectionless and raw receive paths call the receive callback
+with no channel lock, so a frame for a socket that was just closed
+would reach lock_sock(NULL).
+
+CVE: CVE-2024-41062; the kernel CNA record names 89e856e124f9 as its fix
+Upstream: 89e856e124f9ae548572c56b1b70c2255705f8fe
+Taken from: linux-5.10.y 59a3ccd749b2550392ee531b4d727022eae4c89f
+ (v5.10.271, its reapply); no CIP or 4.4.y form, and the record lists no
+ 4.19.y or 5.4.y fix
+Dropped: its channel hold and lock in l2cap_sock_recv_cb, with their
+ comment, as this tree's connection oriented receive calls the callback
+ with that channel lock held and would deadlock on it (mainline moved
+ the lock to l2cap_conless_channel in f1a8f402f13f, not taken here)
+Changes: the rest of 89e856e124f9 at this tree's lines: its
+ l2cap_sock_kill hunk is 0092's, named there; this patch is its
+ l2cap_sock_recv_cb hunk without the channel hold and lock, the NULL
+ return before lock_sock; the socket pointer is still read with no
+ channel lock on the connectionless and raw paths
+Needs: 0092, whose kill clear this return reads; it applies on 0099's
+ l2cap_sock.c lines
+---
+diff --git a/net/bluetooth/l2cap_sock.c b/net/bluetooth/l2cap_sock.c
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -1311,6 +1311,9 @@ static int l2cap_sock_recv_cb(struct l2c
+ 	struct sock *sk = chan->data;
+ 	int err;
+ 
++	if (!sk)
++		return -ENXIO;
++
+ 	lock_sock(sk);
+ 
+ 	if (l2cap_pi(sk)->rx_busy_skb) {

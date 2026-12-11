@@ -72,6 +72,8 @@ std::string dev_short(const std::string& v)
     return v.substr(0, g);
 }
 
+std::string bare_title(const std::string& t) { return t.compare(0, 5, "fune ") ? t : t.substr(5); }
+
 bool signed_row(const FwImage& m) { return m.cls == FwClass::Signed && !m.damaged; }
 
 int group(const FwImage& m) { return signed_row(m) || m.known ? 0 : 1; }
@@ -296,7 +298,7 @@ std::vector<FwImage> fw_order(std::vector<FwImage> imgs, const std::string& runn
             rows.push_back(m);
     }
     for (FwImage& m : rows)
-        m.title = fw_shown(m.version, m.build, m.name);
+        m.title = (fw_name_ok(m.version) ? "fune " : "") + fw_shown(m.version, m.build, m.name);
     for (FwImage& m : rows) {
         std::string s = dev_short(m.title);
         bool clash = s.empty();
@@ -356,11 +358,11 @@ std::string fw_title(const FwImage& m)
     if (m.cls == FwClass::UnknownKey)
         return "unknown key firmware?";
     if (!signed_row(m))
-        return "unsigned firmware?";
-    std::string v = m.title.empty() ? fw_shown(m.version, m.build, m.name) : m.title;
+        return "install unsigned firmware?";
+    std::string v = bare_title(m.title.empty() ? fw_shown(m.version, m.build, m.name) : m.title);
     if (m.running)
         return "reinstall " + v + "?";
-    return (m.older ? "older " + v : m.test ? "test signed " + v : "update " + v) + "?";
+    return (m.older ? "install older " + v : m.test ? "install test " + v : "update " + v) + "?";
 }
 
 std::pair<std::string, std::string> fw_body(const FwImage& m, const std::string& k, bool record)
@@ -368,14 +370,14 @@ std::pair<std::string, std::string> fw_body(const FwImage& m, const std::string&
     if (m.package && !m.nokeep.empty())
         return {kNoWayBack, m.nokeep};
     if (m.package)
-        return {"restarts the player, the firmware stays",
+        return {"this restarts the player",
                 m.kept.empty() ? "to go back: settings > system > about > built in player"
                                : "to go back: settings > system > about > go back"};
-    std::string v = m.title.empty() ? fw_shown(m.version, m.build, m.name) : m.title;
+    std::string v = bare_title(m.title.empty() ? fw_shown(m.version, m.build, m.name) : m.title), kv = bare_title(k);
     bool sg = signed_row(m);
     std::string two = !sg || m.older || m.test || !m.id ? kSettingsBack : !m.rescue ? "to come back, hold volume up at power on" : "";
     if (m.known)
-        return {"restarts to install the known good version", ""};
+        return {"this restarts the dap to install it", ""};
     if (m.damaged)
         return {"the file does not match its signature", kSettingsBack};
     if (m.running && sg)
@@ -383,12 +385,15 @@ std::pair<std::string, std::string> fw_body(const FwImage& m, const std::string&
     if (!record)
         return {kNoRecordBody, two};
     if (!sg)
-        return {k.empty() ? std::string("not signed. if it fails, it needs a computer")
-                          : "says " + v + ", not signed. if it does not start, only a computer brings " + k + " back",
+        return {k.empty() ? std::string("not signed. if it fails, you will need a computer")
+                          : "says " + v + ", not signed. if it does not start, only a computer can bring " + kv +
+                                " back",
                 kSettingsBack};
     if (!m.id)
         return {kImageTest, kSettingsBack};
-    return {"restarts to install. " + (k.empty() ? std::string("K") : k) + " stays as known good", two};
+    return {k.empty() ? std::string("restarts to install. K stays as known good")
+                      : "this restarts the dap to install it. " + kv + " stays as known good",
+            two};
 }
 
 bool fw_ours(const FwImage& m)
@@ -497,7 +502,7 @@ std::string fw_line(const FwList& L, const FwLineCtx& c)
         if (!c.card.empty())
             return c.card;
         if (L.busy)
-            return "the card was busy";
+            return "card busy";
         if (!L.images)
             return "";
         if (L.update && L.record)
@@ -518,17 +523,17 @@ std::string fw_line(const FwList& L, const FwLineCtx& c)
     bool only_k = L.images && std::all_of(L.rows.begin(), L.rows.end(), [](const FwImage& m) { return m.known; });
     bool none = !L.images && !L.recovery_row && L.rows.empty();
     if ((only_k || none) && L.not_listed == 0 && L.not_read == 0 && !L.capped)
-        return only_k ? std::string("copy a funeOS .upt to a card folder")
+        return only_k ? std::string("copy a fune .upt to a card folder")
                       : "copy " + std::string(board::kUpdateFile) + " to the card root";
     if (L.not_listed > 0)
         return std::to_string(L.not_listed) + " not listed: old, unsigned, other unit";
     if (L.not_read > 0)
         return std::string(L.timed              ? "stopped after 5 s, "
                            : L.cut && L.pkg_cut ? "32 of each listed, "
-                           : L.cut              ? "32 images listed, "
-                           : L.pkg_cut          ? "32 packages listed, "
+                           : L.cut              ? "32 firmware files listed, "
+                           : L.pkg_cut          ? "32 player updates listed, "
                                                 : "") +
-               std::to_string(L.not_read) + " not read";
+               std::to_string(L.not_read) + " unreadable";
     if (L.capped)
         return L.walk_timed ? "stopped after 3 s, put images near the root"
                             : "stopped at 4096 files, put images higher up";
@@ -579,14 +584,16 @@ std::pair<std::string, std::string> fw_pl_result(const std::string& line, int ba
 {
     size_t c = line.find(": ");
     if (c == std::string::npos && back && ends(line, " installed"))
-        return {line.substr(0, line.size() - 10) + " back", left.empty() ? "" : "fune " + left + " skipped"};
+        return {"back to " + line.substr(0, line.size() - 10), left.empty() ? "" : "fune " + left + " skipped"};
     if (c == std::string::npos)
         return {line, ends(line, " installed") ? "player updated" : ""};
     std::string w = line.substr(c + 2);
     if (w.empty() || !std::all_of(w.begin(), w.end(), [](char x) { return x >= 'a' && x <= 'z'; }))
-        return {line.substr(0, c), w};
+        return {line.substr(0, c), w == "not enough room on the unit" ? "not enough room on the dap"
+                                   : w == "the file did not read"     ? "file unreadable"
+                                                                      : w};
     if (w == "battery")
-        return {"battery under " + std::to_string(battery_min) + "%", "charge or plug in first"};
+        return {"battery under " + std::to_string(battery_min) + "%", "plug it in first"};
     return {line.substr(0, c), fw_pl_why(w, "not for this firmware")};
 }
 
@@ -616,24 +623,24 @@ void fw_packages(FwList& L, std::vector<FwImage> got, uint32_t left)
 std::string fw_pl_why(const std::string& w, const std::string& pin)
 {
     bool a105 = board::kUpdateKind == board::UpdateKind::A105Ab;
-    const char* rescue = a105 ? "the install stopped" : "rescue did not start";
+    const char* rescue = a105 ? "the install stopped" : "the install did not start";
     return w == "signature" || w == "size"      ? "file damaged"
            : w == "key"                         ? "signed with an unknown key"
-           : w == "board"                       ? "not for this player"
+           : w == "board"                       ? "not for this model"
            : w == "firmware" || w == "unsigned" ? "not a player update"
            : w == "pin"                         ? pin
            : w == "trust"                       ? "not for this firmware"
-           : w == "older"                       ? "older"
+           : w == "older"                       ? "older than installed"
            : w == "dev"                         ? "remove the dev binary first"
-           : w == "space"                       ? "not enough room on the unit"
+           : w == "space"                       ? "not enough room on the dap"
            : w == "changed"                     ? "the file changed since it was picked"
            : w == "busy"                        ? "try again in a minute"
-           : w == "card"                        ? "the card was busy"
+           : w == "card"                        ? "card busy"
            : w == "handoff" || w == "fit"       ? "the install did not start"
            : w == "rescue"                      ? rescue
            : w == "bound"                       ? "the check took too long"
-           : w == "keep"                        ? "the way back could not be saved"
-                                                : "the file did not read";
+           : w == "keep"                        ? "the old version could not be kept"
+                                                : "file unreadable";
 }
 
 static_assert(kHandoffIface == 3);

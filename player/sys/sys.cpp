@@ -830,7 +830,7 @@ void Sys::poll_update()
     if (r != UptCheck::Ok) {
         if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab) {
             if (r == UptCheck::Bad && !info.why.empty()) {
-                info.title = std::string(board::kUpdateFile) + " did not check";
+                info.title = std::string(board::kUpdateFile) + " not checked";
                 info.other = info.why;
                 update_note(UpdateNote::Result, ("bad file, " + info.why).c_str(), info);
                 return;

@@ -6970,7 +6970,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             r.seq = 6000000;
             r.id = r.root = r.cardfw = r.rescue = true;
             r.name = r.path = std::string("funeos-firmware/") + board::kName + "-v0.6.0.upt";
-            r.title = fw_shown(r.version, r.build, r.name);
+            r.title = "fune " + fw_shown(r.version, r.build, r.name);
             if (keep) {
                 shot_sys.fw_ver = r.version;
                 shot_sys.fw_bld = r.build;
@@ -7054,7 +7054,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                     k.version = "v0.4.5";
                     k.name = std::string(board::kName) + ".upt.v0.4.5-0123abcd.bak";
                     k.path = k.name;
-                    k.title = fw_shown(k.version, k.build, k.name);
+                    k.title = "fune " + fw_shown(k.version, k.build, k.name);
                     if (m == "empty")
                         fl.rows.clear();
                     fl.rows.push_back(k);
@@ -7100,7 +7100,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                         k.known = true;
                                         k.version = "v0.4.5";
                                         k.name = std::string(board::kName) + ".upt.v0.4.5-0123abcd.bak";
-                                        k.title = fw_shown(k.version, k.build, k.name);
+                                        k.title = "fune " + fw_shown(k.version, k.build, k.name);
                                         e.pl.list.record = true;
                                         e.pl.list.rows = {k};
                                     }

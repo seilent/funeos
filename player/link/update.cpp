@@ -94,7 +94,7 @@ std::string text_of(UpdCode c, uint8_t code)
 
 std::string battery_why()
 {
-    return "battery under " + std::to_string(update_battery_min()) + "%, charge or plug in first";
+    return "battery under " + std::to_string(update_battery_min()) + "%, plug it in first";
 }
 
 }

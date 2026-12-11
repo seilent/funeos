@@ -545,7 +545,7 @@ UptCheck pl_stage(const std::string& card, const std::string& data, bool writabl
         std::string log = data + "/player/statement does not read as the running player " +
                           std::to_string(sig::running_seq());
         if constexpr (!board::kPlayerKeepData)
-            return no_keep(m, "player update damaged", log);
+            return no_keep(m, "the running version is damaged", log);
         fprintf(stderr, "funeos: the way back for fune %s not written, %s\n", m.version.c_str(), log.c_str());
         m.word = "keep";
         return UptCheck::Bad;
@@ -585,7 +585,7 @@ UptCheck pl_stage(const std::string& card, const std::string& data, bool writabl
         if (gone[i] || (!(held[i].empty() && k[i].word == "file") && (absent || (prev && held[i] != p.sha))))
             at = i;
     if (at < 0)
-        return no_keep(m, board::kPlayerKeepData ? "unit storage error" : "card error",
+        return no_keep(m, board::kPlayerKeepData ? "internal storage error" : "card error",
                        "player.prev or a kept name in " + dir + " did not read, so none can be written over");
     const std::string& to = name[at];
     if constexpr (board::kPlayerKeepData) {
@@ -602,8 +602,8 @@ UptCheck pl_stage(const std::string& card, const std::string& data, bool writabl
         if (cancel && cancel->load())
             return UptCheck::Cancelled;
         if (rc == 12)
-            return no_keep(m, "not enough room on the unit", "the unit holds no room for " + std::to_string(copy) +
-                                                                  " bytes beside the install");
+            return no_keep(m, "not enough room on the dap", "the unit holds no room for " + std::to_string(copy) +
+                                                                 " bytes beside the install");
         if (rc != 0) {
             m.word = "fit";
             return UptCheck::Bad;
@@ -612,7 +612,7 @@ UptCheck pl_stage(const std::string& card, const std::string& data, bool writabl
         if (statvfs(data.c_str(), &v) != 0)
             return stage_fail(m, "statvfs", data);
         if ((uint64_t)v.f_bavail * v.f_frsize < copy + kUpdReserve)
-            return no_keep(m, "not enough room on the unit",
+            return no_keep(m, "not enough room on the dap",
                            "the unit holds " + std::to_string((uint64_t)v.f_bavail * v.f_frsize) +
                                " bytes, the copy needs " + std::to_string(copy) + " and " +
                                std::to_string(kUpdReserve) + " to spare");

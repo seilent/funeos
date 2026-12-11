@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Sat, 12 Dec 2026 02:13:58 +0900
+Subject: [PATCH] Bluetooth: L2CAP: check the socket in set_shutdown and
+ suspend callbacks
+CVE: none
+Dropped: none
+Changes: local, no upstream commit found: mainline's l2cap_sock_set_shutdown_cb and l2cap_sock_suspend_cb have no NULL test (read at mainline 801fb950cae); the test is the form the other callbacks here carry (0102's resume_cb and the rest)
+Needs: 0123, whose l2cap_sock.c is the base and whose connect leaves this race; 0104, whose kill clears chan->data
+
+l2cap_sock_set_shutdown_cb and l2cap_sock_suspend_cb return when
+chan->data is NULL, as the other socket callbacks do. A channel whose
+socket was killed while it stayed linked, as a connect racing a
+shutdown on a second thread leaves it, no longer reaches lock_sock or
+set_bit on a NULL socket when the peer disconnects or an LE connection
+completes with no credits.
+---
+ net/bluetooth/l2cap_sock.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/net/bluetooth/l2cap_sock.c b/net/bluetooth/l2cap_sock.c
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -1554,6 +1554,9 @@ static void l2cap_sock_set_shutdown_cb(s
+ {
+ 	struct sock *sk = chan->data;
+ 
++	if (!sk)
++		return;
++
+ 	lock_sock(sk);
+ 	sk->sk_shutdown = SHUTDOWN_MASK;
+ 	release_sock(sk);
+@@ -1573,6 +1576,9 @@ static void l2cap_sock_suspend_cb(struct
+ {
+ 	struct sock *sk = chan->data;
+ 
++	if (!sk)
++		return;
++
+ 	set_bit(BT_SK_SUSPEND, &bt_sk(sk)->flags);
+ 	sk->sk_state_change(sk);
+ }
+-- 
+2.34.1

@@ -120,3 +120,4 @@
 0121-Bluetooth-L2CAP-Fix-use-after-free-in-l2cap_sock_ready_cb.patch
 0122-Bluetooth-L2CAP-refuse-listen-after-shutdown.patch
 0123-Bluetooth-L2CAP-refuse-connect-after-shutdown-or-listen.patch
+0124-Bluetooth-L2CAP-check-the-socket-in-set_shutdown-and-suspend-callbacks.patch

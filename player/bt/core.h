@@ -650,7 +650,7 @@ private:
     bool player_up_ = false;
     bool starting_ = false, exiting_ = false, stop_due_ = false, ready_due_ = false;
     uint32_t held_ = 0, ask_auth_ = 0, ask_seq_ = 0;
-    bool held_bond_ = false, keys_ = false;
+    bool held_bond_ = false, keys_ = false, key_owed_ = false;
     std::string ask_uuid_;
     BtWindow held_win_ = BtWindow::None;
     BtAsk held_ask_ = BtAsk::Code;

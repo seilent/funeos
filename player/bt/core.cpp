@@ -1006,6 +1006,7 @@ void BtCore::pair_confirm(uint32_t token, bool yes, int64_t now)
     bool refused = !yes && !m_.bonding.empty() && held_dev_ == m_.bonding;
     if (yes && receiver) {
         m_.bonding = held_dev_;
+        key_owed_ = true;
         m_.pair_confirms++;
         bonding_end_ = std::max(m_.window == BtWindow::Receiver ? m_.window_end : bonding_end_, now + kBtResolveMs);
         if (m_.window == BtWindow::Receiver) {
@@ -1175,6 +1176,7 @@ void BtCore::bond_answer(bool yes, int64_t now)
         return;
     }
     m_.bonding = path;
+    key_owed_ = false;
     m_.pair_confirms++;
     bonding_end_ = std::max(m_.window_end, now + kBtResolveMs);
     adapter_set("Discoverable", false);
@@ -4136,7 +4138,14 @@ void BtCore::on_key(const std::string& address, bool stored, int64_t now)
                 return;
             }
     for (BtDevice& d : m_.devices) {
-        if (d.address != address || !d.paired || d.path == m_.bonding || removing_.count(d.path))
+        if (d.address != address || removing_.count(d.path))
+            continue;
+        bool bonding = d.path == m_.bonding;
+        if (bonding && key_owed_) {
+            key_owed_ = false;
+            return;
+        }
+        if (!d.paired)
             continue;
         if (m_.window == BtWindow::Source) {
             bool target = d.path == m_.pair_target || pairing(d.path);
@@ -4153,23 +4162,28 @@ void BtCore::on_key(const std::string& address, bool stored, int64_t now)
                 key_unkept(d);
             return;
         }
-        if (m_.window == BtWindow::None) {
+        if (m_.window == BtWindow::None && !bonding) {
             if (stored)
                 key_forget(d, cpair_.open ? "new key in console pair mode" : "new key while bonding");
             else
                 key_unkept(d);
             return;
         }
-        if (d.window_paired)
+        if (d.window_paired && !bonding)
             continue;
-        log_info("funeos: bluetooth new key for paired %s in the pairing window\n", bt_masked(address).c_str());
+        log_info("funeos: bluetooth new key for paired %s %s\n", bt_masked(address).c_str(),
+                 bonding ? "while bonding" : "in the pairing window");
         if (!stored) {
             key_unkept(d);
             return;
         }
-        d.window_paired = true;
-        d.source_paired = false;
-        d.paired_at = now;
+        if (bonding) {
+            end_bonding();
+        } else {
+            d.window_paired = true;
+            d.source_paired = false;
+            d.paired_at = now;
+        }
         ask_bond(d, true);
         return;
     }

@@ -648,10 +648,13 @@ int GlBackend::claim(int cls, int tiers, int key)
 void GlBackend::evict(int key, int by)
 {
     KeyRec& r = recs_[(size_t)key];
-    if (key < (int)paint_.size() && paint_[(size_t)key].secret && pack_of(key) < 0)
+    if (key < (int)paint_.size() && paint_[(size_t)key].secret && pack_of(key) < 0) {
         for (int j = 0; j < r.n; j++)
             if (const SlotBuf& b = pool_[(size_t)r.buf[j]]; b.px)
                 explicit_bzero(b.px, (size_t)b.bytes);
+        if constexpr (board::kGlUpSpans > 0)
+            table_.wipe(key);
+    }
     if (int p = pack_of(key); p >= 0) {
         PackRec& pk = packs_[(size_t)p];
         for (uint16_t& k : pk.key)

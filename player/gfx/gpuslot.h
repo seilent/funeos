@@ -72,10 +72,13 @@ template <> struct SlotSpans<0> {
 template <int N> struct SlotTail {
     glproto::SpansT<N> tail_;
     std::vector<uint16_t> ahead_;
+    std::vector<glproto::Span> wipe_;
     int64_t ahead_cap_ = 0;
+    void wipe_clear() { wipe_.clear(); }
 };
 
 template <> struct SlotTail<0> {
+    static constexpr void wipe_clear() {}
 };
 
 enum class GpuDefer : uint8_t { None, Run, Named };
@@ -87,7 +90,11 @@ public:
     void release(int slot);
     bool grow(int slot, const SlotBuf& b);
     int shrink(int slot, uint32_t done);
-    void clear() { slots_.clear(); }
+    void clear()
+    {
+        slots_.clear();
+        wipe_clear();
+    }
     int slots() const { return (int)slots_.size(); }
     int bufs(int slot) const { return slot < 1 || slot > (int)slots_.size() ? 0 : slots_[slot - 1].n; }
     bool bound(int slot) const { return slot >= 1 && slot <= (int)slots_.size() && slots_[slot - 1].on; }
@@ -127,6 +134,7 @@ public:
     void redirty(const uint32_t* ids, size_t n);
     void spans(int slot, Rect dirty, const Rect* paid, int fold);
     void respan(const glproto::Span* s, size_t n);
+    void wipe(int slot);
     void ahead(const uint16_t* keys, int n, int64_t cap);
     bool ahead_owed() const;
     int64_t ahead_bytes() const;
@@ -167,6 +175,7 @@ private:
     void span_emit(const GlFrameCmd& c, uint32_t seq);
     void span_undrawn(Rec* const* drawn, int nd, int64_t left, int room, uint32_t seq);
     void span_ring(int slot, int j);
+    int wipe_take(int room, int64_t& left);
 
     std::vector<Slot> slots_;
     std::vector<uint32_t> last_;

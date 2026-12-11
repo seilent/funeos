@@ -200,11 +200,52 @@ void SlotTable::span_ring(int slot, int j)
 
 void SlotTable::respan(const gp::Span* s, size_t n)
 {
-    for (size_t i = 0; i < n; i++)
+    for (size_t i = 0; i < n; i++) {
+        bool held = false;
         for (Slot& sl : slots_)
             for (int j = 0; j < sl.n; j++)
-                if (sl.b[j].id == s[i].id)
+                if (sl.b[j].id == s[i].id) {
                     span_join(sl.b[j], Rect{s[i].x0, s[i].y0, s[i].x1, s[i].y1}, (uint8_t)s[i].lanes);
+                    held = true;
+                }
+        if (!held)
+            wipe_.push_back(s[i]);
+    }
+}
+
+void SlotTable::wipe(int slot)
+{
+    if (!bound(slot))
+        return;
+    const Slot& sl = slots_[slot - 1];
+    for (int j = 0; j < sl.n; j++)
+        if (const Rec& b = sl.b[j]; b.px && b.stride > 0 && b.w > 0) {
+            uint64_t rows = std::min<uint64_t>(b.bytes / ((uint64_t)b.stride * sizeof(uint32_t)), UINT16_MAX);
+            if (rows)
+                wipe_.push_back(gp::Span{b.id, 0, (uint16_t)rows, 0, (uint16_t)b.w, 0xF});
+        }
+}
+
+int SlotTable::wipe_take(int room, int64_t& left)
+{
+    int n = 0;
+    while (!wipe_.empty() && room > 0 && left > 0 && (int)tail_.n < board::kGlUpSpans) {
+        gp::Span& w = wipe_.front();
+        int64_t row = (int64_t)(w.x1 - w.x0) * (int64_t)sizeof(uint32_t);
+        int take = row > 0 ? (int)std::min<int64_t>(w.y1 - w.y0, left / row) : 0;
+        if (take <= 0)
+            break;
+        tail_.s[tail_.n++] = gp::Span{w.id, w.y0, (uint16_t)(w.y0 + take), w.x0, w.x1, w.lanes};
+        left -= take * row;
+        room--;
+        n++;
+        if (w.y0 + take < w.y1) {
+            w.y0 = (uint16_t)(w.y0 + take);
+            break;
+        }
+        wipe_.erase(wipe_.begin());
+    }
+    return n;
 }
 
 void SlotTable::span_emit(const GlFrameCmd& c, uint32_t seq)
@@ -250,8 +291,9 @@ void SlotTable::span_emit(const GlFrameCmd& c, uint32_t seq)
         for (int k = 0; k < gl_srcs(c.draws[d].op); k++)
             if (Rec* r = used_[d][k]; r && std::find(src, src + ns, r) == src + ns)
                 src[ns++] = r;
-    span_undrawn(src, ns, std::min<int64_t>(ahead_cap_, board::kGpuUpTick - own),
-                 board::kGlUpSpans - parts - (int)t.n, seq);
+    int64_t left = board::kGpuUpTick - own;
+    wipe_take(board::kGlUpSpans - parts - (int)t.n, left);
+    span_undrawn(src, ns, std::min<int64_t>(ahead_cap_, left), board::kGlUpSpans - parts - (int)t.n, seq);
 }
 
 void SlotTable::span_undrawn(Rec* const* drawn, int nd, int64_t left, int room, uint32_t seq)
@@ -309,6 +351,8 @@ void SlotTable::ahead(const uint16_t* keys, int n, int64_t cap)
 
 bool SlotTable::ahead_owed() const
 {
+    if (!wipe_.empty())
+        return true;
     for (uint16_t s : ahead_)
         for (int j = 0; bound(s) && j < slots_[s - 1].n; j++)
             if (slots_[s - 1].b[j].nsp)
@@ -333,7 +377,9 @@ int64_t SlotTable::ahead_bytes() const
 bool SlotTable::span_only(uint32_t seq)
 {
     tail_.n = 0;
-    span_undrawn(nullptr, 0, std::min<int64_t>(ahead_cap_, board::kGpuUpTick), board::kGlUpSpans, seq);
+    int64_t left = board::kGpuUpTick;
+    int wiped = wipe_take(board::kGlUpSpans, left);
+    span_undrawn(nullptr, 0, std::min<int64_t>(ahead_cap_, left), board::kGlUpSpans - wiped, seq);
     return tail_.n > 0;
 }
 

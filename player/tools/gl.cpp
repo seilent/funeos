@@ -1418,6 +1418,8 @@ void gl_rebind(Gpu& g, Buf& b, const Span* s, int n)
             for (int y = 0; y < rows; y++)
                 memcpy(pack.data() + (size_t)y * cols, src + (size_t)y * b.w, (size_t)cols * 4);
             g.gl.TexSubImage2D(GL_TEXTURE_2D, 0, e.x0, e.y0, cols, rows, kBgra, GL_UNSIGNED_BYTE, pack.data());
+            std::memset(pack.data(), 0, pack.size() * sizeof(uint32_t));
+            __asm__ volatile("" : : "r"(pack.data()) : "memory");
         }
         return;
     }

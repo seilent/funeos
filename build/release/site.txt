@@ -1,5 +1,6 @@
 v1 listed
 r1 listed
 a105 listed v0.5.0
+a30 listed v0.6.0
 key fb3096b0c8747260
 key c2b7ab2ca5a66a2f

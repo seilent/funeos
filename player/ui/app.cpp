@@ -10598,6 +10598,9 @@ void App::render_snapshot(Canvas& c, int64_t now, bool hide_focus, bool covered,
     }
     if (kbd_.active() && !(pure && over_ == Over::Keyboard)) {
         kbd_.render(c, fonts_, hide_focus);
+        Rect r;
+        if (under && kbd_.secret(r))
+            c.fill(r, kbd_.ground());
         kbd_snap(c, now);
         return;
     }

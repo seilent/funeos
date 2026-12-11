@@ -5343,6 +5343,11 @@ void BtCore::on_remote(const std::string& method)
 {
     if (sink_gated())
         return;
+    if (m_.role == BtRole::Receiver &&
+        (method == "Play" || method == "PlayPause" || method == "Next" || method == "Previous")) {
+        log_info("funeos: bluetooth remote %s dropped, receiver\n", method.c_str());
+        return;
+    }
     BtEvent e;
     e.type = BtEvent::Remote;
     e.value = method;

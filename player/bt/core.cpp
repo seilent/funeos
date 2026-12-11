@@ -297,7 +297,8 @@ bool BtCore::trust_targeted() const
     if (applied_trust_ != trust_target())
         return false;
     for (const BtDevice& d : m_.devices)
-        if (d.paired && !removing_.count(d.path) && !trust_.given.count(d.path) && d.trusted != trust_want(d))
+        if (d.paired && (!removing_.count(d.path) || remove_tries_.count(d.path)) && !trust_.given.count(d.path) &&
+            d.trusted != trust_goal(d))
             return false;
     return true;
 }
@@ -315,15 +316,16 @@ void BtCore::trust_sync(int64_t now)
         pending.insert(c.second.first);
     for (auto it = trust_.due.begin(); it != trust_.due.end();) {
         const BtDevice* d = dev(it->first);
-        if (!d || !d->paired || d->trusted == trust_want(*d) || trust_.given.count(it->first))
+        if (!d || !d->paired || d->trusted == trust_goal(*d) || trust_.given.count(it->first))
             it = trust_.due.erase(it);
         else
             ++it;
     }
     bool waiting = false;
     for (BtDevice& d : m_.devices) {
-        bool want = removing_.count(d.path) ? false : trust_want(d);
-        if (!d.paired || trust_.given.count(d.path) || d.trusted == want)
+        bool want = trust_goal(d);
+        if (!d.paired || (removing_.count(d.path) && !remove_tries_.count(d.path)) || trust_.given.count(d.path) ||
+            d.trusted == want)
             continue;
         auto due = trust_.due.find(d.path);
         if (pending.count(d.path) || (due != trust_.due.end() && now < due->second)) {
@@ -923,6 +925,7 @@ bool BtCore::companion_bond(BtDevice& d, int64_t now)
     removing_.erase(d.path);
     d.window_paired = false;
     pend_set(d.path, false);
+    remove_owed_.erase(con::path_addr(d.path));
     if (d.path == m_.companion_phone) {
         close_companion(d.path);
         bind_events(d.path, d.path);
@@ -990,9 +993,12 @@ void BtCore::drop_hold()
     hold_until_ = -1;
 }
 
-void BtCore::bond_gone(const std::string& path)
+void BtCore::bond_gone(const std::string& path, bool record)
 {
-    pend_set(path, false);
+    if (record) {
+        pend_set(path, false);
+        remove_owed_.erase(con::path_addr(path));
+    }
     code_hinted_.erase(path);
     if (path == held_bind_)
         drop_hold();
@@ -1026,6 +1032,7 @@ void BtCore::pair_confirm(uint32_t token, bool yes, int64_t now)
     bool receiver = m_.window == BtWindow::Receiver || (!m_.bonding.empty() && held_dev_ == m_.bonding);
     bool refused = !yes && !m_.bonding.empty() && held_dev_ == m_.bonding;
     if (yes && receiver) {
+        remove_owed_.erase(con::path_addr(held_dev_));
         m_.bonding = held_dev_;
         key_owed_ = true;
         const BtDevice* b = dev(held_dev_);
@@ -1099,6 +1106,7 @@ void BtCore::end_bonding()
         refuse_held();
     m_.bonding.clear();
     bonding_end_ = bond_link_ = -1;
+    key_owed_ = false;
     pairable_sync();
     dirty_ = true;
 }
@@ -1203,6 +1211,7 @@ void BtCore::bond_answer(bool yes, int64_t now)
         ev_.push_back(e);
         return;
     }
+    remove_owed_.erase(con::path_addr(path));
     m_.bonding = path;
     key_owed_ = false;
     bond_link_ = d && d->connected ? d->connected_at : -1;
@@ -1295,11 +1304,13 @@ bool BtCore::pend_addr(const std::string& a, bool on)
 
 void BtCore::pend_sweep()
 {
-    if (pend_.empty() || m_.adapter.empty())
+    if ((pend_.empty() && remove_owed_.empty()) || m_.adapter.empty())
         return;
     for (const BtDevice& d : m_.devices)
-        if (d.paired && pend(d.path) && !removing_.count(d.path))
+        if (d.paired && !removing_.count(d.path) && pend(d.path))
             remove_device(d.path, "pairing not answered before a restart");
+        else if (d.paired && !removing_.count(d.path) && remove_owed_.count(d.address))
+            remove_device(d.path, "removal owed from before");
 }
 
 void BtCore::repair_end(bool dropped, const char* why)
@@ -2280,9 +2291,14 @@ void BtCore::on_removed(const std::string& path, const std::string& iface, int64
         }
         removing_.erase(path);
         unkept_.erase(path);
-        if (path == repair_.dev)
+        remove_tries_.erase(path);
+        const BtDevice* gone = dev(path);
+        bool record = !(gone && gone->bonded);
+        if (path == repair_.dev) {
+            repair_.own = repair_.own && record;
             repair_end(false, "device removed");
-        bond_gone(path);
+        }
+        bond_gone(path, record);
         trust_drop(path);
         if (!ours && m_.companion_phone == path) {
             companion_gone_ = path;
@@ -2359,9 +2375,13 @@ void BtCore::on_changed(const std::string& path, const std::string& iface, const
 {
     dirty_ = true;
     if (iface == "org.bluez.Adapter1" && path == m_.adapter) {
-        bool was_disc = m_.discoverable;
+        bool was_disc = m_.discoverable, was_on = m_.powered;
         str(p, "Alias", m_.alias);
         flag(p, "Powered", m_.powered);
+        if (m_.powered && !was_on)
+            for (const BtDevice& d : m_.devices)
+                if (remove_owed_.count(d.address) && removing_.count(d.path) && !pend(d.path))
+                    remove_device(d.path, "removal owed, tried again at power on");
         flag(p, "Discoverable", m_.discoverable);
         flag(p, "Pairable", m_.pairable);
         flag(p, "Discovering", m_.discovering);
@@ -2509,12 +2529,15 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
                 }
                 removing_.erase(rm->second);
                 remove_tries_.erase(rm->second);
-            } else if (++remove_tries_[rm->second] < kBtRemoveTries && remove_at_ < 0) {
+            } else if (++remove_tries_[rm->second] >= kBtRemoveTries) {
+                remove_owed_.insert(con::path_addr(rm->second));
+            } else if (remove_at_ < 0) {
                 remove_at_ = now + kBtPairableRetryMs;
             }
         } else {
             remove_tries_.erase(rm->second);
-            bond_gone(rm->second);
+            if (r.ok || r.error == "org.bluez.Error.DoesNotExist")
+                bond_gone(rm->second);
         }
         removes_.erase(rm);
         return;
@@ -4145,8 +4168,10 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
         else
             log_info("funeos: bluetooth pairing request from %s accepted, %s\n", bt_masked(at).c_str(),
                      device == m_.bonding ? "confirmed on the panel" : "asked after the bond");
-        if (moved && !held_ && !repair_.token && !removing_.count(device))
+        if (moved && !held_ && !repair_.token && !removing_.count(device)) {
+            post(BtEvent::PairFailed, m_.bonding);
             end_bonding();
+        }
         return;
     }
     if (m_.window == BtWindow::Companion || receiver) {
@@ -4490,7 +4515,7 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
         bool source = (m_.window == BtWindow::Source && d.path == m_.pair_target) || pairing(d.path);
         if (keyed && !receiver && pend(d.path)) {
             remove_device(d.path, "paired with no ask");
-        } else if (fresh && pend(d.path) && !keyed) {
+        } else if (fresh && (pend(d.path) || remove_owed_.count(d.address)) && !keyed) {
             pend_sweep();
         } else if (m_.window == BtWindow::Companion && d.path != m_.bonding) {
             if (!bonded_at_open_.count(d.path) && companion_bond(d, now))
@@ -4498,8 +4523,10 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
         } else if (receiver || source || d.path == m_.bonding) {
             d.window_paired = true;
             d.source_paired = source;
-            if (source)
+            if (source) {
                 pend_set(d.path, false);
+                remove_owed_.erase(con::path_addr(d.path));
+            }
             if (d.path == m_.bonding)
                 bonding_end_ = std::max(bonding_end_, now + kBtResolveMs);
             if (!d.trusted && d.path == m_.bonding) {

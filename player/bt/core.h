@@ -502,7 +502,7 @@ private:
     void bind_events(const std::string& path, const std::string& previous);
     void end_hold();
     void drop_hold();
-    void bond_gone(const std::string& path);
+    void bond_gone(const std::string& path, bool record = true);
     bool gated() const { return !enabled() || exiting_; }
     bool none_role() const
     {
@@ -523,6 +523,7 @@ private:
     void policy_reply(uint32_t id, const BtReply& r, int64_t now);
     void policy_done(int64_t now);
     bool trust_want(const BtDevice& d) const;
+    bool trust_goal(const BtDevice& d) const { return remove_tries_.count(d.path) ? false : trust_want(d); }
     std::string trust_target() const { return trust_phones() ? m_.last_phone : std::string(); }
     bool list_targeted() const;
     bool trust_targeted() const;
@@ -669,7 +670,7 @@ private:
     std::set<uint32_t> zero_ids_;
     std::string held_dev_, approved_, sink_check_, sink_prev_, held_bind_, approved_prev_, companion_gone_;
     int64_t approved_at_ = -1, bonding_end_ = -1, hold_until_ = -1, remove_at_ = -1, bond_link_ = -1;
-    std::set<std::string> bonded_at_open_, removing_, keyless_, key_once_, cut_, unkept_, keyed_;
+    std::set<std::string> bonded_at_open_, removing_, keyless_, key_once_, cut_, unkept_, keyed_, remove_owed_;
     std::map<uint32_t, std::string> removes_;
     std::map<std::string, int> remove_tries_;
     int64_t start_at_ = 0, exit_at_ = 0, disconnect_until_ = -1, suspend_until_ = -1;

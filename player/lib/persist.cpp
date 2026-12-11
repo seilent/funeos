@@ -356,13 +356,24 @@ size_t Persist::queued()
     return q_.size() + (busy_seq_ ? 1 : 0);
 }
 
-uint64_t Persist::done_below()
+uint64_t Persist::below() const
 {
-    std::lock_guard<std::mutex> l(mu_);
     uint64_t low = busy_seq_ ? busy_seq_ : next_;
     for (const Job& j : q_)
         low = std::min(low, j.seq);
     return low;
+}
+
+uint64_t Persist::done_below()
+{
+    std::lock_guard<std::mutex> l(mu_);
+    return below();
+}
+
+void Persist::wait_done(uint64_t seq)
+{
+    std::unique_lock<std::mutex> l(mu_);
+    cv_.wait(l, [this, seq] { return quit_ || below() > seq; });
 }
 
 std::vector<uint64_t> Persist::take_failed(const std::vector<uint64_t>& seqs)

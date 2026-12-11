@@ -543,7 +543,7 @@ struct StageSpan {
 };
 
 struct Stages {
-    StageSpan load, walk, list, file, group, assign, splits, write, sum;
+    StageSpan load, walk, list, file, group, assign, splits, write, lib, commit, remap, sum;
 };
 
 int64_t stage_ns(clockid_t c)
@@ -580,16 +580,18 @@ private:
 
 void log_stages(const Stages& s)
 {
-    const StageSpan* v[] = {&s.load, &s.walk, &s.list, &s.file, &s.group, &s.assign, &s.splits, &s.write, &s.sum};
-    long long u[18];
-    for (int i = 0; i < 9; i++) {
+    const StageSpan* v[] = {&s.load,   &s.walk,  &s.list, &s.file,   &s.group, &s.assign,
+                            &s.splits, &s.write, &s.lib,  &s.commit, &s.remap, &s.sum};
+    long long u[24];
+    for (int i = 0; i < 12; i++) {
         u[2 * i] = (long long)(v[i]->cpu / 1000);
         u[2 * i + 1] = (long long)(v[i]->wall / 1000);
     }
     log_info("funeos: scan stages load %lld/%lld walk %lld/%lld list %lld/%lld file %lld/%lld group %lld/%lld assign "
-             "%lld/%lld splits %lld/%lld write %lld/%lld sum %lld/%lld us\n",
+             "%lld/%lld splits %lld/%lld write %lld/%lld lib %lld/%lld commit %lld/%lld remap %lld/%lld sum %lld/%lld "
+             "us\n",
              u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15],
-             u[16], u[17]);
+             u[16], u[17], u[18], u[19], u[20], u[21], u[22], u[23]);
 }
 
 struct Put {
@@ -2437,29 +2439,61 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     LibParts parts = serialize();
     std::vector<AlbumBuild>().swap(albums_);
     sample();
-    if (!paths_.finish()) {
-        st_.error = paths_path_ + ": write failed";
+    std::string lib_path = o_.data_dir + "/" + kLibFile, lib_tmp = lib_path + ".tmp";
+    bool lib_staged = false;
+    auto unsaved = [&](std::string why) -> std::shared_ptr<const Snapshot> {
+        st_.error = std::move(why);
+        fprintf(stderr, "funeos: scan: %s\n", st_.error.c_str());
+        paths_.abort();
+        if (lib_staged)
+            unlink(lib_tmp.c_str());
         written.stop();
         done(ScanStatus::Failed);
         return nullptr;
-    }
-    std::string lib_path = o_.data_dir + "/" + kLibFile;
-    int fd = ::open(paths_path_.c_str(), O_RDONLY | O_CLOEXEC);
+    };
+    if (!paths_.seal())
+        return unsaved(paths_path_ + ": write failed");
+    int fd = ::open((paths_path_ + ".tmp").c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return unsaved(paths_path_ + ".tmp: cannot open: " + strerror(errno));
     std::shared_ptr<const Snapshot> snap = Snapshot::build(std::move(parts), stamp_, fd);
-    if (!snap) {
-        st_.error = lib_path + ": inconsistent artist lists";
-        written.stop();
-        done(ScanStatus::Failed);
-        return nullptr;
-    }
-    if (persist)
-        persist->write(lib_path, snap, snap->segments(), board::kDataMode);
-    else if (!write_atomic(lib_path, snap->segments(), "", board::kDataMode))
-        st_.error = lib_path + ": write failed";
+    if (!snap)
+        return unsaved(lib_path + ": inconsistent artist lists");
+    uint64_t need = (uint64_t)snap->head().body_bytes + sizeof(LibHeader);
+    if (need > kLibCap)
+        return unsaved(lib_path + ": " + std::to_string(need >> 10) + " kB, over the " + std::to_string(kLibCap >> 20) +
+                       " MiB cap");
+    if (persist && o_.drop_seq)
+        persist->wait_done(o_.drop_seq);
+    uint64_t free = 0;
+    if (!fs_free(o_.data_dir, free))
+        return unsaved(o_.data_dir + ": free room not read: " + strerror(errno));
+    if (free < need + kCardMargin)
+        return unsaved(o_.data_dir + ": " + std::to_string(free >> 10) + " kB free of " +
+                       std::to_string((need + kCardMargin) >> 10) + " kB wanted for " + kLibFile);
     written.stop();
+    if (!staged(stages_.lib, [&] { return write_staged(lib_tmp, snap->segments(), board::kDataMode); }))
+        return unsaved(lib_path + ": write failed: " + strerror(errno));
+    lib_staged = true;
+    bool synced = true;
+    size_t landed = staged(stages_.commit, [&] {
+        return rename_in(o_.data_dir,
+                         {{std::string(kPathsFile) + ".tmp", kPathsFile}, {std::string(kLibFile) + ".tmp", kLibFile}},
+                         synced);
+    });
+    int e = errno;
+    if (!landed)
+        return unsaved(paths_path_ + ": rename failed: " + strerror(e));
+    paths_.landed();
+    if (landed == 1) {
+        st_.error = lib_path + ": rename failed: " + strerror(e);
+        fprintf(stderr, "funeos: scan: %s\n", st_.error.c_str());
+    } else if (!synced) {
+        fprintf(stderr, "funeos: scan: %s not synced after the library commit: %s\n", o_.data_dir.c_str(), strerror(e));
+    }
     staged(stages_.splits, [&] { write_splits(persist); });
     close_window(snap->head().paths_stamp, persist);
-    staged(stages_.write, [&] {
+    staged(stages_.remap, [&] {
         move_rule(*snap, new_of);
         album_moves(*snap, new_of);
         id_moves(*snap, new_of);

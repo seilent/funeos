@@ -25,7 +25,6 @@ static_assert(sizeof(LibHeader) == 96, "LibHeader layout");
 namespace {
 
 constexpr size_t kPathHead = 24, kPathTail = 16, kRecHead = 42;
-constexpr size_t kLibCap = 64u << 20;
 constexpr size_t kTrackV7 = 80;
 
 const char* head_error(const LibHeader& h, uint64_t size)
@@ -611,7 +610,7 @@ bool PathsWriter::add(const PathRec& r, uint32_t& off)
     return ok_;
 }
 
-bool PathsWriter::finish()
+bool PathsWriter::seal()
 {
     if (fd_ < 0)
         return false;
@@ -623,21 +622,21 @@ bool PathsWriter::finish()
     bool ok = flush() && fsync(fd_) == 0;
     ok = ::close(fd_) == 0 && ok;
     fd_ = -1;
-    std::string tmp = path_ + ".tmp";
-    if (!ok || rename(tmp.c_str(), path_.c_str()) != 0) {
-        unlink(tmp.c_str());
-        return false;
-    }
-    return fsync_dir(dir_of(path_));
+    sealed_ = ok;
+    if (!ok)
+        unlink((path_ + ".tmp").c_str());
+    return ok;
 }
 
 void PathsWriter::abort()
 {
-    if (fd_ >= 0) {
+    if (fd_ < 0 && !sealed_)
+        return;
+    if (fd_ >= 0)
         ::close(fd_);
-        fd_ = -1;
-        unlink((path_ + ".tmp").c_str());
-    }
+    fd_ = -1;
+    sealed_ = false;
+    unlink((path_ + ".tmp").c_str());
 }
 
 PathsReader::~PathsReader()

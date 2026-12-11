@@ -69,6 +69,7 @@ public:
     pid_t tid() const { return tid_.load(); }
     bool cpu_clock(clockid_t& id);
     uint64_t done_below();
+    void wait_done(uint64_t seq);
     std::vector<uint64_t> take_failed(const std::vector<uint64_t>& seqs);
     void gate(int jobs);
     void set_card_gate(std::function<bool()> begin, std::function<void()> end);
@@ -92,6 +93,7 @@ private:
         std::vector<uint64_t> replaced;
     };
     uint64_t push(Job j);
+    uint64_t below() const;
     void fail(const Job& j);
     void run();
     bool under(const std::string& path) const;

@@ -12880,7 +12880,7 @@ int run_scan(int argc, char** argv)
                file_kb(o.data_dir + "/" + kLibFile), file_kb(o.data_dir + "/" + kPathsFile),
                st.raw_why.empty() ? "" : st.raw_failed ? ", raw pass failed: " : ", no raw pass: ", st.raw_why.c_str(),
                st.error.empty() ? "" : ", ", st.error.c_str());
-        if (!s)
+        if (!s || !st.error.empty())
             return 1;
         if (FILE* cr = fopen("/proc/self/clear_refs", "w")) {
             fputs("5", cr);

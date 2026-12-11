@@ -756,8 +756,10 @@ void Library::run()
             continue;
         }
         boot_done();
-        if (cards_)
+        if (cards_) {
             store_.prune(dir_);
+            so.drop_seq = store_.drop_seq();
+        }
         found_ = 0;
         so.on_file = [this, &cur](const std::atomic<bool>& cancel) {
             if (cancel.load())
@@ -890,7 +892,8 @@ void Library::run()
                 answer_ = st.status;
                 answer_ok_ = st.status == ScanStatus::Done && st.error.empty();
             }
-            fails_ += !again && now_card && st.status == ScanStatus::Failed;
+            fails_ += !again && now_card &&
+                      (st.status == ScanStatus::Failed || (st.status == ScanStatus::Done && !st.error.empty()));
             rebuilding_ = 0;
             if (again) {
                 sourceless_ = sourceless;

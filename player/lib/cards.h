@@ -81,7 +81,8 @@ public:
     void drop(const CardId& c);
     void wipe(const std::string& dir);
     void tidy();
-    std::function<uint64_t()> free_bytes, drop_cache;
+    uint64_t drop_seq() const { return drop_seq_; }
+    std::function<uint64_t()> drop_cache;
     uint64_t floor = kCardFloor, margin = kCardMargin;
     std::string dev_bin;
 
@@ -93,6 +94,7 @@ private:
 
     std::string data_, root_, spot_;
     Persist* persist_ = nullptr;
+    uint64_t drop_seq_ = 0;
     bool pkg_ = false;
     std::vector<std::string> gone_;
     std::atomic<bool> low_{false};

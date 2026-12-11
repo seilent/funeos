@@ -11,7 +11,6 @@
 #include <fcntl.h>
 #include <sys/file.h>
 #include <sys/stat.h>
-#include <sys/statvfs.h>
 #include <unistd.h>
 
 #include "../board/board.h"
@@ -572,11 +571,6 @@ void CardStore::attach(const std::string& data_dir, Persist* p, bool pkg)
     root_ = data_dir + "/" + kCardsDir;
     persist_ = p;
     pkg_ = pkg;
-    if (!free_bytes)
-        free_bytes = [d = data_]() -> uint64_t {
-            struct statvfs v;
-            return statvfs(d.c_str(), &v) == 0 ? (uint64_t)v.f_bavail * v.f_frsize : UINT64_MAX;
-        };
 }
 
 void CardStore::keep_spot()
@@ -760,7 +754,7 @@ bool CardStore::adopt(const std::string& dir, const CardId& c, const std::string
 void CardStore::remove(const std::string& dir)
 {
     if (persist_)
-        persist_->call([dir] { rm_flat(dir); });
+        drop_seq_ = persist_->call([dir] { rm_flat(dir); });
     else
         rm_flat(dir);
 }
@@ -769,7 +763,12 @@ void CardStore::prune(const std::string& keep)
 {
     auto stale = [this](const std::string& g) { return !exists(root_ + "/" + g); };
     gone_.erase(std::remove_if(gone_.begin(), gone_.end(), stale), gone_.end());
-    uint64_t free = free_bytes ? free_bytes() : UINT64_MAX;
+    uint64_t free = 0;
+    if (!fs_free(data_, free)) {
+        fprintf(stderr, "funeos: cards: free room of %s not read: %s, no card dir dropped\n", data_.c_str(),
+                strerror(errno));
+        return;
+    }
     bool slot = pkg_ && exists(data_ + "/player");
     uint64_t need = floor_for(keep);
     if (free >= need) {

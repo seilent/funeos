@@ -40,6 +40,7 @@ struct ScanOptions {
     const TreeFs* fs = nullptr;
     size_t eq_param_max = kEqFilesMax, eq_graphic_max = kEqFilesMax;
     bool pkg = false;
+    uint64_t drop_seq = 0;
 };
 
 enum class ScanStatus { Done, CardOut, Failed };

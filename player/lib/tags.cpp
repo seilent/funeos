@@ -990,7 +990,34 @@ bool picture_block(Get& get, uint64_t data, uint64_t len, int& type, uint64_t& a
     return at + n <= data + len;
 }
 
-bool flac(const Reader& r, uint64_t start, Tags& t)
+bool names_track(const Fields& f)
+{
+    if (f.lyrics_on)
+        return !f.lyrics[0].empty() || !f.lyrics[1].empty() || !f.isrc.empty();
+    return !f.title.empty() || !f.artist.empty() || !f.artists.empty() || !f.album.empty() || !f.album_artist.empty();
+}
+
+void fill_names(Fields& f, Fields& id3)
+{
+    for (auto m : {&Fields::title, &Fields::album, &Fields::album_artist, &Fields::genre, &Fields::track, &Fields::disc,
+                   &Fields::date, &Fields::compilation, &Fields::cuesheet, &Fields::isrc})
+        set_if_empty(f.*m, id3.*m);
+    for (int i = 0; i < 4; i++)
+        set_if_empty(f.gain[i], id3.gain[i]);
+    for (auto m : {&Fields::artist, &Fields::artists, &Fields::mbids})
+        if ((f.*m).empty())
+            f.*m = std::move(id3.*m);
+    if (f.lyrics[0].empty() && f.lyrics[1].empty())
+        for (int i = 0; i < 2; i++)
+            f.lyrics[i] = std::move(id3.lyrics[i]);
+    if (f.chaps.empty() && f.tocs.empty() && f.vchaps.empty()) {
+        f.chaps = std::move(id3.chaps);
+        f.tocs = std::move(id3.tocs);
+        f.toc_entries = id3.toc_entries;
+    }
+}
+
+bool flac(const Reader& r, uint64_t start, Tags& t, Fields& id3, const ArtRef& id3art)
 {
     uint8_t h[4];
     if (!r.get(start, h, 4) || memcmp(h, "fLaC", 4) != 0)
@@ -1046,6 +1073,12 @@ bool flac(const Reader& r, uint64_t start, Tags& t)
             break;
     }
     t.codec = Codec::Flac;
+    if (!names_track(f)) {
+        if (names_track(id3))
+            fill_names(f, id3);
+        if (t.art.kind == ArtKind::None)
+            t.art = id3art;
+    }
     finish(f, t);
     return true;
 }
@@ -2505,16 +2538,16 @@ bool parse(const Reader& r, Format fmt, Tags& t)
     switch (fmt) {
     case Format::Flac: {
         uint64_t start = 0;
-        Fields f;
+        Fields f{r.lyrics};
         int best = 0;
-        Tags skip;
+        Tags id3;
         for (int k = 0; k < 4; k++) {
-            uint64_t n = parse_id3v2(r, start, f, skip, best);
+            uint64_t n = parse_id3v2(r, start, f, id3, best);
             if (!n)
                 break;
             start += n;
         }
-        return flac(r, start, t);
+        return flac(r, start, t, f, id3.art);
     }
     case Format::Mp3:
         return mp3(r, t);

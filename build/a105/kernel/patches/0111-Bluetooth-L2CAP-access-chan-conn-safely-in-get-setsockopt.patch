@@ -1,0 +1,124 @@
+From c66cd500ba1a58b3798c468fcc774ed2c8c2ec7d Mon Sep 17 00:00:00 2001
+From: Pauli Virtanen <pav@iki.fi>
+Date: Tue, 27 Oct 2026 10:02:39 +0000
+Subject: [PATCH] Bluetooth: L2CAP: access chan->conn safely in get/setsockopt
+CVE: CVE-2026-90093
+Dropped: 4 added comment lines (l2cap_chan_conn, the helper's comment, with the helper)
+Changes: the 5.10.y form (v5.10.273) at this tree's lines: the four sockopt functions take the channel lock before lock_sock and drop it after release_sock, as 5.10.y does; upstream's l2cap_chan_conn helper is not taken, its FLAG_DEL test written inline at its four sites here: getsockopt BT_SECURITY and setsockopt BT_FLUSHABLE already test it (0102), setsockopt BT_SECURITY gains it on its chan->conn test, and L2CAP_CONNINFO gains a test returning -ENOTCONN; this tree has no BT_PHY
+Needs: 0110, whose l2cap_sock.c is the base; 0102, whose b66774b48dd9 keeps chan->conn after the delete
+
+commit ca2c4c26498643f421d35ffe258fafbd3ed461c3 upstream.
+
+Since commit b66774b48dd9 ("Bluetooth: L2CAP: Fix UAF in channel timeout by holding conn ref")
+l2cap_chan::conn has held reference and remains non-NULL also after the
+corresponding hci_conn is deleted.  In this state accessing various
+fields eg. hci_conn::hdev is invalid, which leads to KASAN crash in
+l2cap_sock_setsockopt() access of conn->hcon->hdev.
+
+Check l2cap_chan::conn.hcon corresponds to an alive hci_conn before
+trying to use it in l2cap_sock.c.  Hold l2cap_chan_lock() in
+getsockopt/setsockopt to ensure it stays alive, and to avoid data races
+in l2cap_chan fields.
+
+Fixes: b66774b48dd9 ("Bluetooth: L2CAP: Fix UAF in channel timeout by holding conn ref")
+Reported-by: syzbot+b106284c2a0b7bc80cf9@syzkaller.appspotmail.com
+Link: https://syzkaller.appspot.com/bug?extid=b106284c2a0b7bc80cf9
+Signed-off-by: Pauli Virtanen <pav@iki.fi>
+Signed-off-by: Luiz Augusto von Dentz <luiz.von.dentz@intel.com>
+[Lee: Omit sockopt_t conversion from commit bf01627cc04b ("Bluetooth: L2CAP: convert to getsockopt_iter")]
+Signed-off-by: Lee Jones <lee@kernel.org>
+Signed-off-by: Sasha Levin <sashal@kernel.org>
+---
+ net/bluetooth/l2cap_sock.c | 15 ++++++++++++++-
+ 1 file changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/net/bluetooth/l2cap_sock.c b/net/bluetooth/l2cap_sock.c
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -409,6 +409,7 @@ static int l2cap_sock_getsockopt_old(str
+ 	if (get_user(len, optlen))
+ 		return -EFAULT;
+ 
++	l2cap_chan_lock(chan);
+ 	lock_sock(sk);
+ 
+ 	switch (optname) {
+@@ -478,6 +479,11 @@ static int l2cap_sock_getsockopt_old(str
+ 			break;
+ 		}
+ 
++		if (!chan->conn || test_bit(FLAG_DEL, &chan->flags)) {
++			err = -ENOTCONN;
++			break;
++		}
++
+ 		memset(&cinfo, 0, sizeof(cinfo));
+ 		cinfo.hci_handle = chan->conn->hcon->handle;
+ 		memcpy(cinfo.dev_class, chan->conn->hcon->dev_class, 3);
+@@ -494,6 +500,7 @@ static int l2cap_sock_getsockopt_old(str
+ 	}
+ 
+ 	release_sock(sk);
++	l2cap_chan_unlock(chan);
+ 	return err;
+ }
+ 
+@@ -517,6 +524,7 @@ static int l2cap_sock_getsockopt(struct
+ 	if (get_user(len, optlen))
+ 		return -EFAULT;
+ 
++	l2cap_chan_lock(chan);
+ 	lock_sock(sk);
+ 
+ 	switch (optname) {
+@@ -614,6 +622,7 @@ static int l2cap_sock_getsockopt(struct
+ 	}
+ 
+ 	release_sock(sk);
++	l2cap_chan_unlock(chan);
+ 	return err;
+ }
+ 
+@@ -644,6 +653,7 @@ static int l2cap_sock_setsockopt_old(str
+ 
+ 	BT_DBG("sk %p", sk);
+ 
++	l2cap_chan_lock(chan);
+ 	lock_sock(sk);
+ 
+ 	switch (optname) {
+@@ -742,6 +752,7 @@ static int l2cap_sock_setsockopt_old(str
+ 	}
+ 
+ 	release_sock(sk);
++	l2cap_chan_unlock(chan);
+ 	return err;
+ }
+ 
+@@ -764,6 +775,7 @@ static int l2cap_sock_setsockopt(struct
+ 	if (level != SOL_BLUETOOTH)
+ 		return -ENOPROTOOPT;
+ 
++	l2cap_chan_lock(chan);
+ 	lock_sock(sk);
+ 
+ 	switch (optname) {
+@@ -791,7 +803,7 @@ static int l2cap_sock_setsockopt(struct
+ 
+ 		chan->sec_level = sec.level;
+ 
+-		if (!chan->conn)
++		if (!chan->conn || test_bit(FLAG_DEL, &chan->flags))
+ 			break;
+ 
+ 		conn = chan->conn;
+@@ -948,6 +960,7 @@ static int l2cap_sock_setsockopt(struct
+ 	}
+ 
+ 	release_sock(sk);
++	l2cap_chan_unlock(chan);
+ 	return err;
+ }
+ 
+-- 
+2.34.1

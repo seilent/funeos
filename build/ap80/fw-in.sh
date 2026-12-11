@@ -66,7 +66,7 @@ cmd_unpack() {
 apply_overlay() {
     local stage=$1 from=$2 manifest=$3
     [[ -d $ovl/$from ]] || die "no overlay/$from"
-    local p d part parts
+    local p d part parts mode
     while IFS= read -r p; do
         p=${p#./}
         awk -v p="./$p" '$1 == p {exit 1}' "$manifest" || die "overlay path $p is in more than one overlay"
@@ -88,8 +88,10 @@ apply_overlay() {
         if [[ -L $stage/$p ]]; then
             echo "./$p l 777 $from" >> "$manifest"
         elif [[ -x $ovl/$from/$p ]]; then
-            chmod 775 "$stage/$p"
-            echo "./$p f 775 $from" >> "$manifest"
+            mode=775
+            [[ $p == usr/bin/funeos ]] && mode=755
+            chmod "$mode" "$stage/$p"
+            echo "./$p f $mode $from" >> "$manifest"
         else
             chmod 664 "$stage/$p"
             echo "./$p f 664 $from" >> "$manifest"

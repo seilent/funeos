@@ -3610,6 +3610,11 @@ private:
         const FrameSources& ops;
         AppSrc(const App& a, const FrameSources& o) : app(a), ops(o) {}
         const FrameSources* of(uint16_t id) const;
+        const FrameSources& route(uint16_t id) const
+        {
+            const FrameSources* s = of(id);
+            return s ? *s : ops;
+        }
         bool layer(uint16_t id, LayerRef& r) const override;
         bool strip(uint16_t id, int row, uint32_t& rgb, int& a) const override;
         bool rects(uint16_t id, const Rect*& out, int& n) const override;
@@ -3621,8 +3626,8 @@ private:
         bool covers(uint16_t id) const override;
         Painted cover(uint16_t id, uint32_t v, uint8_t* rows, int stride, Rect clip, int ox, int oy) const override;
         void kept(uint16_t id, uint32_t v) const override;
-        bool paint(const Op& o, Canvas& c) const override { return ops.paint(o, c); }
-        bool retained(const Op& o, RetainedOps& out) const override { return ops.retained(o, out); }
+        bool paint(const Op& o, Canvas& c) const override { return route(o.layer).paint(o, c); }
+        bool retained(const Op& o, RetainedOps& out) const override { return route(o.layer).retained(o, out); }
     };
     struct HomeHooks : FrameHooks {
         App& a;

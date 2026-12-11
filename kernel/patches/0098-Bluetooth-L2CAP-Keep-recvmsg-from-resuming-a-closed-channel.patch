@@ -1,0 +1,36 @@
+From: Zhao Li <enderaoelyther@gmail.com>
+Date: Mon, 9 Nov 2026 21:21:43 +0800
+Subject: [PATCH] Bluetooth: L2CAP: Keep recvmsg from resuming a closed
+ channel
+
+l2cap_sock_recvmsg clears ERTM local busy only while the socket is
+BT_CONNECTED. Before, a read after the link was lost could send a
+supervisory frame through the HCI channel l2cap_conn_del had freed or
+cleared, an oops or a write into freed memory. Buffered data stays
+readable after the disconnect.
+
+CVE: CVE-2026-143118; the kernel CNA record names 1f2ac56137c5 as its fix
+Upstream: 1f2ac56137c51be0601e18a163d817e02a15913f
+Taken from: linux-6.1.y 8c302db00da9fe315d64b0c4a21a79870284351b
+ (v6.1.194), its lines equal to mainline's; no form below 6.1, no CIP
+ or 4.4.y form
+Dropped: none
+Changes: this tree's recvmsg tests CONN_LOCAL_BUSY first and returns
+ early, then queues the one held skb, then tests the receive buffer, so
+ the BT_CONNECTED test goes onto that last test, the one in front of
+ l2cap_chan_busy, as 6.1.y has it after its queue of held skbs
+Needs: 0097, whose l2cap_sock.c is the base
+---
+diff --git a/net/bluetooth/l2cap_sock.c b/net/bluetooth/l2cap_sock.c
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -1034,7 +1034,8 @@ static int l2cap_sock_recvmsg(struct soc
+ 	 * available.  This avoids resending large numbers of
+ 	 * frames.
+ 	 */
+-	if (atomic_read(&sk->sk_rmem_alloc) <= sk->sk_rcvbuf >> 1)
++	if (sk->sk_state == BT_CONNECTED &&
++	    atomic_read(&sk->sk_rmem_alloc) <= sk->sk_rcvbuf >> 1)
+ 		l2cap_chan_busy(pi->chan, 0);
+ 
+ done:

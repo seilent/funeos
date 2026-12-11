@@ -1712,7 +1712,13 @@ cmd_stopped() {
     "$r/usr/bin/funeos-fatck" --probe "$dev" --record "$d/fatcheck.vol" --pend "$d/fatfix.pend" || rc=$?
     if [ $rc = 5 ]; then
         rc=0
-        "$r/usr/bin/funeos-fatck" --out "$t/cardfw.check" 3< "$dev" || rc=$?
+        rm -f "${t:?}/cardfw.check"
+        "$r/usr/bin/funeos-fatck" --out "$t/cardfw.check" --bound 300000 3< "$dev" 2> /dev/null || rc=$?
+        if [ $rc = 64 ]; then
+            say "funeos-fatck takes no --bound, the card check runs to its end"
+            rc=0
+            "$r/usr/bin/funeos-fatck" --out "$t/cardfw.check" 3< "$dev" || rc=$?
+        fi
         say "card check exit $rc: $(tr '\n' ' ' < "$t/cardfw.check" 2> /dev/null)"
         rm -f "${t:?}/cardfw.check"
         [ $rc = 0 ] || return 3

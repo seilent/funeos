@@ -1,0 +1,68 @@
+From: Pauli Virtanen <pav@iki.fi>
+Date: Wed, 2 Sep 2026 00:04:36 +0300
+Subject: [PATCH] Bluetooth: L2CAP: refuse __l2cap_chan_add if chan already
+ has conn
+
+l2cap_sock_bind takes the channel lock around its state change, and
+l2cap_chan_connect refuses a channel that already has a connection or
+was deleted from one, so a channel is linked to a connection at most
+once; __l2cap_chan_add warns and returns if asked to link it again.
+Before, a bind racing a connect on one socket could leave a linked
+channel in BT_BOUND, and the next connect added it to the connection
+list a second time: list corruption, a use after free once the channel
+was freed, and a leaked connection reference.
+
+CVE: CVE-2026-99239; the kernel CNA record names 86b55991d3cd as its fix
+Upstream: 86b55991d3cd690e73c5ef8d20b75ae4905b357a
+Taken from: linux-5.10.y 85cc289eb08afa975375f838187369e68b429ee0
+ (v5.10.273), its code equal to mainline's; no CIP or 4.4.y form
+Dropped: the comment it adds above the test in __l2cap_chan_add
+Changes: none beyond the dropped comment, the hunks at this tree's
+ lines. bind now takes the channel lock before the socket lock, the
+ order of the channel callbacks that lock the socket
+Needs: 0090, whose FLAG_DEL the tests read and whose kept chan->conn of
+ a deleted channel the connect test refuses; it applies on 0092's
+ l2cap_sock.c lines
+---
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -568,6 +568,9 @@ void __l2cap_chan_add(struct l2cap_conn
+ 	BT_DBG("conn %p, psm 0x%2.2x, dcid 0x%4.4x", conn,
+ 	       __le16_to_cpu(chan->psm), chan->dcid);
+ 
++	if (WARN_ON_ONCE(chan->conn || test_bit(FLAG_DEL, &chan->flags)))
++		return;
++
+ 	conn->disc_reason = HCI_ERROR_REMOTE_USER_TERM;
+ 
+ 	chan->conn = l2cap_conn_get(conn);
+@@ -7316,7 +7319,8 @@ int l2cap_chan_connect(struct l2cap_chan
+ 	mutex_lock(&conn->chan_lock);
+ 	l2cap_chan_lock(chan);
+ 
+-	if (cid && __l2cap_get_chan_by_dcid(conn, cid)) {
++	if ((cid && __l2cap_get_chan_by_dcid(conn, cid)) || chan->conn ||
++	    test_bit(FLAG_DEL, &chan->flags)) {
+ 		hci_conn_drop(hcon);
+ 		err = -EBUSY;
+ 		goto chan_unlock;
+diff --git a/net/bluetooth/l2cap_sock.c b/net/bluetooth/l2cap_sock.c
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -106,6 +106,7 @@ static int l2cap_sock_bind(struct socket
+ 			return -EINVAL;
+ 	}
+ 
++	l2cap_chan_lock(chan);
+ 	lock_sock(sk);
+ 
+ 	if (sk->sk_state != BT_OPEN) {
+@@ -167,6 +168,7 @@ static int l2cap_sock_bind(struct socket
+ 
+ done:
+ 	release_sock(sk);
++	l2cap_chan_unlock(chan);
+ 	return err;
+ }
+ 

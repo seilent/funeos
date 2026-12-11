@@ -565,7 +565,7 @@ bool PathsWriter::open(const std::string& path, uint64_t stamp, mode_t mode)
 {
     abort();
     path_ = path;
-    fd_ = ::open((path + ".tmp").c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, mode);
+    fd_ = open_staged(path + ".tmp", mode);
     if (fd_ < 0)
         return false;
     buf_.assign(kPathHead, 0);

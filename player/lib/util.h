@@ -4,6 +4,7 @@
 #include <string_view>
 #include <sys/types.h>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 #include "../core/plat.h"
 
@@ -67,10 +68,15 @@ struct Segment {
 
 enum class WriteForm : uint8_t { Replace, Fresh, Synced };
 
+int open_staged(const std::string& tmp, mode_t mode);
+bool write_staged(const std::string& tmp, const std::vector<Segment>& segs, mode_t mode = 0644,
+                  WriteForm form = WriteForm::Replace);
 bool write_atomic(const std::string& path, const void* data, size_t n, const std::string& tmp = "", mode_t mode = 0644,
                   WriteForm form = WriteForm::Replace, bool* landed = nullptr);
 bool write_atomic(const std::string& path, const std::vector<Segment>& segs, const std::string& tmp = "",
                   mode_t mode = 0644, WriteForm form = WriteForm::Replace, bool* landed = nullptr);
+size_t rename_in(const std::string& dir, const std::vector<std::pair<std::string, std::string>>& names, bool& synced);
+bool fs_free(const std::string& dir, uint64_t& bytes);
 bool fail_record(const std::string& path, const char* area, const std::string& what);
 bool fsync_dir(const std::string& path);
 bool fsync_file(int dir, const std::string& name);

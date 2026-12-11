@@ -1,6 +1,7 @@
 #include "util.h"
 
 #include <cerrno>
+#include <climits>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
@@ -8,6 +9,8 @@
 #include <set>
 #include <sys/resource.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
+#include <sys/uio.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -278,13 +281,40 @@ bool fsync_file(int dir, const std::string& name)
     return ok;
 }
 
-bool write_atomic(const std::string& path, const std::vector<Segment>& segs, const std::string& tmp_path, mode_t mode,
-                  WriteForm form, bool* landed)
+namespace {
+
+bool write_segs(int fd, const std::vector<Segment>& segs)
 {
-    if (landed)
-        *landed = false;
-    bool fresh = form == WriteForm::Fresh;
-    std::string tmp = tmp_path.empty() ? path + ".tmp" : tmp_path;
+    std::vector<iovec> v;
+    v.reserve(segs.size());
+    for (const Segment& g : segs)
+        if (g.n)
+            v.push_back({(void*)g.p, g.n});
+    size_t at = 0;
+    while (at < v.size()) {
+        size_t k = v.size() - at < (size_t)IOV_MAX ? v.size() - at : (size_t)IOV_MAX;
+        ssize_t w = writev(fd, v.data() + at, (int)k);
+        if (w < 0 && errno == EINTR)
+            continue;
+        if (w <= 0)
+            return false;
+        size_t left = (size_t)w;
+        while (at < v.size() && left >= v[at].iov_len) {
+            left -= v[at].iov_len;
+            at++;
+        }
+        if (left) {
+            v[at].iov_base = (char*)v[at].iov_base + left;
+            v[at].iov_len -= left;
+        }
+    }
+    return true;
+}
+
+}
+
+int open_staged(const std::string& tmp, mode_t mode)
+{
     struct stat ls;
     bool own_link = false;
     if (lstat(tmp.c_str(), &ls) == 0) {
@@ -294,34 +324,51 @@ bool write_atomic(const std::string& path, const std::vector<Segment>& segs, con
     }
     int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | (own_link ? 0 : O_NOFOLLOW) | O_CLOEXEC, mode);
     if (fd < 0)
-        return false;
+        return -1;
     struct stat fs;
     if (fstat(fd, &fs) != 0 || (!own_link && (fs.st_uid != geteuid() || (S_ISREG(fs.st_mode) && fs.st_nlink != 1))) ||
         (S_ISREG(fs.st_mode) && ftruncate(fd, 0) != 0)) {
         ::close(fd);
+        return -1;
+    }
+    if (mode != 0644 && fchmod(fd, mode) != 0) {
+        int e = errno;
+        ::close(fd);
+        if (unlink(tmp.c_str()) == 0)
+            fsync_dir(dir_of(tmp));
+        errno = e;
+        return -1;
+    }
+    return fd;
+}
+
+bool write_staged(const std::string& tmp, const std::vector<Segment>& segs, mode_t mode, WriteForm form)
+{
+    int fd = open_staged(tmp, mode);
+    if (fd < 0)
         return false;
-    }
-    bool ok = mode == 0644 || fchmod(fd, mode) == 0;
-    for (const Segment& g : segs) {
-        const char* p = (const char*)g.p;
-        size_t left = g.n;
-        while (ok && left > 0) {
-            ssize_t w = write(fd, p, left);
-            if (w < 0 && errno == EINTR)
-                continue;
-            if (w <= 0) {
-                ok = false;
-                break;
-            }
-            p += w;
-            left -= (size_t)w;
-        }
-    }
-    ok = ok && (fresh || fsync(fd) == 0);
+    bool ok = write_segs(fd, segs) && (form == WriteForm::Fresh || fsync(fd) == 0);
     ok = ::close(fd) == 0 && ok;
-    bool had = ok && fresh && unlink(path.c_str()) == 0;
-    ok = ok && (!fresh || had || errno == ENOENT);
-    if (!ok || rename(tmp.c_str(), path.c_str()) != 0) {
+    if (!ok) {
+        int e = errno;
+        if (unlink(tmp.c_str()) == 0)
+            fsync_dir(dir_of(tmp));
+        errno = e;
+    }
+    return ok;
+}
+
+bool write_atomic(const std::string& path, const std::vector<Segment>& segs, const std::string& tmp_path, mode_t mode,
+                  WriteForm form, bool* landed)
+{
+    if (landed)
+        *landed = false;
+    bool fresh = form == WriteForm::Fresh;
+    std::string tmp = tmp_path.empty() ? path + ".tmp" : tmp_path;
+    if (!write_staged(tmp, segs, mode, form))
+        return false;
+    bool had = fresh && unlink(path.c_str()) == 0;
+    if ((fresh && !had && errno != ENOENT) || rename(tmp.c_str(), path.c_str()) != 0) {
         int e = errno;
         if (had)
             fsync_dir(dir_of(path));
@@ -344,6 +391,28 @@ bool write_atomic(const std::string& path, const void* data, size_t n, const std
                   WriteForm form, bool* landed)
 {
     return write_atomic(path, std::vector<Segment>{{data, n}}, tmp_path, mode, form, landed);
+}
+
+size_t rename_in(const std::string& dir, const std::vector<std::pair<std::string, std::string>>& names, bool& synced)
+{
+    size_t n = 0;
+    while (n < names.size() &&
+           rename((dir + "/" + names[n].first).c_str(), (dir + "/" + names[n].second).c_str()) == 0)
+        n++;
+    int e = errno;
+    synced = !n || fsync_dir(dir);
+    if (n < names.size())
+        errno = e;
+    return n;
+}
+
+bool fs_free(const std::string& dir, uint64_t& bytes)
+{
+    struct statvfs v;
+    if (statvfs(dir.c_str(), &v) != 0)
+        return false;
+    bytes = (uint64_t)v.f_bavail * v.f_frsize;
+    return true;
 }
 
 bool fail_record(const std::string& path, const char* area, const std::string& what)

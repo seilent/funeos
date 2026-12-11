@@ -1,0 +1,61 @@
+From: Cen Zhang <zzzccc427@gmail.com>
+Date: Thu, 8 Oct 2026 12:26:26 +0800
+Subject: [PATCH] Bluetooth: L2CAP: Hold the listener while notifying child
+ teardown
+
+l2cap_sock_teardown_cb holds the listener of a queued child across the
+child's unlink and the wake after it, and l2cap_sock_kill clears the
+channel's socket pointer before it drops the socket's channel
+reference. Before, a close of the listener that walked the accept queue
+after the unlink found it empty and could free the listener before the
+wake read it, as the teardown is preemptible there; and with the
+listener's last put moved to the child's teardown, an incoming
+connection could still find the killed listener through the listener
+channel's socket pointer.
+
+CVE: none for 4020751fd0df; the l2cap_sock_kill hunk is part of
+ 89e856e124f9's fix of CVE-2024-41062, whose patch is 0102
+Upstream: 4020751fd0df45ce5029a5dd69e1bb68a25cb4dd, with the
+ l2cap_sock_kill hunk of 89e856e124f9ae548572c56b1b70c2255705f8fe
+Taken from: mainline 4020751fd0df (v7.4-rc1), no stable form read;
+ 89e856e124f9's kill hunk as linux-5.10.y
+ 59a3ccd749b2550392ee531b4d727022eae4c89f (v5.10.271) has it
+Dropped: the comment 4020751fd0df adds above the listener hold and the
+ one 89e856e124f9 adds above the chan->data clear
+Changes: the teardown hunk at this tree's lines, beyond the dropped
+ comment. While the child is queued and its lock held, the listener's
+ cleanup must dequeue it first and waits on that lock, so the listener
+ is alive when the hold is taken. If the put is the listener's last,
+ its destruct runs under the child's locks and takes no sleeping lock.
+ The same reference across the unlink as 0088's RFCOMM state change.
+ 89e856e124f9's l2cap_sock_kill hunk comes with it: the kill sets
+ chan->data to NULL before its l2cap_chan_put. new_connection_cb reads
+ the listener through chan->data under the listener's channel lock with
+ no reference of its own, and the kill runs under that lock, so with
+ the listener's last put moved to a child's teardown the read sees NULL
+ once the listener is killed, where this tree cleared it only in
+ destruct. The rest of 89e856e124f9 is 0102
+Needs: 0087, whose dequeue locks each child it unlinks
+---
+diff --git a/net/bluetooth/l2cap_sock.c b/net/bluetooth/l2cap_sock.c
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -1052,6 +1052,7 @@ static void l2cap_sock_kill(struct sock
+ 
+ 	/* Kill poor orphan */
+ 
++	l2cap_pi(sk)->chan->data = NULL;
+ 	l2cap_chan_put(l2cap_pi(sk)->chan);
+ 	sock_set_flag(sk, SOCK_DEAD);
+ 	sock_put(sk);
+@@ -1373,8 +1374,10 @@ static void l2cap_sock_teardown_cb(struc
+ 		sk->sk_err = err;
+ 
+ 		if (parent) {
++			sock_hold(parent);
+ 			bt_accept_unlink(sk);
+ 			parent->sk_data_ready(parent);
++			sock_put(parent);
+ 		} else {
+ 			sk->sk_state_change(sk);
+ 		}

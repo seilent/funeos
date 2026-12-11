@@ -109,3 +109,4 @@
 0110-Bluetooth-L2CAP-Keep-recvmsg-from-resuming-a-closed-channel.patch
 0111-Bluetooth-L2CAP-access-chan-conn-safely-in-get-setsockopt.patch
 0112-Bluetooth-RFCOMM-Fix-session-UAF-in-set_termios.patch
+0113-Bluetooth-RFCOMM-serialize-security-confirmation-handling.patch

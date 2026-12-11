@@ -1,0 +1,275 @@
+From 62ce8b33eb238cf18c15207332fbdc26d858f592 Mon Sep 17 00:00:00 2001
+From: Chengfeng Ye <nicoyip.dev@gmail.com>
+Date: Sun, 23 Aug 2026 00:43:41 +0800
+Subject: [PATCH] Bluetooth: RFCOMM: serialize security confirmation handling
+CVE: CVE-2026-89569, CVE-2026-99009
+Dropped: 27 added comment lines (rfcomm_dlc_open, rfcomm_dlc_close, rfcomm_session_connect)
+Changes: the 5.10.y forms (v5.10.270, v5.10.273) at this tree's lines, as one patch; 759c185d0bbd alone would deadlock, as rfcomm_dlc_open held rfcomm_mutex through kernel_connect into l2cap_chan_connect's hci_dev_lock, the reverse of the hdev->lock then rfcomm_mutex order the security callback now takes, so ac022970e9fb (5.10.y d7a3bf6f55ab, folded in) connects a new session socket with rfcomm_mutex released and adds the session after; this tree has 5.10.y's rfcomm_check_channel and __session_dir, so their lines are taken as 5.10.y writes them; fba7ecf09bc4 is not needed, this tree's hci_cb_list_lock being a mutex already
+Needs: 0112, whose rfcomm.h and rfcomm/core.c are the base
+
+commit 759c185d0bbdb131357408f50b8735e04ed3caff upstream.
+commit ac022970e9fb0a5f7e7d1f6c8e104c1ed924dd1c upstream, folded in as 5.10.y d7a3bf6f55ab.
+
+rfcomm_security_cfm() looks up a session on session_list and then walks
+its DLC list without holding rfcomm_mutex. Since RFCOMM session teardown
+uses rfcomm_mutex, krfcommd can close and free the same session and DLCs
+concurrently:
+
+  hci_rx_work                    krfcommd
+  -----------                    ---------
+  rfcomm_session_get()
+                                 rfcomm_lock()
+                                 rfcomm_session_close()
+                                   rfcomm_dlc_unlink()
+                                   rfcomm_session_del()
+                                     kfree(s)
+                                 rfcomm_unlock()
+  walk s->dlcs
+
+The callback can then read a freed session list head and touch freed DLCs
+while updating their flags or timers.
+
+Serialize the session lookup and DLC traversal in rfcomm_security_cfm()
+with rfcomm_mutex. This matches the existing RFCOMM session lifetime
+rules and prevents concurrent rfcomm_session_del() / rfcomm_dlc_unlink()
+from tearing the objects down while the callback is using them.
+
+KASAN reported:
+
+  BUG: KASAN: slab-use-after-free in rfcomm_security_cfm+0x41c/0x440
+  Read of size 8 at addr ffff888111fb3960 by task kworker/u17:1/89
+  Workqueue: hci0 hci_rx_work
+  Call Trace:
+   rfcomm_security_cfm+0x41c/0x440
+   hci_encrypt_cfm+0x139/0x590
+   hci_encrypt_change_evt+0x37b/0xc40
+   hci_event_packet+0x71b/0xb20
+   hci_rx_work+0x293/0x730
+  Allocated by task 69:
+   rfcomm_session_add+0x9e/0x2f0
+   rfcomm_run+0x44b/0x41e0
+  Freed by task 69:
+   kfree+0x131/0x3c0
+   rfcomm_session_del+0x188/0x220
+   rfcomm_run+0x1985/0x41e0
+
+Fixes: 08c30aca9e698faddebd34f81e1196295f9dc063 ("Bluetooth: Remove RFCOMM session refcnt")
+Cc: stable@vger.kernel.org
+Signed-off-by: Chengfeng Ye <nicoyip.dev@gmail.com>
+Signed-off-by: Luiz Augusto von Dentz <luiz.von.dentz@intel.com>
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+---
+ include/net/bluetooth/rfcomm.h |   1 +
+ net/bluetooth/rfcomm/core.c    | 115 +++++++++++++++++++++------------
+ 2 files changed, 76 insertions(+), 40 deletions(-)
+
+diff --git a/include/net/bluetooth/rfcomm.h b/include/net/bluetooth/rfcomm.h
+--- a/include/net/bluetooth/rfcomm.h
++++ b/include/net/bluetooth/rfcomm.h
+@@ -211,6 +211,7 @@ struct rfcomm_dlc {
+ #define RFCOMM_AUTH_REJECT  7
+ #define RFCOMM_DEFER_SETUP  8
+ #define RFCOMM_ENC_DROP     9
++#define RFCOMM_CLOSED       10
+ 
+ /* Scheduling flags and events */
+ #define RFCOMM_SCHED_WAKEUP 31
+diff --git a/net/bluetooth/rfcomm/core.c b/net/bluetooth/rfcomm/core.c
+--- a/net/bluetooth/rfcomm/core.c
++++ b/net/bluetooth/rfcomm/core.c
+@@ -64,10 +64,9 @@ static void rfcomm_make_uih(struct sk_bu
+ 
+ static void rfcomm_process_connect(struct rfcomm_session *s);
+ 
+-static struct rfcomm_session *rfcomm_session_create(bdaddr_t *src,
+-							bdaddr_t *dst,
+-							u8 sec_level,
+-							int *err);
++static struct socket *rfcomm_session_connect(bdaddr_t *src, bdaddr_t *dst,
++					     u8 sec_level, int *err);
++static struct rfcomm_session *rfcomm_session_add(struct socket *sock, int state);
+ static struct rfcomm_session *rfcomm_session_get(bdaddr_t *src, bdaddr_t *dst);
+ static struct rfcomm_session *rfcomm_session_del(struct rfcomm_session *s);
+ 
+@@ -368,28 +367,17 @@ static int rfcomm_check_channel(u8 chann
+ 	return channel < 1 || channel > 30;
+ }
+ 
+-static int __rfcomm_dlc_open(struct rfcomm_dlc *d, bdaddr_t *src, bdaddr_t *dst, u8 channel)
++static int __rfcomm_dlc_open(struct rfcomm_dlc *d, struct rfcomm_session *s,
++			     u8 channel)
+ {
+-	struct rfcomm_session *s;
+-	int err = 0;
+ 	u8 dlci;
+ 
+-	BT_DBG("dlc %p state %ld %pMR -> %pMR channel %d",
+-	       d, d->state, src, dst, channel);
+-
+-	if (rfcomm_check_channel(channel))
+-		return -EINVAL;
++	BT_DBG("dlc %p state %ld session %p channel %d",
++	       d, d->state, s, channel);
+ 
+ 	if (d->state != BT_OPEN && d->state != BT_CLOSED)
+ 		return 0;
+ 
+-	s = rfcomm_session_get(src, dst);
+-	if (!s) {
+-		s = rfcomm_session_create(src, dst, d->sec_level, &err);
+-		if (!s)
+-			return err;
+-	}
+-
+ 	dlci = __dlci(__session_dir(s), channel);
+ 
+ 	/* Check if DLCI already exists */
+@@ -424,14 +412,64 @@ static int __rfcomm_dlc_open(struct rfco
+ 
+ int rfcomm_dlc_open(struct rfcomm_dlc *d, bdaddr_t *src, bdaddr_t *dst, u8 channel)
+ {
+-	int r;
++	struct rfcomm_session *s;
++	struct socket *sock;
++	int err;
++
++	BT_DBG("dlc %p state %ld %pMR -> %pMR channel %d",
++	       d, d->state, src, dst, channel);
++
++	if (rfcomm_check_channel(channel))
++		return -EINVAL;
+ 
+ 	rfcomm_lock();
+ 
+-	r = __rfcomm_dlc_open(d, src, dst, channel);
++	clear_bit(RFCOMM_CLOSED, &d->flags);
++
++	if (d->state != BT_OPEN && d->state != BT_CLOSED) {
++		rfcomm_unlock();
++		return 0;
++	}
+ 
++	s = rfcomm_session_get(src, dst);
++	if (s) {
++		err = __rfcomm_dlc_open(d, s, channel);
++		rfcomm_unlock();
++		return err;
++	}
+ 	rfcomm_unlock();
+-	return r;
++
++	sock = rfcomm_session_connect(src, dst, d->sec_level, &err);
++	if (!sock)
++		return err;
++
++	rfcomm_lock();
++
++	if (test_bit(RFCOMM_CLOSED, &d->flags)) {
++		rfcomm_unlock();
++		sock_release(sock);
++		return -ECONNRESET;
++	}
++
++	s = rfcomm_session_get(src, dst);
++	if (!s) {
++		s = rfcomm_session_add(sock, BT_BOUND);
++		if (s) {
++			s->initiator = 1;
++			sock = NULL;
++		}
++	}
++
++	err = s ? __rfcomm_dlc_open(d, s, channel) : -ENOMEM;
++
++	rfcomm_unlock();
++
++	if (sock)
++		sock_release(sock);
++
++	rfcomm_schedule();
++
++	return err;
+ }
+ 
+ static void __rfcomm_dlc_disconn(struct rfcomm_dlc *d)
+@@ -510,8 +548,10 @@ int rfcomm_dlc_close(struct rfcomm_dlc *
+ 	rfcomm_lock();
+ 
+ 	s = d->session;
+-	if (!s)
++	if (!s) {
++		set_bit(RFCOMM_CLOSED, &d->flags);
+ 		goto no_session;
++	}
+ 
+ 	/* after waiting on the mutex check the session still exists
+ 	 * then check the dlc still exists
+@@ -761,12 +801,9 @@ static struct rfcomm_session *rfcomm_ses
+ 	return rfcomm_session_del(s);
+ }
+ 
+-static struct rfcomm_session *rfcomm_session_create(bdaddr_t *src,
+-							bdaddr_t *dst,
+-							u8 sec_level,
+-							int *err)
++static struct socket *rfcomm_session_connect(bdaddr_t *src, bdaddr_t *dst,
++					     u8 sec_level, int *err)
+ {
+-	struct rfcomm_session *s = NULL;
+ 	struct sockaddr_l2 addr;
+ 	struct socket *sock;
+ 	struct sock *sk;
+@@ -795,24 +832,16 @@ static struct rfcomm_session *rfcomm_ses
+ 		l2cap_pi(sk)->chan->mode = L2CAP_MODE_ERTM;
+ 	release_sock(sk);
+ 
+-	s = rfcomm_session_add(sock, BT_BOUND);
+-	if (!s) {
+-		*err = -ENOMEM;
+-		goto failed;
+-	}
+-
+-	s->initiator = 1;
+-
+ 	bacpy(&addr.l2_bdaddr, dst);
+ 	addr.l2_family = AF_BLUETOOTH;
+ 	addr.l2_psm    = cpu_to_le16(L2CAP_PSM_RFCOMM);
+ 	addr.l2_cid    = 0;
+ 	addr.l2_bdaddr_type = BDADDR_BREDR;
+ 	*err = kernel_connect(sock, (struct sockaddr *) &addr, sizeof(addr), O_NONBLOCK);
+-	if (*err == 0 || *err == -EINPROGRESS)
+-		return s;
++	if (*err && *err != -EINPROGRESS)
++		goto failed;
+ 
+-	return rfcomm_session_del(s);
++	return sock;
+ 
+ failed:
+ 	sock_release(sock);
+@@ -2229,9 +2258,13 @@ static void rfcomm_security_cfm(struct h
+ 
+ 	BT_DBG("conn %p status 0x%02x encrypt 0x%02x", conn, status, encrypt);
+ 
++	rfcomm_lock();
++
+ 	s = rfcomm_session_get(&conn->hdev->bdaddr, &conn->dst);
+-	if (!s)
++	if (!s) {
++		rfcomm_unlock();
+ 		return;
++	}
+ 
+ 	list_for_each_entry_safe(d, n, &s->dlcs, list) {
+ 		if (test_and_clear_bit(RFCOMM_SEC_PENDING, &d->flags)) {
+@@ -2269,6 +2302,8 @@ static void rfcomm_security_cfm(struct h
+ 			set_bit(RFCOMM_AUTH_REJECT, &d->flags);
+ 	}
+ 
++	rfcomm_unlock();
++
+ 	rfcomm_schedule();
+ }
+ 
+-- 
+2.34.1

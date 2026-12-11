@@ -118,3 +118,4 @@
 0119-Bluetooth-L2CAP-Use-default-TxWindow-for-zero-socket-option.patch
 0120-Bluetooth-L2CAP-reject-BR-EDR-signaling-packets-over-MTUsig.patch
 0121-Bluetooth-L2CAP-Fix-use-after-free-in-l2cap_sock_ready_cb.patch
+0122-Bluetooth-L2CAP-refuse-listen-after-shutdown.patch

@@ -106,3 +106,4 @@
 0107-Bluetooth-RFCOMM-Fix-slab-use-after-free-in-rfcomm_dev_add.patch
 0108-Bluetooth-RFCOMM-free-the-skb-when-the-DLC-has-no-owner.patch
 0109-Bluetooth-L2CAP-refuse-__l2cap_chan_add-if-chan-already-has-conn.patch
+0110-Bluetooth-L2CAP-Keep-recvmsg-from-resuming-a-closed-channel.patch

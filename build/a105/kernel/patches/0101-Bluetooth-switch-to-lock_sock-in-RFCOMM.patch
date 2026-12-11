@@ -1,0 +1,490 @@
+From b7ce436a5d798bc59e71797952566608a4b4626b Mon Sep 17 00:00:00 2001
+From: Desmond Cheong Zhi Xi <desmondcheongzx@gmail.com>
+Date: Tue, 10 Aug 2021 12:14:09 +0800
+Subject: [PATCH] Bluetooth: switch to lock_sock in RFCOMM
+CVE: CVE-2026-53256, CVE-2023-53016, CVE-2024-50044, CVE-2026-98290
+Dropped: 12 added comment lines (rfcomm_sock_connect, rfcomm_sock_shutdown, rfcomm_dlc_send, bt_skb_sendmsg, bt_skb_sendmmsg, __rfcomm_dev_add, rfcomm_sk_state_change); 0ba18967d454's one line (4.14.y 776e8379f54e: dev_kfree_skb_irq of a failed frag in rfcomm_dlc_send), as the local form of rfcomm_dlc_send in Changes frees no frag under the lock
+Changes: mainline's form, as no stable line below 5.15 has it; this tree's rfcomm_sk_state_change takes local_irq_save and bh_lock_sock where upstream's context has spin_lock_bh of the slock, so both pairs become lock_sock and release_sock and their flags variable goes; folded in the five mainline fixes of what the switch opens: 812e92b824c1 (shutdown drops the socket lock around the close, which reaches the state change), 1d80d57ffcb5 (connect drops it around rfcomm_dlc_open), 08d1914293da (the tty ioctl runs without it, as rfcomm_dev_add takes the DLC lock under it), 801fb950cae7 (the listener cleanup closes children without their lock, and shutdown marks a listener BT_CLOSED before it drains the queue) and 43c441edacf9 (rfcomm_connect_ind holds the listener and drops a child for a listener no longer in BT_LISTEN, which 801fb950cae7 rests on); folded in the 4.14.y forms of the sendmsg rework (the six "as 4.14.y" lines below), as sendmsg held the socket lock while it waited for send buffer space that only krfcommd frees, which would hold krfcommd in the state change; 7b9248705179's sco.c hunk is left out, as this tree's SCO sendmsg has no bt_skb_sendmsg; bt_skb_sendmmsg keeps 4.14.y's IS_ERR_OR_NULL on its first skb; the CVEs: CVE-2026-53256 is 43c441edacf9's, a listener freed under rfcomm_connect_ind in this tree, and CVE-2023-53016, CVE-2024-50044 and CVE-2026-98290 are the deadlocks the lock_sock switch opens, closed by their fixes folded in with it; folded in 22d1972f6834, mainline's fix for a listener freed between the state change's unlink of its last child and its wake, a window this tree opens as the state change is now preemptible under lock_sock (CONFIG_PREEMPT): the state change holds the listener across the unlink and puts it after dropping the DLC lock; one local difference: rfcomm_dlc_send puts the frag_list back on the head when the head fails its MTU check, stops at a frag that fails, and frees the unsent rest after the unlock in process context, where 4.14.y and mainline (at b3b75d4f18c, 2026-12-10) leak the chain (a peer's PN on a connected DLC can shrink d->mtu between sendmsg's split and the send); folded in 56bc551ef79c, mainline's fix of 08d1914293da (no CVE known): with the ioctl unlocked, RFCOMM_REUSE_DLC handed the DLC to the TTY before it marked the socket closed, so a getsockopt RFCOMM_CONNINFO past its state check could follow a session the TTY side then freed; __rfcomm_dev_add now closes the socket under its lock, inside the DLC lock, before the handoff, the DLC lock then socket lock order the state change uses
+Needs: 0100, as bt_accept_dequeue then runs from a listener cleanup without the listener's lock and against unlinks under the child's lock alone
+
+commit b7ce436a5d798bc59e71797952566608a4b4626b upstream.
+commit 812e92b824c1db16c9519f8624d48a9901a0d38f upstream, folded in.
+commit 1d80d57ffcb55488f0ec0b77928d4f82d16b6a90 upstream, folded in.
+commit 08d1914293dae38350b8088980e59fbc699a72fe upstream, folded in.
+commit 43c441edacf953b39517a44f5e5e10a93618b226 upstream, folded in.
+commit 801fb950cae7048eb7d83b18857d1ca37b8cd5a4 upstream, folded in.
+commit 56bc551ef79c96a4cf6d71ea75c86109e57d7524 upstream, folded in.
+commit 22d1972f683493227c5c07da3c90daa232e644f8 upstream, folded in.
+commit 38f64f650dc0e44c146ff88d15a7339efa325918 upstream, folded in as 4.14.y 4e54c39413e5.
+commit 97e4e80299844bb5f6ce5a7540742ffbffae3d97 upstream, folded in as 4.14.y 6fefb4aa46d2.
+commit 81be03e026dc0c16dc1c64e088b2a53b73caa895 upstream, folded in as 4.14.y d4f53ca1d6bc.
+commit 266191aa8d14b84958aaeb5e96ee4e97839e3d87 upstream, folded in as 4.14.y 7b9248705179.
+commit 29fb608396d6a62c1b85acc421ad7a4399085b9f upstream, folded in as 4.14.y 721646988e87.
+commit 0ba18967d4544955b2eff2fbc4f2a8750c4df90a upstream, folded in as 4.14.y 776e8379f54e.
+
+Other than rfcomm_sk_state_change and rfcomm_connect_ind, functions in
+RFCOMM use lock_sock to lock the socket.
+
+Since bh_lock_sock and spin_lock_bh do not provide synchronization
+with lock_sock, these calls should be changed to lock_sock.
+
+This is now safe to do because packet processing is now done in a
+workqueue instead of a tasklet, so bh_lock_sock/spin_lock_bh are no
+longer necessary to synchronise between user contexts and SOFTIRQ
+processing.
+
+Signed-off-by: Desmond Cheong Zhi Xi <desmondcheongzx@gmail.com>
+Signed-off-by: Luiz Augusto von Dentz <luiz.von.dentz@intel.com>
+---
+ include/net/bluetooth/bluetooth.h |  60 +++++++++++++++
+ net/bluetooth/rfcomm/core.c       |  52 +++++++++++--
+ net/bluetooth/rfcomm/sock.c       | 124 ++++++++++++++++--------------
+ net/bluetooth/rfcomm/tty.c        |  17 ++--
+ 4 files changed, 175 insertions(+), 78 deletions(-)
+
+diff --git a/include/net/bluetooth/bluetooth.h b/include/net/bluetooth/bluetooth.h
+--- a/include/net/bluetooth/bluetooth.h
++++ b/include/net/bluetooth/bluetooth.h
+@@ -369,6 +369,66 @@ out:
+ 	return NULL;
+ }
+ 
++static inline struct sk_buff *bt_skb_sendmsg(struct sock *sk,
++					     struct msghdr *msg,
++					     size_t len, size_t mtu,
++					     size_t headroom, size_t tailroom)
++{
++	struct sk_buff *skb;
++	size_t size = min_t(size_t, len, mtu);
++	int err;
++
++	skb = bt_skb_send_alloc(sk, size + headroom + tailroom,
++				msg->msg_flags & MSG_DONTWAIT, &err);
++	if (!skb)
++		return ERR_PTR(err);
++
++	skb_reserve(skb, headroom);
++	skb_tailroom_reserve(skb, mtu, tailroom);
++
++	if (!copy_from_iter_full(skb_put(skb, size), size, &msg->msg_iter)) {
++		kfree_skb(skb);
++		return ERR_PTR(-EFAULT);
++	}
++
++	skb->priority = sk->sk_priority;
++
++	return skb;
++}
++
++static inline struct sk_buff *bt_skb_sendmmsg(struct sock *sk,
++					      struct msghdr *msg,
++					      size_t len, size_t mtu,
++					      size_t headroom, size_t tailroom)
++{
++	struct sk_buff *skb, **frag;
++
++	skb = bt_skb_sendmsg(sk, msg, len, mtu, headroom, tailroom);
++	if (IS_ERR_OR_NULL(skb))
++		return skb;
++
++	len -= skb->len;
++	if (!len)
++		return skb;
++
++	frag = &skb_shinfo(skb)->frag_list;
++	while (len) {
++		struct sk_buff *tmp;
++
++		tmp = bt_skb_sendmsg(sk, msg, len, mtu, headroom, tailroom);
++		if (IS_ERR(tmp)) {
++			return skb;
++		}
++
++		len -= tmp->len;
++
++		*frag = tmp;
++		frag = &(*frag)->next;
++	}
++
++	return skb;
++}
++
+ int bt_to_errno(u16 code);
+ 
+ void hci_sock_set_flag(struct sock *sk, int nr);
+diff --git a/net/bluetooth/rfcomm/core.c b/net/bluetooth/rfcomm/core.c
+--- a/net/bluetooth/rfcomm/core.c
++++ b/net/bluetooth/rfcomm/core.c
+@@ -552,22 +552,60 @@ struct rfcomm_dlc *rfcomm_dlc_exists(bda
+ 	return dlc;
+ }
+ 
++static int rfcomm_dlc_send_frag(struct rfcomm_dlc *d, struct sk_buff *frag)
++{
++	int len = frag->len;
++
++	BT_DBG("dlc %p mtu %d len %d", d, d->mtu, len);
++
++	if (len > d->mtu)
++		return -EINVAL;
++
++	rfcomm_make_uih(frag, d->addr);
++	__skb_queue_tail(&d->tx_queue, frag);
++
++	return len;
++}
++
+ int rfcomm_dlc_send(struct rfcomm_dlc *d, struct sk_buff *skb)
+ {
+-	int len = skb->len;
++	unsigned long flags;
++	struct sk_buff *frag, *next;
++	int len;
+ 
+ 	if (d->state != BT_CONNECTED)
+ 		return -ENOTCONN;
+ 
+-	BT_DBG("dlc %p mtu %d len %d", d, d->mtu, len);
++	frag = skb_shinfo(skb)->frag_list;
++	skb_shinfo(skb)->frag_list = NULL;
+ 
+-	if (len > d->mtu)
+-		return -EINVAL;
++	spin_lock_irqsave(&d->tx_queue.lock, flags);
++
++	len = rfcomm_dlc_send_frag(d, skb);
++	if (len < 0) {
++		skb_shinfo(skb)->frag_list = frag;
++		frag = NULL;
++		goto unlock;
++	}
++
++	for (; frag; frag = next) {
++		int ret;
++
++		next = frag->next;
++
++		ret = rfcomm_dlc_send_frag(d, frag);
++		if (ret < 0)
++			break;
++
++		len += ret;
++	}
++
++unlock:
++	spin_unlock_irqrestore(&d->tx_queue.lock, flags);
+ 
+-	rfcomm_make_uih(skb, d->addr);
+-	skb_queue_tail(&d->tx_queue, skb);
++	kfree_skb_list(frag);
+ 
+-	if (!test_bit(RFCOMM_TX_THROTTLED, &d->flags))
++	if (len > 0 && !test_bit(RFCOMM_TX_THROTTLED, &d->flags))
+ 		rfcomm_schedule();
+ 	return len;
+ }
+diff --git a/net/bluetooth/rfcomm/sock.c b/net/bluetooth/rfcomm/sock.c
+--- a/net/bluetooth/rfcomm/sock.c
++++ b/net/bluetooth/rfcomm/sock.c
+@@ -63,16 +63,15 @@ static void rfcomm_sk_data_ready(struct
+ 
+ static void rfcomm_sk_state_change(struct rfcomm_dlc *d, int err)
+ {
+-	struct sock *sk = d->owner, *parent;
+-	unsigned long flags;
++	struct sock *sk = d->owner, *parent, *parent_ref = NULL;
++	bool kill;
+ 
+ 	if (!sk)
+ 		return;
+ 
+ 	BT_DBG("dlc %p state %ld err %d", d, d->state, err);
+ 
+-	local_irq_save(flags);
+-	bh_lock_sock(sk);
++	lock_sock(sk);
+ 
+ 	if (err)
+ 		sk->sk_err = err;
+@@ -82,6 +81,8 @@ static void rfcomm_sk_state_change(struc
+ 	parent = bt_sk(sk)->parent;
+ 	if (parent) {
+ 		if (d->state == BT_CLOSED) {
++			sock_hold(parent);
++			parent_ref = parent;
+ 			sock_set_flag(sk, SOCK_ZAPPED);
+ 			bt_accept_unlink(sk);
+ 		}
+@@ -93,14 +94,16 @@ static void rfcomm_sk_state_change(struc
+ 		sk->sk_state_change(sk);
+ 	}
+ 
+-	bh_unlock_sock(sk);
+-	local_irq_restore(flags);
++	release_sock(sk);
+ 
+-	if (parent && sock_flag(sk, SOCK_ZAPPED)) {
+-		/* We have to drop DLC lock here, otherwise
+-		 * rfcomm_sock_destruct() will dead lock. */
++	kill = parent && sock_flag(sk, SOCK_ZAPPED);
++	if (kill || parent_ref) {
++		/* Socket destruction takes a DLC lock. */
+ 		rfcomm_dlc_unlock(d);
+-		rfcomm_sock_kill(sk);
++		if (kill)
++			rfcomm_sock_kill(sk);
++		if (parent_ref)
++			sock_put(parent_ref);
+ 		rfcomm_dlc_lock(d);
+ 	}
+ }
+@@ -125,7 +128,7 @@ static struct sock *__rfcomm_get_listen_
+ }
+ 
+ /* Find socket with channel and source bdaddr.
+- * Returns closest match.
++ * Returns closest match with an extra reference held.
+  */
+ static struct sock *rfcomm_get_sock_by_channel(int state, u8 channel, bdaddr_t *src)
+ {
+@@ -139,15 +142,25 @@ static struct sock *rfcomm_get_sock_by_c
+ 
+ 		if (rfcomm_pi(sk)->channel == channel) {
+ 			/* Exact match. */
+-			if (!bacmp(&rfcomm_pi(sk)->src, src))
++			if (!bacmp(&rfcomm_pi(sk)->src, src)) {
++				sock_hold(sk);
+ 				break;
++			}
+ 
+ 			/* Closest match */
+-			if (!bacmp(&rfcomm_pi(sk)->src, BDADDR_ANY))
++			if (!bacmp(&rfcomm_pi(sk)->src, BDADDR_ANY)) {
++				if (sk1)
++					sock_put(sk1);
++
+ 				sk1 = sk;
++				sock_hold(sk1);
++			}
+ 		}
+ 	}
+ 
++	if (sk && sk1)
++		sock_put(sk1);
++
+ 	read_unlock(&rfcomm_sk_list.lock);
+ 
+ 	return sk ? sk : sk1;
+@@ -233,9 +246,7 @@ static void __rfcomm_sock_close(struct s
+  */
+ static void rfcomm_sock_close(struct sock *sk)
+ {
+-	lock_sock(sk);
+ 	__rfcomm_sock_close(sk);
+-	release_sock(sk);
+ }
+ 
+ static void rfcomm_sock_init(struct sock *sk, struct sock *parent)
+@@ -394,6 +405,7 @@ static int rfcomm_sock_connect(struct so
+ 	    addr->sa_family != AF_BLUETOOTH)
+ 		return -EINVAL;
+ 
++	sock_hold(sk);
+ 	lock_sock(sk);
+ 
+ 	if (sk->sk_state != BT_OPEN && sk->sk_state != BT_BOUND) {
+@@ -413,14 +425,17 @@ static int rfcomm_sock_connect(struct so
+ 	d->sec_level = rfcomm_pi(sk)->sec_level;
+ 	d->role_switch = rfcomm_pi(sk)->role_switch;
+ 
++	release_sock(sk);
+ 	err = rfcomm_dlc_open(d, &rfcomm_pi(sk)->src, &sa->rc_bdaddr,
+ 			      sa->rc_channel);
+-	if (!err)
++	lock_sock(sk);
++	if (!err && !sock_flag(sk, SOCK_ZAPPED))
+ 		err = bt_sock_wait_state(sk, BT_CONNECTED,
+ 				sock_sndtimeo(sk, flags & O_NONBLOCK));
+ 
+ done:
+ 	release_sock(sk);
++	sock_put(sk);
+ 	return err;
+ }
+ 
+@@ -579,46 +594,20 @@ static int rfcomm_sock_sendmsg(struct so
+ 	lock_sock(sk);
+ 
+ 	sent = bt_sock_wait_ready(sk, msg->msg_flags);
+-	if (sent)
+-		goto done;
+-
+-	while (len) {
+-		size_t size = min_t(size_t, len, d->mtu);
+-		int err;
+-
+-		skb = sock_alloc_send_skb(sk, size + RFCOMM_SKB_RESERVE,
+-				msg->msg_flags & MSG_DONTWAIT, &err);
+-		if (!skb) {
+-			if (sent == 0)
+-				sent = err;
+-			break;
+-		}
+-		skb_reserve(skb, RFCOMM_SKB_HEAD_RESERVE);
+-
+-		err = memcpy_from_msg(skb_put(skb, size), msg, size);
+-		if (err) {
+-			kfree_skb(skb);
+-			if (sent == 0)
+-				sent = err;
+-			break;
+-		}
+-
+-		skb->priority = sk->sk_priority;
+ 
+-		err = rfcomm_dlc_send(d, skb);
+-		if (err < 0) {
+-			kfree_skb(skb);
+-			if (sent == 0)
+-				sent = err;
+-			break;
+-		}
++	release_sock(sk);
+ 
+-		sent += size;
+-		len  -= size;
+-	}
++	if (sent)
++		return sent;
+ 
+-done:
+-	release_sock(sk);
++	skb = bt_skb_sendmmsg(sk, msg, len, d->mtu, RFCOMM_SKB_HEAD_RESERVE,
++			      RFCOMM_SKB_TAIL_RESERVE);
++	if (IS_ERR(skb))
++		return PTR_ERR(skb);
++
++	sent = rfcomm_dlc_send(d, skb);
++	if (sent < 0)
++		kfree_skb(skb);
+ 
+ 	return sent;
+ }
+@@ -899,9 +888,7 @@ static int rfcomm_sock_ioctl(struct sock
+ 
+ 	if (err == -ENOIOCTLCMD) {
+ #ifdef CONFIG_BT_RFCOMM_TTY
+-		lock_sock(sk);
+ 		err = rfcomm_dev_ioctl(sk, cmd, (void __user *) arg);
+-		release_sock(sk);
+ #else
+ 		err = -EOPNOTSUPP;
+ #endif
+@@ -913,6 +900,7 @@ static int rfcomm_sock_ioctl(struct sock
+ static int rfcomm_sock_shutdown(struct socket *sock, int how)
+ {
+ 	struct sock *sk = sock->sk;
++	bool cleanup_listen = false;
+ 	int err = 0;
+ 
+ 	BT_DBG("sock %p, sk %p", sock, sk);
+@@ -923,7 +911,17 @@ static int rfcomm_sock_shutdown(struct s
+ 	lock_sock(sk);
+ 	if (!sk->sk_shutdown) {
+ 		sk->sk_shutdown = SHUTDOWN_MASK;
+-		__rfcomm_sock_close(sk);
++		if (sk->sk_state == BT_LISTEN) {
++			sk->sk_state = BT_CLOSED;
++			cleanup_listen = true;
++		}
++
++		release_sock(sk);
++		if (cleanup_listen)
++			rfcomm_sock_cleanup_listen(sk);
++		else
++			__rfcomm_sock_close(sk);
++		lock_sock(sk);
+ 
+ 		if (sock_flag(sk, SOCK_LINGER) && sk->sk_lingertime &&
+ 		    !(current->flags & PF_EXITING))
+@@ -958,6 +956,7 @@ int rfcomm_connect_ind(struct rfcomm_ses
+ {
+ 	struct sock *sk, *parent;
+ 	bdaddr_t src, dst;
++	bool defer_setup = false;
+ 	int result = 0;
+ 
+ 	BT_DBG("session %p channel %d", s, channel);
+@@ -969,7 +968,12 @@ int rfcomm_connect_ind(struct rfcomm_ses
+ 	if (!parent)
+ 		return 0;
+ 
+-	bh_lock_sock(parent);
++	lock_sock(parent);
++
++	if (parent->sk_state != BT_LISTEN)
++		goto done;
++
++	defer_setup = test_bit(BT_SK_DEFER_SETUP, &bt_sk(parent)->flags);
+ 
+ 	/* Check for backlog size */
+ 	if (sk_acceptq_is_full(parent)) {
+@@ -996,11 +1000,13 @@ int rfcomm_connect_ind(struct rfcomm_ses
+ 	result = 1;
+ 
+ done:
+-	bh_unlock_sock(parent);
++	release_sock(parent);
+ 
+-	if (test_bit(BT_SK_DEFER_SETUP, &bt_sk(parent)->flags))
++	if (defer_setup)
+ 		parent->sk_state_change(parent);
+ 
++	sock_put(parent);
++
+ 	return result;
+ }
+ 
+diff --git a/net/bluetooth/rfcomm/tty.c b/net/bluetooth/rfcomm/tty.c
+--- a/net/bluetooth/rfcomm/tty.c
++++ b/net/bluetooth/rfcomm/tty.c
+@@ -288,6 +288,10 @@ static struct rfcomm_dev *__rfcomm_dev_a
+ 			skb_queue_tail(&dev->pending, skb);
+ 			atomic_sub(skb->len, &sk->sk_rmem_alloc);
+ 		}
++
++		lock_sock(sk);
++		sk->sk_state = BT_CLOSED;
++		release_sock(sk);
+ 	}
+ 
+ 	dlc->data_ready   = rfcomm_dev_data_ready;
+@@ -391,7 +395,6 @@ static int __rfcomm_create_dev(struct so
+ {
+ 	struct rfcomm_dev_req req;
+ 	struct rfcomm_dlc *dlc;
+-	int id;
+ 
+ 	if (copy_from_user(&req, arg, sizeof(req)))
+ 		return -EFAULT;
+@@ -422,17 +425,7 @@ static int __rfcomm_create_dev(struct so
+ 			return -ENOMEM;
+ 	}
+ 
+-	id = rfcomm_dev_add(&req, dlc);
+-	if (id < 0)
+-		return id;
+-
+-	if (req.flags & (1 << RFCOMM_REUSE_DLC)) {
+-		/* DLC is now used by device.
+-		 * Socket must be disconnected */
+-		sk->sk_state = BT_CLOSED;
+-	}
+-
+-	return id;
++	return rfcomm_dev_add(&req, dlc);
+ }
+ 
+ static int __rfcomm_release_dev(void __user *arg)
+-- 
+2.34.1

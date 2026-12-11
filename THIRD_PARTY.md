@@ -228,7 +228,7 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `mtk_wmt_detect.ko`, `mtk_stp_wmt_soc.ko`, `mtk_stp_bt_soc.ko` (`/lib/modules`), Sony's NW-A50 1.02 modules, as found; the build rebuilds each from the NW-A57 kernel source and checks its code and data equal | 3.10.26 | GPL by modinfo, `mtk_stp_bt_soc.ko` Dual BSD/GPL | https://prodgpl.blob.core.windows.net/download/Audio/NW-A57/linux-kernel-3.10.26.tar.gz (`drivers/misc/mediatek/common_detect/`, `drivers/misc/mediatek/conn_soc/common/`) | `nw-a57-linux-kernel-3.10.26.tar.gz`, `funeos-a30-kmod.tar.gz` |
 | `wm_key.ko`, `icx_carddet.ko`, `icx_usbconn.ko` (`/lib/modules`), built out of tree from Sony's `icx_key`, `icx_carddet` and `icx_usbconn` sources against the NW-A57 kernel source, `wm_key.ko` patched (`build/a30/kmod/patches/icx_key/`: its probe marks each key channel's resume status unread, as Sony's ZX300 2.02 module does); Sony's NW-A50 1.02 module ships where its bytes equal the build, the build's where they differ | 3.10.26 | GPL by modinfo | https://prodgpl.blob.core.windows.net/download/Audio/NW-A57/ (Sony's NW-A57 package set) | `icx_key.tar.gz` (sha256 `477e7e8cdfab2694b1613f5c2456a64ad89ee16277d80f03a67a746ddf262eba`), `icx_carddet.tar.gz` (sha256 `da297aa03a71e67c206050b01d192e3816284f16b077a001233a7ed35f6091eb`), `icx_usbconn.tar.gz` (sha256 `a6f33fbaf027cf5a714809b9e97897047077acc7f579c94cd8aff724e212e9ff`), `nw-a57-linux-kernel-3.10.26.tar.gz`, `funeos-a30-kmod.tar.gz` |
 
-## Sony NW-A30 and NW-A50 Series GNU C Library and GCC Runtime (`/lib`)
+## Sony NW-A30 and NW-A50 Series GNU C Library and GCC Runtime (`/lib/arm-linux-gnueabihf`)
 
 | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
@@ -389,6 +389,8 @@ These parts of the images are not built here.
 - libmincrypt: Copyright 2008, The Android Open Source Project.
 - `libglibc_bridge.so` (NW-A30 and NW-A50 series): Copyright (c) 2005-2010, The Android Open Source Project. All rights
   reserved (in `aosp-libglibc_bridge.txt`).
+- `libcutils.so` and `liblog.so` (NW-A30 and NW-A50 series): Copyright (c) 2005-2008, The Android Open Source Project
+  (in `aosp-libcutils-liblog.txt`, with the Apache-2.0 text Sony gives with it).
 - wpa_supplicant: Copyright (c) 2002-2026, Jouni Malinen <j@w1.fi> and contributors. All Rights Reserved.
 - brcm-patchram-plus: Copyright (C) 2009-2011 Broadcom Corporation. I changed `src/main.c`: a `--patchdir` option
   that reads the controller's local name and loads the patch of that name, and an exit on a failed UART read
@@ -416,11 +418,13 @@ Each file in `/usr/share/doc/funeos/licenses/` is named after its component: `mu
 `libldac-dec-notice.txt`, `umtprd.txt`, `mbedtls.txt`, `mtd-utils.txt`, `busybox.txt`, `linux.txt`, `android-tools.txt`,
 `mincrypt.txt`, `e2fsprogs.txt`, `exfatprogs.txt`, `wpa_supplicant.txt`, `libnl.txt`, `brcm_patchram_plus.txt`,
 `expat.txt`, `readline.txt`, `ncurses.txt`, `ca-certificates.txt`, `noto-cjk.txt`, `nanum.txt`, `chatthai.txt`,
-`qcacld.txt`, `glibc.txt`, `libgcc.txt`, `aosp-libglibc_bridge.txt`.
+`qcacld.txt`, `glibc.txt`, `libgcc.txt`, `aosp-libglibc_bridge.txt`,
+`aosp-libcutils-liblog.txt`.
 `unicode.txt` covers the Unicode data in the FriBidi and HarfBuzz tables and in the tables funeOS generates
 (`unitab.h`, `fontcase.h`, `nfdbase.h` and `jahan.h`). `linux.txt` covers the kernel, its modules and the AIC8800
 modules. `qcacld.txt` is the qcacld-2.0 `NOTICE` and covers the NW-A105's `wlan.ko`. `aosp-libglibc_bridge.txt` is
-the notice Sony's NW-A50 1.02 system gives for `libglibc_bridge.so` in `/system/etc/NOTICE.html.gz`.
+the notice Sony's NW-A50 1.02 system gives for `libglibc_bridge.so` in `/system/etc/NOTICE.html.gz`, and
+`aosp-libcutils-liblog.txt` the one it gives there for `libcutils.so` and `liblog.so`.
 
 ## Patents
 

@@ -65,7 +65,7 @@ ui/app.cpp|fill(kOverThumb, Rect{th.r.x0, th.r.y0 + l.dy, th.r.x1, th.r.y1 + l.d
 ui/app.cpp|fill(kOverLiftThumb, t.r, kWhite, alpha256(t.a));|1
 ui/app.cpp|o->rgb = tok::color_black;|3
 ui/app.cpp|c.blend(Rect{0, 0, w, h}, kWhite, alpha256(th.a));|1
-ui/app.cpp|Canvas(layer_[0].surface()).fill(kScreen, tok::color_black);|1
+ui/app.cpp|f.reset(tok::color_black, "vol-mini", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, kFrameFull);|1
 ui/app.cpp|f.reset(tok::color_black, "off", (int)phase_, (int)over_, kFrameFull);|1
 ui/app.cpp|c.blend(Rect{0, px(NavBar::top()) + l.y, kPortraitW, kPortraitH + l.y}, tok::color_black,|1
 ui/app.cpp|if (!fonts_.draw(c, ss, items_[i].sub, to64(tok::homeTextX) + to64(tok::homeSubtitleX), base, kWhite,|1
@@ -265,8 +265,6 @@ ui/usbdacpage.cpp|kWhite, alpha256(role::npArtist.alpha));|1
 ui/usbdacpage.cpp|ok = fonts_.draw(c, sz().listCount.style(), state_.c_str(), to64(tok::hubEdge), px(state_base()), kWhite,|1
 ui/app.cpp|r.under = tok::color_tile;|1
 ui/app.cpp|o->rgb = tok::color_tile;|1
-ui/app.cpp|c.fill(Rect{0, top, kPortraitW, kPortraitH}, tok::color_black);|1
-ui/app.cpp|l.v = mip_view(ovpage_.surface(), nullptr, kScreen, tok::key_layer);|1
 ui/app.cpp|f.reset(saver_.laid_ground() ? palette(dark_scheme()).bg : tok::color_black, black ? "saver-black" : "saver-np",|1
 ui/app.cpp|np_.render(c, now, false, false, q.ground ? palette(dark_scheme()).bg : tok::color_black, q);|1
 ui/app.cpp|c.fill(band, tok::color_bgElevated);|1

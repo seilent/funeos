@@ -23,8 +23,9 @@ static_assert(std::size(board::kGlRoutes) == (size_t)board::GlKey::Stale + 1, "a
 constexpr int64_t kGpuBeginBytes = ((kGpuBeginMs * 1000000 + kFrameNs - 1) / kFrameNs + 1) * kGpuUpTick;
 
 constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Jump", "Press",      "NpUnder", "NpAhead",
-                                       "QpPages",  "Fan",      "BootLogo",   "Lock", "PageArrive", "PageDrag"};
-static_assert(std::size(kWarmByName) == (size_t)WarmBy::PageDrag + 1, "a log name for every warm set tag");
+                                       "QpPages",  "Fan",      "BootLogo",   "Lock", "PageArrive", "PageDrag",
+                                       "OvPage"};
+static_assert(std::size(kWarmByName) == (size_t)WarmBy::OvPage + 1, "a log name for every warm set tag");
 constexpr const char* kRestGates[] = {"none", "run", "press", "down", "wait"};
 
 void class_census(int cls, const std::vector<int>& of, const std::vector<int>& owner)
@@ -4142,7 +4143,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         if (lead && now - o.lead < kGpuBeginMs)
             return held();
         paths_.begin50 += lead;
-        if (!post && !lead && ((t == Try::Hold && !o.hold_cpu) || t == Try::Cap) && ++run.holds < kGpuHolds)
+        if (!post && !lead && (t == Try::Hold || t == Try::Cap) && ++run.holds < kGpuHolds)
             return held();
         if (!post) {
             run.path = GpuPath::Cpu;

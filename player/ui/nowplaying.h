@@ -615,11 +615,6 @@ public:
     }
     Rect update(Canvas& c, int64_t now);
     bool stale(int64_t now);
-    bool redraw_due(int64_t now)
-    {
-        stale(now);
-        return dirty_;
-    }
     bool in_motion(int64_t now) const;
     int64_t motion_end(int64_t now) const;
     bool animating(int64_t now) const;
@@ -693,7 +688,6 @@ public:
     void set_wifi(const int* level) { wifi_glyph_ = level; }
     void set_key_seek(const KeySeek* k) { key_seek_ = k; }
     void key_seek_moved() { seek_dirty_ = true; }
-    bool key_seek_due() const { return seek_dirty_ && key_seeking() && !lyrics_shown(); }
     void set_clock(const std::string* clock, const bool* percent, const int* volume = nullptr)
     {
         clock_ = clock;

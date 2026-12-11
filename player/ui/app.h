@@ -7,6 +7,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -191,8 +192,6 @@ constexpr size_t kWarmIdleCap = 1024;
 constexpr const char* kEqNotFound = "eq not found";
 constexpr const char* kVolumeLowered = "volume lowered";
 constexpr const char* kListsNone = "now playing saved";
-
-extern std::atomic<uint32_t> g_snapshot_check_fails;
 
 enum class OpFamily : uint8_t {
     Home,
@@ -401,7 +400,6 @@ public:
     void frame(int64_t now, Presenter& p, int64_t motion = -1);
     void set_presenter(Presenter* p) { pres_ = p; }
     void pan_done(uint32_t seq);
-    void set_snap_check(bool on) { snap_check_ = on; }
     void set_step_clock(bool on);
     void set_step_flag(bool on)
     {
@@ -489,6 +487,8 @@ public:
         bool adjust = false;
         bool layer(uint16_t id, LayerRef& r) const override;
         bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override;
+        bool extent(uint16_t id, PaintedExt& e) const override;
+        Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
     };
     bool vol_frame(Frame& f, int64_t now, bool track, int64_t at);
     void adjust_frame(Frame& f, int64_t now);
@@ -948,8 +948,6 @@ public:
     uint32_t snapshots() const { return snapshots_; }
     bool snap_hidden() const { return snap_hide_; }
     bool snap_covered() const { return snap_covered_; }
-    uint32_t behind_passes() const { return behind_passes_; }
-    uint32_t behind_rows() const { return behind_rows_; }
     static constexpr uint16_t kMovePivRow = 1, kMoveLeaveGround = 2, kMoveGround = 3, kMoveLeave = 4,
                               kMoveArriveFill = 5, kMoveArrive = 7, kMoveTile = 8,
                               kMoveWord = 10, kMoveZoom = 11, kMoveLeaveWord = 12, kMoveFade = 13, kMoveLeaveLine = 15,
@@ -1457,7 +1455,6 @@ public:
     void shot_backup_ask(std::string path) { backup_ask_ = std::move(path); }
     void shot_nav_strip(int64_t now) { strip_.show(now); }
     void shot_idle_hook(std::function<void()> f) { idle_hook_ = std::move(f); }
-    uint32_t snap_copies() const { return snap_copies_; }
     void pd_reference(const Surface& dst, int64_t now, int inset = 0);
 #endif
     bool shot_album_ring(int i, int& x, int& y);
@@ -2027,6 +2024,7 @@ public:
     bool black_owed() const { return off_ && (black_pending_ || black_posted_); }
     void enter_power_off(bool update, int64_t now);
     bool power_shown() const { return po_; }
+    bool page_snapped() const { return page_snap_ && page_snap_ == page_ver_ && page_gen_ == 4; }
     bool power_owed() const { return po_ && over_ != Over::Volume && (page_full_ || backend_.due()); }
     bool holds_down() const { return backend_.holds_down(); }
     bool power_update() const { return po_update_; }
@@ -2934,11 +2932,6 @@ private:
         return phase_ == Phase::Np && !po_ && !storage_ && !saver_.shown() && !lock_shown_ && !kbd_.active() &&
                !boot_logo_shown();
     }
-    int64_t np_sec() const
-    {
-        int64_t p = saver_position();
-        return p < 0 ? -1 : p / 1000;
-    }
     bool vol_ready() const
     {
         return vol_due_ && page_settled() && !finger_ && !(phase_ == Phase::Np && var_at_ >= 0);
@@ -3063,7 +3056,8 @@ private:
     void lyrics_step(int d, bool coarse, int64_t now);
     void open_lyrics_keyboard(int64_t now);
     KbRequest lyrics_request() const;
-    void np_under_sheet(int64_t now);
+    void page_np(int64_t now);
+    bool page_np_due() const { return over_ != Over::None && page_np_at_ >= 0 && now_ >= page_np_at_; }
     bool lyrics_read() const;
     bool lyrics_timed() const;
     bool lyrics_any() const;
@@ -3345,8 +3339,21 @@ private:
     void snapshot_state(int64_t now);
     void render_snapshot(const Surface& dst, int64_t now, bool hide_focus, bool covered, bool chrome,
                          bool under = false, Rect band = kScreen);
-    bool open_copy() const;
-    void copy_page(const Surface& shown, int64_t now);
+    void render_snapshot(Canvas& c, int64_t now, bool hide_focus, bool covered, bool chrome, bool under, bool pure);
+    void page_state(int64_t now, bool hide_focus, bool covered, bool chrome = true)
+    {
+        page_site(now, hide_focus, covered, chrome, false, kScreen);
+    }
+    void page_count(int64_t now, bool hide_focus, bool covered, bool chrome = true, Rect site = kScreen)
+    {
+        page_site(now, hide_focus, covered, chrome, true, site);
+    }
+    void page_site(int64_t now, bool hide_focus, bool covered, bool chrome, bool count, Rect site);
+    void page_form(bool hide_focus, bool covered, bool chrome, bool count, Rect site);
+    Rect lift_rect();
+    uint32_t page_screen() const;
+    uint32_t page_version() const;
+    Painted page_content(uint32_t v, Canvas& c, int ox, int oy, int a);
     struct DrawMarks;
     struct LeaveOwe {
         Rect r;
@@ -3457,7 +3464,7 @@ private:
     void vol_touch(const Event& e, int64_t now);
     bool mini_close_hit(const Event& e) const;
     void host_drop(int64_t now);
-    void mini_caption(const Surface& dst, int64_t now);
+    void mini_caption(Canvas& c);
     bool vol_drop(const Event& e);
     void vol_close(int64_t now);
     void vol_seek();
@@ -3647,9 +3654,6 @@ private:
         App& a;
         bool adjust;
         HudHooks(App& app, bool adj) : a(app), adjust(adj) {}
-#ifdef FD_GL
-        void bind(const Frame& f, Presenter& p) override;
-#endif
         void after(Presenter& p, int64_t& budget) override;
         void posted(uint32_t seq) override;
     };
@@ -3728,17 +3732,11 @@ private:
     static int over_role(uint16_t layer);
     GpuLayer* over_gpu(int role);
     bool over_source(const Op& o, GlSrc& s) const;
-    bool ovpage_source(GlSrc& s) const;
     void over_bind(const Frame& f);
     bool panel_bind(Rect at);
     bool over_lowers() const;
     bool over_page_ok() const;
     bool pane_diffs() const;
-    void ovpage_sync();
-    bool ovpage_current() const;
-    void ovpage_bind();
-    void pane_take(const Surface& fresh);
-    void pane_snap(int64_t now, bool hide_focus, bool covered, bool chrome);
     bool panel_diffs() const;
     void panel_take(int64_t now);
     bool over_put(int64_t& budget);
@@ -3747,17 +3745,10 @@ private:
     bool panel_held() const;
     int panel_rows() const;
     int64_t panel_short(int rows) const;
-    bool over_lead(int64_t now);
     bool kbd_hold();
     int64_t over_owed(int role) const;
-    bool over_lag() const;
-    void over_ahead();
     bool over_land_post(int64_t now, Presenter& p, Rect& d);
     bool hud_land(int64_t now);
-    bool over_warm_ready() const;
-    bool over_warm_due() const;
-    bool over_warm_lag() const;
-    void over_warm();
     GpuLayer* gpu_twin_key(int key);
     bool hud_part(bool adjust, int i, Surface& s, const uint8_t*& mask, Rect& r) const;
     uint32_t hud_part_ver(bool adjust, int i) const;
@@ -4352,6 +4343,8 @@ private:
     uint8_t vol_seen_ = 0;
     Press mini_press_;
     PressGlow mini_glow_;
+    uint32_t mini_cap_ver_ = 0;
+    fx mini_exit_ = -1, mini_lit_ = -1;
     int keep_pick_ = 0;
     std::string keep_title_;
     std::vector<StackEntry> stack_;
@@ -4422,7 +4415,6 @@ private:
     bool touch_down_ = false;
     bool retry_ = false;
     bool framing_ = false, snap_owed_ = false, snap_hide_ = false, snap_covered_ = false, snap_chrome_ = true;
-    uint32_t snap_gen_ = 0;
     bool menu_owed_ = false;
     uint32_t snapshots_ = 0, warm_renders_ = 0;
     bool watermark_owed_ = false;
@@ -4503,11 +4495,18 @@ private:
     bool lift_open_ = false, lifting_ = false, lift_owed_ = false, lift_ops_ = false;
     Rect lift_band_{};
     Buffer lift_ground_{1, kPortraitH};
+    uint32_t lift_ground_ver_ = 0;
     Scroll* lift_ = nullptr;
     Menu menu_;
     JumpGrid jump_;
     Keyboard kbd_, kbd_prep_;
-    uint32_t keys_named_ = 0;
+    uint32_t keys_named_ = 0, page_ver_ = 1, page_named_ = 0, page_gen_ = 0, page_snap_ = 0;
+    bool page_hide_ = false, page_covered_ = false, page_chrome_ = true, page_pure_ = false;
+    DamageLog page_log_;
+    NowPlaying::PageKey page_np_;
+    int64_t page_t_ = -1, page_np_at_ = -1;
+    std::optional<Scroll> page_lift_;
+    bool page_secret_ = false, page_wipe_ = false, snap_secret_ = false;
     bool keys_wipe_ = false, kbd_hold_ = false, keys_secret_ = false;
     fx kbd_down_x_ = 0, kbd_down_y_ = 0;
     bool kbd_fan_ = false, kbd_warmed_ = false;
@@ -4649,13 +4648,11 @@ private:
         Toast toast;
     };
     SaverTurn turn_;
-    int64_t np_src_at_ = -1, behind_sec_ = -1;
-    int np_src_ = 0, behind_ = -1;
+    int64_t np_src_at_ = -1;
+    int np_src_ = 0;
     bool np_src_status_ = false;
     uint32_t np_src_slices_ = 0, np_shifts_ = 0;
-    uint32_t behind_passes_ = 0, behind_rows_ = 0;
     DamageLog behind_log_;
-    bool behind_again_ = false;
     bool vol_cap_said_ = false;
     bool vol_mv_open_ = false;
     uint32_t vol_mv_drops_ = 0;
@@ -4938,6 +4935,10 @@ private:
     void np_page_land(PageId id);
     void np_page_focus(PageId id, int64_t at);
     PrepStamp twin_key(PageId id);
+    Rect page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, Rect site);
+    Rect page_focus_band(PageId id, int focus);
+    Rect page_thumb_rect(PageId id);
+    void page_warm_set();
     void twin_key_note(const char* at, const PrepStamp& k);
 #endif
     PrepStamp prep_;
@@ -5289,7 +5290,7 @@ private:
     int64_t up_arrive_ns_ = 0;
     void up_probe(LayerBuf& b, int64_t render_ns, bool arrive);
     Twins twins_;
-    GpuLayer gpu_panel_, gpu_ovpage_;
+    GpuLayer gpu_panel_;
     GpuLayer gpu_mv_[(int)gl::RowTail - (int)gl::Toast];
     HudPut hud_put_[4];
     mutable uint32_t hud_used_[4] = {};
@@ -5339,9 +5340,10 @@ private:
     PrepStamp warm_key_;
     PageId warm_page_ = PageId::Hub;
     int warm_focus_ = -2, warm_thumb_ = -2;
-    uint32_t warm_gen_ = 0, warm_leave_ = 0;
-    bool warm_on_ = false, over_leading_ = false;
-    int64_t over_lead_at_ = -1;
+    uint32_t warm_leave_ = 0;
+    uint64_t warm_full_ = 0;
+    Rect page_twin_owe_;
+    uint32_t page_twin_moves_ = 0;
     uint32_t twin_owed_bands_ = 0, twin_glyph_bands_ = 0, twin_glyph_lost_ = 0, twin_press_bits_ = 0;
     uint32_t twin_raw_bands_ = ~0u;
     uint32_t twin_why_ = 0;
@@ -5354,7 +5356,6 @@ private:
     std::vector<int> twin_bands_;
     size_t twin_next_ = 0, twin_need_ = 0;
     Buffer twin_free_{0, 0};
-    Buffer pane_scr_{0, 0};
     LayerBuf over_scr_{0, 0};
     std::vector<uint8_t> twin_free_m_;
     std::vector<Rect> twin_free_owed_;
@@ -5370,10 +5371,6 @@ private:
     uint32_t word_run_ = 0;
     uint32_t peek_gen_ = 0;
     int64_t gpu_lead_ = 0;
-    Buffer ovpage_{0, 0};
-    DamageLog ovpage_log_;
-    uint32_t ovpage_ver_ = 0, ovpage_seen_ = 0;
-    bool ovpage_synced_ = false;
 #ifndef FD_ALSA
     int64_t shot_pt_ = -1;
     fx shot_t_ = 0;
@@ -5474,9 +5471,7 @@ private:
     uint32_t piv_lver_[2] = {}, piv_lgen_[2] = {}, piv_lseen_[2] = {};
 #ifdef FD_GL
     GpuLayer gpu_pane_a_, gpu_alb_art_;
-    bool over_cpu_ = false;
     uint64_t over_land_seq_ = 0;
-    uint32_t over_tried_[3] = {~0u, ~0u, ~0u};
     struct PivHooks : FrameHooks {
         App& a;
         uint16_t leave = 0;
@@ -5944,8 +5939,6 @@ private:
     uint32_t np_rows_ = 0, np_rows_key_ = 0;
     bool np_rows_hold_ = false;
     Presenter* pres_ = nullptr;
-    bool snap_check_ = true;
-    uint32_t snap_copies_ = 0;
     bool frame_deferred_ = false;
     SysLink* sys_ = nullptr;
     DialogKind dialog_ = DialogKind::Power;

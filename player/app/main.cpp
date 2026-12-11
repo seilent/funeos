@@ -12563,11 +12563,6 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         fprintf(stderr, "funeos: %s: %u frames showed poison\n", path.c_str(), g_present_check_fails.load());
         return 1;
     }
-    if (g_snapshot_check_fails.load()) {
-        fprintf(stderr, "funeos: %s: %u pull down snapshots differ from a render\n", path.c_str(),
-                g_snapshot_check_fails.load());
-        return 1;
-    }
 #ifndef FD_ALSA
     if (kind == "pulldown" && app.overlay() == Over::PullDown) {
         Buffer exact, loose, tight;
@@ -13912,7 +13907,6 @@ int main(int argc, char** argv)
     if (dark)
         app.start_dark(start_ms);
     app.set_dev_keyboard(access((dev_dir + "/kbd").c_str(), F_OK) == 0);
-    app.set_snap_check(access((dev_dir + "/snapcheck").c_str(), F_OK) == 0);
     app.set_step_flag(access((dev_dir + "/stepclock").c_str(), F_OK) == 0);
     app.set_movecheck(access((dev_dir + "/movecheck").c_str(), F_OK) == 0);
     app.set_npartheld(access((dev_dir + "/npartheld").c_str(), F_OK) == 0);

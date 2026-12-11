@@ -111,7 +111,7 @@ struct GpuKeyDef {
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
 constexpr int kGpuPageBand = 160;
 
-inline constexpr std::array<GpuKeyDef, 74> kGpuIdDefs{{
+inline constexpr std::array<GpuKeyDef, 76> kGpuIdDefs{{
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsPeek, 1, false, GpuKind::Scratch},     {kClsSub, 1, false, GpuKind::Scratch},
@@ -152,7 +152,8 @@ inline constexpr std::array<GpuKeyDef, 74> kGpuIdDefs{{
     {kClsQph, 1, false, GpuKind::Master, 0, false, false, true},
     {kClsQph, 1, false, GpuKind::Master, 0, false, false, true},
     {kClsQph, 1, false, GpuKind::Master, 0, false, false, true},
-    {kClsScreen, 2, false, GpuKind::Painted},
+    {kClsScreen, 2, false, GpuKind::Painted},   {kClsScreen, 2, false, GpuKind::Painted},
+    {kClsStrip1, 1, false, GpuKind::Strip},
 }};
 constexpr int kGpuIdKey0 = kGpuLastKey + 1, kGpuKeys = kGpuLastKey + (int)kGpuIdDefs.size();
 
@@ -379,6 +380,25 @@ constexpr int gpu_id_row_bufs(int cls)
 
 static_assert(gpu_id_row_bufs(kClsHomeRing) <= kGpuClassCounts[(size_t)kClsHomeRing],
               "the home ring class holds a buffer for every one of its id rows");
+
+constexpr int gpu_id_row_bufs(int cls, GpuKind kind)
+{
+    int n = 0;
+    for (int k = kGpuIdKey0; k <= kGpuKeys; k++)
+        n += gpu_key_def(k).cls == cls && gpu_key_def(k).kind == kind ? gpu_key_def(k).bufs : 0;
+    return n;
+}
+
+constexpr bool gpu_kind_rows_fit()
+{
+    for (int c = 0; c < kGpuClassesAll; c++)
+        for (int i = 0; i <= (int)GpuKind::Strip; i++)
+            if (gpu_id_row_bufs(c, (GpuKind)i) > kGpuClassCounts[(size_t)c])
+                return false;
+    return true;
+}
+
+static_assert(gpu_kind_rows_fit(), "a class holds a buffer for every id row of one kind");
 
 static_assert(gpu_piece_rows(kClsQph) <= kGlPieces && gpu_piece_rows(kClsQph) <= kGpuClassCounts[(size_t)kClsQph],
               "the quickplay level's piece rows each bind a buffer of their class and fit one layer's pieces");

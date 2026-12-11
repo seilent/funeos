@@ -42,7 +42,8 @@ constexpr int kWarmOwners = (int)Warm::Under + 1;
 constexpr Warm kWarmOrder[] = {Warm::Move, Warm::Press, Warm::Ahead, Warm::Rest, Warm::Under};
 
 enum class WarmBy : uint8_t {
-    HomeRest, RestPage, RestSwitch, Jump, Press, NpUnder, NpAhead, QpPages, Fan, BootLogo, Lock, PageArrive, PageDrag
+    HomeRest, RestPage, RestSwitch, Jump, Press, NpUnder, NpAhead, QpPages, Fan, BootLogo, Lock, PageArrive, PageDrag,
+    OvPage
 };
 
 struct FrameHooks {
@@ -76,7 +77,7 @@ struct ShowOpts {
     bool commit = false;
     Rect extra;
     bool cpu_run_uploads = true;
-    bool cpu = false, land = false, cold = false, sole = false, hold_cpu = false, nav = true;
+    bool cpu = false, land = false, cold = false, sole = false, nav = true;
     uint32_t probe = 0;
     uint64_t seq = 0;
     int64_t lead = -1, tick = -1;

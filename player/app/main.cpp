@@ -3796,7 +3796,7 @@ int run_setup(Fonts& fonts, Presenter& p, bool up_probe, bool& restorable, std::
                     tell("restarting");
                     lp.mark = "funeos.reboot";
                 } else {
-                    page.failed(std::string(boot_target_name(t)) + " failed", why, nms);
+                    page.failed(boot_target_failed(t), why, nms);
                 }
             }
         },

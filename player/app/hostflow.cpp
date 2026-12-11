@@ -18,9 +18,9 @@ void HostFlow::not_switched()
     guard_.end();
     if (asked_ == Asked::Keep && h_.in_front()) {
         keep_.remove();
-        h_.toast("switch failed");
+        h_.toast("could not switch apps");
     } else if (asked_ == Asked::Close) {
-        h_.toast("switch failed");
+        h_.toast("could not switch apps");
     }
     asked_ = Asked::None;
     close_ok_at_ = -1;
@@ -165,7 +165,7 @@ void HostFlow::pick(int k, int64_t now)
     } else if (k == kKeep && keep_.write()) {
         ask(Asked::Keep, now);
     } else if (k == kKeep) {
-        h_.toast("switch failed");
+        h_.toast("could not switch apps");
     }
 }
 

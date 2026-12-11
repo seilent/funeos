@@ -434,17 +434,17 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
             line = rescue_top_line(a, v.start, false);
         }
         if (at == RescuePage::Storage)
-            line = "usb storage on. eject the card on the computer, then stop";
+            line = "usb storage on. eject the card on the computer, then stop usb storage";
         if (at == RescuePage::Settings)
             line = kSettingsLine;
         if (at == RescuePage::Data && v.kept_two)
-            line = "a restore or reset was cut off. two copies are kept";
+            line = "a restore or reset stopped. use the older copy to undo it";
         if (tail == "nocard")
             line = card_line({"ro", "card has errors, START FUNEOS repairs"});
         if (tail == "cardunknown")
             line = card_line({"none", kCardUnknown});
         if (tail == "nodata")
-            line = "internal storage not ready";
+            line = "internal storage unreadable";
     }
     int focus = 0;
     if (at == RescuePage::Top && (tail == "crash" || tail == "memory" || tail == "package"))
@@ -464,10 +464,10 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         }
         page.tap_row(hit, 0);
     } else if (head == "working") {
-        page.status_page("recovery", tail == "still" ? "still working 12 s" : "working",
-                         {{"backup to card", "funeos/eq/custom.ini"}});
+        page.status_page("recovery", tail == "still" ? "working 12 s" : "working",
+                         {{"back up to the card", "funeos/eq/custom.ini"}});
     } else if (stem == "install" || stem == "install-player") {
-        page.status_page("recovery", "still working 40 s. keep the card in",
+        page.status_page("recovery", "working 40 s. keep the card in",
                          {{stem == "install" ? "installing v0.6.0" : "installing fune v0.5.1", ""}});
     } else if (head == "toast") {
         VerbDone d;
@@ -488,7 +488,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                      : pl            ? "fune v0.5.1"
                      : bi            ? "built in player"
                      : logs          ? "copy full logs"
-                                     : "backup to card",
+                                     : "back up to the card",
                      d, l, sub);
         page.toast(l, sub, 0);
     } else if (head == "powerdialog") {

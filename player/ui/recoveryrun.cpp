@@ -11,7 +11,7 @@ namespace fd {
 
 void crash_toast(RecoveryPage& page, int64_t now)
 {
-    page.toast("funeos crashed 3 times in a row", "pick boot android, or use a computer", now);
+    page.toast("fune crashed 3 times in a row", "pick boot android, or use a computer", now);
 }
 
 void package_toast(RecoveryPage& page, int64_t now)
@@ -64,7 +64,7 @@ void RecoveryRun::act(RecoveryPage::Act a, int64_t now)
         }
         done_ = "funeos.reboot";
     } else {
-        page_.toast(std::string(boot_target_name(t)) + " failed", why, now);
+        page_.toast(boot_target_failed(t), why, now);
     }
 }
 
@@ -88,7 +88,8 @@ void RecoveryRun::tick(int64_t now)
     else if (result_ == UpdData::Check)
         page_.toast("data not mounted", "boot funeos to check the storage", now);
     else
-        page_.toast("built in player not set", result_ == UpdData::NotMounted ? "data not mounted" : line_, now);
+        page_.toast("could not switch to the built in player",
+                    result_ == UpdData::NotMounted ? "internal storage unreadable" : line_, now);
 }
 
 bool RecoveryRun::finish(int64_t now, bool lost)
@@ -175,7 +176,7 @@ void InstallRun::install_form()
                       UpdCard::Unreadable})
         words.push_back(upd_card_word(c));
     page_.menu(io_.slot ? io_.slot() : "",
-               {{"", "install funeos", A::Install, asks(), card_, words},
+               {{"", "install fune", A::Install, asks(), card_, words},
                 {"", "boot android", A::Android, {kSwitchAndroid}, {}, {}, {}, {}, kSwitchAndroidA105Body},
                 {"", "reboot to fastboot", A::Fastboot, {}},
                 {"", "power off", A::PowerOff, {}}},
@@ -271,13 +272,13 @@ void InstallRun::done_job(int64_t now)
     sleep(false);
     install_form();
     battery_at_ = now - kBatteryPollMs;
-    page_.toast("install failed", why_.empty() ? "misc not written" : why_, now);
+    page_.toast("install failed", why_.empty() ? "boot setting not saved" : why_, now);
 }
 
 void InstallRun::target(RecoveryPage::Act a, int64_t now)
 {
     using A = RecoveryPage::Act;
-    std::string why = io_.write ? io_.write(a) : "no misc writer";
+    std::string why = io_.write ? io_.write(a) : "boot setting not saved";
     if (!why.empty()) {
         const char* what = a == A::Android ? "boot android" : a == A::Fastboot ? "reboot to fastboot" : "power off";
         page_.toast(std::string(what) + " failed", why, now);
@@ -489,7 +490,7 @@ void show_update(RecoveryPage& page, const UpdShow& s, const char* title)
     std::vector<std::pair<std::string, std::string>> rows;
     if (s.capacity >= 0 || s.unread) {
         std::string cap = std::to_string(s.capacity) + "%, needs " + std::to_string(s.floor) + "%";
-        rows.push_back({"battery", s.unread ? "not read" : cap});
+        rows.push_back({"battery", s.unread ? "unreadable" : cap});
         rows.push_back({"charger", "plug in to go on"});
     } else if (s.writes) {
         rows.push_back({"do not power off", ""});

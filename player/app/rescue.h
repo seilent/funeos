@@ -20,10 +20,10 @@ constexpr int kRescueStart = 0, kRescueSafe = 10, kRescueReboot = 11, kRescuePow
               kRescueCard = 14, kRescueStorage = 15;
 constexpr int64_t kCardPollMs = 2000;
 constexpr const char* kDataRepair = "data being repaired, reboot to finish";
-constexpr const char* kSettingsLine = "applied at the next start\nmax volume only goes lower here";
+constexpr const char* kSettingsLine = "changes apply at the next start\nmax volume can only go down here";
 constexpr const char* kCardUnknown = "card state unknown";
-constexpr const char* kSeqUnread = "image seq unreadable";
-constexpr const char* kBuildUnread = "image build unreadable";
+constexpr const char* kSeqUnread = "running version unreadable";
+constexpr const char* kBuildUnread = "running version unreadable";
 
 using RescueClock = int64_t (*)();
 using RescueIoctl = int (*)(int fd, unsigned long req, void* arg);

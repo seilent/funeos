@@ -194,22 +194,22 @@ bool slot_live(const std::string& data, const std::string& was)
 std::string rescue_line(const RescueArgs& a)
 {
     if (a.entry == "crash")
-        return a.why.empty() ? "crashed 3 times. try start safe" : "crashed 3 times, " + a.why;
+        return a.why.empty() ? "crashed 3 times. try safe mode" : "crashed 3 times, " + a.why;
     if (a.entry == "memory")
-        return a.why.empty() ? "memory limit 3 times. try start safe" : "memory limit 3 times, " + a.why;
+        return a.why.empty() ? "out of memory 3 times. try safe mode" : "memory limit 3 times, " + a.why;
     if (a.entry == "journal")
         return kDataRepair;
     if (a.entry == "data" || a.entry == "package")
         return a.why;
     if (a.entry == "recovery")
-        return "recovery does not start";
+        return "the install did not start";
     return "";
 }
 
 std::string rescue_key_hint()
 {
-    return board::kKeyMap == board::KeyMap::Nav ? "play selects, hold power to turn off"
-                                                : "power selects, hold it to turn off";
+    return board::kKeyMap == board::KeyMap::Nav ? "play to pick, hold power to turn off"
+                                                : "power to pick, hold it to turn off";
 }
 
 std::string rescue_top_line(const RescueArgs& a, bool start, bool held)
@@ -217,7 +217,7 @@ std::string rescue_top_line(const RescueArgs& a, bool start, bool held)
     std::string why = rescue_line(a);
     if (why.empty() && (!start || held))
         why = kDataRepair;
-    return why.empty() ? rescue_key_hint() + "\n" + "any key wakes the screen" : why + "\n" + rescue_key_hint();
+    return why.empty() ? rescue_key_hint() + "\n" + "press any key to wake the screen" : why + "\n" + rescue_key_hint();
 }
 
 std::string backup_name(const std::string& file)
@@ -262,7 +262,7 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
     auto has = [&](const char* x) { return l.find(x) != std::string::npos; };
     if (!d.known) {
         line = title + " ended";
-        sub = "check it on the page";
+        sub = "result not known";
         return true;
     }
     if (d.rc == 0) {
@@ -270,92 +270,100 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
                : id == "logs"        ? "logs copied"
                : id == "fulllogs"    ? "full logs copied"
                : id == "restoretar"  ? "restored"
-               : id == "keepold"     ? "older copy in use"
+               : id == "keepold"     ? "using the older copy"
                : id == "factory"     ? "factory reset done"
                : id == "usbdebug"    ? "usb debugging on"
                : id == "resetdevice" ? "settings reset"
                : id == "resetuser"   ? "settings reset"
-               : id == "builtin"     ? "built in player in use"
+               : id == "builtin"     ? "switched to the built in player"
                                      : title + " done";
         sub = id == "logs" || id == "fulllogs" ? "in funeos-logs on the card"
-              : id == "restoretar" || id == "builtin" ? "start funeos to use it"
-              : id == "keepold"                ? "the newer copy is kept aside"
-              : id == "usbdebug"               ? "adb comes at the next start"
-              : id == "factory" || id == "resetdevice" || id == "resetuser" ? "at the next start"
-                                                                             : "";
+              : id == "restoretar" || id == "builtin" ? "start fune to use it"
+              : id == "keepold"                ? "the newer copy stays on the dap"
+              : id == "usbdebug"               ? "from the next start"
+              : id == "resetdevice" || id == "resetuser" ? "from the next start"
+                                                         : "";
         if (id == "backup" && head(l, "backup ")) {
             std::string f = l.substr(7);
             sub = "saved as " + backup_name(f.substr(0, f.find(',')));
         }
         return true;
     }
-    line = title + " not done";
+    line = id == "backup"        ? "not backed up"
+           : id == "logs"        ? "logs not copied"
+           : id == "fulllogs"    ? "full logs not copied"
+           : id == "restoretar"  ? "not restored"
+           : id == "keepold"     ? "older copy not used"
+           : id == "resetdevice" ? "settings not reset"
+           : id == "resetuser"   ? "settings not reset"
+           : id == "usbdebug"    ? "usb debugging still off"
+           : id == "set"         ? title + " not changed"
+                                 : title + " not done";
     bool busy = head(l, "data dir busy") || head(l, "card writer lock held by");
     bool part = has(" not moved") || head(l, "funeos.new not marked complete");
     if (id == "backup" || id == "logs" || id == "fulllogs") {
         bool full = head(l, "card free ") && (has(", the backup needs ") || has(", the logs need "));
         sub = busy                                                  ? "try again in a minute"
               : full                                                ? "card full"
-              : head(l, "card ") && has(" not mounted rw")          ? "card not writable"
-              : id == "backup"                                      ? "not saved"
-                                                                    : "not copied";
+              : head(l, "card ") && has(" not mounted rw")          ? "card read only"
+                                                                    : "";
     } else if (id == "restoretar") {
         sub = busy                                                   ? "try again in a minute"
-              : head(l, "data free ") && has(", the restore needs ") ? "not enough room on the unit"
+              : head(l, "data free ") && has(", the restore needs ") ? "not enough room on the dap"
               : head(l, "two copies kept, restore refused")          ? "use the older copy first"
-              : part ? "stopped part way, the data page shows what is kept"
+              : part ? "stopped part way, see the data page"
                      : "nothing changed";
     } else if (id == "keepold") {
         sub = busy                       ? "try again in a minute"
               : head(l, "no old copy kept") ? "there is no older copy"
-              : has(" not moved")           ? "stopped part way, the data page shows what is kept"
+              : has(" not moved")           ? "stopped part way, see the data page"
                                             : "nothing changed";
     } else if (id == "resetuser") {
         sub = busy                             ? "try again in a minute"
-              : head(l, "user files not removed") ? "settings reset, some files left. run it again"
+              : head(l, "user files not removed") ? "settings reset, some files left. try again"
                                                   : "nothing changed";
     } else if (id == "factory") {
         sub = busy   ? "try again in a minute"
-              : part ? "stopped part way, the data page shows what is kept"
+              : part ? "stopped part way, see the data page"
                      : "nothing changed";
     } else if (id == "resetdevice") {
         sub = busy ? "try again in a minute" : "nothing changed";
     } else if (id == "usbdebug") {
-        sub = busy ? "try again in a minute" : "not changed";
+        sub = busy ? "try again in a minute" : "";
     } else if (id == "flash" || id == "keepk") {
         std::string tag = id == "flash" ? " not installed: " : " not kept: ";
         size_t at = l.find(tag);
         if (at != std::string::npos) {
-            line = l.substr(0, at + tag.size() - 2);
+            line = l.substr(0, at + tag.size() - 2) + (id == "flash" ? "" : " as known good");
             sub = l.substr(at + tag.size());
         } else if (ends(l, " has no recovery menu")) {
             line = l;
             sub.clear();
         } else {
-            line = title + (id == "flash" ? " not installed" : " not kept");
+            line = title + (id == "flash" ? " not installed" : " not kept as known good");
             sub = busy ? "try again in a minute" : l;
         }
     } else if (id == "builtin") {
-        line = "built in player not set";
+        line = "could not switch to the built in player";
         sub = l;
     } else if (id == "plbattery") {
         size_t want = l.find(", want ");
         line = title + " not installed";
         sub = d.bound ? "the check took too long" : l;
         if (head(l, "battery low, ") && want != std::string::npos)
-            sub = "battery under " + std::to_string(atoi(l.c_str() + want + 7)) + "%, charge or plug in first";
+            sub = "battery under " + std::to_string(atoi(l.c_str() + want + 7)) + "%, plug it in first";
     } else if (id == "plinstall") {
         line = title + " not installed";
         sub = fw_pl_why(l, "not for this firmware");
     } else if (id == "set") {
         sub = busy                                        ? "try again in a minute"
-              : head(l, "set: funeos is running")         ? "funeos is running"
-              : head(l, "set: funeos started")            ? "funeos started, start it again from here"
+              : head(l, "set: funeos is running")         ? "change it in fune settings"
+              : head(l, "set: funeos started")            ? "change it in fune settings"
               : head(l, "set: settings.ini too big")      ? "factory reset or a computer"
               : head(l, "set: settings.ini holds a NUL byte") ? "factory reset or a computer"
-              : head(l, "set: settings from an older firmware") ? "start funeos once first"
-              : head(l, "set: data not mounted")          ? "internal storage not ready"
-                                                          : "not saved";
+              : head(l, "set: settings from an older firmware") ? "start fune once first"
+              : head(l, "set: data not mounted")          ? "internal storage unreadable"
+                                                          : "";
     } else {
         return false;
     }
@@ -472,7 +480,7 @@ DataState read_data(const RescueEnv& e, pid_t own_group)
     bool stage = exists(e.data + ".new"), old = exists(e.data + ".old");
     s.kept_two = real && !done && old;
     s.start = here || (!stage && !old);
-    s.why = !s.mounted ? "internal storage not ready" : s.held ? kDataRepair : "";
+    s.why = !s.mounted ? "internal storage unreadable" : s.held ? kDataRepair : "";
     return s;
 }
 
@@ -528,9 +536,7 @@ std::vector<RecoveryPage::Row> image_rows(Fonts& f, const FwList& L, const Rescu
     if (L.update && L.update_ours && !(L.recovery_row && L.recovery.update)) {
         RecoveryPage::Row r{"updatemove", "update.upt", RecoveryPage::Act::Row, {"move update.upt?"}, "move aside",
                             {}, kYes, kNo};
-        r.body = "it joins the list in funeos-firmware";
-        if (!RecoveryPage::body_fits(f, r.body))
-            r.body = "it moves to funeos-firmware";
+        r.body = "this moves it to the funeos-firmware folder";
         items.push_back(r);
         paths.push_back("");
     } else if (L.update && !(L.recovery_row && L.recovery.update)) {
@@ -699,9 +705,9 @@ Rescue::Rescue(Fonts& f, RescueEnv env, RescueArgs a, RescueClock clock)
     if (entry && !hand_) {
         fprintf(stderr, "funeos-rescue: handoff refused, %s\n", why.empty() ? "no image" : why.c_str());
         bool named = !args_.version.empty() && fw_name(args_.version, "", "") == args_.version;
-        std::string v = !named ? (pl ? "player" : "firmware") : pl ? "fune " + args_.version : args_.version;
-        pend_line_ = v + (args_.entry == "keepk" ? " not kept" : " not installed");
-        pend_sub_ = "the request from settings did not check";
+        std::string v = !named ? (pl ? "player update" : "firmware") : pl ? "fune " + args_.version : args_.version;
+        pend_line_ = v + (args_.entry == "keepk" ? " not kept as known good" : " not installed");
+        pend_sub_ = "start fune and pick it again";
     }
 }
 
@@ -770,7 +776,7 @@ std::string Rescue::line_for(RescuePage p) const
         return view_.data ? kSettingsLine : data_.why;
     case RescuePage::Data:
         return !view_.data ? data_.why
-             : view_.kept_two ? "a restore or reset was cut off. two copies are kept"
+             : view_.kept_two ? "a restore or reset stopped. use the older copy to undo it"
                               : card_line(card_);
     case RescuePage::Reset:
         return view_.data ? "" : data_.why;
@@ -779,7 +785,7 @@ std::string Rescue::line_for(RescuePage p) const
     case RescuePage::Logs:
         return view_.data ? card_line(card_) : data_.why;
     case RescuePage::Storage:
-        return "usb storage on. eject the card on the computer, then stop";
+        return "usb storage on. eject the card on the computer, then stop usb storage";
     case RescuePage::Backups:
         return rescue_list_line(view_.backups, list_at_);
     default:
@@ -864,8 +870,9 @@ bool Rescue::verb(Job j, const RescueRow* r, const std::vector<std::string>& mor
         av[0] = path(av[0]);
     std::string why;
     if (!run_.start(r->id, av, r->kind == RescueKind::Write ? VerbKind::Write : VerbKind::Read, r->bound_s, now, why)) {
+        fprintf(stderr, "funeos-rescue: %s not started, %s\n", r->id, why.c_str());
         show(at_, page_.focus());
-        toast(title + " failed", why, now);
+        toast(title + " did not start", why == "busy" ? "try again in a minute" : "reboot and try again", now);
         return false;
     }
     job_ = j;
@@ -885,7 +892,7 @@ void Rescue::working(int64_t now)
                 (r && r->helper && strcmp(r->helper, kCardfw) == 0);
     std::string line = verb_id_ == "plbattery" ? "working"
                      : !run_.writing()         ? "reading the card"
-                     : "still working " + std::to_string(s) + " s" + (card ? ". keep the card in" : "");
+                     : "working " + std::to_string(s) + " s" + (card ? ". keep the card in" : "");
     page_.status_page("recovery", line, {{title_, untag(run_.progress())}});
     shown_at_ = now;
 }
@@ -1147,7 +1154,7 @@ void Rescue::hand_go(int64_t now)
     }
     bool keep = args_.entry == "keepk";
     if (!image_why_.empty()) {
-        refuse(v + (keep ? " not kept" : " not installed"), image_why_, now);
+        refuse(v + (keep ? " not kept as known good" : " not installed"), image_why_, now);
         return;
     }
     const FwImage* m = nullptr;
@@ -1159,13 +1166,13 @@ void Rescue::hand_go(int64_t now)
     if (!m || std::to_string(m->size) != args_.size || std::to_string(m->mtime) != args_.mtime ||
         m->version != args_.version || std::to_string(m->seq) != args_.seq ||
         (m->build.empty() ? "-" : m->build) != args_.build) {
-        refuse(v + (keep ? " not kept" : " not installed"), "the file changed since it was picked", now);
+        refuse(v + (keep ? " not kept as known good" : " not installed"), "the file changed since it was picked", now);
         return;
     }
     if (keep) {
         hand_ = false;
         if (fw_.record || m->cls != FwClass::Signed || !m->id || m->build.empty() || m->build != build_) {
-            refuse(v + " not kept", "only a signed copy of the running firmware", now);
+            refuse(v + " not kept as known good", "only a signed copy of the running firmware", now);
             return;
         }
         pick_ = *m;
@@ -1188,7 +1195,7 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
     case Job::Check:
         check_read(d);
         if (d.bound) {
-            k_why_ = "card check timed out, try again";
+            k_why_ = "card check took too long, try again";
             k_bad_ = true;
             view_.k = RescueK::None;
         }
@@ -1374,7 +1381,7 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
             rescue_toast("set", title, d, line, sub);
             if ((d.known ? d.rc == 0 : set) && sp) {
                 line = title + " " + rescueset_word(*sp, atoi(value.c_str()));
-                sub = "at the next start";
+                sub = "from the next start";
             }
         } else {
             RescuePage at = at_ == RescuePage::Backups && view_.backups == 0 ? RescuePage::Data : at_;
@@ -1385,7 +1392,7 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
                 show(at, at == RescuePage::Backups ? verb_focus_ : row_index(at, id));
             }
             if (!rescue_toast(id, title, d, line, sub)) {
-                line = title + (d.rc == 0 && d.known ? " done" : d.known ? " failed" : " ended");
+                line = title + (d.rc == 0 && d.known ? " done" : d.known ? " not done" : " ended");
                 sub = last;
             }
         }
@@ -1400,7 +1407,7 @@ void Rescue::pick(const std::string& id, int64_t now)
     int f = page_.focus();
     std::string p = f >= 0 && f < (int)paths_.size() ? paths_[(size_t)f] : "";
     if (id == "update") {
-        toast("remove update.upt on a computer", "it blocks every flash", now);
+        toast("remove update.upt on a computer", "it has to go before any install", now);
         return;
     }
     if (id == "updatemove") {
@@ -1438,7 +1445,7 @@ void Rescue::pick(const std::string& id, int64_t now)
     if (!r)
         return;
     if (id == "usbdebug" && view_.usb_on) {
-        toast("usb debugging is on", "turn it off in settings", now);
+        toast("usb debugging is on", "turn it off in fune settings", now);
         return;
     }
     switch (r->kind) {
@@ -1451,7 +1458,7 @@ void Rescue::pick(const std::string& id, int64_t now)
         if (!sp)
             return;
         if (!cur.usable()) {
-            toast(sp->title, "start funeos once first", now);
+            toast(sp->title, "start fune once first", now);
             return;
         }
         std::vector<std::string> items;

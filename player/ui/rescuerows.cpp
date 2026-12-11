@@ -22,17 +22,17 @@ const std::vector<RescueRow> kTable = {
     {"bootfuneos", "boot funeos", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0, {kSwitchFuneos},
      A::Funeos},
     {"a105builtin", "built in player", kRescueA105, P::Top, S::Player, K::Boot, 0, P::None, nullptr, {}, 0,
-     {"use the built in player?"}, A::BuiltIn, "the player update is removed", kYes, kNo},
+     {"use the built in player?"}, A::BuiltIn, "this removes the player update", kYes, kNo},
     {"bootandroid", "boot android", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0,
      {kSwitchAndroid}, A::Android, kSwitchAndroidA105Body},
     {"fastboot", "reboot to fastboot", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0, {},
      A::Fastboot},
     {"a105off", "power off", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0, {}, A::PowerOff},
 
-    {"start", "start funeos", kRescueVR, P::Top, S::Start, K::Exit, 0, P::None, nullptr, {}, 0, {}, A::Row},
-    {"safe", "start safe", kRescueVR, P::Top, S::Start, K::Exit, 10, P::None, nullptr, {}, 0, {}, A::Row},
+    {"start", "start fune", kRescueVR, P::Top, S::Start, K::Exit, 0, P::None, nullptr, {}, 0, {}, A::Row},
+    {"safe", "start in safe mode", kRescueVR, P::Top, S::Start, K::Exit, 10, P::None, nullptr, {}, 0, {}, A::Row},
     {"builtin", "built in player", kRescueVR, P::Top, S::Player, K::Write, 0, P::None, kPlslot,
-     {"remove", "rescue"}, 30, {"use the built in player?"}, A::Row, "the player update is removed", kYes, kNo},
+     {"remove", "rescue"}, 30, {"use the built in player?"}, A::Row, "this removes the player update", kYes, kNo},
     {"settings", "settings", kRescueVR, P::Top, S::Always, K::Page, 0, P::Settings, nullptr, {}, 0, {}, A::Row},
     {"data", "data", kRescueVR, P::Top, S::Always, K::Page, 0, P::Data, nullptr, {}, 0, {}, A::Row},
     {"firmware", "firmware", kRescueVR, P::Top, S::Always, K::Page, 0, P::Firmware, nullptr, {}, 0, {}, A::Row},
@@ -47,35 +47,35 @@ const std::vector<RescueRow> kTable = {
     {"settingsback", "back", kRescueVR, P::Settings, S::Always, K::Back, 0, P::Top, nullptr, {}, 0, {}, A::Row},
     {"set", "settings", kRescueVR, P::Settings, S::Never, K::Write, 0, P::None, kDatafw, {"set"}, 10, {}, A::Row},
 
-    {"backup", "backup to card", kRescueVR, P::Data, S::DataCard, K::Write, 0, P::None, kCardfw, {"backup"}, 300,
+    {"backup", "back up to the card", kRescueVR, P::Data, S::DataCard, K::Write, 0, P::None, kCardfw, {"backup"}, 300,
      {"back up to the card?"}, A::Row, "Wi-Fi, Bluetooth pairings and logins are left out", kYes, kNo},
     {"restore", "restore", kRescueVR, P::Data, S::Restore, K::Page, 0, P::Backups, nullptr, {}, 0, {}, A::Row},
     {"keepold", "use the older copy", kRescueVR, P::Data, S::KeepOld, K::Write, 0, P::None, kDatafw, {"takeold"}, 30,
-     {"use the older copy?"}, A::Row, "the newer copy is kept aside", kYes, kNo},
+     {"use the older copy?"}, A::Row, "the newer copy stays on the dap", kYes, kNo},
     {"logspage", "logs", kRescueVR, P::Data, S::DataCard, K::Page, 0, P::Logs, nullptr, {}, 0, {}, A::Row},
     {"usb", "usb", kRescueVR, P::Data, S::Always, K::Page, 0, P::Usb, nullptr, {}, 0, {}, A::Row},
     {"databack", "back", kRescueVR, P::Data, S::Always, K::Back, 0, P::Top, nullptr, {}, 0, {}, A::Row},
 
     {"resetdevice", "reset device settings", kRescueVR, P::Reset, S::Data, K::Write, 0, P::None, kDatafw,
      {"reset", "device"}, 10, {"reset device settings?"}, A::Row,
-     "brightness, screen, power, output and keys reset", kYes, kNo, "volume limits, USB and Bluetooth too"},
+     "back to default: brightness, screen, power, output, keys", kYes, kNo, "volume limits, USB and Bluetooth too"},
     {"resetuser", "reset user settings", kRescueVR, P::Reset, S::Data, K::Write, 0, P::None, kDatafw,
      {"reset", "user"}, 10, {"reset user settings?"}, A::Row,
-     "EQ choice, playback, display and services reset", kYes, kNo, "EQ presets, ear profile, queues stay"},
+     "back to default: EQ choice, playback, display, services", kYes, kNo, "EQ presets, ear profile, queues stay"},
     {"factory", "factory reset", kRescueVR, P::Reset, S::Factory, K::Write, 0, P::None, kDatafw, {"factory"}, 120,
      {"factory reset?"}, A::Row,
-     "erases all funeOS data, logins and pairings too", kYes, kNo, "music on the card stays"},
+     "erases all fune data, logins and pairings too", kYes, kNo, "music on the card stays"},
     {"resetback", "back", kRescueVR, P::Reset, S::Always, K::Back, 0, P::Settings, nullptr, {}, 0, {}, A::Row},
 
     {"storage", "usb storage", kRescueVR, P::Usb, S::Card, K::Exit, 15, P::None, nullptr, {}, 0, {}, A::Row},
     {"usbdebug", "usb debugging", kRescueVR, P::Usb, S::Data, K::Write, 0, P::None, kDatafw,
-     {"usbdebug", "on"}, 10, {"usb debugging on?"}, A::Row, "adb comes at the next start", kYes, kNo},
+     {"usbdebug", "on"}, 10, {"usb debugging on?"}, A::Row, "adb is on from the next start", kYes, kNo},
     {"usbback", "back", kRescueVR, P::Usb, S::Always, K::Back, 0, P::Data, nullptr, {}, 0, {}, A::Row},
 
     {"logs", "copy logs", kRescueVR, P::Logs, S::DataCard, K::Write, 0, P::None, kCardfw, {"logs"}, 60,
      {"copy logs to the card?"}, A::Row, "into funeos-logs on the card", kYes, kNo},
     {"fulllogs", "copy full logs", kRescueVR, P::Logs, S::DataCard, K::Write, 0, P::None, kCardfw, {"logs", "full"},
-     180, {"copy full logs?"}, A::Row, "every log the unit keeps, into funeos-logs", kYes, kNo,
+     180, {"copy full logs?"}, A::Row, "every log on the dap, into funeos-logs", kYes, kNo,
      "pairings, logins, Wi-Fi keys stay out"},
     {"logsback", "back", kRescueVR, P::Logs, S::Always, K::Back, 0, P::Data, nullptr, {}, 0, {}, A::Row},
 
@@ -84,7 +84,7 @@ const std::vector<RescueRow> kTable = {
 
     {"restorek", "put known good back", kRescueVR, P::Firmware, S::RestoreK, K::Write, 0, P::None, kCardfw,
      {"place", "<board>", "K"}, 300, {"put known good back?"}, A::Row, nullptr, kYes, kNo},
-    {"stock", "flash recovery file", kRescueVR, P::Firmware, S::Stock, K::Exit, 13, P::None, nullptr, {}, 0, {},
+    {"stock", "install recovery file", kRescueVR, P::Firmware, S::Stock, K::Exit, 13, P::None, nullptr, {}, 0, {},
      A::Row, kNoRecordBody, kYes, kNo},
     {"firmwareback", "back", kRescueVR, P::Firmware, S::Always, K::Back, 0, P::Top, nullptr, {}, 0, {}, A::Row},
 
@@ -234,12 +234,12 @@ std::vector<RecoveryPage::Row> rescue_rows(RescuePage page, const RescueView& v)
         out.push_back(rescue_page_row(r));
         std::string upt = std::string(board::kName) + ".upt";
         if (strcmp(r.id, "restorek") == 0) {
-            out.back().body = upt + " becomes " + (v.k_version.empty() ? "known good" : v.k_version) + " again";
+            out.back().body = upt + " goes back to " + (v.k_version.empty() ? "the known good copy" : v.k_version);
             out.back().sub = v.root_version.empty() ? "" : v.root_version + " moves to funeos-firmware";
         } else if (strcmp(r.id, "stock") == 0) {
             std::string f = v.stock_name.empty() ? upt : v.stock_name;
-            out.back().title = "flash " + f;
-            out.back().asks = {"flash " + f + "?"};
+            out.back().title = "install " + f;
+            out.back().asks = {"install " + f + "?"};
             if (v.stock_old)
                 out.back().body = "too old to come back from";
         } else if (strcmp(r.id, "usbdebug") == 0) {

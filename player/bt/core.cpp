@@ -1518,6 +1518,12 @@ bool BtCore::own(const std::string& path) const
     return pairing(path) || std::find(own_pairs_.begin(), own_pairs_.end(), path) != own_pairs_.end();
 }
 
+bool BtCore::in_flow(const std::string& path) const
+{
+    return hosted_ || path == m_.bonding || path == approved_ || path == m_.pair_target || path == allowed_headset_ ||
+           own(path) || con_is(path);
+}
+
 void BtCore::host_background()
 {
     if (!hosted_)
@@ -4217,7 +4223,7 @@ void BtCore::key_lost(int64_t now)
 
 void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh)
 {
-    bool was_conn = d.connected, was_paired = d.paired, was_res = d.resolved;
+    bool was_conn = d.connected, was_paired = d.paired, was_res = d.resolved, was_bonded = d.bonded;
     str(p, "Address", d.address);
     str(p, "Alias", d.alias);
     str(p, "Modalias", d.modalias);
@@ -4232,6 +4238,14 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
     if (new_uuids)
         was_uuids = d.uuids;
     strs(p, "UUIDs", d.uuids);
+    if (d.bonded && !was_bonded && !fresh && !in_flow(d.path) && !pend_set(d.path, true)) {
+        remove_device(d.path, "pairing record not written");
+        BtEvent e;
+        e.type = BtEvent::PairFailed;
+        e.path = d.path;
+        e.value = "not saved";
+        ev_.push_back(e);
+    }
     if (d.connected && !was_conn) {
         d.connected_at = now;
         auto mem = src_mem_.find(d.address.empty() ? d.path : d.address);

@@ -642,6 +642,7 @@ private:
     bool hosted_call(const std::string& dest, const std::string& path, const std::string& iface,
                      const std::string& method) const;
     bool own(const std::string& path) const;
+    bool in_flow(const std::string& path) const;
     bool pairing(const std::string& path) const;
     std::string user_connect_;
     std::map<std::string, std::string> transports_, states_;

@@ -1,0 +1,84 @@
+From: Pauli Virtanen <pav@iki.fi>
+Date: Sun, 9 Aug 2026 01:06:05 +0300
+Subject: [PATCH] Bluetooth: L2CAP: reject accept queue add unless BT_LISTEN
+
+l2cap_sock_new_connection_cb makes no child for a listening channel whose
+socket is gone, and none for a listener no longer in BT_LISTEN, tested
+under the listener's socket lock. l2cap_sock_state_change_cb and
+l2cap_sock_resume_cb write the socket state under the socket lock.
+Before, l2cap_connect found the listener in BT_LISTEN, waited on its
+channel lock while the listener closed, and then queued a child on a
+listener whose cleanup had already run, which the listener's kill then
+freed under the child's parent pointer, or locked the NULL socket of a
+listener already killed.
+
+CVE: CVE-2026-90092 and CVE-2026-45835; the kernel CNA records name
+ d4bfa78fd679 and 0a120d961663 as their fixes
+Upstream: d4bfa78fd67929b62b02013c107973e0c5b7aa9a, with
+ 0a120d96166301d7a95be75b52f843837dbd1219
+Taken from: linux-6.1.y bf61a65c6093970e3b50031c4b79ebf3bd411eba, as
+ 4.4.y and CIP up to v4.4.302-cip116 do not have d4bfa78fd679; linux-cip
+ linux-4.4.y-cip db5c4678a35fc870b0c545ac195a9972c0166459 (v4.4-st78) for
+ 0a120d961663
+Dropped: none
+Changes: this tree's new_connection op returns the child channel, so the
+ BT_LISTEN test returns NULL where upstream returns -EINVAL, as the
+ backlog test beside it does; l2cap_connect answers both with its
+ L2CAP_CR_NO_MEM
+Needs: 0089, whose cleanup_listen the BT_LISTEN test orders new children
+ against and whose resume_cb NULL test is this patch's context; it
+ applies on 0090's l2cap_sock.c lines
+---
+diff --git a/net/bluetooth/l2cap_sock.c b/net/bluetooth/l2cap_sock.c
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -1252,8 +1252,16 @@ static struct l2cap_chan *l2cap_sock_new
+ {
+ 	struct sock *sk, *parent = chan->data;
+ 
++	if (!parent)
++		return NULL;
++
+ 	lock_sock(parent);
+ 
++	if (parent->sk_state != BT_LISTEN) {
++		release_sock(parent);
++		return NULL;
++	}
++
+ 	/* Check for backlog size */
+ 	if (sk_acceptq_is_full(parent)) {
+ 		BT_DBG("backlog full %d", parent->sk_ack_backlog);
+@@ -1387,10 +1395,14 @@ static void l2cap_sock_state_change_cb(s
+ 	if (!sk)
+ 		return;
+ 
++	lock_sock(sk);
++
+ 	sk->sk_state = state;
+ 
+ 	if (err)
+ 		sk->sk_err = err;
++
++	release_sock(sk);
+ }
+ 
+ static struct sk_buff *l2cap_sock_alloc_skb_cb(struct l2cap_chan *chan,
+@@ -1468,6 +1480,8 @@ static void l2cap_sock_resume_cb(struct
+ 	if (!sk)
+ 		return;
+ 
++	lock_sock(sk);
++
+ 	if (test_and_clear_bit(FLAG_PENDING_SECURITY, &chan->flags)) {
+ 		sk->sk_state = BT_CONNECTED;
+ 		chan->state = BT_CONNECTED;
+@@ -1475,6 +1489,8 @@ static void l2cap_sock_resume_cb(struct
+ 
+ 	clear_bit(BT_SK_SUSPEND, &bt_sk(sk)->flags);
+ 	sk->sk_state_change(sk);
++
++	release_sock(sk);
+ }
+ 
+ static void l2cap_sock_set_shutdown_cb(struct l2cap_chan *chan)

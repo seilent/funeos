@@ -168,7 +168,7 @@ helpers() {
         mkdir -m 700 "$pd/home"
         nohome=(HOME="$pd/home" XDG_RUNTIME_DIR="$pd/home" CCACHE_DISABLE=1)
         rset > "$pd/rset" || die "cannot hash what the release reads from $a"
-        pimg=$(cd "$a" && env -i "${cenv[@]}" FUNEOS_WORK="$a/work" bash -c 'set -euo pipefail
+        pimg=$(cd "$a" && env -i "${cenv[@]}" BOARD="$board" FUNEOS_WORK="$a/work" bash -c 'set -euo pipefail
             . "$0" imglist > /dev/null
             echo "$image"
             "${pm[@]}" image exists "$image"' "$a/build/$board/fw.sh" 2>> "$inlog" 8>&- 9>&-) ||
@@ -176,7 +176,8 @@ helpers() {
         : > "$pd/mark-inputs"
         pset "${wr[@]}" > "$pd/pset-inputs" || die "find over ${wr[*]} fails"
         lset > "$pd/lset-inputs" || die "sudo -n find over the work link roots ${wl[*]} fails"
-        (cd "$a" && "${ns[@]}" env -i "${cenv[@]}" "${nohome[@]}" "${nonet[@]}" FUNEOS_WORK="$a/work" bash -c 'set -euo pipefail
+        (cd "$a" && "${ns[@]}" env -i "${cenv[@]}" "${nohome[@]}" "${nonet[@]}" BOARD="$board" FUNEOS_WORK="$a/work" \
+            bash -c 'set -euo pipefail
             . "$0" imglist > /dev/null
             stage_inputs' "$a/build/$board/fw.sh") >> "$inlog" 2>&1 8>&- 9>&- ||
             die "the stage inputs of $a do not all hold with no network, log $inlog"
@@ -217,8 +218,8 @@ helpers() {
                 rfs=$ht/rootfs.squashfs
                 mkdir "$ht/iso"
                 sudo -n mount -t iso9660 -o loop,ro,nodev,nosuid,noexec "$pinf" "$ht/iso" || die "$pinf does not mount"
-                (cd "$a" && env -i "${cenv[@]}" FUNEOS_WORK="$a/work" FUNEOS_PLAYER_OUT="$hout" FUNEOS_VERSION="$pin" \
-                    FUNEOS_BUILD_UTC="$putc" SOURCE_DATE_EPOCH="$putc" bash -c 'set -euo pipefail
+                (cd "$a" && env -i "${cenv[@]}" BOARD="$board" FUNEOS_WORK="$a/work" FUNEOS_PLAYER_OUT="$hout" \
+                    FUNEOS_VERSION="$pin" FUNEOS_BUILD_UTC="$putc" SOURCE_DATE_EPOCH="$putc" bash -c 'set -euo pipefail
                         . "$0" imglist > /dev/null
                         dir=$1
                         : > "$1/tools"
@@ -230,8 +231,8 @@ helpers() {
                 ;;
             A105Ab)
                 rfs=$pd/system.img
-                (cd "$a" && env -i "${cenv[@]}" "${nonet[@]}" FUNEOS_WORK="$a/work" FUNEOS_PLAYER_OUT="$hout" FUNEOS_VERSION="$pin" \
-                    FUNEOS_BUILD_UTC="$putc" SOURCE_DATE_EPOCH="$putc" bash -c 'set -euo pipefail
+                (cd "$a" && env -i "${cenv[@]}" "${nonet[@]}" BOARD="$board" FUNEOS_WORK="$a/work" FUNEOS_PLAYER_OUT="$hout" \
+                    FUNEOS_VERSION="$pin" FUNEOS_BUILD_UTC="$putc" SOURCE_DATE_EPOCH="$putc" bash -c 'set -euo pipefail
                         . "$0" imglist > /dev/null
                         dir=$1 out=$1/out
                         : > "$1/tools"

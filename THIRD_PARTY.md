@@ -107,26 +107,26 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | all | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | all | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
-## Sony NW-A105, iBasso DX160 and Sony NW-A30 Series Tools
+## Sony NW-A105, iBasso DX160, Sony NW-A30 and NW-A50 Series Tools
 
 | Binary | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|---|
 | `busybox` (NW-A105, DX160) | BusyBox, custom config, patched | 1.31.1 | GPL-2.0-only | https://busybox.net/ | `busybox-1.31.1.tar.bz2` (built by `build/pkg/busybox.sh a64` with `build/pkg/busybox-mkfs-vfat.patch`) |
-| `busybox` (NW-A30 series) | BusyBox, custom config, patched | 1.31.1 | GPL-2.0-only | https://busybox.net/ | `busybox-1.31.1.tar.bz2` (built by `build/pkg/busybox.sh a32` with `build/pkg/busybox-mkfs-vfat.patch`) |
+| `busybox` (NW-A30 and NW-A50 series) | BusyBox, custom config, patched | 1.31.1 | GPL-2.0-only | https://busybox.net/ | `busybox-1.31.1.tar.bz2` (built by `build/pkg/busybox.sh a32` with `build/pkg/busybox-mkfs-vfat.patch`) |
 | `adbd` (NW-A105, DX160) | android-tools adbd, patched | 4.2.2+git20130218 | Apache-2.0; the Ubuntu `3ubuntu41` patches GPL-2.0-or-later | https://launchpad.net/ubuntu/+source/android-tools | `android-tools_4.2.2+git20130218.orig.tar.xz`, `android-tools_4.2.2+git20130218-3ubuntu41.debian.tar.gz` (the Buildroot patches are fetched by `build/pkg/adbd/build.sh` from Buildroot 2026.08 `package/android-tools/`; the script and `build/pkg/adbd/patches/` are in this repo) |
-| `adbd` (NW-A30 series) | android-tools adbd, patched | 4.2.2+git20130218 | Apache-2.0; the Ubuntu `3ubuntu41` patches GPL-2.0-or-later | https://launchpad.net/ubuntu/+source/android-tools | `android-tools_4.2.2+git20130218.orig.tar.xz`, `android-tools_4.2.2+git20130218-3ubuntu41.debian.tar.gz` (built by `build/pkg/adbd/build.sh a32`, with the same Buildroot patches and `build/pkg/adbd/patches/`) |
+| `adbd` (NW-A30 and NW-A50 series) | android-tools adbd, patched | 4.2.2+git20130218 | Apache-2.0; the Ubuntu `3ubuntu41` patches GPL-2.0-or-later | https://launchpad.net/ubuntu/+source/android-tools | `android-tools_4.2.2+git20130218.orig.tar.xz`, `android-tools_4.2.2+git20130218-3ubuntu41.debian.tar.gz` (built by `build/pkg/adbd/build.sh a32`, with the same Buildroot patches and `build/pkg/adbd/patches/`) |
 | `adbd` | libmincrypt | `android-4.2.2_r1` | BSD-3-Clause | https://android.googlesource.com/platform/system/core/+/refs/tags/android-4.2.2_r1/libmincrypt | `rsa.c`, `rsa_e_3.c`, `rsa_e_f4.c`, `sha.c`, `NOTICE` |
 | `e2fsck`, `mke2fs` (NW-A105, DX160) | e2fsprogs | 1.47.1 | GPL-2.0-only; `lib/ext2fs`, `lib/e2p` LGPL-2.0-only; `lib/uuid` BSD-3-Clause; `lib/et`, `lib/ss` MIT | https://e2fsprogs.sourceforge.net/ | `e2fsprogs-1.47.1.tar.xz` (built by `build/pkg/e2fsprogs.sh a64`) |
-| `e2fsck`, `mke2fs`, `tune2fs` (NW-A30 series) | e2fsprogs | 1.47.1 | GPL-2.0-only; `lib/ext2fs`, `lib/e2p` LGPL-2.0-only; `lib/uuid` BSD-3-Clause; `lib/et`, `lib/ss` MIT | https://e2fsprogs.sourceforge.net/ | `e2fsprogs-1.47.1.tar.xz` (built by `build/pkg/e2fsprogs.sh a32`) |
+| `e2fsck`, `mke2fs`, `tune2fs` (NW-A30 and NW-A50 series) | e2fsprogs | 1.47.1 | GPL-2.0-only; `lib/ext2fs`, `lib/e2p` LGPL-2.0-only; `lib/uuid` BSD-3-Clause; `lib/et`, `lib/ss` MIT | https://e2fsprogs.sourceforge.net/ | `e2fsprogs-1.47.1.tar.xz` (built by `build/pkg/e2fsprogs.sh a32`) |
 | `wpa_supplicant` (NW-A105, DX160) | wpa_supplicant, custom config | 2.12 | BSD-3-Clause | https://w1.fi/wpa_supplicant/ | `wpa_supplicant-2.12.tar.gz` (built by `build/pkg/wpa_supplicant.sh` with `FUNEOS_PKG_ARCH=a64`) |
 | `wpa_supplicant` (NW-A30 series) | wpa_supplicant, custom config | 2.12 | BSD-3-Clause | https://w1.fi/wpa_supplicant/ | `wpa_supplicant-2.12.tar.gz` (built by `build/pkg/wpa_supplicant.sh` with `FUNEOS_PKG_ARCH=a32`) |
 | `wpa_supplicant` | libnl | 3.12.0 | LGPL-2.1-only | https://github.com/thom311/libnl | `libnl-3.12.0.tar.gz` (built by `build/pkg/libnl.sh`) |
 | `btattach`, `btmgmt` (NW-A105, DX160) | BlueZ tools | 5.87 | GPL-2.0-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` |
-| `btattach`, `btmgmt` (NW-A30 series) | BlueZ tools | 5.87 | GPL-2.0-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` (built by `BOARD=a30 player/bt/build.sh`) |
+| `btattach`, `btmgmt` (NW-A30 and NW-A50 series) | BlueZ tools | 5.87 | GPL-2.0-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` (built by `player/bt/build.sh` with `BOARD=a30` or `BOARD=a50`) |
 | `btmgmt` | GNU Readline | 8.3 | GPL-3.0-or-later | https://tiswww.case.edu/php/chet/readline/rltop.html | `readline-8.3.tar.gz` |
 | `btmgmt` | ncurses | 6.6 | X11-distribute-modifications-variant | https://invisible-island.net/ncurses/ | `ncurses-6.6.tar.gz` |
 | `dbus-daemon` (NW-A105, DX160) | dbus | 1.16.2 | AFL-2.1 or GPL-2.0-or-later | https://dbus.freedesktop.org/ | `dbus-1.16.2.tar.xz` |
-| `dbus-daemon` (NW-A30 series) | dbus | 1.16.2 | AFL-2.1 or GPL-2.0-or-later | https://dbus.freedesktop.org/ | `dbus-1.16.2.tar.xz` (built by `BOARD=a30 player/bt/build.sh`) |
+| `dbus-daemon` (NW-A30 and NW-A50 series) | dbus | 1.16.2 | AFL-2.1 or GPL-2.0-or-later | https://dbus.freedesktop.org/ | `dbus-1.16.2.tar.xz` (built by `player/bt/build.sh` with `BOARD=a30` or `BOARD=a50`) |
 | `dbus-daemon` | Expat | 2.9.0 | MIT | https://libexpat.github.io/ | `expat-2.9.0.tar.xz` |
 | `brcm_patchram_plus` (DX160) | brcm-patchram-plus, patched (`build/pkg/brcm_patchram_plus-patchdir.patch`) | AsteroidOS `8b4a2d84` | Apache-2.0 | https://github.com/AsteroidOS/brcm-patchram-plus | `brcm_patchram_plus-8b4a2d84.c`, `brcm_patchram_plus-8b4a2d84.c.COPYING` (`src/main.c` and `COPYING`, fetched by `build/pkg/brcm_patchram_plus.sh`) |
 | all | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
@@ -215,7 +215,16 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `mtk_wmt_detect.ko`, `mtk_stp_wmt_soc.ko`, `mtk_stp_bt_soc.ko` (`/lib/modules`), Sony's ZX300 2.02 modules, as found; the build rebuilds each from the NW-A57 kernel source and checks its code and data equal | 3.10.26 | GPL by modinfo, `mtk_stp_bt_soc.ko` Dual BSD/GPL | https://prodgpl.blob.core.windows.net/download/Audio/NW-A57/linux-kernel-3.10.26.tar.gz (`drivers/misc/mediatek/common_detect/`, `drivers/misc/mediatek/conn_soc/common/`) | `nw-a57-linux-kernel-3.10.26.tar.gz`, `funeos-a30-kmod.tar.gz` |
 | `wm_key.ko`, `icx_carddet.ko`, `icx_usbconn.ko` (`/lib/modules`), built out of tree from Sony's `icx_key`, `icx_carddet` and `icx_usbconn` sources against the NW-A57 kernel source, `wm_key.ko` patched (`build/a30/kmod/patches/icx_key/`: its probe marks each key channel's resume status unread, as Sony's ZX300 2.02 module does); Sony's ZX300 2.02 module ships where its bytes equal the build, the build's where they differ | 3.10.26 | GPL by modinfo | https://prodgpl.blob.core.windows.net/download/Audio/NW-A57/ (Sony's NW-A57 package set) | `icx_key.tar.gz` (sha256 `477e7e8cdfab2694b1613f5c2456a64ad89ee16277d80f03a67a746ddf262eba`), `icx_carddet.tar.gz` (sha256 `da297aa03a71e67c206050b01d192e3816284f16b077a001233a7ed35f6091eb`), `icx_usbconn.tar.gz` (sha256 `a6f33fbaf027cf5a714809b9e97897047077acc7f579c94cd8aff724e212e9ff`), `nw-a57-linux-kernel-3.10.26.tar.gz`, `funeos-a30-kmod.tar.gz` |
 
-## Sony NW-A30 Series GNU C Library and GCC Runtime (`/lib`)
+## Sony NW-A50 Series Kernel (`a50.upg`)
+
+| Component | Version | License | Upstream | Source asset |
+|---|---|---|---|---|
+| Linux, Sony's NW-A50 1.02 kernel, as found (the zImage in `boot.img`) | 3.10.26 | GPL-2.0-only | https://prodgpl.blob.core.windows.net/download/Audio/NW-A57/linux-kernel-3.10.26.tar.gz (the kernel source Sony publishes for the NW-A57, an NW-A50 series model; `mtk_wmt_detect.ko`, `mtk_stp_wmt_soc.ko` and `mtk_stp_bt_soc.ko` rebuild from it equal to Sony's NW-A50 1.02 ones) | `nw-a57-linux-kernel-3.10.26.tar.gz` (sha256 `3aef2bdcc4ecd43ab9fed0f038fa384e2515c58851573908dc8b1743febb1609`) |
+| funeOS module build and patches (`build/a30/kmod/`: the patches, the build scripts and the module checks), with the tarballs below the source of every module rebuilt here | this repo | GPL-2.0-only | this repo | `funeos-a30-kmod.tar.gz` |
+| `mtk_wmt_detect.ko`, `mtk_stp_wmt_soc.ko`, `mtk_stp_bt_soc.ko` (`/lib/modules`), Sony's NW-A50 1.02 modules, as found; the build rebuilds each from the NW-A57 kernel source and checks its code and data equal | 3.10.26 | GPL by modinfo, `mtk_stp_bt_soc.ko` Dual BSD/GPL | https://prodgpl.blob.core.windows.net/download/Audio/NW-A57/linux-kernel-3.10.26.tar.gz (`drivers/misc/mediatek/common_detect/`, `drivers/misc/mediatek/conn_soc/common/`) | `nw-a57-linux-kernel-3.10.26.tar.gz`, `funeos-a30-kmod.tar.gz` |
+| `wm_key.ko`, `icx_carddet.ko`, `icx_usbconn.ko` (`/lib/modules`), built out of tree from Sony's `icx_key`, `icx_carddet` and `icx_usbconn` sources against the NW-A57 kernel source, `wm_key.ko` patched (`build/a30/kmod/patches/icx_key/`: its probe marks each key channel's resume status unread, as Sony's ZX300 2.02 module does); Sony's NW-A50 1.02 module ships where its bytes equal the build, the build's where they differ | 3.10.26 | GPL by modinfo | https://prodgpl.blob.core.windows.net/download/Audio/NW-A57/ (Sony's NW-A57 package set) | `icx_key.tar.gz` (sha256 `477e7e8cdfab2694b1613f5c2456a64ad89ee16277d80f03a67a746ddf262eba`), `icx_carddet.tar.gz` (sha256 `da297aa03a71e67c206050b01d192e3816284f16b077a001233a7ed35f6091eb`), `icx_usbconn.tar.gz` (sha256 `a6f33fbaf027cf5a714809b9e97897047077acc7f579c94cd8aff724e212e9ff`), `nw-a57-linux-kernel-3.10.26.tar.gz`, `funeos-a30-kmod.tar.gz` |
+
+## Sony NW-A30 and NW-A50 Series GNU C Library and GCC Runtime (`/lib`)
 
 | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
@@ -234,7 +243,7 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `/etc/inittab` (V1, R1) | Buildroot 2020.02.1 `package/busybox/inittab` (Copyright (C) 2001 Erik Andersen) | GPL-2.0-or-later |
 | `/etc/mdev.conf` (V1, R1) | Buildroot 2020.02.1 `package/busybox/mdev.conf` | GPL-2.0-or-later |
 | `/usr/libexec/funeos-wifi/udhcpc.script` (V1, R1, NW-A105, DX160, NW-A30 series) | Buildroot 2020.02.1 `package/busybox/udhcpc.script` | GPL-2.0-or-later |
-| `/etc/mke2fs.conf` (NW-A105, DX160, NW-A30 series) | e2fsprogs 1.47.1 `misc/mke2fs.conf.in`, trimmed | GPL-2.0-only |
+| `/etc/mke2fs.conf` (NW-A105, DX160, NW-A30 and NW-A50 series) | e2fsprogs 1.47.1 `misc/mke2fs.conf.in`, trimmed | GPL-2.0-only |
 
 ## CA Certificates (TempoTec V1, HiBy R1, Sony NW-A105, iBasso DX160 and Sony NW-A30 Series)
 
@@ -308,15 +317,20 @@ These parts of the images are not built here.
   sources in Sony NW-A30 Series Kernel above, and the TEE has no license text
 - NW-A30 series: the ZX300 2.02 kernel modules `icx_nvp_emmc.ko`, `cxd3778gf_dnc_core.ko` and `icx_usbscsi.ko`, as
   found, in `/lib/modules`, Sony's, proprietary by their modinfo
-- NW-A30 series: from Sony's NW-A50 1.02 system, in `/system` but the Wi-Fi power table in `/etc`, each as found and
-  pinned by sha256 in `build/a30/stockfiles.txt`:
+- NW-A50 series: Sony's NW-A50 1.02 kernel and its TEE, as found; the kernel and its GPL modules are listed with their
+  sources in Sony NW-A50 Series Kernel above, and the TEE has no license text
+- NW-A50 series: the NW-A50 1.02 kernel modules `icx_nvp_emmc.ko`, `cxd3778gf_dnc_core.ko` and `icx_usbscsi.ko`, as
+  found, in `/lib/modules`, Sony's, proprietary by their modinfo
+- NW-A30 and NW-A50 series: from Sony's NW-A50 1.02 system, in `/system` but the Wi-Fi power table in `/etc`, each as
+  found and pinned by sha256 in `build/a30/stockfiles.txt`:
   - `libcutils.so` and `liblog.so` (Apache-2.0) and `libglibc_bridge.so` (BSD-3-Clause), from The Android Open Source
     Project, by Sony's notice in that system (`/system/etc/NOTICE.html.gz`)
   - the Arm Mali user driver `libMali_linux.so`, MediaTek's connectivity tools `wmt_loader` and `6620_launcherA`, and
     from its boot ramdisk `libc++.so.1.0` and `libcxxrt.so.1`: neither the files nor Sony's notice state a license
-  - the connectivity firmware (`WMT_SOC.cfg`, `ROMv2_lm_patch_1_0_hdr.bin`, `ROMv2_lm_patch_1_1_hdr.bin`), the Wi-Fi
-    firmware `WIFI_RAM_CODE_8590`, MediaTek's Wi-Fi power table `MT6625L_SingleSKU_000.dat` and the codec tables
-    `ov_1291.tbl` and `tc_1291.tbl`, with no license text
+  - with no license text: the connectivity firmware (`WMT_SOC.cfg`, `ROMv2_lm_patch_1_0_hdr.bin`,
+    `ROMv2_lm_patch_1_1_hdr.bin`), the codec tables `ov_1291.tbl` and `tc_1291.tbl`, on the NW-A30 series the Wi-Fi
+    firmware `WIFI_RAM_CODE_8590` and MediaTek's Wi-Fi power table `MT6625L_SingleSKU_000.dat`, and on the NW-A50
+    series the codec table `ov_1291_cew.tbl`
 
 ## Copyright Notices
 

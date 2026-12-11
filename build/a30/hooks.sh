@@ -139,7 +139,8 @@ a30_unpacked() {
     a30_inputs
     for id in "${ups[@]}"; do
         [[ $(cat "$u/$id/stamp" 2> /dev/null) == "$(a30_stamp "$id")" ]] ||
-            die "no unpack of $id for this stock.txt, tools.txt and sysimg.py in $u, run build/a30/fw.sh unpack"
+            die "no unpack of $id for this stock.txt, tools.txt and sysimg.py in $u," \
+                "run BOARD=$b build/a30/fw.sh unpack"
         for p in 2 5; do
             a30_pin "$u/$id/part/$p.bin" "$id" "$p.bin"
         done
@@ -157,7 +158,8 @@ a30_kmod() {
 a30_info() {
     local img=${1:-$upg}
     if (($# == 0)) && [[ $devroot == 1 ]]; then
-        [[ -f $out/build.txt && -f $out/verified.txt ]] || die "info: no $out/build.txt or verified.txt, run build/a30/fw.sh all"
+        [[ -f $out/build.txt && -f $out/verified.txt ]] ||
+            die "info: no $out/build.txt or verified.txt, run BOARD=$b build/a30/fw.sh all"
         echo "fw-$b: a dev root build, no ${upg##*/}"
         cat "$out/build.txt" "$out/verified.txt"
         return 0
@@ -208,10 +210,10 @@ hook_kernel() {
             [[ -f $kpins ]] || die "no $kp"
             a30_unpacked
             for f in "${btmods[@]}"; do
-                [[ -f $km/modules/$f ]] || die "no $km/modules/$f, run build/a30/fw.sh kmod"
+                [[ -f $km/modules/$f ]] || die "no $km/modules/$f, run BOARD=$b build/a30/fw.sh kmod"
             done
             for f in "${wifimods[@]}"; do
-                [[ -f $km/wifi/modules/$f ]] || die "no $km/wifi/modules/$f, run build/a30/fw.sh kmod"
+                [[ -f $km/wifi/modules/$f ]] || die "no $km/wifi/modules/$f, run BOARD=$b build/a30/fw.sh kmod"
             done
             for f in "${oots[@]}"; do
                 [[ -f $km/rebuilt/$f && $(md5sum < "$km/stock/modules/$f" | cut -c1-32) == \
@@ -309,7 +311,7 @@ hook_kernel() {
             rm -f "$out/boot.img" "$out/tz.img" "$out/build.txt" "$out/sums.txt" "$out/verified.txt"
             hook_kernel check
             stage_inputs
-            [[ -f $out/system.img ]] || die "no $out/system.img, run build/a30/fw.sh rootfs"
+            [[ -f $out/system.img ]] || die "no $out/system.img, run BOARD=$b build/a30/fw.sh rootfs"
             stage_ramdisk "$dir/ramdisk.files" "$dir/rd"
             python3 "$repo/build/lib/cpio.py" write "$dir/ramdisk.files" "$dir/rd" "$epoch" "$rd" || die "ramdisk.img: cpio.py write failed"
             python3 -I "$here/mkboot.py" own "$u/$kern/part/2.bin" "$rd" "$out/boot.img" > "$dir/mkboot.log" ||
@@ -331,7 +333,7 @@ hook_kernel() {
         verify)
             local f p
             [[ -f $out/boot.img && -f $out/tz.img && -f $out/build.txt && -f $dir/ramdisk.img ]] ||
-                die "no $out/boot.img, tz.img or build.txt, run build/a30/fw.sh pack"
+                die "no $out/boot.img, tz.img or build.txt, run BOARD=$b build/a30/fw.sh pack"
             rm -rf "${t:?}"
             mkdir -p "$t"
             python3 -I "$here/mkboot.py" check "$u/$kern/part/2.bin" "$dir/ramdisk.img" "$out/boot.img" "$boot_max" ||
@@ -397,7 +399,7 @@ hook_pack() {
         upt)
             local f
             for f in boot.img tz.img system.img; do
-                [[ -f $out/$f ]] || die "no $out/$f, run build/a30/fw.sh rootfs and pack"
+                [[ -f $out/$f ]] || die "no $out/$f, run BOARD=$b build/a30/fw.sh rootfs and pack"
             done
             if [[ $devroot == 1 ]]; then
                 rm -f "$upg"
@@ -420,7 +422,7 @@ hook_pack() {
                 (cd "$out" && sha256sum -c --quiet sums.txt) || die "$out/sums.txt does not match the images"
                 return 0
             fi
-            [[ -f $upg && -f $out/sums.txt ]] || die "no $upg or its sums, run build/a30/fw.sh upt"
+            [[ -f $upg && -f $out/sums.txt ]] || die "no $upg or its sums, run BOARD=$b build/a30/fw.sh upt"
             (cd "$out" && sha256sum -c --quiet sums.txt) || die "$out/sums.txt does not match the images"
             grep -qxF "upg ${upg##*/} sha256 $(sha256sum < "$upg" | cut -c1-64) md5 $(md5sum < "$upg" | cut -c1-32)" "$out/build.txt" ||
                 die "$out/build.txt has no line for these ${upg##*/} bytes"
@@ -442,7 +444,7 @@ hook_pack() {
 }
 
 hook_verify_extra() {
-    local g v l lb p s m n f h lw lg bad
+    local g v l lb p s m n f h lw lg bad ct cz cs ch cm=
     [[ $(cat "$t/rn/etc/funeos/board") == "$b" && $(cat "$t/rn/etc/funeos/trust") == "$(trust_class "$o")" &&
         $(cat "$t/rn/etc/funeos/testkey") == "$(testkey_mark "$o")" ]] ||
         die "etc/funeos board, trust and testkey are not $b and the player build's class and marker"
@@ -499,6 +501,22 @@ hook_verify_extra() {
         [[ $s == link ]] && continue
         [[ $(sha256sum < "$t/rn/$p" | cut -c1-64) == "$m" ]] || die "$p in the image is not sha256 $m, its build/a30/stockfiles.txt row"
     done < <(a30_stockfiles)
+    ct=$(sed -n 's/^trait kCodecTables .*{"\([^"]*\)","[^"]*\/ovt",[0-9]*}.*$/\1/p' "$repo/player/board/values-$b.txt")
+    if [[ $ct == /run/* ]]; then
+        cz=$("$repo/build/lib/trait.sh" "$b" kCodecPorts | tr ',' '\n' | sed -n 's/^ovt://p')
+        [[ $cz =~ ^[0-9]+$ ]] || die "no ovt size in the kCodecPorts of $b"
+        cs=$t/rn/etc/init.d/S12_a30_mods
+        grep -qF "\"\$r$ct\"" "$cs" ||
+            die "etc/init.d/S12_a30_mods in the image makes no $ct, the ovt table of kCodecTables"
+        ch=$({ grep -o 't=/system/usr/share/audio_dac/[A-Za-z0-9_.]*\.tbl' "$cs" || true; } | cut -c3- |
+            LC_ALL=C sort -u)
+        [[ -n $ch ]] || die "etc/init.d/S12_a30_mods in the image names no link target for $ct"
+        for p in $ch; do
+            [[ -f $t/rn$p && ! -L $t/rn$p && $(stat -c %s "$t/rn$p") == "$cz" ]] ||
+                die "$p, a target of the $ct link S12_a30_mods makes, is not a regular file of $cz bytes in the image"
+        done
+        cm=" $(paste -sd, <<< "$ch" | sed 's/,/, /g') at $cz bytes as the $ct targets,"
+    fi
     for f in "${oots[@]}"; do
         read -r p s m < <(awk -v n="$f" '$1 == n' "$dir/oot.txt") || true
         h=$(md5sum < "$t/rn/lib/modules/$f" | cut -c1-32)
@@ -638,7 +656,8 @@ EOF
             echo "no Wi-Fi helper, modules or wpa_supplicant")," \
         "S05adb the a30's with no adbon, usb_adb_enable.sh or usb-ffs," \
         "gl at $g, usr/bin/funeos-gl 0:0 755, libMali_linux.so md5 $v, $n stock files at their build/a30/stockfiles.txt" \
-        "sha256, $(awk '{print $1, $2}' "$dir/oot.txt" | paste -sd, | sed 's/,/, /g') as oot.txt names," \
+        "sha256,$cm" \
+        "$(awk '{print $1, $2}' "$dir/oot.txt" | paste -sd, | sed 's/,/, /g') as oot.txt names," \
         "the $kp load rows the insmod order of S10, wmt_loader, S12 and funeos-bt," \
         "no guarded script or firmware, every NEEDED and version of every dynamic ELF found in the image" \
         "(funeos-gl and libMali with LD_LIBRARY_PATH $("$repo/build/lib/trait.sh" "$b" kGlLibDir), the system/ files" \

@@ -8,6 +8,7 @@
 #include <random>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -24,6 +25,25 @@
 #include "nowplaying.h"
 
 namespace fd {
+
+constexpr int kMvTextSide = 720, kMvSide = std::min(kPortraitW, kPortraitH);
+constexpr bool kMvCapped = kMvSide > kMvTextSide;
+
+struct MvFitOn {
+    int fit_x = 0, fit_y = 0;
+    void fit_at(int x, int y)
+    {
+        fit_x = x;
+        fit_y = y;
+    }
+};
+
+struct MvFitOff {
+    static constexpr int fit_x = 0, fit_y = 0;
+    void fit_at(int, int) {}
+};
+
+using MvFitAt = std::conditional_t<kMvCapped, MvFitOn, MvFitOff>;
 
 class Saver {
 public:
@@ -1144,7 +1164,7 @@ private:
         int64_t from = 0, show = 0, ms = 0, off = 0, out = 0;
         uint8_t layout = kMvNone;
     };
-    struct MvSlot {
+    struct MvSlot : MvFitAt {
         int phrase = -1;
         uint32_t gen = 0;
         std::vector<MvGlyph> g, mate;

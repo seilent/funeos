@@ -409,7 +409,7 @@ private:
     std::string origin_;
     std::unique_ptr<SectionModel> models_[kPivots];
     ListView panes_[kPivots];
-    int pivot_ = 0, carry_ = -1;
+    int pivot_ = 0;
     struct FolderLevel {
         pos64 offset;
         uint64_t key;

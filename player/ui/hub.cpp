@@ -834,8 +834,8 @@ const char* Hub::pane_name(int p) const
 
 int Hub::hit_pivot() const
 {
-    if (set_ == HubSet::Search && carry_ >= 0 && hit_rows(carry_))
-        return carry_;
+    if (set_ == HubSet::Search && hit_rows(pivot_))
+        return pivot_;
     for (int i = 0; set_ == HubSet::Search && i < pivots(); i++)
         if (hit_rows(i))
             return i;
@@ -996,7 +996,6 @@ void Hub::set_pivot(int p)
 
 void Hub::open_first(int64_t now, int p)
 {
-    carry_ = set_ == HubSet::Search ? p : -1;
     if (p < 0)
         p = set_ == HubSet::Search ? kSearchArtistPivot : kAlbumPivot;
     set_pivot(p);
@@ -1495,7 +1494,6 @@ void Hub::switch_pivot(int p, int64_t now, int dir)
     p = std::clamp(p, 0, n - 1);
     if (p == pivot_)
         return;
-    carry_ = -1;
     if (!scratch_.px) {
         set_pivot(p);
         fade_.show(now);

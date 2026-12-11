@@ -21790,7 +21790,7 @@ void App::run_search(int64_t now)
         bool keep = shown && shown->count() > 0;
         int pv = keep ? hits_hub_.pivot() : search_hub_.hit_pivot();
         auto land = [&](Hub& hub) {
-            hub.set_pivot(pv < 0 ? 0 : pv);
+            hub.set_pivot(pv < 0 ? hub.pivot() : pv);
             hub.pane().set_focus(0, 0, now, false);
             hub.pane().scroll().set(0);
         };

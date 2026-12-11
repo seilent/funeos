@@ -24,7 +24,7 @@ bootmode() {
 gl() {
     local d=$r/dev/funeos-gl
     if { [ -d "$d" ] || mkdir -m 700 "$d"; } &&
-        "$r/bin/mount" -t tmpfs -o nosuid,nodev,noexec,size=160608k,mode=0700 funeos-gl "$d"; then
+        "$r/bin/mount" -t tmpfs -o nosuid,nodev,noexec,size=177156k,mode=0700 funeos-gl "$d"; then
         return 0
     fi
     say "no gl buffer tmpfs on /dev/funeos-gl"

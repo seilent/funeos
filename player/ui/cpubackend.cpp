@@ -263,7 +263,7 @@ void CpuBackend::rest_step(const RestTick& tick)
                 PaintedExt e;
                 if (!w || !w->warm || !s.src->extent(id, e))
                     continue;
-                if (w->gen != e.gen || !same_rect(w->r, e.r) || w->opaque != e.opaque) {
+                if (w->gen != e.gen || !same_rect(w->r, e.r) || w->opaque != e.opaque || !window_kind(e)) {
                     sc_.window_drop(id);
                     place(s, id);
                     if (!(w = sc_.window(id)))

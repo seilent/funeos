@@ -526,6 +526,43 @@ bool card_lock_gated(int dirfd, const std::string& name, int run)
     return false;
 }
 
+namespace {
+
+struct CardfwForm {
+    bool counts = false, lock_new = false;
+};
+
+const CardfwForm& cardfw_form()
+{
+    static const CardfwForm form = [] {
+        CardfwForm f;
+        std::vector<uint8_t> b;
+        if (read_file("/usr/libexec/funeos-cardfw", b, 1u << 20, O_NOFOLLOW)) {
+            std::string s(b.begin(), b.end());
+            f.counts = s.find("    named \"$1\" funeos-cardfw funeos\n") != std::string::npos;
+            f.lock_new = s.find("\nlk=$t/funeos-cardfw.lock\n") != std::string::npos;
+        }
+        if (!f.counts)
+            fprintf(stderr, "funeos: cardfw does not count the player, sent images stored with no card writer lock\n");
+        return f;
+    }();
+    return form;
+}
+
+bool cardfw_old_too()
+{
+    if (!cardfw_form().lock_new)
+        return true;
+    struct stat st;
+    for (const char* p :
+         {"/sys/kernel/config/usb_gadget/adb_demo/functions/ffs.adb", "/data/funeos/dev/funeos", "/data/funeos-flash"})
+        if (lstat(p, &st) == 0 || errno != ENOENT)
+            return true;
+    return false;
+}
+
+}
+
 bool card_lock()
 {
     std::string name = base_of(kCardfwLock);
@@ -534,8 +571,9 @@ bool card_lock()
         return false;
     int gate = cardfw_lock_gate(run, name);
     bool ok = gate >= 0 && card_lock_gated(run, name, run);
-    if (ok && !card_lock_gated(AT_FDCWD, kCardfwLockOld, run)) {
-        cardfw_lock_rm(run, name, true);
+    if (ok && cardfw_old_too() && !card_lock_gated(AT_FDCWD, kCardfwLockOld, run)) {
+        if (!cardfw_lock_rm(run, name, true))
+            fprintf(stderr, "funeos: card writer lock %s of this player not removed\n", kCardfwLock);
         ok = false;
     }
     if (gate >= 0)
@@ -552,18 +590,7 @@ void card_unlock()
             cardfw_lock_rm(AT_FDCWD, lk, true);
 }
 
-bool cardfw_counts()
-{
-    static const bool counts = [] {
-        std::vector<uint8_t> b;
-        bool on = read_file("/usr/libexec/funeos-cardfw", b, 1u << 20, O_NOFOLLOW) &&
-                  std::string(b.begin(), b.end()).find("    named \"$1\" funeos-cardfw funeos\n") != std::string::npos;
-        if (!on)
-            fprintf(stderr, "funeos: cardfw does not count the player, sent images stored with no card writer lock\n");
-        return on;
-    }();
-    return counts;
-}
+bool cardfw_counts() { return cardfw_form().counts; }
 
 void CardStore::attach(const std::string& data_dir, Persist* p, bool pkg)
 {

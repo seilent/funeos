@@ -132,11 +132,11 @@ const char* bootlogo_reason(CoverCode c)
     case CoverCode::TooSmall:
         return "picture too small";
     case CoverCode::Capped:
-        return "progressive jpeg too large";
+        return "picture too large";
     case CoverCode::ColorSpace:
-        return "unsupported color space";
+        return "picture not supported";
     case CoverCode::Interlaced:
-        return "interlaced png";
+        return "picture not supported";
     case CoverCode::Memory:
         return "out of memory";
     case CoverCode::Bad:

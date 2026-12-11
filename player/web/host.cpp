@@ -145,7 +145,8 @@ void WebHost::opened()
         auth_->remake();
     }
     if (!auth_->ready()) {
-        address_ = "not ready: " + auth_->why();
+        fprintf(stderr, "funeos: web not ready: %s\n", auth_->why().c_str());
+        address_ = "not ready";
         sticky_ = true;
         return;
     }
@@ -188,7 +189,8 @@ void WebHost::tick(const WebWant& w, int64_t now)
         link_.web_page(true);
     }
     if (saved_ && !ready() && saved_->ready() && !sticky_) {
-        address_ = "not ready: " + (auth_->ready() ? std::string("id not written") : auth_->why());
+        fprintf(stderr, "funeos: web not ready: %s\n", auth_->ready() ? "id not written" : auth_->why().c_str());
+        address_ = "not ready";
         sticky_ = true;
     }
     bool want = w.hold && w.run && !w.ip.empty() && ready() && !sticky_;
@@ -211,7 +213,7 @@ void WebHost::start(const std::string& ip, int64_t now)
             return;
         fprintf(stderr, "funeos: web port %d on %s not bound in %lld ms: %s\n", o_.port, ip.c_str(),
                 (long long)kWebBindMs, strerror(-lfd));
-        address_ = "port " + std::to_string(o_.port) + " " + (lfd == -EADDRINUSE ? "busy" : strerror(-lfd));
+        address_ = lfd == -EADDRINUSE ? "port " + std::to_string(o_.port) + " busy" : "stopped";
         sticky_ = true;
         busy_ip_ = ip;
         bind_from_ = bind_at_ = -1;
@@ -233,7 +235,7 @@ void WebHost::start(const std::string& ip, int64_t now)
         if (exe >= 0)
             ::close(exe);
         ::close(lfd);
-        address_ = "stopped: " + why;
+        address_ = "stopped";
         sticky_ = true;
         return;
     }
@@ -259,7 +261,7 @@ void WebHost::start(const std::string& ip, int64_t now)
         fprintf(stderr, "funeos: web helper not started: fork: %s\n", strerror(e));
         ::close(sv[0]);
         ::close(lfd);
-        address_ = std::string("stopped: fork ") + strerror(e);
+        address_ = "stopped";
         sticky_ = true;
         return;
     }
@@ -352,7 +354,7 @@ void WebHost::exited(int st, int64_t now)
     close_ctl();
     close_listen();
     running_ = false;
-    address_ = "stopped: " + why;
+    address_ = "stopped";
     sticky_ = true;
 }
 
@@ -361,7 +363,7 @@ void WebHost::fault(const std::string& why, int64_t now, const char* detail)
     fprintf(stderr, "funeos: web helper %d stopped, %s%s%s\n", (int)pid_, why.c_str(), detail ? ", " : "",
             detail ? detail : "");
     stop(now);
-    address_ = "stopped: " + why;
+    address_ = "stopped";
     sticky_ = true;
 }
 

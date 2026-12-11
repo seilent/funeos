@@ -266,7 +266,7 @@ std::string PairPage::hint() const
         return m_.approved.empty() ? "pair from your phone, tap phone app to stop" : "";
     if (paired_ && !connected_)
         return "open the app on your phone";
-    return "tap the ring to make this device discoverable";
+    return "tap the ring so devices can find this dap";
 }
 
 void PairPage::post(BtCommand::Type t, int n)

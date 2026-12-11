@@ -101,7 +101,7 @@ void EqPane::build(int64_t now, uint64_t focus)
     int p = output_, base = p % kEqOutputs, c = eq_correction_slot(base);
     bool graphic = store_ && store_->graphic(p);
     if (stages_) {
-        out.push_back({ERow::Output, -1, EqField::Type, "output", base ? "bluetooth" : "headphones"});
+        out.push_back({ERow::Output, -1, EqField::Type, "output", base ? "bluetooth" : "jack"});
         out.push_back({ERow::EarStage, -1, EqField::Type, "correction eq", !store_ || store_->on(c) ? "on" : "off"});
         out.push_back({ERow::UserStage, -1, EqField::Type, "eq", !store_ || store_->on(base) ? "on" : "off"});
     } else {

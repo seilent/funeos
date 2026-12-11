@@ -72,9 +72,9 @@ void UsbDacPage::build(int64_t now)
         state = "unavailable";
     } else if (s_.live) {
         name = std::to_string(s_.rate) + (s_.dop ? " dop (muted)" : " pcm");
-        state = "audio active";
+        state = "playing";
     } else {
-        state = s_.configured ? "connected" : "disconnected";
+        state = s_.configured ? "connected" : "not connected";
     }
     if (name != name_ || state != state_) {
         rev_++;

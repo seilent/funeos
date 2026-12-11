@@ -1174,7 +1174,7 @@ void BtCore::ask_bond(BtDevice& d, bool replaces)
         BtEvent e;
         e.type = BtEvent::PairFailed;
         e.path = d.path;
-        e.value = "not saved";
+        e.value = "pairing not saved";
         ev_.push_back(e);
         return;
     }
@@ -1216,7 +1216,7 @@ void BtCore::bond_answer(bool yes, int64_t now)
         BtEvent e;
         e.type = BtEvent::PairFailed;
         e.path = path;
-        e.value = "not saved";
+        e.value = "pairing not saved";
         ev_.push_back(e);
         return;
     }
@@ -4412,7 +4412,7 @@ void BtCore::key_unkept(BtDevice& d)
     BtEvent e;
     e.type = BtEvent::PairFailed;
     e.path = d.path;
-    e.value = "pairing refused";
+    e.value = "pairing blocked";
     e.window = m_.window == BtWindow::None ? BtWindow::Receiver : m_.window;
     ev_.push_back(e);
     dirty_ = true;
@@ -4480,7 +4480,7 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
         BtEvent e;
         e.type = BtEvent::PairFailed;
         e.path = d.path;
-        e.value = "not saved";
+        e.value = "pairing not saved";
         ev_.push_back(e);
     }
     if (d.connected && !was_conn) {

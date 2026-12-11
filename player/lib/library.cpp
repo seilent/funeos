@@ -1411,7 +1411,9 @@ std::vector<std::string> track_info(const Snapshot& s, uint32_t track, std::stri
                c == Codec::Caf) && t.depth) || (c == Codec::WavPack && t.depth > 1))
         put("bits", std::to_string(t.depth) + " bit");
     if (t.channels)
-        put("channels", std::to_string(t.channels) + " ch");
+        put("channels", t.channels == 2   ? "stereo"
+                        : t.channels == 1 ? "mono"
+                                          : std::to_string(t.channels) + " channels");
     PathRec rec;
     if (!s.path(track, rec))
         return out;

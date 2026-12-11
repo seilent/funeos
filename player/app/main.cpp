@@ -11162,7 +11162,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 nf.window = BtWindow::Receiver;
                 if (has(fl, "unkept"))
                     nf.path = bt_path("AA:BB:CC:00:00:02");
-                nf.value = has(fl, "unkept") ? "pairing refused" : "pairing unavailable";
+                nf.value = has(fl, "unkept") ? "pairing blocked" : "pairing unavailable";
                 acts.push_back({2600, [&app, nf](int t) { app.bt_event(nf, t); }});
                 end = 2600 + ms;
             }
@@ -11216,7 +11216,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                         e.path = cf.path;
                         e.headset = has(fl, "sink");
                         if (has(fl, "notsaved"))
-                            e.value = "not saved";
+                            e.value = "pairing not saved";
                         std::vector<std::string> after = {"two", "last", "picked"};
                         if (has(fl, "nobond"))
                             after = with({"unbonded"});

@@ -181,17 +181,17 @@ void BtPage::build(int64_t now)
     else if (rx && no_output_ && (phone_.active || link))
         state_ = "no audio output";
     else if (phone_.active)
-        state_ = "audio active";
+        state_ = "playing";
     else if (link)
         state_ = "connected";
     else if (rx && !path_.empty() && path_ == m_.connect_target)
         state_ = "connecting";
     else if (rx && !path_.empty() && path_ == m_.connect_failed)
-        state_ = "connect failed";
+        state_ = "could not connect";
     else if (phone_.connected || name_.empty())
         state_.clear();
     else
-        state_ = "disconnected";
+        state_ = "not connected";
     std::string codec = codec_of(path_, "A2DP-sink");
     if (!down_ && (phone_.active || link) && !codec.empty())
         state_ += ", " + codec;
@@ -228,15 +228,15 @@ void BtPage::build(int64_t now)
         h.audio = a2dp || (board::kHosted && h.connected);
         h.connecting = tx && d.path == m_.connect_target;
         if (open)
-            h.state = "audio active";
+            h.state = "playing";
         else if (h.connecting)
             h.state = "connecting";
         else if (h.connected && a2dp)
             h.state = "connected";
         else if (jack_first_)
-            h.state = "headphones in";
+            h.state = "jack in use";
         else if (tx && d.path == m_.connect_failed)
-            h.state = "connect failed";
+            h.state = "could not connect";
         else if (h.connected)
             h.state = "connected";
         if ((open || (h.connected && d.path != m_.connect_target)) && !codec.empty())
@@ -256,7 +256,7 @@ void BtPage::build(int64_t now)
         h.found = true;
         h.state = d.path == m_.pair_target       ? "pairing"
                   : m_.pin_needed.count(d.path) ? "pin needed"
-                  : d.path == m_.pair_failed    ? "pair failed"
+                  : d.path == m_.pair_failed    ? "could not pair"
                                                 : "not paired";
         found.push_back(h);
     }
@@ -698,9 +698,9 @@ std::string BtPage::hint() const
     if (m_.window == BtWindow::Receiver)
         h = "pair from your device, tap bluetooth to stop. ";
     else if (!bond_pending())
-        h = "tap the ring to make this device discoverable. ";
-    return h + (m_.companion ? "pair the phone app from settings > system"
-                             : "for the phone app, turn it on in settings > system");
+        h = "tap the ring so devices can find this dap. ";
+    return h + (m_.companion ? "pair the phone app in settings > system"
+                             : "for the phone app, turn on settings > system > phone app");
 }
 
 bool BtPage::text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip)

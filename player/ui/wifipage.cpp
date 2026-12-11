@@ -166,7 +166,7 @@ void WifiPage::hidden_tick()
     hid_word_ = m_.join == WifiJoin::WrongKey ? "wrong password"
                 : m_.join == WifiJoin::Failed ? "not connected"
                 : here && !m_.ip.empty()      ? "connected"
-                : here && m_.no_address       ? "no address"
+                : here && m_.no_address       ? "no ip address"
                                               : "";
     if (!hid_word_.empty())
         hid_ = 0;
@@ -201,7 +201,7 @@ std::string WifiPage::state_of(const WifiNet& n) const
 {
     bool mine = m_.join_ssid == n.ssid && m_.join_sec == n.sec;
     if (m_.connected && n.saved >= 0 && n.saved == m_.current)
-        return !m_.ip.empty() ? "connected" : m_.no_address ? "no address" : "connecting";
+        return !m_.ip.empty() ? "connected" : m_.no_address ? "no ip address" : "connecting";
     if (mine && m_.join == WifiJoin::Connecting)
         return "connecting";
     if (mine && m_.join == WifiJoin::WrongKey)
@@ -425,7 +425,9 @@ KbRequest WifiPage::keyboard() const
     r.min = 8;
     r.max = 64;
     r.validate = [](const std::string& s) {
-        return std::string(wpa_psk_ok(s) ? "" : s.size() == 64 ? "64 characters must be hex" : "8 to 63 characters");
+        return std::string(wpa_psk_ok(s)    ? ""
+                           : s.size() == 64 ? "64 characters: only 0 to 9 and a to f"
+                                            : "8 to 63 characters");
     };
     return r;
 }
@@ -539,7 +541,7 @@ void WifiPage::info(std::string& title, std::vector<std::string>& lines, int& mi
         lines.push_back(std::to_string(target_.freq) + " mhz");
     }
     if (target_.connected)
-        lines.push_back(m_.ip.empty() ? "no address" : m_.ip);
+        lines.push_back(m_.ip.empty() ? "no ip address" : m_.ip);
 }
 
 void WifiPage::draw_content(Canvas& c, int64_t now, bool hide_focus)

@@ -8,6 +8,20 @@ out=${FUNEOS_MTP_OUT:-$here/out}
 what=${1:-all}
 arch=mips
 [[ ${BOARD:-} == a105 || ${BOARD:-} == pb || ${BOARD:-} == dx160 ]] && arch=a64
+if [[ -n ${BOARD:-} && -f $here/../dev/boards.sh ]]; then
+    . "$here/../dev/boards.sh"
+    board_facts "$BOARD" || exit 2
+    recipe=$here/../../$board_image/image.conf
+    if [[ $board_image != - && -f $recipe && $(awk '$1 == "base" {print $2; exit}' "$recipe") == stage ]]; then
+        pkgs=$(awk -v m="packages@$BOARD" '$1 == "packages" || $1 == m {w = $1; $1 = ""
+            if (w == m) {o = o substr($0, 2) " "; f = 1} else d = d substr($0, 2) " "}
+            END {printf "%s", (f ? o : d)}' "$recipe")
+        if [[ " $pkgs " != *" mtp "* ]]; then
+            echo "mtp/build.sh: $board_image/image.conf ships no mtp package for $BOARD, nothing built"
+            exit 0
+        fi
+    fi
+fi
 
 umtp=umtprd-1.8.1
 umtp_url=https://github.com/viveris/uMTP-Responder/archive/refs/tags/$umtp.tar.gz

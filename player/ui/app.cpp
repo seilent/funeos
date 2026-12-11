@@ -30253,6 +30253,8 @@ const char* App::animating_term(bool pan) const
         return "phase_ == Phase::Page && top() == PageId::History && history_.stale...";
     if (phase_ == Phase::Page && (top() == PageId::Hub || top() == PageId::Books) && hub_at(top()).scan_stale(now_))
         return "phase_ == Phase::Page && (top() == PageId::Hub || top() == PageId::...";
+    if (rest_shown_ != rest_ver_ && page_gate() && !list_wait_ && backend_.layer_whole(kRestPage, rest_ver_))
+        return "rest_shown_ != rest_ver_ && page_gate() && !list_wait_ && backend_....";
     if (phase_ == Phase::Page || phase_ == Phase::Np)
         return (page_full_ || (phase_ == Phase::Page && press_stale()) || page_animating(top(), now_, pan))
                    ? "phase_ == Phase::Page || phase_ == Phase::Np: page_full_ || (phase_..."

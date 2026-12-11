@@ -30,7 +30,7 @@ BC=${WALK_BOOK_TRACKS:-}
 BF2=${WALK_BOOK2:-}
 BC2=${WALK_BOOK2_TRACKS:-}
 ME=$0
-FL="noaudio nullsink log stepclock motiondump gpusim nogpu depth2 upprobe saverorder noscrob"
+FL="noaudio nullsink log frames stepclock motiondump gpusim nogpu depth2 upprobe saverorder noscrob"
 BI=/proc/sys/kernel/random/boot_id
 CH=/sys/class/power_supply/bq25898-charger/online
 LK=/tmp/funeos-devlock
@@ -4659,6 +4659,7 @@ fi
 true > "$V/noaudio" || { say "WALK_STOP the write of $V/noaudio failed"; exit 5; }
 true > "$V/nullsink" || { say "WALK_STOP the write of $V/nullsink failed"; exit 5; }
 true > "$V/log" || { say "WALK_STOP the write of $V/log failed"; exit 5; }
+true > "$V/frames" || { say "WALK_STOP the write of $V/frames failed"; exit 5; }
 [ "$UP" != 1 ] || true > "$V/upprobe" || { say "WALK_STOP the write of $V/upprobe failed"; exit 5; }
 [ "${WALK_STEP:-0}" != 1 ] || true > "$V/stepclock" || { say "WALK_STOP the write of $V/stepclock failed"; exit 5; }
 if [ -n "$B" ] && [ $(($(up_s) - stop_at)) -gt 30 ]; then

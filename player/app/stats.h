@@ -1704,7 +1704,7 @@ struct Stats {
             s.gpuf += !d.win;
             s.gpu_us.push_back((int)(d.gpu_ns / 1000));
             s.ready_us.push_back((int)(d.ready_ns / 1000));
-            if (run_n < 4 || (cont && d.end_ns - pan_end > kLateNs)) {
+            if (log_frames_on() && (run_n < 4 || (cont && d.end_ns - pan_end > kLateNs))) {
                 GpuUps u = ups.seq == d.seq ? ups : GpuUps{};
                 log_info("funeos: %s frame %d: interval %.1f ms, vblank to post %.1f, gpu %.1f, ready %.1f, flip %.1f, "
                          "seq %u, post at %lld us, sent %.1f, done %.1f, lower %.1f, warm %lld, room %lld, room used "

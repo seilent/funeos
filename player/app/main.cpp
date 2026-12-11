@@ -2519,6 +2519,12 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
     return (int)(had - evs.size());
 }
 
+void log_flags_refresh()
+{
+    log_info_set(env("FUNEOS_LOG_INFO", "0") == "1" || access((paths().dev + "/log").c_str(), F_OK) == 0);
+    log_frames_set(log_info_on() && access((paths().dev + "/frames").c_str(), F_OK) == 0);
+}
+
 #ifdef FD_BOARD_A105
 InstallRun::Io shot_io(const std::string& card, const std::string& backup, int capacity)
 {
@@ -3500,8 +3506,7 @@ template <class P> struct PageLoop {
                     if (si.ssi_signo == SIGUSR1) {
                         dump();
                     } else if (si.ssi_signo == SIGHUP) {
-                        log_info_set(env("FUNEOS_LOG_INFO", "0") == "1" ||
-                                     access((paths().dev + "/log").c_str(), F_OK) == 0);
+                        log_flags_refresh();
                         printf("funeos: debug log %s\n", log_info_on() ? "on" : "off");
                     } else if (si.ssi_signo == SIGTERM || si.ssi_signo == SIGINT) {
                         quit = true;
@@ -13094,8 +13099,7 @@ int main(int argc, char** argv)
     fa::ChunkPool stream_pool(board::kStreamPoolChunks, svc_chunks, kPhoneChunks, board::kRtGrant);
     fa::set_chunk_pool(&stream_pool);
     auto debug_log = [] {
-        log_info_set(env("FUNEOS_LOG_INFO", "0") == "1" ||
-                     access((paths().dev + "/log").c_str(), F_OK) == 0);
+        log_flags_refresh();
         fa::Engine::set_debug(log_info_on());
     };
     debug_log();
@@ -15931,7 +15935,7 @@ int main(int argc, char** argv)
                 st.tskip(ph, tsk);
             st.gpu(ph, g1, p.gpu_fails(), g0.up && g1.frames == g0.frames && p.frame_presents() > 0, app.gpu_paths(), g0,
                    a0);
-            if (log_info_on()) {
+            if (log_frames_on()) {
                 if ((ph != carry_ph || carry_end < 0 || a - carry_end >= Stats::kGapNs) && g0.upload >= carry_up + 1024)
                     log_info("funeos: gl carry %s: %llu kB in the %lld ms since the last drawn frame, the frame's "
                              "own %llu kB\n",
@@ -16001,27 +16005,27 @@ int main(int argc, char** argv)
                 st.prof(ph, f);
                 if (st.all.want(ph, app.page_moving()))
                     st.all.push(ph, p.posted_seq(), f);
-                fonts.set_trace(log_info_on());
+                fonts.set_trace(log_frames_on());
                 Fonts::Jobs fj = fonts.take_jobs();
                 Fonts::Rasters fr = fonts.take_rasters();
-                if (fr.n || fr.dropped)
+                if (log_frames_on() && (fr.n || fr.dropped))
                     log_info("funeos: ui rasters %s %u: %u, %u us, evicted %u, never %u, unknown %u, dropped %u; top "
                              "px %d face %d gid %d %u us; churn %zu held %zu bytes %zu\n",
                              ph.c_str(), p.posted_seq(), fr.n, fr.us, fr.evicted, fr.never, fr.unknown, fr.dropped,
                              fr.top_px, fr.top_face, fr.top_gid, fr.top_us, fonts.churn(), fonts.plain_bytes(),
                              fr.bytes);
                 RasterUse ru = raster_take();
-                if (ru.peak || ru.tails)
+                if (log_frames_on() && (ru.peak || ru.tails))
                     log_info("funeos: raster peak %s %u: %u B, touch %zu B, range %zu B, tails %u\n", ph.c_str(),
                              p.posted_seq(), ru.peak, board::kRasterTouch, board::kRasterRange, ru.tails);
                 uint32_t bd[App::kBandKinds] = {};
                 app.take_band_defers(bd);
                 bool slow = f.work_ns + f.ev_ns > kPanelNs;
-                if (slow)
+                if (slow && log_frames_on())
                     log_info("funeos: prof-frame %s %u: %s\n", ph.c_str(), p.posted_seq(),
                              Stats::prof_frame(f).c_str());
                 uint32_t jn = fj.n[0] + fj.n[1] + fj.n[2] + fj.n[3];
-                if (slow || (app.page_moving() && (jn || fj.waits || fj.deferred)))
+                if (log_frames_on() && (slow || (app.page_moving() && (jn || fj.waits || fj.deferred))))
                     log_info("funeos: font jobs %s %u: hold %u %u us, visible %u %u us, predicted %u %u us, warm %u "
                              "%u us; toast %u %u us, pull %u %u us, np %u %u us, hub %u %u us, vol %u %u us, lock "
                              "%u %u us, hold %u %u us, draw %u %u us, other %u %u us; top px %d; ui waits %u, top %u "

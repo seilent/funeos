@@ -27,7 +27,7 @@ BS=$XR/blockie-backlight
 TI=${WALK_TOUCHIRQ:-hyn}
 RT=${WALK_ROUTE:-walk}
 RP=${WALK_REPS:-1}
-FL="noaudio nullsink log stepclock saverorder"
+FL="noaudio nullsink log frames stepclock saverorder"
 LK=/tmp/funeos-devlock
 VMAX=0.10
 MP=${WALK_MOVE_US:-7870}
@@ -2022,6 +2022,7 @@ lib_up || { say "WALK_STOP the walk library is not set up"; exit 5; }
 flag noaudio
 flag nullsink
 flag log
+flag frames
 [ "${WALK_STEP:-0}" = 1 ] && flag stepclock
 volume0 || { say "WALK_STOP $LD/state.json does not hold volume 0 after the write"; exit 5; }
 walk_settings

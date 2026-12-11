@@ -1545,7 +1545,7 @@ void App::peek_slices(int64_t now, bool all)
             r.ns[k] = prof::mono_ns() - a;
         }
         fonts_.begin_frame(kGlyphCap);
-        if (n > 0)
+        if (n > 0 && log_frames_on())
             log_info("funeos: sprite build peek %s %d bands %.2f ms, %s\n", all ? "finish" : "slice", n,
                      (prof::mono_ns() - t0) / 1e6, r.stage ? "owed" : "done");
     }
@@ -1668,7 +1668,7 @@ void App::menu_slices(int64_t now, bool drawn)
             r.ns[k] = prof::mono_ns() - a;
         }
         fonts_.begin_frame(kGlyphCap);
-        if (n > 0)
+        if (n > 0 && log_frames_on())
             log_info("funeos: sprite build menu slice %d bands %.2f ms, %s\n", n, (prof::mono_ns() - t0) / 1e6,
                      r.stage ? "owed" : "done");
     }
@@ -3133,7 +3133,8 @@ void App::warm_bands(int64_t now)
         w.run = std::max(w.run, ns);
         w.worst = std::max(w.worst, ns);
         w.done++;
-        log_info("funeos: menu warm band %d %.2f ms\n", w.band, ns / 1e6);
+        if (log_frames_on())
+            log_info("funeos: menu warm band %d %.2f ms\n", w.band, ns / 1e6);
     }
     fonts_.begin_frame(kGlyphCap);
     if (w.band < kSpriteBands && same())
@@ -3541,7 +3542,7 @@ int App::qp_slices(int64_t now, bool active, int64_t room)
             r.ns[k] = prof::mono_ns() - a;
         }
         fonts_.begin_frame(kGlyphCap);
-        if (n > 0)
+        if (n > 0 && log_frames_on())
             log_info("funeos: qp prebuild slice %d bands %.2f ms, %s\n", n, (prof::mono_ns() - t0) / 1e6,
                      r.stage ? "owed" : "done");
         return n;
@@ -4318,7 +4319,7 @@ bool App::gpu_held_put()
             backend_.ink_scan(1, v, {}, 1u, backend_.pan_version(0));
         }
     }
-    if (log_info_on() && (backend_.stats().upload != u0 || backend_.pan_rows(0) != r0))
+    if (log_frames_on() && (backend_.stats().upload != u0 || backend_.pan_rows(0) != r0))
         log_info("funeos: gl held pass %s: rows %d of %d, %lld kB, %.1f ms\n", kPanSlots[0], backend_.pan_rows(0),
                  backend_.pan_tex(0).h, (long long)((backend_.stats().upload - u0) >> 10),
                  (prof::mono_ns() - t0) / 1e6);
@@ -4526,7 +4527,7 @@ void App::gpu_ahead(Presenter& p)
             ahead_np_++;
             np_fill(rest, rest);
             backend_.take_scratch_ns(pn, cn);
-            if (backend_.painted() != painted)
+            if (log_frames_on() && backend_.painted() != painted)
                 log_info("funeos: np rest paint %lld B, paint %.2f ms, copy %.2f ms, fading %d\n",
                          (long long)(backend_.painted() - painted), pn / 1e6, cn / 1e6, (int)np_.backdrop_fading(now_));
         }
@@ -4545,7 +4546,7 @@ void App::gpu_ahead(Presenter& p)
         return;
     bool say = log_info_on();
     auto pass_line = [&](int s, int rows, int h, uint64_t u0, int64_t t0) {
-        if (say && backend_.stats().upload != u0)
+        if (log_frames_on() && backend_.stats().upload != u0)
             log_info("funeos: gl rest pass %s: rows %d of %d, %lld kB, %.1f ms\n", kPanSlots[s], rows, h,
                      (long long)((backend_.stats().upload - u0) >> 10), (prof::mono_ns() - t0) / 1e6);
     };
@@ -4680,7 +4681,7 @@ int App::gpu_pan_prep(int64_t now, fx t, Presenter& p)
     const GlPanTex& tx = backend_.pan_tex(0);
     char whole = tx.w > 0 && backend_.pan_rows(0) >= tx.h ? '1' : '0';
     auto done = [&](int r) {
-        if (say && backend_.stats().upload != u0) {
+        if (log_frames_on() && backend_.stats().upload != u0) {
             const GlPanUps& u = pan_ups_;
             log_info("funeos: gl pan prep %s: upload %lld kB, ahead %lld kB, visible %lld kB, press %lld kB, press "
                      "owed %lld kB, whole %c, %.1f ms\n",
@@ -4741,7 +4742,7 @@ void App::gpu_pan_bands()
     if (bins && a + bins * pan_bin_.ns <= end)
         if (int done = backend_.ink_scan(1, lq_.l0, {}, 1, backend_.pan_version(0)))
             pan_bin_.took((prof::mono_ns() - a) / done);
-    if (units && log_info_on())
+    if (units && log_frames_on())
         log_info("funeos: gl pan bands after the post: %.1f ms, %d units, %.1f ms to spare\n",
                  (prof::mono_ns() - t0) / 1e6, units, (end - prof::mono_ns()) / 1e6);
 }
@@ -29197,7 +29198,8 @@ void App::front_bands(int64_t now)
         w.run = std::max(w.run, ns);
         w.worst = std::max(w.worst, ns);
         w.done++;
-        log_info("funeos: front warm band %d %.2f ms\n", w.band, ns / 1e6);
+        if (log_frames_on())
+            log_info("funeos: front warm band %d %.2f ms\n", w.band, ns / 1e6);
     }
     fonts_.begin_frame(kGlyphCap);
     if (w.band < kSpriteBands && same())
@@ -31969,7 +31971,7 @@ fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now
         say_held(held_label_, held_last_, held_ticks_);
     }
 #endif
-    if (mt.rows != m0.rows)
+    if (log_frames_on() && mt.rows != m0.rows)
         log_info("funeos: maps px %u solid %u mixed %u skipped %u repeat %u builds %u\n", mt.inked - m0.inked,
                  mt.solid - m0.solid, mt.mixed - m0.mixed, mt.skipped - m0.skipped, mt.repeat - m0.repeat,
                  mt.builds - m0.builds);
@@ -36713,7 +36715,7 @@ void App::prep_tick()
         int rows;
         ~PrepLine()
         {
-            if (rows <= 0)
+            if (rows <= 0 || !log_frames_on())
                 return;
             int64_t ns = prof::mono_ns() - at;
             log_info("funeos: prep-tick %.2f rows %d spare %.2f\n", ns / 1e6, rows, (budget - ns) / 1e6);
@@ -41407,7 +41409,7 @@ void App::draw_move(int64_t at, Presenter& p)
         move_ok_ = cpu_ok_;
     np_ahead();
     uint32_t g3 = fonts_.rasters();
-    if (g3 != g0)
+    if (log_frames_on() && g3 != g0)
         log_info("funeos: move glyphs, move %u at +%lld ms: words %u (%u sets), slice %u, ops and draw %u\n", mv_.seq,
                  (long long)(at - move_.t0()), g1 - g0, word_builds_ - w0, g2 - g1, g3 - g2);
     int64_t rel = at - move_.t0();
@@ -41434,7 +41436,7 @@ void App::draw_move(int64_t at, Presenter& p)
         mv_.head_full += mv_.headrow_drawn && !kept;
     }
     mv_.head_seq = keep > 0 ? frame_seq_ + 1 : 0;
-    if (fs.tally) {
+    if (fs.tally && log_frames_on()) {
         static const char* const kSetup[4] = {"none", "ring", "strips", "both"};
         log_info("funeos: np warp whole %u copy %u mask %u zero %u inside %u strip %u szero %u builds %u solid %u "
                  "slices %u art %u setup %s bounds %u owed %u\n",
@@ -41443,13 +41445,13 @@ void App::draw_move(int64_t at, Presenter& p)
                  fs.ink_builds - b0, fs.warps.solid - wt.solid, move_slices_ - s0, np_art_rows_ - r0,
                  kSetup[np_setup_ & 3], fs.warps.bounds - wt.bounds, fs.warps.owed - wt.owed);
     }
-    if (fs.zeros) {
+    if (fs.zeros && log_frames_on()) {
         std::string al;
         for (int i = 0; i < NowPlaying::kParts; i++)
             al += " " + std::to_string(mv_.np_part_a[i]);
         log_info("funeos: np warp alphas%s\n", al.c_str());
     }
-    if (fs.tally && move_.kind() != MoveKind::T8) {
+    if (fs.tally && log_frames_on() && move_.kind() != MoveKind::T8) {
         uint16_t lp = pane_id(false);
         auto own = [&](const Op& o) { return o.kind == OpKind::Quad && o.id == kMoveNpPane && o.layer == lp; };
         Rect lb;

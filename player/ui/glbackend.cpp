@@ -788,7 +788,7 @@ bool GlBackend::span_post()
         uint32_t seq = 0;
         if (!up() || p_->gpu_spans_only(seq) != GpuPost::Posted || !seq)
             return false;
-        if (log_info_on()) {
+        if (log_frames_on()) {
             const glproto::Spans& t = table_.tail();
             int64_t bytes = 0;
             uint32_t ids[board::kGlUpSpans > 0 ? board::kGlUpSpans : 1];
@@ -1456,7 +1456,7 @@ void GlBackend::warm_rest(const RestTick& tick)
         if (table_.ahead_owed() && !tick.input && !tick.finger &&
             (!posted_seq_ || (int32_t)(p_->gpu_done_seq() - posted_seq_) >= 0) && p_->gpu_flats_idle())
             span_post();
-    if ((up > 0 || rest_gate_) && log_info_on())
+    if ((up > 0 && log_frames_on()) || (rest_gate_ && log_info_on()))
         log_info("funeos: gl rest: spent %lld of %lld, owed %d, stood down %s\n", (long long)up, (long long)cap,
                  sets_owed(), kRestGates[0]);
     rest_gate_ = 0;
@@ -3690,7 +3690,7 @@ int64_t GlBackend::part_paint(P& q, const Frame& f, const FrameSources& src, S& 
     q.prev_at = q.part_at;
     q.prev_id = q.part_id;
     p.gpu_part(q.parts, painted, q.nparts);
-    if (log_info_on())
+    if (log_frames_on())
         log_info("funeos: gl parts %s: %d rects to op %d, %lld px painted, op id %u, layer %u\n", run_.label, q.nparts,
                  q.part_at, (long long)px, (unsigned)f.ops[q.part_at].id, (unsigned)f.ops[q.part_at].layer);
     return px;
@@ -3945,7 +3945,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         int64_t lower_ns = prof::mono_ns() - lower_at_;
         if constexpr (kGlPartLayer)
             p.gpu_part_end();
-        if (r == GpuPost::Posted && log_info_on()) {
+        if (r == GpuPost::Posted && log_frames_on()) {
             int64_t px = 0, blended = 0, drawn = 0;
             Rect in[4] = {}, united{pp.united.x0, pp.united.y0, pp.united.x1, pp.united.y1};
             int ins = pp.posted ? pp.posted : 1;

@@ -400,15 +400,19 @@ int sheet_target(const std::vector<const TreeEnt*>& files, const Sheet& sh)
     return i;
 }
 
-uint64_t new_stamp()
+bool new_stamp(uint64_t& stamp)
 {
+    uint64_t r;
+    if (!urandom_read(&r, sizeof r))
+        return false;
     timespec t;
     clock_gettime(CLOCK_REALTIME, &t);
     timespec m;
     clock_gettime(CLOCK_MONOTONIC, &m);
     std::string s = std::to_string(t.tv_sec) + ":" + std::to_string(t.tv_nsec) + ":" + std::to_string(m.tv_nsec) +
                     ":" + std::to_string(getpid());
-    return hash64(s) | 1;
+    stamp = hash64(s, r) | 1;
+    return true;
 }
 
 void read_lines(const std::string& path, std::vector<std::string>& out)
@@ -2310,6 +2314,13 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         done(ScanStatus::Failed);
         return nullptr;
     }
+    bool unread = false;
+    std::string left = finish_pair(o_.data_dir, &unread);
+    if (!left.empty() && !unread) {
+        st_.error = o_.data_dir + "/" + left + ": not finished";
+        done(ScanStatus::Failed);
+        return nullptr;
+    }
     read_splits();
     int loaded = -1;
     {
@@ -2385,7 +2396,12 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         loaded = staged(stages_.load, [&] { return load_old(); });
     if (!loaded)
         fprintf(stderr, "funeos: scan: old paths.bin unusable, parsing every file\n");
-    stamp_ = new_stamp();
+    if (!new_stamp(stamp_)) {
+        st_.error = std::string("scan stamp: no random bytes: ") + strerror(errno);
+        fprintf(stderr, "funeos: scan: %s\n", st_.error.c_str());
+        done(ScanStatus::Failed);
+        return nullptr;
+    }
     paths_path_ = o_.data_dir + "/" + kPathsFile;
     if (old_) {
         tracks_.reserve(old_->tracks() + 256);

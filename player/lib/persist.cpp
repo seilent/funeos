@@ -804,7 +804,7 @@ void Persist::run()
     }
 }
 
-bool remove_tmp(const std::string& dir)
+bool remove_tmp(const std::string& dir, const std::string& keep)
 {
     DIR* d = opendir(dir.c_str());
     if (!d)
@@ -812,7 +812,8 @@ bool remove_tmp(const std::string& dir)
     bool any = false;
     while (dirent* e = readdir(d)) {
         size_t n = strlen(e->d_name);
-        if (n > 4 && strcmp(e->d_name + n - 4, ".tmp") == 0 && unlink((dir + "/" + e->d_name).c_str()) == 0)
+        if (n > 4 && strcmp(e->d_name + n - 4, ".tmp") == 0 && e->d_name != keep &&
+            unlink((dir + "/" + e->d_name).c_str()) == 0)
             any = true;
     }
     closedir(d);

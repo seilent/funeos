@@ -835,8 +835,10 @@ void CardStore::drop(const CardId& c)
 
 void CardStore::tidy()
 {
-    for (const std::string& e : entries())
-        remove_tmp(root_ + "/" + e);
+    for (const std::string& e : entries()) {
+        std::string d = root_ + "/" + e;
+        remove_tmp(d, finish_pair(d));
+    }
 }
 
 void CardStore::wipe(const std::string& dir)

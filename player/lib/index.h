@@ -193,6 +193,7 @@ class PathsReader {
 public:
     ~PathsReader();
     bool open(const std::string& path, uint64_t stamp);
+    bool open(int fd, uint64_t stamp);
     bool next(PathRec& r, uint32_t& off);
     bool verified() const { return done_ && ok_; }
 
@@ -209,6 +210,7 @@ private:
 
 bool read_path_rec(int fd, uint32_t off, PathRec& out);
 std::string track_key(const std::string& rel, uint16_t sub);
+std::string finish_pair(const std::string& dir, bool* unread = nullptr);
 constexpr const char* kLibFile = "library.bin";
 constexpr const char* kPathsFile = "paths.bin";
 

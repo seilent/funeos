@@ -77,6 +77,7 @@ bool write_atomic(const std::string& path, const std::vector<Segment>& segs, con
                   mode_t mode = 0644, WriteForm form = WriteForm::Replace, bool* landed = nullptr);
 size_t rename_in(const std::string& dir, const std::vector<std::pair<std::string, std::string>>& names, bool& synced);
 bool fs_free(const std::string& dir, uint64_t& bytes);
+bool urandom_read(void* out, size_t n);
 bool fail_record(const std::string& path, const char* area, const std::string& what);
 bool fsync_dir(const std::string& path);
 bool fsync_file(int dir, const std::string& name);

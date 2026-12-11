@@ -13311,7 +13311,7 @@ int main(int argc, char** argv)
     timerfd_settime(hfd, 0, &hb, nullptr);
 
     Paths dirs = paths();
-    remove_tmp(dirs.data);
+    remove_tmp(dirs.data, finish_pair(dirs.data));
     LibWatch lib_watch;
     NetClock net_clock;
     Persist persist;

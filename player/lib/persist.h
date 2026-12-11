@@ -131,7 +131,7 @@ private:
     std::atomic<pid_t> tid_{0};
 };
 
-bool remove_tmp(const std::string& dir);
+bool remove_tmp(const std::string& dir, const std::string& keep = "");
 std::string write_new_file(const std::string& dir, const std::string& base, const std::string& ext,
                            const std::vector<uint8_t>& data, int& err);
 std::string commit_dir(const std::string& tmp, const std::string& base, int& err,

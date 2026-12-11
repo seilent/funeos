@@ -589,7 +589,10 @@ std::shared_ptr<const Snapshot> Library::switch_to(const CardReq& r, uint32_t ge
     dir_ = r.present ? store_.find(r.id) : "";
     o_.data_dir = dir_.empty() ? store_.root() : dir_;
     std::string err;
-    bool known = !dir_.empty() && !id_.fs.empty() && Snapshot::probe(dir_, &err);
+    bool named = !dir_.empty() && !id_.fs.empty();
+    if (named)
+        finish_pair(dir_);
+    bool known = named && Snapshot::probe(dir_, &err);
     {
         std::lock_guard<std::mutex> l(mu_);
         if (gen == card_gen_)

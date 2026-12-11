@@ -415,6 +415,29 @@ bool fs_free(const std::string& dir, uint64_t& bytes)
     return true;
 }
 
+bool urandom_read(void* out, size_t n)
+{
+    int fd = ::open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    size_t got = 0;
+    while (got < n) {
+        ssize_t r = read(fd, (char*)out + got, n - got);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0) {
+            if (r == 0)
+                errno = EIO;
+            break;
+        }
+        got += (size_t)r;
+    }
+    int e = errno;
+    ::close(fd);
+    errno = e;
+    return got == n;
+}
+
 bool fail_record(const std::string& path, const char* area, const std::string& what)
 {
     static std::mutex mu;

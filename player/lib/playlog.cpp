@@ -100,12 +100,8 @@ uint32_t side_crc(PlayEntry e)
 uint64_t random_id()
 {
     uint64_t v = 0;
-    int fd = ::open("/dev/urandom", O_RDONLY | O_CLOEXEC);
-    if (fd >= 0) {
-        if (::read(fd, &v, sizeof v) != (ssize_t)sizeof v)
-            v = 0;
-        ::close(fd);
-    }
+    if (!urandom_read(&v, sizeof v))
+        v = 0;
     if (!v) {
         timespec t;
         clock_gettime(CLOCK_REALTIME, &t);

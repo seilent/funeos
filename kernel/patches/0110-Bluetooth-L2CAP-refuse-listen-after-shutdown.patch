@@ -1,0 +1,38 @@
+From: seilent <github@seilent.net>
+Date: Sat, 12 Dec 2026 02:13:27 +0900
+Subject: [PATCH] Bluetooth: L2CAP: refuse listen after shutdown
+
+l2cap_sock_listen returns -EINVAL for a socket already torn down
+(SOCK_ZAPPED), after its BT_BOUND test, under the channel lock
+teardown sets the flag under. Before, a socket shut down before listen
+could still listen, and a connection request that arrived while it
+closed queued a child after release's drain: shutdown had already run,
+so no teardown drained the queue again, and the close freed the
+listener with the child still pointing at it.
+
+CVE: none
+Upstream: none
+Taken from: none, our own fix
+Dropped: none
+Changes: our own fix, as no upstream, 4.4.y or CIP commit closes it;
+ mainline's l2cap_sock_listen has no SOCK_ZAPPED test. A socket shut
+ down before listen has no use as a listener, so listen refuses it, as
+ connect does with 0111
+Needs: 0103, whose channel lock the test runs under; 0109, whose
+ l2cap_sock.c is the base
+---
+diff --git a/net/bluetooth/l2cap_sock.c b/net/bluetooth/l2cap_sock.c
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -267,6 +267,11 @@ static int l2cap_sock_listen(struct sock
+ 		goto done;
+ 	}
+ 
++	if (sock_flag(sk, SOCK_ZAPPED)) {
++		err = -EINVAL;
++		goto done;
++	}
++
+ 	if (sk->sk_type != SOCK_SEQPACKET && sk->sk_type != SOCK_STREAM) {
+ 		err = -EINVAL;
+ 		goto done;

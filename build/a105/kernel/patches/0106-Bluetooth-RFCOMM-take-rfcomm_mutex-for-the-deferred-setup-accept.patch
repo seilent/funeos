@@ -1,0 +1,212 @@
+From d8d686dd5662a7c4745e4515f1237a9f3b7df181 Mon Sep 17 00:00:00 2001
+From: Ali Ahmet Memis <ali@iusegentoo.com>
+Date: Fri, 7 Aug 2026 02:03:44 +0000
+Subject: [PATCH] Bluetooth: RFCOMM: take rfcomm_mutex for the deferred setup
+ accept
+CVE: CVE-2026-80819, CVE-2026-98455
+Dropped: 8 added comment lines (__rfcomm_dlc_accept, rfcomm_dlc_accept)
+Changes: the 5.10.y forms of 43a556b2fd43 and 46f8ffd0a1f1 at this tree's lines, with mainline 77bc0f253ff9 folded in (no stable form yet), which replaces 46f8ffd0a1f1's unlocked session test in RFCOMM_CONNINFO by rfcomm_dlc_get_conninfo under rfcomm_lock, the DLC held and the socket lock dropped around it; this tree's getsockopt_old copies with copy_to_user where mainline's uses its sockopt iterator; the order is rfcomm_lock then DLC lock then socket lock, as krfcommd's
+Needs: 0105, whose rfcomm/core.c is the base, and 0102, whose rfcomm/sock.c is the base
+
+commit 43a556b2fd43f2df6dded59c2e26560a27874c24 upstream.
+commit 46f8ffd0a1f1eb6cbc94946a92c11ef601e228a1 upstream, folded in as 5.10.y c3aee3fc1287.
+commit 77bc0f253ff9fe1656f6e0fe9e9f5d3da91faf60 upstream, folded in.
+
+rfcomm_sock_recvmsg() completes a deferred setup by calling
+rfcomm_dlc_accept() without holding any RFCOMM lock:
+
+	if (test_and_clear_bit(RFCOMM_DEFER_SETUP, &d->flags)) {
+		rfcomm_dlc_accept(d);
+		return 0;
+	}
+
+and rfcomm_dlc_accept() dereferences the session on its first line:
+
+	struct sock *sk = d->session->sock->sk;
+
+Every other path that touches d->session runs under rfcomm_mutex:
+rfcomm_dlc_open(), rfcomm_dlc_close(), rfcomm_dlc_exists(),
+rfcomm_dlc_send_rpn(), and the RFCOMM thread through
+rfcomm_process_sessions(). rfcomm_connect_ind() is even documented as
+"called under rfcomm_lock()". This call site is the only one that skips
+it.
+
+The RFCOMM_DEFER_SETUP bit looks like it serialises the accept against
+teardown, since __rfcomm_dlc_close() returns early when it wins the
+test_and_clear. But rfcomm_recv_disc() forces the state first:
+
+	d->state = BT_CLOSED;
+	__rfcomm_dlc_close(d, err);
+
+and the early return only covers BT_CONNECT, BT_CONFIG, BT_OPEN and
+BT_CONNECT2. With the state already BT_CLOSED that switch does not
+match, the bit is never consulted, and __rfcomm_dlc_close() falls
+through to rfcomm_dlc_unlink(), which sets d->session = NULL.
+
+So a remote DISC on a deferred dlc clears the session while leaving
+RFCOMM_DEFER_SETUP set. The next recvmsg() then passes the
+test_and_clear and dereferences a NULL session. No timing window is
+needed: once the DISC has been processed, the dereference is
+unconditional.
+
+Give rfcomm_dlc_accept() the same shape as rfcomm_dlc_open() and
+rfcomm_dlc_close(): an exported wrapper that takes rfcomm_mutex and
+re-checks the session, around a __rfcomm_dlc_accept() that the two
+in-core callers, which already hold the mutex, keep using.
+
+Reproduced on a KASAN + PROVE_LOCKING kernel with a BR/EDR peer emulated
+over /dev/vhci: the peer brings up an ACL link, opens L2CAP on the
+RFCOMM PSM, starts a session, opens a dlc on a channel bound with
+BT_DEFER_SETUP, and sends DISC after the socket is accepted. recv() on
+the accepted socket then hits:
+
+  Oops: general protection fault
+  KASAN: null-ptr-deref in range [0x0000000000000010-0x0000000000000017]
+  RIP: 0010:rfcomm_dlc_accept+0x54/0x350
+  Call Trace:
+    rfcomm_sock_recvmsg+0x1cd/0x230
+    sock_recvmsg+0x166/0x1c0
+    __sys_recvfrom+0x20d/0x300
+
+0x10 is the offset of sock in struct rfcomm_session. With this patch the
+same run completes with recv() returning 0 and no report, and lockdep
+stays quiet, confirming rfcomm_mutex is still taken before lock_sock on
+this path as it is on the thread side.
+
+Fixes: bb23c0ab8246 ("Bluetooth: Add support for deferring RFCOMM connection setup")
+Cc: stable@vger.kernel.org
+Signed-off-by: Ali Ahmet Memis <ali@iusegentoo.com>
+Signed-off-by: Luiz Augusto von Dentz <luiz.von.dentz@intel.com>
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+---
+ include/net/bluetooth/rfcomm.h |  2 ++
+ net/bluetooth/rfcomm/core.c    | 39 +++++++++++++++++++++++++++++++---
+ net/bluetooth/rfcomm/sock.c    | 20 +++++++++--------
+ 3 files changed, 49 insertions(+), 12 deletions(-)
+
+diff --git a/include/net/bluetooth/rfcomm.h b/include/net/bluetooth/rfcomm.h
+--- a/include/net/bluetooth/rfcomm.h
++++ b/include/net/bluetooth/rfcomm.h
+@@ -290,6 +290,8 @@ struct rfcomm_conninfo {
+ 	__u8  dev_class[3];
+ };
+ 
++int rfcomm_dlc_get_conninfo(struct rfcomm_dlc *d, struct rfcomm_conninfo *ci);
++
+ #define RFCOMM_LM	0x03
+ #define RFCOMM_LM_MASTER	0x0001
+ #define RFCOMM_LM_AUTH		0x0002
+diff --git a/net/bluetooth/rfcomm/core.c b/net/bluetooth/rfcomm/core.c
+--- a/net/bluetooth/rfcomm/core.c
++++ b/net/bluetooth/rfcomm/core.c
+@@ -1317,7 +1317,7 @@ static struct rfcomm_session *rfcomm_rec
+ 	return s;
+ }
+ 
+-void rfcomm_dlc_accept(struct rfcomm_dlc *d)
++static void __rfcomm_dlc_accept(struct rfcomm_dlc *d)
+ {
+ 	struct sock *sk = d->session->sock->sk;
+ 	struct l2cap_conn *conn = l2cap_pi(sk)->chan->conn;
+@@ -1339,6 +1339,39 @@ void rfcomm_dlc_accept(struct rfcomm_dlc
+ 	rfcomm_send_msc(d->session, 1, d->dlci, d->v24_sig);
+ }
+ 
++void rfcomm_dlc_accept(struct rfcomm_dlc *d)
++{
++	rfcomm_lock();
++
++	if (d->session)
++		__rfcomm_dlc_accept(d);
++
++	rfcomm_unlock();
++}
++
++int rfcomm_dlc_get_conninfo(struct rfcomm_dlc *d, struct rfcomm_conninfo *ci)
++{
++	struct l2cap_conn *conn;
++	struct sock *l2cap_sk;
++	int err = 0;
++
++	rfcomm_lock();
++
++	if (!d->session) {
++		err = -ENOTCONN;
++	} else {
++		l2cap_sk = d->session->sock->sk;
++		conn = l2cap_pi(l2cap_sk)->chan->conn;
++
++		memset(ci, 0, sizeof(*ci));
++		ci->hci_handle = conn->hcon->handle;
++		memcpy(ci->dev_class, conn->hcon->dev_class, 3);
++	}
++
++	rfcomm_unlock();
++	return err;
++}
++
+ static void rfcomm_check_accept(struct rfcomm_dlc *d)
+ {
+ 	if (rfcomm_check_security(d)) {
+@@ -1351,7 +1384,7 @@ static void rfcomm_check_accept(struct r
+ 			d->state_change(d, 0);
+ 			rfcomm_dlc_unlock(d);
+ 		} else
+-			rfcomm_dlc_accept(d);
++			__rfcomm_dlc_accept(d);
+ 	} else {
+ 		set_bit(RFCOMM_AUTH_PENDING, &d->flags);
+ 		rfcomm_dlc_set_timer(d, RFCOMM_AUTH_TIMEOUT);
+@@ -1944,7 +1977,7 @@ static void rfcomm_process_dlcs(struct r
+ 					d->state_change(d, 0);
+ 					rfcomm_dlc_unlock(d);
+ 				} else
+-					rfcomm_dlc_accept(d);
++					__rfcomm_dlc_accept(d);
+ 			}
+ 			continue;
+ 		} else if (test_and_clear_bit(RFCOMM_AUTH_REJECT, &d->flags)) {
+diff --git a/net/bluetooth/rfcomm/sock.c b/net/bluetooth/rfcomm/sock.c
+--- a/net/bluetooth/rfcomm/sock.c
++++ b/net/bluetooth/rfcomm/sock.c
+@@ -752,9 +752,8 @@ static int rfcomm_sock_setsockopt(struct
+ static int rfcomm_sock_getsockopt_old(struct socket *sock, int optname, char __user *optval, int __user *optlen)
+ {
+ 	struct sock *sk = sock->sk;
+-	struct sock *l2cap_sk;
+-	struct l2cap_conn *conn;
+ 	struct rfcomm_conninfo cinfo;
++	struct rfcomm_dlc *d;
+ 	int len, err = 0;
+ 	u32 opt;
+ 
+@@ -797,17 +796,20 @@ static int rfcomm_sock_getsockopt_old(st
+ 
+ 	case RFCOMM_CONNINFO:
+ 		if (sk->sk_state != BT_CONNECTED &&
+-					!rfcomm_pi(sk)->dlc->defer_setup) {
++		    !(sk->sk_state == BT_CONNECT2 &&
++		      rfcomm_pi(sk)->dlc->defer_setup)) {
+ 			err = -ENOTCONN;
+ 			break;
+ 		}
+ 
+-		l2cap_sk = rfcomm_pi(sk)->dlc->session->sock->sk;
+-		conn = l2cap_pi(l2cap_sk)->chan->conn;
+-
+-		memset(&cinfo, 0, sizeof(cinfo));
+-		cinfo.hci_handle = conn->hcon->handle;
+-		memcpy(cinfo.dev_class, conn->hcon->dev_class, 3);
++		d = rfcomm_pi(sk)->dlc;
++		rfcomm_dlc_hold(d);
++		release_sock(sk);
++		err = rfcomm_dlc_get_conninfo(d, &cinfo);
++		rfcomm_dlc_put(d);
++		lock_sock(sk);
++		if (err)
++			break;
+ 
+ 		len = min_t(unsigned int, len, sizeof(cinfo));
+ 		if (copy_to_user(optval, (char *) &cinfo, len))
+-- 
+2.34.1

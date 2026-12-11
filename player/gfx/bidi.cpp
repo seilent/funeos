@@ -83,44 +83,55 @@ bool bidi_plain(std::string_view s, Dir base)
     return true;
 }
 
+size_t bidi_count(std::string_view s)
+{
+    size_t n = 0;
+    for (const char *p = s.data(), *e = p + s.size(); p < e; n++)
+        utf8_next(p, e);
+    return n;
+}
+
+std::string_view bidi_head(std::string_view s)
+{
+    if (s.size() <= kBidiParaMax)
+        return s;
+    const char* p = s.data();
+    const char* e = p + s.size();
+    size_t at = 0, edge = 0, space = 0;
+    while (at <= kBidiParaMax) {
+        if (at > 0)
+            edge = at;
+        if (at > 0 && *p == ' ')
+            space = at;
+        utf8_next(p, e);
+        at = p - s.data();
+    }
+    return s.substr(0, space ? space : edge);
+}
+
 std::vector<std::string_view> bidi_pieces(std::string_view s)
 {
     std::vector<std::string_view> out;
     while (s.size() > kBidiParaMax) {
-        const char* p = s.data();
-        const char* e = p + s.size();
-        size_t at = 0, edge = 0, space = 0;
-        while (at <= kBidiParaMax) {
-            if (at > 0)
-                edge = at;
-            if (at > 0 && *p == ' ')
-                space = at;
-            utf8_next(p, e);
-            at = p - s.data();
-        }
-        size_t cut = space ? space : edge;
-        out.push_back(s.substr(0, cut));
-        s.remove_prefix(space ? cut + 1 : cut);
+        std::string_view h = bidi_head(s);
+        out.push_back(h);
+        s.remove_prefix(s[h.size()] == ' ' ? h.size() + 1 : h.size());
     }
     if (out.empty() || !s.empty())
         out.push_back(s);
     return out;
 }
 
-bool bidi_para(std::string_view s, Dir base, BidiPara& p)
+bool bidi_para(std::string_view s, Dir base, uint32_t* cp, uint32_t* at, uint32_t* type, int8_t* level, uint8_t& par)
 {
     const char* q = s.data();
     const char* e = q + s.size();
-    p.cp.reserve(s.size());
-    p.at.reserve(s.size() + 1);
+    FriBidiStrIndex n = 0;
     while (q < e) {
-        p.at.push_back((uint32_t)(q - s.data()));
-        p.cp.push_back(utf8_next(q, e));
+        at[n] = (uint32_t)(q - s.data());
+        cp[n++] = utf8_next(q, e);
     }
-    p.at.push_back((uint32_t)s.size());
-    FriBidiStrIndex n = (FriBidiStrIndex)p.cp.size();
-    p.type.resize(n);
-    p.level.resize(n);
+    at[n] = (uint32_t)s.size();
     RasterScope scope;
     size_t bn = (size_t)n * sizeof(FriBidiBracketType);
     auto* br = (FriBidiBracketType*)raster_alloc(bn);
@@ -129,18 +140,18 @@ bool bidi_para(std::string_view s, Dir base, BidiPara& p)
             fprintf(stderr, "funeos: bidi scratch %zu B: %s\n", bn, strerror(errno));
         return false;
     }
-    fribidi_get_bidi_types(p.cp.data(), n, p.type.data());
-    fribidi_get_bracket_types(p.cp.data(), n, p.type.data(), br);
+    fribidi_get_bidi_types(cp, n, type);
+    fribidi_get_bracket_types(cp, n, type, br);
     FriBidiParType dir = base == Dir::Rtl ? FRIBIDI_PAR_RTL : base == Dir::Ltr ? FRIBIDI_PAR_LTR : FRIBIDI_PAR_ON;
-    bool ok = fribidi_get_par_embedding_levels_ex(p.type.data(), br, n, &dir, p.level.data()) != 0;
+    bool ok = fribidi_get_par_embedding_levels_ex(type, br, n, &dir, level) != 0;
     raster_free(br);
     if (!ok) {
         if (!raster_failed())
             fprintf(stderr, "funeos: bidi levels: %s\n", strerror(errno));
         return false;
     }
-    p.base = (uint8_t)FRIBIDI_DIR_TO_LEVEL(dir);
-    fribidi_shape_mirroring(p.level.data(), n, p.cp.data());
+    par = (uint8_t)FRIBIDI_DIR_TO_LEVEL(dir);
+    fribidi_shape_mirroring(level, n, cp);
     return true;
 }
 

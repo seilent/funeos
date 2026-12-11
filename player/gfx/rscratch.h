@@ -12,14 +12,26 @@ void fd_raster_free(void* p);
 }
 
 #include <cstdint>
+#ifdef __SANITIZE_ADDRESS__
+#include <sanitizer/asan_interface.h>
+#endif
 
 namespace fd {
+
+#ifdef __SANITIZE_ADDRESS__
+inline void asan_hide(const void* p, size_t n) { ASAN_POISON_MEMORY_REGION(p, n); }
+inline void asan_show(const void* p, size_t n) { ASAN_UNPOISON_MEMORY_REGION(p, n); }
+#else
+inline void asan_hide(const void*, size_t) {}
+inline void asan_show(const void*, size_t) {}
+#endif
 
 constexpr size_t raster_block(size_t n) { return (n + 31) & ~(size_t)15; }
 
 void* raster_alloc(size_t n);
 void raster_free(void* p);
 bool raster_failed();
+uint32_t raster_own_tails();
 
 class RasterScratch {
 public:

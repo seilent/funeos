@@ -7,9 +7,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <sys/mman.h>
-#ifdef __SANITIZE_ADDRESS__
-#include <sanitizer/asan_interface.h>
-#endif
 
 #include "../board/board.h"
 
@@ -27,7 +24,7 @@ struct Block {
 struct Stack {
     unsigned char* base = nullptr;
     size_t top = 0, high = 0;
-    uint32_t last = kNone;
+    uint32_t last = kNone, tails = 0;
     int depth = 0;
     bool fail = false;
 };
@@ -35,30 +32,22 @@ struct Stack {
 thread_local Stack t_stack;
 std::atomic<uint32_t> g_peak{0}, g_tails{0};
 
-#ifdef __SANITIZE_ADDRESS__
-void hide(const void* p, size_t n) { ASAN_POISON_MEMORY_REGION(p, n); }
-void show(const void* p, size_t n) { ASAN_UNPOISON_MEMORY_REGION(p, n); }
-#else
-void hide(const void*, size_t) {}
-void show(const void*, size_t) {}
-#endif
-
 size_t page_up(size_t n) { return (n + 4095) & ~(size_t)4095; }
 
 Block head_at(const Stack& s, uint32_t at)
 {
     Block b;
-    show(s.base + at, sizeof b);
+    asan_show(s.base + at, sizeof b);
     memcpy(&b, s.base + at, sizeof b);
-    hide(s.base + at, sizeof b);
+    asan_hide(s.base + at, sizeof b);
     return b;
 }
 
 void put_head(Stack& s, uint32_t at, const Block& b)
 {
-    show(s.base + at, sizeof b);
+    asan_show(s.base + at, sizeof b);
     memcpy(s.base + at, &b, sizeof b);
-    hide(s.base + at, sizeof b);
+    asan_hide(s.base + at, sizeof b);
 }
 
 void note(size_t want)
@@ -84,7 +73,7 @@ void* raster_alloc(size_t n)
     }
     uint32_t at = (uint32_t)s.top;
     put_head(s, at, {s.last, (uint32_t)n, 0});
-    show(s.base + at + kAlign, n);
+    asan_show(s.base + at + kAlign, n);
     s.last = at;
     s.top = want;
     s.high = std::max(s.high, want);
@@ -102,7 +91,7 @@ void raster_free(void* p)
     Block b = head_at(s, (uint32_t)(at - kAlign));
     b.freed = 1;
     put_head(s, (uint32_t)(at - kAlign), b);
-    hide(p, b.n);
+    asan_hide(p, b.n);
     while (s.last != kNone) {
         Block t = head_at(s, s.last);
         if (!t.freed)
@@ -114,6 +103,8 @@ void raster_free(void* p)
 
 bool raster_failed() { return t_stack.fail; }
 
+uint32_t raster_own_tails() { return t_stack.tails; }
+
 RasterScratch::RasterScratch()
 {
     void* p = mmap(nullptr, board::kRasterRange, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE,
@@ -124,7 +115,7 @@ RasterScratch::RasterScratch()
     }
     base_ = (unsigned char*)p;
     memset(base_, 0, board::kRasterTouch);
-    hide(base_, board::kRasterRange);
+    asan_hide(base_, board::kRasterRange);
 }
 
 RasterScratch::~RasterScratch()
@@ -133,7 +124,7 @@ RasterScratch::~RasterScratch()
         return;
     if (t_stack.base == base_)
         t_stack = Stack{};
-    show(base_, board::kRasterRange);
+    asan_show(base_, board::kRasterRange);
     munmap(base_, board::kRasterRange);
 }
 
@@ -155,7 +146,7 @@ RasterScope::~RasterScope()
     bool outer = !--s.depth;
     if (!s.base)
         return;
-    hide(s.base + top_, s.top - top_);
+    asan_hide(s.base + top_, s.top - top_);
     s.top = top_;
     s.last = last_;
     if (!outer)
@@ -164,6 +155,7 @@ RasterScope::~RasterScope()
     if (hi > lo) {
         madvise(s.base + lo, hi - lo, MADV_DONTNEED);
         g_tails.fetch_add(1, std::memory_order_relaxed);
+        s.tails++;
     }
     s.high = top_;
 }

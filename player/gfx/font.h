@@ -31,6 +31,7 @@ constexpr int kPressGlyphCap = 48;
 constexpr int kQuietMs = 500;
 constexpr int kGlyphTiltMax = 15;
 constexpr size_t kRunReserve = 64;
+constexpr size_t kLayoutEntries = 128, kLayoutBuckets = 256;
 constexpr int kFaceTopMille = 1809, kFaceBottomMille = 1049;
 
 constexpr int face_rows(int px) { return (kFaceTopMille * px + 999) / 1000 + (kFaceBottomMille * px + 999) / 1000 + 1; }
@@ -104,6 +105,61 @@ struct GlyphRaster {
     int w = 0, h = 0, xoff = 0, yoff = 0;
     std::vector<uint8_t> cov;
     bool spans = false;
+};
+
+class FitPool {
+public:
+    static constexpr uint32_t kNoOwner = UINT32_MAX;
+    using Drop = bool (*)(void* ctx, uint32_t owner);
+    struct Use {
+        uint32_t used, high, low, cap, walk, drops, over, heads;
+    };
+
+    FitPool(size_t slots, size_t slot_bytes, size_t bytes);
+    ~FitPool();
+    FitPool(const FitPool&) = delete;
+    FitPool& operator=(const FitPool&) = delete;
+    static constexpr uint32_t need(size_t n)
+    {
+        uint32_t w = (uint32_t)((n + kHead + 7) & ~(size_t)7);
+        return w < kMin ? kMin : w;
+    }
+    bool ok() const { return base_ != nullptr; }
+    void set_drop(Drop d, void* ctx)
+    {
+        drop_ = d;
+        ctx_ = ctx;
+    }
+    bool head_free() const { return free_slot_ != kNone || fresh_ < slots_; }
+    void* head();
+    void give_head(void* p);
+    void* take(size_t n);
+    void give(void* p);
+    void own(void* p, uint32_t owner);
+    size_t size_of(const void* p) const;
+    const void* base() const { return base_; }
+    size_t mapped() const { return map_; }
+    Use use() const { return {used_, high_, low_, cap_, walk_, drops_, over_, heads_}; }
+
+private:
+    struct Head {
+        uint32_t size, tag;
+    };
+    static constexpr uint32_t kNone = UINT32_MAX, kHead = 8, kMin = 16, kBig = 4096;
+    Head get(uint32_t o) const;
+    void put(uint32_t o, Head h);
+    void link(uint32_t prev, uint32_t next);
+    uint32_t off(const void* p) const { return (uint32_t)((const unsigned char*)p - arr_) - kHead; }
+    void* fit(uint32_t w);
+    void release(uint32_t o);
+    uint32_t neighbor() const;
+
+    unsigned char *base_ = nullptr, *arr_ = nullptr;
+    size_t map_ = 0;
+    uint32_t slots_ = 0, slot_ = 0, fresh_ = 0, free_slot_ = kNone, heads_ = 0;
+    uint32_t cap_ = 0, free_ = kNone, used_ = 0, high_ = 0, low_ = 0, walk_ = 0, drops_ = 0, over_ = 0;
+    Drop drop_ = nullptr;
+    void* ctx_ = nullptr;
 };
 
 inline void warm_add(std::vector<WarmText>& out, const TextStyle& st, const std::string& s, int bucket = 0)
@@ -328,7 +384,7 @@ public:
     uint32_t ahead_budget() const { return ahead_budget_; }
     void ahead_round();
     size_t direct_held() const;
-    size_t layout_entries() const { return lru_.size(); }
+    size_t layout_entries() const { return lru_n_; }
     size_t layout_bytes() const { return lru_bytes_; }
     uint32_t layouts() const { return layouts_; }
     uint32_t hb_objects() const { return hb_made_; }
@@ -387,15 +443,16 @@ private:
         std::atomic<int> state{0};
     };
     struct Layout {
-        std::string text;
+        std::shared_ptr<const TextLayout> l;
+        uint64_t h = 0;
+        size_t bytes = 0;
         Weight weight = Weight::Regular;
         Case tcase = Case::Mixed;
         Dir dir = Dir::Auto;
         bool saver = false;
         bool serif = false;
         bool tabular = false;
-        size_t bytes = 0;
-        std::shared_ptr<const TextLayout> l;
+        int16_t prev = -1, next = -1, chain = -1;
     };
     struct Copy {
         std::string image, dir, file, stamp, tmp, source, card;
@@ -454,7 +511,12 @@ private:
     int owner_of(int fi) const;
     hb_font_t* hb(Face& f);
     std::shared_ptr<const TextLayout> lay(const TextStyle& st, std::string_view s, Dir d, bool ready);
+    std::shared_ptr<const TextLayout> lay_build(const TextStyle& st, std::string_view s, Dir d, bool ready);
     std::shared_ptr<const TextLayout> find_layout(const TextStyle& st, std::string_view s, Dir d, bool ready, int keep);
+    static bool pool_drop(void* f, uint32_t owner);
+    void lru_link(int16_t i, bool front);
+    void lru_unlink(int16_t i);
+    void lru_drop(int16_t i);
     bool draw_run(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32_t rgb, int a, const Zoom* z);
     bool blend_puts(Canvas& c, uint32_t rgb, int a);
     void drop_hb();
@@ -567,9 +629,13 @@ private:
     std::atomic<uint32_t> lock_tries_{0};
 
     hb_buffer_t* hb_buf_ = nullptr;
-    uint32_t hb_made_ = 0, layouts_ = 0;
-    std::list<Layout> lru_;
-    std::unordered_map<uint64_t, std::vector<std::list<Layout>::iterator>> lru_map_;
+    uint32_t hb_made_ = 0, layouts_ = 0, lay_tails_ = 0, pool_high_ = 0, pool_low_ = UINT32_MAX;
+    FitPool pool_;
+    std::shared_ptr<const TextLayout> none_;
+    Layout lay_[kLayoutEntries];
+    int16_t lay_head_[kLayoutBuckets];
+    int16_t lru_first_ = -1, lru_last_ = -1, lay_free_ = -1;
+    size_t lru_n_ = 0;
     struct InkRow {
         uint64_t key = ~0ull;
         int16_t x0 = 0, x1 = 0, y0 = 0, y1 = 0;

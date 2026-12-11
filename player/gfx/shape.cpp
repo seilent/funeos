@@ -1,22 +1,54 @@
 #include "shape.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <climits>
+#include <cstdio>
+#include <cstring>
 #include <iterator>
+#include <memory>
+#include <new>
 #include <hb.h>
+#include <sys/mman.h>
 
 #include "stb_truetype.h"
 
+#include "../board/board.h"
+#include "../core/fx.h"
 #include "../core/log.h"
 #include "../core/prof.h"
 #include "../lib/util.h"
+#include "../ui/tokens.h"
 #include "fontkey.h"
+#include "rscratch.h"
 
 namespace fd {
 
 using namespace fontkey;
 
 namespace {
+
+struct Taken {
+    void *para = nullptr, *g = nullptr, *grown = nullptr;
+    ~Taken()
+    {
+        raster_free(grown);
+        raster_free(g);
+        raster_free(para);
+    }
+};
+
+constexpr size_t kSaverLive = 30;
+constexpr size_t kGridRows = (size_t)((tok::canvasH + tok::tileRowPitch - 1) / tok::tileRowPitch) + 1;
+constexpr size_t kGridLive = 2 * (size_t)(std::max(tok::gridCols, tok::gridColsLand) >> kFxBits) * kGridRows;
+constexpr size_t kLayoutLive = std::max(kGridLive, kSaverLive);
+
+static_assert(kLayoutEntries >= 2 * kLayoutLive, "the index holds this board's live layouts twice");
+static_assert(board::kRasterRange >= kLayoutStack, "a layout build at the cut fits the raster range");
+static_assert(kLayoutHeads < 32768, "slot links are int16_t");
+static_assert(kLayoutPool - page_round(kLayoutHeads * kHeadSlot) >= kLayoutBytes + (kLayoutHolds + 1) * kLayoutCut &&
+                  kLayoutPool - page_round(kLayoutHeads * kHeadSlot) >= (2 * kLayoutHolds + 1) * kLayoutCut,
+              "the pool's region holds a full index, the holder and a build, and a cut build after a full drop");
 
 int floor_px(int v64) { return v64 >= 0 ? v64 >> 6 : -((-v64 + 63) >> 6); }
 
@@ -202,11 +234,210 @@ bool vertical_text(std::string_view s)
     return cjk && !bidi_first_rtl(s);
 }
 
-size_t TextLayout::bytes() const
+FitPool::FitPool(size_t slots, size_t slot_bytes, size_t bytes)
 {
-    return sizeof(TextLayout) + text.capacity() + para.cp.capacity() * 4 + para.at.capacity() * 4 +
-           para.type.capacity() * 4 + para.level.capacity() + g.capacity() * sizeof(G);
+    size_t slab = page_round(slots * slot_bytes);
+    void* p = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    if (p == MAP_FAILED) {
+        fprintf(stderr, "funeos: layout pool: %s\n", strerror(errno));
+        return;
+    }
+    base_ = (unsigned char*)p;
+    arr_ = base_ + slab;
+    map_ = bytes;
+    slots_ = (uint32_t)slots;
+    slot_ = (uint32_t)slot_bytes;
+    cap_ = (uint32_t)(bytes - slab);
+    low_ = cap_;
+    high_ = kHead;
+    free_ = 0;
+    asan_hide(base_, map_);
+    put(0, {cap_, kNone});
 }
+
+FitPool::~FitPool()
+{
+    if (!base_)
+        return;
+    asan_show(base_, map_);
+    munmap(base_, map_);
+}
+
+FitPool::Head FitPool::get(uint32_t o) const
+{
+    Head h;
+    asan_show(arr_ + o, kHead);
+    memcpy(&h, arr_ + o, kHead);
+    asan_hide(arr_ + o, kHead);
+    return h;
+}
+
+void FitPool::put(uint32_t o, Head h)
+{
+    asan_show(arr_ + o, kHead);
+    memcpy(arr_ + o, &h, kHead);
+    asan_hide(arr_ + o, kHead);
+}
+
+void FitPool::link(uint32_t prev, uint32_t next)
+{
+    if (prev == kNone)
+        free_ = next;
+    else
+        put(prev, {get(prev).size, next});
+}
+
+void* FitPool::head()
+{
+    uint32_t i;
+    if (free_slot_ != kNone) {
+        i = free_slot_;
+        asan_show(base_ + (size_t)i * slot_, slot_);
+        memcpy(&free_slot_, base_ + (size_t)i * slot_, sizeof free_slot_);
+    } else if (fresh_ < slots_) {
+        i = fresh_++;
+        asan_show(base_ + (size_t)i * slot_, slot_);
+    } else {
+        return nullptr;
+    }
+    heads_++;
+    return base_ + (size_t)i * slot_;
+}
+
+void FitPool::give_head(void* p)
+{
+    memcpy(p, &free_slot_, sizeof free_slot_);
+    asan_hide(p, slot_);
+    free_slot_ = (uint32_t)(((unsigned char*)p - base_) / slot_);
+    heads_--;
+}
+
+void* FitPool::fit(uint32_t w)
+{
+    bool big = w > kBig;
+    uint32_t prev = kNone, pick = kNone, pick_prev = kNone, steps = 0;
+    for (uint32_t o = free_; o != kNone;) {
+        Head h = get(o);
+        steps++;
+        if (h.size >= w) {
+            pick = o;
+            pick_prev = prev;
+            if (!big)
+                break;
+        }
+        prev = o;
+        o = h.tag;
+    }
+    walk_ = std::max(walk_, steps);
+    if (pick == kNone)
+        return nullptr;
+    Head h = get(pick);
+    uint32_t o = pick;
+    if (h.size - w >= kMin && big) {
+        put(pick, {h.size - w, h.tag});
+        o = pick + h.size - w;
+    } else if (h.size - w >= kMin) {
+        put(pick + w, {h.size - w, h.tag});
+        link(pick_prev, pick + w);
+        high_ = std::max(high_, pick + w + kHead);
+    } else {
+        link(pick_prev, h.tag);
+        w = h.size;
+    }
+    put(o, {w, kNoOwner});
+    used_ += w;
+    if (big)
+        low_ = std::min(low_, o);
+    else
+        high_ = std::max(high_, o + w);
+    asan_show(arr_ + o + kHead, w - kHead);
+    return arr_ + o + kHead;
+}
+
+void FitPool::release(uint32_t o)
+{
+    uint32_t size = get(o).size, prev = kNone, next = free_, steps = 0;
+    used_ -= size;
+    asan_hide(arr_ + o + kHead, size - kHead);
+    while (next != kNone && next < o) {
+        steps++;
+        prev = next;
+        next = get(next).tag;
+    }
+    walk_ = std::max(walk_, steps);
+    if (next != kNone && o + size == next) {
+        Head n = get(next);
+        size += n.size;
+        next = n.tag;
+    }
+    if (prev != kNone) {
+        Head p = get(prev);
+        if (prev + p.size == o) {
+            put(prev, {p.size + size, next});
+            return;
+        }
+    }
+    put(o, {size, next});
+    link(prev, o);
+}
+
+uint32_t FitPool::neighbor() const
+{
+    uint32_t best = kNone, best_size = 0, best_from = 0, from = 0;
+    for (uint32_t o = free_; o != kNone;) {
+        Head h = get(o);
+        if (best == kNone || h.size > best_size) {
+            best = o;
+            best_size = h.size;
+            best_from = from;
+        }
+        from = o + h.size;
+        o = h.tag;
+    }
+    if (best == kNone)
+        return kNoOwner;
+    uint32_t end = best + best_size, before = kNone;
+    if (end < cap_) {
+        uint32_t tag = get(end).tag;
+        if (tag != kNoOwner)
+            return tag;
+    }
+    for (uint32_t o = best_from; o < best; o += get(o).size)
+        before = o;
+    return before == kNone ? kNoOwner : get(before).tag;
+}
+
+void* FitPool::take(size_t n)
+{
+    uint32_t w = need(n);
+    while (arr_ && w <= cap_) {
+        if (void* p = fit(w))
+            return p;
+        if (!drop_ || !drop_(ctx_, neighbor()))
+            break;
+        drops_++;
+    }
+    over_++;
+    return nullptr;
+}
+
+void FitPool::give(void* p) { release(off(p)); }
+
+void FitPool::own(void* p, uint32_t owner)
+{
+    uint32_t o = off(p);
+    put(o, {get(o).size, owner});
+}
+
+size_t FitPool::size_of(const void* p) const { return get(off(p)).size; }
+
+TextLayout::~TextLayout()
+{
+    if (block_)
+        pool_->give(block_);
+}
+
+size_t TextLayout::bytes() const { return kHeadSlot + bytes_; }
 
 std::vector<RangedFace> ranged_faces(const std::string& dir)
 {
@@ -264,24 +495,65 @@ void Fonts::drop_hb()
 std::shared_ptr<const TextLayout> Fonts::lay(const TextStyle& st, std::string_view s, Dir d, bool ready)
 {
     layouts_++;
-    auto l = std::make_shared<TextLayout>();
-    l->text.assign(s);
-    if (!bidi_para(l->text, d, l->para)) {
-        l->text.clear();
-        l->para = BidiPara{};
-        l->complete = false;
-        return l;
+    uint32_t tails = raster_own_tails();
+    std::shared_ptr<const TextLayout> l = lay_build(st, s, d, ready);
+    lay_tails_ += raster_own_tails() - tails;
+    return l;
+}
+
+std::shared_ptr<const TextLayout> Fonts::lay_build(const TextStyle& st, std::string_view s, Dir d, bool ready)
+{
+    size_t n = bidi_count(s), len = s.size();
+    LayoutCut cut = layout_cut(n, len);
+    RasterScope scope;
+    Taken t;
+    auto scratch = [](size_t bytes) {
+        if (!raster_failed())
+            fprintf(stderr, "funeos: layout scratch %zu B: %s\n", bytes, strerror(errno));
+    };
+    auto* para = (unsigned char*)(t.para = raster_alloc(cut.g));
+    if (!para) {
+        scratch(cut.g);
+        return none_;
     }
-    l->para.cp.shrink_to_fit();
-    l->para.at.shrink_to_fit();
-    const BidiPara& p = l->para;
-    size_t n = p.cp.size();
+    char* text = (char*)para + cut.text;
+    std::copy(s.begin(), s.end(), text);
+    text[len] = 0;
+    auto* cp = (uint32_t*)para;
+    auto* at = (uint32_t*)(para + cut.at);
+    auto* level = (int8_t*)(para + cut.level);
+    uint8_t base = 0;
+    if (!bidi_para(std::string_view(text, len), d, cp, at, (uint32_t*)(para + cut.type), level, base))
+        return none_;
+    size_t room = n, ng = 0;
+    auto* g = (TextLayout::G*)(t.g = raster_alloc(room * sizeof(TextLayout::G)));
+    if (room && !g) {
+        scratch(room * sizeof(TextLayout::G));
+        return none_;
+    }
+    auto fits = [&](size_t k) {
+        if (ng + k > room && room < len) {
+            t.grown = raster_alloc(len * sizeof(TextLayout::G));
+            if (!t.grown) {
+                scratch(len * sizeof(TextLayout::G));
+                return false;
+            }
+            std::uninitialized_copy(g, g + ng, (TextLayout::G*)t.grown);
+            g = (TextLayout::G*)t.grown;
+            room = len;
+        }
+        if (ng + k <= room)
+            return true;
+        fprintf(stderr, "funeos: layout %zu glyphs over %zu\n", ng + k, len);
+        return false;
+    };
+    bool complete = true;
     auto pick = [&](size_t i, int& fi, int& gid) {
-        uint32_t c = apply_case(p.cp[i], st.tcase);
+        uint32_t c = apply_case(cp[i], st.tcase);
         bool ok = ready ? resolve_ready(st.weight, c, fi, gid, true, st.saver, st.serif)
                         : resolve(st.weight, c, fi, gid, true, st.saver, st.serif);
         if (!ok && (ready || band_))
-            l->complete = false;
+            complete = false;
         return ok || (!ready && !band_);
     };
     size_t i = 0;
@@ -289,20 +561,23 @@ std::shared_ptr<const TextLayout> Fonts::lay(const TextStyle& st, std::string_vi
     uint32_t prev_cp = 0;
     while (i < n) {
         int fi, gid;
-        if (bidi_ignorable(p.cp[i]) || !pick(i, fi, gid) || fi < 0) {
+        if (bidi_ignorable(cp[i]) || !pick(i, fi, gid) || fi < 0) {
             i++;
             continue;
         }
         Face& f = face(fi);
         if (!f.ranged && !st.tabular) {
-            uint32_t c = apply_case(p.cp[i], st.tcase);
-            const char* next = l->text.c_str() + p.at[i + 1];
+            uint32_t c = apply_case(cp[i], st.tcase);
+            const char* next = text + at[i + 1];
             const char* r = next;
             bool over = voiced(fi, prev_face, prev_cp, c, r, gid);
             int adv, lsb;
             stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
-            l->g.push_back({(uint16_t)fi, (uint8_t)p.level[i], (uint32_t)gid, over ? l->g.back().byte : p.at[i],
-                            over ? 0 : adv, 0, 0});
+            if (!fits(1))
+                return none_;
+            new (g + ng) TextLayout::G{(uint16_t)fi, (uint8_t)level[i], (uint32_t)gid, over ? g[ng - 1].byte : at[i],
+                                       over ? 0 : adv, 0, 0};
+            ng++;
             prev_face = fi;
             prev_cp = c;
             i += r == next ? 1 : 2;
@@ -312,16 +587,16 @@ std::shared_ptr<const TextLayout> Fonts::lay(const TextStyle& st, std::string_vi
         size_t j = i + 1;
         while (j < n) {
             int fj, gj;
-            if (!bidi_ignorable(p.cp[j]) &&
-                (p.level[j] != p.level[i] || (f.ranged && !in_ranges(f, p.cp[j])) || !pick(j, fj, gj) || fj != fi))
+            if (!bidi_ignorable(cp[j]) &&
+                (level[j] != level[i] || (f.ranged && !in_ranges(f, cp[j])) || !pick(j, fj, gj) || fj != fi))
                 break;
             j++;
         }
-        uint8_t lv = (uint8_t)p.level[i];
-        size_t b = p.at[i], e = p.at[j];
+        uint8_t lv = (uint8_t)level[i];
+        size_t b = at[i], e = at[j];
         hb_font_t* font = hb(f);
         if (!hb_buf_) {
-            l->complete = false;
+            complete = false;
             i = j;
             continue;
         }
@@ -331,75 +606,161 @@ std::shared_ptr<const TextLayout> Fonts::lay(const TextStyle& st, std::string_vi
         unsigned flags = HB_BUFFER_FLAG_REMOVE_DEFAULT_IGNORABLES;
         if (b == 0)
             flags |= HB_BUFFER_FLAG_BOT;
-        if (e == l->text.size())
+        if (e == len)
             flags |= HB_BUFFER_FLAG_EOT;
         hb_buffer_set_flags(hb_buf_, (hb_buffer_flags_t)flags);
-        hb_buffer_add_utf8(hb_buf_, l->text.data(), (int)l->text.size(), (unsigned)b, (int)(e - b));
+        hb_buffer_add_utf8(hb_buf_, text, (int)len, (unsigned)b, (int)(e - b));
         if (st.tabular)
             hb_shape(font, hb_buf_, kTabularFeatures, (unsigned)std::size(kTabularFeatures));
         else
             hb_shape(font, hb_buf_, nullptr, 0);
         if (!hb_buffer_allocation_successful(hb_buf_)) {
-            l->complete = false;
+            complete = false;
             i = j;
             continue;
         }
         unsigned gn = 0;
         hb_glyph_info_t* gi = hb_buffer_get_glyph_infos(hb_buf_, &gn);
         hb_glyph_position_t* gp = hb_buffer_get_glyph_positions(hb_buf_, &gn);
-        size_t at = l->g.size();
-        for (unsigned k = 0; k < gn; k++)
-            l->g.push_back({(uint16_t)fi, lv, gi[k].codepoint, gi[k].cluster, gp[k].x_advance, gp[k].x_offset,
-                            gp[k].y_offset});
+        if (!fits(gn))
+            return none_;
+        size_t at0 = ng;
+        for (unsigned k = 0; k < gn; k++, ng++)
+            new (g + ng) TextLayout::G{(uint16_t)fi, lv, gi[k].codepoint, gi[k].cluster, gp[k].x_advance,
+                                       gp[k].x_offset, gp[k].y_offset};
         if (lv & 1)
-            std::reverse(l->g.begin() + (long)at, l->g.end());
+            std::reverse(g + at0, g + ng);
         i = j;
     }
-    l->g.shrink_to_fit();
+    if (!pool_.head_free()) {
+        fprintf(stderr, "funeos: layout heads %zu in use\n", kLayoutHeads);
+        return none_;
+    }
+    size_t w = cut.g + ng * sizeof(TextLayout::G);
+    auto* block = (unsigned char*)pool_.take(w);
+    if (!block) {
+        fprintf(stderr, "funeos: layout pool %zu B over %u B\n", w, pool_.use().cap);
+        return none_;
+    }
+    memcpy(block, para, cut.text + len + 1);
+    std::uninitialized_copy(g, g + ng, (TextLayout::G*)(block + cut.g));
+    std::shared_ptr<TextLayout> l = std::allocate_shared<TextLayout>(FitAlloc<TextLayout>(&pool_), &pool_);
+    l->text = std::string_view((const char*)block + cut.text, len);
+    l->para.cp = {(const uint32_t*)block, n};
+    l->para.at = {(const uint32_t*)(block + cut.at), n + 1};
+    l->para.type = {(const uint32_t*)(block + cut.type), n};
+    l->para.level = {(const int8_t*)(block + cut.level), n};
+    l->para.base = base;
+    l->g = {(const TextLayout::G*)(block + cut.g), ng};
+    l->complete = complete;
+    l->block_ = block;
+    l->bytes_ = pool_.size_of(block);
     return l;
 }
 
 std::shared_ptr<const TextLayout> Fonts::find_layout(const TextStyle& st, std::string_view s, Dir d, bool ready, int keep)
 {
-    if (s.size() > kBidiParaMax)
-        s = bidi_pieces(s)[0];
+    s = bidi_head(s);
     uint64_t h = hash64(s, (uint64_t)st.weight | (uint64_t)st.tcase << 8 | (uint64_t)d << 16 |
                                (uint64_t)st.saver << 24 | (uint64_t)st.serif << 25 | (uint64_t)st.tabular << 26);
-    auto hit = lru_map_.find(h);
-    if (hit != lru_map_.end())
-        for (std::list<Layout>::iterator e : hit->second)
-            if (e->text == s && e->weight == st.weight && e->tcase == st.tcase && e->dir == d && e->saver == st.saver &&
-                e->serif == st.serif && e->tabular == st.tabular) {
-                if (keep == 1)
-                    lru_.splice(lru_.begin(), lru_, e);
-                return e->l;
+    for (int16_t i = lay_head_[h % kLayoutBuckets]; i >= 0; i = lay_[i].chain) {
+        const Layout& e = lay_[i];
+        if (e.h == h && e.weight == st.weight && e.tcase == st.tcase && e.dir == d && e.saver == st.saver &&
+            e.serif == st.serif && e.tabular == st.tabular && e.l->text == s) {
+            if (keep == 1) {
+                lru_unlink(i);
+                lru_link(i, true);
             }
+            return e.l;
+        }
+    }
     std::shared_ptr<const TextLayout> l = lay(st, s, d, ready);
+    FitPool::Use u = pool_.use();
+    if (u.high > pool_high_ || u.low < pool_low_) {
+        pool_high_ = u.high;
+        pool_low_ = u.low;
+        log_info("text: pool high %u B low %u B of %u B, used %u B, heads %u of %zu, walk %u, drops %u, over %u, lay "
+                 "tails %u\n",
+                 u.high, u.low, u.cap, u.used, u.heads, kLayoutHeads, u.walk, u.drops, u.over, lay_tails_);
+    }
     if (keep == 0 || !l->complete)
         return l;
-    Layout e{std::string(s), st.weight, st.tcase, d, st.saver, st.serif, st.tabular, l->bytes() + s.size(), l};
-    std::list<Layout>::iterator at = lru_.insert(keep == 1 ? lru_.begin() : lru_.end(), std::move(e));
-    lru_map_[h].push_back(at);
-    lru_bytes_ += at->bytes;
-    while ((lru_.size() > kLayoutEntries || lru_bytes_ > kLayoutBytes) && lru_.size() > 1) {
-        std::list<Layout>::iterator old = std::prev(lru_.end());
-        if (old == at)
-            old = std::prev(old);
-        uint64_t oh = hash64(old->text, (uint64_t)old->weight | (uint64_t)old->tcase << 8 | (uint64_t)old->dir << 16 |
-                                         (uint64_t)old->saver << 24 | (uint64_t)old->serif << 25 |
-                                         (uint64_t)old->tabular << 26);
-        std::vector<std::list<Layout>::iterator>& v = lru_map_[oh];
-        v.erase(std::find(v.begin(), v.end(), old));
-        if (v.empty())
-            lru_map_.erase(oh);
-        lru_bytes_ -= old->bytes;
-        lru_.erase(old);
-    }
+    if (lay_free_ < 0)
+        lru_drop(lru_last_);
+    int16_t i = lay_free_;
+    Layout& e = lay_[i];
+    lay_free_ = e.next;
+    e.l = l;
+    e.h = h;
+    e.bytes = l->bytes();
+    e.weight = st.weight;
+    e.tcase = st.tcase;
+    e.dir = d;
+    e.saver = st.saver;
+    e.serif = st.serif;
+    e.tabular = st.tabular;
+    lru_link(i, keep == 1);
+    e.chain = lay_head_[h % kLayoutBuckets];
+    lay_head_[h % kLayoutBuckets] = i;
+    pool_.own(l->block_, (uint32_t)i);
+    lru_bytes_ += e.bytes;
+    lru_n_++;
+    while (lru_bytes_ > kLayoutBytes && lru_n_ > 1)
+        lru_drop(lru_last_ != i ? lru_last_ : lay_[lru_last_].prev);
     if (lru_bytes_ > lru_high_) {
         lru_high_ = lru_bytes_;
-        log_info("text: lru %zu entries, %zu bytes\n", lru_.size(), lru_bytes_);
+        log_info("text: lru %zu entries, %zu bytes\n", lru_n_, lru_bytes_);
     }
     return l;
+}
+
+void Fonts::lru_link(int16_t i, bool front)
+{
+    Layout& e = lay_[i];
+    if (front) {
+        e.prev = -1;
+        e.next = lru_first_;
+        (lru_first_ >= 0 ? lay_[lru_first_].prev : lru_last_) = i;
+        lru_first_ = i;
+    } else {
+        e.next = -1;
+        e.prev = lru_last_;
+        (lru_last_ >= 0 ? lay_[lru_last_].next : lru_first_) = i;
+        lru_last_ = i;
+    }
+}
+
+void Fonts::lru_unlink(int16_t i)
+{
+    Layout& e = lay_[i];
+    (e.prev >= 0 ? lay_[e.prev].next : lru_first_) = e.next;
+    (e.next >= 0 ? lay_[e.next].prev : lru_last_) = e.prev;
+}
+
+void Fonts::lru_drop(int16_t i)
+{
+    Layout& e = lay_[i];
+    lru_unlink(i);
+    int16_t* c = &lay_head_[e.h % kLayoutBuckets];
+    while (*c != i)
+        c = &lay_[*c].chain;
+    *c = e.chain;
+    pool_.own(e.l->block_, FitPool::kNoOwner);
+    lru_bytes_ -= e.bytes;
+    lru_n_--;
+    e.l.reset();
+    e.next = lay_free_;
+    lay_free_ = i;
+}
+
+bool Fonts::pool_drop(void* f, uint32_t owner)
+{
+    Fonts& t = *static_cast<Fonts*>(f);
+    if (!t.lru_n_)
+        return false;
+    bool alone = owner < kLayoutEntries && t.lay_[owner].l && t.lay_[owner].l.use_count() == 1;
+    t.lru_drop(alone ? (int16_t)owner : t.lru_last_);
+    return true;
 }
 
 std::shared_ptr<const TextLayout> Fonts::layout(const TextStyle& st, std::string_view s, Dir d, int keep)

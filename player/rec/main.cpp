@@ -379,8 +379,10 @@ int main(int argc, char** argv)
         return 1;
     scratch.bind();
     Fonts fonts;
-    if (!fonts.open(env.fonts, {}))
+    if (!fonts.open(env.fonts, {})) {
         printf("pbrec: fonts %s not opened\n", env.fonts.c_str());
+        return 1;
+    }
     Presenter p;
     ForkRunner runner;
     Flow flow(fonts, p, env, probe, runner, mono);

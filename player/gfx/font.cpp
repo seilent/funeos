@@ -252,8 +252,18 @@ bool table_hash(int fd, uint64_t& h)
 
 }
 
-Fonts::Fonts() : text_run_(std::make_unique<GlyphRun>())
+Fonts::Fonts() : pool_(kLayoutHeads, kHeadSlot, kLayoutPool), text_run_(std::make_unique<GlyphRun>())
 {
+    std::fill(std::begin(lay_head_), std::end(lay_head_), (int16_t)-1);
+    for (size_t i = 0; i < kLayoutEntries; i++)
+        lay_[i].next = i + 1 < kLayoutEntries ? (int16_t)(i + 1) : (int16_t)-1;
+    lay_free_ = 0;
+    pool_.set_drop(&Fonts::pool_drop, this);
+    if (pool_.ok()) {
+        std::shared_ptr<TextLayout> none = std::allocate_shared<TextLayout>(FitAlloc<TextLayout>(&pool_), &pool_);
+        none->complete = false;
+        none_ = std::move(none);
+    }
     plain_.cap = board::kMem.glyphs;
     scaled_.cap = board::kMem.glyphs_scaled;
     if constexpr (board::kMem.ledger) {
@@ -489,6 +499,8 @@ void Fonts::lock_face(Face& f)
 
 bool Fonts::open(const std::string& dir, const std::vector<std::string>& fallback)
 {
+    if (!pool_.ok())
+        return false;
     bool ok = open_faces(dir, fallback);
     add_saver_views();
     return ok;
@@ -555,6 +567,8 @@ bool Fonts::open_faces(const std::string& dir, const std::vector<std::string>& f
 
 bool Fonts::open(const std::string& dir, const std::vector<std::string>& fallback, const std::vector<RangedFace>& ranged)
 {
+    if (!pool_.ok())
+        return false;
     bool ok = open_faces(dir, fallback);
     for (const RangedFace& r : ranged) {
         if (access(r.path.c_str(), F_OK) != 0)
@@ -2898,6 +2912,8 @@ void Fonts::mem_regions(const std::function<void(const std::string&, const void*
         for (const auto& g : c->map)
             if (g.second.rot.capacity())
                 add("glyphs", g.second.rot.data(), g.second.rot.capacity());
+    if (pool_.ok())
+        add("layouts", pool_.base(), pool_.mapped());
 }
 
 int Fonts::ascent(int px) const

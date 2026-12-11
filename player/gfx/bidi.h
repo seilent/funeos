@@ -16,11 +16,20 @@ inline constexpr std::pair<uint32_t, uint32_t> kThaiRange{0x0E00, 0x0E7F};
 constexpr size_t kBidiRun = (4 * sizeof(void*) + 20 + sizeof(void*) - 1) & ~(sizeof(void*) - 1);
 constexpr size_t kBidiStack = raster_block(4 * kBidiParaMax) + (2 * kBidiParaMax + 5) * raster_block(kBidiRun);
 
+template <class T> struct Items {
+    T* p = nullptr;
+    size_t n = 0;
+    T* begin() const { return p; }
+    T* end() const { return p + n; }
+    T* data() const { return p; }
+    size_t size() const { return n; }
+    bool empty() const { return n == 0; }
+    T& operator[](size_t i) const { return p[i]; }
+};
+
 struct BidiPara {
-    std::vector<uint32_t> cp;
-    std::vector<uint32_t> at;
-    std::vector<uint32_t> type;
-    std::vector<int8_t> level;
+    Items<const uint32_t> cp, at, type;
+    Items<const int8_t> level;
     uint8_t base = 0;
 };
 
@@ -34,8 +43,10 @@ uint32_t bidi_first_rtl(std::string_view s);
 bool bidi_ignorable(uint32_t cp);
 bool bidi_mark(uint32_t cp);
 bool bidi_plain(std::string_view s, Dir base);
+size_t bidi_count(std::string_view s);
+std::string_view bidi_head(std::string_view s);
 std::vector<std::string_view> bidi_pieces(std::string_view s);
-bool bidi_para(std::string_view s, Dir base, BidiPara& p);
+bool bidi_para(std::string_view s, Dir base, uint32_t* cp, uint32_t* at, uint32_t* type, int8_t* level, uint8_t& par);
 void bidi_runs(const BidiPara& p, size_t b, size_t e, std::vector<BidiRun>& out, std::vector<int8_t>& lv,
                std::vector<int>& map);
 

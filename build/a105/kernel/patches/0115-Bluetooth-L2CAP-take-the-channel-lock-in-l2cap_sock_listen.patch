@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Sat, 12 Dec 2026 00:41:20 +0900
+Subject: [PATCH] Bluetooth: L2CAP: take the channel lock in l2cap_sock_listen
+CVE: none
+Dropped: none
+Changes: local, no upstream commit found; mainline's l2cap_sock_listen takes the socket lock alone (read at mainline 801fb950cae); bind's form from 86b55991d3cd (0109) applied to listen
+Needs: 0114, whose l2cap_sock.c is the base; 0109, whose bind takes the channel lock in the same order
+
+l2cap_sock_listen takes the channel lock before the socket lock and
+drops it after, so its BT_BOUND test and its chan->state = BT_LISTEN
+write run under the lock l2cap_state_change writes chan->state under.
+A connect's state change can no longer be overwritten by a listen on
+the same socket, which left a channel linked to its connection in
+BT_LISTEN, where a later close only tears it down and never deletes
+it. The order is the one bind and every socket callback use.
+---
+ net/bluetooth/l2cap_sock.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/net/bluetooth/l2cap_sock.c b/net/bluetooth/l2cap_sock.c
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -260,6 +260,7 @@ static int l2cap_sock_listen(struct sock
+ 
+ 	BT_DBG("sk %p backlog %d", sk, backlog);
+ 
++	l2cap_chan_lock(chan);
+ 	lock_sock(sk);
+ 
+ 	if (sk->sk_state != BT_BOUND) {
+@@ -300,6 +301,7 @@ static int l2cap_sock_listen(struct sock
+ 
+ done:
+ 	release_sock(sk);
++	l2cap_chan_unlock(chan);
+ 	return err;
+ }
+ 
+-- 
+2.34.1

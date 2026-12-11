@@ -440,7 +440,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         if (at == RescuePage::Data && v.kept_two)
             line = "a restore or reset stopped. use the older copy to undo it";
         if (tail == "nocard")
-            line = card_line({"ro", "card has errors, START FUNEOS repairs"});
+            line = card_line({"ro", "card has errors, START FUNE repairs"});
         if (tail == "cardunknown")
             line = card_line({"none", kCardUnknown});
         if (tail == "nodata")

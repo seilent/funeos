@@ -3395,7 +3395,7 @@ rcard() {
             case $cls in
                 2)
                     ro="card has errors, check it on a computer"
-                    [ "$rep" != 1 ] || ro="card has errors, START FUNEOS repairs"
+                    [ "$rep" != 1 ] || ro="card has errors, START FUNE repairs"
                     ;;
                 8) ro="card has errors, check it on a computer" ;;
                 *)

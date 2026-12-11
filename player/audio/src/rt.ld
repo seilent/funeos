@@ -144,6 +144,14 @@ SECTIONS
         __saverstart_start = .;
         *(.saverstart.*)
         *(.text*._ZN2fd10ground_runINS_4R565ENS_4RowsEEE*)
+        *(.text*._ZN2fd7copy_pxEPtPKti*)
+        *(.text*._ZN2fd8Blend5654spanEPtPKti*)
+        *(.text*._ZNK2fd8Blend5654pairEj*)
+        *(.text*._ZN2fd7pack565Ej*)
+        *(.text*._ZN2fd9unpack565Et*)
+        *(.text*._ZN2fd12_GLOBAL__N_18MaskedPxINS_4R565EE4edgeEtti*)
+        *(.text*._ZN2fd4prof5leaveEv*)
+        *(.text*._ZN2fd4prof8flt_markEv*)
         . = ALIGN(4096);
         __saverstart_end = .;
     }

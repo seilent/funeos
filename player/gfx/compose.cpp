@@ -3377,7 +3377,9 @@ struct Run565 {
         }
         return w;
     }
-    template <bool Keyed> uint16_t one(uint16_t g1, uint16_t g2)
+    template <bool Keyed>
+    [[gnu::section(".saverstart.run_one")]]
+    uint16_t one(uint16_t g1, uint16_t g2)
     {
         bool hole = Keyed && (uint32_t)g2 == key;
         uint32_t c = pre || (mixed && hole) ? f1.pair(g1) : g1;

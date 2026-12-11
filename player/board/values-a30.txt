@@ -300,7 +300,7 @@ trait kGpuPaintRate 0
 trait kGpuPaintTick 552960
 trait kGpuBeginMs 50
 trait kGpuHolds 3
-trait kGpuPoolKb 176132
+trait kGpuPoolKb 192516
 trait kGlRoutes {Held,End,Held,Held,Held,End,Layer,LastWhole}
 trait kGlLoss End
 trait kGlNeed 0
@@ -309,7 +309,7 @@ trait kGlFragHigh 0
 trait kGlBoard 2
 trait kGlLoader Dl
 trait kGlBufDir "/dev/funeos-gl"
-trait kGlBufKb 177156
+trait kGlBufKb 193540
 trait kGlUpSpans 384
 trait kGlProcAddr 0
 trait kWebId 0

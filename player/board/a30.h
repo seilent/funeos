@@ -365,7 +365,7 @@ constexpr int kGpuHolds = 3;
 constexpr int kGpuCounts[] = {17, 3, 3, 2, 2, 11, 6, 9, 4, 2, 6, 2, 4, 2, 2, 2, 4, 4, 2, 2, 2, 2, 2, 2, 0, 1, 1, 1, 1,
                                3, 2, 1, 2, 2, 2, 2, 2};
 constexpr int kGpuCountsTileGlow = 4;
-constexpr long kGpuPoolKb = 176132;
+constexpr long kGpuPoolKb = 192516;
 constexpr long kGlBufKb = kGpuPoolKb + 1024;
 constexpr GlRoute kGlRoutes[] = {GlRoute::Held, GlRoute::End, GlRoute::Held, GlRoute::Held,
                                  GlRoute::Held, GlRoute::End, GlRoute::Layer, GlRoute::LastWhole};

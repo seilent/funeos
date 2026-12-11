@@ -111,7 +111,7 @@ struct GpuKeyDef {
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
 constexpr int kGpuPageBand = 160;
 
-inline constexpr std::array<GpuKeyDef, 70> kGpuIdDefs{{
+inline constexpr std::array<GpuKeyDef, 73> kGpuIdDefs{{
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsPeek, 1, false, GpuKind::Scratch},     {kClsSub, 1, false, GpuKind::Scratch},
@@ -149,6 +149,9 @@ inline constexpr std::array<GpuKeyDef, 70> kGpuIdDefs{{
     {kClsScreen, 2, false, GpuKind::Master},    {kClsHalf, 2, false, GpuKind::Master},
     {kClsPanRing, 2, false, GpuKind::Master},   {kClsMark, 1, false, GpuKind::Master},
     {kClsMark, 1, false, GpuKind::Master},
+    {kClsQph, 1, false, GpuKind::Master, 0, false, false, true},
+    {kClsQph, 1, false, GpuKind::Master, 0, false, false, true},
+    {kClsQph, 1, false, GpuKind::Master, 0, false, false, true},
 }};
 constexpr int kGpuIdKey0 = kGpuLastKey + 1, kGpuKeys = kGpuLastKey + (int)kGpuIdDefs.size();
 
@@ -174,8 +177,6 @@ constexpr GpuKeyDef gpu_key_def(int key)
     switch (key) {
     case gl::QpL0:
         return {kClsPanel, 2};
-    case gl::QpL1:
-        return {kClsQph, 2};
     case gl::MvB0:
     case gl::MvB1:
     case kGpuProbeKey:
@@ -342,6 +343,17 @@ constexpr int kGlFdBase = 5, kGlFdPerImage = 0;
 static_assert(sizeof board::kGpuCounts / sizeof board::kGpuCounts[0] + 1 == kGpuClassesAll,
               "a count per pool class, the tile glow's in kGpuCountsTileGlow");
 static_assert(gpu_counts_hold(), "every class holds the buffers of its resident keys");
+
+constexpr int gpu_piece_rows(int cls)
+{
+    int n = 0;
+    for (int k = kGpuIdKey0; k <= kGpuKeys; k++)
+        n += gpu_key_def(k).piece && gpu_key_def(k).cls == cls;
+    return n;
+}
+
+static_assert(gpu_piece_rows(kClsQph) <= kGlPieces && gpu_piece_rows(kClsQph) <= kGpuClassCounts[(size_t)kClsQph],
+              "the quickplay level's piece rows each bind a buffer of their class and fit one layer's pieces");
 static_assert(gpu_painted_key(kTailToast) == gl::Toast && gpu_painted_key(kTailToastGlow) == gl::ToastGlow &&
                   gpu_painted_key(kTailProbe) == kGpuTwinKey && gpu_painted_key(kNpRest) == gl::NpRest &&
                   gpu_painted_key(kTailNpRest1) == gl::NpRest1 &&
@@ -566,20 +578,15 @@ public:
     GpuStats stats() const;
     bool pan_fill(int s, const MipView& v, int avail, int budget, Rect hole);
     bool pan_put(int s, const MipView& v, const Rect* rs, int n, bool both, Rect hole);
-    bool pan_want(int s, Rect hole);
-    bool pan_half(int s, Rect hole);
-    void pan_bins(int s);
     struct SlotRead {
         std::vector<uint32_t> px;
         int w = 0, h = 0, twin = -1;
         uint32_t version = 0, from = 0, seq = 0;
         const char* why = nullptr;
     };
-    bool slot_read(int s, SlotRead& out);
     bool master_read(uint16_t layer, SlotRead& out);
     GlPanTex master_tex(uint16_t layer) const;
     bool master_held(uint16_t layer) const;
-    bool pan_wanted(int s) const { return pan_want_[s]; }
     int pan_rows(int s) const { return pan_rows_[s]; }
     uint32_t pan_version(int s) const { return pan_ver_[s]; }
     const GlPanTex& pan_tex(int s) const { return pan_tex_[s]; }
@@ -780,10 +787,6 @@ private:
         int64_t named = 0;
         bool whole = false;
     };
-    struct PanHalf {
-        bool whole[2] = {};
-        Rect owe[2], hole;
-    };
     Try attempt(Frame& f, const FrameSources& src, Presenter& p, FrameHooks& h, const ShowOpts& o, GlStale& stale);
     Shown run(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o,
               const GlPostParts& parts);
@@ -817,7 +820,7 @@ private:
     int id_ask(uint16_t layer, const FrameSources& src);
     int id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, bool cover, bool pieces);
     int piece_keys(uint16_t layer, int* keys) const;
-    int piece_make(uint16_t layer, int w);
+    int piece_make(uint16_t layer, GpuKind kind, int w);
     bool piece_ext(int key, const PaintedExt& e, Rect view);
     bool pieces_whole(const int* keys, int n, uint32_t version) const;
     int64_t piece_owed(int key, uint32_t version) const;
@@ -854,6 +857,8 @@ private:
     void master_fit(int key, const LayerRef& r, uint32_t version);
     void master_sync(int key, const LayerRef& r, uint32_t version);
     bool master_owes(int key, const FrameSources& src) const;
+    bool master_ext(int key, const LayerRef& r, Rect view);
+    void master_pieces(const FrameSources& src, uint16_t layer, Rect at, int64_t& budget);
     bool upload_half(int key, MasterRec& m, int64_t& budget);
     bool mix_flatten(int key, MasterRec& m, uint32_t version);
     void masters(const Frame& f, const FrameSources& src, int64_t& budget);
@@ -896,10 +901,7 @@ private:
         f.known = true;
         table_.flat(K, j, seq, gpu_key((uint16_t)K, f.l), f.l.ver);
     }
-    bool half_ready(int s);
     bool read_buf(int key, int j, const GlPanTex& t, SlotRead& out);
-    int half_buf(int s, bool owed) const;
-    GpuPost half_post(int s, int j);
 
     CpuBackend cpu_;
     Presenter* p_ = nullptr;
@@ -946,11 +948,10 @@ private:
     uint16_t hold_ids_[16] = {};
     uint32_t hold_vers_[16] = {};
     int hold_rows_[16] = {}, hold_n_ = 0;
-    GlPanTex pan_tex_[2];
-    int pan_rows_[2] = {};
-    uint32_t pan_ver_[2] = {};
-    bool pan_bad_ = false, pan_want_[2] = {};
-    PanHalf half_[1];
+    GlPanTex pan_tex_[1];
+    int pan_rows_[1] = {};
+    uint32_t pan_ver_[1] = {};
+    bool pan_bad_ = false;
     std::vector<uint32_t> flats_, strip_col_;
     int64_t part_put_ = 0, put_owed_ = 0;
     int64_t scratch_paint_ns_ = 0, scratch_copy_ns_ = 0, band_ns_ = 0, band_b_ = 0, copy_ns_ = 0, copy_b_ = 0;

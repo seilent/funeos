@@ -79,7 +79,6 @@ namespace gl {
 
 enum Key : int {
     QpL0 = 1,
-    QpL1,
     Toast
 };
 

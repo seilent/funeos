@@ -73,7 +73,7 @@ xl=""
 dm=0
 keepfb=1
 mdmade=0
-pivrow_key=38
+pivrow_key=13
 cl0=
 cl1=
 

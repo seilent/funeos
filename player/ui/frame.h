@@ -185,6 +185,7 @@ struct LayerRef {
     LayerBind bind = LayerBind::None;
     bool over = false;
     uint8_t level = 0;
+    bool pieces = false;
 };
 
 struct InkCols {

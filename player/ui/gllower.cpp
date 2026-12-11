@@ -778,9 +778,9 @@ struct Lower {
             double pw[9];
             mat3_mul(gm, qf, pw);
             for (int k = 0; k < np && r == GlLowered::Ok; k++) {
-                int bx = (int)ps[k].x0 + 1, by = (int)ps[k].y0 + 1;
+                int st = (int)ps[k].step, bx = (int)ps[k].x0 + st, by = (int)ps[k].y0 + st;
                 Op v = o;
-                v.src = o.src.intersect({bx, by, bx + ps[k].w - 2, by + ps[k].h - 2});
+                v.src = o.src.intersect({bx, by, bx + (ps[k].w - 2) * st, by + (ps[k].h - 2) * st});
                 if (v.src.empty())
                     continue;
                 piece = &ps[k];

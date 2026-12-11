@@ -853,7 +853,7 @@ constexpr int kMenuRects = 33;
 constexpr int kWholeDecays = 3;
 #ifdef FD_GL
 constexpr int kGpuBandRows = 160, kGpuPostBands = 48;
-constexpr const char* kPanSlots[] = {"QpL0", "QpL1"};
+constexpr const char* kPanSlots[] = {"QpL0"};
 constexpr int kRestKeys = 13;
 constexpr int64_t kNpExitWaitMs = 1000;
 constexpr int64_t kNpLandWaitMs = 880;
@@ -989,6 +989,7 @@ void App::sprite_peek(const Surface& s, const uint8_t* m, const PanForm& f, Spri
         {
             prof::Scope pb(prof::MipBuild);
             mip_build(s, m, panel, qp_key(m), qp1_);
+            qp1_gen_++;
             qpb_.ok = false;
         }
         MipLayer l{mip_view(s, m, panel, qp_key(m)), mip_view(qp1_)};
@@ -1497,6 +1498,8 @@ void App::peek_slices(int64_t now, bool all)
                 if (level_bands(qp1_, r.done, qpl_.surface(), peek_mask(qpl_), qp_key(peek_mask(qpl_)), nullptr, all)) {
                     r.stage = 3;
                     r.row = 0;
+                    qp_band_ = -1;
+                    qp1_gen_++;
                 }
             } else {
                 if (r.gen != qp_gen_ &&
@@ -1720,7 +1723,7 @@ void App::shot_qp_whole(int64_t now, bool active)
         qpb_ = {true, active, qp_gen_, v, qp_.stamp(now, v.pos, false, qp_rows()), tiles_.rev()};
 #ifdef FD_GL
         backend_.pan_stale(0);
-        backend_.pan_stale(1);
+        qp1_gen_++;
         if (gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_)
             gpu_fill(0, mip_view(qs, qm, panel, qp_key(qm)), INT_MAX, INT_MAX);
 #endif
@@ -2170,6 +2173,7 @@ void App::pan_press(int64_t now)
             lm_.l1 = mip_view(menu1_);
         } else {
             mip_update(s, m, box, qp1_);
+            qp1_gen_++;
             mip_blocks(s, m, pan_qp(), qp_key(m), box, qp0_);
             lq_.l1 = mip_view(qp1_);
         }
@@ -2184,10 +2188,8 @@ void App::pan_press_end()
     bool rows = pp.drawn != 0;
 #ifdef FD_GL
     rows = rows || (pp.gpu > 0 && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_);
-    if (rows && pp.layer == 1) {
+    if (rows && pp.layer == 1)
         backend_.pan_stale(0);
-        backend_.pan_stale(1);
-    }
 #endif
     if (pp.drawn)
         pan_stale_ = true;
@@ -2214,6 +2216,7 @@ void App::shot_pan_qp_at(int64_t at, bool presses)
         Surface qs = qp_layer().surface();
         uint8_t* qm = mask_of(qp_layer());
         mip_build(qs, qm, panel, qp_key(qm), qp1_);
+        qp1_gen_++;
         mip_blocks(qs, qm, panel, qp_key(qm), panel, qp0_);
         qp_band_ = -1;
         lq_ = {mip_view(qs, qm, panel, qp_key(qm), &qp0_), mip_view(qp1_)};
@@ -2780,8 +2783,7 @@ void App::pan_levels()
 #ifdef FD_GL
             part = qp_part_;
             if (part >= 0)
-                log_info("funeos: pan qp level kept rows %d of %d, slot rows %d\n", part - qp1_.r.y0,
-                         qp1_.r.y1 - qp1_.r.y0, qp_put_ ? backend_.pan_rows(1) : 0);
+                log_info("funeos: pan qp level kept rows %d of %d\n", part - qp1_.r.y0, qp1_.r.y1 - qp1_.r.y0);
 #endif
             if (part < 0)
                 mip_drop(qp1_);
@@ -2810,7 +2812,7 @@ void App::pan_levels()
             if (!qp_l0)
                 backend_.pan_stale(0);
             if (!qp_put_)
-                backend_.pan_stale(1);
+                qp1_gen_++;
         }
 #endif
         if (menu_kept) {
@@ -2924,14 +2926,17 @@ void App::qp_level(bool all, int bands)
                 prof::Scope pb(prof::MipBuild);
                 mip_build(qp_layer().surface(), mask_of(qp_layer()), panel, qp_key(mask_of(qp_layer())), qp1_);
                 lq_.l1 = mip_view(qp1_);
+                qp1_gen_++;
             }
             return;
         }
         if (qp_band_ >= qp1_.r.y1)
             return;
         if (level_bands(qp1_, qp_band_, qp_layer().surface(), mask_of(qp_layer()), qp_key(mask_of(qp_layer())),
-                        nullptr, all, bands))
+                        nullptr, all, bands)) {
             lq_.l1 = mip_view(qp1_);
+            qp1_gen_++;
+        }
     }
 }
 
@@ -3497,7 +3502,8 @@ int App::qp_slices(int64_t now, bool active, int64_t room)
                     r.row = r.kept ? 2 : 0;
 #ifdef FD_GL
                     qp_fill_ = SliceFill{};
-                    backend_.pan_stale(1);
+                    qp_band_ = -1;
+                    qp1_gen_++;
                     if (!gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_)
                         r.row = 2;
 #else
@@ -4111,6 +4117,12 @@ HudLayout hud_adj_layout()
 }
 }
 
+namespace {
+
+Rect qp_class_rect() { return Rect{0, 0, px(tok::qpW), kPortraitH}; }
+
+}
+
 std::string App::gpu_misfit(Fonts& fonts)
 {
     std::vector<GpuSlotSize> cls = gpu_classes();
@@ -4159,6 +4171,16 @@ std::string App::gpu_misfit(Fonts& fonts)
         int side = px(Quickplay::playing_art()) + 2 * tile_glow_reach() + 2;
         bad = bad.empty() ? held("tile glow", side, side, GpuKind::Painted, 2, true) : bad;
     }
+    if (bad.empty()) {
+        Rect qpl = qp_class_rect();
+        int rows = ((qpl.y1 + 1) >> 1) - (qpl.y0 >> 1), hp = cls[(size_t)kClsQph].h - 2;
+        if (hp <= 0 || (rows + hp - 1) / hp + 1 > gpu_piece_rows(kClsQph)) {
+            char b[128];
+            std::snprintf(b, sizeof b, "quickplay level 1 %d rows over %d pieces of %d rows", rows,
+                          gpu_piece_rows(kClsQph), hp);
+            bad = b;
+        }
+    }
     return bad;
 }
 
@@ -4175,7 +4197,7 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
         int d = (1 << sh) - 1;
         return GpuSlotSize{((r.x1 + d) >> sh) - (r.x0 >> sh) + 2, ((r.y1 + d) >> sh) - (r.y0 >> sh) + 2};
     };
-    Rect panel{0, 0, px(tok::qpW), kPortraitH};
+    Rect panel = qp_class_rect();
     std::vector<GpuSlotSize> s((size_t)kGpuClassesAll);
     int h0 = item_layer_h(role::homeItem);
     Rect rr = home_ring_rect(0);
@@ -4185,7 +4207,6 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsPanel] = size(panel, 0);
     s[kClsQph] = size(panel, 1);
     s[kClsHalf] = size(kScreen, 1);
-    s[kClsQph].group = true;
     s[kClsMark] = {kPortraitW + 4 + kPortraitW / 2 + 4, 2 * role::watermark.style().px + 4};
     s[kClsItem] = {kPortraitW + 2, h0 + 2};
     s[kClsGlow] = {kPortraitW + 2, h0 + 2};
@@ -4241,24 +4262,19 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     return s;
 }
 
-int App::gpu_rest_rows(int s) const
+int App::gpu_rest_rows() const
 {
-    Rect r = s == 0 ? qp_.panel() : qp1_.r;
+    Rect r = qp_.panel();
     return r.y1 - r.y0 + 2;
 }
 
-bool App::gpu_rest_ready(int s, bool l0) const
-{
-    if (s == 0)
-        return l0 ? !qp_miss(!qp_front_, true) : qp_ready(!qp_front_);
-    return qp_ready(!qp_front_) && qp1_.built && !(qp_run_.kept && qp_run_.stage == 2);
-}
+bool App::gpu_rest_ready(bool l0) const { return l0 ? !qp_miss(!qp_front_, true) : qp_ready(!qp_front_); }
 
 bool App::menu_l0_now() const { return menu_l0_ >= 0 && menu_l0_ == (int64_t)stale_seq_ && menu_master_; }
 
-bool App::gpu_rest_held(int s) const
+bool App::gpu_rest_held() const
 {
-    return backend_.pan_rows(s) >= gpu_rest_rows(s) && backend_.held(s + 1, (uint32_t)s + 1, backend_.pan_version(s));
+    return backend_.pan_rows(0) >= gpu_rest_rows() && backend_.held(1, 1u, backend_.pan_version(0));
 }
 
 bool App::ring_rest_owed() const
@@ -4276,39 +4292,35 @@ bool App::pan_ring_rest()
     return pan_ring_gen_ != was;
 }
 
-int App::gpu_held_slot() const
+bool App::gpu_held_slot() const
 {
-    int s = backend_.held_key() - gl::QpL0;
-    if (!board::kMipPan || s < 0 || s > 1 || (phase_ != Phase::Home && phase_ != Phase::HomeEnter) || gpu_bad_ ||
-        !gpu_p_ || !gpu_p_->gpu_up())
-        return -1;
-    const GlPanTex& t = backend_.pan_tex(s);
-    return t.w > 0 && backend_.pan_rows(s) < t.h ? s : -1;
+    if (!board::kMipPan || backend_.held_key() != gl::QpL0 || (phase_ != Phase::Home && phase_ != Phase::HomeEnter) ||
+        gpu_bad_ || !gpu_p_ || !gpu_p_->gpu_up())
+        return false;
+    const GlPanTex& t = backend_.pan_tex(0);
+    return t.w > 0 && backend_.pan_rows(0) < t.h;
 }
 
 bool App::gpu_held_put()
 {
-    int s = gpu_held_slot();
-    if (s < 0)
+    if (!gpu_held_slot())
         return false;
-    int w = s == 1 && gpu_rest_held(0) ? s : 0, r0 = backend_.pan_rows(w);
+    int r0 = backend_.pan_rows(0);
     uint64_t u0 = backend_.stats().upload;
     int64_t t0 = log_info_on() ? prof::mono_ns() : 0;
-    if (w & 1) {
-        backend_.pan_half(w, Rect{});
-    } else if (gpu_rest_ready(w)) {
-        if (backend_.pan_rows(w) >= gpu_rest_rows(w))
-            backend_.pan_stale(w);
+    if (gpu_rest_ready()) {
+        if (backend_.pan_rows(0) >= gpu_rest_rows())
+            backend_.pan_stale(0);
         MipView v = mip_view(qpl_.surface(), mask_of(qpl_), qp_.panel(), qp_key(mask_of(qpl_)));
         int64_t row = (int64_t)(v.r.x1 - v.r.x0 + 2) * 2 * (int64_t)sizeof(uint32_t), room = ahead_left();
         if (row > 0 && room >= row) {
-            gpu_fill(w, v, INT_MAX, (int)std::min<int64_t>(INT_MAX, room / row));
-            backend_.ink_scan(w + 1, v, {}, (uint32_t)w + 1, backend_.pan_version(w));
+            gpu_fill(0, v, INT_MAX, (int)std::min<int64_t>(INT_MAX, room / row));
+            backend_.ink_scan(1, v, {}, 1u, backend_.pan_version(0));
         }
     }
-    if (log_info_on() && (backend_.stats().upload != u0 || backend_.pan_rows(w) != r0))
-        log_info("funeos: gl held pass %s for %s: rows %d of %d, %lld kB, %.1f ms\n", kPanSlots[w], kPanSlots[s],
-                 backend_.pan_rows(w), backend_.pan_tex(w).h, (long long)((backend_.stats().upload - u0) >> 10),
+    if (log_info_on() && (backend_.stats().upload != u0 || backend_.pan_rows(0) != r0))
+        log_info("funeos: gl held pass %s: rows %d of %d, %lld kB, %.1f ms\n", kPanSlots[0], backend_.pan_rows(0),
+                 backend_.pan_tex(0).h, (long long)((backend_.stats().upload - u0) >> 10),
                  (prof::mono_ns() - t0) / 1e6);
     return true;
 }
@@ -4337,7 +4349,7 @@ bool App::gpu_pan_lag(bool l0) const
     if (!board::kMipPan || gpu_bad_ || !gpu_p_ || !gpu_p_->gpu_up() || phase_ != Phase::Home ||
         over_ != Over::None || pan_moving_ || pan_drag_ || off_)
         return false;
-    return gpu_rest_ready(0, l0) && !gpu_rest_held(0);
+    return gpu_rest_ready(l0) && !gpu_rest_held();
 }
 
 void App::gpu_ahead_owe()
@@ -4537,8 +4549,8 @@ void App::gpu_ahead(Presenter& p)
             log_info("funeos: gl rest pass %s: rows %d of %d, %lld kB, %.1f ms\n", kPanSlots[s], rows, h,
                      (long long)((backend_.stats().upload - u0) >> 10), (prof::mono_ns() - t0) / 1e6);
     };
-    if (gpu_rest_ready(0) && !gpu_rest_held(0)) {
-        if (backend_.pan_rows(0) >= gpu_rest_rows(0))
+    if (gpu_rest_ready() && !gpu_rest_held()) {
+        if (backend_.pan_rows(0) >= gpu_rest_rows())
             backend_.pan_stale(0);
         MipView v = mip_view(qpl_.surface(), mask_of(qpl_), qp_.panel(), qp_key(mask_of(qpl_)));
         int64_t row = (int64_t)(v.r.x1 - v.r.x0 + 2) * 2 * (int64_t)sizeof(uint32_t), room = ahead_left();
@@ -4559,7 +4571,7 @@ void App::gpu_ahead(Presenter& p)
             int64_t t0 = say ? prof::mono_ns() : 0;
             int r0 = backend_.pan_rows(0);
             gpu_fill(0, v, INT_MAX, (int)std::min<int64_t>(cap, room / row));
-            pass_line(0, backend_.pan_rows(0) - r0, gpu_rest_rows(0), u0, t0);
+            pass_line(0, backend_.pan_rows(0) - r0, gpu_rest_rows(), u0, t0);
             backend_.ink_scan(1, v, {}, 1, backend_.pan_version(0));
         }
         return;
@@ -4576,14 +4588,6 @@ void App::menu_scratch()
     menu_master_ = false;
     menu_l0_ = -1;
     layer1_gen_++;
-}
-
-int App::gpu_avail(int s) const
-{
-    int band = qp_band_;
-    if (s == 0 || (band < 0 && qp1_.built) || band >= qp1_.r.y1)
-        return INT_MAX;
-    return band < 0 ? 0 : band - qp1_.r.y0 + 1;
 }
 
 bool App::gpu_fill(int s, const MipView& v, int avail, int budget)
@@ -4659,7 +4663,7 @@ namespace {
 
 int home_pan_slot(uint16_t layer, int level)
 {
-    return layer == kLayerQp ? level > 0 : layer == kLayerQpCut ? 0 : -1;
+    return layer == kLayerQpCut || (layer == kLayerQp && level == 0) ? 0 : -1;
 }
 
 }
@@ -4673,16 +4677,13 @@ int App::gpu_pan_prep(int64_t now, fx t, Presenter& p)
     pan_ups_ = GlPanUps{backend_.ahead_used()};
     bool say = log_info_on();
     int64_t t0 = say ? prof::mono_ns() : 0;
-    char whole[3] = "--";
-    for (int s = 0; say && s < 2; s++) {
-        const GlPanTex& tx = backend_.pan_tex(s);
-        whole[s] = tx.w > 0 && backend_.pan_rows(s) >= tx.h ? '1' : '0';
-    }
+    const GlPanTex& tx = backend_.pan_tex(0);
+    char whole = tx.w > 0 && backend_.pan_rows(0) >= tx.h ? '1' : '0';
     auto done = [&](int r) {
         if (say && backend_.stats().upload != u0) {
             const GlPanUps& u = pan_ups_;
             log_info("funeos: gl pan prep %s: upload %lld kB, ahead %lld kB, visible %lld kB, press %lld kB, press "
-                     "owed %lld kB, whole %s, %.1f ms\n",
+                     "owed %lld kB, whole %c, %.1f ms\n",
                      r > 0 ? "ok" : r < 0 ? "hold" : "cpu", (long long)((backend_.stats().upload - u0) >> 10),
                      (long long)(u.ahead >> 10), (long long)(u.visible >> 10), (long long)(u.press >> 10),
                      (long long)(u.press_owed >> 10), whole, (prof::mono_ns() - t0) / 1e6);
@@ -4702,34 +4703,26 @@ int App::gpu_pan_prep(int64_t now, fx t, Presenter& p)
     fx peek = peek_enter_.at(now);
     int aq = alpha256(fx_mul(tok::qpPeekAlpha + fx_mul(kOne - tok::qpPeekAlpha, t), peek));
     int lq = mip_pick(qp_.panel(), qp_projection(t), pan_form_.sw);
-    const MipView* views[2] = {&lq_.l0, &lq_.l1};
-    if (aq > 0 && !gpu_fill(0, *views[0], gpu_avail(0), INT_MAX))
+    const MipView& l0 = lq_.l0;
+    if (aq > 0 && !gpu_fill(0, l0, INT_MAX, INT_MAX))
         return done(gpu_bad_ ? 0 : -1);
-    if (pan_cut_op_ && !gpu_fill(0, *views[0], gpu_avail(0), INT_MAX))
+    if (pan_cut_op_ && !gpu_fill(0, l0, INT_MAX, INT_MAX))
         return done(gpu_bad_ ? 0 : -1);
     took(pan_ups_.visible);
     bool press = pan_press_.gpu > 0;
     Rect pr = pan_press_.box.grow(1);
     if (press && pan_press_.layer != 2 && backend_.pan_rows(0)) {
         prof::Scope pc(prof::Copy);
-        if (!gpu_put(0, *views[0], &pr, 1, backend_.pan_rows(0) < views[0]->r.y1 - views[0]->r.y0 + 2))
+        if (!gpu_put(0, l0, &pr, 1, backend_.pan_rows(0) < l0.r.y1 - l0.r.y0 + 2))
             return done(-1);
     }
     took(pan_ups_.press);
     owed_took(pan_ups_.press_owed);
     if (press)
         pan_press_.gpu--;
-    if (lq > 0 && aq > 0 && !backend_.pan_want(1, Rect{}))
+    if (lq > 0 && aq > 0 && !qp1_ready())
         return done(-1);
     return done(gpu_bad_ ? 0 : 1);
-}
-
-void App::gpu_pan_half()
-{
-    if (!board::kMipPan || gpu_bad_ || !gpu_p_ || !gpu_p_->gpu_up() || phase_ != Phase::Home || off_ ||
-        (animating() && !pan_moving_ && !pan_drag_))
-        return;
-    backend_.pan_half(1, Rect{});
 }
 
 void App::gpu_pan_bands()
@@ -4748,7 +4741,6 @@ void App::gpu_pan_bands()
     if (bins && a + bins * pan_bin_.ns <= end)
         if (int done = backend_.ink_scan(1, lq_.l0, {}, 1, backend_.pan_version(0)))
             pan_bin_.took((prof::mono_ns() - a) / done);
-    backend_.pan_bins(1);
     if (units && log_info_on())
         log_info("funeos: gl pan bands after the post: %.1f ms, %d units, %.1f ms to spare\n",
                  (prof::mono_ns() - t0) / 1e6, units, (end - prof::mono_ns()) / 1e6);
@@ -26693,7 +26685,7 @@ void App::tick_at(int64_t now)
         }
         bool lag = up && gpu_lag(),
              run = backend_.path() == GpuPath::Gpu && backend_.run_seq() != 0 && !backend_.directed(),
-             press = moving && !presses_rest(now), held = gpu_held_slot() >= 0;
+             press = moving && !presses_rest(now), held = gpu_held_slot();
         rt.moving = moving;
         rt.press = press;
         rt.pan_wait = pan_wait_.on;
@@ -26741,7 +26733,6 @@ void App::tick_at(int64_t now)
             twin_drawn_ = !stack_.empty() && hub_page(top()) ? now - hub_at(top()).drawn_at() : -1;
         }
     }
-    gpu_pan_half();
 #endif
     if (knob_at_ >= 0 && now - knob_at_ >= ms(tok::motion_idle))
         knob_focus(now, false);
@@ -30874,7 +30865,13 @@ bool App::HomeSrc::layer(uint16_t id, LayerRef& r) const
     r.key = menu ? app->menu_key(r.mask) : app->qp_key(r.mask);
     r.fmt = LayerFmt::Mip;
     if (!menu) {
-        r.mip = &app->lq_;
+        bool ready = app->qp1_ready();
+        app->rq_ = {app->lq_.l0, ready ? mip_view(app->qp1_) : app->lq_.l1};
+        r.mip = &app->rq_;
+        r.level = 1;
+        r.gen = app->qp1_gen_;
+        r.bind = ready ? LayerBind::Live : LayerBind::None;
+        r.pieces = true;
         return true;
     }
     if (app->pan_moving_ || app->pan_drag_) {
@@ -31320,7 +31317,7 @@ int App::Twins::op_key(const Op& o) const
 {
     uint16_t layer = o.layer;
     if (layer == kLayerQp)
-        return o.level > 0 ? gl::QpL1 : gl::QpL0;
+        return o.level > 0 ? 0 : gl::QpL0;
     if (layer == kLayerQpCut)
         return gl::QpL0;
     return key(layer);
@@ -31775,7 +31772,7 @@ bool App::home_source(const Op& o, uint16_t layer, GlSrc& s) const
     const GlPanTex& t = a.backend_.pan_tex(slot);
     s = GlSrc{(uint32_t)slot + 1, 0, 0, t.w, t.h, t.x0, t.y0, t.sw / t.w,
               layer == kLayerQpCut ? GlFmt::Cover : GlFmt::Premul};
-    s.hold = a.backend_.pan_rows(slot) < t.h && !a.backend_.pan_wanted(slot);
+    s.hold = a.backend_.pan_rows(slot) < t.h;
     if (!s.hold)
         s.ink = a.backend_.ink(slot + 1, s.bins);
     return true;
@@ -31888,7 +31885,7 @@ bool App::qp_panel_owed() const
     if (!qp_front_ || !gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_ || !prebuild_rest(now_) || qp_.scrolling() ||
         menu_run_.stage || peek_run_.stage)
         return false;
-    return !qp_ready(false) || (gpu_rest_ready(0) && !gpu_rest_held(0));
+    return !qp_ready(false) || (gpu_rest_ready() && !gpu_rest_held());
 }
 
 #endif
@@ -32642,6 +32639,12 @@ void App::pan_prep(int64_t now, fx t)
     menu_bands(lm > 0);
 }
 
+bool App::qp1_ready() const
+{
+    return qp1_.built && (qp_band_ < 0 || qp_band_ >= qp1_.r.y1) &&
+           (pan_moving_ || pan_drag_ || (qp_run_.stage != 2 && peek_run_.stage != 2));
+}
+
 bool App::menu_view(int level) const
 {
     if (level)
@@ -32747,6 +32750,7 @@ void App::pan_ops(Frame& f, int64_t now, fx t)
         o->a = aq;
         o->sample = sq;
         o->level = lq;
+        o->version = lq ? qp1_gen_ : 0;
     }
     if (over)
         ring();
@@ -36650,7 +36654,7 @@ void App::home_rest_warm()
     constexpr uint16_t kFirst[] = {kLayerHomeMark, kLayerHomeRing};
     constexpr uint16_t kLast[] = {kLayerHomeHalo, kLayerHomeDisc, kLayerGlow, (uint16_t)(kLayerGlow + 1)};
     constexpr int kItemIds = layer_ids(LayerBlock::HomeItems).count;
-    constexpr uint16_t kPan[] = {kLayerMenu, kLayerMenu1, kLayerPanRing, kLayerMark, kLayerMark1};
+    constexpr uint16_t kPan[] = {kLayerMenu, kLayerMenu1, kLayerPanRing, kLayerMark, kLayerMark1, kLayerQp};
     uint16_t ids[std::size(kFirst) + kItemIds + 1 + std::size(kLast) + 2 + std::size(kPan)];
     int n = 0;
     if (on) {

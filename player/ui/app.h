@@ -3639,6 +3639,7 @@ private:
     bool front_copy(Canvas& c, int64_t now, int menu_a);
     void pan_prep(int64_t now, fx t);
     bool menu_view(int level) const;
+    bool qp1_ready() const;
     void pan_head(Frame& f);
     void pan_ops(Frame& f, int64_t now, fx t);
     void pan_compose(const Frame& f, const Surface& dst);
@@ -3822,18 +3823,16 @@ private:
     void pan_glow_ops(Frame& f);
     int gpu_pan_prep(int64_t now, fx t, Presenter& p);
     void gpu_pan_bands();
-    void gpu_pan_half();
     bool gpu_fill(int s, const MipView& v, int avail, int budget);
     bool gpu_put(int s, const MipView& v, const Rect* rs, int n, bool both);
     bool panel_put(Presenter& p, int64_t& budget);
-    int gpu_avail(int s) const;
-    int gpu_rest_rows(int s) const;
-    bool gpu_rest_ready(int s, bool l0 = true) const;
-    bool gpu_rest_held(int s) const;
+    int gpu_rest_rows() const;
+    bool gpu_rest_ready(bool l0 = true) const;
+    bool gpu_rest_held() const;
     bool ring_rest_owed() const;
     bool menu_l0_now() const;
     bool pan_ring_rest();
-    int gpu_held_slot() const;
+    bool gpu_held_slot() const;
     bool gpu_held_put();
     struct SliceFill {
         bool on = false;
@@ -5193,9 +5192,9 @@ private:
     int warm_line_ = -2;
     std::function<int64_t()> warm_clock_;
     MipLevel qp1_, menu1_, mark1_;
-    uint32_t menu1_gen_ = 1, pan_ring_gen_ = 1, mark_gen_ = 1;
+    uint32_t menu1_gen_ = 1, pan_ring_gen_ = 1, mark_gen_ = 1, qp1_gen_ = 1;
     DamageLog menu_log_[2];
-    MipLayer rm_;
+    MipLayer rm_, rq_;
     MipBlocks menu0_, qp0_;
     MipScratch mip_sc_;
     MipLayer lq_, lm_, lr_, lk_;

@@ -92,6 +92,7 @@ lib/cue.cpp
 lib/cue.h
 lib/fetchtab.cpp
 lib/fetchtab.h
+lib/flacseek.h
 lib/folders.cpp
 lib/folders.h
 lib/hold.h

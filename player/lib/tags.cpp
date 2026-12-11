@@ -12,6 +12,7 @@
 #include <unordered_map>
 
 #include "../audio/src/dsdrate.h"
+#include "flacseek.h"
 #include "index.h"
 #include "ogg.h"
 #include "util.h"
@@ -25,8 +26,6 @@ constexpr char kPictureKey[] = "METADATA_BLOCK_PICTURE=";
 constexpr size_t kPictureKeyLen = sizeof kPictureKey - 1;
 constexpr size_t kChapIdCap = 64, kTocCap = 64, kChapHead = 1024;
 constexpr uint64_t kSyncScan = 64 * 1024;
-constexpr uint64_t kFlacSeek = 64 * 1024;
-constexpr int kFlacId3Tags = 64;
 constexpr uint64_t kWvWalk = 4 * 1024 * 1024, kWvSub = 64 * 1024;
 
 const char* kGenres[] = {"Blues", "Classic Rock", "Country", "Dance", "Disco", "Funk", "Grunge", "Hip-Hop", "Jazz",
@@ -1083,24 +1082,6 @@ bool flac(const Reader& r, uint64_t start, Tags& t, Fields& id3, const ArtRef& i
     }
     finish(f, t);
     return true;
-}
-
-uint64_t flac_start(const Reader& r, uint64_t lo, uint64_t at)
-{
-    uint8_t h[4];
-    if (r.get(at, h, 4) && memcmp(h, "fLaC", 4) == 0)
-        return at;
-    lo = std::max(lo, at > kFlacSeek ? at - kFlacSeek : 0);
-    uint64_t hi = std::min(r.size, at + kFlacSeek);
-    if (lo + 8 > hi)
-        return at;
-    std::vector<uint8_t> w((size_t)(hi - lo));
-    if (!r.get(lo, w.data(), w.size()))
-        return at;
-    for (size_t i = 0; i + 8 <= w.size(); i++)
-        if (memcmp(&w[i], "fLaC", 4) == 0 && (w[i + 4] & 0x7F) == 0 && be24(&w[i + 5]) == 34)
-            return lo + i;
-    return at;
 }
 
 constexpr size_t kOggArtCap = 8u << 20;
@@ -2568,8 +2549,9 @@ bool parse(const Reader& r, Format fmt, Tags& t)
             last = start;
             start += n;
         }
+        auto get = [&r](uint64_t o, void* b, size_t n) { return r.get(o, b, n); };
         if (start)
-            start = flac_start(r, last + 10, start);
+            start = flac_start(get, r.size, last + 10, start);
         return flac(r, start, t, f, id3.art);
     }
     case Format::Mp3:

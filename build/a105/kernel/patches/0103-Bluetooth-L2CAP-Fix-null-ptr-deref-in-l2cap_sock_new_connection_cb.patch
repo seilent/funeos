@@ -1,0 +1,80 @@
+From 140b63cb46f2855ac4ec8fba2f1e974a9c2974e8 Mon Sep 17 00:00:00 2001
+From: Siwei Zhang <oss@fourdim.xyz>
+Date: Wed, 15 Apr 2026 16:49:59 -0400
+Subject: [PATCH] Bluetooth: L2CAP: Fix null-ptr-deref in
+ l2cap_sock_new_connection_cb()
+CVE: CVE-2026-45835, CVE-2026-90092
+Dropped: none
+Changes: the 5.10.y form of 0a120d961663; d4bfa78fd679 is folded in whole from its 6.1.y form bf61a65c6093 (no 5.10.y form exists): the test that the listener is still in BT_LISTEN under its socket lock, returning NULL as this tree's new_connection op returns a channel where 6.1.y's returns -EINVAL, so l2cap_connect answers L2CAP_CR_NO_MEM as for a full backlog, and lock_sock around the sk_state writes of l2cap_sock_state_change_cb and l2cap_sock_resume_cb, as no holder of an L2CAP socket's lock in this tree reaches l2cap_state_change or ops->resume (bind, listen, connect's wait, accept, getsockopt, setsockopt, sendmsg's wait, recvmsg, shutdown's wait, recv_cb, teardown_cb, ready_cb, defer_cb and new_connection_cb call no state change; l2cap_chan_connect and l2cap_chan_close run with it dropped), the order channel lock then socket lock that teardown_cb already takes
+Needs: 0102, whose l2cap_sock.c is the base (its resume_cb guard is the context of the resume_cb hunk)
+
+commit 0a120d96166301d7a95be75b52f843837dbd1219 upstream.
+commit d4bfa78fd67929b62b02013c107973e0c5b7aa9a upstream, folded in as 6.1.y bf61a65c6093.
+
+Add the same NULL guard already present in
+l2cap_sock_resume_cb() and l2cap_sock_ready_cb().
+
+Fixes: 80808e431e1e ("Bluetooth: Add l2cap_chan_ops abstraction")
+Cc: stable@kernel.org
+Signed-off-by: Siwei Zhang <oss@fourdim.xyz>
+Signed-off-by: Luiz Augusto von Dentz <luiz.von.dentz@intel.com>
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+---
+ net/bluetooth/l2cap_sock.c | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
+
+diff --git a/net/bluetooth/l2cap_sock.c b/net/bluetooth/l2cap_sock.c
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -1254,8 +1254,16 @@ static struct l2cap_chan *l2cap_sock_new
+ {
+ 	struct sock *sk, *parent = chan->data;
+ 
++	if (!parent)
++		return NULL;
++
+ 	lock_sock(parent);
+ 
++	if (parent->sk_state != BT_LISTEN) {
++		release_sock(parent);
++		return NULL;
++	}
++
+ 	/* Check for backlog size */
+ 	if (sk_acceptq_is_full(parent)) {
+ 		BT_DBG("backlog full %d", parent->sk_ack_backlog);
+@@ -1399,10 +1407,14 @@ static void l2cap_sock_state_change_cb(s
+ 	if (!sk)
+ 		return;
+ 
++	lock_sock(sk);
++
+ 	sk->sk_state = state;
+ 
+ 	if (err)
+ 		sk->sk_err = err;
++
++	release_sock(sk);
+ }
+ 
+ static struct sk_buff *l2cap_sock_alloc_skb_cb(struct l2cap_chan *chan,
+@@ -1475,6 +1487,8 @@ static void l2cap_sock_resume_cb(struct
+ 	if (!sk)
+ 		return;
+ 
++	lock_sock(sk);
++
+ 	if (test_and_clear_bit(FLAG_PENDING_SECURITY, &chan->flags)) {
+ 		sk->sk_state = BT_CONNECTED;
+ 		chan->state = BT_CONNECTED;
+@@ -1482,6 +1496,8 @@ static void l2cap_sock_resume_cb(struct
+ 
+ 	clear_bit(BT_SK_SUSPEND, &bt_sk(sk)->flags);
+ 	sk->sk_state_change(sk);
++
++	release_sock(sk);
+ }
+ 
+ static void l2cap_sock_set_shutdown_cb(struct l2cap_chan *chan)
+-- 
+2.34.1

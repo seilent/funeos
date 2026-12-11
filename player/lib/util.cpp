@@ -685,12 +685,14 @@ bool status_kbs(const std::string& proc, long& anon, long& swap)
 
 long statm_kb(const std::string& proc)
 {
-    FILE* f = fopen((proc + "/statm").c_str(), "r");
-    if (!f)
-        return -1;
-    long size, resident, shared;
-    int n = fscanf(f, "%ld %ld %ld", &size, &resident, &shared);
-    fclose(f);
+    char path[256];
+    long size = 0, resident = 0, shared = 0;
+    int n = 0;
+    snprintf(path, sizeof path, "%s/statm", proc.c_str());
+    each_line(path, [&](const char* line, size_t) {
+        n = sscanf(line, "%ld %ld %ld", &size, &resident, &shared);
+        return false;
+    });
     if (n != 3 || resident < shared)
         return -1;
     return (resident - shared) * (sysconf(_SC_PAGESIZE) / 1024);

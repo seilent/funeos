@@ -2554,16 +2554,41 @@ void blend_shifted(const SurfaceT<F, L>& layer, const SurfaceT<F, L>& dst, Rect 
     if (q.empty())
         return;
     int y0 = std::max(q.y0 + dy, 0), y1 = std::min(q.y1 + dy, dst.h), n = q.x1 - q.x0, k = alpha5(a);
+    if constexpr (std::is_same_v<F, R565>)
+        if (motion && a < 256 && !k)
+            return;
     for (int y = y0; y < y1; y++) {
         const T* s = layer.row(y - dy) + q.x0;
         T* d = dst.row(y) + q.x0;
         if (a >= 256)
             copy_px(d, s, n);
         else if constexpr (std::is_same_v<F, R565>) {
-            if (motion)
-                for (int i = 0; i < n; i++)
+            if (motion) {
+                PairMemo c;
+                int i = 0, miss = 0;
+                if (n > 0 && ((uintptr_t)d & 2)) {
+                    d[0] = lerp565(d[0], s[0], k);
+                    i = 1;
+                }
+                for (; i + 1 < n; i += 2) {
+                    uint32_t dw = *(const PixPair*)(d + i), sw = (uint32_t)s[i] | (uint32_t)s[i + 1] << 16;
+                    bool on = miss < 4;
+                    if (on && dw == c.d && sw == c.v) {
+                        *(PixPair*)(d + i) = c.r;
+                        miss = 0;
+                        continue;
+                    }
+                    uint32_t r = lerp565((uint16_t)dw, (uint16_t)sw, k) |
+                                 (uint32_t)lerp565((uint16_t)(dw >> 16), (uint16_t)(sw >> 16), k) << 16;
+                    if (on) {
+                        c = PairMemo{dw, sw, 0, r};
+                        miss++;
+                    }
+                    *(PixPair*)(d + i) = r;
+                }
+                if (i < n)
                     d[i] = lerp565(d[i], s[i], k);
-            else
+            } else
                 for (int i = 0; i < n; i++)
                     d[i] = blend565(d[i], s[i], a);
         } else

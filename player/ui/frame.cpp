@@ -294,7 +294,12 @@ struct HeldGroup {
 };
 
 FrameScratch::FrameScratch() = default;
-FrameScratch::~FrameScratch() = default;
+FrameScratch::~FrameScratch()
+{
+    for (CopySlot& s : copy_slots)
+        if (s.secret)
+            copy_wipe(s);
+}
 
 int frame_group_end(const Frame& f, int i, int i1)
 {
@@ -720,7 +725,8 @@ bool pane_rows(const Op& q, const LayerRef& l, Tgt& t, Rect c, Rect s, FrameScra
     Surface ls = l.s;
     ls.y0 += dy + l.oy;
     Rect b = Rect{s.x0 + x, s.y0 + dy, s.x1 + x, s.y1 + dy}.intersect(c);
-    bool rows = sc.row_k_px == t.s.px && sc.row_k.size() == (size_t)t.s.h && sc.row_g.size() == (size_t)t.s.h;
+    bool rows = !l.painted && sc.row_k_px == t.s.px && sc.row_k.size() == (size_t)t.s.h &&
+                sc.row_g.size() == (size_t)t.s.h;
     for (int y = b.y0; y < b.y1;) {
         bool g = rows && sc.row_k[(size_t)y] == 1;
         int e = y + 1;
@@ -820,6 +826,13 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
     if (opaque_fmt(l.fmt) && xf.angle == 0 && !xf.swivel && xf.scale == kOne && px_whole &&
         q.sample == Sample::Nearest) {
         Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
+        if (l.five && !l.keyed && l.fmt == LayerFmt::Opaque && l.mix >= 256 && q.a < 256 &&
+            xf.x + fx_int(l.ox) == 0 && !t.s.x0 && !t.s.y0) {
+            int dy = (xf.y >> kFxBits) + l.oy;
+            Rect p{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy};
+            blend_shifted(l.s, t.s, p.intersect(shift(c, 0, fx_int(-dy))), dy, q.a, true);
+            return true;
+        }
         if (!l.keyed && l.fmt == LayerFmt::Opaque && pane_rows(q, l, t, c, s, sc))
             return true;
         blend_scaled_rect(l.s, nullptr, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, kOne,
@@ -2224,8 +2237,8 @@ bool window_move(FrameScratch& sc, FrameScratch::Window& w, Rect s)
     return true;
 }
 
-bool window_quad(const Op& q, const PaintedExt& e, Tgt& t, Rect oc, Rect s, const FrameSources& src, FrameScratch& sc,
-                 Painted& out)
+bool window_quad(const Frame& f, bool first, const Op& q, const PaintedExt& e, Tgt& t, Rect oc, Rect s,
+                 const FrameSources& src, FrameScratch& sc, Painted& out)
 {
     if (!sc.windows_on || !window_kind(e))
         return false;
@@ -2256,9 +2269,13 @@ bool window_quad(const Op& q, const PaintedExt& e, Tgt& t, Rect oc, Rect s, cons
     }
     LayerRef lr{surface_of(window_px(sc, *w), w->r.x1 - w->r.x0, w->n), window_mask(sc, *w), 0,
                 w->opaque ? LayerFmt::Opaque : LayerFmt::Masked, w->r.x0, w->y0};
+    lr.keyed = false;
+    lr.five = e.five;
+    lr.painted = true;
     Op p = q;
     p.src = s;
-    quad_px(p, lr, t, oc, tone_of(p, sc));
+    if (!w->opaque || !run_quad(f, first, p, lr, t, oc, sc))
+        quad_px(p, lr, t, oc, tone_of(p, sc));
     if (w->drawn != sc.win_frame) {
         w->drawn = sc.win_frame;
         sc.win_held++;
@@ -2266,13 +2283,13 @@ bool window_quad(const Op& q, const PaintedExt& e, Tgt& t, Rect oc, Rect s, cons
     return true;
 }
 
-Painted painted_quad(const Op& q, const PaintedExt& e, Tgt& t, Rect oc, const FrameSources& src, FrameScratch& sc,
-                     bool& held)
+Painted painted_quad(const Frame& f, bool first, const Op& q, const PaintedExt& e, Tgt& t, Rect oc,
+                     const FrameSources& src, FrameScratch& sc, bool& held)
 {
     Rect s = q.src.intersect(e.r);
     if (s.empty() || q.a <= 0)
         return Painted::Done;
-    if (Painted w = Painted::Done; window_quad(q, e, t, oc, s, src, sc, w)) {
+    if (Painted w = Painted::Done; window_quad(f, first, q, e, t, oc, s, src, sc, w)) {
         held = true;
         return w;
     }
@@ -2280,8 +2297,9 @@ Painted painted_quad(const Op& q, const PaintedExt& e, Tgt& t, Rect oc, const Fr
     if (composed && sampled(q, s).intersect(oc).intersect(t.clip).intersect(t.s.rect()).empty())
         return Painted::Done;
     if (sc.twin_ref || composed) {
+        bool kept = composed && e.copy && sc.copies;
         Rect a = s;
-        if (px_translate(q.xf)) {
+        if (px_translate(q.xf) && !kept) {
             int ox = fx_round(q.xf.x), oy = fx_round(q.xf.y);
             Rect v =
                 Rect{s.x0 + ox, s.y0 + oy, s.x1 + ox, s.y1 + oy}.intersect(oc).intersect(t.clip).intersect(t.s.rect());
@@ -2290,15 +2308,65 @@ Painted painted_quad(const Op& q, const PaintedExt& e, Tgt& t, Rect oc, const Fr
             a = Rect{composed ? s.x0 : v.x0 - ox, v.y0 - oy, composed ? s.x1 : v.x1 - ox, v.y1 - oy};
         }
         int w = a.x1 - a.x0, h = a.y1 - a.y0;
-        sc.quad.px.assign((size_t)w * h, Pix{});
-        sc.quad.m.assign((size_t)w * h, 0);
-        Surface ts = surface_of(sc.quad.px.data(), w, h);
-        Canvas c(ts, sc.quad.m.data());
-        Painted r = src.content(q.layer, q.version, c, -a.x0, -a.y0, 256);
-        LayerRef lr{ts, sc.quad.m.data(), 0, LayerFmt::Masked, a.x0, a.y0};
+        FrameScratch::CopySlot* cs = kept ? &sc.copy_slot(q.layer, q.id) : nullptr;
+        bool opaque = cs && e.opaque;
+        FrameScratch::CopyKey k{q.layer, q.id, q.version, e.gen, e.epoch, -1, 0, 0, a};
+        std::vector<Pix>& px = cs ? cs->px : sc.quad.px;
+        std::vector<uint8_t>& m = cs ? cs->m : sc.quad.m;
+        Painted r = Painted::Done;
+        bool hit = cs && cs->ok && cs->key == k;
+        Rect d;
+        bool take = !hit && opaque && same_rect(cs->whole, e.r) && cs->key.gen == e.gen && cs->key.epoch == e.epoch &&
+                    (cs->key.version == q.version || src.damage(q.layer, cs->key.version, q.version, d));
+        if (cs)
+            cs->used = sc.frames;
+        if (take && cs->key.version != q.version) {
+            Canvas c(surface_of(px.data(), e.r.x1 - e.r.x0, e.r.y1 - e.r.y0));
+            c.set_clip(Rect{d.x0 - e.r.x0, d.y0 - e.r.y0, d.x1 - e.r.x0, d.y1 - e.r.y0});
+            take = c.clip().empty() || src.content(q.layer, q.version, c, -e.r.x0, -e.r.y0, 256) == Painted::Done;
+            if (take) {
+                cs->key.version = q.version;
+                cs->refills++;
+            }
+        } else if (hit || take) {
+            cs->hits++;
+        }
+        if (!hit && !take) {
+            size_t n = (size_t)w * h;
+            if (cs) {
+                if (cs->secret) {
+                    zero_vec(cs->under);
+                    if (n > px.capacity())
+                        zero_vec(px);
+                    if (n > m.capacity())
+                        zero_vec(m);
+                }
+                std::vector<Pix>().swap(cs->under);
+            }
+            px.assign(n, Pix{});
+            m.assign(opaque ? 0 : n, 0);
+            Canvas c(surface_of(px.data(), w, h), opaque ? nullptr : m.data());
+            r = src.content(q.layer, q.version, c, -a.x0, -a.y0, 256);
+        }
+        if (cs && !hit && !take) {
+            cs->builds++;
+            cs->key = k;
+            cs->ok = r == Painted::Done;
+            cs->owing = r == Painted::Owed;
+            cs->whole = Rect{};
+        }
+        if (cs && !hit)
+            cs->secret = cs->secret || e.secret;
+        Rect pr = take ? e.r : a;
+        LayerRef lr{surface_of(px.data(), pr.x1 - pr.x0, pr.y1 - pr.y0), opaque ? nullptr : m.data(), 0,
+                    opaque ? LayerFmt::Opaque : LayerFmt::Masked, pr.x0, pr.y0};
+        lr.keyed = false;
+        lr.five = e.five;
+        lr.painted = true;
         Op p = q;
         p.src = a;
-        quad_px(p, lr, t, oc, tone_of(p, sc));
+        if (!opaque || !run_quad(f, first, p, lr, t, oc, sc))
+            quad_px(p, lr, t, oc, tone_of(p, sc));
         return r;
     }
     int ox = fx_round(q.xf.x), oy = fx_round(q.xf.y);
@@ -2316,49 +2384,71 @@ Painted painted_quad(const Op& q, const PaintedExt& e, Tgt& t, Rect oc, const Fr
         return src.content(q.layer, q.version, c, ox, oy, q.a);
     }
     Rect cr = c.clip();
-    FrameScratch::CopyKey k{q.layer, e.version, e.gen, e.epoch, q.a, ox, oy, cr};
-    size_t n = (size_t)(cr.x1 - cr.x0) * (size_t)(cr.y1 - cr.y0);
-    bool same = sc.copy_ok && sc.copy_key == k;
+    FrameScratch::CopyKey k{q.layer, q.id, e.version, e.gen, e.epoch, q.a, ox, oy, cr};
+    FrameScratch::CopySlot& cs = sc.copy_slot(q.layer, q.id);
+    cs.used = sc.frames;
+    bool same = cs.ok && cs.key == k, opaque = e.opaque && q.a >= 256;
     if (same) {
         size_t at = 0;
         bool under = true;
-        rect_rows(t.s, cr, [&](Pix* p, int w) {
-            under = under && std::equal(p, p + w, sc.copy_under.begin() + (std::ptrdiff_t)at);
-            at += (size_t)w;
-        });
-        if (under) {
-            at = 0;
+        if (!opaque)
             rect_rows(t.s, cr, [&](Pix* p, int w) {
-                std::copy_n(sc.copy_px.begin() + (std::ptrdiff_t)at, w, p);
+                under = under && std::equal(p, p + w, cs.under.begin() + (std::ptrdiff_t)at);
                 at += (size_t)w;
             });
-            sc.copy_hits++;
+        if (under) {
+            Rect hr = cs.whole.empty() ? cr : cs.whole;
+            size_t hw = (size_t)(hr.x1 - hr.x0);
+            at = (size_t)(cr.y0 - hr.y0) * hw + (size_t)(cr.x0 - hr.x0);
+            rect_rows(t.s, cr, [&](Pix* p, int w) {
+                std::copy_n(cs.px.begin() + (std::ptrdiff_t)at, w, p);
+                at += hw;
+            });
+            cs.hits++;
             src.kept(q.layer, q.version);
             return Painted::Done;
         }
-        sc.copy_redraws++;
-    } else if (sc.copy_owing && sc.copy_key == k) {
-        sc.copy_refills++;
+        cs.redraws++;
+    } else if (cs.owing && cs.key == k) {
+        cs.refills++;
     } else {
-        sc.copy_builds++;
+        cs.builds++;
     }
-    sc.copy_under.resize(n);
-    sc.copy_px.resize(n);
+    Rect d;
+    bool whole = opaque && !ox && !oy &&
+                 (covers(cr, e.r) || (same_rect(cs.whole, e.r) && cs.key.gen == e.gen && cs.key.epoch == e.epoch &&
+                                      (cs.key.version == e.version ||
+                                       (src.damage(q.layer, cs.key.version, e.version, d) && covers(cr, d)))));
+    Rect pr = whole ? e.r : cr;
+    size_t pw = (size_t)(pr.x1 - pr.x0), n = pw * (size_t)(pr.y1 - pr.y0);
+    if (cs.secret) {
+        zero_vec(cs.m);
+        if (n > cs.under.capacity())
+            zero_vec(cs.under);
+        if (n > cs.px.capacity())
+            zero_vec(cs.px);
+    }
+    std::vector<uint8_t>().swap(cs.m);
+    cs.under.resize(opaque ? 0 : n);
+    cs.px.resize(n);
     size_t at = 0;
-    rect_rows(t.s, cr, [&](Pix* p, int w) {
-        std::copy_n(p, w, sc.copy_under.begin() + (std::ptrdiff_t)at);
-        at += (size_t)w;
-    });
-    Painted r = src.content(q.layer, q.version, c, ox, oy, q.a);
-    at = 0;
-    if (r == Painted::Done)
+    if (!opaque)
         rect_rows(t.s, cr, [&](Pix* p, int w) {
-            std::copy_n(p, w, sc.copy_px.begin() + (std::ptrdiff_t)at);
+            std::copy_n(p, w, cs.under.begin() + (std::ptrdiff_t)at);
             at += (size_t)w;
         });
-    sc.copy_key = k;
-    sc.copy_ok = r == Painted::Done;
-    sc.copy_owing = r == Painted::Owed;
+    Painted r = src.content(q.layer, q.version, c, ox, oy, q.a);
+    at = (size_t)(cr.y0 - pr.y0) * pw + (size_t)(cr.x0 - pr.x0);
+    if (r == Painted::Done)
+        rect_rows(t.s, cr, [&](Pix* p, int w) {
+            std::copy_n(p, w, cs.px.begin() + (std::ptrdiff_t)at);
+            at += pw;
+        });
+    cs.key = k;
+    cs.ok = r == Painted::Done;
+    cs.owing = r == Painted::Owed;
+    cs.secret = cs.secret || e.secret;
+    cs.whole = whole && cs.ok ? e.r : Rect{};
     return r;
 }
 
@@ -2788,8 +2878,9 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             if (!src.layer(o.layer, lr)) {
                 prof::Scope pp(prof::FramePainted);
                 bool held = false;
-                Painted r =
-                    src.extent_at(o.layer, o.version, e) ? painted_quad(q, e, t, oc, src, sc, held) : Painted::Gone;
+                Painted r = src.extent_at(o.layer, o.version, e)
+                                ? painted_quad(f, i == first, q, e, t, oc, src, sc, held)
+                                : Painted::Gone;
                 ok = ok && r == Painted::Done &&
                      (held || sc.twin_ref || (e.overlap && q.a < 256) || px_translate(q.xf));
                 if (r == Painted::Owed)
@@ -3040,7 +3131,8 @@ Painted window_paint(FrameScratch& sc, FrameScratch::Window& w, const FrameSourc
     size_t off = (size_t)(w.p0 - w.y0) * (size_t)width, n = (size_t)done * (size_t)width;
     Pix* px = window_px(sc, w) + off;
     uint8_t* m = window_mask(sc, w);
-    std::fill_n(px, n, Pix{});
+    if (!w.opaque)
+        std::fill_n(px, n, Pix{});
     if (m) {
         m += off;
         std::fill_n(m, n, 0);
@@ -3146,7 +3238,13 @@ size_t FrameScratch::bytes() const
     return n;
 }
 
-size_t FrameScratch::kept_bytes() const { return (copy_px.capacity() + copy_under.capacity()) * sizeof(Pix); }
+size_t FrameScratch::kept_bytes() const
+{
+    size_t n = 0;
+    for (const CopySlot& s : copy_slots)
+        n += (s.px.capacity() + s.under.capacity()) * sizeof(Pix) + s.m.capacity();
+    return n;
+}
 
 void FrameScratch::release()
 {
@@ -3158,9 +3256,15 @@ void FrameScratch::release()
     drop_pages(twin.m);
     drop_pages(quad.px);
     drop_pages(quad.m);
-    std::vector<Pix>().swap(copy_px);
-    std::vector<Pix>().swap(copy_under);
-    copy_ok = copy_owing = false;
+    for (CopySlot& s : copy_slots) {
+        CopyKey k;
+        k.layer = s.key.layer;
+        k.op = s.key.op;
+        if (s.secret)
+            copy_wipe(s);
+        s = CopySlot{};
+        s.key = k;
+    }
     win_dropped += (uint32_t)windows.size();
     std::vector<Window>().swap(windows);
     held.reset();
@@ -3217,8 +3321,11 @@ template <class F> void FrameScratch::each_vec(F&& f)
     f(twin.m);
     f(quad.px);
     f(quad.m);
-    f(copy_px);
-    f(copy_under);
+    for (CopySlot& s : copy_slots) {
+        f(s.px);
+        f(s.under);
+        f(s.m);
+    }
     for (KeptRows& k : rows)
         f(k.rows);
     for (KeptTurn& k : turns)
@@ -3855,6 +3962,33 @@ void FrameScratch::drop_scrim()
 }
 
 void FrameScratch::drop_flat() { flat.reset(); }
+
+FrameScratch::CopySlot& FrameScratch::copy_slot(uint16_t layer, uint16_t op)
+{
+    CopySlot* pick = nullptr;
+    for (CopySlot& s : copy_slots) {
+        if (s.key.layer == layer && s.key.op == op)
+            return s;
+        if (!pick || (pick->key.layer && (!s.key.layer || (int32_t)(s.used - pick->used) < 0)))
+            pick = &s;
+    }
+    if (pick->secret)
+        copy_wipe(*pick);
+    pick->key = CopyKey{};
+    pick->key.layer = layer;
+    pick->key.op = op;
+    pick->ok = pick->owing = pick->secret = false;
+    pick->whole = Rect{};
+    pick->builds = pick->refills = pick->redraws = pick->hits = 0;
+    return *pick;
+}
+
+void FrameScratch::copy_wipe(CopySlot& s)
+{
+    zero_vec(s.px);
+    zero_vec(s.under);
+    zero_vec(s.m);
+}
 
 void FrameScratch::drop_mv()
 {

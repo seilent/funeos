@@ -184,7 +184,7 @@ struct LayerRef {
     uint32_t under = 0;
     int16_t mix = 256;
     const CoverRuns* runs = nullptr;
-    bool dither = false, second = false, flat = false;
+    bool dither = false, second = false, flat = false, five = false, painted = false;
     LayerBind bind = LayerBind::None;
     bool over = false;
     uint8_t level = 0;
@@ -252,7 +252,7 @@ struct PaintedExt {
     Rect r;
     uint32_t version = 0, gen = 0;
     bool copy = false, overlap = false, keyed = false, opaque = false, hold = false, resident = false;
-    bool nowindow = false, pieces = false, stamp_move = false, secret = false, wiped = false;
+    bool nowindow = false, pieces = false, stamp_move = false, secret = false, wiped = false, five = false;
     uint32_t epoch = 0;
     PaintedBind bind = PaintedBind::None;
     PaintedFmt fmt = PaintedFmt::Premul;
@@ -369,16 +369,25 @@ struct FrameScratch {
         }
     };
     struct CopyKey {
-        uint16_t layer = 0;
+        uint16_t layer = 0, op = 0;
         uint32_t version = 0, gen = 0, epoch = 0;
         int a = 0, ox = 0, oy = 0;
         Rect r;
 
         bool operator==(const CopyKey& o) const
         {
-            return layer == o.layer && version == o.version && gen == o.gen && epoch == o.epoch && a == o.a &&
-                   ox == o.ox && oy == o.oy && r.x0 == o.r.x0 && r.y0 == o.r.y0 && r.x1 == o.r.x1 && r.y1 == o.r.y1;
+            return layer == o.layer && op == o.op && version == o.version && gen == o.gen && epoch == o.epoch &&
+                   a == o.a && ox == o.ox && oy == o.oy && r.x0 == o.r.x0 && r.y0 == o.r.y0 && r.x1 == o.r.x1 &&
+                   r.y1 == o.r.y1;
         }
+    };
+    struct CopySlot {
+        CopyKey key;
+        std::vector<Pix> px, under;
+        std::vector<uint8_t> m;
+        Rect whole;
+        uint32_t used = 0, builds = 0, refills = 0, redraws = 0, hits = 0;
+        bool ok = false, owing = false, secret = false;
     };
     struct Table {
         std::unique_ptr<FrameInk> t;
@@ -415,7 +424,7 @@ struct FrameScratch {
         uint32_t takes = 0;
         bool ok = false;
     };
-    static constexpr size_t kTables = 4, kStale = 64, kKeptRows = 4, kKeptTurns = 16;
+    static constexpr size_t kTables = 4, kStale = 64, kKeptRows = 4, kKeptTurns = 16, kCopySlots = 8;
     static constexpr int kPlanes = 3, kOwnPlace = kPlanes;
     Level lv[kFrameDepth];
     KeptRows rows[kKeptRows];
@@ -431,7 +440,7 @@ struct FrameScratch {
     uint32_t scrim_ver = 0, scrim_gen = 0, scrim_seen_ver = 0, scrim_seen_gen = 0;
     bool scrim_used = false, pan_said = false;
     uint32_t row_builds = 0, turn_builds = 0, map_builds = 0, scrim_builds = 0, scrim_hits = 0, flat_builds = 0;
-    uint32_t copy_builds = 0, copy_refills = 0, copy_redraws = 0, copy_hits = 0, copy_direct = 0, inplace = 0;
+    uint32_t copy_direct = 0, inplace = 0;
     uint32_t scrim_rows_direct = 0, scrim_rows_built = 0, scrim_rows_copied = 0, scrim_runs = 0, scrim_spans = 0,
              scrim_gaps = 0;
     std::vector<Table> tables;
@@ -477,10 +486,8 @@ struct FrameScratch {
     MapsTally maps;
     bool tally = false, zeros = false, split = true, prefetch = board::kWarpPrefetch, row_walk = board::kWarpRowWalk;
     Level twin, quad;
-    std::vector<Pix> copy_px, copy_under;
     bool twin_ref = false;
-    CopyKey copy_key;
-    bool copy_ok = false, copy_owing = false;
+    CopySlot copy_slots[kCopySlots];
     std::bitset<Frame::kOps> owed;
     std::unique_ptr<HeldGroup> held;
     FramePlane lent[kPlanes], comp_last;
@@ -505,6 +512,18 @@ struct FrameScratch {
     void drop_scrim();
     void drop_flat();
     void drop_mv();
+    CopySlot& copy_slot(uint16_t layer, uint16_t op);
+    static void copy_wipe(CopySlot& s);
+    template <class F> void copy_drop(uint16_t layer, F&& said)
+    {
+        for (CopySlot& s : copy_slots)
+            if (s.key.layer == layer) {
+                said(s);
+                if (s.secret)
+                    copy_wipe(s);
+                s = CopySlot{};
+            }
+    }
     bool lend(FramePlane level, FramePlane composite, FramePlane menu = {});
     Rect held_owed() const;
     void take_written(bool& level, bool& composite, bool& menu);

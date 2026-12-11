@@ -26894,6 +26894,7 @@ void App::tick_at(int64_t now)
     prep_tick();
     home_rest_warm();
     kbd_warm();
+    over_copy_drop();
     fonts_.begin_frame(kGlyphCap);
     lend_planes();
     rt.spare = rest_tick_ ? band_spare() : 0;
@@ -42273,7 +42274,7 @@ bool App::OverSrc::extent(uint16_t id, PaintedExt& e) const
         e.r = {0, 0, kPortraitW, app->over_ == Over::Keyboard ? app->menu_.bottom_px() : px(app->surface_bottom())};
         e.version = k->keys_seq();
         e.bind = PaintedBind::Twin;
-        e.opaque = e.hold = e.overlap = true;
+        e.opaque = e.hold = e.overlap = e.copy = e.five = true;
         e.secret = k->secret_text() || app->keys_wipe_ || app->keys_secret_;
         e.nowindow = e.secret;
         e.wiped = app->keys_wipe_;
@@ -42360,6 +42361,18 @@ void App::kbd_warm()
     backend_.warm_layers(WarmBy::Fan, owner, &over_src_, ids + at, n - at);
     if (!on)
         kbd_prep_ = Keyboard();
+}
+
+void App::over_copy_drop()
+{
+    auto said = [](const FrameScratch::CopySlot& s) {
+        log_info("funeos: frame copy layer %u op %u dropped: builds %u, refills %u, redraws %u, hits %u\n",
+                 (unsigned)s.key.layer, (unsigned)s.key.op, s.builds, s.refills, s.redraws, s.hits);
+    };
+    if (over_ == Over::None)
+        backend_.scratch().copy_drop(kOvPage, said);
+    if (over_ != Over::Keyboard)
+        backend_.scratch().copy_drop(kOvKeys, said);
 }
 
 void App::kbd_step()

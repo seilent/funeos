@@ -3127,6 +3127,7 @@ private:
     void home_rest_warm();
     void kbd_warm();
     void keys_cover();
+    void over_copy_drop();
     void kbd_step();
     Keyboard* keypad();
     bool keys_whole() const;

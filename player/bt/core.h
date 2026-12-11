@@ -217,6 +217,8 @@ public:
                   uint32_t passkey = 0);
     void on_key(const std::string& address, bool stored, int64_t now);
     void on_auth_failed(const std::string& address);
+    void on_link_down(const std::string& address);
+    bool key_idle() const;
     void key_lost(int64_t now);
     void on_profile(uint32_t token, const std::string& method, const std::string& device, int fd, int64_t now);
     void set_companion(bool on, const std::string& phone, int64_t now);

@@ -23,6 +23,8 @@ const uint16_t kEvNewLinkKey = 0x0009;
 const uint16_t kNewLinkKeyLen = 26;
 const uint16_t kEvAuthFailed = 0x0011;
 const uint16_t kAuthFailedLen = 8;
+const uint16_t kEvDisconnected = 0x000C;
+const uint16_t kDisconnectedLen = 8;
 const uint16_t kIndex = 0;
 const int kStatusBusy = 0x0a;
 
@@ -78,6 +80,19 @@ bool bt_mgmt_failed(const uint8_t* p, size_t n, std::string& address)
     return true;
 }
 
+bool bt_mgmt_down(const uint8_t* p, size_t n, std::string& address)
+{
+    if (n < size_t(6 + kDisconnectedLen))
+        return false;
+    uint16_t ev = le16(p), len = le16(p + 4);
+    if (ev != kEvDisconnected || le16(p + 2) != kIndex || len < kDisconnectedLen || n < size_t(6 + len))
+        return false;
+    char a[18];
+    snprintf(a, sizeof a, "%02X:%02X:%02X:%02X:%02X:%02X", p[11], p[10], p[9], p[8], p[7], p[6]);
+    address = a;
+    return true;
+}
+
 bool BtMgmt::open()
 {
     if (fd_ >= 0)
@@ -85,7 +100,9 @@ bool BtMgmt::open()
     int s = socket(kAfBluetooth, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK, kProtoHci);
     if (s < 0) {
         int e = errno;
-        printf("funeos: bluetooth mgmt socket failed: %s\n", strerror(e));
+        if (failed_ != e)
+            printf("funeos: bluetooth mgmt socket failed: %s\n", strerror(e));
+        failed_ = e;
         errno = e;
         return false;
     }
@@ -96,11 +113,14 @@ bool BtMgmt::open()
     if (bind(s, (sockaddr*)&a, sizeof a) < 0) {
         int e = errno;
         ::close(s);
-        printf("funeos: bluetooth mgmt socket failed: %s\n", strerror(e));
+        if (failed_ != e)
+            printf("funeos: bluetooth mgmt socket failed: %s\n", strerror(e));
+        failed_ = e;
         errno = e;
         return false;
     }
     fd_ = s;
+    failed_ = 0;
     return true;
 }
 
@@ -154,6 +174,11 @@ void BtMgmt::read(int64_t now, std::vector<BtMgmtKey>& keys)
         }
         if (bt_mgmt_failed(b, (size_t)n, k.address)) {
             k.failed = true;
+            keys.push_back(k);
+            continue;
+        }
+        if (bt_mgmt_down(b, (size_t)n, k.address)) {
+            k.down = true;
             keys.push_back(k);
             continue;
         }

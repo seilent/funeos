@@ -4377,6 +4377,22 @@ void BtCore::on_auth_failed(const std::string& address)
     log_info("funeos: bluetooth pairing of %s failed before its key\n", bt_masked(address).c_str());
 }
 
+void BtCore::on_link_down(const std::string& address)
+{
+    const BtDevice* r = repair_.dev.empty() ? nullptr : dev(repair_.dev);
+    if (r && r->address == address)
+        repair_end(true, "link dropped");
+    const BtDevice* d = dev(m_.bonding);
+    if (bond_link_ < 0 || !d || d->address != address)
+        return;
+    bond_link_ = -1;
+    log_info("funeos: bluetooth link of bonding %s down\n", bt_masked(address).c_str());
+    if (d->paired)
+        return;
+    post(BtEvent::PairFailed, m_.bonding);
+    end_bonding();
+}
+
 void BtCore::key_unkept(BtDevice& d)
 {
     printf("funeos: bluetooth key for %s not stored, link refused\n", bt_masked(d.address).c_str());
@@ -4409,10 +4425,17 @@ void BtCore::window_refused(BtWindow w)
     dirty_ = true;
 }
 
+bool BtCore::key_idle() const
+{
+    return m_.window == BtWindow::None && m_.bonding.empty() && !cpair_.open && repair_.dev.empty();
+}
+
 void BtCore::key_lost(int64_t now)
 {
     if (!keys_)
         return;
+    if (!repair_.token)
+        repair_.own = false;
     printf("funeos: bluetooth key watch lost, pairing ended\n");
     if (m_.window != BtWindow::None)
         window_refused(m_.window);
@@ -4474,7 +4497,7 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
             rx_lost(d, now);
             unkept_.erase(d.path);
             if (d.path == repair_.dev)
-                repair_end(true, "link dropped");
+                repair_end(false, "link dropped");
         }
         d.connected_at = -1;
         d.by_run = d.by_call = false;

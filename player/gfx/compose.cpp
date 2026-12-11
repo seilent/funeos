@@ -324,6 +324,7 @@ bool group_mask(const uint8_t* m, int x, int lw, bool aligned)
     return false;
 }
 
+[[gnu::section(".saverstart.ink_span")]]
 void ink_span(const uint8_t* m, int a, int b, int& f0, int& f1)
 {
     while (a < b && !m[a] && ((uintptr_t)(m + a) & 3))
@@ -3651,6 +3652,7 @@ GroundRunCount run565(const SurfaceT<R565, Rows>& dst, Rect c, const GroundRunT<
         Split5 f5{alpha5(a2)};
         SplitJoin sj{f5, Split5{wb >> 3}, k.m, b.mx};
         int sy0 = -1, f0 = 0, f1 = 0, h0 = -1, h1 = -1, j0 = xb, j1 = xb;
+        int e0 = 0, e1 = 0, t0 = -1, t1 = -1, ia = xb, ib = xb;
         out.joined = xa < xb && ya < yb ? (uint32_t)(yb - ya) : 0;
         for (int y = c.y0; y < c.y1; y++) {
             uint16_t* d = dst.row(y);
@@ -3664,6 +3666,7 @@ GroundRunCount run565(const SurfaceT<R565, Rows>& dst, Rect c, const GroundRunT<
             sj.m = band->mask + band->s.row_at(sy);
             if (sy != sy0) {
                 solid_span(sj.m, bs.x0, bs.x1, f0, f1);
+                ink_span(sj.m, bs.x0, bs.x1, e0, e1);
                 sy0 = sy;
             }
             if (f0 != h0 || f1 != h1) {
@@ -3671,9 +3674,14 @@ GroundRunCount run565(const SurfaceT<R565, Rows>& dst, Rect c, const GroundRunT<
                 h0 = f0;
                 h1 = f1;
             }
-            split_seg(d, p, q, c.x0, xa, f5);
-            split_join(d, p, q, xa, xb, j0, j1, sj, b.mp);
-            split_seg(d, p, q, xb, c.x1, f5);
+            if (e0 != t0 || e1 != t1) {
+                ib = map_range(band->map_x, xa, xb, e0, e1, ia);
+                t0 = e0;
+                t1 = e1;
+            }
+            split_seg(d, p, q, c.x0, ia, f5);
+            split_join(d, p, q, ia, ib, j0, j1, sj, b.mp);
+            split_seg(d, p, q, ib, c.x1, f5);
         }
         return out;
     }

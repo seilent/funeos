@@ -38755,11 +38755,12 @@ void App::move_ops(Frame& f, int64_t at)
         int bottom = m.arrive_kind == MorphSide::Kind::Row
                          ? m.row_bottom
                          : fx_round(fx_lerp(fx_int(kPortraitH), y + fx_mul(hext, s), header_end ? p : kOne - p));
-        if (header_end && pva > 0) {
-            fx ps = v.at(Part::Pivots, Prop::S, at), oy = v.at(Part::Pivots, Prop::PY, at);
-            bottom = std::min(bottom, fx_round(oy + fx_mul(fx_int(m.pivrow_y) - oy, ps)));
-        } else if (header_end && !pivrow && v.at(Part::Pivots, Prop::A, at) > 0) {
-            bottom = std::min(bottom, std_px(tok::pivotTop) + fx_round(v.at(Part::Pivots, Prop::Y, at)));
+        if (header_end && !pivrow && v.at(Part::Pivots, Prop::A, at) > 0) {
+            int on_top = 0, off_top = 0, low = 0;
+            fonts_.ink_rows(role::pivotActive.std_style(), "O", on_top, low);
+            fonts_.ink_rows(role::pivotInactive.std_style(), "O", off_top, low);
+            int ink = std_px(tok::page_pivotBaseline) + std::min(on_top, off_top) + fx_floor(-std_to_px(kOne));
+            bottom = std::min(bottom, ink + fx_round(v.at(Part::Pivots, Prop::Y, at)));
         }
         int wa = alpha256(fx_mul(m.word_look, v.at(Part::Word, Prop::A, at)));
         mv_.arrive_sprite = wa > 0 && sprite(kMoveWord, kMvWord, m.word, m.word_st, s, x, y, wa, m.morph_path, bottom);

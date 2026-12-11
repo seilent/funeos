@@ -563,8 +563,8 @@ public:
     uint32_t link_sigs() const { return link_sigs_; }
     std::shared_ptr<const Snapshot> link_library() const;
     LinkQpSig link_qp_sig() const;
-    PlayLog* link_play_log() const { return playlog_; }
-    CardLog* link_card_log() const { return cardlog_; }
+    PlayLog* link_play_log() const { return playlog_ && playlog_->id() ? playlog_ : nullptr; }
+    CardLog* link_card_log() const { return cardlog_ && cardlog_->store().id() ? cardlog_ : nullptr; }
     bool link_card_key(std::string& key) const;
     void link_card_read();
     void link_comp(const std::string& device, uint8_t comp);
@@ -4707,7 +4707,7 @@ private:
     PlayTracker tracker_;
     uint32_t carry_gen_ = 0, carry_peer_ = 0, carry_play_ = 0;
     RxPlays rx_plays_;
-    SvcPlays svc_plays_{svc_boot_hash()};
+    SvcPlays svc_plays_;
     mutable GenreCache genre_cache_;
     std::function<int64_t()> boot_;
     Favorites* favs_ = nullptr;

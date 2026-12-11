@@ -5445,6 +5445,10 @@ void App::write_play(PlayEntry& e, int64_t boot, bool rx)
     if (card)
         e.card = base_of(card_dir_);
     uint32_t seq = log->append(e);
+    if (!seq) {
+        log_info("funeos: %splay past the rule, %s off, not logged\n", from, card ? "card log" : "play log");
+        return;
+    }
     log_info("funeos: %s%s %u: %s, %u of %u ms%s%s\n", from, card ? "card log" : "play log", seq, e.title.c_str(),
              e.played_ms, e.dur_ms, e.timed ? "" : ", no clock", e.live_seen ? ", live seen" : "");
 }

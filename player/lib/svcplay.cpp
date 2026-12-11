@@ -1,9 +1,8 @@
 #include "svcplay.h"
 
 #include <algorithm>
-#include <cinttypes>
+#include <cerrno>
 #include <cstdio>
-#include <ctime>
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -17,42 +16,33 @@ uint32_t ms32(int64_t v) { return (uint32_t)std::clamp<int64_t>(v, 0, UINT32_MAX
 
 }
 
-uint64_t svc_boot_hash(const std::string& path)
+bool svc_boot_hash(uint64_t& out, const std::string& path)
 {
     int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0)
-        return 0;
+        return false;
     char b[64];
     ssize_t n = ::read(fd, b, sizeof b);
+    int e = n < 0 ? errno : 0;
     ::close(fd);
+    errno = e;
     std::string id = n > 0 ? trim(std::string_view(b, (size_t)n)) : std::string();
     if (id.empty())
-        return 0;
+        return false;
     uint64_t h = hash64(id);
-    return h ? h : 1;
+    out = h ? h : 1;
+    return true;
 }
 
-std::string svc_play_id(uint64_t boot, uint32_t seq)
+bool svc_play_id(std::string& out)
 {
-    uint8_t b[16] = {};
-    int fd = ::open("/dev/urandom", O_RDONLY | O_CLOEXEC);
-    if (fd >= 0) {
-        ssize_t n = ::read(fd, b, sizeof b);
-        (void)n;
-        ::close(fd);
-    }
-    timespec t{};
-    clock_gettime(CLOCK_BOOTTIME, &t);
-    char s[48];
-    snprintf(s, sizeof s, "%016" PRIx64 "%016" PRIx64 "%08" PRIx32, boot,
-             (uint64_t)((uint64_t)t.tv_sec * 1000000000u + (uint64_t)t.tv_nsec), seq);
-    uint64_t h[2] = {hash64(s), 0};
-    h[1] = hash64(s, h[0]);
-    for (int i = 0; i < 16; i++)
-        b[i] ^= (uint8_t)(h[i / 8] >> (8 * (i % 8)));
+    uint8_t b[16];
+    if (!urandom_read(b, sizeof b))
+        return false;
     b[6] = (uint8_t)((b[6] & 0x0f) | 0x40);
     b[8] = (uint8_t)((b[8] & 0x3f) | 0x80);
-    return std::string((const char*)b, sizeof b);
+    out.assign((const char*)b, sizeof b);
+    return true;
 }
 
 std::string SvcPlays::token(const std::string& id, uint32_t stream) const
@@ -97,8 +87,10 @@ void SvcPlays::finish(int64_t boot_ms, bool ended)
     int64_t end = ended && dur_ ? dur_ : last_playing_ && dur_ && dur_ - pos_ <= kSvcPlayEndMs ? dur_ : pos_;
     cur_.end_boot = std::max(boot_ms, cur_.start_boot);
     cur_.end_ms = ms32(end);
-    cur_.play = svc_play_id(boot_, ++seq_);
-    done_.push_back(std::move(cur_));
+    if (svc_play_id(cur_.play))
+        done_.push_back(std::move(cur_));
+    else
+        fprintf(stderr, "funeos: svc: %s play not recorded, no random bytes\n", cur_.id.c_str());
     cur_ = SvcPlay();
     open_ = false;
 }

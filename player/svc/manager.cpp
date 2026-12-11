@@ -822,7 +822,11 @@ struct SvcManager::Run {
 
 SvcManager::SvcManager(const SvcOptions& o) : o_(o), ops_(o.ops ? o.ops : &default_ops_), enabled_(o.enabled)
 {
-    boot_hash_ = svc_boot_hash(o_.boot_id);
+    if (!svc_boot_hash(boot_hash_, o_.boot_id)) {
+        int e = errno;
+        fprintf(stderr, "funeos: svc: boot id unreadable: %s, play events before the clock are not saved\n",
+                e ? strerror(e) : "empty");
+    }
     events_.set_times(o_.play_wait_ms, o_.play_sent_ms);
     events_.load(o_.paths.dir + "/events.bin", boot_hash_);
     prune_events();

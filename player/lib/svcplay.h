@@ -14,8 +14,8 @@ constexpr size_t kSvcPlayTokens = 8;
 constexpr size_t kSvcPlayMarks = 64;
 constexpr int64_t kSvcPlayEndMs = 2000;
 
-uint64_t svc_boot_hash(const std::string& path = kSvcBootId);
-std::string svc_play_id(uint64_t boot, uint32_t seq);
+bool svc_boot_hash(uint64_t& out, const std::string& path = kSvcBootId);
+bool svc_play_id(std::string& out);
 
 struct SvcPlayRow {
     std::string id, context;
@@ -38,8 +38,6 @@ struct SvcPlay {
 
 class SvcPlays {
 public:
-    explicit SvcPlays(uint64_t boot = 0) : boot_(boot) {}
-
     void report(const std::string& id, uint32_t stream, const std::string& report);
     void edge(const PlayEdge& e, const SvcPlayRow* row);
     void sample(const PlaySample& s);
@@ -58,10 +56,9 @@ private:
     void finish(int64_t boot_ms, bool ended);
     void stop(int64_t boot_ms, int64_t pos_ms);
 
-    uint64_t boot_;
     std::deque<Token> tokens_;
     bool open_ = false, playing_ = false, last_playing_ = false;
-    uint32_t key_ = 0, stream_ = 0, seq_ = 0;
+    uint32_t key_ = 0, stream_ = 0;
     int64_t pos_ = 0, dur_ = 0;
     SvcPlay cur_;
     std::vector<SvcPlay> done_;

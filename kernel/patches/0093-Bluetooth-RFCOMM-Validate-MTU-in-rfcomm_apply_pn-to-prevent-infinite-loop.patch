@@ -1,0 +1,32 @@
+From: Hyunwoo Kim <imv4bel@gmail.com>
+Date: Fri, 20 Mar 2026 00:14:58 +0900
+Subject: [PATCH] Bluetooth: RFCOMM: Validate MTU in rfcomm_apply_pn() to
+ prevent infinite loop
+
+rfcomm_apply_pn takes RFCOMM_DEFAULT_MTU when a peer's Parameter
+Negotiation asks for an MTU of 0, the value a new DLC starts with.
+Before, d->mtu became 0, and a write on the DLC built zero length skbs
+until the socket's send buffer was full, then waited out its send
+timeout having sent nothing.
+
+CVE: CVE-2026-90088; the kernel CNA record names 44c98fd082ea as its fix
+Upstream: 44c98fd082eafd49d55a8a4077ff488175b2fe24
+Taken from: linux-cip linux-4.4.y-cip
+ fffb31510adcb64c40cc87127a8b6db18233d496 (v4.4-st81)
+Dropped: upstream's "MTU 0 causes an infinite loop when fragmenting in
+ sendmsg" comment
+Changes: none beyond the dropped comment, the hunk at this tree's lines
+---
+diff --git a/net/bluetooth/rfcomm/core.c b/net/bluetooth/rfcomm/core.c
+--- a/net/bluetooth/rfcomm/core.c
++++ b/net/bluetooth/rfcomm/core.c
+@@ -1427,6 +1427,9 @@ static int rfcomm_apply_pn(struct rfcomm
+ 
+ 	d->mtu = __le16_to_cpu(pn->mtu);
+ 
++	if (!d->mtu)
++		d->mtu = RFCOMM_DEFAULT_MTU;
++
+ 	if (cr && d->mtu > s->mtu)
+ 		d->mtu = s->mtu;
+ 

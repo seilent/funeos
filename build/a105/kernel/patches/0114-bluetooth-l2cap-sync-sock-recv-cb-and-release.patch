@@ -1,0 +1,55 @@
+From 2243127db6ba20cbef90c6349a2b1000af401d2e Mon Sep 17 00:00:00 2001
+From: Edward Adam Davis <eadavis@qq.com>
+Date: Sat, 15 Jun 2024 09:45:54 +0800
+Subject: [PATCH] bluetooth/l2cap: sync sock recv cb and release
+CVE: CVE-2024-41062
+Dropped: the channel hold and lock in l2cap_sock_recv_cb, with their 3 line comment, as this tree's connection-oriented receive calls the callback with that channel lock held (l2cap_data_channel's l2cap_get_chan_by_scid) and the lock would deadlock on itself; mainline removed it and took the lock in l2cap_conless_channel in f1a8f402f13f (5.10.y 94f0bb7a3167), which is patch 0116
+Changes: the 5.10.y form at this tree's lines: 2243127db6ba, its first application (a Stable-dep-of d4bfa78fd679, here 0103), reverted as 983a05793585 and reapplied as 59a3ccd749b2 (v5.10.271, the CNA record's 5.10 fix) with the same diff; this patch carries 2243127db6ba's author, date and message; the rest of 89e856e124f9 at this tree's lines: its l2cap_sock_kill hunk is 0104's, named there; this patch is its l2cap_sock_recv_cb hunk without the channel hold and lock, the NULL return before lock_sock; 0116 takes the channel lock on the connectionless path, and the socket pointer is still read with no channel lock on the raw path only
+Needs: 0111, whose l2cap_sock.c is the base; 0104, whose kill clear this return reads
+
+commit 89e856e124f9ae548572c56b1b70c2255705f8fe upstream.
+
+The problem occurs between the system call to close the sock and hci_rx_work,
+where the former releases the sock and the latter accesses it without lock protection.
+
+           CPU0                       CPU1
+           ----                       ----
+           sock_close                 hci_rx_work
+	   l2cap_sock_release         hci_acldata_packet
+	   l2cap_sock_kill            l2cap_recv_frame
+	   sk_free                    l2cap_conless_channel
+	                              l2cap_sock_recv_cb
+
+If hci_rx_work processes the data that needs to be received before the sock is
+closed, then everything is normal; Otherwise, the work thread may access the
+released sock when receiving data.
+
+Add a chan mutex in the rx callback of the sock to achieve synchronization between
+the sock release and recv cb.
+
+Sock is dead, so set chan data to NULL, avoid others use invalid sock pointer.
+
+Reported-and-tested-by: syzbot+b7f6f8c9303466e16c8a@syzkaller.appspotmail.com
+Signed-off-by: Edward Adam Davis <eadavis@qq.com>
+Signed-off-by: Luiz Augusto von Dentz <luiz.von.dentz@intel.com>
+Stable-dep-of: d4bfa78fd679 ("Bluetooth: L2CAP: reject accept queue add unless BT_LISTEN")
+Signed-off-by: Sasha Levin <sashal@kernel.org>
+---
+ net/bluetooth/l2cap_sock.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/net/bluetooth/l2cap_sock.c b/net/bluetooth/l2cap_sock.c
+--- a/net/bluetooth/l2cap_sock.c
++++ b/net/bluetooth/l2cap_sock.c
+@@ -1313,6 +1313,9 @@ static int l2cap_sock_recv_cb(struct l2c
+ 	struct sock *sk = chan->data;
+ 	int err;
+ 
++	if (!sk)
++		return -ENXIO;
++
+ 	lock_sock(sk);
+ 
+ 	if (l2cap_pi(sk)->rx_busy_skb) {
+-- 
+2.34.1

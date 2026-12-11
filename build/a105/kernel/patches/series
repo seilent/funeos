@@ -110,3 +110,4 @@
 0111-Bluetooth-L2CAP-access-chan-conn-safely-in-get-setsockopt.patch
 0112-Bluetooth-RFCOMM-Fix-session-UAF-in-set_termios.patch
 0113-Bluetooth-RFCOMM-serialize-security-confirmation-handling.patch
+0114-bluetooth-l2cap-sync-sock-recv-cb-and-release.patch

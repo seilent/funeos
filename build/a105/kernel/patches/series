@@ -108,3 +108,4 @@
 0109-Bluetooth-L2CAP-refuse-__l2cap_chan_add-if-chan-already-has-conn.patch
 0110-Bluetooth-L2CAP-Keep-recvmsg-from-resuming-a-closed-channel.patch
 0111-Bluetooth-L2CAP-access-chan-conn-safely-in-get-setsockopt.patch
+0112-Bluetooth-RFCOMM-Fix-session-UAF-in-set_termios.patch

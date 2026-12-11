@@ -174,8 +174,10 @@ public:
         f.insert(f.end(), body.begin(), body.end());
         for (size_t at = 0; at < f.size();) {
             ssize_t r = ::send(fd_, f.data() + at, f.size() - at, MSG_NOSIGNAL);
-            if (r <= 0 && errno != EINTR)
+            if (r <= 0 && errno != EINTR) {
+                closed_ = true;
                 return false;
+            }
             if (r > 0)
                 at += (size_t)r;
         }
@@ -208,11 +210,21 @@ public:
                 continue;
             uint8_t b[4096];
             ssize_t r = read(fd_, b, sizeof b);
-            if (r <= 0)
+            if (r <= 0) {
+                closed_ = true;
                 return false;
+            }
             buf_.insert(buf_.end(), b, b + r);
         }
     }
+    bool idle(int64_t until)
+    {
+        Frame f;
+        while (next(f, until)) {
+        }
+        return !closed_;
+    }
+    bool closed() const { return closed_; }
     bool reply(uint8_t type, uint16_t seq, Frame& f, int64_t until, std::vector<Frame>* pushes = nullptr)
     {
         while (next(f, until)) {
@@ -226,6 +238,7 @@ public:
 
 private:
     int fd_ = -1;
+    bool closed_ = false;
     Bytes buf_;
 };
 
@@ -680,7 +693,10 @@ int main(int argc, char** argv)
         uint16_t s = ++seq;
         int64_t t0 = mono_ms();
         if (!p.send(m::LIB_INDEX, kWant, s, w.b) || !p.reply(m::LIB_INDEX, s, f, t0 + 15000)) {
-            fprintf(stderr, "linkpeer: request %d got no reply\n", i);
+            if (p.closed())
+                fprintf(stderr, "linkpeer: the device closed the session at request %d\n", i);
+            else
+                fprintf(stderr, "linkpeer: request %d got no reply\n", i);
             return 1;
         }
         int64_t ms = mono_ms() - t0;
@@ -694,8 +710,10 @@ int main(int argc, char** argv)
                    (unsigned long long)num(f.body, tg::LIB_INDEX_reply::total), (long long)ms);
         }
         fflush(stdout);
-        if (gap > 0)
-            usleep((useconds_t)gap * 1000);
+        if (gap > 0 && i + 1 < count && !p.idle(mono_ms() + gap)) {
+            fprintf(stderr, "linkpeer: the device closed the session after request %d\n", i);
+            return 1;
+        }
     }
     printf("linkpeer: done, %d of %d answered with an error\n", bad, count);
     return 0;

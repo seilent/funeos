@@ -175,14 +175,15 @@ SpanRows span_rows(const GpuWrite& w, int tex_w, int tex_h, GpuSlotSize slot, in
         int unpaid = -1;
         for (int i = 0; i < k && unpaid < 0; i++) {
             int64_t cost = (int64_t)(need[i].x1 - need[i].x0) * w.n * (int64_t)sizeof(uint32_t);
-            int take = (int)std::min<int64_t>(need[i].y1 - need[i].y0, budget / cost);
+            int take = w.fold ? gl_fold_fit(need[i].y0, need[i].y1 - need[i].y0, w.fold, budget / cost)
+                              : (int)std::min<int64_t>(need[i].y1 - need[i].y0, budget / cost);
             if (take > 0) {
                 s.x0[s.n] = need[i].x0;
                 s.x1[s.n] = need[i].x1;
                 s.y0[s.n] = need[i].y0;
                 s.rows[s.n++] = take;
             }
-            budget -= take * cost;
+            budget -= (w.fold ? gl_fold_touched(need[i].y0, need[i].y0 + take, w.fold) : take) * cost;
             if (take < need[i].y1 - need[i].y0)
                 unpaid = i + 1 < k ? std::min(need[i].y0 + take, need[i + 1].y0) : need[i].y0 + take;
         }
@@ -198,14 +199,14 @@ SpanRows span_rows(const GpuWrite& w, int tex_w, int tex_h, GpuSlotSize slot, in
         int y0 = std::max(need[i].y0, end), y1 = need[i].y1;
         if (y1 <= y0)
             continue;
-        int take = (int)std::min<int64_t>(y1 - y0, left);
+        int take = w.fold ? gl_fold_fit(y0, y1 - y0, w.fold, left) : (int)std::min<int64_t>(y1 - y0, left);
         if (take > 0 && s.n > 0 && s.y0[s.n - 1] + s.rows[s.n - 1] == y0) {
             s.rows[s.n - 1] += take;
         } else if (take > 0) {
             s.y0[s.n] = y0;
             s.rows[s.n++] = take;
         }
-        left -= take;
+        left -= w.fold ? gl_fold_touched(y0, y0 + take, w.fold) : take;
         end = y0 + take;
         if (take < y1 - y0)
             unpaid = end;
@@ -3019,6 +3020,7 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
         bool warm = false;
         uint32_t ver = 0;
         Rect view;
+        int64_t cost = 0, up = 0;
     };
     Pick picks[kGpuKeys];
     int n = 0;
@@ -3052,6 +3054,7 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
     }
     for (int k = 0; k < nw && !paint_.empty() && open_; k++)
         add(warm[k], true, 0, Rect{});
+    int64_t rise_paint = 0, rise_up = 0;
     for (int j = 0; j < n; j++) {
         PaintRec& r = paint_[(size_t)picks[j].key];
         PaintedExt e;
@@ -3068,9 +3071,42 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
                            !r.left.empty() && r.gen == e.gen;
         bool seen = piece && r.e.r.y0 < r.view.y1 && r.view.y0 < r.e.r.y1;
         bool due = !picks[j].warm && !held(picks[j].key, id, r.e.version);
+        uint16_t lay = layer_of(picks[j].key);
+        bool fresh_glow = false;
+        if (due && !ahead && (lay == kLayerTileGlow || lay == kLayerTileGlow + 1) &&
+            gpu_key_def(picks[j].key).kind == GpuKind::Painted) {
+            int fold = gpu_fold_rows(shape(picks[j].key)), pw = r.e.r.x1 - r.e.r.x0, ph = r.e.r.y1 - r.e.r.y0;
+            bool fresh = r.px.buf.w != pw || r.px.buf.h != ph || r.gen != e.gen || e.version != r.want;
+            GpuBandList owe;
+            if (!fresh) {
+                for (int q = 0; q < r.left.n; q++)
+                    owe.add(r.left.r[q]);
+                for (int q = 0; q < r.acc.n; q++)
+                    owe.add(r.acc.r[q]);
+            }
+            Rect span = fresh || owe.empty() ? Rect{0, 0, pw, ph} : owe.all();
+            if (!fresh && !owe.empty())
+                span = Rect{0, span.y0 - r.e.r.y0, pw, span.y1 - r.e.r.y0};
+            int64_t cost = fresh ? (int64_t)pw * ph * (int64_t)sizeof(uint32_t) : 0;
+            for (int q = 0; q < r.left.n && !fresh; q++)
+                cost += (int64_t)(r.left.r[q].x1 - r.left.r[q].x0) * (r.left.r[q].y1 - r.left.r[q].y0) *
+                        (int64_t)sizeof(uint32_t);
+            int64_t bytes = (int64_t)(pw + 2) *
+                            (fold ? gl_fold_touched(span.y0, span.y1 + 2, fold) : span.y1 + 2 - span.y0) *
+                            (int64_t)sizeof(uint32_t);
+            bool fits = rise_paint + cost <= 2 * paint_tick_ && rise_up + bytes <= 2 * tick_ - ahead_used_;
+            fresh_glow = fresh && fits;
+            if ((cost > paint_tick_ || bytes > budget) && fits) {
+                picks[j].cost = cost;
+                picks[j].up = bytes;
+                rise_paint += cost;
+                rise_up += bytes;
+            }
+        }
+        bool early = picks[j].up > 0 || fresh_glow || (lay == kTailNpTicks && due);
         picks[j].rank = picks[j].key == lead                            ? -3
                         : gpu_key_def(picks[j].key).nostale             ? -2
-                        : layer_of(picks[j].key) == kTailNpTicks && due ? -1
+                        : early                                         ? -1
                         : owed_before || seen                           ? 0
                         : !whole(picks[j].key, id)                      ? 1
                                                                       : 2;
@@ -3092,15 +3128,22 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
         budget = std::min(budget, own);
         ups_.room_used += (was - own) - (before - budget);
     };
-    auto draw = [&](int key, bool view) {
+    auto draw = [&](int key, bool view, int64_t rise_cost, int64_t rise_bytes) {
         PaintRec& r = paint_[(size_t)key];
         GpuKind kind = gpu_key_def(key).kind;
-        if (kind == GpuKind::Band)
+        if (kind == GpuKind::Band) {
             paint_band(key, r, src, budget, joint_ ? budget : left, view);
-        else if (kind == GpuKind::Scratch)
+        } else if (kind == GpuKind::Scratch) {
             paint_scratch(key, r, src, budget, joint_ ? budget : left, key == lead);
-        else
+        } else if (rise_bytes > 0) {
+            int64_t own = std::max(budget, rise_bytes), own_left = std::max(left, rise_cost);
+            ups_.budget = std::max(ups_.budget, own);
+            paint_twin(key, r, src, own, own_left);
+            budget = std::min(budget, own);
+            left = std::min(left, own_left);
+        } else {
             paint_twin(key, r, src, budget, joint_ ? budget : left);
+        }
     };
     for (int rank = -3; rank < 0; rank++)
         for (bool w : {false, true})
@@ -3110,7 +3153,7 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
                     if (in_room(picks[j]))
                         room_draw(picks[j].key);
                     else
-                        draw(picks[j].key, piece);
+                        draw(picks[j].key, piece, picks[j].cost, picks[j].up);
                     picks[j].key = piece ? picks[j].key : 0;
                 }
     std::stable_sort(picks, picks + n, [](const Pick& a, const Pick& b) {
@@ -3121,11 +3164,11 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
             if (in_room(picks[j]))
                 room_draw(picks[j].key);
             else
-                draw(picks[j].key, true);
+                draw(picks[j].key, true, picks[j].cost, picks[j].up);
         }
     for (int j = 0; j < n; j++)
         if (picks[j].key)
-            draw(picks[j].key, false);
+            draw(picks[j].key, false, picks[j].cost, picks[j].up);
     return left;
 }
 

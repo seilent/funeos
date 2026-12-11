@@ -1,0 +1,23 @@
+--- a/src/adapter.c
++++ b/src/adapter.c
+@@ -9161,9 +9161,6 @@
+ 
+ 			return 0;
+ 		}
+-
+-		if (!(adapter->current_settings & MGMT_SETTING_BONDABLE))
+-			set_mode(adapter, MGMT_OP_SET_BONDABLE, 0x01);
+ 	} else if (io_cap == MGMT_IO_CAPABILITY_INVALID)
+ 		io_cap = MGMT_IO_CAPABILITY_NOINPUTNOOUTPUT;
+ 
+@@ -10523,6 +10520,10 @@
+ 	if (btd_opts.pairable &&
+ 			!(adapter->current_settings & MGMT_SETTING_BONDABLE))
+ 		set_mode(adapter, MGMT_OP_SET_BONDABLE, 0x01);
++
++	if (!btd_opts.pairable &&
++			(adapter->current_settings & MGMT_SETTING_BONDABLE))
++		set_mode(adapter, MGMT_OP_SET_BONDABLE, 0x00);
+ 
+ 	if (!btd_has_kernel_features(KERNEL_CONN_CONTROL))
+ 		set_mode(adapter, MGMT_OP_SET_CONNECTABLE, 0x01);

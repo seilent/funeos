@@ -171,6 +171,7 @@ std::shared_ptr<const Snapshot> Snapshot::from(std::vector<uint8_t> bytes, int p
     std::shared_ptr<Snapshot> s(new Snapshot);
     s->bytes_ = std::move(bytes);
     s->paths_fd_ = paths_fd;
+    paths_fd = -1;
     s->head_ = h;
     s->point();
     if (stride != sizeof(LibTrack)) {

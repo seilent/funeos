@@ -9202,7 +9202,7 @@ void Saver::mv_stagger(const MvText& t, const MvLine& l, const std::vector<uint3
             of[k] = c;
             count[c]++;
         }
-        int64_t tail = l.gap ? l.sung : l.hold;
+        int64_t tail = l.gap ? std::min(l.sung, l.hold) : l.hold;
         for (size_t k : order) {
             size_t c = of[k];
             int64_t span = std::max<int64_t>(0, (c + 1 < n ? t.words[c + 1].ms : tail) - t.words[c].ms);
@@ -9210,7 +9210,7 @@ void Saver::mv_stagger(const MvText& t, const MvLine& l, const std::vector<uint3
         }
         return;
     }
-    int64_t sung = l.gap ? (median > 0 ? std::min(l.sung, median) : l.sung) : l.hold;
+    int64_t sung = l.gap ? (median > 0 ? std::min({l.sung, l.hold, median}) : std::min(l.sung, l.hold)) : l.hold;
     int64_t spread = (sung * (dense ? tok::mvDenseSpread : tok::mvSpread) + kHalf) >> kFxBits;
     int64_t gap = order.size() > 1 ? std::min<int64_t>(step, spread / (int64_t)(order.size() - 1)) : 0;
     for (size_t k = 0; k < order.size(); k++)
@@ -9531,6 +9531,32 @@ Saver::MvPlan Saver::mv_plan(const Words& w, const std::vector<int32_t>& wide64,
         bool on = !l.blank && next >= 0 && p.lines[(size_t)next].part_first == l.part_first;
         l.part_last = on ? p.lines[(size_t)next].part_last : i;
         next = l.blank ? next : i;
+    }
+    std::vector<int64_t> paces;
+    for (int i = 0; i < m && look.gap_read; i++) {
+        const MvLine& l = p.lines[(size_t)i];
+        int count = l.blank || l.gap ? 0 : mv_units(mv_norm(w.line(l.main)));
+        if (count > 0)
+            paces.push_back(l.hold * 1000 / count);
+    }
+    int64_t pace = 0;
+    if (!paces.empty()) {
+        std::nth_element(paces.begin(), paces.begin() + (long)(paces.size() / 2), paces.end());
+        pace = paces[paces.size() / 2];
+    }
+    for (int i = 0; i < m && look.gap_read; i++) {
+        MvLine& l = p.lines[(size_t)i];
+        if (!l.gap)
+            continue;
+        for (MvSpan& s : p.gaps)
+            if (s.a == l.ms + l.sung) {
+                int64_t top = s.b - l.ms - mv_out(p, i),
+                        read = (mv_units(mv_norm(w.line(l.main))) * pace + 500) / 1000;
+                l.sung = std::min(top, std::max(read, l.sung));
+                l.sung = mv_gap_at(p, {l.ms + l.sung, s.b}) < 0 ? top : l.sung;
+                s.a = l.ms + l.sung;
+                break;
+            }
     }
     int64_t least = ms(tok::motion_mvShotMin), most = ms(tok::motion_mvShotMax);
     auto next_of = [&](int i) {
@@ -10032,6 +10058,23 @@ static_assert(board::kMvGroundMax >= kPortraitH &&
                   board::kMvGroundMax <= (int)((int64_t)kPortraitH * tok::mvZoom * tok::mvReframe >> 32),
               "the mv ground side lies between the screen height and the face zoom's");
 
+std::pair<int64_t, bool> Saver::mv_shot_at(const MvPlan& p, const MvSpan& s)
+{
+    const int64_t hold = ms(tok::motion_mvFlashHold), cut = ms(tok::motion_mvCut),
+                  swap = std::max<int64_t>(1, cut / 3) + (cut - cut / 2);
+    auto it = std::lower_bound(p.lines.begin(), p.lines.end(), s.b,
+                               [](const MvLine& l, int64_t x) { return l.ms < x; });
+    bool entry = it != p.lines.end() && it->ms == s.b && it->entry;
+    return std::make_pair(entry ? s.b - hold : s.b - swap, entry);
+}
+
+int64_t Saver::mv_gap_at(const MvPlan& p, const MvSpan& s)
+{
+    if (!p.look->gap_read)
+        return s.a + ms(tok::motion_mvFlashUp);
+    return s.b >= p.end || mv_shot_at(p, s).first - s.a >= ms(tok::motion_mvShotMin) ? s.a : -1;
+}
+
 std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w, int64_t card_open)
 {
     const double g = mv_h(), sw = kPortraitW, sh = kPortraitH, step = tok::mvZoom / 65536.0,
@@ -10041,12 +10084,6 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w, int
                   swap = std::max<int64_t>(1, cut / 3) + (cut - cut / 2), open = ms(tok::motion_mvOpen),
                   lineless = std::max<int64_t>(1, ms(tok::motion_mvLineless)),
                   piece = std::max<int64_t>(1, ms(tok::motion_mvGapShot));
-    auto shot_at = [&](const MvSpan& s) {
-        auto it = std::lower_bound(p.lines.begin(), p.lines.end(), s.b,
-                                   [](const MvLine& l, int64_t x) { return l.ms < x; });
-        bool entry = it != p.lines.end() && it->ms == s.b && it->entry;
-        return std::make_pair(entry ? s.b - hold : s.b - swap, entry);
-    };
     auto line_of = [&](int64_t a) {
         for (const MvLine& l : p.lines)
             if (!l.blank && l.ms >= a)
@@ -10075,11 +10112,11 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w, int
         bool outro = false;
         for (const MvSpan& s : p.gaps) {
             if (s.a <= a && a <= s.b && s.b < p.end && j > 0) {
-                auto [at, entry] = shot_at(s);
+                auto [at, entry] = mv_shot_at(p, s);
                 a = at;
                 k = entry ? (l && l->half ? MvScene::Half : MvScene::Entry) : MvScene::White;
-            } else if (a < s.a && s.a < b) {
-                gap_at = s.a + up;
+            } else if (int64_t start = mv_gap_at(p, s); a < s.a && s.a < b && start >= 0) {
+                gap_at = start;
                 outro = s.b >= p.end;
             }
         }
@@ -10327,8 +10364,11 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w, int
         int64_t stop = t.end;
         for (size_t j = 0; j < p.lines.size(); j++)
             if (!p.lines[j].blank && p.lines[j].ms >= t.at && p.lines[j].ms < t.end) {
-                int64_t e = mv_off_at(p, (int)j) + mv_out(p, (int)j);
-                e = on ? e : std::min(e, t.end);
+                int64_t off = mv_off_at(p, (int)j), e = off + mv_out(p, (int)j);
+                if (p.look->gap_read && (next == MvScene::Gap || next == MvScene::Outro) && shots[i + 1].at == off)
+                    e = std::max(off, p.lines[j].carded);
+                else if (!on)
+                    e = std::min(e, t.end);
                 stop = std::max(stop, e);
                 at.push_back(p.lines[j].ms);
                 at.push_back(std::max(p.lines[j].ms + 1, e) - 1);
@@ -11373,8 +11413,8 @@ int64_t Saver::mv_section_end(const MvPlan& p, size_t j)
     int64_t a = p.sections[j], b = j + 1 < p.sections.size() ? p.sections[j + 1] : std::max(p.end, a + 1);
     int64_t up = ms(tok::motion_mvFlashUp), hold = ms(tok::motion_mvFlashHold), cut = b;
     for (const MvSpan& s : p.gaps)
-        if (a < s.a && s.a < b)
-            cut = std::min(cut, s.a + up);
+        if (int64_t start = mv_gap_at(p, s); a < s.a && s.a < b && start >= 0)
+            cut = std::min(cut, start);
     if (cut == b && j + 1 < p.sections.size() && j + 1 < p.chorus.size() && p.chorus[j + 1] && b >= up + hold)
         cut = b - hold;
     return std::max(a, cut);
@@ -11694,14 +11734,24 @@ int64_t Saver::mv_cut_in(const std::shared_ptr<const MvPlan>& p, int i) const
     const MvPlan& q = *p;
     const MvLine& l = q.lines[(size_t)i];
     const MvLayout& ly = mv_layout(*q.look, l.layout);
+    auto gap = [&] {
+        if (!q.look->gap_read)
+            return (int64_t)-1;
+        const std::vector<MvTake>& g = mv_takes(p);
+        int64_t off = mv_off_at(q, i);
+        int k = mv_take_of(p, off);
+        bool open = k >= 0 && g[(size_t)k].at == off &&
+                    (g[(size_t)k].kind == MvScene::Gap || g[(size_t)k].kind == MvScene::Outro);
+        return open ? std::max(off, l.carded) : (int64_t)-1;
+    };
     int last = std::max(i, l.pair) + (ly.fill || ly.kept ? l.part_last - i : 0);
     auto b = std::upper_bound(q.blocks.begin(), q.blocks.end(), last,
                               [](int v, const MvBlock& x) { return v < x.line; });
     if (b == q.blocks.end() || !b->hard)
-        return -1;
+        return gap();
     const std::vector<MvTake>& t = mv_takes(p);
     int k = mv_take_of(p, b->ms);
-    return k >= 0 && t[(size_t)k].block == (int)(b - q.blocks.begin()) ? std::max(t[(size_t)k].at, l.carded) : -1;
+    return k >= 0 && t[(size_t)k].block == (int)(b - q.blocks.begin()) ? std::max(t[(size_t)k].at, l.carded) : gap();
 }
 
 int Saver::mv_take_of(const std::shared_ptr<const MvPlan>& p, int64_t ms) const

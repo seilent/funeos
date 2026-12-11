@@ -253,6 +253,7 @@ struct MvLook {
     MvSpanRole span_roles[4] = {};
     int32_t intro_gap_ms = 0, pre_span_ms = 0, post_span_ms = 0;
     int32_t call_ms = 2500, gap_ms = 0;
+    bool gap_read = false;
     const MvPage* pages = nullptr;
     uint8_t n_pages = 0;
     const MvTitleRow* frame = nullptr;

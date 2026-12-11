@@ -341,6 +341,7 @@ constexpr MvLook tape_look()
     k.pages = kTapePages;
     k.n_pages = (uint8_t)std::size(kTapePages);
     k.gap_ms = 10000;
+    k.gap_read = true;
     k.pre_span_ms = 10000;
     k.entry_at_marking = true;
     k.end_at_marking = true;

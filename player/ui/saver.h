@@ -329,6 +329,8 @@ public:
     int mv_calm(int64_t now) const;
     static void mv_box(std::vector<uint8_t>& p, int w, int h, int r);
     static std::vector<MvTake> mv_shots(const MvPlan& p, const MvWalk& w, int64_t card_open);
+    static std::pair<int64_t, bool> mv_shot_at(const MvPlan& p, const MvSpan& s);
+    static int64_t mv_gap_at(const MvPlan& p, const MvSpan& s);
     static std::vector<std::pair<char, int64_t>> mv_events(const MvPlan& p);
     static MvPose mv_pose(const MvPlan& p, const std::vector<MvTake>& shots, int64_t pos);
     static Xform mv_frame(const MvPose& ps, Frame* f, int side);

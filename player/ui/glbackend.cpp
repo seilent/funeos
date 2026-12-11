@@ -1741,7 +1741,7 @@ bool GlBackend::painted_fit(int key, int& w, int& h, int64_t& bytes) const
     GpuSlotSize slot = shape(key);
     w = r.t.w;
     h = r.t.h;
-    bytes = (int64_t)(r.px.buf.pix.size() * sizeof r.px.buf.pix[0] + r.px.mask.size());
+    bytes = (int64_t)(r.px.buf.pix.size() * sizeof r.px.buf.pix[0] + r.px.mask.size() + r.cov.size());
     return r.t.w <= slot.w && r.t.h <= slot.h;
 }
 
@@ -2883,9 +2883,16 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
     int w = e.r.x1 - e.r.x0, h = e.r.y1 - e.r.y0;
     Rect all{e.r.x0, e.r.y0, e.r.x1, e.r.y1};
     uint32_t id = gpu_painted_id(key, e.gen);
-    if (r.px.buf.w != w || r.px.buf.h != h || r.gen != e.gen) {
-        if (r.px.buf.w != w || r.px.buf.h != h)
-            r.px = Layer(w, h);
+    bool one = src.covers(layer);
+    int64_t bpp = one ? 1 : (int64_t)sizeof(uint32_t);
+    if (r.dw() != w || r.dh() != h || r.gen != e.gen || r.one != one) {
+        if (r.dw() != w || r.dh() != h || r.one != one) {
+            r.px = Layer(one ? 0 : w, one ? 0 : h);
+            r.cov.assign(one ? (size_t)w * h : 0, 0);
+            r.cw = one ? w : 0;
+            r.ch = one ? h : 0;
+            r.one = one;
+        }
         r.have = r.dirty = false;
         r.gen = e.gen;
         r.want = e.version;
@@ -2916,9 +2923,9 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
     }
     bool writing = r.have && rows(key, id, r.ram) >= 0;
     if (!r.left.empty() && !writing) {
-        while (!r.left.empty() && left >= (int64_t)(r.left.r[0].x1 - r.left.r[0].x0) * (int64_t)sizeof(uint32_t)) {
+        while (!r.left.empty() && left >= (int64_t)(r.left.r[0].x1 - r.left.r[0].x0) * bpp) {
             Rect& part = r.left.r[0];
-            int64_t row = (int64_t)(part.x1 - part.x0) * (int64_t)sizeof(uint32_t);
+            int64_t row = (int64_t)(part.x1 - part.x0) * bpp;
             int n = (int)std::min<int64_t>(part.y1 - part.y0, left / row);
             bool paced = warm_end_ >= 0;
             n = paced ? std::min(n, kGpuPageBand) : n;
@@ -2929,12 +2936,18 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
             int64_t t0 = paced ? prof::mono_ns() : 0;
             {
                 prof::Scope pp(prof::Paint);
-                Canvas c(r.px);
                 Rect lb{band.x0 - e.r.x0, band.y0 - e.r.y0, band.x1 - e.r.x0, band.y1 - e.r.y0};
-                c.ground(lb, tok::key_layer);
-                c.set_keyed(e.keyed);
-                c.set_clip(lb);
-                a = src.content(layer, r.want, c, -e.r.x0, -e.r.y0, 256);
+                if (one) {
+                    for (int y = lb.y0; y < lb.y1; y++)
+                        std::fill_n(r.cov.data() + (size_t)y * w + lb.x0, lb.x1 - lb.x0, (uint8_t)0);
+                    a = src.cover(layer, r.want, r.cov.data(), w, lb, -e.r.x0, -e.r.y0);
+                } else {
+                    Canvas c(r.px);
+                    c.ground(lb, tok::key_layer);
+                    c.set_keyed(e.keyed);
+                    c.set_clip(lb);
+                    a = src.content(layer, r.want, c, -e.r.x0, -e.r.y0, 256);
+                }
             }
             if (paced) {
                 band_ns_ = prof::mono_ns() - t0;
@@ -2944,8 +2957,8 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
             r.dirty = true;
             r.waits = a != Painted::Done;
             r.wait_ver = r.want;
-            left -= (int64_t)(band.x1 - band.x0) * n * (int64_t)sizeof(uint32_t);
-            painted_add((int64_t)(band.x1 - band.x0) * n * (int64_t)sizeof(uint32_t));
+            left -= (int64_t)(band.x1 - band.x0) * n * bpp;
+            painted_add((int64_t)(band.x1 - band.x0) * n * bpp, one ? 0 : 2);
             if (a == Painted::Gone)
                 return;
             if (a == Painted::Owed)
@@ -2964,7 +2977,13 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
             r.have = true;
             r.dirty = false;
             r.acc.clear();
-            r.v = painted_view(r.px, e.r);
+            if (one) {
+                r.v = mip_cover<X888>(r.cov.data(), (size_t)w, e.r, 0xFFFFFF);
+                r.v.ox = e.r.x0;
+                r.v.oy = e.r.y0;
+            } else {
+                r.v = painted_view(r.px, e.r);
+            }
             r.t = gl_pan_geom(r.v);
         }
     }
@@ -3067,7 +3086,7 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
         if (!piece)
             take_ext(r, e);
         uint32_t id = gpu_painted_id(picks[j].key, r.e.gen);
-        bool owed_before = gpu_key_def(picks[j].key).kind == GpuKind::Painted && r.px.buf.w > 0 &&
+        bool owed_before = gpu_key_def(picks[j].key).kind == GpuKind::Painted && r.dw() > 0 &&
                            !r.left.empty() && r.gen == e.gen;
         bool seen = piece && r.e.r.y0 < r.view.y1 && r.view.y0 < r.e.r.y1;
         bool due = !picks[j].warm && !held(picks[j].key, id, r.e.version);
@@ -3076,7 +3095,8 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
         if (due && !ahead && (lay == kLayerTileGlow || lay == kLayerTileGlow + 1) &&
             gpu_key_def(picks[j].key).kind == GpuKind::Painted) {
             int fold = gpu_fold_rows(shape(picks[j].key)), pw = r.e.r.x1 - r.e.r.x0, ph = r.e.r.y1 - r.e.r.y0;
-            bool fresh = r.px.buf.w != pw || r.px.buf.h != ph || r.gen != e.gen || e.version != r.want;
+            bool one = src.covers(lay), fresh = r.dw() != pw || r.dh() != ph || r.gen != e.gen || r.one != one ||
+                                                e.version != r.want;
             GpuBandList owe;
             if (!fresh) {
                 for (int q = 0; q < r.left.n; q++)
@@ -3087,10 +3107,10 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
             Rect span = fresh || owe.empty() ? Rect{0, 0, pw, ph} : owe.all();
             if (!fresh && !owe.empty())
                 span = Rect{0, span.y0 - r.e.r.y0, pw, span.y1 - r.e.r.y0};
-            int64_t cost = fresh ? (int64_t)pw * ph * (int64_t)sizeof(uint32_t) : 0;
+            int64_t cost = fresh ? (int64_t)pw * ph * (one ? 1 : (int64_t)sizeof(uint32_t)) : 0;
             for (int q = 0; q < r.left.n && !fresh; q++)
                 cost += (int64_t)(r.left.r[q].x1 - r.left.r[q].x0) * (r.left.r[q].y1 - r.left.r[q].y0) *
-                        (int64_t)sizeof(uint32_t);
+                        (one ? 1 : (int64_t)sizeof(uint32_t));
             int64_t bytes = (int64_t)(pw + 2) *
                             (fold ? gl_fold_touched(span.y0, span.y1 + 2, fold) : span.y1 + 2 - span.y0) *
                             (int64_t)sizeof(uint32_t);

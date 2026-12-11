@@ -1682,13 +1682,11 @@ void draw_press_glow(Canvas& c, const GlowRec& g, const std::vector<Rect>& holes
     paint_press_glow(c, g, holes, alpha256(fx_mul(tok::tileGlowAlpha, g.level)));
 }
 
-void paint_press_glow(Canvas& c, const GlowRec& g, const std::vector<Rect>& holes, int a)
+template <class Part>
+static void press_glow_parts(const GlowRec& g, const std::vector<Rect>& holes, Rect keep, Part&& part)
 {
-    int w = g.r.x1 - g.r.x0, h = g.r.y1 - g.r.y0, r = tile_glow_reach();
-    if (w <= 0 || h <= 0 || a <= 0)
-        return;
-    const Coverage& out = tile_glow_cov(w, h, g.src, g.hole);
-    Rect keep = c.clip(), box = g.r.grow(r).intersect(g.clip.empty() ? keep : g.clip.intersect(keep));
+    int r = tile_glow_reach();
+    Rect box = g.r.grow(r).intersect(g.clip.empty() ? keep : g.clip.intersect(keep));
     if (box.empty())
         return;
     static std::vector<Rect> in;
@@ -1706,10 +1704,6 @@ void paint_press_glow(Canvas& c, const GlowRec& g, const std::vector<Rect>& hole
     }
     std::sort(ys.begin(), ys.end());
     ys.erase(std::unique(ys.begin(), ys.end()), ys.end());
-    auto part = [&](int x0, int y0, int x1, int y1) {
-        c.set_clip({x0, y0, x1, y1});
-        c.coverage(out.rot.data(), out.w, out.h, g.r.x0 - r, g.r.y0 - r, kWhite, a);
-    };
     for (size_t i = 0; i + 1 < ys.size(); i++) {
         int y0 = ys[i], y1 = ys[i + 1];
         xs.clear();
@@ -1726,7 +1720,39 @@ void paint_press_glow(Canvas& c, const GlowRec& g, const std::vector<Rect>& hole
         if (x < box.x1)
             part(x, y0, box.x1, y1);
     }
+}
+
+void paint_press_glow(Canvas& c, const GlowRec& g, const std::vector<Rect>& holes, int a)
+{
+    int w = g.r.x1 - g.r.x0, h = g.r.y1 - g.r.y0, r = tile_glow_reach();
+    if (w <= 0 || h <= 0 || a <= 0)
+        return;
+    const Coverage& out = tile_glow_cov(w, h, g.src, g.hole);
+    Rect keep = c.clip();
+    press_glow_parts(g, holes, keep, [&](int x0, int y0, int x1, int y1) {
+        c.set_clip({x0, y0, x1, y1});
+        c.coverage(out.rot.data(), out.w, out.h, g.r.x0 - r, g.r.y0 - r, kWhite, a);
+    });
     c.set_clip(keep);
+}
+
+void paint_press_glow_cover(uint8_t* dst, int stride, Rect clip, const GlowRec& g, const std::vector<Rect>& holes)
+{
+    int w = g.r.x1 - g.r.x0, h = g.r.y1 - g.r.y0, r = tile_glow_reach();
+    if (w <= 0 || h <= 0)
+        return;
+    const Coverage& out = tile_glow_cov(w, h, g.src, g.hole);
+    int ox = g.r.x0 - r, oy = g.r.y0 - r;
+    press_glow_parts(g, holes, clip, [&](int x0, int y0, int x1, int y1) {
+        Rect pr = Rect{x0, y0, x1, y1}.intersect(Rect{ox, oy, ox + out.w, oy + out.h});
+        for (int y = pr.y0; y < pr.y1; y++) {
+            const uint8_t* s = out.rot.data() + (size_t)(y - oy) * out.w + (pr.x0 - ox);
+            uint8_t* d = dst + (size_t)y * stride + pr.x0;
+            for (int i = 0; i < pr.x1 - pr.x0; i++)
+                if (s[i])
+                    d[i] = s[i];
+        }
+    });
 }
 
 void draw_press_glows(Canvas& c, const std::vector<GlowRec>& recs, const std::vector<Rect>& holes)

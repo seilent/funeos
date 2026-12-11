@@ -30837,6 +30837,18 @@ Painted App::AppSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy,
     return s ? s->content(id, v, c, ox, oy, a) : Painted::Gone;
 }
 
+bool App::AppSrc::covers(uint16_t id) const
+{
+    const FrameSources* s = of(id);
+    return s && s->covers(id);
+}
+
+Painted App::AppSrc::cover(uint16_t id, uint32_t v, uint8_t* rows, int stride, Rect clip, int ox, int oy) const
+{
+    const FrameSources* s = of(id);
+    return s ? s->cover(id, v, rows, stride, clip, ox, oy) : Painted::Gone;
+}
+
 void App::AppSrc::kept(uint16_t id, uint32_t v) const
 {
     if (const FrameSources* s = of(id))
@@ -31194,6 +31206,32 @@ bool App::HomeSrc::extent(uint16_t id, PaintedExt& e) const
     return true;
 }
 
+static GlowRec glow_local(const GlowRec& at, const std::vector<Rect>& from, int ox, int oy, std::vector<Rect>& holes)
+{
+    GlowRec g = at;
+    g.r = Rect{g.r.x0 + ox, g.r.y0 + oy, g.r.x1 + ox, g.r.y1 + oy};
+    g.level = kOne;
+    holes.clear();
+    for (const Rect& h : from)
+        holes.push_back(Rect{h.x0 + ox, h.y0 + oy, h.x1 + ox, h.y1 + oy});
+    return g;
+}
+
+bool App::HomeSrc::covers(uint16_t id) const { return id == kLayerTileGlow || id == kLayerTileGlow + 1; }
+
+Painted App::HomeSrc::cover(uint16_t id, uint32_t v, uint8_t* rows, int stride, Rect clip, int ox, int oy) const
+{
+    App& p = *app;
+    Scope scope(Fit::Std, "home");
+    PaintedExt e;
+    if (!covers(id) || !extent(id, e) || e.version != v)
+        return Painted::Gone;
+    const TileGlowRec& t = p.tile_glow_[id - kLayerTileGlow];
+    GlowRec g = glow_local(t.g, t.holes, ox, oy, p.tile_holes_);
+    paint_press_glow_cover(rows, stride, clip, g, p.tile_holes_);
+    return Painted::Done;
+}
+
 Painted App::HomeSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const
 {
     App& p = *app;
@@ -31223,14 +31261,8 @@ Painted App::HomeSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
     }
     if (id == kLayerTileGlow || id == kLayerTileGlow + 1) {
         const TileGlowRec& t = p.tile_glow_[id - kLayerTileGlow];
-        GlowRec g = t.g;
-        g.r = Rect{g.r.x0 + ox, g.r.y0 + oy, g.r.x1 + ox, g.r.y1 + oy};
-        g.level = kOne;
-        std::vector<Rect>& holes = p.tile_holes_;
-        holes.clear();
-        for (const Rect& h : t.holes)
-            holes.push_back(Rect{h.x0 + ox, h.y0 + oy, h.x1 + ox, h.y1 + oy});
-        paint_press_glow(c, g, holes, a);
+        GlowRec g = glow_local(t.g, t.holes, ox, oy, p.tile_holes_);
+        paint_press_glow(c, g, p.tile_holes_, a);
         return Painted::Done;
     }
     int frac = to64(kHome.text_x) & 63;

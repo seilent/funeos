@@ -3558,6 +3558,8 @@ private:
         bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& out) const override;
         bool extent(uint16_t id, PaintedExt& e) const override;
         Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
+        bool covers(uint16_t id) const override;
+        Painted cover(uint16_t id, uint32_t v, uint8_t* rows, int stride, Rect clip, int ox, int oy) const override;
     };
     struct QpWin {
         int base = 0, dir = 1, turn = 0;
@@ -3587,6 +3589,8 @@ private:
         int damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const override;
         bool extent(uint16_t id, PaintedExt& e) const override;
         Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
+        bool covers(uint16_t id) const override;
+        Painted cover(uint16_t id, uint32_t v, uint8_t* rows, int stride, Rect clip, int ox, int oy) const override;
         void kept(uint16_t id, uint32_t v) const override;
         bool paint(const Op& o, Canvas& c) const override { return ops.paint(o, c); }
         bool retained(const Op& o, RetainedOps& out) const override { return ops.retained(o, out); }

@@ -358,6 +358,7 @@ uint32_t tile_glow_builds();
 bool tile_glow_have(const GlowRec& g);
 void tile_glow_drop_pending();
 void paint_press_glow(Canvas& c, const GlowRec& g, const std::vector<Rect>& holes, int a);
+void paint_press_glow_cover(uint8_t* dst, int stride, Rect clip, const GlowRec& g, const std::vector<Rect>& holes);
 void draw_press_glow(Canvas& c, const GlowRec& g, const std::vector<Rect>& holes = {});
 void draw_press_glows(Canvas& c, const std::vector<GlowRec>& recs, const std::vector<Rect>& holes);
 constexpr int ring_halo(int d)

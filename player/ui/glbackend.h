@@ -784,6 +784,11 @@ private:
         PaintedExt e;
         bool known = false, have = false, dirty = false, said = false, both = false;
         Layer px{0, 0};
+        std::vector<uint8_t> cov;
+        int cw = 0, ch = 0;
+        bool one = false;
+        int dw() const { return one ? cw : px.buf.w; }
+        int dh() const { return one ? ch : px.buf.h; }
         MipView v;
         GlPanTex t;
         uint32_t ram = 0, want = 0, gen = 0, calls = 0, wait_ver = 0, nogrow = 0, pgen = 0, lgen = 0;
@@ -944,10 +949,10 @@ private:
     Layer band_{0, 0};
     int demand_high_ = 0;
     int64_t paint_tick_ = kGpuPaintTick, painted_ = 0;
-    void painted_add(int64_t bytes)
+    void painted_add(int64_t bytes, int shift = 2)
     {
         painted_ += bytes;
-        paths_.painted_px += (uint32_t)(bytes >> 2);
+        paths_.painted_px += (uint32_t)(bytes >> shift);
     }
     std::vector<uint16_t> cur_, posted_, warm_[kWarmOwners], id_layers_;
     std::vector<WarmSet> sets_;

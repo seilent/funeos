@@ -9109,8 +9109,8 @@ void App::land_np_fade()
 
 void App::end_np_fade()
 {
-    var_at_ = var_go_at_ = -1;
-    var_lyr_ = lyr_fade_ = false;
+    var_at_ = var_go_at_ = var_in_at_ = -1;
+    var_lyr_ = var_drawn_ = var_in_wait_ = lyr_fade_ = false;
     lyr_back_at_ = -1;
     np_drop_view();
     std::vector<uint8_t>().swap(var_alpha_);
@@ -41815,23 +41815,74 @@ Rect App::np_fade_show(int64_t now, Presenter& p)
 {
     if (gpu_land_skip(p))
         return {};
+    int out = ms(var_in_ ? tok::motion_nowPlayingFade : tok::motion_variantFade),
+        in = ms(var_in_ ? tok::motion_nowPlayingIn : tok::motion_variantFade);
+    bool waiting = var_go_at_ < 0, stepped = false;
+    int64_t e = waiting ? 0 : now - var_go_at_;
+    bool held = waiting || e < out;
+    if (!held && var_in_at_ < 0) {
+        if (np_view_owed() && now - var_go_at_ < kNpVarWaitMs) {
+            var_in_wait_ = true;
+        } else {
+            if (std::string ids; log_info_on() && np_view_owed(&ids))
+                log_info("funeos: np variant in lands past its wait, %lld ms from go, keys owed:%s\n",
+                         (long long)(now - var_go_at_), ids.c_str());
+            if (var_in_wait_)
+                fonts_.begin_frame(-1);
+            var_in_at_ = var_in_wait_ ? now : var_go_at_ + out;
+        }
+    }
+    bool in_wait = !held && var_in_at_ < 0;
+    if ((waiting || in_wait) && var_drawn_ && !page_full_ && !backend_.due() && !toast_.visible(now)) {
+        {
+            prof::Scope ps(prof::NpStep);
+            np_.step(now);
+        }
+        stepped = true;
+        Frame& g = backend_.next();
+        g.reset(palette(dark_scheme()).bg, "np", (int)Phase::Np, (int)Over::None, 0u);
+        np_.ops(g, NowPlaying::OpsMode::Ground, op_ids(OpFamily::Np).first);
+        const Frame& b = backend_.base();
+        bool still = b.phase == (int)Phase::Np && b.over == (int)Over::None && b.ground == g.ground && b.n >= g.n;
+        for (int i = 0; still && i < g.n; i++)
+            still = b.ops[i].same(g.ops[i]) && b.ops[i].version == g.ops[i].version;
+        if (still) {
+            if (!held && np_.view_held()) {
+                fonts_.begin_frame(-1);
+                np_drop_view();
+            }
+#ifdef FD_GL
+            int64_t budget = backend_.tick_budget() - backend_.ahead_used();
+            uint16_t id[NowPlaying::kFadeKeys], keys[NowPlaying::kFadeKeys];
+            uint32_t ver[NowPlaying::kFadeKeys];
+            int k = np_.fade_keys(id, ver, NowPlaying::kFadeKeys), n = 0;
+            if (budget > 0)
+                for (int i = 0; i < k; i++)
+                    if (id[i] < kNpArt0 || id[i] >= kNpArt0 + kNpArts)
+                        keys[n++] = id[i];
+            backend_.paint_ahead(np_rest_src_, keys, n, budget);
+            for (int i = 0; i < k; i++)
+                if (id[i] >= kNpArt0 && id[i] < kNpArt0 + kNpArts && (in_wait || !np_.held_other(id[i], ver[i])))
+                    backend_.master_warm(np_rest_src_, id[i], ver[i], budget);
+            backend_.master_warm(np_rest_src_, kTailNpBdRest, np_.rest_bd_ver(), budget);
+#endif
+            tick_nones_++;
+            return {};
+        }
+    }
     gpu_cpu_tick();
-    {
+    if (!stepped) {
         prof::Scope ps(prof::NpStep);
         np_.step(now);
     }
-    int out = ms(var_in_ ? tok::motion_nowPlayingFade : tok::motion_variantFade),
-        in = ms(var_in_ ? tok::motion_nowPlayingIn : tok::motion_variantFade);
-    bool waiting = var_go_at_ < 0;
-    int64_t e = waiting ? 0 : now - var_go_at_;
-    bool held = waiting || e < out;
     if (!held && np_.view_held()) {
         fonts_.begin_frame(-1);
         np_drop_view();
     }
-    int a = waiting ? 256
-            : held  ? 256 - alpha256(curve(var_in_ ? Curve::Pop : Curve::Decel, progress(e, out)))
-                    : alpha256(curve(var_in_ ? Curve::EaseIn : Curve::Decel, progress(e - out, in)));
+    int a = waiting   ? 256
+            : held    ? 256 - alpha256(curve(var_in_ ? Curve::Pop : Curve::Decel, progress(e, out)))
+            : in_wait ? 0
+                      : alpha256(curve(var_in_ ? Curve::EaseIn : Curve::Decel, progress(now - var_in_at_, in)));
     PaintedExt glow;
     bool glow_whole = !np_ops_gate() || !np_.np_extent(kNpGlow, glow) || backend_.layer_whole(kNpGlow, glow.version);
     Frame& f = backend_.next();
@@ -41843,7 +41894,7 @@ Rect App::np_fade_show(int64_t now, Presenter& p)
         np_.ops(f, NowPlaying::OpsMode::Ground, first);
         if (held)
             np_.ops(f, NowPlaying::OpsMode::Held, first, a);
-        else
+        else if (!in_wait)
             np_.ops(f, NowPlaying::OpsMode::Bare, first, a, glow_whole);
     }
     toast_step(now);
@@ -41869,7 +41920,8 @@ Rect App::np_fade_show(int64_t now, Presenter& p)
     fd::Shown sh = show(f, np_rest_src_, p, now, h, o);
     if (sh == fd::Shown::Held && !o.extra.empty())
         page_full_ = true;
-    if (!waiting && e >= out + in) {
+    var_drawn_ = sh != fd::Shown::Held && !toast_on_;
+    if (var_in_at_ >= 0 && now - var_in_at_ >= in) {
         end_np_fade();
         full_redraw("np_fade_show");
     }

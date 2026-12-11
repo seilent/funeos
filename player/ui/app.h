@@ -6306,8 +6306,8 @@ private:
     std::function<void(bool, int64_t)> play_then_, play_ask_then_;
     int64_t svc_verb_at_ = -1;
     std::string bt_sub_;
-    int64_t var_at_ = -1, var_go_at_ = -1, lyr_back_at_ = -1, keep_view_at_ = -1;
-    bool var_in_ = false, var_lyr_ = false, lyr_fade_ = false;
+    int64_t var_at_ = -1, var_go_at_ = -1, var_in_at_ = -1, lyr_back_at_ = -1, keep_view_at_ = -1;
+    bool var_in_ = false, var_lyr_ = false, var_drawn_ = false, var_in_wait_ = false, lyr_fade_ = false;
     std::string sheet_bt_path_;
     bool vol_tab_[2] = {}, vol_held_[2] = {}, vol_guard_[2] = {};
     int nav_rep_ = 0, nav_rep_bit_ = 0;

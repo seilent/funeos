@@ -3524,9 +3524,10 @@ void NowPlaying::step(int64_t now)
         rest_bd_ver_++;
     }
     mix_seen_ = mix_gen_;
-    if (x888_shade(b) && (b.dim != shade_k_ || bd_ver_[0] != shade_bd_)) {
+    if (x888_shade(b) && (b.dim != shade_k_ || bd_ver_[0] != shade_bd_ || rest_bd_ver_ != shade_rest_)) {
         shade_k_ = b.dim;
         shade_bd_ = bd_ver_[0];
+        shade_rest_ = rest_bd_ver_;
         shade_ver_++;
     }
     if (!by_ops() && !(kQuadDim && full && !looked_))
@@ -4233,6 +4234,14 @@ int NowPlaying::held_layers(uint16_t* layer, uint32_t* ver, int cap) const
         ver[n++] = held_view_.ext[i].version;
     }
     return n;
+}
+
+bool NowPlaying::held_other(uint16_t layer, uint32_t ver) const
+{
+    for (const Op& o : held_view_.ops)
+        if (o.layer == layer && o.version != ver)
+            return true;
+    return false;
 }
 
 void NowPlaying::np_kept(uint16_t id, uint32_t v)

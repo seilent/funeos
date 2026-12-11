@@ -321,6 +321,7 @@ public:
     void drop_view();
     bool view_held() const { return held_view_.on; }
     int held_layers(uint16_t* layer, uint32_t* ver, int cap) const;
+    bool held_other(uint16_t layer, uint32_t ver) const;
     Painted np_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a);
     void np_kept(uint16_t id, uint32_t v);
     void wake_bands(Rect* out) const;
@@ -1374,7 +1375,7 @@ private:
     uint32_t mix_gen_ = 0, mix_seen_ = 0;
     uint32_t bd_ver_[kBdFrames] = {}, cover_ver_[kCovers] = {1, 1, 1}, ticks_ver_ = 1, glow_ver_ = 1, rest_ver_ = 1,
                                       status_ver_ = 1;
-    uint32_t text_ver_[2] = {1, 1}, shade_ver_ = 1, shade_bd_ = 0;
+    uint32_t text_ver_[2] = {1, 1}, shade_ver_ = 1, shade_bd_ = 0, shade_rest_ = 0;
     uint32_t ops_gen_ = 0;
     int shade_k_ = -1;
     int text_slot_ = 0;

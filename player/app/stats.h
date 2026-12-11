@@ -1654,7 +1654,7 @@ struct Stats {
         if (to - from > kSeqLabels)
             from = to - kSeqLabels;
         for (uint32_t q = from + 1; q - 1 != to; q++) {
-            label_gens[label_at % kSeqLabels] = ring.idle_gen;
+            label_gens[label_at % kSeqLabels] = ring.idle_gen + ring.none_gen;
             label_inputs[label_at % kSeqLabels] = input;
             labels[label_at++ % kSeqLabels] = {q, k};
         }

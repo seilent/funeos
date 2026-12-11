@@ -8924,7 +8924,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         bool from = how == "from" || how == "fromdone" || how == "nav" || how == "navdone" || tap_row;
         bool done = how == "fromdone" || how == "navdone" || how == "jumptapdone";
         bool col = from && f.size() > 3 && f[3] == "albcol";
-        bool results = how == "blank" || how == "hits" || how == "toheader" || how == "clear" || how == "cleared";
+        bool late = how == "switchlate", sw = how == "switch" || late;
+        bool results = sw || how == "blank" || how == "hits" || how == "toheader" || how == "clear" || how == "cleared";
         std::string sub = results && f.size() > 3 ? f[3] : "";
         int src = from && f.size() > 3 ? pivot_of(f[3]) : sub == "albums" || sub == "letter" ? kAlbumPivot : -1;
         if (sub == "songs" || sub == "fling" || sub == "many")
@@ -8941,13 +8942,38 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                             : sub == "many"  ? "the"
                                              : "alpha";
             bool blank = how == "blank";
-            acts.push_back({at, [&app, q, blank](int t) {
+            acts.push_back({at, [&app, q, blank, sw, late](int t) {
+                                if (late)
+                                    app.search_worker().hold(true);
                                 app.shot_query(q);
                                 app.open_search(t);
-                                if (blank)
+                                if (blank || sw)
                                     app.shot_search_kbd(false);
                             }});
             at += 1600;
+            if (sw) {
+                acts.push_back({at, [&app](int t) { app.search_hub().switch_pivot(kSearchSongPivot, t); }});
+                acts.push_back({at + 1200, [&app](int t) { app.open_search(t); }});
+                at += 2800;
+                bool none = sub == "none";
+                acts.push_back({at - 10, [&app, &broken, late, none](int) {
+                                    if (app.overlay() != Over::Keyboard ||
+                                        app.search_hub().pivot() != kSearchSongPivot) {
+                                        fprintf(stderr, "funeos: shot search: no keyboard over SONGS at DONE\n");
+                                        broken = true;
+                                    }
+                                    if ((app.search_hub().hits() != nullptr) == late) {
+                                        fprintf(stderr, "funeos: shot search: the hits %s at DONE\n",
+                                                late ? "answered" : "not cached");
+                                        broken = true;
+                                    }
+                                    std::shared_ptr<const SearchHits> h = app.search_hub().hits();
+                                    if (none && h && (!h->artists.empty() || !h->albums.empty() || !h->songs.empty())) {
+                                        fprintf(stderr, "funeos: shot search: the none query has hits\n");
+                                        broken = true;
+                                    }
+                                }});
+            }
             if (blank) {
                 end = at + num(1, 500);
             } else {
@@ -8972,6 +8998,23 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                         }});
                     }
                     end = at + 1600 + num(1, 500);
+                } else if (late) {
+                    acts.push_back({at, [&app, &broken](int t) {
+                                        if (app.top() != PageId::SearchHits || app.search_hub().hits()) {
+                                            fprintf(stderr, "funeos: shot search: no results page before the hits\n");
+                                            broken = true;
+                                        }
+                                        app.search_worker().hold(false);
+                                        for (int i = 0; i < 2000 && !app.search_hub().hits(); i++) {
+                                            usleep(1000);
+                                            app.search_poll(t);
+                                        }
+                                        if (!app.search_hub().hits()) {
+                                            fprintf(stderr, "funeos: shot search: the held hits did not answer\n");
+                                            broken = true;
+                                        }
+                                    }});
+                    end = at + num(1, 500);
                 } else if (sub == "press") {
                     acts.push_back({at, [&app, hx, hy](int t) { app.event({Ev::TouchDown, t, hx, hy}, t); }});
                     end = at + num(1, 500);
@@ -12437,7 +12480,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                         "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur][:home], "
                         "t16page:MS[:PIVOT], "
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
-                        "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|lines:CASE|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM|hometap:ITEM|hold:bt|hold:wifi|guard:bt], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|wrap|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums|jumptap:PIVOT|jumptapdone:PIVOT|blank|hits:SUB|toheader[:SUB]|clear|cleared[:cancel]], wifi:MS[:STATE], webui:MS[:row|erase|rise|forgetall|dropaccount|emptytrash|trashchanged|leave[:no]|pair|pairreset|rownolabel|erasenolabel|toastnolabel], webnp:MS[:paused|rings|long|volume|fav|gone|noart|vol0|vol100|wide|saver|savergone|lock|lockgone|locknolabel|nav|volpaused|volgone|volnone|seek|statusvol|nolabel|volnolabel|line|linenolabel|sheet|pull|pullnolabel], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
+                        "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|lines:CASE|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM|hometap:ITEM|hold:bt|hold:wifi|guard:bt], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|wrap|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums|jumptap:PIVOT|jumptapdone:PIVOT|blank|hits:SUB|toheader[:SUB]|clear|cleared[:cancel]|switch[:none]|switchlate], wifi:MS[:STATE], webui:MS[:row|erase|rise|forgetall|dropaccount|emptytrash|trashchanged|leave[:no]|pair|pairreset|rownolabel|erasenolabel|toastnolabel], webnp:MS[:paused|rings|long|volume|fav|gone|noart|vol0|vol100|wide|saver|savergone|lock|lockgone|locknolabel|nav|volpaused|volgone|volnone|seek|statusvol|nolabel|volnolabel|line|linenolabel|sheet|pull|pullnolabel], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold; "
                         "a sleepflag field sets the sleep dev flag, a sleeplost field a last sleep that did not wake, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a lineout field JACK OUTPUT LINE OUT (np opens the line out prompt), a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a collide field SAVER COLLIDE with its report in SHOT.collide.txt, a bgdefault field the board's default BACKGROUND, an accentdefault field the default ACCENT, "
                         "a btoff field the pull down BLUETOOTH OFF, a wifioff field the pull down WI-FI OFF, "

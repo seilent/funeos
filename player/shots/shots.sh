@@ -256,7 +256,8 @@ search_list+=(search:500:nav:artists:navon:navsearch search:500:nav:songs:navon:
 shot_list+=("${search_list[@]}")
 searchhits_list=(search:500:blank search:500:hits:artists search:500:hits:albums search:500:hits:songs
     search:500:hits:long search:500:hits:kana search:500:hits:none search:500:hits:press search:500:cleared
-    search:167:cleared:cancel search:500:hits:many:navon:navsearch search:500:hits:jump search:500:hits:letter)
+    search:167:cleared:cancel search:500:hits:many:navon:navsearch search:500:hits:jump search:500:hits:letter
+    search:500:switch search:500:switch:none search:500:switchlate)
 [[ $board == v1 || $board == r1 ]] && searchhits_list+=(search:500:hits:rtl)
 for ms in 0 250 500 1000 1500 1750 2000 2250 2800 3200; do searchhits_list+=("search:$ms:hits:fling"); done
 searchhits_frames=()

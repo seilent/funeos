@@ -266,7 +266,12 @@ std::shared_ptr<const TextLayout> Fonts::lay(const TextStyle& st, std::string_vi
     layouts_++;
     auto l = std::make_shared<TextLayout>();
     l->text.assign(s);
-    l->para = bidi_para(l->text, d);
+    if (!bidi_para(l->text, d, l->para)) {
+        l->text.clear();
+        l->para = BidiPara{};
+        l->complete = false;
+        return l;
+    }
     l->para.cp.shrink_to_fit();
     l->para.at.shrink_to_fit();
     const BidiPara& p = l->para;

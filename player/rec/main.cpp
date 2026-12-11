@@ -11,6 +11,7 @@
 #include "../core/clock.h"
 #include "../gfx/font.h"
 #include "../gfx/present.h"
+#include "../gfx/rscratch.h"
 #include "../ui/accent.h"
 #include "../ui/size.h"
 #include "flow.h"
@@ -66,6 +67,10 @@ int shot(const std::string& how, const std::string& path)
         fprintf(stderr, "pbrec: shot %s, want %s\n", how.c_str(), all.c_str());
         return 2;
     }
+    RasterScratch scratch;
+    if (!scratch.ok())
+        return 1;
+    scratch.bind();
     Fonts fonts;
     const char* dir = getenv("BLOCKIE_REC_FONTS");
     if (!fonts.open(dir ? dir : "", {})) {
@@ -369,6 +374,10 @@ int main(int argc, char** argv)
         perror("pbrec: signalfd");
     Probe probe;
     Env env = read_env([](const char* k) { return (const char*)getenv(k); }, probe);
+    RasterScratch scratch;
+    if (!scratch.ok())
+        return 1;
+    scratch.bind();
     Fonts fonts;
     if (!fonts.open(env.fonts, {}))
         printf("pbrec: fonts %s not opened\n", env.fonts.c_str());

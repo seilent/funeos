@@ -1,8 +1,21 @@
 #pragma once
-#include <cstddef>
+#include <stddef.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+void* fd_raster_malloc(size_t n);
+void fd_raster_free(void* p);
+
+#ifdef __cplusplus
+}
+
 #include <cstdint>
 
 namespace fd {
+
+constexpr size_t raster_block(size_t n) { return (n + 31) & ~(size_t)15; }
 
 void* raster_alloc(size_t n);
 void raster_free(void* p);
@@ -40,3 +53,4 @@ struct RasterUse {
 RasterUse raster_take();
 
 }
+#endif

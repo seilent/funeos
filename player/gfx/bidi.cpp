@@ -1,15 +1,22 @@
 #include "bidi.h"
 
 #include <algorithm>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
 #include <fribidi.h>
 #include <type_traits>
 
+#include "../board/board.h"
 #include "../lib/util.h"
 
 namespace fd {
 
 static_assert(std::is_same_v<FriBidiChar, uint32_t> && std::is_same_v<FriBidiCharType, uint32_t> &&
               std::is_same_v<FriBidiLevel, int8_t> && std::is_same_v<FriBidiStrIndex, int>);
+static_assert(FRIBIDI_MAJOR_VERSION == 1 && FRIBIDI_MINOR_VERSION == 0 && FRIBIDI_MICRO_VERSION == 16,
+              "kBidiStack's run count and run size are FriBidi 1.0.16's");
+static_assert(board::kRasterRange >= kBidiStack, "a bidi paragraph at the cut fits the raster range");
 
 uint32_t bidi_first_strong(std::string_view s, Dir& d)
 {
@@ -100,9 +107,8 @@ std::vector<std::string_view> bidi_pieces(std::string_view s)
     return out;
 }
 
-BidiPara bidi_para(std::string_view s, Dir base)
+bool bidi_para(std::string_view s, Dir base, BidiPara& p)
 {
-    BidiPara p;
     const char* q = s.data();
     const char* e = q + s.size();
     p.cp.reserve(s.size());
@@ -115,15 +121,27 @@ BidiPara bidi_para(std::string_view s, Dir base)
     FriBidiStrIndex n = (FriBidiStrIndex)p.cp.size();
     p.type.resize(n);
     p.level.resize(n);
-    std::vector<FriBidiBracketType> br(n);
+    RasterScope scope;
+    size_t bn = (size_t)n * sizeof(FriBidiBracketType);
+    auto* br = (FriBidiBracketType*)raster_alloc(bn);
+    if (n && !br) {
+        if (!raster_failed())
+            fprintf(stderr, "funeos: bidi scratch %zu B: %s\n", bn, strerror(errno));
+        return false;
+    }
     fribidi_get_bidi_types(p.cp.data(), n, p.type.data());
-    fribidi_get_bracket_types(p.cp.data(), n, p.type.data(), br.data());
+    fribidi_get_bracket_types(p.cp.data(), n, p.type.data(), br);
     FriBidiParType dir = base == Dir::Rtl ? FRIBIDI_PAR_RTL : base == Dir::Ltr ? FRIBIDI_PAR_LTR : FRIBIDI_PAR_ON;
-    if (!fribidi_get_par_embedding_levels_ex(p.type.data(), br.data(), n, &dir, p.level.data()))
-        std::fill(p.level.begin(), p.level.end(), FRIBIDI_DIR_TO_LEVEL(dir));
+    bool ok = fribidi_get_par_embedding_levels_ex(p.type.data(), br, n, &dir, p.level.data()) != 0;
+    raster_free(br);
+    if (!ok) {
+        if (!raster_failed())
+            fprintf(stderr, "funeos: bidi levels: %s\n", strerror(errno));
+        return false;
+    }
     p.base = (uint8_t)FRIBIDI_DIR_TO_LEVEL(dir);
     fribidi_shape_mirroring(p.level.data(), n, p.cp.data());
-    return p;
+    return true;
 }
 
 void bidi_runs(const BidiPara& p, size_t b, size_t e, std::vector<BidiRun>& out, std::vector<int8_t>& lv,

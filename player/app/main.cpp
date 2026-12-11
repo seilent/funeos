@@ -3173,6 +3173,10 @@ public:
 private:
     void loop()
     {
+        RasterScratch scratch;
+        if (!scratch.ok())
+            return;
+        scratch.bind();
         Presenter p;
         if (!p.open(env("FD_PRESENT", "warp+kick"), env("FD_FB", "") != "mem")) {
             fprintf(stderr, "funeos: update page: no presenter\n");

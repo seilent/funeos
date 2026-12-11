@@ -10,6 +10,7 @@
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../gfx/png.h"
+#include "../gfx/rscratch.h"
 #include "../gfx/shape.h"
 #include "../lib/util.h"
 #include "../ui/accent.h"
@@ -424,6 +425,10 @@ int glyphs(Fonts& fonts, const char* list, const char* weight, int size, const c
 int main(int argc, char** argv)
 {
     using namespace fd;
+    RasterScratch scratch;
+    if (!scratch.ok())
+        return 1;
+    scratch.bind();
     Fonts fonts;
     std::string dir = font_dir();
     const char* fe = getenv("FUNEOS_FALLBACK_DIR");

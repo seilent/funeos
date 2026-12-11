@@ -12,6 +12,7 @@
 #include "../core/clock.h"
 #include "../core/crash.h"
 #include "../gfx/present.h"
+#include "../gfx/rscratch.h"
 #include "../gfx/shape.h"
 #include "../sys/backlight.h"
 #include "../ui/accent.h"
@@ -605,6 +606,10 @@ int main(int argc, char** argv)
         e.sleep_ms = sleep_ms;
         return run_held(e);
     }
+    RasterScratch scratch;
+    if (!scratch.ok())
+        return 1;
+    scratch.bind();
     Fonts fonts;
 #ifndef FD_ALSA
     if (mode == "--shot" && argc == 4)

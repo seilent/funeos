@@ -75,7 +75,7 @@ void* raster_alloc(size_t n)
     Stack& s = t_stack;
     if (!s.base)
         return malloc(n);
-    size_t want = n > SIZE_MAX - s.top - 2 * kAlign ? SIZE_MAX : s.top + ((n + kAlign + kAlign - 1) & ~(kAlign - 1));
+    size_t want = n > SIZE_MAX - s.top - 2 * kAlign ? SIZE_MAX : s.top + raster_block(n);
     note(want);
     if (want > board::kRasterRange) {
         s.fail = true;
@@ -174,3 +174,7 @@ RasterUse raster_take()
 }
 
 }
+
+extern "C" void* fd_raster_malloc(size_t n) { return fd::raster_alloc(n); }
+
+extern "C" void fd_raster_free(void* p) { fd::raster_free(p); }

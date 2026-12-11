@@ -1,0 +1,59 @@
+From: Luiz Augusto von Dentz <luiz.von.dentz@intel.com>
+Date: Mon, 24 Jun 2024 09:42:09 -0400
+Subject: [PATCH] Bluetooth: L2CAP: Fix deadlock
+
+l2cap_conless_channel holds the channel lock across its state and MTU
+tests and the receive callback, and drops it on every return. The
+callback reads the channel's socket pointer and locks the socket under
+the lock a close clears that pointer under, so a connectionless frame
+for a socket being closed meets either the live socket or NULL. Before,
+the callback could lock a socket the close had already freed.
+
+CVE: none found for f1a8f402f13f or c531e63871c0 in the kernel CNA
+ records read
+Upstream: f1a8f402f13f94263cf349216c257b2985100927, with
+ c531e63871c0b50c8c4e62c048535a08886fba3e
+Taken from: linux-5.10.y 94f0bb7a3167fa3d1e891a182a7473df5d2b380e
+ (v5.10.271) for f1a8f402f13f; linux-cip linux-4.4.y-cip
+ e75ca28b3fbd416733d021236d6e1ae12421319c (v4.4-st56) for c531e63871c0,
+ the line 5.10.y 01150020c0719e1e37b1c068cb3446b8028a599f adds; no
+ 4.4.y form. The function is v5.10.271's
+Dropped: f1a8f402f13f's l2cap_sock_recv_cb hunk, which removes a
+ channel hold and lock 0102 never took, so recv_cb stays as 0102 has
+ it, the form 94f0bb7a3167 leaves; its hci_core.c, hci_sync.c and
+ hci_sync.h hunks, an hci_dev_cmd conversion this tree has no
+ hci_sync code for, as 5.10.y drops them
+Changes: none in l2cap_conless_channel beyond its lines here.
+ c531e63871c0 comes with f1a8f402f13f in one patch: the lock alone
+ leaves the channel locked after every frame the callback takes, and
+ the unlock alone, as CIP has it, releases a mutex not held
+Needs: 0102, whose recv_cb NULL return reads the socket pointer this
+ lock orders against the close; 0092, whose kill clears that pointer
+ under the channel lock; it applies on 0097's l2cap_core.c lines
+---
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -7030,6 +7030,8 @@ static void l2cap_conless_channel(struct
+ 
+ 	BT_DBG("chan %p, len %d", chan, skb->len);
+ 
++	l2cap_chan_lock(chan);
++
+ 	if (chan->state != BT_BOUND && chan->state != BT_CONNECTED)
+ 		goto drop;
+ 
+@@ -7041,11 +7043,13 @@ static void l2cap_conless_channel(struct
+ 	bt_cb(skb)->l2cap.psm = psm;
+ 
+ 	if (!chan->ops->recv(chan, skb)) {
++		l2cap_chan_unlock(chan);
+ 		l2cap_chan_put(chan);
+ 		return;
+ 	}
+ 
+ drop:
++	l2cap_chan_unlock(chan);
+ 	l2cap_chan_put(chan);
+ free_skb:
+ 	kfree_skb(skb);

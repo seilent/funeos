@@ -326,10 +326,13 @@ constexpr char kMkfsExfat[] = "";
 constexpr UpdateKind kUpdateKind = UpdateKind::None;
 #if defined(FD_BOARD_A50)
 constexpr const char* kUpdateFile = "a50.upg";
+constexpr const char* kSignFile = "";
 #elif defined(FD_BOARD_A40)
 constexpr const char* kUpdateFile = "";
+constexpr const char* kSignFile = "";
 #else
 constexpr const char* kUpdateFile = "a30.upg";
+constexpr const char* kSignFile = "a30.upg";
 #endif
 constexpr const char* kUpdateOther = "";
 constexpr const char* kRecoveryNames[] = {""};

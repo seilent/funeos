@@ -52,6 +52,7 @@ usage: build/a30/fw.sh unpack
        build/a30/fw.sh all
        build/a30/fw.sh info [IMG]
        build/a30/fw.sh imglist
+       build/a30/fw.sh seq UPG
 BOARD a30 (default) or a50. Stock: \$FUNEOS_WORK/sony-a30/ (the mirror's link to \$FUNEOS_STOCK_WORK/sony-a30/), Sony's
 public updates by the sha256 of build/a30/stock.txt; unpack writes \$FUNEOS_WORK/a30-sony/. kmod builds the Bluetooth
 modules, and on the a30 the Wi-Fi modules, from the unpacked parts of the board's kernel (ZX300 2.02 for the a30, A50
@@ -68,7 +69,8 @@ the flag, all skips it, and info prints the build's build.txt and verified.txt. 
 and \$FUNEOS_WORK/out/<board>.upg. \$FUNEOS_A30_PREV names the previous release's <board>.upg, whose heads the new
 heads extend; a build of a seq above 0 needs it, or \$FUNEOS_A30_FIRST set to its version for the first release. all
 runs unpack, kmod, rootfs, pack, upt and verify. imglist prints the path of each file an image compare reads,
-relative to \$FUNEOS_WORK.
+relative to \$FUNEOS_WORK. seq UPG prints the seq an a30.upg or a50.upg carries, 0 included, which
+build/sign/fw-sign.sh holds to the tag's.
 EOF
     exit 2
 }
@@ -79,6 +81,10 @@ case ${1:-} in
     info)
         shift
         a30_info "$@"
+        ;;
+    seq)
+        (($# == 2)) || usage
+        python3 -I "$here/upg.py" info "$2" | sed -n 's/^seq //p'
         ;;
     upt)
         [[ $devroot == 0 ]] || die "FUNEOS_A30_DEVROOT=1 builds no ${upg##*/}: its system.img would replace the system partition the dev root binds"

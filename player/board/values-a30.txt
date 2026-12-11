@@ -267,6 +267,7 @@ trait kFormatK 0
 trait kMkfsExfat ""
 trait kUpdateKind None
 trait kUpdateFile "a30.upg"
+trait kSignFile "a30.upg"
 trait kUpdateOther ""
 trait kRecoveryNames {""}
 trait kRecoveryCardRw 0

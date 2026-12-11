@@ -112,3 +112,4 @@
 0113-Bluetooth-RFCOMM-serialize-security-confirmation-handling.patch
 0114-bluetooth-l2cap-sync-sock-recv-cb-and-release.patch
 0115-Bluetooth-L2CAP-take-the-channel-lock-in-l2cap_sock_listen.patch
+0116-Bluetooth-L2CAP-Fix-deadlock.patch

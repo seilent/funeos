@@ -1,0 +1,99 @@
+From 94f0bb7a3167fa3d1e891a182a7473df5d2b380e Mon Sep 17 00:00:00 2001
+From: Luiz Augusto von Dentz <luiz.von.dentz@intel.com>
+Date: Mon, 24 Jun 2024 09:42:09 -0400
+Subject: [PATCH] Bluetooth: L2CAP: Fix deadlock
+CVE: none
+Dropped: 94f0bb7a3167's l2cap_sock.c hunk, which takes the hold and lock back out of recv_cb, as this tree's recv_cb never had them (0114 took only the NULL test); mainline f1a8f402f13f's hci_core.c, hci_sync.c and hci_sync.h hunks, as 5.10.y drops them (Karl Mehltretter's note)
+Changes: the 5.10.y forms at this tree's lines, one patch as v5.10.271 ends: 94f0bb7a3167's two l2cap_core.c hunks (the channel lock in l2cap_conless_channel and its unlock on the drop label) with 01150020c071's unlock on the success path (5.10.y of c531e63871c0, folded in), so l2cap_conless_channel equals v5.10.271's line for line; either alone breaks here, the lock leaking on the success path or an unlock of a mutex never taken; From and Date are mainline f1a8f402f13f's author line, where 94f0bb7a3167 as sent carries its backport's date; no CVE record found for either commit in the kernel CNA records read
+Needs: 0114, whose recv_cb this lock serializes with the kill's clear; 0109, whose l2cap_core.c is the base
+
+commit f1a8f402f13f94263cf349216c257b2985100927 upstream.
+commit c531e63871c0b50c8c4e62c048535a08886fba3e upstream, folded in as 5.10.y 01150020c071.
+
+This fixes the following deadlock introduced by 39a92a55be13
+("bluetooth/l2cap: sync sock recv cb and release")
+
+============================================
+WARNING: possible recursive locking detected
+6.10.0-rc3-g4029dba6b6f1 #6823 Not tainted
+--------------------------------------------
+kworker/u5:0/35 is trying to acquire lock:
+ffff888002ec2510 (&chan->lock#2/1){+.+.}-{3:3}, at:
+l2cap_sock_recv_cb+0x44/0x1e0
+
+but task is already holding lock:
+ffff888002ec2510 (&chan->lock#2/1){+.+.}-{3:3}, at:
+l2cap_get_chan_by_scid+0xaf/0xd0
+
+other info that might help us debug this:
+ Possible unsafe locking scenario:
+
+       CPU0
+       ----
+  lock(&chan->lock#2/1);
+  lock(&chan->lock#2/1);
+
+ *** DEADLOCK ***
+
+ May be due to missing lock nesting notation
+
+3 locks held by kworker/u5:0/35:
+ #0: ffff888002b8a940 ((wq_completion)hci0#2){+.+.}-{0:0}, at:
+process_one_work+0x750/0x930
+ #1: ffff888002c67dd0 ((work_completion)(&hdev->rx_work)){+.+.}-{0:0},
+at: process_one_work+0x44e/0x930
+ #2: ffff888002ec2510 (&chan->lock#2/1){+.+.}-{3:3}, at:
+l2cap_get_chan_by_scid+0xaf/0xd0
+
+To fix the original problem this introduces l2cap_chan_lock at
+l2cap_conless_channel to ensure that l2cap_sock_recv_cb is called with
+chan->lock held.
+
+Fixes: 89e856e124f9 ("bluetooth/l2cap: sync sock recv cb and release")
+Signed-off-by: Luiz Augusto von Dentz <luiz.von.dentz@intel.com>
+[ Karl Mehltretter: only the l2cap_core.c and l2cap_sock.c hunks apply
+  to this tree. hci_sync.c and hci_sync.h do not exist here, and the
+  hci_core.c change is an unrelated conversion of hci_dev_cmd() off
+  the old hci_request API. The changes to both L2CAP files apply
+  unmodified.
+
+  The lock this adds to l2cap_conless_channel() is also the one that
+  commit c531e63871c0 ("Bluetooth: l2cap: always unlock channel in
+  l2cap_conless_channel()") was backported without, so it additionally
+  pairs the l2cap_chan_unlock() that function currently calls on a
+  mutex it never acquired. ]
+Assisted-by: LLM
+Signed-off-by: Karl Mehltretter <kmehltretter@gmail.com>
+Signed-off-by: Sasha Levin <sashal@kernel.org>
+---
+ net/bluetooth/l2cap_core.c | 4 ++++
+ 1 file changed, 4 insertions(+)
+
+diff --git a/net/bluetooth/l2cap_core.c b/net/bluetooth/l2cap_core.c
+--- a/net/bluetooth/l2cap_core.c
++++ b/net/bluetooth/l2cap_core.c
+@@ -7078,6 +7078,8 @@ static void l2cap_conless_channel(struct
+ 
+ 	BT_DBG("chan %p, len %d", chan, skb->len);
+ 
++	l2cap_chan_lock(chan);
++
+ 	if (chan->state != BT_BOUND && chan->state != BT_CONNECTED)
+ 		goto drop;
+ 
+@@ -7089,11 +7091,13 @@ static void l2cap_conless_channel(struct
+ 	bt_cb(skb)->l2cap.psm = psm;
+ 
+ 	if (!chan->ops->recv(chan, skb)) {
++		l2cap_chan_unlock(chan);
+ 		l2cap_chan_put(chan);
+ 		return;
+ 	}
+ 
+ drop:
++	l2cap_chan_unlock(chan);
+ 	l2cap_chan_put(chan);
+ free_skb:
+ 	kfree_skb(skb);
+-- 
+2.34.1

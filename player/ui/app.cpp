@@ -26694,10 +26694,20 @@ void App::tick_at(int64_t now)
     page_rest(now);
     np_under_warm();
     qp_page_tick();
-    if (rest_draws(now) && rest_change(top(), now))
+    if (rest_draws(now) && rest_change(top(), now)) {
         rest_bump(rest_take(top(), now));
-    else if (list_run_ && list_draws(now) && rest_change(top(), now))
+    } else if (list_run_ && list_draws(now) && rest_change(top(), now)) {
         list_take(top(), now);
+    } else if (list_wait_ && !list_run_ && page_gate() && !rest_moving(top(), now) && rest_change(top(), now)) {
+        DrawMark was, m;
+        page_mark(top(), was, false);
+        Rect r = rest_take(top(), now);
+        page_mark(top(), m, false);
+        m.thumb = was.thumb;
+        m.fade = was.fade;
+        page_mark(top(), m, true);
+        rest_bump(r);
+    }
     rest_tick_ = !pan_moving_ && !pan_drag_ && !(animating() && !(rest_wait_ && !rest_busy(top(), now)));
     RestTick rt;
     rt.now = now;
@@ -47032,9 +47042,13 @@ void App::page_rest(int64_t now)
     const uint16_t ids[] = {kPageList, kRestPage};
     bool settled = page && screen && over_ == Over::None && !move_.live() && !touch_down_ && !kbd_.active() &&
                    !saver_.shown() && !moving;
-    if (settled != rest_warm_on_) {
-        rest_warm_on_ = settled;
-        backend_.warm_layers(WarmBy::RestPage, fd::Warm::Rest, &rest_src_, ids, settled ? 2 : 0);
+    bool covered = page && screen && rest_owns(id) && !move_.live() && !saver_.shown() && !moving &&
+                   (over_ != Over::None || kbd_.active());
+    if ((settled || covered) != rest_warm_on_ || covered != rest_warm_under_) {
+        rest_warm_on_ = settled || covered;
+        rest_warm_under_ = covered;
+        backend_.warm_layers(WarmBy::RestPage, settled ? fd::Warm::Rest : fd::Warm::Under, &rest_src_, ids,
+                             rest_warm_on_ ? 2 : 0);
     }
     bool drag = page && screen && touch_down_ && over_ == Over::None && !move_.live() && !kbd_.active() &&
                 !saver_.shown();
@@ -48974,6 +48988,7 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
     bool moved = m.off != off || list_due_, full = page_full_, toast = rest_toast(now);
     if (!moved && !stepped && !rest_due_ && !full && t == m.thumb && !toast && list_rest_ver_ == rest_shown_) {
         tick_nones_ += !backend_.due() && !list_wait_;
+        rest_wait_ = list_wait_ && !list_run_;
         return true;
     }
     if (m.off != off) {

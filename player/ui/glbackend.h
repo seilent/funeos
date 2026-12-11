@@ -800,7 +800,7 @@ private:
         int cur = -1;
     };
     struct KeyRec {
-        uint32_t serial = 0, used = 0;
+        uint32_t serial = 0, used = 0, left = 0, seen = 0;
         int n = 0, buf[2] = {-1, -1};
         bool said = false;
     };
@@ -1000,7 +1000,7 @@ private:
     }
     std::vector<uint16_t> cur_, posted_, warm_[kWarmOwners], id_layers_;
     std::vector<WarmSet> sets_;
-    uint32_t posted_seq_ = 0, frame_ = 0, pool_gen_ = 0;
+    uint32_t posted_seq_ = 0, frame_ = 0, pool_gen_ = 0, stamp_ = 0;
     int64_t rest_up_ = 0, rest_at_ = -1;
     int rest_gate_ = 0;
     uint64_t warm_aside_ = 0;

@@ -537,6 +537,7 @@ bool GlBackend::make_room(int cls, int need, int tiers, int key, bool dry)
     for (size_t i = 0; i < pool_.size() && have < need; i++)
         have += pool_cls_[i] == cls && owner_[i] == 0;
     std::vector<int> victims;
+    std::vector<bool> firsts;
     std::vector<uint16_t> ids;
     union_keys(ids);
     uint32_t done = p_->gpu_done_seq();
@@ -551,49 +552,69 @@ bool GlBackend::make_room(int cls, int need, int tiers, int key, bool dry)
                (dry || !table_.sampled(k, done)) && std::find(victims.begin(), victims.end(), k) == victims.end() &&
                !(tier == 2 && warm(k)) && !(warm_bind_ && recs_[(size_t)k].used == frame_);
     };
+    auto left = [&](int k) {
+        const KeyRec& r = recs_[(size_t)k];
+        return r.left && (!r.seen || (int32_t)(r.left - r.seen) > 0);
+    };
     for (int tier = 2; tier <= tiers && have < need; tier++)
         while (have < need) {
             int best = 0, best_pack = -1;
-            uint32_t best_used = 0;
+            uint32_t best_at = 0;
+            bool best_left = false;
+            auto first = [&](bool l, uint32_t at) {
+                return !(best || best_pack >= 0) || (l != best_left ? l : (int32_t)(at - best_at) < 0);
+            };
             for (int k = 1; k < (int)recs_.size(); k++) {
                 if (gpu_key_def(k).packed || !free_key(k, tier))
                     continue;
-                if (!best || (int32_t)(recs_[(size_t)k].used - best_used) < 0) {
+                bool l = left(k);
+                uint32_t at = l ? recs_[(size_t)k].left : recs_[(size_t)k].used;
+                if (first(l, at)) {
                     best = k;
-                    best_used = recs_[(size_t)k].used;
+                    best_at = at;
+                    best_left = l;
                 }
             }
             for (int p = 0; p < (int)packs_.size(); p++) {
                 const PackRec& pk = packs_[(size_t)p];
-                bool all = pool_cls_[(size_t)pk.buf] == cls;
-                uint32_t used = 0;
+                bool all = pool_cls_[(size_t)pk.buf] == cls, l = true;
+                uint32_t used = 0, at = 0;
                 for (uint16_t k : pk.key)
                     if (k) {
                         all = all && free_key(k, tier);
+                        l = l && left(k);
                         used = std::max(used, recs_[(size_t)k].used);
+                        at = std::max(at, recs_[(size_t)k].left);
                     }
-                if (all && (!(best || best_pack >= 0) || (int32_t)(used - best_used) < 0)) {
+                if (all && first(l, l ? at : used)) {
                     best = 0;
                     best_pack = p;
-                    best_used = used;
+                    best_at = l ? at : used;
+                    best_left = l;
                 }
             }
             if (best_pack >= 0) {
                 for (uint16_t k : packs_[(size_t)best_pack].key)
-                    if (k)
+                    if (k) {
                         victims.push_back(k);
+                        firsts.push_back(best_left);
+                    }
                 have++;
                 continue;
             }
             if (!best)
                 break;
             victims.push_back(best);
+            firsts.push_back(best_left);
             have += recs_[(size_t)best].n;
         }
     if (have < need || dry)
         return have >= need;
-    for (int v : victims)
-        evict(v, key);
+    for (size_t i = 0; i < victims.size(); i++) {
+        if (firsts[i] && log_info_on())
+            log_info("funeos: gl evict key %d, left warm, for key %d\n", victims[i], key);
+        evict(victims[i], key);
+    }
     return true;
 }
 
@@ -1037,6 +1058,7 @@ int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, boo
     id_layers_[(size_t)(best - kGpuIdKey0)] = layer;
     paint_[(size_t)best] = PaintRec{};
     master_[(size_t)best] = MasterRec{};
+    recs_[(size_t)best].left = recs_[(size_t)best].seen = 0;
     return best;
 }
 
@@ -1091,6 +1113,7 @@ int GlBackend::piece_make(uint16_t layer, GpuKind kind, int w)
         id_layers_[(size_t)(k - kGpuIdKey0)] = layer;
         paint_[(size_t)k] = PaintRec{};
         master_[(size_t)k] = MasterRec{};
+        recs_[(size_t)k].left = recs_[(size_t)k].seen = 0;
         n++;
     }
     return piece_keys(layer, keys) > 0 ? keys[0] : 0;
@@ -1211,9 +1234,28 @@ int64_t GlBackend::id_owed() const
 void GlBackend::warm_layers(WarmBy by, Warm owner, const FrameSources* src, const uint16_t* ids, int n)
 {
     auto at = std::find_if(sets_.begin(), sets_.end(), [&](const WarmSet& w) { return w.by == by; });
+    auto stamp = [&](uint16_t id, uint32_t left) {
+        int keys[kGlPieces], np = piece_keys(id, keys);
+        if (!np)
+            keys[np++] = set_key(id);
+        for (int j = 0; j < np; j++)
+            if (keys[j] > 0 && keys[j] < (int)recs_.size())
+                recs_[(size_t)keys[j]].left = left;
+    };
+    auto changed = [&](const std::vector<uint16_t>& was) {
+        stamp_++;
+        for (uint16_t id : was)
+            if (!in_sets(id))
+                stamp(id, stamp_);
+        for (int i = 0; i < n; i++)
+            if (std::find(was.begin(), was.end(), ids[i]) == was.end())
+                stamp(ids[i], 0);
+    };
     if (n <= 0) {
         if (at != sets_.end()) {
+            std::vector<uint16_t> was = std::move(at->ids);
             sets_.erase(at);
+            changed(was);
             if (log_info_on())
                 log_info("funeos: gl warm %s: none\n", kWarmByName[(int)by]);
         }
@@ -1228,7 +1270,10 @@ void GlBackend::warm_layers(WarmBy by, Warm owner, const FrameSources* src, cons
     if (at == sets_.end())
         at = sets_.insert(sets_.end(), WarmSet{by});
     if (at->ids.size() != (size_t)n || !std::equal(at->ids.begin(), at->ids.end(), ids)) {
+        std::vector<uint16_t> was;
+        was.swap(at->ids);
         at->ids.assign(ids, ids + n);
+        changed(was);
         at->miss.assign((size_t)n, 0);
         at->named = prof::mono_ns();
         at->whole = false;
@@ -3361,9 +3406,12 @@ void GlBackend::collect(const Frame& f, const FrameSources& src)
             add(f.ops[i]);
         }
     }
-    if (evict_)
-        for (uint16_t k : cur_)
+    stamp_++;
+    for (uint16_t k : cur_) {
+        recs_[k].seen = stamp_;
+        if (evict_)
             recs_[k].used = frame_;
+    }
     pend_free();
 }
 

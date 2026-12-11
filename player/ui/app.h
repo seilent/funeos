@@ -5611,7 +5611,7 @@ private:
         std::vector<std::pair<uint64_t, uint64_t>> cells, was;
     } rest_art_;
     bool rest_flat_ = false, rest_due_ = false, rest_wait_ = false, rest_warm_on_ = false, rest_switch_ = false;
-    bool rest_switch_on_ = false, rest_arrive_ = false;
+    bool rest_switch_on_ = false, rest_arrive_ = false, rest_warm_under_ = false;
     uint32_t rest_prev_ = 0;
     struct RestLook {
         int rest = -1, row = -1, col = 0, ring = -1;

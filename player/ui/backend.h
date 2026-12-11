@@ -37,9 +37,9 @@ enum class Shown : uint8_t { None, Cpu, Gpu, Held };
 
 enum class Land : uint8_t { None, End, Whole };
 
-enum class Warm : uint8_t { Rest, Press, Move, Ahead };
-constexpr int kWarmOwners = (int)Warm::Ahead + 1;
-constexpr Warm kWarmOrder[] = {Warm::Move, Warm::Press, Warm::Ahead, Warm::Rest};
+enum class Warm : uint8_t { Rest, Press, Move, Ahead, Under };
+constexpr int kWarmOwners = (int)Warm::Under + 1;
+constexpr Warm kWarmOrder[] = {Warm::Move, Warm::Press, Warm::Ahead, Warm::Rest, Warm::Under};
 
 enum class WarmBy : uint8_t {
     HomeRest, RestPage, RestSwitch, Jump, Press, NpUnder, NpAhead, QpPages, Fan, BootLogo, Lock, PageArrive, PageDrag

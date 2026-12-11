@@ -1,0 +1,35 @@
+From: Maxim Skokov <skokovmaksimevg@gmail.com>
+Date: Tue, 15 Sep 2026 10:00:46 +0300
+Subject: [PATCH] Bluetooth: RFCOMM: free the skb when the DLC has no owner
+
+rfcomm_sk_data_ready frees a received skb when the DLC has no socket,
+as the TTY's data_ready does. Before, rfcomm_recv_data handed it over
+and the socket side returned without freeing it, so each data frame a
+peer sent on a connected DLC whose socket was gone leaked one skb, and
+as the throttle is only set below that return, the credits kept the
+peer sending.
+
+CVE: CVE-2026-99010; the kernel CNA record names 9d1afbf60ed5 as its fix
+Upstream: 9d1afbf60ed53c5b051cd124153e0ae3078c8b93
+Taken from: linux-5.10.y 05145638e0db770267c39615c8ce51ab058e34cf
+ (v5.10.273), its code equal to mainline's; no CIP or 4.4.y form
+Dropped: none
+Changes: none, the hunk at this tree's lines
+Needs: 0094, whose rfcomm/sock.c is the base
+---
+diff --git a/net/bluetooth/rfcomm/sock.c b/net/bluetooth/rfcomm/sock.c
+--- a/net/bluetooth/rfcomm/sock.c
++++ b/net/bluetooth/rfcomm/sock.c
+@@ -49,8 +49,11 @@ static void rfcomm_sock_kill(struct sock
+ static void rfcomm_sk_data_ready(struct rfcomm_dlc *d, struct sk_buff *skb)
+ {
+ 	struct sock *sk = d->owner;
+-	if (!sk)
++
++	if (!sk) {
++		kfree_skb(skb);
+ 		return;
++	}
+ 
+ 	atomic_add(skb->len, &sk->sk_rmem_alloc);
+ 	skb_queue_tail(&sk->sk_receive_queue, skb);

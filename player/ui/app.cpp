@@ -30759,7 +30759,7 @@ Sample op_sample(MipForm f) { return f == MipForm::Nearest ? Sample::Nearest : S
 
 const FrameSources* App::AppSrc::of(uint16_t id) const
 {
-    if (id == kRestPage || id == kRestGround || layer_in(LayerBlock::Press, id))
+    if (id == kRestPage || id == kRestGround || id == kPageList || layer_in(LayerBlock::Press, id))
         return &app.rest_src_;
     if (layer_in(LayerBlock::Sys, id))
         return &app.sys_src_;

@@ -160,14 +160,15 @@ const char* const kStopRelockPart =
 const char* const kStopRelockOld = "funeOS on the player is too old to check Android. {0} again, then {1}.";
 const char* const kAndroidUnread = "Android on the player did not read. {0}";
 const char* const kKeepConnected = "Do not turn the player off now. Keep it connected until this step ends.";
-const char* const kA30Lost = "The connection to the player was lost. Nothing was written. Unplug it, hold Power about "
-                             "10 s, then run the installer again.";
-const char* const kA30LostWriting = "The connection to the player was lost while writing. Unplug it, hold Power about "
-                                    "10 s, then run the installer again to finish or to restore Sony's firmware.";
+const char* const kA30Lost = "The connection to the player was lost. Nothing was written. Unplug it, hold Power until "
+                             "the WALKMAN logo appears, then run the installer again.";
+const char* const kA30LostWriting = "The connection to the player was lost while writing. Unplug it, hold Power until "
+                                    "the WALKMAN logo appears, then run the installer again to finish or to restore "
+                                    "Sony's firmware.";
 const char* const kA30NoRelease = "No funeOS release for this player was found ({0}). {1}";
 const char* const kA30ReleaseBad = "{0} failed its check ({1}). Put the whole file there, then {2}.";
 const char* const kA30NoSession = "The player did not answer in download mode ({0}). Nothing was written. Unplug it, "
-                                  "hold Power about 10 s, then run the installer again.";
+                                  "hold Power until the WALKMAN logo appears, then run the installer again.";
 const char* const kA30OtherDevice = "Another MediaTek device is in download mode. Disconnect it.";
 const char* const kA30EntryFuneos = "Unplug the player. Hold Power about 2 s, and choose power off if a menu opens. "
                                     "If nothing happens, hold Power again. When the screen goes dark, hold Play and "
@@ -210,16 +211,17 @@ const char* const kA30NoSetFirst =
     "No complete backup of this player's Sony firmware was found. Nothing was written. {0}.";
 const char* const kA30SetBadFirst = "The backup in {0} cannot restore this player ({1}). Nothing was written. {2}.";
 const char* const kA30BootDownload = "The player is in download mode. Unplug it and hold Power about 10 s until it "
-                                     "turns off. Then connect the cable and hold Power about 10 s to start it.";
-const char* const kA30NotStarted = "The player did not start funeOS. If it is dark, hold Power about 10 s to start it. "
-                                   "If it shows FORMAT, choose it. If it stays dark, {0}. After that, {1}.";
+                                     "turns off. Then connect the cable and hold Power until the WALKMAN logo appears.";
+const char* const kA30NotStarted = "The player did not start funeOS. If it is dark, hold Power until the WALKMAN logo "
+                                   "appears. If it shows FORMAT, choose it. If it stays dark, {0}. After that, {1}.";
 const char* const kA30NotStartedSony =
-    "The player did not start Sony's firmware. If it stays dark, hold Power about 10 s, then {0}.";
+    "The player did not start Sony's firmware. If it stays dark, hold Power until the WALKMAN logo appears, then {0}.";
 const char* const kA30StartedFuneos = "funeOS started on the player.";
 const char* const kA30StartedSony = "Sony's firmware started on the player. The backup it came from is in {0}. Keep a "
                                     "second copy of that folder.";
-const char* const kA30NoEnd = "The player's download mode did not end. Unplug it and hold Power about 10 s first.";
-const char* const kA30Off = "The player is turning off. Hold Power about 10 s to start it.";
+const char* const kA30NoEnd =
+    "The player's download mode did not end. First unplug it and hold Power until the WALKMAN logo appears.";
+const char* const kA30Off = "The player is turning off. To start it, hold Power until the WALKMAN logo appears.";
 const char* const kA30CableIn = "Keep the cable in.";
 const char* const kA30BackupCut = "An install of funeOS on this player was interrupted. Run install to finish it, or "
                                   "restore sony to put Sony's firmware back, then back it up.";
@@ -305,13 +307,14 @@ const char* const kA30ResumeSony = "The player holds Sony's firmware. {0}";
 const char* const kA30RestoreNewer = "The player holds a newer Sony firmware than the backup. Nothing was written.";
 const char* const kA30NoFat =
     "The installer could not prepare the internal storage's FAT32 ({0}). Nothing was written.";
-const char* const kA30Installed = "The player is turning off. Hold Power about 10 s to start it. The first start after "
-                                  "an install prepares its storage. Do not hold Power while it does. If the screen "
-                                  "stays dark, hold Power about 10 s again.";
-const char* const kA30Updated = "funeOS is updated. The player is turning off. Hold Power about 10 s to start it.";
-const char* const kA30Restored = "Sony's firmware is back on the player. The player is turning off. Hold Power about "
-                                 "10 s to start it. The backup it came from is in {0}. Keep a second copy of that "
-                                 "folder.";
+const char* const kA30Installed = "The player is turning off. To start it, hold Power until the WALKMAN logo appears. "
+                                  "The first start after an install prepares its storage. Do not hold Power while it "
+                                  "does. If the screen stays dark, hold Power again until the WALKMAN logo appears.";
+const char* const kA30Updated =
+    "funeOS is updated. The player is turning off. To start it, hold Power until the WALKMAN logo appears.";
+const char* const kA30Restored = "Sony's firmware is back on the player. The player is turning off. To start it, hold "
+                                 "Power until the WALKMAN logo appears. The backup it came from is in {0}. Keep a "
+                                 "second copy of that folder.";
 const char* const kA30Table = "The installer's NW-A30 and NW-A50 data did not read ({0}).";
 const char* const kA30StateFuneos = "funeOS is on the player.";
 const char* const kA30StateSony = "Sony's firmware is on the player.";

@@ -4,7 +4,13 @@ scratch=$(realpath -m "$repo/bench/out")
 gitdir=${FUNEOS_SIGN_GIT:-$repo}
 first=${FUNEOS_SIGN_FIRST:-}
 rot=${FUNEOS_SIGN_ROTATION:-}
-firstsig=0 have= new= now= board=
+firstsig=0 have= new= now= board= sc_dir= sc_file=
+sign_copy() {
+    [[ -n $sc_dir ]] || sc_dir=$(mktemp -d "$2/.sign-copy.XXXXXX") || die "cannot make a dir under $2"
+    sc_file=$sc_dir/${1##*/}
+    [[ ! -e $sc_file && ! -L $sc_file ]] || die "$sc_file is there already"
+    cp -- "$1" "$sc_file" || die "cannot copy $1 into $sc_dir"
+}
 inscratch() {
     local p
     p=$(realpath -m "$1")

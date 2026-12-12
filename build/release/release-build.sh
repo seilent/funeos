@@ -7,6 +7,7 @@ die() {
     exit 1
 }
 . "$repo/build/sign/kinds.sh"
+. "$repo/build/lib/identity.sh"
 player=0
 if [[ ${1:-} == --player ]]; then
     player=1
@@ -33,9 +34,11 @@ want=$(awk '$1 == "board" {$1 = ""; print substr($0, 2)}' "$f")
 [[ -z ${FUNEOS_BUSYBOX_STOCK:-} ]] || die "FUNEOS_BUSYBOX_STOCK '$FUNEOS_BUSYBOX_STOCK' is for dev images only"
 [[ ${FUNEOS_A30_DEVROOT:-0} == 0 ]] || die "FUNEOS_A30_DEVROOT '$FUNEOS_A30_DEVROOT' builds a dev root image, not a release"
 [[ -z ${FUNEOS_SIG_TESTKEY:-} ]] || die "FUNEOS_SIG_TESTKEY '$FUNEOS_SIG_TESTKEY' is for test builds only"
+[[ ${FUNEOS_DEVCTL:-0} == 0 ]] || die "FUNEOS_DEVCTL '$FUNEOS_DEVCTL' builds the dev control, not a release"
+unset FUNEOS_PLAYER_OUT
 stock=${FUNEOS_STOCK_WORK:?set FUNEOS_STOCK_WORK to the dir that holds the stock paths the recipes name}
 ledger=$HOME/keystores/ledger/signed.txt siteconf=$HOME/.config/funeos/site.conf kept=
-export FUNEOS_VERSION=$version FUNEOS_BUILD_UTC=$utc SOURCE_DATE_EPOCH=$utc FUNEOS_WORK=$repo/work
+export FUNEOS_VERSION=$version FUNEOS_DEVCTL=0 FUNEOS_BUILD_UTC=$utc SOURCE_DATE_EPOCH=$utc FUNEOS_WORK=$repo/work
 export FUNEOS_KERNEL_OUT=$repo-kernel-out TMPDIR=$repo-tmp FUNEOS_PODMAN_ROOT=$repo-podman
 mkdir -p "$repo/work" "$TMPDIR"
 . "$repo/player/dev/boards.sh"
@@ -113,6 +116,7 @@ done
 for b in "${boards[@]}"; do
     board_facts "$b"
     step env BOARD="$b" player/build.sh "$board_arch"
+    devctl_check "$repo/$board_outdir/$board_arch/funeos" "$board_outdir/$board_arch/funeos" 0
     step env BOARD="$b" player/build.sh host
     if ((!player)) && [[ -n ${prevs[$b]} ]]; then
         [[ -n $kept ]] || kept=$(awk '$1 == "kept" && NF == 2 {print $2}' "$siteconf" 2> /dev/null)

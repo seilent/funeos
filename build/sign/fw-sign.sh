@@ -9,6 +9,7 @@ die() {
     exit 1
 }
 . "$repo/build/sign/signer.sh"
+. "$repo/build/lib/identity.sh"
 signer_paths signed.txt
 if [[ -n ${FUNEOS_SIGN_REVIEW:-} ]]; then
     inscratch "$review" || die "FUNEOS_SIGN_REVIEW $review is not under fw-sign-test.sh's scratch dir $scratch/fwsign.*"
@@ -29,11 +30,22 @@ mirrors
 tag_kind image "it is a player update, and a board joins only an image version"
 img=$a/work/out/$name
 [[ -f $img && -f $b/work/out/$name ]] || die "no $name in both mirrors' work/out"
+trap 'rm -rf ${sc_dir:+"$sc_dir"}' EXIT
+sign_copy "$img" "$a/work/out"
+img=$sc_file
 sa=$(sha256sum < "$img" | cut -c1-64)
 sb=$(sha256sum < "$b/work/out/$name" | cut -c1-64)
 [[ $sa == "$sb" ]] || die "the mirrors' images differ: $sa and $sb"
+for m in "$a" "$b"; do
+    [[ -f $m/$name.sha256 && ! -L $m/$name.sha256 ]] || die "no $m/$name.sha256, the sum release-build.sh writes"
+    read -r rh rf < "$m/$name.sha256" &&
+        [[ $(wc -l < "$m/$name.sha256") == 1 && $rh == "$sa" && ${rf##*/} == "$name" ]] ||
+        die "$m/$name.sha256 is not the sum $sa of the mirrors' $name: release-build.sh did not build it"
+done
 kind_devroot "$img"
 st=("$repo/build/sign/fwstate.py")
+image_devctl_check "$kf_kind" "$img" "$a" "$a/$board_image/fw.sh" "$a/work/out" ||
+    die "the dev control check of $a/work/out/$name failed"
 if ((kf_id)); then
     id=$(python3 "${st[@]}" id --image "$img") || die "no funeos.id in $img"
     idf() { awk -v k="$1" '$1 == k {print $2}' <<< "$id"; }
@@ -153,7 +165,7 @@ fi
 [[ ! -e $held ]] || die "$held is left from a signing of $tag $board that $ledger does not hold; read it, then remove it"
 mkdir -p "${held%/*}"
 w=$(mktemp -d "$a/work/out/.fw-sign.XXXXXX")
-trap 'rm -rf "${w:?}"' EXIT
+trap 'rm -rf "${w:?}" ${sc_dir:+"$sc_dir"}' EXIT
 if ((kf_trailer)); then
     sign "$img" "$w/$name.s1"
     "$fwsig" "$img" "$w/$name.s1" "$seq" || die "$fwsig refuses S1 over $img"
@@ -172,6 +184,6 @@ rc=0
 ledger_add "$line" || rc=$?
 ((rc != 1 && rc != 3)) || die "$(ledger_why "$rc")"
 mv "$w" "$held"
-trap - EXIT
+trap 'rm -rf ${sc_dir:+"$sc_dir"}' EXIT
 ((rc == 0)) || die "$(ledger_why "$rc"): $(ledger_again)${resign:+ without FUNEOS_SIGN_RESIGN}, it finishes from the statement held in $held"
 publish

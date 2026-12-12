@@ -50,6 +50,54 @@ hooks_check() {
     ((rc == 1)) || die "$2: read failed"
 }
 
+devctl_check() {
+    local s rc
+    [[ $3 == 0 || $3 == 1 ]] || die "$2: devctl ${3:-unset}, want 0 or 1"
+    for s in 'FUNEOS_DEVCTL 1' devctl.sock dev/devctl; do
+        rc=0
+        grep -qaF "$s" "$1" || rc=$?
+        ((rc <= 1)) || die "$2: read failed"
+        [[ $3 == 1 || $rc == 1 ]] || die "$2 carries the dev control ($s)"
+        [[ $3 == 0 || $rc == 0 ]] || die "$2 lacks the dev control ($s)"
+    done
+}
+
+image_devctl_check() (
+    kind=$1 img=$2 root=$3 fw=$4
+    case $kind in
+        Sidecar) exit 0 ;;
+        V1Ota | A105Ab) ;;
+        *) die "$img is a $kind image, a kind with no read of its system image for the dev control check" ;;
+    esac
+    d=$(mktemp -d "$5/.devctl-check.XXXXXX") || die "cannot make a dir under $5"
+    trap 'mountpoint -q "$d/iso" && sudo -n umount "$d/iso"; mountpoint -q "$d/iso" || rm -rf "${d:?}"' EXIT
+    if [[ $kind == V1Ota ]]; then
+        mkdir "$d/iso" || die "cannot make $d/iso"
+        sudo -n mount -t iso9660 -o loop,ro,nodev,nosuid,noexec "$img" "$d/iso" || die "$img does not mount"
+        [[ -d $d/iso/ota_v0 && ! -L $d/iso/ota_v0 ]] || die "ota_v0 of $img is a symlink or no dir"
+        l=$(find "$d/iso/ota_v0" -type l -print -quit) || die "find over ota_v0 of $img fails"
+        [[ -z $l ]] || die "$img carries the symlink ${l#"$d/iso/"}"
+        (cd "$root" && bash -c 'set -euo pipefail
+            . "$0" imglist > /dev/null
+            walk "$1/ota_v0" rootfs.squashfs "$2"' "$fw" "$d/iso" "$d/rootfs") >&2 ||
+            die "the walk of $img to its rootfs.squashfs failed"
+        sudo -n umount "$d/iso" || die "$img does not unmount"
+    else
+        python3 "$repo/build/sign/fwstate.py" upt-id --image "$img" --work "$d" --system "$d/rootfs" > /dev/null ||
+            die "fwstate.py upt-id gives no system.img of $img"
+    fi
+    rootfs_devctl_check "$d/rootfs" "$img" "$d"
+)
+
+rootfs_devctl_check() {
+    local l
+    unsquashfs -q -d "$3/rn" "$1" usr/bin/funeos > /dev/null || die "the rootfs of $2 does not unpack usr/bin/funeos"
+    [[ -f $3/rn/usr/bin/funeos && ! -L $3/rn/usr/bin/funeos ]] || die "usr/bin/funeos of $2 is no regular file"
+    devctl_check "$3/rn/usr/bin/funeos" "usr/bin/funeos of $2" 0
+    l=$(unsquashfs -l "$1") || die "the rootfs of $2 does not list"
+    ! grep -qxF squashfs-root/usr/bin/funeos-devctl <<< "$l" || die "$2 packs usr/bin/funeos-devctl, the dev control client"
+}
+
 size_check() {
     local rc=0
     grep -qaF 'FUNEOS_FATCK_SIZE 1' "$1" || rc=$?

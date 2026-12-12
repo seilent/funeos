@@ -253,13 +253,14 @@ player_files() {
     local id web mtd exf x bb ver fonts
     face_set "$o/fonts"
     local falls=("${fallnames[@]%%:*}")
-    for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "$o/formats" "${fonts[@]}" "$o/ca/ca.der" \
+    for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/devctl" "$o/datatable" "$o/formats" "${fonts[@]}" "$o/ca/ca.der" \
         "$o/ca/ca.idx" "$o/$arch/funeos-web" "$o/web/manifest" "${falls[@]/#/$o/fallback/}"; do
         [[ -f $f ]] || die "no $f, run BOARD=$b player/build.sh $arch"
     done
     web_budget "$o"
     release_keys "$o"
     hooks_check "$o/$arch/funeos" "$o/$arch/funeos"
+    devctl_check "$o/$arch/funeos" "$o/$arch/funeos" "$(cat "$o/devctl")"
     [[ -f $bt/bin/bluetoothd && -f $bt/bin/bluealsad && -f $bt/bin/amixer && -f $bt/alsa/alsa.conf ]] ||
         die "no Bluetooth build in $bt/bin, run player/bt/build.sh"
     FUNEOS_BT_OUT=$bt "$repo/player/bt/build.sh" check || exit 1
@@ -288,6 +289,10 @@ player_files() {
         ! grep -qaF -- --test-serve "$o/$arch/funeos-con" || die "funeos-con carries the --test-serve seam"
         grep -qaF FUNECON_FD_CON_PLAYER "$o/$arch/funeos" || die "FUNEOS_CON=1 player carries no FD_CON tag"
         install -D -m 775 "$o/$arch/funeos-con" "$g/usr/bin/funeos-con"
+    fi
+    if [[ $(cat "$o/devctl") == 1 ]]; then
+        [[ -f $o/$arch/funeos-devctl ]] || die "FUNEOS_DEVCTL=1 build with no $o/$arch/funeos-devctl"
+        install -D -m 700 "$o/$arch/funeos-devctl" "$g/usr/bin/funeos-devctl"
     fi
     install -D -m 664 -t "$g/usr/share/funeos/fonts" "${fonts[@]}"
     fall_check "$o/fallback"
@@ -459,6 +464,7 @@ cmd_pack() {
         [[ -x $src ]] && mode=775
         [[ $p == usr/bin/funeos || $p == usr/libexec/funeos-svc/* || $p == usr/libexec/funeos-web/* ]] &&
             mode=$((mode == 775 ? 755 : 644))
+        [[ $p == usr/bin/funeos-devctl ]] && mode=700
         [[ $p == etc/shadow ]] && mode=600
         [[ $p == bin/busybox ]] && mode=755
         sudo -n install -m "$mode" -o 0 -g 0 "$src" "$stage/$p"
@@ -741,6 +747,9 @@ EOF
     [[ $(sudo -n cat "$t/rn/etc/funeos/build") == "$(sudo -n md5sum < "$t/rn/usr/bin/funeos" | cut -c1-32)" ]] ||
         die "/etc/funeos/build is not the md5 of usr/bin/funeos"
     hooks_check "$t/rn/usr/bin/funeos" usr/bin/funeos
+    f=${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b/devctl
+    [[ -f $f ]] || die "no $f, run BOARD=$b player/build.sh $arch"
+    devctl_check "$t/rn/usr/bin/funeos" usr/bin/funeos "$(cat "$f")"
     [[ $(sudo -n cat "$t/rn/etc/funeos/card.opts") == "$("$repo/build/lib/vfatopts.sh" "$b" group)" ]] ||
         die "card.opts differs from kCardGroup"
     sudo -n "$repo/build/lib/buscheck.sh" "$t/rn/etc/funeos-bt" || die "the system bus policy lets another uid in"
@@ -841,7 +850,7 @@ EOF
 }
 
 cmd_info() {
-    local img=${1:-} want=${2:-} m ib bld bin seq ver sums n tag tk fs id=no tr=no bad
+    local img=${1:-} want=${2:-} m ib bld bin seq ver sums n tag tk fs id=no tr=no bad dc=0 dl=absent
     [[ -f $img ]] || die "info: no image ${img:-given}"
     [[ -f $u/iso/ota_config.in && -f $u/iso/ota_v0/ota_update.in ]] || die "info: no stock iso in $u/iso, run build/$b/fw.sh unpack"
     it=$(mktemp -d "${TMPDIR:-$work}/fwinfo.XXXXXX")
@@ -877,7 +886,8 @@ cmd_info() {
     bld=$(cat "$it/rn/etc/funeos/build")
     seq=$(cat "$it/rn/etc/funeos/seq")
     unsquashfs -q -d "$it/rk" "$it/rootfs.squashfs" etc/funeos/testkey etc/funeos/version etc/funeos/board etc/funeos/build \
-        etc/funeos/seq usr/libexec/funeos-cardfw usr/bin/funeos-rescue usr/bin/funeos-fwsig > /dev/null 2>&1 || true
+        etc/funeos/seq usr/libexec/funeos-cardfw usr/bin/funeos-rescue usr/bin/funeos-fwsig usr/bin/funeos-devctl \
+        > /dev/null 2>&1 || true
     tk=$(cat "$it/rk/etc/funeos/testkey" 2> /dev/null) || tk=none
     fs=none
     if [[ -f $it/rk/usr/bin/funeos-fwsig ]]; then
@@ -889,6 +899,8 @@ cmd_info() {
     [[ $ib == "$b" ]] || die "info: $img is for board '$ib', not $b"
     [[ $bld == "$bin" ]] || die "info: $img etc/funeos/build $bld is not the md5 $bin of usr/bin/funeos"
     hooks_check "$it/rn/usr/bin/funeos" "info: $img usr/bin/funeos"
+    [[ ! -e $it/rk/usr/bin/funeos-devctl ]] || dc=1 dl=packed
+    devctl_check "$it/rn/usr/bin/funeos" "info: $img usr/bin/funeos (usr/bin/funeos-devctl $dl)" "$dc"
     ver=$(sed -n 's/^FUNEOS_VERSION //p' < <(strings -n 8 "$it/rn/usr/bin/funeos") | LC_ALL=C sort -u)
     [[ $ver != *$'\n'* ]] || die "info: $img usr/bin/funeos carries more than one version tag: ${ver//$'\n'/ }"
     if [[ -n $ver ]]; then
@@ -1021,7 +1033,8 @@ stage_inputs() {
             toolpaths+=("$o/$arch/$f")
         fi
     done
-    want=("${toolpaths[@]}" "$o/seq" "$o/datatable" "$o/formats" "${fonts[@]}" "${sysfonts[@]}" "${fall[@]}")
+    want=("${toolpaths[@]}" "$o/seq" "$o/devctl" "$o/datatable" "$o/formats" "${fonts[@]}" "${sysfonts[@]}"
+        "${fall[@]}")
     if package ca; then
         want+=("$o/ca/ca.der" "$o/ca/ca.idx")
     fi
@@ -1036,6 +1049,7 @@ stage_inputs() {
     fi
     release_keys "$o"
     hooks_check "$o/$arch/funeos" "$o/$arch/funeos"
+    devctl_check "$o/$arch/funeos" "$o/$arch/funeos" "$(cat "$o/devctl")"
     for f in "${toolpaths[@]}"; do
         size_check "$f"
     done
@@ -1145,6 +1159,10 @@ stage_rootfs() {
         ! grep -qaF -- --test-serve "$o/$arch/funeos-con" || die "funeos-con carries the --test-serve seam"
         grep -qaF FUNECON_FD_CON_PLAYER "$o/$arch/funeos" || die "FUNEOS_CON=1 player carries no FD_CON tag"
         add 755 "$o/$arch/funeos-con" usr/bin/funeos-con player
+    fi
+    if [[ $(cat "$o/devctl") == 1 ]]; then
+        [[ -f $o/$arch/funeos-devctl ]] || die "FUNEOS_DEVCTL=1 build with no $o/$arch/funeos-devctl"
+        add 700 "$o/$arch/funeos-devctl" usr/bin/funeos-devctl player
     fi
     if package svc; then
         helpers=$("$repo/build/lib/svcpack.sh" files "$b" "$o") || die "svcpack.sh files $b failed"
@@ -1487,6 +1505,7 @@ EOF
     [[ -z $bad ]] || { echo "$bad" | head -20 >&2; die "image differs from what BOARD=$b ${rdir#"$repo"/}/fw.sh rootfs built"; }
     echo "fw-$b: system.img holds exactly the $(wc -l < "$dir/$b.files") built entries, owner 0:0, modes and contents as built, no setuid or setgid"
     hooks_check "$t/rn/usr/bin/funeos" "usr/bin/funeos in system.img"
+    devctl_check "$t/rn/usr/bin/funeos" "usr/bin/funeos in system.img" "$(cat "$o/devctl")"
     fall_check "$t/rn/usr/resource/fonts"
     echo "fw-$b: usr/resource/fonts ${fallnames[*]%%:*}, sha256 as the player/build.sh pins"
     player_faces "$t/rn" system.img

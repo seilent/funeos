@@ -14,6 +14,7 @@ usage() {
     exit 2
 }
 . "$repo/build/sign/signer.sh"
+. "$repo/build/lib/identity.sh"
 mode=sign
 if [[ ${1:-} == --helpers ]]; then
     [[ $# == 4 ]] || usage
@@ -65,9 +66,9 @@ pinrev=$(kind_board_rev "$gitdir" "$board" "$pin") || die "no refs/board/$board/
 st=("$repo/build/sign/fwstate.py")
 allowf=$repo/build/sign/helpers-allow.txt
 sha() { sha256sum < "$1" | cut -c1-64; }
-pd='' w='' td='' ssys='' rec='' pr=''
+pd='' w='' td='' ssys='' rec='' pr='' elf='' hf=''
 wr=() wl=()
-trap 'rm -rf ${pd:+"$pd"} ${w:+"$w"} ${td:+"$td"}' EXIT
+trap 'rm -rf ${pd:+"$pd"} ${w:+"$w"} ${td:+"$td"} ${sc_dir:+"$sc_dir"}' EXIT
 cenv=(PATH="$PATH" HOME="$HOME")
 for v in LANG LC_ALL CCACHE_DIR FUNEOS_CACHE FUNEOS_PODMAN_ROOT; do
     [[ -z ${!v:-} ]] || cenv+=("$v=${!v}")
@@ -164,7 +165,7 @@ helpers() {
         pmset > "$pd/pmset-run" || die "podman unshare find over the podman root $pr fails"
         lset > "$pd/lset-run" || die "sudo -n find over the work link roots ${wl[*]} fails"
         trap '[[ -e $pd/rec-done ]] || writes || echo "pl-sign: the writes record $rec is not whole" >&2
-            rm -rf ${pd:+"$pd"} ${w:+"$w"} ${td:+"$td"}' EXIT
+            rm -rf ${pd:+"$pd"} ${w:+"$w"} ${td:+"$td"} ${sc_dir:+"$sc_dir"}' EXIT
         mkdir -m 700 "$pd/home"
         nohome=(HOME="$pd/home" XDG_RUNTIME_DIR="$pd/home" CCACHE_DISABLE=1)
         rset > "$pd/rset" || die "cannot hash what the release reads from $a"
@@ -205,7 +206,7 @@ helpers() {
         FUNEOS_BUILD_UTC="$putc" SOURCE_DATE_EPOCH="$putc" player/build.sh "$board_arch") > "$log" 2>&1 8>&- 9>&- ||
         die "the helpers build failed, log $log"
     if ((gl)); then
-        cmp -s "$hout/${board_outdir#player/out/}/$board_arch/funeos-gl" "$a/$board_outdir/$board_arch/funeos-gl" ||
+        cmp -s "$hout/${board_outdir#player/out/}/$board_arch/funeos-gl" "${hf:-$a/$board_outdir/$board_arch/funeos-gl}" ||
             die "$a/$board_outdir/$board_arch/funeos-gl is not the funeos-gl the helpers build of $a's tree writes"
     fi
     (
@@ -312,7 +313,7 @@ helpers() {
         "the image's tools byte equal to the rootfs of $pin"
     if [[ -n $rec ]]; then
         [[ -e $pd/rec-done ]] || writes || echo "pl-sign: the writes record $rec is not whole" >&2
-        trap 'rm -rf ${pd:+"$pd"} ${w:+"$w"} ${td:+"$td"}' EXIT
+        trap 'rm -rf ${pd:+"$pd"} ${w:+"$w"} ${td:+"$td"} ${sc_dir:+"$sc_dir"}' EXIT
     fi
 }
 rset() {
@@ -320,9 +321,9 @@ rset() {
     if [[ -d $a/work/out/$board ]]; then
         find "$a/work/out/$board" -type f -print0 | LC_ALL=C sort -z | xargs -0 -r sha256sum || return 1
     fi
-    for f in "$a/$board_outdir/$board_arch/funeos" "$a/$board_outdir/$board_arch/funeos-gl" "$a/$board_outdir/host/funeos-plslot" \
-        "$a/$board_outdir/trust" "$a/$board_outdir/formats" "$a/build/release/changes.txt" \
-        "$a/build/release/kinds.txt" "$a/.funeos-release" "$pinf" "$pinf.sig"; do
+    for f in "${elf:-$a/$board_outdir/$board_arch/funeos}" "${hf:-$a/$board_outdir/$board_arch/funeos-gl}" \
+        "$a/$board_outdir/host/funeos-plslot" "$a/$board_outdir/trust" "$a/$board_outdir/formats" \
+        "$a/build/release/changes.txt" "$a/build/release/kinds.txt" "$a/.funeos-release" "$pinf" "$pinf.sig"; do
         if [[ -f $f ]]; then
             sha256sum "$f" || return 1
         else
@@ -493,6 +494,8 @@ pin_tree "$tagrev" "$tag"
 elf=$a/$board_outdir/$board_arch/funeos
 [[ -f $elf && -f $b/$board_outdir/$board_arch/funeos ]] ||
     die "no $board_outdir/$board_arch/funeos in both mirrors, run build/release/release-build.sh --player"
+sign_copy "$elf" "$a/work/out"
+elf=$sc_file
 es=$(sha "$elf")
 [[ $es == "$(sha "$b/$board_outdir/$board_arch/funeos")" ]] ||
     die "the mirrors' players differ: $es and $(sha "$b/$board_outdir/$board_arch/funeos")"
@@ -501,6 +504,7 @@ cls=$(python3 "$repo/player/sig/keys.py" --trust "$a/build/sign" "$elf") || die 
 [[ -f $a/$board_outdir/trust && $(< "$a/$board_outdir/trust") == "$cls" ]] ||
     die "$elf is a $cls build, $a/$board_outdir/trust says $(cat "$a/$board_outdir/trust" 2> /dev/null || echo nothing)"
 imagesh hooks_check "$elf" "$elf" || die "$elf fails hooks_check"
+devctl_check "$elf" "$elf" 0
 ver=$(imagesh tag_of "$elf")
 [[ $ver == "$tag" ]] || die "$elf carries the FUNEOS_VERSION tags ${ver//$'\n'/ }, want $tag alone"
 gs=
@@ -508,6 +512,8 @@ if ((gl)); then
     hf=$a/$board_outdir/$board_arch/funeos-gl
     [[ -f $hf && ! -L $hf && -f $b/$board_outdir/$board_arch/funeos-gl && ! -L $b/$board_outdir/$board_arch/funeos-gl ]] ||
         die "no $board_outdir/$board_arch/funeos-gl in both mirrors"
+    sign_copy "$hf" "$a/work/out"
+    hf=$sc_file
     gs=$(sha "$hf")
     [[ $gs == "$(sha "$b/$board_outdir/$board_arch/funeos-gl")" ]] ||
         die "the mirrors' GL helpers differ: $gs and $(sha "$b/$board_outdir/$board_arch/funeos-gl")"

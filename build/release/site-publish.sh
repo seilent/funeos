@@ -8,6 +8,7 @@ here=$repo/build/release
 base=https://funeos.com
 . "$repo/build/sign/kinds.sh"
 . "$repo/build/lib/kasset.sh"
+. "$repo/build/lib/identity.sh"
 die() {
     echo "site-publish: $*" >&2
     exit 1
@@ -1044,6 +1045,8 @@ stage() {
         kind_prev "$a/$board_image/image.conf" "$b" "$v" "$seq" "$name" "$run/ledger.txt" "$kept" \
             "$a/$board_outdir/host/funeos-fwsig"
         [[ -z $kp_rec ]] || kind_prev_check "$r/$name.prev" "$r/$name"
+        image_devctl_check "$kind" "$r/$name" "$a" "$a/$board_image/fw.sh" "$run" ||
+            die "the dev control check of $r/$name failed"
         [[ ! -f $a/$board_image/image.conf ]] || ! awk '$1 == "kernel" {f = 1} END {exit !f}' "$a/$board_image/image.conf" ||
             kern=1
         fname[$b]=$name fdir[$b]=$r fkind[$b]=$kind fsum[$b]=$fs ssum[$b]=$ss rsum[$b]=$(sha "$rec")
@@ -1288,6 +1291,7 @@ stage_player() {
         python3 "$repo/build/sign/fwstate.py" plstrip --file "$r/$name" --elf "$run/elf" --notes "$run/n" \
             ${st[11]:+--helper "$run/h"} > /dev/null || die "plstrip of $name failed"
         cmp -s <(awk -v v="$v" '$1 == v' "$run/n") "$run/notes.txt" || die "the $v lines of $name's notes are not $review/$v/notes.txt"
+        devctl_check "$run/elf" "the ELF of $r/$name" 0
         rm -f "${run:?}/elf" "${run:?}/n" "${run:?}/h"
         [[ -f $kept/fw/$pv/rec/placed ]] || die "$pv, the image $name is pinned to, is not placed"
         iname=$(boards_of "$kept/fw/$pv" | awk -v b="$b" '$1 == b {print $2}')

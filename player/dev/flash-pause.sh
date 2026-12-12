@@ -22,8 +22,11 @@ started() {
 }
 
 zero() {
-    sed 's/"status" *: *"playing"/"status":"paused"/; s/"volume" *: *[0-9]*/"volume":0/' "$d/state.json" > "$d/state.json.tmp" &&
-        mv -f "$d/state.json.tmp" "$d/state.json"
+    if [ -f "$d/state.json" ]; then
+        sed 's/"status" *: *"playing"/"status":"paused"/' "$d/state.json" > "$d/state.json.tmp" &&
+            mv -f "$d/state.json.tmp" "$d/state.json" || return 1
+    fi
+    sh "$h" vol0 > /dev/null 2>&1
 }
 
 start_as() {
@@ -36,9 +39,14 @@ start_as() {
 
 unpause() {
     pz=
-    zero || rm -f "$d/state.json.tmp"
+    if zero; then
+        sync
+        say "the pause did not end, funeos $(start_as)"
+        return 0
+    fi
+    rm -f "$d/state.json.tmp"
     sync
-    say "the pause did not end, funeos $(start_as)"
+    say "the pause did not end, state.json volume and headsetVolume 0 not read back, funeos left stopped"
 }
 
 fin() {
@@ -46,7 +54,7 @@ fin() {
 }
 
 pause() {
-    i=0 e=0 w="state.json status paused, volume 0"
+    i=0 w="state.json status paused, volume and headsetVolume 0 read back"
     [ $term = 0 ] || return 1
     k0=$(cat "$r/proc/sys/kernel/tainted" 2> /dev/null)
     m0=$(dmesg 2> /dev/null | sed -n '$s/^\[ *\([0-9.]*\)\].*/\1/p')
@@ -59,9 +67,11 @@ pause() {
         i=$((i + 1))
     done
     if ! zero; then
+        pz=
         rm -f "$d/state.json.tmp"
-        w="state.json not written"
-        e=1
+        sync
+        say "state.json volume and headsetVolume 0 not read back, funeos left stopped"
+        return 3
     fi
     sync
     x=$(start_as)
@@ -83,7 +93,7 @@ pause() {
         return 3
     fi
     say "$w, funeos $x"
-    return $e
+    return 0
 }
 
 [ $# = 2 ] && [ "$1" = pause ] && [ -f "$h" ] || { echo "usage: sh flash-pause.sh pause HELPER" >&2; echo "cardfw: end pause rc 2"; exit 2; }

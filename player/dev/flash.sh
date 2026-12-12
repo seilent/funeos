@@ -713,7 +713,40 @@ pre() {
     trap 'exit 1' HUP INT TERM
     helper
     unit || die "no complete unit read, stopped"
+    poweron_gate
     k_line=$(D "cat $R$card/$board.upt.k 2> /dev/null; true")
+}
+
+poweron_gate() {
+    local p
+    p=$(fact poweron)
+    [[ $p != none ]] || return 0
+    if [[ -z $p ]]; then
+        p="no poweron line in the unit read"
+    else
+        p="settings.ini $p above 0 overrides the start volume"
+    fi
+    if [[ $(fact player) == none && $(fact launcher) == no ]]; then
+        say "$p, funeOS found stopped: nothing changed, funeOS left stopped, the device lock stays with $owner" >&2
+        locked=0
+        exit 1
+    fi
+    die "$p: nothing changed, not run"
+}
+
+stopped_hold() {
+    say "$1: state.json volume and headsetVolume 0 not read back or funeOS not restarted, funeOS left stopped, the device lock stays with $owner" >&2
+    locked=0
+    exit 1
+}
+
+zeroed() {
+    [[ $(fact state) == ok && $(fact volume) == 0 && $(fact status) != playing ]] &&
+        [[ $(fact headset) == 0 || ( -z $(fact headset) && $(fact headsetkey) == no ) ]]
+}
+
+state_line() {
+    echo "$(fact state), volume '$(fact volume)', headsetVolume '$(fact headset)' (player key $(fact headsetkey)), status '$(fact status)'"
 }
 
 plan_checks() {
@@ -721,12 +754,8 @@ plan_checks() {
     say "battery $(fact battery) %, usb power $(fact usbpower), uptime $(fact uptime) s"
     say "running $(fact version), build $(fact build), /usr/bin/funeos $(fact bin), seq $(fact seq)"
     say "usb debugging $(fact usbdebug), image marker $(fact testkey)"
-    if [[ ! $(fact volume) =~ ^[0-9]+$ ]]; then
-        say "state.json volume '$(fact volume)', want 0"
-        bad=1
-    elif [[ $(fact volume) != 0 || $(fact status) == playing ]]; then
-        say "state.json volume $(fact volume), status $(fact status): flash.sh flash pauses the player and puts volume 0 under its claim"
-    fi
+    zeroed ||
+        say "state.json $(state_line): flash.sh flash pauses the player and writes volume and headsetVolume 0 under its claim"
     say "card $(fact card), free $(fact cardfree) KB, busy $(fact busy), usb $(fact usb), charge flag $(fact charge)"
     x=0
     rundir || die "the unit's $rd not made fresh"
@@ -778,6 +807,7 @@ pin_left() {
     [[ $(fact pin) != none && $(fact pin) != lone ]] || return 0
     say "a usbDebug pin from an earlier run is on the unit (pin $(fact pin))"
     job usbdebug undo settle || rc=$?
+    ((rc != 5)) || stopped_hold "the usbDebug pin undo"
     ((rc != 0 && rc != 4)) || return 0
     say "the usbDebug pin kept, see above: flash.sh pindrop $board keeps the current settings.ini" >&2
     return 1
@@ -815,6 +845,10 @@ revert() {
             pinned=
         elif ((rc == 0)); then
             pinned=
+        elif ((rc == 5)); then
+            say "the usbDebug pin undo: state.json volume and headsetVolume 0 not read back or funeOS not restarted, funeOS left stopped, the device lock stays with $owner" >&2
+            locked=0
+            ok=0
         else
             say "settings.ini not put back from its usbDebug pin backup, see above" >&2
             ok=0
@@ -957,6 +991,7 @@ usbdebug_pin() {
     rc=0
     job usbdebug pin "$x_build" || rc=$?
     pinrc=$rc
+    ((rc != 5)) || stopped_hold "the usbDebug pin"
     if ((rc == 3)); then
         pinned=
         revert "an earlier usbDebug pin is on the unit, not pinned"
@@ -969,11 +1004,12 @@ usbdebug_pin() {
     w=$(D "cat $R/data/funeos/dev/usbdebug.pin 2> /dev/null; rm -f $R/data/funeos/dev/usbdebug.pin; true") || w=
     say "usbDebug pin ${w:-none}"
     [[ $w == on ]] || revert "usbDebug pin ${w:-none}"
+    ((rc == 0)) || revert "usbDebug pin on, but the pin step ended rc $rc, see above"
 }
 
 pause_player() {
     local v=$1 s=$2 l a w want rc=0 hold=
-    [[ $v != 0 || $s == playing ]] || return 0
+    ! zeroed || return 0
     l=$(fact launcher)
     if ((!flagged)) && [[ $(fact charge) == none ]]; then
         a=$(D "${HE}sh $H charge on $owner") || a=
@@ -1000,10 +1036,9 @@ pause_player() {
     fi
     ((rc == 0)) || die "the pause failed, see above, not flashed"
     unit || die "no complete unit read after the pause, not flashed"
-    [[ $(fact volume) == 0 && $(fact status) != playing ]] ||
-        die "state.json volume '$(fact volume)', status '$(fact status)' after the pause, not flashed"
-    [[ $s == playing ]] && w="paused and volume 0" || w="volume 0"
-    say "the player was $s at volume $v: $w under the claim"
+    zeroed || die "state.json $(state_line) after the pause, not flashed"
+    [[ $s == playing ]] && w="paused, volume and headsetVolume 0" || w="volume and headsetVolume 0"
+    say "the player was ${s:-none} at volume ${v:-none}: $w under the claim"
 }
 
 flash_start() {

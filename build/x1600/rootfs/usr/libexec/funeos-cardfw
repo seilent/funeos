@@ -52,7 +52,7 @@ usage: funeos-cardfw [-c CARD] check [--drop] BOARD...
        funeos-cardfw [-c CARD] [-w SECS] resolve BOARD | keeproot BOARD [PICK] | keepk BOARD PATH
        funeos-cardfw [-c CARD] [-w SECS] flash BOARD PATH [--unsigned] [--nok] | moveupdate BOARD
        funeos-cardfw [-c CARD] [-w SECS] close
-       funeos-cardfw unit [light] | tar [TABLE] | boot Recovery|Normal | charge on NAME | charge off
+       funeos-cardfw unit [light] | tar [TABLE] | boot Recovery|Normal | charge on NAME | charge off | vol0
        funeos-cardfw usbdebug pin [XBUILD] | undo [settle] | drop
 EOF
     exit 2
@@ -1654,6 +1654,16 @@ players() {
     args_are "$r/usr/bin/funeos" "$d/dev/funeos" "$d/player/funeos"
 }
 
+player_bin() {
+    local p
+    for p in $(players); do
+        grep -qE '^Uid:[[:space:]]+0[[:space:]]+0[[:space:]]+0[[:space:]]+0[[:space:]]*$' "$pr/$p/status" 2> /dev/null || continue
+        echo "$pr/$p/exe"
+        return 0
+    done
+    return 1
+}
+
 fatcks() {
     args_are "$r/usr/bin/funeos-fatck"
 }
@@ -1793,9 +1803,60 @@ usb_word() {
         sed 's/[[:space:]]*$//'
 }
 
+state_ok() {
+    local k n
+    [ -f "$1" ] || return 1
+    n=$(tr -d '\040-\176\n' < "$1" | wc -c)
+    [ $n = 0 ] || return 1
+    n=$(sed -n '$=' "$1") || return 1
+    [ "${n:-0}" -le 1 ] || return 1
+    for k in index position shuffle repeat status queueRev volume headsetVolume; do
+        n=$(grep -o "\"$k\"" "$1" | wc -l)
+        [ $n -le 1 ] || return 1
+    done
+    for k in index position queueRev; do
+        grep -q "\"$k\":[[:space:]]*[0-9]" "$1" || return 1
+    done
+    for k in shuffle repeat status; do
+        grep -qE "\"$k\":(\"[^\"]*\"|[^\",}][^,}]*[,}]|[,}])" "$1" || return 1
+    done
+}
+
+zero_ok() {
+    state_ok "$1" && grep -q '"volume":0[,}]' "$1" && grep -q '"headsetVolume":0[,}]' "$1"
+}
+
 vol0() {
-    [ -f "$d/state.json" ] || return 0
-    sed 's/"volume" *: *[0-9]*/"volume":0/' "$d/state.json" > "$d/state.json.tmp" && mv -f "$d/state.json.tmp" "$d/state.json"
+    local f=$d/state.json p=$d/state.json.cardfw.$$ a=
+    rm -f "${p:?}"
+    if state_ok "$f"; then
+        grep -q '"volume" *:' "$f" || a=',"volume":0'
+        grep -q '"headsetVolume" *:' "$f" || a="$a,\"headsetVolume\":0"
+        (umask 077 && sed "s/\"volume\" *: *[^,}\"]*/\"volume\":0/; s/\"headsetVolume\" *: *[^,}\"]*/\"headsetVolume\":0/; s/} *\$/$a}/" "$f" > "$p")
+    else
+        (umask 077 && echo '{"index":0,"position":0,"shuffle":false,"repeat":"off","status":"paused","queueRev":0,"volume":0,"headsetVolume":0}' > "$p")
+    fi && zero_ok "$p" && mv -f "$p" "$f" || { rm -f "${p:?}"; return 1; }
+    zero_ok "$f"
+}
+
+cmd_vol0() {
+    [ ! -d "$t/funeos.launcher.lock" ] || { say "the launcher runs"; return 1; }
+    [ -z "$(players)" ] || { say "funeos runs"; return 1; }
+    vol0
+}
+
+zeroed_start() {
+    local s
+    if ! vol0; then
+        sync
+        echo "volume and headsetVolume 0 not read back, funeos left stopped"
+        return 5
+    fi
+    sync
+    s=$(start_as "$1")
+    echo "funeos $s"
+    case $s in restarted | "left stopped, as found") return 0 ;; esac
+    return 5
 }
 
 start_as() {
@@ -1816,7 +1877,7 @@ pin_read() {
 }
 
 unpin() {
-    local f=$d/settings.ini b=$d/settings.ini.pin q=$d/cardfw.pin pm ran pp px x now=stop c rs why=
+    local f=$d/settings.ini b=$d/settings.ini.pin q=$d/cardfw.pin pm ran pp px x now=stop c rs why= z=0
     [ $# = 0 ] || [ "$1" = settle ] || usage
     [ -e "$q" ] || { say "no usbDebug pin to undo"; return 0; }
     pin_read || { say "cardfw.pin reads '$(head -c 200 "$q" | head -n 1)': settings.ini, settings.ini.pin and cardfw.pin kept"; return 1; }
@@ -1839,9 +1900,9 @@ unpin() {
     fi
     c=$(md5of "$f")
     if [ "${c:-none}" != "$pp" ]; then
-        vol0
-        sync
-        say "settings.ini md5 ${c:-none} is not the pinned $pp, changed since the pin: settings.ini, settings.ini.pin and cardfw.pin kept, funeos $(start_as $now)"
+        x=$(zeroed_start $now) || z=$?
+        say "settings.ini md5 ${c:-none} is not the pinned $pp, changed since the pin: settings.ini, settings.ini.pin and cardfw.pin kept, $x"
+        [ $z = 0 ] || return $z
         return 1
     fi
     if [ "$pm" = none ]; then
@@ -1849,21 +1910,21 @@ unpin() {
     elif ! ( umask 077 && cat "$b" > "$f.tmp" ) 2> /dev/null || ! chmod 600 "$f.tmp" || [ "$(md5of "$f.tmp")" != "$pm" ] ||
         ! mv -f "$f.tmp" "$f"; then
         rm -f "$f.tmp" 2> /dev/null
-        vol0
-        sync
-        say "settings.ini.pin does not read back as md5 $pm: settings.ini left with the pin, the backup kept, funeos $(start_as "$rs")$why"
+        x=$(zeroed_start "$rs") || z=$?
+        say "settings.ini.pin does not read back as md5 $pm: settings.ini left with the pin, the backup kept, $x$why"
+        [ $z = 0 ] || return $z
         return 1
     fi
     rm -f "${b:?}" "$d/dev/usbdebug.pin" && rm -f "${q:?}" && sync
-    vol0
-    sync
     x="settings.ini back as md5 $pm"
     [ "$pm" != none ] || x="settings.ini removed, none before the pin"
-    say "$x, funeos $(start_as "$rs")$why"
+    c=$(zeroed_start "$rs") || z=$?
+    say "$x, $c$why"
+    return $z
 }
 
 cmd_usbdebug() {
-    local f=$d/settings.ini p=$d/dev/usbdebug.pin b=$d/settings.ini.pin q=$d/cardfw.pin w had=0 m=none ran=stop xb pm pp px x
+    local f=$d/settings.ini p=$d/dev/usbdebug.pin b=$d/settings.ini.pin q=$d/cardfw.pin w had=0 m=none ran=stop xb pm pp px x z=0
     case ${1:-} in
         pin) [ $# -le 2 ] || usage; xb=${2:-none}; { [ "$xb" = none ] || hex32 "$xb"; } || usage ;;
         undo) [ $# -le 2 ] || usage; shift; unpin "$@"; return ;;
@@ -1895,9 +1956,9 @@ cmd_usbdebug() {
         if ! m=$(md5of "$f") || ! ( umask 077 && cat "$f" > "$b.tmp" ) 2> /dev/null || ! chmod 600 "$b.tmp" ||
             [ "$(md5of "$b.tmp")" != "$m" ] || ! mv -f "$b.tmp" "$b"; then
             rm -f "$b.tmp" 2> /dev/null
-            vol0
-            sync
-            say "settings.ini not backed up, funeos $(start_as $ran)"
+            x=$(zeroed_start $ran) || z=$?
+            say "settings.ini not backed up, $x"
+            [ $z = 0 ] || return $z
             return 1
         fi
         had=1
@@ -1918,10 +1979,14 @@ cmd_usbdebug() {
         if hex32 "$pp" && ( umask 077 && echo "$m $ran $pp $xb" > "$q.tmp" ) 2> /dev/null && chmod 600 "$q.tmp" && mv -f "$q.tmp" "$q"; then
             mkdir -p "$d/dev"
             echo "$w" > "$p.tmp" && mv -f "$p.tmp" "$p"
-            vol0
+            if vol0; then
+                sync
+                say "usbDebug on, funeos stopped"
+                return 0
+            fi
             sync
-            say "usbDebug on, funeos stopped"
-            return 0
+            say "usbDebug on, funeos stopped, volume and headsetVolume 0 not read back"
+            return 5
         fi
         rm -f "$q.tmp" 2> /dev/null
         w="on with no cardfw.pin"
@@ -1935,9 +2000,9 @@ cmd_usbdebug() {
         rm -f "$f"
     fi
     sync
-    vol0
-    sync
-    say "usbDebug $w, settings.ini as it was, funeos $(start_as $ran)"
+    x=$(zeroed_start $ran) || z=$?
+    say "usbDebug $w, settings.ini as it was, $x"
+    [ $z = 0 ] || return $z
     return 1
 }
 
@@ -2062,7 +2127,7 @@ unit_light() {
 }
 
 cmd_unit() {
-    local x m f l
+    local x m f l k y
     if [ "${1:-}" = light ]; then
         unit_light
         return
@@ -2079,11 +2144,36 @@ cmd_unit() {
     x=
     read -r x 2> /dev/null < "$r/etc/funeos/seq"
     echo "seq ${x:-none}"
-    x=$(grep -o '"volume" *: *[0-9]*' "$d/state.json" 2> /dev/null | head -n 1)
+    x=$(grep -o '"volume":[[:space:]]*[0-9]*' "$d/state.json" 2> /dev/null | head -n 1)
     echo "volume ${x##*[!0-9]}"
-    x=$(grep -o '"status" *: *"[a-z]*"' "$d/state.json" 2> /dev/null | head -n 1)
+    x=$(grep -o '"status":"[a-z]*"' "$d/state.json" 2> /dev/null | head -n 1)
     x=${x%\"}
     echo "status ${x##*\"}"
+    x=$(grep -o '"headsetVolume":[[:space:]]*[0-9]*' "$d/state.json" 2> /dev/null | head -n 1)
+    echo "headset ${x##*[!0-9]}"
+    if state_ok "$d/state.json"; then
+        echo "state ok"
+    elif [ -e "$d/state.json" ]; then
+        echo "state bad"
+    else
+        echo "state absent"
+    fi
+    if ! x=$(player_bin); then
+        echo "headsetkey none"
+    elif grep -q headsetVolume "$x" 2> /dev/null; then
+        echo "headsetkey yes"
+    elif [ -r "$x" ]; then
+        echo "headsetkey no"
+    else
+        echo "headsetkey unread"
+    fi
+    x=
+    for k in powerOnVolume powerOnScale; do
+        for y in $(tr -d '\000' 2> /dev/null < "$d/settings.ini" | sed -n "s/^[[:space:][:cntrl:]]*$k[[:space:][:cntrl:]]*=[[:space:][:cntrl:]]*\(+\{0,1\}[0-9][0-9]*\).*/\1/p"); do
+            case ${y#+} in *[1-9]*) x="$x $k=$y" ;; esac
+        done
+    done
+    echo "poweron${x:- none}"
     x=$(usb_word "$d/settings.ini")
     case $x in on | off) ;; *) x=none ;; esac
     echo "usbdebug $x"
@@ -2160,6 +2250,7 @@ case $v in
         exit $?
         ;;
     kept) cmd_kept "$@"; exit $? ;;
+    vol0) [ $# = 0 ] || usage; cmd_vol0; exit $? ;;
     unit) cmd_unit "$@"; exit 0 ;;
     tar) cmd_tar "$@"; exit $? ;;
     check | twin | place | mark | unmark | flashed | stopped | boot | charge | usbdebug | resolve | keeproot | keepk | \

@@ -58,8 +58,8 @@ const Row kRows[] = {
     {Gate::NotA105, "G_NOT_A105", "This is not an NW-A105."},
     {Gate::OtherBoard, "G_OTHER_BOARD", "This is a different player model. Disconnect it."},
     {Gate::A30Entry, "G_A30_ENTRY",
-     "Unplug the player. Hold Power about 10 s until it turns off. Then hold Play and Volume Down, connect the cable "
-     "and keep holding until this page moves on."},
+     "Unplug the player. Hold Power about 3 s until the screen goes dark, and let go. Then hold Play and Volume Down, "
+     "connect the cable and keep holding until this page moves on."},
     {Gate::DX160Loader, "G_DX160_LOADER", "{0}\nOr turn on USB debugging. {1}."},
     {Gate::NotDX160, "G_NOT_DX160", "This is not an iBasso DX160."},
     {Gate::Wait, "", "{0}"},

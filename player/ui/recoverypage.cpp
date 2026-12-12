@@ -133,32 +133,6 @@ void RecoveryPage::open_confirm(int64_t now)
         open_ask(confirm_row_, 0, now);
 }
 
-std::vector<std::string> RecoveryPage::body_lines(Fonts& f, const std::string& body)
-{
-    TextStyle ms = sz().dialogItem.style();
-    ms.tcase = Case::Mixed;
-    return wrap_lines(f, ms, body, to64(canvas_w() - tok::edge) - to64(tok::edge), 8);
-}
-
-bool RecoveryPage::body_fits(Fonts& f, const std::string& body)
-{
-    TextStyle ms = sz().dialogItem.style();
-    ms.tcase = Case::Mixed;
-    int max64 = to64(canvas_w() - tok::edge) - to64(tok::edge);
-    std::vector<std::string> lines = body_lines(f, body);
-    std::string got, want;
-    for (const std::string& l : lines) {
-        if (f.width64(ms, l.c_str()) > max64)
-            return false;
-        got += l;
-    }
-    for (char ch : body)
-        if (ch != ' ')
-            want += ch;
-    got.erase(std::remove(got.begin(), got.end(), ' '), got.end());
-    return lines.size() <= 2 && got == want;
-}
-
 void RecoveryPage::open_ask(int row, int at, int64_t now)
 {
     over_kind_ = Over::Ask;
@@ -169,15 +143,14 @@ void RecoveryPage::open_ask(int row, int at, int64_t now)
     ask_at_ = at;
     ask_next_ = false;
     items_.clear();
-    std::vector<std::string> lines = at == 0 ? body_lines(fonts_, rows_[row].body) : std::vector<std::string>{};
-    if (!lines.empty())
-        items_.push_back(lines[0]);
+    if (at == 0 && !rows_[row].body.empty())
+        items_.push_back(rows_[row].body);
     ask_lead_ = (int)items_.size();
     items_.push_back(kYes);
     items_.push_back(kNo);
     menu_.open(Menu::Dialog, rows_[row].asks[at], items_, now, false, ask_lead_ ? 0 : -1, false, ask_lead_);
     if (ask_lead_) {
-        menu_.lead_parts({lines.size() > 1 ? lines[1] : ""}, {rows_[row].sub});
+        menu_.lead_parts({rows_[row].sub});
         menu_.cells({}, std::vector<bool>((size_t)ask_lead_, true), -1);
     }
     menu_.list().set_focus(ask_lead_ + 1, 0, now, false);
@@ -302,6 +275,10 @@ RecoveryPage::Act RecoveryPage::event(const Event& e, int64_t now)
                 dirty_ = true;
             return Act::None;
         }
+        if (select && menu_.reveal_focus()) {
+            dirty_ = true;
+            return Act::None;
+        }
         int item = select ? menu_.focus() : tap ? menu_.hit(down_y_) : -1;
         if (tap && item < 0 && !menu_.title_hit(down_x_, down_y_))
             close(now);
@@ -319,6 +296,10 @@ RecoveryPage::Act RecoveryPage::event(const Event& e, int64_t now)
         }
         int item = -1;
         if (select) {
+            if (menu_.reveal_focus()) {
+                dirty_ = true;
+                return Act::None;
+            }
             item = menu_.focus();
         } else if (tap) {
             item = menu_.hit(down_y_);
@@ -468,11 +449,11 @@ void RecoveryPage::frame(int64_t now, Presenter& p)
     }
     faded_ = fade;
     hidden_ = over_;
-    if (over_ && (dirty_ || menu_.animating(now))) {
+    if (over_ && (dirty_ || menu_.animating(now) || menu_.thumb_fade().fading(now))) {
         Canvas sc(mf_.scratch.surface());
         sc.set_clip(kScreen);
         sc.fill(kScreen, tok::color_black);
-        mf_.bounds = menu_.render(sc, fonts_, now);
+        mf_.bounds = menu_.render(sc, fonts_, now).unite(menu_.thumb_rect());
         mf_.take_panel();
     }
     mf_.toast_step(now);
@@ -486,10 +467,15 @@ void RecoveryPage::frame(int64_t now, Presenter& p)
 
 bool RecoveryPage::animating(int64_t now) const
 {
-    return dirty_ || faded_ || b_.due() || moving(now) || (over_ && (closing_ || menu_.animating(now))) ||
-           toast_.moving(now) || !mix_.done(now) || over_ != hidden_;
+    return dirty_ || faded_ || b_.due() || moving(now) ||
+           (over_ && (closing_ || menu_.animating(now) || menu_.thumb_fade().fading(now))) || toast_.moving(now) ||
+           !mix_.done(now) || over_ != hidden_;
 }
 
-int64_t RecoveryPage::wake_at(int64_t now) const { return toast_.wake_at(now); }
+int64_t RecoveryPage::wake_at(int64_t now) const
+{
+    int64_t t = toast_.wake_at(now), m = over_ ? menu_.thumb_fade().wake_at(now) : -1;
+    return t < 0 ? m : m < 0 ? t : std::min(t, m);
+}
 
 }

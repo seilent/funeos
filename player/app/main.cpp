@@ -7199,7 +7199,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                         return;
                                     Rect r = m.row_rect(m.first());
                                     fx x = canvas_w() / 2, y = fx_div(fx_int((r.y0 + r.y1) / 2), ppu());
-                                    fx d = m.first() * m.row_pitch();
+                                    fx d = m.height_above(m.first());
                                     app.event({Ev::TouchDown, t, x, y}, t);
                                     app.event({Ev::TouchMove, t + 16, x, y + d}, t + 16);
                                     app.event({Ev::TouchUp, t + 32, x, y + d}, t + 32);

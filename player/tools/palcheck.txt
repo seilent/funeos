@@ -63,6 +63,7 @@ ui/app.cpp|q->rgb = kWhite;|3
 ui/app.cpp|c.coverage(m, s.w, s.h, ox, oy, kWhite, a);|1
 ui/app.cpp|fill(kOverThumb, Rect{th.r.x0, th.r.y0 + l.dy, th.r.x1, th.r.y1 + l.dy}, kWhite,|1
 ui/app.cpp|fill(kOverLiftThumb, t.r, kWhite, alpha256(t.a));|1
+ui/app.cpp|fill(kOverThumb, Rect{at(th.r.x0, xf.x), at(th.r.y0, xf.y), at(th.r.x1, xf.x), at(th.r.y1, xf.y)}, kWhite,|1
 ui/app.cpp|o->rgb = tok::color_black;|3
 ui/app.cpp|c.blend(Rect{0, 0, w, h}, kWhite, alpha256(th.a));|1
 ui/app.cpp|f.reset(tok::color_black, "vol-mini", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, kFrameFull);|1
@@ -149,12 +150,12 @@ ui/nowplaying.cpp|kWhite, parts_.content);|1
 ui/nowplaying.cpp|c.blend({ax, ay, ax + side, ay + side}, tok::color_tile, aa);|2
 ui/overlay.cpp|c.fill({0, y0, kPortraitW, bottom_px_}, tok::color_bgElevated);|1
 ui/overlay.cpp|c.ground(kScreen, tok::color_black);|1
-ui/overlay.cpp|f.draw(c, ts, title_.c_str(), to64(tok::edge), title_base, kWhite, alpha256(role::dialogTitle.alpha));|1
-ui/overlay.cpp|i == edit_ ? accent(ui_scheme()) : kWhite, alpha256(va));|1
+ui/overlay.cpp|draw_block(c, f, ts, title_, title_b_, edge64, title_base, tbox, clip, false, kWhite,|1
+ui/overlay.cpp|at + (r.line > 0 ? 0 : npad) + f.ascent(ms.px), kWhite, alpha256(na));|1
+ui/overlay.cpp|i == edit_ ? accent(ui_scheme()) : kWhite, alpha256(va),|1
 ui/overlay.cpp|uint32_t ink = i == mark_ ? accent(ui_scheme()) : kWhite;|1
-ui/overlay.cpp|uint32_t nink = kWhite;|1
 ui/overlay.cpp|border(c, sq.grow(2 * b), b, kWhite, alpha256(tok::alpha_full));|1
-ui/overlay.cpp|kWhite, alpha256(sz().listCount.alpha));|1
+ui/overlay.cpp|draw_block(c, f, cs, p.text, p.b, edge64, sb, cbox, clip, false, kWhite,|1
 ui/overlay.cpp|f.draw(c, es, "exit", ex64, ebase, kWhite, alpha256(focused ? tok::alpha_full : role::jumpExit.alpha));|1
 ui/overlay.cpp|border(c, t, bw, kWhite, ba);|2
 ui/overlay.cpp|draw_centered(c, glyphs_->glyph("searchRing", g), cx, cy, kWhite, a);|1

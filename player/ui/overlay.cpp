@@ -60,62 +60,21 @@ void border(Canvas& c, Rect t, int bw, uint32_t rgb, int a)
     c.blend({t.x1 - bw, t.y0 + bw, t.x1, t.y1 - bw}, rgb, a);
 }
 
-size_t fit_bytes(Fonts& f, const TextStyle& s, const std::string& t, int width64)
-{
-    const char* p = t.c_str();
-    const char* end = p + t.size();
-    size_t fit = 0;
-    while (p < end) {
-        const char* q = p;
-        utf8_next(q, end);
-        if (f.width64(s, t.substr(0, (size_t)(q - t.c_str())).c_str()) > width64)
-            break;
-        fit = (size_t)(q - t.c_str());
-        p = q;
-    }
-    return fit;
-}
-
-size_t wrap_at(Fonts& f, const TextStyle& s, const std::string& t, int width64)
-{
-    std::vector<std::string> first = wrap_lines(f, s, t, width64, 1);
-    size_t k = first.empty() ? 0 : first[0].size();
-    if (k > 0 && k < t.size() && t.compare(0, k, first[0]) == 0) {
-        size_t r = t.find_first_not_of(' ', k);
 #ifdef FD_PATH_WRAP
-        if (r != std::string::npos && t[r] == '>') {
-            size_t w = t.rfind(' ', t.find_last_not_of(' ', k - 1));
-            size_t e = w == std::string::npos ? w : t.find_last_not_of(' ', w);
-            if (e != std::string::npos && f.width64(s, t.c_str() + w + 1) <= width64)
-                return e + 1;
-        }
+constexpr bool kPathGt = true;
+#else
+constexpr bool kPathGt = false;
 #endif
-        if (r == std::string::npos || f.width64(s, t.c_str() + r) <= width64)
-            return k;
-    }
-    return fit_bytes(f, s, t, width64);
-}
 
-size_t wrap_at_slash(Fonts& f, const TextStyle& s, const std::string& t, int width64)
+bool draw_line(Canvas& c, Fonts& f, const TextStyle& st, const std::string& s, const TextBlock& b, size_t k, int x64,
+               int base, uint32_t rgb, int a256)
 {
-    size_t k = 0;
-    for (size_t p = t.find('/', 1); p != std::string::npos; p = t.find('/', p + 1)) {
-        if (f.width64(s, t.substr(0, p + 1).c_str()) > width64)
-            break;
-        k = p + 1;
-    }
-    return k > 0 && f.width64(s, t.c_str() + k) <= width64 ? k : 0;
-}
-
-size_t wrap_at_comma(Fonts& f, const TextStyle& s, const std::string& t, int width64)
-{
-    size_t k = 0;
-    for (size_t p = t.find(", "); p != std::string::npos; p = t.find(", ", p + 1)) {
-        if (f.width64(s, t.substr(0, p + 1).c_str()) > width64)
-            break;
-        k = p + 1;
-    }
-    return k > 0 && f.width64(s, t.c_str() + k + 1) <= width64 ? k : wrap_at(f, s, t, width64);
+    if (k >= b.lines.size())
+        return true;
+    if (k < b.runs.size())
+        return f.draw(c, b.runs[k], x64, base, rgb, a256);
+    return f.draw(c, st, s.substr(b.lines[k].first, b.lines[k].second - b.lines[k].first).c_str(), x64, base, rgb,
+                  a256);
 }
 
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
@@ -166,7 +125,6 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
     gaps_.clear();
     note_gaps_.clear();
     note_splits_.clear();
-    wraps_.clear();
     subs_.clear();
     mixed_subs_ = false;
     notes_.clear();
@@ -187,6 +145,11 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
     drawn_first_ = -1;
     held_ = false;
     free_ = flow_ = false;
+    laid_ = false;
+    top_open_ = true;
+    skip_ = 0;
+    skip_row_ = -1;
+    tail_hidden_ = false;
     press_ = -1;
     unglow_ = false;
     glow_.clear();
@@ -195,6 +158,7 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
 void Menu::value(int focus, int mark, bool wrap, int64_t now)
 {
     value_ = true;
+    laid_ = false;
     mark_ = mark;
     wrap_ = wrap;
     free_ = false;
@@ -207,6 +171,150 @@ void Menu::cells(std::vector<std::string> values, std::vector<bool> mixed, int e
     values_ = std::move(values);
     mixed_ = std::move(mixed);
     edit_ = edit;
+    laid_ = false;
+}
+
+void Menu::layout(Fonts& f)
+{
+    TextStyle ts = role::dialogTitle.std_style(), is = sz().dialogItem.style(), ms = is, vs = sz().settingsValue.style(),
+              cs = sz().listCount.style();
+    ms.tcase = Case::Mixed;
+    if (mixed_title_)
+        ts.tcase = Case::Mixed;
+    if (mixed_subs_)
+        cs.tcase = Case::Mixed;
+    laid_ = true;
+    lay_px_ = is.px;
+    lay_ready_ = f.faces_ready();
+    size_t text = (size_t)(tok::textLines >> kFxBits), name = (size_t)(tok::nameLines >> kFxBits);
+    int pitch = px(sz().settingsPitch), n = model_.count(), gap = fx_floor(is.px * tok::settingsSubPad);
+    int edge64 = to64(tok::edge), end64 = to64(canvas_w() - tok::edge), gut64 = px(tok::gutter) << 6;
+    int room64 = end64 - edge64;
+    auto box = [&](const TextStyle& s) { return f.ascent(s.px) + f.descent(s.px); };
+    auto widest = [](const TextBlock& b) {
+        int w = 0;
+        for (int v : b.width64)
+            w = std::max(w, v);
+        return w;
+    };
+    auto widest_word = [&](const TextStyle& st, const std::string& x) {
+        int w = 0;
+        for (size_t b = 0; b < x.size();) {
+            size_t e = std::min(x.find(' ', b), x.size());
+            if (e > b)
+                w = std::max(w, f.width64(st, x.substr(b, e - b).c_str()));
+            b = e + 1;
+        }
+        return w;
+    };
+    wrap_block(f, ts, title_, room64, {1, title_clip_ ? 1 : text}, title_b_, 0);
+    title_h_ = (int)title_b_.lines.size() * box(ts);
+    row_b_.assign((size_t)n, TextBlock{});
+    val_b_.assign((size_t)n, TextBlock{});
+    sub_b_.assign((size_t)n, std::vector<SubPart>{});
+    h_.assign((size_t)n, pitch);
+    vx_.assign((size_t)n, INT_MIN);
+    under_.assign((size_t)n, false);
+    for (int i = 0; i < n; i++) {
+        size_t u = (size_t)i;
+        bool line = read_only_ || i < lead_, note = value_ && i < lead_;
+        bool mixed = i == mixed_row_ || (u < mixed_.size() && mixed_[u]);
+        bool split = u < splits_.size() && splits_[u], path = u < paths_.size() && paths_[u];
+        int si = i - lead_;
+        const TextStyle& s = note ? vs : mixed ? ms : is;
+        const std::string& t = model_.items[u];
+        size_t most = line ? text : name;
+        int slot64 = end64, vh = 0;
+        if (si >= 0 && (size_t)si < swatches_.size()) {
+            wrap_block(f, s, t, INT_MAX, {1, 1}, row_b_[u], 0);
+        } else if (u < values_.size() && !values_[u].empty()) {
+            const std::string& v = values_[u];
+            TextStyle es = vs;
+            if (i == edit_)
+                accent_bold(es);
+            wrap_block(f, s, t, INT_MAX, {1, 1}, row_b_[u], 0);
+            int t64 = edge64 + widest(row_b_[u]), beside = end64 - t64 - gut64, full = room64 - gut64;
+            auto even = [&](int w64, size_t most_v, bool whole) {
+                if (w64 <= 0)
+                    return false;
+                wrap_block(f, es, v, w64, {1, most_v, Break::Even, split ? w64 : 0, false, true, whole}, val_b_[u], 0);
+                return widest(val_b_[u]) <= w64;
+            };
+            wrap_block(f, es, v, INT_MAX, {1, 1}, val_b_[u], 0);
+            bool title_split = false;
+            if (t64 > end64 - widest(val_b_[u]) - gut64 && !even(beside, 2, true)) {
+                if (!line) {
+                    wrap_block(f, s, t, INT_MAX, {2, 2, Break::Even, 0, false, true}, row_b_[u], 0);
+                    int w64 = end64 - edge64 - widest(row_b_[u]) - gut64;
+                    title_split = row_b_[u].lines.size() > 1 && even(w64, text, true);
+                    if (!title_split && row_b_[u].lines.size() > 1) {
+                        wrap_block(f, es, v, INT_MAX, {2, 2, Break::Even, split ? std::max(1, w64) : 0, false, true},
+                                   val_b_[u], 0);
+                        title_split = val_b_[u].lines.size() > 1;
+                    }
+                }
+                if (!title_split) {
+                    wrap_block(f, es, v, INT_MAX, {1, 1}, val_b_[u], 0);
+                    if (widest(val_b_[u]) > full)
+                        even(full, text, false);
+                }
+            }
+            vx_[u] = end64 - widest(val_b_[u]);
+            slot64 = vx_[u] - gut64;
+            int vbox = box(vs);
+            if (slot64 - edge64 < widest_word(s, t)) {
+                under_[u] = true;
+                wrap_block(f, s, t, room64, {1, text, Break::Greedy, 0, path, kPathGt}, row_b_[u], 0);
+                wrap_block(f, es, v, INT_MAX, {1, 1}, val_b_[u], 0);
+                if (widest(val_b_[u]) > room64)
+                    even(room64, text, false);
+                vx_[u] = end64 - widest(val_b_[u]);
+                slot64 = end64;
+                vh = pitch + (std::max(1, (int)row_b_[u].lines.size()) - 1) * box(s) +
+                     (int)val_b_[u].lines.size() * vbox;
+            } else {
+                if (!title_split && (row_b_[u].lines.size() > 1 || edge64 + widest(row_b_[u]) > slot64))
+                    wrap_block(f, s, t, slot64 - edge64, {1, most, Break::Greedy, 0, path, kPathGt}, row_b_[u], 0);
+                int vl = (int)val_b_[u].lines.size();
+                vh = std::max(pitch, vl * vbox + std::max(0, pitch - 2 * vbox));
+            }
+        } else if (form_ == Dialog && i < lead_) {
+            wrap_block(f, s, t, room64, {1, SIZE_MAX, Break::Greedy, 0, path, kPathGt}, row_b_[u], 0);
+        } else if (line && split) {
+            wrap_block(f, s, t, room64, {1, text, Break::Even, room64, false, true}, row_b_[u], 0);
+        } else {
+            wrap_block(f, s, t, room64, {1, most, Break::Greedy, 0, path, kPathGt}, row_b_[u], 0);
+        }
+        int tl = std::max(1, (int)row_b_[u].lines.size());
+        h_[u] = std::max(pitch + (tl - 1) * box(s), vh);
+        if (u < subs_.size() && !subs_[u].empty() && i < lead_) {
+            const std::string& sub = subs_[u];
+            for (size_t at = 0; at <= sub.size();) {
+                size_t e = std::min(sub.find('\n', at), sub.size());
+                sub_b_[u].push_back({sub.substr(at, e - at), {}});
+                SubPart& p = sub_b_[u].back();
+                wrap_block(f, cs, p.text, room64, {1, text, Break::Even, room64, false, true}, p.b, 0);
+                h_[u] += (int)p.b.lines.size() * box(cs);
+                at = e + 1;
+            }
+        }
+        if (u < gaps_.size() && gaps_[u])
+            h_[u] += gap;
+    }
+    note_b_.assign(notes_.size(), TextBlock{});
+    nr_.clear();
+    int nbox = box(ms), npad = (pitch - nbox) / 2;
+    for (size_t k = 0; k < notes_.size(); k++) {
+        int g = k < note_gaps_.size() && note_gaps_[k] ? gap : 0;
+        bool comma = k < note_splits_.size() && note_splits_[k];
+        wrap_block(f, ms, notes_[k], room64,
+                   {1, text, comma ? Break::Even : Break::Greedy, comma ? room64 : 0, false, comma || kPathGt},
+                   note_b_[k], 0);
+        int nl = std::max(1, (int)note_b_[k].lines.size());
+        for (int l = 0; l < nl; l++)
+            nr_.push_back({k, l, nl == 1 ? pitch : l == 0 ? npad + nbox : l + 1 == nl ? pitch - npad : nbox,
+                           l == 0 ? g : 0});
+    }
 }
 
 Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
@@ -219,7 +327,11 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
         ts.tcase = Case::Mixed;
     if (mixed_subs_)
         cs.tcase = Case::Mixed;
-    int pitch = px(sz().settingsPitch), edge = px(tok::edge);
+    bool relaid = !laid_ || lay_px_ != is.px || (!lay_ready_ && f.faces_ready());
+    int skip_from = skip_;
+    if (relaid)
+        layout(f);
+    int pitch = px(sz().settingsPitch), edge = px(tok::edge), edge64 = to64(tok::edge);
     int n = model_.count();
     auto value_style = [&](int i) {
         TextStyle s = vs;
@@ -227,154 +339,50 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
             accent_bold(s);
         return s;
     };
-    int title_h = title_.empty() ? 0 : f.ascent(ts.px) + f.descent(ts.px);
+    int tbox = f.ascent(ts.px) + f.descent(ts.px), title_h = title_h_;
+    int drop = form_ == Dialog && title_h > 0 ? title_h - tbox : 0;
     int top, title_base;
     Rect bounds;
     int vis = n;
-    bool parts = !wraps_.empty() || !subs_.empty();
+    bool parts = (form_ == Dialog && lead_ > 0) || !subs_.empty();
     pin_ = (form_ == Sheet && (value_ || cells_)) || parts ? lead_ : 0;
-    std::vector<size_t> cut((size_t)n, 0), vcut((size_t)n, 0), vcut2((size_t)n, 0);
-    std::vector<int> h((size_t)n, pitch), vx((size_t)n, INT_MIN);
-    for (int i = 0; i < n; i++) {
-        bool line = read_only_ || i < lead_, note = value_ && i < lead_;
-        bool mixed = i == mixed_row_ || ((size_t)i < mixed_.size() && mixed_[(size_t)i]);
-        int clip_x = kPortraitW - edge;
-        if ((size_t)i < values_.size() && !values_[(size_t)i].empty()) {
-            vx[(size_t)i] = to64(canvas_w() - tok::edge) - f.width64(value_style(i), values_[(size_t)i].c_str());
-            clip_x = (vx[(size_t)i] >> 6) - px(tok::gutter);
-            int t64 = to64(tok::edge) + f.width64(mixed ? ms : is, model_.items[(size_t)i].c_str());
-            if ((size_t)i < splits_.size() && splits_[(size_t)i] && t64 > clip_x * 64) {
-                const std::string& v = values_[(size_t)i];
-                const TextStyle& s = mixed ? ms : is;
-                int end64 = to64(canvas_w() - tok::edge);
-                auto split_beside = [&](int w64) {
-                    return settings_title_split(f, sz().settingsValue, v,
-                                                end64 - (((w64 + 63) >> 6) + px(tok::gutter)) * 64);
-                };
-                auto x_of = [&](const std::vector<std::string>& two) {
-                    return end64 - f.width64(value_style(i), settings_wide_line(f, sz().settingsValue, two).c_str());
-                };
-                std::vector<std::string> two = split_beside(t64);
-                int x64 = x_of(two);
-                bool fits = t64 <= ((x64 >> 6) - px(tok::gutter)) * 64;
-                std::vector<std::string> tl;
-                if (!fits && !line)
-                    tl = settings_title_split(f, sz().dialogItem, model_.items[(size_t)i]);
-                if (tl.size() > 1) {
-                    int w64 = to64(tok::edge) + std::max(f.width64(s, tl[0].c_str()), f.width64(s, tl[1].c_str()));
-                    two = split_beside(w64);
-                    x64 = x_of(two);
-                    cut[(size_t)i] = tl[0].size();
-                    h[(size_t)i] = pitch + f.ascent(s.px) + f.descent(s.px);
-                    int best = INT_MAX;
-                    bool three = (two.size() < 2 || two[0].back() != ',') &&
-                                 3 * (f.ascent(vs.px) + f.descent(vs.px)) <= h[(size_t)i];
-                    for (size_t a = three ? v.find(", ") : std::string::npos; a != std::string::npos;
-                         a = v.find(", ", a + 1))
-                        for (size_t b = v.find(", ", a + 2); b != std::string::npos; b = v.find(", ", b + 1)) {
-                            int wide = std::max({f.width64(value_style(i), v.substr(0, a + 1).c_str()),
-                                                 f.width64(value_style(i), v.substr(a + 2, b - a - 1).c_str()),
-                                                 f.width64(value_style(i), v.c_str() + b + 2)});
-                            if (wide < best && w64 <= (((end64 - wide) >> 6) - px(tok::gutter)) * 64) {
-                                best = wide;
-                                vcut[(size_t)i] = a + 1;
-                                vcut2[(size_t)i] = b + 1;
-                            }
-                        }
-                    if (vcut2[(size_t)i]) {
-                        vx[(size_t)i] = end64 - best;
-                        clip_x = (vx[(size_t)i] >> 6) - px(tok::gutter);
-                    }
-                }
-                if (two.size() > 1 && (fits || tl.size() > 1) && !vcut2[(size_t)i]) {
-                    vcut[(size_t)i] = two[0].size();
-                    vx[(size_t)i] = x64;
-                    clip_x = (x64 >> 6) - px(tok::gutter);
-                }
-            }
-        }
-        int si = i - lead_;
-        if (parts && i < lead_) {
-            const TextStyle& s = mixed ? ms : is;
-            if ((size_t)i < wraps_.size() && !wraps_[(size_t)i].empty())
-                h[(size_t)i] += f.ascent(s.px) + f.descent(s.px);
-            if ((size_t)i < subs_.size() && !subs_[(size_t)i].empty())
-                h[(size_t)i] += (f.ascent(cs.px) + f.descent(cs.px)) *
-                                (1 + (int)std::count(subs_[(size_t)i].begin(), subs_[(size_t)i].end(), '\n'));
-            continue;
-        }
-        bool split = !mixed && (size_t)i < splits_.size() && splits_[(size_t)i];
-        if (form_ != Sheet || !line || note || !(mixed || split) || (!read_only_ && i >= pin_) ||
-            (si >= 0 && (size_t)si < swatches_.size()))
-            continue;
-        const std::string& t = model_.items[(size_t)i];
-        int w64 = clip_x * 64 - to64(tok::edge);
-        if (split) {
-            std::vector<std::string> two = settings_title_split(f, sz().dialogItem, t, w64);
-            if (f.width64(is, t.c_str()) > w64 && two.size() > 1 &&
-                f.width64(is, settings_wide_line(f, sz().dialogItem, two).c_str()) <= w64) {
-                cut[(size_t)i] = two[0].size();
-                h[(size_t)i] = pitch + f.ascent(is.px) + f.descent(is.px);
-            }
-            continue;
-        }
-        if (f.width64(ms, t.c_str()) <= w64)
-            continue;
-        bool comma = (size_t)i < splits_.size() && splits_[(size_t)i];
-        size_t k = (size_t)i < paths_.size() && paths_[(size_t)i] ? wrap_at_slash(f, ms, t, w64) : 0;
-        if (k == 0)
-            k = comma ? wrap_at_comma(f, ms, t, w64) : wrap_at(f, ms, t, w64);
-        if (k == 0)
-            continue;
-        cut[(size_t)i] = k;
-        h[(size_t)i] = pitch + f.ascent(ms.px) + f.descent(ms.px);
-    }
+    const std::vector<int>& h = h_;
     int gap = fx_floor(is.px * tok::settingsSubPad);
-    for (int i = 0; i < n; i++)
-        if ((size_t)i < gaps_.size() && gaps_[(size_t)i])
-            h[(size_t)i] += gap;
-    struct NoteRow {
-        size_t k;
-        bool second;
-        int h, g;
-    };
-    std::vector<NoteRow> nr;
-    std::vector<size_t> ncut(notes_.size(), 0);
-    int n64 = to64(canvas_w() - tok::edge) - to64(tok::edge), nbox = f.ascent(ms.px) + f.descent(ms.px);
-    int npad = (pitch - nbox) / 2;
-    for (size_t k = 0; k < notes_.size(); k++) {
-        int g = k < note_gaps_.size() && note_gaps_[k] ? gap : 0;
-        bool comma = k < note_splits_.size() && note_splits_[k];
-        if (f.width64(ms, notes_[k].c_str()) > n64 &&
-            (ncut[k] = comma ? wrap_at_comma(f, ms, notes_[k], n64) : wrap_at(f, ms, notes_[k], n64)) > 0) {
-            nr.push_back({k, false, npad + nbox, g});
-            nr.push_back({k, true, pitch - npad, 0});
-        } else {
-            nr.push_back({k, false, pitch, g});
-        }
-    }
-    auto nrh = [&](size_t u, bool at_top) { return nr[u].h + (!at_top ? nr[u].g : nr[u].second ? npad : 0); };
+    int nbox = f.ascent(ms.px) + f.descent(ms.px), npad = (pitch - nbox) / 2;
+    auto nrh = [&](size_t u, bool at_top) { return nr_[u].h + (!at_top ? nr_[u].g : nr_[u].line > 0 ? npad : 0); };
+    int pin_h = 0;
+    for (int i = 0; i < pin_ && i < n; i++)
+        pin_h += h[(size_t)i];
+    auto unpin = [&](int rh) { return pin_ > 0 && (rh - pin_h) / pitch < std::min(2, n - pin_); };
     notes_h_ = 0;
-    if (form_ == Dialog && !nr.empty()) {
-        int room = bottom_px_ - dialog_top(), used = 0, last = (int)nr.size();
+    notes_top_ = dialog_top() + drop;
+    if (form_ == Dialog && !nr_.empty()) {
+        int room = bottom_px_ - notes_top_, used = 0, last = (int)nr_.size();
         for (int i = 0; i < n; i++)
             room -= h[(size_t)i];
         size_t fit = 0;
-        for (; fit < nr.size() && notes_h_ + nrh(fit, fit == 0) <= room; fit++)
+        for (; fit < nr_.size() && notes_h_ + nrh(fit, fit == 0) <= room; fit++)
             notes_h_ += nrh(fit, fit == 0);
-        if (fit > 0 && fit < nr.size() && nr[fit].second)
-            notes_h_ += std::min(nr[fit].h - nbox, room - notes_h_);
+        bool least = fit == 0;
+        if (least)
+            notes_h_ = nrh(fit++, true);
+        if (fit < nr_.size() && nr_[fit].line > 0) {
+            int pad = pitch - npad - nbox;
+            if (least && (read_only_ || unpin(bottom_px_ - notes_top_ - notes_h_)))
+                notes_h_ += pad;
+            else if (room > notes_h_)
+                notes_h_ += std::min(pad, room - notes_h_);
+        }
         while (last > 0 && used + nrh((size_t)last - 1, true) <= notes_h_) {
             last--;
             used += nrh((size_t)last, false);
         }
-        notes_max_ = notes_h_ > 0 ? std::min(last, (int)nr.size() - 1) : 0;
+        notes_max_ = notes_h_ > 0 ? std::min(last, (int)nr_.size() - 1) : 0;
         notes_first_ = std::clamp(notes_first_, 0, notes_max_);
     }
-    int pin_h = 0;
-    for (int i = 0; i < pin_ && i < n; i++)
-        pin_h += h[(size_t)i];
     max_first_ = 0;
+    tail_hidden_ = false;
+    int skip_px = 0, skip_max = 0, flow_view = 0;
     flow_ = false;
     bool varied = false;
     for (int i = 0; i < n; i++)
@@ -382,14 +390,19 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
     auto hh = [&](int i, bool at_top) {
         return h[(size_t)i] - (at_top && (size_t)i < gaps_.size() && gaps_[(size_t)i] ? gap : 0);
     };
+    auto line_box = [&](int i) {
+        size_t q = (size_t)i;
+        const TextStyle& s = i == mixed_row_ || (q < mixed_.size() && mixed_[q]) ? ms : is;
+        return f.ascent(s.px) + f.descent(s.px);
+    };
     if (n > 0) {
-        auto head = [&] { return form_ == Sheet ? top_px_ + 2 * edge + title_h : dialog_top() + notes_h_; };
+        auto head = [&] { return form_ == Sheet ? top_px_ + 2 * edge + title_h : notes_top_ + notes_h_; };
         int room_h = bottom_px_ - head();
         int lim = form_ == Sheet && varied && fixed_h_ > 0 ? std::min(fixed_h_, room_h) : room_h;
         bool flow = read_only_, tall = false;
         if (!read_only_) {
             vis = std::clamp(pin_ + (room_h - pin_h) / pitch, std::min(n, pin_ + 1), n);
-            if (pin_ > 0 && (room_h - pin_h) / pitch < std::min(2, n - pin_)) {
+            if (unpin(room_h)) {
                 pin_ = 0;
                 pin_h = 0;
                 flow = flow_ = true;
@@ -397,8 +410,15 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
             for (int i = pin_; i < n; i++)
                 tall = tall || h[(size_t)i] > pitch;
         }
+        if (top_open_ && form_ == Dialog && flow_) {
+            free_ = true;
+            first_ = 0;
+        }
+        if (!flow)
+            skip_ = 0;
         if (flow) {
             int used = 0, last = n;
+            flow_view = lim;
             while (last > 0 && used + hh(last - 1, true) <= lim)
                 used += h[(size_t)--last];
             max_first_ = std::min(last, n - 1);
@@ -407,15 +427,36 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
                 used = 0;
                 while (from > 0 && used + hh(from - 1, true) <= lim)
                     used += h[(size_t)--from];
-                first_ = std::clamp(first_, std::min(from, fr), fr);
+                int q = from - 1, qbox = q >= 0 ? std::max(1, line_box(q)) : 1;
+                int qmax = q >= 0 && q < lead_ ? std::max(0, (h[(size_t)q] - pitch) / qbox) : -1;
+                int need = qmax >= 0 ? (hh(q, true) + used - lim + qbox - 1) / qbox : -1;
+                if (first_ <= q && need >= 0 && need <= qmax) {
+                    skip_ = skip_row_ == q && skip_ <= qmax ? std::max(skip_, need) : need;
+                    first_ = skip_row_ = q;
+                } else {
+                    first_ = std::clamp(first_, std::min(from, fr), fr);
+                }
             }
             first_ = std::clamp(first_, 0, max_first_);
+            if (first_ != skip_row_ || first_ >= lead_)
+                skip_ = 0;
+            skip_row_ = first_;
+            if (first_ < lead_) {
+                size_t q = (size_t)first_;
+                int fbox = line_box(first_);
+                skip_max = std::max(0, (h[q] - pitch) / std::max(1, fbox));
+                if (skip_ > skip_max)
+                    skip_ = (hh(first_, true) - lim + fbox - 1) / std::max(1, fbox);
+                skip_ = std::clamp(skip_, 0, skip_max);
+                skip_px = skip_ * fbox;
+            }
             used = 0;
             vis = 0;
             while (first_ + vis < n && (vis == 0 || used + h[(size_t)(first_ + vis)] <= lim)) {
-                used += hh(first_ + vis, vis == 0);
+                used += hh(first_ + vis, vis == 0) - (vis == 0 ? skip_px : 0);
                 vis++;
             }
+            tail_hidden_ = first_ < lead_ && skip_ < skip_max && hh(first_, true) - skip_px > lim;
         } else if (tall) {
             int room = lim - pin_h, used = 0, last = n, k = 0;
             while (last > pin_ && used + hh(last - 1, pin_ == 0) <= room)
@@ -444,10 +485,11 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
     } else {
         first_ = pin_;
     }
+    top_open_ = false;
     shown_ = vis;
     int rows_h = 0;
     for (int row = 0; row < vis; row++)
-        rows_h += hh(row < pin_ ? row : first_ + row - pin_, pin_ == 0 && row == 0);
+        rows_h += hh(row < pin_ ? row : first_ + row - pin_, pin_ == 0 && row == 0) - (row == 0 ? skip_px : 0);
     relayout_ = false;
     if (form_ == Sheet && varied && max_first_ > (flow_ || read_only_ ? 0 : pin_)) {
         relayout_ = fixed_h_ == 0;
@@ -467,43 +509,35 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
         c.set_clip(keep);
         c.ground(kScreen, tok::color_black);
         title_base = px(tok::pivotBaseline);
-        top = dialog_top() + notes_h_;
+        top = notes_top_ + notes_h_;
         bounds = {0, title_base - f.ascent(ts.px), kPortraitW, top + rows_h};
     }
     items_top_ = fx_div(fx_int(top), ppu());
     title_rect_ = {};
-    title_shown_ = !title_.empty() && title_h > 0;
+    title_shown_ = !title_b_.lines.empty();
     if (title_shown_) {
-        if (title_clip_)
-            c.set_clip(Rect{keep.x0, keep.y0, kPortraitW - edge, keep.y1}.intersect(keep));
-        f.draw(c, ts, title_.c_str(), to64(tok::edge), title_base, kWhite, alpha256(role::dialogTitle.alpha));
-        int x0 = px(tok::edge), x1 = x0 + (f.width64(ts, title_.c_str()) >> 6);
-        if (title_clip_) {
-            c.set_clip(keep);
-            x1 = std::min(x1, kPortraitW - edge);
-        }
-        title_rect_ = {x0, title_base - f.ascent(ts.px), x1, title_base + f.descent(ts.px)};
+        Rect clip = Rect{keep.x0, keep.y0, kPortraitW - edge, keep.y1}.intersect(keep);
+        draw_block(c, f, ts, title_, title_b_, edge64, title_base, tbox, clip, false, kWhite,
+                   alpha256(role::dialogTitle.alpha));
+        int wide = 0;
+        for (int w : title_b_.width64)
+            wide = std::max(wide, w);
+        title_rect_ = {edge, title_base - f.ascent(ts.px), std::min(edge + (wide >> 6), kPortraitW - edge),
+                       title_base + title_h - tbox + f.descent(ts.px)};
     }
     if (notes_h_ > 0) {
-        int nt = dialog_top(), ny = nt;
+        int nt = notes_top_, ny = nt;
         fx na = tok::type_dialogItem_alphaDim;
-        uint32_t nink = kWhite;
-        c.set_clip(Rect{0, nt, kPortraitW - edge, nt + notes_h_}.intersect(keep));
-        for (size_t u = (size_t)notes_first_; u < nr.size(); u++) {
+        Rect clip = Rect{0, nt, kPortraitW - edge, nt + notes_h_}.intersect(keep);
+        c.set_clip(clip);
+        for (size_t u = (size_t)notes_first_; u < nr_.size(); u++) {
             int uh = nrh(u, u == (size_t)notes_first_);
             if (u != (size_t)notes_first_ && ny + uh > nt + notes_h_)
                 break;
-            const NoteRow& r = nr[u];
-            const std::string& t = notes_[r.k];
+            const NoteRow& r = nr_[u];
             int at = ny + uh - r.h;
-            if (r.second) {
-                size_t q = t.find_first_not_of(' ', ncut[r.k]);
-                f.draw(c, ms, q == std::string::npos ? "" : t.c_str() + q, to64(tok::edge), at + f.ascent(ms.px),
-                       nink, alpha256(na));
-            } else {
-                f.draw(c, ms, (ncut[r.k] ? t.substr(0, ncut[r.k]) : t).c_str(), to64(tok::edge),
-                       at + npad + f.ascent(ms.px), nink, alpha256(na));
-            }
+            draw_line(c, f, ms, notes_[r.k], note_b_[r.k], (size_t)r.line, edge64,
+                      at + (r.line > 0 ? 0 : npad) + f.ascent(ms.px), kWhite, alpha256(na));
             ny += uh;
         }
         c.set_clip(keep);
@@ -512,106 +546,104 @@ Rect Menu::render(Canvas& c, Fonts& f, int64_t now, bool thumb)
     rows_.clear();
     ends_.clear();
     for (int row = 0; row < vis; row++) {
-        int i = row < pin_ ? row : first_ + row - pin_, rh = hh(i, pin_ == 0 && row == 0);
+        int i = row < pin_ ? row : first_ + row - pin_;
+        int rh = hh(i, pin_ == 0 && row == 0) - (row == 0 ? skip_px : 0);
+        size_t u = (size_t)i;
         rows_.push_back({i, Rect{0, rt, kPortraitW, rt + rh}});
         ends_.push_back((row + 1) * sz().settingsPitch + fx_div(fx_int(rt + rh - top - (row + 1) * pitch), ppu()));
         bool line = read_only_ || i < lead_, note = value_ && i < lead_;
-        bool mixed = i == mixed_row_ || ((size_t)i < mixed_.size() && mixed_[(size_t)i]);
+        bool mixed = i == mixed_row_ || (u < mixed_.size() && mixed_[u]);
         const TextStyle& s = note ? vs : mixed ? ms : is;
-        int g = rh == h[(size_t)i] && (size_t)i < gaps_.size() && gaps_[(size_t)i] ? gap : 0;
-        int base = rt + g + (pitch - f.ascent(s.px) - f.descent(s.px)) / 2 + f.ascent(s.px);
+        int sbox = f.ascent(s.px) + f.descent(s.px);
+        int g = rh == h[u] && u < gaps_.size() && gaps_[u] ? gap : 0;
+        int base = rt - (row == 0 ? skip_px : 0) + g + (pitch - sbox) / 2 + f.ascent(s.px);
+        int ct = row == 0 && skip_px > 0 ? rt + g + (pitch - sbox) / 2 : rt;
+        auto hid = [&](int b0, int lbox, int desc, size_t n) {
+            size_t k = 0;
+            while (k < n && b0 + (int)k * lbox + desc <= ct)
+                k++;
+            return k;
+        };
         fx a = note   ? sz().settingsValue.alpha
                : line ? tok::type_dialogItem_alphaDim
                       : list_.row_alpha(i, now, tok::type_dialogItem_alpha, tok::type_dialogItem_alphaDim);
         int clip_x = kPortraitW - edge;
-        if (vx[(size_t)i] != INT_MIN) {
-            const std::string& v = values_[(size_t)i];
-            size_t k = vcut[(size_t)i], k2 = vcut2[(size_t)i];
-            std::vector<std::string> ls = k2  ? std::vector<std::string>{v.substr(0, k), v.substr(k + 1, k2 - k - 1),
-                                                                        v.substr(k2 + 1)}
-                                          : k ? std::vector<std::string>{v.substr(0, k), v.substr(k + 1)}
-                                              : std::vector<std::string>{v};
+        if (vx_[u] != INT_MIN) {
+            const TextBlock& vb = val_b_[u];
             int box = f.ascent(vs.px) + f.descent(vs.px);
-            int vb = rt + ((k && cut[(size_t)i] ? rh : pitch) - (int)ls.size() * box) / 2 + f.ascent(vs.px);
+            int vy = vb.lines.size() == 1 && row_b_[u].lines.size() > 1
+                         ? base
+                         : rt + ((h[u] > pitch ? rh : pitch) - (int)vb.lines.size() * box) / 2 + f.ascent(vs.px);
+            if (under_[u])
+                vy = base + (std::max(1, (int)row_b_[u].lines.size()) - 1) * sbox + f.descent(s.px) + f.ascent(vs.px);
             fx va = i == edit_ ? kOne
                     : line     ? tok::settingsValueDim
                                : list_.row_alpha(i, now, tok::settingsValueFocused, tok::settingsValueDim);
-            for (size_t l = 0; l < ls.size(); l++)
-                f.draw(c, value_style(i), ls[l].c_str(),
-                       to64(canvas_w() - tok::edge) - f.width64(value_style(i), ls[l].c_str()), vb + (int)l * box,
-                       i == edit_ ? accent(ui_scheme()) : kWhite, alpha256(va));
-            clip_x = (vx[(size_t)i] >> 6) - px(tok::gutter);
+            draw_block(c, f, value_style(i), values_[u], vb, to64(canvas_w() - tok::edge), vy, box,
+                       Rect{edge, ct, kPortraitW, rt + rh}.intersect(keep), true,
+                       i == edit_ ? accent(ui_scheme()) : kWhite, alpha256(va),
+                       hid(vy, box, f.descent(vs.px), vb.lines.size()));
+            if (!under_[u])
+                clip_x = (vx_[u] >> 6) - px(tok::gutter);
         }
-        if (line || cells_)
-            c.set_clip(Rect{0, rt, clip_x, rt + rh}.intersect(keep));
+        Rect clip = Rect{0, ct, clip_x, rt + rh}.intersect(keep);
         int si = i - lead_;
         uint32_t ink = i == mark_ ? accent(ui_scheme()) : kWhite;
         if (i == press_)
             a = kOne;
         bool swatch = si >= 0 && (size_t)si < swatches_.size();
+        const TextBlock& tb = row_b_[u];
+        const std::string& t = model_.items[u];
         if (i == press_ && !swatch && !unglow_ && (i != mark_ || accent_off())) {
             if (glow_.key() != i)
                 glow_.down(i, now);
             std::vector<GlowText> gt;
-            const std::string& t = model_.items[(size_t)i];
-            if (cut[(size_t)i]) {
-                size_t r = t.find_first_not_of(' ', cut[(size_t)i]);
-                gt.push_back({s, t.substr(0, cut[(size_t)i]), to64(tok::edge), base});
-                gt.push_back({s, r == std::string::npos ? "" : t.substr(r), to64(tok::edge),
-                              base + f.ascent(s.px) + f.descent(s.px)});
-            } else {
-                gt.push_back({s, t, to64(tok::edge), base});
-            }
-            glow_.draw(c, f, gt, gt.size(), Rect{0, rt, clip_x, rt + rh}, {}, now);
+            for (size_t k = hid(base, sbox, f.descent(s.px), tb.lines.size()); k < tb.lines.size(); k++)
+                gt.push_back({s, t.substr(tb.lines[k].first, tb.lines[k].second - tb.lines[k].first), edge64,
+                              base + (int)k * sbox});
+            glow_.draw(c, f, gt, gt.size(), Rect{0, ct, clip_x, rt + rh}, {}, now);
         }
         if (swatch) {
-            int side = s.px, sx = px(tok::edge), sy = rt + (pitch - side) / 2, b = px(tok::focus_border);
+            int side = s.px, sx = edge, sy = rt + (pitch - side) / 2, b = px(tok::focus_border);
             Rect sq{sx, sy, sx + side, sy + side};
             c.set_clip(keep);
             c.fill(sq, swatches_[(size_t)si]);
             if (!read_only_ && i == list_.focus_row())
                 border(c, sq.grow(2 * b), b, kWhite, alpha256(tok::alpha_full));
-        } else if (cut[(size_t)i]) {
-            const std::string& t = model_.items[(size_t)i];
-            f.draw(c, s, t.substr(0, cut[(size_t)i]).c_str(), to64(tok::edge), base, ink, alpha256(a));
-            size_t r = t.find_first_not_of(' ', cut[(size_t)i]);
-            f.draw(c, s, r == std::string::npos ? "" : t.c_str() + r, to64(tok::edge),
-                   base + f.ascent(s.px) + f.descent(s.px), ink, alpha256(a));
         } else {
-            f.draw(c, s, model_.items[i].c_str(), to64(tok::edge), base, ink, alpha256(a));
+            draw_block(c, f, s, t, tb, edge64, base, sbox, clip, false, ink, alpha256(a),
+                       hid(base, sbox, f.descent(s.px), tb.lines.size()));
         }
         if (parts && i < lead_) {
-            int next = base;
-            if ((size_t)i < wraps_.size() && !wraps_[(size_t)i].empty()) {
-                next += f.ascent(s.px) + f.descent(s.px);
-                f.draw(c, s, wraps_[(size_t)i].c_str(), to64(tok::edge), next, ink, alpha256(a));
-            }
-            const std::string& sub = (size_t)i < subs_.size() ? subs_[(size_t)i] : std::string();
-            int sb = next + f.descent(s.px) + f.ascent(cs.px);
-            for (size_t at = 0; at < sub.size(); sb += f.ascent(cs.px) + f.descent(cs.px)) {
-                size_t e = std::min(sub.find('\n', at), sub.size());
-                f.draw(c, cs, sub.substr(at, e - at).c_str(), to64(tok::edge), sb,
-                       kWhite, alpha256(sz().listCount.alpha));
-                at = e + 1;
+            int sb = base + (std::max(1, (int)tb.lines.size()) - 1) * sbox + f.descent(s.px) + f.ascent(cs.px);
+            if (under_[u])
+                sb += (int)val_b_[u].lines.size() * (f.ascent(vs.px) + f.descent(vs.px));
+            int cbox = f.ascent(cs.px) + f.descent(cs.px);
+            for (const SubPart& p : sub_b_[u]) {
+                draw_block(c, f, cs, p.text, p.b, edge64, sb, cbox, clip, false, kWhite,
+                           alpha256(sz().listCount.alpha), hid(sb, cbox, f.descent(cs.px), p.b.lines.size()));
+                sb += (int)p.b.lines.size() * cbox;
             }
         }
         c.set_clip(keep);
         rt += rh;
     }
     bar_ = {};
-    if (form_ == Sheet && max_first_ > pin_) {
-        int64_t total = 0, above = 0, most = 0;
+    if (max_first_ > pin_) {
+        int64_t total = 0, above = skip_px, most = 0;
         for (int i = pin_; i < n; i++) {
             total += h[(size_t)i];
             above += i < first_ ? h[(size_t)i] : 0;
             most += i < max_first_ ? h[(size_t)i] : 0;
         }
-        bar_ = thumb_of(top + pin_h, bottom_px_, total - most, total, above);
+        bar_ = thumb_of(top + pin_h, bottom_px_, flow_view > 0 ? flow_view : total - most, total, above);
     }
-    fade_.track(bar_.on(), (drawn_first_ >= 0 && first_ != drawn_first_) || held_, now);
+    bool moved = drawn_first_ >= 0 && (first_ != drawn_first_ || (relaid ? skip_from : skip_) != drawn_skip_);
+    fade_.track(bar_.on(), moved || held_, now);
     if (!held_)
         fade_.release(now);
     drawn_first_ = first_;
+    drawn_skip_ = skip_;
     thumb_ = bar_.faded(fade_.at(now));
     if (thumb)
         draw_thumb(c, thumb_);
@@ -628,6 +660,10 @@ bool Menu::scroll_to(int first, int64_t now)
     first = std::clamp(first, pin_, std::max(pin_, max_first_));
     if (first == first_)
         return false;
+    if (first < first_ && first < lead_) {
+        skip_ = INT_MAX;
+        skip_row_ = first;
+    }
     first_ = first;
     if (!swatches_.empty() || flow_ || first_ + shown_ - pin_ <= lead_) {
         free_ = true;
@@ -651,11 +687,20 @@ bool Menu::step(int delta, int64_t now, bool hold)
 {
     if (read_only_)
         return scroll_to(first_ + delta, now);
+    if (!hold && delta > 0 && tail_hidden_) {
+        skip_++;
+        return true;
+    }
+    if (!hold && delta < 0 && skip_ > 0 && (free_ || list_.focus_row() <= lead_)) {
+        skip_--;
+        free_ = true;
+        return true;
+    }
     int n = model_.count(), to = list_.focus_row() + delta;
     bool above = lead_ > 0 && delta < 0 && !hold && to < lead_ && list_.focus_row() >= first_;
     if (above && scroll_to(first_ + delta, now))
         return true;
-    if (!above && reveal_focus())
+    if (reveal_focus())
         return true;
     if (to >= lead_ && to < n) {
         bool moved = list_.move(delta, now);
@@ -685,18 +730,30 @@ bool Menu::title_hit(fx x, fx y) const
     return px_x >= title_rect_.x0 && px_x < title_rect_.x1 && px_y >= title_rect_.y0 && px_y < title_rect_.y1;
 }
 
-int Menu::dialog_end(Fonts& f, int rows, const std::vector<std::string>& wraps, const std::vector<std::string>& subs)
+int Menu::rows_in(int from, fx dy, bool notes) const
 {
-    int is = sz().dialogItem.style().px, cs = sz().listCount.style().px;
-    int end = px(tok::contentTop) + rows * px(sz().settingsPitch);
-    for (const std::string& w : wraps)
-        end += w.empty() ? 0 : f.ascent(is) + f.descent(is);
-    for (const std::string& t : subs)
-        end += t.empty() ? 0 : (f.ascent(cs) + f.descent(cs)) * (1 + (int)std::count(t.begin(), t.end(), '\n'));
-    return end;
+    int n = notes ? (int)nr_.size() : (int)h_.size(), k = 0;
+    auto unit = [&](int r) {
+        size_t q = (size_t)r;
+        return fx_div(fx_int(notes ? nr_[q].h + nr_[q].g : h_[q]), ppu());
+    };
+    fx left = dy < 0 ? -dy : dy;
+    if (dy >= 0)
+        for (int i = std::max(from, 0); i < n && left >= unit(i); i++, k++)
+            left -= unit(i);
+    else
+        for (int i = std::min(from, n) - 1; i >= 0 && left >= unit(i); i--, k--)
+            left -= unit(i);
+    return k;
 }
 
-fx Menu::row_pitch() const { return sz().settingsPitch; }
+fx Menu::height_above(int row) const
+{
+    fx sum = 0;
+    for (int i = 0; i < row && i < (int)h_.size(); i++)
+        sum += fx_div(fx_int(h_[(size_t)i]), ppu());
+    return sum;
+}
 
 bool Menu::notes_to(int first)
 {
@@ -709,7 +766,7 @@ bool Menu::notes_to(int first)
 
 bool Menu::notes_hit(fx y) const
 {
-    int py = fx_round(to_px(y)), nt = dialog_top();
+    int py = fx_round(to_px(y)), nt = notes_top_;
     return form_ == Dialog && notes_h_ > 0 && py >= nt && py < nt + notes_h_;
 }
 

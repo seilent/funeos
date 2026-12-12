@@ -1934,7 +1934,6 @@ public:
     bool discard_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Discard; }
     const std::string& dialog_title() const { return menu_.title(); }
     int dialog_focus() const { return menu_.focus(); }
-    const std::vector<std::string>& dialog_wraps() const { return menu_.wraps(); }
     const std::vector<std::string>& dialog_subs() const { return menu_.subs(); }
     bool keys_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::SvcKeys; }
     bool formatting_shown() const { return storage_ && storage_form_ == StoreForm::Formatting; }
@@ -2489,8 +2488,8 @@ private:
     void detail_act(DetailPage& pg, DetailPage::Act a, int64_t now, bool knob);
     void open_queue(int64_t now);
     void open_dialog(DialogKind k, const char* title, std::vector<std::string> items, int focus, int64_t now,
-                     int lead = 0, std::vector<std::string> wraps = {}, std::vector<std::string> subs = {},
-                     bool mixed_title = false, bool mixed_subs = false);
+                     int lead = 0, std::vector<std::string> subs = {}, bool mixed_title = false,
+                     bool mixed_subs = false);
     enum class DelOrigin : uint8_t { Sheet, Link };
     struct DelAsk {
         std::shared_ptr<const Snapshot> snap;
@@ -2666,8 +2665,7 @@ private:
     void open_fw_sheet(int64_t now);
     void fw_ask(const FwImage& m, bool keep, int64_t now);
     void fw_dialog(DialogKind kind, const std::string& title, std::pair<std::string, std::string> body, const char* yes,
-                   const char* no, const std::function<std::pair<std::string, std::string>()>& shorter, int64_t now,
-                   bool mixed_sub = false);
+                   const char* no, int64_t now, bool mixed_sub = false);
     void fw_go(bool keep, int64_t now);
     void open_news(int64_t now);
     void pl_tick(int64_t now);
@@ -3751,7 +3749,8 @@ private:
     }
     bool over_thumb_fading(int64_t now) const
     {
-        return (over_ == Over::Sheet && menu_.thumb_fade().fading(now)) ||
+        return ((over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Guard) &&
+                menu_.thumb_fade().fading(now)) ||
                (over_ == Over::Jump && jump_.thumb_fade().fading(now));
     }
     bool slot_free() const { return over_ == Over::None || (over_ == Over::Keyboard && !over_moving_); }

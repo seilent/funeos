@@ -403,7 +403,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         int list_at = 0;
         if (at == RescuePage::Firmware) {
             bool kbad = fwcase.empty() && tail == "damaged";
-            items = image_rows(fonts, fw, v, asked.path.empty() ? nullptr : &asked, kbad, paths);
+            items = image_rows(fw, v, asked.path.empty() ? nullptr : &asked, kbad, paths);
             for (int i = 0; i < (int)items.size(); i++)
                 if (!items[(size_t)i].asks.empty() && target == items[(size_t)i].id) {
                     list_at = i / rescue_per_list();

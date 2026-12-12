@@ -6,6 +6,7 @@
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
+#include "../gfx/wrap.h"
 #include "../lib/section.h"
 #include "list.h"
 #include "scrollbar.h"
@@ -50,31 +51,51 @@ public:
     void mark(int i) { mark_ = i; }
     int mark() const { return mark_; }
     void cells(std::vector<std::string> values, std::vector<bool> mixed, int edit);
-    void mixed_rows(std::vector<bool> mixed) { mixed_ = std::move(mixed); }
-    void path_rows(std::vector<bool> paths) { paths_ = std::move(paths); }
-    void split_rows(std::vector<bool> splits) { splits_ = std::move(splits); }
-    void gap_rows(std::vector<bool> gaps) { gaps_ = std::move(gaps); }
+    void mixed_rows(std::vector<bool> mixed)
+    {
+        mixed_ = std::move(mixed);
+        laid_ = false;
+    }
+    void path_rows(std::vector<bool> paths)
+    {
+        paths_ = std::move(paths);
+        laid_ = false;
+    }
+    void split_rows(std::vector<bool> splits)
+    {
+        splits_ = std::move(splits);
+        laid_ = false;
+    }
+    void gap_rows(std::vector<bool> gaps)
+    {
+        gaps_ = std::move(gaps);
+        laid_ = false;
+    }
     void notes(std::vector<std::string> lines, std::vector<bool> gaps, std::vector<bool> splits = {})
     {
         notes_ = std::move(lines);
         note_gaps_ = std::move(gaps);
         note_splits_ = std::move(splits);
         notes_first_ = notes_max_ = 0;
+        laid_ = false;
     }
     bool has_notes() const { return !notes_.empty(); }
     int notes_first() const { return notes_first_; }
     bool notes_to(int first);
     bool notes_hit(fx y) const;
-    void lead_parts(std::vector<std::string> wraps, std::vector<std::string> subs = {}, bool mixed_subs = false)
+    void lead_parts(std::vector<std::string> subs, bool mixed_subs = false)
     {
-        wraps_ = std::move(wraps);
         subs_ = std::move(subs);
         mixed_subs_ = mixed_subs;
+        laid_ = false;
     }
-    const std::vector<std::string>& wraps() const { return wraps_; }
     const std::vector<std::string>& subs() const { return subs_; }
     int edit() const { return edit_; }
-    void swatches(std::vector<uint32_t> colors) { swatches_ = std::move(colors); }
+    void swatches(std::vector<uint32_t> colors)
+    {
+        swatches_ = std::move(colors);
+        laid_ = false;
+    }
     const std::vector<uint32_t>& swatches() const { return swatches_; }
     bool step(int delta, int64_t now, bool hold = false);
     bool reveal_focus();
@@ -84,8 +105,6 @@ public:
     const std::vector<std::string>& items() const { return model_.items; }
     Rect render(Canvas& c, Fonts& f, int64_t now, bool thumb = true);
     Thumb track_thumb(int64_t now);
-    static int dialog_end(Fonts& f, int rows, const std::vector<std::string>& wraps,
-                          const std::vector<std::string>& subs);
     void set_frame(int top, int bottom, bool room = false)
     {
         top_px_ = top;
@@ -103,12 +122,17 @@ public:
         free_ = true;
     }
     bool at_top() const { return first_ <= pin_; }
-    void set_title_clip(bool on) { title_clip_ = on; }
+    void set_title_clip(bool on)
+    {
+        title_clip_ = on;
+        laid_ = false;
+    }
     bool title_shown() const { return title_shown_; }
     Rect title_rect() const { return title_rect_; }
     int shown() const { return shown_; }
     int pinned() const { return pin_; }
-    fx row_pitch() const;
+    int rows_in(int from, fx dy, bool notes) const;
+    fx height_above(int row) const;
     void set_held(bool h) { held_ = h; }
     void press(int i)
     {
@@ -148,16 +172,34 @@ public:
     const ThumbFade& thumb_fade() const { return fade_; }
 
 private:
+    struct SubPart {
+        std::string text;
+        TextBlock b;
+    };
+    struct NoteRow {
+        size_t k;
+        int line, h, g;
+    };
     int row_at(fx y) const;
     int dialog_top() const;
+    void layout(Fonts& f);
     Form form_ = Dialog;
     bool read_only_ = false, mixed_title_ = false, value_ = false, wrap_ = false, mixed_subs_ = false;
     int mixed_row_ = -1, lead_ = 0, mark_ = -1, edit_ = -1;
     bool cells_ = false;
     std::vector<std::string> values_;
     std::vector<bool> mixed_, paths_, splits_, gaps_, note_gaps_, note_splits_;
-    std::vector<std::string> wraps_, subs_, notes_;
-    int notes_first_ = 0, notes_max_ = 0, notes_h_ = 0, fixed_h_ = 0;
+    std::vector<std::string> subs_, notes_;
+    int notes_first_ = 0, notes_max_ = 0, notes_h_ = 0, notes_top_ = 0, fixed_h_ = 0;
+    bool laid_ = false, lay_ready_ = false, top_open_ = false, tail_hidden_ = false;
+    int skip_ = 0, skip_row_ = -1;
+    int lay_px_ = 0, title_h_ = 0;
+    TextBlock title_b_;
+    std::vector<TextBlock> row_b_, val_b_, note_b_;
+    std::vector<std::vector<SubPart>> sub_b_;
+    std::vector<int> h_, vx_;
+    std::vector<bool> under_;
+    std::vector<NoteRow> nr_;
     std::vector<uint32_t> swatches_;
     std::string title_;
     ItemsModel model_;
@@ -170,7 +212,7 @@ private:
     int64_t drawn_at_ = -1;
     Thumb bar_, thumb_;
     ThumbFade fade_;
-    int drawn_first_ = 0;
+    int drawn_first_ = 0, drawn_skip_ = 0;
     bool held_ = false;
     bool free_ = false, flow_ = false, relayout_ = false;
     bool title_shown_ = false, title_clip_ = false;

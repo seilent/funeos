@@ -44,6 +44,6 @@ void wrap_block(Fonts& f, const TextStyle& st, std::string_view s, int width64, 
                 int keep = 1);
 int block_height(Fonts& f, const TextStyle& st, const TextBlock& b, int gap);
 bool draw_block(Canvas& c, Fonts& f, const TextStyle& st, std::string_view s, const TextBlock& b, int x64,
-                int first_base, int gap, Rect clip, bool right, uint32_t rgb, int a256);
+                int first_base, int gap, Rect clip, bool right, uint32_t rgb, int a256, size_t from = 0);
 
 }

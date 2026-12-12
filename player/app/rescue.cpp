@@ -509,13 +509,12 @@ std::vector<std::string> list_backups(const std::string& card, const char* board
     return out;
 }
 
-std::pair<std::string, std::string> image_body(Fonts& f, const FwImage& m, const std::string& k, bool record)
+std::pair<std::string, std::string> image_body(const FwImage& m, const std::string& k, bool record)
 {
-    std::pair<std::string, std::string> b = fw_body(m, k, record);
-    return k.empty() || RecoveryPage::body_fits(f, b.first) ? b : fw_body(m, "", record);
+    return fw_body(m, k, record);
 }
 
-std::vector<RecoveryPage::Row> image_rows(Fonts& f, const FwList& L, const RescueView& v, const FwImage* asking,
+std::vector<RecoveryPage::Row> image_rows(const FwList& L, const RescueView& v, const FwImage* asking,
                                           bool k_bad, std::vector<std::string>& paths)
 {
     std::vector<RecoveryPage::Row> items;
@@ -525,7 +524,7 @@ std::vector<RecoveryPage::Row> image_rows(Fonts& f, const FwList& L, const Rescu
         RecoveryPage::Row r{m.known ? "known" : ask ? "imageyes" : "image", m.title, RecoveryPage::Act::Row, {},
                             fw_value(m)};
         if (ask && !k_bad) {
-            std::pair<std::string, std::string> b = image_body(f, w, v.k_version, L.record);
+            std::pair<std::string, std::string> b = image_body(w, v.k_version, L.record);
             r.asks = {fw_title(w)};
             r.body = b.first;
             r.sub = b.second;
@@ -812,7 +811,7 @@ void Rescue::show(RescuePage p, int focus)
     std::string line;
     if (p == RescuePage::Firmware || p == RescuePage::Backups) {
         if (p == RescuePage::Firmware) {
-            items = image_rows(fonts_, fw_, view_, asking_ ? &pick_ : nullptr, k_bad_, all);
+            items = image_rows(fw_, view_, asking_ ? &pick_ : nullptr, k_bad_, all);
         } else {
             const RescueRow* t = rescue_row("restoretar");
             for (const std::string& b : backups_) {

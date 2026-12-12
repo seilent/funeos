@@ -153,7 +153,7 @@ bool comma_lines(std::string_view s, int width64, const WrapSpec& w, const Width
 }
 
 void block_ranges(Ranges& out, std::vector<int>& wide, std::string_view s, int width64, const WrapSpec& w,
-                  const Width& width, const Step& step)
+                  const Width& width, const Step& step, bool fill)
 {
     out.clear();
     wide.clear();
@@ -196,8 +196,8 @@ void block_ranges(Ranges& out, std::vector<int>& wide, std::string_view s, int w
     size_t end = s.find_last_not_of(' ') + 1;
     if (!out.empty() && out.size() >= w.max_lines && out.back().second < end)
         out.back().second = end;
-    for (const std::pair<size_t, size_t>& r : out)
-        wide.push_back(width(r.first, r.second));
+    for (size_t k = 0; fill && k < out.size(); k++)
+        wide.push_back(width(out[k].first, out[k].second));
 }
 
 }
@@ -381,7 +381,7 @@ void wrap_block(Fonts& f, const TextStyle& st, std::string_view s, int width64, 
             return f.width64(st, probe.c_str());
         };
         auto step = [&](size_t p, size_t end) { return plain_next(s, p, end); };
-        block_ranges(out.lines, out.width64, s, width64, w, std::cref(width), std::cref(step));
+        block_ranges(out.lines, out.width64, s, width64, w, std::cref(width), std::cref(step), true);
     } else {
         Ranges rows;
         std::vector<int> wide;
@@ -400,7 +400,7 @@ void wrap_block(Fonts& f, const TextStyle& st, std::string_view s, int width64, 
             WrapSpec pw = w;
             pw.min_lines = out.lines.empty() ? w.min_lines : 1;
             pw.max_lines = w.max_lines - out.lines.size();
-            block_ranges(rows, wide, piece, width64, pw, std::cref(width), std::cref(step));
+            block_ranges(rows, wide, piece, width64, pw, std::cref(width), std::cref(step), false);
             for (const std::pair<size_t, size_t>& r : rows) {
                 out.lines.push_back({at + r.first, at + r.second});
                 out.runs.push_back(f.run(st, *l, r.first, r.second));
@@ -422,13 +422,13 @@ int block_height(Fonts& f, const TextStyle& st, const TextBlock& b, int gap)
 }
 
 bool draw_block(Canvas& c, Fonts& f, const TextStyle& st, std::string_view s, const TextBlock& b, int x64,
-                int first_base, int gap, Rect clip, bool right, uint32_t rgb, int a256)
+                int first_base, int gap, Rect clip, bool right, uint32_t rgb, int a256, size_t from)
 {
     thread_local std::string probe;
     Rect keep = c.clip();
     c.set_clip(clip.intersect(keep));
     bool ok = b.complete;
-    for (size_t i = 0; i < b.lines.size(); i++) {
+    for (size_t i = from; i < b.lines.size(); i++) {
         int x = right ? x64 - b.width64[i] : x64, base = first_base + (int)i * gap;
         if (i < b.runs.size()) {
             ok = f.draw(c, b.runs[i], x, base, rgb, a256) && ok;

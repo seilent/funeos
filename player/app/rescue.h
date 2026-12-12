@@ -64,8 +64,8 @@ RescueCard read_card(const RescueEnv& e);
 std::string card_line(const RescueCard& c);
 DataState read_data(const RescueEnv& e, pid_t own_group);
 std::vector<std::string> list_backups(const std::string& card, const char* board);
-std::pair<std::string, std::string> image_body(Fonts& f, const FwImage& m, const std::string& k, bool record);
-std::vector<RecoveryPage::Row> image_rows(Fonts& f, const FwList& L, const RescueView& v, const FwImage* asking,
+std::pair<std::string, std::string> image_body(const FwImage& m, const std::string& k, bool record);
+std::vector<RecoveryPage::Row> image_rows(const FwList& L, const RescueView& v, const FwImage* asking,
                                           bool k_bad, std::vector<std::string>& paths);
 void unread_rows(FwList& L);
 bool rescue_hand(const RescueArgs& a, std::string& why);

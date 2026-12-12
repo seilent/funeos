@@ -35,30 +35,6 @@ std::string stream_home_sub(const std::vector<StreamRow>& rows, int max64,
     return !in.empty() ? in : login ? "not signed in" : "";
 }
 
-std::vector<std::string> stream_split(const std::string& text, int max64,
-                                      const std::function<int(const std::string&)>& width64)
-{
-    if (width64(text) <= max64)
-        return {text};
-    for (size_t b = text.rfind(' '); b != std::string::npos && b > 0; b = text.rfind(' ', b - 1))
-        if (width64(text.substr(0, b)) <= max64)
-            return width64(text.substr(b + 1)) <= max64 ? std::vector<std::string>{text.substr(0, b), text.substr(b + 1)}
-                                                        : std::vector<std::string>{};
-    return {};
-}
-
-std::vector<std::string> stream_split_clip(const std::string& text, int max64,
-                                           const std::function<int(const std::string&)>& width64)
-{
-    std::vector<std::string> v = stream_split(text, max64, width64);
-    if (!v.empty() || text.empty())
-        return v;
-    for (size_t b = text.rfind(' '); b != std::string::npos && b > 0; b = text.rfind(' ', b - 1))
-        if (width64(text.substr(0, b)) <= max64)
-            return {text.substr(0, b), text.substr(b + 1)};
-    return {text};
-}
-
 void ServiceRows::fill(int row, Row& out) const
 {
     if (row < 0 || row >= count())

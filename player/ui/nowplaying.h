@@ -368,10 +368,16 @@ public:
     Rect page_band(const PageKey& a, const PageKey& b) const;
     int64_t page_due(int64_t pos, int64_t seen_at, int64_t now) const
     {
-        if (lyr_moving(now))
+        int64_t land_end = drag_.land_at + (tok::motion_npSlideLand >> kFxBits);
+        if (lyr_moving(now) || (!lyrics_shown() && drag_.land_at >= 0 && drag_.landed_at < 0 && now < land_end))
             return now;
         int64_t line = line_due(pos, seen_at, now), tick = ticks_due(now);
-        return line < 0 ? tick : tick < 0 ? line : std::min(line, tick);
+        int64_t due = line < 0 ? tick : tick < 0 ? line : std::min(line, tick), hold = -1;
+        if (drag_.target != kNone && shown_.track == drag_.target && drag_.shown_at >= 0)
+            hold = std::max(drag_.up_at + (tok::motion_npSlideTextDelay >> kFxBits), drag_.shown_at);
+        else if (drag_.target != kNone && drag_.landed_at >= 0)
+            hold = drag_.landed_at + drag_.cap;
+        return hold <= now ? due : due < 0 ? hold : std::min(due, hold);
     }
     void land(int64_t now);
     bool tick_due(int64_t now) const { return ticking() && now >= next_tick_; }
@@ -677,6 +683,7 @@ public:
     uint32_t slide_target() const { return drag_.target; }
     bool slide_busy() const { return drag_.up || drag_.land_at >= 0 || drag_.target != kNone; }
     bool slide_held(int64_t now) const;
+    void slide_step(int64_t now);
     bool seeking() const { return seeking_; }
     bool touching() const { return touch_down_; }
     bool seek_band_hit(const Event& e) const;
@@ -988,7 +995,6 @@ private:
     fx title_bottom() const { return next_base(std::max(next_lines() - 1, 0)); }
     void note_next();
     void slide_lock();
-    void slide_step(int64_t now);
     void covers(int64_t now);
     void draw_cover(Canvas& c, uint32_t track, int x, int y, int side, int a, bool shown);
     int art_in(int64_t now);

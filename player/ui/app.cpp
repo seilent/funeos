@@ -8759,6 +8759,7 @@ void App::page_np(int64_t now)
         page_np_at_ = -1;
         return;
     }
+    np_.slide_step(now);
     NowPlaying::PageKey k = np_.page_key(now);
     if (!(k == page_np_)) {
         Rect r = np_.page_band(page_np_, k);
@@ -13534,6 +13535,8 @@ void App::np_changed(int64_t now)
         np_owed_ = true;
         return;
     }
+    if (over_ != Over::None)
+        page_np_at_ = now;
     if (!np_sync_change()) {
         np_.track_changed(now);
         return;

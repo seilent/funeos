@@ -67,3 +67,10 @@ down yet. Bug reports open when it does.
 
 GPL-3.0-or-later, with an additional permission for linking with fdk-aac and libdbus. See [LICENSE](LICENSE). Third
 party components and their licenses: [THIRD_PARTY.md](THIRD_PARTY.md).
+
+## Support Me
+
+fune is a hobby project that I work on in my free time. Any support is greatly appreciated! Every donation goes toward
+buying more DAPs for my GAS, I mean more device support.
+
+[Support me on Ko-fi](https://ko-fi.com/seilent)

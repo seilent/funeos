@@ -3290,9 +3290,12 @@ private:
                 return false;
             return true;
         case PageId::Bt:
-            if (bt_page_.pivot() != BtPage::Settings)
+            if (bt_page_.pivot() == BtPage::Settings)
+                f(bt_page_);
+            else if (bt_page_.pivot() == BtPage::Eq)
+                f(bt_page_.eq_pane());
+            else
                 return false;
-            f(bt_page_);
             return true;
         default:
             return false;

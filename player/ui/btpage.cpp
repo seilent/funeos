@@ -878,6 +878,8 @@ void BtPage::mark(int64_t now)
         settings_touch(rows_drawn_, now);
     else if (ListView* l = press_list())
         l->touch_rows(rows_drawn_, now);
+    else if (pivot_ == Eq)
+        eq_.mark(now);
     phone_touch(rows_drawn_, now);
 }
 
@@ -906,6 +908,8 @@ void BtPage::press_rows(int64_t now, HeldRows& out)
         l->touch_rows(drawn, now);
         phone_touch(drawn, now);
         held_owe(rows_drawn_, drawn, content_rect(), out);
+    } else if (pivot_ == Eq) {
+        eq_.press_rows(now, out);
     }
 }
 
@@ -1105,8 +1109,7 @@ bool BtPage::rest_busy(int64_t now)
         return !press_.rest(now) && pairing_sweep(now) > 0;
     ListView* l = press_list();
     if (!l)
-        return eq_.in_motion(now, drawn_at_) || eq_.in_motion(drawn_at_, drawn_at_) ||
-               eq_.list().offset() != drawn_off_ || eq_.press_live(now);
+        return eq_.list().offset() != drawn_off_ || eq_.rest_busy(now, drawn_at_);
     bool press = l->focus_moving(now) || l->focus_moving(drawn_at_) || l->press_stale(now) ||
                  l->press_stale(drawn_at_) || !l->presses().rest(now) || l->glow_live(now);
     return l->moving() || l->offset() != drawn_off_ || (press && !l->presses_on_items(now));

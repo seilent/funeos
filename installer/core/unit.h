@@ -1,5 +1,6 @@
 #pragma once
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "adbkey.h"
@@ -45,6 +46,24 @@ enum class UnitKind {
     DX160Maskrom
 };
 enum class Board { Any, A105, A30, DX160 };
+
+inline constexpr std::string_view kBuildBoards[] = {
+#define FD_BUILD_BOARD(b) b,
+#include "boards.inc"
+#undef FD_BUILD_BOARD
+};
+
+constexpr bool build_has(std::string_view board)
+{
+    for (std::string_view b : kBuildBoards)
+        if (b == board)
+            return true;
+    return false;
+}
+
+constexpr bool kDX160Ships = build_has("dx160");
+
+constexpr bool board_ships(Board b) { return b != Board::DX160 || kDX160Ships; }
 
 struct UnitPick {
     std::string state;

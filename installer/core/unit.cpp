@@ -572,6 +572,8 @@ UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, 
     }
     auto other = [&](const UnitPick& u) {
         Board b = unit_board(u.kind);
+        if (!board_ships(b))
+            return true;
         if (run != Board::Any)
             return b != run;
         bool loose = a30 && (rock_loader(u.kind) || nothing_read(u.dev));
@@ -639,9 +641,11 @@ std::string udev_command()
                           "--attr-match=product=NW-A100Series",
                           "idVendor=18d1 --attr-match=idProduct=d002", "idVendor=18d1 --attr-match=idProduct=4ee2"})
         matches.push_back(m);
-    adb_ids("2207", kDX160AdbPids);
-    ids.push_back("ATTR{idVendor}==\"2207\", ATTR{idProduct}==\"330a\", ATTR{version}==\"*2.01\"");
-    matches.push_back("idVendor=2207 --attr-match=idProduct=330a");
+    if (kDX160Ships) {
+        adb_ids("2207", kDX160AdbPids);
+        ids.push_back("ATTR{idVendor}==\"2207\", ATTR{idProduct}==\"330a\", ATTR{version}==\"*2.01\"");
+        matches.push_back("idVendor=2207 --attr-match=idProduct=330a");
+    }
     ids.push_back("ATTR{idVendor}==\"0e8d\", ATTR{idProduct}==\"2000\", ENV{ID_MM_DEVICE_IGNORE}=\"1\"");
     matches.push_back("idVendor=0e8d --attr-match=idProduct=2000");
     std::string c = "printf '%s\\n'";
@@ -765,7 +769,7 @@ UnitStatus unit_status(StatusIo& io)
     }
     if (!p.state.empty()) {
         st.state = p.state;
-        st.notes.push_back(p.state == "none"        ? gate_text(Gate::Plug)
+        st.notes.push_back(p.state == "none"        ? gate_text(p.others ? Gate::OtherBoard : Gate::Plug)
                            : p.state == "two-units" ? gate_text(Gate::One)
                            : p.state == "busy"      ? gate_text(Gate::Busy)
                                                     : gate_text(Gate::Udev, {udev_command()}));

@@ -38,8 +38,11 @@ constexpr UINT_PTR kShotTimer = 1;
 constexpr int kPages = (int)Page::Count;
 constexpr int kRelated = 4, kUnrelated = 7;
 const wchar_t* const kCaption = L"funeOS installer";
-const char* const kIntro = "Installs funeOS on a Sony NW-A105, NW-A30 series or NW-A50 series player or an iBasso "
-                           "DX160, or puts the player's own firmware back.";
+const char* const kIntro =
+    kDX160Ships ? "Installs funeOS on a Sony NW-A105, NW-A30 series or NW-A50 series player or an iBasso DX160, or "
+                  "puts the player's own firmware back."
+                : "Installs funeOS on a Sony NW-A105, NW-A30 series or NW-A50 series player, or puts the player's own "
+                  "firmware back.";
 const char* const kRerun = "select Retry";
 const char* const kStartOver = "select Cancel, then Retry";
 const char* const kOtherFolder = "select Cancel, then Use another backup folder, then Retry";
@@ -451,6 +454,8 @@ DWORD WINAPI list_work(void* arg)
         e->text = why;
         for (const UsbDevice& d : usb ? usb->list() : std::vector<UsbDevice>())
             for (Board b : {Board::A105, Board::A30, Board::DX160}) {
+                if (!board_ships(b))
+                    continue;
                 UnitSeen u = unit_seen(d, g->args.data, "", false, b, b == Board::A30);
                 if (e->text.empty())
                     e->text = u.why;
@@ -850,7 +855,8 @@ void show_boards()
         top = put_row(h, why, top, text_rows(why), true) + kUnrelated;
     for (const Row& row : rows) {
         HWND c = GetDlgItem(h, row.id);
-        bool on = none || std::find(g->boards.begin(), g->boards.end(), row.board) != g->boards.end();
+        bool on = board_ships(row.board) &&
+                  (none || std::find(g->boards.begin(), g->boards.end(), row.board) != g->boards.end());
         ShowWindow(c, on ? SW_SHOW : SW_HIDE);
         lost = lost || (!on && c == focus);
         if (!on)

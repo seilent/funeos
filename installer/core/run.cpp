@@ -53,6 +53,10 @@ std::string run_start(const std::string& data, const ReleaseIn& in, bool install
             env.a30_why = a30;
             env.a50_why = a50;
             bool upt = file_exists(path_join(in.dir, kDX160Board.file));
+            if (upt && !kDX160Ships) {
+                log.line(std::string("this installer does not offer ") + kDX160Board.file + "; the file is not used");
+                upt = false;
+            }
             std::string dx160 = upt ? release_head(in.dir, env.release_dx160) : "";
             env.dx160 = upt && dx160.empty();
             if (!dx160.empty())

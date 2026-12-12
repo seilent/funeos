@@ -257,9 +257,35 @@ dx160_inc() {
     fi
 }
 
+boards_inc() {
+    local out=$1 all=$2 names b n=0 bad=
+    . "$repo/player/dev/boards.sh"
+    names=$(board_names) || return 1
+    for b in $names; do
+        board_facts "$b" || { bad="row $b does not read"; break; }
+        [[ $b =~ ^[a-z0-9]+$ ]] || { bad="board name '$b' is not lowercase letters and digits"; break; }
+        ((all)) || [[ $board_image != - && $board_legs != halted ]] || continue
+        printf 'FD_BUILD_BOARD("%s")\n' "$b"
+        n=$((n + 1))
+    done > "$out.$$"
+    [[ -n $bad ]] || ((n > 0)) || bad="no board has an image and legs other than halted"
+    if [[ -n $bad ]]; then
+        rm -f "$out.$$"
+        echo "installer: player/board/boards.txt: $bad" >&2
+        return 1
+    fi
+    if cmp -s "$out.$$" "$out"; then
+        rm -f "$out.$$"
+    else
+        mv "$out.$$" "$out"
+    fi
+}
+
 gen() {
-    local dir=$1
+    local dir=$1 all=1
     mkdir -p "$dir/gen"
+    [[ ${dir##*/} != *-release ]] || all=0
+    boards_inc "$dir/gen/boards.inc" "$all"
     python3 "$repo/player/sig/keys.py" "$repo/build/sign" "$dir/gen/keys.inc"
     [[ ${dir##*/} != win64* ]] || python3 "$repo/player/sig/keys.py" --feed "$repo/build/sign" "$dir/gen/feedkeys.inc"
     { printf 'R"stock('; cat "$repo/build/a105/stock.txt"; printf ')stock"\n'; } > "$dir/gen/stock.inc.$$"

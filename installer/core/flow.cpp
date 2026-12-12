@@ -290,8 +290,11 @@ FlowResult Flow::restore(const std::string& how)
             : how == "sony"     ? "a30-restore"
             : how == "ibasso"   ? "dx160-restore"
                                 : "";
-    if (want_.empty())
-        return {Outcome::Failed, "usage", "restore android, fastboot or locked", ""};
+    if (want_.empty() || !board_ships(kind_board(want_)))
+        return {Outcome::Failed, "usage",
+                kDX160Ships ? "restore android, fastboot, locked, sony or ibasso"
+                            : "restore android, fastboot, locked or sony",
+                ""};
     return run();
 }
 

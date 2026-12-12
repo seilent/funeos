@@ -309,7 +309,7 @@ std::vector<DX160Known> dx160_known(const std::string& data)
 {
     std::vector<std::string> units;
     std::vector<DX160Known> out;
-    if (!unit_serials(data, units, nullptr))
+    if (!kDX160Ships || !unit_serials(data, units, nullptr))
         return out;
     std::sort(units.begin(), units.end());
     for (const std::string& n : units) {

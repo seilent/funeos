@@ -267,12 +267,13 @@ private:
 
 int usage()
 {
+    std::string words = kDX160Ships ? "android|fastboot|locked|sony|ibasso" : "android|fastboot|locked|sony";
 #ifdef _WIN32
-    show("usage: funeos-install [--cli] [--release DIR] [--backup DIR] [--gpt FILE] install | backup | restore "
-         "android|fastboot|locked|sony|ibasso | status | report");
+    show("usage: funeos-install [--cli] [--release DIR] [--backup DIR] [--gpt FILE] install | backup | restore " +
+         words + " | status | report");
 #else
-    show("usage: funeos-install [--release DIR] [--backup DIR] [--gpt FILE] install | backup | restore "
-         "android|fastboot|locked|sony|ibasso | status | report");
+    show("usage: funeos-install [--release DIR] [--backup DIR] [--gpt FILE] install | backup | restore " + words +
+         " | status | report");
 #endif
     return 2;
 }
@@ -308,7 +309,7 @@ bool known(const std::vector<std::string>& w)
         return false;
     if (w[0] == "restore")
         return w.size() == 2 && (w[1] == "android" || w[1] == "fastboot" || w[1] == "locked" || w[1] == "sony" ||
-                                 w[1] == "ibasso");
+                                 (w[1] == "ibasso" && kDX160Ships));
     if (w[0] == "a30check")
         return w.size() == 2 && (w[1] == "hashes" || w[1] == "logs");
     return w.size() == 1 && (w[0] == "install" || w[0] == "backup" || w[0] == "status" || w[0] == "report" ||

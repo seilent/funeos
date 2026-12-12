@@ -6499,7 +6499,7 @@ void ArtService::cover_job(CoverAsk& a)
     size_t peak = 0;
     CoverDone d;
     d.id = a.id;
-    d.held = !cover_room("cover", a.id, cover_need_kb(a.w, a.h));
+    d.held = !cover_room("cover", a.id, a.need);
     bool shaded, fold;
     {
         std::lock_guard<std::mutex> l(mu_);
@@ -6637,7 +6637,7 @@ void ArtService::saver_rows(DecodeAsk& a, DecodeDone& d)
     {
         std::lock_guard<std::mutex> l(mu_);
         need += (ground_pending_ ? ground_ask_.need : 0) + (lay_pending_ ? lay_ask_.need : 0) +
-                (fold_pending_ ? fold_ask_.need : 0) + (cover_pending_ ? cover_need_kb(cover_ask_.w, cover_ask_.h) : 0);
+                (fold_pending_ ? fold_ask_.need : 0) + (cover_pending_ ? cover_ask_.need : 0);
     }
     std::string why;
     auto img = std::make_shared<Image>();

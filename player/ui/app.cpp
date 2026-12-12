@@ -12288,7 +12288,17 @@ void App::saver_slot_tick(int64_t now)
         return;
     }
     long need = TileCache::saver_need_kb() + (ground_asked_ ? ground_need_kb(kPortraitW, kPortraitH, true) : 0) +
-                (cover_asked_ ? cover_need_kb(kPortraitW, kPortraitH) : 0);
+                (cover_asked_ ? cover_ask_kb() : 0);
+    if constexpr (!board::kBackdropRows) {
+        std::shared_ptr<const BdImage> b = np_.backdrop_ref();
+        if (saver_.shown() ? !saver_.spare_bytes() && !cover_asked_
+                           : b && b->x888 && (!saver_blur_ground() || ground_fail_ == ground_photo()))
+            need += ground_need_kb(kPortraitW, kPortraitH, true);
+        if (slot_room_.id == key && slot_room_.held && slot_room_.need != need) {
+            slot_room_.need = need;
+            slot_room_.unread = true;
+        }
+    }
     if (tiles_.saver_want() == key && !(slot_room_.id == key && slot_room_.held)) {
         slot_room_ = RoomWait{key, need, room_seq_, true, true};
         slot_holds_++;
@@ -28045,6 +28055,16 @@ long App::fold_ask_kb() const
     return fold_need_kb(kPortraitW, kPortraitH) + (np_.prev_fold_held() ? kFoldKeepKb : 0);
 }
 
+long App::cover_ask_kb() const
+{
+    long need = cover_need_kb(kPortraitW, kPortraitH);
+    if constexpr (!board::kBackdropRows) {
+        if (saver_.shown() && !bd_want_ && !saver_.spare_bytes())
+            need += ground_need_kb(kPortraitW, kPortraitH, true);
+    }
+    return need;
+}
+
 bool App::cover_room(int64_t now, const char* what, uint64_t id, long need, const Image* tile, bool yield, bool log,
                      bool fresh)
 {
@@ -28189,11 +28209,16 @@ void App::cover_tick(int64_t now)
     }
     cover_wait_ = wait;
     if (!held && want && want != cover_shown_ && want != cover_asked_ && want != cover_fail_) {
+        long need = cover_ask_kb();
+        if (cover_room_.id == want && cover_room_.held && cover_room_.need != need) {
+            cover_room_.need = need;
+            cover_room_.unread = true;
+        }
         if (cover_img_ && cover_img_id_ == want) {
             if (!keep)
                 show_cover(cover_img_, want, now);
-        } else if (!room_wait(now, cover_room_, "cover", want, cover_need_kb(kPortraitW, kPortraitH), true,
-                              saver_.shown() || room_still(), cover_tile_)) {
+        } else if (!room_wait(now, cover_room_, "cover", want, need, true, saver_.shown() || room_still(),
+                              cover_tile_)) {
             if (cover_room_.held && cover_held_ != want) {
                 cover_held_ = want;
                 cover_drop();
@@ -28206,6 +28231,7 @@ void App::cover_tick(int64_t now)
             a.w = kPortraitW;
             a.h = kPortraitH;
             a.tile = *tile;
+            a.need = need;
             a.fold = board::kBackdropRows && np_.lyrics_shown();
             cover_asked_ = want;
             cover_ask_key_ = key;
@@ -28230,7 +28256,7 @@ void App::cover_tick(int64_t now)
             show_cover(cover_img_, d.id, now);
     } else if (d.held) {
         cover_held_ = d.id;
-        cover_room_ = RoomWait{d.id, cover_need_kb(kPortraitW, kPortraitH), room_seq_, true, true};
+        cover_room_ = RoomWait{d.id, cover_ask_kb(), room_seq_, true, true};
         cover_drop();
     } else {
         cover_fail_ = d.id;

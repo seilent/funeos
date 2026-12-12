@@ -363,6 +363,7 @@ struct CoverAsk {
     uint64_t id = 0;
     int w = 0, h = 0;
     Image tile;
+    long need = 0;
     bool fold = false;
 };
 

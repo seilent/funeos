@@ -3088,6 +3088,7 @@ private:
     bool room_still() const;
     void room_freed();
     long fold_ask_kb() const;
+    long cover_ask_kb() const;
     void cover_drop();
     void show_cover(std::shared_ptr<BdImage> img, uint64_t id, int64_t now);
     void cover_tick(int64_t now);

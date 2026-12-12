@@ -46815,9 +46815,19 @@ void App::rest_bump(Rect r, Rect also, bool list)
         parts[n++] = parts[1];
     if (!n)
         return;
+    bool whole = false;
+    for (int i = 0; i < n; i++)
+        whole = whole || (parts[i].x0 <= 0 && parts[i].y0 <= 0 && parts[i].x1 >= kScreen.x1 &&
+                          parts[i].y1 >= kScreen.y1);
+    bool keep = !whole && !list_run_ && rest_bound() && rest_shown_ == rest_ver_ &&
+                backend_.rest_keep(kRestPage, rest_ver_);
     rest_log_.add(rest_ver_, rest_ver_ + 1, parts, n);
     rest_ver_++;
     rest_prev_ = 0;
+    if (keep) {
+        rest_prev_ = rest_shown_;
+        rest_prev_look_ = rest_look_;
+    }
     rest_at_ = now_;
     rest_look_.ring = rest_ring(rest_id_);
     if (list)
@@ -46865,6 +46875,7 @@ void App::rest_drew(Rect r)
     if (stack_.empty() || !rest_admits(top()) || r.intersect(kScreen).empty())
         return;
     rest_bump(r);
+    rest_prev_ = 0;
     rest_shown_ = rest_ver_;
     press_ring_was_ = press_ring_was_.unite(ring_owed(top(), now_));
 }

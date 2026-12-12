@@ -110,6 +110,7 @@ public:
     static constexpr bool master_whole(const FrameSources&, uint16_t, uint32_t) { return true; }
     static constexpr void pin_view(uint16_t, uint32_t) {}
     static constexpr void unpin_view() {}
+    static constexpr bool rest_keep(uint16_t, uint32_t) { return false; }
     static constexpr bool pane_held(int, uint32_t, uint32_t) { return true; }
     static constexpr bool page_twin(int) { return false; }
     static constexpr bool rest_warm() { return false; }

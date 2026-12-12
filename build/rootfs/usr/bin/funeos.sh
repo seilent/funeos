@@ -2784,7 +2784,8 @@ data_setup() {
     if devbad; then
         if [ -L "$d" ] || [ -L "$d/dev" ]; then
             devrefused ", not removed"
-        elif rm -rf "$d/dev/funeos" 2> /dev/null && [ ! -e "$d/dev/funeos" ] && [ ! -L "$d/dev/funeos" ]; then
+        elif rm -rf "$d/dev/funeos" "$d/dev/funeos-devctl" 2> /dev/null && [ ! -e "$d/dev/funeos" ] &&
+            [ ! -L "$d/dev/funeos" ] && [ ! -e "$d/dev/funeos-devctl" ] && [ ! -L "$d/dev/funeos-devctl" ]; then
             devrefused ", removed"
         else
             devrefused ", not removed"

@@ -1755,7 +1755,7 @@ std::vector<SettingsPage::Item> SettingsPage::about_items(const SettingsInfo& in
         out.push_back({Key::GoBack, "go back", info.go_why, true});
     if (info.news)
         out.push_back({Key::WhatsNew, "what's new", ""});
-    if (info.sys)
+    if (info.sys && board::kUpdateKind != board::UpdateKind::None)
         out.push_back({Key::Update, info.updating ? "checking" : "update firmware", ""});
     if (info.go_back)
         out.push_back({Key::GoBack, info.go_checking ? "checking" : "go back", ""});

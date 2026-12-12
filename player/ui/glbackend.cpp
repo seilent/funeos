@@ -3106,7 +3106,7 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
 }
 
 int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t* warm, int nw, int64_t& budget,
-                         int64_t allowance, bool ahead, int64_t room)
+                         int64_t allowance, bool ahead, int64_t room, bool later)
 {
     struct Pick {
         int key = 0, rank = 0;
@@ -3153,7 +3153,8 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
         PaintedExt e;
         bool piece = gpu_key_def(picks[j].key).piece;
         if (!src.extent(layer_of(picks[j].key), e) || e.r.empty() ||
-            (piece && !piece_ext(picks[j].key, e, picks[j].view))) {
+            (piece && !piece_ext(picks[j].key, e, picks[j].view)) ||
+            (later && !picks[j].warm && picks[j].ver != e.version)) {
             picks[j].key = 0;
             continue;
         }
@@ -3387,7 +3388,7 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
         this->warm(Warm::Move, keys, nk);
     ups_.budget = budget;
     uint64_t pu = table_.upload();
-    int64_t left = paint(f, src, warm, nw, budget, -1, false, ups_.room);
+    int64_t left = paint(f, src, warm, nw, budget, -1, false, ups_.room, h.live_later());
     ups_.paint = (int64_t)(table_.upload() - pu);
     masters(f, src, budget);
     strips(f, src, budget);

@@ -879,7 +879,7 @@ private:
     void warm_spans();
     void span_ahead(const uint16_t* keys, int n, int64_t cap);
     int64_t paint(const Frame& f, const FrameSources& src, const uint16_t* warm, int nw, int64_t& budget,
-                  int64_t allowance = -1, bool ahead = false, int64_t room = 0);
+                  int64_t allowance = -1, bool ahead = false, int64_t room = 0, bool later = false);
     int64_t on_time_room(const Presenter& p) const;
     bool takes(int key, uint32_t layer, uint32_t version, bool band = false);
     bool slot_ready(int key, uint32_t& done);

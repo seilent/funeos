@@ -41911,23 +41911,59 @@ Rect App::np_fade_show(int64_t now, Presenter& p)
     toast_ops(f, kOverToast, kOverToastQuad, kOverToastGlow);
     struct FadeHooks : FrameHooks {
         const NowPlaying* np = nullptr;
+        bool wait = false;
+        uint16_t keys[NowPlaying::kFadeKeys] = {};
+        int nk = 0;
         int warm(uint16_t* out, int cap) override
         {
             uint16_t id[NowPlaying::kFadeKeys];
             uint32_t ver[NowPlaying::kFadeKeys];
             int n = 0;
-            for (int i = 0, k = np->fade_keys(id, ver, NowPlaying::kFadeKeys); i < k && n < cap; i++)
+            for (int i = 0, k = wait ? 0 : np->fade_keys(id, ver, NowPlaying::kFadeKeys); i < k && n < cap; i++)
                 if (id[i] < kNpArt0 || id[i] >= kNpArt0 + kNpArts)
                     out[n++] = id[i];
             return n;
         }
+        int land(uint16_t* out, int cap) override
+        {
+            int n = std::min(nk, cap);
+            std::copy_n(keys, n, out);
+            return n;
+        }
+        bool live_later() const override { return wait; }
     } h;
     h.np = &np_;
+    h.wait = waiting || in_wait;
+#ifdef FD_GL
+    uint16_t fade[NowPlaying::kFadeKeys];
+    int nf = 0;
+    if (h.wait) {
+        uint16_t id[NowPlaying::kFadeKeys];
+        uint32_t ver[NowPlaying::kFadeKeys];
+        for (int i = 0, k = np_.fade_keys(id, ver, NowPlaying::kFadeKeys); i < k; i++)
+            if (id[i] < kNpArt0 || id[i] >= kNpArt0 + kNpArts) {
+                fade[nf++] = id[i];
+                if (int key = backend_.painted_key(id[i]))
+                    h.keys[h.nk++] = (uint16_t)key;
+            }
+    }
+    uint64_t sent = backend_.stats().upload;
+    int64_t used = backend_.ahead_used();
+#endif
     ShowOpts o;
     o.commit = true;
     o.extra = page_full_ ? kScreen : Rect{};
     page_full_ = false;
     fd::Shown sh = show(f, np_rest_src_, p, now, h, o);
+#ifdef FD_GL
+    if (h.wait) {
+        uint64_t at = backend_.stats().upload;
+        int64_t budget = backend_.tick_budget() - used - (int64_t)(at - sent);
+        if (budget > 0)
+            backend_.paint_ahead(np_rest_src_, fade, nf, budget);
+        backend_.spend((int64_t)(backend_.stats().upload - at), Backend::Spend::Ahead);
+    }
+#endif
     if (sh == fd::Shown::Held && !o.extra.empty())
         page_full_ = true;
     var_drawn_ = sh != fd::Shown::Held && !toast_on_;

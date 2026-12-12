@@ -3271,100 +3271,7 @@ int run_chargewait(Fonts& fonts)
 #endif
 
 template <class P> struct PageLoop {
-#ifdef FD_GL
-    struct Twins : GlTwins {
-        GlBackend* back = nullptr;
-        const SetupPage* setup = nullptr;
-        GpuLayer page, panel;
-        bool panel_on = false;
-
-        int key(uint16_t layer) const override
-        {
-            return layer == kSetupPage ? gl::OvPage : layer == kSetupPanel || layer == kSetupCover ? gl::OvPanel : 0;
-        }
-        int op_key(const Op& o) const override { return key(o.layer); }
-        bool bad() const override { return false; }
-        GpuLayer* twin(uint16_t layer) override
-        {
-            int k = key(layer);
-            return k == gl::OvPage ? &page : k == gl::OvPanel ? &panel : nullptr;
-        }
-        void bind(const Op& q)
-        {
-            int k = key(q.layer);
-            GpuLayer* l = twin(q.layer);
-            LayerRef r;
-            Rect at = q.src.intersect(kScreen);
-            if (!l || at.empty() || !setup->sources().layer(q.layer, r))
-                return;
-            MipView v = mip_view(r.s, nullptr, at, tok::key_layer);
-            bool same = l->painted && l->at.x0 == v.r.x0 && l->at.y0 == v.r.y0 && l->at.x1 == v.r.x1 &&
-                        l->at.y1 == v.r.y1;
-            l->sprite = nullptr;
-            l->v = v;
-            l->t = gl_pan_geom(v);
-            l->at = v.r;
-            if (!same) {
-                l->opaque = true;
-                l->gen++;
-                back->fit(*l, k);
-            }
-            l->ver = r.gen;
-            l->rows = l->t.h;
-            l->band = false;
-            l->stamp = 0;
-            panel_on = panel_on || k == gl::OvPanel;
-        }
-        bool source(const Op& o, GlSrc& s) const override
-        {
-            int k = key(o.layer);
-            const GpuLayer& l = k == gl::OvPage ? page : panel;
-            if (!k || o.kind != OpKind::Quad || !l.painted || l.over)
-                return false;
-            s = GlSrc{(uint32_t)k, 0, 0, l.t.w, l.t.h, l.t.x0, l.t.y0, l.t.w > 0 ? l.t.sw / l.t.w : 1,
-                      o.layer == kSetupCover ? GlFmt::CoverG : GlFmt::Opaque};
-            s.hold = !back->held(k, gpu_key((uint16_t)k, l), l.ver);
-            return true;
-        }
-        void evicted(uint16_t k, bool) override
-        {
-            if (GpuLayer* l = k == gl::OvPage ? &page : k == gl::OvPanel ? &panel : nullptr)
-                l->rows = 0;
-        }
-    };
-    struct Hooks : FrameHooks {
-        Twins* t = nullptr;
-
-        void bind(const Frame& f, Presenter&) override
-        {
-            t->panel_on = false;
-            for (int i = 0; i < f.n; i++)
-                if (f.ops[i].kind == OpKind::Quad)
-                    t->bind(f.ops[i]);
-        }
-        void after(Presenter&, int64_t& budget) override
-        {
-            int64_t cap = std::min(budget, kGpuUpTick), was = cap;
-            bool held = true;
-            for (int pass = 0; pass < 2 && held && (pass == 0 || cap == was); pass++)
-                for (int k : {(int)gl::OvPage, (int)gl::OvPanel}) {
-                    GpuLayer& l = k == gl::OvPage ? t->page : t->panel;
-                    if (!l.painted || l.over || (k == gl::OvPanel && !t->panel_on))
-                        continue;
-                    GpuSpan sp{k == gl::OvPage ? &t->setup->page_log() : &t->setup->panel_log(), l.at,
-                               Rect{0, 0, l.t.w, l.t.h}};
-                    SlotDamage d = sp.damage();
-                    bool up = t->back->upload(k, l, cap, pass == 1, &d);
-                    held = held && (pass == 1 || up);
-                }
-            budget -= was - cap;
-        }
-    };
-    Twins twins;
-    Hooks hooks;
-#else
     FrameHooks hooks;
-#endif
     std::string run, mark, name;
     P& p;
     bool probe = false;
@@ -3479,11 +3386,8 @@ template <class P> struct PageLoop {
         int64_t drawn = -1;
         int dropped = 0;
 #ifdef FD_GL
-        twins.back = &b;
-        twins.setup = &page;
-        hooks.t = &twins;
         if (!p.gpu_pool().empty())
-            b.attach(p, twins, App::gpu_classes(probe), gpu_class_bit(kClsScreen), probe);
+            b.attach(p, App::gpu_classes(probe), gpu_class_bit(kClsScreen), probe);
 #endif
         auto owed = [&](int64_t at) { return page.animating(at) || b.due(); };
         while (running) {

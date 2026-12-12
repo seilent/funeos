@@ -35,9 +35,6 @@ public:
     bool confirm_open() const { return over_ != Over::None && !closing_; }
     std::string dialog() const { return confirm_open() ? title_ : ""; }
     Shown frame(int64_t now, Frame& f, Backend& b, Presenter& p, FrameHooks& h, uint64_t seq = 0);
-    const FrameSources& sources() const { return mf_.sources(); }
-    const DamageLog& page_log() const { return mf_.page_log(); }
-    const DamageLog& panel_log() const { return mf_.panel_log(); }
     bool animating(int64_t now) const;
     int64_t wake_at(int64_t now) const;
 

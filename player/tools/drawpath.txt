@@ -40,7 +40,6 @@ ratchet|gl|ui/glroles.h|*|50
 ratchet|gl|ui/nowplaying.h|*|3
 ratchet|gl|ui/settings.cpp|*|2
 ratchet|gl|ui/settings.h|*|3
-ratchet|hooks|app/main.cpp|run_chargewait|2
 ratchet|hooks|ui/app.cpp|App::adjust_ops|1
 ratchet|hooks|ui/app.cpp|App::draw_home|1
 ratchet|hooks|ui/app.cpp|App::draw_pan|1

@@ -689,20 +689,24 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
     return true;
 }
 
-bool pane_op(const Op& o, const LayerRef& l)
+bool pane_still(const Op& o, const LayerRef& l)
 {
     const Xform& xf = o.xf;
     return o.kind == OpKind::Quad && !l.keyed && l.fmt == LayerFmt::Opaque && !o.part && !xf.hom && !xf.swivel &&
-           xf.angle == 0 && xf.scale == kOne && (xf.x & (kOne - 1)) == 0 && xf.y + fx_int(l.oy) == 0 &&
-           o.sample == Sample::Nearest;
+           xf.angle == 0 && xf.scale == kOne && (xf.x & (kOne - 1)) == 0 && o.sample == Sample::Nearest;
 }
+
+bool pane_op(const Op& o, const LayerRef& l) { return pane_still(o, l) && o.xf.y + fx_int(l.oy) == 0; }
 
 bool pane_rows(const Op& q, const LayerRef& l, Tgt& t, Rect c, Rect s, FrameScratch& sc)
 {
-    if (!pane_op(q, l) || l.mix < 256)
+    bool shifted = !pane_op(q, l);
+    if (l.mix < 256 || (shifted && (l.oy == 0 || !pane_still(q, l) || q.a < 256 || (q.xf.y & (kOne - 1)) != 0)))
         return false;
-    int x = q.xf.x >> kFxBits;
-    Rect b = Rect{s.x0 + x, s.y0 - l.oy, s.x1 + x, s.y1 - l.oy}.intersect(c);
+    int x = q.xf.x >> kFxBits, dy = q.xf.y >> kFxBits;
+    Surface ls = l.s;
+    ls.y0 += dy + l.oy;
+    Rect b = Rect{s.x0 + x, s.y0 + dy, s.x1 + x, s.y1 + dy}.intersect(c);
     bool rows = sc.row_k_px == t.s.px && sc.row_k.size() == (size_t)t.s.h && sc.row_g.size() == (size_t)t.s.h;
     for (int y = b.y0; y < b.y1;) {
         bool g = rows && sc.row_k[(size_t)y] == 1;
@@ -710,8 +714,8 @@ bool pane_rows(const Op& q, const LayerRef& l, Tgt& t, Rect c, Rect s, FrameScra
         while (e < b.y1 && (rows && sc.row_k[(size_t)e] == 1) == g)
             e++;
         sc.pane_g += g ? (uint32_t)(e - y) : 0;
-        blend_band(l.s, t.s, Rect{b.x0, y, b.x1, e}, x + l.ox, q.a, g ? sc.row_g.data() : nullptr,
-                   g ? l.ext : nullptr);
+        blend_band(ls, t.s, Rect{b.x0, y, b.x1, e}, x + l.ox, q.a, g ? sc.row_g.data() : nullptr,
+                   g && !shifted ? l.ext : nullptr);
         y = e;
     }
     return true;

@@ -281,13 +281,13 @@ enum class LayerBlock : uint8_t {
 inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},  {32, 32},  {64, 16},
                                                             {128, 32}, {160, 2},  {164, 16}, {192, 82},
                                                             {80, 16},  {96, 16},  {112, 16}, {298, 15},
-                                                            {313, 34}, {180, 8},  {188, 3},  {347, 3},
+                                                            {313, 34}, {180, 8},  {188, 3},  {347, 2},
                                                             {274, 11}, {285, 8},  {293, 4}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 
-static_assert(layer_ids(LayerBlock::Setup).first == kSetupPage && layer_ids(LayerBlock::Setup).count == 3 &&
-                  kSetupPanel == kSetupPage + 1 && kSetupCover == kSetupPage + 2,
+static_assert(layer_ids(LayerBlock::Setup).first == kSetupPage && layer_ids(LayerBlock::Setup).count == 2 &&
+                  kSetupPanel == kSetupPage + 1,
               "the setup layers are the Setup block");
 static_assert(op_ids(OpFamily::Setup).first == kSetupOpPage && op_ids(OpFamily::Setup).count == 5 &&
                   kSetupOpToast == kSetupOpPage + 4,

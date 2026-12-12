@@ -86,6 +86,7 @@ template <class F> struct SurfaceT<F, Rows> {
     size_t row_at(int y) const { return (size_t)(y - y0) * stride; }
     size_t col_at(int x) const { return (size_t)(x - x0); }
     T& at(int x, int y) const { return px[index(x, y)]; }
+    SurfaceT view(Rect r) const { return {px + index(r.x0, r.y0), stride, r.x1 - r.x0, r.y1 - r.y0, 0, 0}; }
 };
 
 template <class F, class L> struct BufferT {

@@ -33,8 +33,6 @@ public:
     void toast_step(int64_t now);
     void ops(Frame& f, const MenuLook& l);
     const FrameSources& sources() const { return src_; }
-    const DamageLog& page_log() const { return page_log_; }
-    const DamageLog& panel_log() const { return panel_log_; }
 
     Buffer scratch;
     Rect bounds;
@@ -59,6 +57,8 @@ private:
     Toast::Look toast_look_;
     std::string toast_text_;
     int toast_h_ = -1;
+    Rect panel_rect_, panel_at_;
+    bool panel_cover_ = false;
     Src src_;
 };
 

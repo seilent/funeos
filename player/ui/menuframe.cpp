@@ -45,13 +45,20 @@ void MenuFrame::ops(Frame& f, const MenuLook& l)
         }
         return o;
     };
+    panel_rect_ = l.kind == MenuLook::Kind::None ? Rect{} : l.panel_src.intersect(kScreen);
+    panel_cover_ = l.kind == MenuLook::Kind::Dialog;
+    if (!panel_rect_.empty() && !same_rect(panel_rect_, panel_at_)) {
+        panel_log_.add(panel_ver_, panel_ver_ + 1, panel_rect_);
+        panel_ver_++;
+        panel_at_ = panel_rect_;
+    }
     quad(kSetupOpPage, kSetupPage, kScreen, Xform{}, 256, page_ver_);
     if (l.kind == MenuLook::Kind::Sheet) {
         fill(kSetupOpScrim, kScreen, l.scrim_rgb, l.scrim_a);
         quad(kSetupOpPanel, kSetupPanel, l.panel_src, l.panel_xf, l.panel_a, panel_ver_);
     } else if (l.kind == MenuLook::Kind::Dialog) {
         fill(kSetupOpScrim, kScreen, l.scrim_rgb, l.scrim_a);
-        if (Op* q = quad(kSetupOpPanel, kSetupCover, l.panel_src, l.panel_xf, l.panel_a, panel_ver_)) {
+        if (Op* q = quad(kSetupOpPanel, kSetupPanel, l.panel_src, l.panel_xf, l.panel_a, panel_ver_)) {
             q->rgb = kWhite;
             q->rest = l.rest;
         }
@@ -85,21 +92,31 @@ void MenuFrame::take(Buffer& dst, DamageLog& log, uint32_t& ver)
 
 bool MenuFrame::Src::layer(uint16_t id, LayerRef& r) const
 {
-    if (id != kSetupPage && id != kSetupPanel && id != kSetupCover)
+    if (id != kSetupPage && id != kSetupPanel)
         return false;
     bool pg = id == kSetupPage;
-    r.s = pg ? frame->page_.surface() : frame->layer_.surface();
+    if (!pg && frame->panel_rect_.empty())
+        return false;
     r.key = tok::key_layer;
-    r.fmt = id == kSetupCover ? LayerFmt::Cover : LayerFmt::Opaque;
     r.keyed = false;
+    r.bind = LayerBind::Live;
     r.gen = pg ? frame->page_ver_ : frame->panel_ver_;
+    if (pg) {
+        r.s = frame->page_.surface();
+        r.ox = r.oy = 0;
+        r.fmt = LayerFmt::Opaque;
+        return true;
+    }
+    r.s = frame->layer_.surface().view(frame->panel_rect_);
+    r.ox = frame->panel_rect_.x0;
+    r.oy = frame->panel_rect_.y0;
+    r.fmt = frame->panel_cover_ ? LayerFmt::Cover : LayerFmt::Opaque;
     return true;
 }
 
 bool MenuFrame::Src::damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
 {
-    return id == kSetupPage ? frame->page_log_.span(v0, v1, r)
-                            : (id == kSetupPanel || id == kSetupCover) && frame->panel_log_.span(v0, v1, r);
+    return id == kSetupPage ? frame->page_log_.span(v0, v1, r) : id == kSetupPanel && frame->panel_log_.span(v0, v1, r);
 }
 
 bool MenuFrame::Src::extent(uint16_t id, PaintedExt& e) const

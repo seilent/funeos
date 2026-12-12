@@ -459,6 +459,15 @@ struct GlTwins {
     virtual bool unready(const Op&) const { return false; }
 };
 
+struct GlNoTwins final : GlTwins {
+    bool source(const Op&, GlSrc&) const override { return false; }
+    GpuLayer* twin(uint16_t) override { return nullptr; }
+    int key(uint16_t) const override { return 0; }
+    int op_key(const Op&) const override { return 0; }
+    void evicted(uint16_t, bool) override {}
+    bool bad() const override { return false; }
+};
+
 struct GlUps {
     int64_t ahead = 0, tick_ahead = 0, tick_prep = 0, hook = 0, budget = 0, paint = 0, twins = 0, miss_budget = 0;
     int64_t warm = 0, room = 0, room_used = 0;
@@ -500,6 +509,10 @@ public:
     }
     void attach(Presenter& p, GlTwins& t, const std::vector<GpuSlotSize>& classes, GpuClassMask evict,
                 bool probe);
+    void attach(Presenter& p, const std::vector<GpuSlotSize>& classes, GpuClassMask evict, bool probe)
+    {
+        attach(p, no_twins_, classes, evict, probe);
+    }
     void detach();
     void buffers_lost();
     Shown show(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o);
@@ -948,6 +961,7 @@ private:
 
     CpuBackend cpu_;
     Presenter* p_ = nullptr;
+    GlNoTwins no_twins_;
     GlTwins* twins_ = nullptr;
     std::vector<GpuSlotSize> classes_;
     GpuClassMask evict_ = 0;

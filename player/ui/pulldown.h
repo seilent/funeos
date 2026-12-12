@@ -59,6 +59,9 @@ public:
     fx opacity(int64_t now) const { return look(now).alpha; }
     PanelLook look(int64_t now) const;
     int hit(fx x, fx y) const;
+#if FD_DEVCTL
+    Rect rect_of(int item) const { return has(item) ? cell(item) : Rect{}; }
+#endif
     bool center(int item, fx& x, fx& y) const;
     void touch_down(int item, int64_t now) { press_.down(item, now); }
     void tap(int64_t now) { press_.tap(now); }

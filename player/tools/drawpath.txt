@@ -9,6 +9,10 @@ allow|board|ui/app.cpp|App::settings_act|1
 allow|board|ui/app.cpp|App::settings_info|2
 allow|board|ui/app.h|-|1
 allow|board|ui/app.h|App|5
+allow|board|ui/devclass.cpp|DevTree::cls_dialog|1
+allow|board|ui/devclass.cpp|DevTree::cls_setting|2
+allow|board|ui/devtree.cpp|DevTree::Surf::dialog_scope|1
+allow|board|ui/devtree.cpp|DevTree::Surf::row_opener|1
 allow|board|ui/settings.cpp|SettingsPage::activate|1
 allow|board|ui/settings.cpp|SettingsPage::listed_rows|2
 allow|board|ui/settings.cpp|key_sub|1
@@ -34,6 +38,7 @@ ratchet|direct|ui/app.cpp|App::np_show|1
 ratchet|direct|ui/app.cpp|App::rest_sync|1
 ratchet|gl|ui/app.cpp|*|507
 ratchet|gl|ui/app.h|*|42
+ratchet|gl|ui/devclass.cpp|*|1
 ratchet|gl|ui/glroles.h|*|50
 ratchet|gl|ui/nowplaying.h|*|3
 ratchet|gl|ui/settings.cpp|*|2

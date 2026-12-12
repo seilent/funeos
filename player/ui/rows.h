@@ -68,6 +68,19 @@ public:
     bool draw(Canvas& c, Fonts& f, int64_t now) const;
     int pivot_hit(fx x, fx y) const;
     bool header_hit(fx x, fx y) const;
+#if FD_DEVCTL
+    Rect rect_of(int part) const
+    {
+        if (part == kHeader) {
+            int hx = header_x64();
+            return {(hx + 63) >> 6, 0, (hx + header_w64() + 63) >> 6, -fx_floor(-to_px(kept_u(tok::headerBand)))};
+        }
+        if (part < 0 || part >= pivots())
+            return {};
+        int x0 = pivot_x64(part), x1 = x0 + w64_[part == active_][(size_t)part];
+        return {(x0 + 63) >> 6, -fx_floor(-to_px(tok::pivotTop)), (x1 + 63) >> 6, -fx_floor(-to_px(tok::pivotBottom))};
+    }
+#endif
     void set_header_part(const ChromePart& p) { header_part_ = p; }
     void set_pivot_part(int i, const ChromePart& p)
     {

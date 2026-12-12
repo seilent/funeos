@@ -34,6 +34,19 @@ public:
     NavOrder order() const { return order_; }
     fx center(int slot) const;
     int hit(fx x, fx y, const fx alpha[kSlots]) const;
+#if FD_DEVCTL
+    bool rect_of(int slot, const fx alpha[kSlots], fx& x0, fx& y0, fx& x1, fx& y1) const
+    {
+        if (slot < 0 || slot >= kSlots || alpha256(alpha[slot]) <= 0)
+            return false;
+        fx half = (canvas_w() / 2 - tok::npRingX0) / 2, cx = center(slot);
+        x0 = std::max<fx>(cx - half, 0);
+        x1 = std::min(cx + half, canvas_w());
+        y0 = top();
+        y1 = canvas_h();
+        return true;
+    }
+#endif
     void draw(Canvas& c, GlyphCache& g, const Look& l, int a256);
     Look look(const fx alpha[kSlots], const char* custom, int y, int64_t now);
 

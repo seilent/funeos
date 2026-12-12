@@ -1659,4 +1659,108 @@ bool Input::read(int fd, std::vector<Event>& out)
     return true;
 }
 
+#if FD_DEVCTL
+void touch_from_px(const TouchCal& c, fx x, fx y, int& rx, int& ry)
+{
+    int64_t wx = (int64_t)(board::kOutputW - 1) * kOne, wy = (int64_t)(board::kOutputH - 1) * kOne;
+    int64_t sx = c.rx1 == c.rx0 ? 1 : c.rx1 - c.rx0, sy = c.ry1 == c.ry0 ? 1 : c.ry1 - c.ry0;
+    int a = c.rx0 + (int)(((int64_t)x * sx + (sx < 0 ? -wx : wx) / 2) / wx);
+    int b = c.ry0 + (int)(((int64_t)y * sy + (sy < 0 ? -wy : wy) / 2) / wy);
+    a = std::clamp(a, std::min(c.rx0, c.rx1), std::max(c.rx0, c.rx1));
+    b = std::clamp(b, std::min(c.ry0, c.ry1), std::max(c.ry0, c.ry1));
+    rx = c.swap ? b : a;
+    ry = c.swap ? a : b;
+}
+
+int Input::touch_node(const std::string*& path) const
+{
+    for (const Dev& d : devs_)
+        if (d.kind == DevTouch && !d.path.empty()) {
+            path = &d.path;
+            return d.fd;
+        }
+    path = nullptr;
+    return -1;
+}
+
+int Input::key_node(int code, const std::string*& path) const
+{
+    path = nullptr;
+    if (code < 0 || code > KEY_MAX)
+        return -1;
+    for (const Dev& d : devs_) {
+        if ((d.kind != DevKeys && d.kind != DevRing) || d.path.empty())
+            continue;
+        uint8_t bits[KEY_MAX / 8 + 1] = {};
+        if (ioctl(d.fd, EVIOCGBIT(EV_KEY, sizeof bits), bits) < 0 || !((bits[code / 8] >> (code % 8)) & 1))
+            continue;
+        path = &d.path;
+        return d.fd;
+    }
+    return -1;
+}
+
+Ev Input::tap_of(int code) const
+{
+    if (code == board::kKeyRingCw || code == board::kKeyRingCcw) {
+        bool cw = code == board::kKeyRingCw;
+        if (board::kHasNav)
+            return cw ? Ev::KnobCw : Ev::KnobCcw;
+        return cw == board::kCwLouder ? Ev::VolUp : Ev::VolDown;
+    }
+    if (code == board::kKeyPower)
+        return Ev::PowerTap;
+    if (code == board::kKeyVolUp)
+        return Ev::VolUp;
+    if (code == board::kKeyVolDown)
+        return Ev::VolDown;
+    if (code == board::kHoldKey)
+        return Ev::HoldLocked;
+    int k = code == board::kKeyPrev ? 0 : code == board::kKeyPlay ? (fourth_prev_ ? 0 : 1) : 2;
+    if (k != 1 && (swap_ || pos_swap_))
+        k = 2 - k;
+    static const Ev tap[3] = {Ev::Prev, Ev::Play, Ev::Next};
+    return tap[k];
+}
+
+void Input::lease_keys(int fd, int code, int64_t since, bool& down, bool& pending) const
+{
+    down = power_down_ >= 0 && power_fd_ == fd && code == board::kKeyPower;
+    for (int s = 0; s < 3; s++)
+        down = down || (key_down_[s] >= 0 && key_fd_[s] == fd && key_code_[s] == code);
+    for (int v : {0, 1})
+        down = down || (vol_next_[v] >= 0 && vol_fd_[v] == fd && code == (v ? board::kKeyVolDown : board::kKeyVolUp));
+    for (const Dev& d : devs_)
+        down = down || (d.fd == fd && d.hold && d.held && code == board::kHoldKey);
+    down = down || wake_held(fd, code) ||
+           std::find(open_down_.begin(), open_down_.end(), std::make_pair(fd, code)) != open_down_.end();
+    pending = (play_pending_[0] >= 0 && key_fd_[1] == fd && key_code_[1] == code && play_press_[0] >= since) ||
+              (power_pending_ >= 0 && power_fd_ == fd && code == board::kKeyPower && power_press_ >= since);
+}
+
+void Input::lease_cut(int fd, int64_t ms, std::vector<Event>* out)
+{
+    forget(fd, ms, out);
+    if (key_fd_[1] == fd)
+        play_pending_[0] = play_first_[0] = -1;
+    if (power_fd_ == fd)
+        power_pending_ = -1;
+    for (const Dev& d : devs_)
+        if (d.fd == fd && d.kind == DevTouch) {
+            touching_ = was_touching_ = false;
+            track_ = -1;
+        }
+}
+
+void Input::timing_ms(int& hold, int& hold_long, int& dbl, int& key_hold, int& vol_hold, int& vol_repeat)
+{
+    hold = kHoldMs;
+    hold_long = kHoldLongMs;
+    dbl = kDoubleMs;
+    key_hold = kKeyHoldMs;
+    vol_hold = kVolumeHoldMs;
+    vol_repeat = kVolumeRepeatMs;
+}
+#endif
+
 }

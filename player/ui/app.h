@@ -2325,6 +2325,9 @@ public:
     static constexpr int kBatteryMs = 1000;
     std::string clock_text() const;
     const std::string& status_clock() const { return status_clock_; }
+#if FD_DEVCTL
+    friend struct DevTree;
+#endif
 
 private:
     using LayerBuf = std::conditional_t<board::kMipPan, Layer, Buffer>;

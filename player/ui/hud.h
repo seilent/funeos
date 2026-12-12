@@ -137,6 +137,49 @@ public:
     static void warm(const std::string& artist, const std::string& title, std::vector<WarmText>& out);
     static void icons(std::vector<Icon>& out);
     int hit(fx x, fx y, fx k = kOne, fx size = kOne) const;
+#if FD_DEVCTL
+    void hit_look(int64_t now, fx& k, fx& size) const
+    {
+        Look lk = look(now);
+        k = at_rest_ ? kOne : lk.k;
+        size = at_rest_ ? kOne : lk.size;
+    }
+    void rect_of(int part, fx k, fx size, fx& x0, fx& y0, fx& x1, fx& y1) const
+    {
+        fx r = fx_mul(tok::vol_hit / 2, size), cx = tok::canvasW / 2, ry = vol_lay().ring_y, gx = cx, gy = ry, h = r;
+        switch (part) {
+        case Exit:
+            gx = tok::vol_exitX;
+            gy = tok::vol_exitY;
+            h = tok::adjustExit / 2;
+            break;
+        case Plus:
+            gy = ry + fx_mul(tok::vol_plusY - ry, k);
+            break;
+        case Minus:
+            gy = ry + fx_mul(tok::vol_minusY - ry, k);
+            break;
+        case Prev:
+            gx = cx - fx_mul(tok::vol_skipX, k);
+            break;
+        case Ring:
+            h = fx_mul(tok::vol_ring / 2, size);
+            break;
+        case Next:
+            gx = cx + fx_mul(tok::vol_skipX, k);
+            break;
+        default:
+            h = 0;
+            break;
+        }
+        x0 = gx - h;
+        y0 = gy - h;
+        x1 = gx + h;
+        y1 = gy + h;
+    }
+    int down_hit() const { return own_ && drag_ == Drag::Tap ? hit_ : None; }
+    bool bottom_band() const { return bottom_band_; }
+#endif
     Act event(const Event& in, int64_t now, int percent, const Pos& at);
     void set_step(int pct) { step_ = pct; }
     void set_blank(bool on)
@@ -379,6 +422,19 @@ public:
     bool visible(int64_t now) const { return shown_ && (hide_at_ < 0 || now < hide_at_ + fade_ms()); }
     bool moving(int64_t now) const;
     int hit(fx x, fx y) const;
+#if FD_DEVCTL
+    Rect rect_of(int h) const
+    {
+        int e = px(tok::adjustExit), r = px(tok::overlayRing) / 2, i = (h - Up0) / 2;
+        bool down = (h - Up0) % 2;
+        if (h == Exit)
+            return {0, 0, e, e};
+        if (h < Up0 || i >= (int)cols_.size() || i >= 2 || !(down ? cols_[(size_t)i].down : cols_[(size_t)i].up))
+            return {};
+        int cx = col_x(i), cy = px(down ? tok::overlayMinusY : tok::overlayPlusY);
+        return {cx - r, cy - r, cx + r, cy + r};
+    }
+#endif
     int number_at(fx x, fx y) const;
     Rect number_rect(int i) const { return i >= 0 && i < 2 ? num_rect_[i] : Rect{}; }
     void center(int h, fx& x, fx& y) const;
@@ -454,6 +510,11 @@ public:
     uint32_t shows() const { return shows_; }
     int64_t hold_end() const;
     bool hit(int64_t now, fx x, fx y) const;
+#if FD_DEVCTL
+    fx shown_pos(int64_t now) const { return pos(now); }
+    fx surface_y() const { return surface(); }
+    fx strip_h() const { return height(); }
+#endif
     bool target() const { return target_; }
     bool pressed() const { return press_.held(); }
     void down(int64_t now)

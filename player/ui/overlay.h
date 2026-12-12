@@ -161,6 +161,10 @@ public:
     int hit(fx y) const;
     bool lead_hit(fx y) const;
     bool title_hit(fx x, fx y) const;
+#if FD_DEVCTL
+    int lead() const { return lead_; }
+    int notes_h() const { return notes_h_; }
+#endif
     bool animating(int64_t now) const
     {
         return list_.animating(now) || list_.animating(drawn_at_) || glow_.moving(now);
@@ -280,6 +284,25 @@ public:
     void render_search(Canvas& c, Fonts& f, int64_t now, int ox, int oy);
     int pos_px() const { return px((fx)scroll_.pos()); }
     int hit(fx x, fx y) const;
+#if FD_DEVCTL
+    void rect_of(int i, fx& x0, fx& y0, fx& x1, fx& y1) const
+    {
+        JumpLay l = jump_lay();
+        if (i == kSearch && search_row()) {
+            x0 = l.left - l.gap / 2;
+            x1 = x0 + l.cols * l.pitch;
+            y0 = clip();
+            y1 = bottom_;
+            return;
+        }
+        fx cx, cy;
+        cell_center(i, cx, cy);
+        x0 = cx - l.pitch / 2;
+        x1 = x0 + l.pitch;
+        y0 = cy - l.pitch / 2;
+        y1 = std::min(y0 + l.pitch, clip());
+    }
+#endif
     bool has(int i) const { return i >= 0 && i < kSectionCount && avail_[i]; }
     void press(const Event& e, int64_t now);
     void press(fx x, fx y, int64_t at, int64_t now);

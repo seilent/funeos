@@ -17,7 +17,24 @@ uint64_t hash64_join(std::string_view a, char sep, std::string_view b);
 uint32_t crc32(const void* data, size_t n, uint32_t crc = 0);
 
 uint32_t utf8_next(const char*& s, const char* end);
-void utf8_put(std::string& out, uint32_t cp);
+template <class S> void utf8_put(S& out, uint32_t c)
+{
+    if (c < 0x80) {
+        out.push_back((char)c);
+    } else if (c < 0x800) {
+        out.push_back((char)(0xC0 | c >> 6));
+        out.push_back((char)(0x80 | (c & 0x3F)));
+    } else if (c < 0x10000) {
+        out.push_back((char)(0xE0 | c >> 12));
+        out.push_back((char)(0x80 | (c >> 6 & 0x3F)));
+        out.push_back((char)(0x80 | (c & 0x3F)));
+    } else {
+        out.push_back((char)(0xF0 | c >> 18));
+        out.push_back((char)(0x80 | (c >> 12 & 0x3F)));
+        out.push_back((char)(0x80 | (c >> 6 & 0x3F)));
+        out.push_back((char)(0x80 | (c & 0x3F)));
+    }
+}
 std::string latin1_to_utf8(const char* s, size_t n);
 std::string utf16_to_utf8(const uint8_t* s, size_t n, bool big_endian);
 bool utf8_valid(const char* s, size_t n);

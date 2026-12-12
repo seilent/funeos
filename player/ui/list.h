@@ -223,6 +223,8 @@ public:
     bool to_top(int64_t now);
 
     void press(fx x, fx y, int64_t at, int64_t now);
+    int hit(fx x, fx y, int& col, bool& ring);
+    fx hit_h(int row, bool& box, bool& line);
     void unpress_focus(int64_t now);
     void set_unpress(int row, int col)
     {

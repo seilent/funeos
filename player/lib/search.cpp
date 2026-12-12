@@ -21,7 +21,7 @@ bool wordy(uint32_t c) { return alnum(c) || c >= 0x80; }
 bool punct(uint32_t c) { return c > ' ' && c < 0x7F && !alnum(c); }
 bool kana(uint32_t c) { return c >= 0x3041 && c <= 0x30FF; }
 
-void put_base(std::vector<uint32_t>& v, uint32_t c)
+template <class V> void put_base(V& v, uint32_t c)
 {
     if (c >= 0xE0 && c <= 0xFF) {
         static const char kLatin1[] = "aaaaaa*ceeeeiiii\x01nooooo\x02ouuuuy\x03y";
@@ -55,6 +55,92 @@ void put_base(std::vector<uint32_t>& v, uint32_t c)
         return;
     }
     v.push_back(c);
+}
+
+bool full(const std::vector<uint32_t>&) { return false; }
+
+#if FD_DEVCTL
+constexpr size_t kFoldCps = 2 * kFoldMax + 2;
+
+template <size_t N> struct Cps {
+    uint32_t a[N];
+    size_t n = 0;
+    bool empty() const { return n == 0; }
+    size_t size() const { return n; }
+    uint32_t& back() { return a[n - 1]; }
+    uint32_t operator[](size_t i) const { return a[i]; }
+    void push_back(uint32_t c)
+    {
+        if (n < N)
+            a[n++] = c;
+    }
+};
+
+template <size_t N> bool full(const Cps<N>& v) { return v.n + 2 > N; }
+
+struct Chars {
+    char* p;
+    size_t cap, n = 0;
+    bool cut = false;
+    bool empty() const { return n == 0; }
+    void push_back(char c)
+    {
+        if (cut || n + 1 >= cap)
+            cut = true;
+        else
+            p[n++] = c;
+    }
+};
+#endif
+
+template <class V> void fold_cps(std::string_view s, V& v)
+{
+    const char* p = s.data();
+    const char* end = p + s.size();
+    uint32_t kept = 0;
+    while (p < end && !full(v)) {
+        uint32_t c = nfkc(utf8_next(p, end));
+        if (c == 0x2018 || c == 0x2019)
+            c = '\'';
+        if (c == 0x3099 || c == 0x309B || c == 0x309A || c == 0x309C) {
+            uint32_t to = kana_voiced(kept, c == 0x3099 || c == 0x309B ? 0x3099 : 0x309A);
+            if (to) {
+                v.back() = to < 0x30F7 || to > 0x30FA ? to_hiragana(to) : to;
+                kept = to;
+            }
+            continue;
+        }
+        if (c == 0x30FC)
+            continue;
+        kept = c;
+        if (c < 0x30F7 || c > 0x30FA)
+            c = to_hiragana(c);
+        if (c >= 0x300 && c <= 0x36F) {
+            if (!v.empty() && v.back() < 0x80 && alnum(v.back()))
+                continue;
+            v.push_back(c);
+            continue;
+        }
+        put_base(v, lower(c));
+    }
+}
+
+template <class V, class O> void fold_out(const V& v, O& out)
+{
+    bool space = false;
+    for (size_t i = 0; i < v.size(); i++) {
+        uint32_t c = v[i];
+        if (punct(c) && (c == '\'' || c == '-') && i > 0 && i + 1 < v.size() && wordy(v[i - 1]) && wordy(v[i + 1]))
+            continue;
+        if (c <= ' ' || punct(c)) {
+            space = !out.empty();
+            continue;
+        }
+        if (space)
+            out.push_back(' ');
+        space = false;
+        utf8_put(out, c);
+    }
 }
 
 struct Kana {
@@ -132,52 +218,38 @@ std::string search_fold(std::string_view s)
 {
     std::vector<uint32_t> v;
     v.reserve(s.size());
-    const char* p = s.data();
-    const char* end = p + s.size();
-    uint32_t kept = 0;
-    while (p < end) {
-        uint32_t c = nfkc(utf8_next(p, end));
-        if (c == 0x2018 || c == 0x2019)
-            c = '\'';
-        if (c == 0x3099 || c == 0x309B || c == 0x309A || c == 0x309C) {
-            uint32_t to = kana_voiced(kept, c == 0x3099 || c == 0x309B ? 0x3099 : 0x309A);
-            if (to) {
-                v.back() = to < 0x30F7 || to > 0x30FA ? to_hiragana(to) : to;
-                kept = to;
-            }
-            continue;
-        }
-        if (c == 0x30FC)
-            continue;
-        kept = c;
-        if (c < 0x30F7 || c > 0x30FA)
-            c = to_hiragana(c);
-        if (c >= 0x300 && c <= 0x36F) {
-            if (!v.empty() && v.back() < 0x80 && alnum(v.back()))
-                continue;
-            v.push_back(c);
-            continue;
-        }
-        put_base(v, lower(c));
-    }
+    fold_cps(s, v);
     std::string out;
     out.reserve(v.size());
-    bool space = false;
-    for (size_t i = 0; i < v.size(); i++) {
-        uint32_t c = v[i];
-        if (punct(c) && (c == '\'' || c == '-') && i > 0 && i + 1 < v.size() && wordy(v[i - 1]) && wordy(v[i + 1]))
-            continue;
-        if (c <= ' ' || punct(c)) {
-            space = !out.empty();
-            continue;
-        }
-        if (space)
-            out.push_back(' ');
-        space = false;
-        utf8_put(out, c);
-    }
+    fold_out(v, out);
     return out;
 }
+
+#if FD_DEVCTL
+size_t search_fold_to(std::string_view s, char* out, size_t cap)
+{
+    if (!cap)
+        return 0;
+    Cps<kFoldCps> v;
+    fold_cps(s, v);
+    Chars o{out, cap};
+    fold_out(v, o);
+    size_t n = o.n;
+    if (o.cut) {
+        size_t k = n;
+        while (k > 0 && ((unsigned char)out[k - 1] & 0xC0) == 0x80)
+            k--;
+        unsigned char lead = k > 0 ? (unsigned char)out[k - 1] : 0;
+        size_t len = lead < 0x80 ? 1 : lead < 0xE0 ? 2 : lead < 0xF0 ? 3 : 4;
+        if (k > 0 && k - 1 + len > n)
+            n = k - 1;
+        while (n > 0 && out[n - 1] == ' ')
+            n--;
+    }
+    out[n] = 0;
+    return n;
+}
+#endif
 
 std::string romaji_kana(std::string_view w)
 {

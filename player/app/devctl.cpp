@@ -1,15 +1,21 @@
 #include "devctl.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
+#include <linux/input.h>
+#include <string_view>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <time.h>
 #include <unistd.h>
 
 #include "../con/trust.h"
+#include "../lib/search.h"
 #include "labels.h"
 
 namespace fd {
@@ -18,9 +24,36 @@ namespace {
 
 __attribute__((used)) const char kDevctlMark[] = "FUNEOS_DEVCTL 1";
 
-const char* const kRkWords[] = {"page",   "phase",  "overlay", "qp",   "saver", "lyrics", "mv",
-                                "screen", "hold",   "play",    "pause", "key",  "rest"};
-static_assert(sizeof kRkWords / sizeof kRkWords[0] == (size_t)DevRk::Rest + 1, "every record kind has a word");
+const char* const kRkWords[] = {"page", "phase", "overlay", "qp",   "saver", "lyrics", "mv",  "screen", "hold",
+                                "play", "pause", "key",     "rest", "hit",   "scroll", "ask", "cut"};
+static_assert(sizeof kRkWords / sizeof kRkWords[0] == (size_t)DevRk::Cut + 1, "every record kind has a word");
+
+const char* const kClsWords[] = {"power", "usb", "fw", "data", "net", "bt", "vol", "chg", "lock", "sys", "ask"};
+constexpr int kClsCount = (int)(sizeof kClsWords / sizeof kClsWords[0]);
+
+const char* const kHitWords[] = {"up", "down", "refused", "dropped"};
+
+struct KeyName {
+    const char* name;
+    int code;
+    Ev ev;
+};
+
+const KeyName kKeys[] = {
+    {"play", board::kKeyPlay, Ev::Play},         {"prev", board::kKeyPrev, Ev::Prev},
+    {"next", board::kKeyNext, Ev::Next},         {"power", board::kKeyPower, Ev::PowerTap},
+    {"volup", board::kKeyVolUp, Ev::VolUp},      {"voldown", board::kKeyVolDown, Ev::VolDown},
+    {"hold", board::kHoldKey, Ev::HoldLocked},   {"ring.cw", board::kKeyRingCw, Ev::KnobCw},
+    {"ring.ccw", board::kKeyRingCcw, Ev::KnobCcw},
+};
+
+const KeyName* key_named(const char* w)
+{
+    for (const KeyName& k : kKeys)
+        if (!strcmp(w, k.name))
+            return &k;
+    return nullptr;
+}
 
 const char* over_word(Over o)
 {
@@ -209,10 +242,52 @@ bool mark(const char* s, uint32_t& epoch, uint32_t& seq)
     return true;
 }
 
+void cls_text(uint16_t c, char* buf, size_t cap)
+{
+    size_t n = 0;
+    buf[0] = 0;
+    if (c & kClsUnclassed) {
+        fill(buf, cap, n, "unclassed");
+        return;
+    }
+    for (int i = 0; i < kClsCount; i++)
+        if (c & (1u << i))
+            fill(buf, cap, n, "%s%s", n ? "," : "", kClsWords[i]);
+    if (!n)
+        fill(buf, cap, n, "ui");
 }
 
-DevCtl::DevCtl(App& app, const std::string& run_dir, const std::string& dev_dir)
-    : app_(app), dir_(run_dir + "/devctl"), flag_(dev_dir + "/devctl"), srv_(kDevSock, kDevSlots, kDevReqMs)
+uint16_t cls_bit(const char* w)
+{
+    for (int i = 0; i < kClsCount; i++)
+        if (!strcmp(w, kClsWords[i]))
+            return (uint16_t)(1u << i);
+    return 0;
+}
+
+bool hold_ev(Ev k)
+{
+    return k == Ev::PowerHold || k == Ev::PowerHoldShort || k == Ev::PlayHoldLong || k == Ev::PlayHold ||
+           k == Ev::PrevHold || k == Ev::NextHold || k == Ev::VolUpHold || k == Ev::VolDownHold;
+}
+
+bool touch_ev(Ev k) { return k == Ev::TouchDown || k == Ev::TouchMove || k == Ev::TouchUp; }
+
+bool key_lease(DevLk k) { return k == DevLk::Key || k == DevLk::Knob; }
+
+size_t scope_len(const char* id)
+{
+    const char* d = strchr(id, '.');
+    if (d && (!strncmp(id, "page.", 5) || !strncmp(id, "dialog.", 7)))
+        d = strchr(d + 1, '.');
+    return d ? (size_t)(d - id) : strlen(id);
+}
+
+}
+
+DevCtl::DevCtl(App& app, Input& in, const std::string& run_dir, const std::string& dev_dir)
+    : app_(app), in_(in), dir_(run_dir + "/devctl"), flag_(dev_dir + "/devctl"), dev_(dev_dir),
+      lease_path_(run_dir + "/devctl/lease"), helper_(con::Paths{}.helper()), srv_(kDevSock, kDevSlots, kDevReqMs)
 {
 }
 
@@ -230,7 +305,7 @@ bool DevCtl::flag()
         else
             fprintf(stderr, "funeos: devctl: dev/devctl refused: %s\n", strerror(errno));
     }
-    if (want && access(con::Paths{}.helper().c_str(), F_OK) == 0) {
+    if (want && access(helper_.c_str(), F_OK) == 0) {
         fprintf(stderr, "funeos: devctl: dev/devctl refused on a funeCON image\n");
         want = false;
     }
@@ -255,34 +330,52 @@ void DevCtl::arm()
     }
     ring_ = std::make_unique<Rec[]>(kDevRing);
     out_ = std::make_unique<char[]>(kDevReserve);
+    els_ = std::make_unique<DevEl[]>(kDevEls + 1);
     timespec ts{};
     clock_gettime(CLOCK_BOOTTIME, &ts);
     uint64_t ns = (uint64_t)ts.tv_sec * 1000000000u + (uint64_t)ts.tv_nsec;
     epoch_ = (uint32_t)(ns ^ (ns >> 32)) ^ (uint32_t)getpid();
     if (!epoch_)
         epoch_ = 1;
-    seq_ = held_ = 0;
+    seq_ = held_ = told_ = 0;
     for (Wait& w : waits_)
         w = Wait{};
     seen_ = look();
-    rest_said_ = false;
+    lease_ = Lease{};
+    rest_said_ = cut_touch_ = false;
+    cut_press_ = -1;
+    scroll_scope_[0] = 0;
+    scroll_at_ = INT64_MIN;
     quiet_until_ = -1;
     frame_ = 0;
     asm volatile("" : : "r"(kDevctlMark));
     armed_ = true;
+    found_lease();
 }
 
 void DevCtl::disarm()
 {
     if (!armed_)
         return;
+    if (lease_.kind != DevLk::None) {
+        if (lease_.node >= 0)
+            in_.lease_cut(lease_.node, last_now_, nullptr);
+        if (!key_lease(lease_.kind) && lease_.down)
+            app_.touch_lost(last_now_);
+        ups(lease_.path, lease_.code, key_lease(lease_.kind) ? -1 : lease_.slot, lease_.keyh);
+        lease_file(false);
+        lease_ = Lease{};
+    }
     srv_.close();
+    cut_fd_ = -1;
+    cut_on_ = false;
     if (rmdir(dir_.c_str()) != 0 && errno != ENOENT)
         fprintf(stderr, "funeos: devctl: %s not removed: %s\n", dir_.c_str(), strerror(errno));
     for (Wait& w : waits_)
         w = Wait{};
     ring_.reset();
     out_.reset();
+    els_.reset();
     armed_ = false;
 }
 
@@ -300,31 +393,60 @@ DevCtl::Seen DevCtl::look() const
     s.screen = app_.screen_on();
     s.hold = hold && hold();
     s.playing = playing && playing();
+    s.ask = DevTree::ask(app_);
     return s;
 }
 
-void DevCtl::put(DevRk kind, int64_t now, int32_t a, int32_t b, uint64_t key, const char* word)
+void DevCtl::put(DevRk kind, int64_t now, int32_t a, int32_t b, uint64_t key, const char* word, const char* id)
 {
     seq_++;
     if (held_ < (uint32_t)kDevRing)
         held_++;
     Rec& r = ring_[seq_ % kDevRing];
-    r = {seq_, kind, frame_, now, a, b, key, word};
+    r.seq = seq_;
+    r.kind = kind;
+    r.frame = frame_;
+    r.ms = now;
+    r.a = a;
+    r.b = b;
+    r.key = key;
+    r.word = word;
+    snprintf(r.id, sizeof r.id, "%s", id ? id : "");
     rest_said_ = kind == DevRk::Rest;
     for (Wait& w : waits_)
         if (w.fd >= 0 && w.kind == kind && (int32_t)(seq_ - w.after) > 0) {
             int fd = w.fd;
             w = Wait{};
+            told_ = seq_;
             answer(fd, rec_line(r, out_.get(), kDevReserve, 0));
         }
 }
 
 void DevCtl::key(const Event& e, int64_t now, uint32_t frame)
 {
-    if (!armed_ || e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp)
+    if (!armed_ || touch_ev(e.kind))
         return;
     frame_ = frame;
-    put(DevRk::Key, now, (int32_t)e.src, 0, (uint64_t)e.pressed(), ev_word(e.kind));
+    bool m = key_lease(lease_.kind) && lease_ev(e) && e.pressed() >= lease_.at && e.pressed() <= lease_.until &&
+             !press_end(e.kind) && e.kind != Ev::SelectDown;
+    put(DevRk::Key, now, (int32_t)e.src, m ? 1 : 0, (uint64_t)e.pressed(), ev_word(e.kind));
+}
+
+void DevCtl::hit(bool down, int64_t now, uint32_t frame)
+{
+    if (!armed_)
+        return;
+    frame_ = frame;
+    char id[kDevIdMax];
+    if (!DevTree::pressed(app_, id, sizeof id))
+        snprintf(id, sizeof id, "none");
+    put(DevRk::Hit, now, down ? 1 : 0, mine(id, false), 0, nullptr, id);
+}
+
+void DevCtl::blind(int64_t now)
+{
+    if (armed_)
+        put(DevRk::Hit, now, 3, mine(lease_.id, false), 0, "blind", shown(lease_.id));
 }
 
 void DevCtl::pass(int64_t now, uint32_t frame, bool blind)
@@ -332,6 +454,7 @@ void DevCtl::pass(int64_t now, uint32_t frame, bool blind)
     if (!armed_)
         return;
     frame_ = frame;
+    last_now_ = now;
     if (quiet_until_ >= 0 && now >= quiet_until_)
         quiet_until_ = -1;
     Seen s = look();
@@ -341,6 +464,8 @@ void DevCtl::pass(int64_t now, uint32_t frame, bool blind)
         put(DevRk::Phase, now, 0, 0, 0, phase_name(s.phase));
     if (s.over != seen_.over)
         put(DevRk::Overlay, now, 0, 0, 0, over_word(s.over));
+    if (s.ask != seen_.ask)
+        put(DevRk::Ask, now, 0, 0, 0, s.ask ? s.ask : "none");
     if (s.qp != seen_.qp)
         put(DevRk::Qp, now, 0, 0, 0, s.qp ? "front" : "rest");
     if (s.saver != seen_.saver)
@@ -356,10 +481,46 @@ void DevCtl::pass(int64_t now, uint32_t frame, bool blind)
     if (s.playing != seen_.playing)
         put(s.playing ? DevRk::Play : DevRk::Pause, now, 0, 0, 0, nullptr);
     seen_ = s;
-    bool rest = !blind && !s.hold && app_.held_inputs() == 0 && !app_.np_waiting() &&
-                (app_.walk_calm() ? app_.walk_settled(now) : !app_.animating());
-    if (rest && !rest_said_)
-        put(DevRk::Rest, now, 0, 0, 0, nullptr);
+    const char* scope = DevTree::scope_of(app_);
+    int64_t off = DevTree::scroll(app_, scope);
+    if (strcmp(scope, scroll_scope_)) {
+        snprintf(scroll_scope_, sizeof scroll_scope_, "%s", scope);
+        scroll_at_ = off;
+    } else if (off != INT64_MIN && scroll_at_ != INT64_MIN && off != scroll_at_) {
+        int64_t d = off - scroll_at_;
+        scroll_at_ = off;
+        Rec& last = ring_[seq_ % kDevRing];
+        if (held_ && last.kind == DevRk::Scroll && !strcmp(last.id, scope) && (int32_t)(last.seq - told_) > 0) {
+            last.key = (uint64_t)((int64_t)last.key + d);
+            last.ms = now;
+            last.frame = frame;
+            last.b = mine(scope, true);
+        } else {
+            put(DevRk::Scroll, now, 0, mine(scope, true), (uint64_t)d, nullptr, scope);
+        }
+    }
+    if (lease_.kind == DevLk::Key && !lease_.dead) {
+        bool down = false, pending = false;
+        watch_key(now, down, pending);
+        if (lease_.post >= 0 && now > lease_.post) {
+            if (down || pending) {
+                lease_dead("deadline");
+            } else {
+                int fd = lease_.fd;
+                lease_file(false);
+                lease_ = Lease{};
+                if (fd >= 0) {
+                    size_t n = head(out_.get(), kDevReserve);
+                    fill(out_.get(), kDevReserve, n, " ended %08x:%u\n", epoch_, seq_);
+                    answer(fd, n);
+                }
+            }
+        }
+    }
+    rest_now_ = !blind && !s.hold && app_.held_inputs() == 0 && !app_.np_waiting() &&
+                DevTree::still(app_, scope, now) && (!app_.walk_calm() || app_.walk_settled(now));
+    if (rest_now_ && !rest_said_)
+        put(DevRk::Rest, now, 0, 0, 0, nullptr, scope);
 }
 
 size_t DevCtl::head(char* at, size_t room) const
@@ -375,8 +536,12 @@ size_t DevCtl::rec_line(const Rec& r, char* at, size_t room, size_t n) const
     if (quiet_until_ >= 0) {
         if (r.kind == DevRk::Page)
             fill(at, room, n, " %d", (int)r.a);
+        else if (r.kind == DevRk::Hit)
+            fill(at, room, n, " %d %d", (int)r.a, (int)r.b);
         else if (r.kind == DevRk::Key)
-            fill(at, room, n, " %d %lld", (int)r.a, (long long)r.key);
+            fill(at, room, n, " %d %lld %d", (int)r.a, (long long)r.key, (int)r.b);
+        else if (r.kind == DevRk::Scroll)
+            fill(at, room, n, " %lld %d", (long long)(int64_t)r.key, (int)r.b);
         fill(at, room, n, "\n");
         return n;
     }
@@ -385,10 +550,11 @@ size_t DevCtl::rec_line(const Rec& r, char* at, size_t room, size_t n) const
         fill(at, room, n, " %s %d", r.word, (int)r.a);
         break;
     case DevRk::Key:
-        fill(at, room, n, " %s %s %lld", r.word, src_word((Src)r.a), (long long)r.key);
+        fill(at, room, n, " %s %s %lld %d", r.word, src_word((Src)r.a), (long long)r.key, (int)r.b);
         break;
     case DevRk::Phase:
     case DevRk::Overlay:
+    case DevRk::Ask:
     case DevRk::Qp:
     case DevRk::Saver:
     case DevRk::Lyrics:
@@ -397,12 +563,51 @@ size_t DevCtl::rec_line(const Rec& r, char* at, size_t room, size_t n) const
     case DevRk::Hold:
         fill(at, room, n, " %s", r.word);
         break;
+    case DevRk::Hit:
+        if (r.a == 2)
+            fill(at, room, n, " refused %s %s", r.word, r.id);
+        else if (r.a == 3)
+            fill(at, room, n, " dropped %s %s", r.word, r.id[0] ? r.id : "none");
+        else
+            fill(at, room, n, " %s %s", kHitWords[r.a], r.id);
+        break;
+    case DevRk::Scroll:
+        fill(at, room, n, " %s %lld", r.id, (long long)(int64_t)r.key);
+        break;
+    case DevRk::Rest:
+        fill(at, room, n, " %s", r.id[0] ? r.id : "-");
+        break;
+    case DevRk::Cut:
+        fill(at, room, n, " %s %s", r.word, r.id[0] ? r.id : "-");
+        break;
     case DevRk::Play:
     case DevRk::Pause:
-    case DevRk::Rest:
         break;
     }
     fill(at, room, n, "\n");
+    return n;
+}
+
+size_t DevCtl::el_line(const DevEl& e, char* at, size_t room, size_t n) const
+{
+    int rx = 0, ry = 0;
+    touch_from_px(in_.touch_cal_now(), e.px, e.py, rx, ry);
+    char cls[96];
+    cls_text(e.cls, cls, sizeof cls);
+    fill(at, room, n, "%s %d %d %d %d %d %d %s ", e.id, e.rect.x0, e.rect.y0, e.rect.x1, e.rect.y1, rx, ry, cls);
+    static const char* const kFlags[] = {"clip", "on", "off", "focus", "nohit", "nopress"};
+    size_t f0 = n;
+    for (int i = 0; i < 6; i++)
+        if (e.flags & (1u << i))
+            fill(at, room, n, "%s%s", n > f0 ? "," : "", kFlags[i]);
+    if (n == f0)
+        fill(at, room, n, "-");
+    char text[kDevTextMax];
+    size_t t = 0;
+    for (; t + 1 < sizeof text && e.text[t]; t++)
+        text[t] = (unsigned char)e.text[t] < 0x20 || e.text[t] == 0x7f ? '?' : e.text[t];
+    text[t] = 0;
+    fill(at, room, n, " %s\n", text);
     return n;
 }
 
@@ -425,7 +630,7 @@ int DevCtl::behind(uint32_t after) const
     return d > 0 ? d : 0;
 }
 
-void DevCtl::answer(int fd, size_t n)
+void DevCtl::answer(int fd, size_t n, bool keep)
 {
     for (Wait& w : waits_)
         if (w.fd == fd)
@@ -435,14 +640,78 @@ void DevCtl::answer(int fd, size_t n)
         fill(out_.get(), kDevReserve, m, " err big %zu\n", n);
         n = m;
     }
-    srv_.answer(fd, out_.get(), n, false);
+    bool kept = srv_.answer(fd, out_.get(), n, keep) && keep;
+    if (!kept && fd == cut_fd_)
+        cut_fd_ = -1;
+    if (!kept && fd == lease_.fd) {
+        lease_.fd = -1;
+        lease_dead("gone");
+    }
 }
 
-void DevCtl::say(int fd, const char* text)
+void DevCtl::say(int fd, const char* text, bool keep)
 {
     size_t n = head(out_.get(), kDevReserve);
     fill(out_.get(), kDevReserve, n, " %s\n", text);
-    answer(fd, n);
+    answer(fd, n, keep);
+}
+
+bool DevCtl::flagged(const char* name) const
+{
+    char p[256];
+    snprintf(p, sizeof p, "%s/%s", dev_.c_str(), name);
+    return access(p, F_OK) == 0;
+}
+
+int DevCtl::vol_cap() const
+{
+#ifdef FD_BOARD_V1
+    return 0;
+#else
+    return 60;
+#endif
+}
+
+int DevCtl::mine(const char* id, bool scope) const
+{
+    if (lease_.kind == DevLk::None || key_lease(lease_.kind) || !strcmp(id, "none"))
+        return 0;
+    if (!scope && !lease_.pan)
+        return !strcmp(id, lease_.id);
+    size_t s = scope_len(lease_.id);
+    if (!lease_.id[s])
+        return 1;
+    if (scope)
+        return strlen(id) == s && !strncmp(id, lease_.id, s);
+    return !strncmp(id, lease_.id, s) && id[s] == '.';
+}
+
+const char* DevCtl::shown(const char* id) const
+{
+    return !strncmp(id, "kbd.key", 7) && DevTree::secret(app_) ? "kbd.key" : id;
+}
+
+bool DevCtl::lease_ev(const Event& e) const { return e.src == Src::Board && key_of(e.kind) == lease_.tap; }
+
+void DevCtl::lease_dead(const char* why)
+{
+    if (lease_.kind == DevLk::None || lease_.dead)
+        return;
+    lease_.dead = true;
+    lease_.why = why;
+}
+
+void DevCtl::watch_key(int64_t now, bool& down, bool& pending)
+{
+    in_.lease_keys(lease_.node, lease_.code, lease_.at, down, pending);
+    lease_.seen = lease_.seen || down || pending;
+    if (!lease_.seen || down || lease_.post >= 0)
+        return;
+    int hold_ms, hold_long, dbl, key_hold, vol_hold, vol_repeat;
+    Input::timing_ms(hold_ms, hold_long, dbl, key_hold, vol_hold, vol_repeat);
+    lease_.post = now + dbl + 200;
+    if (lease_.fd >= 0)
+        srv_.extend(lease_.fd, lease_.post + kDevReqMs);
 }
 
 void DevCtl::read(int fd, int64_t now)
@@ -454,6 +723,12 @@ void DevCtl::read(int fd, int64_t now)
         for (Wait& w : waits_)
             if (w.fd == fd)
                 w = Wait{};
+        if (fd == cut_fd_)
+            cut_fd_ = -1;
+        if (fd == lease_.fd) {
+            lease_.fd = -1;
+            lease_dead("gone");
+        }
         return;
     }
     if (r == 0)
@@ -463,17 +738,15 @@ void DevCtl::read(int fd, int64_t now)
     while (n && (line[n - 1] == '\n' || line[n - 1] == '\r'))
         n--;
     line[n] = 0;
-    serve(fd, line, n, now);
+    serve(fd, line, now);
 }
 
-void DevCtl::serve(int fd, const char* text, size_t len, int64_t now)
+void DevCtl::serve(int fd, char* line, int64_t now)
 {
-    char line[kCtlLineMax + 1];
-    memcpy(line, text, len + 1);
-    const char* w[8] = {};
+    const char* w[16] = {};
     size_t c = 0;
     for (char* p = strtok(line, " \t"); p; p = strtok(nullptr, " \t")) {
-        if (c == 8)
+        if (c == 16)
             return say(fd, "err usage");
         w[c++] = p;
     }
@@ -481,6 +754,24 @@ void DevCtl::serve(int fd, const char* text, size_t len, int64_t now)
         return say(fd, "err usage");
     char* out = out_.get();
     size_t n = head(out, kDevReserve);
+    if (fd == lease_.fd && lease_.kind != DevLk::None) {
+        if (lease_.dead)
+            return;
+        if (!strcmp(w[0], "end") && c == 1) {
+            lease_file(false);
+            lease_ = Lease{};
+            return say(fd, "ok");
+        }
+        if (!strcmp(w[0], "foreign") && c == 1)
+            return lease_dead("foreign");
+        return say(fd, "err lease", true);
+    }
+    if (!strcmp(w[0], "release") && c == 1) {
+        lease_dead("gone");
+        return say(fd, "ok");
+    }
+    if (!strcmp(w[0], "lease"))
+        return lease_ask(fd, w, c, now);
     if (!strcmp(w[0], "get") && c == 2) {
         if (!strcmp(w[1], "seq")) {
             fill(out, kDevReserve, n, "\n");
@@ -509,6 +800,12 @@ void DevCtl::serve(int fd, const char* text, size_t len, int64_t now)
             return say(fd, playing && playing() ? "play" : "pause");
         if (!strcmp(w[1], "hold"))
             return say(fd, hold && hold() ? "on" : "off");
+        if (!strcmp(w[1], "guards")) {
+            fill(out, kDevReserve, n, " noscrob %d noaudio %d nullsink %d volume %d volcap %d hold %s secret %d\n",
+                 flagged("noscrob"), flagged("noaudio"), flagged("nullsink"), volume ? volume() : -1, vol_cap(),
+                 hold && hold() ? "on" : "off", DevTree::secret(app_));
+            return answer(fd, n);
+        }
         return say(fd, "err usage");
     }
     if (!strcmp(w[0], "quiet")) {
@@ -523,6 +820,139 @@ void DevCtl::serve(int fd, const char* text, size_t len, int64_t now)
         }
         return say(fd, "err usage");
     }
+    if (!strcmp(w[0], "tree")) {
+        if (quiet(now))
+            return say(fd, "err quiet");
+        bool check = c >= 2 && !strcmp(w[1], "--check");
+        const char* scope = c > (check ? 2u : 1u) ? w[check ? 2 : 1] : "";
+        size_t k = DevTree::tree(app_, scope, els_.get(), kDevEls + 1, check), m = 0, len = n + 16;
+        for (; m < k && m < kDevEls; m++) {
+            size_t l = el_line(els_[m], nullptr, 0, 0);
+            if (len + l + 8 >= kDevReserve)
+                break;
+            len += l;
+        }
+        fill(out, kDevReserve, n, " tree %zu\n", m);
+        for (size_t i = 0; i < m; i++)
+            n = el_line(els_[i], out, kDevReserve, n);
+        if (m < k)
+            fill(out, kDevReserve, n, "more\n");
+        return answer(fd, n);
+    }
+    if (!strcmp(w[0], "find") && c >= 3) {
+        if (quiet(now))
+            return say(fd, "err quiet");
+        char q[kCtlLineMax + 2], f[kDevTextMax];
+        size_t qn = 0;
+        for (size_t i = 2; i < c; i++)
+            fill(q, sizeof q, qn, "%s%s", i > 2 ? " " : "", w[i]);
+        if (qn >= sizeof q)
+            return say(fd, "err usage");
+        static_assert(kCtlLineMax <= kFoldMax, "a find query folds as search_fold does");
+        search_fold_to(std::string_view(q, qn), f, sizeof f);
+        size_t k = DevTree::tree(app_, w[1], els_.get(), kDevEls + 1, false), hits = 0;
+        bool part = false, more = k > kDevEls;
+        k = std::min(k, kDevEls);
+        auto match = [&](const DevEl& el) { return part ? strstr(el.text, f) != nullptr : !strcmp(f, el.text); };
+        for (size_t i = 0; i < k; i++)
+            hits += match(els_[i]);
+        if (!hits) {
+            part = true;
+            for (size_t i = 0; i < k; i++)
+                hits += match(els_[i]);
+        }
+        size_t sent = 0, len = n + 16, end = 0;
+        for (; end < k; end++) {
+            if (!match(els_[end]))
+                continue;
+            size_t l = el_line(els_[end], nullptr, 0, 0);
+            if (len + l + 8 >= kDevReserve)
+                break;
+            len += l;
+            sent++;
+        }
+        more = more || end < k;
+        fill(out, kDevReserve, n, " find %zu\n", sent);
+        for (size_t i = 0; i < end; i++)
+            if (match(els_[i]))
+                n = el_line(els_[i], out, kDevReserve, n);
+        if (more)
+            fill(out, kDevReserve, n, "more\n");
+        return answer(fd, n);
+    }
+    if (!strcmp(w[0], "rect") && c == 2) {
+        DevEl e{};
+        DevOff off;
+        int r = DevTree::find(app_, w[1], e, off);
+        if (r == 2) {
+            fill(out, kDevReserve, n, " off %s %d\n", off.dir < 0 ? "up" : "down", off.rows);
+            return answer(fd, n);
+        }
+        if (r != 1)
+            return say(fd, "err unknown");
+        int rx = 0, ry = 0;
+        touch_from_px(in_.touch_cal_now(), e.px, e.py, rx, ry);
+        const std::string* path = nullptr;
+        in_.touch_node(path);
+        char cls[96];
+        cls_text(e.cls, cls, sizeof cls);
+        fill(out, kDevReserve, n, " rect %s %d %d %d %d raw %d %d node %s %s slot %d sig %016llx frame %u rest %d cls %s\n",
+             e.id, e.rect.x0, e.rect.y0, e.rect.x1, e.rect.y1, rx, ry, path ? path->c_str() : "-",
+             path ? (in_.touch_mt_b() ? "mt-b" : "mt-a") : "-", in_.touch_mt_b() ? in_.touch_slots() - 1 : -1,
+             (unsigned long long)DevTree::sig(app_), frame_, rest_now_ ? 1 : 0, cls);
+        return answer(fd, n);
+    }
+    if (!strcmp(w[0], "raw") && c == 4) {
+        long mx = 0, my = 0;
+        DevEl e{};
+        DevOff off;
+        if (!num(w[2], 0, 1000, mx) || !num(w[3], 0, 1000, my))
+            return say(fd, "err usage");
+        if (DevTree::find(app_, w[1], e, off) != 1)
+            return say(fd, "err unknown");
+        int64_t w64 = e.rect.x1 - 1 - e.rect.x0, h64 = e.rect.y1 - 1 - e.rect.y0;
+        fx px = (fx)((e.rect.x0 + (w64 * mx + 500) / 1000) * kOne), py = (fx)((e.rect.y0 + (h64 * my + 500) / 1000) * kOne);
+        int rx = 0, ry = 0;
+        touch_from_px(in_.touch_cal_now(), px, py, rx, ry);
+        DevEl under{};
+        int got = DevTree::at(app_, px, py, under);
+        char cls[96] = "-";
+        if (got == 1)
+            cls_text(under.cls, cls, sizeof cls);
+        fill(out, kDevReserve, n, " raw %s %d %d %d %d under %s cls %s\n", e.id, (int)(px >> kFxBits),
+             (int)(py >> kFxBits), rx, ry, got == 1 ? under.id : got < 0 ? "none" : "-", cls);
+        return answer(fd, n);
+    }
+    if (!strcmp(w[0], "keys") && c == 1) {
+        if (quiet(now))
+            return say(fd, "err quiet");
+        const char* jack = "-";
+        if (board::kPcmNeedsJack && board::kJackKind == board::JackKind::Extcon) {
+            const char* s = strrchr(board::kJackExtcon, '/');
+            jack = s ? s + 1 : board::kJackExtcon;
+        } else if (board::kPcmNeedsJack && *board::kJackSwitch) {
+            jack = board::kJackSwitch;
+        }
+        fill(out, kDevReserve, n, " keys %zu volcap %d span %d jack %s bt %d\n", sizeof kKeys / sizeof kKeys[0],
+             vol_cap(), -board::kVolumeFloorDb2, jack, board::kBtCleared ? 1 : 0);
+        for (const KeyName& k : kKeys) {
+            const std::string* path = nullptr;
+            if (k.code >= 0)
+                in_.key_node(k.code, path);
+            fill(out, kDevReserve, n, "%s %d %s\n", k.name, k.code, path ? path->c_str() : "-");
+        }
+        return answer(fd, n);
+    }
+    if (!strcmp(w[0], "timing") && c == 1) {
+        if (quiet(now))
+            return say(fd, "err quiet");
+        int hold_ms, hold_long, dbl, key_hold, vol_hold, vol_repeat;
+        Input::timing_ms(hold_ms, hold_long, dbl, key_hold, vol_hold, vol_repeat);
+        fill(out, kDevReserve, n,
+             " timing hold %d holdlong %d double %d keyhold %d volhold %d volrepeat %d ringpair %d period %d\n",
+             hold_ms, hold_long, dbl, key_hold, vol_hold, vol_repeat, board::kRingPairMs, period ? period() : 0);
+        return answer(fd, n);
+    }
     uint32_t epoch = epoch_, after = seq_;
     if (!strcmp(w[0], "events")) {
         if (c != 3 || strcmp(w[1], "after") || !mark(w[2], epoch, after))
@@ -532,20 +962,31 @@ void DevCtl::serve(int fd, const char* text, size_t len, int64_t now)
         if ((int32_t)(after - seq_) > 0)
             return say(fd, "err seq");
         int lost = behind(after);
-        uint32_t s = lost ? after + 1 + (uint32_t)lost : after + 1;
-        fill(out, kDevReserve, n, " events %u lost %d\n", (unsigned)(seq_ - s + 1), lost);
-        for (; (int32_t)(seq_ - s) >= 0; s++)
-            n = rec_line(ring_[s % kDevRing], out, kDevReserve, n);
+        uint32_t s = lost ? after + 1 + (uint32_t)lost : after + 1, e = s;
+        size_t len = n + 32;
+        for (; (int32_t)(seq_ - e) >= 0; e++) {
+            size_t l = rec_line(ring_[e % kDevRing], nullptr, 0, 0);
+            if (len + l + 32 >= kDevReserve)
+                break;
+            len += l;
+        }
+        fill(out, kDevReserve, n, " events %u lost %d\n", (unsigned)(e - s), lost);
+        for (uint32_t i = s; i != e; i++)
+            n = rec_line(ring_[i % kDevRing], out, kDevReserve, n);
+        if (e != s && (int32_t)(e - 1 - told_) > 0)
+            told_ = e - 1;
+        if (e != seq_ + 1)
+            fill(out, kDevReserve, n, "more %08x:%u\n", epoch_, e - 1);
         return answer(fd, n);
     }
     if (!strcmp(w[0], "wait")) {
         if (c != 3 && c != 5)
             return say(fd, "err usage");
         size_t k = 0;
-        while (k <= (size_t)DevRk::Rest && strcmp(w[1], kRkWords[k]))
+        while (k <= (size_t)DevRk::Cut && strcmp(w[1], kRkWords[k]))
             k++;
         long ms = 0;
-        if (k > (size_t)DevRk::Rest || (c == 5 && (strcmp(w[2], "after") || !mark(w[3], epoch, after))) ||
+        if (k > (size_t)DevRk::Cut || (c == 5 && (strcmp(w[2], "after") || !mark(w[3], epoch, after))) ||
             !num(w[c - 1], 1, kDevWaitMaxMs, ms))
             return say(fd, "err usage");
         if (epoch != epoch_)
@@ -557,8 +998,11 @@ void DevCtl::serve(int fd, const char* text, size_t len, int64_t now)
             fill(out, kDevReserve, n, " lost %d\n", lost);
             return answer(fd, n);
         }
-        if (const Rec* r = find(kind, after))
+        if (const Rec* r = find(kind, after)) {
+            if ((int32_t)(r->seq - told_) > 0)
+                told_ = r->seq;
             return answer(fd, rec_line(*r, out, kDevReserve, 0));
+        }
         for (const Wait& x : waits_)
             if (x.fd == fd)
                 return say(fd, "err busy");
@@ -573,11 +1017,399 @@ void DevCtl::serve(int fd, const char* text, size_t len, int64_t now)
     say(fd, "err usage");
 }
 
+void DevCtl::lease_ask(int fd, const char* const* w, size_t c, int64_t now)
+{
+    if (lease_.kind != DevLk::None)
+        return say(fd, "err busy");
+    if (c < 5)
+        return say(fd, "err usage");
+    static const char* const kKinds[] = {"tap", "longpress", "swipe", "fling", "key", "knob"};
+    DevLk kind = DevLk::None;
+    for (int i = 0; i < 6; i++)
+        if (!strcmp(w[1], kKinds[i]))
+            kind = (DevLk)(i + 1);
+    long ms = 0;
+    if (kind == DevLk::None || !num(w[4], 1, kDevWaitMaxMs, ms))
+        return say(fd, "err usage");
+    Lease l;
+    l.kind = kind;
+    snprintf(l.id, sizeof l.id, "%s", w[2]);
+    bool scrob = false, sound = false;
+    for (size_t i = 5; i < c; i++) {
+        long v = 0;
+        if (!strcmp(w[i], "--allow") && i + 1 < c && cls_bit(w[i + 1])) {
+            l.allow |= cls_bit(w[++i]);
+        } else if (!strcmp(w[i], "--hold")) {
+            l.hold = true;
+        } else if (!strcmp(w[i], "--count") && i + 1 < c && num(w[i + 1], 1, 50, v)) {
+            l.count = (int)v;
+            i++;
+        } else if (!strcmp(w[i], "--scrob")) {
+            scrob = true;
+        } else if (!strcmp(w[i], "--sound")) {
+            sound = true;
+        } else {
+            return say(fd, "err usage");
+        }
+    }
+    if (hold && hold())
+        return say(fd, "err hold");
+    if (DevTree::style_on(app_))
+        return say(fd, "err style");
+    if (in_.waking() || cut_on_)
+        return say(fd, "err input-busy");
+    if (seams && seams())
+        return say(fd, "refused seam");
+    int vol = volume ? volume() : -1;
+    if (!flagged("noscrob") && !scrob)
+        return say(fd, "refused scrob");
+    if (!flagged("noaudio") && !(vol == 0 && (flagged("nullsink") || sound)))
+        return say(fd, "refused sound");
+    uint16_t need = 0;
+    const std::string* path = nullptr;
+    int hold_ms, hold_long, dbl, key_hold, vol_hold, vol_repeat;
+    Input::timing_ms(hold_ms, hold_long, dbl, key_hold, vol_hold, vol_repeat);
+    if (key_lease(kind)) {
+        const KeyName* k = key_named(l.id);
+        if (!k || k->code < 0)
+            return say(fd, "err nokey");
+        if ((kind == DevLk::Knob) != (k->ev == Ev::KnobCw || k->ev == Ev::KnobCcw))
+            return say(fd, "err usage");
+        l.code = k->code;
+        l.tap = in_.tap_of(k->code);
+        l.node = in_.key_node(k->code, path);
+        if (l.node < 0 || !path)
+            return say(fd, "err nonode");
+        bool down = false, pending = false;
+        in_.lease_keys(l.node, k->code, now, down, pending);
+        if (down)
+            return say(fd, "err input-busy");
+        if (k->code == board::kKeyPower && ms > hold_ms - 150)
+            need |= kClsPower;
+        if ((k->code == board::kKeyVolUp || k->code == board::kKeyVolDown) && ms > vol_hold - 150)
+            need |= kClsVol;
+        if (l.tap == Ev::VolUp)
+            need |= vol >= vol_cap() ? kClsVol : 0;
+        if (k->ev == Ev::HoldLocked)
+            need |= kClsLock;
+        need |= DevTree::key_cls(app_, (int)l.tap);
+        l.until = now + ms + 100;
+        if (board::kHoldKey >= 0 && k->code == board::kHoldKey) {
+            int f = ::open(path->c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+            uint8_t bits[KEY_MAX / 8 + 1] = {};
+            if (f >= 0 && ioctl(f, EVIOCGKEY(sizeof bits), bits) >= 0)
+                l.keyh = (bits[k->code / 8] >> (k->code % 8)) & 1;
+            if (f >= 0)
+                ::close(f);
+        }
+    } else {
+        DevEl e{};
+        DevOff off;
+        int r = DevTree::find(app_, l.id, e, off);
+        if (r == 2)
+            return say(fd, "refused offscreen");
+        if (r != 1)
+            return say(fd, "err unknown");
+        bool nopress = (e.flags & kElNoPress) != 0;
+        if (nopress && (kind == DevLk::Tap || kind == DevLk::Longpress)) {
+            char t[kDevIdMax + 16];
+            snprintf(t, sizeof t, "err nopress %.*s", (int)scope_len(e.id), e.id);
+            return say(fd, t);
+        }
+        DevEl probe{};
+        l.pan = nopress && !(DevTree::at(app_, e.px, e.py, probe) == 1 && !strcmp(probe.id, e.id));
+        if (e.cls & kClsUnclassed) {
+            char t[kDevIdMax + 20];
+            snprintf(t, sizeof t, "refused unclassed %s", e.id);
+            return say(fd, t);
+        }
+        need = e.cls;
+        if ((kind == DevLk::Swipe || kind == DevLk::Fling) &&
+            (!strncmp(l.id, "vol.", 4) || app_.overlay() == Over::Volume))
+            need |= kClsVol;
+        char* end = nullptr;
+        unsigned long long sig = strtoull(w[3], &end, 16);
+        if (!*w[3] || *end || sig != DevTree::sig(app_))
+            return say(fd, "refused sig");
+        l.sig = sig;
+        l.node = in_.touch_node(path);
+        if (l.node < 0 || !path)
+            return say(fd, "err nonode");
+        l.slot = in_.touch_mt_b() ? in_.touch_slots() - 1 : -1;
+        l.until = now + ms + 1000;
+    }
+    if (need & ~l.allow) {
+        char t[128] = "refused ";
+        cls_text((uint16_t)(need & ~l.allow), t + 8, sizeof t - 8);
+        return say(fd, t);
+    }
+    snprintf(l.path, sizeof l.path, "%s", path->c_str());
+    l.at = now;
+    l.fd = fd;
+    lease_ = l;
+    lease_file(true);
+    srv_.extend(fd, lease_.until + kDevReqMs);
+    size_t n = head(out_.get(), kDevReserve);
+    fill(out_.get(), kDevReserve, n, " ok %08x:%u node %s %s slot %d code %d until %lld ring %d quiet %d\n", epoch_,
+         seq_, lease_.path, key_lease(kind) ? "key" : (lease_.slot >= 0 ? "mt-b" : "mt-a"), lease_.slot, lease_.code,
+         (long long)lease_.until, board::kRingPairMs, quiet(now) ? 1 : 0);
+    answer(fd, n, true);
+}
+
+void DevCtl::refuse(int64_t now, const char* why, const char* id)
+{
+    put(DevRk::Hit, now, 2, mine(id, false), 0, why, shown(id));
+    if (lease_.fd >= 0) {
+        char t[64];
+        snprintf(t, sizeof t, "refused %s", why);
+        say(lease_.fd, t, true);
+    }
+}
+
+void DevCtl::gate(std::vector<Event>& evs, int64_t now)
+{
+    if (!armed_)
+        return;
+    bool live = lease_.kind != DevLk::None && !lease_.dead;
+    size_t k = 0;
+    for (size_t i = 0; i < evs.size(); i++) {
+        const Event& e = evs[i];
+        bool drop = false;
+        if (touch_ev(e.kind)) {
+            if (e.kind == Ev::TouchDown)
+                cut_touch_ = cut_on_;
+            if (cut_touch_) {
+                drop = true;
+                if (e.kind == Ev::TouchUp)
+                    cut_touch_ = false;
+            } else if (live && !key_lease(lease_.kind) && lease_.first && e.kind == Ev::TouchDown) {
+                lease_.first = false;
+                const char* why = nullptr;
+                DevEl el{}, under{};
+                DevOff off;
+                int px = (int)(e.px_x >> kFxBits), py = (int)(e.px_y >> kFxBits);
+                int got = e.px_x == kNoPx ? 0 : DevTree::at(app_, e.px_x, e.px_y, under);
+                if (DevTree::sig(app_) != lease_.sig)
+                    why = "sig";
+                else if (!lease_.pan && (got != 1 || strcmp(under.id, lease_.id)))
+                    why = "other";
+                else if (lease_.pan && DevTree::find(app_, lease_.id, el, off) != 1)
+                    why = "gone";
+                else if (lease_.pan && (e.px_x == kNoPx || px < el.rect.x0 || px >= el.rect.x1 || py < el.rect.y0 ||
+                                        py >= el.rect.y1))
+                    why = "miss";
+                else if (lease_.pan && (got < 0 || (got == 1 && (under.cls & ~lease_.allow))))
+                    why = "other";
+                else if ((lease_.kind == DevLk::Swipe || lease_.kind == DevLk::Fling) &&
+                         app_.overlay() == Over::Volume && !(lease_.allow & kClsVol))
+                    why = "vol";
+                if (why) {
+                    drop = cut_touch_ = true;
+                    lease_dead("refused");
+                    refuse(now, why, strcmp(why, "other") ? lease_.id : got == 1 ? under.id : "none");
+                } else {
+                    lease_.down = true;
+                }
+            } else if (live && !key_lease(lease_.kind) && e.kind == Ev::TouchUp) {
+                lease_.down = false;
+            }
+        } else if (!press_end(e.kind) && cut_press_ >= 0 && e.pressed() == cut_press_) {
+            drop = true;
+        } else if (cut_on_ && e.src == Src::Board && !blind_passes(e.kind)) {
+            drop = true;
+            cut_press_ = e.pressed();
+        } else if (!press_end(e.kind) && live && key_lease(lease_.kind) && lease_ev(e) && e.pressed() >= lease_.at &&
+                   e.pressed() <= lease_.until) {
+            lease_.seen = true;
+            const char* why = nullptr;
+            bool vol_up = e.kind == Ev::VolUp;
+            if (hold_ev(e.kind) && !lease_.hold)
+                why = "hold";
+            else if ((e.kind == Ev::PowerHold || e.kind == Ev::PowerHoldShort || e.kind == Ev::PlayHoldLong) &&
+                     !(lease_.allow & kClsPower))
+                why = "power";
+            else if (vol_up && volume && volume() >= vol_cap() && !(lease_.allow & kClsVol))
+                why = "vol";
+            else if ((e.kind == Ev::VolUp || e.kind == Ev::VolDown) && ++lease_.steps > lease_.count && !lease_.hold)
+                why = "repeat";
+            else if (DevTree::key_cls(app_, (int)e.kind) & ~lease_.allow)
+                why = "class";
+            if (why) {
+                drop = true;
+                cut_press_ = e.pressed();
+                refuse(now, why, lease_.id);
+            }
+        }
+        if (!drop)
+            evs[k++] = e;
+    }
+    evs.resize(k);
+    cut_on_ = cut_on_ && cut_fd_ >= 0;
+}
+
+void DevCtl::cut(int64_t now, std::vector<Event>& evs)
+{
+    if (!armed_ || lease_.kind == DevLk::None)
+        return;
+    bool due = lease_.dead;
+    if (!due && DevTree::style_on(app_)) {
+        lease_dead("refused");
+        refuse(now, "style", lease_.id);
+        due = true;
+    }
+    if (!due && now > lease_.until) {
+        bool down = true, pending = false;
+        if (lease_.kind == DevLk::Key) {
+            for (const Event& e : evs)
+                lease_.seen = lease_.seen || (lease_ev(e) && e.pressed() >= lease_.at && e.pressed() <= lease_.until);
+            watch_key(now, down, pending);
+        }
+        due = down || lease_.post < 0;
+    }
+    if (!due)
+        return;
+    last_now_ = now;
+    bool keys = key_lease(lease_.kind);
+    size_t k = 0;
+    for (size_t i = 0; i < evs.size(); i++) {
+        const Event& e = evs[i];
+        bool ours = keys ? lease_ev(e) && !press_end(e.kind) && e.pressed() >= lease_.at : touch_ev(e.kind);
+        if (!ours)
+            evs[k++] = e;
+    }
+    evs.resize(k);
+    if (lease_.node >= 0)
+        in_.lease_cut(lease_.node, now, &evs);
+    for (size_t i = k; i < evs.size(); i++)
+        if (press_end(evs[i].kind))
+            evs[k++] = evs[i];
+    evs.resize(k);
+    if (!keys) {
+        if (lease_.down)
+            app_.touch_lost(now);
+        cut_touch_ = true;
+    }
+    ups(lease_.path, keys ? lease_.code : -1, keys ? -1 : lease_.slot, lease_.keyh);
+    put(DevRk::Cut, now, 0, 0, 0, lease_.dead ? (lease_.why ? lease_.why : "gone") : "deadline", shown(lease_.id));
+    int fd = lease_.fd;
+    lease_file(false);
+    lease_ = Lease{};
+    cut_on_ = true;
+    if (fd >= 0) {
+        say(fd, "cut", true);
+        if (srv_.owns(fd)) {
+            cut_fd_ = fd;
+            srv_.extend(fd, now + kDevReqMs);
+        }
+    }
+}
+
+void DevCtl::ups(const char* path, int code, int slot, int keyh)
+{
+    if (!path || !*path)
+        return;
+    int f = ::open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+    if (f < 0) {
+        fprintf(stderr, "funeos: devctl: %s not opened for the lease cut: %s\n", path, strerror(errno));
+        return;
+    }
+    input_event ev[8];
+    int n = 0;
+    auto add = [&](int type, int c, int value) {
+        ev[n] = input_event{};
+        ev[n].type = (uint16_t)type;
+        ev[n].code = (uint16_t)c;
+        ev[n].value = value;
+        n++;
+    };
+    uint8_t bits[KEY_MAX / 8 + 1] = {};
+    bool got = ioctl(f, EVIOCGKEY(sizeof bits), bits) >= 0;
+    auto down = [&](int c) { return got && c >= 0 && c <= KEY_MAX && ((bits[c / 8] >> (c % 8)) & 1); };
+    if (code >= 0) {
+        if (down(code))
+            add(EV_KEY, code, 0);
+    } else if (slot >= 0) {
+        struct {
+            uint32_t code;
+            int32_t v[kTouchSlots];
+        } r{};
+        r.code = ABS_MT_TRACKING_ID;
+        for (int32_t& v : r.v)
+            v = -1;
+        if (ioctl(f, EVIOCGMTSLOTS(sizeof r), &r) == 0 && slot < kTouchSlots) {
+            bool other = false;
+            for (int s = 0; s < kTouchSlots; s++)
+                other = other || (s != slot && r.v[s] != -1);
+            if (r.v[slot] != -1) {
+                add(EV_ABS, ABS_MT_SLOT, slot);
+                add(EV_ABS, ABS_MT_TRACKING_ID, -1);
+            }
+            if (!other && down(BTN_TOUCH))
+                add(EV_KEY, BTN_TOUCH, 0);
+        }
+    } else if (down(BTN_TOUCH)) {
+        add(EV_KEY, BTN_TOUCH, 0);
+        add(EV_SYN, SYN_MT_REPORT, 0);
+    }
+    if (keyh >= 0 && board::kHoldKey >= 0 && got && down(board::kHoldKey) != (keyh == 1))
+        add(EV_KEY, board::kHoldKey, keyh);
+    if (n) {
+        add(EV_SYN, SYN_REPORT, 0);
+        if (write(f, ev, sizeof ev[0] * (size_t)n) != (ssize_t)(sizeof ev[0] * (size_t)n))
+            fprintf(stderr, "funeos: devctl: %s lease cut write: %s\n", path, strerror(errno));
+    }
+    ::close(f);
+}
+
+void DevCtl::lease_file(bool on)
+{
+    if (!on) {
+        if (unlink(lease_path_.c_str()) != 0 && errno != ENOENT)
+            fprintf(stderr, "funeos: devctl: %s not removed: %s\n", lease_path_.c_str(), strerror(errno));
+        return;
+    }
+    char t[kDevPathMax + 64];
+    int len = snprintf(t, sizeof t, "node %s code %d slot %d keyh %d\n", lease_.path,
+                       key_lease(lease_.kind) ? lease_.code : -1, key_lease(lease_.kind) ? -1 : lease_.slot, lease_.keyh);
+    int f = ::open(lease_path_.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (f < 0 || write(f, t, (size_t)len) != len)
+        fprintf(stderr, "funeos: devctl: %s not written: %s\n", lease_path_.c_str(), strerror(errno));
+    if (f >= 0)
+        ::close(f);
+}
+
+void DevCtl::found_lease()
+{
+    int f = ::open(lease_path_.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (f < 0)
+        return;
+    char t[kDevPathMax + 64] = {};
+    ssize_t n = ::read(f, t, sizeof t - 1);
+    ::close(f);
+    char path[kDevPathMax] = {};
+    int code = -1, slot = -1, keyh = -1;
+    struct stat st;
+    if (n > 0 && sscanf(t, "node %63s code %d slot %d keyh %d", path, &code, &slot, &keyh) == 4 &&
+        !strncmp(path, "/dev/input/", 11) && !strstr(path, "..") && lstat(path, &st) == 0 && S_ISCHR(st.st_mode))
+        ups(path, code, slot, keyh);
+    if (unlink(lease_path_.c_str()) != 0)
+        fprintf(stderr, "funeos: devctl: %s not removed: %s\n", lease_path_.c_str(), strerror(errno));
+}
+
 void DevCtl::expire(int64_t now)
 {
     if (!armed_)
         return;
     srv_.expire(now, [&](int fd) {
+        if (fd == cut_fd_) {
+            cut_fd_ = -1;
+            return;
+        }
+        if (fd == lease_.fd) {
+            lease_.fd = -1;
+            lease_dead("gone");
+            return;
+        }
         for (const Wait& w : waits_)
             if (w.fd == fd)
                 return say(fd, "timeout");
@@ -591,6 +1423,11 @@ int64_t DevCtl::next_at() const
     int64_t t = srv_.next_at();
     if (quiet_until_ >= 0 && (t < 0 || quiet_until_ < t))
         t = quiet_until_;
+    if (lease_.kind != DevLk::None) {
+        int64_t d = lease_.dead ? last_now_ : (lease_.post >= 0 ? lease_.post : lease_.until) + 1;
+        if (t < 0 || d < t)
+            t = d;
+    }
     return t;
 }
 

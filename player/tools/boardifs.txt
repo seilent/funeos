@@ -1,4 +1,4 @@
-app/devctl.cpp 1 warn
+app/devctl.cpp 2 warn
 app/main.cpp 75 warn
 app/stats.h 1 warn
 audio/src/prefetch.h 2 warn
@@ -19,6 +19,8 @@ tools/fbmsg.cpp 2 warn
 tools/generic.cpp 3 warn
 ui/app.cpp 11 warn
 ui/app.h 6 warn
+ui/devclass.cpp 3 warn
+ui/devtree.cpp 2 warn
 ui/settings.cpp 4 warn
 ui/settings.h 4 warn
 ui/tokens.h 7 warn

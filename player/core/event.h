@@ -87,6 +87,41 @@ inline bool blind_passes(Ev k)
     return press_end(k) || k == Ev::TouchUp || k == Ev::PadUp || k == Ev::VolUpHold || k == Ev::VolDownHold;
 }
 
+inline Ev key_of(Ev k)
+{
+    switch (k) {
+    case Ev::PrevHold:
+    case Ev::PrevHoldEnd:
+        return Ev::Prev;
+    case Ev::NextHold:
+    case Ev::NextHoldEnd:
+        return Ev::Next;
+    case Ev::PlayHold:
+    case Ev::PlayHoldLong:
+    case Ev::PlayDouble:
+    case Ev::SelectDown:
+    case Ev::SelectUp:
+        return Ev::Play;
+    case Ev::VolUpHold:
+    case Ev::VolUpRelease:
+        return Ev::VolUp;
+    case Ev::VolDownHold:
+    case Ev::VolDownRelease:
+        return Ev::VolDown;
+    case Ev::PowerHold:
+    case Ev::PowerDouble:
+    case Ev::PowerHoldShort:
+    case Ev::PowerHoldShortEnd:
+        return Ev::PowerTap;
+    case Ev::RemoteRewEnd:
+        return Ev::RemoteRew;
+    case Ev::RemoteFfEnd:
+        return Ev::RemoteFf;
+    default:
+        return k;
+    }
+}
+
 inline Event std_event(Event e)
 {
     e.ppu = tok::u;

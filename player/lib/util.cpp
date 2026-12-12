@@ -87,25 +87,6 @@ uint32_t utf8_next(const char*& s, const char* end)
     return c;
 }
 
-void utf8_put(std::string& out, uint32_t c)
-{
-    if (c < 0x80) {
-        out += (char)c;
-    } else if (c < 0x800) {
-        out += (char)(0xC0 | c >> 6);
-        out += (char)(0x80 | (c & 0x3F));
-    } else if (c < 0x10000) {
-        out += (char)(0xE0 | c >> 12);
-        out += (char)(0x80 | (c >> 6 & 0x3F));
-        out += (char)(0x80 | (c & 0x3F));
-    } else {
-        out += (char)(0xF0 | c >> 18);
-        out += (char)(0x80 | (c >> 12 & 0x3F));
-        out += (char)(0x80 | (c >> 6 & 0x3F));
-        out += (char)(0x80 | (c & 0x3F));
-    }
-}
-
 std::string latin1_to_utf8(const char* s, size_t n)
 {
     std::string out;

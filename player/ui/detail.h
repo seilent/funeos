@@ -238,6 +238,10 @@ public:
         return {};
     }
     virtual bool pressed_item() const { return touch_list_ && pane().pressed_row() >= 0; }
+#if FD_DEVCTL
+    bool touch_held() const { return touch_down_; }
+    fx touch_down_y() const { return touch_y_; }
+#endif
     virtual void cancel_touch()
     {
         touch_list_ = touch_down_ = false;

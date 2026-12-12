@@ -894,6 +894,61 @@ public:
     int64_t press_due(int64_t now) const;
     static constexpr int kBackPress = 3;
     static constexpr int kMarkPress = 4;
+#if FD_DEVCTL
+    int ring_at(fx x, fx y) const { return ring_hit(x, y); }
+    bool book_shown() const { return book_rings(); }
+    bool phone_rings() const { return phone_shown(); }
+    bool ring_area(int i, fx& x0, fx& y0, fx& x1, fx& y1) const
+    {
+        const NpLay l = np_lay();
+        const fx* r = l.ring_x;
+        if (i < 0 || i > 2 || !ring_shown(i))
+            return false;
+        fx lo = r[0] - (r[1] - r[0]) / 2, hi = r[2] + (r[2] - r[1]) / 2, a = (r[0] + r[1]) / 2, b = (r[1] + r[2]) / 2;
+        x0 = i == 0 ? lo : i == 1 ? a : b;
+        x1 = i == 0 ? a : i == 1 ? b : hi;
+        y0 = title_bottom();
+        y1 = 2 * ring_y() - y0;
+        if (bottom_band_)
+            y1 = std::min(y1, tok::canvasH - tok::gesture_bottom);
+        return x0 < x1 && y0 < y1;
+    }
+    bool mark_area(int64_t now, fx& x0, fx& y0, fx& x1, fx& y1) const
+    {
+        if (!mark_live_ || !(slide_held(now) ? held_mark_ : mark_shown()))
+            return false;
+        fx half = tok::npMarkHit / 2, my = kMarkY + np_lay().mark_art * art_du();
+        x0 = std::max(kMarkX - half, np_lay().art_x + np_lay().art);
+        x1 = std::min(kMarkX + half, tok::canvasW);
+        y0 = my - half;
+        y1 = my + half;
+        return x0 < x1;
+    }
+    void art_area(fx& x0, fx& y0, fx& x1, fx& y1) const
+    {
+        x0 = np_lay().art_x;
+        x1 = x0 + np_lay().art;
+        y0 = np_lay().art_top + art_du();
+        y1 = y0 + np_lay().art;
+    }
+    void title_area(fx& x0, fx& y0, fx& x1, fx& y1) const
+    {
+        x0 = np_lay().text_x;
+        x1 = tok::canvasW - tok::edge;
+        y0 = np_lay().title_y - fx_mul(tok::capHeight, tok::type_npViewTitle_size);
+        y1 = title_bottom();
+    }
+    bool seek_area(fx& x0, fx& y0, fx& x1, fx& y1) const
+    {
+        if (lyrics_shown() || (variant_ && !web_src_) || !player_ || shown_.track == kNone || shown_.dur == 0)
+            return false;
+        x0 = np_lay().seek_x0;
+        x1 = np_lay().seek_x1;
+        y0 = np_lay().progress_y + art_du();
+        y1 = np_lay().seek_bottom;
+        return true;
+    }
+#endif
     static constexpr Role kArtistRole{tok::type_npViewArtist_size, weight_of(tok::type_npViewArtist_style),
                                       case_of(tok::type_npViewArtist_case), tok::type_npViewArtist_alpha, tok::tracking};
     static constexpr Role kAlbumRole{tok::type_npViewAlbum_size, weight_of(tok::type_npViewAlbum_style),

@@ -440,6 +440,36 @@ int ListView::col_at(fx x) const
     return -1;
 }
 
+fx ListView::hit_h(int row, bool& box, bool& line)
+{
+    box = box_row && row == 0;
+    line = !box && !cell_x.empty() && m_->cells(row) == 1 && slot(row).kind != Row::Grid;
+    return box ? box_h : line ? sz().rowHeight : cell_h;
+}
+
+int ListView::hit(fx x, fx y, int& col, bool& ring)
+{
+    int n = m_ ? m_->count() : 0;
+    if ((pos64)y < (pos64)top_ - lift() || y >= bottom_ || n == 0)
+        return -1;
+    pos64 c = (pos64)(y - top_) + scroll_.pos_in();
+    int r = (int)(c / pitch_);
+    if (r >= n)
+        return -1;
+    bool box, line;
+    fx h = hit_h(r, box, line);
+    col = box || line ? 0 : col_at(x);
+    if (col < 0 || col >= m_->cells(r) || (h && c - (pos64)r * pitch_ >= h) || (box && (x < box_l || x >= box_r)))
+        return -1;
+    const Row& at = slot(r);
+    ring = at.collection && at.ring && std::abs((int64_t)x - tok::rowPlayRingX) * 2 <= tok::rowPlayRing;
+    if (ring_r > 0) {
+        int64_t dx = px(x) - ring_x, dy = px(y) - row_px(r) - ring_y;
+        ring = ring || dx * dx + dy * dy <= (int64_t)ring_r * ring_r;
+    }
+    return r;
+}
+
 void ListView::press(fx x, fx y, int64_t at, int64_t now)
 {
     bool flung = scroll_.flinging();
@@ -455,27 +485,16 @@ void ListView::press(fx x, fx y, int64_t at, int64_t now)
     vel_.clear();
     vel_.add(at, y);
     down_row_ = was_row_ = -1;
-    int n = m_ ? m_->count() : 0;
-    if (caught || (pos64)y < (pos64)top_ - lift() || y >= bottom_ || n == 0)
+    if (caught)
         return;
-    pos64 c = (pos64)(y - top_) + scroll_.pos_in();
-    int r = (int)(c / pitch_);
-    if (r >= n)
-        return;
-    bool box = box_row && r == 0;
-    bool line = !box && !cell_x.empty() && m_->cells(r) == 1 && slot(r).kind != Row::Grid;
-    int col = box || line ? 0 : col_at(x);
-    fx h = box ? box_h : line ? sz().rowHeight : cell_h;
-    if (col < 0 || col >= m_->cells(r) || (h && c - (pos64)r * pitch_ >= h) || (box && (x < box_l || x >= box_r)))
+    int col = 0;
+    bool ring = false;
+    int r = hit(x, y, col, ring);
+    if (r < 0)
         return;
     down_row_ = r;
     down_col_ = col;
-    const Row& hit = slot(r);
-    ring_down_ = hit.collection && hit.ring && std::abs((int64_t)x - tok::rowPlayRingX) * 2 <= tok::rowPlayRing;
-    if (ring_r > 0) {
-        int64_t dx = px(x) - ring_x, dy = px(y) - row_px(r) - ring_y;
-        ring_down_ = ring_down_ || dx * dx + dy * dy <= (int64_t)ring_r * ring_r;
-    }
+    ring_down_ = ring;
     int wr = row_, wc = col_;
     set_focus(r, col, now, true);
     was_row_ = wr;

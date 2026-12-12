@@ -143,6 +143,9 @@ public:
     bool tile_moving(int64_t now) const;
     bool pressed() const { return down_; }
     bool pressed_tile() const { return down_ && !drag_ && down_tile_ >= 0; }
+#if FD_DEVCTL
+    int down_tile() const { return pressed_tile() ? down_tile_ : -1; }
+#endif
     Rect press_damage() const;
     int frame_reach() const;
     bool retrying() const { return retry_; }

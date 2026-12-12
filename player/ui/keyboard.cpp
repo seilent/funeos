@@ -51,13 +51,27 @@ struct QSlot {
     int code, row, at, span;
 };
 
-const char* const kQRows[3][3] = {{"qwertyuiop", "asdfghjkl", "zxcvbnm"},
-                                  {"1234567890", ".,?!@-_/\"", "#$%&'()"},
-                                  {"1234567890", "*+:;<=>[\\", "]^`{|}~"}};
+constexpr const char* kQRows[3][3] = {{"qwertyuiop", "asdfghjkl", "zxcvbnm"},
+                                      {"1234567890", ".,?!@-_/\"", "#$%&'()"},
+                                      {"1234567890", "*+:;<=>[\\", "]^`{|}~"}};
 const QSlot kQRow4[] = {{Keyboard::Symbols, 3, 0, 4}, {Keyboard::Cancel, 3, 4, 4}, {Keyboard::Space, 3, 8, 8},
                         {Keyboard::Done, 3, 16, 4}};
 const QSlot kQRow4Kana[] = {{Keyboard::Symbols, 3, 0, 3}, {Keyboard::Kana, 3, 3, 3}, {Keyboard::Cancel, 3, 6, 4},
                             {Keyboard::Space, 3, 10, 6}, {Keyboard::Done, 3, 16, 4}};
+
+constexpr size_t qwerty_most()
+{
+    size_t most = 0;
+    for (const auto& set : kQRows) {
+        size_t n = 2;
+        for (const char* row : set)
+            for (int i = 0; row[i]; i++)
+                n++;
+        most = std::max(most, n);
+    }
+    return most + std::max(sizeof kQRow4 / sizeof *kQRow4, sizeof kQRow4Kana / sizeof *kQRow4Kana);
+}
+static_assert(qwerty_most() <= Keyboard::kKeysMax, "the qwerty slots fit the key buffer");
 
 int qwerty_set(int page) { return page == KbSymbols ? 1 : page == KbSymbols2 ? 2 : 0; }
 
@@ -102,20 +116,36 @@ void border(Canvas& c, Rect t, int bw, uint32_t rgb, int a)
     c.blend({t.x1 - bw, t.y0 + bw, t.x1, t.y1 - bw}, rgb, a);
 }
 
+constexpr int kSlotsMax = 16;
+static_assert(sizeof kSlots / sizeof *kSlots <= kSlotsMax, "the letter slots fit the slot buffer");
+static_assert(kSlotsMax <= Keyboard::kKeysMax, "every slot fits the key buffer");
+
+int slots_into(bool number, const std::string& extras, Slot* out)
+{
+    int n = 0;
+    if (!number) {
+        for (const Slot& s : kSlots)
+            out[n++] = s;
+        return n;
+    }
+    int minus = extras.find('-') != std::string::npos, point = extras.find('.') != std::string::npos;
+    const Slot pad[] = {{1, 0, 0, 1}, {2, 1, 0, 1}, {3, 2, 0, 1}, {Keyboard::Delete, 3, 0, 1},
+                        {4, 0, 1, 1}, {5, 1, 1, 1}, {6, 2, 1, 1}, {Keyboard::Cancel, 3, 1, 1},
+                        {7, 0, 2, 1}, {8, 1, 2, 1}, {9, 2, 2, 1}, {Keyboard::Done, 3, 2, 2}};
+    for (const Slot& s : pad)
+        out[n++] = s;
+    if (minus)
+        out[n++] = {Keyboard::Minus, 0, 3, 1};
+    out[n++] = {0, minus, 3, 1, 3 - minus - point};
+    if (point)
+        out[n++] = {Keyboard::Point, 2, 3, 1};
+    return n;
+}
+
 std::vector<Slot> slots_of(bool number, const std::string& extras)
 {
-    if (!number)
-        return std::vector<Slot>(std::begin(kSlots), std::end(kSlots));
-    int minus = extras.find('-') != std::string::npos, point = extras.find('.') != std::string::npos;
-    std::vector<Slot> slots = {{1, 0, 0, 1}, {2, 1, 0, 1}, {3, 2, 0, 1}, {Keyboard::Delete, 3, 0, 1},
-                               {4, 0, 1, 1}, {5, 1, 1, 1}, {6, 2, 1, 1}, {Keyboard::Cancel, 3, 1, 1},
-                               {7, 0, 2, 1}, {8, 1, 2, 1}, {9, 2, 2, 1}, {Keyboard::Done, 3, 2, 2}};
-    if (minus)
-        slots.push_back({Keyboard::Minus, 0, 3, 1});
-    slots.push_back({0, minus, 3, 1, 3 - minus - point});
-    if (point)
-        slots.push_back({Keyboard::Point, 2, 3, 1});
-    return slots;
+    Slot s[kSlotsMax];
+    return std::vector<Slot>(s, s + slots_into(number, extras, s));
 }
 
 Rect px_rect(const Keyboard::Key& k) { return {px(k.x), px(k.y), px(k.x + k.w), px(k.y + k.h)}; }
@@ -545,16 +575,27 @@ template <class F> void Keyboard::each_key(F&& f) const
             put(sl);
         return;
     }
-    for (const Slot& sl : slots_of(true, req_.extras))
-        put(sl);
+    Slot s[kSlotsMax];
+    int ns = slots_into(true, req_.extras, s);
+    for (int i = 0; i < ns; i++)
+        put(s[i]);
 }
 
 std::vector<Keyboard::Key> Keyboard::keys() const
 {
+    Key k[kKeysMax];
+    return std::vector<Key>(k, k + keys_into(k, kKeysMax));
+}
+
+int Keyboard::keys_into(Key* out, int cap) const
+{
     Scope scope(Fit::Kept, "kbd");
-    std::vector<Key> out;
-    each_key([&](const Key& k) { out.push_back(k); });
-    return out;
+    int n = 0;
+    each_key([&](const Key& k) {
+        if (n < cap)
+            out[n++] = k;
+    });
+    return n;
 }
 
 void Keyboard::qwerty_rows()
@@ -669,9 +710,11 @@ int Keyboard::hit(fx x, fx y) const
             if (cell(qkeys_[i]))
                 return qkeys_[i].code;
     } else {
-        for (const Key& k : keys())
-            if (cell(k))
-                return k.code;
+        Key ks[kKeysMax];
+        int n = keys_into(ks, kKeysMax);
+        for (int i = 0; i < n; i++)
+            if (cell(ks[i]))
+                return ks[i].code;
     }
     if (password() && inside(toggle_key(), x, y))
         return Toggle;
@@ -1277,40 +1320,57 @@ bool Keyboard::tick(int64_t now)
 
 std::string Keyboard::label(int code) const
 {
-    if (code >= 0 && code <= 9 && number())
-        return std::string(1, (char)('0' + code));
-    if (code >= 0 && code <= 9 && kana())
-        return kKana[code][0];
-    if (code >= 0 && code <= 9) {
-        std::string s = symbols() ? kSymbols[code] : kLetters[code];
+    char b[kLabelMax];
+    size_t n = label_into(code, b, sizeof b);
+    return std::string(b, n);
+}
+
+size_t Keyboard::label_into(int code, char* out, size_t cap) const
+{
+    size_t n = 0;
+    auto put = [&](char ch) {
+        if (n + 1 < cap)
+            out[n++] = ch;
+    };
+    auto add = [&](const char* s) {
+        while (*s)
+            put(*s++);
+    };
+    if (code >= 0 && code <= 9 && number()) {
+        put((char)('0' + code));
+    } else if (code >= 0 && code <= 9 && kana()) {
+        add(kKana[code][0]);
+    } else if (code >= 0 && code <= 9) {
         bool spaced = symbols() || code <= 1;
-        std::string out;
-        for (char ch : s) {
-            if (spaced && !out.empty())
-                out += ' ';
-            out += shift_ && !symbols() && letter((unsigned char)ch) ? (char)(ch - 'a' + 'A') : ch;
+        for (const char* s = symbols() ? kSymbols[code] : kLetters[code]; *s; s++) {
+            if (spaced && n)
+                put(' ');
+            put(shift_ && !symbols() && letter((unsigned char)*s) ? (char)(*s - 'a' + 'A') : *s);
         }
-        return out;
-    }
-    if (code >= kChar) {
+    } else if (code >= kChar) {
         uint32_t c = (uint32_t)(code - kChar);
-        return std::string(1, (char)(shift_ && letter(c) ? c - 'a' + 'A' : c));
+        put((char)(shift_ && letter(c) ? c - 'a' + 'A' : c));
+    } else if (code == Kana) {
+        add("かな");
+    } else if (code == SymPage) {
+        add(page_ == KbSymbols ? "#+=" : "123");
+    } else if (code == Symbols && qwerty()) {
+        add(page_ == KbLetters ? "123" : "abc");
+    } else if (code == Shift) {
+        add(kana() ? "゛゜小" : shift_ ? "SHIFT" : "shift");
+    } else if (code == Symbols) {
+        add(page_ == KbLetters ? (page_pair() ? "#+=" : "かな") : page_ == KbKana ? "#+=" : "abc");
+    } else {
+        add(code == Delete  ? "delete"
+            : code == Space ? "space"
+            : code == Done  ? "done"
+            : code == Minus ? "-"
+            : code == Point ? "."
+                            : "cancel");
     }
-    if (code == Kana)
-        return "かな";
-    if (code == SymPage)
-        return page_ == KbSymbols ? "#+=" : "123";
-    if (code == Symbols && qwerty())
-        return page_ == KbLetters ? "123" : "abc";
-    return code == Shift && kana() ? "゛゜小"
-           : code == Shift         ? (shift_ ? "SHIFT" : "shift")
-           : code == Symbols       ? (page_ == KbLetters ? (page_pair() ? "#+=" : "かな") : page_ == KbKana ? "#+=" : "abc")
-           : code == Delete  ? "delete"
-           : code == Space   ? "space"
-           : code == Done    ? "done"
-           : code == Minus   ? "-"
-           : code == Point   ? "."
-                             : "cancel";
+    if (cap)
+        out[n] = 0;
+    return n;
 }
 
 void Keyboard::draw_key(Canvas& c, Fonts& f, const Key& k, bool bare)

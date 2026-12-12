@@ -69,6 +69,15 @@ public:
     bool all_up() const;
 #if FD_DEVCTL
     bool release_all(int64_t ms, std::vector<Event>& out);
+    const TouchCal& touch_cal_now() const { return cal_; }
+    bool touch_mt_b() const { return slots_ > 1; }
+    int touch_slots() const { return slots_; }
+    int touch_node(const std::string*& path) const;
+    int key_node(int code, const std::string*& path) const;
+    Ev tap_of(int code) const;
+    void lease_keys(int fd, int code, int64_t since, bool& down, bool& pending) const;
+    void lease_cut(int fd, int64_t ms, std::vector<Event>* out);
+    static void timing_ms(int& hold, int& hold_long, int& dbl, int& key_hold, int& vol_hold, int& vol_repeat);
 #endif
     bool hold_pos() const { return hold_key(); }
     bool waking() const { return waking_; }
@@ -199,5 +208,8 @@ const char* touch_seed(PadIoctl io, int fd, int& x, int& y);
 bool key_bits(PadIoctl io, int fd, std::vector<int>& codes);
 void touch_to_px(const TouchCal& cal, int rx, int ry, fx& x, fx& y);
 void touch_to_u(const TouchCal& cal, int rx, int ry, fx& x, fx& y);
+#if FD_DEVCTL
+void touch_from_px(const TouchCal& cal, fx x, fx y, int& rx, int& ry);
+#endif
 
 }

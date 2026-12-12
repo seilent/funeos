@@ -223,6 +223,8 @@ lib gfx/wayland.cpp hosted
 lib gfx/hostpresent.cpp hosted
 lib app/ctl.cpp hosted|devctl
 lib app/devctl.cpp devctl
+lib ui/devtree.cpp devctl
+lib ui/devclass.cpp devctl
 lib app/keep.cpp hosted
 lib app/hostflow.cpp hosted
 lib @net_src net

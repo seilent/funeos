@@ -15846,9 +15846,12 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     walk.will_play = [&player] { return player.will_play(); };
     walk.book_queue = [&player] { return player.book_queue(); };
     walk.percent = [&player] { return player.percent(); };
-    DevCtl devctl(app, dirs.run, dev_dir);
+    DevCtl devctl(app, in, dirs.run, dev_dir);
     devctl.playing = [&player] { return player.playing(); };
-    devctl.hold = [&app] { return app.switch_held(); };
+    devctl.volume = [&player] { return player.volume(); };
+    devctl.period = [&p] { return p.period_ms(); };
+    devctl.seams = [&] { return walk.live || drag.live || next_step < script.size() || cycles > 0; };
+    devctl.hold = [&app] { return app.hold_lock(app.switch_held()) != 0; };
     if (devctl.flag())
         watch(devctl.fd());
     bool film_was = false;
@@ -17491,6 +17494,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         remote_sw.set(app.prefs().remote);
         bool ps = prof::src_begin(prof::Input);
 #if FD_DEVCTL
+        devctl.cut(nms, evs);
+#endif
+#if FD_DEVCTL
         size_t ticked = evs.size();
 #endif
         in.tick(nms, evs);
@@ -17581,8 +17587,18 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             for (const Event& e : evs)
                 if (e.kind == Ev::PowerHold)
                     app.undo_lyrics_hold(e.ms);
+#if FD_DEVCTL
+            size_t had = evs.size();
+#endif
             dropped += drop_presses(evs);
+#if FD_DEVCTL
+            if (evs.size() < had)
+                devctl.blind(nms);
+#endif
         }
+#endif
+#if FD_DEVCTL
+        devctl.gate(evs, nms);
 #endif
         boost_keys(boost, evs, nms);
         bool input_pass = board::kBoostMotionOnly && !evs.empty();
@@ -17594,11 +17610,17 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         for (const Event& e : evs) {
             int64_t t = e.ns >= 0 ? e.ns : e.ms * 1000000;
             input_ns = input_ns < 0 ? t : std::min(input_ns, t);
+#if FD_DEVCTL
+            if (e.kind == Ev::TouchUp)
+                devctl.hit(false, nms, frames_drawn);
+#endif
             if (e.kind == Ev::MediaPlay || e.kind == Ev::MediaPause)
                 app.media_key(e, nms);
             else
                 app.event(e, nms);
 #if FD_DEVCTL
+            if (e.kind == Ev::TouchDown)
+                devctl.hit(true, nms, frames_drawn);
             devctl.key(e, nms, frames_drawn);
 #endif
         }

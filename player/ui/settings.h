@@ -472,6 +472,23 @@ public:
     const PressGlow& glow() const { return glow_; }
     int bands(int* y, int max) const;
     int touch_row(fx y) const;
+#if FD_DEVCTL
+    int hit_row(fx y) const
+    {
+        return y >= tok::page_contentTop ? row_at((pos64)(y - tok::page_contentTop) + scroll_.pos_in()) : -1;
+    }
+    bool rect_of(int i, pos64& y0, pos64& y1) const
+    {
+        if (i < 0 || i >= (int)rows_.size())
+            return false;
+        pos64 at = (pos64)tok::page_contentTop - scroll_.pos_in();
+        y0 = at + tops_[(size_t)i];
+        y1 = at + ((size_t)i + 1 < tops_.size() ? tops_[(size_t)i + 1] : content_h_);
+        return true;
+    }
+    const std::string& row_title(int i) const { return rows_[(size_t)i].title; }
+    const std::string& row_svc(int i) const { return rows_[(size_t)i].svc; }
+#endif
     int hide_row = -1, hide_whole = -1;
     DrawMark draw_mark() const { return {thumb_, fade_, drawn_at_, 0, drawn_off_, -1, dirty_, retry_}; }
     void set_draw_mark(const DrawMark& m)

@@ -130,7 +130,23 @@ public:
     bool secret_text() const { return secret_request(req_); }
     static bool secret_request(const KbRequest& r) { return r.kind == KbKind::Password || r.target == KbTarget::BtPin; }
 
+    static constexpr int kKeysMax = 33;
+    static constexpr size_t kLabelMax = 32;
     std::vector<Key> keys() const;
+    int keys_into(Key* out, int cap) const;
+    size_t label_into(int code, char* out, size_t cap) const;
+#if FD_DEVCTL
+    int down_code() const { return down_; }
+    int hit_at(fx x, fx y) const { return hit(x, y); }
+    fx hit_margin() const { return qwerty() ? tok::qpGutter / 2 : 0; }
+    bool toggle_of(Key& k) const
+    {
+        if (!password())
+            return false;
+        k = toggle_key();
+        return true;
+    }
+#endif
     void set_bottom(fx b, fx at);
     bool center(int code, fx& x, fx& y) const;
     int hit(fx x, fx y) const;
@@ -233,7 +249,7 @@ private:
     int64_t shift_at_ = -1;
     std::vector<int> order_;
     int focus_ = 0;
-    static constexpr int kQKeys = 33;
+    static constexpr int kQKeys = kKeysMax;
     Key qkeys_[kQKeys] = {};
     int qkeys_n_ = 0;
     Fan fan_ = FanOff;

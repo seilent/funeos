@@ -22,6 +22,10 @@ struct SearchTerm {
 };
 
 std::string search_fold(std::string_view s);
+#if FD_DEVCTL
+constexpr size_t kFoldMax = 256;
+size_t search_fold_to(std::string_view s, char* out, size_t cap);
+#endif
 std::string romaji_kana(std::string_view word);
 std::vector<SearchTerm> search_terms(std::string_view query);
 bool search_match(std::string_view text, std::string_view word);

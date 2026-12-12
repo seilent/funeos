@@ -164,7 +164,7 @@ PY
             "$venv/bin/pip" install -q --require-hashes --no-deps --only-binary :all: -r "$v2e"; } ||
             die "the kallsyms venv $venv did not install from $v2e"
     fi
-    "$venv/bin/kallsyms-finder" "$st/Image" 2> "$st/kallsyms.err" |
+    "$venv/bin/python3" "$venv/bin/kallsyms-finder" "$st/Image" 2> "$st/kallsyms.err" |
         sed -nE 's/^ *([0-9a-fA-F]{8,16} [A-Za-z] [^ ]+) *$/\1/p' > "$st/kallsyms" ||
         die "kallsyms-finder failed on $st/Image, $st/kallsyms.err"
     (( $(grep -c ' __ksymtab_' "$st/kallsyms") > 1000 )) || die "kallsyms-finder found too few exports in $st/Image"

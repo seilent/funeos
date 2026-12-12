@@ -456,6 +456,12 @@ Rect NowPlaying::art_rect() const
     return {ax, ay, ax + side, ay + side};
 }
 
+int NowPlaying::art_row_y() const
+{
+    Scope scope(Fit::Kept, "np");
+    return held_view_.on && held_view_.land ? held_view_.rest.art_y : px(tok::npArtTop) + art_dy();
+}
+
 const Image* NowPlaying::art_shown()
 {
     Scope scope(Fit::Kept, "np");
@@ -632,7 +638,8 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t) const
     k.ticks = mix(k.ticks, (uint64_t)(uint32_t)s.y * 4 + (s.on ? 2 : 0) + (s.wide ? 1 : 0));
     k.art = mix(mix(tiles_.rev(), k.view == 2 ? art_gen_ : 0), at(art_ramping(t)));
     k.art = mix(k.art, hv && hv->rest.glyph);
-    k.art = mix(mix(k.art, at(sliding)), art_blank());
+    k.art = mix(k.art, art_blank());
+    k.slide = at(sliding);
     return k;
 }
 
@@ -649,8 +656,11 @@ Rect NowPlaying::page_band(const PageKey& a, const PageKey& b) const
         r = r.unite(p[kPartShuffle]).unite(p[kPartRings]);
     if (a.status != b.status)
         r = r.unite(status_rect());
-    if (a.art != b.art)
-        r = r.unite(art_rect());
+    if (a.art != b.art || a.slide != b.slide) {
+        Scope scope(Fit::Kept, "np");
+        int ax = px(tok::npArtX), ay = art_row_y(), side = std_px(tok::npArt);
+        r = r.unite(a.slide != b.slide ? Rect{0, ay, kPortraitW, ay + side} : Rect{ax, ay, ax + side, ay + side});
+    }
     if (a.line != b.line)
         r = r.unite(lyric_band());
     return r.empty() ? kScreen : r;
@@ -1907,7 +1917,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     c.set_clip(band);
     if (InkRecs* r = c.recs())
         r->clear(c.clip());
-    int side = std_px(tok::npArt), ax = px(tok::npArtX), ay = hv ? hv->rest.art_y : px(tok::npArtTop) + art_dy();
+    int side = std_px(tok::npArt), ax = px(tok::npArtX), ay = art_row_y();
     const Image* phone_art =
         phone_shown() && art_ && art_->matches(phone_->address, shown_.img) && art_->np.w == side ? &art_->np : nullptr;
     bool art_cover =

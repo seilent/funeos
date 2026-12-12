@@ -334,6 +334,7 @@ public:
     void cut_rows(std::vector<Rect>& out) const;
     void lay_lyrics(Canvas& c, int64_t now);
     Rect art_rect() const;
+    int art_row_y() const;
     bool art_split_ok() const { return !variant_ && !lyrics_mode_ && !drag_.live && drag_.d == 0 && !slide_busy(); }
     void set_art_skip(bool on) { art_skip_ = on; }
     void set_art_hole(bool on) { art_hole_ = on; }
@@ -356,11 +357,11 @@ public:
     struct PageKey {
         uint32_t track = 0xFFFFFFFFu;
         int view = -1;
-        uint64_t ticks = 0, ring = 0, status = 0, art = 0, line = 0, look = 0;
+        uint64_t ticks = 0, ring = 0, status = 0, art = 0, line = 0, look = 0, slide = 0;
         bool operator==(const PageKey& o) const
         {
             return track == o.track && view == o.view && ticks == o.ticks && ring == o.ring && status == o.status &&
-                   art == o.art && line == o.line && look == o.look;
+                   art == o.art && line == o.line && look == o.look && slide == o.slide;
         }
     };
     PageKey page_key(int64_t t) const;

@@ -699,6 +699,8 @@ std::string BtPage::hint() const
         h = "pair from your device, tap bluetooth to stop. ";
     else if (!bond_pending())
         h = "tap the ring so devices can find this dap. ";
+    if (!board::kCompanionCleared)
+        return h.empty() ? h : h.substr(0, h.size() - 2);
     return h + (m_.companion ? "pair the phone app in settings > system"
                              : "for the phone app, turn on settings > system > phone app");
 }

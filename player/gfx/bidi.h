@@ -28,6 +28,7 @@ struct BidiRun {
 uint32_t bidi_first_strong(std::string_view s, Dir& d);
 uint32_t bidi_first_rtl(std::string_view s);
 bool bidi_ignorable(uint32_t cp);
+bool bidi_mark(uint32_t cp);
 bool bidi_plain(std::string_view s, Dir base);
 std::vector<std::string_view> bidi_pieces(std::string_view s);
 BidiPara bidi_para(std::string_view s, Dir base);

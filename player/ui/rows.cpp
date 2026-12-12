@@ -1,6 +1,7 @@
 #include "rows.h"
 
 #include <algorithm>
+#include <climits>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -48,6 +49,16 @@ const Role& secondary_role(const Row& r)
 const Role& count_role() { return sz().listCount; }
 
 const Role& divider_role() { return role::letterGlyph; }
+
+std::vector<std::string> block_strings(const std::string& s, const TextBlock& b)
+{
+    if (b.lines.empty())
+        return {s};
+    std::vector<std::string> out;
+    for (const std::pair<size_t, size_t>& r : b.lines)
+        out.push_back(s.substr(r.first, r.second - r.first));
+    return out;
+}
 
 std::vector<std::string> settings_row_lines(Fonts& f, const Role& role, const std::string& title,
                                             const std::string& value, const std::vector<std::string>& words, bool mixed)
@@ -1104,45 +1115,18 @@ std::vector<std::string> settings_value_lines(Fonts& f, const Role& role, const 
         accent_bold(vs);
     if (mixed)
         vs.tcase = Case::Mixed;
-    int right64 = to64(canvas_w() - tok::hubEdge), end64 = to64(tok::hubEdge) + f.width64(ts, title.c_str());
-    auto fits = [&](int w64) { return end64 + (px(tok::gutter) << 6) + w64 <= right64; };
-    if (fits(f.width64(vs, value.c_str())))
-        return {value};
-    std::vector<std::string> best{value};
-    int narrow = 0;
-    for (int pass = 0; pass < 2 && best.size() < 2; pass++)
-        for (size_t sp = value.find(' '); sp != std::string::npos; sp = value.find(' ', sp + 1)) {
-            std::string l0 = value.substr(0, sp), l1 = value.substr(sp + 1);
-            if (l0.empty() || l1.empty() || l0.back() == ' ' || l1[0] == ' ' ||
-                (pass == 0 && l0.back() != ',' && (l0.size() < 3 || l0.compare(l0.size() - 3, 3, "...") != 0)))
-                continue;
-            int w = std::max(f.width64(vs, l0.c_str()), f.width64(vs, l1.c_str()));
-            if (fits(w) && (best.size() < 2 || w < narrow)) {
-                narrow = w;
-                best = {l0, l1};
-            }
-        }
-    return best;
+    int room64 = to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge) - f.width64(ts, title.c_str()) -
+                 (px(tok::gutter) << 6);
+    thread_local TextBlock b;
+    wrap_block(f, vs, value, room64, {1, 2, Break::Even, room64, false, false, true, true}, b);
+    return block_strings(value, b);
 }
 
 std::vector<std::string> settings_title_split(Fonts& f, const Role& role, const std::string& title, int comma64)
 {
-    TextStyle ts = role.style();
-    std::vector<std::string> best{title};
-    int narrow = 0;
-    for (int pass = comma64 > 0 ? 0 : 1; pass < 2 && best.size() < 2; pass++)
-        for (size_t sp = title.find(' '); sp != std::string::npos; sp = title.find(' ', sp + 1)) {
-            std::string l0 = title.substr(0, sp), l1 = title.substr(sp + 1);
-            if (l0.empty() || l1.empty() || l0.back() == ' ' || l1[0] == ' ' || l1[0] == '>' ||
-                (pass == 0 && l0.back() != ','))
-                continue;
-            int w = std::max(f.width64(ts, l0.c_str()), f.width64(ts, l1.c_str()));
-            if ((pass == 1 || w <= comma64) && (best.size() < 2 || w < narrow)) {
-                narrow = w;
-                best = {l0, l1};
-            }
-        }
-    return best;
+    thread_local TextBlock b;
+    wrap_block(f, role.style(), title, INT_MAX, {2, 2, Break::Even, comma64, false, true, false, true}, b);
+    return block_strings(title, b);
 }
 
 std::vector<std::string> settings_title_lines(Fonts& f, const Role& role, const std::string& title,

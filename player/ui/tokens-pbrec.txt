@@ -2183,3 +2183,6 @@ npFromBaselineLand 39 u
 npSeekBandX0Land 8 u
 npSeekBandX1Land 192 u
 npSeekBandBottomLand 267.8 u
+textLines 3 count
+nameLines 2 count
+npArtMin 0.5 ratio

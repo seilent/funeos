@@ -53,6 +53,8 @@ bool bidi_ignorable(uint32_t cp)
            (cp >= 0xFE00 && cp <= 0xFE0F) || (cp >= 0xE0100 && cp <= 0xE01EF);
 }
 
+bool bidi_mark(uint32_t cp) { return fribidi_get_bidi_type(cp) == FRIBIDI_TYPE_NSM; }
+
 bool bidi_plain(std::string_view s, Dir base)
 {
     if (base == Dir::Rtl)

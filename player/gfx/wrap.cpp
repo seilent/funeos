@@ -1,23 +1,229 @@
 #include "wrap.h"
 
 #include <algorithm>
+#include <climits>
 
 #include "../lib/util.h"
 
 namespace fd {
 
-void wrap_ranges(std::vector<std::pair<size_t, size_t>>& out, std::string_view s, int width64, size_t max_rows,
-                 const std::function<int(size_t, size_t)>& width, const std::function<size_t(size_t, size_t)>& step)
+namespace {
+
+using Ranges = std::vector<std::pair<size_t, size_t>>;
+using Width = std::function<int(size_t, size_t)>;
+using Step = std::function<size_t(size_t, size_t)>;
+
+size_t plain_next(std::string_view s, size_t p, size_t end)
+{
+    const char* q = s.data() + p;
+    const char* e = s.data() + end;
+    utf8_next(q, e);
+    while (q < e && (unsigned char)*q >= 0x80) {
+        const char* r = q;
+        if (!bidi_mark(utf8_next(r, e)))
+            break;
+        q = r;
+    }
+    return (size_t)(q - s.data());
+}
+
+bool cjk_break(uint32_t c)
+{
+    bool hangul = (c >= 0x1100 && c <= 0x11FF) || (c >= 0x3130 && c <= 0x318F) || (c >= 0xAC00 && c <= 0xD7AF);
+    return cjk_cp(c) && !hangul && !bidi_mark(c);
+}
+
+size_t word_end(std::string_view s, size_t p, size_t end)
+{
+    if (p >= end)
+        return end;
+    const char* q = s.data() + p;
+    const char* e = s.data() + end;
+    if (cjk_break(utf8_next(q, e)))
+        return plain_next(s, p, end);
+    while (q < e) {
+        const char* r = q;
+        if (cjk_break(utf8_next(r, e)))
+            break;
+        q = r;
+    }
+    return (size_t)(q - s.data());
+}
+
+struct Even {
+    std::string_view s;
+    const Width& width;
+    int limit;
+    size_t rows;
+    std::vector<size_t> cut, link;
+    std::vector<int> wid, best;
+
+    Even(std::string_view t, const Width& w, int lim, const WrapSpec& spec) : s(t), width(w), limit(lim)
+    {
+        for (size_t sp = s.find(' '); sp != std::string_view::npos; sp = s.find(' ', sp + 1))
+            if (sp > 0 && sp + 1 < s.size() && s[sp - 1] != ' ' && s[sp + 1] != ' ' && !(spec.gt && s[sp + 1] == '>'))
+                cut.push_back(sp);
+        size_t n = cut.size() + 1;
+        rows = std::min(spec.max_lines, n);
+        wid.assign(n * n, INT_MIN);
+        best.assign(rows * n, INT_MIN);
+        link.assign(rows * n, 0);
+    }
+
+    size_t start(size_t a) const { return a ? cut[a - 1] + 1 : 0; }
+    size_t stop(size_t j) const { return j < cut.size() ? cut[j] : s.size(); }
+
+    int span(size_t a, size_t j)
+    {
+        int& v = wid[a * (cut.size() + 1) + j];
+        if (v == INT_MIN)
+            v = width(start(a), stop(j));
+        return v;
+    }
+
+    int lines(size_t k, size_t a)
+    {
+        size_t m = cut.size();
+        int& v = best[(k - 1) * (m + 1) + a];
+        if (v != INT_MIN)
+            return v;
+        v = INT_MAX;
+        if (k == 1) {
+            int x = span(a, m);
+            if (x <= limit)
+                v = x;
+            return v;
+        }
+        for (size_t j = a; j + k - 1 <= m; j++) {
+            int head = span(a, j);
+            if (head > limit || head >= v)
+                continue;
+            int x = std::max(head, lines(k - 1, j + 1));
+            if (x < v) {
+                v = x;
+                link[(k - 1) * (m + 1) + a] = j;
+            }
+        }
+        return v;
+    }
+
+    void take(size_t k, size_t a, Ranges& out, std::vector<int>& wide)
+    {
+        for (; k > 1; k--) {
+            size_t j = link[(k - 1) * (cut.size() + 1) + a];
+            out.push_back({start(a), stop(j)});
+            wide.push_back(span(a, j));
+            a = j + 1;
+        }
+        out.push_back({start(a), s.size()});
+        wide.push_back(span(a, cut.size()));
+    }
+};
+
+bool comma_lines(std::string_view s, int width64, const WrapSpec& w, const Width& width, Ranges& out,
+                 std::vector<int>& wide, size_t most)
+{
+    Even e(s, width, std::min(width64, w.comma64), w);
+    size_t m = e.cut.size(), bj = 0, bk = 0;
+    int top = INT_MAX;
+    for (size_t j = 0; j < m; j++) {
+        if (s[e.cut[j] - 1] != ',' && !(e.cut[j] >= 3 && s.compare(e.cut[j] - 3, 3, "...") == 0))
+            continue;
+        int head = e.span(0, j);
+        if (head > e.limit || head >= top)
+            continue;
+        for (size_t k = 1; k < most && j + k <= m; k++) {
+            int rest = e.lines(k, j + 1);
+            if (rest == INT_MAX)
+                continue;
+            if (std::max(head, rest) < top) {
+                top = std::max(head, rest);
+                bj = j;
+                bk = k;
+            }
+            break;
+        }
+    }
+    if (top == INT_MAX)
+        return false;
+    out.push_back({0, e.cut[bj]});
+    wide.push_back(e.span(0, bj));
+    e.take(bk, bj + 1, out, wide);
+    return true;
+}
+
+void block_ranges(Ranges& out, std::vector<int>& wide, std::string_view s, int width64, const WrapSpec& w,
+                  const Width& width, const Step& step)
 {
     out.clear();
-    size_t lb = 0, le = 0, i = 0;
+    wide.clear();
+    if (s.find_first_not_of(' ') == std::string_view::npos)
+        return;
+    int all = 0;
+    bool known = false;
+    auto full = [&]() {
+        if (!known)
+            all = width(0, s.size());
+        known = true;
+        return all;
+    };
+    bool fits = width64 == INT_MAX || full() <= width64;
+    if (fits && w.min_lines <= 1) {
+        out.push_back({0, s.size()});
+        wide.push_back(full());
+        return;
+    }
+    if (w.mode == Break::Even && w.max_lines >= 2) {
+        Even e(s, width, width64, w);
+        size_t k = std::max<size_t>(2, w.min_lines);
+        while (k <= e.rows && e.lines(k, 0) == INT_MAX)
+            k++;
+        if (k <= e.rows && w.comma64 > 0 &&
+            (s.find(", ") != std::string_view::npos || s.find("... ") != std::string_view::npos) &&
+            comma_lines(s, width64, w, width, out, wide, k))
+            return;
+        if (k <= e.rows) {
+            e.take(k, 0, out, wide);
+            return;
+        }
+        if (fits || w.whole) {
+            out.push_back({0, s.size()});
+            wide.push_back(full());
+            return;
+        }
+    }
+    wrap_ranges(out, s, width64, w.max_lines, width, step, w.path, w.gt);
+    size_t end = s.find_last_not_of(' ') + 1;
+    if (!out.empty() && out.size() >= w.max_lines && out.back().second < end)
+        out.back().second = end;
+    for (const std::pair<size_t, size_t>& r : out)
+        wide.push_back(width(r.first, r.second));
+}
+
+}
+
+void wrap_ranges(std::vector<std::pair<size_t, size_t>>& out, std::string_view s, int width64, size_t max_rows,
+                 const std::function<int(size_t, size_t)>& width, const std::function<size_t(size_t, size_t)>& step,
+                 bool path, bool gt)
+{
+    out.clear();
+    size_t lb = 0, le = 0, lw = 0, lp = 0, i = 0;
     bool line = false;
     while (i < s.size() && out.size() < max_rows) {
         size_t sp = s.find(' ', i);
-        size_t we = sp == std::string_view::npos ? s.size() : sp;
-        size_t next = sp == std::string_view::npos ? s.size() : sp + 1;
+        size_t gap = sp == std::string_view::npos ? s.size() : sp, end = word_end(s, i, gap);
+        size_t sl = path && i + 1 < end ? s.substr(0, end).find('/', i + 1) : std::string_view::npos;
+        bool cut = sl != std::string_view::npos && sl + 1 < end;
+        size_t we = cut ? sl + 1 : end;
+        size_t next = cut ? sl + 1 : end < gap || sp == std::string_view::npos ? end : sp + 1;
         size_t cb = line ? lb : i;
         if (width(cb, we) <= width64) {
+            if (!line)
+                lw = cb;
+            else if (we > i) {
+                lw = i;
+                lp = le;
+            }
             lb = cb;
             le = we;
             line = le > lb;
@@ -25,6 +231,12 @@ void wrap_ranges(std::vector<std::pair<size_t, size_t>>& out, std::string_view s
             continue;
         }
         if (line) {
+            if (gt && s[i] == '>' && lw > lb) {
+                out.push_back({lb, lp});
+                line = false;
+                i = lw;
+                continue;
+            }
             out.push_back({lb, le});
             line = false;
             if (out.size() >= max_rows)
@@ -49,6 +261,7 @@ void wrap_ranges(std::vector<std::pair<size_t, size_t>>& out, std::string_view s
         }
         lb = pb;
         le = pe;
+        lw = pb;
         line = part;
         i = next;
     }
@@ -58,10 +271,11 @@ void wrap_ranges(std::vector<std::pair<size_t, size_t>>& out, std::string_view s
 
 std::vector<std::pair<size_t, size_t>> wrap_ranges(std::string_view s, int width64, size_t max_rows,
                                                    const std::function<int(size_t, size_t)>& width,
-                                                   const std::function<size_t(size_t, size_t)>& step)
+                                                   const std::function<size_t(size_t, size_t)>& step, bool path,
+                                                   bool gt)
 {
     std::vector<std::pair<size_t, size_t>> out;
-    wrap_ranges(out, s, width64, max_rows, width, step);
+    wrap_ranges(out, s, width64, max_rows, width, step, path, gt);
     return out;
 }
 
@@ -86,11 +300,7 @@ size_t wrap_lines(std::vector<std::string>& out, Fonts& f, const TextStyle& st, 
         probe.assign(s.substr(b, e - b));
         return f.width64(st, probe.c_str());
     };
-    auto step = [&](size_t p, size_t end) {
-        const char* q = s.data() + p;
-        utf8_next(q, s.data() + end);
-        return (size_t)(q - s.data());
-    };
+    auto step = [&](size_t p, size_t end) { return plain_next(s, p, end); };
     wrap_ranges(rows, s, width64, max_lines, std::cref(width), std::cref(step));
     while (out.size() < rows.size()) {
         out.emplace_back();
@@ -141,6 +351,94 @@ std::vector<GlyphRun> wrap_runs(Fonts& f, const TextStyle& st, const std::string
         for (GlyphRun& r : out)
             r.complete = false;
     return out;
+}
+
+uint64_t wrap_key(const TextStyle& st, std::string_view s, int width64, const WrapSpec& w)
+{
+    const uint64_t v[] = {(uint64_t)st.weight | (uint64_t)st.tcase << 8 | (uint64_t)st.saver << 16 |
+                              (uint64_t)st.serif << 17 | (uint64_t)(uint32_t)st.px << 32,
+                          (uint64_t)(uint32_t)st.track64 | (uint64_t)(uint32_t)width64 << 32,
+                          (uint64_t)w.min_lines,
+                          (uint64_t)w.max_lines,
+                          (uint64_t)w.mode | (uint64_t)w.path << 8 | (uint64_t)w.gt << 9 | (uint64_t)w.whole << 10 |
+                              (uint64_t)w.alone << 11 | (uint64_t)(uint32_t)w.comma64 << 32};
+    return hash64(s, hash64(std::string_view((const char*)v, sizeof v)));
+}
+
+void wrap_block(Fonts& f, const TextStyle& st, std::string_view s, int width64, const WrapSpec& w, TextBlock& out,
+                int keep)
+{
+    out.lines.clear();
+    out.width64.clear();
+    out.runs.clear();
+    out.key = wrap_key(st, s, width64, w);
+    out.complete = true;
+    uint32_t d0 = f.deferrals();
+    if (w.alone || bidi_plain(s, Dir::Auto)) {
+        thread_local std::string probe;
+        auto width = [&](size_t b, size_t e) {
+            probe.assign(s.substr(b, e - b));
+            return f.width64(st, probe.c_str());
+        };
+        auto step = [&](size_t p, size_t end) { return plain_next(s, p, end); };
+        block_ranges(out.lines, out.width64, s, width64, w, std::cref(width), std::cref(step));
+    } else {
+        Ranges rows;
+        std::vector<int> wide;
+        for (std::string_view piece : bidi_pieces(s)) {
+            if (out.lines.size() >= w.max_lines)
+                break;
+            size_t at = (size_t)(piece.data() - s.data());
+            std::shared_ptr<const TextLayout> l = f.layout(st, piece, Dir::Auto, keep);
+            TextPrefix pre;
+            f.prefix64(st, *l, pre);
+            auto width = [&](size_t b, size_t e) {
+                int v = 0;
+                return pre.span64(*l, b, e, v) ? v : f.span64(st, *l, b, e);
+            };
+            auto step = [&](size_t p, size_t end) { return cluster_next(*l, p, end); };
+            WrapSpec pw = w;
+            pw.min_lines = out.lines.empty() ? w.min_lines : 1;
+            pw.max_lines = w.max_lines - out.lines.size();
+            block_ranges(rows, wide, piece, width64, pw, std::cref(width), std::cref(step));
+            for (const std::pair<size_t, size_t>& r : rows) {
+                out.lines.push_back({at + r.first, at + r.second});
+                out.runs.push_back(f.run(st, *l, r.first, r.second));
+                out.width64.push_back(out.runs.back().width64);
+            }
+            out.complete = out.complete && l->complete;
+        }
+    }
+    if (f.deferrals() != d0) {
+        out.complete = false;
+        for (GlyphRun& r : out.runs)
+            r.complete = false;
+    }
+}
+
+int block_height(Fonts& f, const TextStyle& st, const TextBlock& b, int gap)
+{
+    return b.lines.empty() ? 0 : f.ascent(st.px) + f.descent(st.px) + (int)(b.lines.size() - 1) * gap;
+}
+
+bool draw_block(Canvas& c, Fonts& f, const TextStyle& st, std::string_view s, const TextBlock& b, int x64,
+                int first_base, int gap, Rect clip, bool right, uint32_t rgb, int a256)
+{
+    thread_local std::string probe;
+    Rect keep = c.clip();
+    c.set_clip(clip.intersect(keep));
+    bool ok = b.complete;
+    for (size_t i = 0; i < b.lines.size(); i++) {
+        int x = right ? x64 - b.width64[i] : x64, base = first_base + (int)i * gap;
+        if (i < b.runs.size()) {
+            ok = f.draw(c, b.runs[i], x, base, rgb, a256) && ok;
+            continue;
+        }
+        probe.assign(s.substr(b.lines[i].first, b.lines[i].second - b.lines[i].first));
+        ok = f.draw(c, st, probe.c_str(), x, base, rgb, a256) && ok;
+    }
+    c.set_clip(keep);
+    return ok;
 }
 
 }

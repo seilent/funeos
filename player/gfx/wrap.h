@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -9,15 +10,40 @@
 
 namespace fd {
 
+enum class Break : uint8_t { Greedy, Even };
+
+struct WrapSpec {
+    size_t min_lines = 1, max_lines = SIZE_MAX;
+    Break mode = Break::Greedy;
+    int comma64 = 0;
+    bool path = false, gt = false, whole = false, alone = false;
+};
+
+struct TextBlock {
+    std::vector<std::pair<size_t, size_t>> lines;
+    std::vector<int> width64;
+    std::vector<GlyphRun> runs;
+    uint64_t key = 0;
+    bool complete = true;
+};
+
 std::vector<std::pair<size_t, size_t>> wrap_ranges(std::string_view s, int width64, size_t max_rows,
                                                    const std::function<int(size_t, size_t)>& width,
-                                                   const std::function<size_t(size_t, size_t)>& step);
+                                                   const std::function<size_t(size_t, size_t)>& step,
+                                                   bool path = false, bool gt = false);
 void wrap_ranges(std::vector<std::pair<size_t, size_t>>& out, std::string_view s, int width64, size_t max_rows,
-                 const std::function<int(size_t, size_t)>& width, const std::function<size_t(size_t, size_t)>& step);
+                 const std::function<int(size_t, size_t)>& width, const std::function<size_t(size_t, size_t)>& step,
+                 bool path = false, bool gt = false);
 size_t cluster_next(const TextLayout& l, size_t p, size_t end);
 std::vector<std::string> wrap_lines(Fonts& f, const TextStyle& st, const std::string& s, int width64, size_t max_lines);
 size_t wrap_lines(std::vector<std::string>& out, Fonts& f, const TextStyle& st, std::string_view s, int width64,
                   size_t max_lines);
 std::vector<GlyphRun> wrap_runs(Fonts& f, const TextStyle& st, const std::string& s, Dir d, int width64, size_t max_rows);
+uint64_t wrap_key(const TextStyle& st, std::string_view s, int width64, const WrapSpec& w);
+void wrap_block(Fonts& f, const TextStyle& st, std::string_view s, int width64, const WrapSpec& w, TextBlock& out,
+                int keep = 1);
+int block_height(Fonts& f, const TextStyle& st, const TextBlock& b, int gap);
+bool draw_block(Canvas& c, Fonts& f, const TextStyle& st, std::string_view s, const TextBlock& b, int x64,
+                int first_base, int gap, Rect clip, bool right, uint32_t rgb, int a256);
 
 }

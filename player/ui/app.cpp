@@ -26766,7 +26766,9 @@ void App::tick_at(int64_t now)
             ahead_painted_ = backend_.painted();
             backend_.joint(ahead_cap_ >= 0);
             backend_.rest_paint(!finger_ && (!animating() || backend_.holding()));
+            ahead_in_ = true;
             gpu_ahead(*gpu_p_);
+            ahead_in_ = false;
             backend_.rest_paint(false);
             backend_.joint(false);
             ahead_cap_ = -1;
@@ -46161,7 +46163,7 @@ void App::over_warm()
     }
     ovpage_bind();
     GpuLayer& l = gpu_ovpage_;
-    int64_t budget = gpu_rest_tick_ - backend_.ahead_used();
+    int64_t budget = ahead_left();
     GpuSpan sp{&ovpage_log_, kScreen, Rect{0, 0, l.t.w, l.t.h}};
     SlotDamage d = sp.damage();
     if (!l.over && budget > 0)

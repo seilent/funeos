@@ -3777,7 +3777,7 @@ private:
     bool nav_ready();
     void nav_land();
     int64_t ahead_left(uint64_t sent) const;
-    int64_t ahead_left() const { return ahead_left(backend_.stats().upload); }
+    int64_t ahead_left() const { return ahead_left(ahead_in_ ? ahead_sent_ : backend_.stats().upload); }
     bool np_land_gate() const;
     bool np_rest_ready() const { return !np_land_gate() || !np_ops_owed(); }
     bool np_land_held(int64_t at);
@@ -6235,6 +6235,7 @@ private:
     bool held_owed_ = false, np_touched_ = false;
     int64_t ahead_cap_ = -1, ahead_painted_ = 0, hold_take_ = 0;
     uint64_t ahead_sent_ = 0;
+    bool ahead_in_ = false;
 #endif
     uint32_t np_strip_renders_ = 0;
     int64_t lyr_exit_at_ = -1, var_ask_at_ = -1;

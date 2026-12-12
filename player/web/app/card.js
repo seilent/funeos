@@ -4,7 +4,7 @@ import { errWord } from './session.js';
 const RETRIES = 3;
 export const INNER_MAX = L.C.maxPayload - 35;
 export const BUSY = {
-  hold: 'card not available', card: 'card not available', cardfw: 'card being written', mtp: 'mtp on',
+  hold: 'card not available', card: 'card not available', cardfw: 'card busy', mtp: 'mtp on',
   usb: 'usb mode changed',
 };
 

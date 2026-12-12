@@ -368,6 +368,17 @@ constexpr bool gpu_rows_bind()
 static_assert(gpu_rows_bind(), "every id row binds beside its class's resident keys: the class count holds the "
                                "resident keys' buffers and the largest id row's or the piece rows'");
 
+constexpr int gpu_id_row_bufs(int cls)
+{
+    int n = 0;
+    for (int k = kGpuIdKey0; k <= kGpuKeys; k++)
+        n += gpu_key_def(k).cls == cls ? gpu_key_def(k).bufs : 0;
+    return n;
+}
+
+static_assert(gpu_id_row_bufs(kClsHomeRing) <= kGpuClassCounts[(size_t)kClsHomeRing],
+              "the home ring class holds a buffer for every one of its id rows");
+
 static_assert(gpu_piece_rows(kClsQph) <= kGlPieces && gpu_piece_rows(kClsQph) <= kGpuClassCounts[(size_t)kClsQph],
               "the quickplay level's piece rows each bind a buffer of their class and fit one layer's pieces");
 static_assert(gpu_painted_key(kTailToast) == gl::Toast && gpu_painted_key(kTailToastGlow) == gl::ToastGlow &&

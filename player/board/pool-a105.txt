@@ -10,7 +10,7 @@ class 8 1680x452 alloc 1680x452 bufs 4 buffer 3039232
 class 9 722x191 alloc 736x191 bufs 2 buffer 565248
 class 10 1442x96 alloc 1456x96 bufs 6 buffer 561152
 class 11 108x108 alloc 112x29 bufs 2 buffer 16384
-class 12 172x172 alloc 176x45 bufs 4 buffer 32768
+class 12 172x172 alloc 176x45 bufs 6 buffer 32768
 class 13 161x392 alloc 176x392 bufs 2 buffer 278528
 class 14 722x122 alloc 736x33 bufs 2 buffer 98304
 class 15 208x208 alloc 208x208 bufs 2 buffer 176128
@@ -35,4 +35,4 @@ class 33 722x1282 alloc 736x1282 bufs 1 buffer 3776512
 class 34 722x1839 alloc 736x1839 bufs 2 buffer 5414912
 class 35 525x525 alloc 528x134 bufs 4 buffer 286720
 targets 3 720x1280 buffer 3686400
-pool 153932 KiB bound 262144 KiB
+pool 153996 KiB bound 262144 KiB

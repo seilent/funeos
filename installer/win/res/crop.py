@@ -7,7 +7,7 @@ from PIL import Image
 PICTURES = [
     ("g_recmenu", "recovery-500-menu.png", [2, 3]),
     ("g_to_fastboot", "recovery-500-menu-2.png", [3, 4]),
-    ("g_restore_unit", "settings-500-focus-restore.png", [8, 9, 10]),
+    ("g_restore_unit", "settings-500-focus-restore.png", [9, 10, 11]),
     ("handoff", "recovery-500-install.png", [2, 3]),
 ]
 
@@ -32,7 +32,8 @@ for name, shot, rows in PICTURES:
     runs = text_rows(a)
     first, last = runs[rows[0]], runs[rows[-1]]
     top = first[0] - (first[0] - runs[rows[0] - 1][1] - 1) // 2
-    bottom = last[1] + (runs[rows[-1] + 1][0] - last[1] - 1) // 2
+    below = runs[rows[-1] + 1][0] if rows[-1] + 1 < len(runs) else len(a)
+    bottom = last[1] + (below - last[1] - 1) // 2
     if (bottom - top + 1) % 2:
         bottom += 1
     crop = a[top : bottom + 1]

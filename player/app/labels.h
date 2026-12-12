@@ -103,11 +103,27 @@ inline std::string state_line(App& app)
         over = "adjust";
         break;
     }
+    const char* win = "none";
+    switch (app.bt_page().window()) {
+    case BtWindow::None:
+        break;
+    case BtWindow::Receiver:
+        win = "receiver";
+        break;
+    case BtWindow::Source:
+        win = "source";
+        break;
+    case BtWindow::Companion:
+        win = "companion";
+        break;
+    }
     std::string state = std::string("page ") + app.page_name() + " phase " + phase_name(app.phase()) + " overlay " +
                         over + " pivot " + std::to_string(app.hub().pivot()) + " settings " +
                         std::to_string(app.settings_page().pivot()) + " screen " + (app.screen_on() ? "on" : "off") +
                         " saver " + (app.saver_shown() ? "on" : "off") + " qp " +
-                        (app.quickplay_front() ? "front" : "rest");
+                        (app.quickplay_front() ? "front" : "rest") + " web " + (app.web_track() ? "on" : "off") +
+                        " btpivot " + (app.top() == PageId::Bt ? std::to_string(app.bt_page().pivot()) : "-") +
+                        " btwin " + win;
     Rect mr = app.menu_rect();
     state += mr.empty() ? std::string(" rect -\n")
                         : " rect " + std::to_string(mr.x0) + " " + std::to_string(mr.y0) + " " +

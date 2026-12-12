@@ -28,6 +28,9 @@ want=$(awk '$1 == "board" {$1 = ""; print substr($0, 2)}' "$f")
 [[ -z ${FUNEOS_R1_CODEC:-} ]] || die "FUNEOS_R1_CODEC '$FUNEOS_R1_CODEC' is for dev images only"
 [[ -z ${FUNEOS_V1_CODEC:-} ]] || die "FUNEOS_V1_CODEC '$FUNEOS_V1_CODEC' is for dev images only"
 [[ -z ${FUNEOS_AP80_KERNEL:-} ]] || die "FUNEOS_AP80_KERNEL '$FUNEOS_AP80_KERNEL' is for dev images only"
+[[ -z ${FUNEOS_ADBD_OUT:-} ]] || die "FUNEOS_ADBD_OUT '$FUNEOS_ADBD_OUT' is for dev images only"
+[[ -z ${FUNEOS_MTP_OUT:-} ]] || die "FUNEOS_MTP_OUT '$FUNEOS_MTP_OUT' is for dev images only"
+[[ -z ${FUNEOS_BUSYBOX_STOCK:-} ]] || die "FUNEOS_BUSYBOX_STOCK '$FUNEOS_BUSYBOX_STOCK' is for dev images only"
 [[ ${FUNEOS_A30_DEVROOT:-0} == 0 ]] || die "FUNEOS_A30_DEVROOT '$FUNEOS_A30_DEVROOT' builds a dev root image, not a release"
 [[ -z ${FUNEOS_SIG_TESTKEY:-} ]] || die "FUNEOS_SIG_TESTKEY '$FUNEOS_SIG_TESTKEY' is for test builds only"
 stock=${FUNEOS_STOCK_WORK:?set FUNEOS_STOCK_WORK to the dir that holds the stock paths the recipes name}

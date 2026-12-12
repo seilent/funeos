@@ -392,6 +392,7 @@ struct HudLayout {
 class App {
 public:
     App(Fonts& fonts, TileCache& tiles);
+    ~App();
 
     void start(int64_t now);
     void start_icons();

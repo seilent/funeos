@@ -24,6 +24,7 @@
 
 #include "../board/board.h"
 #include "../core/log.h"
+#include "../core/memledger.h"
 #include "../core/press.h"
 #include "../core/prof.h"
 #include "../lib/util.h"
@@ -249,6 +250,10 @@ Fonts::Fonts() : text_run_(std::make_unique<GlyphRun>())
 {
     plain_.cap = board::kMem.glyphs;
     scaled_.cap = board::kMem.glyphs_scaled;
+    if constexpr (board::kMem.ledger) {
+        mem::set(&plain_, mem::Class::Glyphs, plain_.cap, 0);
+        mem::set(&scaled_, mem::Class::Glyphs, scaled_.cap, 0);
+    }
     order_.reserve(kRunReserve);
     at_.reserve(kRunReserve);
     starts_.reserve(kRunReserve);
@@ -287,6 +292,10 @@ Fonts::~Fonts()
         delete[] f.cbox.load(std::memory_order_acquire);
         if (!f.limited)
             drop(f);
+    }
+    if constexpr (board::kMem.ledger) {
+        mem::drop(&plain_);
+        mem::drop(&scaled_);
     }
 }
 
@@ -1323,7 +1332,7 @@ Fonts::Glyph* Fonts::insert(Cache& c, uint64_t key, Glyph&& g, bool any)
     auto at = c.map.find(key);
     if (at != c.map.end())
         return &at->second;
-    size_t cost = g.rot.size() + 64;
+    size_t cost = g.rot.size() + 64, was = c.bytes;
     if (!any && c.bytes + cost > c.cap) {
         if (c.dry_cost && cost >= c.dry_cost && c.dry_mark == mark_ && c.dry_rev == c.rev) {
             if (trace_.load(std::memory_order_relaxed))
@@ -1371,6 +1380,8 @@ Fonts::Glyph* Fonts::insert(Cache& c, uint64_t key, Glyph&& g, bool any)
     g.lru = c.lru.begin();
     g.seen = any ? frame_ : mark_ - 1;
     c.bytes += cost;
+    if constexpr (board::kMem.ledger)
+        mem::shift(&c, was, c.bytes);
     if (&c == &plain_ && trace_.load(std::memory_order_relaxed))
         churn_ += cost;
     return &c.map.emplace(key, std::move(g)).first->second;

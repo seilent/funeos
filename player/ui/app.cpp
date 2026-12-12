@@ -567,6 +567,12 @@ App::App(Fonts& fonts, TileCache& tiles)
     items_.push_back({"settings", "output library display power"});
 }
 
+App::~App()
+{
+    if constexpr (board::kMem.ledger)
+        mem::drop(&search_cache_);
+}
+
 void App::start(int64_t now)
 {
     now_ = now;
@@ -21885,6 +21891,8 @@ void App::search_poll(int64_t now)
         if constexpr (board::kMem.search_bytes > 0)
             trim_search(search_cache_, board::kMem.search_bytes, search_bytes(*j.hits));
         search_cache_.push_back({j.query, j.hits});
+        if constexpr (board::kMem.ledger)
+            mem::set(&search_cache_, mem::Class::Search, board::kMem.search_bytes, search_cache_bytes());
         if (j.query == search_query_ && !search_hub_.hits())
             run_search(now);
         if (over_ == Over::Keyboard && kbd_.active() && kbd_.request().target == KbTarget::Search && search_due_ < 0 &&
@@ -43799,6 +43807,8 @@ void App::apply_library(int64_t now)
     search_index_ = pending_search_ && pending_search_->of(pending_) ? std::move(pending_search_) : nullptr;
     pending_search_.reset();
     search_cache_.clear();
+    if constexpr (board::kMem.ledger)
+        mem::set(&search_cache_, mem::Class::Search, board::kMem.search_bytes, 0);
     run_search(now);
     if (in_stack(PageId::Artist))
         artist_.set_library(pending_, now);
@@ -43900,6 +43910,8 @@ void App::apply_search(int64_t now)
     if (pending_search_->of(hub_.library())) {
         search_index_ = std::move(pending_search_);
         search_cache_.clear();
+        if constexpr (board::kMem.ledger)
+            mem::set(&search_cache_, mem::Class::Search, board::kMem.search_bytes, 0);
         run_search(now);
     }
     pending_search_.reset();

@@ -12,7 +12,7 @@
 
 namespace fd::mem {
 
-enum class Class : int { None, Decode, Tiles, Rings };
+enum class Class : int { None, Decode, Tiles, Rings, Glyphs, Search };
 enum class Count : int { TileHits, TileMisses, PendingFrames, Bursts, BurstBytes, Kinds };
 
 constexpr int kSlots = 32;
@@ -94,7 +94,7 @@ inline bool over_cap()
     return false;
 }
 
-constexpr size_t statics() { return board::kMem.glyphs + board::kMem.glyphs_scaled + board::kMem.search_bytes; }
+inline size_t statics() { return live(Class::Glyphs) + live(Class::Search); }
 
 inline size_t charge() { return live(Class::Decode) + live(Class::Tiles) + live(Class::Rings) + statics(); }
 

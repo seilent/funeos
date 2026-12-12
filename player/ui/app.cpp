@@ -42430,8 +42430,15 @@ void App::over_copy_drop()
         log_info("funeos: frame copy layer %u op %u dropped: builds %u, refills %u, redraws %u, hits %u\n",
                  (unsigned)s.key.layer, (unsigned)s.key.op, s.builds, s.refills, s.redraws, s.hits);
     };
-    if (over_ == Over::None && !over_land_)
-        backend_.scratch().copy_drop(kOvPage, said);
+    if (over_ == Over::None && !over_land_) {
+        bool page = false;
+        backend_.scratch().copy_drop(kOvPage, [&](const FrameScratch::CopySlot& s) {
+            said(s);
+            page = true;
+        });
+        if (page)
+            backend_.scratch().drop_scrim();
+    }
     if (over_ != Over::Keyboard)
         backend_.scratch().copy_drop(kOvKeys, said);
 }

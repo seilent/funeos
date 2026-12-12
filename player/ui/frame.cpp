@@ -968,7 +968,7 @@ struct PanPair {
 
 struct Plan {
     bool on = false, ground = true, cover = false, cols = false, fuse = false, under = false, own = false,
-         strips = false, fold = false, bound = false, page = false;
+         strips = false, fold = false, bound = false, page = false, painted = false;
     int lead = 0, l0 = -1, l1 = -1, b0 = -1, b1 = -1, k0 = -1, k1 = -1, ox0 = 0, ox1 = 0, m0 = -1, m1 = -1;
     int q0 = -1, q1 = -1, nw = 0, w[kGroundLanes] = {}, wy0[kGroundLanes] = {}, wy1[kGroundLanes] = {};
     LayerRef ll, bl, ql[2], wl[kGroundLanes];
@@ -1035,7 +1035,7 @@ const FlatRows* flat_of(FrameScratch& sc, const LayerRef& l)
 }
 
 bool page_scrim(const Frame& f, const Op& q, const LayerRef& l, const Op& n, Tgt& t, Rect oc, Rect nc, fx dx, fx dy,
-                const FrameSources& src, FrameScratch& sc, const Plan* pl)
+                const FrameSources& src, FrameScratch& sc, const Plan* pl, uint32_t epoch = 0, bool unlent = false)
 {
     Rect r;
     if (!scrim_fits(f, q, l, n, t, oc, nc, dx, dy, r))
@@ -1046,9 +1046,9 @@ bool page_scrim(const Frame& f, const Op& q, const LayerRef& l, const Op& n, Tgt
         return true;
     const uint8_t* skip = pl && pl->cover ? sc.row_cover.data() : nullptr;
     constexpr uint8_t kBuilt = FrameScratch::kRowBuilt, kSeen = FrameScratch::kRowSeen;
-    FrameScratch::ScrimKey k{l.s.px, 0, 0, n.rgb, n.a};
+    FrameScratch::ScrimKey k{l.s.px, 0, epoch, n.rgb, n.a};
     size_t area = (size_t)t.s.w * t.s.h;
-    bool lent = sc.lent_ok[1] && sc.lent[1].bytes >= area * sizeof(Pix);
+    bool lent = !unlent && sc.lent_ok[1] && sc.lent[1].bytes >= area * sizeof(Pix);
     if (lent) {
         sc.windows_yield(1);
         sc.lent_used[1] = true;
@@ -1102,7 +1102,8 @@ bool page_scrim(const Frame& f, const Op& q, const LayerRef& l, const Op& n, Tgt
         sc.scrim_seen_ver = q.version;
         sc.scrim_seen_gen = l.gen;
     }
-    bool five = f.flags & kFrameFive, mine = sc.scrim_held == k, build = false, worth = !five && n.a > 0 && n.a < 256;
+    bool five = f.flags & kFrameFive, mine = sc.scrim_held == k, build = false,
+         worth = !five && !unlent && n.a > 0 && n.a < 256;
     bool scrim5 = five && alpha5(n.a) < 31;
     for (int y = r.y0; worth && y < r.y1 && !build; y++)
         build = (!skip || !skip[y]) && (st[y] & kSeen) && !(mine && (st[y] & kBuilt));
@@ -1160,6 +1161,50 @@ bool page_scrim(const Frame& f, const Op& q, const LayerRef& l, const Op& n, Tgt
     }
     sc.scrim_builds += built;
     sc.scrim_hits += copied && !built && !direct;
+    return true;
+}
+
+FrameScratch::CopySlot* slot_whole(FrameScratch& sc, const Op& q, const PaintedExt& e, const Tgt& t,
+                                   const FrameSources& src, Rect& d)
+{
+    if (sc.windows_on || e.secret || !e.opaque || !e.copy || !sc.copies || q.version != e.version ||
+        !same_rect(e.r, t.s.rect()))
+        return nullptr;
+    for (FrameScratch::CopySlot& s : sc.copy_slots)
+        if (s.key.layer == q.layer && s.key.op == q.id)
+            return s.ok && !s.secret && same_rect(s.whole, e.r) && s.key.gen == e.gen && s.key.epoch == e.epoch &&
+                           (s.key.version == e.version || src.damage(q.layer, s.key.version, e.version, d))
+                       ? &s
+                       : nullptr;
+    return nullptr;
+}
+
+bool slot_scrim(const Frame& f, const Op& q, const PaintedExt& e, const Op& n, Tgt& t, Rect oc, Rect nc, fx dx, fx dy,
+                const FrameSources& src, FrameScratch& sc, const Plan* pl)
+{
+    Rect d;
+    FrameScratch::CopySlot* cs = slot_whole(sc, q, e, t, src, d);
+    if (!cs)
+        return false;
+    if (cs->key.version != e.version) {
+        Canvas c(surface_of(cs->px.data(), e.r.x1 - e.r.x0, e.r.y1 - e.r.y0));
+        c.set_clip(Rect{d.x0 - e.r.x0, d.y0 - e.r.y0, d.x1 - e.r.x0, d.y1 - e.r.y0});
+        if (!c.clip().empty() && src.content(q.layer, e.version, c, -e.r.x0, -e.r.y0, 256) != Painted::Done) {
+            cs->ok = false;
+            cs->whole = Rect{};
+            return false;
+        }
+        cs->key.version = e.version;
+        cs->refills++;
+    }
+    LayerRef l{surface_of(cs->px.data(), t.s.w, t.s.h), nullptr, 0, LayerFmt::Opaque, 0, 0};
+    l.keyed = false;
+    l.gen = e.gen;
+    if (!page_scrim(f, q, l, n, t, oc, nc, dx, dy, src, sc, pl, e.epoch))
+        return false;
+    cs->used = sc.frames;
+    cs->hits++;
+    src.kept(q.layer, q.version);
     return true;
 }
 
@@ -1963,6 +2008,20 @@ void plan_frame(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
         if ((fused && same_rect(r, clip)) || copy_covers(o0, l0, clip) || affine_covers(o0, l0, clip))
             pl.ground = false;
     }
+    PaintedExt e0;
+    if (pl.m0 < 0 && o0.kind == OpKind::Quad && !src.layer(o0.layer, l0) && src.extent(o0.layer, e0) && e0.opaque &&
+        o0.a >= 256 && !toned(o0) && o0.sample == Sample::Nearest && o0.xf.plain() && !o0.xf.swivel && !o0.xf.x &&
+        !o0.xf.y && covers(o0.src.intersect(e0.r).intersect(o0.clip), clip)) {
+        LayerRef l{surface_of(nullptr, t.s.w, t.s.h), nullptr, 0, LayerFmt::Opaque, 0, 0};
+        l.keyed = false;
+        Rect r, d;
+        fused = first + 1 < f.n && !e0.secret && same_rect(e0.r, t.s.rect()) &&
+                (sc.windows_on ? window_kind(e0) : slot_whole(sc, o0, e0, t, src, d) != nullptr) &&
+                scrim_fits(f, o0, l, f.ops[first + 1], t, o0.clip.intersect(kScreen),
+                           f.ops[first + 1].clip.intersect(kScreen), 0, 0, r);
+        pl.ground = false;
+        pl.painted = true;
+    }
     if (pl.m0 < 0 && pl.ground && !fused && sc.quads)
         plan_run(f, src, sc, top, first, clip, t.s.rect(), pl);
     if (pl.ground && !fused && src.layer(o0.layer, l0))
@@ -2238,7 +2297,8 @@ bool window_move(FrameScratch& sc, FrameScratch::Window& w, Rect s)
 }
 
 bool window_quad(const Frame& f, bool first, const Op& q, const PaintedExt& e, Tgt& t, Rect oc, Rect s,
-                 const FrameSources& src, FrameScratch& sc, Painted& out)
+                 const FrameSources& src, FrameScratch& sc, Painted& out, const Op* next, Rect nc, const Plan* pl,
+                 bool& fused)
 {
     if (!sc.windows_on || !window_kind(e))
         return false;
@@ -2267,6 +2327,16 @@ bool window_quad(const Frame& f, bool first, const Op& q, const PaintedExt& e, T
         sc.window_drop(q.layer);
         return true;
     }
+    if (next && out == Painted::Done && !e.secret && w->opaque && q.a >= 256 && !w->y0 && w->n == t.s.h &&
+        same_rect(w->r, t.s.rect()) && same_rect(s, w->r) && w->p0 >= w->p1 && w->o0 >= w->o1) {
+        bool one = false;
+        for (const FrameScratch::Window& o : sc.windows)
+            one = one || o.place == 1;
+        LayerRef l{surface_of(window_px(sc, *w), t.s.w, t.s.h), nullptr, 0, LayerFmt::Opaque, 0, 0};
+        l.keyed = false;
+        l.gen = e.gen;
+        fused = page_scrim(f, q, l, *next, t, oc, nc, 0, 0, src, sc, pl, e.epoch, one);
+    }
     LayerRef lr{surface_of(window_px(sc, *w), w->r.x1 - w->r.x0, w->n), window_mask(sc, *w), 0,
                 w->opaque ? LayerFmt::Opaque : LayerFmt::Masked, w->r.x0, w->y0};
     lr.keyed = false;
@@ -2274,7 +2344,7 @@ bool window_quad(const Frame& f, bool first, const Op& q, const PaintedExt& e, T
     lr.painted = true;
     Op p = q;
     p.src = s;
-    if (!w->opaque || !run_quad(f, first, p, lr, t, oc, sc))
+    if (!fused && (!w->opaque || !run_quad(f, first, p, lr, t, oc, sc)))
         quad_px(p, lr, t, oc, tone_of(p, sc));
     if (w->drawn != sc.win_frame) {
         w->drawn = sc.win_frame;
@@ -2284,12 +2354,13 @@ bool window_quad(const Frame& f, bool first, const Op& q, const PaintedExt& e, T
 }
 
 Painted painted_quad(const Frame& f, bool first, const Op& q, const PaintedExt& e, Tgt& t, Rect oc,
-                     const FrameSources& src, FrameScratch& sc, bool& held)
+                     const FrameSources& src, FrameScratch& sc, bool& held, const Op* next, Rect nc, const Plan* pl,
+                     bool& fused)
 {
     Rect s = q.src.intersect(e.r);
     if (s.empty() || q.a <= 0)
         return Painted::Done;
-    if (Painted w = Painted::Done; window_quad(f, first, q, e, t, oc, s, src, sc, w)) {
+    if (Painted w = Painted::Done; window_quad(f, first, q, e, t, oc, s, src, sc, w, next, nc, pl, fused)) {
         held = true;
         return w;
     }
@@ -2893,15 +2964,30 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             q.xf.x += dx;
             q.xf.y += dy;
             if (!src.layer(o.layer, lr)) {
+                if (i == first && i + 1 < i1 && src.extent(o.layer, e) &&
+                    slot_scrim(f, q, e, f.ops[i + 1], t, oc, shift(f.ops[i + 1].clip, dx, dy).intersect(clip), dx,
+                               dy, src, sc, pl)) {
+                    i++;
+                    continue;
+                }
                 prof::Scope pp(prof::FramePainted);
-                bool held = false;
+                bool held = false, fused = false, next = i == first && i + 1 < i1;
+                Op n = next ? f.ops[i + 1] : Op{};
+                n.src = shift(n.src, dx, dy);
+                Rect nc = shift(n.clip, dx, dy).intersect(clip);
                 Painted r = src.extent_at(o.layer, o.version, e)
-                                ? painted_quad(f, i == first, q, e, t, oc, src, sc, held)
+                                ? painted_quad(f, i == first, q, e, t, oc, src, sc, held, next ? &n : nullptr, nc, pl,
+                                               fused)
                                 : Painted::Gone;
                 ok = ok && r == Painted::Done &&
                      (held || sc.twin_ref || (e.overlap && q.a < 256) || px_translate(q.xf));
                 if (r == Painted::Owed)
                     sc.owed.set((size_t)i);
+                if (r == Painted::Gone && pl && pl->painted && i == first) {
+                    Canvas g(t.s, t.m);
+                    g.ground(t.clip.intersect(t.s.rect()), f.ground);
+                }
+                i += fused;
                 continue;
             }
             if (i == first && i + 1 < i1 &&

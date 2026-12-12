@@ -8,6 +8,10 @@ max=4194304
 dump=$r/data/funeos/dev/k310.dump
 card=$r/mnt/sd_0
 upt=$card/ap80.upt
+state=$r/data/funeos/state.json
+prefs=$r/data/funeos/settings.ini
+stopped=0
+was=0
 t0=$(cut -d ' ' -f 1 "$r/proc/uptime" 2> /dev/null)
 
 say() {
@@ -17,12 +21,28 @@ say() {
 
 refuse() {
     say "refused: $*"
-    if [ "$stopped" = 1 ]; then
-        volume0
+    [ "$stopped" = 1 ] || exit 1
+    if running; then
+        stopped=0
+        say "refused: funeOS still stopping, $state not written: zero it before funeOS next starts"
+        exit 1
+    fi
+    volume0 || { say "refused: funeOS left stopped"; exit 1; }
+    stopped=0
+    if [ "$was" = 1 ]; then
         say "restarting funeOS"
-        "$r/usr/bin/funeos.sh" restart > /dev/null 2>&1
+        "$r/usr/bin/funeos.sh" restart > /dev/null 2>&1 || say "refused: funeos.sh restart failed, funeOS left stopped"
+    else
+        say "refused: funeOS was found stopped and stays stopped"
     fi
     exit 1
+}
+
+poweron() {
+    for pk in powerOnVolume powerOnScale; do
+        pl=$(tr -d '\000' 2> /dev/null < "$prefs" | grep "$pk" | grep -v "^$pk=0\$" | sed -n 1p)
+        [ -z "$pl" ] || { pw="settings.ini has the line '$pl', not $pk=0: the player would start at a fixed volume"; return 1; }
+    done
 }
 
 one() {
@@ -51,7 +71,7 @@ running() {
         set -- $(tr '\0' ' ' 2> /dev/null < "$p/cmdline")
         for a in "$@"; do
             case $a in
-                "$r/usr/bin/funeos.sh" | "$r/usr/bin/funeos" | "$r/data/funeos/dev/funeos") return 0 ;;
+                "$r/usr/bin/funeos.sh" | "$r/usr/bin/funeos" | "$r/data/funeos/dev/funeos" | "$r/data/funeos/player/funeos") return 0 ;;
             esac
         done
     done
@@ -131,20 +151,41 @@ unprotect() {
     echo 0 > "$wp"
 }
 
+decodes() {
+    [ "$(sed -n '$=' "$1")" = 1 ] &&
+        sed -n 1p "$1" | grep -q -E '^[{]"index":[0-9]+,"position":[0-9]+(,"rate":[0-9]+)?,"shuffle":(true|false),"repeat":"[a-z]+","status":"[a-z]+","queueRev":[0-9]+(,.*)?[}]$'
+}
+
 volume0() {
-    [ -f "$r/data/funeos/state.json" ] || return 0
-    sed -i 's/"volume":[0-9]*/"volume":0/' "$r/data/funeos/state.json"
+    if [ -f "$state" ] && decodes "$state"; then
+        sed -i -e 's/"volume":[0-9]*/"volume":0/' -e 's/"headsetVolume":[0-9]*/"headsetVolume":0/' "$state"
+        grep -q '"volume":' "$state" || sed -i 's/}$/,"volume":0}/' "$state"
+        grep -q '"headsetVolume":' "$state" || sed -i 's/}$/,"headsetVolume":0}/' "$state"
+    else
+        echo '{"index":0,"position":0,"shuffle":false,"repeat":"off","status":"paused","queueRev":0,"volume":0,"headsetVolume":0}' > "$state"
+    fi
+    decodes "$state" && grep -q '"volume":0[,}]' "$state" && grep -q '"headsetVolume":0[,}]' "$state" && return 0
+    say "$state does not read back as decodable with volume and headsetVolume 0"
+    return 1
 }
 
 finish() {
     protect
-    volume0
+    if [ "$stopped" = 1 ]; then
+        if running; then
+            say "failed: funeOS still stopping at the end, $state not written: zero it before funeOS next starts"
+            vbad=1
+        else
+            volume0 || vbad=1
+        fi
+    fi
     sync
     rm -rf "${tmp:?}"
     if [ "$wpbad" = 1 ]; then
         say "failed: write protect did not come back"
         exit 1
     fi
+    [ "$vbad" != 1 ] || exit 1
 }
 
 restore() {
@@ -180,25 +221,29 @@ restore() {
 [ -d "$r/tmp/funeos-devlock" ] || refuse "no device lock /tmp/funeos-devlock"
 [ "$(cat "$r/sys/class/power_supply/usb/online" 2> /dev/null)" = 1 ] ||
     [ "$(cat "$r/sys/class/power_supply/ac/online" 2> /dev/null)" = 1 ] || refuse "no cable"
+poweron || refuse "$pw"
 
 tmp=$r/tmp/ap80-kflash.$$
 mkdir -p "$tmp" || refuse "no $tmp"
 wp=
 wpbad=0
-stopped=0
+vbad=0
 trap finish EXIT
 trap 'exit 1' TERM INT HUP
+trap : PIPE
 
+! running || was=1
 say "stopping funeOS"
-"$r/usr/bin/funeos.sh" stop > /dev/null 2>&1
 stopped=1
+"$r/usr/bin/funeos.sh" stop > /dev/null 2>&1
 i=0
 while running; do
     i=$((i + 1))
     [ $i -lt 60 ] || refuse "funeOS or its launcher still runs after 30 s"
     usleep 500000 2> /dev/null || sleep 1
 done
-volume0
+poweron || { say "refused: $pw, found after the stop; funeOS left stopped"; exit 1; }
+volume0 || refuse "no volume 0 in $state"
 ! s36 || refuse "S36_funeos_logo write still runs"
 
 mtd=$tmp/mtd
@@ -241,7 +286,8 @@ set -- "$r"/sys/bus/platform/devices/jz-sfc*/sfc_write_protect
 wpf=$1
 
 term=0
-trap 'term=1' TERM INT HUP
+trap 'term=1' TERM INT
+trap '' HUP
 wp=$1
 w0=$(cut -d ' ' -f 1 "$r/proc/uptime" 2> /dev/null)
 say "writing $len bytes to $n"
@@ -263,5 +309,6 @@ protect
 w1=$(cut -d ' ' -f 1 "$r/proc/uptime" 2> /dev/null)
 trap 'exit 1' TERM INT HUP
 [ "$wpbad" = 0 ] || exit 1
+volume0 || { say "failed: $n holds $want, but $state does not read back volume 0, funeOS left stopped"; exit 1; }
 say "ok: $n holds $want ($len bytes), write window $w0 to $w1 s, started at $t0 s; reboot to boot it"
 exit 0

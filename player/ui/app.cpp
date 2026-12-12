@@ -3867,9 +3867,11 @@ void App::draw_pan(int64_t now, Presenter& p)
     pan_prep(pt, t);
     Frame& f = backend_.next();
     pan_ops(f, pt, t);
+    if (backend_.front_ahead()) {
+        qp_.presses_shown(now);
+        tile_glow_tick(now);
+    }
 #ifdef FD_GL
-    qp_.presses_shown(now);
-    tile_glow_tick(now);
     pan_glow_ops(f);
     struct Prep : HomeHooks {
         int64_t pt;
@@ -27535,10 +27537,8 @@ void App::tick_at(int64_t now)
     svc_fav_tick();
     warm_pass(warm_now_, false);
     fonts_ui(now);
-#ifdef FD_GL
-    if (!backend_.warm_owed())
+    if (backend_.rest_warm() && !backend_.warm_owed())
         tile_glow_prewarm(now);
-#endif
 }
 
 void App::status_refresh(int64_t now)
@@ -30662,11 +30662,11 @@ Rect App::draw_home(int64_t now, Presenter& p)
                   : tiles_.gen() != front_drawn_.tiles      ? "cache"
                                                             : nullptr;
         front_cause_ = why;
-#ifdef FD_GL
-        qp_.look_ahead(now, true, false);
-        qp_.presses_shown(now);
-        tile_glow_tick(now);
-#endif
+        if (backend_.front_ahead()) {
+            qp_.look_ahead(now, true, false);
+            qp_.presses_shown(now);
+            tile_glow_tick(now);
+        }
         front_ops(f, part ? qp_.press_damage() : Rect{});
         tail_ops(f, now);
         struct Front : HomeHooks {
@@ -41889,31 +41889,29 @@ Rect App::np_fade_show(int64_t now, Presenter& p)
                 fonts_.begin_frame(-1);
                 np_drop_view();
             }
-#ifdef FD_GL
-            int64_t budget = backend_.tick_budget() - backend_.ahead_used();
-            uint16_t id[NowPlaying::kFadeKeys], keys[NowPlaying::kFadeKeys];
-            uint32_t ver[NowPlaying::kFadeKeys];
-            int k = np_.fade_keys(id, ver, NowPlaying::kFadeKeys), n = 0;
-            if (budget > 0)
+            if (backend_.rest_warm()) {
+                uint16_t id[NowPlaying::kFadeKeys], keys[NowPlaying::kFadeKeys];
+                uint32_t ver[NowPlaying::kFadeKeys];
+                int k = np_.fade_keys(id, ver, NowPlaying::kFadeKeys), n = 0;
                 for (int i = 0; i < k; i++)
                     if (id[i] < kNpArt0 || id[i] >= kNpArt0 + kNpArts)
                         keys[n++] = id[i];
-            backend_.paint_ahead(np_rest_src_, keys, n, budget);
-            for (int i = 0; i < k; i++)
-                if (id[i] >= kNpArt0 && id[i] < kNpArt0 + kNpArts && (in_wait || !np_.held_other(id[i], ver[i])))
-                    backend_.master_warm(np_rest_src_, id[i], ver[i], budget);
-            backend_.master_warm(np_rest_src_, kTailNpBdRest, np_.rest_bd_ver(), budget);
-            if constexpr (board::kGlUpSpans > 0) {
-                uint16_t spans[NowPlaying::kFadeKeys];
-                int m = 0;
-                for (int i = 0; i < k; i++) {
-                    int key = id[i] < kNpArt0 || id[i] >= kNpArt0 + kNpArts ? backend_.painted_key(id[i]) : 0;
-                    if (key)
-                        spans[m++] = (uint16_t)key;
+                int64_t budget = backend_.paint_unspent(np_rest_src_, keys, n);
+                for (int i = 0; i < k; i++)
+                    if (id[i] >= kNpArt0 && id[i] < kNpArt0 + kNpArts && (in_wait || !np_.held_other(id[i], ver[i])))
+                        backend_.master_warm(np_rest_src_, id[i], ver[i], budget);
+                backend_.master_warm(np_rest_src_, kTailNpBdRest, np_.rest_bd_ver(), budget);
+                if (backend_.spans()) {
+                    uint16_t spans[NowPlaying::kFadeKeys];
+                    int m = 0;
+                    for (int i = 0; i < k; i++) {
+                        int key = id[i] < kNpArt0 || id[i] >= kNpArt0 + kNpArts ? backend_.painted_key(id[i]) : 0;
+                        if (key)
+                            spans[m++] = (uint16_t)key;
+                    }
+                    backend_.span_keys(spans, m, finger_ || (input_waiting_ && input_waiting_()));
                 }
-                backend_.span_keys(spans, m, finger_ || (input_waiting_ && input_waiting_()));
             }
-#endif
             tick_nones_++;
             return {};
         }
@@ -41972,10 +41970,9 @@ Rect App::np_fade_show(int64_t now, Presenter& p)
     } h;
     h.np = &np_;
     h.wait = waiting || in_wait;
-#ifdef FD_GL
     uint16_t fade[NowPlaying::kFadeKeys];
     int nf = 0;
-    if (h.wait) {
+    if (h.wait && backend_.rest_warm()) {
         uint16_t id[NowPlaying::kFadeKeys];
         uint32_t ver[NowPlaying::kFadeKeys];
         for (int i = 0, k = np_.fade_keys(id, ver, NowPlaying::kFadeKeys); i < k; i++)
@@ -41985,23 +41982,14 @@ Rect App::np_fade_show(int64_t now, Presenter& p)
                     h.keys[h.nk++] = (uint16_t)key;
             }
     }
-    uint64_t sent = backend_.stats().upload;
-    int64_t used = backend_.ahead_used();
-#endif
+    AheadMark mark = backend_.ahead_mark();
     ShowOpts o;
     o.commit = true;
     o.extra = page_full_ ? kScreen : Rect{};
     page_full_ = false;
     fd::Shown sh = show(f, np_rest_src_, p, now, h, o);
-#ifdef FD_GL
-    if (h.wait) {
-        uint64_t at = backend_.stats().upload;
-        int64_t budget = backend_.tick_budget() - used - (int64_t)(at - sent);
-        if (budget > 0)
-            backend_.paint_ahead(np_rest_src_, fade, nf, budget);
-        backend_.spend((int64_t)(backend_.stats().upload - at), Backend::Spend::Ahead);
-    }
-#endif
+    if (h.wait && backend_.rest_warm())
+        backend_.paint_since(np_rest_src_, fade, nf, mark);
     if (sh == fd::Shown::Held && !o.extra.empty())
         page_full_ = true;
     var_drawn_ = sh != fd::Shown::Held && !toast_on_;

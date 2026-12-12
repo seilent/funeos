@@ -67,6 +67,11 @@ struct RestTick {
          np_touch = false, down = false, input = false, held = false;
 };
 
+struct AheadMark {
+    int64_t used = 0;
+    uint64_t sent = 0;
+};
+
 struct ShowOpts {
     bool commit = false;
     Rect extra;
@@ -114,6 +119,14 @@ public:
     static constexpr bool pane_held(int, uint32_t, uint32_t) { return true; }
     static constexpr bool page_twin(int) { return false; }
     static constexpr bool rest_warm() { return false; }
+    static constexpr bool front_ahead() { return false; }
+    static constexpr bool spans() { return false; }
+    static constexpr int painted_key(uint16_t) { return 0; }
+    static constexpr void master_warm(const FrameSources&, uint16_t, uint32_t, int64_t&, bool = false) {}
+    static constexpr void span_keys(const uint16_t*, int, bool) {}
+    static constexpr int64_t paint_unspent(const FrameSources&, const uint16_t*, int) { return 0; }
+    static constexpr AheadMark ahead_mark() { return {}; }
+    static constexpr void paint_since(const FrameSources&, const uint16_t*, int, const AheadMark&) {}
     Frame& next() { return fr_[fi_ ^ 1]; }
     const Frame& next() const { return fr_[fi_ ^ 1]; }
     const Frame& base() const { return fr_[fi_]; }

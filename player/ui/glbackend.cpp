@@ -1751,6 +1751,22 @@ void GlBackend::paint_ahead(const FrameSources& src, const uint16_t* layers, int
     paint(none, src, layers, n, budget, allowance, true);
 }
 
+int64_t GlBackend::paint_unspent(const FrameSources& src, const uint16_t* layers, int n)
+{
+    int64_t budget = tick_ - ahead_used_;
+    paint_ahead(src, layers, budget > 0 ? n : 0, budget);
+    return budget;
+}
+
+void GlBackend::paint_since(const FrameSources& src, const uint16_t* layers, int n, const AheadMark& m)
+{
+    uint64_t at = stats().upload;
+    int64_t budget = tick_ - m.used - (int64_t)(at - m.sent);
+    if (budget > 0)
+        paint_ahead(src, layers, n, budget);
+    spend((int64_t)(stats().upload - at), Spend::Ahead);
+}
+
 int GlBackend::rows(int key, uint32_t layer, uint32_t version, int* first) const
 {
     return open_ && p_->gpu_up() ? table_.rows(key, layer, version, first) : -1;

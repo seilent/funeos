@@ -207,7 +207,8 @@ lib ui/setuppage.cpp setup
 lib ui/menuframe.cpp setup
 lib gfx/wayland.cpp hosted
 lib gfx/hostpresent.cpp hosted
-lib app/ctl.cpp hosted
+lib app/ctl.cpp hosted|devctl
+lib app/devctl.cpp devctl
 lib app/keep.cpp hosted
 lib app/hostflow.cpp hosted
 lib @net_src net
@@ -289,6 +290,7 @@ tools tools/gl.cpp bgal
 tools tools/gltest.cpp bgal
 tools tools/glerr.cpp bgal
 tools tools/ctl.cpp hosted
+tools tools/devctl.cpp devctl
 tools tools/svcprobe.cpp net
 tools tools/svcimage.cpp net
 tools tools/svcpkg.cpp net

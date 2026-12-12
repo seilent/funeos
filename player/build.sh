@@ -129,6 +129,13 @@ con=${FUNEOS_CON:-0}
 [[ $con == 0 || $con == 1 ]] || { echo "build.sh: FUNEOS_CON $con, want 0 or 1" >&2; exit 2; }
 [[ $con == 1 && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] &&
     { echo "build.sh: FUNEOS_CON=1 with the release version $version" >&2; exit 2; }
+devctl=${FUNEOS_DEVCTL:-}
+if [[ -z $devctl ]]; then
+    devctl=1
+    [[ $con == 1 || $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] && devctl=0
+fi
+[[ $devctl == 0 || $devctl == 1 ]] || { echo "build.sh: FUNEOS_DEVCTL $devctl, want 0 or 1" >&2; exit 2; }
+[[ $devctl == 1 && $con == 1 ]] && { echo "build.sh: FUNEOS_DEVCTL=1 with FUNEOS_CON=1" >&2; exit 2; }
 hooks=${FUNEOS_WEB_HOOKS:-0}
 [[ $hooks == 0 || $hooks == 1 ]] || { echo "build.sh: FUNEOS_WEB_HOOKS $hooks, want 0 or 1" >&2; exit 2; }
 [[ $hooks == 1 && $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] &&
@@ -375,7 +382,7 @@ if [[ $what == source ]]; then
 fi
 
 lists_all() {
-    local v vs=(con rel testkey hooks)
+    local v vs=(con rel testkey hooks nodevctl)
     lsdir=$(mktemp -d)
     trap 'rm -rf "${lsdir:?}"' EXIT
     lsone() {
@@ -393,6 +400,7 @@ lists_all() {
     lsone rel FUNEOS_LISTS_TARGET=dev FUNEOS_VERSION=v0.0.1
     lsone testkey FUNEOS_LISTS_TARGET=dev FUNEOS_SIG_TESTKEY=1
     lsone hooks FUNEOS_LISTS_TARGET=dev FUNEOS_WEB_HOOKS=1
+    lsone nodevctl FUNEOS_LISTS_TARGET=dev FUNEOS_DEVCTL=0
     [[ $board != a105 ]] || { lsone fwtest FUNEOS_LISTS_TARGET=dev FUNEOS_SIG_FWTEST=1; vs+=(fwtest); }
     [[ $arch != a64g ]] || lsone probe FUNEOS_LISTS_TARGET=probe
     [[ $board != a30 ]] || lsone glprobe FUNEOS_LISTS_TARGET=glprobe
@@ -650,6 +658,7 @@ deps() {
     echo "$testkey" > "$out/testkey"
     echo "$trust" > "$out/trust"
     echo "$con" > "$out/con"
+    echo "$devctl" > "$out/devctl"
     table_out
     formats_out
     if ((net)); then
@@ -736,6 +745,7 @@ declare -A pred=()
 while read -r k n v; do
     [[ $k != pred ]] || pred[$n]=$v
 done < "$here/board/values-$board.txt"
+pred[devctl]=$devctl
 mapfile -t srcrows < "$here/sources.txt"
 declare -A srcnames=() srcrefs=()
 for sr in "${srcrows[@]}"; do
@@ -840,6 +850,7 @@ flags=(-std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I"$stb_dir"
     -I"$aout/gen" "${img_inc[@]}" -DSPNG_STATIC "${board_flags[@]}")
 [[ $board == a105 ]] && flags+=(-I"$out/gen")
 [[ $board == pb ]] && flags+=(-I"$wl_dir")
+[[ $devctl == 1 ]] && flags+=(-DFD_DEVCTL)
 cflags=(-std=gnu23 -O2 -w "${img_inc[@]}" -DSPNG_STATIC -DSPNG_DISABLE_OPT)
 mflags=(-I"$mbt_dir/include" -iquote "$here/net" "-DMBEDTLS_CONFIG_FILE=\"funeos_net_mbedtls.h\"" -DFD_GCM_LARGE=$gcm_large)
 fbflags=(-std=gnu23 -I"$fb_dir/lib" -DHAVE_STDLIB_H=1 -DHAVE_STRING_H=1 -DHAVE_MEMORY_H=1 -DHAVE_STRINGS_H=1 -DSTDC_HEADERS=1
@@ -1169,6 +1180,11 @@ compile() {
     pool binary "$dir/funeos-flipprobe" "$cxx" "$@" "$ob/tools_flipprobe.cpp.o"
     pool binary "$dir/funeos-tornprobe" "$cxx" "$@" "$ob/tools_tornprobe.cpp.o"
     [[ $board == pb ]] && pool binary "$dir/funeos-ctl" "$cxx" "$@" "$ob/tools_ctl.cpp.o" "$ob/app_ctl.cpp.o"
+    if [[ $devctl == 1 ]]; then
+        pool binary "$dir/funeos-devctl" "$cxx" "$@" "$ob/tools_devctl.cpp.o"
+    elif ((lsmode == 0)); then
+        rm -f "${dir:?}/funeos-devctl"
+    fi
     pool binary "$dir/funeos-render" "$cxx" "$@" "$ob/tools_render.cpp.o" "$ob"/lib_{render,arena,util}.cpp.o "$ob"/jpeg_*.o \
         "$ob/jmemarena.o"
     [[ $board == a105 ]] && pool binary "$dir/funeos-drmprobe" "$cxx" "$@" "$ob/tools_drmprobe.cpp.o" \
@@ -1680,6 +1696,7 @@ build_dev() {
             "$d/funeos-generic"
         [[ ${pred[pkg]} == 1 ]] && "$bin/$tc_host-strip" "$d/funeos-plslot"
         [[ $board == pb ]] && "$bin/$tc_host-strip" "$d/funeos-ctl"
+        [[ $devctl == 1 ]] && "$bin/$tc_host-strip" "$d/funeos-devctl"
         [[ $board == dx160 ]] && "$bin/$tc_host-strip" "$d/funeos-early" "$d/funeos-gl"
         [[ $board == a105 ]] && "$bin/$tc_host-strip" "$d/funeos-drmprobe" "$d/funeos-abrefill" "$d/funeos-kernbench" \
             "$d/funeos-gcprobe" "$d/funeos-gc2d" "$d/funeos-blitbench" "$d/funeos-gl" "$d/funeos-gltest" "$d/funeos-glerr"

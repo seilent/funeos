@@ -59,6 +59,9 @@ public:
     void wait_key(int64_t until) { key_wait_ = until; }
     bool release_all(int64_t ms, std::vector<Event>& out);
     bool all_up() const;
+#if FD_DEVCTL
+    bool hold_now() const { return hold_on_ || hold_key(); }
+#endif
     bool waking() const { return waking_; }
     bool power_key_down() const { return power_down_ >= 0; }
     int64_t power_key_since() const { return power_down_; }

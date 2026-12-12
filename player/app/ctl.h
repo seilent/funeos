@@ -10,6 +10,11 @@ namespace fd {
 constexpr size_t kCtlLineMax = 256;
 constexpr size_t kCtlConnsMax = 4;
 constexpr size_t kCtlSlotsMax = 8;
+#if FD_DEVCTL
+constexpr size_t kDevReserve = 16384;
+constexpr int64_t kDevWaitMaxMs = 60000;
+constexpr char kDevSock[] = "devctl.sock";
+#endif
 constexpr int64_t kCtlLateMs = 800;
 constexpr int64_t kCtlDeadlineMs = 1000;
 constexpr int64_t kCtlRetryMs = 1000;

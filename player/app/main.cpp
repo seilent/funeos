@@ -133,6 +133,9 @@
 #include "slidecases.h"
 #include "walk.h"
 #include "stats.h"
+#if FD_DEVCTL
+#include "devctl.h"
+#endif
 #if defined(FD_ALSA) && !defined(FD_BOARD_PB)
 #include "../audio/src/alsa.h"
 #endif
@@ -13941,6 +13944,13 @@ int main(int argc, char** argv)
     walk.will_play = [&player] { return player.will_play(); };
     walk.book_queue = [&player] { return player.book_queue(); };
     walk.percent = [&player] { return player.percent(); };
+#if FD_DEVCTL
+    DevCtl devctl(app, dirs.run, dev_dir);
+    devctl.playing = [&player] { return player.playing(); };
+    devctl.hold = [&in] { return in.hold_now(); };
+    if (devctl.flag())
+        watch(devctl.fd());
+#endif
     bool film_was = false;
     int shot_warned = -1;
     walk.shoot = [&](int cycle, int line, const char* verb) {
@@ -14644,6 +14654,20 @@ int main(int argc, char** argv)
 #endif
 #if defined(FD_DRM) || defined(FD_GL)
     int dropped = 0;
+    auto blind_now = [&](int64_t now) {
+        p.ready();
+        bool blind = p.lost();
+#ifdef FD_GL
+        blind = blind || crash::ended();
+        if (!gl_lit && scan_lit(p)) {
+            gl_lit = true;
+            if (dropped > 0)
+                app.touch_cut(now);
+        }
+        blind = blind || (p.scan_on() && !p.gpu_off() && (!p.gpu_up() || !gl_lit));
+#endif
+        return blind;
+    };
 #endif
     uint32_t late_seen[4] = {};
     uint32_t catchups_seen = 0;
@@ -14777,6 +14801,10 @@ int main(int argc, char** argv)
             limit(late.next_at());
         if (lib_watch.next_at() >= 0)
             limit(lib_watch.next_at());
+#if FD_DEVCTL
+        if (devctl.next_at() >= 0)
+            limit(devctl.next_at());
+#endif
 #ifdef FD_BOARD_PB
         if (ctl.next_at() >= 0)
             limit(ctl.next_at());
@@ -14959,6 +14987,10 @@ int main(int argc, char** argv)
                             walk.start(walk_path, nms);
                         else if (!want_walk && walk.live)
                             walk.stop(nms, "dev/walk removed");
+#if FD_DEVCTL
+                        if (devctl.flag())
+                            watch(devctl.fd());
+#endif
                     } else if (si.ssi_signo == SIGUSR2) {
                         memres.ask(nms);
                     } else if (si.ssi_signo == SIGCHLD) {
@@ -14992,6 +15024,14 @@ int main(int argc, char** argv)
 #endif
             } else if (fd == lib_watch.fd()) {
                 lib_watch.read(nms);
+#if FD_DEVCTL
+            } else if (fd == devctl.fd()) {
+                int c = devctl.accept(nms);
+                if (c >= 0)
+                    watch(c);
+            } else if (devctl.owns(fd)) {
+                devctl.read(fd, nms);
+#endif
 #ifdef FD_BOARD_PB
             } else if (fd == ctl.fd()) {
                 int c = ctl.accept(nms);
@@ -15346,6 +15386,9 @@ int main(int argc, char** argv)
         bt_was_open = app.bt_open();
         in.set_gate(p.activated() && !p.background(), flow.overlay_on(), nms);
 #endif
+#if FD_DEVCTL
+        devctl.expire(nms);
+#endif
         if (lib_watch.on()) {
             std::vector<std::string> changed;
             bool all = false;
@@ -15452,24 +15495,11 @@ int main(int argc, char** argv)
         }
 #endif
 #if defined(FD_DRM) || defined(FD_GL)
-        if (!evs.empty()) {
-            p.ready();
-            bool blind = p.lost();
-#ifdef FD_GL
-            blind = blind || crash::ended();
-            if (!gl_lit && scan_lit(p)) {
-                gl_lit = true;
-                if (dropped > 0)
-                    app.touch_cut(nms);
-            }
-            blind = blind || (p.scan_on() && !p.gpu_off() && (!p.gpu_up() || !gl_lit));
-#endif
-            if (blind) {
-                for (const Event& e : evs)
-                    if (e.kind == Ev::PowerHold)
-                        app.undo_lyrics_hold(e.ms);
-                dropped += drop_presses(evs);
-            }
+        if (!evs.empty() && blind_now(nms)) {
+            for (const Event& e : evs)
+                if (e.kind == Ev::PowerHold)
+                    app.undo_lyrics_hold(e.ms);
+            dropped += drop_presses(evs);
         }
 #endif
         boost_keys(boost, evs, nms);
@@ -15486,6 +15516,9 @@ int main(int argc, char** argv)
                 app.media_key(e, nms);
             else
                 app.event(e, nms);
+#if FD_DEVCTL
+            devctl.key(e, nms, frames_drawn);
+#endif
         }
         evs.clear();
         if (lost)
@@ -15515,6 +15548,15 @@ int main(int argc, char** argv)
             boost.tick(nms, true);
         app.hold_np_return(walk.live || walk.filming());
         app.tick(nms);
+#if FD_DEVCTL
+        if (devctl.armed()) {
+#if defined(FD_DRM) || defined(FD_GL)
+            devctl.pass(nms, frames_drawn, blind_now(nms));
+#else
+            devctl.pass(nms, frames_drawn, false);
+#endif
+        }
+#endif
         if (!dev_play.empty() && app.play_file(dev_play))
             dev_play.clear();
         if constexpr (board::kArtAskedFirst)

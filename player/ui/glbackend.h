@@ -795,7 +795,7 @@ private:
         MipLevelT<X888> half;
         uint32_t prev_ver = 0, prev_lver = 0;
         uint32_t ver = 0;
-        bool known = false;
+        bool known = false, cover = false;
     };
     struct PaintRec {
         PaintedExt e;

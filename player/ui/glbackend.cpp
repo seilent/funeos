@@ -246,6 +246,10 @@ const MipView* mip_level(const LayerRef& r)
     return r.fmt == LayerFmt::Mip && r.mip ? r.level ? &r.mip->l1 : &r.mip->l0 : nullptr;
 }
 
+bool maskless_cover(const LayerRef& r) { return r.fmt == LayerFmt::Cover && !r.mask; }
+
+bool opaque_bytes(const LayerRef& r) { return opaque_fmt(r.fmt) || maskless_cover(r); }
+
 const void* layer_px(const LayerRef& r)
 {
     const MipView* v = mip_level(r);
@@ -920,7 +924,7 @@ bool GlBackend::id_maps(uint16_t layer, const FrameSources& src, PaintedExt& e, 
         kind = GpuKind::Master;
         return true;
     }
-    if (r.fmt != LayerFmt::Opaque && r.fmt != LayerFmt::Masked) {
+    if (r.fmt != LayerFmt::Opaque && r.fmt != LayerFmt::Masked && !maskless_cover(r)) {
         if (!std::exchange(fmt_said_, true))
             fprintf(stderr, "funeos: gl layer %u asks a bind in format %d\n", (unsigned)layer, (int)r.fmt);
         return false;
@@ -2358,9 +2362,11 @@ bool GlBackend::master_source(int key, const Op& o, GlSrc& s) const
         s = GlSrc{(uint32_t)key, 0, 0, kGpuPackW, kGpuPackH, (double)l.ox, (double)l.oy, 2, GlFmt::Opaque};
     else if (o.kind == OpKind::Strip)
         s = GlSrc{(uint32_t)key, 1, 1, 1, l.t.h - 2, 0, 0, 1, l.opaque ? GlFmt::Opaque : GlFmt::Premul};
-    else
+    else {
+        GlFmt f = !l.opaque ? GlFmt::Premul : m.cover ? GlFmt::CoverG : GlFmt::Opaque;
         s = GlSrc{(uint32_t)key, 0, 0, l.t.w, l.t.h, (double)(l.t.x0 + l.ox), (double)(l.t.y0 + l.oy),
-                  l.t.w > 0 ? l.t.sw / l.t.w : 1, l.opaque ? GlFmt::Opaque : GlFmt::Premul};
+                  l.t.w > 0 ? l.t.sw / l.t.w : 1, f};
+    }
     if (!l.opaque)
         s.ink = ink(key, s.bins);
     return true;
@@ -2473,7 +2479,8 @@ void GlBackend::master_fit(int key, const LayerRef& r, uint32_t version)
     }
     m.l.ox = r.ox;
     m.l.oy = r.oy;
-    m.l.opaque = !mv && opaque_fmt(r.fmt);
+    m.l.opaque = !mv && opaque_bytes(r);
+    m.cover = maskless_cover(r);
     fit(m.l, key);
     m.ver = m.l.ver = version;
     m.known = true;
@@ -2483,7 +2490,7 @@ void GlBackend::master_sync(int key, const LayerRef& r, uint32_t version)
 {
     MasterRec& m = master_[(size_t)key];
     const MipView* mv = mip_level(r);
-    bool opaque = !mv && opaque_fmt(r.fmt);
+    bool opaque = !mv && opaque_bytes(r);
     if (gpu_half(key)) {
         bool relabel = m.known && m.l.opaque != opaque;
         if (!m.known || m.ver != version || relabel) {
@@ -2504,6 +2511,7 @@ void GlBackend::master_sync(int key, const LayerRef& r, uint32_t version)
     }
     m.l.ox = r.ox;
     m.l.oy = r.oy;
+    m.cover = maskless_cover(r);
 }
 
 bool GlBackend::master_owes(int key, const FrameSources& src, bool follow) const

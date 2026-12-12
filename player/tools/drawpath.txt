@@ -24,7 +24,6 @@ allow|route|board/a105.h|Lost|1
 allow|route|board/a105.h|NotUp|1
 allow|route|board/dx160.h|Part|1
 allow|target|ui/glbackend.cpp|GlBackend::part_paint|1
-allow|target|ui/recoverypage.cpp|RecoveryPage::frame|3
 allow|target|ui/setuppage.cpp|SetupPage::frame|1
 ratchet|backend|ui/glroles.h|-|1
 ratchet|backend|ui/glroles.h|tail_most|1

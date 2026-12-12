@@ -51,8 +51,10 @@ void MenuFrame::ops(Frame& f, const MenuLook& l)
         quad(kSetupOpPanel, kSetupPanel, l.panel_src, l.panel_xf, l.panel_a, panel_ver_);
     } else if (l.kind == MenuLook::Kind::Dialog) {
         fill(kSetupOpScrim, kScreen, l.scrim_rgb, l.scrim_a);
-        if (Op* q = quad(kSetupOpPanel, kSetupCover, l.panel_src, l.panel_xf, l.panel_a, panel_ver_))
+        if (Op* q = quad(kSetupOpPanel, kSetupCover, l.panel_src, l.panel_xf, l.panel_a, panel_ver_)) {
             q->rgb = kWhite;
+            q->rest = l.rest;
+        }
     }
     if (!toast_on_)
         return;

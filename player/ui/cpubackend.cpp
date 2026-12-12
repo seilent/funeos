@@ -107,7 +107,10 @@ Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, int6
         else
             p.present(kScreen);
     }
-    return part ? f.damage : kScreen;
+    drawn = part ? f.damage : kScreen;
+    if (shows_own_ && !pan)
+        p.present(drawn);
+    return drawn;
 }
 
 void CpuBackend::shown(Frame& f, bool commit, Rect drawn)

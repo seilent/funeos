@@ -9,6 +9,7 @@
 #include "../gfx/font.h"
 #include "../gfx/present.h"
 #include "hud.h"
+#include "menuframe.h"
 #include "overlay.h"
 
 namespace fd {
@@ -41,12 +42,18 @@ public:
         std::string body, sub;
     };
 
-    explicit RecoveryPage(Fonts& f) : fonts_(f) {}
+    explicit RecoveryPage(Fonts& f) : fonts_(f), mf_(f, toast_) { b_.shows_own(true); }
+    RecoveryPage(const RecoveryPage&) = delete;
+    RecoveryPage& operator=(const RecoveryPage&) = delete;
     void menu(const std::string& line, const std::string& confirm = "bootandroid", bool player = false,
               const std::string& focus = "");
     void menu(const std::string& line, const std::vector<Row>& rows, int focus);
     void set_row(int row, const std::string& value, std::vector<std::string> asks);
-    void redraw() { dirty_ = true; }
+    void redraw()
+    {
+        dirty_ = true;
+        b_.full_redraw();
+    }
     std::string toast_text() const { return toast_.artist() + " / " + toast_.title(); }
     bool toast_visible(int64_t now) const { return toast_.visible(now); }
     void menu(const std::string& title, const std::string& line, const std::vector<Row>& rows, int focus);
@@ -96,6 +103,7 @@ private:
     void move_row(int to, int64_t now);
     int row_hit(fx x, fx y) const;
     void draw_page(Canvas& c, int64_t now, bool hide_focus);
+    void ops(int64_t now, Frame& f);
 
     Fonts& fonts_;
     Form form_ = Form::Menu;
@@ -116,8 +124,10 @@ private:
     Tween mix_;
     Menu menu_;
     Toast toast_;
-    Buffer page_, layer_;
-    Rect bounds_;
+    MenuFrame mf_;
+    CpuBackend b_;
+    FrameHooks hooks_;
+    bool faded_ = false, hidden_ = false;
 };
 
 }

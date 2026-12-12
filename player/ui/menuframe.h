@@ -20,6 +20,7 @@ struct MenuLook {
     Rect panel_src;
     Xform panel_xf;
     int panel_a = 256;
+    bool rest = false;
 };
 
 class MenuFrame {

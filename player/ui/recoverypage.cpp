@@ -4,9 +4,9 @@
 
 #include "../core/curves.h"
 #include "../core/gesture.h"
-#include "../gfx/compose.h"
 #include "../gfx/wrap.h"
 #include "accent.h"
+#include "palette.h"
 #include "rescuerows.h"
 #include "roles.h"
 #include "rows.h"
@@ -419,51 +419,74 @@ void RecoveryPage::draw_page(Canvas& c, int64_t now, bool hide_focus)
     }
 }
 
+void RecoveryPage::ops(int64_t now, Frame& f)
+{
+    MenuLook look;
+    look.frame = "recovery";
+    look.ground = palette(Scheme::Dark).bg;
+    look.scrim_rgb = tok::color_bg;
+    int64_t e = now - over_at_;
+    if (over_ && over_kind_ == Over::Values) {
+        SheetLook l = closing_ ? sheet_out(e) : sheet_in(e);
+        int h = menu_.panel_h();
+        int dy = fx_round(fx_mul(kOne - l.rise, fx_int(h)));
+        look.kind = MenuLook::Kind::Sheet;
+        look.over = (int)look.kind;
+        look.scrim_a = alpha256(fx_mul(l.scrim, tok::motion_sheetScrim));
+        look.panel_src = Rect{0, kPortraitH - h, kPortraitW, kPortraitH};
+        look.panel_xf = Xform::at(0, fx_int(dy));
+        look.panel_a = alpha256(l.alpha);
+    } else if (over_) {
+        fx t = progress(e, duration());
+        fx pop = curve(Curve::Pop, t);
+        fx o = closing_ ? kOne - pop : pop;
+        fx s = closing_ ? kOne : fx_lerp(tok::motion_dialogScale, kOne, curve(Curve::BezierPop, t));
+        fx cx = fx_int(kPortraitW / 2) + kHalf, cy = fx_int(kPortraitH / 2) + kHalf;
+        Xform xf = Xform::at(cx - fx_mul(s, cx), cy - fx_mul(s, cy));
+        xf.scale = s;
+        look.rest = true;
+        look.kind = MenuLook::Kind::Dialog;
+        look.over = (int)look.kind;
+        look.scrim_a = alpha256(fx_mul(o, tok::motion_dialogScrim));
+        look.panel_src = mf_.bounds;
+        look.panel_xf = xf;
+        look.panel_a = alpha256(o);
+    }
+    mf_.ops(f, look);
+}
+
 void RecoveryPage::frame(int64_t now, Presenter& p)
 {
     fonts_.begin_frame(-1);
     settle(now);
-    Surface dst = p.draw_target();
-    Canvas c(dst);
-    if (!over_) {
-        draw_page(c, now, false);
-    } else {
-        Canvas pc(page_.surface());
-        draw_page(pc, now, true);
-        Canvas lc(layer_.surface());
-        lc.set_clip(kScreen);
-        lc.fill(kScreen, tok::color_black);
-        bounds_ = menu_.render(lc, fonts_, now);
-        if (over_kind_ == Over::Values) {
-            int64_t e = now - over_at_;
-            SheetLook l = closing_ ? sheet_out(e) : sheet_in(e);
-            int h = menu_.panel_h(), dy = fx_round(fx_mul(kOne - l.rise, fx_int(h)));
-            scrim_shifted(page_.surface(), layer_.surface(), dst, tok::color_bg,
-                          alpha256(fx_mul(l.scrim, tok::motion_sheetScrim)),
-                          {0, kPortraitH - h, kPortraitW, kPortraitH}, dy, alpha256(l.alpha), e < duration());
-            c.set_clip(kScreen);
-            toast_.draw(c, fonts_, now);
-            p.present(kScreen);
-            dirty_ = false;
-            return;
-        }
-        fx t = progress(now - over_at_, duration());
-        fx pop = curve(Curve::Pop, t);
-        fx o = closing_ ? kOne - pop : pop;
-        fx s = closing_ ? kOne : fx_lerp(tok::motion_dialogScale, kOne, curve(Curve::BezierPop, t));
-        scrim(page_.surface(), dst, tok::color_bg, alpha256(fx_mul(o, tok::motion_dialogScrim)));
-        coverage_scaled(layer_.surface(), dst, bounds_, s, kPortraitW / 2, kPortraitH / 2, kWhite, alpha256(o));
+    bool fade = !mix_.done(now);
+    if (dirty_ || fade || faded_ || over_ != hidden_) {
+        Canvas sc(mf_.scratch.surface());
+        draw_page(sc, now, over_);
+        mf_.take_page();
     }
-    c.set_clip(kScreen);
-    toast_.draw(c, fonts_, now);
-    p.present(kScreen);
+    faded_ = fade;
+    hidden_ = over_;
+    if (over_ && (dirty_ || menu_.animating(now))) {
+        Canvas sc(mf_.scratch.surface());
+        sc.set_clip(kScreen);
+        sc.fill(kScreen, tok::color_black);
+        mf_.bounds = menu_.render(sc, fonts_, now);
+        mf_.take_panel();
+    }
+    mf_.toast_step(now);
+    Frame& f = b_.next();
+    ops(now, f);
     dirty_ = false;
+    ShowOpts o;
+    o.commit = true;
+    b_.show(f, mf_.sources(), p, now, hooks_, o);
 }
 
 bool RecoveryPage::animating(int64_t now) const
 {
-    return dirty_ || moving(now) || (over_ && (closing_ || menu_.animating(now))) || toast_.moving(now) ||
-           !mix_.done(now);
+    return dirty_ || faded_ || b_.due() || moving(now) || (over_ && (closing_ || menu_.animating(now))) ||
+           toast_.moving(now) || !mix_.done(now) || over_ != hidden_;
 }
 
 int64_t RecoveryPage::wake_at(int64_t now) const { return toast_.wake_at(now); }

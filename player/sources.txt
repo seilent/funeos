@@ -356,6 +356,7 @@ rec_lib rec/flow.cpp
 rec_deny sys/abdata.cpp
 rec_deny sys/boottarget.cpp
 rescue_src ui/recoverypage.cpp rescue
+rescue_src ui/menuframe.cpp rescue
 rescue_src ui/rescuerows.cpp rescue
 rescue_src app/rescuerun.cpp rescue
 rescue_src app/rescue.cpp rescue|ab
@@ -367,11 +368,13 @@ rescue_lib core/input.cpp
 rescue_lib core/log.cpp
 rescue_lib core/markers.cpp
 rescue_lib core/scroll.cpp
+rescue_lib gfx/backdrop.cpp
 rescue_lib gfx/bidi.cpp
 rescue_lib gfx/canvas.cpp
 rescue_lib gfx/compose.cpp
 rescue_lib gfx/font.cpp
 rescue_lib gfx/glyph.cpp
+rescue_lib gfx/mip.cpp
 rescue_lib gfx/present.cpp
 rescue_lib gfx/rscratch.cpp
 rescue_lib gfx/shape.cpp
@@ -385,6 +388,8 @@ rescue_lib sys/backlight.cpp
 rescue_lib sys/fwlist.cpp
 rescue_lib ui/accent.cpp
 rescue_lib ui/palette.cpp
+rescue_lib ui/frame.cpp
+rescue_lib ui/cpubackend.cpp
 rescue_lib ui/hud.cpp
 rescue_lib ui/list.cpp
 rescue_lib ui/navbar.cpp

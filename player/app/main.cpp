@@ -2710,7 +2710,8 @@ private:
             return;
         }
         up_ = true;
-        RecoveryPage page(fonts_);
+        auto page_own = std::make_unique<RecoveryPage>(fonts_);
+        RecoveryPage& page = *page_own;
         uint64_t shown = 0;
         bool dimmed = false;
         int64_t drawn = -1;

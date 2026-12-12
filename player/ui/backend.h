@@ -152,6 +152,7 @@ public:
             place();
     }
     void hold_windows(bool on);
+    void shows_own(bool on) { shows_own_ = on; }
 
 private:
     struct WarmSet {
@@ -169,7 +170,7 @@ private:
     Rect pend_, owed_;
     FrameScratch sc_;
     int64_t band_ns_ = 0;
-    bool ok_ = true, due_ = false, src_said_ = false;
+    bool ok_ = true, due_ = false, src_said_ = false, shows_own_ = false;
 };
 
 #ifdef FD_GL

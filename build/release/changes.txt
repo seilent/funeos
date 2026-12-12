@@ -7,3 +7,6 @@ v0.5.2 Prompt, glyph, volume title and MV fixes
 v0.5.3.1 A105 sleeps while playing, screen off
 v0.5.3.1 Web UI security fix, radio switches
 v0.5.3.1 Playback, Bluetooth, V1 static fixes
+v0.6.0 Fast thumbnails, QWERTY, flick keyboard
+v0.6.0 Wi-Fi lyrics and art, WavPack playback
+v0.6.0 Bluetooth, card and playback fixes

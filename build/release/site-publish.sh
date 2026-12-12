@@ -997,7 +997,7 @@ stage() {
         board_facts "$b" 2> /dev/null || die "board $b is not in $a/player/board/boards.txt"
         kind_file "$a" "$b" || die "no release file for $b in $a: no kSignFile, or kUpdateFile and kUpdateKind"
         name=$kf_name kind=$kf_kind
-        [[ $name =~ ^[a-z0-9]+\.up[tg]$ ]] || die "$b updates by $kind $name, the site takes .upt and .upg images"
+        [[ $name == "$b".up[tg] ]] || die "$b updates by $kind $name, the site takes $b.upt and $b.upg images"
         ups+=" $name"
         r=$a/$kf_dir sumf=$a/$name.sha256
         [[ " ${kf_parts[*]} " != *" .sha256 "* ]] || sumf=$r/$name.sha256

@@ -82,31 +82,45 @@ bool CtlServer::open(const std::string& run_dir, std::string& err)
         err = run_dir + " is not a 0700 dir of ours";
         return false;
     }
-    std::string path = run_dir + "/ctl.sock";
+    std::string path = run_dir + "/" + name_;
     sockaddr_un a{};
     if (path.size() >= sizeof a.sun_path) {
         err = path + " is over " + std::to_string(sizeof a.sun_path - 1) + " bytes";
         return false;
     }
+    a.sun_family = AF_UNIX;
+    memcpy(a.sun_path, path.c_str(), path.size() + 1);
     if (lstat(path.c_str(), &st) == 0) {
         if (!S_ISSOCK(st.st_mode) || st.st_uid != getuid()) {
             err = path + " is there and is not our socket";
             return false;
         }
+        int t = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+        if (t < 0) {
+            err = path + ": " + strerror(errno);
+            return false;
+        }
+        int e = connect(t, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0 ? 0 : errno;
+        ::close(t);
+        if (e != ECONNREFUSED) {
+            err = path + (e ? std::string(": ") + strerror(e) : std::string(" is a live socket"));
+            return false;
+        }
         unlink(path.c_str());
     }
     int s = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-    a.sun_family = AF_UNIX;
-    memcpy(a.sun_path, path.c_str(), path.size() + 1);
     bool ok = s >= 0 && bind(s, reinterpret_cast<sockaddr*>(&a), sizeof a) == 0;
-    if (!ok || chmod(path.c_str(), 0600) != 0 || listen(s, (int)kCtlConnsMax) != 0) {
+    if (!ok || chmod(path.c_str(), 0600) != 0 || listen(s, (int)slots_) != 0 || lstat(path.c_str(), &st) != 0) {
         err = path + ": " + strerror(errno);
         if (s >= 0)
             ::close(s);
         return false;
     }
     fd_ = s;
+    dev_ = st.st_dev;
+    ino_ = st.st_ino;
     path_ = path;
+    conns_.reserve(slots_);
     return true;
 }
 
@@ -117,7 +131,9 @@ void CtlServer::close()
     conns_.clear();
     if (fd_ >= 0) {
         ::close(fd_);
-        unlink(path_.c_str());
+        struct stat st;
+        if (lstat(path_.c_str(), &st) == 0 && S_ISSOCK(st.st_mode) && st.st_dev == dev_ && st.st_ino == ino_)
+            unlink(path_.c_str());
     }
     fd_ = -1;
 }
@@ -131,12 +147,17 @@ int CtlServer::accept(int64_t now)
         return -1;
     ucred cr{};
     socklen_t n = sizeof cr;
-    if (conns_.size() >= kCtlConnsMax || getsockopt(c, SOL_SOCKET, SO_PEERCRED, &cr, &n) != 0 ||
-        (cr.uid != getuid() && cr.uid != 0)) {
+    if (getsockopt(c, SOL_SOCKET, SO_PEERCRED, &cr, &n) != 0 || (cr.uid != getuid() && cr.uid != 0)) {
         ::close(c);
         return -1;
     }
-    conns_.push_back({c, now});
+    if (conns_.size() >= slots_) {
+        static const char kBusy[] = "err busy\n";
+        ::send(c, kBusy, sizeof kBusy - 1, MSG_NOSIGNAL | MSG_DONTWAIT);
+        ::close(c);
+        return -1;
+    }
+    conns_.push_back({c, now, now + deadline_});
     return c;
 }
 
@@ -178,24 +199,58 @@ bool CtlServer::read(int fd, int64_t now, CtlReq& out)
     return true;
 }
 
+int CtlServer::read_raw(int fd, char* buf, size_t cap, size_t& n)
+{
+    n = 0;
+    if (!owns(fd))
+        return -1;
+    ssize_t r = recv(fd, buf, cap, MSG_TRUNC);
+    if (r < 0 && (errno == EAGAIN || errno == EINTR))
+        return 0;
+    if (r <= 0) {
+        drop(fd);
+        return -1;
+    }
+    n = (size_t)r;
+    return 1;
+}
+
 bool CtlServer::reply(int fd, const std::string& text)
+{
+    std::string line = text + "\n";
+    return answer(fd, line.data(), line.size(), false);
+}
+
+bool CtlServer::answer(int fd, const char* text, size_t n, bool keep)
 {
     if (!owns(fd))
         return false;
-    std::string line = text + "\n";
-    bool sent = send(fd, line.data(), line.size(), MSG_NOSIGNAL | MSG_DONTWAIT) == (ssize_t)line.size();
-    if (!sent)
-        fprintf(stderr, "funeos: ctl reply %s: %s\n", text.c_str(), strerror(errno));
-    drop(fd);
+    bool sent = ::send(fd, text, n, MSG_NOSIGNAL | MSG_DONTWAIT) == (ssize_t)n;
+    int e = errno;
+    if (!sent && (keep || (e != EPIPE && e != ECONNRESET))) {
+        int w = 0;
+        while ((size_t)w < n && w < 120 && text[w] != '\n')
+            w++;
+        fprintf(stderr, "funeos: %.*s reply %.*s: %s\n", (int)strcspn(name_, "."), name_, w, text, strerror(e));
+    }
+    if (!sent || !keep)
+        drop(fd);
     return sent;
+}
+
+void CtlServer::extend(int fd, int64_t until)
+{
+    for (Conn& c : conns_)
+        if (c.fd == fd)
+            c.due = until;
 }
 
 void CtlServer::expire(int64_t now, const std::function<void(int fd)>& late)
 {
-    int due[kCtlConnsMax];
+    int due[kCtlSlotsMax];
     size_t n = 0;
     for (const Conn& c : conns_)
-        if (now - c.at > kCtlDeadlineMs)
+        if (now > c.due)
             due[n++] = c.fd;
     for (size_t i = 0; i < n; i++) {
         if (late)
@@ -209,8 +264,8 @@ int64_t CtlServer::next_at() const
 {
     int64_t t = -1;
     for (const Conn& c : conns_)
-        if (t < 0 || c.at + kCtlDeadlineMs + 1 < t)
-            t = c.at + kCtlDeadlineMs + 1;
+        if (t < 0 || c.due + 1 < t)
+            t = c.due + 1;
     return t;
 }
 
@@ -239,7 +294,7 @@ int ctl_send(const std::string& sock, const std::string& line, std::string& repl
     reply.assign(buf, (size_t)n);
     while (!reply.empty() && reply.back() == '\n')
         reply.pop_back();
-    return reply == "ok" ? 0 : 1;
+    return reply == "ok" ? 0 : reply == "err busy" ? 2 : 1;
 }
 
 }

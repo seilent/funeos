@@ -14340,10 +14340,13 @@ int main(int argc, char** argv)
     auto nms_now = [] { return now_ns() / 1000000; };
     CtlServer ctl;
     std::string ctl_err;
-    if (ctl.open(dirs.run, ctl_err))
+    int64_t ctl_retry = -1;
+    if (ctl.open(dirs.run, ctl_err)) {
         watch(ctl.fd());
-    else
+    } else {
         fprintf(stderr, "funeos: ctl: %s\n", ctl_err.c_str());
+        ctl_retry = nms_now() + kCtlRetryMs;
+    }
     KeepMarker keep;
     keep.open(dirs.run);
     keep.remove();
@@ -14777,6 +14780,8 @@ int main(int argc, char** argv)
 #ifdef FD_BOARD_PB
         if (ctl.next_at() >= 0)
             limit(ctl.next_at());
+        if (ctl_retry >= 0)
+            limit(ctl_retry);
         if (guard.next_at() >= 0)
             limit(guard.next_at());
         if (flow.next_at() >= 0)
@@ -15329,6 +15334,13 @@ int main(int argc, char** argv)
             if (ctl.read(cfd, nms, q) && !ctl.reply(cfd, flow.ctl(q, nms)))
                 flow.reply_lost();
         });
+        if (ctl_retry >= 0 && nms >= ctl_retry) {
+            ctl_retry = nms + kCtlRetryMs;
+            if (ctl.open(dirs.run, ctl_err)) {
+                ctl_retry = -1;
+                watch(ctl.fd());
+            }
+        }
         if (bt_was_open && !app.bt_open())
             bt_background();
         bt_was_open = app.bt_open();

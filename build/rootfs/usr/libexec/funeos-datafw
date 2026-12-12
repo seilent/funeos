@@ -869,7 +869,7 @@ listed() {
 }
 
 cmd_restore() {
-    local f=${1:-} m x need free b= tag kept p rel l
+    local f=${1:-} m x need free b= tag kept p rel l h a e k
     [ $# = 1 ] || usage
     begin
     case $? in
@@ -924,7 +924,20 @@ cmd_restore() {
     if [ -f "$n/state.json" ]; then
         x=$(grep -o '"volume" *: *[0-9]*' "$d/state.json" 2> /dev/null | head -n 1)
         x=${x##*[!0-9]}
-        sed "s/\"volume\" *: *[0-9]*/\"volume\":${x:-0}/" "$n/state.json" > "$w/state.json" &&
+        a=
+        grep -q '"volume" *:' "$n/state.json" || a=",\"volume\":${x:-0}"
+        e="s/\"volume\" *: *[^,}\"]*/\"volume\":${x:-0}/g"
+        for k in gain volumeNumber headsetVolume; do
+            h=$(grep -o "\"$k\" *: *[0-9]*" "$d/state.json" 2> /dev/null | head -n 1)
+            h=${h##*[!0-9]}
+            if [ -n "$h" ]; then
+                grep -q "\"$k\" *:" "$n/state.json" || a="$a,\"$k\":$h"
+                e="$e; s/\"$k\" *: *[^,}\"]*/\"$k\":$h/g"
+            else
+                e="$e; s/, *\"$k\" *: *[^,}\"]*//g; s/\"$k\" *: *[^,}\"]*, *//g; s/\"$k\" *: *[^,}\"]*//g"
+            fi
+        done
+        (umask 077 && sed "s/} *\$/$a}/; $e" "$n/state.json" > "$w/state.json") && chmod 640 "$w/state.json" &&
             mv "$w/state.json" "$n/state.json" || { say "state.json volume not kept"; return 1; }
     fi
     sync

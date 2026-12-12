@@ -261,7 +261,7 @@ void DevCtl::arm()
     epoch_ = (uint32_t)(ns ^ (ns >> 32)) ^ (uint32_t)getpid();
     if (!epoch_)
         epoch_ = 1;
-    seq_ = 0;
+    seq_ = held_ = 0;
     for (Wait& w : waits_)
         w = Wait{};
     seen_ = look();
@@ -306,6 +306,8 @@ DevCtl::Seen DevCtl::look() const
 void DevCtl::put(DevRk kind, int64_t now, int32_t a, int32_t b, uint64_t key, const char* word)
 {
     seq_++;
+    if (held_ < (uint32_t)kDevRing)
+        held_++;
     Rec& r = ring_[seq_ % kDevRing];
     r = {seq_, kind, frame_, now, a, b, key, word};
     rest_said_ = kind == DevRk::Rest;
@@ -406,7 +408,7 @@ size_t DevCtl::rec_line(const Rec& r, char* at, size_t room, size_t n) const
 
 const DevCtl::Rec* DevCtl::find(DevRk kind, uint32_t after) const
 {
-    uint32_t oldest = seq_ >= kDevRing ? seq_ - (uint32_t)kDevRing + 1 : 1;
+    uint32_t oldest = seq_ - held_ + 1;
     uint32_t s = (int32_t)(after + 1 - oldest) > 0 ? after + 1 : oldest;
     for (; (int32_t)(seq_ - s) >= 0; s++) {
         const Rec& r = ring_[s % kDevRing];
@@ -418,7 +420,7 @@ const DevCtl::Rec* DevCtl::find(DevRk kind, uint32_t after) const
 
 int DevCtl::behind(uint32_t after) const
 {
-    uint32_t oldest = seq_ >= kDevRing ? seq_ - (uint32_t)kDevRing + 1 : 1;
+    uint32_t oldest = seq_ - held_ + 1;
     int32_t d = (int32_t)(oldest - (after + 1));
     return d > 0 ? d : 0;
 }
@@ -487,14 +489,14 @@ void DevCtl::serve(int fd, const char* text, size_t len, int64_t now)
         if (quiet(now))
             return say(fd, "err quiet");
         if (!strcmp(w[1], "state")) {
-            std::string s = state_line(app_);
-            while (!s.empty() && s.back() == '\n')
-                s.pop_back();
-            fill(out, kDevReserve, n, " %s\n", s.c_str());
+            fill(out, kDevReserve, n, " ");
+            int k = state_fill(app_, n < kDevReserve ? out + n : nullptr, n < kDevReserve ? kDevReserve - n : 0);
+            if (k > 0)
+                n += (size_t)k;
             return answer(fd, n);
         }
         if (!strcmp(w[1], "label")) {
-            fill(out, kDevReserve, n, " %s\n", stats_label(app_, now).c_str());
+            fill(out, kDevReserve, n, " %s\n", stats_word(app_, now));
             return answer(fd, n);
         }
 #ifdef FD_BOARD_A105

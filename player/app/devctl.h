@@ -76,7 +76,7 @@ private:
     std::string dir_, flag_;
     CtlServer srv_;
     bool armed_ = false;
-    uint32_t epoch_ = 0, seq_ = 0;
+    uint32_t epoch_ = 0, seq_ = 0, held_ = 0;
     std::unique_ptr<Rec[]> ring_;
     std::unique_ptr<char[]> out_;
     Wait waits_[kDevSlots];

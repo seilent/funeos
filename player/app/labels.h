@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdio>
 #include <string>
 
 #include "../ui/app.h"
@@ -6,18 +7,21 @@
 
 namespace fd {
 
-inline std::string stats_label(App& app, int64_t now)
+inline const char* stats_word(App& app, int64_t now)
 {
     if (app.overlay() == Over::Volume)
         return app.mv_behind() ? "vol-mv" : app.saver_behind() ? "vol-saver" : "vol";
     if (app.overlay() == Over::PullDown)
         return "pd";
     if (app.overlay() != Over::None) {
-        std::string k = app.overlay() == Over::Sheet      ? "t12"
-                        : app.overlay() == Over::Dialog   ? "t13"
-                        : app.overlay() == Over::Keyboard ? "kb"
-                                                          : "t14";
-        return app.overlay_moving() ? k : k + "-settled";
+        bool m = app.overlay_moving();
+        if (app.overlay() == Over::Sheet)
+            return m ? "t12" : "t12-settled";
+        if (app.overlay() == Over::Dialog)
+            return m ? "t13" : "t13-settled";
+        if (app.overlay() == Over::Keyboard)
+            return m ? "kb" : "kb-settled";
+        return m ? "t14" : "t14-settled";
     }
     const Saver& sv = app.saver();
     if (app.wake_live())
@@ -52,6 +56,8 @@ inline std::string stats_label(App& app, int64_t now)
     return phase_name(app.phase());
 }
 
+inline std::string stats_label(App& app, int64_t now) { return stats_word(app, now); }
+
 inline uint8_t np_motion_label(App& app, int64_t now)
 {
     const NowPlaying& np = app.now_playing();
@@ -72,7 +78,7 @@ inline uint8_t np_motion_label(App& app, int64_t now)
     return kMoveOther;
 }
 
-inline std::string state_line(App& app)
+inline int state_fill(App& app, char* buf, size_t cap)
 {
     const char* over = "none";
     switch (app.overlay()) {
@@ -117,19 +123,32 @@ inline std::string state_line(App& app)
         win = "companion";
         break;
     }
-    std::string state = std::string("page ") + app.page_name() + " phase " + phase_name(app.phase()) + " overlay " +
-                        over + " pivot " + std::to_string(app.hub().pivot()) + " settings " +
-                        std::to_string(app.settings_page().pivot()) + " screen " + (app.screen_on() ? "on" : "off") +
-                        " saver " + (app.saver_shown() ? "on" : "off") + " qp " +
-                        (app.quickplay_front() ? "front" : "rest") + " web " + (app.web_track() ? "on" : "off") +
-                        " btpivot " + (app.at_top(PageId::Bt) ? std::to_string(app.bt_page().pivot()) : "-") +
-                        " btwin " + win + " btphone " +
-                        (app.at_top(PageId::Bt) ? (app.bt_page().phone_up() ? "on" : "off") : "-");
+    char bp[16] = "-";
+    const char* phone = "-";
+    if (app.at_top(PageId::Bt)) {
+        snprintf(bp, sizeof bp, "%d", app.bt_page().pivot());
+        phone = app.bt_page().phone_up() ? "on" : "off";
+    }
+    int n = snprintf(buf, cap,
+                     "page %s phase %s overlay %s pivot %d settings %d screen %s saver %s qp %s web %s btpivot %s btwin "
+                     "%s btphone %s",
+                     app.page_name(), phase_name(app.phase()), over, app.hub().pivot(), app.settings_page().pivot(),
+                     app.screen_on() ? "on" : "off", app.saver_shown() ? "on" : "off",
+                     app.quickplay_front() ? "front" : "rest", app.web_track() ? "on" : "off", bp, win, phone);
+    if (n < 0)
+        return n;
+    size_t at = (size_t)n < cap ? (size_t)n : cap;
     Rect mr = app.menu_rect();
-    state += mr.empty() ? std::string(" rect -\n")
-                        : " rect " + std::to_string(mr.x0) + " " + std::to_string(mr.y0) + " " +
-                              std::to_string(mr.x1) + " " + std::to_string(mr.y1) + "\n";
-    return state;
+    int m = mr.empty() ? snprintf(buf ? buf + at : nullptr, cap - at, " rect -\n")
+                       : snprintf(buf ? buf + at : nullptr, cap - at, " rect %d %d %d %d\n", mr.x0, mr.y0, mr.x1, mr.y1);
+    return m < 0 ? m : n + m;
+}
+
+inline std::string state_line(App& app)
+{
+    char buf[512];
+    int n = state_fill(app, buf, sizeof buf);
+    return n < 0 ? std::string() : std::string(buf, (size_t)n < sizeof buf ? (size_t)n : sizeof buf - 1);
 }
 
 }

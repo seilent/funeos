@@ -44,17 +44,12 @@ uint32_t be16(const uint8_t* p)
 
 class Mp3Decoder : public Decoder {
 public:
-    Mp3Decoder() : in_(kInBuf + MAD_BUFFER_GUARD) {}
+    explicit Mp3Decoder(int64_t start) : in_(kInBuf + MAD_BUFFER_GUARD), data_start_(start) {}
     ~Mp3Decoder() override { finish(); }
 
     bool open(Source* src, std::string& err) override
     {
         src_ = src;
-        uint8_t h[10];
-        if (src_->pread(h, 10, 0) == 10 && !memcmp(h, "ID3", 3)) {
-            uint32_t sz = (h[6] & 0x7f) << 21 | (h[7] & 0x7f) << 14 | (h[8] & 0x7f) << 7 | (h[9] & 0x7f);
-            data_start_ = 10 + int64_t(sz) + ((h[5] & 0x10) ? 10 : 0);
-        }
         StreamSource* ss = dynamic_cast<StreamSource*>(src);
         place_ = ss && !ss->timed();
         local_ = !ss;
@@ -389,6 +384,7 @@ private:
             x.at.clear();
             x.frames = 0;
             x.whole = false;
+            seek_->mp3_posted = 0;
         }
         return &x;
     }
@@ -655,7 +651,7 @@ private:
     int64_t in_base_ = 0;
     bool have_synth_ = false;
     uint32_t synth_pos_ = 0;
-    int64_t data_start_ = 0;
+    int64_t data_start_;
     uint32_t spf_ = 1152;
     bool xing_ = false;
     uint32_t frames_ = 0;
@@ -680,9 +676,9 @@ private:
 
 }
 
-std::unique_ptr<Decoder> make_mp3()
+std::unique_ptr<Decoder> make_mp3(int64_t start)
 {
-    return std::unique_ptr<Decoder>(new Mp3Decoder());
+    return std::unique_ptr<Decoder>(new Mp3Decoder(start));
 }
 
 void set_mp3_toc_floor(uint32_t bytes)

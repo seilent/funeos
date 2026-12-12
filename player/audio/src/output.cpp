@@ -2570,7 +2570,7 @@ void Engine::output_loop()
         pre_cur = -1;
         open = at_start = true;
         if constexpr (fd::board::kHybrid) {
-            mx_.hist = mx_.l_silent = mx_.tied = false;
+            mx_.hist = mx_.l_silent = mx_.tied = mx_.pcm_live = false;
             mx_.nspan = 0;
             mx_.orate = orate;
         }

@@ -358,6 +358,7 @@ ini() {
     [ -f "$3" ] || return 0
     awk -v tab="$tab" -v how="$1" -v set=" $2 " '
         BEGIN {
+            b = sprintf("%c", 1)
             while ((getline l < tab) > 0) {
                 split(l, f, " ")
                 if (f[1] == "key") {
@@ -376,7 +377,8 @@ ini() {
             }
             k = $0
             sub(/=.*/, "", k)
-            gsub(/^[ \t]+|[ \t]+$/, "", k)
+            sub("^[" b "- ]+", "", k)
+            sub("[" b "- ]+$", "", k)
             c = (k in tag) ? tag[k] : "unknown"
             if (how == "pick" && (k in loud))
                 c = "loud"
@@ -555,19 +557,35 @@ quiesce() {
 }
 
 carry() {
-    local tags=" $1 " tag kept p rel l
-    chmod "$(dmode "$d")" "$n" || return 1
+    local tags=" $1 " to=${2:-$n} tag kept p rel l
+    chmod "$(dmode "$d")" "$to" || return 1
     entries "$d" -type d | classify | while IFS= read -r l; do
         split "$l"
         case $tags in *" $tag "* | *" $kept "*) ;; *) continue ;; esac
-        mkdir -p "$n/$rel" && chmod "$(dmode "$d/$rel")" "$n/$rel" || exit 1
+        mkdir -p "$to/$rel" && chmod "$(dmode "$d/$rel")" "$to/$rel" || exit 1
     done || return 1
     entries "$d" ! -type d | classify | while IFS= read -r l; do
         split "$l"
         case $tags in *" $tag "* | *" $kept "*) ;; *) continue ;; esac
-        case $rel in */*) [ -d "$n/${rel%/*}" ] || mkdir -p "$n/${rel%/*}" || exit 1 ;; esac
-        printf '%s\n' "$rel" >> "$n/.carried" && ln "$d/$rel" "$n/$rel" || { say "$rel not carried"; exit 1; }
+        case $rel in
+            */*)
+                [ ! -L "$to/${rel%/*}" ] || { say "${rel%/*} is a link, $rel not carried"; exit 1; }
+                [ -d "$to/${rel%/*}" ] || { (umask 077 && mkdir -p "$to/${rel%/*}") &&
+                    chmod "$(dmode "$d/${rel%/*}")" "$to/${rel%/*}"; } || exit 1
+                ;;
+        esac
+        { [ "$to" != "$n" ] || printf '%s\n' "$rel" >> "$n/.carried"; } && ln "$d/$rel" "$to/$rel" ||
+            { say "$rel not carried"; exit 1; }
     done || return 1
+}
+
+droplive() {
+    local at=$1 tag kept p rel l
+    entries "$at" | classify | while IFS= read -r l; do
+        split "$l"
+        [ "$kept" = live ] || continue
+        rm -rf "${at:?}/$rel" || exit 1
+    done
 }
 
 swap() {
@@ -868,8 +886,92 @@ listed() {
     grep -qx funeos/.backup "$w/t" || { say "backup has no funeos/.backup"; return 1; }
 }
 
+form_ok() {
+    local k c
+    [ -f "$1" ] || return 1
+    c=$(tr -d '\040-\176\n' < "$1" | wc -c)
+    [ $c = 0 ] || return 1
+    c=$(sed -n '$=' "$1") || return 1
+    [ "${c:-0}" = 1 ] && grep -q '^{.*}$' "$1" || return 1
+    for k in index position shuffle repeat status queueRev volume gain volumeNumber headsetVolume; do
+        c=$(grep -o "\"$k\"" "$1" | wc -l)
+        [ $c -le 1 ] || return 1
+    done
+    for k in volume gain volumeNumber headsetVolume; do
+        ! grep -q "\"$k\" *: *\"" "$1" || return 1
+    done
+    for k in index position queueRev; do
+        grep -q "\"$k\":[[:space:]]*[0-9]" "$1" || return 1
+    done
+    for k in shuffle repeat status; do
+        grep -qE "\"$k\":(\"[^\"]*\"|[^\",}][^,}]*[,}]|[,}])" "$1" || return 1
+    done
+}
+
+volkey() {
+    local q
+    q=$(grep -o "\"$1\":[[:space:]]*[0-9]*" "$d/state.json" 2> /dev/null | head -n 1)
+    echo "${q##*[!0-9]}"
+}
+
+vol_ok() {
+    local k h
+    form_ok "$1" && grep -q "\"volume\":$2[,}]" "$1" || return 1
+    for k in gain volumeNumber headsetVolume; do
+        h=
+        [ -z "$3" ] || h=$(volkey "$k")
+        if [ -n "$h" ]; then
+            grep -q "\"$k\":$h[,}]" "$1" || return 1
+        elif grep -q "\"$k\" *:" "$1"; then
+            return 1
+        fi
+    done
+}
+
+keepvol() {
+    local f=$1 p=$2/state.json s= t= x= h k a= e m
+    [ ! -d "$f" ] || return 1
+    [ ! -L "$f" ] && form_ok "$f" && t=1
+    ! form_ok "$d/state.json" || s=1
+    [ -z "$s" ] || x=$(volkey volume)
+    x=${x:-0}
+    m="{\"index\":0,\"position\":0,\"shuffle\":false,\"repeat\":\"off\",\"status\":\"paused\",\"queueRev\":0,\"volume\":$x"
+    [ -z "$t" ] || grep -q '"volume" *:' "$f" || a=",\"volume\":$x"
+    e="s/\"volume\" *: *[^,}\"]*/\"volume\":$x/g"
+    for k in gain volumeNumber headsetVolume; do
+        h=
+        [ -z "$s" ] || h=$(volkey "$k")
+        if [ -n "$h" ]; then
+            m="$m,\"$k\":$h"
+            [ -z "$t" ] || grep -q "\"$k\" *:" "$f" || a="$a,\"$k\":$h"
+            e="$e; s/\"$k\" *: *[^,}\"]*/\"$k\":$h/g"
+        else
+            e="$e; s/, *\"$k\" *: *[^,}\"]*//g; s/\"$k\" *: *[^,}\"]*, *//g; s/\"$k\" *: *[^,}\"]*//g"
+        fi
+    done
+    rm -f "${p:?}"
+    if [ -n "$t" ]; then
+        (umask 077 && sed "s/}\$/$a}/; $e" "$f" > "$p")
+    else
+        (umask 077 && echo "$m}" > "$p")
+    fi && chmod 640 "$p" && vol_ok "$p" "$x" "$s" && sync && mv -f "$p" "$f" || { rm -f "${p:?}"; return 1; }
+}
+
+keeploud() {
+    local s=$1/settings.ini z
+    if [ -e "$s" ] || [ -L "$s" ]; then
+        [ -f "$s" ] && [ ! -L "$s" ] || { say "settings.ini is not a file$5"; return 1; }
+    fi
+    (
+        umask 077 &&
+            { ini pick "$3" "$s"; ini pick "$4" "$d/settings.ini"; } > "$2/settings.ini"
+    ) && chmod 600 "$2/settings.ini" && z=$(wc -c < "$2/settings.ini") && [ $z -le 65536 ] && sync &&
+        mv -f "$2/settings.ini" "$s" || { say "settings not merged$5"; return 1; }
+    keepvol "$1/state.json" "$2" || { say "state.json volume not kept$5"; return 1; }
+}
+
 cmd_restore() {
-    local f=${1:-} m x need free b= tag kept p rel l h a e k
+    local f=${1:-} m x need free b=
     [ $# = 1 ] || usage
     begin
     case $? in
@@ -910,36 +1012,10 @@ cmd_restore() {
     chmod -R go-w,o-rwx "$w/x/funeos" && chmod -R ug-s "$w/x/funeos" || { say "stage modes not set"; return 1; }
     move "$w/x/funeos" "$n" || return 1
     rm -f "$n/.backup" "$n/.carried"
-    entries "$n" | classify | while IFS= read -r l; do
-        split "$l"
-        [ "$kept" = live ] || continue
-        rm -rf "${n:?}/$rel" || exit 1
-    done || { say "the backup's EQ files not left out"; return 1; }
+    droplive "$n" || { say "the backup's EQ files not left out"; return 1; }
     quiesce || return 1
     carry "secret state keep live" || return 1
-    (
-        umask 077 &&
-            { ini pick "user device" "$n/settings.ini"; ini pick "secret keep unknown loud" "$d/settings.ini"; } > "$w/settings.ini"
-    ) && chmod 600 "$w/settings.ini" && mv "$w/settings.ini" "$n/settings.ini" || { say "settings not merged"; return 1; }
-    if [ -f "$n/state.json" ]; then
-        x=$(grep -o '"volume" *: *[0-9]*' "$d/state.json" 2> /dev/null | head -n 1)
-        x=${x##*[!0-9]}
-        a=
-        grep -q '"volume" *:' "$n/state.json" || a=",\"volume\":${x:-0}"
-        e="s/\"volume\" *: *[^,}\"]*/\"volume\":${x:-0}/g"
-        for k in gain volumeNumber headsetVolume; do
-            h=$(grep -o "\"$k\" *: *[0-9]*" "$d/state.json" 2> /dev/null | head -n 1)
-            h=${h##*[!0-9]}
-            if [ -n "$h" ]; then
-                grep -q "\"$k\" *:" "$n/state.json" || a="$a,\"$k\":$h"
-                e="$e; s/\"$k\" *: *[^,}\"]*/\"$k\":$h/g"
-            else
-                e="$e; s/, *\"$k\" *: *[^,}\"]*//g; s/\"$k\" *: *[^,}\"]*, *//g; s/\"$k\" *: *[^,}\"]*//g"
-            fi
-        done
-        (umask 077 && sed "s/} *\$/$a}/; $e" "$n/state.json" > "$w/state.json") && chmod 640 "$w/state.json" &&
-            mv "$w/state.json" "$n/state.json" || { say "state.json volume not kept"; return 1; }
-    fi
+    keeploud "$n" "$w" "user device" "secret keep unknown loud" || return 1
     sync
     swap || return 1
     say "restored ${f##*/}"
@@ -978,14 +1054,21 @@ cmd_takeold() {
         1) return 1 ;;
         0) say "no old copy kept"; return 1 ;;
     esac
+    table_ok || return 1
     s=$dt/funeos.aside.$(date +%Y%m%d-%H%M%S)
     a=$s
     while ! none "$a"; do
         a=$s-$i
         i=$((i + 1))
     done
+    w=$dt/funeos.gone.$$.t
+    none "$w" && ( umask 077 && mkdir "$w" ) || { say "work dir not made, the old copy not put back"; return 1; }
+    droplive "$o" || { say "the old copy's EQ files not left out, the old copy not put back"; return 1; }
+    carry live "$o" || { say "the EQ files not carried, the old copy not put back"; return 1; }
+    keeploud "$o" "$w" "user device secret unknown" "keep loud" ", the old copy not put back" || return 1
     move "$d" "$a" || return 1
     move "$o" "$d" || return 1
+    sweep
     say "old copy back, the newer one kept as ${a##*/}"
 }
 

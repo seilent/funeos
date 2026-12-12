@@ -369,7 +369,7 @@ DiskCheck setup_check(BlockDev& d, bool full)
             return k;
         }
         if (!reliable_writes(ext)) {
-            fail(k, "no reliable write");
+            fail(k, "storage is unsafe to write");
             return k;
         }
         std::string t = k.rec.valid ? "" : tail_check(d, k);

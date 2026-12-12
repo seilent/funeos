@@ -3577,8 +3577,8 @@ template <class P> struct PageLoop {
 #ifdef FD_BOARD_A105
 const char* const kSetupWhys[] = {"protective mbr", "primary header crc", "backup entry crc", "primary entry 5 renamed",
     "primary entry 29 present", "primary entry 13 overlaps", "primary userdata not last", "backup sector count",
-    "tail not zero", "no reliable write", "internal storage unreadable", "record mismatch", "state old/bad/none",
-    "no room for fune", "internal storage unreadable", "formatting failed", "backup write",
+    "tail not zero", "storage is unsafe to write", "internal storage unreadable", "record mismatch",
+    "state old/bad/none", "no room for fune", "internal storage unreadable", "formatting failed", "backup write",
     "could not switch to android", "stock copy running"};
 
 void setup_words(const std::vector<SizeChoice>& sizes, std::vector<std::string>& values, std::vector<std::string>& items)
@@ -3665,8 +3665,8 @@ std::string repair_gate(EmmcDev& disk, const DiskCheck& k)
     if (!k.repair_primary && !k.repair_backup)
         return "";
     if (!disk.ext_csd(ext) || !reliable_writes(ext))
-        return "no reliable write";
-    return setup_battery_ok() ? "" : battery_line();
+        return "storage is unsafe to write";
+    return setup_battery_ok() ? "" : battery_line() + ", plug in";
 }
 
 int run_setup(Fonts& fonts, Presenter& p, bool up_probe, bool& restorable, std::string& disk_id)
@@ -3750,7 +3750,7 @@ int run_setup(Fonts& fonts, Presenter& p, bool up_probe, bool& restorable, std::
         page.choice(t0);
         tell("choice");
     } else if (pl.run == SetupRun::Restore && (!disk.ext_csd(ext) || !reliable_writes(ext))) {
-        fail("no reliable write", t0);
+        fail("storage is unsafe to write", t0);
     } else if (pl.run == SetupRun::Restore) {
         start("restoring android storage", "restoring", [&] {
             sync();

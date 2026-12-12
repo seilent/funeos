@@ -814,6 +814,7 @@ rescue_src=("${took[@]}")
 src_set rescue_lib
 rescue_lib=("${took[@]}")
 rescue_cap=1933046
+rescue_own=(ui/frame.cpp)
 if [[ $board == a105 ]] && ((lsmode == 0)); then
     mkdir -p "$out/gen"
     awk '$2 == "part" { printf "    {\"%s\", \"%s\", %s, %s},\n", $1, $3, $4, $5 }' "$repo/build/a105/stock.txt" \
@@ -1097,6 +1098,8 @@ compile() {
         [[ ($s == ui/app.cpp || $s == app/main.cpp) &&
             ($dir == "$host" || $hooks == 1) ]] && extra+=(-DFD_WEB_HOOKS)
         pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s"
+        [[ " ${rescue_own[*]} " == *" $s "* && ($board == v1 || $board == r1) ]] &&
+            pool object "$dir/obj/rescue_${s//\//_}.o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -DFD_RESCUE -c "$here/$s"
         if [[ $s == ui/overlay.cpp ]]; then
             o=$dir/obj/ui1_overlay.cpp.o
             pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -DFD_PATH_WRAP -c "$here/$s"
@@ -1127,7 +1130,7 @@ compile() {
     done
     if [[ $board == v1 || $board == r1 ]]; then
         for s in "${rescue_lib[@]}"; do
-            rlib+=("$ob/${s//\//_}.o")
+            [[ " ${rescue_own[*]} " == *" $s "* ]] && rlib+=("$ob/rescue_${s//\//_}.o") || rlib+=("$ob/${s//\//_}.o")
         done
         [[ $dir == "$host" ]] && rhost=("$ob/gfx_png.cpp.o" "$ob/spng.o" "$ob"/zlib_*.o)
         [[ $dir == "$host" ]] || rmap=(-Wl,-Map,"$dir/funeos-rescue.map")
@@ -1594,7 +1597,11 @@ rescue_guards() {
     local bin=$1 d=$2 f=$2/funeos-rescue ob=$2/obj o n s text size t x fs loaded=0 loads=0 bad=()
     declare -A allow=()
     for s in "${rescue_src[@]}" "${rescue_lib[@]}"; do
-        allow[$ob/${s//\//_}.o]=1
+        if [[ " ${rescue_own[*]} " == *" $s "* ]]; then
+            allow[$ob/rescue_${s//\//_}.o]=1
+        else
+            allow[$ob/${s//\//_}.o]=1
+        fi
     done
     while read -r o; do
         [[ $o == "$ob"/* ]] || continue

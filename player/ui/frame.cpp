@@ -18,6 +18,19 @@ namespace fd {
 
 namespace {
 
+#ifdef FD_RESCUE
+[[gnu::always_inline]] inline bool cut_path(const Op& o)
+{
+    static bool said = false;
+    if (!said) {
+        said = true;
+        fprintf(stderr, "funeos-rescue: frame op %u kind %d reaches a path the rescue build leaves out\n",
+                (unsigned)o.id, (int)o.kind);
+    }
+    return false;
+}
+#endif
+
 Rect shift(Rect r, fx dx, fx dy)
 {
     int x = fx_round(dx), y = fx_round(dy);
@@ -734,9 +747,17 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
         return false;
     const Xform& xf = q.xf;
     Rect c = clip.intersect(t.clip).intersect(t.s.rect());
-    if (xf.hom)
+    if (xf.hom
+#ifdef FD_RESCUE
+        && cut_path(q)
+#endif
+    )
         return affine_quad(q, l, t, c, sc) || hom_mix(q, l, t, c, sc) || (!toned(q) && hom_quad(q, l, t, c));
-    if (q.part && (l.keyed || l.fmt == LayerFmt::Opaque) && part_quad(q, l, t, c, sc, band, skip, f.ground))
+    if (q.part && (l.keyed || l.fmt == LayerFmt::Opaque)
+#ifdef FD_RESCUE
+        && cut_path(q)
+#endif
+        && part_quad(q, l, t, c, sc, band, skip, f.ground))
         return true;
     if (toned(q) && !mix_quad(q, l))
         return false;
@@ -744,21 +765,33 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
         Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
         Rect p{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy};
         fx tx = xf.x + xf.scale * l.ox, ty = xf.y + xf.scale * l.oy;
-        if (q.sample == Sample::Nearest)
+        if (q.sample == Sample::Nearest
+#ifdef FD_RESCUE
+            || !cut_path(q)
+#endif
+        )
             coverage_rect(l.s, l.mask, p, t.s, c, xf.scale, tx, ty, q.rgb, q.a, !q.rest, l.dither);
         else
             coverage_smooth_rect(off_rows(sc, false), l.s, l.mask, p, t.s, c.intersect(geom(q)), xf.scale, tx, ty,
                                  q.rgb, q.a, !q.rest, l.dither);
         return true;
     }
-    if (mix_quad(q, l)) {
+    if (mix_quad(q, l)
+#ifdef FD_RESCUE
+        && cut_path(q)
+#endif
+    ) {
         Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
         mix_scaled_rect(off_rows(sc, false), l.s, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c,
                         xf.scale, xf.x + xf.scale * l.ox, xf.y + xf.scale * l.oy, q.a, q.sample == Sample::Linear,
                         tone_of(q, sc), q.area);
         return true;
     }
-    if (l.fmt == LayerFmt::Mip) {
+    if (l.fmt == LayerFmt::Mip
+#ifdef FD_RESCUE
+        && cut_path(q)
+#endif
+    ) {
         if (!l.mip || xf.swivel || xf.eye || xf.d <= 0 || (xf.angle != 0 && xf.camera() != xf.hinge) || xf.z)
             return false;
         MipLayer ink = *l.mip;
@@ -772,7 +805,11 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
                  q.sample == Sample::Nearest ? MipForm::Nearest : MipForm::Bilinear, q.level, *sc.mip, kScreen, c);
         return true;
     }
-    if (l.fmt == LayerFmt::Masked && l.mask && xf.angle == 0 && xf.scale > 0 && q.sample == Sample::Nearest) {
+    if (l.fmt == LayerFmt::Masked && l.mask && xf.angle == 0 && xf.scale > 0 && q.sample == Sample::Nearest
+#ifdef FD_RESCUE
+        && cut_path(q)
+#endif
+    ) {
         Rect s = q.src.intersect(Rect{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h});
         MapsForms fm = maps_forms(sc, l, f.ground);
         blend_scaled_rect(l.s, l.mask, Rect{s.x0 - l.ox, s.y0 - l.oy, s.x1 - l.ox, s.y1 - l.oy}, t.s, c, xf.scale,
@@ -795,7 +832,11 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
                  same_rect(q.src.intersect(have), have) && same_rect(c, full);
     bool turn = first && whole && l.fmt == LayerFmt::Opaque && l.mix >= 256 && q.sample == Sample::Nearest &&
                 xf.angle != 0 && !xf.swivel && xf.d > 0 && xf.front() && xf.scale == kOne && px_whole;
-    if (turn && (!l.keyed || LiveF::pack(l.key) == LiveF::pack(f.ground))) {
+    if (turn && (!l.keyed || LiveF::pack(l.key) == LiveF::pack(f.ground))
+#ifdef FD_RESCUE
+        && cut_path(q)
+#endif
+    ) {
         warp(l.s, t.s, rows_of(sc, xf, 0, kPortraitW), f.ground, q.a, true, xf.eye, 0, xf.y >> kFxBits, skip,
              sc.prefetch, sc.row_walk);
         uint32_t cut = 0;
@@ -1158,12 +1199,14 @@ int64_t near_tap(int v, fx t, fx s)
     return n >= 0 ? n / s : -((-n + s - 1) / s);
 }
 
+#ifndef FD_RESCUE
 int run_from(uint32_t to, uint32_t acc, uint32_t step, int n)
 {
     if (to <= acc)
         return 0;
     return (int)std::min<uint32_t>((to - acc + step - 1) / step, (uint32_t)n);
 }
+#endif
 
 bool covers(Rect r, Rect c) { return same_rect(r.intersect(c), c); }
 
@@ -1223,11 +1266,13 @@ bool strip_wide(const Op& o, Rect clip, Rect& p)
     return !p.empty() && p.x0 <= clip.x0 && p.x1 >= clip.x1;
 }
 
+#ifndef FD_RESCUE
 bool zoom_op(const Op& o, const LayerRef& l)
 {
     return o.part && o.sample == Sample::Nearest && o.blend == Blend::Over && !o.xf.hom && !o.xf.swivel &&
            o.xf.angle == 0 && o.xf.scale > 0 && l.fmt == LayerFmt::Masked && l.mask;
 }
+#endif
 
 bool maps_part(const Op& q, const LayerRef& l)
 {
@@ -1236,6 +1281,7 @@ bool maps_part(const Op& q, const LayerRef& l)
            xf.scale > 0 && l.keyed && l.fmt == LayerFmt::Masked && l.mask;
 }
 
+#ifndef FD_RESCUE
 bool slide_op(const Op& o, const LayerRef& l)
 {
     return o.sample == Sample::Nearest && o.blend == Blend::Over && !o.xf.hom && !o.xf.swivel && o.xf.angle == 0 &&
@@ -1444,6 +1490,7 @@ void plan_under(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
             }
     }
 }
+#endif
 
 void plan_pane(const Frame& f, const Tgt& t, const FrameSources& src, FrameScratch& sc, const bool* top, Rect clip,
                const Plan& pl)
@@ -1504,6 +1551,7 @@ void strip_rows(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
             sc.row_g[(size_t)y] = strip_row(f, src, first, pl.lead, clip, y);
 }
 
+#ifndef FD_RESCUE
 bool solid_cover(const Op& o, const LayerRef& l, Rect clip)
 {
     Rect have{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h};
@@ -1517,9 +1565,11 @@ bool fill_cover(const Op& o, Rect clip)
 {
     return o.kind == OpKind::Fill && !o.layer && covers(o.src.intersect(o.clip.intersect(kScreen)), clip);
 }
+#endif
 
 bool px_translate(const Xform& xf);
 
+#ifndef FD_RESCUE
 int cut_rects(Rect clip, const Rect* cov, int nc, Rect* out)
 {
     int n = 1;
@@ -1616,6 +1666,7 @@ void plan_mix(const Frame& f, const FrameSources& src, const bool* top, int firs
     pl.mix = p;
     pl.ground = false;
 }
+#endif
 
 bool keyed_shape(const Op& o, const LayerRef& l, Rect clip)
 {
@@ -1691,6 +1742,7 @@ void plan_run(const Frame& f, const FrameSources& src, const FrameScratch& sc, c
     }
 }
 
+#ifndef FD_RESCUE
 bool cover_quad(const Op& q, const LayerRef& l)
 {
     return q.kind == OpKind::Quad && l.fmt == LayerFmt::Cover && !q.xf.hom && q.xf.angle == 0 && !q.xf.swivel &&
@@ -1734,6 +1786,7 @@ void plan_mv(const Frame& f, const FrameSources& src, const bool* top, int first
         pl.vf = i - 1;
     }
 }
+#endif
 
 void solid_rows(const Op& o, const LayerRef& l, Rect clip, int h, FrameScratch& sc, Plan& pl)
 {
@@ -1758,6 +1811,7 @@ void solid_rows(const Op& o, const LayerRef& l, Rect clip, int h, FrameScratch& 
     }
 }
 
+#ifndef FD_RESCUE
 bool plan_pan(const Frame& f, const Tgt& t, const FrameSources& src, int first, Plan& pl)
 {
     if (!(f.flags & kFramePan))
@@ -1822,6 +1876,7 @@ bool plan_pan(const Frame& f, const Tgt& t, const FrameSources& src, int first, 
     pl.ground = false;
     return true;
 }
+#endif
 
 void pan_draw(const Frame& f, const PanPair& p, Tgt& t, FrameScratch& sc)
 {
@@ -1860,8 +1915,13 @@ void plan_frame(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
 {
     sc.row_k_px = nullptr;
     Rect clip = t.clip.intersect(t.s.rect());
+#ifdef FD_RESCUE
+    if (first < f.n && (f.flags & kFramePan))
+        cut_path(f.ops[first]);
+#else
     if (plan_pan(f, t, src, first, pl))
         return;
+#endif
     if (!sc.occlude || t.m || clip.empty() || first >= f.n)
         return;
     pl.on = true;
@@ -1874,6 +1934,7 @@ void plan_frame(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
     const Op& o0 = f.ops[first];
     LayerRef l0;
     bool fused = false;
+#ifndef FD_RESCUE
     plan_mix(f, src, top, first, clip, pl);
     if (sc.cover_cut && pl.m0 >= 0)
         plan_cover(f, src, top, clip, pl);
@@ -1881,6 +1942,7 @@ void plan_frame(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
         pl.ground = false;
         pl.page = true;
     }
+#endif
     if (pl.m0 < 0 && o0.kind == OpKind::Quad && src.layer(o0.layer, l0)) {
         Rect r;
         fused = first + 1 < f.n && scrim_fits(f, o0, l0, f.ops[first + 1], t, o0.clip.intersect(kScreen),
@@ -1919,17 +1981,21 @@ void plan_frame(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
     pl.lead = lead;
     pl.strips = lead > first;
     pl.fold = pl.strips && sc.fold;
+#ifndef FD_RESCUE
     if (!pl.strips)
         plan_turn(f, t, src, sc, first, clip, pl);
     plan_fuse(f, t, src, sc, top, clip, pl);
     if (!pl.fuse && pl.strips)
         plan_under(f, t, src, sc, top, clip, pl);
+#endif
     if (pl.fuse || pl.under)
         strip_rows(f, t, src, sc, first, clip, pl, pl.fuse ? sc.row_fuse : sc.row_under);
     plan_pane(f, t, src, sc, top, clip, pl);
     if (sc.row_k_px)
         strip_rows(f, t, src, sc, first, clip, pl, sc.row_k);
+#ifndef FD_RESCUE
     plan_mv(f, src, top, first, clip, pl);
+#endif
 }
 
 void quad_rows(const Frame& f, const Op& o, Tgt& t, Rect oc, const FrameSources& src, FrameScratch& sc, bool& ok,
@@ -2512,12 +2578,20 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             i = frame_group_end(f, i, i1);
         if (o.kind == OpKind::End || o.over_of)
             continue;
-        if (pl && i == pl->pan.menu) {
+        if (pl && i == pl->pan.menu
+#ifdef FD_RESCUE
+            && cut_path(o)
+#endif
+        ) {
             pan_draw(f, pl->pan, t, sc);
             i = pl->pan.end - 1;
             continue;
         }
-        if (pl && i == pl->v0) {
+        if (pl && i == pl->v0
+#ifdef FD_RESCUE
+            && cut_path(o)
+#endif
+        ) {
             prof::Scope pw(prof::FrameRows);
             Rect r = clip.intersect(t.clip).intersect(t.s.rect());
             if (!sc.mv_rows)
@@ -2586,7 +2660,11 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             i = pl->vf >= 0 ? pl->vf : pl->v1 - 1;
             continue;
         }
-        if (pl && i == pl->m0) {
+        if (pl && i == pl->m0
+#ifdef FD_RESCUE
+            && cut_path(o)
+#endif
+        ) {
             prof::Scope pm(prof::FrameMix);
             Canvas c(t.s, t.m);
             c.set_clip(t.clip);
@@ -2625,7 +2703,11 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
                     quad_rows(f, o, t, oc.intersect(r), src, sc, ok, nullptr);
             continue;
         }
-        if (o.kind == OpKind::Group) {
+        if (o.kind == OpKind::Group
+#ifdef FD_RESCUE
+            && cut_path(o)
+#endif
+        ) {
             prof::Scope pg(prof::FrameGroup);
             int end = frame_group_end(f, i, i1);
             if (level == 0 && i == first && dx == 0 && dy == 0 && frame_group_keyed(o)) {
@@ -2664,20 +2746,32 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             i = end;
             continue;
         }
-        if (pl && pl->fuse && i == pl->l0) {
+        if (pl && pl->fuse && i == pl->l0
+#ifdef FD_RESCUE
+            && cut_path(o)
+#endif
+        ) {
             prof::Scope pw(prof::FrameRows);
             rows_draw(f, pl->l0, pl->l1, t, clip, src, sc, ok, sc.row_fuse);
             fuse_draw(*pl, f, t, clip, src, sc, ok);
             i = pl->l1 - 1;
             continue;
         }
-        if (pl && pl->fuse && i == pl->b0) {
+        if (pl && pl->fuse && i == pl->b0
+#ifdef FD_RESCUE
+            && cut_path(o)
+#endif
+        ) {
             prof::Scope pw(prof::FrameRows);
             rows_draw(f, pl->b0, pl->b1, t, clip, src, sc, ok, sc.row_fuse);
             i = pl->b1 - 1;
             continue;
         }
-        if (pl && pl->under && i == pl->k0) {
+        if (pl && pl->under && i == pl->k0
+#ifdef FD_RESCUE
+            && cut_path(o)
+#endif
+        ) {
             prof::Scope pw(prof::FrameRows);
             Band b{sc.row_g.data(), pl->own ? sc.row_fill.data() : nullptr};
             for (int j = pl->k0; j < pl->k1; j++)
@@ -2709,7 +2803,12 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
                 continue;
             }
             prof::Scope pq(q.blend == Blend::Copy && q.a >= 256 ? prof::FrameCopy : prof::FrameBlend);
-            const ColSpan* skip = pl && i == first ? cover_of(f, i, q, lr, t, src, sc) : nullptr;
+            const ColSpan* skip = pl && i == first
+#ifdef FD_RESCUE
+                                  && false
+#endif
+                                      ? cover_of(f, i, q, lr, t, src, sc)
+                                      : nullptr;
             if (run_quad(f, i == first, q, lr, t, oc, sc, nullptr, skip))
                 continue;
             ok = false;
@@ -2719,7 +2818,11 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
         }
         Rect r = shift(o.src, dx, dy);
         Canvas c(t.s, t.m);
-        if (o.kind == OpKind::Paint) {
+        if (o.kind == OpKind::Paint
+#ifdef FD_RESCUE
+            && cut_path(o)
+#endif
+        ) {
             prof::Scope pp(prof::FramePaint);
             Op q = o;
             q.xf.x += dx;
@@ -2731,7 +2834,11 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             continue;
         }
         c.set_clip(oc.intersect(t.clip));
-        if (o.kind == OpKind::Fill && o.layer) {
+        if (o.kind == OpKind::Fill && o.layer
+#ifdef FD_RESCUE
+            && cut_path(o)
+#endif
+        ) {
             prof::Scope pf(prof::FrameFill);
             const Rect* rs = nullptr;
             int nr = 0;
@@ -2748,6 +2855,10 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
             c.blend(r, o.rgb, o.a);
             continue;
         }
+#ifdef FD_RESCUE
+        cut_path(o);
+        continue;
+#endif
         Rect p = r.intersect(c.clip());
         bool lead = pl && i < pl->lead, fused = lead && pl->fuse, owned = lead && pl->own;
         if (lead && pl->fold)

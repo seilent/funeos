@@ -14,6 +14,7 @@ run=${FUNEOS_DX160_RUN:-}
 images=${FUNEOS_DX160_IMAGES:-}
 bootok=${FUNEOS_DX160_BOOT_MD5:-}
 dataok=${FUNEOS_DX160_DATA:-}
+upath=${FUNEOS_DX160_USB:-}
 serial=
 bk=
 run_s=60
@@ -27,6 +28,9 @@ boot_md5=f0515c4f8f7fe07a105897683a5b060a
 resource_md5=2e64322781ded38bdce7d619083363dc
 empty_md5=d41d8cd98f00b204e9800998ecf8427e
 emmc_sectors=61071360
+usb_sys=/sys/bus/usb/devices
+rk_vid=2207
+rk_pid=330a
 c_rockusb=10
 c_funeos=11
 c_card=12
@@ -61,7 +65,11 @@ usage: build/dx160/install.sh parts
        build/dx160/install.sh -s <serial> oneshot boot.img
        build/dx160/install.sh -s <serial> dev [boot] [system] [data] [resource]
        build/dx160/install.sh dry <verb> [<args>]
-<serial> is the unit's Android serial (adb devices).
+<serial> is the unit's Android serial (adb devices). The unit verbs need \$FUNEOS_DX160_USB, the unit's usb path as
+adb devices -l shows it after usb: (BUS-PORT or BUS-PORT.PORT, such as 5-3.1.4), and refuse without it or with
+another form. funeOS adb is the one adb devices -l line at that path, a fune_dx160_ device, addressed as usb:<path>,
+never by its serial, which two units can share. Android and recovery adb count only at that path, and rockusb only
+while $usb_sys/<path> reads idVendor $rk_vid and idProduct $rk_pid and rkdeveloptool ld lists one Loader.
 parts cuts the parameter block (LBA 0 to 8191), boot, recovery, backup, system, cache, misc and resource from
 \$FUNEOS_DX160_BACKUP/dx160-emmc.img (the eMMC from LBA 0, only read) into \$FUNEOS_DX160_PARTS (default
 \$FUNEOS_WORK/dx160-stock/dx160/parts), once, with md5.txt, dumpe2fs -h of the cache and system cuts and the stock
@@ -102,7 +110,9 @@ it ends class $c_funeos, or $c_rockusb when the boot misses to rockusb again. St
 write, it boots funeOS again.
 system, oneshot and back run only after proof backup and proof cache passed.
 dry prints the rkdeveloptool rl and wl of a verb with LBA and count from the parameter cut, and dev resource's rsce.py
-patch.
+patch. dry usb prints the funeOS adb target taken from a fixed adb devices -l text with one serial at several paths:
+for a path with one line, a prefix path, a line in another state, two lines at one path, no line, the usb: form and no
+path; then the rockusb pin.
 The unit verbs run the executable \$FUNEOS_DX160_HELD under timeout 60 before each change of the unit's state and stop
 unless it exits 0; without it they refuse. Run dir: \$FUNEOS_DX160_RUN (default \$FUNEOS_WORK/dx160-runs/<verb>-<time>).
 Images: \$FUNEOS_DX160_IMAGES (default \$FUNEOS_WORK/out/dx160), each against verified.txt, which build/dx160/fw.sh
@@ -304,11 +314,23 @@ held() {
     return 1
 }
 
+rk_at() {
+    local v p d=$usb_sys/$upath
+    [[ -n $upath ]] || return 1
+    v=$(cat "$d/idVendor" 2> /dev/null) || return 1
+    p=$(cat "$d/idProduct" 2> /dev/null) || return 1
+    [[ $v == "$rk_vid" && $p == "$rk_pid" ]] || return 1
+    return 0
+}
+
 rk_loc() {
-    local l
+    local l m
+    rk_at || return 1
     l=$(timeout "$run_s" "$rk" ld 2> /dev/null) || true
     [[ $(grep -c 'DevNo=' <<< "$l") == 1 && $l == *Loader* && $l =~ LocationID=([0-9A-Fa-f]+) ]] || return 1
-    echo "${BASH_REMATCH[1]}"
+    m=${BASH_REMATCH[1]}
+    rk_at || return 1
+    echo "$m"
     return 0
 }
 
@@ -316,29 +338,34 @@ same_loader() {
     local l
     l=$(rk_loc) || l=
     [[ -n $loc && $l == "$loc" ]] && return 0
-    say "rockusb reads LocationID ${l:-none}, this run's is ${loc:-unset}"
+    say "rockusb at usb:$upath reads LocationID ${l:-none}, this run's is ${loc:-unset}"
     return 1
 }
 
 where() {
-    local d s t
-    d=$(timeout "$run_s" "$adb_bin" devices < /dev/null 2> /dev/null) || d=
-    while IFS=$'\t' read -r s t; do
-        if [[ $s == "$serial" ]]; then
-            case $t in
-                device) echo android ;;
-                recovery) echo recovery ;;
-                *) echo "adb-$t" ;;
-            esac
-            return 0
+    local d l s t e=0
+    d=$(timeout "$run_s" "$adb_bin" devices -l < /dev/null 2> /dev/null) || d=
+    while IFS= read -r l; do
+        read -r s t _ <<< "$l"
+        [[ $s == "$serial" ]] || continue
+        if [[ " $l " != *" usb:$upath "* ]]; then
+            e=1
+            continue
         fi
-        if [[ $s == fune_dx160_* && $t == device ]]; then
-            echo funeos
-            return 0
-        fi
+        case $t in
+            device) echo android ;;
+            recovery) echo recovery ;;
+            no) echo adb-no-permissions ;;
+            *) echo "adb-$t" ;;
+        esac
+        return 0
     done <<< "$d"
-    if rk_loc > /dev/null; then
+    if fune_pick "$d" > /dev/null; then
+        echo funeos
+    elif rk_loc > /dev/null; then
         echo loader
+    elif ((e)); then
+        echo adb-elsewhere
     else
         echo none
     fi
@@ -421,16 +448,36 @@ committed() {
     [[ $(awk '$1 == "commit" || $1 == "back" {l = $1} END {print l}' "$parts/install.txt" 2> /dev/null) == commit ]]
 }
 
-fune_serial() {
-    local d s t
-    d=$(timeout "$run_s" "$adb_bin" devices < /dev/null 2> /dev/null) || return 1
-    while IFS=$'\t' read -r s t; do
+usb_form() {
+    if [[ -z $upath ]]; then
+        echo "no FUNEOS_DX160_USB, the unit's usb path (BUS-PORT or BUS-PORT.PORT, such as 5-3.1.4)"
+    elif [[ ! $upath =~ ^[0-9]+-[0-9]+(\.[0-9]+)*$ ]]; then
+        echo "FUNEOS_DX160_USB '$upath' is no usb path: BUS-PORT or BUS-PORT.PORT without usb:, such as 5-3.1.4"
+    fi
+    return 0
+}
+
+fune_pick() {
+    local l s t n=0 f=
+    [[ -n $upath ]] || return 1
+    while IFS= read -r l; do
+        [[ " $l " == *" usb:$upath "* ]] || continue
+        n=$((n + 1))
+        read -r s t _ <<< "$l"
         if [[ $s == fune_dx160_* && $t == device ]]; then
-            echo "$s"
-            return 0
+            f=$s
         fi
-    done <<< "$d"
-    return 1
+    done <<< "$1"
+    [[ $n == 1 && -n $f ]] || return 1
+    echo "usb:$upath"
+    return 0
+}
+
+fune_serial() {
+    local d
+    d=$(timeout "$run_s" "$adb_bin" devices -l < /dev/null 2> /dev/null) || return 1
+    fune_pick "$d" || return 1
+    return 0
 }
 
 android_up() {
@@ -511,6 +558,7 @@ rk_rl() {
     local l=${plba[$1]} c=${3:-${pcnt[$1]}}
     show "$rk rl $l $c $2    $1"
     ((dry)) && return 0
+    same_loader || return 1
     timeout "$(rk_t "$c")" "$rk" rl "$l" "$c" "$2" >> "$run/rk.out" 2>&1 && [[ $(stat -c %s "$2") == $((c * 512)) ]] && return 0
     return 1
 }
@@ -549,6 +597,7 @@ put() {
 }
 
 hand() {
+    [[ $1 != adb-elsewhere ]] || die "$serial shows on adb only at another usb path than usb:$upath"
     die "the unit reads $1 after $run_s s, no adb and no rockusb: loader mode by hand (power off, hold Play, plug USB)"
 }
 
@@ -563,7 +612,7 @@ to_loader() {
             await_loader "$loader_s" || die "no rockusb within $loader_s s of adb reboot loader"
             ;;
         funeos)
-            f=$(fune_serial) || die "funeOS adb is gone"
+            f=$(fune_serial) || die "funeOS adb at usb:$upath is gone"
             show "$adb_bin -s $f shell echo loader > /tmp/funeos/funeos.rebootcmd && reboot    under /tmp/funeos-devlock"
             held && took=1 && got=$(ash "$f" "umask 077; [ \"\$(find /tmp/funeos -maxdepth 0 -type d -user 0 ! -perm /022 2> /dev/null)\" = /tmp/funeos ] || { echo 'no root 755 run dir /tmp/funeos, no loader word written'; exit 0; }; mkdir /tmp/funeos-devlock 2> /dev/null || { echo held; exit 0; }; echo dx160-$verb > /tmp/funeos-devlock/owner && echo loader > /tmp/funeos/funeos.rebootcmd && echo sent && reboot || { rm -f /tmp/funeos/funeos.rebootcmd; rm -rf /tmp/funeos-devlock; echo failed; }") ||
                 got=
@@ -571,7 +620,7 @@ to_loader() {
             await_loader "$loader_s" || die "no rockusb within $loader_s s of the funeOS reboot"
             ;;
     esac
-    loc=$(rk_loc) || die "rockusb is gone"
+    loc=$(rk_loc) || die "rockusb at usb:$upath is gone"
     l=$(timeout "$run_s" "$rk" ld 2>&1) || true
     say "rockusb: ${l//$'\n'/ }"
     rk_rl parameter "$run/parameter-rl.img" && [[ $(md5 "$run/parameter-rl.img") == "$(listed "$parts/md5.txt" parameter.img)" ]] ||
@@ -582,12 +631,21 @@ to_loader() {
 
 rd_android() {
     show "$rk rd 1"
-    held && { [[ -z $loc ]] || same_loader; } && timeout "$run_s" "$rk" rd 1 >> "$run/rk.out" 2>&1 && await_android && return 0
+    held || return 2
+    if [[ -z $loc ]]; then
+        rk_loc > /dev/null || { say "no single rockusb at usb:$upath, no rd 1"; return 2; }
+    else
+        same_loader || return 2
+    fi
+    timeout "$run_s" "$rk" rd 1 >> "$run/rk.out" 2>&1 && await_android && return 0
     return 1
 }
 
 to_android() {
-    rd_android || die "Android not up within $boot_s s of rd 1"
+    local r=0
+    rd_android || r=$?
+    ((r != 2)) || die "no rd 1 sent: the unit is not held or not this run's rockusb at usb:$upath"
+    ((r == 0)) || die "Android not up within $boot_s s of rd 1"
     say "Android up"
     return 0
 }
@@ -671,7 +729,7 @@ rd_funeos() {
 
 promote() {
     local f got rc=0
-    f=$(fune_serial) || die "funeOS adb is gone"
+    f=$(fune_serial) || die "funeOS adb at usb:$upath is gone"
     got=$(fsh "$f" 'md5sum /usr/bin/funeos') || got=
     got=${got%% *}
     [[ $got =~ ^[0-9a-f]{32}$ ]] || die "md5sum /usr/bin/funeos on $f reads ${got:-nothing}"
@@ -1198,7 +1256,7 @@ cmd_back() {
         backs_room "$parts/backup.img" "$lf" "$parts/misc.img" "$parts/resource.img" "$parts/boot.img" "$parts/userdata.img"
         case $(where) in
             funeos)
-                f=$(fune_serial) || die "funeOS adb is gone"
+                f=$(fune_serial) || die "funeOS adb at usb:$upath is gone"
                 ud_check fsh "$f"
                 ;;
             android) ud_check ash "$serial" ;;
@@ -1302,7 +1360,7 @@ cmd_oneshot() {
     await_loader "$loader_s" || die "no rockusb within $loader_s s of the reboot to recovery"
     t=$((SECONDS - t0))
     say "rockusb $t s after the reboot to recovery"
-    loc=$(rk_loc) || die "rockusb is gone"
+    loc=$(rk_loc) || die "rockusb at usb:$upath is gone"
     to_android
     root
     pstore_read
@@ -1356,7 +1414,7 @@ cmd_dev() {
                 die "dev boot writes boot.img only when FUNEOS_DX160_BOOT_MD5 names its md5 $(listed "$images/verified.txt" boot.img)"
         fi
         if [[ " $* " == *" data "* ]]; then
-            f=$(fune_serial) || die "funeOS adb is gone"
+            f=$(fune_serial) || die "funeOS adb at usb:$upath is gone"
             bid=$(fsh "$f" 'cat /proc/sys/kernel/random/boot_id') || bid=
             [[ $bid =~ ^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$ && $dataok == "$bid" ]] ||
                 die "$verb writes a fresh /data only when FUNEOS_DX160_DATA names this boot's id ${bid:-unread} (/proc/sys/kernel/random/boot_id)"
@@ -1467,7 +1525,7 @@ cmd_data() {
 }
 
 cmd_dry() {
-    local v=${1:-} p=${2:-} n a
+    local v=${1:-} p=${2:-} n a l
     case $v in
         proof) [[ $p == backup || $p == cache ]] || usage ;;
         oneshot) (($# == 2)) && [[ $p == boot.img ]] || usage ;;
@@ -1476,9 +1534,35 @@ cmd_dry() {
                 case $a in boot | system | data | resource) ;; *) usage ;; esac
             done
             ;;
-        parts | reads | card | loader | android | back | system | commit | data | boot-back) [[ -z $p ]] || usage ;;
+        parts | reads | card | loader | android | back | system | commit | data | boot-back | usb) [[ -z $p ]] || usage ;;
         *) usage ;;
     esac
+    if [[ $v == usb ]]; then
+        a=$(printf '%s\n' 'List of devices attached' \
+            'fune_dx160_dev         device usb:5-3.1.4 transport_id:7' \
+            'fune_dx160_dev         device usb:1-3.4 transport_id:9' \
+            'fune_dx160_dev         unauthorized usb:2-1 transport_id:3' \
+            'fune_dx160_dev         device usb:3-2 transport_id:4' \
+            'fune_dx160_dev         device usb:3-2 transport_id:5')
+        say "adb devices -l, units with one serial:"
+        while IFS= read -r n; do
+            show "$n"
+        done <<< "$a"
+        for p in 5-3.1.4 1-3.4 5-3.1 2-1 3-2 5-3.1.2 usb:5-3.1.4 ''; do
+            l="FUNEOS_DX160_USB=$p"
+            [[ -n $p ]] || l="FUNEOS_DX160_USB unset"
+            n=$(upath=$p && usb_form)
+            if [[ -n $n ]]; then
+                say "$l: $n"
+            elif n=$(upath=$p && fune_pick "$a"); then
+                say "$l: $adb_bin -s $n"
+            else
+                say "$l: not exactly one line at usb:$p, a fune_dx160_ device, refused"
+            fi
+        done
+        say "rockusb at usb:5-3.1.4: $usb_sys/5-3.1.4/idVendor $rk_vid and idProduct $rk_pid, one DevNo Loader line in $rk ld"
+        return 0
+    fi
     dry=1
     run='<run dir>'
     if [[ $v == parts ]]; then
@@ -1600,7 +1684,7 @@ run_verb() {
         mkdir -p "$work/dx160-runs"
         mkdir "$run"
     fi
-    say "$verb${1:+ $*} start $(date '+%F %T'), unit $serial, run dir $run, $0 md5 $(md5 "$0")"
+    say "$verb${1:+ $*} start $(date '+%F %T'), unit $serial at usb:$upath, run dir $run, $0 md5 $(md5 "$0")"
     [[ $verb == commit ]] || rm -f "$parts/devloader.txt"
     at=$(found) || hand "$at"
     say "unit: $at"
@@ -1609,6 +1693,7 @@ run_verb() {
 }
 
 main() {
+    local b
     while (($#)); do
         case $1 in
             -s) serial=${2:-}; shift 2 || usage ;;
@@ -1619,6 +1704,8 @@ main() {
     case $1 in
         reads | card | loader | android | proof | back | system | oneshot | commit | data | dev | boot-back)
             verb=$1
+            b=$(usb_form)
+            [[ -z $b ]] || die "$b"
             trap finish EXIT
             ;;
         parts | dry) ;;

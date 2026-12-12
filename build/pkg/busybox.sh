@@ -5,7 +5,7 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 . "$repo/player/jobs.sh"
 cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 work=${FUNEOS_WORK:-$repo/work}
-cfg=
+cfg= stock_sha=
 case ${BOARD:-ap80} in
     ap80) stock=$work/stock/rootfs/bin/busybox bb_ver=1.25.0 dst=$cache/busybox-1.25.0 skip=
         bb_sha=5a0fe06885ee1b805fb459ab6aaa023fe4f2eccee4fb8c0fd9a6c17c0daca2fc ;;
@@ -14,7 +14,9 @@ case ${BOARD:-ap80} in
         [[ $BOARD =~ ^[a-z0-9]+$ && -f $recipe ]] && grep -q '^busybox ' "$recipe" ||
             { echo "busybox.sh: BOARD ${BOARD}, want ap80 or a board with a busybox line in build/<board>/image.conf" >&2; exit 2; }
         read -r bb_ver dst skip bb_sha cfg <<< "$(awk '$1 == "busybox" {print $2, $3, $4, $5, $6}' "$recipe")"
-        read -r from rel <<< "$(awk '$1 == "busybox_stock" {print $2, $3}' "$recipe")"
+        read -r from rel stock_sha <<< "$(awk '$1 == "busybox_stock" {print $2, $3, $4}' "$recipe")"
+        [[ $stock_sha =~ ^[0-9a-f]{64}$ ]] ||
+            { echo "busybox.sh: $recipe busybox_stock has no sha256, want FROM PATH SHA256" >&2; exit 2; }
         dst=$cache/$dst
         [[ $skip != - ]] || skip=
         [[ -z $cfg ]] || cfg=$repo/$cfg
@@ -64,6 +66,8 @@ src=$cache/src/${dst##*/}
 tar=$cache/busybox-$bb_ver.tar.bz2
 
 [[ -f $stock ]] || { echo "busybox.sh: no stock busybox at $stock, run fw.sh unpack" >&2; exit 1; }
+[[ -z $stock_sha ]] || echo "$stock_sha  $stock" | sha256sum -c --status ||
+    { echo "busybox.sh: $stock is not the stock busybox $stock_sha of $recipe" >&2; exit 1; }
 table() {
     python3 -c '
 import sys

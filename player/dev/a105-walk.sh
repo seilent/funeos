@@ -241,7 +241,7 @@ snapshot() {
             echo "$f" >> "$S/trip.absent"
         fi
     done
-    [ -e "$S/trip/state.json" ] && sed -i 's/"volume":[[:space:]]*[0-9]*/"volume":0/' "$S/trip/state.json"
+    [ -e "$S/trip/state.json" ] && zero_keys "$S/trip/state.json"
     echo ok > "$S/trip.done"
     say "WALK_SNAPSHOT the save set as it was at the trip; settings, pins, history and queue changed after it stay"
 }
@@ -430,8 +430,32 @@ dmd5_cmp() {
     return 0
 }
 
+ini_ok() {
+    case $1 in
+    companion | screenLock | onlineLyrics | onlinePhotos | navBar) echo 'on|off' ;;
+    btRole) echo 'receiver|headphones' ;;
+    btLastPhone | companionPhone) echo '([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}' ;;
+    saverMode) echo 'off|on|charge' ;;
+    navOrder) echo 'backLeft|backRight' ;;
+    navButton) echo 'play|np|bt|next|shuffle|search|settings' ;;
+    hold) echo 'screen|keys|both' ;;
+    fourthKey) echo 'play|previous' ;;
+    *) echo '.*' ;;
+    esac
+}
+
+ini_get() {
+    tr '\000\001-\011\013-\037' ' ' 2> /dev/null < "$1" |
+        LC_ALL=C sed -n -E "s/^[[:space:]]*$2[[:space:]]*=[[:space:]]*(.*[^[:space:]])?[[:space:]]*\$/\1/p" |
+        LC_ALL=C grep -x -E "$(ini_ok "$2")" | tail -n 1
+}
+
+ini_n() {
+    tr '\000\001-\011\013-\037' ' ' 2> /dev/null < "$1" | LC_ALL=C sed -n -E "/^[[:space:]]*$2[[:space:]]*=/p" | wc -l | tr -d ' '
+}
+
 bt_seen() {
-    bv=$(sed -n "s/^$1=//p" "$D/settings.ini" 2> /dev/null | tail -n 1 | tr a-f A-F)
+    bv=$(ini_get "$D/settings.ini" "$1" | tr a-f A-F)
     for bm in $NOBT; do
         bm=$(echo "$bm" | tr a-f A-F)
         case $bv in *"$bm"*)
@@ -538,6 +562,12 @@ pending() {
     if [ $pn != 1 ]; then
         say "WALK_STOP $pn saves left by cut walks: $(ls -d "$PR"/*/save | tr '\n' ' ')run WALK_DIR=<dir> WALK_OWNER=$O WALK_NOBT='$NOBT' sh $ME restore for each, the oldest last"
         keep=1
+        exit 5
+    fi
+    if ! poweron_ok "$pd/f/settings.ini"; then
+        keep=1
+        say "WALK_STOP the save of $pd and the lock stay, nothing restored; run after the change:"
+        say "WALK_STOP WALK_DIR=${pd%/save} WALK_OWNER=$O WALK_NOBT='$NOBT' sh $ME restore"
         exit 5
     fi
     S0=$S
@@ -732,7 +762,7 @@ tok_back() {
 
 tok_kept() {
     [ -n "$tkb" ] || return 0
-    tkv=$(sed -n 's/^companion=//p' "$D/settings.ini" 2> /dev/null | tail -n 1)
+    tkv=$(ini_get "$D/settings.ini" companion)
     for tkn in $tkb; do
         if [ -e "$D/bt/$tkn" ]; then
             say "WALK_BT $tkn present $1 (companion ${tkv:-unset})"
@@ -743,7 +773,7 @@ tok_kept() {
 }
 
 scrob_aside() {
-    if [ "$(sed -n 's/^companion=//p' "$D/settings.ini" 2> /dev/null | tail -n 1)" != on ]; then
+    if [ "$(ini_get "$D/settings.ini" companion)" != on ]; then
         say "WALK_BT scrobble login stays in $D/scrob: companion is off before the walk, its start changes no companion"
         return 0
     fi
@@ -794,7 +824,7 @@ scrob_back() {
     if [ "${tkh:-0}" = 1 ] || [ -e "$S/token.hold" ]; then
         true > "$S/scrob.hold" || return 1
     fi
-    if [ -e "$S/scrob.hold" ] || [ "$(sed -n 's/^companion=//p' "$D/settings.ini" 2> /dev/null | tail -n 1)" != on ]; then
+    if [ -e "$S/scrob.hold" ] || [ "$(ini_get "$D/settings.ini" companion)" != on ]; then
         scrob_away
         return $?
     fi
@@ -931,7 +961,9 @@ kernel_ok() {
 }
 
 state_default() {
-    printf '{"index":0,"position":0,"shuffle":false,"repeat":"off","status":"paused","queueRev":0,"volume":0}\n' > "$D/state.json"
+    rm -f "${D:?}/state.json"
+    printf '{"index":0,"position":0,"shuffle":false,"repeat":"off",' > "$D/state.json" && \
+        printf '"status":"paused","queueRev":0,"volume":0,"headsetVolume":0}\n' >> "$D/state.json"
 }
 
 walk_flags() {
@@ -952,15 +984,57 @@ walk_flags() {
     return 0
 }
 
+state_ok() {
+    [ -f "$1" ] && [ ! -L "$1" ] || return 1
+    for sk in index position queueRev shuffle repeat status; do
+        [ "$(grep -o "\"$sk\":" "$1" | wc -l)" = 1 ] || return 1
+    done
+    for sk in index position queueRev; do
+        grep -q "\"$sk\":[[:space:]]*[0-9]" "$1" || return 1
+    done
+    for sk in shuffle repeat status; do
+        grep -q -E "\"$sk\":(\"[^\"]*\"|[^,}\"]*[,}])" "$1" || return 1
+    done
+    return 0
+}
+
+zero_keys() {
+    for zk in volume headsetVolume; do
+        if grep -q "\"$zk\":" "$1"; then
+            sed -i "s/\"$zk\":[^,}]*/\"$zk\":0/" "$1"
+        else
+            sed -i "1s/^[[:space:]]*{/{\"$zk\":0,/" "$1"
+        fi
+    done
+}
+
+volume_read() {
+    grep -q '"volume":0[,}]' "$D/state.json" && grep -q '"headsetVolume":0[,}]' "$D/state.json" && \
+        state_ok "$D/state.json"
+}
+
 volume0() {
-    if [ ! -e "$D/state.json" ] || grep -q '^[[:space:]]*{[[:space:]]*}[[:space:]]*$' "$D/state.json"; then
-        state_default
-    elif grep -q '"volume":' "$D/state.json"; then
-        sed -i 's/"volume":[[:space:]]*[0-9]*/"volume":0/' "$D/state.json"
-    else
-        sed -i '1s/^[[:space:]]*{/{"volume":0,/' "$D/state.json"
-    fi
-    grep -q '"volume":0[,}]' "$D/state.json"
+    state_ok "$D/state.json" || state_default
+    zero_keys "$D/state.json"
+    volume_read && return 0
+    state_default
+    volume_read
+}
+
+poweron_ok() {
+    pwr='^[[:space:]]*(powerOn(Volume|Scale))[[:space:]]*=[[:space:]]*(.*[^[:space:]])[[:space:]]*$'
+    pwo=$(tr '\000\001-\011\013-\037' ' ' 2> /dev/null < "$1" | LC_ALL=C sed -n -E "s/$pwr/\1=\3/p")
+    while IFS= read -r pwl; do
+        case ${pwl#*=} in
+        *[!0]*)
+            say "WALK_STOP $1 reads [$pwl], not 0 or empty: the player would start at it"
+            return 1
+            ;;
+        esac
+    done << EOF2
+$pwo
+EOF2
+    return 0
 }
 
 setkey() {
@@ -970,10 +1044,8 @@ setkey() {
 
 walk_settings() {
     wk="saverMode=off screenOffSeconds=0 scrobble=off onlineLyrics=off onlinePhotos=off lyricsMode=off navBar=off navButton=search navOrder=backLeft gestures=on companion=off"
-    [ "$PL" = real ] && wk="saverMode=off screenOffSeconds=0 powerOnVolume=0 powerOnScale=0 scrobble=off onlineLyrics=off onlinePhotos=off lyricsMode=off navBar=off navButton=search navOrder=backLeft gestures=on companion=off"
     case $RT in motion | npopen | pausehold | tiltprobe) wk="$wk saverLyricsScene=off saverBlur=off" ;; esac
     [ "$RT" = t3cold ] && wk="$wk accentOff=on"
-    [ "$RT" = books ] && wk="$wk powerOnVolume=0 powerOnScale=0"
     for kv in $wk; do
         setkey "$kv"
     done
@@ -1003,18 +1075,29 @@ stash() {
     else
         cp -p "$1" "$2" || return 1
     fi
-    case $2 in */state.json) sed -i 's/"volume":[[:space:]]*[0-9]*/"volume":0/' "$2" ;; esac
+    case $2 in */state.json) zero_keys "$2" ;; esac
     return 0
 }
 
 walk_keys() {
-    for k in saverMode saverSeconds screenOffSeconds saverLyricsScene saverBlur powerOnVolume powerOnScale scrobble lyricsMode navBar navButton navOrder gestures accentOff background backgroundDefault companion; do
+    wkl="saverMode saverSeconds screenOffSeconds saverLyricsScene saverBlur scrobble onlineLyrics onlinePhotos
+        lyricsMode navBar navButton navOrder gestures accentOff background backgroundDefault companion"
+    for k in $wkl; do
+        wkr=$(grep -c "^$k=" "$S/f/settings.ini" 2> /dev/null)
+        [ "$(ini_n "$S/f/settings.ini" "$k")" = "${wkr:-0}" ] || {
+            wkcount=1
+            [ -e "$S/wkcount.hold" ] || echo "$KP/save/settings.ini" > "$S/wkcount.hold"
+            say "WALK_STOP the save holds $k in a form a raw copy loses: the walk keys not copied back, the save and lock stay"
+            return 1
+        }
+    done
+    for k in $wkl; do
         sed -i "/^$k=/d" "$D/settings.ini" || return 1
         grep "^$k=" "$S/f/settings.ini" 2> /dev/null >> "$D/settings.ini"
     done
-    wkp=$(sed -n 's/^companionPhone=//p' "$D/settings.ini" 2> /dev/null | tail -n 1)
-    wkt=$(sed -n 's/^companionPhone=//p' "$S/trip/settings.ini" 2> /dev/null | tail -n 1)
-    wks=$(sed -n 's/^companionPhone=//p' "$S/f/settings.ini" 2> /dev/null | tail -n 1)
+    wkp=$(ini_get "$D/settings.ini" companionPhone)
+    wkt=$(ini_get "$S/trip/settings.ini" companionPhone)
+    wks=$(ini_get "$S/f/settings.ini" companionPhone)
     if [ -z "$wkp" ] && [ -z "$wkt" ] && [ -n "$wks" ]; then
         setkey "companionPhone=$wks" || return 1
         say "WALK_BT companionPhone back from the save in the kept settings.ini: the walk's own start left none and none was set after the trip"
@@ -1023,6 +1106,12 @@ walk_keys() {
         true > "$S/token.hold" || return 1
         say "WALK_BT companionPhone in the kept settings.ini differs from the save's, kept as set$([ -d "$S/token" ] && echo ", the companion token stays aside")"
     fi
+    return 0
+}
+
+kept_text() {
+    [ -d "$S/token" ] && printf ', the companion token in %s' "$S/token"
+    [ -d "$S/scrob" ] && printf ', the scrobble login in %s' "$S/scrob"
     return 0
 }
 
@@ -1042,8 +1131,12 @@ restore() {
         walk_flags
         rm -f "${S:?}/madebin" "${S:?}/madegl" "${S:?}/nodev"
         echo "$FL" | tr ' ' '\n' > "$S/dev"
-        volume0
-        say "WALK_URGENT restore stop failed: the walk's dev binary, helper and flags are removed so a reset boots the image pair, state.json volume 0, nothing else copied; the save and the lock stay, the play logs in $S/f$([ -d "$S/token" ] && echo ", the companion token in $S/token")$([ -d "$S/scrob" ] && echo ", the scrobble login in $S/scrob") and the walk keys in settings.ini; after the reset run: $(rcmd)"
+        if pidof funeos > /dev/null; then
+            urgent "state.json not zeroed, funeOS still runs"
+        else
+            volume0 || urgent "state.json did not read back volume and headsetVolume 0"
+        fi
+        say "WALK_URGENT restore stop failed: the walk's dev binary, helper and flags are removed so a reset boots the image pair, state.json zeroed when no funeOS runs, nothing else copied; the save and the lock stay, the play logs in $S/f$([ -d "$S/token" ] && echo ", the companion token in $S/token")$([ -d "$S/scrob" ] && echo ", the scrobble login in $S/scrob") and the walk keys in settings.ini; after the reset run: $(rcmd)"
         return 2
     fi
     if ! bt_down; then
@@ -1054,6 +1147,7 @@ restore() {
     ok=1
     rk=""
     tkh=0
+    wkcount=0
     if grep -qx "gpu.pend absent" "$S/gpu.before" 2> /dev/null && [ -e "$D/gpu.pend" ]; then
         say "WALK_GPU CHANGED after the stop: gpu.pend [$(tr '\n' ' ' < "$D/gpu.pend")] left by the stopped player, absent in the save"
     fi
@@ -1106,14 +1200,37 @@ restore() {
         ;;
     esac
     dmd5_cmp
-    volume0 || ok=0
+    if ! volume0; then
+        urgent "state.json did not read back volume and headsetVolume 0, funeos stays stopped"
+        snapshot
+        echo ok > "$S/applied"
+        say "WALK_STOP restore: state.json not zero, funeos stays stopped, save and lock stay$(kept_text); run: $(rcmd)"
+        return 1
+    fi
+    if ! poweron_ok "$D/settings.ini"; then
+        urgent "restore: powerOn value [$pwl] in $D/settings.ini, funeos stays stopped"
+        snapshot
+        echo ok > "$S/applied"
+        say "WALK_STOP restore: powerOn above 0, funeOS stays stopped, save and lock stay$(kept_text); run: $(rcmd)"
+        return 1
+    fi
+    if [ "$wkcount" = 1 ] || [ -e "$S/wkcount.hold" ]; then
+        [ -e "$S/wkcount.hold" ] || echo "$KP/save/settings.ini" > "$S/wkcount.hold"
+        urgent "restore: the walk keys not copied back, settings.ini is not as found, funeos stays stopped"
+        snapshot
+        echo ok > "$S/applied"
+        say "WALK_STOP restore: the walk keys not copied back, funeOS stays stopped, save and lock stay$(kept_text)"
+        wkp=$(cat "$S/wkcount.hold"); [ -e "$wkp" ] || wkp="$S/f/settings.ini"
+        say "WALK_STOP with funeOS stopped put the walk keys back from $wkp, remove $S/wkcount.hold, run: $(rcmd)"
+        return 1
+    fi
     rb=$(bt_seen companionPhone)
     rl=$(bt_seen btLastPhone)
     rn=""
     if [ "$rb" = match ] || [ "$rl" = match ]; then
         rs=$S/f/settings.ini
         [ "$rk" = kept ] && rs=$KP/save/settings.ini
-        [ "$(grep '^companion=' "$D/settings.ini" 2> /dev/null)" = companion=off ] || setkey companion=off || ok=0
+        [ "$(ini_get "$D/settings.ini" companion)" = off ] || setkey companion=off || ok=0
         if [ "$rk" = kept ]; then
             rn="settings.ini kept as left after the trip, companion=off "
         elif [ "$rk" = copy ] && [ "$(grep -v '^companion=' "$rs" 2> /dev/null | md5sum)" != "$(grep -v '^companion=' "$D/settings.ini" 2> /dev/null | md5sum)" ]; then
@@ -1122,7 +1239,7 @@ restore() {
         elif [ "$rk" = copy ]; then
             rn="settings.ini changed only in companion=off "
         fi
-        if [ "$(grep '^companion=' "$rs" 2> /dev/null)" = companion=off ]; then
+        if [ "$(ini_get "$rs" companion)" = off ]; then
             rn=""
             say "WALK_NOTE companion already off in the saved settings.ini: companionPhone $rb, btLastPhone $rl"
         else
@@ -1150,7 +1267,7 @@ restore() {
         rm -rf "${S:?}"
         tok_kept "at WALK_RESTORED"
         scrob_kept "at WALK_RESTORED"
-        say "WALK_RESTORED player $(pidof funeos) ${rn}$(grep -oE '"(status|position|volume)":("[a-z]*"|[0-9]*)' "$D/state.json" 2> /dev/null | tr '\n' ' ')dev [$(ls "$V" 2>&1)]"
+        say "WALK_RESTORED player $(pidof funeos) ${rn}$(grep -oE '"(status|position|volume|headsetVolume)":("[a-z]*"|[0-9]*)' "$D/state.json" 2> /dev/null | tr '\n' ' ')dev [$(ls "$V" 2>&1)]"
         return 0
     fi
     snapshot
@@ -1305,15 +1422,19 @@ deadman() {
     [ -e "$S/real" ] && [ ! -e "$S/deadman.off" ] || return 0
     say "WALK_DEADMAN the walk $1 is gone with real output on: player stop, noaudio and nullsink, volume 0, player start"
     if ! stop_player; then
-        volume0
+        if pidof funeos > /dev/null; then
+            urgent "the dead man's state.json not zeroed, funeOS still runs"
+        else
+            volume0 || urgent "the dead man's state.json did not read back volume and headsetVolume 0"
+        fi
         urgent "the dead man's stop failed, real output may still play"
         return 0
     fi
     true > "$V/noaudio" || urgent "the dead man's write of $V/noaudio failed, the player starts on real output at volume 0"
     true > "$V/nullsink" || urgent "the dead man's write of $V/nullsink failed, the player starts on real output at volume 0"
-    volume0
+    volume0 || { urgent "the dead man's state.json not zero, funeos stays stopped"; return 0; }
     start_player
-    say "WALK_DEADMAN done: player $(pidof funeos) $(grep -o '"volume":[[:space:]]*[0-9]*' "$D/state.json" 2> /dev/null) dev [$(ls "$V" | tr '\n' ' ')]$([ -d "$S/token" ] && echo ", the companion token stays in $S/token")$([ -d "$S/scrob" ] && echo ", the scrobble login stays in $S/scrob"); run: $(rcmd)"
+    say "WALK_DEADMAN done: player $(pidof funeos) $(grep -oE '"(volume|headsetVolume)":[[:space:]]*[0-9]*' "$D/state.json" 2> /dev/null | tr '\n' ' ')dev [$(ls "$V" | tr '\n' ' ')]$([ -d "$S/token" ] && echo ", the companion token stays in $S/token")$([ -d "$S/scrob" ] && echo ", the scrobble login stays in $S/scrob"); run: $(rcmd)"
 }
 
 dm_off() {
@@ -1416,6 +1537,11 @@ fin() {
             urgent "funeos did not stop for the hold, pid $fp, the lock kept for the owner"
         else
             say "WALK_HOLD the stop failed with funeos not running, the lock kept for the owner:$VR"
+        fi
+        if pidof funeos > /dev/null; then
+            urgent "state.json not zeroed, funeOS still runs"
+        else
+            volume0 || urgent "state.json not zero after the hold stop"
         fi
     fi
     verdict
@@ -1537,7 +1663,7 @@ home_at() {
     top) swipe 90 400 90 1100 12 35 ;;
     end)
         swipe 90 1100 90 400 12 35
-        [ "$(sed -n 's/^btRadio=//p' "$D/settings.ini" 2> /dev/null | tail -n 1)" = off ] && hf=$1
+        [ "$(ini_get "$D/settings.ini" btRadio)" = off ] && hf=$1
         ;;
     esac
     kf=$keepfb
@@ -1941,7 +2067,7 @@ real_on() {
     say "WALK_PLAY real output: the dead man $(cat "$S/deadman.pid") stops playback if the walk $$ dies"
     stop_player || { say "WALK_STOP funeos did not stop for real output"; exit 5; }
     rm -f "${V:?}/noaudio" "${V:?}/nullsink"
-    volume0 || { say "WALK_STOP $D/state.json does not hold volume 0 before real output"; exit 5; }
+    volume0 || { say "WALK_STOP $D/state.json does not read as zero before real output"; exit 5; }
     idscan
     gl0=$(logsize)
     start_player || { say "WALK_STOP funeos not up for real output"; exit 5; }
@@ -2299,7 +2425,7 @@ restart() {
     [ -z "$1" ] || true > "$V/$1" || { say "WALK_STOP the write of $V/$1 failed"; exit 5; }
     [ -n "$2" ] && setkey "$2"
     [ -n "$3" ] && setkey "$3"
-    volume0 || { say "WALK_STOP $D/state.json does not hold volume 0 after the restart write"; exit 5; }
+    volume0 || { say "WALK_STOP $D/state.json does not read as zero after the restart write"; exit 5; }
     idscan
     gl0=$(logsize)
     start_player || { say "WALK_STOP funeos not up after the restart"; exit 5; }
@@ -2643,7 +2769,7 @@ motion_route() {
     done
     say "WALK_MOTION saver: restart with dev/saverorder and saverMode=on"
     restart saverorder saverMode=on
-    say "WALK_MOTION settings at the saver start [$(grep -E '^(saverMode|saverSeconds|lyricsMode|screenOffSeconds|screenLock|navBar|navButton|navOrder)=' "$D/settings.ini" | tr '\n' ' ')]"
+    say "WALK_MOTION settings at the saver start [$(for mk in saverMode saverSeconds lyricsMode screenOffSeconds screenLock navBar navButton navOrder; do echo "$mk=$(ini_get "$D/settings.ini" "$mk")"; done | tr '\n' ' ')]"
     gpu_wait
     wake
     home_from_np saver-start
@@ -3096,7 +3222,7 @@ pausehold_route() {
         say "WALK_PAUSEHOLD a: $sf status=$sv index=$(js_get index "$sf") position=$(js_get position "$sf")"
         [ "$sv" = paused ] || { say "WALK_STOP pausehold: $sf status [$sv], want paused"; exit 4; }
     done
-    volume0 || { say "WALK_STOP $D/state.json does not hold volume 0 before leg a"; exit 5; }
+    volume0 || { say "WALK_STOP $D/state.json does not read as zero before leg a"; exit 5; }
     idscan
     gl0=$(logsize)
     lg=$gl0
@@ -4135,12 +4261,12 @@ bk_gpu() {
 }
 
 bk_settings() {
-    for bkv in scrobble=off onlineLyrics=off onlinePhotos=off companion=off powerOnVolume=0 powerOnScale=0; do
-        bkr=$(grep "^${bkv%%=*}=" "$D/settings.ini" | tail -n 1)
+    for bkv in scrobble=off onlineLyrics=off onlinePhotos=off companion=off; do
+        bkr=${bkv%%=*}=$(ini_get "$D/settings.ini" "${bkv%%=*}")
         [ "$bkr" = "$bkv" ] || { say "WALK_STOP settings: $D/settings.ini reads [$bkr], want $bkv"; exit 4; }
     done
-    grep -q '"volume":0[,}]' "$D/state.json" || { say "WALK_STOP settings: $D/state.json does not read volume 0"; exit 4; }
-    say "WALK_BOOKS settings read back: scrobble=off onlineLyrics=off onlinePhotos=off companion=off powerOnVolume=0 powerOnScale=0, state.json volume 0, dev [$(for bkd in "$V"/*; do [ -e "$bkd" ] && printf '%s ' "${bkd##*/}"; done)]"
+    grep -q '"volume":0[,}]' "$D/state.json" && grep -q '"headsetVolume":0[,}]' "$D/state.json" || { say "WALK_STOP settings: $D/state.json does not read volume and headsetVolume 0"; exit 4; }
+    say "WALK_BOOKS settings read back: scrobble=off onlineLyrics=off onlinePhotos=off companion=off, state.json volume and headsetVolume 0, dev [$(for bkd in "$V"/*; do [ -e "$bkd" ] && printf '%s ' "${bkd##*/}"; done)]"
 }
 
 bk_close() {
@@ -4609,6 +4735,7 @@ done
 img_keep "$bc" "$bl" || exit 5
 [ "$bc" = match ] && say "WALK_NOTE companionPhone is a WALK_NOBT phone: the walk runs with companion=off and the restore starts funeOS with companion=off, the one change to settings.ini"
 [ "$bl" = "no match" ] || { say "WALK_STOP btLastPhone is a WALK_NOBT phone: set it to the run's peer with funeOS stopped first"; exit 5; }
+poweron_ok "$D/settings.ini" || exit 5
 pending
 rm -f "${W:?}/deadman.log"
 cl0=$(csize "$D/crash.log")
@@ -4751,7 +4878,7 @@ if [ "$RT" = look ]; then
 fi
 [ "$RT" = books ] && { [ ! -e "$T/motiondump" ] || { say "WALK_STOP $T/motiondump is there before the books walk"; exit 5; }; mdmade=1; }
 [ "$DP" != 1 ] || true > "$V/depth2" || { say "WALK_STOP the write of $V/depth2 failed"; exit 5; }
-volume0 || { say "WALK_STOP $D/state.json does not hold volume 0 after the write"; exit 5; }
+volume0 || { say "WALK_STOP $D/state.json does not read as zero after the write"; exit 5; }
 walk_settings
 gl0=$(logsize)
 il=$gl0

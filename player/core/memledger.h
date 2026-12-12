@@ -112,8 +112,11 @@ inline void frame()
 
 inline std::atomic<long> g_anon{-1}, g_swap{0};
 inline int g_beats = 0, g_shadow_over = 0;
-inline bool g_shadow_said = false, g_safe_said = false, g_fill = false, g_filling = false;
+inline bool g_shadow_said = false, g_safe_said = false;
+#if FD_DEVCTL
+inline bool g_fill = false, g_filling = false;
 inline int64_t g_fill_at = 0;
+#endif
 inline std::atomic<size_t> g_decode_peak{0}, g_decode_cap{0};
 
 inline void decode_peak(size_t bytes, size_t cap)

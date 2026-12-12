@@ -20,6 +20,8 @@ xfade=${XFADE:-}
 meminfo='^(Mem(Free|Available)|Buffers|Cached|(Active|Inactive)\(file\)|Mlocked|AnonPages|Shmem|Slab|SUnreclaim):'
 bin=${BIN:-$PWD/funeos}
 [ -x "$bin" ] || bin=/usr/bin/funeos
+tr -d '\000' 2> /dev/null < "$bin" | grep -q -F 'funeos: auto step' ||
+    { echo "$bin runs no FUNEOS_AUTO steps or FUNEOS_FILLCAPS fill (a FUNEOS_DEVCTL=0 build), not run"; exit 2; }
 case $mode in
     none | dac | ldac | phone | soak) ;;
     *) echo "MODE is none, dac, ldac, phone or soak"; exit 2 ;;

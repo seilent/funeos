@@ -57,9 +57,9 @@ public:
     void set_touch_quiet(bool on) { touch_quiet_ = on; }
     void after_wake(int64_t now);
     void wait_key(int64_t until) { key_wait_ = until; }
-    bool release_all(int64_t ms, std::vector<Event>& out);
     bool all_up() const;
 #if FD_DEVCTL
+    bool release_all(int64_t ms, std::vector<Event>& out);
     bool hold_now() const { return hold_on_ || hold_key(); }
 #endif
     bool waking() const { return waking_; }

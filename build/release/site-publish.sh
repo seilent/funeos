@@ -1045,7 +1045,7 @@ stage() {
         kind_prev "$a/$board_image/image.conf" "$b" "$v" "$seq" "$name" "$run/ledger.txt" "$kept" \
             "$a/$board_outdir/host/funeos-fwsig"
         [[ -z $kp_rec ]] || kind_prev_check "$r/$name.prev" "$r/$name"
-        image_devctl_check "$kind" "$r/$name" "$a" "$a/$board_image/fw.sh" "$run" ||
+        image_devctl_check "$kind" "$r/$name" "$a" "$a/$board_image/fw.sh" "$run" "$b" ||
             die "the dev control check of $r/$name failed"
         [[ ! -f $a/$board_image/image.conf ]] || ! awk '$1 == "kernel" {f = 1} END {exit !f}' "$a/$board_image/image.conf" ||
             kern=1

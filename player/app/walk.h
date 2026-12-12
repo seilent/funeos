@@ -24,10 +24,13 @@
 #include "../lib/util.h"
 #include "../ui/app.h"
 #include "../ui/size.h"
+#if FD_DEVCTL
 #include "dragfeed.h"
+#endif
 
 namespace fd {
 
+#if FD_DEVCTL
 struct Step {
     int at;
     int what;
@@ -39,6 +42,7 @@ enum { SCw, SCcw, SPress, SRelease, SBack, SPivot, SDown, SMove, SUp, SJump, SPo
        RQp, RNp, RPull, RPhoto, RClose };
 
 inline fx canvas_at(int32_t size, int per_mille) { return (fx)((int64_t)size * per_mille / 1000); }
+#endif
 
 template <class F> bool section_find(const SectionModel* m, const Snapshot& s, F match, int& row, int& col)
 {
@@ -69,6 +73,7 @@ template <class F> int list_find(const ListModel* m, F match)
     return -1;
 }
 
+#if FD_DEVCTL
 struct Walk {
     static constexpr int64_t kHoldMs = 2500, kTapMs = 90, kPressMs = 700, kQuietMs = 120, kReactMs = 5000,
                              kSettleMs = 30000, kSaverPastMs = 10000, kReachMs = 300000, kStrokeGapMs = 200,
@@ -1171,5 +1176,6 @@ struct Walk {
         run(now);
     }
 };
+#endif
 
 }

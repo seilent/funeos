@@ -116,7 +116,9 @@
 #endif
 #include "../ui/accent.h"
 #include "../ui/app.h"
+#if FD_DEVCTL
 #include "../ui/fill.h"
+#endif
 #include "../ui/player.h"
 #include "../ui/qppan.h"
 #include "../ui/setuppage.h"
@@ -125,7 +127,9 @@
 #include "../ui/tiles.h"
 #include "powerdown.h"
 #include "sleeploop.h"
+#if FD_DEVCTL
 #include "dragfeed.h"
+#endif
 #include "hosted.h"
 #include "labels.h"
 #include "readers.h"
@@ -314,6 +318,7 @@ int read_battery(const std::string& path)
     return v < 0 ? -1 : std::min(v, 100);
 }
 
+#if FD_DEVCTL
 constexpr int kCycleMs = 12600;
 
 std::vector<Step> auto_script(int cycles, bool albums)
@@ -346,8 +351,10 @@ std::vector<Step> auto_script(int cycles, bool albums)
 }
 
 constexpr int kR1CycleMs = 45000;
+#endif
 constexpr int64_t kPanelNs = 16300000;
 
+#if FD_DEVCTL
 std::vector<Step> auto_r1_script(int cycles)
 {
     std::vector<Step> s;
@@ -489,6 +496,7 @@ void apply_step(const Step& st, int64_t ms, App& app, PrefStore& prefs, std::vec
         break;
     }
 }
+#endif
 
 struct ShotSys : SysLink {
     bool exp = false, offered = false, unread = false, out = false;
@@ -12967,7 +12975,9 @@ void gl_env(const std::string& dev, std::vector<std::string>& env)
 }
 #endif
 
+#if FD_DEVCTL
 constexpr uint64_t kShotFloor = 64ull << 20;
+#endif
 
 size_t frame_dump(Presenter& p, App& app, const std::string& fb, const std::string& state, mode_t mode)
 {
@@ -13186,7 +13196,9 @@ int main(int argc, char** argv)
     gate.start({"/proc/self", paths().run, paths().dev}, board::kMem.gate_total_kb);
     if constexpr (board::kMem.ledger) {
         mem::start_line("/proc/meminfo");
+#if FD_DEVCTL
         mem::g_fill = env("FUNEOS_FILLCAPS", "0") == "1";
+#endif
     }
     bool mem_estimate = false;
     mem::available_kb("/proc/meminfo", &mem_estimate);
@@ -13195,17 +13207,21 @@ int main(int argc, char** argv)
                  "SReclaimable and the zone low marks is used\n");
     bool gate_exit = false, present_lost = false;
 
-    int cycles = atoi(env("FUNEOS_AUTO", "0").c_str());
-    int r1_cycles = atoi(env("FUNEOS_AUTO_R1", "0").c_str());
     bool bt_scope = env("FUNEOS_BT_SCOPE", "0") == "1";
     int secs = atoi(env("FUNEOS_SECS", "0").c_str());
+    Stats st;
+#if FD_DEVCTL
+    int cycles = atoi(env("FUNEOS_AUTO", "0").c_str());
+    int r1_cycles = atoi(env("FUNEOS_AUTO_R1", "0").c_str());
     std::vector<Step> script =
         r1_cycles > 0 ? auto_r1_script(r1_cycles) : auto_script(cycles, env("FUNEOS_AUTO_ALBUMS", "0") == "1");
     if (r1_cycles > 0)
         cycles = r1_cycles;
     size_t next_step = 0;
-    Stats st;
     st.on = cycles > 0 || getenv("FUNEOS_STATS");
+#else
+    st.on = getenv("FUNEOS_STATS") != nullptr;
+#endif
 
     int ep = epoll_create1(EPOLL_CLOEXEC);
     int tfd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
@@ -13926,8 +13942,10 @@ int main(int argc, char** argv)
     app.set_mem_probe([] { return anon_swap_kb(); });
     app.saver_walk(access((dev_dir + "/saverorder").c_str(), F_OK) == 0);
     app.saver_collide(access((dev_dir + "/savercollide").c_str(), F_OK) == 0);
+#if FD_DEVCTL
     DragFeed drag;
     std::string drag_path = dev_dir + "/drag";
+#endif
     uint32_t frames_drawn = 0;
 #ifdef FD_GL
     uint32_t ahead_tskips_seen = 0;
@@ -13935,6 +13953,7 @@ int main(int argc, char** argv)
     int64_t carry_end = -1;
     std::string carry_ph;
 #endif
+#if FD_DEVCTL
     if (drag.open_fifo(drag_path))
         watch(drag.fd);
     Walk walk(app, drag, script, next_step, start_ms, dirs.run + "/funeos.walk");
@@ -13944,13 +13963,11 @@ int main(int argc, char** argv)
     walk.will_play = [&player] { return player.will_play(); };
     walk.book_queue = [&player] { return player.book_queue(); };
     walk.percent = [&player] { return player.percent(); };
-#if FD_DEVCTL
     DevCtl devctl(app, dirs.run, dev_dir);
     devctl.playing = [&player] { return player.playing(); };
     devctl.hold = [&in] { return in.hold_now(); };
     if (devctl.flag())
         watch(devctl.fd());
-#endif
     bool film_was = false;
     int shot_warned = -1;
     walk.shoot = [&](int cycle, int line, const char* verb) {
@@ -13995,6 +14012,7 @@ int main(int argc, char** argv)
         log_info("funeos: walk shot %d %d %s %lld %zu\n", cycle, line, verb, (long long)((now_ns() - t0) / 1000000),
                  n);
     };
+#endif
 #if FD_NET
     SvcStream svc_stream_send;
     svc_stream_send.m = svc.get();
@@ -14739,6 +14757,7 @@ int main(int argc, char** argv)
 #ifdef FD_BOARD_PB
         in.set_pad_keys(app.pad_keyboard(), nms);
 #endif
+#if FD_DEVCTL
         bool film = walk.filming();
         if (film != film_was) {
             film_was = film;
@@ -14749,11 +14768,19 @@ int main(int argc, char** argv)
         }
         app.hold_np_return(walk.live || film);
         size_t held = evs.size();
+#else
+        constexpr bool film = false;
+#endif
         bool hold_cut = in.set_hold(sys && sys->hold(), app.prefs().hold, nms, evs);
+#if FD_DEVCTL
         if (film)
             walk.film_drop(evs, held);
         else if (hold_cut)
             app.touch_lost(nms);
+#else
+        if (hold_cut)
+            app.touch_lost(nms);
+#endif
         int timeout = -1;
         auto limit = [&](int64_t at_ms) {
             int d = (int)std::clamp<int64_t>(at_ms - nms, 0, 60000);
@@ -14761,18 +14788,22 @@ int main(int argc, char** argv)
         };
         if (!evs.empty())
             limit(nms);
+#if FD_DEVCTL
         if (drag.live)
             limit(nms + std::max(1, p.period_ms()));
         if (walk.live)
             limit(walk.due(nms, std::max(1, p.period_ms())));
         if (film)
             limit(nms + walk.film_left);
+#endif
         if (in.deadline() >= 0)
             limit(in.deadline());
+#if FD_DEVCTL
         if (next_step < script.size())
             limit(start_ms + script[next_step].at);
         else if (cycles > 0)
             limit(start_ms + script.back().at + 1500);
+#endif
         if (secs > 0)
             limit(start_ms + secs * 1000);
         if (app.wake_at() >= 0)
@@ -14971,6 +15002,7 @@ int main(int argc, char** argv)
                             memres.set_on(res);
                             log_info("funeos: memres %s\n", res ? "on" : "off");
                         }
+#if FD_DEVCTL
                         bool want_drag = access(drag_path.c_str(), F_OK) == 0;
                         if (want_drag && drag.fd < 0 && drag.open_fifo(drag_path)) {
                             watch(drag.fd);
@@ -14987,7 +15019,6 @@ int main(int argc, char** argv)
                             walk.start(walk_path, nms);
                         else if (!want_walk && walk.live)
                             walk.stop(nms, "dev/walk removed");
-#if FD_DEVCTL
                         if (devctl.flag())
                             watch(devctl.fd());
 #endif
@@ -15282,17 +15313,23 @@ int main(int argc, char** argv)
                 BtArtEvent ae;
                 while (bt_art->take(ae))
                     app.phone_art(std::move(ae));
+#if FD_DEVCTL
             } else if (drag.fd >= 0 && fd == drag.fd) {
                 drag.read_fifo();
+#endif
             } else if (late.fd() >= 0 && fd == late.fd()) {
                 late.read();
             } else {
+#if FD_DEVCTL
                 size_t had = evs.size();
+#endif
                 bool ok = in.read(fd, evs);
+#if FD_DEVCTL
                 if (film)
                     walk.film_drop(evs, had);
                 if (evs.size() > had)
                     walk.input(nms);
+#endif
                 if (!ok) {
                     epoll_ctl(ep, EPOLL_CTL_DEL, fd, nullptr);
                     if (in.drop(fd) && !film)
@@ -15325,17 +15362,24 @@ int main(int argc, char** argv)
         }
 #ifdef FD_BOARD_PB
         if (wl_fd >= 0) {
+#if FD_DEVCTL
             size_t had = evs.size();
+#endif
             bool wl_cut = false;
             if (p.take_touch(wl_touch))
                 for (const WlTouch& t : wl_touch)
                     wl_cut = in.host_touch(t, evs) || wl_cut;
+#if FD_DEVCTL
             if (film)
                 walk.film_drop(evs, had);
             else if (wl_cut)
                 app.touch_lost(nms);
             if (evs.size() > had)
                 walk.input(nms);
+#else
+            if (wl_cut)
+                app.touch_lost(nms);
+#endif
             if (p.background() != app.background()) {
                 flow.edge(p.background(), nms);
                 app.set_background(p.background(), nms);
@@ -15412,8 +15456,11 @@ int main(int argc, char** argv)
         in.set_remote(app.prefs().remote);
         remote_sw.set(app.prefs().remote);
         bool ps = prof::src_begin(prof::Input);
+#if FD_DEVCTL
         size_t ticked = evs.size();
+#endif
         in.tick(nms, evs);
+#if FD_DEVCTL
         if (film)
             walk.film_drop(evs, ticked);
         while (next_step < script.size() && nms >= start_ms + script[next_step].at) {
@@ -15434,6 +15481,7 @@ int main(int argc, char** argv)
             drag_ev.ns = now;
             evs.push_back(drag_ev);
         }
+#endif
         uint32_t raw_faults = library.scan_raw_faults();
         app.set_scan(library.scanning(), library.found(), library.requested(), library.scan_done(), library.scan_status(),
                      library.scan_ok(), library.scan_not_read(), library.scan_fails(), raw_faults,
@@ -15529,6 +15577,7 @@ int main(int argc, char** argv)
                 app.svc_report(r.id, r.stream, r.report);
 #endif
         prof::src_end(ps);
+#if FD_DEVCTL
         if constexpr (board::kMem.ledger) {
             if (mem::g_fill && fill_ready(app, tiles)) {
                 mem::g_fill = false;
@@ -15543,10 +15592,13 @@ int main(int argc, char** argv)
                 log_info("%s", fill_done_line(nms - mem::g_fill_at, app, tiles, fonts).c_str());
             }
         }
+#endif
         ps = prof::src_begin(prof::Timer);
         if (input_pass && app.animating() && app.motion_term())
             boost.tick(nms, true);
+#if FD_DEVCTL
         app.hold_np_return(walk.live || walk.filming());
+#endif
         app.tick(nms);
 #if FD_DEVCTL
         if (devctl.armed()) {
@@ -15782,8 +15834,10 @@ int main(int argc, char** argv)
             running = false;
         }
 #endif
+#if FD_DEVCTL
         if (cycles > 0 && next_step == script.size() && nms >= start_ms + script.back().at + 1500)
             running = false;
+#endif
         if (secs > 0 && nms >= start_ms + secs * 1000)
             running = false;
         if (prof::g_on) {

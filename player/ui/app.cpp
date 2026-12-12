@@ -10182,6 +10182,7 @@ int App::home_hit(const Event& in) const
     return -1;
 }
 
+#if FD_DEVCTL
 bool App::walk_point(WalkTarget t, int index, fx& x, fx& y)
 {
     Scope scope(Fit::Std, "walk");
@@ -10387,6 +10388,7 @@ bool App::walk_clear(fx x, fx y) const
     K k = settings_.key_at(settings_.touch_row(y));
     return k != K::Companion && k != K::CompanionPair && k != K::OutputPriority && k != K::BtCodec && k != K::BtAudio;
 }
+#endif
 
 bool App::walk_calm() const
 {

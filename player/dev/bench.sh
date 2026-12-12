@@ -2,6 +2,8 @@
 cd "$(dirname "$0")" || exit 1
 bin=${BIN:-/data/funeos/dev/funeos}
 [ -x "$bin" ] || bin=/usr/bin/funeos
+tr -d '\000' 2> /dev/null < "$bin" | grep -q -F 'funeos: auto step' ||
+    { echo "$bin runs no FUNEOS_AUTO steps (a FUNEOS_DEVCTL=0 build), not run"; exit 2; }
 want=
 read -r want 2> /dev/null < /etc/funeos/trust
 if [ -n "$want" ] && [ "$bin" != /usr/bin/funeos ]; then

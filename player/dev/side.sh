@@ -1,5 +1,7 @@
 #!/bin/sh
 cd "$(dirname "$0")" || exit 1
+tr -d '\000' 2> /dev/null < ./funeos | grep -q -F 'funeos: auto step' ||
+    { echo "./funeos runs no FUNEOS_AUTO steps (a FUNEOS_DEVCTL=0 build), not run"; exit 2; }
 if ! mkdir /tmp/funeos-devlock 2>/dev/null; then
     echo "device busy: $(cat /tmp/funeos-devlock/owner 2>/dev/null)"
     exit 75

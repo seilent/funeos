@@ -44,7 +44,7 @@ for m in "$a" "$b"; do
 done
 kind_devroot "$img"
 st=("$repo/build/sign/fwstate.py")
-image_devctl_check "$kf_kind" "$img" "$a" "$a/$board_image/fw.sh" "$a/work/out" ||
+image_devctl_check "$kf_kind" "$img" "$a" "$a/$board_image/fw.sh" "$a/work/out" "$board" ||
     die "the dev control check of $a/work/out/$name failed"
 if ((kf_id)); then
     id=$(python3 "${st[@]}" id --image "$img") || die "no funeos.id in $img"

@@ -623,6 +623,7 @@ void Input::after_wake(int64_t now)
         read(fd, none);
 }
 
+#if FD_DEVCTL
 bool Input::release_all(int64_t ms, std::vector<Event>& out)
 {
     if (power_down_ >= 0 && power_short_)
@@ -653,6 +654,7 @@ bool Input::release_all(int64_t ms, std::vector<Event>& out)
     }
     return cut;
 }
+#endif
 
 bool Input::all_up() const
 {

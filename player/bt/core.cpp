@@ -332,10 +332,12 @@ void BtCore::trust_sync(int64_t now)
             waiting = true;
             continue;
         }
-        trust_.calls[set(kBluez, d.path, "org.bluez.Device1", "Trusted", BtArg::var(want))] = {d.path, want};
-        trust_.due.erase(d.path);
-        m_.trust_writes++;
-        dirty_ = true;
+        if (uint32_t id = set(kBluez, d.path, "org.bluez.Device1", "Trusted", BtArg::var(want))) {
+            trust_.calls[id] = {d.path, want};
+            trust_.due.erase(d.path);
+            m_.trust_writes++;
+            dirty_ = true;
+        }
     }
     if (!waiting && trust_.calls.empty())
         applied_trust_ = trust_target();
@@ -496,8 +498,15 @@ void BtCore::policy_reply(uint32_t id, const BtReply& r, int64_t now)
         for (auto& d : m_.devices) {
             bool want = trust_want(d);
             if (d.paired && !removing_.count(d.path) && d.trusted != want) {
-                pol_.trusts[set(kBluez, d.path, "org.bluez.Device1", "Trusted", BtArg::var(want))] = {d.path, want};
-                m_.trust_writes++;
+                if (uint32_t cid = set(kBluez, d.path, "org.bluez.Device1", "Trusted", BtArg::var(want))) {
+                    pol_.trusts[cid] = {d.path, want};
+                    m_.trust_writes++;
+                } else {
+                    printf("funeos: bluetooth Trusted write failed: not sent\n");
+                    pol_ = Policy();
+                    fail(BtRow::Policy, now);
+                    return;
+                }
             }
         }
         log_info("funeos: bluetooth allow list %zu uuids, %zu trust writes\n", m_.allow.size(), pol_.trusts.size());
@@ -1222,8 +1231,10 @@ void BtCore::bond_answer(bool yes, int64_t now)
     m_.pair_target.clear();
     dirty_ = true;
     if (d && d->bonded && !d->trusted) {
-        trust_.calls[set(kBluez, path, "org.bluez.Device1", "Trusted", BtArg::var(true))] = {path, true};
-        m_.trust_writes++;
+        if (uint32_t id = set(kBluez, path, "org.bluez.Device1", "Trusted", BtArg::var(true))) {
+            trust_.calls[id] = {path, true};
+            m_.trust_writes++;
+        }
     }
     if (d && d->resolved)
         check_device(*d, now);
@@ -4553,8 +4564,10 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
             if (d.path == m_.bonding)
                 bonding_end_ = std::max(bonding_end_, now + kBtResolveMs);
             if (!d.trusted && d.path == m_.bonding) {
-                trust_.calls[set(kBluez, d.path, "org.bluez.Device1", "Trusted", BtArg::var(true))] = {d.path, true};
-                m_.trust_writes++;
+                if (uint32_t id = set(kBluez, d.path, "org.bluez.Device1", "Trusted", BtArg::var(true))) {
+                    trust_.calls[id] = {d.path, true};
+                    m_.trust_writes++;
+                }
             }
             if (asks(d))
                 ask_bond(d);

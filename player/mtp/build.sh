@@ -16,7 +16,7 @@ if [[ -n ${BOARD:-} && -f $here/../dev/boards.sh ]]; then
         pkgs=$(awk -v m="packages@$BOARD" '$1 == "packages" || $1 == m {w = $1; $1 = ""
             if (w == m) {o = o substr($0, 2) " "; f = 1} else d = d substr($0, 2) " "}
             END {printf "%s", (f ? o : d)}' "$recipe")
-        if [[ " $pkgs " != *" mtp "* ]]; then
+        if [[ $what != src && " $pkgs " != *" mtp "* ]]; then
             echo "mtp/build.sh: $board_image/image.conf ships no mtp package for $BOARD, nothing built"
             exit 0
         fi

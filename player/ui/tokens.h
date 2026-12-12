@@ -1898,7 +1898,7 @@ inline constexpr Token kTokens[] = {
     {"eq.fileMaxKib", "64", "kib", 4194304},
     {"eq.importMs", "2500", "ms", 163840000},
     {"volume.stepDefault", "5", "pct", 327680},
-    {"settings.volumeSteps", "2,5,10", "pct", 0},
+    {"settings.volumeSteps", "1,2,5,10", "pct", 0},
     {"settings.saverSteps", "0,10,15,30,60,120,300", "s", 0},
     {"settings.screenOffSteps", "0,10,30,60,120,300,600,1800", "s", 0},
     {"settings.sleepSteps", "0,15,30,45,60,90,120", "min", 0},

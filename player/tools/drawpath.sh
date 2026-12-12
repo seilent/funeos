@@ -41,7 +41,7 @@ rules=(
     'board ui - - ^[[:space:]]*#[[:space:]]*(el)?if(n?def)?([^A-Za-z0-9_].*)?[^A-Za-z0-9_](FD_BOARD_[A-Z0-9_]+|FD_NET|FD_PREFETCH)([^A-Za-z0-9_]|$)'
     'backend backend - ^[[:space:]]*#[[:space:]]*include[[:space:]]+"(backend|glbackend|gllower|glroles|frame|palette|tokens|tokens-[a-z0-9_-]*)\.h" ^[[:space:]]*#[[:space:]]*include[[:space:]]+"([a-z0-9_-]+)\.h"'
     'gl owner - - ^[[:space:]]*#[[:space:]]*(el)?if(n?def)?([^A-Za-z0-9_].*)?[^A-Za-z0-9_]FD_GL([^A-Za-z0-9_]|$)'
-    'gl owner - - (^|[^A-Za-z0-9_])(kG(l|pu)[A-Z][A-Za-z0-9_]*|Backend::k[A-Z][A-Za-z0-9_]*|gpu_p_|gl::[A-Za-z][A-Za-z0-9_]*|nav_held_|board::kBackend)([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_])backend_\.(upload|write|wrote|fit|spend|paint_ahead)\('
+    'gl owner - - (^|[^A-Za-z0-9_])(kG(l|pu)[A-Z][A-Za-z0-9_]*|Backend::k[A-Z][A-Za-z0-9_]*|gpu_p_|gl::[A-Za-z][A-Za-z0-9_]*|nav_held_|board::kBackend)([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_])backend_\.(upload|write|wrote|fit|spend|paint_ahead|paint_unspent|paint_since|rest_warm|spans|front_ahead)\('
     'gl ui forms - (^|[^A-Za-z0-9_])[a-z][a-z0-9_]*_ops\(|(\.|->)add\(OpKind::'
     'gl glroles roles - ^[[:space:]]+[A-Za-z_][A-Za-z0-9_]*'
 )

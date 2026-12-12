@@ -426,6 +426,7 @@ public:
     {
         mix_flush(band_.now);
         handed_ = std::move(g);
+        bd_gen_++;
         handed_key_ = key;
         handed_blur_ = blur;
         handed_from_ = from;
@@ -449,6 +450,7 @@ public:
             return;
         }
         handed_ = std::move(next_);
+        bd_gen_++;
         handed_key_ = next_key_;
         handed_blur_ = false;
         handed_from_ = -1;
@@ -474,8 +476,10 @@ public:
     void drop_handed()
     {
         mix_flush(band_.now);
-        if (handed_ || next_)
+        if (handed_ || next_) {
             mark(kSiteDropHanded);
+            bd_gen_++;
+        }
         handed_.reset();
         next_.reset();
     }
@@ -496,6 +500,7 @@ public:
     {
         band_ = MixBand{};
         bd_.reset();
+        bd_gen_++;
         bd_prev_.reset();
         bd_prev_fold_.reset();
         mix_.reset();
@@ -1390,7 +1395,7 @@ private:
         uint32_t fill = 0, at = 0;
         bool pending = false;
     } mix_rec_;
-    uint32_t mix_gen_ = 0, mix_seen_ = 0;
+    uint32_t mix_gen_ = 0, mix_seen_ = 0, bd_gen_ = 0;
     uint32_t bd_ver_[kBdFrames] = {}, cover_ver_[kCovers] = {1, 1, 1}, ticks_ver_ = 1, glow_ver_ = 1, rest_ver_ = 1,
                                       status_ver_ = 1;
     uint32_t text_ver_[2] = {1, 1}, shade_ver_ = 1, shade_bd_ = 0, shade_rest_ = 0;

@@ -624,7 +624,7 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t) const
         k.look = mix(k.look, (uint32_t)(hv ? hv->rest.art_y : px(tok::npArtTop) + art_dy()));
     k.look = mix(k.look, at(press_[kMarkPress].moving(t) || press_[kBackPress].moving(t) || title_glow_.moving(t) ||
                             backdrop_fading(t)));
-    k.look = mix(k.look, at(dim_moving(t)));
+    k.look = mix(mix(k.look, at(dim_moving(t))), bd_gen_);
     if (k.view == 1) {
         k.line = (uint64_t)(uint32_t)lyric_index() << 32 | (lyr_moving(t) ? (uint64_t)(uint32_t)t : 0);
         return k;
@@ -1393,6 +1393,7 @@ void NowPlaying::set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cu
         int64_t from = leg ? handed_from_ : -1;
         bool held = bd_ || mix_ || bd_prev_ || bd_prev_fold_ || handed_;
         bd_ = std::move(img);
+        bd_gen_++;
         mix_.reset();
         bd_prev_.reset();
         bd_prev_fold_.reset();
@@ -1456,6 +1457,7 @@ void NowPlaying::set_backdrop(std::shared_ptr<BdImage> img, int64_t now, bool cu
         bd_prev_fold_.reset();
     }
     bd_ = std::move(img);
+    bd_gen_++;
     bd_fade_at_ = bd_ || mix_ || bd_prev_ ? (at >= 0 ? at : now) : -1;
     bd_deferred_ = at >= 0 && bd_fade_at_ >= 0;
     bd_seen_ = !bd_;
@@ -1514,6 +1516,7 @@ void NowPlaying::mix_take(int64_t now)
     handed_.reset();
     int64_t pause = now - b.t1;
     bd_ = std::move(b.img);
+    bd_gen_++;
     bd_fade_at_ = bd_ || mix_ || bd_prev_ ? (b.at >= 0 ? b.at + pause : now) : -1;
     bd_deferred_ = b.at >= 0 && bd_fade_at_ >= 0;
     bd_seen_ = !bd_;

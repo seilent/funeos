@@ -116,6 +116,11 @@ public:
     bool fan_behind() const { return fan_serial_ && sheet_.serial != fan_serial_; }
     bool fan_ringed() const;
     const uint8_t* fan_cov(int k) const { return fan_cov_[k].empty() ? nullptr : fan_cov_[k].data(); }
+    size_t held_bytes() const
+    {
+        return mem::block(fan_cov_[0].capacity()) + mem::block(fan_cov_[1].capacity()) +
+               mem::block(fan_tmp_.capacity()) + fan_px_.held_bytes();
+    }
     static Surface fan_view(int k);
     uint32_t ground() const { return colors().ground; }
     static constexpr int kFanOps = 16, kFanRing = 10, kFanParts = 12;

@@ -27139,6 +27139,8 @@ void App::tick_at(int64_t now)
         knob_focus(now, false);
     words_rest(now);
     jump_rest(now);
+    if constexpr (mem::kChargeCopies)
+        copies_rest(now);
     if (pair_token_ && pair_kind_ == BtAsk::Pin && !pair_wait_ &&
         !(kbd_.active() && kbd_.request().target == KbTarget::BtPin))
         pair_answer(false);
@@ -30576,8 +30578,8 @@ const char* App::animating_term(bool pan) const
     bool page = phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np;
     if (page && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_)))
         return "page && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_))";
-    if (nav_on() && phase_ == Phase::Np && (strip_.moving(now_) || strip_drawn_ != strip_.visible(now_)))
-        return "nav_on() && phase_ == Phase::Np && (strip_.moving(now_) || strip_dr...";
+    if (np_strip_due(now_))
+        return "np_strip_due(now_)";
     if (nav_due(now_))
         return "nav_due(now_)";
     if (storage_wanted() != storage_ && page_settled())
@@ -34797,6 +34799,58 @@ bool App::home_check_live() const
 {
     const HomeCheck& k = home_check_;
     return k.l0 == layer0_gen_ && k.twin == leave_gen_ && k.serial == move_serial();
+}
+
+void App::copies_scan()
+{
+    if constexpr (mem::kChargeCopies) {
+        size_t held = leave_twin_.held_bytes() + np_page_.held_bytes() + twin_free_.held_bytes() +
+                      mem::block(twin_free_m_.capacity()) + over_scr_.held_bytes() + qpl_.held_bytes() +
+                      ring_.held_bytes() + mark_.held_bytes() + np_ring_.held_bytes() + np_ticks_.held_bytes() +
+                      np_status_.held_bytes() + mem::block(hide_px_.capacity() * sizeof(Pix)) +
+                      mem::block(hide_m_.capacity()) + kbd_.held_bytes() + kbd_prep_.held_bytes();
+        for (const LayerBuf* b : {jparts_.get(), jcell_.get(), sthumb_.get()})
+            if (b)
+                held += b->held_bytes();
+        for (const WordSet& w : words_)
+            if (w.ready)
+                for (const WordSet::Raster& r : w.r)
+                    held += mem::block(r.cov.capacity()) + r.color.held_bytes() + r.l1.held_bytes() +
+                            r.b0.held_bytes();
+        mem::copies_set(backend_.held_bytes(), held, backend_.scratch().bytes());
+    }
+}
+
+void App::copies_give()
+{
+    if constexpr (mem::kChargeCopies) {
+        tiles_.give(mem::copies());
+        if (tiles_.make_room(true))
+            room_freed();
+        tiles_.preload_resume();
+    }
+}
+
+void App::copies_beat()
+{
+    if constexpr (mem::kChargeCopies) {
+        copies_scan();
+        if (still(now_) && tiles_.give_moved())
+            copies_give();
+    }
+}
+
+void App::copies_rest(int64_t now)
+{
+    if constexpr (mem::kChargeCopies) {
+        bool s = still(now);
+        if (tiles_.give_owed(s)) {
+            copies_scan();
+            copies_give();
+        } else if (s && tiles_.make_room(true)) {
+            room_freed();
+        }
+    }
 }
 #endif
 
@@ -44041,6 +44095,14 @@ void App::jump_release()
     jcontent_key_ = {};
 }
 
+bool App::still(int64_t now) const
+{
+    const ThumbFade* fade = stack_.empty() ? nullptr : page_fade(top());
+    return !(move_.live() || press_from_ != PressFrom::None || touch_down_ || np_strip_due(now) || lock_shown_ ||
+             saver_.shown() || animating(false) || (fade && fade->fading(now)) || backend_.rest_spent() || po_ ||
+             storage_);
+}
+
 void App::jump_rest(int64_t now)
 {
     if (jrest_on_ && over_ != Over::Jump &&
@@ -44048,10 +44110,7 @@ void App::jump_rest(int64_t now)
         jump_release();
     bool up = over_ == Over::Jump && !over_moving_ && !jump_.moving() && !jump_.dragging();
     bool closed = over_ == Over::None && jump_opens();
-    const ThumbFade* fade = stack_.empty() ? nullptr : page_fade(top());
-    if ((!up && !closed) || move_.live() || press_from_ != PressFrom::None || touch_down_ || nav_on() || lock_shown_ ||
-        saver_.shown() || kbd_.active() || animating(false) || (fade && fade->fading(now)) || backend_.rest_spent() ||
-        po_ || storage_)
+    if ((!up && !closed) || kbd_.active() || nav_on() || !still(now))
         return;
     if (closed)
         jump_coming(now);
@@ -52455,6 +52514,11 @@ bool App::nav_up(int64_t now) const
     if (phase_ != Phase::Home && phase_ != Phase::Page && phase_ != Phase::Np)
         return false;
     return phase_ != Phase::Np || strip_.visible(now);
+}
+
+bool App::np_strip_due(int64_t now) const
+{
+    return nav_on() && phase_ == Phase::Np && (strip_.moving(now) || strip_drawn_ != strip_.visible(now));
 }
 
 bool App::look_due(int64_t now) const

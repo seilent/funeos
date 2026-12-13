@@ -1202,6 +1202,7 @@ public:
     bool search_idle() const { return search_worker_.idle(); }
     size_t searches_cached() const { return search_cache_.size(); }
     size_t search_cache_bytes() const;
+    void copies_beat();
     SearchWorker& search_worker() { return search_worker_; }
     uint32_t search_dropped() const { return search_dropped_; }
     std::shared_ptr<const SearchHits> search_hits(const std::string& query) const;
@@ -3454,6 +3455,10 @@ private:
         int n = 0;
         int items[JumpGrid::kDecos] = {};
     };
+    bool still(int64_t now) const;
+    void copies_scan();
+    void copies_give();
+    void copies_rest(int64_t now);
     void jump_rest(int64_t now);
     void jump_warm(bool again);
     void jump_coming(int64_t now);
@@ -3516,6 +3521,7 @@ private:
     const char* nav_custom() const;
     void nav_alpha(int64_t now, fx a[NavBar::kSlots]) const;
     bool nav_due(int64_t now) const;
+    bool np_strip_due(int64_t now) const;
     bool nav_up(int64_t now) const;
     bool look_due(int64_t now) const;
     bool nav_moving(int64_t now) const;

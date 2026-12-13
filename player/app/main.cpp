@@ -15314,6 +15314,10 @@ int main(int argc, char** argv)
                         svc->set_clock(net_clock.tls_now() * 1000, (uint8_t)net_clock.source(),
                                        net_clock.has_anchor() ? net_clock.lock_now() : 0);
 #endif
+                    if constexpr (mem::kChargeCopies)
+                        app.copies_beat();
+                    if constexpr (board::kMem.ledger)
+                        mem::g_rings.store(size_t(stream_pool.mapped()) * fa::kPoolChunk, std::memory_order_relaxed);
                     if (gate.tick(clock_ms(MemGate::kClock), mk.healthy())) {
                         gate_exit = true;
                         running = false;

@@ -1352,7 +1352,8 @@ devtrust() {
 
 slot() {
     local p
-    [ $fam = x1600 ] || [ $fam = a105 ] || return 1
+    [ $fam = x1600 ] || [ $fam = a105 ] ||
+        { [ $fam = mt8590 ] && [ -f "$r/usr/bin/funeos-plslot" ] && [ ! -L "$r/usr/bin/funeos-plslot" ]; } || return 1
     for p in "$@"; do
         { [ -e "$d/$p" ] || [ -L "$d/$p" ]; } && return 0
     done
@@ -1389,8 +1390,69 @@ plfail() {
         return 0
     fi
     [ $fam = a105 ] && to_rec "$1" "$2" "$1" package
+    if [ $fam = mt8590 ]; then
+        mt_back "$1" "$2" "$3"
+        return 0
+    fi
     say "$1, no rescue"
     crash_dead "$1" "$2"
+}
+
+mt_back() {
+    local p i=0 rc=0 h=${FUNEOS_HOLD_S:-600} a b st x s
+    case $h in
+        ''|*[!0-9]*|0?*) h=600 ;;
+        ??????????*) h=999999999 ;;
+    esac
+    say "$1, way back"
+    echo $blv 2> /dev/null > "$bl"
+    "$r/usr/bin/funeos-fbmsg" --chord 2000 "starting the built in player" "$r/usr/share/funeos/fonts/selawk.ttf" \
+        "$2" "hold play and volume down for 2 s" "to use the built in player" 3>&- < /dev/null >> "$log" 2>&1 &
+    p=$!
+    while read -r a b st x 2> /dev/null < "/proc/$p/stat" && [ "$st" != Z ]; do
+        if [ -e "$lock/stop" ] || [ -e "$lock/restart" ] || [ $i -ge $h ]; then
+            kill -TERM "$p" 2> /dev/null
+            wait "$p" 2> /dev/null
+            if [ $i -lt $h ]; then
+                say "$1, held $i s, stop or restart asked"
+                return 1
+            fi
+            say "$1, held $h s, power off"
+            mt_off "$2"
+            quit "$1, power off failed"
+        fi
+        wd_feed
+        sleep 1
+        s=
+        read -r s 2> /dev/null < "$r/sys/class/power_supply/battery/status"
+        case $s in
+            Charging | Full)
+                [ "$(cat "$r/sys/class/power_supply/usb/online" 2> /dev/null)" = 1 ] ||
+                    [ "$(cat "$r/sys/class/power_supply/dc/online" 2> /dev/null)" = 1 ] || s=
+                ;;
+            *) s= ;;
+        esac
+        [ -n "$s" ] || [ -d "$r/tmp/funeos-devlock" ] || i=$((i + 1))
+    done
+    wait "$p" || rc=$?
+    dlm=1
+    [ $rc = 0 ] || crash_dead "$1, way back screen exit $rc" "$2"
+    say "$1, way back keys held"
+    if put_n 0 && put "$crashes" 0 && put "$memx" 0; then
+        plslot 30 remove rescue ||
+            crash_dead "$1, player update not removed${pline:+: $pline}" "player update not removed"
+    elif [ "$3" = full ]; then
+        say "$1, counts not reset, removing first"
+        plslot 30 remove rescue ||
+            crash_dead "$1, player update not removed${pline:+: $pline}" "player update not removed"
+        put_n 0 && put "$crashes" 0 && put "$memx" 0 || say "$1, counts not reset after the removal"
+    else
+        crash_dead "$1, counts not reset" "player update not removed"
+    fi
+    ! slot player || crash_dead "$1, player update still there" "player update not removed"
+    dlm=
+    say "$1, player package removed"
+    return 0
 }
 
 plpick() {
@@ -1414,10 +1476,14 @@ plpick() {
             say "player package $pver"
             ;;
         "1:none" | "3:off pin "*) say "player package $pline" ;;
-        "5:damaged "*) plfail "player update damaged: $w" "player update damaged" ;;
+        "5:damaged "*)
+            plfail "player update damaged: $w" "player update damaged"
+            return 1
+            ;;
         *)
             say "funeos-plslot pick exit $rc${pline:+, $pline}"
             plfail "player update check failed" "player update check failed"
+            return 1
             ;;
     esac
     [ -z "$resc" ]
@@ -1453,11 +1519,11 @@ plinstall() {
         while read -r x m y x; do
             [ "$m" = "$asd" ] && cdir=$asd
         done < "$r/proc/mounts"
-        if [ -z "$cdir" ] && [ -e "$r/dev/mmcblk1p1" ] && fmtpend mmcblk1; then
+        if [ -z "$cdir" ] && [ -e "$r$blk/mmcblk1p1" ] && fmtpend mmcblk1; then
             mkdir -p "$t/mnt-pkg"
             for x in vfat exfat; do
                 [ -z "$cdir" ] && [ $hung = 0 ] &&
-                    bounded "$r/bin/mount" -t $x -o ro,nodev,nosuid,noexec "$r/dev/mmcblk1p1" "$t/mnt-pkg" &&
+                    bounded "$r/bin/mount" -t $x -o ro,nodev,nosuid,noexec "$r$blk/mmcblk1p1" "$t/mnt-pkg" &&
                     cdir=$t/mnt-pkg own=1
             done
         fi
@@ -1728,6 +1794,11 @@ crashnet() {
         crash_dead "$q" "$l"
     fi
     if [ $fam = mt8590 ]; then
+        if slot player; then
+            [ $e != memory ] || l="used too much memory 3 times"
+            plfail "$w, crash net, player update" "player update $l"
+            return 0
+        fi
         dlm=
         [ $e = crash ] && [ $1 -ge 3 ] && dlm=1
         say "$w, crash net, no recovery"
@@ -1996,7 +2067,7 @@ fmtpend() {
     [ -e "$d/format.pend" ] || return 0
     read -r cid 2> /dev/null < "$r/sys/block/$1/device/cid"
     [ -n "$cid" ] || return 0
-    bounded "$r/usr/bin/funeos-fatck" --fmtpend "$d/format.pend" --dev "$r/dev/${1}p1" --cid "$cid" || rc=$?
+    bounded "$r/usr/bin/funeos-fatck" --fmtpend "$d/format.pend" --dev "$r$blk/${1}p1" --cid "$cid" || rc=$?
     case $rc in
         0) ;;
         9) say "card ${1}p1 format not finished, left to funeos" ;;
@@ -3891,6 +3962,7 @@ launch() {
             n=$(num "$runs")
         elif [ $fam = mt8590 ] && { [ $n -ge 3 ] || [ $c -ge 3 ]; }; then
             crashnet $n
+            continue
         elif [ $n -ge 3 ]; then
             if devbin && devtrust; then
                 say "n $n, dev binary, no recovery"
@@ -3910,9 +3982,15 @@ launch() {
             fi
         elif [ $mx -ge 3 ]; then
             crashnet $mx memory
+            [ $fam != mt8590 ] || continue
         fi
         if gl_fam && [ "$(num "$gls")" -ge 2 ]; then
-            if [ $fam = mt8590 ] && gl_cycled; then
+            if [ $fam = mt8590 ] && slot player; then
+                say "gl helper stuck $(num "$gls") times, player update"
+                plfail "gl helper stuck twice, player update" "player update graphics stopped twice"
+                slot player || rm -f "$gls" "$glb"
+                continue
+            elif [ $fam = mt8590 ] && gl_cycled; then
                 say "gl helper stuck $(num "$gls") times, a power cycle since, count cleared"
                 rm -f "$gls" "$glb"
             else
@@ -3945,7 +4023,7 @@ launch() {
         if ! put_n $((n + 1)); then
             data_stop || continue
             if slot player; then
-                plfail "unit storage full" "unit storage full"
+                plfail "unit storage full" "unit storage full" full
                 continue
             fi
         fi
@@ -4049,7 +4127,7 @@ launch() {
             fi
             continue
         fi
-        if [ $fam = a105 ] && [ -e "$t/funeos.plgl" ]; then
+        if { [ $fam = a105 ] || [ $fam = mt8590 ]; } && [ -e "$t/funeos.plgl" ]; then
             gw=
             [ "$(find "$t/funeos.plgl" -maxdepth 0 -type f -user "$(id -u)" 2> /dev/null)" = "$t/funeos.plgl" ] &&
                 gw=$(head -c 1024 "$t/funeos.plgl" 2> /dev/null | head -n 1)
@@ -4067,7 +4145,7 @@ launch() {
             fi
             say "player mark with no slot"
         fi
-        if { [ $fam = x1600 ] || [ $fam = a105 ]; } && [ -e "$t/funeos.player" ]; then
+        if { [ $fam = x1600 ] || [ $fam = a105 ] || [ $fam = mt8590 ]; } && [ -e "$t/funeos.player" ]; then
             hand=
             [ "$(find "$t/funeos.player" -maxdepth 0 -type f -user "$(id -u)" 2> /dev/null)" = "$t/funeos.player" ] &&
                 hand=$(head -c 1024 "$t/funeos.player" 2> /dev/null | head -n 1)
@@ -4084,7 +4162,7 @@ launch() {
                 continue
             fi
             case $fam:$hand in
-                "a105:install "* | "a105:quiet "* | "a105:back "*)
+                "a105:install "* | "a105:quiet "* | "a105:back "* | "mt8590:install "* | "mt8590:quiet "* | "mt8590:back "*)
                     put_n 0
                     plinstall "$hand"
                     continue

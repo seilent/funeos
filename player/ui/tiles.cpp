@@ -19,11 +19,22 @@ static_assert(!board::kMem.ledger || thumb_pixels(kThumbMin) * sizeof(Pix) >= kO
               "every thumbnail image is page backed on ledger boards");
 static_assert(!board::kArtPreload || board::kMem.tiles > kPreloadReserve, "a preload board has a preload share");
 constexpr size_t kPreloadShare = board::kMem.tiles - kPreloadReserve;
+constexpr size_t kMapCountDefault = 65530;
+constexpr size_t kTileMaps = std::min<size_t>(board::kMem.tiles / 4096, 16384);
+static_assert(kTileMaps * 3 <= kMapCountDefault, "the tile cache's own maps stay under a third of the map count");
 constexpr size_t kGridCost = thumb_cost(std_px(kGridTile));
 constexpr size_t kRowCost = thumb_cost(std_px(tok::rowThumb));
 constexpr size_t kSlotBytes = (size_t)kSaverSlot * kSaverSlot * sizeof(Pix);
 constexpr size_t kSlotPages = board::kMem.ledger && kSlotBytes >= kOwnMapBytes ? page_round(kSlotBytes) : kSlotBytes;
 constexpr size_t kSlotCost = kSlotPages == kSlotBytes ? kSlotBytes + 64 : kSlotPages;
+
+constexpr size_t preload_share(size_t room)
+{
+    if constexpr (mem::kChargeCopies)
+        return room > kPreloadReserve ? room - kPreloadReserve : 0;
+    else
+        return kPreloadShare;
+}
 
 inline void publish(const TileCache* t, size_t bytes) { mem::set(t, mem::Class::Tiles, board::kMem.tiles, bytes); }
 
@@ -109,6 +120,7 @@ void TileCache::set_library(std::shared_ptr<const Snapshot> s)
             continue;
         }
         bytes_ -= tile_cost(it->second.img);
+        maps_ -= tile_maps(it->second.img);
         lru_.erase(it->second.lru);
         it = map_.erase(it);
     }
@@ -125,7 +137,7 @@ void TileCache::set_library(std::shared_ptr<const Snapshot> s)
     first_key_ = 0;
     if constexpr (board::kArtPreload) {
         pre_i_ = 0;
-        pre_from_ = kNone;
+        pre_from_ = pre_stop_ = kNone;
         pre_gap_ = -1;
         pre_on_ = pre_said_ = false;
     }
@@ -138,7 +150,7 @@ void TileCache::reload()
     slot_reset();
     map_.clear();
     lru_.clear();
-    bytes_ = 0;
+    bytes_ = maps_ = 0;
     if constexpr (board::kMem.ledger)
         publish(this, bytes_);
     sources_.clear();
@@ -153,7 +165,7 @@ void TileCache::reload()
     first_key_ = 0;
     if constexpr (board::kArtPreload) {
         pre_i_ = 0;
-        pre_from_ = kNone;
+        pre_from_ = pre_stop_ = kNone;
         pre_gap_ = -1;
         pre_on_ = pre_said_ = false;
     }
@@ -857,11 +869,15 @@ bool TileCache::pump()
         auto prev = map_.find(k);
         if (prev != map_.end())
             drop(prev);
-        size_t cost = tile_cost(r.img);
+        size_t cost = tile_cost(r.img), own = tile_maps(r.img), freed = 0;
         if (ahead && !ahead_room(cost, true))
             continue;
-        while (bytes_ + cost > board::kMem.tiles && !lru_.empty())
-            drop(map_.find(lru_.back()));
+        while (!lru_.empty() && (bytes_ + cost > board::kMem.tiles || maps_ + own > kTileMaps ||
+                                 (bytes_ + cost > room() && freed < cost))) {
+            auto it = map_.find(lru_.back());
+            freed += tile_cost(it->second.img);
+            drop(it);
+        }
         lru_.push_front(k);
         Entry e;
         e.ok = r.ok;
@@ -874,6 +890,7 @@ bool TileCache::pump()
         e.lru = lru_.begin();
         map_.emplace(k, std::move(e));
         bytes_ += cost;
+        maps_ += own;
         if constexpr (board::kMem.ledger)
             publish(this, bytes_);
         rev_++;
@@ -929,6 +946,7 @@ bool TileCache::pump()
 void TileCache::drop(std::unordered_map<uint64_t, Entry>::iterator it)
 {
     bytes_ -= tile_cost(it->second.img);
+    maps_ -= tile_maps(it->second.img);
     lru_.erase(it->second.lru);
     map_.erase(it);
     if constexpr (board::kMem.ledger)
@@ -1009,23 +1027,24 @@ bool TileCache::evictable(uint64_t k, const Entry& e) const
     return !e.ahead || std::find(set_.begin(), set_.end(), k) == set_.end();
 }
 
-bool TileCache::yields(uint64_t k, const Entry& e, const Image* keep) const
+bool TileCache::yields(uint64_t k, const Entry& e, const Image* keep, bool preloaded) const
 {
-    return &e.img != keep && !e.preloaded && tile_maps(e.img) && evictable(k, e) &&
+    return &e.img != keep && e.preloaded == preloaded && tile_maps(e.img) && evictable(k, e) &&
            std::find(set_.begin(), set_.end(), k) == set_.end();
 }
 
-size_t TileCache::yield(size_t want, const Image* keep, bool part)
+size_t TileCache::yield(size_t want, const Image* keep, bool part, bool preloaded)
 {
     size_t freed = 0;
     std::vector<uint64_t> out;
-    for (auto it = lru_.rbegin(); it != lru_.rend() && freed < want; ++it) {
-        const Entry& e = map_.at(*it);
-        if (!yields(*it, e, keep))
-            continue;
-        freed += tile_cost(e.img);
-        out.push_back(*it);
-    }
+    for (int pass = 0; pass < (preloaded ? 2 : 1) && freed < want; pass++)
+        for (auto it = lru_.rbegin(); it != lru_.rend() && freed < want; ++it) {
+            const Entry& e = map_.at(*it);
+            if (!yields(*it, e, keep, pass == 1))
+                continue;
+            freed += tile_cost(e.img);
+            out.push_back(*it);
+        }
     if (part ? out.empty() : freed < want)
         return 0;
     for (uint64_t k : out)
@@ -1034,22 +1053,24 @@ size_t TileCache::yield(size_t want, const Image* keep, bool part)
     return freed;
 }
 
-size_t TileCache::make_room()
+size_t TileCache::make_room(bool preloaded)
 {
-    size_t c = charged();
-    if (bytes_ + c <= board::kMem.tiles || (room_mark_ == mark_ && room_rev_ == rev_ && c <= room_charge_))
+    size_t c = charged() + (board::kMem.tiles - room());
+    if (bytes_ + c <= board::kMem.tiles ||
+        (preloaded ? !walk_owed(c, entry_gen_) : (room_mark_ == mark_ && room_rev_ == rev_ && c <= room_charge_)))
         return 0;
     size_t was = bytes_, n = map_.size();
-    size_t freed = yield(bytes_ + c - board::kMem.tiles, nullptr, true);
+    size_t freed = yield(bytes_ + c - board::kMem.tiles, nullptr, true, preloaded);
     if (!freed) {
         room_mark_ = mark_;
         room_rev_ = rev_;
         room_charge_ = c;
-        log_info("funeos: tiles room charge %zu, bytes %zu of %zu, none yields\n", c, was, board::kMem.tiles);
+        log_info("funeos: tiles room charge %zu, bytes %zu of %zu, none yields at %lld\n", c, was, room(),
+                 (long long)clock_ms(CLOCK_MONOTONIC));
         return 0;
     }
-    log_info("funeos: tiles room charge %zu, bytes %zu of %zu, yielded %zu in %zu entries\n", c, was, board::kMem.tiles,
-             freed, n - map_.size());
+    log_info("funeos: tiles room charge %zu, bytes %zu of %zu, yielded %zu in %zu entries at %lld\n", c, was, room(),
+             freed, n - map_.size(), (long long)clock_ms(CLOCK_MONOTONIC));
     return freed;
 }
 
@@ -1301,8 +1322,8 @@ void TileCache::ahead_suspend(bool on)
 
 void TileCache::quiet(ArtResult& r)
 {
-    size_t cost = tile_cost(r.img);
-    if (map_.count(r.key) || bytes_ + cost > kPreloadShare)
+    size_t cost = tile_cost(r.img), own = tile_maps(r.img);
+    if (map_.count(r.key) || bytes_ + cost > preload_share(room()) || maps_ + own > kTileMaps)
         return;
     lru_.push_back(r.key);
     Entry e;
@@ -1313,6 +1334,7 @@ void TileCache::quiet(ArtResult& r)
     e.lru = std::prev(lru_.end());
     map_.emplace(r.key, std::move(e));
     bytes_ += cost;
+    maps_ += own;
     if constexpr (board::kMem.ledger)
         publish(this, bytes_);
 }
@@ -1350,6 +1372,14 @@ void TileCache::stop_preload()
         pre_i_ = std::min(pre_i_, svc_->set_preload(false, 0, false));
 }
 
+void TileCache::preload_resume()
+{
+    if (pre_stop_ == kNone || preload_share(room()) <= pre_stop_share_)
+        return;
+    pre_i_ = pre_stop_;
+    pre_stop_ = kNone;
+}
+
 size_t TileCache::preloaded() const
 {
     size_t n = 0;
@@ -1372,7 +1402,9 @@ void TileCache::feed()
     size_t q = svc_->preloads();
     while (q < kPreloadWindow && pre_i_ < 2 * n) {
         bool grid = pre_i_ < n;
-        if (bytes_ + (grid ? kGridCost : kRowCost) > kPreloadShare) {
+        if (bytes_ + (grid ? kGridCost : kRowCost) > preload_share(room()) || maps_ >= kTileMaps) {
+            pre_stop_ = pre_i_;
+            pre_stop_share_ = preload_share(room());
             pre_i_ = 2 * n;
             break;
         }
@@ -1398,7 +1430,7 @@ void TileCache::feed()
     for (const auto& it : map_)
         if (it.second.preloaded)
             bytes += tile_cost(it.second.img);
-    log_info("funeos: preload memory tiles %zu, bytes %zu of %zu\n", preloaded(), bytes, kPreloadShare);
+    log_info("funeos: preload memory tiles %zu, bytes %zu of %zu\n", preloaded(), bytes, preload_share(room()));
 }
 
 }

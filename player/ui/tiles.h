@@ -50,7 +50,7 @@ inline size_t tile_cost(const Image& img)
 {
     if constexpr (board::kMem.ledger) {
         size_t n = img.mem.capacity() * sizeof(Pix);
-        return n >= kOwnMapBytes ? page_round(n) : n + 64;
+        return n >= kOwnMapBytes ? page_round(img.mem.size() * sizeof(Pix)) : n + 64;
     } else {
         return img.mem.size() * sizeof(Pix) + 64;
     }
@@ -59,7 +59,7 @@ inline size_t tile_cost(const Image& img)
 constexpr size_t thumb_cost(int px)
 {
     size_t n = thumb_pixels(px) * sizeof(Pix);
-    return board::kMem.ledger && n >= kOwnMapBytes ? page_round(n) : n + 64;
+    return board::kMem.ledger && n >= kOwnMapBytes ? page_round((size_t)px * px * sizeof(Pix)) : n + 64;
 }
 
 constexpr int ask_budget(int px, int per_row)
@@ -70,12 +70,10 @@ constexpr int ask_budget(int px, int per_row)
 
 constexpr int kTileLAsk = ask_budget(std_px(tok::tileL), 1);
 
-constexpr size_t kMallocMapBytes = 131052;
-
 inline bool tile_maps(const Image& img)
 {
     size_t n = img.mem.capacity() * sizeof(Pix);
-    return n >= (board::kMem.ledger ? kOwnMapBytes : kMallocMapBytes);
+    return n >= (board::kMem.ledger ? kOwnMapBytes : mem::kMallocMapBytes);
 }
 
 inline std::shared_ptr<std::atomic<uint32_t>> tile_charge()
@@ -98,7 +96,50 @@ template <> struct TileSlot<true> {
     ~TileSlot() { mem::drop(this); }
 };
 
-class TileCache : TileSlot<board::kMem.ledger> {
+template <bool Charge> struct TileGive {
+    static constexpr size_t room() { return board::kMem.tiles; }
+    bool give_owed(bool) { return false; }
+    bool give_moved() const { return false; }
+    void give(size_t) {}
+
+protected:
+    bool walk_owed(size_t, uint32_t) { return true; }
+};
+
+template <> struct TileGive<true> {
+    size_t room() const { return board::kMem.tiles - std::min(give_, board::kMem.tiles); }
+    bool give_owed(bool still)
+    {
+        bool owed = still && (!still_ || give_moved());
+        still_ = still;
+        return owed;
+    }
+    bool give_moved() const { return from_ != mem::copies(); }
+    void give(size_t copies)
+    {
+        from_ = copies;
+        give_ = copies > board::kMem.copies ? copies - board::kMem.copies : 0;
+        mem::g_tile_room.store(room(), std::memory_order_relaxed);
+    }
+
+protected:
+    bool walk_owed(size_t charge, uint32_t gen)
+    {
+        if (charge == walk_charge_ && room() == walk_room_ && gen == walk_gen_)
+            return false;
+        walk_charge_ = charge;
+        walk_room_ = room();
+        walk_gen_ = gen;
+        return true;
+    }
+
+private:
+    size_t give_ = 0, from_ = 0, walk_charge_ = ~(size_t)0, walk_room_ = 0;
+    uint32_t walk_gen_ = 0;
+    bool still_ = false;
+};
+
+class TileCache : TileSlot<board::kMem.ledger>, public TileGive<mem::kChargeCopies> {
 public:
     TileCache();
     void set_service(ArtService* s, const std::string& root)
@@ -134,7 +175,7 @@ public:
     size_t bytes() const { return bytes_; }
     const std::shared_ptr<std::atomic<uint32_t>>& charge() const { return charge_; }
     size_t charged() const { return charge_->load(std::memory_order_relaxed); }
-    size_t make_room();
+    size_t make_room(bool preloaded = false);
     bool pending() const { return !pending_.empty(); }
     bool visible_pending() const;
     bool ahead_pending() const;
@@ -181,7 +222,7 @@ public:
     void ahead_set(const std::vector<uint32_t>& tracks, int px);
     bool ahead_want(const std::vector<uint32_t>& tracks, int px);
     bool ahead_send(const std::vector<uint32_t>& tracks, int px, const std::function<bool(size_t)>& admit);
-    size_t yield(size_t want, const Image* keep, bool part = false);
+    size_t yield(size_t want, const Image* keep, bool part = false, bool preloaded = false);
     void ahead_suspend(bool on);
 #ifndef FD_ALSA
     bool shot_drop(uint32_t album, int px);
@@ -226,6 +267,7 @@ public:
     static long saver_need_kb();
     void set_preload(bool ok, bool idle, uint32_t top, int gap_ms);
     void stop_preload();
+    void preload_resume();
     bool preload_left() const
     {
         return svc_ && svc_->running() && snap_ && (pre_i_ < 2 * snap_->music_albums() || svc_->preload_missed());
@@ -328,7 +370,7 @@ private:
     const TrackArt* track_art(uint32_t track);
     bool resolve(uint32_t track, ArtSource& src, ArtSource& alt);
     bool evictable(uint64_t k, const Entry& e) const;
-    bool yields(uint64_t k, const Entry& e, const Image* keep) const;
+    bool yields(uint64_t k, const Entry& e, const Image* keep, bool preloaded = false) const;
     bool ahead_room(size_t cost, bool evict);
     void drop(std::unordered_map<uint64_t, Entry>::iterator it);
     uint64_t key(const ArtSource& s, int px) const;
@@ -361,7 +403,7 @@ private:
     std::vector<std::pair<const ArtSource*, int>> reqs_;
     std::list<uint64_t> lru_;
     std::vector<uint64_t> pins_, set_;
-    size_t bytes_ = 0, room_charge_ = 0;
+    size_t bytes_ = 0, room_charge_ = 0, maps_ = 0, pre_stop_share_ = 0;
     std::shared_ptr<std::atomic<uint32_t>> charge_ = tile_charge();
     Slot slot_;
     uint64_t frame_ = 1, mark_ = 0, rev_ = 0, gen_ = 0, stops_ = 0, dry_mark_ = ~0ull, dry_rev_ = ~0ull;
@@ -369,7 +411,7 @@ private:
     uint64_t first_key_ = 0;
     int first_px_ = 0;
     bool asking_ = false, first_done_ = false, mute_ = false;
-    uint32_t draw_ = 0, pre_i_ = 0, pre_from_ = kNone, entry_gen_ = 0, probe_gen_ = 0, waits_ = 0;
+    uint32_t draw_ = 0, pre_i_ = 0, pre_from_ = kNone, pre_stop_ = kNone, entry_gen_ = 0, probe_gen_ = 0, waits_ = 0;
     bool probe_ = false, probe_svc_ = false, quiet_ = false;
     int pre_gap_ = -1;
     bool pre_on_ = false, pre_said_ = false, pre_idle_ = false;

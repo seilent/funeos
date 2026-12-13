@@ -36,7 +36,7 @@ inline std::string fill_done_line(int64_t ms, const App& app, const TileCache& t
     snprintf(buf, sizeof buf,
              "funeos: mem fill done in %lld ms, tiles %zu of %zu kB, glyphs %zu of %zu kB, scaled glyphs %zu of %zu "
              "kB, decode %zu of %zu kB, %zu searches cached\n",
-             (long long)ms, tiles.bytes() / 1024, board::kMem.tiles / 1024, fonts.plain_bytes() / 1024,
+             (long long)ms, tiles.bytes() / 1024, tiles.room() / 1024, fonts.plain_bytes() / 1024,
              board::kMem.glyphs / 1024, fonts.scaled_bytes() / 1024, board::kMem.glyphs_scaled / 1024,
              mem::g_decode_peak.load() / 1024, mem::g_decode_cap.load() / 1024, app.searches_cached());
     return buf;
@@ -65,7 +65,7 @@ inline CapFill fill_caps(App& app, TileCache& tiles, Fonts& fonts)
         album += board::kMem.ledger ? page_round(b) : b + 64;
     }
     size_t want = 0;
-    for (uint32_t a = 0; a < snap->albums() && want < board::kMem.tiles + album; a++) {
+    for (uint32_t a = 0; a < snap->albums() && want < tiles.room() + album; a++) {
         if (!snap->album(a).art_kind)
             continue;
         for (int px : kThumbSizes)

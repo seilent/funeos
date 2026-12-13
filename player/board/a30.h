@@ -164,7 +164,7 @@ constexpr int kWebPeers = 2;
 #endif
 constexpr bool kSleep = false;
 constexpr bool kLateStage = false;
-#if defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
+#if defined(FD_BOARD_A40)
 constexpr bool kLdacSink = false;
 #else
 constexpr bool kLdacSink = true;
@@ -281,7 +281,7 @@ constexpr bool kMoveHeadRow = false;
 constexpr int kSaverPhases = 4;
 constexpr int kSaverSlotLeadMs = 0;
 constexpr bool kSaverDropBehind = false;
-#if defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
+#if defined(FD_BOARD_A40)
 constexpr bool kBtCleared = false;
 constexpr bool kHybrid = false;
 #else

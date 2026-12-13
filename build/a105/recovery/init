@@ -88,7 +88,8 @@ i=0
 while [ $i -lt $hold ]; do
     sleep 1
     [ "$(cat "$r/sys/class/power_supply/bq25898-charger/online" 2> /dev/null)" = 1 ] ||
-        [ -d "$r/tmp/funeos-devlock" ] || i=$((i + 1))
+        [ "$(find "$r/tmp/funeos-devlock" -maxdepth 0 -type d -user 0 ! -perm /022 2> /dev/null)" = "$r/tmp/funeos-devlock" ] ||
+        i=$((i + 1))
 done
 say "3 exits, held $hold s, power off"
 down poweroff

@@ -1168,6 +1168,10 @@ bt_stop() {
     ) || say "funeos-bt stop failed, exit $?"
 }
 
+devlock_on() {
+    [ "$(find "$r/tmp/funeos-devlock" -maxdepth 0 -type d -user 0 ! -perm /022 2> /dev/null)" = "$r/tmp/funeos-devlock" ]
+}
+
 a105_off() {
     local i=0 h=${FUNEOS_HOLD_S:-600}
     [ $fam = a105 ] || return 0
@@ -1192,7 +1196,7 @@ a105_off() {
         fi
         sleep 1
         [ "$(cat "$r/sys/class/power_supply/bq25898-charger/online" 2> /dev/null)" = 1 ] ||
-            [ -d "$r/tmp/funeos-devlock" ] || i=$((i + 1))
+            devlock_on || i=$((i + 1))
     done
     say "$1, held $h s, power off"
     rm -rf "$lock"
@@ -1432,7 +1436,7 @@ mt_back() {
                 ;;
             *) s= ;;
         esac
-        [ -n "$s" ] || [ -d "$r/tmp/funeos-devlock" ] || i=$((i + 1))
+        [ -n "$s" ] || devlock_on || i=$((i + 1))
     done
     wait "$p" || rc=$?
     dlm=1

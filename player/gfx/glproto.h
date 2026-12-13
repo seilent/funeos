@@ -174,7 +174,8 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
                                   d.blend != GlBlend::Copy || d.alpha != kGlAlphaOne))
             return false;
         if (d.op == GlOp::Mix) {
-            if ((d.fmt != GlFmt::Opaque && d.fmt != GlFmt::Premul) || d.scrim_k > kGlAlphaOne || (d.mode & ~kGlMixHalf))
+            if ((d.fmt != GlFmt::Opaque && d.fmt != GlFmt::Premul) || d.scrim_k > kGlAlphaOne ||
+                (d.mode & ~kGlMixHalf) || d.rec)
                 return false;
             for (int k = 0; k < kGlSrcs; k++)
                 if (d.sa[k] > kGlAlphaOne || (d.sf[k] != GlFmt::Opaque && d.sf[k] != GlFmt::Premul))

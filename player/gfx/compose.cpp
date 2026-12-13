@@ -1595,13 +1595,16 @@ void cover565(uint16_t* d, Cov cov, int x0, int x1, int16_t* tab, bool hold, boo
         if (!c)
             return -1;
         int aa = (c + 1) * a >> 8;
-        return !Motion ? aa : Dither ? 32 * aa : alpha5(aa);
+        return !Motion ? aa : Dither ? 32 * aa : (259 - aa) >> 3;
     };
-    auto put = [v](uint16_t p, int k) { return Motion ? lerp565(p, v, k) : blend565(p, v, k); };
+    const uint32_t xs = spread565(v), xk = (xs << 5) + 0x02008010u;
+    auto put = [v, xs, xk](uint16_t p, int k) {
+        return Motion ? fold565((xk - (xs - spread565(p)) * (uint32_t)k) >> 5) : blend565(p, v, k);
+    };
     if (!hold && th) {
         for (int x = x0; x < x1; x++)
             if (int k = weight(cov(x)); k >= 0)
-                d[x] = put(d[x], (k + th[x & 3]) >> 8);
+                d[x] = put(d[x], (8447 - k - th[x & 3]) >> 8);
         return;
     }
     if (!hold) {
@@ -1610,10 +1613,10 @@ void cover565(uint16_t* d, Cov cov, int x0, int x1, int16_t* tab, bool hold, boo
                 d[x] = put(d[x], k);
         return;
     }
-    bool black = Motion && Dither && th && !v;
+    bool dith = Motion && Dither && th, black = dith && !v;
     if (fresh)
         for (int x = x0; x < x1; x++)
-            tab[x] = (int16_t)(black ? 8447 - weight(cov(x)) : weight(cov(x)));
+            tab[x] = (int16_t)(dith ? 8447 - weight(cov(x)) : weight(cov(x)));
     auto unrolled = [&](auto one) {
         const int t0 = th[0], t1 = th[1], t2 = th[2], t3 = th[3];
         int x = x0;
@@ -1636,8 +1639,8 @@ void cover565(uint16_t* d, Cov cov, int x0, int x1, int16_t* tab, bool hold, boo
         });
         return;
     }
-    if (th && Motion && Dither) {
-        unrolled([v](uint16_t p, int k, int t) { return lerp565(p, v, (k + t) >> 8); });
+    if (dith) {
+        unrolled([put](uint16_t p, int k, int t) { return put(p, (k - t) >> 8); });
         return;
     }
     if (th) {

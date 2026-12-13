@@ -30,6 +30,8 @@ bool set_once(struct mixer_ctl* c, int value, int& last)
     return true;
 }
 
+bool tables_written = false;
+
 }
 
 AlsaMixer::AlsaMixer(unsigned card, const std::string& table_root) : card_(card), table_root_(table_root) { open(); }
@@ -54,12 +56,13 @@ bool AlsaMixer::open()
         }
     }
     for (const fd::board::CodecTable& t : fd::board::kCodecTables)
-        if (*t.file &&
+        if (!tables_written && *t.file &&
             !load_codec_table((table_root_ + t.file).c_str(), (table_root_ + t.port).c_str(), t.bytes, pinned)) {
             fprintf(stderr, "funeos: codec table %s%s not loaded, codec left closed\n", table_root_.c_str(), t.file);
             closed_ = true;
             return false;
         }
+    tables_written = true;
     if (*fd::board::kInternalCardId) {
         int c = find_card(kSoundDir, fd::board::kInternalCardId);
         if (c < 0)

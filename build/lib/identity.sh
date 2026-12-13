@@ -162,8 +162,8 @@ size_check() {
 
 face_set() {
     fonts=("$1/selawkl.ttf" "$1/selawk.ttf" "$1/selawkb.ttf" "$1/selawksl.ttf" "$1/selawksb.ttf" "$1/OFL.txt"
-        "$1"/NotoSansArabic-*.ttf "$1"/NotoSansHebrew-*.ttf "$1/NotoSansArabic-OFL.txt" "$1/NotoSansHebrew-OFL.txt"
-        "$1"/NotoSerifJP-*.otf "$1/NotoSerifJP-OFL.txt")
+        "$1"/NotoSansArabic-*.ttf "$1"/NotoSansHebrew-*.ttf "$1"/NotoSansThai-*.ttf "$1/NotoSansArabic-OFL.txt"
+        "$1/NotoSansHebrew-OFL.txt" "$1/NotoSansThai-OFL.txt" "$1"/NotoSerifJP-*.otf "$1/NotoSerifJP-OFL.txt")
 }
 
 face_files() {

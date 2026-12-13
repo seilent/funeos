@@ -280,6 +280,7 @@ UI carries its own copies of four Selawik faces in `/usr/libexec/funeos-web/font
 | Selawik (NW-A30, NW-A40 and NW-A50 series web UI copies in `/usr/libexec/funeos-web/fonts`) | 1.01 | OFL-1.1 | https://github.com/microsoft/Selawik | `OFL.txt` installed next to the faces (in `/usr/share/funeos/fonts`, for the web UI copies too) |
 | Noto Sans Arabic (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80) | 2.013 | OFL-1.1 | https://github.com/notofonts/arabic | `NotoSansArabic-OFL.txt` installed next to the faces |
 | Noto Sans Hebrew (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80) | 3.001 | OFL-1.1 | https://github.com/notofonts/hebrew | `NotoSansHebrew-OFL.txt` installed next to the faces |
+| Noto Sans Thai Light and Regular (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80) | 2.002 | OFL-1.1 | https://github.com/notofonts/thai | `NotoSansThai-OFL.txt` installed next to the faces |
 | Noto Serif JP Regular, subset to `player/gfx/fontserif.txt` (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80) | 2.003 | OFL-1.1 | https://github.com/notofonts/noto-cjk | `NotoSerifJP-OFL.txt` installed next to the face |
 | Gabarito Regular, Medium, SemiBold, Bold and ExtraBold (NW-A105) | 1.000, gabarito `1f3fb39d` | OFL-1.1 | https://github.com/naipefoundry/gabarito | `Gabarito-OFL.txt` installed next to the faces |
 | Noto Sans S Chinese DemiLight (`/usr/resource/fonts/default.otf`; the stock file on the V1, R1 and AP80) | 1.000, noto-cjk `a384263c` | Apache-2.0 | https://github.com/googlefonts/noto-cjk | `noto-cjk-a384263c-LICENSE` |
@@ -289,6 +290,7 @@ UI carries its own copies of four Selawik faces in `/usr/libexec/funeos-web/font
 - Copyright 2015, Microsoft Corporation (www.microsoft.com), with Reserved Font Name Selawik.
 - Noto Sans Arabic: Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic).
 - Noto Sans Hebrew: Copyright 2022 The Noto Project Authors (https://github.com/notofonts/hebrew).
+- Noto Sans Thai: Copyright 2022 The Noto Project Authors (https://github.com/notofonts/thai).
 - Noto Serif JP: Copyright © 2017-2024 Adobe (http://www.adobe.com/).
 - Gabarito: Copyright 2023 The Gabarito Project Authors (https://github.com/naipefoundry/gabarito).
 - Noto Sans CJK: Copyright © 2014 Adobe Systems Incorporated.

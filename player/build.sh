@@ -193,6 +193,10 @@ noto_ar_sha=1301aceaea84c501cf2e6dcfb3182e2328c8eae5725817fcb239672bda7154f1
 noto_he=NotoSansHebrew-v3.001
 noto_he_url=https://github.com/notofonts/hebrew/releases/download/$noto_he/$noto_he.zip
 noto_he_sha=df0a71814b4e63644cf40fcc4529111b61266b7a2dafbe95068b29a7520cc3cb
+noto_th=NotoSansThai-v2.002
+noto_th_url=https://github.com/notofonts/thai/releases/download/$noto_th/$noto_th.zip
+noto_th_sha=af889cc673fc714060ce5e4e088fbad32aa4c0571a19958efeaff128a22da485
+noto_th_w=(Light Regular)
 serif=NotoSerifJP-Regular
 serif_rel=Serif2.003
 serif_url=https://github.com/notofonts/noto-cjk/releases/download/$serif_rel/12_NotoSerifJP.zip
@@ -206,6 +210,9 @@ declare -A noto_sha=([NotoSansArabic-Light.ttf]=5d3a69f96142d4e11b27f65704f75d00
     [NotoSansArabic-OFL.txt]=a7a5a25eb188bf1cd96982030d53e23c33485c69b1044a562254226857ee13af
     [NotoSansHebrew-Light.ttf]=3b0373eb776e76628e63b82e1698938f3174d7b45fc7f1a1abb761c23774f52c
     [NotoSansHebrew-OFL.txt]=9b9fe028b5ba74d231659a1bbaf0ed09b11e759d1ca6a070999e16d151616b47
+    [NotoSansThai-Light.ttf]=a4d69e70e373d0b1cb8429791d8a65918683ab2d22032d7d407f3654a1705a82
+    [NotoSansThai-Regular.ttf]=d4303fe9c63ebb72759ca8b6d2040c8ae81689f7d08d7b91c656154382b49313
+    [NotoSansThai-OFL.txt]=2e98fd23a52d253db8612cd5942c8f2ff4111b21d2367050fdca91d8ccc374a0
     [NotoSerifJP-Regular.otf]=2c9a12dbd4f2408c4610c7ee84a108b62d7236c3775baed618c64d9cb44b2f04
     [NotoSerifJP-OFL.txt]=6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2)
 gab_rev=1f3fb39d6449eefa880543f109f33ede0cd4064f
@@ -308,9 +315,11 @@ noto_get() {
     if [[ -f $dst ]] && echo "$sha  $dst" | sha256sum -c --status; then
         return
     fi
-    unzip -p "$zip" "$name" > "$dst.part" || { echo "build.sh: no $name in $zip" >&2; exit 1; }
-    echo "$sha  $dst.part" | sha256sum -c --status || { echo "build.sh: sha256 mismatch for $name in $zip" >&2; exit 1; }
-    mv "$dst.part" "$dst"
+    local part=$dst.part.$$
+    unzip -p "$zip" "$name" > "$part" || { echo "build.sh: no $name in $zip" >&2; exit 1; }
+    echo "$sha  $part" | sha256sum -c --status ||
+        { rm -f "$part"; echo "build.sh: sha256 mismatch for $name in $zip" >&2; exit 1; }
+    mv "$part" "$dst"
 }
 
 serif_cut() {
@@ -613,15 +622,21 @@ deps() {
     cp "$cache/Selawik-LICENSE.txt" "$out/fonts/OFL.txt"
     fetch "$noto_ar_url" "$cache/$noto_ar.zip" "$noto_ar_sha"
     fetch "$noto_he_url" "$cache/$noto_he.zip" "$noto_he_sha"
+    fetch "$noto_th_url" "$cache/$noto_th.zip" "$noto_th_sha"
     fetch "$serif_url" "$cache/NotoSerifJP-$serif_rel.zip" "$serif_sha"
     rm -f "${out:?}"/fonts/Noto*
-    local s z
-    for s in Arabic Hebrew; do
+    local s z w ws=()
+    for s in Arabic Hebrew Thai; do
         z=$cache/$noto_ar.zip
+        ws=("$noto_w")
         [[ $s == Hebrew ]] && z=$cache/$noto_he.zip
-        noto_get "$z" "NotoSans$s/unhinted/ttf/NotoSans$s-$noto_w.ttf" "NotoSans$s-$noto_w.ttf"
+        [[ $s == Thai ]] && z=$cache/$noto_th.zip && ws=("${noto_th_w[@]}")
+        for w in "${ws[@]}"; do
+            noto_get "$z" "NotoSans$s/unhinted/ttf/NotoSans$s-$w.ttf" "NotoSans$s-$w.ttf"
+            cp "$cache/NotoSans$s-$w.ttf" "$out/fonts/"
+        done
         noto_get "$z" OFL.txt "NotoSans$s-OFL.txt"
-        cp "$cache/NotoSans$s-$noto_w.ttf" "$cache/NotoSans$s-OFL.txt" "$out/fonts/"
+        cp "$cache/NotoSans$s-OFL.txt" "$out/fonts/"
     done
     noto_get "$cache/NotoSerifJP-$serif_rel.zip" "SubsetOTF/JP/$serif.otf" "$serif.otf"
     noto_get "$cache/NotoSerifJP-$serif_rel.zip" LICENSE NotoSerifJP-OFL.txt

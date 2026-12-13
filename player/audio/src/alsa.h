@@ -222,14 +222,17 @@ private:
                                                           fd::board::kCtlPort, fd::board::kCtlFilter,
                                                           fd::board::kCodecPower, fd::board::kCodecGain};
     bool put(Attr a, int value);
+    bool send(Attr a, int value);
+    bool powered();
 
     int fd_[AttrCount] = {-1, -1, -1, -1, -1, -1, -1, -1};
     int set_[AttrCount] = {-1, -1, -1, -1, -1, -1, -1, -1};
+    int want_[AttrCount] = {0, -1, -1, -1, -1, -1, -1, -1};
     int err_[AttrCount] = {};
-    int volume_ = 0;
     int filter_ = -1;
     int port_found_ = -1;
     bool nos_ = false;
+    bool on_ = false;
     bool ok_ = false;
 };
 

@@ -66,7 +66,7 @@ bool SysMixer::open()
     return true;
 }
 
-bool SysMixer::put(Attr a, int value)
+bool SysMixer::send(Attr a, int value)
 {
     if (set_[a] == value)
         return true;
@@ -79,21 +79,50 @@ bool SysMixer::put(Attr a, int value)
     return !e;
 }
 
+bool SysMixer::put(Attr a, int value)
+{
+    want_[a] = value;
+    bool codec = a == AttrVolume || a == AttrBalance || a == AttrMute || a == AttrFilter || a == AttrGain;
+    if (codec && has_power() && !powered())
+        return true;
+    return send(a, value);
+}
+
+bool SysMixer::powered()
+{
+    if (read_attr(fd_[AttrPower]) != 1) {
+        on_ = false;
+        return false;
+    }
+    if (on_)
+        return true;
+    set_[AttrMute] = set_[AttrHardMute] = -1;
+    bool ok = true;
+    for (Attr a : {AttrGain, AttrBalance, AttrVolume, AttrFilter}) {
+        set_[a] = -1;
+        if (want_[a] >= 0)
+            ok = send(a, want_[a]) && ok;
+    }
+    on_ = ok;
+    return ok;
+}
+
 bool SysMixer::power_on()
 {
     if (!ok_ || (*fd::board::kCodecGain && !put(AttrGain, 1)))
         return false;
     int p = read_attr(fd_[AttrPower]);
     if (p == 0) {
-        set_[AttrVolume] = set_[AttrMute] = set_[AttrHardMute] = set_[AttrPower] = -1;
-        if (!put(AttrVolume, volume_) || !put(AttrPower, 1))
+        on_ = false;
+        set_[AttrPower] = -1;
+        if (!put(AttrPower, 1))
             return false;
         p = read_attr(fd_[AttrPower]);
     }
     if (p != 1)
         fprintf(stderr, "funeos: codec %s/%s reads %d, not powered on\n", fd::board::kCodecSys,
                 fd::board::kCodecPower, p);
-    return p == 1;
+    return p == 1 && powered();
 }
 
 bool SysMixer::get_volume(int& left, int& right)
@@ -107,8 +136,7 @@ bool SysMixer::get_volume(int& left, int& right)
 
 bool SysMixer::set_volume(int value)
 {
-    volume_ = std::clamp(value, 0, kMaxVolume);
-    return ok_ && put(AttrVolume, volume_);
+    return ok_ && put(AttrVolume, std::clamp(value, 0, kMaxVolume));
 }
 
 bool SysMixer::get_mute(bool& on)

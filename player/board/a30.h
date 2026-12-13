@@ -330,7 +330,7 @@ constexpr const char* kUpdateFile = "a50.upg";
 constexpr const char* kSignFile = "";
 #elif defined(FD_BOARD_A40)
 constexpr const char* kUpdateFile = "a40.upg";
-constexpr const char* kSignFile = "";
+constexpr const char* kSignFile = "a40.upg";
 #else
 constexpr const char* kUpdateFile = "a30.upg";
 constexpr const char* kSignFile = "a30.upg";

@@ -242,7 +242,7 @@ public:
     enum class MvKind : uint8_t { Vert, Lead, Big, Small };
     struct MvLine {
         int64_t ms = 0, show = 0, hold = 0, sung = 0, reveal = 0, last = 0;
-        int main = -1, sub = -1, tr = -1, ruby = -1, pair = -1, tall = 0, low = 0, units = 0;
+        int main = -1, sub = -1, tr = -1, ruby = -1, pair = -1, tall = 0, low = 0, units = 0, whole64 = 0;
         Rect home, mirror;
         MvKind kind = MvKind::Small;
         bool chorus = false, entry = false, gap = false, blank = true, cut = false, half = false, shot = false,
@@ -250,7 +250,7 @@ public:
         int64_t carded = -1;
         MvRole role = MvRole::Count;
         int run = 0, index = -1, span = -1, part_first = -1, part_last = -1;
-        uint8_t layout = 0, deck = kMvNone, part = 0, parts = 1;
+        uint8_t layout = 0, deck = kMvNone, part = 0, parts = 1, piece = 0;
     };
     struct MvCue {
         uint16_t ev = 0;
@@ -268,6 +268,7 @@ public:
     };
     struct MvPlan {
         const MvLook* look = &mv_look(MvStyle::Classic);
+        std::shared_ptr<const Words> words;
         std::vector<MvLine> lines;
         std::vector<int> of, twin;
         std::vector<std::vector<int>> runs;
@@ -320,7 +321,17 @@ public:
         double span = 0, sr = 0, tr = 0;
         int64_t fit = 0;
     };
-    static MvPlan mv_plan(const Words& w, const std::vector<int32_t>& wide64, const MvLook& look);
+    struct MvPhrase {
+        uint32_t b = 0, e = 0;
+        int32_t x0 = 0, x1 = 0;
+    };
+    static MvPlan mv_plan(const Words& w, std::vector<int32_t>& wide64, std::vector<int>& rows,
+                          const std::vector<std::vector<MvPhrase>>& phrases, const std::vector<int>& pitch,
+                          const MvLook& look);
+    static void mv_deal(MvPlan& p, const Words& w, const std::vector<int32_t>& wide64);
+    static bool mv_split(MvPlan& p, const MvPlan& t, const Words& w, std::vector<int32_t>& wide64,
+                         std::vector<int>& rows, const std::vector<std::vector<MvPhrase>>& phrases,
+                         const std::vector<int>& pitch);
     struct MvText {
         std::string_view text;
         const LrcWord* words = nullptr;
@@ -1259,6 +1270,7 @@ private:
         const MvLook* look = nullptr;
         std::vector<int32_t> wide64;
         std::vector<int> rows, pitch;
+        std::vector<std::vector<MvPhrase>> phrases;
         bool kana = false;
         MvPlan plan;
         MvWalk walk;

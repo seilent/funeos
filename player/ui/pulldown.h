@@ -42,9 +42,15 @@ public:
         }
     };
 
+    PullDown();
     void open(int64_t now);
     void close(int64_t now);
-    void dismiss() { shown_ = false; }
+    void dismiss()
+    {
+        shown_ = false;
+        glow_.clear();
+        back_glow_.clear();
+    }
     void set(const Info& i, Fonts& f);
     const Info& info() const { return info_; }
     bool visible(int64_t now) const { return shown_ && (fade_at_ < 0 || now < fade_at_ + panel_close_ms()); }

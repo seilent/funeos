@@ -15,6 +15,7 @@ namespace {
 constexpr int ms(fx t) { return t >> kFxBits; }
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int kCols = 4;
+constexpr size_t kNameLines = (size_t)(tok::nameLines >> kFxBits);
 
 fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * kOne / dur : kOne, 0, kOne); }
 
@@ -74,6 +75,8 @@ PanelLook panel_close(int64_t e, PanelLook from)
     fx fade = progress(e + ms(tok::motion_panelOutFadeLead), ms(tok::motion_panelOutFade));
     return {from.dy + (fx)((int64_t)tok::motion_panelOutSpeed * run / 1000), fx_mul(from.alpha, kOne - fade)};
 }
+
+PullDown::PullDown() { glow_text_room(track_glow_, 2 * kNameLines); }
 
 void PullDown::open(int64_t now)
 {
@@ -217,10 +220,9 @@ void PullDown::lay_track(Fonts& f) const
     if (track_set_ && track_ok_ && track_ready_ == ready && track_room64_ == room64 && track_px_[0] == st[0].px &&
         track_px_[1] == st[1].px && track_s_[0] == info_.title && track_s_[1] == info_.artist)
         return;
-    size_t name = (size_t)(tok::nameLines >> kFxBits);
     bool ok = true;
     for (int i = 0; i < 2; i++) {
-        wrap_block(f, st[i], *s[i], room64, {1, name}, track_b_[i]);
+        wrap_block(f, st[i], *s[i], room64, {1, kNameLines}, track_b_[i]);
         track_box_[i] = f.ascent(st[i].px) + f.descent(st[i].px);
         track_lines_[i] = std::max(1, (int)track_b_[i].lines.size());
         track_px_[i] = st[i].px;

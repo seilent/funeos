@@ -1063,6 +1063,8 @@ void JumpGrid::cancel_touch()
     stop_scroll();
     caught_ = false;
     press_.drop();
+    glow_.clear();
+    back_glow_.clear();
 }
 
 fx JumpGrid::cell_x(int slot) const { return kLeft + (slot % kSlots) * kPitch; }

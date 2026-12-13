@@ -171,6 +171,13 @@ public:
     }
     ListView& pane() override { return panes_[pivot_]; }
     const ListView& pane() const override { return panes_[pivot_]; }
+    void cancel_touch() override
+    {
+        DetailPage::cancel_touch();
+        for (ListView& p : panes_)
+            for (int k = 0; k < 2; k++)
+                p.glow_at(k).clear();
+    }
     bool page_moving(int64_t now) const override { return motion_.active(now) || chrome_.moving(now); }
     bool idle(int64_t now) const override { return DetailPage::idle(now) && !motion_.active(now) && !chrome_.moving(now); }
     bool still(int64_t now) const override

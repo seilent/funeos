@@ -16,8 +16,11 @@ namespace {
 
 constexpr int ms_of(fx t) { return t >> kFxBits; }
 
+constexpr int kGlowMasks = 4;
+
 Buffer glow_buf(0, 0);
 Coverage glow_src, glow_dil;
+std::vector<uint8_t> glow_masks[kGlowMasks];
 
 }
 
@@ -34,6 +37,60 @@ void copy_glow_text(const std::vector<GlowText>& src, size_t n, std::vector<Glow
     glow_text_room(out, n);
     for (size_t i = 0; i < n; i++)
         out[i] = src[i];
+}
+
+void reserve_press_glow()
+{
+    int r = px(tok::pressGlowDilate) + px(tok::pressGlow);
+    auto area = [r](int w, int h) { return (size_t)(w + 2 * r) * (size_t)(h + 2 * r); };
+    size_t n = std::max(area(kPortraitW, px(tok::rowCollection)),
+                        area(kPortraitW - px(tok::detailTextX), px(tok::detailRow)));
+    auto fill = [n](std::vector<uint8_t>& v) {
+        v.assign(n, 0);
+        v.clear();
+    };
+    glow_buf.pix.assign(n, Buffer::T{});
+    glow_buf.pix.clear();
+    fill(glow_src.rot);
+    fill(glow_dil.rot);
+    for (std::vector<uint8_t>& m : glow_masks)
+        fill(m);
+    reserve_cover_scratch(n, (size_t)(kPortraitW + 2 * r));
+}
+
+GlowMask& GlowMask::operator=(const GlowMask& o)
+{
+    if (this != &o) {
+        take(o.rot.size());
+        w = o.w;
+        h = o.h;
+        rot = o.rot;
+    }
+    return *this;
+}
+
+void GlowMask::take(size_t n)
+{
+    if (rot.capacity() >= n)
+        return;
+    std::vector<uint8_t>* best = nullptr;
+    for (std::vector<uint8_t>& m : glow_masks)
+        if (m.capacity() >= n && (!best || m.capacity() < best->capacity()))
+            best = &m;
+    if (!best)
+        return;
+    rot.clear();
+    best->swap(rot);
+}
+
+void GlowMask::drop()
+{
+    w = h = 0;
+    rot.clear();
+    for (std::vector<uint8_t>& m : glow_masks)
+        if (m.capacity() < rot.capacity())
+            m.swap(rot);
+    std::vector<uint8_t>().swap(rot);
 }
 
 void ListView::attach(const ListModel* m, fx pitch, fx top, fx bottom, fx collapse)
@@ -789,6 +846,7 @@ bool PressGlow::build(Fonts& f, const std::vector<GlowText>& t, size_t n, Rect c
             src.rot[src.index(x, y)] = (uint8_t)std::max({v >> 16 & 255, v >> 8 & 255, v & 255});
         }
     dilate_coverage(src, d, dil);
+    mask_.take((size_t)(dil.w + 2 * g) * (size_t)(dil.h + 2 * g));
     glow_coverage(dil, g, mask_, 0, g);
     ox_ = box.x0 - g - clip.x0;
     oy_ = box.y0 - g - clip.y0;

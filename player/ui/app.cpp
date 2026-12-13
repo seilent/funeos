@@ -545,6 +545,7 @@ App::App(Fonts& fonts, TileCache& tiles)
     press_text_.lines.reserve((size_t)(tok::detailTitleLines >> kFxBits));
     press_text_.ys.reserve((size_t)(tok::detailTitleLines >> kFxBits));
     press_glow_.reserve((size_t)(tok::detailTitleLines >> kFxBits));
+    reserve_press_glow();
     hub_.set_genres(&genre_cache_);
     kbd_.set_qwerty(board::kQwerty);
     read_src_.app = this;
@@ -3381,8 +3382,8 @@ void App::prebuild(int64_t now)
         menu_warm(now);
         ran = 1;
     }
-    home_glow_ = glow;
-    home_back_glow_ = back;
+    home_glow_ = std::move(glow);
+    home_back_glow_ = std::move(back);
     if (!menu_run_.stage && !peek_run_.stage && (!qp_ready(!qp_front_) || qp_lv_owed() || qp_art_moved(now)) &&
         !qp_.scrolling())
         qp(ran);
@@ -10919,8 +10920,8 @@ struct App::DrawMarks {
         if (page) {
             a.page_mark(id, m, true);
         } else {
-            a.home_glow_ = glow;
-            a.home_back_glow_ = back;
+            a.home_glow_ = std::move(glow);
+            a.home_back_glow_ = std::move(back);
             a.qp_.set_retry(qp_retry);
         }
     }

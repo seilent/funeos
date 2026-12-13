@@ -115,6 +115,7 @@ int loop(Fonts& fonts, const RescueEnv& re, const RescueArgs& a)
         bl.off();
     else
         bl.on();
+    reserve_press_glow();
     Rescue r(fonts, re, a, mono);
     r.open(now);
     printf("funeos-rescue: %s, entry %s%s\n", FUNEOS_VERSION, a.entry.c_str(), a.ums ? ", usb storage" : "");

@@ -482,6 +482,7 @@ public:
     {
         press_.reset();
         target_ = false;
+        glow_.clear();
     }
     bool moving(int64_t now) const;
     bool in_motion(int64_t now) const;

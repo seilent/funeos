@@ -68,6 +68,24 @@ struct GlowText {
 
 void glow_text_room(std::vector<GlowText>& out, size_t n);
 void copy_glow_text(const std::vector<GlowText>& src, size_t n, std::vector<GlowText>& out);
+void reserve_press_glow();
+
+struct GlowMask : Coverage {
+    GlowMask() = default;
+    GlowMask(const GlowMask& o) : Coverage() { *this = o; }
+    GlowMask(GlowMask&& o) noexcept : Coverage(std::move(o)) { o.w = o.h = 0; }
+    GlowMask& operator=(const GlowMask& o);
+    GlowMask& operator=(GlowMask&& o) noexcept
+    {
+        std::swap(w, o.w);
+        std::swap(h, o.h);
+        rot.swap(o.rot);
+        return *this;
+    }
+    ~GlowMask() { drop(); }
+    void take(size_t n);
+    void drop();
+};
 
 class PressGlow {
 public:
@@ -85,7 +103,7 @@ public:
     {
         key_ = -1;
         sig_ = 0;
-        mask_ = Coverage{};
+        mask_.drop();
         level_ = -1;
         fade_at_ = until_ = -1;
         ended_ = false;
@@ -143,7 +161,6 @@ public:
             ended_ = ended(now);
     }
     int64_t due(int64_t now) const { return key_ >= 0 && until_ > now ? until_ : -1; }
-    size_t bytes() const { return mask_.rot.capacity(); }
     int reach() const { return px(dilate_) + px(blur_); }
     bool draw(Canvas& c, Fonts& f, const std::vector<GlowText>& t, size_t n, Rect clip, const Zoom& z, int64_t now,
               int a = 256);
@@ -161,7 +178,7 @@ private:
         return (fade_at_ >= 0 && now >= fade_at_ + back) || (until_ >= 0 && now >= until_);
     }
 
-    Coverage mask_;
+    GlowMask mask_;
     int key_ = -1, x_ = 0, y_ = 0, ox_ = 0, oy_ = 0;
     int64_t at_ = 0, fade_at_ = -1, until_ = -1;
     bool ended_ = false;

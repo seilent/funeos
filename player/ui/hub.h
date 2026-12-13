@@ -270,6 +270,9 @@ public:
         touch_content_ = false;
         touch_x_ = touch_y_ = INT32_MIN / 2;
         panes_[pivot_].cancel();
+        for (ListView& p : panes_)
+            for (int k = 0; k < 2; k++)
+                p.glow_at(k).clear();
     }
     void hold_presses(int64_t now) { panes_[pivot_].hold_presses(now); }
     bool presses_rest(int64_t now) const

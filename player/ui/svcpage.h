@@ -198,6 +198,9 @@ public:
     {
         rings_.drop();
         DetailPage::cancel_touch();
+        for (ListView& p : panes_)
+            for (int k = 0; k < 2; k++)
+                p.glow_at(k).clear();
     }
     bool pressing(int64_t now) const override { return rings_.pressing(now); }
     void hold_presses(int64_t now) override

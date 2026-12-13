@@ -492,6 +492,16 @@ BoxDiv box_div(int n)
 
 uint32_t box_div_passes() { return div_passes.load(std::memory_order_relaxed); }
 
+void reserve_cover_scratch(size_t n, size_t line)
+{
+    cover_scratch.a.assign(n, 0);
+    cover_scratch.b.assign(n, 0);
+    cover_scratch.line.assign(line, 0);
+    cover_scratch.a.clear();
+    cover_scratch.b.clear();
+    cover_scratch.line.clear();
+}
+
 namespace {
 
 template <class Quot>

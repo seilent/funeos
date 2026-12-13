@@ -29,6 +29,7 @@ void ring_coverage(int px, int stroke_px, Coverage& out, fx scale = kOne);
 void arc_coverage(int px, int stroke_px, int start_deg, int sweep_deg, Coverage& out, fx scale = kOne);
 void glow_coverage(const Coverage& src, int grow, Coverage& out, int hole = 0, int reach = 0);
 void dilate_coverage(const Coverage& src, int r, Coverage& out);
+void reserve_cover_scratch(size_t n, size_t line);
 void scale_coverage(const Coverage& src, int px, Coverage& out);
 void expand_coverage(const Coverage& src, int w, int h, Coverage& out);
 

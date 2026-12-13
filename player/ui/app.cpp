@@ -3876,6 +3876,7 @@ void App::draw_pan(int64_t now, Presenter& p)
     }
 #ifdef FD_GL
     pan_glow_ops(f);
+    gpu_pan_masters(f);
     struct Prep : HomeHooks {
         int64_t pt;
         fx t;
@@ -32170,6 +32171,18 @@ void App::pan_glow_ops(Frame& f)
         o->clip = q->clip;
         o->version = t.ver;
     }
+}
+
+void App::gpu_pan_masters(const Frame& f)
+{
+    if (gpu_bad_ || !gpu_p_ || !gpu_p_->gpu_up())
+        return;
+    uint64_t sent = backend_.stats().upload;
+    int64_t budget = backend_.tick_budget() - hold_take_ - backend_.ahead_used();
+    for (uint16_t id : {kOpMenu, kOpMark, kOpRing})
+        if (const Op* o = op_of(f, id))
+            backend_.master_warm(home_src_, o->layer, o->version, budget);
+    backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Prep);
 }
 
 bool App::qp_panel_owed() const

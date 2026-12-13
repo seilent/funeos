@@ -3857,6 +3857,7 @@ private:
     int64_t gpu_ahead_room() const;
     bool qp_panel_owed() const;
     void pan_glow_ops(Frame& f);
+    void gpu_pan_masters(const Frame& f);
     int gpu_pan_prep(int64_t now, fx t, Presenter& p);
     void gpu_pan_bands();
     bool gpu_fill(int s, const MipView& v, int avail, int budget);

@@ -16,6 +16,7 @@ namespace {
 
 constexpr const char* kLrclibHost = "lrclib.net";
 constexpr const char* kLrclibUrl = "https://lrclib.net/api/get";
+constexpr const char* kLrclibSearch = "https://lrclib.net/api/search";
 constexpr const char* kNeteaseHost = "music.163.com";
 constexpr const char* kNeteaseSearch = "https://music.163.com/api/cloudsearch/pc";
 constexpr const char* kNeteaseLyric = "https://music.163.com/api/song/lyric";
@@ -30,6 +31,8 @@ constexpr size_t kLrclibCleanQueries = 3;
 constexpr int64_t kNeteaseNearMs = 5000, kNeteaseMatchMs = 3000, kNeteaseOk = 200;
 constexpr int kNeteaseCap = 3;
 constexpr size_t kNeteaseRows = 256;
+constexpr size_t kLrclibRows = 256;
+constexpr size_t kLrclibNameCap = 4096;
 
 int64_t secs(uint32_t ms) { return ((int64_t)ms + 500) / 1000; }
 
@@ -41,6 +44,8 @@ bool mix_ok(const std::string& text)
     return v == NeMixWhy::Ok || v == NeMixWhy::Han;
 }
 
+bool lyric_fits(const std::string& s) { return s.size() <= kLrcCap && !uni_blank(s) && mix_ok(s); }
+
 FetchAsk lyrics_ask(const std::string& url, const std::string& agent)
 {
     FetchAsk a;
@@ -51,12 +56,38 @@ FetchAsk lyrics_ask(const std::string& url, const std::string& agent)
     return a;
 }
 
-class LrclibJson : public ScrobJson {
-public:
-    LrclibJson() : ScrobJson(kLyricsBodyCap + 1) {}
+struct LrclibRow {
     std::string track, artist, synced, plain;
     bool has_track = false, has_artist = false, has_synced = false, has_plain = false, instrumental = false;
     JNum dur;
+    void take(const std::string& key, JsonTok t, const std::string& text);
+};
+
+void LrclibRow::take(const std::string& key, JsonTok t, const std::string& text)
+{
+    bool str = t == JsonTok::String;
+    if (key == "trackName") {
+        has_track = str;
+        track = text;
+    } else if (key == "artistName") {
+        has_artist = str;
+        artist = text;
+    } else if (key == "syncedLyrics") {
+        has_synced = str;
+        synced = text;
+    } else if (key == "plainLyrics") {
+        has_plain = str;
+        plain = text;
+    } else if (key == "instrumental") {
+        instrumental = t == JsonTok::True;
+    } else if (key == "duration") {
+        dur = t == JsonTok::Number ? jnum(text) : JNum();
+    }
+}
+
+class LrclibJson : public ScrobJson, public LrclibRow {
+public:
+    LrclibJson() : ScrobJson(kLyricsBodyCap + 1) {}
 
 protected:
     void value(JsonTok t, const std::string& text) override;
@@ -64,26 +95,41 @@ protected:
 
 void LrclibJson::value(JsonTok t, const std::string& text)
 {
-    if (path_.size() != 1 || arr_[0])
-        return;
-    bool str = t == JsonTok::String;
-    if (key_ == "trackName") {
-        has_track = str;
-        track = text;
-    } else if (key_ == "artistName") {
-        has_artist = str;
-        artist = text;
-    } else if (key_ == "syncedLyrics") {
-        has_synced = str;
-        synced = text;
-    } else if (key_ == "plainLyrics") {
-        has_plain = str;
-        plain = text;
-    } else if (key_ == "instrumental") {
-        instrumental = t == JsonTok::True;
-    } else if (key_ == "duration") {
-        dur = t == JsonTok::Number ? jnum(text) : JNum();
-    }
+    if (path_.size() == 1 && !arr_[0])
+        take(key_, t, text);
+}
+
+class LrclibList : public ScrobJson {
+public:
+    LrclibList() : ScrobJson(kLyricsBodyCap + 1) {}
+    std::vector<LrclibRow> rows;
+
+protected:
+    void value(JsonTok t, const std::string& text) override;
+    void open() override;
+    void close() override;
+
+private:
+    bool in_row() const { return path_.size() == 2 && arr_[0] && !arr_[1]; }
+    LrclibRow cur_;
+};
+
+void LrclibList::value(JsonTok t, const std::string& text)
+{
+    if (in_row())
+        cur_.take(key_, t, text);
+}
+
+void LrclibList::open()
+{
+    if (in_row())
+        cur_ = LrclibRow();
+}
+
+void LrclibList::close()
+{
+    if (in_row() && rows.size() < kLrclibRows)
+        rows.push_back(std::move(cur_));
 }
 
 class LrclibChain : public FetchChain {
@@ -93,12 +139,14 @@ public:
     FetchVerdict read(int status, const std::string& body, std::string& text, bool& ro) override;
 
 private:
-    enum class Round : uint8_t { First, Split, Clean, Done };
+    enum class Round : uint8_t { First, Split, Clean, Search, Done };
     void ask(const std::string& track, const std::string& artist, bool dur);
     void after(bool synced, bool instrumental);
     void clean();
-    bool matches(const LrclibJson& j) const;
+    void search();
+    bool matches(const LrclibRow& j, const std::string& track) const;
     bool same_artist(const LrclibJson& j) const;
+    bool pick(std::vector<LrclibRow>& rows, std::string& t, bool& synced) const;
 
     FetchItem it_;
     std::string agent_, track_, artist_;
@@ -106,7 +154,7 @@ private:
     size_t at_ = 0;
     Round round_ = Round::First;
     FetchAsk ask_;
-    bool ready_ = false, pending_ = false;
+    bool ready_ = false, pending_ = false, text_ = false;
 };
 
 LrclibChain::LrclibChain(const FetchItem& it, std::string agent) : it_(it), agent_(std::move(agent))
@@ -167,6 +215,9 @@ void LrclibChain::after(bool synced, bool instrumental)
             ask(clean_[at_].first, clean_[at_].second, true);
             return;
         }
+        search();
+        return;
+    case Round::Search:
         round_ = Round::Done;
         return;
     case Round::Done:
@@ -192,27 +243,66 @@ void LrclibChain::clean()
             clean_.push_back({c.title, a});
     at_ = 0;
     if (clean_.empty()) {
-        round_ = Round::Done;
+        search();
         return;
     }
     round_ = Round::Clean;
     ask(clean_[0].first, clean_[0].second, true);
 }
 
-bool LrclibChain::matches(const LrclibJson& j) const
+void LrclibChain::search()
 {
-    if (!j.dur.on || j.track.size() > kLrcCap)
+    if (text_ || lyric_artist_key(it_.artist).empty()) {
+        round_ = Round::Done;
+        return;
+    }
+    round_ = Round::Search;
+    track_ = lyric_tails(it_.title);
+    artist_ = it_.artist;
+    std::string url =
+        std::string(kLrclibSearch) + "?track_name=" + api_enc(track_) + "&artist_name=" + api_enc(artist_);
+    ask_ = lyrics_ask(url, agent_);
+    ask_.req.hosts = {kLrclibHost};
+    ready_ = true;
+}
+
+bool LrclibChain::matches(const LrclibRow& j, const std::string& track) const
+{
+    if (!j.dur.on || j.track.size() > kLrclibNameCap)
         return false;
-    return lyric_fold(j.has_track ? j.track : std::string()) == lyric_fold(track_) &&
+    return lyric_fold(j.has_track ? j.track : std::string()) == lyric_fold(track) &&
            std::fabs(j.dur.d - (double)secs(it_.dur_ms)) <= kLrclibMatchS;
 }
 
 bool LrclibChain::same_artist(const LrclibJson& j) const
 {
     std::string name = j.has_artist ? j.artist : std::string(), k = lyric_artist_key(artist_);
-    if (name.size() > kLrcCap)
+    if (name.size() > kLrclibNameCap)
         return false;
     return k.empty() ? names_fold(name) == names_fold(artist_) : lyric_artist_key(name) == k;
+}
+
+bool LrclibChain::pick(std::vector<LrclibRow>& rows, std::string& t, bool& synced) const
+{
+    std::string want = " " + lyric_fold(names_fold(artist_)) + " ";
+    LrclibRow* plain = nullptr;
+    for (LrclibRow& r : rows) {
+        std::string name = r.has_artist ? r.artist : std::string();
+        if (r.instrumental || name.size() > kLrclibNameCap || (!matches(r, it_.title) && !matches(r, track_)) ||
+            (" " + lyric_fold(names_fold(name)) + " ").find(want) == std::string::npos)
+            continue;
+        if (r.has_synced && lyric_fits(r.synced)) {
+            t = std::move(r.synced);
+            synced = true;
+            return true;
+        }
+        if (!plain && r.has_plain && lyric_fits(r.plain))
+            plain = &r;
+    }
+    if (!plain)
+        return false;
+    t = std::move(plain->plain);
+    return true;
 }
 
 FetchVerdict LrclibChain::read(int status, const std::string& body, std::string& text, bool& ro)
@@ -225,7 +315,19 @@ FetchVerdict LrclibChain::read(int status, const std::string& body, std::string&
     }
     std::string t;
     bool synced = false;
-    {
+    if (round_ == Round::Search) {
+        LrclibList j;
+        j.feed((const uint8_t*)body.data(), body.size());
+        j.end();
+        if (j.bad()) {
+            round_ = Round::Done;
+            return FetchVerdict::Failed;
+        }
+        if (!pick(j.rows, t, synced)) {
+            after(false, false);
+            return FetchVerdict::Empty;
+        }
+    } else {
         LrclibJson j;
         j.feed((const uint8_t*)body.data(), body.size());
         j.end();
@@ -233,7 +335,7 @@ FetchVerdict LrclibChain::read(int status, const std::string& body, std::string&
             round_ = Round::Done;
             return FetchVerdict::Failed;
         }
-        if (round_ != Round::First && (!matches(j) || (round_ == Round::Clean && !same_artist(j)))) {
+        if (round_ != Round::First && (!matches(j, track_) || (round_ == Round::Clean && !same_artist(j)))) {
             after(false, false);
             return FetchVerdict::Rejected;
         }
@@ -250,6 +352,7 @@ FetchVerdict LrclibChain::read(int status, const std::string& body, std::string&
         return FetchVerdict::Rejected;
     }
     text = std::move(t);
+    text_ = true;
     after(synced, false);
     return FetchVerdict::Text;
 }

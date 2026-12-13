@@ -116,7 +116,6 @@ uint32_t link_artist_in(const Snapshot& s, const AlbumArtistList* l, const std::
 void link_track_row(const Snapshot& s, uint32_t t, LinkRow& out, const KeyTable* keys = nullptr);
 void link_album_row(const Snapshot& s, uint32_t a, LinkRow& out, const KeyTable* keys = nullptr);
 void link_artist_row(const Snapshot& s, const AlbumArtistList* l, uint32_t a, LinkRow& out);
-std::vector<std::string> link_mbids(const std::string& joined, size_t artists);
 void link_artists(const Snapshot& s, uint32_t track, std::vector<std::string>& names, std::vector<std::string>& mbids);
 void link_item_names(const std::vector<std::string>& names, const std::vector<std::string>& ids,
                      std::vector<std::string>& artists, std::vector<std::string>& mbids);

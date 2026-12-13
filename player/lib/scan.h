@@ -53,6 +53,22 @@ int eq_file_kind(const char* name);
 using AlbumMoves = std::vector<std::pair<uint64_t, uint64_t>>;
 using IdMoves = std::vector<std::pair<uint64_t, uint64_t>>;
 
+constexpr uint8_t kTagLyric = 1, kTagArtist = 2;
+
+struct TagArtist {
+    uint64_t key = 0;
+    std::string was, now;
+};
+
+struct TagMove {
+    uint8_t kind = 0;
+    uint32_t track = 0;
+    uint64_t id = 0, key = 0, old_key = 0;
+    std::vector<TagArtist> artists;
+};
+
+using TagMoves = std::vector<TagMove>;
+
 struct SideFile {
     std::string path;
     int64_t size = 0, mtime = 0;
@@ -78,6 +94,7 @@ struct ScanStats {
     std::vector<uint32_t> not_read_held;
     AlbumMoves moves;
     IdMoves ids, moved;
+    TagMoves tags;
     std::vector<SideFile> side;
     std::vector<std::string> walked;
 };

@@ -20,6 +20,7 @@ constexpr size_t kLrcRecMax = 12000;
 constexpr size_t kLrcTlvBytes = 3;
 constexpr size_t kLrcSylBytes = 10;
 constexpr int64_t kLrcWakeSlackMs = 25;
+constexpr double kLrclibMatchS = 2.0;
 
 enum class LrcHave : uint8_t { None, Synced, Plain };
 enum class LrcSource : uint8_t { None, Beside, Tag, Store };

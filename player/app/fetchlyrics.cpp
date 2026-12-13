@@ -26,7 +26,6 @@ constexpr int kLrclibTries = 6, kNeteaseTries = 4;
 constexpr int64_t kLrclibGapMs = 1000, kNeteaseGapMs = 1500;
 constexpr uint64_t kLyricsBodyCap = 256 * 1024;
 constexpr size_t kLyricsParse = 5 * kLyricsBodyCap;
-constexpr double kLrclibMatchS = 2.0;
 constexpr size_t kLrclibCleanQueries = 3;
 constexpr int64_t kNeteaseNearMs = 5000, kNeteaseMatchMs = 3000, kNeteaseOk = 200;
 constexpr int kNeteaseCap = 3;

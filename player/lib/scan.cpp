@@ -19,6 +19,8 @@
 #include "../core/log.h"
 #include "cue.h"
 #include "library.h"
+#include "lrc.h"
+#include "lrcstore.h"
 #include "persist.h"
 #include "playlists.h"
 #include "section.h"
@@ -699,6 +701,7 @@ private:
     void move_rule(const Snapshot& next, std::vector<uint32_t>& new_of);
     void album_moves(const Snapshot& next, const std::vector<uint32_t>& new_of);
     void id_moves(const Snapshot& next, const std::vector<uint32_t>& new_of);
+    void tag_moves(const Snapshot& next, const std::vector<uint32_t>& new_of);
     uint32_t album_of(uint32_t title, uint32_t artist, uint32_t scope);
     uint32_t artist_of(uint32_t name);
     void spell(uint32_t row, uint32_t name);
@@ -2200,6 +2203,52 @@ void Scan::id_moves(const Snapshot& next, const std::vector<uint32_t>& new_of)
             st_.ids.push_back({old_->track(j).id, next.track(new_of[j] & ~kReparsed).id});
 }
 
+void Scan::tag_moves(const Snapshot& next, const std::vector<uint32_t>& new_of)
+{
+    if (!old_ || new_of.size() != old_->tracks())
+        return;
+    auto stamp = [](const PathRec& r) { return (uint32_t)r.mtime ^ cue_stamp(r.cue_mtime, r.cue_size); };
+    auto text = [](const char* s) { return fold_lower(trim(s)); };
+    auto keys = [](const Snapshot& s, uint32_t t) {
+        std::vector<uint64_t> out;
+        for (uint32_t k = s.track(t).artist_first; k < s.track_artists_end(t); k++)
+            out.push_back(artist_key(s.str(s.artist(s.track_artist(k)).name)));
+        return out;
+    };
+    PathRec op, np;
+    for (uint32_t j = 0; j < new_of.size(); j++) {
+        uint32_t i = new_of[j] & ~kReparsed;
+        if (new_of[j] == kNone || !(new_of[j] & kReparsed) || i >= next.tracks() || !old_->path(j, op) ||
+            !next.path(i, np) || (stamp(op) == stamp(np) && (uint32_t)op.size == (uint32_t)np.size))
+            continue;
+        const LibTrack& ot = old_->track(j);
+        const LibTrack& nt = next.track(i);
+        TagMove m;
+        uint32_t moved = nt.dur_ms > ot.dur_ms ? nt.dur_ms - ot.dur_ms : ot.dur_ms - nt.dur_ms;
+        if (text(old_->str(ot.title)) != text(next.str(nt.title)) ||
+            text(old_->str(ot.artist)) != text(next.str(nt.artist)) || moved > kLrclibMatchS * 1000)
+            m.kind |= kTagLyric;
+        std::vector<uint64_t> was_keys = keys(*old_, j), now_keys = keys(next, i);
+        std::vector<std::string> was = link_mbids(old_->str(ot.mbid), was_keys.size());
+        std::vector<std::string> now = link_mbids(next.str(nt.mbid), now_keys.size());
+        if (was_keys.size() == now_keys.size() && !was.empty() && !now.empty())
+            for (size_t k = 0; k < now.size(); k++)
+                if (was_keys[k] == now_keys[k] && was[k] != now[k])
+                    m.artists.push_back({now_keys[k], was[k], now[k]});
+        if (!m.artists.empty())
+            m.kind |= kTagArtist;
+        if (!m.kind)
+            continue;
+        m.track = i;
+        m.id = nt.id;
+        m.key = lrc_store_key(track_key(np.path, track_sub(nt)));
+        uint64_t prior = lrc_store_key(track_key(op.path, track_sub(ot)));
+        if (prior != m.key)
+            m.old_key = prior;
+        st_.tags.push_back(std::move(m));
+    }
+}
+
 void Scan::read_splits()
 {
     std::vector<std::string> lines;
@@ -2514,6 +2563,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
         move_rule(*snap, new_of);
         album_moves(*snap, new_of);
         id_moves(*snap, new_of);
+        tag_moves(*snap, new_of);
     });
     done(ScanStatus::Done);
     return snap;

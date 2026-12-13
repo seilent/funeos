@@ -214,6 +214,21 @@ std::string fold_lower(std::string_view s)
 
 uint64_t artist_key(std::string_view name) { return hash64(fold_lower(trim(name))); }
 
+std::vector<std::string> link_mbids(const std::string& joined, size_t artists)
+{
+    std::vector<std::string> ids;
+    size_t a = 0;
+    for (size_t b = 0; b <= joined.size(); b++)
+        if (b == joined.size() || joined[b] == ';') {
+            if (b > a)
+                ids.push_back(joined.substr(a, b - a));
+            a = b + 1;
+        }
+    if (ids.size() != artists || !std::all_of(ids.begin(), ids.end(), uuid_ok))
+        ids.clear();
+    return ids;
+}
+
 const char* section_letter(int i) { return i >= 0 && i < kSectionCount ? kLetters[i] : kLetters[0]; }
 
 SectionKey section_key(std::string_view title, bool ignore_the)

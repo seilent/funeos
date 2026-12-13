@@ -68,6 +68,7 @@ public:
     virtual std::string set_folder() = 0;
     virtual std::string restore_ibasso(bool again) = 0;
     virtual void tick() {}
+    virtual void gate_off() {}
     virtual void driver(const UsbDevice&) {}
 };
 
@@ -252,6 +253,8 @@ private:
     Step cancelled();
     void show(Gate g, const std::vector<std::string>& args = {});
     void present(Gate g, const std::string& text);
+    void drop(Gate g);
+    void opened();
     void wait_line(const std::string& text);
     void note(const std::string& text);
     void none_line(const std::string& text);

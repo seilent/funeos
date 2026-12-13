@@ -56,6 +56,7 @@ Flow::Step Flow::r1_step(const Seen& s)
         UsbError e = fb.open(s.dev, false, serial_);
         if (e != UsbError::Ok)
             return open_failed(e, s.dev, fb.open_step());
+        opened();
         Step w = again();
         if (!fb_ours(fb, s, w))
             return w;
@@ -167,8 +168,7 @@ Flow::Step Flow::r2_step(const Seen& s)
         Step mw;
         if (cmdline_has(cmdline, "skip_initramfs") && !model_check(a, mw))
             return mw;
-        if (gate_ == Gate::ToFastboot)
-            gate_ = Gate::None;
+        drop(Gate::ToFastboot);
         RecView v = rec_view(a);
         if (!v.read)
             return fail(misc_words(v));
@@ -185,13 +185,13 @@ Flow::Step Flow::r2_step(const Seen& s)
     UsbError e = fb.open(s.dev, false, serial_);
     if (e != UsbError::Ok)
         return open_failed(e, s.dev, fb.open_step());
+    opened();
     Step w;
     if (!fb_ours(fb, s, w))
         return w;
     if (fb_blocked())
         return leave_blocked(fb);
-    if (gate_ == Gate::PowerOff)
-        gate_ = Gate::None;
+    drop(Gate::PowerOff);
     if (!o.valid()) {
         fb.close();
         show(Gate::ToFastboot);
@@ -340,6 +340,7 @@ Flow::Step Flow::r3_step(const Seen& s)
         UsbError e = fb.open(s.dev, busy, serial_);
         if (e != UsbError::Ok)
             return open_failed(e, s.dev, fb.open_step());
+        opened();
         if (busy)
             return lock_wait(fb, s);
         Step w;
@@ -347,8 +348,7 @@ Flow::Step Flow::r3_step(const Seen& s)
             return w;
         if (fb_blocked())
             return leave_blocked(fb);
-        if (gate_ == Gate::PowerOff)
-            gate_ = Gate::None;
+        drop(Gate::PowerOff);
         if (!o.valid()) {
             fb.reboot();
             fb.close();

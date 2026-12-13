@@ -653,6 +653,22 @@ void Flow::present(Gate g, const std::string& text)
     io_.ui.gate(g, text);
 }
 
+void Flow::drop(Gate g)
+{
+    if (gate_ != g)
+        return;
+    gate_ = Gate::None;
+    io_.ui.gate_off();
+}
+
+void Flow::opened()
+{
+    drop(Gate::Busy);
+    drop(Gate::Udev);
+    if (!dx_.staged || !dx_.inf.empty())
+        drop(Gate::Driver);
+}
+
 void Flow::wait_line(const std::string& text) { show(Gate::Wait, {text}); }
 
 void Flow::note(const std::string& text)
@@ -822,6 +838,7 @@ bool Flow::adb_up(const Seen& s, Adb& a, Step& w, bool auth)
         w = open_failed(e, s.dev, a.open_step());
         return false;
     }
+    opened();
     AdbState st = a.connect(auth ? &io_.key : nullptr, kConnectMs);
     uint64_t asked = io_.clock.now_ms();
     while (st == AdbState::NeedAllow) {
@@ -853,8 +870,7 @@ bool Flow::adb_up(const Seen& s, Adb& a, Step& w, bool auth)
         return false;
     }
     restore_at_ = 0;
-    if (gate_ == Gate::Allow)
-        gate_ = Gate::None;
+    drop(Gate::Allow);
     if (leaving) {
         std::string boot = sh_text(a, "cat /proc/sys/kernel/random/boot_id");
         if (boot.empty() || loader_boot_.empty() || boot == loader_boot_) {
@@ -913,12 +929,13 @@ bool Flow::adb_ours(Adb& a, const Seen& s, Step& w, std::string* got)
     }
     unread_ = 0;
     unanswered_ = 0;
-    if (gate_ == Gate::Reconnect)
-        gate_ = Gate::None;
+    drop(Gate::Reconnect);
     if (got)
         *got = serial;
-    if (!bound_ || lowered(serial) == lowered(serial_))
+    if (!bound_ || lowered(serial) == lowered(serial_)) {
+        drop(Gate::Same);
         return true;
+    }
     io_.log.line("adb device " + s.dev.id + " reads serial " + serial + ", not this run's player");
     show(Gate::Same, {journal_shown(serial), io_.ui.start_over(want_ == "install")});
     return false;
@@ -996,8 +1013,10 @@ bool Flow::fb_ours(Fastboot& fb, const Seen& s, Step& w)
         if (p == FbProbe::Ours)
             fb_known_ = known;
     }
-    if (p == FbProbe::Ours)
+    if (p == FbProbe::Ours) {
+        drop(Gate::Same);
         return true;
+    }
     if (p == FbProbe::Desync) {
         if (judge)
             j_.add("fb_verdict", "desync");
@@ -1459,11 +1478,11 @@ Flow::Step Flow::fb_later(const Seen& s)
     UsbError e = fb.open(s.dev, false, serial_);
     if (e != UsbError::Ok)
         return open_failed(e, s.dev, fb.open_step());
+    opened();
     Step w;
     if (!fb_ours(fb, s, w))
         return w;
-    if (gate_ == Gate::PowerOff)
-        gate_ = Gate::None;
+    drop(Gate::PowerOff);
     none_line(kAfterWrites);
     fb.reboot();
     fb.close();
@@ -1625,11 +1644,14 @@ Flow::Step Flow::dispatch(const Seen& s)
 {
     seen_ = true;
     none_since_ = 0;
+    drop(Gate::Plug);
+    drop(Gate::OtherBoard);
     if (s.kind != UnitKind::Funeos)
         loader_at_ = 0;
     Board board = unit_board(s.kind);
     if (board == Board::A30)
         return a30_step(s);
+    drop(Gate::One);
     if (board == Board::DX160)
         return dx160_step(s);
     if (want_ == "install" && !(io_.a105 && io_.a105->any()))
@@ -2057,8 +2079,7 @@ Flow::Step Flow::card_step(Adb& a, bool funeos)
     if (!why.empty() && io_.ui.cancelled())
         return cancelled();
     if (why.empty()) {
-        if (gate_ == Gate::CardFile)
-            gate_ = Gate::None;
+        drop(Gate::CardFile);
         return j_.add("card", "ok " + dir) ? now() : journal_failed();
     }
     io_.log.line("the card: " + why);
@@ -2234,6 +2255,7 @@ Flow::Step Flow::fastboot_step(const Seen& s)
     UsbError e = fb.open(s.dev, busy, serial_);
     if (e != UsbError::Ok)
         return open_failed(e, s.dev, fb.open_step());
+    opened();
     if (busy)
         return busy_unlock(fb, s);
     Step w;
@@ -2252,8 +2274,7 @@ Flow::Step Flow::fastboot_step(const Seen& s)
         return fail("The player's bootloader did not report its lock state (" + journal_shown(u.text) + ")." + stay);
     }
     std::string unlocked = u.text;
-    if (gate_ == Gate::PowerOff)
-        gate_ = Gate::None;
+    drop(Gate::PowerOff);
     if ((kind_ == "install" && !j_.has("to_fastboot")) ||
         (j_.later("card_drop", "card") && !journal_wrote_funeos(j_))) {
         none_line("");
@@ -2738,8 +2759,7 @@ bool Flow::unit_lock(Adb& a, Step& w)
     std::string why;
     UnitLock l = lock_take(a, why);
     if (l == UnitLock::Ours) {
-        if (gate_ == Gate::DevLock)
-            gate_ = Gate::None;
+        drop(Gate::DevLock);
         return true;
     }
     if (l == UnitLock::Error) {
@@ -3373,8 +3393,7 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
         present(Gate::CardFile, !j_.has("card") && line == "card no card" ? kPutCard : kCardBack);
         return again(kSlowMs);
     }
-    if (gate_ == Gate::CardFile)
-        gate_ = Gate::None;
+    drop(Gate::CardFile);
     hand(o);
     return done("handed", hand_page());
 }

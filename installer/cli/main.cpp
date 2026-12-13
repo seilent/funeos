@@ -222,9 +222,15 @@ public:
         return "run restore sony again with --backup naming the folder that holds its backup";
     }
 
+    void gate_off() override
+    {
+        name_.clear();
+        text_.clear();
+    }
+
     void tick() override
     {
-        if (clock_.now_ms() - last_ < kStatusMs)
+        if ((name_.empty() && text_.empty()) || clock_.now_ms() - last_ < kStatusMs)
             return;
         last_ = clock_.now_ms();
         printf("still waiting%s%s\n", name_.empty() ? ": " : " at ", name_.empty() ? text_.c_str() : name_.c_str());

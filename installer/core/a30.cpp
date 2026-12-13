@@ -1194,8 +1194,10 @@ bool Flow::a30_driver(Step& w)
     if (!io_.mtk_inf || !a30_inf_.empty())
         return true;
     a30_inf_ = io_.mtk_inf();
-    if (!a30_inf_.empty())
+    if (!a30_inf_.empty()) {
+        drop(Gate::Driver);
         return true;
+    }
     a30_staged_ = true;
     UsbDevice d;
     d.vid = kMtkVid;
@@ -1476,24 +1478,26 @@ bool Flow::a30_enter(const Seen& s, Mtk& m, Step& w)
         return false;
     }
     MtkError e = m.open(s.dev);
-    if (e.ok())
+    if (e.ok()) {
+        opened();
         e = m.load_da();
+    }
     if (e.ok())
         return true;
-    bool opened = !m.id().empty();
+    bool got_id = !m.id().empty();
     uint64_t t = io_.clock.now_ms() + 1;
     m.close();
-    if (!opened && e.usb == UsbError::Access && (!a30_access_at_ || t - a30_access_at_ < kAccessMs)) {
+    if (!got_id && e.usb == UsbError::Access && (!a30_access_at_ || t - a30_access_at_ < kAccessMs)) {
         a30_access_at_ = a30_access_at_ ? a30_access_at_ : t;
         entry();
         return false;
     }
-    if (!opened && e.usb == UsbError::NoDriver && (!a30_driver_at_ || t - a30_driver_at_ < kDriverW1Ms)) {
+    if (!got_id && e.usb == UsbError::NoDriver && (!a30_driver_at_ || t - a30_driver_at_ < kDriverW1Ms)) {
         a30_driver_at_ = a30_driver_at_ ? a30_driver_at_ : t;
         entry();
         return false;
     }
-    if (!opened) {
+    if (!got_id) {
         w = open_failed(e.usb, s.dev, e.step);
         return false;
     }

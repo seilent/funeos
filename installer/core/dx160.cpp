@@ -1014,8 +1014,10 @@ bool Flow::dx_driver(Step& w)
     if (!io_.rk_inf || !dx_.inf.empty())
         return true;
     dx_.inf = io_.rk_inf();
-    if (!dx_.inf.empty())
+    if (!dx_.inf.empty()) {
+        drop(Gate::Driver);
         return true;
+    }
     dx_.staged = true;
     UsbDevice d;
     d.vid = kRockVid;

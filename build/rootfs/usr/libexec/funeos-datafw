@@ -413,7 +413,7 @@ built() {
 }
 
 cmd_battery() {
-    local f bp ap up c= a= u=
+    local f bp ap up n c= a= u= s=
     [ $# = 0 ] || usage
     f=$(awk '$1 == "battery" {print $2; exit}' "$tab" 2> /dev/null)
     case $f in '' | *[!0-9]*) say "no battery floor in $tab"; return 1 ;; esac
@@ -424,6 +424,11 @@ EOF
     read -r c 2> /dev/null < "$r$bp/capacity"
     [ "$ap" = - ] || read -r a 2> /dev/null < "$r$ap"
     [ "$up" = - ] || read -r u 2> /dev/null < "$r$up"
+    n=$(awk '$1 == "charging" {print $2; exit}' "$tab" 2> /dev/null)
+    if [ "$n" = 1 ]; then
+        read -r s 2> /dev/null < "$r$bp/status"
+        case $s in Charging | Full) ;; *) a= u= ;; esac
+    fi
     if [ "$a" = 1 ] || [ "$u" = 1 ]; then
         say "battery ok, external power"
         return 0

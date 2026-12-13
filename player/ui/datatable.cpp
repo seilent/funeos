@@ -371,6 +371,8 @@ std::string data_table_text()
     std::string o =
         "version " + std::to_string(kDataTableVersion) + "\nbattery " + std::to_string(update_battery_min()) + "\n";
     o += "supply " + path(board::kBatterySupply) + " " + path(board::kAcOnline) + " " + path(board::kUsbOnline) + "\n";
+    if constexpr (board::kExtNeedsCharging)
+        o += "charging 1\n";
     for (const DataKey& k : data_keys())
         o += std::string("key ") + data_tag_word(k.tag) + " " + k.name + (k.board ? " board" : "") +
              (k.loud ? " loud" : "") + (k.live ? " live" : "") + "\n";

@@ -366,7 +366,8 @@ public:
         fx z = 0, g = kOne;
         bool capped = false, column = false;
     };
-    static std::vector<MvTry> mv_ladder(const MvLook& look, const MvLayout& lay, MvKind kind, bool latin, int set);
+    static std::vector<MvTry> mv_ladder(const MvLook& look, const MvLayout& lay, MvKind kind, bool latin, int set,
+                                        bool lgc);
     struct MvReach {
         int l = 0, t = 0, r = 0, b = 0, dl = 0, dt = 0, dr = 0, db = 0;
         bool held = false;

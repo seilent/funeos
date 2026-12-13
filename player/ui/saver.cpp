@@ -289,6 +289,14 @@ bool mv_latin(std::string_view s)
     return on;
 }
 
+bool mv_cjk(std::string_view s)
+{
+    for (const char *c = s.data(), *e = c + s.size(); c < e;)
+        if (cjk_cp(utf8_next(c, e)))
+            return true;
+    return false;
+}
+
 bool cjk_stop(uint32_t c)
 {
     return c == 0x3001 || c == 0x3002 || (c >= 0x300C && c <= 0x300F) || c == 0xFF01 || c == 0xFF0C || c == 0xFF0E ||
@@ -491,6 +499,20 @@ int mv_px(fx size, fx g)
 }
 
 int mv_floor(fx g) { return fx_round(mv_cap(fx_mul(tok::minTextPx, g))); }
+
+fx mv_least(const MvLayout& lay, bool latin)
+{
+    return std::max(latin && lay.latin_min ? lay.latin_min : lay.min_size, tok::mvSub);
+}
+
+int mv_roof(const MvLook& look, Saver::MvKind kind, bool latin, bool capped, bool banded, int rows, int rmax, int tall,
+            int band, int room)
+{
+    band = look.engine || kind == Saver::MvKind::Big ? band : room;
+    if (!latin)
+        return capped ? (rows <= rmax ? band : -1) : banded ? band : room;
+    return (!capped || rows <= rmax) && tall <= band ? band : -1;
+}
 
 int mv_disc(double rx, double ry, int em, const MvBox& b)
 {
@@ -12371,7 +12393,8 @@ std::vector<fx> Saver::mv_sizes(bool big, size_t& nbig, size_t& cols, fx g)
     return sizes;
 }
 
-std::vector<Saver::MvTry> Saver::mv_ladder(const MvLook& look, const MvLayout& lay, MvKind kind, bool latin, int set)
+std::vector<Saver::MvTry> Saver::mv_ladder(const MvLook& look, const MvLayout& lay, MvKind kind, bool latin, int set,
+                                           bool lgc)
 {
     std::vector<MvTry> out;
     fx g = set == 1 ? kMvF : kOne;
@@ -12379,17 +12402,17 @@ std::vector<Saver::MvTry> Saver::mv_ladder(const MvLook& look, const MvLayout& l
         size_t nbig = 0, cols = 0;
         std::vector<fx> sizes = set == 2 ? std::vector<fx>{} : mv_sizes(kind == MvKind::Big, nbig, cols, g);
         for (size_t k = 0; k < sizes.size(); k++)
-            out.push_back({sizes[k], g, k < nbig, k < cols});
+            out.push_back({sizes[k], g, k < nbig || lgc, k < cols});
         return out;
     }
-    bool big = kind == MvKind::Big;
-    fx floor = latin && lay.latin_min ? lay.latin_min : lay.min_size;
-    for (fx z = lay.size; set != 2 && z > floor && z > tok::mvSub; z -= tok::mvStep)
-        out.push_back({z, g, big, true});
+    bool capped = kind == MvKind::Big || (lay.lines > 1 && lgc);
+    fx floor = mv_least(lay, latin);
+    for (fx z = lay.size; set != 2 && z > floor; z -= tok::mvStep)
+        out.push_back({z, g, capped, true});
     if (set != 2 && floor > tok::mvSub)
-        out.push_back({floor, g, big, true});
+        out.push_back({floor, g, capped, true});
     for (fx z = floor - tok::mvStep; set != 0 && z > tok::mvSub; z -= tok::mvStep)
-        out.push_back({z, g, big, true});
+        out.push_back({z, g, capped, true});
     if (set != 2)
         out.push_back({tok::mvSub, g, false, true});
     return out;
@@ -12541,9 +12564,8 @@ int Saver::mv_tall(const MvLook& look, const MvLine& l, const Words& w, int32_t 
         fl = &mv_layout(look, lay->fallback);
         kind = mv_kind(fl->form);
     }
-    bool latin = true, subbed = !mv_sub(w, l).text.empty(), shared = look.engine && fl->share && l.parts > 1;
-    for (const char *c = t.data(), *e = c + t.size(); c < e && latin;)
-        latin = !cjk_cp(utf8_next(c, e));
+    bool latin = !mv_cjk(t), lgc = mv_latin(t), subbed = !mv_sub(w, l).text.empty(),
+         shared = look.engine && fl->share && l.parts > 1;
     int rows_max = shared ? std::max(1, fl->lines / l.parts) : look.engine ? fl->lines : tok::mvBigRows >> kFxBits,
         lyric = mv_px(tok::mvLyric, kMvF);
     fx grow = fl->widen_long && l.hold >= ms(fl->widen_after_ms) ? fl->widen_long : fl->widen;
@@ -12588,8 +12610,8 @@ int Saver::mv_tall(const MvLook& look, const MvLine& l, const Words& w, int32_t 
                 fh = tr.held ? kMvFitH : high;
             int ink = (int)(std::min<int64_t>(std::max<int64_t>(0, w64), row) / 64);
             bool clear = !cand || (ew + tr.l + tr.r <= fw && rows * rp + sub + tr.t + tr.b <= fh);
-            if (clear && (list[k].capped ? rows <= rows_max && rows * rp <= band
-                                         : rows * rp <= (cand && fl->rows_h ? band : room)))
+            if (clear && rows * rp <= mv_roof(look, kind, lgc, list[k].capped, cand && fl->rows_h, rows, rows_max,
+                                              rows * rp, band, room))
                 return Est{(int)k, rows, rows * rp + sub + tr.t + tr.b, ink, rows * rp + sub, p, list[k]};
             if (k + 1 == list.size()) {
                 e.rows = std::min(rows, std::max(1, room / std::max(1, rp)));
@@ -12616,14 +12638,15 @@ int Saver::mv_tall(const MvLook& look, const MvLine& l, const Words& w, int32_t 
         f->rows = c.rows;
         return c.tall;
     }
-    std::vector<MvTry> r0 = mv_ladder(look, *lay, l.kind, latin, 0), up;
+    std::vector<MvTry> r0 = mv_ladder(look, *lay, l.kind, latin, 0, lgc), up;
     Est e = walk(r0, across, false);
     if (kind == MvKind::Small && e.rows > 2 && across < width)
         e = walk(r0, width, false);
     int p0 = mv_px(r0[e.at >= 0 ? (size_t)e.at : r0.size() - 1].z, kOne);
     bool capped = e.at >= 0 && r0[(size_t)e.at].capped;
     for (int set = kMvF != kOne ? 1 : 2; set <= 2; set++)
-        for (const MvTry& c : mv_ladder(look, *fl, fl == lay ? l.kind : kind, latin, fl != lay && set == 2 ? 3 : set))
+        for (const MvTry& c : mv_ladder(look, *fl, fl == lay ? l.kind : kind, latin, fl != lay && set == 2 ? 3 : set,
+                                        lgc))
             if (mv_px(c.z, c.g) > p0 && (c.capped || !capped))
                 up.push_back(c);
     std::stable_sort(up.begin(), up.end(), [](const MvTry& a, const MvTry& b) {
@@ -12709,14 +12732,14 @@ bool Saver::mv_home_fit(const MvLook& look, const MvLine& l, const Words& w, int
             found = col(*at) && disc(*at);
             f.at = f.r0 = *at;
         } else {
-            std::vector<MvTry> r0 = mv_ladder(look, *lay, MvKind::Vert, latin, 0), up;
+            std::vector<MvTry> r0 = mv_ladder(look, *lay, MvKind::Vert, latin, 0, false), up;
             for (size_t k = 0; !found && k < r0.size(); k++)
                 if (col(r0[k])) {
                     found = true;
                     f.at = f.r0 = r0[k];
                 }
             for (int set = kMvF != kOne ? 1 : 2; found && set <= 2; set++)
-                for (const MvTry& c : mv_ladder(look, *lay, MvKind::Vert, latin, set))
+                for (const MvTry& c : mv_ladder(look, *lay, MvKind::Vert, latin, set, false))
                     if (mv_px(c.z, c.g) > mv_px(f.r0.z, f.r0.g))
                         up.push_back(c);
             std::stable_sort(up.begin(), up.end(),
@@ -12817,12 +12840,10 @@ bool Saver::mv_home_fit(const MvLook& look, const MvLine& l, const Words& w, int
     if (at || o.kind == MvKind::Vert || !disc_box || f.d <= kMvFitW || mv_px(f.at.z, f.at.g) <= mv_px(f.r0.z, f.r0.g))
         return true;
     std::string_view t = w.line(l.main);
-    bool latin = true;
-    for (const char *c = t.data(), *e = c + t.size(); c < e && latin;)
-        latin = !cjk_cp(utf8_next(c, e));
+    bool latin = !mv_cjk(t), lgc = mv_latin(t);
     std::vector<MvTry> up;
     for (int set = kMvF != kOne ? 1 : 2; set <= 2; set++)
-        for (const MvTry& c : mv_ladder(look, *lay, o.kind, latin, set))
+        for (const MvTry& c : mv_ladder(look, *lay, o.kind, latin, set, lgc))
             if (mv_px(c.z, c.g) > mv_px(f.r0.z, kOne) && (c.capped || !f.r0.capped))
                 up.push_back(c);
     std::stable_sort(up.begin(), up.end(), [](const MvTry& a, const MvTry& b) {
@@ -13142,13 +13163,11 @@ void Saver::mv_blocks(const MvLook& look, std::vector<MvLine>& lines, const Word
             return bb.x1 - bb.x0 <= width && bb.y1 - bb.y0 <= span;
         };
         std::string_view text = w.line(l.main);
-        bool latin = true, placed = false;
-        for (const char *c = text.data(), *e = c + text.size(); c < e && latin;)
-            latin = !cjk_cp(utf8_next(c, e));
+        bool latin = !mv_cjk(text), lgc = mv_latin(text), placed = false;
         std::vector<MvTry> up;
         for (int set = kMvF != kOne ? 1 : 2; set <= 2; set++)
             for (const MvTry& c : mv_ladder(look, lay, h.layout != l.layout ? mv_kind(lay.form) : l.kind, latin,
-                                            h.layout != l.layout && set == 2 ? 3 : set))
+                                            h.layout != l.layout && set == 2 ? 3 : set, lgc))
                 if (mv_px(c.z, c.g) > mv_px(h.r0.z, h.r0.g) && (c.capped || !h.r0.capped))
                     up.push_back(c);
         std::stable_sort(up.begin(), up.end(), [](const MvTry& a, const MvTry& b) {
@@ -13341,13 +13360,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     std::string_view main = w.line(l.main), sub = subt.text, ruby = rubyw.text;
     TextStyle rs{wt, 0, 0, Case::Mixed, false, ja};
     bool lgc = mv_latin(main), words = look.engine || lgc || rtl(main);
-    auto latin_of = [](std::string_view text) {
-        bool on = true;
-        for (const char *c = text.data(), *e = c + text.size(); c < e && on;)
-            on = !cjk_cp(utf8_next(c, e));
-        return on;
-    };
-    bool latin = latin_of(main);
+    bool latin = !mv_cjk(main);
     auto flat = [&](int p, bool lat) {
         fx t = lat ? lay->latin_track : lay->pitch - kOne;
         return look.engine && lay->pitch ? fx_round(fx_mul(t, fx_int(p * 64))) : 0;
@@ -13372,8 +13385,8 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     const MvLayout* own = lay;
     if (uint8_t to = lay->fallback != kMvNone ? lay->fallback : lay->flat; a.r0 && !a.r0->vert && to != kMvNone)
         own = &mv_layout(look, to);
-    std::vector<MvTry> tries =
-        mv_ladder(look, *own, own == lay ? kind : mv_kind(own->form), latin, own != lay && a.set == 2 ? 3 : a.set);
+    std::vector<MvTry> tries = mv_ladder(look, *own, own == lay ? kind : mv_kind(own->form), latin,
+                                         own != lay && a.set == 2 ? 3 : a.set, lgc);
     const MvSlot* prior = l.pair >= 0 && l.pair < phrase ? mv_find(l.pair) : nullptr;
     auto part_line = [&](int part) {
         for (int x = phrase - 1; part >= 0 && x >= l.part_first; x--)
@@ -13441,8 +13454,9 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         uint8_t to = lay->fallback != kMvNone ? lay->fallback : lay->flat;
         if (to == kMvNone)
             return false;
-        bool big = mv_kind(mv_layout(look, to).form) == MvKind::Big;
-        tries.assign(1, MvTry{a.wz, kOne, big && a.wz > tok::mvSub, false});
+        const MvLayout& tl = mv_layout(look, to);
+        bool big = mv_kind(tl.form) == MvKind::Big;
+        tries.assign(1, MvTry{a.wz, kOne, (big || (lgc && tl.lines > 1)) && a.wz > tok::mvSub, false});
     }
     std::string_view head, rest = main;
     TextStyle ls = st;
@@ -13578,7 +13592,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             } else {
                 std::vector<MvRow> orows, ou;
                 std::string_view ot = w.line(o.main);
-                t.track64 = flat(p, latin_of(ot));
+                t.track64 = flat(p, !mv_cjk(ot));
                 std::string_view os = mv_sub(w, o).text;
                 if (!os.empty() && look.engine)
                     mv_rows(ss, os, wide, ou, true);
@@ -13591,7 +13605,11 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                     band = std::min(band, fx_round(fx_mul(ly.rows_h, fx_int(kMvFitH))) -
                                               std::min(2, (int)ou.size()) * sp);
                 size_t on = 0;
-                auto in_band = [&] { return capped ? (int)on <= rmax && (int)on * rp <= band : (int)on * rp <= room; };
+                bool ol = mv_latin(ot);
+                auto in_band = [&] {
+                    return (int)on * rp <= mv_roof(look, kind, ol, capped && (ol || !lgc || kind == MvKind::Big), false,
+                                                   (int)on, rmax, (int)on * rp, band, room);
+                };
                 if ((!both || (j < 32 && s.drawn >> j & 1)) && ly.kana && !ly.split && ja && look.engine && kana(ot) &&
                     mv_rows(t, ot, wide, orows, true, false,
                             [&](const GlyphRun& r, uint32_t b) { return jumbled(r, b, p, ot, x); })) {
@@ -13850,7 +13868,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     if (shared)
         room /= l.parts;
     bool held = vert, cut = false;
-    int band = look.engine ? room : fx_round(fx_mul(tok::mvBigBand, fx_int(kMvFitH))) - (span - room);
+    int band = look.engine ? room : fx_round(fx_mul(tok::mvBigBand, fx_int(kMvFitH))) - (span - room), roof = room;
     int rows_max = shared ? std::max(1, lay->lines / l.parts) : look.engine ? lay->lines : tok::mvBigRows >> kFxBits;
     if (look.engine && lay->kana_low) {
         int phrases = 1;
@@ -13967,7 +13985,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         int64_t w64 = a.r0->wide64 * p / std::max(1, a.r0->px) - 64 * (int64_t)a.r0->rows,
                 row = (int64_t)std::max(1, wide - hw) * 64;
         int n = (int)std::max<int64_t>(1, (w64 + row - 1) / row), tall = n * row_pitch(p) + head_x(p);
-        if (tries[k].capped ? n > rows_max || tall > band : tall > (lay->rows_h ? band : room))
+        if (tall > mv_roof(look, kind, lgc, tries[k].capped, a.r0 && lay->rows_h, n, rows_max, tall, band, room))
             return true;
         int rw = (int)(std::max<int64_t>(0, w64) / n / 64) + hw, h0 = tall + (int)under.size() * sp;
         return !clears(*lay, travel(*lay, p, rw, h0, mv_moved(look, *lay, l), hw ? hs.px : 0, hw), rw, h0,
@@ -14024,8 +14042,9 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                 tall = (int)rows.size() * row_pitch(st.px) + head_x(st.px);
             }
             for (std::vector<MvRow> wider;; drawn = false) {
-                held = tries[k].capped ? (int)rows.size() <= rows_max && tall <= band
-                                       : tall <= (a.r0 && lay->rows_h ? band : room);
+                held = tall <= mv_roof(look, kind, lgc, tries[k].capped, a.r0 && lay->rows_h, (int)rows.size(),
+                                       rows_max, tall, band, room);
+                roof = mv_roof(look, kind, lgc, tries[k].capped, false, (int)rows.size(), rows_max, tall, band, room);
                 int rw = 0, shrunk = 0;
                 bool duo2 = pairs();
                 if ((a.r0 || duo2) && (held || drawn))
@@ -14101,7 +14120,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     }
     if (int more = (int)(two.size() - std::min(two.size(), under.size())) * sp,
         tall = (int)rows.size() * row_pitch(st.px) + head_x(st.px);
-        two.size() > 1 && held && (tries[chose].capped ? tall <= band - more : tall <= room - more)) {
+        two.size() > 1 && held && tall <= roof - more) {
         under = std::move(two);
         sub_cut = two_kept != UINT32_MAX;
         sub_text = (uint32_t)(sub_cut ? under.back().b + two_kept : sub.size());
@@ -14129,7 +14148,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         int rp = ruby_px(st.px, zf), bottom = pill ? (rtop + rlow) / 2 + bwide / 2 : rlow + bpad,
             more = std::max(0, bottom + fonts_.descent(rp) - fonts_.descent(st.px)),
             tall = (int)rows.size() * (row_pitch(st.px) + more) + head_x(st.px);
-        if (held && (tries[chose].capped ? tall <= band : tall <= room))
+        if (held && tall <= roof)
             lift = more;
     }
     int pitch = row_pitch(st.px) + std::max(0, lift);

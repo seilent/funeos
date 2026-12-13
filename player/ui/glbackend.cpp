@@ -2401,16 +2401,17 @@ bool GlBackend::painted_source(int key, const Op& o, GlSrc& s) const
     s = GlSrc{(uint32_t)key, 0, 0, v.x1 - v.x0 + 2, v.y1 - v.y0 + 2, (double)v.x0 - 1, (double)v.y0 - 1, 1,
               e.fmt == PaintedFmt::Cover ? GlFmt::Cover : GlFmt::Premul};
     uint32_t id = gpu_painted_id(key, e.gen);
-    bool via_pin = h && open_ && p_->gpu_up() && table_.held_src(key, id, o.version);
+    Draw d = draw_of(key, o.version, o.stand);
+    bool via_pin = d == Draw::Pinned;
     if (via_pin) {
         s.slot |= kGpuHeldSrc;
-    } else if (!held(key, id, o.version)) {
-        if (by_id && o.stand && held(key, id, o.stand) && stand_runs(key, o)) {
-            stand_used_ = true;
-        } else {
-            s.stale = !by_id && !gpu_key_def(key).nostale && whole(key, id);
-            s.hold = !s.stale;
-        }
+    } else if (d == Draw::Stand) {
+        stand_used_ = true;
+    } else if (d != Draw::Cur) {
+        if (by_id && o.stand && held(key, id, o.stand))
+            stand_expired(key, o);
+        s.stale = d == Draw::Stale;
+        s.hold = !s.stale;
     }
     if (!s.hold)
         table_.ground_of(key, s.slot, s.gx, s.gnd);
@@ -2427,17 +2428,33 @@ bool GlBackend::painted_source(int key, const Op& o, GlSrc& s) const
     return true;
 }
 
-bool GlBackend::stand_runs(int key, const Op& o) const
+GlBackend::Draw GlBackend::draw_of(int key, uint32_t version, uint32_t stand) const
 {
-    if (!in_sets(layer_of(key)))
-        return false;
-    if (stand_idle_ < kStandTicks)
-        return true;
+    const PaintRec& r = paint_[(size_t)key];
+    if (!r.known)
+        return Draw::Hold;
+    bool by_id = key >= kGpuIdKey0;
+    const HoldRec* h = hold_of(key, version);
+    uint32_t id = gpu_painted_id(key, (h ? h->e : r.e).gen);
+    if (h && open_ && p_->gpu_up() && table_.held_src(key, id, version))
+        return Draw::Pinned;
+    if (held(key, id, version))
+        return Draw::Cur;
+    if (by_id && stand && held(key, id, stand) && stand_live(key))
+        return Draw::Stand;
+    return !by_id && !gpu_key_def(key).nostale && whole(key, id) ? Draw::Stale : Draw::Hold;
+}
+
+bool GlBackend::stand_live(int key) const { return in_sets(layer_of(key)) && stand_idle_ < kStandTicks; }
+
+void GlBackend::stand_expired(int key, const Op& o) const
+{
+    if (!in_sets(layer_of(key)) || stand_idle_ < kStandTicks)
+        return;
     stand_on_ = false;
     if (!std::exchange(stand_said_, true))
         fprintf(stderr, "funeos: gl stand-in: layer %u at %u holds, its stand-in %u, no band rows in %u ticks\n",
                 (unsigned)o.layer, o.version, o.stand, stand_idle_);
-    return false;
 }
 
 void GlBackend::stand_reset()
@@ -3267,14 +3284,15 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
         bool warm = false;
         uint32_t ver = 0;
         Rect view;
-        int64_t cost = 0, up = 0;
+        uint32_t stand = 0;
+        int64_t cost = 0, up = 0, rem = 0;
     };
     Pick picks[kGpuKeys];
     int n = 0;
     bool none = paint_.empty() || !open_, cpu_only = none || (f.n > 0 && run_.path == GpuPath::Cpu);
     for (int i = 0; i < f.n && !cpu_only; i++)
         cpu_only = f.ops[i].kind == OpKind::Paint;
-    auto add = [&](uint16_t layer, bool w, uint32_t ver, Rect view) {
+    auto add = [&](uint16_t layer, bool w, uint32_t ver, Rect view, uint32_t stand) {
         int k = painted_key(layer), keys[kGlPieces], m = 0;
         if (!k || (!ahead && k < kGpuIdKey0 && gpu_key_def(k).kind == GpuKind::Band))
             return;
@@ -3287,7 +3305,7 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
             for (int j = 0; j < n && !have; j++)
                 have = picks[j].key == keys[i];
             if (!have)
-                picks[n++] = Pick{keys[i], 0, w, ver, view};
+                picks[n++] = Pick{keys[i], 0, w, ver, view, stand};
         }
     };
     int lead = held_key();
@@ -3297,10 +3315,10 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
     for (int i = 0; i < f.n && !none; i++) {
         int k = f.ops[i].kind == OpKind::Quad ? painted_key(f.ops[i].layer) : 0;
         if (f.ops[i].kind == OpKind::Quad && (!cpu_only || gpu_key_def(k).nostale || (lead && k == lead)))
-            add(f.ops[i].layer, false, f.ops[i].version, f.ops[i].src);
+            add(f.ops[i].layer, false, f.ops[i].version, f.ops[i].src, f.ops[i].stand);
     }
     for (int k = 0; k < nw && !paint_.empty() && open_; k++)
-        add(warm[k], true, 0, Rect{});
+        add(warm[k], true, 0, Rect{}, 0);
     int64_t rise_paint = 0, rise_up = 0;
     for (int j = 0; j < n; j++) {
         PaintRec& r = paint_[(size_t)picks[j].key];
@@ -3314,6 +3332,13 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
         }
         if (!piece)
             take_ext(r, e);
+        Draw dr = picks[j].warm ? Draw::Cur : draw_of(picks[j].key, picks[j].ver, picks[j].stand);
+        bool page = !picks[j].warm && !piece && picks[j].key >= kGpuIdKey0 &&
+                    gpu_key_def(picks[j].key).kind == GpuKind::Band && in_sets(layer_of(picks[j].key));
+        if (page && ((dr == Draw::Cur && picks[j].ver != e.version) || dr == Draw::Stand)) {
+            picks[j].key = 0;
+            continue;
+        }
         uint32_t id = gpu_painted_id(picks[j].key, r.e.gen);
         bool owed_before = gpu_key_def(picks[j].key).kind == GpuKind::Painted && r.dw() > 0 &&
                            !r.left.empty() && r.gen == e.gen;
@@ -3321,8 +3346,8 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
         bool due = !picks[j].warm && !held(picks[j].key, id, r.e.version);
         uint16_t lay = layer_of(picks[j].key);
         bool fresh_glow = false;
-        if (due && !ahead && (lay == kLayerTileGlow || lay == kLayerTileGlow + 1) &&
-            gpu_key_def(picks[j].key).kind == GpuKind::Painted) {
+        GpuKind kind = gpu_key_def(picks[j].key).kind;
+        if (due && !ahead && kind == GpuKind::Painted) {
             int fold = gpu_fold_rows(shape(picks[j].key)), pw = r.e.r.x1 - r.e.r.x0, ph = r.e.r.y1 - r.e.r.y0;
             bool one = src.covers(lay), fresh = r.dw() != pw || r.dh() != ph || r.gen != e.gen || r.one != one ||
                                                 e.version != r.want;
@@ -3343,16 +3368,26 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
             int64_t bytes = (int64_t)(pw + 2) *
                             (fold ? gl_fold_touched(span.y0, span.y1 + 2, fold) : span.y1 + 2 - span.y0) *
                             (int64_t)sizeof(uint32_t);
+            picks[j].rem = bytes;
             bool fits = rise_paint + cost <= 2 * paint_tick_ && rise_up + bytes <= 2 * tick_ - ahead_used_;
-            fresh_glow = fresh && fits;
-            if ((cost > paint_tick_ || bytes > budget) && fits) {
-                picks[j].cost = cost;
-                picks[j].up = bytes;
-                rise_paint += cost;
-                rise_up += bytes;
+            if (lay == kLayerTileGlow || lay == kLayerTileGlow + 1) {
+                fresh_glow = fresh && fits;
+                if ((cost > paint_tick_ || bytes > budget) && fits) {
+                    picks[j].cost = cost;
+                    picks[j].up = bytes;
+                    rise_paint += cost;
+                    rise_up += bytes;
+                }
             }
         }
-        bool early = picks[j].up > 0 || fresh_glow || (lay == kTailNpTicks && due);
+        if (!picks[j].warm && !ahead && kind == GpuKind::Band && !piece && dr == Draw::Hold) {
+            int first = 0, done = std::max(rows(picks[j].key, id, r.e.version, &first), 0),
+                fold = gpu_fold_rows(shape(picks[j].key)), ph = r.e.r.y1 - r.e.r.y0 + 2;
+            picks[j].rem = (int64_t)(r.e.r.x1 - r.e.r.x0 + 2) * (fold ? gl_fold_touched(done, ph, fold) : ph - done) *
+                           (int64_t)sizeof(uint32_t);
+        }
+        bool early = picks[j].up > 0 || fresh_glow || (lay == kTailNpTicks && due) ||
+                     (dr == Draw::Hold && !piece);
         picks[j].rank = picks[j].key == lead                                          ? -3
                         : gpu_key_def(picks[j].key).nostale && (due || picks[j].warm) ? -2
                         : early                                                       ? -1
@@ -3394,17 +3429,32 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
             paint_twin(key, r, src, budget, joint_ ? budget : left);
         }
     };
+    auto take = [&](int j) {
+        bool piece = gpu_key_def(picks[j].key).piece;
+        if (in_room(picks[j]))
+            room_draw(picks[j].key);
+        else
+            draw(picks[j].key, piece, picks[j].cost, picks[j].up);
+        picks[j].key = piece ? picks[j].key : 0;
+    };
     for (int rank = -3; rank < 0; rank++)
-        for (bool w : {false, true})
+        for (bool w : {false, true}) {
+            if (rank == -1 && !w) {
+                int fit[kGpuKeys], nf = 0;
+                for (int j = 0; j < n; j++)
+                    if (picks[j].key && !gpu_key_def(picks[j].key).piece && picks[j].rank == -1 && !picks[j].warm &&
+                        picks[j].rem > 0)
+                        fit[nf++] = j;
+                std::sort(fit, fit + nf, [&](int a, int b) {
+                    return picks[a].rem != picks[b].rem ? picks[a].rem < picks[b].rem : a < b;
+                });
+                for (int i = 0; i < nf && picks[fit[i]].rem <= budget; i++)
+                    take(fit[i]);
+            }
             for (int j = 0; j < n; j++)
-                if (picks[j].key && picks[j].rank == rank && picks[j].warm == w) {
-                    bool piece = gpu_key_def(picks[j].key).piece;
-                    if (in_room(picks[j]))
-                        room_draw(picks[j].key);
-                    else
-                        draw(picks[j].key, piece, picks[j].cost, picks[j].up);
-                    picks[j].key = piece ? picks[j].key : 0;
-                }
+                if (picks[j].key && picks[j].rank == rank && picks[j].warm == w)
+                    take(j);
+        }
     std::stable_sort(picks, picks + n, [](const Pick& a, const Pick& b) {
         return a.rank != b.rank ? a.rank < b.rank : (int)a.warm < (int)b.warm;
     });

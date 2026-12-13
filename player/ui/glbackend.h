@@ -1001,7 +1001,10 @@ private:
     void paint_twin(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left);
     static void paint_wipe(PaintRec& r);
     bool painted_source(int key, const Op& o, GlSrc& s) const;
-    bool stand_runs(int key, const Op& o) const;
+    void stand_expired(int key, const Op& o) const;
+    bool stand_live(int key) const;
+    enum class Draw { Pinned, Cur, Stand, Stale, Hold };
+    Draw draw_of(int key, uint32_t version, uint32_t stand) const;
     void take_ext(PaintRec& r, const PaintedExt& e);
     void stand_reset();
     const HoldRec* hold_of(int key, uint32_t version) const;

@@ -777,6 +777,17 @@ void Library::run()
         std::shared_ptr<const Snapshot> next = scan_library(so, cur, persist_, &found_, st);
         if (st.raw_failed)
             raw_fails_ = st.raw_fails;
+        TagMoves tags;
+        tags.swap(st.tags);
+        if (next && next != cur && tag_moved) {
+            uint64_t card;
+            {
+                std::lock_guard<std::mutex> l(mu_);
+                card = gen == card_gen_ ? mseq_.card.id : 0;
+            }
+            if (card)
+                tag_moved(card, next, std::move(tags));
+        }
         AlbumMoves moves;
         moves.swap(st.moves);
         IdMoves ids;

@@ -385,7 +385,9 @@ void LinkServer::lyrics_done(LrcDone& d, int64_t now)
     Peer* p = peer(q.gen);
     if (!p)
         return;
-    uint8_t code = d.code == LrcCode::Ok ? 0 : err_of(d.code, p->s->app_minor() >= kLinkErrMinor);
+    uint8_t code = d.code == LrcCode::Ok      ? 0
+                   : d.code == LrcCode::Stale ? (uint8_t)proto::err::staleRev
+                                              : err_of(d.code, p->s->app_minor() >= kLinkErrMinor);
     log_info("funeos: companion %s seq %u, %s\n", put_name(q.c.type), q.c.seq, code ? link_err_text(code) : "ok");
     LinkWriter w;
     if (!code && !d.flags.empty()) {
@@ -406,6 +408,25 @@ void LinkServer::lyrics_done(LrcDone& d, int64_t now)
     else
         p->s->reply(q.c, w, now);
     tick(*p, now);
+}
+
+void LinkServer::lyrics_gone(const LrcDone& d, int64_t now)
+{
+    std::shared_ptr<const Snapshot> snap = app_.link_snapshot();
+    std::vector<uint64_t> shown;
+    for (const auto& g : d.gone)
+        if (g.second)
+            shown.push_back(g.first);
+    if (snap && !shown.empty())
+        for (uint32_t t : link_tracks(*snap, shown))
+            if (t != kNone)
+                app_.set_lyric_offset(t, 0, true, now, LogBy::Unit);
+    for (const auto& g : d.gone) {
+        lyr_.erase(g.first);
+        lyr_asked_.erase(g.first);
+        lyrics_offset_set(g.first);
+        app_.link_lyrics_changed(g.first);
+    }
 }
 
 void LinkServer::probe_lyrics(int64_t now)

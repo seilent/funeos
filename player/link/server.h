@@ -556,6 +556,7 @@ private:
     void image_done(PushDone& d, int64_t now);
     void lyrics(Peer& p, LinkCommand& c, int64_t now);
     void lyrics_done(LrcDone& d, int64_t now);
+    void lyrics_gone(const LrcDone& d, int64_t now);
     void fetch_skip(Peer& p, LinkCommand& c, int64_t now);
     void skip_done(LrcDone& d, int64_t now);
     void probe_lyrics(int64_t now);

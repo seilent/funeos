@@ -273,6 +273,7 @@ struct LrcDone {
     std::vector<uint32_t> hist;
     std::vector<int8_t> holds;
     FetchVerdict read = FetchVerdict::More;
+    std::vector<std::pair<uint64_t, bool>> gone;
 };
 
 enum class FetchRoom : uint8_t { Unknown, Full, Room };
@@ -686,6 +687,7 @@ public:
     void set_card_id(const std::string& id, const std::string& sum = "");
     void set_log(ChgLog* l) { log_ = l; }
     void lrc_moved(uint64_t card, const std::vector<std::pair<std::string, std::string>>& moves);
+    void tag_moved(uint64_t card, std::shared_ptr<const Snapshot> snap, TagMoves moves);
     void wake_finds();
     void set_tree_pass(TreePassFn fn, const std::string& writer_mark, const std::string& dev_dir)
     {
@@ -861,14 +863,24 @@ private:
     void cover_note(uint64_t key, uint32_t size, uint32_t mtime);
     void post_covers();
     bool evict_one(StoreIndex& ix, StoreCut& c, uint64_t keep, const Snapshot& s);
-    bool evict_key(StoreIndex& ix, FetchKind kind, uint64_t key);
+    bool evict_key(StoreIndex& ix, FetchKind kind, uint64_t key, bool evicted = true);
     uint64_t track_store_key(const Snapshot& s, uint32_t t);
     bool card_is(const std::string& key);
     void take_plays();
     void ix_step();
+    void tag_step(LrcDone& d);
+    void tag_take();
+    void tag_one(size_t i, LrcDone& d);
+    void tag_now(uint64_t key, LrcDone& d);
+    bool tag_due(uint64_t key) const;
+    bool tag_live();
+    void tag_drop();
+    void tag_idle(const Snapshot* s = nullptr, uint32_t t = ~0u);
+    bool tag_late(const LrcJob& j, uint64_t key);
     bool ix_work() const
     {
-        return ix_due_ || lrc_ix_.walking() || cover_ix_.walking() || naming_ || !lrc_moves_.empty();
+        return ix_due_ || lrc_ix_.walking() || cover_ix_.walking() || naming_ || !lrc_moves_.empty() || tag_new_ ||
+               tag_at_ < tag_work_.size();
     }
     void fetch_close(bool flush);
     void note_fill();
@@ -980,6 +992,14 @@ private:
     std::atomic<bool> finds_owed_{false};
     std::atomic<uint32_t> woke_open_{0};
     std::vector<LrcMove> lrc_moves_;
+    TagMoves tag_in_, tag_work_;
+    std::shared_ptr<const Snapshot> tag_snap_in_, tag_snap_;
+    uint64_t tag_card_in_ = 0, tag_card_ = 0;
+    bool tag_new_ = false;
+    uint32_t tag_gen_ = 0;
+    size_t tag_at_ = 0;
+    std::vector<uint64_t> tag_keys_, tag_cur_;
+    std::vector<std::pair<uint64_t, uint32_t>> tag_left_;
     std::deque<PushJob> pushes_;
     ArtistKeys prune_;
     std::deque<PushDone> push_done_;

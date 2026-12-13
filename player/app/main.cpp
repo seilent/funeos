@@ -14642,6 +14642,9 @@ int main(int argc, char** argv)
     ident.log().lrc_moved = [&art](uint64_t card, const std::vector<std::pair<std::string, std::string>>& m) {
         art.lrc_moved(card, m);
     };
+    library.tag_moved = [&art](uint64_t card, std::shared_ptr<const Snapshot> snap, TagMoves m) {
+        art.tag_moved(card, std::move(snap), std::move(m));
+    };
     ident.log().log_ready = [&art] { art.wake_finds(); };
     if constexpr (board::kRescue)
         library.on_scanned = [&mk] { mk.scanned(); };

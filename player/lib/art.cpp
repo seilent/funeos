@@ -4365,6 +4365,7 @@ void ArtService::lrc_job(LrcJob& j)
     if (ix_due_)
         ix_step();
     take_plays();
+    tag_take();
     if (j.wall)
         today_ = fetch_day(j.wall);
     if (j.kind == LrcJob::Skip) {
@@ -4418,6 +4419,7 @@ void ArtService::lrc_job(LrcJob& j)
         for (uint32_t t : play_tracks(*s, j.ids))
             if (t != kNone)
                 d.hist.push_back(t);
+    bool late = false;
     for (size_t i = 0; i < j.tracks.size(); i++) {
         uint32_t t = j.tracks[i];
         if (!s || t >= s->tracks())
@@ -4426,6 +4428,8 @@ void ArtService::lrc_job(LrcJob& j)
         int32_t off = i < j.offsets.size() ? j.offsets[i] : 0;
         d.asked.push_back(id);
         d.offsets.push_back(off);
+        if (late)
+            continue;
         PathRec pr;
         const LibTrack& tr = s->track(t);
         bool write = j.kind == LrcJob::Put || j.kind == LrcJob::Del || j.kind == LrcJob::PutIfAbsent;
@@ -4439,6 +4443,15 @@ void ArtService::lrc_job(LrcJob& j)
         }
         std::string rel = track_key(pr.path, track_sub(tr));
         uint64_t key = lrc_store_key(rel), was = 0;
+        tag_now(key, d);
+        if (j.kind == LrcJob::Probe && tag_late(j, key)) {
+            late = true;
+            continue;
+        }
+        if ((j.kind == LrcJob::Put || j.kind == LrcJob::PutIfAbsent) && tag_late(j, key)) {
+            d.code = LrcCode::Stale;
+            continue;
+        }
         LyricsFound f;
         auto cut = [&f, &tr](int64_t ms) {
             std::vector<LrcLine> l = lyrics_shift(f.lines, ms);
@@ -4500,7 +4513,13 @@ void ArtService::lrc_job(LrcJob& j)
             d.plain = std::move(f.plain);
         }
     }
-    for (size_t i = 0; j.fetch && j.kind == LrcJob::Probe && i < j.asks.size(); i++)
+    if (late) {
+        d.code = LrcCode::Stale;
+        d.flags.clear();
+        d.recs.clear();
+        d.of.clear();
+    }
+    for (size_t i = 0; !late && j.fetch && j.kind == LrcJob::Probe && i < j.asks.size(); i++)
         ask_state(j.asks[i], (uint32_t)(d.flags.size() + i), d);
     if ((j.kind == LrcJob::Put || j.kind == LrcJob::PutIfAbsent) && d.code == LrcCode::Ok)
         stat_card();
@@ -4520,6 +4539,8 @@ bool ArtService::fetch_job(LrcJob& j, LrcDone& d)
         d.code = LrcCode::Busy;
         return false;
     }
+    if (lyr)
+        tag_now(key, d);
     bool rec = today_ >= 0 && !fetch_stopped();
     if (j.kind == LrcJob::Mark) {
         FetchRec m;
@@ -4863,7 +4884,7 @@ bool ArtService::evict_one(StoreIndex& ix, StoreCut& c, uint64_t keep, const Sna
     return false;
 }
 
-bool ArtService::evict_key(StoreIndex& ix, FetchKind kind, uint64_t key)
+bool ArtService::evict_key(StoreIndex& ix, FetchKind kind, uint64_t key, bool evicted)
 {
     std::string path = ix.path(key);
     struct stat st;
@@ -4875,6 +4896,8 @@ bool ArtService::evict_key(StoreIndex& ix, FetchKind kind, uint64_t key)
             fetch_ro_ = true;
         return false;
     }
+    if (!evicted)
+        fsync_dir(dir_of(path));
     ix.remove(key, was);
     if (kind == FetchKind::Cover) {
         uint64_t id = store_art_id(path, mtime, size);
@@ -4892,6 +4915,8 @@ bool ArtService::evict_key(StoreIndex& ix, FetchKind kind, uint64_t key)
     if (!tabs_.kept.get(k, key, 0, row))
         return true;
     tabs_.kept.drop(k, key, 0);
+    if (!evicted)
+        return true;
     bool had = tabs_.marks.get(k, key, 0, m);
     uint16_t day = had ? m.day : (uint16_t)std::max(today_, 0);
     tabs_.marks.put({key, 0, k, 0, (uint8_t)((had ? m.flags : 0) | kMarkEvicted), had ? m.step : (uint8_t)0, day},
@@ -4932,6 +4957,8 @@ void ArtService::skip_job(const LrcJob& j, LrcDone& d)
         if (!k)
             continue;
         uint8_t kind = j.asks[i].kind;
+        if (kind == lk)
+            tag_now(k, d);
         tabs_.reqs.range(kind, k, got);
         for (const FetchRec& r : got) {
             bool shared = (r.flags & kReqEmpty) && !(r.flags & (kReqPhone | kReqRejected));
@@ -5822,7 +5849,7 @@ void ArtService::lrc_finds()
         std::string path = lrc_ix_.path(k);
         if (rel.empty())
             return;
-        if (stat(path.c_str(), &st) != 0 || !read_file(path, b, kLrcCap)) {
+        if (tag_due(k) || stat(path.c_str(), &st) != 0 || !read_file(path, b, kLrcCap)) {
             clean = false;
             return;
         }
@@ -5877,6 +5904,198 @@ void ArtService::lrc_moved(uint64_t card, const std::vector<std::pair<std::strin
             lrc_moves_.push_back({card, m.first, m.second});
     }
     cv_.notify_one();
+}
+
+void ArtService::tag_moved(uint64_t card, std::shared_ptr<const Snapshot> snap, TagMoves moves)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (tag_new_ && tag_card_in_ == card)
+            for (TagMove& m : moves)
+                tag_in_.push_back(std::move(m));
+        else
+            tag_in_.swap(moves);
+        tag_card_in_ = card;
+        tag_snap_in_.swap(snap);
+        tag_new_ = true;
+    }
+    cv_.notify_one();
+}
+
+void ArtService::tag_take()
+{
+    uint64_t card;
+    std::shared_ptr<const Snapshot> snap;
+    TagMoves in;
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (!tag_new_)
+            return;
+        tag_new_ = false;
+        card = tag_card_in_;
+        snap.swap(tag_snap_in_);
+        in.swap(tag_in_);
+    }
+    if (card != tag_card_ || !snap)
+        tag_drop();
+    else if (plays_snap_ && plays_snap_->gen() >= tag_gen_)
+        tag_keys_.clear();
+    if (!snap)
+        return;
+    tag_work_.erase(tag_work_.begin(), tag_work_.begin() + (std::ptrdiff_t)tag_at_);
+    tag_at_ = 0;
+    for (TagMove& m : in)
+        tag_work_.push_back(std::move(m));
+    tag_card_ = card;
+    tag_gen_ = snap->gen();
+    tag_snap_ = std::move(snap);
+    std::vector<uint64_t> ids;
+    ids.reserve(tag_work_.size());
+    for (const TagMove& m : tag_work_)
+        ids.push_back(m.id);
+    std::vector<uint32_t> at = play_tracks(*tag_snap_, ids);
+    std::vector<std::string> paths;
+    std::vector<uint8_t> ok;
+    tag_snap_->paths(at, paths, ok);
+    tag_cur_.assign(tag_work_.size(), 0);
+    tag_left_.clear();
+    for (size_t i = 0; i < tag_work_.size(); i++) {
+        TagMove& m = tag_work_[i];
+        m.track = at[i];
+        if (ok[i])
+            tag_cur_[i] = lrc_store_key(track_key(paths[i], track_sub(tag_snap_->track(at[i]))));
+        if (!(m.kind & kTagLyric))
+            continue;
+        for (uint64_t k : {tag_cur_[i], m.key, m.old_key})
+            if (k) {
+                tag_keys_.push_back(k);
+                tag_left_.push_back({k, (uint32_t)i});
+            }
+    }
+    std::sort(tag_keys_.begin(), tag_keys_.end());
+    tag_keys_.erase(std::unique(tag_keys_.begin(), tag_keys_.end()), tag_keys_.end());
+    std::sort(tag_left_.begin(), tag_left_.end());
+    if (tag_work_.empty())
+        tag_snap_.reset();
+}
+
+void ArtService::tag_one(size_t i, LrcDone& d)
+{
+    TagMove& m = tag_work_[i];
+    if (!m.kind)
+        return;
+    if (m.kind & kTagLyric) {
+        uint8_t lk = (uint8_t)FetchKind::Lyrics;
+        uint64_t keys[] = {tag_cur_[i], m.key, m.old_key};
+        bool had = false, gone = false, shown = false;
+        for (size_t k = 0; k < 3; k++) {
+            if (!keys[k] || std::find(keys, keys + k, keys[k]) != keys + k)
+                continue;
+            struct stat st;
+            PathRec pr;
+            if (stat(lrc_ix_.path(keys[k]).c_str(), &st) == 0) {
+                if (!had && tag_snap_->path(m.track, pr)) {
+                    LrcSource src = lyrics_for(*tag_snap_, m.track, lrc_path(card_root_ + "/" + pr.path)).source;
+                    shown = src != LrcSource::Beside && src != LrcSource::Tag;
+                }
+                had = true;
+                gone = evict_key(lrc_ix_, FetchKind::Lyrics, keys[k], false) || gone;
+            }
+            tabs_.marks.drop(lk, keys[k], 0);
+        }
+        if (gone)
+            d.gone.push_back({m.id, shown});
+    }
+    m.kind = 0;
+}
+
+bool ArtService::tag_live()
+{
+    return tag_card_ && log_ && log_->card() == tag_card_ && !card_dir_.empty() && tabs_.on && !fetch_stopped() &&
+           !tabs_.read_only();
+}
+
+void ArtService::tag_drop()
+{
+    tag_work_.clear();
+    tag_cur_.clear();
+    tag_left_.clear();
+    tag_keys_.clear();
+    tag_snap_.reset();
+    tag_at_ = 0;
+    tag_gen_ = 0;
+    tag_card_ = 0;
+}
+
+void ArtService::tag_step(LrcDone& d)
+{
+    tag_take();
+    if (tag_at_ >= tag_work_.size())
+        return;
+    if (ix_due_)
+        ix_step();
+    if (!tag_live()) {
+        tag_drop();
+        return;
+    }
+    for (int64_t t0 = mono_ns(); tag_at_ < tag_work_.size() && mono_ns() - t0 < kWalkEveryNs; tag_at_++)
+        tag_one(tag_at_, d);
+    if (tag_at_ >= tag_work_.size()) {
+        tag_work_.clear();
+        tag_cur_.clear();
+        tag_left_.clear();
+        tag_snap_.reset();
+        tag_at_ = 0;
+    }
+    note_fill();
+}
+
+void ArtService::tag_now(uint64_t key, LrcDone& d)
+{
+    auto it = std::lower_bound(tag_left_.begin(), tag_left_.end(), std::make_pair(key, (uint32_t)0));
+    if (it == tag_left_.end() || it->first != key)
+        return;
+    if (ix_due_)
+        ix_step();
+    if (!tag_live()) {
+        tag_drop();
+        return;
+    }
+    for (; it != tag_left_.end() && it->first == key; ++it)
+        tag_one(it->second, d);
+    note_fill();
+}
+
+bool ArtService::tag_due(uint64_t key) const
+{
+    auto it = std::lower_bound(tag_left_.begin(), tag_left_.end(), std::make_pair(key, (uint32_t)0));
+    for (; it != tag_left_.end() && it->first == key; ++it)
+        if (tag_work_[it->second].kind)
+            return true;
+    return false;
+}
+
+void ArtService::tag_idle(const Snapshot* s, uint32_t t)
+{
+    LrcDone d;
+    d.kind = LrcJob::Probe;
+    if (s) {
+        tag_take();
+        if (!tag_left_.empty())
+            tag_now(track_store_key(*s, t), d);
+    } else {
+        tag_step(d);
+    }
+    if (d.gone.empty())
+        return;
+    std::lock_guard<std::mutex> l(mu_);
+    lrc_done_.push_back(std::move(d));
+}
+
+bool ArtService::tag_late(const LrcJob& j, uint64_t key)
+{
+    return tag_gen_ && j.snap && j.snap->gen() < tag_gen_ &&
+           std::binary_search(tag_keys_.begin(), tag_keys_.end(), key) && log_ && log_->card() == tag_card_;
 }
 
 void ArtService::wake_finds()
@@ -8713,6 +8932,7 @@ void ArtService::run()
         } else if (task == 21) {
             work_ns_ = 0;
             ix_step();
+            tag_idle();
         } else if (task == 22) {
             photo_finds();
             if (named_ok_ && !naming_)
@@ -8798,6 +9018,8 @@ void ArtService::run()
             }
             continue;
         }
+        if (rd.lrc && rd.snap)
+            tag_idle(rd.snap.get(), rd.track);
         FileRead fr;
         fr.path = std::move(rd.path);
         if (rd.lrc && rd.view) {

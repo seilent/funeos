@@ -362,6 +362,8 @@ void LinkServer::art_done(int64_t now)
         image_done(d, now);
     LrcDone ld;
     while (art_->take_lyrics(ld)) {
+        if (!ld.gone.empty())
+            lyrics_gone(ld, now);
         if (ld.fetch && fetch_done_) {
             fetch_done_(ld);
             if (ld.kind != LrcJob::PutIfAbsent)

@@ -887,8 +887,7 @@ int remove_locked(const std::string& why)
         return kFile;
     int dir = open(data.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     bool ok = dir >= 0 && rm_at(dir, "player.gone", ds.st_dev) && rm_at(dir, "player.new", ds.st_dev);
-    if (ok && (why == "user" || why == "rescue"))
-        ok = drop_sends();
+    bool drop = why == "user" || why == "rescue";
     if (ok && fstatat(dir, "player", &ss, AT_SYMLINK_NOFOLLOW) == 0) {
         if (S_ISDIR(ss.st_mode)) {
             ino_t ino = 0;
@@ -896,15 +895,18 @@ int remove_locked(const std::string& why)
             ok = sd >= 0 && rm_at(sd, "funeos", ds.st_dev) && sync(sd);
             if (sd >= 0)
                 close(sd);
+            ok = ok && (!drop || drop_sends());
             if (ok)
                 idle_hold("remove");
             ok = ok && renameat(dir, "player", dir, "player.gone") == 0 && sync(dir) &&
                  rm_at(dir, "player.gone", ds.st_dev);
         } else {
-            ok = unlinkat(dir, "player", 0) == 0;
+            ok = (!drop || drop_sends()) && unlinkat(dir, "player", 0) == 0;
         }
     } else if (ok && errno != ENOENT) {
         ok = false;
+    } else if (ok && drop) {
+        ok = drop_sends();
     }
     ok = ok && sync(dir);
     if (dir >= 0)

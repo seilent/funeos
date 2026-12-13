@@ -4409,7 +4409,8 @@ private:
     PressSlots home_items_;
     Scroll home_scroll_{ScrollKind::List, ScrollEdge::Lead};
     Velocity home_vel_;
-    bool home_drag_ = false, stream_ = false, books_item_ = false, started_ = false, bt_item_ = board::kBtCleared;
+    bool home_drag_ = false, stream_ = false, books_item_ = false, started_ = false, bt_item_ = board::kBtCleared,
+         apps_item_ = false;
     pos64 home_drawn_off_ = 0;
     fx touch_x_ = 0, touch_y_ = 0;
     int64_t touch_at_ = -1;

@@ -560,8 +560,6 @@ App::App(Fonts& fonts, TileCache& tiles)
         items_.push_back({"bluetooth", "not connected"});
     items_.push_back({"playlists", kListsNone});
     items_.push_back({"history", "recent new"});
-    if (board::kHasWifi && board::kSvcBoard != 0)
-        items_.push_back({"apps", apps_sub_.c_str()});
     items_.push_back({"settings", "output library display power"});
 }
 
@@ -5844,6 +5842,14 @@ void App::apps_open(const AppsRow& r, int64_t now)
 
 void App::apps_tick(int64_t now)
 {
+    bool apps = false;
+    for (const AppsRow& r : apps_m_.rows)
+        apps = apps || r.installed;
+    apps = apps && board::kHasWifi && board::kSvcBoard != 0;
+    if (apps != apps_item_ && !(started_ && (phase_ == Phase::HomeEnter || phase_ == Phase::HomeExit))) {
+        apps_item_ = apps;
+        home_item("apps", apps_sub_.c_str(), apps, now, "apps_tick");
+    }
     if (in_stack(PageId::Apps))
         apps_page_.prepare();
     else

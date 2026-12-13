@@ -12,6 +12,10 @@ R=$W/run
 C=/mnt/sd_0/.funeos
 B=${WALK_BIN:-}
 GL=${WALK_GL:-}
+HB=${WALK_BINMD5:-}
+HG=${WALK_GLMD5:-}
+BADC=${WALK_BADC:-$W-badcopy}
+BR=/data/local/tmp/a105-walk-badc.rec
 SIM=${WALK_SIM:-100}
 K=${WALK_KEYS:-1}
 RT=${WALK_ROUTE:-walk}
@@ -57,6 +61,12 @@ tripped=0
 stopfail=0
 saved=0
 keep=0
+copystuck=
+pstarted=0
+dend=0
+cinfo=
+srcaside=
+sinfo=
 tdown=0
 held=""
 wdn=0
@@ -82,6 +92,7 @@ cl1=
 say() {
     case $* in
     "WALK_STOP "*) VR="$VR stop" ;;
+    "WALK_BADCOPY "*) VR="$VR badcopy" ;;
     WALK_URGENT*) VR="$VR urgent" ;;
     WALK_LOCKED*) VR="$VR locked" ;;
     "WALK_GPU CHANGED"*) VR="$VR gpu" ;;
@@ -108,7 +119,7 @@ say() {
     echo "$(cut -d' ' -f1 /proc/uptime) $*"
 }
 
-rcmd() { echo "WALK_DIR=$W WALK_OWNER=$O WALK_ROUTE=$RT WALK_NOBT='$NOBT' sh $ME restore"; }
+rcmd() { echo "WALK_DIR=$W WALK_BADC=$BADC WALK_OWNER=$O WALK_ROUTE=$RT WALK_NOBT='$NOBT' sh $ME restore"; }
 
 verdict() {
     [ -s "$W/deadman.log" ] && grep -q "WALK_DEADMAN the walk" "$W/deadman.log" && VR="$VR deadman"
@@ -579,18 +590,26 @@ pending() {
     say "WALK_PENDING $pd: a cut walk's save, restored before this walk"
     say "WALK_PENDING files [$(cd "$pd/f" && find . -type f | sed 's|^\./||' | tr '\n' ' ')] absent [$(tr '\n' ' ' < "$pd/absent")] flags kept [$(tr '\n' ' ' < "$pd/dev")] made [$([ -s "$pd/madebin" ] && echo dev/funeos)$([ -s "$pd/madegl" ] && echo ' dev/funeos-gl')] gpu before [$(tr '\n' ';' < "$pd/gpu.before")]"
     pvr=$W/pending.vr
-    rm -f "${pvr:?}"
+    pcs=$W/pending.stuck
+    rm -f "${pvr:?}" "${pcs:?}"
+    pstarted=1
     (
         W=${pd%/save}
         S=$pd
         restore
         prc=$?
         echo "$VR" > "$pvr"
+        [ -z "$copystuck" ] || echo "$copystuck" > "$pcs"
         exit $prc
     )
     prc=$?
     [ -s "$pvr" ] && VR="$VR $(cat "$pvr")"
-    rm -f "${pvr:?}"
+    if [ -s "$pcs" ]; then
+        for pst in $(cat "$pcs"); do
+            [ -z "$(ls -d "$pst" 2> /dev/null)" ] || copy_stuck "$pst"
+        done
+    fi
+    rm -f "${pvr:?}" "${pcs:?}"
     [ $prc = 0 ] || { keep=1; say "WALK_STOP the pending restore of $pd did not finish, its save and the lock stay; run: WALK_DIR=${pd%/save} WALK_OWNER=$O WALK_NOBT='$NOBT' sh $ME restore"; exit 5; }
     [ ! -e "$pd" ] || { keep=1; say "WALK_STOP the pending restore left $pd, the lock stays; run: WALK_DIR=${pd%/save} WALK_OWNER=$O WALK_NOBT='$NOBT' sh $ME restore"; exit 5; }
     say "WALK_PENDING done: dev [$(ls "$V" 2> /dev/null | tr '\n' ' ')] $(gpu_state | tr '\n' ';')"
@@ -966,6 +985,196 @@ state_default() {
         printf '"status":"paused","queueRev":0,"volume":0,"headsetVolume":0}\n' >> "$D/state.json"
 }
 
+md5_ok() {
+    case $1 in
+    *[!0-9a-f]*) return 1 ;;
+    esac
+    [ ${#1} = 32 ]
+}
+
+src_check() {
+    sm=$(md5sum "$1" 2> /dev/null | cut -d' ' -f1)
+    [ "$sm" = "$2" ] && return 0
+    VR="$VR source-aside"
+    sf=$1
+    echo "$BADC" >> "$BR"
+    if (umask 077 && mkdir -p "$BADC") && chmod 700 "$BADC" && mv "$1" "$BADC/${1##*/}"; then
+        sf=$BADC/${1##*/}
+        say "WALK_BADCOPY $sf md5 ${sm:-none} host md5 $2 source $1 before the copy"
+    else
+        echo "$1" >> "$BR"
+        say "WALK_BADCOPY $1 md5 ${sm:-none} host md5 $2 source $1 before the copy, not moved"
+    fi
+    srcaside="${srcaside:+$srcaside }$sf"
+    sinfo="${sinfo:+$sinfo; }$sf md5 ${sm:-none}, host md5 $2"
+    say "WALK_STOP the source $1 reads md5 ${sm:-none}, not the host's $2: no copy, no start; the file $sf stays" \
+        "on the unit under the lock until it is pulled and removed"
+    return 1
+}
+
+aside_left() {
+    (echo "$BADC"; cat "$BR" 2> /dev/null) | sort -u | while read -r ad; do
+        if [ -d "$ad" ]; then
+            al=$(ls -A "$ad" 2> /dev/null | tr '\n' ' ')
+        else
+            al=$(ls -d "$ad" 2> /dev/null)
+        fi
+        [ -z "$al" ] || printf ' %s [%s]' "$ad" "${al% }"
+    done
+}
+
+aside_refuse() {
+    ak=$(aside_left)
+    [ -z "$ak" ] && return 0
+    say "WALK_STOP files from an earlier walk are left on the unit:$ak; pull them, then remove them under the" \
+        "lock, before any start"
+    return 1
+}
+
+aside_clear() {
+    [ -n "$(aside_left)" ] || rm -f "${BR:?}"
+}
+
+drop_caches() {
+    sync
+    { echo 3 > /proc/sys/vm/drop_caches; } 2> /dev/null ||
+        say "WALK_NOTE the write to /proc/sys/vm/drop_caches failed, the md5 may read from the cache"
+    return 0
+}
+
+copy_stuck() {
+    keep=1
+    case " $copystuck " in
+    *" $1 "*) cnew=0 ;;
+    *) cnew=1; copystuck="${copystuck:+$copystuck }$1" ;;
+    esac
+    VR="$VR copy-stuck"
+    case $1 in
+    */funeos-gl)
+        cmode=$(ls -ln "$1" 2> /dev/null | cut -d' ' -f1)
+        cstart="a launch sets the mode back to 750 root:gl and the player runs dev/funeos-gl whenever it exists,"
+        cstart="$cstart so a start would run it, do not start"
+        ;;
+    *)
+        chmod 600 "$1" 2> /dev/null
+        cmode=$(ls -ln "$1" 2> /dev/null | cut -d' ' -f1)
+        if [ "$cmode" = "-rw-------" ]; then
+            cstart="a start does not run it, the installed player starts"
+        else
+            cstart="a start would run it, do not start"
+        fi
+        ;;
+    esac
+    [ $cnew = 0 ] || cinfo="${cinfo:+$cinfo; }$1 mode ${cmode:-unread}, $cstart"
+    if pidof funeos > /dev/null; then
+        fstate="funeOS still runs"
+    else
+        fstate="funeOS stays stopped"
+    fi
+    say "WALK_STOP the copy $1 could not be removed and is left in dev/, mode ${cmode:-unread}: $cstart;" \
+        "no start of any kind, $fstate, the lock stays"
+}
+
+made_drop() {
+    [ -z "$copystuck" ] && [ -z "$(ls -d "$V/$2" 2> /dev/null)" ] && rm -f "${S:?}/$1"
+    return 0
+}
+
+wdt_close() {
+    wp=$(cat "$T/funeos-wdt.pid" 2> /dev/null)
+    [ -n "$wp" ] && [ "$(cat "/proc/$wp/comm" 2> /dev/null)" = funeos-wdt ] || return 3
+    wl=$(wc -c < "$G" 2> /dev/null || echo 0)
+    kill -TERM "$wp" 2> /dev/null
+    wi=0
+    while [ $wi -lt 25 ]; do
+        read -r wa wb ws wx 2> /dev/null < "/proc/$wp/stat" || break
+        [ "$ws" != Z ] || break
+        nap 200
+        wi=$((wi + 1))
+    done
+    [ $wi -lt 25 ] || return 1
+    wz=$(wc -c < "$G" 2> /dev/null || echo 0)
+    [ "$wz" -ge "$wl" ] || wl=0
+    ! tail -c +$((wl + 1)) "$G" 2> /dev/null | grep -aq 'funeos-wdt: magic close' || return 2
+    return 0
+}
+
+hold_reset() {
+    [ -z "$copystuck" ] || printf 'boots a stuck copy (%s)' "$copystuck"
+    [ -z "$copystuck" ] || [ -z "$srcaside" ] || printf ', and '
+    [ -z "$srcaside" ] || printf 'drops the lock while the moved source (%s) stays on the unit' "$srcaside"
+}
+
+hold_left() {
+    [ -z "$copystuck" ] || printf '%s stays in dev/, remove it by hand under the lock' "$copystuck"
+    [ -z "$copystuck" ] || [ -z "$srcaside" ] || printf '; '
+    [ -z "$srcaside" ] || printf 'the moved source %s stays, pull it and remove it under the lock' "$srcaside"
+}
+
+hold_wdt() {
+    wdt_close
+    case $? in
+    0)
+        if pidof funeos > /dev/null; then
+            say "WALK_NOTE the watchdog petter is closed with funeOS still running, no launcher feeds it after the" \
+                "init stop"
+        else
+            say "WALK_NOTE the watchdog petter is closed, the unit stays up with funeOS stopped"
+        fi
+        ;;
+    1)
+        urgent "the watchdog petter $wp did not close after the TERM: the unit resets about 70 s after the last feed" \
+            "and $(hold_reset)"
+        ;;
+    3)
+        say "WALK_NOTE no watchdog petter runs, so nothing was closed; $(hold_left) first"
+        ;;
+    *)
+        urgent "the watchdog petter $wp closed with a failed magic close write (funeos-wdt: magic close in $G): the" \
+            "watchdog stays armed, the unit resets within about 60 s and $(hold_reset)"
+        ;;
+    esac
+}
+
+copy_away() {
+    feed
+    if [ -n "$3" ] && [ -f "$3" ]; then
+        if cmp -s "$1" "$3"; then
+            cv=equal
+        else
+            cn=$(cmp -l "$1" "$3" 2> /dev/null | wc -l)
+            co=$(cmp -l "$1" "$3" 2> /dev/null | sed 8q | tr '\n' ';')
+            cv="differs $cn bytes [$co]"
+        fi
+    else
+        cv="no source"
+    fi
+    feed
+    say "WALK_BADCOPY $1 md5 $2 source ${3:-none} host md5 $4 cmp $cv"
+    rm -f "${1:?}"
+    [ -z "$(ls -d "$1" 2> /dev/null)" ] && return 0
+    copy_stuck "$1"
+    return 1
+}
+
+copy_check() {
+    drop_caches
+    cm=$(md5sum "$1" 2> /dev/null | cut -d' ' -f1)
+    [ -n "$cm" ] && [ "$cm" = "$(cat "$2" 2> /dev/null)" ] && return 0
+    copy_away "$1" "${cm:-none}" "$3" "$(cat "$2" 2> /dev/null)" || return 1
+    say "WALK_STOP the copy $1 reads md5 ${cm:-none}, not the host md5 $(cat "$2" 2> /dev/null): $4"
+    return 1
+}
+
+walk_copy() {
+    [ -s "$1" ] && [ -f "$V/$2" ] || return 0
+    if copy_check "$V/$2" "$1" "$3" "the walk ran on a binary whose copy reads wrong at its end"; then
+        rm -f "${V:?}/$2"
+        [ -z "$(ls -d "$V/$2" 2> /dev/null)" ] || copy_stuck "$V/$2"
+    fi
+    return 0
+}
+
 walk_flags() {
     nsq=0
     [ -e "$V/noscrob" ] && ! grep -Fqx noscrob "$S/dev" && nsq=1
@@ -973,13 +1182,8 @@ walk_flags() {
         grep -Fqx -e "$x" "$S/dev" || rm -f "${V:?}/$x"
     done
     [ $nsq = 1 ] && pidof funeos > /dev/null && kill -HUP $(pidof funeos)
-    if [ -s "$S/madebin" ] && [ -f "$V/funeos" ] && [ "$(md5sum "$V/funeos" | cut -d' ' -f1)" = "$(cat "$S/madebin")" ]; then
-        rm -f "${V:?}/funeos"
-    fi
-    if [ -s "$S/madegl" ] && [ -f "$V/funeos-gl" ] &&
-        [ "$(md5sum "$V/funeos-gl" | cut -d' ' -f1)" = "$(cat "$S/madegl")" ]; then
-        rm -f "${V:?}/funeos-gl"
-    fi
+    walk_copy "$S/madebin" funeos "$B"
+    walk_copy "$S/madegl" funeos-gl "$GL"
     [ -e "$S/nodev" ] && rmdir "$V" 2> /dev/null
     return 0
 }
@@ -1023,7 +1227,11 @@ volume0() {
 
 poweron_ok() {
     pwr='^[[:space:]]*(powerOn(Volume|Scale))[[:space:]]*=[[:space:]]*(.*[^[:space:]])[[:space:]]*$'
-    pwo=$(tr '\000\001-\011\013-\037' ' ' 2> /dev/null < "$1" | LC_ALL=C sed -n -E "s/$pwr/\1=\3/p")
+    pwt=$(tr '\000\001-\011\013-\037' ' ' 2> /dev/null < "$1") || {
+        say "WALK_STOP $1 cannot be read, powerOnVolume and powerOnScale are not known to be 0"
+        return 1
+    }
+    pwo=$(printf '%s\n' "$pwt" | LC_ALL=C sed -n -E "s/$pwr/\1=\3/p")
     while IFS= read -r pwl; do
         case ${pwl#*=} in
         *[!0]*)
@@ -1037,8 +1245,13 @@ EOF2
     return 0
 }
 
+ini_nl() {
+    [ -z "$(tail -c 1 "$1" 2> /dev/null)" ] || echo >> "$1"
+}
+
 setkey() {
     sed -i "/^${1%%=*}=/d" "$D/settings.ini" 2> /dev/null
+    ini_nl "$D/settings.ini"
     echo "$1" >> "$D/settings.ini"
 }
 
@@ -1091,6 +1304,7 @@ walk_keys() {
             return 1
         }
     done
+    ini_nl "$D/settings.ini"
     for k in $wkl; do
         sed -i "/^$k=/d" "$D/settings.ini" || return 1
         grep "^$k=" "$S/f/settings.ini" 2> /dev/null >> "$D/settings.ini"
@@ -1129,14 +1343,27 @@ restore() {
         urgent "funeos did not stop"
         snapshot
         walk_flags
-        rm -f "${S:?}/madebin" "${S:?}/madegl" "${S:?}/nodev"
+        made_drop madebin funeos
+        made_drop madegl funeos-gl
+        rm -f "${S:?}/nodev"
+        [ -z "$copystuck" ] || say "WALK_STOP stuck in dev/: $cinfo; the" \
+            "save and the lock stay, a rerun of the restore reads the copies again and holds while one is there"
         echo "$FL" | tr ' ' '\n' > "$S/dev"
         if pidof funeos > /dev/null; then
             urgent "state.json not zeroed, funeOS still runs"
         else
             volume0 || urgent "state.json did not read back volume and headsetVolume 0"
         fi
-        say "WALK_URGENT restore stop failed: the walk's dev binary, helper and flags are removed so a reset boots the image pair, state.json zeroed when no funeOS runs, nothing else copied; the save and the lock stay, the play logs in $S/f$([ -d "$S/token" ] && echo ", the companion token in $S/token")$([ -d "$S/scrob" ] && echo ", the scrobble login in $S/scrob") and the walk keys in settings.ini; after the reset run: $(rcmd)"
+        if [ -z "$copystuck" ]; then
+            rtext="the walk's dev binary, helper and flags are removed so a reset boots the image pair"
+        else
+            rtext="the walk's flags are removed and stuck in dev/: $cinfo"
+        fi
+        rtail="after the reset run: $(rcmd)"
+        [ -z "$copystuck" ] || rtail="remove $copystuck by hand under the lock, then run: $(rcmd)"
+        say "WALK_URGENT restore stop failed: $rtext, state.json zeroed when no funeOS runs, nothing else copied;" \
+            "the save and the lock stay, the play logs in $S/f$(kept_text) and the walk keys in settings.ini;" \
+            "$rtail"
         return 2
     fi
     if ! bt_down; then
@@ -1200,6 +1427,22 @@ restore() {
         ;;
     esac
     dmd5_cmp
+    if [ -n "$copystuck" ]; then
+        urgent "restore: $copystuck could not be removed, funeos stays stopped"
+        snapshot
+        echo ok > "$S/applied"
+        say "WALK_STOP restore: $copystuck could not be removed and stays in dev/: $cinfo; funeOS stays stopped," \
+            "save and lock stay$(kept_text); remove $copystuck by hand under the lock, then run: $(rcmd)"
+        return 1
+    fi
+    if [ -n "$srcaside" ]; then
+        urgent "restore: the source moved aside ($srcaside) is left on the unit, funeos stays stopped"
+        snapshot
+        echo ok > "$S/applied"
+        say "WALK_STOP restore: $sinfo stays on the unit, funeOS stays stopped, save and lock stay$(kept_text);" \
+            "pull $srcaside, then remove it under the lock, then run: $(rcmd)"
+        return 1
+    fi
     if ! volume0; then
         urgent "state.json did not read back volume and headsetVolume 0, funeos stays stopped"
         snapshot
@@ -1372,6 +1615,60 @@ walk_alive() {
     [ "$1" != $$ ] && [ -r "/proc/$1/cmdline" ] && tr '\0' ' ' < "/proc/$1/cmdline" | grep -q 'a105-walk\.sh'
 }
 
+pid_start() {
+    read -r pa pb pc pd pe pf pg ph pi pj pk pl pm pn po pp pq pr ps pt pu pv pw \
+        2> /dev/null < "/proc/$1/stat" || return 1
+    echo "$pv"
+}
+
+busy_gone() {
+    read -r bp bs 2> /dev/null < "$LK/busypid"
+    case $bp in
+    '')
+        [ ! -e "$LK/busy" ] || [ -e "$LK/held" ]
+        return $?
+        ;;
+    *[!0-9]*)
+        return 1
+        ;;
+    esac
+    if [ -z "$bs" ]; then
+        ! walk_alive "$bp"
+        return $?
+    fi
+    if [ "$(pid_start "$bp")" = "$bs" ] && walk_alive "$bp"; then
+        return 1
+    fi
+    return 0
+}
+
+rlock_take() {
+    rv="$$ $(pid_start $$)"
+    if [ -d "$LK/rlock" ] && [ ! -L "$LK/rlock" ]; then
+        return 1
+    fi
+    rm -f "${LK:?}/rlock.$$"
+    ln -s "$rv" "$LK/rlock.$$" 2> /dev/null || return 1
+    for rx in "$LK/rlock" "$LK"/rlock.*; do
+        [ -L "$rx" ] && [ "$rx" != "$LK/rlock.$$" ] || continue
+        ro=$(readlink "$rx" 2> /dev/null)
+        rp=${ro%% *}
+        rs=${ro#* }
+        case $rp in
+        '' | *[!0-9]*)
+            rm -f "${LK:?}/rlock.$$"
+            return 1
+            ;;
+        esac
+        if [ "$(pid_start "$rp")" = "$rs" ] && walk_alive "$rp"; then
+            rm -f "${LK:?}/rlock.$$"
+            return 1
+        fi
+        rm -f "${rx:?}"
+    done
+    return 0
+}
+
 take_lock() {
     shared=0
     mkdir "$LK" 2> /dev/null && return 0
@@ -1390,6 +1687,21 @@ take_lock() {
         echo WALKDONE
         return 75
     elif [ "$mode" = restore ] && [ "$lo" = "$O" ] && [ -z "$lp" ] && { [ -e "$LK/held" ] || [ -e "$LK/busy" ]; }; then
+        if ! rlock_take; then
+            if [ -d "$LK/rlock" ] && [ ! -L "$LK/rlock" ]; then
+                say "WALK_LOCK_HELD $LK/rlock is a directory an older restore left: remove it once no restore runs"
+            else
+                say "WALK_LOCK_HELD $O: another restore holds $LK/rlock"
+            fi
+            echo WALKDONE
+            return 75
+        fi
+        if ! busy_gone; then
+            rm -f "${LK:?}/rlock.$$"
+            say "WALK_LOCK_HELD $O: the walk ${bp:-with no recorded pid} marked $LK/busy and is not known to be gone"
+            echo WALKDONE
+            return 75
+        fi
         shared=1
         say "WALK_RESTORE in the shared lock $LK its walk held"
     else
@@ -1465,6 +1777,39 @@ crash_new() {
     say "WALK_CRASH ${nb:-0}${lb:+ $lb}"
 }
 
+launcher_state() {
+    lcp=$(cat "$T/funeos.launcher.lock/pid" 2> /dev/null)
+    case $lcp in
+    '' | *[!0-9]*)
+        echo none
+        return 0
+        ;;
+    esac
+    if [ ! -d "/proc/$lcp" ]; then
+        echo none
+        return 0
+    fi
+    if ! { [ -r "/proc/$lcp/cmdline" ] && tr '\0' ' ' < "/proc/$lcp/cmdline" | grep -q 'funeos\.sh $'; }; then
+        echo foreign
+        return 0
+    fi
+    lcw=$(cat "$T/funeos-wdt.pid" 2> /dev/null)
+    if [ -n "$lcw" ] && [ "$(cat "/proc/$lcw/comm" 2> /dev/null)" = funeos-wdt ]; then
+        echo countdown
+    else
+        echo deadend
+    fi
+    return 0
+}
+
+dend_for() {
+    case $1 in
+    none) ;;
+    foreign) dend=2 ;;
+    *) dend=1 ;;
+    esac
+}
+
 fin() {
     rc0=$?
     trap ':' INT TERM HUP
@@ -1511,9 +1856,55 @@ fin() {
         elif [ $keep = 1 ]; then
             hold_lock=1
         fi
+        [ -z "$srcaside" ] || hold_lock=1
         proof=0
         if [ $hold_lock = 0 ]; then
-            [ $saved = 0 ] || start_marks || proof=1
+            if [ $saved = 1 ] || [ "$mode" = restore ] || [ $pstarted = 1 ]; then
+                start_marks || proof=1
+            elif ! pidof funeos > /dev/null; then
+                proof=1
+                VR="$VR found-stopped"
+                for hcf in hang.log crash.log; do
+                    say "WALK_READ $D/$hcf last lines: $(tail -n 5 "$D/$hcf" 2> /dev/null | tr '\n' '|')"
+                done
+                fst=$(launcher_state)
+                lcn=$(cat "$T/funeos.launcher.lock/pid" 2> /dev/null)
+                if [ "$fst" = deadend ]; then
+                    nap 6000
+                    [ "$(launcher_state)" = deadend ] || fst=unclear
+                fi
+                dend_for "$fst"
+                if ! poweron_ok "$D/settings.ini"; then
+                    say "WALK_STOP funeOS was found stopped and settings.ini has powerOnVolume or powerOnScale above" \
+                        "0: it stays stopped and the lock held, the hold runs funeos.sh stop if the launcher is" \
+                        "proven and sets volume and headsetVolume to 0 in state.json; the owner sets the two to 0," \
+                        "starts funeOS, then runs: $(rcmd)"
+                elif [ "$fst" = none ]; then
+                    say "WALK_NOTE funeOS was found stopped, no launcher runs and the lock is this walk's: the walk" \
+                        "runs funeos.sh restart, as found"
+                    stop_at=$(up_s)
+                    if sh /usr/bin/funeos.sh restart < /dev/null 6>&- 8>&- && start_marks; then
+                        proof=0
+                    else
+                        VR="$VR restart"
+                        dend_for "$(launcher_state)"
+                        say "WALK_STOP funeOS did not come up after funeos.sh restart: the lock and funeOS stay held"
+                    fi
+                elif [ "$fst" = foreign ]; then
+                    say "WALK_STOP funeOS was found stopped and pid $lcn in the launcher lock is a live process" \
+                        "not shown to be the launcher: no stop and no signal go to it, the lock stays; the owner" \
+                        "reads the WALK_READ lines above, starts funeOS, then runs: $(rcmd)"
+                elif [ "$fst" = deadend ]; then
+                    say "WALK_STOP funeOS was found stopped with launcher $lcn alive and no watchdog petter in two" \
+                        "reads 6 s apart, a dead end hold: the walk runs funeos.sh stop detached and holds, the lock" \
+                        "stays; the owner reads the WALK_READ lines above, starts funeOS, then runs: $(rcmd)"
+                else
+                    say "WALK_STOP funeOS was found stopped with launcher $lcn alive: two reads do not agree on a" \
+                        "dead end hold, and none tells a recovery countdown from a start in progress; the walk runs" \
+                        "funeos.sh stop detached and holds, the lock stays; the owner reads the WALK_READ lines" \
+                        "above, starts funeOS, then runs: $(rcmd)"
+                fi
+            fi
             [ $proof = 1 ] || kernel_ok || proof=1
             if [ $proof = 1 ]; then
                 hold_lock=1
@@ -1524,19 +1915,38 @@ fin() {
             say "WALK_LOCKED $LK stays with owner $O while walk state is on the unit"
             [ $shared = 0 ] || echo "$O" > "$LK/held" || { say "WALK_LOCKED cannot mark $LK/held"; unmarked=1; }
         elif [ $shared = 1 ]; then
-            rm -f "$LK/busy" "$LK/held"
+            rm -f "$LK/busy" "$LK/busypid" "$LK/held"
         elif [ "$(cat "$LK/owner" 2> /dev/null)" = "$O" ] && [ "$(cat "$LK/pid" 2> /dev/null)" = $$ ]; then
             rm -rf "${LK:?}"
         fi
     fi
     [ -n "$ka" ] && say "WALK_LOG KEPT-ASIDE the cut walk's saved play logs are in $ka, the logs in $D were left as they are"
     if [ $hold_lock = 1 ]; then
-        if "$I" stop 6>&- 8>&-; then
-            say "WALK_HOLD funeos stopped and the lock kept for the owner:$VR"
-        elif fp=$(pidof funeos); then
-            urgent "funeos did not stop for the hold, pid $fp, the lock kept for the owner"
+        if [ $dend = 1 ]; then
+            ( setsid sh /usr/bin/funeos.sh stop < /dev/null > /dev/null 2>&1 6>&- 8>&- & )
+            di=0
+            while [ "$(launcher_state)" != none ] && [ $di -lt 20 ]; do
+                nap 1000
+                di=$((di + 1))
+            done
+            hs=0
+            [ "$(launcher_state)" = none ] || hs=1
+        elif [ $dend = 2 ]; then
+            hs=0
         else
-            say "WALK_HOLD the stop failed with funeos not running, the lock kept for the owner:$VR"
+            "$I" stop 6>&- 8>&-
+            hs=$?
+        fi
+        [ -z "$copystuck$srcaside" ] || hold_wdt
+        hct=${copystuck:+, stuck in dev/: $cinfo}
+        [ -z "$srcaside" ] || hct="$hct, source moved aside: pull $srcaside ($sinfo), then remove it under the lock,"
+        [ -z "$srcaside" ] || hct="$hct before any start"
+        if [ $hs = 0 ]; then
+            say "WALK_HOLD funeos stopped and the lock kept for the owner$hct:$VR"
+        elif fp=$(pidof funeos); then
+            urgent "funeos did not stop for the hold, pid $fp, the lock kept for the owner$hct"
+        else
+            say "WALK_HOLD the stop failed with funeos not running, the lock kept for the owner$hct:$VR"
         fi
         if pidof funeos > /dev/null; then
             urgent "state.json not zeroed, funeOS still runs"
@@ -4638,26 +5048,58 @@ if [ "$mode" = keeps ]; then
 fi
 wok=0
 case $W in
-*..*) ;;
+*..* | *[[:space:]]* | *//* | */./* | */. | */) ;;
 /data/local/tmp/?*) wok=1 ;;
 esac
-[ $wok = 1 ] || { say "WALK_STOP WALK_DIR $W is not under /data/local/tmp/"; echo WALKDONE; exit 2; }
+[ $wok = 1 ] || { say "WALK_STOP WALK_DIR $W is not a plain path under /data/local/tmp/"; echo WALKDONE; exit 2; }
 if [ "$mode" = deadman ]; then
     deadman "$2"
     exit 0
 fi
+bok=0
+case $BADC in
+*..* | *[[:space:]]* | *//* | */./* | */. | */) ;;
+/data/local/tmp/?*)
+    case "$BADC/" in
+    "$S/"* | "$W/"*) ;;
+    *) bok=1 ;;
+    esac
+    ;;
+esac
+[ $bok = 1 ] || {
+    say "WALK_STOP WALK_BADC $BADC is not a plain path under /data/local/tmp/ outside $W"
+    echo WALKDONE
+    exit 2
+}
+aside_refuse || { echo WALKDONE; exit 5; }
 take_lock || exit $?
 if [ $shared = 0 ]; then
     echo $$ > "$LK/pid"
     echo "$O" > "$LK/owner"
 else
-    echo "$O" > "$LK/busy" || { say "WALK_LOCKED cannot mark $LK/busy"; echo WALKDONE; exit 75; }
+    bpre=0
+    [ ! -e "$LK/busy" ] || bpre=1
+    echo "$O" > "$LK/busy" || {
+        rm -f "${LK:?}/rlock.$$"
+        say "WALK_LOCKED cannot mark $LK/busy"
+        echo WALKDONE
+        exit 75
+    }
+    echo "$$ $(pid_start $$)" > "$LK/busypid" || {
+        rm -f "${LK:?}/rlock.$$"
+        [ $bpre = 1 ] || rm -f "${LK:?}/busy"
+        say "WALK_LOCKED cannot mark $LK/busypid"
+        echo WALKDONE
+        exit 75
+    }
+    rm -f "${LK:?}/rlock.$$"
 fi
 own=1
 kt0=$(cat /proc/sys/kernel/tainted 2> /dev/null)
 kd0=$(dmesg 2> /dev/null | wc -l)
 trap fin EXIT
 trap 'exit 130' INT TERM HUP
+aside_clear
 mkdir -p "$W"
 rm -f "$W/nap.fifo"
 mkfifo "$W/nap.fifo" 2> /dev/null && command exec 6<> "$W/nap.fifo" && NAPFD=1
@@ -4770,6 +5212,14 @@ if [ "$PL" = real ]; then
 fi
 [ -z "$B" ] || [ -f "$B" ] || { say "WALK_STOP WALK_BIN $B is not a file"; exit 5; }
 [ -z "$B" ] || [ ! -e "$V/funeos" ] || { say "WALK_STOP WALK_BIN given and $V/funeos is already there"; exit 5; }
+[ -z "$B" ] || md5_ok "$HB" || {
+    say "WALK_STOP WALK_BINMD5 [$HB] is not 32 lowercase hex digits, the md5 of WALK_BIN"
+    exit 5
+}
+[ -z "$GL" ] || md5_ok "$HG" || {
+    say "WALK_STOP WALK_GLMD5 [$HG] is not 32 lowercase hex digits, the md5 of WALK_GL"
+    exit 5
+}
 [ -z "$GL" ] || [ -f "$GL" ] || { say "WALK_STOP WALK_GL $GL is not a file"; exit 5; }
 [ -z "$GL" ] || [ ! -e "$V/funeos-gl" ] || { say "WALK_STOP WALK_GL given and $V/funeos-gl is already there"; exit 5; }
 [ -z "$GL" ] || [ -n "$B" ] || { [ ! -e "$D/player" ] && [ ! -L "$D/player" ]; } || { say "WALK_STOP WALK_GL given without WALK_BIN and a player update is in $D/player, whose player runs only its own helper"; exit 5; }
@@ -4813,16 +5263,19 @@ if [ -n "$B" ] && [ $(($(up_s) - stop_at)) -gt 30 ]; then
     K=0
     B=""
 elif [ -n "$B" ]; then
-    md5sum "$B" | cut -d' ' -f1 > "$S/madebin"
+    src_check "$B" "$HB" || exit 5
+    echo "$HB" > "$S/madebin"
     feed
     cp "$B" "$V/funeos" && chown 0:0 "$V/funeos" && chmod 755 "$V/funeos" || {
         rm -f "${V:?}/funeos"
         say "WALK_STOP the copy of $B to $V/funeos failed"
         exit 5
     }
+    copy_check "$V/funeos" "$S/madebin" "$B" "no start" || exit 5
     feed
     if [ $(($(up_s) - stop_at)) -gt 30 ]; then
         rm -f "${V:?}/funeos"
+        [ -z "$(ls -d "$V/funeos" 2> /dev/null)" ] || { copy_stuck "$V/funeos"; exit 5; }
         say "WALK_NOTE $(($(up_s) - stop_at)) s since the stop after the copy, past 30 s: the copy is removed, image binary, keys off"
         K=0
         B=""
@@ -4832,16 +5285,19 @@ if [ -n "$GL" ] && [ $(($(up_s) - stop_at)) -gt 30 ]; then
     say "WALK_NOTE $(($(up_s) - stop_at)) s since the stop, no time for the helper install under the 35 s cap: image helper"
     GL=""
 elif [ -n "$GL" ]; then
-    md5sum "$GL" | cut -d' ' -f1 > "$S/madegl"
+    src_check "$GL" "$HG" || exit 5
+    echo "$HG" > "$S/madegl"
     feed
     cp "$GL" "$V/funeos-gl" && chown "0:$GID" "$V/funeos-gl" && chmod 750 "$V/funeos-gl" && gl_mode || {
         rm -f "${V:?}/funeos-gl"
         say "WALK_STOP the copy of $GL to $V/funeos-gl failed (root:gl 750)"
         exit 5
     }
+    copy_check "$V/funeos-gl" "$S/madegl" "$GL" "no start" || exit 5
     feed
     if [ $(($(up_s) - stop_at)) -gt 30 ]; then
         rm -f "${V:?}/funeos-gl"
+        [ -z "$(ls -d "$V/funeos-gl" 2> /dev/null)" ] || { copy_stuck "$V/funeos-gl"; exit 5; }
         say "WALK_NOTE $(($(up_s) - stop_at)) s since the stop after the helper copy, past 30 s: the copy is removed, image helper"
         GL=""
     fi
@@ -4883,7 +5339,15 @@ walk_settings
 gl0=$(logsize)
 il=$gl0
 xl=$gl0
-start_player || { say "WALK_STOP funeos not up after the start"; exit 5; }
+start_player || {
+    [ -z "$B" ] || say "WALK_NOTE the copy $V/funeos reads md5 $(md5sum "$V/funeos" 2> /dev/null | cut -d' ' -f1)" \
+        "after the failed start, the host md5 $(cat "$S/madebin" 2> /dev/null)"
+    [ -z "$GL" ] ||
+        say "WALK_NOTE the copy $V/funeos-gl reads md5 $(md5sum "$V/funeos-gl" 2> /dev/null | cut -d' ' -f1)" \
+            "after the failed start, the host md5 $(cat "$S/madegl" 2> /dev/null)"
+    say "WALK_STOP funeos not up after the start"
+    exit 5
+}
 for f in $LOGS; do
     [ -e "$D/$f" ] && md5sum "$D/$f" | sed "s| .*| $f|" >> "$S/freshmd5"
 done

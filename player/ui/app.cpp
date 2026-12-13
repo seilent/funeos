@@ -39,6 +39,11 @@
 #include "size.h"
 #include "steps.h"
 #include "switchwords.h"
+#if FD_WEB_HOOKS
+#include <dirent.h>
+
+#include "../web/srv/http.h"
+#endif
 
 namespace fd {
 
@@ -17035,11 +17040,87 @@ bool web_dev_file(const std::string& path, bool dir, std::string& why)
     return false;
 }
 
+bool web_dev_owned(const std::string& path, bool dir, mode_t& mode, std::string& why)
+{
+    struct stat st;
+    if (lstat(path.c_str(), &st) != 0)
+        why = path + ": " + strerror(errno);
+    else if (!S_ISDIR(st.st_mode) && (dir || !S_ISREG(st.st_mode)))
+        why = path + (dir ? " is not a directory" : " is neither a directory nor a regular file");
+    else if (st.st_uid != 0 || (st.st_mode & (S_IWGRP | S_IWOTH)))
+        why = path + " is not root owned or is group or world writable";
+    else {
+        mode = st.st_mode;
+        return true;
+    }
+    return false;
+}
+
+bool web_dev_tree(const std::string& dir, int& left, std::string& why)
+{
+    DIR* d = opendir(dir.c_str());
+    if (!d) {
+        why = dir + ": " + strerror(errno);
+        return false;
+    }
+    std::vector<std::string> names;
+    errno = 0;
+    for (dirent* e; (int)names.size() <= left && (e = readdir(d)); errno = 0)
+        if (strcmp(e->d_name, ".") && strcmp(e->d_name, ".."))
+            names.push_back(e->d_name);
+    int err = errno;
+    closedir(d);
+    if (err) {
+        why = dir + ": " + strerror(err);
+        return false;
+    }
+    for (const std::string& n : names) {
+        mode_t m = 0;
+        if (--left < 0) {
+            why = dir + " holds more entries than a web root can";
+            return false;
+        }
+        if (!web_dev_owned(dir + "/" + n, false, m, why) || (S_ISDIR(m) && !web_dev_tree(dir + "/" + n, left, why)))
+            return false;
+    }
+    return true;
+}
+
 }
 
 void web_dev_spawn(const std::string& dev, std::string& exe, std::string& root)
 {
     std::string why, e = dev + "/funeos-web", r = dev + "/webroot";
+    if (web_in_root(exe.c_str(), root.c_str())) {
+        std::string in = r + exe.substr(root.size()), d = dev;
+        struct stat st;
+        mode_t m = 0;
+        int left = 2 * web::kManifestRows + 2;
+        while (d.size() > 1 && d.back() == '/')
+            d.pop_back();
+        if (lstat(e.c_str(), &st) == 0)
+            fprintf(stderr, "funeos: web dev helper %s not used: the dev helper here is %s, %s\n", e.c_str(),
+                    in.c_str(), kWebHookMark);
+        if (!web_dev_file(r, true, why)) {
+            if (why != strerror(ENOENT))
+                fprintf(stderr, "funeos: web dev root %s not used: %s, %s\n", r.c_str(), why.c_str(), kWebHookMark);
+            return;
+        }
+        if (!web_dev_file(in, false, why)) {
+            if (why != strerror(ENOENT))
+                fprintf(stderr, "funeos: web dev helper %s not used: %s, %s\n", in.c_str(), why.c_str(), kWebHookMark);
+            return;
+        }
+        if (!web_dev_owned(d.substr(0, d.rfind('/')), true, m, why) || !web_dev_owned(d, true, m, why) ||
+            !web_dev_tree(r, left, why)) {
+            fprintf(stderr, "funeos: web dev root %s not used: %s, %s\n", r.c_str(), why.c_str(), kWebHookMark);
+            return;
+        }
+        exe = in;
+        root = r;
+        log_info("funeos: web helper %s root %s, %s\n", exe.c_str(), root.c_str(), kWebHookMark);
+        return;
+    }
     if (!web_dev_file(e, false, why)) {
         if (why != strerror(ENOENT))
             fprintf(stderr, "funeos: web dev helper %s not used: %s, %s\n", e.c_str(), why.c_str(), kWebHookMark);

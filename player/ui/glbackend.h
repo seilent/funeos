@@ -656,6 +656,15 @@ public:
     bool warm_owed(WarmBy by) const;
     bool warm_miss(uint16_t layer) const;
     int64_t rest_spent() const { return ahead_used_ - rest_up_; }
+    size_t held_bytes() const
+    {
+        size_t n = band_.held_bytes();
+        for (const PaintRec& r : paint_)
+            n += r.px.held_bytes() + mem::block(r.cov.capacity());
+        for (const Layer& l : scratch_)
+            n += l.held_bytes();
+        return n;
+    }
     GpuStats stats() const;
     bool pan_fill(int s, const MipView& v, int avail, int budget, Rect hole);
     bool pan_put(int s, const MipView& v, const Rect* rs, int n, bool both, Rect hole);

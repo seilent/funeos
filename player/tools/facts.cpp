@@ -388,7 +388,8 @@ std::string fmt(const board::MemBudget& v)
            ",ledger=" + fmt(v.ledger) + ",tiles=" + fmt(v.tiles) + ",glyphs=" + fmt(v.glyphs) + ",glyphs_scaled=" +
            fmt(v.glyphs_scaled) + ",search=" + fmt(v.search) + ",search_bytes=" + fmt(v.search_bytes) + ",read_ahead=" +
            fmt(v.read_ahead) + ",read_chunk=" + fmt(v.read_chunk) + ",prefetch=" + fmt(v.prefetch) + ",art_source=" +
-           fmt(v.art_source) + ",bt_art_source=" + fmt(v.bt_art_source) + ",ram_kb=" + fmt(v.ram_kb) + "}";
+           fmt(v.art_source) + ",bt_art_source=" + fmt(v.bt_art_source) + ",ram_kb=" + fmt(v.ram_kb) + ",copies=" +
+           fmt(v.copies) + "}";
 }
 
 template <class T> void trait(const char* key, const T& v)

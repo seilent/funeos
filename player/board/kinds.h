@@ -66,6 +66,7 @@ struct MemBudget {
     uint32_t read_ahead, read_chunk;
     size_t prefetch, art_source, bt_art_source;
     long ram_kb;
+    size_t copies = 0;
 };
 
 constexpr MemBudget ram_budget(MemBudget base, long cma_kb, long outside_kb)
@@ -80,7 +81,7 @@ constexpr MemBudget ram_budget(MemBudget base, long cma_kb, long outside_kb)
     m.glyphs_scaled = m.glyphs / 4;
     m.search_bytes = share(512);
     uint64_t sum = uint64_t(m.tiles) + m.glyphs + m.glyphs_scaled + m.search_bytes + m.art_source + m.bt_art_source +
-                   uint64_t(m.read_ahead) * 2 + uint64_t(outside_kb + base.gate_net_kb) * 1024;
+                   m.copies + uint64_t(m.read_ahead) * 2 + uint64_t(outside_kb + base.gate_net_kb) * 1024;
     m.gate_total_kb = long((sum + kMiB - 1) / kMiB * 1024);
     return m;
 }

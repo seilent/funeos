@@ -24,13 +24,15 @@ void ledger_read(const std::string& run, long anon, long swap)
         mem::g_anon = anon;
         mem::g_swap = swap;
         long net = mem::net_kb(anon, swap);
-        char b[256];
+        char b[384];
         int n = snprintf(b, sizeof b,
-                         "anon %ld swap %ld charge %zu net %ld decode %zu tiles %zu rings %zu static %zu\n", anon, swap,
-                         mem::charge() / 1024, net, mem::live(mem::Class::Decode) / 1024,
-                         mem::live(mem::Class::Tiles) / 1024, mem::live(mem::Class::Rings) / 1024,
-                         mem::statics() / 1024);
-        write_atomic(run + "/funeos.mem", b, (size_t)n);
+                         "anon %ld swap %ld charge %zu net %ld decode %zu tiles %zu rings %zu static %zu twins %zu "
+                         "pages %zu scratch %zu tileroom %zu\n",
+                         anon, swap, mem::charge() / 1024, net, mem::live(mem::Class::Decode) / 1024,
+                         mem::live(mem::Class::Tiles) / 1024, mem::rings() / 1024, mem::statics() / 1024,
+                         mem::copied(mem::Copy::Twins) / 1024, mem::copied(mem::Copy::Pages) / 1024,
+                         mem::copied(mem::Copy::Scratch) / 1024, mem::tile_room() / 1024);
+        write_atomic(run + "/funeos.mem", b, n > 0 ? (size_t)std::min(n, (int)sizeof b - 1) : 0);
         if (board::kMem.gate == board::GateMode::Total)
             mem::shadow(net, board::kMem.gate_net_kb);
     }

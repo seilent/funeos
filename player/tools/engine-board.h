@@ -4,6 +4,7 @@
 
 namespace fd::board {
 
+constexpr BackendKind kBackend = BackendKind::Cpu;
 constexpr bool kBtCleared = true;
 constexpr long kCmaKb = 0;
 constexpr int kCodecDsdMuteMs = 0;

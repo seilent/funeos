@@ -12,10 +12,13 @@
 
 namespace fd::mem {
 
-enum class Class : int { None, Decode, Tiles, Rings, Glyphs, Search };
+enum class Class : int { None, Decode, Tiles, Glyphs, Search };
 enum class Count : int { TileHits, TileMisses, PendingFrames, Bursts, BurstBytes, Kinds };
+enum class Copy : int { Twins, Pages, Scratch, Kinds };
 
 constexpr int kSlots = 32;
+constexpr bool kChargeCopies = board::kMem.ledger && board::kBackend == board::BackendKind::Gl;
+static_assert(kChargeCopies || board::kMem.copies == 0, "a copies reserve needs the copies charge");
 
 struct Slot {
     std::atomic<const void*> owner{nullptr};
@@ -26,8 +29,15 @@ struct Slot {
 inline Slot g_slots[kSlots] = {};
 inline std::atomic<size_t> g_counts[(int)Count::Kinds] = {};
 inline std::atomic<bool> g_pending{false};
+inline std::atomic<size_t> g_copies[(int)Copy::Kinds] = {};
+inline std::atomic<size_t> g_rings{0};
+inline std::atomic<size_t> g_tile_room{board::kMem.tiles};
 
 constexpr size_t pages(size_t n) { return (n + 4095) & ~(size_t)4095; }
+
+constexpr size_t kMallocMapBytes = 131052;
+
+constexpr size_t block(size_t n) { return n >= kMallocMapBytes ? pages(n + 20) : n; }
 
 inline Slot* find(const void* owner)
 {
@@ -96,7 +106,34 @@ inline bool over_cap()
 
 inline size_t statics() { return live(Class::Glyphs) + live(Class::Search); }
 
-inline size_t charge() { return live(Class::Decode) + live(Class::Tiles) + live(Class::Rings) + statics(); }
+inline void copies_set(size_t twins, size_t held, size_t scratch)
+{
+    g_copies[(int)Copy::Twins].store(twins, std::memory_order_relaxed);
+    g_copies[(int)Copy::Pages].store(held, std::memory_order_relaxed);
+    g_copies[(int)Copy::Scratch].store(scratch, std::memory_order_relaxed);
+}
+
+inline size_t copied(Copy k)
+{
+    if constexpr (kChargeCopies)
+        return g_copies[(int)k].load(std::memory_order_relaxed);
+    else
+        return 0;
+}
+
+inline size_t copies() { return copied(Copy::Twins) + copied(Copy::Pages) + copied(Copy::Scratch); }
+
+inline size_t rings() { return g_rings.load(std::memory_order_relaxed); }
+
+inline size_t tile_room()
+{
+    if constexpr (kChargeCopies)
+        return g_tile_room.load(std::memory_order_relaxed);
+    else
+        return board::kMem.tiles;
+}
+
+inline size_t charge() { return live(Class::Decode) + live(Class::Tiles) + rings() + statics() + copies(); }
 
 inline void count(Count k, size_t n = 1) { g_counts[(int)k].fetch_add(n, std::memory_order_relaxed); }
 
@@ -221,9 +258,9 @@ inline void start_line(const char* meminfo)
     long kb[2] = {-1, -1}, u = m.ram_kb - board::kCmaKb;
     meminfo_kbs(meminfo, keys, kb, board::kCmaKb > 0 ? 2 : 1);
     log_info("funeos: mem budget gate %s, total %ld kB, net %ld kB, tiles %zu, glyphs %zu and %zu, search %zu of %zu "
-             "bytes, prefetch %zu, ram %ld kB, MemTotal %ld kB\n",
+             "bytes, prefetch %zu, ram %ld kB, MemTotal %ld kB, copies reserve %zu bytes\n",
              m.gate == board::GateMode::Net ? "net" : "total", m.gate_total_kb, m.gate_net_kb, m.tiles, m.glyphs,
-             m.glyphs_scaled, m.search, m.search_bytes, m.prefetch, m.ram_kb, kb[0]);
+             m.glyphs_scaled, m.search, m.search_bytes, m.prefetch, m.ram_kb, kb[0], m.copies);
     if (board::kCmaKb <= 0) {
         if (kb[0] >= 0 && kb[0] < m.ram_kb)
             fprintf(stderr, "funeos: mem MemTotal %ld kB under the %ld kB this board is sized for\n", kb[0], m.ram_kb);
@@ -248,9 +285,11 @@ inline void line(uint32_t reads)
     if (anon < 0)
         return;
     log_info("funeos: mem anon %ld kB, swap %ld kB, net %ld kB, decode %zu kB, tiles %zu kB, rings %zu kB, static %zu "
-             "kB, tiles %llu hits %llu misses, pending frames %llu, prefetch %llu bursts %llu kB, reads %u\n",
-             anon, swap, net_kb(anon, swap), live(Class::Decode) / 1024, live(Class::Tiles) / 1024,
-             live(Class::Rings) / 1024, statics() / 1024, hits, misses, frames, bursts, burst_kb, reads);
+             "kB, tiles %llu hits %llu misses, pending frames %llu, prefetch %llu bursts %llu kB, reads %u, twins %zu "
+             "kB, pages %zu kB, scratch %zu kB, tile room %zu kB\n",
+             anon, swap, net_kb(anon, swap), live(Class::Decode) / 1024, live(Class::Tiles) / 1024, rings() / 1024,
+             statics() / 1024, hits, misses, frames, bursts, burst_kb, reads, copied(Copy::Twins) / 1024,
+             copied(Copy::Pages) / 1024, copied(Copy::Scratch) / 1024, tile_room() / 1024);
 }
 
 inline long gate_use(long anon_kb, long swap_kb, board::GateMode mode, long total_kb, long net_gate_kb, long* limit)

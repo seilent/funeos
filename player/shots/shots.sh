@@ -201,10 +201,17 @@ shot_list+=(vol:300:lines:marks vol:300:lines:markplain vol:300:lines:marklatin 
     settings:500:package:imagenone settings:500:package:quiet settings:500:about:news settings:500:about:package:news
     settings:500:news settings:500:news:16 settings:500:news:16:end settings:500:news:wide settings:500:package:longrun
     settings:500:package:notice settings:500:package:notice:turn settings:500:about:package:up)
-[[ $board == v1 ]] && shot_list+=(settings:500:package:prompt:navon settings:500:package:rows:bottom
-    settings:500:package:longrun:bottom settings:500:package:longrun:root settings:500:about:sysnews:navon)
+[[ $board == v1 ]] && shot_list+=(settings:500:package:prompt:navon settings:500:package:prompt3:navon
+    settings:500:package:rows:bottom settings:500:package:longrun:bottom settings:500:package:longrun:root
+    settings:500:about:sysnews:navon)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:package:prompt:turn settings:500:package:prompt16:back
     settings:500:package:record settings:500:fwpick settings:500:fwkeep settings:500:updated:2:long)
+[[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:package:imagelong settings:500:package:imageunsigned
+    settings:500:package:image3
+    settings:500:package:image:norescue:turn settings:500:package:image:norescue:turn2
+    settings:500:package:image:norescue:dragbody settings:500:package:image:norescue:dragnotes)
+[[ $board == v1 || $board == r1 ]] && for e in {0..20..2}; do shot_list+=("settings:500:package:devrow:$e"); done
+[[ $board == v1 ]] && shot_list+=(settings:500:package:imageunsigned:turn)
 [[ $board == a105 ]] && shot_list+=(settings:500:package settings:500:package:rows settings:500:package:rows:bottom
     settings:500:package:minor settings:500:package:empty settings:500:package:nocard settings:500:package:confirm
     settings:500:package:uptconfirm settings:500:package:uptpush settings:500:package:notice
@@ -221,6 +228,10 @@ shot_list+=(btnp:1000:noshuffle:norepeat btnp:1000:noshuffle btnp:1000:norepeat)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bookhome:full bookhome:full:off bookpage:1000:long:delsheet
     bookpage:1000:long:delfile bookpage:1000:long:delfile:ask bookpage:1000:long:delbook songdel:1000:long:unread
     bookkeys:1000:long:speed)
+[[ $board == v1 || $board == r1 ]] && shot_list+=(bookpage:1000:names:delfile:ask bookpage:1000:names:delfile:ask:turns
+    bookpage:1000:names:delfile:ask:he bookpage:1000:names:delfile:ask:cjk bookpage:1000:names:delfile:ask:ar
+    bookpage:1000:names:sheet:he bookpage:1000:names:sheet:cjk bookpage:1000:names:sheet:ar
+    bookpage:1000:names:delfile:ask:turnup bookpage:1000:kana bookpage:1000:kana:tag)
 [[ $board == v1 ]] && shot_list+=(album:2500:2:1)
 shot_list+=("${kb_list[@]}")
 accentoff_list=(settings:500:accent:accentoff settings:500:editkey:replaygain:1:accentoff hub:songs:9:play:accentoff
@@ -381,8 +392,9 @@ if [[ $board == a105 ]]; then
     shot_list=("${a105_shots[@]}")
 fi
 setup_list=(setup:500:offer setup:500:offer:0 setup:500:sheet setup:500:confirm setup:500:battery
-    setup:500:writing setup:500:formatting setup:500:restoring
-    setup:500:restarting setup:500:choice setup:500:android settings:500:restore settings:500:focus:restore
+    setup:500:writing setup:500:formatting setup:500:restoring setup:1500:flow setup:2500:flow:2 setup:3000:flowturn
+    setup:3000:flowturnend setup:500:restarting setup:500:choice setup:500:android settings:500:restore
+    settings:500:focus:restore
     settings:500:restore:confirm settings:500:restore:cancel settings:1200:pivot:power:sleepflag
     settings:1200:pivot:power:sleeplost settings:1200:pivot:power:sleepflag:sleeplost
     settings:500:focus:whenidle:sleepflag)
@@ -399,7 +411,8 @@ for e in {0..18}; do setup_list+=("setup:500:error:$e"); done
     nav:500:reboot:1 nav:500:reboot:2
     recovery:500:builtin recovery:500:builtinconfirm recovery:500:builtinwork
     recovery:500:builtindone recovery:500:builtinfail recovery:500:package
-    recovery:500:installconfirm recovery:500:logsconfirm recovery:500:installfailed recovery:500:logsdone recovery:500:logsfailed)
+    recovery:500:installconfirm recovery:500:logsconfirm recovery:500:installfailed recovery:500:logsdone recovery:500:logsfailed
+    recovery:1500:confirm:select recovery:1500:slotbconfirm:select recovery:1500:builtinconfirm:select)
 [[ $board == a105 ]] && for e in {4..17}; do shot_list+=("settings:500:updatefail:$e"); done
 
 rate_list=(settings:500:rate:44100:pcm settings:500:rate:352800:dop settings:500:rate:705600:dop settings:500:rate:384000:pcm
@@ -450,7 +463,7 @@ mirev_list=(mirev:800:push:fwd mirev:800:push:10 mirev:800:push:50 mirev:800:pus
 [[ $board == r1 ]] && shot_list+=("${rate_list[@]}")
 
 lymode_list=(lymode:1000:short lymode:1000:long lymode:1000:cjk lymode:1000:accent lymode:1000:before lymode:1000:none
-    lymode:1000:idtag lymode:1000:pending lymode:1000:plain)
+    lymode:1000:idtag lymode:1000:pending lymode:1000:plain lymode:1000:marks)
 lydim_list=(lydim:1000:short lydim:1000:plain lydim:1000:t10 lydim:40:enter lydim:40:leave lydim:1000:short:off
     lydim:1000:short:none lydim:1000:short:white lydim:1000:short:hi lydim:1000:long:hi)
 lyfade_list=(lyfade:150:back:100 lyfade:500:key:380)
@@ -546,7 +559,7 @@ for h in hub albums album albumlong artists artist artistsongs playlists node se
     sheetfail dlsheettrack dlsheetalbum dlsheetfailed dlsheetbelow dlsheetold dlremovesheet dlremoveall dltoast \
     dltoastsignedout dloffline dlopenhold signoutcard signoutswap signoutstopped signoutbroken clearing phonestart \
     phonestartsigning phonestartcode signoutflight signoutfailed playlistsdiv resetsheet resetask resetasklong \
-    setnologin; do
+    setnologin setwide; do
     browse_list+=("svcbrowse:500:$h")
 done
 [[ $board == v1 || $board == r1 ]] && shot_list+=("${browse_list[@]}")

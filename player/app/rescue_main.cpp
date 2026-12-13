@@ -204,7 +204,7 @@ FwImage shot_image(const char* name, const char* version, FwClass c, uint32_t se
     return m;
 }
 
-FwList shot_list(const std::string& tail, RescueView& v, FwRecord& k)
+FwList shot_list(const std::string& tail, RescueView& v, FwRecord& k, bool dev_name)
 {
     FwList L;
     L.record = tail != "norecord" && tail != "old";
@@ -217,7 +217,8 @@ FwList shot_list(const std::string& tail, RescueView& v, FwRecord& k)
                 shot_image("old/v1-v0.4.4.upt", "v0.4.4", FwClass::Signed, 4004, true, false, 'f'),
                 shot_image("test/v1-v0.6.0-12-g1a2b3c4.upt", "v0.6.0-12-g1a2b3c4", FwClass::Signed, 6000000, false,
                            true, '1'),
-                shot_image("dev/v1-dev.upt", "v0.7.0", FwClass::Unsigned, 7000000, false, false, '2')};
+                shot_image("dev/v1-dev.upt", dev_name ? "v0.7.0-1234-g1a2b3c4d5e6f-dirty" : "v0.7.0", FwClass::Unsigned,
+                           7000000, false, false, '2')};
         if (tail == "more")
             for (int i = 2; i < 8; i++)
                 imgs.push_back(shot_image(("fw/v1-v0.3." + std::to_string(i) + ".upt").c_str(),
@@ -272,15 +273,29 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         v.set_values.push_back({sp.key, rescueset_word(sp, sp.def)});
     std::string form = name, line;
     size_t plus = name.find('+');
-    std::string stem = name.substr(0, plus), state = plus == std::string::npos ? "" : name.substr(plus + 1);
-    const char* unread = state == "noseq" ? kSeqUnread : state == "nobuild" ? kBuildUnread : nullptr;
-    if (!state.empty() && !unread && state != "hue") {
-        fprintf(stderr, "funeos-rescue: shot %s names no image state\n", name.c_str());
-        return 2;
+    std::string stem = name.substr(0, plus);
+    const char* unread = nullptr;
+    bool dev_name = false, pick = false, tinted = false;
+    for (size_t at = plus; at != std::string::npos;) {
+        size_t next = name.find('+', at + 1);
+        std::string state = name.substr(at + 1, next == std::string::npos ? next : next - at - 1);
+        if (state == "noseq" || state == "nobuild") {
+            unread = state == "noseq" ? kSeqUnread : kBuildUnread;
+        } else if (state == "devname") {
+            dev_name = true;
+        } else if (state == "select") {
+            pick = true;
+        } else if (state == "hue") {
+            tinted = true;
+        } else {
+            fprintf(stderr, "funeos-rescue: shot %s names no image state\n", name.c_str());
+            return 2;
+        }
+        at = next;
     }
     int hue = 0;
     bool off = true;
-    accent_read(state == "hue" ? "accentHue=200\n" : "", hue, off);
+    accent_read(tinted ? "accentHue=200\n" : "", hue, off);
     set_accent_hue(hue);
     set_accent_off(off);
     size_t dash = stem.find('-');
@@ -361,15 +376,15 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                            : fwcase == "stockold"   ? "old"
                            : fwcase == "known"      ? ""
                                                     : tail;
-        fw = shot_list(list, v, krec);
+        fw = shot_list(list, v, krec, dev_name);
         if (unread)
             unread_rows(fw);
         if (!v.card_rw) {
             fw = FwList();
             v.k = RescueK::None;
         }
-        const char* want = fwcase == "update" || fwcase == "norecord" ? "v1-v0.6.0.upt"
-                           : fwcase == "older" || fwcase == "nocardfw" ? "old/v1-v0.4.4.upt"
+        const char* want = fwcase == "update" || fwcase == "norecord" || fwcase == "nocardfw" ? "v1-v0.6.0.upt"
+                           : fwcase == "older"                         ? "old/v1-v0.4.4.upt"
                            : fwcase == "test" || fwcase == "testnoid"  ? "test/v1-v0.6.0-12-g1a2b3c4.upt"
                            : fwcase == "unsigned" || fwcase == "unknownkey" ? "dev/v1-dev.upt"
                            : fwcase == "damaged"   ? "v1-v0.6.0.upt"
@@ -498,7 +513,10 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                      d, l, sub);
         page.toast(l, sub, 0);
     } else if (head == "powerdialog") {
-        page.open_list("power", {"screen off", "power off", "reboot"}, 0, 0);
+        std::vector<std::string> items = {"screen off", "power off", "reboot"};
+        for (int i = 4; tail == "many" && i <= 9; i++)
+            items.push_back("row " + std::to_string(i));
+        page.open_list("power", items, 0, 0);
     } else if (sheet) {
         for (int i = 0; i < (int)rows.size(); i++)
             if (rows[(size_t)i].id == std::string(sheet->key))
@@ -508,13 +526,23 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         int mark = rescue_sheet(*sheet, sheet->def, items, vals);
         page.open_values(sheet->title, items, mark, sheet->wrap, 0);
     }
-    for (int t = 0;; t = std::min(t + 16, 500)) {
-        if (page.animating(t) || t >= 500) {
+    int stop = 500, picked = -1;
+    for (int t = 0;; t = std::min(t + 16, stop)) {
+        if (pick && picked < 0 && t > 0 && page.confirm_open() && page.settled(t)) {
+            page.event({Ev::PowerTap, t}, t);
+            picked = t;
+            stop = t + 500;
+        }
+        if (page.animating(t) || t >= stop) {
             page.frame(t, p);
             p.flip();
         }
-        if (t >= 500)
+        if (t >= stop)
             break;
+    }
+    if (pick && picked < 0) {
+        fprintf(stderr, "funeos-rescue: shot %s has no settled ask to select\n", name.c_str());
+        return 1;
     }
     if (!write_png(path, p.screen())) {
         fprintf(stderr, "funeos-rescue: cannot write %s\n", path.c_str());

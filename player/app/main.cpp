@@ -257,6 +257,10 @@ std::vector<FwChange> shot_news(const std::string& m)
         return {};
     if (m == "wide")
         return {{"v0.5.0", {std::string(sig::kChangeText, 'W')}}};
+    if (m == "three")
+        return {{"v0.5.0",
+                 {"Library scans skip every folder that has not changed since the last scan of the card",
+                  "AUTO UPDATE installs them quietly"}}};
     std::vector<FwChange> out = {{"v0.5.0",
                                   {"Player updates without a full flash", "AUTO UPDATE installs them quietly",
                                    "WHAT'S NEW in Settings > system > ABOUT"}}};
@@ -1204,6 +1208,9 @@ std::vector<SvcView> shot_svc_views(const std::string& how, bool live)
     v.pivots = {{"favorites", "favorites"}, {"albums", "albums"}, {"artists", "artists"}, {"playlists", "playlists"},
                 {"search", "search"}};
     v.settings = {{"quality", "quality", {"max", "lossless", "high"}, 1}};
+    if (how == "setwide")
+        v.settings = {{"quality", "streaming quality on mobile data",
+                       {"max", "high efficiency lossless with spatial audio when the track has it", "high"}, 1}};
     bool dl = how.compare(0, 2, "dl") == 0 || how.compare(0, 7, "signout") == 0;
     v.download = dl;
     v.online = how != "dloffline" && how != "dlopenhold";
@@ -1959,6 +1966,12 @@ Lyrics shot_lyric(const std::string& how)
               "[00:04.00]น้ำค้างแข็งบนทุ่งหญ้าทุกคลื่นร้องเพลงอีกครั้งรอจนถึงยามเย็น\n"
               "[00:09.00]เราภูมิใจและชายฝั่งก็ใจดี\n"
               "[00:12.00]Every wave ทุกคลื่น sings once more ร้องเพลงอีกครั้ง\n";
+    else if (how == "marks")
+        lrc = "[00:00.00]น้ำค้างแข็งบนทุ่งหญ้า\n"
+              "[00:02.00]น้ำค้างแข็งบนทุ่งหญ้าทุกคลื่นร้องเพลงอีกครั้งรอจนถึงยามเย็น\n"
+              "[00:04.00]〇か\u3099き\u3099く\u3099け\u3099こ\u3099さ\u3099し\u3099す\u3099\n"
+              "[00:09.00]ทุกคลื่นร้องเพลงอีกครั้ง\n"
+              "[00:12.00]Mu\u0308hle am Ufer\n";
     else if (how == "before")
         lrc = "[01:00.00]Frost on the glade\n[01:04.00]Every wave sings once more\n[01:08.00]Hang on until the evening\n"
               "[01:12.00]Under a broad dome\n[01:16.00]We were proud and the shore was kind\n";
@@ -2936,20 +2949,29 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
     } else if (how == "chargewait" && sub == "unread") {
         show_charge_wait(page, -1, update_battery_min());
     } else {
-        fprintf(stderr, "funeos: recovery shot %s, want menu[:N], confirm, installconfirm, logsconfirm, "
+        fprintf(stderr, "funeos: recovery shot %s, want menu[:N], confirm[:select], installconfirm, logsconfirm, "
                         "installfailed[:WORD], logsdone, logsfailed[:WORD], crash, slotreset, restarting, checking, "
-                        "writing, battery, batterywriting, finished, failed, slotb[:N], slotbconfirm, menub, "
+                        "writing, battery, batterywriting, finished, failed, slotb[:N], slotbconfirm[:select], menub, "
                         "hold[:copy|:confirm], install[:confirm|:failed|:lowbattery|:card:N], installing, "
-                        "chargewait:unread, builtin, builtinconfirm, builtinwork, builtindone, builtinfail or "
+                        "chargewait:unread, builtin, builtinconfirm[:select], builtinwork, builtindone, builtinfail or "
                         "package\n",
                 how.c_str());
         return 2;
     }
+    bool pick = sub == "select";
     for (int t = 0;; t = std::min(t + kStep, end)) {
+        if (pick && t > 0 && page.confirm_open() && page.settled(t)) {
+            page.event({Ev::PowerTap, t}, t);
+            pick = false;
+        }
         if (page.animating(t) || t >= end)
             page.frame(t, p);
         if (t >= end)
             break;
+    }
+    if (pick) {
+        fprintf(stderr, "funeos: recovery shot %s: no settled ask to select by %d ms\n", screen.c_str(), end);
+        return 1;
     }
     if (!write_png(path, p.screen())) {
         fprintf(stderr, "funeos: cannot write %s\n", path.c_str());
@@ -3911,20 +3933,43 @@ int run_setup_shot(Fonts& fonts, const std::string& path, const std::string& scr
         end = std::max(end, 2200);
     } else if (how == "error" && arg >= 0 && arg < (int)(sizeof kSetupWhys / sizeof *kSetupWhys)) {
         page.error(kSetupWhys[arg], 0);
+    } else if (how == "flow" || how == "flowturn" || how == "flowturnend") {
+        std::string why;
+        for (const char* w : kSetupWhys)
+            why += (why.empty() ? "" : ", ") + std::string(w);
+        page.error(why, 0);
     } else {
         fprintf(stderr, "funeos: setup shot %s, want offer, sheet, confirm, battery, writing, formatting, restoring, "
-                        "restarting, choice, android or error:N\n",
+                        "restarting, choice, android, error:N, flow[:N], flowturn or flowturnend\n",
                 how.c_str());
         return 2;
     }
     Backend b;
     Frame fr;
     FrameHooks h;
+    int picks = how == "flow" ? std::max(arg, 1) : 0, done = 0, last = 0;
+    bool soon = how == "flowturnend", turn = how == "flowturn" || soon;
     for (int t = 0;; t = std::min(t + kStep, end)) {
+        if ((done < picks || turn) && t > last && page.confirm_open() && !page.animating(t)) {
+            page.event({turn ? Ev::Next : Ev::Play, t}, t);
+            done++;
+            last = t;
+            turn = turn && page.animating(t);
+            if (soon && !turn)
+                end = std::min(end, t + 500);
+        }
         if (page.animating(t) || t >= end)
             page.frame(t, fr, b, p, h);
         if (t >= end)
             break;
+    }
+    if (turn) {
+        fprintf(stderr, "funeos: setup shot %s: still turning after %d turns at %d ms\n", screen.c_str(), done, end);
+        return 1;
+    }
+    if (done < picks && (done == 0 || page.confirm_open())) {
+        fprintf(stderr, "funeos: setup shot %s: %d of %d selects by %d ms\n", screen.c_str(), done, picks, end);
+        return 1;
     }
     if (!write_png(path, p.screen())) {
         fprintf(stderr, "funeos: cannot write %s\n", path.c_str());
@@ -4265,18 +4310,18 @@ constexpr const char* kShotCardText = "Nothing playing";
 constexpr const char* kShotCardSub = "Pick something";
 constexpr const char* kShotCardLong = "A very long line that runs past two lines of the hero to show the ellipsis";
 
-bool shot_books(const std::string& root, const std::string& data, bool many)
+bool shot_books(const std::string& root, const std::string& data, bool many, bool book_names, bool kana)
 {
     set_books_on(true);
-    auto wav = [](const std::string& path, uint32_t rate) {
-        uint32_t n = rate * 2 * 40;
-        std::vector<uint8_t> b(44 + n);
+    auto wav = [](const std::string& path, uint32_t rate, const std::string& title = "") {
+        uint32_t n = rate * 2 * 40, sl = (uint32_t)title.size() + 1, list = title.empty() ? 0 : 20 + sl + (sl & 1);
+        std::vector<uint8_t> b(44 + n + list);
         auto put = [&](size_t at, uint32_t v, int bytes) {
             for (int i = 0; i < bytes; i++)
                 b[at + i] = (uint8_t)(v >> (8 * i));
         };
         memcpy(b.data(), "RIFF", 4);
-        put(4, 36 + n, 4);
+        put(4, 36 + n + list, 4);
         memcpy(b.data() + 8, "WAVEfmt ", 8);
         put(16, 16, 4);
         put(20, 1, 2);
@@ -4287,6 +4332,13 @@ bool shot_books(const std::string& root, const std::string& data, bool many)
         put(34, 16, 2);
         memcpy(b.data() + 36, "data", 4);
         put(40, n, 4);
+        if (list) {
+            memcpy(b.data() + 44 + n, "LIST", 4);
+            put(48 + n, list - 8, 4);
+            memcpy(b.data() + 52 + n, "INFOINAM", 8);
+            put(60 + n, sl, 4);
+            memcpy(b.data() + 64 + n, title.data(), title.size());
+        }
         return write_atomic(path, b.data(), b.size());
     };
     bool ok = true;
@@ -4301,6 +4353,28 @@ bool shot_books(const std::string& root, const std::string& data, bool many)
         ok = ok && mkdirs(dir);
         for (int i = 1; ok && i <= 6; i++)
             ok = wav(dir + "/0" + std::to_string(i) + ".wav", 8000);
+    }
+    if (book_names) {
+        std::string dir = root + "/Audiobooks/Names", n = dir + "/02";
+        const char* w[] = {"Frost", "on", "the", "glade", "every", "wave", "sings", "once", "more"};
+        const char* t[] = {"01 היינו גאים והחוף היה נדיב מתחת לכיפה רחבה",
+                           "03 水車小屋の炎が低くなるまで、僕らは雨の方へ踊り続けた",
+                           "04 كنا أعزة وكان الشط لطيفا تحت قبة رحبة جدا"};
+        for (size_t i = 0; n.size() < dir.size() + 252; i++)
+            n += std::string(" ") + w[i % 9];
+        n.resize(dir.size() + 252);
+        ok = ok && mkdirs(dir);
+        for (const char* c : t)
+            ok = ok && wav(dir + "/" + c + ".wav", 8000);
+        ok = ok && wav(dir + "/02.wav", 8000) && rename((dir + "/02.wav").c_str(), (n + ".wav").c_str()) == 0;
+    }
+    if (kana) {
+        const char* ja = "か\u3099っこうのカ\u3099イト\u3099";
+        const char* la = "Cafe\u0301 Ole\u0301";
+        std::string dir = root + "/Audiobooks/Kana", tags = root + "/Audiobooks/Kana Tags";
+        ok = ok && mkdirs(dir) && mkdirs(tags);
+        ok = ok && wav(dir + "/01 " + ja + ".wav", 8000) && wav(dir + "/02 " + la + ".wav", 8000);
+        ok = ok && wav(tags + "/01.wav", 8000, ja) && wav(tags + "/02.wav", 8000, la);
     }
     std::string long_dir = root + "/Audiobooks/" + kShotLongBook;
     ok = ok && mkdirs(long_dir);
@@ -4708,11 +4782,13 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
     bool keep_lib = (!nocard || target == "queue") && !empty_hub && !held_hub;
     bool boot = kind == "mount" && f.size() > 2 && f[2].compare(0, 4, "boot") == 0;
     bool many = kind == "bookpage" && f.size() > 2 && f[2] == "six";
+    bool book_names = kind == "bookpage" && f.size() > 2 && f[2] == "names";
+    bool book_kana = kind == "bookpage" && f.size() > 2 && f[2] == "kana";
     bool jump_books = kind == "jump" && f.size() > 2 && f[2] == "books";
     bool style_books = kind == "style" && f.size() > 1 && f[1] == "audiobooks";
     if ((kind == "bookkeys" || kind == "bookpage" || kind == "bookhist" || kind == "bookhome" || jump_books ||
          style_books) &&
-        !shot_books(dirs.root, dirs.data, many)) {
+        !shot_books(dirs.root, dirs.data, many, book_names, book_kana)) {
         fprintf(stderr, "funeos: shot %s: the books under %s not written or scanned\n", kind.c_str(),
                 dirs.root.c_str());
         return 1;
@@ -7382,6 +7458,16 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             }
             FwList fl;
             fw_packages(fl, pk);
+            if (m == "devrow") {
+                FwImage d;
+                int n = std::clamp(num(4, 0), 0, 21);
+                d.cls = FwClass::Signed;
+                d.test = d.running = d.id = true;
+                d.version = std::string("v0.6.0-textwrapdevbuildcheck").substr(0, 7 + (size_t)n);
+                d.name = d.path = std::string("test/") + board::kName + "-" + d.version + ".upt";
+                d.title = "fune " + fw_shown(d.version, d.build, d.name);
+                fl.rows.insert(fl.rows.begin(), d);
+            }
             bool notread = m == "notread" || m == "notreadtimed" || m == "notreadpkg" || m == "notreadboth" ||
                            m == "pkgtimed" || m == "cuttimed";
             if (notread || m == "notlisted" || m == "capped" || m == "cappedtimed" || m == "empty" || m == "record") {
@@ -7421,18 +7507,24 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 key(at + 300, Ev::KnobCw);
                 key(at + 420, Ev::KnobSelect);
                 at += 1400;
-            } else if (m == "prompt" || m == "prompt16" || m == "promptwide" || m == "image" || m == "imagenone") {
-                std::string v = f.size() > 4 ? f[4] : "";
+            } else if (m == "prompt" || m == "prompt16" || m == "prompt3" || m == "promptwide" || m == "image" ||
+                       m == "image3" || m == "imagenone" || m == "imagelong" || m == "imageunsigned") {
+                std::string v = f.size() > 4 ? f[4] : "", turns = f.size() > 5 ? f[5] : v;
                 acts.push_back({at, [&app, m, v](int t) {
                                     SysEvent e{SysEvent::PlFinished};
                                     e.pl.ok = true;
                                     FwImage& r = e.pl.img;
-                                    bool image = m == "image" || m == "imagenone";
+                                    bool image = m == "image" || m == "image3" || m == "imagenone" ||
+                                                 m == "imagelong" || m == "imageunsigned";
                                     e.pl.kind = image ? PlJob::Image : PlJob::Ready;
                                     r.package = !image;
-                                    r.version = image ? "v0.6.0" : m == "prompt16" ? "v0.5.17" : "v0.5.1.3";
+                                    r.version = m == "imagelong"       ? "v0.6.0-1234-g1a2b3c4d5e6f"
+                                                : m == "imageunsigned" ? "v0.7.0-1234-g1a2b3c4d5e6f"
+                                                : image                ? "v0.6.0"
+                                                : m == "prompt16"      ? "v0.5.17"
+                                                                       : "v0.5.1.3";
                                     r.seq = image ? 6000000 : m == "prompt16" ? 5017000 : 5001003;
-                                    r.cls = FwClass::Signed;
+                                    r.cls = m == "imageunsigned" ? FwClass::Unsigned : FwClass::Signed;
                                     r.id = r.root = r.cardfw = image;
                                     r.rescue = image && v != "norescue";
                                     r.older = image && v == "older";
@@ -7449,30 +7541,65 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                         e.pl.list.record = true;
                                         e.pl.list.rows = {k};
                                     }
-                                    std::string n = m == "prompt16"     ? "16"
-                                                    : m == "promptwide" ? "wide"
-                                                    : m == "imagenone"  ? ""
-                                                                        : "1";
+                                    std::string n = m == "prompt16"                   ? "16"
+                                                    : m == "prompt3" || m == "image3" ? "three"
+                                                    : m == "promptwide"               ? "wide"
+                                                    : m == "imagenone"                ? ""
+                                                                                      : "1";
                                     for (const FwChange& c : shot_news(n))
                                         for (const std::string& l : c.lines)
                                             r.changes += (m == "prompt16" ? c.version : r.version) + " " + l + "\n";
                                     app.sys_event(e, t);
                                 }});
                 at += 300;
-                if (v == "scrolled" || v == "back") {
+                if (turns == "scrolled" || turns == "back") {
                     key(at + 1000, Ev::KnobCw);
                     key(at + 1120, Ev::KnobCw);
                     key(at + 1240, Ev::KnobCw);
                     at += 1240;
                 }
-                if (v == "turn") {
+                if (turns == "turn") {
                     key(at + 1000, Ev::KnobCw);
                     at += 1000;
                 }
-                if (v == "back") {
+                if (turns == "turn2") {
+                    key(at + 1000, Ev::KnobCw);
+                    key(at + 1120, Ev::KnobCw);
+                    at += 1120;
+                }
+                if (turns == "back") {
                     key(at + 120, Ev::KnobCcw);
                     key(at + 240, Ev::KnobCcw);
                     at += 240;
+                }
+                if (turns == "dragbody" || turns == "dragnotes") {
+                    bool notes = turns == "dragnotes";
+                    acts.push_back({at + 1000, [&app, &broken, notes](int t) {
+                                        const Menu& mn = app.menu();
+                                        Rect r = mn.row_rect(0);
+                                        int y0 = r.y0, y1 = r.y1;
+                                        if (notes) {
+                                            y0 = y1 = -1;
+                                            for (int py = 0; py < kPortraitH; py++)
+                                                if (mn.notes_hit(fx_div(fx_int(py), ppu()))) {
+                                                    y0 = y0 < 0 ? py : y0;
+                                                    y1 = py + 1;
+                                                }
+                                        }
+                                        fx x = canvas_w() / 2, y = fx_div(fx_int((y0 + y1) / 2), ppu());
+                                        if (app.overlay() != Over::Dialog || y1 <= y0 || mn.notes_hit(y) != notes ||
+                                            (!notes && !mn.lead_hit(y))) {
+                                            fprintf(stderr, "funeos: shot: the ask has no %s to drag\n",
+                                                    notes ? "change lines" : "body");
+                                            broken = true;
+                                            return;
+                                        }
+                                        fx d = fx_div(fx_int(y1 - y0), ppu());
+                                        app.event({Ev::TouchDown, t, x, y}, t);
+                                        app.event({Ev::TouchMove, t + 16, x, y - d}, t + 16);
+                                        app.event({Ev::TouchUp, t + 32, x, y - d}, t + 32);
+                                    }});
+                    at += 1000;
                 }
             } else if (m == "notice") {
                 acts.push_back({at, [&shot_prefs](int t) {
@@ -10019,7 +10146,13 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             acts.push_back({end - 50, [toast_check](int) { toast_check("speed not changed"); }});
         }
     } else if (kind == "bookpage") {
-        const char* title = f.size() > 2 && f[2] == "long" ? kShotLongBook : many ? "Many" : "Tale";
+        bool kana_tags = book_kana && f.size() > 3 && f[3] == "tag";
+        const char* title = f.size() > 2 && f[2] == "long" ? kShotLongBook
+                          : many                           ? "Many"
+                          : book_names                     ? "Names"
+                          : kana_tags                      ? "Kana Tags"
+                          : book_kana                      ? "Kana"
+                                                           : "Tale";
         std::vector<uint32_t> chapters;
         uint32_t book = shot_book(snap.get(), title, chapters);
         if (book == kNone) {
@@ -10075,8 +10208,22 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             key(at + 200, Ev::KnobSelect);
         }
         bool sheet_del = flag("delsheet"), file_del = flag("delfile"), file_ask = file_del && flag("ask");
-        bool rows = flag("rows") || flag("last") || sheet_del || file_del;
+        bool sheet = flag("sheet"), file_turns = file_ask && flag("turns"), file_up = file_ask && flag("turnup");
+        bool rows = flag("rows") || flag("last") || sheet_del || file_del || sheet;
         int row = flag("last") ? (int)chapters.size() - 1 : 1;
+        if (book_names) {
+            const char* ch = flag("he") ? "1" : flag("cjk") ? "3" : flag("ar") ? "4" : "2";
+            std::string file = std::string("Audiobooks/Names/0") + ch + " ";
+            PathRec pr;
+            row = -1;
+            for (size_t i = 0; i < chapters.size() && row < 0; i++)
+                if (snap->path(chapters[i], pr) && pr.path.compare(0, file.size(), file) == 0)
+                    row = (int)i;
+            if (row < 0) {
+                fprintf(stderr, "funeos: shot bookpage: the book Names has no chapter %s\n", file.c_str());
+                return 1;
+            }
+        }
         int to = rows ? knob(at + 1300, row + 2) : book_del ? at + 800 : at + 200;
         end = to + num(1, 2500);
         if (sheet_del || file_del) {
@@ -10090,8 +10237,57 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             if (!file_ask)
                 acts.push_back({end - 50, [toast_check](int) { toast_check("file not deleted"); }});
         }
+        if (sheet) {
+            acts.push_back({to + 400, [&app](int t) { app.open_sheet(t); }});
+            end = to + 400 + num(1, 1000);
+        }
+        if (file_turns || file_up)
+            acts.push_back({to + 1800, [&app, &broken](int t) {
+                                int fi = app.menu().focus();
+                                if (app.overlay() != Over::Dialog || !app.menu().row_rect(fi).empty())
+                                    return;
+                                app.event({Ev::KnobCcw, t}, t);
+                                if (app.overlay() != Over::Dialog || app.menu().focus() != fi) {
+                                    fprintf(stderr, "funeos: shot: the turn that reveals the focus moved it\n");
+                                    broken = true;
+                                }
+                            }});
+        if (file_up) {
+            acts.push_back({to + 1920, [&app, &broken](int t) {
+                                const std::vector<std::string>& d = app.dialog_items();
+                                bool seen = app.overlay() == Over::Dialog;
+                                for (size_t i = 0; seen && i < d.size(); i++)
+                                    if (d[i] == kYes || d[i] == kNo)
+                                        seen = !app.menu().row_rect((int)i).empty();
+                                app.event({Ev::KnobCcw, t}, t);
+                                int fi = app.menu().focus();
+                                if (!seen || fi < 0 || fi >= (int)d.size() || d[(size_t)fi] != kYes) {
+                                    fprintf(stderr, "funeos: shot: the turn up %s\n",
+                                            seen ? "left the focus off yes" : "came with yes or no out of view");
+                                    broken = true;
+                                }
+                            }});
+            end = to + 1920 + num(1, 1000);
+        }
+        if (file_turns) {
+            const Ev turn[] = {Ev::KnobCcw, Ev::KnobCw, Ev::KnobCcw};
+            const char* want[] = {kYes, kNo, kYes};
+            for (int i = 0; i < 3; i++)
+                acts.push_back({to + 1920 + i * 120, [&app, &broken, k = turn[i], w = want[i]](int t) {
+                                    app.event({k, t}, t);
+                                    const std::vector<std::string>& d = app.dialog_items();
+                                    int fi = app.menu().focus();
+                                    if (app.overlay() != Over::Dialog || fi < 0 || fi >= (int)d.size() ||
+                                        d[(size_t)fi] != w) {
+                                        fprintf(stderr, "funeos: shot: the delete confirm has no focused %s\n", w);
+                                        broken = true;
+                                    }
+                                }});
+            acts.push_back({to + 2280, [&app](int t) { app.event({Ev::KnobCcw, t}, t); }});
+            end = to + 2280 + num(1, 1000);
+        }
         std::string left = chapters.empty() ? "" : "-" + format_time((int64_t)snap->track(chapters[0]).dur_ms - 12000);
-        acts.push_back({end - 100, [&app, &broken, book, rows, row, other, left, book_del, file_ask](int) {
+        acts.push_back({end - 100, [&app, &broken, book, rows, row, other, left, book_del, file_ask, sheet](int) {
                             ListView& l = app.album_page().pane();
                             Row spot;
                             if (rows && l.model() && l.model()->count() > 0)
@@ -10101,6 +10297,9 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                 broken = true;
                             } else if (file_ask && !app.delete_song_open()) {
                                 fprintf(stderr, "funeos: shot bookpage: the delete file confirm did not open\n");
+                                broken = true;
+                            } else if (sheet && app.overlay() != Over::Sheet) {
+                                fprintf(stderr, "funeos: shot bookpage: the chapter sheet did not open\n");
                                 broken = true;
                             } else if (!book_del && (app.top() != PageId::Album || app.album_page().album() != book)) {
                                 fprintf(stderr, "funeos: shot bookpage: the book page did not open\n");
@@ -13283,7 +13482,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                         "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump|jumpsearch:rest|down|held|tap|up|cancel|pan|capture|np[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings], t4n:MS, t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
                         "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:remove], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]], t12:MS[:close|edge], "
-                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast], np[:MS[:N[:ring1]]], fav:MS[:tap|off|card], bookkeys:MS[:slow|:long][:speed], bookpage:MS[:long|:six][:rows|:last|:delsheet|:delfile[:ask]|:delbook][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N[:pause|next|nextfade|nextlive|touchback|queue]], t9:MS[:N], "
+                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast], np[:MS[:N[:ring1]]], fav:MS[:tap|off|card], bookkeys:MS[:slow|:long][:speed], bookpage:MS[:long|:six|:names|:kana[:tag]][:rows|:last|:delsheet|:delfile[:ask[:turns|:turnup]]|:delbook|:sheet][:he|:cjk|:ar][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N[:pause|next|nextfade|nextlive|touchback|queue]], t9:MS[:N], "
                         "t8home:MS, t8artist:MS, npopen:MS[:home|hub|back|knob|lift|ring][:padright][:ring][:photo], play-open:MS:hub-row|album-row|artist-row|artist-ring|sheet|navshuffle[:late][:back][:song][:photo], qpnp:MS[:glyph|:glyphctl][:photo], t8qp:MS[:photo], "
                         "qptile:MS:new|pin|history[:late][:end|:part][:glyph|:glyphctl], qpknob:MS, qpknob2:MS, "
                         "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur][:home], "

@@ -66,7 +66,7 @@ trait kCodecSys ""
 trait kCodecPower ""
 trait kCodecGain ""
 trait kCodecHardMute ""
-trait kCodecLoader ""
+trait kCodecLoader "/etc/funeos/ownroot"
 trait kCtlMute "playback mute"
 trait kCodecSzcParam ""
 trait kCodecPcmMuteMs 0
@@ -74,8 +74,8 @@ trait kCodecRampMuteMs 0
 trait kCodecDsdMuteMs 0
 trait kPrepareAtWrite 0
 trait kCtlPort "output device"
-trait kCodecKernel ""
-trait kCodecTables {{"","",0}}
+trait kCodecKernel "Linux version 3.10.26 (slave@azslave50) (gcc version 4.8 (GCC) ) #1 SMP PREEMPT Fri Oct 20 16:00:34 JST 2017"
+trait kCodecTables {{"/run/funeos-codec/ov.tbl","/proc/icx_audio_cxd3778gf_data/ovt",84950},{"/system/usr/share/audio_dac/tc_1290.tbl","/proc/icx_audio_cxd3778gf_data/tct",2888}}
 trait kCtlFilter ""
 trait kCtlDop ""
 trait kCtlDre ""
@@ -140,7 +140,7 @@ trait kMixerStrict 1
 trait kMixerReadback 0
 trait kMuteByVolume 0
 trait kVolumeLaw Index
-trait kVolumeIndexDb2 {-255}
+trait kVolumeIndexDb2 {-255,-141,-139,-137,-135,-133,-131,-129,-127,-125,-123,-121,-119,-117,-115,-113,-111,-109,-107,-105,-103,-101,-99,-97,-96,-95,-94,-93,-92,-91,-90,-89,-88,-87,-86,-85,-84,-83,-82,-81,-80,-79,-78,-77,-76,-75,-74,-73,-72,-71,-70,-69,-68,-67,-66,-65,-64,-63,-62,-61,-60,-59,-58,-57,-56,-55,-54,-53,-52,-51,-50,-49,-48,-47,-46,-45,-44,-43,-42,-41,-40,-39,-38,-37,-36,-35,-34,-33,-32,-31,-30,-29,-28,-27,-26,-25,-24,-23,-22,-21,-20,-19,-18,-17,-16,-15,-14,-13,-12,-11,-10,-9,-8,-7,-6,-5,-4,-3,-2,-1,0}
 trait kVolumeCurve 1
 trait kVolumeFloorDb2 -141
 trait kEqCost {band=0.0096,pcm=0.0317,dsd={21.93,28.62,42.46,60.83},out={2.6,4.3,7.4,9.7,10.6},pipe={2.76,4.82,10,15.69,19.96},ldac=10.4,budget=60,phone=6.4}
@@ -266,7 +266,7 @@ trait kFatClusterCap 33554432
 trait kFormatK 0
 trait kMkfsExfat ""
 trait kUpdateKind None
-trait kUpdateFile ""
+trait kUpdateFile "a40.upg"
 trait kSignFile ""
 trait kUpdateOther ""
 trait kRecoveryNames {""}
@@ -283,7 +283,7 @@ trait kGlId 1030
 trait kSetupForm Format
 trait kGlLibDir "/system/lib"
 trait kGlLibs {"libMali_linux.so"}
-trait kGlVersion "32eea36260c279ba405a3a53934a9d99"
+trait kGlVersion "f511e72818abd7c12cbd22e60396e59a"
 trait kGlOom 0
 trait kGlAsBaseKb 131072
 trait kGlAsFloorKb 393216

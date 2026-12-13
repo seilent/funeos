@@ -1,0 +1,39 @@
+bootimg 2.bin dca444295067dc5f4e02b0a20e90983f
+system 6.bin 9e7453cc84fbf98badd85dc4d911a060
+config IKCONFIG eb1d90619b4fc6c1082d30ca5152d91e
+off CONFIG_NFC_CXD22XX
+banner Linux version 3.10.26 (slave@azslave50) (gcc version 4.8 (GCC) ) #1 SMP PREEMPT Fri Oct 20 16:00:34 JST 2017
+port ovt 84942
+port tct 2880
+module cxd3778gf_dnc_core.ko 4a383bfe572ea2f745ecd0201d5aaeab
+module gspca_main.ko 807b8ddaf889fe39d42cbb36d72118d6
+module icx_carddet.ko d023fe2169ebd6d8faace204ad79fec5
+module icx_nvp_emmc.ko 7db0f10caa7b33ac961e50f9db1f52b9
+module icx_usbconn.ko 160a5192484fb8d9ad60b597b1472e72
+module icx_usbscsi.ko bde4473e1f00bef7658d3e48ebfff02f
+module lcd.ko bed1cc587a3d6d122bebb07cf38c6b0a
+module mtk_stp_bt_soc.ko 4cdec02f69784b1533c3c58af06d1921
+module mtk_stp_wmt_soc.ko 121f411ce04c914d405e58a41750e588
+module mtk_wmt_detect.ko 0b3dc53e4095b4c4a5349948b440b1e9
+module radio-si4708icx.ko e1b8bd0880903f167de82006eae3ad5d
+module wm_key.ko ed1dc56ed50808859eb4124dff06a0b9
+rebuilt gspca_main.ko
+rebuilt lcd.ko
+rebuilt mtk_stp_bt_soc.ko
+differs mtk_stp_wmt_soc.ko
+differs mtk_wmt_detect.ko
+rebuilt icx_carddet.ko icx_carddet.tar.gz da297aa03a71e67c206050b01d192e3816284f16b077a001233a7ed35f6091eb
+rebuilt icx_usbconn.ko icx_usbconn.tar.gz a6f33fbaf027cf5a714809b9e97897047077acc7f579c94cd8aff724e212e9ff
+rebuilt wm_key.ko icx_key.tar.gz 477e7e8cdfab2694b1613f5c2456a64ad89ee16277d80f03a67a746ddf262eba
+load mtk_wmt_detect.ko S10_a30_early
+load mtk_stp_wmt_soc.ko wmt_loader
+load mtk_stp_bt_soc.ko wmt_loader
+load icx_nvp_emmc.ko S12_a30_mods
+load wm_key.ko S12_a30_mods
+load cxd3778gf_dnc_core.ko S12_a30_mods
+load icx_carddet.ko S12_a30_mods
+load icx_usbconn.ko S12_a30_mods
+load icx_usbscsi.ko S12_a30_mods
+load bluetooth.ko funeos-bt
+load rfcomm.ko funeos-bt
+load hci_vhci.ko funeos-bt

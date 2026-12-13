@@ -3,7 +3,7 @@ set -euo pipefail
 umask 022
 
 b=${BOARD:-a30}
-[[ $b == a30 || $b == a50 ]] || { echo "fw-$b: build/a30/fw.sh builds the a30 and a50 images only" >&2; exit 2; }
+[[ $b == a30 || $b == a40 || $b == a50 ]] || { echo "fw-$b: build/a30/fw.sh builds the a30, a40 and a50 images only" >&2; exit 2; }
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 recipe=$repo/build/a30/image.conf
 . "$repo/build/lib/image.sh"
@@ -27,6 +27,12 @@ case $b in
         kpins=$here/kmod/stock.txt
         magic=FNA030U1 kern=zx300-2.02 tee=zx300-2.02 sony=a30-1.20
         ups=(a50-1.02 zx300-2.02 a30-1.20)
+        ;;
+    a40)
+        km=${FUNEOS_A40_KERNEL_OUT:-$repo-a40-kernel-out}
+        kpins=$here/kmod/stock-a40.txt
+        magic=FNA040U1 kern=a40-1.10 tee=a40-1.10 sony=a40-1.10
+        ups=(a40-1.10)
         ;;
     a50)
         km=${FUNEOS_A50_KERNEL_OUT:-$repo-a50-kernel-out}
@@ -53,11 +59,11 @@ usage: build/a30/fw.sh unpack
        build/a30/fw.sh info [IMG]
        build/a30/fw.sh imglist
        build/a30/fw.sh seq UPG
-BOARD a30 (default) or a50. Stock: \$FUNEOS_WORK/sony-a30/ (the mirror's link to \$FUNEOS_STOCK_WORK/sony-a30/), Sony's
+BOARD a30 (default), a40 or a50. Stock: \$FUNEOS_WORK/sony-a30/ (the mirror's link to \$FUNEOS_STOCK_WORK/sony-a30/), Sony's
 public updates by the sha256 of build/a30/stock.txt; unpack writes \$FUNEOS_WORK/a30-sony/. kmod builds the Bluetooth
-modules, and on the a30 the Wi-Fi modules, from the unpacked parts of the board's kernel (ZX300 2.02 for the a30, A50
-1.02 for the a50) into \$FUNEOS_A30_KERNEL_OUT or \$FUNEOS_A50_KERNEL_OUT (build/a30/kmod/build.sh, pinned by
-build/a30/kmod/stock.txt or stock-a50.txt), with Sony's modules beside them. rootfs packs system.img: our own rootfs,
+modules, and on the a30 the Wi-Fi modules, from the unpacked parts of the board's kernel (ZX300 2.02 for the a30, A40 1.10 for the a40, A50
+1.02 for the a50) into \$FUNEOS_A30_KERNEL_OUT, \$FUNEOS_A40_KERNEL_OUT or \$FUNEOS_A50_KERNEL_OUT (build/a30/kmod/build.sh, pinned by
+build/a30/kmod/stock.txt, stock-a40.txt or stock-a50.txt), with Sony's modules beside them. rootfs packs system.img: our own rootfs,
 ext4 with no journal over the android partition less its last 4096 bytes, which hold the stamp funeos-system <UUID>
 <blocks>, with the board's stock files of build/a30/stockfiles.txt at their image paths, on the a30 the Wi-Fi modules
 beside the Wi-Fi helper in usr/libexec/funeos-wifi, and the Bluetooth modules once the board's kBtCleared is 1. pack
@@ -69,7 +75,7 @@ the flag, all skips it, and info prints the build's build.txt and verified.txt. 
 and \$FUNEOS_WORK/out/<board>.upg. \$FUNEOS_A30_PREV names the previous release's <board>.upg, whose heads the new
 heads extend; a build of a seq above 0 needs it, or \$FUNEOS_A30_FIRST set to its version for the first release. all
 runs unpack, kmod, rootfs, pack, upt and verify. imglist prints the path of each file an image compare reads,
-relative to \$FUNEOS_WORK. seq UPG prints the seq an a30.upg or a50.upg carries, 0 included, which
+relative to \$FUNEOS_WORK. seq UPG prints the seq an a30.upg, a40.upg or a50.upg carries, 0 included, which
 build/sign/fw-sign.sh holds to the tag's.
 EOF
     exit 2

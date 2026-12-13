@@ -6,12 +6,13 @@ btmods=(bluetooth.ko rfcomm.ko hci_vhci.ko)
 wifimods=(compat.ko cfg80211.ko mtk_wmt_wifi_soc.ko wlan_mt.ko)
 package wifi || wifimods=()
 mapfile -t oots < <(awk '$1 == "rebuilt" && NF == 4 {print $2}' "$kpins")
-guarded=(optproc_for_boot.sh optproc_for_boot_1291.sh optproc_for_updater.sh optproc_for_updater_1291.sh
+guarded=(optproc_for_boot.sh optproc_for_boot_1288.sh optproc_for_boot_1290.sh optproc_for_boot_1291.sh
+    optproc_for_updater.sh optproc_for_updater_1288.sh optproc_for_updater_1290.sh optproc_for_updater_1291.sh
     sony_tovis_updater.sh cxd3778gf_ucom_fwupdate.sh cxd3778gf_ucom_fwerase.sh nfc_cxd225x_updater.sh)
 blobs=('Sony_Tovis_*.bin' cxd3778gf_ucom_fw_00_16.bin cxd225x_firmware.bin cxd225x_config.txt)
 
 a30_stockfiles() {
-    awk -v b="$b" 'NF == 3 || $4 == b {print $1, $2, $3}' "$stockfiles"
+    awk -v b="$b" '(NF == 3 && b != "a40") || $4 == b {print $1, $2, $3}' "$stockfiles"
 }
 
 a30_pin() {
@@ -248,8 +249,8 @@ hook_kernel() {
             [[ $(cut -d' ' -f1 "$km/stock/.src" 2> /dev/null) == $(md5sum < "$kpins" | cut -c1-32) ]] ||
                 die "the kmod stock stage did not run on this $kp, run BOARD=$b build/a30/fw.sh kmod"
             [[ -f $stockfiles ]] || die "no $stockfiles"
-            n=$(awk '!(NF == 3 || (NF == 4 && ($4 == "a30" || $4 == "a50"))) {print NR; exit}' "$stockfiles")
-            [[ -z $n ]] || die "build/a30/stockfiles.txt line $n, want PATH SOURCE SHA256 or PATH link TARGET, and a30 or a50 on a one board row"
+            n=$(awk '!(NF == 3 || (NF == 4 && ($4 == "a30" || $4 == "a40" || $4 == "a50"))) {print NR; exit}' "$stockfiles")
+            [[ -z $n ]] || die "build/a30/stockfiles.txt line $n, want PATH SOURCE SHA256 or PATH link TARGET, and a30, a40 or a50 on a one board row"
             while read -r n m; do
                 [[ -n $n ]] || continue
                 [[ $n =~ ^[a-z][A-Za-z0-9._/+-]*$ && $n != */ && $n != *//* && $n != *..* ]] ||
@@ -557,14 +558,15 @@ hook_verify_extra() {
         cz=$("$repo/build/lib/trait.sh" "$b" kCodecPorts | tr ',' '\n' | sed -n 's/^ovt://p')
         [[ $cz =~ ^[0-9]+$ ]] || die "no ovt size in the kCodecPorts of $b"
         cs=$t/rn/etc/init.d/S12_a30_mods
+        ! package a40region || cs=$t/rn/etc/init.d/S12_a40_region
         grep -qF "\"\$r$ct\"" "$cs" ||
-            die "etc/init.d/S12_a30_mods in the image makes no $ct, the ovt table of kCodecTables"
+            die "etc/init.d/${cs##*/} in the image makes no $ct, the ovt table of kCodecTables"
         ch=$({ grep -o 't=/system/usr/share/audio_dac/[A-Za-z0-9_.]*\.tbl' "$cs" || true; } | cut -c3- |
             LC_ALL=C sort -u)
-        [[ -n $ch ]] || die "etc/init.d/S12_a30_mods in the image names no link target for $ct"
+        [[ -n $ch ]] || die "etc/init.d/${cs##*/} in the image names no link target for $ct"
         for p in $ch; do
             [[ -f $t/rn$p && ! -L $t/rn$p && $(stat -c %s "$t/rn$p") == "$cz" ]] ||
-                die "$p, a target of the $ct link S12_a30_mods makes, is not a regular file of $cz bytes in the image"
+                die "$p, a target of the $ct link ${cs##*/} makes, is not a regular file of $cz bytes in the image"
         done
         cm=" $(paste -sd, <<< "$ch" | sed 's/,/, /g') at $cz bytes as the $ct targets,"
     fi

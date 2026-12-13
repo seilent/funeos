@@ -282,6 +282,7 @@ fi
     echo "gpl $gpl_sha"
     echo "stock bootimg $(pin bootimg) system $(pin system) config $(pin config)"
     echo "config $(md5sum < "$out/config" | cut -c1-32)"
+    awk '$1 == "off" {print "off", $2}' "$pins"
     sed 's/^/delta /' "$out/config-delta.txt"
     for f in "$out"/modules/*.ko; do
         echo "module ${f##*/} $(stat -c %s "$f") $(md5sum < "$f" | cut -c1-32)"
@@ -290,6 +291,7 @@ fi
         echo "oot ${f##*/} $(stat -c %s "$f") $(md5sum < "$f" | cut -c1-32)" \
             "$(cmp -s "$f" "$st/modules/${f##*/}" && echo "equal to Sony's" || echo "differs from Sony's")"
     done
+    awk '$1 == "differs" {print "differs", $2}' "$pins"
     sed -n 's/^check: //p' "$out/check.txt"
     if [[ $stage == wifi ]]; then
         echo "wifi bp.config $(md5sum < "$wo/bp.config" | cut -c1-32)"

@@ -26,9 +26,20 @@ fi
 cd "$src"
 MK=(make ARCH=arm CROSS_COMPILE=arm-eabi- "HOSTCC=gcc -fcommon" LOCALVERSION=)
 
-syms=$(sed -nE 's/^(# )?(CONFIG_[A-Za-z0-9_]+)[= ].*/\2/p' "$a/bt.config" | paste -sd'|')
+frag=$o/frag.config
+cp "$a/bt.config" "$frag"
+while IFS= read -r l; do
+    [[ $l =~ ^[[:space:]]*off([[:space:]]|$) ]] || continue
+    [[ $l =~ ^off\ (CONFIG_[A-Za-z0-9_]+)$ ]] ||
+        { echo "kernel: ${pins##*/} row '$l', want 'off CONFIG_NAME'" >&2; exit 1; }
+    k=${BASH_REMATCH[1]}
+    ! grep -q -E "^$k=" "$o/stock/config" ||
+        { echo "kernel: ${pins##*/} row '$l' turns off $k, which the stock config sets" >&2; exit 1; }
+    echo "# $k is not set" >> "$frag"
+done < "$pins"
+syms=$(sed -nE 's/^(# )?(CONFIG_[A-Za-z0-9_]+)[= ].*/\2/p' "$frag" | paste -sd'|')
 grep -v -E "^(# )?($syms)[= ]" "$o/stock/config" > .config
-cat "$a/bt.config" >> .config
+cat "$frag" >> .config
 "${MK[@]}" olddefconfig > /dev/null
 cp .config "$o/config"
 awk '
@@ -68,7 +79,7 @@ END {
             bad = 1
     }
     exit bad
-}' "$a/bt.config" "$o/stock/config" .config > "$o/config-delta.txt" ||
+}' "$frag" "$o/stock/config" .config > "$o/config-delta.txt" ||
     { cat "$o/config-delta.txt"; echo "kernel: the config moved or set an option outside CONFIG_BT_" >&2; exit 1; }
 echo "kernel: config: the stock config with bt.config, $(grep -c '^added ' "$o/config-delta.txt") options added" \
     "($(grep -c '^added .*=[^n]' "$o/config-delta.txt" || true) set), none moved"
@@ -81,10 +92,17 @@ for m in "${ours[@]}"; do
     [[ -f $m ]] || { echo "kernel: no $m" >&2; exit 1; }
     arm-eabi-strip --strip-debug -o "$o/modules/${m##*/}" "$m"
 done
+declare -A differs=()
+while IFS= read -r l; do
+    [[ $l =~ ^[[:space:]]*differs([[:space:]]|$) ]] || continue
+    [[ $l =~ ^differs\ ([A-Za-z0-9_-]+\.ko)$ ]] ||
+        { echo "kernel: ${pins##*/} row '$l', want 'differs NAME.ko'" >&2; exit 1; }
+    differs[${BASH_REMATCH[1]}]=1
+done < "$pins"
 n=0
 while read -r m; do
     m=${m#kernel/}
-    [[ -f $o/stock/modules/${m##*/} ]] || continue
+    [[ -f $o/stock/modules/${m##*/} && -z ${differs[${m##*/}]:-} ]] || continue
     arm-eabi-strip --strip-debug -o "$o/rebuilt/${m##*/}" "$m"
     n=$((n + 1))
 done < modules.order

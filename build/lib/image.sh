@@ -87,7 +87,7 @@ elif [[ $kind == stage ]]; then
     read -r -a packages <<< "$(conf packages)"
     read -r -a accts <<< "$(conf accounts)"
     for a in "${packages[@]}"; do
-        [[ " mtp web wifi bt ca svc " == *" $a "* ]] || die "$recipe names package $a, want mtp, web, wifi, bt, ca or svc"
+        [[ " mtp web wifi bt ca svc a40region " == *" $a "* ]] || die "$recipe names package $a, want mtp, web, wifi, bt, ca, svc or a40region"
     done
 else
     die "$recipe base is not stock or stage"

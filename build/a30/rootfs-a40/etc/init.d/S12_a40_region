@@ -1,0 +1,33 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+
+say() {
+    echo "funeos-s12: $*" 2> /dev/null >> "$r/dev/kmsg"
+    [ ! -e "$r/dev/pmsg0" ] || echo "funeos-s12: $*" 2> /dev/null >> "$r/dev/pmsg0"
+}
+
+region() {
+    local m c t=/system/usr/share/audio_dac/ov_1290.tbl
+    IFS=, read -r m c < "$r/proc/icx_nvp" || return 1
+    case $m in
+        '' | *[!0-9]*) return 1 ;;
+    esac
+    [ "${c%%[!0-9]*}" -gt 12 ] || return 1
+    mkdir -p "$r/dev/icx_nvp" || return 1
+    [ -c "$r/dev/icx_nvp/012" ] || "$r/bin/mknod" -m 400 "$r/dev/icx_nvp/012" c "$m" 12 || return 1
+    "$r/bin/chown" 0:0 "$r/dev/icx_nvp/012" && "$r/bin/chmod" 400 "$r/dev/icx_nvp/012" || return 1
+    set -- $(dd if="$r/dev/icx_nvp/012" bs=8 count=1 2> /dev/null | od -An -tx1)
+    [ $# = 8 ] || return 1
+    case $4$3$2$1 in
+        00000103 | 00000203) t=/system/usr/share/audio_dac/ov_1290_cew.tbl ;;
+    esac
+    mkdir -p "$r/run/funeos-codec" && ln -sf "$t" "$r/run/funeos-codec/ov.tbl" ||
+        { say "no /run/funeos-codec/ov.tbl link to $t made, no codec table linked"; return 0; }
+}
+
+case "$1" in
+    start) region 2> /dev/null || say "no region read from /dev/icx_nvp/012, no codec table linked" ;;
+esac
+
+exit 0

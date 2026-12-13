@@ -76,18 +76,17 @@ constexpr const char* kCodecSys = "";
 constexpr const char* kCodecPower = "";
 constexpr const char* kCodecGain = "";
 constexpr const char* kCodecHardMute = "";
-#if defined(FD_BOARD_A40)
-constexpr const char* kCodecLoader = "";
-#else
 constexpr const char* kCodecLoader = "/etc/funeos/ownroot";
-#endif
 constexpr const char* kCodecSzcParam = "";
 constexpr int kCodecPcmMuteMs = 0, kCodecRampMuteMs = 0, kCodecDsdMuteMs = 0;
 constexpr bool kPrepareAtWrite = false;
 constexpr const char* kCtlPort = "output device";
 #if defined(FD_BOARD_A40)
-constexpr const char* kCodecKernel = "";
-constexpr CodecTable kCodecTables[] = {{"", "", 0}};
+constexpr const char* kCodecKernel = "Linux version 3.10.26 (slave@azslave50) (gcc version 4.8 (GCC) ) #1 SMP PREEMPT Fri Oct 20 16:00:34 JST 2017";
+constexpr CodecTable kCodecTables[] = {
+    {"/run/funeos-codec/ov.tbl", "/proc/icx_audio_cxd3778gf_data/ovt", 2 * 27 * 121 * 13 + 8},
+    {"/system/usr/share/audio_dac/tc_1290.tbl", "/proc/icx_audio_cxd3778gf_data/tct", 9 * 320 + 8},
+};
 #elif defined(FD_BOARD_A50)
 constexpr const char* kCodecKernel = "Linux version 3.10.26 (slave@azslave5q) (gcc version 4.8 (GCC) ) #1 SMP PREEMPT Wed Jul 31 16:22:50 JST 2019";
 constexpr CodecTable kCodecTables[] = {
@@ -175,9 +174,6 @@ constexpr bool kMixerStrict = true;
 constexpr bool kMixerReadback = false;
 constexpr bool kMuteByVolume = false;
 constexpr VolumeLaw kVolumeLaw = VolumeLaw::Index;
-#if defined(FD_BOARD_A40)
-constexpr int kVolumeIndexDb2[] = {-255};
-#else
 constexpr int kVolumeIndexDb2[] = {
     -255, -141, -139, -137, -135, -133, -131, -129, -127, -125, -123, -121, -119, -117, -115, -113, -111, -109, -107,
     -105, -103, -101, -99, -97, -96, -95, -94, -93, -92, -91, -90, -89, -88, -87, -86, -85, -84, -83, -82, -81, -80,
@@ -185,7 +181,6 @@ constexpr int kVolumeIndexDb2[] = {
     -56, -55, -54, -53, -52, -51, -50, -49, -48, -47, -46, -45, -44, -43, -42, -41, -40, -39, -38, -37, -36, -35, -34,
     -33, -32, -31, -30, -29, -28, -27, -26, -25, -24, -23, -22, -21, -20, -19, -18, -17, -16, -15, -14, -13, -12, -11,
     -10, -9, -8, -7, -6, -5, -4, -3, -2, -1, 0};
-#endif
 constexpr bool kVolumeCurve = true;
 constexpr int kVolumeFloorDb2 = -141;
 constexpr EqCost kEqCost{0.0096, 0.0317, {21.93, 28.62, 42.46, 60.83}, {2.6, 4.3, 7.4, 9.7, 10.6}, {2.76, 4.82, 10.00, 15.69, 19.96},
@@ -343,7 +338,7 @@ constexpr UpdateKind kUpdateKind = UpdateKind::None;
 constexpr const char* kUpdateFile = "a50.upg";
 constexpr const char* kSignFile = "";
 #elif defined(FD_BOARD_A40)
-constexpr const char* kUpdateFile = "";
+constexpr const char* kUpdateFile = "a40.upg";
 constexpr const char* kSignFile = "";
 #else
 constexpr const char* kUpdateFile = "a30.upg";
@@ -367,7 +362,11 @@ constexpr const char* kUsbMaker = "fune";
 
 constexpr const char* kGlLibDir = "/system/lib";
 constexpr const char* kGlLibs[] = {"libMali_linux.so"};
+#if defined(FD_BOARD_A40)
+constexpr const char* kGlVersion = "f511e72818abd7c12cbd22e60396e59a";
+#else
 constexpr const char* kGlVersion = "32eea36260c279ba405a3a53934a9d99";
+#endif
 constexpr GlLoader kGlLoader = GlLoader::Dl;
 constexpr int kGlOom = 0;
 constexpr uint64_t kGlAsBaseKb = 131072;

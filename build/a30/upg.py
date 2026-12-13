@@ -15,7 +15,7 @@ CAPS = (65536, 4096, 0x1000000, 0x500000, 0x32000000)
 PARTS = {"bootimg": 0x1000000, "tee1": 0x500000, "tee2": 0x500000, "android": 0x32000000}
 WINDOW = 64 << 20
 RELEASE_AT = 24 + 64 * len(NAMES)
-MAGICS = ("FNA030U1", "FNA050U1")
+MAGICS = ("FNA030U1", "FNA040U1", "FNA050U1")
 
 
 def die(msg):
@@ -246,7 +246,7 @@ def cmd_check(magic, seq, out, upg, committed, version, prev, sony):
 def cmd_info(upg):
     d = open(upg, "rb").read(8)
     if d.decode(errors="replace") not in MAGICS:
-        die("%s is not an a30 or a50 container" % upg)
+        die("%s is not an a30, a40 or a50 container" % upg)
     h = read_upg(upg, d.decode())
     print("magic %s" % d.decode())
     print("version 2")

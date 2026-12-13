@@ -80,6 +80,7 @@ OWN = {
 }
 OWN["a50"] = {**OWN["a30"], "roots": A50_ROOTS, "header": "a30",
               "markers": OWN["a30"]["markers"] | {"usr/libexec/funeos-wifi/funeos-wifi"}}
+OWN["a40"] = OWN["a50"]
 HELPERS = {
     "kRescue": ["usr/bin/funeos-rescue"], "kLateStage": ["usr/libexec/funeos-late"],
     "kHasWifi": ["usr/libexec/funeos-wifi/funeos-wifi", "usr/libexec/funeos-wifi/udhcpc.script"],

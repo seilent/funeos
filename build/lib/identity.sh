@@ -69,7 +69,7 @@ image_devctl_check() (
     case $kind in
         Sidecar)
             case $6 in
-                a30 | a50) rd=build/a30/upg.py part=android ;;
+                a30 | a40 | a50) rd=build/a30/upg.py part=android ;;
                 dx160) rd=build/dx160/upt.py part=system ;;
                 ap80) die "$img is an ap80 image, a UBI system image with no reader for the dev control check" ;;
                 *) die "$img is a Sidecar image of $6, a board with no reader for the dev control check" ;;

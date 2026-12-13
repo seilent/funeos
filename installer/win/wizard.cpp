@@ -39,17 +39,23 @@ constexpr int kPages = (int)Page::Count;
 constexpr int kRelated = 4, kUnrelated = 7;
 const wchar_t* const kCaption = L"funeOS installer";
 const char* const kIntro =
-    kDX160Ships ? "Installs funeOS on a Sony NW-A105, NW-A30 series or NW-A50 series player or an iBasso DX160, or "
-                  "puts the player's own firmware back."
-                : "Installs funeOS on a Sony NW-A105, NW-A30 series or NW-A50 series player, or puts the player's own "
-                  "firmware back.";
+    kDX160Ships ? (kA40Ships ? "Installs funeOS on a Sony NW-A105, NW-A30 series, NW-A40 series or NW-A50 series "
+                               "player or an iBasso DX160, or puts the player's own firmware back."
+                             : "Installs funeOS on a Sony NW-A105, NW-A30 series or NW-A50 series player or an iBasso "
+                               "DX160, or puts the player's own firmware back.")
+                : (kA40Ships ? "Installs funeOS on a Sony NW-A105, NW-A30 series, NW-A40 series or NW-A50 series "
+                               "player, or puts the player's own firmware back."
+                             : "Installs funeOS on a Sony NW-A105, NW-A30 series or NW-A50 series player, or puts the "
+                               "player's own firmware back.");
 const char* const kRerun = "select Retry";
 const char* const kStartOver = "select Cancel, then Retry";
 const char* const kOtherFolder = "select Cancel, then Use another backup folder, then Retry";
 const char* const kLoadFolder = "select Use another backup folder, then Retry";
 const char* const kRestoreIbasso = "choose Restore the player's own firmware, then Restore iBasso firmware (DX160)";
 const char* const kRestoreSony =
-    "choose Restore the player's own firmware, then Restore Sony firmware (NW-A30 and NW-A50 series)";
+    kA40Ships ? "choose Restore the player's own firmware, then Restore Sony firmware (NW-A30, NW-A40 and NW-A50 "
+                "series)"
+              : "choose Restore the player's own firmware, then Restore Sony firmware (NW-A30 and NW-A50 series)";
 const char* const kInstallFuneos = "choose Install funeOS";
 const char* const kFromFolder = "Select Use funeOS from a folder, then Retry.";
 const char* const kShotFolder = "C:\\Users\\username\\funeOS backup\\0123456789abcdef";
@@ -376,12 +382,12 @@ DWORD WINAPI work(void* lister)
     io.a105 = install && env.a105.any() ? &env.a105 : nullptr;
     io.a105_bad =
         install && !env.a105.any() && (env.a105.offered || !env.a105.refused.empty() || !env.a105.failed.empty());
-    io.release_a30 = install && env.a30 ? &env.release_a30 : nullptr;
-    io.release_a50 = install && env.a50 ? &env.release_a50 : nullptr;
+    for (size_t i = 0; i < kSonyCount; i++) {
+        io.release_sony[i] = install && env.sony[i] ? &env.release_sony[i] : nullptr;
+        io.sony_why[i] = env.sony_why[i];
+    }
     io.release_dx160 = install && env.dx160 ? &env.release_dx160 : nullptr;
     io.a105_why = env.a105_why;
-    io.a30_why = env.a30_why;
-    io.a50_why = env.a50_why;
     io.awake_why = env.awake_why;
     io.data = g->args.data;
     io.folder = !g->folder.empty() ? g->folder : g->args.folder;

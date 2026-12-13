@@ -1078,11 +1078,21 @@ bool a30_disk(void* arg, uint64_t off, uint64_t n, std::vector<uint8_t>& out)
     return d.err.ok();
 }
 
+static UnitKind sony_unit(const UptBoard& b, bool sony)
+{
+    if (&b == &kA30Board)
+        return sony ? UnitKind::A30Sony : UnitKind::A30Funeos;
+    if (&b == &kA40Board)
+        return sony ? UnitKind::A40Sony : UnitKind::A40Funeos;
+    if (&b == &kA50Board)
+        return sony ? UnitKind::A50Sony : UnitKind::A50Funeos;
+    return UnitKind::None;
+}
+
 std::string a30_label(const A30Known& k)
 {
-    std::string series = k.series == kA50Board.board   ? "NW-A50 series"
-                         : k.series == kA30Board.board ? "NW-A30 series"
-                                                       : "series unknown";
+    const UptBoard* board = sony_board(k.series);
+    std::string series = board ? std::string(board->label) + " series" : "series unknown";
     std::string run = k.flow == "a30-install"   ? "an install"
                       : k.flow == "a30-update"  ? "an update"
                       : k.flow == "a30-restore" ? "a restore of Sony's firmware"
@@ -1139,7 +1149,9 @@ std::vector<A30Known> a30_known(const std::string& data)
 
 void a30_status(const std::string& data, UnitStatus& st)
 {
-    bool a30 = st.state.rfind(kA30Prefix, 0) == 0 || st.state.rfind("a50-", 0) == 0;
+    bool a30 = false;
+    for (const UptBoard* b : kSonyBoards)
+        a30 = a30 || (sony_ships(*b) && st.state.rfind(std::string(b->board) + "-", 0) == 0);
     auto same = [&](const std::string& x) { return label_tie(x, st.usb_serial); };
     for (const A30Known& k : a30_known(data)) {
         bool tie = !st.usb_serial.empty() && std::any_of(k.serials.begin(), k.serials.end(), same);
@@ -1232,7 +1244,7 @@ bool Flow::a30_offer()
 
 bool Flow::a30_open(const Seen& s, Step& w)
 {
-    bool funeos = s.kind == UnitKind::A30Funeos || s.kind == UnitKind::A50Funeos;
+    bool funeos = s.kind == UnitKind::A30Funeos || s.kind == UnitKind::A40Funeos || s.kind == UnitKind::A50Funeos;
     a30_dark_ = s.kind == UnitKind::A30Download || s.kind == UnitKind::None;
     if (want_ == "a30-backup" && a30_dark_) {
         w = told(Outcome::Stopped, "download_only", kA30BackupDark, state_name());
@@ -1289,7 +1301,7 @@ bool Flow::a30_open(const Seen& s, Step& w)
     const A30Release* r = a30_release(series);
     if (want_ == "install" && k.cut && r && sha_form(sha) && sha != r->sha_hex) {
         w = told(Outcome::Stopped, "other_release",
-                 a30_cut_words(version, series == kA50Board.board ? kA50Board.file : kA30Board.file), state_name());
+                 a30_cut_words(version, sony_file_words(series)), state_name());
         return false;
     }
     start_flow(mode, series);
@@ -1436,10 +1448,12 @@ Flow::Step Flow::a30_boot(const Seen& s)
         low = std::min(low, x.sectors);
     if (c && j_.flow() == "a30-install")
         bound += kFormatS2Ms * c->sectors / low;
-    bool sony = j_.flow() == "a30-restore", a50 = a30_set_ == kA50Board.board;
-    bool mine = sony ? (s.kind == UnitKind::A30Sony && (!a50 || s.dev.pid != kA30SonyPid)) ||
-                           (a50 && s.kind == UnitKind::A50Sony)
-                     : s.kind == (a50 ? UnitKind::A50Funeos : UnitKind::A30Funeos);
+    bool sony = j_.flow() == "a30-restore", mine = false;
+    if (const UptBoard* set = sony_board(a30_set_)) {
+        UnitKind own = sony_unit(*set, sony);
+        mine = s.kind == own || (sony && set != &kA30Board && s.kind == UnitKind::A30Sony &&
+                                 s.dev.pid != kA30SonyPid);
+    }
     if (mine) {
         a30_boot_at_ = 0;
         if (!j_.add("seen", sony ? "sony" : "funeos"))
@@ -1516,7 +1530,7 @@ Flow::Step Flow::a30_step(const Seen& s)
     if (a30_boot_at_)
         return a30_boot(s);
     if (s.kind != UnitKind::None && s.kind != UnitKind::A30Download)
-        a30_funeos_ = s.kind == UnitKind::A30Funeos || s.kind == UnitKind::A50Funeos;
+        a30_funeos_ = s.kind == UnitKind::A30Funeos || s.kind == UnitKind::A40Funeos || s.kind == UnitKind::A50Funeos;
     Step w;
     if (kind_.empty() && !a30_open(s, w))
         return w;
@@ -1799,6 +1813,8 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
     auto own = std::find_if(t.sets.begin(), t.sets.end(), [&](const ModelSet& x) { return x.mid == id >> 8; });
     if (own == t.sets.end() || (id & 0xff) != band->mid)
         return refuse("model", {"differ mid"}, kA30NotModel);
+    if (!sony_board(own->name))
+        return refuse("model", {"differ series " + own->name}, kA30NotModel);
     size_t len = own->fpi.size();
     if (len > fpi.size() || memcmp(fpi.data(), own->fpi.data(), len) != 0 || (len < fpi.size() && fpi[len] != 0))
         return refuse("model", {"differ fpi"}, kA30NotModel);
@@ -1832,9 +1848,9 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
         return refuse("model", {"differ series " + own->name},
                       kind_ != "a30-resume"
                           ? kA30OtherModel
-                          : a30_cut_words(version, want == kA50Board.board ? kA50Board.file : kA30Board.file));
+                          : a30_cut_words(version, sony_file_words(want)));
     const A30Release* r = a30_release(own->name);
-    const char* file = own->name == kA50Board.board ? kA50Board.file : kA30Board.file;
+    std::string file = sony_file_words(own->name);
     bool needs = kind_ == "a30-install" || kind_ == "a30-update" || kind_ == "a30-resume";
     if (kind_ == "a30-resume" && (!r || r->sha_hex != sha) && !a30_kept(own->name, sha)) {
         w = told(Outcome::Stopped, "other_release", a30_cut_words(version, file), state_name());
@@ -2098,8 +2114,9 @@ std::string Flow::a30_whole(const std::string& series, const std::string& cut)
         A30Release& whole;
         const A30Fetch& fetch;
     };
-    File files[] = {{io_.release_a30, io_.a30_why, kA30Board, a30_rel_, io_.fetch_a30},
-                    {io_.release_a50, io_.a50_why, kA50Board, a50_rel_, io_.fetch_a50}};
+    File files[] = {{io_.release_sony[0], io_.sony_why[0], *kSonyBoards[0], sony_rel_[0], io_.fetch_sony[0]},
+                    {io_.release_sony[1], io_.sony_why[1], *kSonyBoards[1], sony_rel_[1], io_.fetch_sony[1]},
+                    {io_.release_sony[2], io_.sony_why[2], *kSonyBoards[2], sony_rel_[2], io_.fetch_sony[2]}};
     auto checking = [&](const char* file) {
         std::string text = std::string("Checking ") + file + ".";
         if (io_.release_say)
@@ -2110,7 +2127,7 @@ std::string Flow::a30_whole(const std::string& series, const std::string& cut)
     std::string names, refused;
     bool any = false;
     for (File& f : files) {
-        if (!series.empty() && series != f.board.board)
+        if (!sony_ships(f.board) || (!series.empty() && series != f.board.board))
             continue;
         names += (names.empty() ? "" : " or ") + std::string(f.board.file);
         if (!f.head && f.fetch) {
@@ -2147,10 +2164,10 @@ std::string Flow::a30_whole(const std::string& series, const std::string& cut)
 bool Flow::a30_kept(const std::string& series, const std::string& sha)
 {
 #ifdef _WIN32
-    bool a50 = series == kA50Board.board;
-    const UptBoard& b = a50 ? kA50Board : kA30Board;
-    if ((!a50 && series != kA30Board.board) || !sony_kept(io_.data, sha, b))
+    const UptBoard* board = sony_board(series);
+    if (!board || !sony_kept(io_.data, sha, *board))
         return false;
+    const UptBoard& b = *board;
     wait_line(std::string("Checking ") + b.file + ".");
     A30Release got;
     std::string why = sony_check(io_.data, sha, b, got);
@@ -2159,7 +2176,7 @@ bool Flow::a30_kept(const std::string& series, const std::string& sha)
         return false;
     }
     io_.log.line("the cut flow's kept " + std::string(b.file) + " " + sha + " checks");
-    (a50 ? a50_rel_ : a30_rel_) = got;
+    sony_rel_[sony_index(b)] = got;
     return true;
 #else
     (void)series;
@@ -2176,10 +2193,11 @@ std::string Flow::a30_cut_words(const std::string& version, const std::string& f
 
 const A30Release* Flow::a30_release(const std::string& series) const
 {
-    bool a50 = series == kA50Board.board;
-    const A30Release& r = a50 ? a50_rel_ : a30_rel_;
-    const UptBoard& b = a50 ? kA50Board : kA30Board;
-    return (a50 || series == kA30Board.board) && r.whole && r.board == &b ? &r : nullptr;
+    const UptBoard* b = sony_board(series);
+    if (!b)
+        return nullptr;
+    const A30Release& r = sony_rel_[sony_index(*b)];
+    return r.whole && r.board == b ? &r : nullptr;
 }
 
 bool Flow::a30_mode(bool wrote, Step& w)
@@ -2202,10 +2220,7 @@ bool Flow::a30_mode(bool wrote, Step& w)
     } else if (resume && pending_.has("series") && head_word(pending_.get("release")) != sha &&
                !a30_kept(series, sha)) {
         code = "other_release";
-        std::string file = series == kA50Board.board   ? kA50Board.file
-                           : series == kA30Board.board ? kA30Board.file
-                                                       : "a30.upg or a50.upg";
-        why = a30_cut_words(version, file);
+        why = a30_cut_words(version, sony_file_words(series));
     }
     if (!why.empty()) {
         w = told(Outcome::Stopped, code, why, state_name());
@@ -2269,8 +2284,7 @@ bool Flow::a30_stage(A30Stage& st, const std::string& sub, const std::string& li
     st.r = a30_release(a30_set_);
     if (!st.r) {
         w = told(Outcome::Stopped, "release",
-                 fill(kA30NoRelease, {a30_set_ == kA50Board.board ? kA50Board.file : kA30Board.file,
-                                      io_.ui.release_folder()}),
+                 fill(kA30NoRelease, {sony_file_words(a30_set_), io_.ui.release_folder()}),
                  state_name());
         return false;
     }

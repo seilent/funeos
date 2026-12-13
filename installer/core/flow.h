@@ -91,15 +91,38 @@ struct FlowIo {
     const StockTable& stock;
     Ui& ui;
     const A105Set* a105 = nullptr;
-    const A30Release* release_a30 = nullptr;
-    const A30Release* release_a50 = nullptr;
+    const A30Release* release_sony[kSonyCount] = {};
     const DX160Release* release_dx160 = nullptr;
     bool a105_bad = false;
-    std::string data, folder, gpt_file, dev_boot_stock, a105_why, a30_why, a50_why, awake_why, version = "dev";
+    std::string data, folder, gpt_file, dev_boot_stock, a105_why, sony_why[kSonyCount], awake_why, version = "dev";
     std::function<bool(const std::string&, uint64_t&, std::string*)> free;
-    A30Fetch fetch_a30, fetch_a50;
+    A30Fetch fetch_sony[kSonyCount];
     std::function<std::string()> mtk_inf, rk_inf;
     std::function<void(const std::string&)> release_say;
+
+    bool sony_release() const
+    {
+        for (const A30Release* r : release_sony)
+            if (r)
+                return true;
+        return false;
+    }
+
+    bool sony_fetch_set() const
+    {
+        for (const A30Fetch& f : fetch_sony)
+            if (f)
+                return true;
+        return false;
+    }
+
+    bool sony_named() const
+    {
+        for (const std::string& w : sony_why)
+            if (!w.empty())
+                return true;
+        return false;
+    }
 };
 
 struct A30Known {
@@ -451,7 +474,7 @@ private:
     FlowIo& io_;
     WatchedUsb usb_;
     const A105Release* rel_ = nullptr;
-    A30Release a30_rel_, a50_rel_;
+    A30Release sony_rel_[kSonyCount];
     std::string a30_set_, a30_class_, a30_chip_;
     std::vector<uint8_t> a30_head_;
     bool a30_tied_ = false, a30_ask_ = false;

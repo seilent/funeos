@@ -68,8 +68,10 @@ bool a30_sony_pid(uint16_t pid)
 
 bool a30_ids(const UsbDevice& d)
 {
-    bool sony = d.vid == kSonyVid && (a30_sony_pid(d.pid) || d.pid == kA50SonyPid);
-    bool funeos = d.vid == kGoogleVid && d.pid == kFuneosPid && (d.bcd == kA30Bcd || d.bcd == kA50Bcd);
+    bool sony = d.vid == kSonyVid &&
+                (a30_sony_pid(d.pid) || (kA40Ships && d.pid == kA40SonyPid) || d.pid == kA50SonyPid);
+    bool funeos = d.vid == kGoogleVid && d.pid == kFuneosPid &&
+                  (d.bcd == kA30Bcd || (kA40Ships && d.bcd == kA40Bcd) || d.bcd == kA50Bcd);
     return sony || funeos || (d.vid == kMtkVid && d.pid == kMtkPid);
 }
 
@@ -417,6 +419,10 @@ const char* unit_kind_name(UnitKind k)
         return "a30-funeos";
     case UnitKind::A30Download:
         return "a30-download";
+    case UnitKind::A40Sony:
+        return "a40-sony";
+    case UnitKind::A40Funeos:
+        return "a40-funeos";
     case UnitKind::A50Sony:
         return "a50-sony";
     case UnitKind::A50Funeos:
@@ -443,6 +449,8 @@ Board unit_board(UnitKind k)
     case UnitKind::A30Sony:
     case UnitKind::A30Funeos:
     case UnitKind::A30Download:
+    case UnitKind::A40Sony:
+    case UnitKind::A40Funeos:
     case UnitKind::A50Sony:
     case UnitKind::A50Funeos:
         return Board::A30;
@@ -479,6 +487,8 @@ UnitKind unit_kind(const UsbDevice& d)
     bool adb = d.iface(0xff, 0x42, 0x01) != nullptr;
     if (d.vid == kMtkVid && d.pid == kMtkPid)
         return UnitKind::A30Download;
+    if (d.vid == kSonyVid && kA40Ships && d.pid == kA40SonyPid)
+        return UnitKind::A40Sony;
     if (d.vid == kSonyVid && d.pid == kA50SonyPid)
         return UnitKind::A50Sony;
     if (d.vid == kSonyVid && a30_sony_pid(d.pid))
@@ -486,6 +496,9 @@ UnitKind unit_kind(const UsbDevice& d)
     if (d.vid == kGoogleVid && d.pid == kFuneosPid && d.bcd == kA30Bcd &&
         (d.serial.empty() || d.serial.rfind("fune_a30_", 0) == 0))
         return UnitKind::A30Funeos;
+    if (d.vid == kGoogleVid && d.pid == kFuneosPid && kA40Ships && d.bcd == kA40Bcd &&
+        (d.serial.empty() || d.serial.rfind("fune_a40_", 0) == 0))
+        return UnitKind::A40Funeos;
     if (d.vid == kGoogleVid && d.pid == kFuneosPid && d.bcd == kA50Bcd &&
         (d.serial.empty() || d.serial.rfind("fune_a50_", 0) == 0))
         return UnitKind::A50Funeos;
@@ -516,9 +529,20 @@ UnitKind unit_kind(const UsbDevice& d)
 std::string a30_series(const UsbDevice& d)
 {
     UnitKind k = unit_kind(d);
-    if (k == UnitKind::A50Sony || k == UnitKind::A50Funeos)
+    switch (k) {
+    case UnitKind::A30Funeos:
+        return "a30";
+    case UnitKind::A30Sony:
+        return d.pid == kA30SonyPid ? "a30" : "";
+    case UnitKind::A40Sony:
+    case UnitKind::A40Funeos:
+        return "a40";
+    case UnitKind::A50Sony:
+    case UnitKind::A50Funeos:
         return "a50";
-    return k == UnitKind::A30Funeos || (k == UnitKind::A30Sony && d.pid == kA30SonyPid) ? "a30" : "";
+    default:
+        return "";
+    }
 }
 
 bool unit_serials(const std::string& data, std::vector<std::string>& out, std::string* why)
@@ -835,6 +859,8 @@ UnitStatus unit_status(StatusIo& io)
     case UnitKind::A30Sony:
     case UnitKind::A30Funeos:
     case UnitKind::A30Download:
+    case UnitKind::A40Sony:
+    case UnitKind::A40Funeos:
     case UnitKind::A50Sony:
     case UnitKind::A50Funeos:
     case UnitKind::DX160Loader:

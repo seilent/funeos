@@ -21,7 +21,7 @@ std::string sony_head(const std::string& dir, const UptBoard& b, A30Release& out
 #ifdef _WIN32
 bool sony_on(const std::string& data, const SonyFeed& feed, const UptBoard& b)
 {
-    if (!(&b == &kA50Board ? feed.a50 : feed.a30).sha.empty())
+    if (!feed.latest[sony_index(b)].sha.empty())
         return true;
     for (const A30Known& k : a30_known(data)) {
         std::string sha = k.release.substr(0, k.release.find(' '));
@@ -48,10 +48,13 @@ std::string run_start(const std::string& data, const ReleaseIn& in, bool install
     if (install) {
         std::string heads;
         if (!in.dir.empty()) {
-            std::string a30 = sony_head(in.dir, kA30Board, env.release_a30, env.a30, log);
-            std::string a50 = sony_head(in.dir, kA50Board, env.release_a50, env.a50, log);
-            env.a30_why = a30;
-            env.a50_why = a50;
+            for (size_t i = 0; i < kSonyCount; i++) {
+                if (!sony_ships(*kSonyBoards[i]))
+                    continue;
+                env.sony_why[i] = sony_head(in.dir, *kSonyBoards[i], env.release_sony[i], env.sony[i], log);
+                if (!env.sony_why[i].empty())
+                    heads += heads.empty() ? env.sony_why[i] : "; " + env.sony_why[i];
+            }
             bool upt = file_exists(path_join(in.dir, kDX160Board.file));
             if (upt && !kDX160Ships) {
                 log.line(std::string("this installer does not offer ") + kDX160Board.file + "; the file is not used");
@@ -61,7 +64,6 @@ std::string run_start(const std::string& data, const ReleaseIn& in, bool install
             env.dx160 = upt && dx160.empty();
             if (!dx160.empty())
                 log.line(dx160 + "; the DX160 is off for this run");
-            heads = a30.empty() || a50.empty() ? a30 + a50 : a30 + "; " + a50;
             heads = heads.empty() || dx160.empty() ? heads + dx160 : heads + "; " + dx160;
         }
         env.a105_why =
@@ -70,9 +72,14 @@ std::string run_start(const std::string& data, const ReleaseIn& in, bool install
             return env.a105_why;
         bool listed = false;
 #ifdef _WIN32
-        listed = in.dir.empty() && (sony_on(data, env.feed, kA30Board) || sony_on(data, env.feed, kA50Board));
+        if (in.dir.empty())
+            for (const UptBoard* b : kSonyBoards)
+                listed = listed || (sony_ships(*b) && sony_on(data, env.feed, *b));
 #endif
-        bool none = !env.a105.any() && !env.a30 && !env.a50 && !env.dx160;
+        bool any_sony = false;
+        for (bool on : env.sony)
+            any_sony = any_sony || on;
+        bool none = !env.a105.any() && !any_sony && !env.dx160;
         if (none && !listed)
             return env.a105_why + (heads.empty() ? "" : "; " + heads);
         if (none && !env.a105_why.empty())
@@ -105,8 +112,9 @@ void sony_sources(const std::string& data, const ReleaseIn& in, RunEnv& env, Log
             return sony_fetch(data, in, env.feed, board, sha, out, log);
         };
     };
-    io.fetch_a30 = source(kA30Board);
-    io.fetch_a50 = source(kA50Board);
+    for (size_t i = 0; i < kSonyCount; i++)
+        if (sony_ships(*kSonyBoards[i]))
+            io.fetch_sony[i] = source(*kSonyBoards[i]);
 #else
     (void)data;
     (void)in;

@@ -6,6 +6,7 @@
 #include "adbkey.h"
 #include "clock.h"
 #include "log.h"
+#include "release.h"
 #include "stock.h"
 #include "usb.h"
 
@@ -15,8 +16,8 @@ constexpr uint16_t kSonyVid = 0x054c, kGoogleVid = 0x18d1, kUbootVid = 0x0525, k
 constexpr uint16_t kRecoveryPid = 0x4ee7, kFuneosPid = 0xd002, kFuneosMtpPid = 0x4ee2, kA105Bcd = 0x101;
 constexpr uint16_t kStockMtpPid = 0x0cf3, kStockAdbPid = 0x0d00;
 constexpr uint16_t kStockAdbPids[] = {0x0cf2, 0x0cf6, kStockAdbPid};
-constexpr uint16_t kMtkVid = 0x0e8d, kMtkPid = 0x2000, kA30Bcd = 0x102, kA50Bcd = 0x104;
-constexpr uint16_t kA30SonyPid = 0x0bbf, kA50SonyPid = 0x0ca0;
+constexpr uint16_t kMtkVid = 0x0e8d, kMtkPid = 0x2000, kA30Bcd = 0x102, kA40Bcd = 0x105, kA50Bcd = 0x104;
+constexpr uint16_t kA30SonyPid = 0x0bbf, kA40SonyPid = 0x0c71, kA50SonyPid = 0x0ca0;
 constexpr uint16_t kA30SonyPids[] = {kA30SonyPid, 0x0b8b, 0x0b8d};
 constexpr uint16_t kRockVid = 0x2207, kRockLoaderPid = 0x330a, kDX160Bcd = 0x103;
 constexpr uint16_t kDX160AdbPids[] = {0x0006, 0x0011, 0x0012, 0x0013, 0x0014};
@@ -37,6 +38,8 @@ enum class UnitKind {
     A30Sony,
     A30Funeos,
     A30Download,
+    A40Sony,
+    A40Funeos,
     A50Sony,
     A50Funeos,
     DX160Android,
@@ -46,20 +49,6 @@ enum class UnitKind {
     DX160Maskrom
 };
 enum class Board { Any, A105, A30, DX160 };
-
-inline constexpr std::string_view kBuildBoards[] = {
-#define FD_BUILD_BOARD(b) b,
-#include "boards.inc"
-#undef FD_BUILD_BOARD
-};
-
-constexpr bool build_has(std::string_view board)
-{
-    for (std::string_view b : kBuildBoards)
-        if (b == board)
-            return true;
-    return false;
-}
 
 constexpr bool kDX160Ships = build_has("dx160");
 

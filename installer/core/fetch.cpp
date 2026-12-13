@@ -58,7 +58,7 @@ struct Entry {
     uint32_t seq = 0;
     uint64_t size = 0, sig_size = 0;
     bool image = false, a105 = false;
-    FeedImage a30, a50;
+    FeedImage sony[kSonyCount];
 };
 
 struct Feed {
@@ -301,9 +301,9 @@ std::string entry_rules(const Node& n, bool dev, Entry& e, std::vector<uint64_t>
             e.sig_size = sig_size;
             e.sig_sha = sig_sha;
         }
-        FeedImage* sony = b->keys[i] == kA30Board.board ? &e.a30 : b->keys[i] == kA50Board.board ? &e.a50 : nullptr;
+        const UptBoard* sony = sony_board(b->keys[i]);
         if (sony)
-            *sony = {b->keys[i], e.version, sha, sig_sha, "", size, sig_size, e.seq};
+            e.sony[sony_index(*sony)] = {b->keys[i], e.version, sha, sig_sha, "", size, sig_size, e.seq};
     }
     (e.image ? images : players).push_back(seq / 1000000);
     return "";
@@ -427,9 +427,14 @@ std::string release_folder(const std::string& data, const std::string& sha)
 bool clear_pair(const std::string& dir)
 {
     bool gone = true;
-    for (const UptBoard* b : {&kA105Board, &kA30Board, &kA50Board})
-        for (const std::string& f : {std::string(b->file), std::string(b->sig)})
+    auto clear = [&](const UptBoard& b) {
+        for (const std::string& f : {std::string(b.file), std::string(b.sig)})
             gone = remove_file(path_join(dir, f)) && remove_file(path_join(dir, f + ".part")) && gone;
+    };
+    clear(kA105Board);
+    for (const UptBoard* b : kSonyBoards)
+        if (sony_ships(*b))
+            clear(*b);
     return gone;
 }
 
@@ -723,19 +728,18 @@ std::string a105_fetch(const std::string& data, const ReleaseIn& in, A105Set& ou
     std::string why = read_feed(data, in, dev, feed, log), list = why, space;
     const Entry* e = why.empty() ? pick(feed, [](const Entry& x) { return x.a105; }) : nullptr;
     out.offered = e != nullptr || !list.empty();
-    const Entry* a30 = why.empty() ? pick(feed, [](const Entry& x) { return !x.a30.sha.empty(); }) : nullptr;
-    const Entry* a50 = why.empty() ? pick(feed, [](const Entry& x) { return !x.a50.sha.empty(); }) : nullptr;
-    if (a30)
-        sony.a30 = a30->a30;
-    if (a50)
-        sony.a50 = a50->a50;
+    for (size_t i = 0; i < kSonyCount; i++) {
+        const Entry* best = why.empty() ? pick(feed, [i](const Entry& x) { return !x.sony[i].sha.empty(); }) : nullptr;
+        if (best)
+            sony.latest[i] = best->sony[i];
+    }
     for (const Entry& x : feed.all)
-        for (const FeedImage* s : {&x.a30, &x.a50})
-            if (x.image && !s->sha.empty())
-                sony.all.push_back(*s);
-    for (FeedImage* s : {&sony.a30, &sony.a50})
-        if (!s->sha.empty())
-            s->base = feed.origin + "/fw/" + s->version + "/";
+        for (const FeedImage& s : x.sony)
+            if (x.image && !s.sha.empty())
+                sony.all.push_back(s);
+    for (FeedImage& s : sony.latest)
+        if (!s.sha.empty())
+            s.base = feed.origin + "/fw/" + s.version + "/";
     for (FeedImage& s : sony.all)
         s.base = feed.origin + "/fw/" + s.version + "/";
     if (list.empty())
@@ -813,9 +817,9 @@ std::string a105_fetch(const std::string& data, const ReleaseIn& in, A105Set& ou
         std::vector<std::string> keep = units.open;
         if (e)
             keep.push_back(e->sha);
-        for (const FeedImage* s : {&sony.a30, &sony.a50})
-            if (!s->sha.empty())
-                keep.push_back(s->sha);
+        for (const FeedImage& s : sony.latest)
+            if (!s.sha.empty())
+                keep.push_back(s.sha);
         prune(data, keep, log);
     }
     bool interim = list.empty() && !e;
@@ -858,7 +862,7 @@ std::string sony_fetch(const std::string& data, const ReleaseIn& in, const SonyF
                        const std::string& sha, A30Release& out, Log& log)
 {
     const FeedImage* e = nullptr;
-    const FeedImage& latest = b.board == std::string(kA50Board.board) ? feed.a50 : feed.a30;
+    const FeedImage& latest = feed.latest[sony_index(b)];
     if (sha.empty() && !latest.sha.empty())
         e = &latest;
     for (const FeedImage& x : feed.all)

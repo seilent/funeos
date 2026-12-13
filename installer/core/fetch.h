@@ -25,7 +25,7 @@ struct FeedImage {
 };
 
 struct SonyFeed {
-    FeedImage a30, a50;
+    FeedImage latest[kSonyCount];
     std::vector<FeedImage> all;
 };
 

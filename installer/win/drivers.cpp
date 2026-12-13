@@ -171,7 +171,7 @@ std::vector<DriverPkg> driver_plan(const std::vector<DriverDev>& driverless, con
         d.vid = kMtkVid;
         d.pid = kMtkPid;
         d.compatible = kMtkCompat;
-        d.desc = "NW-A30 and NW-A50 download mode";
+        d.desc = kA40Ships ? "NW-A30, NW-A40 and NW-A50 download mode" : "NW-A30 and NW-A50 download mode";
         add(out, d, -1);
     }
     if (policy.stage_rk) {

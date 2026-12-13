@@ -658,12 +658,12 @@ int flow(const std::string& data, const Args& args)
     io.a105 = install && env.a105.any() ? &env.a105 : nullptr;
     io.a105_bad =
         install && !env.a105.any() && (env.a105.offered || !env.a105.refused.empty() || !env.a105.failed.empty());
-    io.release_a30 = install && env.a30 ? &env.release_a30 : nullptr;
-    io.release_a50 = install && env.a50 ? &env.release_a50 : nullptr;
+    for (size_t i = 0; i < kSonyCount; i++) {
+        io.release_sony[i] = install && env.sony[i] ? &env.release_sony[i] : nullptr;
+        io.sony_why[i] = env.sony_why[i];
+    }
     io.release_dx160 = install && env.dx160 ? &env.release_dx160 : nullptr;
     io.a105_why = env.a105_why;
-    io.a30_why = env.a30_why;
-    io.a50_why = env.a50_why;
     io.awake_why = env.awake_why;
     io.data = data;
     io.folder = args.backup;

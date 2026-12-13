@@ -1,5 +1,7 @@
 #include "gates.h"
 
+#include "release.h"
+
 namespace fd::inst {
 
 namespace {
@@ -179,8 +181,11 @@ const char* const kA30BackupDark = "The player is in download mode only, and a b
                                    "sony to put Sony's firmware back.";
 const char* const kA30Finish = "The player is in download mode only, and an install of funeOS was interrupted. The "
                                "installer is finishing it now.";
-const char* const kA30FinishOffer = "An install of funeOS on an NW-A30 or NW-A50 series player was interrupted. Finish "
-                                    "it now, with the player in download mode?";
+const char* const kA30FinishOffer =
+    kA40Ships ? "An install of funeOS on an NW-A30, NW-A40 or NW-A50 series player was interrupted. Finish it now, "
+                "with the player in download mode?"
+              : "An install of funeOS on an NW-A30 or NW-A50 series player was interrupted. Finish it now, with the "
+                "player in download mode?";
 const char* const kA30PickUnit = "This computer has records of more than one player. Is it this one: {0}?";
 const char* const kA30Package = "The download mode driver just installed ({0}) also serves other MediaTek devices in "
                                 "download mode, and Windows keeps it and its certificate. To remove it: Device "
@@ -237,8 +242,11 @@ const char* const kA30BackupFuneos =
 const char* const kA30CidTwice = "The player's two copies of its eMMC CID do not match.";
 const char* const kA30OtherUnit = "The player in download mode is not the one the installer started with. Nothing was "
                                   "written. Run the installer again.";
-const char* const kA30NotModel = "This player is not an NW-A30 or an NW-A50 series player, the models this installer "
-                                 "supports. Nothing was written.";
+const char* const kA30NotModel =
+    kA40Ships ? "This player is not an NW-A30, NW-A40 or NW-A50 series player, the models this installer supports. "
+                "Nothing was written."
+              : "This player is not an NW-A30 or an NW-A50 series player, the models this installer supports. "
+                "Nothing was written.";
 const char* const kA30OtherModel = "The player is not the model it showed before download mode. Nothing was written. "
                                    "Run the installer again.";
 const char* const kA30KindDiffers = "The player holds {0}, not what it showed before download mode. Nothing was "
@@ -315,7 +323,8 @@ const char* const kA30Updated =
 const char* const kA30Restored = "Sony's firmware is back on the player. The player is turning off. To start it, hold "
                                  "Power until the WALKMAN logo appears. The backup it came from is in {0}. Keep a "
                                  "second copy of that folder.";
-const char* const kA30Table = "The installer's NW-A30 and NW-A50 data did not read ({0}).";
+const char* const kA30Table = kA40Ships ? "The installer's NW-A30, NW-A40 and NW-A50 data did not read ({0})."
+                                         : "The installer's NW-A30 and NW-A50 data did not read ({0}).";
 const char* const kA30StateFuneos = "funeOS is on the player.";
 const char* const kA30StateSony = "Sony's firmware is on the player.";
 const char* const kA30StateBack = "The player holds its earlier firmware again.";

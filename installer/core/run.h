@@ -19,15 +19,15 @@ constexpr size_t kRunReportLines = 5000;
 struct RunEnv {
     const StockTable* stock = nullptr;
     A105Set a105;
-    A30Release release_a30, release_a50;
+    A30Release release_sony[kSonyCount];
     DX160Release release_dx160;
     SonyFeed feed;
     AdbKey key;
     std::unique_ptr<Transport> usb;
     Awake awake;
     std::vector<std::string> warnings;
-    std::string a105_why, a30_why, a50_why, awake_why;
-    bool a30 = false, a50 = false, dx160 = false;
+    std::string a105_why, sony_why[kSonyCount], awake_why;
+    bool sony[kSonyCount] = {}, dx160 = false;
 };
 
 std::string run_start(const std::string& data, const ReleaseIn& in, bool install, RunEnv& env, Log& log);

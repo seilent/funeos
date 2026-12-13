@@ -47,7 +47,8 @@ constexpr const char* kDataUuid =
 constexpr size_t slot_at(const UptBoard& b) { return kEntriesAt + b.entries * kUptEntrySize + kUptRelease; }
 
 static_assert(slot_at(kA105Board) + kChangeAt <= kCrcAt && slot_at(kA30Board) + kChangeAt <= kCrcAt &&
-              slot_at(kA50Board) + kChangeAt <= kCrcAt && slot_at(kDX160Board) + kChangeAt <= kCrcAt);
+              slot_at(kA40Board) + kChangeAt <= kCrcAt && slot_at(kA50Board) + kChangeAt <= kCrcAt &&
+              slot_at(kDX160Board) + kChangeAt <= kCrcAt);
 static_assert(kCrcAt - slot_at(kA105Board) - kChangeAt == kA105ChangeMax);
 static_assert(kCrcAt - slot_at(kDX160Board) - kChangeAt == kDX160ChangeMax);
 

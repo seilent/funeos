@@ -275,8 +275,7 @@ FlowResult Flow::install()
 {
     want_ = "install";
     rel_ = io_.a105 && io_.a105->has_latest ? &io_.a105->latest : nullptr;
-    if (!(io_.a105 && io_.a105->any()) && !io_.release_a30 && !io_.release_a50 && !io_.release_dx160 &&
-        !io_.fetch_a30 && !io_.fetch_a50)
+    if (!(io_.a105 && io_.a105->any()) && !io_.sony_release() && !io_.release_dx160 && !io_.sony_fetch_set())
         return {Outcome::Failed, "release", "No funeOS release to install.", "Nothing on the player was changed."};
     return run();
 }
@@ -308,7 +307,7 @@ FlowResult Flow::run()
 {
     run_id_ = random_hex(8);
     if (kind_board(want_) == Board::A30 ||
-        (want_ == "install" && (io_.release_a30 || io_.release_a50 || io_.fetch_a30 || io_.fetch_a50)))
+        (want_ == "install" && (io_.sony_release() || io_.sony_fetch_set())))
         a30_scan();
     for (;;) {
         lost_at_ = usb_.lost;
@@ -704,8 +703,7 @@ Board Flow::run_board() const
     if (want_ != "install" || (bound_ && serial_form(key_)))
         return Board::A105;
     bool a105 = (io_.a105 && io_.a105->any()) || io_.a105_bad, dx160 = io_.release_dx160;
-    bool a30 = io_.release_a30 || io_.release_a50 || !io_.a30_why.empty() || !io_.a50_why.empty() || io_.fetch_a30 ||
-               io_.fetch_a50;
+    bool a30 = io_.sony_release() || io_.sony_named() || io_.sony_fetch_set();
     return a105 + a30 + dx160 > 1 ? Board::Any : a30 ? Board::A30 : dx160 ? Board::DX160 : Board::A105;
 }
 
@@ -741,8 +739,9 @@ Seen Flow::look()
             c = (char)(c - 'A' + 'a');
     UnitKind k = p.kind;
     bool full = k != UnitKind::Funeos && k != UnitKind::FuneosNoAdb && k != UnitKind::A30Funeos &&
-                k != UnitKind::A50Funeos && k != UnitKind::DX160Funeos && k != UnitKind::DX160Loader &&
-                d.serial.size() > 4 && !(board == Board::A30 && lowered(serial_).rfind("fune_", 0) == 0);
+                k != UnitKind::A40Funeos && k != UnitKind::A50Funeos && k != UnitKind::DX160Funeos &&
+                k != UnitKind::DX160Loader && d.serial.size() > 4 &&
+                !(board == Board::A30 && lowered(serial_).rfind("fune_", 0) == 0);
     bool other = full ? lowered(d.serial) != lowered(serial_) : !unit_tail(d).empty() && unit_tail(d) != mine;
     if (!mine.empty() && other) {
         s.state = "other-serial";
@@ -1762,6 +1761,8 @@ Flow::Step Flow::dispatch(const Seen& s)
     case UnitKind::A30Sony:
     case UnitKind::A30Funeos:
     case UnitKind::A30Download:
+    case UnitKind::A40Sony:
+    case UnitKind::A40Funeos:
     case UnitKind::A50Sony:
     case UnitKind::A50Funeos:
     case UnitKind::DX160Android:

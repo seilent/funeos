@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <iterator>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -11,7 +12,8 @@
 namespace fd::inst {
 
 constexpr size_t kUptHead = 4096, kUptName = 16, kUptEntrySize = 64, kUptRelease = 64;
-constexpr uint32_t kUptVersion = 2, kMinSeq = 0, kMinSeqRecFirst = 0, kMinSeqA30 = 0, kMinSeqA50 = 0, kMinSeqDX160 = 0;
+constexpr uint32_t kUptVersion = 2, kMinSeq = 0, kMinSeqRecFirst = 0, kMinSeqA30 = 0, kMinSeqA40 = 0, kMinSeqA50 = 0,
+                   kMinSeqDX160 = 0;
 
 struct UptBoard {
     const char* board;
@@ -35,10 +37,65 @@ inline constexpr const char* kA30Names[] = {"heads", "windows", "bootimg", "tee"
 inline constexpr uint64_t kA30Caps[] = {65536, 4096, 0x1000000, 0x500000, 0x32000000};
 inline constexpr UptBoard kA30Board = {"a30", "NW-A30", "a30.upg", "a30.upg.sig", "FNA030U1", nullptr,
                            std::size(kA30Names), kA30Names, kA30Caps, UINT64_MAX, kMinSeqA30};
+inline constexpr const char* kA40Names[] = {"heads", "windows", "bootimg", "tee", "android"};
+inline constexpr uint64_t kA40Caps[] = {65536, 4096, 0x1000000, 0x500000, 0x32000000};
+inline constexpr UptBoard kA40Board = {"a40", "NW-A40", "a40.upg", "a40.upg.sig", "FNA040U1", nullptr,
+                           std::size(kA40Names), kA40Names, kA40Caps, UINT64_MAX, kMinSeqA40};
 inline constexpr const char* kA50Names[] = {"heads", "windows", "bootimg", "tee", "android"};
 inline constexpr uint64_t kA50Caps[] = {65536, 4096, 0x1000000, 0x500000, 0x32000000};
 inline constexpr UptBoard kA50Board = {"a50", "NW-A50", "a50.upg", "a50.upg.sig", "FNA050U1", nullptr,
                            std::size(kA50Names), kA50Names, kA50Caps, UINT64_MAX, kMinSeqA50};
+inline constexpr const UptBoard* kSonyBoards[] = {&kA30Board, &kA40Board, &kA50Board};
+inline constexpr size_t kSonyCount = std::size(kSonyBoards);
+static_assert(kSonyCount == 3);
+
+inline constexpr std::string_view kBuildBoards[] = {
+#define FD_BUILD_BOARD(b) b,
+#include "boards.inc"
+#undef FD_BUILD_BOARD
+};
+
+constexpr bool build_has(std::string_view board)
+{
+    for (std::string_view b : kBuildBoards)
+        if (b == board)
+            return true;
+    return false;
+}
+
+constexpr bool kA40Ships = build_has("a40");
+
+inline bool sony_ships(const UptBoard& b) { return &b != &kA40Board || kA40Ships; }
+
+inline size_t sony_index(const UptBoard& b)
+{
+    for (size_t i = 0; i < kSonyCount; i++)
+        if (kSonyBoards[i] == &b)
+            return i;
+    return kSonyCount;
+}
+
+inline const UptBoard* sony_board(const std::string& series)
+{
+    for (const UptBoard* b : kSonyBoards)
+        if (sony_ships(*b) && series == b->board)
+            return b;
+    return nullptr;
+}
+
+inline std::string sony_file_words(const std::string& series)
+{
+    if (const UptBoard* b = sony_board(series))
+        return b->file;
+    std::string all;
+    for (const UptBoard* b : kSonyBoards) {
+        if (!sony_ships(*b))
+            continue;
+        all += (all.empty() ? "" : " or ") + std::string(b->file);
+    }
+    return all;
+}
+
 inline constexpr const char* kDX160Names[] = {"heads", "boots", "system", "logo"};
 inline constexpr uint64_t kDX160Caps[] = {65536, 134217728, 117440512, 16777216};
 inline constexpr UptBoard kDX160Board = {"dx160", "iBasso DX160", "dx160.upt", "dx160.upt.sig", "FND160U1", "FND160C1",

@@ -1,5 +1,5 @@
-declare -A dmg=([a50-1.02]=NW-A50_V1_02.dmg [a30-1.20]=NW-A30_V1_20.dmg [zx300-2.02]=NW-ZX300_V2_02.dmg)
-declare -A sonykey=([a50-1.02]=nw-a50 [a30-1.20]=nw-a30 [zx300-2.02]=nw-zx300)
+declare -A dmg=([a50-1.02]=NW-A50_V1_02.dmg [a30-1.20]=NW-A30_V1_20.dmg [zx300-2.02]=NW-ZX300_V2_02.dmg [a40-1.10]=NW-A40_V1_10.exe)
+declare -A sonykey=([a50-1.02]=nw-a50 [a30-1.20]=nw-a30 [zx300-2.02]=nw-zx300 [a40-1.10]=nw-a40)
 stockfiles=$here/stockfiles.txt
 kp=build/a30/kmod/${kpins##*/}
 btmods=(bluetooth.ko rfcomm.ko hci_vhci.ko)
@@ -101,6 +101,25 @@ a30_inputs() {
     done
 }
 
+a30_exe_upg() {
+    local f=$1 d=$2 id=$3 off size r= c i
+    read -r off size < <(awk -v i="$id" '$1 == i && $2 == "payload" {print $3, $4}' "$here/stock.txt") || true
+    [[ $off =~ ^[0-9]+$ && $size =~ ^[0-9]+$ ]] || die "build/a30/stock.txt has no $id payload row, want OFFSET SIZE"
+    for ((i = 255; i >= 0; i--)); do
+        printf -v c '\\%03o' "$i"
+        r+=$c
+    done
+    "$z" e -so "$f" '[0]' > "$d/overlay.bin" 2> "$d/7z.log" ||
+        die "7zzs did not extract the payload of $f, $d/7z.log"
+    tail -c +$((off + 1)) "$d/overlay.bin" | tr '\000-\377' "$r" > "$d/payload.cab" ||
+        die "the cab of $f did not decode at $off"
+    [[ $(stat -c %s "$d/payload.cab") -ge $size ]] || die "the payload of $f is shorter than its $size byte cab"
+    truncate -s "$size" "$d/payload.cab" || die "$d/payload.cab did not cut to $size bytes"
+    "$z" e -so "$d/payload.cab" Data/Device/NW_WM_FW.UPG > "$d/NW_WM_FW.UPG" 2>> "$d/7z.log" ||
+        die "7zzs did not extract NW_WM_FW.UPG from the payload of $f, $d/7z.log"
+    rm -f "$d/overlay.bin" "$d/payload.cab"
+}
+
 a30_unpack() {
     local id d f p
     a30_inputs
@@ -116,8 +135,12 @@ a30_unpack() {
         f=$stock/${dmg[$id]}
         [[ -f $f ]] || die "no $f"
         a30_pin "$f" "$id" "${dmg[$id]}"
-        "$z" e -so "$f" "${dmg[$id]%.dmg}/.Data/Device/NW_WM_FW.UPG" > "$d/NW_WM_FW.UPG" 2> "$d/7z.log" ||
-            die "7zzs did not extract NW_WM_FW.UPG from $f, $d/7z.log"
+        if [[ ${dmg[$id]} == *.exe ]]; then
+            a30_exe_upg "$f" "$d" "$id"
+        else
+            "$z" e -so "$f" "${dmg[$id]%.dmg}/.Data/Device/NW_WM_FW.UPG" > "$d/NW_WM_FW.UPG" 2> "$d/7z.log" ||
+                die "7zzs did not extract NW_WM_FW.UPG from $f, $d/7z.log"
+        fi
         a30_pin "$d/NW_WM_FW.UPG" "$id" NW_WM_FW.UPG
         "$ut" -e -m "${sonykey[$id]}" -z 6 -o "$d/part/" "$d/NW_WM_FW.UPG" > "$d/upgtool.log" 2>&1 ||
             die "upgtool did not decrypt $d/NW_WM_FW.UPG, $d/upgtool.log"

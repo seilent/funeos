@@ -246,6 +246,9 @@ constexpr MvLook stage_look()
     k.engine = true;
     k.slots = 4;
     k.gap_ms = 10000;
+    k.close_ms = 1500;
+    k.close_least_ms = 1200;
+    k.close_fill_ms = 1800;
     k.pre_span_ms = 8000;
     k.pre_end = true;
     k.pre_end_glyphs = 4;

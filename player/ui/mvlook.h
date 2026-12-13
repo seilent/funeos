@@ -252,7 +252,7 @@ struct MvLook {
     bool end_at_marking = false, twin_entry = false;
     MvSpanRole span_roles[4] = {};
     int32_t intro_gap_ms = 0, pre_span_ms = 0, post_span_ms = 0;
-    int32_t call_ms = 2500, gap_ms = 0;
+    int32_t call_ms = 2500, gap_ms = 0, close_ms = 0, close_least_ms = 0, close_fill_ms = 0;
     bool gap_read = false;
     const MvPage* pages = nullptr;
     uint8_t n_pages = 0;
@@ -291,7 +291,7 @@ constexpr bool mv_valid(const MvLook& k)
                            (ky == kMvTop ? q.stop > q.ay : q.stop < q.ay)))
                 return false;
         }
-        if (l.box.pad < 0 || l.win_dy <= -kHalf || l.win_dy >= kHalf)
+        if (l.box.pad < 0 || l.win_dy <= -kHalf || l.win_dy >= kHalf || (l.rules && k.close_ms))
             return false;
         if (l.box_fade && (l.form == MvForm::Row || l.form == MvForm::Block || l.form == MvForm::Card) &&
             l.offset_em <= 0 && !l.fade && !l.wipe && !l.n_keys)
@@ -340,6 +340,9 @@ constexpr bool mv_valid(const MvLook& k)
             return false;
     }
     if (k.n_pages > 16 || (k.n_pages && !k.pages) || (k.n_frame && !k.frame))
+        return false;
+    if (k.close_ms < 0 || k.close_least_ms < 0 || k.close_fill_ms < 0 || k.close_least_ms > k.close_ms ||
+        (k.close_ms && k.exact_repeat))
         return false;
     for (uint8_t i = 0; i < k.n_pages; i++) {
         const MvPage& g = k.pages[i];

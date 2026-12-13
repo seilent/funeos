@@ -243,6 +243,7 @@ public:
     struct MvLine {
         int64_t ms = 0, show = 0, hold = 0, sung = 0, reveal = 0, last = 0;
         int main = -1, sub = -1, tr = -1, ruby = -1, pair = -1, tall = 0, low = 0, units = 0;
+        Rect home, mirror;
         MvKind kind = MvKind::Small;
         bool chorus = false, entry = false, gap = false, blank = true, cut = false, half = false, shot = false,
              bare = false;
@@ -300,6 +301,7 @@ public:
         int64_t landed = -1;
         std::vector<int64_t> card;
         int64_t centre = 0, fill = 0, ends[2] = {0, 0};
+        int found = 0;
     };
     enum class MvScene : uint8_t { Intro, White, Entry, Half, Gap, Outro, Floor, Face };
     struct MvTake {
@@ -316,6 +318,7 @@ public:
         double z = 0, tx = 0, ty = 0;
         bool to = false, drift = false, steady = false;
         double span = 0, sr = 0, tr = 0;
+        int64_t fit = 0;
     };
     static MvPlan mv_plan(const Words& w, const std::vector<int32_t>& wide64, const MvLook& look);
     struct MvText {
@@ -348,7 +351,8 @@ public:
     int64_t mv_card_open(const MvPlan* p) const;
     int mv_calm(int64_t now) const;
     static void mv_box(std::vector<uint8_t>& p, int w, int h, int r);
-    static std::vector<MvTake> mv_shots(const MvPlan& p, const MvWalk& w, int64_t card_open);
+    static std::vector<MvTake> mv_shots(const MvPlan& p, const MvWalk& w, int64_t card_open,
+                                        std::vector<int8_t>& pins);
     static std::pair<int64_t, bool> mv_shot_at(const MvPlan& p, const MvSpan& s);
     static int64_t mv_gap_at(const MvPlan& p, const MvSpan& s);
     static std::vector<std::pair<char, int64_t>> mv_events(const MvPlan& p);
@@ -369,8 +373,29 @@ public:
     };
     static MvReach mv_travel(const MvLayout& lay, int p, int w, int h, int64_t moved, int lp = 0, int lw = 0,
                              int lo = 0, int ox = -1, int oy = -1);
+    struct MvHome {
+        MvTry at, r0;
+        MvReach r;
+        Rect box, lim;
+        int w = 0, h = 0, em = 0, ex = 0, pitch = 0, rows = 0, ox = 0, oy = 0, d = 0;
+        uint8_t layout = 0;
+    };
     static int mv_tall(const MvLook& look, const MvLine& l, const Words& w, int32_t wide64, int shaped,
-                       const std::vector<int>& pitch, int* low);
+                       const std::vector<int>& pitch, int* low, MvHome* f, const MvTry* at, bool r0_walk = false);
+    static bool mv_home_fit(const MvLook& look, const MvLine& l, const Words& w, int32_t wide64, int shaped,
+                            const std::vector<int>& pitch, const MvTry* at, MvHome& f, bool r0_walk = false);
+    static void mv_range(const MvReach& r, const Rect& took, const Rect& lim, int* lo, int* hi);
+    static void mv_side_rank(int64_t miss, int64_t face, int64_t over, int64_t* rank);
+    static Rect mv_face_box(double qx, double qy);
+    static Rect mv_subject_cell(double qx, double qy);
+    static bool mv_apart(const std::vector<int>& subj, int x0, int x1);
+    static void mv_spot(const MvLook& look, const MvLine& l, const MvHome& f, bool mirror, int k, int n, int* at,
+                        int* lo, int* hi);
+    static void mv_home(const MvLook& look, MvLine& l, const Words& w, int32_t wide64, int shaped,
+                        const std::vector<int>& pitch);
+    static void mv_blocks(const MvLook& look, std::vector<MvLine>& lines, const Words& w,
+                          const std::vector<int32_t>& wide64, const std::vector<int>& rows,
+                          const std::vector<int>& pitch);
     static std::vector<uint32_t> mv_score(const std::vector<uint32_t>& map);
     static MvWalk mv_walk(const std::vector<uint32_t>& map, fx cg);
     static std::vector<uint32_t> mv_view(const std::vector<uint32_t>& map, const MvPose& ps);
@@ -388,6 +413,7 @@ public:
     void mv_dip(int64_t now);
     const MvPlan* mv_planned() const { return mv_plan_.get(); }
     const MvWalk& mv_walked() const { return mv_walk_; }
+    const std::vector<MvTake>& mv_live_takes() const { return mv_takes(mv_plan_); }
     struct MvPick {
         uint32_t ink = 0, halo = 0;
         int halo_a = 0, white_a = 0;
@@ -1238,6 +1264,7 @@ private:
         uint32_t gen = 0;
         uint64_t ground = 0;
         std::vector<MvTake> shots;
+        std::vector<int8_t> pins;
         std::atomic<bool> done{false};
     };
     struct MvBlur {
@@ -1326,6 +1353,7 @@ private:
         Rect g, room;
         bool on = false;
     };
+    static double mv_pair(const MvLayout& lay, const MvDisc& d1, const MvDisc& d2, int& x, int& y, int sw, int sh);
     struct MvAsk {
         const MvFit* r0 = nullptr;
         int set = 0;
@@ -1554,6 +1582,8 @@ private:
         bool shown = false;
         uint32_t stamp = 0;
         uint64_t ground = 0;
+        std::vector<int8_t> pins;
+        bool again = false;
     };
     struct MvTakesJob {
         std::shared_ptr<const MvPlan> plan;
@@ -1562,6 +1592,7 @@ private:
         uint32_t gen = 0;
         uint64_t ground = 0;
         std::vector<MvTake> shots;
+        std::vector<int8_t> pins;
         std::atomic<bool> done{false};
     };
     bool mv_takes_due(const MvTakes& e) const;

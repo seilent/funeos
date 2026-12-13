@@ -16,7 +16,7 @@ struct SvcSpawn {
     uid_t uid = 0;
     gid_t gid = 0;
     bool drop = true, pdeath = false;
-    std::string name, root;
+    std::string name, root, path;
     std::vector<SvcLimit> limits;
     int nice = 10, oom = 500;
     std::vector<std::string> env;

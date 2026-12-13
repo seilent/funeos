@@ -6,9 +6,11 @@
 #include <fcntl.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
+#include "../board/board.h"
 #include "../core/fds.h"
 
 namespace fd {
@@ -134,11 +136,24 @@ pid_t svc_spawn(const SvcSpawn& s)
         child_exit(117, "no_new_privs");
     if (chdir("/") != 0)
         child_exit(120, "chdir");
-    if (s.root.empty())
+    if (s.root.empty()) {
         fexecve(exe, argv.data(), envp.data());
-    else
+        child_exit(127, "fexecve");
+    }
+    if constexpr (board::kExecveat) {
         syscall(SYS_execveat, exe, "", argv.data(), envp.data(), AT_EMPTY_PATH);
-    child_exit(127, s.root.empty() ? "fexecve" : "execveat");
+        child_exit(127, "execveat");
+    } else {
+        struct stat r, p, f;
+        errno = 0;
+        if (lstat("/", &r) != 0 || r.st_uid != 0 || (r.st_mode & (S_IWGRP | S_IWOTH)))
+            child_exit(123, "jail root");
+        if (lstat(s.path.c_str(), &p) != 0 || fstat(exe, &f) != 0 || !S_ISREG(p.st_mode) || p.st_dev != f.st_dev ||
+            p.st_ino != f.st_ino)
+            child_exit(122, "exe identity");
+        execve(s.path.c_str(), argv.data(), envp.data());
+        child_exit(127, "execve");
+    }
 }
 
 }

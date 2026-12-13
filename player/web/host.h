@@ -26,10 +26,12 @@ constexpr int kWebCtlBatch = 8;
 constexpr int kWebSockBuf = 65536;
 constexpr uint64_t kWebHelperAs = 16ull << 20;
 constexpr const char* kWebHelperExe = "/usr/libexec/funeos-web/funeos-web";
-constexpr const char* kWebHelperRoot = "/usr/share/funeos";
+constexpr const char* kWebHelperRoot = board::kWebRoot;
 
 static_assert(board::kWebPeers == 0 || board::kWebId > 0,
               "a board with web peers runs funeos-web as its kWebId, never as root");
+static_assert(board::kWebPeers == 0 || board::kExecveat || web_in_root(kWebHelperExe, kWebHelperRoot),
+              "a board with web peers and no execveat keeps funeos-web one name under its kWebRoot");
 
 class WebStreams {
 public:

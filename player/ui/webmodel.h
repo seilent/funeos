@@ -17,6 +17,21 @@ constexpr size_t kWebSlowIps = 3;
 
 extern const bool kWebUi;
 
+constexpr bool web_in_root(const char* path, const char* root)
+{
+    if (!*root)
+        return false;
+    while (*root)
+        if (*path++ != *root++)
+            return false;
+    if (*path++ != '/' || !*path || (path[0] == '.' && (!path[1] || (path[1] == '.' && !path[2]))))
+        return false;
+    for (; *path; path++)
+        if (*path == '/')
+            return false;
+    return true;
+}
+
 void web_dev_spawn(const std::string& dev, std::string& exe, std::string& root);
 
 struct WebWant {

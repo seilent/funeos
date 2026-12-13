@@ -228,6 +228,8 @@ void WebHost::start(const std::string& ip, int64_t now)
         why = strerror(errno);
     else if (!S_ISREG(st.st_mode))
         why = "not a regular file";
+    else if (!board::kExecveat && !o_.root.empty() && !web_in_root(o_.exe.c_str(), o_.root.c_str()))
+        why = "not one name under its root " + o_.root;
     else if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0)
         why = strerror(errno);
     if (!why.empty()) {
@@ -249,6 +251,8 @@ void WebHost::start(const std::string& ip, int64_t now)
     s.drop = o_.drop;
     s.pdeath = true;
     s.root = o_.root;
+    if (web_in_root(o_.exe.c_str(), o_.root.c_str()))
+        s.path = o_.exe.substr(o_.root.size());
     s.name = "funeos-web";
     s.limits = {{RLIMIT_AS, kWebHelperAs}, {RLIMIT_NPROC, 1}};
     s.nice = 10;

@@ -20,7 +20,7 @@ case $board in
     v1 | r1) fam=x1600 ;;
     a105) fam=a105 ;;
     ap80) fam=ap80 ;;
-    a30 | a50) fam=mt8590 ;;
+    a30 | a40 | a50) fam=mt8590 ;;
     dx160) fam=dx160 ;;
     *) fam= ;;
 esac

@@ -164,11 +164,7 @@ constexpr int kWebPeers = 2;
 #endif
 constexpr bool kSleep = false;
 constexpr bool kLateStage = false;
-#if defined(FD_BOARD_A40)
-constexpr bool kLdacSink = false;
-#else
 constexpr bool kLdacSink = true;
-#endif
 constexpr unsigned kNumidMute = 0, kNumidPort = 0, kNumidFilter = 0;
 constexpr bool kMixerStrict = true;
 constexpr bool kMixerReadback = false;
@@ -277,13 +273,8 @@ constexpr bool kMoveHeadRow = false;
 constexpr int kSaverPhases = 4;
 constexpr int kSaverSlotLeadMs = 0;
 constexpr bool kSaverDropBehind = false;
-#if defined(FD_BOARD_A40)
-constexpr bool kBtCleared = false;
-constexpr bool kHybrid = false;
-#else
 constexpr bool kBtCleared = true;
 constexpr bool kHybrid = false;
-#endif
 constexpr uint32_t kReceiverPeriod = 512;
 constexpr uint32_t kReceiverPeriods = 4;
 constexpr uint32_t kPcmRateMin = 44100;

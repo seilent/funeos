@@ -13953,10 +13953,8 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                 if ((a.r0 || duo2) && (held || drawn))
                     rw = span_of(shrunk);
                 if (held && a.r0) {
-                    int ey = hw ? hs.px : st.px,
-                        ex = lay->form != MvForm::Row && lay->form != MvForm::BigRow ? ey
-                             : hw                                                  ? mv_px(lay->lead, kOne)
-                                                                                   : mv_px(tries[k].z, kOne);
+                    int ey = st.px,
+                        ex = lay->form != MvForm::Row && lay->form != MvForm::BigRow ? ey : mv_px(tries[k].z, kOne);
                     Foot o = rows_foot(rw);
                     held = whole(st.px, ex, ey, false, tries[k].capped, wide - hw, rows_max, o.w, o.h, o.rx, o.ry,
                                  in_win || boxed) &&
@@ -14798,7 +14796,8 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     auto row_at = [&](fx f) { return fx_round(fx_mul(f, fx_int(kPortraitH))) - (ink.y0 + ink.y1) / 2; };
     int em = !head.empty() ? ls.px : hw ? hs.px : st.px, mirror_at = -1,
         em0 = !head.empty() || hw ? mv_px(lay->lead, kOne) : mv_px(tries[vert ? used : chose].z, kOne),
-        ex = lay->form == MvForm::Row || lay->form == MvForm::BigRow ? em0 : em;
+        ey = hw ? st.px : em,
+        ex = lay->form != MvForm::Row && lay->form != MvForm::BigRow ? ey : hw ? mv_px(tries[chose].z, kOne) : em0;
     int stride = lay->stack ? lay->parts : 1;
     const MvPart& part = lay->part[lay->stack ? l.part % stride : std::min<int>(l.part, lay->parts - 1)];
     std::vector<std::pair<int, int>> foot[2];
@@ -14821,8 +14820,8 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                     edge = fx_round(fx_mul(q.stop, fx_int(kPortraitH)));
                 ay = ky == kMvTop ? std::max(std::min(ay, mid - h), edge) : std::min(std::max(ay, mid + h), edge);
             }
-            int y = ay + by * fx_round(fx_mul(lay->step_y, fx_int(em))) +
-                    (k & 1) * fx_round(fx_mul(lay->part_dy, fx_int(em))) - hy0;
+            int y = ay + by * fx_round(fx_mul(lay->step_y, fx_int(ey))) +
+                    (k & 1) * fx_round(fx_mul(lay->part_dy, fx_int(ey))) - hy0;
             Rect wq = win;
             if (int qk = lay == &mv_layout(look, l.layout) ? mv_window(look, l.layout, q, wq) : wk;
                 in_win && !sized && n == 1 && qk > 0) {
@@ -14836,7 +14835,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             }
             if (const MvSlot* up = own && k > 0 && lay->step_y > 0 ? part_slot(l.part - stride) : nullptr;
                 up && !up->ink.empty())
-                y = std::max(y, up->ink.y1 + fx_round(fx_mul(lay->step_y, fx_int(em))) - pitch - ink.y0);
+                y = std::max(y, up->ink.y1 + fx_round(fx_mul(lay->step_y, fx_int(ey))) - pitch - ink.y0);
             if (const MvSlot* up = own && k > 0 && lay->flow && lay->step_x < 0 ? part_slot(l.part - 1) : nullptr;
                 up && !up->ink.empty())
                 x = std::min(x, up->ink.x0 + fx_round(fx_mul(lay->step_x, fx_int(em))) + em - ink.x1);
@@ -15104,7 +15103,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             int kx = q.anchor % 3, ky = q.anchor / 3, ax = (ink.x0 * (2 - kx) + ink.x1 * kx) / 2,
                 ay = (ink.y0 * (2 - ky) + ink.y1 * ky) / 2;
             Rect bb{ink.x0 - ax, ink.y0 - ay, ink.x1 - ax, ink.y1 - ay};
-            block_box(*lay, bn, st.px, ex, em, vert, !vert && tries[chose].capped, narrow ? across : width, rows_max,
+            block_box(*lay, bn, st.px, ex, ey, vert, !vert && tries[chose].capped, narrow ? across : width, rows_max,
                       in_win, true, bb);
             Rect bu = reached(bb, s.reach, true);
             int x0 = 0, x1 = 0, y0 = 0, y1 = 0;

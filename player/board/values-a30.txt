@@ -129,7 +129,7 @@ trait kHasWifi 1
 trait kWifi24Only 0
 trait kWifiHelperMs 20000
 trait kAicWifiHelperMs 20000
-trait kWebPeers 0
+trait kWebPeers 2
 trait kSleep 0
 trait kLateStage 0
 trait kLdacSink 1
@@ -314,7 +314,7 @@ trait kGlBufDir "/dev/funeos-gl"
 trait kGlBufKb 193540
 trait kGlUpSpans 384
 trait kGlProcAddr 0
-trait kWebId 0
+trait kWebId 1061
 trait kSwapKeys 1
 trait kFourthKey 0
 trait kAdbToggle 1

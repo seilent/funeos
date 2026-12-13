@@ -41,9 +41,9 @@ arch=$(conf arch)
 read -r kind stock_md5 unpack <<< "$(conf base)"
 read -r fs comp block fsmax fill <<< "$(conf fs)"
 read -r -a tools <<< "$(conf tools)"
-ak=$(awk '$1 ~ /@/ && $1 !~ /^packages@[a-z0-9]+$/ {print $1; exit}' "$recipe")
+ak=$(awk '$1 ~ /@/ && $1 !~ /^(packages|accounts)@[a-z0-9]+$/ {print $1; exit}' "$recipe")
 [[ -z $ak ]] ||
-    die "$recipe has a $ak row: only packages takes a KEY@BOARD row, the release tools read the other keys plain"
+    die "$recipe has a $ak row: only packages and accounts take KEY@BOARD rows, the release tools read the others plain"
 if [[ $kind == stock ]]; then
     [[ -z $(conf overlay | awk '$1 ~ /:/') ]] ||
         die "$recipe has a TAG:PACKAGE overlay, which only the stage path gates"

@@ -446,7 +446,7 @@ hook_pack() {
 }
 
 hook_verify_extra() {
-    local g v l lb p s m n f h lw lg bad ct cz cs ch cm=
+    local g v l lb p s m n f h lw lg wid bad ct cz cs ch cm=
     [[ $(cat "$t/rn/etc/funeos/board") == "$b" && $(cat "$t/rn/etc/funeos/trust") == "$(trust_class "$o")" &&
         $(cat "$t/rn/etc/funeos/testkey") == "$(testkey_mark "$o")" ]] ||
         die "etc/funeos board, trust and testkey are not $b and the player build's class and marker"
@@ -495,6 +495,17 @@ hook_verify_extra() {
     [[ -n $g ]] && grep -qx "gl:x:$g:$g:gl:/:/bin/false" "$t/rn/etc/passwd" && grep -qx "gl:x:$g:" "$t/rn/etc/group" ||
         die "etc/passwd and etc/group hold no gl at kGlId ${g:-unread}"
     grep -qx -- '-rwxr-xr-x 0/0 ./usr/bin/funeos-gl' "$t/list" || die "usr/bin/funeos-gl is not 0:0 755"
+    if package web; then
+        wid=$("$repo/build/lib/trait.sh" "$b" kWebId)
+        [[ $wid =~ ^[1-9][0-9]*$ ]] && grep -qx "web:x:$wid:$wid:web:/:/bin/false" "$t/rn/etc/passwd" &&
+            grep -qx "web:x:$wid:" "$t/rn/etc/group" ||
+            die "etc/passwd and etc/group hold no web at kWebId ${wid:-unread}"
+        grep -qx -- '-rwxr-xr-x 0/0 ./usr/libexec/funeos-web/funeos-web' "$t/list" ||
+            die "usr/libexec/funeos-web/funeos-web is not 0:0 755"
+    else
+        [[ ! -e $t/rn/usr/libexec/funeos-web && ! -e $t/rn/usr/share/funeos/web ]] ||
+            die "usr/libexec/funeos-web or usr/share/funeos/web in a $b image with no web package"
+    fi
     v=$("$repo/build/lib/trait.sh" "$b" kGlVersion)
     p=$("$repo/build/lib/trait.sh" "$b" kGlLibDir)
     [[ -n $v && -n $p && $(md5sum < "$t/rn$p/libMali_linux.so" | cut -c1-32) == "$v" ]] ||
@@ -657,7 +668,9 @@ EOF
         "$(package wifi && echo "${wifimods[*]} the build's in usr/libexec/funeos-wifi in the order of kmod/wifi.txt and the helper's mtmods, none in lib/modules" ||
             echo "no Wi-Fi helper, modules or wpa_supplicant")," \
         "S05adb the a30's with no adbon, usb_adb_enable.sh or usb-ffs," \
-        "gl at $g, usr/bin/funeos-gl 0:0 755, libMali_linux.so md5 $v, $n stock files at their build/a30/stockfiles.txt" \
+        "gl at $g, usr/bin/funeos-gl 0:0 755," \
+        "$(package web && echo "web at $wid, usr/libexec/funeos-web/funeos-web 0:0 755" || echo "no web helper or pages")," \
+        "libMali_linux.so md5 $v, $n stock files at their build/a30/stockfiles.txt" \
         "sha256,$cm" \
         "$(awk '{print $1, $2}' "$dir/oot.txt" | paste -sd, | sed 's/,/, /g') as oot.txt names," \
         "the $kp load rows the insmod order of S10, wmt_loader, S12 and funeos-bt," \

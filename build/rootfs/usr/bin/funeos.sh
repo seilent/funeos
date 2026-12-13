@@ -3956,7 +3956,7 @@ launch() {
             rec card end $?
         fi
         first=0
-        [ $fam != ap80 ] && [ $fam != mt8590 ] && svc_strays
+        [ $fam != ap80 ] && { [ $fam != mt8590 ] || [ -f "$r/usr/libexec/funeos-web/funeos-web" ]; } && svc_strays
         for p in $(pidof adbd sys_server); do
             echo -1000 2> /dev/null > "/proc/$p/oom_score_adj"
         done
@@ -4013,7 +4013,7 @@ launch() {
         crash_take "$status" $((n + 1)) "$c"
         cpu_floor
         gpu_floor
-        [ $fam != ap80 ] && [ $fam != mt8590 ] && svc_strays
+        [ $fam != ap80 ] && { [ $fam != mt8590 ] || [ -f "$r/usr/libexec/funeos-web/funeos-web" ]; } && svc_strays
         [ -e "$lock/stop" ] && quit "exit $status, stopped"
         gl_stuck && gl_restart
         if [ -e "$t/funeos.rescue" ]; then

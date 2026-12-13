@@ -1450,6 +1450,12 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
                 int k = set_key(w.ids[i]);
                 if (!k || k >= kGpuIdKey0) {
                     int a = id_ask(w.ids[i], *w.src);
+                    if (a < 0) {
+                        paths_.warmmiss++;
+                        mapped = mapped || set_key(w.ids[i]) != k;
+                        w.miss[i] = pool_gen_ + 1;
+                        continue;
+                    }
                     mapped = mapped || (a > 0 && a != k);
                     k = a ? a : k;
                 }

@@ -218,12 +218,15 @@ int chord_wait(int ms)
         fprintf(stderr, "fbmsg: no key device in /dev/input yet\n");
     int rc = 0;
     int64_t since = -1;
+    bool up = false;
     for (;;) {
         int64_t now = now_ms();
-        if (!chord_down(devs))
+        if (!chord_down(devs)) {
             since = -1;
-        else if (since < 0)
+            up = up || !devs.empty();
+        } else if (up && since < 0) {
             since = now;
+        }
         if (since >= 0 && now - since >= ms)
             break;
         std::vector<pollfd> pfd;

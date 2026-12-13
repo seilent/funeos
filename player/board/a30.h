@@ -282,13 +282,8 @@ constexpr uint32_t kPcmRateMin = 44100;
 constexpr uint32_t kPcmRateMax = 192000;
 constexpr uint32_t kPcmRateGaps[] = {0};
 constexpr const char* kInternalCardId = "sonysoccard";
-#if defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
-constexpr bool kCompanionCleared = false;
-constexpr int kPhoneRingKb = 0;
-#else
 constexpr bool kCompanionCleared = true;
 constexpr int kPhoneRingKb = 5120;
-#endif
 constexpr uint32_t kStreamPoolChunks = 80;
 constexpr uint32_t kStreamMoovKb = 1024;
 constexpr uint32_t kPhoneNextChunks = 16;

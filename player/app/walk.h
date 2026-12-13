@@ -885,9 +885,9 @@ struct Walk {
             return stop(now, "the lit Home row is the bluetooth row");
         if (!app.walk_point(T::Home, lit, x, y))
             return stop(now, "the lit Home row is off screen");
-        if (!app.walk_clear(w / 2 - w / 6, y))
+        if (!app.walk_clear(x - w / 6, y))
             return stop(now, kBlocked);
-        line(w / 2 - w / 6, y, w / 2 + w / 6, y, kSwipeFrames, false);
+        line(x - w / 6, y, x + w / 6, y, kSwipeFrames, false);
         before = sig();
         acted = true;
         acted_at = now;

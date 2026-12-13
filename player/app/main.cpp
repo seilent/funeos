@@ -769,9 +769,9 @@ AppsModel shot_apps(const std::string& how)
         return r;
     };
     AppsModel m;
-    if (how == "empty" || how == "homeempty")
+    if (how == "homeempty")
         return m;
-    if (how == "one") {
+    if (how == "one" || how == "empty") {
         m.rows = {app("snake", "SNAKE", "", 0, false)};
         return m;
     }
@@ -4964,11 +4964,15 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
     } else if (kind == "apps") {
         std::string how = f.size() > 2 ? f[2] : "rows";
         bool walk = how != "home" && how != "homeempty" && how != "homecases" && how != "linkask";
-        int at = how == "linkask" ? 1000 : knob(1000, home_at("apps")) + 120;
+        int at = how == "linkask" || how == "homeempty" ? 1000 : knob(1000, home_at("apps")) + 120;
         if (walk) {
             key(at, Ev::KnobSelect);
             if (how != "open")
                 at += 1800;
+        }
+        if (how == "empty") {
+            acts.push_back({at, [&app](int t) { app.apps_model(AppsModel{}, t); }});
+            at += 800;
         }
         auto pick = [&](int row) {
             if (row > 0)

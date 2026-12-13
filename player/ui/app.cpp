@@ -698,6 +698,7 @@ void App::start(int64_t now)
     pair_page_.set_model(bt_, bt_send_ != nullptr, bt_lost_, now);
     refresh_bt_sub(now);
     radio_tick(now);
+    apps_home(now);
     rebuild_quickplay();
     for (size_t i = 0; i < items_.size(); i++)
         items_[i].alpha.set(i == (size_t)focus_ ? tok::type_homeItem_alpha : tok::type_homeItem_alphaDim);
@@ -5840,7 +5841,7 @@ void App::apps_open(const AppsRow& r, int64_t now)
     log_info("funeos: apps: %s is a canvas app, nothing opens it yet\n", r.id.c_str());
 }
 
-void App::apps_tick(int64_t now)
+void App::apps_home(int64_t now)
 {
     bool apps = false;
     for (const AppsRow& r : apps_m_.rows)
@@ -5848,8 +5849,13 @@ void App::apps_tick(int64_t now)
     apps = apps && board::kHasWifi && board::kSvcBoard != 0;
     if (apps != apps_item_ && !(started_ && (phase_ == Phase::HomeEnter || phase_ == Phase::HomeExit))) {
         apps_item_ = apps;
-        home_item("apps", apps_sub_.c_str(), apps, now, "apps_tick");
+        home_item("apps", apps_sub_.c_str(), apps, now, "apps_home");
     }
+}
+
+void App::apps_tick(int64_t now)
+{
+    apps_home(now);
     if (in_stack(PageId::Apps))
         apps_page_.prepare();
     else

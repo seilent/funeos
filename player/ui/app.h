@@ -2217,6 +2217,7 @@ private:
     void radio_leave(PageId id, bool on_top, int64_t now);
     void home_item(const char* name, const char* sub, bool on, int64_t now, const char* by);
     void apps_tick(int64_t now);
+    void apps_home(int64_t now);
     bool apps_waiting() const;
     bool apps_free() const;
     void apps_open(const AppsRow& r, int64_t now);

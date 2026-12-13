@@ -1953,6 +1953,12 @@ Lyrics shot_lyric(const std::string& how)
         lrc = "[00:00.00]Été à Zürich\n[00:02.00]Quelque part, jusqu'à Genève\n"
               "[00:04.00]Jamais déjà vu, quelque part. Éve, Ångström, Ça y est\n"
               "[00:09.00]Île de Pagny, Âme et Ugo\n[00:12.00]Östergård, Ñoño y José\n";
+    else if (how == "th")
+        lrc = "[00:00.00]น้ำค้างแข็งบนทุ่งหญ้า\n"
+              "[00:02.00]ทุกคลื่นร้องเพลงอีกครั้ง\n"
+              "[00:04.00]น้ำค้างแข็งบนทุ่งหญ้าทุกคลื่นร้องเพลงอีกครั้งรอจนถึงยามเย็น\n"
+              "[00:09.00]เราภูมิใจและชายฝั่งก็ใจดี\n"
+              "[00:12.00]Every wave ทุกคลื่น sings once more ร้องเพลงอีกครั้ง\n";
     else if (how == "before")
         lrc = "[01:00.00]Frost on the glade\n[01:04.00]Every wave sings once more\n[01:08.00]Hang on until the evening\n"
               "[01:12.00]Under a broad dome\n[01:16.00]We were proud and the shore was kind\n";
@@ -4403,6 +4409,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
     bool fx_kind = !shot_fx.id.empty() && !sf.empty() && sf[0] == shot_fx.id;
     bool fx_press = !shot_fx.id.empty() && sf.size() > 2 && sf[0] == "rowpress" && sf[2] == "svcgrid";
     bool apps_press = sf.size() > 2 && sf[0] == "rowpress" && sf[2] == "apps";
+    bool hist_th = sf.size() > 2 && sf[0] == "history" && sf[2] == "th";
     auto sf_has = [&sf](const char* x) { return std::find(sf.begin(), sf.end(), x) != sf.end(); };
     bool writes = (sf.size() > 2 && (sf[0] == "eq" || sf[0] == "settings") && sf[2] == "export") ||
                   (!sf.empty() && sf[0] == "bookpage" && sf_has("delfile")) ||
@@ -4454,7 +4461,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         std::string how = sf.size() > 2 ? sf[2] : "";
         if (!sf.empty() &&
             (sf[0] == "stream" || sf[0] == "svcpage" || sf[0] == "svcbrowse" || sf[0] == "apps" || fx_kind ||
-             fx_press || apps_press) &&
+             fx_press || apps_press || hist_th) &&
             how != "homeoff" && how != "settingsoff" && how != "setoff" && how != "streamoff" && how != "streamtoast")
             pr.streaming = true;
         pr.auto_notice = true;
@@ -4515,6 +4522,11 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         shot_art.art = &art;
         shot_art.pictures = sf.size() > 2 && (sf[2] == "npphoto" || sf[2] == "artsheet" || sf[2] == "keysheet");
         app.set_svc_art(&shot_art);
+        app.set_svc_history(&shot_hist);
+    }
+    if (hist_th) {
+        app.svc_model(shot_svc_views("", false), 0);
+        shot_hist.service = "tidal";
         app.set_svc_history(&shot_hist);
     }
     app.start(0);
@@ -7886,7 +7898,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                  "Collected Recordings From A Lost Decade."},
                                 {"cases", "Où ça brûle, señor, à Jönköpé", "Ξανθή Ζωγράφου", "Жёлтая роща и ежи"},
                                 {"acc", "Åter över ébène", "Élodie Åberg", "Östra ängar"},
-                                {"accmark", "åöä üåö äüå öäü", "Élodie Åberg", "Östra ängar"}};
+                                {"accmark", "åöä üåö äüå öäü", "Élodie Åberg", "Östra ängar"},
+                                {"th", "น้ำค้างแข็งบนทุ่งหญ้า", "ชายฝั่ง", "เราภูมิใจ"}};
         for (const Strings& v : sets)
             if (how == v.how) {
                 app.shot_saver_title(v.title);
@@ -8344,6 +8357,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         bool hist = kind == "history";
         if (hist && !(f.size() > 2 && f[2] == "empty"))
             seed("full");
+        if (hist_th)
+            marks.played(shot_hist.add(0x5a12, "ร้องเพลงอีกครั้ง", "ทุกคลื่น", ""));
         int at = knob(1000, home_at(hist ? "history" : "playlists")) + 120;
         key(at, Ev::KnobSelect);
         at += 1800;
@@ -12537,7 +12552,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 {"marks", {"〲", "〱"}}, {"markplain", {"Ay", "〱"}}, {"marklatin", {"Åķ", "〱"}},
                 {"markstack", {"〲", "Ẫy"}}, {"stack", {"Åķ", "Ẫy"}}, {"caron", {"Åķ", "Ľķ"}},
                 {"plain", {"Ay", "Ay"}}, {"cjk", {"漢字", "漢字"}}, {"tallartist", {"〲", "Ay"}},
-                {"longmark", {"An Artist Name Long Enough To Clip At The Right Edge", "〱"}}};
+                {"longmark", {"An Artist Name Long Enough To Clip At The Right Edge", "〱"}},
+                {"th", {"ชายฝั่ง", "ภูมิใจ"}}};
             auto it = f.size() > 3 ? lines.find(f[3]) : lines.end();
             if (it == lines.end()) {
                 fprintf(stderr, "funeos: vol: lines needs CASE\n");
@@ -13260,7 +13276,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], bookhome[:SEED[:off]], qp:MS[:SEED[:N[:play[:homeknob:K]]]], qpx:MS[:SEED[:N[:play[:homeknob:K]]]], qpswipe:MS[:low|band], heldask:MS:pair|pairmove|usb, hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
                         "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS[:hub][:play][:cancel][:unplug], storage:MS[:leave|poweroff|hold[:mount|:close]|working[:card][:hold]], rescan:MS[:N|end|fail|nocard|rebuild|hold[:close]], mount:MS[:wait|repair|scannew|checkcard[+hold][+vol][:N]|bootknown|bootapply|bootnew], poweroff:MS:update|wait|abandon|holdfmt, note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|npback|editkey:ROW[:N|parked|hold]|bgpick|led[:N[:sheet|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|row:sleep999|row:sleep9|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv][:usbmodeweb][:webfailed]|pivot:N|update|updated|updatefail:N|fwpick|fwkeep|format[:confirm|unread|screen|done|fail]|recovery|powermenu|suspend[:jackin]|reboot], "
-                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty|@TITLE (no play)], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum][:nextMS][:volMS][:voltouchMS][:hideMS], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo[:light]]][:nextMS][:volMS][:voltouchMS][:hideMS][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
+                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty|@TITLE (no play)], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]|th], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum|th][:nextMS][:volMS][:voltouchMS][:hideMS], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo[:light]]][:nextMS][:volMS][:voltouchMS][:hideMS][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT[:FROM[:N|@ROW|tap]]], t5artist:MS, gswipe:MS[:hub|cancel|clip[:right]|clipback[:right]|clipstop[:right]|edge|edger|np|nppair:@TITLE:@TITLE|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|closedrag[:play]|closeback[:play]|closescrolled[:play]|turn[:play]|openscrolled[:play]|artist|artiststop|hubwrap|hubwrapback|settingswrap|settingswrapback|artistwrap|searchwrap|edgeturn], scan:N[:PIVOT], "
@@ -13278,7 +13294,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a collide field SAVER COLLIDE with its report in SHOT.collide.txt, a bgdefault field the board's default BACKGROUND, an accentdefault field the default ACCENT, "
                         "a btoff field the pull down BLUETOOTH OFF, a wifioff field the pull down WI-FI OFF, "
                         "a restlog field the animating term and the next wake logged 400 and 100 ms before the shot, an offlock field SCREEN LOCK on and the screen off 600 ms before the shot, an ASK field an ask opened after the run with the stack and the ask state logged and an answer field the ask answered by touch at the item or key the app reports, ASK askusb (the USB mode ask, askusbplay and askusbvol with a Play or VolUp key), asknotice, askplayer, askupdate, askgoback, askbuiltin, askimport, askpin, askpinshow, askpair, askweb, askapp, askapperror, askkeys, askvol (a headset volume change), asklock, asklockpin (the PIN entry across the lock), askdiscard (the PIN entry across a dialog), asklockclock (the lock across a minute, answer a track change), asklockvol (VolUp on the lock), askhold (a hold across the USB mode ask), askstorage (USB storage under the AUTO UPDATE notice), askclose, askclosetap, askclosepin or askclosepintap (a PlayDouble or a tap inside the close of the USB mode ask or the PIN entry), askstoretap or askstoredouble (a tap on the leave row of USB storage or a PlayDouble on it), a switchui field the other UI style asked once the ask is up, else at the run's end with an open keyboard's DONE 500 ms later, the switch state logged, a switchrx field the same with the receiver page taken first, "
-                        "a trackartist field ARTISTS TRACK ARTIST, a trackfirst field a paused track before the shot, an onland field a leave copy unbuilt at a ringpress, rowpress or svcbrowse albumtap touch down, vol's plusat:D a + tap at D (plus taps at 900), MS after it; vol's lines:CASE the overlay's artist and title, CASE marks, markplain, marklatin, markstack, stack, caron, plain, cjk, tallartist or longmark; "
+                        "a trackartist field ARTISTS TRACK ARTIST, a trackfirst field a paused track before the shot, an onland field a leave copy unbuilt at a ringpress, rowpress or svcbrowse albumtap touch down, vol's plusat:D a + tap at D (plus taps at 900), MS after it; vol's lines:CASE the overlay's artist and title, CASE marks, markplain, marklatin, markstack, stack, caron, plain, cjk, tallartist, longmark or th; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end, @#NUMBER (on a song list the NUMBER-th song) or @TITLE (_ for a space)\n");
         return 2;
     }

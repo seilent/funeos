@@ -1023,7 +1023,7 @@ public:
     bool frame_held(int64_t now);
     const char* saver_block() const;
     const std::string& card_dir() const { return card_dir_; }
-    void art_ready()
+    void art_ready(bool full = false)
     {
         turn_bump(TurnSite::Art);
 #ifdef FD_GL
@@ -1054,7 +1054,14 @@ public:
             svc_artist_.invalidate();
         if (!rest_owns(PageId::SvcAlbum))
             svc_album_.invalidate();
-        qp_dirty();
+        TileCache::LandedList landed = tiles_.take_landed();
+        if (full) {
+            qp_pages_dirty();
+        } else {
+            front_dirty_ = true;
+            if (prefs().quickplay)
+                qp_landed(landed);
+        }
         lock_.art_ready();
         lock_under_ = lock_under_ || lock_shown_;
         if (tiles_.take_first())
@@ -3815,6 +3822,8 @@ private:
         return (phase_ == Phase::Home && !pan_moving_) || phase_ == Phase::Page || phase_ == Phase::Np;
     }
     void qp_dirty();
+    void qp_pages_dirty();
+    void qp_landed(const TileCache::LandedList& landed);
     bool in_stack(PageId id) const
     {
         return std::any_of(stack_.begin(), stack_.end(), [id](const StackEntry& s) { return s.id == id; });
@@ -4671,7 +4680,7 @@ private:
     bool front_keep_on_ = true, snap_held_on_ = true, front_snap_on_ = true;
     const char* snap_why_ = nullptr;
     uint32_t snap_helds_ = 0;
-    uint32_t qp_gen_ = 0, qp_ground_ = tok::key_layer;
+    uint32_t qp_gen_ = 0, qp_page_gen_ = 0, qp_ground_ = tok::key_layer;
     int64_t qp_changed_at_ = 0;
     int qp_renders_ = 0, menu_renders_ = 0;
     bool qp_kept_ = false;

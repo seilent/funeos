@@ -763,7 +763,7 @@ void App::rebuild_quickplay()
 {
     qp_.set_hidden(!(phase_ == Phase::Home && qp_front_ && !move_.live()));
     qp_.build(qp_lists(), qp_now());
-    qp_dirty();
+    qp_pages_dirty();
 }
 
 QpKeys App::qp_keys() const
@@ -817,6 +817,25 @@ void App::qp_dirty()
     qp_changed_at_ = now_;
     peek_stale_ = pan_stale_ = true;
     front_dirty_ = true;
+}
+
+void App::qp_pages_dirty()
+{
+    qp_page_gen_++;
+    qp_dirty();
+}
+
+void App::qp_landed(const TileCache::LandedList& landed)
+{
+    if (!qp_.shows_landed(landed))
+        return;
+    for (int p = 0; p < qp_pages(); p++)
+        if (qp_.page_lands(p * kPortraitH, qp_page_rows(p), landed)) {
+            qp_page_redo(p);
+            if (p < (int)qp_owed_.size())
+                qp_owed_[(size_t)p] = 0;
+        }
+    qp_dirty();
 }
 
 [[gnu::section(".saverstart.peek_alpha")]]
@@ -6038,7 +6057,7 @@ void App::svc_art_ready(const std::string& id, const std::string& ref)
         np_.invalidate("svc_art_ready");
     np_.cover_ready(id, ref);
     if (qp_.shows_art(id, ref))
-        qp_dirty();
+        qp_pages_dirty();
     for (SvcPage* pg : {&svc_page_, &svc_artist_, &svc_album_})
         if (pg->shows_art(id, ref))
             pg->invalidate();
@@ -8920,7 +8939,7 @@ void App::card_back()
     bd_want_ = 0;
     bd_crc_ = 0;
     bd_dirty_ = true;
-    art_ready();
+    art_ready(true);
     want_lyrics();
 }
 
@@ -16157,7 +16176,7 @@ void App::prefs_applied(const Prefs& old, const Prefs& p, int64_t now)
         set_accent_off(p.accent_off);
         turn_bump(TurnSite::Accent);
         menu_stale_ = pan_stale_ = staled("apply_prefs");
-        qp_dirty();
+        qp_pages_dirty();
         full_redraw("apply_prefs");
     }
     scheme_want_ = pref_scheme(p);
@@ -28081,7 +28100,7 @@ void App::style_mark(int key, uint32_t shows)
 
 void App::fonts_ready()
 {
-    art_ready();
+    art_ready(true);
     for (InkBox& b : ink_boxes_)
         if (!b.whole)
             b = {};
@@ -28291,7 +28310,7 @@ void App::scheme_switch(Scheme s)
         return;
     set_ui_scheme(s);
     turn_bump(TurnSite::Background);
-    qp_dirty();
+    qp_pages_dirty();
     menu_stale_ = pan_stale_ = staled("scheme_switch");
     table_drop(backend_.scratch());
     saver_.release_ground();
@@ -29054,7 +29073,7 @@ void App::tick_at(int64_t now)
         history_.set_status(status);
         queue_.set_status(status);
         qp_.set_status(status);
-        qp_dirty();
+        qp_pages_dirty();
         gone_pop_ = !status.empty();
         if (!status.empty())
             read_release(now);
@@ -29073,7 +29092,7 @@ void App::tick_at(int64_t now)
         if (wait != idx_wait_) {
             idx_wait_ = wait;
             qp_.set_waiting(wait);
-            qp_dirty();
+            qp_pages_dirty();
             lists_sub();
         }
         if (hub_.ready() != (mounted && lib_ready_) || queue_.ready() != mounted)
@@ -33105,18 +33124,10 @@ int App::qp_page_of(uint16_t id) const
     return layer_in(LayerBlock::QpPage, id) && p < qp_pages() ? p : -1;
 }
 
-static uint64_t qp_mix(std::initializer_list<uint64_t> vs)
-{
-    uint64_t h = 1469598103934665603ull;
-    for (uint64_t v : vs)
-        h = (h ^ v) * 1099511628211ull;
-    return h;
-}
-
 uint64_t App::qp_base() const
 {
-    return qp_mix({(uint64_t)qp_gen_, (uint64_t)qp_.layout_gen(), (uint64_t)palette(ui_scheme()).bg,
-                   (uint64_t)qp_split()});
+    return stamp_mix({(uint64_t)qp_page_gen_, (uint64_t)qp_.layout_gen(), (uint64_t)palette(ui_scheme()).bg,
+                      (uint64_t)qp_split()});
 }
 
 uint32_t App::qp_page_ver(int p) const
@@ -33254,7 +33265,7 @@ void App::qp_page_tick()
         log_info("funeos: qp page %d owed paints again, redo %u\n", p, qp_redo_[(size_t)p]);
     }
     if (backend_.composes_ground()) {
-        uint64_t ground_key = qp_mix({(uint64_t)palette(ui_scheme()).bg, (uint64_t)qp_split()});
+        uint64_t ground_key = stamp_mix({(uint64_t)palette(ui_scheme()).bg, (uint64_t)qp_split()});
         if (ground_key != qp_ground_key_) {
             qp_settle_ = qp_settle_ || qp_ground_key_ != 0;
             qp_ground_key_ = ground_key;

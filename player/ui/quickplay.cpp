@@ -1142,6 +1142,49 @@ bool Quickplay::shows_art(const std::string& id, const std::string& ref) const
     return false;
 }
 
+bool Quickplay::tile_lands(int i, const TileCache::LandedList& l) const
+{
+    const QpTile& t = tiles_v_[i];
+    int side = std_px(tile_side(i));
+    if (t.section == kPlayingSection) {
+        int th = nearest_thumb(side);
+        if (!t.service.empty())
+            return tiles_.lands_service(l, t.service, t.art, th);
+        return t.index != kNone && tiles_.lands_track(l, t.index, th);
+    }
+    if (t.svc)
+        return tiles_.lands_service(l, t.service, t.art, side);
+    if (t.kind == Kind::Song)
+        return tiles_.lands_track(l, t.index, side);
+    return t.album != kNone && tiles_.lands_album(l, t.album, side);
+}
+
+bool Quickplay::shows_landed(const TileCache::LandedList& l) const
+{
+    Scope scope(Fit::Kept, "qp");
+    if (waiting_)
+        return false;
+    if (l.all)
+        return true;
+    if (!l.n)
+        return false;
+    for (int i = 0; i < count(); i++)
+        if (tile_lands(i, l))
+            return true;
+    return false;
+}
+
+bool Quickplay::page_lands(int top, int rows, const TileCache::LandedList& l) const
+{
+    Scope scope(Fit::Kept, "qp");
+    for (int i = 0; !waiting_ && i < count(); i++) {
+        int side = std_px(tile_side(i)), y = px64((pos64)tile_top(i)) - top;
+        if (y < rows && y + side > 0 && tile_lands(i, l))
+            return true;
+    }
+    return false;
+}
+
 bool Quickplay::tracks(const QpTile& t, std::vector<uint32_t>& out) const
 {
     Scope scope(Fit::Kept, "qp");

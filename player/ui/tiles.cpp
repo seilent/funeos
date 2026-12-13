@@ -651,6 +651,58 @@ const Image* TileCache::track(uint32_t track, int px, SvcArtPrio prio, SvcArtSta
     return nullptr;
 }
 
+bool TileCache::track_sources(uint32_t track, ArtSource& src, ArtSource& album)
+{
+    if (!snap_ || track >= snap_->tracks())
+        return false;
+    const LibTrack& t = snap_->track(track);
+    if (t.art_kind) {
+        const TrackArt* a = track_art(track);
+        if (a->src.kind != ArtKind::None)
+            src = a->src;
+    }
+    if (const ArtSource* s = source(t.album)) {
+        if (src.kind == ArtKind::None)
+            src = *s;
+        else if (s->id != src.id)
+            album = *s;
+    }
+    return src.kind != ArtKind::None;
+}
+
+bool TileCache::lands_album(const LandedList& l, uint32_t album, int px) const
+{
+    auto it = sources_.find(album);
+    return it != sources_.end() && it->second.kind != ArtKind::None && l.match(key(it->second, px));
+}
+
+bool TileCache::lands_track(const LandedList& l, uint32_t track, int px) const
+{
+    if (remote_track(track)) {
+        std::string id, ref;
+        return remote_ && remote_(track, id, ref) && lands_service(l, id, ref, px);
+    }
+    if (!snap_ || track >= snap_->tracks())
+        return false;
+    const LibTrack& t = snap_->track(track);
+    if (auto a = t.art_kind ? tracks_.find(track) : tracks_.end();
+        a != tracks_.end() && a->second.src.kind != ArtKind::None && l.match(key(a->second.src, px)))
+        return true;
+    return lands_album(l, t.album, px);
+}
+
+bool TileCache::lands_service(const LandedList& l, const std::string& id, const std::string& ref, int px) const
+{
+    SvcArtFile f;
+    if (!svc_art_ || ref.empty() || svc_art_->peek(id, ref, f) != SvcArtState::Ready)
+        return false;
+    ArtSource s;
+    s.id = svc_art_id(id, ref);
+    s.mtime = f.mtime;
+    s.size = f.size;
+    return l.match(key(s, px));
+}
+
 CoverTile TileCache::cover(uint32_t track, int px, bool ask, const Image*& tile, uint64_t& key)
 {
     tile = nullptr;
@@ -660,23 +712,8 @@ CoverTile TileCache::cover(uint32_t track, int px, bool ask, const Image*& tile,
         std::string id, ref;
         if (!remote_ || !remote_(track, id, ref) || !svc_ready(id, ref, px, SvcArtPrio::Queue, src))
             return CoverTile::None;
-    } else {
-        if (!snap_ || track >= snap_->tracks())
-            return CoverTile::None;
-        const LibTrack& t = snap_->track(track);
-        if (t.art_kind) {
-            const TrackArt* a = track_art(track);
-            if (a->src.kind != ArtKind::None)
-                src = a->src;
-        }
-        if (const ArtSource* s = source(t.album)) {
-            if (src.kind == ArtKind::None)
-                src = *s;
-            else if (s->id != src.id)
-                album = *s;
-        }
-        if (src.kind == ArtKind::None)
-            return CoverTile::None;
+    } else if (!track_sources(track, src, album)) {
+        return CoverTile::None;
     }
     for (uint64_t v : {src.id, (uint64_t)src.mtime, (uint64_t)src.size, album.id, (uint64_t)album.mtime,
                        (uint64_t)album.size})
@@ -855,6 +892,7 @@ bool TileCache::pump()
                 svc_art_->bad(ref->second.first, ref->second.second);
             svc_refs_.erase(ref);
             rev_++;
+            landed_.all = true;
             any = true;
             continue;
         }
@@ -890,6 +928,12 @@ bool TileCache::pump()
         if constexpr (board::kMem.ledger)
             publish(this, bytes_);
         rev_++;
+        if (!ahead) {
+            if (landed_.n < LandedList::kCap)
+                landed_.at[landed_.n++] = k;
+            else
+                landed_.all = true;
+        }
         if (log_info_on()) {
             auto st = panes_.find(asker);
             log_info("funeos: tile land pane %s at %lld\n", st != panes_.end() ? st->second.name : "none",
@@ -931,6 +975,7 @@ bool TileCache::pump()
             asks_.clear();
             rev_++;
             gen_++;
+            landed_.all = true;
             any = true;
         }
     }

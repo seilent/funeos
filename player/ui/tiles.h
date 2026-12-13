@@ -171,6 +171,23 @@ public:
     CoverTile cover(uint32_t track, int px, bool ask, const Image*& tile, uint64_t& key);
     bool first(uint32_t track, int px);
     bool take_first() { return std::exchange(first_done_, false); }
+    struct LandedList {
+        static constexpr int kCap = 16;
+        uint64_t at[kCap] = {};
+        int n = 0;
+        bool all = false;
+        bool match(uint64_t key) const
+        {
+            for (int i = 0; i < n && !all; i++)
+                if (at[i] == key)
+                    return true;
+            return all;
+        }
+    };
+    LandedList take_landed() { return std::exchange(landed_, LandedList{}); }
+    bool lands_album(const LandedList& l, uint32_t album, int px) const;
+    bool lands_track(const LandedList& l, uint32_t track, int px) const;
+    bool lands_service(const LandedList& l, const std::string& id, const std::string& ref, int px) const;
     bool pump();
     size_t bytes() const { return bytes_; }
     const std::shared_ptr<std::atomic<uint32_t>>& charge() const { return charge_; }
@@ -391,6 +408,7 @@ private:
                    SvcArtState* state = nullptr);
     const TrackArt* track_art(uint32_t track);
     bool resolve(uint32_t track, ArtSource& src, ArtSource& alt);
+    bool track_sources(uint32_t track, ArtSource& src, ArtSource& album);
     bool evictable(uint64_t k, const Entry& e) const;
     bool yields(uint64_t k, const Entry& e, const Image* keep, bool preloaded = false) const;
     bool ahead_room(size_t cost, bool evict);
@@ -435,6 +453,7 @@ private:
     uint64_t room_mark_ = ~0ull, room_rev_ = ~0ull;
     uint64_t first_key_ = 0;
     int first_px_ = 0;
+    LandedList landed_;
     bool asking_ = false, first_done_ = false, mute_ = false;
     uint32_t draw_ = 0, pre_i_ = 0, pre_from_ = kNone, pre_stop_ = kNone, entry_gen_ = 0, probe_gen_ = 0, waits_ = 0;
     bool probe_ = false, probe_svc_ = false, quiet_ = false;

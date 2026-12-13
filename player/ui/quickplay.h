@@ -115,6 +115,8 @@ public:
     bool playing_shown() const { return playing_; }
     bool paused_shown() const { return paused_; }
     bool shows_art(const std::string& id, const std::string& ref) const;
+    bool shows_landed(const TileCache::LandedList& l) const;
+    bool page_lands(int top, int rows, const TileCache::LandedList& l) const;
     void set_status(const std::string& s);
     const std::string& status() const { return status_; }
     const std::vector<std::string>& hint() const { return hint_; }
@@ -255,6 +257,7 @@ public:
     const std::vector<Pin>& unresolved() const { return unresolved_; }
 
 private:
+    bool tile_lands(int i, const TileCache::LandedList& l) const;
     fx section_height(int s) const;
     fx section_gap(int s) const;
     fx section_top(int s) const;

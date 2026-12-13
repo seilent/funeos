@@ -993,6 +993,14 @@ FwList fw_list(const std::string& card, const char* board, uint32_t floor, uint3
         fw_packages(L, pl_list(w, cancel, L), left);
         return L;
     }
+    if constexpr (board::kPlayerPkg && board::kUpdateKind == board::UpdateKind::None) {
+        FwWalk w = fw_walk(card, board, kFwEntries, kFwWalkMs, now, false);
+        L.images = false;
+        L.capped = w.capped;
+        L.walk_timed = w.timed;
+        fw_packages(L, pl_list(w, cancel, L), left);
+        return L;
+    }
     int64_t t0 = now();
     std::string b = board, rec = card + "/" + b + ".upt.k";
     struct stat st;

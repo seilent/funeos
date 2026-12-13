@@ -15810,7 +15810,7 @@ int main(int argc, char** argv)
         if (running && !powered_off && !app.power_shown() && app.rescue_wanted()) {
             std::string hand = app.rescue_line().empty() ? "" : app.rescue_line() + "\n", mark = "/funeos.rescue";
             bool install = fw_pl_install(hand);
-            if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab) {
+            if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab || (board::kPlayerPkg && !board::kRescue)) {
                 mark = "/funeos.player";
                 if (hand.compare(0, 7, "player ") == 0)
                     hand = "install " + hand.substr(7);

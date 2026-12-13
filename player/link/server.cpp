@@ -3495,7 +3495,7 @@ uint64_t link_features(bool art)
              1ull << f::lyricsGet | 1ull << f::artPick | 1ull << f::imgOrigin | 1ull << f::updSig |
              1ull << f::lyricsOffset | 1ull << f::imgSource | 1ull << f::imgFocusX | 1ull << f::lyricsSyl |
              1ull << f::srcMade | 1ull << f::lyricsExact;
-    if (board::kUpdateKind == board::UpdateKind::None)
+    if (board::kUpdateKind == board::UpdateKind::None && !board::kPlayerPkg)
         m &= ~(1ull << f::update | 1ull << f::updSig);
     if (books_on())
         m |= 1ull << f::books;

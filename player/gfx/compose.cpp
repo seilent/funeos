@@ -1754,8 +1754,8 @@ void toward_impl(const SurfaceT<F, L>& layer, Rect s, const SurfaceT<F, L>& dst,
     } else if (a <= 0) {
         run([&](T) { return g; });
     } else if constexpr (std::is_same_v<F, R565>) {
-        int k5 = alpha5(a);
-        run([&](T v) { return lerp565(g, tn(v), k5); });
+        Toward565 vg = toward565(g, 32 - alpha5(a));
+        run([&](T v) { return vg(tn(v)); });
     } else {
         run([&](T v) { return F::blend(g, tn(v), a); });
     }
@@ -2118,6 +2118,7 @@ void scrim_scaled_x10(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Row
 {
     uint32_t ws = (uint32_t)(((256 - sa) * (256 - la) + 32) >> 6), wv = (uint32_t)la * 4, wc = 1024 - ws - wv;
     uint32_t crb = spread16(v) * wc + 0x02000200, cg = (uint32_t)(v >> 5 & 63) * wc + 512;
+    const Toward565 vk = toward565(v, sk);
     for (int y = 0; y < dst.h; y++) {
         const uint16_t* s = page.row(y);
         uint16_t* d = dst.row(y);
@@ -2134,9 +2135,9 @@ void scrim_scaled_x10(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Row
             }
         } else {
             for (int x = 0; x < u0; x++)
-                d[x] = lerp565(s[x], v, sk);
+                d[x] = vk(s[x]);
             for (int x = u1; x < dst.w; x++)
-                d[x] = lerp565(s[x], v, sk);
+                d[x] = vk(s[x]);
         }
         if (!on)
             continue;
@@ -2147,7 +2148,7 @@ void scrim_scaled_x10(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Row
             uint16_t p = Mode == 2 ? v : s[x];
             if (!mm) {
                 if constexpr (Mode == 1)
-                    d[x] = lerp565(p, v, sk);
+                    d[x] = vk(p);
                 else
                     d[x] = p;
             } else {
@@ -2161,19 +2162,20 @@ void scrim_scaled_p5(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Rows
                      const SurfaceT<R565, Rows>& dst, const int* src_x, int x0, int x1, int64_t inv, int cy, uint16_t v,
                      uint16_t key, int sa, int la, int sk, uint32_t ws, uint32_t wv, uint32_t k5)
 {
+    const Toward565 vk = toward565(v, sk);
     for (int y = 0; y < dst.h; y++) {
         const uint16_t* s = page.row(y);
         uint16_t* d = dst.row(y);
         int sy = unscale(y, cy, inv);
         if (sy < 0 || sy >= layer.h) {
             for (int x = 0; x < dst.w; x++)
-                d[x] = lerp565(s[x], v, sk);
+                d[x] = vk(s[x]);
             continue;
         }
         const uint16_t* l = layer.row(sy);
         const uint8_t* m = mask + layer.row_at(sy);
         for (int x = 0; x < x0; x++)
-            d[x] = lerp565(s[x], v, sk);
+            d[x] = vk(s[x]);
         int e0 = x1, e1 = x1;
         if ((((uintptr_t)s ^ (uintptr_t)d) & 2) == 0) {
             e0 = std::min(x0 + (int)((uintptr_t)(d + x0) >> 1 & 1), x1);
@@ -2182,7 +2184,7 @@ void scrim_scaled_p5(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Rows
         for (int x = x0; x < e0; x++) {
             int sc = src_x[x], mm = m[sc];
             uint16_t p = s[x];
-            d[x] = !mm         ? lerp565(p, v, sk)
+            d[x] = !mm         ? vk(p)
                    : mm >= 255 ? fold565((spread565(p) * ws + spread565(l[sc]) * wv + k5) >> 5 & 0x07E0F81F)
                                : scrim_edge(p, l[sc], mm, v, key, sa, la);
         }
@@ -2195,10 +2197,10 @@ void scrim_scaled_p5(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Rows
                 o0 = fold565((spread565(p0) * ws + spread565(l[c0]) * wv + k5) >> 5 & 0x07E0F81F);
                 o1 = fold565((spread565(p1) * ws + spread565(l[c1]) * wv + k5) >> 5 & 0x07E0F81F);
             } else {
-                o0 = !m0         ? lerp565(p0, v, sk)
+                o0 = !m0         ? vk(p0)
                      : m0 >= 255 ? fold565((spread565(p0) * ws + spread565(l[c0]) * wv + k5) >> 5 & 0x07E0F81F)
                                  : scrim_edge(p0, l[c0], m0, v, key, sa, la);
-                o1 = !m1         ? lerp565(p1, v, sk)
+                o1 = !m1         ? vk(p1)
                      : m1 >= 255 ? fold565((spread565(p1) * ws + spread565(l[c1]) * wv + k5) >> 5 & 0x07E0F81F)
                                  : scrim_edge(p1, l[c1], m1, v, key, sa, la);
             }
@@ -2207,12 +2209,12 @@ void scrim_scaled_p5(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Rows
         for (int x = e1; x < x1; x++) {
             int sc = src_x[x], mm = m[sc];
             uint16_t p = s[x];
-            d[x] = !mm         ? lerp565(p, v, sk)
+            d[x] = !mm         ? vk(p)
                    : mm >= 255 ? fold565((spread565(p) * ws + spread565(l[sc]) * wv + k5) >> 5 & 0x07E0F81F)
                                : scrim_edge(p, l[sc], mm, v, key, sa, la);
         }
         for (int x = x1; x < dst.w; x++)
-            d[x] = lerp565(s[x], v, sk);
+            d[x] = vk(s[x]);
     }
 }
 
@@ -2329,18 +2331,20 @@ void scrim_shifted565(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Row
                       const PageShift<R565, Rows>& sh)
 {
     std::vector<uint16_t> fill;
+    const Toward565 vk = toward565(v, Motion ? sa : 0);
+    auto sp = [&](uint16_t p) { return Motion ? vk(p) : blend565(p, v, sa); };
     for (int y = 0; y < dst.h; y++) {
         const uint16_t* s = shift_row(page, sh, y, fill);
         uint16_t* d = dst.row(y);
         int x0 = y >= y0 && y < y1 ? q.x0 : dst.w, x1 = x0 < dst.w ? q.x1 : dst.w;
         for (int x = 0; x < x0; x++)
-            d[x] = shifted_px<Motion>(s[x], v, sa);
+            d[x] = sp(s[x]);
         if (x0 < dst.w) {
             const uint16_t* l = layer.row(y - dy);
             for (int x = x0; x < x1; x++)
-                d[x] = shifted_px<Motion>(shifted_px<Motion>(s[x], v, sa), l[x], la);
+                d[x] = shifted_px<Motion>(sp(s[x]), l[x], la);
             for (int x = x1; x < dst.w; x++)
-                d[x] = shifted_px<Motion>(s[x], v, sa);
+                d[x] = sp(s[x]);
         }
     }
 }
@@ -2455,16 +2459,6 @@ struct Scrim5 {
         b.span(dst.row(y) + q.x0, page.row(y) + q.x0, n);
 }
 
-[[gnu::noinline]] void scrim_motion(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Rows>& dst, Rect q,
-                                    uint16_t v, int k)
-{
-    int n = q.x1 - q.x0;
-    for (int y = q.y0; y < q.y1; y++) {
-        const uint16_t* s = page.row(y) + q.x0;
-        pair_span(dst.row(y) + q.x0, 0, n, [&](int x) { return lerp565(s[x], v, k); });
-    }
-}
-
 template <class L, class Span, class One>
 void flat_row(uint32_t* d, const uint32_t* s, int x0, int x1, const FlatRowsT<X888, L>& t, int y, Span span, One one)
 {
@@ -2504,10 +2498,8 @@ void scrim(const SurfaceT<F, L>& page, const SurfaceT<F, L>& dst, Rect p, uint32
     int n = q.x1 - q.x0;
     if constexpr (std::is_same_v<F, R565>) {
         if (a > 0 && a < 256) {
-            if (five)
+            if (five || motion)
                 scrim_five(page, dst, q, v, alpha5(a));
-            else if (motion)
-                scrim_motion(page, dst, q, v, alpha5(a));
             else
                 scrim_lanes(page, dst, q, v, a);
             return;
@@ -2817,13 +2809,17 @@ void homography_impl(const SurfaceT<F, L>& layer, const uint8_t* mask, const Sur
     };
     T c = F::pack(color);
     int ka[256];
+    Toward565 kt[256];
     for (int m = 0; m < 256; m++) {
         int aa = (m + 1) * a >> 8;
-        ka[m] = std::is_same_v<F, R565> && motion ? alpha5(aa) : aa;
+        ka[m] = aa;
+        if constexpr (std::is_same_v<F, R565>)
+            if (motion)
+                kt[m] = toward565(c, alpha5(aa));
     }
     auto put = [&](T& d, int cov) {
         if constexpr (std::is_same_v<F, R565>)
-            d = motion ? lerp565(d, c, ka[cov]) : blend565(d, c, ka[cov]);
+            d = motion ? kt[cov](d) : blend565(d, c, ka[cov]);
         else
             d = F::blend(d, c, ka[cov]);
     };
@@ -3145,9 +3141,9 @@ void affine_put(const SurfaceT<F, L>& layer, Rect src, typename F::T* d, int xa,
         affine_copy(layer, src, d, xa, xb, u, v, du, dv);
         if (a >= 256)
             return;
-        int k5 = alpha5(a);
+        Toward565 vg = toward565(g, 32 - alpha5(a));
         for (int i = 0; i < n; i++)
-            s[i] = lerp565(g, tone ? (*tone)(s[i]) : s[i], k5);
+            s[i] = vg(tone ? (*tone)(s[i]) : s[i]);
     } else {
         affine_copy(layer, src, d, xa, xb, u, v, du, dv);
         if (tone)
@@ -3988,9 +3984,9 @@ int gather_quads(uint32_t* d, const uint32_t* s, const uint32_t* nr, const int* 
 template <class F> void fade_span(typename F::T* d, typename F::T v, int a, int n)
 {
     if constexpr (std::is_same_v<F, R565>) {
-        int k5 = alpha5(a);
+        Toward565 vt = toward565(v, 32 - alpha5(a));
         for (int x = 0; x < n; x++)
-            d[x] = lerp565(v, d[x], k5);
+            d[x] = vt(d[x]);
     } else {
         kern::toward_span(d, v, a, n);
     }

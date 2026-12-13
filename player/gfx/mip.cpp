@@ -435,13 +435,7 @@ int bil_a(MipAcc a, int sh)
     return (int)(((a >> sh) - ((MipAcc)1 << (kMipBits - 1)) + (1 << (kMipBits - 6))) >> (kMipBits - 5));
 }
 
-struct Lerp {
-    uint32_t xk;
-    uint32_t a5;
-    uint16_t operator()(uint16_t s) const { return fold565(xk + (((spread565(s) - xk) * a5 + 0x02008010u) >> 5)); }
-};
-
-Lerp lerp_of(uint16_t k, int a5) { return {spread565(k), (uint32_t)a5}; }
+Toward565 lerp_of(uint16_t k, int a5) { return toward565(k, 32 - a5); }
 
 #ifdef FD_MIP_X888
 struct Lerp32 {

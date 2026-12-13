@@ -352,9 +352,8 @@ void warp(const SurfaceT<F, L>& src, const SurfaceT<F, L>& dst, const WarpRow* r
     if (a >= 256)
         run([](T v) { return v; });
     else if constexpr (std::is_same_v<F, R565>) {
-        int k5 = alpha5(a);
         if (motion)
-            run([&](T v) { return lerp565(g, v, k5); });
+            run(toward565(g, 32 - alpha5(a)));
         else
             run([&](T v) { return blend565(g, v, a); });
     } else
@@ -1094,6 +1093,7 @@ void swivel_motion565(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Row
                       const SurfaceT<R565, Rows>& dst, const SwivelCol* cols, uint16_t g, int kc, int kb, int kv,
                       int a)
 {
+    const Toward565 gc = toward565(g, kc), gb = toward565(g, kb);
     for (int y = 0; y < dst.h; y++) {
         const uint16_t* s = page.row(y);
         uint16_t* d = dst.row(y);
@@ -1109,7 +1109,7 @@ void swivel_motion565(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Row
             acc += step;
             uint16_t v = l[sx];
             bool ground = m ? !m[sx] : v == g;
-            d[0] = ground ? lerp565(s[0], g, kc) : lerp565(lerp565(s[0], g, kb), v, kv);
+            d[0] = ground ? gc(s[0]) : lerp565(gb(s[0]), v, kv);
             x = 1;
         }
         if (pairs)
@@ -1120,8 +1120,8 @@ void swivel_motion565(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Row
                 bool g0 = m ? !m[sx0] : v0 == g, g1 = m ? !m[sx1] : v1 == g;
                 uint32_t pp = *(const PixPair*)(s + x);
                 uint16_t p0 = (uint16_t)pp, p1 = (uint16_t)(pp >> 16);
-                uint32_t q0 = g0 ? lerp565(p0, g, kc) : lerp565(lerp565(p0, g, kb), v0, kv);
-                uint32_t q1 = g1 ? lerp565(p1, g, kc) : lerp565(lerp565(p1, g, kb), v1, kv);
+                uint32_t q0 = g0 ? gc(p0) : lerp565(gb(p0), v0, kv);
+                uint32_t q1 = g1 ? gc(p1) : lerp565(gb(p1), v1, kv);
                 *(PixPair*)(d + x) = q0 | q1 << 16;
             }
         for (; x < n; x++) {
@@ -1129,20 +1129,19 @@ void swivel_motion565(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Row
             acc += step;
             uint16_t v = l[sx];
             bool ground = m ? !m[sx] : v == g;
-            d[x] = ground ? lerp565(s[x], g, kc) : lerp565(lerp565(s[x], g, kb), v, kv);
+            d[x] = ground ? gc(s[x]) : lerp565(gb(s[x]), v, kv);
         }
         if (pairs && x < dst.w && (uintptr_t)(d + x) & 2) {
-            d[x] = lerp565(s[x], g, kb);
+            d[x] = gb(s[x]);
             x++;
         }
         if (pairs)
             for (; x + 1 < dst.w; x += 2) {
                 uint32_t pp = *(const PixPair*)(s + x);
-                *(PixPair*)(d + x) =
-                    (uint32_t)lerp565((uint16_t)pp, g, kb) | (uint32_t)lerp565((uint16_t)(pp >> 16), g, kb) << 16;
+                *(PixPair*)(d + x) = (uint32_t)gb((uint16_t)pp) | (uint32_t)gb((uint16_t)(pp >> 16)) << 16;
             }
         for (; x < dst.w; x++)
-            d[x] = lerp565(s[x], g, kb);
+            d[x] = gb(s[x]);
     }
 }
 

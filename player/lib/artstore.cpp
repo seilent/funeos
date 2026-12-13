@@ -260,7 +260,7 @@ namespace {
 
 bool same_meta(const ArtistEntry& e, const ImgHead& h)
 {
-    return e.wrong == h.wrong && e.source == h.source && e.credit == h.credit;
+    return e.wrong == h.wrong && e.source == h.source && e.credit == h.credit && e.mbid == h.mbid;
 }
 
 bool pwrite_all(int fd, const uint8_t* p, size_t n, off_t off)
@@ -1774,6 +1774,7 @@ PushCode ArtistStore::begin(const ImgHead& in, uint32_t& offset, uint32_t& prefi
         if (!same_meta(*art, h)) {
             ArtistEntry n = *art;
             n.wrong = h.wrong;
+            n.mbid = h.mbid;
             n.source = h.source;
             n.credit = h.credit;
             bool landed = false;
@@ -1791,6 +1792,7 @@ PushCode ArtistStore::begin(const ImgHead& in, uint32_t& offset, uint32_t& prefi
     if (h.full && src != sources_.end() && src->crc == h.crc && src->size == h.total) {
         ArtistEntry n = *src;
         n.wrong = h.wrong;
+        n.mbid = h.mbid;
         n.source = h.source;
         n.credit = h.credit;
         n.fx = h.fx;
@@ -2136,7 +2138,7 @@ void ArtistStore::touch(uint64_t key, int64_t now_s)
         touched_.push_back(key);
 }
 
-bool ArtistStore::remove(const std::string& name, PushCode* code)
+bool ArtistStore::remove(const std::string& name, PushCode* code, bool block)
 {
     uint64_t key = artist_key(name);
     drop_part(key, false, false);
@@ -2144,7 +2146,7 @@ bool ArtistStore::remove(const std::string& name, PushCode* code)
     bool had = false;
     auto it = find_key(entries_, key);
     if (it != entries_.end()) {
-        if (unit_source(it->source) && !add_block(key, true) && code)
+        if (block && unit_source(it->source) && !add_block(key, true) && code)
             *code = errno == ENOSPC ? PushCode::NoSpace : PushCode::WriteError;
         std::string jpg = image_path(key);
         mark(false, key);

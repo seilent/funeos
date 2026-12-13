@@ -5383,14 +5383,15 @@ void ArtService::import(const std::string& id, const std::string& ref, const std
 }
 
 void ArtService::import_unit(const std::string& source, const std::string& ref, const std::string& name,
-                             const std::string& credit, const std::string& card, std::vector<uint8_t>&& bytes,
-                             std::vector<std::string> deny)
+                             const std::string& mbid, const std::string& credit, const std::string& card,
+                             std::vector<uint8_t>&& bytes, std::vector<std::string> deny)
 {
     PushJob j;
     j.kind = PushJob::UnitImport;
     j.ref = ref;
     j.card = card;
     j.head.name = name;
+    j.head.mbid = mbid;
     j.head.source = source;
     j.head.credit = credit;
     j.bytes = std::move(bytes);
@@ -5568,6 +5569,7 @@ PushCode ArtService::import_job(PushJob& j)
     }
     ImgHead head;
     head.name = j.head.name;
+    head.mbid = j.head.mbid;
     head.source = j.head.source;
     head.credit = j.head.credit;
     head.origin = unit ? kOriginLibrary : 0;
@@ -6006,6 +6008,10 @@ void ArtService::tag_one(size_t i, LrcDone& d)
         if (gone)
             d.gone.push_back({m.id, shown});
     }
+    for (TagArtist& a : m.artists) {
+        tabs_.marks.drop((uint8_t)FetchKind::Artist, a.key, 0);
+        tag_arts_.push_back(std::move(a));
+    }
     m.kind = 0;
 }
 
@@ -6021,6 +6027,7 @@ void ArtService::tag_drop()
     tag_cur_.clear();
     tag_left_.clear();
     tag_keys_.clear();
+    tag_arts_.clear();
     tag_snap_.reset();
     tag_at_ = 0;
     tag_gen_ = 0;
@@ -6030,6 +6037,7 @@ void ArtService::tag_drop()
 void ArtService::tag_step(LrcDone& d)
 {
     tag_take();
+    tag_art();
     if (tag_at_ >= tag_work_.size())
         return;
     if (ix_due_)
@@ -6048,6 +6056,7 @@ void ArtService::tag_step(LrcDone& d)
         tag_at_ = 0;
     }
     note_fill();
+    tag_art();
 }
 
 void ArtService::tag_now(uint64_t key, LrcDone& d)
@@ -6096,6 +6105,47 @@ bool ArtService::tag_late(const LrcJob& j, uint64_t key)
 {
     return tag_gen_ && j.snap && j.snap->gen() < tag_gen_ &&
            std::binary_search(tag_keys_.begin(), tag_keys_.end(), key) && log_ && log_->card() == tag_card_;
+}
+
+void ArtService::tag_art()
+{
+    if (tag_arts_.empty())
+        return;
+    std::stable_sort(tag_arts_.begin(), tag_arts_.end(),
+                     [](const TagArtist& a, const TagArtist& b) { return a.key < b.key; });
+    size_t w = 0;
+    for (size_t r = 0; r < tag_arts_.size(); r++)
+        if (w && tag_arts_[w - 1].key == tag_arts_[r].key)
+            tag_arts_[w - 1].now = std::move(tag_arts_[r].now);
+        else if (w++ != r)
+            tag_arts_[w - 1] = std::move(tag_arts_[r]);
+    tag_arts_.erase(tag_arts_.begin() + (std::ptrdiff_t)w, tag_arts_.end());
+    PushCode g = artists_ ? walk_gate() : PushCode::Failed;
+    if (g == PushCode::Busy)
+        return;
+    std::vector<TagArtist> arts;
+    arts.swap(tag_arts_);
+    if (g != PushCode::Ok || !log_ || log_->card() != tag_card_ || fetch_stopped())
+        return;
+    bool gone = false;
+    for (const TagArtist& a : arts) {
+        const ArtistEntry* e = art_entry(a.key);
+        if (a.was == a.now || !e || e->mbid.empty() || e->mbid != a.was || !unit_source(e->source) ||
+            store_.source(a.key))
+            continue;
+        std::string name = e->name;
+        if (!store_.remove(name, nullptr, false))
+            continue;
+        log_away({a.key});
+        std::lock_guard<std::mutex> l(mu_);
+        renders_.erase(std::remove(renders_.begin(), renders_.end(), a.key), renders_.end());
+        gone = true;
+    }
+    if (gone) {
+        art_rev_++;
+        publish_keys();
+        stat_card();
+    }
 }
 
 void ArtService::wake_finds()

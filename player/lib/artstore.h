@@ -148,7 +148,7 @@ public:
     PushCode begin(const ImgHead& h, uint32_t& offset, uint32_t& prefix_crc, const PushGate* gate = nullptr);
     PushCode data(uint32_t offset, const uint8_t* p, size_t n);
     PushCode end(uint32_t crc, int64_t made = 0);
-    bool remove(const std::string& name, PushCode* code = nullptr);
+    bool remove(const std::string& name, PushCode* code = nullptr, bool block = true);
     PushCode ban(const std::string& name, uint32_t crc, std::vector<ArtBan>* added = nullptr,
                  std::vector<ArtBan>* dropped = nullptr);
     std::vector<ArtBan> bans();

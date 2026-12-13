@@ -1644,8 +1644,8 @@ void Fetch::put_image(Want& w, Body& body)
         return;
     }
     req_.import = true;
-    o_.art->import_unit(std::string("unit:") + fetch_src_name(src), std::to_string(w.id), w.name, w.a.credit, card_,
-                        std::move(body.bytes), w.a.deny);
+    o_.art->import_unit(std::string("unit:") + fetch_src_name(src), std::to_string(w.id), w.name, w.mbid, w.a.credit,
+                        card_, std::move(body.bytes), w.a.deny);
 }
 
 void Fetch::lrc_done(const LrcDone& d)

@@ -590,8 +590,8 @@ public:
     void import(const std::string& id, const std::string& ref, const std::string& name, std::vector<uint8_t>&& bytes);
     bool take_import(ImportDone& out);
     void import_unit(const std::string& source, const std::string& ref, const std::string& name,
-                     const std::string& credit, const std::string& card, std::vector<uint8_t>&& bytes,
-                     std::vector<std::string> deny = {});
+                     const std::string& mbid, const std::string& credit, const std::string& card,
+                     std::vector<uint8_t>&& bytes, std::vector<std::string> deny = {});
     bool pushing() const { return pushing_.load(); }
     bool block_svc(const std::string& name);
     bool block_phone(const std::string& name, uint32_t crc);
@@ -877,6 +877,7 @@ private:
     void tag_drop();
     void tag_idle(const Snapshot* s = nullptr, uint32_t t = ~0u);
     bool tag_late(const LrcJob& j, uint64_t key);
+    void tag_art();
     bool ix_work() const
     {
         return ix_due_ || lrc_ix_.walking() || cover_ix_.walking() || naming_ || !lrc_moves_.empty() || tag_new_ ||
@@ -1000,6 +1001,7 @@ private:
     size_t tag_at_ = 0;
     std::vector<uint64_t> tag_keys_, tag_cur_;
     std::vector<std::pair<uint64_t, uint32_t>> tag_left_;
+    std::vector<TagArtist> tag_arts_;
     std::deque<PushJob> pushes_;
     ArtistKeys prune_;
     std::deque<PushDone> push_done_;

@@ -904,7 +904,7 @@ cmd_info() {
     [[ $bld == "$bin" ]] || die "info: $img etc/funeos/build $bld is not the md5 $bin of usr/bin/funeos"
     hooks_check "$it/rn/usr/bin/funeos" "info: $img usr/bin/funeos"
     [[ ! -e $it/rk/usr/bin/funeos-devctl ]] || dc=1 dl=packed
-    devctl_check "$it/rn/usr/bin/funeos" "info: $img usr/bin/funeos (usr/bin/funeos-devctl $dl)" "$dc"
+    devctl_check "$it/rn/usr/bin/funeos" "info: $img usr/bin/funeos (usr/bin/funeos-devctl $dl)" "$dc" 0
     ver=$(sed -n 's/^FUNEOS_VERSION //p' < <(strings -n 8 "$it/rn/usr/bin/funeos") | LC_ALL=C sort -u)
     [[ $ver != *$'\n'* ]] || die "info: $img usr/bin/funeos carries more than one version tag: ${ver//$'\n'/ }"
     if [[ -n $ver ]]; then

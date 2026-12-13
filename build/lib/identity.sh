@@ -51,10 +51,12 @@ hooks_check() {
 }
 
 devctl_check() {
-    local s rc
+    local s rc l=('FUNEOS_DEVCTL 1' devctl.sock dev/devctl)
     [[ $3 == 0 || $3 == 1 ]] || die "$2: devctl ${3:-unset}, want 0 or 1"
-    for s in 'FUNEOS_DEVCTL 1' devctl.sock dev/devctl 'funeos: walk start' /funeos.walk 'funeos: drag line refused' \
-        FUNEOS_AUTO 'funeos: auto step' FUNEOS_FILLCAPS 'funeos: mem fill'; do
+    [[ ${4:-1} == 0 || ${4:-1} == 1 ]] || die "$2: seams $4, want 0 or 1"
+    [[ $3 == 0 && ${4:-1} == 0 ]] || l+=('funeos: walk start' /funeos.walk 'funeos: drag line refused' FUNEOS_AUTO \
+        'funeos: auto step' FUNEOS_FILLCAPS 'funeos: mem fill')
+    for s in "${l[@]}"; do
         rc=0
         grep -qaF "$s" "$1" || rc=$?
         ((rc <= 1)) || die "$2: read failed"

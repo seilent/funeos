@@ -3860,6 +3860,7 @@ private:
     int qp_view_top() const;
     int qp_pages() const;
     int qp_page_rows(int p) const;
+    int qp_split() const;
     int qp_page_of(uint16_t id) const;
     uint64_t qp_base() const;
     uint32_t qp_page_ver(int p) const;
@@ -6162,8 +6163,10 @@ private:
     mutable uint64_t qp_hist_use_ = 0;
     std::vector<uint32_t> qp_redo_;
     std::vector<uint8_t> qp_owed_;
-    uint64_t qp_redo_base_ = 0;
-    bool qp_warm_on_ = false;
+    uint64_t qp_redo_base_ = 0, qp_ground_key_ = 0;
+    mutable uint32_t qp_split_gen_ = 0;
+    mutable int qp_split_v_ = -1;
+    bool qp_warm_on_ = false, qp_settle_ = false;
     uint64_t qp_heal_key_ = 0;
     struct QpDrawn {
         int page = -1;

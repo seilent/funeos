@@ -105,7 +105,9 @@ public:
                const SlotDamage* d = nullptr, bool cells = false, bool range = false);
     int target(int slot, uint32_t layer, uint32_t version, bool band, uint32_t done) const;
     void skip(int slot) { skips_ += writable(slot); }
-    void wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid, GpuDefer defer);
+    void wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid, GpuDefer defer, int gx = 0,
+               uint32_t gnd = 0);
+    void ground_of(int slot, uint32_t src, int& gx, uint32_t& gnd) const;
     void land();
     bool writes(int slot, uint32_t& layer, uint32_t& version) const;
     bool named(int slot) const { return bound(slot) && slots_[slot - 1].named; }
@@ -153,7 +155,8 @@ private:
         uint32_t last = 0;
         bool dirty = false, whole = false;
         uint32_t layer = 0, version = 0;
-        int rows = 0, first = 0;
+        int rows = 0, first = 0, gx = 0;
+        uint32_t gnd = 0;
         Rect owed, wait;
     };
     struct Slot {

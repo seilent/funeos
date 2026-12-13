@@ -10,8 +10,8 @@
 
 namespace fd::glproto {
 
-constexpr uint32_t kProtoRaised = 16;
-constexpr uint32_t kProto = board::kFrameOps == 96 ? 14 : kProtoRaised;
+constexpr uint32_t kProtoRaised = 17;
+constexpr uint32_t kProto = board::kFrameOps == 96 ? 15 : kProtoRaised;
 
 constexpr uint32_t kCapFence = 1;
 constexpr uint32_t kCapSurfaceless = 2;
@@ -159,7 +159,7 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
         if ((uint32_t)d.op < (uint32_t)GlOp::Fill ||
             ((uint32_t)d.op > (uint32_t)GlOp::StripMix && d.op != GlOp::Mix && d.op != GlOp::Box) ||
             d.alpha > kGlAlphaOne || (d.filter != GlFilter::Nearest && d.filter != GlFilter::Linear) ||
-            (d.blend != GlBlend::Copy && d.blend != GlBlend::Over) || (uint32_t)d.fmt > (uint32_t)GlFmt::Ground ||
+            (d.blend != GlBlend::Copy && d.blend != GlBlend::Over) || (uint32_t)d.fmt > (uint32_t)GlFmt::Reground ||
             !rect_in(d.clip, t.w, t.h, true))
             return false;
         if (gl_lane(d.fmt) >= 0 && d.fmt != GlFmt::Cover && d.op != GlOp::Quad)
@@ -167,7 +167,7 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
         if ((d.gain != kGlAlphaOne || d.lift) &&
             (d.op != GlOp::Quad || d.fmt != GlFmt::Opaque || d.gain > kGlGainMax || d.lift < -255 || d.lift > 255))
             return false;
-        if (d.fmt == GlFmt::Ground &&
+        if ((d.fmt == GlFmt::Ground || d.fmt == GlFmt::Reground) &&
             (d.op != GlOp::Quad || d.filter != GlFilter::Nearest || d.blend != GlBlend::Copy || d.alpha != kGlAlphaOne))
             return false;
         if (d.op == GlOp::Box && (t.role != Role::Group || d.fmt != GlFmt::Premul || d.filter != GlFilter::Nearest ||
@@ -183,7 +183,7 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
             for (int k = 0; k < kGlSrcs; k++)
                 if (d.sa[k] || d.sf[k] != GlFmt::Opaque)
                     return false;
-            if (d.scrim || d.scrim_k || d.mode)
+            if (d.scrim || d.scrim_k || d.mode || (d.fmt == GlFmt::Reground ? d.rec >> 24 : d.rec))
                 return false;
         }
         int n = gl_srcs(d.op);
@@ -250,8 +250,8 @@ template <class Out> void rebinds(const GlFrameCmd& c, Out out)
         out(first);
 }
 
-static_assert(kProto == (kGlMaxDraws == 96 ? 14 : kProtoRaised) && kGlMaxDraws == board::kFrameOps &&
-                  sizeof(GlDraw) == 212 && offsetof(Hello, proto) == 4 && sizeof(Hello) == 84 &&
+static_assert(kProto == (kGlMaxDraws == 96 ? 15 : kProtoRaised) && kGlMaxDraws == board::kFrameOps &&
+                  sizeof(GlDraw) == 216 && offsetof(Hello, proto) == 4 && sizeof(Hello) == 84 &&
                   sizeof(Import) == 28 && sizeof(Ack) == 12 && sizeof(Forget) == 8 && sizeof(Done) == 16 &&
                   sizeof(Quit) == 4 && kFrameHead == 40 &&
                   sizeof(Frame) == kFrameHead + kGlMaxDraws * sizeof(GlDraw) && sizeof(SpanMsg) == 8 &&

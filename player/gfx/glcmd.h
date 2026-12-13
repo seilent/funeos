@@ -12,7 +12,16 @@ enum class GlFilter : uint32_t { Nearest = 0, Linear = 1 };
 
 enum class GlBlend : uint32_t { Copy = 0, Over = 1 };
 
-enum class GlFmt : uint32_t { Opaque = 0, Premul = 1, Cover = 2, CoverR = 3, CoverG = 4, CoverB = 5, Ground = 6 };
+enum class GlFmt : uint32_t {
+    Opaque = 0,
+    Premul = 1,
+    Cover = 2,
+    CoverR = 3,
+    CoverG = 4,
+    CoverB = 5,
+    Ground = 6,
+    Reground = 7
+};
 
 constexpr int gl_lane(GlFmt f)
 {
@@ -56,6 +65,7 @@ struct GlDraw {
     uint32_t mode = 0;
     uint32_t gain = kGlAlphaOne;
     int32_t lift = 0;
+    uint32_t rec = 0;
 };
 
 struct GlFrameCmd {

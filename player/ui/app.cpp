@@ -33088,18 +33088,35 @@ int App::qp_pages() const { return (qp_.content_rows() + kPortraitH - 1) / kPort
 
 int App::qp_page_rows(int p) const { return std::clamp(qp_.content_rows() - p * kPortraitH, 0, kPortraitH); }
 
+int App::qp_split() const
+{
+    if (qp_split_v_ >= 0 && qp_split_gen_ == qp_.layout_gen())
+        return qp_split_v_;
+    Scope scope(Fit::Std, "home");
+    Rect panel = qp_.panel(), menu = projected_bounds(kScreen, menu_projection(kOne)).intersect(kScreen);
+    qp_split_gen_ = qp_.layout_gen();
+    qp_split_v_ = std::clamp(menu.empty() ? panel.x1 : menu.x0, panel.x0, panel.x1);
+    return qp_split_v_;
+}
+
 int App::qp_page_of(uint16_t id) const
 {
     int b = qp_win_.base, p = b + ((id - kQpPage0 - b) % kQpPageIds + kQpPageIds) % kQpPageIds;
     return layer_in(LayerBlock::QpPage, id) && p < qp_pages() ? p : -1;
 }
 
+static uint64_t qp_mix(std::initializer_list<uint64_t> vs)
+{
+    uint64_t h = 1469598103934665603ull;
+    for (uint64_t v : vs)
+        h = (h ^ v) * 1099511628211ull;
+    return h;
+}
+
 uint64_t App::qp_base() const
 {
-    uint64_t base = 1469598103934665603ull;
-    for (uint64_t v : {(uint64_t)qp_gen_, (uint64_t)qp_.layout_gen(), (uint64_t)palette(ui_scheme()).bg})
-        base = (base ^ v) * 1099511628211ull;
-    return base;
+    return qp_mix({(uint64_t)qp_gen_, (uint64_t)qp_.layout_gen(), (uint64_t)palette(ui_scheme()).bg,
+                   (uint64_t)qp_split()});
 }
 
 uint32_t App::qp_page_ver(int p) const
@@ -33236,7 +33253,24 @@ void App::qp_page_tick()
         qp_owed_[(size_t)p] = 0;
         log_info("funeos: qp page %d owed paints again, redo %u\n", p, qp_redo_[(size_t)p]);
     }
-    bool on = phase_ == Phase::Home || qp_t8();
+    if (backend_.composes_ground()) {
+        uint64_t ground_key = qp_mix({(uint64_t)palette(ui_scheme()).bg, (uint64_t)qp_split()});
+        if (ground_key != qp_ground_key_) {
+            qp_settle_ = qp_settle_ || qp_ground_key_ != 0;
+            qp_ground_key_ = ground_key;
+        }
+        if (qp_settle_) {
+            uint16_t ids[kQpPageIds];
+            int n = qp_page_wants(ids, kQpPageIds);
+            bool whole = true;
+            for (int i = 0; i < n && whole; i++) {
+                int p = qp_page_of(ids[i]);
+                whole = p < 0 || backend_.layer_whole(ids[i], qp_page_ver(p));
+            }
+            qp_settle_ = !(whole || (qp_warm_on_ && !backend_.warm_owed(fd::WarmBy::QpPages)));
+        }
+    }
+    bool on = phase_ == Phase::Home || qp_t8() || qp_settle_;
     if (on || qp_warm_on_) {
         uint16_t ids[kQpPageIds];
         int n = on ? qp_page_wants(ids, kQpPageIds) : 0;
@@ -33390,6 +33424,8 @@ bool App::HomeSrc::extent(uint16_t id, PaintedExt& e) const
         e.gen = (uint32_t)p + 1;
         e.bind = PaintedBind::Band;
         e.stamp_move = a.qp_stand(p, id, e.version) != 0;
+        e.ground_x1 = a.qp_split();
+        e.ground = palette(ui_scheme()).bg;
         return true;
     }
     int view = a.home_view_px();
@@ -34713,8 +34749,8 @@ void App::front_ops(Frame& f, Rect damage)
         vers[i] = qp_page_ver(p);
     }
 #endif
-    Rect panel = qp_.panel(), menu = projected_bounds(kScreen, menu_projection(kOne)).intersect(kScreen);
-    int split = std::clamp(menu.empty() ? panel.x1 : menu.x0, panel.x0, panel.x1);
+    Rect panel = qp_.panel();
+    int split = qp_split();
     for (int i = 0; i < n; i++) {
         int p = pages[i], k = p % kQpPageIds, y0 = p * kPortraitH - top, h0 = qp_page_rows(p);
         Rect rows = Rect{0, y0, kPortraitW, y0 + h0}.intersect(kScreen),
@@ -34723,11 +34759,12 @@ void App::front_ops(Frame& f, Rect damage)
         xf.y += fx_int(y0);
         for (int h = 0; h < 2; h++) {
             Rect c = rows.intersect(h ? Rect{split, 0, kPortraitW, kPortraitH} : Rect{0, 0, split, kPortraitH});
-            Op* q = c.empty() ? nullptr : f.add(OpKind::Quad, (uint16_t)(kOpQpPage + 2 * k + h));
+            Rect half = h ? Rect{split, shown.y0, shown.x1, shown.y1} : Rect{shown.x0, shown.y0, split, shown.y1};
+            Op* q = c.empty() || half.empty() ? nullptr : f.add(OpKind::Quad, (uint16_t)(kOpQpPage + 2 * k + h));
             if (!q)
                 continue;
             q->layer = (uint16_t)(kQpPage0 + k);
-            q->src = shown;
+            q->src = half;
             q->xf = xf;
             q->a = 256;
             q->sample = Sample::Nearest;

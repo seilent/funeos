@@ -32,6 +32,12 @@ using fd::GlFilter;
 using fd::GlOp;
 
 #define FRAG(src) (fd::board::kGlFragHigh ? "precision highp float;\n" src : "precision mediump float;\n" src)
+#define GROUND_DG \
+    "vec3 dg(vec3 g, float m) {\n" \
+    "  float n = 255.0 - m, na = floor(n / 16.0), nb = n - 16.0 * na;\n" \
+    "  vec3 ga = floor(g / 16.0), gb = g - 16.0 * ga;\n" \
+    "  vec3 d = ga * na + floor((ga * nb + gb * na + floor(gb * nb / 16.0)) / 16.0);\n" \
+    "  return mix(mix(d, vec3(255.0 - m), step(254.5, g)), g, step(m, 0.5)); }\n"
 
 namespace {
 
@@ -161,13 +167,23 @@ const char* kFsGround = FRAG("uniform sampler2D s0;\n"
                              "uniform float a;\n"
                              "uniform float k;\n"
                              "uniform vec4 c0;\n"
-                             "varying highp vec2 v0;\n"
+                             "varying highp vec2 v0;\n" GROUND_DG
                              "void main() { vec4 t = floor(texture2D(s0, clamp(v0, c0.xy, c0.zw)) * 255.0 + 0.5);\n"
-                             "  vec3 g = floor(col.rgb * 255.0 + 0.5);\n"
-                             "  vec3 d = floor(g * (255.0 - t.a) / 256.0);\n"
-                             "  d = mix(mix(d, vec3(255.0 - t.a), step(254.5, g)), g, step(t.a, 0.5));\n"
-                             "  vec3 v = min(t.rgb + d, 255.0);\n"
+                             "  vec3 v = min(t.rgb + dg(floor(col.rgb * 255.0 + 0.5), t.a), 255.0);\n"
                              "  gl_FragColor = vec4(v / 255.0, a * k); }\n");
+
+const char* kFsReground = FRAG("uniform sampler2D s0;\n"
+                               "uniform vec4 col;\n"
+                               "uniform vec4 rec;\n"
+                               "uniform float a;\n"
+                               "uniform float k;\n"
+                               "uniform vec4 c0;\n"
+                               "varying highp vec2 v0;\n" GROUND_DG
+                               "void main() { vec4 t = floor(texture2D(s0, clamp(v0, c0.xy, c0.zw)) * 255.0 + 0.5);\n"
+                               "  vec3 gf = floor(col.rgb * 255.0 + 0.5);\n"
+                               "  vec3 gr = floor(rec.rgb * 255.0 + 0.5);\n"
+                               "  vec3 v = clamp(t.rgb - dg(gr, t.a) + dg(gf, t.a), 0.0, 255.0);\n"
+                               "  gl_FragColor = vec4(v / 255.0, a * k); }\n");
 
 const char* kFsBox = FRAG("uniform sampler2D s0;\n"
                           "uniform float k;\n"
@@ -420,7 +436,7 @@ ssize_t recv_msg(void* m, size_t cap, int* fd)
 struct Prog {
     GLuint id = 0;
     GLint p = -1, m = -1, col = -1, k = -1, a = -1, s0 = -1, s1 = -1, s2 = -1, st0 = -1, st1 = -1, c0 = -1, c1 = -1,
-          sel = -1, st2 = -1, c2 = -1, scr = -1, wt = -1, opq = -1, ex = -1;
+          sel = -1, st2 = -1, c2 = -1, scr = -1, wt = -1, opq = -1, ex = -1, rec = -1;
 };
 
 struct Buf {
@@ -447,7 +463,7 @@ struct Gpu {
     Gl gl{};
     EGLDisplay dpy = nullptr;
     EGLContext ctx = nullptr;
-    Prog fill, tex, expo, strip, cover, ground, box, scrim, mix, mixn[3];
+    Prog fill, tex, expo, strip, cover, ground, reground, box, scrim, mix, mixn[3];
     bool strip_on = true, snap_on = true, own_log = false, no_clear = false, slot_read = false;
     int draw_time = 0, timed = 0, frame_time = 0, frame_lines = 0, tail_lines = 0, own_lines = 0, own_imports = 0;
     GLint max_tex = 0;
@@ -561,6 +577,7 @@ Prog make_prog(Gl& gl, const char* fs, const char* vs = kVs)
     p.opq = gl.GetUniformLocation(p.id, "opq");
     p.sel = gl.GetUniformLocation(p.id, "sel");
     p.ex = gl.GetUniformLocation(p.id, "ex");
+    p.rec = gl.GetUniformLocation(p.id, "rec");
     if (p.p < 0 || p.m < 0 || p.k < 0)
         init_fail(gp::kErrGl, "program locations");
     gl.UseProgram(p.id);
@@ -663,7 +680,9 @@ const Prog& prog_of(Gpu& g, const GlDraw& d)
     default:
         if (d.gain != fd::kGlAlphaOne || d.lift)
             return g.expo;
-        return fd::gl_lane(d.fmt) >= 0 ? g.cover : d.fmt == fd::GlFmt::Ground ? g.ground : g.tex;
+        if (fd::gl_lane(d.fmt) >= 0)
+            return g.cover;
+        return d.fmt == fd::GlFmt::Ground ? g.ground : d.fmt == fd::GlFmt::Reground ? g.reground : g.tex;
     }
 }
 
@@ -780,6 +799,9 @@ void draw(Gpu& g, const GlDraw& d)
             g.gl.Uniform4f(q.col, r * ca * a, gr * ca * a, bl * ca * a, ca * a);
         else if (q.col >= 0)
             g.gl.Uniform4f(q.col, r, gr, bl, ca);
+        if (q.rec >= 0)
+            g.gl.Uniform4f(q.rec, (d.rec >> 16 & 0xFF) / 255.0f, (d.rec >> 8 & 0xFF) / 255.0f,
+                           (d.rec & 0xFF) / 255.0f, 0);
         if (q.sel >= 0) {
             int lane = fd::gl_lane(d.fmt);
             g.gl.Uniform4f(q.sel, lane == 0, lane == 1, lane == 2, lane == 3);
@@ -1072,6 +1094,8 @@ void warm(Gpu& g)
     d.blend = fd::GlBlend::Copy;
     d.alpha = fd::kGlAlphaOne;
     draw(g, d);
+    d.fmt = fd::GlFmt::Reground;
+    draw(g, d);
     d.op = GlOp::Box;
     d.fmt = fd::GlFmt::Premul;
     draw(g, d);
@@ -1192,6 +1216,7 @@ void up(Gpu& g)
     g.strip = make_prog(g.gl, fd::board::kGlFragHigh ? kFsStrip : kFsStripX);
     g.cover = make_prog(g.gl, kFsCover);
     g.ground = make_prog(g.gl, kFsGround);
+    g.reground = make_prog(g.gl, kFsReground);
     g.box = make_prog(g.gl, kFsBox, kVsBox);
     g.scrim = make_prog(g.gl, fd::board::kGlFragHigh ? kFsScrim : kFsScrimX);
     g.mix = make_prog(g.gl, fd::board::kGlFragHigh ? kFsStripMix : kFsStripMixX);
@@ -1244,13 +1269,13 @@ void up(Gpu& g)
     g.strip_on = !getenv("FUNEOS_GL_STRIPCLAMP");
     if (!g.strip_on)
         say("FUNEOS_GL_STRIPCLAMP set, strips draw through the clamped texture program");
-    for (const Prog* p : {&g.tex, &g.expo, &g.strip, &g.cover, &g.ground, &g.scrim, &g.mix})
+    for (const Prog* p : {&g.tex, &g.expo, &g.strip, &g.cover, &g.ground, &g.reground, &g.scrim, &g.mix})
         if (p->a < 0 || p->s0 < 0 || p->st0 < 0)
             init_fail(gp::kErrGl, "program locations");
     if (g.expo.ex < 0)
         init_fail(gp::kErrGl, "program locations");
-    if (g.fill.col < 0 || g.cover.col < 0 || g.cover.sel < 0 || g.ground.col < 0 || g.scrim.col < 0 || g.mix.s1 < 0 ||
-        g.mix.st1 < 0)
+    if (g.fill.col < 0 || g.cover.col < 0 || g.cover.sel < 0 || g.ground.col < 0 || g.reground.col < 0 ||
+        g.reground.rec < 0 || g.scrim.col < 0 || g.mix.s1 < 0 || g.mix.st1 < 0)
         init_fail(gp::kErrGl, "program locations");
     g.gl.UseProgram(0);
     g.gl.ActiveTexture(GL_TEXTURE0);

@@ -1667,7 +1667,7 @@ bool GlBackend::takes(int key, uint32_t layer, uint32_t version, bool band)
     return false;
 }
 
-void GlBackend::wrote(int key, Rect dirty, bool whole, int64_t bytes, const Rect* paid)
+void GlBackend::wrote(int key, Rect dirty, bool whole, int64_t bytes, const Rect* paid, int gx, uint32_t gnd)
 {
     if (!open_)
         return;
@@ -1683,7 +1683,7 @@ void GlBackend::wrote(int key, Rect dirty, bool whole, int64_t bytes, const Rect
         if (!in_run_ || op == id_ops_.end() || op->second != wv)
             defer = GpuDefer::Named;
     }
-    table_.wrote(key, dirty, whole, bytes, paid, defer);
+    table_.wrote(key, dirty, whole, bytes, paid, defer, gx, gnd);
     ink_owe(key, dirty);
 }
 
@@ -2412,6 +2412,8 @@ bool GlBackend::painted_source(int key, const Op& o, GlSrc& s) const
             s.hold = !s.stale;
         }
     }
+    if (!s.hold)
+        table_.ground_of(key, s.slot, s.gx, s.gnd);
     uint16_t layer = layer_of(key);
     if (s.stale || s.hold ||
         !(layer == kNpRest || layer == kTailNpRest1 || layer == kNpText0 || layer == kNpText0 + 1 || layer == kNpGlow))
@@ -3057,15 +3059,16 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
         }
         const MipView& v = master ? *lv : pv;
         prof::Scope pc(prof::Copy);
+        int gx = e.ground_x1 > 0 && !wr.fold && !master && !piece ? std::min(e.ground_x1, w) : 0;
         int64_t up = gl_pan_cover_at(v, e.r.y0, slot.h, master ? lv->r.y1 - lv->oy : band_.buf.h,
                                      Rect{e.r.x0 - 1, e.r.y0 - 1 + r0, e.r.x1 + 1, e.r.y0 - 1 + r1}, wr.px, wr.n,
-                                     wr.stride, wr.fold);
+                                     wr.stride, wr.fold, gx, e.ground & 0xFFFFFF);
         int64_t t2 = prof::mono_ns();
         scratch_copy_ns_ += t2 - t1;
         copy_ns_ = t2 - t1;
         copy_b_ = std::max(up, up_bytes);
         Rect paid{0, r0, slot.w, y1 == h ? slot.h : r1};
-        wrote(key, {0, r0, w + 2, r1}, full, up, &paid);
+        wrote(key, {0, r0, w + 2, r1}, full, up, &paid, gx > 0 ? gx + 1 : 0, e.ground & 0xFFFFFF);
         if (!master)
             stand_reset();
         budget -= std::max(up, up_bytes);
@@ -3688,7 +3691,7 @@ void GlBackend::say_cpu(const Frame& f, Try t, const GlStale* stale)
     static const char* const kWhy[] = {"",         "pan prep refused", "twins bad", "prep hold",
                                        "lowering", "unready post",     "forced",    "no quad source"};
     static const char* const kMiss[] = {"",     "retained part", "fill rects",        "no source",
-                                        "held", "rows short",    "folded not a quad", "toned not opaque"};
+                                        "held", "rows short",    "folded not a quad", "toned not opaque", "ground"};
     char more[160] = "";
     if (why_ == 4 && miss_.op >= 0) {
         Op q = f.ops[miss_.op];

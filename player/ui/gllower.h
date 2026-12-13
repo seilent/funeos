@@ -13,7 +13,8 @@ struct GlSrc {
     int tx = 0, ty = 0, w = 0, h = 0;
     double x0 = 0, y0 = 0, step = 1;
     GlFmt fmt = GlFmt::Premul;
-    int rows = -1, first = 0, fold = 0, flat = -1, bins = 0;
+    int rows = -1, first = 0, fold = 0, flat = -1, bins = 0, gx = 0;
+    uint32_t gnd = 0;
     const uint8_t* ink = nullptr;
     bool stale = false, hold = false, move = false, snap = false;
 };

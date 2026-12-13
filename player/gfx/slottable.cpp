@@ -190,7 +190,8 @@ bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, Gpu
     return true;
 }
 
-void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid, GpuDefer defer)
+void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid, GpuDefer defer, int gx,
+                      uint32_t gnd)
 {
     if (slot < 1 || slot > (int)slots_.size() || slots_[slot - 1].writing < 0)
         return;
@@ -240,6 +241,8 @@ void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rec
             b.layer = sl.wlayer;
             b.version = sl.wversion;
             b.whole = whole;
+            b.gx = gx;
+            b.gnd = gnd;
             b.dirty = true;
         } else if (b.layer == sl.wlayer && b.version == sl.wversion) {
             b.owed = b.owed.unite(dirty);
@@ -421,6 +424,8 @@ void SlotTable::flat(int slot, int j, uint32_t seq)
     sl.cur = j;
     sl.band = -1;
     sl.b[j].whole = true;
+    sl.b[j].gx = 0;
+    sl.b[j].gnd = 0;
     sl.b[j].last = seq;
     if constexpr (board::kGlUpSpans > 0)
         span_clear(sl.b[j]);
@@ -448,6 +453,8 @@ void SlotTable::drop(int slot, int j)
     b.whole = false;
     b.layer = b.version = 0;
     b.rows = b.first = 0;
+    b.gx = 0;
+    b.gnd = 0;
     sl.band = sl.band == j ? -1 : sl.band;
     sl.pin = sl.pin == j ? -1 : sl.pin;
     if (sl.pend == j) {
@@ -489,6 +496,20 @@ int SlotTable::rows(int slot, uint32_t layer, uint32_t version, int* first) cons
     if (first)
         *first = b.first;
     return b.layer == layer && b.version == version && !b.whole ? b.rows : -1;
+}
+
+void SlotTable::ground_of(int slot, uint32_t src, int& gx, uint32_t& gnd) const
+{
+    gx = 0;
+    gnd = 0;
+    if (!bound(slot))
+        return;
+    const Slot& sl = slots_[slot - 1];
+    int j = src & kGpuBandSrc ? sl.band : src & kGpuHeldSrc ? sl.pin : sl.cur;
+    if (j < 0 || sl.b[j].gx <= 0)
+        return;
+    gx = sl.b[j].gx;
+    gnd = sl.b[j].gnd;
 }
 
 bool SlotTable::resolve(GlFrameCmd& c)

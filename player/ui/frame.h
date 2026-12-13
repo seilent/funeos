@@ -254,6 +254,8 @@ struct PaintedExt {
     bool copy = false, overlap = false, keyed = false, opaque = false, hold = false, resident = false;
     bool nowindow = false, pieces = false, stamp_move = false, secret = false, wiped = false, five = false;
     uint32_t epoch = 0;
+    int ground_x1 = 0;
+    uint32_t ground = 0;
     PaintedBind bind = PaintedBind::None;
     PaintedFmt fmt = PaintedFmt::Premul;
     bool bands = false;

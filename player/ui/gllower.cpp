@@ -115,9 +115,9 @@ Rect centres(const Box& b)
 
 Rect rect_of(const GlRect& r) { return {r.x0, r.y0, r.x1, r.y1}; }
 
-void fuse(GlFrameCmd& c, float tw, float th)
+void fuse(GlFrameCmd& c, float tw, float th, int skip)
 {
-    if (c.count < 2)
+    if (c.count < 2 || (int)c.count - 2 == skip)
         return;
     GlDraw& a = c.draws[c.count - 2];
     const GlDraw& b = c.draws[c.count - 1];
@@ -210,6 +210,8 @@ struct Lower {
     bool cut_used = false;
     int strip_at = -1;
     const GlSrc* piece = nullptr;
+    bool into = false;
+    int composed_at = -1;
 
     Rect target() const { return {0, 0, (int)tw, (int)th}; }
 
@@ -323,6 +325,7 @@ struct Lower {
             in.tw = (float)gg.s.w;
             in.th = (float)gg.s.h;
             in.cuts = cuts;
+            in.into = true;
             Rect local{1, 1, w - 1, h - 1};
             in.range(i + 1, end, kId, fx_int(1 - area.x0), fx_int(1 - area.y0), (int)kGlAlphaOne, local, local);
             cut_used = cut_used || in.cut_used;
@@ -494,7 +497,7 @@ struct Lower {
             cut_used = true;
         }
         uint32_t n = c.count;
-        fuse(c, tw, th);
+        fuse(c, tw, th, composed_at);
         strip_at = c.count == n && src.move ? (int)c.count - 1 : -1;
     }
 
@@ -759,7 +762,7 @@ struct Lower {
             g->alpha = (uint32_t)times(ga, o.a);
             g->clip = gl_of(dc);
             rect_matrix(gm, rr, g->m, tw, th);
-            fuse(c, tw, th);
+            fuse(c, tw, th, composed_at);
             return;
         }
         Xform q = o.xf;
@@ -859,6 +862,18 @@ struct Lower {
             fail(GlLowered::Missing, from, o, 7);
             return;
         }
+        bool over_composed = o.kind == OpKind::Quad && src.gx > 0 && sub.x0 - src.tx < src.gx;
+        bool ground_arm = o.blend == Blend::Ground && o.kind == OpKind::Quad && folds == 1 &&
+                          src.fmt == GlFmt::Premul && (uint32_t)times(ga, o.a) == kGlAlphaOne &&
+                          o.sample != Sample::Linear;
+        if (over_composed && !(ground_arm && sub.x0 - src.tx >= 1 && sub.x1 - src.tx <= src.gx)) {
+            if constexpr (kGlPartLayer)
+                if (flat && part(*flat, at, o, dc.intersect(extent(*flat, o, gm, dx, dy)), 8))
+                    return;
+            fail(GlLowered::Hold, from, o, 8);
+            miss.slot = src.slot;
+            return;
+        }
         for (int k = 0; k < folds; k++) {
             GlRect cut = sub;
             if (folds > 1) {
@@ -882,11 +897,16 @@ struct Lower {
                 g->color = 0xFF000000u | (o.rgb & 0xFFFFFF);
             g->blend = o.blend == Blend::Copy && src.fmt == GlFmt::Opaque && g->alpha == kGlAlphaOne ? GlBlend::Copy
                                                                                                     : GlBlend::Over;
-            if (o.blend == Blend::Ground && o.kind == OpKind::Quad && folds == 1 && src.fmt == GlFmt::Premul &&
-                g->alpha == kGlAlphaOne && g->filter == GlFilter::Nearest) {
+            if (ground_arm) {
+                uint32_t frame = c.ground & 0xFFFFFF;
                 g->fmt = GlFmt::Ground;
-                g->color = 0xFF000000u | (c.ground & 0xFFFFFF);
+                g->color = 0xFF000000u | frame;
                 g->blend = GlBlend::Copy;
+                if (over_composed) {
+                    g->fmt = src.gnd == frame && !into ? GlFmt::Opaque : GlFmt::Reground;
+                    g->rec = g->fmt == GlFmt::Reground ? src.gnd : 0;
+                    composed_at = (int)c.count - 1;
+                }
             }
             g->clip = gl_of(dc);
             if (o.kind == OpKind::Strip) {
@@ -1046,6 +1066,7 @@ GlLowered gl_lower_into(const Frame& f, const FrameSources& fs, const GlSources&
     Lower l{f, fs, s, out};
     l.tw = (float)w;
     l.th = (float)h;
+    l.into = true;
     l.cuts = s.cut();
     Rect local{1, 1, w - 1, h - 1};
     l.range(0, f.n, kId, fx_int(1), fx_int(1), (int)kGlAlphaOne, local, local);

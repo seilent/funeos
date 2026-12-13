@@ -746,10 +746,12 @@ bool mix_quad(const Op& q, const LayerRef& l)
            q.xf.angle == 0 && !q.xf.swivel && q.xf.scale > 0 && !q.part && q.blend != Blend::Copy;
 }
 
+template <class S, class Fn> void rect_rows(const S& s, Rect r, Fn fn);
+
 bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t, Rect clip, FrameScratch& sc,
               const Band* band = nullptr, const ColSpan* skip = nullptr)
 {
-    if (t.m)
+    if (t.m && (l.fmt != LayerFmt::Mip || q.xf.hom || q.part))
         return false;
     const Xform& xf = q.xf;
     Rect c = clip.intersect(t.clip).intersect(t.s.rect());
@@ -807,8 +809,70 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
         if (!sc.mip)
             sc.mip = std::make_unique<MipScratch>();
         prof::Scope ps(prof::FrameMip);
-        mip_menu(ink, t.s, xf.projection(), mip_alpha<LiveF>(std::min(q.a, 256)),
-                 q.sample == Sample::Nearest ? MipForm::Nearest : MipForm::Bilinear, q.level, *sc.mip, kScreen, c);
+        Projection pr = xf.projection();
+        int a = mip_alpha<LiveF>(std::min(q.a, 256));
+        MipForm form = q.sample == Sample::Nearest ? MipForm::Nearest : MipForm::Bilinear;
+        Rect r = projected_bounds(ink.l0.src, pr).intersect(t.s.rect()), d = r.intersect(c);
+        Projection sp = pr;
+        sp.x -= fx_int(r.x0);
+        bool near = form == MipForm::Nearest;
+        if (sc.mip_keep && sc.copies && l.copy && l.gen && !t.m && a > 0 && pr.scale >= kMipMinScale && !d.empty() &&
+            mip_keep_mask<LiveF>(sp, near) == mip_keep_mask<LiveF>(pr, near)) {
+            Pix g = LiveF::pack(f.ground);
+            FrameScratch::CopyKey k{q.layer, q.id, q.version, l.gen, 0, q.a, 0, 0, q.src, l.mip, l.key, xf, q.level,
+                                    q.sample, q.blend, (uint32_t)g};
+            FrameScratch::CopySlot* cs = nullptr;
+            for (FrameScratch::CopySlot& s : sc.copy_slots)
+                if (s.key.layer == q.layer && s.key.op == q.id)
+                    cs = &s;
+            if (!cs || !(cs->key == k)) {
+                FrameScratch::CopySlot& s = sc.copy_slot(q.layer, q.id);
+                s.used = sc.frames;
+                s.key = k;
+                s.whole = r;
+                s.ok = false;
+            } else {
+                bool ground = true;
+                rect_rows(t.s, d, [&](Pix* p, int w) {
+                    ground = ground && std::all_of(p, p + w, [g](Pix v) { return v == g; });
+                });
+                Rect kr = cs->whole;
+                if (ground && cs->ok && same_rect(kr.intersect(d), d)) {
+                    size_t kw = (size_t)(kr.x1 - kr.x0), at = (size_t)(d.y0 - kr.y0) * kw + (size_t)(d.x0 - kr.x0);
+                    rect_rows(t.s, d, [&](Pix* p, int w) {
+                        std::copy_n(cs->px.begin() + (std::ptrdiff_t)at, w, p);
+                        at += kw;
+                    });
+                    cs->used = sc.frames;
+                    cs->hits++;
+                    sc.mip_hits++;
+                    return true;
+                }
+                if (ground) {
+                    size_t rw = (size_t)(r.x1 - r.x0), n = rw * (size_t)(r.y1 - r.y0);
+                    (cs->ok ? sc.mip_redraws : sc.mip_builds)++;
+                    (cs->ok ? cs->redraws : cs->builds)++;
+                    cs->used = sc.frames;
+                    cs->whole = r;
+                    cs->m.clear();
+                    cs->under.clear();
+                    cs->px.assign(n, g);
+                    Surface ss{cs->px.data(), (int)rw, (int)rw, r.y1 - r.y0, 0, r.y0};
+                    sc.mip_inplace++;
+                    mip_menu(ink, ss, sp, a, form, q.level, *sc.mip, shift(kScreen, fx_int(-r.x0), 0),
+                             Rect{0, r.y0, (int)rw, r.y1});
+                    size_t at = (size_t)(d.y0 - r.y0) * rw + (size_t)(d.x0 - r.x0);
+                    rect_rows(t.s, d, [&](Pix* p, int w) {
+                        std::copy_n(cs->px.begin() + (std::ptrdiff_t)at, w, p);
+                        at += rw;
+                    });
+                    cs->ok = true;
+                    return true;
+                }
+            }
+        }
+        sc.mip_inplace++;
+        mip_menu(ink, t.s, pr, a, form, q.level, *sc.mip, kScreen, c, t.m);
         return true;
     }
     if (l.fmt == LayerFmt::Masked && l.mask && xf.angle == 0 && xf.scale > 0 && q.sample == Sample::Nearest
@@ -2418,7 +2482,7 @@ Painted painted_quad(const Frame& f, bool first, const Op& q, const PaintedExt& 
         held = true;
         return w;
     }
-    bool composed = e.overlap && q.a < 256;
+    bool composed = e.overlap ? q.a < 256 : window_kind(e) && q.blend == Blend::Over && !e.opaque;
     if (composed && sampled(q, s).intersect(oc).intersect(t.clip).intersect(t.s.rect()).empty())
         return Painted::Done;
     if (sc.twin_ref || composed) {

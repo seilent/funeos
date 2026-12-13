@@ -188,7 +188,7 @@ struct LayerRef {
     LayerBind bind = LayerBind::None;
     bool over = false;
     uint8_t level = 0;
-    bool pieces = false;
+    bool pieces = false, copy = false;
 };
 
 struct InkCols {
@@ -376,12 +376,20 @@ struct FrameScratch {
         uint32_t version = 0, gen = 0, epoch = 0;
         int a = 0, ox = 0, oy = 0;
         Rect r;
+        const MipLayer* mip = nullptr;
+        uint32_t lkey = 0;
+        Xform xf;
+        int level = 0;
+        Sample sample = Sample::Nearest;
+        Blend blend = Blend::Over;
+        uint32_t ground = 0;
 
         bool operator==(const CopyKey& o) const
         {
             return layer == o.layer && op == o.op && version == o.version && gen == o.gen && epoch == o.epoch &&
                    a == o.a && ox == o.ox && oy == o.oy && r.x0 == o.r.x0 && r.y0 == o.r.y0 && r.x1 == o.r.x1 &&
-                   r.y1 == o.r.y1;
+                   r.y1 == o.r.y1 && mip == o.mip && lkey == o.lkey && xf == o.xf && level == o.level &&
+                   sample == o.sample && blend == o.blend && ground == o.ground;
         }
     };
     struct CopySlot {
@@ -446,6 +454,7 @@ struct FrameScratch {
     bool scrim_used = false, pan_said = false;
     uint32_t row_builds = 0, turn_builds = 0, map_builds = 0, scrim_builds = 0, scrim_hits = 0, flat_builds = 0;
     uint32_t copy_direct = 0, inplace = 0;
+    uint32_t mip_inplace = 0, mip_builds = 0, mip_redraws = 0, mip_hits = 0;
     uint32_t scrim_rows_direct = 0, scrim_rows_built = 0, scrim_rows_copied = 0, scrim_runs = 0, scrim_spans = 0,
              scrim_gaps = 0;
     std::vector<Table> tables;
@@ -458,7 +467,7 @@ struct FrameScratch {
     size_t table_cap = SIZE_MAX;
     bool occlude = true, fuse = board::kFuseRows, own = true, fold = true, use_tables = true, check = false;
     bool cover_cut = true;
-    bool copies = true;
+    bool copies = true, mip_keep = false;
     bool quads = true, bound = true, groups = true, repeat = true, faint = true;
     uint32_t frames = 0, fused_rows = 0, under_rows = 0, owned_rows = 0, table_rows = 0, checked_rows = 0, stale_rows = 0;
     uint64_t mix_px = 0;

@@ -75,6 +75,14 @@ Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, int6
     h.cpu();
     sc_.owed.reset();
     sc_.win_frame++;
+    for (FrameScratch::CopySlot& s : sc_.copy_slots)
+        if (s.key.mip) {
+            int i = f.flags & kFramePan ? f.n : 0;
+            while (i < f.n && f.ops[i].layer != s.key.layer)
+                i++;
+            if (i == f.n)
+                s = FrameScratch::CopySlot{};
+        }
     Rect drawn;
     if (h.draw(f, p, now, drawn))
         return drawn;
@@ -88,6 +96,7 @@ Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, int6
     sc_.ink_on = board::kGroundInked && p.keeps_last() && !part;
     sc_.ink_was = was;
     sc_.ink_now = takes_of(p);
+    sc_.mip_keep = !pan;
     if (n) {
         std::bitset<Frame::kOps> owed;
         ok_ = true;
@@ -100,6 +109,7 @@ Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, int6
     } else {
         ok_ = frame_draw(f, c, src, sc_);
     }
+    sc_.mip_keep = false;
     rows_give(p, sc_);
     if (pan) {
         if constexpr (kPanWarp)

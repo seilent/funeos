@@ -75,6 +75,14 @@ static_assert(!board::kMipPan || std::is_same_v<MipT<LiveF>, LiveF>,
 
 template <class F> constexpr int mip_alpha(int a256) { return std::is_same_v<F, R565> ? alpha5(a256) : a256; }
 
+template <class F> typename F::T mip_keep_mask(const Projection& pr, bool near)
+{
+    if constexpr (std::is_same_v<F, X888>)
+        if (near && pr.x == 0 && pr.y == 0 && pr.scale == kOne && pr.angle == 0)
+            return 0xFFFFFF;
+    return (typename F::T)~(typename F::T)0;
+}
+
 struct MipCol {
     MipAcc a = 0, inc = 0;
     int t = 0, c = 0, fx = 0, bx0 = 0, bx1 = 0;
@@ -130,7 +138,7 @@ MipDraw mip_qp(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Pro
 template <class F = LiveF, class L = LiveL> void mip_ground(const SurfaceT<F, L>& dst, Rect keep, uint32_t ground);
 template <class F = LiveF, class L = LiveL>
 int mip_menu(const MipLayerT<MipT<F>>& l, const SurfaceT<F, L>& dst, const Projection& pr, int a, MipForm form,
-             int level, MipScratch& sc, Rect busy = kScreen, Rect clip = kScreen);
+             int level, MipScratch& sc, Rect busy = kScreen, Rect clip = kScreen, uint8_t* mask = nullptr);
 template <class F = LiveF, class L = LiveL>
 void mip_pan(const MipLayerT<MipT<F>>& qp, const MipLayerT<MipT<F>>& menu, const SurfaceT<F, L>& dst,
              const Projection& pq, int qa, MipForm qf, int ql, const Projection& pm, int ma, MipForm mf, int ml,

@@ -24,6 +24,7 @@ constexpr Display kDisplay = Display::Fbdev;
 constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
 constexpr bool kHosted = false;
 constexpr bool kGetrandom = true;
+constexpr bool kExecveat = true;
 
 constexpr const char* kInputTouch[] = {"hyn_ts", nullptr};
 constexpr const char* kInputKeys = "md-gpio-keys";
@@ -276,6 +277,7 @@ constexpr bool kMtp = true;
 constexpr int kMtpId = 1010;
 constexpr int kMtpUsbBuffer = 0x10000;
 constexpr int kWebId = 1061;
+constexpr const char* kWebRoot = "/usr/share/funeos";
 constexpr char kMkfs[] = "/sbin/mkdosfs";
 constexpr const char* kMkfsLabel = "FUNER1";
 constexpr bool kMkfsExcl = false;

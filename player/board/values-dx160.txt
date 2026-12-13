@@ -314,12 +314,14 @@ trait kGlBufKb 0
 trait kGlUpSpans 0
 trait kGlProcAddr 1
 trait kWebId 0
+trait kWebRoot "/usr/share/funeos"
 trait kSwapKeys 1
 trait kFourthKey 0
 trait kAdbToggle 1
 trait kAdbScript "/etc/init.d/S05adb"
 trait kHasHold 0
 trait kGetrandom 1
+trait kExecveat 1
 macro FD_DRM 1
 macro FD_FB_ROTATED -
 macro FD_GL 1

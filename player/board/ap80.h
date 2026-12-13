@@ -27,6 +27,7 @@ constexpr Display kDisplay = Display::Fbdev;
 constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
 constexpr bool kHosted = false;
 constexpr bool kGetrandom = false;
+constexpr bool kExecveat = false;
 
 constexpr const char* kInputTouch[] = {"GT9XX", nullptr};
 constexpr const char* kInputKeys = "gpio-keys";
@@ -276,6 +277,7 @@ constexpr bool kMtp = false;
 constexpr int kMtpId = 0;
 constexpr int kMtpUsbBuffer = 0x10000;
 constexpr int kWebId = 0;
+constexpr const char* kWebRoot = "/usr/share/funeos";
 constexpr char kMkfs[] = "/bin/mkfs.fat";
 constexpr const char* kMkfsLabel = "FUNEAP80";
 constexpr bool kMkfsExcl = true;

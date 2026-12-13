@@ -506,10 +506,10 @@ int values()
     FD_TRAIT(kGlNeed) FD_TRAIT(kGlExts) FD_TRAIT(kGlFragHigh) FD_TRAIT(kGlBoard)
     FD_TRAIT(kGlLoader) FD_TRAIT(kGlBufDir) FD_TRAIT(kGlBufKb) FD_TRAIT(kGlUpSpans)
     FD_TRAIT(kGlProcAddr)
-    FD_TRAIT(kWebId) FD_TRAIT(kColumnW)
+    FD_TRAIT(kWebId) FD_TRAIT(kWebRoot) FD_TRAIT(kColumnW)
     FD_TRAIT(kRecBusybox) FD_TRAIT(kSwapKeys) FD_TRAIT(kFourthKey) FD_TRAIT(kAdbToggle) FD_TRAIT(kAdbScript)
     FD_TRAIT(kHasHold)
-    FD_TRAIT(kGetrandom)
+    FD_TRAIT(kGetrandom) FD_TRAIT(kExecveat)
     macro("FD_DRM", FD_STR(FD_DRM));
     macro("FD_FB_ROTATED", FD_STR(FD_FB_ROTATED));
     macro("FD_GL", FD_STR(FD_GL));
@@ -591,6 +591,8 @@ int main(int argc, [[maybe_unused]] char** argv)
     flag("kHosted", board::kHosted);
     flag("kHasWifi", board::kHasWifi);
     num("kWebPeers", board::kWebPeers);
+    text("kWebRoot", board::kWebRoot);
+    flag("kExecveat", board::kExecveat);
     num("kSvcBoard", board::kSvcBoard);
     flag("kPcmNeedsJack", board::kPcmNeedsJack);
     flag("kRescue", board::kRescue);

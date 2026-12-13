@@ -25,6 +25,7 @@ constexpr Display kDisplay = Display::Drm;
 constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
 constexpr bool kHosted = false;
 constexpr bool kGetrandom = true;
+constexpr bool kExecveat = true;
 
 constexpr const char* kInputTouch[] = {"himax-touchscreen", nullptr};
 constexpr const char* kInputKeys = "gpio-keys";
@@ -273,6 +274,7 @@ constexpr int kMtpId = 1010;
 constexpr int kMtpUsbBuffer = 0x4000;
 constexpr int kGlId = 1030;
 constexpr int kWebId = 1061;
+constexpr const char* kWebRoot = "/usr/share/funeos";
 constexpr char kMkfs[] = "/sbin/mkdosfs";
 constexpr const char* kMkfsLabel = "FUNEA105";
 constexpr bool kMkfsExcl = false;

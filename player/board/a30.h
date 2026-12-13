@@ -33,6 +33,7 @@ constexpr Display kDisplay = Display::Fbdev;
 constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
 constexpr bool kHosted = false;
 constexpr bool kGetrandom = false;
+constexpr bool kExecveat = false;
 
 constexpr const char* kInputTouch[] = {"himax-hx8526-icx", nullptr};
 constexpr const char* kInputKeys = "icx_key";
@@ -323,6 +324,7 @@ constexpr int kWebId = 0;
 #else
 constexpr int kWebId = 1061;
 #endif
+constexpr const char* kWebRoot = "/usr/libexec/funeos-web";
 constexpr char kMkfs[] = "/sbin/mkdosfs";
 #if defined(FD_BOARD_A50)
 constexpr const char* kMkfsLabel = "FUNEA50";

@@ -25,6 +25,7 @@ constexpr Display kDisplay = Display::Drm;
 constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
 constexpr bool kHosted = false;
 constexpr bool kGetrandom = true;
+constexpr bool kExecveat = true;
 
 constexpr const char* kInputTouch[] = {"shtsc", "synaptics_dsx", nullptr};
 constexpr const char* kInputKeys = "rk29-keypad";
@@ -264,6 +265,7 @@ constexpr int kMtpId = 1010;
 constexpr int kMtpUsbBuffer = 0x4000;
 constexpr int kGlId = 1030;
 constexpr int kWebId = 0;
+constexpr const char* kWebRoot = "/usr/share/funeos";
 constexpr char kMkfs[] = "/sbin/mkdosfs";
 constexpr const char* kMkfsLabel = "FUNEDX160";
 constexpr bool kMkfsExcl = false;

@@ -24,6 +24,7 @@ constexpr Display kDisplay = Display::Wayland;
 constexpr int kOutputW = 960, kOutputH = 720;
 constexpr bool kHosted = true;
 constexpr bool kGetrandom = true;
+constexpr bool kExecveat = true;
 
 constexpr const char* kInputTouch[] = {"hyn_ts", nullptr};
 constexpr const char* kInputKeys = "";
@@ -254,6 +255,7 @@ constexpr int kMtpId = 1010;
 constexpr int kMtpUsbBuffer = 0x4000;
 constexpr int kGlId = 1030;
 constexpr int kWebId = 0;
+constexpr const char* kWebRoot = "/usr/share/funeos";
 constexpr char kMkfs[] = "/sbin/mkdosfs";
 constexpr const char* kMkfsLabel = "FUNEPB";
 constexpr bool kMkfsExcl = false;

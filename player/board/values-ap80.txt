@@ -279,12 +279,14 @@ trait kSetupForm None
 trait kGlBufKb 0
 trait kGlUpSpans 0
 trait kWebId 0
+trait kWebRoot "/usr/share/funeos"
 trait kSwapKeys 1
 trait kFourthKey 0
 trait kAdbToggle 1
 trait kAdbScript "/usr/libexec/funeos-adb"
 trait kHasHold 0
 trait kGetrandom 0
+trait kExecveat 0
 macro FD_DRM -
 macro FD_FB_ROTATED 1
 macro FD_GL -

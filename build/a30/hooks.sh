@@ -446,7 +446,7 @@ hook_pack() {
 }
 
 hook_verify_extra() {
-    local g v l lb p s m n f h lw lg wid bad ct cz cs ch cm=
+    local g v l lb p s m n f h lw lg wid bad ct cz cs ch wr j wm wj= cm=
     [[ $(cat "$t/rn/etc/funeos/board") == "$b" && $(cat "$t/rn/etc/funeos/trust") == "$(trust_class "$o")" &&
         $(cat "$t/rn/etc/funeos/testkey") == "$(testkey_mark "$o")" ]] ||
         die "etc/funeos board, trust and testkey are not $b and the player build's class and marker"
@@ -502,6 +502,21 @@ hook_verify_extra() {
             die "etc/passwd and etc/group hold no web at kWebId ${wid:-unread}"
         grep -qx -- '-rwxr-xr-x 0/0 ./usr/libexec/funeos-web/funeos-web' "$t/list" ||
             die "usr/libexec/funeos-web/funeos-web is not 0:0 755"
+        wr=$("$repo/build/lib/trait.sh" "$b" kWebRoot) && [[ $wr == /?* ]] || die "no kWebRoot in the $b board facts"
+        if [[ /usr/libexec/funeos-web/funeos-web == "$wr/funeos-web" ]]; then
+            j=${wr//./\\.}
+            wm="drwxr-xr-x 0/0 \.$j|-rwxr-xr-x 0/0 \.$j/funeos-web|drwxr-xr-x 0/0 \.$j/(web|fonts)(/[^/]+)*"
+            wm+="|-rw-r--r-- 0/0 \.$j/(web|fonts)/[^/]+(/[^/]+)*"
+            bad=$(grep -E -- " \.$j(/|$)" "$t/list" | grep -vxE -- "$wm" || true)
+            [[ -z $bad ]] || die "$wr holds ${bad%%$'\n'*}, beyond the helper, web/ and fonts/ at 0:0 755 and 644"
+            [[ -f $t/rn$wr/web/manifest && ! -L $t/rn$wr/web/manifest ]] || die "no web/manifest under $wr in the image"
+            wj=", its jail $wr checked whole"
+            while read -r _ _ n h p; do
+                f=$t/rn$wr/$p
+                [[ -f $f && ! -L $f && $(stat -c %s "$f") == "$n" && $(sha256sum < "$f" | cut -c1-64) == "$h" ]] ||
+                    die "web/manifest row $p is not a regular file of $n bytes and its sha256 under $wr in the image"
+            done < "$t/rn$wr/web/manifest"
+        fi
     else
         [[ ! -e $t/rn/usr/libexec/funeos-web && ! -e $t/rn/usr/share/funeos/web ]] ||
             die "usr/libexec/funeos-web or usr/share/funeos/web in a $b image with no web package"
@@ -669,7 +684,7 @@ EOF
             echo "no Wi-Fi helper, modules or wpa_supplicant")," \
         "S05adb the a30's with no adbon, usb_adb_enable.sh or usb-ffs," \
         "gl at $g, usr/bin/funeos-gl 0:0 755," \
-        "$(package web && echo "web at $wid, usr/libexec/funeos-web/funeos-web 0:0 755" || echo "no web helper or pages")," \
+        "$(package web && echo "web at $wid, usr/libexec/funeos-web/funeos-web 0:0 755$wj" || echo "no web helper or pages")," \
         "libMali_linux.so md5 $v, $n stock files at their build/a30/stockfiles.txt" \
         "sha256,$cm" \
         "$(awk '{print $1, $2}' "$dir/oot.txt" | paste -sd, | sed 's/,/, /g') as oot.txt names," \

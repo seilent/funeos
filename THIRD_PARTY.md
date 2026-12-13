@@ -257,11 +257,12 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 
 ## Fonts
 
-The faces are in `/usr/share/funeos/fonts` unless a row gives another path.
+The faces are in `/usr/share/funeos/fonts` unless a row gives another path. The NW-A30 series web UI carries its own
+copies of four Selawik faces in `/usr/libexec/funeos-web/fonts`.
 
 | Font | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
-| Selawik | 1.01 | OFL-1.1 | https://github.com/microsoft/Selawik | `OFL.txt` installed next to the faces |
+| Selawik (NW-A30 series web UI copies in `/usr/libexec/funeos-web/fonts`) | 1.01 | OFL-1.1 | https://github.com/microsoft/Selawik | `OFL.txt` installed next to the faces (in `/usr/share/funeos/fonts`, for the web UI copies too) |
 | Noto Sans Arabic (V1, R1, NW-A105, DX160, NW-A30 series, AP80) | 2.013 | OFL-1.1 | https://github.com/notofonts/arabic | `NotoSansArabic-OFL.txt` installed next to the faces |
 | Noto Sans Hebrew (V1, R1, NW-A105, DX160, NW-A30 series, AP80) | 3.001 | OFL-1.1 | https://github.com/notofonts/hebrew | `NotoSansHebrew-OFL.txt` installed next to the faces |
 | Noto Serif JP Regular, subset to `player/gfx/fontserif.txt` (V1, R1, NW-A105, DX160, NW-A30 series, AP80) | 2.003 | OFL-1.1 | https://github.com/notofonts/noto-cjk | `NotoSerifJP-OFL.txt` installed next to the face |

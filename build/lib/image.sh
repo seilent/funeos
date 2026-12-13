@@ -250,7 +250,7 @@ cmd_unpack() {
 player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} g=$dir/gen d f
     local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} adbd=${FUNEOS_ADBD_OUT:-$repo/build/pkg/adbd/out}
-    local id web mtd exf x bb ver fonts
+    local id web mtd exf x bb ver fonts wr
     face_set "$o/fonts"
     local falls=("${fallnames[@]%%:*}")
     for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/devctl" "$o/datatable" "$o/formats" "${fonts[@]}" "$o/ca/ca.der" \
@@ -347,10 +347,13 @@ player_files() {
     install -D -m 775 -t "$g/usr/bin" "$bt/bin/amixer"
     alsa_tree "$u/rootfs" "$bt" "$(conf alsa)" "$(conf delete)" "$g"
     "$repo/build/lib/svcpack.sh" pack "$b" "$o" "$g"
+    wr=$("$repo/build/lib/trait.sh" "$b" kWebRoot) || die "no kWebRoot in the $b board facts"
+    [[ $wr == /usr/share/funeos ]] ||
+        die "kWebRoot $wr of $b: the $b overlay puts the web pages only in /usr/share/funeos, beside the player's fonts"
     install -D -m 755 "$o/$arch/funeos-web" "$g/usr/libexec/funeos-web/funeos-web"
     web_list "$o/web"
     for f in "${webfiles[@]}"; do
-        install -D -m 664 "$o/web/$f" "$g/usr/share/funeos/web/$f"
+        install -D -m 664 "$o/web/$f" "$g$wr/web/$f"
     done
     install -D -m 775 -t "$g/usr/bin" "$mtp/$arch/umtprd"
     "$repo/build/pkg/adbd/build.sh" "$arch" || die "build/pkg/adbd/build.sh $arch failed"
@@ -1126,7 +1129,7 @@ account() {
 }
 
 stage_rootfs() {
-    local p d f a m tag path files tc lics n= size ver
+    local p d f a m tag path files tc lics n= size ver wr wf
     hook_kernel check
     stage_inputs
     fall_check "$o/fallback"
@@ -1189,11 +1192,25 @@ stage_rootfs() {
         add 755 "$mtp/$arch/umtprd" usr/bin/umtprd mtp
     fi
     if package web; then
+        wr=$("$repo/build/lib/trait.sh" "$b" kWebRoot) && [[ $wr == /?* ]] || die "no kWebRoot in the $b board facts"
         add 755 "$o/$arch/funeos-web" usr/libexec/funeos-web/funeos-web player
         web_list "$o/web"
         for p in "${webfiles[@]}"; do
-            add 644 "$o/web/$p" "usr/share/funeos/web/$p" player
+            add 644 "$o/web/$p" "${wr#/}/web/$p" player
         done
+        if [[ $wr != /usr/share/funeos ]]; then
+            wf=()
+            while read -r _ _ _ _ p; do
+                [[ $p == fonts/* ]] || continue
+                f=${p#fonts/}
+                [[ $f =~ ^[A-Za-z0-9._-]+$ && $f != . && $f != .. ]] ||
+                    die "web/manifest row path $p is not fonts/ and one name"
+                wf+=("$f")
+            done < "$o/web/manifest"
+            for f in "${wf[@]}"; do
+                add 644 "$o/fonts/$f" "${wr#/}/fonts/$f" player
+            done
+        fi
     fi
     if package wifi; then
         add 755 "$wpa/wpa_supplicant" usr/sbin/wpa_supplicant pkg

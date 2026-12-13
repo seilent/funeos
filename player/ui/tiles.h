@@ -147,6 +147,7 @@ public:
     {
         svc_ = s;
         root_ = root;
+        s->reserve_jobs(kPendingSlots);
     }
     void set_svc_art(SvcArt* a) { svc_art_ = a; }
     void set_remote(RemoteArt f) { remote_ = std::move(f); }

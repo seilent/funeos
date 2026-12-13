@@ -478,6 +478,7 @@ public:
     bool cpu_clock(clockid_t& id);
     void request(const ArtSource& s, int px, const ArtSource* alt = nullptr, bool first = false);
     void request(const std::pair<const ArtSource*, int>* asks, size_t n);
+    void reserve_jobs(size_t n);
     bool cancel(uint64_t id, int px);
     void promote(uint64_t id, int px);
     void drop(uint64_t id, int px);
@@ -933,7 +934,8 @@ private:
     std::thread th_;
     std::mutex mu_;
     MonoCond cv_;
-    std::deque<Job> jobs_, kept_, fills_, preloads_, pre_missed_;
+    std::vector<Job> jobs_;
+    std::deque<Job> kept_, fills_, preloads_, pre_missed_;
     std::deque<ThumbWrite> thumb_writes_;
     Job first_{};
     bool first_on_ = false;

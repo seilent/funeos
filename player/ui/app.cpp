@@ -5163,7 +5163,6 @@ uint32_t App::row_take(const PlayReq& r)
     }
     log_info("funeos: row press up at +%llu frames, hold %d\n", (unsigned long long)(frame_seq_ - row_req_seq_),
              play_hold_.on);
-    row_play_ = PlayReq{};
     return std::exchange(row_req_, 0);
 }
 
@@ -5172,7 +5171,6 @@ void App::row_veto()
     uint32_t g = std::exchange(row_req_, 0);
     if (!g)
         return;
-    row_play_ = PlayReq{};
     play_unhold();
     if (row_text_)
         fonts_.unhold(Need::Warm);

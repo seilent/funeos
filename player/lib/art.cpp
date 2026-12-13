@@ -1934,7 +1934,7 @@ bool ArtService::queue(const ArtSource& s, int px, const ArtSource* alt, bool fi
     job.pane = job.list = pane;
     if (first) {
         if (first_on_)
-            jobs_.push_front(std::move(first_));
+            jobs_.insert(jobs_.begin(), std::move(first_));
         first_ = std::move(job);
         first_on_ = true;
     } else {
@@ -1992,6 +1992,12 @@ void ArtService::request(const std::pair<const ArtSource*, int>* asks, size_t n)
     }
     if (go)
         cv_.notify_one();
+}
+
+void ArtService::reserve_jobs(size_t n)
+{
+    std::lock_guard<std::mutex> l(mu_);
+    jobs_.reserve(n);
 }
 
 bool ArtService::cancel(uint64_t id, int px)
@@ -2159,7 +2165,7 @@ bool ArtService::promote_locked(uint64_t id, int px)
     Job j = std::move(*it);
     jobs_.erase(it);
     if (first_on_)
-        jobs_.push_front(std::move(first_));
+        jobs_.insert(jobs_.begin(), std::move(first_));
     first_ = std::move(j);
     first_on_ = true;
     return true;
@@ -8080,7 +8086,7 @@ bool ArtService::stopped(const Job& j)
     }
     if (run_first_) {
         if (first_on_)
-            jobs_.push_front(std::move(first_));
+            jobs_.insert(jobs_.begin(), std::move(first_));
         first_ = j;
         first_on_ = true;
     } else {

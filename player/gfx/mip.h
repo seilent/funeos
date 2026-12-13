@@ -24,6 +24,8 @@ enum : uint8_t { kMipEmpty, kMipPartial, kMipFull };
 struct MipBlocks {
     int w = 0, h = 0;
     std::vector<uint8_t> f;
+
+    size_t held_bytes() const { return mem::block(f.capacity()); }
 };
 
 template <class F> struct MipLevelT {
@@ -35,6 +37,11 @@ template <class F> struct MipLevelT {
     std::vector<T> v;
     std::vector<uint8_t> m;
     MipBlocks blocks;
+
+    size_t held_bytes() const
+    {
+        return mem::block(v.capacity() * sizeof(T)) + mem::block(m.capacity()) + blocks.held_bytes();
+    }
 };
 
 template <class F> struct MipViewT {

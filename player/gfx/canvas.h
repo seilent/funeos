@@ -7,6 +7,7 @@
 
 #include "../board/board.h"
 #include "../core/fx.h"
+#include "../core/memledger.h"
 #include "pagealloc.h"
 #include "pixel.h"
 
@@ -96,6 +97,7 @@ template <class F, class L> struct BufferT {
 
     BufferT() : pix((size_t)w * h) {}
     BufferT(int width, int height) : w(width), h(height), pix((size_t)width * height) {}
+    size_t held_bytes() const { return mem::block(pix.capacity() * sizeof(T)); }
     SurfaceT<F, L> surface()
     {
         if constexpr (std::is_same_v<L, Rot>)
@@ -111,6 +113,7 @@ template <class F, class L> struct LayerT {
 
     LayerT() : mask(buf.pix.size()) {}
     LayerT(int width, int height) : buf(width, height), mask(buf.pix.size()) {}
+    size_t held_bytes() const { return buf.held_bytes() + mem::block(mask.capacity()); }
     SurfaceT<F, L> surface() { return buf.surface(); }
 };
 

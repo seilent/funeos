@@ -228,6 +228,8 @@ void WebHost::start(const std::string& ip, int64_t now)
         why = strerror(errno);
     else if (!S_ISREG(st.st_mode))
         why = "not a regular file";
+    else if (o_.drop && (st.st_uid != 0 || (st.st_mode & (S_IWGRP | S_IWOTH))))
+        why = "not root owned or group or world writable";
     else if (!board::kExecveat && !o_.root.empty() && !web_in_root(o_.exe.c_str(), o_.root.c_str()))
         why = "not one name under its root " + o_.root;
     else if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sv) != 0)

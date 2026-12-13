@@ -277,7 +277,7 @@ trait kFormatK 0
 trait kMkfsExfat ""
 trait kUpdateKind NwRec
 trait kUpdateFile "a50.upg"
-trait kSignFile ""
+trait kSignFile "a50.upg"
 trait kUpdateOther ""
 trait kRecoveryNames {""}
 trait kRecNames {"bootimg","android"}

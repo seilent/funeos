@@ -85,6 +85,7 @@ trait kHasFullScale 0
 trait kCtlRouteKept "route kept in suspend"
 trait kGainDefault 3
 trait kPanNearMove 0
+trait kQpPanelScroll 1
 trait kMipPan 1
 trait kWarpPrefetch 1
 trait kWarpRowWalk 0

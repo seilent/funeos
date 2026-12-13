@@ -469,6 +469,8 @@ void Quickplay::look_up(int64_t now, bool active, bool hide_focus, pos64 off, bo
                 q.gen = 0;
         }
         q.pix = q.img ? q.img->mem.data() : nullptr;
+        if constexpr (board::kQpPanelScroll)
+            q.near = t.section == kPlayingSection && q.img && scrolling();
     }
 }
 
@@ -495,6 +497,8 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
         look_up(now, active, hide_focus, off, presses, rows);
     }
     bool ok = true;
+    if constexpr (board::kQpPanelScroll)
+        art_near_ = false;
     glows_.clear();
     glow_holes_.clear();
     for (int i = 0; !waiting_ && i < count(); i++) {
@@ -737,6 +741,8 @@ uint64_t Quickplay::stamp_at(int64_t now, int view, bool presses, int rows, pos6
     for (const std::string& s : hint_)
         text(s);
     mix((uint64_t)off);
+    if constexpr (board::kQpPanelScroll)
+        mix(scrolling());
     int b = px(tok::focus_border);
     for (int i = 0; !waiting_ && i < count(); i++) {
         int side = std_px(tile_side(i)), x = px(tile_x(i)), y = px64((pos64)tile_top(i)) + view;
@@ -770,6 +776,14 @@ uint64_t Quickplay::stamp_at(int64_t now, int view, bool presses, int rows, pos6
 
 void Quickplay::draw_scaled(Canvas& c, const Image& img, Rect r, uint32_t gen, fx level)
 {
+    if constexpr (board::kQpPanelScroll)
+        if (scrolling()) {
+            art_near_ = true;
+            double k = (double)(r.x1 - r.x0) / img.w;
+            const double fit[9] = {k, 0, (double)r.x0, 0, k, (double)r.y0, 0, 0, 1};
+            image_homography(img, Rect{0, 0, img.w, img.h}, c.surface(), c.clip().intersect(r), fit, true);
+            return;
+        }
     uint32_t key = 0;
     bool press = level > 0;
     if (art_on_ && art_fill_) {
@@ -983,7 +997,7 @@ bool Quickplay::step(int64_t now)
     return moved;
 }
 
-bool Quickplay::others_moving() const { return scroll_.moving() || drag_ || retry_; }
+bool Quickplay::others_moving() const { return scroll_.moving() || drag_ || retry_ || art_near(); }
 
 bool Quickplay::tile_moving(int64_t now) const { return press_.stale(now); }
 

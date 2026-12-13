@@ -83,6 +83,7 @@ trait kHasFullScale 0
 trait kCtlRouteKept ""
 trait kGainDefault 3
 trait kPanNearMove 1
+trait kQpPanelScroll 0
 trait kMipPan 1
 trait kWarpPrefetch 0
 trait kWarpRowWalk 0

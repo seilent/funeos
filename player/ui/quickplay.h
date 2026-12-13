@@ -79,12 +79,13 @@ struct QpRec {
     CoverTile cover = CoverTile::Wait;
     uint32_t gen = 0;
     int border = 0;
-    bool shown = false, ok = true;
+    bool shown = false, near = false, ok = true;
 
     bool same_rest(const QpRec& o) const
     {
         return r.x0 == o.r.x0 && r.y0 == o.r.y0 && r.x1 == o.r.x1 && r.y1 == o.r.y1 && img == o.img && pix == o.pix &&
-               gen == o.gen && cover == o.cover && border == o.border && shown == o.shown;
+               gen == o.gen && cover == o.cover && border == o.border && shown == o.shown &&
+               (!board::kQpPanelScroll || near == o.near);
     }
     bool same(const QpRec& o) const { return same_rest(o) && look == o.look && ring == o.ring; }
 };
@@ -140,7 +141,13 @@ public:
     Rect press_damage() const;
     int frame_reach() const;
     bool retrying() const { return retry_; }
-    void set_marks(bool retry) { retry_ = retry; }
+    bool art_near() const { return board::kQpPanelScroll && art_near_; }
+    void set_marks(bool near, bool retry)
+    {
+        if constexpr (board::kQpPanelScroll)
+            art_near_ = near;
+        retry_ = retry;
+    }
     void set_art_room(std::function<bool(size_t)> f) { art_room_ = std::move(f); }
     void art_room(long kb)
     {
@@ -290,7 +297,7 @@ private:
     bool down_ = false, drag_ = false;
     fx down_x_ = 0, down_y_ = 0;
     int down_tile_ = -1;
-    bool retry_ = false;
+    bool art_near_ = false, retry_ = false;
     PressSlots press_;
     std::vector<QpRec> recs_;
     uint32_t layout_gen_ = 0;

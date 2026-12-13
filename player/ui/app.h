@@ -3865,6 +3865,8 @@ private:
     int gpu_rest_rows() const;
     bool gpu_rest_ready(bool l0 = true) const;
     bool gpu_rest_held() const;
+    enum class QpForm : uint8_t { None, Rest };
+    QpForm qp_form(int* pages, uint32_t* vers, uint32_t* stands, int& n, bool* waits) const;
     bool ring_rest_owed() const;
     bool menu_l0_now() const;
     bool pan_ring_rest();
@@ -5285,6 +5287,7 @@ private:
     bool gpu_bad_ = false, menu_master_ = true, shot_gpu_off_ = false, up_probe_on_ = false;
     bool fold_on_ = true;
     const FrameSources* gpu_show_src_ = nullptr;
+    QpForm qp_form_ = QpForm::None;
     struct UpProbe {
         int64_t render_ns = 0, upload_ns = 0, bytes = 0;
     };
@@ -5884,7 +5887,7 @@ private:
         int stage = 0, row = 0, done = 0, rows = 0;
         uint64_t sig = 0;
         uint32_t gen = 0;
-        bool retry = false, owed = false, kept = false;
+        bool retry = false, near = false, owed = false, kept = false;
         int64_t ns[4] = {};
     } peek_run_, menu_run_, qp_run_;
     struct WarmBands {

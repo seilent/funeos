@@ -123,7 +123,8 @@ inline std::string state_line(App& app)
                         " saver " + (app.saver_shown() ? "on" : "off") + " qp " +
                         (app.quickplay_front() ? "front" : "rest") + " web " + (app.web_track() ? "on" : "off") +
                         " btpivot " + (app.top() == PageId::Bt ? std::to_string(app.bt_page().pivot()) : "-") +
-                        " btwin " + win;
+                        " btwin " + win + " btphone " +
+                        (app.top() == PageId::Bt ? (app.bt_page().phone_up() ? "on" : "off") : "-");
     Rect mr = app.menu_rect();
     state += mr.empty() ? std::string(" rect -\n")
                         : " rect " + std::to_string(mr.x0) + " " + std::to_string(mr.y0) + " " +

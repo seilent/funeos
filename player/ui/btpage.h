@@ -236,6 +236,7 @@ public:
     bool header_closes() const;
     bool switching() const { return m_.switching; }
     BtWindow window() const { return m_.window; }
+    bool phone_up() const { return phone_.active; }
     bool starting() const { return !m_.up && !m_.switching && !down_; }
     bool off() const { return board::kHosted && !down_ && m_.up && !m_.adapter.empty() && !m_.powered; }
     void switch_pivot(int p, int64_t now, int dir = 0);

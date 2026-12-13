@@ -106,6 +106,7 @@ constexpr std::array<MvLayout, 19> head_layouts()
     flat.lead = fx_int(38);
     flat.lead_gap = mv_fr(0.1);
     flat.pitch = mv_fr(2.6);
+    flat.step_y = mv_fr(2.85);
     flat.offset_em = fx_int(2);
     flat.sides = 1;
     flat.rgb = 0x111118;

@@ -4367,8 +4367,13 @@ void ArtService::lrc_job(LrcJob& j)
             continue;
         f = lyrics_for(*s, t, lrc_path(card_root_ + "/" + pr.path));
         std::vector<LrcLine> base = cut(0);
-        d.flags.push_back({id, lrc_have(base, f.plain), f.source == LrcSource::Store ? (int)lrc_level(f.lines) : -1,
-                           f.isrc, f.from, f.want});
+        LrcHave have = lrc_have(base, f.plain);
+        FetchRec row;
+        bool again = j.fetch && have == LrcHave::Synced && f.source == LrcSource::Store &&
+                     f.from == FetchSrc::Netease && tabs_.kept.get((uint8_t)FetchKind::Lyrics, key, 0, row) &&
+                     !(row.flags & kKeptSearched);
+        d.flags.push_back({id, have, f.source == LrcSource::Store ? (int)lrc_level(f.lines) : -1, f.isrc, f.from,
+                           f.want, again});
         if (j.fetch && j.kind == LrcJob::Probe)
             fetch_recs((uint8_t)FetchKind::Lyrics, key, (uint32_t)d.flags.size() - 1, d);
         if (j.fetch && j.kind == LrcJob::Probe && j.namer)
@@ -4401,6 +4406,14 @@ bool ArtService::fetch_job(LrcJob& j, LrcDone& d)
     bool rec = today_ >= 0 && !fetch_stopped();
     if (j.kind == LrcJob::Mark) {
         FetchRec m;
+        if (j.again) {
+            FetchRec row;
+            if (rec && tabs_.kept.get(lk, key, 0, row) && !(row.flags & kKeptSearched)) {
+                row.flags |= kKeptSearched;
+                tabs_.kept.put(row, today_);
+            }
+            return false;
+        }
         bool had = tabs_.marks.get(lk, key, 0, m), miss = had && (m.flags & kMarkMiss);
         uint8_t step = miss ? (uint8_t)std::min<int>(m.step + 1, kFetchStepLast) : 0;
         if (rec)
@@ -4509,7 +4522,9 @@ LrcCode ArtService::unit_put(const LrcJob& j, const Snapshot& s, uint32_t t, con
     LrcHave have = lrc_have(f.lines, f.plain);
     FetchRec row;
     bool mine = f.source == LrcSource::Store && tabs_.kept.get(lk, key, 0, row);
-    if (have != LrcHave::None && !(have == LrcHave::Plain && mine && !lines.empty()))
+    bool again = have == LrcHave::Synced && f.from == FetchSrc::Netease && j.src == FetchSrc::Lrclib &&
+                 !(row.flags & kKeptSearched);
+    if (have != LrcHave::None && !((have == LrcHave::Plain || again) && mine && !lines.empty()))
         return LrcCode::Synced;
     std::string text = lrc_prov_line(j.src, j.ro) + body;
     struct stat st;
@@ -4524,7 +4539,8 @@ LrcCode ArtService::unit_put(const LrcJob& j, const Snapshot& s, uint32_t t, con
         lrc_ix_.add(key, was, text.size(), t);
     if (c == LrcCode::Ok) {
         FetchRec got;
-        if (!tabs_.kept.put({key, j.req, lk, (uint8_t)j.src, (uint8_t)(j.ro ? kKeptRo : 0), 0, day}, today_) &&
+        uint8_t flags = (uint8_t)((j.ro ? kKeptRo : 0) | (j.searched ? kKeptSearched : 0));
+        if (!tabs_.kept.put({key, j.req, lk, (uint8_t)j.src, flags, 0, day}, today_) &&
             !tabs_.kept.get(lk, key, 0, got)) {
             if (unlink(path.c_str()) == 0 || errno == ENOENT) {
                 lrc_ix_.remove(key, text.size());

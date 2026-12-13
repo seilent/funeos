@@ -63,7 +63,7 @@ struct FetchItem {
     std::string title, artist, album, isrc, mbid;
     std::vector<std::string> artists;
     uint32_t dur_ms = 0, count = 0;
-    bool split = false;
+    bool split = false, again = false;
     std::string left, right, tails, device, core, clean_core;
     LyricClean clean;
     std::set<std::string> keys;
@@ -180,7 +180,7 @@ private:
     struct Probe {
         LrcHave have = LrcHave::None;
         FetchSrc from = FetchSrc::None;
-        bool mark = false;
+        bool mark = false, again = false;
         FetchRec m;
         std::vector<FetchRec> reqs;
         std::string isrc;
@@ -190,7 +190,7 @@ private:
         uint64_t id = 0, a_key = 0, key = 0;
         uint32_t track = kNone, album = kNone;
         FetchKind kind = FetchKind::Lyrics;
-        bool queue = false, probed = false, done = false, failed = false, has_a = false, marked = false;
+        bool queue = false, probed = false, done = false, failed = false, has_a = false, marked = false, toobig = false;
         Probe p;
         size_t src = 0;
         std::shared_ptr<FetchChain> chain;

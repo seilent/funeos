@@ -252,7 +252,7 @@ void LrclibChain::clean()
 
 void LrclibChain::search()
 {
-    if (text_ || lyric_artist_key(it_.artist).empty()) {
+    if ((text_ && !it_.again) || lyric_artist_key(it_.artist).empty()) {
         round_ = Round::Done;
         return;
     }

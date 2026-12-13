@@ -232,7 +232,7 @@ struct LrcJob {
     std::vector<int32_t> offsets;
     std::string text, data, card;
     uint32_t raw = 0, crc = 0;
-    bool doc = false, check = false, fetch = false, ro = false;
+    bool doc = false, check = false, fetch = false, ro = false, again = false, searched = false;
     FetchSrc src = FetchSrc::None;
     FetchKind item = FetchKind::Lyrics;
     uint64_t req = 0, key = 0;
@@ -253,7 +253,7 @@ struct LrcFlag {
     int level = -1;
     std::string isrc;
     FetchSrc from = FetchSrc::None;
-    bool want = false;
+    bool want = false, again = false;
 };
 
 struct LrcDone {

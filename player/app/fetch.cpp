@@ -128,9 +128,15 @@ std::string idle_names(uint8_t m)
     return s.empty() ? "none" : s;
 }
 
-bool fetch_wanted(LrcHave have, FetchSrc from)
+bool fetch_wanted(LrcHave have, FetchSrc from, bool again)
 {
-    return have == LrcHave::None || (have == LrcHave::Plain && from != FetchSrc::None && from != FetchSrc::Hand);
+    return again || have == LrcHave::None ||
+           (have == LrcHave::Plain && from != FetchSrc::None && from != FetchSrc::Hand);
+}
+
+bool fetch_serves(const FetchSource& s, FetchKind k, bool again)
+{
+    return s.kind() == k && (!again || s.src() == FetchSrc::Lrclib);
 }
 
 uint64_t want_id(FetchKind k, uint64_t key) { return key * 4 + (uint64_t)k; }
@@ -452,7 +458,10 @@ bool Fetch::lib_on(FetchKind k, const FetchFacts& f) const
     return !f.phone_image && (k == FetchKind::Artist || !cover_filled_);
 }
 
-bool Fetch::wanted(const Want& w) const { return w.kind != FetchKind::Lyrics || fetch_wanted(w.p.have, w.p.from); }
+bool Fetch::wanted(const Want& w) const
+{
+    return w.kind != FetchKind::Lyrics || fetch_wanted(w.p.have, w.p.from, w.p.again);
+}
 
 bool Fetch::unprobed(const Want& w, const FetchFacts& f) const
 {
@@ -479,7 +488,7 @@ bool Fetch::able(const Want& w, uint8_t bit, const FetchFacts& f, int64_t now) c
     if (w.p.mark && fetch_mark_live(w.p.m, today_, !w.queue, play))
         return false;
     for (size_t i = w.src; i < srcs_.size(); i++) {
-        if (srcs_[i]->kind() != w.kind)
+        if (!fetch_serves(*srcs_[i], w.kind, w.p.again))
             continue;
         if (!paused(srcs_[i]->src(), now))
             return true;
@@ -558,12 +567,13 @@ struct Fetch::Names : FetchNamer {
 void Fetch::Names::name(const Snapshot& s, uint32_t t, const LrcFlag& f)
 {
     out.emplace_back();
-    if (!fetch_wanted(f.have, f.from) || t >= s.tracks())
+    if (!fetch_wanted(f.have, f.from, f.again) || t >= s.tracks())
         return;
     const LibTrack& tr = s.track(t);
     auto cur = std::make_shared<FetchItem>();
     cur->id = f.id;
     cur->isrc = f.isrc;
+    cur->again = f.again;
     std::vector<std::string> mbids;
     link_item_artists(s, t, cur->artists, mbids);
     cur->title = play_text(s.str(tr.title));
@@ -1096,6 +1106,7 @@ void Fetch::probe_done(const LrcDone& d)
         Probe p;
         p.have = fl.have;
         p.from = fl.from;
+        p.again = fl.again;
         p.isrc = fl.isrc;
         if (names && i < names->out.size()) {
             p.cur = names->out[i].first;
@@ -1119,7 +1130,7 @@ void Fetch::probe_done(const LrcDone& d)
             }
             continue;
         }
-        if (!fetch_wanted(p.have, p.from) || (p.mark && fetch_mark_live(p.m, today_, true, false)) || !snap_)
+        if (!fetch_wanted(p.have, p.from, p.again) || (p.mark && fetch_mark_live(p.m, today_, true, false)) || !snap_)
             continue;
         auto t = std::find_if(probe_t_.begin(), probe_t_.end(),
                               [&](uint32_t x) { return x < snap_->tracks() && snap_->track(x).id == fl.id; });
@@ -1406,7 +1417,7 @@ bool Fetch::prepare(Want& w, int64_t now)
             end_want(w);
             return false;
         }
-        while (w.src < srcs_.size() && srcs_[w.src]->kind() != w.kind)
+        while (w.src < srcs_.size() && !fetch_serves(*srcs_[w.src], w.kind, w.p.again))
             w.src++;
         if (w.src >= srcs_.size()) {
             end_want(w);
@@ -1574,7 +1585,7 @@ void Fetch::next_src(Want& w)
     w.has_a = false;
     w.chain.reset();
     w.src++;
-    while (w.src < srcs_.size() && srcs_[w.src]->kind() != w.kind)
+    while (w.src < srcs_.size() && !fetch_serves(*srcs_[w.src], w.kind, w.p.again))
         w.src++;
     if (w.src >= srcs_.size())
         end_want(w);
@@ -1598,6 +1609,7 @@ void Fetch::read_job(Want& w, int status, std::string body)
     j.data = std::move(body);
     j.req = w.a_key;
     j.src = srcs_[w.src]->src();
+    j.searched = !w.failed && !w.toobig;
     w.has_a = false;
     req_.reading = true;
     req_.job = j.id;
@@ -1677,6 +1689,9 @@ void Fetch::lrc_done(const LrcDone& d)
         w->p.from = d.flags[0].from;
     }
     if (d.code == LrcCode::TooBig) {
+        w->toobig = true;
+        if (w->p.again)
+            w->failed = true;
         next_src(*w);
         return;
     }
@@ -1692,6 +1707,8 @@ void Fetch::lrc_done(const LrcDone& d)
         w->chain.reset();
         return;
     }
+    if (w->p.again && (d.code == LrcCode::Synced || d.code == LrcCode::Syllable || d.code == LrcCode::BadValue))
+        return;
     w->done = true;
 }
 
@@ -1737,6 +1754,7 @@ void Fetch::mark(const Want& w)
     j.key = w.key;
     j.card = card_;
     j.wall = wall_;
+    j.again = w.p.again;
     o_.art->lyrics(std::move(j));
 }
 

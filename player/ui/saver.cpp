@@ -258,6 +258,37 @@ bool stop_cp(uint32_t c)
            c == 0xAB || c == 0xBB || (c >= 0x2018 && c <= 0x201F) || c == 0x2026;
 }
 
+bool pause_cp(uint32_t c)
+{
+    return c == ',' || c == ';' || c == ':' || c == '.' || c == '?' || c == '!' || c == 0x2026;
+}
+
+uint32_t pause_ink(std::string_view s, uint32_t b, uint32_t c, uint32_t ink)
+{
+    if (blank_cp(c) || (stop_cp(c) && !pause_cp(c)))
+        return ink;
+    if (c != '.')
+        return c;
+    constexpr std::string_view titles[] = {"Mr", "Mrs", "Ms", "Dr", "St", "Jr", "Sr", "Mt"};
+    auto az = [](char x) { return (x >= 'a' && x <= 'z') || (x >= 'A' && x <= 'Z'); };
+    uint32_t k = b;
+    while (k > 0 && b - k < 3 && az(s[k - 1]))
+        k--;
+    bool title = (k == 0 || !az(s[k - 1])) &&
+                 std::find(std::begin(titles), std::end(titles), s.substr(k, b - k)) != std::end(titles);
+    return title ? 0 : c;
+}
+
+bool mv_latin(std::string_view s)
+{
+    bool on = true;
+    for (const char *c = s.data(), *e = c + s.size(); c < e && on;) {
+        uint32_t v = utf8_next(c, e);
+        on = mv_script(v) < 2 || (v >= 0x2000 && v <= 0x2BFF) || (v >= 0x1F000 && v <= 0x1FAFF);
+    }
+    return on;
+}
+
 bool cjk_stop(uint32_t c)
 {
     return c == 0x3001 || c == 0x3002 || (c >= 0x300C && c <= 0x300F) || c == 0xFF01 || c == 0xFF0C || c == 0xFF0E ||
@@ -585,11 +616,13 @@ bool latin_cp(uint32_t c)
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= 0xC0 && c <= 0x24F && c != 0xD7 && c != 0xF7);
 }
 
-bool mv_break(uint32_t back, uint32_t prev, uint32_t c, bool words, bool split = false)
+bool mv_break(uint32_t back, uint32_t prev, uint32_t c, bool words, bool split = false, bool bidi = false)
 {
     bool hira = prev >= 0x3041 && prev <= 0x309F, kata = prev >= 0x30A1 && prev <= 0x30FC;
     if (split && (((hira || kata) && c >= 0x3400 && c <= 0x9FFF) || (hira && c >= 0x30A1 && c <= 0x30FA)))
         return true;
+    if (bidi && stop_cp(prev) && mv_script(c) == 3)
+        return false;
     if (!words)
         return blank_cp(prev) || phrase_cp(prev) || cjk_stop(prev) || stop_cp(prev) || cjk_cp(c) != cjk_cp(prev);
     bool word = latin_cp(c) || (c >= '0' && c <= '9');
@@ -605,11 +638,12 @@ bool mv_glyph_cut(uint32_t prev, uint32_t c)
     return cjk_cp(prev) && cjk_cp(c) && !hangul(prev) && !hangul(c) && !mark_cp(c) && !sticks(c) && !opens(prev);
 }
 
-uint32_t mv_cut(std::string_view s, bool words, bool split = false, uint32_t from = 0)
+uint32_t mv_cut(std::string_view s, bool words, bool split = false, uint32_t from = 0, uint32_t* comma = nullptr,
+                bool* edged = nullptr, bool bidi = false)
 {
     uint32_t best = 0, mid = 0, glyph = 0;
-    int64_t cost = INT64_MAX, near = INT64_MAX, nearest = INT64_MAX;
-    uint32_t prev = 0, back = 0;
+    int64_t cost = INT64_MAX, near = INT64_MAX, nearest = INT64_MAX, pause = INT64_MAX;
+    uint32_t prev = 0, back = 0, ink = 0;
     for (const char *p = s.data(), *e = p + s.size(); p < e;) {
         uint32_t b = (uint32_t)(p - s.data()), c = utf8_next(p, e);
         if (mark_cp(c))
@@ -620,9 +654,15 @@ uint32_t mv_cut(std::string_view s, bool words, bool split = false, uint32_t fro
                 near = d;
                 mid = b;
             }
-            if (b >= from && mv_break(back, prev, c, words, split) && d < cost) {
-                cost = d;
-                best = b;
+            if (b >= from && mv_break(back, prev, c, words, split, bidi)) {
+                if (d < cost) {
+                    cost = d;
+                    best = b;
+                }
+                if (comma && pause_cp(ink) && d < pause) {
+                    pause = d;
+                    *comma = b;
+                }
             }
             if (from && b >= from && mv_glyph_cut(prev, c) && d < nearest) {
                 nearest = d;
@@ -631,7 +671,10 @@ uint32_t mv_cut(std::string_view s, bool words, bool split = false, uint32_t fro
         }
         back = prev;
         prev = c;
+        ink = pause_ink(s, b, c, ink);
     }
+    if (edged)
+        *edged = best > 0;
     return best ? best : from ? glyph : mid;
 }
 
@@ -11843,7 +11886,10 @@ void Saver::mv_step(int64_t now)
                 std::vector<MvRow> rows;
                 int32_t w64 = fonts_.run(st, t, Dir::Auto).width64;
                 j->wide64.push_back(w64);
-                j->rows.push_back(w64 <= width * 64 ? 1 : mv_rows(st, t, width, rows) ? (int)rows.size() : -1);
+                bool over = w64 > width * 64 && !mv_rows(st, t, width, rows) &&
+                            std::any_of(rows.begin(), rows.end(),
+                                        [&](const MvRow& r) { return r.run.width64 > width * 64; });
+                j->rows.push_back(w64 <= width * 64 ? 1 : over ? -1 : (int)rows.size());
             }
         if ((int)j->wide64.size() == n) {
             int most = 0;
@@ -12151,23 +12197,33 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
         out.push_back({b0 + (uint32_t)(k.data() - t.data()), fonts_.run(st, k, Dir::Auto)});
         return holds_run(out.back().run, out.back().b);
     };
+    bool bidi = rtl(s), worded = words && !split && !bidi && mv_latin(s);
     if (s.size() <= kBidiParaMax) {
         GlyphRun all = fonts_.run(st, s, Dir::Auto);
-        bool whole = holds_run(all, 0);
-        uint32_t cut = whole && !split ? 0 : mv_cut(s, words, split, from);
-        if (whole && !cut) {
+        bool whole = holds_run(all, 0), edged = true;
+        uint32_t comma = 0;
+        uint32_t cut = whole && !split ? 0 : mv_cut(s, words, split, from, worded ? &comma : nullptr, &edged, bidi);
+        if (whole && (!cut || (bidi && !edged))) {
             out.push_back({0, std::move(all)});
             return true;
+        }
+        auto at = std::find_if(all.g.begin(), all.g.end(), [&](const GlyphRun::G& q) { return q.byte >= comma; });
+        if (comma && comma != cut && 2 * (int64_t)(at == all.g.end() ? all.width64 : at->x64) >= wide) {
+            bool fit = row(0, comma);
+            fit = row(comma, (uint32_t)s.size()) && fit;
+            if (fit)
+                return fit;
+            out.clear();
         }
         bool fit = row(0, cut);
         fit = row(cut, (uint32_t)s.size()) && fit;
         if (fit)
-            return fit;
+            return edged || !(worded || bidi);
         out.clear();
     }
-    bool bidi = rtl(s), fit = true;
+    bool fit = true;
     std::vector<std::pair<uint32_t, int>> at;
-    std::vector<uint32_t> any, edge, kin;
+    std::vector<uint32_t> any, edge, kin, pause;
     for (std::string_view piece : bidi_pieces(s)) {
         uint32_t p0 = (uint32_t)(piece.data() - s.data()), pe = p0 + (uint32_t)piece.size();
         GlyphRun all = fonts_.run(st, piece, Dir::Auto);
@@ -12201,7 +12257,8 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
             any.clear();
             edge.clear();
             kin.clear();
-            uint32_t prev = 0, back = 0, next = 0;
+            pause.clear();
+            uint32_t prev = 0, back = 0, next = 0, ink = 0;
             for (const char *p = s.data() + b0, *e = s.data() + pe; p <= e;) {
                 uint32_t b = (uint32_t)(p - s.data());
                 if (p == e) {
@@ -12215,8 +12272,11 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
                     any.push_back(b);
                     if (from && !sticks(c) && !opens(prev))
                         kin.push_back(b);
-                    if (mv_break(back, prev, c, words, split) || (from && b >= from && mv_glyph_cut(prev, c)))
+                    if (mv_break(back, prev, c, words, split, bidi) || (from && b >= from && mv_glyph_cut(prev, c))) {
                         edge.push_back(b);
+                        if (worded && pause_cp(ink))
+                            pause.push_back(b);
+                    }
                 }
                 if (b == b0)
                     next = (uint32_t)(p - s.data());
@@ -12224,6 +12284,7 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
                     continue;
                 back = prev;
                 prev = c;
+                ink = pause_ink(s, b, c, ink);
             }
             auto in = std::partition_point(any.begin(), any.end(), [&](uint32_t b) { return holds(b0, b); });
             uint32_t b1 = std::max(next, b0 + 1);
@@ -12231,13 +12292,16 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
             if (in != any.begin()) {
                 b1 = *(in - 1);
                 auto e = std::upper_bound(edge.begin(), edge.end(), b1);
+                auto m = std::upper_bound(pause.begin(), pause.end(), b1);
                 edged = e != edge.begin();
-                if (edged)
+                if (in != any.end() && m != pause.begin() && 2 * (int64_t)(x_at(*(m - 1)) - x_at(b0)) >= wide)
+                    b1 = *(m - 1);
+                else if (edged)
                     b1 = *(e - 1);
                 else if (auto k = std::upper_bound(kin.begin(), kin.end(), b1); k != kin.begin())
                     b1 = *(k - 1);
             }
-            fit = row(b0, b1) && (edged || !split) && fit;
+            fit = row(b0, b1) && (edged || !(split || worded || bidi)) && fit;
             b0 = b1;
             while (b0 < pe && (unsigned char)s[b0] <= ' ')
                 b0++;
@@ -13276,6 +13340,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     MvText subt = mv_sub(w, l), mainw = mv_text(w, l.main), rubyw = mv_role_text(w, l.ruby);
     std::string_view main = w.line(l.main), sub = subt.text, ruby = rubyw.text;
     TextStyle rs{wt, 0, 0, Case::Mixed, false, ja};
+    bool lgc = mv_latin(main), words = look.engine || lgc || rtl(main);
     auto latin_of = [](std::string_view text) {
         bool on = true;
         for (const char *c = text.data(), *e = c + text.size(); c < e && on;)
@@ -13922,6 +13987,18 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             hm = ((int)rows.size() - 1) * row_pitch(st.px) + pitch_of(st.px);
         return Foot{rw + hw, h0, (rw + hw + 1) / 2, h0 - hm / 2, -((rw + hw) / 2), -(hm / 2)};
     };
+    auto indent = [&] { return lay->indent && !hw ? fx_round(fx_mul(lay->indent, fx_int(st.px))) : 0; };
+    auto breaks = [&](int wide, std::vector<MvRow>& out, bool sp,
+                      const std::function<int(const GlyphRun&, uint32_t)>& less) {
+        int in = indent();
+        if (!in)
+            return mv_rows(st, body, wide, out, words, sp, less);
+        std::function<int(const GlyphRun&, uint32_t)> steps = [&](const GlyphRun& r, uint32_t b) {
+            int k = (int)std::count_if(out.begin(), out.end(), [&](const MvRow& o) { return o.b < b; });
+            return (less ? less(r, b) : 0) - k * in;
+        };
+        return mv_rows(st, body, wide, out, words, sp, steps);
+    };
     auto lay_rows = [&](int wide) {
         held = vert;
         cut = false;
@@ -13940,10 +14017,10 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                 !one.g.empty() && (one.width64 + 63) / 64 - jumbled(one, 0, st.px, body, phrase) <= wide - hw) {
                 rows.assign(1, MvRow{0, std::move(one)});
                 tall = row_pitch(st.px) + head_x(st.px);
-            } else if (mv_rows(st, body, wide - hw, rows, look.engine, lay->split, sh)) {
+            } else if (breaks(wide - hw, rows, lay->split, sh)) {
                 tall = (int)rows.size() * row_pitch(st.px) + head_x(st.px);
                 drawn = sh && !lay->split;
-            } else if (sh && !lay->split && mv_rows(st, body, wide - hw, rows, look.engine)) {
+            } else if (sh && !lay->split && breaks(wide - hw, rows, false, none)) {
                 tall = (int)rows.size() * row_pitch(st.px) + head_x(st.px);
             }
             for (std::vector<MvRow> wider;; drawn = false) {
@@ -13968,7 +14045,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                     missed(k, true, by);
                     held = false;
                 }
-                if (held || !drawn || !shrunk || !mv_rows(st, body, wide - hw, wider, look.engine) ||
+                if (held || !drawn || !shrunk || !breaks(wide - hw, wider, false, none) ||
                     std::equal(wider.begin(), wider.end(), rows.begin(), rows.end(),
                                [](const MvRow& x, const MvRow& y) { return x.b == y.b; }))
                     break;
@@ -13979,7 +14056,8 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         int keep = std::max(1, (room - head_x(st.px)) / row_pitch(st.px));
         if (!held && (int)rows.size() > keep) {
             rows.resize((size_t)keep);
-            rows.back().run = mv_dots(st, body.substr(rows.back().b), wide - hw, {}, &main_kept);
+            rows.back().run =
+                mv_dots(st, body.substr(rows.back().b), wide - hw - (keep - 1) * indent(), {}, &main_kept);
             cut = true;
         }
     };

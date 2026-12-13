@@ -183,6 +183,8 @@ const Tone* tone_of(const Op& o, FrameScratch& sc)
     return &sc.tone[k];
 }
 
+bool px_translate(const Xform& xf);
+
 void quad_px(const Op& o, const LayerRef& l, Tgt& t, Rect clip, const Tone* tone = nullptr)
 {
     Rect have{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h};
@@ -193,8 +195,6 @@ void quad_px(const Op& o, const LayerRef& l, Tgt& t, Rect clip, const Tone* tone
     if (b.empty())
         return;
     prof::Scope ps(prof::FrameQuad);
-    double m[9];
-    o.xf.inverse(m);
     Pix key = LiveF::pack(l.key), tint = LiveF::pack(o.rgb), under = LiveF::pack(l.under);
     uint32_t kc = LiveF::unpack(key);
     bool masked = l.fmt == LayerFmt::Masked && l.mask, tinted = l.fmt == LayerFmt::Cover, bare = tinted && l.mask,
@@ -221,6 +221,36 @@ void quad_px(const Op& o, const LayerRef& l, Tgt& t, Rect clip, const Tone* tone
         c = bare ? 0 : LiveF::unpack(read(i, j));
         return cover(i, j);
     };
+    auto put = [&] [[gnu::always_inline]] (int x, int y, Pix px, int cov) {
+        if (cov <= 0)
+            return;
+        if (tone && (l.fmt == LayerFmt::Opaque || l.fmt == LayerFmt::Solid))
+            px = (*tone)(px);
+        Pix& d = t.s.at(x, y);
+        if (tinted)
+            d = tint_blend(d, tint, (cov + 1) * o.a >> 8);
+        else
+            d = key_blend(d, px, cov, key, o.a);
+        if (t.m) {
+            size_t mi = t.s.index(x, y);
+            t.m[mi] = cover8(t.m[mi], (o.a * cov + 127) / 255);
+        }
+    };
+    auto nearest = [&] [[gnu::always_inline]] (int x, int y, int i, int j) {
+        if (i < src.x0 || i >= src.x1 || j < src.y0 || j >= src.y1)
+            return;
+        Pix px = bare ? Pix{} : read(i, j);
+        put(x, y, px, cover(i, j));
+    };
+    if (o.sample == Sample::Nearest && px_translate(o.xf) && o.xf.camera() == o.xf.hinge && o.xf.z == 0) {
+        int tx = o.xf.x >> kFxBits, ty = o.xf.y >> kFxBits;
+        for (int y = b.y0; y < b.y1; y++)
+            for (int x = b.x0; x < b.x1; x++)
+                nearest(x, y, x - tx, y - ty);
+        return;
+    }
+    double m[9];
+    o.xf.inverse(m);
     for (int y = b.y0; y < b.y1; y++)
         for (int x = b.x0; x < b.x1; x++) {
             double X = x + 0.5, Y = y + 0.5, w = m[6] * X + m[7] * Y + m[8];
@@ -229,46 +259,27 @@ void quad_px(const Op& o, const LayerRef& l, Tgt& t, Rect clip, const Tone* tone
             double u = (m[0] * X + m[1] * Y + m[2]) / w, v = (m[3] * X + m[4] * Y + m[5]) / w;
             if (!(u > src.x0 - 2 && u < src.x1 + 2 && v > src.y0 - 2 && v < src.y1 + 2))
                 continue;
-            Pix px{};
-            int cov = 0;
             if (o.sample == Sample::Nearest) {
-                int i = (int)std::floor(u + kEdge), j = (int)std::floor(v + kEdge);
-                if (i < src.x0 || i >= src.x1 || j < src.y0 || j >= src.y1)
-                    continue;
-                px = bare ? Pix{} : read(i, j);
-                cov = cover(i, j);
-            } else {
-                u -= 0.5;
-                v -= 0.5;
-                int i = (int)std::floor(u), j = (int)std::floor(v);
-                double fu = u - i, fv = v - j, acc[3] = {0, 0, 0}, ac = 0;
-                const double wt[4] = {(1 - fu) * (1 - fv), fu * (1 - fv), (1 - fu) * fv, fu * fv};
-                for (int k = 0; k < 4; k++) {
-                    uint32_t c = 0;
-                    int cv = texel(i + (k & 1), j + (k >> 1), c);
-                    ac += wt[k] * cv;
-                    for (int ch = 0; ch < 3; ch++)
-                        acc[ch] += wt[k] * (c >> (8 * ch) & 255);
-                }
-                cov = (int)std::lround(ac);
-                uint32_t rgb = 0;
-                for (int ch = 0; ch < 3; ch++)
-                    rgb |= (uint32_t)std::clamp((int)std::lround(acc[ch]), 0, 255) << (8 * ch);
-                px = LiveF::pack(rgb);
-            }
-            if (cov <= 0)
+                nearest(x, y, (int)std::floor(u + kEdge), (int)std::floor(v + kEdge));
                 continue;
-            if (tone && (l.fmt == LayerFmt::Opaque || l.fmt == LayerFmt::Solid))
-                px = (*tone)(px);
-            Pix& d = t.s.at(x, y);
-            if (tinted)
-                d = tint_blend(d, tint, (cov + 1) * o.a >> 8);
-            else
-                d = key_blend(d, px, cov, key, o.a);
-            if (t.m) {
-                size_t mi = t.s.index(x, y);
-                t.m[mi] = cover8(t.m[mi], (o.a * cov + 127) / 255);
             }
+            u -= 0.5;
+            v -= 0.5;
+            int i = (int)std::floor(u), j = (int)std::floor(v);
+            double fu = u - i, fv = v - j, acc[3] = {0, 0, 0}, ac = 0;
+            const double wt[4] = {(1 - fu) * (1 - fv), fu * (1 - fv), (1 - fu) * fv, fu * fv};
+            for (int k = 0; k < 4; k++) {
+                uint32_t c = 0;
+                int cv = texel(i + (k & 1), j + (k >> 1), c);
+                ac += wt[k] * cv;
+                for (int ch = 0; ch < 3; ch++)
+                    acc[ch] += wt[k] * (c >> (8 * ch) & 255);
+            }
+            int cov = (int)std::lround(ac);
+            uint32_t rgb = 0;
+            for (int ch = 0; ch < 3; ch++)
+                rgb |= (uint32_t)std::clamp((int)std::lround(acc[ch]), 0, 255) << (8 * ch);
+            put(x, y, LiveF::pack(rgb), cov);
         }
 }
 
@@ -1688,8 +1699,6 @@ bool fill_cover(const Op& o, Rect clip)
     return o.kind == OpKind::Fill && !o.layer && covers(o.src.intersect(o.clip.intersect(kScreen)), clip);
 }
 #endif
-
-bool px_translate(const Xform& xf);
 
 #ifndef FD_RESCUE
 int cut_rects(Rect clip, const Rect* cov, int nc, Rect* out)

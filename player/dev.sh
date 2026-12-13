@@ -20,7 +20,8 @@ board_facts "$board" ||
     { echo "usage: dev.sh [BOARD] [SERIAL] [--svc ID], BOARD a row of player/board/boards.txt (default ap80)" >&2; exit 2; }
 [[ $board_pick != - && $board_data != - ]] || { echo "dev.sh: the $board has no dev push, it has no device pick" >&2; exit 2; }
 dev=$board_data/funeos/dev
-out=${FUNEOS_PLAYER_OUT:-$repo/$board_outdir}
+out=${FUNEOS_PLAYER_OUT:-$repo/player/out}
+[[ $board_out == . ]] || out+=/$board_out
 arch=$board_arch
 [[ $owner =~ ^[A-Za-z0-9._-]+$ ]] || { echo "dev.sh: bad FUNEOS_DEVLOCK_OWNER '$owner'" >&2; exit 2; }
 [[ -z $svc || ($board != ap80 && $svc =~ ^[a-z0-9]{1,12}$) ]] ||

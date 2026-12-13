@@ -2354,9 +2354,19 @@ void scrim_shifted565(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Row
             d[x] = sp(s[x]);
         if (x0 < dst.w) {
             const uint16_t* l = layer.row(y - dy);
-            for (int x = x0; x < x1; x++)
+            int x = x0;
+            if (Motion && !((((uintptr_t)s ^ (uintptr_t)d) | ((uintptr_t)l ^ (uintptr_t)d)) & 2)) {
+                if (x < x1 && (uintptr_t)(d + x) & 2) {
+                    d[x] = shifted_px<Motion>(sp(s[x]), l[x], la);
+                    x++;
+                }
+                for (; x + 1 < x1; x += 2)
+                    *(PixPair*)(d + x) =
+                        lerp565_pair(vk.pair(*(const PixPair*)(s + x)), *(const PixPair*)(l + x), (uint32_t)la);
+            }
+            for (; x < x1; x++)
                 d[x] = shifted_px<Motion>(sp(s[x]), l[x], la);
-            for (int x = x1; x < dst.w; x++)
+            for (; x < dst.w; x++)
                 d[x] = sp(s[x]);
         }
     }

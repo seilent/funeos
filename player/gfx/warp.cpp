@@ -1121,8 +1121,7 @@ void swivel_motion565(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Row
                 uint32_t pp = *(const PixPair*)(s + x);
                 uint16_t p0 = (uint16_t)pp, p1 = (uint16_t)(pp >> 16);
                 if (!g0 && !g1) {
-                    *(PixPair*)(d + x) =
-                        lerp565_pair(gb(p0) | (uint32_t)gb(p1) << 16, v0 | (uint32_t)v1 << 16, (uint32_t)kv);
+                    *(PixPair*)(d + x) = lerp565_pair(gb.pair(pp), v0 | (uint32_t)v1 << 16, (uint32_t)kv);
                     continue;
                 }
                 uint32_t q0 = g0 ? gc(p0) : lerp565(gb(p0), v0, kv);
@@ -1141,10 +1140,8 @@ void swivel_motion565(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Row
             x++;
         }
         if (pairs)
-            for (; x + 1 < dst.w; x += 2) {
-                uint32_t pp = *(const PixPair*)(s + x);
-                *(PixPair*)(d + x) = (uint32_t)gb((uint16_t)pp) | (uint32_t)gb((uint16_t)(pp >> 16)) << 16;
-            }
+            for (; x + 1 < dst.w; x += 2)
+                *(PixPair*)(d + x) = gb.pair(*(const PixPair*)(s + x));
         for (; x < dst.w; x++)
             d[x] = gb(s[x]);
     }

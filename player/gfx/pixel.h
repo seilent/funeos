@@ -93,6 +93,12 @@ constexpr uint16_t fold565(uint32_t x)
 struct Toward565 {
     uint32_t ia, kc;
     constexpr uint16_t operator()(uint16_t d) const { return fold565((spread565(d) * ia + kc) >> 5); }
+    constexpr uint32_t pair(uint32_t w) const
+    {
+        uint32_t r = w >> 16 | w << 16, x = ((w & 0x07E0F81Fu) * ia + kc) >> 5 & 0x07E0F81Fu;
+        uint32_t y = ((r & 0x07E0F81Fu) * ia + kc) >> 5 & 0x07E0F81Fu;
+        return x | (y >> 16 | y << 16);
+    }
 };
 
 constexpr Toward565 toward565(uint16_t v, int a5)

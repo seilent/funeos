@@ -21,6 +21,29 @@ template <class Fn> inline void pair_span(uint16_t* d, int from, int to, Fn f)
         d[x] = f(x);
 }
 
+inline uint32_t lerp565_pair(uint32_t dw, uint32_t sw, uint32_t a5)
+{
+    constexpr uint32_t m = 0x07E0F81Fu;
+    uint32_t dx = dw & m, dy = (dw >> 16 | dw << 16) & m, sx = sw & m, sy = (sw >> 16 | sw << 16) & m;
+    uint32_t x = (dx + (((sx - dx) * a5 + 0x02008010u) >> 5)) & m;
+    uint32_t y = (dy + (((sy - dy) * a5 + 0x02008010u) >> 5)) & m;
+    return x | (y >> 16 | y << 16);
+}
+
+inline void lerp565_span(uint16_t* d, const uint16_t* u, const uint16_t* o, int x, int x1, int a5)
+{
+    if (!((((uintptr_t)u ^ (uintptr_t)d) | ((uintptr_t)o ^ (uintptr_t)d)) & 2)) {
+        if (x < x1 && (uintptr_t)(d + x) & 2) {
+            d[x] = lerp565(u[x], o[x], a5);
+            x++;
+        }
+        for (; x + 1 < x1; x += 2)
+            *(PixPair*)(d + x) = lerp565_pair(*(const PixPair*)(u + x), *(const PixPair*)(o + x), (uint32_t)a5);
+    }
+    for (; x < x1; x++)
+        d[x] = lerp565(u[x], o[x], a5);
+}
+
 struct Blend565 {
     uint32_t ia, kr, kg, kb, lw = 0, lr = 0;
 

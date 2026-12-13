@@ -415,9 +415,14 @@ template <class Px>
         f.miss = 0;
         return;
     }
-    uint32_t lo = (mw & 0xFF) ? fade_px((uint16_t)dw, (uint16_t)vw, (int)(mw & 0xFF), f, px) : dw & 0xFFFF;
-    uint32_t hi = (mw >> 8) ? fade_px((uint16_t)(dw >> 16), (uint16_t)(vw >> 16), (int)(mw >> 8), f, px) : dw >> 16;
-    uint32_t r = lo | hi << 16;
+    uint32_t r;
+    if (mw == 0xFFFF) {
+        r = lerp565_pair(dw, vw, (uint32_t)f.a5);
+    } else {
+        uint32_t lo = (mw & 0xFF) ? fade_px((uint16_t)dw, (uint16_t)vw, (int)(mw & 0xFF), f, px) : dw & 0xFFFF;
+        uint32_t hi = (mw >> 8) ? fade_px((uint16_t)(dw >> 16), (uint16_t)(vw >> 16), (int)(mw >> 8), f, px) : dw >> 16;
+        r = lo | hi << 16;
+    }
     if (on) {
         c = PairMemo{dw, vw, mw, r};
         f.miss++;
@@ -527,7 +532,10 @@ void solid565(uint16_t* d, const uint16_t* l, const int* sx, int ox, int x, int 
         }
         for (; x + 1 < x1; x += 2) {
             uint32_t dw = *(const PixPair*)(d + x);
-            *(PixPair*)(d + x) = one((uint16_t)dw, tex(x)) | one((uint16_t)(dw >> 16), tex(x + 1)) << 16;
+            if constexpr (Mode == 1)
+                *(PixPair*)(d + x) = lerp565_pair(dw, tex(x) | tex(x + 1) << 16, (uint32_t)a5);
+            else
+                *(PixPair*)(d + x) = one((uint16_t)dw, tex(x)) | one((uint16_t)(dw >> 16), tex(x + 1)) << 16;
         }
         if (x < x1)
             d[x] = (uint16_t)one(d[x], tex(x));
@@ -1884,10 +1892,8 @@ void mix_premul_motion(const SurfaceT<R565, Rows>& under, const SurfaceT<R565, R
         int sy = unscale(y, cy, inv);
         bool on = sy >= 0 && sy < layer.h;
         int l0 = on ? x0 : dst.w, l1 = on ? x1 : dst.w;
-        for (int x = 0; x < l0; x++)
-            d[x] = lerp565(u[x], o[x], mk);
-        for (int x = l1; x < dst.w; x++)
-            d[x] = lerp565(u[x], o[x], mk);
+        lerp565_span(d, u, o, 0, l0, mk);
+        lerp565_span(d, u, o, l1, dst.w, mk);
         if (!on)
             continue;
         const uint16_t* l = layer.row(sy);
@@ -1908,8 +1914,10 @@ void mix_premul_motion(const SurfaceT<R565, Rows>& under, const SurfaceT<R565, R
                 q0 = mpm_full(u[x], o[x], l[c0], wu, wo, wv);
                 q1 = mpm_full(u[x + 1], o[x + 1], l[c1], wu, wo, wv);
             } else if ((m0 | m1) == 0) {
-                q0 = lerp565(u[x], o[x], mk);
-                q1 = lerp565(u[x + 1], o[x + 1], mk);
+                uint32_t q = lerp565_pair(u[x] | (uint32_t)u[x + 1] << 16, o[x] | (uint32_t)o[x + 1] << 16,
+                                          (uint32_t)mk);
+                q0 = q & 0xFFFF;
+                q1 = q >> 16;
             } else {
                 q0 = !m0         ? lerp565(u[x], o[x], mk)
                      : m0 >= 255 ? mpm_full(u[x], o[x], l[c0], wu, wo, wv)
@@ -1952,10 +1960,15 @@ void premul565(const SurfaceT<R565, Rows>* under, const SurfaceT<R565, Rows>* ov
             u = under->row(y);
             o = over->row(y);
             int l0 = on ? x0 : dst.w, l1 = on ? x1 : dst.w;
-            for (int x = 0; x < l0; x++)
-                d[x] = pm_mix<Mode>(u[x], o[x], k);
-            for (int x = l1; x < dst.w; x++)
-                d[x] = pm_mix<Mode>(u[x], o[x], k);
+            if constexpr (Mode == 2) {
+                lerp565_span(d, u, o, 0, l0, k);
+                lerp565_span(d, u, o, l1, dst.w, k);
+            } else {
+                for (int x = 0; x < l0; x++)
+                    d[x] = pm_mix<Mode>(u[x], o[x], k);
+                for (int x = l1; x < dst.w; x++)
+                    d[x] = pm_mix<Mode>(u[x], o[x], k);
+            }
         }
         if (!on)
             continue;
@@ -2383,9 +2396,14 @@ void mix_scaled565(const SurfaceT<R565, Rows>& page, const SurfaceT<R565, Rows>&
             x++;
         }
         for (; x + 1 < x1; x += 2) {
-            uint32_t lo = mixs_px<Mode>(s[x], l[src_x[x]], k);
-            uint32_t hi = mixs_px<Mode>(s[x + 1], l[src_x[x + 1]], k);
-            *(PixPair*)(d + x) = lo | hi << 16;
+            if constexpr (Mode == 1) {
+                *(PixPair*)(d + x) = lerp565_pair(s[x] | (uint32_t)s[x + 1] << 16,
+                                                  l[src_x[x]] | (uint32_t)l[src_x[x + 1]] << 16, (uint32_t)k);
+            } else {
+                uint32_t lo = mixs_px<Mode>(s[x], l[src_x[x]], k);
+                uint32_t hi = mixs_px<Mode>(s[x + 1], l[src_x[x + 1]], k);
+                *(PixPair*)(d + x) = lo | hi << 16;
+            }
         }
         if (x < x1)
             d[x] = mixs_px<Mode>(s[x], l[src_x[x]], k);
@@ -4947,8 +4965,7 @@ void smooth_draw(CoverRowsT<F, L>& c, const typename CoverRowsT<F, L>::Op& o, in
     else if constexpr (std::is_same_v<F, X888>)
         kern::mix_span(row + xa, d, o.a, n);
     else
-        for (int x = 0; x < n; x++)
-            row[xa + x] = mix_px<F>(row[xa + x], d[x], o.a);
+        lerp565_span(row + xa, row + xa, d, 0, n, alpha5(o.a));
 }
 
 template <class F, class L> void cover_rows_fill(CoverRowsT<F, L>& c, Rect r, uint32_t rgb, int a)
@@ -5502,8 +5519,7 @@ void mix(const SurfaceT<F, L>& under, const SurfaceT<F, L>& over, const SurfaceT
             copy_px(d, o, dst.w);
         else if constexpr (std::is_same_v<F, R565>) {
             if (motion)
-                for (int x = 0; x < dst.w; x++)
-                    d[x] = lerp565(u[x], o[x], k);
+                lerp565_span(d, u, o, 0, dst.w, k);
             else
                 for (int x = 0; x < dst.w; x++)
                     d[x] = blend565(u[x], o[x], a);

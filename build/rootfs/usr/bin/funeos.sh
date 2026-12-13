@@ -57,7 +57,7 @@ case $board in
         ;;
     a30 | a40 | a50)
         fam=mt8590 lun=$g/f_mass_storage/lun/file as=$r/usr/libexec/funeos-adb
-        case $board in a30) bcd=0102 ;; a50) bcd=0104 ;; esac
+        case $board in a30) bcd=0102 ;; a40) bcd=0105 ;; a50) bcd=0104 ;; esac
         chost=mtk-msdc.1 blk=/dev/block
         bl=$r/sys/class/leds/lcd-backlight/brightness blv=89
         ;;

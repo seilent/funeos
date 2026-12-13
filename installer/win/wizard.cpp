@@ -52,10 +52,9 @@ const char* const kStartOver = "select Cancel, then Retry";
 const char* const kOtherFolder = "select Cancel, then Use another backup folder, then Retry";
 const char* const kLoadFolder = "select Use another backup folder, then Retry";
 const char* const kRestoreIbasso = "choose Restore the player's own firmware, then Restore iBasso firmware (DX160)";
-const char* const kRestoreSony =
-    kA40Ships ? "choose Restore the player's own firmware, then Restore Sony firmware (NW-A30, NW-A40 and NW-A50 "
-                "series)"
-              : "choose Restore the player's own firmware, then Restore Sony firmware (NW-A30 and NW-A50 series)";
+const char* const kRestoreSonyLabel = kA40Ships ? "Restore Sony firmware (NW-A30, NW-A40 and NW-A50 series)"
+                                                : "Restore Sony firmware (NW-A30 and NW-A50 series)";
+const std::string kRestoreSony = std::string("choose Restore the player's own firmware, then ") + kRestoreSonyLabel;
 const char* const kInstallFuneos = "choose Install funeOS";
 const char* const kFromFolder = "Select Use funeOS from a folder, then Retry.";
 const char* const kShotFolder = "C:\\Users\\username\\funeOS backup\\0123456789abcdef";
@@ -1245,6 +1244,7 @@ void init_page(HWND h, Page p)
         set_text(h, IDC_TEXT, kIntro);
         CheckRadioButton(h, IDC_INSTALL, IDC_RESTORE, IDC_INSTALL);
     } else if (p == Page::Restore) {
+        set_text(h, IDC_R4, kRestoreSonyLabel);
         CheckRadioButton(h, IDC_R1, IDC_R5, IDC_R1);
     }
     apply(p);

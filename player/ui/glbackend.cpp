@@ -1144,12 +1144,15 @@ bool GlBackend::piece_ext(int key, const PaintedExt& e, Rect view)
         q.view = seen;
     }
     PaintRec& r = paint_[(size_t)key];
-    int at = r.view.empty() ? (e.r.y0 + e.r.y1) / 2 : r.view.y0, band = -1;
+    int at = r.view.empty() ? (e.r.y0 + e.r.y1) / 2 : r.view.y0, band = 0;
+    bool found = false;
     auto gap = [&](int b) { return b * hp + hp / 2 > at ? b * hp + hp / 2 - at : at - b * hp - hp / 2; };
     for (int b = fdiv(e.r.y0, hp); b <= fdiv(e.r.y1 - 1, hp); b++)
-        if (wrap(b, n) == j && (band < 0 || gap(b) < gap(band)))
+        if (wrap(b, n) == j && (!found || gap(b) < gap(band))) {
             band = b;
-    if (band < 0)
+            found = true;
+        }
+    if (!found)
         return false;
     if (!r.known || band != r.band || e.gen != r.lgen || e.r.x0 != r.e.r.x0 || e.r.x1 != r.e.r.x1) {
         r.band = band;

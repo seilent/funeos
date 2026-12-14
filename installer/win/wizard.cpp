@@ -590,10 +590,13 @@ std::wstring fit_paths(HWND c, const std::string& text, bool row)
     return out;
 }
 
-int put_row(HWND h, HWND c, int top, int height, bool size)
+int put_row(HWND h, HWND c, int top, int height, bool size, bool& moved)
 {
     RECT r = child_rect(h, c);
-    SetWindowPos(c, nullptr, r.left, dlu_y(h, top), r.right - r.left, dlu_y(h, height),
+    int y = dlu_y(h, top), tall = dlu_y(h, height);
+    if (r.top != y || (size && r.bottom - r.top != tall))
+        moved = true;
+    SetWindowPos(c, nullptr, r.left, y, r.right - r.left, tall,
                  SWP_NOZORDER | SWP_NOACTIVATE | (size ? 0 : SWP_NOSIZE));
     return top + height;
 }
@@ -604,14 +607,15 @@ void place_rows(HWND h, HWND pic)
     int cy = dlu_y(h, 8);
     if (!text || !status || cy <= 0)
         return;
-    int y = put_row(h, text, MulDiv(child_rect(h, text).top, 8, cy), text_rows(text), true);
+    bool moved = false;
+    int y = put_row(h, text, MulDiv(child_rect(h, text).top, 8, cy), text_rows(text), true, moved);
     HANDLE b = pic ? (HANDLE)SendMessageW(pic, STM_GETIMAGE, IMAGE_BITMAP, 0) : nullptr;
     BITMAP bm = {};
     if (b && GetObjectW(b, sizeof bm, &bm)) {
-        y = put_row(h, pic, y + kRelated, (bm.bmHeight * 8 + cy - 1) / cy, false);
+        y = put_row(h, pic, y + kRelated, (bm.bmHeight * 8 + cy - 1) / cy, false, moved);
         SetWindowPos(pic, nullptr, 0, 0, bm.bmWidth, bm.bmHeight, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
-    y = put_row(h, status, y + kUnrelated, text_rows(status), true);
+    y = put_row(h, status, y + kUnrelated, text_rows(status), true, moved);
     struct Row {
         int ids[4], gap, height;
     } rows[] = {{{IDC_PROGRESS, 0}, kRelated, 8},
@@ -624,13 +628,15 @@ void place_rows(HWND h, HWND pic)
         for (int id : row.ids) {
             HWND c = id ? GetDlgItem(h, id) : nullptr;
             if (c && (GetWindowLongW(c, GWL_STYLE) & WS_VISIBLE)) {
-                put_row(h, c, y + row.gap, row.height, true);
+                put_row(h, c, y + row.gap, row.height, true, moved);
                 placed = true;
             }
         }
         if (placed)
             y += row.gap + row.height;
     }
+    if (moved)
+        RedrawWindow(h, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
 
 bool event_page(Page p)
@@ -875,11 +881,12 @@ void show_rows(Page p, const std::vector<ShownRow>& rows, int lo, int hi, const 
     set_changed(why, error_text);
     ShowWindow(text, led ? SW_SHOW : SW_HIDE);
     ShowWindow(why, error ? SW_SHOW : SW_HIDE);
+    bool moved = false;
     int top = 7, first = 0, checked = 0;
     if (led)
-        top = put_row(h, text, top, text_rows(text), true) + kUnrelated;
+        top = put_row(h, text, top, text_rows(text), true, moved) + kUnrelated;
     if (error)
-        top = put_row(h, why, top, text_rows(why), true) + kUnrelated;
+        top = put_row(h, why, top, text_rows(why), true, moved) + kUnrelated;
     for (const ShownRow& row : rows) {
         HWND c = GetDlgItem(h, row.id);
         bool on = row.on;
@@ -887,7 +894,7 @@ void show_rows(Page p, const std::vector<ShownRow>& rows, int lo, int hi, const 
         lost = lost || (!on && c == focus);
         if (!on)
             continue;
-        top = put_row(h, c, top, 10, false) + kRelated;
+        top = put_row(h, c, top, 10, false, moved) + kRelated;
         first = first ? first : row.id;
         checked = IsDlgButtonChecked(h, row.id) == BST_CHECKED ? row.id : checked;
     }
@@ -903,6 +910,8 @@ void show_rows(Page p, const std::vector<ShownRow>& rows, int lo, int hi, const 
     }
     if (checked && lost)
         SendMessageW(g->sheet, WM_NEXTDLGCTL, (WPARAM)GetDlgItem(h, checked), TRUE);
+    if (moved)
+        RedrawWindow(h, nullptr, nullptr, RDW_INVALIDATE | RDW_ERASE | RDW_ALLCHILDREN);
 }
 
 void show_boards()

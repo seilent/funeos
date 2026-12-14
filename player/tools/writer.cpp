@@ -8,6 +8,7 @@
 #include <linux/input.h>
 #include <string>
 #include <sys/mount.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <vector>
 
@@ -15,6 +16,7 @@
 #include "../bt/spawn.h"
 #include "../lib/util.h"
 #include "../sys/a105update.h"
+#include "../sys/a105upt.h"
 #include "../sys/update.h"
 
 namespace {
@@ -23,6 +25,7 @@ constexpr char kFbmsg[] = "/usr/bin/funeos-fbmsg";
 constexpr char kFont[] = "/usr/share/funeos/fonts/selawk.ttf";
 constexpr char kGadget[] = "/sys/class/android_usb/android0";
 constexpr char kRun[] = "/tmp/funeos";
+constexpr char kData[] = "/data";
 constexpr int64_t kDrawMs = 5000;
 
 int usage()
@@ -128,18 +131,29 @@ bool held(const fd::UpdEnv& env)
            r.count > fd::kUpdBoots;
 }
 
+std::string removed(const fd::UpdEnv& env, const std::string& word)
+{
+    if (word != "ok")
+        return "";
+    struct stat d, c;
+    std::string node = fd::dumchar_part("contents");
+    if (node.empty() || stat(node.c_str(), &c) != 0 || stat(kData, &d) != 0 || d.st_dev != c.st_rdev)
+        return std::string(kData) + " is not the contents partition";
+    if (fd::board::kPlayerPkg) {
+        std::string w = fd::upd_player_off("funeos-writer");
+        if (!w.empty())
+            return w;
+    }
+    return fd::upt_drop_on_ok(word, env.data_dir) ? "" : "the staged image was not removed";
+}
+
 int early()
 {
     fd::UpdEnv env = fd::upd_env();
     std::string word, why;
-    fd::Early e = fd::upd_early(env, word, why);
+    fd::Early e = fd::upd_early(env, word, why, [&env](const std::string& w) { return removed(env, w); });
     if (!why.empty())
         printf("funeos-writer: early: %s\n", why.c_str());
-    if (word == "ok" && fd::board::kPlayerPkg) {
-        std::string w = fd::upd_player_off("funeos-writer");
-        if (!w.empty())
-            printf("funeos-writer: early: %s\n", w.c_str());
-    }
     const char* run = getenv("FUNEOS_RUN_DIR");
     std::string dir = run && *run ? run : kRun;
     if (!word.empty() && !fd::write_atomic(dir + "/funeos.update", word.data(), word.size()))

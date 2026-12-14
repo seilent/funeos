@@ -104,7 +104,8 @@ bool charger_boot(const std::string& cmdline);
 std::string upd_player_off(const char* tag);
 std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
                     const std::function<std::string()>& before = {}, const UpdWriter* writer = nullptr);
-Early upd_early(const UpdEnv& env, std::string& word, std::string& why);
+Early upd_early(const UpdEnv& env, std::string& word, std::string& why,
+                const std::function<std::string(const std::string&)>& before = {});
 const char* rec_entry(const uint8_t* sector);
 UpdEnd upd_run(const UpdEnv& env, const UpdHooks& h, std::string* why = nullptr);
 UpdEnd upd_pick(const UpdEnv& env, const UpdHooks& h, std::string& why);

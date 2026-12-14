@@ -374,13 +374,13 @@ std::string upt_same_text(const UptInfo& info)
     return upt_confirm(info).empty() ? "same as the running firmware" : upt_confirm_text(info);
 }
 
-void upt_drop_on_ok(const std::string& word, const std::string& dir)
+bool upt_drop_on_ok(const std::string& word, const std::string& dir)
 {
     if (word != "ok")
-        return;
+        return true;
     std::string kept = dir + "/" + board::kUpdateFile;
-    unlink(kept.c_str());
-    unlink((kept + ".sig").c_str());
+    bool gone = unlink(kept.c_str()) == 0 || errno == ENOENT;
+    return (unlink((kept + ".sig").c_str()) == 0 || errno == ENOENT) && gone;
 }
 
 std::string upt_arm_text(const std::string& why)

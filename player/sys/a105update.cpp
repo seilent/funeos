@@ -510,7 +510,8 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
     return e == AbError::Ok ? "" : std::string("misc: ") + ab_error_name(e);
 }
 
-Early upd_early(const UpdEnv& env, std::string& word, std::string& why)
+Early upd_early(const UpdEnv& env, std::string& word, std::string& why,
+                const std::function<std::string(const std::string&)>& before)
 {
     word.clear();
     why.clear();
@@ -540,13 +541,20 @@ Early upd_early(const UpdEnv& env, std::string& word, std::string& why)
         }
         return Early::Cleared;
     };
+    auto taken = [&](const std::string& w, const std::string& what) {
+        std::string left = before ? before(w) : std::string();
+        if (left.empty())
+            return cleared(w, what);
+        why = what + ", " + left + ", kept";
+        return Early::Nothing;
+    };
     if (rd == RecRead::None) {
         if (bcb_crash(s) != BcbCrash::None)
             return cleared("", "crash entry cleared");
         std::string w = bcb_result(s);
         if (w.empty())
             return Early::Nothing;
-        return cleared(w, "result " + w);
+        return taken(w, "result " + w);
     }
     if (fs < 0) {
         why = "no funeos slot from ab.conf and the cmdline, record kept";
@@ -608,7 +616,7 @@ Early upd_early(const UpdEnv& env, std::string& word, std::string& why)
             all = !dev.empty() && part_sha(dev, r.e[i].size, sha, {}, env.io) && memcmp(sha, r.e[i].sha, 32) == 0;
         }
         if (all)
-            return cleared("ok", "writing record, every part already the record's");
+            return taken("ok", "writing record, every part already the record's");
         why = "writing record, re-armed";
         return rearm(Early::Rearm);
     }

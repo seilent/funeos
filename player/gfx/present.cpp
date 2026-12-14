@@ -588,7 +588,7 @@ bool RotPresenter::acquire(bool cpu)
             acq_over_ = over;
             acq_cpu_ = other;
         }
-        if (s >= kSampleNs && idle >= 0 && te_sync_l_ < idle + kTeDMin - kTeEdge) {
+        if (s >= kSampleNs && te_sync_l_ < std::max(idle, te_pan_) + kTeDMin - kTeEdge) {
             pf_.dropped++;
             te_l_ = -1;
             te_sync_l_ = -1;

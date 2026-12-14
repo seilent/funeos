@@ -638,16 +638,64 @@ hold_say() {
 }
 
 mt_off() {
+    lp_undo
     bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "$@" "hold power for 10 s to turn on"
     mt_down
 }
 
 mt_down() {
+    lp_undo
     echo $blv 2> /dev/null > "$bl"
     say "power off"
     bounded_for 5 sync
     "$r/sbin/poweroff" -n -f < /dev/null >> "$log" 2>&1
     say "power off failed, exit $?"
+}
+
+lp_on() {
+    echo on 2> /dev/null > "$r/sys/power/state"
+}
+
+lp_found() {
+    local v=
+    [ $fam = mt8590 ] && [ ! -s "$t/funeos.cpulimit" ] || return 0
+    read -r v 2> /dev/null < "$r/sys/devices/system/cpu/cpufreq/hotplug/cpu_num_limit"
+    if [ -z "$v" ]; then
+        hold_say lp-found "screen off idle: cpu_num_limit not read, the undo leaves it"
+    elif ! put "$t/funeos.cpulimit" "$v"; then
+        hold_say lp-found "screen off idle: $t/funeos.cpulimit not written, the undo leaves cpu_num_limit"
+    fi
+    return 0
+}
+
+lp_quiet() {
+    local p=$r/sys/power
+    [ $fam = mt8590 ] || return 0
+    grep -q '^dpidle_mode=1' "$p/dpidle_state" 2> /dev/null &&
+        { echo mode 0 2> /dev/null > "$p/dpidle_state" || hold_say lp-mode "screen off idle undo: mode 0 not written"; }
+    return 0
+}
+
+lp_undo() {
+    local p=$r/sys/power c=$r/sys/devices/system/cpu/cpufreq/hotplug/cpu_num_limit a=$r/sys/class/rtc/rtc0/wakealarm
+    local h=$hung v= m=
+    [ $fam = mt8590 ] || return 0
+    lp_quiet
+    read -r v 2> /dev/null < "$t/funeos.cpulimit"
+    read -r m 2> /dev/null < "$c"
+    [ -z "$v" ] || [ "$m" = "$v" ] || echo "$v" 2> /dev/null > "$c" ||
+        hold_say lp-limit "screen off idle undo: cpu_num_limit $v not written"
+    m=
+    read -r m 2> /dev/null < "$a"
+    [ -z "$m" ] || echo 0 2> /dev/null > "$a" || hold_say lp-alarm "screen off idle undo: wakealarm not cleared"
+    if ! bounded_for 10 lp_on; then
+        hung=$h
+        hold_say lp-on "screen off idle undo: on not written, funeos-lp kept"
+        return 1
+    fi
+    grep -qw funeos-lp "$p/wake_lock" 2> /dev/null &&
+        { echo funeos-lp 2> /dev/null > "$p/wake_unlock" || hold_say lp-lock "screen off idle undo: funeos-lp not unlocked"; }
+    return 0
 }
 
 dlm_watch() {
@@ -2723,6 +2771,7 @@ watch() {
             [ $polls = 0 ] || wd_feed
         fi
         if [ $polls -ge $l ]; then
+            lp_quiet
             hang_dump
             say "no heartbeat for $polls polls, killing $child"
             dk=0
@@ -2736,6 +2785,7 @@ watch() {
             break
         fi
     done
+    lp_quiet
     if group; then
         say "child $child main thread gone, tasks left:$(group_states)"
         group_wait
@@ -4058,6 +4108,8 @@ launch() {
         p=$(wc -c 2> /dev/null < "$log")
         [ "${p:-0}" -gt 262144 ] && mv -f "$log" "$log.1"
         if true >> "$log"; then [ "$log" = /dev/null ] || chmod 600 "$log" 2> /dev/null; else nolog; fi
+        lp_found
+        lp_undo
         cpu_floor
         gpu_floor
         codec_trim
@@ -4098,6 +4150,7 @@ launch() {
         child=
         taint_check
         crash_take "$status" $((n + 1)) "$c"
+        lp_undo
         cpu_floor
         gpu_floor
         [ $fam != ap80 ] && { [ $fam != mt8590 ] || [ -f "$r/usr/libexec/funeos-web/funeos-web" ]; } && svc_strays
@@ -4324,6 +4377,7 @@ cmd_stop() {
         launcher_gone 15 || { echo "funeos.sh: launcher still stopping" >&2; exit 1; }
     fi
     dlm_stop
+    lp_undo || { echo "funeos.sh: screen off idle undo did not finish" >&2; exit 1; }
     exit 0
 }
 
@@ -4337,7 +4391,7 @@ cmd_shutdown() {
     launcher_gone 5 && { put_n 0; alive "$q" || down_mark; exit 0; }
     vwait
     q=$(cat "$lock/child" 2>/dev/null)
-    alive "$q" && kill -9 "$q" 2> /dev/null
+    alive "$q" && { lp_quiet; kill -9 "$q" 2> /dev/null; }
     launcher_gone 1
     i=0
     while alive "$q" && [ $i -lt 25 ]; do

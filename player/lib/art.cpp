@@ -27,6 +27,7 @@
 #include "../core/jpeg.h"
 #include "../core/log.h"
 #include "../core/memledger.h"
+#include "../sys/abdata.h"
 #include "../sys/fwid.h"
 #include "../sys/update.h"
 #include "bootlogo.h"
@@ -3356,7 +3357,23 @@ UpdCode ArtService::upd_store(const std::string& sig, const std::string& md5, st
     }
     if (ok && upd_hold_.load())
         return UpdCode::Busy;
-    if (board::kUpdateKind == board::UpdateKind::NwRec) {
+    if constexpr (board::kUpdateKind == board::UpdateKind::NwRec) {
+        uint8_t s[kMiscSector];
+        UpdRecord r;
+        std::string misc = dumchar_part("misc");
+        const char* kept = nullptr;
+        if (misc.empty())
+            kept = "not found";
+        else if (sector_read(misc, s) != AbError::Ok)
+            kept = "not read";
+        else if (rec_decode(s, r) == RecRead::Mine && r.file == board::kUpdateFile)
+            kept = "holds an install record for it";
+        else if (bcb_result(s) == "ok")
+            kept = "holds an ok result not yet read";
+        if (kept) {
+            fprintf(stderr, "funeos: %s kept, misc %s\n", dst.c_str(), kept);
+            return UpdCode::Busy;
+        }
         std::string sigd = dst + ".sig";
         ok = (unlink(sigd.c_str()) == 0 || errno == ENOENT) && rename(part.c_str(), dst.c_str()) == 0 &&
              fsync_dir(upd_dir()) && write_atomic(sigd, sig.data(), sig.size(), "", 0600);

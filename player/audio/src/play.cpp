@@ -499,10 +499,19 @@ int main(int argc, char** argv)
                (cap & 3) == 1 ? "correction stage only" : "no eq");
     else if (cap)
         printf("eq capped at %u Hz: %s\n", eq_cap_rate(cap), (cap & 3) == 1 ? "correction stage only" : "no eq");
+#ifdef FD_LPA_FALLS
     printf("RESULT wall %.1f s xruns %u cpu %.1f%% decode %.1f%% output %.1f%% output majflt %lu read %u KiB in %u reads\n",
            wall, eng.xruns(), 100.0 * double(p1.utime + p1.stime - p0.utime - p0.stime) / hz / wall,
            100.0 * double(dec.utime + dec.stime) / hz / wall, 100.0 * double(out.utime + out.stime) / hz / wall,
            out.majflt, eng.read_kib(), eng.read_calls());
+#else
+    WaitStats ow = eng.wait_stats(EngineThread::Output);
+    printf("RESULT wall %.1f s xruns %u cpu %.1f%% decode %.1f%% output %.1f%% output majflt %lu"
+           " read %u KiB in %u reads output waits %u timeouts %u\n",
+           wall, eng.xruns(), 100.0 * double(p1.utime + p1.stime - p0.utime - p0.stime) / hz / wall,
+           100.0 * double(dec.utime + dec.stime) / hz / wall, 100.0 * double(out.utime + out.stime) / hz / wall,
+           out.majflt, eng.read_kib(), eng.read_calls(), ow.waits, ow.timeouts);
+#endif
     if (mx && mx->get_volume(l, r)) {
         mx->get_mute(mute);
         printf("mixer after left %d right %d mute %s\n", l, r, mute ? "on" : "off");

@@ -495,6 +495,8 @@ void RotPresenter::note_work()
     if (frame_at_ < 0)
         return;
     work_[work_n_ % 8] = std::max<int64_t>(0, clock_now() - frame_at_);
+    wake_[work_n_ % 8] = frame_wake_;
+    work_slot_ = work_n_ % 8;
     work_n_ = work_n_ == 15 ? 8 : work_n_ + 1;
     frame_at_ = -1;
 }
@@ -514,6 +516,27 @@ int64_t RotPresenter::work_min() const
     for (int i = 1; i < n; i++)
         w = std::min(w, work_[i]);
     return w;
+}
+
+int64_t RotPresenter::wake_min() const
+{
+    int64_t g = -1;
+    for (int i = 0; i < std::min(work_n_, 8); i++)
+        if (wake_[i] >= 0 && (g < 0 || wake_[i] < g))
+            g = wake_[i];
+    return std::max<int64_t>(g, 0);
+}
+
+int64_t RotPresenter::copy_min() const
+{
+    int n = std::min(work_n_, 8);
+    int64_t r = n > 0 ? copy_[0] : 0;
+    bool light = n > 0 && light_[0];
+    for (int i = 1; i < n; i++) {
+        r = std::min(r, copy_[i]);
+        light = light || light_[i];
+    }
+    return light ? r : 0;
 }
 
 int64_t RotPresenter::work_pred() const
@@ -670,9 +693,10 @@ void RotPresenter::write(Rect m)
     int64_t a = clock_now();
     copy_rows(m);
     wrote(m.y0, m.y1, m);
+    copy_ns_ = clock_now() - a;
     int64_t px = (int64_t)(m.y1 - m.y0) * (m.x1 - m.x0);
     if (px >= 4096 && !seam_.wrote)
-        kpx_ns_ += ((clock_now() - a) * 1024 / px - kpx_ns_) / 8;
+        kpx_ns_ += (copy_ns_ * 1024 / px - kpx_ns_) / 8;
 }
 
 bool RotPresenter::burst(Rect m)
@@ -751,6 +775,7 @@ bool RotPresenter::burst(Rect m)
         spent += clock_now() - t;
         b0 = b1;
     }
+    copy_ns_ = spent;
     int64_t px = (int64_t)(m.y1 - m.y0) * (m.x1 - m.x0);
     if (px >= 4096 && !seam_.wrote)
         kpx_ns_ += (spent * 1024 / px - kpx_ns_) / 8;
@@ -790,6 +815,7 @@ void RotPresenter::begin_frame(int64_t now, int64_t target)
         te_logged_ = false;
     if (target > 0 && now >= target)
         pf_.wake_ns = now - target;
+    frame_wake_ = work_n_ > 0 ? pf_.wake_ns : -1;
     frame_at_ = now;
 }
 
@@ -805,7 +831,8 @@ int64_t RotPresenter::next_tick(int64_t now, int64_t fallback) const
         int64_t full = (int64_t)kMemH * kMemW * kpx_ns_ / 1024;
         int64_t l = l_after(now + w + c);
         int64_t prev = l - te_t_ - kTeDMin + kTeGrid - kTeCreep + kTeKeepEdge;
-        return l > now + w + c + full && now + work_min() >= prev ? l - w - c - full : fallback;
+        int64_t g = wake_min(), r = copy_min();
+        return l > now + w + c + full && now + g + work_min() + r >= prev ? l - w - c - full : fallback;
     }
     if (!fresh(now))
         return fallback;
@@ -866,13 +893,23 @@ void RotPresenter::post()
         m = m.empty() ? pending_ : m.unite(pending_);
         pending_ = {};
     }
+    work_slot_ = -1;
     heavy_last_ = heavy(m);
     if (heavy_last_) {
-        if (!burst(m))
+        if (!burst(m)) {
+            if (work_slot_ >= 0) {
+                copy_[work_slot_] = 0;
+                light_[work_slot_] = false;
+            }
             return;
+        }
     } else {
         sync();
         write(m);
+    }
+    if (work_slot_ >= 0) {
+        copy_[work_slot_] = copy_ns_;
+        light_[work_slot_] = !heavy_last_;
     }
     synced_ = true;
     pan();

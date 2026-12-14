@@ -190,6 +190,8 @@ private:
     void note_work();
     int64_t work_last() const;
     int64_t work_min() const;
+    int64_t wake_min() const;
+    int64_t copy_min() const;
     int64_t work_pred() const;
     bool rested(int64_t now) const;
     void sync();
@@ -229,8 +231,14 @@ private:
     int64_t acq_over_ = 0;
     int64_t acq_cpu_ = -1;
     int64_t frame_at_ = -1;
+    int64_t frame_wake_ = -1;
     int64_t work_[8] = {};
+    int64_t wake_[8] = {};
+    int64_t copy_[8] = {};
+    bool light_[8] = {};
     int work_n_ = 0;
+    int work_slot_ = -1;
+    int64_t copy_ns_ = 0;
     int64_t kpx_ns_ = 51200;
     bool heavy_last_ = false;
     Rect pending_{};

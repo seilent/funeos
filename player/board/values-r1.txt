@@ -130,6 +130,8 @@ trait kWifiHelperMs 10000
 trait kAicWifiHelperMs 25000
 trait kWebPeers 2
 trait kSleep 0
+trait kScreenOffIdle 0
+trait kIdleNodes {dpidle="",cpulimit=""}
 trait kLateStage 1
 trait kLdacSink 1
 trait kNumidMute 0
@@ -317,5 +319,6 @@ pred net 1
 pred panelgamma 0
 pred pkg 1
 pred rescue 1
+pred screenoffidle 0
 pred setup 0
 pred spans 0

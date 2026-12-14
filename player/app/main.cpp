@@ -90,6 +90,9 @@
 #include "../sys/gpufloor.h"
 #include "../sys/jackwatch.h"
 #include "../sys/led.h"
+#ifdef FD_SCREEN_OFF_IDLE
+#include "../sys/lowpower.h"
+#endif
 #include "../sys/memgate.h"
 #include "../sys/panelgamma.h"
 #include "../sys/remotesw.h"
@@ -14269,6 +14272,15 @@ int main(int argc, char** argv)
         if (sleep_run->event_fd() >= 0)
             watch(sleep_run->event_fd());
     }
+#ifdef FD_SCREEN_OFF_IDLE
+    std::unique_ptr<LowPower> low;
+    if (sys) {
+        std::string root = env("FUNEOS_SYS_ROOT", "");
+        low = std::make_unique<LowPower>(SleepPaths::at(root, dirs.data), sleep_io, root, dirs.run);
+        if (low->event_fd() >= 0)
+            watch(low->event_fd());
+    }
+#endif
     printf("funeos: start %s%s, debug log %s\n", kVersion, safe ? ", safe" : "", log_info_on() ? "on" : "off");
     log_info("funeos: present %s, fonts %s, library %s, healthy after %d s\n", p.describe().c_str(), font_dir.c_str(),
              dirs.root.c_str(), mk.healthy_s());
@@ -14736,6 +14748,30 @@ int main(int argc, char** argv)
             t5_n = 3;
         }
     };
+#ifdef FD_SCREEN_OFF_IDLE
+    auto idle_facts = [&] {
+        IdleFacts f;
+        f.screen_on = app.screen_on();
+        f.dark = !lit;
+        f.boost = boost.on();
+        f.radios = bt_up || app.wifi_busy();
+        f.keys = in.deadline() >= 0 || app.seek_dir() != 0;
+        fa::LpaSample s;
+        if (engine && engine->lpa_sample(s)) {
+            f.on = s.on;
+            f.full = s.full;
+            f.steps = s.steps;
+            f.remaining_ms = fa::lpa_remaining_ms(s, fa::Engine::clock_ns(CLOCK_BOOTTIME));
+            if (s.rate) {
+                fa::SinkRequest g = fa::lpa_geometry(s.rate);
+                f.ring_ms = int64_t(g.period) * g.count * 1000 / s.rate;
+            }
+        }
+        if (engine && !engine->lpa_idle(f.idle, f.deep))
+            f.idle = f.deep = false;
+        return f;
+    };
+#endif
     prof::set_main();
     prof_on();
     while (running) {
@@ -14853,6 +14889,10 @@ int main(int argc, char** argv)
                 limit(boost.next_at());
         if (gpu_floor.next_at() >= 0)
             limit(gpu_floor.next_at());
+#ifdef FD_SCREEN_OFF_IDLE
+        if (low && low->next_at() >= 0)
+            limit(low->next_at());
+#endif
 #ifdef FD_BOARD_PB
         if (wl_fd >= 0) {
             p.flush();
@@ -14873,6 +14913,16 @@ int main(int argc, char** argv)
         rt.wait_out();
         now = now_ns();
         nms = now / 1000000;
+#ifdef FD_SCREEN_OFF_IDLE
+        for (int i = 0; low && engine && i < n; i++)
+            if (ev[i].data.fd == engine->event_fd()) {
+                uint64_t x;
+                ssize_t r = read(ev[i].data.fd, &x, sizeof x);
+                (void)r;
+                low->idle(idle_facts(), nms);
+                break;
+            }
+#endif
         prof::ev_open_at(now);
         bool frame = false, lost = false;
         for (int i = 0; i < n; i++) {
@@ -15086,6 +15136,10 @@ int main(int argc, char** argv)
             } else if (host_vol && fd == host_vol->fd()) {
                 if (host_vol->pump())
                     player.host_volume(host_vol->percent());
+#endif
+#ifdef FD_SCREEN_OFF_IDLE
+            } else if (low && engine && fd == engine->event_fd()) {
+                low->idle(idle_facts(), nms);
 #endif
             } else if ((engine && fd == engine->event_fd()) || fd == player.build_fd()) {
                 uint64_t x;
@@ -15309,6 +15363,10 @@ int main(int argc, char** argv)
                 web->ctl_read(nms);
 #endif
             } else if (sleep_run && fd == sleep_run->event_fd()) {
+#ifdef FD_SCREEN_OFF_IDLE
+            } else if (low && fd == low->event_fd()) {
+                low->drain(nms);
+#endif
             } else if (bt_art && fd == bt_art->event_fd()) {
                 BtArtEvent ae;
                 while (bt_art->take(ae))
@@ -15594,8 +15652,13 @@ int main(int argc, char** argv)
         }
 #endif
         ps = prof::src_begin(prof::Timer);
+#ifdef FD_SCREEN_OFF_IDLE
+        if (input_pass && app.animating() && app.motion_term() && !(low && low->hold()))
+            boost.tick(nms, true);
+#else
         if (input_pass && app.animating() && app.motion_term())
             boost.tick(nms, true);
+#endif
 #if FD_DEVCTL
         app.hold_np_return(walk.live || walk.filming());
 #endif
@@ -15732,6 +15795,10 @@ int main(int argc, char** argv)
             while (sys->take(se))
                 app.sys_event(se, nms);
             if (sys->poweroff_wanted()) {
+#ifdef FD_SCREEN_OFF_IDLE
+                if (low)
+                    low->stop();
+#endif
                 if (dark)
                     lit = false;
                 pdown.enter(app, sys->recovery_wanted(), nms, lit, light_at);
@@ -15911,11 +15978,21 @@ int main(int argc, char** argv)
                 rt.decide(ri);
             }
         bool anim = app.animating();
+#ifdef FD_SCREEN_OFF_IDLE
+        bool still = !anim || app.frame_held(nms) || app.frames_hidden() || (low && low->hold());
+#else
         bool still = !anim || app.frame_held(nms) || app.frames_hidden();
+#endif
         bool drawn = !still && (frame || want_frame);
         const char* term = (board::kBoostMotionOnly && anim) || (kGpuFloorOn && drawn) ? app.motion_term() : nullptr;
+#ifdef FD_SCREEN_OFF_IDLE
+        if constexpr (board::kCpuBoost)
+            boost_frame(boost, now_ns() / 1000000, player.starting(), drawn, app.move_boost(),
+                        term != nullptr && !(low && low->hold()));
+#else
         if constexpr (board::kCpuBoost)
             boost_frame(boost, now_ns() / 1000000, player.starting(), drawn, app.move_boost(), term != nullptr);
+#endif
         if constexpr (kGpuFloorOn)
             gpu_floor.tick(now_ns() / 1000000, drawn && !app.frames_cpu() ? term : nullptr);
         if (still) {
@@ -16098,7 +16175,11 @@ int main(int argc, char** argv)
             light.off();
             light_at = -1;
             dark = true;
+#ifdef FD_SCREEN_OFF_IDLE
+        } else if (app.screen_on() && !lit && !app.frame_held(now_ns() / 1000000) && !(low && low->hold())) {
+#else
         } else if (app.screen_on() && !lit && !app.frame_held(now_ns() / 1000000)) {
+#endif
             p.sleep(false);
 #ifdef FD_GL
             p.begin_frame(now_ns(), -1);
@@ -16122,6 +16203,10 @@ int main(int argc, char** argv)
             light_at = now_ns() / 1000000 + kLightDelayMs;
             dark = false;
         }
+#ifdef FD_SCREEN_OFF_IDLE
+        if (low)
+            low->tick(idle_facts(), now_ns() / 1000000);
+#endif
         if (light_at >= 0 && now_ns() / 1000000 >= light_at) {
             light.on();
             light_at = -1;
@@ -16168,7 +16253,11 @@ int main(int argc, char** argv)
 #ifdef FD_BOARD_PB
         frame_wait = p.wayland() && want_frame;
 #endif
+#ifdef FD_SCREEN_OFF_IDLE
+        bool ask = app.animating() && !app.frames_hidden() && !(low && low->hold());
+#else
         bool ask = app.animating() && !app.frames_hidden();
+#endif
         if (ask && !p.pacing() && !frame_wait)
             arm(now_ns());
         if (!ask && st.owed()) {
@@ -16189,6 +16278,10 @@ int main(int argc, char** argv)
         sys->leave();
     if (sleep_run)
         sleep_run->stop();
+#ifdef FD_SCREEN_OFF_IDLE
+    if (low)
+        low->stop();
+#endif
     if constexpr (board::kCpuBoost) {
         player.set_start_hook(nullptr);
         boost.stop();

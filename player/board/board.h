@@ -77,6 +77,23 @@ static_assert(!fd::board::kLpaShallowBytes, "the long buffer falls take no shall
 static_assert(fd::board::kPlayerPkg == (*fd::board::kPlayerFile != '\0'), "a package board names its package file");
 static_assert(!fd::board::kQpPanelScroll || fd::board::kBackend == fd::board::BackendKind::Gl,
               "the quickplay panel scroll is a GL board's form");
+static_assert(!fd::board::kScreenOffIdle || (fd::board::kLpaLong && fd::board::kLpaIdleWake),
+              "the screen off idle plays the long buffer with its idle wake");
+static_assert(!fd::board::kScreenOffIdle || fd::board::kLpaRingBytes > 0,
+              "the screen off idle bounds a ring its byte cap sizes");
+static_assert(!fd::board::kScreenOffIdle || (*fd::board::kIdleNodes.dpidle && *fd::board::kIdleNodes.cpulimit),
+              "the screen off idle names its dpidle and cpu limit nodes");
+static_assert(!fd::board::kScreenOffIdle || !fd::board::kCpuBoost ||
+                  (fd::board::kBoostMotionOnly && !fd::board::kBoostMovesOnly),
+              "the screen off idle holds a boost that only motion raises");
+#ifdef FD_SCREEN_OFF_IDLE
+static_assert(fd::board::kScreenOffIdle, "FD_SCREEN_OFF_IDLE goes with kScreenOffIdle");
+#ifdef FD_LPA_FALLS
+#error "the screen off idle plays the long buffer with no falls"
+#endif
+#else
+static_assert(!fd::board::kScreenOffIdle, "kScreenOffIdle goes with FD_SCREEN_OFF_IDLE");
+#endif
 #if defined(FD_GL) && !defined(FD_BOARD_A30)
 static_assert(!fd::board::kPlayerPkg || fd::board::kGlLoss == fd::board::GlLoss::Cpu,
               "a GL board takes player packages only with the CPU GL loss");

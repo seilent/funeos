@@ -312,6 +312,11 @@ std::string fmt(const board::CodecTable& v)
     return "{" + fmt(v.file) + "," + fmt(v.port) + "," + fmt(v.bytes) + "}";
 }
 
+std::string fmt(const board::IdleNodes& v)
+{
+    return "{dpidle=" + fmt(v.dpidle) + ",cpulimit=" + fmt(v.cpulimit) + "}";
+}
+
 std::string fmt(const board::LedPwm& v)
 {
     return "{" + fmt(v.red) + "," + fmt(v.blue) + "," + fmt(v.breathe) + "}";
@@ -457,6 +462,7 @@ int values()
     FD_TRAIT(kRtGrant)
     FD_TRAIT(kBootLogo) FD_TRAIT(kRescue) FD_TRAIT(kRescueKey) FD_TRAIT(kLogCopy) FD_TRAIT(kHasWifi)
     FD_TRAIT(kWifi24Only) FD_TRAIT(kWifiHelperMs) FD_TRAIT(kAicWifiHelperMs) FD_TRAIT(kWebPeers) FD_TRAIT(kSleep)
+    FD_TRAIT(kScreenOffIdle) FD_TRAIT(kIdleNodes)
     FD_TRAIT(kLateStage) FD_TRAIT(kLdacSink) FD_TRAIT(kNumidMute) FD_TRAIT(kNumidPort) FD_TRAIT(kNumidFilter)
     FD_TRAIT(kMixerStrict) FD_TRAIT(kMixerReadback) FD_TRAIT(kMuteByVolume) FD_TRAIT(kVolumeLaw)
     FD_TRAIT(kVolumeIndexDb2) FD_TRAIT(kVolumeCurve) FD_TRAIT(kVolumeFloorDb2) FD_TRAIT(kEqCost) FD_TRAIT(kWvCost)
@@ -542,6 +548,7 @@ int values()
     pred("panelgamma", *board::kPanelGamma);
     pred("pkg", board::kPlayerPkg);
     pred("rescue", board::kRescue);
+    pred("screenoffidle", board::kScreenOffIdle);
     pred("setup", board::kSetupForm != board::SetupForm::None);
     pred("spans", board::kGlUpSpans > 0);
     return fflush(stdout) == 0 && !ferror(stdout) ? 0 : 1;

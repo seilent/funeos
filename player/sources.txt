@@ -87,6 +87,7 @@ lib sys/memgate.cpp
 lib sys/rtc.cpp
 lib sys/sd.cpp
 lib sys/sleep.cpp
+lib sys/lowpower.cpp screenoffidle
 lib sys/sleeprun.cpp
 lib sys/sys.cpp
 lib sys/charge.cpp

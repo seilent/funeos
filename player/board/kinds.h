@@ -51,6 +51,11 @@ struct CodecTable {
     size_t bytes;
 };
 
+struct IdleNodes {
+    const char* dpidle;
+    const char* cpulimit;
+};
+
 enum class GateMode { Total, Net };
 
 struct MemBudget {

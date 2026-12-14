@@ -2430,7 +2430,7 @@ bool ArtService::settle()
         gets_.clear();
         std::deque<UpdJob> drops;
         for (UpdJob& j : upds_) {
-            if (j.kind == UpdJob::Drop) {
+            if (j.kind == UpdJob::Drop || stage_job(j)) {
                 drops.push_back(std::move(j));
                 continue;
             }
@@ -2442,7 +2442,7 @@ bool ArtService::settle()
         posted = true;
     }
     for (bool pkg : {false, true})
-        if ((pkg ? pkg_ : upd_).active) {
+        if ((pkg ? pkg_ : upd_).active && (pkg || board::kUpdateKind != board::UpdateKind::NwRec)) {
             UpdJob a;
             a.kind = UpdJob::Data;
             a.pkg = pkg;
@@ -2460,7 +2460,11 @@ bool ArtService::settle()
             push_busy(j);
     }
     pushes_.swap(keep);
-    backlog_ = 0;
+    size_t left = 0;
+    for (const UpdJob& j : upds_)
+        if (j.kind == UpdJob::Data)
+            left += j.bytes.size();
+    backlog_ = left;
     if (store_.pushing() && active_push_) {
         PushJob a;
         a.kind = PushJob::Data;
@@ -2572,7 +2576,7 @@ void ArtService::update(UpdJob j)
     }
     {
         std::lock_guard<std::mutex> l(mu_);
-        if (!held_) {
+        if (!held_ || (stage_job(j) && !quit_)) {
             visible_locked();
             if (j.kind == UpdJob::Data)
                 backlog_ += j.bytes.size();
@@ -2587,6 +2591,40 @@ void ArtService::update(UpdJob j)
         upd_busy(j);
     }
     wake();
+}
+
+bool ArtService::stage_due() const
+{
+    return board::kUpdateKind == board::UpdateKind::NwRec &&
+           (stage_copy() || std::any_of(upds_.begin(), upds_.end(), stage_job));
+}
+
+bool ArtService::stage_step(std::unique_lock<std::mutex>& l)
+{
+    if constexpr (board::kUpdateKind != board::UpdateKind::NwRec)
+        return false;
+    auto it = std::find_if(upds_.begin(), upds_.end(), stage_job);
+    bool copy = it == upds_.end();
+    if (copy && !stage_copy())
+        return false;
+    UpdJob j;
+    if (!copy) {
+        j = std::move(*it);
+        upds_.erase(it);
+        if (j.kind == UpdJob::Data)
+            backlog_ -= j.bytes.size();
+    }
+    l.unlock();
+    if (copy) {
+        copy_step();
+    } else {
+        upd_job(j);
+        fly_set();
+        link_done_++;
+    }
+    settled_wake();
+    l.lock();
+    return true;
 }
 
 bool ArtService::take_update(UpdDone& out)
@@ -3068,7 +3106,7 @@ bool ArtService::copying() const
 
 void ArtService::copy_step()
 {
-    if (holding_.load() || upd_hold_.load()) {
+    if ((holding_.load() && !stage_copy()) || upd_hold_.load()) {
         copy_end(true, 0);
         return;
     }
@@ -3276,8 +3314,9 @@ UpdCode ArtService::upd_sums(const std::string& path, std::string& md5, uint8_t*
     sig::Sha256 h;
     std::vector<uint8_t> buf(64u << 10);
     UpdCode code = UpdCode::Ok;
+    constexpr bool stage = board::kUpdateKind == board::UpdateKind::NwRec;
     for (off_t at = 0;;) {
-        if (holding_.load()) {
+        if (stage ? quit_ || (holding_.load() && ack_.load() != gen_.load()) : holding_.load()) {
             code = UpdCode::Busy;
             break;
         }
@@ -3839,6 +3878,11 @@ void ArtService::upd_job(UpdJob& j)
                 d.name = upd_name(dst);
                 upd_.bad.clear();
             }
+        }
+        if (board::kUpdateKind == board::UpdateKind::NwRec && read == UpdCode::Busy && !quit_) {
+            std::lock_guard<std::mutex> l(mu_);
+            upds_.push_front(std::move(j));
+            return;
         }
         if (d.code == UpdCode::Ok) {
             d.version = upd_.st.version;
@@ -8171,7 +8215,9 @@ void ArtService::run()
                 l.lock();
                 continue;
             }
-            cv_.wait(l, [this] { return quit_ || !held_ || ack_.load() != gen_.load() || boot_file(); });
+            if (stage_step(l))
+                continue;
+            cv_.wait(l, [this] { return quit_ || !held_ || ack_.load() != gen_.load() || boot_file() || stage_due(); });
         }
         busy_ = true;
     }
@@ -8241,7 +8287,7 @@ void ArtService::run()
                         (preload_ok_ && !preloads_.empty() && mono_ns() >= pre_next_));
             };
             auto ready = [this, &decodes, &pushes] {
-                return quit_ || (held_ && ack_.load() != gen_.load()) ||
+                return quit_ || (held_ && ack_.load() != gen_.load()) || (held_ && stage_due()) ||
                        (boot_file() && !decode_hold_.load()) ||
                        ((decodes() || !thumb_writes_.empty() || !reads_.empty() || pushes() || bd_keep_ ||
                          reindex_ || prune_due_ || stat_due_ || !lrcs_.empty() || !upds_.empty() || !puts_.empty() ||
@@ -8277,7 +8323,7 @@ void ArtService::run()
                 l.unlock();
                 if (posted)
                     wake();
-                if (copy_.on)
+                if (copy_.on && !stage_copy())
                     copy_end(true, 0);
                 if (release)
                     flush_same();
@@ -8370,6 +8416,9 @@ void ArtService::run()
                 bj = std::move(boots_.front());
                 boots_.pop_front();
                 task = 11;
+            } else if (held_) {
+                stage_step(l);
+                continue;
             } else if (reindex_) {
                 reindex_ = false;
                 clear = clear_;

@@ -13,6 +13,8 @@ namespace fd {
 
 namespace {
 
+constexpr bool kStage = board::kUpdateKind == board::UpdateKind::NwRec;
+
 bool hex32(const std::string& s)
 {
     return s.size() == 32 && std::all_of(s.begin(), s.end(), [](char c) {
@@ -133,7 +135,7 @@ void LinkServer::upd_data(Peer& p, LinkCommand& c, bool pkg, int64_t now)
         return;
     latch(p, pkg ? kLinkLatchPkg : kLinkLatchUpd, now);
     uint32_t offset = (uint32_t)std::min<uint64_t>(c.body.u("offset"), UINT32_MAX);
-    if (card_cause()) {
+    if ((pkg || !kStage) && card_cause()) {
         card_state(p, now);
         log_info("funeos: companion %s aborted, %s\n", pkg ? "package" : "update", kCardUnavailable);
         upd_abort(p, pkg, offset, card_abort(p), now);
@@ -154,7 +156,7 @@ void LinkServer::upd_abort_all(const UpdDone& d, int64_t now)
 {
     for (auto& p : peers_)
         if ((d.pkg ? p->pkg : p->upd) && !p->s->closed()) {
-            bool card = d.code == UpdCode::Busy && card_cause();
+            bool card = d.code == UpdCode::Busy && (d.pkg || !kStage) && card_cause();
             if (card)
                 card_state(*p, now);
             log_info("funeos: companion %s aborted at %u, code %d\n", d.pkg ? "package" : "update", d.offset,
@@ -181,7 +183,7 @@ void LinkServer::update(Peer& p, LinkCommand& c, int64_t now)
         code = proto::err::refused;
     else if (!art_)
         code = proto::err::busy;
-    else if (card_cause()) {
+    else if (!kStage && card_cause()) {
         p.upd = p.upd_go = false;
         if (c.type == m::UPD_BEGIN)
             unlatch(p.device, kLinkLatchUpd);
@@ -281,7 +283,7 @@ void LinkServer::update_done(UpdDone& d, int64_t now)
         return;
     Pending q = std::move(*it);
     pending_.erase(it);
-    bool card = d.code == UpdCode::Busy && card_cause();
+    bool card = d.code == UpdCode::Busy && !kStage && card_cause();
     bool kept = d.code == UpdCode::Busy && d.copy && !card;
     bool ended = (d.code != UpdCode::Ok && !kept) || d.kind == UpdJob::End;
     if (ended)

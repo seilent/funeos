@@ -1086,6 +1086,13 @@ private:
     uint64_t upd_room(const Upd& u, uint64_t& reserve);
     bool stage_ok();
     int stage_open(const Upd& u, const std::string& path, int flags);
+    static bool stage_job(const UpdJob& j)
+    {
+        return board::kUpdateKind == board::UpdateKind::NwRec && !j.pkg && j.kind != UpdJob::Drop;
+    }
+    bool stage_copy() const { return board::kUpdateKind == board::UpdateKind::NwRec && copy_.on && !copy_.pkg; }
+    bool stage_due() const;
+    bool stage_step(std::unique_lock<std::mutex>& l);
     bool copy_start(Upd& u, const std::string& want, const std::string& hash, uint32_t size, uint32_t mount);
     void copy_step();
     void copy_end(bool held, int err);
@@ -1141,7 +1148,8 @@ private:
     bool bd_raised_ = false;
     std::atomic<const std::atomic<bool>*> ui_fifo_{nullptr};
     ArtOptions opts_;
-    bool quit_ = false, sync_ = false, held_ = false, busy_ = false;
+    std::atomic<bool> quit_{false};
+    bool sync_ = false, held_ = false, busy_ = false;
     int efd_ = -1;
     std::atomic<uint32_t> decoded_{0}, bd_decoded_{0};
     std::atomic<long> peak_anon_{0};

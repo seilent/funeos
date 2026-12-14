@@ -49798,12 +49798,9 @@ void App::rest_bump(Rect r, Rect also, bool list)
         parts[n++] = parts[1];
     if (!n)
         return;
-    bool whole = false;
-    for (int i = 0; i < n; i++)
-        whole = whole || (parts[i].x0 <= 0 && parts[i].y0 <= 0 && parts[i].x1 >= kScreen.x1 &&
-                          parts[i].y1 >= kScreen.y1);
-    bool keep = !whole && !list_run_ && rest_bound() && rest_shown_ == rest_ver_ &&
-                backend_.rest_keep(kRestPage, rest_ver_);
+    Rect span = parts[0].unite(parts[1]);
+    bool whole = span.x0 <= 0 && span.y0 <= 0 && span.x1 >= kScreen.x1 && span.y1 >= kScreen.y1;
+    bool keep = !whole && rest_bound() && rest_shown_ == rest_ver_ && backend_.rest_keep(kRestPage, rest_ver_);
     rest_log_.add(rest_ver_, rest_ver_ + 1, parts, n);
     rest_ver_++;
     rest_prev_ = 0;

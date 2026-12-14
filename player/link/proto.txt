@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 44
+const minor 45
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -152,6 +152,7 @@ feature libPages 51
 feature nowState 52
 feature rowPages 53
 feature about 54
+feature updNotice 55
 feature playerPkg 56
 feature lyricsSyl 57
 feature fetchShare 58
@@ -413,6 +414,7 @@ tag HELLO.reply 32 pkgArmed str one
 tag HELLO.reply 33 pkgGoMin u32 one
 tag HELLO.reply 34 pkgPrompt str one
 tag HELLO.reply 35 pkgWent PkgWent one
+tag HELLO.reply 36 updateFile str one
 msg PING 0x02 both req
 msg BYE 0x03 dev push
 tag BYE 1 reason BYE_REASON one
@@ -1074,6 +1076,11 @@ tag WEB_REMOTE 3 seekMs u32 one
 tag WEB_REMOTE 4 on bool one
 tag WEB_REMOTE 5 repeat REPEAT one
 tag WEB_REMOTE 6 volumeStep i32 one
+msg UPD_NOTICE 0x6f app req
+tag UPD_NOTICE 1 sig bytes one
+tag UPD_NOTICE 2 notes str one
+tag UPD_NOTICE 3 player str list
+tag UPD_NOTICE.reply 1 due bool one
 msg PKG_BEGIN 0x7b app req
 tag PKG_BEGIN 1 board str one
 tag PKG_BEGIN 2 size u32 one

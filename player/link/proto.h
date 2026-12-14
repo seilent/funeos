@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "44"},
+    {"minor", "45"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -202,6 +202,7 @@ inline constexpr Code kFeatures[] = {
     {"nowState", 52},
     {"rowPages", 53},
     {"about", 54},
+    {"updNotice", 55},
     {"playerPkg", 56},
     {"lyricsSyl", 57},
     {"fetchShare", 58},
@@ -210,7 +211,7 @@ inline constexpr Code kFeatures[] = {
     {"playWhole", 61},
     {"lyricsExact", 62},
 };
-inline constexpr int kFeatureCount = 60;
+inline constexpr int kFeatureCount = 61;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -518,6 +519,7 @@ inline constexpr Msg kMsgs[] = {
     {"CARD_PLAN", 0x6c, "app", "req"},
     {"LIB_INDEX", 0x6d, "app", "req"},
     {"WEB_REMOTE", 0x6e, "dev", "push"},
+    {"UPD_NOTICE", 0x6f, "app", "req"},
     {"PKG_BEGIN", 0x7b, "app", "req"},
     {"PKG_DATA", 0x7c, "app", "push"},
     {"PKG_END", 0x7d, "app", "req"},
@@ -525,7 +527,7 @@ inline constexpr Msg kMsgs[] = {
     {"LRC_DOC", 0x7f, "app", "req"},
     {"FETCH_SKIP", 0x80, "app", "req"},
 };
-inline constexpr int kMsgCount = 94;
+inline constexpr int kMsgCount = 95;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -568,6 +570,7 @@ inline constexpr Tag kTags[] = {
     {"HELLO.reply", 33, "pkgGoMin", "u32", Kind::U32, false},
     {"HELLO.reply", 34, "pkgPrompt", "str", Kind::Str, false},
     {"HELLO.reply", 35, "pkgWent", "PkgWent", Kind::Rec, false},
+    {"HELLO.reply", 36, "updateFile", "str", Kind::Str, false},
     {"BYE", 1, "reason", "BYE_REASON", Kind::Enum, false},
     {"BYE", 2, "major", "u16", Kind::U16, false},
     {"BYE", 3, "minor", "u16", Kind::U16, false},
@@ -1142,6 +1145,10 @@ inline constexpr Tag kTags[] = {
     {"WEB_REMOTE", 4, "on", "bool", Kind::Bool, false},
     {"WEB_REMOTE", 5, "repeat", "REPEAT", Kind::Enum, false},
     {"WEB_REMOTE", 6, "volumeStep", "i32", Kind::I32, false},
+    {"UPD_NOTICE", 1, "sig", "bytes", Kind::Bytes, false},
+    {"UPD_NOTICE", 2, "notes", "str", Kind::Str, false},
+    {"UPD_NOTICE", 3, "player", "str", Kind::Str, true},
+    {"UPD_NOTICE.reply", 1, "due", "bool", Kind::Bool, false},
     {"PKG_BEGIN", 1, "board", "str", Kind::Str, false},
     {"PKG_BEGIN", 2, "size", "u32", Kind::U32, false},
     {"PKG_BEGIN", 3, "sha", "bytes", Kind::Bytes, false},
@@ -1362,12 +1369,12 @@ inline constexpr Tag kTags[] = {
     {"SkipRec", 6, "req", "u64", Kind::U64, false},
     {"SkipRec", 7, "ageS", "u32", Kind::U32, false},
 };
-inline constexpr int kTagCount = 833;
+inline constexpr int kTagCount = 838;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 44;
+inline constexpr int64_t minor = 45;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1523,6 +1530,7 @@ inline constexpr int libPages = 51;
 inline constexpr int nowState = 52;
 inline constexpr int rowPages = 53;
 inline constexpr int about = 54;
+inline constexpr int updNotice = 55;
 inline constexpr int playerPkg = 56;
 inline constexpr int lyricsSyl = 57;
 inline constexpr int fetchShare = 58;
@@ -1621,6 +1629,7 @@ inline constexpr uint8_t WEB_PLAY_END = 0x6b;
 inline constexpr uint8_t CARD_PLAN = 0x6c;
 inline constexpr uint8_t LIB_INDEX = 0x6d;
 inline constexpr uint8_t WEB_REMOTE = 0x6e;
+inline constexpr uint8_t UPD_NOTICE = 0x6f;
 inline constexpr uint8_t PKG_BEGIN = 0x7b;
 inline constexpr uint8_t PKG_DATA = 0x7c;
 inline constexpr uint8_t PKG_END = 0x7d;
@@ -1965,6 +1974,7 @@ inline constexpr uint8_t pkgArmed = 32;
 inline constexpr uint8_t pkgGoMin = 33;
 inline constexpr uint8_t pkgPrompt = 34;
 inline constexpr uint8_t pkgWent = 35;
+inline constexpr uint8_t updateFile = 36;
 }
 namespace BYE {
 inline constexpr uint8_t reason = 1;
@@ -2795,6 +2805,14 @@ inline constexpr uint8_t seekMs = 3;
 inline constexpr uint8_t on = 4;
 inline constexpr uint8_t repeat = 5;
 inline constexpr uint8_t volumeStep = 6;
+}
+namespace UPD_NOTICE {
+inline constexpr uint8_t sig = 1;
+inline constexpr uint8_t notes = 2;
+inline constexpr uint8_t player = 3;
+}
+namespace UPD_NOTICE_reply {
+inline constexpr uint8_t due = 1;
 }
 namespace PKG_BEGIN {
 inline constexpr uint8_t board = 1;

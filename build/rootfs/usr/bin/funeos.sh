@@ -926,13 +926,18 @@ wd_feed() {
 }
 
 cpu_floor() {
-    local p m bad=
-    for p in "$r"/sys/devices/system/cpu/cpufreq/policy*; do
+    local p m bad= b=$r/sys/devices/system/cpu/cpufreq
+    set -- "$b"/policy*
+    if [ ! -d "$1" ] && [ $fam = mt8590 ]; then
+        b=$r/sys/devices/system/cpu
+        set -- "$b/cpu0/cpufreq"
+    fi
+    for p in "$@"; do
         [ -r "$p/cpuinfo_min_freq" ] || continue
         m=
         read -r m < "$p/cpuinfo_min_freq"
         [ -n "$m" ] && echo "$m" 2> /dev/null > "$p/scaling_min_freq" && continue
-        bad="$bad ${p##*/}"
+        bad="$bad ${p#"$b"/}"
     done
     [ -z "$bad" ] || say "cpufreq floor reset failed:$bad"
 }

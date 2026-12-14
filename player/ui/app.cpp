@@ -49014,9 +49014,9 @@ Painted App::press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, i
         return g.paint(o, fonts_, q.t, q.n, q.clip, {}, a) ? Painted::Done : Painted::Owed;
     }
     if (id < kPressRingHalo) {
-        if (ox || a < 256)
+        if (a < 256)
             return Painted::Gone;
-        Canvas o = oy ? origin_canvas(c, 0, oy) : c;
+        Canvas o = ox || oy ? origin_canvas(c, ox, oy) : c;
         bool was = tiles_.muted();
         tiles_.mute(true);
         Painted r = rest_render(o, pg, q.look, q.row, q.up, l ? l->hide_title : -1, q.lit);

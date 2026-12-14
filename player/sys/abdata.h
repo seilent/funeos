@@ -129,6 +129,8 @@ int slot_of(const std::string& cmdline);
 bool ab_config(const std::string& text, const std::string& cmdline, AbConfig& out);
 std::string emmc_part(const std::string& part, const std::string& sys_block = "/sys/class/block",
                       const std::string& dev_dir = "/dev");
+std::string dumchar_part(const std::string& part, const std::string& table = "/proc/dumchar_info",
+                         const std::string& sys_block = "/sys/class/block");
 std::string misc_device(const std::string& sys_block = "/sys/class/block", const std::string& dev_dir = "/dev");
 std::string slot_suffix(int slot);
 std::string block_path(const std::string& name, const std::string& sys_block = "/sys/class/block",

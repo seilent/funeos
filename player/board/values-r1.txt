@@ -309,6 +309,7 @@ type Backend fd::CpuBackend
 thumbs 232 148 299 112 25 130
 tok u 2.0
 pred ab 0
+pred bcb 0
 pred bgal 0
 pred cpuboost 0
 pred drm_presenter 0

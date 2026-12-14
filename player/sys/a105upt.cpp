@@ -68,7 +68,7 @@ const char* upt_error_name(UptError e)
 UptError upt_head(const uint8_t* raw, uint64_t file_size, UptHeader& out)
 {
     size_t at = 0;
-    switch (upt_parse(raw, file_size, kA105Board, crc32(raw, kUptCrcAt), out, at)) {
+    switch (upt_parse(raw, file_size, kUptBoard, crc32(raw, kUptCrcAt), out, at)) {
     case UptFault::Ok:
         return UptError::Ok;
     case UptFault::Magic:
@@ -103,7 +103,7 @@ UptError upt_scan(int fd, uint64_t file_size, UptHeader& out, uint8_t* sha, cons
     if (r != UptError::Ok)
         return r;
     sig::Sha256 whole;
-    sig::Sha256 part[kA105Board.entries];
+    sig::Sha256 part[kUptBoard.entries];
     for (uint64_t at = 0; at < file_size;) {
         if (cancel && cancel->load())
             return UptError::Cancelled;
@@ -113,7 +113,7 @@ UptError upt_scan(int fd, uint64_t file_size, UptHeader& out, uint8_t* sha, cons
         if (!read_all(fd, buf.data(), n, at))
             return UptError::Io;
         whole.add(buf.data(), n);
-        for (size_t i = 0; i < kA105Board.entries; i++) {
+        for (size_t i = 0; i < kUptBoard.entries; i++) {
             const UptEntry& e = out.e[i];
             uint64_t a = std::max(at, e.off), b = std::min(at + n, e.off + e.size);
             if (a < b)
@@ -122,7 +122,7 @@ UptError upt_scan(int fd, uint64_t file_size, UptHeader& out, uint8_t* sha, cons
         at += n;
     }
     whole.end(sha);
-    for (size_t i = 0; i < kA105Board.entries; i++) {
+    for (size_t i = 0; i < kUptBoard.entries; i++) {
         uint8_t got[32];
         part[i].end(got);
         if (memcmp(got, out.e[i].sha, sizeof(got)) != 0)
@@ -181,6 +181,10 @@ enum class SlotMatch { Same, Other, Failed, Cancelled };
 
 SlotMatch slot_same(const UptHeader& h, const UpdEnv& env, const std::atomic<bool>* cancel, std::string& why)
 {
+    if constexpr (board::kUpdateKind != board::UpdateKind::A105Ab) {
+        why = "no a/b slots";
+        return SlotMatch::Failed;
+    }
     if (slot_of(env.cmdline) < 0) {
         why = "slot suffix not read";
         return SlotMatch::Failed;

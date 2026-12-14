@@ -538,6 +538,7 @@ int values()
         if (!strcmp(t.name, "u"))
             printf("tok %s %s\n", t.name, t.value);
     pred("ab", board::kUpdateKind == board::UpdateKind::A105Ab);
+    pred("bcb", board::kUpdateKind == board::UpdateKind::A105Ab || board::kUpdateKind == board::UpdateKind::NwRec);
     pred("bgal", board::kBackend == board::BackendKind::Gl && loader_bgal(board::kGlLoader));
     pred("cpuboost", board::kCpuBoost);
     pred("drm_presenter", board::kDisplay != board::Display::Fbdev);

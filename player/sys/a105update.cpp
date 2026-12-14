@@ -28,6 +28,38 @@ constexpr int64_t kRemoveMs = 30000;
 constexpr char kPlslotBin[] = "/usr/bin/funeos-plslot";
 constexpr bool kAb = board::kUpdateKind == board::UpdateKind::A105Ab;
 
+constexpr bool same(const char* a, const char* b)
+{
+    while (*a && *a == *b) {
+        a++;
+        b++;
+    }
+    return *a == *b;
+}
+
+constexpr size_t rec_index(const char* name)
+{
+    size_t i = 0;
+    while (i < kRecEntries && !same(board::kRecNames[i], name))
+        i++;
+    return i;
+}
+
+constexpr size_t upt_index(const char* name)
+{
+    size_t i = 0;
+    while (i < kUptBoard.entries && !same(kUptBoard.names[i], name))
+        i++;
+    return i;
+}
+
+constexpr size_t kRecBoot = rec_index(kAb ? "boot" : "bootimg"), kRecSystem = rec_index(kAb ? "system" : "android");
+static_assert(kRecBoot < kRecEntries && kRecSystem < kRecEntries, "the record names the boot and system parts");
+static_assert(kAb || (upt_index(board::kRecNames[kRecBoot]) < kUptBoard.entries &&
+                      upt_index(board::kRecNames[kRecSystem]) < kUptBoard.entries &&
+                      upt_index("tee") < kUptBoard.entries),
+              "the container holds every record entry and the tee");
+
 bool size_of(const std::string& path, uint64_t& out)
 {
     struct stat st;
@@ -103,7 +135,7 @@ Have install_record(const UpdEnv& env, uint8_t* s, UpdRecord& r, int& fs, std::s
 UpdEnv upd_env()
 {
     UpdEnv env;
-    env.misc = misc_device();
+    env.misc = kAb ? misc_device() : dumchar_part("misc");
     env.ab_conf = read_text(kAbConfig);
     env.cmdline = read_text("/proc/cmdline");
     env.card_root = board::kMount;
@@ -114,6 +146,8 @@ UpdEnv upd_env()
 
 std::string slot_part(const UpdEnv& env, const char* name, int slot)
 {
+    if constexpr (!kAb)
+        return dumchar_part(name);
     return emmc_part(std::string(name) + (slot ? "_b" : "_a"), env.sys_block, env.dev_dir);
 }
 
@@ -407,8 +441,10 @@ private:
     bool battery(UpdEnd& end);
     bool source(std::string& why);
     bool fetch(uint8_t src);
+    bool in_place();
+    size_t entry(size_t i) const { return kAb ? upt_entry(i, dtbo_) : upt_index(board::kRecNames[i]); }
     bool write_image(size_t i);
-    bool write_system();
+    bool write_system(size_t i);
 
     const UpdEnv& env_;
     const UpdHooks& h_;
@@ -546,7 +582,7 @@ bool Engine::hash_slot(bool* equal, uint8_t* boot)
             return false;
         }
         equal[i] = memcmp(sha, r_.e[i].sha, 32) == 0;
-        if (i == kRecEntries - 1)
+        if (i == kRecBoot)
             memcpy(boot, sha, 32);
     }
     return true;
@@ -687,17 +723,32 @@ bool Engine::fetch(uint8_t src)
     return false;
 }
 
+bool Engine::in_place()
+{
+    std::string root;
+    if (!h_.mount || !h_.mount(kRecData, root)) {
+        log("data not mounted");
+        return false;
+    }
+    copy_ = root + kUpdDataRel + "/" + r_.file;
+    uint64_t n = 0;
+    if (size_of(copy_, n) && n == r_.file_size)
+        return true;
+    log(exists(copy_) ? copy_ + " differs in size from the record" : copy_ + " missing");
+    return false;
+}
+
 bool Engine::source(std::string& why)
 {
     uint64_t avail = h_.mem_available ? h_.mem_available() : UINT64_MAX;
-    if (r_.file_size > kA105Board.total || r_.file_size > avail) {
+    if (r_.file_size > kUptBoard.total || (kAb && r_.file_size > avail)) {
         why = "size";
         return false;
     }
     bool got = false;
     for (uint8_t src : {kRecData, kRecCard})
         if ((r_.source & src) && !got)
-            got = fetch(src);
+            got = kAb ? fetch(src) : src == kRecData && in_place();
     if (!got) {
         why = "nofile";
         return false;
@@ -710,6 +761,11 @@ bool Engine::source(std::string& why)
     if (e != UptError::Ok) {
         log(std::string("container: ") + upt_error_name(e));
         why = "size";
+        return false;
+    }
+    if (!kAb && memcmp(sha, r_.file_sha, 32) != 0) {
+        log(copy_ + " differs from the record");
+        why = "seq";
         return false;
     }
     if (head_.seq != r_.seq) {
@@ -736,9 +792,9 @@ bool Engine::source(std::string& why)
         return false;
     }
     const UptEntry& d4 = head_.e[kUptDtbo004];
-    dtbo_ = d4.size == r_.e[1].size && memcmp(d4.sha, r_.e[1].sha, 32) == 0 ? kUptDtbo004 : kUptDtbo;
+    dtbo_ = kAb && d4.size == r_.e[1].size && memcmp(d4.sha, r_.e[1].sha, 32) == 0 ? kUptDtbo004 : kUptDtbo;
     for (size_t i = 0; i < kRecEntries; i++) {
-        const UptEntry& c = head_.e[upt_entry(i, dtbo_)];
+        const UptEntry& c = head_.e[entry(i)];
         if (c.size != r_.e[i].size || memcmp(c.sha, r_.e[i].sha, 32) != 0 ||
             c.size > part_bytes(env_, slot_part(env_, board::kRecNames[i], fs_))) {
             log("entry " + c.name + " differs from the record or its partition");
@@ -746,15 +802,27 @@ bool Engine::source(std::string& why)
             return false;
         }
     }
-    log("container checked, seq " + std::to_string(head_.seq) + ", " + sign_word(sg.sign) + ", dtbo from entry " +
-        head_.e[dtbo_].name);
+    if constexpr (!kAb) {
+        const UptEntry& t = head_.e[upt_index("tee")];
+        for (const char* p : {"tee1", "tee2"}) {
+            std::string dev = slot_part(env_, p, fs_);
+            uint8_t got[32];
+            if (dev.empty() || !part_sha(dev, t.size, got, h_.feed, env_.io) || memcmp(got, t.sha, 32) != 0) {
+                log(std::string("tee entry differs from ") + p);
+                why = "tee";
+                return false;
+            }
+        }
+    }
+    log("container checked, seq " + std::to_string(head_.seq) + ", " + sign_word(sg.sign) +
+        (kAb ? ", dtbo from entry " + head_.e[dtbo_].name : std::string()));
     return true;
 }
 
 bool Engine::write_image(size_t i)
 {
     std::string dev = slot_part(env_, board::kRecNames[i], fs_), mark = env_.run_dir + "/funeos.writing";
-    const UptEntry& e = head_.e[upt_entry(i, dtbo_)];
+    const UptEntry& e = head_.e[entry(i)];
     std::vector<uint8_t> buf(kChunk);
     if (!touch(mark))
         log("funeos.writing not written");
@@ -785,17 +853,17 @@ bool Engine::write_image(size_t i)
     return false;
 }
 
-bool Engine::write_system()
+bool Engine::write_system(size_t i)
 {
-    std::string dev = slot_part(env_, board::kRecNames[0], fs_), mark = env_.run_dir + "/funeos.writing";
-    const UptEntry& e = head_.e[upt_entry(0, dtbo_)];
-    size_t head = (size_t)std::min<uint64_t>(kChunk, e.size), lead = std::min(kMiscSector, head);
+    std::string dev = slot_part(env_, board::kRecNames[i], fs_), mark = env_.run_dir + "/funeos.writing";
+    const UptEntry& e = head_.e[entry(i)];
+    size_t head = (size_t)std::min<uint64_t>(kChunk, e.size), lead = std::min<size_t>(kAb ? kMiscSector : 4096, head);
     std::vector<uint8_t> buf(kChunk), zero(kChunk, 0);
     if (!touch(mark))
         log("funeos.writing not written");
     for (int attempt = 0; attempt < 2; attempt++) {
         int in = ::open(copy_.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-        int out = in >= 0 ? env_.io.open(dev.c_str(), O_WRONLY | O_CLOEXEC) : -1;
+        int out = in >= 0 ? env_.io.open(dev.c_str(), O_WRONLY | O_CLOEXEC | (kAb ? 0 : O_EXCL)) : -1;
         auto put_at = [&](const uint8_t* p, size_t n, uint64_t at) {
             feed();
             return n == 0 || (env_.io.write(out, p, n, (off_t)at) == (ssize_t)n && env_.io.sync(out) == 0);
@@ -866,7 +934,7 @@ UpdEnd Engine::pick()
     say("card ok");
     if (stop("copied"))
         return UpdEnd::Reboot;
-    bool equal[kRecEntries] = {};
+    bool equal[kRecSlots] = {};
     if (!hash_slot(equal, boot_))
         return install_exit("write");
     have_boot_ = true;
@@ -874,18 +942,18 @@ UpdEnd Engine::pick()
         return install_exit("computer writes differ");
     if (!equal[3])
         return install_exit("stale");
-    if (equal[0]) {
+    if (equal[kRecSystem]) {
         log("system already the new image");
     } else {
         r_.state = RecState::Writing;
-        r_.stage = rec_stage(0);
+        r_.stage = rec_stage(kRecSystem);
         if (!put(BcbCommand::Recovery))
             return UpdEnd::Stop;
         show("writing 1 of " + std::to_string(kRecEntries), true);
         say("writing 1 of " + std::to_string(kRecEntries));
-        if (!write_system())
+        if (!write_system(kRecSystem))
             return install_exit("write");
-        if (stop(board::kRecNames[0]))
+        if (stop(board::kRecNames[kRecSystem]))
             return UpdEnd::Reboot;
     }
     r_.state = RecState::Writing;
@@ -903,19 +971,29 @@ UpdEnd Engine::run()
         return UpdEnd::Menu;
     }
     RecRead rd = rec_decode(s, r_);
-    if (rd == RecRead::None || !ab_config(env_.ab_conf, env_.cmdline, cfg_))
+    if (kAb && (rd == RecRead::None || !ab_config(env_.ab_conf, env_.cmdline, cfg_)))
         return UpdEnd::Menu;
-    fs_ = funeos_slot(cfg_);
+    fs_ = kAb ? funeos_slot(cfg_) : 0;
     if (fs_ < 0)
         return UpdEnd::Menu;
-    if (rd == RecRead::Unknown || r_.target != fs_) {
-        if (rd == RecRead::Unknown)
+    if (!kAb && rd == RecRead::None && rec_magic(s)) {
+        log("held, a record of ours whose crc differs, command and record kept");
+        show(kUpdComputer);
+        return UpdEnd::PowerOff;
+    }
+    if (rd != RecRead::Mine || r_.target != fs_ || (!kAb && r_.kind != RecKind::Update)) {
+        if (rd == RecRead::None)
+            log("no record, command cleared");
+        else if (rd == RecRead::Unknown)
             log("record version " + std::to_string(r_.version) + " not known, command cleared");
-        else
+        else if (r_.target != fs_)
             log(std::string("record for slot ") + (char)('a' + r_.target) + ", funeos is slot " + (char)('a' + fs_) +
                 ", command cleared");
+        else
+            log(std::string(kind_name(r_.kind)) + " record on a board with no a/b slots, command cleared");
         memset(s, 0, kBcbCommandSize);
-        return sector_write(env_.misc, s, env_.io) == AbError::Ok ? UpdEnd::Reboot : UpdEnd::Stop;
+        return sector_write(env_.misc, s, env_.io) == AbError::Ok ? kAb ? UpdEnd::Reboot : UpdEnd::PowerOff
+                                                                  : UpdEnd::Stop;
     }
     if (r_.kind == RecKind::Install && cfg_.self != SlotRole::Funeos) {
         log("install record of the funeos slot, command cleared");
@@ -944,7 +1022,7 @@ UpdEnd Engine::run()
     }
     if (r_.kind == RecKind::Install)
         return install_boot();
-    bool equal[kRecEntries] = {};
+    bool equal[kRecSlots] = {};
     uint8_t boot[32];
     if (!hash_slot(equal, boot))
         return r_.state == RecState::Armed ? clear("write") : exit("write");
@@ -968,7 +1046,7 @@ UpdEnd Engine::run()
     if (stop("copied"))
         return UpdEnd::Reboot;
     for (size_t i = 0; i < kRecEntries; i++) {
-        if (i == 1 && !(equal[1] && equal[2] && equal[3]) && have_ab_ && stock_bootable(ab_, 1 - fs_)) {
+        if (kAb && i == 1 && !(equal[1] && equal[2] && equal[3]) && have_ab_ && stock_bootable(ab_, 1 - fs_)) {
             r_.state = RecState::Writing;
             r_.stage = rec_stage(equal[1] ? equal[2] ? 3 : 2 : 1);
             if (!put(BcbCommand::Recovery))
@@ -991,7 +1069,7 @@ UpdEnd Engine::run()
         if (!put(BcbCommand::Recovery))
             return UpdEnd::Stop;
         show("writing " + std::to_string(i + 1) + " of " + std::to_string(kRecEntries), true);
-        if (!write_image(i))
+        if (!(kAb || i != kRecSystem ? write_image(i) : write_system(i)))
             return exit("write");
         if (stop(board::kRecNames[i]))
             return UpdEnd::Reboot;
@@ -1222,9 +1300,10 @@ std::string upd_install_off(const UpdEnv& env, UpdOff how, const std::function<v
     std::string why;
     if (install_record(env, s, r, fs, why) != Have::Yes)
         return why;
-    std::string dev = slot_part(env, board::kRecNames[0], fs);
+    std::string dev = slot_part(env, board::kRecNames[kRecSystem], fs);
     bool whole = r.state != RecState::Writing ||
-                 (!dev.empty() && part_sha(dev, r.e[0].size, sha, feed, env.io) && memcmp(sha, r.e[0].sha, 32) == 0);
+                 (!dev.empty() && part_sha(dev, r.e[kRecSystem].size, sha, feed, env.io) &&
+                  memcmp(sha, r.e[kRecSystem].sha, 32) == 0);
     if (how == UpdOff::Fastboot && !whole)
         return "the install is not finished";
     AbError e = ab_write(env.misc, fs, AbEdit::Refill, env.io);

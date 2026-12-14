@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <dirent.h>
@@ -306,6 +307,22 @@ uint64_t count_of(const std::string& s)
     if (s.empty() || s.find_first_not_of("0123456789") != std::string::npos || s.size() > 18)
         return 0;
     return strtoull(s.c_str(), nullptr, 10);
+}
+
+bool part_node(const std::string& s)
+{
+    const std::string pre = "/dev/block/mmcblk";
+    size_t i = pre.size(), d = i;
+    if (s.compare(0, i, pre) != 0)
+        return false;
+    while (i < s.size() && s[i] >= '0' && s[i] <= '9')
+        i++;
+    if (i == d || i + 1 >= s.size() || s[i] != 'p' || s[i + 1] < '1' || s[i + 1] > '9')
+        return false;
+    i += 2;
+    while (i < s.size() && s[i] >= '0' && s[i] <= '9')
+        i++;
+    return i == s.size();
 }
 
 }
@@ -674,6 +691,29 @@ std::string emmc_part(const std::string& part, const std::string& sys_block, con
     }
     closedir(d);
     return n == 1 ? found : "";
+}
+
+std::string dumchar_part(const std::string& part, const std::string& table, const std::string& sys_block)
+{
+    std::string t = read_text(table), found;
+    unsigned long long start = 0;
+    int n = 0;
+    for (size_t at = 0; at < t.size();) {
+        size_t end = t.find('\n', at);
+        std::string line = t.substr(at, end == std::string::npos ? std::string::npos : end - at);
+        at = end == std::string::npos ? t.size() : end + 1;
+        char name[64], node[128];
+        unsigned long long from = 0;
+        if (sscanf(line.c_str(), "%63s %*s %llx %*s %127s", name, &from, node) == 3 && part == name) {
+            found = node;
+            start = from;
+            n++;
+        }
+    }
+    if (n != 1 || !part_node(found))
+        return "";
+    uint64_t k = count_of(trim(read_text(sys_block + "/" + base_of(found) + "/start")));
+    return k > 0 && k * kDiskSector == start ? found : "";
 }
 
 std::string misc_device(const std::string& sys_block, const std::string& dev_dir)

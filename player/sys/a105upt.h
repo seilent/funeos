@@ -12,6 +12,16 @@
 
 namespace fd {
 
+#if defined(FD_BOARD_A50)
+inline constexpr const UptBoard& kUptBoard = kA50Board;
+#elif defined(FD_BOARD_A40)
+inline constexpr const UptBoard& kUptBoard = kA40Board;
+#elif defined(FD_BOARD_A30)
+inline constexpr const UptBoard& kUptBoard = kA30Board;
+#else
+inline constexpr const UptBoard& kUptBoard = kA105Board;
+#endif
+
 constexpr size_t kUptDtbo = 1, kUptDtbo004 = 2;
 
 constexpr size_t upt_entry(size_t part, size_t dtbo) { return part == 0 ? 0 : part == 1 ? dtbo : part + 1; }

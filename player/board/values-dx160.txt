@@ -345,6 +345,7 @@ type Backend fd::GlBackend
 thumbs 522 333 687 252 57 293
 tok u 4.5
 pred ab 0
+pred bcb 0
 pred bgal 1
 pred cpuboost 1
 pred drm_presenter 1

@@ -191,13 +191,13 @@ lib sys/cpuboost.cpp cpuboost
 lib sys/gpufloor.cpp gpufloor
 lib sys/panelgamma.cpp panelgamma
 lib sys/partro.cpp
-lib sys/abdata.cpp ab
-lib sys/avb.cpp ab
+lib sys/abdata.cpp bcb
+lib sys/avb.cpp bcb
 lib sys/boottarget.cpp ab
 lib sys/gpt.cpp ab
 lib sys/setup.cpp ab
-lib sys/a105upt.cpp ab
-lib sys/a105update.cpp ab
+lib sys/a105upt.cpp bcb
+lib sys/a105update.cpp bcb
 lib ui/gllower.cpp gl
 lib ui/glbackend.cpp gl
 lib ui/recoverypage.cpp ab

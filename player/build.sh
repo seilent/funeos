@@ -868,9 +868,11 @@ if ((net)); then
     sflags=("${mflags[@]}")
 else
     sflags=(-I"$mbt_dir/include" -iquote "$here/sig" "-DMBEDTLS_CONFIG_FILE=\"mbedtls_sig_config.h\"")
+    [[ ${pred[bcb]} == 0 ]] || sflags+=(-DMBEDTLS_SHA1_C)
 fi
 sig_c=(asn1parse asn1write bignum bignum_core bignum_mod bignum_mod_raw constant_time ecdsa ecp ecp_curves ecp_curves_new
     platform_util sha256)
+[[ ${pred[bcb]} == 0 ]] || sig_c+=(sha1)
 
 audio() {
     local target=$1 a=$aout/$1/obj s
@@ -1101,8 +1103,8 @@ compile() {
         [[ $s == lib/rules.cpp ]] && extra=("-DFUNEOS_SCAN_RULES=\"$rules\"")
         [[ $s == lib/render.cpp ]] && extra=("-DFUNEOS_RENDER_RULES=\"$render_rules\"")
         [[ $s == lib/artstore.cpp ]] && extra=("-DFUNEOS_ART_RULES=\"$art_rules\"")
-        [[ $s == lib/seal.cpp || $s == link/webauth.cpp || $s == web/srv/http.cpp || $s == sys/avb.cpp ]] &&
-            extra=("${mflags[@]}")
+        [[ $s == lib/seal.cpp || $s == link/webauth.cpp || $s == web/srv/http.cpp ]] && extra=("${mflags[@]}")
+        [[ $s == sys/avb.cpp ]] && extra=("${sflags[@]}")
         [[ $s == tools/blitbench.cpp ]] && extra=(-I"$pixman_dir/pixman")
         [[ ($s == ui/* || $s == gfx/*) && " ${rescue_lib[*]} " == *" $s "* ]] &&
             extra+=(-ffunction-sections -fdata-sections)

@@ -161,6 +161,7 @@ public:
     void lost() {}
     FrameScratch& scratch() { return sc_; }
     const FrameScratch& scratch() const { return sc_; }
+    void fade_reserve(size_t n) { sc_.fade_reserve(n); }
     bool ok() const { return ok_; }
     bool due() const { return due_; }
     static constexpr void drop_held() {}

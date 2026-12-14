@@ -310,6 +310,9 @@ FrameScratch::~FrameScratch()
     for (CopySlot& s : copy_slots)
         if (s.secret)
             copy_wipe(s);
+    for (CopySlot& s : fade_slots)
+        if (s.secret)
+            copy_wipe(s);
 }
 
 int frame_group_end(const Frame& f, int i, int i1)
@@ -2495,7 +2498,7 @@ Painted painted_quad(const Frame& f, bool first, const Op& q, const PaintedExt& 
     if (composed && sampled(q, s).intersect(oc).intersect(t.clip).intersect(t.s.rect()).empty())
         return Painted::Done;
     if (sc.twin_ref || composed) {
-        bool kept = composed && e.copy && sc.copies;
+        bool kept = composed && sc.copies && (e.fade_copy ? sc.fade_room && sc.fade_fits(q.layer, e.r) : e.copy);
         Rect a = s;
         if (px_translate(q.xf) && !kept) {
             int ox = fx_round(q.xf.x), oy = fx_round(q.xf.y);
@@ -2506,7 +2509,7 @@ Painted painted_quad(const Frame& f, bool first, const Op& q, const PaintedExt& 
             a = Rect{composed ? s.x0 : v.x0 - ox, v.y0 - oy, composed ? s.x1 : v.x1 - ox, v.y1 - oy};
         }
         int w = a.x1 - a.x0, h = a.y1 - a.y0;
-        FrameScratch::CopySlot* cs = kept ? &sc.copy_slot(q.layer, q.id) : nullptr;
+        FrameScratch::CopySlot* cs = kept ? &sc.copy_slot(q.layer, q.id, e.fade_copy) : nullptr;
         bool opaque = cs && e.opaque;
         FrameScratch::CopyKey k{q.layer, q.id, q.version, e.gen, e.epoch, -1, 0, 0, a};
         std::vector<Pix>& px = cs ? cs->px : sc.quad.px;
@@ -3481,6 +3484,8 @@ size_t FrameScratch::kept_bytes() const
     size_t n = 0;
     for (const CopySlot& s : copy_slots)
         n += (s.px.capacity() + s.under.capacity()) * sizeof(Pix) + s.m.capacity();
+    for (const CopySlot& s : fade_slots)
+        n += (s.px.capacity() + s.under.capacity()) * sizeof(Pix) + s.m.capacity();
     return n;
 }
 
@@ -3502,6 +3507,12 @@ void FrameScratch::release()
             copy_wipe(s);
         s = CopySlot{};
         s.key = k;
+    }
+    for (CopySlot& s : fade_slots) {
+        if (s.secret)
+            copy_wipe(s);
+        s.key = CopyKey{};
+        s.ok = s.secret = false;
     }
     win_dropped += (uint32_t)windows.size();
     std::vector<Window>().swap(windows);
@@ -3588,6 +3599,10 @@ std::vector<size_t> FrameScratch::shed()
     std::vector<size_t> caps;
     each_vec([&caps](auto& v) { caps.push_back(v.capacity()); });
     release();
+    for (CopySlot& s : fade_slots) {
+        drop_pages(s.px);
+        drop_pages(s.m);
+    }
     return caps;
 }
 
@@ -3602,6 +3617,7 @@ void FrameScratch::take_back(const std::vector<size_t>& caps)
             v.clear();
         }
     });
+    fade_reserve(fade_room);
 }
 
 namespace {
@@ -4201,14 +4217,14 @@ void FrameScratch::drop_scrim()
 
 void FrameScratch::drop_flat() { flat.reset(); }
 
-FrameScratch::CopySlot& FrameScratch::copy_slot(uint16_t layer, uint16_t op)
+FrameScratch::CopySlot& FrameScratch::copy_slot(uint16_t layer, uint16_t op, bool fade)
 {
-    CopySlot* pick = nullptr;
-    for (CopySlot& s : copy_slots) {
-        if (s.key.layer == layer && s.key.op == op)
-            return s;
-        if (!pick || (pick->key.layer && (!s.key.layer || (int32_t)(s.used - pick->used) < 0)))
-            pick = &s;
+    CopySlot *pick = nullptr, *at = fade ? fade_slots : copy_slots, *end = at + (fade ? kFadeSlots : kCopySlots);
+    for (CopySlot* s = at; s != end; s++) {
+        if (s->key.layer == layer && s->key.op == op)
+            return *s;
+        if (!pick || (pick->key.layer && (!s->key.layer || (int32_t)(s->used - pick->used) < 0)))
+            pick = s;
     }
     if (pick->secret)
         copy_wipe(*pick);
@@ -4226,6 +4242,30 @@ void FrameScratch::copy_wipe(CopySlot& s)
     zero_vec(s.px);
     zero_vec(s.under);
     zero_vec(s.m);
+}
+
+void FrameScratch::fade_reserve(size_t n)
+{
+    for (CopySlot& s : fade_slots) {
+        s.px.assign(n, Pix{});
+        s.px.clear();
+        s.m.assign(n, 0);
+        s.m.clear();
+    }
+    fade_room = n;
+}
+
+bool FrameScratch::fade_fits(uint16_t layer, Rect r)
+{
+    int w = r.x1 - r.x0, h = r.y1 - r.y0;
+    if ((size_t)w * (size_t)h <= fade_room)
+        return true;
+    uint64_t k = (uint64_t)layer << 48 | (uint64_t)w << 24 | (uint64_t)h;
+    if (std::find(std::begin(fade_said), std::end(fade_said), k) == std::end(fade_said)) {
+        fade_said[fade_said_at++ % kFadeSaid] = k;
+        fprintf(stderr, "funeos: fade part %u is %dx%d, its slots hold %zu px\n", (unsigned)layer, w, h, fade_room);
+    }
+    return false;
 }
 
 void FrameScratch::drop_mv()

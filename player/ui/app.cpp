@@ -546,6 +546,9 @@ App::App(Fonts& fonts, TileCache& tiles)
     press_text_.ys.reserve((size_t)(tok::detailTitleLines >> kFxBits));
     press_glow_.reserve((size_t)(tok::detailTitleLines >> kFxBits));
     reserve_press_glow();
+    int step_h = std::max({px(tok::detailRow), px(tok::albcolPitch), px(grid_lay().pitch), px(tok::rowCollection),
+                           px(tok::rowSong), px(sz().rowHeight), px(sz().settingsPitch)});
+    backend_.fade_reserve((size_t)kPortraitW * (size_t)(step_h + 1 + 2 * px(tok::focus_border)));
     hub_.set_genres(&genre_cache_);
     kbd_.set_qwerty(board::kQwerty);
     read_src_.app = this;
@@ -50129,6 +50132,8 @@ int App::RestSrc::damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out,
                              : -1;
 }
 
+static_assert(kPressStepIds <= (int)FrameScratch::kFadeSlots, "a fade slot per press step layer");
+
 bool App::RestSrc::extent(uint16_t id, PaintedExt& e) const
 {
     const App& a = *app;
@@ -50141,6 +50146,7 @@ bool App::RestSrc::extent(uint16_t id, PaintedExt& e) const
         e.version = a.press_part_[k].ver;
         e.bind = PaintedBind::Whole;
         e.overlap = step;
+        e.fade_copy = id >= kPressStep && id < kPressStep + kPressStepIds;
         e.fmt = !step && press_cover(id) && !a.press_part_[k].arc ? PaintedFmt::Cover : PaintedFmt::Premul;
         e.keyed = a.press_part_[k].list;
         return !e.r.empty();

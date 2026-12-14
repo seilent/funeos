@@ -253,6 +253,7 @@ struct PaintedExt {
     uint32_t version = 0, gen = 0;
     bool copy = false, overlap = false, keyed = false, opaque = false, hold = false, resident = false;
     bool nowindow = false, pieces = false, stamp_move = false, secret = false, wiped = false, five = false;
+    bool fade_copy = false;
     uint32_t epoch = 0;
     int ground_x1 = 0;
     uint32_t ground = 0;
@@ -437,7 +438,8 @@ struct FrameScratch {
         uint32_t takes = 0;
         bool ok = false;
     };
-    static constexpr size_t kTables = 4, kStale = 64, kKeptRows = 4, kKeptTurns = 16, kCopySlots = 8;
+    static constexpr size_t kTables = 4, kStale = 64, kKeptRows = 4, kKeptTurns = 16, kCopySlots = 8, kFadeSlots = 3;
+    static constexpr size_t kFadeSaid = 16;
     static constexpr int kPlanes = 3, kOwnPlace = kPlanes;
     Level lv[kFrameDepth];
     KeptRows rows[kKeptRows];
@@ -502,6 +504,10 @@ struct FrameScratch {
     Level twin, quad;
     bool twin_ref = false;
     CopySlot copy_slots[kCopySlots];
+    CopySlot fade_slots[kFadeSlots];
+    size_t fade_room = 0;
+    uint64_t fade_said[kFadeSaid] = {};
+    size_t fade_said_at = 0;
     std::bitset<Frame::kOps> owed;
     std::unique_ptr<HeldGroup> held;
     FramePlane lent[kPlanes], comp_last;
@@ -526,7 +532,9 @@ struct FrameScratch {
     void drop_scrim();
     void drop_flat();
     void drop_mv();
-    CopySlot& copy_slot(uint16_t layer, uint16_t op);
+    CopySlot& copy_slot(uint16_t layer, uint16_t op, bool fade = false);
+    void fade_reserve(size_t n);
+    bool fade_fits(uint16_t layer, Rect r);
     static void copy_wipe(CopySlot& s);
     template <class F> void copy_drop(uint16_t layer, F&& said)
     {

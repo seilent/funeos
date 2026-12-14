@@ -255,14 +255,18 @@ void CpuBackend::rest_step(const RestTick& tick)
         return;
     int64_t t0 = prof::mono_ns();
     bool first = true;
+    visited_.clear();
     for (Warm owner : kWarmOrder)
         for (const WarmSet& s : sets_)
             for (size_t i = 0; s.owner == owner && i < s.ids.size(); i++) {
                 uint16_t id = s.ids[i];
+                if (std::find(visited_.begin(), visited_.end(), id) != visited_.end())
+                    continue;
                 FrameScratch::Window* w = sc_.window(id);
                 PaintedExt e;
                 if (!w || !w->warm || !s.src->extent(id, e))
                     continue;
+                visited_.push_back(id);
                 if (w->gen != e.gen || !same_rect(w->r, e.r) || w->opaque != e.opaque || !window_kind(e)) {
                     sc_.window_drop(id);
                     place(s, id);

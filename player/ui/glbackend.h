@@ -978,6 +978,7 @@ private:
     uint16_t layer_of(int key) const;
     int set_key(uint16_t layer) const;
     bool in_sets(uint16_t layer) const;
+    const WarmSet* first_set(uint16_t layer, const WarmSet* but) const;
     void union_keys(std::vector<uint16_t>& out) const;
     int64_t warm_up(int64_t& budget, int64_t left, bool frame, int64_t end = -1);
     bool warm_late(int64_t& budget, int64_t paint, int64_t copy) const;

@@ -22677,6 +22677,7 @@ void App::open_jump(int64_t now)
     jrest_page_ = top();
     jrest_focus_ = section;
     jrest_on_ = true;
+    jheld_ = false;
     jump_.track_thumb(now);
     jump_decos(jump_, now, false);
     jump_warm(false);
@@ -45675,9 +45676,12 @@ void App::over_show(Presenter& p, int64_t now, Rect clip)
         const uint16_t ids[] = {kOvPage};
         backend_.warm_layers(WarmBy::OvPage, fd::Warm::Rest, &over_src_, ids, 1);
     }
+    jheld_ = over_ == Over::Jump && shown == fd::Shown::Held;
     if (over_ == Over::Jump && shown != fd::Shown::Held) {
         jcontent_last_ = jcontent_shown_;
         std::copy(std::begin(jdeco_drawn_), std::end(jdeco_drawn_), jdeco_shown_);
+        if (shown == fd::Shown::Gpu)
+            jump_ahead(false);
     }
     if (shown == fd::Shown::Cpu)
         p.present(over_fr_.damage.empty() ? kScreen : over_fr_.damage);
@@ -45973,6 +45977,7 @@ void App::jump_prepare(int64_t now)
     lend_menu();
     jump_coming(now);
     jump_warm(true);
+    jump_ahead(true);
 }
 
 void App::kbd_touch(int64_t now)
@@ -46165,6 +46170,16 @@ void App::jump_warm(bool again)
     std::copy_n(ids, n, jwarm_ids_);
     jwarm_n_ = n;
     backend_.warm_layers(WarmBy::Jump, fd::Warm::Rest, &over_src_, ids, n);
+    if (jahead_)
+        jump_ahead(true);
+}
+
+void App::jump_ahead(bool on)
+{
+    if (!on && !jahead_)
+        return;
+    jahead_ = on;
+    backend_.warm_layers(WarmBy::JumpAhead, fd::Warm::Ahead, &over_src_, jwarm_ids_, on ? jwarm_n_ : 0);
 }
 
 void App::jump_release()
@@ -46190,8 +46205,14 @@ bool App::still(int64_t now) const
 
 void App::jump_rest(int64_t now)
 {
-    if (jrest_on_ && over_ != Over::Jump &&
-        (off_ || po_ || storage_ || phase_ != Phase::Page || stack_.empty() || top() != jrest_page_))
+    bool page = !off_ && !po_ && !storage_ && phase_ == Phase::Page && !stack_.empty(), screen = page && !lock_shown_;
+    bool down = screen && over_ == Over::None && hub_page(top()) && hub_at(top()).letter_pressed();
+    bool opening = screen && over_ == Over::Jump && !over_closing_ && (over_moving_ || jheld_);
+    if (!down && !opening) {
+        jheld_ = false;
+        jump_ahead(false);
+    }
+    if (jrest_on_ && over_ != Over::Jump && (!page || top() != jrest_page_))
         jump_release();
     bool up = over_ == Over::Jump && !over_moving_ && !jump_.moving() && !jump_.dragging();
     bool closed = over_ == Over::None && jump_opens();

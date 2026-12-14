@@ -44,7 +44,7 @@ constexpr Warm kWarmOrder[] = {Warm::Move, Warm::Press, Warm::Ahead, Warm::Rest,
 
 enum class WarmBy : uint8_t {
     HomeRest, RestPage, RestSwitch, Jump, Press, NpUnder, NpAhead, QpPages, Fan, BootLogo, Lock, PageArrive, PageDrag,
-    OvPage, StyleRest, StyleMove, Read
+    OvPage, StyleRest, StyleMove, Read, JumpAhead
 };
 
 struct FrameHooks {
@@ -188,6 +188,7 @@ private:
     void place(const WarmSet& s, uint16_t id);
     void shed_own();
     std::vector<WarmSet> sets_;
+    std::vector<uint16_t> visited_;
     Frame fr_[2];
     int fi_ = 0;
     Rect pend_, owed_;

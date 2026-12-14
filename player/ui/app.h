@@ -3691,6 +3691,7 @@ private:
     void copies_rest(int64_t now);
     void jump_rest(int64_t now);
     void jump_warm(bool again);
+    void jump_ahead(bool on);
     void jump_coming(int64_t now);
     int64_t jump_wake() const;
     bool jump_opens();
@@ -4768,7 +4769,7 @@ private:
     Rect jdeco_drawn_[JumpGrid::kDecos + 1], jdeco_shown_[JumpGrid::kDecos + 1];
     uint16_t jwarm_ids_[3] = {};
     int jwarm_n_ = 0, jrest_focus_ = -1;
-    bool jrest_on_ = false;
+    bool jrest_on_ = false, jahead_ = false, jheld_ = false;
     PageId jrest_page_ = PageId::Hub;
     bool jfocus_ = false, sthumb_on_ = false, jsearch_lit_ = false;
     std::unique_ptr<LayerBuf> sthumb_;

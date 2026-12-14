@@ -24,8 +24,8 @@ constexpr int64_t kGpuBeginBytes = ((kGpuBeginMs * 1000000 + kFrameNs - 1) / kFr
 
 constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Jump", "Press",      "NpUnder", "NpAhead",
                                        "QpPages",  "Fan",      "BootLogo",   "Lock", "PageArrive", "PageDrag",
-                                       "OvPage",   "StyleRest", "StyleMove", "Read"};
-static_assert(std::size(kWarmByName) == (size_t)WarmBy::Read + 1, "a log name for every warm set tag");
+                                       "OvPage",   "StyleRest", "StyleMove", "Read", "JumpAhead"};
+static_assert(std::size(kWarmByName) == (size_t)WarmBy::JumpAhead + 1, "a log name for every warm set tag");
 constexpr const char* kRestGates[] = {"none", "run", "press", "down", "wait"};
 
 void class_census(int cls, const std::vector<int>& of, const std::vector<int>& owner)
@@ -920,6 +920,15 @@ bool GlBackend::in_sets(uint16_t layer) const
     return false;
 }
 
+const GlBackend::WarmSet* GlBackend::first_set(uint16_t layer, const WarmSet* but) const
+{
+    for (Warm owner : kWarmOrder)
+        for (const WarmSet& w : sets_)
+            if (w.owner == owner && &w != but && std::find(w.ids.begin(), w.ids.end(), layer) != w.ids.end())
+                return &w;
+    return nullptr;
+}
+
 void GlBackend::union_keys(std::vector<uint16_t>& out) const
 {
     for (Warm owner : kWarmOrder)
@@ -1313,7 +1322,7 @@ void GlBackend::warm_layers(WarmBy by, Warm owner, const FrameSources* src, cons
             at->miss[(size_t)i] = 0;
             continue;
         }
-        if (k != 0 && at->miss[(size_t)i] != pool_gen_ + 1)
+        if (k != 0 && at->miss[(size_t)i] != pool_gen_ + 1 && first_set(ids[i], nullptr) == &*at)
             paths_.warmmiss++;
         at->miss[(size_t)i] = k != 0 ? pool_gen_ + 1 : 0;
     }
@@ -1451,7 +1460,7 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
                 if (!k || k >= kGpuIdKey0) {
                     int a = id_ask(w.ids[i], *w.src);
                     if (a < 0) {
-                        paths_.warmmiss++;
+                        paths_.warmmiss += first_set(w.ids[i], nullptr) == &w;
                         mapped = mapped || set_key(w.ids[i]) != k;
                         w.miss[i] = pool_gen_ + 1;
                         continue;
@@ -1486,7 +1495,7 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
                     bool bound = k > 0 && bind(k, 2, k >= kGpuIdKey0);
                     warm_bind_ = false;
                     if (!bound) {
-                        paths_.warmmiss += !piece || pi < np;
+                        paths_.warmmiss += (!piece || pi < np) && first_set(w.ids[i], nullptr) == &w;
                         w.miss[i] = piece ? w.miss[i] : pool_gen_ + 1;
                         continue;
                     }

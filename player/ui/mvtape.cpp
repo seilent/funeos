@@ -1,6 +1,7 @@
 #include "mvlook.h"
 
 #include <array>
+#include <initializer_list>
 #include <iterator>
 
 #include "../core/curves.h"
@@ -308,6 +309,40 @@ constexpr MvPage tape_span(MvPageSpan span, int32_t lead_ms)
 
 constexpr MvPage kTapePages[] = {tape_span(MvPageSpan::Intro, 0), tape_span(MvPageSpan::Outro, kTapeBlack)};
 
+constexpr MvCamMove kTapeIntroMv[] = {{}, {}};
+constexpr MvCamMove kTapeVerseMv[] = {{}, {}, {}, {}};
+constexpr MvCamMove kTapePreMv[] = {{}, {}, {}, {}, MvCamMove{}.steps(mv_fr(0.89)), MvCamMove{}.steps(mv_fr(0.89)),
+                                    MvCamMove{}.steps(mv_fr(0.89))};
+constexpr MvCamMove kTapeChorusMv[] = {{}};
+constexpr MvCamMove kTapeOutroMv[] = {{}};
+constexpr uint8_t kTapeOneN[] = {1}, kTapeIntroN[] = {2}, kTapeVerseN[] = {2, 2}, kTapePreN[] = {3, 4};
+
+constexpr MvCamRow kTapeCamRows[] = {
+    mv_row(MvCut::Span, 0, 6200, 1300, kTapeIntroMv, kTapeIntroN),
+    mv_row(MvCut::Span, 0, 19100, 0, kTapeVerseMv, kTapeVerseN),
+    mv_row(MvCut::Line, 0, 8300, 0, kTapePreMv, kTapePreN),
+    mv_row(MvCut::Span, 0, 19000, 0, kTapeChorusMv, kTapeOneN),
+    mv_row(MvCut::Span, 0, 19500, 0, kTapeOutroMv, kTapeOneN),
+};
+
+constexpr MvCam tape_cam()
+{
+    MvCam c;
+    c.rows = kTapeCamRows;
+    c.n_rows = (uint8_t)std::size(kTapeCamRows);
+    c.map[(int)MvRole::Intro] = 0;
+    for (MvRole r : {MvRole::Verse, MvRole::Post, MvRole::GapEnd, MvRole::Bridge, MvRole::LastVerse})
+        c.map[(int)r] = 1;
+    for (MvRole r : {MvRole::Pre, MvRole::PreEnd})
+        c.map[(int)r] = 2;
+    for (MvRole r : {MvRole::Chorus, MvRole::Tail})
+        c.map[(int)r] = 3;
+    c.map[(int)MvRole::Outro] = 4;
+    return c;
+}
+
+constexpr MvCam kTapeCam = tape_cam();
+
 constexpr MvLook tape_look()
 {
     MvLook k;
@@ -336,6 +371,7 @@ constexpr MvLook tape_look()
     k.events = kTapeEvents;
     k.n_events = (uint16_t)std::size(kTapeEvents);
     k.engine = true;
+    k.cam = &kTapeCam;
     k.slots = 5;
     k.layers = 5;
     k.pages = kTapePages;

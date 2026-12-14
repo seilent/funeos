@@ -1,6 +1,7 @@
 #include "mvlook.h"
 
 #include <array>
+#include <initializer_list>
 #include <iterator>
 
 #include "../core/curves.h"
@@ -451,6 +452,43 @@ constexpr MvSprite kManuSprites[] = {
     {MvShape::Star, 0, 1, fx_int(58), 0, 0, 0, kManuCore, 256},
 };
 
+constexpr MvCamMove kManuIntroMv[] = {{}};
+constexpr MvCamMove kManuVerseMv[] = {{}, {}};
+constexpr MvCamMove kManuPreMv[] = {{}, {}, {}, {}, {}};
+constexpr MvCamMove kManuChorusMv[] = {{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
+constexpr MvCamMove kManuBridgeMv[] = {{}, {}, {}, {}};
+constexpr MvCamMove kManuLastMv[] = {{}};
+constexpr uint8_t kManuOneN[] = {1}, kManuVerseN[] = {2}, kManuPreN[] = {5}, kManuChorusN[] = {6, 4, 6},
+                  kManuBridgeN[] = {4};
+
+constexpr MvCamRow kManuCamRows[] = {
+    mv_row(MvCut::Span, 0, 23300, 0, kManuIntroMv, kManuOneN),
+    mv_row(MvCut::Block, 0, 10300, 0, kManuVerseMv, kManuVerseN),
+    mv_row(MvCut::Line, 0, 8200, 0, kManuPreMv, kManuPreN),
+    mv_row(MvCut::Line, 0, 5600, 0, kManuChorusMv, kManuChorusN),
+    mv_row(MvCut::Line, 0, 10300, 0, kManuBridgeMv, kManuBridgeN),
+    mv_row(MvCut::Span, 0, 17000, 0, kManuLastMv, kManuOneN),
+};
+
+constexpr MvCam manu_cam()
+{
+    MvCam c;
+    c.rows = kManuCamRows;
+    c.n_rows = (uint8_t)std::size(kManuCamRows);
+    c.map[(int)MvRole::Intro] = 0;
+    for (MvRole r : {MvRole::Verse, MvRole::Post, MvRole::GapEnd, MvRole::Outro})
+        c.map[(int)r] = 1;
+    for (MvRole r : {MvRole::Pre, MvRole::PreEnd})
+        c.map[(int)r] = 2;
+    for (MvRole r : {MvRole::Chorus, MvRole::Tail})
+        c.map[(int)r] = 3;
+    c.map[(int)MvRole::Bridge] = 4;
+    c.map[(int)MvRole::LastVerse] = 5;
+    return c;
+}
+
+constexpr MvCam kManuCam = manu_cam();
+
 constexpr MvLook manuscript_look()
 {
     MvLook k;
@@ -483,6 +521,7 @@ constexpr MvLook manuscript_look()
     k.sprites = kManuSprites;
     k.n_sprites = (uint8_t)std::size(kManuSprites);
     k.engine = true;
+    k.cam = &kManuCam;
     k.badge = true;
     k.header = kManuHead;
     k.frame_off = true;

@@ -225,6 +225,66 @@ struct MvSpanRole {
     MvRole role = MvRole::Count;
 };
 
+enum class MvCut : uint8_t { Pair, Line, Block, Span, Join };
+
+struct MvCamMove {
+    fx step = 0;
+    uint8_t cuts = 0, part = kMvAny;
+    fx at = 0, cut_step = 0;
+    int32_t at_ms = 0, every_ms = 0;
+    constexpr MvCamMove steps(fx by) const
+    {
+        MvCamMove m = *this;
+        m.step = by;
+        return m;
+    }
+    constexpr MvCamMove cut_in(uint8_t n, fx share, int32_t off_ms = 0, int32_t apart_ms = 0, uint8_t deck = kMvAny,
+                               fx by = 0) const
+    {
+        MvCamMove m = *this;
+        m.cuts = n;
+        m.at = share;
+        m.at_ms = off_ms;
+        m.every_ms = apart_ms;
+        m.part = deck;
+        m.cut_step = by;
+        return m;
+    }
+};
+
+struct MvCamRow {
+    MvCut cut = MvCut::Pair;
+    int32_t least_ms = 0, most_ms = 0, reframe_ms = 0;
+    const MvCamMove* moves = nullptr;
+    const uint8_t* cycle = nullptr;
+    uint8_t n_moves = 0, n_cycles = 0;
+};
+
+template <size_t M, size_t C>
+constexpr MvCamRow mv_row(MvCut cut, int32_t least_ms, int32_t most_ms, int32_t reframe_ms, const MvCamMove (&moves)[M],
+                          const uint8_t (&cycle)[C])
+{
+    MvCamRow r;
+    r.cut = cut;
+    r.least_ms = least_ms;
+    r.most_ms = most_ms;
+    r.reframe_ms = reframe_ms;
+    r.moves = moves;
+    r.cycle = cycle;
+    r.n_moves = (uint8_t)M;
+    r.n_cycles = (uint8_t)C;
+    return r;
+}
+
+static_assert((int)MvRole::Count == 11, "every line role has a camera row");
+
+struct MvCam {
+    const MvCamRow* rows = nullptr;
+    uint8_t n_rows = 0;
+    uint8_t map[(int)MvRole::Count] = {kMvNone, kMvNone, kMvNone, kMvNone, kMvNone, kMvNone,
+                                       kMvNone, kMvNone, kMvNone, kMvNone, kMvNone};
+};
+
 struct MvLook {
     MvStyle style = MvStyle::Classic;
     const char *word = "", *shown = "";
@@ -259,7 +319,37 @@ struct MvLook {
     const MvTitleRow* frame = nullptr;
     uint8_t n_frame = 0;
     bool frame_off = false;
+    const MvCam* cam = nullptr;
 };
+
+constexpr bool mv_cam_ok(const MvCam& c)
+{
+    if (!c.rows || !c.n_rows)
+        return false;
+    for (uint8_t r : c.map)
+        if (r >= c.n_rows)
+            return false;
+    for (uint8_t i = 0; i < c.n_rows; i++) {
+        const MvCamRow& w = c.rows[i];
+        int sum = 0;
+        for (uint8_t j = 0; j < w.n_cycles; j++) {
+            if (!w.cycle || !w.cycle[j])
+                return false;
+            sum += w.cycle[j];
+        }
+        if (sum != w.n_moves || (w.n_moves && !w.moves) || (w.cut == MvCut::Join) != !w.n_cycles)
+            return false;
+        if (w.least_ms < 0 || w.reframe_ms < 0 || w.most_ms < 0 || (w.most_ms && w.most_ms < w.least_ms) ||
+            ((w.cut == MvCut::Block || w.cut == MvCut::Span) && !w.most_ms))
+            return false;
+        for (uint8_t j = 0; j < w.n_moves; j++) {
+            const MvCamMove& m = w.moves[j];
+            if (m.step < 0 || m.cut_step < 0 || m.every_ms < 0 || (m.cuts && (m.at < 0 || m.at >= kOne)))
+                return false;
+        }
+    }
+    return true;
+}
 
 constexpr bool mv_valid(const MvLook& k)
 {
@@ -340,6 +430,8 @@ constexpr bool mv_valid(const MvLook& k)
             return false;
     }
     if (k.n_pages > 16 || (k.n_pages && !k.pages) || (k.n_frame && !k.frame))
+        return false;
+    if (k.engine != (k.cam != nullptr) || (k.cam && !mv_cam_ok(*k.cam)))
         return false;
     if (k.close_ms < 0 || k.close_least_ms < 0 || k.close_fill_ms < 0 || k.close_least_ms > k.close_ms ||
         (k.close_ms && k.exact_repeat))

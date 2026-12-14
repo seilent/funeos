@@ -113,6 +113,23 @@ constexpr MvEvent kPosterEvents[] = {
     poster_fill(MvMark::TrackEnd, MvRole::Count, -2000, 2000, MvEvGroup::Over, false),
 };
 
+constexpr MvCamMove kPosterTrackMv[] = {{}};
+constexpr uint8_t kPosterTrackN[] = {1};
+
+constexpr MvCamRow kPosterCamRows[] = {mv_row(MvCut::Pair, 0, 0, 0, kPosterTrackMv, kPosterTrackN)};
+
+constexpr MvCam poster_cam()
+{
+    MvCam c;
+    c.rows = kPosterCamRows;
+    c.n_rows = (uint8_t)std::size(kPosterCamRows);
+    for (uint8_t& r : c.map)
+        r = 0;
+    return c;
+}
+
+constexpr MvCam kPosterCam = poster_cam();
+
 constexpr MvLook poster_look()
 {
     MvLook k;
@@ -137,6 +154,7 @@ constexpr MvLook poster_look()
     k.events = kPosterEvents;
     k.n_events = (uint16_t)std::size(kPosterEvents);
     k.engine = true;
+    k.cam = &kPosterCam;
     k.slots = kMvSlotMax;
     k.credits = kPosterCredits;
     k.gap_ms = 7000;

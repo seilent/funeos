@@ -1,6 +1,7 @@
 #include "mvlook.h"
 
 #include <array>
+#include <initializer_list>
 #include <iterator>
 
 #include "../core/curves.h"
@@ -135,6 +136,55 @@ constexpr MvEvent kGrayEvents[] = {
     {MvEvKind::Fill, MvEvGroup::Over, MvMark::TrackEnd, 0, -1000, 1000, 0, 0, kOne, kGrayBar},
 };
 
+constexpr MvCamMove kGrayVerseMv[] = {{},
+                                      {},
+                                      MvCamMove{}.cut_in(1, kHalf),
+                                      {},
+                                      MvCamMove{}.cut_in(2, mv_fr(0.33)),
+                                      {},
+                                      {},
+                                      MvCamMove{}.cut_in(1, kHalf),
+                                      {},
+                                      {},
+                                      {},
+                                      {},
+                                      {},
+                                      {},
+                                      {},
+                                      {},
+                                      MvCamMove{}.cut_in(3, mv_fr(0.25)),
+                                      {},
+                                      {},
+                                      {}};
+constexpr MvCamMove kGrayChorusMv[] = {{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
+constexpr MvCamMove kGrayBridgeMv[] = {{}, {}, {}, MvCamMove{}.cut_in(4, 0, 0, 1100)};
+constexpr MvCamMove kGrayOutroMv[] = {{}, {}};
+constexpr uint8_t kGrayVerseN[] = {10, 10}, kGrayChorusN[] = {2, 6, 4}, kGrayBridgeN[] = {4}, kGrayOutroN[] = {2};
+
+constexpr MvCamRow kGrayCamRows[] = {
+    mv_row(MvCut::Span, 0, 6400, 0, kGrayVerseMv, kGrayVerseN),
+    mv_row(MvCut::Span, 0, 3200, 1800, kGrayChorusMv, kGrayChorusN),
+    mv_row(MvCut::Span, 0, 6000, 0, kGrayBridgeMv, kGrayBridgeN),
+    mv_row(MvCut::Span, 0, 5000, 0, kGrayOutroMv, kGrayOutroN),
+};
+
+constexpr MvCam gray_cam()
+{
+    MvCam c;
+    c.rows = kGrayCamRows;
+    c.n_rows = (uint8_t)std::size(kGrayCamRows);
+    for (MvRole r : {MvRole::Intro, MvRole::Verse, MvRole::Pre, MvRole::PreEnd, MvRole::Post, MvRole::GapEnd})
+        c.map[(int)r] = 0;
+    for (MvRole r : {MvRole::Chorus, MvRole::Tail})
+        c.map[(int)r] = 1;
+    for (MvRole r : {MvRole::Bridge, MvRole::LastVerse})
+        c.map[(int)r] = 2;
+    c.map[(int)MvRole::Outro] = 3;
+    return c;
+}
+
+constexpr MvCam kGrayCam = gray_cam();
+
 constexpr MvLook grayscale_look()
 {
     MvLook k;
@@ -151,6 +201,7 @@ constexpr MvLook grayscale_look()
     k.events = kGrayEvents;
     k.n_events = (uint16_t)std::size(kGrayEvents);
     k.engine = true;
+    k.cam = &kGrayCam;
     k.slots = 3;
     k.blur_levels = 2;
     k.blur[0] = mv_fr(0.012);

@@ -1,6 +1,7 @@
 #include "mvlook.h"
 
 #include <array>
+#include <initializer_list>
 #include <iterator>
 
 #include "tokens.h"
@@ -229,6 +230,43 @@ constexpr MvSprite kPillarSprites[] = {
     {MvShape::Star, 6, 4, fx_int(8), fx_int(3), 0, 0, 0x262626, 200},
 };
 
+constexpr MvCamMove kPillarVerseMv[] = {{}, MvCamMove{}.steps(kOne), MvCamMove{}.steps(kOne), {}, {}, {}, {}, {}, {},
+                                        {}, {}, {}, {}};
+constexpr MvCamMove kPillarPreMv[] = {{}, {}, {}, {}, {}, {}, {}};
+constexpr MvCamMove kPillarChorusMv[] = {{}, {}, {}};
+constexpr MvCamMove kPillarTailMv[] = {{}, {}};
+constexpr MvCamMove kPillarPostMv[] = {{}};
+constexpr MvCamMove kPillarBridgeMv[] = {{}, {}};
+constexpr uint8_t kPillarVerseN[] = {9, 4}, kPillarPreN[] = {7}, kPillarChorusN[] = {1, 2}, kPillarTailN[] = {1, 1},
+                  kPillarOneN[] = {1}, kPillarBridgeN[] = {2};
+
+constexpr MvCamRow kPillarCamRows[] = {
+    mv_row(MvCut::Line, 0, 9800, 0, kPillarVerseMv, kPillarVerseN),
+    mv_row(MvCut::Line, 0, 5000, 0, kPillarPreMv, kPillarPreN),
+    mv_row(MvCut::Span, 0, 5100, 0, kPillarChorusMv, kPillarChorusN),
+    mv_row(MvCut::Line, 0, 0, 0, kPillarTailMv, kPillarTailN),
+    mv_row(MvCut::Line, 0, 0, 0, kPillarPostMv, kPillarOneN),
+    mv_row(MvCut::Line, 0, 4500, 0, kPillarBridgeMv, kPillarBridgeN),
+};
+
+constexpr MvCam pillar_cam()
+{
+    MvCam c;
+    c.rows = kPillarCamRows;
+    c.n_rows = (uint8_t)std::size(kPillarCamRows);
+    for (MvRole r : {MvRole::Intro, MvRole::Verse, MvRole::GapEnd, MvRole::LastVerse, MvRole::Outro})
+        c.map[(int)r] = 0;
+    for (MvRole r : {MvRole::Pre, MvRole::PreEnd})
+        c.map[(int)r] = 1;
+    c.map[(int)MvRole::Chorus] = 2;
+    c.map[(int)MvRole::Tail] = 3;
+    c.map[(int)MvRole::Post] = 4;
+    c.map[(int)MvRole::Bridge] = 5;
+    return c;
+}
+
+constexpr MvCam kPillarCam = pillar_cam();
+
 constexpr MvLook pillars_look()
 {
     MvLook k;
@@ -258,6 +296,7 @@ constexpr MvLook pillars_look()
     k.sprites = kPillarSprites;
     k.n_sprites = (uint8_t)std::size(kPillarSprites);
     k.engine = true;
+    k.cam = &kPillarCam;
     k.slots = 6;
     k.layers = 1;
     k.blur_levels = 2;

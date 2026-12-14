@@ -1,6 +1,7 @@
 #include "mvlook.h"
 
 #include <array>
+#include <initializer_list>
 #include <iterator>
 
 #include "tokens.h"
@@ -210,6 +211,39 @@ constexpr MvSprite kStageSprites[] = {{MvShape::Disc, 0, 1, mv_fr(25.6), 0, 0, 0
 constexpr MvTone kStageTones[] = {{kStageDeep, false}, {kStageRed, false}, {kStageFrame, false},
                                   {kStageNavy, true}, {kStageIndigo, true}, {kStageDark, true}};
 
+constexpr MvCamMove kStageVerseMv[] = {{}, {}, {}};
+constexpr MvCamMove kStagePreMv[] = {{}};
+constexpr MvCamMove kStageChorusMv[] = {{}, MvCamMove{}.cut_in(4, 0, -450, 200, 1, mv_fr(1.1)), {}, {}, {},
+                                        MvCamMove{}.cut_in(1, kHalf), {}, {}, {}};
+constexpr MvCamMove kStageTailMv[] = {{}};
+constexpr MvCamMove kStageBridgeMv[] = {{}};
+constexpr uint8_t kStageVerseN[] = {3}, kStageOneN[] = {1}, kStageChorusN[] = {9};
+
+constexpr MvCamRow kStageCamRows[] = {
+    mv_row(MvCut::Block, 0, 7800, 0, kStageVerseMv, kStageVerseN),
+    mv_row(MvCut::Line, 0, 3800, 0, kStagePreMv, kStageOneN),
+    mv_row(MvCut::Block, 0, 5100, 0, kStageChorusMv, kStageChorusN),
+    mv_row(MvCut::Line, 0, 0, 0, kStageTailMv, kStageOneN),
+    mv_row(MvCut::Span, 0, 7200, 0, kStageBridgeMv, kStageOneN),
+};
+
+constexpr MvCam stage_cam()
+{
+    MvCam c;
+    c.rows = kStageCamRows;
+    c.n_rows = (uint8_t)std::size(kStageCamRows);
+    for (MvRole r : {MvRole::Intro, MvRole::Verse, MvRole::Post, MvRole::LastVerse, MvRole::Outro})
+        c.map[(int)r] = 0;
+    for (MvRole r : {MvRole::Pre, MvRole::PreEnd, MvRole::GapEnd})
+        c.map[(int)r] = 1;
+    c.map[(int)MvRole::Chorus] = 2;
+    c.map[(int)MvRole::Tail] = 3;
+    c.map[(int)MvRole::Bridge] = 4;
+    return c;
+}
+
+constexpr MvCam kStageCam = stage_cam();
+
 constexpr MvLook stage_look()
 {
     MvLook k;
@@ -244,6 +278,7 @@ constexpr MvLook stage_look()
     k.tones = kStageTones;
     k.n_tones = (uint8_t)std::size(kStageTones);
     k.engine = true;
+    k.cam = &kStageCam;
     k.slots = 4;
     k.gap_ms = 10000;
     k.close_ms = 1500;

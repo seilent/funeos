@@ -250,7 +250,7 @@ public:
         int64_t carded = -1;
         MvRole role = MvRole::Count;
         int run = 0, index = -1, span = -1, part_first = -1, part_last = -1;
-        uint8_t layout = 0, deck = kMvNone, part = 0, parts = 1, piece = 0;
+        uint8_t layout = 0, deck = kMvNone, part = 0, parts = 1, piece = 0, row = kMvNone;
     };
     struct MvCue {
         uint16_t ev = 0;
@@ -320,6 +320,8 @@ public:
         bool to = false, drift = false, steady = false;
         double span = 0, sr = 0, tr = 0;
         int64_t fit = 0;
+        uint8_t row = kMvNone, mv = kMvNone;
+        double step = 0;
     };
     struct MvPhrase {
         uint32_t b = 0, e = 0;

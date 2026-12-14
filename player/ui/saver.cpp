@@ -9773,17 +9773,68 @@ void Saver::mv_deal(MvPlan& p, const Words& w, const std::vector<int32_t>& wide6
     auto opens = [&](int i) {
         return i == p.first || std::binary_search(p.sections.begin(), p.sections.end(), p.lines[(size_t)i].ms);
     };
+    const MvCam* cam = look.cam;
+    auto row_of = [&](int i) -> const fd::MvCamRow* {
+        uint8_t r = p.lines[(size_t)i].row;
+        return cam && r < cam->n_rows ? &cam->rows[r] : nullptr;
+    };
+    auto floor_of = [&](int i) {
+        const fd::MvCamRow* r = row_of(i);
+        return r ? (int64_t)r->least_ms : least;
+    };
+    auto cap_of = [&](int i) {
+        const fd::MvCamRow* r = row_of(i);
+        return r ? r->most_ms ? (int64_t)r->most_ms : INT64_MAX : most;
+    };
+    auto joins = [&](int i) {
+        return cam && cam->rows[cam->map[(int)p.lines[(size_t)i].role]].cut == MvCut::Join;
+    };
     struct Run {
         int a, b, seg;
     };
     std::vector<Run> runs;
+    std::vector<int> heads;
     for (int i = next_of(-1), seg = -1; i < m;) {
         seg += opens(i);
+        const fd::MvCamRow* r = row_of(i);
+        MvCut c = r ? r->cut : MvCut::Pair;
         int e = mv_tail(p.lines, i), j = next_of(e), b = e;
-        bool two = !wide(i) && j < m && !opens(j) && p.lines[(size_t)j].pair < j && !wide(j);
+        if (joins(i) && !runs.empty() && !opens(i)) {
+            runs.back().b = e;
+            i = j;
+            continue;
+        }
+        if (c == MvCut::Block || c == MvCut::Span) {
+            heads.assign(1, i);
+            for (int k = j; k < m && !opens(k) && p.lines[(size_t)k].row == p.lines[(size_t)i].row &&
+                            (c == MvCut::Span || k <= p.lines[(size_t)i].part_last);
+                 k = next_of(mv_tail(p.lines, k))) {
+                heads.push_back(k);
+                b = mv_tail(p.lines, k);
+            }
+            int64_t a0 = p.lines[(size_t)i].ms, len = until(b) - a0, top = cap_of(i);
+            size_t n = std::min(heads.size(), (size_t)std::max<int64_t>(1, (len + top - 1) / top)), from = 0;
+            for (size_t q = 1; q <= n; q++) {
+                size_t to = heads.size();
+                if (q < n) {
+                    int64_t want = a0 + len * (int64_t)q / (int64_t)n;
+                    to = from + 1;
+                    for (size_t k = from + 2; k + (n - q) <= heads.size(); k++)
+                        if (std::abs(p.lines[(size_t)heads[k]].ms - want) <
+                            std::abs(p.lines[(size_t)heads[to]].ms - want))
+                            to = k;
+                }
+                runs.push_back({heads[from], mv_tail(p.lines, heads[to - 1]), seg});
+                from = to;
+            }
+            i = next_of(b);
+            continue;
+        }
+        bool two =
+            c == MvCut::Pair && !wide(i) && j < m && !opens(j) && p.lines[(size_t)j].pair < j && !wide(j);
         if (p.lines[(size_t)i].pair > i) {
             b = p.lines[(size_t)i].pair;
-        } else if (two && until(mv_tail(p.lines, j)) - p.lines[(size_t)i].ms > most) {
+        } else if (two && until(mv_tail(p.lines, j)) - p.lines[(size_t)i].ms > cap_of(i)) {
             runs.push_back({i, e, seg});
             i = j;
             b = mv_tail(p.lines, j);
@@ -9797,14 +9848,14 @@ void Saver::mv_deal(MvPlan& p, const Words& w, const std::vector<int32_t>& wide6
     std::vector<Run> merged;
     for (size_t q = 0; q < runs.size();) {
         size_t r = q;
-        if (span(q, q) < least) {
-            while (r + 1 < runs.size() && runs[r + 1].seg == runs[q].seg && span(q, r + 1) <= most &&
-                   span(q, r) < least)
+        int64_t lo = floor_of(runs[q].a), hi = cap_of(runs[q].a);
+        if (span(q, q) < lo) {
+            while (r + 1 < runs.size() && runs[r + 1].seg == runs[q].seg && span(q, r + 1) <= hi && span(q, r) < lo)
                 r++;
-            if (span(q, r) < least)
+            if (span(q, r) < lo)
                 r = q;
             if (r == q && !merged.empty() && merged.back().seg == runs[q].seg &&
-                until(runs[q].b) - p.lines[(size_t)merged.back().a].ms <= most) {
+                until(runs[q].b) - p.lines[(size_t)merged.back().a].ms <= hi) {
                 merged.back().b = runs[q].b;
                 q++;
                 continue;
@@ -10059,10 +10110,16 @@ void Saver::mv_runs(const Words& w, MvPlan& p)
         at.push_back((int)i);
     }
     std::vector<std::vector<int>> got = mv_roles(in, *p.look);
+    const MvCam* cam = p.look->cam;
+    uint8_t was = kMvNone;
     for (size_t x = 0; x < in.size(); x++) {
         MvLine& l = p.lines[(size_t)at[x]];
+        uint8_t row = cam ? cam->map[(int)in[x].role] : kMvNone;
+        if (cam && cam->rows[row].cut == MvCut::Join && x > 0)
+            row = was;
         if (x > 0 && in[x].sec != in[x - 1].sec)
             p.sections.push_back(l.ms);
+        was = l.row = row;
         l.role = in[x].role;
         l.run = in[x].run;
         l.span = in[x].span;
@@ -10474,6 +10531,7 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w, int
         if (!shots.empty())
             shots.back().end = std::min(shots.back().end, a);
         shots.push_back({a, gap_at >= 0 ? gap_at : b, k, chorus, 0, 0, 0, g / 2, g / 2, (int)j});
+        shots.back().row = l ? l->row : kMvNone;
         if (gap_at >= 0)
             shots.push_back({gap_at, b, outro ? MvScene::Outro : MvScene::Gap, false, 0, 0, 0, g / 2, g / 2, (int)j});
     }
@@ -10495,6 +10553,90 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w, int
         t.kind = t.chorus ? MvScene::Face : MvScene::White;
         t.block = (int)b;
         shots.insert(shots.begin() + (ptrdiff_t)++k, t);
+    }
+    const MvCam* cam = p.look->cam;
+    auto lined = [&](const MvTake& t) {
+        return cam && t.row < cam->n_rows && cam->rows[t.row].n_cycles &&
+               (t.kind == MvScene::White || t.kind == MvScene::Entry || t.kind == MvScene::Half ||
+                t.kind == MvScene::Face);
+    };
+    for (size_t i = 0; i < shots.size(); i++) {
+        int64_t most = lined(shots[i]) ? cam->rows[shots[i].row].reframe_ms : 0, a = shots[i].at,
+                len = shots[i].end - a, n = most > 0 ? (len + most - 1) / most : 1;
+        if (n <= 1)
+            continue;
+        shots[i].end = a + len / n;
+        for (int64_t k = n - 1; k >= 1; k--) {
+            MvTake t = shots[i];
+            t.at = a + len * k / n;
+            t.end = a + len * (k + 1) / n;
+            t.kind = MvScene::White;
+            t.block = -1;
+            shots.insert(shots.begin() + (ptrdiff_t)i + 1, t);
+        }
+        i += (size_t)(n - 1);
+    }
+    std::vector<int> inst(cam ? cam->n_rows : 0, 0);
+    uint8_t on_row = kMvNone;
+    size_t turn = 0;
+    auto take_move = [&](MvTake& t) {
+        const fd::MvCamRow& r = cam->rows[t.row];
+        size_t c = (size_t)std::min(inst[t.row] - 1, r.n_cycles - 1), first = 0;
+        for (size_t x = 0; x < c; x++)
+            first += r.cycle[x];
+        t.mv = (uint8_t)(first + turn++ % r.cycle[c]);
+        t.step = r.moves[t.mv].step / 65536.0;
+    };
+    for (size_t i = 0; i < shots.size(); i++) {
+        if (!lined(shots[i])) {
+            on_row = kMvNone;
+            continue;
+        }
+        if (shots[i].row != on_row || shots[i].kind == MvScene::Entry) {
+            on_row = shots[i].row;
+            inst[on_row]++;
+            turn = 0;
+        }
+        take_move(shots[i]);
+        const fd::MvCamRow& r = cam->rows[on_row];
+        int64_t shortest = r.least_ms ? r.least_ms : std::max<int64_t>(swap, kMvPathMs), from = shots[i].at,
+                stop = shots[i].end;
+        size_t cur = i;
+        for (size_t j = 0; j < p.lines.size(); j++) {
+            const MvLine& l = p.lines[j];
+            if (l.blank || l.piece || l.ms < from || l.ms >= stop)
+                continue;
+            const fd::MvCamMove& mv = r.moves[shots[cur].mv];
+            if (!mv.cuts || (mv.part != kMvAny && l.part != mv.part))
+                continue;
+            int tail = mv_tail(p.lines, (int)j);
+            int64_t end = mv_off_at(p, tail);
+            for (size_t x = (size_t)tail + 1; x < p.lines.size(); x++)
+                if (!p.lines[x].blank) {
+                    end = std::min(end, p.lines[x].ms);
+                    break;
+                }
+            double len = (double)std::max<int64_t>(1, end - l.ms), share = mv.at / 65536.0;
+            int64_t first = l.ms + std::llround(share * len) + mv.at_ms,
+                    apart = mv.every_ms ? mv.every_ms : std::llround((1 - share) * len / mv.cuts);
+            for (int k = 0; k < mv.cuts; k++) {
+                int64_t c = first + apart * k;
+                MvTake& t = shots[cur];
+                if (c >= end || c - t.at < shortest || t.end - c < shortest || (c <= l.ms && l.ms - t.at <= swap))
+                    continue;
+                MvTake o = t;
+                t.end = c;
+                o.at = c;
+                o.kind = MvScene::White;
+                o.block = -1;
+                if (mv.cut_step > 0)
+                    o.step = mv.cut_step / 65536.0;
+                else
+                    take_move(o);
+                shots.insert(shots.begin() + (ptrdiff_t)++cur, o);
+            }
+        }
+        i = cur;
     }
     if (!shots.empty() && shots[0].kind == MvScene::Intro) {
         int64_t a = shots[0].at, len = shots[0].end - a, n = std::max<int64_t>(1, len / lineless);

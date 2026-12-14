@@ -1,5 +1,6 @@
 #include "mvlook.h"
 
+#include <initializer_list>
 #include <iterator>
 
 #include "../core/curves.h"
@@ -266,6 +267,35 @@ constexpr MvEvent kHudEvents[] = {
     {MvEvKind::Fill, MvEvGroup::Over, MvMark::TrackEnd, 0, -1000, 1000, 0, 0, kOne, 0x000000},
 };
 
+constexpr MvCamMove kHudVerseMv[] = {{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
+                                     {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
+constexpr MvCamMove kHudPreMv[] = {{}};
+constexpr MvCamMove kHudChorusMv[] = {{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
+constexpr uint8_t kHudVerseN[] = {11, 14}, kHudPreN[] = {1}, kHudChorusN[] = {1, 6, 4};
+
+constexpr MvCamRow kHudCamRows[] = {
+    mv_row(MvCut::Block, 400, 7600, 2500, kHudVerseMv, kHudVerseN),
+    mv_row(MvCut::Span, 0, 4600, 1500, kHudPreMv, kHudPreN),
+    mv_row(MvCut::Line, 0, 4900, 3700, kHudChorusMv, kHudChorusN),
+};
+
+constexpr MvCam hud_cam()
+{
+    MvCam c;
+    c.rows = kHudCamRows;
+    c.n_rows = (uint8_t)std::size(kHudCamRows);
+    for (MvRole r : {MvRole::Intro, MvRole::Verse, MvRole::Post, MvRole::Bridge, MvRole::LastVerse, MvRole::GapEnd,
+                     MvRole::Outro})
+        c.map[(int)r] = 0;
+    for (MvRole r : {MvRole::Pre, MvRole::PreEnd})
+        c.map[(int)r] = 1;
+    for (MvRole r : {MvRole::Chorus, MvRole::Tail})
+        c.map[(int)r] = 2;
+    return c;
+}
+
+constexpr MvCam kHudCam = hud_cam();
+
 constexpr MvLook hud_look()
 {
     MvLook k;
@@ -288,6 +318,7 @@ constexpr MvLook hud_look()
     k.events = kHudEvents;
     k.n_events = (uint16_t)std::size(kHudEvents);
     k.engine = true;
+    k.cam = &kHudCam;
     k.slots = 4;
     k.key_glyphs = 5;
     k.entry_at_marking = true;

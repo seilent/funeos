@@ -1,5 +1,6 @@
 #include "mvlook.h"
 
+#include <initializer_list>
 #include <iterator>
 
 #include "../core/curves.h"
@@ -105,6 +106,40 @@ constexpr MvEvent kLetterEvents[] = {
     {MvEvKind::Fill, MvEvGroup::Over, MvMark::TrackEnd, 0, -2000, 2000, 0, 0, kOne, 0x000000},
 };
 
+constexpr MvCamMove kLetterVerseMv[] = {{}, MvCamMove{}.steps(mv_fr(1.4)), {}, {}, MvCamMove{}.steps(mv_fr(1.4))};
+constexpr MvCamMove kLetterPreMv[] = {{}, {}, {}, {}, {}};
+constexpr MvCamMove kLetterChorusMv[] = {{}, {}, {}, MvCamMove{}.steps(kOne), {},
+                                         {}, {}, {}, MvCamMove{}.steps(kOne), {},
+                                         {}, {}, MvCamMove{}.steps(mv_fr(1.4)), {}, MvCamMove{}.steps(kOne), {}};
+constexpr MvCamMove kLetterBridgeMv[] = {{}, {}, {}, {}};
+constexpr uint8_t kLetterVerseN[] = {2, 3}, kLetterPreN[] = {2, 2, 1}, kLetterChorusN[] = {5, 5, 6},
+                  kLetterBridgeN[] = {4};
+
+constexpr MvCamRow kLetterCamRows[] = {
+    mv_row(MvCut::Span, 0, 22800, 0, kLetterVerseMv, kLetterVerseN),
+    mv_row(MvCut::Line, 0, 2200, 0, kLetterPreMv, kLetterPreN),
+    mv_row(MvCut::Block, 0, 12000, 0, kLetterChorusMv, kLetterChorusN),
+    mv_row(MvCut::Span, 0, 13800, 0, kLetterBridgeMv, kLetterBridgeN),
+};
+
+constexpr MvCam letter_cam()
+{
+    MvCam c;
+    c.rows = kLetterCamRows;
+    c.n_rows = (uint8_t)std::size(kLetterCamRows);
+    for (MvRole r : {MvRole::Intro, MvRole::Verse, MvRole::Post, MvRole::GapEnd, MvRole::Outro})
+        c.map[(int)r] = 0;
+    for (MvRole r : {MvRole::Pre, MvRole::PreEnd})
+        c.map[(int)r] = 1;
+    for (MvRole r : {MvRole::Chorus, MvRole::Tail})
+        c.map[(int)r] = 2;
+    for (MvRole r : {MvRole::Bridge, MvRole::LastVerse})
+        c.map[(int)r] = 3;
+    return c;
+}
+
+constexpr MvCam kLetterCam = letter_cam();
+
 constexpr MvLook letterbox_look()
 {
     MvLook k;
@@ -122,6 +157,7 @@ constexpr MvLook letterbox_look()
     k.events = kLetterEvents;
     k.n_events = (uint16_t)std::size(kLetterEvents);
     k.engine = true;
+    k.cam = &kLetterCam;
     k.slots = 3;
     k.blur_levels = 2;
     k.blur[0] = mv_fr(0.012);

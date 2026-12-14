@@ -1,6 +1,7 @@
 #include "mvlook.h"
 
 #include <array>
+#include <initializer_list>
 #include <iterator>
 
 #include "../core/curves.h"
@@ -336,6 +337,41 @@ constexpr MvSprite kSoftSprites[] = {
     {MvShape::Arc, 1, 1, mv_fr(8.0), 0, 0, 0, 0xffffff, 256, mv_fr(400)},
 };
 
+constexpr MvCamMove kSoftVerseMv[] = {{}, {}, {}, {}, {}, {}};
+constexpr MvCamMove kSoftPreMv[] = {MvCamMove{}.cut_in(4, mv_fr(0.45), 0, 550), {}, {}, {}, {}, {},
+                                    MvCamMove{}.cut_in(4, mv_fr(0.39), 0, 530), {}, {}, {}, {}, {}};
+constexpr MvCamMove kSoftChorusMv[] = {{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
+constexpr MvCamMove kSoftBridgeMv[] = {{}, {}, {}, {}};
+constexpr MvCamMove kSoftGapEndMv[] = {{}};
+constexpr uint8_t kSoftVerseN[] = {3, 3}, kSoftPreN[] = {6, 6}, kSoftChorusN[] = {4, 4, 4}, kSoftBridgeN[] = {4},
+                  kSoftOneN[] = {1};
+
+constexpr MvCamRow kSoftCamRows[] = {
+    mv_row(MvCut::Block, 0, 12400, 0, kSoftVerseMv, kSoftVerseN),
+    mv_row(MvCut::Line, 400, 0, 0, kSoftPreMv, kSoftPreN),
+    mv_row(MvCut::Block, 0, 7800, 0, kSoftChorusMv, kSoftChorusN),
+    mv_row(MvCut::Block, 0, 8000, 0, kSoftBridgeMv, kSoftBridgeN),
+    mv_row(MvCut::Line, 0, 0, 0, kSoftGapEndMv, kSoftOneN),
+};
+
+constexpr MvCam soft_cam()
+{
+    MvCam c;
+    c.rows = kSoftCamRows;
+    c.n_rows = (uint8_t)std::size(kSoftCamRows);
+    for (MvRole r : {MvRole::Intro, MvRole::Verse, MvRole::Post, MvRole::LastVerse, MvRole::Outro})
+        c.map[(int)r] = 0;
+    for (MvRole r : {MvRole::Pre, MvRole::PreEnd})
+        c.map[(int)r] = 1;
+    for (MvRole r : {MvRole::Chorus, MvRole::Tail})
+        c.map[(int)r] = 2;
+    c.map[(int)MvRole::Bridge] = 3;
+    c.map[(int)MvRole::GapEnd] = 4;
+    return c;
+}
+
+constexpr MvCam kSoftCam = soft_cam();
+
 constexpr MvLook soft_focus_look()
 {
     MvLook k;
@@ -364,6 +400,7 @@ constexpr MvLook soft_focus_look()
     k.hues = kSoftHues;
     k.n_hues = (uint8_t)std::size(kSoftHues);
     k.engine = true;
+    k.cam = &kSoftCam;
     k.slots = 3;
     k.blur_levels = 2;
     k.blur[0] = mv_fr(0.0047);

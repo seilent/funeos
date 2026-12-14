@@ -1,6 +1,7 @@
 #include "mvlook.h"
 
 #include <array>
+#include <initializer_list>
 #include <iterator>
 
 #include "../core/curves.h"
@@ -264,6 +265,41 @@ constexpr MvSprite kHeadSprites[] = {
     {MvShape::Glow, 2, 1, mv_fr(60), mv_fr(3), 0, 0, 0x3050c8, 90},
 };
 
+constexpr MvCamMove kHeadIntroMv[] = {{}};
+constexpr MvCamMove kHeadVerseMv[] = {{}, {}, {}, {}};
+constexpr MvCamMove kHeadPreMv[] = {{}, {}, {}, {}};
+constexpr MvCamMove kHeadChorusMv[] = {{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
+constexpr MvCamMove kHeadBridgeMv[] = {{}, {}, {}, {}, {}, {}, {}};
+constexpr uint8_t kHeadOneN[] = {1}, kHeadVerseN[] = {2, 2}, kHeadPreN[] = {1, 1, 1, 1}, kHeadChorusN[] = {7, 3, 4, 1},
+                  kHeadBridgeN[] = {5, 2};
+
+constexpr MvCamRow kHeadCamRows[] = {
+    mv_row(MvCut::Span, 0, 9200, 0, kHeadIntroMv, kHeadOneN),
+    mv_row(MvCut::Block, 0, 11800, 0, kHeadVerseMv, kHeadVerseN),
+    mv_row(MvCut::Span, 0, 10800, 0, kHeadPreMv, kHeadPreN),
+    mv_row(MvCut::Block, 0, 5500, 0, kHeadChorusMv, kHeadChorusN),
+    MvCamRow{MvCut::Join},
+    mv_row(MvCut::Block, 0, 10900, 0, kHeadBridgeMv, kHeadBridgeN),
+};
+
+constexpr MvCam head_cam()
+{
+    MvCam c;
+    c.rows = kHeadCamRows;
+    c.n_rows = (uint8_t)std::size(kHeadCamRows);
+    c.map[(int)MvRole::Intro] = 0;
+    for (MvRole r : {MvRole::Verse, MvRole::Post, MvRole::GapEnd, MvRole::LastVerse, MvRole::Outro})
+        c.map[(int)r] = 1;
+    for (MvRole r : {MvRole::Pre, MvRole::PreEnd})
+        c.map[(int)r] = 2;
+    c.map[(int)MvRole::Chorus] = 3;
+    c.map[(int)MvRole::Tail] = 4;
+    c.map[(int)MvRole::Bridge] = 5;
+    return c;
+}
+
+constexpr MvCam kHeadCam = head_cam();
+
 constexpr MvLook headline_look()
 {
     MvLook k;
@@ -295,6 +331,7 @@ constexpr MvLook headline_look()
     k.pages = kHeadPages;
     k.n_pages = (uint8_t)std::size(kHeadPages);
     k.engine = true;
+    k.cam = &kHeadCam;
     k.badge = true;
     k.lamp = 1;
     k.slots = 4;

@@ -74,7 +74,7 @@ constexpr int64_t kTeCreep = 50000;
 constexpr int64_t kTePoll = 500000;
 constexpr int64_t kTeAnim = 100000000;
 constexpr int64_t kTeWorkCap = 12000000;
-constexpr int64_t kSampleNs = 20000;
+constexpr int64_t kSampleNs = 50000;
 constexpr int64_t kSpinBound = 30000000;
 constexpr int64_t kSpinWall = 100000000;
 constexpr int64_t kTeTMin = 16300000, kTeTMax = 17000000;

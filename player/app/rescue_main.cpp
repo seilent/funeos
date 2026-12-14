@@ -39,7 +39,10 @@ bool open_fonts(Fonts& fonts)
 {
     std::string dir = env("FUNEOS_FONTS", "/usr/share/funeos/fonts");
     std::string fall = env("FUNEOS_FALLBACK_DIR", "/usr/resource/fonts");
-    return fonts.open(dir, {fall + "/default.otf", fall + "/Korean.ttf"}, ranged_faces(dir));
+    if (!fonts.open(dir, {fall + "/default.otf", fall + "/Korean.ttf"}, ranged_faces(dir)))
+        return false;
+    fonts.set_text_runs(env("FUNEOS_TEXT_RUNS", "1") == "1");
+    return true;
 }
 
 int usage()
@@ -434,7 +437,10 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
             c.paged = rescue_list_line((int)items.size(), list_at);
             line = fw_line(fw, c);
         } else {
-            for (const char* n : {"v1-20261114-101500.tar", "v1-20261101-213000.tar"}) {
+            std::vector<const char*> names = {"v1-20261114-101500.tar", "v1-20261101-213000.tar"};
+            if (tail == "scripts")
+                names = {"v1-גיבוי.tar", "v1-نسخة.tar", "v1-สำรอง.tar"};
+            for (const char* n : names) {
                 RecoveryPage::Row r = rescue_page_row(*rescue_row("restoretar"));
                 r.id = "backuptar";
                 r.title = backup_name(n);

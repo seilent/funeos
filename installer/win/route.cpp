@@ -137,6 +137,7 @@ Page ask_page(Ask a)
 {
     switch (a) {
     case Ask::Erase:
+    case Ask::EraseFirst:
         return Page::Erase;
     case Ask::Restore:
     case Ask::Relock:
@@ -157,21 +158,25 @@ Page ask_page(Ask a)
 
 Page answer_page(Ask a, const Journal& j, const std::string& want)
 {
-    if (a == Ask::Erase) {
-        if (a30_run(j, want))
-            return a30_bound(j) ? Page::Writing : Page::Download;
+    if (a == Ask::EraseFirst)
+        return Page::Download;
+    if (a == Ask::Erase)
         return dx160_run(j, want) ? Page::Writing : Page::Unlock;
-    }
     return a == Ask::Restore || a == Ask::Relock ? Page::Restoring : Page::Count;
 }
 
-bool ask_on_page(Ask a) { return a == Ask::Erase || a == Ask::Restore || a == Ask::Relock; }
+bool ask_on_page(Ask a)
+{
+    return a == Ask::Erase || a == Ask::EraseFirst || a == Ask::Restore || a == Ask::Relock;
+}
 
 const char* ask_words(Ask a)
 {
     switch (a) {
     case Ask::Erase:
         return "Select Next to erase and go on, or Cancel to stop.";
+    case Ask::EraseFirst:
+        return "Select Next to go on, or Cancel to stop.";
     case Ask::NoInternal:
         return "Select OK to go on, or Cancel to choose again.";
     case Ask::NoParts:

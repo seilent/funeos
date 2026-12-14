@@ -37,7 +37,20 @@ enum class DxPut;
 constexpr uint64_t kSpaceMs = 5000, kSpaceSpare = 1ull << 30, kDX160WindowMs = 60000;
 constexpr int kBatteryMin = 30;
 
-enum class Ask { Erase, NoInternal, NoParts, Unreadable, Restore, Relock, Battery, Finish, Unit, LastUnit, OwnSet };
+enum class Ask {
+    Erase,
+    EraseFirst,
+    NoInternal,
+    NoParts,
+    Unreadable,
+    Restore,
+    Relock,
+    Battery,
+    Finish,
+    Unit,
+    LastUnit,
+    OwnSet
+};
 
 const char* part_set_name(PartSet p);
 bool part_set_parse(const std::string& s, PartSet& p);

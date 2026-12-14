@@ -2771,9 +2771,10 @@ bool Flow::space_gate(uint64_t need, bool& read, std::string& why)
         return true;
     if (flow_board() != Board::A30)
         show(Gate::Space, {gb(need), folder_, gb(have), io_.ui.other_folder(false)});
+    else if (bound_)
+        why = fill(kA30Space, {gb(need), folder_, gb(have), io_.ui.other_folder(true)});
     else if (!lost())
-        present(Gate::Space,
-                fill(bound_ ? kA30Space : kA30SpaceFirst, {gb(need), folder_, gb(have), io_.ui.other_folder(false)}));
+        present(Gate::Space, fill(kA30SpaceFirst, {gb(need), folder_, gb(have), io_.ui.other_folder(false)}));
     return false;
 }
 

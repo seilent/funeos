@@ -162,7 +162,6 @@ extern const char* const kA30SaveDenied;
 extern const char* const kA30OtherFolder;
 extern const char* const kA30Space;
 extern const char* const kA30Copying;
-extern const char* const kA30EraseAgain;
 extern const char* const kA30BackupDone;
 extern const char* const kA30BackupKept;
 extern const char* const kA30Unconfirmed;

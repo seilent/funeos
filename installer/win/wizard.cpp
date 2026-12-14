@@ -1431,7 +1431,7 @@ bool shot_state(const std::string& name)
         {"download-open", Page::Writing, Gate::Wait, fill(kA30Reading, {"12", "26"}), kA30LetGo},
         {"download-driver", Page::Download, Gate::Driver, kDriverDownload, ""},
         {"writing", Page::Writing, Gate::Wait, fill(kA30Writing, {"420", "861"}), ""},
-        {"a30-erase", Page::Erase, Gate::None, std::string(kA30EraseAsk) + " " + ask_words(Ask::Erase), ""},
+        {"a30-erase", Page::Erase, Gate::None, std::string(kA30EraseAsk) + " " + ask_words(Ask::EraseFirst), ""},
         {"a30-restore", Page::Confirm, Gate::None, fill(kA30RestoreOther, {kShotFolder}), ""},
         {"a30-done", Page::Done, Gate::None, fill(kA30StartedSony, {a30_set}),
          std::string(kA30StateSony) + "\n" + folder, true},

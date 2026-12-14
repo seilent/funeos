@@ -1421,7 +1421,7 @@ bool Flow::a30_pre(Step& w)
         }
     }
     if (install && !finish && !asked(j_, "erase")) {
-        if (!io_.ui.ask(Ask::Erase, kA30EraseAsk)) {
+        if (!io_.ui.ask(Ask::EraseFirst, kA30EraseAsk)) {
             w = cancelled();
             return false;
         }
@@ -1655,23 +1655,11 @@ Flow::Step Flow::a30_session(Mtk& m)
     }
     std::vector<std::string> parts = save_parts(set, update);
     uint64_t need = save_need(set, parts);
-    for (bool read = false; !space_gate(need, read, why);) {
-        if (!read)
-            return told(Outcome::Stopped, "folder",
-                        fill(kA30RoomFirst, {folder_, why, upper_first(io_.ui.other_folder(true))}), state_name());
-        if (lost())
-            return reconnect();
-        if (io_.ui.cancelled())
-            return cancelled();
-        nap(kSpaceMs);
-    }
-    if (install && !asked(pending_, "erase")) {
-        std::string ser = j_.get("nvp_serial"), tail = key_.substr(key_.size() - 4);
-        if (!io_.ui.ask(Ask::Erase, fill(kA30EraseAgain, {tail, ser == "unread" ? "not read" : ser})))
-            return cancelled();
-        if (!j_.add("asked", "erase"))
-            return journal_failed();
-    }
+    bool read = false;
+    if (!space_gate(need, read, why))
+        return told(Outcome::Stopped, "folder",
+                    read ? why : fill(kA30RoomFirst, {folder_, why, upper_first(io_.ui.other_folder(true))}),
+                    state_name());
     std::string sub = utc_stamp(io_.clock.unix_s()), dir = path_join(folder_, sub);
     if (file_exists(dir))
         return told(Outcome::Stopped, "folder", fill(kA30SaveFailed, {dir, io_.ui.other_folder(true)}), state_name());
@@ -2293,6 +2281,8 @@ bool Flow::a30_mode(bool wrote, Step& w)
 bool Flow::a30_confirmed(Step& w)
 {
     std::vector<std::string> want = {"battery"};
+    if (kind_ == "a30-install")
+        want.push_back("erase");
     if (kind_ == "a30-restore")
         want.push_back("restore");
     if (kind_ == "a30-restore" && other_set_)
@@ -2303,6 +2293,7 @@ bool Flow::a30_confirmed(Step& w)
         io_.log.line("this run's journal holds no asked " + a + " line");
         w = told(Outcome::Stopped, "unconfirmed",
                  fill(kA30Unconfirmed, {a == "battery"   ? "the battery level"
+                                        : a == "erase"   ? "the erase"
                                         : a == "restore" ? "the restore"
                                                          : "the other player's backup"}),
                  state_name());

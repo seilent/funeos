@@ -193,8 +193,8 @@ const char* const kA30BatteryAsk = "Is the player's battery at {0} % or more?";
 const char* const kA30BatteryDark =
     "Charge the player on a USB charger first: the installer needs its battery at {0} % or more. Is it charged?";
 const char* const kA30Charge = "Charge the player, then run the installer again.";
-const char* const kA30EraseAsk = "Installing funeOS erases the player's internal storage, music included. Copy your "
-                                 "own files off it first: the installer copies none of them.";
+const char* const kA30EraseAsk = "Installing funeOS over Sony's firmware erases the player's internal storage, music "
+                                 "included. Copy your files off the player first. Updating funeOS keeps them.";
 const char* const kA30RestoreAsk =
     "Sony's firmware comes back. If the internal storage holds funeOS's data, it is erased, music included.";
 const char* const kA30RestoreOther = "The backup in {0} is from another player. Its Sony firmware goes on this "
@@ -273,11 +273,8 @@ const char* const kA30SaveDenied =
     "player. {1}.";
 const char* const kA30OtherFolder = "{0} holds the backup of another player. Nothing was written. {1}.";
 const char* const kA30Space =
-    "The backup needs {0} GB free on {1} (now {2} GB). Free space on that drive and the backup starts, or {3}.";
+    "The backup needs {0} GB free on {1} (now {2} GB). Nothing was written. Free space on that drive, or {3}.";
 const char* const kA30Copying = "Backing up the player's firmware: {0} of {1} MB. Keep the cable in.";
-const char* const kA30EraseAgain = "Check that this is the player to install on: storage ID ending {0}, Sony serial "
-                                   "number {1}. Installing funeOS erases its internal storage, music included. The "
-                                   "installer copies none of your files.";
 const char* const kA30BackupDone = "The backup is in {0}. Nothing was written to the player.";
 const char* const kA30BackupKept =
     "The player reads the same as the backup in {0}, which stays as it is. Nothing was written to the player.";

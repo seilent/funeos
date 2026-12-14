@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <chrono>
 #include <climits>
+#include <cmath>
 #include <condition_variable>
 #include <csignal>
 #include <cstdio>
@@ -2778,12 +2779,26 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
                        line.run, line.span);
         for (const auto& [k, ev] : Saver::mv_events(*pl))
             printf("funeos: mvclip event %c %lld\n", k, (long long)ev);
-        for (const Saver::MvTake& s : shots)
+        for (const Saver::MvTake& s : shots) {
+            double lo = 1e9, hi = 0, turn = 0;
+            for (int64_t u = s.at; u < s.end; u += 50) {
+                Saver::MvPose ps = Saver::mv_pose(*pl, shots, u);
+                lo = std::min(lo, ps.scale / 65536.0);
+                hi = std::max(hi, ps.scale / 65536.0);
+                turn = std::max(turn, std::abs(ps.roll / 65536.0));
+            }
+            double c = std::cos(turn * M_PI / 180), n = std::sin(turn * M_PI / 180),
+                   cover = std::max(kPortraitW * c + kPortraitH * n, kPortraitW * n + kPortraitH * c) / Saver::mv_h();
             printf("funeos: mvclip shot %lld %lld %s chorus %d move %d dir %d sign %d stop %.1f %.1f scale %.4f"
-                   " fell %d card %lld least %lld tall %d\n",
+                   " fell %d card %lld least %lld tall %d row %d cam %d zoom %.2f drift %.2f %.2f range %.4f %.4f"
+                   " roll %.2f fill %.4f tilt %.2f %.2f from %.4f exit %.4f %.2f\n",
                    (long long)s.at, (long long)s.end, kinds[(int)s.kind], (int)s.chorus, s.move, s.dir, s.sign, s.sx,
                    s.sy, Saver::mv_pose(*pl, shots, s.at).scale / 65536.0, (int)s.fell, (long long)s.card,
-                   (long long)s.least, s.tall);
+                   (long long)s.least, s.tall, s.row == kMvNone ? -1 : (int)s.row, s.mv == kMvNone ? -1 : (int)s.mv,
+                   (std::exp(s.go.rate * 1000) - 1) * 100, -s.go.vx * 1000 / kPortraitW * 100,
+                   -s.go.vy * 1000 / kPortraitH * 100, lo, hi, turn, cover, -s.go.tx / kPortraitW * 100,
+                   -s.go.ty / kPortraitH * 100, s.go.from, s.go.oz, -s.go.oy / kPortraitH * 100);
+        }
         printf("funeos: mvclip %zu shots in %lld ms, %.1f a minute\n", shots.size(), (long long)pl->end,
                (double)shots.size() * 60000 / (double)std::max<int64_t>(1, pl->end));
     }

@@ -453,11 +453,31 @@ constexpr MvSprite kManuSprites[] = {
 };
 
 constexpr MvCamMove kManuIntroMv[] = {{}};
-constexpr MvCamMove kManuVerseMv[] = {{}, {}};
-constexpr MvCamMove kManuPreMv[] = {{}, {}, {}, {}, {}};
-constexpr MvCamMove kManuChorusMv[] = {{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-constexpr MvCamMove kManuBridgeMv[] = {{}, {}, {}, {}};
-constexpr MvCamMove kManuLastMv[] = {{}};
+constexpr MvCamMove kManuVerseMv[] = {MvCamMove{}.on(MvBase::Tight).zooms(mv_fr(-1.5)),
+                                      MvCamMove{}.on(MvBase::Tight).drifts(0, mv_fr(-1.6))};
+constexpr MvCamMove kManuPreMv[] = {MvCamMove{}.zooms(mv_fr(0.8)), MvCamMove{}.drifts(0, mv_fr(1.8)),
+                                    MvCamMove{}.settles(mv_fr(1.25), 300), MvCamMove{}.settles(mv_fr(1.12), 700),
+                                    MvCamMove{}.zooms(mv_fr(2.5))};
+constexpr MvCamMove kManuChorusMv[] = {MvCamMove{}.zooms(mv_fr(-1.2)).rolls(mv_fr(-6)),
+                                       MvCamMove{}.zooms(mv_fr(-1.7)),
+                                       MvCamMove{}.drifts(0, mv_fr(2.3)).zooms(mv_fr(1.5)),
+                                       MvCamMove{}.settles(mv_fr(1.08), 450).rolls(mv_fr(-6)),
+                                       {},
+                                       MvCamMove{}.zooms(mv_fr(-0.4)),
+                                       MvCamMove{}.settles(mv_fr(1.07), 400).zooms(mv_fr(-1.4)).rolls(mv_fr(-6)),
+                                       MvCamMove{}.zooms(mv_fr(-2.0)),
+                                       MvCamMove{}.drifts(0, mv_fr(2.2)),
+                                       MvCamMove{}.settles(mv_fr(1.12), 500).rolls(mv_fr(-6)),
+                                       MvCamMove{}.settles(mv_fr(1.07), 400).zooms(mv_fr(-1.4)).rolls(mv_fr(-6)),
+                                       MvCamMove{}.zooms(mv_fr(-1.7)),
+                                       MvCamMove{}.drifts(0, mv_fr(2.2)).zooms(mv_fr(1.5)),
+                                       MvCamMove{}.settles(mv_fr(1.08), 400).rolls(mv_fr(-6)),
+                                       {},
+                                       MvCamMove{}.zooms(mv_fr(-0.3))};
+constexpr MvCamMove kManuBridgeMv[] = {MvCamMove{}.zooms(mv_fr(-1.5)), MvCamMove{}.on(MvBase::Tight).zooms(mv_fr(-1.5)),
+                                       MvCamMove{}.on(MvBase::Tight).drifts(0, mv_fr(-1.6)),
+                                       MvCamMove{}.zooms(mv_fr(-1.5))};
+constexpr MvCamMove kManuLastMv[] = {MvCamMove{}.zooms(mv_fr(-1.7))};
 constexpr uint8_t kManuOneN[] = {1}, kManuVerseN[] = {2}, kManuPreN[] = {5}, kManuChorusN[] = {6, 4, 6},
                   kManuBridgeN[] = {4};
 

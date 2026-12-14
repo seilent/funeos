@@ -136,29 +136,42 @@ constexpr MvEvent kGrayEvents[] = {
     {MvEvKind::Fill, MvEvGroup::Over, MvMark::TrackEnd, 0, -1000, 1000, 0, 0, kOne, kGrayBar},
 };
 
-constexpr MvCamMove kGrayVerseMv[] = {{},
-                                      {},
-                                      MvCamMove{}.cut_in(1, kHalf),
-                                      {},
+constexpr MvCamMove kGrayVerseMv[] = {MvCamMove{}.zooms(mv_fr(0.6)),
+                                      MvCamMove{}.zooms(mv_fr(2.7)),
+                                      MvCamMove{}.zooms(mv_fr(-1.0)).cut_in(1, kHalf),
+                                      MvCamMove{}.zooms(mv_fr(-1.0)),
                                       MvCamMove{}.cut_in(2, mv_fr(0.33)),
                                       {},
                                       {},
-                                      MvCamMove{}.cut_in(1, kHalf),
+                                      MvCamMove{}.zooms(mv_fr(-4.0)).cut_in(1, kHalf),
                                       {},
+                                      MvCamMove{}.zooms(mv_fr(1.0)),
                                       {},
+                                      MvCamMove{}.settles(mv_fr(0.96), 300),
+                                      MvCamMove{}.zooms(mv_fr(-0.9)),
                                       {},
-                                      {},
-                                      {},
-                                      {},
-                                      {},
-                                      {},
-                                      MvCamMove{}.cut_in(3, mv_fr(0.25)),
+                                      MvCamMove{}.zooms(mv_fr(-0.9)),
+                                      MvCamMove{}.drifts(mv_fr(0.5), 0),
+                                      MvCamMove{}.zooms(mv_fr(-0.9)).cut_in(3, mv_fr(0.25)),
                                       {},
                                       {},
                                       {}};
-constexpr MvCamMove kGrayChorusMv[] = {{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-constexpr MvCamMove kGrayBridgeMv[] = {{}, {}, {}, MvCamMove{}.cut_in(4, 0, 0, 1100)};
-constexpr MvCamMove kGrayOutroMv[] = {{}, {}};
+constexpr MvCamMove kGrayChorusMv[] = {MvCamMove{}.settles(mv_fr(1.37), 500).leans_main(-tok::mvRoll),
+                                       MvCamMove{}.settles(mv_fr(1.1), 1000),
+                                       {},
+                                       {},
+                                       MvCamMove{}.settles(mv_fr(1.55), 400),
+                                       {},
+                                       MvCamMove{}.settles(mv_fr(0.85), 400),
+                                       MvCamMove{}.drifts(0, mv_fr(2)),
+                                       MvCamMove{}.settles(mv_fr(1.6), 500).leans_main(-tok::mvRoll),
+                                       MvCamMove{}.drifts(mv_fr(30), 0).zooms(mv_fr(20)),
+                                       MvCamMove{}.settles(mv_fr(1.15), 800),
+                                       MvCamMove{}.drifts(0, mv_fr(-8))};
+constexpr MvCamMove kGrayBridgeMv[] = {{}, MvCamMove{}.drifts(0, mv_fr(-9)), {}, MvCamMove{}.cut_in(4, 0, 0, 1100)};
+constexpr MvCamMove kGrayOutroMv[] = {
+    MvCamMove{}.on(MvBase::Fill).settles(mv_fr(1.36), 430).tilts(mv_fr(-20), 0, 400).leans(mv_fr(4.0), 150).first(),
+    MvCamMove{}.on(MvBase::Fill)};
 constexpr uint8_t kGrayVerseN[] = {10, 10}, kGrayChorusN[] = {2, 6, 4}, kGrayBridgeN[] = {4}, kGrayOutroN[] = {2};
 
 constexpr MvCamRow kGrayCamRows[] = {

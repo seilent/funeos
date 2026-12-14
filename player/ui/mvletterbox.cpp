@@ -4,6 +4,7 @@
 #include <iterator>
 
 #include "../core/curves.h"
+#include "tokens.h"
 
 namespace fd {
 
@@ -106,12 +107,36 @@ constexpr MvEvent kLetterEvents[] = {
     {MvEvKind::Fill, MvEvGroup::Over, MvMark::TrackEnd, 0, -2000, 2000, 0, 0, kOne, 0x000000},
 };
 
-constexpr MvCamMove kLetterVerseMv[] = {{}, MvCamMove{}.steps(mv_fr(1.4)), {}, {}, MvCamMove{}.steps(mv_fr(1.4))};
-constexpr MvCamMove kLetterPreMv[] = {{}, {}, {}, {}, {}};
-constexpr MvCamMove kLetterChorusMv[] = {{}, {}, {}, MvCamMove{}.steps(kOne), {},
-                                         {}, {}, {}, MvCamMove{}.steps(kOne), {},
-                                         {}, {}, MvCamMove{}.steps(mv_fr(1.4)), {}, MvCamMove{}.steps(kOne), {}};
-constexpr MvCamMove kLetterBridgeMv[] = {{}, {}, {}, {}};
+constexpr MvCamMove kLetterTilt = MvCamMove{}.on(MvBase::Tight).tilts(0, mv_fr(80), 120);
+constexpr MvCamMove kLetterVerseMv[] = {MvCamMove{}.zooms(mv_fr(0.1)),
+                                        MvCamMove{}.steps(mv_fr(1.4)).settles(mv_fr(0.92), 200).zooms(mv_fr(0.5)),
+                                        MvCamMove{}.drifts(0, mv_fr(-4.5)).exits(1500, 0, mv_fr(-20)),
+                                        MvCamMove{}.settles(mv_fr(1.02), 300),
+                                        MvCamMove{}.steps(mv_fr(1.4)).settles(mv_fr(0.92), 300)};
+constexpr MvCamMove kLetterPreMv[] = {
+    MvCamMove{}.on(MvBase::Tight).tilts(0, mv_fr(30), 270).drifts(0, mv_fr(5)).exits(270, 0, mv_fr(30)),
+    {},
+    MvCamMove{}.on(MvBase::Tight).tilts(0, mv_fr(22), 200).drifts(0, mv_fr(7)).exits(500, 0, mv_fr(30)),
+    {},
+    {}};
+constexpr MvCamMove kLetterChorusMv[] = {{},
+                                         {},
+                                         kLetterTilt,
+                                         MvCamMove{}.steps(kOne),
+                                         MvCamMove{}.settles(mv_fr(1.13), 250),
+                                         {},
+                                         {},
+                                         kLetterTilt,
+                                         MvCamMove{}.steps(kOne),
+                                         MvCamMove{}.settles(mv_fr(1.12), 150),
+                                         {},
+                                         {},
+                                         MvCamMove{}.steps(mv_fr(1.4)),
+                                         kLetterTilt,
+                                         MvCamMove{}.steps(kOne),
+                                         MvCamMove{}.settles(mv_fr(1.10), 170)};
+constexpr MvCamMove kLetterBridgeMv[] = {MvCamMove{}.zooms(mv_fr(-0.2)), MvCamMove{}.settles(mv_fr(1.2), 400),
+                                         MvCamMove{}.settles(mv_fr(0.75), 300), {}};
 constexpr uint8_t kLetterVerseN[] = {2, 3}, kLetterPreN[] = {2, 2, 1}, kLetterChorusN[] = {5, 5, 6},
                   kLetterBridgeN[] = {4};
 

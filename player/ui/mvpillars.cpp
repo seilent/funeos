@@ -230,13 +230,32 @@ constexpr MvSprite kPillarSprites[] = {
     {MvShape::Star, 6, 4, fx_int(8), fx_int(3), 0, 0, 0x262626, 200},
 };
 
-constexpr MvCamMove kPillarVerseMv[] = {{}, MvCamMove{}.steps(kOne), MvCamMove{}.steps(kOne), {}, {}, {}, {}, {}, {},
-                                        {}, {}, {}, {}};
-constexpr MvCamMove kPillarPreMv[] = {{}, {}, {}, {}, {}, {}, {}};
-constexpr MvCamMove kPillarChorusMv[] = {{}, {}, {}};
-constexpr MvCamMove kPillarTailMv[] = {{}, {}};
+constexpr MvCamMove kPillarVerseMv[] = {MvCamMove{}.first(),
+                                        MvCamMove{}.steps(kOne).first(),
+                                        MvCamMove{}.steps(kOne).first(),
+                                        MvCamMove{}.settles(mv_fr(0.78), 500).exits(700, mv_fr(0.90)),
+                                        {},
+                                        MvCamMove{}.zooms(mv_fr(9)).exits(500, mv_fr(1.15)),
+                                        MvCamMove{}.settles(mv_fr(0.80), 500),
+                                        {},
+                                        MvCamMove{}.tilts(0, mv_fr(8), 300).exits(900, mv_fr(0.92)),
+                                        MvCamMove{}.zooms(mv_fr(1.0)),
+                                        MvCamMove{}.zooms(mv_fr(4.5)),
+                                        {},
+                                        {}};
+constexpr MvCamMove kPillarPreMv[] = {MvCamMove{}.zooms(mv_fr(3.0)).exits(500, mv_fr(1.6)),
+                                      MvCamMove{}.zooms(mv_fr(-0.5)).exits(1000, mv_fr(0.9)),
+                                      MvCamMove{}.zooms(mv_fr(7.0)),
+                                      MvCamMove{}.zooms(mv_fr(12)),
+                                      MvCamMove{}.settles(mv_fr(1.1), 500).exits(600, mv_fr(1.07)),
+                                      MvCamMove{}.tilts(0, mv_fr(50), 250).settles(mv_fr(0.741), 250),
+                                      {}};
+constexpr MvCamMove kPillarChorusMv[] = {MvCamMove{}.zooms(mv_fr(1.3)).exits(1100, mv_fr(1.2)),
+                                         MvCamMove{}.zooms(mv_fr(5)),
+                                         MvCamMove{}.zooms(mv_fr(1.3)).exits(1100, mv_fr(1.2))};
+constexpr MvCamMove kPillarTailMv[] = {MvCamMove{}.settles(mv_fr(0.741), 450), MvCamMove{}.settles(mv_fr(0.741), 600)};
 constexpr MvCamMove kPillarPostMv[] = {{}};
-constexpr MvCamMove kPillarBridgeMv[] = {{}, {}};
+constexpr MvCamMove kPillarBridgeMv[] = {{}, MvCamMove{}.zooms(mv_fr(-2.5))};
 constexpr uint8_t kPillarVerseN[] = {9, 4}, kPillarPreN[] = {7}, kPillarChorusN[] = {1, 2}, kPillarTailN[] = {1, 1},
                   kPillarOneN[] = {1}, kPillarBridgeN[] = {2};
 

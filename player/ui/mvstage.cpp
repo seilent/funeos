@@ -211,10 +211,20 @@ constexpr MvSprite kStageSprites[] = {{MvShape::Disc, 0, 1, mv_fr(25.6), 0, 0, 0
 constexpr MvTone kStageTones[] = {{kStageDeep, false}, {kStageRed, false}, {kStageFrame, false},
                                   {kStageNavy, true}, {kStageIndigo, true}, {kStageDark, true}};
 
-constexpr MvCamMove kStageVerseMv[] = {{}, {}, {}};
+constexpr MvHold kStageHold = {1500, 1200, 1800};
+constexpr MvCamMove kStageVerseMv[] = {MvCamMove{}.drifts(0, mv_fr(0.5)).zooms(mv_fr(0.3)),
+                                       MvCamMove{}.drifts(0, mv_fr(0.8)).zooms(mv_fr(0.1)),
+                                       MvCamMove{}.drifts(0, mv_fr(0.5))};
 constexpr MvCamMove kStagePreMv[] = {{}};
-constexpr MvCamMove kStageChorusMv[] = {{}, MvCamMove{}.cut_in(4, 0, -450, 200, 1, mv_fr(1.1)), {}, {}, {},
-                                        MvCamMove{}.cut_in(1, kHalf), {}, {}, {}};
+constexpr MvCamMove kStageChorusMv[] = {MvCamMove{}.settles(mv_fr(1.61), 150).leans(mv_fr(8.3), 500),
+                                        MvCamMove{}.zooms(mv_fr(1.5)).cut_in(4, 0, -450, 200, 1, mv_fr(1.1)),
+                                        MvCamMove{}.settles(mv_fr(1.61), 150).leans(mv_fr(-7), 200),
+                                        MvCamMove{}.tilts(0, mv_fr(30), 300).settles(mv_fr(0.81), 1450),
+                                        {},
+                                        MvCamMove{}.tilts(0, mv_fr(-50), 100).cut_in(1, kHalf),
+                                        MvCamMove{}.tilts(mv_fr(-47), 0, 150),
+                                        MvCamMove{}.settles(mv_fr(1.61), 600).zooms(mv_fr(-1.5)),
+                                        MvCamMove{}.settles(mv_fr(1.61), 400)};
 constexpr MvCamMove kStageTailMv[] = {{}};
 constexpr MvCamMove kStageBridgeMv[] = {{}};
 constexpr uint8_t kStageVerseN[] = {3}, kStageOneN[] = {1}, kStageChorusN[] = {9};
@@ -239,6 +249,7 @@ constexpr MvCam stage_cam()
     c.map[(int)MvRole::Chorus] = 2;
     c.map[(int)MvRole::Tail] = 3;
     c.map[(int)MvRole::Bridge] = 4;
+    c.hold = &kStageHold;
     return c;
 }
 
@@ -281,9 +292,6 @@ constexpr MvLook stage_look()
     k.cam = &kStageCam;
     k.slots = 4;
     k.gap_ms = 10000;
-    k.close_ms = 1500;
-    k.close_least_ms = 1200;
-    k.close_fill_ms = 1800;
     k.pre_span_ms = 8000;
     k.pre_end = true;
     k.pre_end_glyphs = 4;

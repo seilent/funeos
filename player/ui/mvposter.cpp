@@ -125,6 +125,7 @@ constexpr MvCam poster_cam()
     c.n_rows = (uint8_t)std::size(kPosterCamRows);
     for (uint8_t& r : c.map)
         r = 0;
+    c.track = true;
     return c;
 }
 

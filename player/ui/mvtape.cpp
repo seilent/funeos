@@ -309,11 +309,19 @@ constexpr MvPage tape_span(MvPageSpan span, int32_t lead_ms)
 
 constexpr MvPage kTapePages[] = {tape_span(MvPageSpan::Intro, 0), tape_span(MvPageSpan::Outro, kTapeBlack)};
 
-constexpr MvCamMove kTapeIntroMv[] = {{}, {}};
-constexpr MvCamMove kTapeVerseMv[] = {{}, {}, {}, {}};
-constexpr MvCamMove kTapePreMv[] = {{}, {}, {}, {}, MvCamMove{}.steps(mv_fr(0.89)), MvCamMove{}.steps(mv_fr(0.89)),
-                                    MvCamMove{}.steps(mv_fr(0.89))};
-constexpr MvCamMove kTapeChorusMv[] = {{}};
+constexpr MvCamMove kTapeIntroMv[] = {{}, MvCamMove{}.drifts(mv_fr(-1.4), 0).zooms(mv_fr(-0.3))};
+constexpr MvCamMove kTapeVerseMv[] = {MvCamMove{}.on(MvBase::Tight).drifts(0, mv_fr(-2.0)),
+                                      MvCamMove{}.on(MvBase::Tight).zooms(mv_fr(-0.1)),
+                                      MvCamMove{}.on(MvBase::Tight).drifts(mv_fr(0.3), 0).zooms(mv_fr(-0.2)),
+                                      MvCamMove{}.on(MvBase::Tight).drifts(mv_fr(0.2), 0).zooms(mv_fr(-0.1))};
+constexpr MvCamMove kTapePreMv[] = {MvCamMove{}.on(MvBase::Tight).drifts(0, mv_fr(-1.3)).zooms(mv_fr(-0.2)),
+                                    MvCamMove{}.on(MvBase::Tight).drifts(0, mv_fr(-1.3)).zooms(mv_fr(-0.2)),
+                                    MvCamMove{}.on(MvBase::Tight).drifts(mv_fr(0.4), mv_fr(-1.1)),
+                                    MvCamMove{}.on(MvBase::Tight).zooms(mv_fr(-1.6)),
+                                    MvCamMove{}.steps(mv_fr(0.89)).zooms(mv_fr(-1.6)),
+                                    MvCamMove{}.steps(mv_fr(0.89)).zooms(mv_fr(-0.7)),
+                                    MvCamMove{}.steps(mv_fr(0.89)).zooms(mv_fr(-0.7))};
+constexpr MvCamMove kTapeChorusMv[] = {MvCamMove{}.on(MvBase::Fill)};
 constexpr MvCamMove kTapeOutroMv[] = {{}};
 constexpr uint8_t kTapeOneN[] = {1}, kTapeIntroN[] = {2}, kTapeVerseN[] = {2, 2}, kTapePreN[] = {3, 4};
 

@@ -265,11 +265,36 @@ constexpr MvSprite kHeadSprites[] = {
     {MvShape::Glow, 2, 1, mv_fr(60), mv_fr(3), 0, 0, 0x3050c8, 90},
 };
 
-constexpr MvCamMove kHeadIntroMv[] = {{}};
-constexpr MvCamMove kHeadVerseMv[] = {{}, {}, {}, {}};
-constexpr MvCamMove kHeadPreMv[] = {{}, {}, {}, {}};
-constexpr MvCamMove kHeadChorusMv[] = {{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-constexpr MvCamMove kHeadBridgeMv[] = {{}, {}, {}, {}, {}, {}, {}};
+constexpr MvCamMove kHeadIntroMv[] = {MvCamMove{}.zooms(mv_fr(-1.3))};
+constexpr MvCamMove kHeadVerseMv[] = {MvCamMove{}.drifts(mv_fr(-0.9), 0),
+                                      MvCamMove{}.drifts(mv_fr(-1.2), 0).zooms(mv_fr(-1.2)),
+                                      MvCamMove{}.drifts(mv_fr(-1.3), 0).zooms(mv_fr(-1.3)),
+                                      MvCamMove{}.drifts(mv_fr(-0.8), 0).zooms(mv_fr(-0.3))};
+constexpr MvCamMove kHeadPreMv[] = {MvCamMove{}.zooms(mv_fr(-3.0)), MvCamMove{}.zooms(mv_fr(-2.8)),
+                                    MvCamMove{}.zooms(mv_fr(-1.8)), MvCamMove{}.zooms(mv_fr(-0.9))};
+constexpr MvCamMove kHeadChorusMv[] = {
+    {},
+    MvCamMove{}.settles(mv_fr(1.31), 450).tilts(mv_fr(-10), 0, 300),
+    MvCamMove{}.settles(mv_fr(1.31), 450).tilts(mv_fr(10), 0, 300),
+    MvCamMove{}.settles(mv_fr(1.31), 450).exits(700, mv_fr(1.1)),
+    MvCamMove{}.settles(mv_fr(0.87), 450),
+    MvCamMove{}.settles(mv_fr(1.31), 450).exits(700, mv_fr(1.1)),
+    MvCamMove{}.settles(mv_fr(1.31), 450),
+    {},
+    MvCamMove{}.settles(mv_fr(1.2), 250).tilts(mv_fr(-10), 0, 300),
+    MvCamMove{}.settles(mv_fr(1.4), 300).tilts(mv_fr(12), 0, 300),
+    MvCamMove{}.settles(mv_fr(1.2), 300).tilts(mv_fr(-15), 0, 300).leans(mv_fr(1.4), 150),
+    MvCamMove{}.settles(mv_fr(1.15), 300).tilts(mv_fr(9), 0, 300),
+    MvCamMove{}.settles(mv_fr(1.31), 450).exits(700, mv_fr(1.05)),
+    MvCamMove{}.settles(mv_fr(1.31), 450),
+    MvCamMove{}.settles(mv_fr(1.3), 450).leans(mv_fr(7.6), 300)};
+constexpr MvCamMove kHeadBridgeMv[] = {{},
+                                       MvCamMove{}.zooms(mv_fr(-1.9)),
+                                       MvCamMove{}.tilts(mv_fr(10), 0, 300),
+                                       MvCamMove{}.drifts(mv_fr(-2.0), 0).zooms(mv_fr(-2.0)),
+                                       MvCamMove{}.settles(mv_fr(1.09), 300),
+                                       MvCamMove{}.drifts(mv_fr(1.0), 0).zooms(mv_fr(-2.0)),
+                                       MvCamMove{}.drifts(mv_fr(-1.1), 0).zooms(mv_fr(-0.9))};
 constexpr uint8_t kHeadOneN[] = {1}, kHeadVerseN[] = {2, 2}, kHeadPreN[] = {1, 1, 1, 1}, kHeadChorusN[] = {7, 3, 4, 1},
                   kHeadBridgeN[] = {5, 2};
 

@@ -267,10 +267,44 @@ constexpr MvEvent kHudEvents[] = {
     {MvEvKind::Fill, MvEvGroup::Over, MvMark::TrackEnd, 0, -1000, 1000, 0, 0, kOne, 0x000000},
 };
 
-constexpr MvCamMove kHudVerseMv[] = {{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {},
-                                     {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
+constexpr MvCamMove kHudTight = MvCamMove{}.on(MvBase::Tight);
+constexpr MvCamMove kHudVerseMv[] = {MvCamMove{}.drifts(mv_fr(1.6), 0).zooms(mv_fr(1.1)),
+                                     kHudTight,
+                                     {},
+                                     {},
+                                     {},
+                                     {},
+                                     kHudTight,
+                                     MvCamMove{}.drifts(mv_fr(-2), 0),
+                                     MvCamMove{}.settles(mv_fr(1.33), 1300),
+                                     {},
+                                     kHudTight,
+                                     MvCamMove{}.drifts(mv_fr(2.8), 0),
+                                     kHudTight,
+                                     {},
+                                     {},
+                                     {},
+                                     kHudTight,
+                                     {},
+                                     MvCamMove{}.settles(mv_fr(1.41), 1250),
+                                     {},
+                                     kHudTight,
+                                     {},
+                                     MvCamMove{}.tilts(0, mv_fr(-10), 250),
+                                     {},
+                                     MvCamMove{}.settles(mv_fr(1.33), 700)};
 constexpr MvCamMove kHudPreMv[] = {{}};
-constexpr MvCamMove kHudChorusMv[] = {{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
+constexpr MvCamMove kHudChorusMv[] = {{},
+                                      {},
+                                      {},
+                                      {},
+                                      {},
+                                      kHudTight.zooms(mv_fr(-2.7)),
+                                      kHudTight.zooms(mv_fr(-2.7)),
+                                      {},
+                                      {},
+                                      MvCamMove{}.settles(mv_fr(1.35), 1000),
+                                      kHudTight};
 constexpr uint8_t kHudVerseN[] = {11, 14}, kHudPreN[] = {1}, kHudChorusN[] = {1, 6, 4};
 
 constexpr MvCamRow kHudCamRows[] = {

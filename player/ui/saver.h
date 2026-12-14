@@ -246,7 +246,7 @@ public:
         Rect home, mirror;
         MvKind kind = MvKind::Small;
         bool chorus = false, entry = false, gap = false, blank = true, cut = false, half = false, shot = false,
-             bare = false;
+             bare = false, hard = false;
         int64_t carded = -1;
         MvRole role = MvRole::Count;
         int run = 0, index = -1, span = -1, part_first = -1, part_last = -1;
@@ -305,6 +305,11 @@ public:
         int found = 0;
     };
     enum class MvScene : uint8_t { Intro, White, Entry, Half, Gap, Outro, Floor, Face };
+    struct MvGo {
+        double z = 0, from = 1, tau = 0, rate = 0, vx = 0, vy = 0, tx = 0, ty = 0, ttau = 0, roll = 0, lean = 0,
+               ltau = 0, out = 0, oz = 1, oy = 0, px = 0, py = 0;
+        bool main = false;
+    };
     struct MvTake {
         int64_t at = 0, end = 0;
         MvScene kind = MvScene::White;
@@ -321,7 +326,9 @@ public:
         double span = 0, sr = 0, tr = 0;
         int64_t fit = 0;
         uint8_t row = kMvNone, mv = kMvNone;
+        bool close = false;
         double step = 0;
+        MvGo go;
     };
     struct MvPhrase {
         uint32_t b = 0, e = 0;

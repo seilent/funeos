@@ -6,6 +6,7 @@
 
 #include "../core/fx.h"
 #include "../gfx/font.h"
+#include "tokens.h"
 
 namespace fd {
 
@@ -226,12 +227,95 @@ struct MvSpanRole {
 };
 
 enum class MvCut : uint8_t { Pair, Line, Block, Span, Join };
+enum class MvBase : uint8_t { Rest, Tight, Fill };
+
+struct MvHold {
+    int32_t ms = 0, least_ms = 0, fill_ms = 0;
+};
 
 struct MvCamMove {
     fx step = 0;
     uint8_t cuts = 0, part = kMvAny;
     fx at = 0, cut_step = 0;
     int32_t at_ms = 0, every_ms = 0;
+    MvBase base = MvBase::Rest;
+    fx zoom = 0, from = 0, x = 0, y = 0, tilt_x = 0, tilt_y = 0, roll = 0, lean = 0, out_zoom = 0, out_y = 0;
+    int32_t tau_ms = 0, tilt_ms = 0, lean_ms = 0, out_ms = 0;
+    bool face = false, lean_main = false, once = false;
+    constexpr MvCamMove on(MvBase b) const
+    {
+        MvCamMove m = *this;
+        m.base = b;
+        return m;
+    }
+    constexpr MvCamMove zooms(fx rate) const
+    {
+        MvCamMove m = *this;
+        m.zoom = rate;
+        return m;
+    }
+    constexpr MvCamMove drifts(fx dx, fx dy) const
+    {
+        MvCamMove m = *this;
+        m.x = dx;
+        m.y = dy;
+        return m;
+    }
+    constexpr MvCamMove settles(fx start, int32_t tau) const
+    {
+        MvCamMove m = *this;
+        m.from = start;
+        m.tau_ms = tau;
+        return m;
+    }
+    constexpr MvCamMove tilts(fx dx, fx dy, int32_t tau) const
+    {
+        MvCamMove m = *this;
+        m.tilt_x = dx;
+        m.tilt_y = dy;
+        m.tilt_ms = tau;
+        return m;
+    }
+    constexpr MvCamMove faces() const
+    {
+        MvCamMove m = *this;
+        m.face = true;
+        return m;
+    }
+    constexpr MvCamMove rolls(fx deg) const
+    {
+        MvCamMove m = *this;
+        m.roll = deg;
+        return m;
+    }
+    constexpr MvCamMove leans(fx deg, int32_t tau) const
+    {
+        MvCamMove m = *this;
+        m.lean = deg;
+        m.lean_ms = tau;
+        return m;
+    }
+    constexpr MvCamMove leans_main(fx deg) const
+    {
+        MvCamMove m = *this;
+        m.lean = deg;
+        m.lean_main = true;
+        return m;
+    }
+    constexpr MvCamMove exits(int32_t ms, fx to, fx dy = 0) const
+    {
+        MvCamMove m = *this;
+        m.out_ms = ms;
+        m.out_zoom = to;
+        m.out_y = dy;
+        return m;
+    }
+    constexpr MvCamMove first() const
+    {
+        MvCamMove m = *this;
+        m.once = true;
+        return m;
+    }
     constexpr MvCamMove steps(fx by) const
     {
         MvCamMove m = *this;
@@ -283,7 +367,39 @@ struct MvCam {
     uint8_t n_rows = 0;
     uint8_t map[(int)MvRole::Count] = {kMvNone, kMvNone, kMvNone, kMvNone, kMvNone, kMvNone,
                                        kMvNone, kMvNone, kMvNone, kMvNone, kMvNone};
+    bool track = false;
+    const MvHold* hold = nullptr;
 };
+
+constexpr bool mv_cam_valid(const MvCam& c, fx rest, fx reframe, fx roll)
+{
+    if (c.hold && (c.hold->least_ms <= 0 || c.hold->least_ms > c.hold->ms || c.hold->fill_ms < 0))
+        return false;
+    double z = rest / 65536.0, tight = z * (reframe / 65536.0), eps = 1e-3;
+    auto inside = [&](double s) { return s >= 1 - eps && s <= tight + eps; };
+    for (uint8_t i = 0; i < c.n_rows; i++)
+        for (uint8_t j = 0; j < c.rows[i].n_moves; j++) {
+            const MvCamMove& m = c.rows[i].moves[j];
+            double base = m.base == MvBase::Tight ? tight : m.base == MvBase::Fill ? 1 : z,
+                   deg = roll / 65536.0 + eps, l = m.lean / 65536.0, r = m.roll / 65536.0;
+            if (m.from < 0 || m.tau_ms < 0 || m.tilt_ms < 0 || m.lean_ms < 0 || m.out_ms < 0 || m.out_zoom < 0 ||
+                (m.from && !m.tau_ms) || ((m.tilt_x || m.tilt_y) && !m.tilt_ms) ||
+                (m.lean && !m.lean_main && !m.lean_ms) || (m.lean_ms && !m.lean) || (m.lean_main && !m.lean) ||
+                ((m.out_zoom || m.out_y) && !m.out_ms) || (m.out_ms && !m.out_zoom && !m.out_y))
+                return false;
+            if ((r < 0 ? -r : r) + (l < 0 ? -l : l) > deg || (m.face && (m.from || m.zoom || m.roll || m.lean)))
+                return false;
+            if ((m.step && !inside(z * (m.step / 65536.0))) || (m.cut_step && !inside(z * (m.cut_step / 65536.0))))
+                return false;
+            if (!m.step && m.from && (m.base == MvBase::Tight || !inside(base * (m.from / 65536.0))))
+                return false;
+            if (!m.step && m.out_zoom && !inside(base * (m.out_zoom / 65536.0)))
+                return false;
+            if (m.base == MvBase::Fill && (m.zoom < 0 || (m.out_zoom && m.out_zoom < kOne)))
+                return false;
+        }
+    return true;
+}
 
 struct MvLook {
     MvStyle style = MvStyle::Classic;
@@ -312,7 +428,7 @@ struct MvLook {
     bool end_at_marking = false, twin_entry = false;
     MvSpanRole span_roles[4] = {};
     int32_t intro_gap_ms = 0, pre_span_ms = 0, post_span_ms = 0;
-    int32_t call_ms = 2500, gap_ms = 0, close_ms = 0, close_least_ms = 0, close_fill_ms = 0;
+    int32_t call_ms = 2500, gap_ms = 0;
     bool gap_read = false;
     const MvPage* pages = nullptr;
     uint8_t n_pages = 0;
@@ -351,6 +467,8 @@ constexpr bool mv_cam_ok(const MvCam& c)
     return true;
 }
 
+constexpr bool mv_holds(const MvLook& k) { return k.cam && k.cam->hold; }
+
 constexpr bool mv_valid(const MvLook& k)
 {
     auto id = [&k](uint8_t i) { return i == kMvNone || i < k.n_layouts; };
@@ -381,7 +499,7 @@ constexpr bool mv_valid(const MvLook& k)
                            (ky == kMvTop ? q.stop > q.ay : q.stop < q.ay)))
                 return false;
         }
-        if (l.box.pad < 0 || l.win_dy <= -kHalf || l.win_dy >= kHalf || (l.rules && k.close_ms))
+        if (l.box.pad < 0 || l.win_dy <= -kHalf || l.win_dy >= kHalf || (l.rules && mv_holds(k)))
             return false;
         if (l.box_fade && (l.form == MvForm::Row || l.form == MvForm::Block || l.form == MvForm::Card) &&
             l.offset_em <= 0 && !l.fade && !l.wipe && !l.n_keys)
@@ -433,8 +551,9 @@ constexpr bool mv_valid(const MvLook& k)
         return false;
     if (k.engine != (k.cam != nullptr) || (k.cam && !mv_cam_ok(*k.cam)))
         return false;
-    if (k.close_ms < 0 || k.close_least_ms < 0 || k.close_fill_ms < 0 || k.close_least_ms > k.close_ms ||
-        (k.close_ms && k.exact_repeat))
+    if (k.cam && !mv_cam_valid(*k.cam, tok::mvZoom, tok::mvReframe, tok::mvRoll))
+        return false;
+    if (mv_holds(k) && k.exact_repeat)
         return false;
     for (uint8_t i = 0; i < k.n_pages; i++) {
         const MvPage& g = k.pages[i];

@@ -337,11 +337,38 @@ constexpr MvSprite kSoftSprites[] = {
     {MvShape::Arc, 1, 1, mv_fr(8.0), 0, 0, 0, 0xffffff, 256, mv_fr(400)},
 };
 
-constexpr MvCamMove kSoftVerseMv[] = {{}, {}, {}, {}, {}, {}};
-constexpr MvCamMove kSoftPreMv[] = {MvCamMove{}.cut_in(4, mv_fr(0.45), 0, 550), {}, {}, {}, {}, {},
-                                    MvCamMove{}.cut_in(4, mv_fr(0.39), 0, 530), {}, {}, {}, {}, {}};
-constexpr MvCamMove kSoftChorusMv[] = {{}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}, {}};
-constexpr MvCamMove kSoftBridgeMv[] = {{}, {}, {}, {}};
+constexpr MvCamMove kSoftVerseMv[] = {MvCamMove{}.drifts(mv_fr(-1.0), 0).zooms(mv_fr(-0.5)),
+                                      MvCamMove{}.drifts(mv_fr(-0.8), 0).zooms(mv_fr(0.5)),
+                                      MvCamMove{}.settles(mv_fr(0.8), 300).drifts(0, mv_fr(-7)),
+                                      MvCamMove{}.drifts(mv_fr(0.8), 0),
+                                      MvCamMove{}.zooms(mv_fr(1.5)),
+                                      MvCamMove{}.drifts(mv_fr(-5.0), 0).zooms(mv_fr(1.5))};
+constexpr MvCamMove kSoftPreMv[] = {MvCamMove{}.cut_in(4, mv_fr(0.45), 0, 550),
+                                    MvCamMove{}.on(MvBase::Tight).tilts(mv_fr(-6), 0, 150),
+                                    MvCamMove{}.on(MvBase::Tight).tilts(0, mv_fr(14), 150),
+                                    MvCamMove{}.on(MvBase::Tight).tilts(0, mv_fr(-12), 150),
+                                    MvCamMove{}.on(MvBase::Tight).tilts(mv_fr(-4), 0, 150),
+                                    {},
+                                    MvCamMove{}.cut_in(4, mv_fr(0.39), 0, 530),
+                                    MvCamMove{}.on(MvBase::Tight).tilts(mv_fr(-6), 0, 150),
+                                    MvCamMove{}.on(MvBase::Tight).tilts(0, mv_fr(14), 150),
+                                    MvCamMove{}.on(MvBase::Tight).tilts(0, mv_fr(-12), 150),
+                                    MvCamMove{}.on(MvBase::Tight).tilts(mv_fr(-4), 0, 150),
+                                    {}};
+constexpr MvCamMove kSoftChorusMv[] = {MvCamMove{}.settles(mv_fr(1.57), 1700).leans(mv_fr(-8.3), 1500),
+                                       MvCamMove{}.faces(),
+                                       MvCamMove{}.settles(mv_fr(1.44), 2000),
+                                       MvCamMove{}.faces(),
+                                       MvCamMove{}.settles(mv_fr(1.5), 1400).leans(mv_fr(7.8), 1900),
+                                       MvCamMove{}.faces(),
+                                       MvCamMove{}.settles(mv_fr(1.34), 1200),
+                                       MvCamMove{}.faces(),
+                                       MvCamMove{}.settles(mv_fr(1.28), 800).leans(mv_fr(-5.5), 900),
+                                       MvCamMove{}.on(MvBase::Tight).tilts(0, mv_fr(35), 1500),
+                                       MvCamMove{}.settles(mv_fr(1.4), 1700),
+                                       MvCamMove{}.on(MvBase::Tight).tilts(0, mv_fr(40), 1000)};
+constexpr MvCamMove kSoftBridgeMv[] = {MvCamMove{}.tilts(0, mv_fr(12), 1500), MvCamMove{}.tilts(0, mv_fr(19), 2000),
+                                       MvCamMove{}.tilts(0, mv_fr(21), 2500), MvCamMove{}.tilts(0, mv_fr(27), 1500)};
 constexpr MvCamMove kSoftGapEndMv[] = {{}};
 constexpr uint8_t kSoftVerseN[] = {3, 3}, kSoftPreN[] = {6, 6}, kSoftChorusN[] = {4, 4, 4}, kSoftBridgeN[] = {4},
                   kSoftOneN[] = {1};

@@ -20,7 +20,7 @@
 
 namespace {
 
-constexpr int64_t kSampleUs = 20;
+constexpr int64_t kSampleUs = 50;
 constexpr int64_t kSeedTUs = 16580;
 constexpr int64_t kSeedDUs = 8450;
 constexpr int kRows = fd::board::kScreenW;

@@ -250,6 +250,8 @@ const char* link_err_text(uint8_t code)
         return "off";
     case e::ownLyrics:
         return "song's own lyrics";
+    case e::offline:
+        return "offline";
     default:
         return "error";
     }

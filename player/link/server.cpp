@@ -1084,6 +1084,8 @@ void LinkServer::answers(int64_t now)
                 svc_answer(a);
             } else if (a.type == proto::msg::PHONE_ART) {
                 phone_art_done(a, now);
+            } else if (a.type == proto::msg::UPD_WANT) {
+                want_answer(a);
             } else {
                 if (a.kind == LinkAnswer::Closed && p->gen == phone_gen_)
                     phone_quiet_ = true;
@@ -1101,8 +1103,16 @@ void LinkServer::answers(int64_t now)
             svc_answer(a);
         else if (a.type == proto::msg::PHONE_ART)
             phone_art_done(a, now);
+        else if (a.type == proto::msg::UPD_WANT)
+            want_answer(a);
         else
             app_.link_ask_done(a, now);
+    }
+    if (want_.gen && !peer(want_.gen)) {
+        LinkAnswer a;
+        a.type = proto::msg::UPD_WANT;
+        a.kind = LinkAnswer::Closed;
+        want_end(a);
     }
 }
 
@@ -1166,6 +1176,8 @@ void LinkServer::command(LinkCommand& c, int64_t now)
         return rx_ask(*p, c, now);
     if (c.type >= m::UPD_BEGIN && c.type <= m::UPD_ABORT)
         return update(*p, c, now);
+    if (c.type == m::UPD_WANT_FAIL)
+        return want_fail(*p, c);
     if (c.type >= m::PKG_BEGIN && c.type <= m::PKG_END)
         return pkg_cmd(*p, c, now);
     if (c.type >= m::APP_BEGIN && c.type <= m::APP_STATE)
@@ -3497,6 +3509,8 @@ uint64_t link_features(bool art, bool writer)
              1ull << f::srcMade | 1ull << f::lyricsExact;
     if (board::kUpdateKind == board::UpdateKind::None || (board::kUpdateKind == board::UpdateKind::NwRec && !writer))
         m &= ~(1ull << f::update | 1ull << f::updSig);
+    if (art && writer)
+        m |= 1ull << f::updWant;
     if (books_on())
         m |= 1ull << f::books;
     if (board::kPlayerPkg)

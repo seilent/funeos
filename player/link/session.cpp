@@ -81,6 +81,9 @@ int group_of(uint8_t type)
     case m::UPD_END:
     case m::UPD_ABORT:
         return proto::feature::update;
+    case m::UPD_WANT:
+    case m::UPD_WANT_FAIL:
+        return proto::feature::updWant;
     case m::SVC_LOGIN:
     case m::SVC_LOGIN_END:
     case m::SVC_PKCE:

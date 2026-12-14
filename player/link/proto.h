@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "45"},
+    {"minor", "46"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -145,8 +145,9 @@ inline constexpr Code kErrs[] = {
     {"badSignature", 15},
     {"off", 16},
     {"ownLyrics", 17},
+    {"offline", 18},
 };
-inline constexpr int kErrCount = 17;
+inline constexpr int kErrCount = 18;
 
 inline constexpr Code kFeatures[] = {
     {"settings", 0},
@@ -210,8 +211,9 @@ inline constexpr Code kFeatures[] = {
     {"srcMade", 60},
     {"playWhole", 61},
     {"lyricsExact", 62},
+    {"updWant", 63},
 };
-inline constexpr int kFeatureCount = 61;
+inline constexpr int kFeatureCount = 62;
 
 inline constexpr EnumValue kEnums[] = {
     {"SOURCE", 0, "local"},
@@ -520,6 +522,8 @@ inline constexpr Msg kMsgs[] = {
     {"LIB_INDEX", 0x6d, "app", "req"},
     {"WEB_REMOTE", 0x6e, "dev", "push"},
     {"UPD_NOTICE", 0x6f, "app", "req"},
+    {"UPD_WANT", 0x70, "dev", "req"},
+    {"UPD_WANT_FAIL", 0x71, "app", "push"},
     {"PKG_BEGIN", 0x7b, "app", "req"},
     {"PKG_DATA", 0x7c, "app", "push"},
     {"PKG_END", 0x7d, "app", "req"},
@@ -527,7 +531,7 @@ inline constexpr Msg kMsgs[] = {
     {"LRC_DOC", 0x7f, "app", "req"},
     {"FETCH_SKIP", 0x80, "app", "req"},
 };
-inline constexpr int kMsgCount = 95;
+inline constexpr int kMsgCount = 97;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -1149,6 +1153,12 @@ inline constexpr Tag kTags[] = {
     {"UPD_NOTICE", 2, "notes", "str", Kind::Str, false},
     {"UPD_NOTICE", 3, "player", "str", Kind::Str, true},
     {"UPD_NOTICE.reply", 1, "due", "bool", Kind::Bool, false},
+    {"UPD_WANT", 1, "version", "str", Kind::Str, false},
+    {"UPD_WANT", 2, "seq", "u32", Kind::U32, false},
+    {"UPD_WANT", 3, "hash", "str", Kind::Str, false},
+    {"UPD_WANT_FAIL", 1, "version", "str", Kind::Str, false},
+    {"UPD_WANT_FAIL", 2, "seq", "u32", Kind::U32, false},
+    {"UPD_WANT_FAIL", 3, "code", "u8", Kind::U8, false},
     {"PKG_BEGIN", 1, "board", "str", Kind::Str, false},
     {"PKG_BEGIN", 2, "size", "u32", Kind::U32, false},
     {"PKG_BEGIN", 3, "sha", "bytes", Kind::Bytes, false},
@@ -1369,12 +1379,12 @@ inline constexpr Tag kTags[] = {
     {"SkipRec", 6, "req", "u64", Kind::U64, false},
     {"SkipRec", 7, "ageS", "u32", Kind::U32, false},
 };
-inline constexpr int kTagCount = 838;
+inline constexpr int kTagCount = 844;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 45;
+inline constexpr int64_t minor = 46;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1474,6 +1484,7 @@ inline constexpr uint8_t noCard = 14;
 inline constexpr uint8_t badSignature = 15;
 inline constexpr uint8_t off = 16;
 inline constexpr uint8_t ownLyrics = 17;
+inline constexpr uint8_t offline = 18;
 }
 
 namespace feature {
@@ -1538,6 +1549,7 @@ inline constexpr int pkgGo = 59;
 inline constexpr int srcMade = 60;
 inline constexpr int playWhole = 61;
 inline constexpr int lyricsExact = 62;
+inline constexpr int updWant = 63;
 }
 
 namespace msg {
@@ -1630,6 +1642,8 @@ inline constexpr uint8_t CARD_PLAN = 0x6c;
 inline constexpr uint8_t LIB_INDEX = 0x6d;
 inline constexpr uint8_t WEB_REMOTE = 0x6e;
 inline constexpr uint8_t UPD_NOTICE = 0x6f;
+inline constexpr uint8_t UPD_WANT = 0x70;
+inline constexpr uint8_t UPD_WANT_FAIL = 0x71;
 inline constexpr uint8_t PKG_BEGIN = 0x7b;
 inline constexpr uint8_t PKG_DATA = 0x7c;
 inline constexpr uint8_t PKG_END = 0x7d;
@@ -2813,6 +2827,16 @@ inline constexpr uint8_t player = 3;
 }
 namespace UPD_NOTICE_reply {
 inline constexpr uint8_t due = 1;
+}
+namespace UPD_WANT {
+inline constexpr uint8_t version = 1;
+inline constexpr uint8_t seq = 2;
+inline constexpr uint8_t hash = 3;
+}
+namespace UPD_WANT_FAIL {
+inline constexpr uint8_t version = 1;
+inline constexpr uint8_t seq = 2;
+inline constexpr uint8_t code = 3;
 }
 namespace PKG_BEGIN {
 inline constexpr uint8_t board = 1;

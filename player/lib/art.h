@@ -324,7 +324,7 @@ struct UpdDone {
     uint32_t id = 0, offset = 0, seq = 0;
     UpdCode code = UpdCode::Ok;
     bool pkg = false, go = false, copy = false;
-    std::string word, pin_version, name, sha, version;
+    std::string word, pin_version, name, sha, version, statement;
 };
 
 constexpr int64_t kUpdStaleS = 7 * 86400;

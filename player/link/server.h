@@ -363,6 +363,8 @@ public:
     bool ask_open() const { return ask_gen_ != 0; }
     bool art_block(uint8_t cmd, const std::string& name, const std::string& mbid, uint32_t crc, int64_t now);
     bool art_pick(const std::string& name, const std::string& mbid, int64_t now);
+    bool upd_want(const std::string& version, uint32_t seq, const std::string& hash, int64_t now);
+    void upd_want_drop() { want_clear(); }
     void hello(LinkHello& reply, uint64_t app_features) override;
     void command(LinkCommand& c, int64_t now) override;
     void lyrics_offset_set(uint64_t id);
@@ -428,8 +430,8 @@ private:
         std::string device;
         LinkClass cls = LinkClass::bt;
         uint32_t gen = 0, push = 0;
-        bool refused = false, hello = false, upd = false, pkg = false, phone = false, token_said_del = false,
-             token_said_scrob = false, token_said_pl = false;
+        bool refused = false, hello = false, upd = false, upd_go = false, pkg = false, phone = false,
+             token_said_del = false, token_said_scrob = false, token_said_pl = false;
         int64_t hello_at = -1, frame_at = -1;
         int fd = -1, events = -1;
         bool ready = false, copy_wait = false, copy_owed = false;
@@ -573,6 +575,11 @@ private:
     void update_done(UpdDone& d, int64_t now);
     void pkg_cmd(Peer& p, LinkCommand& c, int64_t now);
     void pkg_done(UpdDone& d, int64_t now);
+    void want_answer(const LinkAnswer& a);
+    void want_fail(const Peer& p, const LinkCommand& c);
+    void want_end(const LinkAnswer& a);
+    void want_refused(uint32_t gen, uint8_t code);
+    void want_clear();
     void svc_keys(Peer& p, LinkCommand& c, int64_t now);
     void scrob_auth(Peer& p, LinkCommand& c, int64_t now);
     void scrob_poll(int64_t now);
@@ -877,6 +884,11 @@ private:
     uint32_t req_ = 0, push_ = 0, ask_gen_ = 0;
     uint16_t ask_seq_ = 0;
     uint8_t ask_type_ = 0;
+    struct Want {
+        uint32_t gen = 0, seq = 0;
+        std::string version, hash;
+    };
+    Want want_;
     std::vector<std::unique_ptr<Peer>> peers_;
     Peer* ticking_ = nullptr;
     int ep_ = -1;

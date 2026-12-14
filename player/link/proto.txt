@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 45
+const minor 46
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -99,6 +99,7 @@ err noCard 14
 err badSignature 15
 err off 16
 err ownLyrics 17
+err offline 18
 feature settings 0
 feature eq 1
 feature library 2
@@ -160,6 +161,7 @@ feature pkgGo 59
 feature srcMade 60
 feature playWhole 61
 feature lyricsExact 62
+feature updWant 63
 enum SOURCE 0 local
 enum SOURCE 1 phone
 enum SOURCE 2 phoneFile
@@ -1081,6 +1083,14 @@ tag UPD_NOTICE 1 sig bytes one
 tag UPD_NOTICE 2 notes str one
 tag UPD_NOTICE 3 player str list
 tag UPD_NOTICE.reply 1 due bool one
+msg UPD_WANT 0x70 dev req
+tag UPD_WANT 1 version str one
+tag UPD_WANT 2 seq u32 one
+tag UPD_WANT 3 hash str one
+msg UPD_WANT_FAIL 0x71 app push
+tag UPD_WANT_FAIL 1 version str one
+tag UPD_WANT_FAIL 2 seq u32 one
+tag UPD_WANT_FAIL 3 code u8 one
 msg PKG_BEGIN 0x7b app req
 tag PKG_BEGIN 1 board str one
 tag PKG_BEGIN 2 size u32 one

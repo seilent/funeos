@@ -20183,6 +20183,14 @@ void App::link_ask_done(const LinkAnswer& a, int64_t now)
     toast_.show(now, text, art_ask_.name);
 }
 
+void App::link_want_end(const LinkAnswer& a, const std::string& version)
+{
+    const char* why = a.kind == LinkAnswer::Timeout  ? "no answer"
+                      : a.kind == LinkAnswer::Closed ? "phone gone"
+                                                     : link_err_text(a.code);
+    fprintf(stderr, "funeos: fune %s not sent from the phone: %s\n", version.c_str(), why);
+}
+
 bool App::list_sheet(const Playlist* pl, SheetTarget& t)
 {
     if (!pl)

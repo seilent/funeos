@@ -717,6 +717,7 @@ public:
     void link_update_ready(int64_t now, bool package, const std::string& name, const std::string& sha,
                            const std::string& version, uint32_t seq, bool go = false);
     void link_ask_done(const LinkAnswer& a, int64_t now);
+    void link_want_end(const LinkAnswer& a, const std::string& version);
     void set_bt_sending(bool sending);
     void set_bt_holding(bool holding) { bt_holding_ = holding; }
     void set_bt_headset(const std::string& device);

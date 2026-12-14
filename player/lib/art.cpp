@@ -3840,6 +3840,11 @@ void ArtService::upd_job(UpdJob& j)
                 upd_.bad.clear();
             }
         }
+        if (d.code == UpdCode::Ok) {
+            d.version = upd_.st.version;
+            d.seq = upd_.st.seq;
+            d.statement = statement_hash(upd_.sig);
+        }
         upd_.active = false;
     }
     std::lock_guard<std::mutex> l(mu_);

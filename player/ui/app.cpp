@@ -28588,6 +28588,7 @@ void App::tick_at(int64_t now)
             style_switch(now);
     if (!style_on()) {
         page_rest(now);
+        nav_warm(now);
         np_under_warm();
         qp_page_tick();
         if (rest_draws(now) && rest_change(top(), now)) {
@@ -44467,6 +44468,7 @@ void App::draw_move(int64_t at, Presenter& p)
         if (nav_on() && !mv_.np) {
             Canvas c(p.draw_target());
             nav_drawn_ = nav_glyphs(at, 0);
+            nav_band_shown_ = 0;
             nav_.draw(c, glyphs_, nav_drawn_, 256);
         }
         bool kept = keep > 0 && mv_.head_seq == frame_seq_;
@@ -45319,6 +45321,7 @@ bool App::OverSrc::paint(const Op& o, Canvas& c) const
         if (c.clip().empty())
             return true;
         a.nav_drawn_ = a.nav_glyphs(a.over_at_, 0);
+        a.nav_band_shown_ = 0;
         a.nav_paint(c, a.top(), a.nav_drawn_, 0);
         return true;
     }
@@ -47362,9 +47365,17 @@ void App::frame_at(int64_t now, Presenter& p)
         over_drawn_ = over_;
     }
     bool nav_was = nav_shown_;
-    nav_shown_ = false;
-    if (!nav_was && !(phase_ == Phase::Np && strip_drawn_))
-        nav_glyph_ = nav_custom();
+    nav_posted_ = nav_only_post_ = false;
+    struct NavEnd {
+        App& a;
+        uint64_t seq;
+        bool tail;
+        ~NavEnd()
+        {
+            if (!tail && a.frame_seq_ == seq)
+                a.nav_gone();
+        }
+    } nav_end{*this, frame_seq_, false};
     if (off_) {
         if (black_pending_ && !backend_.holds_down()) {
             Rect d;
@@ -47660,7 +47671,7 @@ void App::frame_at(int64_t now, Presenter& p)
                 d = draw_page(now, p);
             }
             if (phase_ == Phase::Page && !d.empty()) {
-                if (page_owe_.empty())
+                if (page_owe_.empty() && !nav_only_post_)
                     leave_owe(d, now);
                 for (const Rect& r : page_owe_)
                     leave_owe(r, now, true);
@@ -47675,10 +47686,11 @@ void App::frame_at(int64_t now, Presenter& p)
             return;
         }
     }
+    nav_end.tail = true;
     if (!storage_ && nav_on())
         d = nav_tail(p, d, now, nav_was);
     else
-        nav_shown_ = false;
+        nav_gone();
     toast_drawn_ = false;
     if (page && toast_.visible(now)) {
         if (!toast_tailed_) {
@@ -49261,7 +49273,7 @@ void App::pivot_declare(PageId id, int target, int fslot)
 bool App::pivot_rest(int64_t& budget)
 {
     piv_rest_slot_ = piv_rest_head_ = -1;
-    if (stack_.empty() || nav_on())
+    if (stack_.empty())
         return true;
     PageId id = top();
     uint16_t ls[7];
@@ -49301,7 +49313,7 @@ bool App::pivot_rest(int64_t& budget)
 
 void App::pivot_ahead(int64_t& budget)
 {
-    if (stack_.empty() || nav_on() || budget <= 0)
+    if (stack_.empty() || budget <= 0)
         return;
     PageId id = top();
     const Chrome* ch = chrome_of(id);
@@ -49352,7 +49364,7 @@ bool App::chrome_ready() const
 {
     return gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_ && !off_ && phase_ == Phase::Page && !stack_.empty() &&
            top() != PageId::Np && over_ == Over::None && !move_.live() && press_from_ == PressFrom::None &&
-           !touch_down_ && !nav_on();
+           !touch_down_;
 }
 
 bool App::chrome_lag() const
@@ -49708,6 +49720,8 @@ void App::pivot_ops(Frame& f, PageId id, int64_t now)
             o->a = alpha256(piv_thumb_.a);
         }
     block_ops(f, id, in);
+    if (nav_up(now))
+        nav_ops(f, kNavBand, now);
     if (!ch)
         return;
     if (int h = head_slot(id); h >= 0)
@@ -49738,9 +49752,21 @@ void App::pivot_ops(Frame& f, PageId id, int64_t now)
     toast_ops(f, 4, 5, 6);
 }
 
+namespace {
+
+uint32_t nav_band_ver(const Frame& f)
+{
+    for (int i = 0; i < f.n; i++)
+        if (f.ops[i].kind == OpKind::Quad && f.ops[i].layer == kNavBand)
+            return f.ops[i].version;
+    return 0;
+}
+
+}
+
 bool App::pivot_frame(int64_t now, Presenter& p, Rect& d)
 {
-    if (stack_.empty() || nav_on() || !pivot_scene(top()))
+    if (stack_.empty() || !pivot_scene(top()))
         return false;
     PageId id = top();
     bool on = false;
@@ -49783,7 +49809,10 @@ bool App::pivot_frame(int64_t now, Presenter& p, Rect& d)
 #else
     FrameHooks hooks;
 #endif
+    uint32_t nv = nav_band_ver(f);
     fd::Shown s = show(f, pivot_src_, p, now, hooks, o);
+    if (nv && (s == fd::Shown::Cpu || s == fd::Shown::Gpu))
+        nav_post(nv);
     pivot_seen(id, now, s);
     if (t5_probe_.commit >= 0 && t5_probe_.shown < 2 && (s == fd::Shown::Cpu || s == fd::Shown::Gpu))
         t5_probe_.shown++;
@@ -50011,7 +50040,7 @@ void App::page_rest(int64_t now)
         rest_art(rest_id_);
     }
     bool screen = rest_screen();
-    if (!page || !screen || saver_.shown() || over_ != Over::None || move_.live() || kbd_.active() || nav_on()) {
+    if (!page || !screen || saver_.shown() || over_ != Over::None || move_.live() || kbd_.active()) {
         rest_wait_ = false;
         press_warm(nullptr, 0);
     }
@@ -50396,8 +50425,8 @@ bool App::rest_screen() const { return !off_ && !po_ && !storage_ && !lock_shown
 bool App::page_on() const
 {
     return !off_ && !po_ && !storage_ && phase_ == Phase::Page && !stack_.empty() && top() == rest_id_ &&
-           stack_.size() == rest_depth_ && rest_admits(top()) && !move_.live() && !nav_on() && !lock_shown_ &&
-           !saver_.shown() && !kbd_.active();
+           stack_.size() == rest_depth_ && rest_admits(top()) && !move_.live() && !lock_shown_ && !saver_.shown() &&
+           !kbd_.active();
 }
 
 bool App::page_gate() const
@@ -50523,6 +50552,8 @@ Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeo
         }
     toast_step(now);
     toast_ops(f, 4, 5, 6);
+    if (nav_up(now))
+        nav_ops(f, kNavBand, now);
     return t;
 }
 
@@ -50548,7 +50579,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     bool owned = rest_prev_ && rest_shown_ == rest_prev_ && rest_logged(rest_prev_, rest_ver_);
     bool swap = owned && backend_.layer_whole(kRestPage, rest_ver_), toast = rest_toast(now);
     if (!(fade && fade->fading(now)) && !rest_due_ && !page_full_ && !change && !toast && !press && !swap &&
-        rest_shown_ == rest_ver_)
+        rest_shown_ == rest_ver_ && !nav_due(now))
         return refuse();
     d = {};
     uint32_t qv = backend_.layer_whole(kRestPage, rest_ver_)             ? rest_ver_
@@ -50561,7 +50592,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
         return true;
     }
     if (!rest_due_ && !page_full_ && qv == rest_shown_ && !toast_.visible(now) && !toast_drawn_ &&
-        !rest_thumb(id, now).on() && !press)
+        !rest_thumb(id, now).on() && !press && !nav_due(now))
         return true;
     DrawMark m;
     page_mark(id, m, false);
@@ -50572,6 +50603,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
         Scope scope(page_fit(id), "rest_ops");
         t = rest_ops(f, id, now, qv);
     }
+    uint32_t nv = nav_band_ver(f);
     bool full = page_full_;
     if (full)
         f.flags |= kFrameFull;
@@ -50611,8 +50643,14 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
                 l.add(press_chrome_->press_rect(press_chrome_->pressed()));
         }
     }
+    Rect bands[NavBar::kSlots];
+    int nb = nv ? nav_parts(nv, bands, NavBar::kSlots) : 0;
+    for (int i = 0; i < nb; i++)
+        l.add(bands[i]);
     for (int i = 0; i < l.n; i++)
         f.damage = f.damage.unite(l.r[i]);
+    for (int i = 0; i < nb; i++)
+        f.damage = f.damage.unite(bands[i]);
     if (f.damage.empty()) {
         rest_due_ = false;
         if (id == PageId::Settings)
@@ -50634,10 +50672,18 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     toast_tailed_ = true;
     if (toast_on_)
         toast_drawn_rect_ = toast_.rect();
+    Rect band = NavBar::band();
+    bool only = nv != 0;
     for (int i = 0; i < l.n; i++) {
+        if (nv && same_rect(l.r[i].intersect(band), l.r[i]))
+            continue;
+        only = false;
         leave_owe(l.r[i], now, true);
         held_add(page_owe_, l.r[i]);
     }
+    nav_only_post_ = only;
+    if (nv)
+        nav_post(nv);
     leave_.shown_at = now;
     page_mark(id, m, false);
     m.thumb = t;
@@ -51622,7 +51668,7 @@ bool App::list_busy(PageId id, int64_t now)
 
 bool App::lift_list(int64_t now)
 {
-    if (!page_on() || over_ != Over::Sheet || over_closing_ || !lift_ || press_stale() || rest_stale())
+    if (!page_on() || nav_on() || over_ != Over::Sheet || over_closing_ || !lift_ || press_stale() || rest_stale())
         return false;
     PageId id = top();
     ListView* l = id == PageId::Settings ? nullptr : rest_list(id);
@@ -51636,7 +51682,7 @@ bool App::lift_list(int64_t now)
 
 bool App::list_draws(int64_t now)
 {
-    if (!page_gate() || press_stale())
+    if (!page_gate() || nav_on() || press_stale())
         return false;
     PageId id = top();
     ListGeom g;
@@ -52404,6 +52450,8 @@ void App::album_ops(Frame& f, AlbumPage& ap, const AlbumQuads& q, int64_t now)
             o->rgb = kWhite;
             o->a = alpha256(th.a);
         }
+    if (nav_up(now))
+        nav_ops(f, kNavBand, now);
     if (int h = head_slot(PageId::Album); h >= 0)
         if (Op* o = f.add(OpKind::Quad, 3)) {
             o->layer = kPivHeads[h];
@@ -52495,7 +52543,10 @@ bool App::album_frame(int64_t now, Presenter& p, Rect& d)
         alb_start_ = true;
     }
     ShowOpts o;
+    uint32_t nv = nav_band_ver(f);
     fd::Shown s = show(f, pivot_src_, p, now, hooks, o);
+    if (nv && (s == fd::Shown::Cpu || s == fd::Shown::Gpu))
+        nav_post(nv);
     alb_due_ = s != fd::Shown::Cpu && backend_.due();
     if (s != fd::Shown::Held && alb_start_) {
         if (s == fd::Shown::Cpu)
@@ -54738,26 +54789,25 @@ bool App::np_strip_due(int64_t now) const
 
 bool App::look_due(int64_t now) const
 {
-    return nav_moving(now) || (nav_glyph_ && strcmp(nav_custom(), nav_glyph_) != 0);
+    return nav_moving(now) || strcmp(nav_custom(), nav_drawn_.custom) != 0;
 }
 
 bool App::nav_moving(int64_t now) const
 {
-    if (nav_.press.stale(now))
-        return true;
-    for (int i = 0; phase_ != Phase::Np && i < NavBar::kSlots; i++)
-        if (alpha256(nav_fade_[i].at(now)) != alpha256(nav_drawn_.alpha[i]))
+    fx a[NavBar::kSlots];
+    nav_alpha(now, a);
+    for (int i = 0; i < NavBar::kSlots; i++)
+        if ((phase_ != Phase::Np && alpha256(a[i]) != alpha256(nav_drawn_.alpha[i])) ||
+            nav_.press.lit(i, now) != nav_drawn_.lit[i])
             return true;
     return false;
 }
 
 NavBar::Look App::nav_glyphs(int64_t now, int y)
 {
-    const char* g = nav_custom();
-    nav_glyph_ = g;
     fx a[NavBar::kSlots];
     nav_alpha(now, a);
-    return nav_.look(a, g, y, now);
+    return nav_.look(a, nav_custom(), y, now);
 }
 
 void App::nav_paint(Canvas& c, PageId id, const NavBar::Look& l, int oy)
@@ -54810,6 +54860,7 @@ void App::overlay_band(const Surface& dst, int64_t now)
     Canvas c(dst);
     c.set_clip(NavBar::band());
     nav_drawn_ = nav_glyphs(now, 0);
+    nav_band_shown_ = 0;
     nav_paint(c, top(), nav_drawn_, 0);
 }
 
@@ -54827,10 +54878,12 @@ Rect App::nav_tail(Presenter& p, Rect d, int64_t now, bool was)
     }
     strip_drawn_ = false;
     if (stack_.empty()) {
-        nav_shown_ = false;
+        nav_gone();
         nav_drawn_ = NavBar::Look{};
         return d;
     }
+    if (nav_posted_)
+        return d;
     NavBar::Look l = nav_glyphs(now, 0);
     Rect band = NavBar::band();
     nav_shown_ = true;
@@ -54840,15 +54893,16 @@ Rect App::nav_tail(Presenter& p, Rect d, int64_t now, bool was)
     c.set_clip(band);
     nav_paint(c, top(), l, 0);
     nav_drawn_ = l;
+    nav_band_shown_ = 0;
     return d.unite(band);
 }
 
-void App::nav_note(uint16_t layer, int64_t at)
+void App::nav_note(uint16_t layer, int64_t at, bool land)
 {
     size_t i = (size_t)(layer - kNavBand);
     bool strip = layer == kNavStrip;
     NavRec n;
-    n.page = strip ? PageId::Np : top();
+    n.page = strip ? PageId::Np : land ? mv_.to : top();
     fx a[NavBar::kSlots];
     nav_alpha(at, a);
     for (int s = 0; s < NavBar::kSlots; s++) {
@@ -54856,6 +54910,8 @@ void App::nav_note(uint16_t layer, int64_t at)
         n.look.lit[s] = nav_.press.lit(s, at);
     }
     n.look.custom = nav_custom();
+    if (land)
+        nav_rest_look(n.look, n.page);
     n.look.y = 0;
     n.look.ppu = ppu();
     n.fade = strip ? alpha256(strip_.fade(at)) : 256;
@@ -54951,6 +55007,42 @@ void App::nav_ops(Frame& f, uint16_t layer, int64_t at)
     }
 }
 
+void App::nav_warm(int64_t now)
+{
+    bool on = nav_on() && rest_screen() && !saver_.shown();
+    bool land = on && move_.live() && !mv_.to_home && mv_.to != PageId::Np;
+    bool page = on && !move_.live() && (over_ != Over::None ? bar_over() : phase_ != Phase::Np && nav_here());
+    bool strip = on && !move_.live() && over_ == Over::None && phase_ == Phase::Np && !stack_.empty();
+    const uint16_t band[] = {kNavBand, kNavGlyphs}, np[] = {kNavStrip};
+    const uint16_t* ids = strip ? np : band;
+    int n = strip ? 1 : (land || page) ? 2 : 0;
+    for (int i = 0; i < n; i++)
+        nav_note(ids[i], now, land && ids[i] == kNavBand);
+    uint16_t set = n ? ids[0] : 0;
+    if (set == nav_warm_)
+        return;
+    nav_warm_ = set;
+    backend_.warm_layers(WarmBy::Nav, fd::Warm::Rest, &nav_src_, ids, n);
+}
+
+int App::nav_parts(uint32_t v, Rect* out, int cap) const
+{
+    if (v == nav_band_shown_)
+        return 0;
+    int n = nav_band_shown_ ? nav_log_[0].bands(nav_band_shown_, v, out, cap, true) : -1;
+    if (n >= 0)
+        return n;
+    out[0] = NavBar::band();
+    return 1;
+}
+
+void App::nav_post(uint32_t v)
+{
+    nav_drawn_ = (nav_cur_[0].ver == v ? nav_cur_[0] : nav_prev_[0]).look;
+    nav_band_shown_ = v;
+    nav_shown_ = nav_posted_ = true;
+}
+
 bool App::NavSrc::extent(uint16_t id, PaintedExt& e) const
 {
     if (!layer_in(LayerBlock::Nav, id))
@@ -55012,6 +55104,7 @@ void App::draw_strip(Canvas& c, int64_t now)
     strip_.drawn(now);
     NavBar::Look l = strip_look(now);
     nav_drawn_ = l;
+    nav_band_shown_ = 0;
     if (e <= 0 || a <= 0)
         return;
     c.blend(Rect{0, px(NavBar::top()) + l.y, kPortraitW, kPortraitH + l.y}, tok::color_black,

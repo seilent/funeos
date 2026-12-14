@@ -3766,8 +3766,16 @@ private:
     void nav_settle(int64_t now);
     NavBar::Look nav_glyphs(int64_t now, int y);
     void nav_paint(Canvas& c, PageId id, const NavBar::Look& l, int oy);
-    void nav_note(uint16_t layer, int64_t at);
+    void nav_note(uint16_t layer, int64_t at, bool land = false);
     void nav_ops(Frame& f, uint16_t layer, int64_t at);
+    void nav_warm(int64_t now);
+    int nav_parts(uint32_t v, Rect* out, int cap) const;
+    void nav_post(uint32_t v);
+    void nav_gone()
+    {
+        nav_shown_ = false;
+        nav_band_shown_ = 0;
+    }
     Rect nav_slot_box(int slot, const NavBar::Look& l, bool rings);
     void np_leave_nav(PageId id, const NavBar::Look& l);
     void nav_rest_look(NavBar::Look& l, PageId id) const;
@@ -5030,10 +5038,11 @@ private:
     NavRec nav_cur_[3], nav_prev_[3];
     DamageLog nav_log_[3];
     Tween nav_fade_[NavBar::kSlots];
-    const char* nav_glyph_ = nullptr;
     unsigned nav_leave_ = 0, nav_set_drawn_ = 0;
-    uint32_t nav_turns_ = UINT32_MAX;
+    uint32_t nav_turns_ = UINT32_MAX, nav_band_shown_ = 0;
+    uint16_t nav_warm_ = 0;
     bool nav_shown_ = false, strip_drawn_ = false, bar_touch_ = false, swipe_strip_ = false;
+    bool nav_posted_ = false, nav_only_post_ = false;
     int bar_slot_ = -1;
     uint32_t bar_turns_ = 0;
     bool swipe_bar_ = false;

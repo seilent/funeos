@@ -189,6 +189,7 @@ private:
     int probe(int64_t l);
     void note_work();
     int64_t work_last() const;
+    int64_t work_min() const;
     int64_t work_pred() const;
     bool rested(int64_t now) const;
     void sync();

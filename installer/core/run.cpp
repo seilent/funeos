@@ -39,6 +39,22 @@ bool sony_on(const std::string& data, const SonyFeed& feed, const UptBoard& b)
 
 }
 
+std::string no_release(const std::string& dir)
+{
+    std::vector<std::string> gone;
+    if (!file_exists(path_join(dir, kA105Board.file)))
+        gone.push_back(kA105Board.file);
+    for (const UptBoard* b : kSonyBoards)
+        if (sony_ships(*b) && !file_exists(path_join(dir, b->file)))
+            gone.push_back(b->file);
+    if (kDX160Ships && !file_exists(path_join(dir, kDX160Board.file)))
+        gone.push_back(kDX160Board.file);
+    std::string list;
+    for (size_t i = 0; i < gone.size(); i++)
+        list += (i == 0 ? "" : i + 1 == gone.size() ? " or " : ", ") + gone[i];
+    return "no " + list + " in " + dir;
+}
+
 std::string run_start(const std::string& data, const ReleaseIn& in, bool install, RunEnv& env, Log& log)
 {
     std::string why;
@@ -80,6 +96,8 @@ std::string run_start(const std::string& data, const ReleaseIn& in, bool install
         for (bool on : env.sony)
             any_sony = any_sony || on;
         bool none = !env.a105.any() && !any_sony && !env.dx160;
+        if (none && !listed && !in.dir.empty() && !env.a105.offered)
+            env.a105_why = no_release(in.dir);
         if (none && !listed)
             return env.a105_why + (heads.empty() ? "" : "; " + heads);
         if (none && !env.a105_why.empty())

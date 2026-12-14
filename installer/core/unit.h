@@ -73,6 +73,8 @@ const char* unit_kind_name(UnitKind k);
 UnitKind unit_kind(const UsbDevice& d);
 std::string a30_series(const UsbDevice& d);
 Board unit_board(UnitKind k);
+Board player_board(const std::string& p);
+std::string player_label(const std::string& p);
 bool stock_pid(uint16_t pid);
 bool serial_form(const std::string& s);
 UnitSeen unit_seen(const UsbDevice& d, const std::string& data, const std::string& bound, bool loader_busy, Board run,

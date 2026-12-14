@@ -26,6 +26,7 @@ enum class Page {
     Stop,
     Download,
     Writing,
+    Player,
     Count,
 };
 

@@ -306,8 +306,25 @@ FlowResult Flow::backup()
 FlowResult Flow::run()
 {
     run_id_ = random_hex(8);
+    if (want_ == "install") {
+        std::vector<std::string> on = offered();
+        pick_ = io_.pick;
+        if (!pick_.empty() && std::find(on.begin(), on.end(), pick_) == on.end()) {
+            const UptBoard* b = sony_board(pick_);
+            const char* file = b ? b->file : pick_ == "dx160" ? kDX160Board.file : kA105Board.file;
+            std::string why = fill(kA30NoRelease, {file, io_.ui.release_folder()});
+            return told(Outcome::Failed, "release", why, state_name()).res;
+        }
+        if (pick_.empty() && on.size() > 1) {
+            pick_ = io_.ui.pick(on);
+            if (pick_.empty())
+                return a30_end(cancelled().res);
+        }
+        if (pick_.empty() && on.size() == 1)
+            pick_ = on[0];
+    }
     if (kind_board(want_) == Board::A30 ||
-        (want_ == "install" && (io_.sony_release() || io_.sony_fetch_set())))
+        (want_ == "install" && run_board() == Board::A30 && (io_.sony_release() || io_.sony_fetch_set())))
         a30_scan();
     for (;;) {
         lost_at_ = usb_.lost;
@@ -695,6 +712,19 @@ Board Flow::flow_board() const
     return b == Board::Any && want_ != "install" ? kind_board(want_) : b;
 }
 
+std::vector<std::string> Flow::offered() const
+{
+    std::vector<std::string> on;
+    if ((io_.a105 && io_.a105->any()) || io_.a105_bad)
+        on.push_back("a105");
+    for (size_t i = 0; i < kSonyCount; i++)
+        if (sony_ships(*kSonyBoards[i]) && (io_.release_sony[i] || !io_.sony_why[i].empty() || io_.fetch_sony[i]))
+            on.push_back(kSonyBoards[i]->board);
+    if (io_.release_dx160)
+        on.push_back("dx160");
+    return on;
+}
+
 Board Flow::run_board() const
 {
     Board b = flow_board();
@@ -702,9 +732,10 @@ Board Flow::run_board() const
         return b;
     if (want_ != "install" || (bound_ && serial_form(key_)))
         return Board::A105;
-    bool a105 = (io_.a105 && io_.a105->any()) || io_.a105_bad, dx160 = io_.release_dx160;
-    bool a30 = io_.sony_release() || io_.sony_named() || io_.sony_fetch_set();
-    return a105 + a30 + dx160 > 1 ? Board::Any : a30 ? Board::A30 : dx160 ? Board::DX160 : Board::A105;
+    std::vector<std::string> on = offered();
+    if (!pick_.empty())
+        return player_board(pick_);
+    return on.size() > 1 ? Board::Any : on.empty() ? Board::A105 : player_board(on[0]);
 }
 
 std::vector<UsbDevice> Flow::bus_list()

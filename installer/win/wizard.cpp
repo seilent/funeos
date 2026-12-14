@@ -69,9 +69,10 @@ const char* const kSavedLine = "The log is on the Desktop: ";
 
 const int kTemplates[kPages] = {IDD_WELCOME, IDD_RELEASE,   IDD_CONNECT, IDD_PREPARE,  IDD_CHECKS,   IDD_CHOICES,
                                 IDD_ERASE,   IDD_FILES,     IDD_UNLOCK,  IDD_RECOVERY, IDD_HANDOFF,  IDD_DONE,
-                                IDD_RESTORE, IDD_RESTORING, IDD_CONFIRM, IDD_STOP,     IDD_DOWNLOAD, IDD_WRITING};
+                                IDD_RESTORE, IDD_RESTORING, IDD_CONFIRM, IDD_STOP,     IDD_DOWNLOAD, IDD_WRITING,
+                                IDD_PLAYER};
 
-enum class Ev { Show, Note, Ask, Choose, End, Report, Driver, Boards };
+enum class Ev { Show, Note, Ask, Choose, Pick, End, Report, Driver, Boards };
 
 struct Event {
     Ev kind = Ev::Show;
@@ -81,7 +82,7 @@ struct Event {
     bool a30 = false;
     LONG gen = 0;
     std::string text, extra;
-    std::vector<std::string> notes;
+    std::vector<std::string> notes, players;
     std::vector<Board> boards;
     Choices choices;
     FlowResult result;
@@ -120,6 +121,9 @@ struct App {
     volatile LONG list_gen = 0;
     std::string list_why;
     std::vector<Board> boards;
+    std::vector<std::string> offered;
+    std::string pick;
+    bool unpicked = false;
 };
 
 App* g = nullptr;
@@ -215,6 +219,15 @@ public:
             return false;
         c = g->choice;
         return true;
+    }
+
+    std::string pick(const std::vector<std::string>& players) override
+    {
+        Event* e = new Event;
+        e->kind = Ev::Pick;
+        e->page = Page::Player;
+        e->players = players;
+        return post(e) && wait() ? g->pick : "";
     }
 
     bool cancelled() override
@@ -691,11 +704,11 @@ void buttons(Page p)
         f = g->worker || g->driver_busy ? 0 : PSWIZB_FINISH;
     else if (p == Page::Welcome || p == Page::Choices || p == Page::Erase || p == Page::Confirm)
         f = PSWIZB_NEXT;
-    else if (p == Page::Restore)
+    else if (p == Page::Restore || p == Page::Player)
         f = PSWIZB_BACK | PSWIZB_NEXT;
     else
         f = (g->target != p ? PSWIZB_NEXT : 0) | (back_to(p) != Page::Count ? PSWIZB_BACK : 0);
-    if (p == Page::Erase && !g->waiting)
+    if ((p == Page::Erase || p == Page::Player) && !g->waiting)
         f = 0;
     PropSheet_SetWizButtons(g->sheet, f);
 }
@@ -838,30 +851,36 @@ void read_choices(HWND h)
                                                                               : PartSet::Small;
 }
 
-void show_boards()
+struct ShownRow {
+    int id;
+    bool on;
+};
+
+const struct {
+    int id;
+    const char* player;
+} kPlayerRows[] = {{IDC_P1, "a105"}, {IDC_P2, "a30"}, {IDC_P3, "a40"}, {IDC_P4, "a50"}, {IDC_P5, "dx160"}};
+
+void show_rows(Page p, const std::vector<ShownRow>& rows, int lo, int hi, const std::string& lead,
+               const std::string& error_text)
 {
-    HWND h = g->pages[(int)Page::Restore];
+    HWND h = g->pages[(int)p];
     if (!h)
         return;
-    struct Row {
-        int id;
-        Board board;
-    } rows[] = {{IDC_R1, Board::A105}, {IDC_R3, Board::A105}, {IDC_R4, Board::A30}, {IDC_R5, Board::DX160}};
     HWND text = GetDlgItem(h, IDC_TEXT), why = GetDlgItem(h, IDC_STATUS), focus = GetFocus();
-    bool none = g->boards.empty(), error = none && !g->list_why.empty(), lost = focus == h;
-    set_changed(text, gate_text(Gate::Plug));
-    set_changed(why, g->list_why);
-    ShowWindow(text, none ? SW_SHOW : SW_HIDE);
+    bool led = !lead.empty(), error = !error_text.empty(), lost = focus == h;
+    set_changed(text, lead);
+    set_changed(why, error_text);
+    ShowWindow(text, led ? SW_SHOW : SW_HIDE);
     ShowWindow(why, error ? SW_SHOW : SW_HIDE);
     int top = 7, first = 0, checked = 0;
-    if (none)
+    if (led)
         top = put_row(h, text, top, text_rows(text), true) + kUnrelated;
     if (error)
         top = put_row(h, why, top, text_rows(why), true) + kUnrelated;
-    for (const Row& row : rows) {
+    for (const ShownRow& row : rows) {
         HWND c = GetDlgItem(h, row.id);
-        bool on = board_ships(row.board) &&
-                  (none || std::find(g->boards.begin(), g->boards.end(), row.board) != g->boards.end());
+        bool on = row.on;
         ShowWindow(c, on ? SW_SHOW : SW_HIDE);
         lost = lost || (!on && c == focus);
         if (!on)
@@ -872,9 +891,9 @@ void show_boards()
     }
     if (first && !checked) {
         checked = first;
-        CheckRadioButton(h, IDC_R1, IDC_R5, checked);
+        CheckRadioButton(h, lo, hi, checked);
     }
-    for (const Row& row : rows) {
+    for (const ShownRow& row : rows) {
         HWND c = GetDlgItem(h, row.id);
         LONG s = GetWindowLongW(c, GWL_STYLE);
         if (((s & WS_TABSTOP) != 0) != (row.id == checked))
@@ -882,6 +901,34 @@ void show_boards()
     }
     if (checked && lost)
         SendMessageW(g->sheet, WM_NEXTDLGCTL, (WPARAM)GetDlgItem(h, checked), TRUE);
+}
+
+void show_boards()
+{
+    bool none = g->boards.empty();
+    auto on = [&](Board b) {
+        return board_ships(b) && (none || std::find(g->boards.begin(), g->boards.end(), b) != g->boards.end());
+    };
+    show_rows(Page::Restore,
+              {{IDC_R1, on(Board::A105)},
+               {IDC_R3, on(Board::A105)},
+               {IDC_R4, on(Board::A30)},
+               {IDC_R5, on(Board::DX160)}},
+              IDC_R1, IDC_R5, none ? gate_text(Gate::Plug) : "", none ? g->list_why : "");
+}
+
+void show_player()
+{
+    std::vector<ShownRow> rows;
+    for (const auto& r : kPlayerRows)
+        rows.push_back({r.id, player_board(r.player) != Board::Any &&
+                                  std::find(g->offered.begin(), g->offered.end(), r.player) != g->offered.end()});
+    show_rows(Page::Player, rows, IDC_P1, IDC_P5, "", "");
+    HWND h = g->pages[(int)Page::Player];
+    if (h && g->shown == Page::Player)
+        for (const ShownRow& r : rows)
+            if (r.on && IsDlgButtonChecked(h, r.id) == BST_CHECKED)
+                PostMessageW(g->sheet, WM_NEXTDLGCTL, (WPARAM)GetDlgItem(h, r.id), TRUE);
 }
 
 void list_start()
@@ -970,6 +1017,16 @@ void handle(const Event& e)
         navigate(Page::Choices);
         break;
     }
+    case Ev::Pick:
+        g->waiting = true;
+        if (g->cancel) {
+            answer(false);
+            break;
+        }
+        g->offered = e.players;
+        show_player();
+        navigate(Page::Player);
+        break;
     case Ev::End: {
         if (g->worker) {
             WaitForSingleObject(g->worker, INFINITE);
@@ -979,7 +1036,10 @@ void handle(const Event& e)
         g->waiting = false;
         const FlowResult& r = e.result;
         g->a30_end = e.a30;
-        if (r.outcome == Outcome::Done && g->mode == "install" && !r.text.empty() && !e.a30) {
+        if (g->unpicked) {
+            g->unpicked = false;
+            navigate(Page::Welcome);
+        } else if (r.outcome == Outcome::Done && g->mode == "install" && !r.text.empty() && !e.a30) {
             st(Page::Handoff).text = r.text;
             st(Page::Handoff).gate = end_gate(r);
             st(Page::Handoff).status = r.state + "\n" + kFolderLine + e.extra;
@@ -1115,6 +1175,13 @@ Page next_from(HWND h, Page p)
         read_choices(h);
         answer(true);
         return g->choice.internal && g->choice.parts != PartSet::None ? Page::Files : Page::Count;
+    case Page::Player:
+        for (const auto& r : kPlayerRows)
+            if (IsDlgButtonChecked(h, r.id) == BST_CHECKED)
+                g->pick = r.player;
+        answer(true);
+        buttons(p);
+        return Page::Count;
     case Page::Erase:
     case Page::Confirm:
         answer(true);
@@ -1201,6 +1268,8 @@ bool notify(HWND h, Page p, UINT code, LRESULT& r)
         g->shown = p;
         if (p == Page::Choices)
             fill_choices(h);
+        if (p == Page::Player)
+            show_player();
         if (p == Page::Restore)
             list_start();
         else if (g->lister)
@@ -1219,6 +1288,13 @@ bool notify(HWND h, Page p, UINT code, LRESULT& r)
         return true;
     }
     case PSN_WIZBACK: {
+        if (p == Page::Player && g->worker && g->waiting) {
+            g->unpicked = true;
+            g->pick.clear();
+            answer(false);
+            r = -1;
+            return true;
+        }
         Page to = p == Page::Restore ? Page::Welcome : back_to(p);
         g->back = to != Page::Count;
         r = to == Page::Count ? -1 : kTemplates[(int)to];
@@ -1246,6 +1322,10 @@ void init_page(HWND h, Page p)
     } else if (p == Page::Restore) {
         set_text(h, IDC_R4, kRestoreSonyLabel);
         CheckRadioButton(h, IDC_R1, IDC_R5, IDC_R1);
+    } else if (p == Page::Player) {
+        for (const auto& r : kPlayerRows)
+            set_text(h, r.id, player_label(r.player));
+        CheckRadioButton(h, IDC_P1, IDC_P5, IDC_P1);
     }
     apply(p);
 }
@@ -1315,8 +1395,12 @@ bool shot_state(const std::string& name)
         bool a30 = false, release = false, load = false;
         Choices choice;
         std::vector<Board> boards;
+        std::vector<std::string> players;
     } shots[] = {
         {"welcome", Page::Welcome, Gate::None, "", ""},
+        {"player", Page::Player, Gate::None, "", "", false, false, false, {}, {}, {"a105", "a30", "a40", "a50"}},
+        {"player-dx160", Page::Player, Gate::None, "", "", false, false, false, {}, {},
+         {"a105", "a30", "a40", "a50", "dx160"}},
         {"prepare", Page::Prepare, Gate::Prepare, gate_text(Gate::Prepare), ""},
         {"allow", Page::Prepare, Gate::Allow, gate_text(Gate::Allow, {"1F:2E:3D"}), ""},
         {"android-setup", Page::Prepare, Gate::AndroidSetup, gate_text(Gate::AndroidSetup), ""},
@@ -1463,6 +1547,7 @@ bool shot_state(const std::string& name)
         g->show_load = s.load;
         g->choice = s.choice;
         g->boards = s.boards;
+        g->offered = s.players;
         if (g->choice.folder.empty())
             g->choice.folder = kShotFolder;
         return true;

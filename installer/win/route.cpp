@@ -75,6 +75,8 @@ const char* page_title(Page p)
         return "Download mode";
     case Page::Writing:
         return "Backing up and writing";
+    case Page::Player:
+        return "Which player?";
     case Page::Stop:
     case Page::Count:
         break;

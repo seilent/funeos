@@ -173,6 +173,23 @@ public:
         return true;
     }
 
+    std::string pick(const std::vector<std::string>& players) override
+    {
+        printf("\nWhich player?\n");
+        for (size_t i = 0; i < players.size(); i++)
+            printf("%zu %s\n", i + 1, player_label(players[i]).c_str());
+        for (;;) {
+            printf("Type the player's number: ");
+            fflush(stdout);
+            std::string a = trimmed(read_line());
+            for (size_t i = 0; i < players.size(); i++)
+                if (a == std::to_string(i + 1))
+                    return players[i];
+            if (feof(stdin) || g_stop.load() != 0)
+                return "";
+        }
+    }
+
     bool cancelled() override
     {
         if (g_stop.load() == 0)
@@ -274,12 +291,13 @@ private:
 int usage()
 {
     std::string words = kDX160Ships ? "android|fastboot|locked|sony|ibasso" : "android|fastboot|locked|sony";
+    std::string player = std::string("a105|a30") + (kA40Ships ? "|a40" : "") + "|a50" + (kDX160Ships ? "|dx160" : "");
 #ifdef _WIN32
-    show("usage: funeos-install [--cli] [--release DIR] [--backup DIR] [--gpt FILE] install | backup | restore " +
-         words + " | status | report");
+    show("usage: funeos-install [--cli] [--release DIR] [--backup DIR] [--gpt FILE] install [--player " + player +
+         "] | backup | restore " + words + " | status | report");
 #else
-    show("usage: funeos-install [--release DIR] [--backup DIR] [--gpt FILE] install | backup | restore " + words +
-         " | status | report");
+    show("usage: funeos-install [--release DIR] [--backup DIR] [--gpt FILE] install [--player " + player +
+         "] | backup | restore " + words + " | status | report");
 #endif
     return 2;
 }
@@ -323,7 +341,7 @@ bool known(const std::vector<std::string>& w)
 }
 
 struct Args {
-    std::string release_dir, feed, backup, gpt, dev_boot, serial, upt;
+    std::string release_dir, feed, backup, gpt, dev_boot, serial, upt, player;
     std::vector<std::string> words;
 };
 
@@ -336,13 +354,33 @@ int status(const std::string& data, const Args& args)
     const StockTable& stock = stock_builtin(&why);
     if (!why.empty())
         return fail(why);
-    A105Release r;
-    why = args.release_dir.empty() ? "" : release_check(args.release_dir, release_policy(), r);
-    if (!args.release_dir.empty() && why.empty())
-        printf("release: %s seq %u%s, %s\n", r.version.c_str(), r.seq, r.test_signed ? " test signed" : "",
-               r.sha_hex.c_str());
-    else if (!args.release_dir.empty())
-        printf("release: %s\n", why.c_str());
+    if (!args.release_dir.empty()) {
+        const std::string& dir = args.release_dir;
+        bool any = false;
+        auto shown = [&](const char* file, const std::string& bad, const Release& r) {
+            any = true;
+            if (bad.empty())
+                printf("release %s: %s seq %u%s, %s\n", file, r.version.c_str(), r.seq,
+                       r.test_signed ? " test signed" : "", r.sha_hex.c_str());
+            else
+                printf("release %s: %s\n", file, bad.c_str());
+        };
+        if (file_exists(path_join(dir, kA105Board.file))) {
+            A105Release r;
+            shown(kA105Board.file, release_check(dir, release_policy(), r), r);
+        }
+        for (const UptBoard* b : kSonyBoards)
+            if (sony_ships(*b) && file_exists(path_join(dir, b->file))) {
+                A30Release r;
+                shown(b->file, release_check(dir, release_policy(), *b, r), r);
+            }
+        if (kDX160Ships && file_exists(path_join(dir, kDX160Board.file))) {
+            DX160Release r;
+            shown(kDX160Board.file, release_check(dir, release_policy(), r), r);
+        }
+        if (!any)
+            printf("release: %s\n", no_release(dir).c_str());
+    }
     AdbKey key;
     if (!key.load_or_make(path_join(data, "adbkey"), why))
         return fail(why);
@@ -669,6 +707,7 @@ int flow(const std::string& data, const Args& args)
     io.folder = args.backup;
     io.gpt_file = args.gpt;
     io.dev_boot_stock = args.dev_boot;
+    io.pick = args.player;
     io.version = FUNEOS_INSTALL_VERSION;
     sony_sources(data, rel, env, log, io);
 #ifdef _WIN32
@@ -703,6 +742,7 @@ int run(const std::vector<std::string>& argv, bool wizard)
                           : a == "--dev-boot-stock" ? &args.dev_boot
                           : a == "--serial"         ? &args.serial
                           : a == "--upt"            ? &args.upt
+                          : a == "--player"         ? &args.player
                                                     : nullptr;
         if (to && i + 1 < argv.size()) {
             *to = argv[++i];
@@ -732,6 +772,10 @@ int run(const std::vector<std::string>& argv, bool wizard)
         return fail("dx160check is for developer builds only");
     if (!args.upt.empty() && (args.words.empty() || args.words[0] != "dx160check"))
         return fail("--upt is for dx160check only");
+    if (!args.player.empty() && (args.words.empty() || args.words[0] != "install"))
+        return fail("--player is for install only");
+    if (!args.player.empty() && player_board(args.player) == Board::Any)
+        return usage();
     if (!args.backup.empty()) {
         args.backup = absolute_path(args.backup);
         if (args.backup.empty())

@@ -20,6 +20,7 @@
 #define IDD_STOP 117
 #define IDD_DOWNLOAD 118
 #define IDD_WRITING 119
+#define IDD_PLAYER 120
 
 #define IDB_G_RECMENU 203
 #define IDB_G_TO_FASTBOOT 204
@@ -51,6 +52,11 @@
 #define IDC_R3 1032
 #define IDC_R4 1033
 #define IDC_R5 1034
+#define IDC_P1 1035
+#define IDC_P2 1036
+#define IDC_P3 1037
+#define IDC_P4 1038
+#define IDC_P5 1039
 #define IDC_RETRY 1040
 #define IDC_LOAD 1041
 #define IDC_TO_RESTORE 1042

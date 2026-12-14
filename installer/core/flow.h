@@ -56,6 +56,7 @@ public:
     virtual void say(const std::string& line) = 0;
     virtual bool ask(Ask a, const std::string& text) = 0;
     virtual bool choose(Choices& c, const std::vector<std::string>& notes) = 0;
+    virtual std::string pick(const std::vector<std::string>& players) = 0;
     virtual bool cancelled() = 0;
     virtual std::string rerun(bool install) = 0;
     virtual std::string retry(bool install) = 0;
@@ -94,6 +95,7 @@ struct FlowIo {
     const A105Set* a105 = nullptr;
     const A30Release* release_sony[kSonyCount] = {};
     const DX160Release* release_dx160 = nullptr;
+    std::string pick;
     bool a105_bad = false;
     std::string data, folder, gpt_file, dev_boot_stock, a105_why, sony_why[kSonyCount], awake_why, version = "dev";
     std::function<bool(const std::string&, uint64_t&, std::string*)> free;
@@ -113,14 +115,6 @@ struct FlowIo {
     {
         for (const A30Fetch& f : fetch_sony)
             if (f)
-                return true;
-        return false;
-    }
-
-    bool sony_named() const
-    {
-        for (const std::string& w : sony_why)
-            if (!w.empty())
                 return true;
         return false;
     }
@@ -256,6 +250,7 @@ private:
     void end_cleanup();
     bool lost() const { return usb_.lost != lost_at_; }
     Board flow_board() const;
+    std::vector<std::string> offered() const;
     Board run_board() const;
     bool flow_wrote() const { return j_.has("write") || journal_broken(j_); }
     Step reconnect();
@@ -496,6 +491,7 @@ private:
     std::string want_, kind_, key_, serial_, folder_, run_id_, gate_text_, none_;
     Gate gate_ = Gate::None;
     UnitKind restore_kind_ = UnitKind::None;
+    std::string pick_;
     bool bound_ = false, seen_ = false, oem_wait_ = false, end_cleared_ = false, relock_checked_ = false;
     bool r2_refused_ = false, r3_back_ = false, unlock_wait_ = false, other_set_ = false;
     std::vector<std::string> reads_;

@@ -471,6 +471,22 @@ Board unit_board(UnitKind k)
     return Board::A105;
 }
 
+Board player_board(const std::string& p)
+{
+    if (p == "a105")
+        return Board::A105;
+    if (sony_board(p))
+        return Board::A30;
+    return p == "dx160" && kDX160Ships ? Board::DX160 : Board::Any;
+}
+
+std::string player_label(const std::string& p)
+{
+    if (const UptBoard* b = sony_board(p))
+        return std::string("Sony ") + b->label + " series";
+    return p == "a105" ? "Sony NW-A105" : p == "dx160" ? "iBasso DX160" : "";
+}
+
 bool serial_form(const std::string& s)
 {
     return s.size() == 16 && s.find_first_not_of("0123456789abcdef") == std::string::npos;

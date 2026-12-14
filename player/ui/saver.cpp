@@ -9555,6 +9555,7 @@ Saver::MvPlan Saver::mv_plan(const Words& w, std::vector<int32_t>& wide64, std::
     bool was = false, after = true;
     int prev = -1;
     p.sections.push_back(0);
+    p.role_cut.push_back(0);
     for (int i = 0; i < m; i++) {
         MvLine& l = p.lines[(size_t)i];
         if (l.blank) {
@@ -9572,16 +9573,28 @@ Saver::MvPlan Saver::mv_plan(const Words& w, std::vector<int32_t>& wide64, std::
                 p.runs.back().push_back(i);
             }
         }
-        if (look.exact_repeat && prev >= 0 && (l.chorus != was || after))
+        if (look.exact_repeat && prev >= 0 && (l.chorus != was || after)) {
             p.sections.push_back(l.ms);
+            p.role_cut.push_back(0);
+        }
         if (prev >= 0 && !after)
             deltas.push_back(l.ms - p.lines[(size_t)prev].ms);
         was = l.chorus;
         after = l.gap;
         prev = i;
     }
-    std::sort(p.sections.begin(), p.sections.end());
-    p.sections.erase(std::unique(p.sections.begin(), p.sections.end()), p.sections.end());
+    std::vector<std::pair<int64_t, uint8_t>> cuts;
+    for (size_t j = 0; j < p.sections.size(); j++)
+        cuts.push_back({p.sections[j], p.role_cut[j]});
+    std::sort(cuts.begin(), cuts.end());
+    cuts.erase(std::unique(cuts.begin(), cuts.end(), [](const auto& x, const auto& y) { return x.first == y.first; }),
+               cuts.end());
+    p.sections.clear();
+    p.role_cut.clear();
+    for (const auto& [a, flag] : cuts) {
+        p.sections.push_back(a);
+        p.role_cut.push_back(flag);
+    }
     for (const MvSpan& s : p.gaps) {
         auto it = std::lower_bound(p.lines.begin(), p.lines.end(), s.b,
                                    [](const MvLine& l, int64_t x) { return l.ms < x; });
@@ -9590,14 +9603,15 @@ Saver::MvPlan Saver::mv_plan(const Words& w, std::vector<int32_t>& wide64, std::
     }
     if (p.first >= 0 && p.lines[(size_t)p.first].ms > ms(tok::motion_mvOpen))
         p.lines[(size_t)p.first].cut = !p.lines[(size_t)p.first].entry;
-    for (int64_t a : p.sections) {
+    for (size_t j = 0; j < p.sections.size(); j++) {
+        int64_t a = p.sections[j];
         MvLine* at = nullptr;
         for (MvLine& l : p.lines)
             if (!l.blank && l.ms >= a) {
                 at = &l;
                 break;
             }
-        if (at && a > 0)
+        if (at && a > 0 && !p.role_cut[j])
             at->cut = !at->entry;
         p.chorus.push_back(at && at->chorus);
     }
@@ -9615,6 +9629,7 @@ Saver::MvPlan Saver::mv_plan(const Words& w, std::vector<int32_t>& wide64, std::
         l.entry = l.half = true;
         p.sections.insert(p.sections.begin() + (ptrdiff_t)j + 1, l.ms);
         p.chorus.insert(p.chorus.begin() + (ptrdiff_t)j + 1, 1);
+        p.role_cut.insert(p.role_cut.begin() + (ptrdiff_t)j + 1, 0);
         j++;
     }
     if (!deltas.empty()) {
@@ -10117,8 +10132,11 @@ void Saver::mv_runs(const Words& w, MvPlan& p)
         uint8_t row = cam ? cam->map[(int)in[x].role] : kMvNone;
         if (cam && cam->rows[row].cut == MvCut::Join && x > 0)
             row = was;
-        if (x > 0 && in[x].sec != in[x - 1].sec)
+        bool timed = x > 0 && in[x].sec != in[x - 1].sec;
+        if (timed || (x > 0 && row != was)) {
             p.sections.push_back(l.ms);
+            p.role_cut.push_back(!timed);
+        }
         was = l.row = row;
         l.role = in[x].role;
         l.run = in[x].run;
@@ -10528,8 +10546,10 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w, int
                 outro = s.b >= p.end;
             }
         }
-        if (!shots.empty())
+        if (!shots.empty()) {
+            a = std::max(a, shots.back().at + 1);
             shots.back().end = std::min(shots.back().end, a);
+        }
         shots.push_back({a, gap_at >= 0 ? gap_at : b, k, chorus, 0, 0, 0, g / 2, g / 2, (int)j});
         shots.back().row = l ? l->row : kMvNone;
         if (gap_at >= 0)
@@ -10682,8 +10702,9 @@ std::vector<Saver::MvTake> Saver::mv_shots(const MvPlan& p, const MvWalk& w, int
     bool last_third = true;
     std::vector<int> verse_of(p.sections.size(), 0);
     for (size_t j = 0, n = 0; j < p.sections.size(); j++) {
-        verse_of[j] = (int)n;
-        n += j >= p.chorus.size() || !p.chorus[j];
+        bool own = j == 0 || !p.role_cut[j];
+        verse_of[j] = own ? (int)n : verse_of[j - 1];
+        n += own && (j >= p.chorus.size() || !p.chorus[j]);
     }
     std::vector<MvTake> one(1);
     auto pose_at = [&](const MvTake& t, int64_t at) {

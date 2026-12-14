@@ -283,7 +283,7 @@ public:
         }
         std::vector<MvSpan> gaps;
         std::vector<int64_t> sections;
-        std::vector<uint8_t> chorus;
+        std::vector<uint8_t> chorus, role_cut;
         std::vector<MvBlock> blocks;
         int64_t median = 0, end = 0, titles_end = 0, titles_at = -1, page_open = 0;
         int first = -1, last = -1;

@@ -874,6 +874,8 @@ void Sys::poll_update()
     push(e);
 }
 
+bool Sys::image_arm(const std::string& file) { return writer_ && arm_.start(root_, file, fw_seq_, upd_env_); }
+
 bool Sys::update_check(const std::string& path)
 {
     upt_ok_ = false;

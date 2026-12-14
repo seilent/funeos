@@ -490,6 +490,10 @@ hook_pack() {
             echo "fw-$b: $upg $(stat -c %s "$upg") bytes, seq $seq, version $ver, unsigned until build/sign/fw-sign.sh signs a tagged release"
             ;;
         verify)
+            local m
+            m=$(sed -n 's/^trait kNvpModel "\(.*\)"$/\1/p' "$repo/player/board/values-$b.txt")
+            [[ -n $m && $m == "$(sed -n "s/^set $b [^ ]* \([^ ]*\) .*/\1/p" "$here/installer.txt")" ]] ||
+                die "kNvpModel of player/board/values-$b.txt is not the fpi of its build/a30/installer.txt set row"
             if [[ $devroot == 1 ]]; then
                 [[ ! -e $upg && -f $out/sums.txt ]] || die "$upg beside a dev root build, or no $out/sums.txt"
                 (cd "$out" && sha256sum -c --quiet sums.txt) || die "$out/sums.txt does not match the images"

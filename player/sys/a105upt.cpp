@@ -407,6 +407,8 @@ std::string upt_arm_text(const std::string& why)
         return f + " failed the check";
     if (why == "the player update was not removed")
         return "player update not removed";
+    if (why.rfind("tee entry ", 0) == 0)
+        return "this update needs the computer installer";
     return "it did not start";
 }
 

@@ -13,7 +13,7 @@
 namespace fd {
 
 constexpr uint64_t kNvpTable = 0x2000, kNvpCluster = 0x2000, kNvpSector = 512;
-constexpr uint32_t kNvpSmallFirst = 64, kNvpFupSet = 0x70555766;
+constexpr uint32_t kNvpSmallFirst = 64, kNvpFupSet = 0x70555766, kNvpStore = 1;
 
 struct NvpNode {
     const char* name;

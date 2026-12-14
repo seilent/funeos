@@ -25,6 +25,7 @@
 #include "../lib/md5.h"
 #include "../lib/util.h"
 #include "../sig/sig.h"
+#include "a105update.h"
 #include "a105upt.h"
 #include "fwid.h"
 #include "isoread.h"
@@ -399,9 +400,10 @@ int writer_open(const std::string& root, std::string& want, uint64_t& size)
         fprintf(stderr, "funeos: %s not opened: %s, no image installs on this player\n", img.c_str(), strerror(errno));
         return -1;
     }
-    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 || (uint64_t)st.st_size > kWriterImageMax) {
-        fprintf(stderr, "funeos: %s is no file of 1 to %llu bytes, no image installs on this player\n", img.c_str(),
-                (unsigned long long)kWriterImageMax);
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != 0 || (st.st_mode & 022) || st.st_size <= 0 ||
+        (uint64_t)st.st_size > kWriterImageMax) {
+        fprintf(stderr, "funeos: %s is no root file of 1 to %llu bytes, no image installs on this player\n",
+                img.c_str(), (unsigned long long)kWriterImageMax);
         ::close(fd);
         return -1;
     }
@@ -422,13 +424,12 @@ bool upd_writer(const std::string& root)
     return true;
 }
 
-bool upd_writer_same(const std::string& root)
+int upd_writer_same(const std::string& root, uint64_t& size, uint8_t* sha)
 {
     std::string want;
-    uint64_t size = 0;
     int fd = writer_open(root, want, size);
     if (fd < 0)
-        return false;
+        return -1;
     sig::Sha256 h;
     std::vector<uint8_t> buf(64u << 10);
     uint64_t got = 0;
@@ -441,14 +442,15 @@ bool upd_writer_same(const std::string& root)
         h.add(buf.data(), (size_t)r);
         got += (uint64_t)r;
     }
+    h.end(sha);
+    struct stat st;
+    bool kept = fstat(fd, &st) == 0 && (uint64_t)st.st_size == size;
+    if (got == size && kept && fw_hex(sha, sig::kShaLen) == want)
+        return fd;
     ::close(fd);
-    uint8_t sum[sig::kShaLen];
-    h.end(sum);
-    if (got == size && fw_hex(sum, sizeof sum) == want)
-        return true;
     fprintf(stderr, "funeos: %s%s %s, no image install\n", root.c_str(), kWriterImage,
-            got == size ? "differs from its sum" : "unreadable");
-    return false;
+            got != size ? "unreadable" : kept ? "differs from its sum" : "changed size while read");
+    return -1;
 }
 
 namespace {
@@ -1221,6 +1223,49 @@ bool UptChecker::take(UptCheck& out, UptStamp& stamp, UptInfo& info)
     out = result_;
     stamp = stamp_;
     info = info_;
+    return true;
+}
+
+ImageArmer::~ImageArmer() { stop(); }
+
+void ImageArmer::stop()
+{
+    if (th_.joinable())
+        th_.join();
+}
+
+bool ImageArmer::start(const std::string& root, const std::string& file, uint32_t image_seq, const UpdEnv* env)
+{
+    if (th_.joinable() && !done_.load())
+        return false;
+    if (th_.joinable())
+        th_.join();
+    done_ = false;
+    th_ = std::thread([this, root, file, image_seq, env] {
+        lower_priority(10, true);
+        why_ = "no image install on this board";
+        if constexpr (board::kUpdateKind == board::UpdateKind::NwRec) {
+            UpdWriter w;
+            UpdEnv e = env ? *env : upd_env();
+            e.image_seq = image_seq;
+            w.fd = upd_writer_same(root, w.size, w.sha);
+            why_ = w.fd < 0 ? "writer differs from its sum" : upd_arm(e, RecKind::Update, file, {}, &w);
+            if (w.fd >= 0)
+                ::close(w.fd);
+        }
+        if (!why_.empty())
+            fprintf(stderr, "funeos: image arm %s, %s\n", file.c_str(), why_.c_str());
+        done_ = true;
+    });
+    return true;
+}
+
+bool ImageArmer::take(std::string& why)
+{
+    if (!th_.joinable() || !done_.load())
+        return false;
+    th_.join();
+    why = why_;
     return true;
 }
 

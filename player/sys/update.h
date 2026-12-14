@@ -94,7 +94,7 @@ constexpr char kWriterImage[] = "/usr/libexec/funeos-writer/recovery.img";
 constexpr char kWriterSum[] = "/etc/funeos/writer";
 constexpr uint64_t kWriterImageMax = 0x1000000;
 bool upd_writer(const std::string& root);
-bool upd_writer_same(const std::string& root);
+int upd_writer_same(const std::string& root, uint64_t& size, uint8_t* sha);
 
 class PlWorker {
 public:
@@ -151,6 +151,20 @@ private:
     UptCheck result_ = UptCheck::Missing;
     UptStamp stamp_;
     UptInfo info_;
+};
+
+class ImageArmer {
+public:
+    ~ImageArmer();
+    bool start(const std::string& root, const std::string& file, uint32_t image_seq, const UpdEnv* env = nullptr);
+    void stop();
+    bool running() const { return th_.joinable() && !done_.load(); }
+    bool take(std::string& why);
+
+private:
+    std::thread th_;
+    std::atomic<bool> done_{false};
+    std::string why_;
 };
 
 }

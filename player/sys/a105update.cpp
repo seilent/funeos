@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "../board/board.h"
+#include "../lib/nwa.h"
 #include "../lib/util.h"
 #include "../sig/sig.h"
 #include "a105upt.h"
@@ -26,6 +27,7 @@ constexpr off_t kExtSuper = 1024;
 constexpr uint16_t kExtValid = 1, kExtError = 2;
 constexpr int64_t kRemoveMs = 30000;
 constexpr char kPlslotBin[] = "/usr/bin/funeos-plslot";
+constexpr uint64_t kNwaMiscBytes = 0x80000, kNwaRecoveryBytes = 0x1000000;
 constexpr bool kAb = board::kUpdateKind == board::UpdateKind::A105Ab;
 
 constexpr bool same(const char* a, const char* b)
@@ -179,24 +181,173 @@ bool charger_boot(const std::string& cmdline)
     return c.find(" androidboot.mode=charger ") != std::string::npos;
 }
 
-std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
-                    const std::function<std::string()>& before)
+namespace {
+
+bool part_put(int in, uint64_t off, const std::string& dev, uint64_t size, const uint8_t* sha,
+              const std::function<void()>& feed, const MiscIo& io)
 {
-    AbConfig cfg;
-    if (!ab_config(env.ab_conf, env.cmdline, cfg))
-        return "no slot roles";
-    int fs = funeos_slot(cfg);
-    if (fs < 0 || fs != cfg.own)
-        return "not on the funeos slot";
+    int out = in >= 0 ? io.open(dev.c_str(), O_WRONLY | O_CLOEXEC | (kAb ? 0 : O_EXCL)) : -1;
+    std::vector<uint8_t> buf(kChunk);
+    bool ok = in >= 0 && out >= 0;
+    for (uint64_t at = 0; ok && at < size;) {
+        if (feed)
+            feed();
+        size_t n = (size_t)std::min<uint64_t>(kChunk, size - at);
+        ok = pread(in, buf.data(), n, (off_t)(off + at)) == (ssize_t)n &&
+             io.write(out, buf.data(), n, (off_t)at) == (ssize_t)n && io.sync(out) == 0;
+        at += n;
+    }
+    if (out >= 0)
+        close(out);
+    uint8_t got[32];
+    return ok && part_sha(dev, size, got, feed, io) && memcmp(got, sha, 32) == 0;
+}
+
+bool entry_text(int fd, const UptEntry& e, std::string& out)
+{
+    out.assign(e.size, '\0');
+    if (e.size && pread(fd, &out[0], out.size(), (off_t)e.off) != (ssize_t)out.size())
+        return false;
+    uint8_t sha[32];
+    sig::sha256(out.data(), out.size(), sha);
+    return memcmp(sha, e.sha, 32) == 0;
+}
+
+bool nvp_node(const UpdEnv& env, const NvpNode& n, std::vector<uint8_t>& out, NvpAt& at)
+{
+    std::string dev = slot_part(env, "nvp", 0);
+    uint64_t size = dev.empty() ? 0 : part_bytes(env, dev), off = 0;
+    int fd = size >= 2 * kNvpTable ? ::open(dev.c_str(), O_RDONLY | O_CLOEXEC) : -1;
+    std::vector<uint8_t> tab(kNvpTable);
+    uint8_t v[4] = {};
+    bool ok = fd >= 0 && pread(fd, v, sizeof v, 0) == (ssize_t)sizeof v &&
+              pread(fd, tab.data(), tab.size(), (off_t)kNvpTable) == (ssize_t)tab.size();
+    bool store = ((uint32_t)v[0] | (uint32_t)v[1] << 8 | (uint32_t)v[2] << 16 | (uint32_t)v[3] << 24) == kNvpStore;
+    at = ok && store ? nvp_at(tab.data(), size, n, off) : NvpAt::Bad;
+    out.assign(kNvpSector, 0xff);
+    if (ok && at == NvpAt::At)
+        ok = pread(fd, out.data(), out.size(), (off_t)off) == (ssize_t)out.size();
+    if (fd >= 0)
+        close(fd);
+    out.resize(n.size);
+    return ok;
+}
+
+std::string nwa_model(const UpdEnv& env)
+{
+    std::vector<uint8_t> fpi;
+    NvpAt at = NvpAt::Bad;
+    if (!nvp_node(env, kNvpFpi, fpi, at))
+        return "nvp not read";
+    if (at == NvpAt::Bad)
+        return "nvp fpi entry out of range or nvp store not version 1";
+    return nvp_fpi_is(fpi, board::kNvpModel) ? "" : std::string("nvp fpi is not ") + board::kNvpModel;
+}
+
+std::string nwa_heads(const UpdEnv& env, const std::string& text, uint64_t& seq, const std::function<void()>& feed)
+{
+    std::vector<HeadRow> rows;
+    std::string why = heads_rows(text, rows);
+    if (why.empty())
+        why = heads_check(rows, [&](const std::string& p) {
+            std::string dev = slot_part(env, p.c_str(), 0);
+            return dev.empty() ? (uint64_t)0 : part_bytes(env, dev);
+        });
+    if (!why.empty())
+        return why;
+    std::vector<std::pair<std::string, std::string>> seen;
+    const HeadRow* row = heads_match(rows, "funeos", [&](const HeadRow& h) {
+        std::string key = h.part + " " + std::to_string(h.length);
+        for (const auto& x : seen)
+            if (x.first == key)
+                return x.second;
+        std::string dev = slot_part(env, h.part.c_str(), 0), got;
+        uint8_t sha[32];
+        if (!dev.empty() && part_sha(dev, h.length, sha, feed, env.io))
+            for (uint8_t b : sha) {
+                got += "0123456789abcdef"[b >> 4];
+                got += "0123456789abcdef"[b & 15];
+            }
+        seen.push_back({key, got});
+        return got;
+    });
+    if (!row)
+        return "the unit's parts match no funeos row";
+    seq = row->seq;
+    return "";
+}
+
+std::string nwa_tee(const UpdEnv& env, const UptHeader& h, const std::function<void()>& feed)
+{
+    const UptEntry& t = h.e[upt_index("tee")];
+    for (const char* p : {"tee1", "tee2"}) {
+        std::string dev = slot_part(env, p, 0);
+        uint8_t got[32];
+        if (dev.empty() || !part_sha(dev, t.size, got, feed, env.io) || memcmp(got, t.sha, 32) != 0)
+            return std::string("tee entry differs from ") + p;
+    }
+    return "";
+}
+
+std::string nwa_layout(const UpdEnv& env)
+{
+    std::string p9 = slot_part(env, "recovery", 0);
+    if (part_bytes(env, env.misc) != kNwaMiscBytes || p9.empty() || part_bytes(env, p9) != kNwaRecoveryBytes)
+        return "layout: misc or recovery is not the size the layout names";
+    uint8_t m[8];
+    int fd = ::open(p9.c_str(), O_RDONLY | O_CLOEXEC);
+    bool boot = fd >= 0 && pread(fd, m, sizeof m, 0) == (ssize_t)sizeof m && memcmp(m, "ANDROID!", 8) == 0;
+    if (fd >= 0)
+        close(fd);
+    return boot ? "" : "layout: recovery does not read as a boot image";
+}
+
+bool staged(const UpdEnv& env, const struct stat& st)
+{
+    int d = ::open(env.data_dir.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    struct stat ds, fs;
+    bool in = d >= 0 && fstat(d, &ds) == 0 && ds.st_uid == geteuid() && !(ds.st_mode & 077) &&
+              fstatat(d, board::kUpdateFile, &fs, AT_SYMLINK_NOFOLLOW) == 0 && fs.st_dev == st.st_dev &&
+              fs.st_ino == st.st_ino && fs.st_nlink == 1 && fs.st_uid == ds.st_uid;
+    if (d >= 0)
+        close(d);
+    return in;
+}
+
+}
+
+std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
+                    const std::function<std::string()>& before, const UpdWriter* writer)
+{
+    int fs = 0;
+    if constexpr (kAb) {
+        AbConfig cfg;
+        if (!ab_config(env.ab_conf, env.cmdline, cfg))
+            return "no slot roles";
+        fs = funeos_slot(cfg);
+        if (fs < 0 || fs != cfg.own)
+            return "not on the funeos slot";
+    }
     if (env.misc.empty())
         return "no misc partition";
-    uint8_t ab[kAbSize];
-    AbError e = ab_read(env.misc, ab, env.io);
-    if (e != AbError::Ok)
-        return std::string("a/b data: ") + ab_error_name(e);
-    AbSlot own = ab_slot(ab, fs);
-    if (own.tries < kArmTriesMin)
-        return std::to_string(own.tries) + " boot tries left, want " + std::to_string(kArmTriesMin);
+    AbError e = AbError::Ok;
+    if constexpr (kAb) {
+        uint8_t ab[kAbSize];
+        e = ab_read(env.misc, ab, env.io);
+        if (e != AbError::Ok)
+            return std::string("a/b data: ") + ab_error_name(e);
+        AbSlot own = ab_slot(ab, fs);
+        if (own.tries < kArmTriesMin)
+            return std::to_string(own.tries) + " boot tries left, want " + std::to_string(kArmTriesMin);
+    } else if (!writer || writer->fd < 0) {
+        return "no writer";
+    } else if (file != env.data_dir + "/" + board::kUpdateFile) {
+        return "file not in " + env.data_dir;
+    } else {
+        std::string w = nwa_layout(env);
+        if (!w.empty())
+            return w;
+    }
     std::string name = base_of(file);
     if (name.empty() || name.size() >= kRecFile)
         return "bad file name";
@@ -210,25 +361,47 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
     UpdRecord r;
     UptHeader h;
     UptError u = upt_scan(fd, (uint64_t)st.st_size, h, r.file_sha);
+    std::string heads;
+    bool texted = !kAb && u == UptError::Ok && entry_text(fd, h.e[upt_index("heads")], heads);
     close(fd);
     if (u != UptError::Ok)
         return std::string("container: ") + upt_error_name(u);
+    uint32_t floor = env.own_seq;
+    if constexpr (!kAb) {
+        struct stat ss;
+        if (lstat((file + ".sig").c_str(), &ss) != 0)
+            return "no file";
+        uint32_t top = std::max(env.own_seq, env.image_seq);
+        if (top == UINT32_MAX)
+            return "older";
+        floor = top + 1;
+    }
     UptSig sg;
-    if (upt_sig(file + ".sig", r.file_sha, (uint64_t)st.st_size, h.seq, env.own_seq, sg) != UptError::Ok)
+    if (upt_sig(file + ".sig", r.file_sha, (uint64_t)st.st_size, h.seq, floor, sg) != UptError::Ok)
         return "statement seq differs from the container";
     if (sg.sign == UptSign::Unsigned)
         return "unsigned, " + sg.why;
     if (sg.sign == UptSign::Older)
         return "older";
-    std::string dtbo = slot_part(env, "dtbo", fs);
-    if (dtbo.empty())
-        return "no dtbo partition";
-    int pick = upt_pick(h, [&](uint64_t n, uint8_t* sha) { return part_sha(dtbo, n, sha, {}, env.io); },
+    int pick = 0;
+    if constexpr (kAb) {
+        std::string dtbo = slot_part(env, "dtbo", fs);
+        if (dtbo.empty())
+            return "no dtbo partition";
+        pick = upt_pick(h, [&](uint64_t n, uint8_t* sha) { return part_sha(dtbo, n, sha, {}, env.io); },
                         read_text(env.model));
-    if (pick < 0)
-        return "model: dtbo" + slot_suffix(fs) + " equals no dtbo entry and " + env.model + " names no known model";
+        if (pick < 0)
+            return "model: dtbo" + slot_suffix(fs) + " equals no dtbo entry and " + env.model +
+                   " names no known model";
+    } else {
+        if (sg.sign == UptSign::TestSigned && !env.test_ok)
+            return "unsigned, test key on a release unit";
+        std::string m = nwa_model(env);
+        if (!m.empty())
+            return "model: " + m;
+    }
     for (size_t i = 0; i < kRecEntries; i++) {
-        const UptEntry& c = h.e[upt_entry(i, (size_t)pick)];
+        const UptEntry& c = h.e[kAb ? upt_entry(i, (size_t)pick) : upt_index(board::kRecNames[i])];
         std::string dev = slot_part(env, board::kRecNames[i], fs);
         if (dev.empty())
             return std::string("no ") + board::kRecNames[i] + " partition";
@@ -238,20 +411,34 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         r.e[i].size = c.size;
         memcpy(r.e[i].sha, c.sha, 32);
     }
-    if (!part_sha(slot_part(env, "boot", fs), r.e[kRecEntries - 1].size, r.boot_before, {}, env.io))
+    if (kAb && !part_sha(slot_part(env, "boot", fs), r.e[kRecEntries - 1].size, r.boot_before, {}, env.io))
         return "boot not read";
     uint64_t n = 0;
-    if (size_of(env.data_dir + "/" + name, n) && n == (uint64_t)st.st_size)
+    if (kAb && size_of(env.data_dir + "/" + name, n) && n == (uint64_t)st.st_size)
         r.source |= kRecData;
-    if (!env.card_root.empty() && size_of(env.card_root + "/" + name, n) && n == (uint64_t)st.st_size)
+    if (!kAb && staged(env, st))
+        r.source |= kRecData;
+    if (kAb && !env.card_root.empty() && size_of(env.card_root + "/" + name, n) && n == (uint64_t)st.st_size)
         r.source |= kRecCard;
     if (!r.source)
-        return "file not in " + env.data_dir + " or on the card";
+        return kAb ? "file not in " + env.data_dir + " or on the card" : "file not in " + env.data_dir;
+    if constexpr (!kAb) {
+        uint64_t at = 0;
+        std::string w = texted ? nwa_heads(env, heads, at, {}) : "heads entry not read";
+        if (w.empty() && at != env.image_seq)
+            w = "the unit's parts are seq " + std::to_string(at) + ", the running image " +
+                std::to_string(env.image_seq);
+        if (!w.empty())
+            return "heads: " + w;
+        w = nwa_tee(env, h, {});
+        if (!w.empty())
+            return w;
+    }
     r.kind = kind;
     r.target = (uint8_t)fs;
     r.file_size = (uint64_t)st.st_size;
     r.seq = h.seq;
-    r.floor = env.own_seq;
+    r.floor = floor;
     r.file = name;
     if (before) {
         std::string w = before();
@@ -259,6 +446,26 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
             return w;
     }
     uint8_t s[kMiscSector];
+    if constexpr (!kAb) {
+        e = sector_read(env.misc, s, env.io);
+        if (e != AbError::Ok)
+            return std::string("misc: ") + ab_error_name(e);
+        if (std::any_of(s, s + kBcbCommandSize, [](uint8_t b) { return b != 0; })) {
+            bcb_compose(s, BcbCommand::Clear);
+            e = sector_write(env.misc, s, env.io);
+            if (e != AbError::Ok)
+                return std::string("misc clear: ") + ab_error_name(e);
+        }
+        std::string p9 = slot_part(env, "recovery", fs);
+        if (p9.empty())
+            return "no recovery partition";
+        if (writer->size > part_bytes(env, p9))
+            return "writer above its partition";
+        uint8_t got[32];
+        bool kept = part_sha(p9, writer->size, got, {}, env.io) && memcmp(got, writer->sha, 32) == 0;
+        if (!kept && !part_put(writer->fd, 0, p9, writer->size, writer->sha, {}, env.io))
+            return "recovery not written";
+    }
     bcb_compose(s, BcbCommand::Recovery, "", &r);
     e = sector_write(env.misc, s, env.io);
     return e == AbError::Ok ? "" : std::string("misc: ") + ab_error_name(e);
@@ -803,15 +1010,11 @@ bool Engine::source(std::string& why)
         }
     }
     if constexpr (!kAb) {
-        const UptEntry& t = head_.e[upt_index("tee")];
-        for (const char* p : {"tee1", "tee2"}) {
-            std::string dev = slot_part(env_, p, fs_);
-            uint8_t got[32];
-            if (dev.empty() || !part_sha(dev, t.size, got, h_.feed, env_.io) || memcmp(got, t.sha, 32) != 0) {
-                log(std::string("tee entry differs from ") + p);
-                why = "tee";
-                return false;
-            }
+        std::string w = nwa_tee(env_, head_, h_.feed);
+        if (!w.empty()) {
+            log(w);
+            why = "tee";
+            return false;
         }
     }
     log("container checked, seq " + std::to_string(head_.seq) + ", " + sign_word(sg.sign) +
@@ -823,26 +1026,14 @@ bool Engine::write_image(size_t i)
 {
     std::string dev = slot_part(env_, board::kRecNames[i], fs_), mark = env_.run_dir + "/funeos.writing";
     const UptEntry& e = head_.e[entry(i)];
-    std::vector<uint8_t> buf(kChunk);
     if (!touch(mark))
         log("funeos.writing not written");
     for (int attempt = 0; attempt < 2; attempt++) {
         int in = ::open(copy_.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-        int out = in >= 0 ? env_.io.open(dev.c_str(), O_WRONLY | O_CLOEXEC) : -1;
-        bool ok = in >= 0 && out >= 0;
-        for (uint64_t at = 0; ok && at < e.size;) {
-            feed();
-            size_t n = (size_t)std::min<uint64_t>(kChunk, e.size - at);
-            ok = pread(in, buf.data(), n, (off_t)(e.off + at)) == (ssize_t)n &&
-                 env_.io.write(out, buf.data(), n, (off_t)at) == (ssize_t)n && env_.io.sync(out) == 0;
-            at += n;
-        }
+        bool ok = part_put(in, e.off, dev, e.size, e.sha, h_.feed, env_.io);
         if (in >= 0)
             close(in);
-        if (out >= 0)
-            close(out);
-        uint8_t sha[32];
-        if (ok && part_sha(dev, e.size, sha, h_.feed, env_.io) && memcmp(sha, e.sha, 32) == 0) {
+        if (ok) {
             log(std::string(board::kRecNames[i]) + " written and read back");
             unlink(mark.c_str());
             return true;

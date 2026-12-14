@@ -352,12 +352,15 @@ constexpr UpdateKind kUpdateKind = UpdateKind::NwRec;
 #if defined(FD_BOARD_A50)
 constexpr const char* kUpdateFile = "a50.upg";
 constexpr const char* kSignFile = "";
+constexpr const char* kNvpModel = "NW-A50Series";
 #elif defined(FD_BOARD_A40)
 constexpr const char* kUpdateFile = "a40.upg";
 constexpr const char* kSignFile = "a40.upg";
+constexpr const char* kNvpModel = "NW-A40Series";
 #else
 constexpr const char* kUpdateFile = "a30.upg";
 constexpr const char* kSignFile = "a30.upg";
+constexpr const char* kNvpModel = "NW-A30Series";
 #endif
 constexpr const char* kUpdateOther = "";
 constexpr const char* kRecoveryNames[] = {""};

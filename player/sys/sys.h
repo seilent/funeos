@@ -218,6 +218,8 @@ public:
     const std::string& fw_build() const { return fw_build_; }
     const std::string& fw_version() const { return fw_version_; }
     bool writer() const { return writer_; }
+    bool image_arm(const std::string& file);
+    bool image_arm_take(std::string& why) { return arm_.take(why); }
     void set_update_floor(uint32_t seq) { upt_floor_ = seq; }
 #ifdef FD_BOARD_A105
     void set_keep_io(const UptKeepIo& io) { keep_io_ = io; }
@@ -340,6 +342,7 @@ private:
     UptChecker upt_;
     FwLister fw_;
     PlWorker pl_;
+    ImageArmer arm_;
     LogCopier logs_;
     std::string fw_build_, fw_version_, data_, run_;
     uint32_t fw_seq_ = 0;

@@ -280,6 +280,7 @@ trait kSignFile "dx160.upt"
 trait kUpdateOther ""
 trait kRecoveryNames {""}
 trait kRecNames {""}
+trait kNvpModel ""
 trait kRecoveryCardRw 0
 trait kUpdateProduct ""
 trait kDeviceName "fune dx160"

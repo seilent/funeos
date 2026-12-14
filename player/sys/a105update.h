@@ -22,12 +22,18 @@ struct UpdEnv {
     std::string ab_conf, cmdline;
     std::string data_dir = kUpdDataDir, model = kUpdModel, card_root;
     std::string run_dir = "/tmp/funeos", tmp_dir = "/tmp/funeos/update";
-    uint32_t own_seq = 0;
+    uint32_t own_seq = 0, image_seq = 0;
     bool test_ok = true;
     int battery_min = 30;
     int64_t screen_off_ms = 300000, battery_wait_ms = 300000;
     MiscIo io;
     int (*mount)(const char* src, const char* at, const char* type, unsigned long flags, const void* data) = ::mount;
+};
+
+struct UpdWriter {
+    int fd = -1;
+    uint64_t size = 0;
+    uint8_t sha[32] = {};
 };
 
 enum class Early { Nothing, Cleared, Rearm, Exited, Charge };
@@ -95,7 +101,7 @@ bool part_sha(const std::string& dev, uint64_t n, uint8_t* sha, const std::funct
 bool rec_stale(const UpdRecord& r, const uint8_t* boot_sha);
 bool charger_boot(const std::string& cmdline);
 std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
-                    const std::function<std::string()>& before = {});
+                    const std::function<std::string()>& before = {}, const UpdWriter* writer = nullptr);
 Early upd_early(const UpdEnv& env, std::string& word, std::string& why);
 const char* rec_entry(const uint8_t* sector);
 UpdEnd upd_run(const UpdEnv& env, const UpdHooks& h, std::string* why = nullptr);

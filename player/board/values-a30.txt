@@ -281,6 +281,7 @@ trait kSignFile "a30.upg"
 trait kUpdateOther ""
 trait kRecoveryNames {""}
 trait kRecNames {"bootimg","android"}
+trait kNvpModel "NW-A30Series"
 trait kRecoveryCardRw 0
 trait kUpdateProduct ""
 trait kDeviceName "fune a30"

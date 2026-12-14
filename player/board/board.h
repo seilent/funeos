@@ -51,6 +51,7 @@ constexpr const Kernel& kernel() { return kKernels[0]; }
 constexpr const char* kBlockDir = "/dev";
 constexpr bool kCardNodesMdev = false;
 constexpr std::array<const char*, 1> kRecNames{""};
+constexpr const char* kNvpModel = "";
 }
 using namespace dflt;
 }

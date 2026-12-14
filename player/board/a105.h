@@ -296,6 +296,7 @@ constexpr const char* kUpdateFile = "a105.upt";
 constexpr const char* kUpdateOther = "update.upt";
 constexpr const char* kRecoveryNames[] = {"a105.upt"};
 constexpr bool kRecoveryCardRw = false;
+constexpr std::array<const char*, 4> kRecNames{"system", "dtbo", "vbmeta", "boot"};
 constexpr const char* kUpdateProduct = "";
 constexpr bool kPlayerPkg = true;
 constexpr const char* kPlayerFile = "a105-player.fnpl";

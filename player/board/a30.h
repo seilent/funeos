@@ -362,6 +362,7 @@ constexpr const char* kSignFile = "a30.upg";
 constexpr const char* kUpdateOther = "";
 constexpr const char* kRecoveryNames[] = {""};
 constexpr bool kRecoveryCardRw = false;
+constexpr std::array<const char*, 2> kRecNames{"bootimg", "android"};
 constexpr const char* kUpdateProduct = "";
 #if defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
 constexpr bool kPlayerPkg = false;

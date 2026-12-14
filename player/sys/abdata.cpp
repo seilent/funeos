@@ -571,15 +571,21 @@ RecRead rec_decode(const uint8_t* sector, UpdRecord& out)
     out.floor = le64(p + 64);
     memcpy(out.boot_before, p + 72, 32);
     memcpy(out.reserved, p + 392, kRecReserved);
-    bool ok = p[9] >= 1 && p[9] <= 3 && (p[10] == 1 || p[10] == 2) && p[11] <= 5 && p[13] <= 1 &&
+    bool ok = p[9] >= 1 && p[9] <= 3 && (p[10] == 1 || p[10] == 2) && p[11] <= kRecLast && p[13] <= 1 &&
               p[15] == kRecEntries && get_text(p + 328, kRecFile, out.file) && fw_name_ok(out.file);
     for (size_t i = 0; ok && i < kRecEntries; i++) {
         const uint8_t* e = p + 104 + 56 * i;
-        ok = get_text(e, kRecName, out.e[i].name) && out.e[i].name == kRecNames[i];
+        ok = get_text(e, kRecName, out.e[i].name) && out.e[i].name == board::kRecNames[i];
         out.e[i].size = le64(e + 16);
         memcpy(out.e[i].sha, e + 24, 32);
     }
     return ok ? RecRead::Mine : RecRead::Unknown;
+}
+
+const char* rec_stage_name(RecStage s)
+{
+    size_t i = (size_t)s;
+    return i == 0 ? "none" : i <= kRecEntries ? board::kRecNames[i - 1] : i == kRecLast ? "reset" : "?";
 }
 
 int funeos_slot(const AbConfig& cfg)

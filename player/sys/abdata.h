@@ -10,6 +10,7 @@
 #include <utility>
 #include <vector>
 
+#include "../board/board.h"
 #include "../lib/util.h"
 #include "partro.h"
 
@@ -18,9 +19,13 @@ namespace fd {
 constexpr off_t kAbOffset = 2048;
 constexpr size_t kAbSize = 32, kAbCrcSpan = 28, kBcbCommandSize = 32;
 constexpr size_t kMiscSector = 512, kStatusAt = 32, kStatusSize = 32, kRecordAt = 64, kRecordSize = 448;
-constexpr size_t kRecEntries = 4, kRecName = 16, kRecFile = 64, kRecReserved = 52;
+constexpr size_t kRecSlots = 4, kRecEntries = board::kRecNames.size(), kRecName = 16, kRecFile = 64, kRecReserved = 52;
 constexpr uint8_t kAbMajor = 1, kAbMaxPriority = 15, kAbMaxTries = 7, kRecVersion = 1;
-constexpr const char* kRecNames[kRecEntries] = {"system", "dtbo", "vbmeta", "boot"};
+constexpr uint8_t kRecLast = (uint8_t)(kRecEntries + (board::kUpdateKind == board::UpdateKind::A105Ab ? 1 : 0));
+static_assert(kRecEntries <= kRecSlots, "the board's record entries fit the record's slots");
+static_assert((board::kUpdateKind != board::UpdateKind::A105Ab && board::kUpdateKind != board::UpdateKind::NwRec) ||
+                  board::kRecNames[0][0] != '\0',
+              "a board with a record names its entries");
 
 struct AbSlot {
     uint8_t priority = 0, tries = 0, successful = 0, verified = 0;
@@ -34,9 +39,14 @@ enum class SlotRole { Stock, Funeos };
 
 enum class RecKind : uint8_t { Update = 1, Reflash = 2, Install = 3 };
 enum class RecState : uint8_t { Armed = 1, Writing = 2 };
-enum class RecStage : uint8_t { None = 0, System = 1, Dtbo = 2, Vbmeta = 3, Boot = 4, Reset = 5 };
+enum class RecStage : uint8_t { None = 0 };
 enum class RecRead { None, Mine, Unknown };
 constexpr uint8_t kRecData = 1, kRecCard = 2, kRecHoldDone = 1;
+
+constexpr RecStage rec_stage(size_t entry) { return (RecStage)(entry + 1); }
+constexpr RecStage kRecReset = rec_stage(kRecEntries);
+static_assert(board::kUpdateKind != board::UpdateKind::A105Ab || (uint8_t)kRecReset == kRecLast,
+              "the a/b reset stage is the last stage a record holds");
 
 struct RecEntry {
     std::string name;
@@ -52,7 +62,7 @@ struct UpdRecord {
     uint8_t count = 0, target = 0, source = 0;
     uint64_t file_size = 0, seq = 0, floor = 0;
     uint8_t file_sha[32] = {}, boot_before[32] = {};
-    RecEntry e[kRecEntries];
+    RecEntry e[kRecSlots];
     std::string file;
     uint8_t reserved[kRecReserved] = {};
 };
@@ -111,6 +121,7 @@ const char* bcb_crash_word(BcbCrash c);
 void rec_encode(const UpdRecord& r, uint8_t* sector);
 RecRead rec_decode(const uint8_t* sector, UpdRecord& out);
 bool rec_magic(const uint8_t* sector);
+const char* rec_stage_name(RecStage s);
 int funeos_slot(const AbConfig& cfg);
 bool stock_bootable(const uint8_t* raw, int slot);
 std::string read_text(const std::string& path);

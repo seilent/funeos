@@ -194,7 +194,7 @@ SlotMatch slot_same(const UptHeader& h, const UpdEnv& env, const std::atomic<boo
     if (fs != cfg.own)
         return SlotMatch::Other;
     for (size_t i : {kRecEntries - 1, (size_t)1, (size_t)2, (size_t)0}) {
-        std::string dev = slot_part(env, kRecNames[i], fs);
+        std::string dev = slot_part(env, board::kRecNames[i], fs);
         uint64_t room = dev.empty() ? 0 : part_bytes(env, dev);
         bool hit = false, read = room > 0;
         for (size_t c = upt_entry(i, kUptDtbo); read && !hit && c <= upt_entry(i, kUptDtbo004); c++) {
@@ -207,7 +207,7 @@ SlotMatch slot_same(const UptHeader& h, const UpdEnv& env, const std::atomic<boo
         if (cancel && cancel->load())
             return SlotMatch::Cancelled;
         if (!read) {
-            why = std::string(kRecNames[i]) + slot_suffix(fs) + " not read";
+            why = std::string(board::kRecNames[i]) + slot_suffix(fs) + " not read";
             return SlotMatch::Failed;
         }
         if (!hit)

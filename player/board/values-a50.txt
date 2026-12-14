@@ -280,6 +280,7 @@ trait kUpdateFile "a50.upg"
 trait kSignFile ""
 trait kUpdateOther ""
 trait kRecoveryNames {""}
+trait kRecNames {"bootimg","android"}
 trait kRecoveryCardRw 0
 trait kUpdateProduct ""
 trait kDeviceName "fune a50"

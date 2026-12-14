@@ -294,12 +294,6 @@ std::string player_off()
     return rc == 0 ? "" : "the player update was not removed";
 }
 
-const char* stage_name(fd::RecStage s)
-{
-    static const char* names[] = {"none", "system", "dtbo", "vbmeta", "boot", "reset"};
-    return (size_t)s < sizeof(names) / sizeof(names[0]) ? names[(size_t)s] : "?";
-}
-
 void show_sector(const uint8_t* s)
 {
     std::string w = fd::bcb_result(s);
@@ -322,7 +316,7 @@ void show_sector(const uint8_t* s)
            r.kind == fd::RecKind::Update    ? "update"
            : r.kind == fd::RecKind::Reflash ? "reflash"
                                             : "install",
-           r.state == fd::RecState::Armed ? "armed" : "writing", stage_name(r.stage), r.count, 'a' + r.target,
+           r.state == fd::RecState::Armed ? "armed" : "writing", fd::rec_stage_name(r.stage), r.count, 'a' + r.target,
            r.source & fd::kRecData ? " data" : "", r.source & fd::kRecCard ? " card" : "", (unsigned long long)r.seq,
            (unsigned long long)r.floor, r.file.c_str(), (unsigned long long)r.file_size, sha);
 }

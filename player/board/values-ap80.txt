@@ -278,6 +278,7 @@ trait kUpdateFile "update.upt"
 trait kSignFile "ap80.upt"
 trait kUpdateOther "ap80.upt"
 trait kRecoveryNames {"ap80.upt","update.upt"}
+trait kRecNames {""}
 trait kRecoveryCardRw 1
 trait kUpdateProduct "name=ap80"
 trait kDeviceName "fune ap80"

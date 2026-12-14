@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
+#include <unistd.h>
 
 #include "../board/board.h"
 #include "../core/log.h"
@@ -26,7 +28,8 @@ enum Said : unsigned {
     kSaidUnlock = 64,
     kSaidFb = 128,
     kSaidState = 256,
-    kSaidClear = 512
+    kSaidClear = 512,
+    kSaidOpen = 1024
 };
 
 int number(const std::string& s)
@@ -35,6 +38,13 @@ int number(const std::string& s)
     if (t.empty() || t.size() > 9 || t.find_first_not_of("0123456789") != std::string::npos)
         return 0;
     return atoi(t.c_str());
+}
+
+int fd_write(int fd, const char* v)
+{
+    size_t n = strlen(v);
+    ssize_t w = write(fd, v, n);
+    return w == (ssize_t)n ? 0 : w < 0 ? errno : EIO;
 }
 
 }
@@ -92,11 +102,20 @@ LowPower::LowPower(const SleepPaths& p, SleepIo& io, const std::string& root, co
 
 LowPower::~LowPower() { stop(); }
 
+void LowPower::close_power()
+{
+    if (power_fd_ < 0)
+        return;
+    ::close(power_fd_);
+    power_fd_ = -1;
+}
+
 void LowPower::stop()
 {
     engaged_ = tripped_ = false;
     settle();
     save();
+    close_power();
     if (on_.joinable()) {
         if (sh_->on_done.load())
             on_.join();
@@ -217,14 +236,26 @@ void LowPower::due(const IdleFacts& f, int64_t now)
 void LowPower::engage(int64_t now)
 {
     done_ = true;
+    power_fd_ = ::open(s_.paths().state.c_str(), O_WRONLY | O_CLOEXEC);
+    if (power_fd_ < 0) {
+        int e = errno;
+        broken_ = true;
+        if (once(kSaidOpen))
+            fprintf(stderr, "funeos: screen off idle: %s not opened: %s\n", s_.paths().state.c_str(), strerror(e));
+        return;
+    }
     if (!put(lock_, kIdleLock, kSaidLock, "wake_lock")) {
         broken_ = true;
+        close_power();
         return;
     }
     sleeps0_ = sh_->sleeps.load();
     wakes0_ = sh_->wakes.load();
-    if (!put(s_.paths().state, "mem", kSaidMem, "state")) {
+    if (int e = fd_write(power_fd_, "mem")) {
         broken_ = true;
+        if (once(kSaidMem))
+            fprintf(stderr, "funeos: screen off idle: state mem not written: %s\n", strerror(e));
+        close_power();
         put(unlock_, kIdleLock, kSaidUnlock, "wake_unlock");
         return;
     }
@@ -258,9 +289,12 @@ void LowPower::release(int64_t now)
     on_at_ = now;
     sh_->on_done.store(false);
     std::shared_ptr<Shared> sh = sh_;
-    std::string state = s_.paths().state, unlock = unlock_;
-    on_ = std::thread([sh, state, unlock] {
-        int e = sh->io.put(state, "on");
+    std::string unlock = unlock_;
+    int fd = power_fd_;
+    power_fd_ = -1;
+    on_ = std::thread([sh, fd, unlock] {
+        int e = fd_write(fd, "on");
+        ::close(fd);
         sh->on_err.store(e);
         sh->unlock_err.store(e ? 0 : sh->io.put(unlock, kIdleLock));
         sh->on_done.store(true);

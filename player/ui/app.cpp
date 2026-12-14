@@ -50643,14 +50643,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
                 l.add(press_chrome_->press_rect(press_chrome_->pressed()));
         }
     }
-    Rect bands[NavBar::kSlots];
-    int nb = nv ? nav_parts(nv, bands, NavBar::kSlots) : 0;
-    for (int i = 0; i < nb; i++)
-        l.add(bands[i]);
-    for (int i = 0; i < l.n; i++)
-        f.damage = f.damage.unite(l.r[i]);
-    for (int i = 0; i < nb; i++)
-        f.damage = f.damage.unite(bands[i]);
+    nav_damage(f, nv);
     if (f.damage.empty()) {
         rest_due_ = false;
         if (id == PageId::Settings)
@@ -50672,18 +50665,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     toast_tailed_ = true;
     if (toast_on_)
         toast_drawn_rect_ = toast_.rect();
-    Rect band = NavBar::band();
-    bool only = nv != 0;
-    for (int i = 0; i < l.n; i++) {
-        if (nv && same_rect(l.r[i].intersect(band), l.r[i]))
-            continue;
-        only = false;
-        leave_owe(l.r[i], now, true);
-        held_add(page_owe_, l.r[i]);
-    }
-    nav_only_post_ = only;
-    if (nv)
-        nav_post(nv);
+    post_owe(l, nv, now);
     leave_.shown_at = now;
     page_mark(id, m, false);
     m.thumb = t;
@@ -51682,7 +51664,7 @@ bool App::lift_list(int64_t now)
 
 bool App::list_draws(int64_t now)
 {
-    if (!page_gate() || nav_on() || press_stale())
+    if (!page_gate() || press_stale())
         return false;
     PageId id = top();
     ListGeom g;
@@ -52091,10 +52073,11 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
         list_run_ver_ = list_ver_;
         list_look_ = rest_look_;
     }
+    rest_wait_ = list_wait_ && !list_run_;
     bool moved = m.off != off || list_due_, full = page_full_, toast = rest_toast(now);
-    if (!moved && !stepped && !rest_due_ && !full && t == m.thumb && !toast && list_rest_ver_ == rest_shown_) {
+    if (!moved && !stepped && !rest_due_ && !full && t == m.thumb && !toast && list_rest_ver_ == rest_shown_ &&
+        !nav_due(now)) {
         tick_nones_ += !backend_.due() && !list_wait_;
-        rest_wait_ = list_wait_ && !list_run_;
         return true;
     }
     if (m.off != off) {
@@ -52110,6 +52093,7 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
         Scope scope(page_fit(id), "rest_ops");
         t = rest_ops(f, id, now, list_rest_ver_, &g, !run);
     }
+    uint32_t nv = nav_band_ver(f);
     if (full)
         f.flags |= kFrameFull;
     DamageList& l = f.parts;
@@ -52127,8 +52111,7 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
         l.add(thumb_column(t, m.thumb));
     if (toast)
         l.add((toast_.visible(now) ? toast_.rect() : Rect{}).unite(toast_drawn_ ? toast_drawn_rect_ : Rect{}));
-    for (int i = 0; i < l.n; i++)
-        f.damage = f.damage.unite(l.r[i]);
+    nav_damage(f, nv);
     if (f.damage.empty()) {
         tick_nones_ += !backend_.due();
         return true;
@@ -52148,10 +52131,7 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
     toast_tailed_ = true;
     if (toast_on_)
         toast_drawn_rect_ = toast_.rect();
-    for (int i = 0; i < l.n; i++) {
-        leave_owe(l.r[i], now, true);
-        held_add(page_owe_, l.r[i]);
-    }
+    post_owe(l, nv, now);
     leave_.shown_at = now;
     page_mark(id, m, false);
     m.thumb = t;
@@ -55041,11 +55021,39 @@ int App::nav_parts(uint32_t v, Rect* out, int cap) const
     return 1;
 }
 
+void App::nav_damage(Frame& f, uint32_t nv) const
+{
+    Rect bands[NavBar::kSlots];
+    int nb = nv ? nav_parts(nv, bands, NavBar::kSlots) : 0;
+    for (int i = 0; i < nb; i++)
+        f.parts.add(bands[i]);
+    for (int i = 0; i < f.parts.n; i++)
+        f.damage = f.damage.unite(f.parts.r[i]);
+    for (int i = 0; i < nb; i++)
+        f.damage = f.damage.unite(bands[i]);
+}
+
 void App::nav_post(uint32_t v)
 {
     nav_drawn_ = (nav_cur_[0].ver == v ? nav_cur_[0] : nav_prev_[0]).look;
     nav_band_shown_ = v;
     nav_shown_ = nav_posted_ = true;
+}
+
+void App::post_owe(const DamageList& l, uint32_t nv, int64_t now)
+{
+    Rect band = NavBar::band();
+    bool only = nv != 0;
+    for (int i = 0; i < l.n; i++) {
+        if (nv && same_rect(l.r[i].intersect(band), l.r[i]))
+            continue;
+        only = false;
+        leave_owe(l.r[i], now, true);
+        held_add(page_owe_, l.r[i]);
+    }
+    nav_only_post_ = only;
+    if (nv)
+        nav_post(nv);
 }
 
 bool App::NavSrc::extent(uint16_t id, PaintedExt& e) const

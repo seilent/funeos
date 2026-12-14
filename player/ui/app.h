@@ -3770,7 +3770,9 @@ private:
     void nav_ops(Frame& f, uint16_t layer, int64_t at);
     void nav_warm(int64_t now);
     int nav_parts(uint32_t v, Rect* out, int cap) const;
+    void nav_damage(Frame& f, uint32_t nv) const;
     void nav_post(uint32_t v);
+    void post_owe(const DamageList& l, uint32_t nv, int64_t now);
     void nav_gone()
     {
         nav_shown_ = false;

@@ -707,13 +707,35 @@ Board Flow::run_board() const
     return a105 + a30 + dx160 > 1 ? Board::Any : a30 ? Board::A30 : dx160 ? Board::DX160 : Board::A105;
 }
 
+std::vector<UsbDevice> Flow::bus_list()
+{
+    std::vector<UsbDevice> bus = io_.usb.list();
+    std::vector<std::string> now;
+    bus_download_ = false;
+    for (const UsbDevice& d : bus) {
+        char id[16];
+        snprintf(id, sizeof id, "%04x:%04x", d.vid, d.pid);
+        now.push_back(std::string(id) + " at " + d.id);
+        bus_download_ = bus_download_ || unit_kind(d) == UnitKind::A30Download;
+    }
+    for (size_t i = 0; i < now.size(); i++)
+        if (std::find(bus_.begin(), bus_.end(), now[i]) == bus_.end())
+            io_.log.line("usb " + now[i] + " arrived, " + unit_kind_name(unit_kind(bus[i])) +
+                         (bus[i].access == UsbError::Ok ? "" : std::string(", ") + usb_error_name(bus[i].access)));
+    for (const std::string& b : bus_)
+        if (std::find(now.begin(), now.end(), b) == now.end())
+            io_.log.line("usb " + b + " left");
+    bus_ = now;
+    return bus;
+}
+
 Seen Flow::look()
 {
     Seen s;
     bool loader = bound_ && (journal_unlock_running(j_) || journal_lock_running(j_));
     Board run = run_board();
     bool download = flow_board() == Board::A30 || ((run == Board::Any || run == Board::A30) && a30_cuts_);
-    UnitPick p = unit_pick(io_.usb.list(), io_.data, serial_, loader, run, download);
+    UnitPick p = unit_pick(bus_list(), io_.data, serial_, loader, run, download);
     if (!p.state.empty()) {
         s.state = p.state;
         s.why = p.why;

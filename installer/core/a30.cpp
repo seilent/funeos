@@ -1510,9 +1510,7 @@ Flow::Step Flow::a30_boot(const Seen& s)
 
 bool Flow::a30_enter(const Seen& s, Mtk& m, Step& w)
 {
-    std::vector<UsbDevice> bus = io_.usb.list();
-    bool listed = std::any_of(bus.begin(), bus.end(),
-                              [](const UsbDevice& d) { return unit_kind(d) == UnitKind::A30Download; });
+    bool listed = bus_download_;
     w = again(kEntryMs);
     auto entry = [&] {
         if (!lost())
@@ -1569,12 +1567,17 @@ Flow::Step Flow::a30_step(const Seen& s)
     if (s.kind != UnitKind::None && s.kind != UnitKind::A30Download)
         a30_funeos_ = s.kind == UnitKind::A30Funeos || s.kind == UnitKind::A40Funeos || s.kind == UnitKind::A50Funeos;
     Step w;
+    bool asked = kind_.empty() || !a30_ready_ || (io_.mtk_inf && a30_inf_.empty());
     if (kind_.empty() && !a30_open(s, w))
         return w;
     if (!a30_ready_ && !a30_pre(w))
         return w;
     Mtk m(usb_, io_.clock, io_.log);
-    if (!a30_driver(w) || !a30_enter(s, m, w))
+    if (!a30_driver(w))
+        return w;
+    if (asked)
+        return again(kEntryMs);
+    if (!a30_enter(s, m, w))
         return w;
     std::string why, key = a30_key(m.emmc().cid, why);
     if (!key.empty() && memcmp(m.emmc().cid, m.emmc().result_ids, kCidLen) != 0) {
@@ -2770,7 +2773,7 @@ FlowResult Flow::a30_check(const std::string& what)
             return a30_end(cancelled().res);
         Seen s;
         int listed = 0;
-        for (const UsbDevice& d : io_.usb.list())
+        for (const UsbDevice& d : bus_list())
             if (unit_kind(d) == UnitKind::A30Download) {
                 s.kind = UnitKind::A30Download;
                 s.dev = d;
@@ -2784,7 +2787,8 @@ FlowResult Flow::a30_check(const std::string& what)
         }
         Step w;
         Mtk m(usb_, io_.clock, io_.log);
-        if (!a30_driver(w) || !a30_enter(s, m, w)) {
+        bool asked = io_.mtk_inf && a30_inf_.empty();
+        if (!a30_driver(w) || asked || !a30_enter(s, m, w)) {
             if (w.kind == 2)
                 return a30_end(w.res);
             nap(w.ms);

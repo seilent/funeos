@@ -232,6 +232,7 @@ private:
     };
 
     FlowResult run();
+    std::vector<UsbDevice> bus_list();
     Seen look();
     Step dispatch(const Seen& s);
     Step wait_state(const Seen& s);
@@ -488,6 +489,8 @@ private:
     uint64_t a30_boot_at_ = 0, a30_access_at_ = 0, a30_driver_at_ = 0;
     DxRun dx_;
     int lost_at_ = 0;
+    std::vector<std::string> bus_;
+    bool bus_download_ = false;
     uint64_t none_since_ = 0;
     Journal j_, pending_;
     std::string want_, kind_, key_, serial_, folder_, run_id_, gate_text_, none_;

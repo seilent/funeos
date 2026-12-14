@@ -157,7 +157,11 @@ private:
     void sample(int64_t l);
     int64_t l_after(int64_t t) const;
     bool fresh(int64_t now) const;
+    int64_t slack() const;
+    int64_t cutoff(int64_t l) const;
     int64_t due(int64_t pan) const;
+    bool amb(int64_t pan) const;
+    int probe(int64_t l);
     void note_work();
     int64_t work_pred() const;
     void sync();

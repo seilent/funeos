@@ -325,7 +325,7 @@ void RotPresenter::pan()
     if (!te_on())
         return;
     te_pan_ = te_last_pan_;
-    te_pan_margin_ = te_l_ >= 0 ? due(te_pan_) - kTeDMax - kTeEdge - (te_grid_ ? 0 : kTeConfirm) - te_pan_ : 0;
+    te_pan_margin_ = te_l_ >= 0 ? cutoff(due(te_pan_)) - te_pan_ : 0;
     if (te_sync_l_ >= 0 && te_l_ >= 0 && due(te_pan_) > te_sync_l_ + te_t_ + kTeEdge)
         pf_.late = true;
     te_sync_l_ = -1;
@@ -447,10 +447,36 @@ int64_t RotPresenter::l_after(int64_t t) const
     return te_l_ + ((t - te_l_) / te_t_ + 1) * te_t_;
 }
 
+int64_t RotPresenter::slack() const { return te_grid_ ? kTeEdge : kTeConfirm; }
+
+int64_t RotPresenter::cutoff(int64_t l) const { return l - kTeDMax - kTeEdge - (te_grid_ ? 0 : kTeConfirm); }
+
 int64_t RotPresenter::due(int64_t pan) const
 {
     int64_t l = l_after(pan);
-    return pan < l - kTeDMax - kTeEdge - (te_grid_ ? 0 : kTeConfirm) ? l : l + te_t_;
+    return pan < cutoff(l) ? l : l + te_t_;
+}
+
+bool RotPresenter::amb(int64_t pan) const
+{
+    if (te_l_ < 0 || !te_ok_)
+        return false;
+    int64_t l = l_after(pan);
+    return pan >= cutoff(l) && pan < l - kTeDMin + kTeEdge;
+}
+
+int RotPresenter::probe(int64_t l)
+{
+    int64_t at = l - slack() - kTeLead;
+    if (at > clock_now()) {
+        prof::Scope pw(prof::Wait);
+        int64_t t0 = clock_now();
+        clock_sleep(at);
+        wait_ns_ += clock_now() - t0;
+    }
+    if (spin() >= kSampleNs)
+        return te_sync_l_ >= te_pan_ + kTeDMin - kTeEdge ? 1 : -1;
+    return spin_at_ <= l - slack() - kTeEdge ? 0 : -1;
 }
 
 void RotPresenter::note_work()
@@ -479,6 +505,12 @@ void RotPresenter::sync()
     int64_t now = clock_now();
     int64_t started = te_pan_ + kTeTMax + kTeEdge;
     int64_t d = fresh(now) ? due(te_pan_) : -1;
+    int p = d >= 0 && amb(te_pan_) ? probe(l_after(te_pan_)) : 0;
+    if (p > 0) {
+        te_pan_ = -1;
+        return;
+    }
+    now = clock_now();
     if (d >= 0 && d - kTeLead > now) {
         prof::Scope pw(prof::Wait);
         int64_t t0 = clock_now();
@@ -498,7 +530,7 @@ void RotPresenter::sync()
         }
         if (spin_at_ >= started) {
             pf_.missed = true;
-            if (d >= 0 && !past)
+            if (d >= 0 && !past && p == 0)
                 te_reset();
             break;
         }
@@ -616,6 +648,14 @@ bool RotPresenter::burst(Rect m)
     pf_.unlocked = te_l_ < 0;
     int64_t now = clock_now();
     int64_t l = te_pan_ >= 0 && fresh(now) ? due(te_pan_) : -1;
+    if (l >= 0 && amb(te_pan_)) {
+        if (probe(l_after(te_pan_)) > 0) {
+            te_pan_ = -1;
+            write(m);
+            return true;
+        }
+        now = clock_now();
+    }
     if (l < 0 || now >= l + kTeEdge) {
         if (te_pan_ >= 0 && (l < 0 || !te_ok_))
             sync();
@@ -725,6 +765,8 @@ int64_t RotPresenter::next_tick(int64_t now, int64_t fallback) const
     if (te_pan_ < 0 && std::exchange(te_now_, false))
         return now;
     int64_t w = work_pred();
+    if (te_pan_ >= 0 && amb(te_pan_))
+        return std::max(l_after(te_pan_) - slack() - w - kTeLead, now);
     int64_t base = te_pan_ >= 0 ? due(te_pan_) : l_after(now + w + kTeLead);
     if (heavy_last_ && te_pan_ >= 0)
         base = gate(kTeBand, base) + kTeLead - kTeWake;

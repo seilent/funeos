@@ -6,6 +6,8 @@
 #include <iterator>
 
 #include "../core/curves.h"
+#include "../gfx/bidi.h"
+#include "../lib/kana.h"
 #include "../lib/util.h"
 #include "accent.h"
 #include "frame.h"
@@ -703,14 +705,20 @@ void Keyboard::mark()
 {
     const char* p = text_.data();
     const char* end = p + text_.size();
-    size_t at = 0;
-    uint32_t last = 0;
+    size_t at = 0, base_at = 0;
+    uint32_t last = 0, base = 0;
     while (p < end) {
+        base_at = at;
+        base = last;
         at = (size_t)(p - text_.data());
         last = utf8_next(p, end);
     }
+    if (uint32_t form = kana_voiced(base, last)) {
+        at = base_at;
+        last = form;
+    }
     uint32_t to = kb_mark(last);
-    if (text_.empty() || to == last || text_.size() - utf8(last).size() + utf8(to).size() > req_.max)
+    if (text_.empty() || to == last || at + utf8(to).size() > req_.max)
         return;
     text_ = text_.substr(0, at) + utf8(to);
     edits_++;
@@ -718,10 +726,15 @@ void Keyboard::mark()
 
 void Keyboard::erase()
 {
-    while (!text_.empty() && ((unsigned char)text_.back() & 0xC0) == 0x80)
-        text_.pop_back();
-    if (!text_.empty())
-        text_.pop_back();
+    bool more = true;
+    while (more && !text_.empty()) {
+        size_t at = text_.size() - 1;
+        while (at > 0 && ((unsigned char)text_[at] & 0xC0) == 0x80)
+            at--;
+        const char* p = text_.data() + at;
+        more = bidi_mark(utf8_next(p, text_.data() + text_.size()));
+        text_.resize(at);
+    }
     edits_++;
 }
 
@@ -1371,8 +1384,10 @@ void Keyboard::draw_field(Canvas& c, Fonts& f, bool bare)
     if (pend_code_ >= 0 && tail > 0)
         tail--;
     if (password() && hidden_) {
-        for (size_t i = 0; i < tail; i++)
-            if (((unsigned char)text_[i] & 0xC0) != 0x80)
+        const char* q = text_.data();
+        const char* stop = q + tail;
+        while (q < stop)
+            if (!bidi_mark(utf8_next(q, stop)))
                 dots += "\xE2\x80\xA2";
         dots.append(text_, tail, std::string::npos);
     }

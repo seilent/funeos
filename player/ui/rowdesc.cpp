@@ -185,12 +185,23 @@ RowDesc desc(K k, BtRole role)
                      {"OFF", "FOLDERS", "ALBUMS", "PLAYLIST", "LIBRARY"});
     case K::Resume:
         return words("resume", kind::choice, true, {"off", "track", "position"}, {"OFF", "TRACK", "POSITION"});
+    case K::Books:
+        return words("books", kind::toggle, true, toggle, toggle_words);
+    case K::Playlists:
+        return words("playlists", kind::toggle, true, toggle, toggle_words);
+    case K::History:
+        return words("history", kind::toggle, true, toggle, toggle_words);
     case K::CompanionPair:
         return fixed("companionPair", kind::action, {flag::readOnly});
     case K::WebUi:
         return fixed("webui", kind::action, {flag::readOnly});
     case K::Wifi:
         return fixed("wifi", kind::info, {flag::readOnly, flag::boardOnly});
+    case K::Apps: {
+        RowDesc d = words("apps", kind::toggle, true, toggle, toggle_words);
+        d.flags = {flag::boardOnly};
+        return d;
+    }
     case K::Streaming: {
         RowDesc d = words("streaming", kind::toggle, true, toggle, toggle_words);
         d.flags = {flag::boardOnly};

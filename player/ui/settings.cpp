@@ -328,9 +328,13 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Artists:
     case Key::PlayThrough:
     case Key::Resume:
+    case Key::Books:
+    case Key::Playlists:
+    case Key::History:
     case Key::UsbMode:
     case Key::UsbDebug:
     case Key::Companion:
+    case Key::Apps:
     case Key::Streaming:
     case Key::Scrobble:
     case Key::OnlineLyrics:
@@ -459,6 +463,9 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     row(Key::Artists, "artists", artists_shown(prefs_.artists), false);
     row(Key::PlayThrough, "play through", play_through_word(prefs_.play_through), false);
     row(Key::Resume, "resume", resume_word(prefs_.resume), false);
+    row(Key::Books, "books", prefs_.books ? "on" : "off", false);
+    row(Key::Playlists, "playlists", prefs_.playlists ? "on" : "off", false);
+    row(Key::History, "history", prefs_.history ? "on" : "off", false);
     pv = Pivot::Display;
     if (!host)
         row(Key::Brightness, "brightness", std::to_string(prefs_.brightness) + "%", false);
@@ -556,6 +563,8 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
         row(Key::Wifi, "wi-fi", info_.wifi_saved > 0 ? std::to_string(info_.wifi_saved) + " saved" : "", true);
     if (kWebUi && info_.web && (prefs_.wifi_radio || info_.usb_web))
         row(Key::WebUi, "web ui", "", true);
+    if (board::kHasWifi && board::kSvcBoard != 0)
+        row(Key::Apps, "apps", prefs_.apps ? "on" : "off", false);
     if (board::kHasWifi && info_.streaming)
         row(Key::Streaming, "streaming", prefs_.streaming ? "on" : "off", false);
     for (size_t i = 0; prefs_.streaming && i < info_.services.size(); i++) {
@@ -1107,7 +1116,11 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::LedLevel:
     case Key::Sleep:
     case Key::Companion:
+    case Key::Apps:
     case Key::Streaming:
+    case Key::Books:
+    case Key::Playlists:
+    case Key::History:
     case Key::UsbFeedback:
     case Key::UsbOutput:
     case Key::OutputPriority:
@@ -1184,7 +1197,11 @@ std::vector<int> SettingsPage::codes(Key k) const
         n = 2;
         break;
     case Key::Companion:
+    case Key::Apps:
     case Key::Streaming:
+    case Key::Books:
+    case Key::Playlists:
+    case Key::History:
     case Key::Scrobble:
     case Key::UsbFeedback:
     case Key::DsdOutput:
@@ -1342,6 +1359,14 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.companion;
     case Key::Streaming:
         return p.streaming;
+    case Key::Apps:
+        return p.apps;
+    case Key::Books:
+        return p.books;
+    case Key::Playlists:
+        return p.playlists;
+    case Key::History:
+        return p.history;
     case Key::OnlineLyrics:
         return p.fetch_lyrics;
     case Key::OnlinePhotos:
@@ -1498,6 +1523,18 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::Streaming:
         p.streaming = v != 0;
+        break;
+    case Key::Apps:
+        p.apps = v != 0;
+        break;
+    case Key::Books:
+        p.books = v != 0;
+        break;
+    case Key::Playlists:
+        p.playlists = v != 0;
+        break;
+    case Key::History:
+        p.history = v != 0;
         break;
     case Key::OnlineLyrics:
         p.fetch_lyrics = v != 0;

@@ -443,6 +443,9 @@ std::string prefs_text(const Prefs& p)
     kv("artists", kArtistsBy[(int)p.artists]);
     kv("playThrough", kPlayThrough[(int)p.play_through]);
     kv("resume", kResumes[(int)p.resume]);
+    kv("books", p.books ? "on" : "off");
+    kv("playlists", p.playlists ? "on" : "off");
+    kv("history", p.history ? "on" : "off");
     kv("usbMode", kUsbModes[(int)p.usb_mode]);
     kv("usbPromptDefault", "on");
     if (board::kAdbToggle || board::kAdbAtStart)
@@ -493,6 +496,8 @@ std::string prefs_text(const Prefs& p)
     kv("stereoWidth", p.width == kWidths[0] ? "off" : std::to_string(p.width));
     kv("companion", p.companion ? "on" : "off");
     kv("scrobble", scrobble_word(p.scrobble));
+    if (board::kHasWifi && board::kSvcBoard != 0)
+        kv("apps", p.apps ? "on" : "off");
     if (board::kHasWifi) {
         kv("streaming", p.streaming ? "on" : "off");
         kv("wifiRadio", p.wifi_radio ? "on" : "off");
@@ -732,6 +737,9 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "companion") {
             if (board::kCompanionCleared && (v == "on" || v == "off"))
                 p.companion = v == "on";
+        } else if (k == "apps") {
+            if (board::kHasWifi && board::kSvcBoard != 0 && (v == "on" || v == "off"))
+                p.apps = v == "on";
         } else if (k == "streaming") {
             if (board::kHasWifi && (v == "on" || v == "off"))
                 p.streaming = v == "on";
@@ -907,6 +915,15 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             for (int i = 0; i < 3; i++)
                 if (v == kResumes[i])
                     p.resume = (Resume)i;
+        } else if (k == "books") {
+            if (v == "on" || v == "off")
+                p.books = v == "on";
+        } else if (k == "playlists") {
+            if (v == "on" || v == "off")
+                p.playlists = v == "on";
+        } else if (k == "history") {
+            if (v == "on" || v == "off")
+                p.history = v == "on";
         } else if (k == "usbMode") {
             if (v == "dock")
                 p.usb_mode = UsbMode::Charge;

@@ -32,6 +32,9 @@ library|format|-|info|FORMAT CARD||||||readOnly
 library|artists|artists|choice|ARTISTS|album,track|ALBUM ARTIST,TRACK ARTIST||||
 library|playThrough|playThrough|choice|PLAY THROUGH|off,folders,albums,playlist,library|OFF,FOLDERS,ALBUMS,PLAYLIST,LIBRARY||||
 library|resume|resume|choice|RESUME|off,track,position|OFF,TRACK,POSITION||||
+library|books|books|toggle|BOOKS|off,on|OFF,ON||||
+library|playlists|playlists|toggle|PLAYLISTS|off,on|OFF,ON||||
+library|history|history|toggle|HISTORY|off,on|OFF,ON||||
 display|brightness|brightness|steps|BRIGHTNESS|10,15,20,25,30,35,40,45,50,55,60,65,70,75,80,85,90,95,100|10%,15%,20%,25%,30%,35%,40%,45%,50%,55%,60%,65%,70%,75%,80%,85%,90%,95%,100%||||
 display|led|led|choice|LED|off,low,mid,high|OFF,LOW,MID,HIGH||||boardOnly
 display|background|background|choice|BACKGROUND|gray,black|GRAY,BLACK||||boardOnly
@@ -68,6 +71,7 @@ connect|usbStorage|-|action|USB STORAGE||||||
 connect|usbDebug|usbDebug|toggle|USB DEBUGGING|off,on|OFF,ON||||readOnly,boardOnly
 connect|wifi|-|info|WI-FI||12 SAVED||||readOnly,boardOnly
 connect|webui|-|action|WEB UI||||||readOnly
+connect|apps|apps|toggle|APPS|off,on|OFF,ON||||boardOnly
 connect|streaming|streaming|toggle|STREAMING|off,on|OFF,ON||||boardOnly
 system|companion|companion|toggle|PHONE APP|off,on|OFF,ON||||
 system|companionPair|-|action|PAIR PHONE APP||||||readOnly

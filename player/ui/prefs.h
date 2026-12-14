@@ -156,6 +156,7 @@ struct Prefs {
     std::string companion_phone, dev_name;
     Scrobble scrobble = Scrobble::On;
     bool streaming = false;
+    bool books = true, playlists = true, history = true, apps = true;
     bool fetch_lyrics = true, fetch_art = true;
     bool lyrics_mode = false;
     bool minor_updates = false;
@@ -181,7 +182,8 @@ struct Prefs {
                crossfeed == o.crossfeed && tube == o.tube && width == o.width && resume == o.resume &&
                companion == o.companion && companion_phone == o.companion_phone && dev_name == o.dev_name &&
                bt_audio == o.bt_audio && bt_radio == o.bt_radio && wifi_radio == o.wifi_radio && scrobble == o.scrobble &&
-               streaming == o.streaming && fetch_lyrics == o.fetch_lyrics && fetch_art == o.fetch_art &&
+               streaming == o.streaming && books == o.books && playlists == o.playlists && history == o.history &&
+               apps == o.apps && fetch_lyrics == o.fetch_lyrics && fetch_art == o.fetch_art &&
                lyrics_mode == o.lyrics_mode && minor_updates == o.minor_updates &&
                auto_notice == o.auto_notice;
     }

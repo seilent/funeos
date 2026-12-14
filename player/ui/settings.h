@@ -253,6 +253,10 @@ public:
         OnlinePhotos,
         UiStyle,
         ColorScheme,
+        Books,
+        Playlists,
+        History,
+        Apps,
         Count
     };
     enum class Pivot : uint8_t { General, Output, Effects, Library, Display, Screens, Power, Connect, System, Count };

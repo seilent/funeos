@@ -8,8 +8,12 @@ say() {
 }
 
 region() {
-    local m c t=/system/usr/share/audio_dac/ov_1290.tbl
-    IFS=, read -r m c < "$r/proc/icx_nvp" || return 1
+    local l m c t=/system/usr/share/audio_dac/ov_1290.tbl
+    l=$(cat "$r/proc/icx_nvp" 2> /dev/null) || return 1
+    case $l in
+        *,*) m=${l%%,*} c=${l#*,} ;;
+        *) return 1 ;;
+    esac
     case $m in
         '' | *[!0-9]*) return 1 ;;
     esac

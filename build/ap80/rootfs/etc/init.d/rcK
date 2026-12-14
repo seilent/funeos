@@ -3,15 +3,24 @@
 r=${FUNEOS_ROOT:-}
 rs=$r/proc/jz/reset/reset
 sd=$r/mnt/sd_0
-m=$r/tmp/funeos-cardcheck
-c=$r/tmp/funeos-cardro
+t=$r/tmp/funeos
+m=$t/funeos-cardcheck
+c=$t/funeos-cardro
 n=$r/dev/funeos-cardro.p1
-co=$r/tmp/funeos-cardro.out
+co=$t/funeos-cardro.out
 lun=$r/sys/class/android_usb/android0/f_mass_storage/lun/file
 stock=6cf63b7a214012aca2b127adc066e899
 
 say() {
     echo "rcK: $*" 2> /dev/null > "$r/dev/kmsg"
+}
+
+priv_dir() {
+    [ -e "$t" ] || [ -L "$t" ] || (umask 022 && mkdir -m 755 "$t") 2> /dev/null
+    set -- $(ls -ldn "$t" 2> /dev/null)
+    [ "$1" = drwxr-xr-x ] && [ "$3" = "$(id -u)" ] && [ "$4" = "$(id -g)" ] && return 0
+    say "card check failed: $t is not a private directory, not checked"
+    return 1
 }
 
 iso() {
@@ -69,7 +78,7 @@ bound() {
 
 busy() {
     local f q
-    for f in "$r/tmp/funeos/funeos.fatfix" "$r/tmp/funeos/funeos.fatck"; do
+    for f in "$t/funeos.fatfix" "$t/funeos.fatck"; do
         [ ! -e "$f" ] || { say "card check failed: $f exists, a card check or repair runs, not mounted"; return 0; }
     done
     for q in "$r"/proc/[0-9]*; do
@@ -129,6 +138,7 @@ card_ro() {
 }
 
 card_ok() {
+    priv_dir || return 1
     if grep -q " $sd " "$r/proc/mounts" 2> /dev/null; then
         card_check "$sd"
     else

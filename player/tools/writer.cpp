@@ -1,0 +1,187 @@
+#include <cerrno>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <dirent.h>
+#include <fcntl.h>
+#include <linux/input.h>
+#include <string>
+#include <sys/mount.h>
+#include <unistd.h>
+#include <vector>
+
+#include "../board/board.h"
+#include "../bt/spawn.h"
+#include "../lib/util.h"
+#include "../sys/a105update.h"
+#include "../sys/update.h"
+
+namespace {
+
+constexpr char kFbmsg[] = "/usr/bin/funeos-fbmsg";
+constexpr char kFont[] = "/usr/share/funeos/fonts/selawk.ttf";
+constexpr char kGadget[] = "/sys/class/android_usb/android0";
+constexpr char kRun[] = "/tmp/funeos";
+constexpr int64_t kDrawMs = 5000;
+
+int usage()
+{
+    fprintf(stderr, "usage: funeos-writer run\n");
+    return 64;
+}
+
+void say(const std::string& s)
+{
+    fprintf(stderr, "%s\n", s.c_str());
+    int k = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
+    if (k < 0)
+        return;
+    std::string l = s + "\n";
+    if (write(k, l.data(), l.size()) < 0)
+        perror("funeos-writer: kmsg");
+    close(k);
+}
+
+std::string line_of(const std::string& path)
+{
+    std::string t = fd::read_text(path);
+    return t.substr(0, t.find('\n'));
+}
+
+bool usb_put(const std::string& name, const char* v)
+{
+    int f = open((std::string(kGadget) + "/" + name).c_str(), O_WRONLY | O_CLOEXEC);
+    size_t n = strlen(v);
+    bool ok = f >= 0 && write(f, v, n) == (ssize_t)n;
+    if (f >= 0)
+        close(f);
+    if (!ok)
+        say("funeos-writer: usb " + name + " not set to " + v);
+    return ok;
+}
+
+void charge_gadget()
+{
+    if (!line_of(std::string(kGadget) + "/f_mass_storage/lun/file").empty()) {
+        say("funeos-writer: usb storage has a medium, gadget left as it is");
+        return;
+    }
+    if (!usb_put("enable", "0") || !usb_put("functions", "mass_storage"))
+        return;
+    usb_put("f_mass_storage/nluns", "1");
+    usb_put("MaxPower", "500");
+    usb_put("SelfPowered", "0");
+    usb_put("enable", "1");
+}
+
+void draw(const std::vector<std::string>& lines)
+{
+    std::vector<std::string> argv{kFbmsg, kFont};
+    argv.insert(argv.end(), lines.begin(), lines.end());
+    std::string out;
+    bool cut = false;
+    int rc = fd::spawn_for(argv, kDrawMs, nullptr, out, cut);
+    if (rc != 0)
+        say(std::string("funeos-writer: ") + kFbmsg + (cut ? " cut at 5 s" : " exit " + std::to_string(rc)));
+}
+
+std::vector<int> keys()
+{
+    std::vector<int> fds;
+    DIR* d = opendir("/dev/input");
+    if (!d)
+        return fds;
+    while (dirent* e = readdir(d)) {
+        if (strncmp(e->d_name, "event", 5) != 0)
+            continue;
+        int f = open((std::string("/dev/input/") + e->d_name).c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        if (f >= 0)
+            fds.push_back(f);
+    }
+    closedir(d);
+    return fds;
+}
+
+bool pressed(const std::vector<int>& fds)
+{
+    input_event ev;
+    bool hit = false;
+    for (int f : fds)
+        while (read(f, &ev, sizeof ev) == (ssize_t)sizeof ev)
+            hit = hit || (ev.type == EV_KEY && ev.code == fd::board::kKeyPower && ev.value == 1);
+    return hit;
+}
+
+int64_t now_ms()
+{
+    timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+bool held(const fd::UpdEnv& env)
+{
+    uint8_t s[fd::kMiscSector];
+    fd::UpdRecord r;
+    return fd::sector_read(env.misc, s, env.io) == fd::AbError::Ok && fd::rec_decode(s, r) == fd::RecRead::Mine &&
+           r.count > fd::kUpdBoots;
+}
+
+}
+
+int main(int argc, char** argv)
+{
+    if (argc != 2 || strcmp(argv[1], "run") != 0)
+        return usage();
+    if (getppid() != 1) {
+        fprintf(stderr, "funeos-writer: run only from the writer ramdisk's /init\n");
+        return 64;
+    }
+    fd::mkdirs(kRun);
+    charge_gadget();
+    fd::UpdEnv env = fd::upd_env();
+    env.run_dir = kRun;
+    env.tmp_dir = std::string(kRun) + "/update";
+    env.battery_min = fd::update_battery_min();
+    std::vector<int> fds = keys();
+    std::vector<std::string> shown;
+    std::string data = std::string(kRun) + "/mnt-data";
+    fd::UpdHooks h;
+    h.log = say;
+    h.show = [&shown](const fd::UpdShow& s) {
+        std::vector<std::string> l{s.status};
+        if (s.status == "waiting for charge")
+            l = {"connect a charger", s.capacity >= 0 ? std::to_string(s.capacity) + "%" : std::string()};
+        if (l != shown)
+            draw(l);
+        shown = l;
+    };
+    h.capacity = [] {
+        std::string t = line_of(std::string(fd::board::kBatterySupply) + "/capacity");
+        return t.empty() ? -1 : atoi(t.c_str());
+    };
+    h.charger = [] { return line_of(fd::board::kUsbOnline) == "1"; };
+    h.power = [&fds] { return pressed(fds); };
+    h.now_ms = now_ms;
+    h.sleep_ms = [](int ms) { usleep((useconds_t)ms * 1000); };
+    h.mount = [&data](uint8_t src, std::string& root) {
+        root = data;
+        std::string dev = src == fd::kRecData ? fd::dumchar_part("contents") : "";
+        fd::mkdirs(root);
+        unsigned long ro = MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC;
+        if (!dev.empty() && mount(dev.c_str(), root.c_str(), "ext4", ro, "") == 0)
+            return true;
+        say("funeos-writer: contents " +
+            (dev.empty() ? std::string("not found") : dev + " not mounted: " + strerror(errno)));
+        return false;
+    };
+    h.umount = [&data](uint8_t) { umount(data.c_str()); };
+    fd::UpdEnd end = fd::upd_run(env, h);
+    if (end == fd::UpdEnd::PowerOff && held(env))
+        draw({"plug it into a computer", "hold play and volume down"});
+    else if (end != fd::UpdEnd::PowerOff)
+        draw({"powering off"});
+    say("funeos-writer: end " + std::to_string((int)end));
+    return end == fd::UpdEnd::PowerOff ? 0 : 1;
+}

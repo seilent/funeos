@@ -142,11 +142,26 @@ inline int64_t lpa_bound_ms(const LpaSample& s, int64_t boot_ns)
 
 constexpr int64_t kLpaWakeJumpNs = 10000000, kLpaPollNs = 1000000;
 constexpr uint32_t kLpaCoolMs = 60000, kLpaRearms = 3;
-constexpr uint32_t kLpaBlock = 1024;
+constexpr uint32_t kLpaBlock = 1024, kLpaFrameBytes = 8;
+constexpr uint32_t kLpaPeriodTop = fd::board::kLpaPeriodBytes / kLpaFrameBytes / kLpaBlock * kLpaBlock;
 
 inline SinkRequest lpa_geometry(uint32_t rate)
 {
+#ifdef FD_LPA_FALLS
     return lpa_request(rate, kLpaBlock, fd::board::kLpaBufferMs, fd::board::kLpaPeriodMs);
+#else
+    SinkRequest r = lpa_request(rate, kLpaBlock, fd::board::kLpaBufferMs, fd::board::kLpaPeriodMs);
+    if constexpr (kLpaPeriodTop > 0) {
+        if (r.period > kLpaPeriodTop) {
+            uint64_t frames = uint64_t(rate) * fd::board::kLpaBufferMs / 1000;
+            r.period = r.start = kLpaPeriodTop;
+            r.count = std::max<uint32_t>(2, uint32_t((frames + kLpaPeriodTop / 2) / kLpaPeriodTop));
+        }
+    }
+    if constexpr (fd::board::kLpaRingBytes > 0)
+        r.count = std::min(r.count, fd::board::kLpaRingBytes / (r.period * kLpaFrameBytes));
+    return r;
+#endif
 }
 
 inline uint32_t lpa_shallow(uint32_t rate, uint32_t period, uint32_t buffer, const SinkRequest& plain)

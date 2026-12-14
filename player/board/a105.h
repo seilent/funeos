@@ -171,6 +171,7 @@ constexpr int kRunAheadMs = 1000;
 constexpr int kJackDetectMs = 2500;
 constexpr bool kLpaSleep = true;
 constexpr bool kLpaLong = true;
+#define FD_LPA_FALLS 1
 constexpr bool kBtRidesSleep = true;
 constexpr const char* kBtUart = "ttymxc0";
 constexpr std::array<const char*, 1> kWakeIrqRtc{"rtc alarm"};
@@ -178,6 +179,7 @@ constexpr std::array<const char*, 2> kWakeIrqBt{"30860000.serial", "wobt_irq"};
 constexpr std::array<const char*, 1> kWakeIrqKey{"30370000.snvs:snvs-powerkey"};
 constexpr bool kSleepWithRoute = false;
 constexpr uint32_t kLpaBufferMs = 20000, kLpaPeriodMs = 23, kLpaWakeMarginMs = 4000, kLpaNoStepMs = 2000;
+constexpr uint32_t kLpaRingBytes = 0, kLpaPeriodBytes = 0, kLpaRingMinBytes = 0;
 constexpr bool kDop = false;
 constexpr unsigned kDopMaxRate = 0;
 constexpr bool kStartPace = false;

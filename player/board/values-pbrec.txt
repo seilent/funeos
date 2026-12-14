@@ -163,6 +163,9 @@ trait kWakeIrqKey {}
 trait kSleepWithRoute 0
 trait kLpaLong 0
 trait kLpaBufferMs 20000
+trait kLpaRingBytes 0
+trait kLpaPeriodBytes 0
+trait kLpaRingMinBytes 0
 trait kLpaPeriodMs 23
 trait kLpaWakeMarginMs 4000
 trait kLpaNoStepMs 2000

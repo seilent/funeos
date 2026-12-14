@@ -167,6 +167,9 @@ trait kWakeIrqKey {"30370000.snvs:snvs-powerkey"}
 trait kSleepWithRoute 0
 trait kLpaLong 1
 trait kLpaBufferMs 20000
+trait kLpaRingBytes 0
+trait kLpaPeriodBytes 0
+trait kLpaRingMinBytes 0
 trait kLpaPeriodMs 23
 trait kLpaWakeMarginMs 4000
 trait kLpaNoStepMs 2000

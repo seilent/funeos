@@ -164,6 +164,18 @@ bool AlsaSink::open_at(const PcmFormat& in, uint32_t channels, uint32_t rate, co
     OutFormat cands[3];
     int ncand = out_candidates(in, cands);
     SinkGeometry g = sink_geometry(rate, req, pmin, pmax, cmin, cmax);
+#ifndef FD_LPA_FALLS
+    if constexpr (fd::board::kLpaPeriodBytes > 0 || fd::board::kLpaRingMinBytes > 0) {
+        if (!req.exact && lpa()) {
+            constexpr uint32_t top = fd::board::kLpaPeriodBytes / kLpaFrameBytes / 32 * 32;
+            constexpr uint32_t floor_frames = fd::board::kLpaRingMinBytes / (kLpaFrameBytes / 2);
+            if (top && g.period > top)
+                g.period = top;
+            if (floor_frames)
+                g.count = within(std::max(g.count, (floor_frames + g.period - 1) / g.period), cmin, cmax);
+        }
+    }
+#endif
     for (int i = 0; i < ncand && !pcm_ && !open_err_ && !open_waits_; i++) {
         enum pcm_format pf = pcm_formats[int(cands[i])];
         if (pp && !pcm_params_format_test(pp, pf))

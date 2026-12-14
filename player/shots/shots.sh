@@ -81,7 +81,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     eqkbd:500:sheet eqkbd:500:preamp eqkbd:500:freq
     eqkbd:500:freqtyped eqkbd:500:gain eqkbd:500:q eqkbd:500:refused eqkbd:500:offgrid eqkbd:500:graphic eqkbd:500:wide
     saver:200 saver:500 saver:4000 saver:9000 saver:4000:photo saver:4000:cjk saver:4000:accent
-    saver:4000:qj saver:a:5000 saver:b:5000 saver:d:5000 saver:e:5000 saver:f:5000 saver:h:5000 saver:s1:5000
+    saver:4000:kana saver:4000:kananfc saver:4000:qj saver:a:5000 saver:b:5000 saver:d:5000 saver:e:5000 saver:f:5000 saver:h:5000 saver:s1:5000
     saver:k:5000 saver:p:5000 saver:r:5000 saver:j:5000 saver:l:5000 saver:m:5000 saver:n:5000 saver:q:5000
     saver:interlude:600 saver:interlude:3000 saver:gap
     saver:a:4300:vol1000 saver:a:4300 saver:3900:vol100 saver:3900 saver:a:2600:vol1000:voltouch2500 saver:a:2600:voltouch2500
@@ -154,7 +154,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
 
 kb_list=(kb:500:empty kb:500:text kb:500:long kb:500:pass kb:500:passhidden kb:500:passshort kb:500:passlong kb:500:pinlong
     kb:500:shift kb:500:lock
-    kb:500:symbols kb:500:sympetal kb:500:kana kb:500:kanapetal kb:500:petal:7:tap kb:500:petal:7:left kb:500:petal:7:up kb:500:petal:7:right
+    kb:500:symbols kb:500:sympetal kb:500:kana kb:500:kanapetal kb:500:kanadel kb:500:kanamark kb:500:petal:7:tap kb:500:petal:7:left kb:500:petal:7:up kb:500:petal:7:right
     kb:500:petal:7:down kb:500:petal:1:up kb:500:petal:3:left kb:500:petal:9:right kb:500:knob kb:500:knobpetal
     kb:500:discard kb:500:paircode kb:500:usb kb:500:refused kb:500:row kb:500:devecho kb:500:petal:7:left:lime
     kb:500:petal:7:left:yellow kb:500:lock:lime
@@ -165,7 +165,8 @@ qwerty=$("$repo/build/lib/trait.sh" "$board" kQwerty) || { echo "build.sh: no kQ
 if [[ $qwerty == 1 ]]; then
     kb_shade=kb:500:press:q
     kb_list=(kb:500:empty kb:500:text kb:500:long kb:500:pass kb:500:passhidden kb:500:passshort kb:500:passlong
-        kb:500:pinlong kb:500:shift kb:500:lock kb:500:lock:lime kb:500:symbols kb:500:sym2 kb:500:kana kb:500:kanapetal
+        kb:500:pinlong kb:500:shift kb:500:lock kb:500:lock:lime kb:500:symbols kb:500:sym2 kb:500:kana kb:500:kanapetal kb:500:kanadel
+        kb:500:kanamark
         kb:500:knob kb:500:knobrow2 kb:500:discard kb:500:paircode kb:500:usb kb:500:refused kb:500:row kb:500:devecho
         kb:500:press:q kb:500:press:p kb:500:press:a kb:500:press:l kb:500:press:z kb:500:press:m kb:500:press:at
         kb:500:press:q:lime
@@ -186,7 +187,7 @@ shot_list+=(settings:500:priority:bluetooth settings:500:priority:headphones set
 [[ $board == v1 ]] && shot_list+=(vol:300:seek vol:300:full settings:500:about:full:drag)
 shot_list+=(vol:300:lines:marks vol:300:lines:markplain vol:300:lines:marklatin vol:300:lines:markstack
     vol:300:lines:stack vol:300:lines:caron vol:300:lines:plain vol:300:lines:cjk vol:300:lines:tallartist
-    vol:300:lines:longmark)
+    vol:300:lines:longmark vol:300:lines:kana vol:300:lines:kananfc)
 [[ $board == v1 ]] && shot_list+=(settings:500:about:adboff)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:package settings:500:package:pin
     settings:500:package:confirm settings:500:package:result settings:500:package:low settings:500:about:package
@@ -231,7 +232,8 @@ shot_list+=(btnp:1000:noshuffle:norepeat btnp:1000:noshuffle btnp:1000:norepeat)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bookpage:1000:names:delfile:ask bookpage:1000:names:delfile:ask:turns
     bookpage:1000:names:delfile:ask:he bookpage:1000:names:delfile:ask:cjk bookpage:1000:names:delfile:ask:ar
     bookpage:1000:names:sheet:he bookpage:1000:names:sheet:cjk bookpage:1000:names:sheet:ar
-    bookpage:1000:names:delfile:ask:turnup bookpage:1000:kana bookpage:1000:kana:tag)
+    bookpage:1000:names:delfile:ask:turnup bookpage:1000:kana bookpage:1000:kana:tag
+    bookpage:1000:kana:rows bookpage:1000:kana:tag:rows)
 [[ $board == v1 ]] && shot_list+=(album:2500:2:1)
 shot_list+=("${kb_list[@]}")
 accentoff_list=(settings:500:accent:accentoff settings:500:editkey:replaygain:1:accentoff hub:songs:9:play:accentoff
@@ -463,7 +465,8 @@ mirev_list=(mirev:800:push:fwd mirev:800:push:10 mirev:800:push:50 mirev:800:pus
 [[ $board == r1 ]] && shot_list+=("${rate_list[@]}")
 
 lymode_list=(lymode:1000:short lymode:1000:long lymode:1000:cjk lymode:1000:accent lymode:1000:before lymode:1000:none
-    lymode:1000:idtag lymode:1000:pending lymode:1000:plain lymode:1000:marks)
+    lymode:1000:idtag lymode:1000:pending lymode:1000:plain lymode:1000:marks
+    lymode:1000:kana lymode:1000:kananfc)
 lydim_list=(lydim:1000:short lydim:1000:plain lydim:1000:t10 lydim:40:enter lydim:40:leave lydim:1000:short:off
     lydim:1000:short:none lydim:1000:short:white lydim:1000:short:hi lydim:1000:long:hi)
 lyfade_list=(lyfade:150:back:100 lyfade:500:key:380)
@@ -573,7 +576,7 @@ tidal_list=()
 for h in favorites albums album artists artist artistsongs playlists playlist mixes mix search np npbuffering \
     npnooutput npnooutputpaused queue \
     lyrics npheart npheartoff npheartadd npheartnonet npheartsignedout npheartcard npheartfail \
-    settings quality npphoto artsheet keysheet qp history qp:4 history:play artistring; do
+    settings quality npphoto artsheet keysheet qp history qp:4 history:play history:kana history:kananfc artistring; do
     tidal_list+=("tidal:500:$h")
 done
 [[ $board == v1 ]] && shot_list+=(tidal:500:artistringkey tidal:500:mixkey tidal:500:albumskey tidal:500:artistkey)

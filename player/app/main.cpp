@@ -1972,6 +1972,19 @@ Lyrics shot_lyric(const std::string& how)
               "[00:04.00]〇か\u3099き\u3099く\u3099け\u3099こ\u3099さ\u3099し\u3099す\u3099\n"
               "[00:09.00]ทุกคลื่นร้องเพลงอีกครั้ง\n"
               "[00:12.00]Mu\u0308hle am Ufer\n";
+    else if (how == "kana")
+        lrc = "[00:00.00]\u307B\u309A\u3063\u3075\u309A\u3059\n"
+              "[00:02.00]\u304B\u3099\u304D\u3099\u304F\u3099\u3051\u3099"
+              "\u3053\u3099\u3055\u3099\u3057\u3099\u3059\u3099\n"
+              "[00:04.00]\u3046\u3099\u30A6\u3099\u30EF\u3099\u309D\u3099\u30FD\u3099\u306F\u309A\u30DB\u309A\n"
+              "[00:09.00]\u304B\u309A\u30BB\u309A\u31F7\u309A\u3042\u3099\u3093\u3099\n"
+              "[00:12.00]\u30A6\u3099\u30A3\u30FC\u30CA\u30B9\u306E\u30CF\u309A\u30F3\n";
+    else if (how == "kananfc")
+        lrc = "[00:00.00]\u307D\u3063\u3077\u3059\n"
+              "[00:02.00]\u304C\u304E\u3050\u3052\u3054\u3056\u3058\u305A\n"
+              "[00:04.00]\u3094\u30F4\u30F7\u309E\u30FE\u3071\u30DD\n"
+              "[00:09.00]\u304B\u309A\u30BB\u309A\u31F7\u309A\u3042\u3099\u3093\u3099\n"
+              "[00:12.00]\u30F4\u30A3\u30FC\u30CA\u30B9\u306E\u30D1\u30F3\n";
     else if (how == "before")
         lrc = "[01:00.00]Frost on the glade\n[01:04.00]Every wave sings once more\n[01:08.00]Hang on until the evening\n"
               "[01:12.00]Under a broad dome\n[01:16.00]We were proud and the shore was kind\n";
@@ -5875,6 +5888,12 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         std::string art = "c:00000010-0000-4000-8000-000000000010";
         uint64_t harbor = shot_hist.add(0x5a10, "Signal Waters", "Quiet Harbor", art);
         marks.played(harbor);
+        if (f.size() > 3 && f[3] == "kana")
+            marks.played(shot_hist.add(0x5a12, "\u304B\u3099\u3063\u3053\u3046\u306E\u30AB\u3099\u30A4\u30C8\u3099",
+                                       "\u307B\u309A\u3063\u3075\u309A\u3059", ""));
+        else if (f.size() > 3 && f[3] == "kananfc")
+            marks.played(shot_hist.add(0x5a12, "\u304C\u3063\u3053\u3046\u306E\u30AC\u30A4\u30C9",
+                                       "\u307D\u3063\u3077\u3059", ""));
         if (f[2] == "qp") {
             std_tap(1000, peek_x, peek_y);
             end = 2050 + num(1, 500);
@@ -8026,7 +8045,15 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                 {"cases", "Où ça brûle, señor, à Jönköpé", "Ξανθή Ζωγράφου", "Жёлтая роща и ежи"},
                                 {"acc", "Åter över ébène", "Élodie Åberg", "Östra ängar"},
                                 {"accmark", "åöä üåö äüå öäü", "Élodie Åberg", "Östra ängar"},
-                                {"th", "น้ำค้างแข็งบนทุ่งหญ้า", "ชายฝั่ง", "เราภูมิใจ"}};
+                                {"th", "น้ำค้างแข็งบนทุ่งหญ้า", "ชายฝั่ง", "เราภูมิใจ"},
+                                {"kana", "\u304B\u3099\u3063\u3053\u3046\u306E\u30AB\u3099\u30A4\u30C8\u3099",
+                                 "\u307B\u309A\u3063\u3075\u309A\u3059",
+                                 "\u30A6\u3099\u30A3\u30FC\u30CA\u30B9\u306E\u30CF\u309A\u30F3 "
+                                 "\u304B\u309A\u30BB\u309A\u31F7\u309A\u3042\u3099\u3093\u3099"},
+                                {"kananfc", "\u304C\u3063\u3053\u3046\u306E\u30AC\u30A4\u30C9",
+                                 "\u307D\u3063\u3077\u3059",
+                                 "\u30F4\u30A3\u30FC\u30CA\u30B9\u306E\u30D1\u30F3 "
+                                 "\u304B\u309A\u30BB\u309A\u31F7\u309A\u3042\u3099\u3093\u3099"}};
         for (const Strings& v : sets)
             if (how == v.how) {
                 app.shot_saver_title(v.title);
@@ -12215,6 +12242,10 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             r.min = pass ? 8 : 1;
             if (pin)
                 r.max = 16;
+            if (how == "kanadel")
+                r.initial = "\u304B\u3099\u3063\u3053\u3046\u306E\u30AB\u3099\u30A4\u30C8\u3099";
+            else if (how == "kanamark")
+                r.initial = "\u304B\u3099\u3063\u3053\u3046\u306E\u3068\u3099";
             if (how == "refused")
                 r.validate = [](const std::string& s) { return s == "taken" ? std::string("name taken") : std::string(); };
             acts.push_back({1000, [&app, r](int t) { app.open_keyboard(r, t); }});
@@ -12241,6 +12272,12 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 at = flick(at, 1, KbDir::Tap, true);
                 at = flick(at, 3, KbDir::Down, true);
                 at = flick(at, 6, KbDir::Left, true);
+                at = flick(at, Keyboard::Shift, KbDir::Tap, true);
+            }
+            if (how == "kanadel")
+                at = flick(at, Keyboard::Delete, KbDir::Tap, true);
+            if (how == "kanamark") {
+                at = page_to(at, pg, KbKana);
                 at = flick(at, Keyboard::Shift, KbDir::Tap, true);
             }
             if (how == "petal" || how == "sympetal" || how == "kanapetal") {
@@ -12752,7 +12789,11 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 {"markstack", {"〲", "Ẫy"}}, {"stack", {"Åķ", "Ẫy"}}, {"caron", {"Åķ", "Ľķ"}},
                 {"plain", {"Ay", "Ay"}}, {"cjk", {"漢字", "漢字"}}, {"tallartist", {"〲", "Ay"}},
                 {"longmark", {"An Artist Name Long Enough To Clip At The Right Edge", "〱"}},
-                {"th", {"ชายฝั่ง", "ภูมิใจ"}}};
+                {"th", {"ชายฝั่ง", "ภูมิใจ"}},
+                {"kana",
+                 {"\u307B\u309A\u3063\u3075\u309A\u3059",
+                  "\u304B\u3099\u3063\u3053\u3046\u306E\u30AB\u3099\u30A4\u30C8\u3099"}},
+                {"kananfc", {"\u307D\u3063\u3077\u3059", "\u304C\u3063\u3053\u3046\u306E\u30AC\u30A4\u30C9"}}};
             auto it = f.size() > 3 ? lines.find(f[3]) : lines.end();
             if (it == lines.end()) {
                 fprintf(stderr, "funeos: vol: lines needs CASE\n");

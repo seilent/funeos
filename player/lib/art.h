@@ -328,6 +328,7 @@ struct UpdDone {
 };
 
 constexpr int64_t kUpdStaleS = 7 * 86400;
+constexpr uint64_t kUpdStageReserve = 1u << 20;
 constexpr uint32_t kUpdCkStep = 1u << 20, kUpdCopyChunk = 256u << 10;
 constexpr int64_t kUpdCopyStallNs = 10000000000;
 
@@ -883,7 +884,14 @@ private:
     std::string upd_dst(const std::string& version, const std::string& sig) const;
     void sent_clean();
     void upd_recover();
-    std::string upd_dir() const { return card_dir_ + "/update"; }
+    std::string upd_dir() const
+    {
+        return board::kUpdateKind == board::UpdateKind::NwRec ? data_ + "/update" : card_dir_ + "/update";
+    }
+    std::string upd_name(const std::string& path) const
+    {
+        return board::kUpdateKind == board::UpdateKind::NwRec ? path : path.substr(card_root_.size() + 1);
+    }
     void upd_sweep();
     bool thumb_sweep_step();
     UpdCode pkg_begin(const UpdJob& j, UpdDone& d);
@@ -1075,6 +1083,9 @@ private:
     std::string upd_ck_path(const Upd& u) const { return data_ + (&u == &pkg_ ? "/pkg.ck" : "/upd.ck"); }
     bool upd_ck(Upd& u, int fd);
     uint64_t card_room(uint64_t& reserve);
+    uint64_t upd_room(const Upd& u, uint64_t& reserve);
+    bool stage_ok();
+    int stage_open(const Upd& u, const std::string& path, int flags);
     bool copy_start(Upd& u, const std::string& want, const std::string& hash, uint32_t size, uint32_t mount);
     void copy_step();
     void copy_end(bool held, int err);

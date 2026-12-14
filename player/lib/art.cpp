@@ -2815,6 +2815,8 @@ bool ArtService::upd_kept() const
 
 std::string ArtService::upd_dst(const std::string& version, const std::string& sig) const
 {
+    if (board::kUpdateKind == board::UpdateKind::NwRec)
+        return upd_dir() + "/" + board::kUpdateFile;
     if (!k_file(card_root_))
         return card_root_ + "/" + board::kUpdateFile;
     std::string dir = card_root_ + "/funeos-firmware", name, sum;
@@ -2967,12 +2969,49 @@ uint64_t ArtService::card_room(uint64_t& reserve)
     return upd_free_ >= 0 ? (uint64_t)upd_free_ : free_b;
 }
 
+uint64_t ArtService::upd_room(const Upd& u, uint64_t& reserve)
+{
+    if (board::kUpdateKind != board::UpdateKind::NwRec || &u != &upd_)
+        return card_room(reserve);
+    struct statvfs v {};
+    reserve = std::max<uint64_t>(kUpdStageReserve, cards_need(data_) + slot_reserve(data_, board::kPlayerPkg));
+    return statvfs(upd_dir().c_str(), &v) == 0 ? (uint64_t)v.f_bavail * v.f_frsize : 0;
+}
+
+int ArtService::stage_open(const Upd& u, const std::string& path, int flags)
+{
+    if (board::kUpdateKind != board::UpdateKind::NwRec || &u != &upd_)
+        return ::open(path.c_str(), flags | O_CLOEXEC);
+    int fd = ::open(path.c_str(), flags | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    struct stat st;
+    if (fd >= 0 && (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_uid != geteuid())) {
+        ::close(fd);
+        errno = EPERM;
+        return -1;
+    }
+    return fd;
+}
+
+bool ArtService::stage_ok()
+{
+    std::string dir = upd_dir();
+    struct stat st;
+    if (mkdir(dir.c_str(), 0700) != 0 && errno != EEXIST)
+        return false;
+    if (lstat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 077)) {
+        fprintf(stderr, "funeos: %s is not a 700 folder of this user, no image stored\n", dir.c_str());
+        errno = EPERM;
+        return false;
+    }
+    return true;
+}
+
 bool ArtService::copy_start(Upd& u, const std::string& want, const std::string& hash, uint32_t size, uint32_t mount)
 {
     std::string base = upd_base(u), part = base + ".part", tmp = base + ".new.part";
     std::vector<uint8_t> have, ck;
-    if (!read_file(base + ".inf", have, 256) || std::string(have.begin(), have.end()) != want ||
-        !read_file(upd_ck_path(u), ck, 256))
+    if (!read_file(base + ".inf", have, 256, O_NOFOLLOW | O_NONBLOCK) ||
+        std::string(have.begin(), have.end()) != want || !read_file(upd_ck_path(u), ck, 256, O_NOFOLLOW | O_NONBLOCK))
         return false;
     std::string t(ck.begin(), ck.end());
     size_t a = t.find(' '), b = a == std::string::npos ? a : t.find(' ', a + 1);
@@ -2985,9 +3024,9 @@ bool ArtService::copy_start(Upd& u, const std::string& want, const std::string& 
         return false;
     uint64_t len = std::stoull(n), reserve = 0;
     struct stat st;
-    if (!len || len > size || stat(part.c_str(), &st) != 0 || (uint64_t)st.st_size < len)
+    if (!len || len > size || lstat(part.c_str(), &st) != 0 || !S_ISREG(st.st_mode) || (uint64_t)st.st_size < len)
         return false;
-    uint64_t room = card_room(reserve);
+    uint64_t room = upd_room(u, reserve);
     if (room < std::max<uint64_t>(len, size - len) + reserve)
         return false;
     int in = ::open(part.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
@@ -3113,7 +3152,8 @@ void ArtService::copy_end(bool held, int err)
 
 UpdCode ArtService::upd_begin(const UpdJob& j, UpdDone& d)
 {
-    uint32_t mount = mount_.load();
+    constexpr bool stage = board::kUpdateKind == board::UpdateKind::NwRec;
+    uint32_t mount = stage ? 0 : mount_.load();
     part_back(upd_, mount);
     bool same = upd_.mount == mount && upd_.stored.empty();
     upd_.active = false;
@@ -3124,11 +3164,11 @@ UpdCode ArtService::upd_begin(const UpdJob& j, UpdDone& d)
         d.copy = !hold && !copy_.pkg && copy_.want == want && copying();
         return UpdCode::Busy;
     }
-    if (card_root_.empty())
+    if (stage ? !stage_ok() : card_root_.empty())
         return UpdCode::WriteError;
-    if (upd_other())
+    if (!stage && upd_other())
         return UpdCode::Other;
-    if (upd_kept())
+    if (!stage && upd_kept())
         return UpdCode::Kept;
     sig::FwStatement st;
     if (!sig::parse_fw((const uint8_t*)j.sig.data(), j.sig.size(), st) ||
@@ -3166,9 +3206,9 @@ UpdCode ArtService::upd_begin(const UpdJob& j, UpdDone& d)
         return UpdCode::Ok;
     }
     held.clear();
-    bool here = same && mount_.load() == mount && upd_.size == j.size && upd_.md5 == j.md5 &&
-                statement_hash(upd_.sig) == hash && stat(part.c_str(), &st_part) == 0 &&
-                (uint64_t)st_part.st_size == upd_.len;
+    bool here = same && (stage || mount_.load() == mount) && upd_.size == j.size && upd_.md5 == j.md5 &&
+                statement_hash(upd_.sig) == hash && lstat(part.c_str(), &st_part) == 0 &&
+                S_ISREG(st_part.st_mode) && (uint64_t)st_part.st_size == upd_.len;
     AppendKind a = append_.load();
     if (!here)
         unlink((base + ".new.part").c_str());
@@ -3184,24 +3224,32 @@ UpdCode ArtService::upd_begin(const UpdJob& j, UpdDone& d)
     uint32_t len = here ? (uint32_t)st_part.st_size : 0;
     errno = 0;
     if (!here) {
-        int fd = mkdirs(upd_dir()) ? ::open(part.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644) : -1;
+        bool dir = stage || mkdirs(upd_dir());
+        if (stage)
+            unlink(part.c_str());
+        int make = O_WRONLY | O_CREAT | (stage ? O_EXCL : O_TRUNC) | O_NOFOLLOW | O_CLOEXEC;
+        int fd = dir ? ::open(part.c_str(), make, 0644) : -1;
         if (fd >= 0)
             unlink(upd_ck_path(upd_).c_str());
         bool ok = fd >= 0 && ::close(fd) == 0 && write_atomic(sigp, j.sig.data(), j.sig.size()) &&
                   write_atomic(inf, want.data(), want.size());
         if (!ok)
             return errno == EROFS ? UpdCode::ReadOnly : errno == ENOSPC ? UpdCode::NoSpace : UpdCode::WriteError;
-    } else if (!(read_file(sigp, held, sig::kFwStatementMax) && std::string(held.begin(), held.end()) == j.sig) &&
+    } else if (!(read_file(sigp, held, sig::kFwStatementMax, O_NOFOLLOW | O_NONBLOCK) &&
+                 std::string(held.begin(), held.end()) == j.sig) &&
                !write_atomic(sigp, j.sig.data(), j.sig.size())) {
         return errno == EROFS ? UpdCode::ReadOnly : errno == ENOSPC ? UpdCode::NoSpace : UpdCode::WriteError;
     }
     if (here && !write_atomic(inf, want.data(), want.size()))
         log_info("funeos: %s not written\n", inf.c_str());
     uint64_t reserve = 0;
-    uint64_t free_b = card_room(reserve);
+    uint64_t free_b = upd_room(upd_, reserve);
     if ((uint64_t)(j.size - len) + reserve > free_b) {
         if (!here)
             upd_drop(upd_);
+        if (stage)
+            d.word = "no space, " + std::to_string(((uint64_t)(j.size - len) + reserve + (1u << 20) - 1) >> 20) +
+                     " MB needed";
         return UpdCode::NoSpace;
     }
     upd_.active = true;
@@ -3258,7 +3306,7 @@ UpdCode ArtService::upd_store(const std::string& sig, const std::string& md5, st
         return UpdCode::Signature;
     std::string base = upd_dir() + "/" + board::kUpdateFile, part = base + ".part";
     errno = 0;
-    int fd = ::open(part.c_str(), O_WRONLY | O_CLOEXEC);
+    int fd = stage_open(upd_, part, O_WRONLY);
     bool ok = fd >= 0 && fsync(fd) == 0;
     ok = fd >= 0 && ::close(fd) == 0 && ok;
     if (!ok) {
@@ -3269,6 +3317,19 @@ UpdCode ArtService::upd_store(const std::string& sig, const std::string& md5, st
     }
     if (ok && upd_hold_.load())
         return UpdCode::Busy;
+    if (board::kUpdateKind == board::UpdateKind::NwRec) {
+        std::string sigd = dst + ".sig";
+        ok = (unlink(sigd.c_str()) == 0 || errno == ENOENT) && rename(part.c_str(), dst.c_str()) == 0 &&
+             fsync_dir(upd_dir()) && write_atomic(sigd, sig.data(), sig.size(), "", 0600);
+        if (!ok)
+            return errno == ENOSPC ? UpdCode::NoSpace : UpdCode::WriteError;
+        unlink((base + ".inf").c_str());
+        unlink((base + ".sig.part").c_str());
+        unlink(upd_ck_path(upd_).c_str());
+        if (!fsync_dir(upd_dir()))
+            fprintf(stderr, "funeos: %s not synced\n", upd_dir().c_str());
+        return UpdCode::Ok;
+    }
     std::string dir = dir_of(dst), was, sum, old;
     bool slot = dir != card_root_;
     struct stat os, ds;
@@ -3672,7 +3733,7 @@ void ArtService::upd_job(UpdJob& j)
     d.id = j.id;
     d.pkg = j.pkg;
     d.go = j.go;
-    if (!j.pkg && board::no_image_install(board::kUpdateKind)) {
+    if (!j.pkg && board::kUpdateKind == board::UpdateKind::None) {
         if (j.kind == UpdJob::Data)
             return;
         d.code = UpdCode::BadValue;
@@ -3697,7 +3758,7 @@ void ArtService::upd_job(UpdJob& j)
             d.code = UpdCode::BadValue;
         } else {
             errno = 0;
-            int fd = ::open(part.c_str(), O_WRONLY | O_CLOEXEC);
+            int fd = stage_open(u, part, O_WRONLY);
             bool ok = fd >= 0 &&
                       pwrite_at(fd, j.bytes.data(), j.bytes.size(), (off_t)j.offset) == (ssize_t)j.bytes.size();
             int err = errno;
@@ -3758,7 +3819,7 @@ void ArtService::upd_job(UpdJob& j)
             d.code = UpdCode::BadValue;
         } else if (upd_hold_.load()) {
             d.code = UpdCode::Busy;
-        } else if (upd_other()) {
+        } else if (board::kUpdateKind != board::UpdateKind::NwRec && upd_other()) {
             d.code = UpdCode::Other;
         } else if ((read = upd_sums(upd_.stored.empty() ? part : upd_.stored, sum, sha)) != UpdCode::Ok) {
             d.code = read;
@@ -3770,12 +3831,12 @@ void ArtService::upd_job(UpdJob& j)
             upd_spoil(upd_);
         } else if (!upd_.stored.empty()) {
             log_info("funeos: %s already stored, confirmed\n", upd_.stored.c_str());
-            d.name = upd_.stored.substr(card_root_.size() + 1);
+            d.name = upd_name(upd_.stored);
         } else {
             std::string dst = upd_dst(upd_.st.version, "");
             d.code = upd_store(upd_.sig, upd_.md5, dst);
             if (d.code == UpdCode::Ok) {
-                d.name = dst.substr(card_root_.size() + 1);
+                d.name = upd_name(dst);
                 upd_.bad.clear();
             }
         }

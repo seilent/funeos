@@ -279,7 +279,7 @@ void LinkServer::update_done(UpdDone& d, int64_t now)
         p->s->fail(q.c, proto::err::busy, "preparing", now, {}, nullptr, p->s->app_minor() >= kLinkCopyMinor);
     } else if (d.code != UpdCode::Ok) {
         uint8_t code = err_of(d.code, p->s->app_minor() >= kLinkErrMinor);
-        p->s->fail(q.c, code, text_of(d.code, code), now);
+        p->s->fail(q.c, code, d.word.empty() ? text_of(d.code, code) : d.word, now);
     } else {
         LinkWriter w;
         if (d.kind == UpdJob::Begin)

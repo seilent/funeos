@@ -387,10 +387,12 @@ int writer_open(const std::string& root, std::string& want, uint64_t& size)
 #endif
     std::string sum = root + kWriterSum, img = root + kWriterImage;
     struct stat st;
-    if (lstat(sum.c_str(), &st) != 0 && errno == ENOENT)
+    bool there = lstat(sum.c_str(), &st) == 0;
+    if (!there && errno == ENOENT)
         return -1;
     std::vector<uint8_t> raw;
-    want = read_file(sum, raw, 4096, O_NOFOLLOW | O_NONBLOCK) ? trim(std::string(raw.begin(), raw.end())) : "";
+    bool owned = there && S_ISREG(st.st_mode) && st.st_uid == 0 && !(st.st_mode & 022);
+    want = owned && read_file(sum, raw, 4096, O_NOFOLLOW | O_NONBLOCK) ? trim(std::string(raw.begin(), raw.end())) : "";
     if (want.size() != 2 * sig::kShaLen || want.find_first_not_of("0123456789abcdef") != std::string::npos) {
         fprintf(stderr, "funeos: %s holds no sha256 sum, no image installs on this player\n", sum.c_str());
         return -1;
@@ -415,9 +417,9 @@ int writer_open(const std::string& root, std::string& want, uint64_t& size)
 
 bool upd_writer(const std::string& root)
 {
-    std::string want;
     uint64_t size = 0;
-    int fd = writer_open(root, want, size);
+    uint8_t sha[sig::kShaLen];
+    int fd = upd_writer_same(root, size, sha);
     if (fd < 0)
         return false;
     ::close(fd);
@@ -1224,6 +1226,24 @@ bool UptChecker::take(UptCheck& out, UptStamp& stamp, UptInfo& info)
     stamp = stamp_;
     info = info_;
     return true;
+}
+
+WriterCheck::~WriterCheck()
+{
+    if (th_.joinable())
+        th_.join();
+}
+
+void WriterCheck::start(const std::string& root)
+{
+    th_ = std::thread([this, root] { ok_ = upd_writer(root); });
+}
+
+bool WriterCheck::present()
+{
+    if (th_.joinable())
+        th_.join();
+    return ok_;
 }
 
 ImageArmer::~ImageArmer() { stop(); }

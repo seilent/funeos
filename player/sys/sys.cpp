@@ -86,7 +86,7 @@ Sys::Sys(const std::string& root, const std::string& run_dir, const std::string&
         strtoull(seq.c_str(), nullptr, 10) <= 0xffffffffull)
         fw_seq_ = (uint32_t)strtoull(seq.c_str(), nullptr, 10);
     if constexpr (board::kUpdateKind == board::UpdateKind::NwRec)
-        writer_ = upd_writer(root);
+        writer_.start(root);
     data_ = data_dir;
     run_ = run_dir;
     root_ = root;
@@ -874,7 +874,7 @@ void Sys::poll_update()
     push(e);
 }
 
-bool Sys::image_arm(const std::string& file) { return writer_ && arm_.start(root_, file, fw_seq_, upd_env_); }
+bool Sys::image_arm(const std::string& file) { return writer_.present() && arm_.start(root_, file, fw_seq_, upd_env_); }
 
 bool Sys::update_check(const std::string& path)
 {

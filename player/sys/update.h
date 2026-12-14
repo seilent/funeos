@@ -153,6 +153,17 @@ private:
     UptInfo info_;
 };
 
+class WriterCheck {
+public:
+    ~WriterCheck();
+    void start(const std::string& root);
+    bool present();
+
+private:
+    std::thread th_;
+    bool ok_ = false;
+};
+
 class ImageArmer {
 public:
     ~ImageArmer();

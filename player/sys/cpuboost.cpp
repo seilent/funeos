@@ -119,10 +119,14 @@ void CpuBoost::off()
     for (Policy& p : pols_) {
         if (!p.on)
             continue;
-        p.on = false;
-        if (put(p, p.min))
+        if (put(p, p.min)) {
+            p.on = false;
             log_info("funeos: cpu boost off, %s min %s\n", p.name.c_str(), p.min.c_str());
+            continue;
+        }
+        on_ = true;
     }
+    stuck_ = on_;
 }
 
 void CpuBoost::hold(int64_t now, bool on)

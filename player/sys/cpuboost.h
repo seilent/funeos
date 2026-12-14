@@ -16,7 +16,7 @@ public:
     bool open(const char* policy);
     void tick(int64_t now_ms, bool drawing);
     void hold(int64_t now_ms, bool on);
-    int64_t next_at() const { return on_ && !start_hold_ ? last_ + kBoostIdleMs : -1; }
+    int64_t next_at() const { return on_ && !start_hold_ && !stuck_ ? last_ + kBoostIdleMs : -1; }
     void stop();
     bool on() const { return on_; }
     int errors() const { return errors_; }
@@ -31,7 +31,7 @@ private:
     void off();
 
     std::vector<Policy> pols_;
-    bool on_ = false, held_ = false, start_hold_ = false;
+    bool on_ = false, held_ = false, start_hold_ = false, stuck_ = false;
     int errors_ = 0, lead_ = 0;
     int64_t last_ = 0;
 };

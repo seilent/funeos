@@ -110,7 +110,8 @@ Page gate_page(Gate g, const Journal& j, const std::string& want)
     if (restoring(want))
         return Page::Restoring;
     if (a30_run(j, want)) {
-        bool entry = g == Gate::A30Entry || g == Gate::Driver || g == Gate::Udev || g == Gate::Busy;
+        bool entry = g == Gate::A30Entry || g == Gate::Driver || g == Gate::Udev || g == Gate::Busy ||
+                     g == Gate::OtherBoard;
         return entry && !a30_bound(j) ? Page::Download : a30_page(j, want);
     }
     if (dx160_run(j, want))
@@ -144,6 +145,7 @@ Page ask_page(Ask a)
     case Ask::Finish:
     case Ask::Unit:
     case Ask::LastUnit:
+    case Ask::OwnSet:
         return Page::Checks;
     case Ask::NoInternal:
     case Ask::NoParts:
@@ -184,6 +186,7 @@ const char* ask_words(Ask a)
         return "Select OK if it is, or Cancel for the next one.";
     case Ask::LastUnit:
         return "Select OK if it is, or Cancel if it is none of them.";
+    case Ask::OwnSet:
     case Ask::Restore:
     case Ask::Relock:
         break;

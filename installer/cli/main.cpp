@@ -135,9 +135,10 @@ public:
         fflush(stdout);
     }
 
-    bool ask(Ask, const std::string& text) override
+    bool ask(Ask a, const std::string& text) override
     {
-        printf("\n%s\nType yes to go on: ", text.c_str());
+        printf("\n%s\n%s", text.c_str(),
+               a == Ask::OwnSet ? "Type yes if it is, or no if it is from another player: " : "Type yes to go on: ");
         fflush(stdout);
         return read_line() == "yes";
     }

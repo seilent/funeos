@@ -37,7 +37,7 @@ enum class DxPut;
 constexpr uint64_t kSpaceMs = 5000, kSpaceSpare = 1ull << 30, kDX160WindowMs = 60000;
 constexpr int kBatteryMin = 30;
 
-enum class Ask { Erase, NoInternal, NoParts, Unreadable, Restore, Relock, Battery, Finish, Unit, LastUnit };
+enum class Ask { Erase, NoInternal, NoParts, Unreadable, Restore, Relock, Battery, Finish, Unit, LastUnit, OwnSet };
 
 const char* part_set_name(PartSet p);
 bool part_set_parse(const std::string& s, PartSet& p);
@@ -71,6 +71,7 @@ public:
     virtual std::string restore_ibasso(bool again) = 0;
     virtual void tick() {}
     virtual void gate_off() {}
+    virtual void clear_note() {}
     virtual void driver(const UsbDevice&) {}
 };
 
@@ -362,13 +363,14 @@ private:
     Step a30_step(const Seen& s);
     bool a30_enter(const Seen& s, Mtk& m, Step& w);
     void a30_scan();
-    A30Known a30_pick(const std::string& serial, const std::string& mode, std::vector<A30Known>& several) const;
+    A30Known a30_pick(const std::string& serial, const std::string& mode, bool finish,
+                      std::vector<A30Known>& several) const;
     bool a30_offer();
     bool a30_driver(Step& w);
     FlowResult a30_end(FlowResult r);
     bool dx_driver(Step& w);
     FlowResult dx_end(FlowResult r);
-    bool a30_open(const Seen& s, Step& w);
+    bool a30_open(Step& w);
     bool a30_pre(Step& w);
     bool a30_first_set(Step& w);
     Step a30_boot(const Seen& s);
@@ -395,6 +397,7 @@ private:
     bool a30_confirmed(Step& w);
     bool a30_stage(A30Stage& st, const std::string& sub, const std::string& list, Step& w);
     void a30_tick(A30Stage& st, uint64_t n);
+    void a30_let_go_off();
     A30Put a30_put(Mtk& m, A30Stage& st, const std::string& step, const std::string& part, const A30Source& src,
                    std::string& why);
     bool a30_layout_same(Mtk& m, Step& w);
@@ -479,8 +482,8 @@ private:
     A30Known a30_tie_;
     FlowResult a30_done_;
     std::string a30_dir_, a30_inf_;
-    bool a30_cuts_ = false, a30_dark_ = false, a30_ready_ = false, a30_armed_ = false, a30_mtk_ = false;
-    bool a30_offered_ = false, a30_staged_ = false, a30_funeos_ = false;
+    bool a30_cuts_ = false, a30_ready_ = false, a30_armed_ = false, a30_mtk_ = false, a30_let_go_ = false;
+    bool a30_offered_ = false, a30_staged_ = false;
     uint64_t a30_boot_at_ = 0, a30_access_at_ = 0, a30_driver_at_ = 0;
     DxRun dx_;
     int lost_at_ = 0;

@@ -1204,11 +1204,13 @@ void Flow::a30_scan()
     for (const A30Known& k : a30_known_) {
         if (!k.bad.empty())
             io_.log.line("a30 the journal of " + k.key + " did not read (" + k.bad + ")");
-        a30_cuts_ = a30_cuts_ || (k.bad.empty() && k.cut && (k.flow == "a30-install" || k.flow == "a30-update"));
+        bool mine = k.series.empty() || k.series == pick_, flow = k.flow == "a30-install" || k.flow == "a30-update";
+        a30_cuts_ = a30_cuts_ || (k.bad.empty() && k.cut && mine && flow);
     }
 }
 
-A30Known Flow::a30_pick(const std::string& serial, const std::string& mode, std::vector<A30Known>& several) const
+A30Known Flow::a30_pick(const std::string& serial, const std::string& mode, bool finish,
+                        std::vector<A30Known>& several) const
 {
     bool restore = mode == "a30-restore";
     std::string key = restore && !io_.folder.empty() ? kA30Prefix + lower(unit_value(io_.folder, "cid")) : "";
@@ -1217,7 +1219,8 @@ A30Known Flow::a30_pick(const std::string& serial, const std::string& mode, std:
         bool tie = !serial.empty() && std::any_of(k.serials.begin(), k.serials.end(),
                                                   [&](const std::string& x) { return label_tie(x, serial); });
         bool cut = k.cut && (k.flow == "a30-install" || k.flow == "a30-update");
-        bool dark = serial.empty() && (restore || (mode == "a30-install" && cut));
+        bool mine = k.series.empty() || k.series == pick_;
+        bool dark = serial.empty() && (restore || (mode == "a30-install" && cut && finish && mine));
         if (k.bad.empty() && (tie || dark))
             hit.push_back(&k);
     }
@@ -1278,28 +1281,17 @@ bool Flow::a30_offer()
     return io_.ui.ask(Ask::Finish, kA30FinishOffer);
 }
 
-bool Flow::a30_open(const Seen& s, Step& w)
+bool Flow::a30_open(Step& w)
 {
-    bool funeos = s.kind == UnitKind::A30Funeos || s.kind == UnitKind::A40Funeos || s.kind == UnitKind::A50Funeos;
-    a30_dark_ = s.kind == UnitKind::A30Download || s.kind == UnitKind::None;
-    if (want_ == "a30-backup" && a30_dark_) {
-        w = told(Outcome::Stopped, "download_only", kA30BackupDark, state_name());
-        return false;
-    }
-    if (want_ == "a30-backup" && funeos) {
-        w = told(Outcome::Stopped, "funeos_backup", kA30BackupFuneos, state_name());
-        return false;
-    }
+    bool finish = a30_offer();
     std::string why;
     if (!pending_start(why)) {
         w = told(Outcome::Failed, "journal", why, state_name());
         return false;
     }
-    std::string mode = want_ != "install" ? want_ : funeos ? "a30-update" : "a30-install";
-    std::string serial = a30_dark_ || s.dev.serial != journal_shown(s.dev.serial) ? "" : s.dev.serial;
-    std::string series = a30_dark_ ? "" : a30_series(s.dev);
+    std::string mode = want_ != "install" ? want_ : "a30-install", series = want_ == "install" ? pick_ : "";
     std::vector<A30Known> several;
-    A30Known k = a30_pick(serial, mode, several);
+    A30Known k = a30_pick("", mode, finish, several);
     for (const A30Known& x : several)
         if (io_.ui.ask(&x == &several.back() ? Ask::LastUnit : Ask::Unit, fill(kA30PickUnit, {a30_label(x)}))) {
             k = x;
@@ -1309,20 +1301,18 @@ bool Flow::a30_open(const Seen& s, Step& w)
         w = cancelled();
         return false;
     }
-    bool restored = k.flow == "a30-restore";
-    bool expect = !k.key.empty() && (k.cut || mode == "a30-update" || mode == "a30-restore");
-    if (mode == "a30-backup" && k.cut) {
-        w = told(Outcome::Stopped, restored ? "restore_cut" : "install_cut",
-                 restored ? fill(kA30RestoreCut, {"back it up", io_.ui.restore_sony(false)}) : kA30BackupCut,
-                 state_name());
-        return false;
+    std::string own = mode == "a30-restore" && !io_.folder.empty() ? kA30Prefix + lower(unit_value(io_.folder, "cid"))
+                                                                    : "";
+    if (unit_key_ok(own) && k.key == own && !io_.ui.ask(Ask::OwnSet, fill(kA30SetOwn, {io_.folder}))) {
+        if (io_.ui.cancelled()) {
+            w = cancelled();
+            return false;
+        }
+        other_set_ = true;
+        io_.log.line(kSetLog + io_.folder, true);
     }
-    if (want_ == "install" && k.cut && restored) {
-        w = told(Outcome::Stopped, "restore_cut",
-                 fill(kA30RestoreCut, {io_.ui.install_funeos(), io_.ui.restore_sony(false)}), state_name());
-        return false;
-    }
-    if (expect && series.empty())
+    bool expect = !other_set_ && !k.key.empty() && (k.cut || mode == "a30-restore");
+    if (expect && !k.series.empty())
         series = k.series;
     if (want_ == "install") {
         std::string refused = a30_whole(series, k.cut ? k.release : "");
@@ -1341,18 +1331,14 @@ bool Flow::a30_open(const Seen& s, Step& w)
         return false;
     }
     start_flow(mode, series);
-    if (!serial.empty()) {
-        serial_ = serial;
-        j_.add("serial", serial_);
-    }
     if (!io_.folder.empty())
         j_.add("folder", io_.folder);
-    if (expect) {
+    if (expect || other_set_) {
         a30_tie_ = k;
-        j_.add("expect", k.key.substr(strlen(kA30Prefix)));
+        a30_tie_.cut = expect && k.cut;
     }
-    if (s.kind == UnitKind::A30Download && mode == "a30-install" && expect)
-        note(kA30Finish);
+    if (expect)
+        j_.add("expect", k.key.substr(strlen(kA30Prefix)));
     if (j_.broken()) {
         w = journal_failed();
         return false;
@@ -1368,7 +1354,7 @@ bool Flow::a30_first_set(Step& w)
     if (!file_exists(path))
         path = path_join(a30_tie_.folder, kJournalFile);
     Journal j;
-    if (!why.empty() || !set || (file_exists(path) && !j.open(path, bad, false)))
+    if (!why.empty() || !set || (!other_set_ && file_exists(path) && !j.open(path, bad, false)))
         return true;
     std::string from = !io_.folder.empty() ? io_.folder : a30_tie_.folder;
     std::string sub = restore_sub(j, from, other_set_, a30_tie_.key);
@@ -1397,13 +1383,10 @@ bool Flow::a30_pre(Step& w)
         return false;
     }
     bool restore = kind_ == "a30-restore", install = kind_ == "a30-install";
-    bool finish = install && (a30_dark_ || a30_tie_.cut);
-    std::string key = io_.folder.empty() ? "" : kA30Prefix + lower(unit_value(io_.folder, "cid")), why;
-    if (restore && !a30_tie_.key.empty() && !asked(j_, "restore")) {
-        other_set_ = unit_key_ok(key) && key != a30_tie_.key;
-        if (other_set_)
-            io_.log.line(kSetLog + io_.folder, true);
-        if (!a30_first_set(w))
+    bool finish = install && a30_tie_.cut;
+    std::string why;
+    if (restore && !asked(j_, "restore")) {
+        if (!a30_tie_.key.empty() && !a30_first_set(w))
             return false;
         if (other_set_ && !asked(j_, "other_set")) {
             if (!io_.ui.ask(Ask::Restore, fill(kA30RestoreOther, {io_.folder}))) {
@@ -1452,7 +1435,7 @@ bool Flow::a30_pre(Step& w)
     }
     if (!asked(j_, "battery")) {
         if (!io_.ui.ask(Ask::Battery,
-                        fill(a30_dark_ ? kA30BatteryDark : kA30BatteryAsk, {std::to_string(kBatteryMin)}))) {
+                        fill(a30_tie_.cut ? kA30BatteryDark : kA30BatteryAsk, {std::to_string(kBatteryMin)}))) {
             w = told(Outcome::Stopped, "battery", kA30Charge, state_name());
             return false;
         }
@@ -1512,10 +1495,7 @@ bool Flow::a30_enter(const Seen& s, Mtk& m, Step& w)
 {
     bool listed = bus_download_;
     w = again(kEntryMs);
-    auto entry = [&] {
-        if (!lost())
-            present(Gate::A30Entry, a30_funeos_ ? kA30EntryFuneos : gate_text(Gate::A30Entry));
-    };
+    auto entry = [&] { show(Gate::A30Entry); };
     if (s.kind != UnitKind::A30Download || !a30_armed_) {
         a30_armed_ = !listed;
         a30_mtk_ = a30_mtk_ && listed;
@@ -1556,7 +1536,8 @@ bool Flow::a30_enter(const Seen& s, Mtk& m, Step& w)
         present(Gate::A30Entry, kA30OtherDevice);
         return false;
     }
-    w = told(Outcome::Stopped, "no_session", fill(kA30NoSession, {mtk_error_text(e)}), state_name());
+    w = told(Outcome::Stopped, "no_session", fill(a30_tie_.cut ? kA30NoSessionCut : kA30NoSession, {mtk_error_text(e)}),
+             state_name());
     return false;
 }
 
@@ -1564,11 +1545,9 @@ Flow::Step Flow::a30_step(const Seen& s)
 {
     if (a30_boot_at_)
         return a30_boot(s);
-    if (s.kind != UnitKind::None && s.kind != UnitKind::A30Download)
-        a30_funeos_ = s.kind == UnitKind::A30Funeos || s.kind == UnitKind::A40Funeos || s.kind == UnitKind::A50Funeos;
     Step w;
     bool asked = kind_.empty() || !a30_ready_ || (io_.mtk_inf && a30_inf_.empty());
-    if (kind_.empty() && !a30_open(s, w))
+    if (kind_.empty() && !a30_open(w))
         return w;
     if (!a30_ready_ && !a30_pre(w))
         return w;
@@ -1592,8 +1571,11 @@ Flow::Step Flow::a30_step(const Seen& s)
     if (begun && serial_.empty())
         serial_ = j_.kept("serial");
     bool ran = begun && j_.add("run", run_id_ + " " + unix_text());
-    if (ran)
+    if (ran) {
+        note(kA30LetGo);
+        a30_let_go_ = true;
         w = a30_session(m);
+    }
     bool cut = w.res.code == "lost", ended = !cut && m.finish().ok();
     if (ended)
         lost_at_ = usb_.lost;
@@ -1604,13 +1586,23 @@ Flow::Step Flow::a30_step(const Seen& s)
         w = told(Outcome::Stopped, "cid", why, state_name());
     else if (begun && !ran)
         w = journal_failed();
+    if (!ran && !cut && w.kind == 2)
+        w.res.text = std::string(kA30LetGoStop) + " " + w.res.text;
     bool finished = w.kind == 2 && w.res.outcome == Outcome::Done && j_.has("done"), boot = ended && finished;
+    bool half = a30_state() == kA30StateCut || (!bound_ && a30_tie_.cut);
+    const std::string& code = w.res.code;
+    bool usable = w.res.outcome == Outcome::Done || w.res.outcome == Outcome::Cancelled || code == "cid" ||
+                  code == "funeos_backup" || code == "cm4" || code == "newer" || code == "contents" ||
+                  (code == "unknown_head" && kind_ != "a30-update") ||
+                  (code == "model" && w.res.text.find(kA30NotModel) != std::string::npos);
     if (!ended && !cut && !lost() && w.kind == 2)
-        w.res.text = finished ? std::string(kA30NoEnd) + " " + w.res.text : w.res.text + " " + kA30NoEnd;
+        w.res.text = finished ? std::string(kA30NoEnd) + " " + w.res.text
+                              : w.res.text + " " + (half ? kA30NoEndCut : kA30NoEnd);
     else if (ended && w.kind == 2 && !boot)
-        w.res.text += std::string(" ") + kA30Off;
+        w.res.text += std::string(" ") + (half ? kA30OffCut : usable ? kA30Off : kA30TurningOff);
     if (!boot)
         return w;
+    a30_let_go_off();
     w.res.text += std::string(" ") + kA30CableIn;
     a30_done_ = w.res;
     a30_boot_at_ = io_.clock.now_ms() + 1;
@@ -2367,9 +2359,18 @@ void Flow::a30_tick(A30Stage& st, uint64_t n)
     wait_line(fill(st.words, {std::to_string(st.done / kMb), std::to_string(st.total / kMb)}));
 }
 
+void Flow::a30_let_go_off()
+{
+    if (!a30_let_go_)
+        return;
+    a30_let_go_ = false;
+    io_.ui.clear_note();
+}
+
 A30Put Flow::a30_put(Mtk& m, A30Stage& st, const std::string& step, const std::string& part, const A30Source& src,
                      std::string& why)
 {
+    a30_let_go_off();
     std::string err;
     const ModelTable& t = model_table(err);
     const ModelSet& set = *t.set(a30_set_);
@@ -2794,6 +2795,7 @@ FlowResult Flow::a30_check(const std::string& what)
             nap(w.ms);
             continue;
         }
+        note(kA30LetGo);
         std::string done;
         bool ok = a30_guard(m, w, true);
         if (ok && what == "hashes") {

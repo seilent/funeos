@@ -41,11 +41,10 @@ const Row kRows[] = {
     {Gate::RecMenu, "G_RECMENU",
      "The player shows the funeOS recovery menu. Choose BOOT FUNEOS (volume keys to move, power key to choose)."},
     {Gate::ToFastboot, "G_TO_FASTBOOT",
-     "If the player is on, hold the power key until it turns off. Then hold Volume down and press the power key until "
-     "the funeOS recovery menu shows, and choose REBOOT TO FASTBOOT."},
+     "If the player is on, turn it off. Then hold Volume down and press the power key until the funeOS recovery menu "
+     "shows, and choose REBOOT TO FASTBOOT."},
     {Gate::Reconnect, "G_RECONNECT", "Disconnect the cable and connect it again."},
-    {Gate::PowerOff, "G_POWER_OFF",
-     "Hold the power key until the player turns off. If it stays off, press the power key."},
+    {Gate::PowerOff, "G_POWER_OFF", "Turn the player off, then turn it on again."},
     {Gate::RestoreUnit, "G_RESTORE_UNIT",
      "On the player: Settings > System > restore android storage, then erase and restore."},
     {Gate::DevLock, "G_DEVLOCK", "Another tool is working on the player. Wait for it or close it."},
@@ -60,8 +59,8 @@ const Row kRows[] = {
     {Gate::NotA105, "G_NOT_A105", "This is not an NW-A105."},
     {Gate::OtherBoard, "G_OTHER_BOARD", "This is a different player model. Disconnect it."},
     {Gate::A30Entry, "G_A30_ENTRY",
-     "Unplug the player. Hold Power about 3 s until the screen goes dark, and let go. Then hold Play and Volume Down, "
-     "connect the cable and keep holding until this page moves on."},
+     "Unplug the player and turn it off. Wait 10 s, then hold Play and Volume Down while you connect the cable. Keep "
+     "holding them until you are told to let go."},
     {Gate::DX160Loader, "G_DX160_LOADER", "{0}\nOr turn on USB debugging. {1}."},
     {Gate::NotDX160, "G_NOT_DX160", "This is not an iBasso DX160."},
     {Gate::Wait, "", "{0}"},
@@ -77,13 +76,13 @@ const char* const kDriverLoader =
     "Windows needs a driver for the player in bootloader mode. Select Install driver, then Yes in the Windows prompt. "
     "A standard account needs an administrator's password here.";
 const char* const kDriverDownload =
-    "Windows needs a driver for the player in download mode. It also serves other MediaTek devices in download mode, "
-    "and Windows keeps it and its certificate. Select Install driver, then Yes in the Windows prompt. A standard "
+    "Windows needs a driver for the player in download mode. The driver also serves other MediaTek devices in download "
+    "mode, and Windows keeps it and its certificate. Select Install driver, then Yes in the Windows prompt. A standard "
     "account needs an administrator's password here.";
 const char* const kDriverRk =
-    "Windows needs a driver so the installer can read and write the player's storage. It also serves other Rockchip "
-    "devices that connect the same way, and Windows keeps it and its certificate. Select Install driver, then Yes in "
-    "the Windows prompt. A standard account needs an administrator's password here.";
+    "Windows needs a driver so the installer can read and write the player's storage. The driver also serves other "
+    "Rockchip devices that connect the same way, and Windows keeps it and its certificate. Select Install driver, "
+    "then Yes in the Windows prompt. A standard account needs an administrator's password here.";
 const char* const kDX160Package = "The driver just installed for the player ({0}) also serves other Rockchip devices "
                                   "that connect the same way. Windows keeps it and its certificate. To remove it: "
                                   "Device Manager, where the player shows as \"DX160 loader mode\", or pnputil "
@@ -164,23 +163,21 @@ const char* const kAndroidUnread = "Android on the player did not read. {0}";
 const char* const kKeepConnected = "Do not turn the player off now. Keep it connected until this step ends.";
 const char* const kA30Lost = "The connection to the player was lost. Nothing was written. Unplug it, hold Power until "
                              "the WALKMAN logo appears, then run the installer again.";
-const char* const kA30LostWriting = "The connection to the player was lost while writing. Unplug it, hold Power until "
-                                    "the WALKMAN logo appears, then run the installer again to finish or to restore "
-                                    "Sony's firmware.";
+const char* const kA30LostWriting = "The connection to the player was lost while writing. Unplug it and leave it off, "
+                                    "then run the installer again to finish or to restore Sony's firmware.";
+const char* const kA30LostCut = "The connection to the player was lost. Nothing was written. Unplug it and leave it "
+                                "off, then run the installer again to finish or to restore Sony's firmware.";
 const char* const kA30NoRelease = "No funeOS release for this player was found ({0}). {1}";
 const char* const kA30ReleaseBad = "{0} failed its check ({1}). Put the whole file there, then {2}.";
 const char* const kA30NoSession = "The player did not answer in download mode ({0}). Nothing was written. Unplug it, "
                                   "hold Power until the WALKMAN logo appears, then run the installer again.";
+const char* const kA30NoSessionCut = "The player did not answer in download mode ({0}). Nothing was written. Unplug "
+                                     "it and leave it off, then run the installer again to finish or to restore "
+                                     "Sony's firmware.";
 const char* const kA30OtherDevice = "Another MediaTek device is in download mode. Disconnect it.";
-const char* const kA30EntryFuneos = "Unplug the player. Hold Power about 2 s, and choose power off if a menu opens. "
-                                    "If nothing happens, hold Power again. When the screen goes dark, hold Play and "
-                                    "Volume Down, connect the cable and keep holding until this page moves on. If the "
-                                    "player shows its own steps, follow those.";
-const char* const kA30BackupDark = "The player is in download mode only, and a backup needs it running Sony's firmware "
-                                   "or funeOS. Run install to finish an interrupted install of funeOS, or restore "
-                                   "sony to put Sony's firmware back.";
-const char* const kA30Finish = "The player is in download mode only, and an install of funeOS was interrupted. The "
-                               "installer is finishing it now.";
+const char* const kA30LetGo = "The player is in download mode. You can let go of the buttons.";
+const char* const kA30LetGoStop = "You can let go of the buttons.";
+const char* const kA30SetOwn = "Is the backup in {0} from the player you are restoring?";
 const char* const kA30FinishOffer =
     kA40Ships ? "An install of funeOS on an NW-A30, NW-A40 or NW-A50 series player was interrupted. Finish it now, "
                 "with the player in download mode?"
@@ -215,8 +212,8 @@ const char* const kFolderOffline = "{0} cannot be read. Connect the drive it is 
 const char* const kA30NoSetFirst =
     "No complete backup of this player's Sony firmware was found. Nothing was written. {0}.";
 const char* const kA30SetBadFirst = "The backup in {0} cannot restore this player ({1}). Nothing was written. {2}.";
-const char* const kA30BootDownload = "The player is in download mode. Unplug it and hold Power about 10 s until it "
-                                     "turns off. Then connect the cable and hold Power until the WALKMAN logo appears.";
+const char* const kA30BootDownload =
+    "The player is in download mode. Unplug it and hold Power until the WALKMAN logo appears. Then connect the cable.";
 const char* const kA30NotStarted = "The player did not start funeOS. If it is dark, hold Power until the WALKMAN logo "
                                    "appears. If it shows FORMAT, choose it. If it stays dark, {0}. After that, {1}.";
 const char* const kA30NotStartedSony =
@@ -226,7 +223,10 @@ const char* const kA30StartedSony = "Sony's firmware started on the player. The 
                                     "second copy of that folder.";
 const char* const kA30NoEnd =
     "The player's download mode did not end. First unplug it and hold Power until the WALKMAN logo appears.";
+const char* const kA30NoEndCut = "The player's download mode did not end. Unplug it and leave it off.";
 const char* const kA30Off = "The player is turning off. To start it, hold Power until the WALKMAN logo appears.";
+const char* const kA30OffCut = "The player is turning off. Unplug it and leave it off.";
+const char* const kA30TurningOff = "The player is turning off.";
 const char* const kA30CableIn = "Keep the cable in.";
 const char* const kA30BackupCut = "An install of funeOS on this player was interrupted. Run install to finish it, or "
                                   "restore sony to put Sony's firmware back, then back it up.";

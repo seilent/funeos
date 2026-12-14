@@ -542,25 +542,6 @@ UnitKind unit_kind(const UsbDevice& d)
     return UnitKind::None;
 }
 
-std::string a30_series(const UsbDevice& d)
-{
-    UnitKind k = unit_kind(d);
-    switch (k) {
-    case UnitKind::A30Funeos:
-        return "a30";
-    case UnitKind::A30Sony:
-        return d.pid == kA30SonyPid ? "a30" : "";
-    case UnitKind::A40Sony:
-    case UnitKind::A40Funeos:
-        return "a40";
-    case UnitKind::A50Sony:
-    case UnitKind::A50Funeos:
-        return "a50";
-    default:
-        return "";
-    }
-}
-
 bool unit_serials(const std::string& data, std::vector<std::string>& out, std::string* why)
 {
     std::string e;

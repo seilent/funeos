@@ -197,6 +197,8 @@ public:
         post(e);
     }
 
+    void clear_note() override { say(""); }
+
     bool ask(Ask a, const std::string& text) override
     {
         Event* e = new Event;
@@ -992,7 +994,10 @@ void handle(const Event& e)
         if (*ask_words(e.ask))
             text += std::string(" ") + ask_words(e.ask);
         if (!ask_on_page(e.ask)) {
-            answer(MessageBoxW(g->sheet, wide(text).c_str(), kCaption, MB_OKCANCEL | MB_ICONWARNING) == IDOK);
+            bool own = e.ask == Ask::OwnSet;
+            int got = MessageBoxW(g->sheet, wide(text).c_str(), kCaption,
+                                  own ? MB_YESNO | MB_ICONQUESTION : MB_OKCANCEL | MB_ICONWARNING);
+            answer(got == (own ? IDYES : IDOK));
             break;
         }
         g->after = e.next;
@@ -1381,6 +1386,7 @@ bool shot_state(const std::string& name)
     std::string folder = std::string(kFolderLine) + kShotFolder, handed = std::string(kStateHanded) + "\n" + folder;
     std::string set = std::string(kShotDx160) + "\\stock-20261208-101500";
     std::string a30_set = std::string(kShotFolder) + "\\20261208-101500", off = std::string(" ") + kA30Off;
+    std::string half = std::string(" ") + kA30OffCut;
     std::string copy = std::string(kShotDx160) + "\\20261208-101500\\internal";
     std::string package = "\n" + fill(kDX160Package, {"oem42.inf"}), dx_folder = std::string(kFolderLine) + kShotDx160;
     Choices dx, dx_all;
@@ -1422,7 +1428,7 @@ bool shot_state(const std::string& name)
         {"restore-dx160", Page::Restore, Gate::None, "", "", false, false, false, {}, {Board::DX160}},
         {"restore-a105-dx160", Page::Restore, Gate::None, "", "", false, false, false, {}, {Board::A105, Board::DX160}},
         {"download", Page::Download, Gate::A30Entry, gate_text(Gate::A30Entry), ""},
-        {"download-funeos", Page::Download, Gate::A30Entry, kA30EntryFuneos, ""},
+        {"download-open", Page::Writing, Gate::Wait, fill(kA30Reading, {"12", "26"}), kA30LetGo},
         {"download-driver", Page::Download, Gate::Driver, kDriverDownload, ""},
         {"writing", Page::Writing, Gate::Wait, fill(kA30Writing, {"420", "861"}), ""},
         {"a30-erase", Page::Erase, Gate::None, std::string(kA30EraseAsk) + " " + ask_words(Ask::Erase), ""},
@@ -1436,20 +1442,20 @@ bool shot_state(const std::string& name)
         {"a30-stop-read", Page::Stop, Gate::None, fill(kA30ReadFailed, {"firmware", "the read: status error"}) + off,
          "Nothing on the player was changed.", true},
         {"a30-stop-read-cut", Page::Stop, Gate::None,
-         fill(kA30ReadCut, {"firmware", "the read: status error"}) + off, kA30StateCut, true},
+         fill(kA30ReadCut, {"firmware", "the read: status error"}) + half, kA30StateCut, true},
         {"a30-stop-restore-read", Page::Stop, Gate::None,
          fill(kA30RestoreRead, {"firmware", "the read: status error", upper_first(kRerun)}) + off,
          "Nothing on the player was changed.", true},
         {"a30-stop-twice", Page::Stop, Gate::None, kA30ReadTwice + off, "Nothing on the player was changed.", true},
-        {"a30-stop-tries", Page::Stop, Gate::None, fill(kA30TriesOut, {upper_first(kRestoreSony)}) + off,
+        {"a30-stop-tries", Page::Stop, Gate::None, fill(kA30TriesOut, {upper_first(kRestoreSony)}) + half,
          kA30StateCut, true},
-        {"a30-stop-restore-tries", Page::Stop, Gate::None, fill(kA30RestoreTries, {upper_first(kRerun)}) + off,
+        {"a30-stop-restore-tries", Page::Stop, Gate::None, fill(kA30RestoreTries, {upper_first(kRerun)}) + half,
          kA30StateCut, true},
         {"a30-stop-write", Page::Stop, Gate::None,
          fill(kA30WriteNone, {"the installer has no checked place in the player's storage for this write"}) + off,
          "Nothing on the player was changed.", true},
         {"a30-stop-layout", Page::Stop, Gate::None,
-         fill(kA30WriteStopped, {"the player's storage layout no longer reads as it did at the start"}) + off,
+         fill(kA30WriteStopped, {"the player's storage layout no longer reads as it did at the start"}) + half,
          kA30StateCut, true},
         {"a30-stop-rolled-back", Page::Stop, Gate::None,
          fill(kA30RolledBack, {"part of the player's storage read back differently"}) + " " +
@@ -1461,9 +1467,9 @@ bool shot_state(const std::string& name)
         {"a30-stop-setbad-cut", Page::Stop, Gate::None,
          fill(kA30SetBadCut, {a30_set, "the tee1.img in that folder differs from what the installer read from the "
                                        "player"}) +
-             off,
+             half,
          kA30StateCut, true},
-        {"a30-stop-norecord-cut", Page::Stop, Gate::None, fill(kA30NoRecordCut, {kRestoreSony, kInstallFuneos}) + off,
+        {"a30-stop-norecord-cut", Page::Stop, Gate::None, fill(kA30NoRecordCut, {kRestoreSony, kInstallFuneos}) + half,
          kA30StateCut, true},
         {"a30-stop-notstarted", Page::Stop, Gate::None, fill(kA30NotStarted, {kRestoreSony, kInstallFuneos}),
          kA30StateFuneos, true},

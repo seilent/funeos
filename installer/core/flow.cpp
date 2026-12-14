@@ -464,9 +464,10 @@ Flow::Step Flow::reconnect()
         Step s;
         s.kind = 2;
         bool a30 = b == Board::A30;
-        s.res = {Outcome::Failed, "lost",
-                 flow_wrote() ? (a30 ? kA30LostWriting : kDX160LostWriting) : (a30 ? kA30Lost : kDX160Lost),
-                 state_name()};
+        const char* text = flow_wrote() ? (a30 ? kA30LostWriting : kDX160LostWriting)
+                           : a30        ? (a30_tie_.cut ? kA30LostCut : kA30Lost)
+                                        : kDX160Lost;
+        s.res = {Outcome::Failed, "lost", text, state_name()};
         return s;
     }
     if (io_.ui.cancelled())
@@ -765,8 +766,7 @@ Seen Flow::look()
     Seen s;
     bool loader = bound_ && (journal_unlock_running(j_) || journal_lock_running(j_));
     Board run = run_board();
-    bool download = flow_board() == Board::A30 || ((run == Board::Any || run == Board::A30) && a30_cuts_);
-    UnitPick p = unit_pick(bus_list(), io_.data, serial_, loader, run, download);
+    UnitPick p = unit_pick(bus_list(), io_.data, serial_, loader, run, run == Board::A30);
     if (!p.state.empty()) {
         s.state = p.state;
         s.why = p.why;
@@ -830,9 +830,7 @@ Flow::Step Flow::wait_state(const Seen& s)
         restore_at_ = 0;
         if (!none_since_)
             none_since_ = io_.clock.now_ms() + 1;
-        if (flow_board() == Board::A30 && (!kind_.empty() || want_ == "a30-restore")) {
-            return a30_step(s);
-        } else if (a30_offer()) {
+        if (run_board() == Board::A30 && !(s.others && !own && !a30_boot_at_)) {
             return a30_step(s);
         } else if (run_board() == Board::DX160) {
             return dx_none(s);

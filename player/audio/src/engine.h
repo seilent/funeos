@@ -173,7 +173,12 @@ inline SinkRequest lpa_geometry(uint32_t rate)
 inline uint32_t lpa_shallow(uint32_t rate, uint32_t period, uint32_t buffer, const SinkRequest& plain)
 {
     SinkGeometry g = sink_geometry(rate, plain, 0, 0, 0, 0);
+#ifdef FD_LPA_FALLS
     return std::min(buffer, std::max(3 * period, g.period * g.count));
+#else
+    constexpr uint32_t floor_frames = fd::board::kLpaShallowBytes / kLpaFrameBytes;
+    return std::min(buffer, std::max({3 * period, g.period * g.count, floor_frames}));
+#endif
 }
 
 inline int64_t lpa_refill_wait_ns(int64_t now, int64_t step_at, int64_t period)

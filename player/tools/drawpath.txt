@@ -28,12 +28,11 @@ allow|target|ui/setuppage.cpp|SetupPage::frame|1
 ratchet|backend|ui/glroles.h|-|1
 ratchet|backend|ui/glroles.h|tail_most|1
 ratchet|direct|ui/app.cpp|App::draw_np_variant|1
-ratchet|direct|ui/app.cpp|App::draw_overlay|1
 ratchet|direct|ui/app.cpp|App::draw_page|2
 ratchet|direct|ui/app.cpp|App::draw_saver|1
 ratchet|direct|ui/app.cpp|App::np_show|1
 ratchet|direct|ui/app.cpp|App::rest_sync|1
-ratchet|gl|ui/app.cpp|*|544
+ratchet|gl|ui/app.cpp|*|545
 ratchet|gl|ui/app.h|*|44
 ratchet|gl|ui/glroles.h|*|49
 ratchet|gl|ui/nowplaying.h|*|3
@@ -60,7 +59,6 @@ ratchet|paint|tools/zmscene.h|zm_t2_ops|2
 ratchet|paint|tools/zmscene.h|zm_t3_push_ops|2
 ratchet|paint|tools/zmscene.h|zm_t4_pop_ops|2
 ratchet|paint|ui/app.cpp|App::np_snap_step|1
-ratchet|paint|ui/app.cpp|App::over_tail_ops|1
 ratchet|paint|ui/app.cpp|App::shot_np_snap_why|1
 ratchet|paint|ui/frame.cpp|draw_range|1
 ratchet|paint|ui/frame.cpp|held_case|1
@@ -78,8 +76,7 @@ ratchet|raster|ui/app.cpp|App::saver_np_draw|1
 ratchet|retained|tools/generic.cpp|kLayerSet|1
 ratchet|retained|tools/gfxbench.cpp|ZmSrc|1
 ratchet|retained|tools/zmscene.h|ZmSceneSrc|1
-ratchet|retained|ui/app.cpp|App::OverSrc::paint|1
-ratchet|retained|ui/app.h|App|3
+ratchet|retained|ui/app.h|App|2
 ratchet|retained|ui/frame.cpp|held_case|2
 ratchet|retained|ui/frame.h|FrameSources|2
 ratchet|retained|ui/frame.h|RetainedOps|1
@@ -102,7 +99,6 @@ ratchet|target|ui/app.cpp|App::boot_logo_frame|1
 ratchet|target|ui/app.cpp|App::draw_home|1
 ratchet|target|ui/app.cpp|App::draw_move|2
 ratchet|target|ui/app.cpp|App::draw_np_variant|3
-ratchet|target|ui/app.cpp|App::draw_overlay|3
 ratchet|target|ui/app.cpp|App::draw_page|3
 ratchet|target|ui/app.cpp|App::draw_saver|4
 ratchet|target|ui/app.cpp|App::frame_at|4

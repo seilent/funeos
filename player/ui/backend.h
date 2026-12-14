@@ -31,7 +31,7 @@ constexpr uint16_t kSysHead = 285, kSysLine = 286, kSysRow = 287, kSysLogo = 288
 constexpr uint16_t kSetupPage = 347, kSetupPanel = 348;
 constexpr uint16_t kSetupOpPage = 253 + Frame::kOps, kSetupOpScrim = kSetupOpPage + 1, kSetupOpPanel = kSetupOpPage + 2,
                    kSetupOpToastScrim = kSetupOpPage + 3, kSetupOpToast = kSetupOpPage + 4;
-constexpr uint16_t kNavBand = 364, kNavGlyphs = 365, kNavStrip = 366;
+constexpr uint16_t kNavBand = 364;
 constexpr uint16_t kLockSheet = 293, kLockPage = 294, kLockLyric0 = 295;
 constexpr uint16_t kReadPage0 = 361, kReadPages = 3;
 

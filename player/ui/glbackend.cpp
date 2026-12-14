@@ -3647,14 +3647,17 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
 
 int64_t GlBackend::on_time_room(const Presenter& p) const
 {
-    if (run_.lower < 0 || !run_.first)
+    bool none = run_.path == GpuPath::None && run_.in_hold;
+    if (!none && (run_.lower < 0 || !run_.first))
         return 0;
     int64_t now = prof::mono_ns(), due = now;
     uint32_t seq = 0;
-    int64_t gpu = p.gpu_last_ns(now, due, seq);
+    int64_t gpu = p.gpu_last_ns(now, due, seq), window = std::min(due - now, p.scan_period_ns());
+    if (none)
+        return kGpuUpRate * std::max<int64_t>(0, window) / 1000000;
     if (gpu < 0 || (int32_t)(seq - run_.first) < 0)
         return 0;
-    return kGpuUpRate * std::max<int64_t>(0, std::min(due - now, p.scan_period_ns()) - gpu - run_.lower) / 1000000;
+    return kGpuUpRate * std::max<int64_t>(0, window - gpu - run_.lower) / 1000000;
 }
 
 GpuUps GlBackend::ups_of(uint32_t seq) const

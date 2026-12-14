@@ -565,9 +565,10 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
         row(Key::WebUi, "web ui", "", true);
     if (board::kHasWifi && board::kSvcBoard != 0)
         row(Key::Apps, "apps", prefs_.apps ? "on" : "off", false);
-    if (board::kHasWifi && info_.streaming)
+    bool apps = editing_ && edit_key_ == Key::Apps ? original_.apps : prefs_.apps;
+    if (board::kHasWifi && info_.streaming && apps)
         row(Key::Streaming, "streaming", prefs_.streaming ? "on" : "off", false);
-    for (size_t i = 0; prefs_.streaming && i < info_.services.size(); i++) {
+    for (size_t i = 0; apps && prefs_.streaming && i < info_.services.size(); i++) {
         out.push_back({pv, Key::Service, info_.services[i].name, info_.services[i].value, true});
         out.back().svc = info_.services[i].id;
     }

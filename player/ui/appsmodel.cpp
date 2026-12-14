@@ -46,7 +46,8 @@ const char* apps_error_word(const std::string& code)
                   {"busy", "app busy"},
                   {"io", "storage error"},
                   {"gone", "not on the card"},
-                  {"removing", "removing"}};
+                  {"removing", "removing"},
+                  {"apps off", "apps off"}};
     for (const auto& w : kWords)
         if (code == w.code)
             return w.word;

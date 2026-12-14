@@ -15411,7 +15411,8 @@ int main(int argc, char** argv)
         svo.installs = &svc_installs;
         svo.dev_auto = svd.test_image && access(svd.dev.c_str(), F_OK) == 0;
         svo.data_floor = [&library]() { return library.store().floor_for(library.card_data_dir()); };
-        svo.enabled = prefs.get().streaming;
+        svo.enabled = prefs.get().services_on();
+        svo.apps = prefs.get().apps;
         svo.image = FUNEOS_VERSION;
         svo.image_seq = image_seq;
         svo.board = board::kSvcBoard;
@@ -15717,7 +15718,7 @@ int main(int argc, char** argv)
     AppsIcons apps_icons;
     if (svc) {
         StreamModel sm;
-        svc_stream_send.sync(prefs.get().streaming, sm, start_ms);
+        svc_stream_send.sync(prefs.get().services_on(), prefs.get().apps, sm, start_ms);
         app.set_stream_send(&svc_stream_send);
         app.set_svc_send(&svc_stream_send);
         app.set_svc_art(&svc_stream_send);
@@ -17538,7 +17539,7 @@ int main(int argc, char** argv)
         }
 #if FD_NET
         StreamModel sm;
-        if (svc && svc_stream_send.sync(app.prefs().streaming, sm, nms))
+        if (svc && svc_stream_send.sync(app.prefs().services_on(), app.prefs().apps, sm, nms))
             app.stream_model(sm, nms);
         if (svc && (svc_stream_send.rev != svc_views_rev || svc_stream_send.prefs_rev != svc_prefs_rev)) {
             svc_views_rev = svc_stream_send.rev;

@@ -5769,7 +5769,7 @@ std::vector<AppsRow> App::apps_rows() const
             r.word = apps_progress_word(0, 0);
             r.installing = true;
         }
-        if (!prefs().streaming && r.installed && r.pages && r.fits && !r.installing && r.word != "clearing" &&
+        if (!prefs().services_on() && r.installed && r.pages && r.fits && !r.installing && r.word != "clearing" &&
             r.word != "removing" && r.word != "update pending")
             r.word = "streaming off";
     }
@@ -5810,7 +5810,7 @@ void App::apps_model(const AppsModel& m, int64_t now)
     for (const AppsAsk& a : apps_m_.asks)
         fresh = fresh && !(a.id == m.asks.front().id && a.sha == m.asks.front().sha);
     apps_m_ = m;
-    apps_streaming_ = prefs().streaming;
+    apps_streaming_ = prefs().services_on();
     for (auto it = apps_carded_.begin(); it != apps_carded_.end();) {
         bool keep = false, gone = false;
         for (const AppsRow& r : m.rows) {
@@ -5877,8 +5877,13 @@ void App::apps_done(const AppsDone& d, int64_t now)
         for (const AppsRow& r : apps_m_.rows)
             if (!r.installed && r.id == d.id && !r.fits)
                 why = r.word;
-    apps_errors_.push_back({name, why});
-    apps_tick(now);
+    bool off = why == "apps off";
+    if (off && !apps_errors_.empty() && apps_errors_.back().back() == why)
+        apps_errors_.back().insert(apps_errors_.back().end() - 1, name);
+    else
+        apps_errors_.push_back({name, why});
+    if (!off)
+        apps_tick(now);
 }
 
 void App::apps_ask(const std::string& title, std::vector<std::string> leads, const std::string& yes,
@@ -5923,7 +5928,7 @@ void App::apps_open(const AppsRow& r, int64_t now)
         apps_ask("reset settings?", {r.name}, kYes, kNo, DialogKind::AppReset, false, now);
         return;
     }
-    if (r.pages && !prefs().streaming) {
+    if (r.pages && !prefs().services_on()) {
         toast_.show(now, "streaming off", "connect > streaming");
         return;
     }
@@ -5939,7 +5944,7 @@ void App::apps_home(int64_t now)
     bool apps = false;
     for (const AppsRow& r : apps_m_.rows)
         apps = apps || r.installed;
-    apps = apps && board::kHasWifi && board::kSvcBoard != 0;
+    apps = apps && board::kHasWifi && board::kSvcBoard != 0 && prefs().apps;
     if (apps != apps_item_ && !(started_ && (phase_ == Phase::HomeEnter || phase_ == Phase::HomeExit))) {
         apps_item_ = apps;
         home_item("apps", apps_sub_.c_str(), apps, now, "apps_home");
@@ -5949,12 +5954,23 @@ void App::apps_home(int64_t now)
 void App::apps_tick(int64_t now)
 {
     apps_home(now);
+    if (!prefs().apps) {
+        bool ask = over_ == Over::Dialog && dialog_ == DialogKind::AppAsk;
+        bool page = phase_ == Phase::Page && top() == PageId::Apps &&
+                    (over_ == Over::Sheet || (over_ == Over::Dialog && dialog_ != DialogKind::AppError));
+        if (!over_closing_ && (ask || page)) {
+            cancel_touch();
+            close_overlay(now);
+        }
+        for (bool on_top : {false, true})
+            radio_leave(PageId::Apps, on_top, now);
+    }
     if (in_stack(PageId::Apps))
         apps_page_.prepare();
     else
         apps_page_.drop_icons();
-    if (apps_streaming_ != prefs().streaming) {
-        apps_streaming_ = prefs().streaming;
+    if (apps_streaming_ != prefs().services_on()) {
+        apps_streaming_ = prefs().services_on();
         apps_page_.set_rows(apps_rows(), now);
     }
     if (apps_ask_by_ >= 0) {
@@ -5984,7 +6000,7 @@ void App::apps_tick(int64_t now)
         apps_ask("not installed", leads, "close", "", DialogKind::AppError, true, now);
         return;
     }
-    if (!apps_waiting())
+    if (!prefs().apps || !apps_waiting())
         return;
     const AppsAsk& a = apps_m_.asks.front();
     bool update = false;
@@ -6032,7 +6048,7 @@ void App::set_svc_art(SvcArt* a)
 
 bool App::svc_cover_of(uint32_t track, std::string& id, std::string& ref) const
 {
-    if (!player_ || !prefs().streaming || !remote_track(track))
+    if (!player_ || !prefs().services_on() || !remote_track(track))
         return false;
     TrackView v = player_->info(track);
     if (!v.valid || v.kind != RemoteKind::Service || v.service.empty() || v.art.empty())
@@ -6110,7 +6126,7 @@ void App::svc_fav_tick()
     std::string id = np_.shown_service(), path = np_.shown_path();
     uint64_t key = 0;
     const SvcView* sv = svc_path_key(id, path, key) ? svc_view(id) : nullptr;
-    bool on = sv && sv->favorites && prefs().streaming;
+    bool on = sv && sv->favorites && prefs().services_on();
     if (!on)
         path.clear();
     if (path == np_fav_.path && on && np_fav_.signed_in < 0 && sv->signed_in == 1) {
@@ -6304,13 +6320,13 @@ void App::svc_sign_out(const std::string& id, int64_t now)
 bool App::svc_gone(const std::string& id) const
 {
     const SvcView* v = svc_view(id);
-    return !v || !prefs().streaming || (v->needs_card && !card_mounted());
+    return !v || !prefs().services_on() || (v->needs_card && !card_mounted());
 }
 
 bool App::svc_recent(const std::string& id) const
 {
     const SvcView* v = svc_view(id);
-    return v && v->signed_in != 0 && prefs().streaming && card_mounted();
+    return v && v->signed_in != 0 && prefs().services_on() && card_mounted();
 }
 
 SvcRecent App::recent() const
@@ -6431,12 +6447,12 @@ void App::svc_sheet_tick(int64_t now)
 void App::svc_tick(int64_t now)
 {
     svc_fetch_tick(now);
-    if (over_ == Over::Sheet && (sheet_.svc || sheet_.svc_value) && !over_closing_ && prefs().streaming)
+    if (over_ == Over::Sheet && (sheet_.svc || sheet_.svc_value) && !over_closing_ && prefs().services_on())
         svc_sheet_tick(now);
     if (over_ == Over::Dialog && dialog_ == DialogKind::SvcSignOut && !over_closing_ &&
         (svc_gone(svc_target_) || (sys_ ? sys_->card_id() : "") != signout_card_))
         close_overlay(now);
-    if (!prefs().streaming) {
+    if (!prefs().services_on()) {
         if (over_ == Over::Sheet && (sheet_.svc || sheet_.svc_value || sheet_.svc_row) && !over_closing_) {
             cancel_touch();
             close_overlay(now);
@@ -6582,7 +6598,7 @@ void App::svc_row_verb(const std::string& verb, int64_t now, bool knob)
         return;
     if (svc_gone(svc_target_)) {
         const SvcView* v = svc_view(svc_target_);
-        if (v && v->needs_card && prefs().streaming)
+        if (v && v->needs_card && prefs().services_on())
             toast_.show(now, kCardUnavailable, "");
         return;
     }
@@ -6701,7 +6717,7 @@ void App::page_hold_tick(int64_t now)
     bool moved = pg && (on != page_gave_on_ || pg->pivot() != page_gave_pivot_);
     if (page_gave_ >= 0 && (last_input_ > page_gave_ || moved))
         page_gave_ = -1;
-    bool hard = !prefs().streaming || off_ || storage_ || !radio_possible() || (pg && svc_gone(pg->id()));
+    bool hard = !prefs().services_on() || off_ || storage_ || !radio_possible() || (pg && svc_gone(pg->id()));
     bool np = phase_ == Phase::NpEnter || phase_ == Phase::Np;
     bool fetch = pg && !svc_fetch_.id.empty() && svc_fetch_.id == pg->id() && !svc_fetch_.feed.local();
     bool want = pg && !hard && !np && (pg->wants_net() || fetch) && page_gave_ < 0;
@@ -6744,7 +6760,7 @@ void App::svc_fetch_tick(int64_t now)
     SvcFetch& f = svc_fetch_;
     if (f.id.empty())
         return;
-    if (!svc_send_ || !prefs().streaming || !svc_view(f.id) || !svc_fetch_shown()) {
+    if (!svc_send_ || !prefs().services_on() || !svc_view(f.id) || !svc_fetch_shown()) {
         f = SvcFetch();
         return;
     }
@@ -6763,7 +6779,7 @@ bool App::svc_fetch_reply(const SvcPageReply& r, int64_t now)
     SvcFetch& f = svc_fetch_;
     if (f.id.empty() || r.id != f.id || !f.feed.waiting(r.ask))
         return false;
-    if (!prefs().streaming || !svc_fetch_shown()) {
+    if (!prefs().services_on() || !svc_fetch_shown()) {
         f = SvcFetch();
         if (player_)
             player_->release_art();
@@ -6867,7 +6883,7 @@ void App::svc_login_act(DetailPage::Act a, int64_t now)
 void App::open_svc_sheet(const std::string& id, int64_t now)
 {
     const SvcView* v = svc_view(id);
-    if (!v || !prefs().streaming || !page_settled() || over_ != Over::None)
+    if (!v || !prefs().services_on() || !page_settled() || over_ != Over::None)
         return;
     sheet_ = SheetTarget{};
     sheet_.svc = true;
@@ -6894,7 +6910,7 @@ void App::svc_sheet_menu(const SvcView& v, int64_t now)
 
 void App::svc_sheet_pick(int i, int64_t now)
 {
-    if (!prefs().streaming) {
+    if (!prefs().services_on()) {
         close_overlay(now);
         return;
     }
@@ -7065,7 +7081,7 @@ bool App::keys_held(int64_t now) const
 void App::stream_tick(int64_t now)
 {
     keys_tick(now);
-    bool on = !stream_m_.rows.empty() && prefs().streaming;
+    bool on = !stream_m_.rows.empty() && prefs().services_on();
     if (on == stream_)
         return;
     if (!on && in_stack(PageId::Stream)) {
@@ -11838,7 +11854,7 @@ void App::dialog_accept(int64_t now)
         return;
     }
     if (dialog_ == DialogKind::AppAsk) {
-        bool yes = item == kYes;
+        bool yes = item == kYes && prefs().apps;
         if (apps_send_ && !apps_ask_id_.empty()) {
             apps_send_->confirm(apps_ask_id_, apps_sha_, yes);
             log_info("funeos: apps: ask %s answered %s\n", apps_ask_id_.c_str(), yes ? "yes" : "no");
@@ -11875,7 +11891,7 @@ void App::dialog_accept(int64_t now)
     if (dialog_ == DialogKind::AppError)
         return;
     if (dialog_ == DialogKind::SvcClear) {
-        if (item == kYes && stream_send_ && prefs().streaming) {
+        if (item == kYes && stream_send_ && prefs().services_on()) {
             stream_send_->clear(stream_target_);
             if (bd_src_)
                 bd_src_->clear_svc(stream_target_);
@@ -11884,7 +11900,7 @@ void App::dialog_accept(int64_t now)
         return;
     }
     if (dialog_ == DialogKind::SvcReset) {
-        if (item == kYes && stream_send_ && prefs().streaming)
+        if (item == kYes && stream_send_ && prefs().services_on())
             stream_send_->reset_prefs(stream_target_);
         return;
     }
@@ -11894,7 +11910,7 @@ void App::dialog_accept(int64_t now)
     }
     if (dialog_ == DialogKind::SvcRemove) {
         const SvcView* v = svc_view(svc_target_);
-        if (item == kYes && v && prefs().streaming)
+        if (item == kYes && v && prefs().services_on())
             svc_act_send(v->id, "downloads", 0, svcproto::val::VERB::remove, v->name, now);
         return;
     }
@@ -11905,7 +11921,7 @@ void App::dialog_accept(int64_t now)
     }
     if (dialog_ == DialogKind::SvcSignOut) {
         const SvcView* v = svc_view(svc_target_);
-        if (item == kYes && v && prefs().streaming && v->signed_in == 1 && !v->logging_out)
+        if (item == kYes && v && prefs().services_on() && v->signed_in == 1 && !v->logging_out)
             svc_sign_out(v->id, now);
         return;
     }
@@ -12758,7 +12774,7 @@ Saver::Art App::saver_art()
         const TrackView* v = player_->remote().get(t);
         lost = !v ? "no remote row" : v->kind == RemoteKind::Service && v->service.empty() ? "no service id" : nullptr;
         key = stamp_mix({0, (uint64_t)t});
-        none = !lost && (v->kind != RemoteKind::Service || v->art.empty() || !prefs().streaming ||
+        none = !lost && (v->kind != RemoteKind::Service || v->art.empty() || !prefs().services_on() ||
                          svc == SvcArtState::Missed);
         if (failed && !lost && !none) {
             const Image* tile = nullptr;
@@ -23417,7 +23433,7 @@ void App::accept_menu(int64_t now, bool knob)
             }
             return;
         }
-        if (sheet_.apps && verb == "clear data" && !prefs().streaming) {
+        if (sheet_.apps && verb == "clear data" && !prefs().services_on()) {
             close_overlay(now);
             toast_.show(now, "streaming off", "connect > streaming");
             return;
@@ -23444,7 +23460,7 @@ void App::accept_menu(int64_t now, bool knob)
             apps_ask("remove app?", leads, kYes, kNo, DialogKind::AppRemove, false, now);
             return;
         }
-        if (sheet_.stream && verb == "clear data" && !prefs().streaming) {
+        if (sheet_.stream && verb == "clear data" && !prefs().services_on()) {
             close_overlay(now);
             return;
         }
@@ -29816,7 +29832,7 @@ void App::backdrop_tick(int64_t now)
     uint32_t t = seen_track();
     const BtPhone& ph = phone_view_;
     TrackView sv;
-    if (bd_on_ && !phone_track_ && player_ && remote_track(t) && prefs().streaming)
+    if (bd_on_ && !phone_track_ && player_ && remote_track(t) && prefs().services_on())
         sv = player_->info(t);
     bool svc = sv.valid && sv.kind == RemoteKind::Service && !sv.service.empty();
     bool hold = bd_on_ && phone_track_ && bd_phone_ && ph.artist.empty() && (ph.title.empty() || ph.title == bd_title_);
@@ -30322,7 +30338,7 @@ void App::ahead_tick(int64_t now)
         tiles_.pin(ahead_pin_);
     }
     std::vector<std::string> svc_next;
-    if (svc_art_ && player_ && !phone_track_ && prefs().streaming)
+    if (svc_art_ && player_ && !phone_track_ && prefs().services_on())
         for (uint32_t x : {player_->next_track(), player_->prev_track()}) {
             std::string id, ref;
             if (remote_track(x) && svc_cover_of(x, id, ref))
@@ -39183,7 +39199,7 @@ void App::move_prepare(int item, int row, int64_t now)
             sid = stream_page_.rows()[(size_t)row].id;
         } else if (id == PageId::Apps && row < (int)apps_page_.rows().size()) {
             const AppsRow& r = apps_page_.rows()[(size_t)row];
-            if (r.installed && !r.installing && r.fits && r.word != "stopped" && r.pages && prefs().streaming)
+            if (r.installed && !r.installing && r.fits && r.word != "stopped" && r.pages && prefs().services_on())
                 sid = r.id;
         }
         const SvcView* v = sid.empty() ? nullptr : svc_view(sid);

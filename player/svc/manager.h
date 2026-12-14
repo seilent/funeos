@@ -104,7 +104,7 @@ struct SvcOptions {
     int act_ms = (int)svcproto::requestTimeoutMs, keys_card_ms = 60000;
     SvcBrokerOps* broker_ops = nullptr;
     std::string canvas_host;
-    bool enabled = false;
+    bool enabled = false, apps = true;
     uint64_t features = svc_features();
     std::function<void(bool)> net_hold;
     std::function<void(const std::string& id, const std::vector<TrackView>& views)> on_tracks;
@@ -321,6 +321,8 @@ public:
     bool confirm(const std::string& id, const uint8_t* sha, bool yes, int64_t now);
     void set_enabled(bool on, int64_t now);
     bool enabled() const { return enabled_; }
+    void set_apps(bool on);
+    bool apps() const { return apps_; }
     bool clear(const std::string& id);
     const std::vector<SvcListed>& builtin() const { return builtin_; }
     bool listed() const { return listed_; }
@@ -783,6 +785,7 @@ private:
     int ep_ = -1;
     bool started_ = false, child_ = false, down_ = false;
     bool enabled_ = false, listed_ = false, cleaned_ = false, card_shown_ = false, txt_edge_ = false;
+    bool apps_ = true;
     uint64_t txt_key_ = 0;
     std::vector<SvcListed> builtin_;
     uint32_t rev_ = 1, page_seq_ = 0, fav_seq_ = 0;

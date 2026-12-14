@@ -162,6 +162,7 @@ struct Prefs {
     bool minor_updates = false;
     bool auto_notice = false;
 
+    bool services_on() const { return apps && streaming; }
     bool operator==(const Prefs& o) const
     {
         return output_priority == o.output_priority && volume_step == o.volume_step && accent_hue == o.accent_hue && accent_off == o.accent_off && background == o.background && ui_style == o.ui_style && color_scheme == o.color_scheme && brightness == o.brightness && wb == o.wb &&

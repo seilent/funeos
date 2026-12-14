@@ -52,7 +52,7 @@ struct LinkSvcFacts {
     bool other_run = false, other_login = false, counted = false, login_phone = false;
     int signed_in = -1;
     uint32_t downloads = 0, seq = 0, logout_gen = 0;
-    std::string account, reason, logout_why;
+    std::string account, reason, logout_why, off;
     LinkLogin login = LinkLogin::None;
     LinkLogoutEnd logout_end = LinkLogoutEnd::Wait;
 };

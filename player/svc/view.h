@@ -28,7 +28,7 @@ std::vector<AppsDone> svc_apps_done(SvcManager& svc);
 struct SvcStream : StreamSend, SvcSend, SvcArt, SvcHistory, AppsSend {
     SvcManager* m = nullptr;
     uint32_t rev = 0;
-    bool sync(bool streaming, StreamModel& out, int64_t now);
+    bool sync(bool streaming, bool apps, StreamModel& out, int64_t now);
     std::function<int64_t()> clock;
     uint32_t prefs_rev = 0;
     struct Shape {

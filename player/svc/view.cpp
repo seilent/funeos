@@ -267,10 +267,12 @@ StreamModel svc_stream(const SvcManager& svc)
     return m;
 }
 
-bool SvcStream::sync(bool streaming, StreamModel& out, int64_t now)
+bool SvcStream::sync(bool streaming, bool apps, StreamModel& out, int64_t now)
 {
     if (!m)
         return false;
+    if (m->apps() != apps)
+        m->set_apps(apps);
     if (m->enabled() != streaming)
         m->set_enabled(streaming, now);
     if (m->rev() == rev)
@@ -291,6 +293,8 @@ std::string SvcStream::install(const std::string& file)
         return "removing";
     if (why == "pending")
         return "busy";
+    if (why == "off")
+        return kSvcAppsOff;
     if (why == "misfit")
         return "fit";
     return "gone";
@@ -530,6 +534,8 @@ uint8_t stage_code(SvcStageErr e)
     switch (e) {
     case SvcStageErr::NoCard:
         return proto::err::noCard;
+    case SvcStageErr::Off:
+        return proto::err::off;
     case SvcStageErr::Busy:
     case SvcStageErr::Queue:
         return proto::err::busy;
@@ -591,6 +597,8 @@ LinkSvcFacts SvcLink::facts(const std::string& id) const
                                 [&](const SvcListed& b) { return b.id == id && b.why != "board"; });
     SvcInfo i = m->info(id);
     f.on = i.on;
+    if (!m->apps())
+        f.off = kSvcAppsOff;
     f.up = i.up;
     f.busy = i.clearing || i.forgetting;
     f.stopped = i.stopped;
@@ -658,7 +666,9 @@ int SvcLink::keys_result(const std::string& id, std::string& text)
     if (!m)
         return proto::err::busy;
     SvcKeysResult r = m->keys_result(id);
-    text = r == SvcKeysResult::NoStatus ? "keys not saved" : "";
+    text = r == SvcKeysResult::NoStatus             ? "keys not saved"
+           : r == SvcKeysResult::Off && !m->apps() ? kSvcAppsOff
+                                                   : "";
     return keys_code(r);
 }
 
@@ -698,6 +708,7 @@ int SvcLink::app_data(uint32_t offset, const std::string& data)
     return e == SvcStageErr::Ok         ? -1
            : e == SvcStageErr::Offset   ? (int)a::offsetMismatch
            : e == SvcStageErr::Queue    ? (int)a::busy
+           : e == SvcStageErr::Busy     ? (int)a::busy
            : e == SvcStageErr::NoCard   ? (int)a::noCard
            : e == SvcStageErr::CardFull ? (int)a::noSpace
            : e == SvcStageErr::Io       ? (int)a::writeError
@@ -742,6 +753,7 @@ LinkAppStage SvcLink::app_stage() const
         st.abort = v.fault == SvcStageErr::NoCard     ? (int)a::noCard
                    : v.fault == SvcStageErr::Offset   ? (int)a::offsetMismatch
                    : v.fault == SvcStageErr::CardFull ? (int)a::noSpace
+                   : v.fault == SvcStageErr::Busy     ? (int)a::busy
                                                       : (int)a::writeError;
     st.stage = v.seq;
     if (v.err != SvcStageErr::Ok)

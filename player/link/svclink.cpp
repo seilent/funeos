@@ -47,7 +47,7 @@ SvcSay svc_start_end(const LinkSvcFacts& f)
     } else if (f.login == LinkLogin::Failed) {
         a = svc_say(proto::err::refused, f.reason);
     } else {
-        a = f.on ? svc_say(proto::err::cancelled, "cancelled") : svc_say(proto::err::off);
+        a = f.on ? svc_say(proto::err::cancelled, "cancelled") : svc_say(proto::err::off, f.off);
     }
     return a;
 }
@@ -267,7 +267,10 @@ void LinkServer::svc_keys(Peer& p, LinkCommand& c, int64_t now)
             link_wipe(&r.s[0], r.s.size());
     log_info("funeos: companion SVC_KEYS seq %u, %zu keys, %s\n", c.seq, n, code ? link_err_text(code) : "queued");
     if (code) {
-        p.s->fail(c, code, code == proto::err::notFound ? "not installed" : link_err_text(code), now);
+        std::string text = code == proto::err::off ? svc_->facts(id).off : std::string();
+        if (text.empty())
+            text = code == proto::err::notFound ? "not installed" : link_err_text(code);
+        p.s->fail(c, code, text, now);
         return;
     }
     SvcWait w;
@@ -299,7 +302,7 @@ void LinkServer::svc_ask(Peer& p, LinkCommand& c, int64_t now)
     else if (!f.view)
         a = svc_say(proto::err::notFound, "not installed");
     else if (!f.on)
-        a = svc_say(proto::err::off);
+        a = svc_say(proto::err::off, f.off);
     else if (out && c.body.str("account") != f.account)
         a = svc_say(proto::err::staleRev, "stale");
     else if (out && f.signed_in == 0)

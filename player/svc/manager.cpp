@@ -701,7 +701,8 @@ struct SvcManager::Run {
     } cv;
 };
 
-SvcManager::SvcManager(const SvcOptions& o) : o_(o), ops_(o.ops ? o.ops : &default_ops_), enabled_(o.enabled)
+SvcManager::SvcManager(const SvcOptions& o)
+    : o_(o), ops_(o.ops ? o.ops : &default_ops_), enabled_(o.enabled), apps_(o.apps)
 {
     if (!svc_boot_hash(boot_hash_, o_.boot_id)) {
         int e = errno;
@@ -1534,6 +1535,46 @@ void SvcManager::set_enabled(bool on, int64_t now)
     for (auto& r : runs_)
         stop(*r, "off", sp::val::QUIT_REASON::user, false, now);
     log_info("funeos: svc: streaming off\n");
+}
+
+void SvcManager::set_apps(bool on)
+{
+    if (on == apps_)
+        return;
+    apps_ = on;
+    if (on) {
+        if (apps_edge_)
+            scan_apps(0);
+        return;
+    }
+    if (stage_.open && stage_.fault == SvcStageErr::Ok)
+        stage_.fault = SvcStageErr::Busy;
+    bool staged = !asks_.empty();
+    for (const SvcAsk& a : asks_)
+        stage_result(a.id, a.version, SvcStageEnd::Refused, kSvcAppsOff, a.stage);
+    asks_.clear();
+    stage_.asked = false;
+    for (auto it = pends_.begin(); it != pends_.end();) {
+        if (it->first == installing_) {
+            ++it;
+            continue;
+        }
+        SvcInstallResult res;
+        res.id = it->first;
+        res.word = kSvcAppsOff;
+        if (it->second.staged) {
+            staged = true;
+            stage_result(it->first, it->second.claim.version, SvcStageEnd::Refused, kSvcAppsOff, it->second.stage);
+        } else {
+            res.file = it->second.file;
+        }
+        installs_out_.push_back(std::move(res));
+        std::string id = (it++)->first;
+        pend_erase(id);
+    }
+    if (staged)
+        stage_unlink();
+    rev_++;
 }
 
 bool SvcManager::clear(const std::string& id)
@@ -7273,6 +7314,8 @@ void SvcManager::apps_done(Done& d, int64_t now)
                      stage_.word.c_str());
         } else {
             stage_.open = true;
+            if (!apps_)
+                stage_.fault = SvcStageErr::Busy;
             stage_.have = d.written;
             stage_next_ = d.written;
             log_info("funeos: svc: %s stage %u open at %llu\n", stage_claim_.id.c_str(), stage_.seq,
@@ -7338,6 +7381,14 @@ void SvcManager::apps_done(Done& d, int64_t now)
             log_info("funeos: svc: %s stage %u refused, %s\n", d.id.c_str(), stage_.seq, res.word.c_str());
             stage_result(d.id, stage_claim_.version, SvcStageEnd::Refused, res.word, stage_.seq);
             installs_out_.push_back(std::move(res));
+            rev_++;
+            break;
+        }
+        if (!apps_) {
+            stage_unlink();
+            stage_.err = SvcStageErr::Off;
+            stage_.word = kSvcAppsOff;
+            stage_result(d.id, stage_claim_.version, SvcStageEnd::Refused, kSvcAppsOff, stage_.seq);
             rev_++;
             break;
         }
@@ -7539,6 +7590,7 @@ uint32_t SvcManager::install_card(const std::string& file, int64_t now, std::str
     (void)now;
     auto o = std::find_if(offers_.begin(), offers_.end(), [&](const SvcOffer& x) { return x.file == file; });
     const char* no = !o_.installs ? "no installs"
+                     : !apps_ ? "off"
                      : o == offers_.end() ? "no offer"
                      : removing_.count(o->id) ? "removing"
                      : pends_.count(o->id) || listing_.count(o->id) ? "pending"
@@ -7604,6 +7656,8 @@ bool SvcManager::app_icon(const std::string& id, std::string& png) const
 
 SvcStageErr SvcManager::stage_begin(const SvcClaim& c)
 {
+    if (!apps_)
+        return SvcStageErr::Off;
     if (!o_.installs || !card_ok() || card_dir_.empty())
         return SvcStageErr::NoCard;
     bool pend = std::any_of(pends_.begin(), pends_.end(), [](const auto& e) { return e.second.staged; });
@@ -7701,7 +7755,7 @@ void SvcManager::stage_unlink()
         stage_jobs_++;
 }
 
-void SvcManager::stage_close() { stage_drop(false); }
+void SvcManager::stage_close() { stage_drop(!apps_); }
 
 SvcStageView SvcManager::stage_view() const
 {

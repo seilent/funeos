@@ -40,7 +40,8 @@ struct SvcRoom {
 bool svc_elf_static(int fd, uint64_t size, uint64_t base = 0);
 
 enum class SvcStage : uint8_t { Link };
-enum class SvcStageErr : uint8_t { Ok, NoCard, Size, CardFull, Claim, Offset, Io, Busy, Queue };
+enum class SvcStageErr : uint8_t { Ok, NoCard, Size, CardFull, Claim, Offset, Io, Busy, Queue, Off };
+constexpr const char* kSvcAppsOff = "apps off";
 
 constexpr uint64_t kSvcBundleMax = (uint64_t)kSvcHeaderMax + kSvcIconsMax + kSvcBinaryMax;
 

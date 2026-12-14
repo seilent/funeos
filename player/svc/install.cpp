@@ -1054,6 +1054,8 @@ const char* svc_stage_error_name(SvcStageErr e)
         return "busy";
     case SvcStageErr::Queue:
         return "queue";
+    case SvcStageErr::Off:
+        return kSvcAppsOff;
     }
     return "io";
 }

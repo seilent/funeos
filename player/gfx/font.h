@@ -433,6 +433,7 @@ private:
     void add_saver_views();
     bool resolve(Weight w, uint32_t cp, int& face, int& gid, bool ranged, bool saver, bool serif);
     bool resolve_ready(Weight w, uint32_t cp, int& face, int& gid, bool ranged, bool saver, bool serif);
+    bool voiced(int fi, int prev_face, uint32_t prev_cp, uint32_t& cp, const char*& s, int& gid);
     void band_face(int fi, int state);
     static bool in_ranges(const Face& f, uint32_t cp);
     static bool han_on(const Face& f, int px);

@@ -278,6 +278,8 @@ std::shared_ptr<const TextLayout> Fonts::lay(const TextStyle& st, std::string_vi
         return ok || (!ready && !band_);
     };
     size_t i = 0;
+    int prev_face = -1;
+    uint32_t prev_cp = 0;
     while (i < n) {
         int fi, gid;
         if (bidi_ignorable(p.cp[i]) || !pick(i, fi, gid) || fi < 0) {
@@ -286,12 +288,20 @@ std::shared_ptr<const TextLayout> Fonts::lay(const TextStyle& st, std::string_vi
         }
         Face& f = face(fi);
         if (!f.ranged && !st.tabular) {
+            uint32_t c = apply_case(p.cp[i], st.tcase);
+            const char* next = l->text.c_str() + p.at[i + 1];
+            const char* r = next;
+            bool over = voiced(fi, prev_face, prev_cp, c, r, gid);
             int adv, lsb;
             stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
-            l->g.push_back({(uint16_t)fi, (uint8_t)p.level[i], (uint32_t)gid, p.at[i], adv, 0, 0});
-            i++;
+            l->g.push_back({(uint16_t)fi, (uint8_t)p.level[i], (uint32_t)gid, over ? l->g.back().byte : p.at[i],
+                            over ? 0 : adv, 0, 0});
+            prev_face = fi;
+            prev_cp = c;
+            i += r == next ? 1 : 2;
             continue;
         }
+        prev_face = -1;
         size_t j = i + 1;
         while (j < n) {
             int fj, gj;
@@ -418,22 +428,31 @@ int Fonts::place(const TextStyle& st, const TextLayout& l, const std::vector<int
     unit_.assign(hi - lo + 1, 0);
     for (size_t i = lo + 1; i <= hi; i++)
         unit_[i - lo] = l.g[i].byte == l.g[i - 1].byte || l.g[i].adv == 0 ? unit_[i - 1 - lo] : unit_[i - 1 - lo] + 1;
-    int pen = 0, track = 0;
+    int pen = 0, track = 0, kern_gid = 0;
     for (size_t k = 0; k < order.size(); k++) {
         const TextLayout::G& g = l.g[(size_t)order[k]];
         Face& f = face(g.face);
         int u = upem_at(f, st.px);
+        bool over = false;
         if (k > 0) {
             const TextLayout::G& q = l.g[(size_t)order[k - 1]];
+            over = !f.ranged && !st.tabular && g.adv == 0 && g.byte == q.byte && g.face == q.face &&
+                   order[k] == order[k - 1] + 1;
             if (unit_[(size_t)order[k] - lo] != unit_[(size_t)order[k - 1] - lo] && !(f.joined && q.face == g.face))
                 track += st.track64;
-            if (!f.ranged && owner_of(q.face) == owner_of(g.face) && !(g.level & 1) && order[k] == order[k - 1] + 1)
-                pen += scale64(stbtt_GetGlyphKernAdvance(f.info, (int)q.gid, (int)g.gid), st.px, u);
+            if (!over && !f.ranged && owner_of(q.face) == owner_of(g.face) && !(g.level & 1) &&
+                order[k] == order[k - 1] + 1)
+                pen += scale64(stbtt_GetGlyphKernAdvance(f.info, kern_gid, (int)g.gid), st.px, u);
         }
         int adv = scale64(g.adv, st.px, u), x = pen + track;
         if (starts)
             (*starts)[k] = {pen, track};
-        if (f.ranged) {
+        if (over) {
+            int a, lsb;
+            stbtt_GetGlyphHMetrics(f.info, (int)g.gid, &a, &lsb);
+            adv = u != f.upem_raw ? rpx64(a, st.px, u) : scale64(a, st.px, u);
+            x = at[k - 1].first + at[k - 1].second - adv;
+        } else if (f.ranged) {
             pen = round64(pen);
             adv = rpx64(g.adv, st.px, u);
             x = pen + round64(track);
@@ -443,7 +462,10 @@ int Fonts::place(const TextStyle& st, const TextLayout& l, const std::vector<int
             x = pen + track;
         }
         at[k] = {x, adv};
-        pen += adv;
+        if (!over) {
+            pen += adv;
+            kern_gid = (int)g.gid;
+        }
     }
     return at.back().first + at.back().second;
 }

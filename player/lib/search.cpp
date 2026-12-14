@@ -21,21 +21,6 @@ bool wordy(uint32_t c) { return alnum(c) || c >= 0x80; }
 bool punct(uint32_t c) { return c > ' ' && c < 0x7F && !alnum(c); }
 bool kana(uint32_t c) { return c >= 0x3041 && c <= 0x30FF; }
 
-uint32_t dakuten(uint32_t h)
-{
-    if (h == 0x3046)
-        return 0x3094;
-    if (h >= 0x304B && h <= 0x3062 && (h - 0x304B) % 2 == 0)
-        return h + 1;
-    if (h == 0x3064 || h == 0x3066 || h == 0x3068 || h == 0x309D)
-        return h + 1;
-    if (h >= 0x306F && h <= 0x307B && (h - 0x306F) % 3 == 0)
-        return h + 1;
-    return 0;
-}
-
-uint32_t handakuten(uint32_t h) { return h >= 0x306F && h <= 0x307B && (h - 0x306F) % 3 == 0 ? h + 2 : 0; }
-
 void put_base(std::vector<uint32_t>& v, uint32_t c)
 {
     if (c >= 0xE0 && c <= 0xFF) {
@@ -149,21 +134,24 @@ std::string search_fold(std::string_view s)
     v.reserve(s.size());
     const char* p = s.data();
     const char* end = p + s.size();
+    uint32_t kept = 0;
     while (p < end) {
         uint32_t c = nfkc(utf8_next(p, end));
         if (c == 0x2018 || c == 0x2019)
             c = '\'';
-        if (c < 0x30F7 || c > 0x30FA)
-            c = to_hiragana(c);
         if (c == 0x3099 || c == 0x309B || c == 0x309A || c == 0x309C) {
-            uint32_t prev = v.empty() ? 0 : v.back();
-            uint32_t to = c == 0x3099 || c == 0x309B ? dakuten(prev) : handakuten(prev);
-            if (to)
-                v.back() = to;
+            uint32_t to = kana_voiced(kept, c == 0x3099 || c == 0x309B ? 0x3099 : 0x309A);
+            if (to) {
+                v.back() = to < 0x30F7 || to > 0x30FA ? to_hiragana(to) : to;
+                kept = to;
+            }
             continue;
         }
         if (c == 0x30FC)
             continue;
+        kept = c;
+        if (c < 0x30F7 || c > 0x30FA)
+            c = to_hiragana(c);
         if (c >= 0x300 && c <= 0x36F) {
             if (!v.empty() && v.back() < 0x80 && alnum(v.back()))
                 continue;

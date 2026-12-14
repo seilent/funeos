@@ -27,6 +27,7 @@
 #include "../core/memledger.h"
 #include "../core/press.h"
 #include "../core/prof.h"
+#include "../lib/kana.h"
 #include "../lib/util.h"
 #include "fontkey.h"
 #include "rscratch.h"
@@ -982,6 +983,25 @@ bool Fonts::resolve_ready(Weight w, uint32_t cp, int& fi, int& gid, bool ranged,
     return true;
 }
 
+bool Fonts::voiced(int fi, int prev_face, uint32_t prev_cp, uint32_t& cp, const char*& s, int& gid)
+{
+    if (cp == 0x3099 || cp == 0x309A)
+        return fi == prev_face && !bidi_mark(prev_cp);
+    if (cp < 0x3046 || cp > 0x30FD)
+        return false;
+    const unsigned char* p = (const unsigned char*)s;
+    if (p[0] != 0xE3 || p[1] != 0x82 || (p[2] != 0x99 && p[2] != 0x9A))
+        return false;
+    uint32_t to = kana_voiced(cp, p[2] == 0x99 ? 0x3099 : 0x309A);
+    int g = to ? stbtt_FindGlyphIndex(face(fi).info, (int)to) : 0;
+    if (g) {
+        cp = to;
+        gid = g;
+        s += 3;
+    }
+    return false;
+}
+
 Fonts::Glyph* Fonts::find(Cache& c, uint64_t key)
 {
     auto it = c.map.find(key);
@@ -1656,6 +1676,7 @@ int Fonts::width64(const TextStyle& st, const char* s)
         return span64(st, *l, 0, l->text.size());
     }
     int pen = 0, prev_face = -1, prev_gid = 0;
+    uint32_t prev_cp = 0;
     while (*s) {
         uint32_t cp = apply_case(next_cp(s), st.tcase);
         if (bidi_ignorable(cp))
@@ -1663,6 +1684,10 @@ int Fonts::width64(const TextStyle& st, const char* s)
         int fi, gid;
         resolve(st.weight, cp, fi, gid, false, st.saver, st.serif);
         if (fi < 0)
+            continue;
+        bool over = voiced(fi, prev_face, prev_cp, cp, s, gid);
+        prev_cp = cp;
+        if (over)
             continue;
         Face& f = face(fi);
         int u = upem_at(f, st.px);
@@ -1688,6 +1713,7 @@ void Fonts::ink64(const TextStyle& st, const char* s, int& left64, int& right64)
     }
     bool any = false;
     int pen = 0, prev_face = -1, prev_gid = 0;
+    uint32_t prev_cp = 0;
     while (*s) {
         uint32_t cp = apply_case(next_cp(s), st.tcase);
         if (bidi_ignorable(cp))
@@ -1696,11 +1722,18 @@ void Fonts::ink64(const TextStyle& st, const char* s, int& left64, int& right64)
         resolve(st.weight, cp, fi, gid, false, st.saver, st.serif);
         if (fi < 0)
             continue;
+        bool over = voiced(fi, prev_face, prev_cp, cp, s, gid);
+        prev_cp = cp;
         Face& f = face(fi);
         int u = upem_at(f, st.px);
-        if (owner_of(fi) == owner_of(prev_face))
+        int adv, lsb;
+        stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
+        int step = (u != f.upem_raw ? rpx64(adv, st.px, u) : scale64(adv, st.px, u)) + st.track64;
+        if (over)
+            pen -= step;
+        else if (owner_of(fi) == owner_of(prev_face))
             pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
-        if (u != f.upem_raw)
+        if (!over && u != f.upem_raw)
             pen = round64(pen);
         int x0, y0, x1, y1;
         if (bounds(f, gid, x0, y0, x1, y1)) {
@@ -1709,11 +1742,10 @@ void Fonts::ink64(const TextStyle& st, const char* s, int& left64, int& right64)
             right64 = any ? std::max(right64, r) : r;
             any = true;
         }
-        int adv, lsb;
-        stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
-        pen += (u != f.upem_raw ? rpx64(adv, st.px, u) : scale64(adv, st.px, u)) + st.track64;
+        pen += step;
         prev_face = fi;
-        prev_gid = gid;
+        if (!over)
+            prev_gid = gid;
     }
     if (!any)
         right64 = pen;
@@ -1725,6 +1757,7 @@ bool Fonts::raster_box(const TextStyle& st, const char* s, int x64, int baseline
     if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto))
         return false;
     int pen = x64, prev_face = -1, prev_gid = 0, i = 0;
+    uint32_t prev_cp = 0;
     while (*s) {
         uint32_t cp = apply_case(next_cp(s), st.tcase);
         if (bidi_ignorable(cp))
@@ -1733,11 +1766,18 @@ bool Fonts::raster_box(const TextStyle& st, const char* s, int x64, int baseline
         resolve(st.weight, cp, fi, gid, false, st.saver, st.serif);
         if (fi < 0)
             continue;
+        bool over = voiced(fi, prev_face, prev_cp, cp, s, gid);
+        prev_cp = cp;
         Face& f = face(fi);
         int u = upem_at(f, st.px);
-        if (owner_of(fi) == owner_of(prev_face))
+        int adv, lsb;
+        stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
+        int step = (u != f.upem_raw ? rpx64(adv, st.px, u) : scale64(adv, st.px, u)) + st.track64;
+        if (over)
+            pen -= step;
+        else if (owner_of(fi) == owner_of(prev_face))
             pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
-        if (u != f.upem_raw)
+        if (!over && u != f.upem_raw)
             pen = x64 + round64(pen - x64);
         if (i++ >= from) {
             Rect g;
@@ -1747,11 +1787,10 @@ bool Fonts::raster_box(const TextStyle& st, const char* s, int x64, int baseline
             if (!g.empty())
                 box = box.unite(Rect{gx + g.x0, baseline + g.y0, gx + g.x1, baseline + g.y1});
         }
-        int adv, lsb;
-        stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
-        pen += (u != f.upem_raw ? rpx64(adv, st.px, u) : scale64(adv, st.px, u)) + st.track64;
+        pen += step;
         prev_face = fi;
-        prev_gid = gid;
+        if (!over)
+            prev_gid = gid;
     }
     return true;
 }
@@ -1793,6 +1832,7 @@ void Fonts::ink_rows(const TextStyle& st, const char* s, int& top, int& bottom)
         resolve(st.weight, cp, fi, gid, false, st.saver, st.serif);
         if (fi < 0)
             continue;
+        voiced(fi, -1, 0, cp, s, gid);
         Rect r;
         if (!glyph_box(fi, st.px, gid, r))
             return;
@@ -1824,6 +1864,7 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
     bool complete = true, miss = false;
     uint32_t d0 = deferrals_;
     int pen = x64, prev_face = -1, prev_gid = 0;
+    uint32_t prev_cp = 0;
     Rect clip = c.clip();
     if (th_.joinable() && outside(clip, baseline, st, s))
         return true;
@@ -1836,11 +1877,18 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
         resolve(st.weight, cp, fi, gid, false, st.saver, st.serif);
         if (fi < 0)
             continue;
+        bool over = voiced(fi, prev_face, prev_cp, cp, s, gid);
+        prev_cp = cp;
         Face& f = face(fi);
         int u = upem_at(f, st.px);
-        if (owner_of(fi) == owner_of(prev_face))
+        int adv, lsb;
+        stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
+        int step = (u != f.upem_raw ? rpx64(adv, st.px, u) : scale64(adv, st.px, u)) + st.track64;
+        if (over)
+            pen -= step;
+        else if (owner_of(fi) == owner_of(prev_face))
             pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
-        if (u != f.upem_raw)
+        if (!over && u != f.upem_raw)
             pen = x64 + round64(pen - x64);
         bool pending = false;
         int ax = inside((pen + 32) >> 6, clip.x0, clip.x1);
@@ -1851,11 +1899,10 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
             int gx = ((pen + 32) >> 6) + g->xoff, gy = baseline + g->yoff;
             run_puts_.push_back({key_of(0, fi, st.px, gid), gx, gy});
         }
-        int adv, lsb;
-        stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
-        pen += (u != f.upem_raw ? rpx64(adv, st.px, u) : scale64(adv, st.px, u)) + st.track64;
+        pen += step;
         prev_face = fi;
-        prev_gid = gid;
+        if (!over)
+            prev_gid = gid;
     }
     if (deferrals_ != d0)
         complete = false;
@@ -1890,6 +1937,7 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
     int b = press_bucket(st.px, z.s);
     int base = (z.y(baseline * 64) + 32) >> 6;
     int pen = x64, prev_face = -1, prev_gid = 0;
+    uint32_t prev_cp = 0;
     Rect clip = c.clip();
     if (th_.joinable() && z.s <= kOne && outside(clip, base, st, s))
         return true;
@@ -1902,11 +1950,18 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
         resolve(st.weight, cp, fi, gid, false, st.saver, st.serif);
         if (fi < 0)
             continue;
+        bool over = voiced(fi, prev_face, prev_cp, cp, s, gid);
+        prev_cp = cp;
         Face& f = face(fi);
         int u = upem_at(f, st.px);
-        if (owner_of(fi) == owner_of(prev_face))
+        int adv, lsb;
+        stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
+        int step = (u != f.upem_raw ? rpx64(adv, st.px, u) : scale64(adv, st.px, u)) + st.track64;
+        if (over)
+            pen -= step;
+        else if (owner_of(fi) == owner_of(prev_face))
             pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), st.px, u);
-        if (u != f.upem_raw)
+        if (!over && u != f.upem_raw)
             pen = x64 + round64(pen - x64);
         bool pending = false;
         uint64_t got = key_of(0, fi, st.px, gid);
@@ -1922,11 +1977,10 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
             int gx = ((z.x(pen) + 32) >> 6) + g->xoff, gy = base + g->yoff;
             run_puts_.push_back({got, gx, gy});
         }
-        int adv, lsb;
-        stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
-        pen += (u != f.upem_raw ? rpx64(adv, st.px, u) : scale64(adv, st.px, u)) + st.track64;
+        pen += step;
         prev_face = fi;
-        prev_gid = gid;
+        if (!over)
+            prev_gid = gid;
     }
     if (deferrals_ != d0)
         complete = false;
@@ -2261,6 +2315,7 @@ bool Fonts::warm(const TextStyle& st, const char* s, Need n, int bucket)
         }
         if (fi < 0)
             continue;
+        voiced(fi, -1, 0, cp, s, gid);
         uint64_t k = key_of(bucket, fi, st.px, gid);
         if (!(bucket ? scaled_ : plain_).map.count(k)) {
             note_src(k, src_);
@@ -2283,7 +2338,10 @@ bool Fonts::cached(const TextStyle& st, const char* s, int bucket)
         int fi, gid;
         if (!resolve_ready(st.weight, cp, fi, gid, false, st.saver, st.serif))
             return false;
-        if (fi >= 0 && !(bucket ? scaled_ : plain_).map.count(key_of(bucket, fi, st.px, gid)))
+        if (fi < 0)
+            continue;
+        voiced(fi, -1, 0, cp, s, gid);
+        if (!(bucket ? scaled_ : plain_).map.count(key_of(bucket, fi, st.px, gid)))
             return false;
     }
     return true;

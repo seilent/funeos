@@ -201,6 +201,27 @@ uint32_t to_hiragana(uint32_t c)
     return c;
 }
 
+uint32_t kana_voiced(uint32_t base, uint32_t mark)
+{
+    bool kata = base >= 0x30A1 && base <= 0x30F6;
+    uint32_t h = kata ? base - 0x60 : base, to = 0;
+    bool ha = h >= 0x306F && h <= 0x307B && (h - 0x306F) % 3 == 0;
+    if (mark == 0x309A)
+        to = ha ? h + 2 : 0;
+    else if (mark != 0x3099)
+        return 0;
+    else if ((h >= 0x304B && h <= 0x3061 && (h - 0x304B) % 2 == 0) || h == 0x3064 || h == 0x3066 || h == 0x3068 ||
+             ha)
+        to = h + 1;
+    else if (h == 0x3046)
+        to = 0x3094;
+    else if (kata && h >= 0x308F && h <= 0x3092)
+        return 0x30F7 + (h - 0x308F);
+    else if (base == 0x309D || base == 0x30FD)
+        return base + 1;
+    return to && kata ? to + 0x60 : to;
+}
+
 std::string fold_lower(std::string_view s)
 {
     std::string out;

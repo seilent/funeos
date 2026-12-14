@@ -598,6 +598,14 @@ public:
     int ink_scan(int key, const MipView& v, std::initializer_list<const std::vector<Rect>*> owed, uint32_t layer,
                  uint32_t version);
     int ink_owed(int key, uint32_t layer, uint32_t version) const;
+    void ink_owe(int key, Rect dirty)
+    {
+        if (key <= 0 || key >= (int)ink_.size())
+            return;
+        std::vector<uint8_t>& in = ink_[(size_t)key];
+        for (int b = std::max(0, dirty.y0 / kGlInkRows); b < (int)in.size() && b * kGlInkRows < dirty.y1; b++)
+            in[(size_t)b] = 2;
+    }
     const uint8_t* ink(int key, int& bins) const;
     const uint32_t* now(int key, int* stride, bool other = false, Rect* owed = nullptr, uint32_t* version = nullptr,
                         uint32_t* layer = nullptr) const;

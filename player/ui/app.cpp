@@ -35111,6 +35111,44 @@ template <int K> bool App::np_flat_owe()
     return true;
 }
 
+template <int K> bool App::np_flat_subs(const std::vector<Rec>& recs)
+{
+    GpuLayer& l = gpu_mv_[gl::Np - gl::MvB0];
+    if (!np_delta_ok_ || !l.painted || (l.stamp >> 1 & 7) != 4)
+        return false;
+    Frame f;
+    f.reset(0, "home subs", (int)Phase::Home, (int)Over::None, 0);
+    constexpr int kItemIds = layer_ids(LayerBlock::HomeItems).count;
+    int x64 = to64(tok::homeTextX), frac = x64 & 63, x = x64 >> 6, a = alpha256(role::homeSubtitle.alpha);
+    for (size_t i = 0; i < recs.size() && (int)i < kItemIds / 2; i++) {
+        if (!*items_[i].sub || home_sub_row(recs[i], items_[i]).empty())
+            continue;
+        if (Op* q = f.add(OpKind::Quad, (uint16_t)(kMoveHomeParts + 5 + 2 * i + 1))) {
+            q->layer = (uint16_t)(kLayerItem + 2 * i + 1);
+            q->rgb = kWhite;
+            q->src = item_rect(items_[i], frac, 0);
+            q->xf = Xform::at(fx_int(x), fx_int(recs[i].base));
+            q->a = a;
+            q->clip = kNoClip;
+            q->version = item_ver_[i];
+        }
+    }
+    uint32_t ver = l.ver + 1;
+    if (!backend_.snapshot(f, AppSrc(*this, home_src_), gl::Np, gpu_key((uint16_t)gl::Np, l), ver, {}, true)) {
+        fprintf(stderr, "funeos: t8 home subtitle flatten failed: %s\n", backend_.snap_why().c_str());
+        return false;
+    }
+    l.ver = ver;
+    l.rows = l.t.h;
+    l.owed = false;
+    np_snap_ok_ = false;
+    for (Rect r : mv_.sub_bands) {
+        r = texture_rect(r);
+        backend_.ink_owe(gl::Np, Rect{r.x0 + 1, r.y0 + 1, r.x1 + 1, r.y1 + 1});
+    }
+    return true;
+}
+
 void App::np_owed_put(GpuLayer& n)
 {
     std::vector<Rect>& owed = mv_.np_owed;
@@ -38874,6 +38912,9 @@ void App::turn_sub_bands(int64_t at)
     Canvas c = layer_canvas(b);
     c.set_keyed(true);
     m.sub_bands.clear();
+#ifdef FD_GL
+    bool flat = board::kGlUpSpans > 0 && &b == &content_ && m.np;
+#endif
     for (size_t i = 0; i < recs.size(); i++) {
         int base = recs[i].base + item_sub_drop(items_[i]);
         Rect r = home_sub_row(recs[i], items_[i]);
@@ -38889,7 +38930,7 @@ void App::turn_sub_bands(int64_t at)
 #ifdef FD_GL
         if (&b == &leave_twin_)
             twin_owe(r);
-        if (&b == &content_)
+        if (&b == &content_ && !flat)
             np_band_add(r);
 #endif
     }
@@ -38903,6 +38944,10 @@ void App::turn_sub_bands(int64_t at)
         leave_gen_++;
         twin_on_ = false;
     }
+    if constexpr (board::kGlUpSpans > 0)
+        if (flat && !np_flat_subs(recs))
+            for (Rect r : m.sub_bands)
+                np_band_add(r);
 #endif
 }
 

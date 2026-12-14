@@ -1645,11 +1645,7 @@ void GlBackend::wrote(int key, Rect dirty, bool whole, int64_t bytes, const Rect
             defer = GpuDefer::Named;
     }
     table_.wrote(key, dirty, whole, bytes, paid, defer);
-    if (key <= 0 || key >= (int)ink_.size())
-        return;
-    std::vector<uint8_t>& in = ink_[(size_t)key];
-    for (int b = std::max(0, dirty.y0 / kGlInkRows); b < (int)in.size() && b * kGlInkRows < dirty.y1; b++)
-        in[(size_t)b] = 2;
+    ink_owe(key, dirty);
 }
 
 int GlBackend::ink_scan(int key, const MipView& v, std::initializer_list<const std::vector<Rect>*> owed,

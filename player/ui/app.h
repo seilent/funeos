@@ -3852,6 +3852,7 @@ private:
     void np_owed_put(GpuLayer& n);
     void np_band_add(Rect b);
     template <int K = 0> bool np_flat_owe();
+    template <int K = 0> bool np_flat_subs(const std::vector<Rec>& recs);
     void np_band_drop();
     void gpu_prep_up(Presenter& p, int64_t budget);
     bool gpu_press_owed() const;

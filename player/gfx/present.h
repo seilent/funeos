@@ -187,6 +187,7 @@ private:
     int64_t te_pan_margin_ = 0;
     int64_t te_sync_l_ = -1;
     int64_t te_sample_at_ = -1;
+    mutable bool te_now_ = false;
     int64_t spin_at_ = -1;
     int acq_polls_ = 0;
     int64_t acq_first_ = 0;

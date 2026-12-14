@@ -1,10 +1,9 @@
 #include <algorithm>
-#include <charconv>
 #include <cstring>
 #include <memory>
 #include <sstream>
-#include <system_error>
 
+#include "../../player/lib/nwa.h"
 #include "../../player/sig/sig.h"
 #include "ext4.h"
 #include "fetch.h"
@@ -47,13 +46,12 @@ const char kTableText[] =
 
 using Window = A30Source::Window;
 
-constexpr uint64_t kChainBytes = 0x500000, kNvpTable = 0x2000, kNvpCluster = 0x2000, kListLine = 256, kWindowLine = 128;
+constexpr uint64_t kChainBytes = 0x500000, kListLine = 256, kWindowLine = 128;
 constexpr uint64_t kProgressMs = 2000, kMb = 1000000, kBlank = 4ull << 20, kEntryMs = 20, kAccessMs = 2000;
 constexpr uint64_t kFormatS2Ms = 600000, kBootS2Ms = 180000, kReactMs = 300000, kDriverW1Ms = 5000, kStoreMs = 2000;
 constexpr uint64_t kIdleD0Ms = 300000, kContentsTail = 1 << 20;
 constexpr size_t kEbrMax = 64;
 constexpr int kTries = 2;
-const char* const kHeadParts[] = {"bootimg", "tee1", "tee2", "android"};
 const char* const kWriteOrder[] = {"tee1", "tee2", "bootimg", "android"};
 const char* const kTwice[] = {"bootimg", "tee1", "tee2"};
 const char* const kSetFiles[] = {"android.windows", "backup.sha256", "before.sha256"};
@@ -62,27 +60,15 @@ constexpr const char* kWindows = "android.windows";
 constexpr const char* kWindowsEntry = "windows";
 constexpr const char* kContents = "contents";
 constexpr const char* kCm4 = "cm4";
-constexpr const char* kRowChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._+-";
 const uint8_t kFatHead[] = {0xf0, 0xff, 0xff, 0x0f, 0xff, 0xff, 0xff, 0x0f, 0xff, 0xff, 0xff, 0x0f};
 
-struct NvpNode {
-    const char* name;
-    uint32_t area, index;
-    size_t size;
-};
-
-const NvpNode kNodes[] = {{"mid", 1, 0, 64}, {"ser", 1, 2, 16}, {"fpi", 3, 15, 64}};
+const NvpNode kNodes[] = {kNvpMid, kNvpSer, kNvpFpi};
 
 struct LayoutRow {
     std::string name;
     int pn = 0;
     uint64_t start = 0, size = 0;
     bool sized = false;
-};
-
-struct HeadRow {
-    std::string row, kind, part, sha;
-    uint64_t seq = 0, length = 0;
 };
 
 struct ModelSet {
@@ -106,6 +92,11 @@ struct ModelSet {
             if (r.pn == pn)
                 return &r;
         return nullptr;
+    }
+    uint64_t size_of(const std::string& n) const
+    {
+        const LayoutRow* r = row(n);
+        return r ? r->size : 0;
     }
 };
 
@@ -202,19 +193,6 @@ struct Save {
     }
 };
 
-bool sha_form(const std::string& s)
-{
-    return s.size() == 64 && s.find_first_not_of("0123456789abcdef") == std::string::npos;
-}
-
-bool table_num(const std::string& s, uint64_t& v, int base = 0)
-{
-    bool hexed = base == 0 && s.size() > 2 && s[0] == '0' && s[1] == 'x';
-    const char* from = s.data() + (hexed ? 2 : 0);
-    auto r = std::from_chars(from, s.data() + s.size(), v, hexed ? 16 : base ? base : 10);
-    return from != s.data() + s.size() && r.ec == std::errc() && r.ptr == s.data() + s.size();
-}
-
 std::string hex_text(uint64_t v)
 {
     char b[24];
@@ -228,40 +206,6 @@ bool listed(const char* const* from, size_t n, const std::string& s)
 }
 
 template <size_t N> bool listed(const char* const (&list)[N], const std::string& s) { return listed(list, N, s); }
-
-std::string heads_check(const std::vector<HeadRow>& rows, const ModelSet& s)
-{
-    std::vector<std::string> ids;
-    uint64_t last = 0;
-    bool fune = false;
-    if (rows.size() % 4)
-        return "the rows do not come four per id";
-    for (size_t i = 0; i < rows.size(); i++) {
-        const HeadRow& h = rows[i];
-        const HeadRow& first = rows[i - i % 4];
-        const LayoutRow* r = s.row(h.part);
-        if (h.part != kHeadParts[i % 4] || h.row != first.row || h.kind != first.kind || h.seq != first.seq)
-            return "row " + h.row + " is not four lines in the order bootimg, tee1, tee2, android";
-        if (!r || h.length < 1 || h.length > r->size)
-            return "row " + h.row + " " + h.part + " is longer than its partition";
-        if (h.row.empty() || h.row.find_first_not_of(kRowChars) != std::string::npos)
-            return "a row id holds a character outside A-Z a-z 0-9 . _ + -";
-        if ((h.kind != "sony" && h.kind != "funeos") || !sha_form(h.sha))
-            return "row " + h.row + " has a kind or sha256 of another form";
-        if (i % 4)
-            continue;
-        if (std::find(ids.begin(), ids.end(), h.row) != ids.end())
-            return "row " + h.row + " comes twice";
-        ids.push_back(h.row);
-        if (h.kind == "funeos" && fune && h.seq <= last)
-            return "the funeos rows are not in rising seq order";
-        if (h.kind == "funeos") {
-            fune = true;
-            last = h.seq;
-        }
-    }
-    return "";
-}
 
 std::string table_row(const std::vector<std::string>& w, ModelTable& t)
 {
@@ -370,7 +314,7 @@ std::string table_check(const ModelTable& t)
         for (const std::string& c : s.classes)
             if (std::none_of(t.classes.begin(), t.classes.end(), [&](const SizeClass& x) { return x.name == c; }))
                 return "set " + s.name + " names no class " + c;
-        std::string why = heads_check(s.heads, s);
+        std::string why = heads_check(s.heads, [&s](const std::string& p) { return s.size_of(p); });
         if (!why.empty())
             return "set " + s.name + " heads: " + why;
         const LayoutRow* part = s.row(kCm4);
@@ -585,14 +529,7 @@ std::string head_sha(const std::string& dir, const HeadRow& h, const ModelSet& s
 const HeadRow* heads_row(const std::vector<HeadRow>& rows, const std::string& kind, const ModelSet& s,
                          const std::string& dir, const Sums& sums, Sums& seen)
 {
-    for (size_t i = 0; i + 4 <= rows.size(); i += 4) {
-        bool all = rows[i].kind == kind;
-        for (size_t k = i; all && k < i + 4; k++)
-            all = head_sha(dir, rows[k], s, sums, seen) == rows[k].sha;
-        if (all)
-            return &rows[i];
-    }
-    return nullptr;
+    return heads_match(rows, kind, [&](const HeadRow& h) { return head_sha(dir, h, s, sums, seen); });
 }
 
 std::string cm4_unproven(const ModelSet& s, const std::string& dir, const Sums& sums, Sums& seen, Log& log)
@@ -612,16 +549,6 @@ std::string cm4_unproven(const ModelSet& s, const std::string& dir, const Sums& 
     return shown;
 }
 
-std::vector<std::string> spaced(const std::string& line)
-{
-    std::vector<std::string> w;
-    size_t at = 0;
-    for (size_t sp; (sp = line.find(' ', at)) != std::string::npos; at = sp + 1)
-        w.push_back(line.substr(at, sp - at));
-    w.push_back(line.substr(at));
-    return w;
-}
-
 std::string release_heads(const A30Release& r, const ModelSet& s, std::vector<HeadRow>& out)
 {
     const UptEntry* e = r.entry("heads");
@@ -636,26 +563,8 @@ std::string release_heads(const A30Release& r, const ModelSet& s, std::vector<He
     sig::sha256(text.data(), text.size(), sha);
     if (!read || memcmp(sha, e->sha, sizeof sha) != 0)
         return "the heads entry changed since it was checked";
-    if (!text.empty() && text.back() != '\n')
-        return "the last heads line has no newline";
-    std::istringstream in(text);
-    std::string line;
-    while (std::getline(in, line)) {
-        std::vector<std::string> w = spaced(line);
-        HeadRow h;
-        bool seq_form = w.size() == 6 && (w[2] == "0" || (w[2].size() <= 10 && w[2][0] >= '1' && w[2][0] <= '9'));
-        bool len_form = w.size() == 6 && !w[4].empty() && w[4][0] >= '1' && w[4][0] <= '9';
-        if (!seq_form || !len_form || !table_num(w[2], h.seq, 10) || !table_num(w[4], h.length, 10))
-            return "a heads line is not six fields <row> <kind> <seq> <part> <length> <sha256>";
-        h.row = w[0];
-        h.kind = w[1];
-        h.part = w[3];
-        h.sha = w[5];
-        out.push_back(h);
-    }
-    if (out.size() < 4)
-        return "the heads entry holds no row";
-    return heads_check(out, s);
+    std::string why = heads_rows(text, out);
+    return why.empty() ? heads_check(out, [&s](const std::string& p) { return s.size_of(p); }) : why;
 }
 
 bool set_file(const ModelTable& t, std::string name)
@@ -1779,12 +1688,12 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
     if (!a30_read(m, nvp.start + kNvpTable, kNvpTable, "nvp", tab, w))
         return false;
     for (const NvpNode& n : kNodes) {
-        size_t at = n.area * 0x200 + n.index * 2;
-        uint32_t cl = (uint32_t)tab[at] | (uint32_t)tab[at + 1] << 8;
+        uint64_t off = 0;
+        NvpAt at = nvp_at(tab.data(), nvp.size, n, off);
         std::vector<uint8_t> bytes(n.size, 0xff);
-        if (cl && (cl <= 3 || cl >= nvp.size / kNvpCluster))
+        if (at == NvpAt::Bad)
             return refuse("model", {std::string("differ nvp ") + n.name}, kA30NotModel);
-        if (cl && !a30_read(m, nvp.start + (uint64_t)cl * kNvpCluster, kSector, "nvp", bytes, w))
+        if (at == NvpAt::At && !a30_read(m, nvp.start + off, kSector, "nvp", bytes, w))
             return false;
         bytes.resize(n.size);
         nodes.push_back({&n, bytes});
@@ -1797,8 +1706,7 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
         return refuse("model", {"differ mid"}, kA30NotModel);
     if (!sony_board(own->name))
         return refuse("model", {"differ series " + own->name}, kA30NotModel);
-    size_t len = own->fpi.size();
-    if (len > fpi.size() || memcmp(fpi.data(), own->fpi.data(), len) != 0 || (len < fpi.size() && fpi[len] != 0))
+    if (!nvp_fpi_is(fpi, own->fpi))
         return refuse("model", {"differ fpi"}, kA30NotModel);
     size_t at = (size_t)(own - t.sets.begin());
     if (std::find(matched.begin(), matched.end(), &*own) == matched.end())

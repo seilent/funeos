@@ -26,6 +26,7 @@ constexpr off_t kExtSuper = 1024;
 constexpr uint16_t kExtValid = 1, kExtError = 2;
 constexpr int64_t kRemoveMs = 30000;
 constexpr char kPlslotBin[] = "/usr/bin/funeos-plslot";
+constexpr bool kAb = board::kUpdateKind == board::UpdateKind::A105Ab;
 
 bool size_of(const std::string& path, uint64_t& out)
 {
@@ -317,7 +318,7 @@ Early upd_early(const UpdEnv& env, std::string& word, std::string& why)
     uint8_t boot[32];
     std::string dev = slot_part(env, "boot", fs);
     bool read = !dev.empty() && part_sha(dev, r.e[kRecEntries - 1].size, boot, {}, env.io);
-    if (read && rec_stale(r, boot))
+    if (kAb && read && rec_stale(r, boot))
         return cleared("stale", "writing record, boot is neither image");
     why = read ? "writing record, re-armed" : "writing record, boot not read, re-armed";
     return rearm(Early::Rearm);
@@ -398,6 +399,7 @@ private:
     UpdEnd install_exit(const std::string& why);
     UpdEnd clear(const std::string& word);
     UpdEnd keep(const std::string& word);
+    UpdEnd hold(const std::string& why);
     UpdEnd exit(const std::string& why);
     UpdEnd no_image(const std::string& why);
     UpdEnd finish();
@@ -465,17 +467,17 @@ UpdEnd Engine::install_exit(const std::string& why)
 UpdEnd Engine::clear(const std::string& word)
 {
     log("record cleared, res=" + word);
-    show("restarting");
+    show(kAb ? "restarting" : "powering off");
     if (!put(BcbCommand::Clear, word, false))
         return UpdEnd::Stop;
     stop("clear");
-    return UpdEnd::Reboot;
+    return kAb ? UpdEnd::Reboot : UpdEnd::PowerOff;
 }
 
 UpdEnd Engine::keep(const std::string& word)
 {
     AbSlot a = ab_slot(ab_, fs_);
-    if (r_.kind == RecKind::Update && have_ab_ && have_boot_ && memcmp(boot_, r_.boot_before, 32) == 0 &&
+    if (kAb && r_.kind == RecKind::Update && have_ab_ && have_boot_ && memcmp(boot_, r_.boot_before, 32) == 0 &&
         (a.priority == 0 || (a.tries == 0 && !a.successful))) {
         AbError e = ab_write(env_.misc, fs_, AbEdit::Reset, env_.io);
         log(std::string("armed record, funeos slot untouched and not bootable, reset: ") + ab_error_name(e));
@@ -485,8 +487,17 @@ UpdEnd Engine::keep(const std::string& word)
     return clear(word);
 }
 
+UpdEnd Engine::hold(const std::string& why)
+{
+    log("held, " + why + ", command and record kept");
+    show("powering off");
+    return UpdEnd::PowerOff;
+}
+
 UpdEnd Engine::exit(const std::string& why)
 {
+    if constexpr (!kAb)
+        return r_.state == RecState::Armed ? clear(why) : hold(why);
     if (have_ab_ && stock_bootable(ab_, 1 - fs_)) {
         AbError e = ab_write(env_.misc, fs_, AbEdit::Unbootable, env_.io);
         log("exit, " + why + ", funeos slot unbootable: " + ab_error_name(e));
@@ -508,6 +519,8 @@ UpdEnd Engine::no_image(const std::string& why)
 
 UpdEnd Engine::finish()
 {
+    if constexpr (!kAb)
+        return clear("ok");
     r_.stage = kRecReset;
     show("finishing", true);
     if (!put(BcbCommand::Recovery))
@@ -564,9 +577,9 @@ bool Engine::battery(UpdEnd& end)
                 "% or a charger");
         if (cap != shown) {
             show("waiting for charge", r_.state == RecState::Writing,
-                 inst                             ? UpdKey::Back
-                 : r_.state == RecState::Armed ? UpdKey::Cancels
-                                               : UpdKey::PowersOff,
+                 inst                                    ? UpdKey::Back
+                 : kAb && r_.state == RecState::Armed ? UpdKey::Cancels
+                                                      : UpdKey::PowersOff,
                  cap);
             if (inst)
                 say("battery " + std::to_string(cap));
@@ -580,7 +593,7 @@ bool Engine::battery(UpdEnd& end)
                 end = refuse("battery under " + std::to_string(env_.battery_min) + "%");
                 return false;
             }
-            if (r_.state == RecState::Armed) {
+            if (kAb && r_.state == RecState::Armed) {
                 end = keep("battery");
                 return false;
             }
@@ -914,7 +927,8 @@ UpdEnd Engine::run()
     std::string counted = env_.run_dir + "/funeos.counted";
     if (!exists(counted)) {
         touch(counted);
-        r_.count++;
+        if (kAb || r_.count < UINT8_MAX)
+            r_.count++;
         if (!put(BcbCommand::Recovery))
             return UpdEnd::Stop;
         log(std::string(kind_name(r_.kind)) + " " + (r_.state == RecState::Armed ? "armed" : "writing") + " stage " +
@@ -936,11 +950,11 @@ UpdEnd Engine::run()
         return r_.state == RecState::Armed ? clear("write") : exit("write");
     memcpy(boot_, boot, 32);
     have_boot_ = true;
-    if (r_.state == RecState::Writing && equal[0] && equal[1] && equal[2] && equal[3])
+    if (r_.state == RecState::Writing && std::all_of(equal, equal + kRecEntries, [](bool e) { return e; }))
         return finish();
-    if (rec_stale(r_, boot))
+    if (kAb && rec_stale(r_, boot))
         return clear("stale");
-    if (r_.count > kUpdBoots)
+    if (kAb && r_.count > kUpdBoots)
         return r_.state == RecState::Armed ? keep("tries") : exit("tries");
     if (h_.page)
         h_.page();

@@ -366,18 +366,18 @@ int status(const std::string& data, const Args& args)
             else
                 printf("release %s: %s\n", file, bad.c_str());
         };
-        if (file_exists(path_join(dir, kA105Board.file))) {
+        if (file_exists(path_join(dir, fd::kA105Board.file))) {
             A105Release r;
-            shown(kA105Board.file, release_check(dir, release_policy(), r), r);
+            shown(fd::kA105Board.file, release_check(dir, release_policy(), r), r);
         }
-        for (const UptBoard* b : kSonyBoards)
+        for (const fd::UptBoard* b : kSonyBoards)
             if (sony_ships(*b) && file_exists(path_join(dir, b->file))) {
                 A30Release r;
                 shown(b->file, release_check(dir, release_policy(), *b, r), r);
             }
-        if (kDX160Ships && file_exists(path_join(dir, kDX160Board.file))) {
+        if (kDX160Ships && file_exists(path_join(dir, fd::kDX160Board.file))) {
             DX160Release r;
-            shown(kDX160Board.file, release_check(dir, release_policy(), r), r);
+            shown(fd::kDX160Board.file, release_check(dir, release_policy(), r), r);
         }
         if (!any)
             printf("release: %s\n", no_release(dir).c_str());
@@ -456,8 +456,8 @@ bool keep_bytes(void* arg, const uint8_t* p, size_t n)
 int upt_check(Log& log, const std::string& upt)
 {
     size_t at = upt.find_last_of("/\\");
-    if (upt.substr(at == std::string::npos ? 0 : at + 1) != kDX160Board.file)
-        return fail(std::string("dx160check: --upt names no ") + kDX160Board.file);
+    if (upt.substr(at == std::string::npos ? 0 : at + 1) != fd::kDX160Board.file)
+        return fail(std::string("dx160check: --upt names no ") + fd::kDX160Board.file);
     DX160Release r;
     std::string why = release_check(dir_of(upt), release_policy(), r);
     if (!why.empty())

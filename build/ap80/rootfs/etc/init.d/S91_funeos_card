@@ -10,9 +10,10 @@ say() {
 }
 
 bound() {
-    local w=$1 o=$r/tmp/funeos-card.out pid i=0 a b st x
+    local w=$1 o=$r/tmp/funeos/funeos-card.out pid i=0 a b st x
     shift
     brc=0
+    mkdir -p "$r/tmp/funeos"
     "$@" < /dev/null > "$o" 2>&1 &
     pid=$!
     while read -r a b st x 2> /dev/null < "/proc/$pid/stat" && [ "$st" != Z ]; do

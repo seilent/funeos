@@ -61,6 +61,8 @@ const char* name(board::UpdateKind v)
         return "V1Ota";
     case board::UpdateKind::A105Ab:
         return "A105Ab";
+    case board::UpdateKind::NwRec:
+        return "NwRec";
     case board::UpdateKind::None:
         return "None";
     }

@@ -6,7 +6,7 @@ namespace fd::board {
 
 enum class VolumeLaw { Attenuation, Index };
 enum class Gadget { AndroidUsb, Configfs };
-enum class UpdateKind { Ap80Iso, V1Ota, A105Ab, None };
+enum class UpdateKind { Ap80Iso, V1Ota, A105Ab, NwRec, None };
 enum class KeyMap { Nav, Icons };
 enum class JackKind { None, Switch, Extcon };
 enum class Display { Fbdev, Drm, Wayland };

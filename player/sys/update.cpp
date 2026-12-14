@@ -103,6 +103,7 @@ UptCheck check_fd(int fd, const std::atomic<bool>* cancel)
     case board::UpdateKind::V1Ota:
         return check_v1(fd, cancel);
     case board::UpdateKind::A105Ab:
+    case board::UpdateKind::NwRec:
     case board::UpdateKind::None:
         return UptCheck::Bad;
     }
@@ -373,6 +374,81 @@ int pl_fit(uint64_t size, uint64_t need, const std::atomic<bool>* cancel)
 std::string pl_back_dir(const std::string& card, const std::string& data)
 {
     return board::kPlayerKeepData ? data + "/player.back" : card + "/" + kCardDir + "/player";
+}
+
+namespace {
+
+int writer_open(const std::string& root, std::string& want, uint64_t& size)
+{
+#if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
+    if (!*board::kSignFile)
+        return -1;
+#endif
+    std::string sum = root + kWriterSum, img = root + kWriterImage;
+    struct stat st;
+    if (lstat(sum.c_str(), &st) != 0 && errno == ENOENT)
+        return -1;
+    std::vector<uint8_t> raw;
+    want = read_file(sum, raw, 4096, O_NOFOLLOW | O_NONBLOCK) ? trim(std::string(raw.begin(), raw.end())) : "";
+    if (want.size() != 2 * sig::kShaLen || want.find_first_not_of("0123456789abcdef") != std::string::npos) {
+        fprintf(stderr, "funeos: %s holds no sha256 sum, no image installs on this player\n", sum.c_str());
+        return -1;
+    }
+    int fd = ::open(img.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) {
+        fprintf(stderr, "funeos: %s not opened: %s, no image installs on this player\n", img.c_str(), strerror(errno));
+        return -1;
+    }
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0 || (uint64_t)st.st_size > kWriterImageMax) {
+        fprintf(stderr, "funeos: %s is no file of 1 to %llu bytes, no image installs on this player\n", img.c_str(),
+                (unsigned long long)kWriterImageMax);
+        ::close(fd);
+        return -1;
+    }
+    size = (uint64_t)st.st_size;
+    return fd;
+}
+
+}
+
+bool upd_writer(const std::string& root)
+{
+    std::string want;
+    uint64_t size = 0;
+    int fd = writer_open(root, want, size);
+    if (fd < 0)
+        return false;
+    ::close(fd);
+    return true;
+}
+
+bool upd_writer_same(const std::string& root)
+{
+    std::string want;
+    uint64_t size = 0;
+    int fd = writer_open(root, want, size);
+    if (fd < 0)
+        return false;
+    sig::Sha256 h;
+    std::vector<uint8_t> buf(64u << 10);
+    uint64_t got = 0;
+    while (got < size) {
+        ssize_t r = pread(fd, buf.data(), (size_t)std::min<uint64_t>(buf.size(), size - got), (off_t)got);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            break;
+        h.add(buf.data(), (size_t)r);
+        got += (uint64_t)r;
+    }
+    ::close(fd);
+    uint8_t sum[sig::kShaLen];
+    h.end(sum);
+    if (got == size && fw_hex(sum, sizeof sum) == want)
+        return true;
+    fprintf(stderr, "funeos: %s%s %s, no image install\n", root.c_str(), kWriterImage,
+            got == size ? "differs from its sum" : "unreadable");
+    return false;
 }
 
 namespace {

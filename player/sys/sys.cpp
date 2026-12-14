@@ -85,6 +85,8 @@ Sys::Sys(const std::string& root, const std::string& run_dir, const std::string&
     if (!seq.empty() && seq.size() <= 10 && seq.find_first_not_of("0123456789") == std::string::npos &&
         strtoull(seq.c_str(), nullptr, 10) <= 0xffffffffull)
         fw_seq_ = (uint32_t)strtoull(seq.c_str(), nullptr, 10);
+    if constexpr (board::kUpdateKind == board::UpdateKind::NwRec)
+        writer_ = upd_writer(root);
     data_ = data_dir;
     run_ = run_dir;
     root_ = root;

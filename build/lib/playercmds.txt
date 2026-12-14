@@ -4,6 +4,7 @@
 /usr/bin/funeos-fbmsg all player/app/rescue.cpp
 /usr/bin/funeos-fwsig all player/ui/rescuerows.h
 /usr/libexec/funeos-datafw all player/sys/update.cpp
+/usr/libexec/funeos-writer/recovery.img - player/sys/update.h
 rm all player/app/main.cpp
 /usr/libexec/funeos-cardfw kLogCopy=Cardfw player/sys/update.cpp
 /usr/bin/funeos-plslot kPlayerPkg=1 player/sys/update.cpp

@@ -1092,7 +1092,7 @@ private:
 };
 
 bool companion_route(const BtEvent& e, LinkServer& companion, App& app, int64_t now);
-uint64_t link_features(bool art);
+uint64_t link_features(bool art, bool writer);
 uint64_t link_web_features();
 void link_play_entry_rec(const PlayEntry& e, LinkWriter& w);
 LinkTime link_time();

@@ -217,6 +217,7 @@ public:
     bool set_run_note(const std::string& name, const std::string& text);
     const std::string& fw_build() const { return fw_build_; }
     const std::string& fw_version() const { return fw_version_; }
+    bool writer() const { return writer_; }
     void set_update_floor(uint32_t seq) { upt_floor_ = seq; }
 #ifdef FD_BOARD_A105
     void set_keep_io(const UptKeepIo& io) { keep_io_ = io; }
@@ -342,6 +343,7 @@ private:
     LogCopier logs_;
     std::string fw_build_, fw_version_, data_, run_;
     uint32_t fw_seq_ = 0;
+    bool writer_ = false;
     KKeeper keep_;
     KPhase kphase_ = KPhase::None;
     FormatFs kfs_ = FormatFs::Fat32;

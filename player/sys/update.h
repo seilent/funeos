@@ -90,6 +90,12 @@ int pl_fit(uint64_t size, uint64_t need, const std::atomic<bool>* cancel = nullp
 PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel = nullptr);
 std::string pl_back_dir(const std::string& card, const std::string& data);
 
+constexpr char kWriterImage[] = "/usr/libexec/funeos-writer/recovery.img";
+constexpr char kWriterSum[] = "/etc/funeos/writer";
+constexpr uint64_t kWriterImageMax = 0x1000000;
+bool upd_writer(const std::string& root);
+bool upd_writer_same(const std::string& root);
+
 class PlWorker {
 public:
     ~PlWorker();

@@ -2450,7 +2450,7 @@ bool dff(const Reader& r, Tags& t)
 
 }
 
-Format format_of(const char* name) { return format_ext(name, books_on()); }
+Format format_of(const char* name) { return format_ext(name, true); }
 
 ArtKind art_kind_of(const uint8_t* h, size_t n)
 {

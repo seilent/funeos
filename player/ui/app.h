@@ -1006,6 +1006,7 @@ public:
     bool library_pending() const { return pending_ != nullptr; }
     void set_artist_list(std::shared_ptr<const AlbumArtistList> l) { pending_artists_ = std::move(l); }
     void set_artists_by(std::function<void(bool)> f) { artists_by_ = std::move(f); }
+    void set_books_by(std::function<void(bool)> f) { books_by_ = std::move(f); }
     std::shared_ptr<const AlbumArtistList> artist_list() const
     {
         return artists_ && artists_->of(hub_.library()) ? artists_ : nullptr;
@@ -2297,7 +2298,7 @@ private:
              svc = false, svc_value = false, svc_row = false, library = false, playlists = false, apps = false,
              album = false, np_keys = false, firmware = false, web = false, led = false, named = false, speed = false,
              np_book = false, np_speed = false, np_variant = false, np_shuffle = false, np_repeat = false,
-             format = false, read = false;
+             format = false, read = false, lists = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0;
@@ -2358,6 +2359,7 @@ private:
     void stream_tick(int64_t now);
     void books_tick(int64_t now);
     void radio_tick(int64_t now);
+    void feature_tick(int64_t now);
     void radio_leave(PageId id, bool on_top, int64_t now);
     void home_item(const char* name, const char* sub, bool on, int64_t now, const char* by);
     void apps_tick(int64_t now);
@@ -4660,7 +4662,7 @@ private:
     Scroll home_scroll_{ScrollKind::List, ScrollEdge::Lead};
     Velocity home_vel_;
     bool home_drag_ = false, stream_ = false, books_item_ = false, started_ = false, bt_item_ = board::kBtCleared,
-         apps_item_ = false;
+         apps_item_ = false, lists_item_ = true, history_item_ = true;
     pos64 home_drawn_off_ = 0;
     fx touch_x_ = 0, touch_y_ = 0;
     int64_t touch_at_ = -1;
@@ -5073,7 +5075,7 @@ private:
     std::shared_ptr<const AlbumArtistList> artists_, pending_artists_;
     std::vector<uint64_t> row_keys_;
     std::weak_ptr<const Snapshot> row_keys_of_;
-    std::function<void(bool)> artists_by_;
+    std::function<void(bool)> artists_by_, books_by_;
     uint32_t presents_ = 0;
     bool present_ok_ = false;
     int albcol_pending_ = -1;

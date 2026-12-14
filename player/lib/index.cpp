@@ -243,12 +243,6 @@ void Snapshot::point()
 
 void Snapshot::music()
 {
-    books_ = books_on();
-    music_[0] = tracks();
-    music_[1] = albums();
-    music_[2] = artists();
-    if (!books_)
-        return;
     auto cut = [](uint32_t n, const auto& music) {
         uint32_t lo = 0, hi = n;
         while (lo < hi) {
@@ -270,8 +264,6 @@ void Snapshot::music()
 uint32_t Snapshot::artist_music(uint32_t artist) const
 {
     const LibArtist& a = artists_[artist];
-    if (!books_)
-        return a.count;
     const uint32_t* from = artist_tracks_ + a.first;
     auto music = [this](uint32_t t) { return !tracks_[t].kind; };
     return (uint32_t)(std::partition_point(from, from + a.count, music) - from);

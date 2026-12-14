@@ -91,6 +91,9 @@ int64_t LinkServer::next_at() const
 
 void LinkServer::hello(LinkHello& reply, uint64_t app_features)
 {
+    uint64_t books = 1ull << proto::feature::books;
+    reply.features = (reply.features & ~books) | (hello_.features & books);
+    reply.playlists_off = !lists_on_;
     if (ticking_ && ticking_->cls == LinkClass::web) {
 #if FD_NET
         web_hello(*ticking_, reply);

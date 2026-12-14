@@ -151,7 +151,6 @@ private:
 
     uint32_t gen_;
     uint32_t music_[3] = {};
-    bool books_ = false;
     LibHeader head_{};
     std::vector<uint8_t> bytes_;
     std::unique_ptr<LibParts> parts_;

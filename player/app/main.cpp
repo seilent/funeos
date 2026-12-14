@@ -15001,8 +15001,12 @@ int main(int argc, char** argv)
         if (host_power->open())
             watch(host_power->fd());
     }
+    PrefStore prefs;
+    prefs.attach(&persist, dirs.data);
+    prefs.load();
     ScanOptions so{dirs.root, dirs.data, dirs.run, env("FUNEOS_REQUIRE_MOUNT", "1") != "0", ~0ull};
     so.pkg = board::kPlayerPkg;
+    so.books = prefs.get().books;
     int64_t mount_at = 0;
     auto watch_library = [&] {
         int64_t t = clock_ms(CLOCK_MONOTONIC);
@@ -15242,9 +15246,6 @@ int main(int argc, char** argv)
     CardLog cardlog;
     cardlog.attach(&persist, dirs.data + "/" + kCardLogFile);
     cardlog.load();
-    PrefStore prefs;
-    prefs.attach(&persist, dirs.data);
-    prefs.load();
     JackWatch jack;
     jack.open(env("FUNEOS_JACK", kJackSource));
     bool style_faces = board::kStyleListed && Fonts::style_present(font_dir);
@@ -15584,6 +15585,7 @@ int main(int argc, char** argv)
     app.set_jack_detect(jack.detects());
     app.set_style_faces(style_faces);
     app.set_artists_by([&library](bool on) { library.set_artists(on); });
+    app.set_books_by([&library](bool on) { library.set_books(on); });
     app.set_prefs(&prefs);
     app.force_bt_scope(bt_scope);
     app.jack_edge(jack.state(), start_ms);

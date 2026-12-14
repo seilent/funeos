@@ -346,6 +346,7 @@ export class App {
     }
     this.main = r.s;
     this.hello = r.hello;
+    document.getElementById('plicon').hidden = !!r.hello.playlistsOff;
     this.remembered = !!store.read(r.hello.webId);
     this.login.hide();
     if (r.s.closed) {

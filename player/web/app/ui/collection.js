@@ -298,10 +298,18 @@ export class Collection {
       accept: (c) => !!c.drag && c.drag.kind === 'tracks',
       drop: (c) => this.music.addTo(c.drag.src),
     });
-    return VIEWS.map(([k, label]) => [k, label, () => this.app.shell.go('collection', { view: k }), k === 'playlists' ? lists : null]);
+    return VIEWS.filter(([k]) => k !== 'playlists' || this.lists())
+      .map(([k, label]) => [k, label, () => this.app.shell.go('collection', { view: k }),
+        k === 'playlists' ? lists : null]);
+  }
+
+  lists() {
+    return !(this.app.hello || {}).playlistsOff;
   }
 
   view(args) {
+    if (args.view === 'playlists' && !this.lists())
+      return 'artists';
     return args.view || 'artists';
   }
 
@@ -741,7 +749,7 @@ export class Collection {
     row.oncontextmenu = (e) => this.app.menu.open(e, [
       ['Play', () => this.music.play(songs, r.key, 0)],
       ['Add to Now Playing', () => this.music.queue({ view: songs, parent: r.key })],
-      ['Add to playlist', () => this.music.addTo({ view: songs, parent: r.key })],
+      this.lists() ? ['Add to playlist', () => this.music.addTo({ view: songs, parent: r.key })] : null,
       songs === 'artistSongs' ? ['Pin to Quickplay', () => this.music.pin('artist', r.key, true)] : null,
     ]);
     return keyed(row);
@@ -825,7 +833,7 @@ export class Collection {
     return [
       ['Play', off ? null : () => this.music.play('albumTracks', key, 0)],
       ['Add to Now Playing', off ? null : () => this.music.queue({ view: 'albumTracks', parent: key })],
-      ['Add to playlist', () => this.music.addTo({ view: 'albumTracks', parent: key })],
+      this.lists() ? ['Add to playlist', () => this.music.addTo({ view: 'albumTracks', parent: key })] : null,
       ['Pin to Quickplay', () => this.music.pin('album', key, true)],
       r.artist && r.artist !== args.artist ? ['Go to artist', () => this.goArtist(r.artist)] : null,
       r.noDelete || r.count === undefined ? null : ['Move to trash', () => this.music.trash(r, true)],
@@ -1013,7 +1021,7 @@ export class Collection {
       ['Play', () => this.music.play(f.view, f.parent, i)],
       ['Add to Now Playing', () => this.music.queue({ track: [id] }, [r])],
       ['Play next', () => this.music.playNext([r])],
-      ['Add to playlist', () => this.music.addTo({ track: [id] })],
+      this.lists() ? ['Add to playlist', () => this.music.addTo({ track: [id] })] : null,
       [this.music.fav(id) ? 'Remove from favorites' : 'Favorite', () => this.music.toggle(id)],
       ['Pin to Quickplay', () => this.music.pin('song', r.key, true)],
       ['Properties', () => this.music.props(id)],
@@ -1439,7 +1447,7 @@ export class Collection {
     row.oncontextmenu = (e) => this.app.menu.open(e, [
       ['Play', () => this.music.play('folderTracks', r.key, 0)],
       ['Add to Now Playing', () => this.music.queue({ view: 'folderTracks', parent: r.key })],
-      ['Add to playlist', () => this.music.addTo({ view: 'folderTracks', parent: r.key })],
+      this.lists() ? ['Add to playlist', () => this.music.addTo({ view: 'folderTracks', parent: r.key })] : null,
     ]);
     return keyed(row);
   }

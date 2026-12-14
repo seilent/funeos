@@ -152,6 +152,7 @@ public:
                                          std::shared_ptr<const KeyTable>* keys = nullptr,
                                          std::shared_ptr<const AlbumArtistList>* artists = nullptr);
     void set_artists(bool on);
+    void set_books(bool on);
     std::shared_ptr<const PlaylistSet> take_playlists();
     std::shared_ptr<const std::vector<std::string>> take_eq_files();
     bool take_done(ArtistKeys& out);
@@ -205,7 +206,7 @@ private:
     static void drop_mark(const std::string& mark, const std::string& seen);
 
     bool quit_ = false, want_ = false, held_ = false, full_ = false, confirm_ = false, reparse_ = false;
-    bool artists_on_ = true, artists_want_ = false;
+    bool artists_on_ = true, artists_want_ = false, remode_ = false;
     uint32_t raw_fails_ = 0;
     uint32_t rebuilding_ = 0;
     std::vector<std::string> touched_;

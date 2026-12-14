@@ -50,7 +50,7 @@ struct LinkHello {
     std::string bind_token;
     uint64_t boot_id = 0;
     std::string web_nonce, web_id;
-    bool web_account = false;
+    bool web_account = false, playlists_off = false;
     std::vector<LinkAboutLine> about;
 };
 
@@ -135,6 +135,7 @@ public:
     void drop_ask() { ask_ = {0, 0, 0}; }
     bool app_has(uint8_t type) const;
     bool app_bit(int bit) const;
+    bool app_offer(int bit) const { return (app_offer_ >> bit) & 1; }
     bool offered(int bit) const;
     uint16_t app_minor() const { return app_minor_; }
     bool can_ask(uint8_t type) const;
@@ -230,7 +231,7 @@ private:
     std::deque<LinkRead> reads_done_;
     std::vector<uint8_t> stage_;
     size_t staged_ = 0;
-    uint64_t app_features_ = 0, landed_ = 0;
+    uint64_t app_features_ = 0, app_offer_ = 0, landed_ = 0;
     uint16_t app_minor_ = 0;
     Image img_;
     size_t queued_ = 0;

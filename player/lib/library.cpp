@@ -94,6 +94,7 @@ bool Library::start(const ScanOptions& o, Persist* persist, bool scan_now, bool 
 {
     o_ = o;
     o_.cancel = &cancel_;
+    set_books_on(o.books);
     persist_ = persist;
     cards_ = cards;
     scan_ok_ = !cards;
@@ -479,6 +480,24 @@ void Library::set_artists(bool on)
     cv_.notify_all();
 }
 
+void Library::set_books(bool on)
+{
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        if (on == o_.books)
+            return;
+        o_.books = on;
+        set_books_on(on);
+        remode_ = true;
+        if (scanning_.load())
+            cancel_ = true;
+        want(false);
+        full_ = true;
+        touched_.clear();
+    }
+    cv_.notify_all();
+}
+
 std::shared_ptr<const PlaylistSet> Library::take_playlists()
 {
     std::lock_guard<std::mutex> l(mu_);
@@ -675,7 +694,7 @@ void Library::run()
         std::string names;
         std::vector<CardId> fmt;
         uint32_t gen, want = 0, asked = 0;
-        bool lent = false, sourceless = false;
+        bool lent = false, sourceless = false, remode = false;
         std::string mark0;
         {
             std::unique_lock<std::mutex> l(mu_);
@@ -711,6 +730,8 @@ void Library::run()
                 so = o_;
                 so.reparse = reparse_;
                 reparse_ = false;
+                remode = remode_;
+                remode_ = false;
                 rebuilding_ = so.reparse ? asked : 0;
                 so.partial = !full_ && !touched_.empty();
                 lent = !so.partial && !so.writer_mark.empty() && lent_mark(so.writer_mark, mark0);
@@ -913,10 +934,15 @@ void Library::run()
                 sourceless_ = sourceless;
                 this->want(so.confirm);
                 reparse_ = reparse_ || so.reparse;
+                remode_ = remode_ || remode;
                 if (so.partial && !full_)
                     touched_.insert(touched_.end(), so.touched.begin(), so.touched.end());
                 else if (!so.partial)
                     full_ = true;
+            } else if (remode && done && now_card && st.reparse) {
+                this->want(false);
+                full_ = true;
+                touched_.clear();
             }
             scanning_ = false;
             if (held_)

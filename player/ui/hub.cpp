@@ -650,8 +650,23 @@ Hub::~Hub() = default;
 void Hub::measure(const char* word)
 {
     const char** names = set_ == HubSet::Search ? kSearchNames : set_ == HubSet::Books ? kBookNames : kPivotNames;
-    chrome_.measure(fonts_, word, std::vector<const char*>(names, names + pivots()));
-    chrome_.set_active(pivot_);
+    std::vector<const char*> shown;
+    for (int i = 0; i < pivots(); i++)
+        if (!lists_gone() || i != kListPivot)
+            shown.push_back(names[i]);
+    chrome_.measure(fonts_, word, std::move(shown));
+    chrome_.set_active(shown_of(pivot_));
+}
+
+void Hub::set_lists(bool on)
+{
+    if (set_ != HubSet::Music || on == lists_on_)
+        return;
+    if (!on && pivot_ == kListPivot)
+        set_pivot(kArtistPivot);
+    lists_on_ = on;
+    measure("music");
+    dirty_ = true;
 }
 
 void Hub::start()
@@ -984,13 +999,15 @@ void Hub::playing_changed()
 void Hub::set_pivot(int p)
 {
     p = std::clamp(p, 0, pivots() - 1);
+    if (lists_gone() && p == kListPivot)
+        p = kArtistPivot;
     if (p == pivot_)
         return;
     motion_.end();
     tiles_.leave(&panes_[pivot_]);
     panes_[pivot_].scroll().land();
     pivot_ = p;
-    chrome_.set_active(p);
+    chrome_.set_active(shown_of(p));
     dirty_ = true;
 }
 
@@ -999,8 +1016,8 @@ void Hub::open_first(int64_t now, int p)
     if (p < 0)
         p = set_ == HubSet::Search ? kSearchArtistPivot : kAlbumPivot;
     set_pivot(p);
-    panes_[p].set_focus(0, 0, now, false);
-    panes_[p].scroll().set(0);
+    panes_[pivot_].set_focus(0, 0, now, false);
+    panes_[pivot_].scroll().set(0);
     dirty_ = true;
 }
 
@@ -1441,13 +1458,13 @@ void Hub::warm_playing(std::vector<WarmText>& out) const
 
 std::vector<int> Hub::warm_order() const
 {
-    int n = pivots();
+    int n = pivots() - (lists_gone() ? 1 : 0), at = shown_of(pivot_);
     std::vector<int> order{pivot_};
     for (int d = 1; d <= (n - 1) / 2; d++)
         for (int s : {-d, d})
-            order.push_back(((pivot_ + s) % n + n) % n);
+            order.push_back(pivot_at(((at + s) % n + n) % n));
     if (n > 1 && n % 2 == 0)
-        order.push_back(((pivot_ + n / 2) % n + n) % n);
+        order.push_back(pivot_at(((at + n / 2) % n + n) % n));
     return order;
 }
 
@@ -1497,6 +1514,8 @@ void Hub::switch_pivot(int p, int64_t now, int dir)
     if (n <= 1)
         return;
     p = std::clamp(p, 0, n - 1);
+    if (lists_gone() && p == kListPivot)
+        p += dir != 0 ? dir : p > pivot_ ? 1 : -1;
     if (p == pivot_)
         return;
     if (!scratch_.px) {
@@ -1512,12 +1531,12 @@ void Hub::switch_pivot(int p, int64_t now, int dir)
     else
         from_thumb_ = thumb(now);
     if (dir == 0)
-        dir = loop_dir(pivot_, p, n);
+        dir = loop_dir(shown_of(pivot_), shown_of(p), chrome_.pivots());
     tiles_.leave(&panes_[pivot_]);
     panes_[pivot_].scroll().land();
     pivot_ = p;
     fade_.show(now);
-    chrome_.switch_to(p, now, dir);
+    chrome_.switch_to(shown_of(p), now, dir);
     motion_.begin(now, dir);
     dirty_ = true;
 }
@@ -2067,6 +2086,7 @@ Hub::Act Hub::event(const Event& e, int64_t now)
             return Act::None;
         int pv = chrome_.pivot_hit(x0, y0);
         if (pv >= 0) {
+            pv = pivot_at(pv);
             if (pv == pivot_)
                 to_top(now);
             else

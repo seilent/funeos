@@ -46,6 +46,9 @@ constexpr uint16_t kLinkInstallMinor = 39;
 static_assert(kLinkInstallMinor <= proto::minor);
 constexpr uint16_t kLinkBackMinor = 42;
 static_assert(kLinkBackMinor <= proto::minor);
+constexpr uint16_t kLinkFeaturesMinor = 47;
+static_assert(kLinkFeaturesMinor <= proto::minor);
+constexpr const char* kLinkListsOff = "playlists off";
 constexpr uint16_t kLinkErrMinor = 22;
 constexpr uint16_t kLinkFailedMinor = 22;
 constexpr uint16_t kLinkCopyMinor = 38;
@@ -176,11 +179,12 @@ struct LinkSig {
 struct LinkQpSig {
     uint32_t marks = 0, rev = 0, lib = 0;
     uint64_t svc = 0;
-    bool wait = false;
+    bool wait = false, history = true;
 
     bool same(const LinkQpSig& o) const
     {
-        return marks == o.marks && rev == o.rev && lib == o.lib && svc == o.svc && wait == o.wait;
+        return marks == o.marks && rev == o.rev && lib == o.lib && svc == o.svc && wait == o.wait &&
+               history == o.history;
     }
 };
 
@@ -341,6 +345,8 @@ public:
     void end(const std::string& device, const std::string& why);
     void replace(const std::string& device, int64_t now);
     void bye(uint8_t reason, int64_t now);
+    void set_books(bool on);
+    void set_playlists(bool on);
     bool owns(int fd) const;
     void ready(int fd);
     void poll(int64_t now);
@@ -434,7 +440,7 @@ private:
              token_said_del = false, token_said_scrob = false, token_said_pl = false;
         int64_t hello_at = -1, frame_at = -1;
         int fd = -1, events = -1;
-        bool ready = false, copy_wait = false, copy_owed = false;
+        bool ready = false, copy_wait = false, copy_owed = false, bye_owed = false;
         PhoneStage stage;
         uint32_t schema = 0, settings = 0, live_rev = 0;
         std::vector<uint8_t> svc_state, svc_state_key;
@@ -879,6 +885,7 @@ private:
 
     App& app_;
     LinkHello hello_;
+    bool lists_on_ = true;
     LinkClock clock_;
     ArtService* art_ = nullptr;
     std::vector<Pending> pending_;

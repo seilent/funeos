@@ -977,7 +977,7 @@ bool Scan::add(Put& p, LibTrack& t, uint32_t old_track, bool reuse, uint32_t alb
         p.book = book_file(p.rel, p.dir, t.genre, t.flags);
     t.kind = (uint8_t)p.book;
     pend_.push_back({album_title, (t.flags & kAlbumFixed) ? album_artist_off : t.artist, p.dir, art, 0});
-    if (p.first && ((t.flags & kChapterSplit) || (books_on() && (t.flags & kChaptered))))
+    if (p.first && ((t.flags & kChapterSplit) || (o_.books && (t.flags & kChaptered))))
         chaptered_.push_back({idx, p.rel});
     track_link_first_.push_back((uint32_t)links_.size());
     for (const std::string& n : artist_names) {
@@ -1166,7 +1166,7 @@ bool Scan::file(const std::string& rel, const char* name, int64_t mtime, int64_t
     const OldRec* was = oldt_.find(key, key2, -1);
     bool hint = want != splits_.end() ? want->second
                                       : book_file(rel, dir, t.genre, t.flags) || (was && old_->track(was->track).kind);
-    bool split = !cued && (t.flags & kChaptered) && books_on() && hint;
+    bool split = !cued && (t.flags & kChaptered) && o_.books && hint;
     if (split) {
         cs = std::move(chs);
         cued = true;
@@ -1468,7 +1468,7 @@ bool Scan::read_sum(const std::string& env, TreeSum& t) const
     char rules[17] = {};
     strncpy(rules, scan_rules(), 16);
     return read_file(o_.data_dir + "/" + kTreeFile, b, kTreeCap) && tree_parse(b, t) && t.lib == kLibVersion &&
-           t.books == (uint32_t)books_on() && splits_.empty() &&
+           t.books == (uint32_t)o_.books && splits_.empty() &&
            (old_->head().version == 9 || old_->head().version == kLibVersion) && t.stamp == old_->head().paths_stamp &&
            t.mask == o_.id_mask && t.rules == rules && t.env == env;
 }
@@ -1589,7 +1589,7 @@ void Scan::close_window(uint64_t stamp, Persist* persist)
     t.stamp = stamp;
     t.mask = o_.id_mask;
     t.lib = kLibVersion;
-    t.books = books_on();
+    t.books = o_.books;
     t.env = pass_a_.env;
     for (const TreeDir& d : pass_a_.dirs)
         t.keys.push_back({d.key, d.digest});
@@ -1703,7 +1703,7 @@ uint32_t Scan::make_dir(const std::string& rel, uint32_t up)
     Dir dr;
     dr.rel = rel;
     dr.scope = up != kNone && disc_dir(rel, dr.disc) ? up : di;
-    if (books_on()) {
+    if (o_.books) {
         std::string name = fold_lower(rel.substr(rel.rfind('/') + 1));
         dr.books = (up != kNone && dirs_[up].books) || name == "audiobooks" || name == "audio books";
     }
@@ -1713,7 +1713,7 @@ uint32_t Scan::make_dir(const std::string& rel, uint32_t up)
 
 bool Scan::book_file(const std::string& rel, uint32_t dir, uint32_t genre, uint8_t flags) const
 {
-    if (!books_on())
+    if (!o_.books)
         return false;
     bool m4b = rel.size() > 4 && strcasecmp(rel.c_str() + rel.size() - 4, ".m4b") == 0;
     if (dirs_[dir].books || (flags & kStik2) || m4b)
@@ -2005,7 +2005,7 @@ LibParts Scan::serialize()
     std::vector<std::pair<uint32_t, uint32_t>>().swap(pairs);
 
     std::vector<uint32_t> songs, album_ord, artist_ord;
-    bool books = books_on();
+    bool books = o_.books;
     {
         Keys k;
         k.off.reserve(nt);

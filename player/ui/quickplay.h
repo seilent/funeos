@@ -48,8 +48,12 @@ constexpr int kPlayingSection = 3;
 struct QpKeys {
     uint32_t marks = 0, rev = 0, lib = 0;
     uint64_t svc = 0;
+    bool history = true;
 
-    bool operator==(const QpKeys& o) const { return marks == o.marks && rev == o.rev && lib == o.lib && svc == o.svc; }
+    bool operator==(const QpKeys& o) const
+    {
+        return marks == o.marks && rev == o.rev && lib == o.lib && svc == o.svc && history == o.history;
+    }
     bool operator!=(const QpKeys& o) const { return !(*this == o); }
 };
 
@@ -75,7 +79,8 @@ struct QpLists {
 
 void qp_resolve(const Snapshot* s, const Marks* m, QpResolved& out, const AlbumArtistList* list = nullptr);
 void qp_fill(std::shared_ptr<const Snapshot> s, const Marks* m, const QpResolved& r,
-             const std::vector<uint32_t>& newest, const SvcRecent& svc, QpLists& out, size_t rows = 0);
+             const std::vector<uint32_t>& newest, const SvcRecent& svc, QpLists& out, size_t rows = 0,
+             bool history = true);
 
 struct QpRec {
     Rect r;

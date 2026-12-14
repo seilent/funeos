@@ -65,6 +65,9 @@ constexpr int64_t kWebMovedMs = 1000;
 constexpr const char* kOsName = "fune";
 constexpr const char* kHomeOrder[] = {"music",     "books",   "streaming", "bluetooth",
                                      "playlists", "history", "apps",      "settings"};
+constexpr const char* kMusicSub = "albums artists playlists songs genres";
+constexpr const char* kMusicSubNoLists = "albums artists songs genres";
+constexpr const char* kHistorySub = "recent new";
 
 int home_rank(const char* name)
 {
@@ -577,11 +580,11 @@ App::App(Fonts& fonts, TileCache& tiles)
     twins_.app = this;
     backend_.set_twins(twins_);
 #endif
-    items_ = {{"music", "albums artists playlists songs genres"}};
+    items_ = {{"music", kMusicSub}};
     if (board::kBtCleared)
         items_.push_back({"bluetooth", "not connected"});
     items_.push_back({"playlists", kListsNone});
-    items_.push_back({"history", "recent new"});
+    items_.push_back({"history", kHistorySub});
     items_.push_back({"settings", "output library display power"});
 }
 
@@ -709,6 +712,7 @@ void App::start(int64_t now)
     pair_page_.set_model(bt_, bt_send_ != nullptr, bt_lost_, now);
     refresh_bt_sub(now);
     radio_tick(now);
+    feature_tick(now);
     apps_home(now);
     rebuild_quickplay();
     for (size_t i = 0; i < items_.size(); i++)
@@ -769,6 +773,7 @@ QpKeys App::qp_keys() const
     k.rev = marks_ ? marks_->rev() : 0;
     k.lib = lib_seq_;
     k.svc = recent_sig();
+    k.history = prefs().history;
     return k;
 }
 
@@ -794,7 +799,8 @@ const QpLists& App::qp_lists(bool link, bool full)
         qp_res_keys_ = k;
         qp_res_ok_ = true;
     }
-    qp_fill(std::move(s), marks_, qp_res_, newest_, recent(), out, full ? (size_t)(tok::history_rows >> kFxBits) : 0);
+    qp_fill(std::move(s), marks_, qp_res_, newest_, recent(), out, full ? (size_t)(tok::history_rows >> kFxBits) : 0,
+            k.history);
     out.artists = std::move(al);
     out.keys = k;
     ok = true;
@@ -7079,6 +7085,8 @@ void App::stream_tick(int64_t now)
 
 void App::books_tick(int64_t now)
 {
+    if (link_)
+        link_->set_books(books_on());
     std::shared_ptr<const Snapshot> lib = hub_.library();
     if (!lib && mounted_or_changing())
         return;
@@ -7129,6 +7137,98 @@ void App::radio_tick(int64_t now)
     }
 }
 
+void App::feature_tick(int64_t now)
+{
+    bool lists = prefs().playlists, history = prefs().history, books = prefs().books;
+    if (link_)
+        link_->set_playlists(lists);
+    bool list_page = in_stack(PageId::List) && !(favs_ && list_page_.source() == favs_->list().source);
+    bool book_page = in_stack(PageId::Album) && album_.book();
+    bool book_col = in_stack(PageId::AlbumCol) && albcol_.books();
+    PageId t = top();
+    bool closing = phase_ == Phase::Page &&
+                   ((!lists && (t == PageId::Playlists || (t == PageId::List && list_page))) ||
+                    (!history && t == PageId::History) ||
+                    (!books && (t == PageId::Books || t == PageId::Read || (t == PageId::Album && book_page) ||
+                                (t == PageId::AlbumCol && book_col))));
+    bool listed = over_ == Over::Sheet && (sheet_.pick || sheet_.lists);
+    bool through = over_ == Over::Sheet && sheet_.playlists &&
+                   std::any_of(row_items_.begin(), row_items_.end(), [this](const RowItem& r) {
+                       return !r.line && !(favs_ && r.path == favs_->list().source);
+                   });
+    bool edit = (over_ == Over::Dialog && dialog_ == DialogKind::Delete) ||
+                (over_ == Over::Keyboard && kbd_.request().target == KbTarget::PlRename);
+    if (!over_closing_ && (closing || (!lists && (listed || through || edit)))) {
+        if (over_ == Over::Keyboard) {
+            close_keyboard(now);
+        } else if (over_ == Over::Sheet && rows_open()) {
+            close_row_sheet(false, now);
+        } else if (over_ == Over::Sheet || over_ == Over::Dialog) {
+            cancel_touch();
+            close_overlay(now);
+        }
+    }
+    if (!books && read_push_) {
+        read_push_ = false;
+        read_end(now);
+    }
+    for (bool on_top : {false, true}) {
+        if (!books) {
+            radio_leave(PageId::Books, on_top, now);
+            radio_leave(PageId::Read, on_top, now);
+            if (book_page)
+                radio_leave(PageId::Album, on_top, now);
+            if (book_col)
+                radio_leave(PageId::AlbumCol, on_top, now);
+        }
+        if (!lists) {
+            radio_leave(PageId::Playlists, on_top, now);
+            if (list_page)
+                radio_leave(PageId::List, on_top, now);
+        }
+        if (!history)
+            radio_leave(PageId::History, on_top, now);
+    }
+    bool hub_top = !stack_.empty() && top() == PageId::Hub;
+    bool hub_still = !hub_top || (phase_ == Phase::Page && over_ == Over::None && !over_moving_ && !over_closing_ &&
+                                  !hub_.switching(now) && !hub_.chrome().moving(now));
+    if (lists != hub_.lists_on() && !entering(PageId::Hub) &&
+        (!in_stack(PageId::Hub) || (page_settled() && !(pdrag_ && pdrag_id_ == PageId::Hub) && hub_still))) {
+        std::vector<int> was(stack_.size(), -1);
+        for (size_t i = 0; i < stack_.size(); i++)
+            if (stack_[i].from && stack_[i].src == PageId::Hub && stack_[i].pivot >= 0)
+                was[i] = hub_.pivot_at(stack_[i].pivot);
+        hub_.set_lists(lists);
+        for (size_t i = 0; i < stack_.size(); i++)
+            if (was[i] >= 0) {
+                stack_[i].pivot = hub_.shown_of(was[i] == kListPivot ? kArtistPivot : was[i]);
+                stack_[i].word = hub_.chrome().name(stack_[i].pivot);
+            }
+        if (!stack_.empty() && top() == PageId::Hub)
+            full_redraw("feature_tick");
+    }
+    if (started_ && (phase_ == Phase::HomeEnter || phase_ == Phase::HomeExit))
+        return;
+    if (lists != lists_item_) {
+        lists_item_ = lists;
+        home_item("playlists", idx_wait_ ? "" : lists_sub_.c_str(), lists, now, "feature_tick");
+        Scope scope(Fit::Std, "home");
+        for (Item& it : items_)
+            if (strcmp(it.name, "music") == 0) {
+                it.sub = lists ? kMusicSub : kMusicSubNoLists;
+                item_measure(it);
+            }
+        if (faces_warmed_)
+            warm_home();
+        menu_stale_ = pan_stale_ = staled("feature_tick");
+        full_ = true;
+    }
+    if (history != history_item_) {
+        history_item_ = history;
+        home_item("history", kHistorySub, history, now, "feature_tick");
+    }
+}
+
 void App::home_item(const char* name, const char* sub, bool on, int64_t now, const char* by)
 {
     Scope scope(Fit::Std, "home");
@@ -7144,6 +7244,8 @@ void App::home_item(const char* name, const char* sub, bool on, int64_t now, con
         if (focus_ >= at)
             focus_++;
     } else {
+        if (at >= (int)items_.size() || strcmp(items_[(size_t)at].name, name) != 0)
+            return;
         if (focus_ >= at)
             focus_--;
         items_.erase(items_.begin() + at);
@@ -8349,11 +8451,14 @@ void App::radio_leave(PageId id, bool on_top, int64_t now)
         pop_page(now);
         return;
     }
+    bool root = !stack_.empty() && stack_.front().id == id;
     page_leave(id, now);
     if (id == PageId::Bt)
         leave_mode_page(id);
     else
         stack_remove(id);
+    if (root && !stack_.empty() && stack_.front().id == PageId::Np)
+        home_under(now);
 }
 
 void App::exit_stack()
@@ -15893,6 +15998,7 @@ void App::apply_prefs(const Prefs& in, int64_t now, LogBy by)
     NavButton nav_button = prefs().nav_button;
     ArtistsBy artists = prefs().artists;
     int boot = prefs().boot_logo;
+    bool lists = prefs().playlists, books = prefs().books;
     if (p.output_priority == OutputPriority::Newest && prefs().output_priority != OutputPriority::Newest)
         newest_jack_ = !bt_sending_ && !bt_holding_;
     if (p != prefs())
@@ -15934,6 +16040,18 @@ void App::apply_prefs(const Prefs& in, int64_t now, LogBy by)
         sys_->set_charge_limit(p.charge_limit);
     if (p.usb_debug != debug)
         usb_debug_changed(p.usb_debug);
+    if (p.playlists != lists && player_)
+        player_->through_changed();
+    if (p.books != books) {
+        if (!p.books && player_) {
+            bool book = player_->book() || player_->book_queue();
+            player_->save_spot();
+            if (book && player_->will_play())
+                player_->pause();
+        }
+        if (books_by_)
+            books_by_(p.books);
+    }
     if (p.minor_updates != minor)
         minor_changed(p.minor_updates);
     if (p.charge_speed != speed && sys_)
@@ -18046,6 +18164,8 @@ ThroughList App::through_list() const
         return l;
     l.source = marks_->through();
     std::string want = m3u_fold(l.source);
+    if (!prefs().playlists && !(favs_ && m3u_fold(favs_->list().source) == want))
+        return ThroughList();
     std::shared_ptr<const Snapshot> lib = hub_.library();
     l.state = ThroughList::Wait;
     if (!lib || !player_ || player_->library() != lib)
@@ -18248,8 +18368,9 @@ std::vector<App::RowItem> App::row_group()
             if (favs_)
                 out.push_back({SettingsPage::Key::None, EqField::Type, favs_->list().name, "", favs_->list().source,
                                false, true});
-            for (const Playlist& p : shown_lists_->lists)
-                out.push_back({SettingsPage::Key::None, EqField::Type, p.name, "", p.source, false, true});
+            if (prefs().playlists)
+                for (const Playlist& p : shown_lists_->lists)
+                    out.push_back({SettingsPage::Key::None, EqField::Type, p.name, "", p.source, false, true});
         }
         return out;
     }
@@ -21234,7 +21355,11 @@ bool App::sheet_target(SheetTarget& t)
         if (!list_page_.row_target(row, track) || !lib || track >= lib->tracks())
             return false;
         int n = list_page_.rows();
-        sheet_verbs_ = {"play", "play next", "add to now playing", "add to playlist"};
+        sheet_verbs_ = {"play", "play next", "add to now playing"};
+        if (prefs().playlists) {
+            sheet_verbs_.push_back("add to playlist");
+            t.lists = true;
+        }
         if (marks_ && prefs().quickplay)
             sheet_verbs_.push_back(marks_->pinned(Kind::Song, mark_key(*lib, Kind::Song, track)) ? "unpin from quickplay"
                                                                                               : "pin to quickplay");
@@ -21272,7 +21397,10 @@ bool App::sheet_target(SheetTarget& t)
         t.title = hub.pane().slot(hub.pane().focus_row()).primary;
         t.named = true;
         sheet_verbs_ = {"play", "play next", "add to now playing", "shuffle"};
-        sheet_verbs_.push_back("add to playlist");
+        if (prefs().playlists) {
+            sheet_verbs_.push_back("add to playlist");
+            t.lists = true;
+        }
         return true;
     }
     if (hub_page(top())) {
@@ -21349,8 +21477,10 @@ bool App::sheet_target(SheetTarget& t)
         sheet_verbs_.push_back("shuffle");
     if (top() == PageId::History && t.kind == Kind::Album)
         sheet_verbs_.push_back("open album");
-    if (!t.tracks.empty())
+    if (!t.tracks.empty() && prefs().playlists) {
         sheet_verbs_.push_back("add to playlist");
+        t.lists = true;
+    }
     if (marks_ && prefs().quickplay)
         sheet_verbs_.push_back(pinned ? "unpin from quickplay" : "pin to quickplay");
     if (t.kind == Kind::Song) {
@@ -21578,6 +21708,7 @@ bool App::list_sheet(const Playlist* pl, SheetTarget& t)
     t.title = pl->name;
     t.named = true;
     t.source = pl->source;
+    t.lists = true;
     if (!pl->tracks.empty())
         sheet_verbs_ = {"play", "play next", "add to now playing", "add to playlist", "shuffle"};
     sheet_verbs_.push_back("open playlist");
@@ -28519,6 +28650,7 @@ void App::tick_at(int64_t now)
     stream_tick(now);
     books_tick(now);
     radio_tick(now);
+    feature_tick(now);
     apps_tick(now);
     svc_tick(now);
     if (pending_ && library_due(now)) {
@@ -53551,6 +53683,7 @@ LinkQpSig App::link_qp_sig() const
     q.lib = lib_seq_;
     q.svc = recent_sig();
     q.wait = idx_wait_;
+    q.history = prefs().history;
     return q;
 }
 

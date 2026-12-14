@@ -212,6 +212,33 @@ void LinkServer::bye(uint8_t reason, int64_t now)
     flush(now);
 }
 
+void LinkServer::set_books(bool on)
+{
+    if (on == feature(proto::feature::books))
+        return;
+    uint64_t bit = 1ull << proto::feature::books;
+    hello_.features = on ? hello_.features | bit : hello_.features & ~bit;
+    log_info("funeos: companion books %s\n", on ? "on" : "off");
+    for (auto& p : peers_)
+        if (p->cls == LinkClass::bt && p->hello && !p->refused && !p->s->closed() &&
+            p->s->app_offer(proto::feature::books))
+            p->bye_owed = true;
+    wake();
+}
+
+void LinkServer::set_playlists(bool on)
+{
+    if (on == lists_on_)
+        return;
+    lists_on_ = on;
+    log_info("funeos: companion playlists %s\n", on ? "on" : "off");
+    for (auto& p : peers_)
+        if (p->cls == LinkClass::bt && p->hello && !p->refused && !p->s->closed() &&
+            p->s->app_minor() >= kLinkFeaturesMinor)
+            p->bye_owed = true;
+    wake();
+}
+
 void LinkServer::set_late(bool on)
 {
     late_ = on;
@@ -796,6 +823,13 @@ void LinkServer::poll(int64_t now)
     for (auto& p : peers_) {
         if (p->s->closed())
             continue;
+        if (p->bye_owed && !(p->pkg || p->upd || (app_gen_ && p->gen == app_gen_))) {
+            namespace why = proto::val::BYE_REASON;
+            p->bye_owed = false;
+            if (p->gen == phone_gen_)
+                phone_quiet_ = true;
+            p->s->bye(p->s->app_minor() >= kLinkFeaturesMinor ? why::features : why::shutdown, now);
+        }
         p->stage.expire(now);
         bool held = app_held(*p);
 #if FD_NET
@@ -2032,6 +2066,8 @@ const char* err_text(uint8_t code)
 
 constexpr uint8_t kReplied = 255;
 
+LinkResult lists_result(uint8_t code) { return LinkResult(code, code == proto::err::off ? kLinkListsOff : nullptr); }
+
 bool list_view(uint8_t view)
 {
     return view == proto::val::VIEW::playlists || view == proto::val::VIEW::favorites ||
@@ -2093,7 +2129,7 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
     bool waited = c.deferred;
     bool qp = c.type == m::QP_GET || c.type == m::QP_PIN;
     bool pl = c.type == m::PL_EDIT, info = c.type == m::TRACK_INFO, idx = c.type == m::LIB_INDEX;
-    bool drop = pl && c.body.has("op") && c.body.u("op") == proto::val::PL_OP::drop;
+    bool drop = pl && lists_on_ && c.body.has("op") && c.body.u("op") == proto::val::PL_OP::drop;
     bool card_cmd = c.type == m::PLAY || c.type == m::ACTION || c.type == m::LIB_DELETE || c.type == m::QP_PIN || pl ||
                     (c.type == m::QUEUE_OP && qcmd != proto::val::QUEUE_CMD::page);
     bool web = p.cls == LinkClass::web;
@@ -2119,7 +2155,7 @@ bool LinkServer::library(Peer& p, LinkCommand& c, int64_t now)
     else if (card_cmd && (c.type == m::PLAY ? play_cause() : card_cause()))
         r = LinkResult(proto::err::busy, kCardUnavailable);
     else if (c.type == m::LIB_GET)
-        r = LinkResult(lib_get(p, c, now));
+        r = lists_result(lib_get(p, c, now));
     else if (idx)
         r = lib_index(p, c, now);
     else if (c.type == m::QP_GET)
@@ -2213,6 +2249,8 @@ uint8_t LinkServer::source(const LinkCommand& c, std::vector<uint32_t>& tracks, 
         return proto::err::badValue;
     if (edit && !edit_view(view, parent))
         return proto::err::badValue;
+    if (view == v::playlists && !lists_on_)
+        return proto::err::off;
     if (uint8_t e = rev_code(c.body, list_view(view), true, web))
         return e;
     LinkView lv;
@@ -2238,7 +2276,7 @@ LinkResult LinkServer::queue_add(Peer& p, const LinkCommand& c, int64_t now)
     bool from = c.body.has("track") || c.body.has("view");
     if (from)
         if (uint8_t e = source(c, tracks, origin, songs_bit(p), false, false, pages_bit(p), p.cls == LinkClass::web))
-            return LinkResult(e);
+            return lists_result(e);
     uint32_t added = 0;
     LinkResult r = app_.link_queue(c, from ? &tracks : nullptr, added, now, origin);
     if (r.code)
@@ -2306,6 +2344,8 @@ uint8_t LinkServer::lib_get(Peer& p, const LinkCommand& c, int64_t now)
         (paged_view(view) && !keyed && !web_view(web, view)) || (view == proto::val::VIEW::through && !web) ||
         (view == proto::val::VIEW::books && !books_bit(p)))
         return proto::err::badValue;
+    if (view == proto::val::VIEW::playlists && !lists_on_)
+        return proto::err::off;
     if (uint8_t e = rev_code(c.body, list_view(view), false, web))
         return e;
     uint32_t rev = lib_rev(web);
@@ -2449,6 +2489,8 @@ LinkResult LinkServer::lib_index(Peer& p, LinkCommand& c, int64_t now)
     uint8_t view = (uint8_t)b.u("view");
     if (view == proto::val::VIEW::artistSongs && !songs_bit(p))
         return LinkResult(proto::err::badValue);
+    if (view == proto::val::VIEW::playlists && !lists_on_)
+        return LinkResult(proto::err::off, kLinkListsOff);
     if (p.idx)
         return LinkResult(proto::err::busy, "index waiting");
     if (uint8_t e = rev_code(b, list_view(view), true))
@@ -2706,6 +2748,8 @@ LinkResult LinkServer::pl_edit(Peer& p, LinkCommand& c, int64_t now)
                  (op == o::rename && keyed_web && src && !fav && b.has("name") && b.has("libRev"));
     if (!shape)
         return LinkResult(proto::err::badValue);
+    if (!fav && !lists_on_)
+        return LinkResult(proto::err::off, kLinkListsOff);
     if (op == o::rename && (b.str("name").empty() || b.str("name").size() > kLinkNameBytes))
         return LinkResult(proto::err::badValue, "name not allowed");
     if (op == o::drop && (!hello_.boot_id || b.u("bootId") != hello_.boot_id))
@@ -2814,6 +2858,8 @@ LinkResult LinkServer::pl_run(Peer& p, PlEditReq& q, LinkWriter& w, int64_t now)
     if (run_.jobs || dry_held())
         return LinkResult(proto::err::busy, "card work");
 #endif
+    if (!q.favorites && !lists_on_)
+        return LinkResult(proto::err::off, kLinkListsOff);
     app_.link_lists_current(now);
     if (q.favorites)
         if (LinkResult r = app_.link_favs_ready(); r.code)
@@ -2838,7 +2884,7 @@ LinkResult LinkServer::pl_run(Peer& p, PlEditReq& q, LinkWriter& w, int64_t now)
         sc.body = q.songs;
         std::string origin;
         if (uint8_t err = source(sc, e.tracks, origin, songs_bit(p), true, false, q.keyed, p.cls == LinkClass::web))
-            return LinkResult(err);
+            return lists_result(err);
         if (e.tracks.empty())
             return LinkResult(proto::err::badValue);
     }
@@ -2988,7 +3034,7 @@ LinkResult LinkServer::play(const Peer& p, LinkCommand& c, int64_t now)
     PlayReq r;
     std::vector<uint8_t> kept;
     if (uint8_t e = source(c, r.tracks, r.origin, songs_bit(p), false, true, pages_bit(p), web, drop ? &kept : nullptr))
-        return LinkResult(e);
+        return lists_result(e);
     uint64_t start = c.body.u("start");
     if (r.tracks.empty() || start >= r.tracks.size())
         return LinkResult(proto::err::badValue);

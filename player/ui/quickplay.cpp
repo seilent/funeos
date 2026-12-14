@@ -74,7 +74,7 @@ void qp_resolve(const Snapshot* s, const Marks* m, QpResolved& out, const AlbumA
 }
 
 void qp_fill(std::shared_ptr<const Snapshot> s, const Marks* m, const QpResolved& r,
-             const std::vector<uint32_t>& newest, const SvcRecent& svc, QpLists& out, size_t rows)
+             const std::vector<uint32_t>& newest, const SvcRecent& svc, QpLists& out, size_t rows, bool history)
 {
     const size_t n = rows ? rows : kTiles;
     out.snap = std::move(s);
@@ -99,7 +99,7 @@ void qp_fill(std::shared_ptr<const Snapshot> s, const Marks* m, const QpResolved
     }
     const std::vector<uint64_t>& ids = m->history();
     std::vector<uint32_t> books;
-    for (size_t at = 0; at < ids.size() && at < r.history.size(); at++) {
+    for (size_t at = 0; history && at < ids.size() && at < r.history.size(); at++) {
         if (out.history.size() >= n && out.local.size() >= n)
             break;
         QpEntry e;
@@ -298,13 +298,20 @@ void Quickplay::set_status(const std::string& s)
 
 fx Quickplay::section_height(int s) const
 {
+    if (s == 1 && !built_.history)
+        return 0;
     if (s == 0 && counts_[0] == 0)
         return hint_base() + hint_step() * std::max(0, (int)hint_.size() - 1);
     int rows = (counts_[s] + 1) / 2;
     return tok::qpTileTop + (rows ? rows * kHome.qp_tile + (rows - 1) * tok::qpGutter : 0);
 }
 
-fx Quickplay::section_gap(int s) const { return s == 0 && counts_[0] == 0 ? tok::qpHintGap : tok::qpSectionGap; }
+fx Quickplay::section_gap(int s) const
+{
+    if (s == 1 && !built_.history)
+        return 0;
+    return s == 0 && counts_[0] == 0 ? tok::qpHintGap : tok::qpSectionGap;
+}
 
 fx Quickplay::section_top(int s) const
 {
@@ -318,7 +325,7 @@ fx Quickplay::section_top(int s) const
     return top;
 }
 
-int Quickplay::first_section() const { return playing_ ? kPlayingSection : counts_[0] ? 0 : 1; }
+int Quickplay::first_section() const { return playing_ ? kPlayingSection : counts_[0] ? 0 : built_.history ? 1 : 2; }
 
 int Quickplay::local(int i) const
 {
@@ -416,7 +423,8 @@ void Quickplay::cut_rows(std::vector<Rect>& out) const
     if (playing_)
         line(hs, (pos64)section_top(kPlayingSection));
     for (int s = 0; s < 3; s++)
-        line(hs, (pos64)section_top(s));
+        if (s != 1 || built_.history)
+            line(hs, (pos64)section_top(s));
     if (counts_[0] == 0 && !waiting_) {
         TextStyle ts = role::qpHint.style();
         for (size_t i = 0; i < hint_.size(); i++)
@@ -580,7 +588,8 @@ void Quickplay::draw_heads(Canvas& c, int view)
         fonts_.draw(c, hs, paused_ ? kPaused : kPlaying, to64(tok::qpTextX),
                     px64((pos64)section_top(kPlayingSection)) + view, kWhite, ha);
     for (int s = 0; s < 3; s++)
-        fonts_.draw(c, hs, kHeaders[s], to64(tok::qpTextX), px64((pos64)section_top(s)) + view, kWhite, ha);
+        if (s != 1 || built_.history)
+            fonts_.draw(c, hs, kHeaders[s], to64(tok::qpTextX), px64((pos64)section_top(s)) + view, kWhite, ha);
     if (counts_[0] == 0 && !waiting_) {
         TextStyle ts = role::qpHint.style();
         for (size_t i = 0; i < hint_.size(); i++)

@@ -16,6 +16,7 @@ constexpr const char* kUpdDataDir = "/data/funeos/update";
 constexpr const char* kUpdDataRel = "/funeos/update";
 constexpr const char* kUpdModel = "/data/funeos/model";
 constexpr const char* kInstallState = "funeos.install";
+constexpr const char* kUpdComputer = "plug it into a computer";
 
 struct UpdEnv {
     std::string misc, sys_block = "/sys/class/block", dev_dir = "/dev";

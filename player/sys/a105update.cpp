@@ -244,7 +244,25 @@ std::string nwa_model(const UpdEnv& env)
     return nvp_fpi_is(fpi, board::kNvpModel) ? "" : std::string("nvp fpi is not ") + board::kNvpModel;
 }
 
-std::string nwa_heads(const UpdEnv& env, const std::string& text, uint64_t& seq, const std::function<void()>& feed)
+bool nwa_fup(const UpdEnv& env)
+{
+    std::vector<uint8_t> fup;
+    NvpAt at = NvpAt::Bad;
+    return !nvp_node(env, kNvpFup, fup, at) || at == NvpAt::Bad || nvp_fup_set(fup);
+}
+
+std::string sha_hex(const uint8_t* sha)
+{
+    std::string out;
+    for (size_t i = 0; i < 32; i++) {
+        out += "0123456789abcdef"[sha[i] >> 4];
+        out += "0123456789abcdef"[sha[i] & 15];
+    }
+    return out;
+}
+
+std::string nwa_heads(const UpdEnv& env, const std::string& text, uint64_t& seq, const std::function<void()>& feed,
+                      std::vector<std::pair<std::string, std::string>> seen = {})
 {
     std::vector<HeadRow> rows;
     std::string why = heads_rows(text, rows);
@@ -255,7 +273,6 @@ std::string nwa_heads(const UpdEnv& env, const std::string& text, uint64_t& seq,
         });
     if (!why.empty())
         return why;
-    std::vector<std::pair<std::string, std::string>> seen;
     const HeadRow* row = heads_match(rows, "funeos", [&](const HeadRow& h) {
         std::string key = h.part + " " + std::to_string(h.length);
         for (const auto& x : seen)
@@ -264,10 +281,7 @@ std::string nwa_heads(const UpdEnv& env, const std::string& text, uint64_t& seq,
         std::string dev = slot_part(env, h.part.c_str(), 0), got;
         uint8_t sha[32];
         if (!dev.empty() && part_sha(dev, h.length, sha, feed, env.io))
-            for (uint8_t b : sha) {
-                got += "0123456789abcdef"[b >> 4];
-                got += "0123456789abcdef"[b & 15];
-            }
+            got = sha_hex(sha);
         seen.push_back({key, got});
         return got;
     });
@@ -659,8 +673,8 @@ private:
     UpdRecord r_;
     AbConfig cfg_;
     uint8_t ab_[kAbSize] = {};
-    uint8_t boot_[32] = {};
-    bool have_ab_ = false, have_boot_ = false;
+    uint8_t boot_[32] = {}, parts_[kRecSlots][32] = {};
+    bool have_ab_ = false, have_boot_ = false, have_parts_ = false;
     int fs_ = -1;
     size_t dtbo_ = kUptDtbo;
     std::string copy_;
@@ -789,9 +803,11 @@ bool Engine::hash_slot(bool* equal, uint8_t* boot)
             return false;
         }
         equal[i] = memcmp(sha, r_.e[i].sha, 32) == 0;
+        memcpy(parts_[i], sha, 32);
         if (i == kRecBoot)
             memcpy(boot, sha, 32);
     }
+    have_parts_ = true;
     return true;
 }
 
@@ -963,6 +979,8 @@ bool Engine::source(std::string& why)
     int fd = ::open(copy_.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
     uint8_t sha[32];
     UptError e = fd >= 0 ? upt_scan(fd, r_.file_size, head_, sha, nullptr, h_.feed) : UptError::Io;
+    std::string heads;
+    bool texted = !kAb && e == UptError::Ok && entry_text(fd, head_.e[upt_index("heads")], heads);
     if (fd >= 0)
         close(fd);
     if (e != UptError::Ok) {
@@ -985,6 +1003,33 @@ bool Engine::source(std::string& why)
         return false;
     }
     uint32_t floor = (uint32_t)r_.floor;
+    if constexpr (!kAb) {
+        std::string m = nwa_model(env_);
+        if (!m.empty()) {
+            log("model: " + m);
+            why = "model";
+            return false;
+        }
+        if (r_.state == RecState::Writing) {
+            log("writing, the staged file is the record's, heads not checked, floor " + std::to_string(floor));
+        } else {
+            uint64_t at = 0;
+            std::vector<std::pair<std::string, std::string>> seen;
+            for (size_t i = 0; have_parts_ && i < kRecEntries; i++)
+                seen.push_back({std::string(board::kRecNames[i]) + " " + std::to_string(r_.e[i].size),
+                                sha_hex(parts_[i])});
+            std::string w = texted ? nwa_heads(env_, heads, at, h_.feed, seen) : "heads entry not read";
+            if (w.empty() && at >= UINT32_MAX)
+                w = "heads row seq " + std::to_string(at) + " above any statement seq";
+            if (!w.empty()) {
+                log("heads: " + w);
+                why = "heads";
+                return false;
+            }
+            floor = std::max(floor, (uint32_t)at + 1);
+        }
+        floor = std::max(floor, env_.own_seq == UINT32_MAX ? UINT32_MAX : env_.own_seq + 1);
+    }
     if (cfg_.self == SlotRole::Funeos && cfg_.own == fs_)
         floor = std::max(floor, env_.own_seq);
     UptSig sg;
@@ -1182,6 +1227,10 @@ UpdEnd Engine::run()
                 ", command cleared");
         else
             log(std::string(kind_name(r_.kind)) + " record on a board with no a/b slots, command cleared");
+        if (!kAb && nwa_fup(env_)) {
+            log("nvp fup set or its table not read, no record of ours: a computer restores this unit");
+            show(kUpdComputer);
+        }
         memset(s, 0, kBcbCommandSize);
         return sector_write(env_.misc, s, env_.io) == AbError::Ok ? kAb ? UpdEnd::Reboot : UpdEnd::PowerOff
                                                                   : UpdEnd::Stop;

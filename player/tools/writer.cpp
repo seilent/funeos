@@ -149,10 +149,13 @@ int main(int argc, char** argv)
     std::string data = std::string(kRun) + "/mnt-data";
     fd::UpdHooks h;
     h.log = say;
-    h.show = [&shown](const fd::UpdShow& s) {
+    const std::vector<std::string> computer{fd::kUpdComputer, "hold play and volume down"};
+    h.show = [&shown, &computer](const fd::UpdShow& s) {
         std::vector<std::string> l{s.status};
         if (s.status == "waiting for charge")
             l = {"connect a charger", s.capacity >= 0 ? std::to_string(s.capacity) + "%" : std::string()};
+        if (s.status == fd::kUpdComputer)
+            l = computer;
         if (l != shown)
             draw(l);
         shown = l;
@@ -179,7 +182,7 @@ int main(int argc, char** argv)
     h.umount = [&data](uint8_t) { umount(data.c_str()); };
     fd::UpdEnd end = fd::upd_run(env, h);
     if (end == fd::UpdEnd::PowerOff && held(env))
-        draw({"plug it into a computer", "hold play and volume down"});
+        draw(computer);
     else if (end != fd::UpdEnd::PowerOff)
         draw({"powering off"});
     say("funeos-writer: end " + std::to_string((int)end));

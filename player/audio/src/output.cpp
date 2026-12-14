@@ -780,10 +780,11 @@ void Engine::output_loop()
     uint32_t tr_n[kTraceKinds] = {}, tr_trip = 0, tr_seen = 0, tr_opens = 0, tr_fam = 0, lp_step_q = 0, tr_xq = 0;
     uint64_t tr_xhw = 0;
 #else
-    bool lp_ramp = false, lp_err = false, lp_wlog = false, lp_deep = false, lp_deep_pub = false;
+    bool lp_ramp = false, lp_err = false, lp_wlog = false, lp_deep = false, lp_deep_pub = false, lp_gap_long = false;
     int64_t vol_t = 0, lp_slept = 0, lp_start_boot = 0;
     uint32_t lp_steps = 0, lp_wake_steps = 0, lp_xr = 0, lp_shallow = 0;
     int64_t lp_step_boot = 0, lp_ref_mono = 0, lp_wake_mono = 0, lp_off = 0, lp_wlog_off = 0, lp_wlog_mono = 0;
+    int64_t lp_step_gap = 0;
     uint64_t lp_step_hw = 0, lp_last_hw = 0, lp_wlog_hw = 0;
     int xf_seen = 0, wd_seen = kWidthOff, tb_seen = 0;
     uint32_t tr_n[kTraceKinds] = {}, tr_trip = 0, tr_seen = 0, tr_opens = 0, tr_fam = 0, lp_step_q = 0, tr_xq = 0;
@@ -1406,6 +1407,7 @@ void Engine::output_loop()
         tr_cut = UINT64_MAX;
         lp_deep = want_long();
         lpa_idle_set(false);
+        lp_step_gap = 0;
 #endif
         lp_woke = lp_end = dsp_moved = lp_started = lp_err = lp_wlog = false;
         lp_step_hw = lp_last_hw = tr_base = tr_xhw = 0;
@@ -1478,6 +1480,10 @@ void Engine::output_loop()
 #ifdef FD_LPA_FALLS
             if (lp_cooling())
                 lp_cool_us += (hw - lp_last_hw) * 1000000 / std::max(1u, orate);
+#else
+            lp_step_gap = lp_steps && hw - lp_step_hw <= lp_shallow / 3
+                              ? int64_t((hw - lp_step_hw) * 1000000000 / std::max(1u, orate))
+                              : 0;
 #endif
             lp_steps++;
             lp_step_hw = lp_last_hw = hw;
@@ -1722,15 +1728,34 @@ void Engine::output_loop()
             lpa_on_.store(open && lng, std::memory_order_relaxed);
         lp_publish();
         bool deep = want_long();
+#ifndef FD_LPA_FALLS
+        if (deep != lp_gap_long) {
+            lp_gap_long = deep;
+            lp_step_gap = 0;
+        }
+#endif
         bool use_fd = on_fd && lp_target() >= info.buffer;
         int64_t ns = lp_period_ns();
         if (lp_ramp)
             ns = int64_t(kVolTickMs) * 1000000;
+#ifdef FD_LPA_FALLS
         else if (on_fd && !use_fd && lp_steps)
             ns = lpa_refill_wait_ns(Engine::clock_ns(CLOCK_BOOTTIME), lp_step_boot, ns);
+#else
+        else if (on_fd && !use_fd && lp_steps) {
+            ns = lpa_refill_wait_ns(Engine::clock_ns(CLOCK_BOOTTIME), lp_step_boot, std::max(ns, lp_step_gap));
+            uint64_t est = lp_est();
+            if (nb && bounds[0].pos > est) {
+                int64_t to = int64_t((bounds[0].pos - est) * 1000000000 / std::max(1u, orate));
+                ns = std::min(ns, std::max(kLpaPollNs, to));
+            } else if (nb) {
+                ns = kLpaPollNs;
+            }
+        }
+#endif
         int64_t until = backstop(ns);
-        auto ready = [&]() { return cmd_ready() || (on_change && want_long() != deep); };
 #ifdef FD_LPA_FALLS
+        auto ready = [&]() { return cmd_ready() || (on_change && want_long() != deep); };
         if (out_w_.wait(WakeCmd, until, ready, use_fd ? sink_->poll_fd() : -1, POLLOUT) == WaitEnd::FdError) {
             poll_trace(0);
             if (sink_->broken())
@@ -1739,6 +1764,11 @@ void Engine::output_loop()
                 out_w_.wait(WakeCmd, until, ready);
         }
 #else
+        auto ready = [&]() {
+            bool jack = jack_out_.load(std::memory_order_acquire) ||
+                        (!fd::board::kJackDetectMs && jack_grace_.load(std::memory_order_acquire));
+            return cmd_ready() || (on_change && want_long() != deep) || (jack && open && sink_->dac());
+        };
         lpa_idle_set(full && use_fd && deep && !lp_ramp && !lp_end && !jack_grace_.load(std::memory_order_acquire) &&
                      !ready());
         bool err = out_w_.wait(WakeCmd, until, ready, use_fd ? sink_->poll_fd() : -1, POLLOUT) == WaitEnd::FdError;
@@ -3690,6 +3720,7 @@ void Engine::output_loop()
             xrun_trace(TraceXrunShallow, mono);
             lp_xr = sink_->xruns();
             lp_started = false;
+            lp_step_gap = 0;
         } else if (xr || (lp_err && lp_last_hw < written)) {
             if (xr)
                 xrun_trace(TraceXrunDeep, mono);

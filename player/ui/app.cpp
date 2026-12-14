@@ -54558,7 +54558,7 @@ void App::go_home(int64_t now)
         }
     if (stack_.empty()) {
         if (qp_front_)
-            show_quickplay(false, now);
+            key_pan(false, now);
         return;
     }
     if (go_home_guard(now))

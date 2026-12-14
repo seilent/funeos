@@ -815,6 +815,28 @@ int64_t turn_band_wide(const RowsS& src, std::vector<uint32_t>& band)
     return now_us() - a;
 }
 
+int64_t turn_band_pref(const RowsS& src, std::vector<uint32_t>& band)
+{
+    int64_t a = now_us();
+    for (int c0 = 0; c0 < kCols; c0 += kTurnBand) {
+        int c1 = std::min(kCols, c0 + kTurnBand);
+        for (int y = c0; y < c1; y++) {
+            const uint32_t* s = src.row(y);
+            uint32_t* d = band.data() + (y - c0);
+            for (int i = 0; i < kRows; i++)
+                d[(size_t)(kRows - 1 - i) * kTurnBand] = s[i];
+        }
+        int ahead = (std::min(kCols, c1 + kTurnBand) - c1) * kRows;
+        for (int r = 0; r < kRows; r++) {
+            int p = r * kTurnBand;
+            if (p < ahead)
+                __builtin_prefetch(src.row(c1 + p / kRows) + p % kRows, 0, 1);
+            fd::copy_px(row(r) + c0, band.data() + (size_t)r * kTurnBand, c1 - c0);
+        }
+    }
+    return now_us() - a;
+}
+
 long mismatches()
 {
     long bad = 0;
@@ -923,9 +945,10 @@ int copying(int argc, char** argv)
            n, kBand, kStrip, strip.size() * sizeof strip[0], kRows - 1);
     bool wide = (((uintptr_t)map | (uintptr_t)rot.pix.data() | (uintptr_t)band.data()) & 7) == 0 && kCols % 2 == 0;
     printf("RESULT tornprobe copy forms: r3f is r3 with its strip fill timed, r4 the presenter's turn in bands of %d "
-           "portrait rows through a %zu B scratch with its fill timed, r1d and r4d r1 and r4 with 8 B double stores%s; "
+           "portrait rows through a %zu B scratch with its fill timed, r4p r4 with the next band's rows prefetched, "
+           "one %d px prefetch a memory row write, r1d and r4d r1 and r4 with 8 B double stores%s; "
            "each form's panel memory against r2's\n",
-           kTurnBand, band.size() * sizeof band[0], wide ? "" : " (skipped, a buffer is not 8 B aligned)");
+           kTurnBand, band.size() * sizeof band[0], kTurnBand, wide ? "" : " (skipped, a buffer is not 8 B aligned)");
     std::vector<uint32_t> first, want;
     auto take = [&](std::vector<uint32_t>& v) { v.assign(map, map + (size_t)kRows * kCols); };
     auto equal = [&](const char* name, const std::vector<uint32_t>& v) {
@@ -948,7 +971,8 @@ int copying(int argc, char** argv)
     ok = ok && copy_row("r2b tile 8x8", n, [&] { return tiles(ws, 8, 8); }) && after("r2b tile 8x8") &&
          copy_row("r3 strip 8", n, [&] { return strips(ws, strip, false); }) && after("r3 strip 8") &&
          copy_row("r3f strip 8", n, [&] { return strips(ws, strip, true); }) && after("r3f strip 8") &&
-         copy_row("r4 band 8", n, [&] { return turn_band(ws, band); }) && after("r4 band 8");
+         copy_row("r4 band 8", n, [&] { return turn_band(ws, band); }) && after("r4 band 8") &&
+         copy_row("r4p band 8", n, [&] { return turn_band_pref(ws, band); }) && after("r4p band 8");
     if (wide)
         ok = ok && copy_row("r1d straight", n, [&] { return straight_wide(rs); }) && after("r1d straight") &&
              copy_row("r4d band 8", n, [&] { return turn_band_wide(ws, band); }) && after("r4d band 8");

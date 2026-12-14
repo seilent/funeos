@@ -292,7 +292,7 @@ bool Journal::open(const std::string& path, std::string& why, bool write)
     if (int n = parse(keep, bad)) {
         std::string folder = kept("folder");
         why = "The installer's progress file " + path + " is damaged at line " + std::to_string(n) + " (" + bad +
-              "). Move it away, then run the installer again. It then uses the backup of that file in " +
+              "). Move it away, then run the installer again to use the backup of that file in " +
               (folder.empty() ? std::string("the backup folder") : folder) + ", if there is one.";
         parse("", bad);
         return false;

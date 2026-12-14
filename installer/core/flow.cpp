@@ -1627,7 +1627,7 @@ Flow::Step Flow::setup_told(Adb& a)
         return told(Outcome::Stopped, "setup",
                     "The player's setup stopped (" + st + "). " + io_.ui.restore_android() + " or " + rerun_word() +
                         ".",
-                    "funeOS is on the player. Its setup did not finish.");
+                    "funeOS is on the player, but its setup did not finish.");
     return told(Outcome::Done, "setup", kSettingUp, "funeOS is setting up on the player.");
 }
 
@@ -2378,10 +2378,10 @@ Flow::Step Flow::bounce_step(Fastboot& fb, const Orientation& o)
         cause = "The player's loader now reads the copy funeOS was written to as the active one (" + vars + "; " +
                 active + "). The player stays in its loader.";
     else if (f.unbootable != "no")
-        cause = "Its loader marked the copy funeOS was written to unbootable (slot " + o.f_slot() + ", " + active +
-                "): funeOS stopped before it marked that copy started, or that copy's loader did not load.";
+        cause = "The player's loader marked the copy funeOS was written to unbootable (slot " + o.f_slot() + ", " +
+                active + "): funeOS stopped before it marked that copy started, or that copy's loader did not load.";
     else
-        cause = "Its loader did not try the copy funeOS was written to (slot " + o.f_slot() + ": " +
+        cause = "The player's loader did not try the copy funeOS was written to (slot " + o.f_slot() + ": " +
                 std::to_string(f.tries) + " tries left, " + active + ").";
     io_.log.line("went back: " + cause);
     std::string text = fill(kStopWentBack, {upper_first(rerun_word())});
@@ -2500,7 +2500,7 @@ Flow::Step Flow::unlock(Fastboot& fb, const Orientation& o)
     if (!r.ok())
         return fail("The player's bootloader gave an unexpected answer to the unlock (" +
                     journal_shown(r.status == FbStatus::Data ? "DATA" + r.text : r.text) +
-                    "). It may still be unlocking. Leave it on and connected, then " + rerun_word() + ".");
+                    "). The bootloader may still be unlocking. Leave it on and connected, then " + rerun_word() + ".");
     bool ok = false;
     std::string v = fb_var(fb, "unlocked", ok);
     j_.add("unlock_done", (ok && v == "yes" ? std::string() : std::string("no ")) + unix_text());

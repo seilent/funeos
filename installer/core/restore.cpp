@@ -254,7 +254,7 @@ Flow::Step Flow::r2_fastboot(Fastboot& fb, const Orientation& o)
     if (!m)
         why = "this installer has no data for this NW-A105 model";
     if (!why.empty() && other)
-        return stop("gpt", "The partition table in " + src + " is from another player's backup. It is not an "
+        return stop("gpt", "The partition table in " + src + " is from another player's backup. The table is not an "
                                                              "original table for this player's model (" + why + ").");
     if (!why.empty())
         return stop("gpt", "The partition table in " + src + " is not the player's original one (" + why + ").");
@@ -285,7 +285,7 @@ Flow::Step Flow::r2_fastboot(Fastboot& fb, const Orientation& o)
     std::string text = other ? "The backup in " + io_.folder + " is from another player. This puts its partition "
                                                                "table on this player."
                              : std::string("This puts back the player's original partition table.");
-    if (!io_.ui.ask(Ask::Restore, text + " It erases funeOS's data and Android's storage. " + kKeepConnected +
+    if (!io_.ui.ask(Ask::Restore, text + " The restore erases funeOS's data and Android's storage. " + kKeepConnected +
                                       " Go on?"))
         return cancelled();
     wait_line(kKeepConnected);
@@ -562,7 +562,7 @@ Flow::Step Flow::r3_fastboot(Fastboot& fb, const Orientation& o)
     if (!r.ok())
         return fail("The player's bootloader gave an unexpected answer to the relock (" +
                     journal_shown(r.status == FbStatus::Data ? "DATA" + r.text : r.text) +
-                    "). It may still be locking. Leave it on and connected, then " + rerun_word() + ".");
+                    "). The bootloader may still be locking. Leave it on and connected, then " + rerun_word() + ".");
     bool locked = fb_var(fb, "unlocked", ok) == "no";
     j_.add("lock_done", (locked ? std::string() : std::string("no ")) + unix_text());
     if (fb.tainted())

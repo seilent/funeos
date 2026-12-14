@@ -93,8 +93,8 @@ const char* const kUnlocking = "Unlocking the bootloader, about 2 minutes. Keep 
                                "press the power key. If the player asks to confirm, confirm it.";
 const char* const kBusyNoSerial = "The player is busy erasing its storage. Leave it connected.";
 const char* const kToLoader = "The player is restarting into its bootloader. The screen may stay dark.";
-const char* const kAfterWrites = "The player is restarting. It shows an unlocked notice for about 10 s.";
-const char* const kSetupRestarts = "The player is setting up its storage. It restarts twice.";
+const char* const kAfterWrites = "The player is restarting and shows an unlocked notice for about 10 s.";
+const char* const kSetupRestarts = "The player is setting up its storage and restarts twice.";
 const char* const kWipePrompt = "If the player shows Android recovery asking to wipe data: pick Wipe data/factory reset "
                                 "with the volume keys and press the power key. Confirm the same way.";
 const char* const kDarkScreen = "If the screen stays dark, hold the power key until the player restarts.";
@@ -197,8 +197,8 @@ const char* const kA30EraseAsk = "Installing funeOS over Sony's firmware erases 
                                  "included. Copy your files off the player first. Updating funeOS keeps them.";
 const char* const kA30RestoreAsk =
     "Sony's firmware comes back. If the internal storage holds funeOS's data, it is erased, music included.";
-const char* const kA30RestoreOther = "The backup in {0} is from another player. Its Sony firmware goes on this "
-                                     "player, and the rest of this player stays as it is.";
+const char* const kA30RestoreOther = "The backup in {0} is from another player. The Sony firmware from that backup "
+                                     "goes on this player, and the rest of this player stays as it is.";
 const char* const kA30SpaceFirst =
     "The backup needs {0} GB free on {1} (now {2} GB). Free space on that drive, or {3}.";
 const char* const kA30RoomFirst = "The free space on {0} did not read ({1}). Nothing was written. {2}.";
@@ -238,7 +238,8 @@ const char* const kA30CutUnread = "An install of funeOS on this player was inter
 const char* const kA30CutRelease = "An install of funeOS {0} on this player was interrupted. To finish it, the "
                                    "installer needs that {1}: {2} To put Sony's firmware back instead, {3}.";
 const char* const kA30BackupFuneos =
-    "This player runs funeOS, and a backup saves Sony's firmware only. Its Sony backup is the one made at install.";
+    "This player runs funeOS, and a backup saves Sony's firmware only. This player's Sony backup is the one made at "
+    "install.";
 const char* const kA30CidTwice = "The player's two copies of its eMMC CID do not match.";
 const char* const kA30OtherUnit = "The player in download mode is not the one the installer started with. Nothing was "
                                   "written. Run the installer again.";
@@ -327,7 +328,7 @@ const char* const kA30Table = kA40Ships ? "The installer's NW-A30, NW-A40 and NW
 const char* const kA30StateFuneos = "funeOS is on the player.";
 const char* const kA30StateSony = "Sony's firmware is on the player.";
 const char* const kA30StateBack = "The player holds its earlier firmware again.";
-const char* const kA30StateCut = "The player's firmware was partly written. It may not start.";
+const char* const kA30StateCut = "The player's firmware was partly written. The player may not start.";
 const char* const kDX160Lost = "The connection to the player was lost. Nothing was written. Connect it again, then run "
                                "the installer again.";
 const char* const kDX160LostWriting = "The connection to the player was lost while writing. Connect it again, then run "
@@ -339,8 +340,8 @@ const char* const kDX160Recovery = "If the player shows Android's recovery menu,
                                    "install without Android, turn it off, then hold Play, connect the cable, and keep "
                                    "holding Play until this page moves on.";
 const char* const kDX160Restarts = "Android is restarting its USB.";
-const char* const kDX160AndroidAdb = "It is in Android's Developer options. If Developer options is not in Settings, "
-                                     "open About in Settings and tap Build number 7 times first";
+const char* const kDX160AndroidAdb = "USB debugging is in Android's Developer options. If Developer options is not in "
+                                     "Settings, open About in Settings and tap Build number 7 times first";
 const char* const kDX160EitherAdb = "In funeOS: Settings > connect > USB DEBUGGING: ON. In Android, it is in "
                                     "Developer options. If Developer options is not in Settings, open About in "
                                     "Settings and tap Build number 7 times first";
@@ -390,11 +391,12 @@ const char* const kDX160SetTooBig = "The internal storage in this backup is larg
 const char* const kDX160NoKey = "The installer could not read this player's storage ID. Nothing was written.";
 const char* const kDX160BatteryAsk = "Is the player's battery at {0} % or more?";
 const char* const kDX160NoFiles = "The player's files can be copied only while it runs Android.";
-const char* const kDX160EraseAsk = "funeOS replaces Android on the player. Its internal storage is erased, music and "
-                                   "apps included. The files you chose are copied to this computer first. Erase and go "
-                                   "on?";
-const char* const kDX160EraseNoFiles = "funeOS replaces Android on the player. Its internal storage is erased, music "
-                                       "and apps included. No files were copied from this player. Erase and go on?";
+const char* const kDX160EraseAsk = "funeOS replaces Android on the player. The player's internal storage is erased, "
+                                   "music and apps included. The files you chose are copied to this computer first. "
+                                   "Erase and go on?";
+const char* const kDX160EraseNoFiles = "funeOS replaces Android on the player. The player's internal storage is "
+                                       "erased, music and apps included. No files were copied from this player. Erase "
+                                       "and go on?";
 const char* const kDX160PickUnit = "Is the player you are connecting this one: {0}?";
 const char* const kDX160BackInLoader =
     "funeOS did not start. The player came back to the installer. {0}, then install again, and keep the report.";
@@ -402,7 +404,7 @@ const char* const kDX160InRecovery =
     "funeOS did not start. The player shows Android's recovery. {0}, then install again, and keep the report.";
 const char* const kDX160FirstStart = "funeOS is starting on the player. On its first start it prepares its storage. If "
                                      "its screen stays dark, run install again.";
-const char* const kDX160Starts = "The player holds this funeOS. It is starting now.";
+const char* const kDX160Starts = "The player holds this funeOS, which is starting now.";
 const char* const kDX160Restarting = "The player is restarting into {0}. Keep the cable in.";
 const char* const kDX160CutRelease = "An install of funeOS {0} on this player was interrupted. Put that dx160.upt "
                                      "beside the installer to finish it, or restore iBasso's firmware.";
@@ -415,7 +417,7 @@ const char* const kDX160OtherSet = "This backup is from another DX160 ({0}). Onl
 const char* const kDX160NoLogoBack = "The installer could not put iBasso's startup logo back, so the player keeps the "
                                      "startup logo it has now.";
 const char* const kDX160AndroidStarts =
-    "Android is starting on the player. Its first start after a restore takes a few minutes.";
+    "Android is starting on the player. Android's first start after a restore takes a few minutes.";
 const char* const kDX160Restored = "iBasso's firmware is back on the player. The backup it came from is in {0}. Keep a "
                                    "second copy of that folder.";
 const char* const kDX160RestoreNotStarted = "Android did not start on the player. {0}, and keep the report.";

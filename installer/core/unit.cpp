@@ -303,8 +303,8 @@ void fastboot_status(StatusIo& io, const UsbDevice& d, UnitStatus& st)
         st.state = "fastboot-silent";
         if (d.serial.empty())
             st.notes.push_back("the loader gave no serial");
-        st.notes.push_back("The player's loader does not answer. It may be writing: wait a few minutes, then run "
-                           "status again. If it still does not answer: " +
+        st.notes.push_back("The player's loader does not answer. The loader may be writing: wait a few minutes, then "
+                           "run status again. If it still does not answer: " +
                            gate_text(Gate::PowerOff));
         std::string w = read ? j.get("fb_write") : "";
         if (w.rfind("start ", 0) == 0)

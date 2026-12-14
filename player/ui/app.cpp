@@ -2558,6 +2558,7 @@ bool App::pan_wait(bool front, bool drag, fx x, int64_t now)
         (board::kSaverGroundCut && saver_.visible(now)) || !qp_back())
         return false;
     pan_wait_view(front, now);
+    qp_l0_arm(front, now);
     const char* why = pan_wait_why(front, now, true);
     if (!why)
         return false;
@@ -3498,9 +3499,12 @@ void App::qp_land_form(int64_t now)
     qpb_recs_ = qp_.recs();
     qpb_layout_ = qp_.layout_gen();
     qpb_owed_ = false;
-    if (qp1_.built)
-        return;
     SpriteRun& r = qp_run_;
+    if (qp1_.built) {
+        if (!r.stage)
+            r.sig = qp_run_key(false, v, f.art);
+        return;
+    }
     r.stage = 2;
     r.sig = qp_run_key(false, v, f.art);
     r.owed = false;
@@ -3540,7 +3544,7 @@ int App::qp_slices(int64_t now, bool active, int64_t room)
         int64_t t0 = prof::mono_ns();
         int n = 0;
         fonts_.begin_frame(-1);
-        for (; r.stage && sprite_fits(r.ns[r.stage - 1], n); n++) {
+        for (; r.stage && ((r.stage == 3 && held) || sprite_fits(r.ns[r.stage - 1], n)); n++) {
             int k = r.stage - 1;
             int64_t a = prof::mono_ns();
             if (r.stage == 1) {
@@ -3574,6 +3578,8 @@ int App::qp_slices(int64_t now, bool active, int64_t room)
                     qp_fill_ = SliceFill{};
                     qp_band_ = -1;
                     qp1_gen_++;
+                    if (r.kept && backend_.pan_rows(0) < gpu_rest_rows())
+                        r.row = 0;
                     if (!gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_)
                         r.row = 2;
 #else
@@ -3590,12 +3596,14 @@ int App::qp_slices(int64_t now, bool active, int64_t room)
                 int was = backend_.pan_rows(0);
                 uint64_t u0 = backend_.stats().upload;
                 int64_t t0 = log_info_on() ? prof::mono_ns() : 0;
-                if (gpu_fill(0, mv, INT_MAX, (int)std::min<int64_t>(kGpuBandRows, left / row)) || gpu_bad_ ||
-                    backend_.pan_rows(0) == was)
+                bool whole = gpu_fill(0, mv, INT_MAX, (int)std::min<int64_t>(kGpuBandRows, left / row));
+                if (whole || gpu_bad_ || !backend_.up())
                     r.row = 2;
                 if (log_info_on())
                     slice_add(qp_fill_, u0, t0);
                 backend_.ink_scan(gl::QpL0, mv, {}, gl::QpL0, backend_.pan_version(0));
+                if (r.row < 2 && backend_.pan_rows(0) == was)
+                    break;
 #endif
             }
             if (r.stage == 3 && r.row >= 2) {
@@ -4439,6 +4447,21 @@ bool App::gpu_pan_lag(bool l0) const
         over_ != Over::None || pan_moving_ || pan_drag_ || off_)
         return false;
     return gpu_rest_ready(l0) && !gpu_rest_held();
+}
+
+void App::qp_l0_arm(bool front, int64_t now)
+{
+    SpriteRun& r = qp_run_;
+    if (r.stage || qpb_.l0 || !qp1_.built || !gpu_pan_lag() || backend_.pan_rows(0) >= gpu_rest_rows())
+        return;
+    QpView v = front ? qp_.pan_view() : qp_.view();
+    if (r.sig != qp_run_key(front, v, qp_.stamp(now, v.pos, false, qp_rows())))
+        return;
+    r.stage = 3;
+    r.row = 0;
+    r.owed = qpb_owed_;
+    qpb_.l0 = true;
+    qp_fill_ = SliceFill{};
 }
 
 void App::gpu_ahead_owe()

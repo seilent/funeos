@@ -4148,6 +4148,7 @@ private:
     void slice_add(SliceFill& f, uint64_t u0, int64_t t0);
     void slices_say(const char* what, SliceFill& f);
     bool gpu_pan_lag(bool l0 = true) const;
+    void qp_l0_arm(bool front, int64_t now);
     bool gpu_lag() const;
     bool gpu_focus_due() const;
     int64_t gpu_ahead_wake() const;
@@ -4168,6 +4169,7 @@ private:
     static constexpr bool panel_extent(uint16_t, PaintedExt&) { return false; }
     static constexpr Painted panel_content(uint16_t, uint32_t, Canvas&, int, int, int) { return Painted::Gone; }
     static constexpr bool qp_art_latch() { return false; }
+    static constexpr void qp_l0_arm(bool, int64_t) {}
     using MoveHooks = HomeHooks;
 #endif
     void pan_levels();

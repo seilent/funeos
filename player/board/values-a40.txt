@@ -98,10 +98,10 @@ trait kFontCopyLock 1
 trait kFontDataCopy 1
 trait kRasterRange 528384
 trait kRasterTouch 159744
-trait kCpuBoost 0
+trait kCpuBoost 1
 trait kBoostMovesOnly 0
-trait kBoostMotionOnly 0
-trait kBoostPolicies {}
+trait kBoostMotionOnly 1
+trait kBoostPolicies {"/sys/devices/system/cpu/cpu0/cpufreq"}
 trait kBoostKhz 0
 trait kGpuFloorNode ""
 trait kGpuFloorHz 0
@@ -337,7 +337,7 @@ thumbs 232 148 299 112 25 130
 tok u 2.0
 pred ab 0
 pred bgal 0
-pred cpuboost 0
+pred cpuboost 1
 pred drm_presenter 0
 pred dx160 0
 pred gl 1

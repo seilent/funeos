@@ -254,6 +254,9 @@ const char* const kA30KindDiffers = "The player holds {0}, not what it showed be
 const char* const kA30KindHolds = "The player holds {0}. Nothing was written. Run the installer again.";
 const char* const kA30UnknownSony = "This player's Sony firmware is not one the installer knows. A backup of it is in "
                                     "{0}. Update it with Sony's own updater to {1} first. Nothing was written.";
+const char* const kA30Cm4Unproven = "The firmware of this player's audio processor is a version funeOS has not been "
+                                    "tested with (sha256 {0}). A backup of the player's firmware is in {1}. Nothing "
+                                    "was written.";
 const char* const kA30FuneosUnlisted =
     "This player runs a funeOS version this release does not know. Nothing was written. Use the latest release.";
 const char* const kA30FuneosNewer = "This player already runs this funeOS or a newer one. Nothing was written.";

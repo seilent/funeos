@@ -146,6 +146,7 @@ extern const char* const kA30OtherModel;
 extern const char* const kA30KindDiffers;
 extern const char* const kA30KindHolds;
 extern const char* const kA30UnknownSony;
+extern const char* const kA30Cm4Unproven;
 extern const char* const kA30FuneosUnlisted;
 extern const char* const kA30FuneosNewer;
 extern const char* const kA30ReadFailed;

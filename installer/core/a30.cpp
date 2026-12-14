@@ -61,6 +61,7 @@ constexpr const char* kWindowed = "android";
 constexpr const char* kWindows = "android.windows";
 constexpr const char* kWindowsEntry = "windows";
 constexpr const char* kContents = "contents";
+constexpr const char* kCm4 = "cm4";
 constexpr const char* kRowChars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._+-";
 const uint8_t kFatHead[] = {0xf0, 0xff, 0xff, 0x0f, 0xff, 0xff, 0xff, 0x0f, 0xff, 0xff, 0xff, 0x0f};
 
@@ -91,7 +92,7 @@ struct ModelSet {
     std::vector<LayoutRow> layout;
     std::vector<std::string> stock, classes;
     std::vector<std::pair<std::string, std::string>> targets;
-    std::vector<HeadRow> heads;
+    std::vector<HeadRow> heads, cm4;
     const LayoutRow* row(const std::string& n) const
     {
         for (const LayoutRow& r : layout)
@@ -322,6 +323,14 @@ std::string table_row(const std::vector<std::string>& w, ModelTable& t)
         if (!table_num(w[4], h.seq) || !table_num(w[6], h.length))
             return "want heads <set> <row> <kind> <seq> <part> <length> <sha256> <source>";
         s->heads.push_back(h);
+    } else if (k == "cm4" && w.size() == 6) {
+        HeadRow h;
+        h.row = w[2];
+        h.part = kCm4;
+        h.sha = w[4];
+        if (!table_num(w[3], h.length))
+            return "want cm4 <set> <row> <length> <sha256> <source>";
+        s->cm4.push_back(h);
     } else {
         return "a " + k + " row of another form";
     }
@@ -364,6 +373,16 @@ std::string table_check(const ModelTable& t)
         std::string why = heads_check(s.heads, s);
         if (!why.empty())
             return "set " + s.name + " heads: " + why;
+        const LayoutRow* part = s.row(kCm4);
+        for (size_t i = 0; i < s.cm4.size(); i++) {
+            const HeadRow& h = s.cm4[i];
+            if (!part || h.length < 1 || h.length > part->size)
+                return "set " + s.name + " cm4 row " + h.row + " is empty or longer than its partition";
+            if (!sha_form(h.sha))
+                return "set " + s.name + " cm4 row " + h.row + " has a sha256 of another form";
+            if (std::any_of(s.cm4.begin(), s.cm4.begin() + i, [&](const HeadRow& x) { return x.row == h.row; }))
+                return "set " + s.name + " cm4 row " + h.row + " comes twice";
+        }
     }
     for (const SizeClass& c : t.classes) {
         uint64_t data = c.reserved + 2 * c.fat;
@@ -588,6 +607,23 @@ const HeadRow* heads_row(const std::vector<HeadRow>& rows, const std::string& ki
             return &rows[i];
     }
     return nullptr;
+}
+
+std::string cm4_unproven(const ModelSet& s, const std::string& dir, const Sums& sums, Sums& seen, Log& log)
+{
+    std::string shown;
+    for (const HeadRow& h : s.cm4) {
+        std::string got = head_sha(dir, h, s, sums, seen);
+        bool same = got == h.sha;
+        if (got.empty())
+            got = "unread";
+        log.line("a30 cm4 " + h.row + " " + std::to_string(h.length) + " " + got);
+        if (same)
+            return "";
+        if (shown.find(got) == std::string::npos)
+            shown += (shown.empty() ? "" : ", ") + got;
+    }
+    return shown;
 }
 
 std::vector<std::string> spaced(const std::string& line)
@@ -1703,6 +1739,7 @@ Flow::Step Flow::a30_session(Mtk& m)
                                                                                           : kA30KindDiffers;
     const HeadRow* sony = heads_row(set.heads, "sony", set, dir, sums, seen);
     const HeadRow* fune = sony ? nullptr : heads_row(rel, "funeos", set, dir, sums, seen);
+    std::string cm4 = install && sony ? cm4_unproven(set, dir, sums, seen, io_.log) : "";
     if (!j_.add("heads", sony ? sony->row : fune ? fune->row : "unknown"))
         return journal_failed();
     if (update) {
@@ -1736,6 +1773,8 @@ Flow::Step Flow::a30_session(Mtk& m)
         return stop("other_kind", fill(kind, {"funeOS"}));
     if (!sony)
         return stop("unknown_head", fill(kA30UnknownSony, {held, sony_version(set)}));
+    if (!cm4.empty())
+        return stop("cm4", fill(kA30Cm4Unproven, {cm4, held}));
     A30Stage st;
     if (!a30_stage(st, kept.empty() ? sub : kept, "backup.sha256", w))
         return w;

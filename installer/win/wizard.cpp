@@ -1385,7 +1385,7 @@ bool shot_state(const std::string& name)
     std::string hand = fill(kHandOff, {"run the installer again", ""});
     std::string folder = std::string(kFolderLine) + kShotFolder, handed = std::string(kStateHanded) + "\n" + folder;
     std::string set = std::string(kShotDx160) + "\\stock-20261208-101500";
-    std::string a30_set = std::string(kShotFolder) + "\\20261208-101500", off = std::string(" ") + kA30Off;
+    std::string a30_set = std::string(kShotFolder) + "\\20261208-101500", off = std::string(" ") + kA30TurningOff;
     std::string half = std::string(" ") + kA30OffCut;
     std::string copy = std::string(kShotDx160) + "\\20261208-101500\\internal";
     std::string package = "\n" + fill(kDX160Package, {"oem42.inf"}), dx_folder = std::string(kFolderLine) + kShotDx160;
@@ -1433,8 +1433,15 @@ bool shot_state(const std::string& name)
         {"writing", Page::Writing, Gate::Wait, fill(kA30Writing, {"420", "861"}), ""},
         {"a30-erase", Page::Erase, Gate::None, std::string(kA30EraseAsk) + " " + ask_words(Ask::EraseFirst), ""},
         {"a30-restore", Page::Confirm, Gate::None, fill(kA30RestoreOther, {kShotFolder}), ""},
+        {"a30-stop-series", Page::Stop, Gate::None,
+         fill(kA30OtherSeries, {kA50Board.label, kA30Board.label, "Select Retry"}) + off,
+         "Nothing on the player was changed.", true},
+        {"a30-stop-other-unit", Page::Stop, Gate::None, std::string(kA30LetGoStop) + " " + kA30OtherUnit + off,
+         "Nothing on the player was changed.", true},
         {"a30-done", Page::Done, Gate::None, fill(kA30StartedSony, {a30_set}),
          std::string(kA30StateSony) + "\n" + folder, true},
+        {"a30-done-funeos", Page::Done, Gate::None, kA30StartedFuneos, std::string(kA30StateFuneos) + "\n" + folder,
+         true},
         {"a30-stop", Page::Stop, Gate::None, fill(kA30NoRelease, {kA30Board.file, kFromFolder}) + off,
          "Nothing on the player was changed.", true, true},
         {"a30-installed", Page::Writing, Gate::Wait, std::string(kA30Installed) + " " + kA30CableIn, ""},

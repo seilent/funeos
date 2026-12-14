@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "../board/board.h"
+#include "../bt/spawn.h"
 #include "../lib/nwa.h"
 #include "../lib/util.h"
 #include "../sig/sig.h"
@@ -25,7 +26,7 @@ namespace {
 constexpr size_t kChunk = 1u << 20;
 constexpr off_t kExtSuper = 1024;
 constexpr uint16_t kExtValid = 1, kExtError = 2;
-constexpr int64_t kRemoveMs = 30000;
+constexpr int64_t kRemoveMs = 30000, kOffMs = 30000;
 constexpr char kPlslotBin[] = "/usr/bin/funeos-plslot";
 constexpr uint64_t kNwaMiscBytes = 0x80000, kNwaRecoveryBytes = 0x1000000;
 constexpr bool kAb = board::kUpdateKind == board::UpdateKind::A105Ab;
@@ -181,7 +182,31 @@ bool charger_boot(const std::string& cmdline)
     return c.find(" androidboot.mode=charger ") != std::string::npos;
 }
 
+std::string upd_player_off(const char* tag)
+{
+    struct stat st;
+    bool slot = false;
+    for (const char* n : {"player", "player.new", "player.gone", "player.prev", "player.prev.next", "player.allow",
+                          "player.back"})
+        slot = slot || lstat((std::string("/data/funeos/") + n).c_str(), &st) == 0;
+    if (!slot)
+        return "";
+    std::string out;
+    bool cut = false;
+    int rc = spawn_for({"/usr/bin/funeos-plslot", "remove", "flash"}, kOffMs, nullptr, out, cut);
+    out = trim(out);
+    printf("%s: funeos-plslot remove flash %s%s%s\n", tag,
+           cut ? "cut at 30 s" : ("exit " + std::to_string(rc)).c_str(), out.empty() ? "" : ", ", out.c_str());
+    fflush(stdout);
+    return rc == 0 ? "" : "the player update was not removed";
+}
+
 namespace {
+
+const char* kind_name(RecKind k)
+{
+    return k == RecKind::Update ? "update" : k == RecKind::Reflash ? "reflash" : "install";
+}
 
 bool part_put(int in, uint64_t off, const std::string& dev, uint64_t size, const uint8_t* sha,
               const std::function<void()>& feed, const MiscIo& io)
@@ -502,7 +527,7 @@ Early upd_early(const UpdEnv& env, std::string& word, std::string& why)
     UpdRecord r;
     RecRead rd = rec_decode(s, r);
     AbConfig cfg;
-    int fs = ab_config(env.ab_conf, env.cmdline, cfg) ? funeos_slot(cfg) : -1;
+    int fs = !kAb ? 0 : ab_config(env.ab_conf, env.cmdline, cfg) ? funeos_slot(cfg) : -1;
     uint8_t clear[kMiscSector];
     bcb_compose(clear, BcbCommand::Clear);
     auto cleared = [&](const std::string& w, const std::string& what) {
@@ -530,6 +555,8 @@ Early upd_early(const UpdEnv& env, std::string& word, std::string& why)
     if (rd == RecRead::Unknown || r.target != fs)
         return cleared("", rd == RecRead::Unknown ? "record version " + std::to_string(r.version) + " not known"
                                                   : "record for slot " + std::string(1, (char)('a' + r.target)));
+    if (!kAb && r.kind != RecKind::Update)
+        return cleared("", std::string(kind_name(r.kind)) + " record on a board with no a/b slots");
     auto rearm = [&](Early done) {
         memset(s, 0, kBcbCommandSize);
         memcpy(s, bcb_text(BcbCommand::Recovery), strlen(bcb_text(BcbCommand::Recovery)));
@@ -568,8 +595,23 @@ Early upd_early(const UpdEnv& env, std::string& word, std::string& why)
         why += chg ? ", charger mode, re-armed" : ", re-armed";
         return rearm(chg ? Early::Charge : Early::Rearm);
     }
-    if (r.state == RecState::Armed)
-        return cleared("interrupted", "armed record, interrupted");
+    if (r.state == RecState::Armed) {
+        bool set = !kAb && std::any_of(s, s + kBcbCommandSize, [](uint8_t b) { return b != 0; });
+        return cleared("interrupted", set ? "armed record, interrupted, its boot command set: LK did not take it"
+                                          : "armed record, interrupted");
+    }
+    if constexpr (!kAb) {
+        bool all = true;
+        for (size_t i = 0; all && i < kRecEntries; i++) {
+            uint8_t sha[32];
+            std::string dev = slot_part(env, board::kRecNames[i], fs);
+            all = !dev.empty() && part_sha(dev, r.e[i].size, sha, {}, env.io) && memcmp(sha, r.e[i].sha, 32) == 0;
+        }
+        if (all)
+            return cleared("ok", "writing record, every part already the record's");
+        why = "writing record, re-armed";
+        return rearm(Early::Rearm);
+    }
     uint8_t boot[32];
     std::string dev = slot_part(env, "boot", fs);
     bool read = !dev.empty() && part_sha(dev, r.e[kRecEntries - 1].size, boot, {}, env.io);
@@ -591,11 +633,6 @@ const char* rec_entry(const uint8_t* sector)
 }
 
 namespace {
-
-const char* kind_name(RecKind k)
-{
-    return k == RecKind::Update ? "update" : k == RecKind::Reflash ? "reflash" : "install";
-}
 
 const char* sign_word(UptSign s)
 {

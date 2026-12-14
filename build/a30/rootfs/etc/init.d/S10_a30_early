@@ -1,9 +1,21 @@
 #!/bin/sh
 
 r=${FUNEOS_ROOT:-}
+t=$r/tmp/funeos
 
 say() {
     echo "funeos-s10: $*" 2> /dev/null >> "$r/dev/kmsg"
+}
+
+update() {
+    local out rc
+    mkdir -m 755 "$t" 2> /dev/null
+    out=$(FUNEOS_RUN_DIR=$t "$r/usr/bin/funeos-writer" early 2>&1)
+    rc=$?
+    echo "$out" | while IFS= read -r l; do
+        [ -n "$l" ] && say "$l"
+    done
+    say "funeos-writer early exit $rc"
 }
 
 wdk() {
@@ -46,6 +58,7 @@ start() {
     bootmode
     gl
     "$r/usr/libexec/funeos-data" early < /dev/null > /dev/null 2>&1
+    update < /dev/null
     wmt
 }
 

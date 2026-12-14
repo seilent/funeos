@@ -11,7 +11,6 @@
 #include <vector>
 
 #include "../board/board.h"
-#include "../bt/spawn.h"
 #include "../lib/util.h"
 #include "../sys/a105update.h"
 #include "../sys/abdata.h"
@@ -20,7 +19,6 @@
 namespace {
 
 volatile sig_atomic_t g_stop = 0;
-constexpr int64_t kOffMs = 30000;
 
 int usage()
 {
@@ -275,24 +273,7 @@ int fail(const char* what, fd::AbError e)
     return 1;
 }
 
-std::string player_off()
-{
-    struct stat st;
-    bool slot = false;
-    for (const char* n : {"player", "player.new", "player.gone", "player.prev", "player.prev.next", "player.allow",
-                          "player.back"})
-        slot = slot || lstat((std::string("/data/funeos/") + n).c_str(), &st) == 0;
-    if (!slot)
-        return "";
-    std::string out;
-    bool cut = false;
-    int rc = fd::spawn_for({"/usr/bin/funeos-plslot", "remove", "flash"}, kOffMs, nullptr, out, cut);
-    out = fd::trim(out);
-    printf("funeos-abrefill: funeos-plslot remove flash %s%s%s\n",
-           cut ? "cut at 30 s" : ("exit " + std::to_string(rc)).c_str(), out.empty() ? "" : ", ", out.c_str());
-    fflush(stdout);
-    return rc == 0 ? "" : "the player update was not removed";
-}
+std::string player_off() { return fd::upd_player_off("funeos-abrefill"); }
 
 void show_sector(const uint8_t* s)
 {

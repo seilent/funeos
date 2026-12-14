@@ -27,7 +27,7 @@ constexpr int64_t kDrawMs = 5000;
 
 int usage()
 {
-    fprintf(stderr, "usage: funeos-writer run\n");
+    fprintf(stderr, "usage: funeos-writer run|early\n");
     return 64;
 }
 
@@ -128,10 +128,31 @@ bool held(const fd::UpdEnv& env)
            r.count > fd::kUpdBoots;
 }
 
+int early()
+{
+    fd::UpdEnv env = fd::upd_env();
+    std::string word, why;
+    fd::Early e = fd::upd_early(env, word, why);
+    if (!why.empty())
+        printf("funeos-writer: early: %s\n", why.c_str());
+    if (word == "ok" && fd::board::kPlayerPkg) {
+        std::string w = fd::upd_player_off("funeos-writer");
+        if (!w.empty())
+            printf("funeos-writer: early: %s\n", w.c_str());
+    }
+    const char* run = getenv("FUNEOS_RUN_DIR");
+    std::string dir = run && *run ? run : kRun;
+    if (!word.empty() && !fd::write_atomic(dir + "/funeos.update", word.data(), word.size()))
+        fprintf(stderr, "funeos-writer: %s/funeos.update not written\n", dir.c_str());
+    return fd::upd_early_rc(e);
+}
+
 }
 
 int main(int argc, char** argv)
 {
+    if (argc == 2 && strcmp(argv[1], "early") == 0)
+        return early();
     if (argc != 2 || strcmp(argv[1], "run") != 0)
         return usage();
     if (getppid() != 1) {

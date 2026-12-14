@@ -6635,7 +6635,7 @@ private:
     int np_gate_ = 0;
     bool np_owed_ = false, np_pose_ = false, lyr_exit_ = false, lyr_exit_key_ = false, nav_held_ = false;
 #ifdef FD_GL
-    bool down_tick_ = false, tick_lag_ = false, tick_stale_ = false, tick_ahead_ = false;
+    bool down_tick_ = false, tick_lag_ = false, tick_stale_ = false, tick_ahead_ = false, frame_direct_ = false;
     uint32_t ahead_tskips_ = 0, held_said_ = 0;
     uint8_t held_try_ = 0;
     int held_key_ = 0, held_ticks_ = 0;

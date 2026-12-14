@@ -28664,6 +28664,7 @@ void App::tick_at(int64_t now)
         rt.down = down_tick_;
         rt.input = input_waiting_ && input_waiting_();
         rt.held = held;
+        rt.direct = frame_direct_;
         if (!style_on()) {
             tick_lag_ = lag;
             tick_stale_ = log_info_on() && backend_.warm_owed();
@@ -28675,7 +28676,7 @@ void App::tick_at(int64_t now)
                 uint64_t sent = backend_.stats().upload;
                 uint32_t skips = backend_.table_skips();
                 bool touch = phase_ == Phase::Np && (touch_held() || np_.interacting(now));
-                ahead_cap_ = touch || (animating() && backend_.directed())
+                ahead_cap_ = touch || (animating() && (frame_direct_ || (backend_.directed() && !backend_.holding())))
                                  ? std::max<int64_t>(backend_.tick_budget() - backend_.ahead_used(), 0)
                                  : -1;
                 ahead_sent_ = sent;
@@ -47060,7 +47061,8 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
         frame_ns_ = prof::mono_ns() - f0;
         still_tick(p);
 #ifdef FD_GL
-        down_tick_ = down_tick_ && !backend_.framed() && backend_.directs() == directs;
+        frame_direct_ = backend_.directs() != directs;
+        down_tick_ = down_tick_ && !backend_.framed() && !frame_direct_;
         backend_.rest(!animating());
         gpu_ahead_owe();
 #endif
@@ -47085,7 +47087,8 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
 #endif
     step_n_++;
 #ifdef FD_GL
-    down_tick_ = down_tick_ && !backend_.framed() && backend_.directs() == directs;
+    frame_direct_ = backend_.directs() != directs;
+    down_tick_ = down_tick_ && !backend_.framed() && !frame_direct_;
     backend_.rest(!animating());
     gpu_ahead_owe();
 #endif

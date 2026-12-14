@@ -66,7 +66,7 @@ struct FrameHooks {
 struct RestTick {
     int64_t now = 0, spare = 0;
     bool pan = false, moving = false, press = false, pan_wait = false, home_hold = false, finger = false,
-         np_touch = false, down = false, input = false, held = false;
+         np_touch = false, down = false, input = false, held = false, direct = false;
 };
 
 struct AheadMark {

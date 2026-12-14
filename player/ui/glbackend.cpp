@@ -1575,7 +1575,7 @@ int GlBackend::sets_owed() const
 
 void GlBackend::warm_rest(const RestTick& tick)
 {
-    bool joint = tick.np_touch || (tick.moving && directed_),
+    bool joint = tick.np_touch || (tick.moving && (tick.direct || (directed_ && !run_.in_hold))),
          hold = tick.home_hold && !tick.finger && !tick.down && run_.in_hold && !tick.input;
     int64_t budget = joint ? std::max<int64_t>(tick_ - ahead_used_, 0)
                            : kGpuRestTick - (hold ? std::min(twins_owed_, kGpuRestTick) : 0) - ahead_used_;

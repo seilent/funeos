@@ -87,7 +87,13 @@ enum TraceKind : uint32_t {
     TracePollError, TraceWritePrepare, TraceNoRoom, kTraceKinds
 };
 
+#ifdef FD_LPA_FALLS
 constexpr uint32_t kTraceErrors = 0;
+#else
+constexpr uint32_t kTraceErrors = 1u << TraceRefused | 1u << TraceOpenPrepare | 1u << TraceNoStep |
+                                  1u << TraceXrunDeep | 1u << TraceAhead | 1u << TracePollError |
+                                  1u << TraceWritePrepare;
+#endif
 
 inline bool lpa_trace_error(const EngineEvent& ev)
 {
@@ -753,7 +759,11 @@ private:
     std::atomic<uint32_t> long_epoch_{0};
     std::atomic<bool> lpa_on_{false};
     SeqWords<16> lpa_words_;
+#ifdef FD_LPA_FALLS
     SeqWords<7> rb_words_;
+#else
+    SeqWords<5> rb_words_;
+#endif
     SeqWords<4> fade_words_;
     uint32_t rb_done_ = 0;
     std::atomic<uint32_t> pos_t_lo_{0}, pos_t_hi_{0}, pos_cap_{0}, pos_rate_{0};

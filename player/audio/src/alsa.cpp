@@ -558,6 +558,18 @@ void AlsaSink::drain()
     timespec ts{};
     if (position(delay, ts) && delay > 0)
         pcm_start(pcm_);
+#ifndef FD_LPA_FALLS
+    if constexpr (fd::board::kPcmDrainState) {
+        int fd = pcm_get_file_descriptor(pcm_);
+        int fl = fcntl(fd, F_GETFL);
+        int r = fl < 0 || fcntl(fd, F_SETFL, fl | O_NONBLOCK) != 0 ? -1 : ioctl(fd, SNDRV_PCM_IOCTL_DRAIN);
+        int e = errno;
+        if (fl >= 0)
+            fcntl(fd, F_SETFL, fl);
+        if (r != 0 && e != EAGAIN)
+            fprintf(stderr, "funeos: pcm drain failed: errno %d\n", e);
+    }
+#endif
     long period_us = long(1000000.0 * pcm_info_.period / pcm_rate_);
     long limit_us = long(2000000.0 * pcm_info_.buffer / pcm_rate_) + 200000;
     for (long waited = 0; waited < limit_us; waited += period_us / 2 + 1) {
@@ -567,6 +579,10 @@ void AlsaSink::drain()
         nanosleep(&s, nullptr);
     }
     pcm_stop(pcm_);
+#ifndef FD_LPA_FALLS
+    if constexpr (fd::board::kPcmDrainState)
+        stopped_ = true;
+#endif
 }
 
 bool AlsaSink::retune(const PcmFormat& in, SinkInfo& info)

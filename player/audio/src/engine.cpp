@@ -947,8 +947,10 @@ void Engine::set_long_buffer(bool on)
 {
     if (!fd::board::kLpaLong)
         return;
+#ifdef FD_LPA_FALLS
     if (on)
         long_epoch_.fetch_add(1);
+#endif
     long_want_ = on;
     out_w_.wake(WakeCmd);
 }
@@ -1003,13 +1005,21 @@ void Engine::gate_dac_eq(bool on)
 bool Engine::poll(EngineEvent& ev)
 {
     free_retired();
+#ifdef FD_LPA_FALLS
     uint32_t rb[7];
+#else
+    uint32_t rb[5];
+#endif
     uint32_t seq = rb_words_.load(rb);
     if (seq && seq != rb_done_) {
         rb_done_ = seq;
         DecodeCmd c{DecodeCmd::Seek, nullptr, nullptr, 0, uint64_t(rb[1]) << 32 | rb[0], rb[2], true};
         c.rate = rb[3];
+#ifdef FD_LPA_FALLS
         c.gen = rb[5];
+#else
+        c.gen = rb[4];
+#endif
         push_cmd(c);
     }
     return events_dec_.pop(ev) || events_live_.pop(ev) || events_out_.pop(ev);

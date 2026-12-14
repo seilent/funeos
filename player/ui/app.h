@@ -1914,9 +1914,7 @@ public:
     uint32_t shot_ahead_np() const { return ahead_np_; }
     bool shot_chrome_ready() const { return chrome_ready(); }
     std::string shot_chrome_rest() const;
-    int shot_strip_flat() const { return gpu_mv_[gl::Strip0 - gl::MvB0].flat; }
     int64_t shot_ahead_left() const { return gpu_rest_tick_ - hold_take_ - backend_.ahead_used(); }
-    uint32_t shot_strip_stamp() const { return gpu_mv_[gl::Strip0 - gl::MvB0].stamp; }
     uint64_t shot_gpu_run_seq() const { return backend_.run_seq(); }
 #endif
     const GlFrameCmd* shot_gpu_cmd(int64_t& at, fx& t) const { return backend_.cmd(at, t); }
@@ -4038,7 +4036,6 @@ private:
     int move_role(uint16_t id) const;
     void gpu_move_bind(const Frame& f, Presenter& p);
     bool np_pane_early();
-    void gpu_strip0();
     bool move_source(const Op& o, GlSrc& s) const;
     bool home_source(const Op& o, uint16_t layer, GlSrc& s) const;
     bool gpu_rects(int role, GpuLayer& l, const MipView& v, const std::vector<Rect>& rs, int64_t& up);
@@ -5493,6 +5490,7 @@ private:
         bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override;
         int damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const override;
         bool strip(uint16_t id, int row, uint32_t& rgb, int& a) const override;
+        bool extent(uint16_t id, PaintedExt& e) const override;
     };
     PageMove move_;
     MoveForms forms_ = MoveForms::board();
@@ -6063,6 +6061,7 @@ private:
     Painted rest_render(Canvas& c, PageId pg, const RestLook& look, int step, bool up, int hide, bool lit = false,
                         int64_t at = -1);
     Rect rest_focus_box(PageId id, ListView& v, int row, int col);
+    uint32_t ground_ver(bool flat) const;
     uint32_t rest_ground_ver() const;
     void rest_bump(Rect r, Rect also = {}, bool list = true);
     void rest_drew(Rect r);

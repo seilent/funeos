@@ -28,7 +28,7 @@ struct GpuLayer {
     GlPanTex t;
     Rect at;
     uint32_t ver = 0, gen = 0, stamp = 0, serial = 0;
-    int rows = 0, ox = 0, oy = 0, key = 0, gw = 0, gh = 0, flat = -1;
+    int rows = 0, ox = 0, oy = 0, key = 0, gw = 0, gh = 0;
     double gx = 0, gy = 0;
     bool painted = false, owed = false, over = false, said = false;
     std::string text;
@@ -115,7 +115,7 @@ struct GpuKeyDef {
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
 constexpr int kGpuPageBand = 160;
 
-inline constexpr std::array<GpuKeyDef, 76> kGpuBaseDefs{{
+inline constexpr std::array<GpuKeyDef, 78> kGpuBaseDefs{{
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsPeek, 1, false, GpuKind::Scratch},     {kClsSub, 1, false, GpuKind::Scratch},
@@ -157,7 +157,8 @@ inline constexpr std::array<GpuKeyDef, 76> kGpuBaseDefs{{
     {kClsQph, 1, false, GpuKind::Master, 0, false, false, true},
     {kClsQph, 1, false, GpuKind::Master, 0, false, false, true},
     {kClsScreen, 2, false, GpuKind::Painted},   {kClsScreen, 2, false, GpuKind::Painted},
-    {kClsStrip1, 1, false, GpuKind::Strip},
+    {kClsStrip1, 1, false, GpuKind::Strip},     {kClsStrip0, 1, false, GpuKind::Strip},
+    {kClsStrip0, 1, false, GpuKind::Strip},
 }};
 inline constexpr std::array<GpuKeyDef, 3> kGpuStyleDefs{{
     {kClsStyArt, 2, false, GpuKind::Master},
@@ -237,8 +238,6 @@ constexpr GpuKeyDef gpu_key_def(int key)
         return {kClsWord, 2};
     case gl::PivRow:
         return {kClsPivRow, 2};
-    case gl::Strip0:
-        return {kClsStrip0, 2};
     case gl::RowTail:
         return {kClsRowTail, 2};
     case gl::HudStatic:

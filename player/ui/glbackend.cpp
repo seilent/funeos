@@ -3943,13 +3943,22 @@ int64_t GlBackend::part_paint(P& q, const Frame& f, const FrameSources& src, S& 
     return px;
 }
 
+int64_t GlBackend::begin_budget() const { return kGpuBeginBytes; }
+
+bool GlBackend::joins(const Frame& f, uint64_t seq) const
+{
+    return !rest_ && run_.seq + 1 == seq && (f.run ? run_.run == f.run : run_.phase == f.phase) &&
+           std::strcmp(run_.label, f.label) == 0;
+}
+
 Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o,
                      const GlPostParts& parts)
 {
     bool full = false;
     Run& run = run_;
-    bool quiet = false, next = f.run ? run.run != f.run : run.phase != f.phase;
-    if (std::exchange(rest_, false) || run.seq + 1 != o.seq || next || std::strcmp(run.label, f.label) != 0) {
+    bool quiet = false, fresh = !joins(f, o.seq);
+    rest_ = false;
+    if (fresh) {
         run = Run{};
         run.label = f.label;
         run.phase = f.phase;

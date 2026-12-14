@@ -3594,6 +3594,7 @@ private:
         bool layer(uint16_t id, LayerRef& r) const override;
         bool rects(uint16_t id, const Rect*& out, int& n) const override;
         bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& out) const override;
+        int damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const override;
         bool extent(uint16_t id, PaintedExt& e) const override;
         Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
         bool covers(uint16_t id) const override;

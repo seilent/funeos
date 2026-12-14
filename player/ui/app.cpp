@@ -1102,7 +1102,13 @@ bool App::menu_held(int64_t now, int watermark_a)
         menu_log_[0].add(from, layer1_gen_, rs, n);
 #ifdef FD_GL
         menu_l0_ = -1;
-        log_info("funeos: menu held repaint %d rects, l0 %s\n", n, menu_l0_now() ? "kept" : "dropped");
+        if (log_info_on()) {
+            char b[1024] = "";
+            int k = 0;
+            for (int i = 0; i < n && k < (int)sizeof b - 48; i++)
+                k += snprintf(b + k, sizeof b - (size_t)k, " %d,%d,%d,%d", rs[i].x0, rs[i].y0, rs[i].x1, rs[i].y1);
+            log_info("funeos: menu held repaint %d rects, l0 %s:%s\n", n, menu_l0_now() ? "kept" : "dropped", b);
+        }
 #endif
         for (int k = 0; k < n; k++) {
             Canvas c = layer_canvas(layer_[1]);
@@ -31171,6 +31177,13 @@ bool App::HomeSrc::damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& out) cons
     return app->menu_log_[id == kLayerMenu1].span(v0, v1, out);
 }
 
+int App::HomeSrc::damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const
+{
+    if (id != kLayerMenu && id != kLayerMenu1)
+        return -1;
+    return app->menu_log_[id == kLayerMenu1].bands(v0, v1, out, cap, true);
+}
+
 bool App::HomeSrc::rects(uint16_t id, const Rect*& out, int& n) const
 {
     if (id != kLayerQpCut)
@@ -32178,10 +32191,24 @@ void App::gpu_pan_masters(const Frame& f)
     if (gpu_bad_ || !gpu_p_ || !gpu_p_->gpu_up())
         return;
     uint64_t sent = backend_.stats().upload;
-    int64_t budget = backend_.tick_budget() - hold_take_ - backend_.ahead_used();
-    for (uint16_t id : {kOpMenu, kOpMark, kOpRing})
-        if (const Op* o = op_of(f, id))
-            backend_.master_warm(home_src_, o->layer, o->version, budget);
+    bool joined = backend_.joins(f, frame_seq_) && backend_.lands();
+    int64_t budget = (joined ? backend_.tick_budget() : backend_.begin_budget()) - hold_take_ - backend_.ahead_used();
+    bool say = log_frames_on();
+    for (uint16_t id : {kOpMenu, kOpMark, kOpRing}) {
+        const Op* o = op_of(f, id);
+        if (!o)
+            continue;
+        uint64_t at = say ? backend_.stats().upload : 0;
+        int64_t was = budget;
+        backend_.master_warm(home_src_, o->layer, o->version, budget);
+        if (!say)
+            continue;
+        int64_t up = (int64_t)(backend_.stats().upload - at);
+        bool whole = backend_.master_whole(home_src_, o->layer, o->version);
+        if (up > 0 || !whole)
+            log_info("funeos: gl pan masters: op %u layer %u v %u: %lld B of %lld, whole %d\n", (unsigned)o->id,
+                     (unsigned)o->layer, (unsigned)o->version, (long long)up, (long long)was, whole);
+    }
     backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Prep);
 }
 

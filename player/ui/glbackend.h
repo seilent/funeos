@@ -780,7 +780,9 @@ public:
     void drop_secret(uint16_t layer, uint32_t version);
     uint64_t run_seq() const { return run_.seq; }
     int64_t tick_budget() const { return tick_; }
+    int64_t begin_budget() const;
     int64_t ahead_used() const { return ahead_used_; }
+    bool joins(const Frame& f, uint64_t seq) const;
     bool framed() const { return framed_; }
     bool frames(uint64_t seq) const { return run_.path == GpuPath::Gpu && run_.seq + 1 >= seq; }
     int depth() const { return run_.path == GpuPath::Gpu ? gl::depth_of(run_.label) : 1; }

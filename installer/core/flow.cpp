@@ -322,6 +322,7 @@ FlowResult Flow::run()
         }
         if (pick_.empty() && on.size() == 1)
             pick_ = on[0];
+        picked_ = !io_.pick.empty() || on.size() > 1;
     }
     if (kind_board(want_) == Board::A30 ||
         (want_ == "install" && run_board() == Board::A30 && (io_.sony_release() || io_.sony_fetch_set())))
@@ -793,8 +794,7 @@ Seen Flow::look()
     UnitKind k = p.kind;
     bool full = k != UnitKind::Funeos && k != UnitKind::FuneosNoAdb && k != UnitKind::A30Funeos &&
                 k != UnitKind::A40Funeos && k != UnitKind::A50Funeos && k != UnitKind::DX160Funeos &&
-                k != UnitKind::DX160Loader && d.serial.size() > 4 &&
-                !(board == Board::A30 && lowered(serial_).rfind("fune_", 0) == 0);
+                k != UnitKind::DX160Loader && d.serial.size() > 4;
     bool other = full ? lowered(d.serial) != lowered(serial_) : !unit_tail(d).empty() && unit_tail(d) != mine;
     if (!mine.empty() && other) {
         s.state = "other-serial";

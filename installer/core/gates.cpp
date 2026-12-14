@@ -247,13 +247,12 @@ const char* const kA30NotModel =
                 "Nothing was written."
               : "This player is not an NW-A30 or an NW-A50 series player, the models this installer supports. "
                 "Nothing was written.";
-const char* const kA30OtherModel = "The player is not the model it showed before download mode. Nothing was written. "
-                                   "Run the installer again.";
-const char* const kA30KindDiffers = "The player holds {0}, not what it showed before download mode. Nothing was "
-                                    "written. Run the installer again.";
-const char* const kA30KindHolds = "The player holds {0}. Nothing was written. Run the installer again.";
-const char* const kA30UnknownSony = "This player's Sony firmware is not one the installer knows. A backup of it is in "
-                                    "{0}. Update it with Sony's own updater to {1} first. Nothing was written.";
+const char* const kA30OtherModel =
+    "The player is not the model this computer has on record for it. Nothing was written. Run the installer again.";
+const char* const kA30OtherSeries =
+    "This is an {0} series player, not the {1} series you picked. {2}, and pick the {0} series.";
+const char* const kA30UnknownSony = "This player's firmware does not match any version the installer knows. Nothing "
+                                    "was written to the player. A backup of that firmware is in {0}.";
 const char* const kA30Cm4Unproven = "The firmware of this player's audio processor is a version funeOS has not been "
                                     "tested with (sha256 {0}). A backup of the player's firmware is in {1}. Nothing "
                                     "was written.";

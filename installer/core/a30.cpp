@@ -544,20 +544,6 @@ std::string ser_digits(const std::vector<uint8_t>& b)
     return std::string(b.begin(), b.begin() + 7);
 }
 
-bool sony_serial(const std::string& s)
-{
-    return s.size() == 14 && s.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789") ==
-                                 std::string::npos &&
-           s.find_first_not_of("0123456789", 7) == std::string::npos;
-}
-
-bool label_tie(const std::string& a, const std::string& b)
-{
-    std::string x = lower(a), y = lower(b);
-    bool fune = x.rfind("fune_", 0) == 0 || y.rfind("fune_", 0) == 0;
-    return x == y || (fune && x.size() >= 4 && y.size() >= 4 && x.substr(x.size() - 4) == y.substr(y.size() - 4));
-}
-
 std::string sum_of(const Sums& sums, const std::string& part)
 {
     for (const auto& s : sums)
@@ -670,17 +656,6 @@ std::string release_heads(const A30Release& r, const ModelSet& s, std::vector<He
     if (out.size() < 4)
         return "the heads entry holds no row";
     return heads_check(out, s);
-}
-
-std::string sony_version(const ModelSet& s)
-{
-    uint64_t top = 0;
-    for (const HeadRow& h : s.heads)
-        if (h.kind == "sony")
-            top = std::max(top, h.seq);
-    char b[24];
-    snprintf(b, sizeof b, "%llu.%02llu", (unsigned long long)(top / 100), (unsigned long long)(top % 100));
-    return b;
 }
 
 bool set_file(const ModelTable& t, std::string name)
@@ -847,11 +822,11 @@ std::string release_parts(const A30Release& r, const ModelSet& s, A30Stage& st)
     return "";
 }
 
-const HeadRow* read_row(const std::vector<HeadRow>& rows, const std::string& kind, const Sums& reads)
+const HeadRow* read_row(const std::vector<HeadRow>& rows, const std::string& kind, const Sums& reads, size_t n = 4)
 {
     for (size_t i = 0; i + 4 <= rows.size(); i += 4) {
         bool all = rows[i].kind == kind;
-        for (size_t k = i; all && k < i + 4; k++)
+        for (size_t k = i; all && k < i + n; k++)
             all = sum_of(reads, rows[k].part + " " + std::to_string(rows[k].length)) == rows[k].sha;
         if (all)
             return &rows[i];
@@ -1166,7 +1141,7 @@ std::vector<A30Known> a30_known(const std::string& data)
             std::istringstream in(l.second);
             std::string word, set;
             in >> word >> set;
-            if (l.first == "serial" && !l.second.empty())
+            if (l.first == "nvp_serial" && l.second != "unread")
                 k.serials.push_back(l.second);
             if (l.first == "model" && word == "ok")
                 k.series = set;
@@ -1188,9 +1163,14 @@ void a30_status(const std::string& data, UnitStatus& st)
     bool a30 = false;
     for (const UptBoard* b : kSonyBoards)
         a30 = a30 || (sony_ships(*b) && st.state.rfind(std::string(b->board) + "-", 0) == 0);
-    auto same = [&](const std::string& x) { return label_tie(x, st.usb_serial); };
+    std::string u = lower(st.usb_serial);
+    auto same = [&](const std::string& d) {
+        bool sony = u.size() == 14 && u.substr(7) == d;
+        bool fune = u.rfind("fune_", 0) == 0 && u.size() >= 4 && d.size() == 7 && u.substr(u.size() - 4) == d.substr(3);
+        return d.size() == 7 && (sony || fune);
+    };
     for (const A30Known& k : a30_known(data)) {
-        bool tie = !st.usb_serial.empty() && std::any_of(k.serials.begin(), k.serials.end(), same);
+        bool tie = std::any_of(k.serials.begin(), k.serials.end(), same);
         if (a30 && k.cut && (tie || st.state == "a30-download"))
             st.state = "a30-broken";
         st.notes.push_back(k.key + ": " +
@@ -1209,23 +1189,19 @@ void Flow::a30_scan()
     }
 }
 
-A30Known Flow::a30_pick(const std::string& serial, const std::string& mode, bool finish,
-                        std::vector<A30Known>& several) const
+A30Known Flow::a30_pick(const std::string& mode, bool finish, std::vector<A30Known>& several) const
 {
     bool restore = mode == "a30-restore";
     std::string key = restore && !io_.folder.empty() ? kA30Prefix + lower(unit_value(io_.folder, "cid")) : "";
     std::vector<const A30Known*> hit;
     for (const A30Known& k : a30_known_) {
-        bool tie = !serial.empty() && std::any_of(k.serials.begin(), k.serials.end(),
-                                                  [&](const std::string& x) { return label_tie(x, serial); });
         bool cut = k.cut && (k.flow == "a30-install" || k.flow == "a30-update");
         bool mine = k.series.empty() || k.series == pick_;
-        bool dark = serial.empty() && (restore || (mode == "a30-install" && cut && finish && mine));
-        if (k.bad.empty() && (tie || dark))
+        if (k.bad.empty() && (restore || (mode == "a30-install" && cut && finish && mine)))
             hit.push_back(&k);
     }
     A30Known k;
-    if (restore && (serial.empty() || hit.size() != 1) && unit_key_ok(key)) {
+    if (restore && unit_key_ok(key)) {
         for (const A30Known& x : a30_known_)
             if (x.key == key && x.bad.empty())
                 return x;
@@ -1291,7 +1267,7 @@ bool Flow::a30_open(Step& w)
     }
     std::string mode = want_ != "install" ? want_ : "a30-install", series = want_ == "install" ? pick_ : "";
     std::vector<A30Known> several;
-    A30Known k = a30_pick("", mode, finish, several);
+    A30Known k = a30_pick(mode, finish, several);
     for (const A30Known& x : several)
         if (io_.ui.ask(&x == &several.back() ? Ask::LastUnit : Ask::Unit, fill(kA30PickUnit, {a30_label(x)}))) {
             k = x;
@@ -1566,10 +1542,7 @@ Flow::Step Flow::a30_step(const Seen& s)
     if (key.empty())
         io_.log.line("a30 emmc cid " + hex(m.emmc().cid, kCidLen) + ", sync emmc cid " +
                      hex(m.emmc().result_ids, sizeof m.emmc().result_ids));
-    bool begun =
-        !key.empty() && a30_expect(key, w) && bind(key, w) && a30_labels(w) && a30_folder(w) && begin(s, "", w);
-    if (begun && serial_.empty())
-        serial_ = j_.kept("serial");
+    bool begun = !key.empty() && a30_expect(key, w) && bind(key, w) && a30_folder(w) && begin(s, "", w);
     bool ran = begun && j_.add("run", run_id_ + " " + unix_text());
     if (ran) {
         note(kA30LetGo);
@@ -1616,23 +1589,6 @@ bool Flow::a30_expect(const std::string& key, Step& w)
     if (e.empty() || e == key || kA30Prefix + e == key)
         return true;
     io_.log.line("the player in download mode is not the one this run expects");
-    w = told(Outcome::Stopped, "other_unit", kA30OtherUnit, state_name());
-    return false;
-}
-
-bool Flow::a30_labels(Step& w)
-{
-    std::string seen = pending_.get("serial");
-    bool any = false;
-    a30_tied_ = false;
-    for (const auto& l : j_.lines())
-        if (l.first == "serial") {
-            any = true;
-            a30_tied_ = a30_tied_ || (!seen.empty() && label_tie(l.second, seen));
-        }
-    if (seen.empty() || !any || a30_tied_)
-        return true;
-    io_.log.line("the serial read before download mode is not one this player's journal holds");
     w = told(Outcome::Stopped, "other_unit", kA30OtherUnit, state_name());
     return false;
 }
@@ -1709,7 +1665,7 @@ Flow::Step Flow::a30_session(Mtk& m)
             return cancelled();
         nap(kSpaceMs);
     }
-    if (install && (a30_ask_ || !asked(pending_, "erase"))) {
+    if (install && !asked(pending_, "erase")) {
         std::string ser = j_.get("nvp_serial"), tail = key_.substr(key_.size() - 4);
         if (!io_.ui.ask(Ask::Erase, fill(kA30EraseAgain, {tail, ser == "unread" ? "not read" : ser})))
             return cancelled();
@@ -1731,18 +1687,23 @@ Flow::Step Flow::a30_session(Mtk& m)
             if (("\n" + list).find("\n" + x.second + " " + x.first + ".img\n") == std::string::npos)
                 io_.log.line("a30 " + x.first + " differs from the set " + prior);
     Sums seen;
-    const char* kind = pending_.get("serial").empty() && pending_.get("series").empty() ? kA30KindHolds
-                                                                                          : kA30KindDiffers;
     const HeadRow* sony = heads_row(set.heads, "sony", set, dir, sums, seen);
     const HeadRow* fune = sony ? nullptr : heads_row(rel, "funeos", set, dir, sums, seen);
     std::string cm4 = install && sony ? cm4_unproven(set, dir, sums, seen, io_.log) : "";
     if (!j_.add("heads", sony ? sony->row : fune ? fune->row : "unknown"))
         return journal_failed();
+    if (!(update ? fune : sony)) {
+        std::string got;
+        for (const char* p : kWriteOrder)
+            got += std::string(got.empty() ? "" : ", ") + p + " " + std::to_string(set.row(p)->size) + " " +
+                   sum_of(sums, p);
+        for (const auto& x : seen)
+            got += ", " + x.first + " " + (x.second.empty() ? "unread" : x.second);
+        io_.log.line("a30 heads match no row: " + got);
+    }
     if (update) {
         if (!j_.add("before", "saved " + sub))
             return journal_failed();
-        if (sony)
-            return stop("other_kind", fill(kind, {"Sony's firmware"}));
         if (!fune)
             return stop("unknown_head", kA30FuneosUnlisted);
         if (fune->seq >= r->seq)
@@ -1765,10 +1726,8 @@ Flow::Step Flow::a30_session(Mtk& m)
             return journal_failed();
         return done("backup_only", fill(kept.empty() ? kA30BackupDone : kA30BackupKept, {held}));
     }
-    if (fune)
-        return stop("other_kind", fill(kind, {"funeOS"}));
     if (!sony)
-        return stop("unknown_head", fill(kA30UnknownSony, {held, sony_version(set)}));
+        return stop("unknown_head", fill(kA30UnknownSony, {held}));
     if (!cm4.empty())
         return stop("cm4", fill(kA30Cm4Unproven, {cm4, held}));
     A30Stage st;
@@ -1879,11 +1838,12 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
     std::istringstream line(j_.get("release"));
     std::string sha, version;
     line >> sha >> version;
+    if (want_ == "install" && !pick_.empty() && pick_ != own->name)
+        return refuse("model", {"differ series " + own->name}, a30_other_series(own->name));
     if (!want.empty() && want != own->name)
         return refuse("model", {"differ series " + own->name},
-                      kind_ != "a30-resume"
-                          ? kA30OtherModel
-                          : a30_cut_words(version, sony_file_words(want)));
+                      kind_ == "a30-resume" ? a30_cut_words(version, sony_file_words(want))
+                                            : std::string(kA30OtherModel));
     const A30Release* r = a30_release(own->name);
     std::string file = sony_file_words(own->name);
     bool needs = kind_ == "a30-install" || kind_ == "a30-update" || kind_ == "a30-resume";
@@ -1896,24 +1856,75 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
         w = told(Outcome::Stopped, "release", fill(kA30NoRelease, {file, io_.ui.release_folder()}), state_name());
         return false;
     }
-    std::string digits = ser_digits(nodes[1].second), serial = pending_.get("serial");
-    bool fresh = !a30_tied_ && sony_serial(serial) && !digits.empty();
-    if (fresh && serial.substr(7) != digits) {
-        for (const auto& n : nodes)
-            io_.log.line(std::string("a30 nvp ") + n.first->name + " " + hex(n.second.data(), n.second.size()));
-        io_.log.line("the nvp serial differs from the serial read before download mode");
-        w = told(Outcome::Stopped, "other_unit", kA30OtherUnit, state_name());
-        return false;
-    }
-    a30_ask_ = !a30_tied_ && !fresh;
+    std::string digits = ser_digits(nodes[1].second);
     a30_set_ = own->name;
     a30_class_ = band->name;
     a30_head_ = std::move(head);
+    if ((kind_ == "a30-install" || kind_ == "a30-backup") && !a30_kind(m, w))
+        return false;
     bool ok = j_.add("layout", "ok " + a30_set_) && j_.add("model", "ok " + a30_set_ + " " + a30_class_) &&
               (j_.has("series") || j_.add("series", a30_set_)) &&
               j_.add("nvp_serial", digits.empty() ? "unread" : digits) &&
               ((kind_ != "a30-install" && kind_ != "a30-update") || j_.has("release") ||
                j_.add("release", r->sha_hex + " " + r->version));
+    if (!ok)
+        w = journal_failed();
+    return ok;
+}
+
+bool Flow::a30_kind(Mtk& m, Step& w)
+{
+    std::string why, last;
+    const ModelSet& set = *model_table(why).set(a30_set_);
+    std::vector<HeadRow> rows = set.heads, rel;
+    const A30Release* r = a30_release(a30_set_);
+    if (r && release_heads(*r, set, rel).empty())
+        rows.insert(rows.end(), rel.begin(), rel.end());
+    A30Stage st;
+    Sums reads;
+    st.words = kA30Reading;
+    for (const char* p : kTwice)
+        st.total += set.row(p)->size;
+    for (const char* p : kTwice) {
+        std::vector<uint64_t> at;
+        for (const HeadRow& h : rows)
+            if (h.part == p)
+                at.push_back(h.length);
+        if (!a30_sums(m, st, p, at, reads, w))
+            return false;
+    }
+    bool held = false;
+    for (const auto& l : j_.lines()) {
+        if (l.first == "flow")
+            last = head_word(l.second);
+        if (l.first == "done")
+            held = last == "a30-install" || last == "a30-update";
+    }
+    const HeadRow* sony = read_row(rows, "sony", reads, 3);
+    const HeadRow* fune = sony ? nullptr : read_row(rows, "funeos", reads, 3);
+    bool ext = false;
+    if (!sony && !fune && !held) {
+        A30Disk disk{m, set.row(kContents)->start, MtkError()};
+        Ext4 x{a30_disk, &disk, model_table(why).size_class(a30_class_)->sectors * kSector};
+        ext = ext_open(x);
+        if (!ext && !disk.err.ok()) {
+            w = a30_read_failed(disk.err, kContents, "internal storage");
+            return false;
+        }
+    }
+    io_.log.line("a30 bootimg, tee1 and tee2 read as " +
+                 (sony ? "Sony's " + sony->row : fune ? "funeOS " + fune->row : std::string("no known row")) +
+                 (held ? "; this player's journal last finished a write of funeOS" : "") +
+                 (ext ? "; its internal storage holds ext4, funeOS's" : ""));
+    if (sony || (!fune && !held && !ext))
+        return true;
+    if (kind_ == "a30-backup") {
+        w = stop("funeos_backup", kA30BackupFuneos);
+        return false;
+    }
+    kind_ = "a30-update";
+    bool ok = j_.add("stop", "update") && j_.start(kind_, run_id_, io_.clock.unix_s()) && j_.merge(pending_) &&
+              j_.add("run", run_id_ + " " + unix_text()) && j_.add("chip", a30_chip_);
     if (!ok)
         w = journal_failed();
     return ok;
@@ -2226,6 +2237,16 @@ std::string Flow::a30_cut_words(const std::string& version, const std::string& f
                 {journal_shown(version), file, io_.ui.release_folder(), io_.ui.restore_sony(false)});
 }
 
+std::string Flow::a30_other_series(const std::string& read) const
+{
+    std::vector<std::string> on = offered();
+    const UptBoard* got = sony_board(read);
+    const UptBoard* want = sony_board(pick_);
+    if (!picked_ || !got || !want || std::find(on.begin(), on.end(), read) == on.end())
+        return fill(kA30NoRelease, {sony_file_words(read), io_.ui.release_folder()});
+    return fill(kA30OtherSeries, {got->label, want->label, upper_first(rerun_word())});
+}
+
 const A30Release* Flow::a30_release(const std::string& series) const
 {
     const UptBoard* b = sony_board(series);
@@ -2252,6 +2273,9 @@ bool Flow::a30_mode(bool wrote, Step& w)
         code = "release_unread";
         why = fill(kA30CutUnread, {io_.ui.restore_sony(false), io_.ui.install_funeos()});
         io_.log.line("the cut flow's release line reads '" + journal_shown(j_.get("release")) + "'");
+    } else if (resume && !pick_.empty() && !series.empty() && series != pick_) {
+        code = "model";
+        why = a30_other_series(series);
     } else if (resume && pending_.has("series") && head_word(pending_.get("release")) != sha &&
                !a30_kept(series, sha)) {
         code = "other_release";

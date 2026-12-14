@@ -363,8 +363,7 @@ private:
     Step a30_step(const Seen& s);
     bool a30_enter(const Seen& s, Mtk& m, Step& w);
     void a30_scan();
-    A30Known a30_pick(const std::string& serial, const std::string& mode, bool finish,
-                      std::vector<A30Known>& several) const;
+    A30Known a30_pick(const std::string& mode, bool finish, std::vector<A30Known>& several) const;
     bool a30_offer();
     bool a30_driver(Step& w);
     FlowResult a30_end(FlowResult r);
@@ -375,10 +374,10 @@ private:
     bool a30_first_set(Step& w);
     Step a30_boot(const Seen& s);
     bool a30_expect(const std::string& key, Step& w);
-    bool a30_labels(Step& w);
     bool a30_folder(Step& w);
     Step a30_session(Mtk& m);
     bool a30_guard(Mtk& m, Step& w, bool check = false);
+    bool a30_kind(Mtk& m, Step& w);
     bool a30_hashes(Mtk& m, std::string& done, Step& w);
     bool a30_logs(Mtk& m, std::string& done, Step& w);
     bool a30_read(Mtk& m, uint64_t at, uint64_t n, const std::string& what, std::vector<uint8_t>& out, Step& w);
@@ -393,6 +392,7 @@ private:
     bool a30_kept(const std::string& series, const std::string& sha);
     const A30Release* a30_release(const std::string& series) const;
     std::string a30_cut_words(const std::string& version, const std::string& file) const;
+    std::string a30_other_series(const std::string& read) const;
     bool a30_mode(bool wrote, Step& w);
     bool a30_confirmed(Step& w);
     bool a30_stage(A30Stage& st, const std::string& sub, const std::string& list, Step& w);
@@ -477,7 +477,6 @@ private:
     A30Release sony_rel_[kSonyCount];
     std::string a30_set_, a30_class_, a30_chip_;
     std::vector<uint8_t> a30_head_;
-    bool a30_tied_ = false, a30_ask_ = false;
     std::vector<A30Known> a30_known_;
     A30Known a30_tie_;
     FlowResult a30_done_;
@@ -495,6 +494,7 @@ private:
     Gate gate_ = Gate::None;
     UnitKind restore_kind_ = UnitKind::None;
     std::string pick_;
+    bool picked_ = false;
     bool bound_ = false, seen_ = false, oem_wait_ = false, end_cleared_ = false, relock_checked_ = false;
     bool r2_refused_ = false, r3_back_ = false, unlock_wait_ = false, other_set_ = false;
     std::vector<std::string> reads_;

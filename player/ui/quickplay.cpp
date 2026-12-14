@@ -590,13 +590,31 @@ void Quickplay::draw_heads(Canvas& c, int view)
     }
 }
 
-bool Quickplay::render_page(Canvas& c, int top)
+QpArt Quickplay::art_rec(int i, int y, int side, int r0, int r1, const Image* img, CoverTile cover, uint32_t gen) const
+{
+    const QpTile& t = tiles_v_[i];
+    uint64_t h = 1469598103934665603ull;
+    auto mix = [&](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
+    for (uint64_t v : {(uint64_t)t.kind, (uint64_t)t.index, (uint64_t)t.album, (uint64_t)t.section, t.svc,
+                       (uint64_t)px(tile_x(i)), (uint64_t)(int64_t)y, (uint64_t)side})
+        mix(v);
+    for (unsigned char ch : t.service)
+        mix(ch);
+    mix(0x100);
+    for (unsigned char ch : t.art)
+        mix(ch);
+    return {i, r0, r1, img ? gen : cover == CoverTile::None ? UINT32_MAX : 0, h};
+}
+
+bool Quickplay::render_page(Canvas& c, int top, std::vector<QpArt>* arts)
 {
     Scope scope(Fit::Kept, "qp");
     int view = -top;
     Rect band = c.clip();
     draw_heads(c, view);
     bool ok = true;
+    if (arts)
+        arts->clear();
     for (int i = 0; !waiting_ && i < count(); i++) {
         int side = std_px(tile_side(i)), x = px(tile_x(i)), y = px64((pos64)tile_top(i)) + view;
         if (y >= band.y1 || y + side <= band.y0)
@@ -608,6 +626,9 @@ bool Quickplay::render_page(Canvas& c, int top)
         tiles_.probe_begin();
         CoverTile cover = art_of(t, side, img, key);
         uint32_t gen = tiles_.probe_end();
+        if (arts)
+            arts->push_back(art_rec(i, y - view, side, std::max(band.y0 - y, 0), std::min(band.y1 - y, side), img,
+                                    cover, gen));
         ok = ok && (img || cover == CoverTile::None);
         if (t.section != kPlayingSection) {
             prof::Scope ps(prof::QpTiles);
@@ -681,6 +702,23 @@ uint64_t Quickplay::page_stamp(int top, int rows) const
         mix(paused_);
     }
     return h ? h : 1;
+}
+
+void Quickplay::page_arts(int top, int rows, std::vector<QpArt>& out) const
+{
+    Scope scope(Fit::Kept, "qp");
+    out.clear();
+    for (int i = 0; !waiting_ && i < count(); i++) {
+        int side = std_px(tile_side(i)), y = px64((pos64)tile_top(i)) - top;
+        if (y >= rows || y + side <= 0)
+            continue;
+        const Image* img = nullptr;
+        uint64_t key = 0;
+        tiles_.probe_begin();
+        CoverTile cover = art_of(tiles_v_[i], side, img, key);
+        uint32_t gen = tiles_.probe_end();
+        out.push_back(art_rec(i, y + top, side, std::max(-y, 0), std::min(rows - y, side), img, cover, gen));
+    }
 }
 
 void Quickplay::page_ask(int top, int rows)

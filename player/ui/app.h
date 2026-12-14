@@ -3611,11 +3611,15 @@ private:
     uint64_t qp_base() const;
     uint32_t qp_page_ver(int p) const;
     uint32_t qp_stand(int p, uint16_t id, uint32_t cur) const;
+    void qp_paint_note(int p, uint32_t ver);
+    int qp_art_match(int p, uint32_t ver) const;
     int qp_page_wants(uint16_t* ids, int cap) const;
     void qp_page_owe(int p);
     void qp_page_tick();
+    void qp_span(int top, int& first, int& last) const;
     void qp_window();
-    int qp_front_pages(int* pages, uint32_t* vers, uint32_t* stands, bool* waits = nullptr) const;
+    int qp_front_pages(int* pages, uint32_t* vers, uint32_t* stands, bool* waits = nullptr, bool art = false,
+                       bool* stale = nullptr) const;
     struct AppSrc : FrameSources {
         const App& app;
         const FrameSources& ops;
@@ -5843,10 +5847,21 @@ private:
     std::vector<uint8_t> qp_owed_;
     uint64_t qp_redo_base_ = 0;
     bool qp_warm_on_ = false;
+    uint64_t qp_heal_key_ = 0;
     struct QpDrawn {
         int page = -1;
         uint32_t ver = 0, stand = 0;
     } qp_drawn_[kQpPageIds];
+    struct QpPaint {
+        int page = -1;
+        uint32_t ver = 0;
+        uint64_t used = 0;
+        std::vector<QpArt> arts;
+    };
+    mutable QpPaint qp_paints_[4 * kQpPageIds];
+    mutable uint64_t qp_paints_use_ = 0;
+    mutable std::vector<QpArt> qp_arts_now_;
+    std::vector<QpArt> qp_arts_band_;
     bool qp_pending_ = false;
     std::vector<Rect> tile_holes_;
     struct TileGlowRec {

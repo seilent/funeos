@@ -37,6 +37,12 @@ struct QpTile {
     std::string service, art;
 };
 
+struct QpArt {
+    int slot = 0, r0 = 0, r1 = 0;
+    uint32_t state = 0;
+    uint64_t tile = 0;
+};
+
 constexpr int kPlayingSection = 3;
 
 struct QpKeys {
@@ -124,8 +130,9 @@ public:
     }
     void render_at(Canvas& c, int64_t now, bool active, bool hide_focus, pos64 off, bool presses, int rows);
     uint64_t stamp(int64_t now, pos64 off, bool presses, int rows);
-    bool render_page(Canvas& c, int top);
+    bool render_page(Canvas& c, int top, std::vector<QpArt>* arts = nullptr);
     uint64_t page_stamp(int top, int rows) const;
+    void page_arts(int top, int rows, std::vector<QpArt>& out) const;
     bool page_owes(int top, int rows);
     void page_ask(int top, int rows);
     int content_rows() const;
@@ -271,6 +278,7 @@ private:
     std::vector<Rect> glow_holes_;
     void free_art(const char* why);
     CoverTile art_of(const QpTile& t, int side, const Image*& img, uint64_t& key) const;
+    QpArt art_rec(int i, int y, int side, int r0, int r1, const Image* img, CoverTile cover, uint32_t gen) const;
     bool holds(int64_t now, bool active, bool hide_focus, pos64 off, int rows) const;
     void look_up(int64_t now, bool active, bool hide_focus, pos64 off, bool presses, int rows);
     void layout();

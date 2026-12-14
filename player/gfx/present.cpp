@@ -656,7 +656,7 @@ bool RotPresenter::burst(Rect m)
         }
         now = clock_now();
     }
-    if (l < 0 || now >= l + kTeEdge) {
+    if (l < 0 || now >= l + kTeEdge || !te_ok_) {
         if (te_pan_ >= 0 && (l < 0 || !te_ok_))
             sync();
         else if (l >= 0)

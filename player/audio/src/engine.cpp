@@ -986,6 +986,19 @@ bool Engine::lpa_ready() const
     return off - s.off_ns <= kLpaWakeJumpNs;
 }
 
+#ifndef FD_LPA_FALLS
+bool Engine::lpa_idle(bool& idle, bool& deep) const
+{
+    idle = deep = false;
+    uint32_t w[16];
+    if (!lpa_words_.load(w))
+        return false;
+    idle = w[0] & 16;
+    deep = w[0] & 32;
+    return true;
+}
+
+#endif
 void Engine::set_eq(EqSet* set, EqOut out)
 {
     free_retired();

@@ -67,8 +67,10 @@ static_assert(!fd::board::kJackDetectMs || (fd::board::kPcmNeedsJack && fd::boar
               "a codec jack detect wait needs the jack gate and a route off value");
 static_assert(!fd::board::kPcmRateMax || fd::board::kPcmRateMax >= 192000, "a PCM ceiling keeps 192 kHz");
 static_assert(!fd::board::kLpaSleep || fd::board::kLpaLong, "a play sleep board plays the long buffer");
+static_assert(!fd::board::kLpaIdleWake || fd::board::kLpaLong, "an idle wake board plays the long buffer");
 #ifdef FD_LPA_FALLS
 static_assert(!fd::board::kPcmDrainState, "the long buffer falls take no drain state");
+static_assert(!fd::board::kLpaIdleWake, "the long buffer falls take no idle wake");
 #endif
 static_assert(fd::board::kPlayerPkg == (*fd::board::kPlayerFile != '\0'), "a package board names its package file");
 static_assert(!fd::board::kQpPanelScroll || fd::board::kBackend == fd::board::BackendKind::Gl,

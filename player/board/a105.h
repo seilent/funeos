@@ -171,6 +171,7 @@ constexpr int kRunAheadMs = 1000;
 constexpr int kJackDetectMs = 2500;
 constexpr bool kLpaSleep = true;
 constexpr bool kLpaLong = true;
+constexpr bool kLpaIdleWake = false;
 #define FD_LPA_FALLS 1
 constexpr bool kBtRidesSleep = true;
 constexpr const char* kBtUart = "ttymxc0";

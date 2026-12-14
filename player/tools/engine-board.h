@@ -24,6 +24,7 @@ constexpr uint32_t kLpaRingBytes = 0, kLpaPeriodBytes = 0, kLpaRingMinBytes = 0;
 constexpr bool kPcmDrainState = false;
 constexpr bool kLpaSleep = false;
 constexpr bool kLpaLong = false;
+constexpr bool kLpaIdleWake = false;
 constexpr MemBudget kMem{GateMode::Total, 24576, 0, false, 1572864, 1048576, 262144, 4, 0, 1048576, 262144, 0, 3937428,
                          791700, 56972};
 constexpr MemPlay kMemPlay{10784, 2800};

@@ -157,6 +157,7 @@ constexpr int kRunAheadMs = 0;
 constexpr int kJackDetectMs = 0;
 constexpr bool kLpaSleep = false;
 constexpr bool kLpaLong = false;
+constexpr bool kLpaIdleWake = false;
 constexpr bool kBtRidesSleep = false;
 constexpr const char* kBtUart = "";
 constexpr std::array<const char*, 0> kWakeIrqRtc{};

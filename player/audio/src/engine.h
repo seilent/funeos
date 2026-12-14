@@ -495,6 +495,9 @@ public:
     bool long_buffer() const { return lpa_on_.load(); }
     bool lpa_sample(LpaSample& s) const;
     bool lpa_ready() const;
+#ifndef FD_LPA_FALLS
+    bool lpa_idle(bool& idle, bool& deep) const;
+#endif
     static void set_boot_clock(int64_t (*fn)(clockid_t)) { clock_fn_ = fn; }
     static int64_t clock_ns(clockid_t id);
     void hold();
@@ -759,6 +762,10 @@ private:
     std::atomic<uint32_t> long_epoch_{0};
     std::atomic<bool> lpa_on_{false};
     SeqWords<16> lpa_words_;
+#ifndef FD_LPA_FALLS
+    bool lpa_idle_ = false;
+    void lpa_idle_set(bool on);
+#endif
 #ifdef FD_LPA_FALLS
     SeqWords<7> rb_words_;
 #else

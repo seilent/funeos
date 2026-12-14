@@ -166,6 +166,7 @@ trait kWakeIrqBt {"30860000.serial","wobt_irq"}
 trait kWakeIrqKey {"30370000.snvs:snvs-powerkey"}
 trait kSleepWithRoute 0
 trait kLpaLong 1
+trait kLpaIdleWake 0
 trait kLpaBufferMs 20000
 trait kLpaRingBytes 0
 trait kLpaPeriodBytes 0

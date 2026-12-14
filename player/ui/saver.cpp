@@ -145,13 +145,6 @@ int pair_kind(int x, int z, bool tile)
 
 bool blank_cp(uint32_t c) { return c == ' ' || c == '\t' || c == 0x3000; }
 
-bool mark_cp(uint32_t c)
-{
-    return (c >= 0x300 && c <= 0x36F) || (c >= 0x1AB0 && c <= 0x1AFF) || (c >= 0x1DC0 && c <= 0x1DFF) ||
-           (c >= 0x20D0 && c <= 0x20FF) || (c >= 0xFE00 && c <= 0xFE0F) || (c >= 0xFE20 && c <= 0xFE2F) ||
-           c == 0x200D || c == 0x3099 || c == 0x309A || (c >= 0xE0100 && c <= 0xE01EF);
-}
-
 bool comb_cp(uint32_t c)
 {
     return mark_cp(c) && c != 0x200D && c != 0x3099 && c != 0x309A && !(c >= 0x20DD && c <= 0x20E4) &&
@@ -213,7 +206,7 @@ bool lead_cp(uint32_t c)
            (c >= 0x3008 && c <= 0x3011) || c == 0xFF08 || c == 0xFF09 || c == 0x266A;
 }
 
-uint32_t cluster_end(const std::string& s, uint32_t b)
+uint32_t cluster_end(std::string_view s, uint32_t b)
 {
     const char *p = s.data() + b, *e = s.data() + s.size();
     if (p >= e)
@@ -621,6 +614,8 @@ uint32_t mv_cut(std::string_view s, bool words, bool split = false, uint32_t fro
     uint32_t prev = 0, back = 0;
     for (const char *p = s.data(), *e = p + s.size(); p < e;) {
         uint32_t b = (uint32_t)(p - s.data()), c = utf8_next(p, e);
+        if (mark_cp(c))
+            continue;
         int64_t d = std::abs((int64_t)b * 2 - (int64_t)s.size());
         if (b > 0 && !blank_cp(c)) {
             if (d < near) {
@@ -9515,8 +9510,10 @@ Saver::MvPlan Saver::mv_plan(const Words& w, const std::vector<int32_t>& wide64,
     auto glyphs = [&](int k) {
         int c = 0;
         std::string_view t = w.line(k);
-        for (const char *q = t.data(), *e = q + t.size(); q < e;)
-            c += !blank_cp(utf8_next(q, e));
+        for (const char *q = t.data(), *e = q + t.size(); q < e;) {
+            uint32_t cp = utf8_next(q, e);
+            c += !blank_cp(cp) && !mark_cp(cp);
+        }
         return c;
     };
     std::vector<char> up((size_t)m, 0);
@@ -9675,8 +9672,8 @@ Saver::MvPlan Saver::mv_plan(const Words& w, const std::vector<int32_t>& wide64,
         std::string_view t = w.line(l.main);
         bytes.clear();
         for (const char *c = t.data(), *e = c + t.size(); c < e;) {
-            uint32_t b = (uint32_t)(c - t.data());
-            if (!blank_cp(utf8_next(c, e)))
+            uint32_t b = (uint32_t)(c - t.data()), cp = utf8_next(c, e);
+            if (!blank_cp(cp) && !mark_cp(cp))
                 bytes.push_back(b);
         }
         mv_stagger(mv_text(w, l.main), l, bytes, p.dense, at, p.median);
@@ -9688,8 +9685,8 @@ Saver::MvPlan Saver::mv_plan(const Words& w, const std::vector<int32_t>& wide64,
         if (!sb.text.empty()) {
             bytes.clear();
             for (const char *c = sb.text.data(), *e = c + sb.text.size(); c < e;) {
-                uint32_t b = (uint32_t)(c - sb.text.data());
-                if (!blank_cp(utf8_next(c, e)))
+                uint32_t b = (uint32_t)(c - sb.text.data()), cp = utf8_next(c, e);
+                if (!blank_cp(cp) && !mark_cp(cp))
                     bytes.push_back(b);
             }
             mv_stagger(sb, l, bytes, p.dense, at, p.median);
@@ -12225,6 +12222,8 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
                 }
                 if (b == b0)
                     next = (uint32_t)(p - s.data());
+                if (mark_cp(c))
+                    continue;
                 back = prev;
                 prev = c;
             }
@@ -12455,18 +12454,19 @@ int Saver::mv_tall(const MvLook& look, const MvLine& l, const Words& w, int32_t 
         std::string_view rest = stripped(t);
         bool head = false;
         for (const char *q = t.data(), *e = q + t.size(), *c = q; c < e;) {
+            const char* b = c;
             uint32_t cp = utf8_next(c, e);
             if (!letter_cp(cp) || (cp >= 0x2190 && cp <= 0x2BFF) || (cp >= 0x1F000 && cp <= 0x1FAFF))
                 continue;
             if (cjk_cp(cp) && !(cp >= 0xFF10 && cp <= 0xFF5A)) {
                 head = true;
-                rest = stripped(t.substr((size_t)(c - q)));
+                rest = stripped(t.substr(cluster_end(t, (uint32_t)(b - q))));
             }
             break;
         }
         int units = 0;
-        for (const char *q = rest.data(), *e = q + rest.size(); q < e; units++)
-            utf8_next(q, e);
+        for (uint32_t b = 0; b < rest.size(); b = cluster_end(rest, b))
+            units++;
         int es = mv_px(tok::mvSub, kOne), el = mv_px(lay->lead, kOne),
             step = std::max(1, es + fx_round(fx_mul(lay->pitch ? lay->pitch - kOne : tok::mvVertTrack, fx_int(es)))),
             top = head ? el + fx_round(fx_mul(lay->lead_gap, fx_int(el))) : 0;
@@ -13392,8 +13392,9 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             if (!letter_cp(cp) || (cp >= 0x2190 && cp <= 0x2BFF) || (cp >= 0x1F000 && cp <= 0x1FAFF))
                 continue;
             if (cjk_cp(cp) && !(cp >= 0xFF10 && cp <= 0xFF5A)) {
-                head = main.substr((size_t)(b - p0), (size_t)(c - b));
-                rest = stripped(main.substr((size_t)(c - p0)));
+                size_t he = cluster_end(main, (uint32_t)(b - p0));
+                head = main.substr((size_t)(b - p0), he - (size_t)(b - p0));
+                rest = stripped(main.substr(he));
                 ls.px = mv_px(lay->lead, zf);
                 lv = fonts_.vertical(ls, head, 0, pitch_of(ls.px) * 64);
                 top = ((lv.height64 + 63) >> 6) + fx_round(fx_mul(lay->lead_gap, fx_int(ls.px)));
@@ -13580,8 +13581,10 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     bool twin_ruby = l.pair > phrase && mv_plan_->lines[(size_t)l.pair].ruby >= 0;
     bool tracked = (lay->pitch ? lay->pitch - kOne : tok::mvVertTrack) >= 0;
     int cjks = 0;
-    for (const char *c = rest.data(), *e = c + rest.size(); a.r0 && c < e;)
-        cjks += cjk_cp(utf8_next(c, e));
+    for (const char *c = rest.data(), *e = c + rest.size(); a.r0 && c < e;) {
+        uint32_t cp = utf8_next(c, e);
+        cjks += cjk_cp(cp) && !mark_cp(cp);
+    }
     bool fitted = false, in_win = wk == 1 || (wk >= 2 && lay->win_dy) || a.wz > 0,
          alone = a.wz > 0 && lay->parts > 1 && !lay->stack;
     for (uint8_t j = 0; alone && j < lay->parts; j++)
@@ -13811,7 +13814,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             uint32_t cp = utf8_next(c, e0);
             if (!letter_cp(cp))
                 continue;
-            size_t end = cjk_cp(cp) ? (size_t)(c - p0) : main.find(' ', (size_t)(b - p0));
+            size_t end = cjk_cp(cp) ? (size_t)cluster_end(main, (uint32_t)(b - p0)) : main.find(' ', (size_t)(b - p0));
             if (end != std::string_view::npos) {
                 hs.px = mv_px(lay->lead, zf);
                 head_at = (size_t)(b - p0);
@@ -14370,7 +14373,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                 x0 = (r.id - first) * fx_round(fx_mul(lay->indent, fx_int(st.px)));
             if (int kx = lay->part[std::min<int>(l.part, lay->parts - 1)].anchor % 3; lay->flush && !hw && kx != kMvMid)
                 x0 = kx == kMvLeft ? 0 : wide - (r.row->run.width64 + 63) / 64 + less[i];
-            int zig = r.part ? 0 : fx_round(fx_mul(lay->zig, fx_int(r.st->px))) / 2, zn = 0;
+            int zig = r.part ? 0 : fx_round(fx_mul(lay->zig, fx_int(r.st->px))) / 2, zn = 0, zo = 0;
             for (size_t gi = 0; gi < r.row->run.g.size(); gi++) {
                 const GlyphRun::G& q = r.row->run.g[gi];
                 TextStyle ts = *r.st;
@@ -14387,8 +14390,12 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                 if (zig) {
                     const char *z1 = body.data() + body.size(),
                                *z0 = body.data() + std::min<size_t>(r.row->b + q.byte, body.size());
-                    if (z0 < z1 && cjk_cp(utf8_next(z0, z1)))
-                        oy += zn++ & 1 ? zig : -zig;
+                    if (gi > 0 && q.byte == r.row->run.g[gi - 1].byte)
+                        oy += zo;
+                    else if (z0 < z1 && cjk_cp(utf8_next(z0, z1)))
+                        oy += zo = zn++ & 1 ? zig : -zig;
+                    else
+                        zo = 0;
                 }
                 put(ts, q.face, 0, q.gid, (r.part ? 0 : at) + r.row->b + q.byte, ox, oy,
                     Rect{ox + b.x0, oy + b.y0, ox + b.x1, oy + b.y1}, r.id, r.part);
@@ -14612,6 +14619,8 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         return c < t.data() + t.size() && cjk_cp(utf8_next(c, t.data() + t.size()));
     };
     auto joined = [&](const MvGlyph& a, const MvGlyph& b) {
+        if (a.run == b.run && a.part == b.part && a.byte == b.byte)
+            return true;
         if (a.run != b.run || a.part != b.part || cjk_at(a) || cjk_at(b))
             return false;
         std::string_view t = text_of(a);

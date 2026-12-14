@@ -165,6 +165,13 @@ std::string mv_chorus_key(std::string_view norm)
     return k;
 }
 
+bool mark_cp(uint32_t c)
+{
+    return (c >= 0x300 && c <= 0x36F) || (c >= 0x1AB0 && c <= 0x1AFF) || (c >= 0x1DC0 && c <= 0x1DFF) ||
+           (c >= 0x20D0 && c <= 0x20FF) || (c >= 0xFE00 && c <= 0xFE0F) || (c >= 0xFE20 && c <= 0xFE2F) ||
+           c == 0x200D || c == 0x3099 || c == 0x309A || (c >= 0xE0100 && c <= 0xE01EF);
+}
+
 int mv_units(std::string_view s)
 {
     auto latin = [](uint32_t c) {
@@ -180,6 +187,8 @@ int mv_units(std::string_view s)
     bool word = false, prev = false;
     for (const char *c = s.data(), *e = c + s.size(); c < e;) {
         uint32_t cp = utf8_next(c, e);
+        if (mark_cp(cp))
+            continue;
         if (latin(cp) || (cp == '\'' && word)) {
             if (cp != '\'') {
                 bool v = vowel(cp);

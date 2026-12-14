@@ -419,6 +419,7 @@ struct MvRoleLine {
 };
 
 std::string mv_chorus_key(std::string_view norm);
+bool mark_cp(uint32_t c);
 int mv_units(std::string_view s);
 std::vector<std::vector<int>> mv_roles(std::vector<MvRoleLine>& lines, const MvLook& k);
 

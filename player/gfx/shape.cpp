@@ -667,8 +667,11 @@ VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64,
     };
     std::vector<Unit> units;
     auto unit = [&](size_t g0, size_t i, size_t j, int len, bool space) {
+        size_t last = j - 1;
+        while (last > i && bidi_mark(cp[last]))
+            last--;
         units.push_back(
-            {g0, v.g.size(), at[i], at[j], cp[i], cp[j - 1], len, script_of(cp[i]), script_of(cp[j - 1]), space});
+            {g0, v.g.size(), at[i], at[j], cp[i], cp[last], len, script_of(cp[i]), script_of(cp[last]), space});
     };
     auto upright = [&](int fi, uint32_t gid, uint32_t byte) {
         Face& f = face(fi);
@@ -836,6 +839,13 @@ VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64,
                     uint32_t gid = gi[t].codepoint;
                     bool alt = gid != (uint32_t)gids[c - i];
                     len = std::max(len, orient(cp[c]) == kUpOrTurn && !alt ? mark(f, gid, b) : upright(f, gid, b));
+                    if (t > q && v.g[g].angle == 0 && v.g.back().angle == 0) {
+                        Face& ff = face(f);
+                        int fu = upem_at(ff, px), ba = 0, ma = 0, lsb = 0;
+                        stbtt_GetGlyphHMetrics(ff.info, (int)v.g[g].gid, &ba, &lsb);
+                        stbtt_GetGlyphHMetrics(ff.info, (int)gid, &ma, &lsb);
+                        v.g.back().x64 = v.g[g].x64 + scale64(ba, px, fu) - scale64(ma, px, fu);
+                    }
                 }
                 unit(g, c, ce, len, false);
                 q = r;

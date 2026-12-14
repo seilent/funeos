@@ -1,11 +1,15 @@
 #pragma once
 #include <atomic>
 #include <condition_variable>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
 #include <functional>
 #include <linux/fb.h>
 #include <mutex>
 #include <pthread.h>
 #include <string>
+#include <unistd.h>
 #include <vector>
 
 #include "canvas.h"
@@ -23,8 +27,6 @@
 struct drm_event_vblank;
 #endif
 #ifdef FD_GL
-#include <unistd.h>
-
 #include "glclient.h"
 #include "gpudev.h"
 #include "gpuslot.h"
@@ -37,6 +39,29 @@ enum class Pace { None, Kick, Wait, Te };
 constexpr uint16_t kPoison = 0xF81F;
 
 using FbIoctl = int (*)(int fd, unsigned long req, void* arg);
+
+inline long irq_count(const char* text, const char* name)
+{
+    const char* p = strstr(text, name);
+    if (!p)
+        return -1;
+    while (p > text && p[-1] != '\n')
+        p--;
+    p = strchr(p, ':');
+    return p ? strtol(p + 1, nullptr, 10) : -1;
+}
+
+inline long irq_read(int& fd, const char* name)
+{
+    if (fd < 0)
+        fd = open("/proc/interrupts", O_RDONLY | O_CLOEXEC);
+    char buf[4096];
+    ssize_t r = fd < 0 ? -1 : pread(fd, buf, sizeof buf - 1, 0);
+    if (r <= 0)
+        return -1;
+    buf[r] = 0;
+    return irq_count(buf, name);
+}
 
 uint16_t rgb565(uint32_t rgb);
 
@@ -193,6 +218,8 @@ private:
     int64_t te_pan_margin_ = 0;
     int64_t te_sync_l_ = -1;
     int64_t te_sample_at_ = -1;
+    long te_irq_ = -1;
+    int irq_fd_ = -1;
     mutable bool te_now_ = false;
     int64_t spin_at_ = -1;
     int acq_polls_ = 0;

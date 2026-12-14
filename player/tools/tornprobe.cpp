@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "../gfx/canvas.h"
+#include "../gfx/present.h"
 
 namespace {
 
@@ -100,17 +101,6 @@ int pan() { return ioctl(fb, FBIOPAN_DISPLAY, &var); }
 
 uint32_t* row(int r) { return map + (size_t)r * kCols; }
 
-long irq_field(const char* buf, const char* name)
-{
-    const char* p = strstr(buf, name);
-    if (!p)
-        return -1;
-    while (p > buf && p[-1] != '\n')
-        p--;
-    p = strchr(p, ':');
-    return p ? strtol(p + 1, nullptr, 10) : -1;
-}
-
 bool irqs(long& lcdc, long& te)
 {
     char buf[4096];
@@ -118,8 +108,8 @@ bool irqs(long& lcdc, long& te)
     if (n <= 0)
         return false;
     buf[n] = 0;
-    lcdc = irq_field(buf, "lcdc-1");
-    te = irq_field(buf, "slcd_vsync");
+    lcdc = fd::irq_count(buf, "lcdc-1");
+    te = fd::irq_count(buf, "slcd_vsync");
     return lcdc >= 0 && te >= 0;
 }
 

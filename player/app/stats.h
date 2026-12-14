@@ -903,23 +903,8 @@ struct Stats {
 
     bool lcdc(long& n)
     {
-        if (irq_fd < 0)
-            irq_fd = open("/proc/interrupts", O_RDONLY | O_CLOEXEC);
-        char buf[4096];
-        ssize_t r = irq_fd < 0 ? -1 : pread(irq_fd, buf, sizeof buf - 1, 0);
-        if (r <= 0)
-            return false;
-        buf[r] = 0;
-        const char* p = strstr(buf, board::kernel().panel_irq);
-        if (!p)
-            return false;
-        while (p > buf && p[-1] != '\n')
-            p--;
-        p = strchr(p, ':');
-        if (!p)
-            return false;
-        n = strtol(p + 1, nullptr, 10);
-        return true;
+        n = irq_read(irq_fd, board::kernel().panel_irq);
+        return n >= 0;
     }
 
     void close_seg(long l, uint32_t pans)

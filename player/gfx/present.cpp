@@ -102,6 +102,8 @@ int64_t others_ns() { return prof::clock_ns(CLOCK_PROCESS_CPUTIME_ID) - cpu_ns()
 RotPresenter::~RotPresenter()
 {
     stop();
+    if (irq_fd_ >= 0)
+        ::close(irq_fd_);
     if (!own_)
         return;
     if (map_)
@@ -326,6 +328,7 @@ void RotPresenter::pan()
         return;
     te_pan_ = te_last_pan_;
     te_pan_margin_ = te_l_ >= 0 ? cutoff(due(te_pan_)) - te_pan_ : 0;
+    te_irq_ = amb(te_pan_) ? irq_read(irq_fd_, board::kernel().panel_irq) : -1;
     if (te_sync_l_ >= 0 && te_l_ >= 0 && due(te_pan_) > te_sync_l_ + te_t_ + kTeEdge)
         pf_.late = true;
     te_sync_l_ = -1;
@@ -476,7 +479,13 @@ int RotPresenter::probe(int64_t l)
     }
     if (spin() >= kSampleNs)
         return te_sync_l_ >= te_pan_ + kTeDMin - kTeEdge ? 1 : -1;
-    return spin_at_ <= l - slack() - kTeEdge ? 0 : -1;
+    if (spin_at_ <= l - slack() - kTeEdge)
+        return 0;
+    if (te_irq_ < 0 || irq_read(irq_fd_, board::kernel().panel_irq) <= te_irq_)
+        return -1;
+    if (spin() >= kSampleNs)
+        return te_sync_l_ >= te_pan_ + kTeDMin - kTeEdge ? 1 : -1;
+    return 2;
 }
 
 void RotPresenter::note_work()

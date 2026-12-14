@@ -46,7 +46,8 @@ mkdir -p "$a"
 rm -f "$a/report.txt" "$a/xImage"
 [[ $dev != initramfs || -f $a/initramfs/initramfs.cpio ]] || { echo "kernel: no initramfs in $a/initramfs" >&2; exit 1; }
 
-stamp=$(cd "$k/patches" && sha256sum "${patches[@]}" | sha256sum | cut -c1-64)
+pf=(-p1 -s -F0 -N --batch --no-backup-if-mismatch)
+stamp=$(cd "$k/patches" && { echo "patch ${pf[*]}"; sha256sum "${patches[@]}"; } | sha256sum | cut -c1-64)
 fresh=incremental
 if [[ $(cat "$src/.funeos-patches" 2> /dev/null) != "$stamp" ]]; then
     fresh=fresh
@@ -64,7 +65,7 @@ if [[ $fresh == fresh ]]; then
     printf '+\n' > .scmversion
     for p in "${patches[@]}"; do
         echo "kernel: patch $p"
-        patch -p1 -s < "$k/patches/$p"
+        patch "${pf[@]}" < "$k/patches/$p"
     done
     echo "$stamp" > .funeos-patches
 fi

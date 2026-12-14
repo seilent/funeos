@@ -6069,6 +6069,7 @@ private:
     void rest_bind(PageId id, size_t depth, uint64_t key);
     void rest_arrive(PageId id, int64_t now);
     bool rest_bound() const;
+    bool rest_logged(uint32_t from, uint32_t to) const;
     void rest_art(PageId id);
     ArtCells* page_art(PageId id);
     bool rest_owns(PageId id) const;

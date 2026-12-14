@@ -49801,12 +49801,14 @@ void App::rest_bump(Rect r, Rect also, bool list)
     Rect span = parts[0].unite(parts[1]);
     bool whole = span.x0 <= 0 && span.y0 <= 0 && span.x1 >= kScreen.x1 && span.y1 >= kScreen.y1;
     bool keep = !whole && rest_bound() && rest_shown_ == rest_ver_ && backend_.rest_keep(kRestPage, rest_ver_);
+    bool carry = !whole && rest_prev_ && rest_shown_ == rest_prev_ && backend_.rest_keep(kRestPage, rest_prev_);
     rest_log_.add(rest_ver_, rest_ver_ + 1, parts, n);
     rest_ver_++;
-    rest_prev_ = 0;
     if (keep) {
         rest_prev_ = rest_shown_;
         rest_prev_look_ = rest_look_;
+    } else if (!carry) {
+        rest_prev_ = 0;
     }
     rest_at_ = now_;
     rest_look_.ring = rest_ring(rest_id_);
@@ -50029,7 +50031,7 @@ void App::list_settle(bool same, int64_t now)
     rest_bump(kScreen, {}, std::exchange(list_owe_, false) || rest_look_ != at);
     if (same && list_cpu_) {
         rest_shown_ = rest_ver_;
-    } else if (same && shown + 1 == rest_ver_) {
+    } else if (same && (shown + 1 == rest_ver_ || backend_.rest_keep(kRestPage, shown))) {
         rest_prev_ = shown;
         rest_prev_look_ = list_look_;
     }
@@ -50080,6 +50082,12 @@ bool App::rest_bound() const
     if (rest_arrive_ && move_.live())
         return true;
     return phase_ == Phase::Page && !stack_.empty() && top() == rest_id_ && stack_.size() == rest_depth_;
+}
+
+bool App::rest_logged(uint32_t from, uint32_t to) const
+{
+    Rect r;
+    return from + 1 == to || rest_log_.span(from, to, r);
 }
 
 bool App::RestSrc::strip(uint16_t id, int row, uint32_t& rgb, int& a) const
@@ -50169,7 +50177,7 @@ Painted App::RestSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
     if (id != kRestPage || !extent(id, e) || ox || a < 256)
         return Painted::Gone;
     bool prev = v != e.version;
-    if (prev && (!p.rest_prev_ || v != p.rest_prev_ || v + 1 != e.version))
+    if (prev && (!p.rest_prev_ || v != p.rest_prev_ || !p.rest_logged(v, e.version)))
         return Painted::Gone;
     PageId pg = p.rest_id_;
     ListView* hv = pg == PageId::Settings ? nullptr : p.list_view(pg);
@@ -50513,7 +50521,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     bool change = rest_change(id, now);
     if (change)
         rest_bump(rest_take(id, now));
-    bool owned = rest_prev_ && rest_shown_ == rest_prev_ && rest_ver_ == rest_prev_ + 1;
+    bool owned = rest_prev_ && rest_shown_ == rest_prev_ && rest_logged(rest_prev_, rest_ver_);
     bool swap = owned && backend_.layer_whole(kRestPage, rest_ver_), toast = rest_toast(now);
     if (!(fade && fade->fading(now)) && !rest_due_ && !page_full_ && !change && !toast && !press && !swap &&
         rest_shown_ == rest_ver_)
@@ -52001,7 +52009,7 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
     bool stepped = stamp != list_step_stamp_;
     if (run) {
         list_run_ = true;
-        bool owned = rest_prev_ && rest_shown_ == rest_prev_ && rest_ver_ == rest_prev_ + 1;
+        bool owned = rest_prev_ && rest_shown_ == rest_prev_ && rest_logged(rest_prev_, rest_ver_);
         list_rest_ver_ = backend_.layer_whole(kRestPage, rest_ver_)             ? rest_ver_
                          : owned && backend_.layer_whole(kRestPage, rest_prev_) ? rest_prev_
                                                                                 : rest_ver_;

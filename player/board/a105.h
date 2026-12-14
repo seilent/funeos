@@ -170,6 +170,7 @@ constexpr bool kPcmNeedsJack = true;
 constexpr int kRunAheadMs = 1000;
 constexpr int kJackDetectMs = 2500;
 constexpr bool kLpaSleep = true;
+constexpr bool kLpaLong = true;
 constexpr bool kBtRidesSleep = true;
 constexpr const char* kBtUart = "ttymxc0";
 constexpr std::array<const char*, 1> kWakeIrqRtc{"rtc alarm"};

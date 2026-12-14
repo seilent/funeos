@@ -1334,11 +1334,11 @@ void Engine::output_loop()
     };
 
     auto want_long = [&]() {
-        return fd::board::kLpaSleep && long_want_.load(std::memory_order_relaxed) &&
+        return fd::board::kLpaLong && long_want_.load(std::memory_order_relaxed) &&
                long_epoch_.load(std::memory_order_relaxed) != fail_epoch;
     };
     auto can_long = [&](const PcmFormat& f) {
-        return fd::board::kLpaSleep && !(f.pad & (kLiveFlag | kDopFlag)) && sink_->lpa() && sink_->native_rate(f);
+        return fd::board::kLpaLong && !(f.pad & (kLiveFlag | kDopFlag)) && sink_->lpa() && sink_->native_rate(f);
     };
     auto lp_allowed = [&](const PcmFormat& f) {
         return can_long(f) && short_epoch != long_epoch_.load(std::memory_order_relaxed);
@@ -1446,7 +1446,7 @@ void Engine::output_loop()
     auto lp_room = [&]() { return lp_space(lp_target()); };
 
     auto lp_publish = [&]() {
-        if constexpr (!fd::board::kLpaSleep)
+        if constexpr (!fd::board::kLpaLong)
             return;
         bool on = open && lng;
         bool ramp = mixer_ && vol_target >= 0 && vol_cur != vol_target;
@@ -1559,7 +1559,7 @@ void Engine::output_loop()
             dl_check();
         }
         if (ts.tv_sec || ts.tv_nsec) {
-            int64_t wn = Engine::clock_ns(fd::board::kLpaSleep ? CLOCK_BOOTTIME : CLOCK_MONOTONIC);
+            int64_t wn = Engine::clock_ns(fd::board::kLpaLong ? CLOCK_BOOTTIME : CLOCK_MONOTONIC);
             timespec wall{time_t(wn / 1000000000), long(wn % 1000000000)};
             if (!anchored && written >= uint64_t(lng ? lp_shallow : info.buffer) * 4 && hw > 0) {
                 anchored = true;
@@ -1592,7 +1592,7 @@ void Engine::output_loop()
 
     auto lp_wait = [&](bool on_fd, bool on_change) {
         sink_open_ = open;
-        if constexpr (fd::board::kLpaSleep)
+        if constexpr (fd::board::kLpaLong)
             lpa_on_.store(open && lng, std::memory_order_relaxed);
         lp_publish();
         bool deep = want_long();
@@ -2251,7 +2251,7 @@ void Engine::output_loop()
         owed = dl_skip = 0;
         open = false;
         lng = false;
-        if constexpr (fd::board::kLpaSleep)
+        if constexpr (fd::board::kLpaLong)
             lpa_on_.store(false, std::memory_order_relaxed);
         lp_publish();
         if (ph)
@@ -4147,7 +4147,7 @@ void Engine::output_loop()
     }
     while (!quit_) {
         sink_open_ = open;
-        if constexpr (fd::board::kLpaSleep)
+        if constexpr (fd::board::kLpaLong)
             lpa_on_.store(open && lng, std::memory_order_relaxed);
         if (stuck && open) {
             bool gone = jack_gone();

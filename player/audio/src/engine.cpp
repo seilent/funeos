@@ -945,7 +945,7 @@ void Engine::set_refill_batch(bool screen_off)
 
 void Engine::set_long_buffer(bool on)
 {
-    if (!fd::board::kLpaSleep)
+    if (!fd::board::kLpaLong)
         return;
     if (on)
         long_epoch_.fetch_add(1);
@@ -2034,7 +2034,7 @@ void Engine::decode_loop()
         if (!stalled) {
             if (ring_.used_bytes() && ring_ms() >= kStallMarkMs)
                 return;
-            if (fd::board::kLpaSleep && ring_ms() + lpa_ms() >= kStallMarkMs)
+            if (fd::board::kLpaLong && ring_ms() + lpa_ms() >= kStallMarkMs)
                 return;
             if (fresh) {
                 if (!gap_end && !in_rec)

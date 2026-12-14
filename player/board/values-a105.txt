@@ -165,6 +165,7 @@ trait kWakeIrqRtc {"rtc alarm"}
 trait kWakeIrqBt {"30860000.serial","wobt_irq"}
 trait kWakeIrqKey {"30370000.snvs:snvs-powerkey"}
 trait kSleepWithRoute 0
+trait kLpaLong 1
 trait kLpaBufferMs 20000
 trait kLpaPeriodMs 23
 trait kLpaWakeMarginMs 4000

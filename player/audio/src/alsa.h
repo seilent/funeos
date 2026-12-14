@@ -49,7 +49,7 @@ public:
     uint32_t xruns() const override { return xruns_; }
     bool lpa() const override
     {
-        return fd::board::kLpaSleep && internal_ != 0 && device_ == fd::board::kPcmDevice;
+        return fd::board::kLpaLong && internal_ != 0 && device_ == fd::board::kPcmDevice;
     }
     bool codec_paths() const override { return pcm_ && internal_ > 0; }
     bool own_dac() const override { return true; }

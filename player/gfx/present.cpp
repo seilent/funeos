@@ -548,11 +548,14 @@ void RotPresenter::sync()
         clock_sleep(d - kTeLead);
         wait_ns_ += clock_now() - t0;
     }
-    bool past = d >= 0 && clock_now() >= d;
+    int64_t first = -1;
     for (;;) {
         int64_t s = spin();
+        if (first < 0)
+            first = spin_at_;
         if (s >= kSampleNs)
             break;
+        bool past = d >= 0 && first >= d - kSampleNs;
         now = clock_now();
         if (d >= 0 && now >= d + kTeEdge) {
             pf_.missed = true;

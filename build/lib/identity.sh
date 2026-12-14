@@ -5,6 +5,7 @@ release_keys() {
     compgen -G "$repo/build/sign/fw-keys/*.pub" > /dev/null || die "release version (seq $(cat "$1/seq")) with no build/sign/fw-keys key"
     local bins=("$1/$arch/funeos" "$1/$arch/funeos-fwsig")
     [[ " ${tools[*]} " == *" funeos-plslot "* ]] && bins+=("$1/$arch/funeos-plslot")
+    [[ " ${tools[*]} " == *" funeos-writer "* ]] && bins+=("$1/$arch/funeos-writer")
     python3 "$repo/player/sig/keys.py" --absent "$repo/build/sign" "${bins[@]}" ||
         die "release version (seq $(cat "$1/seq")) with a test key in ${bins[*]##*/}"
 }

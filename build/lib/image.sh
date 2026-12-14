@@ -1406,8 +1406,8 @@ class_guard() {
         [[ -f $m ]] || die "no $m, run BOARD=$b ${rdir#"$repo"/}/fw.sh all"
         s=$(awk '$1 == "./etc/funeos/seq" && $2 == "f" {print $5}' "$m")
         [[ -n $s && -f $s && $(cat "$s") == 0 ]] || continue
-        mapfile -t bins < <(awk '$1 ~ /^\.\/usr\/bin\/funeos(-fwsig|-abrefill|-plslot)?$/ && $2 == "f" {print $5}' "$m")
-        ((${#bins[@]})) || die "${m##*/}: no funeos, funeos-fwsig, funeos-abrefill or funeos-plslot"
+        mapfile -t bins < <(awk '$1 ~ /^\.\/usr\/bin\/funeos(-fwsig|-abrefill|-plslot|-writer)?$/ && $2 == "f" {print $5}' "$m")
+        ((${#bins[@]})) || die "${m##*/}: no funeos, funeos-fwsig, funeos-abrefill, funeos-plslot or funeos-writer"
         if [[ $tc == release ]]; then
             python3 "$repo/player/sig/keys.py" --absent "$repo/build/sign" "${bins[@]}" ||
                 die "${m##*/}: seq 0 class release with a test key in a binary"

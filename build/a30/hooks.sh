@@ -261,6 +261,7 @@ hook_kernel() {
         inputs)
             local kb
             [[ -f $bt/bin/funeos-stpbt ]] || die "no $bt/bin/funeos-stpbt, run BOARD=$b player/bt/build.sh"
+            [[ -f $o/$arch/funeos-writer ]] || die "no $o/$arch/funeos-writer, run BOARD=$b player/build.sh $arch"
             kb=$(sed -n 's/^kGlBufKb=//p' "$o/board.facts")
             [[ $kb =~ ^[0-9]+$ ]] || die "$o/board.facts has no kGlBufKb"
             grep -qF "size=${kb}k,mode=0700 funeos-gl \"\$d\"" "$here/rootfs/etc/init.d/S10_a30_early" ||
@@ -313,17 +314,27 @@ hook_kernel() {
             done
             echo "$b" | text 644 etc/funeos/board
             [[ $devroot == 0 ]] || echo funeos-devroot-image | text 644 etc/funeos/devroot
+            hook_kernel boot "$dir/writer.files" "$dir/wrd" "$dir/writer.img" "$dir/recovery.img" "$dir/writer.log" \
+                writer
+            add 644 "$dir/recovery.img" usr/libexec/funeos-writer/recovery.img build
+            sha256sum < "$dir/recovery.img" | cut -c1-64 | text 644 etc/funeos/writer
             ;;
         ramdisk_rows)
-            local f g=$dir/rdgen
+            local f g=$dir/rdgen${1:+-$1}
             rm -rf "${g:?}"
             mkdir -p "$g/etc/funeos"
             echo "$b" > "$g/etc/funeos/board"
-            add 755 "$repo/build/a30/early/init" init a30
+            if [[ ${1:-} == writer ]]; then
+                add 755 "$repo/build/a30/early/writer" init a30
+                add 755 "$o/$arch/funeos-writer" usr/bin/funeos-writer player
+            else
+                add 755 "$repo/build/a30/early/init" init a30
+            fi
             add 644 "$repo/build/stage/rootfs/usr/libexec/funeos-stage.sh" usr/libexec/funeos-stage.sh stage
             add 644 "$g/etc/funeos/board" etc/funeos/board build
             add 644 "$repo/build/a30/rootfs/etc/mdev.conf" etc/mdev.conf a30
-            [[ $devroot == 0 ]] || add 644 "$repo/build/a30/early/devroot" usr/libexec/funeos-devroot.sh a30
+            [[ ${1:-} == writer || $devroot == 0 ]] ||
+                add 644 "$repo/build/a30/early/devroot" usr/libexec/funeos-devroot.sh a30
             add 755 "$o/$arch/funeos-fbmsg" usr/bin/funeos-fbmsg player
             add 644 "$o/fonts/selawk.ttf" usr/share/funeos/fonts/selawk.ttf player
             add 644 "$o/fonts/OFL.txt" usr/share/funeos/fonts/OFL.txt player
@@ -332,18 +343,23 @@ hook_kernel() {
                 add 644 "$f" "usr/share/doc/funeos/licenses/${f##*/}" license
             done
             ;;
+        boot)
+            local n
+            stage_ramdisk "$1" "$2" "${@:6}"
+            python3 "$repo/build/lib/cpio.py" write "$1" "$2" "$epoch" "$3" || die "${3##*/}: cpio.py write failed"
+            python3 -I "$here/mkboot.py" own "$u/$kern/part/2.bin" "$3" "$4" > "$5" ||
+                { cat "$5" >&2; die "mkboot.py own of ${4##*/} failed"; }
+            n=$(stat -c %s "$4")
+            (( n <= boot_max )) || die "${4##*/} $n bytes, over boot_max $boot_max"
+            ;;
         pack)
             local rd=$dir/ramdisk.img n
             rm -f "$out/boot.img" "$out/tz.img" "$out/build.txt" "$out/sums.txt" "$out/verified.txt"
             hook_kernel check
             stage_inputs
             [[ -f $out/system.img ]] || die "no $out/system.img, run BOARD=$b build/a30/fw.sh rootfs"
-            stage_ramdisk "$dir/ramdisk.files" "$dir/rd"
-            python3 "$repo/build/lib/cpio.py" write "$dir/ramdisk.files" "$dir/rd" "$epoch" "$rd" || die "ramdisk.img: cpio.py write failed"
-            python3 -I "$here/mkboot.py" own "$u/$kern/part/2.bin" "$rd" "$out/boot.img" > "$dir/mkboot.log" ||
-                { cat "$dir/mkboot.log" >&2; die "mkboot.py own failed"; }
+            hook_kernel boot "$dir/ramdisk.files" "$dir/rd" "$rd" "$out/boot.img" "$dir/mkboot.log"
             n=$(stat -c %s "$out/boot.img")
-            (( n <= boot_max )) || die "boot.img $n bytes, the bootimg partition holds $boot_max"
             cp "$u/$tee/part/5.bin" "$out/tz.img"
             {
                 sed 's/^/boot /' "$dir/mkboot.log"
@@ -356,46 +372,77 @@ hook_kernel() {
             echo "fw-$b: packed $out, boot.img $n of $boot_max bytes:"
             sed "s/^/fw-$b:   /" "$out/build.txt"
             ;;
-        verify)
+        ramdisk_check)
             local f p
-            [[ -f $out/boot.img && -f $out/tz.img && -f $out/build.txt && -f $dir/ramdisk.img ]] ||
-                die "no $out/boot.img, tz.img or build.txt, run BOARD=$b build/a30/fw.sh pack"
-            rm -rf "${t:?}"
-            mkdir -p "$t"
-            python3 -I "$here/mkboot.py" check "$u/$kern/part/2.bin" "$dir/ramdisk.img" "$out/boot.img" "$boot_max" ||
-                die "boot.img check failed"
-            python3 "$repo/build/lib/cpio.py" check "$dir/ramdisk.files" "$out/boot.img" "$epoch" 40 || die "boot.img ramdisk check failed"
-            [[ $(sha256sum < "$out/tz.img" | cut -c1-64) == $(awk -v i="$tee" '$1 == i && $2 == "5.bin" {print $4}' "$here/stock.txt") ]] ||
-                die "tz.img is not $tee 5.bin"
-            ! grep -qE '^\./(usr/bin/adbd|etc/init\.d/S05adb|usr/bin/funeos) ' "$dir/ramdisk.files" ||
-                die "the ramdisk holds adbd, S05adb or the player"
+            python3 -I "$here/mkboot.py" check "$u/$kern/part/2.bin" "$2" "$3" "$boot_max" || die "${3##*/} check failed"
+            python3 "$repo/build/lib/cpio.py" check "$1" "$3" "$epoch" 40 || die "${3##*/} ramdisk check failed"
+            ! grep -qE '^\./(usr/bin/adbd|etc/init\.d/S05adb|usr/bin/funeos) ' "$1" ||
+                die "the ${3##*/} ramdisk holds adbd, S05adb or the player"
             for f in init usr/libexec/funeos-stage.sh etc/funeos/board usr/bin/funeos-fbmsg usr/share/funeos/fonts/selawk.ttf; do
-                grep -q "^\./$f f " "$dir/ramdisk.files" || die "no /$f in the ramdisk"
+                grep -q "^\./$f f " "$1" || die "no /$f in the ${3##*/} ramdisk"
             done
-            [[ $(awk '$1 == "./etc/mdev.conf" && $2 == "f" {print $5}' "$dir/ramdisk.files") == "$repo/build/a30/rootfs/etc/mdev.conf" ]] ||
-                die "the ramdisk's etc/mdev.conf is not build/a30/rootfs/etc/mdev.conf, the rootfs's"
-            f=$(awk '$1 == "./init" && $2 == "f" {print $5}' "$dir/ramdisk.files")
+            [[ $(awk '$1 == "./etc/mdev.conf" && $2 == "f" {print $5}' "$1") == "$repo/build/a30/rootfs/etc/mdev.conf" ]] ||
+                die "the ${3##*/} ramdisk's etc/mdev.conf is not build/a30/rootfs/etc/mdev.conf, the rootfs's"
+            f=$(awk '$1 == "./init" && $2 == "f" {print $5}' "$1")
             awk '$0 == "true > /dev/mdev.seq" && !h {s = NR} $0 == "echo /sbin/mdev > /proc/sys/kernel/hotplug" {h = NR}
                 END {exit !(s && h)}' "$f" ||
-                die "the ramdisk's init sets /sbin/mdev as the hotplug helper with no empty /dev/mdev.seq made before it"
+                die "the ${3##*/} ramdisk's init sets /sbin/mdev as the hotplug helper with no empty /dev/mdev.seq made before it"
+            p=$(python3 "$repo/build/lib/cpio.py" find "$3" "${guarded[@]}") || die "the ${3##*/} ramdisk not read"
+            p=${p%%$'\n'*}
+            [[ -z $p ]] || die "${p% *} in the ${3##*/} ramdisk names ${p##* }"
+            ;;
+        verify)
+            local f p w tc
+            [[ -f $out/boot.img && -f $out/tz.img && -f $out/build.txt && -f $dir/ramdisk.img ]] ||
+                die "no $out/boot.img, tz.img or build.txt, run BOARD=$b build/a30/fw.sh pack"
+            [[ -f $dir/recovery.img && -f $dir/writer.img && -f $dir/writer.files ]] ||
+                die "no $dir/recovery.img, writer.img or writer.files, run BOARD=$b build/a30/fw.sh rootfs"
+            rm -rf "${t:?}"
+            mkdir -p "$t"
+            hook_kernel ramdisk_check "$dir/ramdisk.files" "$dir/ramdisk.img" "$out/boot.img"
+            [[ $(sha256sum < "$out/tz.img" | cut -c1-64) == $(awk -v i="$tee" '$1 == i && $2 == "5.bin" {print $4}' "$here/stock.txt") ]] ||
+                die "tz.img is not $tee 5.bin"
             if [[ $devroot == 1 ]]; then
                 grep -q '^\./usr/libexec/funeos-devroot\.sh f ' "$dir/ramdisk.files" || die "a dev root build with no dev root ramdisk"
             else
                 p=$(python3 "$repo/build/lib/cpio.py" find "$out/boot.img" funeos-root) || die "the boot.img ramdisk not read"
                 [[ -z $p ]] || die "${p%% *} in the boot.img ramdisk names the dev root funeos-root"
             fi
-            p=$(python3 "$repo/build/lib/cpio.py" find "$out/boot.img" "${guarded[@]}") || die "the boot.img ramdisk not read"
-            p=${p%%$'\n'*}
-            [[ -z $p ]] || die "${p% *} in the boot.img ramdisk names ${p##* }"
             echo "fw-$b: boot.img the $kern boot but ramdisk_size and id, its ramdisk our early stage" \
                 "($([[ $devroot == 1 ]] && echo "dev root" || echo "the stamped android partition")), no adbd, S05adb," \
                 "player, guarded script$([[ $devroot == 1 ]] || echo " or dev root"); tz.img $tee 5.bin"
+            hook_kernel ramdisk_check "$dir/writer.files" "$dir/writer.img" "$dir/recovery.img"
+            p=$(python3 "$repo/build/lib/cpio.py" find "$dir/recovery.img" funeos-root) ||
+                die "the recovery.img ramdisk not read"
+            [[ -z $p ]] || die "${p%% *} in the recovery.img ramdisk names the dev root funeos-root"
+            [[ $(awk '$1 == "./init" && $2 == "f" {print $5}' "$dir/writer.files") == "$repo/build/a30/early/writer" ]] ||
+                die "the recovery.img ramdisk's init is not build/a30/early/writer"
+            w=$(awk '$1 == "./usr/bin/funeos-writer" && $2 == "f" {print $5}' "$dir/writer.files")
+            [[ $w == "$o/$arch/funeos-writer" ]] || die "the recovery.img ramdisk holds no usr/bin/funeos-writer of $o/$arch"
+            f=$(awk '$1 == "./usr/libexec/funeos-stage.sh" && $2 == "f" {print $5}' "$dir/writer.files")
+            p=$(grep -hE '(^|[^A-Za-z0-9_-])(poweroff|reboot|halt)($|[^A-Za-z0-9_-])' "$repo/build/a30/early/writer" \
+                "$f" || true)
+            [[ $p == 'funeos-writer run; sync; poweroff -f' ]] ||
+                die "the recovery.img ramdisk's scripts run a power command other than init's" \
+                    "funeos-writer run; sync; poweroff -f"
+            tc=$(trust_class "$o") || exit 1
+            if [[ $tc == release ]]; then
+                python3 "$repo/player/sig/keys.py" --absent "$repo/build/sign" "$w" ||
+                    die "the recovery.img ramdisk's funeos-writer carries a test key in a release build"
+            else
+                python3 "$repo/player/sig/keys.py" --present-fw "$repo/build/sign" "$w" ||
+                    die "the recovery.img ramdisk's funeos-writer lacks the firmware test key of a $tc build"
+            fi
+            echo "fw-$b: recovery.img the $kern boot but ramdisk_size and id, within boot_max $boot_max, its ramdisk" \
+                "the writer: build/a30/early/writer as init, whose one power command is its" \
+                "funeos-writer run; sync; poweroff -f, the $tc build's funeos-writer, no adbd, S05adb, player, dev root" \
+                "or guarded script"
             ;;
         name)
             echo "$(awk '$1 == "banner" {print $4}' "$kpins"), Sony $kern"
             ;;
         imglist)
-            echo "$out/boot.img $out/tz.img $out/build.txt $out/verified.txt"
+            echo "$out/boot.img $out/tz.img $out/build.txt $out/verified.txt $dir/recovery.img"
             ;;
         *)
             die "hook_kernel: no step $op"
@@ -484,6 +531,14 @@ hook_verify_extra() {
         p=$(grep -rlF -- funeos-devroot-image "$t/rn" || true)
         [[ -z $p ]] || die "${p%%$'\n'*} holds the dev root mark in a build with no dev root"
     fi
+    f=$t/rn/usr/libexec/funeos-writer/recovery.img
+    [[ -f $f && ! -L $f ]] && cmp -s "$f" "$dir/recovery.img" ||
+        die "usr/libexec/funeos-writer/recovery.img in the image is not the build's $dir/recovery.img"
+    n=$(stat -c %s "$f")
+    ((n > 0 && n <= boot_max)) || die "usr/libexec/funeos-writer/recovery.img $n bytes, want 1 to boot_max $boot_max"
+    [[ -f $t/rn/etc/funeos/writer && ! -L $t/rn/etc/funeos/writer &&
+        $(cat "$t/rn/etc/funeos/writer") == "$(sha256sum < "$f" | cut -c1-64)" ]] ||
+        die "etc/funeos/writer in the image is not the sha256 of usr/libexec/funeos-writer/recovery.img"
     l=$(sed -n 's/^trait kCodecLoader "\(.*\)"$/\1/p' "$repo/player/board/values-a30.txt")
     [[ $l == /etc/funeos/* && -f $t/rn$l && ! -L $t/rn$l && ! -s $t/rn$l ]] &&
         cmp -s "$t/rn$l" "$repo/build/a30/rootfs$l" || die "the a30 kCodecLoader mark ${l:-unread} is not an empty file of the a30 overlay in the image"
@@ -702,7 +757,8 @@ EOF
         "are not the image's insmod order ($(paste -sd, <<< "$lg"))"
     n=$(a30_stockfiles | awk '$2 != "link" {n++} END {print n + 0}')
     echo "fw-$b: board $b, trust $(cat "$t/rn/etc/funeos/trust"), marker $(cat "$t/rn/etc/funeos/testkey")," \
-        "$([[ $devroot == 1 ]] && echo "the dev root mark" || echo "no dev root mark"), kCodecLoader" \
+        "$([[ $devroot == 1 ]] && echo "the dev root mark" || echo "no dev root mark"), the build's recovery.img in" \
+        "usr/libexec/funeos-writer within boot_max and its sha256 in etc/funeos/writer, kCodecLoader" \
         "${lb:-unset}, the mark $l empty, system/lib/modules a link to /lib/modules, etc/firmware a link to" \
         "/system/etc/firmware, etc/resolv.conf a link to /run/resolv.conf," \
         "$(package wifi && echo "${wifimods[*]} the build's in usr/libexec/funeos-wifi in the order of kmod/wifi.txt and the helper's mtmods, none in lib/modules" ||

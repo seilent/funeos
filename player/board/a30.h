@@ -320,7 +320,7 @@ constexpr bool kMkfsAlign = true;
 constexpr uint32_t kFatClusterCap = 32u << 20;
 constexpr bool kFormatK = false;
 constexpr char kMkfsExfat[] = "";
-constexpr UpdateKind kUpdateKind = UpdateKind::None;
+constexpr UpdateKind kUpdateKind = UpdateKind::NwRec;
 #if defined(FD_BOARD_A50)
 constexpr const char* kUpdateFile = "a50.upg";
 constexpr const char* kSignFile = "";

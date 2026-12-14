@@ -17609,7 +17609,7 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         open_keyboard(kbtest_request(), now);
         return;
     case SettingsPage::Act::Update:
-        if ((board::kUpdateKind == board::UpdateKind::None && !board::kPlayerPkg) || upd_wait_ || go_checking_ ||
+        if ((board::no_image_install(board::kUpdateKind) && !board::kPlayerPkg) || upd_wait_ || go_checking_ ||
             (sys_ && sys_->update_checking()))
             return;
         upd_hold_ = true;
@@ -17962,7 +17962,7 @@ void App::update_start(int64_t now)
 {
     constexpr bool a105 = board::kUpdateKind == board::UpdateKind::A105Ab;
     bool list = !fw_recovery_ && ((board::kUpdateKind == board::UpdateKind::V1Ota && board::kRescue) || a105 ||
-                                  (board::kPlayerPkg && board::kUpdateKind == board::UpdateKind::None));
+                                  (board::kPlayerPkg && board::no_image_install(board::kUpdateKind)));
     std::string path = a105 && fw_recovery_ ? fw_list_.recovery.path : "";
     fw_recovery_ = false;
     const char* guard = !sys_                   ? nullptr

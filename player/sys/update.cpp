@@ -1069,7 +1069,7 @@ FwList fw_list(const std::string& card, const char* board, uint32_t floor, uint3
         fw_packages(L, pl_list(w, cancel, L), left);
         return L;
     }
-    if constexpr (board::kPlayerPkg && board::kUpdateKind == board::UpdateKind::None) {
+    if constexpr (board::kPlayerPkg && board::no_image_install(board::kUpdateKind)) {
         FwWalk w = fw_walk(card, board, kFwEntries, kFwWalkMs, now, false);
         L.images = false;
         L.capped = w.capped;

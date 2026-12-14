@@ -15,6 +15,8 @@ enum class BackendKind { Cpu, Gl };
 enum class SetupForm { None, Split, Format };
 enum class LogCopy { None, Cardfw, Datafw };
 
+constexpr bool no_image_install(UpdateKind k) { return k == UpdateKind::None || k == UpdateKind::NwRec; }
+
 struct EqCost {
     double band, pcm, dsd[4], out[5], pipe[5], ldac, budget;
     double phone = 0;

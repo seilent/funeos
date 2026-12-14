@@ -3341,7 +3341,7 @@ UpdCode ArtService::upd_store(const std::string& sig, const std::string& md5, st
 
 void ArtService::upd_recover()
 {
-    if (board::kUpdateKind == board::UpdateKind::None || card_root_.empty() || upd_.active || upd_hold_.load() ||
+    if (board::no_image_install(board::kUpdateKind) || card_root_.empty() || upd_.active || upd_hold_.load() ||
         copy_.on || upd_other() || upd_kept())
         return;
     std::string base = upd_dir() + "/" + board::kUpdateFile;
@@ -3672,7 +3672,7 @@ void ArtService::upd_job(UpdJob& j)
     d.id = j.id;
     d.pkg = j.pkg;
     d.go = j.go;
-    if (!j.pkg && board::kUpdateKind == board::UpdateKind::None) {
+    if (!j.pkg && board::no_image_install(board::kUpdateKind)) {
         if (j.kind == UpdJob::Data)
             return;
         d.code = UpdCode::BadValue;

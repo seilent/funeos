@@ -3060,6 +3060,13 @@ private:
     KbRequest lyrics_request() const;
     void page_np(int64_t now);
     bool page_np_due() const { return over_ != Over::None && page_np_at_ >= 0 && now_ >= page_np_at_; }
+    void page_home();
+    bool page_home_due() const
+    {
+        return over_ != Over::None && stack_.empty() && stale_seq_ != page_stale_ && page_gen_ >= 8 &&
+               page_gen_ == page_screen();
+    }
+    bool page_handover() const { return over_ != Over::None && page_late_ && page_version() == page_ver_; }
     bool lyrics_read() const;
     bool lyrics_timed() const;
     bool lyrics_any() const;
@@ -3355,6 +3362,7 @@ private:
     Rect lift_rect();
     uint32_t page_screen() const;
     uint32_t page_version() const;
+    uint32_t page_quad_ver();
     Painted page_content(uint32_t v, Canvas& c, int ox, int oy, int a);
     struct DrawMarks;
     struct LeaveOwe {
@@ -4503,6 +4511,7 @@ private:
     PullDown::Info pull_prep_;
     uint32_t over_renders_ = 0, over_preps_ = 0;
     PanelLook kb_from_, pull_drawn_;
+    uint32_t pull_page_ = 0;
     SheetLook sheet_from_;
     bool lift_open_ = false, lifting_ = false, lift_owed_ = false, lift_ops_ = false;
     Rect lift_band_{};
@@ -4512,8 +4521,8 @@ private:
     Menu menu_;
     JumpGrid jump_;
     Keyboard kbd_, kbd_prep_;
-    uint32_t keys_named_ = 0, page_ver_ = 1, page_named_ = 0, page_gen_ = 0, page_snap_ = 0;
-    bool page_hide_ = false, page_covered_ = false, page_chrome_ = true, page_pure_ = false;
+    uint32_t keys_named_ = 0, page_ver_ = 1, page_named_ = 0, page_gen_ = 0, page_snap_ = 0, page_stale_ = 0;
+    bool page_hide_ = false, page_covered_ = false, page_chrome_ = true, page_pure_ = false, page_late_ = false;
     DamageLog page_log_;
     NowPlaying::PageKey page_np_;
     int64_t page_t_ = -1, page_np_at_ = -1;

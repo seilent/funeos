@@ -488,8 +488,8 @@ pd_items=(bt sleep dim bright brightness prev play next track)
 [[ $board == v1 ]] && pd_items+=(wifi gain)
 [[ $board == r1 || $board == a105 ]] && pd_items+=(wifi)
 pd_list=(pulldown:100 pulldown:500 pulldown:500:home pulldown:500:sleep pulldown:500:btoff pulldown:500:tap:bt
-    pulldown:500:hometap:bt pulldown:500:hometap:bt:btoff pulldown:500:hold:bt pulldown:500:hold:bt:btoff
-    pulldown:500:guard:bt)
+    pulldown:500:hometap:bt pulldown:500:hometap:bt:btoff pulldown:500:hometap:bt:1000 pulldown:500:hold:bt
+    pulldown:500:hold:bt:btoff pulldown:500:guard:bt)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && pd_list+=(pulldown:500:wifi pulldown:500:wifioff
     pulldown:500:tap:wifi pulldown:500:hold:wifi pulldown:500:hold:wifi:wifioff)
 for r in "${pd_items[@]}"; do pd_list+=("pulldown:500:press:$r" "pulldown:500:cancel:$r"); done

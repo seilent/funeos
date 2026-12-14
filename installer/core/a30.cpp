@@ -1451,7 +1451,8 @@ bool Flow::a30_pre(Step& w)
         }
     }
     if (!asked(j_, "battery")) {
-        if (!io_.ui.ask(Ask::Battery, a30_dark_ ? kA30BatteryDark : kA30BatteryAsk)) {
+        if (!io_.ui.ask(Ask::Battery,
+                        fill(a30_dark_ ? kA30BatteryDark : kA30BatteryAsk, {std::to_string(kBatteryMin)}))) {
             w = told(Outcome::Stopped, "battery", kA30Charge, state_name());
             return false;
         }

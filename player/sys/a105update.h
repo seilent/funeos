@@ -24,7 +24,7 @@ struct UpdEnv {
     std::string run_dir = "/tmp/funeos", tmp_dir = "/tmp/funeos/update";
     uint32_t own_seq = 0;
     bool test_ok = true;
-    int battery_min = 50;
+    int battery_min = 30;
     int64_t screen_off_ms = 300000, battery_wait_ms = 300000;
     MiscIo io;
     int (*mount)(const char* src, const char* at, const char* type, unsigned long flags, const void* data) = ::mount;

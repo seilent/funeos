@@ -1883,7 +1883,7 @@ settings.writeDelay 500 ms
 settings.yearMin 2000 year
 settings.yearMax 2099 year
 settings.clockYearMin 2025 year
-update.batteryMin 50 pct
+update.batteryMin 30 pct
 volume.percentDbDivisor 60 db
 settings.filterCount 5 count
 settings.balanceMax 10 db

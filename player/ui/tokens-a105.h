@@ -1896,7 +1896,7 @@ inline constexpr Token kTokens[] = {
     {"settings.yearMin", "2000", "year", 131072000},
     {"settings.yearMax", "2099", "year", 137560064},
     {"settings.clockYearMin", "2025", "year", 132710400},
-    {"update.batteryMin", "50", "pct", 3276800},
+    {"update.batteryMin", "30", "pct", 1966080},
     {"volume.percentDbDivisor", "60", "db", 3932160},
     {"settings.filterCount", "4", "count", 262144},
     {"settings.balanceMax", "10", "db", 655360},

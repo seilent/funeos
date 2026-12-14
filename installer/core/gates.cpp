@@ -27,7 +27,7 @@ const Row kRows[] = {
      "fingerprint it shows ends in {0}. If the player does not ask, disconnect the cable and connect it again."},
     {Gate::OemUnlock, "G_OEMUNLOCK",
      "Settings > System > Advanced > Developer options: turn on OEM unlocking and confirm."},
-    {Gate::Battery, "G_BATTERY", "Charge the player to 50 % (now {0} %). Leave it connected."},
+    {Gate::Battery, "G_BATTERY", "Charge the player to {0} % (now {1} %). Leave it connected."},
     {Gate::Space, "G_SPACE", "The backup needs {0} GB free on {1} (now {2} GB). Free space on that drive, or {3}."},
     {Gate::CardFile, "G_CARD_FILE", "Put a microSD card with {0} MB free in the player."},
     {Gate::Wipe, "G_WIPE",
@@ -192,9 +192,9 @@ const char* const kA30Package = "The download mode driver just installed ({0}) a
                                 "Manager, or pnputil /delete-driver {0} /uninstall from an administrator's prompt.";
 const char* const kA30Awake =
     "The installer could not keep this computer awake ({0}). Nothing was written. Run the installer again.";
-const char* const kA30BatteryAsk = "Is the player's battery at 40 % or more?";
+const char* const kA30BatteryAsk = "Is the player's battery at {0} % or more?";
 const char* const kA30BatteryDark =
-    "Charge the player on a USB charger first: the installer needs its battery at 40 % or more. Is it charged?";
+    "Charge the player on a USB charger first: the installer needs its battery at {0} % or more. Is it charged?";
 const char* const kA30Charge = "Charge the player, then run the installer again.";
 const char* const kA30EraseAsk = "Installing funeOS erases the player's internal storage, music included. Copy your "
                                  "own files off it first: the installer copies none of them.";
@@ -392,7 +392,7 @@ const char* const kDX160NoSet = "No complete backup of this player's iBasso firm
 const char* const kDX160SetTooBig = "The internal storage in this backup is larger than the player's internal "
                                     "storage. Choose a folder with a backup that fits.";
 const char* const kDX160NoKey = "The installer could not read this player's storage ID. Nothing was written.";
-const char* const kDX160BatteryAsk = "Is the player's battery at 50 % or more?";
+const char* const kDX160BatteryAsk = "Is the player's battery at {0} % or more?";
 const char* const kDX160NoFiles = "The player's files can be copied only while it runs Android.";
 const char* const kDX160EraseAsk = "funeOS replaces Android on the player. Its internal storage is erased, music and "
                                    "apps included. The files you chose are copied to this computer first. Erase and go "

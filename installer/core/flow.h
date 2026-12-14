@@ -35,6 +35,7 @@ struct DxStage;
 enum class DxPut;
 
 constexpr uint64_t kSpaceMs = 5000, kSpaceSpare = 1ull << 30, kDX160WindowMs = 60000;
+constexpr int kBatteryMin = 30;
 
 enum class Ask { Erase, NoInternal, NoParts, Unreadable, Restore, Relock, Battery, Finish, Unit, LastUnit };
 

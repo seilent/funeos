@@ -26,7 +26,7 @@ constexpr uint64_t kHbStillMs = 10000, kHbGapMs = 3000, kProgressMs = 2000, kRes
 constexpr uint64_t kStartMs = 40000, kHealthyMs = 900000, kOffBusMs = 60000, kGlUpMs = 3000;
 constexpr uint64_t kMb = 1000000;
 constexpr size_t kPushChunk = 4 * kSyncDataMax;
-constexpr int kBatteryMin = 50, kTriesMin = 3;
+constexpr int kTriesMin = 3;
 constexpr size_t kListShown = 20;
 constexpr int64_t kUnlockWaitS = (int64_t)(kFbUnlockMs / 1000) + 300;
 constexpr uint64_t kToFastbootMs = 60000, kGoneMs = 15000, kGoneStepMs = 500, kFaultGoneMs = 10000, kFbGoneMs = 2000;
@@ -2734,7 +2734,7 @@ bool Flow::battery_ok(int pct, const std::string& read, Step& w)
         return false;
     }
     if (pct < kBatteryMin) {
-        show(Gate::Battery, {std::to_string(pct)});
+        show(Gate::Battery, {std::to_string(kBatteryMin), std::to_string(pct)});
         w = again(kBatteryMs);
         return false;
     }

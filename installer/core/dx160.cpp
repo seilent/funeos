@@ -813,7 +813,7 @@ bool Flow::dx_battery(Adb* a, Step& w)
     if (!a) {
         if (dx_.battery || asked_now(j_, "battery"))
             return true;
-        if (!io_.ui.ask(Ask::Battery, kDX160BatteryAsk)) {
+        if (!io_.ui.ask(Ask::Battery, fill(kDX160BatteryAsk, {std::to_string(kBatteryMin)}))) {
             w = dx_exit(stop("battery", kA30Charge));
             return false;
         }

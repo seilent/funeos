@@ -46,6 +46,8 @@ enum class Weight {
     StyleBold,
     StyleExtraBold
 };
+constexpr uint16_t weight_bit(Weight w) { return (uint16_t)(1u << (int)w); }
+constexpr uint16_t kAllWeights = 0x1FF;
 enum class Case { Lower, Upper, Mixed };
 enum class Need { Hold, Visible, Predicted, Warm };
 
@@ -86,6 +88,7 @@ struct RangedFace {
     std::vector<std::pair<uint32_t, uint32_t>> ranges;
     uint32_t script = 0;
     bool joined = false;
+    uint16_t weights = kAllWeights;
 };
 
 struct TextLayout;
@@ -363,6 +366,7 @@ private:
         std::vector<std::pair<uint32_t, uint32_t>> ranges;
         uint32_t script = 0;
         bool ranged = false, joined = false, limited = false, saver = false, serif = false, style = false;
+        uint16_t weights = kAllWeights;
         std::vector<int16_t> box;
         std::vector<uint8_t> comp;
         std::atomic<CBox*> cbox{nullptr};

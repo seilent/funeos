@@ -574,6 +574,7 @@ bool Fonts::open(const std::string& dir, const std::vector<std::string>& fallbac
         f.script = r.script;
         f.ranged = true;
         f.joined = r.joined;
+        f.weights = r.weights;
     }
     add_saver_views();
     return ok;
@@ -899,7 +900,7 @@ bool Fonts::resolve(Weight w, uint32_t cp, int& fi, int& gid, bool ranged, bool 
         for (size_t v = saver ? saver_at_ : fall_.size(); v < fall_.size(); v++)
             if (fall_[v].owner == (int)i && in_ranges(fall_[v], cp) && take(v))
                 return true;
-        if ((f.ranged && !ranged) || ((f.ranged || f.limited) && !in_ranges(f, cp)))
+        if ((f.ranged && (!ranged || !(f.weights & weight_bit(w)))) || ((f.ranged || f.limited) && !in_ranges(f, cp)))
             continue;
         if (take(i))
             return true;
@@ -970,7 +971,7 @@ bool Fonts::resolve_ready(Weight w, uint32_t cp, int& fi, int& gid, bool ranged,
             if (t)
                 return t > 0;
         }
-        if ((f.ranged && !ranged) || ((f.ranged || f.limited) && !in_ranges(f, cp)))
+        if ((f.ranged && (!ranged || !(f.weights & weight_bit(w)))) || ((f.ranged || f.limited) && !in_ranges(f, cp)))
             continue;
         int t = take(i);
         if (t)

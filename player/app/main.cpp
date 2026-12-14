@@ -14112,7 +14112,7 @@ std::string fonts_dir()
 bool fonts_open(Fonts& fonts, const std::string& font_dir)
 {
     std::string fall = paths().fall;
-    if (!fonts.open(font_dir, {fall + "/default.otf", fall + "/Korean.ttf"}, rtl_faces(font_dir)))
+    if (!fonts.open(font_dir, {fall + "/default.otf", fall + "/Korean.ttf"}, ranged_faces(font_dir)))
         return false;
     fonts.set_text_runs(env("FUNEOS_TEXT_RUNS", "1") == "1");
     return true;

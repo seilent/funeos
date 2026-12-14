@@ -39,7 +39,7 @@ bool open_fonts(Fonts& fonts)
 {
     std::string dir = env("FUNEOS_FONTS", "/usr/share/funeos/fonts");
     std::string fall = env("FUNEOS_FALLBACK_DIR", "/usr/resource/fonts");
-    return fonts.open(dir, {fall + "/default.otf", fall + "/Korean.ttf"}, rtl_faces(dir));
+    return fonts.open(dir, {fall + "/default.otf", fall + "/Korean.ttf"}, ranged_faces(dir));
 }
 
 int usage()

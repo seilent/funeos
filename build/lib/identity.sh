@@ -167,11 +167,11 @@ face_set() {
 }
 
 face_files() {
-    local prim rtl serif ui style= f lic=()
+    local prim ranged serif ui style= f lic=()
     prim=$(sed -n 's/^const char\* kFaceFiles\[Fonts::kPrimFaces\] = {\(.*\)};$/\1/p' "$repo/player/gfx/font.cpp" | tr -d '",')
     [[ -n $prim ]] || die "no kFaceFiles list in player/gfx/font.cpp"
-    rtl=$(sed -n '/^std::vector<RangedFace> rtl_faces(/,/^}/s|.*dir + "/\([^"]*\)".*|\1|p' "$repo/player/gfx/shape.cpp" | paste -sd' ')
-    [[ -n $rtl ]] || die "no rtl_faces list in player/gfx/shape.cpp"
+    ranged=$(sed -n '/^std::vector<RangedFace> ranged_faces(/,/^}/s|.*dir + "/\([^"]*\)".*|\1|p' "$repo/player/gfx/shape.cpp" | paste -sd' ')
+    [[ -n $ranged ]] || die "no ranged_faces list in player/gfx/shape.cpp"
     serif=$(sed -n 's/^const char\* kSerifFace = "\([^"]*\)";$/\1/p' "$repo/player/gfx/font.cpp")
     [[ -n $serif ]] || die "no kSerifFace in player/gfx/font.cpp"
     [[ ${1:-} != ramdisk ]] || serif=
@@ -185,10 +185,10 @@ face_files() {
             lic+=("${style%%-*}-OFL.txt")
         fi
     fi
-    for f in $rtl $serif; do
+    for f in $ranged $serif; do
         lic+=("${f%-*}-OFL.txt")
     done
-    echo "$prim $rtl${serif:+ $serif}${style:+ $style} ${lic[*]}"
+    echo "$prim $ranged${serif:+ $serif}${style:+ $style} ${lic[*]}"
 }
 
 player_faces() {

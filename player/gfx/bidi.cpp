@@ -65,6 +65,8 @@ bool bidi_plain(std::string_view s, Dir base)
             continue;
         }
         uint32_t cp = utf8_next(p, e);
+        if (cp >= kThaiRange.first && cp <= kThaiRange.second)
+            return false;
         FriBidiCharType t = fribidi_get_bidi_type(cp);
         if (FRIBIDI_IS_RTL(t) || t == FRIBIDI_TYPE_AN || bidi_ignorable(cp))
             return false;

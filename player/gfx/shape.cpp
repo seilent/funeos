@@ -206,7 +206,7 @@ size_t TextLayout::bytes() const
            para.type.capacity() * 4 + para.level.capacity() + g.capacity() * sizeof(G);
 }
 
-std::vector<RangedFace> rtl_faces(const std::string& dir)
+std::vector<RangedFace> ranged_faces(const std::string& dir)
 {
     return {
         {dir + "/NotoSansArabic-Light.ttf",
@@ -214,6 +214,12 @@ std::vector<RangedFace> rtl_faces(const std::string& dir)
          (uint32_t)HB_SCRIPT_ARABIC,
          true},
         {dir + "/NotoSansHebrew-Light.ttf", {{0x0590, 0x05FF}, {0xFB1D, 0xFB4F}}, (uint32_t)HB_SCRIPT_HEBREW, false},
+        {dir + "/NotoSansThai-Light.ttf", {kThaiRange}, (uint32_t)HB_SCRIPT_THAI, false, weight_bit(Weight::Light)},
+        {dir + "/NotoSansThai-Regular.ttf",
+         {kThaiRange},
+         (uint32_t)HB_SCRIPT_THAI,
+         false,
+         (uint16_t)(kAllWeights & ~weight_bit(Weight::Light))},
     };
 }
 

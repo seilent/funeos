@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace fd {
@@ -9,6 +10,7 @@ namespace fd {
 enum class Dir : uint8_t { Auto, Ltr, Rtl };
 
 constexpr size_t kBidiParaMax = 1024;
+inline constexpr std::pair<uint32_t, uint32_t> kThaiRange{0x0E00, 0x0E7F};
 
 struct BidiPara {
     std::vector<uint32_t> cp;

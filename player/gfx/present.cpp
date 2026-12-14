@@ -488,12 +488,23 @@ void RotPresenter::note_work()
     frame_at_ = -1;
 }
 
-int64_t RotPresenter::work_pred() const
+int64_t RotPresenter::work_last() const
 {
     int64_t w = 0;
     for (int i = 0; i < std::min(work_n_, 8); i++)
         w = std::max(w, work_[i]);
-    return std::min(w, kTeWorkCap);
+    return w;
+}
+
+int64_t RotPresenter::work_pred() const
+{
+    return std::min(work_last(), kTeWorkCap);
+}
+
+bool RotPresenter::rested(int64_t now) const
+{
+    int64_t rest = te_pan_ < 0 ? std::max(te_last_pan_, te_sample_at_) : te_last_pan_;
+    return te_last_pan_ >= 0 && now - rest > 3 * te_t_;
 }
 
 void RotPresenter::sync()
@@ -748,9 +759,10 @@ void RotPresenter::begin_frame(int64_t now, int64_t target)
     scope_ = true;
     if (pace_ != Pace::Te || fd_ < 0 || two_)
         return;
-    int64_t rest = te_pan_ < 0 ? std::max(te_last_pan_, te_sample_at_) : te_last_pan_;
-    if (te_last_pan_ >= 0 && now - rest > 3 * te_t_)
+    if (rested(now)) {
         te_reset();
+        work_n_ = 0;
+    }
     if (te_last_pan_ >= 0 && now - te_last_pan_ > kTeAnim)
         te_logged_ = false;
     if (target > 0 && now >= target)
@@ -861,6 +873,8 @@ void RotPresenter::sleep(bool on)
     if (fd_ >= 0 && io_(fd_, board::kernel().fb_sleep, &v))
         perror("funeos: fb sleep");
     te_reset();
+    work_n_ = 0;
+    frame_at_ = -1;
     synced_ = false;
     if (on)
         return;

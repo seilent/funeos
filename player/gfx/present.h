@@ -163,7 +163,9 @@ private:
     bool amb(int64_t pan) const;
     int probe(int64_t l);
     void note_work();
+    int64_t work_last() const;
     int64_t work_pred() const;
+    bool rested(int64_t now) const;
     void sync();
     void late_sync(int64_t l, int64_t now);
     bool acquire(bool cpu);

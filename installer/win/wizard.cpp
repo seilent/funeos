@@ -58,6 +58,7 @@ const std::string kRestoreSony = std::string("choose Restore the player's own fi
 const char* const kInstallFuneos = "choose Install funeOS";
 const char* const kFromFolder = "Select Use funeOS from a folder, then Retry.";
 const char* const kShotFolder = "C:\\Users\\username\\funeOS backup\\0123456789abcdef";
+const char* const kShotA30 = "C:\\Users\\username\\funeOS backup\\a30-0123456789abcdef0123456789abcdef";
 const char* const kShotDx160 = "C:\\Users\\username\\funeOS backup\\dx160-0123456789abcdef0123456789abcdef";
 const char* const kStopsAfter = "Stopping after this step.";
 const char* const kNoWorker = "The installer could not start.";
@@ -1394,7 +1395,9 @@ bool shot_state(const std::string& name)
     std::string hand = fill(kHandOff, {"run the installer again", ""});
     std::string folder = std::string(kFolderLine) + kShotFolder, handed = std::string(kStateHanded) + "\n" + folder;
     std::string set = std::string(kShotDx160) + "\\stock-20261208-101500";
-    std::string a30_set = std::string(kShotFolder) + "\\20261208-101500", off = std::string(" ") + kA30TurningOff;
+    std::string a30_set = std::string(kShotA30) + "\\20261208-101500", off = std::string(" ") + kA30TurningOff;
+    std::string a30_folder = std::string(kFolderLine) + kShotA30;
+    std::string long_a30 = "C:\\Users\\alexandra.richardson\\funeOS backup\\a30-0123456789abcdef0123456789abcdef";
     std::string half = std::string(" ") + kA30OffCut;
     std::string copy = std::string(kShotDx160) + "\\20261208-101500\\internal";
     std::string package = "\n" + fill(kDX160Package, {"oem42.inf"}), dx_folder = std::string(kFolderLine) + kShotDx160;
@@ -1441,16 +1444,18 @@ bool shot_state(const std::string& name)
         {"download-driver", Page::Download, Gate::Driver, kDriverDownload, ""},
         {"writing", Page::Writing, Gate::Wait, fill(kA30Writing, {"420", "861"}), ""},
         {"a30-erase", Page::Erase, Gate::None, std::string(kA30EraseAsk) + " " + ask_words(Ask::EraseFirst), ""},
-        {"a30-restore", Page::Confirm, Gate::None, fill(kA30RestoreOther, {kShotFolder}), ""},
+        {"a30-restore", Page::Confirm, Gate::None, fill(kA30RestoreOther, {kShotA30}), ""},
         {"a30-stop-series", Page::Stop, Gate::None,
          fill(kA30OtherSeries, {kA50Board.label, kA30Board.label, "Select Retry"}) + off,
          "Nothing on the player was changed.", true},
         {"a30-stop-other-unit", Page::Stop, Gate::None, std::string(kA30LetGoStop) + " " + kA30OtherUnit + off,
          "Nothing on the player was changed.", true},
         {"a30-done", Page::Done, Gate::None, fill(kA30StartedSony, {a30_set}),
-         std::string(kA30StateSony) + "\n" + folder, true},
-        {"a30-done-funeos", Page::Done, Gate::None, kA30StartedFuneos, std::string(kA30StateFuneos) + "\n" + folder,
-         true},
+         std::string(kA30StateSony) + "\n" + a30_folder, true},
+        {"a30-done-funeos", Page::Done, Gate::None, kA30StartedFuneos,
+         std::string(kA30StateFuneos) + "\n" + a30_folder, true},
+        {"a30-done-long", Page::Done, Gate::None, fill(kA30StartedSony, {long_a30 + "\\20261208-101500"}),
+         std::string(kA30StateSony) + "\n" + kFolderLine + long_a30, true},
         {"a30-stop", Page::Stop, Gate::None, fill(kA30NoRelease, {kA30Board.file, kFromFolder}) + off,
          "Nothing on the player was changed.", true, true},
         {"a30-installed", Page::Writing, Gate::Wait, std::string(kA30Installed) + " " + kA30CableIn, ""},

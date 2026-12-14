@@ -3868,11 +3868,11 @@ private:
     int qp_art_match(int p, uint32_t ver) const;
     int qp_page_wants(uint16_t* ids, int cap) const;
     void qp_page_owe(int p);
+    void qp_page_redo(int p);
     void qp_page_tick();
     void qp_span(int top, int& first, int& last) const;
     void qp_window();
-    int qp_front_pages(int* pages, uint32_t* vers, uint32_t* stands, bool* waits = nullptr, bool art = false,
-                       bool* stale = nullptr) const;
+    int qp_front_pages(int* pages, uint32_t* vers, uint32_t* stands, bool* waits = nullptr, bool art = false) const;
     struct AppSrc : FrameSources {
         const App& app;
         const FrameSources& ops;
@@ -4125,8 +4125,7 @@ private:
     int gpu_rest_rows() const;
     bool gpu_rest_ready(bool l0 = true) const;
     bool gpu_rest_held() const;
-    enum class QpForm : uint8_t { None, Rest };
-    QpForm qp_form(int* pages, uint32_t* vers, uint32_t* stands, int& n, bool* waits) const;
+    bool qp_art_latch() const { return qp_art_latch_; }
     bool ring_rest_owed() const;
     bool menu_l0_now() const;
     bool pan_ring_rest();
@@ -4158,6 +4157,7 @@ private:
     static constexpr bool panel_draws() { return false; }
     static constexpr bool panel_extent(uint16_t, PaintedExt&) { return false; }
     static constexpr Painted panel_content(uint16_t, uint32_t, Canvas&, int, int, int) { return Painted::Gone; }
+    static constexpr bool qp_art_latch() { return false; }
     using MoveHooks = HomeHooks;
 #endif
     void pan_levels();
@@ -5576,7 +5576,7 @@ private:
     bool gpu_bad_ = false, menu_master_ = true, shot_gpu_off_ = false, up_probe_on_ = false;
     bool fold_on_ = true;
     const FrameSources* gpu_show_src_ = nullptr;
-    QpForm qp_form_ = QpForm::None;
+    bool qp_art_latch_ = true;
     struct UpProbe {
         int64_t render_ns = 0, upload_ns = 0, bytes = 0;
     };
@@ -6222,7 +6222,7 @@ private:
         int stage = 0, row = 0, done = 0, rows = 0;
         uint64_t sig = 0;
         uint32_t gen = 0;
-        bool retry = false, near = false, owed = false, kept = false;
+        bool retry = false, owed = false, kept = false;
         int64_t ns[4] = {};
     } peek_run_, menu_run_, qp_run_;
     struct WarmBands {

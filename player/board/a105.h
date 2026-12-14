@@ -92,7 +92,6 @@ constexpr bool kHasFullScale = false;
 constexpr const char* kCtlRouteKept = "route kept in suspend";
 constexpr int kGainDefault = 3;
 constexpr bool kPanNearMove = false;
-constexpr bool kQpPanelScroll = true;
 constexpr bool kMipPan = true;
 constexpr bool kWarpPrefetch = true;
 constexpr bool kWarpRowWalk = false;

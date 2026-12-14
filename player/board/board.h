@@ -103,8 +103,6 @@ static_assert(!fd::board::kLpaIdleWake, "the long buffer falls take no idle wake
 static_assert(!fd::board::kLpaShallowBytes, "the long buffer falls take no shallow floor");
 #endif
 static_assert(fd::board::kPlayerPkg == (*fd::board::kPlayerFile != '\0'), "a package board names its package file");
-static_assert(!fd::board::kQpPanelScroll || fd::board::kBackend == fd::board::BackendKind::Gl,
-              "the quickplay panel scroll is a GL board's form");
 static_assert(!fd::board::kScreenOffIdle || (fd::board::kLpaLong && fd::board::kLpaIdleWake),
               "the screen off idle plays the long buffer with its idle wake");
 static_assert(!fd::board::kScreenOffIdle || fd::board::kLpaRingBytes > 0,

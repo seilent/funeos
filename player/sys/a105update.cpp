@@ -173,7 +173,7 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         return "no file";
     }
     UpdRecord r;
-    UptHead h;
+    UptHeader h;
     UptError u = upt_scan(fd, (uint64_t)st.st_size, h, r.file_sha);
     close(fd);
     if (u != UptError::Ok)
@@ -421,7 +421,7 @@ private:
     int fs_ = -1;
     size_t dtbo_ = kUptDtbo;
     std::string copy_;
-    UptHead head_;
+    UptHeader head_;
 };
 
 bool Engine::put(BcbCommand c, const std::string& word, bool rec)
@@ -679,7 +679,7 @@ bool Engine::fetch(uint8_t src)
 bool Engine::source(std::string& why)
 {
     uint64_t avail = h_.mem_available ? h_.mem_available() : UINT64_MAX;
-    if (r_.file_size > kUptTotalMax || r_.file_size > avail) {
+    if (r_.file_size > kA105Board.total || r_.file_size > avail) {
         why = "size";
         return false;
     }

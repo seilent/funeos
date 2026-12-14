@@ -19,28 +19,7 @@ namespace fd {
 
 namespace {
 
-constexpr char kMagic[8] = {'F', 'N', 'A', '1', '0', '5', 'U', '1'};
-constexpr char kBlockMagic[8] = {'F', 'N', 'A', '1', '0', '5', 'C', '1'};
-constexpr size_t kEntriesAt = 24, kReleaseAt = kEntriesAt + kUptEntries * kUptEntrySize, kCrcAt = kUptHead - 4;
-constexpr size_t kBlockAt = kReleaseAt + kUptRelease, kTextAt = kBlockAt + 12, kTextMax = kCrcAt - kTextAt;
 constexpr size_t kChunk = 1u << 20;
-
-uint32_t le32(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
-
-uint64_t le64(const uint8_t* p) { return (uint64_t)le32(p) | (uint64_t)le32(p + 4) << 32; }
-
-bool padded(const uint8_t* p, size_t n, std::string& out)
-{
-    size_t len = strnlen((const char*)p, n);
-    for (size_t i = len; i < n; i++)
-        if (p[i])
-            return false;
-    out.assign((const char*)p, len);
-    for (char c : out)
-        if (c < 0x21 || c > 0x7e)
-            return false;
-    return true;
-}
 
 bool read_all(int fd, uint8_t* p, size_t n, uint64_t at)
 {
@@ -86,51 +65,33 @@ const char* upt_error_name(UptError e)
     return "unknown";
 }
 
-UptError upt_head(const uint8_t* raw, uint64_t file_size, UptHead& out)
+UptError upt_head(const uint8_t* raw, uint64_t file_size, UptHeader& out)
 {
-    out = UptHead{};
-    if (memcmp(raw, kMagic, sizeof(kMagic)) != 0)
+    size_t at = 0;
+    switch (upt_parse(raw, file_size, kA105Board, crc32(raw, kUptCrcAt), out, at)) {
+    case UptFault::Ok:
+        return UptError::Ok;
+    case UptFault::Magic:
         return UptError::Magic;
-    out.version = le32(raw + 8);
-    if (out.version != kUptVersion)
+    case UptFault::Version:
         return UptError::Version;
-    if (le32(raw + kCrcAt) != crc32(raw, kCrcAt))
+    case UptFault::Crc:
         return UptError::Crc;
-    if (le32(raw + 12) != kUptEntries)
-        return UptError::Layout;
-    out.seq = le64(raw + 16);
-    if (!padded(raw + kReleaseAt, kUptRelease, out.release) || out.release.empty())
-        return UptError::Layout;
-    auto set = [](uint8_t b) { return b != 0; };
-    if (std::any_of(raw + kBlockAt, raw + kCrcAt, set)) {
-        uint32_t n = le32(raw + kBlockAt + 8);
-        if (memcmp(raw + kBlockAt, kBlockMagic, sizeof(kBlockMagic)) != 0 || n == 0 || n > kTextMax ||
-            std::any_of(raw + kTextAt + n, raw + kCrcAt, set) ||
-            !sig::changes_problem((const char*)raw + kTextAt, n, "").empty())
-            return UptError::Layout;
-        out.changes.assign((const char*)raw + kTextAt, n);
-    }
-    if (file_size > kUptTotalMax)
+    case UptFault::Total:
+    case UptFault::Size:
+    case UptFault::End:
         return UptError::Size;
-    uint64_t end = kUptHead;
-    for (size_t i = 0; i < kUptEntries; i++) {
-        const uint8_t* p = raw + kEntriesAt + i * kUptEntrySize;
-        UptEntry& e = out.e[i];
-        if (!padded(p, kUptName, e.name) || e.name != kUptNames[i])
-            return UptError::Layout;
-        e.off = le64(p + 16);
-        e.size = le64(p + 24);
-        memcpy(e.sha, p + 32, sizeof(e.sha));
-        if (e.off != end)
-            return UptError::Layout;
-        if (e.size == 0 || e.size > kUptCaps[i] || e.size > kUptTotalMax)
-            return UptError::Size;
-        end = (e.off + e.size + kUptHead - 1) / kUptHead * kUptHead;
+    case UptFault::Count:
+    case UptFault::Release:
+    case UptFault::Changes:
+    case UptFault::Name:
+    case UptFault::Offset:
+        break;
     }
-    return end == file_size ? UptError::Ok : UptError::Size;
+    return UptError::Layout;
 }
 
-UptError upt_scan(int fd, uint64_t file_size, UptHead& out, uint8_t* sha, const std::atomic<bool>* cancel,
+UptError upt_scan(int fd, uint64_t file_size, UptHeader& out, uint8_t* sha, const std::atomic<bool>* cancel,
                   const std::function<void()>& tick)
 {
     if (file_size < kUptHead)
@@ -142,7 +103,7 @@ UptError upt_scan(int fd, uint64_t file_size, UptHead& out, uint8_t* sha, const 
     if (r != UptError::Ok)
         return r;
     sig::Sha256 whole;
-    sig::Sha256 part[kUptEntries];
+    sig::Sha256 part[kA105Board.entries];
     for (uint64_t at = 0; at < file_size;) {
         if (cancel && cancel->load())
             return UptError::Cancelled;
@@ -152,7 +113,7 @@ UptError upt_scan(int fd, uint64_t file_size, UptHead& out, uint8_t* sha, const 
         if (!read_all(fd, buf.data(), n, at))
             return UptError::Io;
         whole.add(buf.data(), n);
-        for (size_t i = 0; i < kUptEntries; i++) {
+        for (size_t i = 0; i < kA105Board.entries; i++) {
             const UptEntry& e = out.e[i];
             uint64_t a = std::max(at, e.off), b = std::min(at + n, e.off + e.size);
             if (a < b)
@@ -161,7 +122,7 @@ UptError upt_scan(int fd, uint64_t file_size, UptHead& out, uint8_t* sha, const 
         at += n;
     }
     whole.end(sha);
-    for (size_t i = 0; i < kUptEntries; i++) {
+    for (size_t i = 0; i < kA105Board.entries; i++) {
         uint8_t got[32];
         part[i].end(got);
         if (memcmp(got, out.e[i].sha, sizeof(got)) != 0)
@@ -198,7 +159,7 @@ UptError upt_sig(const std::string& sig_path, const uint8_t* sha, uint64_t size,
     return UptError::Ok;
 }
 
-int upt_pick(const UptHead& h, const std::function<bool(uint64_t n, uint8_t* sha)>& table, const std::string& model)
+int upt_pick(const UptHeader& h, const std::function<bool(uint64_t n, uint8_t* sha)>& table, const std::string& model)
 {
     for (size_t c : {kUptDtbo, kUptDtbo004}) {
         uint8_t sha[32];
@@ -218,7 +179,7 @@ namespace {
 
 enum class SlotMatch { Same, Other, Failed, Cancelled };
 
-SlotMatch slot_same(const UptHead& h, const UpdEnv& env, const std::atomic<bool>* cancel, std::string& why)
+SlotMatch slot_same(const UptHeader& h, const UpdEnv& env, const std::atomic<bool>* cancel, std::string& why)
 {
     if (slot_of(env.cmdline) < 0) {
         why = "slot suffix not read";
@@ -270,7 +231,7 @@ UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel
     }
     if (stamp)
         *stamp = {(int64_t)st.st_size, (int64_t)st.st_mtime, (uint64_t)st.st_ino};
-    UptHead head;
+    UptHeader head;
     uint8_t sha[32];
     UptError r = upt_scan(fd, (uint64_t)st.st_size, head, sha, cancel);
     close(fd);

@@ -49,7 +49,7 @@ using Window = A30Source::Window;
 constexpr uint64_t kChainBytes = 0x500000, kListLine = 256, kWindowLine = 128;
 constexpr uint64_t kProgressMs = 2000, kMb = 1000000, kBlank = 4ull << 20, kEntryMs = 20, kAccessMs = 2000;
 constexpr uint64_t kFormatS2Ms = 600000, kBootS2Ms = 180000, kReactMs = 300000, kDriverW1Ms = 5000, kStoreMs = 2000;
-constexpr uint64_t kIdleD0Ms = 300000, kContentsTail = 1 << 20, kAdbOpenMs = 5000, kChargeMs = 2000;
+constexpr uint64_t kIdleD0Ms = 300000, kAdbOpenMs = 5000, kChargeMs = 2000, kP29Reserve = 1 << 20;
 constexpr size_t kEbrMax = 64;
 constexpr int kTries = 2;
 const char* const kWriteOrder[] = {"tee1", "tee2", "bootimg", "android"};
@@ -78,7 +78,7 @@ struct ModelSet {
     uint64_t mid = 0, lo = 0, hi = 0;
     bool ranged = false;
     std::vector<LayoutRow> layout;
-    std::vector<std::string> stock, classes;
+    std::vector<std::string> stock;
     std::vector<std::pair<std::string, std::string>> targets;
     std::vector<HeadRow> heads, cm4;
     const LayoutRow* row(const std::string& n) const
@@ -243,8 +243,6 @@ std::string table_row(const std::vector<std::string>& w, ModelTable& t)
         return "no set row before this " + k + " row";
     if (k == "target" && w.size() == 5) {
         s->targets.push_back({w[3], w[2]});
-    } else if (k == "member" && w.size() == 4) {
-        s->classes.push_back(w[2]);
     } else if (k == "range" && w.size() == 5 && table_num(w[2], s->lo) && table_num(w[3], s->hi) && s->lo < s->hi) {
         s->ranged = true;
     } else if (k == "layout" && w.size() == 7) {
@@ -313,9 +311,6 @@ std::string table_check(const ModelTable& t)
         }
         if (s.targets.size() != std::size(kHeadParts))
             return "set " + s.name + " has a target row for another part";
-        for (const std::string& c : s.classes)
-            if (std::none_of(t.classes.begin(), t.classes.end(), [&](const SizeClass& x) { return x.name == c; }))
-                return "set " + s.name + " names no class " + c;
         std::string why = heads_check(s.heads, [&s](const std::string& p) { return s.size_of(p); });
         if (!why.empty())
             return "set " + s.name + " heads: " + why;
@@ -330,6 +325,12 @@ std::string table_check(const ModelTable& t)
                 return "set " + s.name + " cm4 row " + h.row + " comes twice";
         }
     }
+    if (t.classes.empty())
+        return "no class rows";
+    for (size_t i = 0; i < t.classes.size(); i++)
+        for (size_t j = 0; j < i; j++)
+            if (t.classes[i].lo < t.classes[j].hi && t.classes[j].lo < t.classes[i].hi)
+                return "class " + t.classes[i].name + " overlaps the band of class " + t.classes[j].name;
     for (const SizeClass& c : t.classes) {
         uint64_t data = c.reserved + 2 * c.fat;
         if (c.reserved < 4 || !c.cluster || c.cluster > 0xff || c.length != (data + c.cluster) * kSector ||
@@ -1637,6 +1638,7 @@ Flow::Step Flow::a30_session(Mtk& m)
     a30_chip_ = chip;
     a30_set_.clear();
     a30_class_.clear();
+    a30_span_ = 0;
     a30_head_.clear();
     if (!j_.add("chip", a30_chip_))
         return journal_failed();
@@ -1840,18 +1842,19 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
     const LayoutRow* mine = own->row("nvp");
     if (mine->start != nvp.start || mine->size != nvp.size)
         return refuse("model", {"differ nvp"}, kA30NotModel);
-    if (std::find(own->classes.begin(), own->classes.end(), band->name) == own->classes.end())
-        return refuse("model", {"differ class"}, kA30NotModel);
     const LayoutRow& contents =
         *std::find_if(own->layout.begin(), own->layout.end(), [](const LayoutRow& x) { return !x.sized; });
     auto p29 = std::find_if(c.entries.begin(), c.entries.end(), [&](const Entry& x) { return x.pn == contents.pn; });
-    uint64_t span = p29 == c.entries.end() ? 0 : std::min(p29->size, em.ua_size - std::min(em.ua_size, contents.start));
+    uint64_t span = p29 == c.entries.end()                 ? 0
+                    : p29->start + p29->size <= em.ua_size ? p29->size
+                                                           : em.ua_size - std::min(em.ua_size, p29->start + kP29Reserve);
     uint64_t fat = band->sectors * kSector;
-    if (span < fat || span - fat > kContentsTail)
+    if (span < fat)
         return refuse("layout", {"differ " + own->name + " contents"}, kA30NotModel);
     if (check) {
         a30_set_ = own->name;
         a30_class_ = band->name;
+        a30_span_ = span;
         a30_head_ = std::move(head);
         io_.log.line(tag + "layout ok " + a30_set_ + ", model ok " + a30_set_ + " " + a30_class_);
         return true;
@@ -1881,6 +1884,7 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
     std::string digits = ser_digits(nodes[1].second);
     a30_set_ = own->name;
     a30_class_ = band->name;
+    a30_span_ = span;
     a30_head_ = std::move(head);
     if ((kind_ == "a30-install" || kind_ == "a30-backup") && !a30_kind(m, w))
         return false;
@@ -1927,7 +1931,7 @@ bool Flow::a30_kind(Mtk& m, Step& w)
     bool ext = false;
     if (!sony && !fune && !held) {
         A30Disk disk{m, set.row(kContents)->start, MtkError()};
-        Ext4 x{a30_disk, &disk, model_table(why).size_class(a30_class_)->sectors * kSector};
+        Ext4 x{a30_disk, &disk, a30_span_};
         ext = ext_open(x);
         if (!ext && !disk.err.ok()) {
             w = a30_read_failed(disk.err, kContents, "internal storage");
@@ -2801,7 +2805,7 @@ Flow::Step Flow::a30_restore(Mtk& m)
     }
     if (!sony && fune.empty()) {
         A30Disk disk{m, contents.start, MtkError()};
-        Ext4 x{a30_disk, &disk, cls.sectors * kSector};
+        Ext4 x{a30_disk, &disk, a30_span_};
         if (ext_open(x))
             fune = "its internal storage holds ext4, funeOS's";
         else if (!disk.err.ok())
@@ -2991,7 +2995,7 @@ bool Flow::a30_logs(Mtk& m, std::string& done, Step& w)
     const LayoutRow& contents =
         *std::find_if(set.layout.begin(), set.layout.end(), [](const LayoutRow& x) { return !x.sized; });
     A30Disk disk{m, contents.start, MtkError()};
-    Ext4 x{a30_disk, &disk, t.size_class(a30_class_)->sectors * kSector};
+    Ext4 x{a30_disk, &disk, a30_span_};
     wait_line("Reading the player's crash.log and hang.log.");
     std::vector<std::pair<std::string, std::string>> files;
     uint32_t dir = 0;

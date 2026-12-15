@@ -496,6 +496,7 @@ private:
     const A105Release* rel_ = nullptr;
     A30Release sony_rel_[kSonyCount];
     std::string a30_set_, a30_class_, a30_chip_;
+    uint64_t a30_span_ = 0;
     std::vector<uint8_t> a30_head_;
     std::vector<A30Known> a30_known_;
     A30Known a30_tie_;

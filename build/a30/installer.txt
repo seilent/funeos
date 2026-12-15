@@ -4,13 +4,6 @@ set a40 0x240000 NW-A40Series sony:a40-1.10:config.txt:17,init_nvp.sh:32,SWUpdat
 class 16 04 12000000000 24000000000 25717760 58 3139 64 WALKMAN 3276800 sony:a50-1.02:load_sony_driver:60-62,config_emmc_contents_size.txt:13,format_contents:44-75
 class 32 05 24000000000 48000000000 56253440 92 6866 64 WALKMAN 7110656 sony:a50-1.02:load_sony_driver:63-65,config_emmc_contents_size.txt:15,format_contents:44-75
 class 64 06 48000000000 96000000000 117324800 34 14319 64 WALKMAN 14712832 sony:a50-1.02:load_sony_driver:66-68,config_emmc_contents_size.txt:17,format_contents:44-75
-member a30 16 a35:nvp,a35:partitions
-member a50 16 sony:a50-1.02:load_sony_driver:60-62,load_sony_driver:77-80
-member a50 32 sony:a50-1.02:load_sony_driver:63-65,load_sony_driver:77-80
-member a50 64 sony:a50-1.02:load_sony_driver:66-68,load_sony_driver:77-80
-member a40 16 sony:a40-1.10:load_sony_driver:60-62,load_sony_driver:77-80
-member a40 32 sony:a40-1.10:load_sony_driver:63-65,load_sony_driver:77-80
-member a40 64 sony:a40-1.10:load_sony_driver:66-68,load_sony_driver:77-80
 range a30 0x0 0x92f80000 a35:dumchar,a35:backup
 range a50 0x0 0x92f80000 assume:a35
 range a40 0x0 0x92f80000 assume:a35

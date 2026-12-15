@@ -349,6 +349,8 @@ void SlotTable::ahead(const uint16_t* keys, int n, int64_t cap)
     ahead_cap_ = cap;
 }
 
+int64_t SlotTable::ahead_cap(int64_t cap) { return std::exchange(ahead_cap_, cap); }
+
 bool SlotTable::ahead_owed() const
 {
     if (!wipe_.empty())

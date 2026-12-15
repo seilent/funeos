@@ -136,6 +136,7 @@ public:
     void respan(const glproto::Span* s, size_t n);
     void wipe(int slot);
     void ahead(const uint16_t* keys, int n, int64_t cap);
+    int64_t ahead_cap(int64_t cap);
     bool ahead_owed() const;
     int64_t ahead_bytes() const;
     bool span_only(uint32_t seq);

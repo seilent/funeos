@@ -4174,7 +4174,17 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
     } else {
         post = t == Try::Ok && !run.lost && !run.moved;
     }
+    int64_t ahead = -1;
+    if constexpr (board::kGlUpSpans > 0)
+        if (post && !run.first && f.run)
+            ahead = table_.ahead_cap(0);
+    auto ahead_back = [&] {
+        if constexpr (board::kGlUpSpans > 0)
+            if (ahead >= 0)
+                table_.ahead_cap(ahead);
+    };
     auto flat_fail = [&](GpuPost fr) {
+        ahead_back();
         GpuWhy fw = fr == GpuPost::Gone ? p.gpu_why() : GpuWhy::None;
         GpuFail why = fw == GpuWhy::FlatCap ? kFailFlatCap : fw == GpuWhy::SelfSample ? kFailSelf : kFailFlat;
         paths_.failed[why]++;
@@ -4204,6 +4214,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             pp.n = 0;
         pp.covers = pp.n && gl_solid_covers(cmd_, kScreen, kPortraitW, kPortraitH);
         GpuPost r = p.gpu_present(cmd_, pp, seq);
+        ahead_back();
         int64_t lower_ns = prof::mono_ns() - lower_at_;
         if constexpr (kGlPartLayer)
             p.gpu_part_end();

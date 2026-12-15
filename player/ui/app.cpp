@@ -45728,6 +45728,7 @@ void App::rx_ask_take(int64_t now)
             full_redraw("rx_ask_take");
             hide_saver(now, Hide::Land);
         }
+        np_free_at_ = std::max(np_free_at_, now);
         if (d == RxDo::Leave)
             rx_ask_leave(now);
         else

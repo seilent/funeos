@@ -37929,6 +37929,7 @@ void App::move_render(PageId id, LayerBuf& b, Rect band, bool& owed, bool whole,
         c.set_keyed(!opaque || LiveF::pack(bg) == LiveF::pack(tok::key_layer), bg);
         buf_ground(b) = flat_ground(c, ui_scheme());
         c.ground(band, buf_ground(b));
+        c.set_bare(c.keyed());
         bool art = id == PageId::Album && move_.kind() == MoveKind::T3m && mv_.tile_on;
         DrawMarks keep(*this, true, id);
         album_.hide_art(art);

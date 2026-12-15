@@ -175,6 +175,7 @@ extern const char* const kA30SetBad;
 extern const char* const kA30NoRecordCut;
 extern const char* const kA30ReleaseChanged;
 extern const char* const kA30Reading;
+extern const char* const kA30HeadsRead;
 extern const char* const kA30Writing;
 extern const char* const kA30WritingBack;
 extern const char* const kA30Restoring;

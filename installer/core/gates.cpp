@@ -292,6 +292,7 @@ const char* const kA30NoRecordCut = "The installer's record does not name this p
 const char* const kA30ReleaseChanged =
     "{0} changed since it was checked ({1}). Put the whole file there, then {2}.";
 const char* const kA30Reading = "Reading the player's firmware: {0} of {1} MB. Keep the cable in.";
+const char* const kA30HeadsRead = "Checking which firmware the player runs: {0} of {1} MB. Keep the cable in.";
 const char* const kA30Writing = "Writing funeOS to the player: {0} of {1} MB. Keep the cable in.";
 const char* const kA30WritingBack = "Writing the player's earlier firmware back: {0} of {1} MB. Keep the cable in.";
 const char* const kA30Restoring = "Writing Sony's firmware to the player: {0} of {1} MB. Keep the cable in.";

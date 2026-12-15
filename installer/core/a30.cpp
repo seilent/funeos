@@ -2727,27 +2727,66 @@ Flow::Step Flow::a30_restore(Mtk& m)
     why = fat32_image(cls, io_.clock.unix_s(), img);
     if (!why.empty())
         return told(Outcome::Failed, "contents", fill(kA30NoFat, {why}), state_name());
-    Sums reads;
-    st.words = kA30Reading;
-    for (const char* p : kWriteOrder)
-        st.total += set.row(p)->size;
-    for (const char* p : kWriteOrder) {
-        if (io_.ui.cancelled())
-            return cancelled();
-        std::vector<uint64_t> at = {set.row(p)->size};
-        for (const HeadRow& h : set.heads)
-            if (h.kind == "sony" && h.part == p)
-                at.push_back(h.length);
-        if (!a30_sums(m, st, p, at, reads, w))
-            return w;
+    Sums heads, reads;
+    auto pass = [&](const char* const* parts, size_t n, Sums& out) {
+        st.done = st.said = st.total = 0;
+        for (size_t i = 0; i < n; i++)
+            st.total += set.row(parts[i])->size;
+        for (size_t i = 0; i < n; i++) {
+            if (io_.ui.cancelled()) {
+                w = cancelled();
+                return false;
+            }
+            std::vector<uint64_t> at = {set.row(parts[i])->size};
+            for (const HeadRow& h : set.heads)
+                if (h.kind == "sony" && h.part == parts[i])
+                    at.push_back(h.length);
+            if (!a30_sums(m, st, parts[i], at, out, w))
+                return false;
+        }
+        return true;
+    };
+    st.words = kA30HeadsRead;
+    if (!pass(kTwice, std::size(kTwice), heads))
+        return w;
+    const HeadRow* sony = read_row(set.heads, "sony", heads, 3);
+    std::string last, fune;
+    for (const auto& l : j_.lines()) {
+        if (l.first == "flow")
+            last = head_word(l.second);
+        if (l.first == "done" && (last == "a30-install" || last == "a30-update"))
+            fune = "this player's journal last finished a write of funeOS";
+        else if (l.first == "done")
+            fune.clear();
     }
-    const HeadRow* now = read_row(set.heads, "sony", reads);
-    if (now && now->seq > row->seq)
-        return told(Outcome::Stopped, "newer", kA30RestoreNewer, state_name());
+    if (!sony && fune.empty()) {
+        A30Disk disk{m, contents.start, MtkError()};
+        Ext4 x{a30_disk, &disk, cls.sectors * kSector};
+        if (ext_open(x))
+            fune = "its internal storage holds ext4, funeOS's";
+        else if (!disk.err.ok())
+            return a30_read_failed(disk.err, kContents, "internal storage");
+    }
     std::vector<std::string> todo;
-    for (const char* p : kWriteOrder)
-        if (sum_of(reads, std::string(p) + " " + std::to_string(set.row(p)->size)) != sum_of(st.saved, p))
+    if (!sony && !fune.empty()) {
+        io_.log.line("a30 restore: the player runs funeOS (bootimg, tee1 and tee2 read as no Sony row; " + fune +
+                     "), so every part is written with no full read");
+        for (const char* p : kWriteOrder)
             todo.insert(todo.begin(), p);
+    } else {
+        io_.log.line("a30 restore: bootimg, tee1 and tee2 read as " +
+                     (sony ? "Sony's " + sony->row : std::string("no known row and nothing says funeOS")) +
+                     ", so every part is read for the newer check and the equal part skip");
+        st.words = kA30Reading;
+        if (!pass(kWriteOrder, std::size(kWriteOrder), reads))
+            return w;
+        const HeadRow* now = read_row(set.heads, "sony", reads);
+        if (now && now->seq > row->seq)
+            return told(Outcome::Stopped, "newer", kA30RestoreNewer, state_name());
+        for (const char* p : kWriteOrder)
+            if (sum_of(reads, std::string(p) + " " + std::to_string(set.row(p)->size)) != sum_of(st.saved, p))
+                todo.insert(todo.begin(), p);
+    }
     std::vector<uint8_t> first;
     if (!a30_read(m, contents.start, kSector, kContents, first, w))
         return w;

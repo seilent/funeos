@@ -81,7 +81,7 @@ struct Event {
     Page page = Page::Connect, next = Page::Count;
     Gate gate = Gate::None;
     Ask ask = Ask::Erase;
-    bool a30 = false;
+    bool a30 = false, reinstall = false;
     LONG gen = 0;
     std::string text, extra;
     std::vector<std::string> notes, players;
@@ -107,7 +107,7 @@ struct App {
     Page shot = Page::Count;
     int shot_rc = 0;
     bool back = false, waiting = false, answer = false, driver_busy = false, quit = false, show_load = false;
-    bool show_release = false, a30_end = false;
+    bool show_release = false, a30_end = false, reinstall = false;
     std::string mode = "install", folder, release_dir, stop_state;
     HANDLE worker = nullptr, driver = nullptr, answered = nullptr, report_ev = nullptr;
     Choices choice;
@@ -182,6 +182,7 @@ public:
         Event* e = new Event;
         e->gate = gt == Gate::Driver && !driver_ok_ ? Gate::Wait : gt;
         e->page = gate_page(gt, journal(), want_);
+        e->reinstall = reinstall();
         const char* here = download_ ? kDriverDownloadHere
                            : rk_     ? kDriverRkHere
                            : loader_ ? kDriverLoaderHere
@@ -195,6 +196,7 @@ public:
         Event* e = new Event;
         e->kind = Ev::Note;
         e->page = phase_page(journal(), want_);
+        e->reinstall = reinstall();
         e->text = line;
         post(e);
     }
@@ -209,6 +211,7 @@ public:
         e->page = ask_page(a);
         e->next = answer_page(a, journal(), want_);
         e->text = text;
+        e->reinstall = reinstall();
         return post(e) && wait();
     }
 
@@ -296,6 +299,8 @@ public:
 
 private:
     const Journal& journal() const { return flow_ ? flow_->journal() : empty_; }
+
+    bool reinstall() const { return journal().flow_open() && journal().flow() == "reinstall"; }
 
     bool wait()
     {
@@ -766,6 +771,7 @@ void start()
     InterlockedExchange(&g->report, 0);
     g->waiting = false;
     g->quit = false;
+    g->reinstall = false;
     EnterCriticalSection(&g->lock);
     g->driver_dev = DriverDev();
     LeaveCriticalSection(&g->lock);
@@ -997,6 +1003,8 @@ void log_after_end()
 
 void handle(const Event& e)
 {
+    if (e.kind == Ev::Show || e.kind == Ev::Note || e.kind == Ev::Ask)
+        g->reinstall = e.reinstall;
     switch (e.kind) {
     case Ev::Show:
         st(e.page).text = e.text;
@@ -1301,6 +1309,10 @@ bool notify(HWND h, Page p, UINT code, LRESULT& r)
         g->shown = p;
         if (p == Page::Choices)
             fill_choices(h);
+        if (p == Page::Unlock) {
+            static const std::wstring write = wide(page_title(p, true)), unlock = wide(page_title(p));
+            SendMessageW(g->sheet, PSM_SETHEADERTITLEW, (WPARAM)p, (LPARAM)(g->reinstall ? write : unlock).c_str());
+        }
         if (p == Page::Player)
             show_player();
         if (p == Page::Restore)

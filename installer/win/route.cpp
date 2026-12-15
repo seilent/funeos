@@ -40,7 +40,7 @@ Page dx160_page(const Journal& j, const std::string& want)
 
 }
 
-const char* page_title(Page p)
+const char* page_title(Page p, bool reinstall)
 {
     switch (p) {
     case Page::Welcome:
@@ -60,7 +60,7 @@ const char* page_title(Page p)
     case Page::Files:
         return "Backing up files";
     case Page::Unlock:
-        return "Unlock the bootloader and write funeOS";
+        return reinstall ? "Write funeOS" : "Unlock the bootloader and write funeOS";
     case Page::Recovery:
         return "Checking and backing up partitions";
     case Page::Handoff:

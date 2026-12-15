@@ -30,7 +30,7 @@ enum class Page {
     Count,
 };
 
-const char* page_title(Page p);
+const char* page_title(Page p, bool reinstall = false);
 Page phase_page(const Journal& j, const std::string& want);
 Page gate_page(Gate g, const Journal& j, const std::string& want);
 Page ask_page(Ask a);

@@ -49,7 +49,7 @@ using Window = A30Source::Window;
 constexpr uint64_t kChainBytes = 0x500000, kListLine = 256, kWindowLine = 128;
 constexpr uint64_t kProgressMs = 2000, kMb = 1000000, kBlank = 4ull << 20, kEntryMs = 20, kAccessMs = 2000;
 constexpr uint64_t kFormatS2Ms = 600000, kBootS2Ms = 180000, kReactMs = 300000, kDriverW1Ms = 5000, kStoreMs = 2000;
-constexpr uint64_t kIdleD0Ms = 300000, kContentsTail = 1 << 20, kAdbOpenMs = 5000;
+constexpr uint64_t kIdleD0Ms = 300000, kContentsTail = 1 << 20, kAdbOpenMs = 5000, kChargeMs = 2000;
 constexpr size_t kEbrMax = 64;
 constexpr int kTries = 2;
 const char* const kWriteOrder[] = {"tee1", "tee2", "bootimg", "android"};
@@ -1320,16 +1320,27 @@ bool Flow::a30_pre(const Seen& s, Step& w)
             return false;
         }
     }
-    int pct = asked(j_, "battery") || j_.has("battery") ? -1 : a30_battery(s);
-    if (pct >= 0) {
-        if (!battery_ok(pct, std::string(kA30Capacity) + ": " + std::to_string(pct), w))
-            return false;
-        if (!j_.add("battery", std::to_string(pct) + " " + unix_text())) {
-            w = journal_failed();
+    std::string last = head_word(j_.get("battery"));
+    bool charged = asked(j_, "battery") || battery_level(last) >= kBatteryMin;
+    int pct = charged ? -1 : a30_battery(s);
+    if (pct >= 0 && !j_.add("battery", std::to_string(pct) + " " + unix_text())) {
+        w = journal_failed();
+        return false;
+    }
+    if (pct >= 0 && !battery_ok(pct, std::string(kA30Capacity) + ": " + std::to_string(pct), w))
+        return false;
+    if (!charged && pct < 0 && !last.empty()) {
+        if (s.kind == UnitKind::A30Download) {
+            io_.log.line("a30 battery: the last reading on record is " + last + " %, under " +
+                         std::to_string(kBatteryMin) + " %");
+            w = told(Outcome::Stopped, "battery", kA30Charge, state_name());
             return false;
         }
+        show(Gate::Battery, {std::to_string(kBatteryMin), last});
+        w = again(kChargeMs);
+        return false;
     }
-    if (!asked(j_, "battery") && !j_.has("battery")) {
+    if (!charged && pct < 0) {
         if (!io_.ui.ask(Ask::Battery,
                         fill(a30_tie_.cut ? kA30BatteryDark : kA30BatteryAsk, {std::to_string(kBatteryMin)}))) {
             w = told(Outcome::Stopped, "battery", kA30Charge, state_name());
@@ -1359,9 +1370,12 @@ int Flow::a30_battery(const Seen& s)
     UnitKind k = s.kind;
     bool fune = k == UnitKind::A30Funeos || k == UnitKind::A40Funeos || k == UnitKind::A50Funeos;
     if (!fune || !s.dev.iface(0xff, 0x42, 0x01)) {
-        io_.log.line(std::string("a30 battery not read: ") +
-                     (fune ? "funeOS with USB debugging off" : k == UnitKind::None ? "no player" : unit_kind_name(k)) +
-                     "; the battery is asked");
+        std::string line =
+            std::string("a30 battery not read: ") +
+            (fune ? "funeOS with USB debugging off" : k == UnitKind::None ? "no player" : unit_kind_name(k));
+        if (line != a30_battery_said_)
+            io_.log.line(line);
+        a30_battery_said_ = line;
         return -1;
     }
     Adb a(usb_, io_.clock, io_.log);
@@ -1375,7 +1389,8 @@ int Flow::a30_battery(const Seen& s)
     got = lines.empty() ? "" : trimmed(lines[0]);
     int pct = ran ? battery_level(got) : -1;
     io_.log.line(std::string("a30 battery ") + kA30Capacity + ": " + (ran ? got : why) +
-                 (pct < 0 ? "; the battery is asked" : ""));
+                 (pct < 0 ? "; no level read" : ""));
+    a30_battery_said_.clear();
     return pct;
 }
 
@@ -2312,7 +2327,8 @@ bool Flow::a30_confirmed(Step& w)
     if (kind_ == "a30-restore" && other_set_)
         want.push_back("other_set");
     for (const std::string& a : want) {
-        if (asked(pending_, a) || (a == "battery" && pending_.has("battery")))
+        if (asked(pending_, a) ||
+            (a == "battery" && battery_level(head_word(pending_.get("battery"))) >= kBatteryMin))
             continue;
         io_.log.line("this run's journal holds no asked " + a + " line");
         w = told(Outcome::Stopped, "unconfirmed",

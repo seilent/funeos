@@ -21340,6 +21340,7 @@ void App::open_keyboard(KbRequest r, int64_t now, const std::string& word)
     land_saver();
     saver_touch_ = false;
     begin_overlay(Over::Keyboard, now);
+    kbd_.set_kana(prefs().kana_keys);
     kbd_.open(std::move(r));
     kbd_.set_word(word);
     if (take)
@@ -43885,13 +43886,13 @@ bool App::hud_land(int64_t now)
 }
 #endif
 
-std::string App::kb_key(const KbRequest& r, bool toast, fx bottom)
+std::string App::kb_key(const KbRequest& r, bool toast, fx bottom) const
 {
     return r.title + '\x1f' + r.initial + '\x1f' + r.hint + '\x1f' + r.extras + '\x1f' + r.unit + '\x1f' +
            std::to_string((int)r.target) + ":" + std::to_string((int)r.kind) + ":" + std::to_string(r.min) + ":" +
            std::to_string(r.max) + ":" + std::to_string(r.decimals) + ":" + std::to_string(toast) + ":" +
            std::to_string(bottom) + ":" + std::to_string(ppu()) + ":" + std::to_string(accent(ui_scheme())) + ":" +
-           std::to_string(accent_off()) + ":" + std::to_string(scheme_gen());
+           std::to_string(accent_off()) + ":" + std::to_string(scheme_gen()) + ":" + std::to_string(prefs().kana_keys);
 }
 
 std::string App::search_open_word() const
@@ -43987,6 +43988,7 @@ void App::kbd_prepare(KbRequest r, const std::string& word, int64_t now)
     fx bottom = surface_bottom();
     bool toast = toast_.visible(now);
     std::string key = kb_key(r, toast, bottom) + '\x1f' + word;
+    kbd_.set_kana(prefs().kana_keys);
     kbd_prep_ = kbd_;
     kbd_prep_.set_bottom(bottom, ppu());
     kbd_prep_.open(std::move(r));

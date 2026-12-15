@@ -186,6 +186,7 @@ public:
         NavOrder,
         NavButton,
         Gestures,
+        KanaKeys,
         EarEq,
         Service,
         ChargeSpeed,

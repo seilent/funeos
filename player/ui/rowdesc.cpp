@@ -287,6 +287,8 @@ RowDesc desc(K k, BtRole role)
                      {"PLAY/PAUSE", "NOW PLAYING", "BLUETOOTH", "NEXT", "SHUFFLE ALL", "SEARCH", "SETTINGS"});
     case K::Gestures:
         return words("gestures", kind::toggle, true, toggle, toggle_words);
+    case K::KanaKeys:
+        return words("kanaKeys", kind::toggle, true, toggle, toggle_words);
     case K::LockKnob:
         return words("lockKnob", kind::toggle, true, toggle, toggle_words);
     case K::PowerMenu:
@@ -422,6 +424,7 @@ bool web_row(K k)
     case K::NavOrder:
     case K::NavButton:
     case K::Gestures:
+    case K::KanaKeys:
         return true;
     default:
         return false;

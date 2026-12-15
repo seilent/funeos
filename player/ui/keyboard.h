@@ -154,7 +154,7 @@ public:
 private:
     fx bottom_ = tok::canvasH, lift_ = 0;
     fx canvas_w_ = tok::canvasW, canvas_h_ = tok::canvasH;
-    bool canvas_set_ = false, live_done_ = false, kana_on_ = true, qwerty_on_ = false, pal_on_ = false;
+    bool canvas_set_ = false, live_done_ = false, kana_on_ = false, qwerty_on_ = false, pal_on_ = false;
     KbPalette pal_{};
     struct Grid {
         fx x, y, kw, kh;

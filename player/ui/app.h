@@ -3438,7 +3438,7 @@ private:
     void pull_ops(Frame& f, const PullDown& pd, int64_t now);
     void over_tail_ops(Frame& f, bool toast, int64_t now);
     void over_show(Presenter& p, int64_t now, Rect clip = kScreen);
-    static std::string kb_key(const KbRequest& r, bool toast, fx bottom);
+    std::string kb_key(const KbRequest& r, bool toast, fx bottom) const;
     KbRequest search_request() const;
     std::string search_open_word() const;
     void jump_prepare(int64_t now);

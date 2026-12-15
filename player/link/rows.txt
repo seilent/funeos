@@ -42,6 +42,7 @@ screens|navBar|navBar|toggle|NAV BAR|off,on|OFF,ON||||
 screens|navOrder|navOrder|choice|NAV ORDER|backLeft,backRight|BACK LEFT,BACK RIGHT||||
 screens|navButton|navButton|choice|NAV BUTTON|play,np,bt,next,shuffle,search,settings|PLAY/PAUSE,NOW PLAYING,BLUETOOTH,NEXT,SHUFFLE ALL,SEARCH,SETTINGS||||
 screens|gestures|gestures|toggle|GESTURES|off,on|OFF,ON||||
+screens|kanaKeys|kanaKeys|toggle|KANA KEYS|off,on|OFF,ON||||
 screens|lyricsStyle|lyricsStyle|choice|LYRICS STYLE|text,mv|TEXT,STATIC MV||||
 screens|noSyncedLyrics|noSyncedLyrics|choice|NO SYNCED LYRICS|saver,text|SAVER,TEXT||||
 screens|mvStyle|mvStyle|choice|MV STYLE|classic,softfocus,headline,pillars,letterbox,manuscript,grayscale,stage,tape,poster,hud,random|CLASSIC,SOFT FOCUS,HEADLINE,PILLARS,LETTERBOX,MANUSCRIPT,GRAYSCALE,STAGE,TAPE,POSTER,HUD,RANDOM||||

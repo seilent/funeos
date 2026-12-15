@@ -6493,7 +6493,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 {"remote", K::Remote},           {"maxvolume", K::MaxVolume}, {"poweron", K::PowerOnVolume},
                 {"balance", K::Balance},         {"filter", K::Filter},       {"clock", K::ClockFormat},
                 {"percent", K::BatteryPercent},  {"statvol", K::StatusVolume}, {"quickplay", K::Quickplay}, {"brightness", K::Brightness},
-                {"artistphoto", K::ArtistPhoto}, {"replaygain", K::Replaygain},
+                {"artistphoto", K::ArtistPhoto}, {"kanakeys", K::KanaKeys}, {"replaygain", K::Replaygain},
                 {"crossfade", K::Crossfade},     {"crossfeed", K::Crossfeed}, {"tube", K::Tube}, {"playthrough", K::PlayThrough},
                 {"resume", K::Resume},
                 {"whenidle", K::WhenIdle},       {"volume", K::VolumeStep},
@@ -6715,7 +6715,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 {"width", K::Width},
                 {"replaygain", K::Replaygain},   {"resume", K::Resume},
                 {"quickplay", K::Quickplay},
-                {"artistphoto", K::ArtistPhoto}, {"lockknob", K::LockKnob},     {"offkeys", K::OffKeys},
+                {"artistphoto", K::ArtistPhoto}, {"kanakeys", K::KanaKeys}, {"lockknob", K::LockKnob}, {"offkeys", K::OffKeys},
                 {"powermenu", K::PowerMenu},
                 {"usbmode", K::UsbMode},         {"phoneapp", K::Companion},    {"scrobble", K::Scrobble},
                 {"saver", K::Saver},             {"format", K::Format},
@@ -11640,6 +11640,12 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
         auto flag = [&fl](const char* w) { return std::find(fl.begin(), fl.end(), w) != fl.end(); };
         std::string how = fl.empty() ? "empty" : fl[0];
         app.set_dev_keyboard(true);
+        {
+            Prefs pr = shot_prefs.get();
+            pr.kana_keys = true;
+            shot_prefs.set(pr, 0);
+            app.set_prefs(&shot_prefs);
+        }
         if (flag("lime") || flag("yellow")) {
             Prefs pr = shot_prefs.get();
             pr.accent_hue = flag("lime") ? 90 : 60;

@@ -73,6 +73,7 @@ const std::vector<DataKey>& data_keys()
         {"navOrder", U},
         {"navButton", U},
         {"gestures", U},
+        {"kanaKeys", U},
         {"artists", U},
         {"playThrough", U},
         {"resume", U},

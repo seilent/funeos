@@ -27883,12 +27883,10 @@ int64_t App::wake_step() const
         take(now_ + 16);
     if (off_ && backend_.warm_owed(WarmBy::Lock))
         take(now_ + 16);
-    if (leave_rest()) {
-        if (!leave_kept() || !leave_.whole || !leave_.owed.empty())
-            take(now_ + 16);
-        else if (!leave_.glyph_r.empty() && leave_.retries < kLeaveRetries)
-            take(std::max(now_ + 16, leave_.retry_at));
-    }
+    if (leave_paint_due())
+        take(now_ + 16);
+    else if (leave_rest() && !leave_.glyph_r.empty() && leave_.retries < kLeaveRetries)
+        take(std::max(now_ + 16, leave_.retry_at));
     if constexpr (board::kArtPreload)
         if (tiles_.preload_left() && preload_quiet(now_))
             take(last_input_ + kPreloadIdleMs);
@@ -28865,7 +28863,7 @@ void App::open_now_playing(int64_t now, bool knob)
     int64_t leave_ns = 0, p0 = prof::mono_ns(), p1 = p0, p2 = p0;
     np_delta_ok_ = home_delta_ok_ = false;
     np_snap_tries_ = 0;
-    bool warm = false;
+    bool warm = false, kept = false;
     Rect pband;
     if (phase_ == Phase::Page) {
         int64_t r0 = prof::mono_ns();
@@ -28935,10 +28933,11 @@ void App::open_now_playing(int64_t now, bool knob)
         hold_presses(now);
 #ifdef FD_GL
         p1 = prof::mono_ns();
+        kept = home_check_.same && home_check_.y >= kPortraitH && home_check_live();
         home_delta_ok_ = warmed_on_ && warmed_gen_ == leave_gen_ && buf_ground(layer_[0]) == buf_ground(leave_twin_) &&
                          np_delta(gl::MvB0, warm_stamp_np(), layer_[0].surface(), mask_of(layer_[0]),
                                   leave_twin_.surface(), mask_of(leave_twin_), buf_key(layer_[0], mask_of(layer_[0])),
-                                  home_owed_);
+                                  home_owed_, kept ? Rect{} : kScreen);
         if (home_delta_ok_)
             leave_gen_++;
         else if (gpu_p_ && gpu_p_->gpu_up())
@@ -29017,8 +29016,8 @@ void App::open_now_playing(int64_t now, bool knob)
     if (!home)
         up_probe(layer_[0], leave_ns, false);
     int64_t p3 = prof::mono_ns();
-    log_info("funeos: np open %s, layer %.2f ms, delta %.2f ms, move start %.2f ms\n", home ? "home" : "page",
-             (p1 - p0) / 1e6, (p2 - p1) / 1e6, (p3 - p2) / 1e6);
+    log_info("funeos: np open %s, layer %.2f ms, delta %.2f ms, kept %d, move start %.2f ms\n", home ? "home" : "page",
+             (p1 - p0) / 1e6, (p2 - p1) / 1e6, (int)kept, (p3 - p2) / 1e6);
 #endif
     log_info("funeos: np leave %s, take %d rects %lld px %.2f ms, band max %.2f ms, step %.2f ms, hits %u, "
              "misses %u, land %d cols %.2f ms\n",
@@ -29182,6 +29181,11 @@ bool App::leave_on_screen() const
 }
 
 bool App::leave_kept() const { return leave_on_screen() && leave_.ver == leave_ver(); }
+
+bool App::leave_paint_due() const
+{
+    return leave_rest() && (!leave_kept() || !leave_.whole || !leave_.owed.empty());
+}
 
 App::LayerBuf& App::leave_buf()
 {
@@ -34307,6 +34311,26 @@ void App::np_home_step(Presenter&)
     int64_t budget = ahead_left();
     if (l.rows < l.t.h)
         backend_.upload(gl::MvB0, l, budget, true);
+    HomeCheck& k = home_check_;
+    if (!home_check_live())
+        k = HomeCheck{layer0_gen_, leave_gen_, move_serial()};
+    if (finger_ || !k.same || k.y >= kPortraitH || leave_paint_due())
+        return;
+    int64_t t0 = prof::mono_ns();
+    std::vector<Rect> rs;
+    do {
+        int y1 = std::min(kPortraitH, k.y + 16);
+        np_diff(layer_[0].surface(), mask_of(layer_[0]), leave_twin_.surface(), mask_of(leave_twin_), 0,
+                Rect{0, k.y, kPortraitW, y1}, rs);
+        k.y = y1;
+    } while (k.y < kPortraitH && rs.empty() && prof::mono_ns() - t0 < kLeaveBandNs &&
+             !(input_waiting_ && input_waiting_()));
+    k.ns += prof::mono_ns() - t0;
+    k.slices++;
+    k.same = rs.empty();
+    if (!k.same || k.y >= kPortraitH)
+        log_info("funeos: np home check, slices %d, %.2f ms, same %d, l0 %u, twin %u, serial %u\n", k.slices,
+                 k.ns / 1e6, (int)k.same, k.l0, k.twin, k.serial);
 }
 
 bool App::np_page_ready() const
@@ -34665,7 +34689,15 @@ bool App::np_rest_lag() const
     if (off_ || !np_home_ready())
         return false;
     const GpuLayer& w = gpu_mv_[0];
-    return np_warm_stale() || w.stamp != warm_stamp_np() || w.rows < w.t.h;
+    const HomeCheck& k = home_check_;
+    return np_warm_stale() || w.stamp != warm_stamp_np() || w.rows < w.t.h ||
+           (!finger_ && !lock_shown_ && (!home_check_live() || (k.same && k.y < kPortraitH)));
+}
+
+bool App::home_check_live() const
+{
+    const HomeCheck& k = home_check_;
+    return k.l0 == layer0_gen_ && k.twin == leave_gen_ && k.serial == move_serial();
 }
 #endif
 

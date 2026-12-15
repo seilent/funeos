@@ -3375,6 +3375,7 @@ private:
     bool leave_rest() const;
     bool leave_on_screen() const;
     bool leave_kept() const;
+    bool leave_paint_due() const;
     bool leave_split() const { return leave_here() && !stack_.empty() && block_page(top()); }
     uint32_t leave_ver() const { return leave_split() ? leave_page_gen_ : layer0_gen_; }
     LayerBuf& leave_buf();
@@ -3801,6 +3802,7 @@ private:
     bool np_snap_now(bool bare = false);
     bool np_snap_step(bool leaving = false, bool bare = false);
     bool np_rest_lag() const;
+    bool home_check_live() const;
     bool np_ops_owed() const;
     bool np_keys_owed() const;
     bool np_key_owed(uint16_t id) const;
@@ -5339,6 +5341,12 @@ private:
     int np_snap_tries_ = 0;
     bool warmed_on_ = false, home_delta_ok_ = false;
     std::vector<Rect> np_rows_owed_, home_owed_, np_band_owed_;
+    struct HomeCheck {
+        uint32_t l0 = 0, twin = 0, serial = 0;
+        int y = 0, slices = 0;
+        int64_t ns = 0;
+        bool same = true;
+    } home_check_;
     int np_band_skips_ = 0;
     int64_t np_band_bytes_ = 0;
     uint32_t np_band_sent_ = 0;

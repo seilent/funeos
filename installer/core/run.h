@@ -31,7 +31,8 @@ struct RunEnv {
 };
 
 std::string no_release(const std::string& dir);
-std::string run_start(const std::string& data, const ReleaseIn& in, bool install, RunEnv& env, Log& log);
+std::string run_start(const std::string& data, const ReleaseIn& in, bool install, const std::string& pick, RunEnv& env,
+                      Log& log);
 void sony_sources(const std::string& data, const ReleaseIn& in, RunEnv& env, Log& log, FlowIo& io);
 ReportIn run_report(const Flow& f, const Log& log, const std::string& data, const std::string& version,
                     const std::string& outcome);

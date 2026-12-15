@@ -291,6 +291,7 @@ private:
     void opened();
     void wait_line(const std::string& text);
     void note(const std::string& text);
+    void version_line(const std::string& version);
     void none_line(const std::string& text);
     bool own_restart() const;
     void nap(uint64_t ms);
@@ -507,7 +508,7 @@ private:
     Gate gate_ = Gate::None;
     UnitKind restore_kind_ = UnitKind::None;
     std::string pick_;
-    bool picked_ = false;
+    bool others_said_ = false;
     bool bound_ = false, seen_ = false, oem_wait_ = false, end_cleared_ = false, relock_checked_ = false;
     bool r2_refused_ = false, r3_back_ = false, unlock_wait_ = false, other_set_ = false;
     std::vector<std::string> reads_;

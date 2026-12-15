@@ -711,7 +711,7 @@ std::string a105_folder(const std::string& data, const ReleaseIn& in, A105Set& o
 #else
     (void)data;
 #endif
-    out.lines.push_back("This installer puts funeOS " + out.latest.version + " on the player.");
+    out.lines.push_back(fill(kPutsVersion, {out.latest.version}));
     source_lines(origin_of(in.feed, !release_build()), {out.latest.version}, out);
     for (const std::string& l : out.lines)
         log.line(l);
@@ -719,15 +719,16 @@ std::string a105_folder(const std::string& data, const ReleaseIn& in, A105Set& o
 }
 
 #ifdef _WIN32
-std::string a105_fetch(const std::string& data, const ReleaseIn& in, A105Set& out, SonyFeed& sony, Log& log)
+std::string a105_fetch(const std::string& data, const ReleaseIn& in, bool pair, A105Set& out, SonyFeed& sony,
+                       Log& log)
 {
     bool dev = !release_build();
     Units units = read_units(data, log);
-    std::vector<Pin> want = load_pins(data, units, out, log);
+    std::vector<Pin> want = pair ? load_pins(data, units, out, log) : std::vector<Pin>();
     Feed feed;
     std::string why = read_feed(data, in, dev, feed, log), list = why, space;
     const Entry* e = why.empty() ? pick(feed, [](const Entry& x) { return x.a105; }) : nullptr;
-    out.offered = e != nullptr || !list.empty();
+    out.offered = pair && (e != nullptr || !list.empty());
     for (size_t i = 0; i < kSonyCount; i++) {
         const Entry* best = why.empty() ? pick(feed, [i](const Entry& x) { return !x.sony[i].sha.empty(); }) : nullptr;
         if (best)
@@ -742,6 +743,21 @@ std::string a105_fetch(const std::string& data, const ReleaseIn& in, A105Set& ou
             s.base = feed.origin + "/fw/" + s.version + "/";
     for (FeedImage& s : sony.all)
         s.base = feed.origin + "/fw/" + s.version + "/";
+    if (list.empty() && units.read) {
+        std::vector<std::string> keep = units.open;
+        if (e)
+            keep.push_back(e->sha);
+        for (const FeedImage& s : sony.latest)
+            if (!s.sha.empty())
+                keep.push_back(s.sha);
+        prune(data, keep, log);
+    }
+    if (!pair && cancelled(in)) {
+        out.cancelled = true;
+        return kCancelled;
+    }
+    if (!pair)
+        return list.empty() ? "" : fill(kNotDownloaded, {list, in.retry});
     if (list.empty())
         sig_recheck(data, feed, units, want, out, log);
     if (e)
@@ -813,21 +829,12 @@ std::string a105_fetch(const std::string& data, const ReleaseIn& in, A105Set& ou
     for (const Pin& p : want)
         if (e && p.sha == e->sha && !out.has_latest)
             out.failed.push_back({p.sha, why});
-    if (list.empty() && units.read) {
-        std::vector<std::string> keep = units.open;
-        if (e)
-            keep.push_back(e->sha);
-        for (const FeedImage& s : sony.latest)
-            if (!s.sha.empty())
-                keep.push_back(s.sha);
-        prune(data, keep, log);
-    }
     bool interim = list.empty() && !e;
     std::string lost = interim         ? std::string(kNoRelease)
                        : !space.empty() ? space
                                         : "funeOS did not download (" + why + ").";
     if (out.has_latest) {
-        out.lines.push_back("This installer puts funeOS " + out.latest.version + " on the player.");
+        out.lines.push_back(fill(kPutsVersion, {out.latest.version}));
         source_lines(feed.origin, {e->version}, out);
     } else {
         out.none = interim || !space.empty() ? lost : fill(kNotDownloaded, {why, in.retry});
@@ -920,7 +927,7 @@ bool sony_kept(const std::string& data, const std::string& sha, const UptBoard& 
     return hex_form(sha, 64) && file_exists(path_join(dir, b.file)) && file_exists(path_join(dir, b.sig));
 }
 #else
-std::string a105_fetch(const std::string&, const ReleaseIn&, A105Set& out, SonyFeed&, Log&)
+std::string a105_fetch(const std::string&, const ReleaseIn&, bool, A105Set& out, SonyFeed&, Log&)
 {
     out.none = kFolderOnly;
     return kFolderOnly;

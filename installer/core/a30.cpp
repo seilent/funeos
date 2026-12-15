@@ -1646,7 +1646,8 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
                 (unsigned long long)em.ua_size, hex(em.cid, sizeof em.cid).c_str(),
                 hex(em.result_ids, sizeof em.result_ids).c_str(), hex(em.fw_version, sizeof em.fw_version).c_str());
     std::vector<std::pair<const NvpNode*, std::vector<uint8_t>>> nodes;
-    auto refuse = [&](const std::string& key, const std::vector<std::string>& values, const std::string& text) {
+    auto refuse = [&](const std::string& key, const std::vector<std::string>& values, const std::string& text,
+                      const char* code = "model") {
         for (const auto& n : nodes)
             io_.log.line(std::string("a30 nvp ") + n.first->name + " " + hex(n.second.data(), n.second.size()));
         for (const std::string& v : values)
@@ -1654,7 +1655,7 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
                 io_.log.line("a30check " + key + " " + v);
             else
                 j_.add(key, v);
-        w = told(Outcome::Stopped, "model", text, state_name());
+        w = told(Outcome::Stopped, code, text, state_name());
         return false;
     };
     std::vector<uint8_t> head;
@@ -1735,7 +1736,7 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
     std::string sha, version;
     line >> sha >> version;
     if (want_ == "install" && !pick_.empty() && pick_ != own->name)
-        return refuse("model", {"differ series " + own->name}, a30_other_series(own->name));
+        return refuse("model", {"differ series " + own->name}, a30_other_series(own->name), "series");
     if (!want.empty() && want != own->name)
         return refuse("model", {"differ series " + own->name},
                       kind_ == "a30-resume" ? a30_cut_words(version, sony_file_words(want))
@@ -2077,6 +2078,7 @@ std::string Flow::a30_whole(const std::string& series, const std::string& cut)
             std::string why = f.fetch(f.board, sha_form(sha) ? sha : "", f.whole);
             if (why.empty()) {
                 any = true;
+                version_line(f.whole.version);
                 continue;
             }
             io_.log.line(why + "; the " + f.board.label + " series is off for this run");
@@ -2094,6 +2096,7 @@ std::string Flow::a30_whole(const std::string& series, const std::string& cut)
         std::string why = release_check(f.head->dir, release_policy(), f.board, f.whole);
         if (why.empty()) {
             any = true;
+            version_line(f.whole.version);
             continue;
         }
         io_.log.line(why + "; the " + f.board.label + " series is off for this run");
@@ -2135,10 +2138,9 @@ std::string Flow::a30_cut_words(const std::string& version, const std::string& f
 
 std::string Flow::a30_other_series(const std::string& read) const
 {
-    std::vector<std::string> on = offered();
     const UptBoard* got = sony_board(read);
     const UptBoard* want = sony_board(pick_);
-    if (!picked_ || !got || !want || std::find(on.begin(), on.end(), read) == on.end())
+    if (!got || !want)
         return fill(kA30NoRelease, {sony_file_words(read), io_.ui.release_folder()});
     return fill(kA30OtherSeries, {got->label, want->label, upper_first(rerun_word())});
 }
@@ -2170,7 +2172,7 @@ bool Flow::a30_mode(bool wrote, Step& w)
         why = fill(kA30CutUnread, {io_.ui.restore_sony(false), io_.ui.install_funeos()});
         io_.log.line("the cut flow's release line reads '" + journal_shown(j_.get("release")) + "'");
     } else if (resume && !pick_.empty() && !series.empty() && series != pick_) {
-        code = "model";
+        code = "series";
         why = a30_other_series(series);
     } else if (resume && pending_.has("series") && head_word(pending_.get("release")) != sha &&
                !a30_kept(series, sha)) {

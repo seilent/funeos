@@ -407,6 +407,9 @@ Flow::Step Flow::dx_none(const Seen& s)
         if (run_board() != Board::DX160)
             return again();
     }
+    Step w;
+    if (want_ == "install" && !dx_release(w))
+        return w;
     dx_offer();
     show(s.others ? Gate::OtherBoard : Gate::DX160Loader, {kDX160PlayHold, kDX160EitherAdb});
     return again();
@@ -458,6 +461,7 @@ bool Flow::dx_release(Step& w)
         return false;
     }
     dx_.checked = true;
+    version_line(dx_.rel.version);
     return true;
 }
 

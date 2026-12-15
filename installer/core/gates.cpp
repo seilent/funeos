@@ -121,6 +121,7 @@ const char* const kPinMissing = "funeOS {0}, the version this install started wi
                                 "to get it.";
 const char* const kPinNotInFolder = "funeOS {0}, the version this install started with, is not in {1}. {2}";
 const char* const kNotDownloaded = "funeOS did not download ({0}). {1}";
+const char* const kPutsVersion = "This installer puts funeOS {0} on the player.";
 const char* const kCardCheck = "The player is checking its microSD card.";
 const char* const kInstalling = "The player is installing funeOS.";
 const char* const kCharging = "The player is charging. Leave the cable in.";

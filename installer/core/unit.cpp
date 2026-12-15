@@ -487,6 +487,17 @@ std::string player_label(const std::string& p)
     return p == "a105" ? "Sony NW-A105" : p == "dx160" ? "iBasso DX160" : "";
 }
 
+std::vector<std::string> shipped_players()
+{
+    std::vector<std::string> out = {"a105"};
+    for (const UptBoard* b : kSonyBoards)
+        if (sony_ships(*b))
+            out.push_back(b->board);
+    if (kDX160Ships)
+        out.push_back("dx160");
+    return out;
+}
+
 bool serial_form(const std::string& s)
 {
     return s.size() == 16 && s.find_first_not_of("0123456789abcdef") == std::string::npos;

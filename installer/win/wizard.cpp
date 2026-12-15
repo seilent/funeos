@@ -362,7 +362,20 @@ DWORD WINAPI work(void* lister)
         e->text = line;
         post(e);
     };
-    std::string why = run_start(g->args.data, rel, install, env, log);
+    std::string pick = install ? g->pick : "";
+    if (install && pick.empty())
+        pick = ui.pick(shipped_players());
+    if (install && pick.empty()) {
+        log.line("cancelled");
+        end->result = {Outcome::Cancelled, "cancel", "Stopped after the last step.",
+                       "Nothing on the player was changed."};
+        g->last = start_in(log, std::string(outcome_name(Outcome::Cancelled)) + " cancel", rel.dir);
+        g->have_last = true;
+        g->last_log = log.path();
+        post(end);
+        return 0;
+    }
+    std::string why = run_start(g->args.data, rel, install, pick, env, log);
     if (!why.empty()) {
         bool stopped = env.a105.cancelled, release = !env.a105_why.empty() && why.rfind(env.a105_why, 0) == 0;
         log.line((stopped ? "cancelled: " : "error: ") + why);
@@ -408,6 +421,7 @@ DWORD WINAPI work(void* lister)
     io.folder = !g->folder.empty() ? g->folder : g->args.folder;
     io.gpt_file = g->args.gpt;
     io.version = g->args.version;
+    io.pick = pick;
     io.release_say = rel.say;
     sony_sources(g->args.data, rel, env, log, io);
     io.mtk_inf = [] { return driver_store_inf(kMtkInf); };
@@ -415,6 +429,8 @@ DWORD WINAPI work(void* lister)
     Flow f(io);
     ui.attach(&f);
     FlowResult r = install ? f.install() : f.restore(g->mode);
+    if (r.code == "series")
+        g->pick.clear();
     env.awake.stop();
     ReportIn in = report_in(f, log, std::string(outcome_name(r.outcome)) + " " + r.code, rel.dir);
     end->result = r;
@@ -1174,6 +1190,7 @@ Page next_from(HWND h, Page p)
     switch (p) {
     case Page::Welcome:
         g->release_dir.clear();
+        g->pick.clear();
         if (IsDlgButtonChecked(h, IDC_RESTORE) == BST_CHECKED)
             return Page::Restore;
         g->mode = "install";
@@ -1416,9 +1433,13 @@ bool shot_state(const std::string& name)
         std::vector<std::string> players;
     } shots[] = {
         {"welcome", Page::Welcome, Gate::None, "", ""},
-        {"player", Page::Player, Gate::None, "", "", false, false, false, {}, {}, {"a105", "a30", "a40", "a50"}},
+        {"player", Page::Player, Gate::None, "", "", false, false, false, {}, {}, shipped_players()},
         {"player-dx160", Page::Player, Gate::None, "", "", false, false, false, {}, {},
          {"a105", "a30", "a40", "a50", "dx160"}},
+        {"player-norelease", Page::Stop, Gate::None, fill(kA30NoRelease, {kA50Board.file, kFromFolder}),
+         "Nothing on the player was changed.", false, true},
+        {"player-banner", Page::Release, Gate::None, fill(kPutsVersion, {"v0.6.0"}),
+         "The source code of the funeOS kernel is at https://funeos.com/fw/v0.6.0/source/funeos-a105-kernel.tar.gz."},
         {"prepare", Page::Prepare, Gate::Prepare, gate_text(Gate::Prepare), ""},
         {"allow", Page::Prepare, Gate::Allow, gate_text(Gate::Allow, {"1F:2E:3D"}), ""},
         {"android-setup", Page::Prepare, Gate::AndroidSetup, gate_text(Gate::AndroidSetup), ""},

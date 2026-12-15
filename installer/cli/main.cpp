@@ -292,7 +292,9 @@ private:
 int usage()
 {
     std::string words = kDX160Ships ? "android|fastboot|locked|sony|ibasso" : "android|fastboot|locked|sony";
-    std::string player = std::string("a105|a30") + (kA40Ships ? "|a40" : "") + "|a50" + (kDX160Ships ? "|dx160" : "");
+    std::string player;
+    for (const std::string& p : shipped_players())
+        player += (player.empty() ? "" : "|") + p;
 #ifdef _WIN32
     show("usage: funeos-install [--cli] [--release DIR] [--backup DIR] [--gpt FILE] install [--player " + player +
          "] | backup | restore " + words + " | status | report");
@@ -680,7 +682,16 @@ int flow(const std::string& data, const Args& args)
         fflush(stdout);
     };
     catch_stop();
-    std::string why = run_start(data, rel, install, env, log);
+    std::string pick = install ? args.player : "";
+    if (install && pick.empty())
+        pick = ui.pick(shipped_players());
+    if (install && pick.empty()) {
+        log.line("cancelled");
+        printf("\n%s: Stopped after the last step.\nNothing on the player was changed.\n",
+               outcome_name(Outcome::Cancelled));
+        return 3;
+    }
+    std::string why = run_start(data, rel, install, pick, env, log);
     if (env.a105.cancelled) {
         log.line("cancelled: " + why);
         printf("\n%s: %s\nNothing on the player was changed.\n", outcome_name(Outcome::Cancelled), why.c_str());
@@ -708,7 +719,7 @@ int flow(const std::string& data, const Args& args)
     io.folder = args.backup;
     io.gpt_file = args.gpt;
     io.dev_boot_stock = args.dev_boot;
-    io.pick = args.player;
+    io.pick = pick;
     io.version = FUNEOS_INSTALL_VERSION;
     sony_sources(data, rel, env, log, io);
 #ifdef _WIN32

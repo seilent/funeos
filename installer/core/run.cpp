@@ -55,52 +55,52 @@ std::string no_release(const std::string& dir)
     return "no " + list + " in " + dir;
 }
 
-std::string run_start(const std::string& data, const ReleaseIn& in, bool install, RunEnv& env, Log& log)
+std::string run_start(const std::string& data, const ReleaseIn& in, bool install, const std::string& pick, RunEnv& env,
+                      Log& log)
 {
     std::string why;
     env.stock = &stock_builtin(&why);
     if (!why.empty())
         return why;
     if (install) {
+        const UptBoard* sony = sony_board(pick);
+        bool a105 = pick == "a105";
         std::string heads;
-        if (!in.dir.empty()) {
-            for (size_t i = 0; i < kSonyCount; i++) {
-                if (!sony_ships(*kSonyBoards[i]))
-                    continue;
-                env.sony_why[i] = sony_head(in.dir, *kSonyBoards[i], env.release_sony[i], env.sony[i], log);
-                if (!env.sony_why[i].empty())
-                    heads += heads.empty() ? env.sony_why[i] : "; " + env.sony_why[i];
-            }
-            bool upt = file_exists(path_join(in.dir, kDX160Board.file));
-            if (upt && !kDX160Ships) {
-                log.line(std::string("this installer does not offer ") + kDX160Board.file + "; the file is not used");
-                upt = false;
-            }
-            std::string dx160 = upt ? release_head(in.dir, env.release_dx160) : "";
-            env.dx160 = upt && dx160.empty();
-            if (!dx160.empty())
-                log.line(dx160 + "; the DX160 is off for this run");
-            heads = heads.empty() || dx160.empty() ? heads + dx160 : heads + "; " + dx160;
+        if (!in.dir.empty() && sony) {
+            size_t i = sony_index(*sony);
+            env.sony_why[i] = sony_head(in.dir, *sony, env.release_sony[i], env.sony[i], log);
+            heads = env.sony_why[i];
         }
-        env.a105_why =
-            in.dir.empty() ? a105_fetch(data, in, env.a105, env.feed, log) : a105_folder(data, in, env.a105, log);
-        if (env.a105.cancelled)
-            return env.a105_why;
+        if (!in.dir.empty() && player_board(pick) == Board::DX160 && file_exists(path_join(in.dir, kDX160Board.file))) {
+            heads = release_head(in.dir, env.release_dx160);
+            env.dx160 = heads.empty();
+            if (!heads.empty())
+                log.line(heads + "; the DX160 is off for this run");
+        }
+        if (a105)
+            env.a105_why = in.dir.empty() ? a105_fetch(data, in, true, env.a105, env.feed, log)
+                                          : a105_folder(data, in, env.a105, log);
         bool listed = false;
 #ifdef _WIN32
-        if (in.dir.empty())
-            for (const UptBoard* b : kSonyBoards)
-                listed = listed || (sony_ships(*b) && sony_on(data, env.feed, *b));
+        if (sony && in.dir.empty()) {
+            env.a105_why = a105_fetch(data, in, false, env.a105, env.feed, log);
+            listed = !env.a105.cancelled && sony_on(data, env.feed, *sony);
+        }
 #endif
+        if (env.a105.cancelled)
+            return env.a105_why;
         bool any_sony = false;
         for (bool on : env.sony)
             any_sony = any_sony || on;
         bool none = !env.a105.any() && !any_sony && !env.dx160;
-        if (none && !listed && !in.dir.empty() && !env.a105.offered)
-            env.a105_why = no_release(in.dir);
-        if (none && !listed)
-            return env.a105_why + (heads.empty() ? "" : "; " + heads);
-        if (none && !env.a105_why.empty())
+        bool held = a105 ? env.a105.offered || !env.a105.refused.empty() || !env.a105.failed.empty()
+                         : !env.a105_why.empty() || !heads.empty();
+        if (none && !listed && held) {
+            if (env.a105_why.empty())
+                env.a105_why = heads;
+            return env.a105_why;
+        }
+        if (none && listed && !env.a105_why.empty())
             env.warnings.push_back(env.a105_why);
     }
     if (!env.key.load_or_make(path_join(data, "adbkey"), why))
@@ -131,7 +131,7 @@ void sony_sources(const std::string& data, const ReleaseIn& in, RunEnv& env, Log
         };
     };
     for (size_t i = 0; i < kSonyCount; i++)
-        if (sony_ships(*kSonyBoards[i]))
+        if (sony_ships(*kSonyBoards[i]) && io.pick == kSonyBoards[i]->board)
             io.fetch_sony[i] = source(*kSonyBoards[i]);
 #else
     (void)data;

@@ -275,8 +275,6 @@ FlowResult Flow::install()
 {
     want_ = "install";
     rel_ = io_.a105 && io_.a105->has_latest ? &io_.a105->latest : nullptr;
-    if (!(io_.a105 && io_.a105->any()) && !io_.sony_release() && !io_.release_dx160 && !io_.sony_fetch_set())
-        return {Outcome::Failed, "release", "No funeOS release to install.", "Nothing on the player was changed."};
     return run();
 }
 
@@ -309,20 +307,12 @@ FlowResult Flow::run()
     if (want_ == "install") {
         std::vector<std::string> on = offered();
         pick_ = io_.pick;
-        if (!pick_.empty() && std::find(on.begin(), on.end(), pick_) == on.end()) {
+        if (std::find(on.begin(), on.end(), pick_) == on.end()) {
             const UptBoard* b = sony_board(pick_);
             const char* file = b ? b->file : pick_ == "dx160" ? kDX160Board.file : kA105Board.file;
             std::string why = fill(kA30NoRelease, {file, io_.ui.release_folder()});
             return told(Outcome::Failed, "release", why, state_name()).res;
         }
-        if (pick_.empty() && on.size() > 1) {
-            pick_ = io_.ui.pick(on);
-            if (pick_.empty())
-                return a30_end(cancelled().res);
-        }
-        if (pick_.empty() && on.size() == 1)
-            pick_ = on[0];
-        picked_ = !io_.pick.empty() || on.size() > 1;
     }
     if (kind_board(want_) == Board::A30 ||
         (want_ == "install" && run_board() == Board::A30 && (io_.sony_release() || io_.sony_fetch_set())))
@@ -695,6 +685,16 @@ void Flow::note(const std::string& text)
     io_.ui.say(text);
 }
 
+void Flow::version_line(const std::string& version)
+{
+    std::string line = fill(kPutsVersion, {version});
+    io_.log.line(line);
+    if (io_.release_say)
+        io_.release_say(line);
+    else
+        io_.ui.say(line);
+}
+
 void Flow::none_line(const std::string& text)
 {
     none_ = text;
@@ -830,7 +830,12 @@ Flow::Step Flow::wait_state(const Seen& s)
         restore_at_ = 0;
         if (!none_since_)
             none_since_ = io_.clock.now_ms() + 1;
-        if (run_board() == Board::A30 && !(s.others && !own && !a30_boot_at_)) {
+        if (run_board() == Board::A30 && s.others && !others_said_) {
+            others_said_ = true;
+            io_.log.line("a30 other players on the bus (" + std::to_string(s.others) +
+                         "): the download mode entry goes on");
+        }
+        if (run_board() == Board::A30) {
             return a30_step(s);
         } else if (run_board() == Board::DX160) {
             return dx_none(s);

@@ -75,7 +75,7 @@ say() {
 
 die() {
     echo "a105-install: $*" >&2
-    [[ $phase != pinned ]] || echo "a105-install: nothing flashed; usbDebug is on and the volume 0 from the pin" >&2
+    [[ $phase != pinned ]] || echo "a105-install: nothing flashed; usbDebug is on and volume and headsetVolume 0 from the pin" >&2
     exit 1
 }
 
@@ -117,7 +117,7 @@ a105-install: Slot a is written. Find the unit ($fb_bin devices, $adb_bin device
 a105-install: $fb_bin -s $serial getvar current-slot before a reboot. Then run this again.
 EOF
             ;;
-        pinned) echo "a105-install: nothing flashed; usbDebug is on and the volume 0 from the pin" >&2 ;;
+        pinned) echo "a105-install: nothing flashed; usbDebug is on and volume and headsetVolume 0 from the pin" >&2 ;;
         *) echo "a105-install: nothing written" >&2 ;;
     esac
     exit 1
@@ -813,7 +813,7 @@ gl_up() {
 
 pin() {
     local td=/tmp/a105-install.XXXXXX m w= end
-    show "$adb_bin -s $fserial shell sh $td/pin.sh $td    funeOS stopped, settings.ini kept as settings.ini.pin, its last usbDebug line on, read back, funeOS restarted"
+    show "$adb_bin -s $fserial shell sh $td/pin.sh $td    funeOS stopped, settings.ini kept as settings.ini.pin, its last usbDebug line on, read back, state.json volume and headsetVolume 0 read back, funeOS restarted"
     ((dry)) && return 0
     m=$(ash "$fserial" 'cat /tmp/funeos/funeos.mode 2> /dev/null') || m=
     [[ $m == normal ]] || die "funeos.mode reads ${m:-nothing}, the usbDebug pin wants normal; $1"
@@ -842,18 +842,53 @@ word() {
 put() {
     echo "$1" > $o.tmp && mv -f $o.tmp $o
 }
+sok() {
+    [ -f $1 ] && [ ! -L $1 ] || return 1
+    for k in index position queueRev shuffle repeat status; do
+        [ "$(grep -o "\"$k\":" $1 | wc -l)" = 1 ] || return 1
+    done
+    for k in volume headsetVolume; do
+        [ "$(grep -o "\"$k\":" $1 | wc -l)" -le 1 ] || return 1
+    done
+    for k in index position queueRev; do
+        grep -q "\"$k\":[[:space:]]*[0-9]" $1 || return 1
+    done
+    for k in shuffle repeat status; do
+        grep -qE "\"$k\":(\"[^\"]*\"|[^,}\"]*[,}])" $1 || return 1
+    done
+    return 0
+}
+zok() {
+    sok $1 && grep -q '"volume":0[,}]' $1 && grep -q '"headsetVolume":0[,}]' $1
+}
+vol0() {
+    s=$d/state.json
+    t=$d/state.json.tmp
+    rm -f $t
+    if sok $s; then
+        a=
+        grep -q '"volume":' $s || a=',"volume":0'
+        grep -q '"headsetVolume":' $s || a="$a,\"headsetVolume\":0"
+        sed -e 's/"volume":[^,}]*/"volume":0/' -e 's/"headsetVolume":[^,}]*/"headsetVolume":0/' \
+            -e "\$s/}[[:space:]]*\$/$a}/" $s > $t
+    else
+        echo '{"index":0,"position":0,"shuffle":false,"repeat":"off","status":"paused","queueRev":0,"volume":0,"headsetVolume":0}' > $t
+    fi && chmod 644 $t && zok $t && sync && mv -f $t $s && sync || { rm -f $t; return 1; }
+    zok $s
+}
 quit() {
     if [ $stopped = 1 ]; then
-        if [ -f $d/state.json ]; then
-            sed 's/"volume":[[:space:]]*[0-9]*/"volume":0/' $d/state.json > $d/state.json.tmp && chmod 644 $d/state.json.tmp &&
-                mv -f $d/state.json.tmp $d/state.json
-            ! grep -q '"volume":[[:space:]]*[1-9]' $d/state.json || res="${res:-the pin script ended early}, state.json keeps a volume above 0"
+        if ! vol0; then
+            r=${res:-the pin script ended early}
+            [ "$r" != on ] || r="usbDebug reads on"
+            put "$r; state.json does not read back volume and headsetVolume 0, so funeOS stays stopped and $l stays"
+            return 0
         fi
-        sync
         (umask 022 && /usr/bin/funeos.sh restart < /dev/null > /dev/null 2>&1)
     fi
     put "${res:-the pin script ended early}"
     rm -rf $l
+    return 0
 }
 rm -f $o
 if ! mkdir $l 2> /dev/null; then

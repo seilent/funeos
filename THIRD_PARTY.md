@@ -345,7 +345,7 @@ These parts of the images are not built here.
   - the Arm Mali user driver `libMali_linux.so`, MediaTek's connectivity tools `wmt_loader` and `6620_launcherA`, and
     from its boot ramdisk `libc++.so.1.0` and `libcxxrt.so.1`: neither the files nor Sony's notice state a license
   - with no license text: the connectivity firmware (`WMT_SOC.cfg`, `ROMv2_lm_patch_1_0_hdr.bin`,
-    `ROMv2_lm_patch_1_1_hdr.bin`), the codec tables `ov_1291.tbl`, `ov_1291_cew.tbl` and `tc_1291.tbl`, and on the
+    `ROMv2_lm_patch_1_1_hdr.bin`), the codec tables `ov_1291.tbl` and `tc_1291.tbl`, and on the
     NW-A30 series the Wi-Fi firmware `WIFI_RAM_CODE_8590` and MediaTek's Wi-Fi power table `MT6625L_SingleSKU_000.dat`
 - NW-A40 series: Sony's NW-A40 1.10 kernel and its TEE, as found; the kernel and its GPL modules are listed with their
   sources in Sony NW-A40 Series Kernel above, and the TEE has no license text
@@ -358,7 +358,7 @@ These parts of the images are not built here.
   - the Arm Mali user driver `libMali_linux.so` and MediaTek's connectivity tools `wmt_loader` and `6620_launcherA`:
     neither the files nor Sony's notice state a license
   - with no license text: the connectivity firmware (`WMT_SOC.cfg`, `ROMv2_lm_patch_1_0_hdr.bin`,
-    `ROMv2_lm_patch_1_1_hdr.bin`) and the codec tables `ov_1290.tbl`, `ov_1290_cew.tbl` and `tc_1290.tbl`
+    `ROMv2_lm_patch_1_1_hdr.bin`) and the codec tables `ov_1290.tbl` and `tc_1290.tbl`
 
 ## Copyright Notices
 

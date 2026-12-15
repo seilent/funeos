@@ -620,8 +620,8 @@ hook_verify_extra() {
         ! package a40region || cs=$t/rn/etc/init.d/S12_a40_region
         grep -qF "\"\$r$ct\"" "$cs" ||
             die "etc/init.d/${cs##*/} in the image makes no $ct, the ovt table of kCodecTables"
-        package a40region || grep -qE "^[[:space:]]*([a-z0-9]+ [|] )*$b( [|] [a-z0-9]+)*[)] region \"\\\$board\"" "$cs" ||
-            die "etc/init.d/${cs##*/} in the image runs region() in no case arm naming $b"
+        package a40region || grep -qE "^[[:space:]]*([a-z0-9]+ [|] )*$b( [|] [a-z0-9]+)*[)] codec_table ;;" "$cs" ||
+            die "etc/init.d/${cs##*/} in the image runs codec_table() in no case arm naming $b"
         ch=$({ grep -o 't=/system/usr/share/audio_dac/[A-Za-z0-9_.]*\.tbl' "$cs" || true; } | cut -c3- |
             LC_ALL=C sort -u)
         [[ -n $ch ]] || die "etc/init.d/${cs##*/} in the image names no link target for $ct"

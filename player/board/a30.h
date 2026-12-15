@@ -65,11 +65,7 @@ constexpr bool kPrevNextVol = false;
 constexpr bool kCwLouder = false;
 constexpr int kAdcHoldMs = 500;
 
-#if defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
-constexpr unsigned kPcmCard = 0, kPcmDevice = 0;
-#else
 constexpr unsigned kPcmCard = 0, kPcmDevice = 4;
-#endif
 constexpr const char* kPcmName = "";
 constexpr const char* kCtlLeft = "master volume";
 constexpr const char* kCtlRight = "";
@@ -169,14 +165,9 @@ constexpr int kWebPeers = 0;
 constexpr int kWebPeers = 2;
 #endif
 constexpr bool kSleep = false;
-#if defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
-constexpr bool kScreenOffIdle = false;
-constexpr IdleNodes kIdleNodes{"", ""};
-#else
 #define FD_SCREEN_OFF_IDLE 1
 constexpr bool kScreenOffIdle = true;
 constexpr IdleNodes kIdleNodes{"/sys/power/dpidle_state", "/sys/devices/system/cpu/cpufreq/hotplug/cpu_num_limit"};
-#endif
 constexpr bool kLateStage = false;
 constexpr bool kLdacSink = true;
 constexpr unsigned kNumidMute = 0, kNumidPort = 0, kNumidFilter = 0;
@@ -210,27 +201,16 @@ constexpr bool kPcmNeedsJack = true;
 constexpr int kRunAheadMs = 0;
 constexpr int kJackDetectMs = 0;
 constexpr bool kLpaSleep = false;
-#if defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
-constexpr bool kLpaLong = false;
-constexpr bool kLpaIdleWake = false;
-#else
 constexpr bool kLpaLong = true;
 constexpr bool kLpaIdleWake = true;
-#endif
 constexpr bool kBtRidesSleep = false;
 constexpr const char* kBtUart = "";
 constexpr std::array<const char*, 0> kWakeIrqRtc{}, kWakeIrqBt{}, kWakeIrqKey{};
 constexpr bool kSleepWithRoute = false;
 constexpr uint32_t kLpaBufferMs = 20000, kLpaPeriodMs = 23, kLpaWakeMarginMs = 4000, kLpaNoStepMs = 2000;
-#if defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
-constexpr uint32_t kLpaRingBytes = 0, kLpaPeriodBytes = 0, kLpaRingMinBytes = 0;
-constexpr uint32_t kLpaShallowBytes = 0;
-constexpr bool kPcmDrainState = false;
-#else
 constexpr uint32_t kLpaRingBytes = 2097152, kLpaPeriodBytes = 30720, kLpaRingMinBytes = 0;
 constexpr uint32_t kLpaShallowBytes = 393216;
 constexpr bool kPcmDrainState = true;
-#endif
 constexpr bool kDop = false;
 constexpr unsigned kDopMaxRate = 0;
 constexpr bool kStartPace = false;

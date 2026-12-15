@@ -37329,7 +37329,8 @@ bool App::word_build(WordSet& w, bool now)
                 g.r = fonts_.direct(g.face, r.px, (int)g.gid);
                 g.got = true;
             } else {
-                fonts_.ask_direct(g.face, r.px, (int)g.gid, 0, w.resident && !w.hold ? Need::Predicted : Need::Hold);
+                fonts_.ask_direct(g.face, r.px, (int)g.gid, 0,
+                                  (w.resident || w.rest) && !w.hold ? Need::Predicted : Need::Hold);
                 all = false;
             }
         }
@@ -37426,12 +37427,18 @@ void App::words_rest(int64_t now)
         row_warm_seq_ = 0;
         row_warm_up_ = false;
     }
-    if (board::kWordResident && forms_.word_morph && !move_.live()) {
+    constexpr bool kRestPair = board::kKeyPressWords && !board::kWordResident;
+    if ((board::kWordResident || kRestPair) && forms_.word_morph && !move_.live()) {
         PageId hp = PageId::Hub;
-        if (phase_ == Phase::Home && !pan_moving_ && !qp_front_ && now - focus_at_ >= kQuietMs &&
-            item_page(focus_, hp)) {
+        bool home = phase_ == Phase::Home && !pan_moving_ && !qp_front_ && now - focus_at_ >= kQuietMs &&
+                    item_page(focus_, hp);
+        if (board::kWordResident && home) {
             word_want(items_[focus_].name, header_style(hp), 0, true);
-        } else if (phase_ == Phase::Page && !stack_.empty()) {
+        } else if (kRestPair && phase_ == Phase::Home && !pan_moving_ && !qp_front_) {
+            if (press_from_ == PressFrom::None && now - last_input_ >= kQuietMs && !animating(false) &&
+                !rest_failed() && rest_missing())
+                home_rest_all();
+        } else if (board::kWordResident && phase_ == Phase::Page && !stack_.empty()) {
             const char* w = header_word(top());
             fx x = 0, y = 0;
             bool quiet = page_settled() && now - last_input_ >= kQuietMs && warm_left() == 0;
@@ -37469,7 +37476,7 @@ void App::words_tick()
 {
     bool resident = false;
     for (WordSet& w : words_)
-        if (!w.ready && (w.move || !resident)) {
+        if (!w.ready && (w.move || w.rest || !resident) && !(w.rest && !w.hold && animating(false))) {
             resident = resident || !w.move;
             int64_t at = prof::mono_ns();
             word_build(w);
@@ -37500,6 +37507,96 @@ void App::words_free(uint32_t move)
     for (WordSet& w : words_)
         if (w.move == move)
             w.move = 0;
+}
+
+bool App::rest_finds(int item, const TextStyle& zs, int& a, int& b) const
+{
+    PageId to = PageId::Hub;
+    if (!item_page(item, to))
+        return false;
+    a = word_find(items_[(size_t)item].name, header_style(to), WordPath{});
+    b = word_find(items_[(size_t)item].name, zs, WordPath{});
+    return true;
+}
+
+bool App::rest_missing() const
+{
+    TextStyle zs = home_zoom_style();
+    size_t found = 0, sets = 0;
+    for (int item = 0; item < (int)items_.size(); item++) {
+        int a = -1, b = -1;
+        if (!rest_finds(item, zs, a, b))
+            continue;
+        if (a < 0 || b < 0 || !words_[(size_t)a].rest || !words_[(size_t)b].rest)
+            return true;
+        found += 2;
+    }
+    for (const WordSet& w : words_)
+        sets += w.rest;
+    return sets > found;
+}
+
+bool App::rest_want(const char* name, const TextStyle& st)
+{
+    int i = word_find(name, st, WordPath{});
+    if (i < 0)
+        i = word_want(name, st, 0, false);
+    if (i < 0)
+        return false;
+    words_[(size_t)i].rest = true;
+    words_[(size_t)i].resident = true;
+    return true;
+}
+
+void App::home_rest_all()
+{
+    rest_prune();
+    rest_fail_ = false;
+    TextStyle zs = home_zoom_style();
+    for (int item = 0; item < (int)items_.size(); item++) {
+        PageId to = PageId::Hub;
+        if (!item_page(item, to))
+            continue;
+        if constexpr (board::kMoveHeadRow)
+            chrome_warm(to);
+        bool a = rest_want(items_[(size_t)item].name, header_style(to));
+        bool b = rest_want(items_[(size_t)item].name, zs);
+        rest_fail_ = rest_fail_ || !a || !b;
+    }
+    rest_seq_ = move_seq_;
+    rest_face_gen_ = fonts_.face_gen();
+    words_tick();
+}
+
+void App::rest_prune()
+{
+    TextStyle zs = home_zoom_style();
+    std::vector<bool> live(words_.size(), false);
+    for (int item = 0; item < (int)items_.size(); item++) {
+        int a = -1, b = -1;
+        if (!rest_finds(item, zs, a, b))
+            continue;
+        if (a >= 0)
+            live[(size_t)a] = true;
+        if (b >= 0)
+            live[(size_t)b] = true;
+    }
+    for (size_t i = words_.size(); i-- > 0;)
+        if (words_[i].rest && !live[i]) {
+            word_drop(words_[i]);
+            words_.erase(words_.begin() + (long)i);
+        }
+}
+
+bool App::rest_failed() const
+{
+    return rest_fail_ && rest_seq_ == move_seq_ && rest_face_gen_ == fonts_.face_gen();
+}
+
+TextStyle App::home_zoom_style() const
+{
+    Scope scope(Fit::Std, "home");
+    return role::homeItem.style();
 }
 
 int App::word_raster(const WordSet& w, fx s, fx x)
@@ -38040,11 +38137,15 @@ void App::home_press_words(int item, PageId to, int64_t now)
         words_free(row_warm_seq_);
     row_warm_seq_ = move_seq_ + 1;
     row_warm_up_ = false;
-    word_want(items_[(size_t)item].name, header_style(to), row_warm_seq_, false);
+    int h = word_want(items_[(size_t)item].name, header_style(to), row_warm_seq_, false);
     words_tick();
     if constexpr (board::kMoveHeadRow)
         chrome_warm(to);
     press_zoom_ = item;
+    if (h >= 0 && words_[(size_t)h].rest) {
+        word_want(items_[(size_t)item].name, home_zoom_style(), row_warm_seq_, false);
+        press_zoom_ = -1;
+    }
     press_zoom_at_ = now;
 }
 
@@ -38635,12 +38736,7 @@ void App::press_zoom_tick(int64_t spare)
     if (!hw || !*hw)
         return;
     if (strcmp(hw, items_[(size_t)item].name) == 0) {
-        TextStyle st;
-        {
-            Scope scope(Fit::Std, "home");
-            st = role::homeItem.style();
-        }
-        word_want(items_[(size_t)item].name, st, row_warm_seq_, false);
+        word_want(items_[(size_t)item].name, home_zoom_style(), row_warm_seq_, false);
     } else {
         fx pen = 0, base = 0;
         header_rest(to, pen, base);

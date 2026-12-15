@@ -3531,6 +3531,13 @@ private:
     void words_rest(int64_t now);
     void words_tick();
     void words_free(uint32_t move);
+    bool rest_finds(int item, const TextStyle& zs, int& a, int& b) const;
+    bool rest_missing() const;
+    bool rest_want(const char* name, const TextStyle& st);
+    void home_rest_all();
+    void rest_prune();
+    bool rest_failed() const;
+    TextStyle home_zoom_style() const;
     void track_text(std::string& artist, std::string& title) const;
     void full_redraw(const char* site);
     void scheme_switch(Scheme s);
@@ -5253,7 +5260,7 @@ private:
         std::string text;
         TextStyle st;
         uint32_t move = 0;
-        bool resident = false, ready = false, hold = false, trim = false;
+        bool resident = false, rest = false, ready = false, hold = false, trim = false;
         int reach = 0;
         uint64_t seen = 0, born = 0;
         WordPath path;
@@ -5457,6 +5464,8 @@ private:
     LayerBuf content_;
     InkRecs content_recs_;
     std::vector<WordSet> words_;
+    uint32_t rest_seq_ = 0, rest_face_gen_ = 0;
+    bool rest_fail_ = false;
     bool word_build(WordSet& w, bool now = false);
     const MipLayer* word_layer(int set, fx s, fx x, int& raster);
     const MipLayer* word_view(WordSet::Raster& r);

@@ -15881,6 +15881,10 @@ int main(int argc, char** argv)
     auto arm = [&](int64_t now) {
         if (armed)
             return;
+#ifdef FD_FB_ROTATED
+        if (p.first_rested(now))
+            p.coming(stats_label(app, now / 1000000) == "home");
+#endif
         int64_t t = p.next_tick(now, std::max(frame_target + kFrameNs, now));
 #ifdef FD_GL
         if constexpr (!Presenter::kScanCopy) {

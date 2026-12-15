@@ -111,6 +111,8 @@ public:
     void set_one_page(bool on) { one_ = on; }
     void begin_frame(int64_t now, int64_t target);
     int64_t next_tick(int64_t now, int64_t fallback) const;
+    void coming(bool home) { home_next_ = home; }
+    bool first_rested(int64_t now) const { return te_first_ && te_on() && rested(now); }
     bool take_pace(PaceFrame& f);
     std::string describe() const;
     int64_t show_at(int64_t now_ms, bool = true) const { return now_ms + show_lead_ms_; }
@@ -215,7 +217,9 @@ private:
     int64_t te_l_ = -1;
     int64_t te_t_ = 16672600;
     uint32_t te_l_pans_ = 0;
-    int64_t te_rt_ = -1;
+    static constexpr int64_t kRestSeed = 16651000;
+    int64_t te_rt_ = kRestSeed;
+    bool te_first_ = true, home_next_ = false;
     int64_t rest_v_[3] = {};
     int rest_n_ = 0;
     int64_t rest_l_ = -1;

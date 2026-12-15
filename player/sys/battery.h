@@ -3,7 +3,16 @@
 #include <deque>
 #include <string>
 
+#include "../board/board.h"
+
 namespace fd {
+
+inline bool status_charging(const std::string& status) { return status == "Charging" || status == "Full"; }
+
+inline bool ext_power(int ac, int usb, bool onbatt, const std::string& status)
+{
+    return (ac == 1 || usb == 1) && !onbatt && (!board::kExtNeedsCharging || status_charging(status));
+}
 
 struct BatteryPaths {
     std::string capacity, voltage, status, ac, usb, dev_capacity, dev_onbatt, dev_lowbatt;
@@ -22,7 +31,7 @@ public:
     void read();
     void poll(int64_t now_ms);
     int capacity() const { return cap_; }
-    bool charging() const { return status_ == "Charging" || status_ == "Full"; }
+    bool charging() const { return status_charging(status_); }
     bool charging_now() const { return status_ == "Charging"; }
     bool external() const { return ext_; }
     bool powered() const { return powered_; }

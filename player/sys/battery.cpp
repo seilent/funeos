@@ -48,7 +48,7 @@ void Battery::read()
     status_ = trim(read_small(p_.status));
     int ac = number(p_.ac, -1), usb = number(p_.usb, -1);
     bool onbatt = access(p_.dev_onbatt.c_str(), F_OK) == 0;
-    ext_ = (ac == 1 || usb == 1) && !onbatt && (!board::kExtNeedsCharging || charging());
+    ext_ = ext_power(ac, usb, onbatt, status_);
     powered_ = !onbatt && (ac >= 0 || usb >= 0 ? ac == 1 || usb == 1 : status_ == "Charging") &&
                (!board::kExtNeedsCharging || charging());
 }

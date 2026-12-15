@@ -17,6 +17,7 @@
 #include "../lib/util.h"
 #include "../sys/a105update.h"
 #include "../sys/a105upt.h"
+#include "../sys/battery.h"
 #include "../sys/update.h"
 
 namespace {
@@ -199,7 +200,10 @@ int main(int argc, char** argv)
         std::string t = line_of(std::string(fd::board::kBatterySupply) + "/capacity");
         return t.empty() ? -1 : atoi(t.c_str());
     };
-    h.charger = [] { return line_of(fd::board::kUsbOnline) == "1"; };
+    h.charger = [] {
+        return fd::ext_power(line_of(fd::board::kAcOnline) == "1", line_of(fd::board::kUsbOnline) == "1", false,
+                             line_of(std::string(fd::board::kBatterySupply) + "/status"));
+    };
     h.power = [&fds] { return pressed(fds); };
     h.now_ms = now_ms;
     h.sleep_ms = [](int ms) { usleep((useconds_t)ms * 1000); };

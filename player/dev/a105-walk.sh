@@ -2182,7 +2182,7 @@ fault() {
     ev=$(grep -ac "funeos: pivot strip .* evicts " "$3")
     sed -n 's/^.*funeos: frames \([a-z0-9-]*\) run \([0-9]*\):.* held \([0-9]*\),.* begin50 \([0-9]*\),.*$/\1 \2 \3 \4/p' "$2" |
         while read -r lb rn hd b5; do
-            case $lb in t5 | move | move-*) ;; *) continue ;; esac
+            case $lb in *-wake) continue ;; t5 | move | move-*) ;; *) continue ;; esac
             hl=$(grep -ac "funeos: gl cpu ${lb%%-*}: hold" "$3")
             say "WALK_FAULT $1 $lb run $rn: begin50 $b5, gl cpu hold $hl, strip evict $ev, held $hd"
         done

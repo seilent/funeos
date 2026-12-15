@@ -117,7 +117,8 @@ struct FrameRun {
 
 struct FrameRing {
     static constexpr uint32_t kRecs = 8192, kBinUs = 100, kLate20Us = 20833, kDefaultPeriodUs = 16667;
-    static constexpr int kRuns = 16, kLabels = 64, kName = 32, kMap = 8;
+    static constexpr int kRuns = 16, kLabels = 256, kName = 32, kMap = 8;
+    static_assert(kLabels <= 256, "a label id fits FrameRec::label");
     static constexpr int64_t kGapNs = 100000000;
     enum : uint8_t { kFree, kOpen, kEnded };
     struct Seq {

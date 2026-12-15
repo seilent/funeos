@@ -16150,8 +16150,10 @@ int main(int argc, char** argv)
         bool anim = app.animating();
 #ifdef FD_SCREEN_OFF_IDLE
         bool still = !anim || app.frame_held(nms) || app.frames_hidden() || (low && low->hold());
+        bool wake = app.screen_on() && !lit && !app.frame_held(now_ns() / 1000000) && !(low && low->hold());
 #else
         bool still = !anim || app.frame_held(nms) || app.frames_hidden();
+        bool wake = app.screen_on() && !lit && !app.frame_held(now_ns() / 1000000);
 #endif
         bool drawn = !still && (frame || want_frame);
         const char* term = (board::kBoostMotionOnly && anim) || (kGpuFloorOn && drawn) ? app.motion_term() : nullptr;
@@ -16165,22 +16167,17 @@ int main(int argc, char** argv)
 #endif
         if constexpr (kGpuFloorOn)
             gpu_floor.tick(now_ns() / 1000000, drawn && !app.frames_cpu() ? term : nullptr);
-        if (still) {
-            want_frame = false;
-            prof::idle();
-        } else if ((frame || want_frame) && !p.claim()) {
-            want_frame = true;
-            prof::ev_open();
-        } else if (frame || want_frame) {
-            want_frame = false;
+        auto draw_frame = [&](int64_t target, bool woke) {
             std::string ph = stats_label(app, nms);
-            uint8_t np_move = ph == "nowplaying" ? np_motion_label(app, nms) : kMoveNone;
+            uint8_t np_move = !woke && ph == "nowplaying" ? np_motion_label(app, nms) : kMoveNone;
+            if (woke)
+                ph += "-wake";
             if (board::kFbTe)
                 st.panel(ph, now_ns(), p.pans());
             int64_t a = now_ns(), w = p.wait_ns(), at = -1;
             uint32_t q = p.posted_seq();
             bool pf = prof::frame_begin_at(a);
-            p.begin_frame(a, frame ? frame_target : -1);
+            p.begin_frame(a, target);
 #ifdef FD_GL
             GpuStats g0 = app.gpu_stats();
             GpuPaths a0 = app.gpu_paths();
@@ -16331,6 +16328,22 @@ int main(int argc, char** argv)
                 late.home(b / 1000000);
                 first = false;
             }
+            return b;
+        };
+        if (wake) {
+            want_frame = false;
+            p.sleep(false);
+            light_at = draw_frame(-1, true) / 1000000 + kLightDelayMs;
+            lit = true;
+        } else if (still) {
+            want_frame = false;
+            prof::idle();
+        } else if ((frame || want_frame) && !p.claim()) {
+            want_frame = true;
+            prof::ev_open();
+        } else if (frame || want_frame) {
+            want_frame = false;
+            draw_frame(frame ? frame_target : -1, false);
         } else {
             prof::ev_open();
         }
@@ -16345,30 +16358,6 @@ int main(int argc, char** argv)
             light.off();
             light_at = -1;
             dark = true;
-#ifdef FD_SCREEN_OFF_IDLE
-        } else if (app.screen_on() && !lit && !app.frame_held(now_ns() / 1000000) && !(low && low->hold())) {
-#else
-        } else if (app.screen_on() && !lit && !app.frame_held(now_ns() / 1000000)) {
-#endif
-            p.sleep(false);
-#ifdef FD_GL
-            p.begin_frame(now_ns(), -1);
-#else
-            if constexpr (std::is_same_v<Presenter, RotPresenter>)
-                p.begin_frame(now_ns(), -1);
-#endif
-            input_ns = -1;
-            app.frame(now_ns() / 1000000, p);
-            p.flip();
-            if constexpr (board::kMem.ledger)
-                mem::frame();
-            if (first) {
-                mk.first_frame(now_ns() / 1000000);
-                late.home(now_ns() / 1000000);
-                first = false;
-            }
-            light_at = now_ns() / 1000000 + kLightDelayMs;
-            lit = true;
         } else if (app.screen_on() && lit && dark) {
             light_at = now_ns() / 1000000 + kLightDelayMs;
             dark = false;

@@ -3206,7 +3206,6 @@ private:
     void np_ring_render();
     void page_bands(PageId id, std::vector<Rect>& r, std::vector<Part>& p);
     struct NpCuts;
-    NpCuts np_cuts(bool t8);
     template <class S> void cut_take(S& cs, std::vector<InkRec>& rs);
     template <class S> static void cut_build(const S& cs, std::vector<InkRec>& rs, std::vector<Rect>& cuts);
     template <class S> void cut_parts(S& cs, Rect band);
@@ -3216,7 +3215,7 @@ private:
     template <class S> void cuts_restore(S& cs);
     template <class S> void cut_land_cols(S& cs, uint32_t was, int y0, int y1);
     void np_part_srcs(bool t8, Rect band = kScreen);
-    void np_cut_draw(Canvas& cv, Rect c, bool t8);
+    void np_cut_draw(Canvas& cv, Rect c, bool t8, int64_t at);
     void np_cuts_restore();
     void np_land_cols(bool t8, uint32_t was, int y0, int y1);
     Xform np_role_xf(Xform xf, InkRole r) const;
@@ -5234,6 +5233,7 @@ private:
     void albcol_remap();
     bool word_ends(MoveKind k, MoveCtx& m, MoveEnds& e);
     bool np_ends(MoveKind k, MoveCtx& m, MoveEnds& e);
+    NpCuts np_cuts(bool t8, MoveCtx& m);
     void tile_retarget(PageMove& n);
     void scroll_land_move(MoveCtx& m);
     MoveSrc move_src_;
@@ -5339,6 +5339,21 @@ private:
     uint32_t warmed_gen_ = 0, np_t8_gen_ = 0;
     bool np_delta_ok_ = false, np_snap_failed_ = false;
     int np_snap_tries_ = 0;
+    struct NpStage {
+        static constexpr int kParts = 2, kSteps = board::kGlUpSpans > 0 ? kParts + 1 : kParts;
+        int step = 0;
+        bool leave_owed = false, snapped = false, snap_ran = false, took = false, snap_took = false, parts = false;
+        uint32_t gen = 0, bare = 0, scheme = 0, accent = 0;
+        const char* miss = "nostage";
+        int64_t ns[kParts + 1] = {};
+        MoveCtx m;
+    } np_stage_;
+    bool np_stage_hold() const;
+    bool np_stage_due() const;
+    void np_stage_tick();
+    bool np_stage_take(bool& leave_owed);
+    bool np_stage_parts(MoveCtx& m);
+    void np_stage_end();
     bool warmed_on_ = false, home_delta_ok_ = false;
     std::vector<Rect> np_rows_owed_, home_owed_, np_band_owed_;
     struct HomeCheck {
@@ -5407,6 +5422,10 @@ private:
     fx shot_t_ = 0;
     std::vector<std::unique_ptr<std::string>> shot_subs_;
 #endif
+#else
+    static constexpr bool np_stage_take(bool&) { return false; }
+    static constexpr bool np_stage_parts(MoveCtx&) { return false; }
+    static constexpr void np_stage_end() {}
 #endif
     bool toast_tailed_ = false, cpu_ok_ = true;
     struct ToastSrc : FrameSources {

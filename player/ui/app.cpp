@@ -4560,7 +4560,7 @@ void App::gpu_ahead(Presenter& p)
                 log_info("funeos: np rest paint %lld B, paint %.2f ms, copy %.2f ms, fading %d\n",
                          (long long)(backend_.painted() - painted), pn / 1e6, cn / 1e6, (int)np_.backdrop_fading(now_));
         }
-        if (np_.by_ops() && !np_pose_ && !off_ && var_at_ < 0 && keep_view_at_ < 0)
+        if (np_.by_ops() && !np_pose_ && !off_ && var_at_ < 0 && keep_view_at_ < 0 && !np_stage_.snapped)
             np_snap_step();
         np_page_step(p);
         return;
@@ -27040,6 +27040,7 @@ void App::tick_at(int64_t now)
         }
     }
     page_warm_set();
+    np_stage_tick();
 #endif
     if (knob_at_ >= 0 && now - knob_at_ >= ms(tok::motion_idle))
         knob_focus(now, false);
@@ -27894,6 +27895,8 @@ int64_t App::wake_step() const
     take(gpu_ahead_wake());
     if (np_.kept() || keep_view_at_ >= 0)
         take(now_ + 16);
+    if (np_stage_due())
+        take(now_ + 1);
 #endif
     take(tracker_.due(now_));
     take(rx_plays_.due(now_));
@@ -29601,12 +29604,12 @@ void App::close_now_playing(int64_t now)
     np_.land(now);
     np_mask(true);
     fonts_.begin_frame(-1);
-    content_gen_++;
-#ifdef FD_GL
-    content_ver_++;
-#endif
     bool leave_owed = false;
-    {
+    if (!np_stage_take(leave_owed)) {
+        content_gen_++;
+#ifdef FD_GL
+        content_ver_++;
+#endif
         Canvas c = np_canvas();
         buf_ground(content_) = palette(dark_scheme()).bg;
         band_begin(BandLeave);
@@ -29616,6 +29619,7 @@ void App::close_now_playing(int64_t now)
 #ifdef FD_GL
     np_snap_failed_ = false;
     uint32_t ver = gpu_mv_[gl::Np - gl::MvB0].ver;
+    np_stage_.snap_took = np_stage_.snap_ran && np_snap_current(true);
     np_delta_ok_ = np_snap_now(true);
     if (np_snap_failed_)
         fprintf(stderr, "funeos: t8 now playing snapshot failed: %s\n", backend_.snap_why().c_str());
@@ -29659,6 +29663,7 @@ void App::close_now_playing(int64_t now)
         mv_.np_faces = std::move(faces);
     }
     phase_end_ = move_.end_at();
+    np_stage_end();
 }
 
 void App::track_text(std::string& artist, std::string& title) const
@@ -34685,7 +34690,8 @@ bool App::np_rest_lag() const
         return false;
     if (phase_ == Phase::Np)
         return nav_held_ || np_ops_owed() ||
-               (!off_ && ((np_.by_ops() && !np_pose_ && !np_snap_current()) || !np_band_owed_.empty()));
+               (!off_ &&
+                ((np_.by_ops() && !np_pose_ && !np_snap_current(np_stage_.snapped)) || !np_band_owed_.empty()));
     if (off_ || !np_home_ready())
         return false;
     const GpuLayer& w = gpu_mv_[0];
@@ -40483,8 +40489,10 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
     }
     e.np_artist = m.np_artist;
     if (t8) {
-        np_ring_render();
-        np_part_srcs(true);
+        if (!np_stage_parts(m)) {
+            np_ring_render();
+            np_part_srcs(true);
+        }
         np_land_cols(true, 0, 0, kPortraitH);
     }
     m.np_cut.clear();
@@ -40599,6 +40607,7 @@ struct App::NpCuts {
     std::vector<Rect>& cut_rows;
     std::vector<Rect>& owed;
     bool &gen_said, &stray_said, &strips_said;
+    MoveCtx& m;
     static constexpr const char* kWhat = "np";
     static constexpr int kStrips = kNpStrips, kRows = kNpStripRows;
 
@@ -40616,9 +40625,9 @@ struct App::NpCuts {
     bool flat(bool at8) const { return at8 && board::kGlUpSpans > 0; }
     uint16_t pane() const { return t8 ? kMvNpLeave : a.pane_id(true); }
     uint16_t strip0() const { return kMvNpStrip; }
-    Rect ring() const { return t8 ? a.mv_.np_ring : Rect{}; }
+    Rect ring() const { return t8 ? m.np_ring : Rect{}; }
     Canvas canvas() const { return layer_canvas(a.content_); }
-    void draw(Canvas& cv, Rect c, bool at8) const { a.np_cut_draw(cv, c, at8); }
+    void draw(Canvas& cv, Rect c, bool at8) const { a.np_cut_draw(cv, c, at8, m.t0); }
     void strips_new() const
     {
 #ifdef FD_GL
@@ -40630,12 +40639,11 @@ struct App::NpCuts {
     int land_buf() const { return t8 ? a.mv_.leave : a.mv_.arrive; }
 };
 
-App::NpCuts App::np_cuts(bool t8)
+App::NpCuts App::np_cuts(bool t8, MoveCtx& m)
 {
-    MoveCtx& m = mv_;
     return {*this, t8, content_recs_, content_gen_, content_, m.np_pieces, m.np_pieces_gen, m.np_strips, m.np_strip,
             m.np_cuts, m.np_lead, m.np_cut_t8, m.np_cut_rows, m.np_owed, m.np_gen_said, m.np_stray_said,
-            m.np_strips_said};
+            m.np_strips_said, m};
 }
 
 template <class S> void App::cut_take(S& cs, std::vector<InkRec>& rs)
@@ -40767,7 +40775,7 @@ template <class S> void App::cut_parts(S& cs, Rect band)
 
 void App::np_part_srcs(bool t8, Rect band)
 {
-    NpCuts cs = np_cuts(t8);
+    NpCuts cs = np_cuts(t8, mv_);
     cut_parts(cs, band);
 }
 
@@ -40910,13 +40918,13 @@ template <class S> bool App::cut_strips(S& cs, const std::vector<InkRec>& rs, co
     return true;
 }
 
-void App::np_cut_draw(Canvas& cv, Rect c, bool t8)
+void App::np_cut_draw(Canvas& cv, Rect c, bool t8, int64_t at)
 {
     cv.set_bound(c);
     cv.set_clip(c);
     np_.set_art_hole(true);
     if (t8) {
-        np_.render(cv, mv_.t0, false, false, buf_ground(content_), NpParts{}, c);
+        np_.render(cv, at, false, false, buf_ground(content_), NpParts{}, c);
     } else {
         NpParts q;
         q.back = 0;
@@ -40964,7 +40972,7 @@ void App::NpCuts::restore() const
     for (Rect c : cuts) {
         if (!cut_t8) {
             Canvas cv = a.np_canvas();
-            a.np_cut_draw(cv, c, false);
+            a.np_cut_draw(cv, c, false, m.t0);
         }
 #ifdef FD_GL
         if (flat(cut_t8))
@@ -40989,7 +40997,7 @@ template <class S> void App::cuts_restore(S& cs)
 
 void App::np_cuts_restore()
 {
-    NpCuts cs = np_cuts(mv_.np_cut_t8);
+    NpCuts cs = np_cuts(mv_.np_cut_t8, mv_);
     cuts_restore(cs);
 }
 
@@ -41016,7 +41024,7 @@ template <class S> void App::cut_land_cols(S& cs, uint32_t was, int y0, int y1)
 
 void App::np_land_cols(bool t8, uint32_t was, int y0, int y1)
 {
-    NpCuts cs = np_cuts(t8);
+    NpCuts cs = np_cuts(t8, mv_);
     cut_land_cols(cs, was, y0, y1);
 }
 
@@ -41049,6 +41057,135 @@ void App::np_ring_render()
     draw_back_ring(c, glyphs_, false, 0, BackRing{r.size, 0, 0, r.stroke, r.glyph});
     m.np_ring = {ox, oy, ox + s, oy + s};
 }
+
+#ifdef FD_GL
+bool App::np_stage_hold() const
+{
+    const Press& b = np_.press(NowPlaying::kBackPress);
+    return gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_ && phase_ == Phase::Np && over_ == Over::None && !move_.live() &&
+           !off_ && !lock_shown_ && np_.by_ops() && !np_pose_ && var_at_ < 0 && keep_view_at_ < 0 &&
+           !np_.view_held() && np_.touching() && b.held() && !b.moving(now_);
+}
+
+bool App::np_stage_due() const
+{
+    return np_stage_.step < NpStage::kSteps && np_stage_hold() && !animating() && !np_.animating(now_) &&
+           !np_in_motion(now_);
+}
+
+void App::np_stage_tick()
+{
+    NpStage& s = np_stage_;
+    if (s.step && !np_stage_hold()) {
+        s = NpStage{};
+        return;
+    }
+    if (s.snapped && !np_snap_current(true))
+        s.snapped = false;
+    if (!np_stage_due() || (input_waiting_ && input_waiting_()))
+        return;
+    int64_t at = prof::mono_ns();
+    if (s.step == 0) {
+        np_mask(true);
+        fonts_.begin_frame(-1);
+        content_gen_++;
+        content_ver_++;
+        {
+            Canvas c = np_canvas();
+            buf_ground(content_) = palette(dark_scheme()).bg;
+            band_begin(BandLeave);
+            np_.render(c, now_, false, false, buf_ground(content_));
+            s.leave_owed = band_end();
+        }
+        fonts_.begin_frame(kGlyphCap);
+        s.gen = content_gen_;
+        s.scheme = scheme_gen();
+        s.accent = accent(Scheme::Dark);
+        s.bare = np_snap_ver(np_snap_ops(true));
+    } else if (s.step == 1) {
+        if (!np_snap_current(true))
+            s.snap_ran = np_snap_step(true, true);
+        s.snapped = np_snap_current(true);
+    } else if (s.step == NpStage::kParts && content_gen_ == s.gen && content_recs_.gen == s.gen) {
+        Rect ring = mv_.np_ring;
+        np_ring_render();
+        s.m.np_ring = std::exchange(mv_.np_ring, ring);
+        s.m.t0 = now_;
+        NpCuts cs = np_cuts(true, s.m);
+        cut_parts(cs, kScreen);
+    }
+    s.ns[s.step] = prof::mono_ns() - at;
+    s.step++;
+}
+
+bool App::np_stage_take(bool& leave_owed)
+{
+    NpStage& s = np_stage_;
+    bool scheme = scheme_gen() != s.scheme || accent(Scheme::Dark) != s.accent;
+    s.miss = !s.step                                  ? "nostage"
+           : content_gen_ != s.gen                    ? "gen"
+           : content_recs_.gen != s.gen               ? "recs"
+           : scheme                                   ? "scheme"
+           : np_snap_ver(np_snap_ops(true)) != s.bare ? "bare"
+                                                      : nullptr;
+    if (s.miss) {
+        s.m = MoveCtx{};
+        return false;
+    }
+    s.took = true;
+    s.miss = s.step >= NpStage::kSteps ? "none" : s.step == 1 ? "snap" : "parts";
+    leave_owed = s.leave_owed;
+    return true;
+}
+
+bool App::np_stage_parts(MoveCtx& m)
+{
+    NpStage& s = np_stage_;
+    if (!s.took || s.step <= NpStage::kParts)
+        return false;
+    if (content_gen_ != s.gen || content_recs_.gen != s.gen) {
+        s.miss = "gen";
+        s.m = MoveCtx{};
+        return false;
+    }
+    m.np_ring = s.m.np_ring;
+    m.np_pieces = std::move(s.m.np_pieces);
+    m.np_pieces_gen = s.m.np_pieces_gen;
+    m.np_strips = std::move(s.m.np_strips);
+    m.np_strip = std::move(s.m.np_strip);
+    m.np_cuts = std::move(s.m.np_cuts);
+    m.np_lead = std::move(s.m.np_lead);
+    m.np_cut_t8 = s.m.np_cut_t8;
+    m.np_cut_rows = std::move(s.m.np_cut_rows);
+    m.np_owed = std::move(s.m.np_owed);
+    s.parts = true;
+    return true;
+}
+
+void App::np_stage_end()
+{
+    NpStage& s = np_stage_;
+    if (log_frames_on() && gpu_p_ && gpu_p_->gpu_up()) {
+        std::string took;
+        int64_t ns = 0;
+        if (s.took) {
+            took += " render";
+            ns += s.ns[0];
+        }
+        if (s.snap_took) {
+            took += " snap";
+            ns += s.ns[1];
+        }
+        if (s.parts) {
+            took += " parts";
+            ns += s.ns[NpStage::kParts];
+        }
+        log_info("funeos: np t8 stage, took %s, missed %s, %.2f ms staged\n",
+                 took.empty() ? "none" : took.c_str() + 1, s.miss, ns / 1e6);
+    }
+    s = NpStage{};
+}
+#endif
 
 bool App::np_slice(int64_t at, bool all)
 {

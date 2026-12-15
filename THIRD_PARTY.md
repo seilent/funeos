@@ -271,17 +271,17 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 
 ## Fonts
 
-The faces are in `/usr/share/funeos/fonts` unless a row gives another path. The NW-A30 series web UI carries its own
-copies of four Selawik faces in `/usr/libexec/funeos-web/fonts`.
+The faces are in `/usr/share/funeos/fonts` unless a row gives another path. The NW-A30, NW-A40 and NW-A50 series web
+UI carries its own copies of four Selawik faces in `/usr/libexec/funeos-web/fonts`.
 
 | Font | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
-| Selawik (NW-A30 series web UI copies in `/usr/libexec/funeos-web/fonts`) | 1.01 | OFL-1.1 | https://github.com/microsoft/Selawik | `OFL.txt` installed next to the faces (in `/usr/share/funeos/fonts`, for the web UI copies too) |
-| Noto Sans Arabic (V1, R1, NW-A105, DX160, NW-A30 series, AP80) | 2.013 | OFL-1.1 | https://github.com/notofonts/arabic | `NotoSansArabic-OFL.txt` installed next to the faces |
-| Noto Sans Hebrew (V1, R1, NW-A105, DX160, NW-A30 series, AP80) | 3.001 | OFL-1.1 | https://github.com/notofonts/hebrew | `NotoSansHebrew-OFL.txt` installed next to the faces |
-| Noto Serif JP Regular, subset to `player/gfx/fontserif.txt` (V1, R1, NW-A105, DX160, NW-A30 series, AP80) | 2.003 | OFL-1.1 | https://github.com/notofonts/noto-cjk | `NotoSerifJP-OFL.txt` installed next to the face |
+| Selawik (NW-A30, NW-A40 and NW-A50 series web UI copies in `/usr/libexec/funeos-web/fonts`) | 1.01 | OFL-1.1 | https://github.com/microsoft/Selawik | `OFL.txt` installed next to the faces (in `/usr/share/funeos/fonts`, for the web UI copies too) |
+| Noto Sans Arabic (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80) | 2.013 | OFL-1.1 | https://github.com/notofonts/arabic | `NotoSansArabic-OFL.txt` installed next to the faces |
+| Noto Sans Hebrew (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80) | 3.001 | OFL-1.1 | https://github.com/notofonts/hebrew | `NotoSansHebrew-OFL.txt` installed next to the faces |
+| Noto Serif JP Regular, subset to `player/gfx/fontserif.txt` (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80) | 2.003 | OFL-1.1 | https://github.com/notofonts/noto-cjk | `NotoSerifJP-OFL.txt` installed next to the face |
 | Noto Sans S Chinese DemiLight (`/usr/resource/fonts/default.otf`; the stock file on the V1, R1 and AP80) | 1.000, noto-cjk `a384263c` | Apache-2.0 | https://github.com/googlefonts/noto-cjk | `noto-cjk-a384263c-LICENSE` |
-| NanumGothic Bold (`/usr/resource/fonts/Korean.ttf`; Debian fonts-nanum 20140930-1 on the NW-A105, DX160 and NW-A30 series, the stock file on the AP80, a modified subset of the stock file named funeOS Hangul on the V1 and R1) | 3.020 | OFL-1.1 | https://sources.debian.org/src/fonts-nanum/20140930-1/ | `fonts-nanum-20140930-1-copyright` |
+| NanumGothic Bold (`/usr/resource/fonts/Korean.ttf`; Debian fonts-nanum 20140930-1 on the NW-A105, DX160 and the NW-A30, NW-A40 and NW-A50 series, the stock file on the AP80, a modified subset of the stock file named funeOS Hangul on the V1 and R1) | 3.020 | OFL-1.1 | https://sources.debian.org/src/fonts-nanum/20140930-1/ | `fonts-nanum-20140930-1-copyright` |
 | CS ChatThaiUI (`/usr/resource/fonts/Thai.ttf`; the stock file on the V1 and R1, not loaded) | v1 | CC-BY-4.0 | http://boonuni.org | not attached (the stock file, unchanged) |
 
 - Copyright 2015, Microsoft Corporation (www.microsoft.com), with Reserved Font Name Selawik.

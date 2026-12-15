@@ -155,11 +155,7 @@ constexpr bool kHasWifi = true;
 constexpr bool kWifi24Only = false;
 constexpr int kWifiHelperMs = 20000;
 constexpr int kAicWifiHelperMs = kWifiHelperMs;
-#if defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
-constexpr int kWebPeers = 0;
-#else
 constexpr int kWebPeers = 2;
-#endif
 constexpr bool kSleep = false;
 #define FD_SCREEN_OFF_IDLE 1
 constexpr bool kScreenOffIdle = true;
@@ -302,11 +298,7 @@ constexpr bool kMtp = false;
 constexpr int kMtpId = 1010;
 constexpr int kMtpUsbBuffer = 0x4000;
 constexpr int kGlId = 1030;
-#if defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
-constexpr int kWebId = 0;
-#else
 constexpr int kWebId = 1061;
-#endif
 constexpr const char* kWebRoot = "/usr/libexec/funeos-web";
 constexpr char kMkfs[] = "/sbin/mkdosfs";
 #if defined(FD_BOARD_A50)

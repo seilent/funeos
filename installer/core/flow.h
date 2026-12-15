@@ -516,7 +516,8 @@ private:
     std::string pick_;
     bool others_said_ = false;
     bool bound_ = false, seen_ = false, oem_wait_ = false, end_cleared_ = false, relock_checked_ = false;
-    bool r2_refused_ = false, r3_back_ = false, unlock_wait_ = false, other_set_ = false, rec_keys_ = false;
+    bool r2_refused_ = false, r3_back_ = false, unlock_wait_ = false, other_set_ = false, rec_keys_ = false,
+         r2_kicked_ = false;
     std::vector<std::string> reads_;
     std::string noserial_id_, fb_known_, restore_id_;
     uint64_t noserial_at_ = 0;

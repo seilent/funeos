@@ -193,8 +193,17 @@ Flow::Step Flow::r2_step(const Seen& s)
         return leave_blocked(fb);
     drop(Gate::PowerOff);
     if (!o.valid()) {
-        fb.close();
-        show(Gate::ToFastboot);
+        if (r2_kicked_) {
+            fb.close();
+            return stop("loader_again",
+                        "The player went back to its bootloader after a restart, and no funeOS system is on record. "
+                        "Start the player into funeOS or its recovery menu, then " + rerun_word() + ".");
+        }
+        io_.log.line("r2: no orientation on record in the bootloader, fastboot reboot");
+        if (!leave_loader(fb))
+            return power_off();
+        r2_kicked_ = true;
+        none_line("The player is restarting.");
         return again();
     }
     if (!recorded().valid())

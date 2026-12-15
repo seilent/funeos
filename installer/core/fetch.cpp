@@ -363,6 +363,8 @@ bool fetch_text(const ReleaseIn& in, const std::string& url, uint64_t cap, const
             out.append((const char*)p, n);
         return !over;
     }, in.cancelled, g);
+    if (!g.note.empty())
+        log.line("download " + url + ": " + g.note);
     why = cancelled(in) ? kCancelled : over ? what + " is over " + std::to_string(cap) + " bytes" : g.why;
     if (!ok)
         log.line("download " + url + ": " + why + (g.detail.empty() ? "" : " (" + g.detail + ")"));
@@ -394,6 +396,8 @@ bool fetch_file(const ReleaseIn& in, const std::string& url, const std::string& 
         }
         return wrote;
     }, in.cancelled, g);
+    if (!g.note.empty())
+        log.line("download " + url + ": " + g.note);
     bool flushed = flush_file(f);
     fclose(f);
     uint8_t d[32];

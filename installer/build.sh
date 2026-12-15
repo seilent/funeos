@@ -58,7 +58,7 @@ read -r mtk_da_ver mtk_da_url mtk_da_sha < <(awk '$1 == "mtk-da" {print $2, $3, 
 mtk_da_file=$cache/mtk-da-$mtk_da_ver.bin
 known_dlls=(advapi32 combase comdlg32 gdi32 imm32 kernel32 msvcrt ole32 oleaut32 psapi rpcrt4 sechost setupapi shell32
     shlwapi user32 ws2_32)
-winsrc=() winplay=()
+winsrc=() play=()
 tool_ver=${FUNEOS_INSTALL_VERSION:-}
 desc_err=
 desc_failed=0
@@ -396,7 +396,7 @@ objects() {
     done
     pool object "$dir/obj/sig.o" "$cxx" "${flags[@]}" -c "$repo/player/sig/sig.cpp"
     objs+=("$dir/obj/sig.o")
-    for c in "${winplay[@]}"; do
+    for c in "${play[@]}"; do
         pool object "$dir/obj/${c##*/}.o" "$cxx" "${flags[@]}" -c "$repo/player/$c.cpp"
         objs+=("$dir/obj/${c##*/}.o")
     done
@@ -425,7 +425,7 @@ linkto() {
 }
 
 linux_in() {
-    local dir=${1:-/out}
+    local dir=${1:-/out} play=(net/http net/url)
     ((lsmode)) || libusb "$dir" "" gcc --disable-udev
     objects "$dir" g++ gcc
     linkto "$dir/funeos-install" g++ -static -s "${fobjs[@]}" "${objs[@]}" "$dir/libusb/lib/libusb-1.0.a" -pthread \
@@ -483,7 +483,7 @@ gen_all() {
 win_libs=(-lcomctl32 -lsetupapi -lole32 -luuid -lshell32 -lntdll)
 
 win64_build() {
-    local dir=$out/win64$kind winflags winsrc=(route drivers wizard) winplay=(core/json)
+    local dir=$out/win64$kind winflags winsrc=(route drivers wizard) play=(core/json)
     if ((lsmode == 0)); then
         sources
         gen "$dir"

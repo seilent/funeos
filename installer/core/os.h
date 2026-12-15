@@ -43,22 +43,23 @@ std::string host_name();
 bool running_as_root();
 bool running_elevated();
 
-#ifdef _WIN32
 struct HttpGot {
     int status = 0;
     uint64_t bytes = 0;
-    std::string why, detail;
+    std::string why, detail, note;
 };
 
 using HttpSink = std::function<bool(const uint8_t*, size_t)>;
 
+FILE* open_new(const std::string& path, bool owner_only = false);
+bool http_get(const std::string& url, const std::string& agent, uint64_t stall_ms, const HttpSink& sink,
+              const std::function<bool()>& cancelled, HttpGot& got);
+
+#ifdef _WIN32
 std::string token_type();
 bool admin_token();
 bool other_user(bool& shell);
-FILE* open_new(const std::string& path, bool owner_only = false);
 std::string desktop_dir();
-bool http_get(const std::string& url, const std::string& agent, uint64_t stall_ms, const HttpSink& sink,
-              const std::function<bool()>& cancelled, HttpGot& got);
 std::wstring wide(const std::string& s);
 std::wstring wpath(const std::string& path);
 std::string narrow(const wchar_t* s);

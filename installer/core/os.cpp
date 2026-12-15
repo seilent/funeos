@@ -22,11 +22,30 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <linux/magic.h>
+#include <netdb.h>
+#include <poll.h>
 #include <sys/random.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/vfs.h>
 #include <unistd.h>
+
+#include <chrono>
+#include <condition_variable>
+#include <memory>
+#include <mutex>
+#include <thread>
+
+#include "mbedtls/ctr_drbg.h"
+#include "mbedtls/error.h"
+#include "mbedtls/net_sockets.h"
+#include "mbedtls/ssl.h"
+#include "mbedtls/x509_crt.h"
+
+#include "../../player/net/http.h"
+#include "../../player/net/url.h"
+#include "release.h"
 #endif
 
 namespace fd::inst {
@@ -399,6 +418,17 @@ FILE* open_new(const std::string& path, bool owner_only)
     FILE* f = _fdopen(fd, "wb");
     if (!f)
         _close(fd);
+    return f;
+}
+#else
+FILE* open_new(const std::string& path, bool owner_only)
+{
+    int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, owner_only ? 0600 : 0644);
+    if (fd < 0)
+        return nullptr;
+    FILE* f = fdopen(fd, "wb");
+    if (!f)
+        close(fd);
     return f;
 }
 #endif
@@ -943,6 +973,18 @@ bool running_elevated()
 #endif
 }
 
+namespace {
+
+void status_got(int code, const std::string& url, HttpGot& got)
+{
+    got.why = code == 407                 ? std::string("the proxy asks for a sign in")
+              : code >= 300 && code < 400 ? std::string("the network sent a redirect, as a sign in page does")
+                                          : "the server answered " + std::to_string(code);
+    got.detail = "HTTP " + std::to_string(code) + " for " + url;
+}
+
+}
+
 #ifdef _WIN32
 std::string token_type()
 {
@@ -1088,10 +1130,7 @@ bool winhttp_get(HMODULE m, const std::string& url, const std::string& agent, ui
         got.why = http_error(e);
         got.detail = std::string(step) + " " + url + ": error " + std::to_string(e);
     } else if (code != 200) {
-        got.why = code == 407                ? std::string("the proxy asks for a sign in")
-                  : code >= 300 && code < 400 ? std::string("the network sent a redirect, as a sign in page does")
-                                              : "the server answered " + std::to_string(code);
-        got.detail = "HTTP " + std::to_string(code) + " for " + url;
+        status_got((int)code, url, got);
     }
     return ok;
 }
@@ -1111,6 +1150,401 @@ bool http_get(const std::string& url, const std::string& agent, uint64_t stall_m
     bool ok = winhttp_get(m, url, agent, stall_ms, sink, cancelled, got);
     FreeLibrary(m);
     return ok;
+}
+#else
+namespace {
+
+constexpr const char* kCaFiles[] = {"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
+                                    "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem"};
+constexpr uint64_t kCaMax = 4ull << 20;
+constexpr int kTickMs = 250;
+
+struct Wire {
+    int fd = -1, err = 0;
+    uint64_t stall_ms = 0;
+    const std::function<bool()>* cancelled = nullptr;
+    bool stalled = false, stopped = false;
+
+    ~Wire()
+    {
+        if (fd >= 0)
+            close(fd);
+    }
+};
+
+struct Tls {
+    mbedtls_ssl_context ssl;
+    mbedtls_ssl_config conf;
+    mbedtls_ctr_drbg_context drbg;
+    mbedtls_x509_crt ca;
+
+    Tls()
+    {
+        mbedtls_ssl_init(&ssl);
+        mbedtls_ssl_config_init(&conf);
+        mbedtls_ctr_drbg_init(&drbg);
+        mbedtls_x509_crt_init(&ca);
+    }
+
+    ~Tls()
+    {
+        mbedtls_ssl_free(&ssl);
+        mbedtls_ssl_config_free(&conf);
+        mbedtls_ctr_drbg_free(&drbg);
+        mbedtls_x509_crt_free(&ca);
+    }
+};
+
+struct Lookup {
+    std::mutex m;
+    std::condition_variable cv;
+    bool done = false, abandoned = false;
+    int g = 0, err = 0;
+    addrinfo* list = nullptr;
+};
+
+bool wire_wait(Wire& w, short events)
+{
+    for (uint64_t waited = 0;;) {
+        if (*w.cancelled && (*w.cancelled)()) {
+            w.stopped = true;
+            return false;
+        }
+        pollfd p = {w.fd, events, 0};
+        int r = poll(&p, 1, kTickMs);
+        if (r > 0)
+            return true;
+        if (r < 0 && errno != EINTR) {
+            w.err = errno;
+            return false;
+        }
+        if (r == 0 && (waited += kTickMs) >= w.stall_ms) {
+            w.stalled = true;
+            return false;
+        }
+    }
+}
+
+int wire_send(void* ctx, const unsigned char* p, size_t n)
+{
+    Wire& w = *(Wire*)ctx;
+    for (;;) {
+        ssize_t s = send(w.fd, p, n, MSG_NOSIGNAL);
+        if (s >= 0)
+            return (int)s;
+        if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+            w.err = errno;
+            return MBEDTLS_ERR_NET_SEND_FAILED;
+        }
+        if (!wire_wait(w, POLLOUT))
+            return MBEDTLS_ERR_NET_SEND_FAILED;
+    }
+}
+
+int wire_recv(void* ctx, unsigned char* p, size_t n)
+{
+    Wire& w = *(Wire*)ctx;
+    for (;;) {
+        ssize_t r = recv(w.fd, p, n, 0);
+        if (r >= 0)
+            return (int)r;
+        if (errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR) {
+            w.err = errno;
+            return MBEDTLS_ERR_NET_RECV_FAILED;
+        }
+        if (!wire_wait(w, POLLIN))
+            return MBEDTLS_ERR_NET_RECV_FAILED;
+    }
+}
+
+int os_entropy(void*, unsigned char* out, size_t n)
+{
+    return random_bytes(out, n) ? 0 : MBEDTLS_ERR_CTR_DRBG_ENTROPY_SOURCE_FAILED;
+}
+
+std::string tls_text(int r)
+{
+    char b[160], code[16];
+    mbedtls_strerror(r, b, sizeof b);
+    snprintf(code, sizeof code, "-0x%04x", (unsigned)-r);
+    return std::string(b) + " (" + code + ")";
+}
+
+void wire_fail(const Wire& w, int r, const std::string& step, const std::string& url, HttpGot& got)
+{
+    if (w.stopped)
+        return;
+    got.why = w.stalled ? "the download stalled" : w.err ? "the connection broke" : "the secure connection failed";
+    got.detail = step + " " + url + ": " +
+                 (w.stalled ? "nothing in " + std::to_string(w.stall_ms / 1000) + " s"
+                  : w.err   ? std::string(strerror(w.err))
+                            : tls_text(r));
+}
+
+bool ca_load(mbedtls_x509_crt& ca, HttpGot& got)
+{
+    const char* path = nullptr;
+    std::string names;
+    size_t n = sizeof kCaFiles / sizeof kCaFiles[0];
+    for (size_t i = 0; i < n; i++) {
+        if (!path && !path_missing(kCaFiles[i]))
+            path = kCaFiles[i];
+        names += std::string(i == 0 ? "" : i + 1 == n ? " or " : ", ") + kCaFiles[i];
+    }
+    if (!path) {
+        got.why = "no CA certificates at " + names;
+        got.detail = "no CA bundle";
+        return false;
+    }
+    std::string pem;
+    bool loaded = read_file(path, pem, kCaMax, Link::Follow) && !pem.empty();
+    int r = loaded ? mbedtls_x509_crt_parse(&ca, (const unsigned char*)pem.c_str(), pem.size() + 1) : 0;
+    if (!loaded || r < 0) {
+        got.why = std::string("the CA certificates in ") + path + " do not read";
+        got.detail = loaded ? std::string("mbedtls_x509_crt_parse ") + path + ": " + tls_text(r)
+                            : std::string("read ") + path + ": not a file of 1 byte to 4 MiB that reads";
+        return false;
+    }
+    if (r > 0)
+        got.note = std::string("the CA certificates in ") + path + ": " + std::to_string(r) +
+                   " did not parse and are left out";
+    return true;
+}
+
+bool wire_lookup(const Url& u, const std::string& url, Wire& w, addrinfo*& list, HttpGot& got)
+{
+    auto look = std::make_shared<Lookup>();
+    std::thread([look, host = u.host, port = std::to_string(u.port)] {
+        addrinfo hints = {};
+        hints.ai_family = AF_UNSPEC;
+        hints.ai_socktype = SOCK_STREAM;
+        addrinfo* l = nullptr;
+        int g = getaddrinfo(host.c_str(), port.c_str(), &hints, &l);
+        int e = errno;
+        std::lock_guard<std::mutex> k(look->m);
+        if (look->abandoned) {
+            if (g == 0)
+                freeaddrinfo(l);
+            return;
+        }
+        look->g = g;
+        look->err = e;
+        look->list = l;
+        look->done = true;
+        look->cv.notify_one();
+    }).detach();
+    std::unique_lock<std::mutex> k(look->m);
+    for (uint64_t waited = 0; !look->done;) {
+        if (*w.cancelled && (*w.cancelled)()) {
+            w.stopped = true;
+            look->abandoned = true;
+            return false;
+        }
+        if (!look->cv.wait_for(k, std::chrono::milliseconds(kTickMs), [&] { return look->done; }) &&
+            (waited += kTickMs) >= w.stall_ms) {
+            look->abandoned = true;
+            got.why = "the server name did not resolve";
+            got.detail = "getaddrinfo " + url + ": no answer in " + std::to_string(w.stall_ms / 1000) + " s";
+            return false;
+        }
+    }
+    if (look->g != 0) {
+        got.why = "the server name did not resolve";
+        got.detail = "getaddrinfo " + url + ": " + (look->g == EAI_SYSTEM ? strerror(look->err) : gai_strerror(look->g));
+        return false;
+    }
+    list = look->list;
+    return true;
+}
+
+bool wire_open(const Url& u, const std::string& url, Wire& w, HttpGot& got)
+{
+    addrinfo* list = nullptr;
+    if (!wire_lookup(u, url, w, list, got))
+        return false;
+    for (addrinfo* a = list; a && w.fd < 0 && !w.stopped; a = a->ai_next) {
+        w.fd = socket(a->ai_family, a->ai_socktype | SOCK_NONBLOCK | SOCK_CLOEXEC, a->ai_protocol);
+        if (w.fd < 0) {
+            w.err = errno;
+            continue;
+        }
+        int e = connect(w.fd, a->ai_addr, a->ai_addrlen) == 0 ? 0 : errno;
+        if (e == EINPROGRESS && !wire_wait(w, POLLOUT)) {
+            e = -1;
+        } else if (e == EINPROGRESS) {
+            socklen_t len = sizeof e;
+            if (getsockopt(w.fd, SOL_SOCKET, SO_ERROR, &e, &len) != 0)
+                e = errno;
+        }
+        if (e) {
+            if (e > 0)
+                w.err = e;
+            close(w.fd);
+            w.fd = -1;
+        }
+    }
+    freeaddrinfo(list);
+    if (w.fd >= 0) {
+        w.err = 0;
+        w.stalled = false;
+        return true;
+    }
+    if (!w.stopped) {
+        got.why = "the server did not answer";
+        got.detail = "connect " + url + ": " +
+                     (w.err      ? std::string(strerror(w.err))
+                      : w.stalled ? "no answer in " + std::to_string(w.stall_ms / 1000) + " s"
+                                  : std::string("no address"));
+    }
+    return false;
+}
+
+bool tls_open(const Url& u, Tls& t, Wire& w, const std::string& url, HttpGot& got)
+{
+    const char* step = "mbedtls_ctr_drbg_seed";
+    int r = mbedtls_ctr_drbg_seed(&t.drbg, os_entropy, nullptr, nullptr, 0);
+    if (!r) {
+        step = "mbedtls_ssl_config_defaults";
+        r = mbedtls_ssl_config_defaults(&t.conf, MBEDTLS_SSL_IS_CLIENT, MBEDTLS_SSL_TRANSPORT_STREAM,
+                                        MBEDTLS_SSL_PRESET_DEFAULT);
+    }
+    if (!r) {
+        mbedtls_ssl_conf_min_tls_version(&t.conf, MBEDTLS_SSL_VERSION_TLS1_2);
+        mbedtls_ssl_conf_max_tls_version(&t.conf, MBEDTLS_SSL_VERSION_TLS1_2);
+        mbedtls_ssl_conf_authmode(&t.conf, MBEDTLS_SSL_VERIFY_REQUIRED);
+        mbedtls_ssl_conf_ca_chain(&t.conf, &t.ca, nullptr);
+        mbedtls_ssl_conf_rng(&t.conf, mbedtls_ctr_drbg_random, &t.drbg);
+        step = "mbedtls_ssl_setup";
+        r = mbedtls_ssl_setup(&t.ssl, &t.conf);
+    }
+    if (!r) {
+        step = "mbedtls_ssl_set_hostname";
+        r = mbedtls_ssl_set_hostname(&t.ssl, u.host.c_str());
+    }
+    if (r) {
+        got.why = "the secure connection failed";
+        got.detail = std::string(step) + " " + url + ": " + tls_text(r);
+        return false;
+    }
+    mbedtls_ssl_set_bio(&t.ssl, &w, wire_send, wire_recv, nullptr);
+    do {
+        r = mbedtls_ssl_handshake(&t.ssl);
+    } while (r == MBEDTLS_ERR_SSL_WANT_READ || r == MBEDTLS_ERR_SSL_WANT_WRITE);
+    uint32_t flags = mbedtls_ssl_get_verify_result(&t.ssl);
+    if (!r && flags)
+        r = MBEDTLS_ERR_X509_CERT_VERIFY_FAILED;
+    if (r == MBEDTLS_ERR_X509_CERT_VERIFY_FAILED) {
+        char info[512] = {};
+        std::string text;
+        if (mbedtls_x509_crt_verify_info(info, sizeof info, "", flags) > 0)
+            for (const char* c = info; *c; c++) {
+                if (*c != '\n')
+                    text += *c;
+                else if (c[1])
+                    text += "; ";
+            }
+        got.why = "the secure connection failed";
+        got.detail = "certificate " + url + ": " + (text.empty() ? tls_text(r) : text);
+        return false;
+    }
+    if (r) {
+        wire_fail(w, r, "TLS handshake", url, got);
+        return false;
+    }
+    return true;
+}
+
+}
+
+bool http_get(const std::string& url, const std::string& agent, uint64_t stall_ms, const HttpSink& sink,
+              const std::function<bool()>& cancelled, HttpGot& got)
+{
+    got = HttpGot();
+    Url u;
+    if (!url_parse(url, u)) {
+        got.why = "the address " + url + " does not read";
+        got.detail = "url_parse " + url;
+        return false;
+    }
+    if (!u.tls() && release_build()) {
+        got.why = "the address " + url + " is not https";
+        got.detail = "plain http in a release build";
+        return false;
+    }
+    Wire w;
+    w.stall_ms = stall_ms;
+    w.cancelled = &cancelled;
+    Tls t;
+    bool tls = u.tls();
+    if ((tls && !ca_load(t.ca, got)) || !wire_open(u, url, w, got) || (tls && !tls_open(u, t, w, url, got)))
+        return false;
+    std::string req =
+        http_request("GET", u.authority(), u.target, {{"User-Agent", agent}, {"Connection", "close"}}, -1, -1, -1);
+    for (size_t at = 0; at < req.size();) {
+        const unsigned char* p = (const unsigned char*)req.data() + at;
+        int n = tls ? mbedtls_ssl_write(&t.ssl, p, req.size() - at) : wire_send(&w, p, req.size() - at);
+        if (n == MBEDTLS_ERR_SSL_WANT_READ || n == MBEDTLS_ERR_SSL_WANT_WRITE)
+            continue;
+        if (n <= 0) {
+            wire_fail(w, n, "send", url, got);
+            return false;
+        }
+        at += (size_t)n;
+    }
+    HttpParser hp;
+    hp.reset(false);
+    std::vector<uint8_t> buf(1u << 16);
+    bool ok = true, done = false;
+    while (ok && !done) {
+        if (cancelled && cancelled()) {
+            ok = false;
+            break;
+        }
+        int n = tls ? mbedtls_ssl_read(&t.ssl, buf.data(), buf.size()) : wire_recv(&w, buf.data(), buf.size());
+        if (n == MBEDTLS_ERR_SSL_WANT_READ || n == MBEDTLS_ERR_SSL_WANT_WRITE)
+            continue;
+        if (n < 0 && n != MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY) {
+            wire_fail(w, n, "read", url, got);
+            ok = false;
+            break;
+        }
+        if (n <= 0) {
+            bool notified = !tls || n == MBEDTLS_ERR_SSL_PEER_CLOSE_NOTIFY;
+            done = notified && hp.eof() == HttpParser::Ev::Done;
+            if (!done) {
+                got.why = "the connection broke";
+                got.detail = "read " + url + ": " + (notified ? hp.error() : "closed with no close_notify");
+                ok = false;
+            }
+            break;
+        }
+        for (size_t at = 0; ok && !done;) {
+            size_t used = 0, body_n = 0;
+            const uint8_t* body = nullptr;
+            HttpParser::Ev e = hp.feed(buf.data() + at, (size_t)n - at, buf.size(), used, body, body_n);
+            at += used;
+            if (e == HttpParser::Ev::Head) {
+                got.status = hp.response().status;
+                ok = got.status == 200;
+            } else if (e == HttpParser::Ev::Body) {
+                got.bytes += body_n;
+                ok = sink(body, body_n);
+            } else if (e == HttpParser::Ev::Done) {
+                done = true;
+            } else if (e == HttpParser::Ev::Error) {
+                got.why = "the connection broke";
+                got.detail = "HTTP " + url + ": " + hp.error();
+                ok = false;
+            } else {
+                break;
+            }
+        }
+    }
+    if (tls && ok && done)
+        mbedtls_ssl_close_notify(&t.ssl);
+    if (got.why.empty() && got.status && got.status != 200)
+        status_got(got.status, url, got);
+    return ok && done;
 }
 #endif
 }

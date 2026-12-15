@@ -24,8 +24,36 @@
 
 #if defined(_WIN32)
 #define MBEDTLS_PLATFORM_C
+#else
+#define MBEDTLS_HAVE_TIME
+#define MBEDTLS_HAVE_TIME_DATE
+#define MBEDTLS_ERROR_C
+#define MBEDTLS_SHA384_C
+#define MBEDTLS_ECP_DP_SECP384R1_ENABLED
+#define MBEDTLS_ECDH_C
+#define MBEDTLS_AES_C
+#define MBEDTLS_CIPHER_C
+#define MBEDTLS_GCM_C
+#define MBEDTLS_CTR_DRBG_C
+#define MBEDTLS_X509_USE_C
+#define MBEDTLS_X509_CRT_PARSE_C
+#define MBEDTLS_X509_CHECK_KEY_USAGE
+#define MBEDTLS_X509_CHECK_EXTENDED_KEY_USAGE
+#define MBEDTLS_SSL_TLS_C
+#define MBEDTLS_SSL_CLI_C
+#define MBEDTLS_SSL_PROTO_TLS1_2
+#define MBEDTLS_KEY_EXCHANGE_ECDHE_ECDSA_ENABLED
+#define MBEDTLS_KEY_EXCHANGE_ECDHE_RSA_ENABLED
+#define MBEDTLS_SSL_SERVER_NAME_INDICATION
+#define MBEDTLS_SSL_EXTENDED_MASTER_SECRET
 #endif
 
-#if defined(MBEDTLS_PSA_CRYPTO_C) || defined(MBEDTLS_USE_PSA_CRYPTO) || defined(MBEDTLS_SSL_TLS_C)
+#if defined(_WIN32) && (defined(MBEDTLS_PSA_CRYPTO_C) || defined(MBEDTLS_USE_PSA_CRYPTO) || defined(MBEDTLS_SSL_TLS_C))
 #error "the installer config is RSA, ECDSA and SHA only"
+#endif
+
+#if !defined(_WIN32) && (defined(MBEDTLS_PSA_CRYPTO_C) || defined(MBEDTLS_USE_PSA_CRYPTO) ||          \
+                         defined(MBEDTLS_SSL_PROTO_TLS1_3) || defined(MBEDTLS_SSL_RENEGOTIATION) || \
+                         defined(MBEDTLS_SSL_SRV_C))
+#error "the Linux installer config is a TLS 1.2 client without PSA"
 #endif

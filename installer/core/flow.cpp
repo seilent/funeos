@@ -3862,17 +3862,17 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o, bool rec)
 
 bool Flow::rec_unmount(Adb& a, std::string& why)
 {
-    const std::string card = run_file("inst-card"), sys = run_file("inst-sys");
+    const std::string card = run_file("inst-card"), sys = run_file("inst-sys"), data = run_file("inst-data");
     std::string out;
     int rc = -1;
-    if (!sh(a, "umount " + card + " 2> /dev/null; umount " + sys + " 2> /dev/null; ! grep -qE ' (" + card + "|" + sys +
-                   ") ' /proc/mounts",
+    if (!sh(a, "umount " + card + " 2> /dev/null; umount " + sys + " 2> /dev/null; umount " + data +
+                   " 2> /dev/null; ! grep -qE ' (" + card + "|" + sys + "|" + data + ") ' /proc/mounts",
             out, rc)) {
         why = a.error();
         return false;
     }
     if (rc != 0)
-        why = "a mount stays at " + card + " or " + sys;
+        why = "a mount stays at " + card + ", " + sys + " or " + data;
     return rc == 0;
 }
 
@@ -3955,6 +3955,33 @@ Flow::Step Flow::rec_card(Adb& a, const Orientation& o)
         return reconnect();
     if (!ran || rc != 0)
         return checked("funeos-fatck --probe " + dev + (ran ? " exit " + std::to_string(rc) : ": " + a.error()));
+    const std::string data = run_file("inst-data"), pend = data + "/funeos/fatfix.pend";
+    std::string dname = sh_text(a, "for u in /sys/class/block/mmcblk2p*/uevent; do grep -qx PARTNAME=funeos \"$u\" && "
+                                   "sed -n 's/^DEVNAME=//p' \"$u\"; done"),
+                unread;
+    if (dname.empty() || dname.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789") != std::string::npos)
+        unread = "no single funeos partition (" + journal_shown(dname) + ")";
+    else if (!sh(a, "mkdir -p -m 700 " + data + " && mount -t ext4 -o ro,noload,nodev,nosuid,noexec /dev/" + dname +
+                        " " + data,
+                 out, rc) ||
+             rc != 0)
+        unread = "/dev/" + dname + " did not mount (" + said() + ")";
+    if (lost())
+        return reconnect();
+    if (!unread.empty()) {
+        io_.log.line("card check: data unread, " + unread + "; the probe alone gates the card");
+        if (!j_.has("data") && !j_.add("data", "unread"))
+            return unmounted(journal_failed());
+    } else {
+        std::string held_fix = sh_text(a, "if [ ! -e " + pend + " ]; then echo none; elif x=$(cat " + pend +
+                                              " 2> /dev/null); then [ -n \"$x\" ] && echo pend || echo none; else "
+                                              "echo pend; fi");
+        if (lost())
+            return reconnect();
+        if (held_fix != "none")
+            return checked("/data/funeos/fatfix.pend " + (held_fix == "pend" ? std::string("holds a pending repair")
+                                                                            : "did not read (" + held_fix + ")"));
+    }
     std::string opts;
     sh_cat(a, sys + "/etc/funeos/vfat.opts", opts);
     opts = first_line(opts);

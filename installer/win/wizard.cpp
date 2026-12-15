@@ -51,6 +51,7 @@ const char* const kRerun = "select Retry";
 const char* const kStartOver = "select Cancel, then Retry";
 const char* const kOtherFolder = "select Cancel, then Use another backup folder, then Retry";
 const char* const kLoadFolder = "select Use another backup folder, then Retry";
+const char* const kSetFolder = "select Use another backup folder, choose the folder with its backup, then Retry";
 const char* const kRestoreIbasso = "choose Restore the player's own firmware, then Restore iBasso firmware (DX160)";
 const char* const kRestoreSonyLabel = kA40Ships ? "Restore Sony firmware (NW-A30, NW-A40 and NW-A50 series)"
                                                 : "Restore Sony firmware (NW-A30 and NW-A50 series)";
@@ -276,7 +277,7 @@ public:
 
     std::string set_folder() override
     {
-        return "select Use another backup folder, choose the folder with its backup, then Retry";
+        return kSetFolder;
     }
 
     void driver(const UsbDevice& d) override
@@ -1471,6 +1472,9 @@ bool shot_state(const std::string& name)
          "Nothing on the player was changed.", true},
         {"a30-stop-other-unit", Page::Stop, Gate::None, std::string(kA30LetGoStop) + " " + kA30OtherUnit + off,
          "Nothing on the player was changed.", true},
+        {"a30-stop-nobackup", Page::Stop, Gate::None,
+         std::string(kA30LetGoStop) + " " + fill(kA30NoBackupHere, {upper_first(kSetFolder)}) + off,
+         "Nothing on the player was changed.", true, false, true},
         {"a30-done", Page::Done, Gate::None, fill(kA30StartedSony, {a30_set}),
          std::string(kA30StateSony) + "\n" + a30_folder, true},
         {"a30-done-funeos", Page::Done, Gate::None, kA30StartedFuneos,

@@ -1500,6 +1500,17 @@ bool Flow::a30_expect(const std::string& cid, Step& w)
     if (e.empty() || e == cid || key_cid(e) == cid)
         return true;
     io_.log.line("the player in download mode is not the one this run expects");
+    bool known = false;
+    for (const A30Known& k : a30_known_)
+        known = known || key_cid(k.key) == cid;
+    for (const UptBoard* b : kSonyBoards)
+        known = known || file_exists(default_folder(b->board + ("-" + cid)));
+    if (kind_ == "a30-restore" && !known) {
+        io_.log.line("this computer holds no record of the player in download mode");
+        w = told(Outcome::Stopped, "no_set", fill(kA30NoBackupHere, {upper_first(io_.ui.set_folder())}),
+                 state_name());
+        return false;
+    }
     w = told(Outcome::Stopped, "other_unit", kA30OtherUnit, state_name());
     return false;
 }
@@ -1617,8 +1628,13 @@ Flow::Step Flow::a30_session(Mtk& m)
     const HeadRow* sony = heads_row(set.heads, "sony", set, dir, sums, seen);
     const HeadRow* fune = sony ? nullptr : heads_row(rel, "funeos", set, dir, sums, seen);
     std::string cm4 = install && sony ? cm4_unproven(set, dir, sums, seen, io_.log) : "";
+    auto left = [&](Step s) {
+        if (update && s.kind == 2 && s.res.outcome != Outcome::Done && !flow_wrote())
+            a30_drop_before(sub);
+        return s;
+    };
     if (!j_.add("heads", sony ? sony->row : fune ? fune->row : "unknown"))
-        return journal_failed();
+        return left(journal_failed());
     if (!(update ? fune : sony)) {
         std::string got;
         for (const char* p : kWriteOrder)
@@ -1630,15 +1646,16 @@ Flow::Step Flow::a30_session(Mtk& m)
     }
     if (update) {
         if (!j_.add("before", "saved " + sub))
-            return journal_failed();
+            return left(journal_failed());
         if (!fune)
-            return stop("unknown_head", kA30FuneosUnlisted);
+            return left(stop("unknown_head", kA30FuneosUnlisted));
         if (fune->seq >= r->seq)
-            return stop("newer", kA30FuneosNewer);
+            return left(stop("newer", kA30FuneosNewer));
         A30Stage st;
         if (!a30_stage(st, sub, "before.sha256", w))
-            return w;
-        return a30_forward(m, st, std::vector<std::string>(std::begin(kWriteOrder), std::end(kWriteOrder)), false);
+            return left(w);
+        return left(
+            a30_forward(m, st, std::vector<std::string>(std::begin(kWriteOrder), std::end(kWriteOrder)), false));
     }
     std::string kept = sony ? a30_kept(sums) : "";
     if (!kept.empty() && !drop_set(dir))
@@ -2076,6 +2093,37 @@ void Flow::a30_cleanup()
     }
 }
 
+void Flow::a30_drop_before(const std::string& sub)
+{
+    std::string dir = path_join(folder_, sub), unit;
+    auto names = [&](const Journal& j) {
+        for (const auto& l : j.lines()) {
+            std::istringstream in(l.second);
+            std::string word, s;
+            in >> word >> s;
+            if ((l.first == "stock" || l.first == "backup" || (l.first == "before" && &j != &j_)) && s == sub)
+                return true;
+        }
+        return false;
+    };
+    bool named = !stamp_form(sub) || folder_.empty() || names(j_);
+    if (read_file(path_join(folder_, "unit.txt"), unit))
+        named = named || ("\n" + unit).find("\nset " + sub + "\n") != std::string::npos;
+    for (const A30Known& k : a30_known(io_.data)) {
+        Journal o;
+        std::string bad;
+        if (!named && k.key != key_ && k.folder == folder_ &&
+            o.open(path_join(unit_dir(io_.data, k.key), kJournalFile), bad, false))
+            named = names(o);
+    }
+    if (named) {
+        io_.log.line("a30 the update's before set " + dir + " stays: another record names it");
+        return;
+    }
+    io_.log.line(drop_set(dir) ? "a30 removed the update's before set " + dir
+                               : "a30 the update's before set " + dir + " stays: it holds other files");
+}
+
 std::string Flow::a30_whole(const std::string& series, const std::string& cut)
 {
     std::istringstream line(cut);
@@ -2477,6 +2525,11 @@ Flow::Step Flow::a30_forward(Mtk& m, A30Stage& st, const std::vector<std::string
     }
     if (!j_.add("done", unix_text()))
         return journal_failed();
+    std::istringstream before(j_.get("before"));
+    std::string word, sub;
+    before >> word >> sub;
+    if (j_.flow() == "a30-update" && word == "saved")
+        a30_drop_before(sub);
     return done("done", j_.flow() == "a30-update" ? kA30Updated : kA30Installed);
 }
 

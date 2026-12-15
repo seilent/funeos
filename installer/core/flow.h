@@ -403,6 +403,7 @@ private:
     std::string a30_kept(const std::vector<std::pair<std::string, std::string>>& sums) const;
     bool a30_unit(bool* refused = nullptr);
     void a30_cleanup();
+    void a30_drop_before(const std::string& sub);
     std::string a30_whole(const std::string& series, const std::string& cut);
     bool a30_kept(const std::string& series, const std::string& sha);
     const A30Release* a30_release(const std::string& series) const;

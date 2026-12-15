@@ -646,7 +646,7 @@ int Keyboard::page_key(int from, int to, int& next) const
         next = to;
         return SymPage;
     }
-    next = page_pair() ? (from == KbLetters ? KbSymbols : KbLetters) : (from + 1) % 3;
+    next = qwerty() || page_pair() ? (from == KbLetters ? KbSymbols : KbLetters) : (from + 1) % 3;
     return Symbols;
 }
 

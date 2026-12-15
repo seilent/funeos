@@ -181,6 +181,7 @@ private:
     int64_t spin();
     void sample(int64_t l);
     int64_t l_after(int64_t t) const;
+    int64_t rest_after(int64_t t) const;
     bool fresh(int64_t now) const;
     int64_t slack() const;
     int64_t cutoff(int64_t l) const;
@@ -196,6 +197,7 @@ private:
     bool rested(int64_t now) const;
     void sync();
     void late_sync(int64_t l, int64_t now);
+    void rest_learn(int64_t l);
     bool acquire(bool cpu);
     void wrote(int r0, int r1, Rect mem);
     bool heavy(Rect mem) const;
@@ -212,6 +214,13 @@ private:
     bool synced_ = false;
     int64_t te_l_ = -1;
     int64_t te_t_ = 16672600;
+    uint32_t te_l_pans_ = 0;
+    int64_t te_rt_ = -1;
+    int64_t rest_v_[3] = {};
+    int rest_n_ = 0;
+    int64_t rest_l_ = -1;
+    int64_t rest_t_ = 0;
+    int64_t rest_x_ = 0;
     std::vector<int64_t> te_iv_;
     int te_strikes_ = 0;
     bool te_ok_ = false;

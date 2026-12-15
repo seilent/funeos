@@ -86,6 +86,7 @@ constexpr int64_t kTeWake = 300000;
 constexpr int kTeBand = 16;
 constexpr int64_t kTeFresh = 16;
 constexpr int64_t kTeKeep = 24;
+constexpr int64_t kTeRestKeep = 72;
 constexpr int64_t kTeKeepEdge = 700000;
 constexpr int64_t kTeHeavyEdge = 1000000;
 constexpr int kLineCap = 16;
@@ -341,7 +342,9 @@ void RotPresenter::pan()
     prof::Use u0;
     if (line)
         u0 = prof::use_now();
-    if (acquire(line))
+    bool ok = acquire(line);
+    rest_l_ = -1;
+    if (ok)
         return;
     pf_.missed = true;
     int64_t now = clock_now();
@@ -415,6 +418,7 @@ void RotPresenter::sample(int64_t l)
     te_sample_at_ = l;
     if (te_l_ < 0) {
         te_l_ = l;
+        te_l_pans_ = pans_;
         te_ok_ = false;
         te_grid_ = false;
         te_strikes_ = 0;
@@ -433,11 +437,13 @@ void RotPresenter::sample(int64_t l)
             te_t_ = std::clamp(v[v.size() / 2], kTeTMin, kTeTMax);
         }
         te_l_ = std::min(l, te_l_ + k * te_t_ + kTeCreep);
+        te_l_pans_ = pans_;
         te_ok_ = true;
         te_grid_ = true;
         te_strikes_ = 0;
     } else if (off < 0 || ++te_strikes_ >= 3) {
         te_l_ = l;
+        te_l_pans_ = pans_;
         te_ok_ = off < 0;
         te_grid_ = false;
         te_iv_.clear();
@@ -450,6 +456,12 @@ int64_t RotPresenter::l_after(int64_t t) const
     if (t < te_l_)
         return te_l_;
     return te_l_ + ((t - te_l_) / te_t_ + 1) * te_t_;
+}
+
+int64_t RotPresenter::rest_after(int64_t t) const
+{
+    int64_t o = te_l_ + (int64_t)(pans_ - te_l_pans_) * (te_t_ - te_rt_);
+    return o + ((t - o) / te_rt_ + 1) * te_rt_;
 }
 
 int64_t RotPresenter::slack() const { return te_grid_ ? kTeEdge : kTeConfirm; }
@@ -626,6 +638,26 @@ void RotPresenter::late_sync(int64_t l, int64_t now)
     pf_.late_path_ns += clock_now() - now;
 }
 
+void RotPresenter::rest_learn(int64_t l)
+{
+    int64_t span = l - rest_l_ - rest_x_ * rest_t_;
+    int64_t t = te_rt_ >= 0 ? te_rt_ : rest_t_;
+    int64_t k = (span + t / 2) / t;
+    if (rest_x_ > 2 || k + rest_x_ < kTeKeep || k + rest_x_ > kTeRestKeep)
+        return;
+    int64_t v = span / k;
+    if (v < kTeTMin || v > kTeTMax)
+        return;
+    rest_v_[rest_n_ % 3] = v;
+    rest_n_ = rest_n_ == 5 ? 3 : rest_n_ + 1;
+    int n = std::min(rest_n_, 3);
+    if (n < 2)
+        return;
+    int64_t s[3] = {rest_v_[0], rest_v_[1], rest_v_[2]};
+    std::sort(s, s + n);
+    te_rt_ = s[(n - 1) / 2];
+}
+
 bool RotPresenter::acquire(bool cpu)
 {
     pf_.unlocked = true;
@@ -652,6 +684,8 @@ bool RotPresenter::acquire(bool cpu)
             te_sample_at_ = -1;
         } else if (s >= kSampleNs) {
             te_ok_ = te_ok_ || (idle >= 0 && te_sync_l_ - idle - kTeDMin <= kTeConfirm);
+            if (rest_l_ >= 0 && te_ok_)
+                rest_learn(te_sync_l_);
             te_pan_ = -1;
             te_now_ = true;
             return true;
@@ -808,6 +842,11 @@ void RotPresenter::begin_frame(int64_t now, int64_t target)
     if (pace_ != Pace::Te || fd_ < 0 || two_)
         return;
     if (rested(now)) {
+        if (te_l_ >= 0) {
+            rest_l_ = te_ok_ && te_grid_ ? te_l_ : -1;
+            rest_t_ = te_t_;
+            rest_x_ = pans_ - te_l_pans_;
+        }
         te_reset();
         work_n_ = 0;
     }
@@ -825,12 +864,16 @@ int64_t RotPresenter::next_tick(int64_t now, int64_t fallback) const
         return fallback;
     int64_t w = work_pred();
     if (rested(now)) {
-        if (!te_ok_ || work_n_ == 0 || w >= kTeWorkCap || now - te_l_ > kTeKeep * te_t_)
+        if (!te_ok_ || work_n_ == 0 || w >= kTeWorkCap)
             return fallback;
+        bool far = now - te_l_ > kTeKeep * te_t_;
+        if (far && (te_rt_ < 0 || now - te_l_ > kTeRestKeep * te_t_ || pans_ - te_l_pans_ > kTeFresh))
+            return fallback;
+        int64_t p = far ? te_rt_ : te_t_;
         int64_t c = kTeDMax + kTeEdge + kTeConfirm + kTeKeepEdge + kTeWake;
         int64_t full = (int64_t)kMemH * kMemW * kpx_ns_ / 1024;
-        int64_t l = l_after(now + w + c);
-        int64_t prev = l - te_t_ - kTeDMin + kTeGrid - kTeCreep + kTeKeepEdge;
+        int64_t l = far ? rest_after(now + w + c) : l_after(now + w + c);
+        int64_t prev = l - p - kTeDMin + kTeGrid - kTeCreep + kTeKeepEdge;
         int64_t g = wake_min(), r = copy_min();
         return l > now + w + c + full && now + g + work_min() + r >= prev ? l - w - c - full : fallback;
     }
@@ -945,6 +988,9 @@ void RotPresenter::sleep(bool on)
         perror("funeos: fb sleep");
     te_reset();
     work_n_ = 0;
+    te_rt_ = -1;
+    rest_n_ = 0;
+    rest_l_ = -1;
     frame_at_ = -1;
     synced_ = false;
     if (on)

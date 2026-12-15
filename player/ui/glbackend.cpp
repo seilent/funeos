@@ -3665,7 +3665,34 @@ void GlBackend::say_cpu(const Frame& f, Try t, const GlStale* stale)
             }
     }
     const char* why = kWhy[why_ < 8 ? why_ : 0];
-    log_info("funeos: gl cpu %s: %s%s%s%s\n", f.label, kTry[(int)t], *why ? ", " : "", why, more);
+    fprintf(stderr, "funeos: gl cpu %s: %s%s%s%s\n", f.label, kTry[(int)t], *why ? ", " : "", why, more);
+}
+
+int GlBackend::say_key(Try t, int why) { return kSayTry + 16 * (int)t + why; }
+
+int GlBackend::down_of(const Presenter& p) const { return twins_->bad() ? 0 : !p.gpu_up() ? 1 : 2; }
+
+void GlBackend::say_down(const Frame& f, int cause) const
+{
+    static const char* const kDown[] = {"twins bad", "gpu down", "not open"};
+    fprintf(stderr, "funeos: gl cpu %s: not up, %s\n", f.label, kDown[cause]);
+}
+
+bool GlBackend::cpu_onset(const Frame& f, int key)
+{
+    int n = (int)std::size(said_);
+    for (int i = 0; i < std::min(said_n_, n); i++)
+        if (said_[i].key == key && std::strcmp(said_[i].label, f.label) == 0)
+            return false;
+    if (said_n_ < n) {
+        said_[said_n_++] = Said{f.label, key};
+        return true;
+    }
+    if (said_n_ == n) {
+        said_n_++;
+        fprintf(stderr, "funeos: gl cpu: %d reasons said, the rest unsaid until a gpu frame\n", n);
+    }
+    return false;
 }
 
 void GlBackend::tally(Cls c, GpuFail r)
@@ -3882,10 +3909,6 @@ bool GlBackend::probe_none(const Frame& f, Presenter& p, uint32_t epoch)
     if (probe_none_ && !twins_->bad() && p.gpu_up()) {
         count(Try::Slot);
         tally(Cls::NoForm);
-        if (log_info_on()) {
-            why_ = 7;
-            say_cpu(f, Try::Slot);
-        }
     } else if (probe_none_) {
         if (gl_route(board::GlKey::NotUp) != board::GlRoute::CpuSession || !p.gpu_off())
             return false;
@@ -4348,7 +4371,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         }
         tally_post(r, p.gpu_why());
         bool mixed = r == GpuPost::Mixed, kept = mixed || r == GpuPost::Unready;
-        why_ = r == GpuPost::Unready ? 5 : why_;
+        why_ = r == GpuPost::Unready ? 5 : 0;
         t = mixed ? t : r == GpuPost::Unready ? Try::Slot : Try::Gone;
         if (run.path == GpuPath::Gpu) {
             run.lost = !kept;
@@ -4363,13 +4386,21 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
     }
     if (run.path == GpuPath::None)
         run.path = GpuPath::Cpu;
-    else if (!post && t == Try::Ok)
+    else if (!post && t == Try::Ok) {
         t = run.lost ? Try::Gone : Try::Moved;
+        why_ = 0;
+    }
     if (!cls_)
         tally_try(f, t, cold);
-    if (up && !quiet) {
+    if (up && !quiet)
         count(t);
-        if (log_info_on() && t != Try::Ok)
+    int cause = up ? 0 : down_of(p);
+    if (cpu_onset(f, !up ? kSayDown + cause : quiet ? kSayMixed : say_key(t, why_))) {
+        if (!up)
+            say_down(f, cause);
+        else if (quiet)
+            fprintf(stderr, "funeos: gl cpu %s: mixed post\n", f.label);
+        else
             say_cpu(f, t, &stale);
     }
     due_ = false;
@@ -4407,6 +4438,21 @@ Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t n
         s = run(f, src, p, now, h, o, parts);
         in_run_ = false;
         table_.land();
+        if (s == Shown::Gpu)
+            said_n_ = 0;
+    } else if (p_) {
+        bool other = p_ != &p, down = !other && (twins_->bad() || !p.gpu_up());
+        int cause = down ? down_of(p) : 0;
+        if (cpu_onset(f, other ? kSayOther : down ? kSayDown + cause : say_key(Try::Slot, kWhyNoQuad))) {
+            if (other) {
+                fprintf(stderr, "funeos: gl cpu %s: not run, other presenter\n", f.label);
+            } else if (down) {
+                say_down(f, cause);
+            } else {
+                why_ = kWhyNoQuad;
+                say_cpu(f, Try::Slot);
+            }
+        }
     }
     if (bool hold = s == Shown::Held && run_.in_hold; said && hold != was && s != Shown::None) {
         log_info("funeos: gl hold %s %s at %lld: miss op %d id %u layer %u why %u\n", hold ? "start" : "end",

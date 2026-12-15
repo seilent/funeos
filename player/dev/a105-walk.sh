@@ -2184,7 +2184,7 @@ fault() {
         while read -r lb rn hd b5; do
             case $lb in *-wake) continue ;; t5 | move | move-*) ;; *) continue ;; esac
             hl=$(grep -ac "funeos: gl cpu ${lb%%-*}: hold" "$3")
-            say "WALK_FAULT $1 $lb run $rn: begin50 $b5, gl cpu hold $hl, strip evict $ev, held $hd"
+            say "WALK_FAULT $1 $lb run $rn: begin50 $b5, gl cpu hold lines $hl, strip evict $ev, held $hd"
         done
 }
 

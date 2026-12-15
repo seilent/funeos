@@ -813,6 +813,12 @@ public:
 private:
     enum class Try : uint8_t { Ok, Stale, Hold, Cap, Paint, Slot, Gone, Moved, Direct, Pool };
     enum class Cls : uint8_t { NoForm, Moved, Down, Failed };
+    enum : int { kSayTry = 0, kSayDown = 256, kSayMixed = 512, kSayOther = 768 };
+    static constexpr uint8_t kWhyNoQuad = 7;
+    struct Said {
+        const char* label = "";
+        int key = 0;
+    };
     struct Run {
         const char* label = "";
         int phase = -1;
@@ -902,6 +908,10 @@ private:
     void tally_post(GpuPost r, GpuWhy w);
     int chain_key(const Op& o) const;
     void say_cpu(const Frame& f, Try t, const GlStale* stale = nullptr);
+    static int say_key(Try t, int why);
+    int down_of(const Presenter& p) const;
+    void say_down(const Frame& f, int cause) const;
+    bool cpu_onset(const Frame& f, int key);
     void supersede(Rect r);
     bool open();
     bool resident(int key) const;
@@ -1083,6 +1093,8 @@ private:
     Rect owed_;
     uint32_t probe_ = 0;
     bool probe_none_ = false;
+    Said said_[32];
+    int said_n_ = 0;
     GlMiss miss_;
     uint8_t why_ = 0;
     bool cls_ = false;

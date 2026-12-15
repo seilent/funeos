@@ -448,8 +448,8 @@ linux_build() {
     needed=$(readelf -d "$bin" 2> /dev/null | grep -c NEEDED || true)
     echo "installer: linux $bin $size bytes, $needed NEEDED, $(file -b "$bin")"
     ((needed == 0)) || { echo "installer: $bin has NEEDED entries" >&2; return 1; }
-    ((size < 3328 * 1024)) || {
-        echo "installer: $bin is $size bytes, want under 3328 KiB (3394488 bytes with the shared container reader," \
+    ((size < 3352 * 1024)) || {
+        echo "installer: $bin is $size bytes, want under 3352 KiB (3419064 bytes with the player pick first," \
             "13384 of margin)" >&2
         return 1
     }

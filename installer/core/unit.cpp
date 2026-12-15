@@ -550,6 +550,8 @@ UnitKind unit_kind(const UsbDevice& d)
     if (d.vid == kGoogleVid && (d.pid == kFuneosPid || d.pid == kFuneosMtpPid) && !adb && named &&
         (!d.serial.empty() || d.bcd == kA105Bcd))
         return UnitKind::FuneosNoAdb;
+    if (d.vid == kAudioVid && d.pid == kAudioPid && d.product == kA105Product && named)
+        return adb && d.access != UsbError::NoDriver ? UnitKind::Funeos : UnitKind::FuneosNoAdb;
     return UnitKind::None;
 }
 
@@ -666,12 +668,14 @@ std::string udev_command()
                           "ATTR{idVendor}==\"18d1\", ATTR{idProduct}==\"4ee7\", ATTR{manufacturer}==\"Sony\", "
                           "ATTR{product}==\"NW-A100Series\"",
                           "ATTR{idVendor}==\"18d1\", ATTR{idProduct}==\"d002\"",
-                          "ATTR{idVendor}==\"18d1\", ATTR{idProduct}==\"4ee2\""})
+                          "ATTR{idVendor}==\"18d1\", ATTR{idProduct}==\"4ee2\"",
+                          "ATTR{idVendor}==\"22e1\", ATTR{idProduct}==\"f008\", ATTR{product}==\"fune a105\""})
         ids.push_back(i);
     for (const char* m : {"idVendor=0525 --attr-match=idProduct=a4a5",
                           "idVendor=18d1 --attr-match=idProduct=4ee7 --attr-match=manufacturer=Sony "
                           "--attr-match=product=NW-A100Series",
-                          "idVendor=18d1 --attr-match=idProduct=d002", "idVendor=18d1 --attr-match=idProduct=4ee2"})
+                          "idVendor=18d1 --attr-match=idProduct=d002", "idVendor=18d1 --attr-match=idProduct=4ee2",
+                          "idVendor=22e1 --attr-match=idProduct=f008"})
         matches.push_back(m);
     if (kDX160Ships) {
         adb_ids("2207", kDX160AdbPids);

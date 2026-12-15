@@ -49,12 +49,13 @@ UsbError err(int r)
 
 bool wanted(uint16_t vid)
 {
-    return vid == 0x054c || vid == 0x18d1 || vid == 0x0525 || vid == kMtkVid || vid == kRockVid;
+    return vid == 0x054c || vid == 0x18d1 || vid == 0x0525 || vid == kMtkVid || vid == kRockVid || vid == kAudioVid;
 }
 
 bool strings_id(const libusb_device_descriptor& dd)
 {
-    return dd.idVendor == kRockVid || (dd.idVendor == kGoogleVid && dd.idProduct == kRecoveryPid);
+    return dd.idVendor == kRockVid || (dd.idVendor == kGoogleVid && dd.idProduct == kRecoveryPid) ||
+           (dd.idVendor == kAudioVid && dd.idProduct == kAudioPid);
 }
 
 std::string kernel_string(const std::string& id, const char* name)
@@ -215,7 +216,8 @@ public:
             }
 #ifdef _WIN32
             const uint16_t* mtp = std::find(std::begin(kDX160MtpPids), std::end(kDX160MtpPids), dd.idProduct);
-            if (u.product.empty() && dd.idVendor == kRockVid && mtp != std::end(kDX160MtpPids))
+            bool audio = dd.idVendor == kAudioVid && dd.idProduct == kAudioPid;
+            if (u.product.empty() && ((dd.idVendor == kRockVid && mtp != std::end(kDX160MtpPids)) || audio))
                 u.product = bus_desc(dd);
 #endif
             out.push_back(u);

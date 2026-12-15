@@ -102,6 +102,7 @@ constexpr size_t kRasterTouch = 110592;
 constexpr bool kCpuBoost = true;
 constexpr bool kBoostMovesOnly = true;
 constexpr bool kBoostMotionOnly = false;
+constexpr bool kBoostAtInput = false;
 constexpr std::array<const char*, 1> kBoostPolicies{"/sys/devices/system/cpu/cpufreq/policy0"};
 constexpr uint32_t kBoostKhz = 0;
 constexpr const char* kGpuFloorNode = "";

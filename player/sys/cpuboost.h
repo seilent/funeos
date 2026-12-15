@@ -97,7 +97,7 @@ template <class B> bool boost_input(B& boost, const std::vector<Event>& evs, int
 
 template <class B> void boost_keys(B& boost, const std::vector<Event>& evs, int64_t now_ms)
 {
-    if constexpr (board::kBoostMovesOnly)
+    if constexpr (board::kBoostMovesOnly || board::kBoostAtInput)
         boost_input(boost, evs, now_ms);
 }
 

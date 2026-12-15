@@ -16,7 +16,8 @@ wifi() {
 }
 
 export PATH=/tc/bin:$PATH
-pin=$(awk '$1 == "config" {print $3}' "$pins")
+cfg=$(md5sum < "$o/config" | cut -c1-32)
+mapfile -t differs < <(awk '$1 == "differs" {print $2}' "$pins")
 if [[ $(cat "$src/.funeos-gpl" 2> /dev/null) != "$gpl_sha" ]]; then
     echo "wifi: extracting the GPL tree"
     rm -rf "${src:?}"
@@ -27,8 +28,9 @@ fi
 cd "$src"
 MK=(make ARCH=arm CROSS_COMPILE=arm-eabi- "HOSTCC=gcc -fcommon" LOCALVERSION=)
 
-cmp -s "$o/stock/config" .config || cp "$o/stock/config" .config
-[[ $(md5sum < .config | cut -c1-32) == "$pin" ]] || { echo "wifi: .config is not md5 $pin before modules_prepare" >&2; exit 1; }
+cmp -s "$o/config" .config || cp "$o/config" .config
+[[ $(md5sum < .config | cut -c1-32) == "$cfg" ]] ||
+    { echo "wifi: .config is not md5 $cfg, the main stage config, before modules_prepare" >&2; exit 1; }
 "${MK[@]}" modules_prepare < /dev/null
 echo "wifi: make -j$jobs modules"
 "${MK[@]}" -j"$jobs" modules < /dev/null
@@ -46,7 +48,7 @@ arm-eabi-strip --strip-debug -o "$wo/modules/${cmod##*/}" "$cmod"
 n=0
 while read -r m; do
     m=${m#kernel/}
-    [[ -f $o/stock/modules/${m##*/} ]] || continue
+    [[ -f $o/stock/modules/${m##*/} && " ${differs[*]} " != *" ${m##*/} "* ]] || continue
     arm-eabi-strip --strip-debug -o "$wo/rebuilt/${m##*/}" "$m"
     n=$((n + 1))
 done < modules.order
@@ -61,8 +63,8 @@ read -ra bmk <<< "$(wifi bp)"
 BK=("${MK[@]}" -C "$bp" KLIB="$src" KLIB_BUILD="$src" "${bmk[@]}")
 cp "$a/bp.config" "$bp/.config"
 "${BK[@]}" olddefconfig > /dev/null < /dev/null
-[[ $(cat "$bp/.kernel_config_md5") == "$pin" ]] ||
-    { echo "wifi: backports read a kernel config of md5 $(cat "$bp/.kernel_config_md5"), want $pin" >&2; exit 1; }
+[[ $(cat "$bp/.kernel_config_md5") == "$cfg" ]] ||
+    { echo "wifi: backports read a kernel config of md5 $(cat "$bp/.kernel_config_md5"), want $cfg, the main stage config" >&2; exit 1; }
 cp "$bp/.config" "$wo/bp.config"
 while IFS= read -r l; do
     if [[ $l == "# "*" is not set" ]]; then
@@ -84,15 +86,15 @@ for m in "${bpmods[@]}"; do
     arm-eabi-strip --strip-debug -o "$wo/modules/${m##*/}" "$bp/$m"
 done
 
-[[ $(md5sum < .config | cut -c1-32) == "$pin" ]] || { echo "wifi: .config moved during the build" >&2; exit 1; }
+[[ $(md5sum < .config | cut -c1-32) == "$cfg" ]] || { echo "wifi: .config moved from the main stage config during the build" >&2; exit 1; }
 awk '/^#define (CONFIG_WIRELESS_EXT|CONFIG_WEXT_|CONFIG_CFG80211|CONFIG_MTK_COMBO_WIFI|CONFIG_MTK_CONNSYS_WIFI)/ {print; bad = 1}
     END {exit bad}' include/generated/autoconf.h ||
     { echo "wifi: include/generated/autoconf.h defines a Wi-Fi option" >&2; exit 1; }
 {
-    echo "check: config $pin before modules_prepare and after the last make ok"
+    echo "check: main stage config $cfg before modules_prepare and after the last make ok"
     echo "check: autoconf none of CONFIG_WIRELESS_EXT CONFIG_WEXT_* CONFIG_CFG80211* CONFIG_MTK_COMBO_WIFI" \
         "CONFIG_MTK_CONNSYS_WIFI ok"
-    echo "check: backports kernel config $pin ok"
+    echo "check: backports kernel config $cfg, the main stage config, ok"
     echo "check: backports config holds bp.config ok"
 } > "$wo/config.txt"
 echo "wifi: $(ls "$wo/modules" | paste -sd' '), $n shipped modules rebuilt: $(ls "$wo/rebuilt" | paste -sd' ')"

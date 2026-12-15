@@ -289,9 +289,9 @@ trait kNvpModel "NW-A40Series"
 trait kRecoveryCardRw 0
 trait kUpdateProduct ""
 trait kDeviceName "fune a40"
-trait kPlayerPkg 0
-trait kPlayerFile ""
-trait kPlayerKeepData 0
+trait kPlayerPkg 1
+trait kPlayerFile "a40-player.fnpl"
+trait kPlayerKeepData 1
 trait kUsbMaker "fune"
 trait kGpuCounts {17,3,3,2,2,11,6,9,4,2,6,2,6,2,2,2,4,4,2,2,2,2,2,2,0,1,1,1,1,3,2,1,2,2,2,2,2}
 trait kGpuCountsTileGlow 4
@@ -361,7 +361,7 @@ pred gpufloor 0
 pred hosted 0
 pred net 1
 pred panelgamma 1
-pred pkg 0
+pred pkg 1
 pred rescue 0
 pred screenoffidle 1
 pred setup 1

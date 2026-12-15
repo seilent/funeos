@@ -24,7 +24,7 @@ own=0
 board=$(cat "$r/etc/funeos/board" 2>/dev/null)
 case $board in
     v1 | r1) hname=fune-$board bss_wpa=200 ;;
-    a105 | dx160 | a30) hname=fune-$board bss_wpa=1000 ;;
+    a105 | dx160 | a30 | a40 | a50) hname=fune-$board bss_wpa=1000 ;;
     *) hname= ;;
 esac
 aic=
@@ -315,8 +315,8 @@ cmd_mod() {
         a105:down) mod_down ;;
         dx160:up) bcm_up ;;
         dx160:down) bcm_down ;;
-        a30:up) mt_up ;;
-        a30:down) mt_down ;;
+        a30:up | a40:up | a50:up) mt_up ;;
+        a30:down | a40:down | a50:down) mt_down ;;
         *) return 1 ;;
     esac
 }
@@ -354,7 +354,7 @@ power() {
         aic_power "$1"
         return
     fi
-    [ $board = a105 ] || [ $board = dx160 ] || [ $board = a30 ] || return 0
+    [ $board = a105 ] || [ $board = dx160 ] || [ $board = a30 ] || [ $board = a40 ] || [ $board = a50 ] || return 0
     setsid sh "$here/funeos-wifi" mod "$1" 3>&- < /dev/null >> "$log" 2>&1 &
     p=$!
     wait $p
@@ -498,7 +498,7 @@ cmd_status() {
     if [ $board = dx160 ]; then
         bcm_loaded && echo "bcmdhd loaded" || echo "bcmdhd unloaded"
     fi
-    if [ $board = a30 ]; then
+    if [ $board = a30 ] || [ $board = a40 ] || [ $board = a50 ]; then
         for m in $mtmods; do
             mt_loaded $m && echo "$m loaded" || echo "$m unloaded"
         done

@@ -13,8 +13,8 @@ system/lib/libcxxrt.so.1 a50-1.02:ramdisk/lib/libcxxrt.so.1 20306bc0fb47f1611cec
 system/etc/firmware/WMT_SOC.cfg a50-1.02:system/etc/firmware/WMT_SOC.cfg f4a59b622a4e0c1470e475ce33f3edae43b27f1fbdeba54dc7cf07503d132880
 system/etc/firmware/ROMv2_lm_patch_1_0_hdr.bin a50-1.02:system/etc/firmware/ROMv2_lm_patch_1_0_hdr.bin d04903ffaa7ace69e4b050ea85a01676653f7131359f1be15c057d341dbdc538
 system/etc/firmware/ROMv2_lm_patch_1_1_hdr.bin a50-1.02:system/etc/firmware/ROMv2_lm_patch_1_1_hdr.bin d27ea073a765e6a1f00984176c409792c4ccaac58152826fbd8f223d7bca659a
-system/etc/firmware/WIFI_RAM_CODE_8590 a50-1.02:system/etc/firmware/WIFI_RAM_CODE_8590 04a7df36acf7f366218d8809d3d299cc82127c2afe411b9f00fc2d2482e94df2 a30
-etc/MT6625L_SingleSKU_000.dat a50-1.02:system/etc/MT6625L_SingleSKU_000.dat eb5725d228f193374dc2201e36dbadc104562bcf13a8b746949a57f31ec46cc2 a30
+system/etc/firmware/WIFI_RAM_CODE_8590 a50-1.02:system/etc/firmware/WIFI_RAM_CODE_8590 04a7df36acf7f366218d8809d3d299cc82127c2afe411b9f00fc2d2482e94df2
+etc/MT6625L_SingleSKU_000.dat a50-1.02:system/etc/MT6625L_SingleSKU_000.dat eb5725d228f193374dc2201e36dbadc104562bcf13a8b746949a57f31ec46cc2
 system/usr/share/audio_dac/ov_1291.tbl a50-1.02:system/usr/share/audio_dac/ov_1291.tbl 3000a4edb25f30f54f2e6e930db507fb984faea3d08dd4c39580da73512ea890
 system/usr/share/audio_dac/tc_1291.tbl a50-1.02:system/usr/share/audio_dac/tc_1291.tbl 3dfd8d0c30624b2cb9be81699c4fbe717fb2454ea8f7b83839a411ce90971ff7
 lib/modules/mtk_wmt_detect.ko zx300-2.02:system/lib/modules/mtk_wmt_detect.ko e421f51f7d1b6720588bcffbdc6467acd4f7e484ab86beb14ae6424396771d9e a30
@@ -41,6 +41,8 @@ system/lib/liblog.so a40-1.10:system/lib/liblog.so f8f57bd7db650921a4933a5706938
 system/etc/firmware/WMT_SOC.cfg a40-1.10:system/etc/firmware/WMT_SOC.cfg f4a59b622a4e0c1470e475ce33f3edae43b27f1fbdeba54dc7cf07503d132880 a40
 system/etc/firmware/ROMv2_lm_patch_1_0_hdr.bin a40-1.10:system/etc/firmware/ROMv2_lm_patch_1_0_hdr.bin 35d7821535144ff49f2becf09a3874fdab8e77c9d11e8587095f923e616dee11 a40
 system/etc/firmware/ROMv2_lm_patch_1_1_hdr.bin a40-1.10:system/etc/firmware/ROMv2_lm_patch_1_1_hdr.bin 14a7fddf0101a670913f1e350477b3779949b6bb1bd0b0f644b6597259d8a000 a40
+system/etc/firmware/WIFI_RAM_CODE_8590 a50-1.02:system/etc/firmware/WIFI_RAM_CODE_8590 04a7df36acf7f366218d8809d3d299cc82127c2afe411b9f00fc2d2482e94df2 a40
+etc/MT6625L_SingleSKU_000.dat a50-1.02:system/etc/MT6625L_SingleSKU_000.dat eb5725d228f193374dc2201e36dbadc104562bcf13a8b746949a57f31ec46cc2 a40
 system/usr/share/audio_dac/ov_1290.tbl a40-1.10:system/usr/share/audio_dac/ov_1290.tbl 3000a4edb25f30f54f2e6e930db507fb984faea3d08dd4c39580da73512ea890 a40
 system/usr/share/audio_dac/tc_1290.tbl a40-1.10:system/usr/share/audio_dac/tc_1290.tbl 3dfd8d0c30624b2cb9be81699c4fbe717fb2454ea8f7b83839a411ce90971ff7 a40
 lib/modules/mtk_wmt_detect.ko a40-1.10:system/lib/modules/mtk_wmt_detect.ko c128023ab856e6fbd208e5c8504a95abb1e59e632ec44ee0f8047e8a63f9c4b6 a40

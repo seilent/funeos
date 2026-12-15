@@ -24,9 +24,9 @@ case $board in
         out=${FUNEOS_PLAYER_OUT:-$here/out}/dx160 stock_root= arch=a64 ;;
     a30) net=1 board_flags=(-DFD_BOARD_A30 -DFD_NET=1) bdw=480 tokens=$here/ui/tokens-r1.txt
         out=${FUNEOS_PLAYER_OUT:-$here/out}/a30 stock_root= arch=a32 ;;
-    a40) net=0 board_flags=(-DFD_BOARD_A40 -DFD_NET=0) bdw=480 tokens=$here/ui/tokens-r1.txt
+    a40) net=1 board_flags=(-DFD_BOARD_A40 -DFD_NET=1) bdw=480 tokens=$here/ui/tokens-r1.txt
         out=${FUNEOS_PLAYER_OUT:-$here/out}/a40 stock_root= arch=a32 ;;
-    a50) net=0 board_flags=(-DFD_BOARD_A50 -DFD_NET=0) bdw=480 tokens=$here/ui/tokens-r1.txt
+    a50) net=1 board_flags=(-DFD_BOARD_A50 -DFD_NET=1) bdw=480 tokens=$here/ui/tokens-r1.txt
         out=${FUNEOS_PLAYER_OUT:-$here/out}/a50 stock_root= arch=a32 ;;
     r4) net=0 board_flags=(-DFD_BOARD_R4 -DFD_NET=0) bdw=750 tokens=$here/ui/tokens-r4.txt
         out=${FUNEOS_PLAYER_OUT:-$here/out}/r4 stock_root= arch=a64 ;;

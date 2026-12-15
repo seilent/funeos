@@ -3748,7 +3748,7 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o, bool rec)
     if (!m || m->relock.empty())
         return stop("rows", "This installer has no data for this NW-A105 model.");
     if (!j_.has("stock_checked")) {
-        wait_line("Checking Android on the player.");
+        wait_line("Checking the player.");
         StockCheck c = check_stock_slot(a, *m, o, false, [&] { return io_.ui.cancelled(); });
         for (const std::string& l : c.reads)
             io_.log.line("stock read " + l);

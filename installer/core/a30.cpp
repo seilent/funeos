@@ -2264,7 +2264,6 @@ std::string Flow::a30_whole(const std::string& series, const std::string& cut)
 
 bool Flow::a30_kept(const std::string& series, const std::string& sha)
 {
-#ifdef _WIN32
     const UptBoard* board = sony_board(series);
     if (!board || !sony_kept(io_.data, sha, *board))
         return false;
@@ -2279,11 +2278,6 @@ bool Flow::a30_kept(const std::string& series, const std::string& sha)
     io_.log.line("the cut flow's kept " + std::string(b.file) + " " + sha + " checks");
     sony_rel_[sony_index(b)] = got;
     return true;
-#else
-    (void)series;
-    (void)sha;
-    return false;
-#endif
 }
 
 std::string Flow::a30_cut_words(const std::string& version, const std::string& file) const

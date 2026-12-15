@@ -21,7 +21,6 @@ namespace fd::inst {
 namespace {
 
 constexpr const char* kSource = "/source/funeos-a105-kernel.tar.gz";
-constexpr const char* kFolderOnly = "This build installs funeOS from a folder. Run it again with --release FOLDER.";
 
 std::string origin_of(const std::string& url, bool dev)
 {
@@ -40,7 +39,6 @@ void source_lines(const std::string& origin, const std::vector<std::string>& ver
         }
 }
 
-#ifdef _WIN32
 using sig::Key;
 
 #include "feedkeys.inc"
@@ -697,7 +695,6 @@ void prune(const std::string& data, const std::vector<std::string>& keep, Log& l
         log.line(clear_pair(dir) && remove_dir(dir) ? "releases: removed " + n : "releases: " + n + " stays");
     }
 }
-#endif
 
 }
 
@@ -710,11 +707,7 @@ std::string a105_folder(const std::string& data, const ReleaseIn& in, A105Set& o
     out.none = why;
     if (!out.has_latest)
         return why;
-#ifdef _WIN32
     load_pins(data, read_units(data, log), out, log);
-#else
-    (void)data;
-#endif
     out.lines.push_back(fill(kPutsVersion, {out.latest.version}));
     source_lines(origin_of(in.feed, !release_build()), {out.latest.version}, out);
     for (const std::string& l : out.lines)
@@ -722,7 +715,6 @@ std::string a105_folder(const std::string& data, const ReleaseIn& in, A105Set& o
     return "";
 }
 
-#ifdef _WIN32
 std::string a105_fetch(const std::string& data, const ReleaseIn& in, bool pair, A105Set& out, SonyFeed& sony,
                        Log& log)
 {
@@ -930,12 +922,5 @@ bool sony_kept(const std::string& data, const std::string& sha, const UptBoard& 
     std::string dir = release_folder(data, sha);
     return hex_form(sha, 64) && file_exists(path_join(dir, b.file)) && file_exists(path_join(dir, b.sig));
 }
-#else
-std::string a105_fetch(const std::string&, const ReleaseIn&, bool, A105Set& out, SonyFeed&, Log&)
-{
-    out.none = kFolderOnly;
-    return kFolderOnly;
-}
-#endif
 
 }

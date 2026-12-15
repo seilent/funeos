@@ -18,7 +18,6 @@ std::string sony_head(const std::string& dir, const UptBoard& b, A30Release& out
     return head;
 }
 
-#ifdef _WIN32
 bool sony_on(const std::string& data, const SonyFeed& feed, const UptBoard& b)
 {
     if (!feed.latest[sony_index(b)].sha.empty())
@@ -35,7 +34,6 @@ bool sony_on(const std::string& data, const SonyFeed& feed, const UptBoard& b)
     }
     return false;
 }
-#endif
 
 }
 
@@ -82,12 +80,10 @@ std::string run_start(const std::string& data, const ReleaseIn& in, bool install
             env.a105_why = in.dir.empty() ? a105_fetch(data, in, true, env.a105, env.feed, log)
                                           : a105_folder(data, in, env.a105, log);
         bool listed = false;
-#ifdef _WIN32
         if (sony && in.dir.empty()) {
             env.a105_why = a105_fetch(data, in, false, env.a105, env.feed, log);
             listed = !env.a105.cancelled && sony_on(data, env.feed, *sony);
         }
-#endif
         if (env.a105.cancelled)
             return env.a105_why;
         bool any_sony = false;
@@ -121,7 +117,6 @@ std::string run_start(const std::string& data, const ReleaseIn& in, bool install
 
 void sony_sources(const std::string& data, const ReleaseIn& in, RunEnv& env, Log& log, FlowIo& io)
 {
-#ifdef _WIN32
     if (!in.dir.empty())
         return;
     auto source = [&](const UptBoard& b) -> A30Fetch {
@@ -134,13 +129,6 @@ void sony_sources(const std::string& data, const ReleaseIn& in, RunEnv& env, Log
     for (size_t i = 0; i < kSonyCount; i++)
         if (sony_ships(*kSonyBoards[i]) && io.pick == kSonyBoards[i]->board)
             io.fetch_sony[i] = source(*kSonyBoards[i]);
-#else
-    (void)data;
-    (void)in;
-    (void)env;
-    (void)log;
-    (void)io;
-#endif
 }
 
 ReportIn run_report(const Flow& f, const Log& log, const std::string& data, const std::string& version,

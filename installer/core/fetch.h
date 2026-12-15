@@ -32,11 +32,9 @@ struct SonyFeed {
 std::string a105_fetch(const std::string& data, const ReleaseIn& in, bool pair, A105Set& out, SonyFeed& sony,
                        Log& log);
 std::string a105_folder(const std::string& data, const ReleaseIn& in, A105Set& out, Log& log);
-#ifdef _WIN32
 std::string sony_fetch(const std::string& data, const ReleaseIn& in, const SonyFeed& feed, const UptBoard& b,
                        const std::string& sha, A30Release& out, Log& log);
 bool sony_kept(const std::string& data, const std::string& sha, const UptBoard& b);
 std::string sony_check(const std::string& data, const std::string& sha, const UptBoard& b, A30Release& out);
-#endif
 
 }

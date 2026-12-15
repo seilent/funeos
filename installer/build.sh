@@ -287,7 +287,7 @@ gen() {
     [[ ${dir##*/} != *-release ]] || all=0
     boards_inc "$dir/gen/boards.inc" "$all"
     python3 "$repo/player/sig/keys.py" "$repo/build/sign" "$dir/gen/keys.inc"
-    [[ ${dir##*/} != win64* ]] || python3 "$repo/player/sig/keys.py" --feed "$repo/build/sign" "$dir/gen/feedkeys.inc"
+    python3 "$repo/player/sig/keys.py" --feed "$repo/build/sign" "$dir/gen/feedkeys.inc"
     { printf 'R"stock('; cat "$repo/build/a105/stock.txt"; printf ')stock"\n'; } > "$dir/gen/stock.inc.$$"
     if cmp -s "$dir/gen/stock.inc.$$" "$dir/gen/stock.inc"; then
         rm -f "$dir/gen/stock.inc.$$"
@@ -425,7 +425,7 @@ linkto() {
 }
 
 linux_in() {
-    local dir=${1:-/out} play=(net/http net/url)
+    local dir=${1:-/out} play=(core/json net/http net/url)
     ((lsmode)) || libusb "$dir" "" gcc --disable-udev
     objects "$dir" g++ gcc
     linkto "$dir/funeos-install" g++ -static -s "${fobjs[@]}" "${objs[@]}" "$dir/libusb/lib/libusb-1.0.a" -pthread \
@@ -459,7 +459,6 @@ linux_build() {
 trust_check() {
     local want=fwtest feed=present got
     [[ $kind != -release ]] || want=release feed=absent
-    [[ $1 == *.exe ]] || feed=absent
     got=$(python3 "$repo/player/sig/keys.py" --trust "$repo/build/sign" "$1") || return 1
     [[ $got == "$want" ]] || { echo "installer: $1 is a $got build, want $want" >&2; return 1; }
     echo "installer: $1 funeos-trust $want"

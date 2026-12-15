@@ -127,7 +127,7 @@ trait kBootLogo 0
 trait kRescue 0
 trait kRescueKey -1
 trait kLogCopy Datafw
-trait kHasWifi 0
+trait kHasWifi 1
 trait kWifi24Only 0
 trait kWifiHelperMs 20000
 trait kAicWifiHelperMs 20000
@@ -339,7 +339,7 @@ trait kExecveat 0
 macro FD_DRM -
 macro FD_FB_ROTATED -
 macro FD_GL 1
-macro FD_NET 0
+macro FD_NET 1
 macro FD_PIX16 -
 macro FD_PREFETCH -
 type Pix 4
@@ -356,7 +356,7 @@ pred dx160 0
 pred gl 1
 pred gpufloor 0
 pred hosted 0
-pred net 0
+pred net 1
 pred panelgamma 1
 pred pkg 0
 pred rescue 0

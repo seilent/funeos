@@ -49,8 +49,6 @@ A30_ROOTS = [p for p in STAGE_ROOTS if p not in ("sbin/usb_adb_enable.sh", "usr/
 ]
 A30_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "mnt/", "run/")
 A30_MARKERS = DX160_MARKERS
-A50_ROOTS = [p for p in A30_ROOTS if p not in ("usr/libexec/funeos-wifi/funeos-wifi",
-                                               "usr/libexec/funeos-wifi/udhcpc.script", "usr/sbin/wpa_supplicant")]
 
 
 OWN = {
@@ -78,8 +76,7 @@ OWN = {
         "dirs": ["dev", "proc", "sys", "tmp", "run", "data", "system", "lib/modules", "mnt/sd_0", "root"],
     },
 }
-OWN["a50"] = {**OWN["a30"], "roots": A50_ROOTS, "header": "a30",
-              "markers": OWN["a30"]["markers"] | {"usr/libexec/funeos-wifi/funeos-wifi"}}
+OWN["a50"] = {**OWN["a30"], "header": "a30"}
 OWN["a40"] = OWN["a50"]
 HELPERS = {
     "kRescue": ["usr/bin/funeos-rescue"], "kLateStage": ["usr/libexec/funeos-late"],

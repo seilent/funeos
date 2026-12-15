@@ -4,3 +4,4 @@ order compat.ko cfg80211.ko mtk_wmt_wifi_soc.ko wlan_mt.ko
 uses mtk_stp_wmt_soc.ko
 layout net/core/dev.o alloc_netdev_mqs free_netdev
 layout net/core/net_namespace.o copy_net_ns
+buildtime Jan 01 2000 00:00:00

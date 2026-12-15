@@ -35,9 +35,13 @@ echo "wifi: make -j$jobs modules"
 read -ra objs <<< "$(wifi layout | awk '{print $1}' | paste -sd' ')"
 echo "wifi: make ${objs[*]}"
 "${MK[@]}" "${objs[@]}" < /dev/null
+read -r bm bd by bt bx <<< "$(wifi buildtime)"
+[[ $bm =~ ^[A-Z][a-z]{2}$ && $bd =~ ^[0-9]{2}$ && $by =~ ^[0-9]{4}$ && $bt =~ ^[0-9]{2}:[0-9]{2}:[0-9]{2}$ && -z $bx ]] ||
+    { echo "wifi: wifi.txt buildtime row '$(wifi buildtime)', want 'Mmm DD YYYY HH:MM:SS'" >&2; exit 1; }
+kcf="KCFLAGS=-Wno-builtin-macro-redefined -D__DATE__='\"$bm $bd $by\"' -D__TIME__='\"$bt\"'"
 read -ra cmk <<< "$(wifi c)"
-echo "wifi: make M=${cmod%/*} ${cmk[*]} modules"
-"${MK[@]}" -j"$jobs" M="${cmod%/*}" "${cmk[@]}" modules < /dev/null
+echo "wifi: make M=${cmod%/*} ${cmk[*]} $kcf modules"
+"${MK[@]}" -j"$jobs" M="${cmod%/*}" "${cmk[@]}" "$kcf" modules < /dev/null
 
 rm -rf "${wo:?}/modules" "${wo:?}/rebuilt"
 mkdir -p "$wo/modules" "$wo/rebuilt"
@@ -77,12 +81,14 @@ while IFS= read -r l; do
 done < "$a/bp.config" > "$wo/bp-delta.txt"
 [[ ! -s $wo/bp-delta.txt ]] || { cat "$wo/bp-delta.txt"; echo "wifi: the backports config lost bp.config lines" >&2; exit 1; }
 echo "wifi: backports config: bp.config held, $(grep -c '^CPTCFG_[A-Za-z0-9_]*=[ym]$' "$wo/bp.config") options set"
-echo "wifi: make -j$jobs -C ${bp#"$o"/} ${bmk[*]} modules"
-"${BK[@]}" -j"$jobs" modules < /dev/null
+echo "wifi: make -j$jobs -C ${bp#"$o"/} ${bmk[*]} $kcf modules"
+"${BK[@]}" "$kcf" -j"$jobs" modules < /dev/null
 for m in "${bpmods[@]}"; do
     [[ -f $bp/$m ]] || { echo "wifi: no $m in the backports tree" >&2; exit 1; }
     arm-eabi-strip --strip-debug -o "$wo/modules/${m##*/}" "$bp/$m"
 done
+grep -q -a -F "$bm $bd $by" "$wo/modules/wlan_mt.ko" ||
+    { echo "wifi: wlan_mt.ko holds no build date $bm $bd $by, the wifi.txt buildtime row" >&2; exit 1; }
 
 [[ $(md5sum < .config | cut -c1-32) == "$pin" ]] || { echo "wifi: .config moved during the build" >&2; exit 1; }
 awk '/^#define (CONFIG_WIRELESS_EXT|CONFIG_WEXT_|CONFIG_CFG80211|CONFIG_MTK_COMBO_WIFI|CONFIG_MTK_CONNSYS_WIFI)/ {print; bad = 1}
@@ -94,6 +100,7 @@ awk '/^#define (CONFIG_WIRELESS_EXT|CONFIG_WEXT_|CONFIG_CFG80211|CONFIG_MTK_COMB
         "CONFIG_MTK_CONNSYS_WIFI ok"
     echo "check: backports kernel config $pin ok"
     echo "check: backports config holds bp.config ok"
+    echo "check: __DATE__ and __TIME__ pinned to $bm $bd $by $bt (wifi.txt buildtime), the date in wlan_mt.ko ok"
 } > "$wo/config.txt"
 echo "wifi: $(ls "$wo/modules" | paste -sd' '), $n shipped modules rebuilt: $(ls "$wo/rebuilt" | paste -sd' ')"
 echo "wifi: ok"

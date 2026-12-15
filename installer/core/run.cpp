@@ -63,6 +63,7 @@ std::string run_start(const std::string& data, const ReleaseIn& in, bool install
     if (!why.empty())
         return why;
     if (install) {
+        log.line("player " + pick);
         const UptBoard* sony = sony_board(pick);
         bool a105 = pick == "a105";
         std::string heads;

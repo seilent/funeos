@@ -1,12 +1,12 @@
 set a30 0x220000 NW-A30Series a35:nvp
-set a50 0x250000 NW-A50Series sony:a50-1.02:config.txt:17,init_nvp.sh:32,SWUpdate.xml
-set a40 0x240000 NW-A40Series sony:a40-1.10:config.txt:17,init_nvp.sh:32,SWUpdate.xml
-class 16 04 12000000000 24000000000 25717760 58 3139 64 WALKMAN 3276800 sony:a50-1.02:load_sony_driver:60-62,config_emmc_contents_size.txt:13,format_contents:44-75
-class 32 05 24000000000 48000000000 56253440 92 6866 64 WALKMAN 7110656 sony:a50-1.02:load_sony_driver:63-65,config_emmc_contents_size.txt:15,format_contents:44-75
-class 64 06 48000000000 96000000000 117324800 34 14319 64 WALKMAN 14712832 sony:a50-1.02:load_sony_driver:66-68,config_emmc_contents_size.txt:17,format_contents:44-75
+set a50 0x250000 NW-A50Series sony:a50-1.02:config.txt:17,init_nvp.sh:32,SWUpdate.xml,assume:a35
+set a40 0x240000 NW-A40Series sony:a40-1.10:config.txt:17,init_nvp.sh:32,load_sony_driver:77-79,SWUpdate.xml:20,build.prop:74,assume:a35
+class 16 04 12000000000 24000000000 25717760 58 3139 64 WALKMAN 3276800 sony:a50-1.02:load_sony_driver:60-62,config_emmc_contents_size.txt:13,format_contents:44-75,sony:a40-1.10:load_sony_driver:60-62,config_emmc_contents_size.txt:10,format_contents:42-73,sony:a30-1.20:load_sony_driver:60-62,config_emmc_contents_size.txt:8,format_contents:21,71
+class 32 05 24000000000 48000000000 56253440 92 6866 64 WALKMAN 7110656 sony:a50-1.02:load_sony_driver:63-65,config_emmc_contents_size.txt:15,format_contents:44-75,sony:a40-1.10:load_sony_driver:63-65,config_emmc_contents_size.txt:12,format_contents:42-73,sony:a30-1.20:load_sony_driver:63-65,config_emmc_contents_size.txt:10,format_contents:23,71
+class 64 06 48000000000 96000000000 117324800 34 14319 64 WALKMAN 14712832 sony:a50-1.02:load_sony_driver:66-68,config_emmc_contents_size.txt:17,format_contents:44-75,sony:a40-1.10:load_sony_driver:66-68,config_emmc_contents_size.txt:14,format_contents:42-73,sony:a30-1.20:load_sony_driver:66-68,config_emmc_contents_size.txt:12,format_contents:25,71
 range a30 0x0 0x92f80000 a35:dumchar,a35:backup
-range a50 0x0 0x92f80000 assume:a35
-range a40 0x0 0x92f80000 assume:a35
+range a50 0x0 0x92f80000 sony:a50-1.02:Image:PartInfo_Private
+range a40 0x0 0x92f80000 sony:a40-1.10:Image:PartInfo_Private
 layout a30 mbr - 0x0 0x80000 a35:dumchar,a35:backup
 layout a30 ebr1 p1 0x80000 0x80000 a35:dumchar,a35:backup
 layout a30 ebr2 - 0x100000 0x80000 a35:dumchar,a35:backup
@@ -46,83 +46,83 @@ layout a30 option3 p27 0x50780000 0x40000000 a35:dumchar,a35:backup
 layout a30 usrdata p28 0x90780000 0x2800000 a35:dumchar,a35:backup
 layout a30 contents p29 0x92f80000 - a35:dumchar,a35:partitions
 layout a30 bmtpool p30 0x20000000000 0x7fe00 a35:chain
-layout a50 mbr - 0x0 0x80000 assume:a35
-layout a50 ebr1 p1 0x80000 0x80000 assume:a35
-layout a50 ebr2 - 0x100000 0x80000 assume:a35
-layout a50 ebr3 - 0x180000 0x80000 assume:a35
-layout a50 ebr4 - 0x200000 0x80000 assume:a35
-layout a50 ebr5 - 0x280000 0x80000 assume:a35
-layout a50 ebr6 - 0x300000 0x80000 assume:a35
-layout a50 ebr7 - 0x380000 0x80000 assume:a35
-layout a50 ebr8 - 0x400000 0x80000 assume:a35
-layout a50 ebr9 - 0x480000 0x80000 assume:a35
-layout a50 pro_info p2 0x500000 0x300000 assume:a35
-layout a50 nvram p3 0x800000 0x500000 assume:a35
-layout a50 protect_f p4 0xd00000 0xa00000 assume:a35
-layout a50 protect_s p5 0x1700000 0xa00000 assume:a35
-layout a50 seccfg p6 0x2100000 0x20000 assume:a35
-layout a50 uboot p7 0x2120000 0x60000 assume:a35
-layout a50 bootimg p8 0x2180000 0x1000000 assume:a35
-layout a50 recovery p9 0x3180000 0x1000000 assume:a35
-layout a50 sec_ro p10 0x4180000 0x600000 assume:a35
-layout a50 misc p11 0x4780000 0x80000 assume:a35
-layout a50 logo p12 0x4800000 0x300000 assume:a35
-layout a50 expdb p13 0x4b00000 0xa00000 assume:a35
-layout a50 tee1 p14 0x5500000 0x500000 assume:a35
-layout a50 tee2 p15 0x5a00000 0x500000 assume:a35
-layout a50 kb p16 0x5f00000 0x100000 assume:a35
-layout a50 dkb p17 0x6000000 0x100000 assume:a35
-layout a50 xhrome p18 0x6100000 0x100000 assume:a35
-layout a50 android p19 0x6200000 0x32000000 sony:a50-1.02:update_common:45,assume:a35
-layout a50 cache p20 0x38200000 0x1c00000 assume:a35
-layout a50 cm4 p21 0x39e00000 0x80000 assume:a35
-layout a50 nvp p22 0x39e80000 0xf00000 assume:a35
-layout a50 var p23 0x3ad80000 0x6e00000 assume:a35
-layout a50 db p24 0x41b80000 0x6400000 assume:a35
-layout a50 option1 p25 0x47f80000 0x800000 assume:a35
-layout a50 option2 p26 0x48780000 0x8000000 assume:a35
-layout a50 option3 p27 0x50780000 0x40000000 assume:a35
-layout a50 usrdata p28 0x90780000 0x2800000 assume:a35
-layout a50 contents p29 0x92f80000 - assume:a35
+layout a50 mbr - 0x0 0x80000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 ebr1 p1 0x80000 0x80000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 ebr2 - 0x100000 0x80000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 ebr3 - 0x180000 0x80000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 ebr4 - 0x200000 0x80000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 ebr5 - 0x280000 0x80000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 ebr6 - 0x300000 0x80000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 ebr7 - 0x380000 0x80000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 ebr8 - 0x400000 0x80000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 ebr9 - 0x480000 0x80000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 pro_info p2 0x500000 0x300000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 nvram p3 0x800000 0x500000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 protect_f p4 0xd00000 0xa00000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 protect_s p5 0x1700000 0xa00000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 seccfg p6 0x2100000 0x20000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 uboot p7 0x2120000 0x60000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 bootimg p8 0x2180000 0x1000000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 recovery p9 0x3180000 0x1000000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 sec_ro p10 0x4180000 0x600000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 misc p11 0x4780000 0x80000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 logo p12 0x4800000 0x300000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 expdb p13 0x4b00000 0xa00000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 tee1 p14 0x5500000 0x500000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 tee2 p15 0x5a00000 0x500000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 kb p16 0x5f00000 0x100000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 dkb p17 0x6000000 0x100000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 xhrome p18 0x6100000 0x100000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 android p19 0x6200000 0x32000000 sony:a50-1.02:update_common:45,Image:PartInfo_Private
+layout a50 cache p20 0x38200000 0x1c00000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 cm4 p21 0x39e00000 0x80000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 nvp p22 0x39e80000 0xf00000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 var p23 0x3ad80000 0x6e00000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 db p24 0x41b80000 0x6400000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 option1 p25 0x47f80000 0x800000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 option2 p26 0x48780000 0x8000000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 option3 p27 0x50780000 0x40000000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 usrdata p28 0x90780000 0x2800000 sony:a50-1.02:Image:PartInfo_Private
+layout a50 contents p29 0x92f80000 - sony:a50-1.02:Image:PartInfo_Private
 layout a50 bmtpool p30 0x20000000000 0x7fe00 assume:a35
-layout a40 mbr - 0x0 0x80000 assume:a35
-layout a40 ebr1 p1 0x80000 0x80000 assume:a35
-layout a40 ebr2 - 0x100000 0x80000 assume:a35
-layout a40 ebr3 - 0x180000 0x80000 assume:a35
-layout a40 ebr4 - 0x200000 0x80000 assume:a35
-layout a40 ebr5 - 0x280000 0x80000 assume:a35
-layout a40 ebr6 - 0x300000 0x80000 assume:a35
-layout a40 ebr7 - 0x380000 0x80000 assume:a35
-layout a40 ebr8 - 0x400000 0x80000 assume:a35
-layout a40 ebr9 - 0x480000 0x80000 assume:a35
-layout a40 pro_info p2 0x500000 0x300000 assume:a35
-layout a40 nvram p3 0x800000 0x500000 assume:a35
-layout a40 protect_f p4 0xd00000 0xa00000 assume:a35
-layout a40 protect_s p5 0x1700000 0xa00000 assume:a35
-layout a40 seccfg p6 0x2100000 0x20000 assume:a35
-layout a40 uboot p7 0x2120000 0x60000 assume:a35
-layout a40 bootimg p8 0x2180000 0x1000000 assume:a35
-layout a40 recovery p9 0x3180000 0x1000000 assume:a35
-layout a40 sec_ro p10 0x4180000 0x600000 assume:a35
-layout a40 misc p11 0x4780000 0x80000 assume:a35
-layout a40 logo p12 0x4800000 0x300000 assume:a35
-layout a40 expdb p13 0x4b00000 0xa00000 assume:a35
-layout a40 tee1 p14 0x5500000 0x500000 assume:a35
-layout a40 tee2 p15 0x5a00000 0x500000 assume:a35
-layout a40 kb p16 0x5f00000 0x100000 assume:a35
-layout a40 dkb p17 0x6000000 0x100000 assume:a35
-layout a40 xhrome p18 0x6100000 0x100000 assume:a35
-layout a40 android p19 0x6200000 0x32000000 assume:a35
-layout a40 cache p20 0x38200000 0x1c00000 assume:a35
-layout a40 cm4 p21 0x39e00000 0x80000 assume:a35
-layout a40 nvp p22 0x39e80000 0xf00000 assume:a35
-layout a40 var p23 0x3ad80000 0x6e00000 assume:a35
-layout a40 db p24 0x41b80000 0x6400000 assume:a35
-layout a40 option1 p25 0x47f80000 0x800000 assume:a35
-layout a40 option2 p26 0x48780000 0x8000000 assume:a35
-layout a40 option3 p27 0x50780000 0x40000000 assume:a35
-layout a40 usrdata p28 0x90780000 0x2800000 assume:a35
-layout a40 contents p29 0x92f80000 - assume:a35
+layout a40 mbr - 0x0 0x80000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 ebr1 p1 0x80000 0x80000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 ebr2 - 0x100000 0x80000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 ebr3 - 0x180000 0x80000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 ebr4 - 0x200000 0x80000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 ebr5 - 0x280000 0x80000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 ebr6 - 0x300000 0x80000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 ebr7 - 0x380000 0x80000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 ebr8 - 0x400000 0x80000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 ebr9 - 0x480000 0x80000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 pro_info p2 0x500000 0x300000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 nvram p3 0x800000 0x500000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 protect_f p4 0xd00000 0xa00000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 protect_s p5 0x1700000 0xa00000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 seccfg p6 0x2100000 0x20000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 uboot p7 0x2120000 0x60000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 bootimg p8 0x2180000 0x1000000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 recovery p9 0x3180000 0x1000000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 sec_ro p10 0x4180000 0x600000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 misc p11 0x4780000 0x80000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 logo p12 0x4800000 0x300000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 expdb p13 0x4b00000 0xa00000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 tee1 p14 0x5500000 0x500000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 tee2 p15 0x5a00000 0x500000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 kb p16 0x5f00000 0x100000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 dkb p17 0x6000000 0x100000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 xhrome p18 0x6100000 0x100000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 android p19 0x6200000 0x32000000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 cache p20 0x38200000 0x1c00000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 cm4 p21 0x39e00000 0x80000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 nvp p22 0x39e80000 0xf00000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 var p23 0x3ad80000 0x6e00000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 db p24 0x41b80000 0x6400000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 option1 p25 0x47f80000 0x800000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 option2 p26 0x48780000 0x8000000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 option3 p27 0x50780000 0x40000000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 usrdata p28 0x90780000 0x2800000 sony:a40-1.10:Image:PartInfo_Private
+layout a40 contents p29 0x92f80000 - sony:a40-1.10:Image:PartInfo_Private
 layout a40 bmtpool p30 0x20000000000 0x7fe00 assume:a35
 stock a30 android design
 stock a30 bootimg design

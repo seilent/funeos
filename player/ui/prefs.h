@@ -62,7 +62,7 @@ constexpr const char* kSyncKeys[] = {"volumeStep", "crossfeed", "tube", "stereoW
                                      "playThrough", "resume", "accentHue", "accentOff", "clock", "batteryPercent",
                                      "statusVolume", "saverMode", "screenLock", "saverLyricsScene", "saverBlur",
                                      "quickplay", "artistPhoto", "navBar", "navOrder", "navButton", "screenOffSeconds",
-                                     "idleShutdownMinutes", "screenOffKeys", "lockKnob", "inlineRemote"};
+                                     "idleShutdownMinutes", "screenOffKeys", "lockKnob", "inlineRemote", "kanaKeys"};
 constexpr const char* kSyncExtra[] = {"eqModeHeadphones", "eqModeBluetooth", "eqOnHeadphones", "eqOnBluetooth",
                                       "eqHeadphones", "eqBluetooth", "eqGraphicHeadphones", "eqGraphicBluetooth"};
 

@@ -102,7 +102,7 @@ struct ModelRead {
     std::string model, cause;
 };
 
-ModelRead model_read(Adb& a);
+ModelRead model_read(Adb& a, bool recovery = false);
 
 struct UnitStatus {
     std::string state, serial, usb_serial, mode, model, version, orientation, bootloader, devlock, fingerprint;

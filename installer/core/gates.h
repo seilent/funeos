@@ -67,6 +67,7 @@ extern const char* const kInternalFull;
 extern const char* const kPartsCopying;
 extern const char* const kCardNotCopied;
 extern const char* const kCardNoWrite;
+extern const char* const kCardCheckFirst;
 extern const char* const kPinKept;
 extern const char* const kPinRefused;
 extern const char* const kPinMissing;

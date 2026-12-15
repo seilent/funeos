@@ -778,7 +778,7 @@ std::string prop_value(const std::string& text, const std::string& key)
     return v;
 }
 
-ModelRead model_read(Adb& a)
+ModelRead model_read(Adb& a, bool recovery)
 {
     ModelRead m;
     std::string seen = shell(a, "test -e /tmp/funeos/funeos.mode && echo mode; test -e /tmp/funeos/funeos.vendor && "
@@ -790,7 +790,7 @@ ModelRead model_read(Adb& a)
         mode = mode || w == "mode";
         vendor = vendor || w == "vendor";
     }
-    if (!m.answered || !mode)
+    if (!m.answered || (!mode && !recovery))
         return m;
     m.ready = true;
     if (!vendor) {

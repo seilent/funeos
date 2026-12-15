@@ -1577,8 +1577,9 @@ Flow::Step Flow::rec_later(Adb& a)
                                       : told(Outcome::Failed, "error",
                                              "The player's partition table did not read (" + why + ").", state_name());
         if (!v.record && split) {
-            show(Gate::RecMenu);
-            return again();
+            start_flow("reinstall");
+            settle();
+            return j_.add("run", run_id_ + " " + unix_text()) ? now() : journal_failed();
         }
         std::string older = v.seq_ok ? release_seq_check(*rel_, (uint32_t)v.seq) : "";
         if (!older.empty())
@@ -2741,11 +2742,11 @@ bool Flow::parts_present(Fastboot& fb, bool unlocked, Step& w)
     return false;
 }
 
-bool Flow::model_check(Adb& a, Step& w)
+bool Flow::model_check(Adb& a, Step& w, bool rec)
 {
     if (model_checked_)
         return true;
-    ModelRead m = model_read(a);
+    ModelRead m = model_read(a, rec);
     if (!m.answered) {
         w = fail("funeOS on the player did not report the model.");
         return false;
@@ -3064,7 +3065,7 @@ Flow::Step Flow::funeos_step(const Seen& s)
     if (!model_check(a, mw))
         return mw;
     if (kind_ == "reinstall" && !flash_done() && !j_.has("handed"))
-        return reinstall(a, o);
+        return reinstall(a, o, false);
     std::string mode = first_line(sh_text(a, "cat " + run_file("funeos.mode")));
     if (mode != "setup" && mode != "normal")
         return mode_hold(a, mode);
@@ -3262,6 +3263,8 @@ Flow::Step Flow::rec_dispatch(Adb& a, const Orientation& f)
             return now();
         }
         if (!j_.has("to_fastboot")) {
+            if (kind_ == "reinstall")
+                return reinstall(a, f, true);
             show(Gate::RecMenu);
             return again();
         }
@@ -3713,24 +3716,30 @@ Flow::Readback Flow::readback(Adb& a, const Orientation& o)
     return Readback();
 }
 
-Flow::Step Flow::reinstall(Adb& a, const Orientation& o)
+Flow::Step Flow::reinstall(Adb& a, const Orientation& o, bool rec)
 {
-    std::string mode = first_line(sh_text(a, "cat " + run_file("funeos.mode")));
-    if (mode != "normal")
-        return mode_hold(a, mode);
-    mode_seen(mode);
-    std::string sc;
-    sh_cat(a, run_file("funeos.stockcopy"), sc);
-    std::string refused = copy_refused(sc);
-    if (!refused.empty())
-        return stop("stockcopy", "funeOS could not copy the parts it needs from Android (" + refused + ").");
-    if (!j_.has("again")) {
-        Step w;
-        if (!crash_net(a, w))
-            return w;
-        if (!hb_moved_) {
-            wait_line("funeOS is starting.");
-            return again(kHbGapMs);
+    if (rec) {
+        Step mw;
+        if (!model_check(a, mw, true))
+            return mw;
+    } else {
+        std::string mode = first_line(sh_text(a, "cat " + run_file("funeos.mode")));
+        if (mode != "normal")
+            return mode_hold(a, mode);
+        mode_seen(mode);
+        std::string sc;
+        sh_cat(a, run_file("funeos.stockcopy"), sc);
+        std::string refused = copy_refused(sc);
+        if (!refused.empty())
+            return stop("stockcopy", "funeOS could not copy the parts it needs from Android (" + refused + ").");
+        if (!j_.has("again")) {
+            Step w;
+            if (!crash_net(a, w))
+                return w;
+            if (!hb_moved_) {
+                wait_line("funeOS is starting.");
+                return again(kHbGapMs);
+            }
         }
     }
     const StockModel* m = rows();
@@ -3821,7 +3830,7 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o)
         j_.add("floor", std::to_string(unit_seq));
     if (!j_.has("choices"))
         j_.add("choices", "off all");
-    if (!j_.has("parts") && !file_exists(path_join(folder_, "parts.txt"))) {
+    if (!rec && !j_.has("parts") && !file_exists(path_join(folder_, "parts.txt"))) {
         Step w;
         if (!a105_unit(w))
             return w;
@@ -3836,19 +3845,147 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o)
         }
         return parts_step(a, o, PartSet::All);
     }
-    if (!j_.has("parts"))
+    if (!rec && !j_.has("parts"))
         j_.add("parts", "kept");
     if (!j_.has("card") || j_.later("card_drop", "card")) {
         Step w;
         if (!unit_lock(a, w))
             return w;
-        w = card_step(a, true);
+        w = rec ? rec_card(a, o) : card_step(a, true);
         unit_unlock(a);
         return w;
     }
     if (!j_.add("to_fastboot"))
         return journal_failed();
     return to_fastboot(a);
+}
+
+bool Flow::rec_unmount(Adb& a, std::string& why)
+{
+    const std::string card = run_file("inst-card"), sys = run_file("inst-sys");
+    std::string out;
+    int rc = -1;
+    if (!sh(a, "umount " + card + " 2> /dev/null; umount " + sys + " 2> /dev/null; ! grep -qE ' (" + card + "|" + sys +
+                   ") ' /proc/mounts",
+            out, rc)) {
+        why = a.error();
+        return false;
+    }
+    if (rc != 0)
+        why = "a mount stays at " + card + " or " + sys;
+    return rc == 0;
+}
+
+Flow::Step Flow::rec_card(Adb& a, const Orientation& o)
+{
+    const std::string card = run_file("inst-card"), sys = run_file("inst-sys"), retry = io_.ui.retry(true);
+    std::string why, out;
+    int rc = -1;
+    auto said = [&] { return first_line(out).empty() ? "exit " + std::to_string(rc) : first_line(out); };
+    auto unmounted = [&](const Step& w) {
+        std::string left;
+        if (rec_unmount(a, left))
+            return w;
+        if (lost())
+            return reconnect();
+        if (w.kind == 2) {
+            io_.log.line("the card: " + left);
+            return w;
+        }
+        return fail("The player's microSD card did not unmount (" + left + ").");
+    };
+    auto checked = [&](const std::string& cause) {
+        io_.log.line("card check: " + cause);
+        return unmounted(stop("card_check", fill(kCardCheckFirst, {dir_of(rel_->upt), rerun_word()})));
+    };
+    Step w = unmounted(now());
+    if (w.kind == 2)
+        return w;
+    std::string disk = sh_text(a, "for b in /sys/block/mmcblk*; do case $(readlink $b) in */" + std::string(kCardHost) +
+                                      "/*) echo ${b##*/} ;; esac; done");
+    std::string dev = "/dev/" + disk + "p1";
+    if (disk.empty() || disk.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789") != std::string::npos ||
+        !sh_ok(a, "test -b " + dev)) {
+        if (lost())
+            return reconnect();
+        uint64_t sig = 0;
+        file_size(rel_->sig, sig);
+        present(Gate::CardFile, gate_text(Gate::CardFile, {std::to_string((rel_->size + sig + kMb - 1) / kMb)}));
+        return again(kSlowMs);
+    }
+    drop(Gate::CardFile);
+    const std::string held = "grep -qE '^/dev/" + disk + "(p[0-9]+)? ' /proc/mounts";
+    if (sh_ok(a, held)) {
+        wait_line(kCardCheck);
+        return again(kSlowMs);
+    }
+    if (!sh(a, "mkdir -p -m 700 " + card + " && { mount -t vfat -o ro,nodev,nosuid,noexec " + dev + " " + card +
+                   " || mount -t exfat -o ro,nodev,nosuid,noexec " + dev + " " + card + "; }",
+            out, rc) ||
+        rc != 0) {
+        if (lost())
+            return reconnect();
+        io_.log.line("the card: " + dev + " did not mount read only (" + said() + ")");
+        return unmounted(stop("card_copy", fill(kCardNoWrite, {retry})));
+    }
+    why = card_files(a, card);
+    if (lost())
+        return reconnect();
+    if (!why.empty() && io_.ui.cancelled())
+        return unmounted(cancelled());
+    w = unmounted(now());
+    if (w.kind == 2)
+        return w;
+    if (why.empty())
+        return j_.add("card", "ok " + card) ? now() : journal_failed();
+    io_.log.line("the card: " + why);
+    if (j_.get("card_pushed") == rel_->sha_hex)
+        return stop("card_copy", fill(kCardNotCopied, {why, retry}));
+    std::string part = o.f_part("system"),
+                name = sh_text(a, "for u in /sys/class/block/mmcblk2p*/uevent; do grep -qx PARTNAME=" + part +
+                                      " \"$u\" && sed -n 's/^DEVNAME=//p' \"$u\"; done");
+    if (name.empty() || name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789") != std::string::npos)
+        return lost() ? reconnect() : checked("no single " + part + " partition (" + journal_shown(name) + ")");
+    std::string mount_sys =
+        "mkdir -p -m 700 " + sys + " && mount -t squashfs -o ro,nodev,nosuid /dev/" + name + " " + sys;
+    if (!sh(a, mount_sys, out, rc) || rc != 0)
+        return lost() ? reconnect() : checked("/dev/" + name + " (" + part + ") did not mount (" + said() + ")");
+    bool ran = sh(a, sys + "/usr/bin/funeos-fatck --probe " + dev + " --record " + run_file("inst-fat.none"), out, rc);
+    if (lost())
+        return reconnect();
+    if (!ran || rc != 0)
+        return checked("funeos-fatck --probe " + dev + (ran ? " exit " + std::to_string(rc) : ": " + a.error()));
+    std::string opts;
+    sh_cat(a, sys + "/etc/funeos/vfat.opts", opts);
+    opts = first_line(opts);
+    if (opts.empty() || opts.find_first_of(" '\"\\;&|$`") != std::string::npos)
+        return lost() ? reconnect() : checked(sys + "/etc/funeos/vfat.opts reads " + journal_shown(opts));
+    if (sh_ok(a, held)) {
+        w = unmounted(now());
+        if (w.kind == 2)
+            return w;
+        wait_line(kCardCheck);
+        return again(kSlowMs);
+    }
+    std::string mount_rw =
+        "mount -t vfat -o " + opts + " " + dev + " " + card + " && grep -q ' " + card + " vfat rw,' /proc/mounts";
+    if (!sh(a, mount_rw, out, rc) || rc != 0) {
+        if (lost())
+            return reconnect();
+        io_.log.line("the card: " + dev + " did not mount read write (" + said() + ")");
+        w = unmounted(now());
+        if (w.kind == 2)
+            return w;
+        if (sh_ok(a, held)) {
+            wait_line(kCardCheck);
+            return again(kSlowMs);
+        }
+        return stop("card_copy", fill(kCardNoWrite, {retry}));
+    }
+    w = card_push(a, card);
+    if (lost())
+        return w;
+    return unmounted(w);
 }
 
 }

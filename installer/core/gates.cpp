@@ -117,6 +117,20 @@ const char* const kInternalFull = "The player's internal storage holds more file
 const char* const kPartsCopying = "Backing up the player's partitions: {0} %. Leave the player on its waiting screen.";
 const char* const kCardNotCopied = "The funeOS files did not copy to the microSD card ({0}). {1}";
 const char* const kCardNoWrite = "The player cannot write to its microSD card. {0}";
+#ifdef _WIN32
+const char* const kCardCheckFirst =
+    "funeOS was not copied to the player's microSD card because the card needs a check first. Put the card in a card "
+    "reader on this computer and find its drive letter in File Explorer. Right-click Command Prompt in the Start "
+    "menu and select Run as administrator. Run chkdsk <the card's letter>: /f to check and repair the card. Then copy "
+    "a105.upt and a105.upt.sig from {0} to the card's top folder, put the card back in the player and {1}.";
+#else
+const char* const kCardCheckFirst =
+    "funeOS was not copied to the player's microSD card because the card needs a check first. Put the card in a card "
+    "reader on this computer. Find the card's partition with lsblk, by the card's size. Unmount it with sudo umount "
+    "/dev/<card partition>. Only then run sudo fsck.vfat -a /dev/<card partition> to check and repair the card. Then "
+    "mount the card, copy a105.upt and a105.upt.sig from {0} to its top folder, put the card back in the player and "
+    "{1}.";
+#endif
 const char* const kPinKept = "This install goes on with funeOS {0}, the version it started with.";
 const char* const kPinRefused =
     "This install started with funeOS {0}, which this installer does not install. {1}, then install again.";

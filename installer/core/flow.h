@@ -359,7 +359,9 @@ private:
     bool dump_to(Adb& a, const std::string& cmd, uint64_t bytes, std::string& out);
     std::string loader_line(Adb& a, const StockModel& m, const std::string& part);
     Step parts_step(Adb& a, const Orientation& o, PartSet set);
-    Step reinstall(Adb& a, const Orientation& o);
+    Step reinstall(Adb& a, const Orientation& o, bool rec);
+    Step rec_card(Adb& a, const Orientation& o);
+    bool rec_unmount(Adb& a, std::string& why);
     bool crash_net(Adb& a, Step& w);
     bool gl_up(Adb& a, Step& w);
     Step to_fastboot(Adb& a);
@@ -367,7 +369,7 @@ private:
     bool unit_lock(Adb& a, Step& w);
     bool battery_ok(int pct, const std::string& read, Step& w);
     bool space_gate(uint64_t need, bool& read, std::string& why);
-    bool model_check(Adb& a, Step& w);
+    bool model_check(Adb& a, Step& w, bool rec = false);
     bool parts_present(Fastboot& fb, bool unlocked, Step& w);
     void unit_unlock(Adb& a);
     Step parts_run(Adb& a, const Orientation& o, PartSet set);

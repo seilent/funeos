@@ -40,7 +40,7 @@ private:
     std::string line_;
     bool head_req_ = false, keep_ = false, started_ = false;
     uint64_t left_ = 0;
-    int info_ = 0;
+    int info_ = 0, trailers_ = 0;
     const char* error_ = "";
 };
 

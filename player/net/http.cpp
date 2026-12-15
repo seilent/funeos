@@ -71,7 +71,7 @@ void HttpParser::reset(bool head_request)
     head_req_ = head_request;
     keep_ = started_ = false;
     left_ = 0;
-    info_ = 0;
+    info_ = trailers_ = 0;
     error_ = "";
 }
 
@@ -244,6 +244,8 @@ HttpParser::Ev HttpParser::feed(const uint8_t* p, size_t n, size_t max_body, siz
             if (st_ == St::Trailer) {
                 if (l.empty())
                     st_ = St::Done;
+                else if (++trailers_ > 100)
+                    return fail("too many trailer lines");
                 continue;
             }
             size_t semi = l.find(';');

@@ -82,7 +82,7 @@ constexpr int64_t kTeDMin = 8500000;
 constexpr int64_t kTeConfirm = kTePoll + kTeEdge + kTeDMax - kTeDMin;
 constexpr int64_t kTeLightGap = 500000;
 constexpr int64_t kTeGateWait = 200000;
-constexpr int64_t kTeWake = 300000;
+constexpr int64_t kTeWake = 300000, kTeFirstWake = 1900000;
 constexpr int kTeBand = 16;
 constexpr int64_t kTeFresh = 16;
 constexpr int64_t kTeKeep = 24;
@@ -870,7 +870,7 @@ int64_t RotPresenter::next_tick(int64_t now, int64_t fallback) const
         if (far && (te_rt_ < 0 || now - te_l_ > kTeRestKeep * te_t_ || pans_ - te_l_pans_ > kTeFresh))
             return fallback;
         int64_t p = far ? te_rt_ : te_t_;
-        int64_t c = kTeDMax + kTeEdge + kTeConfirm + kTeKeepEdge + kTeWake;
+        int64_t c = kTeDMax + kTeEdge + kTeConfirm + kTeKeepEdge + kTeFirstWake;
         int64_t full = (int64_t)kMemH * kMemW * kpx_ns_ / 1024;
         int64_t l = far ? rest_after(now + w + c) : l_after(now + w + c);
         int64_t prev = l - p - kTeDMin + kTeGrid - kTeCreep + kTeKeepEdge;

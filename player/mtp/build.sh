@@ -7,7 +7,7 @@ cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 out=${FUNEOS_MTP_OUT:-$here/out}
 what=${1:-all}
 arch=mips
-[[ ${BOARD:-} == a105 || ${BOARD:-} == pb || ${BOARD:-} == dx160 ]] && arch=a64
+[[ ${BOARD:-} == a105 || ${BOARD:-} == pb || ${BOARD:-} == dx160 || ${BOARD:-} == r4 ]] && arch=a64
 if [[ -n ${BOARD:-} && -f $here/../dev/boards.sh ]]; then
     . "$here/../dev/boards.sh"
     board_facts "$BOARD" || exit 2

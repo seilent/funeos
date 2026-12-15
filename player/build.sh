@@ -28,7 +28,9 @@ case $board in
         out=${FUNEOS_PLAYER_OUT:-$here/out}/a40 stock_root= arch=a32 ;;
     a50) net=0 board_flags=(-DFD_BOARD_A50 -DFD_NET=0) bdw=480 tokens=$here/ui/tokens-r1.txt
         out=${FUNEOS_PLAYER_OUT:-$here/out}/a50 stock_root= arch=a32 ;;
-    *) echo "build.sh: BOARD $board, want ap80, v1, r1, a105, pb, pbrec, dx160, a30, a40 or a50" >&2; exit 2 ;;
+    r4) net=0 board_flags=(-DFD_BOARD_R4 -DFD_NET=0) bdw=750 tokens=$here/ui/tokens-r4.txt
+        out=${FUNEOS_PLAYER_OUT:-$here/out}/r4 stock_root= arch=a64 ;;
+    *) echo "build.sh: BOARD $board, want ap80, v1, r1, a105, pb, pbrec, dx160, a30, a40, a50 or r4" >&2; exit 2 ;;
 esac
 what=${1:-all}
 lsmode=0

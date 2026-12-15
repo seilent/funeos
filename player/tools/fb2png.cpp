@@ -18,7 +18,7 @@ struct Panel {
 const Panel kPanels[] = {
     {"ap80", 360, 480, true}, {"ap80-fb", 360, 480, false}, {"v1", 240, 320, false}, {"r1", 480, 800, false}, {"a105", 720, 1280, true},
     {"pb", 960, 720, true}, {"pbrec", 960, 720, true}, {"dx160", 1080, 1920, true}, {"a30", 480, 800, true},
-    {"a40", 480, 800, true}, {"a50", 480, 800, true}};
+    {"a40", 480, 800, true}, {"a50", 480, 800, true}, {"r4", 750, 1334, true}};
 
 bool slurp(const char* path, std::vector<uint8_t>& out)
 {
@@ -39,7 +39,7 @@ bool slurp(const char* path, std::vector<uint8_t>& out)
 int main(int argc, char** argv)
 {
     if (argc != 4) {
-        fprintf(stderr, "usage: funeos-fb2png BOARD IN OUT (BOARD ap80, ap80-fb, v1, r1, a105, pb, pbrec, dx160, a30, a40 or a50)\n");
+        fprintf(stderr, "usage: funeos-fb2png BOARD IN OUT (BOARD ap80, ap80-fb, v1, r1, a105, pb, pbrec, dx160, a30, a40, a50 or r4)\n");
         return 2;
     }
     const Panel* p = nullptr;
@@ -47,7 +47,7 @@ int main(int argc, char** argv)
         if (!strcmp(k.name, argv[1]))
             p = &k;
     if (!p) {
-        fprintf(stderr, "funeos-fb2png: BOARD %s, want ap80, ap80-fb, v1, r1, a105, pb, pbrec, dx160, a30, a40 or a50\n", argv[1]);
+        fprintf(stderr, "funeos-fb2png: BOARD %s, want ap80, ap80-fb, v1, r1, a105, pb, pbrec, dx160, a30, a40, a50 or r4\n", argv[1]);
         return 2;
     }
     std::vector<uint8_t> raw;

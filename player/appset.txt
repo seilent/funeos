@@ -15,6 +15,7 @@ board/kinds.h
 board/pb.h
 board/pbrec.h
 board/r1.h
+board/r4.h
 board/v1.h
 core/ifaces.h
 core/jpeg.cpp

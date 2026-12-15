@@ -95,12 +95,13 @@ constexpr size_t kThumbWriteMax = 2;
 #ifdef FD_BOARD_V1
 static_assert(kArtArena == 4234924 && kBtArtArena == 1089196, "art arenas");
 #elif !defined(FD_BOARD_R1) && !defined(FD_BOARD_A105) && !defined(FD_BOARD_PB) && !defined(FD_BOARD_DX160) && \
-    !defined(FD_BOARD_A30) && !defined(FD_BOARD_A40) && !defined(FD_BOARD_A50)
+    !defined(FD_BOARD_A30) && !defined(FD_BOARD_A40) && !defined(FD_BOARD_A50) && !defined(FD_BOARD_R4)
 static_assert(kArtArena == 4u << 20 && kBtArtArena == 1u << 20, "art arenas");
 #endif
 constexpr int kBoardThumbs[][kThumbCount] = {
     {232, 148, 299, 112, 25, 130}, {116, 74, 92, 56, 13, 65},     {348, 222, 458, 168, 38, 195},
-    {232, 154, 336, 112, 25, 120}, {522, 333, 687, 252, 57, 293}, {174, 111, 114, 84, 19, 98},
+    {232, 154, 336, 112, 25, 120}, {522, 333, 687, 252, 57, 293}, {363, 232, 477, 175, 39, 203},
+    {174, 111, 114, 84, 19, 98},
 };
 #if defined(FD_BOARD_R1) || defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
 constexpr int kOwnThumbs = 0;
@@ -112,8 +113,10 @@ constexpr int kOwnThumbs = 2;
 constexpr int kOwnThumbs = 3;
 #elif defined(FD_BOARD_DX160)
 constexpr int kOwnThumbs = 4;
-#else
+#elif defined(FD_BOARD_R4)
 constexpr int kOwnThumbs = 5;
+#else
+constexpr int kOwnThumbs = 6;
 #endif
 
 constexpr bool own_thumbs()

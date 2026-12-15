@@ -14,7 +14,7 @@ allow|board|ui/settings.cpp|SettingsPage::listed_rows|2
 allow|board|ui/settings.cpp|key_sub|1
 allow|board|ui/settings.h|SettingsInfo|2
 allow|board|ui/settings.h|SettingsPage|2
-allow|board|ui/tokens.h|-|6
+allow|board|ui/tokens.h|-|7
 allow|raster|ui/app.cpp|App::pd_reference|1
 allow|raster|ui/app.cpp|App::shot_move_cpu|1
 allow|raster|ui/app.cpp|App::shot_np_flatten|1

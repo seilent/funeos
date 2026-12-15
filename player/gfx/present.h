@@ -718,7 +718,7 @@ constexpr bool kScanSet =
 #endif
 
 #ifdef FD_DRM
-#if defined(FD_BOARD_A105) || defined(FD_BOARD_PBREC) || defined(FD_BOARD_DX160)
+#if defined(FD_BOARD_A105) || defined(FD_BOARD_PBREC) || defined(FD_BOARD_DX160) || defined(FD_BOARD_R4)
 static_assert(board::kDisplay == board::Display::Drm, "this board presents through drm");
 using Presenter = DrmPresenter;
 #else

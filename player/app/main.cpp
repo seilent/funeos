@@ -16126,6 +16126,10 @@ int main(int argc, char** argv)
             limit(host_power->due());
         if (light_at >= 0)
             limit(light_at);
+#ifdef FD_FB_ROTATED
+        if (board::kFbTe && st.rest_count_owed(p.pans()) && p.rest_at() > now_ns())
+            limit(p.rest_at() / 1000000 + 1);
+#endif
         if (sys)
             limit(sys->next_at());
 #if FD_NET
@@ -17325,6 +17329,10 @@ int main(int argc, char** argv)
                 ph += "-wake";
             if (board::kFbTe)
                 st.panel(ph, now_ns(), p.pans());
+#ifdef FD_FB_ROTATED
+            if (board::kFbTe)
+                st.scan_start(ph, now_ns(), p.pans(), input_ns);
+#endif
             int64_t a = now_ns(), w = p.wait_ns(), at = -1;
             uint32_t q = p.posted_seq();
             bool pf = prof::frame_begin_at(a);
@@ -17351,6 +17359,10 @@ int main(int argc, char** argv)
             if constexpr (board::kMem.ledger)
                 mem::frame();
             int64_t b = now_ns(), work = board::kFbTe ? b - a - (p.wait_ns() - w) : b - a;
+#ifdef FD_FB_ROTATED
+            if (board::kFbTe)
+                st.scan(ph, p.last_due(), p.pans(), b);
+#endif
             app.link_present(work / 1000, board::kFrameBudgetUs);
             if (p.frame_presents() > 1)
                 multi[ph]++;
@@ -17581,6 +17593,10 @@ int main(int argc, char** argv)
         if (ask && !p.pacing() && !frame_wait)
             arm(now_ns());
         app.prep_after(armed ? frame_target : -1, drew);
+#ifdef FD_FB_ROTATED
+        if (board::kFbTe && !drew && p.rest_at() >= 0 && now_ns() > p.rest_at())
+            st.rest_count(p.pans());
+#endif
         if (!ask && st.owed()) {
             int64_t ims = app.time_now();
             std::string ik = stats_label(app, ims);
@@ -17624,6 +17640,10 @@ int main(int argc, char** argv)
     }
     pdown.exit(powered_off, lit && !dark, light_at);
     led.close(0);
+#ifdef FD_FB_ROTATED
+    if (board::kFbTe && p.rest_at() >= 0 && now_ns() > p.rest_at())
+        st.rest_count(p.pans());
+#endif
     st.panel_end(p.pans());
     if (st.ring.live())
         st.loop_end(now_ns() + Stats::kGapNs);

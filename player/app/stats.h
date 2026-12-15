@@ -800,8 +800,8 @@ struct PhaseStats {
 #endif
     int64_t span_ns = 0;
     int idle = 0, idle_max = 0;
-    int64_t panel_ns = 0;
-    long panel_pans = 0, panel_lcdc = 0;
+    int64_t panel_ns = 0, scan_ns = 0;
+    long panel_pans = 0, panel_lcdc = 0, scan_pans = 0;
     std::vector<int> sync_us, wake_us;
     long paced = 0, late = 0, unlocked = 0, missed = 0, heavy = 0, deferred = 0, risky = 0, gates = 0, dropped = 0;
     long late_path = 0, path_waited = 0, path_started = 0, path_quick = 0, path_none = 0, path_ontime = 0;
@@ -850,6 +850,13 @@ struct Stats {
     int seg_frames = 0;
     long seg_lcdc = 0;
     uint32_t seg_pans = 0;
+    std::string scan_seg;
+    int64_t scan_seg_t0 = 0, scan_seg_last = 0, scan_seg_end = 0;
+    int scan_seg_frames = 0;
+    uint32_t scan_seg_pans = 0, scan_seg_gen = 0, scan_p0 = 0;
+    bool scan_cut = false;
+    long rest_lcdc = -1, scan_chains = 0, scan_chain_lcdc = 0, scan_chain_pans = 0;
+    uint32_t rest_pans = 0;
     FrameRing ring;
     uint32_t shifts_seen = 0, misses_seen = 0;
     uint8_t tick_flags = 0, tick_why = 0;
@@ -907,9 +914,25 @@ struct Stats {
         return n >= 0;
     }
 
+    bool rest_count_owed(uint32_t pans) const { return on && !(rest_lcdc >= 0 && rest_pans == pans); }
+
+    void rest_count(uint32_t pans)
+    {
+        long l;
+        if (!rest_count_owed(pans) || !lcdc(l))
+            return;
+        if (rest_lcdc >= 0) {
+            scan_chains++;
+            scan_chain_lcdc += l - rest_lcdc;
+            scan_chain_pans += (long)(pans - rest_pans);
+        }
+        rest_lcdc = l;
+        rest_pans = pans;
+    }
+
     void close_seg(long l, uint32_t pans)
     {
-        if (!seg.empty() && seg_frames > 1) {
+        if (!seg.empty() && seg_frames > 1 && l >= 0 && seg_lcdc >= 0) {
             PhaseStats& s = at(seg);
             s.panel_ns += (seg_last - seg_t0) * seg_frames / (seg_frames - 1);
             s.panel_pans += (long)(pans - seg_pans);
@@ -927,15 +950,62 @@ struct Stats {
             seg_frames++;
             return;
         }
-        long l;
-        if (!lcdc(l))
-            return;
+        long l = rest_lcdc >= 0 && rest_pans == pans ? rest_lcdc : -1;
         close_seg(l, pans);
         seg = k;
         seg_t0 = seg_last = t;
         seg_frames = 1;
         seg_lcdc = l;
         seg_pans = pans;
+    }
+
+    void scan_close(uint32_t pans)
+    {
+        if (!scan_seg.empty() && scan_seg_frames > 1) {
+            PhaseStats& s = at(scan_seg);
+            s.scan_ns += (scan_seg_last - scan_seg_t0) * scan_seg_frames / (scan_seg_frames - 1);
+            s.scan_pans += (long)(pans - scan_seg_pans);
+        }
+        scan_seg.clear();
+    }
+
+    void scan_start(const std::string& k, int64_t t, uint32_t pans, int64_t input)
+    {
+        scan_p0 = pans;
+        if (!on)
+            return;
+        if (!scan_cut && !scan_seg.empty() && k == scan_seg && t - scan_seg_end < kGapNs &&
+            !(input >= 0 ? input > scan_seg_end : ring.idle_gen != scan_seg_gen))
+            return;
+        scan_cut = true;
+        scan_close(pans);
+    }
+
+    void scan(const std::string& k, int64_t due, uint32_t pans, int64_t end)
+    {
+        if (!on || pans == scan_p0)
+            return;
+        if (due < 0) {
+            if (!scan_cut) {
+                scan_close(scan_p0);
+                scan_cut = true;
+            }
+            return;
+        }
+        if (!scan_cut) {
+            if (due > scan_seg_last) {
+                scan_seg_last = due;
+                scan_seg_frames++;
+            }
+        } else {
+            scan_seg = k;
+            scan_seg_t0 = scan_seg_last = due;
+            scan_seg_frames = 1;
+            scan_seg_pans = scan_p0;
+            scan_cut = false;
+        }
+        scan_seg_end = end;
+        scan_seg_gen = ring.idle_gen;
     }
 
     void pace(const std::string& k, const PaceFrame& f)
@@ -969,18 +1039,26 @@ struct Stats {
 
     void panel_end(uint32_t pans)
     {
-        long l;
-        if (on && !seg.empty() && lcdc(l))
-            close_seg(l, pans);
+        if (!on)
+            return;
+        close_seg(rest_lcdc >= 0 && rest_pans == pans ? rest_lcdc : -1, pans);
+        scan_close(pans);
     }
 
-    static std::string panel_line(const PhaseStats& s)
+    static std::string scan_rate_line(long posts, int64_t ns)
     {
-        long lost = std::max(0L, s.panel_pans - s.panel_lcdc);
-        long r100 = s.panel_lcdc * 100000000000LL / s.panel_ns;
-        long p10 = s.panel_pans ? lost * 1000 / s.panel_pans : 0;
+        long r100 = posts * 100000000000LL / ns;
         return std::to_string(r100 / 100) + "." + std::to_string(r100 / 10 % 10) + std::to_string(r100 % 10) +
-               "/s, lcdc " + std::to_string(s.panel_lcdc) + " of pans " + std::to_string(s.panel_pans) + ", lost " +
+               "/s, pans " + std::to_string(posts);
+    }
+
+    static std::string panel_line(long irqs, long posts, int64_t ns)
+    {
+        long lost = std::max(0L, posts - irqs);
+        long r100 = irqs * 100000000000LL / ns;
+        long p10 = posts ? lost * 1000 / posts : 0;
+        return std::to_string(r100 / 100) + "." + std::to_string(r100 / 10 % 10) + std::to_string(r100 % 10) +
+               "/s, lcdc " + std::to_string(irqs) + " of pans " + std::to_string(posts) + ", lost " +
                std::to_string(lost) + " (" + std::to_string(p10 / 10) + "." + std::to_string(p10 % 10) + " %)";
     }
 
@@ -1918,9 +1996,17 @@ struct Stats {
                        s.late_path - s.path_early, s.heavy, s.deferred, s.risky, s.gates,
                        (long long)(s.gate_ns / 1000), s.dropped);
             if (s.panel_ns > 0)
-                printf("  panel  %s\n", panel_line(s).c_str());
+                printf("  panel  %s\n", panel_line(s.panel_lcdc, s.panel_pans, s.panel_ns).c_str());
+            if (s.scan_ns > 0)
+                printf("  scan   %s\n", scan_rate_line(s.scan_pans, s.scan_ns).c_str());
             if (!s.pr.ev_us.empty())
                 printf("RESULT prof %s: %s\n", e.first.c_str(), prof_line(s.pr, prof::coarse()).c_str());
+        }
+        if (scan_chains > 0) {
+            long lost = std::max(0L, scan_chain_pans - scan_chain_lcdc);
+            long p10 = scan_chain_pans ? lost * 1000 / scan_chain_pans : 0;
+            printf("RESULT scan chains %ld: lcdc %ld of pans %ld, lost %ld (%ld.%ld %%)\n", scan_chains,
+                   scan_chain_lcdc, scan_chain_pans, lost, p10 / 10, p10 % 10);
         }
     }
 };

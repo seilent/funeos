@@ -115,6 +115,7 @@ public:
     int64_t next_tick(int64_t now, int64_t fallback) const;
     void coming(bool home) { home_next_ = home; }
     bool first_rested(int64_t now) const { return te_first_ && te_on() && rested(now); }
+    int64_t rest_at() const;
     bool take_pace(PaceFrame& f);
     std::string describe() const;
     int64_t show_at(int64_t now_ms, bool = true) const { return now_ms + show_lead_ms_; }
@@ -145,6 +146,11 @@ public:
     int64_t wait_ns() const { return wait_ns_; }
     uint32_t waits() const { return 0; }
     uint32_t pans() const { return pans_; }
+    int64_t last_due() const
+    {
+        bool on = te_on() && te_l_ >= 0 && te_last_pan_ >= 0 && te_last_seq_ == pans_ && fresh(clock_now());
+        return on ? due(te_last_pan_) : -1;
+    }
     uint32_t posted_seq() const { return 0; }
     int event_fd() const { return -1; }
     bool ready() { return true; }
@@ -233,6 +239,7 @@ private:
     bool te_grid_ = false;
     int64_t te_pan_ = -1;
     int64_t te_last_pan_ = -1;
+    uint32_t te_last_seq_ = 0;
     int64_t te_pan_margin_ = 0;
     int64_t te_sync_l_ = -1;
     int64_t te_sample_at_ = -1;

@@ -326,8 +326,10 @@ void RotPresenter::pan()
         io_(fd_, FBIOPAN_DISPLAY, &var_);
     }
     pans_++;
-    if (pace_ == Pace::Te)
+    if (pace_ == Pace::Te) {
         te_last_pan_ = clock_now();
+        te_last_seq_ = pans_;
+    }
     if (!te_on())
         return;
     te_pan_ = te_last_pan_;
@@ -557,10 +559,16 @@ int64_t RotPresenter::work_pred() const
     return std::min(work_last(), kTeWorkCap);
 }
 
-bool RotPresenter::rested(int64_t now) const
+int64_t RotPresenter::rest_at() const
 {
     int64_t rest = te_pan_ < 0 ? std::max(te_last_pan_, te_sample_at_) : te_last_pan_;
-    return te_last_pan_ >= 0 && now - rest > 3 * te_t_;
+    return te_last_pan_ >= 0 ? rest + 3 * te_t_ : -1;
+}
+
+bool RotPresenter::rested(int64_t now) const
+{
+    int64_t at = rest_at();
+    return at >= 0 && now > at;
 }
 
 void RotPresenter::sync()

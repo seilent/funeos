@@ -3507,9 +3507,9 @@ uint64_t link_features(bool art, bool writer)
              1ull << f::lyricsGet | 1ull << f::artPick | 1ull << f::imgOrigin | 1ull << f::updSig |
              1ull << f::lyricsOffset | 1ull << f::imgSource | 1ull << f::imgFocusX | 1ull << f::lyricsSyl |
              1ull << f::srcMade | 1ull << f::lyricsExact;
-    if (board::kUpdateKind == board::UpdateKind::None || (board::kUpdateKind == board::UpdateKind::NwRec && !writer))
+    if (board::no_image_install(board::kUpdateKind))
         m &= ~(1ull << f::update | 1ull << f::updSig);
-    if (art && writer)
+    if (art && writer && !board::no_image_install(board::kUpdateKind))
         m |= 1ull << f::updWant;
     if (books_on())
         m |= 1ull << f::books;

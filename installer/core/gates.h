@@ -19,6 +19,7 @@ enum class Gate {
     Charger,
     RecMenu,
     ToFastboot,
+    ToRecovery,
     Reconnect,
     PowerOff,
     RestoreUnit,

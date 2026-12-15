@@ -844,6 +844,8 @@ Flow::Step Flow::wait_state(const Seen& s)
         } else if ((want_ == "r2" || (want_ == "ra" && kind_ == "r2")) &&
                    io_.clock.now_ms() + 1 - none_since_ >= kToFastbootMs) {
             show(Gate::ToFastboot);
+        } else if (rec_keys_) {
+            show(Gate::ToRecovery);
         } else if (!seen_) {
             show(Gate::Plug);
         } else if (none_ == kUnplugged ||
@@ -1711,6 +1713,11 @@ Flow::Step Flow::dispatch(const Seen& s)
         return dx160_step(s);
     if (want_ == "install" && !(io_.a105 && io_.a105->any()))
         return told(Outcome::Failed, "release", io_.a105_why, state_name());
+    rec_keys_ = s.kind == UnitKind::FuneosNoAdb && want_ == "install";
+    if (rec_keys_) {
+        show(Gate::ToRecovery);
+        return again();
+    }
     if (s.kind == UnitKind::FuneosNoAdb)
         return stop("noadb", std::string(kNoAdbNote) + ". Then " + rerun_word() + ".");
     if (!bound_ || kind_.empty()) {

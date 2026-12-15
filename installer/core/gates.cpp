@@ -43,6 +43,9 @@ const Row kRows[] = {
     {Gate::ToFastboot, "G_TO_FASTBOOT",
      "If the player is on, turn it off. Then hold Volume down and press the power key until the funeOS recovery menu "
      "shows, and choose REBOOT TO FASTBOOT."},
+    {Gate::ToRecovery, "G_TO_RECOVERY",
+     "Hold the player's power key and choose REBOOT, then RECOVERY. With POWER MENU off, choose Settings > power > "
+     "REBOOT, then RECOVERY. REBOOT is hidden during USB storage or a card format. This page moves on by itself."},
     {Gate::Reconnect, "G_RECONNECT", "Disconnect the cable and connect it again."},
     {Gate::PowerOff, "G_POWER_OFF", "Turn the player off, then turn it on again."},
     {Gate::RestoreUnit, "G_RESTORE_UNIT",

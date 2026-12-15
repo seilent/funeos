@@ -1291,6 +1291,8 @@ public:
     bool move_press_painted() const { return press_.painted; }
     uint32_t arrive_misses() const { return arrive_misses_; }
     void set_press_rows(int rows) { press_rows_ = rows; }
+    void set_prep_late(bool on) { prep_late_ = on; }
+    void prep_after(int64_t target, bool drew);
     void set_press_words(bool on) { press_words_ = on; }
     void set_press_home(bool on) { press_home_on_ = on; }
     uint32_t press_steps() const { return press_steps_; }
@@ -3318,7 +3320,7 @@ private:
     void gpu_move_prep(PageId, int, int64_t) {}
     void gpu_move_cancel(int64_t) {}
 #endif
-    void prep_tick();
+    void prep_tick(int64_t budget, bool after, bool force);
     void home_rest_warm();
     void kbd_warm();
     void keys_cover();
@@ -5195,8 +5197,8 @@ private:
     int press_zoom_ = -1;
     int press_home_ = 0, press_home_item_ = -1;
     PageId press_home_to_ = PageId::Hub;
-    int64_t press_home_at_ = 0, mask_ns_ = 0, open_ns_ = 0;
-    bool press_mask_ = false, press_home_on_ = true;
+    int64_t press_home_at_ = 0, mask_ns_ = 0, open_ns_ = 0, frame_begin_ns_ = -1;
+    bool press_mask_ = false, press_home_on_ = true, prep_late_ = false;
     uint32_t press_steps_ = 0, press_takes_ = 0;
     bool press_words_ = true;
     int64_t press_zoom_at_ = 0;

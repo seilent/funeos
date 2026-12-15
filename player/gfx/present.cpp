@@ -82,7 +82,7 @@ constexpr int64_t kTeDMin = 8500000;
 constexpr int64_t kTeConfirm = kTePoll + kTeEdge + kTeDMax - kTeDMin;
 constexpr int64_t kTeLightGap = 500000;
 constexpr int64_t kTeGateWait = 200000;
-constexpr int64_t kTeWake = 300000, kTeFirstWake = 1900000;
+constexpr int64_t kTeWake = 300000;
 constexpr int kTeBand = 16;
 constexpr int64_t kTeFresh = 16;
 constexpr int64_t kTeKeep = 24;

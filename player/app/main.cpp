@@ -15064,6 +15064,7 @@ int main(int argc, char** argv)
     int64_t start_ms = t0 / 1000000;
     App app(fonts, tiles);
     app.set_presenter(&p);
+    app.set_prep_late(board::kFbTe);
 #if FD_DEVCTL && defined(FD_BOARD_A105)
     std::vector<StyleMove> style_moves;
     size_t style_move = 0;
@@ -17316,6 +17317,7 @@ int main(int argc, char** argv)
 #endif
         if constexpr (kGpuFloorOn)
             gpu_floor.tick(now_ns() / 1000000, drawn && !app.frames_cpu() ? term : nullptr);
+        bool drew = false;
         auto draw_frame = [&](int64_t target, bool woke) {
             std::string ph = stats_label(app, nms);
             uint8_t np_move = !woke && ph == "nowplaying" ? np_motion_label(app, nms) : kMoveNone;
@@ -17490,6 +17492,7 @@ int main(int argc, char** argv)
         if (wake) {
             want_frame = false;
             p.sleep(false);
+            drew = true;
             light_at = draw_frame(-1, true) / 1000000 + kLightDelayMs;
             lit = true;
         } else if (still) {
@@ -17500,6 +17503,7 @@ int main(int argc, char** argv)
             prof::ev_open();
         } else if (frame || want_frame) {
             want_frame = false;
+            drew = true;
             draw_frame(frame ? frame_target : -1, false);
         } else {
             prof::ev_open();
@@ -17576,6 +17580,7 @@ int main(int argc, char** argv)
 #endif
         if (ask && !p.pacing() && !frame_wait)
             arm(now_ns());
+        app.prep_after(armed ? frame_target : -1, drew);
         if (!ask && st.owed()) {
             int64_t ims = app.time_now();
             std::string ik = stats_label(app, ims);

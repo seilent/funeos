@@ -27833,7 +27833,7 @@ void App::tick_at(int64_t now)
     if (!style_on()) {
         if (finger_)
             edge_arm(now);
-        prep_tick();
+        prep_tick(period_ns_ - frame_ns_, false, true);
         home_rest_warm();
     }
     kbd_warm();
@@ -28724,6 +28724,11 @@ int64_t App::wake_step() const
         take(prebuild_runs() ? std::max(prebuild_at(), now_ + 16) : prebuild_at());
     if (!style_on() && pan_wait_.on)
         take(now_ + 16);
+    if (!style_on() && prep_late_ && press_from_ != PressFrom::None && !move_.live() &&
+        (press_.band >= 0 || prep_band_ >= 0 || press_home_ > 0 ||
+         (!board::kWordResident && press_words_ && press_zoom_ >= 0)) &&
+        !animating())
+        take(now_ + period_ms());
     if (!style_on() && tile_warm_more_ && phase_ == Phase::Home && qp_front_ && !off_ && !saver_shown() &&
         !lock_shown_ && over_ == Over::None)
         take(now_ + 16);
@@ -38502,16 +38507,31 @@ void App::home_rest_warm()
     backend_.warm_layers(WarmBy::HomeRest, fd::Warm::Rest, &home_src_, ids, n);
 }
 
-void App::prep_tick()
+void App::prep_after(int64_t target, bool drew)
 {
-    if (press_from_ == PressFrom::None || move_.live())
+    if (style_on() || !prep_late_ || press_from_ == PressFrom::None || move_.live())
+        return;
+    int64_t now = prof::mono_ns(), due = target;
+    if (due < 0)
+        due = animating() && frame_begin_ns_ >= 0 ? frame_begin_ns_ + period_ns_ : now + period_ns_ - frame_ns_;
+    prep_tick(due - now - (board::kFbTe ? kTeFirstWake : kPrepWakeStandIn), true, drew && due > now);
+}
+
+void App::prep_tick(int64_t budget, bool after, bool force)
+{
+    bool cpu = !Backend::kWarm, home_cpu = press_from_ == PressFrom::Home && cpu;
+    prep_late_ = prep_late_ && cpu;
+    bool none = prep_late_ && !after;
+    if ((after && !prep_late_) || press_from_ == PressFrom::None || move_.live())
         return;
     if (!press_held()) {
         prep_drop();
         return;
     }
+    if (none)
+        budget = 0;
     bool clock = press_rows_ <= 0, forced = false;
-    int64_t t0 = clock ? prof::mono_ns() : 0, budget = period_ns_ - frame_ns_;
+    int64_t t0 = clock ? prof::mono_ns() : 0;
 #ifdef FD_GL
     struct PrepUp {
         App& a;
@@ -38540,8 +38560,9 @@ void App::prep_tick()
             log_info("funeos: prep-tick %.2f rows %d spare %.2f\n", ns / 1e6, rows, (budget - ns) / 1e6);
         }
     } line{prof::mono_ns(), budget, 0};
-    bool home_cpu = press_from_ == PressFrom::Home && !Backend::kWarm;
     auto rows = [&](int64_t row_ns, int left) {
+        if (none)
+            return 0;
         if (!clock)
             return std::min(left, press_rows_);
         int64_t spare = budget - (prof::mono_ns() - t0);
@@ -38549,7 +38570,7 @@ void App::prep_tick()
                 : row_ns <= 0 ? (home_cpu ? 0 : kPortraitH / 4)
                               : (int)std::min<int64_t>(spare / row_ns, kPortraitH);
         if (n <= 0) {
-            if (forced || home_cpu)
+            if (forced || home_cpu || !force)
                 return 0;
             n = kPortraitH / 16;
         }
@@ -38557,7 +38578,7 @@ void App::prep_tick()
         return std::clamp(n, 1, left);
     };
     if constexpr (!Backend::kWarm && board::kPressArriveHome)
-        if (press_from_ == PressFrom::Home && press_home_ > 0 && now_ > press_home_at_)
+        if (!none && press_from_ == PressFrom::Home && press_home_ > 0 && now_ > press_home_at_)
             press_home_tick(clock, t0, budget);
     if (press_.on) {
         PrepStamp s = prep_stamp(press_.to);
@@ -38591,7 +38612,7 @@ void App::prep_tick()
     }
     if constexpr (!board::kWordResident)
         if (press_from_ == PressFrom::Home && press_words_ && press_zoom_ >= 0 && now_ > press_zoom_at_)
-            press_zoom_tick(clock ? budget - (prof::mono_ns() - line.at) : -1);
+            press_zoom_tick(none ? 0 : clock ? budget - (prof::mono_ns() - line.at) : -1);
     if (press_from_ != PressFrom::Page && press_from_ != PressFrom::Edge)
         return;
     PageId id = prep_page_;
@@ -45920,6 +45941,7 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
             ink_log(now, true);
     }
     int64_t f0 = prof::mono_ns();
+    frame_begin_ns_ = f0;
     if (!step_on_) {
         int64_t t = step_last_ < 0 ? now : step_time(now);
         step_skew_ = t - now;

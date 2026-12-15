@@ -32,7 +32,7 @@ bool copy_key(const std::string& unit, const std::string& key)
     if (unit.empty())
         return false;
     auto in = [&](const auto& keys) { return std::find(std::begin(keys), std::end(keys), key) != std::end(keys); };
-    if (unit.rfind(kA30Prefix, 0) == 0)
+    if (!key_cid(unit).empty())
         return in(kA30CopyKeys);
     return unit.rfind(kDX160Prefix, 0) == 0 ? in(kDX160CopyKeys) : in(kA105CopyKeys);
 }
@@ -220,10 +220,9 @@ bool holds_other(const std::string& folder, const std::string& key, std::string*
             return true;
         }
     }
-    bool a30 = key.rfind(kA30Prefix, 0) == 0;
+    std::string cid = key_cid(key);
     return names_other(journal, "unit", key) || names_other(parts, "serial", key) || names_other(unit, "key", key) ||
-           (a30 ? names_other(unit, "cid", key.substr(strlen(kA30Prefix)))
-                : (names_key(unit, "cid") && !names_key(unit, "key")));
+           (!cid.empty() ? names_other(unit, "cid", cid) : (names_key(unit, "cid") && !names_key(unit, "key")));
 }
 
 int Journal::parse(const std::string& text, std::string& bad)

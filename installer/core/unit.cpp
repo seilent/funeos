@@ -705,7 +705,7 @@ std::string unit_tail(const UsbDevice& d)
     return lower(d.serial.size() >= 4 ? d.serial.substr(d.serial.size() - 4) : d.serial);
 }
 
-std::string a30_key(const uint8_t* cid, std::string& why)
+std::string a30_cid(const uint8_t* cid, std::string& why)
 {
     why.clear();
     bool zero = std::all_of(cid, cid + kCidLen, [](uint8_t b) { return b == 0; });
@@ -714,7 +714,17 @@ std::string a30_key(const uint8_t* cid, std::string& why)
         why = std::string("The player's eMMC CID reads all ") + (zero ? "zero." : "ones.");
     else if (!(cid[kCidLen - 1] & 1) || (cid[kCidLen - 1] >> 1) != crc7(cid, kCidLen - 1))
         why = "The player's eMMC CID has a bad CRC7 or stop bit.";
-    return why.empty() ? kA30Prefix + hex(cid, kCidLen) : "";
+    return why.empty() ? hex(cid, kCidLen) : "";
+}
+
+std::string key_cid(const std::string& key)
+{
+    for (const UptBoard* b : kSonyBoards) {
+        std::string pre = std::string(b->board) + "-";
+        if (key.rfind(pre, 0) == 0 && unit_key_ok(key))
+            return key.substr(pre.size());
+    }
+    return "";
 }
 
 bool unit_key_ok(const std::string& key)
@@ -724,8 +734,9 @@ bool unit_key_ok(const std::string& key)
         return key == low && key.size() == pre.size() + 2 * bytes &&
                key.find_first_not_of("0123456789abcdef", pre.size()) == std::string::npos;
     };
-    if (low.rfind(kA30Prefix, 0) == 0)
-        return hex_key(kA30Prefix, kCidLen);
+    for (const UptBoard* b : kSonyBoards)
+        if (low.rfind(std::string(b->board) + "-", 0) == 0)
+            return hex_key(std::string(b->board) + "-", kCidLen);
     if (low.rfind(kDX160Prefix, 0) == 0)
         return hex_key(kDX160Prefix, kUuidLen);
     return !key.empty() && key.size() <= 64 && key[0] != '.' &&

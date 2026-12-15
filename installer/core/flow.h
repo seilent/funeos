@@ -387,7 +387,8 @@ private:
     bool a30_pre(Step& w);
     bool a30_first_set(Step& w);
     Step a30_boot(const Seen& s);
-    bool a30_expect(const std::string& key, Step& w);
+    bool a30_expect(const std::string& cid, Step& w);
+    bool a30_name(Mtk& m, const std::string& cid, std::string& key, Step& w);
     bool a30_folder(Step& w);
     Step a30_session(Mtk& m);
     bool a30_guard(Mtk& m, Step& w, bool check = false);

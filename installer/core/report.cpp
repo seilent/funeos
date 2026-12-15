@@ -350,8 +350,8 @@ Scrub scrub_of(const ReportIn& in, const std::string& head)
             had = had || h == k;
         if (!had)
             s.serials.push_back(k);
-        if (!had && k.rfind(kA30Prefix, 0) == 0)
-            keys.push_back(k.substr(strlen(kA30Prefix)));
+        if (!had && !key_cid(k).empty())
+            keys.push_back(key_cid(k));
     }
     for (const std::string& d : logged_dirs(in, head, kSetLog, ""))
         s.folders.push_back({d, "%BACKUP%"});

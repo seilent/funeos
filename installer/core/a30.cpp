@@ -1679,7 +1679,7 @@ Flow::Step Flow::a30_session(Mtk& m)
     const HeadRow* fune = sony ? nullptr : heads_row(rel, "funeos", set, dir, sums, seen);
     std::string cm4 = install && sony ? cm4_unproven(set, dir, sums, seen, io_.log) : "";
     auto left = [&](Step s) {
-        if (update && s.kind == 2 && s.res.outcome != Outcome::Done && !flow_wrote())
+        if (update && s.kind == 2 && s.res.outcome != Outcome::Done && !flow_wrote() && !j_.broken())
             a30_drop_before(sub);
         return s;
     };

@@ -44,7 +44,6 @@ using sig::Key;
 #include "feedkeys.inc"
 
 constexpr const char* kRecordFile = "feed.txt";
-constexpr const char* kNoRelease = "No funeOS release for the NW-A105 is out yet.";
 constexpr const char* kCancelled = "The download was cancelled.";
 constexpr const char* kNames = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._+-";
 constexpr size_t kListSig = sig::kIdLen + sig::kSigLen, kChannelMax = 32;
@@ -758,6 +757,8 @@ std::string a105_fetch(const std::string& data, const ReleaseIn& in, bool pair, 
         sig_recheck(data, feed, units, want, out, log);
     if (e)
         why = bounds(*e);
+    else if (why.empty())
+        why = kNotListed;
     std::vector<Get> gets;
     if (e && why.empty()) {
         Get g{e->sha, e->version, feed.origin + "/fw/" + e->version + "/", e->sig_sha, e->size, e->sig_size, e->seq,
@@ -825,15 +826,12 @@ std::string a105_fetch(const std::string& data, const ReleaseIn& in, bool pair, 
     for (const Pin& p : want)
         if (e && p.sha == e->sha && !out.has_latest)
             out.failed.push_back({p.sha, why});
-    bool interim = list.empty() && !e;
-    std::string lost = interim         ? std::string(kNoRelease)
-                       : !space.empty() ? space
-                                        : "funeOS did not download (" + why + ").";
+    std::string lost = !space.empty() ? space : "funeOS did not download (" + why + ").";
     if (out.has_latest) {
         out.lines.push_back(fill(kPutsVersion, {out.latest.version}));
         source_lines(feed.origin, {e->version}, out);
     } else {
-        out.none = interim || !space.empty() ? lost : fill(kNotDownloaded, {why, in.retry});
+        out.none = !space.empty() ? lost : fill(kNotDownloaded, {why, in.retry});
         if (out.kept.empty()) {
             log.line(out.none);
             return out.none;

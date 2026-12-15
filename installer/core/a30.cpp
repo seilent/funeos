@@ -49,11 +49,12 @@ using Window = A30Source::Window;
 constexpr uint64_t kChainBytes = 0x500000, kListLine = 256, kWindowLine = 128;
 constexpr uint64_t kProgressMs = 2000, kMb = 1000000, kBlank = 4ull << 20, kEntryMs = 20, kAccessMs = 2000;
 constexpr uint64_t kFormatS2Ms = 600000, kBootS2Ms = 180000, kReactMs = 300000, kDriverW1Ms = 5000, kStoreMs = 2000;
-constexpr uint64_t kIdleD0Ms = 300000, kContentsTail = 1 << 20;
+constexpr uint64_t kIdleD0Ms = 300000, kContentsTail = 1 << 20, kAdbOpenMs = 5000;
 constexpr size_t kEbrMax = 64;
 constexpr int kTries = 2;
 const char* const kWriteOrder[] = {"tee1", "tee2", "bootimg", "android"};
 const char* const kTwice[] = {"bootimg", "tee1", "tee2"};
+const char* const kA30Capacity = "/sys/class/power_supply/battery/capacity";
 const char* const kSetFiles[] = {"android.windows", "backup.sha256", "before.sha256"};
 constexpr const char* kWindowed = "android";
 constexpr const char* kWindows = "android.windows";
@@ -1262,7 +1263,7 @@ bool Flow::a30_first_set(Step& w)
     return false;
 }
 
-bool Flow::a30_pre(Step& w)
+bool Flow::a30_pre(const Seen& s, Step& w)
 {
     if (!io_.awake_why.empty()) {
         w = told(Outcome::Stopped, "awake", fill(kA30Awake, {io_.awake_why}), state_name());
@@ -1319,7 +1320,16 @@ bool Flow::a30_pre(Step& w)
             return false;
         }
     }
-    if (!asked(j_, "battery")) {
+    int pct = asked(j_, "battery") || j_.has("battery") ? -1 : a30_battery(s);
+    if (pct >= 0) {
+        if (!battery_ok(pct, std::string(kA30Capacity) + ": " + std::to_string(pct), w))
+            return false;
+        if (!j_.add("battery", std::to_string(pct) + " " + unix_text())) {
+            w = journal_failed();
+            return false;
+        }
+    }
+    if (!asked(j_, "battery") && !j_.has("battery")) {
         if (!io_.ui.ask(Ask::Battery,
                         fill(a30_tie_.cut ? kA30BatteryDark : kA30BatteryAsk, {std::to_string(kBatteryMin)}))) {
             w = told(Outcome::Stopped, "battery", kA30Charge, state_name());
@@ -1342,6 +1352,31 @@ bool Flow::a30_pre(Step& w)
     }
     a30_ready_ = true;
     return true;
+}
+
+int Flow::a30_battery(const Seen& s)
+{
+    UnitKind k = s.kind;
+    bool fune = k == UnitKind::A30Funeos || k == UnitKind::A40Funeos || k == UnitKind::A50Funeos;
+    if (!fune || !s.dev.iface(0xff, 0x42, 0x01)) {
+        io_.log.line(std::string("a30 battery not read: ") +
+                     (fune ? "funeOS with USB debugging off" : k == UnitKind::None ? "no player" : unit_kind_name(k)) +
+                     "; the battery is asked");
+        return -1;
+    }
+    Adb a(usb_, io_.clock, io_.log);
+    std::string out, got;
+    int rc = -1;
+    bool up = a.open(s.dev) == UsbError::Ok && a.connect(nullptr, kAdbOpenMs) == AdbState::Connected;
+    bool ran = up && sh(a, std::string("cat ") + kA30Capacity, out, rc) && rc == 0;
+    std::string why = up ? "exit " + std::to_string(rc) : "no USB debugging session (" + a.error() + ")";
+    a.close();
+    std::vector<std::string> lines = lines_of(out);
+    got = lines.empty() ? "" : trimmed(lines[0]);
+    int pct = ran ? battery_level(got) : -1;
+    io_.log.line(std::string("a30 battery ") + kA30Capacity + ": " + (ran ? got : why) +
+                 (pct < 0 ? "; the battery is asked" : ""));
+    return pct;
 }
 
 Flow::Step Flow::a30_boot(const Seen& s)
@@ -1435,7 +1470,7 @@ Flow::Step Flow::a30_step(const Seen& s)
     bool asked = kind_.empty() || !a30_ready_ || (io_.mtk_inf && a30_inf_.empty());
     if (kind_.empty() && !a30_open(w))
         return w;
-    if (!a30_ready_ && !a30_pre(w))
+    if (!a30_ready_ && !a30_pre(s, w))
         return w;
     Mtk m(usb_, io_.clock, io_.log);
     if (!a30_driver(w))
@@ -2277,7 +2312,7 @@ bool Flow::a30_confirmed(Step& w)
     if (kind_ == "a30-restore" && other_set_)
         want.push_back("other_set");
     for (const std::string& a : want) {
-        if (asked(pending_, a))
+        if (asked(pending_, a) || (a == "battery" && pending_.has("battery")))
             continue;
         io_.log.line("this run's journal holds no asked " + a + " line");
         w = told(Outcome::Stopped, "unconfirmed",

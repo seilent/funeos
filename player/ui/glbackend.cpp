@@ -3816,6 +3816,13 @@ bool GlBackend::land_skip(Presenter& p, Land& land)
     Run& run = run_;
     if (p_ != &p || !run.run || !run.post || run.path != GpuPath::Gpu)
         return false;
+    if (run.land && !run.post_stale && !run.end_posted) {
+        due_ = false;
+        owed_ = {};
+        run.post = 0;
+        land = Land::Whole;
+        return false;
+    }
     GpuLand l = run.land && !run.post_stale ? p.gpu_land(run.post) : GpuLand::Gone;
     due_ = l == GpuLand::Wait;
     if (due_)
@@ -3827,7 +3834,7 @@ bool GlBackend::land_skip(Presenter& p, Land& land)
         paths_.paint++;
         return false;
     }
-    land = run.end_posted ? Land::End : Land::Whole;
+    land = Land::End;
     return true;
 }
 

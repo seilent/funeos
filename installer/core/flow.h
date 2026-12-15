@@ -385,7 +385,8 @@ private:
     FlowResult dx_end(FlowResult r);
     bool a30_open(Step& w);
     bool a30_pre(const Seen& s, Step& w);
-    int a30_battery(const Seen& s);
+    int a30_battery(const Seen& s, std::string& cid);
+    bool a30_level_tie(const std::string& cid, Step& w);
     bool a30_first_set(Step& w);
     Step a30_boot(const Seen& s);
     bool a30_expect(const std::string& cid, Step& w);

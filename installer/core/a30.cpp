@@ -55,6 +55,7 @@ constexpr int kTries = 2;
 const char* const kWriteOrder[] = {"tee1", "tee2", "bootimg", "android"};
 const char* const kTwice[] = {"bootimg", "tee1", "tee2"};
 const char* const kA30Capacity = "/sys/class/power_supply/battery/capacity";
+const char* const kA30EmmcCid = "/sys/block/mmcblk0/device/cid";
 const char* const kSetFiles[] = {"android.windows", "backup.sha256", "before.sha256"};
 constexpr const char* kWindowed = "android";
 constexpr const char* kWindows = "android.windows";
@@ -1322,8 +1323,9 @@ bool Flow::a30_pre(const Seen& s, Step& w)
     }
     std::string last = head_word(j_.get("battery"));
     bool charged = asked(j_, "battery") || battery_level(last) >= kBatteryMin;
-    int pct = charged ? -1 : a30_battery(s);
-    if (pct >= 0 && !j_.add("battery", std::to_string(pct) + " " + unix_text())) {
+    std::string read_cid;
+    int pct = charged ? -1 : a30_battery(s, read_cid);
+    if (pct >= 0 && !j_.add("battery", std::to_string(pct) + " " + unix_text() + " " + read_cid)) {
         w = journal_failed();
         return false;
     }
@@ -1365,7 +1367,7 @@ bool Flow::a30_pre(const Seen& s, Step& w)
     return true;
 }
 
-int Flow::a30_battery(const Seen& s)
+int Flow::a30_battery(const Seen& s, std::string& cid)
 {
     UnitKind k = s.kind;
     bool fune = k == UnitKind::A30Funeos || k == UnitKind::A40Funeos || k == UnitKind::A50Funeos;
@@ -1382,14 +1384,18 @@ int Flow::a30_battery(const Seen& s)
     std::string out, got;
     int rc = -1;
     bool up = a.open(s.dev) == UsbError::Ok && a.connect(nullptr, kAdbOpenMs) == AdbState::Connected;
-    bool ran = up && sh(a, std::string("cat ") + kA30Capacity, out, rc) && rc == 0;
+    std::string cmd = std::string("cat ") + kA30Capacity + "; cat " + kA30EmmcCid + " 2>/dev/null || echo unread";
+    bool ran = up && sh(a, cmd, out, rc) && rc == 0;
     std::string why = up ? "exit " + std::to_string(rc) : "no USB debugging session (" + a.error() + ")";
     a.close();
     std::vector<std::string> lines = lines_of(out);
     got = lines.empty() ? "" : trimmed(lines[0]);
+    cid = lines.size() > 1 ? lower(trimmed(lines[1])) : "unread";
+    if (cid.empty() || cid.find(' ') != std::string::npos)
+        cid = "unread";
     int pct = ran ? battery_level(got) : -1;
-    io_.log.line(std::string("a30 battery ") + kA30Capacity + ": " + (ran ? got : why) +
-                 (pct < 0 ? "; no level read" : ""));
+    io_.log.line(std::string("a30 battery ") + kA30Capacity + ": " + (ran ? got : why) + ", " + kA30EmmcCid + ": " +
+                 cid + (pct < 0 ? "; no level read" : ""));
     a30_battery_said_.clear();
     return pct;
 }
@@ -1502,8 +1508,8 @@ Flow::Step Flow::a30_step(const Seen& s)
     if (cid.empty())
         io_.log.line("a30 emmc cid " + hex(m.emmc().cid, kCidLen) + ", sync emmc cid " +
                      hex(m.emmc().result_ids, sizeof m.emmc().result_ids));
-    bool begun = !cid.empty() && a30_expect(cid, w) && a30_name(m, cid, key, w) && bind(key, w) && a30_folder(w) &&
-                 begin(s, "", w);
+    bool begun = !cid.empty() && a30_expect(cid, w) && a30_level_tie(cid, w) && a30_name(m, cid, key, w) &&
+                 bind(key, w) && a30_folder(w) && begin(s, "", w);
     bool ran = begun && j_.add("run", run_id_ + " " + unix_text());
     if (ran) {
         note(kA30LetGo);
@@ -1563,6 +1569,26 @@ bool Flow::a30_expect(const std::string& cid, Step& w)
     }
     w = told(Outcome::Stopped, "other_unit", kA30OtherUnit, state_name());
     return false;
+}
+
+bool Flow::a30_level_tie(const std::string& cid, Step& w)
+{
+    std::istringstream line(j_.get("battery"));
+    std::string pct, at, read;
+    line >> pct >> at >> read;
+    if (asked(j_, "battery") || pct.empty() || read == cid)
+        return true;
+    io_.log.line("a30 battery: the level read came from the player with eMMC CID " + (read.empty() ? "unread" : read) +
+                 ", not this one; the battery is asked");
+    if (!io_.ui.ask(Ask::Battery, fill(kA30BatteryAsk, {std::to_string(kBatteryMin)}))) {
+        w = told(Outcome::Stopped, "battery", kA30Charge, state_name());
+        return false;
+    }
+    if (!j_.add("asked", "battery")) {
+        w = journal_failed();
+        return false;
+    }
+    return true;
 }
 
 bool Flow::a30_name(Mtk& m, const std::string& cid, std::string& key, Step& w)
@@ -2327,9 +2353,12 @@ bool Flow::a30_confirmed(Step& w)
         want.push_back("restore");
     if (kind_ == "a30-restore" && other_set_)
         want.push_back("other_set");
+    std::istringstream level(pending_.get("battery"));
+    std::string pct, at, read;
+    level >> pct >> at >> read;
+    bool read_ok = battery_level(pct) >= kBatteryMin && !read.empty() && read == key_cid(key_);
     for (const std::string& a : want) {
-        if (asked(pending_, a) ||
-            (a == "battery" && battery_level(head_word(pending_.get("battery"))) >= kBatteryMin))
+        if (asked(pending_, a) || (a == "battery" && read_ok))
             continue;
         io_.log.line("this run's journal holds no asked " + a + " line");
         w = told(Outcome::Stopped, "unconfirmed",

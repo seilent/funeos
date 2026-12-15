@@ -24,7 +24,7 @@ region() {
     set -- $(dd if="$r/dev/icx_nvp/012" bs=8 count=1 2> /dev/null | od -An -tx1)
     [ $# = 8 ] || return 1
     case $4$3$2$1 in
-        00000103 | 00000203) t=/system/usr/share/audio_dac/ov_1290_cew.tbl ;;
+        00000103) t=/system/usr/share/audio_dac/ov_1290_cew.tbl ;;
     esac
     mkdir -p "$r/run/funeos-codec" && ln -sf "$t" "$r/run/funeos-codec/ov.tbl" ||
         { say "no /run/funeos-codec/ov.tbl link to $t made, no codec table linked"; return 0; }

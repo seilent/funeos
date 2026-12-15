@@ -328,9 +328,12 @@ std::string table_check(const ModelTable& t)
     if (t.classes.empty())
         return "no class rows";
     for (size_t i = 0; i < t.classes.size(); i++)
-        for (size_t j = 0; j < i; j++)
+        for (size_t j = 0; j < i; j++) {
+            if (t.classes[i].name == t.classes[j].name)
+                return "class " + t.classes[i].name + " comes twice";
             if (t.classes[i].lo < t.classes[j].hi && t.classes[j].lo < t.classes[i].hi)
                 return "class " + t.classes[i].name + " overlaps the band of class " + t.classes[j].name;
+        }
     for (const SizeClass& c : t.classes) {
         uint64_t data = c.reserved + 2 * c.fat;
         if (c.reserved < 4 || !c.cluster || c.cluster > 0xff || c.length != (data + c.cluster) * kSector ||
@@ -1410,7 +1413,7 @@ Flow::Step Flow::a30_boot(const Seen& s)
     for (const SizeClass& x : t.classes)
         low = std::min(low, x.sectors);
     if (c && j_.flow() == "a30-install")
-        bound += kFormatS2Ms * c->sectors / low;
+        bound += kFormatS2Ms * (a30_span_ ? a30_span_ / kSector : c->sectors) / low;
     bool sony = j_.flow() == "a30-restore", mine = false;
     if (const UptBoard* set = sony_board(a30_set_)) {
         UnitKind own = sony_unit(*set, sony);
@@ -1845,9 +1848,10 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
     const LayoutRow& contents =
         *std::find_if(own->layout.begin(), own->layout.end(), [](const LayoutRow& x) { return !x.sized; });
     auto p29 = std::find_if(c.entries.begin(), c.entries.end(), [&](const Entry& x) { return x.pn == contents.pn; });
-    uint64_t span = p29 == c.entries.end()                 ? 0
-                    : p29->start + p29->size <= em.ua_size ? p29->size
-                                                           : em.ua_size - std::min(em.ua_size, p29->start + kP29Reserve);
+    uint64_t span = 0;
+    if (p29 != c.entries.end())
+        span = p29->start + p29->size <= em.ua_size ? p29->size
+                                                    : em.ua_size - std::min(em.ua_size, p29->start + kP29Reserve);
     uint64_t fat = band->sectors * kSector;
     if (span < fat)
         return refuse("layout", {"differ " + own->name + " contents"}, kA30NotModel);

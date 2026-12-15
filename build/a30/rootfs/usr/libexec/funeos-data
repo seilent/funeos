@@ -109,7 +109,7 @@ unmount_own() {
 }
 
 target() {
-    local n u z p
+    local n u z s p
     n=$(readlink -f "$dev")
     n=${n##*/}
     u=$(readlink -f "$sony")
@@ -124,7 +124,8 @@ target() {
         return 1
     fi
     read -r z 2> /dev/null < "$r/sys/class/block/$n/size"
-    awk -v n="$n" -v z="$z" 'function h(x,  i, v) {
+    read -r s 2> /dev/null < "$r/sys/class/block/$n/start"
+    awk -v n="$n" -v z="$z" -v s="$s" 'function h(x,  i, v) {
             x = tolower(x)
             sub(/^0x/, "", x)
             v = 0
@@ -138,11 +139,11 @@ target() {
             sub(/.*\//, "", p)
             d = h($2)
             k = z * 512
-            if (p == n && z != "" && k > 0 && k <= d && d - k <= 1048576)
+            if (p == n && z != "" && k > 0 && k <= d && s != "" && h($3) == s * 512)
                 ok = 1
         }
         END { exit !(ok && c == 1) }' "$r/proc/dumchar_info" 2> /dev/null && return 0
-    say "$n of ${z:-unread} sectors is not the contents partition of /proc/dumchar_info"
+    say "$n of ${z:-unread} sectors at ${s:-unread} is not the contents partition of /proc/dumchar_info"
     return 1
 }
 

@@ -448,9 +448,9 @@ linux_build() {
     needed=$(readelf -d "$bin" 2> /dev/null | grep -c NEEDED || true)
     echo "installer: linux $bin $size bytes, $needed NEEDED, $(file -b "$bin")"
     ((needed == 0)) || { echo "installer: $bin has NEEDED entries" >&2; return 1; }
-    ((size < 3312 * 1024)) || {
-        echo "installer: $bin is $size bytes, want under 3312 KiB (3378104 bytes with the nw-a series start, 13384" \
-            "of margin)" >&2
+    ((size < 3328 * 1024)) || {
+        echo "installer: $bin is $size bytes, want under 3328 KiB (3394488 bytes with the shared container reader," \
+            "13384 of margin)" >&2
         return 1
     }
     trust_check "$bin"

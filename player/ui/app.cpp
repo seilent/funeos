@@ -22150,6 +22150,37 @@ void App::search_back_clear()
         search_clear_ = true;
 }
 
+bool App::search_exit_due() const
+{
+    size_t n = stack_.size();
+    return phase_ == Phase::Page && over_ == Over::None && n >= 2 && top() == PageId::SearchHits &&
+           stack_[n - 2].id == PageId::Search;
+}
+
+PageId App::header_under() const
+{
+    size_t n = stack_.size();
+    return search_exit_due() && n >= 3 ? stack_[n - 3].id : stack_[n - 2].id;
+}
+
+bool App::search_exit(int64_t now)
+{
+    if (!search_exit_due())
+        return false;
+    if (hub_at(top()).up(now))
+        return true;
+    search_clear_ = true;
+    search_land_ = false;
+    if (stack_.size() >= 3) {
+        pd_page(header_under(), now);
+        return true;
+    }
+    page_leave(PageId::Search, now);
+    stack_erase(0, 1);
+    pop_page(now);
+    return true;
+}
+
 void App::search_arm_clear()
 {
     search_clear_ = search_kbd_ = true;
@@ -24427,7 +24458,7 @@ void App::press_event(const Event& e)
             press_clear();
         if constexpr (board::kGlyphsAhead)
             if (phase_ == Phase::Page && stack_.size() > 1 && header_word(e.x, e.y)) {
-                PageId under = stack_[stack_.size() - 2].id;
+                PageId under = header_under();
                 chrome_warm(under);
                 if (hub_page(under)) {
                     std::vector<WarmText> l;
@@ -25589,7 +25620,8 @@ void App::handle(Event e, int64_t now)
     if (phase_ == Phase::Page && hub_page(top())) {
         switch (hub_at(top()).event(e, now)) {
         case Hub::Act::Back:
-            back(now);
+            if (!search_exit(now))
+                back(now);
             break;
         case Hub::Act::Jump:
             open_jump(now);

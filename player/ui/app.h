@@ -2328,6 +2328,9 @@ private:
     void search_tick(int64_t now);
     void search_words();
     void search_back_clear();
+    bool search_exit_due() const;
+    PageId header_under() const;
+    bool search_exit(int64_t now);
     void search_arm_clear();
     bool search_clear_due() const;
     bool hits_drop_due() const;

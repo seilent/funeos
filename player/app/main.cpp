@@ -9025,7 +9025,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                     tap(at, hx, hy);
                     end = at + num(1, 0);
                 } else if (how == "cleared") {
-                    tap(at, hx, hy);
+                    key(at, Ev::KnobDouble);
                     if (sub == "cancel") {
                         flick(at + 1600, Keyboard::Cancel, KbDir::Tap, true);
                         acts.push_back({at + 1610, [&app, &broken](int) {

@@ -332,15 +332,15 @@ constexpr const char* kRecoveryNames[] = {""};
 constexpr bool kRecoveryCardRw = false;
 constexpr std::array<const char*, 2> kRecNames{"bootimg", "android"};
 constexpr const char* kUpdateProduct = "";
-#if defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
-constexpr bool kPlayerPkg = false;
-constexpr const char* kPlayerFile = "";
-constexpr bool kPlayerKeepData = false;
-#else
 constexpr bool kPlayerPkg = true;
+#if defined(FD_BOARD_A50)
+constexpr const char* kPlayerFile = "a50-player.fnpl";
+#elif defined(FD_BOARD_A40)
+constexpr const char* kPlayerFile = "a40-player.fnpl";
+#else
 constexpr const char* kPlayerFile = "a30-player.fnpl";
-constexpr bool kPlayerKeepData = true;
 #endif
+constexpr bool kPlayerKeepData = true;
 #if defined(FD_BOARD_A50)
 constexpr const char* kDeviceName = "fune a50";
 #elif defined(FD_BOARD_A40)

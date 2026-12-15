@@ -17,7 +17,7 @@ system/etc/firmware/WIFI_RAM_CODE_8590 a50-1.02:system/etc/firmware/WIFI_RAM_COD
 etc/MT6625L_SingleSKU_000.dat a50-1.02:system/etc/MT6625L_SingleSKU_000.dat eb5725d228f193374dc2201e36dbadc104562bcf13a8b746949a57f31ec46cc2 a30
 system/usr/share/audio_dac/ov_1291.tbl a50-1.02:system/usr/share/audio_dac/ov_1291.tbl 3000a4edb25f30f54f2e6e930db507fb984faea3d08dd4c39580da73512ea890
 system/usr/share/audio_dac/tc_1291.tbl a50-1.02:system/usr/share/audio_dac/tc_1291.tbl 3dfd8d0c30624b2cb9be81699c4fbe717fb2454ea8f7b83839a411ce90971ff7
-system/usr/share/audio_dac/ov_1291_cew.tbl a50-1.02:system/usr/share/audio_dac/ov_1291_cew.tbl b298b76752a2bc194bb13fa37953e493c1647bfc00451b387a7490711df530c5 a50
+system/usr/share/audio_dac/ov_1291_cew.tbl a50-1.02:system/usr/share/audio_dac/ov_1291_cew.tbl b298b76752a2bc194bb13fa37953e493c1647bfc00451b387a7490711df530c5
 lib/modules/mtk_wmt_detect.ko zx300-2.02:system/lib/modules/mtk_wmt_detect.ko e421f51f7d1b6720588bcffbdc6467acd4f7e484ab86beb14ae6424396771d9e a30
 lib/modules/mtk_stp_wmt_soc.ko zx300-2.02:system/lib/modules/mtk_stp_wmt_soc.ko 2f46122c45be822036697a4ee777c548dd572b60739b88f9356284692ba7634c a30
 lib/modules/mtk_stp_bt_soc.ko zx300-2.02:system/lib/modules/mtk_stp_bt_soc.ko a932c99d9ee3723823e924379c27ce565eb423de2e95d5f908cbfefab7dd572d a30

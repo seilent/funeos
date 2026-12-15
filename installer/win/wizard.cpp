@@ -1457,6 +1457,7 @@ bool shot_state(const std::string& name)
         {"allow", Page::Prepare, Gate::Allow, gate_text(Gate::Allow, {"1F:2E:3D"}), ""},
         {"android-setup", Page::Prepare, Gate::AndroidSetup, gate_text(Gate::AndroidSetup), ""},
         {"to-recovery", Page::Connect, Gate::ToRecovery, gate_text(Gate::ToRecovery), ""},
+        {"to-fastboot", Page::Restoring, Gate::ToFastboot, gate_text(Gate::ToFastboot), ""},
         {"checks", Page::Checks, Gate::Space, gate_text(Gate::Space, {"6.0", kShotFolder, "2.1", kOtherFolder}), ""},
         {"choices", Page::Choices, Gate::None, model_note("icx1293_001") + "\n" + kOneCopyReplaced, ""},
         {"erase", Page::Erase, Gate::None,

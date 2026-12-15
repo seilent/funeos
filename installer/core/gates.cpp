@@ -41,8 +41,8 @@ const Row kRows[] = {
     {Gate::RecMenu, "G_RECMENU",
      "The player shows the funeOS recovery menu. Choose BOOT FUNEOS (volume keys to move, power key to choose)."},
     {Gate::ToFastboot, "G_TO_FASTBOOT",
-     "If the player is on, turn it off. Then hold Volume down and press the power key until the funeOS recovery menu "
-     "shows, and choose REBOOT TO FASTBOOT."},
+     "Turn the player on if it is off. Hold the power key and choose REBOOT, then FASTBOOT. With POWER MENU off, "
+     "choose Settings > power > REBOOT, then FASTBOOT. In the recovery menu, choose REBOOT TO FASTBOOT."},
     {Gate::ToRecovery, "G_TO_RECOVERY",
      "Hold the player's power key and choose REBOOT, then RECOVERY. With POWER MENU off, choose Settings > power > "
      "REBOOT, then RECOVERY. REBOOT is hidden during USB storage or a card format. This page moves on by itself."},

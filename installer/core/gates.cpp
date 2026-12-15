@@ -243,7 +243,7 @@ const char* const kA30BackupFuneos =
 const char* const kA30CidTwice = "The player's two copies of its eMMC CID do not match.";
 const char* const kA30OtherUnit =
     "The player in download mode is not the one the installer started with. Run the installer again.";
-const char* const kA30NoBackupHere = "No backup of this player's Sony firmware is on this computer. {0}.";
+const char* const kA30NoBackupHere = "No record of a backup of this player was found. {0}.";
 const char* const kA30NotModel =
     kA40Ships ? "This player is not an NW-A30, NW-A40 or NW-A50 series player, the models this installer supports."
               : "This player is not an NW-A30 or an NW-A50 series player, the models this installer supports.";

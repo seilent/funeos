@@ -35014,6 +35014,17 @@ bool App::gpu_word_put(Presenter&, int set, int k, uint32_t keep, int64_t& budge
     return l.rows >= l.t.h || backend_.upload(role, l, budget);
 }
 
+void App::word_unbind(const WordSet& w)
+{
+    for (GpuLayer& l : gpu_mv_)
+        for (const WordSet::Raster& r : w.r)
+            for (const MipView* v : {&r.layer.l0, &r.layer.l1})
+                if ((v->v || v->m) && l.v.v == v->v && l.v.m == v->m) {
+                    l.painted = false;
+                    l.v = MipView{};
+                }
+}
+
 void App::gpu_rest_words(Presenter& p, int64_t& budget)
 {
     int want[2] = {-1, -1}, n = 0;
@@ -36473,6 +36484,7 @@ void App::words_tick()
 
 void App::word_drop(const WordSet& w)
 {
+    word_unbind(w);
     if (!w.ready)
         for (const WordSet::Raster& r : w.r)
             for (const WordSet::Glyph& g : r.g)

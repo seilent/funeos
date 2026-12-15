@@ -10,6 +10,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "../core/gesture.h"
@@ -5051,6 +5052,7 @@ private:
         Raster r[2];
         std::shared_ptr<Job> job;
     };
+    static_assert(std::is_nothrow_move_constructible_v<WordSet>, "words_ growth keeps every set's rasters in place");
     static void word_compose(WordSet::Raster* r);
     static int word_raster(const WordSet& w, fx s, fx x);
     fx word_x(int g, int64_t t, fx s) const;
@@ -5059,6 +5061,9 @@ private:
     Rect word_cut(int g, const WordSet& w, int k, int level) const;
     bool word_next(int g, const WordSet& w, int& k, int& level) const;
     bool gpu_word_put(Presenter& p, int set, int k, uint32_t keep, int64_t& budget);
+    void word_unbind(const WordSet& w);
+#else
+    void word_unbind(const WordSet&) {}
 #endif
     void word_drop(const WordSet& w);
     struct MoveCtx {

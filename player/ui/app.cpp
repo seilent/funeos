@@ -37328,9 +37328,15 @@ bool App::word_build(WordSet& w, bool now)
                 fonts_.drop_direct(g.face, r.px, (int)g.gid);
                 g.r = fonts_.direct(g.face, r.px, (int)g.gid);
                 g.got = true;
+            } else if (w.rest && !g.asked && &r == &w.r[0] && fonts_.take_plain(g.face, r.px, (int)g.gid, g.r)) {
+                g.got = true;
+            } else if (w.rest && !w.hold && !g.asked && &r == &w.r[0] &&
+                       fonts_.plain_queued(g.face, r.px, (int)g.gid)) {
+                all = false;
             } else {
                 fonts_.ask_direct(g.face, r.px, (int)g.gid, 0,
                                   (w.resident || w.rest) && !w.hold ? Need::Predicted : Need::Hold);
+                g.asked = true;
                 all = false;
             }
         }

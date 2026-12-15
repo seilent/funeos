@@ -268,6 +268,8 @@ public:
     void ask_direct(int face, int px, int gid, int angle = 0, Need n = Need::Predicted, int phase = 0);
     Fetch ahead_fetch(int face, int px, int gid, int angle, int phase, GlyphRaster& out, bool paid = false);
     bool take_direct(int face, int px, int gid, GlyphRaster& out, int angle = 0, int phase = 0);
+    bool take_plain(int face, int px, int gid, GlyphRaster& out);
+    bool plain_queued(int face, int px, int gid) const;
     bool direct_landed(int face, int px, int gid, int angle, int phase, size_t& bytes) const;
     bool direct_waiting(const std::vector<uint64_t>& keys) const;
     static uint64_t direct_id(int face, int px, int gid, int angle, int phase);

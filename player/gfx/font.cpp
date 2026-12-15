@@ -1336,6 +1336,35 @@ bool Fonts::take_direct(int fi, int px, int gid, GlyphRaster& out, int angle, in
     return take_in(key, angle, out);
 }
 
+bool Fonts::take_plain(int fi, int px, int gid, GlyphRaster& out)
+{
+    if (!th_.joinable())
+        return false;
+    auto it = plain_.map.find(key_of(0, fi, px, gid));
+    if (it == plain_.map.end())
+        return false;
+    const Glyph& g = it->second;
+    out = {g.w, g.h, g.xoff, g.yoff, g.rot, false};
+    return true;
+}
+
+bool Fonts::plain_queued(int fi, int px, int gid) const
+{
+    if (!th_.joinable())
+        return false;
+    uint64_t key = key_of(0, fi, px, gid);
+    std::lock_guard<std::mutex> lk(mu_);
+    if (busy_on_ && busy_.key == key)
+        return true;
+    for (const Done& d : done_)
+        if (d.job.key == key)
+            return true;
+    for (const Job& j : jobs_)
+        if (j.key == key)
+            return true;
+    return false;
+}
+
 void Fonts::drop_direct(int fi, int px, int gid, int angle, int phase)
 {
     if (!th_.joinable())

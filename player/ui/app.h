@@ -5241,7 +5241,7 @@ private:
             uint16_t face = 0;
             uint32_t gid = 0;
             int x = 0, y = 0;
-            bool got = false;
+            bool got = false, asked = false;
             GlyphRaster r;
         };
         struct Raster {

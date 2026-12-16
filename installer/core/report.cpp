@@ -219,6 +219,40 @@ std::string saved_line(const ReportIn& in, const std::string& path, const std::s
     return "saved log: " + scrubbed_name(what, scrub_of(in, ""));
 }
 
+std::string write_player_logs(const ReportIn& in, const std::vector<std::pair<std::string, std::string>>& files,
+                              const std::string& dir, std::string& why)
+{
+    std::string name = "funeOS player logs ", out;
+    put(name, {utc_stamp(in.at), ".txt"});
+    Scrub s = scrub_of(in, "");
+    put(out, {scrub_clean(tool_banner(in.version)), "\ntime ", utc_text(in.at), "\nplayer ", scrubbed(in.serial, s),
+              "\n"});
+    for (const auto& f : files)
+        put(out, {"\n[", f.first, "]\n", player_log_text(in, f.second)});
+    std::string path = path_join(dir, name);
+    if (dir.empty() || !write_file(path, out, true)) {
+        why = "The logs did not save (";
+        put(why, {dir.empty() ? "its folder did not read" : path, dir.empty() ? "" : " did not write", ")."});
+        return "";
+    }
+    return path;
+}
+
+std::string player_log_text(const ReportIn& in, const std::string& text)
+{
+    Scrub s = scrub_of(in, "");
+    std::string out;
+    for (const std::string& l : lines_of(text))
+        put(out, {logmask(scrubbed(l, s)), "\n"});
+    return out;
+}
+
+std::string player_logs_line(const ReportIn& in, const std::string& path, const std::string& why)
+{
+    std::string what = path.empty() ? why : path.substr(path.find_last_of("\\/") + 1);
+    return "saved player logs: " + scrubbed_name(what, scrub_of(in, ""));
+}
+
 ReportIn newest_log(const std::string& data, const std::string& version, size_t max_lines, Journal& j)
 {
     ReportIn in;

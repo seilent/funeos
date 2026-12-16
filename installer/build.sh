@@ -281,6 +281,29 @@ boards_inc() {
     fi
 }
 
+logmask_inc() {
+    local out=$1 src=$repo/build/rootfs/usr/libexec/funeos-logmask.sed l n=0 bad=
+    while IFS= read -r l || [[ -n $l ]]; do
+        n=$((n + 1))
+        if [[ $l != s/* || $l == *')mask"'* || $l == *[[:cntrl:]]* ]]; then
+            bad="line $n is no s/PATTERN/REPLACEMENT/FLAGS rule the installer reads"
+            break
+        fi
+        printf 'FD_LOGMASK(%d, R"mask(%s)mask")\n' "$n" "$l"
+    done < "$src" > "$out.$$"
+    [[ -n $bad ]] || ((n > 0)) || bad="it holds no rule"
+    if [[ -n $bad ]]; then
+        rm -f "$out.$$"
+        echo "installer: build/rootfs/usr/libexec/funeos-logmask.sed: $bad" >&2
+        return 1
+    fi
+    if cmp -s "$out.$$" "$out"; then
+        rm -f "$out.$$"
+    else
+        mv "$out.$$" "$out"
+    fi
+}
+
 gen() {
     local dir=$1 all=1
     mkdir -p "$dir/gen"
@@ -304,6 +327,7 @@ gen() {
     fi
     dx160_inc "$dir/gen/dx160.inc"
     da_inc "$dir/gen/da.inc"
+    logmask_inc "$dir/gen/logmask.inc"
 }
 
 libusb() {

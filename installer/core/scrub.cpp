@@ -1,7 +1,9 @@
 #include "scrub.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <string_view>
@@ -364,6 +366,266 @@ std::string scrubbed_name(const std::string& name, const Scrub& s)
                 next = at + 6;
             }
         }
+    return l;
+}
+
+namespace {
+
+constexpr size_t kMaskNodes = 96, kNoPos = std::string_view::npos;
+
+struct MaskNode {
+    char kind = 0, c = 0;
+    uint16_t from = 0, to = 0, min = 1, max = 1;
+    uint8_t group = 0;
+    bool neg = false;
+};
+
+struct MaskRule {
+    std::string_view pat, rep;
+    std::array<MaskNode, kMaskNodes> nodes{};
+    size_t n = 0;
+    uint8_t groups = 0;
+    bool global = false, ok = false;
+};
+
+constexpr size_t rule_part(std::string_view l, size_t at)
+{
+    while (at < l.size() && l[at] != '/')
+        at += l[at] == '\\' ? 2 : 1;
+    return at < l.size() ? at : kNoPos;
+}
+
+constexpr size_t rule_count(std::string_view p, size_t& i)
+{
+    size_t j = i + 2, n = 0;
+    while (j < p.size() && p[j] >= '0' && p[j] <= '9' && n < 1000)
+        n = n * 10 + (size_t)(p[j++] - '0');
+    if (j == i + 2 || p.substr(j, 2) != "\\}" || n == 0 || n > 255)
+        return 0;
+    i = j + 2;
+    return n;
+}
+
+constexpr bool rule_add(MaskRule& r, const MaskNode& x)
+{
+    if (r.n == kMaskNodes)
+        return false;
+    r.nodes[r.n++] = x;
+    return true;
+}
+
+constexpr MaskRule mask_rule(std::string_view l)
+{
+    MaskRule r;
+    size_t pe = l.size() > 2 && l[0] == 's' && l[1] == '/' ? rule_part(l, 2) : kNoPos;
+    size_t re = pe == kNoPos ? kNoPos : rule_part(l, pe + 1);
+    if (re == kNoPos || (l.substr(re + 1) != "" && l.substr(re + 1) != "g"))
+        return r;
+    r.pat = l.substr(2, pe - 2);
+    r.rep = l.substr(pe + 1, re - pe - 1);
+    r.global = l.substr(re + 1) == "g";
+    std::string_view p = r.pat;
+    size_t open = kNoPos, i = 0;
+    bool fixed = false;
+    while (i < p.size()) {
+        MaskNode x;
+        char c = p[i];
+        if (p.substr(i, 2) == "\\(") {
+            if (open != kNoPos || r.groups == 9)
+                return r;
+            x.kind = '(';
+            x.group = ++r.groups;
+            open = r.n;
+            if (!rule_add(r, x))
+                return r;
+            i += 2;
+            continue;
+        }
+        if (p.substr(i, 2) == "\\)") {
+            x.kind = ')';
+            x.group = r.groups;
+            if (open == kNoPos || !rule_add(r, x))
+                return r;
+            i += 2;
+            size_t from = open, to = r.n, times = p.substr(i, 2) == "\\{" ? rule_count(p, i) : 1;
+            open = kNoPos;
+            if (times == 0 || (i < p.size() && p[i] == '*'))
+                return r;
+            for (size_t k = 1; k < times; k++)
+                for (size_t j = from; j < to; j++)
+                    if (!rule_add(r, r.nodes[j]))
+                        return r;
+            continue;
+        }
+        if (c == '$') {
+            x.kind = '$';
+            if (i + 1 != p.size() || !rule_add(r, x))
+                return r;
+            i++;
+            continue;
+        }
+        if (c == '[') {
+            size_t j = i + 1;
+            x.neg = j < p.size() && p[j] == '^';
+            j += x.neg ? 1 : 0;
+            x.from = (uint16_t)j;
+            if (j < p.size() && p[j] == ']')
+                return r;
+            while (j < p.size() && p[j] != ']' && p[j] != '[' && p[j] != '\\')
+                j++;
+            if (j == p.size() || p[j] != ']')
+                return r;
+            x.kind = '[';
+            x.to = (uint16_t)j;
+            i = j + 1;
+        } else if (c == '\\') {
+            if (i + 1 >= p.size() || (p[i + 1] != '.' && p[i + 1] != '/'))
+                return r;
+            x.kind = 'c';
+            x.c = p[i + 1];
+            i += 2;
+        } else if (c == '*' || c == '^' || c == ']') {
+            return r;
+        } else {
+            x.kind = c == '.' ? '.' : 'c';
+            x.c = c;
+            i++;
+        }
+        if (i < p.size() && p[i] == '*') {
+            x.min = 0;
+            x.max = 0xffff;
+            i++;
+        } else if (p.substr(i, 2) == "\\{") {
+            size_t n = rule_count(p, i);
+            if (n == 0)
+                return r;
+            x.min = x.max = (uint16_t)n;
+        }
+        fixed = fixed || x.min > 0;
+        if (!rule_add(r, x))
+            return r;
+    }
+    for (size_t k = 0; k < r.rep.size(); k++) {
+        char c = r.rep[k], d = k + 1 < r.rep.size() ? r.rep[k + 1] : 0;
+        if (c == '&' || (c == '\\' && d != '/' && (d < '1' || d > '0' + r.groups)))
+            return r;
+        k += c == '\\' ? 1 : 0;
+    }
+    r.ok = open == kNoPos && fixed;
+    return r;
+}
+
+#define FD_LOGMASK(n, s)                                                                                               \
+    static_assert(mask_rule(s).ok, "build/rootfs/usr/libexec/funeos-logmask.sed line " #n                              \
+                                   " uses a form the installer's log mask does not read");
+#include "logmask.inc"
+#undef FD_LOGMASK
+
+#define FD_LOGMASK(n, s) s,
+constexpr std::string_view kMaskLines[] = {
+#include "logmask.inc"
+};
+#undef FD_LOGMASK
+
+class MaskRun {
+public:
+    MaskRun(const MaskRule& r, std::string_view t) : r_(r), t_(t)
+    {
+        for (size_t g = 0; g < 10; g++)
+            b[g] = e[g] = kNoPos;
+    }
+
+    bool run(size_t k, size_t at, size_t& end)
+    {
+        if (k == r_.n) {
+            end = at;
+            return true;
+        }
+        const MaskNode& x = r_.nodes[k];
+        if (x.kind == '(' || x.kind == ')') {
+            size_t& slot = x.kind == '(' ? b[x.group] : e[x.group];
+            size_t old = slot;
+            slot = at;
+            if (run(k + 1, at, end))
+                return true;
+            slot = old;
+            return false;
+        }
+        if (x.kind == '$')
+            return at == t_.size() && run(k + 1, at, end);
+        size_t most = 0;
+        while (most < x.max && at + most < t_.size() && one(x, t_[at + most]))
+            most++;
+        for (size_t c = most + 1; c-- > x.min;)
+            if (run(k + 1, at + c, end))
+                return true;
+        return false;
+    }
+
+    size_t b[10], e[10];
+
+private:
+    bool one(const MaskNode& x, char c) const
+    {
+        if (x.kind != '[')
+            return x.kind == '.' || c == x.c;
+        bool in = false;
+        for (size_t k = x.from; k < x.to; k++) {
+            bool range = k + 2 < x.to && r_.pat[k + 1] == '-';
+            in = in || (range ? c >= r_.pat[k] && c <= r_.pat[k + 2] : c == r_.pat[k]);
+            k += range ? 2 : 0;
+        }
+        return in != x.neg;
+    }
+
+    const MaskRule& r_;
+    std::string_view t_;
+};
+
+std::string mask_apply(const MaskRule& r, const std::string& line)
+{
+    std::string out;
+    size_t at = 0;
+    for (size_t s = 0; s < line.size(); s++) {
+        MaskRun m(r, line);
+        size_t end = 0;
+        if (!m.run(0, s, end))
+            continue;
+        out.append(line, at, s - at);
+        for (size_t k = 0; k < r.rep.size(); k++) {
+            char c = r.rep[k];
+            if (c != '\\') {
+                out += c;
+                continue;
+            }
+            char d = r.rep[++k];
+            size_t g = (size_t)(d - '0');
+            if (d == '/')
+                out += d;
+            else if (m.b[g] != kNoPos && m.e[g] != kNoPos && m.e[g] >= m.b[g])
+                out.append(line, m.b[g], m.e[g] - m.b[g]);
+        }
+        at = end;
+        if (!r.global)
+            break;
+        s = end - 1;
+    }
+    return out.append(line, at, std::string::npos);
+}
+
+}
+
+std::string logmask(const std::string& line)
+{
+    static const std::vector<MaskRule> rules = [] {
+        std::vector<MaskRule> v;
+        for (std::string_view l : kMaskLines)
+            v.push_back(mask_rule(l));
+        return v;
+    }();
+    std::string l = line;
+    for (const MaskRule& r : rules)
+        l = mask_apply(r, l);
     return l;
 }
 

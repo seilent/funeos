@@ -112,6 +112,7 @@ struct FlowIo {
     std::string pick;
     bool a105_bad = false;
     std::string data, folder, gpt_file, dev_boot_stock, a105_why, sony_why[kSonyCount], awake_why, version = "dev";
+    std::string logs_dir;
     std::function<bool(const std::string&, uint64_t&, std::string*)> free;
     A30Fetch fetch_sony[kSonyCount];
     std::function<std::string()> mtk_inf, rk_inf;
@@ -219,6 +220,7 @@ public:
     FlowResult restore(const std::string& how);
     FlowResult backup();
     FlowResult a30_check(const std::string& what);
+    FlowResult logs();
     const std::string& key() const { return key_; }
     const Journal& journal() const { return j_; }
     const std::vector<std::string>& reads() const { return reads_; }
@@ -407,7 +409,8 @@ private:
     bool a30_guard(Mtk& m, Step& w, bool check = false);
     bool a30_kind(Mtk& m, Step& w);
     bool a30_hashes(Mtk& m, std::string& done, Step& w);
-    bool a30_logs(Mtk& m, std::string& done, Step& w);
+    bool a30_logs(Mtk& m, bool out, std::string& done, Step& w);
+    bool a30_log_read(Mtk& m, std::vector<std::pair<std::string, std::string>>& files, bool& stale, Step& w);
     bool a30_read(Mtk& m, uint64_t at, uint64_t n, const std::string& what, std::vector<uint8_t>& out, Step& w);
     Step a30_read_failed(const MtkError& e, const std::string& what, const std::string& area,
                          const std::string& dir = "");

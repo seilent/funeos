@@ -297,10 +297,10 @@ int usage()
         player += (player.empty() ? "" : "|") + p;
 #ifdef _WIN32
     show("usage: funeos-install [--cli] [--release DIR] [--backup DIR] [--gpt FILE] install [--player " + player +
-         "] | backup | restore " + words + " | status | report");
+         "] | backup | restore " + words + " | logs [--player " + player + "] | status | report");
 #else
     show("usage: funeos-install [--release DIR] [--backup DIR] [--gpt FILE] install [--player " + player +
-         "] | backup | restore " + words + " | status | report");
+         "] | backup | restore " + words + " | logs [--player " + player + "] | status | report");
 #endif
     return 2;
 }
@@ -339,8 +339,8 @@ bool known(const std::vector<std::string>& w)
                                  (w[1] == "ibasso" && kDX160Ships));
     if (w[0] == "a30check")
         return w.size() == 2 && (w[1] == "hashes" || w[1] == "logs");
-    return w.size() == 1 && (w[0] == "install" || w[0] == "backup" || w[0] == "status" || w[0] == "report" ||
-                             w[0] == "fbcheck" || w[0] == "dx160check");
+    return w.size() == 1 && (w[0] == "install" || w[0] == "backup" || w[0] == "logs" || w[0] == "status" ||
+                             w[0] == "report" || w[0] == "fbcheck" || w[0] == "dx160check");
 }
 
 struct Args {
@@ -683,10 +683,11 @@ int flow(const std::string& data, const Args& args)
         fflush(stdout);
     };
     catch_stop();
-    std::string pick = install ? args.player : "";
-    if (install && pick.empty())
+    bool picked = install || args.words[0] == "logs";
+    std::string pick = picked ? args.player : "";
+    if (picked && pick.empty())
         pick = ui.pick(shipped_players());
-    if (install && pick.empty()) {
+    if (picked && pick.empty()) {
         log.line("cancelled");
         printf("\n%s: Stopped after the last step.\nNothing on the player was changed.\n",
                outcome_name(Outcome::Cancelled));
@@ -722,6 +723,7 @@ int flow(const std::string& data, const Args& args)
     io.dev_boot_stock = args.dev_boot;
     io.pick = pick;
     io.version = FUNEOS_INSTALL_VERSION;
+    io.logs_dir = current_dir();
     sony_sources(data, rel, env, log, io);
 #ifdef _WIN32
     io.mtk_inf = [] { return driver_store_inf(kMtkInf); };
@@ -731,12 +733,13 @@ int flow(const std::string& data, const Args& args)
     const std::string& word = args.words[0];
     FlowResult r = install              ? f.install()
                    : word == "backup"   ? f.backup()
+                   : word == "logs"     ? f.logs()
                    : word == "a30check" ? f.a30_check(args.words[1])
                                         : f.restore(args.words[1]);
     env.awake.stop();
     printf("\n%s%s%s\n%s\n", outcome_name(r.outcome), r.text.empty() ? "" : ": ", r.text.c_str(), r.state.c_str());
     if (r.outcome == Outcome::Done) {
-        if (word != "a30check")
+        if (word != "a30check" && word != "logs")
             printf("Backup folder: %s\n", f.folder().c_str());
         return 0;
     }
@@ -785,8 +788,8 @@ int run(const std::vector<std::string>& argv, bool wizard)
         return fail("dx160check is for developer builds only");
     if (!args.upt.empty() && (args.words.empty() || args.words[0] != "dx160check"))
         return fail("--upt is for dx160check only");
-    if (!args.player.empty() && (args.words.empty() || args.words[0] != "install"))
-        return fail("--player is for install only");
+    if (!args.player.empty() && (args.words.empty() || (args.words[0] != "install" && args.words[0] != "logs")))
+        return fail("--player is for install and logs only");
     if (!args.player.empty() && player_board(args.player) == Board::Any)
         return usage();
     if (!args.backup.empty()) {

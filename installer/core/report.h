@@ -21,6 +21,10 @@ std::string tool_banner(const std::string& version);
 std::string log_text(const ReportIn& in);
 std::string write_log(const ReportIn& in, const std::string& dir, std::string& why);
 std::string saved_line(const ReportIn& in, const std::string& path, const std::string& why);
+std::string write_player_logs(const ReportIn& in, const std::vector<std::pair<std::string, std::string>>& files,
+                              const std::string& dir, std::string& why);
+std::string player_log_text(const ReportIn& in, const std::string& text);
+std::string player_logs_line(const ReportIn& in, const std::string& path, const std::string& why);
 ReportIn newest_log(const std::string& data, const std::string& version, size_t max_lines, Journal& j);
 std::deque<std::string> unit_log(const std::string& data, const std::string& serial, size_t max_lines);
 

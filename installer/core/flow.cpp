@@ -301,6 +301,17 @@ FlowResult Flow::backup()
     return run();
 }
 
+FlowResult Flow::logs()
+{
+    pick_ = io_.pick;
+    if (player_board(pick_) == Board::A30)
+        return a30_check("export");
+    want_ = "logs";
+    return told(Outcome::Stopped, "logs_board", "Saving logs works only on the Sony NW-A series for now.",
+                state_name())
+        .res;
+}
+
 FlowResult Flow::run()
 {
     run_id_ = random_hex(8);

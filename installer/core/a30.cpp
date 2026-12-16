@@ -992,6 +992,16 @@ struct A30Disk {
 };
 
 constexpr uint64_t kLogMax = 1 << 20;
+constexpr size_t kLogTail = 65536;
+
+std::string log_tail(std::string text)
+{
+    if (text.size() <= kLogTail)
+        return text;
+    text.erase(0, text.size() - kLogTail);
+    size_t nl = text.find('\n');
+    return nl == std::string::npos ? "" : text.substr(nl + 1);
+}
 
 bool a30_disk(void* arg, uint64_t off, uint64_t n, std::vector<uint8_t>& out)
 {
@@ -2916,7 +2926,8 @@ std::string Flow::a30_state() const
 
 FlowResult Flow::a30_check(const std::string& what)
 {
-    want_ = "a30-check";
+    bool out = what == "export";
+    want_ = out ? "logs" : "a30-check";
     run_id_ = random_hex(8);
     for (;;) {
         lost_at_ = usb_.lost;
@@ -2964,13 +2975,13 @@ FlowResult Flow::a30_check(const std::string& what)
             }
             ok = ok && a30_hashes(m, done, w);
         } else if (ok) {
-            ok = a30_logs(m, done, w);
+            ok = a30_logs(m, out, done, w);
         }
         bool cut = w.res.code == "lost", ended = !cut && m.finish().ok();
         m.close();
         FlowResult r = w.res;
         if (ok)
-            r = {Outcome::Done, "a30check", done, "Nothing was written to the player."};
+            r = {Outcome::Done, out ? "logs" : "a30check", done, "Nothing was written to the player."};
         if (!ended && !cut)
             r.text += std::string(" ") + kA30NoEnd;
         else if (ended)
@@ -3010,7 +3021,7 @@ bool Flow::a30_hashes(Mtk& m, std::string& done, Step& w)
     return true;
 }
 
-bool Flow::a30_logs(Mtk& m, std::string& done, Step& w)
+bool Flow::a30_log_read(Mtk& m, std::vector<std::pair<std::string, std::string>>& files, bool& stale, Step& w)
 {
     std::string why;
     const ModelTable& t = model_table(why);
@@ -3020,7 +3031,6 @@ bool Flow::a30_logs(Mtk& m, std::string& done, Step& w)
     A30Disk disk{m, contents.start, MtkError()};
     Ext4 x{a30_disk, &disk, a30_span_};
     wait_line("Reading the player's crash.log and hang.log.");
-    std::vector<std::pair<std::string, std::string>> files;
     uint32_t dir = 0;
     bool ok = ext_open(x) && ext_find(x, 2, "funeos", dir);
     for (const char* name : {"crash.log", "hang.log"}) {
@@ -3031,7 +3041,7 @@ bool Flow::a30_logs(Mtk& m, std::string& done, Step& w)
              (!ino || (ext_inode(x, ino, node) && ext_kind(x, node, 0x8000, "a log that is no regular file") &&
                        ext_file(x, node, kLogMax, text)));
         if (ok && ino)
-            files.push_back({name, text});
+            files.push_back({name, log_tail(text)});
     }
     if (!ok && !disk.err.ok()) {
         w = a30_read_failed(disk.err, "internal storage", "internal storage");
@@ -3044,26 +3054,54 @@ bool Flow::a30_logs(Mtk& m, std::string& done, Step& w)
                  state_name());
         return false;
     }
-    std::string out = path_join(!io_.folder.empty() ? io_.folder : current_dir(),
-                                "a30check-" + utc_stamp(io_.clock.unix_s()));
-    io_.log.add_folder(out);
-    if (!files.empty() && !make_dirs(out, true, Found::Fresh)) {
-        w = told(Outcome::Failed, "folder", out + " could not be made.", state_name());
+    stale = (x.incompat & 0x4) != 0;
+    if (stale)
+        io_.log.line("a30 the ext4 journal needs recovery");
+    return true;
+}
+
+bool Flow::a30_logs(Mtk& m, bool out, std::string& done, Step& w)
+{
+    std::vector<std::pair<std::string, std::string>> files;
+    bool stale = false;
+    if (!a30_log_read(m, files, stale, w))
         return false;
+    std::string why, cid = a30_cid(m.emmc().cid, why);
+    ReportIn in;
+    in.version = io_.version;
+    in.serial = cid.empty() ? "" : a30_set_ + "-" + cid;
+    in.data = io_.data;
+    in.folder = io_.folder;
+    in.at = io_.clock.unix_s();
+    if (files.empty()) {
+        done = "No log file is on the player.";
+        return true;
     }
-    for (const auto& f : files)
-        if (!write_file(path_join(out, f.first), f.second, true)) {
-            w = told(Outcome::Failed, "folder", path_join(out, f.first) + " did not write.", state_name());
+    if (out) {
+        std::string path = write_player_logs(in, files, io_.logs_dir, why);
+        io_.log.line(player_logs_line(in, path, why));
+        if (path.empty()) {
+            w = told(Outcome::Failed, "folder", why, state_name());
             return false;
         }
-    folder_ = files.empty() ? "" : out;
-    done = files.empty() ? std::string("No log file is on the player.")
-                         : "Saved " + (files.size() == 2 ? "crash.log and hang.log" : files[0].first) + " in " + out +
-                               ".";
-    if (x.incompat & 0x4) {
-        io_.log.line("a30check the ext4 journal needs recovery");
-        done += " The internal storage's journal was not replayed; what was read can be older than the last write.";
+        done = "The player's logs are in " + path + ".";
+    } else {
+        std::string dir = path_join(!io_.folder.empty() ? io_.folder : current_dir(), "a30check-" + utc_stamp(in.at));
+        io_.log.add_folder(dir);
+        if (!make_dirs(dir, true, Found::Fresh)) {
+            w = told(Outcome::Failed, "folder", dir + " could not be made.", state_name());
+            return false;
+        }
+        for (const auto& f : files)
+            if (!write_file(path_join(dir, f.first), player_log_text(in, f.second), true)) {
+                w = told(Outcome::Failed, "folder", path_join(dir, f.first) + " did not write.", state_name());
+                return false;
+            }
+        folder_ = dir;
+        done = "Saved " + (files.size() == 2 ? "crash.log and hang.log" : files[0].first) + " in " + dir + ".";
     }
+    if (stale)
+        done += " The newest lines may be missing.";
     return true;
 }
 

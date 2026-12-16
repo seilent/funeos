@@ -28,6 +28,7 @@ start() {
     "$r/sbin/insmod" "$r/lib/modules/icx_carddet.ko" || say "icx_carddet.ko not loaded"
     "$r/sbin/insmod" "$r/lib/modules/icx_usbconn.ko" || say "icx_usbconn.ko not loaded"
     "$r/sbin/insmod" "$r/lib/modules/icx_usbscsi.ko" || say "icx_usbscsi.ko not loaded"
+    "$r/sbin/insmod" "$r/lib/modules/exfat.ko" || say "exfat.ko not loaded"
     if [ -e "$r/etc/funeos/devroot" ]; then
         ( umask 077; set -C; rm -f "$r/tmp/funeos-boot.kmsg" && dmesg > "$r/tmp/funeos-boot.kmsg" ) 2> /dev/null ||
             say "boot kmsg not saved"

@@ -180,6 +180,7 @@ struct FatVolume {
 
 int fat_volume(FatReader& r, uint64_t size, FatVolume* v);
 int fat_backup_volume(FatReader& r, uint64_t size, FatVolume* v);
+std::string fat_fs(const uint8_t* sector0);
 
 struct FatRecord {
     std::string cls, veto, veto_crc, rerun, closed;
@@ -194,7 +195,7 @@ bool fat_pend_has(const std::string& pend, const FatVolume& v);
 std::string fat_pend_drop(const std::string& pend, const FatVolume& v, std::vector<uint64_t>* runs);
 
 struct FatFmtLine {
-    std::string cid, serial, hash, seen;
+    std::string cid, serial, hash, seen, start;
 };
 
 enum class FatFmtGate { None, Dropped, DropFailed, Held, Unread };
@@ -204,6 +205,7 @@ std::vector<FatFmtLine> fat_fmt_lines(const std::string& text);
 bool fat_fmt_read(const std::string& path, std::vector<FatFmtLine>* lines, int* err);
 int fat_fmt_put(const std::string& path, const std::vector<FatFmtLine>& lines);
 bool fat_fmt_capped(const std::vector<FatFmtLine>& lines, const std::string& cid, std::string* held);
+int64_t fat_fmt_start(const std::vector<FatFmtLine>& lines, const std::string& cid);
 FatFmtGate fat_fmt_gate(const std::string& path, const std::string& cid, const std::string& hash, FatFmtLine* line,
                         int* err);
 std::string fat_vol(uint32_t serial, uint32_t total);

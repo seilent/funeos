@@ -3068,6 +3068,13 @@ std::string label_of(const uint8_t* p)
     return l == "NO NAME" ? "" : l;
 }
 
+bool bpb_mounts(const uint8_t* s)
+{
+    uint32_t bps = le16(s + 11), spc = s[13];
+    return le16(s + 14) && s[16] && (s[21] == 0xF0 || s[21] >= 0xF8) && bps >= 512 && bps <= 4096 &&
+           !(bps & (bps - 1)) && spc && !(spc & (spc - 1));
+}
+
 void ident(const uint8_t* s, FatVolume* v)
 {
     if (!memcmp(s + 3, "EXFAT   ", 8)) {
@@ -3079,9 +3086,7 @@ void ident(const uint8_t* s, FatVolume* v)
         return;
     }
     uint32_t bps = le16(s + 11), spc = s[13];
-    bool mounts = le16(s + 14) && s[16] && (s[21] == 0xF0 || s[21] >= 0xF8) && bps >= 512 && bps <= 4096 &&
-                  !(bps & (bps - 1)) && spc && !(spc & (spc - 1));
-    if (s[510] == 0x55 && s[511] == 0xAA ? bps < 512 || !spc : !mounts)
+    if (s[510] == 0x55 && s[511] == 0xAA ? bps < 512 || !spc : !bpb_mounts(s))
         return;
     bool f32 = !le16(s + 22) && le32(s + 36);
     v->sectors = le16(s + 19) ? le16(s + 19) : le32(s + 32);
@@ -3146,6 +3151,15 @@ int fat_backup_volume(FatReader& r, uint64_t size, FatVolume* v)
     v->total = g.total;
     v->has_serial = true;
     return kFatClean;
+}
+
+std::string fat_fs(const uint8_t* s)
+{
+    FatVolume v;
+    ident(s, &v);
+    if (v.fs.empty() || v.fs == "exfat")
+        return v.fs;
+    return bpb_mounts(s) && (v.fs != "fat32" || !(le16(s + 17) % (le16(s + 11) / 32))) ? v.fs : "";
 }
 
 FatRecord fat_record(const std::string& rest)
@@ -3597,8 +3611,12 @@ std::vector<FatFmtLine> fat_fmt_lines(const std::string& text)
     for (auto& l : lines_of(text, nullptr)) {
         std::string t;
         std::vector<std::string> w;
-        if (unseal(l, &t) && (w = words(t)).size() == 4)
-            out.push_back({w[0], w[1], w[2], w[3]});
+        if (!unseal(l, &t))
+            continue;
+        w = words(t);
+        bool start = w.size() == 5 && w[4].size() < 20 && w[4].find_first_not_of("0123456789") == std::string::npos;
+        if (w.size() == 4 || start)
+            out.push_back({w[0], w[1], w[2], w[3], start ? w[4] : ""});
     }
     return out;
 }
@@ -3621,7 +3639,7 @@ int fat_fmt_put(const std::string& path, const std::vector<FatFmtLine>& lines)
 {
     std::string text;
     for (auto& l : lines)
-        text += seal(l.cid + " " + l.serial + " " + l.hash + " " + l.seen);
+        text += seal(l.cid + " " + l.serial + " " + l.hash + " " + l.seen + (l.start.empty() ? "" : " " + l.start));
     errno = 0;
     if (write_atomic(path, text.data(), text.size(), "", board::kDataMode))
         return 0;
@@ -3637,6 +3655,14 @@ bool fat_fmt_capped(const std::vector<FatFmtLine>& lines, const std::string& cid
         *held += (held->empty() ? "" : " ") + l.cid;
     }
     return lines.size() >= kFatPendLines;
+}
+
+int64_t fat_fmt_start(const std::vector<FatFmtLine>& lines, const std::string& cid)
+{
+    for (auto& l : lines)
+        if (l.cid == cid && !l.start.empty())
+            return (int64_t)strtoull(l.start.c_str(), nullptr, 10);
+    return -1;
 }
 
 FatFmtGate fat_fmt_gate(const std::string& path, const std::string& cid, const std::string& hash, FatFmtLine* line,

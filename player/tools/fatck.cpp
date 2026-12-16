@@ -13,6 +13,7 @@
 
 #include "../board/board.h"
 #include "../lib/util.h"
+#include "../sys/cardlayout.h"
 #include "../sys/fat.h"
 
 namespace {
@@ -30,7 +31,8 @@ int usage()
                     "       funeos-fatck --probe PATH --record FILE [--pend FILE]\n"
                     "       funeos-fatck --key PATH\n"
                     "       funeos-fatck --fmtpend FILE --dev PATH --cid CID\n"
-                    "       funeos-fatck --repairable FILE [--record FILE]\n");
+                    "       funeos-fatck --repairable FILE [--record FILE]\n"
+                    "       funeos-fatck --layout DISK [--fmtpend FILE --cid CID]\n");
     return 64;
 }
 
@@ -197,6 +199,39 @@ int fmtpend(const std::string& path, const std::string& dev, const std::string& 
     return fd::kFatIo;
 }
 
+int layout(const std::string& path, const std::string& pend, const std::string& cid)
+{
+    size_t slash = path.rfind('/'), dev = path.rfind("/dev/");
+    std::string name = path.substr(slash == std::string::npos ? 0 : slash + 1);
+    std::string block = (dev == std::string::npos ? "" : path.substr(0, dev)) + "/sys/block";
+    int64_t prefer = -1;
+    if (!pend.empty()) {
+        std::vector<fd::FatFmtLine> lines;
+        int err = 0;
+        if (!fd::fat_fmt_read(pend, &lines, &err)) {
+            fprintf(stderr, "funeos-fatck: layout: %s not read: %s\n", pend.c_str(), strerror(err));
+            return 1;
+        }
+        prefer = fd::fat_fmt_start(lines, cid);
+    }
+    int f = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (f < 0) {
+        fprintf(stderr, "funeos-fatck: layout: open %s: %s\n", path.c_str(), strerror(errno));
+        return 1;
+    }
+    fd::FatFdReader r(f);
+    fd::CardLayout l;
+    std::string why;
+    int e = fd::card_layout(r, block, name, &l, &why, prefer);
+    close(f);
+    if (e) {
+        fprintf(stderr, "funeos-fatck: layout: %s %s: %s\n", path.c_str(), why.c_str(), strerror(e));
+        return 1;
+    }
+    printf("%s\n", fd::card_layout_line(l).c_str());
+    return 0;
+}
+
 bool read_only(int f)
 {
     int ro = 0;
@@ -268,7 +303,7 @@ bool read_only(int f)
 int main(int argc, char** argv)
 {
     std::string claim, out, probe_path, record, vol, start, pend, log, side, progress, key_path, fmt_path, dev, cid;
-    std::string bound, rep_path;
+    std::string bound, rep_path, layout_path;
     bool fix = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -309,6 +344,8 @@ int main(int argc, char** argv)
             cid = v;
         else if (a == "--repairable")
             rep_path = v;
+        else if (a == "--layout")
+            layout_path = v;
         else if (a == "--bound" && !v.empty() && v.size() < 20 &&
                  v.find_first_not_of("0123456789") == std::string::npos)
             bound = v;
@@ -318,6 +355,13 @@ int main(int argc, char** argv)
 #endif
         else
             return usage();
+    }
+    if (!layout_path.empty()) {
+        if (fix || !rep_path.empty() || !record.empty() || !claim.empty() || !out.empty() || !probe_path.empty() ||
+            !vol.empty() || !start.empty() || !pend.empty() || !log.empty() || !side.empty() || !progress.empty() ||
+            !key_path.empty() || fmt_path.empty() != cid.empty() || !dev.empty() || !bound.empty())
+            return usage();
+        return layout(layout_path, fmt_path, cid);
     }
     if (!rep_path.empty()) {
         if (fix || !claim.empty() || !out.empty() || !probe_path.empty() || !vol.empty() || !start.empty() ||

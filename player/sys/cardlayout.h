@@ -1,0 +1,27 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "fat.h"
+
+namespace fd {
+
+struct CardPart {
+    unsigned n = 0;
+    uint64_t start = 0, sectors = 0;
+};
+
+struct CardLayout {
+    std::string fs = "none", node;
+    unsigned part = 0;
+    uint64_t start = 0, sectors = 0;
+};
+
+std::vector<CardPart> card_parts(const std::string& block, const std::string& disk);
+int card_layout(FatReader& r, const std::string& block, const std::string& disk, CardLayout* out, std::string* why,
+                int64_t prefer = -1);
+const char* card_mount_type(const std::string& fs);
+std::string card_layout_line(const CardLayout& l);
+
+}

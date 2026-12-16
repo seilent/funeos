@@ -1694,7 +1694,7 @@ on_exit() {
 }
 
 cmd_stopped() {
-    local b=${1:-} dev x rc=0 o
+    local b=${1:-} dev x rc=0 o l f
     [ $# = 1 ] && board_ok "$b" || usage
     [ ! -d "$t/funeos.launcher.lock" ] || { say "the launcher runs"; return 1; }
     [ -z "$(players)" ] || { say "funeos runs"; return 1; }
@@ -1704,8 +1704,27 @@ cmd_stopped() {
     x=
     read -r x 2> /dev/null < "$gd/functions/mass_storage.0/lun.0/file"
     [ -z "$x" ] || { say "the card is exported"; return 3; }
-    dev=$r/dev/mmcblk0p1
-    [ -e "$dev" ] || dev=$r/dev/mmcblk0
+    [ -e "$r/dev/mmcblk0" ] || { say "no card"; return 1; }
+    x=
+    [ ! -e "$d/format.pend" ] || read -r x 2> /dev/null < "$r/sys/block/mmcblk0/device/cid"
+    . "$r/usr/libexec/funeos-bounded.sh"
+    o=$r/tmp/cardfw.layout.$$
+    true > "$o"
+    rc=0
+    bounded_run 10 say "$o" true "$r/usr/bin/funeos-fatck" --layout "$r/dev/mmcblk0" \
+        ${x:+--fmtpend "$d/format.pend" --cid "$x"} || rc=$?
+    l=$(cat "$o" 2> /dev/null)
+    rm -f "${o:?}"
+    [ $rc = 0 ] || { say "card layout not read: $l"; return 1; }
+    f=${l%% *}
+    l=${l#* }
+    l=${l%% *}
+    case $l in
+        mmcblk0 | mmcblk0p[1-9] | mmcblk0p[1-9][0-9]) ;;
+        -) say "no card"; return 1 ;;
+        *) say "card layout not read"; return 1 ;;
+    esac
+    dev=$r/dev/$l
     [ -e "$dev" ] || { say "no card"; return 1; }
     lock || return 1
     if mount_opts "$c" > /dev/null; then
@@ -1713,7 +1732,7 @@ cmd_stopped() {
         gone "$c" || { say "card at $c not unmounted"; return 1; }
         say "card at $c unmounted"
     fi
-    if [ "$dev" = "$r/dev/mmcblk0p1" ] && [ -e "$d/format.pend" ]; then
+    if [ -e "$d/format.pend" ]; then
         x=
         read -r x 2> /dev/null < "$r/sys/block/mmcblk0/device/cid"
         [ -z "$x" ] || "$r/usr/bin/funeos-fatck" --fmtpend "$d/format.pend" --dev "$dev" --cid "$x" || rc=$?
@@ -1738,15 +1757,15 @@ cmd_stopped() {
     fi
     mnt=$r/tmp/cardfw.mnt.$$
     mkdir "$mnt" || { mnt=; say "no mount dir"; return 1; }
+    case $f in
+        fat12 | fat16 | fat32) f=vfat x=vfat.opts ;;
+        exfat) x=card.opts ;;
+        *) say "card does not mount, no file system"; return 1 ;;
+    esac
     o=
-    read -r o 2> /dev/null < "$r/etc/funeos/vfat.opts"
-    [ -n "$o" ] || { say "card does not mount, no vfat.opts"; return 1; }
-    if ! "$r/bin/mount" -t vfat -o "$o" "$dev" "$mnt" 2> /dev/null; then
-        o=
-        read -r o 2> /dev/null < "$r/etc/funeos/card.opts"
-        [ -n "$o" ] || { say "card does not mount, no card.opts"; return 1; }
-        "$r/bin/mount" -t exfat -o "$o" "$dev" "$mnt" || { say "card does not mount"; return 1; }
-    fi
+    read -r o 2> /dev/null < "$r/etc/funeos/$x"
+    [ -n "$o" ] || { say "card does not mount, no $x"; return 1; }
+    "$r/bin/mount" -t $f -o "$o" "$dev" "$mnt" || { say "card does not mount"; return 1; }
     c=$mnt
     cmd_place "$b" K || return 1
     sync

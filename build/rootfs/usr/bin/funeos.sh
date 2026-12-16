@@ -1561,7 +1561,7 @@ plresult() {
 }
 
 plinstall() {
-    local l="$1" rc=0 h x m y w q= b= cdir= own=
+    local l="$1" rc=0 h x m y w q= b= cdir= own= c lty lnode
     case $l in
         "install "*) l="player ${l#install }" ;;
         "back "*) b=1 ;;
@@ -1576,13 +1576,11 @@ plinstall() {
         while read -r x m y x; do
             [ "$m" = "$asd" ] && cdir=$asd
         done < "$r/proc/mounts"
-        if [ -z "$cdir" ] && [ -e "$r$blk/mmcblk1p1" ] && fmtpend mmcblk1; then
+        if [ -z "$cdir" ] && c=$(card_disk) && [ -e "$r$blk/$c" ] && card_layout "$c" && [ -n "$lty" ] &&
+            [ -e "$r$blk/$lnode" ] && fmtpend "$c" "$lnode"; then
             mkdir -p "$t/mnt-pkg"
-            for x in vfat exfat; do
-                [ -z "$cdir" ] && [ $hung = 0 ] &&
-                    bounded "$r/bin/mount" -t $x -o ro,nodev,nosuid,noexec "$r$blk/mmcblk1p1" "$t/mnt-pkg" &&
-                    cdir=$t/mnt-pkg own=1
-            done
+            [ $hung = 0 ] && bounded "$r/bin/mount" -t $lty -o ro,nodev,nosuid,noexec "$r$blk/$lnode" "$t/mnt-pkg" &&
+                cdir=$t/mnt-pkg own=1
         fi
         if [ -z "$cdir" ]; then
             say "exit $status, fune $hver not installed, the card not read"
@@ -1719,7 +1717,7 @@ gate_ro() {
 }
 
 recovery_gate() {
-    local v= x dev n f rc=0 seq=0
+    local v= x dev n f rc=0 seq=0 lty lnode
     mtp_strays
     read -r seq 2>/dev/null < "$r/etc/funeos/seq"
     case $seq in '' | *[!0-9]*) seq=0 ;; esac
@@ -1733,16 +1731,17 @@ recovery_gate() {
         read -r x 2>/dev/null < "$lun"
         [ -z "$x" ] || { gate_msg "card exported" "usb storage on" "eject on the host first"; return 1; }
         [ $hung = 0 ] || { gate_msg "card device hung" "card not responding"; return 1; }
-        dev=$r/dev/mmcblk0p1
-        [ -e "$dev" ] || dev=$r/dev/mmcblk0
-        [ -e "$dev" ] || { gate_msg "no card" "no card"; return 1; }
+        [ -e "$r/dev/mmcblk0" ] || { gate_msg "no card" "no card"; return 1; }
+        card_layout mmcblk0 || { gate_msg "card mmcblk0 layout not read" "card error"; return 1; }
+        [ "$lnode" != - ] || { gate_msg "no card" "no card"; return 1; }
+        dev=$r/dev/$lnode
         rc=0
-        [ "$dev" != "$r/dev/mmcblk0p1" ] || fmtpend mmcblk0 || rc=$?
+        fmtpend mmcblk0 "$lnode" || rc=$?
         [ $rc != 9 ] || { gate_msg "card $dev format not finished" "format not finished"; return 1; }
         [ $rc = 0 ] || { gate_msg "card $dev format record not read" "card error"; return 1; }
         v=$t/funeos.recmnt
         mkdir -p "$v"
-        bounded "$r/bin/mount" -o ro "$dev" "$v" ||
+        [ -n "$lty" ] && bounded "$r/bin/mount" -t $lty -o ro "$dev" "$v" ||
             { gate_msg "card $dev not mounted read only" "card error"; return 1; }
         gate_v=$v
         gate_own=1
@@ -2070,10 +2069,11 @@ fix_card() {
     [ -e "$t/funeos.fatfix.want" ] || return 0
     read -r part vol start x 2>/dev/null < "$t/funeos.fatfix.want"
     rm -f "$t/funeos.fatfix.want"
-    case $part in "$blk"/mmcblk*p1) ;; *) return 0 ;; esac
+    case $part in "$blk"/mmcblk[0-9]*) ;; *) return 0 ;; esac
+    x=${part#"$blk"/mmcblk}
+    case $x in *[!0-9p]* | *p | *p*p*) return 0 ;; esac
     if [ -n "$chost" ]; then
-        x=${part#"$blk"/}
-        on_host "${x%p1}" || { say "card repair $part is not on $chost, not run"; return 0; }
+        on_host "mmcblk${x%p*}" || { say "card repair $part is not on $chost, not run"; return 0; }
     fi
     case $start in ''|*[!0-9]*) return 0 ;; esac
     [ -e "$r$part" ] || return 0
@@ -2124,17 +2124,52 @@ fmtpend() {
     [ -e "$d/format.pend" ] || return 0
     read -r cid 2> /dev/null < "$r/sys/block/$1/device/cid"
     [ -n "$cid" ] || return 0
-    bounded "$r/usr/bin/funeos-fatck" --fmtpend "$d/format.pend" --dev "$r$blk/${1}p1" --cid "$cid" || rc=$?
+    bounded "$r/usr/bin/funeos-fatck" --fmtpend "$d/format.pend" --dev "$r$blk/$2" --cid "$cid" || rc=$?
     case $rc in
         0) ;;
-        9) say "card ${1}p1 format not finished, left to funeos" ;;
-        *) say "card ${1}p1 format record not read, funeos-fatck --fmtpend exit $rc, left to funeos" ;;
+        9) say "card $2 format not finished, left to funeos" ;;
+        *) say "card $2 format record not read, funeos-fatck --fmtpend exit $rc, left to funeos" ;;
     esac
     return $rc
 }
 
+card_layout() {
+    local rc f x e n=${2:-1} cid=
+    lty=
+    lnode=
+    [ ! -e "$d/format.pend" ] || read -r cid 2> /dev/null < "$r/sys/block/$1/device/cid"
+    while :; do
+        rc=0
+        f=
+        e=
+        bounded sh -c 'o=$1; shift; "$@" > "$o" 2>&1' sh "$t/funeos.layout" "$r/usr/bin/funeos-fatck" --layout \
+            "$r$blk/$1" ${cid:+--fmtpend "$d/format.pend" --cid "$cid"} || rc=$?
+        if [ $rc = 0 ]; then
+            read -r f lnode x 2> /dev/null < "$t/funeos.layout"
+        else
+            read -r e 2> /dev/null < "$t/funeos.layout"
+        fi
+        rm -f "$t/funeos.layout"
+        n=$((n - 1))
+        case $rc:$hung:$e in 1:0:*"partition table not listed"*) [ $n -gt 0 ] || break ;; *) break ;; esac
+        say "card $1 layout not read, $e, read again in 1 s"
+        sleep 1
+    done
+    case $lnode in - | "$1" | "$1"p[1-9] | "$1"p[1-9][0-9]) ;; *) f= ;; esac
+    case $f in
+        fat12 | fat16 | fat32) lty=vfat ;;
+        exfat) lty=exfat ;;
+        none) ;;
+        *)
+            lnode=
+            say "card $1 layout not read, funeos-fatck --layout exit $rc${e:+, $e}"
+            return 1
+            ;;
+    esac
+}
+
 card() {
-    local dev m x c rc i
+    local dev m x c rc i lty lnode
     [ -e "$t/funeos.mkfs" ] && return 0
     [ -e "$t/funeos.fatck" ] && return 0
     [ "$1" != force ] && [ -e "$t/funeos.fatfix" ] && return 0
@@ -2146,13 +2181,18 @@ card() {
         [ "$m" = "$sd" ] && return 0
     done < "$r/proc/mounts"
     c=$(card_disk) || return 0
-    dev=$r/dev/${c}p1
-    [ -e "$dev" ] || dev=$r/dev/$c
-    [ -e "$dev" ] || return 0
+    [ -e "$r/dev/$c" ] || return 0
     [ $hung = 0 ] || return 0
+    card_layout "$c" 3 || return 0
+    if [ "$lnode" = - ]; then
+        say "card $c has no fat or exfat volume"
+        return 0
+    fi
+    dev=$r/dev/$lnode
+    [ -e "$dev" ] || return 0
     x=
     read -r x 2>/dev/null < "$r/sys/block/$c/ro"
-    if [ "$1" != force ] && [ "$dev" = "$r/dev/${c}p1" ] && [ "$x" != 1 ]; then
+    if [ "$1" != force ] && [ -n "$lty" ] && [ "$x" != 1 ]; then
         rc=0
         bounded "$r/usr/bin/funeos-fatck" --probe "$dev" --record "$d/fatcheck.vol" --pend "$d/fatfix.pend" || rc=$?
         [ $hung = 0 ] || return 0
@@ -2161,7 +2201,7 @@ card() {
             return 0
         fi
     fi
-    if [ "$dev" = "$r/dev/${c}p1" ] && ! fmtpend "$c"; then
+    if ! fmtpend "$c" "$lnode"; then
         return 0
     fi
     if [ "$1" = force ]; then
@@ -2171,37 +2211,35 @@ card() {
             i=$((i + 1))
         done
     fi
-    card_mount "$dev" "$1"
+    card_mount "$dev" "$lty" "$1"
     return 0
 }
 
 card_mount() {
-    local o=
+    local o= f=card.opts
     mkdir -p "$sd"
     chmod 755 "$sd"
     if [ -L "$sd" ] || [ ! -d "$sd" ] || [ -n "$(ls -A "$sd" 2>/dev/null)" ]; then
         say "card mount point $sd not empty, not mounted"
         return 2
     fi
-    read -r o 2>/dev/null < "$r/etc/funeos/vfat.opts"
-    if [ -z "$o" ]; then
-        say "card $1 not mounted, no vfat.opts"
+    if [ -z "$2" ]; then
+        say "card $1 not mounted, no file system"
         return 1
     fi
-    if [ "${2:-}" = force ] && pending; then
+    [ "$2" != vfat ] || f=vfat.opts
+    read -r o 2>/dev/null < "$r/etc/funeos/$f"
+    if [ -z "$o" ]; then
+        say "card $1 not mounted, no $f"
+        return 1
+    fi
+    if [ "${3:-}" = ro ]; then
+        o=$o,ro
+    elif [ "$2" = vfat ] && [ "${3:-}" = force ] && pending; then
         say "card $1 has a repair pending, mounted read only"
         o=$o,ro
-    elif [ "${2:-}" = ro ]; then
-        o=$o,ro
     fi
-    bounded "$r/bin/mount" -t vfat -o "$o" "$1" "$sd" && return 0
-    o=
-    read -r o 2>/dev/null < "$r/etc/funeos/card.opts"
-    if [ -z "$o" ]; then
-        say "card $1 not mounted, no card.opts"
-        return 1
-    fi
-    [ $hung = 0 ] && bounded "$r/bin/mount" -t exfat -o "$o" "$1" "$sd" && return 0
+    [ $hung = 0 ] && bounded "$r/bin/mount" -t "$2" -o "$o" "$1" "$sd" && return 0
     say "card $1 not mounted"
     return 1
 }
@@ -3411,7 +3449,7 @@ mtp_stop() {
 }
 
 rcard() {
-    local dev=$r/dev/mmcblk0p1 i=0 u x y f p rc key= kr=0 cls= ro= h rep=0 why=
+    local dev i=0 u x y f p rc key= kr=0 cls= ro= h rep=0 why= lty lnode
     lun_clear
     if lun_set; then
         rrec exported
@@ -3473,8 +3511,7 @@ rcard() {
         rm -f "$f"
         say "stale ${f##*/} of ${p:-no pid} removed"
     done
-    [ -e "$dev" ] || dev=$r/dev/mmcblk0
-    if [ ! -e "$dev" ]; then
+    if [ ! -e "$r/dev/mmcblk0" ]; then
         rrec none no card
         return 0
     fi
@@ -3482,9 +3519,22 @@ rcard() {
         rrec none card not responding
         return 0
     fi
+    rc=0
+    card_layout mmcblk0 3 || rc=$?
+    if [ $hung != 0 ]; then
+        rrec none card not responding
+        return 0
+    elif [ $rc != 0 ]; then
+        rrec none card not read
+        return 0
+    elif [ "$lnode" = - ] || [ ! -e "$r/dev/$lnode" ]; then
+        rrec none no card
+        return 0
+    fi
+    dev=$r/dev/$lnode
     sd_strays
     rc=0
-    [ "$dev" != "$r/dev/mmcblk0p1" ] || fmtpend mmcblk0 || rc=$?
+    fmtpend mmcblk0 "$lnode" || rc=$?
     if [ $hung != 0 ]; then
         rrec none card not responding
         return 0
@@ -3497,7 +3547,7 @@ rcard() {
     fi
     x=
     read -r x 2> /dev/null < "$r/sys/block/mmcblk0/ro"
-    if [ "$dev" = "$r/dev/mmcblk0p1" ] && [ "$x" != 1 ]; then
+    if [ -n "$lty" ] && [ "$x" != 1 ]; then
         rc=0
         bounded "$r/usr/bin/funeos-fatck" --probe "$dev" --record "$d/fatcheck.vol" --pend "$d/fatfix.pend" || rc=$?
         if [ -n "$bleft" ]; then
@@ -3563,7 +3613,7 @@ rcard() {
         fi
     fi
     rc=0
-    card_mount "$dev" ${ro:+ro} || rc=$?
+    card_mount "$dev" "$lty" ${ro:+ro} || rc=$?
     if [ $rc = 2 ]; then
         rrec none card mount point not empty
     elif [ $rc != 0 ]; then
@@ -3577,7 +3627,7 @@ rcard() {
 
 rexport() {
     runmount
-    if sd_on || fixing || cardfw_live || [ ! -e "$r/dev/mmcblk0p1" ]; then
+    if sd_on || fixing || cardfw_live || [ ! -e "$r/dev/mmcblk0" ]; then
         say "rescue usb storage refused, the card is busy"
         return 1
     fi
@@ -3596,9 +3646,9 @@ rexport() {
     fi
     writer_bump
     if adb_want; then
-        base_gadget adb "$r/dev/mmcblk0p1"
+        base_gadget adb "$r/dev/mmcblk0"
     else
-        base_gadget - "$r/dev/mmcblk0p1"
+        base_gadget - "$r/dev/mmcblk0"
     fi
     if lun_set && bound; then
         rrec exported

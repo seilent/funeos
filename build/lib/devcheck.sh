@@ -38,9 +38,9 @@ if ((dt == 0)) && [[ ! -e $r/sbin/mdev && ! -L $r/sbin/mdev ]]; then
 fi
 if [[ -e $r/sbin/mdev || -L $r/sbin/mdev ]]; then
     if ((dt)); then
-        m="mdev leaves mmcblk0, mmcblk1 and their p1 to devtmpfs"
+        m="mdev leaves mmcblk0, mmcblk1 and every partition of them to devtmpfs"
     else
-        m="the kernel has no devtmpfs, mdev fills /dev and makes mmcblk0, mmcblk1 and their p1 under block/"
+        m="the kernel has no devtmpfs, mdev makes mmcblk0, mmcblk1 and every partition of them under block/"
     fi
     for o in MDEV FEATURE_MDEV_CONF FEATURE_MDEV_RENAME; do
         grep -qsx "CONFIG_$o=y" "$c" || { echo "devcheck: $c has no CONFIG_$o=y, so mdev drops the ! rules" >&2; bad=1; }
@@ -49,7 +49,7 @@ if [[ -e $r/sbin/mdev || -L $r/sbin/mdev ]]; then
         echo "devcheck: sbin/mdev with no etc/mdev.conf, mdev makes and removes every node" >&2
         bad=1
     else
-        for d in mmcblk0 mmcblk0p1 mmcblk1 mmcblk1p1; do
+        for d in mmcblk0 mmcblk0p1 mmcblk0p2 mmcblk0p31 mmcblk1 mmcblk1p1 mmcblk1p2 mmcblk1p31; do
             awk -v d="$d" -v dt="$dt" '
                 { sub(/^[ \t]*#.*/, "") }
                 NF >= 3 {

@@ -452,22 +452,42 @@ fixing() {
 }
 
 card_dev() {
-    local b
-    if [ "$board" = a105 ]; then
-        for b in "$r"/sys/block/mmcblk*; do
-            case $(readlink "$b" 2> /dev/null) in
-                */30b50000.mmc/*) [ -e "$r/dev/${b##*/}p1" ] && echo "$r/dev/${b##*/}p1" && return 0 ;;
-            esac
+    local b= x l h= k=/dev o=$r/tmp/funeos-datafw.$$.layout rc=0
+    case $board in
+        a105) h=30b50000.mmc ;;
+        dx160) h=ff0c0000.dwmmc ;;
+        a30 | a40 | a50) h=mtk-msdc.1 k=/dev/block ;;
+    esac
+    if [ -n "$h" ]; then
+        for x in "$r"/sys/block/mmcblk*; do
+            case ${x##*/} in *boot* | *rpmb) continue ;; esac
+            case $(readlink "$x" 2> /dev/null) in */"$h"/*) b=${x##*/} && break ;; esac
         done
-        return 1
+    else
+        b=mmcblk0
     fi
-    [ -e "$r/dev/mmcblk0p1" ] && echo "$r/dev/mmcblk0p1"
+    [ -n "$b" ] && [ -e "$r$k/$b" ] || return 1
+    x=
+    [ ! -e "$d/format.pend" ] || read -r x 2> /dev/null < "$r/sys/block/$b/device/cid"
+    true > "$o"
+    bounded_run 10 say "$o" true "$r/usr/bin/funeos-fatck" --layout "$r$k/$b" \
+        ${x:+--fmtpend "$d/format.pend" --cid "$x"} || rc=$?
+    l=$(cat "$o" 2> /dev/null)
+    rm -f "${o:?}"
+    [ $rc = 0 ] || { echo "$l"; return 2; }
+    x=${l%% *}
+    l=${l#* }
+    l=${l%% *}
+    case $l in "$b" | "$b"p[1-9] | "$b"p[1-9][0-9]) ;; -) return 1 ;; *) return 2 ;; esac
+    [ "$x $l" != "none $b" ] && [ -e "$r$k/$l" ] && echo "$r$k/$l"
 }
 
 pend_card() {
-    local p k x
+    local p k x rc=0
     [ -s "$d/fatfix.pend" ] || return 1
-    p=$(card_dev) || return 1
+    p=$(card_dev) || rc=$?
+    [ $rc != 1 ] || return 1
+    [ $rc = 0 ] || { say "card layout not read${p:+, $p}, kept as a pending repair"; return 0; }
     k=$("$r/usr/bin/funeos-fatck" --key "$p" 2> /dev/null) || return 0
     [ -n "$k" ] || return 0
     x=$(cat "$d/fatfix.pend" 2> /dev/null) || { say "fatfix.pend not read, kept as a pending repair"; return 0; }

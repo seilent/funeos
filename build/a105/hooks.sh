@@ -56,6 +56,10 @@ hook_kernel() {
             add 755 "$o/a64/funeos-abrefill" usr/bin/funeos-abrefill player
             add 755 "$o/a64/funeos-fbmsg" usr/bin/funeos-fbmsg player
             add 755 "$o/a64/funeos-plslot" usr/bin/funeos-plslot player
+            add 755 "$o/a64/funeos-flock" usr/bin/funeos-flock player
+            add 755 "$repo/build/rootfs/usr/libexec/funeos-datafw" usr/libexec/funeos-datafw player
+            add 644 "$repo/build/rootfs/usr/libexec/funeos-bounded.sh" usr/libexec/funeos-bounded.sh player
+            add 644 "$repo/build/rootfs/usr/libexec/funeos-logmask.sed" usr/libexec/funeos-logmask.sed player
             add 755 "$adbd/a64/adbd" usr/bin/adbd adbd
             add 755 "$repo/build/stage/rootfs/sbin/usb_adb_enable.sh" sbin/usb_adb_enable.sh stage
             add 755 "$repo/build/stage/rootfs/etc/init.d/S05adb" etc/init.d/S05adb stage
@@ -186,6 +190,7 @@ def data(p):
     return open(want[p][2], "rb").read()
 elf = sum(1 for t, m, src in want.values() if t == "f" and open(src, "rb").read(4) == b"\x7fELF")
 assert want.get("usr/bin/funeos", ("",))[0] == "f" and want.get("usr/bin/funeos-abrefill", ("",))[0] == "f" and want.get("usr/bin/funeos-fbmsg", ("",))[0] == "f" and elf >= 5, "no /usr/bin/funeos, funeos-abrefill, funeos-fbmsg, busybox or adbd"
+assert all(want.get(p, ("",))[0] == "f" for p in ("usr/bin/funeos-flock", "usr/libexec/funeos-datafw", "usr/libexec/funeos-bounded.sh", "usr/libexec/funeos-logmask.sed")), "no funeos-flock, funeos-datafw, funeos-bounded.sh or funeos-logmask.sed, which COPY LOGS runs"
 assert want.get("etc/funeos/seq", ("",))[0] == "f" and data("etc/funeos/seq").strip().isdigit(), "no etc/funeos/seq"
 assert want.get("etc/funeos/datatable", ("",))[0] == "f", "no etc/funeos/datatable"
 assert want.get("usr/bin/adbd", ("",))[0] == "f" and want.get("etc/init.d/S05adb", ("",))[0] == "f", "no adbd or S05adb"
@@ -204,7 +209,9 @@ assert data("etc/funeos/ab.conf").decode().split() == conf.split(","), f"ab.conf
 assert want.get("etc/funeos/stock.txt", ("",))[0] == "f" and data("etc/funeos/stock.txt") == open(table, "rb").read(), "etc/funeos/stock.txt is not build/a105/stock.txt"
 for p in ("bin/mount", "bin/umount", "sbin/reboot", "sbin/poweroff", "bin/mkdir", "bin/rm", "bin/sync", "bin/sleep",
           "usr/bin/tail", "bin/grep", "bin/ln", "bin/ls", "usr/bin/head", "bin/rmdir", "usr/bin/setsid", "bin/pidof",
-          "usr/bin/killall", "bin/cat", "bin/dd", "bin/sed", "usr/bin/md5sum", "usr/bin/wc", "usr/bin/tr"):
+          "usr/bin/killall", "bin/cat", "bin/dd", "bin/sed", "usr/bin/md5sum", "usr/bin/wc", "usr/bin/tr", "bin/cp",
+          "bin/mv", "bin/date", "bin/nice", "bin/dmesg", "bin/df", "bin/chmod", "usr/bin/awk", "usr/bin/xargs",
+          "usr/bin/cut"):
     assert want.get(p, ("",))[0] == "l" and want[p][2].endswith("bin/busybox"), f"/{p} is not busybox"
 print(f"fw-a105: {img} recovery ramdisk, ab.conf {conf}, /init the recovery script with its adb_up and S10_a105_early firmware lines, funeos, funeos-abrefill, funeos-fbmsg, adbd, S05adb, S10_a105_early with usr/libexec/funeos-stage.sh and /vendor, marker {mark_want}, the adbd and linux license texts, etc/funeos/stock.txt as build/a105/stock.txt, the busybox applet links")
 EOF

@@ -806,8 +806,10 @@ cmd_logs() {
     local out=${1:-} f=${2:-} x free m y o z= g p
     case $#$f in 1 | 2full) ;; *) usage ;; esac
     [ -s "$mk" ] || { say "no log mask $mk"; return 1; }
-    begin
-    [ $? != 1 ] || return 1
+    if ! awk '$2 == "/data" && ("," $4 ",") ~ /,ro,/ { f = 1 } END { exit !f }' "$pr/mounts" 2> /dev/null; then
+        begin
+        [ $? != 1 ] || return 1
+    fi
     unlock
     run=0
     lk=$t/funeos-datafw-logs.lock

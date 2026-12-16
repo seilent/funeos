@@ -1425,6 +1425,10 @@ Flow::Step Flow::a30_boot(const Seen& s)
         a30_boot_at_ = 0;
         if (!j_.add("seen", sony ? "sony" : "funeos"))
             return journal_failed();
+        std::string v = j_.get("release");
+        v = journal_shown(v.substr(std::min(v.size(), v.find(' ') + 1)));
+        if (!sony && j_.has("over"))
+            return done("done", fill(kA30StartedVersion, {v}));
         return done("done", sony ? fill(kA30StartedSony, {a30_dir_}) : kA30StartedFuneos);
     }
     if (io_.clock.now_ms() + 1 - a30_boot_at_ >= bound) {
@@ -1558,7 +1562,7 @@ Flow::Step Flow::a30_step(const Seen& s)
     const std::string& code = w.res.code;
     bool usable = w.res.outcome == Outcome::Done || w.res.outcome == Outcome::Cancelled || code == "cid" ||
                   code == "funeos_backup" || code == "cm4" || code == "newer" || code == "contents" ||
-                  (code == "unknown_head" && kind_ != "a30-update") ||
+                  code == "unknown_head" ||
                   (code == "model" && w.res.text.find(kA30NotModel) != std::string::npos);
     if (!ended && !cut && !lost() && w.kind == 2)
         w.res.text = finished ? std::string(kA30NoEnd) + " " + w.res.text
@@ -1752,10 +1756,14 @@ Flow::Step Flow::a30_session(Mtk& m)
     if (update) {
         if (!j_.add("before", "saved " + sub))
             return left(journal_failed());
-        if (!fune)
-            return left(stop("unknown_head", kA30FuneosUnlisted));
-        if (fune->seq >= r->seq)
-            return left(stop("newer", kA30FuneosNewer));
+        std::string over = !fune ? "unlisted" : fune->seq == r->seq ? "same" : fune->seq > r->seq ? "newer" : "";
+        if (!over.empty()) {
+            io_.log.line(!fune            ? "a30 " + r->version + " over a funeOS no row lists"
+                         : over == "same" ? "a30 reinstall of " + r->version + " over funeos " + fune->row
+                                          : "a30 " + r->version + " over the newer funeos " + fune->row);
+            if (!j_.add("over", over))
+                return left(journal_failed());
+        }
         A30Stage st;
         if (!a30_stage(st, sub, "before.sha256", w))
             return left(w);
@@ -2430,17 +2438,6 @@ bool Flow::a30_stage(A30Stage& st, const std::string& sub, const std::string& li
                  state_name());
         return false;
     }
-    std::vector<HeadRow> rel;
-    why = update ? release_heads(*st.r, set, rel) : "";
-    if (!why.empty()) {
-        w = told(Outcome::Failed, "release",
-                 fill(flow_wrote() ? kA30ReleaseCut : kA30ReleaseBad,
-                      {st.r->upt, "heads: " + why, rerun_word(), io_.ui.restore_sony(false)}),
-                 state_name());
-        return false;
-    }
-    if (update && !heads_row(rel, "funeos", set, st.dir, st.saved, seen))
-        return bad("its files match no funeOS release the installer knows");
     if (!j_.add("rehash", "ok")) {
         w = journal_failed();
         return false;
@@ -2633,6 +2630,8 @@ Flow::Step Flow::a30_forward(Mtk& m, A30Stage& st, const std::vector<std::string
     before >> word >> sub;
     if (j_.flow() == "a30-update" && word == "saved")
         drop_before(a30_sets(), sub);
+    if (j_.flow() == "a30-update" && j_.has("over"))
+        return done("done", fill(kA30PutOn, {st.r->version}));
     return done("done", j_.flow() == "a30-update" ? kA30Updated : kA30Installed);
 }
 

@@ -704,9 +704,6 @@ Flow::Step Flow::dx_funeos(const Seen& s)
     }
     if (!dx_.bound && !dx_bind(s, w))
         return w;
-    uint64_t n = 0;
-    if (kind_ == "dx160-update" && fb_number(seq, n) && n >= dx_.rel.seq)
-        return stop("newer", kDX160Newer);
     if (!dx_asks(&a, w))
         return w;
     return dx_enter(a, false);
@@ -1131,6 +1128,12 @@ Flow::Step Flow::dx_head_session(const Seen& s)
         dx_.wait = kDX160Starts;
         wait_line(kDX160Starts);
         return again();
+    }
+    if (want_ == "install" && dx_.head == "unknown" && !j_.flow_open() &&
+        (last == "dx160-install" || last == "dx160-update") && j_.has("done")) {
+        io_.log.line("dx160 head session: this player's journal last finished a write of funeOS, so its boot is "
+                     "taken as funeOS's");
+        dx_.head = "funeos";
     }
     if (!dx_bind(s, w))
         return dx_close(rk, w);
@@ -1582,21 +1585,36 @@ Flow::Step Flow::dx_work(Rkusb& rk)
     io_.log.line("dx160 the head reads as " + row);
     if (!j_.add("heads", row))
         return journal_failed();
-    if ((!ib && !fu) || (update ? !fu : !ib) || (fu && update && fu->seq >= dx_.rel.seq)) {
+    std::string fw = update && fu ? fu->fw : !update && ib ? ib->fw : "";
+    if (update && !ib && !fu) {
+        std::vector<uint8_t> boot;
+        if (file_bytes(path_join(dir, "boot.img"), 0, part_len("boot", 0), sum_of(sums, "boot"), boot))
+            fw = dx160_kernel_fw(dx_.rel, boot.data(), boot.size());
+        io_.log.line("dx160 the boot's kernel matches " + (fw.empty() ? std::string("no boot row") : "firmware " + fw));
+    }
+    if (fw.empty()) {
         if (!drop_set(dir))
             io_.log.line("dx160 the unsaved set " + dir + " stays");
         if (!ib && !fu)
-            return stop("unknown_head", update ? kDX160FuneosUnlisted : fill(kDX160StockUnknown, {dx_known()}));
-        if (update && fu)
-            return stop("newer", kDX160Newer);
+            return update ? stop("firmware", fill(kDX160FuneosFw, {dx_known()}))
+                          : stop("unknown_head", fill(kDX160StockUnknown, {dx_known()}));
         return stop("other_kind", fill(kDX160Holds, {ib ? "iBasso's firmware" : "funeOS"}));
     }
     std::string kept = update ? "" : dx_kept(sums);
     if (!kept.empty() && !drop_set(dir))
         io_.log.line("dx160 the new set " + dir + " stays beside the kept " + kept);
     std::string set = kept.empty() ? "saved " + sub + " " + base : "kept " + kept;
-    if (!j_.add(update ? "before" : "stock", set) || !j_.add("fw", update ? fu->fw : ib->fw))
+    if (!j_.add(update ? "before" : "stock", set) || !j_.add("fw", fw))
         return journal_failed();
+    uint64_t seq = dx_.rel.seq;
+    std::string over = !update ? "" : !fu ? "unlisted" : fu->seq == seq ? "same" : fu->seq > seq ? "newer" : "";
+    if (!over.empty()) {
+        io_.log.line(!fu              ? "dx160 " + dx_.rel.version + " over a funeOS no row lists, on firmware " + fw
+                     : over == "same" ? "dx160 reinstall of " + dx_.rel.version + " over " + row
+                                      : "dx160 " + dx_.rel.version + " over the newer " + row);
+        if (!j_.add("over", over))
+            return journal_failed();
+    }
     DxStage st;
     if (!dx_stage(st, w))
         return w;
@@ -2143,6 +2161,8 @@ Flow::Step Flow::dx_boot(const Seen& s)
                                 (seen == "none" ? std::string(" ") + kDX160AndroidStarts : std::string()) + note);
     if (restore)
         return told(Outcome::Failed, "not_started", fill(kDX160RestoreNotStarted, {back}), state_name());
+    if (seen == "funeos" && j_.has("over"))
+        return done("done", fill(kA30StartedVersion, {dx_.rel.version}) + note);
     if (seen == "funeos" || seen == "none")
         return done("done", std::string(seen == "funeos" ? kA30StartedFuneos : kDX160FirstStart) + note);
     return told(Outcome::Failed, "not_started", fill(seen == "loader" ? kDX160BackInLoader : kDX160InRecovery, {back}),

@@ -246,6 +246,7 @@ const char* const kA30NotStarted = "The player did not start funeOS. If it is da
 const char* const kA30NotStartedSony =
     "The player did not start Sony's firmware. If it stays dark, hold Power until the WALKMAN logo appears, then {0}.";
 const char* const kA30StartedFuneos = "funeOS started on the player.";
+const char* const kA30StartedVersion = "funeOS {0} started on the player.";
 const char* const kA30StartedSony = "Sony's firmware started on the player. The backup it came from is in {0}. Keep a "
                                     "second copy of that folder.";
 const char* const kA30NoEnd =
@@ -285,9 +286,6 @@ const char* const kA30UnknownSony = "This player's firmware does not match any v
                                     "was written to the player. A backup of that firmware is in {0}.";
 const char* const kA30Cm4Unproven = "The firmware of this player's audio processor is a version funeOS has not been "
                                     "tested with (sha256 {0}). A backup of the player's firmware is in {1}.";
-const char* const kA30FuneosUnlisted =
-    "This player runs a funeOS version this release does not know. Use the latest release.";
-const char* const kA30FuneosNewer = "This player already runs this funeOS or a newer one.";
 const char* const kA30ReadFailed =
     "Part of the player's {0} did not read ({1}). Run the installer again.";
 const char* const kA30ReadCut =
@@ -349,6 +347,8 @@ const char* const kA30Installed = "The player is turning off. To start it, hold 
                                   "does. If the screen stays dark, hold Power again until the WALKMAN logo appears.";
 const char* const kA30Updated =
     "funeOS is updated. The player is turning off. To start it, hold Power until the WALKMAN logo appears.";
+const char* const kA30PutOn =
+    "funeOS {0} is installed. The player is turning off. To start it, hold Power until the WALKMAN logo appears.";
 const char* const kA30Restored = "Sony's firmware is back on the player. The player is turning off. To start it, hold "
                                  "Power until the WALKMAN logo appears. The backup it came from is in {0}. Keep a "
                                  "second copy of that folder.";
@@ -396,9 +396,8 @@ const char* const kDX160FwUnknown =
     "This player runs iBasso firmware {0}, which this installer does not know (it knows {1}).";
 const char* const kDX160StockUnknown =
     "This player's iBasso firmware is not one this installer knows (it knows {0}).";
-const char* const kDX160FuneosUnlisted = "This player runs a funeOS version this release does not know. Use the latest "
-                                         "release.";
-const char* const kDX160Newer = "This player already runs this funeOS or a newer one.";
+const char* const kDX160FuneosFw =
+    "This player's funeOS was installed over an iBasso firmware this installer does not know (it knows {0}).";
 const char* const kDX160BootBad =
     "This release cannot start on this player with iBasso firmware {0}.";
 const char* const kDX160BootBadOver = "This release cannot start on this player, whose funeOS was installed over "

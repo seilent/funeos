@@ -453,6 +453,24 @@ const DX160Head* dx160_head_of(const uint8_t* boot, size_t n, const std::vector<
     return nullptr;
 }
 
+std::string dx160_kernel_fw(const DX160Release& r, const uint8_t* boot, size_t n)
+{
+    if (n < kBootPage || memcmp(boot, "ANDROID!", 8) != 0 || kBootPage + (uint64_t)le32(boot + 8) > n)
+        return "";
+    uint32_t ks = le32(boot + 8);
+    std::string fw;
+    for (const DX160Head& h : r.heads) {
+        std::vector<uint8_t> img;
+        if (h.kind != "boot" || !dx160_boot(r, h, img).empty() || le32(img.data() + 8) != ks ||
+            memcmp(img.data() + kBootPage, boot + kBootPage, ks) != 0)
+            continue;
+        if (!fw.empty())
+            return "";
+        fw = h.fw;
+    }
+    return fw;
+}
+
 const std::vector<DX160Head>& dx160_stock()
 {
     static const std::vector<DX160Head> rows = [] {

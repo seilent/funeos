@@ -367,7 +367,7 @@ imports_check() {
 }
 
 core=(clock os log fastboot mtk rkusb rsce ext4 adb adbkey release record stock slots journal lock awake unit gpt gates
-    ops evidence backup fetch flow a30 dx160 restore report)
+    ops evidence backup fetch flow a30 dx160 restore report scrub)
 
 trust=(-DFD_SIG_FWTEST)
 kind=

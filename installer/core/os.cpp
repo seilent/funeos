@@ -21,6 +21,7 @@
 #else
 #include <dirent.h>
 #include <fcntl.h>
+#include <linux/fs.h>
 #include <linux/magic.h>
 #include <netdb.h>
 #include <poll.h>
@@ -28,6 +29,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <sys/syscall.h>
 #include <sys/vfs.h>
 #include <unistd.h>
 
@@ -482,42 +484,62 @@ HANDLE read_handle(const std::string& path, Link link)
 }
 #endif
 
-bool read_file(const std::string& path, std::string& out, uint64_t max, Link link)
+FILE* open_read(const std::string& path, uint64_t max, Link link)
 {
-    out.clear();
 #ifdef _WIN32
     HANDLE h = read_handle(path, link);
     if (h == INVALID_HANDLE_VALUE)
-        return false;
+        return nullptr;
     int fd = _open_osfhandle((intptr_t)h, _O_RDONLY | _O_BINARY);
     if (fd < 0) {
         CloseHandle(h);
-        return false;
+        return nullptr;
     }
     FILE* f = _fdopen(fd, "rb");
     if (!f) {
         _close(fd);
-        return false;
+        return nullptr;
     }
     struct _stat64 st;
     if (_fstat64(_fileno(f), &st) != 0 || (st.st_mode & _S_IFMT) != _S_IFREG || (uint64_t)st.st_size > max) {
         fclose(f);
-        return false;
+        return nullptr;
     }
+    return f;
 #else
     int flags = O_RDONLY | O_NONBLOCK | O_NOCTTY | O_CLOEXEC | (link == Link::Refuse ? O_NOFOLLOW : 0);
     int fd = ::open(path.c_str(), flags);
     if (fd < 0)
-        return false;
+        return nullptr;
     struct stat st;
     FILE* f = nullptr;
     if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && (uint64_t)st.st_size <= max && fcntl(fd, F_SETFL, 0) == 0)
         f = fdopen(fd, "rb");
-    if (!f) {
+    if (!f)
         ::close(fd);
-        return false;
-    }
+    return f;
 #endif
+}
+
+bool read_line(FILE* f, std::string& l)
+{
+    l.clear();
+    int c;
+    while ((c = getc(f)) != EOF && c != '\n')
+        l += (char)c;
+    if (c == EOF && l.empty())
+        return false;
+    if (!l.empty() && l.back() == '\r')
+        l.pop_back();
+    return true;
+}
+
+bool read_file(const std::string& path, std::string& out, uint64_t max, Link link)
+{
+    out.clear();
+    FILE* f = open_read(path, max, link);
+    if (!f)
+        return false;
     char buf[65536];
     size_t n;
     while (out.size() <= max && (n = fread(buf, 1, sizeof buf, f)) > 0)
@@ -684,6 +706,21 @@ bool rename_file(const std::string& from, const std::string& to)
     return MoveFileExW(wpath(from).c_str(), wpath(to).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 #else
     return rename(from.c_str(), to.c_str()) == 0 && sync_dir(to);
+#endif
+}
+
+bool rename_new(const std::string& from, const std::string& to)
+{
+#ifdef _WIN32
+    return MoveFileExW(wpath(from).c_str(), wpath(to).c_str(), MOVEFILE_WRITE_THROUGH);
+#else
+    if (syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) != 0) {
+        struct stat st;
+        if ((errno != EINVAL && errno != ENOSYS) || lstat(to.c_str(), &st) == 0 || errno != ENOENT ||
+            rename(from.c_str(), to.c_str()) != 0)
+            return false;
+    }
+    return sync_dir(to);
 #endif
 }
 
@@ -938,20 +975,6 @@ std::string random_hex(size_t bytes)
         out += x[c & 15];
     }
     return out;
-}
-
-std::string host_name()
-{
-#ifdef _WIN32
-    wchar_t b[MAX_COMPUTERNAME_LENGTH + 1];
-    DWORD n = MAX_COMPUTERNAME_LENGTH + 1;
-    return GetComputerNameW(b, &n) ? narrow(b) : "pc";
-#else
-    char b[256] = {};
-    if (gethostname(b, sizeof b - 1) != 0 || !b[0])
-        return "pc";
-    return b;
-#endif
 }
 
 bool running_as_root()

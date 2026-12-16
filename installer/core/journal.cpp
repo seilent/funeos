@@ -301,6 +301,8 @@ bool Journal::open(const std::string& path, std::string& why, bool write)
         return false;
     }
     folder_ = kept("folder");
+    if (log_)
+        log_->add_folder(folder_);
     return true;
 }
 
@@ -463,6 +465,8 @@ bool Journal::set_folder(const std::string& folder)
     if (folder.empty() || !add("folder", folder))
         return false;
     folder_ = folder;
+    if (log_)
+        log_->add_folder(folder_);
     return copy();
 }
 
@@ -518,6 +522,8 @@ bool Journal::load_copy(const std::string& folder, const std::string& key, std::
     }
     parse(keep, bad);
     folder_ = folder;
+    if (log_)
+        log_->add_folder(folder_);
     return true;
 }
 

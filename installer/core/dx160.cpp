@@ -872,6 +872,7 @@ bool Flow::dx_asks(Adb* a, Step& w)
             return false;
         }
         std::string chosen = c.folder.empty() ? "" : absolute_path(c.folder);
+        io_.log.add_folder(chosen.empty() ? c.folder : chosen);
         if (!c.folder.empty() && chosen.empty()) {
             w = dx_exit(stop("folder", fill(kFolderNoPath, {c.folder, upper_first(io_.ui.other_folder(true))})));
             return false;

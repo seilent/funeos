@@ -420,6 +420,7 @@ int fbcheck(const std::string& data, const Args& args)
         return fail("fbcheck: --serial " + args.serial + " is not a serial the installer uses");
     Clock& clock = system_clock();
     Log log(clock);
+    log.add_key(args.serial);
     log.open(log_path(data, clock.unix_s(), args.serial));
     std::string why;
     std::unique_ptr<Transport> usb = usb_transport(why);

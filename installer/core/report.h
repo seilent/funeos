@@ -4,6 +4,7 @@
 #include <vector>
 
 #include "journal.h"
+#include "scrub.h"
 
 namespace fd::inst {
 
@@ -14,9 +15,6 @@ struct ReportIn {
     std::vector<std::string> reads;
     int64_t at = 0;
 };
-
-constexpr const char* kReleaseLog = "release folder ";
-constexpr const char* kSetLog = "set folder ";
 
 std::string os_text();
 std::string tool_banner(const std::string& version);

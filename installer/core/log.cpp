@@ -5,8 +5,32 @@
 
 #include "journal.h"
 #include "os.h"
+#include "unit.h"
 
 namespace fd::inst {
+
+namespace {
+
+constexpr int kSeqMax = 999;
+
+bool fresh(std::vector<std::string>& in, const std::string& v)
+{
+    if (v.empty() || std::find(in.begin(), in.end(), v) != in.end())
+        return false;
+    in.push_back(v);
+    return true;
+}
+
+bool renamed(const std::string& from, const std::string& to, bool ok)
+{
+    return ok || (path_missing(from) && !path_missing(to));
+}
+
+std::string name_of(const std::string& path) { return path.substr(path.find_last_of("\\/") + 1); }
+
+}
+
+Log::Log(Clock& c) : clock_(c), scrub_(scrub_make(seed_)) {}
 
 Log::~Log()
 {
@@ -16,25 +40,183 @@ Log::~Log()
 
 bool Log::open(const std::string& path)
 {
+    std::string was = path_, dir = dir_of(path), data = dir_of(dir), why, use = path;
     if (f_)
         fclose(f_);
     f_ = nullptr;
     path_.clear();
-    if (!make_dirs(dir_of(path)))
+    if (seed_.data != data) {
+        std::vector<std::string> keys;
+        seed_.data = data;
+        unit_serials(data, keys, nullptr);
+        for (const std::string& k : keys)
+            if (unit_key_ok(k))
+                fresh(seed_.keys, k);
+        rescrub();
+    }
+    if (!make_dirs(dir, true, Found::Own))
         return false;
-    f_ = open_append(path);
+    if (tidied_ != dir) {
+        tidied_ = dir;
+        tidy(dir);
+    }
+    if (!was.empty() && was != path && !scrub_file(was, "", why))
+        line("log " + name_of(was) + " was not scrubbed again (" + why + ")");
+    bool made = path_missing(use);
+    if (!made && !log_marked(use) && !scrub_file(use, "", why)) {
+        std::string base = use.substr(0, use.size() - 4);
+        for (int i = 2; i <= kSeqMax && !path_missing(use); i++)
+            use = base + "." + std::to_string(i) + ".log";
+        if (!path_missing(use)) {
+            line("log " + name_of(path) + " was not scrubbed (" + why + "), and no free name is left beside it");
+            return false;
+        }
+        line("log " + name_of(path) + " was not scrubbed (" + why + "), so this run writes " + name_of(use));
+        made = true;
+    }
+    f_ = open_append(use);
     if (!f_)
         return false;
-    path_ = path;
+    path_ = use;
+    if (made)
+        fprintf(f_, "%s\n", kLogMark);
     for (const std::string& l : lines())
         fprintf(f_, "%s\n", l.c_str());
     fflush(f_);
     return true;
 }
 
+void Log::tidy(const std::string& dir)
+{
+    std::vector<std::string> names;
+    if (!list_dir(dir, names))
+        return;
+    for (const std::string& n : names) {
+        std::string tag = name_tag(n), at = n, why;
+        if (tag.empty())
+            continue;
+        bool none = tag == "none", old = none || (tag != kNoUnitTag && tag.rfind("player-", 0) != 0);
+        if (old && !none)
+            add_key(tag);
+        if (old) {
+            std::string base = n.substr(0, 11) + log_tag(none ? "" : tag), from = path_join(dir, n);
+            bool moved = false;
+            for (int i = 1; !moved && i <= kSeqMax; i++) {
+                at = base + (i == 1 ? "" : "." + std::to_string(i)) + ".log";
+                moved = renamed(from, path_join(dir, at), rename_new(from, path_join(dir, at)));
+            }
+            if (!moved) {
+                line("log " + n + " was not renamed to " + base + ".log");
+                continue;
+            }
+        }
+        if (!log_marked(path_join(dir, at)) && !scrub_file(path_join(dir, at), old && !none ? tag : "", why))
+            line("log " + at + " was not scrubbed (" + why + ")");
+    }
+}
+
+bool Log::scrub_file(const std::string& path, const std::string& key, std::string& why)
+{
+    why = "it did not read";
+    FILE* in = open_read(path);
+    if (!in)
+        return false;
+    ScrubSeed s = seed_;
+    std::vector<std::string> words;
+    std::string l, d, tmp = path + ".part";
+    fresh(s.keys, key);
+    while (read_line(in, l)) {
+        words.clear();
+        serial_words(l, words);
+        for (const std::string& w : words)
+            fresh(s.keys, w);
+        if (folder_line(l, kSetLog, d) || stale_folder(l, d))
+            fresh(s.backups, d);
+        if (folder_line(l, kReleaseLog, d))
+            fresh(s.releases, d);
+    }
+    seed_keys(s);
+    bool ok = !ferror(in) && seek_file(in, 0), made = false, head = true;
+    if (ok) {
+        why = "it did not write";
+        FILE* out = open_owner(tmp);
+        Scrub sc = scrub_make(s);
+        made = out != nullptr;
+        ok = made && fprintf(out, "%s\n", kLogMark) > 0;
+        while (ok && read_line(in, l)) {
+            if (!head || l != kLogMark)
+                ok = fputs((scrubbed(l, sc) + "\n").c_str(), out) >= 0;
+            head = false;
+        }
+        if (ok && ferror(in)) {
+            ok = false;
+            why = "it did not read";
+        }
+        ok = made && flush_file(out) && ok;
+        ok = made && fclose(out) == 0 && ok;
+    }
+    fclose(in);
+    ok = ok && renamed(tmp, path, rename_file(tmp, path));
+    if (!ok && made)
+        remove_file(tmp);
+    return ok;
+}
+
+void Log::take(const std::string& raw)
+{
+    std::vector<std::string> keys;
+    serial_words(raw, keys);
+    bool grew = false;
+    for (const std::string& k : keys)
+        grew = fresh(seed_.keys, k) || grew;
+    std::string d;
+    if (folder_line(raw, kSetLog, d) || stale_folder(raw, d))
+        grew = fresh(seed_.backups, d) || grew;
+    if (folder_line(raw, kReleaseLog, d))
+        grew = fresh(seed_.releases, d) || grew;
+    if (grew)
+        rescrub();
+}
+
+void Log::rescrub()
+{
+    scrub_ = scrub_make(seed_);
+    for (std::string& l : kept_)
+        l = scrubbed(l, scrub_);
+    for (std::string& l : tail_)
+        l = scrubbed(l, scrub_);
+}
+
+void Log::add_key(const std::string& key)
+{
+    if (fresh(seed_.keys, key))
+        rescrub();
+}
+
+void Log::add_record(const std::string& key, const std::string& value)
+{
+    ScrubSeed s;
+    seed_line(key, value, s);
+    for (const std::string& k : s.keys)
+        add_key(k);
+    for (const std::string& d : s.backups)
+        add_folder(d);
+}
+
+void Log::add_folder(const std::string& dir)
+{
+    std::string d = dir;
+    while (!d.empty() && (d.back() == '/' || d.back() == '\\'))
+        d.pop_back();
+    if (d.find_first_of("\\/") != std::string::npos && fresh(seed_.backups, d))
+        rescrub();
+}
+
 void Log::line(const std::string& text, bool kept)
 {
-    std::string l = clean_text(utc_text(clock_.unix_s()) + " " + text, " ", "");
+    std::string raw = clean_text(utc_text(clock_.unix_s()) + " " + text, " ", "");
+    take(raw);
+    std::string l = scrubbed(raw, scrub_);
     if (kept)
         kept_.push_back(l);
     tail_.push_back(l);
@@ -68,7 +250,21 @@ void Log::say(const char* fmt, ...)
 
 std::string log_path(const std::string& data, int64_t unix_s, const std::string& serial)
 {
-    return path_join(path_join(data, "logs"), utc_date(unix_s) + "-" + (serial.empty() ? "none" : serial) + ".log");
+    return path_join(path_join(data, "logs"), utc_date(unix_s) + "-" + log_tag(serial) + ".log");
+}
+
+bool log_marked(const std::string& path)
+{
+    FILE* f = open_file(path, "rb");
+    if (!f)
+        return false;
+    char b[128] = {};
+    bool got = fgets(b, sizeof b, f) != nullptr;
+    fclose(f);
+    std::string l = got ? b : "";
+    while (!l.empty() && (l.back() == '\n' || l.back() == '\r'))
+        l.pop_back();
+    return l == kLogMark;
 }
 
 }

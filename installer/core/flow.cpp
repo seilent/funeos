@@ -304,6 +304,12 @@ FlowResult Flow::backup()
 FlowResult Flow::run()
 {
     run_id_ = random_hex(8);
+    io_.log.add_folder(io_.folder);
+    Journal fj;
+    std::string fbad, fpath = path_join(io_.folder, kJournalFile);
+    if (!io_.folder.empty() && file_exists(fpath) && fj.open(fpath, fbad, false))
+        for (const auto& l : fj.lines())
+            io_.log.add_record(l.first, l.second);
     if (want_ == "install") {
         std::vector<std::string> on = offered();
         pick_ = io_.pick;
@@ -1249,6 +1255,8 @@ void Flow::no_driver(const UsbDevice& d)
 bool Flow::bind(const std::string& key, Step& w)
 {
     std::string why;
+    io_.log.add_key(key);
+    io_.log.add_key(journal_shown(key));
     if (!unit_key_ok(key)) {
         w = fail("The player reports a serial number the installer cannot use (" + journal_shown(key) + ").");
         return false;
@@ -1262,6 +1270,7 @@ bool Flow::bind(const std::string& key, Step& w)
     }
     if (j_.lines().empty()) {
         std::string from = !io_.folder.empty() && !other_set_ ? io_.folder : default_folder(key), lwhy;
+        io_.log.add_folder(from);
         if (file_exists(path_join(from, kJournalFile))) {
             bool damaged = false;
             if (j_.load_copy(from, key, lwhy, &damaged)) {
@@ -1348,7 +1357,12 @@ bool Flow::pending_start(std::string& why)
             old.add("stop", "stale");
         std::string text;
         read_file(path, text, kRecordMax);
-        for (const std::string& l : lines_of(text))
+        std::vector<std::string> rows = lines_of(text);
+        for (const std::string& l : rows) {
+            size_t sp = l.find(' ');
+            io_.log.add_record(l.substr(0, sp), sp == std::string::npos ? "" : l.substr(sp + 1));
+        }
+        for (const std::string& l : rows)
             io_.log.line("stale " + path + ": " + l);
         if (!bad.empty())
             io_.log.line("stale " + path + ": " + bad);
@@ -1451,6 +1465,7 @@ std::string Flow::base_folder() const
 std::string Flow::refusal(const std::string& folder, const char* held, const std::string& tag, const std::string& bad)
 {
     std::string other = io_.ui.other_folder(true);
+    io_.log.add_folder(folder);
     io_.log.line(tag + (bad.empty() ? folder + " holds the backup of another player" : "cannot read " + bad));
     if (bad.empty())
         return fill(held, {folder, upper_first(other)});
@@ -1460,6 +1475,7 @@ std::string Flow::refusal(const std::string& folder, const char* held, const std
 void Flow::settle()
 {
     std::string base = base_folder();
+    io_.log.add_folder(base);
     if (j_.folder() != base)
         j_.set_folder(base);
     std::string sub = j_.get("backup_sub");
@@ -1930,6 +1946,7 @@ Flow::Step Flow::stock_step(const Seen& s)
             !io_.ui.ask(Ask::NoParts, "No partition backup is made, only the partition table."))
             return now();
         std::string chosen = c.folder.empty() ? "" : absolute_path(c.folder);
+        io_.log.add_folder(chosen.empty() ? c.folder : chosen);
         if (!c.folder.empty() && chosen.empty())
             return stop("folder", fill(kFolderNoPath, {c.folder, upper_first(io_.ui.other_folder(true))}));
         std::string bad;

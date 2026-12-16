@@ -202,6 +202,6 @@ std::string base64(const std::string& data)
     return std::string((const char*)b.data(), n);
 }
 
-std::string adb_key_name() { return "funeos-install@" + host_name(); }
+std::string adb_key_name() { return "funeos-install"; }
 
 }

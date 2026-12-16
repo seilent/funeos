@@ -1248,6 +1248,7 @@ bool Flow::a30_first_set(Step& w)
     if (!why.empty() || !set || (!other_set_ && file_exists(path) && !j.open(path, bad, false)))
         return true;
     std::string from = !io_.folder.empty() ? io_.folder : a30_tie_.folder;
+    io_.log.add_folder(from);
     std::string sub = restore_sub(j, from, other_set_, a30_tie_.key);
     if (sub.empty()) {
         w = told(Outcome::Stopped, "no_set", fill(kA30NoSetFirst, {upper_first(io_.ui.set_folder())}),
@@ -1312,6 +1313,7 @@ bool Flow::a30_pre(const Seen& s, Step& w)
             if (series.empty() || x.name == series)
                 need = std::max(need, save_need(x, save_parts(x, kind_ == "a30-update")));
         folder_ = !io_.folder.empty() ? io_.folder : dir_of(default_folder(kA30Pending));
+        io_.log.add_folder(folder_);
         bool read = false;
         if (!space_gate(need, read, why)) {
             w = read ? again(kSpaceMs)
@@ -1523,6 +1525,7 @@ Flow::Step Flow::a30_step(const Seen& s)
     if (!a30_enter(s, m, w))
         return w;
     std::string why, cid = a30_cid(m.emmc().cid, why), key;
+    io_.log.add_key(cid);
     if (!cid.empty() && memcmp(m.emmc().cid, m.emmc().result_ids, kCidLen) != 0) {
         cid.clear();
         why = kA30CidTwice;
@@ -1631,12 +1634,14 @@ bool Flow::a30_name(Mtk& m, const std::string& cid, std::string& key, Step& w)
         if (key.empty() && file_exists(default_folder(b->board + ("-" + cid))))
             key = b->board + ("-" + cid);
     if (!key.empty()) {
+        io_.log.add_key(key);
         io_.log.line("a30 the record of this player is " + key);
         return true;
     }
     if (!a30_guard(m, w, true))
         return false;
     key = a30_set_ + "-" + cid;
+    io_.log.add_key(key);
     io_.log.line("a30 no record of this player on this computer; its new record is " + key);
     return true;
 }
@@ -1797,7 +1802,8 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
     auto refuse = [&](const std::string& key, const std::vector<std::string>& values, const std::string& text,
                       const char* code = "model") {
         for (const auto& n : nodes)
-            io_.log.line(std::string("a30 nvp ") + n.first->name + " " + hex(n.second.data(), n.second.size()));
+            if (std::string(n.first->name) != kNvpSer.name)
+                io_.log.line(std::string("a30 nvp ") + n.first->name + " " + hex(n.second.data(), n.second.size()));
         for (const std::string& v : values)
             if (check)
                 io_.log.line(tag + key + " " + v);
@@ -3059,6 +3065,7 @@ bool Flow::a30_logs(Mtk& m, std::string& done, Step& w)
     }
     std::string out = path_join(!io_.folder.empty() ? io_.folder : current_dir(),
                                 "a30check-" + utc_stamp(io_.clock.unix_s()));
+    io_.log.add_folder(out);
     if (!files.empty() && !make_dirs(out, true, Found::Fresh)) {
         w = told(Outcome::Failed, "folder", out + " could not be made.", state_name());
         return false;

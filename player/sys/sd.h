@@ -14,6 +14,7 @@
 #include "../board/board.h"
 #include "../lib/hold.h"
 #include "../lib/util.h"
+#include "cardlayout.h"
 #include "fat.h"
 #include "uevent.h"
 
@@ -171,6 +172,7 @@ struct SdJob {
     std::vector<int> rc;
     std::vector<bool> ok;
     FatVolume vol, vol2;
+    CardLayout lay;
     std::string text, cid;
     int fd = -1;
     int part_err = 0;
@@ -402,7 +404,7 @@ private:
     void refuse(const MountLine& m);
     void held_state(const std::string& line, const std::string& what);
     bool holding(const MountLine* m, bool present);
-    bool p1_mounted() const;
+    bool node_mounted() const;
     void drop_mount(const MountLine& m);
     void made_umount();
     void dropped(int e, const std::string& key, bool drop);
@@ -410,9 +412,10 @@ private:
     bool under_mnt(const std::string& l) const;
     bool self_maps() const;
     bool made_held() const;
-    bool part_node(const std::string& disk, unsigned* maj, unsigned* min) const;
+    std::string vol_node() const;
+    bool part_node(const std::string& disk, const std::string& node, unsigned* maj, unsigned* min) const;
     bool mount_dev(unsigned* maj, unsigned* min) const;
-    DevMatch dev_match(const std::string& disk) const;
+    DevMatch dev_match(const std::string& disk, const std::string& node) const;
     bool is_child_as(pid_t pid, const char* bin, const std::string& want, const std::string& part) const;
     bool is_child(pid_t pid, const char* bin, const std::string& part) const;
     pid_t find_child(const char* bin, const std::string& part) const;
@@ -443,7 +446,7 @@ private:
     void formatted(int code);
     bool capped(const std::string& cid, std::string* held) const;
     void capped_note(const std::string& held);
-    int fmt_write(const std::string& cid);
+    int fmt_write(const std::string& cid, const std::string& start);
     void fmt_drop(const std::string& cid);
     bool fmt_gate(SdJob& j);
     void pend_begin(const SdJob& j, const FatFmtLine& l);
@@ -494,7 +497,7 @@ private:
     bool fmt_type_ = false, fmt_wide_ = false, fmt_live_ = false, fmt_spawned_ = false;
     std::string fmt_cid_;
     FormatFs fmt_fs_ = FormatFs::Fat32;
-    std::string part_;
+    std::string part_, mount_type_;
     FatVolume ident_;
     std::string ident_cid_;
     bool ident_on_ = false, ident_quiet_ = false, absent_ = false;

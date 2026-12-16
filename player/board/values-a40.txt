@@ -231,6 +231,8 @@ trait kAheadFloorKb 9984
 trait kAheadSwitchKb 12800
 trait kAheadMarginKb 1024
 trait kCmaKb 0
+trait kArtPin {art=0,bt_art=0}
+trait kThumbPx {232,148,299,112,25,130}
 trait kArtAskedFirst 0
 trait kArtPreload 0
 trait kSaverGroundCut 0

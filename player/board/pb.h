@@ -216,6 +216,8 @@ constexpr bool kSdManaged = false;
 constexpr MemBudget kMem{GateMode::Total, 268288, 96256, true, 87031808, 9437184, 2359296, 32, 4194304, 1048576, 262144,
                          0, 3937428, 791700, 3008636};
 constexpr MemPlay kMemPlay{0, 0};
+constexpr ArtPin kArtPin{};
+constexpr int kThumbPx[] = {232, 154, 336, 112, 25, 120};
 constexpr bool kArtAhead = false;
 constexpr long kAheadFloorKb = 9728;
 constexpr long kAheadSwitchKb = 5888;

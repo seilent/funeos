@@ -30,6 +30,10 @@ struct MemPlay {
     long plateau_kb, excursion_kb;
 };
 
+struct ArtPin {
+    size_t art, bt_art;
+};
+
 struct LedPwm {
     int red = 0, blue = 0;
     bool breathe = false;

@@ -382,6 +382,11 @@ std::string fmt(const board::MemPlay& v)
     return "{plateau_kb=" + fmt(v.plateau_kb) + ",excursion_kb=" + fmt(v.excursion_kb) + "}";
 }
 
+std::string fmt(const board::ArtPin& v)
+{
+    return "{art=" + std::to_string(v.art) + ",bt_art=" + std::to_string(v.bt_art) + "}";
+}
+
 std::string fmt(const board::MemBudget& v)
 {
     return "{gate=" + fmt(v.gate) + ",gate_total_kb=" + fmt(v.gate_total_kb) + ",gate_net_kb=" + fmt(v.gate_net_kb) +
@@ -490,7 +495,7 @@ int values()
     FD_TRAIT(kKernels) FD_TRAIT(kUacFeedback) FD_TRAIT(kSdManaged)
     FD_TRAIT(kUsbRole) FD_TRAIT(kUsbComposite) FD_TRAIT(kUsbMaxPowerByMode)
     FD_TRAIT(kMem) FD_TRAIT(kMemPlay) FD_TRAIT(kArtAhead) FD_TRAIT(kAheadFloorKb) FD_TRAIT(kAheadSwitchKb)
-    FD_TRAIT(kAheadMarginKb) FD_TRAIT(kCmaKb)
+    FD_TRAIT(kAheadMarginKb) FD_TRAIT(kCmaKb) FD_TRAIT(kArtPin) FD_TRAIT(kThumbPx)
     FD_TRAIT(kArtAskedFirst) FD_TRAIT(kArtPreload) FD_TRAIT(kSaverGroundCut) FD_TRAIT(kBackdropRows) FD_TRAIT(kMixBands)
     FD_TRAIT(kGround5)
     FD_TRAIT(kFlatRuns) FD_TRAIT(kMoveGroundCut) FD_TRAIT(kGroundInked) FD_TRAIT(kFuseRows) FD_TRAIT(kKeyPressWords)

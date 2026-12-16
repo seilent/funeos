@@ -718,13 +718,8 @@ constexpr bool kScanSet =
 #endif
 
 #ifdef FD_DRM
-#if defined(FD_BOARD_A105) || defined(FD_BOARD_PBREC) || defined(FD_BOARD_DX160) || defined(FD_BOARD_R4)
-static_assert(board::kDisplay == board::Display::Drm, "this board presents through drm");
-using Presenter = DrmPresenter;
-#else
 class HostPresenter;
-using Presenter = HostPresenter;
-#endif
+using Presenter = std::conditional_t<board::kDisplay == board::Display::Drm, DrmPresenter, HostPresenter>;
 #elif defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
 class FbGlPresenter;
 using Presenter = FbGlPresenter;

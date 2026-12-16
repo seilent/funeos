@@ -66,14 +66,25 @@ bool ext_read(Ext4& x, uint64_t off, uint64_t n, std::vector<uint8_t>& out)
     return x.read(x.arg, off, n, out);
 }
 
-bool ext_block(Ext4& x, uint64_t b, std::vector<uint8_t>& out)
+bool ext_block(Ext4& x, uint64_t b, std::vector<uint8_t>& out, uint64_t n = 1)
 {
-    auto j = x.log.find(b);
-    if (j != x.log.end()) {
-        out = j->second;
-        return true;
+    if (n == 1) {
+        auto j = x.log.find(b);
+        if (j != x.log.end()) {
+            out = j->second;
+            return true;
+        }
     }
-    return b < x.blocks ? ext_read(x, b * x.bs, x.bs, out) : ext_fail(x, "a block past the filesystem");
+    if (b + n > x.blocks)
+        return ext_fail(x, "a block past the filesystem");
+    if (!ext_read(x, b * x.bs, n * x.bs, out))
+        return false;
+    for (uint64_t i = 0; i < n && !x.log.empty(); i++) {
+        auto j = x.log.find(b + i);
+        if (j != x.log.end())
+            std::copy(j->second.begin(), j->second.end(), out.begin() + i * x.bs);
+    }
+    return true;
 }
 
 bool ext_map(Ext4& x, const uint8_t* node, size_t room, int depth, std::string& out)
@@ -101,11 +112,13 @@ bool ext_map(Ext4& x, const uint8_t* node, size_t room, int depth, std::string& 
         if (lb < x.mapped)
             return ext_fail(x, "an extent tree it does not read");
         x.mapped = lb + len - blank * 32768;
-        for (uint32_t k = 0; k < len - blank * 32768 && (lb + k) * x.bs < out.size(); k++) {
-            if (!blank && !ext_block(x, start + k, b))
+        uint64_t per = std::max<uint64_t>(1, x.piece / x.bs), run = len - blank * 32768;
+        for (uint64_t k = 0; k < run && (lb + k) * x.bs < out.size(); k += per) {
+            uint64_t left = out.size() - (lb + k) * x.bs, n = std::min({per, run - k, (left + x.bs - 1) / x.bs});
+            if (!blank && !ext_block(x, start + k, b, n))
                 return false;
             if (!blank)
-                memcpy(&out[(lb + k) * x.bs], b.data(), std::min<uint64_t>(x.bs, out.size() - (lb + k) * x.bs));
+                memcpy(&out[(lb + k) * x.bs], b.data(), std::min<uint64_t>(n * x.bs, left));
         }
     }
     return true;

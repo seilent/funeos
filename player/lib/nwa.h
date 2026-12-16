@@ -23,7 +23,7 @@ struct NvpNode {
 };
 
 inline constexpr NvpNode kNvpMid{"mid", 1, 0, 64, false}, kNvpSer{"ser", 1, 2, 16, false},
-    kNvpFpi{"fpi", 3, 15, 64, false}, kNvpFup{"fup", 0, 2, 4, true};
+    kNvpFpi{"fpi", 3, 15, 64, false}, kNvpFup{"fup", 0, 2, 4, true}, kNvpKas{"kas", 1, 4, 64, false};
 
 enum class NvpAt { Unwritten, At, Bad };
 

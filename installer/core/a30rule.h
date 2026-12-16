@@ -1,0 +1,114 @@
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "../../player/lib/nwa.h"
+#include "ext4.h"
+
+namespace fd::inst {
+
+struct A30SetKey {
+    std::string name, kas;
+    uint64_t mid = 0;
+};
+
+struct A30Series {
+    std::string set, from, why;
+    std::vector<std::string> values;
+    std::vector<uint8_t> ser;
+    bool need = false, band = false;
+};
+
+inline std::string a30_conf_read(Ext4& x, uint64_t size, std::vector<uint8_t>& out)
+{
+    auto why = [&](const char* w) { return x.why ? std::string(w) + " (" + x.why + ")" : std::string(w); };
+    uint32_t dir = 0, ino = 0;
+    std::vector<uint8_t> node;
+    std::string f;
+    out.clear();
+    if (!ext_open(x))
+        return why("no ext4");
+    if (!ext_find(x, 2, "stock", dir) || !dir)
+        return why("no stock");
+    if (!ext_find(x, dir, "conf_bk", ino) || !ino)
+        return why("no conf_bk");
+    if (!ext_inode(x, ino, node) || !ext_kind(x, node, 0x8000, "no regular file"))
+        return why("not a file");
+    if (!ext_file(x, node, size, f))
+        return why("not read");
+    if (f.size() != size || size < kNvpTable * 2)
+        return "size";
+    if (f[0] != 1 || f[1] || f[2] || f[3])
+        return "store version";
+    out.assign(f.begin(), f.end());
+    return "";
+}
+
+inline A30Series a30_series(const std::vector<A30SetKey>& sets, uint64_t band, const std::vector<uint8_t>& mid,
+                            const std::vector<uint8_t>& kas, const std::string& conf_why,
+                            const std::vector<uint8_t>& conf)
+{
+    auto by_mid = [&](const uint8_t* p) -> const A30SetKey* {
+        uint32_t id = (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+        for (const A30SetKey& s : sets)
+            if (s.mid == id >> 8)
+                return &s;
+        return nullptr;
+    };
+    auto by_kas = [&](const uint8_t* p) -> const A30SetKey* {
+        std::string k((const char*)p, kNvpKas.size);
+        for (const A30SetKey& s : sets)
+            if (s.kas == k)
+                return &s;
+        return nullptr;
+    };
+    A30Series r;
+    auto refuse = [&](std::vector<std::string> values, const char* from, const std::string& why, bool off) {
+        r.values = std::move(values);
+        r.from = from;
+        r.why = why;
+        r.band = off;
+        return r;
+    };
+    const A30SetKey *a = by_mid(mid.data()), *b = by_kas(kas.data());
+    if (a && b && a != b)
+        return refuse({"differ kas " + b->name}, "kas", "two sets", false);
+    if (a && mid[0] != band)
+        return refuse({"differ mid"}, "mid", "mid off the band", true);
+    if (a || b) {
+        r.set = (a ? a : b)->name;
+        r.from = a ? "mid" : "kas";
+        return r;
+    }
+    if (conf_why.empty() && conf.empty()) {
+        r.need = true;
+        return r;
+    }
+    auto off = [&](const std::string& why, bool band_off) {
+        return refuse({"differ mid", "differ kas", "differ conf_bk " + why}, "conf_bk", why, band_off);
+    };
+    if (!conf_why.empty())
+        return off(conf_why, false);
+    const NvpNode* nodes[] = {&kNvpMid, &kNvpSer, &kNvpKas};
+    uint64_t at[3] = {};
+    for (int i = 0; i < 3; i++)
+        if (conf.size() < kNvpTable * 2 ||
+            nvp_at(conf.data() + kNvpTable, conf.size(), *nodes[i], at[i]) != NvpAt::At)
+            return off("entry out of range", false);
+    const uint8_t* m = conf.data() + at[0];
+    a = by_mid(m);
+    b = by_kas(conf.data() + at[2]);
+    if (a && b && a != b)
+        return off("two sets", false);
+    if (a && m[0] != band)
+        return off("mid off the band", true);
+    if (!a && !b)
+        return off("no set", false);
+    r.set = (a ? a : b)->name;
+    r.from = a ? "conf_bk mid" : "conf_bk kas";
+    r.ser.assign(conf.begin() + at[1], conf.begin() + at[1] + kNvpSer.size);
+    return r;
+}
+
+}

@@ -5,6 +5,7 @@
 
 #include "../../player/lib/nwa.h"
 #include "../../player/sig/sig.h"
+#include "a30rule.h"
 #include "ext4.h"
 #include "fetch.h"
 #include "flow.h"
@@ -64,7 +65,7 @@ constexpr const char* kContents = "contents";
 constexpr const char* kCm4 = "cm4";
 const uint8_t kFatHead[] = {0xf0, 0xff, 0xff, 0x0f, 0xff, 0xff, 0xff, 0x0f, 0xff, 0xff, 0xff, 0x0f};
 
-const NvpNode kNodes[] = {kNvpMid, kNvpSer, kNvpFpi};
+const NvpNode kNodes[] = {kNvpMid, kNvpSer, kNvpFpi, kNvpKas};
 
 struct LayoutRow {
     std::string name;
@@ -74,7 +75,7 @@ struct LayoutRow {
 };
 
 struct ModelSet {
-    std::string name;
+    std::string name, kas;
     uint64_t mid = 0, lo = 0, hi = 0;
     bool ranged = false;
     std::vector<LayoutRow> layout;
@@ -274,6 +275,10 @@ std::string table_row(const std::vector<std::string>& w, ModelTable& t)
         if (!table_num(w[3], h.length))
             return "want cm4 <set> <row> <length> <sha256> <source>";
         s->cm4.push_back(h);
+    } else if (k == "kas") {
+        if (w.size() != 4 || !s->kas.empty() || !sha_form(w[2]))
+            return "want kas <set> <64 lowercase hex> <source>, once per set";
+        s->kas = w[2];
     } else {
         return "a " + k + " row of another form";
     }
@@ -323,6 +328,10 @@ std::string table_check(const ModelTable& t)
             if (std::any_of(s.cm4.begin(), s.cm4.begin() + i, [&](const HeadRow& x) { return x.row == h.row; }))
                 return "set " + s.name + " cm4 row " + h.row + " comes twice";
         }
+        if (s.kas.empty())
+            return "set " + s.name + " has no kas row";
+        if (std::any_of(t.sets.begin(), t.sets.end(), [&](const ModelSet& x) { return &x != &s && x.kas == s.kas; }))
+            return "set " + s.name + " has the kas of another set";
     }
     if (t.classes.empty())
         return "no class rows";
@@ -1549,6 +1558,8 @@ Flow::Step Flow::a30_step(const Seen& s)
     if (ended && bound_ && j_.has("done"))
         j_.add("reboot");
     m.close();
+    a30_conf_.clear();
+    a30_conf_why_.clear();
     if (cid.empty())
         w = told(Outcome::Stopped, "cid", why, state_name());
     else if (begun && !ran)
@@ -1561,7 +1572,9 @@ Flow::Step Flow::a30_step(const Seen& s)
     bool usable = w.res.outcome == Outcome::Done || w.res.outcome == Outcome::Cancelled || code == "cid" ||
                   code == "funeos_backup" || code == "cm4" || code == "newer" || code == "contents" ||
                   code == "unknown_head" ||
-                  (code == "model" && w.res.text.find(kA30NotModel) != std::string::npos);
+                  (code == "model" && (w.res.text.find(kA30NotModel) != std::string::npos ||
+                                       w.res.text.find(kA30NotLayout) != std::string::npos ||
+                                       w.res.text.find(kA30SeriesUnknown) != std::string::npos));
     if (!ended && !cut && !lost() && w.kind == 2)
         w.res.text = finished ? std::string(kA30NoEnd) + " " + w.res.text
                               : w.res.text + " " + (half ? kA30NoEndCut : kA30NoEnd);
@@ -1665,6 +1678,7 @@ Flow::Step Flow::a30_session(Mtk& m)
     snprintf(chip, sizeof chip, "0x%04x 0x%04x 0x%04x", m.chip().hw_code, m.chip().hw_version, m.chip().sw_version);
     a30_chip_ = chip;
     a30_set_.clear();
+    a30_from_.clear();
     a30_class_.clear();
     a30_span_ = 0;
     a30_head_.clear();
@@ -1808,7 +1822,7 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
     auto refuse = [&](const std::string& key, const std::vector<std::string>& values, const std::string& text,
                       const char* code = "model") {
         for (const auto& n : nodes)
-            if (std::string(n.first->name) != kNvpSer.name)
+            if (std::string(n.first->name) != kNvpSer.name && std::string(n.first->name) != kNvpKas.name)
                 io_.log.line(std::string("a30 nvp ") + n.first->name + " " + hex(n.second.data(), n.second.size()));
         for (const std::string& v : values)
             if (check)
@@ -1839,11 +1853,11 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
             matched.push_back(&s);
     }
     if (matched.empty())
-        return refuse("layout", differ, kA30NotModel);
+        return refuse("layout", differ, kA30NotLayout);
     auto band = std::find_if(t.classes.begin(), t.classes.end(),
                              [&](const SizeClass& x) { return em.ua_size >= x.lo && em.ua_size < x.hi; });
     if (band == t.classes.end())
-        return refuse("model", {"differ user_area"}, kA30NotModel);
+        return refuse("model", {"differ user_area"}, kA30NotLayout);
     const LayoutRow& nvp = *matched[0]->row("nvp");
     std::vector<uint8_t> tab;
     if (!a30_read(m, nvp.start + kNvpTable, kNvpTable, "nvp", tab, w))
@@ -1852,26 +1866,50 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
         uint64_t off = 0;
         NvpAt at = nvp_at(tab.data(), nvp.size, n, off);
         std::vector<uint8_t> bytes(n.size, 0xff);
+        bool kas = std::string(n.name) == kNvpKas.name;
+        if (at == NvpAt::Bad && !kas)
+            return refuse("model", {std::string("differ nvp ") + n.name}, kA30NotLayout);
         if (at == NvpAt::Bad)
-            return refuse("model", {std::string("differ nvp ") + n.name}, kA30NotModel);
+            io_.log.line("a30 nvp kas out of range");
         if (at == NvpAt::At && !a30_read(m, nvp.start + off, kSector, "nvp", bytes, w))
             return false;
         bytes.resize(n.size);
         nodes.push_back({&n, bytes});
     }
-    const std::vector<uint8_t>& mid = nodes[0].second;
-    uint32_t id = le32(mid.data());
-    auto own = std::find_if(t.sets.begin(), t.sets.end(), [&](const ModelSet& x) { return x.mid == id >> 8; });
-    if (own == t.sets.end() || (id & 0xff) != band->mid)
-        return refuse("model", {"differ mid"}, kA30NotModel);
+    std::vector<A30SetKey> keys;
+    for (const ModelSet& s : t.sets)
+        keys.push_back({s.name, s.kas, s.mid});
+    A30Series rule = a30_series(keys, band->mid, nodes[0].second, nodes[3].second, a30_conf_why_, a30_conf_);
+    const LayoutRow* opt = matched[0]->row("option2");
+    if (rule.need && !opt)
+        a30_conf_why_ = "no option2 row";
+    if (rule.need && opt) {
+        A30Disk disk{m, opt->start, MtkError()};
+        Ext4 x{a30_disk, &disk, opt->size};
+        x.piece = kMtkReadPacket;
+        std::string why = a30_conf_read(x, nvp.size, a30_conf_);
+        if (!why.empty() && !disk.err.ok()) {
+            w = a30_read_failed(disk.err, "option2", "storage");
+            return false;
+        }
+        a30_conf_why_ = why;
+    }
+    if (rule.need)
+        rule = a30_series(keys, band->mid, nodes[0].second, nodes[3].second, a30_conf_why_, a30_conf_);
+    if (rule.set.empty()) {
+        io_.log.line(std::string(rule.from == "conf_bk" ? "a30 conf_bk " : "a30 series ") + rule.why);
+        return refuse("model", rule.values, rule.band ? kA30NotLayout : kA30SeriesUnknown);
+    }
+    auto own = std::find_if(t.sets.begin(), t.sets.end(), [&](const ModelSet& x) { return x.name == rule.set; });
+    io_.log.line("a30 series " + own->name + " from " + rule.from);
     if (!sony_board(own->name))
         return refuse("model", {"differ series " + own->name}, kA30NotModel);
     size_t at = (size_t)(own - t.sets.begin());
     if (std::find(matched.begin(), matched.end(), &*own) == matched.end())
-        return refuse("layout", {differ[at]}, kA30NotModel);
+        return refuse("layout", {differ[at]}, kA30NotLayout);
     const LayoutRow* mine = own->row("nvp");
     if (mine->start != nvp.start || mine->size != nvp.size)
-        return refuse("model", {"differ nvp"}, kA30NotModel);
+        return refuse("model", {"differ nvp"}, kA30NotLayout);
     const LayoutRow& contents =
         *std::find_if(own->layout.begin(), own->layout.end(), [](const LayoutRow& x) { return !x.sized; });
     auto p29 = std::find_if(c.entries.begin(), c.entries.end(), [&](const Entry& x) { return x.pn == contents.pn; });
@@ -1893,6 +1931,7 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
     if (check) {
         fpi();
         a30_set_ = own->name;
+        a30_from_ = rule.from;
         a30_class_ = band->name;
         a30_span_ = span;
         a30_head_ = std::move(head);
@@ -1924,8 +1963,9 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
         w = told(Outcome::Stopped, "release", fill(kA30NoRelease, {file, io_.ui.release_folder()}), state_name());
         return false;
     }
-    std::string digits = ser_digits(nodes[1].second);
+    std::string digits = ser_digits(rule.ser.empty() ? nodes[1].second : rule.ser);
     a30_set_ = own->name;
+    a30_from_ = rule.from;
     a30_class_ = band->name;
     a30_span_ = span;
     a30_head_ = std::move(head);
@@ -2970,6 +3010,8 @@ FlowResult Flow::a30_check(const std::string& what)
         }
         bool cut = w.res.code == "lost", ended = !cut && m.finish().ok();
         m.close();
+        a30_conf_.clear();
+        a30_conf_why_.clear();
         FlowResult r = w.res;
         if (ok)
             r = {Outcome::Done, out ? "logs" : "a30check", done, "Nothing was written to the player."};

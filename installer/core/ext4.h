@@ -11,7 +11,7 @@ using ExtRead = bool (*)(void* arg, uint64_t off, uint64_t n, std::vector<uint8_
 struct Ext4 {
     ExtRead read;
     void* arg;
-    uint64_t span, blocks = 0, nodes = 0, mapped = 0;
+    uint64_t span, blocks = 0, nodes = 0, mapped = 0, piece = 0;
     uint32_t bs = 0, ipg = 0, inodes = 0, isz = 0, dsz = 32, first = 0, incompat = 0;
     const char* why = nullptr;
     bool sb = false;

@@ -2182,21 +2182,28 @@ void Flow::a30_cleanup()
     std::vector<std::string> names;
     if (folder_.empty() || !list_dir(folder_, names))
         return;
+    std::istringstream own(j_.get("before"));
+    std::string word, mine;
+    own >> word >> mine;
+    bool open = journal_broken(j_);
     for (const std::string& n : names) {
         std::string dir = path_join(folder_, n);
-        bool made = false, named = false;
+        bool made = false, named = false, before = false;
         for (const auto& l : j_.lines()) {
             std::istringstream in(l.second);
-            std::string word, sub;
-            in >> word >> sub;
+            std::string w, sub;
+            in >> w >> sub;
             made = made || (l.first == "sub" && l.second == dir);
-            named = named || ((l.first == "stock" || l.first == "backup" || l.first == "before") && sub == n);
+            named = named || ((l.first == "stock" || l.first == "backup") && sub == n);
+            before = before || (l.first == "before" && sub == n);
         }
         std::vector<std::string> files;
-        if (!stamp_form(n) || named || is_link(dir) || !list_dir(dir, files))
+        if (!stamp_form(n) || named || (before && (open || n == mine)) || is_link(dir) || !list_dir(dir, files))
             continue;
         if (!made)
             io_.log.line("the set " + dir + " stays: this player's journal did not make it");
+        else if (before)
+            a30_drop_before(n);
         else
             io_.log.line(drop_set(dir) ? "removed the unsaved set " + dir
                                        : "the unsaved set " + dir + " stays: it holds other files");

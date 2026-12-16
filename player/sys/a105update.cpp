@@ -17,6 +17,7 @@
 #include "../lib/util.h"
 #include "../sig/sig.h"
 #include "a105upt.h"
+#include "cardlayout.h"
 #include "setup.h"
 
 namespace fd {
@@ -1372,13 +1373,31 @@ bool mount_ro(const UpdEnv& env, const std::string& dev, const std::string& at, 
 
 bool card_in(const UpdEnv& env)
 {
-    return read_text(env.sys_block + "/mmcblk1/device/type") == "SD\n" && exists(env.dev_dir + "/mmcblk1p1");
+    return read_text(env.sys_block + "/mmcblk1/device/type") == "SD\n" && exists(env.dev_dir + "/mmcblk1");
 }
 
-bool card_mount(const UpdEnv& env, const std::string& at)
+bool card_mount(const UpdEnv& env, const std::string& at, std::string* again = nullptr)
 {
-    std::string dev = env.dev_dir + "/mmcblk1p1";
-    return mount_ro(env, dev, at, "vfat") || mount_ro(env, dev, at, "exfat");
+    std::string disk = env.dev_dir + "/mmcblk1", why;
+    int f = ::open(disk.c_str(), O_RDONLY | O_CLOEXEC);
+    if (f < 0) {
+        fprintf(stderr, "funeos-update: card layout: open %s: %s\n", disk.c_str(), strerror(errno));
+        return false;
+    }
+    FatFdReader r(f);
+    CardLayout l;
+    int e = card_layout(r, env.sys_block, "mmcblk1", &l, &why);
+    ::close(f);
+    if (e == EAGAIN && again) {
+        *again = disk + " " + why;
+        return false;
+    }
+    if (e) {
+        fprintf(stderr, "funeos-update: card layout: %s %s: %s\n", disk.c_str(), why.c_str(), strerror(e));
+        return false;
+    }
+    const char* type = card_mount_type(l.fs);
+    return *type && mount_ro(env, env.dev_dir + "/" + l.node, at, type);
 }
 
 std::string file_stamp(const std::string& path)
@@ -1777,14 +1796,21 @@ UpdData upd_builtin(const UpdEnv& env, const std::string& at, const UpdHooks& h,
 bool upd_mount_card(const UpdEnv& env, const std::string& at, const std::function<void()>& feed,
                     const std::function<void(int)>& sleep_ms)
 {
+    std::string again;
     for (int i = 0; i <= 10; i++) {
         if (feed)
             feed();
-        if (card_in(env))
-            return card_mount(env, at);
+        again.clear();
+        if (card_in(env)) {
+            bool ok = card_mount(env, at, &again);
+            if (ok || again.empty())
+                return ok;
+        }
         if (i < 10 && sleep_ms)
             sleep_ms(1000);
     }
+    if (!again.empty())
+        fprintf(stderr, "funeos-update: card layout: %s\n", again.c_str());
     return false;
 }
 

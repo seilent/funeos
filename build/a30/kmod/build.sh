@@ -18,6 +18,8 @@ tc_rev=26e93f6af47f7bd3a9beb5c102a5f45e19bfa38a
 tc_url=https://android.googlesource.com/platform/prebuilts/gcc/linux-x86/arm/arm-eabi-4.8/+archive/$tc_rev.tar.gz
 tc_sum=8f1c04726c628172380b7fe9fc423f1c5e4eb3fe87d85f0e3dd85cdc699c6f19
 v2e=$here/v2e.txt
+xp=$repo/build/a105/kernel/patches
+xpins=$here/exfat/a105.txt
 pins=${FUNEOS_A30_KPINS:-$here/stock.txt}
 [[ -f $pins && $(dirname "$(realpath -e "$pins")") == "$(realpath -e "$here")" ]] ||
     { echo "build/a30/kmod/build.sh: pins file $pins, want a file of build/a30/kmod" >&2; exit 2; }
@@ -33,6 +35,10 @@ pin() {
 
 wifi() {
     awk -v k="$1" '$1 == k {sub(/^[^ ]+ /, ""); print}' "$here/wifi.txt"
+}
+
+exfat_patches() {
+    (cd "$repo/build" && find "${xp#"$repo/build/"}" -maxdepth 1 -type f -name '*-exfat-*.patch' | LC_ALL=C sort)
 }
 
 content_sum() {
@@ -72,6 +78,15 @@ sources() {
             echo "$s  $icx/$t" | sha256sum -c --status || die "sha256 mismatch for $icx/$t"
         fi
     done < "$pins"
+    [[ $(exfat_patches | sed 's|.*/||') == "$(awk '{print $1}' "$xpins")" ]] || {
+        diff <(exfat_patches | sed 's|.*/||') <(awk '{print $1}' "$xpins") >&2
+        die "the exfat patches in $xp are not the set $xpins pins"
+    }
+    while read -r m s; do
+        [[ $m =~ ^[0-9]{4}-exfat-[A-Za-z0-9._-]+\.patch$ && $s =~ ^[0-9a-f]{64}$ ]] ||
+            die "$xpins row '$m $s', want an exfat patch name and its sha256"
+        echo "$s  $xp/$m" | sha256sum -c --status || die "sha256 mismatch for $xp/$m, the sum $xpins pins"
+    done < "$xpins"
 }
 
 if [[ ${1:-} == source ]]; then
@@ -87,8 +102,10 @@ if [[ ${1:-} == source ]]; then
     for t in "${ts[@]}"; do
         cp "$icx/$t" "$2/$t"
     done
+    mapfile -t xs < <(exfat_patches)
+    ((${#xs[@]})) || die "no exfat patch in $xp"
     tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner --mode=go-w,a+rX --format=gnu --exclude=__pycache__ \
-        --exclude='*.pyc' -C "$here/.." -cf - kmod | gzip -n > "$2/funeos-a30-kmod.tar.gz"
+        --exclude='*.pyc' -C "$repo/build" -cf - a30/kmod "${xs[@]}" | gzip -n > "$2/funeos-a30-kmod.tar.gz"
     (cd "$2" && sha256sum nw-zx300-linux-kernel-3.10.26.tar.gz nw-a57-linux-kernel-3.10.26.tar.gz "${ts[@]}" \
         funeos-a30-kmod.tar.gz)
     exit 0
@@ -240,12 +257,15 @@ if ! "${pm[@]}" image exists "$image" 2> /dev/null; then
         { tail -n 30 "$out/image.log"; die "podman build failed, log $out/image.log"; }
 fi
 
-hash=$(cd "$here" && find . -type f ! -name '*.pyc' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-64)
+hash=$({
+    (cd "$here" && find . -type f ! -name '*.pyc' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum)
+    (cd "$repo/build" && exfat_patches | tr '\n' '\0' | xargs -0 -r sha256sum)
+} | sha256sum | cut -c1-64)
 log=$out/build.log
 wo=$out/wifi
 start=$(date +%s)
 if ! "${pm[@]}" run --rm -v "$here:/a30:ro" -v "$out:/out" -v "$gpl:/gpl.tar.gz:ro" -v "$icx:/icx:ro" \
-    -v "$tcd:/tc:ro" "$image" \
+    -v "$xp:/a105:ro" -v "$tcd:/tc:ro" "$image" \
     bash -c 'bash /a30/build-in.sh "$1" "$2" "$4" && { [[ $3 != wifi ]] || bash /a30/wifi-in.sh "$1" "$2"; }' bash \
     "$(nproc)" "$gpl_sha" "$stage" "${pins##*/}" > "$log" 2>&1; then
     grep -E '^(kernel|wifi):' "$log" || true

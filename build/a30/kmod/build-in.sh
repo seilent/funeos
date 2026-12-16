@@ -135,5 +135,23 @@ while read -r k m t s; do
     arm-eabi-strip --strip-debug -o "$o/rebuilt/$m" "$d/$m"
     n=$((n + 1))
 done < "$pins"
+d=$o/oot/exfat
+mkdir -p "$d"
+ps=(/a105/*-exfat-*.patch)
+[[ -f ${ps[0]} ]] || { echo "kernel: no exfat patch in build/a105/kernel/patches" >&2; exit 1; }
+for p in "${ps[@]}"; do
+    [[ -f $p && ! -L $p ]] || { echo "kernel: $p is not a regular exfat patch file" >&2; exit 1; }
+    awk '/^diff --git /{keep = $3 ~ /^a\/fs\/exfat\//} keep' "$p" |
+        patch -d "$d" -p3 -F0 -N -t --no-backup-if-mismatch ||
+        { echo "kernel: ${p##*/} does not apply clean to fs/exfat" >&2; exit 1; }
+done
+for p in "$a"/exfat/*.patch; do
+    patch -d "$d" -p1 -F0 -N -t --no-backup-if-mismatch < "$p" ||
+        { echo "kernel: exfat/${p##*/} does not apply clean to fs/exfat" >&2; exit 1; }
+done
+echo "kernel: make M=oot/exfat modules, fs/exfat of ${#ps[@]} build/a105/kernel/patches"
+"${MK[@]}" -C "$src" M="$d" CONFIG_EXFAT_FS=m modules
+[[ -f $d/exfat.ko ]] || { echo "kernel: fs/exfat built no exfat.ko" >&2; exit 1; }
+arm-eabi-strip --strip-debug -o "$o/modules/exfat.ko" "$d/exfat.ko"
 echo "kernel: $(ls "$o/modules" | paste -sd' '), $n shipped modules rebuilt: $(ls "$o/rebuilt" | paste -sd' ')"
 echo "kernel: ok"

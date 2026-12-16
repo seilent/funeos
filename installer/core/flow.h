@@ -151,6 +151,15 @@ struct DX160Known {
 std::vector<DX160Known> dx160_known(const std::string& data);
 void dx160_records(const std::string& data, UnitStatus& st);
 
+struct SetDrop {
+    std::string folder;
+    const char* tag = "";
+    bool (*form)(const std::string&) = nullptr;
+    std::string (*name)(const std::string&) = nullptr;
+    bool (*drop)(const std::string&) = nullptr;
+    std::vector<std::string> others;
+};
+
 struct DxRun {
     DX160Release rel;
     std::vector<uint8_t> logo;
@@ -407,7 +416,10 @@ private:
     std::string a30_kept(const std::vector<std::pair<std::string, std::string>>& sums) const;
     bool a30_unit(bool* refused = nullptr);
     void a30_cleanup();
-    void a30_drop_before(const std::string& sub);
+    SetDrop a30_sets() const;
+    SetDrop dx_sets() const;
+    bool before_mine(const SetDrop& d, const std::string& sub) const;
+    void drop_before(const SetDrop& d, const std::string& sub);
     std::string a30_whole(const std::string& series, const std::string& cut);
     bool a30_kept(const std::string& series, const std::string& sha);
     const A30Release* a30_release(const std::string& series) const;

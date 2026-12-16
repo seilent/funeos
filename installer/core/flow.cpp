@@ -1472,6 +1472,40 @@ std::string Flow::refusal(const std::string& folder, const char* held, const std
     return bad == folder ? fill(kFolderOffline, {bad, other}) : fill(kFolderUnread, {bad, upper_first(other)});
 }
 
+bool Flow::before_mine(const SetDrop& d, const std::string& sub) const
+{
+    return journal_broken(j_) || sub == d.name(j_.get("before"));
+}
+
+void Flow::drop_before(const SetDrop& d, const std::string& sub)
+{
+    std::string dir = path_join(d.folder, sub), unit;
+    auto names = [&](const Journal& j) {
+        for (const auto& l : j.lines())
+            if ((l.first == "stock" || l.first == "backup" || (l.first == "before" && &j != &j_)) &&
+                d.name(l.second) == sub)
+                return true;
+        return false;
+    };
+    bool named = !d.form(sub) || d.folder.empty() || names(j_);
+    if (read_file(path_join(d.folder, "unit.txt"), unit))
+        named = named || ("\n" + unit).find("\nset " + sub + "\n") != std::string::npos;
+    for (const std::string& k : d.others) {
+        Journal o;
+        std::string bad;
+        if (!named && k != key_ && o.open(path_join(unit_dir(io_.data, k), kJournalFile), bad, false) &&
+            (!o.folder().empty() ? o.folder() : default_folder(k)) == d.folder)
+            named = names(o);
+    }
+    std::string set = std::string(d.tag) + "the update's before set " + dir;
+    if (named) {
+        io_.log.line(set + " stays: another record names it");
+        return;
+    }
+    io_.log.line(d.drop(dir) ? std::string(d.tag) + "removed the update's before set " + dir
+                             : set + " stays: it holds other files");
+}
+
 void Flow::settle()
 {
     std::string base = base_folder();

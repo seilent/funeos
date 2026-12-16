@@ -1735,7 +1735,7 @@ Flow::Step Flow::a30_session(Mtk& m)
     auto left = [&](Step s) {
         if (update && s.kind == 2 && s.res.outcome != Outcome::Done && s.res.code != "rehash" && !flow_wrote() &&
             !j_.broken())
-            a30_drop_before(sub);
+            drop_before(a30_sets(), sub);
         return s;
     };
     if (!j_.add("heads", sony ? sony->row : fune ? fune->row : "unknown"))
@@ -2188,63 +2188,45 @@ void Flow::a30_cleanup()
     std::vector<std::string> names;
     if (folder_.empty() || !list_dir(folder_, names))
         return;
-    std::istringstream own(j_.get("before"));
-    std::string word, mine;
-    own >> word >> mine;
-    bool open = journal_broken(j_);
+    SetDrop d = a30_sets();
     for (const std::string& n : names) {
         std::string dir = path_join(folder_, n);
         bool made = false, named = false, before = false;
         for (const auto& l : j_.lines()) {
-            std::istringstream in(l.second);
-            std::string w, sub;
-            in >> w >> sub;
+            std::string sub = d.name(l.second);
             made = made || (l.first == "sub" && l.second == dir);
             named = named || ((l.first == "stock" || l.first == "backup") && sub == n);
             before = before || (l.first == "before" && sub == n);
         }
         std::vector<std::string> files;
-        if (!stamp_form(n) || named || (before && (open || n == mine)) || is_link(dir) || !list_dir(dir, files))
+        if (!stamp_form(n) || named || (before && before_mine(d, n)) || is_link(dir) || !list_dir(dir, files))
             continue;
         if (!made)
             io_.log.line("the set " + dir + " stays: this player's journal did not make it");
         else if (before)
-            a30_drop_before(n);
+            drop_before(d, n);
         else
             io_.log.line(drop_set(dir) ? "removed the unsaved set " + dir
                                        : "the unsaved set " + dir + " stays: it holds other files");
     }
 }
 
-void Flow::a30_drop_before(const std::string& sub)
+SetDrop Flow::a30_sets() const
 {
-    std::string dir = path_join(folder_, sub), unit;
-    auto names = [&](const Journal& j) {
-        for (const auto& l : j.lines()) {
-            std::istringstream in(l.second);
-            std::string word, s;
-            in >> word >> s;
-            if ((l.first == "stock" || l.first == "backup" || (l.first == "before" && &j != &j_)) && s == sub)
-                return true;
-        }
-        return false;
+    SetDrop d;
+    d.folder = folder_;
+    d.tag = "a30 ";
+    d.form = stamp_form;
+    d.name = [](const std::string& v) {
+        std::istringstream in(v);
+        std::string word, sub;
+        in >> word >> sub;
+        return sub;
     };
-    bool named = !stamp_form(sub) || folder_.empty() || names(j_);
-    if (read_file(path_join(folder_, "unit.txt"), unit))
-        named = named || ("\n" + unit).find("\nset " + sub + "\n") != std::string::npos;
-    for (const A30Known& k : a30_known(io_.data)) {
-        Journal o;
-        std::string bad;
-        if (!named && k.key != key_ && k.folder == folder_ &&
-            o.open(path_join(unit_dir(io_.data, k.key), kJournalFile), bad, false))
-            named = names(o);
-    }
-    if (named) {
-        io_.log.line("a30 the update's before set " + dir + " stays: another record names it");
-        return;
-    }
-    io_.log.line(drop_set(dir) ? "a30 removed the update's before set " + dir
-                               : "a30 the update's before set " + dir + " stays: it holds other files");
+    d.drop = drop_set;
+    for (const A30Known& k : a30_known(io_.data))
+        d.others.push_back(k.key);
+    return d;
 }
 
 std::string Flow::a30_whole(const std::string& series, const std::string& cut)
@@ -2650,7 +2632,7 @@ Flow::Step Flow::a30_forward(Mtk& m, A30Stage& st, const std::vector<std::string
     std::string word, sub;
     before >> word >> sub;
     if (j_.flow() == "a30-update" && word == "saved")
-        a30_drop_before(sub);
+        drop_before(a30_sets(), sub);
     return done("done", j_.flow() == "a30-update" ? kA30Updated : kA30Installed);
 }
 

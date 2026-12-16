@@ -818,7 +818,7 @@ bool Flow::dx_battery(Adb* a, Step& w)
         if (dx_.battery || asked_now(j_, "battery"))
             return true;
         if (!io_.ui.ask(Ask::Battery, fill(kDX160BatteryAsk, {std::to_string(kBatteryMin)}))) {
-            w = dx_exit(stop("battery", kA30Charge));
+            w = dx_exit(dx_stop("battery", kA30Charge));
             return false;
         }
         if (!j_.add("asked", "battery")) {
@@ -975,7 +975,7 @@ bool Flow::dx_restore_asks(Step& w)
             dx_.other = other;
         }
         if (dx_.dir.empty()) {
-            w = dx_exit(stop("no_set", kDX160NoSet));
+            w = dx_exit(dx_stop("no_set", kDX160NoSet));
             return false;
         }
         if (dx_.other && !asked_now(j_, "other_set")) {
@@ -1064,7 +1064,7 @@ Flow::Step Flow::dx_enter(Adb& a, bool android)
                 present(Gate::DX160Loader, kDX160PlayHold);
                 return again(kPollMs);
             }
-            return stop("to_loader", flow_wrote() ? kDX160NotLoaderCut : kDX160NotLoader);
+            return dx_stop("to_loader", flow_wrote() ? kDX160NotLoaderCut : kDX160NotLoader);
         }
         lock_owner_.clear();
         a.close();
@@ -1383,23 +1383,44 @@ void Flow::dx_cleanup()
     std::string base = j_.folder();
     if (base.empty() || !list_dir(base, items))
         return;
+    SetDrop d = dx_sets();
     for (const std::string& n : items) {
         std::string dir = path_join(base, n), full = absolute_path(dir);
-        bool made = false, named = false;
+        bool made = false, named = false, before = false;
         for (const auto& l : j_.lines()) {
-            std::string d;
             made = made || (l.first == "sub" && !full.empty() && absolute_path(l.second) == full);
-            named = named || ((l.first == "stock" || l.first == "before") && set_parse(l.second, d) &&
-                              d.substr(d.find_last_of("\\/") + 1) == n);
+            named = named || (l.first == "stock" && d.name(l.second) == n);
+            before = before || (l.first == "before" && d.name(l.second) == n);
         }
-        if (!sub_form(n) || named || is_link(dir))
+        if (!sub_form(n) || named || (before && before_mine(d, n)) || is_link(dir))
             continue;
         if (!made)
             io_.log.line("dx160 the set " + dir + " stays: this player's journal did not make it");
+        else if (before)
+            drop_before(d, n);
         else
             io_.log.line(drop_set(dir) ? "dx160 removed the unsaved set " + dir
                                        : "dx160 the unsaved set " + dir + " stays: it holds other files");
     }
+}
+
+SetDrop Flow::dx_sets() const
+{
+    SetDrop d;
+    std::vector<std::string> units;
+    d.folder = j_.folder();
+    d.tag = "dx160 ";
+    d.form = sub_form;
+    d.name = [](const std::string& v) {
+        std::string dir;
+        return set_parse(v, dir) ? dir.substr(dir.find_last_of("\\/") + 1) : std::string();
+    };
+    d.drop = drop_set;
+    if (unit_serials(io_.data, units, nullptr))
+        for (const std::string& n : units)
+            if (n.rfind(kDX160Prefix, 0) == 0 && unit_key_ok(n))
+                d.others.push_back(n);
+    return d;
 }
 
 std::string Flow::dx_rehash(DxStage& st, const std::vector<std::string>& parts) const
@@ -1765,6 +1786,10 @@ Flow::Step Flow::dx_forward(Rkusb& rk, DxStage& st, const std::vector<std::strin
     }
     if (!j_.add("done", unix_text()))
         return journal_failed();
+    if (j_.flow() == "dx160-update" && head_word(j_.get("before")) == "saved") {
+        SetDrop d = dx_sets();
+        drop_before(d, d.name(j_.get("before")));
+    }
     return done("done", dx_.note);
 }
 
@@ -1937,7 +1962,7 @@ Flow::Step Flow::dx_restore(Rkusb& rk)
             return told(Outcome::Stopped, "rehash", fill(kA30SetBad, {st.dir, why}), state_name());
         }
         if (image > room)
-            return stop("no_set", kDX160SetTooBig);
+            return dx_stop("no_set", kDX160SetTooBig);
     }
     if (!j_.add("rehash", "ok"))
         return journal_failed();

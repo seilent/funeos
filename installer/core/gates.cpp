@@ -264,6 +264,9 @@ const char* const kA30NoBackupHere = "No record of a backup of this player was f
 const char* const kA30NotModel =
     kA40Ships ? "This player is not an NW-A30, NW-A40 or NW-A50 series player, the models this installer supports."
               : "This player is not an NW-A30 or an NW-A50 series player, the models this installer supports.";
+const char* const kA30SmallContents =
+    "This player's internal storage is smaller than Sony's firmware needs on a {0} GB player. Nothing was written to "
+    "the player.";
 const char* const kA30OtherModel =
     "The player is not the model this computer has on record for it. Run the installer again.";
 const char* const kA30OtherSeries =

@@ -151,6 +151,7 @@ extern const char* const kA30CidTwice;
 extern const char* const kA30OtherUnit;
 extern const char* const kA30NoBackupHere;
 extern const char* const kA30NotModel;
+extern const char* const kA30SmallContents;
 extern const char* const kA30OtherModel;
 extern const char* const kA30OtherSeries;
 extern const char* const kA30UnknownSony;

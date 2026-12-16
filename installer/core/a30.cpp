@@ -74,7 +74,7 @@ struct LayoutRow {
 };
 
 struct ModelSet {
-    std::string name, fpi;
+    std::string name;
     uint64_t mid = 0, lo = 0, hi = 0;
     bool ranged = false;
     std::vector<LayoutRow> layout;
@@ -221,7 +221,6 @@ std::string table_row(const std::vector<std::string>& w, ModelTable& t)
         if (w.size() != 5 || s || !table_num(w[2], n.mid))
             return "want set <name> <mid> <fpi> <source>";
         n.name = w[1];
-        n.fpi = w[3];
         t.sets.push_back(n);
         return "";
     }
@@ -1830,15 +1829,12 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
         nodes.push_back({&n, bytes});
     }
     const std::vector<uint8_t>& mid = nodes[0].second;
-    const std::vector<uint8_t>& fpi = nodes[2].second;
     uint32_t id = le32(mid.data());
     auto own = std::find_if(t.sets.begin(), t.sets.end(), [&](const ModelSet& x) { return x.mid == id >> 8; });
     if (own == t.sets.end() || (id & 0xff) != band->mid)
         return refuse("model", {"differ mid"}, kA30NotModel);
     if (!sony_board(own->name))
         return refuse("model", {"differ series " + own->name}, kA30NotModel);
-    if (!nvp_fpi_is(fpi, own->fpi))
-        return refuse("model", {"differ fpi"}, kA30NotModel);
     size_t at = (size_t)(own - t.sets.begin());
     if (std::find(matched.begin(), matched.end(), &*own) == matched.end())
         return refuse("layout", {differ[at]}, kA30NotModel);
@@ -1853,8 +1849,14 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
         span = p29->start + p29->size <= em.ua_size ? p29->size
                                                     : em.ua_size - std::min(em.ua_size, p29->start + kP29Reserve);
     uint64_t fat = band->sectors * kSector;
-    if (span < fat)
-        return refuse("layout", {"differ " + own->name + " contents"}, kA30NotModel);
+    if (span < fat) {
+        io_.log.line("a30 contents room " + std::to_string(span) + " under the class's FAT32 of " +
+                     std::to_string(fat) + ", which a restore of Sony's firmware writes");
+        return refuse("layout", {"small " + own->name + " contents"}, fill(kA30SmallContents, {band->name}),
+                      "contents");
+    }
+    io_.log.line(std::string("a30 nvp ") + nodes[2].first->name + " " +
+                 hex(nodes[2].second.data(), nodes[2].second.size()));
     if (check) {
         a30_set_ = own->name;
         a30_class_ = band->name;

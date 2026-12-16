@@ -43,6 +43,13 @@ bool exists(const std::string& p)
     return lstat(p.c_str(), &st) == 0;
 }
 
+bool card_in(const std::string& root)
+{
+    const char* present = board::kernel().card_present;
+    return (!*present || trim(read_small(root + present)) == "Y") && exists(root + "/sys/block/mmcblk0") &&
+           exists(root + "/dev/mmcblk0");
+}
+
 bool real_dir(const std::string& p)
 {
     struct stat st;
@@ -716,7 +723,7 @@ void Rescue::open(int64_t now)
     marks_.start(env_.run, "", "");
     marks_.heartbeat(now);
     beat_at_ = input_at_ = poll_at_ = now;
-    card_was_ = exists(path("/dev/mmcblk0p1"));
+    card_was_ = card_in(env_.root);
     refresh();
     bool adopted = run_.adopt(now);
     if (args_.quiet && (adopted || args_.ums || !hand_)) {
@@ -1643,7 +1650,7 @@ void Rescue::tick(int64_t now)
         done_verb(d, now);
     if (now - poll_at_ >= kCardPollMs) {
         poll_at_ = now;
-        bool here = exists(path("/dev/mmcblk0p1"));
+        bool here = card_in(env_.root);
         if (here && !card_was_)
             card_new_ = true;
         if (!here)

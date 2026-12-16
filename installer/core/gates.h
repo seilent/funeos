@@ -108,6 +108,8 @@ extern const char* const kA30ReleaseBad;
 extern const char* const kA30NoSession;
 extern const char* const kA30NoSessionCut;
 extern const char* const kA30OtherDevice;
+extern const char* const kA30Udev;
+extern const char* const kA30Busy;
 extern const char* const kA30LetGo;
 extern const char* const kA30LetGoStop;
 extern const char* const kA30SetOwn;

@@ -81,7 +81,9 @@ const char* const kDriverLoader =
 const char* const kDriverDownload =
     "Windows needs a driver for the player in download mode. The driver also serves other MediaTek devices in download "
     "mode, and Windows keeps it and its certificate. Select Install driver, then Yes in the Windows prompt. A standard "
-    "account needs an administrator's password here.";
+    "account needs an administrator's password here. Once the driver is installed, unplug the player and turn it off. "
+    "Wait 10 s, then hold Play and Volume Down while you connect the cable. Keep holding them until you are told to "
+    "let go.";
 const char* const kDriverRk =
     "Windows needs a driver so the installer can read and write the player's storage. The driver also serves other "
     "Rockchip devices that connect the same way, and Windows keeps it and its certificate. Select Install driver, "
@@ -192,6 +194,14 @@ const char* const kA30NoSession = "The player did not answer in download mode ({
 const char* const kA30NoSessionCut = "The player did not answer in download mode ({0}). Unplug it and leave it off, "
                                      "then run the installer again to finish or to restore Sony's firmware.";
 const char* const kA30OtherDevice = "Another MediaTek device is in download mode. Disconnect it.";
+const char* const kA30Udev =
+    "Linux does not let the installer open the player. Run once: {0}, then unplug the player and turn it off. "
+    "Wait 10 s, then hold Play and Volume Down while you connect the cable. Keep holding them until you are told to "
+    "let go.";
+const char* const kA30Busy =
+    "Another program is using the player's connection. Close other Android or phone tools on this computer. If adb "
+    "runs on this computer, run adb kill-server. Then unplug the player and turn it off. Wait 10 s, then hold Play "
+    "and Volume Down while you connect the cable. Keep holding them until you are told to let go.";
 const char* const kA30LetGo = "The player is in download mode. You can let go of the buttons.";
 const char* const kA30LetGoStop = "You can let go of the buttons.";
 const char* const kA30SetOwn = "Is the backup in {0} from the player you are restoring?";

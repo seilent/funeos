@@ -1440,11 +1440,24 @@ bool Flow::a30_enter(const Seen& s, Mtk& m, Step& w)
 {
     bool listed = bus_download_;
     w = again(kEntryMs);
-    auto entry = [&] { show(Gate::A30Entry); };
+    auto entry = [&] {
+        if (a30_need_ == UsbError::Ok)
+            show(Gate::A30Entry);
+        else if (gate_ != Gate::Udev && gate_ != Gate::Busy && gate_ != Gate::Driver)
+            open_failed(a30_need_, a30_need_dev_);
+    };
+    auto need = [&](UsbError u) {
+        if (a30_need_ == u)
+            return;
+        a30_need_ = u;
+        open_failed(u, a30_need_dev_);
+    };
+    auto seen = [&] { return a30_access_at_ ? UsbError::Access : UsbError::NoDriver; };
     if (s.kind != UnitKind::A30Download || !a30_armed_) {
         a30_armed_ = !listed;
         a30_mtk_ = a30_mtk_ && listed;
-        a30_access_at_ = a30_driver_at_ = 0;
+        if (a30_access_at_ || a30_driver_at_)
+            need(seen());
         if (a30_mtk_)
             present(Gate::A30Entry, kA30OtherDevice);
         else
@@ -1454,6 +1467,8 @@ bool Flow::a30_enter(const Seen& s, Mtk& m, Step& w)
     MtkError e = m.open(s.dev);
     if (e.ok()) {
         opened();
+        a30_need_ = UsbError::Ok;
+        a30_access_at_ = a30_driver_at_ = 0;
         e = m.load_da();
     }
     if (e.ok())
@@ -1461,14 +1476,18 @@ bool Flow::a30_enter(const Seen& s, Mtk& m, Step& w)
     bool got_id = !m.id().empty();
     uint64_t t = io_.clock.now_ms() + 1;
     m.close();
-    if (!got_id && e.usb == UsbError::Access && (!a30_access_at_ || t - a30_access_at_ < kAccessMs)) {
-        a30_access_at_ = a30_access_at_ ? a30_access_at_ : t;
+    if (!got_id && (e.usb == UsbError::Access || e.usb == UsbError::NoDriver)) {
+        bool access = e.usb == UsbError::Access;
+        uint64_t& at = access ? a30_access_at_ : a30_driver_at_;
+        at = at ? at : t;
+        a30_need_dev_ = s.dev;
+        if (t - at >= (access ? kAccessMs : kDriverW1Ms))
+            need(e.usb);
         entry();
         return false;
     }
-    if (!got_id && e.usb == UsbError::NoDriver && (!a30_driver_at_ || t - a30_driver_at_ < kDriverW1Ms)) {
-        a30_driver_at_ = a30_driver_at_ ? a30_driver_at_ : t;
-        entry();
+    if (!got_id && e.usb == UsbError::NotFound && (a30_access_at_ || a30_driver_at_ || a30_need_ != UsbError::Ok)) {
+        need(a30_need_ != UsbError::Ok ? a30_need_ : seen());
         return false;
     }
     if (!got_id) {
@@ -1855,9 +1874,12 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
         return refuse("layout", {"small " + own->name + " contents"}, fill(kA30SmallContents, {band->name}),
                       "contents");
     }
-    io_.log.line(std::string("a30 nvp ") + nodes[2].first->name + " " +
-                 hex(nodes[2].second.data(), nodes[2].second.size()));
+    auto fpi = [&] {
+        io_.log.line(std::string("a30 nvp ") + nodes[2].first->name + " " +
+                     hex(nodes[2].second.data(), nodes[2].second.size()));
+    };
     if (check) {
+        fpi();
         a30_set_ = own->name;
         a30_class_ = band->name;
         a30_span_ = span;
@@ -1875,6 +1897,7 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
         return refuse("model", {"differ series " + own->name},
                       kind_ == "a30-resume" ? a30_cut_words(version, sony_file_words(want))
                                             : std::string(kA30OtherModel));
+    fpi();
     const A30Release* r = a30_release(own->name);
     std::string file = sony_file_words(own->name);
     bool needs = kind_ == "a30-install" || kind_ == "a30-update" || kind_ == "a30-resume";

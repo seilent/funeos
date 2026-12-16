@@ -26,14 +26,20 @@ constexpr const char* kDriverCliLoaderHere =
     "Windows needs a driver for the player in bootloader mode. Type yes below.";
 constexpr const char* kDriverDownloadHere =
     "Windows needs a driver for the player in download mode. The driver also serves other MediaTek devices in download "
-    "mode, and Windows keeps it and its certificate. Select Install driver.";
+    "mode, and Windows keeps it and its certificate. Select Install driver. Once the driver is installed, unplug the "
+    "player and turn it off. Wait 10 s, then hold Play and Volume Down while you connect the cable. Keep holding them "
+    "until you are told to let go.";
 constexpr const char* kDriverCliDownload =
     "Windows needs a driver for the player in download mode. The driver also serves other MediaTek devices in download "
     "mode, and Windows keeps it and its certificate. Type yes below, then select Yes in the Windows prompt. A standard "
-    "account needs an administrator's password here.";
+    "account needs an administrator's password here. Once the driver is installed, unplug the player and turn it off. "
+    "Wait 10 s, then hold Play and Volume Down while you connect the cable. Keep holding them until you are told to "
+    "let go.";
 constexpr const char* kDriverCliDownloadHere =
     "Windows needs a driver for the player in download mode. The driver also serves other MediaTek devices in download "
-    "mode, and Windows keeps it and its certificate. Type yes below.";
+    "mode, and Windows keeps it and its certificate. Type yes below. Once the driver is installed, unplug the player "
+    "and turn it off. Wait 10 s, then hold Play and Volume Down while you connect the cable. Keep holding them until "
+    "you are told to let go.";
 constexpr const char* kDriverCliRk =
     "Windows needs a driver so the installer can read and write the player's storage. The driver also serves other "
     "Rockchip devices that connect the same way, and Windows keeps it and its certificate. Type yes below, then "

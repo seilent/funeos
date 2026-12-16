@@ -505,6 +505,8 @@ private:
     bool a30_cuts_ = false, a30_ready_ = false, a30_armed_ = false, a30_mtk_ = false, a30_let_go_ = false;
     bool a30_offered_ = false, a30_staged_ = false;
     uint64_t a30_boot_at_ = 0, a30_access_at_ = 0, a30_driver_at_ = 0;
+    UsbError a30_need_ = UsbError::Ok;
+    UsbDevice a30_need_dev_;
     DxRun dx_;
     int lost_at_ = 0;
     std::vector<std::string> bus_;

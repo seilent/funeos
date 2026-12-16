@@ -1224,18 +1224,18 @@ Flow::Step Flow::open_failed(UsbError e, const UsbDevice& d, const std::string& 
         std::string text = usb_text(d, "failed at " + step + " (" + usb_error_name(e) + ").");
         return leaving ? loader_wait(text) : flow_fail(text);
     }
+    bool download = unit_kind(d) == UnitKind::A30Download;
 #ifdef _WIN32
     bool busy = e == UsbError::Busy || e == UsbError::Access;
     if (e == UsbError::NoDriver)
         no_driver(d);
 #else
-    (void)d;
     bool busy = e == UsbError::Busy;
-    if (e == UsbError::Access)
-        show(Gate::Udev, {udev_command()});
+    if (e == UsbError::Access && !lost())
+        present(Gate::Udev, download ? fill(kA30Udev, {udev_command()}) : gate_text(Gate::Udev, {udev_command()}));
 #endif
-    if (busy)
-        show(Gate::Busy);
+    if (busy && !lost())
+        present(Gate::Busy, download ? kA30Busy : gate_text(Gate::Busy));
     return again(busy || e == UsbError::Access || e == UsbError::NoDriver ? kSlowMs : 1000);
 }
 

@@ -8270,7 +8270,13 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                     app.event({Ev::KnobCw, t}, t);
                             }});
             key(at + 1200, Ev::KnobSelect);
-            at += 1800;
+            int down = num(3, 0);
+            if (down > 0)
+                acts.push_back({at + 1800, [&app, down](int t) {
+                                    for (int n = 0; n < down; n++)
+                                        app.event({Ev::KnobCw, t}, t);
+                                }});
+            at += down > 0 ? 2400 : 1800;
 #endif
         } else if (what == "dialog" || what == "storage") {
             app.set_sys(&shot_sys);

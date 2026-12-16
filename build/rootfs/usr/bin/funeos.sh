@@ -1913,7 +1913,7 @@ crash_dead() {
         card force
         kept_k "$sd"
     fi
-    case $fam in x1600 | mt8590 | a105 | dx160 | m500) dead_logs && lm="logs in funeos-logs on the card" ;; esac
+    case $fam in x1600 | mt8590 | a105 | dx160 | ap80 | m500) dead_logs && lm="logs in funeos-logs on the card" ;; esac
     { read -r a; read -r b; read -r c; } << EOF
 $(fix_words)
 EOF

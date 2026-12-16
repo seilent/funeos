@@ -472,8 +472,8 @@ linux_build() {
     needed=$(readelf -d "$bin" 2> /dev/null | grep -c NEEDED || true)
     echo "installer: linux $bin $size bytes, $needed NEEDED, $(file -b "$bin")"
     ((needed == 0)) || { echo "installer: $bin has NEEDED entries" >&2; return 1; }
-    ((size < 3772 * 1024)) || {
-        echo "installer: $bin is $size bytes, want under 3772 KiB (3849144 bytes with the log scrub," \
+    ((size < 3808 * 1024)) || {
+        echo "installer: $bin is $size bytes, want under 3808 KiB (3886008 bytes with the player log export," \
             "13384 of margin)" >&2
         return 1
     }

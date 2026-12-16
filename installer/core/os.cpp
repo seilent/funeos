@@ -715,10 +715,12 @@ bool rename_new(const std::string& from, const std::string& to)
     return MoveFileExW(wpath(from).c_str(), wpath(to).c_str(), MOVEFILE_WRITE_THROUGH);
 #else
     if (syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) != 0) {
-        struct stat st;
-        if ((errno != EINVAL && errno != ENOSYS) || lstat(to.c_str(), &st) == 0 || errno != ENOENT ||
-            rename(from.c_str(), to.c_str()) != 0)
+        if ((errno != EINVAL && errno != ENOSYS) || link(from.c_str(), to.c_str()) != 0)
             return false;
+        if (unlink(from.c_str()) != 0) {
+            unlink(to.c_str());
+            return false;
+        }
     }
     return sync_dir(to);
 #endif

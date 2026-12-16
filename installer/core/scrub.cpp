@@ -34,9 +34,7 @@ constexpr const char* kUnusable = "the installer cannot use (";
 constexpr const char* kBatteryLine = ": battery ";
 constexpr const char* kStaleLog = "stale ";
 constexpr const char* kStaleFolder = ": folder ";
-#ifdef _WIN32
-const char* const kOwnWords[] = {"administrator", "default", "owner", "player", "public"};
-#else
+#ifndef _WIN32
 const char* const kUserDirs[] = {"/media/", "/run/media/", "/home/", "/var/home/"};
 #endif
 
@@ -250,8 +248,10 @@ std::string scrubbed(const std::string& line, const Scrub& s)
     }
     for (const auto& k : s.serials)
         for (size_t at = find_ci(l, k.first, 0), next = 0; at != std::string::npos; at = find_ci(l, k.first, next)) {
+            size_t mask = l.rfind("player-", at);
+            bool inside = mask != std::string::npos && mask + 11 > at;
             next = at + 1;
-            if (k.first.size() >= 8 || bounded(l, at, k.first.size())) {
+            if (!inside && (k.first.size() >= 8 || bounded(l, at, k.first.size()))) {
                 l.replace(at, k.first.size(), k.second);
                 next = at + k.second.size();
             }
@@ -311,15 +311,6 @@ std::string scrubbed(const std::string& line, const Scrub& s)
         }
 #endif
     for (const std::string& n : s.users) {
-        bool word = false;
-#ifdef _WIN32
-        size_t chars = 0;
-        for (char c : n)
-            chars += ((unsigned char)c & 0xc0) != 0x80;
-        word = chars >= 6;
-        for (const char* w : kOwnWords)
-            word = word && n != w;
-#endif
         for (size_t at = find_ci(l, n, 0); at != std::string::npos; at = find_ci(l, n, at + 1)) {
             size_t after = at + n.size(), b = at;
             if (!bounded(l, at, n.size()) || (at && (l[at - 1] == '%' || l[at - 1] == '<')))
@@ -328,7 +319,7 @@ std::string scrubbed(const std::string& line, const Scrub& s)
                 b--;
             bool form = b >= 4 && find_ci(l, "user", b - 4) == b - 4 && (b == 4 || !word_char(l[b - 5]));
             bool path = (at && is_sep(l[at - 1])) || (after < l.size() && is_sep(l[after]));
-            if (path || form || word)
+            if (path || form)
                 l.replace(at, n.size(), "<user>");
         }
     }
@@ -350,7 +341,7 @@ std::string scrubbed(const std::string& line, const Scrub& s)
     return l;
 }
 
-void serial_words(const std::string& l, std::vector<std::string>& keys)
+void serial_words(const std::string& l, std::vector<std::string>& keys, const std::string& data)
 {
     harvest(l, "serial ", l.find(" open ") != std::string::npos, false, keys);
     harvest(l, "serial number ", false, false, keys);
@@ -380,14 +371,17 @@ void serial_words(const std::string& l, std::vector<std::string>& keys)
         if (std::count(v.begin(), v.end(), ' ') == 2 && hex32(c))
             keys.push_back(c);
     }
-    for (const char* u : {"/units/", "\\units\\"})
-        for (size_t at = find_ci(l, u, 0); at != std::string::npos; at = find_ci(l, u, at + 1)) {
-            size_t b = at + strlen(u), e = b;
-            while (e < l.size() && (word_char(l[e]) || l[e] == '.' || l[e] == '_' || l[e] == '-'))
-                e++;
-            if (unit_key_ok(l.substr(b, e - b)))
-                keys.push_back(l.substr(b, e - b));
-        }
+    std::string units = lower(path_join(data, "units"));
+    for (size_t at = data.empty() ? std::string::npos : find_ci(l, units, 0); at != std::string::npos;
+         at = find_ci(l, units, at + 1)) {
+        size_t b = at + units.size() + 1, e = b;
+        if (b > l.size() || !is_sep(l[b - 1]))
+            continue;
+        while (e < l.size() && (word_char(l[e]) || l[e] == '.' || l[e] == '_' || l[e] == '-'))
+            e++;
+        if (unit_key_ok(l.substr(b, e - b)))
+            keys.push_back(l.substr(b, e - b));
+    }
 #ifdef _WIN32
     for (size_t at = find_ci(l, "usb\\vid_", 0); at != std::string::npos; at = find_ci(l, "usb\\vid_", at + 8)) {
         size_t b = l.find('\\', at + 4), e = b;

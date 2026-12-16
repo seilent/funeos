@@ -63,7 +63,7 @@ bool Log::open(const std::string& path)
     if (!was.empty() && was != path && !scrub_file(was, "", why))
         line("log " + name_of(was) + " was not scrubbed again (" + why + ")");
     bool made = path_missing(use);
-    if (!made && !log_marked(use) && !scrub_file(use, "", why)) {
+    if (!made && (!log_marked(use) || file_exists(use + ".part")) && !scrub_file(use, "", why)) {
         std::string base = use.substr(0, use.size() - 4);
         for (int i = 2; i <= kSeqMax && !path_missing(use); i++)
             use = base + "." + std::to_string(i) + ".log";
@@ -104,13 +104,16 @@ void Log::tidy(const std::string& dir)
             for (int i = 1; !moved && i <= kSeqMax; i++) {
                 at = base + (i == 1 ? "" : "." + std::to_string(i)) + ".log";
                 moved = renamed(from, path_join(dir, at), rename_new(from, path_join(dir, at)));
+                if (!moved && path_missing(path_join(dir, at)))
+                    break;
             }
             if (!moved) {
                 line("log " + n + " was not renamed to " + base + ".log");
                 continue;
             }
         }
-        if (!log_marked(path_join(dir, at)) && !scrub_file(path_join(dir, at), old && !none ? tag : "", why))
+        std::string p = path_join(dir, at);
+        if ((!log_marked(p) || file_exists(p + ".part")) && !scrub_file(p, old && !none ? tag : "", why))
             line("log " + at + " was not scrubbed (" + why + ")");
     }
 }
@@ -127,7 +130,7 @@ bool Log::scrub_file(const std::string& path, const std::string& key, std::strin
     fresh(s.keys, key);
     while (read_line(in, l)) {
         words.clear();
-        serial_words(l, words);
+        serial_words(l, words, s.data);
         for (const std::string& w : words)
             fresh(s.keys, w);
         if (folder_line(l, kSetLog, d) || stale_folder(l, d))
@@ -165,7 +168,7 @@ bool Log::scrub_file(const std::string& path, const std::string& key, std::strin
 void Log::take(const std::string& raw)
 {
     std::vector<std::string> keys;
-    serial_words(raw, keys);
+    serial_words(raw, keys, seed_.data);
     bool grew = false;
     for (const std::string& k : keys)
         grew = fresh(seed_.keys, k) || grew;

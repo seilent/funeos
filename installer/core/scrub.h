@@ -25,7 +25,7 @@ struct ScrubSeed {
 
 Scrub scrub_make(const ScrubSeed& in);
 std::string scrubbed(const std::string& line, const Scrub& s);
-void serial_words(const std::string& l, std::vector<std::string>& keys);
+void serial_words(const std::string& l, std::vector<std::string>& keys, const std::string& data = "");
 bool folder_line(const std::string& l, const char* key, std::string& dir);
 bool stale_folder(const std::string& l, std::string& dir);
 void seed_line(const std::string& key, const std::string& value, ScrubSeed& s);

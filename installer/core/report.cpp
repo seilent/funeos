@@ -72,10 +72,10 @@ Scrub scrub_of(const ReportIn& in, const std::string& head)
     s.backups = {in.folder, in.chosen};
     if (in.journal)
         seed_journal(*in.journal, s);
-    serial_words(head, s.keys);
+    serial_words(head, s.keys, in.data);
     std::string d;
     for (const std::string& l : in.log) {
-        serial_words(l, s.keys);
+        serial_words(l, s.keys, in.data);
         if (stale_folder(l, d))
             s.backups.push_back(d);
     }

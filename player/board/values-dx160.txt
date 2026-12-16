@@ -251,9 +251,9 @@ trait kHybrid 0
 trait kPcmRateMin 44100
 trait kPcmRateMax 192000
 trait kInternalCardId "RKRK3368I2S"
-trait kCompanionCleared 0
+trait kCompanionCleared 1
 trait kPcmRateGaps {0}
-trait kPhoneRingKb 0
+trait kPhoneRingKb 5120
 trait kStreamPoolChunks 80
 trait kStreamMoovKb 16384
 trait kPhoneNextChunks 16

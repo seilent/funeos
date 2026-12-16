@@ -1,0 +1,177 @@
+exfat_compat.h gives the driver what Linux 3.10 lacks: dir_context, dir_emit and dir_emit_dots over filldir,
+PTR_ERR_OR_ZERO, kvfree, __generic_file_fsync, mktime64, d_inode and d_really_is_positive. On 3.10 the directory
+operations list entries through readdir, the file operations read through do_sync_read and generic_file_aio_read, and
+a failed write truncates the page cache with the 3.10 arguments.
+
+--- /dev/null
++++ b/exfat_compat.h
+@@ -0,0 +1,94 @@
++/* SPDX-License-Identifier: GPL-2.0-or-later */
++
++#ifndef _EXFAT_COMPAT_H
++#define _EXFAT_COMPAT_H
++
++#include <linux/version.h>
++#include <linux/fs.h>
++#include <linux/dcache.h>
++#include <linux/err.h>
++#include <linux/mm.h>
++#include <linux/slab.h>
++#include <linux/vmalloc.h>
++#include <linux/time.h>
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 11, 0)
++struct dir_context {
++	filldir_t actor;
++	void *dirent;
++	loff_t pos;
++};
++
++static inline bool dir_emit(struct dir_context *ctx, const char *name,
++		int namelen, u64 ino, unsigned int type)
++{
++	return ctx->actor(ctx->dirent, name, namelen, ctx->pos, ino, type) == 0;
++}
++
++static inline bool dir_emit_dots(struct file *file, struct dir_context *ctx)
++{
++	if (ctx->pos == 0) {
++		if (!dir_emit(ctx, ".", 1, file_inode(file)->i_ino, DT_DIR))
++			return false;
++		ctx->pos = 1;
++	}
++	if (ctx->pos == 1) {
++		if (!dir_emit(ctx, "..", 2, parent_ino(file->f_path.dentry),
++				DT_DIR))
++			return false;
++		ctx->pos = 2;
++	}
++	return true;
++}
++#endif
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 12, 0)
++static inline int __must_check PTR_ERR_OR_ZERO(const void *ptr)
++{
++	return PTR_RET(ptr);
++}
++#endif
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 15, 0)
++static inline void kvfree(const void *addr)
++{
++	if (is_vmalloc_addr(addr))
++		vfree(addr);
++	else
++		kfree(addr);
++}
++#endif
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 16, 0)
++static inline int __generic_file_fsync(struct file *file, loff_t start,
++		loff_t end, int datasync)
++{
++	return generic_file_fsync(file, start, end, datasync);
++}
++#endif
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 19, 0)
++static inline unsigned long mktime64(const unsigned int year,
++		const unsigned int mon, const unsigned int day,
++		const unsigned int hour, const unsigned int min,
++		const unsigned int sec)
++{
++	return mktime(year, mon, day, hour, min, sec);
++}
++#endif
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 0, 0)
++static inline struct inode *d_inode(const struct dentry *dentry)
++{
++	return dentry->d_inode;
++}
++#endif
++
++#if LINUX_VERSION_CODE < KERNEL_VERSION(4, 1, 0)
++static inline bool d_really_is_positive(const struct dentry *dentry)
++{
++	return dentry->d_inode != NULL;
++}
++#endif
++
++#endif
+--- a/exfat_fs.h
++++ b/exfat_fs.h
+@@ -12,6 +12,8 @@
+ #include <linux/nls.h>
+ #include <linux/blkdev.h>
+ 
++#include "exfat_compat.h"
++
+ #ifndef SECTOR_SIZE
+ #define SECTOR_SIZE	512
+ #endif
+--- a/dir.c
++++ b/dir.c
+@@ -308,6 +308,23 @@
+ 	return err;
+ }
+ 
++#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 11, 0)
++static int exfat_compat_readdir(struct file *filp, void *dirent,
++		filldir_t filldir)
++{
++	struct dir_context ctx = {
++		.actor = filldir,
++		.dirent = dirent,
++		.pos = filp->f_pos,
++	};
++	int err;
++
++	err = exfat_iterate(filp, &ctx);
++	filp->f_pos = ctx.pos;
++	return err;
++}
++#endif
++
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 5, 0)
+ WRAP_DIR_ITER(exfat_iterate) // FIXME!
+ #endif
+@@ -316,6 +333,8 @@
+ 	.read		= generic_read_dir,
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 5, 0)
+ 	.iterate_shared	= shared_exfat_iterate,
++#elif LINUX_VERSION_CODE < KERNEL_VERSION(3, 11, 0)
++	.readdir	= exfat_compat_readdir,
+ #else
+ 	.iterate	= exfat_iterate,
+ #endif
+--- a/file.c
++++ b/file.c
+@@ -634,7 +634,12 @@
+ 
+ const struct file_operations exfat_file_operations = {
+ 	.llseek		= generic_file_llseek,
++#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 16, 0)
++	.read		= do_sync_read,
++	.aio_read	= generic_file_aio_read,
++#else
+ 	.read_iter	= generic_file_read_iter,
++#endif
+ 	.write_iter	= generic_file_write_iter,
+ 	.unlocked_ioctl = exfat_ioctl,
+ #ifdef CONFIG_COMPAT
+--- a/inode.c
++++ b/inode.c
+@@ -397,7 +397,11 @@
+ 	struct inode *inode = mapping->host;
+ 
+ 	if (to > i_size_read(inode)) {
++#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 12, 0)
++		truncate_pagecache(inode, to, i_size_read(inode));
++#else
+ 		truncate_pagecache(inode, i_size_read(inode));
++#endif
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 10, 0)
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 6, 0)
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 7, 0)

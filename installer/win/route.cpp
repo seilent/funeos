@@ -231,6 +231,8 @@ int page_picture(Page p, Gate g, unsigned dpi)
     switch (g) {
     case Gate::RecMenu:
         return big ? IDB_G_RECMENU_192 : IDB_G_RECMENU;
+    case Gate::ToRecovery:
+        return big ? IDB_G_TO_RECOVERY_192 : IDB_G_TO_RECOVERY;
     case Gate::ToFastboot:
         return big ? IDB_G_TO_FASTBOOT_192 : IDB_G_TO_FASTBOOT;
     case Gate::RestoreUnit:

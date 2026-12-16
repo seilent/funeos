@@ -6,7 +6,8 @@ from PIL import Image
 
 PICTURES = [
     ("g_recmenu", "recovery-500-menu.png", [2, 3]),
-    ("g_to_fastboot", "recovery-500-menu-2.png", [3, 4]),
+    ("g_to_fastboot", "nav-500-reboot-2.png", [4, 5]),
+    ("g_to_recovery", "nav-500-reboot-1.png", [3, 4]),
     ("g_restore_unit", "settings-500-focus-restore.png", [9, 10, 11]),
     ("handoff", "recovery-500-install.png", [2, 3]),
 ]

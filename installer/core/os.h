@@ -31,6 +31,7 @@ bool remove_dir(const std::string& path);
 bool is_link(const std::string& path);
 bool rename_file(const std::string& from, const std::string& to);
 bool rename_new(const std::string& from, const std::string& to);
+bool same_inode(const std::string& a, const std::string& b);
 bool seek_file(FILE* f, uint64_t at);
 bool flush_file(FILE* f);
 bool free_space(const std::string& dir, uint64_t& out, std::string* why = nullptr);

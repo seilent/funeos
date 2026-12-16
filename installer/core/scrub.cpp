@@ -34,7 +34,9 @@ constexpr const char* kUnusable = "the installer cannot use (";
 constexpr const char* kBatteryLine = ": battery ";
 constexpr const char* kStaleLog = "stale ";
 constexpr const char* kStaleFolder = ": folder ";
-#ifndef _WIN32
+#ifdef _WIN32
+const char* const kOwnWords[] = {"administrator", "default", "owner", "player", "public"};
+#else
 const char* const kUserDirs[] = {"/media/", "/run/media/", "/home/", "/var/home/"};
 #endif
 
@@ -249,7 +251,8 @@ std::string scrubbed(const std::string& line, const Scrub& s)
     for (const auto& k : s.serials)
         for (size_t at = find_ci(l, k.first, 0), next = 0; at != std::string::npos; at = find_ci(l, k.first, next)) {
             size_t mask = l.rfind("player-", at);
-            bool inside = mask != std::string::npos && mask + 11 > at;
+            bool inside = mask != std::string::npos && mask + 11 > at && mask + 11 <= l.size() &&
+                          l.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyz", mask + 7) >= mask + 11;
             next = at + 1;
             if (!inside && (k.first.size() >= 8 || bounded(l, at, k.first.size()))) {
                 l.replace(at, k.first.size(), k.second);
@@ -311,6 +314,15 @@ std::string scrubbed(const std::string& line, const Scrub& s)
         }
 #endif
     for (const std::string& n : s.users) {
+        bool word = false;
+#ifdef _WIN32
+        size_t chars = 0;
+        for (char c : n)
+            chars += ((unsigned char)c & 0xc0) != 0x80;
+        word = chars >= 6;
+        for (const char* w : kOwnWords)
+            word = word && n != w;
+#endif
         for (size_t at = find_ci(l, n, 0); at != std::string::npos; at = find_ci(l, n, at + 1)) {
             size_t after = at + n.size(), b = at;
             if (!bounded(l, at, n.size()) || (at && (l[at - 1] == '%' || l[at - 1] == '<')))
@@ -319,7 +331,7 @@ std::string scrubbed(const std::string& line, const Scrub& s)
                 b--;
             bool form = b >= 4 && find_ci(l, "user", b - 4) == b - 4 && (b == 4 || !word_char(l[b - 5]));
             bool path = (at && is_sep(l[at - 1])) || (after < l.size() && is_sep(l[after]));
-            if (path || form)
+            if (path || form || word)
                 l.replace(at, n.size(), "<user>");
         }
     }
@@ -338,6 +350,20 @@ std::string scrubbed(const std::string& line, const Scrub& s)
         if (guid)
             l.replace(at, 36, l.rfind("disk ", 0) == 0 ? "<disk>" : "<guid>");
     }
+    return l;
+}
+
+std::string scrubbed_name(const std::string& name, const Scrub& s)
+{
+    std::string l = scrubbed(name, s);
+    for (const std::string& n : s.users)
+        for (size_t at = find_ci(l, n, 0), next = 0; at != std::string::npos; at = find_ci(l, n, next)) {
+            next = at + 1;
+            if (bounded(l, at, n.size()) && !(at && (l[at - 1] == '%' || l[at - 1] == '<'))) {
+                l.replace(at, n.size(), "<user>");
+                next = at + 6;
+            }
+        }
     return l;
 }
 

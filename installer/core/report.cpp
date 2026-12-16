@@ -216,7 +216,7 @@ std::string saved_line(const ReportIn& in, const std::string& path, const std::s
         what = path.substr(path.find_last_of("\\/") + 1);
     else if (why.find(name) != std::string::npos)
         what = name + " did not write";
-    return "saved log: " + scrubbed(what, scrub_of(in, ""));
+    return "saved log: " + scrubbed_name(what, scrub_of(in, ""));
 }
 
 ReportIn newest_log(const std::string& data, const std::string& version, size_t max_lines, Journal& j)

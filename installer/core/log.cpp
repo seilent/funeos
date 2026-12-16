@@ -28,6 +28,8 @@ bool renamed(const std::string& from, const std::string& to, bool ok)
 
 std::string name_of(const std::string& path) { return path.substr(path.find_last_of("\\/") + 1); }
 
+bool unfinished(const std::string& path) { return file_exists(path + ".part") || file_exists(path + ".redo"); }
+
 }
 
 Log::Log(Clock& c) : clock_(c), scrub_(scrub_make(seed_)) {}
@@ -62,17 +64,21 @@ bool Log::open(const std::string& path)
     }
     if (!was.empty() && was != path && !scrub_file(was, "", why))
         line("log " + name_of(was) + " was not scrubbed again (" + why + ")");
-    bool made = path_missing(use);
-    if (!made && (!log_marked(use) || file_exists(use + ".part")) && !scrub_file(use, "", why)) {
-        std::string base = use.substr(0, use.size() - 4);
-        for (int i = 2; i <= kSeqMax && !path_missing(use); i++)
-            use = base + "." + std::to_string(i) + ".log";
-        if (!path_missing(use)) {
-            line("log " + name_of(path) + " was not scrubbed (" + why + "), and no free name is left beside it");
-            return false;
+    bool made = path_missing(use), marked = !made && log_marked(use);
+    if (!made && (!marked || unfinished(use)) && !scrub_file(use, "", why)) {
+        if (marked) {
+            line("log " + name_of(path) + " was not scrubbed again (" + why + "), so this run appends to it");
+        } else {
+            std::string base = use.substr(0, use.size() - 4);
+            for (int i = 2; i <= kSeqMax && !path_missing(use); i++)
+                use = base + "." + std::to_string(i) + ".log";
+            if (!path_missing(use)) {
+                line("log " + name_of(path) + " was not scrubbed (" + why + "), and no free name is left beside it");
+                return false;
+            }
+            line("log " + name_of(path) + " was not scrubbed (" + why + "), so this run writes " + name_of(use));
+            made = true;
         }
-        line("log " + name_of(path) + " was not scrubbed (" + why + "), so this run writes " + name_of(use));
-        made = true;
     }
     f_ = open_append(use);
     if (!f_)
@@ -92,28 +98,44 @@ void Log::tidy(const std::string& dir)
     if (!list_dir(dir, names))
         return;
     for (const std::string& n : names) {
+        std::string tag = name_tag(n);
+        if (!tag.empty() && tag != "none" && tag != kNoUnitTag && tag.rfind("player-", 0) != 0)
+            add_key(tag);
+    }
+    std::stable_partition(names.begin(), names.end(), [](const std::string& n) {
+        std::string tag = name_tag(n);
+        return !tag.empty() && (tag == "none" || (tag != kNoUnitTag && tag.rfind("player-", 0) != 0));
+    });
+    for (const std::string& n : names) {
         std::string tag = name_tag(n), at = n, why;
         if (tag.empty())
             continue;
         bool none = tag == "none", old = none || (tag != kNoUnitTag && tag.rfind("player-", 0) != 0);
-        if (old && !none)
-            add_key(tag);
         if (old) {
             std::string base = n.substr(0, 11) + log_tag(none ? "" : tag), from = path_join(dir, n);
             bool moved = false;
             for (int i = 1; !moved && i <= kSeqMax; i++) {
                 at = base + (i == 1 ? "" : "." + std::to_string(i)) + ".log";
-                moved = renamed(from, path_join(dir, at), rename_new(from, path_join(dir, at)));
-                if (!moved && path_missing(path_join(dir, at)))
+                std::string to = path_join(dir, at);
+                moved = renamed(from, to, rename_new(from, to));
+                if (!moved && same_inode(from, to)) {
+                    moved = remove_file(from);
+                    if (moved)
+                        line("log " + n + " was a second name of " + at + ", so that name was dropped");
+                    break;
+                }
+                if (!moved && path_missing(to))
                     break;
             }
             if (!moved) {
                 line("log " + n + " was not renamed to " + base + ".log");
+                if (!scrub_file(from, none ? "" : tag, why))
+                    line("log " + n + " was not scrubbed (" + why + ")");
                 continue;
             }
         }
         std::string p = path_join(dir, at);
-        if ((!log_marked(p) || file_exists(p + ".part")) && !scrub_file(p, old && !none ? tag : "", why))
+        if ((!log_marked(p) || unfinished(p)) && !scrub_file(p, old && !none ? tag : "", why))
             line("log " + at + " was not scrubbed (" + why + ")");
     }
 }
@@ -162,6 +184,10 @@ bool Log::scrub_file(const std::string& path, const std::string& key, std::strin
     ok = ok && renamed(tmp, path, rename_file(tmp, path));
     if (!ok && made)
         remove_file(tmp);
+    if (ok && file_exists(path + ".redo"))
+        remove_file(path + ".redo");
+    else if (!ok && log_marked(path))
+        write_file(path + ".redo", "", true);
     return ok;
 }
 

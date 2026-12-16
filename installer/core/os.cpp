@@ -726,6 +726,25 @@ bool rename_new(const std::string& from, const std::string& to)
 #endif
 }
 
+bool same_inode(const std::string& a, const std::string& b)
+{
+#ifdef _WIN32
+    DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE;
+    HANDLE x = named_open(wpath(a), FILE_READ_ATTRIBUTES, share, OPEN_EXISTING);
+    HANDLE y = x == INVALID_HANDLE_VALUE ? x : named_open(wpath(b), FILE_READ_ATTRIBUTES, share, OPEN_EXISTING);
+    BY_HANDLE_FILE_INFORMATION fi;
+    bool same = y != INVALID_HANDLE_VALUE && GetFileInformationByHandle(x, &fi) && same_file(fi, y);
+    if (y != INVALID_HANDLE_VALUE)
+        CloseHandle(y);
+    if (x != INVALID_HANDLE_VALUE)
+        CloseHandle(x);
+    return same;
+#else
+    struct stat x, y;
+    return lstat(a.c_str(), &x) == 0 && lstat(b.c_str(), &y) == 0 && x.st_dev == y.st_dev && x.st_ino == y.st_ino;
+#endif
+}
+
 bool seek_file(FILE* f, uint64_t at)
 {
 #ifdef _WIN32

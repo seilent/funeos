@@ -233,7 +233,7 @@ hook_kernel() {
             local f n m
             [[ -f $kpins ]] || die "no $kp"
             a30_unpacked
-            for f in "${btmods[@]}"; do
+            for f in "${btmods[@]}" exfat.ko; do
                 [[ -f $km/modules/$f ]] || die "no $km/modules/$f, run BOARD=$b build/a30/fw.sh kmod"
             done
             for f in "${wifimods[@]}"; do
@@ -312,6 +312,7 @@ hook_kernel() {
                     echo "$f ours $(md5sum < "$km/rebuilt/$f" | cut -c1-32)" >> "$dir/oot.txt"
                 fi
             done
+            add 644 "$km/modules/exfat.ko" lib/modules/exfat.ko kmod
             echo "$b" | text 644 etc/funeos/board
             [[ $devroot == 0 ]] || echo funeos-devroot-image | text 644 etc/funeos/devroot
             hook_kernel boot "$dir/writer.files" "$dir/wrd" "$dir/writer.img" "$dir/recovery.img" "$dir/writer.log" \
@@ -644,6 +645,8 @@ hook_verify_extra() {
                 die "lib/modules/$f in the image is not the rebuild of $f where it differs from Sony's"
         fi
     done
+    cmp -s "$t/rn/lib/modules/exfat.ko" "$km/modules/exfat.ko" ||
+        die "lib/modules/exfat.ko in the image is not the build's $km/modules/exfat.ko"
     for f in "${guarded[@]}" "${blobs[@]}"; do
         p=$(find "$t/rn" -name "$f" -printf '/%P\n')
         [[ -z $p ]] || die "${p%%$'\n'*} is in the image"
@@ -775,6 +778,7 @@ EOF
         "libMali_linux.so md5 $v, $n stock files at their build/a30/stockfiles.txt" \
         "sha256,$cm" \
         "$(awk '{print $1, $2}' "$dir/oot.txt" | paste -sd, | sed 's/,/, /g') as oot.txt names," \
+        "the build's exfat.ko in lib/modules," \
         "the $kp load rows the insmod order of S10, wmt_loader, S12 and funeos-bt," \
         "no guarded script or firmware, every NEEDED and version of every dynamic ELF found in the image" \
         "(funeos-gl and libMali with LD_LIBRARY_PATH $("$repo/build/lib/trait.sh" "$b" kGlLibDir), the system/ files" \

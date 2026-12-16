@@ -60,13 +60,13 @@ usage: build/a30/fw.sh unpack
        build/a30/fw.sh imglist
        build/a30/fw.sh seq UPG
 BOARD a30 (default), a40 or a50. Stock: \$FUNEOS_WORK/sony-a30/ (the mirror's link to \$FUNEOS_STOCK_WORK/sony-a30/), Sony's
-public updates by the sha256 of build/a30/stock.txt; unpack writes \$FUNEOS_WORK/a30-sony/. kmod builds the Bluetooth
-and Wi-Fi modules from the unpacked parts of the board's kernel (ZX300 2.02 for the a30, A40 1.10 for the a40, A50
+public updates by the sha256 of build/a30/stock.txt; unpack writes \$FUNEOS_WORK/a30-sony/. kmod builds the Bluetooth,
+Wi-Fi and exFAT modules from the unpacked parts of the board's kernel (ZX300 2.02 for the a30, A40 1.10 for the a40, A50
 1.02 for the a50) into \$FUNEOS_A30_KERNEL_OUT, \$FUNEOS_A40_KERNEL_OUT or \$FUNEOS_A50_KERNEL_OUT (build/a30/kmod/build.sh, pinned by
 build/a30/kmod/stock.txt, stock-a40.txt or stock-a50.txt), with Sony's modules beside them. rootfs packs system.img: our own rootfs,
 ext4 with no journal over the android partition less its last 4096 bytes, which hold the stamp funeos-system <UUID>
 <blocks>, with the board's stock files of build/a30/stockfiles.txt at their image paths, the Wi-Fi modules beside the
-Wi-Fi helper in usr/libexec/funeos-wifi, the Bluetooth modules once the board's kBtCleared is 1, and the
+Wi-Fi helper in usr/libexec/funeos-wifi, the Bluetooth modules once the board's kBtCleared is 1, exfat.ko in lib/modules, and the
 writer: usr/libexec/funeos-writer/recovery.img, the board's Sony boot with a ramdisk that runs funeos-writer and powers
 off, its sha256 in etc/funeos/writer. pack writes boot.img, the board's Sony boot with our early ramdisk, which mounts
 the stamped android partition read only and switches to it, and tz.img. With FUNEOS_A30_DEVROOT=1 the ramdisk instead binds the tree at funeos-root on Sony's

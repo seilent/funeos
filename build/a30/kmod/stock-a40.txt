@@ -33,6 +33,7 @@ load cxd3778gf_dnc_core.ko S12_a30_mods
 load icx_carddet.ko S12_a30_mods
 load icx_usbconn.ko S12_a30_mods
 load icx_usbscsi.ko S12_a30_mods
+load exfat.ko S12_a30_mods
 load bluetooth.ko funeos-bt
 load rfcomm.ko funeos-bt
 load hci_vhci.ko funeos-bt

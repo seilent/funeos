@@ -1571,7 +1571,6 @@ Flow::Step Flow::a30_step(const Seen& s)
     const std::string& code = w.res.code;
     bool usable = w.res.outcome == Outcome::Done || w.res.outcome == Outcome::Cancelled || code == "cid" ||
                   code == "funeos_backup" || code == "cm4" || code == "newer" || code == "contents" ||
-                  code == "unknown_head" ||
                   (code == "model" && (w.res.text.find(kA30NotModel) != std::string::npos ||
                                        w.res.text.find(kA30NotLayout) != std::string::npos ||
                                        w.res.text.find(kA30SeriesUnknown) != std::string::npos));
@@ -1747,7 +1746,7 @@ Flow::Step Flow::a30_session(Mtk& m)
     Sums seen;
     const HeadRow* sony = heads_row(set.heads, "sony", set, dir, sums, seen);
     const HeadRow* fune = sony ? nullptr : heads_row(rel, "funeos", set, dir, sums, seen);
-    std::string cm4 = install && sony ? cm4_unproven(set, dir, sums, seen, io_.log) : "";
+    std::string cm4 = install ? cm4_unproven(set, dir, sums, seen, io_.log) : "";
     auto left = [&](Step s) {
         if (update && s.kind == 2 && s.res.outcome != Outcome::Done && s.res.code != "rehash" && !flow_wrote() &&
             !j_.broken())
@@ -1782,10 +1781,10 @@ Flow::Step Flow::a30_session(Mtk& m)
         return left(
             a30_forward(m, st, std::vector<std::string>(std::begin(kWriteOrder), std::end(kWriteOrder)), false));
     }
-    std::string kept = sony ? a30_kept(sums) : "";
+    std::string kept = fune ? "" : a30_kept(sums);
     if (!kept.empty() && !drop_set(dir))
         io_.log.line("the new set " + dir + " stays beside the kept " + kept);
-    if (!j_.add(sony ? "stock" : "backup", (kept.empty() ? "saved " + sub : "kept " + kept)))
+    if (!j_.add(fune ? "backup" : "stock", (kept.empty() ? "saved " + sub : "kept " + kept)))
         return journal_failed();
     if (!a30_unit())
         io_.log.line("cannot write " + unit);
@@ -1795,8 +1794,6 @@ Flow::Step Flow::a30_session(Mtk& m)
             return journal_failed();
         return done("backup_only", fill(kept.empty() ? kA30BackupDone : kA30BackupKept, {held}));
     }
-    if (!sony)
-        return stop("unknown_head", fill(kA30UnknownSony, {held}));
     if (!cm4.empty())
         return stop("cm4", fill(kA30Cm4Unproven, {cm4, held}));
     A30Stage st;
@@ -2463,11 +2460,14 @@ bool Flow::a30_stage(A30Stage& st, const std::string& sub, const std::string& li
         return false;
     };
     bool update = j_.flow() == "a30-update";
+    std::string named = j_.kept("heads");
+    bool sony = std::any_of(set.heads.begin(), set.heads.end(),
+                            [&](const HeadRow& h) { return h.kind == "sony" && h.row == named; });
     Sums seen;
     why = set_check(st.dir, list, set, st, io_.log);
     if (why.empty())
         why = read_check(j_, set, st);
-    if (why.empty() && !update && !heads_row(set.heads, "sony", set, st.dir, st.saved, seen))
+    if (why.empty() && !update && sony && !heads_row(set.heads, "sony", set, st.dir, st.saved, seen))
         why = "its files match no Sony firmware the installer knows";
     if (!why.empty())
         return bad(why);

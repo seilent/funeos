@@ -289,8 +289,6 @@ const char* const kA30OtherModel =
     "The player is not the model this computer has on record for it. Run the installer again.";
 const char* const kA30OtherSeries =
     "This is an {0} series player, not the {1} series you picked. {2}, and pick the {0} series.";
-const char* const kA30UnknownSony = "This player's firmware does not match any version the installer knows. Nothing "
-                                    "was written to the player. A backup of that firmware is in {0}.";
 const char* const kA30Cm4Unproven = "The firmware of this player's audio processor is a version funeOS has not been "
                                     "tested with (sha256 {0}). A backup of the player's firmware is in {1}.";
 const char* const kA30ReadFailed =

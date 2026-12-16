@@ -150,7 +150,7 @@ trait kVolumeFloorDb2 -141
 trait kEqCost {band=0.0096,pcm=0.0317,dsd={21.93,28.62,42.46,60.83},out={2.6,4.3,7.4,9.7,10.6},pipe={2.76,4.82,10,15.69,19.96},ldac=10.4,budget=60,phone=6.4}
 trait kWvCost {base=0,term=0,dsd={0,0,0},dop=0,line=0}
 trait kPcmCleared 1
-trait kUsbCleared 0
+trait kUsbCleared 1
 trait kAdbdKick 1
 trait kUsbDac 0
 trait kOutputPortPcm 1
@@ -218,7 +218,7 @@ trait kCardHost "mtk-msdc.1"
 trait kBlockDir "/dev/block"
 trait kCardNodesMdev 1
 trait kKeyOffBoundMs 10000
-trait kKernels {{gadget=AndroidUsb,gadget_path="/sys/class/android_usb/android0",gadget_lun="",gadget_inquiry="",card_present="",backlight="/sys/class/leds/lcd-backlight",fb_sleep=0,fb_wait=0,flip_marker="",panel_irq=""}}
+trait kKernels {{gadget=AndroidUsb,gadget_path="/sys/class/android_usb/android0",gadget_lun="/sys/class/android_usb/android0/f_mass_storage/lun/file",gadget_inquiry="",card_present="",backlight="/sys/class/leds/lcd-backlight",fb_sleep=0,fb_wait=0,flip_marker="",panel_irq=""}}
 trait kUacFeedback 0
 trait kSdManaged 1
 trait kUsbRole ""

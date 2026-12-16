@@ -34,16 +34,15 @@ void RecoveryRun::act(RecoveryPage::Act a, int64_t now)
         return;
     }
     if (a == RecoveryPage::Act::BuiltIn && io_.builtin) {
-        menu_line_ = page_.line();
-        menu_rows_ = page_.rows();
-        page_.working("working");
-        finished_ = false;
-        worker_ = std::thread([this] {
-            result_ = io_.builtin(line_);
-            finished_ = true;
-            if (io_.wake)
-                io_.wake();
-        });
+        start(Job::BuiltIn, "working", [this] { result_ = io_.builtin(line_); });
+        return;
+    }
+    if (a == RecoveryPage::Act::Install && io_.install) {
+        start(Job::Install, "checking the card", [this] { why_ = io_.install(); });
+        return;
+    }
+    if (a == RecoveryPage::Act::Logs && io_.logs) {
+        start(Job::Logs, "copying logs", [this] { why_ = io_.logs(); });
         return;
     }
     BootTarget t;
@@ -68,11 +67,51 @@ void RecoveryRun::act(RecoveryPage::Act a, int64_t now)
     }
 }
 
+void RecoveryRun::start(Job j, const char* line, std::function<void()> fn)
+{
+    job_ = j;
+    menu_line_ = page_.line();
+    menu_rows_ = page_.rows();
+    menu_focus_ = page_.focus();
+    page_.working(line);
+    finished_ = false;
+    worker_ = std::thread([this, fn = std::move(fn)] {
+        fn();
+        finished_ = true;
+        if (io_.wake)
+            io_.wake();
+    });
+}
+
+void RecoveryRun::menu_back(int64_t now, const std::string& line, const std::string& sub)
+{
+    page_.menu(menu_line_, menu_rows_, menu_focus_);
+    page_.toast(line, sub, now);
+}
+
 void RecoveryRun::tick(int64_t now)
 {
     if (!worker_.joinable() || !finished_.load())
         return;
     worker_.join();
+    Job j = job_;
+    job_ = Job::None;
+    if (j == Job::Install) {
+        if (why_.empty()) {
+            page_.working("restarting");
+            done_ = "funeos.reboot";
+        } else {
+            menu_back(now, "install failed", why_);
+        }
+        return;
+    }
+    if (j == Job::Logs) {
+        if (why_.empty())
+            menu_back(now, "logs copied", "funeos-logs on the card");
+        else
+            menu_back(now, "copy failed", why_);
+        return;
+    }
     std::vector<RecoveryPage::Row> rows;
     int at = 0;
     for (const RecoveryPage::Row& r : menu_rows_) {

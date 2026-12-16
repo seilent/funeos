@@ -24,7 +24,7 @@ struct UpdEnv {
     std::string data_dir = kUpdDataDir, model = kUpdModel, card_root;
     std::string run_dir = "/tmp/funeos", tmp_dir = "/tmp/funeos/update";
     uint32_t own_seq = 0, image_seq = 0;
-    bool test_ok = true;
+    bool test_ok = true, recovery = false;
     int battery_min = 30;
     int64_t screen_off_ms = 300000, battery_wait_ms = 300000;
     MiscIo io;
@@ -127,6 +127,8 @@ bool upd_data_slot(const UpdEnv& env, const std::string& at, const std::function
 UpdData upd_builtin(const UpdEnv& env, const std::string& at, const UpdHooks& h, std::string& line);
 bool upd_mount_card(const UpdEnv& env, const std::string& at, const std::function<void()>& feed,
                     const std::function<void(int)>& sleep_ms);
+bool upd_mount_card_rw(const UpdEnv& env, const std::string& at);
+std::string upd_recovery_install(const UpdEnv& env, const std::string& at);
 AbError upd_setup_gpt(const UpdEnv& env, const std::string& name, const std::string& at, int out,
                       const std::string& sums);
 

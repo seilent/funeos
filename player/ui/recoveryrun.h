@@ -20,6 +20,7 @@ class RecoveryRun {
 public:
     struct Io {
         std::function<UpdData(std::string& line)> builtin;
+        std::function<std::string()> install, logs;
         std::function<void()> wake;
     };
 
@@ -36,16 +37,23 @@ public:
     bool busy() const { return done_ != nullptr || worker_.joinable(); }
 
 private:
+    enum class Job : uint8_t { None, BuiltIn, Install, Logs };
+
+    void start(Job j, const char* line, std::function<void()> fn);
+    void menu_back(int64_t now, const std::string& line, const std::string& sub);
+
     RecoveryPage& page_;
     std::function<std::string(BootTarget)> write_;
     std::string run_;
     Io io_;
     const char* done_ = nullptr;
     bool hold_toast_ = false;
+    Job job_ = Job::None;
     std::thread worker_;
     std::atomic<bool> finished_{false};
     UpdData result_ = UpdData::Failed;
-    std::string line_, menu_line_;
+    std::string line_, menu_line_, why_;
+    int menu_focus_ = 0;
     std::vector<RecoveryPage::Row> menu_rows_;
 };
 

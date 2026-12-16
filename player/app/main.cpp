@@ -2654,12 +2654,25 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
     } else if (how == "slotbconfirm") {
         page.open_confirm(0);
     } else if (how == "menu" || how == "failed" || how == "menub") {
-        for (int i = 0; i < (how == "failed" ? 2 : arg); i++)
+        for (int i = 0; i < (how == "failed" ? 4 : arg); i++)
             page.event({Ev::Next, 0}, 0);
         if (how == "failed")
             page.toast("reboot to fastboot failed", "boot setting not saved", 0);
     } else if (how == "confirm") {
         page.open_confirm(0);
+    } else if (how == "installconfirm") {
+        page.tap_row(1, 0);
+    } else if (how == "logsconfirm") {
+        page.tap_row(2, 0);
+    } else if (how == "installfailed") {
+        page.menu(line, "", false, "installcard");
+        page.toast("install failed", sub.empty() ? "no a105.upt" : sub, 0);
+    } else if (how == "logsdone") {
+        page.menu(line, "", false, "copylogs");
+        page.toast("logs copied", "funeos-logs on the card", 0);
+    } else if (how == "logsfailed") {
+        page.menu(line, "", false, "copylogs");
+        page.toast("copy failed", sub.empty() ? "no card" : sub, 0);
     } else if (how == "crash") {
         crash_toast(page, 0);
     } else if (how == "builtin") {
@@ -2718,7 +2731,8 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
     } else if (how == "chargewait" && sub == "unread") {
         show_charge_wait(page, -1, update_battery_min());
     } else {
-        fprintf(stderr, "funeos: recovery shot %s, want menu[:N], confirm, crash, slotreset, restarting, checking, "
+        fprintf(stderr, "funeos: recovery shot %s, want menu[:N], confirm, installconfirm, logsconfirm, "
+                        "installfailed[:WORD], logsdone, logsfailed[:WORD], crash, slotreset, restarting, checking, "
                         "writing, battery, batterywriting, finished, failed, slotb[:N], slotbconfirm, menub, "
                         "hold[:copy|:confirm], install[:confirm|:failed|:lowbattery|:card:N], installing, "
                         "chargewait:unread, builtin, builtinconfirm, builtinwork, builtindone, builtinfail or "
@@ -3052,6 +3066,36 @@ InstallRun::Io install_io(const UpdEnv& e, const std::string& run, int& dog, int
     return io;
 }
 
+#if FD_DEVCTL
+void recovery_ctl(const std::string& run, std::vector<Event>& evs)
+{
+    std::string path = run + "/funeos.reccmd", cmd = read_text(path);
+    if (cmd.empty())
+        return;
+    unlink(path.c_str());
+    for (size_t at = 0; at < cmd.size();) {
+        size_t nl = cmd.find('\n', at);
+        std::string w = trim(cmd.substr(at, nl == std::string::npos ? std::string::npos : nl - at));
+        at = nl == std::string::npos ? cmd.size() : nl + 1;
+        bool known = w == "next" || w == "prev" || w == "select" || w == "back";
+        Ev k = w == "next" ? Ev::Next : w == "prev" ? Ev::Prev : w == "select" ? Ev::PowerTap : Ev::PlayDouble;
+        if (known)
+            evs.push_back({k, 0});
+    }
+}
+
+void recovery_state(const std::string& run, RecoveryPage& page, int64_t now, std::string& last)
+{
+    std::string s = "rows";
+    for (const RecoveryPage::Row& r : page.rows())
+        s += std::string(" ") + (*r.id ? r.id : "-");
+    s += "\nfocus " + std::to_string(page.focus()) + "\nconfirm " + (page.confirm_open() ? "1" : "0") + "\ntoast " +
+         (page.toast_visible(now) ? page.toast_text() : "") + "\n";
+    if (s != last && write_atomic(run + "/funeos.recstate", s.data(), s.size()))
+        last = s;
+}
+#endif
+
 int run_recovery(Fonts& fonts)
 {
     std::string run = paths().run, why;
@@ -3154,6 +3198,37 @@ int run_recovery(Fonts& fonts)
                line.empty() ? "" : ", ", line.c_str());
         return r;
     };
+    rio.install = [&e, run] {
+        std::string why = upd_recovery_install(e, run + "/mnt-card");
+        printf("funeos: recovery install from the card%s%s\n", why.empty() ? " armed" : ", ", why.c_str());
+        return why;
+    };
+    rio.logs = [&e] {
+        bool data = upd_mount_data(e, "/data", {}, true);
+        std::string why;
+        if (!data) {
+            why = "data not read";
+        } else if (!upd_mount_card_rw(e, board::kMount)) {
+            why = "no card";
+        } else {
+            LogCopier copier;
+            LogsDone done;
+            if (!copier.start(false)) {
+                why = "logs not copied";
+            } else {
+                while (!copier.take(done))
+                    usleep(100000);
+                why = done.rc == 0 ? "" : done.line.empty() ? "logs not copied" : done.line;
+            }
+            sync();
+            if (umount(board::kMount) != 0)
+                printf("funeos: recovery card not unmounted, %s\n", strerror(errno));
+        }
+        if (data && umount2("/data", MNT_DETACH) != 0)
+            printf("funeos: recovery data not unmounted, %s\n", strerror(errno));
+        printf("funeos: recovery copy logs%s%s\n", why.empty() ? " done" : ", ", why.c_str());
+        return why;
+    };
     rio.wake = [wake] {
         uint64_t one = 1;
         if (write(wake, &one, sizeof one) < 0)
@@ -3168,6 +3243,9 @@ int run_recovery(Fonts& fonts)
     std::vector<Event> evs;
     int64_t drawn = -1;
     int dropped = 0;
+#if FD_DEVCTL
+    std::string state;
+#endif
     for (;;) {
         int64_t nms = now_ns() / 1000000;
         bool lit = !ir || !ir->dark();
@@ -3187,6 +3265,9 @@ int run_recovery(Fonts& fonts)
                 perror("funeos: recovery watchdog");
             timeout = timeout < 0 ? 10000 : std::min(timeout, 10000);
         }
+#if FD_DEVCTL
+        timeout = timeout < 0 ? 200 : std::min(timeout, 200);
+#endif
         epoll_event ev[8];
         int n = epoll_wait(ep, ev, 8, timeout);
         nms = now_ns() / 1000000;
@@ -3206,6 +3287,9 @@ int run_recovery(Fonts& fonts)
             }
         }
         in.tick(nms, evs);
+#if FD_DEVCTL
+        recovery_ctl(run, evs);
+#endif
         if (!evs.empty()) {
             p.ready();
             gone = p.lost();
@@ -3225,6 +3309,9 @@ int run_recovery(Fonts& fonts)
             ir->tick(nms);
         else
             rr.tick(nms);
+#if FD_DEVCTL
+        recovery_state(run, page, nms, state);
+#endif
         gone = p.lost();
         if ((!ir || !ir->dark()) && !gone && page.animating(nms) && p.claim()) {
             page.frame(nms, p);

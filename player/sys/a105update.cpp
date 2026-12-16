@@ -377,7 +377,7 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         if (e != AbError::Ok)
             return std::string("a/b data: ") + ab_error_name(e);
         AbSlot own = ab_slot(ab, fs);
-        if (own.tries < kArmTriesMin)
+        if (!env.recovery && own.tries < kArmTriesMin)
             return std::to_string(own.tries) + " boot tries left, want " + std::to_string(kArmTriesMin);
     } else if (!writer || writer->fd < 0) {
         return "no writer";
@@ -423,6 +423,8 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         return "unsigned, " + sg.why;
     if (sg.sign == UptSign::Older)
         return "older";
+    if (env.recovery && sg.sign == UptSign::TestSigned && !env.test_ok)
+        return "unsigned, test key on a release unit";
     int pick = 0;
     if constexpr (kAb) {
         std::string dtbo = slot_part(env, "dtbo", fs);
@@ -1365,10 +1367,11 @@ UpdEnd Engine::run()
 }
 
 bool mount_ro(const UpdEnv& env, const std::string& dev, const std::string& at, const char* type,
-              const char* data = "")
+              const char* data = "", bool ro = true)
 {
     mkdirs(at);
-    return env.mount(dev.c_str(), at.c_str(), type, MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC, data) == 0;
+    return env.mount(dev.c_str(), at.c_str(), type, (ro ? MS_RDONLY : 0) | MS_NODEV | MS_NOSUID | MS_NOEXEC,
+                     data) == 0;
 }
 
 bool card_in(const UpdEnv& env)
@@ -1376,7 +1379,7 @@ bool card_in(const UpdEnv& env)
     return read_text(env.sys_block + "/mmcblk1/device/type") == "SD\n" && exists(env.dev_dir + "/mmcblk1");
 }
 
-bool card_mount(const UpdEnv& env, const std::string& at, std::string* again = nullptr)
+bool card_mount(const UpdEnv& env, const std::string& at, std::string* again = nullptr, bool ro = true)
 {
     std::string disk = env.dev_dir + "/mmcblk1", why;
     int f = ::open(disk.c_str(), O_RDONLY | O_CLOEXEC);
@@ -1397,7 +1400,7 @@ bool card_mount(const UpdEnv& env, const std::string& at, std::string* again = n
         return false;
     }
     const char* type = card_mount_type(l.fs);
-    return *type && mount_ro(env, env.dev_dir + "/" + l.node, at, type);
+    return *type && mount_ro(env, env.dev_dir + "/" + l.node, at, type, "", ro);
 }
 
 std::string file_stamp(const std::string& path)
@@ -1812,6 +1815,47 @@ bool upd_mount_card(const UpdEnv& env, const std::string& at, const std::functio
     if (!again.empty())
         fprintf(stderr, "funeos-update: card layout: %s\n", again.c_str());
     return false;
+}
+
+bool upd_mount_card_rw(const UpdEnv& env, const std::string& at)
+{
+    return card_in(env) && card_mount(env, at, nullptr, false);
+}
+
+std::string upd_recovery_install(const UpdEnv& env, const std::string& at)
+{
+    if (!card_in(env))
+        return "no card";
+    if (!card_mount(env, at))
+        return "card not readable";
+    UpdEnv e = env;
+    e.card_root = at;
+    e.recovery = true;
+    std::string file = at + "/" + board::kUpdateFile, why;
+    AbConfig cfg;
+    int fs = ab_config(env.ab_conf, env.cmdline, cfg) ? funeos_slot(cfg) : -1;
+    if (access(file.c_str(), F_OK) != 0)
+        why = "no file";
+    else
+        why = upd_arm(e, RecKind::Update, file, [&] {
+            AbError r = fs < 0 ? AbError::Slot : ab_write(env.misc, fs, AbEdit::Reset, env.io);
+            return r == AbError::Ok ? std::string() : std::string("boot setting not saved");
+        });
+    if (umount(at.c_str()) != 0)
+        fprintf(stderr, "funeos-update: card not unmounted, %s\n", strerror(errno));
+    if (why.empty())
+        return why;
+    if (why == "no file")
+        return "no a105.upt";
+    if (why == "older")
+        return "older release";
+    if (why.compare(0, 8, "unsigned") == 0 || why == "statement seq differs from the container")
+        return failed("recovery install refused: " + why, "not signed");
+    if (why.compare(0, 10, "container:") == 0)
+        return failed("recovery install refused: " + why, "not readable");
+    if (why == "boot setting not saved")
+        return why;
+    return failed("recovery install refused: " + why, "not installed");
 }
 
 }

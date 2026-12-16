@@ -30,6 +30,7 @@ public:
         Pick,
         Back,
         BuiltIn,
+        Logs,
     };
     struct Row {
         const char* id;

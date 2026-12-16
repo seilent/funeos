@@ -23,6 +23,10 @@ const std::vector<RescueRow> kTable = {
      A::Funeos},
     {"a105builtin", "built in player", kRescueA105, P::Top, S::Player, K::Boot, 0, P::None, nullptr, {}, 0,
      {"use the built in player?"}, A::BuiltIn, "this removes the player update", kYes, kNo},
+    {"installcard", "install a105.upt", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0,
+     {"install a105.upt?"}, A::Install, nullptr, kYes, kNo},
+    {"copylogs", "copy logs", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0,
+     {"copy logs to the card?"}, A::Logs, "into funeos-logs on the card", kYes, kNo},
     {"bootandroid", "boot android", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0,
      {kSwitchAndroid}, A::Android, kSwitchAndroidA105Body},
     {"fastboot", "reboot to fastboot", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0, {},
@@ -324,7 +328,7 @@ std::vector<RecoveryPage::Row> recovery_rows(const std::string& confirm, bool pl
         if (r.kind != K::Boot || (r.show == S::Player && !player))
             continue;
         out.push_back(rescue_page_row(r));
-        if (r.act != A::BuiltIn && confirm != r.id)
+        if (r.act != A::BuiltIn && r.act != A::Install && r.act != A::Logs && confirm != r.id)
             out.back().asks.clear();
     }
     return out;

@@ -388,7 +388,7 @@ setup_list=(setup:500:offer setup:500:offer:0 setup:500:sheet setup:500:confirm 
     settings:500:focus:whenidle:sleepflag)
 for e in {0..18}; do setup_list+=("setup:500:error:$e"); done
 [[ $board == a105 ]] && shot_list+=("${setup_list[@]}")
-[[ $board == a105 ]] && shot_list+=(recovery:500:menu recovery:500:menu:1 recovery:500:menu:2 recovery:500:menu:3
+[[ $board == a105 ]] && shot_list+=(recovery:500:menu recovery:500:menu:1 recovery:500:menu:2 recovery:500:menu:3 recovery:500:menu:4 recovery:500:menu:5
     recovery:500:confirm recovery:500:slotb recovery:500:slotbconfirm recovery:500:menub
     recovery:500:restarting recovery:500:checking recovery:500:writing recovery:500:battery recovery:500:batterywriting
     recovery:500:finished recovery:500:hold recovery:500:hold:copy recovery:500:hold:confirm recovery:500:install
@@ -398,7 +398,8 @@ for e in {0..18}; do setup_list+=("setup:500:error:$e"); done
     recovery:500:failed recovery:500:crash recovery:500:slotreset vendorfail:500 nav:500:power nav:500:reboot
     nav:500:reboot:1 nav:500:reboot:2
     recovery:500:builtin recovery:500:builtinconfirm recovery:500:builtinwork
-    recovery:500:builtindone recovery:500:builtinfail recovery:500:package)
+    recovery:500:builtindone recovery:500:builtinfail recovery:500:package
+    recovery:500:installconfirm recovery:500:logsconfirm recovery:500:installfailed recovery:500:logsdone recovery:500:logsfailed)
 [[ $board == a105 ]] && for e in {4..17}; do shot_list+=("settings:500:updatefail:$e"); done
 
 rate_list=(settings:500:rate:44100:pcm settings:500:rate:352800:dop settings:500:rate:705600:dop settings:500:rate:384000:pcm

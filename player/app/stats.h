@@ -9,6 +9,7 @@
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
+#include <limits>
 #include <new>
 #include <sched.h>
 #include <string>
@@ -118,7 +119,11 @@ struct FrameRun {
 struct FrameRing {
     static constexpr uint32_t kRecs = 8192, kBinUs = 100, kLate20Us = 20833, kDefaultPeriodUs = 16667;
     static constexpr int kRuns = 16, kLabels = 256, kName = 32, kMap = 8;
-    static_assert(kLabels <= 256, "a label id fits FrameRec::label");
+    static constexpr int kRefused = 32;
+    static_assert(kLabels <= std::numeric_limits<decltype(FrameRec::label)>::max() + 1 &&
+                      kLabels <= std::numeric_limits<decltype(FrameRun::label)>::max() + 1 &&
+                      kLabels <= std::numeric_limits<decltype(FrameRun::base)>::max() + 1,
+                  "a label id fits FrameRec::label, FrameRun::label and FrameRun::base");
     static constexpr int64_t kGapNs = 100000000;
     enum : uint8_t { kFree, kOpen, kEnded };
     struct Seq {
@@ -140,6 +145,8 @@ struct FrameRing {
     FrameRun* runs = nullptr;
     char names[kLabels][kName] = {};
     uint32_t label_runs[kLabels] = {};
+    uint32_t refused[kRefused] = {};
+    int refused_n = 0;
     int labels = 0, last_id = -1, cur = -1, mcur = -1, wait_run = -1;
     uint32_t tick = 0, map_at = 0, dropped = 0, wait_gen = 0, idle_gen = 0, none_gen = 0;
     bool was_held = false;
@@ -220,6 +227,26 @@ struct FrameRing {
         return max;
     }
 
+    void refuse(const char* k, const char* move, bool full)
+    {
+        uint32_t h = 2166136261u;
+        for (const char* s : {k, move})
+            for (const char* c = s; *c; c++)
+                h = (h ^ (uint8_t)*c) * 16777619u;
+        for (int i = 0; i < refused_n; i++)
+            if (refused[i] == h)
+                return;
+        if (refused_n < kRefused)
+            refused[refused_n++] = h;
+        char b[192];
+        snprintf(b, sizeof b, "funeos: frame labels: %.63s%s%.15s not kept, %s %d %s", k, *move ? "-" : "", move,
+                 full ? "the table holds" : "longer than", full ? kLabels : kName - 1, full ? "names" : "bytes");
+        if (sink)
+            sink(b);
+        else
+            log_info("%s\n", b);
+    }
+
     int intern(const char* k)
     {
         if (last_id >= 0 && !strcmp(names[last_id], k))
@@ -227,8 +254,10 @@ struct FrameRing {
         for (int i = 0; i < labels; i++)
             if (!strcmp(names[i], k))
                 return last_id = i;
-        if (labels == kLabels || strlen(k) >= (size_t)kName)
+        if (labels == kLabels || strlen(k) >= (size_t)kName) {
+            refuse(k, "", labels == kLabels);
             return -1;
+        }
         memcpy(names[labels], k, strlen(k) + 1);
         return last_id = labels++;
     }
@@ -265,8 +294,12 @@ struct FrameRing {
     int motion_id(const char* k, uint8_t motion)
     {
         char b[kName];
-        if (!motion || motion >= kMoves || snprintf(b, sizeof b, "%s-%s", k, kMoveName[motion]) >= (int)sizeof b)
+        if (!motion || motion >= kMoves)
             return -1;
+        if (snprintf(b, sizeof b, "%s-%s", k, kMoveName[motion]) >= (int)sizeof b) {
+            refuse(k, kMoveName[motion], false);
+            return -1;
+        }
         return intern(b);
     }
 

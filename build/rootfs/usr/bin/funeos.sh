@@ -2718,7 +2718,7 @@ gadget_mt() {
 
 gadget() {
     local fn=mass_storage,adb a=on
-    [ $fam = mt8590 ] && { gadget_mt; return 0; }
+    [ $fam = mt8590 ] && { gadget_mt && true > "$r/tmp/start.ok"; return 0; }
     [ $fam != ap80 ] && { gadget_v1; return 0; }
     [ -w "$g/functions" ] || return 0
     adb_want || { fn=mass_storage; a=off; }

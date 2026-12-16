@@ -20,6 +20,7 @@ data_paths() {
     runs=$d/runs
     gls=$d/glstuck
     glb=$d/glstuck.boot
+    cnb=$d/crashnet.boot
     holdf=$d/dev/holdreboot
     net=$d/crashnet
 }
@@ -141,6 +142,7 @@ st=0
 kept=
 ktwin=
 dlm=
+cnm=
 rbin=$r/usr/bin/funeos-rescue
 rmode=0
 resc=
@@ -264,15 +266,12 @@ gl_stuck() {
 }
 
 gl_restart() {
-    local k b w="graphics stopped" s= h=$hung
+    local k w="graphics stopped" s= h=$hung
     case $fam in
         mt8590)
             k=$(num "$gls")
             if [ "$k" -ge 2 ]; then
-                rm -f "$glb"
-                b=
-                read -r b 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
-                if [ -z "$b" ] || ! { new600 "$glb.$$.tmp" "$b" && sync && mv -f "$glb.$$.tmp" "$glb" && sync; }; then
+                if ! boot_mark "$glb"; then
                     tell "gl helper stuck $k times, boot mark not written to $glb"
                     crash_dead "gl stuck boot mark not written" "crash record not saved"
                 fi
@@ -297,9 +296,22 @@ gl_restart() {
     esac
 }
 
-gl_cycled() {
+boot_mark() {
+    local b= h=$hung
+    rm -f "$1"
+    read -r b 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
+    if [ -n "$b" ] && new600 "$1.$$.tmp" "$b" && bounded_for 5 "$r/usr/bin/funeos-syncfs" "$r/data" &&
+        mv -f "$1.$$.tmp" "$1" && bounded_for 5 "$r/usr/bin/funeos-syncfs" "$r/data"; then
+        hung=$h
+        return 0
+    fi
+    hung=$h
+    return 1
+}
+
+cycled() {
     local a= b=
-    read -r a 2> /dev/null < "$glb"
+    read -r a 2> /dev/null < "$1"
     read -r b 2> /dev/null < "$r/proc/sys/kernel/random/boot_id"
     [ -n "$a" ] && [ -n "$b" ] && [ "$a" != "$b" ]
 }
@@ -716,14 +728,15 @@ dlm_watch() {
 }
 
 cmd_dlm() {
-    local o=$1 p rc=0 q= l= a= b= c= f=$r/usr/share/funeos/fonts/selawk.ttf
+    local o=$1 p rc=0 q= l= a= b= c= f=$r/usr/share/funeos/fonts/selawk.ttf w1=${2:-} w2=${3:-} w3=${4:-}
     [ $fam = mt8590 ] || { echo "funeos.sh: dlm runs on the a30 series" >&2; exit 2; }
-    shift
     dlm=1
+    cnm=${5:-}
     { read -r a; read -r b; read -r c; } << EOF
 $(fix_words)
 EOF
-    "$r/usr/bin/funeos-fbmsg" --chord 2000 "keep holding" "$f" "$@" "$a" ${b:+"$b"} ${c:+"$c"} &
+    "$r/usr/bin/funeos-fbmsg" --chord 2000 "keep holding" "$f" "$w1" ${w2:+"$w2"} "$a" ${b:+"$b"} ${c:+"$c"} \
+        ${w3:+"$w3"} &
     p=$!
     if put "$dlmp" "$p"; then
         wait "$p" || rc=$?
@@ -749,7 +762,7 @@ EOF
     { read -r a; read -r b; read -r c; } << EOF
 $(fix_words)
 EOF
-    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$f" "$@" "$a" ${b:+"$b"} ${c:+"$c"}
+    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$f" "$w1" ${w2:+"$w2"} "$a" ${b:+"$b"} ${c:+"$c"} ${w3:+"$w3"}
     exit 0
 }
 
@@ -1627,6 +1640,7 @@ fix_words() {
     if [ $fam = mt8590 ] && [ -n "$dlm" ]; then
         echo "to reinstall, plug it into a computer"
         echo "and hold play and volume down"
+        [ -z "$cnm" ] || echo "or hold power for 12 s to try again"
         return 0
     fi
     if [ $fam = mt8590 ]; then
@@ -1864,6 +1878,9 @@ crashnet() {
         dlm=
         [ $e = crash ] && [ $1 -ge 3 ] && dlm=1
         say "$w, crash net, no recovery"
+        cnm=
+        [ -z "$dlm" ] || { boot_mark "$cnb" && cnm=1; } ||
+            say "$w, crash net boot mark not written to $cnb, a power cycle keeps n"
         crash_dead "$q" "$l"
     fi
     if [ $fam = x1600 ]; then
@@ -1895,6 +1912,8 @@ crash_dead() {
     if [ $fam = x1600 ]; then
         card force
         kept_k "$sd"
+    fi
+    if [ $fam = x1600 ] || [ $fam = mt8590 ]; then
         dead_logs && lm="logs in funeos-logs on the card"
     fi
     if [ $fam = m500 ]; then
@@ -1906,7 +1925,7 @@ EOF
     echo $blv 2> /dev/null > "$bl"
     card_close 30 deadend:crash
     if [ $fam = mt8590 ] && [ -n "$dlm" ]; then
-        dlm_watch "${3:-start failed}" ${2:+"$2"}
+        dlm_watch "${3:-start failed}" "${2:-}" "$lm" "$cnm"
     else
         bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "${3:-start failed}" \
             ${2:+"$2"} "$a" ${b:+"$b"} ${c:+"$c"} ${lm:+"$lm"}
@@ -1915,13 +1934,13 @@ EOF
 }
 
 dead_logs() {
-    local f x m y o=$sd/funeos-logs w= ty= mk=$r/usr/libexec/funeos-logmask.sed
+    local f x m y c=$asd o=$asd/funeos-logs w= ty= k=0 mk=$r/usr/libexec/funeos-logmask.sed
     while read -r x m y x; do
-        [ "$m" = "$sd" ] && ty=$y
+        [ "$m" = "$c" ] && ty=$y
     done < "$r/proc/mounts"
     if lun_set; then
         w="the card is in use by USB"
-    elif ! sd_rw; then
+    elif ! sd_rw "$c"; then
         w="the card is not mounted read write"
     elif [ "$ty" != vfat ] && [ "$ty" != exfat ]; then
         w="the card is $ty, not vfat or exfat"
@@ -1929,14 +1948,24 @@ dead_logs() {
         w="no log mask"
     fi
     if [ -z "$w" ]; then
-        mkdir -p "$o" 2> /dev/null || w="no funeos-logs dir"
+        bounded mkdir -p "$o" || w="no funeos-logs dir"
     fi
     for f in crash.log hang.log; do
-        [ -z "$w" ] && [ -f "$d/$f" ] && [ ! -L "$d/$f" ] || continue
-        bounded sh -c 'e=; [ "$(wc -c < "$1")" -le 65536 ] || e=1d
-            tail -c 65536 "$1" | sed ${e:+-e "$e"} -f "$3" > "$2.tmp" && mv -f "$2.tmp" "$2" && sync' sh "$d/$f" "$o/$f" \
-            "$mk" || w="$f not written"
+        [ -z "$w" ] || continue
+        if [ ! -e "$d/$f" ]; then
+            bounded rm -f "$o/$f"
+            continue
+        fi
+        [ -f "$d/$f" ] && [ ! -L "$d/$f" ] || continue
+        if bounded sh -c 'e=; [ "$(wc -c < "$1")" -le 65536 ] || e=1d
+            tail -c 65536 "$1" | sed ${e:+-e "$e"} -f "$3" > "$2.tmp" && mv -f "$2.tmp" "$2" && sync ||
+                { rm -f "$2.tmp"; exit 1; }' sh "$d/$f" "$o/$f" "$mk"; then
+            k=$((k + 1))
+        else
+            w="$f not written"
+        fi
     done
+    [ -n "$w" ] || [ $k -gt 0 ] || w="no crash.log or hang.log"
     if [ -n "$w" ]; then
         say "dead end logs not copied, $w"
         return 1
@@ -1969,9 +1998,9 @@ cardfw_live() {
 }
 
 sd_rw() {
-    local x m y o z=
+    local x m y o z= p=${1:-$sd}
     while read -r x m y o x; do
-        [ "$m" = "$sd" ] && z=$o
+        [ "$m" = "$p" ] && z=$o
     done < "$r/proc/mounts"
     case ,$z, in *,rw,*) return 0 ;; esac
     return 1
@@ -4056,6 +4085,19 @@ launch() {
         say "n $(num "$runs") from the last boot, no crash sign, n 0"
         put_n 0
     fi
+    if [ $fam = mt8590 ] && [ $first = 1 ] && [ -e "$cnb" ]; then
+        n=$(num "$runs")
+        if [ "$n" -ge 3 ] && cycled "$cnb"; then
+            if put_n 0; then
+                say "n $n from the crash net dead end of an earlier boot, n 0"
+                rm -f "$cnb"
+            else
+                say "n $n from the crash net dead end of an earlier boot, n 0 not written"
+            fi
+        elif [ "$n" -lt 3 ]; then
+            rm -f "$cnb"
+        fi
+    fi
     if [ $fam = ap80 ]; then
         if adb_want; then
             rec adb on
@@ -4129,7 +4171,7 @@ launch() {
                 plfail "gl helper stuck twice, player update" "player update graphics stopped twice"
                 slot player || rm -f "$gls" "$glb"
                 continue
-            elif [ $fam = mt8590 ] && gl_cycled; then
+            elif [ $fam = mt8590 ] && cycled "$glb"; then
                 say "gl helper stuck $(num "$gls") times, a power cycle since, count cleared"
                 rm -f "$gls" "$glb"
             else

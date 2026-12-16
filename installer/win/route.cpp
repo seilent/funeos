@@ -88,6 +88,8 @@ Page phase_page(const Journal& j, const std::string& want)
 {
     if (restoring(want))
         return Page::Restoring;
+    if (want == "logs")
+        return Page::Connect;
     if (a30_run(j, want))
         return a30_page(j, want);
     if (dx160_run(j, want))
@@ -109,6 +111,8 @@ Page gate_page(Gate g, const Journal& j, const std::string& want)
 {
     if (restoring(want))
         return Page::Restoring;
+    if (want == "logs")
+        return g == Gate::A30Entry ? Page::Download : g == Gate::Allow ? Page::Prepare : Page::Connect;
     if (a30_run(j, want)) {
         bool entry = g == Gate::A30Entry || g == Gate::Driver || g == Gate::Udev || g == Gate::Busy ||
                      g == Gate::OtherBoard;

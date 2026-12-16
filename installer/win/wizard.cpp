@@ -146,6 +146,7 @@ std::string want_of(const std::string& mode)
            : mode == "locked" ? "r3"
            : mode == "sony"   ? "a30-restore"
            : mode == "ibasso" ? "dx160-restore"
+           : mode == "logs"   ? "logs"
                               : "install";
 }
 
@@ -347,7 +348,7 @@ DWORD WINAPI work(void* lister)
     log.open(log_path(g->args.data, clock.unix_s(), ""));
     log.line(g->args.token);
     log.line(tool_banner(g->args.version));
-    bool install = g->mode == "install";
+    bool install = g->mode == "install", picked = install || g->mode == "logs";
     ReleaseIn rel;
     rel.dir = funeos_folder();
     if (!rel.dir.empty())
@@ -368,10 +369,10 @@ DWORD WINAPI work(void* lister)
         e->text = line;
         post(e);
     };
-    std::string pick = install ? g->pick : "";
-    if (install && pick.empty())
+    std::string pick = picked ? g->pick : "";
+    if (picked && pick.empty())
         pick = ui.pick(shipped_players());
-    if (install && pick.empty()) {
+    if (picked && pick.empty()) {
         log.line("cancelled");
         end->result = {Outcome::Cancelled, "cancel", "Stopped after the last step.",
                        "Nothing on the player was changed."};
@@ -428,13 +429,14 @@ DWORD WINAPI work(void* lister)
     io.gpt_file = g->args.gpt;
     io.version = g->args.version;
     io.pick = pick;
+    io.logs_dir = desktop_dir();
     io.release_say = rel.say;
     sony_sources(g->args.data, rel, env, log, io);
     io.mtk_inf = [] { return driver_store_inf(kMtkInf); };
     io.rk_inf = [] { return driver_store_inf(kRkInf); };
     Flow f(io);
     ui.attach(&f);
-    FlowResult r = install ? f.install() : f.restore(g->mode);
+    FlowResult r = install ? f.install() : g->mode == "logs" ? f.logs() : f.restore(g->mode);
     if (r.code == "series")
         g->pick.clear();
     env.awake.stop();
@@ -1085,6 +1087,11 @@ void handle(const Event& e)
             st(Page::Handoff).status = r.state + "\n" + kFolderLine + e.extra;
             apply(Page::Handoff);
             navigate(Page::Handoff);
+        } else if (r.outcome == Outcome::Done && g->mode == "logs") {
+            st(Page::Done).text = r.text;
+            st(Page::Done).status = r.state;
+            apply(Page::Done);
+            navigate(Page::Done);
         } else if (r.outcome == Outcome::Done) {
             st(Page::Done).text = e.a30 && !r.text.empty() ? r.text : r.state;
             st(Page::Done).status = (e.a30 ? r.state + "\n" : "") + kFolderLine + e.extra;
@@ -1202,9 +1209,9 @@ Page next_from(HWND h, Page p)
         g->pick.clear();
         if (IsDlgButtonChecked(h, IDC_RESTORE) == BST_CHECKED)
             return Page::Restore;
-        g->mode = "install";
+        g->mode = IsDlgButtonChecked(h, IDC_LOGS) == BST_CHECKED ? "logs" : "install";
         start();
-        return Page::Release;
+        return g->mode == "logs" ? Page::Connect : Page::Release;
     case Page::Restore:
         g->mode = IsDlgButtonChecked(h, IDC_R5) == BST_CHECKED   ? "ibasso"
                   : IsDlgButtonChecked(h, IDC_R4) == BST_CHECKED ? "sony"
@@ -1363,7 +1370,7 @@ void init_page(HWND h, Page p)
     SendDlgItemMessageW(h, IDC_PROGRESS, PBM_SETMARQUEE, TRUE, 0);
     if (p == Page::Welcome) {
         set_text(h, IDC_TEXT, kIntro);
-        CheckRadioButton(h, IDC_INSTALL, IDC_RESTORE, IDC_INSTALL);
+        CheckRadioButton(h, IDC_INSTALL, IDC_LOGS, IDC_INSTALL);
     } else if (p == Page::Restore) {
         set_text(h, IDC_R4, kRestoreSonyLabel);
         CheckRadioButton(h, IDC_R1, IDC_R5, IDC_R1);

@@ -1591,7 +1591,7 @@ Act Style::event(const Event& e, int64_t now)
     case Hit::Item:
         if (t.n < (int)std::size(kHomeScreens))
             open(kHomeScreens[t.n], kNone, now);
-        return Act::None;
+        return t.n == (int)std::size(kHomeScreens) ? Act::Settings : Act::None;
     case Hit::Recent:
         push_move(Screen::Album, shown_.home.recent[t.n], now, target_rect(t), false);
         return Act::None;

@@ -185,7 +185,7 @@ struct Card {
     std::string picture, text, subtext;
 };
 
-enum class Act : uint8_t { None, Play, Left };
+enum class Act : uint8_t { None, Play, Left, Settings };
 enum class Hit : uint8_t { None, Item, Hero, Recent, Row, Header };
 
 struct Target {

@@ -19896,6 +19896,10 @@ void App::style_touch(const Event& e, int64_t now)
             style_play(now);
         else if (a == style::Act::Left)
             style_left(style_.take_left(), now);
+        else if (a == style::Act::Settings) {
+            item_open(PageId::Settings, now);
+            leave_home(PageId::Settings, now);
+        }
     }
 }
 

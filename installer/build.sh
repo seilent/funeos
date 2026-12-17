@@ -304,9 +304,20 @@ logmask_inc() {
     fi
 }
 
+m500_fw() {
+    local fw want
+    fw=$(sed -n 's/^fw \([^ ]*\) .*/\1/p' "$repo/build/m500/kernel.txt")
+    want=$(sed -n 's/^constexpr const char\* kInstallFw = "\([^"]*\)";$/\1/p' "$here/core/m500.cpp")
+    if [[ -z $fw || $fw != "$want" ]]; then
+        echo "installer: build/m500/kernel.txt fw '$fw' is not kInstallFw '$want' in installer/core/m500.cpp" >&2
+        return 1
+    fi
+}
+
 gen() {
     local dir=$1 all=1
     mkdir -p "$dir/gen"
+    m500_fw
     [[ ${dir##*/} != *-release ]] || all=0
     boards_inc "$dir/gen/boards.inc" "$all"
     python3 "$repo/player/sig/keys.py" "$repo/build/sign" "$dir/gen/keys.inc"
@@ -391,7 +402,7 @@ imports_check() {
 }
 
 core=(clock os log fastboot mtk rkusb rsce ext4 adb adbkey release record stock slots journal lock awake unit gpt gates
-    ops evidence backup fetch flow a30 dx160 restore report scrub)
+    ops evidence backup fetch flow a30 dx160 m500 restore report scrub)
 
 trust=(-DFD_SIG_FWTEST)
 kind=

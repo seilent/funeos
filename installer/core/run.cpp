@@ -47,6 +47,8 @@ std::string no_release(const std::string& dir)
             gone.push_back(b->file);
     if (kDX160Ships && !file_exists(path_join(dir, kDX160Board.file)))
         gone.push_back(kDX160Board.file);
+    if (kM500Ships && !file_exists(path_join(dir, kM500Board.file)))
+        gone.push_back(kM500Board.file);
     std::string list;
     for (size_t i = 0; i < gone.size(); i++)
         list += (i == 0 ? "" : i + 1 == gone.size() ? " or " : ", ") + gone[i];
@@ -76,6 +78,12 @@ std::string run_start(const std::string& data, const ReleaseIn& in, bool install
             if (!heads.empty())
                 log.line(heads + "; the DX160 is off for this run");
         }
+        if (!in.dir.empty() && player_board(pick) == Board::M500 && file_exists(path_join(in.dir, kM500Board.file))) {
+            heads = release_head(in.dir, env.release_m500);
+            env.m500 = heads.empty();
+            if (!heads.empty())
+                log.line(heads + "; the M500 is off for this run");
+        }
         if (a105)
             env.a105_why = in.dir.empty() ? a105_fetch(data, in, true, env.a105, env.feed, log)
                                           : a105_folder(data, in, env.a105, log);
@@ -89,7 +97,7 @@ std::string run_start(const std::string& data, const ReleaseIn& in, bool install
         bool any_sony = false;
         for (bool on : env.sony)
             any_sony = any_sony || on;
-        bool none = !env.a105.any() && !any_sony && !env.dx160;
+        bool none = !env.a105.any() && !any_sony && !env.dx160 && !env.m500;
         bool held = a105 ? env.a105.offered || !env.a105.refused.empty() || !env.a105.failed.empty()
                          : !env.a105_why.empty() || !heads.empty();
         if (none && !listed && held) {

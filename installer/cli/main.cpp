@@ -157,12 +157,12 @@ public:
             if (c.dx160_all)
                 printf(" (about %.1f GB)", (double)c.dx160_all / 1e9);
             printf(": ");
-        } else {
+        } else if (!c.m500) {
             printf("Partition backup: 1 small: partition table, small partitions and Android's boot (about 0.23 GB, "
                    "default), 2 everything but the Android system funeOS replaces (about 4.6 GB), 3 none: ");
         }
         fflush(stdout);
-        a = read_line();
+        a = c.m500 ? "" : read_line();
         c.parts = a == "2" ? PartSet::All : a == "3" && !c.dx160 ? PartSet::None : PartSet::Small;
         printf("Backup folder [%s]: ", c.folder.c_str());
         fflush(stdout);
@@ -258,6 +258,8 @@ public:
         return again ? "run restore ibasso again" : "run restore ibasso";
     }
 
+    std::string restore_hiby(bool again) override { return again ? "run restore hiby again" : "run restore hiby"; }
+
     std::string set_folder() override
     {
         return "run restore sony again with --backup naming the folder that holds its backup";
@@ -315,6 +317,8 @@ private:
 int usage()
 {
     std::string words = kDX160Ships ? "android|fastboot|locked|sony|ibasso" : "android|fastboot|locked|sony";
+    if (kM500Ships)
+        words += "|hiby";
     std::string player;
     for (const std::string& p : shipped_players())
         player += (player.empty() ? "" : "|") + p;
@@ -359,7 +363,7 @@ bool known(const std::vector<std::string>& w)
         return false;
     if (w[0] == "restore")
         return w.size() == 2 && (w[1] == "android" || w[1] == "fastboot" || w[1] == "locked" || w[1] == "sony" ||
-                                 (w[1] == "ibasso" && kDX160Ships));
+                                 (w[1] == "ibasso" && kDX160Ships) || (w[1] == "hiby" && kM500Ships));
     if (w[0] == "a30check")
         return w.size() == 2 && (w[1] == "hashes" || w[1] == "logs");
     return w.size() == 1 && (w[0] == "install" || w[0] == "backup" || w[0] == "logs" || w[0] == "status" ||
@@ -403,6 +407,10 @@ int status(const std::string& data, const Args& args)
         if (kDX160Ships && file_exists(path_join(dir, fd::kDX160Board.file))) {
             DX160Release r;
             shown(fd::kDX160Board.file, release_check(dir, release_policy(), r), r);
+        }
+        if (kM500Ships && file_exists(path_join(dir, fd::kM500Board.file))) {
+            M500Release r;
+            shown(fd::kM500Board.file, release_check(dir, release_policy(), r), r);
         }
         if (!any)
             printf("release: %s\n", no_release(dir).c_str());
@@ -738,6 +746,7 @@ int flow(const std::string& data, const Args& args)
         io.sony_why[i] = env.sony_why[i];
     }
     io.release_dx160 = install && env.dx160 ? &env.release_dx160 : nullptr;
+    io.release_m500 = install && env.m500 ? &env.release_m500 : nullptr;
     io.a105_why = env.a105_why;
     io.awake_why = env.awake_why;
     io.data = data;

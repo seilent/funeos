@@ -33,12 +33,26 @@ bool same_text(const std::string& a, const char* b)
     return true;
 }
 
+template <size_t N> bool in_list(const uint16_t (&ids)[N], uint16_t pid)
+{
+    return std::find(ids, ids + N, pid) != ids + N;
+}
+
+const char* m500_compat(uint16_t pid)
+{
+    if (!kM500Ships)
+        return nullptr;
+    return in_list(m500_guess::kFastbootPids, pid) ? kFastbootCompat
+           : in_list(m500_guess::kAdbPids, pid)    ? kAdbCompat
+                                                   : nullptr;
+}
+
 const char* compat_for(uint16_t vid, uint16_t pid)
 {
     if (vid == kSonyVid)
         return stock_pid(pid) ? kAdbCompat : nullptr;
     if (vid == kGoogleVid)
-        return pid == kFuneosPid ? kAdbCompat : nullptr;
+        return pid == kFuneosPid ? kAdbCompat : m500_compat(pid);
     if (vid == kMtkVid)
         return pid == kMtkPid ? kMtkCompat : nullptr;
     if (vid == kRockVid)

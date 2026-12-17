@@ -39,13 +39,6 @@ unsigned left_ms(uint64_t end, uint64_t now)
     return (unsigned)std::min<uint64_t>(end > now ? end - now : 1, 0x7fffffff);
 }
 
-std::string download_max()
-{
-    char b[16];
-    snprintf(b, sizeof b, "0x%x", (unsigned)kFbDownloadMax);
-    return b;
-}
-
 const char* probe_name(FbProbe p)
 {
     switch (p) {
@@ -62,6 +55,8 @@ const char* probe_name(FbProbe p)
 }
 
 }
+
+const FbLoader kFbA105 = {"a105", "0x19000000", true}, kFbM500 = {"m500", m500_guess::kDownloadMax, false};
 
 const char* fb_status_name(FbStatus s)
 {
@@ -120,6 +115,8 @@ std::string fb_what(const std::string& cmd, const std::string& part)
         return "the unlock";
     if (cmd == "flashing lock")
         return "the lock";
+    if (starts("erase:"))
+        return "the erase of " + cmd.substr(6);
     return "'" + cmd + "'";
 }
 
@@ -150,9 +147,12 @@ bool fb_number(const std::string& text, uint64_t& out)
 
 uint64_t fb_flash_ms(size_t n) { return 30000 + (uint64_t)n / 1000; }
 
-UsbError Fastboot::open(const UsbDevice& d, bool busy_unlock, const std::string& want_serial)
+UsbError Fastboot::open(const UsbDevice& d, bool busy_unlock, const std::string& want_serial, const FbLoader& loader)
 {
     close();
+    loader_ = &loader;
+    max_ = kFbDownloadMax;
+    fb_number(loader.download_max, max_);
     open_step_ = "the fastboot interface lookup";
     const UsbIface* f = d.iface(0xff, 0x42, 0x03);
     if (!f || !f->ep_in || !f->ep_out)
@@ -195,8 +195,8 @@ UsbError Fastboot::open(const UsbDevice& d, bool busy_unlock, const std::string&
 
 FbProbe Fastboot::check(const UsbDevice& d, const std::string& want, UsbError& e)
 {
-    bool by_serial = d.serial.empty();
-    bool bound = !by_serial && !want.empty() && lower(d.serial) == lower(want);
+    bool by_serial = d.serial.empty() && loader_->serial_probe;
+    bool bound = loader_->serial_probe && !by_serial && !want.empty() && lower(d.serial) == lower(want);
     std::string cmd = by_serial ? "getvar:serialno" : "getvar:max-download-size";
     bool resent = false, flushed = false;
     e = UsbError::Ok;
@@ -225,7 +225,7 @@ FbProbe Fastboot::check(const UsbDevice& d, const std::string& want, UsbError& e
         }
         if (by_serial && r.status == FbStatus::Fail && resent)
             return FbProbe::Other;
-        if (!by_serial && r.ok() && r.text == download_max())
+        if (!by_serial && r.ok() && r.text == loader_->download_max)
             return FbProbe::Ours;
         if (resent)
             return bound ? FbProbe::Desync : FbProbe::Silent;
@@ -357,7 +357,7 @@ FbReply Fastboot::getvar(const std::string& name) { return command("getvar:" + n
 FbReply Fastboot::download(const uint8_t* data, size_t n)
 {
     FbReply r;
-    if (n == 0 || n > kFbDownloadMax) {
+    if (n == 0 || n > max_ || n > UINT32_MAX) {
         r.status = FbStatus::Bad;
         r.text = "download size";
         return r;
@@ -409,6 +409,8 @@ FbReply Fastboot::flash(const std::string& part, const uint8_t* data, size_t n)
 }
 
 FbReply Fastboot::set_active(const std::string& slot) { return command("set_active:" + slot, kFbGetvarMs); }
+
+FbReply Fastboot::erase(const std::string& part) { return command("erase:" + part, kFbEraseMs); }
 
 FbReply Fastboot::reboot() { return send("reboot", kFbGetvarMs); }
 

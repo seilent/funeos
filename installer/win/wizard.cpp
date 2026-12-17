@@ -39,20 +39,31 @@ constexpr int kPages = (int)Page::Count;
 constexpr int kRelated = 4, kUnrelated = 7;
 const wchar_t* const kCaption = L"funeOS installer";
 const char* const kIntro =
-    kDX160Ships ? (kA40Ships ? "Installs funeOS on a Sony NW-A105, NW-A30 series, NW-A40 series or NW-A50 series "
-                               "player or an iBasso DX160, or puts the player's own firmware back."
-                             : "Installs funeOS on a Sony NW-A105, NW-A30 series or NW-A50 series player or an iBasso "
-                               "DX160, or puts the player's own firmware back.")
-                : (kA40Ships ? "Installs funeOS on a Sony NW-A105, NW-A30 series, NW-A40 series or NW-A50 series "
-                               "player, or puts the player's own firmware back."
-                             : "Installs funeOS on a Sony NW-A105, NW-A30 series or NW-A50 series player, or puts the "
-                               "player's own firmware back.");
+    kM500Ships && kDX160Ships
+        ? (kA40Ships ? "Install funeOS on a Sony NW-A105, NW-A30 series, NW-A40 series or NW-A50 series player, an "
+                       "iBasso DX160 or a HiBy M500, or restore the player's own firmware."
+                     : "Install funeOS on a Sony NW-A105, NW-A30 series or NW-A50 series player, an iBasso DX160 or a "
+                       "HiBy M500, or restore the player's own firmware.")
+    : kM500Ships
+        ? (kA40Ships ? "Install funeOS on a Sony NW-A105, NW-A30 series, NW-A40 series or NW-A50 series player or a "
+                       "HiBy M500, or restore the player's own firmware."
+                     : "Install funeOS on a Sony NW-A105, NW-A30 series or NW-A50 series player or a HiBy M500, or "
+                       "restore the player's own firmware.")
+    : kDX160Ships ? (kA40Ships ? "Install funeOS on a Sony NW-A105, NW-A30 series, NW-A40 series or NW-A50 series "
+                               "player or an iBasso DX160, or restore the player's own firmware."
+                             : "Install funeOS on a Sony NW-A105, NW-A30 series or NW-A50 series player or an iBasso "
+                               "DX160, or restore the player's own firmware.")
+                : (kA40Ships ? "Install funeOS on a Sony NW-A105, NW-A30 series, NW-A40 series or NW-A50 series "
+                               "player, or restore the player's own firmware."
+                             : "Install funeOS on a Sony NW-A105, NW-A30 series or NW-A50 series player, or restore "
+                               "the player's own firmware.");
 const char* const kRerun = "select Retry";
 const char* const kStartOver = "select Cancel, then Retry";
 const char* const kOtherFolder = "select Cancel, then Use another backup folder, then Retry";
 const char* const kLoadFolder = "select Use another backup folder, then Retry";
 const char* const kSetFolder = "select Use another backup folder, choose the folder with its backup, then Retry";
 const char* const kRestoreIbasso = "choose Restore the player's own firmware, then Restore iBasso firmware (DX160)";
+const char* const kRestoreHiby = "choose Restore the player's own firmware, then Restore HiBy firmware (M500)";
 const char* const kRestoreSonyLabel = kA40Ships ? "Restore Sony firmware (NW-A30, NW-A40 and NW-A50 series)"
                                                 : "Restore Sony firmware (NW-A30 and NW-A50 series)";
 const std::string kRestoreSony = std::string("choose Restore the player's own firmware, then ") + kRestoreSonyLabel;
@@ -149,6 +160,7 @@ std::string want_of(const std::string& mode)
            : mode == "locked" ? "r3"
            : mode == "sony"   ? "a30-restore"
            : mode == "ibasso" ? "dx160-restore"
+           : mode == "hiby"   ? "m500-restore"
            : mode == "logs"   ? "logs"
                               : "install";
 }
@@ -293,6 +305,8 @@ public:
         return again ? kRerun : kRestoreIbasso;
     }
 
+    std::string restore_hiby(bool again) override { return again ? kRerun : kRestoreHiby; }
+
     std::string set_folder() override
     {
         return kSetFolder;
@@ -436,6 +450,7 @@ DWORD WINAPI work(void* lister)
         io.sony_why[i] = env.sony_why[i];
     }
     io.release_dx160 = install && env.dx160 ? &env.release_dx160 : nullptr;
+    io.release_m500 = install && env.m500 ? &env.release_m500 : nullptr;
     io.a105_why = env.a105_why;
     io.awake_why = env.awake_why;
     io.data = g->args.data;
@@ -457,7 +472,8 @@ DWORD WINAPI work(void* lister)
     ReportIn in = report_in(f, log, std::string(outcome_name(r.outcome)) + " " + r.code, rel.dir);
     end->result = r;
     end->extra = f.folder();
-    end->a30 = f.journal().flow().rfind(kA30Prefix, 0) == 0 || f.journal().flow().rfind(kDX160Prefix, 0) == 0;
+    end->a30 = f.journal().flow().rfind(kA30Prefix, 0) == 0 || f.journal().flow().rfind(kDX160Prefix, 0) == 0 ||
+               f.journal().flow().rfind(kM500Prefix, 0) == 0;
     g->last_journal = f.journal();
     g->last = in;
     g->last.journal = &g->last_journal;
@@ -512,7 +528,7 @@ DWORD WINAPI list_work(void* arg)
         e->gen = l->gen;
         e->text = why;
         for (const UsbDevice& d : usb ? usb->list() : std::vector<UsbDevice>())
-            for (Board b : {Board::A105, Board::A30, Board::DX160}) {
+            for (Board b : {Board::A105, Board::A30, Board::DX160, Board::M500}) {
                 if (!board_ships(b))
                     continue;
                 UnitSeen u = unit_seen(d, g->args.data, "", false, b, b == Board::A30);
@@ -880,13 +896,15 @@ bool pick_folder(HWND owner, std::string& out)
 
 void fill_choices(HWND h)
 {
-    bool dx = g->choice.dx160;
+    bool dx = g->choice.dx160, m5 = g->choice.m500;
     char all[48] = "Everything";
     if (g->choice.dx160_all)
         snprintf(all, sizeof all, "Everything (about %.1f GB)", (double)g->choice.dx160_all / 1e9);
     set_text(h, IDC_PARTS_SMALL, dx ? "Small (about 0.18 GB)" : "Small (about 0.23 GB)");
     set_text(h, IDC_PARTS_ALL, dx ? all : "Everything (about 4.6 GB)");
-    ShowWindow(GetDlgItem(h, IDC_PARTS_NONE), dx ? SW_HIDE : SW_SHOW);
+    for (int id : {IDC_PARTS, IDC_PARTS_SMALL, IDC_PARTS_ALL})
+        ShowWindow(GetDlgItem(h, id), m5 ? SW_HIDE : SW_SHOW);
+    ShowWindow(GetDlgItem(h, IDC_PARTS_NONE), dx || m5 ? SW_HIDE : SW_SHOW);
     set_text(h, IDC_NOTES, st(Page::Choices).text);
     CheckDlgButton(h, IDC_INTERNAL, g->choice.internal ? BST_CHECKED : BST_UNCHECKED);
     int part = g->choice.parts == PartSet::All    ? IDC_PARTS_ALL
@@ -912,7 +930,8 @@ struct ShownRow {
 const struct {
     int id;
     const char* player;
-} kPlayerRows[] = {{IDC_P1, "a105"}, {IDC_P2, "a30"}, {IDC_P3, "a40"}, {IDC_P4, "a50"}, {IDC_P5, "dx160"}};
+} kPlayerRows[] = {{IDC_P1, "a105"}, {IDC_P2, "a30"},   {IDC_P3, "a40"},
+                   {IDC_P4, "a50"},  {IDC_P5, "dx160"}, {IDC_P6, "m500"}};
 
 void show_rows(Page p, const std::vector<ShownRow>& rows, int lo, int hi, const std::string& lead,
                const std::string& error_text)
@@ -969,8 +988,9 @@ void show_boards()
               {{IDC_R1, on(Board::A105)},
                {IDC_R3, on(Board::A105)},
                {IDC_R4, on(Board::A30)},
-               {IDC_R5, on(Board::DX160)}},
-              IDC_R1, IDC_R5, none ? gate_text(Gate::Plug) : "", none ? g->list_why : "");
+               {IDC_R5, on(Board::DX160)},
+               {IDC_R6, on(Board::M500)}},
+              IDC_R1, IDC_R6, none ? gate_text(Gate::Plug) : "", none ? g->list_why : "");
 }
 
 void show_player()
@@ -979,7 +999,7 @@ void show_player()
     for (const auto& r : kPlayerRows)
         rows.push_back({r.id, player_board(r.player) != Board::Any &&
                                   std::find(g->offered.begin(), g->offered.end(), r.player) != g->offered.end()});
-    show_rows(Page::Player, rows, IDC_P1, IDC_P5, "", "");
+    show_rows(Page::Player, rows, IDC_P1, IDC_P6, "", "");
     HWND h = g->pages[(int)Page::Player];
     if (h && g->shown == Page::Player)
         for (const ShownRow& r : rows)
@@ -1259,7 +1279,8 @@ Page next_from(HWND h, Page p)
         start();
         return g->mode == "logs" ? Page::Connect : Page::Release;
     case Page::Restore:
-        g->mode = IsDlgButtonChecked(h, IDC_R5) == BST_CHECKED   ? "ibasso"
+        g->mode = IsDlgButtonChecked(h, IDC_R6) == BST_CHECKED   ? "hiby"
+                  : IsDlgButtonChecked(h, IDC_R5) == BST_CHECKED ? "ibasso"
                   : IsDlgButtonChecked(h, IDC_R4) == BST_CHECKED ? "sony"
                   : IsDlgButtonChecked(h, IDC_R3) == BST_CHECKED ? "locked"
                                                                   : "auto";
@@ -1430,11 +1451,11 @@ void init_page(HWND h, Page p)
         CheckRadioButton(h, IDC_INSTALL, IDC_LOGS, IDC_INSTALL);
     } else if (p == Page::Restore) {
         set_text(h, IDC_R4, kRestoreSonyLabel);
-        CheckRadioButton(h, IDC_R1, IDC_R5, IDC_R1);
+        CheckRadioButton(h, IDC_R1, IDC_R6, IDC_R1);
     } else if (p == Page::Player) {
         for (const auto& r : kPlayerRows)
             set_text(h, r.id, player_label(r.player));
-        CheckRadioButton(h, IDC_P1, IDC_P5, IDC_P1);
+        CheckRadioButton(h, IDC_P1, IDC_P6, IDC_P1);
     }
     apply(p);
 }

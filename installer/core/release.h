@@ -99,6 +99,8 @@ struct DX160Release : Release {
     const DX160Head* row(const std::string& kind, const std::string& fw) const;
 };
 
+struct M500Release : Release {};
+
 struct A105Set {
     A105Release latest;
     bool has_latest = false, cancelled = false, offered = false;
@@ -116,8 +118,10 @@ ReleasePolicy release_policy();
 std::string release_check(const std::string& dir, const ReleasePolicy& p, A105Release& out);
 std::string release_check(const std::string& dir, const ReleasePolicy& p, const UptBoard& b, A30Release& out);
 std::string release_check(const std::string& dir, const ReleasePolicy& p, DX160Release& out);
+std::string release_check(const std::string& dir, const ReleasePolicy& p, M500Release& out);
 std::string release_head(const std::string& dir, const UptBoard& b, A30Release& out);
 std::string release_head(const std::string& dir, DX160Release& out);
+std::string release_head(const std::string& dir, M500Release& out);
 std::string release_seq_check(const Release& r, uint32_t unit_seq);
 std::string hex(const uint8_t* p, size_t n);
 std::string entry_read(const Release& r, const UptEntry& e, std::vector<uint8_t>& out);

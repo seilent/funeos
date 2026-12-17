@@ -22,6 +22,7 @@ namespace fd::inst {
 class Adb;
 enum class UnitLock;
 class Fastboot;
+struct FbReply;
 struct FState;
 class Mtk;
 struct MtkError;
@@ -56,7 +57,7 @@ const char* part_set_name(PartSet p);
 bool part_set_parse(const std::string& s, PartSet& p);
 
 struct Choices {
-    bool internal = true, dx160 = false;
+    bool internal = true, dx160 = false, m500 = false;
     PartSet parts = PartSet::Small;
     std::string folder;
     uint64_t dx160_all = 0;
@@ -83,6 +84,7 @@ public:
     virtual std::string restore_sony(bool again) = 0;
     virtual std::string set_folder() = 0;
     virtual std::string restore_ibasso(bool again) = 0;
+    virtual std::string restore_hiby(bool again) = 0;
     virtual void tick() {}
     virtual void gate_off() {}
     virtual void clear_note() {}
@@ -110,6 +112,7 @@ struct FlowIo {
     const A105Set* a105 = nullptr;
     const A30Release* release_sony[kSonyCount] = {};
     const DX160Release* release_dx160 = nullptr;
+    const M500Release* release_m500 = nullptr;
     std::string pick;
     bool a105_bad = false;
     std::string data, folder, gpt_file, dev_boot_stock, a105_why, sony_why[kSonyCount], awake_why, version = "dev";
@@ -173,6 +176,13 @@ struct DxRun {
     bool on = false, checked = false, props = false, keyed = false, bound = false, root = false, unroot = false;
     bool gone = false, battery = false, android = false, loader = false, offered = false, other = false;
     bool reset = false, staged = false;
+};
+
+struct M5Run {
+    M500Release rel;
+    std::string model, slot, dir, fw, read_fw, wait;
+    uint64_t left_at = 0, boot_at = 0;
+    bool on = false, checked = false, props = false, bound = false, battery = false;
 };
 
 struct Seen {
@@ -501,6 +511,38 @@ private:
     std::string dx_known() const;
     std::string dx_state() const;
 
+    Step m500_step(const Seen& s);
+    Step m5_none(const Seen& s);
+    Step m5_android(const Seen& s);
+    Step m5_fastboot(const Seen& s);
+    Step m5_init(const Seen& s);
+    Step m5_funeos(const Seen& s);
+    Step m5_boot(const Seen& s);
+    Step m5_check(const Seen& s, bool over);
+    Step m5_enter(Adb& a);
+    Step m5_push(Adb& a, const Seen& s);
+    Step m5_restart(Adb& a, const Seen& s);
+    bool m5_armed(Adb& a);
+    Step m5_write(Fastboot& fb, int slot);
+    Step m5_restore(Fastboot& fb, int slot);
+    Step m5_leave(Fastboot& fb, int slot);
+    Step m5_fb_fail(Fastboot& fb, const std::string& what, const FbReply& r);
+    Step m5_stop(const std::string& code, const std::string& text);
+    bool m5_release(Step& w);
+    bool m5_props(Adb& a, const Seen& s, Step& w);
+    bool m5_ours(Adb& a, const Seen& s, Step& w);
+    bool m5_fb_ours(Fastboot& fb, const Seen& s, Step& w);
+    bool m5_bind(const Seen& s, Step& w);
+    bool m5_mode(const Seen& s, Step& w);
+    bool m5_asks(Adb* a, bool android, Step& w);
+    bool m5_battery(Adb* a, bool android, Step& w);
+    bool m5_restore_asks(Step& w);
+    bool m5_fits(Fastboot& fb, const std::vector<std::string>& parts, const std::vector<uint64_t>& sizes, Step& w);
+    bool m5_put(Fastboot& fb, const std::string& part, const std::vector<uint8_t>& data, const std::string& sha,
+                Step& w);
+    bool m5_wipe(Fastboot& fb, Step& w);
+    std::string m5_state() const;
+
     Step restore_dispatch(const Seen& s);
     Step r1_step(const Seen& s);
     Step r2_step(const Seen& s);
@@ -528,6 +570,7 @@ private:
     UsbError a30_need_ = UsbError::Ok;
     UsbDevice a30_need_dev_;
     DxRun dx_;
+    M5Run m5_;
     int lost_at_ = 0;
     std::vector<std::string> bus_;
     bool bus_download_ = false;

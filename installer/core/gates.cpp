@@ -66,6 +66,8 @@ const Row kRows[] = {
      "holding them until you are told to let go."},
     {Gate::DX160Loader, "G_DX160_LOADER", "{0}\nOr turn on USB debugging. {1}."},
     {Gate::NotDX160, "G_NOT_DX160", "This is not an iBasso DX160."},
+    {Gate::M500Adb, "G_M500_ADB", "Connect the player with USB debugging on. {0}."},
+    {Gate::NotM500, "G_NOT_M500", "This is not a HiBy M500."},
     {Gate::Wait, "", "{0}"},
 };
 
@@ -495,6 +497,95 @@ const char* const kDX160WriteStopped = "Writing funeOS stopped ({0}). Run the in
 const char* const kDX160RestoreStopped = "Writing iBasso's firmware stopped ({0}). {1}.";
 const char* const kDX160Restoring = "Writing iBasso's firmware to the player: {0} of {1} MB. Keep the cable in.";
 const char* const kDX160StateIbasso = "iBasso's firmware is on the player.";
+const char* const kM500LostWriting = "The connection to the player was lost while writing. Connect it again, then run "
+                                     "the installer again to finish or to restore HiBy's firmware.";
+const char* const kM500Locked = "This player's bootloader is locked. funeOS cannot be installed on it.";
+const char* const kM500LockedRestore =
+    "This player's bootloader is locked, so HiBy's firmware cannot be written to it.";
+const char* const kM500NotFastboot = "The player did not restart into its bootloader.";
+const char* const kM500NotFastbootCut = "The player did not restart into its bootloader. Run the installer again to "
+                                        "finish or to restore HiBy's firmware.";
+const char* const kM500NotLoader = "The player's bootloader answer is not known ({0}).";
+const char* const kM500NotSeen = "Start the player in Android with USB debugging on, then run the installer again.";
+const char* const kM500OtherUnit =
+    "This is a different M500 from the one you started with. Connect that one.";
+const char* const kM500FwOther = "This player runs HiBy firmware {0}. Only HiBy firmware {1} is supported.";
+const char* const kM500FwUnread = "This player's HiBy firmware version could not be read.";
+const char* const kM500FwUnknown = "This player's HiBy firmware {0} is not a known version (known: {1}).";
+const char* const kM500FwNone = "This player's HiBy firmware version is not on record (known: {0}). Keep the report.";
+const char* const kM500Slot = "The player is not ready for funeOS. Restart the player, then run the installer again.";
+const char* const kM500SlotMoved = "funeOS was partly written, and the player is no longer ready for it. {0}, then "
+                                   "install again, and keep the report.";
+const char* const kM500InLoader = "The player is in its bootloader. Restart it into funeOS, then {0}.";
+const char* const kM500TooBig = "This release does not fit the player. Keep the report.";
+const char* const kM500Writing = "Writing funeOS to the player: step {0} of {1}. Keep the cable in.";
+const char* const kM500Erasing = "Erasing the player's internal storage. Keep the cable in.";
+const char* const kM500Preparing = "The player is restarting and preparing its storage. Keep the cable in.";
+const char* const kM500NotReady = "The player did not finish preparing its storage in 5 minutes.";
+const char* const kM500Copying = "Copying funeOS to the player: {0} of {1} MB. Keep the cable in.";
+const char* const kM500Checking = "Checking the copy of funeOS on the player: {0} of {1} MB. Keep the cable in.";
+const char* const kM500NotCopied = "funeOS was not copied to the player ({0}). {1}";
+const char* const kM500Verifying = "Checking funeOS on the player. Keep the cable in.";
+const char* const kM500ReadBack =
+    "funeOS on the player does not match this release. {0}, then install again, and keep the report.";
+const char* const kM500Room = "The player's storage needs {0} MB free for funeOS (now {1} MB). Keep the report.";
+const char* const kM500NoRestart = "The player did not restart. Restart it, then {0}.";
+const char* const kM500InAndroid =
+    "funeOS did not start. The player started Android. {0}, then install again, and keep the report.";
+const char* const kM500BackInLoader = "funeOS did not start. The player stopped in its bootloader. {0}, then "
+                                      "install again, and keep the report.";
+const char* const kM500NoStart =
+    "The player did not start after it restarted. {0}, then install again, and keep the report.";
+const char* const kM500ApplyFailed =
+    "funeOS did not install on the player ({0}). {1}, then install again, and keep the report.";
+const char* const kM500WhyCheck = "m500.upt failed the check";
+const char* const kM500WhyWrite = "writing to the player's storage failed";
+const char* const kM500WhySpace = "not enough room on the player";
+const char* const kM500WhyBusy = "the player was busy";
+const char* const kM500WhyInitboot = "writing to the player's storage failed twice";
+const char* const kM500WhyTries = "the install did not finish after 3 tries";
+const char* const kM500ApplyRetry =
+    "funeOS did not install on the player ({0}). To try again, {1}. To put HiBy's firmware back, {2}.";
+const char* const kM500NotApplied =
+    "This release did not install on the player. {0}, then install again, and keep the report.";
+const char* const kM500SeqUnread = "The funeOS version on the player could not be read. On the player: Settings > "
+                                   "connect > USB DEBUGGING: ON. The setting takes effect when the player restarts. "
+                                   "Restart the player, then {0}.";
+const char* const kM500CutRelease = "An install of funeOS {0} on this player was interrupted. Put that m500.upt beside "
+                                    "the installer to finish it, or restore HiBy's firmware.";
+const char* const kM500RestoreCut = "A restore of HiBy's firmware on this player was interrupted. To finish it, {0}.";
+const char* const kM500EraseAsk = "Android on the player is replaced by funeOS. The player's internal storage is "
+                                  "erased, music and apps included. The files you chose are copied to this computer "
+                                  "first. To put Android back later, you need HiBy's firmware files for this player. "
+                                  "Erase and go on?";
+const char* const kM500EraseNoFiles = "Android on the player is replaced by funeOS. The player's internal storage is "
+                                      "erased, music and apps included. No files were copied from this player. To put "
+                                      "Android back later, you need HiBy's firmware files for this player. Erase and "
+                                      "go on?";
+const char* const kM500NoStock = "No boot.img and init_boot.img of HiBy firmware {1} are in {0}. Put both files of "
+                                 "that firmware in one folder, then {2}.";
+const char* const kM500StockChanged =
+    "The HiBy firmware files in {0} changed since they were checked. Put them back as they were, then {1}.";
+const char* const kM500RestoreAsk = "Restore HiBy's firmware {0}. funeOS and its data on the player are erased.";
+const char* const kM500Restoring = "Writing HiBy's firmware to the player: step {0} of {1}. Keep the cable in.";
+const char* const kM500Restored = "HiBy's firmware is restored on the player.";
+const char* const kM500RestoreUnseen = "HiBy's firmware was written to the player. Check that the player starts HiBy's "
+                                       "firmware. If it does not, {0}, and keep the report.";
+const char* const kM500StateHiby = "HiBy's firmware is on the player.";
+const char* const kM500StateWritten = "funeOS is partly installed.";
+const char* const kM500StatePart = "funeOS is partly installed. The player's internal storage was erased.";
+const char* const kM500StateCopied = "funeOS is copied to the player and installs when the player restarts.";
+const char* const kM500Refused = "{0} was refused by the player's bootloader ({1}). Run the installer again.";
+const char* const kM500WritingFuneos = "Writing funeOS";
+const char* const kM500WritingHiby = "Writing HiBy's firmware";
+const char* const kM500Reading = "A read of the player's state";
+const char* const kM500RefusedCut =
+    "{0} was refused by the player's bootloader ({1}). Run the installer again to finish, or {2}.";
+const char* const kM500Usb =
+    "The USB transfer to the player failed at {0} ({1}). Check the cable, then run the installer again.";
+const char* const kM500UsbCut = "The USB transfer to the player failed at {0} ({1}). Check the cable, then run the "
+                                "installer again to finish, or {2}.";
+const char* const kM500Answer = "The player's bootloader answer to {0} was '{1}'. Keep the report.";
 
 const char* gate_name(Gate g)
 {

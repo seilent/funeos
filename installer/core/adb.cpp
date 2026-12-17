@@ -470,6 +470,8 @@ bool Adb::once(const char* service)
 
 bool Adb::reboot_bootloader() { return once("reboot:bootloader"); }
 
+bool Adb::reboot() { return once("reboot:"); }
+
 std::string Adb::reply(const char* service)
 {
     log_.line(std::string("adb > ") + service);

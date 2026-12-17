@@ -38,6 +38,20 @@ Page dx160_page(const Journal& j, const std::string& want)
     return copying(j) ? Page::Files : j.has("to_loader") ? Page::Writing : Page::Checks;
 }
 
+bool m500_run(const Journal& j, const std::string& want)
+{
+    return want == "m500-restore" || j.flow().rfind(kM500Prefix, 0) == 0;
+}
+
+Page m500_page(const Journal& j, const std::string& want)
+{
+    if (want == "m500-restore" || j.flow() == "m500-restore")
+        return Page::Restoring;
+    if (copying(j))
+        return Page::Files;
+    return j.has("to_fastboot") || j.flow() == "m500-update" ? Page::Writing : Page::Checks;
+}
+
 }
 
 const char* page_title(Page p, bool reinstall)
@@ -95,6 +109,8 @@ Page phase_page(const Journal& j, const std::string& want)
         return a30_page(j, want);
     if (dx160_run(j, want))
         return dx160_page(j, want);
+    if (m500_run(j, want))
+        return m500_page(j, want);
     if (j.has("handed"))
         return Page::Handoff;
     if (j.flow_open() && j.flow() == "reinstall")
@@ -120,6 +136,8 @@ Page gate_page(Gate g, const Journal& j, const std::string& want)
         return entry && !a30_bound(j) ? Page::Download : a30_page(j, want);
     if (dx160_run(j, want))
         return g == Gate::Allow ? Page::Prepare : dx160_page(j, want);
+    if (m500_run(j, want))
+        return g == Gate::Allow ? Page::Prepare : m500_page(j, want);
     switch (g) {
     case Gate::Prepare:
     case Gate::Allow:
@@ -165,7 +183,7 @@ Page answer_page(Ask a, const Journal& j, const std::string& want)
     if (a == Ask::EraseFirst)
         return Page::Download;
     if (a == Ask::Erase)
-        return dx160_run(j, want) ? Page::Writing : Page::Unlock;
+        return dx160_run(j, want) || m500_run(j, want) ? Page::Writing : Page::Unlock;
     return a == Ask::Restore || a == Ask::Relock ? Page::Restoring : Page::Count;
 }
 

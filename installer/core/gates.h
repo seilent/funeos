@@ -33,6 +33,8 @@ enum class Gate {
     A30Entry,
     DX160Loader,
     NotDX160,
+    M500Adb,
+    NotM500,
     Wait,
 };
 
@@ -279,5 +281,67 @@ extern const char* const kDX160WriteStopped;
 extern const char* const kDX160RestoreStopped;
 extern const char* const kDX160Restoring;
 extern const char* const kDX160StateIbasso;
+extern const char* const kM500LostWriting;
+extern const char* const kM500Locked;
+extern const char* const kM500LockedRestore;
+extern const char* const kM500NotFastboot;
+extern const char* const kM500NotFastbootCut;
+extern const char* const kM500NotLoader;
+extern const char* const kM500NotSeen;
+extern const char* const kM500OtherUnit;
+extern const char* const kM500FwOther;
+extern const char* const kM500FwUnread;
+extern const char* const kM500FwUnknown;
+extern const char* const kM500FwNone;
+extern const char* const kM500Slot;
+extern const char* const kM500SlotMoved;
+extern const char* const kM500InLoader;
+extern const char* const kM500TooBig;
+extern const char* const kM500Writing;
+extern const char* const kM500Erasing;
+extern const char* const kM500Preparing;
+extern const char* const kM500NotReady;
+extern const char* const kM500Copying;
+extern const char* const kM500Checking;
+extern const char* const kM500NotCopied;
+extern const char* const kM500Verifying;
+extern const char* const kM500ReadBack;
+extern const char* const kM500Room;
+extern const char* const kM500NoRestart;
+extern const char* const kM500InAndroid;
+extern const char* const kM500BackInLoader;
+extern const char* const kM500NoStart;
+extern const char* const kM500ApplyFailed;
+extern const char* const kM500WhyCheck;
+extern const char* const kM500WhyWrite;
+extern const char* const kM500WhySpace;
+extern const char* const kM500WhyBusy;
+extern const char* const kM500WhyInitboot;
+extern const char* const kM500WhyTries;
+extern const char* const kM500ApplyRetry;
+extern const char* const kM500NotApplied;
+extern const char* const kM500SeqUnread;
+extern const char* const kM500CutRelease;
+extern const char* const kM500RestoreCut;
+extern const char* const kM500EraseAsk;
+extern const char* const kM500EraseNoFiles;
+extern const char* const kM500NoStock;
+extern const char* const kM500StockChanged;
+extern const char* const kM500RestoreAsk;
+extern const char* const kM500Restoring;
+extern const char* const kM500Restored;
+extern const char* const kM500RestoreUnseen;
+extern const char* const kM500StateHiby;
+extern const char* const kM500StateWritten;
+extern const char* const kM500StatePart;
+extern const char* const kM500StateCopied;
+extern const char* const kM500Refused;
+extern const char* const kM500WritingFuneos;
+extern const char* const kM500WritingHiby;
+extern const char* const kM500Reading;
+extern const char* const kM500RefusedCut;
+extern const char* const kM500Usb;
+extern const char* const kM500UsbCut;
+extern const char* const kM500Answer;
 
 }

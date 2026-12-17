@@ -66,6 +66,7 @@ public:
     bool run(const std::string& cmd, std::string& out, int& rc, uint64_t idle_ms = kAdbMsgMs,
              size_t cap = kAdbTextMax, uint64_t limit_ms = kAdbTextMs, const Stop& stop = nullptr);
     bool reboot_bootloader();
+    bool reboot();
     std::string root();
     std::string unroot();
     bool reboot_loader();

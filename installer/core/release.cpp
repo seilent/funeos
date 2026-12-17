@@ -14,7 +14,7 @@ namespace fd::inst {
 namespace {
 
 constexpr size_t kChunk = 1u << 20;
-constexpr size_t kA105ChangeMax = 3672, kDX160ChangeMax = 3736;
+constexpr size_t kA105ChangeMax = 3672, kDX160ChangeMax = 3736, kM500ChangeMax = 3800;
 constexpr uint64_t kBootMax = 33554432, kBootPage = 2048;
 
 struct StockRow {
@@ -45,6 +45,7 @@ constexpr const char* kDataUuid =
 
 static_assert(kUptCrcAt - upt_changes_at(kA105Board) - kUptChangeAt == kA105ChangeMax);
 static_assert(kUptCrcAt - upt_changes_at(kDX160Board) - kUptChangeAt == kDX160ChangeMax);
+static_assert(kUptCrcAt - upt_changes_at(kM500Board) - kUptChangeAt == kM500ChangeMax);
 
 uint32_t le32(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
@@ -313,6 +314,12 @@ std::string release_check(const std::string& dir, const ReleasePolicy& p, DX160R
     return std::string(kDX160Board.file) + ": heads: " + why;
 }
 
+std::string release_check(const std::string& dir, const ReleasePolicy& p, M500Release& out)
+{
+    out = M500Release();
+    return board_check(dir, p, kM500Board, out);
+}
+
 const DX160Head* DX160Release::row(const std::string& kind, const std::string& fw) const
 {
     for (const DX160Head& h : heads)
@@ -528,6 +535,12 @@ std::string release_head(const std::string& dir, DX160Release& out)
 {
     out = DX160Release();
     return board_head(dir, kDX160Board, out);
+}
+
+std::string release_head(const std::string& dir, M500Release& out)
+{
+    out = M500Release();
+    return board_head(dir, kM500Board, out);
 }
 
 std::string release_seq_check(const Release& r, uint32_t unit_seq)

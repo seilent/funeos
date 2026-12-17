@@ -82,6 +82,8 @@ template <size_t N> bool listed(const uint16_t (&ids)[N], uint16_t pid)
 
 bool rock_loader(UnitKind k) { return k == UnitKind::DX160Loader || k == UnitKind::DX160Maskrom; }
 
+bool m500_shared(UnitKind k) { return k == UnitKind::M500Android || k == UnitKind::M500Fastboot; }
+
 bool known_serial(const UsbDevice& d, const std::string& data, const std::string& bound, std::string& why)
 {
     if (d.serial.empty())
@@ -437,6 +439,14 @@ const char* unit_kind_name(UnitKind k)
         return "dx160-loader";
     case UnitKind::DX160Maskrom:
         return "dx160-maskrom";
+    case UnitKind::M500Android:
+        return "m500-android";
+    case UnitKind::M500Fastboot:
+        return "m500-fastboot";
+    case UnitKind::M500Init:
+        return "m500-init";
+    case UnitKind::M500Funeos:
+        return "m500-funeos";
     }
     return "none";
 }
@@ -460,6 +470,11 @@ Board unit_board(UnitKind k)
     case UnitKind::DX160Loader:
     case UnitKind::DX160Maskrom:
         return Board::DX160;
+    case UnitKind::M500Android:
+    case UnitKind::M500Fastboot:
+    case UnitKind::M500Init:
+    case UnitKind::M500Funeos:
+        return Board::M500;
     case UnitKind::StockMtp:
     case UnitKind::StockAdb:
     case UnitKind::StockRecovery:
@@ -477,6 +492,8 @@ Board player_board(const std::string& p)
         return Board::A105;
     if (sony_board(p))
         return Board::A30;
+    if (p == "m500" && kM500Ships)
+        return Board::M500;
     return p == "dx160" && kDX160Ships ? Board::DX160 : Board::Any;
 }
 
@@ -484,6 +501,8 @@ std::string player_label(const std::string& p)
 {
     if (const UptBoard* b = sony_board(p))
         return std::string("Sony ") + b->label + " series";
+    if (p == "m500")
+        return "HiBy M500";
     return p == "a105" ? "Sony NW-A105" : p == "dx160" ? "iBasso DX160" : "";
 }
 
@@ -495,6 +514,8 @@ std::vector<std::string> shipped_players()
             out.push_back(b->board);
     if (kDX160Ships)
         out.push_back("dx160");
+    if (kM500Ships)
+        out.push_back("m500");
     return out;
 }
 
@@ -538,6 +559,13 @@ UnitKind unit_kind(const UsbDevice& d)
     if (d.vid == kGoogleVid && (d.pid == kFuneosPid || d.pid == kFuneosMtpPid) &&
         (d.serial.rfind("fune_dx160_", 0) == 0 || (d.bcd == kDX160Bcd && d.serial.empty())))
         return UnitKind::DX160Funeos;
+    if (kM500Ships && d.vid == kGoogleVid && d.pid == m500_guess::kInitPid &&
+        (d.serial == kM500Serial || (d.bcd == m500_guess::kInitBcd && d.serial.empty())))
+        return UnitKind::M500Init;
+    if (kM500Ships && d.vid == kGoogleVid && listed(m500_guess::kFastbootPids, d.pid) && d.iface(0xff, 0x42, 0x03))
+        return UnitKind::M500Fastboot;
+    if (kM500Ships && d.vid == kGoogleVid && listed(m500_guess::kAdbPids, d.pid) && adb)
+        return UnitKind::M500Android;
     if (d.vid == kSonyVid)
         return !a105_ids(d) ? UnitKind::None : adb ? UnitKind::StockAdb : UnitKind::StockMtp;
     if (d.vid == kGoogleVid && d.pid == kRecoveryPid && recovery_named(d))
@@ -577,9 +605,12 @@ UnitSeen unit_seen(const UsbDevice& d, const std::string& data, const std::strin
         k = UnitKind::StockRecovery;
     if (!u.why.empty() || k == UnitKind::None || (k == UnitKind::A30Download && !download) || (rock_loader(k) && !rock))
         return u;
+    if (m500_shared(k) && run != Board::M500)
+        return u;
     u.kind = k;
     u.sure = !nothing_read(d) || a105_ids(d) || (run == Board::A30 && a30_ids(d)) ||
-             (rock && unit_board(k) == Board::DX160) || (k == UnitKind::Fastboot && loader_busy);
+             (rock && unit_board(k) == Board::DX160) || (k == UnitKind::Fastboot && loader_busy) ||
+             (run == Board::M500 && unit_board(k) == Board::M500);
     return u;
 }
 
@@ -611,7 +642,7 @@ UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, 
         if (run != Board::Any)
             return b != run;
         bool loose = a30 && (rock_loader(u.kind) || nothing_read(u.dev));
-        return (b == Board::A30 || b == Board::DX160) && (a105 || (b == Board::DX160 && loose));
+        return (b == Board::A30 || b == Board::DX160 || b == Board::M500) && (a105 || (b == Board::DX160 && loose));
     };
     p.others = (int)std::count_if(units.begin(), units.end(), other);
     units.erase(std::remove_if(units.begin(), units.end(), other), units.end());
@@ -642,10 +673,10 @@ UnitPick unit_pick(const std::vector<UsbDevice>& list, const std::string& data, 
 std::string no_driver_text(const UsbDevice& d)
 {
     UnitKind k = unit_kind(d);
-    return k == UnitKind::Fastboot      ? kDriverLoader
-           : k == UnitKind::DX160Loader ? kDriverRk
-           : k == UnitKind::A30Download ? kDriverDownload
-                                        : gate_text(Gate::Driver);
+    return k == UnitKind::Fastboot || k == UnitKind::M500Fastboot ? kDriverLoader
+           : k == UnitKind::DX160Loader                           ? kDriverRk
+           : k == UnitKind::A30Download                           ? kDriverDownload
+                                                                  : gate_text(Gate::Driver);
 }
 
 std::string udev_command()
@@ -682,6 +713,15 @@ std::string udev_command()
         ids.push_back("ATTR{idVendor}==\"2207\", ATTR{idProduct}==\"330a\", ATTR{version}==\"*2.01\"");
         matches.push_back("idVendor=2207 --attr-match=idProduct=330a");
     }
+    if (kM500Ships) {
+        adb_ids("18d1", m500_guess::kAdbPids);
+        for (uint16_t p : m500_guess::kFastbootPids) {
+            char h[8];
+            snprintf(h, sizeof h, "%04x", p);
+            ids.push_back(std::string("ATTR{idVendor}==\"18d1\", ATTR{idProduct}==\"") + h + "\"");
+            matches.push_back(std::string("idVendor=18d1 --attr-match=idProduct=") + h);
+        }
+    }
     ids.push_back("ATTR{idVendor}==\"0e8d\", ATTR{idProduct}==\"2000\", ENV{ID_MM_DEVICE_IGNORE}=\"1\"");
     matches.push_back("idVendor=0e8d --attr-match=idProduct=2000");
     std::string c = "printf '%s\\n'";
@@ -704,7 +744,7 @@ std::string lower(std::string s)
 std::string unit_tail(const UsbDevice& d)
 {
     UnitKind k = unit_kind(d);
-    if (k == UnitKind::DX160Funeos || k == UnitKind::DX160Loader)
+    if (k == UnitKind::DX160Funeos || k == UnitKind::DX160Loader || k == UnitKind::M500Init)
         return "";
     return lower(d.serial.size() >= 4 ? d.serial.substr(d.serial.size() - 4) : d.serial);
 }
@@ -743,6 +783,11 @@ bool unit_key_ok(const std::string& key)
             return hex_key(std::string(b->board) + "-", kCidLen);
     if (low.rfind(kDX160Prefix, 0) == 0)
         return hex_key(kDX160Prefix, kUuidLen);
+    if (low.rfind(kM500Prefix, 0) == 0) {
+        size_t n = std::string(kM500Prefix).size();
+        return key == low && key.size() > n && key.size() <= 64 &&
+               key.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyz", n) == std::string::npos;
+    }
     return !key.empty() && key.size() <= 64 && key[0] != '.' &&
            key.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") ==
                std::string::npos;
@@ -755,6 +800,19 @@ std::string cmdline_value(const std::string& cmdline, const std::string& key)
     while (in >> w)
         if (w.size() > key.size() && w.compare(0, key.size(), key) == 0 && w[key.size()] == '=')
             v = w.substr(key.size() + 1);
+    return v;
+}
+
+std::string bootconfig_value(const std::string& text, const std::string& key)
+{
+    std::istringstream in(text);
+    std::string line, v;
+    while (std::getline(in, line)) {
+        size_t q = line.find('"'), e = q == std::string::npos ? q : line.find('"', q + 1);
+        if (line.compare(0, key.size(), key) == 0 && e != std::string::npos &&
+            trim(line.substr(key.size(), q - key.size())) == "=")
+            v = line.substr(q + 1, e - q - 1);
+    }
     return v;
 }
 
@@ -843,6 +901,7 @@ UnitStatus unit_status(StatusIo& io)
         st.state = k == UnitKind::StockAdb         ? "stock-nodriver"
                    : k == UnitKind::Fastboot       ? "fastboot-nodriver"
                    : unit_board(k) == Board::DX160 ? "dx160-nodriver"
+                   : unit_board(k) == Board::M500  ? "m500-nodriver"
                                                    : "funeos-nodriver";
         st.notes.push_back(no_driver_text(d));
         return st;
@@ -888,6 +947,10 @@ UnitStatus unit_status(StatusIo& io)
     case UnitKind::A50Funeos:
     case UnitKind::DX160Loader:
     case UnitKind::DX160Maskrom:
+    case UnitKind::M500Android:
+    case UnitKind::M500Fastboot:
+    case UnitKind::M500Init:
+    case UnitKind::M500Funeos:
         st.state = unit_kind_name(k);
         break;
     case UnitKind::DX160Mtp:

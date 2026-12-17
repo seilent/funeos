@@ -215,6 +215,8 @@ Board kind_board(const std::string& kind)
         return Board::A30;
     if (kind.rfind(kDX160Prefix, 0) == 0)
         return Board::DX160;
+    if (kind.rfind(kM500Prefix, 0) == 0)
+        return Board::M500;
     for (const char* k : kA105Kinds)
         if (kind == k)
             return Board::A105;
@@ -286,11 +288,14 @@ FlowResult Flow::restore(const std::string& how)
             : how == "locked"   ? "r3"
             : how == "sony"     ? "a30-restore"
             : how == "ibasso"   ? "dx160-restore"
+            : how == "hiby"     ? "m500-restore"
                                 : "";
     if (want_.empty() || !board_ships(kind_board(want_)))
         return {Outcome::Failed, "usage",
-                kDX160Ships ? "restore android, fastboot, locked, sony or ibasso"
-                            : "restore android, fastboot, locked or sony",
+                kM500Ships    ? (kDX160Ships ? "restore android, fastboot, locked, sony, ibasso or hiby"
+                                             : "restore android, fastboot, locked, sony or hiby")
+                : kDX160Ships ? "restore android, fastboot, locked, sony or ibasso"
+                              : "restore android, fastboot, locked or sony",
                 ""};
     return run();
 }
@@ -326,7 +331,10 @@ FlowResult Flow::run()
         pick_ = io_.pick;
         if (std::find(on.begin(), on.end(), pick_) == on.end()) {
             const UptBoard* b = sony_board(pick_);
-            const char* file = b ? b->file : pick_ == "dx160" ? kDX160Board.file : kA105Board.file;
+            const char* file = b                 ? b->file
+                               : pick_ == "dx160" ? kDX160Board.file
+                               : pick_ == "m500"  ? kM500Board.file
+                                                  : kA105Board.file;
             std::string why = fill(kA30NoRelease, {file, io_.ui.release_folder()});
             return told(Outcome::Failed, "release", why, state_name()).res;
         }
@@ -465,14 +473,17 @@ Flow::Step Flow::reconnect()
     Board b = flow_board();
     if (b == Board::DX160 && dx_.left_at && io_.clock.now_ms() + 1 - dx_.left_at < kDX160WindowMs)
         return again(kSlowMs);
-    if (b == Board::A30 || b == Board::DX160) {
+    if (b == Board::M500 && (m5_.left_at || m5_.boot_at))
+        return again(kSlowMs);
+    if (b == Board::A30 || b == Board::DX160 || b == Board::M500) {
         if (gate_ == Gate::Reconnect)
             return again(kSlowMs);
         io_.log.line("the connection to the player was lost in this step");
         Step s;
         s.kind = 2;
         bool a30 = b == Board::A30;
-        const char* text = flow_wrote() ? (a30 ? kA30LostWriting : kDX160LostWriting)
+        const char* written = a30 ? kA30LostWriting : b == Board::M500 ? kM500LostWriting : kDX160LostWriting;
+        const char* text = flow_wrote() ? written
                            : a30        ? (a30_tie_.cut ? kA30LostCut : kA30Lost)
                                         : kDX160Lost;
         s.res = {Outcome::Failed, "lost", text, state_name()};
@@ -618,6 +629,8 @@ std::string Flow::state_name() const
         return a30_state();
     if (flow_board() == Board::DX160)
         return dx_state();
+    if (flow_board() == Board::M500)
+        return m5_state();
     bool back = j_.has("gpt_written") || (kind_ == "r3" && (r3_back_ || j_.has("vbmeta_zero")));
     if (kind_ == "r1" || kind_ == "r2" || kind_ == "r3")
         return j_.has("done") || j_.has("full_stock_restored") ? "Android runs on the player."
@@ -728,6 +741,8 @@ Board Flow::flow_board() const
     Board b = kind_board(kind_);
     if (b == Board::Any && dx_.on)
         return Board::DX160;
+    if (b == Board::Any && m5_.on)
+        return Board::M500;
     return b == Board::Any && want_ != "install" ? kind_board(want_) : b;
 }
 
@@ -741,13 +756,15 @@ std::vector<std::string> Flow::offered() const
             on.push_back(kSonyBoards[i]->board);
     if (io_.release_dx160)
         on.push_back("dx160");
+    if (io_.release_m500)
+        on.push_back("m500");
     return on;
 }
 
 Board Flow::run_board() const
 {
     Board b = flow_board();
-    if (b == Board::A30 || b == Board::DX160)
+    if (b == Board::A30 || b == Board::DX160 || b == Board::M500)
         return b;
     if (want_ != "install" || (bound_ && serial_form(key_)))
         return Board::A105;
@@ -804,6 +821,17 @@ Seen Flow::look()
         s.state = unit_kind_name(p.kind);
         return s;
     }
+    if (run == Board::Any && board == Board::M500 && !io_.release_m500) {
+        s.state = "none";
+        s.others = p.others + 1;
+        return s;
+    }
+    if (m5_.boot_at && board == Board::M500) {
+        s.dev = d;
+        s.kind = p.kind;
+        s.state = unit_kind_name(p.kind);
+        return s;
+    }
     std::string mine = serial_.size() >= 4 ? serial_.substr(serial_.size() - 4) : "";
     for (char& c : mine)
         if (c >= 'A' && c <= 'Z')
@@ -811,7 +839,8 @@ Seen Flow::look()
     UnitKind k = p.kind;
     bool full = k != UnitKind::Funeos && k != UnitKind::FuneosNoAdb && k != UnitKind::A30Funeos &&
                 k != UnitKind::A40Funeos && k != UnitKind::A50Funeos && k != UnitKind::DX160Funeos &&
-                k != UnitKind::DX160Loader && d.serial.size() > 4;
+                k != UnitKind::DX160Loader && k != UnitKind::M500Init && k != UnitKind::M500Funeos &&
+                d.serial.size() > 4;
     bool other = full ? lowered(d.serial) != lowered(serial_) : !unit_tail(d).empty() && unit_tail(d) != mine;
     if (!mine.empty() && other) {
         s.state = "other-serial";
@@ -856,6 +885,8 @@ Flow::Step Flow::wait_state(const Seen& s)
             return a30_step(s);
         } else if (run_board() == Board::DX160) {
             return dx_none(s);
+        } else if (run_board() == Board::M500) {
+            return m5_none(s);
         } else if (s.others && !own) {
             show(Gate::OtherBoard);
         } else if ((want_ == "r2" || (want_ == "ra" && kind_ == "r2")) &&
@@ -959,7 +990,8 @@ bool Flow::adb_up(const Seen& s, Adb& a, Step& w, bool auth)
         unanswered_ = 0;
         unread_id_ = s.dev.id;
     }
-    bool own = s.kind == UnitKind::Funeos || (bound_ && s.dev.serial.empty() && unit_board(s.kind) != Board::DX160);
+    bool own = s.kind == UnitKind::Funeos || (bound_ && s.dev.serial.empty() && unit_board(s.kind) != Board::DX160 &&
+                                              unit_board(s.kind) != Board::M500);
     if (own && !adb_ours(a, s, w)) {
         a.close();
         return false;
@@ -1023,9 +1055,10 @@ Flow::Step Flow::session_lost(const Seen& s, bool restore)
     if (++unanswered_ < kLostMax) {
         if (!restore)
             io_.log.line("adb device " + s.dev.id + ": the session was lost, read again");
-        std::string who = s.kind == UnitKind::Funeos     ? "funeOS"
-                          : s.kind == UnitKind::Fastboot ? "The player's bootloader"
-                                                         : "Android";
+        bool m5 = s.kind == UnitKind::M500Init || s.kind == UnitKind::M500Funeos;
+        std::string who = s.kind == UnitKind::Funeos || m5 ? "funeOS"
+                          : s.kind == UnitKind::Fastboot   ? "The player's bootloader"
+                                                           : "Android";
         wait_line(who + " is reconnecting its USB." + tail);
         return again();
     }
@@ -1300,7 +1333,8 @@ bool Flow::bind(const std::string& key, Step& w)
     }
     io_.log.open(log_path(io_.data, io_.clock.unix_s(), key));
     bound_ = true;
-    return want_ != "install" || flow_board() == Board::A30 || flow_board() == Board::DX160 || !io_.a105 || pin(w);
+    return want_ != "install" || flow_board() == Board::A30 || flow_board() == Board::DX160 ||
+           flow_board() == Board::M500 || !io_.a105 || pin(w);
 }
 
 bool Flow::pin(Step& w)
@@ -1408,6 +1442,9 @@ bool Flow::begin(const Seen& s, const std::string& mode, Step& w)
     } else if (flow_board() == Board::DX160) {
         if (!dx_mode(w))
             return false;
+    } else if (flow_board() == Board::M500) {
+        if (!m5_mode(s, w))
+            return false;
     } else if (want_ == "install") {
         if (open == "install" || open == "reinstall")
             kind_ = open;
@@ -1456,6 +1493,13 @@ void Flow::start_flow(const std::string& kind, const std::string& series)
             j_.add("release", dx_.rel.sha_hex + " " + dx_.rel.version + " " + std::to_string(dx_.rel.seq));
         if (!dx_.expect.empty())
             j_.add("expect", dx_.expect);
+        return;
+    }
+    if (kind_board(kind) == Board::M500) {
+        kind_ = kind;
+        j_.start(kind, run_id_, t);
+        if (kind != "m500-restore")
+            j_.add("release", m5_.rel.sha_hex + " " + m5_.rel.version + " " + std::to_string(m5_.rel.seq));
         return;
     }
     bool offer = !again_used() && last_close(j_) == (kind == "install" ? "went_back" : "crash_net");
@@ -1773,6 +1817,8 @@ Flow::Step Flow::dispatch(const Seen& s)
     drop(Gate::One);
     if (board == Board::DX160)
         return dx160_step(s);
+    if (board == Board::M500)
+        return m500_step(s);
     if (want_ == "install" && !(io_.a105 && io_.a105->any()))
         return told(Outcome::Failed, "release", io_.a105_why, state_name());
     rec_keys_ = s.kind == UnitKind::FuneosNoAdb && want_ == "install";
@@ -1895,6 +1941,10 @@ Flow::Step Flow::dispatch(const Seen& s)
     case UnitKind::DX160Funeos:
     case UnitKind::DX160Loader:
     case UnitKind::DX160Maskrom:
+    case UnitKind::M500Android:
+    case UnitKind::M500Fastboot:
+    case UnitKind::M500Init:
+    case UnitKind::M500Funeos:
     case UnitKind::None:
         break;
     }

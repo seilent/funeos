@@ -21,13 +21,14 @@ struct RunEnv {
     A105Set a105;
     A30Release release_sony[kSonyCount];
     DX160Release release_dx160;
+    M500Release release_m500;
     SonyFeed feed;
     AdbKey key;
     std::unique_ptr<Transport> usb;
     Awake awake;
     std::vector<std::string> warnings;
     std::string a105_why, sony_why[kSonyCount], awake_why;
-    bool sony[kSonyCount] = {}, dx160 = false;
+    bool sony[kSonyCount] = {}, dx160 = false, m500 = false;
 };
 
 std::string no_release(const std::string& dir);

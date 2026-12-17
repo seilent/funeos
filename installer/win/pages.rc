@@ -97,6 +97,7 @@ BEGIN
     AUTORADIOBUTTON "Restore Android, erase funeOS, relock bootloader (NW-A105)", IDC_R3, 7, 21, 303, 10
     AUTORADIOBUTTON "Restore Sony firmware (NW-A30 and NW-A50 series)", IDC_R4, 7, 35, 303, 10
     AUTORADIOBUTTON "Restore iBasso firmware (DX160)", IDC_R5, 7, 49, 303, 10
+    AUTORADIOBUTTON "Restore HiBy firmware (M500)", IDC_R6, 7, 63, 303, 10
     REPORT_LINK
 END
 
@@ -114,6 +115,7 @@ BEGIN
     AUTORADIOBUTTON "", IDC_P3, 7, 81, 303, 10
     AUTORADIOBUTTON "", IDC_P4, 7, 95, 303, 10
     AUTORADIOBUTTON "", IDC_P5, 7, 109, 303, 10
+    AUTORADIOBUTTON "", IDC_P6, 7, 123, 303, 10
     REPORT_LINK
 END
 

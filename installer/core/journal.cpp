@@ -21,6 +21,7 @@ constexpr const char* kA30CopyKeys[] = {"flow", "unit", "model", "stock", "backu
                                         "rollback", "done", "stop"};
 constexpr const char* kDX160CopyKeys[] = {"flow", "unit", "stock", "before", "try", "write", "rollback", "done",
                                           "stop"};
+constexpr const char* kM500CopyKeys[] = {"flow", "unit", "model", "fw", "write", "pushed", "apply", "done", "stop"};
 constexpr const char* kPendingKeys[] = {"release", "series", "serial", "expect", "asked", "battery"};
 
 std::string first_word(const std::string& s) { return s.substr(0, s.find(' ')); }
@@ -34,6 +35,8 @@ bool copy_key(const std::string& unit, const std::string& key)
     auto in = [&](const auto& keys) { return std::find(std::begin(keys), std::end(keys), key) != std::end(keys); };
     if (!key_cid(unit).empty())
         return in(kA30CopyKeys);
+    if (unit.rfind(kM500Prefix, 0) == 0)
+        return in(kM500CopyKeys);
     return unit.rfind(kDX160Prefix, 0) == 0 ? in(kDX160CopyKeys) : in(kA105CopyKeys);
 }
 

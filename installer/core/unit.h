@@ -28,6 +28,25 @@ constexpr uint64_t kStatusAllowMs = 10000;
 constexpr size_t kCidLen = 16, kUuidLen = 16;
 constexpr const char* kA30Prefix = "a30-";
 constexpr const char* kDX160Prefix = "dx160-";
+constexpr const char* kM500Prefix = "m500-";
+constexpr const char* kM500Serial = "m500init";
+constexpr const char* kM500UpdateDir = "/mnt/ud/funeos/update";
+constexpr const char* kM500Ready = "grep -q ' /mnt/ud ' /proc/mounts && echo ready";
+constexpr const char* kM500Start = "/mnt/ud/rootfs/start";
+constexpr const char* kM500Seq = "/mnt/ud/rootfs/etc/funeos/seq";
+constexpr const char* kM500Window = "/mnt/ud/funeos/install-window";
+
+namespace m500_guess {
+constexpr uint16_t kFastbootPids[] = {0xd00d};
+constexpr uint16_t kAdbPids[] = {0x4e11};
+constexpr uint16_t kInitPid = 0xd002, kInitBcd = 0x206;
+constexpr const char* kDownloadMax = "0x10000000";
+constexpr const char* kBrand = "HiBy";
+constexpr const char* kDevice = "M500_MIKU";
+constexpr const char* kFwProp = "ro.build.display.id";
+constexpr const char* kPartSha = "head -c {0} /dev/block/by-name/{1} | sha256sum";
+constexpr const char* kBattery = "/sys/class/power_supply/battery/capacity";
+}
 
 enum class UnitKind {
     None,
@@ -48,13 +67,21 @@ enum class UnitKind {
     DX160Mtp,
     DX160Funeos,
     DX160Loader,
-    DX160Maskrom
+    DX160Maskrom,
+    M500Android,
+    M500Fastboot,
+    M500Init,
+    M500Funeos
 };
-enum class Board { Any, A105, A30, DX160 };
+enum class Board { Any, A105, A30, DX160, M500 };
 
 constexpr bool kDX160Ships = build_has("dx160");
+constexpr bool kM500Ships = build_has("m500");
 
-constexpr bool board_ships(Board b) { return b != Board::DX160 || kDX160Ships; }
+constexpr bool board_ships(Board b)
+{
+    return (b != Board::DX160 || kDX160Ships) && (b != Board::M500 || kM500Ships);
+}
 
 struct UnitPick {
     std::string state;
@@ -92,6 +119,7 @@ std::string lower(std::string s);
 std::string udev_command();
 std::string no_driver_text(const UsbDevice& d);
 std::string cmdline_value(const std::string& cmdline, const std::string& key);
+std::string bootconfig_value(const std::string& text, const std::string& key);
 bool cmdline_has(const std::string& cmdline, const std::string& word);
 std::string prop_value(const std::string& text, const std::string& key);
 

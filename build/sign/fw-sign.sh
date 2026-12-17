@@ -114,7 +114,8 @@ lastline() {
 }
 ledger_open "6 8"
 kept=$(awk '$1 == "kept" && NF == 2 {print $2}' "$HOME/.config/funeos/site.conf" 2> /dev/null) || kept=
-kind_prev "$a/$board_image/image.conf" "$board" "$tag" "$seq" "$name" "$ledger" "$kept" "$fwsig"
+kind_prev "$a/$board_image/image.conf" "$board" "$tag" "$seq" "$name" "$ledger" "$kept" "$fwsig" \
+    "${FUNEOS_RELEASE_PREV_TAG:-}" "${FUNEOS_RELEASE_PREV_DIR:-}" "$gitdir"
 if [[ -n $kp_rec ]]; then
     kind_prev_check "$a/work/out/$name.prev" "$img"
     kind_prev_check "$b/work/out/$name.prev" "$b/work/out/$name"

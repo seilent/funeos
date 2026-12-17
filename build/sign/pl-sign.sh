@@ -549,9 +549,19 @@ ledger_hold signed.txt
 ssum=$(backup_host "sha256sum < '${host#*:}/signed.txt'" < /dev/null) && [[ ${ssum:0:64} == "$(sha "$sl")" ]] ||
     die "$sl is not its backup host copy $host/signed.txt; compare them and copy the one that holds every signing over the other"
 ! awk -v t="$tag" '$1 == t {f = 1} END {exit !f}' "$sl" || die "$sl names $tag: it is an image tag"
-ntag=$(awk -v b="$board" -v l="$iline" '$2 == b && $3 ~ /^[0-9]+$/ && int($3 / 1000000) == l && $3 + 0 >= s {s = $3 + 0; t = $1}
-    END {print t}' "$sl")
-[[ $ntag == "$pin" ]] || die "$pin is not the newest $board image of line $iline in $sl, ${ntag:-none} is"
+bl=$(awk -v b="$board" '$2 == b && $1 !~ /^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$/ {print; exit}' "$sl") ||
+    die "cannot read $sl"
+[[ -z $bl ]] || die "bad $board line in $sl: $bl"
+pts=$(awk -v b="$board" -v l="$iline" -v p="$pseq" '$2 == b && $3 ~ /^[0-9]+$/ && int($3 / 1000000) == l &&
+    $3 + 0 >= p + 0 {print $1}' "$sl" | LC_ALL=C sort -u) || die "cannot read $sl"
+pt=()
+[[ -z $pts ]] || mapfile -t pt <<< "$pts"
+kind_published "$board" "$gitdir" "$pin" "${pt[@]}"
+[[ $kr_pub == *" $pin "* ]] ||
+    die "github.com/seilent/funeos carries no tag $pin for $board: a player update pins a published image"
+ntag=$(awk -v b="$board" -v l="$iline" -v p="$kr_pub" '$2 == b && $3 ~ /^[0-9]+$/ && int($3 / 1000000) == l &&
+    index(p, " " $1 " ") && $3 + 0 >= s {s = $3 + 0; t = $1} END {print t}' "$sl")
+[[ $ntag == "$pin" ]] || die "$pin is not the newest published $board image of line $iline in $sl, ${ntag:-none} is"
 pline=$(awk -v t="$pin" -v b="$board" '$1 == t && $2 == b' "$sl" | tail -n 1)
 kind_form "$kind"
 if ((kf_trailer)); then

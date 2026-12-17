@@ -110,31 +110,58 @@ kind_published() {
     done
 }
 kind_prev() {
-    local recipe=$1 b=$2 v=$3 seq=$4 file=$5 ledger=$6 kept=$7 fwsig=$8 pl l pv ps sig f rc=0
+    local recipe=$1 b=$2 v=$3 seq=$4 file=$5 ledger=$6 kept=$7 fwsig=$8 nt=${9:-} nd=${10:-} g=${11:-}
+    local pl l pv ps sig f vb x rc=0
+    local -a lt=()
     kp_env= kp_rec=
     [[ -f $recipe ]] || return 0
     pl=$(awk '$1 == "prev" {$1 = ""; print substr($0, 2)}' "$recipe")
     [[ -n $pl ]] || return 0
     [[ $pl =~ ^[A-Z][A-Z0-9_]*\ [A-Z][A-Z0-9_]*$ ]] || die "$recipe has a prev line other than one FIRSTVAR PREVVAR"
+    [[ -z $nt && -z $nd ]] || [[ $nt =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ && $nd =~ ^/[A-Za-z0-9._/-]+$ ]] ||
+        die "FUNEOS_RELEASE_PREV_TAG '$nt' and FUNEOS_RELEASE_PREV_DIR '$nd': want both or neither, a version and a dir"
     if [[ $seq == 0 ]]; then
+        [[ -z $nt ]] || die "FUNEOS_RELEASE_PREV_TAG $nt is set and $v gives no seq"
         kp_rec="seq 0"
         return 0
     fi
     [[ $seq =~ ^[1-9][0-9]*$ ]] || die "$b's prev inputs need the seq of $v, not $seq"
     [[ -f $ledger ]] || die "no signing ledger $ledger, $b's prev inputs come from it"
-    l=$(awk -v b="$b" '$2 == b && $3 !~ /^[1-9][0-9]*$/ {print; exit}' "$ledger")
+    l=$(awk -v b="$b" '$2 == b && ($3 !~ /^[1-9][0-9]*$/ || $1 !~ /^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$/) {
+        print; exit}' "$ledger") || die "cannot read $ledger"
     [[ -z $l ]] || die "$ledger: bad $b line $l"
-    l=$(awk -v b="$b" -v s="$seq" '$2 == b && $3 + 0 < s + 0 && $3 + 0 >= m {m = $3 + 0; l = $0}
-        END {print l}' "$ledger")
+    if [[ -n $nt ]]; then
+        [[ $v =~ ^v[0-9]+\.[0-9]+\.[0-9]+ ]] || die "$v is not a version vX.Y.Z or vX.Y.Z.N"
+        vb=${BASH_REMATCH[0]}
+        [[ $nt == "$vb" || $nt == "$vb".* ]] || { kind_published "$b" "$g" "$nt" && [[ $kr_pub == *" $nt "* ]]; } ||
+            die "FUNEOS_RELEASE_PREV_TAG $nt is not on $v's line $vb and github.com/seilent/funeos does not carry it" \
+                "for $b"
+        l=$(awk -v b="$b" -v t="$nt" -v s="$seq" '$1 == t && $2 == b && $3 + 0 < s + 0 {l = $0} END {print l}' \
+            "$ledger")
+        [[ -n $l ]] || die "FUNEOS_RELEASE_PREV_TAG $nt names no $b line of $ledger below seq $seq"
+    else
+        x=$(awk -v b="$b" -v s="$seq" '$2 == b && $3 + 0 < s + 0 {print $1}' "$ledger" | LC_ALL=C sort -u) ||
+            die "cannot read $ledger"
+        [[ -z $x ]] || mapfile -t lt <<< "$x"
+        kind_published "$b" "$g" "${lt[@]}"
+        l=$(awk -v b="$b" -v s="$seq" -v p="$kr_pub" '$2 == b && $3 + 0 < s + 0 && index(p, " " $1 " ") && $3 + 0 >= m {
+            m = $3 + 0; l = $0} END {print l}' "$ledger") || die "cannot read $ledger"
+    fi
     if [[ -z $l ]]; then
         kp_env=${pl%% *}=$v kp_rec="first $v"
         return 0
     fi
     read -r pv _ ps _ sig _ <<< "$l"
     [[ $pv =~ ^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$ && $sig =~ ^[0-9a-f]{64}$ ]] || die "$ledger: bad $b line $l"
-    [[ $kept =~ ^/[A-Za-z0-9._/-]+$ ]] || die "no kept set dir, $b's previous release file is in it"
-    f=$kept/fw/$pv/pub/$file
-    [[ -f $f && -f $f.sig ]] || die "no $f and $f.sig, the kept copy of $b's newest signed version below seq $seq ($pv)"
+    if [[ -n $nt ]]; then
+        f=$nd/$file
+        [[ -f $f && -f $f.sig ]] || die "no $f and $f.sig, the $b $pv files that FUNEOS_RELEASE_PREV_DIR holds"
+    else
+        [[ $kept =~ ^/[A-Za-z0-9._/-]+$ ]] || die "no kept set dir, $b's previous release file is in it"
+        f=$kept/fw/$pv/pub/$file
+        [[ -f $f && -f $f.sig ]] ||
+            die "no $f and $f.sig, the kept copy of $b's newest published version below seq $seq ($pv)"
+    fi
     [[ $(sha256sum < "$f.sig" | cut -c1-64) == "$sig" ]] || die "$f.sig is not the SIGSHA of $pv $b in $ledger"
     "$fwsig" "$f" "$f.sig" "$ps" > /dev/null || rc=$?
     ((rc == 0)) || die "$fwsig refuses $f at seq $ps, rc $rc"

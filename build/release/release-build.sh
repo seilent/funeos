@@ -93,6 +93,26 @@ step() {
     echo "release-build: $*" | tee -a "$log"
     "$@" >> "$log" 2>&1 || die "$* failed, log $log"
 }
+pb=0 pbs=" "
+for b in "${boards[@]}"; do
+    [[ -z ${prevs[$b]} ]] || pb=1 pbs+="$b "
+done
+vs=$("$repo/build/sign/fwseq.sh" "$version")
+if ((player || !pb)); then
+    [[ -z ${FUNEOS_RELEASE_PREV_TAG:-} && -z ${FUNEOS_RELEASE_PREV_DIR:-} ]] ||
+        echo "release-build: FUNEOS_RELEASE_PREV_TAG and FUNEOS_RELEASE_PREV_DIR are not used, this build takes no" \
+            "prev input" | tee -a "$log"
+elif [[ -z ${FUNEOS_RELEASE_PREV_TAG:-} && $vs != 0 && -f $ledger ]]; then
+    rc=0
+    awk -v s="$vs" -v p="$pbs" '$3 + 0 < s + 0 && index(p, " " $2 " ") {f = 1} END {exit !f}' "$ledger" || rc=$?
+    ((rc <= 1)) || die "cannot read $ledger"
+    if ((rc == 0)); then
+        [[ -n ${FUNEOS_SIGN_GIT:-} ]] && kind_git "$FUNEOS_SIGN_GIT" rev-parse --git-dir > /dev/null 2>&1 ||
+            die "set FUNEOS_SIGN_GIT to the funeOS checkout: the prev picks of${pbs% } read its tags and" \
+                "refs/board refs"
+        kind_tags
+    fi
+fi
 ((player || !kern)) || step kernel/fetch.sh
 v1ota=0
 for i in "${!boards[@]}"; do
@@ -121,7 +141,8 @@ for b in "${boards[@]}"; do
     if ((!player)) && [[ -n ${prevs[$b]} ]]; then
         [[ -n $kept ]] || kept=$(awk '$1 == "kept" && NF == 2 {print $2}' "$siteconf" 2> /dev/null)
         kind_prev "$repo/$board_image/image.conf" "$b" "$version" "$("$repo/build/sign/fwseq.sh" "$version")" \
-            "${files[$b]}" "$ledger" "$kept" "$repo/$board_outdir/host/funeos-fwsig"
+            "${files[$b]}" "$ledger" "$kept" "$repo/$board_outdir/host/funeos-fwsig" "${FUNEOS_RELEASE_PREV_TAG:-}" \
+            "${FUNEOS_RELEASE_PREV_DIR:-}" "${FUNEOS_SIGN_GIT:-}"
         echo "release-build: $b prev input: $kp_rec" | tee -a "$log"
         if [[ -n $kp_env ]]; then
             step env BOARD="$b" "$kp_env" "$board_image/fw.sh" all

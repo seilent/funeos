@@ -95,7 +95,7 @@ const char* const kDX160Package = "The driver for the player ({0}) was just inst
                                   "Device Manager, where the player shows as \"DX160 loader mode\", or pnputil "
                                   "/delete-driver {0} /uninstall from an administrator's prompt.";
 const char* const kDX160PlayHold =
-    "Turn the player off. Hold Play, connect the cable, and keep holding Play until this page moves on.";
+    "Turn the player off. Hold Play, connect the cable, and keep holding Play until the next step shows.";
 const char* const kUnlocking = "Unlocking the bootloader, about 2 minutes. Keep the cable in. If the screen is off, "
                                "press the power key. If the player asks to confirm, confirm it.";
 const char* const kBusyNoSerial = "The player is busy erasing its storage. Leave it connected.";
@@ -468,7 +468,7 @@ const char* const kDX160Layout =
 const char* const kDX160Replug = "Disconnect the cable and connect it again, then run the installer again.";
 const char* const kDX160Recovery = "If the player shows Android's recovery menu, choose Reboot system now there. To "
                                    "install without Android, turn it off, then hold Play, connect the cable, and keep "
-                                   "holding Play until this page moves on.";
+                                   "holding Play until the next step shows.";
 const char* const kDX160Restarts = "Android is restarting its USB.";
 const char* const kDX160AndroidAdb = "USB debugging is in Android's Developer options. If Developer options is not in "
                                      "Settings, open About in Settings and tap Build number 7 times first";
@@ -482,7 +482,7 @@ const char* const kDX160NotLoaderCut = "The player did not restart for the insta
 const char* const kDX160RootStop =
     "Root access was not available on this player's Android. To install without copying the player's files to "
     "this computer, turn it off and run install again. Then hold Play, connect the cable, and keep holding Play until "
-    "the page moves on.";
+    "the next step shows.";
 const char* const kDX160KeptRoot = "Root access is still on in Android. Restart the player, then run install again.";
 const char* const kDX160OtherUnit =
     "This is a different DX160 from the one you started with. Connect that one.";

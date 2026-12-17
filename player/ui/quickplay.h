@@ -117,6 +117,7 @@ public:
     bool shows_art(const std::string& id, const std::string& ref) const;
     bool shows_landed(const TileCache::LandedList& l) const;
     bool page_lands(int top, int rows, const TileCache::LandedList& l) const;
+    bool page_shows_art(int top, int rows, const std::string& id, const std::string& ref) const;
     void set_status(const std::string& s);
     const std::string& status() const { return status_; }
     const std::vector<std::string>& hint() const { return hint_; }

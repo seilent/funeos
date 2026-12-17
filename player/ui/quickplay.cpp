@@ -1185,6 +1185,18 @@ bool Quickplay::page_lands(int top, int rows, const TileCache::LandedList& l) co
     return false;
 }
 
+bool Quickplay::page_shows_art(int top, int rows, const std::string& id, const std::string& ref) const
+{
+    Scope scope(Fit::Kept, "qp");
+    for (int i = 0; !waiting_ && !ref.empty() && i < count(); i++) {
+        const QpTile& t = tiles_v_[i];
+        int side = std_px(tile_side(i)), y = px64((pos64)tile_top(i)) - top;
+        if (y < rows && y + side > 0 && (t.svc || t.section == kPlayingSection) && t.service == id && t.art == ref)
+            return true;
+    }
+    return false;
+}
+
 bool Quickplay::tracks(const QpTile& t, std::vector<uint32_t>& out) const
 {
     Scope scope(Fit::Kept, "qp");

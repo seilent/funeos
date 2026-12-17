@@ -831,11 +831,8 @@ void App::qp_landed(const TileCache::LandedList& landed)
     if (!qp_.shows_landed(landed))
         return;
     for (int p = 0; p < qp_pages(); p++)
-        if (qp_.page_lands(p * kPortraitH, qp_page_rows(p), landed)) {
+        if (qp_.page_lands(p * kPortraitH, qp_page_rows(p), landed))
             qp_page_redo(p);
-            if (p < (int)qp_owed_.size())
-                qp_owed_[(size_t)p] = 0;
-        }
     qp_dirty();
 }
 
@@ -6080,8 +6077,12 @@ void App::svc_art_ready(const std::string& id, const std::string& ref)
     if (np_.shown_service() == id && np_.shown_art() == ref)
         np_.invalidate("svc_art_ready");
     np_.cover_ready(id, ref);
-    if (qp_.shows_art(id, ref))
-        qp_pages_dirty();
+    if (qp_.shows_art(id, ref)) {
+        for (int p = 0; p < qp_pages(); p++)
+            if (qp_.page_shows_art(p * kPortraitH, qp_page_rows(p), id, ref))
+                qp_page_redo(p);
+        qp_dirty();
+    }
     for (SvcPage* pg : {&svc_page_, &svc_artist_, &svc_album_})
         if (pg->shows_art(id, ref))
             pg->invalidate();
@@ -33237,6 +33238,8 @@ void App::qp_page_redo(int p)
     if ((int)qp_redo_.size() <= p)
         qp_redo_.resize((size_t)p + 1, 0);
     qp_redo_[(size_t)p]++;
+    if (p < (int)qp_owed_.size())
+        qp_owed_[(size_t)p] = 0;
     qp_vers_key_ = 0;
 }
 
@@ -33290,7 +33293,6 @@ void App::qp_page_tick()
         if (!qp_owed_[(size_t)p] || qp_.page_owes(p * kPortraitH, qp_page_rows(p)))
             continue;
         qp_page_redo(p);
-        qp_owed_[(size_t)p] = 0;
         log_info("funeos: qp page %d owed paints again, redo %u\n", p, qp_redo_[(size_t)p]);
     }
     if (backend_.composes_ground()) {
@@ -34784,8 +34786,6 @@ void App::front_ops(Frame& f, Rect damage)
             !backend_.layer_whole((uint16_t)(kQpPage0 + p % kQpPageIds), vers[i]) || qp_art_match(p, vers[i]) != 0)
             continue;
         qp_page_redo(p);
-        if (p < (int)qp_owed_.size())
-            qp_owed_[(size_t)p] = 0;
         vers[i] = qp_page_ver(p);
     }
 #endif

@@ -41,6 +41,7 @@ trait kHoldSwDev ""
 trait kHoldSwCode -1
 trait kHoldSwOn 1
 trait kDrmDisableFirst 0
+trait kFlipStampNow 0
 trait kTouchRawH 800
 trait kTouchBlankFb ""
 trait kKeyRingCw -1

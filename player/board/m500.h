@@ -22,6 +22,7 @@ constexpr bool kFbTe = false;
 constexpr uint32_t kFrameBudgetUs = 0;
 constexpr Display kDisplay = Display::Drm;
 constexpr bool kDrmDisableFirst = true;
+constexpr bool kFlipStampNow = true;
 constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
 constexpr bool kHosted = false;
 constexpr bool kGetrandom = true;

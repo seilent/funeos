@@ -494,6 +494,8 @@ void DrmPresenter::drm_refused(int64_t now)
 bool DrmPresenter::drm_done(const drm_event_vblank& v)
 {
     int64_t t = (int64_t)v.tv_sec * 1000000000 + (int64_t)v.tv_usec * 1000;
+    if constexpr (board::kFlipStampNow)
+        t = mono_ns();
     bool wake = false;
     vbl_ns_ = t;
     if constexpr (kFlipFallback) {

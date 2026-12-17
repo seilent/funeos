@@ -627,26 +627,17 @@ if [[ -f $ledger ]]; then
     fi
     [[ -z $resign || -z $lt || ! -f $held/$pname.sig || $(sha "$held/$pname.sig") != "$(awk '{print $5}' <<< "$lt")" ]] ||
         die "$held holds the $tag $board signing $ledger ends with: run again without FUNEOS_SIGN_RESIGN to finish it"
-    last=$(awk -v b="$board" '$2 == b' "$ledger" | tail -n 1)
-    [[ -z $resign || (-n $lt && $lt == "$last" && $(awk '{print $5}' <<< "$lt") == "$resign") ]] ||
-        die "FUNEOS_SIGN_RESIGN $resign is not the .sig sha256 of the last $board signing in $ledger, a $tag one"
-    if [[ -n $last ]]; then
-        ltag=$(awk '{print $1}' <<< "$last")
-        lseq=$(awk '{print $3}' <<< "$last")
-        [[ $lseq =~ ^[0-9]+$ && $("$repo/build/sign/fwseq.sh" "$ltag") == "$lseq" ]] || die "bad $board line in $ledger"
-        ((seq > lseq)) || [[ -n $resign && $seq == "$lseq" ]] ||
-            die "seq $seq is not above the last signed $board player seq $lseq"
-    fi
+    ledger_order "$lt" "player "
     ledger_newest 4 6
 fi
 if [[ $tag =~ ^(v[0-9]+\.[0-9]+\.[0-9]+)\.[0-9]+$ ]]; then
     hb=${BASH_REMATCH[1]} lp=
-    [[ ! -f $ledger ]] || lp=$(awk -v b="$board" '$2 == b {t = $1} END {print t}' "$ledger")
+    [[ ! -f $ledger ]] || lp=$(awk '{print $1}' <<< "$lo_high")
     lb=$lp
     [[ ! $lp =~ ^(v[0-9]+\.[0-9]+\.[0-9]+)\.[0-9]+$ ]] || lb=${BASH_REMATCH[1]}
     if [[ -f $ledger ]] && awk -v t="$hb" -v b="$board" '$1 == t && $2 == b {f = 1} END {exit !f}' "$ledger"; then
         [[ $lb == "$hb" ]] ||
-            die "$tag is a hotfix of $hb, and the last $board package of $ledger is ${lp:-none}, not $hb or a hotfix of it"
+            die "$tag is a hotfix of $hb, and the highest $board package of $ledger is ${lp:-none}, not $hb or a hotfix of it"
     elif awk -v t="$hb" -v b="$board" '$1 == t && $2 == b {f = 1} END {exit !f}' "$sl"; then
         hs=$("$repo/build/sign/fwseq.sh" "$hb") up=
         [[ ! -f $ledger ]] || up=$(awk -v b="$board" -v h="$hb." -v s="$hs" '

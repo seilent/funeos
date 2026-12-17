@@ -68,6 +68,7 @@ ratchet|paint|ui/gllower.cpp|Lower|2
 ratchet|raster|ui/app.cpp|App::draw_band|1
 ratchet|raster|ui/app.cpp|App::draw_move|1
 ratchet|raster|ui/app.cpp|App::kbd_snap|1
+ratchet|raster|ui/app.cpp|App::render_front|1
 ratchet|raster|ui/app.cpp|App::render_snapshot|1
 ratchet|raster|ui/app.cpp|App::saver_np_draw|1
 ratchet|retained|tools/generic.cpp|kLayerSet|1

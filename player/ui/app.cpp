@@ -1834,51 +1834,15 @@ void App::ensure_sprites(int64_t now)
     fonts_.begin_frame(kGlyphCap);
 }
 
-void App::render_front(Canvas& c, int64_t now, bool hide_focus, int menu_a, bool presses)
+void App::render_front(Canvas& c, int64_t now, bool hide_focus, bool presses)
 {
     Scope scope(Fit::Std, "home");
-    Rect clip = c.clip().intersect(kScreen);
-    c.set_clip(clip);
-    c.ground(clip, flat_ground(c, ui_scheme()));
-    draw_sprite(c, menu_sprite_, menu_a < 0 ? alpha256(tok::motion_quickplayAlpha) : menu_a);
-    {
-        prof::Scope pr(prof::FrontRing);
-        front_ring(c, now);
-        front_cut(c, now);
-    }
-    c.set_clip(clip);
-    qp_.render_at(c, now, true, hide_focus, qp_.offset(), presses, kPortraitH);
-    c.set_clip(clip);
-}
-
-void App::front_cut(Canvas& c, int64_t now)
-{
-    if constexpr (board::kMipPan) {
-        if (!lr_.l0.v || !pan_cut_on_)
-            return;
-        Rect rb = projected_bounds(lr_.l0.src, menu_projection(kOne)).intersect(c.clip());
-        if (rb.empty())
-            return;
-        for (const QpRec& q : qp_.look_ahead(now, true, false)) {
-            Rect r = q.r.intersect(rb);
-            if (q.shown && !r.empty())
-                c.ground(r, flat_ground(c, ui_scheme()));
-        }
-    }
-}
-
-void App::front_ring(Canvas& c, int64_t now)
-{
-    if constexpr (board::kMipPan) {
-        pan_ring();
-        if (!lr_.l0.v)
-            return;
-        Projection pm = menu_projection(kOne);
-        Rect rb = projected_bounds(lr_.l0.src, pm).intersect(c.clip());
-        if (!rb.empty())
-            mip_menu(lr_, c.surface(), pm, mip_alpha<LiveF>(alpha256(peek_enter_.at(now))), pan_form_.menu, 0, mip_sc_,
-                     rb, c.clip());
-    }
+    pan_ring();
+    Frame f;
+    front_build(f, now, flat_ground(c, ui_scheme()), hide_focus, presses, false);
+    FrameScratch sc;
+    if (!frame_draw(f, c, AppSrc(*this, home_src_), sc) && !std::exchange(front_said_, true))
+        fprintf(stderr, "funeos: front snapshot ops did not draw\n");
 }
 
 bool App::pan_layers(bool front, int64_t now)
@@ -30863,7 +30827,7 @@ void App::np_home_layer(int64_t now, LayerBuf& dst, Rect band)
     c.set_bound(band);
     c.set_clip(band);
     if (qp_front_) {
-        render_front(c, now, false, -1, false);
+        render_front(c, now, false, false);
     } else {
         std::vector<Rec> recs;
         home_recs(now, recs);
@@ -31330,7 +31294,7 @@ void App::front_bands(int64_t now)
             buf_ground(layer_[0]) = flat_ground(c, ui_scheme());
             c.set_bound(band);
             c.set_clip(band);
-            render_front(c, w.at, false, -1, false);
+            render_front(c, w.at, false, false);
         }
         w.owed = w.owed || owed;
         int64_t ns = prof::mono_ns() - a;
@@ -34660,11 +34624,13 @@ void App::shot_page_mask(std::vector<uint8_t>& out)
 }
 #endif
 
-void App::front_ops(Frame& f)
+void App::front_ops(Frame& f) { front_build(f, now_, palette(ui_scheme()).bg, false, true, true); }
+
+void App::front_build(Frame& f, int64_t at, uint32_t ground, bool hide_focus, bool presses, bool screen)
 {
     Scope scope(Fit::Std, "home");
     bool art = qp_art_latch();
-    f.reset(palette(ui_scheme()).bg, "home", (int)Phase::Home, (int)Over::None,
+    f.reset(ground, "home", (int)Phase::Home, (int)Over::None,
             kFrameFront | kFrameParts | (full_ ? kFrameFull : 0u) | (art ? kFrameRest : 0u));
     int lm = mip_pick(kScreen, menu_projection(kOne), pan_form_.sw);
     if (menu_view(lm))
@@ -34685,13 +34651,13 @@ void App::front_ops(Frame& f)
             o->rgb = kWhite;
             o->src = rr;
             o->xf = Xform::of(menu_projection(kOne));
-            o->a = alpha256(peek_enter_.at(now_));
+            o->a = alpha256(peek_enter_.at(at));
             o->sample = Sample::Linear;
             o->version = pan_ring_gen_;
         }
     Rect rb = projected_bounds(rr, menu_projection(kOne)).intersect(kScreen);
     cut_rects_.clear();
-    const std::vector<QpRec>& recs = qp_.look_ahead(now_, true, false);
+    const std::vector<QpRec>& recs = qp_.look_ahead(at, true, hide_focus);
     if (pan_cut_on_ && !rb.empty())
         for (const QpRec& q : recs)
             if (Rect d = q.r.intersect(rb); q.shown && !d.empty())
@@ -34699,15 +34665,25 @@ void App::front_ops(Frame& f)
     if (!cut_rects_.empty())
         if (Op* o = f.add(OpKind::Fill, kOpCutFill)) {
             o->layer = kLayerQpCut;
-            o->rgb = palette(ui_scheme()).bg;
+            o->rgb = ground;
             o->src = rb;
         }
     int pages[2] = {};
     uint32_t vers[2] = {}, stands[2] = {};
-    qp_window();
-    int n = qp_front_pages(pages, vers, stands, &qp_pending_, art), top = qp_view_top();
+    int n = 0, top = qp_view_top();
+    if (screen) {
+        qp_window();
+        n = qp_front_pages(pages, vers, stands, &qp_pending_, art);
+    } else if (qp_pages() > 0) {
+        int first = 0, last = 0;
+        qp_span(top, first, last);
+        for (int p = first; p <= std::min(last, first + 1); p++, n++) {
+            pages[n] = p;
+            vers[n] = qp_page_ver(p);
+        }
+    }
 #ifdef FD_GL
-    for (int i = 0; art && i < n; i++) {
+    for (int i = 0; screen && art && i < n; i++) {
         int p = pages[i];
         if (stands[i] || vers[i] != qp_page_ver(p) ||
             !backend_.layer_whole((uint16_t)(kQpPage0 + p % kQpPageIds), vers[i]) || qp_art_match(p, vers[i]) != 0)
@@ -34740,7 +34716,8 @@ void App::front_ops(Frame& f)
             q->version = vers[i];
             q->stand = stands[i];
         }
-        qp_drawn_[(size_t)k] = {p, vers[i], stands[i]};
+        if (screen)
+            qp_drawn_[(size_t)k] = {p, vers[i], stands[i]};
     }
     for (const QpRec& q : recs) {
         int b = q.border;
@@ -34755,7 +34732,7 @@ void App::front_ops(Frame& f)
                 o->src = rs[k];
             }
     }
-    for (int g = 0; g < 2; g++) {
+    for (int g = 0; presses && g < 2; g++) {
         const TileGlowRec& t = tile_glow_[g];
         Op* o = t.g.level <= 0 || t.g.r.empty() ? nullptr : f.add(OpKind::Quad, (uint16_t)(kOpTileGlow + g));
         if (!o)

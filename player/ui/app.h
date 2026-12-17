@@ -1477,14 +1477,7 @@ public:
     const Frame& shot_home_frame() const { return backend_.base(); }
     const Frame& shot_front_frame() const { return backend_.next(); }
     int shot_ring_alpha(int64_t now) const { return ring_alpha(now); }
-    void shot_front_paint(Canvas& c)
-    {
-        qp_.shot_art_keep(false);
-        render_front(c, now_, false);
-        qp_.shot_art_keep(true);
-    }
     TileCache& shot_tiles() { return tiles_; }
-    void shot_front_ring(Canvas& c) { front_ring(c, now_); }
     void shot_qp_front(Canvas& c) { qp_.render_at(c, now_, true, false, qp_.offset(), true, kPortraitH); }
     const char* shot_snap_why() const { return snap_why_; }
     uint32_t shot_snap_helds() const { return snap_helds_; }
@@ -3851,9 +3844,7 @@ private:
     void knob_focus(int64_t now, bool on);
     fx ring_level() const;
     int ring_alpha(int64_t now) const;
-    void render_front(Canvas& c, int64_t now, bool hide_focus, int menu_a = -1, bool presses = true);
-    void front_ring(Canvas& c, int64_t now);
-    void front_cut(Canvas& c, int64_t now);
+    void render_front(Canvas& c, int64_t now, bool hide_focus, bool presses = true);
     void draw_pan(int64_t now, Presenter& p);
     void pan_frame(int64_t now, fx t, const Surface& dst);
     void pan_frame_project(int64_t now, fx t, const Surface& dst);
@@ -3930,6 +3921,7 @@ private:
     bool home_snap(Canvas& c, int64_t now, const std::vector<Rec>& recs);
     void tail_ops(Frame& f, int64_t now);
     void front_ops(Frame& f);
+    void front_build(Frame& f, int64_t at, uint32_t ground, bool hide_focus, bool presses, bool screen);
     uint64_t front_sig_rest(int64_t now);
     uint64_t front_sig(int64_t now);
     bool front_pressed(int64_t now) const;
@@ -5116,7 +5108,7 @@ private:
     int64_t pan_from_ = -1, pan_until_ = -1;
     int64_t pan_begun_ = -1;
     bool pan_front_ = false, pan_stale_ = false, pan_focus_ = false, pan_built_ = false, pan_end_built_ = false;
-    bool pan_moved_ = false;
+    bool pan_moved_ = false, front_said_ = false;
     std::vector<Rect> pan_tiles_, cut_rects_;
     const char* pan_why_ = nullptr;
     bool prebuild_on_ = true;

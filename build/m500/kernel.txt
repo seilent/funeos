@@ -1,0 +1,2 @@
+release 5.15.153-android13-8-g84497f562fd2
+fw 1.40 boot UNREAD UNREAD

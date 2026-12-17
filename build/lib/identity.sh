@@ -74,6 +74,7 @@ image_devctl_check() (
             case $6 in
                 a30 | a40 | a50) rd=build/a30/upg.py part=android ;;
                 dx160) rd=build/dx160/upt.py part=system ;;
+                m500) rd=build/m500/upt.py part=rootfs ;;
                 ap80) die "$img is an ap80 image, a UBI system image with no reader for the dev control check" ;;
                 *) die "$img is a Sidecar image of $6, a board with no reader for the dev control check" ;;
             esac
@@ -97,6 +98,14 @@ image_devctl_check() (
     elif [[ $kind == A105Ab ]]; then
         python3 "$repo/build/sign/fwstate.py" upt-id --image "$img" --work "$d" --system "$d/rootfs" > /dev/null ||
             die "fwstate.py upt-id gives no system.img of $img"
+    elif [[ $part == rootfs ]]; then
+        python3 -I "$root/$rd" id "$img" "$d" "$d/rootfs.tgz" > /dev/null || die "$rd id gives no rootfs entry of $img"
+        mkdir "$d/rn" || die "cannot make $d/rn"
+        tar -xzf "$d/rootfs.tgz" -C "$d/rn" ./usr/bin/funeos || die "the rootfs entry of $img does not unpack usr/bin/funeos"
+        [[ -f $d/rn/usr/bin/funeos && ! -L $d/rn/usr/bin/funeos ]] || die "usr/bin/funeos of $img is no regular file"
+        devctl_check "$d/rn/usr/bin/funeos" "usr/bin/funeos of $img" 0
+        l=$(tar -tzf "$d/rootfs.tgz") || die "the rootfs entry of $img does not list"
+        ! grep -qxF ./usr/bin/funeos-devctl <<< "$l" || die "$img packs usr/bin/funeos-devctl, the dev control client"
     else
         v=$(sed -n 's/^ver=\([0-9.]*\)$/\1/p' "$root/build/pkg/e2fsprogs.sh")
         e2h=${FUNEOS_CACHE:-$HOME/.cache/funeos}/e2fsprogs-host-$v

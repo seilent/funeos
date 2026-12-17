@@ -49,6 +49,7 @@ A30_ROOTS = [p for p in STAGE_ROOTS if p not in ("sbin/usb_adb_enable.sh", "usr/
 ]
 A30_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "mnt/", "run/")
 A30_MARKERS = DX160_MARKERS
+M500_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "mnt/", "run/")
 
 
 OWN = {
@@ -74,6 +75,12 @@ OWN = {
                   "etc/group", "etc/shadow"],
         "links": {"system/lib/modules": "/lib/modules"},
         "dirs": ["dev", "proc", "sys", "tmp", "run", "data", "system", "lib/modules", "mnt/sd_0", "root"],
+    },
+    "m500": {
+        "machine": 183, "class": 2, "arch": "aarch64", "roots": STAGE_ROOTS, "runtime": M500_RUNTIME,
+        "markers": DX160_MARKERS, "outside": M500_RUNTIME, "init": ("init", ["init"]), "flags": (),
+        "files": ["etc/inittab", "etc/funeos/board", "etc/funeos/testkey", "etc/passwd", "etc/group", "etc/shadow"],
+        "links": {}, "dirs": ["dev", "proc", "sys", "tmp", "run", "data", "mnt/sd_0", "root"],
     },
 }
 OWN["a50"] = {**OWN["a30"], "header": "a30"}

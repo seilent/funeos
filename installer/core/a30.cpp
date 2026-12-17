@@ -830,7 +830,7 @@ std::string restore_check(const Journal& j, const ModelSet& set, A30Stage& st, c
     Sums seen;
     const HeadRow* h = heads_row(set.heads, "sony", set, st.dir, st.saved, seen);
     if (!h)
-        return own ? "" : "its files match no Sony firmware the installer knows";
+        return own ? "" : "its files match no known Sony firmware";
     if (h->seq < floor)
         return "it is older than the player's Sony firmware";
     row = h;
@@ -843,7 +843,7 @@ std::string target_of(const ModelSet& s, const SizeClass& c, const std::vector<u
     const LayoutRow* r = s.row(part);
     Chain ch = chain_read(head);
     if (!r || r->pn < 2 || !ch.bad.empty())
-        return "the installer has no checked place in the player's storage for this write";
+        return "there is no checked place in the player's storage for this write";
     auto e = std::find_if(ch.entries.begin(), ch.entries.end(), [&](const Entry& y) { return y.pn == r->pn; });
     if (e == ch.entries.end() || e->start != r->start || (r->sized && e->size != r->size))
         return "part of the player's storage is not where the installer's data puts it";
@@ -2535,10 +2535,10 @@ bool Flow::a30_confirmed(Step& w)
             continue;
         io_.log.line("this run's journal holds no asked " + a + " line");
         w = told(Outcome::Stopped, "unconfirmed",
-                 fill(kA30Unconfirmed, {a == "battery"   ? "the battery level"
-                                        : a == "erase"   ? "the erase"
-                                        : a == "restore" ? "the restore"
-                                                         : "the other player's backup"}),
+                 fill(kA30Unconfirmed, {a == "battery"   ? "The battery level"
+                                        : a == "erase"   ? "The erase"
+                                        : a == "restore" ? "The restore"
+                                                         : "The other player's backup"}),
                  state_name());
         return false;
     }
@@ -2574,7 +2574,7 @@ bool Flow::a30_stage(A30Stage& st, const std::string& sub, const std::string& li
     if (why.empty())
         why = read_check(j_, set, st);
     if (why.empty() && !update && sony && !heads_row(set.heads, "sony", set, st.dir, st.saved, seen))
-        why = "its files match no Sony firmware the installer knows";
+        why = "its files match no known Sony firmware";
     if (!why.empty())
         return bad(why);
     st.r = a30_release(a30_set_);

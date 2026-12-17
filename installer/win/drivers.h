@@ -25,31 +25,31 @@ constexpr const char* kDriverCliHere = "Windows needs a driver for USB debugging
 constexpr const char* kDriverCliLoaderHere =
     "Windows needs a driver for the player in bootloader mode. Type yes below.";
 constexpr const char* kDriverDownloadHere =
-    "Windows needs a driver for the player in download mode. The driver also serves other MediaTek devices in download "
-    "mode, and Windows keeps it and its certificate. Select Install driver. Once the driver is installed, unplug the "
+    "Windows needs a driver for the player in download mode. Other MediaTek devices in download mode use the driver "
+    "too, and Windows keeps it and its certificate. Select Install driver. Once the driver is installed, unplug the "
     "player and turn it off. Wait 10 s, then hold Play and Volume Down while you connect the cable. Keep holding them "
     "until you are told to let go.";
 constexpr const char* kDriverCliDownload =
-    "Windows needs a driver for the player in download mode. The driver also serves other MediaTek devices in download "
-    "mode, and Windows keeps it and its certificate. Type yes below, then select Yes in the Windows prompt. A standard "
+    "Windows needs a driver for the player in download mode. Other MediaTek devices in download mode use the driver "
+    "too, and Windows keeps it and its certificate. Type yes below, then select Yes in the Windows prompt. A standard "
     "account needs an administrator's password here. Once the driver is installed, unplug the player and turn it off. "
     "Wait 10 s, then hold Play and Volume Down while you connect the cable. Keep holding them until you are told to "
     "let go.";
 constexpr const char* kDriverCliDownloadHere =
-    "Windows needs a driver for the player in download mode. The driver also serves other MediaTek devices in download "
-    "mode, and Windows keeps it and its certificate. Type yes below. Once the driver is installed, unplug the player "
+    "Windows needs a driver for the player in download mode. Other MediaTek devices in download mode use the driver "
+    "too, and Windows keeps it and its certificate. Type yes below. Once the driver is installed, unplug the player "
     "and turn it off. Wait 10 s, then hold Play and Volume Down while you connect the cable. Keep holding them until "
     "you are told to let go.";
 constexpr const char* kDriverCliRk =
-    "Windows needs a driver so the installer can read and write the player's storage. The driver also serves other "
-    "Rockchip devices that connect the same way, and Windows keeps it and its certificate. Type yes below, then "
-    "select Yes in the Windows prompt. A standard account needs an administrator's password here.";
+    "Windows needs a driver to read and write the player's storage. Other Rockchip devices that connect the same way "
+    "use the driver too, and Windows keeps it and its certificate. Type yes below, then select Yes in the Windows "
+    "prompt. A standard account needs an administrator's password here.";
 constexpr const char* kDriverCliRkHere =
-    "Windows needs a driver so the installer can read and write the player's storage. The driver also serves other "
-    "Rockchip devices that connect the same way, and Windows keeps it and its certificate. Type yes below.";
+    "Windows needs a driver to read and write the player's storage. Other Rockchip devices that connect the same way "
+    "use the driver too, and Windows keeps it and its certificate. Type yes below.";
 constexpr const char* kDriverRkHere =
-    "Windows needs a driver so the installer can read and write the player's storage. The driver also serves other "
-    "Rockchip devices that connect the same way, and Windows keeps it and its certificate. Select Install driver.";
+    "Windows needs a driver to read and write the player's storage. Other Rockchip devices that connect the same way "
+    "use the driver too, and Windows keeps it and its certificate. Select Install driver.";
 constexpr const char* kAdbCompat = "USB\\Class_ff&SubClass_42&Prot_01";
 constexpr const char* kFastbootCompat = "USB\\Class_ff&SubClass_42&Prot_03";
 constexpr const char* kMtkCompat = "USB\\VID_0E8D&PID_2000";

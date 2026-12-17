@@ -33,7 +33,7 @@ constexpr uint64_t kToFastbootMs = 60000, kGoneMs = 15000, kGoneStepMs = 500, kF
 constexpr int kUnreadMax = 3, kLostMax = 10, kBootsMax = 4;
 constexpr const char* kHardware = "icx1293";
 constexpr const char* kNoChoice =
-    "No backup choice is saved on this computer, so the installer uses the Small partition backup.";
+    "No backup choice is saved on this computer, so the Small partition backup is used.";
 constexpr const char* kReadingInternal = "Reading the player's internal storage.";
 constexpr const char* kRestoringAndroid =
     "The player may be restoring Android. Keep the cable in. Once it shows Android or funeOS, ";

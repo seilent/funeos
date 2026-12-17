@@ -963,7 +963,7 @@ bool Flow::dx_restore_asks(Step& w)
                 if (why.empty() && row.empty() && file_sha(path_join(st.dir, "boot.img"), h.len) == h.sha)
                     row = h.fw;
             if (why.empty() && (row.empty() || (other && row != fw)))
-                why = row.empty() ? "its boot is no iBasso firmware the installer knows" : "it is another firmware";
+                why = row.empty() ? "its boot is no known iBasso firmware" : "it is another firmware";
             io_.log.line("dx160 restore set " + (st.dir.empty() ? std::string("none") : st.dir) + ": " +
                          (why.empty() ? "checks, iBasso firmware " + row : why));
             if (!why.empty())

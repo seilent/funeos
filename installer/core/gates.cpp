@@ -220,7 +220,7 @@ const char* const kA30Awake =
     "This computer could not be kept awake ({0}). Run the installer again.";
 const char* const kA30BatteryAsk = "Is the player's battery at {0} % or more?";
 const char* const kA30BatteryDark =
-    "Charge the player on a USB charger first: the installer needs its battery at {0} % or more. Is it charged?";
+    "Charge the player on a USB charger first. Its battery must be at {0} % or more. Is it charged?";
 const char* const kA30Charge = "Charge the player, then run the installer again.";
 const char* const kA30EraseAsk = "Installing funeOS erases the player's internal storage, music included. Copy your "
                                  "files off the player first. Updating funeOS keeps them.";
@@ -283,8 +283,8 @@ const char* const kA30OtherUnit =
     "The player in download mode is not the one you started with. Run the installer again.";
 const char* const kA30NoBackupHere = "No record of a backup of this player was found. {0}.";
 const char* const kA30NotModel =
-    kA40Ships ? "This player is not an NW-A30, NW-A40 or NW-A50 series player, the models this installer supports."
-              : "This player is not an NW-A30 or an NW-A50 series player, the models this installer supports.";
+    kA40Ships ? "This player is not an NW-A30, NW-A40 or NW-A50 series player. Only these models are supported."
+              : "This player is not an NW-A30 or an NW-A50 series player. Only these models are supported.";
 const char* const kA30NotLayout =
     kA40Ships ? "This player's internal storage does not match an NW-A30, NW-A40 or NW-A50 series player. Nothing was "
                 "written to the player."

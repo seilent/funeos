@@ -643,7 +643,7 @@ int dx160check(const std::string& data, const Args& args)
     bool reset = !held && ((laid && !rk.cut()) || (e.status == RkStatus::Layout && rk.parm()));
     RkError r = reset ? rk.reset() : RkError();
     rk.close();
-    printf("rd 1: %s\n", held    ? "not sent, the installer's record of this player holds a part being written"
+    printf("rd 1: %s\n", held    ? "not sent, the install record of this player holds a part being written"
                          : !reset ? "not sent"
                          : r.ok() ? "sent"
                                   : "failed");

@@ -1586,7 +1586,7 @@ bool shot_state(const std::string& name)
         {"a30-stop-restore-tries", Page::Stop, Gate::None, fill(kA30RestoreTries, {upper_first(kRerun)}) + half,
          kA30StateCut, true},
         {"a30-stop-write", Page::Stop, Gate::None,
-         fill(kA30WriteNone, {"the installer has no checked place in the player's storage for this write"}) + off,
+         fill(kA30WriteNone, {"there is no checked place in the player's storage for this write"}) + off,
          "Nothing on the player was changed.", true},
         {"a30-stop-layout", Page::Stop, Gate::None,
          fill(kA30WriteStopped, {"the player's storage layout no longer reads as it did at the start"}) + half,

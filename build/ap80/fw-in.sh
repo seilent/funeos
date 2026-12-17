@@ -275,6 +275,14 @@ cmd_verify() {
             die "the audio path holds stock bytes"
         python3 "$src/build/lib/shcmds.py" --stock "$dir/rootfs" "$tmp/rootfs" "$dir/rootfs/bin/busybox" "$b" ||
             die "shcmds.py failed, see its lines above"
+        for n in usr/libexec/funeos-datafw usr/libexec/funeos-bounded.sh usr/libexec/funeos-logmask.sed; do
+            cmp -s "$tmp/rootfs/$n" "$src/build/rootfs/$n" ||
+                die "$n of the packed rootfs is not the build/rootfs one"
+        done
+        cmp -s "$tmp/rootfs/etc/funeos/board" "$src/build/ap80/rootfs/etc/funeos/board" ||
+            die "etc/funeos/board of the packed rootfs is not the build/ap80/rootfs one"
+        cmp -s "$tmp/rootfs/etc/funeos/datatable" "${FUNEOS_PLAYER_OUT:-$src/player/out}/datatable" ||
+            die "etc/funeos/datatable of the packed rootfs is not the player build's"
     fi
     echo "fw: verify ok $out ($variant, $lebs LEBs, rootfs md5 $r)"
 }

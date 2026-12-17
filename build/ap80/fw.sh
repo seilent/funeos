@@ -69,7 +69,7 @@ EOF
 player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out} dst=$ovl/player fonts f ver
     face_set "$o/fonts"
-    for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "${fonts[@]}"; do
+    for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "${fonts[@]}"; do
         [[ -f $f ]] || die "no $f, run player/build.sh mips"
     done
     release_keys "$o"
@@ -84,6 +84,7 @@ player_files() {
     "$repo/build/lib/vfatopts.sh" ap80 > "$dst/etc/funeos/vfat.opts"
     chmod 664 "$dst/etc/funeos/vfat.opts"
     install -m 664 "$o/seq" "$dst/etc/funeos/seq"
+    install -m 664 "$o/datatable" "$dst/etc/funeos/datatable"
     trust_class "$o" > "$dst/etc/funeos/trust"
     chmod 664 "$dst/etc/funeos/trust"
     testkey_mark "$o" > "$dst/etc/funeos/testkey"

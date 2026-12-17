@@ -199,7 +199,9 @@ struct Status {
 struct Home {
     std::string music;
     uint32_t recent[kRecentCells] = {kNone, kNone, kNone};
+    bool lists = true, books = true;
 };
+constexpr int kListsRow = 1, kBooksRow = 2;
 
 struct Card {
     std::string picture, text, subtext;
@@ -292,6 +294,7 @@ public:
     std::vector<PageId> remove(PageId id);
     void push_shared(PageId id, int64_t now = -1);
     bool holds(PageId id) const { return depth_of(id) < depth(); }
+    bool holds(Screen s) const;
     bool tops(PageId id) const { return stack_.back().shared && stack_.back().page == id; }
     PageId page_top() const { return stack_.back().page; }
     bool page_rest() const { return stack_.back().shared && top_rest(); }
@@ -483,6 +486,8 @@ private:
     int np_boxes(const Slot& sl, Rect* out, int& row, int* ink = nullptr) const;
     int track_boxes(const Slot& sl, bool on_np, Rect* out, int& row, int* ink = nullptr) const;
     int page_boxes(const Side& sd, Rect* out, int* ink = nullptr) const;
+    int home_rows() const;
+    int home_at(int row) const;
     int home_lines(HomeLine* out) const;
     int home_boxes(Rect* out, int* ink) const;
     Rect row_band(const Side& sd, int k) const;
@@ -703,6 +708,7 @@ struct NoStyle {
     std::vector<PageId> remove(PageId id);
     void push_shared(PageId id, int64_t now = -1);
     bool holds(PageId id) const;
+    bool holds(Screen s) const;
     bool tops(PageId id) const;
     PageId page_top() const;
     bool page_rest() const;

@@ -57,6 +57,8 @@ constexpr const char* kMusicRows[] = {kWordAlbums, kWordArtists, kWordSongs, kWo
 constexpr Screen kMusicScreens[] = {Screen::Albums, Screen::Artists, Screen::Songs, Screen::Genres, Screen::Folders};
 static_assert(std::size(kMusicRows) == std::size(kMusicScreens), "a Music row for each list it opens");
 constexpr Screen kHomeScreens[] = {Screen::Music, Screen::Playlists, Screen::Audiobooks};
+static_assert(kHomeScreens[kListsRow] == Screen::Playlists && kHomeScreens[kBooksRow] == Screen::Audiobooks,
+              "each switch hides its own home row");
 constexpr PageId kSharedPages[] = {PageId::Bt, PageId::CompanionPair, PageId::Wifi, PageId::SvcLogin, PageId::UsbDac,
                                    PageId::Web, PageId::Settings, PageId::Service, PageId::SvcArtist, PageId::SvcAlbum,
                                    PageId::Eq, PageId::Rescan};
@@ -320,7 +322,8 @@ void Style::prepare(int64_t now)
         shared_gen_++;
         bump(page, {0, 0, px_of(tok::rail_x0), px_of(tok::rail_statusH)});
     }
-    if (shown_.home.music != home_.music || (shown_.home.recent[0] != kNone) != (home_.recent[0] != kNone)) {
+    if (shown_.home.music != home_.music || shown_.home.lists != home_.lists || shown_.home.books != home_.books ||
+        (shown_.home.recent[0] != kNone) != (home_.recent[0] != kNone)) {
         shared_gen_++;
         bump(page, kScreen);
     }
@@ -1107,6 +1110,9 @@ void Style::land(int64_t now)
 
 void Style::push_move(Screen s, uint32_t item, int64_t now, Rect from, bool ring)
 {
+    bool lists = s == Screen::Playlists || s == Screen::Playlist;
+    if ((!home_.lists && lists) || (!home_.books && s == Screen::Audiobooks))
+        return;
     land(now);
     cover(front_);
     scroll_.stop();
@@ -1284,6 +1290,11 @@ int Style::depth_of(PageId id) const
     while (i < depth() && !(stack_[(size_t)i].shared && stack_[(size_t)i].page == id))
         i++;
     return i;
+}
+
+bool Style::holds(Screen s) const
+{
+    return std::any_of(stack_.begin(), stack_.end(), [s](const Entry& e) { return e.screen == s; });
 }
 
 std::vector<PageId> Style::drop_from(size_t at)
@@ -1803,10 +1814,12 @@ Act Style::event(const Event& e, int64_t now)
     case Hit::Hero:
         open(Screen::Np, kNone, now);
         return Act::None;
-    case Hit::Item:
-        if (t.n < (int)std::size(kHomeScreens))
-            open(kHomeScreens[t.n], kNone, now);
-        return t.n == (int)std::size(kHomeScreens) ? Act::Settings : Act::None;
+    case Hit::Item: {
+        int at = home_at(t.n);
+        if (at < (int)std::size(kHomeScreens))
+            open(kHomeScreens[at], kNone, now);
+        return at == (int)std::size(kHomeScreens) ? Act::Settings : Act::None;
+    }
     case Hit::Recent:
         push_move(Screen::Album, shown_.home.recent[t.n], now, target_rect(t), false);
         return Act::None;

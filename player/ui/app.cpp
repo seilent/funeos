@@ -7205,6 +7205,14 @@ void App::feature_tick(int64_t now)
         if (!history)
             radio_leave(PageId::History, on_top, now);
     }
+    if constexpr (board::kStyleUi) {
+        PageId mode = jump_mode();
+        bool gated = mode != PageId::Hub && gate_shut(mode);
+        bool up = (!lists && (style_.holds(style::Screen::Playlists) || style_.holds(style::Screen::Playlist))) ||
+                  (!books && style_.holds(style::Screen::Audiobooks));
+        if (style_on() && up && !gated && page_settled() && over_ == Over::None)
+            style_left(style_.home(), now);
+    }
     bool hub_top = !stack_.empty() && top() == PageId::Hub;
     bool hub_still = !hub_top || (phase_ == Phase::Page && over_ == Over::None && !over_moving_ && !over_closing_ &&
                                   !hub_.switching(now) && !hub_.chrome().moving(now));
@@ -19888,6 +19896,8 @@ void App::style_feed(int64_t now)
         style::Home& h = style_home_;
         std::fill(std::begin(h.recent), std::end(h.recent), kNone);
         put(h.music, snap ? count_label(snap->music_albums(), "album", "albums") : kEmpty);
+        h.lists = prefs().playlists;
+        h.books = prefs().books;
         if (snap) {
             int n = 0;
             for (const QpEntry& e : qp_lists(false, false).history) {

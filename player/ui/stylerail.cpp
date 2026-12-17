@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <iterator>
+#include <string_view>
 
 #include "../core/curves.h"
 #include "../core/log.h"
@@ -26,6 +27,9 @@ constexpr uint16_t kOpFocus = 58, kOpKeyLine = 80, kOpFlyVeil = 85, kOpTab = 86;
 constexpr uint16_t kOpFormLead = 87, kOpFormGround = 92, kOpNoticeBar = 93, kOpFormText = 94;
 constexpr const char* kHomeItems[] = {"Music", "Playlists", "Audiobooks", "Settings"};
 constexpr int kHomeRows = (int)std::size(kHomeItems), kHomeLines = kHomeRows + 2, kHeroBoxes = 4;
+static_assert(std::string_view(kHomeItems[kListsRow]) == "Playlists" &&
+                  std::string_view(kHomeItems[kBooksRow]) == "Audiobooks",
+              "each switch hides its own home row");
 constexpr const char* kRecent = "Recent";
 constexpr TextStyle kTrackNumber{Weight::StyleRegular, px_of(tok::rail_trackNumber)};
 constexpr TextStyle kHeroTitle{Weight::StyleBold, px_of(tok::rail_homeTitle)};
@@ -471,13 +475,13 @@ void Style::fall_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live
         if (!shown_.now.valid && live && !held_still_)
             bar_ops(f, id++, track, track.intersect(pr), bar_time(from, now));
         int items = px_of(tok::rail_homeItemsTop), pitch = px_of(tok::rail_homeItemH);
-        for (int i = 0; i < kHomeRows; i++) {
+        for (int i = 0; i < home_rows(); i++) {
             Rect box{kScreen.x0, items + i * pitch, rail, items + (i + 1) * pitch};
             int d = sheet(box);
             fill({x0, box.y0 + d, x1, box.y0 + line + d}, r.line, box);
         }
         if (shown_.home.recent[0] != kNone)
-            sheet({kScreen.x0, items + kHomeRows * pitch, rail, px_of(tok::rail_recentTop)});
+            sheet({kScreen.x0, items + home_rows() * pitch, rail, px_of(tok::rail_recentTop)});
         int dr = drop(kRecentSide);
         for (int i = 0; i < kRecentCells; i++) {
             Rect at = recent_art(i);
@@ -1252,13 +1256,13 @@ void Style::home_ops(Frame& f, uint16_t first, int side, int64_t now, bool live)
     if (!shown_.now.valid)
         bar_ops(f, (uint16_t)(first + kOpFill), track, track, live ? bar_time(side, now) : -1);
     int rows = px_of(tok::rail_homeItemsTop), pitch = px_of(tok::rail_homeItemH), line = px_of(tok::rail_hairline);
-    for (int i = 0; i < kHomeRows; i++)
+    for (int i = 0; i < home_rows(); i++)
         if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpHairlines + i))) {
             o->src = {x0, rows + i * pitch, x1, rows + i * pitch + line};
             o->rgb = r.line;
         }
     int fa = focus_a(now);
-    if (side == front_ && press_row_ >= 0 && press_row_ < kHomeRows && fa > 0)
+    if (side == front_ && press_row_ >= 0 && press_row_ < home_rows() && fa > 0)
         if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpFocus))) {
             o->src = focus_rect(sides_[side], press_row_, 0);
             o->rgb = r.key;
@@ -1310,13 +1314,24 @@ void Style::square_ops(Frame& f, uint16_t cell, uint16_t name, Rect r, int side)
     }
 }
 
+int Style::home_rows() const { return kHomeRows - (shown_.home.lists ? 0 : 1) - (shown_.home.books ? 0 : 1); }
+
+int Style::home_at(int row) const
+{
+    if (!shown_.home.lists && row >= kListsRow)
+        row++;
+    if (!shown_.home.books && row >= kBooksRow)
+        row++;
+    return row;
+}
+
 int Style::home_lines(HomeLine* out) const
 {
     int x0 = px_of(tok::rail_contentX0), x1 = px_of(tok::rail_contentX1);
     int rows = px_of(tok::rail_homeItemsTop), pitch = px_of(tok::rail_homeItemH);
     int base = px_of(tok::rail_homeLabelBaseline), n = 0;
-    for (int i = 0; i < kHomeRows; i++)
-        out[n++] = {kHomeItems[i], kHomeLabel, x0, rows + i * pitch + base, false, false};
+    for (int i = 0; i < home_rows(); i++)
+        out[n++] = {kHomeItems[home_at(i)], kHomeLabel, x0, rows + i * pitch + base, false, false};
     out[n++] = {shown_.home.music.c_str(), kHomeCount, x1, rows + base, true, true};
     if (shown_.home.recent[0] != kNone)
         out[n++] = {kRecent, kRecentLabel, x0, px_of(tok::rail_recentLabelBaseline), false, true};
@@ -2002,7 +2017,7 @@ Target Style::hit(const Side& sd, int x, int y) const
     if (sd.screen == (int)Screen::Home) {
         if (shown_.now.valid && in({Hit::Hero, 0}))
             return {Hit::Hero, 0};
-        for (int i = 0; i < kHomeRows; i++)
+        for (int i = 0; i < home_rows(); i++)
             if (in({Hit::Item, i}))
                 return {Hit::Item, i};
         for (int i = 0; i < kRecentCells; i++)

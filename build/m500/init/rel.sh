@@ -1,0 +1,182 @@
+#!/m500w/busybox sh
+B=/m500w/busybox
+G=/sys/kernel/config/usb_gadget/m500
+UD=/mnt/ud
+FLASH=/usr/libexec/funeos-m500-flash
+REC=/usr/libexec/funeos-m500-rec
+$B mount -t proc proc /proc
+$B mount -t sysfs sys /sys
+$B mknod /dev/null c 1 3
+$B mknod /dev/zero c 1 5
+$B mknod /dev/kmsg c 1 11
+$B mknod /dev/console c 5 1
+$B mknod /dev/tty c 5 0
+$B mknod /dev/ptmx c 5 2
+$B mknod /dev/urandom c 1 9
+$B chmod 666 /dev/null /dev/zero /dev/tty /dev/ptmx /dev/urandom
+exec > /dev/kmsg 2>&1
+log() {
+  echo "m500 $*" > /dev/kmsg
+}
+modargs() {
+  case "$1" in
+    msm_drm.ko) echo "dsi_display0=qcom,mdss_dsi_boe499_720p_video" ;;
+  esac
+}
+nodes() {
+  for D in /sys/class/block/*; do
+    N=${D##*/}
+    [ -e /dev/$N ] && continue
+    [ -e $D/dev ] || continue
+    read MM < $D/dev
+    $B mknod /dev/$N b ${MM%:*} ${MM#*:}
+    $B ln -s /dev/$N /dev/block/$N
+    PN=$($B sed -n 's/^PARTNAME=//p' $D/uevent)
+    [ -n "$PN" ] && $B ln -s /dev/$N /dev/block/by-name/$PN
+  done
+  for D in /sys/class/input/event* /sys/class/drm/card0 /sys/class/drm/renderD128 /sys/class/sound/*; do
+    [ -e $D/dev ] || continue
+    N=${D##*/}
+    case "$N" in
+      event*) T=/dev/input/$N ;;
+      card* | render*) T=/dev/dri/$N ;;
+      controlC* | pcmC* | hwC* | timer | seq) T=/dev/snd/$N ;;
+      *) continue ;;
+    esac
+    [ -e $T ] && continue
+    read MM < $D/dev
+    $B mknod $T c ${MM%:*} ${MM#*:}
+  done
+}
+usbdebug() {
+  [ -f $UD/funeos/settings.ini ] || return 1
+  V=$($B sed -n 's/^[[:space:]]*usbDebug[[:space:]]*=[[:space:]]*//p' $UD/funeos/settings.ini | $B tail -n 1 | $B tr -d '\r ')
+  [ "$V" = on ]
+}
+down() {
+  $B sync
+  $B reboot -f
+}
+$B mkdir -p /dev/pts /dev/usb-ffs/adb /dev/block/by-name /dev/input /dev/dri /dev/snd /bin /system/bin
+$B mount -t devpts devpts /dev/pts
+$B mount -t configfs none /sys/kernel/config
+$B mount -t pstore pstore /sys/fs/pstore
+$B --install -s /bin
+$B ln -s $B /system/bin/sh
+$B ln -s $B /bin/busybox
+PATH=/bin:/m500w
+export PATH
+log "rel start"
+$B mkdir /m500.ld
+for PASS in 1 2 3 4 5 6; do
+  while read M; do
+    [ -e /m500.ld/$M ] && continue
+    if $B insmod /lib/modules/$M $(modargs $M) 2> /m500.err; then
+      : > /m500.ld/$M
+    fi
+  done < /lib/modules/modules.load.recovery
+done
+NF=0
+while read M; do
+  [ -e /m500.ld/$M ] || NF=$((NF + 1))
+done < /lib/modules/modules.load.recovery
+log "modules done fails=$NF"
+while read M A; do
+  [ -n "$M" ] || continue
+  if ! $B insmod /m500w/mods/$M $A 2> /m500.err; then
+    read ER < /m500.err
+    log "mod fail $M $ER"
+  fi
+done < /m500w/modules.list
+I=0
+while [ $I -lt 60 ]; do
+  nodes
+  [ -e /dev/block/by-name/userdata ] && break
+  I=$((I + 1))
+  $B sleep 1
+done
+while read S D T O; do
+  [ -n "$S" ] || continue
+  $B mkdir -p $D
+  $B mount -t $T -o ${O:-ro} /dev/block/by-name/$S $D || log "mount fail $S"
+done < /m500w/mounts.list
+UM=0
+$B mkdir -p $UD
+if [ -e /dev/block/by-name/userdata ]; then
+  BL=$($B blkid /dev/block/by-name/userdata)
+  case "$BL" in
+    *'LABEL="funedata"'*'TYPE="ext'*) ;;
+    *)
+      if $B dd if=/dev/block/by-name/userdata of=/dev/null bs=1024 count=4 2> /dev/null; then
+        log "userdata format"
+        $B mke2fs -q -L funedata -i 65536 -m 0 /dev/block/by-name/userdata || log "userdata format fail"
+      else
+        log "userdata read fail, not formatted"
+      fi
+      ;;
+  esac
+  if $B mount -t ext4 /dev/block/by-name/userdata $UD; then
+    UM=1
+    log "userdata mounted"
+  else
+    log "userdata mount fail"
+  fi
+fi
+if [ $UM = 1 ]; then
+  $B mkdir -p $UD/funeos/update
+  if [ -e $UD/funeos/update/apply ]; then
+    $FLASH apply $UD
+    read RES < $UD/funeos/update/result
+    log "apply $RES"
+    case "$RES" in
+      ok* | "fail initboot"*) down ;;
+    esac
+  fi
+  [ -e /m500w/recmark ] && $REC run key
+fi
+RS=0
+[ $UM = 1 ] && [ -x $UD/rootfs/start ] && RS=1
+ADB=0
+[ $UM = 1 ] && [ $RS = 0 ] && ADB=1
+usbdebug && ADB=1
+[ $UM = 0 ] && log "userdata not mounted, adb follows usbDebug only"
+UDC=
+I=0
+while [ $I -lt 30 ]; do
+  for U in /sys/class/udc/*; do
+    [ -e "$U" ] && UDC=${U##*/}
+  done
+  [ -n "$UDC" ] && break
+  I=$((I + 1))
+  $B sleep 1
+done
+log "udc=$UDC adb=$ADB rootfs=$RS"
+$B mkdir $G
+echo 0x18d1 > $G/idVendor
+echo 0xd002 > $G/idProduct
+$B mkdir -p $G/strings/0x409 $G/configs/c.1/strings/0x409 $G/functions/ffs.adb
+echo fune > $G/strings/0x409/manufacturer
+echo "fune m500" > $G/strings/0x409/product
+echo m500init > $G/strings/0x409/serialnumber
+echo adb > $G/configs/c.1/strings/0x409/configuration
+if [ $ADB = 1 ] && [ -n "$UDC" ]; then
+  $B ln -s $G/functions/ffs.adb $G/configs/c.1/ffs.adb
+  $B mount -t functionfs adb /dev/usb-ffs/adb
+  /m500w/adbd < /dev/null > /dev/null 2>&1 &
+  $B sleep 1
+  echo $UDC > $G/UDC
+  log "bound $UDC"
+fi
+if [ $RS = 1 ]; then
+  $B mkdir -p $UD/rootfs/dev $UD/rootfs/proc $UD/rootfs/sys $UD/rootfs/data/funeos
+  $B mount --bind /dev $UD/rootfs/dev
+  $B mount --bind /proc $UD/rootfs/proc
+  $B mount --bind /sys $UD/rootfs/sys
+  $B mount --bind $UD/funeos $UD/rootfs/data/funeos
+  $B chroot $UD/rootfs /start < /dev/null > $UD/rootfs.log 2>&1 &
+  log "rootfs start $!"
+fi
+while true; do
+  nodes
+  $B sleep 5
+done

@@ -1,0 +1,36 @@
+set -eu
+: "${KDIR:?KDIR is the dir holding stk/ramdisk}"
+: "${BUSYBOX:?BUSYBOX is the static busybox with mke2fs, blkid, tar, gzip, reboot}"
+: "${ADBD:?ADBD is the project adbd for aarch64}"
+: "${RB:?RB is the reboot helper}"
+: "${FLASH:?FLASH is the funeos-m500-flash binary}"
+: "${MODDIR:?MODDIR holds the .ko files named in modules.list}"
+: "${OUT:?OUT is the image output dir}"
+HERE=$(cd "$(dirname "$0")" && pwd)
+T=${TMPDIR:-/tmp}/m500rel
+rm -rf "${T:?}"
+mkdir -p $T $OUT
+bash --posix -n $HERE/rel.sh && echo syntax-ok
+set --
+while read -r M A; do
+    [ -n "$M" ] || continue
+    set -- "$@" "755:m500w/mods/$M=$MODDIR/$M"
+done < $HERE/modules.list
+if [ -n "${EXTRA:-}" ]; then
+    while read -r L; do
+        [ -n "$L" ] || continue
+        set -- "$@" "$L"
+    done < "$EXTRA"
+fi
+lz4 -dc $KDIR/stk/ramdisk > $T/stock.cpio
+python3 -I $HERE/mkcpio6.py $T/stock.cpio $T/rel.cpio $HERE/rel.sh \
+    755:m500w/busybox=$BUSYBOX 755:m500w/adbd=$ADBD 755:m500w/rb=$RB \
+    755:usr/libexec/funeos-m500-flash=$FLASH \
+    644:m500w/modules.list=$HERE/modules.list 644:m500w/mounts.list=$HERE/mounts.list "$@" | tail -n 40
+lz4 -l -9 -c $T/rel.cpio > $T/rel.cpio.lz4
+mkbootimg --header_version 4 --ramdisk $T/rel.cpio.lz4 --os_version 13.0.0 --os_patch_level 2024-12 -o $OUT/init_boot_m500rel.img
+ls -la $OUT/init_boot_m500rel.img
+[ "$(stat -c %s $OUT/init_boot_m500rel.img)" -le 8388608 ] || { echo "init_boot over 8 MiB" >&2; exit 1; }
+md5sum $OUT/init_boot_m500rel.img | cut -c1-32
+unpack_bootimg --boot_img $OUT/init_boot_m500rel.img --out $T/ub > /dev/null
+lz4 -dc $T/ub/ramdisk | cpio -i --to-stdout init 2> /dev/null | cmp - $HERE/rel.sh && echo init-is-rel

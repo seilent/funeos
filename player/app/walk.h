@@ -592,6 +592,21 @@ struct Walk {
         return 0;
     }
 
+    std::string geometry(int row)
+    {
+        fx x, y = 0, top = 0, bottom = 0, pitch = 0, room0 = 0, room1 = 0;
+        bool whole = app.walk_point(T::Row, row, x, y);
+        app.walk_point(T::Top, 0, x, top);
+        app.walk_point(T::Bottom, 0, x, bottom);
+        app.walk_point(T::Pitch, 0, x, pitch);
+        app.walk_point(T::Room, 0, x, room0);
+        app.walk_point(T::Room, 1, x, room1);
+        char s[160];
+        snprintf(s, sizeof s, " (index %d, row y %d, whole %d, top %d, bottom %d, pitch %d, room %d %d)", row, std_px(y),
+                 whole ? 1 : 0, std_px(top), std_px(bottom), std_px(pitch), std_px(room0), std_px(room1));
+        return s;
+    }
+
     bool reach(int64_t now, fx y)
     {
         fx x, top, bottom;
@@ -704,7 +719,7 @@ struct Walk {
         if (until < 0)
             until = now + kReachMs;
         if (now >= until || !reach(now, y))
-            stop(now, "entry not reached");
+            stop(now, "entry not reached" + geometry(row));
     }
 
     void scroll(int64_t now, const Line& l)

@@ -18,6 +18,12 @@ uint32_t chunks_for(int64_t lo, int64_t limit)
     return limit > lo ? (uint32_t)((limit - lo + kRemoteChunk - 1) / kRemoteChunk) : 0;
 }
 
+int64_t trim_to(int64_t read_hi)
+{
+    int64_t keep = read_hi - (int64_t)kRemoteChunk;
+    return keep > 0 ? keep - keep % kRemoteChunk : 0;
+}
+
 uint8_t* chunk_new() { return fa::chunk_pool().take(fa::ChunkOwner::Svc); }
 
 bool format_of(uint8_t f, fa::Container& c)
@@ -154,8 +160,7 @@ void RemoteRing::change_locked(uint32_t g)
 
 void RemoteRing::trim_locked()
 {
-    int64_t keep = read_hi - (int64_t)kRemoteChunk;
-    int64_t to = keep > 0 ? keep - keep % kRemoteChunk : 0;
+    int64_t to = trim_to(read_hi);
     bool moved_lo = false;
     while (lo < to && !chunks.empty()) {
         chunk_free(chunks.front());
@@ -324,6 +329,17 @@ bool RemoteSource::failed() const
 {
     std::lock_guard<std::mutex> g(ring_->mu);
     return ring_->failed;
+}
+
+bool RemoteSource::window_readable(uint64_t lo, uint64_t hi) const
+{
+    std::lock_guard<std::mutex> g(ring_->mu);
+    const RemoteRing& r = *ring_;
+    if (r.failed || r.moved || r.changed || r.timed || (r.size < 0 && !r.ended))
+        return false;
+    if (r.lo > (int64_t)lo || trim_to(std::max(r.read_hi, (int64_t)hi)) > (int64_t)lo)
+        return false;
+    return (int64_t)hi <= r.hi || waiter();
 }
 
 bool RemoteSource::container_ok(fa::Container c) const

@@ -87,11 +87,15 @@ static int64_t past_id3(Source* src, uint8_t (&after)[10], bool search, int64_t*
     if (!search || last < 0 || !memcmp(after, "fLaC", 4) || !memcmp(after, "wvpk", 4) ||
         !memcmp(after, "MAC ", 4) || is_mp3_sync(after))
         return at;
+    uint64_t size = uint64_t(std::max<int64_t>(0, src->size()));
+    StreamSource* ss = dynamic_cast<StreamSource*>(src);
+    fd::FlacWindow w = fd::flac_window(size, uint64_t(last) + 10, uint64_t(at));
+    if (ss && (cut || !ss->window_readable(w.lo, w.hi)))
+        return at;
     auto get = [src](uint64_t off, void* dst, size_t n) {
         return src->pread(dst, int64_t(n), int64_t(off)) == int64_t(n);
     };
-    int64_t to = int64_t(fd::flac_start(get, uint64_t(std::max<int64_t>(0, src->size())), uint64_t(last) + 10,
-                                        uint64_t(at)));
+    int64_t to = int64_t(fd::flac_start(get, size, uint64_t(last) + 10, uint64_t(at)));
     uint8_t f[10];
     if (to != at && src->pread(f, sizeof f, to) == int64_t(sizeof f)) {
         memcpy(after, f, sizeof after);
@@ -167,7 +171,7 @@ static std::unique_ptr<Decoder> make_format(Source* src, std::string& err, bool 
     memcpy(after, h, sizeof after);
     StreamSource* ss = dynamic_cast<StreamSource*>(src);
     int64_t mp3_at = 0;
-    int64_t at = past_id3(src, after, !ss, &mp3_at);
+    int64_t at = past_id3(src, after, true, &mp3_at);
     Container c = Container::Flac;
     if (!memcmp(h, "MAC ", 4) || !memcmp(after, "MAC ", 4)) {
         d = make_ape();

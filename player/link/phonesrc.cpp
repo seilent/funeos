@@ -1399,6 +1399,21 @@ bool LinkSource::failed() const
     return seg_->failed;
 }
 
+bool LinkSource::window_readable(uint64_t lo, uint64_t hi) const
+{
+    std::lock_guard<std::mutex> g(seg_->mu);
+    const PhoneSeg& s = *seg_;
+    int64_t a = (int64_t)lo, b = (int64_t)hi;
+    if (s.failed || (s.closed && s.sources == 0))
+        return false;
+    if (s.side && a >= s.side_lo && b <= s.side_top)
+        return b <= s.side_hi() || waiter();
+    if (!claim_ || a < s.lo || a >= s.hi)
+        return false;
+    int64_t c = s.lo + (a - s.lo) / kPhoneChunkBytes * kPhoneChunkBytes;
+    return c + 2 * kPhoneChunkBytes > std::max(s.read_hi, b) && (b <= s.hi || waiter());
+}
+
 PhoneSegStat LinkSource::seg_stat() const
 {
     for (const PhoneSegStat& t : hub_->seg_stats())

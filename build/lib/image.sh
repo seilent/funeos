@@ -73,13 +73,19 @@ if [[ $kind == stock ]]; then
     read -r -a fallnames <<< "$(conf fallback)"
 elif [[ $kind == stage ]]; then
     need dirs fonts system_fonts fallback
-    [[ $fs == squashfs || ($fs == ext4 && $comp == none && $block == 4096) ]] ||
-        die "$recipe fs is not squashfs or ext4 none 4096"
+    [[ $fs == squashfs || ($fs == ext4 && $comp == none && $block == 4096) || ($fs == cpio && -z $comp) ]] ||
+        die "$recipe fs is not squashfs, ext4 none 4096 or cpio"
     [[ -z $fill || ($fs == ext4 && $fill == fill) ]] || die "$recipe fs ends in $fill, want fill on an ext4 line or nothing"
     if [[ $fs == ext4 ]]; then
         need ext4_features
         read -r -a ext4feat <<< "$(conf ext4_features)"
     fi
+    rdcomp=$(conf ramdisk)
+    rdcomp=${rdcomp:-gzip}
+    [[ $rdcomp == gzip || $rdcomp == lzma ]] || die "$recipe ramdisk is $rdcomp, want gzip or lzma"
+    rdmax=$(conf ramdisk_max)
+    [[ -z $rdmax || $rdmax =~ ^[1-9][0-9]*$ ]] || die "$recipe ramdisk_max is $rdmax, want a byte count"
+    [[ $fs != cpio || -n $rdmax ]] || die "$recipe fs cpio with no ramdisk_max"
     read -r -a dirs <<< "$(conf dirs)"
     read -r -a rd_dirs <<< "$(conf ramdisk_dirs)"
     read -r -a fontnames <<< "$(conf fonts)"
@@ -1376,6 +1382,11 @@ stage_rootfs() {
         awk -v p="$d" '$1 == p {f = 1} END {exit !f}' "$manifest" || echo "$d d 755 build" >> "$manifest"
     done
     find "$stage" -exec touch -h -d "@$epoch" {} +
+    if [[ $fs == cpio ]]; then
+        echo "fw-$b: stage $(du -s -B 1 "$stage" | cut -f1) bytes, $(wc -l < "$manifest") entries, the root" \
+            "${rdir#"$repo"/}/fw.sh pack puts in the boot ramdisk"
+        return 0
+    fi
     rm -f "$dir/system.new"
     if [[ $fs == ext4 ]]; then
         n=$(($(du -s -B 4096 "$stage" | cut -f1) * 4096))
@@ -1474,7 +1485,7 @@ syntax() {
 }
 
 stage_verify() {
-    local bad f n blocks bsz uuid tops pre=squashfs-root extra rc
+    local bad f n blocks bsz uuid tops pre=squashfs-root extra rc lab=system.img mach=
     t=$dir/verify
     hook_kernel check
     stage_inputs
@@ -1506,6 +1517,13 @@ stage_verify() {
             die "debugfs rdump of system.img failed"
         [[ -z $(grep -v '^debugfs ' "$t/rdump.err") ]] || die "debugfs rdump of system.img: $(grep -v '^debugfs ' "$t/rdump.err" | head -3)"
         pre=.
+    elif [[ $fs == cpio ]]; then
+        lab="the boot ramdisk"
+        [[ $arch != a32 ]] || mach=40
+        python3 "$repo/build/lib/cpio.py" check "$dir/$b.files" "$out/boot.img" "$epoch" ${mach:+"$mach"} root ||
+            die "the boot.img ramdisk differs from what BOARD=$b ${rdir#"$repo"/}/fw.sh rootfs built"
+        python3 "$repo/build/lib/cpio.py" unpack "$out/boot.img" "$t/rn" || die "cpio.py unpack of the boot.img ramdisk failed"
+        bad=
     else
         sb() { od -An -tu4 -j"$2" -N4 "$1" | tr -d ' '; }
         [[ $(head -c 4 "$out/system.img") == hsqs ]] || die "system.img is not squashfs"
@@ -1517,7 +1535,7 @@ stage_verify() {
         unsquashfs -lln "$out/system.img" | awk '$NF ~ /^squashfs-root/ || $6 ~ /^squashfs-root/' > "$t/list"
     fi
     grep -qaF 'relayed packet, ignoring' "$t/rn/bin/busybox" || die "bin/busybox has no relay drop"
-    bad=$(
+    [[ $fs == cpio ]] || bad=$(
         python3 - "$t/list" "$dir/$b.files" "$t/rn" "$pre" <<'EOF'
 import hashlib, os, stat, sys
 listing, manifest, root, pre = sys.argv[1:5]
@@ -1569,21 +1587,22 @@ for p in sorted(set(want) - seen):
 EOF
     )
     [[ -z $bad ]] || { echo "$bad" | head -20 >&2; die "image differs from what BOARD=$b ${rdir#"$repo"/}/fw.sh rootfs built"; }
-    echo "fw-$b: system.img holds exactly the $(wc -l < "$dir/$b.files") built entries, owner 0:0, modes and contents as built, no setuid or setgid"
-    hooks_check "$t/rn/usr/bin/funeos" "usr/bin/funeos in system.img"
-    devctl_check "$t/rn/usr/bin/funeos" "usr/bin/funeos in system.img" "$(cat "$o/devctl")"
+    [[ $fs == cpio ]] ||
+        echo "fw-$b: system.img holds exactly the $(wc -l < "$dir/$b.files") built entries, owner 0:0, modes and contents as built, no setuid or setgid"
+    hooks_check "$t/rn/usr/bin/funeos" "usr/bin/funeos in $lab"
+    devctl_check "$t/rn/usr/bin/funeos" "usr/bin/funeos in $lab" "$(cat "$o/devctl")"
     fall_check "$t/rn/usr/resource/fonts"
     echo "fw-$b: usr/resource/fonts ${fallnames[*]%%:*}, sha256 as the player/build.sh pins"
-    player_faces "$t/rn" system.img
+    player_faces "$t/rn" "$lab"
     font_check "$t/rn" "the image"
     awk -F: '$2 !~ /^[*!]/ {f = 1} END {exit f}' "$t/rn/etc/shadow" || die "/etc/shadow leaves a password unlocked"
     awk -F: '$2 != "x" {f = 1} END {exit f}' "$t/rn/etc/passwd" || die "/etc/passwd holds a password field other than x"
     bad=$(find "$t/rn" \( -iname '*mtd0w*' -o -iname '*mtd0*.sh' \) -printf '/%P\n')
-    [[ -z $bad ]] || die "the mtd0 write helper in system.img: ${bad//$'\n'/ }"
+    [[ -z $bad ]] || die "the mtd0 write helper in $lab: ${bad//$'\n'/ }"
     rc=0
     bad=$(grep -rlaF -D skip -e funeos-mtd0-writer "$t/rn") || rc=$?
     bad=${bad//"$t/rn"/}
-    ((rc != 0)) || die "the mtd0 write helper's marker in system.img: ${bad//$'\n'/ }"
+    ((rc != 0)) || die "the mtd0 write helper's marker in $lab: ${bad//$'\n'/ }"
     ((rc == 1)) || die "the mtd0 write helper's marker search failed"
     [[ $(cat "$t/rn/etc/funeos/board") == "$b" ]] || die "etc/funeos/board is not $b"
     cmp -s "$t/rn/etc/funeos/formats" "$o/formats" || die "etc/funeos/formats differs from the player build"
@@ -1632,10 +1651,10 @@ EOF
         Datafw)
             cmp -s "$t/rn/usr/libexec/funeos-datafw" "$repo/build/rootfs/usr/libexec/funeos-datafw" &&
                 cmp -s "$t/rn/etc/funeos/datatable" "$o/datatable" && [[ -f $t/rn/usr/libexec/funeos-bounded.sh ]] ||
-                die "kLogCopy Datafw, and system.img lacks funeos-datafw, funeos-bounded.sh or the datatable"
+                die "kLogCopy Datafw, and $lab lacks funeos-datafw, funeos-bounded.sh or the datatable"
             ;;
         Cardfw)
-            [[ -f $t/rn/usr/libexec/funeos-cardfw ]] || die "kLogCopy Cardfw, and system.img has no funeos-cardfw"
+            [[ -f $t/rn/usr/libexec/funeos-cardfw ]] || die "kLogCopy Cardfw, and $lab has no funeos-cardfw"
             ;;
         None) ;;
         *) die "no kLogCopy in the $b board facts" ;;
@@ -1710,7 +1729,8 @@ EOF
 cmd_imglist() {
     local p
     if [[ $kind == stage ]]; then
-        set -- "$out/system.img" $(hook_kernel imglist) $(hook_pack imglist) "$dir/$b.files"
+        set -- $(hook_kernel imglist) $(hook_pack imglist) "$dir/$b.files"
+        [[ $fs == cpio ]] || set -- "$out/system.img" "$@"
     else
         set -- "$out" "$dir/verify/$b.list" "$dir/verify/$b.sha" "$dir/verify/xImage" "$dir/kgen/etc/funeos-kernel"
     fi

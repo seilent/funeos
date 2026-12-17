@@ -660,6 +660,7 @@ struct Walk {
                              : app.top() == PageId::Album    ? app.album_page().pane().model()
                              : app.top() == PageId::List     ? app.list_page().pane().model()
                              : app.top() == PageId::AlbumCol ? app.albcol_page().pane().model()
+                             : app.top() == PageId::Stream   ? app.stream_page().pane().model()
                                                              : nullptr;
         col = 0;
         row = list_find(m, [&](const Row& r, const std::string&) {

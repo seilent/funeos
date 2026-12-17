@@ -745,28 +745,20 @@ EOF
     onstage mkstage || die "cannot make the site stage dir of $p"
 }
 public() {
-    local v=$1 k=$2 out tag want r b rec e=$run/public
+    local v=$1 k=$2 tag want r b rec
     local -a refs=()
     while read -r b _; do
         refs+=("refs/board/$b/$v")
     done < <(if [[ $k == "$kept"/player/* ]]; then players_of "$k"; else boards_of "$k"; fi)
-    rm -rf "${e:?}"
-    mkdir "$e"
-    out=$(cd "$e" && env -u GIT_ASKPASS -u SSH_ASKPASS -u NETRC -u GIT_CONFIG_COUNT -u GIT_CONFIG_PARAMETERS -u GIT_DIR \
-        -u GIT_WORK_TREE -u GIT_CONFIG_SYSTEM HOME="$e" \
-        XDG_CONFIG_HOME="$e" GIT_CEILING_DIRECTORIES="$run" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null \
-        GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c credential.https://github.com.helper= -c core.askPass= \
-        -c protocol.allow=never -c protocol.https.allow=always ls-remote https://github.com/seilent/funeos \
-        "refs/tags/$v^{}" "${refs[@]}" 2> "$run/lsremote.err") ||
-        die "ls-remote of github.com/seilent/funeos with no credential helper and no prompt failed (private or offline): $(tail -n 1 "$run/lsremote.err")"
-    tag=$(awk -v n="refs/tags/$v^{}" '$2 == n {print $1}' <<< "$out")
+    kind_remote "$run" "refs/tags/$v^{}" "${refs[@]}" || die "$kr_err"
+    tag=$(awk -v n="refs/tags/$v^{}" '$2 == n {print $1}' <<< "$kr_out")
     [[ -n $tag ]] || die "github.com/seilent/funeos has no public tag $v"
     while read -r b _; do
         rec=$k/rec/sums-$b.txt
         [[ $k != "$kept"/player/* ]] || rec=$k/rec/sums-$b-player.txt
         r=$(awk '$1 == "rev" {print $2}' "$rec")
-        want=$(awk -v n="refs/board/$b/$v" '$2 == n {print $1}' <<< "$out")
-        [[ -n $want ]] || want=$tag
+        want=$(kind_public_rev "$kr_out" "$b" "$v")
+        want=${want%% *}
         [[ $r == "$want" ]] || die "$rec names rev ${r:-none}, the public commit of $b $v is $want"
     done < <(if [[ $k == "$kept"/player/* ]]; then players_of "$k"; else boards_of "$k"; fi)
 }

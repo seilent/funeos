@@ -104,6 +104,14 @@ publish() {
         echo "fw-sign: $a/$kf_dir/$name.sig"
     fi
 }
+lastline() {
+    [[ -n $last ]] || return 0
+    ltag=$(awk '{print $1}' <<< "$last")
+    lseq=$(awk '{print $3}' <<< "$last")
+    [[ $lseq =~ ^[0-9]+$ && $("$repo/build/sign/fwseq.sh" "$ltag") == "$lseq" &&
+        $ltag =~ ^v(0|[1-9][0-9]{0,3})\. ]] || die "bad $board line in $ledger"
+    lx=${BASH_REMATCH[1]}
+}
 ledger_open "6 8"
 kept=$(awk '$1 == "kept" && NF == 2 {print $2}' "$HOME/.config/funeos/site.conf" 2> /dev/null) || kept=
 kind_prev "$a/$board_image/image.conf" "$board" "$tag" "$seq" "$name" "$ledger" "$kept" "$fwsig"
@@ -128,18 +136,33 @@ if [[ -f $ledger ]]; then
     fi
     [[ -z $resign || -z $line || ! -f $held/$name.sig || $(sha "$held/$name.sig") != "$(awk '{print $5}' <<< "$line")" ]] ||
         die "$held holds the $tag $board signing $ledger ends with: run again without FUNEOS_SIGN_RESIGN to finish it"
-    last=$(awk -v b="$board" '$2 == b' "$ledger" | tail -n 1)
-    [[ -z $resign || (-n $line && $line == "$last" && $(awk '{print $5}' <<< "$line") == "$resign") ]] ||
-        die "FUNEOS_SIGN_RESIGN $resign is not the .sig sha256 of the last $board signing in $ledger, a $tag one"
+    bl=$(awk -v b="$board" '$2 == b && ($3 !~ /^[1-9][0-9]*$/ || $1 !~ /^v[0-9]+\.[0-9]+\.[0-9]+(\.[0-9]+)?$/) {
+        print; exit}' "$ledger") || die "cannot read $ledger"
+    [[ -z $bl ]] || die "bad $board line in $ledger: $bl"
+    last=$(awk -v b="$board" '$2 == b && $3 + 0 >= m {m = $3 + 0; l = $0} END {print l}' "$ledger") ||
+        die "cannot read $ledger"
+    [[ -z $resign || (-n $line && $(awk '{print $5}' <<< "$line") == "$resign") ]] ||
+        die "FUNEOS_SIGN_RESIGN $resign is not the .sig sha256 of the newest $tag $board signing in $ledger"
+    lw=signed
+    lastline
+    if [[ -n $resign ]] || { [[ -n $last ]] && ((seq <= lseq)); }; then
+        bs=$(awk -v b="$board" '$2 == b {print $1}' "$ledger" | LC_ALL=C sort -u) || die "cannot read $ledger"
+        bt=()
+        [[ -z $bs ]] || mapfile -t bt <<< "$bs"
+        kind_published "$board" "$gitdir" "$tag" "${bt[@]}"
+        [[ $kr_pub != *" $tag "* ]] ||
+            die "github.com/seilent/funeos carries $tag for $board: a published version is never signed again" \
+                "or out of order"
+        last=$(awk -v b="$board" -v p="$kr_pub" '$2 == b && index(p, " " $1 " ") && $3 + 0 >= m {m = $3 + 0; l = $0}
+            END {print l}' "$ledger") || die "cannot read $ledger"
+        lw=published
+        lastline
+    fi
     if [[ -n $last ]]; then
-        ltag=$(awk '{print $1}' <<< "$last")
-        lseq=$(awk '{print $3}' <<< "$last")
-        [[ $lseq =~ ^[0-9]+$ && $("$repo/build/sign/fwseq.sh" "$ltag") == "$lseq" &&
-            $ltag =~ ^v(0|[1-9][0-9]{0,3})\. ]] || die "bad $board line in $ledger"
-        lx=${BASH_REMATCH[1]} x=${tag%%.*}
-        ((seq > lseq)) || [[ -n $resign && $seq == "$lseq" ]] || die "seq $seq is not above the last signed $board seq $lseq"
+        x=${tag%%.*}
+        ((seq > lseq)) || die "seq $seq is not above the highest $lw $board seq $lseq"
         ((${x#v} <= lx + 1)) ||
-            die "$tag jumps more than one major above the last signed $board tag $ltag"
+            die "$tag jumps more than one major above the highest $lw $board tag $ltag"
     fi
     ledger_newest 4 6
 fi

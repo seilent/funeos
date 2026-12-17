@@ -111,13 +111,12 @@ Page gate_page(Gate g, const Journal& j, const std::string& want)
 {
     if (restoring(want))
         return Page::Restoring;
+    bool entry =
+        g == Gate::A30Entry || g == Gate::Driver || g == Gate::Udev || g == Gate::Busy || g == Gate::OtherBoard;
     if (want == "logs")
-        return g == Gate::A30Entry ? Page::Download : g == Gate::Allow ? Page::Prepare : Page::Connect;
-    if (a30_run(j, want)) {
-        bool entry = g == Gate::A30Entry || g == Gate::Driver || g == Gate::Udev || g == Gate::Busy ||
-                     g == Gate::OtherBoard;
+        return entry ? Page::Download : g == Gate::Allow ? Page::Prepare : Page::Connect;
+    if (a30_run(j, want))
         return entry && !a30_bound(j) ? Page::Download : a30_page(j, want);
-    }
     if (dx160_run(j, want))
         return g == Gate::Allow ? Page::Prepare : dx160_page(j, want);
     switch (g) {

@@ -66,7 +66,7 @@ public:
     virtual void refuse() const {}
     virtual bool side_reads() const { return false; }
     virtual std::shared_ptr<StreamSource> side_reader() { return nullptr; }
-    virtual bool window_readable(uint64_t, uint64_t) const { return false; }
+    virtual bool window_readable(uint64_t&, uint64_t, uint64_t) const { return false; }
 
     Ready ready(int64_t n) { return ready_at(pos_, n); }
     void set_waiter(StreamWaiter* w) { waiter_ = w; }

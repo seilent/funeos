@@ -331,14 +331,16 @@ bool RemoteSource::failed() const
     return ring_->failed;
 }
 
-bool RemoteSource::window_readable(uint64_t lo, uint64_t hi) const
+bool RemoteSource::window_readable(uint64_t& lo, uint64_t at, uint64_t hi) const
 {
     std::lock_guard<std::mutex> g(ring_->mu);
     const RemoteRing& r = *ring_;
     if (r.failed || r.moved || r.changed || r.timed || (r.size < 0 && !r.ended))
         return false;
-    if (r.lo > (int64_t)lo || trim_to(std::max(r.read_hi, (int64_t)hi)) > (int64_t)lo)
+    int64_t from = std::max((int64_t)lo, trim_to(std::max(r.read_hi, (int64_t)hi)));
+    if (r.lo > from || from > (int64_t)at)
         return false;
+    lo = (uint64_t)from;
     return (int64_t)hi <= r.hi || waiter();
 }
 

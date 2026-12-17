@@ -96,7 +96,7 @@ public:
     uint32_t declared_rate() const override;
     bool budgeted() const override { return true; }
     bool failed() const override;
-    bool window_readable(uint64_t lo, uint64_t hi) const override;
+    bool window_readable(uint64_t& lo, uint64_t at, uint64_t hi) const override;
 
     uint32_t stream_id() const override { return ring_->id; }
     size_t fill_points() const;

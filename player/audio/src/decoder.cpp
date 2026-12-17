@@ -90,12 +90,12 @@ static int64_t past_id3(Source* src, uint8_t (&after)[10], bool search, int64_t*
     uint64_t size = uint64_t(std::max<int64_t>(0, src->size()));
     StreamSource* ss = dynamic_cast<StreamSource*>(src);
     fd::FlacWindow w = fd::flac_window(size, uint64_t(last) + 10, uint64_t(at));
-    if (ss && (cut || !ss->window_readable(w.lo, w.hi)))
+    if (ss && (cut || !ss->window_readable(w.lo, uint64_t(at), w.hi)))
         return at;
     auto get = [src](uint64_t off, void* dst, size_t n) {
         return src->pread(dst, int64_t(n), int64_t(off)) == int64_t(n);
     };
-    int64_t to = int64_t(fd::flac_start(get, size, uint64_t(last) + 10, uint64_t(at)));
+    int64_t to = int64_t(fd::flac_start(get, size, w.lo, uint64_t(at)));
     uint8_t f[10];
     if (to != at && src->pread(f, sizeof f, to) == int64_t(sizeof f)) {
         memcpy(after, f, sizeof after);
@@ -262,7 +262,7 @@ public:
     }
     bool open(Source*, std::string&) override { return true; }
     const std::string& error() const override { return err_.empty() && in_ ? in_->error() : err_; }
-    bool route(bool pipe) override { return !in_ || in_->route(pipe); }
+    bool route(bool pipe, PipeCodec codec) override { return !in_ || in_->route(pipe, codec); }
     void fade_out() override
     {
         if (in_)

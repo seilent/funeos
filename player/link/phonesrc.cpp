@@ -47,6 +47,12 @@ bool advertised(fa::Container c)
     return false;
 }
 
+int64_t trim_to(int64_t lo, int64_t read_hi)
+{
+    int64_t over = read_hi - 2 * kPhoneChunkBytes - lo;
+    return over < 0 ? lo : lo + (over / kPhoneChunkBytes + 1) * kPhoneChunkBytes;
+}
+
 }
 
 PhoneMarks phone_marks(uint32_t cap_chunks, int64_t byte_rate, const PhoneMarks& want)
@@ -590,7 +596,7 @@ void PhoneHub::move_locked(PhoneSeg& s, int64_t to)
 
 void PhoneHub::trim_locked(PhoneSeg& s)
 {
-    while (s.chunks.size() > 1 && s.lo + 2 * kPhoneChunkBytes <= s.read_hi && s.lo + kPhoneChunkBytes <= s.hi) {
+    while (s.chunks.size() > 1 && s.lo < trim_to(s.lo, s.read_hi) && s.lo + kPhoneChunkBytes <= s.hi) {
         pool_.give(fa::ChunkOwner::Phone, s.chunks.front().p);
         pool_.release(fa::ChunkOwner::Phone, 1);
         s.chunks.pop_front();
@@ -1399,7 +1405,7 @@ bool LinkSource::failed() const
     return seg_->failed;
 }
 
-bool LinkSource::window_readable(uint64_t lo, uint64_t hi) const
+bool LinkSource::window_readable(uint64_t& lo, uint64_t at, uint64_t hi) const
 {
     std::lock_guard<std::mutex> g(seg_->mu);
     const PhoneSeg& s = *seg_;
@@ -1408,10 +1414,11 @@ bool LinkSource::window_readable(uint64_t lo, uint64_t hi) const
         return false;
     if (s.side && a >= s.side_lo && b <= s.side_top)
         return b <= s.side_hi() || waiter();
-    if (!claim_ || a < s.lo || a >= s.hi)
+    a = std::max(a, trim_to(s.lo, std::max(s.read_hi, b)));
+    if (!claim_ || a >= s.hi || a > (int64_t)at)
         return false;
-    int64_t c = s.lo + (a - s.lo) / kPhoneChunkBytes * kPhoneChunkBytes;
-    return c + 2 * kPhoneChunkBytes > std::max(s.read_hi, b) && (b <= s.hi || waiter());
+    lo = (uint64_t)a;
+    return b <= s.hi || waiter();
 }
 
 PhoneSegStat LinkSource::seg_stat() const

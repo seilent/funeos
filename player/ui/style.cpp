@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <iterator>
 
+#include "../core/gesture.h"
+#include "../core/log.h"
 #include "../core/memledger.h"
 #include "../gfx/glyph.h"
 #include "../gfx/wrap.h"
@@ -50,8 +52,17 @@ constexpr const char* kWordBooks = "Audiobooks";
 constexpr const char* kMusicRows[] = {kWordAlbums, kWordArtists, kWordSongs, kWordGenres, kWordFolders};
 constexpr Screen kMusicScreens[] = {Screen::Albums, Screen::Artists, Screen::Songs, Screen::Genres, Screen::Folders};
 static_assert(std::size(kMusicRows) == std::size(kMusicScreens), "a Music row for each list it opens");
+constexpr Screen kHomeScreens[] = {Screen::Music, Screen::Playlists, Screen::Audiobooks};
+constexpr PageId kSharedPages[] = {PageId::Bt, PageId::CompanionPair, PageId::Wifi, PageId::SvcLogin, PageId::UsbDac,
+                                   PageId::Web, PageId::Settings, PageId::Service, PageId::SvcArtist, PageId::SvcAlbum};
 
 uint32_t folder_of(const Folders& f, uint32_t item) { return item < f.count() ? item : 0; }
+
+uint32_t list_album(const Snapshot& s, const Playlist& p)
+{
+    uint32_t t = p.tracks.empty() ? kNone : p.tracks[0];
+    return t < s.tracks() && s.track(t).album < s.albums() ? s.track(t).album : kNone;
+}
 
 int entries(const Lib& l, Screen screen, uint32_t item)
 {
@@ -81,6 +92,10 @@ int entries(const Lib& l, Screen screen, uint32_t item)
         return (int)(s->albums() - s->music_albums());
     case Screen::Album:
         return item < s->albums() ? (int)s->album(item).count : 0;
+    case Screen::GenreAlbums:
+        return l.genres && item < l.genres->rows.size() ? (int)l.genres->albums[item].size() : 0;
+    case Screen::Playlist:
+        return l.lists && item < l.lists->lists.size() ? (int)l.lists->lists[item].tracks.size() : 0;
     default:
         return 0;
     }
@@ -103,6 +118,11 @@ bool same_lines(const Now& a, const Now& b)
            a.dur_ms == b.dur_ms;
 }
 
+bool same_card(const Card& a, const Card& b)
+{
+    return a.picture == b.picture && a.text == b.text && a.subtext == b.subtext;
+}
+
 Rect extent_rect(uint16_t id)
 {
     return id == kStyText2 ? Rect{0, 0, kText2W, kText2H}
@@ -123,81 +143,122 @@ Style::~Style()
 void Style::choose(UiStyle s, ColorScheme c)
 {
     style_ = s;
-    scheme_ = c;
-    roles_ = &roles(c);
-    if (!on())
+    stack_.assign(1, Entry{});
+    shown_ = Keys{};
+    down_ = false;
+    if (!on()) {
+        scheme_ = c;
+        roles_ = &roles(c);
+        if (art_.pix.empty())
+            return;
+        art_ = Buffer(0, 0);
+        mark_ = Buffer(0, 0);
+        for (Cell& cl : cells_)
+            cl = Cell{};
+        if constexpr (board::kMem.ledger)
+            mem::set(this, mem::Class::Style, 0, 0);
         return;
+    }
     if (art_.pix.empty()) {
         art_ = Buffer(kArtW, kArtH);
         mark_ = Buffer(kMarkW, kMarkH);
-        art_gen_ = 1;
-        for (Cell& cl : cells_)
-            cl.owed = true;
-        art_owed_ = true;
+        art_gen_++;
         write_marks();
         if constexpr (board::kMem.ledger) {
             size_t n = (art_.pix.size() + mark_.pix.size()) * sizeof(Pix);
             mem::set(this, mem::Class::Style, n, n);
         }
     }
-    stack_.assign(1, Entry{});
+    set_scheme(c);
+}
+
+void Style::set_scheme(ColorScheme c)
+{
+    scheme_ = c;
+    roles_ = &roles(c);
+    for (Cell& cl : cells_)
+        cl.owed = true;
+    art_owed_ = true;
     for (uint16_t id = kStyP0; id <= kStyText2; id++)
         if (pl_of(id) >= 0)
             bump(pl_[pl_of(id)], extent_rect(id));
-    shown_ = Keys{};
-    due_ = true;
 }
 
 void Style::prepare(int64_t now)
 {
     if (!on())
         return;
-    bool moved = false;
     Pl& page = pl_[p_front_];
     Pl& rows = pl_[pl_of((uint16_t)(kStyL0 + l_front_))];
     Pl& hero = pl_[pl_of(kStyText2)];
     Pl& np = pl_[pl_of(kStyT)];
+    if (!same_lib(found_, lib_)) {
+        found_ = lib_;
+        refind();
+    }
     const Entry& e = stack_.back();
-    bool listed = shown_.screen != (int)e.screen || shown_.item != e.item || !same_lib(shown_.lib, lib_);
+    bool hold = e.screen == Screen::Playlist && !lib_.lists && shown_.screen == (int)e.screen && shown_.item == e.item;
+    Lib held;
+    if (hold) {
+        held = lib_;
+        held.lists = shown_.lib.lists;
+    }
+    const Lib& lib = hold ? held : lib_;
+    bool listed = shown_.screen != (int)e.screen || shown_.item != e.item || !same_lib(shown_.lib, lib);
     if (listed) {
         shown_.screen = (int)e.screen;
         shown_.item = e.item;
-        shown_.lib = lib_;
+        shown_.lib = lib;
+        artist_albums_.clear();
+        if (e.screen == Screen::ArtistAlbums && lib_.snap && artist_row(*lib_.snap, lib_.artists.get(), e.item))
+            artist_albums_ = artist_albums(*lib_.snap, lib_.artists.get(), e.item);
         track_x_ = track_title_x();
         bump(page, kScreen);
         bump(rows, kScreen);
-        moved = true;
     }
     uint32_t track = now_.valid ? now_.track : kNone, album = now_.valid ? now_.album : kNone;
     if (track != shown_.track) {
         shown_.track = track;
         bump(rows, kScreen);
-        moved = true;
     }
     if (listed || album != shown_.album) {
         shown_.album = album;
+        int was = rings_;
+        Rect box = ring_box_;
         ring_find();
-        moved = true;
+        if (rings_ != was || (rings_ && !same_rect(ring_box_, box)))
+            seq_++;
     }
     if (!same_status(shown_.status, status_)) {
         shown_.status = status_;
         bump(page, {0, 0, px_of(tok::rail_x0), px_of(tok::rail_statusH)});
-        moved = true;
     }
     if (shown_.home.music != home_.music || (shown_.home.recent[0] != kNone) != (home_.recent[0] != kNone))
         bump(page, kScreen);
-    if (!std::equal(home_.recent, home_.recent + kRecentCells, shown_.home.recent) ||
-        shown_.home.music != home_.music) {
-        shown_.home = home_;
-        moved = true;
-    }
+    shown_.home = home_;
     bool lines = !same_lines(shown_.now, now_);
-    if (lines || shown_.now.queue[0] != now_.queue[0] || shown_.now.queue[1] != now_.queue[1]) {
+    bool name = shown_.now.phone != now_.phone || shown_.now.phone_key != now_.phone_key ||
+                shown_.now.phone_name != now_.phone_name;
+    if (lines || name || shown_.now.queue[0] != now_.queue[0] || shown_.now.queue[1] != now_.queue[1]) {
         shown_.now = now_;
         if (lines)
             bump(hero, hero_slot(0));
+        if (name)
+            bump(rows, text_slot(0));
         bump(np, np_slot(0));
-        moved = true;
+    }
+    if (!same_card(shown_.card, card_)) {
+        if (shown_.card.picture != card_.picture) {
+            for (int i : {kCellNp, kCellHero})
+                if (cells_[i].card)
+                    cells_[i] = Cell{};
+            tiles_.cover_unfail();
+        }
+        shown_.card = card_;
+        if (!now_.valid) {
+            bump(hero, hero_slot(0));
+            bump(np, np_slot(0));
+        }
     }
     int64_t at = std::max<int64_t>(0, now_.pos_ms + (now_.playing ? now - now_.at : 0));
     if (now_.dur_ms > 0)
@@ -208,34 +269,82 @@ void Style::prepare(int64_t now)
         shown_.second = second;
         bump(hero, {s.x0, s.y0 + kTimesTop, s.x1, s.y1});
         bump(np, {t.x0, t.y0 + kNpTimesTop, t.x1, t.y1});
-        moved = true;
     }
     int span = e.screen == Screen::Np ? px_of(tok::rail_contentX1) - px_of(tok::rail_contentX0)
                                       : px_of(tok::rail_contentX1) - px_of(tok::rail_homeTextX);
     int fill = now_.valid && now_.dur_ms > 0 ? (int)((span * at + now_.dur_ms / 2) / now_.dur_ms) : 0;
-    if (fill != shown_.fill) {
-        shown_.fill = fill;
-        moved = true;
+    if (fill != shown_.fill || now_.playing != shown_.playing)
+        seq_++;
+    shown_.fill = fill;
+    shown_.playing = now_.playing;
+    bool card = !now_.valid && !card_.picture.empty();
+    if (now_.phone) {
+        want(kCellHero, kNone, false, now_.phone_key);
+    } else if (card && e.screen == Screen::Home) {
+        if (!cells_[kCellHero].card)
+            tiles_.cover_unfail();
+        want_card(kCellHero);
+    } else {
+        want(kCellHero, now_.valid ? now_.track : kNone, true);
     }
-    if (shown_.playing != now_.playing) {
-        shown_.playing = now_.playing;
-        moved = true;
+    if (e.screen == Screen::Np) {
+        uint32_t ids[kNpCells] = {now_.track, now_.next, now_.prev};
+        for (int i = 0; i < kNpCells; i++)
+            if (i == 0 && now_.phone)
+                want(kCellNp, kNone, false, now_.phone_key);
+            else if (i == 0 && card)
+                want_card(kCellNp);
+            else
+                want(kCellNp + i, now_.valid ? ids[i] : kNone, true);
     }
-    want(kCellHero, now_.valid ? now_.track : kNone, true);
-    if (e.screen == Screen::Np)
-        want(kCellNp, now_.valid ? now_.track : kNone, true);
     for (int i = 0; i < kRecentCells; i++)
         want(kCellRecent + i, home_.recent[i], false);
     if (e.screen == Screen::Album)
         want(kCellAlbum, e.item, false);
+    else if (e.screen == Screen::Playlist)
+        want(kCellAlbum,
+             lib.snap && lib.lists && e.item < lib.lists->lists.size()
+                 ? list_album(*lib.snap, lib.lists->lists[e.item])
+                 : kNone,
+             false);
     if (listed && art_list()) {
         Item it;
         for (int r = 0, n = rows_shown(); r < n; r++)
             if (list_item(r, it))
                 want(kCellRow + r % kRowCells, it.album, false);
     }
-    moved = write_cells() || moved;
-    due_ = due_ || moved;
+    write_cells();
+    int ask = e.screen == Screen::Np ? kCellNp : kCellHero;
+    if (cells_[ask].card) {
+        Cell& c = cells_[ask];
+        bool lost = c.lost;
+        if (!c.full && tiles_.card_ask(card_.picture, ask == kCellNp ? kNpSide : kHeroSide)) {
+            c.lost = tiles_.card_lost();
+            c.failed = c.lost && !tiles_.cover_held();
+        } else {
+            tiles_.cover_drop();
+        }
+        if (c.lost != lost)
+            seq_++;
+        return;
+    }
+    for (; ask < kCellHero; ask++) {
+        Cell& c = cells_[ask];
+        if (c.id == kNone || c.full || c.failed || c.bare)
+            continue;
+        if (tiles_.cover_ask(c.id, kNpSide))
+            break;
+        c.bare = true;
+    }
+    if (ask < kCellHero) {
+        bool lost = cells_[ask].lost;
+        cells_[ask].lost = tiles_.cover_lost(cells_[ask].id);
+        cells_[ask].failed = cells_[ask].lost && !tiles_.cover_held();
+        if (cells_[ask].lost != lost)
+            seq_++;
+    } else {
+        tiles_.cover_drop();
+    }
 }
 
 int Style::pl_of(uint16_t id)
@@ -249,27 +358,149 @@ void Style::bump(Pl& p, Rect r)
 {
     p.log.add(p.ver, p.ver + 1, r);
     p.ver++;
+    seq_++;
+}
+
+int Style::depth_of(PageId id) const
+{
+    int i = 0;
+    while (i < depth() && !(stack_[(size_t)i].shared && stack_[(size_t)i].page == id))
+        i++;
+    return i;
+}
+
+std::vector<PageId> Style::drop_from(size_t at)
+{
+    std::vector<PageId> out;
+    for (size_t i = at; i < stack_.size(); i++)
+        if (stack_[i].shared)
+            out.push_back(stack_[i].page);
+    stack_.erase(stack_.begin() + (long)at, stack_.end());
+    return out;
+}
+
+std::vector<PageId> Style::remove(PageId id)
+{
+    size_t at = (size_t)depth_of(id);
+    if (at == stack_.size())
+        return {};
+    stack_.erase(stack_.begin() + (long)at);
+    return {id};
+}
+
+void Style::push_shared(PageId id)
+{
+    if (std::find(std::begin(kSharedPages), std::end(kSharedPages), id) == std::end(kSharedPages)) {
+        log_info("funeos: style push %d is no shared page\n", (int)id);
+        return;
+    }
+    if (!holds(id))
+        stack_.push_back({Screen::Shared, kNone, 0, id, true});
+}
+
+uint32_t Style::artist_at(uint32_t row) const
+{
+    const Snapshot* s = lib_.snap.get();
+    if (!s || (int)row >= entries(lib_, Screen::Artists, kNone))
+        return kNone;
+    return lib_.artists ? lib_.artists->rows[row] : s->artist_order(row);
+}
+
+uint64_t Style::key_of(Screen s, uint32_t item) const
+{
+    const Snapshot* sn = lib_.snap.get();
+    if (!sn)
+        return 0;
+    switch (s) {
+    case Screen::Album:
+        return item < sn->albums() ? album_key(*sn, item) : 0;
+    case Screen::ArtistAlbums:
+        return artist_row(*sn, lib_.artists.get(), item) ? artist_key(*sn, item) : 0;
+    case Screen::GenreAlbums:
+        return lib_.genres && item < lib_.genres->rows.size() ? hash64(sn->str(lib_.genres->rows[item].name)) : 0;
+    case Screen::Playlist:
+        return lib_.lists && item < lib_.lists->lists.size() ? hash64(lib_.lists->lists[item].source) : 0;
+    default:
+        return 0;
+    }
+}
+
+uint32_t Style::item_of(Screen s, uint64_t key) const
+{
+    const Snapshot* sn = lib_.snap.get();
+    switch (s) {
+    case Screen::Album:
+        for (uint32_t i = 0; i < sn->albums(); i++)
+            if (album_key(*sn, i) == key)
+                return i;
+        return kNone;
+    case Screen::ArtistAlbums:
+        return artist_of_key(*sn, lib_.artists.get(), key);
+    case Screen::GenreAlbums:
+        for (size_t i = 0; i < lib_.genres->rows.size(); i++)
+            if (hash64(sn->str(lib_.genres->rows[i].name)) == key)
+                return (uint32_t)i;
+        return kNone;
+    case Screen::Playlist:
+        for (size_t i = 0; i < lib_.lists->lists.size(); i++)
+            if (hash64(lib_.lists->lists[i].source) == key)
+                return (uint32_t)i;
+        return kNone;
+    default:
+        return kNone;
+    }
+}
+
+void Style::refind()
+{
+    for (size_t i = 1; i < stack_.size();) {
+        Entry& e = stack_[i];
+        bool source = lib_.snap && (e.screen != Screen::GenreAlbums || lib_.genres) &&
+                      (e.screen != Screen::Playlist || lib_.lists) &&
+                      (e.screen != Screen::ArtistAlbums || lib_.artists ||
+                       e.key != artist_key(*lib_.snap, kVariousRow));
+        if (!e.key || !source) {
+            i++;
+            continue;
+        }
+        uint32_t at = item_of(e.screen, e.key);
+        if (at == kNone) {
+            stack_.erase(stack_.begin() + (long)i);
+            continue;
+        }
+        e.item = at;
+        i++;
+    }
+}
+
+bool Style::list() const
+{
+    Screen s = stack_.back().screen;
+    return s == Screen::Music || s == Screen::Albums || s == Screen::Artists || s == Screen::Songs ||
+           s == Screen::Genres || s == Screen::Folders || s == Screen::Playlists || s == Screen::Audiobooks ||
+           s == Screen::ArtistAlbums || s == Screen::GenreAlbums;
 }
 
 bool Style::art_list() const
 {
     Screen s = (Screen)shown_.screen;
     return shown_.screen >= 0 && (s == Screen::Albums || s == Screen::Artists || s == Screen::Songs ||
-                                  s == Screen::Playlists || s == Screen::Audiobooks);
+                                  s == Screen::Playlists || s == Screen::Audiobooks || s == Screen::ArtistAlbums ||
+                                  s == Screen::GenreAlbums);
 }
 
 bool Style::text_list() const
 {
     Screen s = (Screen)shown_.screen;
-    return shown_.screen >= 0 &&
-           (s == Screen::Music || s == Screen::Genres || s == Screen::Folders || s == Screen::Album);
+    return shown_.screen >= 0 && (s == Screen::Music || s == Screen::Genres || s == Screen::Folders ||
+                                  s == Screen::Album || s == Screen::Playlist);
 }
 
 int Style::row_top(int row) const
 {
     if (art_list())
         return px_of(tok::rail_artTop) + row * px_of(tok::rail_artPitch);
-    if ((Screen)shown_.screen == Screen::Album)
+    if ((Screen)shown_.screen == Screen::Album || (Screen)shown_.screen == Screen::Playlist)
         return px_of(tok::rail_trackTop) + row * px_of(tok::rail_trackPitch);
     return px_of(tok::rail_textTop) + row * px_of(tok::rail_textPitch);
 }
@@ -284,7 +515,15 @@ int Style::rows_shown() const
 
 int Style::list_size() const
 {
+    if ((Screen)shown_.screen == Screen::ArtistAlbums)
+        return (int)artist_albums_.size();
     return art_list() || text_list() ? entries(shown_.lib, (Screen)shown_.screen, shown_.item) : 0;
+}
+
+std::string Style::album_info(const LibAlbum& al)
+{
+    std::string info = count_label(al.count, "song", "songs");
+    return al.year ? std::to_string(al.year) + ", " + info : info;
 }
 
 bool Style::list_item(int row, Item& out) const
@@ -349,10 +588,26 @@ bool Style::list_item(int row, Item& out) const
     }
     case Screen::Playlists: {
         const Playlist& p = l.lists->lists[i];
-        uint32_t t = p.tracks.empty() ? kNone : p.tracks[0];
         out.title = p.name;
         out.sub = count_label((uint32_t)p.tracks.size(), "song", "songs");
-        out.album = t < s->tracks() && s->track(t).album < s->albums() ? s->track(t).album : kNone;
+        out.album = list_album(*s, p);
+        break;
+    }
+    case Screen::ArtistAlbums:
+    case Screen::GenreAlbums: {
+        bool artist = (Screen)shown_.screen == Screen::ArtistAlbums;
+        uint32_t a = artist ? artist_albums_[i] : l.genres->albums[shown_.item][i];
+        const LibAlbum& al = s->album(a);
+        out.title = s->str(al.title);
+        out.sub = artist ? album_info(al) : s->str(al.artist);
+        out.album = a;
+        break;
+    }
+    case Screen::Playlist: {
+        uint32_t t = l.lists->lists[shown_.item].tracks[i];
+        if (t >= s->tracks())
+            return false;
+        track_row(t, i + 1);
         break;
     }
     case Screen::Audiobooks: {
@@ -407,6 +662,16 @@ bool Style::header(std::string& word, std::string& count) const
     case Screen::Audiobooks:
         word = kWordBooks;
         break;
+    case Screen::ArtistAlbums:
+        if (!l.snap || !artist_row(*l.snap, l.artists.get(), shown_.item))
+            return false;
+        word = artist_name(*l.snap, shown_.item);
+        break;
+    case Screen::GenreAlbums:
+        if (!l.snap || !l.genres || shown_.item >= l.genres->rows.size())
+            return false;
+        word = l.snap->str(l.genres->rows[shown_.item].name);
+        break;
     default:
         return false;
     }
@@ -418,7 +683,8 @@ void Style::ring_find()
 {
     rings_ = 0;
     Screen s = (Screen)shown_.screen;
-    if (shown_.album == kNone || (s != Screen::Albums && s != Screen::Audiobooks))
+    if (shown_.album == kNone || (s != Screen::Albums && s != Screen::Audiobooks && s != Screen::ArtistAlbums &&
+                                  s != Screen::GenreAlbums))
         return;
     Item it;
     for (int r = 0, n = rows_shown(); r < n; r++) {
@@ -437,6 +703,83 @@ void Style::ring_find()
     }
 }
 
+Act Style::event(const Event& e)
+{
+    if (e.kind == Ev::TouchDown) {
+        down_ = true;
+        down_x_ = e.x;
+        down_y_ = e.y;
+        return Act::None;
+    }
+    if (e.kind != Ev::TouchUp)
+        return Act::None;
+    bool tap = down_ && touch_tap(down_x_, down_y_, e.x, e.y);
+    down_ = false;
+    if (!tap)
+        return Act::None;
+    Event p = std_event(e);
+    Target t = hit(p.px_x >> kFxBits, p.px_y >> kFxBits);
+    Screen s = (Screen)shown_.screen;
+    switch (t.hit) {
+    case Hit::Hero:
+        go(Screen::Np, kNone);
+        return Act::None;
+    case Hit::Item:
+        if (t.n < (int)std::size(kHomeScreens))
+            go(kHomeScreens[t.n], kNone);
+        return Act::None;
+    case Hit::Recent:
+        go(Screen::Album, shown_.home.recent[t.n]);
+        return Act::None;
+    case Hit::Header:
+        back();
+        return Act::None;
+    case Hit::Row:
+        break;
+    default:
+        return Act::None;
+    }
+    Item it;
+    if (!list_item(t.n, it))
+        return Act::None;
+    switch (s) {
+    case Screen::Music:
+        go(kMusicScreens[t.n], kNone);
+        return Act::None;
+    case Screen::Albums:
+    case Screen::Audiobooks:
+    case Screen::ArtistAlbums:
+    case Screen::GenreAlbums:
+        if (it.album != kNone)
+            go(Screen::Album, it.album);
+        return Act::None;
+    case Screen::Artists:
+        go(Screen::ArtistAlbums, artist_at((uint32_t)t.n));
+        return Act::None;
+    case Screen::Genres:
+        go(Screen::GenreAlbums, (uint32_t)t.n);
+        return Act::None;
+    case Screen::Playlists:
+        go(Screen::Playlist, (uint32_t)t.n);
+        return Act::None;
+    case Screen::Folders:
+        if (!it.tracked) {
+            const Folders& f = *shown_.lib.folders;
+            go(Screen::Folders, f.dir(folder_of(f, shown_.item)).child + (uint32_t)t.n);
+            return Act::None;
+        }
+        break;
+    case Screen::Album:
+    case Screen::Playlist:
+    case Screen::Songs:
+        break;
+    default:
+        return Act::None;
+    }
+    play_ask_ = {s, shown_.item, (uint32_t)t.n};
+    return Act::Play;
+}
+
 void Style::write_marks()
 {
     Surface s = mark_.surface();
@@ -452,40 +795,58 @@ void Style::write_marks()
                 s.at(r.x0 + x, r.y0 + y) = LiveF::pack((uint32_t)cv.rot[cv.index(x, y)] << 8);
     }
     mark_gen_++;
+    seq_++;
 }
 
-void Style::want(int cell, uint32_t id, bool track)
+void Style::want(int cell, uint32_t id, bool track, uint64_t key)
 {
     Cell& cl = cells_[cell];
-    if (cl.id == id && cl.track == track)
+    if (cl.id == id && cl.track == track && cl.key == key && !cl.card)
         return;
-    cl = Cell{id, track, true, false};
+    cl = Cell{id, key, track, true, false};
     art_owed_ = true;
 }
 
-bool Style::write_cells()
+void Style::want_card(int cell)
+{
+    Cell& cl = cells_[cell];
+    if (cl.card)
+        return;
+    cl = Cell{};
+    cl.owed = cl.card = true;
+    art_owed_ = true;
+}
+
+void Style::write_cells()
 {
     if (!art_owed_)
-        return false;
+        return;
     art_owed_ = false;
     Canvas c(art_.surface());
     Rect parts[DamageLog::kParts];
     int n = 0;
-    bool wrote = false;
     auto step = [&] {
         art_log_.add(art_gen_, art_gen_ + 1, parts, n);
         art_gen_++;
+        seq_++;
         n = 0;
-        wrote = true;
     };
     for (int i = 0; i < kCells; i++) {
         Cell& cl = cells_[i];
-        if (cl.art || (!cl.owed && cl.id == kNone))
+        std::shared_ptr<const Image> full = cl.full         ? nullptr
+                                            : cl.card       ? tiles_.card_slot()
+                                            : i < kCellHero ? tiles_.cover_slot(cl.id)
+                                                            : nullptr;
+        if ((cl.art && !full) || (!cl.owed && cl.id == kNone && !full))
             continue;
         int thumb = i < kCellHero                    ? std_px(kNpArt)
                     : i >= kCellRow && i < kCellPick ? std_px(kGridTile)
                                                      : std_px(tok::tileL);
-        const Image* img = cl.id == kNone ? nullptr : cl.track ? tiles_.track(cl.id, thumb) : tiles_.get(cl.id, thumb);
+        const Image* img = full             ? full.get()
+                           : cl.key         ? now_.phone_art
+                           : cl.id == kNone ? nullptr
+                           : cl.track       ? tiles_.track(cl.id, thumb)
+                                            : tiles_.get(cl.id, thumb);
         if (!img && !cl.owed)
             continue;
         Rect r = cell_rect(i);
@@ -495,13 +856,13 @@ bool Style::write_cells()
             c.blit_bilinear(*img, Rect64{r.x0 * 64, r.y0 * 64, r.x1 * 64, r.y1 * 64}, 256);
         cl.owed = false;
         cl.art = img != nullptr;
+        cl.full = cl.full || full != nullptr;
         parts[n++] = r;
         if (n == DamageLog::kParts)
             step();
     }
     if (n)
         step();
-    return wrote;
 }
 
 bool Style::StyleSrc::layer(uint16_t id, LayerRef& r) const

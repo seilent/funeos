@@ -12,13 +12,19 @@ namespace fd::style {
 namespace {
 
 constexpr uint16_t kOpPage = 0, kOpHeroText = 1, kOpHeroCell = 2, kOpTrack = 3, kOpFill = 4, kOpHairlines = 5,
-                   kOpRecent = 9, kOpRail = 90, kOpTicks = 91, kOpGlyphs = 93;
+                   kOpRecent = 9, kOpHeroName = 12, kOpRail = 90, kOpTicks = 91, kOpGlyphs = 93;
 constexpr uint16_t kOpRows = 1, kOpAlbumCell = 1, kOpAlbumRows = 2, kOpRing = 30;
-constexpr uint16_t kOpNpLines = 1, kOpNpCell = 2, kOpNpTrack = 3, kOpNpFill = 4;
+constexpr uint16_t kOpNpLines = 1, kOpNpCell = 2, kOpNpTrack = 3, kOpNpFill = 4, kOpNpName = 5;
 constexpr const char* kHomeItems[] = {"Music", "Playlists", "Audiobooks", "Settings"};
 constexpr int kHomeRows = (int)std::size(kHomeItems);
 constexpr const char* kRecent = "Recent";
 constexpr TextStyle kTrackNumber{Weight::StyleRegular, px_of(tok::rail_trackNumber)};
+constexpr TextStyle kHeroTitle{Weight::StyleBold, px_of(tok::rail_homeTitle)};
+
+constexpr int artist_base(size_t title_lines)
+{
+    return px_of(tok::rail_homeArtistBaseline) + (title_lines > 1 ? px_of(tok::rail_homeTitleLine) : 0);
+}
 constexpr std::pair<Screen, int> kHubPivots[] = {
     {Screen::Albums, kAlbumPivot}, {Screen::Artists, kArtistPivot}, {Screen::Songs, kSongPivot},
     {Screen::Genres, kGenrePivot}, {Screen::Folders, kFolderPivot}, {Screen::Playlists, kListPivot},
@@ -115,15 +121,17 @@ void Style::np_ops(Frame& f, uint16_t first) const
         o->xf = Xform::at(fx_int(-s.x0), fx_int(kNpLinesTop - s.y0));
         o->clip = {kScreen.x0, kNpLinesTop, px_of(tok::rail_x0), kNpLinesTop + kNpSlotH};
     }
-    if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + kOpNpCell))) {
-        Rect s = cell_rect(kCellNp);
-        o->layer = kStyArt;
-        o->version = art_gen_;
-        o->src = s;
-        o->xf = Xform::at(fx_int(x0 - s.x0), fx_int(px_of(tok::rail_npCoverY) - s.y0));
-    }
-    if (!shown_.now.valid)
-        return;
+    if (shown_.now.phone && !shown_.now.phone_key)
+        square_ops(f, (uint16_t)(first + kOpNpCell), (uint16_t)(first + kOpNpName),
+                   square(x0, px_of(tok::rail_npCoverY), kNpSide));
+    else if (!cells_[kCellNp].lost)
+        if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + kOpNpCell))) {
+            Rect s = cell_rect(kCellNp);
+            o->layer = kStyArt;
+            o->version = art_gen_;
+            o->src = s;
+            o->xf = Xform::at(fx_int(x0 - s.x0), fx_int(px_of(tok::rail_npCoverY) - s.y0));
+        }
     int y = px_of(tok::rail_npProgressY), h = px_of(tok::rail_npProgressH);
     if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpNpTrack))) {
         o->src = {x0, y, x1, y + h};
@@ -140,7 +148,8 @@ void Style::list_ops(Frame& f, uint16_t first) const
 {
     const Roles& r = *roles_;
     int x0 = px_of(tok::rail_contentX0), x1 = px_of(tok::rail_contentX1), line = px_of(tok::rail_hairline);
-    bool art = art_list(), album = (Screen)shown_.screen == Screen::Album;
+    Screen sc = (Screen)shown_.screen;
+    bool art = art_list(), album = sc == Screen::Album || sc == Screen::Playlist;
     uint16_t at = (uint16_t)(first + (album ? kOpAlbumRows : kOpRows)), layer = (uint16_t)(kStyL0 + l_front_);
     if (album)
         if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + kOpAlbumCell))) {
@@ -205,25 +214,26 @@ void Style::home_ops(Frame& f, uint16_t first) const
         o->xf = Xform::at(fx_int(tx - s.x0), fx_int(top - s.y0));
         o->clip = {tx, top, tx + s.x1 - s.x0, top + s.y1 - s.y0};
     }
-    if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + kOpHeroCell))) {
-        Rect s = cell_rect(kCellHero);
-        o->layer = kStyArt;
-        o->version = art_gen_;
-        o->src = s;
-        o->xf = Xform::at(fx_int(x0 - s.x0), fx_int(top - s.y0));
-    }
-    if (shown_.now.valid) {
-        int y = px_of(tok::rail_homeProgressY), h = px_of(tok::rail_homeProgressH);
-        if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpTrack))) {
-            o->src = {tx, y, x1, y + h};
-            o->rgb = r.line;
+    if (shown_.now.phone && !shown_.now.phone_key)
+        square_ops(f, (uint16_t)(first + kOpHeroCell), (uint16_t)(first + kOpHeroName), square(x0, top, kHeroSide));
+    else if (!cells_[kCellHero].lost)
+        if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + kOpHeroCell))) {
+            Rect s = cell_rect(kCellHero);
+            o->layer = kStyArt;
+            o->version = art_gen_;
+            o->src = s;
+            o->xf = Xform::at(fx_int(x0 - s.x0), fx_int(top - s.y0));
         }
-        if (shown_.fill > 0)
-            if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpFill))) {
-                o->src = {tx, y, tx + shown_.fill, y + h};
-                o->rgb = r.key;
-            }
+    int y = px_of(tok::rail_homeProgressY), h = px_of(tok::rail_homeProgressH);
+    if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpTrack))) {
+        o->src = {tx, y, x1, y + h};
+        o->rgb = r.line;
     }
+    if (shown_.fill > 0)
+        if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpFill))) {
+            o->src = {tx, y, tx + shown_.fill, y + h};
+            o->rgb = r.key;
+        }
     int rows = px_of(tok::rail_homeItemsTop), pitch = px_of(tok::rail_homeItemH), line = px_of(tok::rail_hairline);
     for (int i = 0; i < kHomeRows; i++)
         if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpHairlines + i))) {
@@ -240,6 +250,22 @@ void Style::home_ops(Frame& f, uint16_t first) const
                 o->src = s;
                 o->xf = Xform::at(fx_int(xs[i] - s.x0), fx_int(px_of(tok::rail_recentTop) - s.y0));
             }
+}
+
+void Style::square_ops(Frame& f, uint16_t cell, uint16_t name, Rect r) const
+{
+    if (Op* o = f.add(OpKind::Fill, cell)) {
+        o->src = r;
+        o->rgb = roles_->card;
+    }
+    if (Op* o = f.add(OpKind::Quad, name)) {
+        Rect s = text_slot(0);
+        o->layer = (uint16_t)(kStyL0 + l_front_);
+        o->version = pl_[pl_of(o->layer)].ver;
+        o->src = s;
+        o->xf = Xform::at(fx_int(-s.x0), fx_int((r.y0 + r.y1) / 2 - kTextSlotH / 2 - s.y0));
+        o->clip = r;
+    }
 }
 
 void Style::rail_ops(Frame& f, uint16_t first) const
@@ -276,7 +302,7 @@ void Style::paint_page(Canvas& c) const
     paint_status(c);
     if (shown_.screen == (int)Screen::Home)
         paint_home(c);
-    else if (shown_.screen == (int)Screen::Album)
+    else if (shown_.screen == (int)Screen::Album || shown_.screen == (int)Screen::Playlist)
         paint_album(c);
     else
         paint_header(c);
@@ -307,13 +333,19 @@ void Style::paint_header(Canvas& c) const
 void Style::paint_album(Canvas& c) const
 {
     const Snapshot* s = shown_.lib.snap.get();
+    if ((Screen)shown_.screen == Screen::Playlist) {
+        const PlaylistSet* ls = shown_.lib.lists.get();
+        if (!s || !ls || shown_.item >= ls->lists.size())
+            return;
+        const Playlist& p = ls->lists[shown_.item];
+        std::string info = count_label((uint32_t)p.tracks.size(), "song", "songs");
+        hero_text(c, px_of(tok::rail_homeTextX), 0, p.name, "", info);
+        return;
+    }
     if (!s || shown_.item >= s->albums())
         return;
     const LibAlbum& al = s->album(shown_.item);
-    std::string info = count_label(al.count, "song", "songs");
-    if (al.year)
-        info = std::to_string(al.year) + ", " + info;
-    hero_text(c, px_of(tok::rail_homeTextX), 0, s->str(al.title), s->str(al.artist), info);
+    hero_text(c, px_of(tok::rail_homeTextX), 0, s->str(al.title), s->str(al.artist), album_info(al));
 }
 
 int Style::track_title_x() const
@@ -330,8 +362,10 @@ int Style::track_title_x() const
 void Style::paint_rows(Canvas& c) const
 {
     bool art = art_list();
-    if (!art && !text_list())
+    if (!art && !text_list()) {
+        paint_name(c);
         return;
+    }
     const Roles& r = *roles_;
     TextStyle title{Weight::StyleSemiBold, px_of(art ? tok::rail_artTitle : tok::rail_textTitle)};
     TextStyle sub{Weight::StyleRegular, px_of(tok::rail_artSub)};
@@ -369,6 +403,24 @@ void Style::paint_rows(Canvas& c) const
         if (!lines.empty())
             draw_line(c, title, lines[0], x0, base, r.light, false);
     }
+}
+
+void Style::paint_name(Canvas& c) const
+{
+    const Now& n = shown_.now;
+    Rect s = text_slot(0);
+    if (!n.phone || n.phone_key || c.clip().intersect(s).empty())
+        return;
+    TextStyle sub{Weight::StyleRegular, px_of(tok::rail_artSub)};
+    int side = shown_.screen == (int)Screen::Np ? kNpSide : kHeroSide;
+    std::vector<std::string> lines;
+    fit(sub, n.phone_name, side * 64, 1, lines);
+    if (lines.empty())
+        return;
+    int w64 = fonts_.width64(sub, lines[0].c_str());
+    int base = s.y0 + kTextSlotH / 2 + (fonts_.ink_ascent(sub.px) - fonts_.ink_descent(sub.px)) / 2;
+    fonts_.draw(c, sub, lines[0].c_str(), px_of(tok::rail_contentX0) * 64 + (side * 64 - w64) / 2, base,
+                roles_->text2, 256);
 }
 
 void Style::paint_status(Canvas& c) const
@@ -418,10 +470,14 @@ void Style::paint_hero(Canvas& c) const
 {
     Rect s = hero_slot(0);
     const Now& n = shown_.now;
-    if (!n.valid || c.clip().intersect(s).empty())
+    if (c.clip().intersect(s).empty())
         return;
     const Roles& r = *roles_;
     int oy = s.y0 - px_of(tok::rail_homeCoverY);
+    if (!n.valid) {
+        hero_text(c, s.x0, oy, shown_.card.text, shown_.card.subtext, "");
+        return;
+    }
     hero_text(c, s.x0, oy, n.title, n.artist, n.album_title);
     TextStyle times{Weight::StyleMedium, px_of(tok::rail_homeTime)};
     int base = px_of(tok::rail_homeTimeBaseline) + oy;
@@ -434,13 +490,13 @@ void Style::hero_text(Canvas& c, int x, int oy, const std::string& title, const 
 {
     const Roles& r = *roles_;
     int w64 = kHeroSlotW * 64;
-    TextStyle head{Weight::StyleBold, px_of(tok::rail_homeTitle)}, sub{Weight::StyleRegular, px_of(tok::rail_homeSub)};
+    TextStyle sub{Weight::StyleRegular, px_of(tok::rail_homeSub)};
     int line = px_of(tok::rail_homeTitleLine);
     std::vector<std::string> lines;
-    fit(head, title, w64, 2, lines);
+    fit(kHeroTitle, title, w64, 2, lines);
     for (size_t i = 0; i < lines.size(); i++)
-        draw_line(c, head, lines[i], x, px_of(tok::rail_homeTitleBaseline) + (int)i * line + oy, r.light, false);
-    int base = px_of(tok::rail_homeArtistBaseline) + (lines.size() > 1 ? line : 0) + oy;
+        draw_line(c, kHeroTitle, lines[i], x, px_of(tok::rail_homeTitleBaseline) + (int)i * line + oy, r.light, false);
+    int base = artist_base(lines.size()) + oy;
     fit(sub, artist, w64, 1, lines);
     if (!lines.empty())
         draw_line(c, sub, lines[0], x, base, r.text2, false);
@@ -453,7 +509,7 @@ void Style::paint_np(Canvas& c) const
 {
     Rect s = np_slot(0);
     const Now& n = shown_.now;
-    if (!n.valid || c.clip().intersect(s).empty())
+    if (c.clip().intersect(s).empty())
         return;
     const Roles& r = *roles_;
     int x0 = px_of(tok::rail_contentX0), x1 = px_of(tok::rail_contentX1), oy = s.y0 - kNpLinesTop;
@@ -469,6 +525,11 @@ void Style::paint_np(Canvas& c) const
         if (!lines.empty())
             draw_line(c, st, lines[0], x0, px_of(base) + oy, rgb, false);
     };
+    if (!n.valid) {
+        one(title, shown_.card.text, tok::rail_npTitleBaseline, r.light);
+        one(artist, shown_.card.subtext, tok::rail_npArtistBaseline, r.key);
+        return;
+    }
     one(title, n.title, tok::rail_npTitleBaseline, r.light);
     one(artist, n.artist, tok::rail_npArtistBaseline, r.key);
     one(album, n.album_title, tok::rail_npAlbumBaseline, r.text2);
@@ -477,6 +538,74 @@ void Style::paint_np(Canvas& c) const
     draw_tabular(c, times, format_time(n.dur_ms), x1, base, r.text2, true);
     one(next, n.queue[0], tok::rail_npNext0Baseline, r.text2);
     one(next, n.queue[1], tok::rail_npNext1Baseline, r.text2);
+}
+
+int Style::info_base() const
+{
+    const Snapshot* s = shown_.lib.snap.get();
+    const PlaylistSet* ls = shown_.lib.lists.get();
+    std::string title;
+    if ((Screen)shown_.screen == Screen::Playlist && s && ls && shown_.item < ls->lists.size())
+        title = ls->lists[shown_.item].name;
+    else if ((Screen)shown_.screen == Screen::Album && s && shown_.item < s->albums())
+        title = s->str(s->album(shown_.item).title);
+    std::vector<std::string> lines;
+    fit(kHeroTitle, title, kHeroSlotW * 64, 2, lines);
+    return artist_base(lines.size()) + px_of(tok::rail_homeSubLine);
+}
+
+Rect Style::target_rect(Target t) const
+{
+    int x1 = px_of(tok::rail_contentX1), rail = px_of(tok::rail_x0);
+    Screen s = (Screen)shown_.screen;
+    switch (t.hit) {
+    case Hit::Hero:
+        return {kScreen.x0, px_of(tok::rail_homeCoverY), rail, px_of(tok::rail_homeItemsTop)};
+    case Hit::Item: {
+        int top = px_of(tok::rail_homeItemsTop) + t.n * px_of(tok::rail_homeItemH);
+        return {kScreen.x0, top, rail, top + px_of(tok::rail_homeItemH)};
+    }
+    case Hit::Recent: {
+        const int xs[kRecentCells] = {px_of(tok::rail_recent0X), px_of(tok::rail_recent1X), px_of(tok::rail_recent2X)};
+        return t.n >= 0 && t.n < kRecentCells ? square(xs[t.n], px_of(tok::rail_recentTop), kRecentSide) : Rect{};
+    }
+    case Hit::Row:
+        return {kScreen.x0, row_top(t.n), rail, row_top(t.n + 1)};
+    case Hit::Header:
+        if (s == Screen::Album || s == Screen::Playlist)
+            return {px_of(tok::rail_homeTextX), px_of(tok::rail_statusH), x1,
+                    info_base() + px_of(tok::rail_titleBlockPad)};
+        return {kScreen.x0, px_of(tok::rail_statusH), rail, row_top(0)};
+    default:
+        return {};
+    }
+}
+
+Target Style::hit(int x, int y) const
+{
+    auto in = [&](Target t) {
+        Rect r = target_rect(t);
+        return x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1;
+    };
+    if (shown_.screen == (int)Screen::Home) {
+        if (shown_.now.valid && in({Hit::Hero, 0}))
+            return {Hit::Hero, 0};
+        for (int i = 0; i < kHomeRows; i++)
+            if (in({Hit::Item, i}))
+                return {Hit::Item, i};
+        for (int i = 0; i < kRecentCells; i++)
+            if (shown_.home.recent[i] != kNone && in({Hit::Recent, i}))
+                return {Hit::Recent, i};
+        return {};
+    }
+    if (!art_list() && !text_list())
+        return {};
+    if (in({Hit::Header, 0}))
+        return {Hit::Header, 0};
+    for (int r = 0, n = rows_shown(); r < n; r++)
+        if (in({Hit::Row, r}))
+            return {Hit::Row, r};
+    return {};
 }
 
 }

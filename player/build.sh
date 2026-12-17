@@ -2082,6 +2082,23 @@ demo_cases() {
         > "$out/demo-cases/data/eq/Écouteurs à Zoë.txt"
 }
 
+demo_style() {
+    rm -rf "${out:?}/demo-style"
+    cp -a "$out/demo" "$out/demo-style"
+    local r=$out/demo-style/root f i=0 h
+    while IFS= read -r f; do
+        h=$((i * 137 % 360))
+        magick -size 600x600 gradient:"hsl($h,60%,60%)-hsl($(((h + 40) % 360)),60%,30%)" -sampling-factor 4:4:4 \
+            -interlace none -quality 90 "$r/$f"
+        i=$((i + 1))
+    done < <(cd "$r" && find . -name cover.jpg | sort)
+    ffmpeg -hide_banner -loglevel error -y -i "$r/folder/a.flac" -c copy \
+        -metadata genre='Progressive Electronic And Ambient Soundtrack' "$r/folder/genre.flac"
+    mv "$r/folder/genre.flac" "$r/folder/a.flac"
+    find "$r" -exec touch -h -d @1791640260 {} +
+    "$out/host/funeos" --scan "$r" "$out/demo-style/data" "$out/demo-style" > /dev/null
+}
+
 shot() {
     local bin=$1 file=$2 screen=$3
     local bat=$out/demo/battery d=$out/demo
@@ -2094,6 +2111,7 @@ shot() {
     [[ $screen == saver:*:light* ]] && bdimg=hi
     local bd=$out/fixtures/img/bd${bdw}
     [[ $screen == props:* ]] && d=$out/demo-props
+    [[ $screen == style:* ]] && d=$out/demo-style
     [[ ($screen == lybg:* && $screen != lybg:*:tidal) || $screen == lydim:* || $screen == lyscene:lyplain* ]] &&
         d=$out/demo-lybg
     [[ $screen == lycue:* || $screen == lyslide:*:cue* ]] && d=$out/demo-cue
@@ -2132,21 +2150,31 @@ shot_todo() {
     . "$here/shots/shots.sh"
     todo=()
     local s j f g hit keep=()
-    for s in "${shot_list[@]}"; do
-        todo+=("$out/shots/${s//:/-}.png|$s")
-    done
-    for s in "${big_list[@]}"; do
-        todo+=("$out/shots/${s%%=*}.png|big:${s#*=}")
-    done
-    for s in "${group_list[@]}"; do
-        todo+=("$out/shots/${s%%=*}.png|group:${s#*=}")
-    done
-    for s in "${cue_list[@]}"; do
-        todo+=("$out/shots/${s%%=*}.png|cue:${s#*=}")
-    done
-    for s in "${nav_list[@]}"; do
-        todo+=("$out/shots/navbar-${s%%=*}.png|${s#*=}")
-    done
+    if [[ $what == styleshots ]]; then
+        for s in "${style_list[@]}"; do
+            todo+=("$out/styleshots/${s//:/-}.png|$s")
+        done
+    elif [[ $what == styleasks ]]; then
+        for s in "${ask_list[@]}"; do
+            todo+=("$out/styleasks/${s//:/-}.png|$s")
+        done
+    else
+        for s in "${shot_list[@]}"; do
+            todo+=("$out/shots/${s//:/-}.png|$s")
+        done
+        for s in "${big_list[@]}"; do
+            todo+=("$out/shots/${s%%=*}.png|big:${s#*=}")
+        done
+        for s in "${group_list[@]}"; do
+            todo+=("$out/shots/${s%%=*}.png|group:${s#*=}")
+        done
+        for s in "${cue_list[@]}"; do
+            todo+=("$out/shots/${s%%=*}.png|cue:${s#*=}")
+        done
+        for s in "${nav_list[@]}"; do
+            todo+=("$out/shots/navbar-${s%%=*}.png|${s#*=}")
+        done
+    fi
     local dup
     dup=$(for j in "${todo[@]}"; do f=${j%%|*}; echo "${f##*/}"; done | sort | uniq -d)
     [[ -z $dup ]] || { echo "build.sh: shots listed twice on $board: ${dup//$'\n'/ }" >&2; return 1; }
@@ -2170,6 +2198,11 @@ shot_todo() {
     todo=("${keep[@]}")
 }
 
+shot_dir() {
+    rm -rf "${out:?}/${1:?}" "${out:?}"/tmp/mnt.*
+    mkdir -p "$out/$1"
+}
+
 shots() {
     local todo=()
     shot_todo
@@ -2184,8 +2217,7 @@ shots() {
     for k in "${todo[@]}"; do
         [[ ${k#*|} == cases:* ]] && { demo_cases; break; }
     done
-    rm -rf "$out/shots" "${out:?}"/tmp/mnt.*
-    mkdir -p "$out/shots"
+    shot_dir shots
     local pooled=() failed=0 j file screen
     for j in "${todo[@]}"; do
         IFS='|' read -r file screen <<< "$j"
@@ -2204,6 +2236,32 @@ shots() {
     done
     (($(printf '%s\n' "${sums[@]}" | sort -u | grep -c .) == ${#sums[@]})) ||
         { echo "build.sh: two settings pivot shots are the same picture" >&2; return 1; }
+}
+
+styleshots() {
+    local style_ui todo=()
+    style_ui=$("$repo/build/lib/trait.sh" "$board" kStyleUi) || { echo "build.sh: no kStyleUi for $board" >&2; return 2; }
+    [[ $style_ui == 1 ]] || { echo "build.sh: $what needs a board with the Style UI, $board has none" >&2; return 2; }
+    shot_todo
+    fixtures
+    demo
+    demo_style
+    local k
+    for k in "${todo[@]}"; do
+        [[ ${k#*|} == cases:* ]] && { demo_cases; break; }
+    done
+    shot_dir "$what"
+    local pooled=() failed=0 j file screen
+    for j in "${todo[@]}"; do
+        IFS='|' read -r file screen <<< "$j"
+        ((${#pooled[@]} < jobs)) || wait_one || failed=1
+        slot shot "$out/host/funeos" "$file" "$screen"
+        pooled+=("$!")
+    done
+    while ((${#pooled[@]})); do
+        wait_one || failed=1
+    done
+    ((!failed)) || { echo "build.sh: a style shot failed" >&2; return 1; }
 }
 
 if ((lsmode)); then
@@ -2226,7 +2284,7 @@ case $what in
     host | dev | "$arch" | all) tables_check ;;
 esac
 case $what in
-    shots | shotenv | all) fonts_check ;;
+    shots | shotenv | styleshots | styleasks | all) fonts_check ;;
 esac
 if [[ $board == pbrec ]]; then
     guard
@@ -2285,6 +2343,7 @@ case $what in
     table) table_out ;;
     formats) formats_out ;;
     shots) shots ;;
+    styleshots | styleasks) styleshots ;;
     shotlist)
         todo=()
         shot_todo
@@ -2310,6 +2369,6 @@ case $what in
         fi
         wait "$dev_pid"
         ;;
-    *) echo "usage: build.sh [all|host|dev|$arch|probe|glprobe|gcc|table|formats|shots|shotlist|shotenv|source|lists|gen|gen-dev]" >&2
+    *) echo "usage: build.sh [all|host|dev|$arch|probe|glprobe|gcc|table|formats|shots|shotlist|shotenv|styleshots|styleasks|source|lists|gen|gen-dev]" >&2
         exit 2 ;;
 esac

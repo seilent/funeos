@@ -640,6 +640,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     text("kSetupForm", name(board::kSetupForm));
     flag("kBtCleared", board::kBtCleared);
     flag("kQwerty", board::kQwerty);
+    flag("kStyleUi", board::kStyleUi);
     flag("kCompanionCleared", board::kCompanionCleared);
     text("kLedKind", name(board::kLedKind));
     flag("kAdbToggle", board::kAdbToggle);

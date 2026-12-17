@@ -131,6 +131,7 @@ public:
     std::vector<Key> keys() const;
     void set_bottom(fx b, fx at);
     bool center(int code, fx& x, fx& y) const;
+    int hit(fx x, fx y) const;
     bool key_of(uint32_t c, int& page, int& code, KbDir& d) const;
     int page_key(int from, int to, int& next) const;
     int focus_code() const { return focus_ >= 0 && focus_ < (int)order_.size() ? order_[(size_t)focus_] : -1; }
@@ -192,7 +193,6 @@ private:
     Grid land_grid(fx bottom) const;
     Key field_key() const;
     Key toggle_key() const;
-    int hit(fx x, fx y) const;
     void type(uint32_t c);
     void mark();
     bool kana() const { return page_ == KbKana; }

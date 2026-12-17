@@ -598,19 +598,8 @@ void App::start(int64_t now)
         books_sub_ = count_label(books_seen_, "book", "books");
         home_item("books", books_sub_.c_str(), true, now, "books_start");
     }
-    {
-        Scope scope(Fit::Std, "home");
-        TextStyle ts = role::homeItem.style(), ss = role::homeSubtitle.style();
-        for (Item& it : items_)
-            item_measure(it);
-        layer0_gen_++;
-        Canvas warm(layer_[0].surface());
-        for (Item& it : items_) {
-            fonts_.draw(warm, ts, it.name, 0, 100, kWhite, 256);
-            fonts_.draw(warm, ss, it.sub, 0, 100, kWhite, 256);
-        }
-        fonts_.draw(warm, role::watermark.style(), kOsName, 0, 100, kWhite, 256);
-    }
+    if (!style_on())
+        home_warm_paint();
     if constexpr (board::kMipPan) {
         Rect qr = pan_qp();
         int ring = 0;
@@ -710,9 +699,29 @@ void App::start(int64_t now)
     for (size_t i = 0; i < items_.size(); i++)
         items_[i].alpha.set(i == (size_t)focus_ ? tok::type_homeItem_alpha : tok::type_homeItem_alphaDim);
     home_limit();
-    begin_home_enter(now, ms(tok::motion_homeEnterStagger));
-    motion_begin(now);
+    if (style_on()) {
+        phase_ = Phase::Home;
+        motion_end(now);
+    } else {
+        begin_home_enter(now, ms(tok::motion_homeEnterStagger));
+        motion_begin(now);
+    }
     started_ = true;
+}
+
+void App::home_warm_paint()
+{
+    Scope scope(Fit::Std, "home");
+    TextStyle ts = role::homeItem.style(), ss = role::homeSubtitle.style();
+    for (Item& it : items_)
+        item_measure(it);
+    layer0_gen_++;
+    Canvas warm(layer_[0].surface());
+    for (Item& it : items_) {
+        fonts_.draw(warm, ts, it.name, 0, 100, kWhite, 256);
+        fonts_.draw(warm, ss, it.sub, 0, 100, kWhite, 256);
+    }
+    fonts_.draw(warm, role::watermark.style(), kOsName, 0, 100, kWhite, 256);
 }
 
 void App::set_library(std::shared_ptr<const Snapshot> s, std::vector<uint32_t> newest,
@@ -1753,6 +1762,8 @@ void App::shot_qp_whole(int64_t now, bool active)
 
 void App::ensure_sprites(int64_t now)
 {
+    if (style_on())
+        return;
     if (stack_.empty() && peek_run_.rows && !pan_wait_.on)
         peek_finish(now);
     if (over_ != Over::None || lock_shown_ || pan_moving_ || pan_drag_ || pan_wait_.on || !stack_.empty() ||
@@ -3321,7 +3332,7 @@ void App::bd_warm_end(const char* end)
 void App::fonts_ui(int64_t now)
 {
     now = step_time(now);
-    fonts_.set_ui(fonts_busy(), prebuild_due(now) || icon_at_ < icon_press_at_ || warm_idle_due());
+    fonts_.set_ui(fonts_busy(), !style_on() && (prebuild_due(now) || icon_at_ < icon_press_at_ || warm_idle_due()));
 }
 
 int64_t App::prebuild_at() const
@@ -4408,18 +4419,18 @@ void App::gpu_ahead_owe()
 
 int64_t App::gpu_ahead_wake() const
 {
-    int64_t w = gpu_ahead_due_ && gpu_lag() ? std::max(gpu_ahead_at_, now_ + 1) : -1;
-    if (twin_glyph_bands_ && !twin_owed_bands_ && twin_ready()) {
+    int64_t w = !style_on() && gpu_ahead_due_ && gpu_lag() ? std::max(gpu_ahead_at_, now_ + 1) : -1;
+    if (!style_on() && twin_glyph_bands_ && !twin_owed_bands_ && twin_ready()) {
         int64_t at = std::max(twin_retry_at_, now_ + 1);
         w = w < 0 ? at : std::min(w, at);
     }
-    if (twin_ready() && twin_scan_wait(top())) {
+    if (!style_on() && twin_ready() && twin_scan_wait(top())) {
         int64_t at = twin_scan_at_ + kTwinScanMs;
         w = w < 0 ? at : std::min(w, at);
     }
-    if (sync_bands_ && now_ < sync_retry_at_ && rest_sync_on())
+    if (!style_on() && sync_bands_ && now_ < sync_retry_at_ && rest_sync_on())
         w = w < 0 ? sync_retry_at_ : std::min(w, sync_retry_at_);
-    if (!np_page_glyph_.empty() && np_page_ready() && (top() == PageId::Np || twin_rest_done_)) {
+    if (!style_on() && !np_page_glyph_.empty() && np_page_ready() && (top() == PageId::Np || twin_rest_done_)) {
         int64_t at = std::max(np_page_retry_at_, now_ + 1);
         w = w < 0 ? at : std::min(w, at);
     }
@@ -4428,6 +4439,9 @@ int64_t App::gpu_ahead_wake() const
 
 bool App::gpu_lag() const
 {
+    if constexpr (board::kStyleUi)
+        if (style_on())
+            return !off_ && backend_.warm_owed();
     if (lock_pending())
         return false;
     if ((!lock_shown_ && gpu_pan_lag()) || np_rest_lag() || twin_lag() || chrome_lag() || pivot_hold_lag() ||
@@ -4949,7 +4963,7 @@ bool App::play_open_start(int64_t now, bool knob)
     return false;
 }
 
-bool App::play_gate(PlayReq& req, std::function<void(bool, int64_t)>& then, int64_t now)
+bool App::play_gate(PlayReq& req, std::function<void(bool, int64_t)>& then, int64_t now, bool* local)
 {
     drop_deleting(req.tracks, &req.start);
     if (!player_ || req.tracks.empty())
@@ -4957,6 +4971,8 @@ bool App::play_gate(PlayReq& req, std::function<void(bool, int64_t)>& then, int6
     if (play_stays_ || np_pend_ || play_asked_ || np_commit_) {
         row_veto();
         local_play(std::move(req), std::move(then), now);
+        if (local)
+            *local = true;
         return false;
     }
     svc_fetch_ = SvcFetch();
@@ -6400,7 +6416,15 @@ void App::svc_tick(int64_t now)
             close_keyboard(now);
         if (held(PageId::Service) || held(PageId::SvcArtist) || held(PageId::SvcAlbum) ||
             held(PageId::SvcLogin)) {
-            if (phase_ == Phase::Page && over_ == Over::None)
+            if constexpr (board::kStyleUi)
+                if (style_on()) {
+                    if (paged() && over_ == Over::None)
+                        for (PageId p : {PageId::Service, PageId::SvcArtist, PageId::SvcAlbum, PageId::SvcLogin})
+                            if (style_.holds(p))
+                                style_left(style_.remove(p), now);
+                    return;
+                }
+            if (paged() && over_ == Over::None)
                 go_home(now);
             return;
         }
@@ -6408,7 +6432,7 @@ void App::svc_tick(int64_t now)
     PageId t = top();
     SvcPage* sp = svc_on(t);
     const std::string* id = sp ? &sp->id() : at_top(PageId::SvcLogin) ? &svc_login_.id() : nullptr;
-    if (id && phase_ == Phase::Page && svc_gone(*id)) {
+    if (id && paged() && svc_gone(*id)) {
         if (over_ == Over::Keyboard && kbd_.request().target == KbTarget::SvcSearch && !over_closing_)
             close_keyboard(now);
         if (over_ == Over::Sheet && sheet_.svc_row && !over_closing_) {
@@ -7169,6 +7193,11 @@ void App::item_open(PageId id, int64_t now)
 
 void App::leave_home(PageId id, int64_t now, bool word)
 {
+    if constexpr (board::kStyleUi)
+        if (style_on()) {
+            style_.push_shared(id);
+            return;
+        }
     turns_++;
     pending_page_ = id;
     phase_ = Phase::HomeExit;
@@ -7762,6 +7791,11 @@ bool App::page_held(PageId id, int64_t now, HeldRows* out) const
 
 void App::push_page(PageId id, int64_t now)
 {
+    if constexpr (board::kStyleUi)
+        if (style_on()) {
+            style_.push_shared(id);
+            return;
+        }
     int row = push_row_;
     push_row_ = -1;
     bool held = std::exchange(hold_next_, false);
@@ -7825,6 +7859,11 @@ MoveKind App::pop_kind(PageId from, PageId to, const StackEntry& e)
 
 void App::pop_page(int64_t now, bool morph)
 {
+    if constexpr (board::kStyleUi)
+        if (style_on()) {
+            style_left(style_.back(), now);
+            return;
+        }
     prof::Scope pp(prof::PopPage);
     if (stack_.empty())
         return;
@@ -7911,17 +7950,136 @@ void App::leave_tiles(PageId id)
         albcol_.leave_tiles();
 }
 
+void App::leave_page(PageId id, int64_t now)
+{
+    page_leave(id, now);
+    leave_tiles(id);
+    if (id == PageId::Eq)
+        eq_.confirm();
+    if (id == PageId::Bt)
+        bt_page_.eq_pane().confirm();
+    if (id == PageId::UsbDac)
+        usb_dac_page_.eq_pane().confirm();
+}
+
 void App::leave_pages(size_t from, size_t to, int64_t now)
 {
-    for (size_t i = from; i < to; i++) {
-        page_leave(stack_[i].id, now);
-        leave_tiles(stack_[i].id);
-        if (stack_[i].id == PageId::Eq)
-            eq_.confirm();
-        if (stack_[i].id == PageId::Bt)
-            bt_page_.eq_pane().confirm();
-        if (stack_[i].id == PageId::UsbDac)
-            usb_dac_page_.eq_pane().confirm();
+    for (size_t i = from; i < to; i++)
+        leave_page(stack_[i].id, now);
+}
+
+void App::style_left(const std::vector<PageId>& ids, int64_t now)
+{
+    if constexpr (board::kStyleUi)
+        for (PageId id : ids) {
+            log_info("funeos: style page_leave %d, stack depth %d\n", (int)id, style_.depth());
+            leave_page(id, now);
+        }
+}
+
+void App::style_switch(int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        bool to = style_want_.style != style::UiStyle::Base;
+        if (to == style_on()) {
+            style_.set_scheme(style_want_.scheme);
+        } else if (to) {
+            cancel_touch();
+            end_np_fade();
+            strip_.drop();
+            np_.end_slide();
+            reset_presses();
+            np_.settle_presses();
+            if (keep_view_at_ >= 0)
+                np_drop_view();
+            vol_due_ = false;
+            close_guard(now, false);
+            adjust_close(true, now);
+            close_value_sheet(true, true, now);
+            bool shared = over_ == Over::Sheet && (sheet_.firmware || reboot_sheet_open());
+            if (!shared)
+                close_row_sheet(true, now);
+            boot_end(false, now);
+            if (over_ == Over::Volume)
+                vol_.dismiss();
+            if (over_ == Over::PullDown)
+                drop_pulldown();
+            jump_.stop_scroll();
+            jump_release();
+            bool page_ask = over_ == Over::Dialog &&
+                            (dialog_ == DialogKind::Rebuild || dialog_ == DialogKind::WifiForget ||
+                             dialog_ == DialogKind::BootLogo || (dialog_ == DialogKind::Discard && discard_slot_ >= 0));
+            if (page_ask)
+                dialog_cancel(now);
+            if ((over_ != Over::Dialog || page_ask) && !shared) {
+                over_ = Over::None;
+                over_moving_ = over_closing_ = false;
+            }
+            over_nav_ = false;
+            backend_.warm_layers(WarmBy::HomeRest, fd::Warm::Rest, &home_src_, nullptr, 0);
+            backend_.warm_layers(WarmBy::RestPage, fd::Warm::Rest, &rest_src_, nullptr, 0);
+            backend_.warm_layers(WarmBy::RestSwitch, fd::Warm::Rest, &rest_src_, nullptr, 0);
+            backend_.warm_layers(WarmBy::PageArrive, fd::Warm::Ahead, &rest_src_, nullptr, 0);
+            backend_.warm_layers(WarmBy::PageDrag, fd::Warm::Press, &rest_src_, nullptr, 0);
+            backend_.warm_layers(WarmBy::NpUnder, fd::Warm::Rest, &move_src_, nullptr, 0);
+            backend_.warm_layers(WarmBy::NpAhead, fd::Warm::Ahead, &move_src_, nullptr, 0);
+            backend_.warm_layers(WarmBy::QpPages, fd::Warm::Rest, &home_src_, nullptr, 0);
+            backend_.warm_layers(WarmBy::OvPage, fd::Warm::Rest, &over_src_, nullptr, 0);
+            backend_.warm_layers(WarmBy::Fan, fd::Warm::Rest, &over_src_, nullptr, 0);
+            press_warm(nullptr, 0);
+            home_warm_.clear();
+            qp_warm_on_ = rest_warm_on_ = rest_switch_on_ = rest_arrive_ = rest_warm_under_ = list_drag_on_ = false;
+            np_under_on_ = np_ahead_on_ = kbd_warmed_ = false;
+            backend_.warm(fd::Warm::Rest, nullptr, 0);
+            backend_.warm(fd::Warm::Press, nullptr, 0);
+            std::vector<PageId> carry;
+            for (const StackEntry& e : stack_)
+                if (e.id == PageId::Bt || e.id == PageId::UsbDac)
+                    carry.push_back(e.id);
+            leave_pages(0, stack_.size(), now);
+            style_.choose(style_want_.style, style_want_.scheme);
+            for (PageId id : carry)
+                style_.push_shared(id);
+            stack_.clear();
+            home_under(now);
+            phase_ = Phase::Home;
+            motion_end(now);
+            full_redraw("style");
+            land_saver();
+            mv_end(now);
+            if (key_down_)
+                key_down_(style_on());
+        } else {
+            cancel_touch();
+            std::vector<PageId> back, left;
+            for (PageId id : style_.home())
+                (id == PageId::Bt || id == PageId::UsbDac ? back : left).push_back(id);
+            style_left(left, now);
+            style_.choose(style::UiStyle::Base, style_want_.scheme);
+            tiles_.cover_drop();
+            style_cover_room_ = RoomWait{};
+            home_warm_paint();
+            home_under(now);
+            if (key_down_)
+                key_down_(style_on());
+            if (back.empty()) {
+                full_redraw("style");
+            } else {
+                stack_root(back[0]);
+                if (back.size() > 1)
+                    stack_push(back[1], back[0]);
+                settle_phase();
+            }
+            if (over_ != Over::None)
+                over_nav_ = nav_here() && !lock_shown_;
+        }
+        lock_warm_ = false;
+        lock_warm_due_ = lock_pending();
+        lock_warm_set();
+        if (over_ != Over::None && !over_moving_ && !over_closing_) {
+            page_count(now, snap_hide_, snap_covered_, snap_chrome_);
+            over_dirty_ = true;
+        }
     }
 }
 
@@ -8118,6 +8276,11 @@ void App::stack_erase(size_t from, size_t to)
 
 void App::stack_remove(PageId id)
 {
+    if constexpr (board::kStyleUi)
+        if (style_on()) {
+            style_.remove(id);
+            return;
+        }
     for (size_t i = 1; i < stack_.size(); i++)
         if (stack_[i - 1].id == id)
             stack_[i] = unlinked(stack_[i]);
@@ -8127,15 +8290,15 @@ void App::stack_remove(PageId id)
 
 void App::radio_leave(PageId id, bool on_top, int64_t now)
 {
-    if (!held(id) || !page_settled() || (top() == id) != on_top ||
-        (on_top && (phase_ != Phase::Page || over_ != Over::None)))
+    if (!held(id) || !page_settled() || at_top(id) != on_top || (on_top && (!paged() || over_ != Over::None)))
         return;
     if (id == PageId::Web) {
         web_pop_ = false;
         web_reopen_ = 0;
     }
     if (on_top) {
-        stack_.back() = unlinked(stack_.back());
+        if (!style_on())
+            stack_.back() = unlinked(stack_.back());
         pop_page(now);
         return;
     }
@@ -10692,6 +10855,15 @@ void App::render_snapshot(Canvas& c, int64_t now, bool hide_focus, bool covered,
         render_storage(c);
         return;
     }
+    if constexpr (board::kStyleUi)
+        if (style_on()) {
+            Frame f;
+            f.reset(style::roles(style_.scheme()).dark, "style", (int)phase_, (int)Over::None, kFrameFull);
+            style_.ops(f, op_ids(OpFamily::Style).first);
+            FrameScratch sc;
+            frame_draw(f, c, style_.src(), sc);
+            return;
+        }
     if (!stack_.empty()) {
         DrawMarks keep(*this);
         page_pure_ = pure;
@@ -10855,6 +11027,8 @@ bool App::rescue_offered() const { return board::kRescue && !(sys_ && (sys_->exp
 
 #ifdef FD_BOARD_A105
 bool App::reboot_offered() const { return boot_target_ && !(sys_ && (sys_->exported() || sys_->formatting())); }
+
+bool App::reboot_sheet_open() const { return reboot_sheet_; }
 #endif
 
 bool App::open_leave(UsbLeave why, int64_t now)
@@ -12110,6 +12284,11 @@ bool App::np_open_armed() const
                 !(top() == PageId::Settings && settings_.editing()) &&
                 !(top() == PageId::Eq && eq_.editing()) &&
                 !(top() == PageId::Bt && (bt_page_.bond_pending() || bt_page_.eq_pane().editing()));
+    if constexpr (board::kStyleUi)
+        if (style_on()) {
+            home = style_.page() == style::Screen::Home;
+            page = style_.list();
+        }
     return (home || page) && np_target() && !in_stack(PageId::UsbDac) && !off_ && !po_ && over_ == Over::None &&
            !over_moving_ && !storage_ && !lock_shown_ && !kbd_.active() && !boot_logo_shown() &&
            !saver_.visible(now_) && !screen_hold(now_) && !usb_pending_ && !update_pending_ &&
@@ -15479,9 +15658,14 @@ void App::set_prefs(PrefStore* p)
     set_accent_off(prefs().accent_off);
     scheme_want_ = pref_scheme(prefs());
     scheme_switch(scheme_want_);
-    if constexpr (board::kStyleUi)
-        if (!started_)
+    if constexpr (board::kStyleUi) {
+        style_want_ = {prefs().ui_style, prefs().color_scheme};
+        if (!started_) {
             style_.choose(prefs().ui_style, prefs().color_scheme);
+            if (key_down_)
+                key_down_(style_on());
+        }
+    }
     eqs_.load(prefs().eq, prefs().eq_graphic, prefs().eq_preset, prefs().eq_on);
     eq_card_ = card_mounted();
     eqs_.relist(eq_card_);
@@ -15689,6 +15873,8 @@ void App::apply_prefs(const Prefs& in, int64_t now, LogBy by)
         full_redraw("apply_prefs");
     }
     scheme_want_ = pref_scheme(p);
+    if constexpr (board::kStyleUi)
+        style_want_ = {p.ui_style, p.color_scheme};
     nav_.set_order(p.nav_order);
 #ifdef FD_GL
     bool shows = phase_ == Phase::Np || (phase_ == Phase::NpEnter && mv_.to == PageId::Np);
@@ -16809,7 +16995,7 @@ void App::open_web_empty(bool leave, int64_t now)
 void App::web_trash_tick(int64_t now)
 {
     using K = SettingsPage::Key;
-    if (phase_ != Phase::Page)
+    if (!paged())
         web_pop_ = false;
     if (web_pop_ && shown(PageId::Web) && over_ == Over::None && page_settled()) {
         web_pop_ = false;
@@ -17026,7 +17212,7 @@ void App::web_close_page(int64_t now) { web_leave(now); }
 
 bool App::web_leave(int64_t now)
 {
-    if (!web_open() || (phase_ != Phase::Page && phase_ != Phase::Np))
+    if (!web_open() || (!paged() && phase_ != Phase::Np))
         return false;
     web_pop_ = false;
     web_reopen_ = 0;
@@ -17035,7 +17221,10 @@ bool App::web_leave(int64_t now)
         dialog_dismiss(now);
         return false;
     }
-    bool shown = top() == PageId::Web, root = stack_.size() == 1;
+    bool shown = at_top(PageId::Web), root = stack_.size() == 1;
+    if constexpr (board::kStyleUi)
+        if (style_on())
+            root = style_.depth() == 2;
     if (shown && over_ == Over::None && !storage_ && (!off_ || root)) {
         pop_page(now);
         return true;
@@ -19424,7 +19613,8 @@ fd::Shown App::style_show(int64_t now, Presenter& p, Rect& d)
         fd::Shown s = show(f, style_.src(), p, now, hooks, o);
         if (s == fd::Shown::Held && !o.extra.empty())
             page_full_ = true;
-        style_.posted(s != fd::Shown::Held);
+        if (s != fd::Shown::Held)
+            style_.posted();
         d = s == fd::Shown::Cpu ? f.damage : Rect{};
         return s;
     } else {
@@ -19438,6 +19628,45 @@ void App::style_feed(int64_t now)
         std::shared_ptr<const Snapshot> snap = hub_.library();
         style_.set_lib({snap, artist_list(), hub_.folders(), shown_lists_, genres(snap)});
         style_.set_status({clock_text(), battery_, prefs().battery_percent, sys_ && sys_->charging()});
+        const WebNow* web = web_track() ? &web_np_ : nullptr;
+        const BtPhone* phone = phone_track_ || rx_leave_ ? &phone_view_ : nullptr;
+        NowPlaying::Shown s = now_source(web, phone, &np_browser_, player_);
+        style::Now cur;
+        cur.valid = s.track != kNone;
+        cur.title = s.title;
+        cur.artist = s.artist;
+        cur.album_title = s.album_title;
+        cur.dur_ms = s.dur;
+        if (web) {
+            cur.track = s.track;
+            cur.album = s.album;
+            cur.queue[0] = s.next;
+            cur.queue[1] = s.later[0];
+            cur.pos_ms = web_np_.pos_ms;
+            cur.at = web_np_.at;
+            cur.playing = web_np_.playing;
+        } else if (phone) {
+            cur.phone = true;
+            cur.phone_name = phone_view_.name;
+            cur.phone_key = art_.matches(phone_view_) && !art_.jpg.empty()
+                                ? TileCache::saver_key(art_.serial, art_.handle, art_.crc)
+                                : 0;
+            cur.phone_art = art_.matches(phone_view_) ? &art_.np : nullptr;
+            cur.pos_ms = phone_view_.position_ms(now);
+            cur.at = now;
+            cur.playing = phone_view_.playing();
+        } else if (player_) {
+            cur.track = s.track;
+            cur.album = s.album;
+            cur.prev = player_->prev_track();
+            cur.next = player_->next_track();
+            cur.queue[0] = s.next;
+            cur.queue[1] = s.later[0];
+            cur.pos_ms = player_->position_ms();
+            cur.at = now;
+            cur.playing = player_->playing();
+        }
+        style_.set_now(cur);
         style::Home h;
         if (snap) {
             h.music = count_label(snap->music_albums(), "album", "albums");
@@ -19456,6 +19685,186 @@ void App::style_feed(int64_t now)
         }
         style_.set_home(h);
         style_.prepare(now);
+        uint64_t held = tiles_.cover_held();
+        long need = tiles_.cover_need_kb();
+        if (held != style_cover_room_.id)
+            style_cover_room_ = held ? RoomWait{held, need, room_seq_, true, true} : RoomWait{};
+        if (held && room_wait(now, style_cover_room_, "style cover", held, need, true, room_still())) {
+            tiles_.cover_retry();
+            style_cover_room_ = RoomWait{};
+        }
+    }
+}
+
+void App::shot_style(style::Screen s, uint32_t item)
+{
+    if constexpr (board::kStyleUi) {
+        if (s == style::Screen::Playlists || s == style::Screen::Audiobooks || s == style::Screen::Np) {
+            style_.go(s, kNone);
+        } else if (s == style::Screen::ArtistAlbums || s == style::Screen::GenreAlbums) {
+            bool artist = s == style::Screen::ArtistAlbums;
+            style_.go(style::Screen::Music, kNone);
+            style_.go(artist ? style::Screen::Artists : style::Screen::Genres, kNone);
+            style_.go(s, artist ? style_.artist_at(item) : item);
+        } else if (s == style::Screen::Playlist) {
+            style_.go(style::Screen::Playlists, kNone);
+            style_.go(s, item);
+        } else if (s != style::Screen::Home) {
+            style_.go(style::Screen::Music, kNone);
+            if (s == style::Screen::Album)
+                style_.go(style::Screen::Albums, kNone);
+            if (s != style::Screen::Music)
+                style_.go(s, s == style::Screen::Album || s == style::Screen::Folders ? item : kNone);
+        }
+        style_feed(now_);
+    }
+}
+
+void App::shot_style_stack() const
+{
+    if constexpr (board::kStyleUi) {
+        std::string ids;
+        for (int i = 0; i <= (int)PageId::SearchHits; i++)
+            if (style_.holds((PageId)i))
+                ids += " " + std::to_string(i) + "@" + std::to_string(style_.depth_of((PageId)i));
+        log_info("funeos: style stack depth %d, shared%s\n", style_.depth(), ids.c_str());
+    }
+}
+
+void App::shot_ask_state() const
+{
+    log_info("funeos: ask state phase %d, settled %d, over %d, closing %d, lock %d, keyboard %d, touch down %d, "
+             "seek holds %d\n",
+             (int)phase_, (int)page_settled(), (int)over_, (int)overlay_closing(), (int)lock_shown_, (int)kbd_.active(),
+             (int)touch_down_, seek_holds_);
+}
+
+void App::shot_switch_state() const
+{
+    std::string ids;
+    for (const StackEntry& e : stack_)
+        ids += " " + std::to_string((int)e.id);
+    log_info("funeos: switch state style %d, zune stack%s, over %d, items %zu, keyboard %d, text length %zu\n",
+             (int)style_on(), ids.c_str(), (int)over_, dialog_items_.size(), (int)kbd_.active(), kbd_.text().size());
+}
+
+void App::style_key(const Event& e, int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        if (e.kind == Ev::PrevHoldEnd || e.kind == Ev::NextHoldEnd || e.kind == Ev::RemoteRewEnd ||
+            e.kind == Ev::RemoteFfEnd) {
+            end_hold(hold_bit(e.kind), now);
+            return;
+        }
+        if (phone_key(e))
+            return;
+        switch (e.kind) {
+        case Ev::Play:
+        case Ev::Prev:
+        case Ev::Next:
+            if (!dac_held())
+                transport_core(e, now);
+            return;
+        case Ev::PlayDouble:
+            if (style_.page() == style::Screen::Np)
+                style_.back();
+            else if (!dac_held())
+                style_.go(style::Screen::Np, kNone);
+            return;
+        case Ev::PrevHold:
+        case Ev::NextHold:
+        case Ev::RemoteRew:
+        case Ev::RemoteFf:
+            seek_hold(e, now);
+            return;
+        case Ev::PowerTap:
+            screen_off(now);
+            return;
+        case Ev::VolUp:
+        case Ev::VolDown:
+            if (!player_)
+                return;
+            step_volume(e.kind == Ev::VolUp ? 1 : -1, now);
+            return;
+        default:
+            return;
+        }
+    }
+}
+
+void App::style_touch(const Event& e, int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        if (e.kind == Ev::TouchUp) {
+            touch_down_ = false;
+            style_.prepare(now);
+        }
+        if (style_.event(e) == style::Act::Play)
+            style_play(now);
+    }
+}
+
+void App::style_play(int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        const style::PlayAsk& a = style_.play_ask();
+        const style::Lib& l = style_.shown_lib();
+        const std::shared_ptr<const Snapshot>& lib = l.snap;
+        if (!lib || lib != hub_.library())
+            return;
+        PlayReq req;
+        req.start = a.row;
+        if (a.screen == style::Screen::Album) {
+            if (a.item >= lib->albums())
+                return;
+            const LibAlbum& al = lib->album(a.item);
+            if (lib_book(lib.get(), a.item)) {
+                if (a.row >= al.count)
+                    return;
+                req.tracks = {lib->album_track(al.first + a.row)};
+                req.start = 0;
+                req.origin = book_origin(album_key(*lib, a.item));
+                req.from_start = true;
+            } else {
+                for (uint32_t k = 0; k < al.count; k++)
+                    req.tracks.push_back(lib->album_track(al.first + k));
+            }
+        } else if (a.screen == style::Screen::Playlist) {
+            if (!l.lists || (shown_lists_ && l.lists != shown_lists_) || a.item >= l.lists->lists.size())
+                return;
+            const Playlist& p = l.lists->lists[a.item];
+            req.tracks = p.tracks;
+            req.origin = p.source;
+        } else if (a.screen == style::Screen::Folders) {
+            const std::shared_ptr<const Folders>& f = l.folders;
+            if (!f || f != hub_.folders() || !f->count())
+                return;
+            uint32_t d = a.item < f->count() ? a.item : 0;
+            const FolderDir& dir = f->dir(d);
+            if (a.row < dir.children)
+                return;
+            for (uint32_t k = 0; k < dir.own; k++)
+                req.tracks.push_back(f->own_track(d, k));
+            req.start = a.row - dir.children;
+        } else if (a.screen == style::Screen::Songs) {
+            for (uint32_t k = 0; k < lib->music_tracks(); k++)
+                req.tracks.push_back(lib->song_order(k));
+        } else {
+            return;
+        }
+        std::function<void(bool, int64_t)> then = [this](bool ok, int64_t at) {
+            if (!ok)
+                log_info("funeos: nothing to play\n");
+            poll_player(at);
+        };
+        bool local = false;
+        if (!play_gate(req, then, now, &local)) {
+            if (local && player_->card_ready())
+                style_.go(style::Screen::Np, kNone);
+            return;
+        }
+        local_commit(play_build(std::move(req)), std::move(then), now);
+        style_.go(style::Screen::Np, kNone);
     }
 }
 
@@ -19837,17 +20246,19 @@ void App::card_run_tick()
     sys_->set_card_step(r.id, s);
 }
 
+std::pair<fx, fx> App::storage_row() const { return {tok::contentTop, tok::contentTop + sz().settingsPitch}; }
+
 void App::storage_event(const Event& e, int64_t now)
 {
     if (storage_form_ != StoreForm::Usb)
         return;
-    fx top = tok::contentTop, bottom = tok::contentTop + sz().settingsPitch;
+    std::pair<fx, fx> row = storage_row();
     switch (e.kind) {
     case Ev::KnobSelect:
         open_leave(UsbLeave::Manual, now);
         return;
     case Ev::TouchDown:
-        storage_down_ = e.y >= top && e.y < bottom;
+        storage_down_ = e.y >= row.first && e.y < row.second;
         touch_x_ = e.x;
         touch_y_ = e.y;
         return;
@@ -24479,7 +24890,8 @@ bool App::hold_toast_up(int64_t now) const
 
 bool App::player_key(const Event& e) const
 {
-    if (e.src != Src::Board || e.kind == Ev::MediaPlay || e.kind == Ev::MediaPause)
+    if (e.src != Src::Board || e.kind == Ev::MediaPlay || e.kind == Ev::MediaPause || e.kind == Ev::PrevDown ||
+        e.kind == Ev::PlayDown || e.kind == Ev::NextDown)
         return true;
     if ((np_moving() || panning() || pan_wait_.on) &&
         (e.kind == Ev::VolUp || e.kind == Ev::VolDown || e.kind == Ev::VolUpHold || e.kind == Ev::VolDownHold))
@@ -25483,6 +25895,14 @@ void App::handle(Event e, int64_t now)
         }
         return;
     }
+    if constexpr (board::kStyleUi)
+        if (style_on() && over_ == Over::None && !lock_shown_ && !storage_) {
+            if (e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp)
+                style_touch(e, now);
+            else
+                style_key(e, now);
+            return;
+        }
     if (lock_event(e, now))
         return;
     if (over_ == Over::Guard) {
@@ -25498,6 +25918,16 @@ void App::handle(Event e, int64_t now)
     bool landed = e.kind == Ev::TouchDown && turning();
     if (motion_input(e, now))
         return;
+    if constexpr (board::kStyleUi)
+        if (style_on() && over_ == Over::None && !storage_) {
+            if (lock_shown_)
+                lock_event(e, now);
+            else if (e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp)
+                style_touch(e, now);
+            else
+                style_key(e, now);
+            return;
+        }
     move_touch(e);
     if (keyboard_pad(e, now))
         return;
@@ -26222,6 +26652,9 @@ bool App::warm_due() const
 {
     if (!fonts_.worker() || off_)
         return false;
+    if constexpr (board::kStyleUi)
+        if (style_on())
+            return !preloaded_ && page_settled() && (!animating() || undrawn_ >= 2);
     return (!preloaded_ && page_settled() && (!animating() || undrawn_ >= 2)) ||
            (preloaded_ && !faces_warmed_ && fonts_.faces_ready()) ||
            (faces_warmed_ && !on_hub_ && phase_ == Phase::Page && (top() == PageId::Hub || top() == PageId::Books));
@@ -26235,6 +26668,9 @@ void App::warm_tick(int64_t now)
         preloaded_ = true;
         fonts_.preload();
     }
+    if constexpr (board::kStyleUi)
+        if (style_on())
+            return;
     if (preloaded_ && !faces_warmed_ && fonts_.faces_ready()) {
         faces_warmed_ = true;
         bool dropped = false;
@@ -27101,14 +27537,18 @@ void App::tick_at(int64_t now)
 {
     System sys(*this);
     now_ = now;
-    if (phase_ != Phase::NpEnter && np_.drop_held() && np_.unhold_drop())
-        np_.invalidate("drop_owed", true);
+    if (!style_on()) {
+        if (phase_ != Phase::NpEnter && np_.drop_held() && np_.unhold_drop())
+            np_.invalidate("drop_owed", true);
+    }
     tick_ns_ = prof::mono_ns();
     if (undrawn_ && !animating())
         undrawn_ = 0;
-    if (over_ != Over::Volume)
-        vol_mv_end();
-    pane_seen(now);
+    if (!style_on()) {
+        if (over_ != Over::Volume)
+            vol_mv_end();
+        pane_seen(now);
+    }
     if (kJackOutputRow && off_ && player_ && player_->line_asked()) {
         wake(now);
         input_by_ = "line out";
@@ -27124,68 +27564,79 @@ void App::tick_at(int64_t now)
 #else
     bool landed = true;
 #endif
-    if (scheme_want_ != ui_scheme() && landed && !animating(false) && !saver_shown() && !off_ && over_ == Over::None &&
-        !lock_shown_ && !kbd_.active() && !po_ && !storage_)
+    if (!style_on() && scheme_want_ != ui_scheme() && landed && !animating(false) && !saver_shown() && !off_ &&
+        over_ == Over::None && !lock_shown_ && !kbd_.active() && !po_ && !storage_)
         scheme_switch(scheme_want_);
-    page_rest(now);
-    np_under_warm();
-    qp_page_tick();
-    if (rest_draws(now) && rest_change(top(), now)) {
-        rest_bump(rest_take(top(), now));
-    } else if (list_run_ && list_draws(now) && rest_change(top(), now)) {
-        list_take(top(), now);
-    } else if (list_wait_ && !list_run_ && page_gate() && !rest_moving(top(), now) && rest_change(top(), now)) {
-        DrawMark was, m;
-        page_mark(top(), was, false);
-        Rect r = rest_take(top(), now);
-        page_mark(top(), m, false);
-        m.thumb = was.thumb;
-        m.fade = was.fade;
-        page_mark(top(), m, true);
-        rest_bump(r);
+    if constexpr (board::kStyleUi)
+        if (style_owed() && !po_ && !storage_ && !lock_shown_ && !kbd_.active() &&
+            (off_ || (landed && !animating(false))))
+            style_switch(now);
+    if (!style_on()) {
+        page_rest(now);
+        np_under_warm();
+        qp_page_tick();
+        if (rest_draws(now) && rest_change(top(), now)) {
+            rest_bump(rest_take(top(), now));
+        } else if (list_run_ && list_draws(now) && rest_change(top(), now)) {
+            list_take(top(), now);
+        } else if (list_wait_ && !list_run_ && page_gate() && !rest_moving(top(), now) && rest_change(top(), now)) {
+            DrawMark was, m;
+            page_mark(top(), was, false);
+            Rect r = rest_take(top(), now);
+            page_mark(top(), m, false);
+            m.thumb = was.thumb;
+            m.fade = was.fade;
+            page_mark(top(), m, true);
+            rest_bump(r);
+        }
     }
-    rest_tick_ = !pan_moving_ && !pan_drag_ && !(animating() && !(rest_wait_ && !rest_busy(top(), now)));
+    rest_tick_ = !pan_moving_ && !pan_drag_ && !(animating() && !(!style_on() && rest_wait_ && !rest_busy(top(), now)));
     RestTick rt;
     rt.now = now;
     rt.pan = pan_moving_ || pan_drag_;
 #ifdef FD_GL
-    np_.set_covers_ahead(ahead_on_ && phase_ == Phase::Np && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_);
-    np_.set_keep(np_ops_gate() && phase_ == Phase::Np);
-    if (keep_view_at_ >= 0 &&
-        (!np_ops_gate() || phase_ != Phase::Np || !np_view_owed() || now - keep_view_at_ >= kNpVarWaitMs)) {
-        if (std::string ids; log_info_on() && np_view_owed(&ids)) {
-            if (now - keep_view_at_ >= kNpVarWaitMs)
-                log_info("funeos: np keep land cuts past its wait, keys owed:%s\n", ids.c_str());
-            else
-                log_info("funeos: np keep land ends at a phase change, keys owed:%s\n", ids.c_str());
+    if (!style_on()) {
+        np_.set_covers_ahead(ahead_on_ && phase_ == Phase::Np && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_);
+        np_.set_keep(np_ops_gate() && phase_ == Phase::Np);
+        if (keep_view_at_ >= 0 &&
+            (!np_ops_gate() || phase_ != Phase::Np || !np_view_owed() || now - keep_view_at_ >= kNpVarWaitMs)) {
+            if (std::string ids; log_info_on() && np_view_owed(&ids)) {
+                if (now - keep_view_at_ >= kNpVarWaitMs)
+                    log_info("funeos: np keep land cuts past its wait, keys owed:%s\n", ids.c_str());
+                else
+                    log_info("funeos: np keep land ends at a phase change, keys owed:%s\n", ids.c_str());
+            }
+            np_drop_view();
         }
-        np_drop_view();
-    }
-    if (np_.kept()) {
-        PaintedExt e;
-        uint16_t text = (uint16_t)(kNpText0 + np_.text_slot());
-        bool text_whole = np_.np_extent(text, e) && backend_.layer_whole(text, e.version);
-        bool status_whole = np_.np_extent(kTailNpStatus, e) && backend_.layer_whole(kTailNpStatus, e.version);
-        if (!text_whole || !np_.kept_moves()) {
-            np_.land_kept(text_whole, status_whole);
-        } else if (var_at_ < 0 && !np_.view_held()) {
-            np_hold_view(true);
-            np_.step(now);
-            keep_view_at_ = now;
+        if (np_.kept()) {
+            PaintedExt e;
+            uint16_t text = (uint16_t)(kNpText0 + np_.text_slot());
+            bool text_whole = np_.np_extent(text, e) && backend_.layer_whole(text, e.version);
+            bool status_whole = np_.np_extent(kTailNpStatus, e) && backend_.layer_whole(kTailNpStatus, e.version);
+            if (!text_whole || !np_.kept_moves()) {
+                np_.land_kept(text_whole, status_whole);
+            } else if (var_at_ < 0 && !np_.view_held()) {
+                np_hold_view(true);
+                np_.step(now);
+                keep_view_at_ = now;
+            }
         }
     }
-    bool hold_rest = !pan_moving_ && !pan_drag_ && (phase_ == Phase::Home || phase_ == Phase::HomeEnter) && !finger_ &&
-                     !down_tick_ && undrawn_ >= 2 && backend_.holding() && !(input_waiting_ && input_waiting_());
+    bool hold_rest = !style_on() && !pan_moving_ && !pan_drag_ &&
+                     (phase_ == Phase::Home || phase_ == Phase::HomeEnter) && !finger_ && !down_tick_ &&
+                     undrawn_ >= 2 && backend_.holding() && !(input_waiting_ && input_waiting_());
     backend_.hold_tick(hold_rest ? gpu_rest_tick_ : 0);
     hold_take_ = hold_rest ? std::min(backend_.twins_owed(), gpu_rest_tick_) : 0;
     if (!pan_moving_ && !pan_drag_) {
         bool up = gpu_p_ && gpu_p_->gpu_up(), moving = animating();
         backend_.tick(!rest_tick_);
-        if (pivot_hold_lag()) {
-            uint64_t sent = backend_.stats().upload;
-            int64_t budget = backend_.tick_budget() - hold_take_ - backend_.ahead_used();
-            pivot_hold_put(budget);
-            backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Prep);
+        if (!style_on()) {
+            if (pivot_hold_lag()) {
+                uint64_t sent = backend_.stats().upload;
+                int64_t budget = backend_.tick_budget() - hold_take_ - backend_.ahead_used();
+                pivot_hold_put(budget);
+                backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Prep);
+            }
         }
         bool lag = up && gpu_lag(),
              run = backend_.path() == GpuPath::Gpu && backend_.run_seq() != 0 && !backend_.directed(),
@@ -27193,99 +27644,121 @@ void App::tick_at(int64_t now)
         rt.moving = moving;
         rt.press = press;
         rt.pan_wait = pan_wait_.on;
-        rt.home_hold = (phase_ == Phase::Home || phase_ == Phase::HomeEnter) && undrawn_ >= 2;
+        rt.home_hold = !style_on() && (phase_ == Phase::Home || phase_ == Phase::HomeEnter) && undrawn_ >= 2;
         rt.finger = finger_;
         rt.np_touch = phase_ == Phase::Np && (touch_held() || np_.interacting(now));
         rt.down = down_tick_;
         rt.input = input_waiting_ && input_waiting_();
         rt.held = held;
-        tick_lag_ = lag;
-        tick_stale_ = log_info_on() && backend_.warm_owed();
-        tick_ahead_ = false;
-        if (lag && (run || press) && !held && !pan_wait_.on) {
-            gpu_ahead_at_ = std::max(gpu_ahead_at_, now + kGpuAheadMs);
-        } else if (held || (lag && (pan_wait_.on || (now >= gpu_ahead_at_ && !down_tick_)))) {
-            tick_ahead_ = true;
-            uint64_t sent = backend_.stats().upload;
-            uint32_t skips = backend_.table_skips();
-            bool touch = phase_ == Phase::Np && (touch_held() || np_.interacting(now));
-            ahead_cap_ = touch || (animating() && backend_.directed())
-                             ? std::max<int64_t>(backend_.tick_budget() - backend_.ahead_used(), 0)
-                             : -1;
-            ahead_sent_ = sent;
-            ahead_painted_ = backend_.painted();
-            backend_.joint(ahead_cap_ >= 0);
-            backend_.rest_paint(!finger_ && (!animating() || backend_.holding()));
-            ahead_in_ = true;
-            gpu_ahead(*gpu_p_);
-            ahead_in_ = false;
-            backend_.rest_paint(false);
-            backend_.joint(false);
-            ahead_cap_ = -1;
-            backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Ahead);
-            ahead_tskips_ += backend_.table_skips() != skips;
-            gpu_ahead_at_ = now + kGpuAheadMs;
-            lag = gpu_lag();
+        if (!style_on()) {
+            tick_lag_ = lag;
+            tick_stale_ = log_info_on() && backend_.warm_owed();
+            tick_ahead_ = false;
+            if (lag && (run || press) && !held && !pan_wait_.on) {
+                gpu_ahead_at_ = std::max(gpu_ahead_at_, now + kGpuAheadMs);
+            } else if (held || (lag && (pan_wait_.on || (now >= gpu_ahead_at_ && !down_tick_)))) {
+                tick_ahead_ = true;
+                uint64_t sent = backend_.stats().upload;
+                uint32_t skips = backend_.table_skips();
+                bool touch = phase_ == Phase::Np && (touch_held() || np_.interacting(now));
+                ahead_cap_ = touch || (animating() && backend_.directed())
+                                 ? std::max<int64_t>(backend_.tick_budget() - backend_.ahead_used(), 0)
+                                 : -1;
+                ahead_sent_ = sent;
+                ahead_painted_ = backend_.painted();
+                backend_.joint(ahead_cap_ >= 0);
+                backend_.rest_paint(!finger_ && (!animating() || backend_.holding()));
+                ahead_in_ = true;
+                gpu_ahead(*gpu_p_);
+                ahead_in_ = false;
+                backend_.rest_paint(false);
+                backend_.joint(false);
+                ahead_cap_ = -1;
+                backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Ahead);
+                ahead_tskips_ += backend_.table_skips() != skips;
+                gpu_ahead_at_ = now + kGpuAheadMs;
+                lag = gpu_lag();
+            }
         }
         if (down_tick_ && !animating())
             down_tick_ = false;
-        if (lyr_exit_ && (phase_ != Phase::Np || !np_.lyrics_shown()))
-            lyr_exit_ = false;
-        if (lyr_exit_ && over_ == Over::None && !off_ && !saver_.shown() && !lock_shown_)
-            lyrics_fade(now, lyr_exit_key_);
+        if (!style_on()) {
+            if (lyr_exit_ && (phase_ != Phase::Np || !np_.lyrics_shown()))
+                lyr_exit_ = false;
+            if (lyr_exit_ && over_ == Over::None && !off_ && !saver_.shown() && !lock_shown_)
+                lyrics_fade(now, lyr_exit_key_);
+        }
         gpu_ahead_due_ = lag;
-        if (!touch_down_) {
-            twin_why_ = twin_why();
-            twin_drawn_ = !stack_.empty() && hub_page(top()) ? now - hub_at(top()).drawn_at() : -1;
+        if (!style_on()) {
+            if (!touch_down_) {
+                twin_why_ = twin_why();
+                twin_drawn_ = !stack_.empty() && hub_page(top()) ? now - hub_at(top()).drawn_at() : -1;
+            }
         }
     }
     page_warm_set();
     np_stage_tick();
 #endif
-    if (knob_at_ >= 0 && now - knob_at_ >= ms(tok::motion_idle))
-        knob_focus(now, false);
-    words_rest(now);
-    jump_rest(now);
+    if (!style_on()) {
+        if (knob_at_ >= 0 && now - knob_at_ >= ms(tok::motion_idle))
+            knob_focus(now, false);
+        words_rest(now);
+        jump_rest(now);
+    }
     if constexpr (mem::kChargeCopies)
         copies_rest(now);
     if (pair_token_ && pair_kind_ == BtAsk::Pin && !pair_wait_ &&
         !(kbd_.active() && kbd_.request().target == KbTarget::BtPin))
         pair_answer(false);
-    if (finger_)
-        edge_arm(now);
-    prep_tick();
-    home_rest_warm();
+    if (!style_on()) {
+        if (finger_)
+            edge_arm(now);
+        prep_tick();
+        home_rest_warm();
+    }
     kbd_warm();
     over_copy_drop();
     fonts_.begin_frame(kGlyphCap);
-    lend_planes();
+    if (!style_on()) {
+        lend_planes();
+    }
     rt.spare = rest_tick_ ? band_spare() : 0;
     backend_.rest_step(rt);
-    lend_back();
-    if (phase_ != Phase::Home || !qp_front_ || pan_moving_ || pan_drag_ || off_ || saver_shown() || lock_shown_ ||
-        over_ != Over::None) {
-        qp_pending_ = false;
-    } else if (qp_pending_ && (!board::kQpPanelScroll || !qp_.scrolling())) {
-        int pages[2] = {};
-        uint32_t vers[2] = {}, stands[2] = {};
-        front_dirty_ = front_dirty_ || backend_.stand_stalled();
-        for (int i = 0, n = qp_front_pages(pages, vers, stands); i < n; i++) {
-            const QpDrawn& d = qp_drawn_[(size_t)(pages[i] % kQpPageIds)];
-            front_dirty_ = front_dirty_ || d.ver != vers[i] || d.stand != stands[i];
-        }
+    if (!style_on()) {
+        lend_back();
     }
-    if constexpr (board::kTilePrewarm)
-        if (!prewarmed_ && hub_.library() && page_settled() && !animating(false) && now - last_input_ >= kQuietMs) {
-            prewarmed_ = true;
-            if (stack_.empty() || top() != PageId::Hub || hub_.pivot() != kAlbumPivot)
-                hub_.prewarm(now);
-            if (books_on() && (stack_.empty() || top() != PageId::Books))
-                books_hub_.prewarm(now);
+    if (!style_on()) {
+        if (phase_ != Phase::Home || !qp_front_ || pan_moving_ || pan_drag_ || off_ || saver_shown() || lock_shown_ ||
+            over_ != Over::None) {
+            qp_pending_ = false;
+        } else if (qp_pending_ && (!board::kQpPanelScroll || !qp_.scrolling())) {
+            int pages[2] = {};
+            uint32_t vers[2] = {}, stands[2] = {};
+            front_dirty_ = front_dirty_ || backend_.stand_stalled();
+            for (int i = 0, n = qp_front_pages(pages, vers, stands); i < n; i++) {
+                const QpDrawn& d = qp_drawn_[(size_t)(pages[i] % kQpPageIds)];
+                front_dirty_ = front_dirty_ || d.ver != vers[i] || d.stand != stands[i];
+            }
         }
+        if constexpr (board::kTilePrewarm)
+            if (!prewarmed_ && hub_.library() && page_settled() && !animating(false) && now - last_input_ >= kQuietMs) {
+                prewarmed_ = true;
+                if (stack_.empty() || top() != PageId::Hub || hub_.pivot() != kAlbumPivot)
+                    hub_.prewarm(now);
+                if (books_on() && (stack_.empty() || top() != PageId::Books))
+                    books_hub_.prewarm(now);
+            }
+    }
     power_sync(now);
-    adjust_tick(now);
-    vol_prep(now);
-    albcol_fire(now);
+    if (!style_on()) {
+        adjust_tick(now);
+    }
+    if (!style_on() || vol_.visible(now)) {
+        vol_prep(now);
+    }
+    if (!style_on()) {
+        albcol_fire(now);
+    }
     if (!po_ && !po_queue_.empty() && !toast_.visible(now)) {
         SysEvent e = po_queue_.front();
         po_queue_.erase(po_queue_.begin());
@@ -27307,37 +27780,39 @@ void App::tick_at(int64_t now)
         apply_artists(now);
     apply_lists(now);
     card_run_tick();
-    uint32_t g0 = layer0_gen_;
-    leave_tick(now);
-    leave_cols_tick(layer0_gen_ == g0);
-    bool quiet = now - last_input_ >= kPrebuildMs && !(input_waiting_ && input_waiting_());
-    if (pan_wait_.on)
-        pan_wait_tick(now);
-    else if (bd_warm_due())
-        bd_warm();
-    else if (mix_bands_due(now))
-        mix_bands(now);
-    else if (prebuild_due(now) && now >= prebuild_at() && !menu_wait()) {
-        sprite_wake_ = -1;
-        prebuild(now);
-    } else if (sprite_due(now)) {
-        peek_slices(now, false);
-        if (!peek_run_.stage)
+    if (!style_on()) {
+        uint32_t g0 = layer0_gen_;
+        leave_tick(now);
+        leave_cols_tick(layer0_gen_ == g0);
+        bool quiet = now - last_input_ >= kPrebuildMs && !(input_waiting_ && input_waiting_());
+        if (pan_wait_.on)
+            pan_wait_tick(now);
+        else if (bd_warm_due())
+            bd_warm();
+        else if (mix_bands_due(now))
+            mix_bands(now);
+        else if (prebuild_due(now) && now >= prebuild_at() && !menu_wait()) {
             sprite_wake_ = -1;
-    } else if (warm_bands_due(now))
-        warm_bands(now);
-    else if (front_bands_due(now))
-        front_bands(now);
-    else if (icon_due() && quiet && icon_at_ < icon_press_at_)
-        icon_step();
-    else if (warm_idle_due() && quiet) {
-        fonts_.set_idle_ahead(true);
-        warm_pass(warm_idle_, true);
-    } else if (icon_due() && quiet)
-        icon_step();
-    else if (np_touch_due() && quiet)
-        np_touch();
-    peek_swap(now, false);
+            prebuild(now);
+        } else if (sprite_due(now)) {
+            peek_slices(now, false);
+            if (!peek_run_.stage)
+                sprite_wake_ = -1;
+        } else if (warm_bands_due(now))
+            warm_bands(now);
+        else if (front_bands_due(now))
+            front_bands(now);
+        else if (icon_due() && quiet && icon_at_ < icon_press_at_)
+            icon_step();
+        else if (warm_idle_due() && quiet) {
+            fonts_.set_idle_ahead(true);
+            warm_pass(warm_idle_, true);
+        } else if (icon_due() && quiet)
+            icon_step();
+        else if (np_touch_due() && quiet)
+            np_touch();
+        peek_swap(now, false);
+    }
     fonts_.set_copy_hold(copy_hold());
     fonts_ui(now);
 #ifndef FD_ALSA
@@ -27353,8 +27828,10 @@ void App::tick_at(int64_t now)
     if (pick_path_.empty())
         pick_up_ = pick_gone_ = false;
     post_output();
-    bt_page_.set_jack_first(!audio_off() && jack_detect_ && output_effective(), now);
-    bt_page_.set_no_output(player_ && player_->no_output(), now);
+    if (!style_on()) {
+        bt_page_.set_jack_first(!audio_off() && jack_detect_ && output_effective(), now);
+        bt_page_.set_no_output(player_ && player_->no_output(), now);
+    }
     if (eq_waiting_ && eq_wait_at_ < 0) {
         eq_wait_at_ = now;
     } else if (eq_waiting_ && now - eq_wait_at_ >= kEqWaitMs && player_) {
@@ -27378,16 +27855,18 @@ void App::tick_at(int64_t now)
             net_page_(wifi_hold);
     }
     page_hold_tick(now);
-    if (over_ == Over::Dialog && dialog_ == DialogKind::WifiForget && !over_closing_ &&
-        (!held(PageId::Wifi) || wifi_page_.forget_held()))
-        close_overlay(now);
-    if (!(sys_ && sys_->card_changing()) && over_ == Over::Sheet && sheet_.format && format_stale())
-        close_row_sheet(false, now);
-    if (!(sys_ && sys_->card_changing()) && ((format_open() && format_stale()) || (check_open() && check_stale()) ||
-                                              (rebuild_open() && rebuild_stale())))
-        close_overlay(now);
-    if (over_ == Over::Sheet && (sheet_.art || sheet_.artists) && !prefs().artist_photo)
-        close_overlay(now);
+    if (!style_on()) {
+        if (over_ == Over::Dialog && dialog_ == DialogKind::WifiForget && !over_closing_ &&
+            (!held(PageId::Wifi) || wifi_page_.forget_held()))
+            close_overlay(now);
+        if (!(sys_ && sys_->card_changing()) && over_ == Over::Sheet && sheet_.format && format_stale())
+            close_row_sheet(false, now);
+        if (!(sys_ && sys_->card_changing()) && ((format_open() && format_stale()) || (check_open() && check_stale()) ||
+                                                  (rebuild_open() && rebuild_stale())))
+            close_overlay(now);
+        if (over_ == Over::Sheet && (sheet_.art || sheet_.artists) && !prefs().artist_photo)
+            close_overlay(now);
+    }
     now_ = now;
     if (nudge_ != Nudge::Idle) {
         nudge(now);
@@ -27403,19 +27882,27 @@ void App::tick_at(int64_t now)
     cap_jack(now);
     eq_cap();
     eq_peaks();
-    if (over_ == Over::Adjust && adj_ == Adj::Eq && !adj_hud_.closing() &&
-        (eqs_.rev() != adj_rev_ || eqs_.levels_rev() != adj_levels_rev_))
-        adjust_refresh(now);
+    if (!style_on()) {
+        if (over_ == Over::Adjust && adj_ == Adj::Eq && !adj_hud_.closing() &&
+            (eqs_.rev() != adj_rev_ || eqs_.levels_rev() != adj_levels_rev_))
+            adjust_refresh(now);
+    }
     if (player_ && player_->position_ms() != pos_seen_) {
         pos_seen_ = player_->position_ms();
         pos_seen_at_ = now;
     }
     want_lyrics();
-    backdrop_tick(now);
-    ahead_tick(now);
+    if (!style_on() || lock_shown_ || lock_pending()) {
+        backdrop_tick(now);
+    }
+    if (!style_on()) {
+        ahead_tick(now);
+    }
     boot_poll(now);
-    mv_follow(now);
-    lyrics_follow(now);
+    if (!style_on()) {
+        mv_follow(now);
+        lyrics_follow(now);
+    }
     if (!np_frozen())
         record_play();
     track_play();
@@ -27423,16 +27910,18 @@ void App::tick_at(int64_t now)
     if (playlog_)
         playlog_->tick(now);
     card_log_tick(now);
-    int st = play_state();
-    if (st != play_state_) {
-        play_state_ = st;
-        np_.invalidate("tick_at");
-        album_.invalidate();
-    }
-    uint32_t speed = player_ && player_->book() ? player_->applied_speed() : 0;
-    if (speed != np_speed_) {
-        np_speed_ = speed;
-        np_.invalidate("book_speed");
+    if (!style_on()) {
+        int st = play_state();
+        if (st != play_state_) {
+            play_state_ = st;
+            np_.invalidate("tick_at");
+            album_.invalidate();
+        }
+        uint32_t speed = player_ && player_->book() ? player_->applied_speed() : 0;
+        if (speed != np_speed_) {
+            np_speed_ = speed;
+            np_.invalidate("book_speed");
+        }
     }
     if (over_ == Over::Volume && player_ && vol_.playing() != vol_playing())
         over_dirty_ = true;
@@ -27447,12 +27936,14 @@ void App::tick_at(int64_t now)
     if (over_ == Over::Keyboard && !off_ && kbd_.tick(now))
         over_dirty_ = true;
     search_tick(now);
-    if ((phase_ == Phase::Np || phase_ == Phase::NpEnter || phase_ == Phase::NpExit) &&
-        (over_ == Over::None || over_ == Over::Volume) && !storage_)
-        nav_rep_ = nav_rep_bit_ = 0;
-    if (nav_rep_ && !off_ && now >= nav_rep_at_) {
-        nav_rep_at_ = std::max(nav_rep_at_ + ms(tok::input_volumeRepeatMs), now + 1);
-        event({nav_rep_ > 0 ? Ev::KnobCw : Ev::KnobCcw, now, 0, 0, Src::Board, false, -1, false, nav_rep_press_}, now);
+    if (!style_on()) {
+        if ((phase_ == Phase::Np || phase_ == Phase::NpEnter || phase_ == Phase::NpExit) &&
+            (over_ == Over::None || over_ == Over::Volume) && !storage_)
+            nav_rep_ = nav_rep_bit_ = 0;
+        if (nav_rep_ && !off_ && now >= nav_rep_at_) {
+            nav_rep_at_ = std::max(nav_rep_at_ + ms(tok::input_volumeRepeatMs), now + 1);
+            event({nav_rep_ > 0 ? Ev::KnobCw : Ev::KnobCcw, now, 0, 0, Src::Board, false, -1, false, nav_rep_press_}, now);
+        }
     }
     if (prefs_)
         prefs_->tick(now);
@@ -27486,65 +27977,69 @@ void App::tick_at(int64_t now)
     }
     if (marks_)
         marks_->poll();
-    if (over_ == Over::PullDown) {
-        PullDown::Info i = pulldown_info(now);
-        const PullDown::Info& o = pull_.info();
-        if (holds() && (i.artist != o.artist || i.title != o.title)) {
-            std::vector<WarmText> l;
-            PullDown::warm_track(i.artist, i.title, false, l);
-            if ((hold_at_ >= 0 && now >= hold_at_ + kHoldCapMs) || text_ready(l)) {
-                if (pd_hold_.on) {
-                    pd_hold_.on = false;
-                    hold_posted_ = false;
+    if (!style_on()) {
+        if (over_ == Over::PullDown) {
+            PullDown::Info i = pulldown_info(now);
+            const PullDown::Info& o = pull_.info();
+            if (holds() && (i.artist != o.artist || i.title != o.title)) {
+                std::vector<WarmText> l;
+                PullDown::warm_track(i.artist, i.title, false, l);
+                if ((hold_at_ >= 0 && now >= hold_at_ + kHoldCapMs) || text_ready(l)) {
+                    if (pd_hold_.on) {
+                        pd_hold_.on = false;
+                        hold_posted_ = false;
+                    }
+                } else {
+                    std::string k = i.artist + '\n' + i.title;
+                    if (!pd_hold_.on || k != pd_held_) {
+                        pd_held_ = k;
+                        hold_text(pd_hold_, std::move(l), now);
+                    }
+                    i.artist = o.artist;
+                    i.title = o.title;
                 }
-            } else {
-                std::string k = i.artist + '\n' + i.title;
-                if (!pd_hold_.on || k != pd_held_) {
-                    pd_held_ = k;
-                    hold_text(pd_hold_, std::move(l), now);
-                }
-                i.artist = o.artist;
-                i.title = o.title;
+            } else if (pd_hold_.on) {
+                pd_hold_.on = false;
+                hold_posted_ = false;
             }
-        } else if (pd_hold_.on) {
-            pd_hold_.on = false;
-            hold_posted_ = false;
+            if (!(i == pull_.info()))
+                pull_.set(i);
         }
-        if (!(i == pull_.info()))
-            pull_.set(i);
+        if (pd_value_ != SettingsPage::Key::None && phase_ == Phase::Page && top() == PageId::Settings && page_settled() &&
+            over_ == Over::None) {
+            SettingsPage::Key k = pd_value_;
+            pd_value_ = SettingsPage::Key::None;
+            own_open_ = true;
+            if (settings_.focus_on(k, now))
+                open_value_sheet(now);
+            own_open_ = false;
+        }
+        if (!stack_.empty() && top() == PageId::Bt) {
+            bt_page_.set_codec(codec_value());
+            bt_page_.set_audio(prefs().bt_audio);
+            if (over_ == Over::Sheet && sheet_.value)
+                settings_.set_info(settings_info(), now);
+        }
+        if (in_stack(PageId::Led))
+            led_rows();
     }
-    if (pd_value_ != SettingsPage::Key::None && phase_ == Phase::Page && top() == PageId::Settings && page_settled() &&
-        over_ == Over::None) {
-        SettingsPage::Key k = pd_value_;
-        pd_value_ = SettingsPage::Key::None;
-        own_open_ = true;
-        if (settings_.focus_on(k, now))
-            open_value_sheet(now);
-        own_open_ = false;
-    }
-    if (!stack_.empty() && top() == PageId::Bt) {
-        bt_page_.set_codec(codec_value());
-        bt_page_.set_audio(prefs().bt_audio);
-        if (over_ == Over::Sheet && sheet_.value)
-            settings_.set_info(settings_info(), now);
-    }
-    if (in_stack(PageId::Led))
-        led_rows();
     web_tick(now);
-    if (in_stack(PageId::UsbDac)) {
-        usb_dac_rows();
-        usb_dac_page_.set_state(usb_dac_, usb_dac_rise_, now);
-        if (over_ == Over::Sheet && sheet_.value)
-            settings_.set_info(settings_info(), now);
-    }
-    if (pd_value_ != SettingsPage::Key::None && phase_ == Phase::Page && top() == PageId::UsbDac && page_settled() &&
-        over_ == Over::None && usb_dac_page_.idle(now)) {
-        SettingsPage::Key k = pd_value_;
-        pd_value_ = SettingsPage::Key::None;
-        own_open_ = true;
-        if (usb_dac_page_.focus_on(UsbDacPage::Act::Gain))
-            open_usb_dac_sheet(k, now);
-        own_open_ = false;
+    if (!style_on()) {
+        if (in_stack(PageId::UsbDac)) {
+            usb_dac_rows();
+            usb_dac_page_.set_state(usb_dac_, usb_dac_rise_, now);
+            if (over_ == Over::Sheet && sheet_.value)
+                settings_.set_info(settings_info(), now);
+        }
+        if (pd_value_ != SettingsPage::Key::None && phase_ == Phase::Page && top() == PageId::UsbDac && page_settled() &&
+            over_ == Over::None && usb_dac_page_.idle(now)) {
+            SettingsPage::Key k = pd_value_;
+            pd_value_ = SettingsPage::Key::None;
+            own_open_ = true;
+            if (usb_dac_page_.focus_on(UsbDacPage::Act::Gain))
+                open_usb_dac_sheet(k, now);
+            own_open_ = false;
+        }
     }
     std::vector<std::pair<std::string, std::string>> notes = eqs_.take_notes();
     for (const auto& n : notes)
@@ -27571,39 +28066,45 @@ void App::tick_at(int64_t now)
     std::string status = card_status();
     if (status != status_) {
         status_ = status;
-        turn_bump(TurnSite::Card);
-        hub_.set_status(status);
-        books_hub_.set_status(status);
-        playlists_.set_status(status);
-        history_.set_status(status);
-        queue_.set_status(status);
-        qp_.set_status(status);
-        qp_dirty();
-        gone_pop_ = !status.empty();
+        if (!style_on()) {
+            turn_bump(TurnSite::Card);
+            hub_.set_status(status);
+            books_hub_.set_status(status);
+            playlists_.set_status(status);
+            history_.set_status(status);
+            queue_.set_status(status);
+            qp_.set_status(status);
+            qp_dirty();
+            gone_pop_ = !status.empty();
+        }
         bool unfinished = sys_ && sys_->card_unfinished();
-        svc_page_.set_unfinished(unfinished);
-        svc_artist_.set_unfinished(unfinished);
-        svc_album_.set_unfinished(unfinished);
+        if (!style_on()) {
+            svc_page_.set_unfinished(unfinished);
+            svc_artist_.set_unfinished(unfinished);
+            svc_album_.set_unfinished(unfinished);
+        }
         eqs_.set_card_unfinished(unfinished);
     }
     bool mounted = !sys_ || sys_->mounted();
     if (fail_.mounted && !mounted)
         fail_card_out(now);
     fail_.mounted = mounted;
-    bool wait = mounted_or_changing() && !lib_ready_;
-    if (wait != idx_wait_) {
-        idx_wait_ = wait;
-        qp_.set_waiting(wait);
-        qp_dirty();
-        lists_sub();
+    if (!style_on()) {
+        bool wait = mounted_or_changing() && !lib_ready_;
+        if (wait != idx_wait_) {
+            idx_wait_ = wait;
+            qp_.set_waiting(wait);
+            qp_dirty();
+            lists_sub();
+        }
+        if (hub_.ready() != (mounted && lib_ready_) || queue_.ready() != mounted)
+            turn_bump(TurnSite::Ready);
+        hub_.set_ready(mounted && lib_ready_);
+        books_hub_.set_ready(mounted && lib_ready_);
+        history_.set_ready(mounted && lib_ready_);
+        queue_.set_ready(mounted);
+        list_page_.set_ready(mounted && lib_ready_);
     }
-    if (hub_.ready() != (mounted && lib_ready_) || queue_.ready() != mounted)
-        turn_bump(TurnSite::Ready);
-    hub_.set_ready(mounted && lib_ready_);
-    books_hub_.set_ready(mounted && lib_ready_);
-    history_.set_ready(mounted && lib_ready_);
-    queue_.set_ready(mounted);
-    list_page_.set_ready(mounted && lib_ready_);
     if (gone_pop_)
         card_gone(now);
     if (pair_due_)
@@ -27643,161 +28144,176 @@ void App::tick_at(int64_t now)
     bool powered = sys_ ? sys_->powered() : host_powered_;
     if (powered && !powered_was_)
         usb_settle_at_ = now + kUsbHostMs;
-    if (saver_.shown() && !mv_session_ && prefs().saver_mode == SaverMode::Charge && !powered) {
-        if (powered_was_)
-            unplug_at_ = now;
-        hide_saver(now, Hide::Fade);
+    if (!style_on()) {
+        if (saver_.shown() && !mv_session_ && prefs().saver_mode == SaverMode::Charge && !powered) {
+            if (powered_was_)
+                unplug_at_ = now;
+            hide_saver(now, Hide::Fade);
+        }
     }
     powered_was_ = powered;
-    ground_tick(now);
-    saver_slot_tick(now);
-    mv_tick(now);
-    if (saver_armed() && now - saver_from() >= saver_after_ms_ - kT16PrepMs && now - saver_from() < saver_after_ms_ &&
-        t16_prep_at_ < 0 && t16_staged(now)) {
-        t16_layer(now);
-        t16_prep_at_ = now;
-        t16_prep_key_ = t16_key();
-    } else if (t16_prep_at_ >= 0 && !saver_.shown() &&
-               (!saver_armed() || now - saver_from() < saver_after_ms_ - kT16PrepMs)) {
-        t16_prep_at_ = -1;
-        t16_bd_ = false;
-        np_mask(false);
-    }
-    if (log_info_on()) {
-        const char* why = phase_ == Phase::Np ? saver_block() : nullptr;
-        if (why != saver_block_seen_ && why)
-            log_info("funeos: saver held by %s\n", why);
-        saver_block_seen_ = why;
-        int64_t from = saver_from();
-        if (phase_ == Phase::Np && from >= saver_from_seen_ + 1000) {
-            log_info("funeos: saver idle from %lld by %s kind %d src %d\n", (long long)from,
-                     np_return_at_ > last_input_ ? "np return" : input_by_, input_kind_, input_src_);
-            saver_from_seen_ = from;
+    if (!style_on()) {
+        ground_tick(now);
+        saver_slot_tick(now);
+        mv_tick(now);
+        if (saver_armed() && now - saver_from() >= saver_after_ms_ - kT16PrepMs && now - saver_from() < saver_after_ms_ &&
+            t16_prep_at_ < 0 && t16_staged(now)) {
+            t16_layer(now);
+            t16_prep_at_ = now;
+            t16_prep_key_ = t16_key();
+        } else if (t16_prep_at_ >= 0 && !saver_.shown() &&
+                   (!saver_armed() || now - saver_from() < saver_after_ms_ - kT16PrepMs)) {
+            t16_prep_at_ = -1;
+            t16_bd_ = false;
+            np_mask(false);
         }
-    }
-    int64_t due = saver_from() + saver_after_ms_;
-    if (due - now < saver_after_ms_ / 2 && saver_armed()) {
-        uint32_t track = seen_track();
-        if (saver_asked_ != due || saver_asked_track_ != track) {
-            saver_asked_ = due;
-            saver_asked_track_ = track;
-            saver_.ask_art();
+        if (log_info_on()) {
+            const char* why = phase_ == Phase::Np ? saver_block() : nullptr;
+            if (why != saver_block_seen_ && why)
+                log_info("funeos: saver held by %s\n", why);
+            saver_block_seen_ = why;
+            int64_t from = saver_from();
+            if (phase_ == Phase::Np && from >= saver_from_seen_ + 1000) {
+                log_info("funeos: saver idle from %lld by %s kind %d src %d\n", (long long)from,
+                         np_return_at_ > last_input_ ? "np return" : input_by_, input_kind_, input_src_);
+                saver_from_seen_ = from;
+            }
         }
-    }
-    {
-        if (saver_warm_ >= 0 && !saver_.visible(now) && (!saver_armed() || saver_warm_ != due)) {
-            saver_.drop_warm(now);
-            saver_warm_ = -1;
+        int64_t due = saver_from() + saver_after_ms_;
+        if (due - now < saver_after_ms_ / 2 && saver_armed()) {
+            uint32_t track = seen_track();
+            if (saver_asked_ != due || saver_asked_track_ != track) {
+                saver_asked_ = due;
+                saver_asked_track_ = track;
+                saver_.ask_art();
+            }
         }
-        if (saver_.has_lead() && !saver_.visible(now) && (!(saver_lead() == saver_lead_) || !saver_.lead_holds())) {
-            saver_.drop_lead();
-            saver_warm_ = -1;
-        }
-        if (saver_armed() && saver_warm_ != due && now >= due - Saver::kLeadMs && now < due && !animating()) {
-            saver_warm_ = due;
-            saver_text();
-            saver_lead_ = saver_lead();
-            saver_.set_seed((uint32_t)due);
-            int64_t a = prof::mono_ns();
-            size_t n = saver_.warm(due);
-            log_info("funeos: saver warm %.2f ms, %zu keys, %zu B, %zu jobs queued\n", (prof::mono_ns() - a) / 1e6, n,
-                     saver_.lead_bytes(), saver_.warm_jobs());
-        }
-        if (saver_warm_ >= 0)
-            saver_.say_warm(false);
-        const char* busy = saver_armed() && now >= due ? animating_term() : nullptr;
-        if (busy) {
-            if (turn_.deferred != due)
-                log_info("funeos: saver turn deferred by %s\n", busy);
-            turn_.deferred = due;
-        } else if (saver_armed() && now >= due) {
-            int64_t keep = turn_.deferred == due ? ms(tok::motion_saverWordDelayMin) - ms(tok::motion_saverFade)
-                                                 : period_ms();
-            show_saver(now, (uint32_t)due, now - due <= keep ? due : now);
+        {
+            if (saver_warm_ >= 0 && !saver_.visible(now) && (!saver_armed() || saver_warm_ != due)) {
+                saver_.drop_warm(now);
+                saver_warm_ = -1;
+            }
+            if (saver_.has_lead() && !saver_.visible(now) && (!(saver_lead() == saver_lead_) || !saver_.lead_holds())) {
+                saver_.drop_lead();
+                saver_warm_ = -1;
+            }
+            if (saver_armed() && saver_warm_ != due && now >= due - Saver::kLeadMs && now < due && !animating()) {
+                saver_warm_ = due;
+                saver_text();
+                saver_lead_ = saver_lead();
+                saver_.set_seed((uint32_t)due);
+                int64_t a = prof::mono_ns();
+                size_t n = saver_.warm(due);
+                log_info("funeos: saver warm %.2f ms, %zu keys, %zu B, %zu jobs queued\n", (prof::mono_ns() - a) / 1e6, n,
+                         saver_.lead_bytes(), saver_.warm_jobs());
+            }
+            if (saver_warm_ >= 0)
+                saver_.say_warm(false);
+            const char* busy = saver_armed() && now >= due ? animating_term() : nullptr;
+            if (busy) {
+                if (turn_.deferred != due)
+                    log_info("funeos: saver turn deferred by %s\n", busy);
+                turn_.deferred = due;
+            } else if (saver_armed() && now >= due) {
+                int64_t keep = turn_.deferred == due ? ms(tok::motion_saverWordDelayMin) - ms(tok::motion_saverFade)
+                                                     : period_ms();
+                show_saver(now, (uint32_t)due, now - due <= keep ? due : now);
+            }
         }
     }
     rx_leave(now);
     if (off_ || po_)
         rx_ask_take(now);
-    flip_lapse(now);
+    if (!style_on()) {
+        flip_lapse(now);
+    }
     bool flip = flip_ready();
     if (np_open_armed() && (flip || (!np_held_ && np_return_at_ <= last_input_ &&
                                      now - std::max(last_input_, np_free_at_) >= np_return_ms_))) {
         flip_owed_ = false;
-        go_np(now);
-        if (phase_ == Phase::NpEnter) {
-            np_return_at_ = now;
-            flip_np_ = flip;
+        if constexpr (board::kStyleUi)
+            if (style_on()) {
+                style_.go(style::Screen::Np, kNone);
+                np_return_at_ = now;
+            }
+        if (!style_on()) {
+            go_np(now);
+            if (phase_ == Phase::NpEnter) {
+                np_return_at_ = now;
+                flip_np_ = flip;
+            }
         }
     }
-    if ((int)prefs().saver_mode != saver_mode_seen_) {
-        saver_mode_seen_ = (int)prefs().saver_mode;
-        if (prefs().saver_mode == SaverMode::Off && saver_.shown() && !mv_session_)
-            hide_saver(now, Hide::Fade);
-    }
-    if (saver_.shown())
-        saver_text();
-    if (turn_.at >= 0 && now > turn_.at)
-        saver_go(now);
-    if (saver_.visible(now) && turn_.at < 0) {
-        if (board::kSaverGroundCut ? !exit_live() : !saver_dropped_ || np_.backdrop_ref())
-            saver_ground_feed();
-        np_mask(np_mask_due(now));
-        saver_np(now);
-        if (saver_.stage(now) == Saver::Stage::Hold && now >= saver_.out_at() - kOutPrepMs)
-            np_out_prep(now);
-        if constexpr (board::kSaverGroundCut) {
-            if (!saver_.lay_wanted(now)) {
+    if (!style_on()) {
+        if ((int)prefs().saver_mode != saver_mode_seen_) {
+            saver_mode_seen_ = (int)prefs().saver_mode;
+            if (prefs().saver_mode == SaverMode::Off && saver_.shown() && !mv_session_)
+                hide_saver(now, Hide::Fade);
+        }
+        if (saver_.shown())
+            saver_text();
+        if (turn_.at >= 0 && now > turn_.at)
+            saver_go(now);
+        if (saver_.visible(now) && turn_.at < 0) {
+            if (board::kSaverGroundCut ? !exit_live() : !saver_dropped_ || np_.backdrop_ref())
+                saver_ground_feed();
+            np_mask(np_mask_due(now));
+            saver_np(now);
+            if (saver_.stage(now) == Saver::Stage::Hold && now >= saver_.out_at() - kOutPrepMs)
+                np_out_prep(now);
+            if constexpr (board::kSaverGroundCut) {
+                if (!saver_.lay_wanted(now)) {
+                    lay_room_ = RoomWait{};
+                    saver_.set_lay_room(false);
+                } else if (room_wait(now, lay_room_, "ground", std::max<uint64_t>(bd_want_, 1),
+                                     ground_need_kb(kPortraitW, kPortraitH, true), true, saver_.shown() || room_still())) {
+                    saver_.set_lay_room(true);
+                } else if (lay_room_.held) {
+                    saver_.set_lay_room(false);
+                }
+            }
+            saver_.set_art_gen(saver_art_gen());
+            saver_swap_tick(now);
+            saver_.step(now);
+            saver_.ask(now);
+            if constexpr (board::kSaverGroundCut) {
+                copy_tick(now);
+                if (saver_drop_at_ >= 0 && now >= saver_drop_at_) {
+                    saver_drop_at_ = -1;
+                    saver_drop();
+                }
+                if (saver_ground_latched()) {
+                    ground_laid_ = ground_photo();
+                    if (latch_due()) {
+                        std::shared_ptr<const BdImage> b = np_.backdrop_ref();
+                        copy_bd_ = b ? b->plain : nullptr;
+                        copy_key_ = shown_photo();
+                        copy_dst_ = loan_new();
+                        copy_band_ = 0;
+                    }
+                    if (saver_.shown() && !saver_.moving(now) && !copy_dst_)
+                        saver_drop();
+                }
+            }
+            if (saver_ask_at_ >= 0 && now >= saver_ask_at_)
+                saver_restore();
+        } else if (!saver_.visible(now)) {
+            if (saver_.hide_at() >= 0) {
+                backend_.scratch().drop_mv();
+                room_freed();
+                full_redraw("tick_at");
+            }
+            saver_.release_lanes(now);
+            if constexpr (board::kSaverGroundCut) {
                 lay_room_ = RoomWait{};
                 saver_.set_lay_room(false);
-            } else if (room_wait(now, lay_room_, "ground", std::max<uint64_t>(bd_want_, 1),
-                                 ground_need_kb(kPortraitW, kPortraitH, true), true, saver_.shown() || room_still())) {
-                saver_.set_lay_room(true);
-            } else if (lay_room_.held) {
-                saver_.set_lay_room(false);
             }
-        }
-        saver_.set_art_gen(saver_art_gen());
-        saver_swap_tick(now);
-        saver_.step(now);
-        saver_.ask(now);
-        if constexpr (board::kSaverGroundCut) {
-            copy_tick(now);
-            if (saver_drop_at_ >= 0 && now >= saver_drop_at_) {
-                saver_drop_at_ = -1;
-                saver_drop();
+            if (board::kSaverGroundCut && (copy_dst_ || copy_own_))
+                copy_cancel();
+            if (wake_.t0 < 0) {
+                saver_.release_ground();
+                saver_restore();
             }
-            if (saver_ground_latched()) {
-                ground_laid_ = ground_photo();
-                if (latch_due()) {
-                    std::shared_ptr<const BdImage> b = np_.backdrop_ref();
-                    copy_bd_ = b ? b->plain : nullptr;
-                    copy_key_ = shown_photo();
-                    copy_dst_ = loan_new();
-                    copy_band_ = 0;
-                }
-                if (saver_.shown() && !saver_.moving(now) && !copy_dst_)
-                    saver_drop();
-            }
-        }
-        if (saver_ask_at_ >= 0 && now >= saver_ask_at_)
-            saver_restore();
-    } else if (!saver_.visible(now)) {
-        if (saver_.hide_at() >= 0) {
-            backend_.scratch().drop_mv();
-            room_freed();
-            full_redraw("tick_at");
-        }
-        saver_.release_lanes(now);
-        if constexpr (board::kSaverGroundCut) {
-            lay_room_ = RoomWait{};
-            saver_.set_lay_room(false);
-        }
-        if (board::kSaverGroundCut && (copy_dst_ || copy_own_))
-            copy_cancel();
-        if (wake_.t0 < 0) {
-            saver_.release_ground();
-            saver_restore();
         }
     }
     if (lock_shown_) {
@@ -27817,7 +28333,9 @@ void App::tick_at(int64_t now)
     if (shown(PageId::Settings))
         settings_.set_info(settings_info(), now);
     power_tick(now);
-    value_tick(now);
+    if (!style_on()) {
+        value_tick(now);
+    }
     if (upd_wait_ && !po_ && upd_art_->update_hold_acked(upd_mark_)) {
         upd_wait_ = false;
         update_start(now);
@@ -27891,30 +28409,32 @@ void App::tick_at(int64_t now)
     }
     if (pair_wait_ && !off_ && !po_ && over_ == Over::None && page_settled())
         open_pair_ask(now);
-    row_tick(now);
-    kbd_long(now);
-    input_depth_++;
-    if (lp_armed_ && now - lp_at_ >= ms(tok::input_keyHoldMs))
-        long_press(lp_at_ + ms(tok::input_keyHoldMs));
-    if (pull_lp_at_ >= 0 && (over_ != Over::PullDown || pull_.closing() || !touch_down_))
-        pull_lp_at_ = -1;
-    if (pull_lp_at_ >= 0 && now - pull_lp_at_ >= ms(tok::input_keyHoldMs))
-        pull_hold(pull_lp_item_, pull_lp_at_ + ms(tok::input_keyHoldMs));
-    if (hdr_hold_at_ >= 0 && now - hdr_hold_at_ >= ms(tok::input_modeExitHoldMs)) {
-        hdr_hold_at_ = -1;
-        if (exit_ready() && over_ == Over::None) {
-            if (press_chrome_)
-                press_chrome_->lift();
-            pop_page(now);
+    if (!style_on()) {
+        row_tick(now);
+        kbd_long(now);
+        input_depth_++;
+        if (lp_armed_ && now - lp_at_ >= ms(tok::input_keyHoldMs))
+            long_press(lp_at_ + ms(tok::input_keyHoldMs));
+        if (pull_lp_at_ >= 0 && (over_ != Over::PullDown || pull_.closing() || !touch_down_))
+            pull_lp_at_ = -1;
+        if (pull_lp_at_ >= 0 && now - pull_lp_at_ >= ms(tok::input_keyHoldMs))
+            pull_hold(pull_lp_item_, pull_lp_at_ + ms(tok::input_keyHoldMs));
+        if (hdr_hold_at_ >= 0 && now - hdr_hold_at_ >= ms(tok::input_modeExitHoldMs)) {
+            hdr_hold_at_ = -1;
+            if (exit_ready() && over_ == Over::None) {
+                if (press_chrome_)
+                    press_chrome_->lift();
+                pop_page(now);
+            }
         }
+        press_tick(now);
+        if (guard_down_at_ >= 0 && now - guard_down_at_ >= ms(tok::input_modeExitHoldMs)) {
+            guard_down_at_ = -1;
+            if (exit_ready() && over_ == Over::Guard && !over_closing_)
+                leave_held(now);
+        }
+        input_depth_--;
     }
-    press_tick(now);
-    if (guard_down_at_ >= 0 && now - guard_down_at_ >= ms(tok::input_modeExitHoldMs)) {
-        guard_down_at_ = -1;
-        if (exit_ready() && over_ == Over::Guard && !over_closing_)
-            leave_held(now);
-    }
-    input_depth_--;
     if (held_play_ && guard_.due(phone_.active, now)) {
         std::function<void(int64_t)> f = std::move(held_play_);
         held_play_ = nullptr;
@@ -27944,55 +28464,77 @@ void App::tick_at(int64_t now)
     usb_dac_edge(now);
     if (phone_track() != phone_track_)
         take_bt(bt_, now);
-    if (!np_.variant_due())
-        var_ask_at_ = -1;
-    else if (!pan_moving_ && !pan_drag_)
-        np_variant_switch(now);
-    np_fade_start(now);
+    if (!style_on()) {
+        if (!np_.variant_due())
+            var_ask_at_ = -1;
+        else if (!pan_moving_ && !pan_drag_)
+            np_variant_switch(now);
+        np_fade_start(now);
+    }
     fonts_.set_copy_hold(copy_hold());
-    if (std::exchange(qp_ask_, false))
-        qp_request();
-    if (row_req_ && (top() != row_req_page_ || row_press() != row_req_row_))
-        row_veto();
-    if (std::exchange(row_ask_, false))
-        row_request();
-    np_pre_tick(now);
+    if (!style_on()) {
+        if (std::exchange(qp_ask_, false))
+            qp_request();
+        if (row_req_ && (top() != row_req_page_ || row_press() != row_req_row_))
+            row_veto();
+        if (std::exchange(row_ask_, false))
+            row_request();
+        np_pre_tick(now);
+    }
     if (play_asked_)
         play_request();
     if (play_warm_.valid) {
         play_hold(play_warm_);
         play_warm_ = TrackView();
     }
-    bool qp_text = qp_req_ && !qp_text_ && qp_.pressed_tile(), row_text = row_req_ && !row_text_;
-    if (qp_text || row_text) {
-        TrackView v = player_->info(player_->build_track());
-        if (v.valid) {
-            (qp_text ? qp_text_ : row_text_) = true;
-            if (holds()) {
-                play_hold_.text.clear();
-                np_.warm(v.artist, v.album, v.title, {}, play_hold_.text);
-                play_hold_.on = true;
-                hold_posted_ = false;
+    if (!style_on()) {
+        bool qp_text = qp_req_ && !qp_text_ && qp_.pressed_tile(), row_text = row_req_ && !row_text_;
+        if (qp_text || row_text) {
+            TrackView v = player_->info(player_->build_track());
+            if (v.valid) {
+                (qp_text ? qp_text_ : row_text_) = true;
+                if (holds()) {
+                    play_hold_.text.clear();
+                    np_.warm(v.artist, v.album, v.title, {}, play_hold_.text);
+                    play_hold_.on = true;
+                    hold_posted_ = false;
+                }
             }
         }
-    }
-    if (qp_req_ && !qp_warm_ && qp_.pressed_tile() && qp_.presses().on.p.framed_shown) {
-        qp_warm_ = true;
-        log_info("funeos: qp press shown at +%llu frames after the request\n",
-                 (unsigned long long)(frame_seq_ - qp_req_seq_));
-        if (!off_)
-            ask_art(player_->build_track());
+        if (qp_req_ && !qp_warm_ && qp_.pressed_tile() && qp_.presses().on.p.framed_shown) {
+            qp_warm_ = true;
+            log_info("funeos: qp press shown at +%llu frames after the request\n",
+                     (unsigned long long)(frame_seq_ - qp_req_seq_));
+            if (!off_)
+                ask_art(player_->build_track());
+        }
     }
     warm_tick(now);
-    block_rest(now);
+    if (!style_on()) {
+        block_rest(now);
+    }
     fail_tick(now);
-    track_toast_tick(now);
+    if (!style_on()) {
+        track_toast_tick(now);
+    }
     hold_tick(now);
-    svc_fav_tick();
-    warm_pass(warm_now_, false);
+    if (!style_on()) {
+        svc_fav_tick();
+        warm_pass(warm_now_, false);
+    }
     fonts_ui(now);
-    if (backend_.rest_warm() && !backend_.warm_owed())
-        tile_glow_prewarm(now);
+    if (!style_on()) {
+        if (backend_.rest_warm() && !backend_.warm_owed())
+            tile_glow_prewarm(now);
+    }
+    if constexpr (board::kStyleUi)
+        if (style_on()) {
+            style_feed(now);
+            if (!off_ && !po_) {
+                toast_.set_nav(nav_here() && !mini_);
+                toast_.set_place(toast_place(now), now);
+            }
+        }
 }
 
 void App::status_refresh(int64_t now)
@@ -28056,46 +28598,50 @@ int64_t App::wake_step() const
         take(player_->due());
     if (player_ && player_->postponed() && (!postpone_ || !move_.live() || phase_ != Phase::NpEnter))
         take(post_end_ >= 0 && postpone_ && !post_shown() ? std::max(now_ + 1, post_end_ + 2 * period_ms()) : now_ + 1);
-    if (prebuild_due(now_))
+    if (!style_on() && prebuild_due(now_))
         take(prebuild_runs() ? std::max(prebuild_at(), now_ + 16) : prebuild_at());
-    if (pan_wait_.on)
+    if (!style_on() && pan_wait_.on)
         take(now_ + 16);
-    if (tile_warm_more_ && phase_ == Phase::Home && qp_front_ && !off_ && !saver_shown() && !lock_shown_ &&
-        over_ == Over::None)
+    if (!style_on() && tile_warm_more_ && phase_ == Phase::Home && qp_front_ && !off_ && !saver_shown() &&
+        !lock_shown_ && over_ == Over::None)
         take(now_ + 16);
     if (lock_warm_due_ && !black_pending_)
         take(now_ + 1);
-    take(sprite_wake_);
-    if (icon_due() || warm_idle_due() || ahead_wait_ || np_touch_due())
+    if (!style_on())
+        take(sprite_wake_);
+    if (!style_on() && (icon_due() || warm_idle_due() || ahead_wait_ || np_touch_due()))
         take(std::max(now_ + 16, last_input_ + kPrebuildMs));
-    if (ahead_due_ >= 0)
+    if (!style_on() && ahead_due_ >= 0)
         take(ahead_due_);
     if (hold_at_ >= 0)
         take(hold_at_ + kHoldCapMs);
     if (page_tail_ >= 0)
         take(page_tail_);
-    if (knob_at_ >= 0)
+    if (!style_on() && knob_at_ >= 0)
         take(knob_at_ + ms(tok::motion_idle));
     if (page_give_at_ >= 0)
         take(page_give_at_);
-    if ((!warm_now_.empty() && fonts_.faces_ready()) || warm_due() ||
+    if ((!style_on() && !warm_now_.empty() && fonts_.faces_ready()) || warm_due() ||
         (hold_at_ >= 0 && !hold_posted_ && fonts_.faces_ready()))
         take(now_ + 1);
-    take(jump_wake());
+    if (!style_on())
+        take(jump_wake());
     if (!off_ && backend_.warm_owed())
         take(now_ + 16);
     if (off_ && backend_.warm_owed(WarmBy::Lock))
         take(now_ + 16);
-    if (leave_paint_due())
-        take(now_ + 16);
-    else if (leave_rest() && !leave_.glyph_r.empty() && leave_.retries < kLeaveRetries)
-        take(std::max(now_ + 16, leave_.retry_at));
+    if (!style_on()) {
+        if (leave_paint_due())
+            take(now_ + 16);
+        else if (leave_rest() && !leave_.glyph_r.empty() && leave_.retries < kLeaveRetries)
+            take(std::max(now_ + 16, leave_.retry_at));
+    }
     if constexpr (board::kArtPreload)
         if (tiles_.preload_left() && preload_quiet(now_))
             take(last_input_ + kPreloadIdleMs);
 #ifdef FD_GL
     take(gpu_ahead_wake());
-    if (np_.kept() || keep_view_at_ >= 0)
+    if (!style_on() && (np_.kept() || keep_view_at_ >= 0))
         take(now_ + 16);
     if (np_stage_due())
         take(now_ + 1);
@@ -28132,9 +28678,9 @@ int64_t App::wake_step() const
         take(std::max(now_ + 16, web_trash_at_ + kWebTrashStillMs));
     if ((flip_ready() && np_open_armed()) || rx_leave_due() || ((off_ || po_) && rx_ask_due()))
         take(now_ + 1);
-    if (np_variant_due() && !pan_moving_ && !pan_drag_)
+    if (!style_on() && np_variant_due() && !pan_moving_ && !pan_drag_)
         take(var_ask_at_ < 0 ? now_ + 1 : var_ask_at_ + kNpVarWaitMs);
-    if (saver_blur_ground() && prefs().saver_mode != SaverMode::Off && !ground_asked_ &&
+    if (!style_on() && saver_blur_ground() && prefs().saver_mode != SaverMode::Off && !ground_asked_ &&
         ground_fail_ != ground_photo() && (ground_id_ != ground_photo() || ground_ref_.expired()))
         take(saver_from() + saver_after_ms_ - kSaverGroundLeadMs);
     if (usb_settle_at_ > now_ && prefs().saver_mode == SaverMode::Charge)
@@ -28218,8 +28764,10 @@ int64_t App::wake_step() const
         int64_t step = std::max(1, ms(tok::motion_progress)), at = mount_band_.next;
         take(at > now_ ? at : now_ + step - (now_ - at) % step);
     }
-    take(home_press_.due(now_));
-    take(home_items_.due(now_));
+    if (!style_on()) {
+        take(home_press_.due(now_));
+        take(home_items_.due(now_));
+    }
     int64_t pair_at = pair_due_ ? pair_leave_at(now_) : -1;
     if (pair_at >= 0)
         take(std::max(pair_at, now_ + 1));
@@ -28230,39 +28778,41 @@ int64_t App::wake_step() const
         take(menu_.thumb_fade().wake_at(now_));
     if (over_ == Over::Jump && !off_)
         take(jump_.thumb_fade().wake_at(now_));
-    take(qp_.press_due(now_));
-    take(jump_.press_due(now_));
-    take(np_.press_due(now_));
-    take(hub_.press_due(now_));
-    take(search_hub_.press_due(now_));
-    take(hits_hub_.press_due(now_));
-    take(books_hub_.press_due(now_));
-    take(search_due_);
-    if ((search_kbd_ || search_push_) && phase_ == Phase::Page && top() == PageId::Search && over_ == Over::None &&
-        !storage_)
-        take(now_ + 1);
-    if (search_clear_due() || hits_drop_due())
-        take(now_ + 1);
-    take(artist_.press_due(now_));
-    take(album_.press_due(now_));
-    take(albcol_.press_due(now_));
-    take(queue_.press_due(now_));
-    take(playlists_.press_due(now_));
-    take(list_page_.press_due(now_));
-    take(history_.press_due(now_));
-    take(stream_page_.press_due(now_));
-    take(apps_page_.press_due(now_));
-    take(bt_page_.press_due(now_));
-    take(settings_.press_due(now_));
-    take(eq_.eq_pane().press_due(now_));
-    take(usb_dac_page_.press_due(now_));
-    take(led_page_.press_due(now_));
-    take(web_page_.press_due(now_));
-    take(pair_page_.press_due(now_));
-    take(wifi_page_.press_due(now_));
-    take(svc_page_.press_due(now_));
-    take(svc_artist_.press_due(now_));
-    take(svc_album_.press_due(now_));
+    if (!style_on()) {
+        take(qp_.press_due(now_));
+        take(jump_.press_due(now_));
+        take(np_.press_due(now_));
+        take(hub_.press_due(now_));
+        take(search_hub_.press_due(now_));
+        take(hits_hub_.press_due(now_));
+        take(books_hub_.press_due(now_));
+        take(search_due_);
+        if ((search_kbd_ || search_push_) && phase_ == Phase::Page && top() == PageId::Search && over_ == Over::None &&
+            !storage_)
+            take(now_ + 1);
+        if (search_clear_due() || hits_drop_due())
+            take(now_ + 1);
+        take(artist_.press_due(now_));
+        take(album_.press_due(now_));
+        take(albcol_.press_due(now_));
+        take(queue_.press_due(now_));
+        take(playlists_.press_due(now_));
+        take(list_page_.press_due(now_));
+        take(history_.press_due(now_));
+        take(stream_page_.press_due(now_));
+        take(apps_page_.press_due(now_));
+        take(bt_page_.press_due(now_));
+        take(settings_.press_due(now_));
+        take(eq_.eq_pane().press_due(now_));
+        take(usb_dac_page_.press_due(now_));
+        take(led_page_.press_due(now_));
+        take(web_page_.press_due(now_));
+        take(pair_page_.press_due(now_));
+        take(wifi_page_.press_due(now_));
+        take(svc_page_.press_due(now_));
+        take(svc_artist_.press_due(now_));
+        take(svc_album_.press_due(now_));
+    }
     if (phase_ == Phase::Page && top() == PageId::SvcLogin)
         take(svc_login_.wake_at(now_));
     if (lp_armed_)
@@ -28279,13 +28829,18 @@ int64_t App::wake_step() const
         take(hub_at(top()).scan_wake());
     if (shown(PageId::Settings) && wall_)
         take(now_ + (60 - wall_() % 60) * 1000);
+    if (style_on() && wall_)
+        take(now_ + (60 - wall_() % 60) * 1000);
     if (shown(PageId::Settings) && sleep_at_ > now_)
         take(sleep_at_ - (sleep_at_ - now_ - 1) / 60000 * 60000);
     if (status_shown())
         take(battery_at_ < 0 ? now_ : battery_at_ + kBatteryMs);
+    if constexpr (board::kStyleUi)
+        if (style_on() && style_.page() == style::Screen::Np)
+            take(battery_at_ < 0 ? now_ : battery_at_ + kBatteryMs);
     if (over_ == Over::Volume)
         take(vol_.wake_at(now_));
-    else if (vol_owed_ && player_ && !off_ && !vol_.visible(now_) && page_settled() && !animating(false))
+    else if (!style_on() && vol_owed_ && player_ && !off_ && !vol_.visible(now_) && page_settled() && !animating(false))
         take(now_ + 1);
     if (over_ != Over::None && page_np_at_ >= 0)
         take(page_np_at_);
@@ -30624,8 +31179,8 @@ const char* App::service_term() const
         return "storage_wanted() != storage_ && page_settled()";
     if (pending_usb_dac_ && over_ == Over::None && !storage_ && page_settled())
         return "pending_usb_dac_ && over_ == Over::None && !storage_ && page_settled()";
-    if (usb_dac_leave_ && phase_ == Phase::Page && top() == PageId::UsbDac)
-        return "usb_dac_leave_ && phase_ == Phase::Page && top() == PageId::UsbDac";
+    if (usb_dac_leave_ && shown(PageId::UsbDac))
+        return "usb_dac_leave_ && shown(PageId::UsbDac)";
     if ((usb_pending_ || update_pending_ || row_return_.kind || format_asking_ || format_back_) && page_settled())
         return "(usb_pending_ || update_pending_ || row_return_.kind || format_aski...";
     if (apps_free() && apps_errors_.empty() && apps_waiting())
@@ -30640,6 +31195,25 @@ std::optional<const char*> App::storage_term(bool pan) const
                    ? "storage_ && page_settled(): page_full_ || mount_due(now_, pan)"
                    : nullptr;
     return std::nullopt;
+}
+
+const char* App::style_term(bool pan) const
+{
+    if constexpr (board::kStyleUi) {
+        if (const char* t = card_term())
+            return t;
+        if (const char* t = library_term())
+            return t;
+        if (const char* t = service_term())
+            return t;
+        if (std::optional<const char*> t = storage_term(pan))
+            return *t;
+        if (pending_lists_ && !pending_ && page_settled())
+            return "pending_lists_ && !pending_ && page_settled()";
+        return page_full_ || style_.due() ? "style" : nullptr;
+    } else {
+        return nullptr;
+    }
 }
 
 const char* App::animating_term(bool pan) const
@@ -30672,6 +31246,9 @@ const char* App::animating_term(bool pan) const
         return "rx_ask_due()";
     if (svc_take_due())
         return "svc_take_due()";
+    if constexpr (board::kStyleUi)
+        if (style_on() && !zune_over())
+            return style_term(pan);
     if (page_np_due())
         return "page_np_due()";
     if (page_home_due())
@@ -45177,6 +45754,157 @@ void App::album_spot(int64_t now)
 #endif
 }
 
+bool App::frame_storage(int64_t now)
+{
+    bool wanted = storage_wanted();
+    bool first = !framed_, retake = false;
+    framed_ = true;
+    if (wanted != storage_ && (page_settled() || first)) {
+        if (wanted && kbd_.active()) {
+            kbd_.close();
+            if (over_ == Over::Keyboard) {
+                over_ = Over::None;
+                over_moving_ = over_closing_ = false;
+            }
+        }
+        if (wanted) {
+            adjust_close(true, now);
+            close_value_sheet(true, true, now);
+            close_row_sheet(true, now);
+            row_return_ = {};
+            format_asking_ = format_back_ = false;
+            boot_end(false, now);
+            close_guard(now, false);
+            np_.settle_presses();
+        }
+        if (wanted && over_ == Over::PullDown) {
+            pull_.dismiss();
+            over_ = Over::None;
+        }
+        land_saver();
+        if (wanted && lock_shown_)
+            lock_hide();
+        if (!wanted && storage_form_ == StoreForm::Formatting)
+            format_refocus_ = true;
+        storage_ = wanted;
+        if (wanted && phase_ == Phase::HomeEnter) {
+            phase_ = Phase::Home;
+            motion_end(now);
+            enter_owed_ = true;
+        } else if (!wanted && enter_owed_) {
+            enter_owed_ = false;
+            begin_home_enter(now, ms(tok::motion_homeEnterStagger));
+            motion_begin(now);
+        }
+        storage_form_ = storage_form();
+        mount_band_.t0 = -1;
+        storage_down_ = false;
+        cancel_touch();
+        full_redraw("frame_at");
+        retake = true;
+    } else if (storage_ && storage_form() != storage_form_) {
+        format_refocus_ |= storage_form_ == StoreForm::Formatting;
+        storage_form_ = storage_form();
+        mount_band_.t0 = -1;
+        storage_down_ = false;
+        cancel_touch();
+        full_redraw("frame_at_2");
+        retake = true;
+    }
+    if (format_refocus_ && !storage_) {
+        format_refocus_ = false;
+        if (at_top(PageId::Settings)) {
+            settings_.set_info(settings_info(), now);
+            settings_.focus_on(SettingsPage::Key::Format, now);
+        }
+    }
+    return retake;
+}
+
+void App::frame_services(int64_t now)
+{
+    if (check_play_ && sys_ && !sys_->card_changing() && !sys_->card_run()) {
+        check_play_ = false;
+        if (sys_->mounted() && player_)
+            player_->resume();
+    }
+    if (usb_dac_leave_ && !held(PageId::UsbDac) && !usb_dac_scope())
+        usb_dac_leave_ = false;
+    if (usb_dac_leave_ && shown(PageId::UsbDac)) {
+        usb_dac_leave_ = false;
+        mode_leave(now);
+    }
+    usb_dac_take(now);
+    svc_phone_take(now);
+    rx_ask_take(now);
+    if (usb_pending_ && slot_free() && page_settled()) {
+        usb_pending_ = false;
+        std::vector<std::string> items = {"usb storage"};
+        if (board::kMtp)
+            items.push_back("mtp");
+        if (board::kUsbDac && !usb_audio_refused())
+            items.push_back("usb audio");
+        if (usb_web_listed())
+            items.push_back("web ui");
+        items.push_back("cancel");
+        open_dialog(DialogKind::Usb, "usb", items, player_ && player_->playing() ? (int)items.size() - 1 : 0, now);
+    }
+    if (kJackOutputRow && player_ && player_->line_asked()) {
+        line_seen_ = true;
+        if (over_ == Over::Dialog && dialog_ == DialogKind::LineOut && !over_closing_) {
+            player_->take_line_ask();
+        } else {
+            bool shut = over_ == Over::Volume     ? vol_.closing(now)
+                        : over_ == Over::PullDown ? pull_.closing()
+                                                  : over_closing_;
+            bool edit = over_ == Over::Sheet && (sheet_.led || sheet_.type || sheet_.choice || row_field());
+            if (over_ == Over::Adjust && adj_ != Adj::Field)
+                adjust_close(false, now);
+            else if (over_ == Over::Sheet && sheet_.value)
+                close_value_sheet(false, true, now);
+            else if (!shut && !edit && (over_ == Over::Volume || over_ == Over::PullDown || over_ == Over::Jump ||
+                                        over_ == Over::Sheet))
+                overlay_back(now);
+            if (slot_free() && page_settled() && player_->take_line_ask())
+                open_dialog(DialogKind::LineOut, "line out at full level", {"keep playing", "pause"}, 1, now);
+        }
+    }
+}
+
+bool App::boot_logo_frame(int64_t now, Presenter& p)
+{
+    if (boot_logo_shown() && !storage_) {
+        if (page_full_ || backend_.due()) {
+            full_ = front_dirty_ = false;
+            Rect d;
+            sys_show(now, p, d);
+            if (!d.empty())
+                p.present(d);
+        }
+        return true;
+    }
+    return false;
+}
+
+void App::storage_frame(int64_t now, Presenter& p, Rect& d)
+{
+    if (page_full_ || mount_due(now) || backend_.due())
+        sys_show(now, p, d);
+}
+
+void App::style_page(int64_t now, Presenter& p)
+{
+    bt_scope_edge(now);
+    usb_dac_edge(now);
+    Rect d;
+    if (storage_)
+        storage_frame(now, p, d);
+    else
+        style_show(now, p, d);
+    if (!d.empty())
+        p.present(d);
+}
+
 void App::frame_at(int64_t now, Presenter& p)
 {
     FrameMark mark(fonts_, tiles_, p, framing_);
@@ -45260,16 +45988,18 @@ void App::frame_at(int64_t now, Presenter& p)
         return;
     }
     if constexpr (board::kStyleUi)
-        if (style_on()) {
-            Rect d;
-            style_show(now, p, d);
-            if (!d.empty())
-                p.present(d);
+        if (style_on() && !zune_over()) {
+            frame_storage(now);
+            frame_services(now);
+            auto_notice(now);
+            if (boot_logo_frame(now, p))
+                return;
+            style_page(now, p);
             return;
         }
     toast_.set_nav(nav_here() && !mini_);
     toast_.set_place(toast_place(now), now);
-    if (qp_rebuild_due())
+    if (!style_on() && qp_rebuild_due())
         rebuild_quickplay();
 #ifdef FD_GL
     if (qp_front_ && !pan_wait_.on && prebuild_rest(now) && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_ &&
@@ -45282,119 +46012,13 @@ void App::frame_at(int64_t now, Presenter& p)
         fonts_.begin_frame(cap);
     }
 #endif
-    bool wanted = storage_wanted();
-    bool first = !framed_, retake = false;
-    framed_ = true;
-    if (wanted != storage_ && (page_settled() || first)) {
-        if (wanted && kbd_.active()) {
-            kbd_.close();
-            if (over_ == Over::Keyboard) {
-                over_ = Over::None;
-                over_moving_ = over_closing_ = false;
-            }
-        }
-        if (wanted) {
-            adjust_close(true, now);
-            close_value_sheet(true, true, now);
-            close_row_sheet(true, now);
-            row_return_ = {};
-            format_asking_ = format_back_ = false;
-            boot_end(false, now);
-            close_guard(now, false);
-            np_.settle_presses();
-        }
-        if (wanted && over_ == Over::PullDown) {
-            pull_.dismiss();
-            over_ = Over::None;
-        }
-        land_saver();
-        if (wanted && lock_shown_)
-            lock_hide();
-        if (!wanted && storage_form_ == StoreForm::Formatting)
-            format_refocus_ = true;
-        storage_ = wanted;
-        if (wanted && phase_ == Phase::HomeEnter) {
-            phase_ = Phase::Home;
-            motion_end(now);
-            enter_owed_ = true;
-        } else if (!wanted && enter_owed_) {
-            enter_owed_ = false;
-            begin_home_enter(now, ms(tok::motion_homeEnterStagger));
-            motion_begin(now);
-        }
-        storage_form_ = storage_form();
-        mount_band_.t0 = -1;
-        storage_down_ = false;
-        cancel_touch();
-        full_redraw("frame_at");
-        retake = true;
-    } else if (storage_ && storage_form() != storage_form_) {
-        format_refocus_ |= storage_form_ == StoreForm::Formatting;
-        storage_form_ = storage_form();
-        mount_band_.t0 = -1;
-        storage_down_ = false;
-        cancel_touch();
-        full_redraw("frame_at_2");
-        retake = true;
-    }
-    if (format_refocus_ && !storage_) {
-        format_refocus_ = false;
-        if (at_top(PageId::Settings)) {
-            settings_.set_info(settings_info(), now);
-            settings_.focus_on(SettingsPage::Key::Format, now);
-        }
-    }
+    bool retake = frame_storage(now);
     if (retake && (over_ == Over::Dialog || over_ == Over::Guard) && !over_moving_ && !over_closing_) {
         page_count(now, snap_hide_, snap_covered_, snap_chrome_);
         fonts_.begin_frame(kGlyphCap);
         over_dirty_ = true;
     }
-    if (check_play_ && sys_ && !sys_->card_changing() && !sys_->card_run()) {
-        check_play_ = false;
-        if (sys_->mounted() && player_)
-            player_->resume();
-    }
-    if (usb_dac_leave_ && !held(PageId::UsbDac) && !usb_dac_scope())
-        usb_dac_leave_ = false;
-    if (usb_dac_leave_ && shown(PageId::UsbDac)) {
-        usb_dac_leave_ = false;
-        mode_leave(now);
-    }
-    usb_dac_take(now);
-    svc_phone_take(now);
-    rx_ask_take(now);
-    if (usb_pending_ && slot_free() && page_settled()) {
-        usb_pending_ = false;
-        std::vector<std::string> items = {"usb storage"};
-        if (board::kMtp)
-            items.push_back("mtp");
-        if (board::kUsbDac && !usb_audio_refused())
-            items.push_back("usb audio");
-        if (usb_web_listed())
-            items.push_back("web ui");
-        items.push_back("cancel");
-        open_dialog(DialogKind::Usb, "usb", items, player_ && player_->playing() ? (int)items.size() - 1 : 0, now);
-    }
-    if (kJackOutputRow && player_ && player_->line_asked()) {
-        line_seen_ = true;
-        if (over_ == Over::Dialog && dialog_ == DialogKind::LineOut && !over_closing_) {
-            player_->take_line_ask();
-        } else {
-            bool shut = over_ == Over::Volume     ? vol_.closing(now)
-                        : over_ == Over::PullDown ? pull_.closing()
-                                                  : over_closing_;
-            bool edit = over_ == Over::Sheet && (sheet_.led || sheet_.type || sheet_.choice || row_field());
-            if (over_ == Over::Adjust && adj_ != Adj::Field)
-                adjust_close(false, now);
-            else if (over_ == Over::Sheet && sheet_.value)
-                close_value_sheet(false, true, now);
-            else if (!shut && !edit && (over_ == Over::Volume || over_ == Over::PullDown || over_ == Over::Jump ||
-                                        over_ == Over::Sheet))
-                overlay_back(now);
-            if (slot_free() && page_settled() && player_->take_line_ask())
-                open_dialog(DialogKind::LineOut, "line out at full level", {"keep playing", "pause"}, 1, now);
-        }
-    }
+    frame_services(now);
     row_reopen(now);
     adjust_check(now);
     auto_notice(now);
@@ -45478,16 +46102,8 @@ void App::frame_at(int64_t now, Presenter& p)
         draw_overlay(now, p);
         return;
     }
-    if (boot_logo_shown() && !storage_) {
-        if (page_full_ || backend_.due()) {
-            full_ = front_dirty_ = false;
-            Rect d;
-            sys_show(now, p, d);
-            if (!d.empty())
-                p.present(d);
-        }
+    if (boot_logo_frame(now, p))
         return;
-    }
     if (draw_wake(now, p))
         return;
     if (saver_.visible(now)) {
@@ -45498,6 +46114,11 @@ void App::frame_at(int64_t now, Presenter& p)
         draw_lock(now, p);
         return;
     }
+    if constexpr (board::kStyleUi)
+        if (style_on()) {
+            style_page(now, p);
+            return;
+        }
     int64_t at = now;
     if (move_.live() && !storage_) {
         at = p.show_at(now);
@@ -45542,8 +46163,7 @@ void App::frame_at(int64_t now, Presenter& p)
     }
     Rect d;
     if (storage_) {
-        if (page_full_ || mount_due(now) || backend_.due())
-            sys_show(now, p, d);
+        storage_frame(now, p, d);
         page = true;
     } else {
         if (move_.live()) {
@@ -45874,6 +46494,12 @@ void App::rx_ask_pick(const std::string& device)
 
 void App::rx_ask_leave(int64_t now)
 {
+    if constexpr (board::kStyleUi)
+        if (style_on()) {
+            if (style_.holds(PageId::Bt))
+                style_left(style_.erase_from(PageId::Bt), now);
+            return;
+        }
     size_t at = 0, n = stack_.size();
     while (at < n && stack_[at].id != PageId::Bt)
         at++;
@@ -51759,7 +52385,7 @@ int64_t App::pair_leave_at(int64_t now) const
         return -1;
     if (!at_top(PageId::CompanionPair))
         return page_settled() ? now : -1;
-    if (phase_ != Phase::Page)
+    if (!paged())
         return -1;
     if (pair_page_.window_open())
         return pair_shut_ ? -1 : now;
@@ -51781,6 +52407,11 @@ void App::pair_leave(int64_t now)
     int64_t at = pair_leave_at(now);
     if (at < 0 || at > now)
         return;
+    if constexpr (board::kStyleUi)
+        if (style_on()) {
+            style_left(style_.remove(PageId::CompanionPair), now);
+            return;
+        }
     size_t page = 0;
     while (page < stack_.size() && stack_[page].id != PageId::CompanionPair)
         page++;
@@ -52403,6 +53034,9 @@ PageId App::jump_mode() const
 
 bool App::above(PageId to, PageId mode) const
 {
+    if constexpr (board::kStyleUi)
+        if (style_on())
+            return style_.holds(to) && style_.depth_of(to) > style_.depth_of(mode);
     auto at = [this](PageId id) {
         int i = 0;
         while (i < (int)stack_.size() && stack_[(size_t)i].id != id)
@@ -52490,20 +53124,34 @@ void App::bar_transport(Ev k, int64_t now)
         transport(ev, now);
 }
 
+bool App::go_home_guard(int64_t now)
+{
+    PageId mode = jump_mode();
+    if (mode != PageId::Hub && gate_shut(mode)) {
+        guard_leave(mode, GuardGo::Home, now);
+        return true;
+    }
+    return false;
+}
+
 void App::go_home(int64_t now)
 {
     if (!page_settled() || over_ != Over::None)
         return;
+    if constexpr (board::kStyleUi)
+        if (style_on()) {
+            if (go_home_guard(now))
+                return;
+            style_left(style_.home(), now);
+            return;
+        }
     if (stack_.empty()) {
         if (qp_front_)
             show_quickplay(false, now);
         return;
     }
-    PageId mode = jump_mode();
-    if (mode != PageId::Hub && gate_shut(mode)) {
-        guard_leave(mode, GuardGo::Home, now);
+    if (go_home_guard(now))
         return;
-    }
     leave_pages(0, stack_.size() - 1, now);
     eq_.confirm();
     bt_page_.eq_pane().confirm();

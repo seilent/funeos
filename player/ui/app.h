@@ -439,16 +439,50 @@ public:
     bool saver_panning() const { return animating() && !animating(false); }
     Phase phase() const { return phase_; }
     PageId top() const { return stack_.empty() ? PageId::Hub : stack_.back().id; }
-    bool held(PageId id) const { return in_stack(id); }
-    bool shown(PageId id) const { return phase_ == Phase::Page && top() == id; }
-    bool at_top(PageId id) const { return top() == id; }
+    bool held(PageId id) const
+    {
+        if constexpr (board::kStyleUi)
+            if (style_on())
+                return style_.holds(id);
+        return in_stack(id);
+    }
+    bool shown(PageId id) const
+    {
+        if constexpr (board::kStyleUi)
+            if (style_on())
+                return style_.tops(id);
+        return phase_ == Phase::Page && top() == id;
+    }
+    bool at_top(PageId id) const
+    {
+        if constexpr (board::kStyleUi)
+            if (style_on())
+                return style_.tops(id);
+        return top() == id;
+    }
     bool entering(PageId id) const
     {
+        if constexpr (board::kStyleUi)
+            if (style_on())
+                return false;
         return (phase_ == Phase::HomeExit || (phase_ == Phase::PageExit && !popping_)) && pending_page_ == id;
     }
-    bool leaving(PageId id) const { return phase_ == Phase::PageExit && popping_ && top() == id; }
+    bool leaving(PageId id) const
+    {
+        if constexpr (board::kStyleUi)
+            if (style_on())
+                return false;
+        return phase_ == Phase::PageExit && popping_ && top() == id;
+    }
     bool above(PageId to, PageId mode) const;
     bool web_open() const { return held(PageId::Web); }
+    bool paged() const
+    {
+        if constexpr (board::kStyleUi)
+            if (style_on())
+                return style_.depth() > 1;
+        return phase_ == Phase::Page;
+    }
     const char* page_name() const;
     size_t depth() const { return stack_.size(); }
     bool page_at(size_t i, PageId id) const { return i < stack_.size() && stack_[i].id == id; }
@@ -789,6 +823,38 @@ public:
         shot_menu_changed();
     }
     void shot_home_full() { full_ = true; }
+    void shot_style(style::Screen s, uint32_t item);
+    void shot_style_card(const style::Card& c)
+    {
+        if constexpr (board::kStyleUi)
+            style_.set_card(c);
+    }
+    void shot_style_feed(int64_t now) { style_feed(now); }
+    style::Target shot_style_hit(int x, int y) const
+    {
+        if constexpr (board::kStyleUi)
+            return style_.hit(x, y);
+        else
+            return {};
+    }
+    Rect shot_style_rect(style::Target t) const
+    {
+        if constexpr (board::kStyleUi)
+            return style_.target_rect(t);
+        else
+            return {};
+    }
+    void shot_style_rx(bool on, int64_t now)
+    {
+        if (on)
+            rx_ask_enter(now);
+        else
+            rx_ask_leave(now);
+    }
+    void shot_style_stack() const;
+    void shot_ask_state() const;
+    void shot_switch_state() const;
+    void shot_builtin_ask() { builtin_ask_ = true; }
     Surface shot_qp_layer()
     {
         qp_back();
@@ -1085,6 +1151,12 @@ public:
     uint32_t np_ring_renders() const { return np_ring_renders_; }
     void set_leave_clock(std::function<int64_t()> c) { leave_clock_ = std::move(c); }
     void set_input_waiting(std::function<bool()> f) { input_waiting_ = std::move(f); }
+    void set_key_down(std::function<void(bool)> f)
+    {
+        key_down_ = std::move(f);
+        if (key_down_)
+            key_down_(style_on());
+    }
     void set_bt_held(std::function<bool(const std::string&)> f) { bt_held_ = std::move(f); }
     void set_leave_warm(bool on)
     {
@@ -1797,6 +1869,8 @@ public:
     void set_log(ChgLog* l) { log_ = l; }
     void sys_event(const SysEvent& e, int64_t now);
     bool storage_shown() const { return storage_; }
+    std::pair<fx, fx> storage_row() const;
+    bool storage_pressed() const { return storage_down_; }
     bool usb_dialog_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::Usb; }
     bool delete_song_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::DeleteSong; }
     bool delete_album_open() const { return over_ == Over::Dialog && dialog_ == DialogKind::DeleteAlbum; }
@@ -2307,6 +2381,7 @@ private:
     bool keys_held(int64_t now) const;
     void replace_page(PageId id, int64_t now);
     void begin_home_enter(int64_t now, int stagger);
+    void home_warm_paint();
     void home_recs(int64_t now, std::vector<Rec>& recs);
     void render_home(Canvas& c, int64_t now, const std::vector<Rec>& recs, bool peek, int watermark_a, int64_t press_at,
                      int peek_a = -1, bool ground = true, int ring_a = -1, Rect walk = {}, int64_t ring_at = -1);
@@ -2426,8 +2501,20 @@ private:
         else
             return false;
     }
+    bool style_owed() const
+    {
+        if constexpr (board::kStyleUi)
+            return (style_want_.style != style::UiStyle::Base) != style_on() ||
+                   (style_on() && style_want_.scheme != style_.scheme());
+        else
+            return false;
+    }
+    void style_switch(int64_t now);
     fd::Shown style_show(int64_t now, Presenter& p, Rect& d);
     void style_feed(int64_t now);
+    void style_key(const Event& e, int64_t now);
+    void style_touch(const Event& e, int64_t now);
+    void style_play(int64_t now);
     void render_storage(Canvas& c);
     std::string mount_line() const;
     BandStep mount_step() const;
@@ -2472,6 +2559,7 @@ private:
     const char* library_term() const;
     const char* service_term() const;
     std::optional<const char*> storage_term(bool pan) const;
+    const char* style_term(bool pan) const;
     void close_card_overlays(int64_t now);
     void apply_library(int64_t now);
     std::vector<Pin> unpinned(const Snapshot* was);
@@ -2489,6 +2577,7 @@ private:
 #ifdef FD_BOARD_A105
     bool reboot_offered() const;
 #endif
+    bool reboot_sheet_open() const;
     void hold_power_off(const Event& e, int64_t now);
     void close_for_power_off(int64_t now);
     void power_sync(int64_t now);
@@ -2725,7 +2814,10 @@ private:
     }
     void land_pages();
     void leave_tiles(PageId id);
+    void leave_page(PageId id, int64_t now);
     void leave_pages(size_t from, size_t to, int64_t now);
+    void style_left(const std::vector<PageId>& ids, int64_t now);
+    bool go_home_guard(int64_t now);
     void home_under(int64_t now);
     bool saver_armed() const;
     bool saver_mv_due() const;
@@ -3602,6 +3694,7 @@ private:
                (over_ == Over::Jump && jump_.thumb_fade().fading(now));
     }
     bool slot_free() const { return over_ == Over::None || (over_ == Over::Keyboard && !over_moving_); }
+    bool zune_over() const { return over_ != Over::None || lock_shown_ || kbd_.active(); }
     void keyboard_act(Keyboard::Act a, int64_t now);
     void wifi_act(WifiPage::Act a, int64_t now);
     void open_wifi_info(int64_t now);
@@ -4089,7 +4182,7 @@ private:
     void row_veto();
     uint32_t row_take(const PlayReq& r);
     void play_unhold();
-    bool play_gate(PlayReq& req, std::function<void(bool, int64_t)>& then, int64_t now);
+    bool play_gate(PlayReq& req, std::function<void(bool, int64_t)>& then, int64_t now, bool* local = nullptr);
     void play_open(PlayReq req, std::function<void(bool, int64_t)> then, int64_t now, bool knob);
     void play_open(std::function<bool(int64_t)> f, int64_t now, TrackView warm, bool knob);
     bool play_open_start(int64_t now, bool knob);
@@ -4512,6 +4605,7 @@ private:
     } leave_;
     std::function<int64_t()> leave_clock_;
     std::function<bool()> input_waiting_;
+    std::function<void(bool)> key_down_;
     std::function<bool(const std::string&)> bt_held_;
     bool shown_gpu_ = false;
     Rect shown_home_;
@@ -4953,6 +5047,11 @@ private:
     int pan_step_n_ = 0;
 #endif
     void frame_at(int64_t now, Presenter& p);
+    bool frame_storage(int64_t now);
+    void frame_services(int64_t now);
+    bool boot_logo_frame(int64_t now, Presenter& p);
+    void storage_frame(int64_t now, Presenter& p, Rect& d);
+    void style_page(int64_t now, Presenter& p);
     void event_at(const Event& e, int64_t now);
     void tick_at(int64_t now);
     int64_t step_time(int64_t now);
@@ -5923,6 +6022,10 @@ private:
     void toast_ops(Frame& f, uint16_t fill_id, uint16_t quad_id, uint16_t glow_id) const;
     Backend backend_;
     std::conditional_t<board::kStyleUi, style::Style, style::NoStyle> style_;
+    struct StyleWant {
+        style::UiStyle style = style::UiStyle::Base;
+        style::ColorScheme scheme = board::kStyleScheme;
+    } style_want_;
     uint32_t shows_ = 0, none_ticks_ = 0, tick_nones_ = 0, tick_shown_ = 0;
     bool show_cpu_ = false;
     fx pan_drawn_ = -1, pan_x0_ = 0, swipe_x_ = 0;
@@ -6328,7 +6431,7 @@ private:
     std::shared_ptr<BdImage> cover_img_;
     int64_t cover_read_at_ = -1000000;
     uint32_t room_seq_ = 0;
-    RoomWait mv_room_, mv_style_room_, cover_room_;
+    RoomWait mv_room_, mv_style_room_, cover_room_, style_cover_room_;
     uint64_t fold_want_ = 0, fold_asked_ = 0, fold_held_ = 0, fold_fail_ = 0;
     int64_t fold_at_ = -1, fold_ms_ = kAheadReadMs;
     long cover_anon_ = -1, cover_avail_ = -1;

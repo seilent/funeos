@@ -1,6 +1,7 @@
 #include "tiles.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <unordered_set>
 
@@ -786,6 +787,9 @@ void TileCache::mem_regions(std::vector<MemRegion>& out) const
     for (const std::shared_ptr<const Image>& i : {slot_.img, slot_.wait})
         if (i)
             mem_region(out, "tiles.saver", i->mem);
+    for (const std::shared_ptr<const Image>& i : {cover_slot_.img, cover_slot_.wait})
+        if (i)
+            mem_region(out, "tiles.cover", i->mem);
     if (snap_)
         snapshot_regions(*snap_, out);
 }
@@ -795,17 +799,9 @@ bool TileCache::pump()
     if (!svc_)
         return false;
     bool any = false;
-    DecodeDone d;
-    d.kind = DecodeFor::Saver;
-    if (svc_->take_decode(d) && slot_.asked && d.id == slot_.want) {
-        slot_.asked = false;
-        if (d.ok && d.img)
-            slot_.wait = std::move(d.img);
-        else if (d.held || d.room)
-            slot_.held = true;
-        else
-            slot_.failed = d.id;
-    }
+    slot_take(slot_, DecodeFor::Saver);
+    if (cover_slot_.asked)
+        any = slot_take(cover_slot_, DecodeFor::Cover);
     ArtResult r;
     while (svc_->take(r)) {
         if (r.ok && (r.img.w != r.px || r.img.h != r.px)) {
@@ -1162,38 +1158,62 @@ bool TileCache::slot_want(DecodeAsk a)
         return true;
     }
     slot_.held = false;
-    slot_send();
+    slot_send(slot_, kSlotCost);
     return true;
 }
 
-void TileCache::slot_send()
+void TileCache::slot_send(Slot& s, size_t cost)
 {
-    slot_.capped = !ahead_room(kSlotCost, false);
-    if (slot_.capped)
+    s.capped = !ahead_room(cost, false);
+    if (s.capped)
         return;
-    slot_.asked = true;
-    svc_->decode(slot_.ask);
+    s.asked = true;
+    svc_->decode(s.ask);
 }
 
 bool TileCache::slot_settle()
 {
-    if (!slot_.wait) {
-        if (slot_.capped && !slot_.asked && svc_)
-            slot_send();
+    bool saver = slot_settle(slot_, kSlotCost, "saver slot");
+    return slot_settle(cover_slot_, thumb_cost(cover_slot_.ask.w), "style cover") || saver;
+}
+
+bool TileCache::slot_settle(Slot& s, size_t cost, const char* what)
+{
+    if (!s.wait) {
+        if (s.capped && !s.asked && svc_)
+            slot_send(s, cost);
         return false;
     }
-    size_t c = tile_cost(*slot_.wait);
-    slot_.capped = !ahead_room(c, true);
-    if (slot_.capped)
+    size_t c = tile_cost(*s.wait);
+    s.capped = !ahead_room(c, true);
+    if (s.capped)
         return false;
-    slot_.img = std::move(slot_.wait);
-    slot_.cost = c;
+    s.img = std::move(s.wait);
+    s.cost = c;
     bytes_ += c;
-    log_info("funeos: saver slot settled %lld ms after the ask, %zu B\n",
-             (long long)(clock_ms(CLOCK_MONOTONIC) - slot_.at), c);
+    log_info("funeos: %s settled %lld ms after the ask, %zu B\n", what, (long long)(clock_ms(CLOCK_MONOTONIC) - s.at),
+             c);
     if constexpr (board::kMem.ledger)
         publish(this, bytes_);
     rev_++;
+    return true;
+}
+
+bool TileCache::slot_take(Slot& s, DecodeFor kind)
+{
+    DecodeDone d;
+    d.kind = kind;
+    if (!svc_->take_decode(d) || !s.asked || d.id != s.want)
+        return false;
+    s.asked = false;
+    if (d.ok && d.img) {
+        s.wait = std::move(d.img);
+        return false;
+    }
+    if (d.held || d.room)
+        s.held = true;
+    else if (!d.none)
+        s.failed = d.id;
     return true;
 }
 
@@ -1205,25 +1225,103 @@ bool TileCache::saver_rush()
     return true;
 }
 
-void TileCache::saver_drop()
+void TileCache::saver_drop() { slot_drop(slot_, DecodeFor::Saver); }
+
+void TileCache::slot_drop(Slot& s, DecodeFor kind)
 {
-    if (svc_ && slot_.asked)
-        svc_->decode(DecodeAsk{});
-    if (slot_.img) {
-        bytes_ -= slot_.cost;
+    if (svc_ && s.asked)
+        svc_->decode(DecodeAsk{kind});
+    if (s.img) {
+        bytes_ -= s.cost;
         if constexpr (board::kMem.ledger)
             publish(this, bytes_);
         rev_++;
     }
-    uint64_t failed = slot_.failed;
-    slot_ = Slot{};
-    slot_.failed = failed;
+    uint64_t failed = s.failed;
+    s = Slot{};
+    s.failed = failed;
+}
+
+bool TileCache::cover_ask(uint32_t track, int px)
+{
+    if (cover_slot_.want && track == cover_track_)
+        return true;
+    ArtSource s;
+    if (!svc_ || !saver_source(track, s))
+        return false;
+    cover_drop();
+    uint64_t k = key(s, px);
+    cover_slot_.want = k;
+    cover_track_ = track;
+    if (k == cover_slot_.failed)
+        return true;
+    DecodeAsk& a = cover_slot_.ask;
+    a.kind = DecodeFor::Cover;
+    a.id = k;
+    a.src = std::move(s);
+    a.w = a.h = px;
+    a.need = 256 + (long)(((size_t)px * px * sizeof(Pix) + 512) >> 10);
+    cover_slot_.at = clock_ms(CLOCK_MONOTONIC);
+    slot_send(cover_slot_, thumb_cost(px));
+    return true;
+}
+
+bool TileCache::card_ask(const std::string& name, int px)
+{
+    if (cover_card_ && cover_slot_.want && name == card_name_ && px == cover_slot_.ask.w)
+        return true;
+    if (!svc_ || name.empty())
+        return false;
+    cover_drop();
+    size_t dot = name.rfind('.');
+    std::string ext = dot == std::string::npos ? "" : name.substr(dot + 1);
+    for (char& ch : ext)
+        ch = (char)tolower((unsigned char)ch);
+    ArtSource s;
+    s.path = root_ + "/Pictures/" + name;
+    s.id = art_id(s.path, 0);
+    s.kind = ext == "jpg" || ext == "jpeg" ? ArtKind::Jpeg : ext == "png" ? ArtKind::Png : ArtKind::None;
+    uint64_t k = key(s, px);
+    cover_slot_.want = k;
+    cover_card_ = true;
+    card_name_ = name;
+    DecodeAsk& a = cover_slot_.ask;
+    a.kind = DecodeFor::Cover;
+    a.id = k;
+    a.src = std::move(s);
+    a.w = a.h = px;
+    a.need = 256 + (long)(((size_t)px * px * sizeof(Pix) + 512) >> 10);
+    a.unindexed = true;
+    if (k == cover_slot_.failed)
+        return true;
+    cover_slot_.at = clock_ms(CLOCK_MONOTONIC);
+    slot_send(cover_slot_, thumb_cost(px));
+    return true;
+}
+
+void TileCache::cover_retry()
+{
+    if (!cover_slot_.held)
+        return;
+    cover_slot_.held = false;
+    slot_send(cover_slot_, thumb_cost(cover_slot_.ask.w));
+}
+
+void TileCache::cover_drop()
+{
+    if (!cover_slot_.want)
+        return;
+    slot_drop(cover_slot_, DecodeFor::Cover);
+    cover_track_ = kNone;
+    cover_card_ = false;
 }
 
 void TileCache::slot_reset()
 {
     saver_drop();
     slot_.failed = 0;
+    cover_drop();
+    cover_slot_.failed = 0;
 }
 
 void TileCache::pin(uint32_t track)

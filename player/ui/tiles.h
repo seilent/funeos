@@ -265,6 +265,24 @@ public:
     bool saver_held() const { return slot_.held; }
     bool saver_failed(uint64_t key) const { return key && key == slot_.failed; }
     static long saver_need_kb();
+    bool cover_ask(uint32_t track, int px);
+    std::shared_ptr<const Image> cover_slot(uint32_t track) const
+    {
+        return !cover_card_ && track != kNone && track == cover_track_ ? cover_slot_.img : nullptr;
+    }
+    bool cover_lost(uint32_t track) const
+    {
+        return !cover_card_ && track != kNone && track == cover_track_ &&
+               (cover_slot_.held || cover_slot_.want == cover_slot_.failed);
+    }
+    bool card_ask(const std::string& name, int px);
+    std::shared_ptr<const Image> card_slot() const { return cover_card_ ? cover_slot_.img : nullptr; }
+    bool card_lost() const { return cover_card_ && (cover_slot_.held || cover_slot_.want == cover_slot_.failed); }
+    uint64_t cover_held() const { return cover_slot_.held ? cover_slot_.want : 0; }
+    long cover_need_kb() const { return cover_slot_.ask.need; }
+    void cover_retry();
+    void cover_unfail() { cover_slot_.failed = 0; }
+    void cover_drop();
     void set_preload(bool ok, bool idle, uint32_t top, int gap_ms);
     void stop_preload();
     void preload_resume();
@@ -361,8 +379,11 @@ private:
     };
     bool saver_source(uint32_t track, ArtSource& out);
     bool slot_want(DecodeAsk a);
-    void slot_send();
+    void slot_send(Slot& s, size_t cost);
     bool slot_settle();
+    bool slot_settle(Slot& s, size_t cost, const char* what);
+    bool slot_take(Slot& s, DecodeFor kind);
+    void slot_drop(Slot& s, DecodeFor kind);
     void slot_reset();
     const ArtSource* source(uint32_t album);
     bool svc_ready(const std::string& id, const std::string& ref, int px, SvcArtPrio prio, ArtSource& out,
@@ -405,7 +426,10 @@ private:
     std::vector<uint64_t> pins_, set_;
     size_t bytes_ = 0, room_charge_ = 0, maps_ = 0, pre_stop_share_ = 0;
     std::shared_ptr<std::atomic<uint32_t>> charge_ = tile_charge();
-    Slot slot_;
+    Slot slot_, cover_slot_;
+    uint32_t cover_track_ = kNone;
+    bool cover_card_ = false;
+    std::string card_name_;
     uint64_t frame_ = 1, mark_ = 0, rev_ = 0, gen_ = 0, stops_ = 0, dry_mark_ = ~0ull, dry_rev_ = ~0ull;
     uint64_t room_mark_ = ~0ull, room_rev_ = ~0ull;
     uint64_t first_key_ = 0;

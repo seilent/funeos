@@ -579,6 +579,54 @@ group_list=(group-hub=hub:albums group-hub-mixed=hub:albums:36 group-album-mixed
     group-album-discart=album:2500:@Art_Discs group-album-discart2=album:2500:@Art_Discs:3
     group-album-tagdisc=album:2500:@Tagged_Discs group-album-tagdisc2=album:2500:@Tagged_Discs:3)
 cue_list=(cue-albums-play=hub:albums:play)
+style_list=()
+for style_scheme in teal red; do
+    for style_screen in home home:1000:0:none home:1000:0:short music albums artists songs genres folders playlists \
+        audiobooks album np home:1000:0:none:phone home:1000:0:none:phone:art np:1000:0:none:phone \
+        np:1000:0:none:phone:art; do
+        style_list+=("style:$style_screen:$style_scheme")
+    done
+    for style_screen in home:1000:1 home:1000:1:empty np:1000:1 album:1000:1 \
+        folders:1000:0:flac+live+Encore_Sessions_Recorded_Live_In_Osaka; do
+        style_list+=("style:$style_screen:$style_scheme")
+    done
+    for style_screen in home albums np genres playlists; do
+        style_list+=("cases:style:$style_screen:$style_scheme")
+    done
+    for style_screen in home np; do
+        for style_card in text:sub pic:text:sub sub text long:sub gone:text:sub; do
+            style_list+=("style:$style_screen:1000:0:none:$style_card:$style_scheme")
+        done
+    done
+    style_list+=("style:np:1000:0:none:$style_scheme")
+    for style_screen in artist:1000:0 artist:1000:1 genre:1000:0 playlist:1000:0 playlist:1000:1:shrink; do
+        style_list+=("style:$style_screen:$style_scheme")
+    done
+done
+for style_tap in home:1000:0:tap:hero home:1000:0:tap:item:0 home:1000:0:tap:recent:0 music:1000:0:tap:row:0 \
+    music:1000:0:tap:header albums:1000:0:tap:header artists:1000:0:tap:row:0 genres:1000:0:tap:row:0 \
+    playlists:1000:0:tap:row:0 album:1000:1:tap:row:1 album:1000:1:play:tap:row:1 album:1000:0:tap:header \
+    playlist:1000:0:tap:row:0 playlist:1000:0:reload:tap:row:0; do
+    style_list+=("style:$style_tap:teal")
+done
+ask_list=()
+for ask_case in askusb asknotice askplayer askupdate askgoback askbuiltin askimport askpin askpinshow askpair askweb \
+    askapp askapperror askkeys askvol asklock asklockpin askdiscard asklockclock asklockvol askhold askstorage; do
+    for ask_then in "" :answer; do
+        ask_list+=("style:home:1000:0:$ask_case$ask_then:restlog:teal"
+            "home:full:$ask_case$ask_then:trackfirst:restlog")
+    done
+done
+for ask_case in askusbplay askusbvol askclosetap askclosepintap askstoretap askstoredouble; do
+    ask_list+=("style:home:1000:0:$ask_case:restlog:teal" "home:full:$ask_case:trackfirst:restlog")
+done
+for ask_case in askclose askclosepin; do
+    ask_list+=("style:home:1000:0:$ask_case:restlog:teal")
+done
+for switch_case in switchui switchrx askusb:answer:switchui asklock:answer:switchui askpin:answer:switchui; do
+    ask_list+=("style:home:1000:0:$switch_case:restlog:teal" "home:full:$switch_case:trackfirst:restlog")
+done
+ask_list+=(kb:500:text:switchui:restlog)
 nav_list=(home=home:navon qp=qp:1000:navon hub=hub:navon hub-songs=hub:songs:9:navon hub-end=hub:songs:@end:navon
     hub-albums=hub:albums:navon album=album:2500:navon album-end=album:2500:2:@end:navon artist=artist:2500:navon
     settings=settings:500:navon settings-end=settings:500:bottom:navon display-off=navbar:500:display

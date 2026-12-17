@@ -528,6 +528,7 @@ rail.artSubBaseline 105 px
 rail.trackTop 416 px
 rail.trackTitleGap 16 px
 rail.trackTime 26 px
+rail.titleBlockPad 12 px
 focus.border 2 u
 scrollbar.width 4 u
 scrollbar.x 236 u

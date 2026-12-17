@@ -6715,8 +6715,8 @@ bool ArtService::take_decode(DecodeDone& out)
 
 int ArtService::decode_pick(bool urgent) const
 {
-    static constexpr DecodeFor kOrder[2][kDecodeKinds] = {{DecodeFor::Saver, DecodeFor::Mv},
-                                                          {DecodeFor::Mv, DecodeFor::Saver}};
+    static constexpr DecodeFor kOrder[2][kDecodeKinds] = {{DecodeFor::Saver, DecodeFor::Cover, DecodeFor::Mv},
+                                                          {DecodeFor::Mv, DecodeFor::Saver, DecodeFor::Cover}};
     for (DecodeFor k : kOrder[urgent ? 1 : 0]) {
         const DecodeSlot& d = decodes_[(size_t)k];
         if (d.pending && (!urgent || d.ask.urgent))
@@ -6755,6 +6755,7 @@ void ArtService::decode_job(DecodeAsk& a)
 void ArtService::saver_rows(DecodeAsk& a, DecodeDone& d)
 {
     size_t k = (size_t)a.kind;
+    const char* what = a.kind == DecodeFor::Cover ? "style cover" : "saver art";
     int64_t t0 = timing_ns();
     long need = a.need;
     {
@@ -6764,7 +6765,7 @@ void ArtService::saver_rows(DecodeAsk& a, DecodeDone& d)
     }
     std::string why;
     auto img = std::make_shared<Image>();
-    if (!cover_room("saver art", a.id, need)) {
+    if (!cover_room(what, a.id, need)) {
         d.room = true;
         why = "no memory room";
     } else if (!arena_ready()) {
@@ -6780,14 +6781,21 @@ void ArtService::saver_rows(DecodeAsk& a, DecodeDone& d)
             why = "on the refused list";
         } else {
             int fd = ::open(a.src.path.c_str(), O_RDONLY | O_CLOEXEC);
+            uint64_t len = a.src.len ? a.src.len : (uint64_t)a.src.size;
+            struct stat fs;
             if (fd < 0) {
+                d.none = a.unindexed && errno == ENOENT;
                 st = ArtStatus::Io;
                 why = a.src.path + ": " + strerror(errno);
-            } else if (stale(fd, a.src)) {
+            } else if (a.unindexed && (opts_.file_stat ? opts_.file_stat(fd, fs) : fstat(fd, &fs)) != 0) {
+                st = ArtStatus::Io;
+                why = a.src.path + ": " + strerror(errno);
+            } else if (!a.unindexed && stale(fd, a.src)) {
                 st = ArtStatus::Io;
                 why = a.src.path + " changed since the index";
             } else {
-                uint64_t len = a.src.len ? a.src.len : (uint64_t)a.src.size;
+                if (a.unindexed)
+                    len = (uint64_t)fs.st_size;
                 crash::PathScope at(a.src.path.c_str());
                 st = decode_rows(fd, a.src.off, len, a.src.kind, a.w, a.h, arena_, sink, &decode_stop_[k], &why,
                                  kSaverLaneMax);
@@ -6805,10 +6813,10 @@ void ArtService::saver_rows(DecodeAsk& a, DecodeDone& d)
         d.img = std::move(img);
     else
         d.why = why;
-    if (!d.ok && !d.held && !d.room)
-        fprintf(stderr, "funeos: saver art %016llx failed: %s\n", (unsigned long long)a.id, why.c_str());
+    if (!d.ok && !d.held && !d.room && !d.none)
+        fprintf(stderr, "funeos: %s %016llx failed: %s\n", what, (unsigned long long)a.id, why.c_str());
     if (t0 && d.ok)
-        log_info("funeos: saver art %016llx %dx%d built in %.1f ms, arena peak %zu KiB\n", (unsigned long long)a.id,
+        log_info("funeos: %s %016llx %dx%d built in %.1f ms, arena peak %zu KiB\n", what, (unsigned long long)a.id,
                  d.img->w, d.img->h, ms(mono_ns() - t0), d.arena_peak >> 10);
 }
 

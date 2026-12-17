@@ -424,8 +424,8 @@ struct LayDone {
 
 constexpr int kMvGrid = tok::mvGrid >> kFxBits;
 
-enum class DecodeFor : uint8_t { Saver, Mv };
-constexpr int kDecodeKinds = (int)DecodeFor::Mv + 1;
+enum class DecodeFor : uint8_t { Saver, Mv, Cover };
+constexpr int kDecodeKinds = (int)DecodeFor::Cover + 1;
 
 struct DecodeAsk {
     DecodeFor kind = DecodeFor::Saver;
@@ -437,7 +437,7 @@ struct DecodeAsk {
     int w = 0, h = 0, vw = 0, vh = 0;
     long need = 0;
     int64_t at = 0;
-    bool urgent = false;
+    bool urgent = false, unindexed = false;
 };
 
 struct DecodeDone {

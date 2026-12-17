@@ -5,10 +5,12 @@
 #include <vector>
 
 #include "../board/board.h"
+#include "../core/event.h"
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../lib/index.h"
 #include "frame.h"
+#include "pageid.h"
 #include "palette.h"
 #include "schemes.h"
 #include "stylesize.h"
@@ -91,11 +93,30 @@ static_assert(all_inside(mark_rect, kMarks, kMarkW, kMarkH), "every rail glyph c
 static_assert(all_inside(hero_slot, kHeroSlots, kText2W, kText2H), "every hero slot sits inside the StyText2 extent");
 static_assert(px_of(tok::rail_glyphX1) - px_of(tok::rail_glyphX0) == kMarkSide, "a rail glyph cell is square");
 
-enum class Screen : uint8_t { Home, Music, Albums, Artists, Songs, Genres, Folders, Playlists, Audiobooks, Album, Np };
+enum class Screen : uint8_t {
+    Home,
+    Music,
+    Albums,
+    Artists,
+    Songs,
+    Genres,
+    Folders,
+    Playlists,
+    Audiobooks,
+    Album,
+    Np,
+    Shared,
+    ArtistAlbums,
+    GenreAlbums,
+    Playlist
+};
 
 struct Entry {
     Screen screen = Screen::Home;
     uint32_t item = kNone;
+    uint64_t key = 0;
+    PageId page = PageId::Hub;
+    bool shared = false;
 };
 
 struct Lib {
@@ -112,6 +133,10 @@ struct Now {
     std::string title, artist, album_title, queue[2];
     int64_t pos_ms = 0, dur_ms = 0, at = 0;
     bool playing = false;
+    bool phone = false;
+    std::string phone_name;
+    uint64_t phone_key = 0;
+    const Image* phone_art = nullptr;
 };
 
 struct Status {
@@ -125,6 +150,23 @@ struct Home {
     uint32_t recent[kRecentCells] = {kNone, kNone, kNone};
 };
 
+struct Card {
+    std::string picture, text, subtext;
+};
+
+enum class Act : uint8_t { None, Play };
+enum class Hit : uint8_t { None, Item, Hero, Recent, Row, Header };
+
+struct Target {
+    Hit hit = Hit::None;
+    int n = -1;
+};
+
+struct PlayAsk {
+    Screen screen = Screen::Home;
+    uint32_t item = kNone, row = 0;
+};
+
 class Style {
 public:
     Style(Fonts& fonts, TileCache& tiles);
@@ -133,24 +175,49 @@ public:
     Style& operator=(const Style&) = delete;
     bool on() const { return style_ != UiStyle::Base; }
     void choose(UiStyle s, ColorScheme c);
+    void set_scheme(ColorScheme c);
     ColorScheme scheme() const { return scheme_; }
-    void set_lib(const Lib& l) { lib_ = l; }
+    void set_lib(const Lib& l)
+    {
+        if (l.snap != lib_.snap)
+            for (Cell& c : cells_)
+                c.failed = c.bare = false;
+        lib_ = l;
+    }
     void set_status(const Status& s) { status_ = s; }
     void set_home(const Home& h) { home_ = h; }
     void set_now(const Now& n) { now_ = n; }
+    void set_card(const Card& c) { card_ = c; }
     const Now& now() const { return now_; }
-    void art_ready() { art_owed_ = true; }
+    void art_ready()
+    {
+        art_owed_ = true;
+        for (Cell& c : cells_)
+            c.bare = false;
+    }
     void prepare(int64_t now);
     void ops(Frame& f, uint16_t first) const;
     const FrameSources& src() const { return src_; }
-    void posted(bool drawn) { due_ = due_ && !drawn; }
-    void go(Screen s, uint32_t item) { stack_.push_back({s, item}); }
-    void back()
-    {
-        if (stack_.size() > 1)
-            stack_.pop_back();
-    }
-    Screen screen() const { return stack_.back().screen; }
+    void go(Screen s, uint32_t item) { stack_.push_back({s, item, key_of(s, item)}); }
+    uint32_t artist_at(uint32_t row) const;
+    Act event(const Event& e);
+    const PlayAsk& play_ask() const { return play_ask_; }
+    const Lib& shown_lib() const { return shown_.lib; }
+    Target hit(int x, int y) const;
+    Rect target_rect(Target t) const;
+    std::vector<PageId> back() { return drop_from(stack_.size() > 1 ? stack_.size() - 1 : stack_.size()); }
+    std::vector<PageId> home() { return drop_from(1); }
+    std::vector<PageId> erase_from(PageId id) { return drop_from((size_t)depth_of(id)); }
+    std::vector<PageId> remove(PageId id);
+    void push_shared(PageId id);
+    bool holds(PageId id) const { return depth_of(id) < depth(); }
+    bool tops(PageId id) const { return stack_.back().shared && stack_.back().page == id; }
+    int depth() const { return (int)stack_.size(); }
+    int depth_of(PageId id) const;
+    Screen page() const { return stack_.back().screen; }
+    bool list() const;
+    bool due() const { return seq_ != posted_seq_; }
+    void posted() { posted_seq_ = seq_; }
 
 private:
     struct Pl {
@@ -159,7 +226,9 @@ private:
     };
     struct Cell {
         uint32_t id = kNone;
-        bool track = false, owed = false, art = false;
+        uint64_t key = 0;
+        bool track = false, owed = false, art = false, full = false, lost = false, failed = false, bare = false,
+             card = false;
     };
     struct Keys {
         int screen = -1;
@@ -168,6 +237,7 @@ private:
         Status status;
         Home home;
         Now now;
+        Card card;
         Lib lib;
         int64_t second = -1;
         int fill = 0;
@@ -197,13 +267,20 @@ private:
     int rows_shown() const;
     int list_size() const;
     bool list_item(int row, Item& out) const;
+    static std::string album_info(const LibAlbum& al);
     int track_title_x() const;
     bool header(std::string& word, std::string& count) const;
     void ring_find();
+    int info_base() const;
     void bump(Pl& p, Rect r);
     void write_marks();
-    void want(int cell, uint32_t id, bool track);
-    bool write_cells();
+    std::vector<PageId> drop_from(size_t at);
+    uint64_t key_of(Screen s, uint32_t item) const;
+    uint32_t item_of(Screen s, uint64_t key) const;
+    void refind();
+    void want(int cell, uint32_t id, bool track, uint64_t key = 0);
+    void want_card(int cell);
+    void write_cells();
     void fit(const TextStyle& st, const std::string& s, int w64, size_t lines, std::vector<std::string>& out) const;
     int draw_line(Canvas& c, const TextStyle& st, const std::string& s, int x, int base, uint32_t rgb,
                   bool right) const;
@@ -211,6 +288,7 @@ private:
     int draw_tabular(Canvas& c, const TextStyle& st, const std::string& s, int x, int base, uint32_t rgb,
                      bool right) const;
     void home_ops(Frame& f, uint16_t first) const;
+    void square_ops(Frame& f, uint16_t cell, uint16_t name, Rect r) const;
     void np_ops(Frame& f, uint16_t first) const;
     void list_ops(Frame& f, uint16_t first) const;
     void rail_ops(Frame& f, uint16_t first) const;
@@ -223,6 +301,7 @@ private:
     void paint_header(Canvas& c) const;
     void paint_album(Canvas& c) const;
     void paint_rows(Canvas& c) const;
+    void paint_name(Canvas& c) const;
     void paint_np(Canvas& c) const;
 
     Fonts& fonts_;
@@ -234,7 +313,13 @@ private:
     Status status_;
     Home home_;
     Now now_;
+    Card card_;
+    Lib found_;
     std::vector<Entry> stack_{Entry{}};
+    std::vector<uint32_t> artist_albums_;
+    fx down_x_ = 0, down_y_ = 0;
+    bool down_ = false;
+    PlayAsk play_ask_;
     Pl pl_[kPls];
     int p_front_ = 0, l_front_ = 0;
     Keys shown_;
@@ -249,7 +334,7 @@ private:
     bool art_owed_ = false;
     Buffer mark_{0, 0};
     uint32_t mark_gen_ = 0;
-    bool due_ = false;
+    uint32_t seq_ = 0, posted_seq_ = 0;
     StyleSrc src_{this};
 };
 
@@ -257,16 +342,38 @@ struct NoStyle {
     NoStyle(Fonts&, TileCache&) {}
     bool on() const;
     void choose(UiStyle s, ColorScheme c);
+    void set_scheme(ColorScheme c);
     ColorScheme scheme() const;
     void set_lib(const Lib& l);
     void set_status(const Status& s);
     void set_home(const Home& h);
+    void set_now(const Now& n);
+    void set_card(const Card& c);
     const Now& now() const;
     void art_ready();
     void prepare(int64_t now);
     void ops(Frame& f, uint16_t first) const;
     const FrameSources& src() const;
-    void posted(bool drawn);
+    void go(Screen s, uint32_t item);
+    uint32_t artist_at(uint32_t row) const;
+    Act event(const Event& e);
+    const PlayAsk& play_ask() const;
+    const Lib& shown_lib() const;
+    Target hit(int x, int y) const;
+    Rect target_rect(Target t) const;
+    std::vector<PageId> back();
+    std::vector<PageId> home();
+    std::vector<PageId> erase_from(PageId id);
+    std::vector<PageId> remove(PageId id);
+    void push_shared(PageId id);
+    bool holds(PageId id) const;
+    bool tops(PageId id) const;
+    int depth() const;
+    int depth_of(PageId id) const;
+    Screen page() const;
+    bool list() const;
+    bool due() const;
+    void posted();
 };
 
 }

@@ -161,7 +161,7 @@ EOF
             local s n
             s=$(hook_kernel src "$1") || exit 1
             hook_kernel second "$1"
-            python3 - "$s" "$dir/fw/$1/cut/kernel" "$dir/ramdisk.img" "$dir/fw/$1/dtb/second.logo" "$2" <<'EOF' || die "no ${2##*/} written"
+            python3 - "$s" "$dir/fw/$1/cut/kernel" "$3" "$dir/fw/$1/dtb/second.logo" "$2" <<'EOF' || die "no ${2##*/} written"
 import struct, sys
 stock, kern, rd, sec, out = sys.argv[1:6]
 h = bytearray(open(stock, "rb").read(2048))
@@ -175,7 +175,7 @@ EOF
             python3 "$repo/build/dx160/rkid.py" fix "$2" > /dev/null || die "rkid.py fix of ${2##*/} failed"
             python3 "$repo/build/dx160/rkid.py" check "$2" > /dev/null || die "rkid.py check refuses ${2##*/}"
             n=$(stat -c %s "$2")
-            (( n <= boot_max )) || die "${2##*/} $n bytes, the boot partition holds $boot_max"
+            (( n <= boot_max )) || die "${2##*/} is $n bytes, over the $boot_max byte cap of a boot image"
             ;;
         files)
             local f n v p s m
@@ -201,11 +201,37 @@ EOF
                 add 755 "$bpp/brcm_patchram_plus" usr/bin/brcm_patchram_plus pkg
                 add 644 "$bpp/licenses/brcm_patchram_plus.txt" usr/share/doc/funeos/licenses/brcm_patchram_plus.txt license
             fi
+            stage_ramdisk "$dir/writer.files" "$dir/wrd" writer
+            python3 "$repo/build/lib/cpio.py" write "$dir/writer.files" "$dir/wrd" "$epoch" "$dir/writer.img" ||
+                die "writer.img: cpio.py write failed"
+            truncate -s %4 "$dir/writer.img"
+            for f in $(hook_kernel fws); do
+                hook_kernel image "$f" "$dir/recovery-$f.img" "$dir/writer.img"
+            done
+            add 644 "$dir/writer.img" usr/libexec/funeos-writer/ramdisk.img build
+            for f in $(hook_kernel fws); do
+                echo "$f $(stat -c %s "$dir/recovery-$f.img") $(sha256sum < "$dir/recovery-$f.img" | cut -c1-64)"
+            done | text 644 etc/funeos/writer
+            gzip -dc "$repo/build/dx160/logo.bmp.gz" | sha256sum | cut -c1-64 | text 644 etc/funeos/logo
             ;;
         ramdisk_rows)
-            local f
-            add 755 "$repo/build/dx160/early/init" init dx160
-            add 755 "$o/$arch/funeos-early" usr/bin/funeos-early player
+            local f g=$dir/rdgen-writer
+            if [[ ${1:-} == writer ]]; then
+                rm -rf "${g:?}"
+                mkdir -p "$g"
+                trust_class "$o" > "$g/trust" || exit 1
+                testkey_mark "$o" > "$g/testkey" || exit 1
+                add 755 "$repo/build/dx160/early/writer" init dx160
+                add 755 "$o/$arch/funeos-writer" usr/bin/funeos-writer player
+                add 755 "$o/$arch/funeos-fbmsg" usr/bin/funeos-fbmsg player
+                add 644 "$o/fonts/selawk.ttf" usr/share/funeos/fonts/selawk.ttf player
+                add 644 "$o/fonts/OFL.txt" usr/share/funeos/fonts/OFL.txt player
+                add 644 "$g/trust" etc/funeos/trust build
+                add 644 "$g/testkey" etc/funeos/testkey build
+            else
+                add 755 "$repo/build/dx160/early/init" init dx160
+                add 755 "$o/$arch/funeos-early" usr/bin/funeos-early player
+            fi
             add 644 "$repo/build/stage/rootfs/usr/libexec/funeos-stage.sh" usr/libexec/funeos-stage.sh stage
             add 644 "$repo/build/dx160/rootfs/etc/funeos/board" etc/funeos/board dx160
             compgen -G "$o/licenses/*.txt" > /dev/null || die "no license texts in $o/licenses"
@@ -223,12 +249,13 @@ EOF
             done
             hook_kernel check
             stage_inputs
-            [[ -f $out/system.img ]] || die "no $out/system.img, run build/dx160/fw.sh rootfs"
+            [[ -f $out/system.img && -f $dir/writer.img && -f $dir/writer.files ]] ||
+                die "no $out/system.img, writer.img or writer.files, run build/dx160/fw.sh rootfs"
             stage_ramdisk "$dir/ramdisk.files" "$dir/rd"
             python3 "$repo/build/lib/cpio.py" write "$dir/ramdisk.files" "$dir/rd" "$epoch" "$rd" || die "ramdisk.img: cpio.py write failed"
             truncate -s %4 "$rd"
             for f in $(hook_kernel fws); do
-                hook_kernel image "$f" "$out/boot-$f.img"
+                hook_kernel image "$f" "$out/boot-$f.img" "$rd"
             done
             p=$(awk '$1 == "fw" && $3 == "from" && $4 == "parts" {print $2}' "$table")
             cp "$out/boot-$p.img" "$out/boot.img"
@@ -246,6 +273,7 @@ EOF
                 echo "boot.img the boot-$p.img of firmware $p, the dev unit's cut"
                 echo "release $(hook_kernel name)"
                 echo "ramdisk $(stat -c %s "$rd") bytes, $(wc -l < "$dir/ramdisk.files") entries"
+                echo "writer ramdisk $(stat -c %s "$dir/writer.img") bytes, $(wc -l < "$dir/writer.files") entries"
             } > "$out/build.txt"
             (cd "$out" && md5sum boot.img "${imgs[@]}" system.img > md5.txt)
             n=$(stat -c %s "$out/boot.img")
@@ -253,7 +281,7 @@ EOF
             sed 's/^/fw-dx160:   /' "$out/md5.txt" "$out/build.txt"
             ;;
         verify)
-            local f s want size p
+            local f s want size p w n tc
             [[ -f $out/boot.img && -f $out/md5.txt ]] || die "no $out/boot.img, run build/dx160/fw.sh all"
             (cd "$out" && md5sum -c --quiet md5.txt) || die "md5.txt does not match the images"
             p=$(awk '$1 == "fw" && $3 == "from" && $4 == "parts" {print $2}' "$table")
@@ -320,6 +348,59 @@ EOF
             done
             echo "fw-dx160: rkid.py check ok, boot.img the boot-$p.img of the dev unit's firmware, ramdisk /init the early stage" \
                 "with funeos-early, funeos-stage.sh and the board file, no adbd"
+            [[ -f $dir/writer.img && -f $dir/writer.files ]] || die "no $dir/writer.img or writer.files, run build/dx160/fw.sh rootfs"
+            for f in $(hook_kernel fws); do
+                python3 - "$out/boot-$f.img" "$dir/writer.img" "$t/fw/$f/recovery.img" <<'EOF' || die "no writer composed from boot-$f.img"
+import struct, sys
+boot, rd, out = sys.argv[1:4]
+b, r = (open(p, "rb").read() for p in (boot, rd))
+pg = lambda x: -(-x // 2048) * 2048
+ks, rs, ss = (struct.unpack_from("<I", b, o)[0] for o in (8, 16, 24))
+ro = 2048 + pg(ks)
+so = ro + pg(rs)
+assert len(r) % 4 == 0, f"the writer ramdisk is {len(r)} bytes, off a 4 byte word"
+d = bytearray(b[:ro] + r + bytes(pg(len(r)) - len(r)) + b[so:so + pg(ss)])
+struct.pack_into("<I", d, 16, len(r))
+open(out, "wb").write(d)
+EOF
+                python3 "$repo/build/dx160/rkid.py" fix "$t/fw/$f/recovery.img" > /dev/null ||
+                    die "rkid.py fix of the writer composed from boot-$f.img failed"
+                cmp -s "$t/fw/$f/recovery.img" "$dir/recovery-$f.img" ||
+                    die "recovery-$f.img is not the writer composed from boot-$f.img as the unit composes it"
+                n=$(stat -c %s "$t/fw/$f/recovery.img")
+                ((n <= boot_max)) || die "recovery-$f.img is $n bytes, over the $boot_max byte cap of a boot image"
+                python3 "$repo/build/lib/cpio.py" check "$dir/writer.files" "$t/fw/$f/recovery.img" "$epoch" ||
+                    die "the writer ramdisk check of firmware $f failed"
+            done
+            ! grep -qE '^\./(usr/bin/adbd|etc/init\.d/S05adb|usr/bin/funeos) ' "$dir/writer.files" ||
+                die "the writer ramdisk holds adbd, S05adb or the player"
+            for f in init usr/bin/funeos-writer usr/bin/funeos-fbmsg usr/share/funeos/fonts/selawk.ttf \
+                usr/libexec/funeos-stage.sh etc/funeos/board etc/funeos/trust etc/funeos/testkey; do
+                grep -q "^\./$f f " "$dir/writer.files" || die "no /$f in the writer ramdisk"
+            done
+            [[ $(awk '$1 == "./init" && $2 == "f" {print $5}' "$dir/writer.files") == "$repo/build/dx160/early/writer" ]] ||
+                die "the writer ramdisk's init is not build/dx160/early/writer"
+            w=$(awk '$1 == "./usr/bin/funeos-writer" && $2 == "f" {print $5}' "$dir/writer.files")
+            [[ $w == "$o/$arch/funeos-writer" ]] || die "the writer ramdisk holds no usr/bin/funeos-writer of $o/$arch"
+            s=$(awk '$1 == "./usr/libexec/funeos-stage.sh" && $2 == "f" {print $5}' "$dir/writer.files")
+            p=$(grep -hE '(^|[^A-Za-z0-9_-])(poweroff|reboot|halt)($|[^A-Za-z0-9_-])' "$repo/build/dx160/early/writer" "$s" || true)
+            [[ $p == 'funeos-writer run; sync; poweroff -f' ]] ||
+                die "the writer ramdisk's scripts run a power command other than init's funeos-writer run; sync; poweroff -f"
+            tc=$(trust_class "$o") || exit 1
+            [[ $(cat "$(awk '$1 == "./etc/funeos/trust" && $2 == "f" {print $5}' "$dir/writer.files")") == "$tc" &&
+                $(cat "$(awk '$1 == "./etc/funeos/testkey" && $2 == "f" {print $5}' "$dir/writer.files")") == "$(testkey_mark "$o")" ]] ||
+                die "the writer ramdisk's etc/funeos/trust and testkey are not the $tc build's class and marker"
+            if [[ $tc == release ]]; then
+                python3 "$repo/player/sig/keys.py" --absent "$repo/build/sign" "$w" ||
+                    die "the writer ramdisk's funeos-writer carries a test key in a release build"
+            else
+                python3 "$repo/player/sig/keys.py" --present-fw "$repo/build/sign" "$w" ||
+                    die "the writer ramdisk's funeos-writer lacks the firmware test key of a $tc build"
+            fi
+            echo "fw-dx160: recovery-FW.img for firmware" $(hook_kernel fws) "the writer composed from boot-FW.img as the" \
+                "unit composes it, within boot_max $boot_max, its ramdisk build/dx160/early/writer as init, whose one power command" \
+                "is its funeos-writer run; sync; poweroff -f, the $tc build's funeos-writer, trust and marker, no adbd, S05adb" \
+                "or player"
             ;;
         name)
             echo "$(hook_kernel kv release), iBasso firmware" $(hook_kernel fws)
@@ -437,7 +518,7 @@ hook_pack() {
 }
 
 hook_verify_extra() {
-    local w o n=0 h nls g v gf p s m rel
+    local w o n=0 h nls g v gf p s m rel f
     if [[ ${FUNEOS_SIG_TESTKEY:-} == 1 ]]; then
         [[ $(cat "$t/rn/etc/funeos/board") == dx160 && $(cat "$t/rn/etc/funeos/trust") == testkey &&
             $(cat "$t/rn/etc/funeos/testkey") == 1 && $(cat "$t/rn/etc/funeos/seq") == 0 ]] ||
@@ -517,6 +598,21 @@ hook_verify_extra() {
         die "lib/modules/$rel/bcmdhd.ko is missing or not built for the $rel kernel"
     echo "fw-dx160: $(wc -l < "$repo/build/dx160/vendor.txt") vendor files at their build/dx160/vendor.txt sha256," \
         "lib/firmware/bcmdhd/config.txt as in the repo and no nvram_unknown.txt, lib/modules/$rel/bcmdhd.ko with vermagic $rel"
+    grep -qx -- '-rw-r--r-- 0/0 ./usr/libexec/funeos-writer/ramdisk.img' "$t/list" &&
+        cmp -s "$t/rn/usr/libexec/funeos-writer/ramdisk.img" "$dir/writer.img" ||
+        die "usr/libexec/funeos-writer/ramdisk.img in the image is not 0:0 644 or not the build's $dir/writer.img"
+    for f in $(hook_kernel fws); do
+        echo "$f $(stat -c %s "$t/fw/$f/recovery.img") $(sha256sum < "$t/fw/$f/recovery.img" | cut -c1-64)"
+    done > "$t/writer.want"
+    grep -qx -- '-rw-r--r-- 0/0 ./etc/funeos/writer' "$t/list" && cmp -s "$t/rn/etc/funeos/writer" "$t/writer.want" &&
+        (($(stat -c %s "$t/rn/etc/funeos/writer") <= 4096)) ||
+        die "etc/funeos/writer in the image is not 0:0 644, over 4096 bytes, or not one row per firmware of the writer" \
+            "composed from its boot-FW.img"
+    grep -qx -- '-rw-r--r-- 0/0 ./etc/funeos/logo' "$t/list" &&
+        [[ $(cat "$t/rn/etc/funeos/logo") == "$(gzip -dc "$repo/build/dx160/logo.bmp.gz" | sha256sum | cut -c1-64)" ]] ||
+        die "etc/funeos/logo in the image is not 0:0 644 or not the sha256 of the fune logo, the upt's logo entry"
+    echo "fw-dx160: usr/libexec/funeos-writer/ramdisk.img the build's writer ramdisk, etc/funeos/writer its row for" \
+        "firmware" $(hook_kernel fws)", etc/funeos/logo the sha256 of the fune logo, all 0:0 644"
 }
 
 cmd_data() {

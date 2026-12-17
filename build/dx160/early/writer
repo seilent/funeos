@@ -1,0 +1,27 @@
+#!/bin/sh
+
+r=
+tag=funeos-writer
+export PATH=/sbin:/usr/sbin:/bin:/usr/bin
+
+. /usr/libexec/funeos-stage.sh
+
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev
+mount -t tmpfs -o mode=1777,nodev,nosuid tmpfs /tmp
+echo 50 2> /dev/null > /sys/class/backlight/backlight/brightness
+say up
+i=0
+for p in misc boot recovery backup userdata; do
+    set --
+    until d=$(emmc) && set -- $(parts "$d" "$p") && [ $# = 1 ] && [ -b "/dev/$1" ] || [ $i -ge 100 ]; do
+        sleep 0.1
+        i=$((i + 1))
+    done
+    [ $# = 1 ] && [ -b "/dev/$1" ] || say "no block node for $p"
+done
+funeos-writer run; sync; poweroff -f
+while :; do
+    sleep 60
+done

@@ -53,6 +53,7 @@ constexpr int kKeyVolUp = KEY_VOLUMEUP, kKeyVolDown = KEY_VOLUMEDOWN;
 constexpr KeyMap kKeyMap = KeyMap::Nav;
 constexpr bool kNextKeyAbove = false;
 constexpr std::array<KeySpan, 0> kKeySpans{};
+constexpr std::array<Span, 0> kKnobSpan{};
 constexpr bool kPrevNextVol = false;
 constexpr bool kCwLouder = false;
 constexpr int kAdcHoldMs = 500;

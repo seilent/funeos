@@ -56,6 +56,10 @@ struct KeySpan {
     int key, top, bottom;
 };
 
+struct Span {
+    int top, bottom;
+};
+
 struct CodecTable {
     const char* file;
     const char* port;

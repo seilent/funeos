@@ -350,6 +350,11 @@ std::string fmt(const board::KeySpan& v)
     return "{" + fmt(v.key) + "," + fmt(v.top) + "," + fmt(v.bottom) + "}";
 }
 
+std::string fmt(const board::Span& v)
+{
+    return "{" + fmt(v.top) + "," + fmt(v.bottom) + "}";
+}
+
 std::string fmt(const board::Kernel& v)
 {
     return "{gadget=" + fmt(v.gadget) + ",gadget_path=" + fmt(v.gadget_path) + ",gadget_lun=" + fmt(v.gadget_lun) +
@@ -463,7 +468,7 @@ int values()
     FD_TRAIT(kHoldKey) FD_TRAIT(kHoldSwDev) FD_TRAIT(kHoldSwCode) FD_TRAIT(kHoldSwOn) FD_TRAIT(kDrmDisableFirst) FD_TRAIT(kFlipStampNow)
     FD_TRAIT(kTouchRawH) FD_TRAIT(kTouchBlankFb) FD_TRAIT(kKeyRingCw) FD_TRAIT(kKeyRingCcw) FD_TRAIT(kRingPairMs)
     FD_TRAIT(kKeyPrev) FD_TRAIT(kKeyPlay) FD_TRAIT(kKeyNext) FD_TRAIT(kKeyPower) FD_TRAIT(kKeyVolUp)
-    FD_TRAIT(kKeyVolDown) FD_TRAIT(kKeyMap) FD_TRAIT(kNextKeyAbove) FD_TRAIT(kKeySpans)
+    FD_TRAIT(kKeyVolDown) FD_TRAIT(kKeyMap) FD_TRAIT(kNextKeyAbove) FD_TRAIT(kKeySpans) FD_TRAIT(kKnobSpan)
     FD_TRAIT(kPrevNextVol) FD_TRAIT(kCwLouder) FD_TRAIT(kAdcHoldMs) FD_TRAIT(kPcmCard) FD_TRAIT(kPcmDevice)
     FD_TRAIT(kPcmName) FD_TRAIT(kCtlLeft) FD_TRAIT(kCtlRight) FD_TRAIT(kCtlBalanceL) FD_TRAIT(kCtlBalanceR)
     FD_TRAIT(kCodecSys) FD_TRAIT(kCodecPower) FD_TRAIT(kCodecGain) FD_TRAIT(kCodecHardMute) FD_TRAIT(kCodecLoader)

@@ -58,6 +58,7 @@ trait kKeyVolDown 114
 trait kKeyMap Icons
 trait kNextKeyAbove 1
 trait kKeySpans {}
+trait kKnobSpan {}
 trait kPrevNextVol 0
 trait kCwLouder 0
 trait kAdcHoldMs 500

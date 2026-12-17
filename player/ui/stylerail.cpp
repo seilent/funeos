@@ -70,11 +70,14 @@ fx soft(int64_t t, int span) { return curve(Curve::Soft, fx_div(fx_int((int)t), 
 
 constexpr int kTickKeys[] = {board::kKeyVolUp, board::kKeyVolDown};
 constexpr int kGlyphKeys[] = {board::kKeyNext, board::kKeyPlay, board::kKeyPrev};
+constexpr bool kKnob = !board::kKnobSpan.empty();
 
 constexpr bool spans_listed()
 {
+    if (board::kKnobSpan.size() > 1)
+        return false;
     for (int k : kTickKeys)
-        if (span_at(k) < 0)
+        if ((span_at(k) < 0) != kKnob)
             return false;
     for (int k : kGlyphKeys)
         if (span_at(k) < 0)
@@ -800,6 +803,11 @@ void Style::tab_pose(int64_t now, int& dx, int& fade) const
 
 void Style::tab_rect(int64_t now, int& top, int& bottom) const
 {
+    if constexpr (kKnob) {
+        top = board::kKnobSpan[0].top;
+        bottom = board::kKnobSpan[0].bottom;
+        return;
+    }
     const board::KeySpan& b = board::kKeySpans[(size_t)tab_span_];
     int tmove = ms_of(tok::rail_tabMove);
     top = b.top;
@@ -855,7 +863,7 @@ void Style::press(int key, int64_t now)
 
 void Style::volume(int dir, int pct, int64_t now)
 {
-    int n = span_at(dir < 0 ? board::kKeyVolDown : board::kKeyVolUp);
+    int n = kKnob ? 0 : span_at(dir < 0 ? board::kKeyVolDown : board::kKeyVolUp);
     if (n < 0)
         return;
     int out = ms_of(tok::rail_tabHold);
@@ -1515,12 +1523,20 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
             glyph(kRailTurnOnAccent, now_mark, ys[1], deg * (1 - p), in + (1 - in) * p, (int)std::lround(256 * p),
                   r.on_accent, lit.intersect(rail));
     }
-    for (size_t i = 0; i < std::size(kTickKeys); i++)
-        if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kRailTicks + i))) {
-            const board::KeySpan& s = board::kKeySpans[(size_t)span_at(kTickKeys[i])];
+    if constexpr (kKnob) {
+        if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kRailTicks))) {
+            const board::Span& s = board::kKnobSpan[0];
             o->src = {px_of(tok::rail_tickX0), s.top, px_of(tok::rail_tickX1), s.bottom};
             o->rgb = r.key;
         }
+    } else {
+        for (size_t i = 0; i < std::size(kTickKeys); i++)
+            if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kRailTicks + i))) {
+                const board::KeySpan& s = board::kKeySpans[(size_t)span_at(kTickKeys[i])];
+                o->src = {px_of(tok::rail_tickX0), s.top, px_of(tok::rail_tickX1), s.bottom};
+                o->rgb = r.key;
+            }
+    }
     f.add(OpKind::End, 0);
 }
 

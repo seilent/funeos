@@ -3372,6 +3372,20 @@ int run_recovery(Fonts& fonts)
         fprintf(stderr, "funeos: recovery ends with no screen, the update page lost its presenter\n");
         return 1;
     }
+    {
+        std::vector<uint8_t> ini;
+        std::string at = run + "/mnt-data";
+        if (upd_mount_data(e, at, recovery_hooks(e, run, dog, fed).feed, true)) {
+            if (!read_file(at + "/funeos/settings.ini", ini, 1u << 16, O_NOFOLLOW))
+                ini.clear();
+            umount(at.c_str());
+        }
+        int hue = 0;
+        bool off = true;
+        accent_read(std::string(ini.begin(), ini.end()), hue, off);
+        set_accent_hue(hue);
+        set_accent_off(off);
+    }
     Presenter p;
     if (!p.open(env("FD_PRESENT", "warp+kick"), env("FD_FB", "") != "mem"))
         return 1;

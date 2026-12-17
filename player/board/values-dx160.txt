@@ -37,6 +37,9 @@ trait kJackWakeCount ""
 trait kHoldSwitch ""
 trait kTouchRawW 1080
 trait kHoldKey -1
+trait kHoldSwDev ""
+trait kHoldSwCode -1
+trait kHoldSwOn 1
 trait kTouchRawH 1920
 trait kTouchBlankFb "fb0"
 trait kKeyRingCw -1
@@ -125,6 +128,7 @@ trait kBootLogo 0
 trait kRescue 0
 trait kRescueKey -1
 trait kLogCopy Datafw
+trait kMsgDrm 0
 trait kHasWifi 1
 trait kWifi24Only 0
 trait kWifiHelperMs 20000

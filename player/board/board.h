@@ -57,6 +57,7 @@ constexpr const char* kBlockDir = "/dev";
 constexpr bool kCardNodesMdev = false;
 constexpr std::array<const char*, 1> kRecNames{""};
 constexpr const char* kNvpModel = "";
+constexpr bool kMsgDrm = false;
 constexpr const char* kHoldSwDev = "";
 constexpr int kHoldSwCode = -1;
 constexpr int kHoldSwOn = 1;

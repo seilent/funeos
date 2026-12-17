@@ -127,7 +127,8 @@ constexpr bool kBackgroundRow = true;
 constexpr bool kBootLogo = false;
 constexpr bool kRescue = false;
 constexpr int kRescueKey = -1;
-constexpr LogCopy kLogCopy = LogCopy::None;
+constexpr LogCopy kLogCopy = LogCopy::Datafw;
+constexpr bool kMsgDrm = true;
 constexpr bool kHasWifi = false;
 constexpr bool kWifi24Only = false;
 constexpr int kWifiHelperMs = 20000;
@@ -150,7 +151,7 @@ constexpr EqCost kEqCost{0.0096, 0.0317, {21.93, 28.62, 42.46, 60.83}, {2.6, 4.3
                           10.4, 60, 6.4};
 constexpr WvCost kWvCost{0, 0, {0, 0, 0}, 0, 0};
 constexpr bool kPcmCleared = false;
-constexpr bool kUsbCleared = false;
+constexpr bool kUsbCleared = true;
 constexpr bool kAdbdKick = false;
 constexpr bool kUsbDac = false;
 constexpr int kOutputPortPcm = 1;
@@ -209,15 +210,18 @@ constexpr const char* kCellVoltage = "";
 constexpr const char* kChargeCurrent = "";
 constexpr int kChargeNormal = 0;
 constexpr Kernel kKernels[] = {
-    {Gadget::Configfs, "", "", "", "", "/sys/class/backlight/panel0-backlight", 0, 0, "", ""}};
-constexpr const char* kCardHost = "";
+    {Gadget::Configfs, "/sys/kernel/config/usb_gadget/m500",
+     "/sys/kernel/config/usb_gadget/m500/functions/mass_storage.0/lun.0/file",
+     "/sys/kernel/config/usb_gadget/m500/functions/mass_storage.0/lun.0/inquiry_string", "",
+     "/sys/class/backlight/panel0-backlight", 0, 0, "", ""}};
+constexpr const char* kCardHost = "4784000.sdhci";
 constexpr bool kAdbToggle = false;
 constexpr const char* kAdbScript = "";
 constexpr bool kUacFeedback = false;
 constexpr const char* kUsbRole = "";
 constexpr const char* kUsbComposite = "";
 constexpr bool kUsbMaxPowerByMode = false;
-constexpr bool kSdManaged = false;
+constexpr bool kSdManaged = true;
 constexpr MemBudget kMem{GateMode::Total, 344064, 169336, true, 134217728, 21233664, 5308416, 32, 4194304, 1048576,
                          262144, 0, 3937428, 791700, 2006464};
 constexpr MemPlay kMemPlay{0, 0};
@@ -257,15 +261,15 @@ constexpr uint32_t kStreamPoolChunks = 80;
 constexpr uint32_t kStreamMoovKb = 16384;
 constexpr uint32_t kPhoneNextChunks = 16;
 constexpr bool kPhoneWav = false;
-constexpr bool kExfatReadOnly = true;
+constexpr bool kExfatReadOnly = false;
 constexpr bool kExfatTreePass = false;
 constexpr bool kExfatUtf8Charset = false;
 constexpr const char* kMount = "/mnt/sd_0";
 constexpr const char* kMountRoot = "";
-constexpr const char* kVfatData = "";
-constexpr const char* kCardGroup = "";
+constexpr const char* kVfatData = "codepage=437,iocharset=utf8,shortname=mixed,errors=remount-ro,noatime";
+constexpr const char* kCardGroup = "iocharset=utf8,noatime";
 constexpr const char* kCardMask = "";
-constexpr int kDataMode = 0644;
+constexpr int kDataMode = 0640;
 constexpr bool kUsbWeb = false;
 constexpr bool kMtp = false;
 constexpr int kMtpId = 1010;

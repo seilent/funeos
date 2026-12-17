@@ -38607,6 +38607,8 @@ void App::prep_tick(int64_t budget, bool after, bool force)
         prep_drop();
         return;
     }
+    if (lat_at_ >= 0 && press_from_ != PressFrom::Edge)
+        return;
     if (none)
         budget = 0;
     bool clock = press_rows_ <= 0, forced = false;

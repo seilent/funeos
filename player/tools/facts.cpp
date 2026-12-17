@@ -27,7 +27,7 @@ constexpr None kGlLibDir{}, kGlLibs{}, kGlVersion{}, kGlOom{}, kGlAsBaseKb{}, kG
     kGlLoss{}, kGlRoutes{}, kGlNeed{}, kGlExts{}, kGlFragHigh{}, kGlOwnCopy{}, kGlOwnCopyPermille{}, kGlBoard{},
     kGlLoader{}, kGlProcAddr{};
 constexpr None kFbPeriodNs{}, kFbLatchNs{};
-constexpr None kDataUuid{};
+constexpr None kDataUuid{}, kLoaderLine{};
 constexpr None kReadHelperKb{}, kReadIdsFree{}, kReadOpenId{};
 #ifdef FD_FACTS_VALUES
 constexpr None kGlBufDir{}, kSignFile{};
@@ -67,6 +67,8 @@ const char* name(board::UpdateKind v)
         return "NwRec";
     case board::UpdateKind::InitUpt:
         return "InitUpt";
+    case board::UpdateKind::RkRec:
+        return "RkRec";
     case board::UpdateKind::None:
         return "None";
     }
@@ -523,6 +525,7 @@ int values()
     FD_TRAIT(kUsbRole) FD_TRAIT(kUsbComposite) FD_TRAIT(kUsbMaxPowerByMode)
     FD_TRAIT(kMem) FD_TRAIT(kMemPlay) FD_TRAIT(kArtAhead) FD_TRAIT(kAheadFloorKb) FD_TRAIT(kAheadSwitchKb)
     FD_TRAIT(kAheadMarginKb) FD_TRAIT(kCmaKb) FD_TRAIT(kArtPin) FD_TRAIT(kThumbPx)
+    FD_TRAIT(kEmmcDisk) FD_TRAIT(kLoaderLine)
     FD_TRAIT(kArtAskedFirst) FD_TRAIT(kArtPreload) FD_TRAIT(kSaverGroundCut) FD_TRAIT(kBackdropRows) FD_TRAIT(kMixBands)
     FD_TRAIT(kGround5)
     FD_TRAIT(kFlatRuns) FD_TRAIT(kMoveGroundCut) FD_TRAIT(kGroundInked) FD_TRAIT(kFuseRows) FD_TRAIT(kKeyPressWords)
@@ -579,7 +582,8 @@ int values()
         if (!strcmp(t.name, "u"))
             printf("tok %s %s\n", t.name, t.value);
     pred("ab", board::kUpdateKind == board::UpdateKind::A105Ab);
-    pred("bcb", board::kUpdateKind == board::UpdateKind::A105Ab || board::kUpdateKind == board::UpdateKind::NwRec);
+    pred("bcb", board::kUpdateKind == board::UpdateKind::A105Ab || board::kUpdateKind == board::UpdateKind::NwRec ||
+                board::kUpdateKind == board::UpdateKind::RkRec);
     pred("bgal", board::kBackend == board::BackendKind::Gl && loader_bgal(board::kGlLoader));
     pred("cpuboost", board::kCpuBoost);
     pred("drm_presenter", board::kDisplay != board::Display::Fbdev);
@@ -594,6 +598,7 @@ int values()
     pred("pkg", board::kPlayerPkg);
     pred("reader", board::kReader);
     pred("rescue", board::kRescue);
+    pred("rk", board::kUpdateKind == board::UpdateKind::RkRec);
     pred("screenoffidle", board::kScreenOffIdle);
     pred("setup", board::kSetupForm != board::SetupForm::None);
     pred("spans", board::kGlUpSpans > 0);

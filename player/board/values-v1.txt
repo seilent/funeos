@@ -243,6 +243,7 @@ trait kAheadMarginKb 1024
 trait kCmaKb 0
 trait kArtPin {art=4234924,bt_art=1089196}
 trait kThumbPx {116,74,92,56,13,65}
+trait kEmmcDisk ""
 trait kArtAskedFirst 0
 trait kArtPreload 0
 trait kSaverGroundCut 0
@@ -357,6 +358,7 @@ pred panelgamma 0
 pred pkg 1
 pred reader 1
 pred rescue 1
+pred rk 0
 pred screenoffidle 0
 pred setup 0
 pred spans 0

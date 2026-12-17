@@ -6,7 +6,7 @@ namespace fd::board {
 
 enum class VolumeLaw { Attenuation, Index };
 enum class Gadget { AndroidUsb, Configfs };
-enum class UpdateKind { Ap80Iso, V1Ota, A105Ab, NwRec, InitUpt, None };
+enum class UpdateKind { Ap80Iso, V1Ota, A105Ab, NwRec, InitUpt, RkRec, None };
 enum class KeyMap { Nav, Icons };
 enum class JackKind { None, Switch, Extcon };
 enum class Display { Fbdev, Drm, Wayland };
@@ -16,9 +16,18 @@ enum class SetupForm { None, Split, Format };
 enum class LogCopy { None, Cardfw, Datafw };
 enum class ColorScheme : uint8_t { Teal, Red };
 
-constexpr bool no_image_install(UpdateKind k) { return k == UpdateKind::None || k == UpdateKind::NwRec; }
-constexpr bool staged_image(UpdateKind k) { return k == UpdateKind::NwRec || k == UpdateKind::InitUpt; }
-constexpr bool card_image(UpdateKind k) { return k == UpdateKind::A105Ab || k == UpdateKind::InitUpt; }
+constexpr bool no_image_install(UpdateKind k)
+{
+    return k == UpdateKind::None || k == UpdateKind::NwRec || k == UpdateKind::RkRec;
+}
+constexpr bool staged_image(UpdateKind k)
+{
+    return k == UpdateKind::NwRec || k == UpdateKind::InitUpt || k == UpdateKind::RkRec;
+}
+constexpr bool card_image(UpdateKind k)
+{
+    return k == UpdateKind::A105Ab || k == UpdateKind::InitUpt || k == UpdateKind::RkRec;
+}
 
 struct EqCost {
     double band, pcm, dsd[4], out[5], pipe[5], codec[5], budget;

@@ -23,7 +23,8 @@ constexpr size_t kRecSlots = 4, kRecEntries = board::kRecNames.size(), kRecName 
 constexpr uint8_t kAbMajor = 1, kAbMaxPriority = 15, kAbMaxTries = 7, kRecVersion = 1;
 constexpr uint8_t kRecLast = (uint8_t)(kRecEntries + (board::kUpdateKind == board::UpdateKind::A105Ab ? 1 : 0));
 static_assert(kRecEntries <= kRecSlots, "the board's record entries fit the record's slots");
-static_assert((board::kUpdateKind != board::UpdateKind::A105Ab && board::kUpdateKind != board::UpdateKind::NwRec) ||
+static_assert((board::kUpdateKind != board::UpdateKind::A105Ab && board::kUpdateKind != board::UpdateKind::NwRec &&
+               board::kUpdateKind != board::UpdateKind::RkRec) ||
                   board::kRecNames[0][0] != '\0',
               "a board with a record names its entries");
 

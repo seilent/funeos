@@ -107,6 +107,7 @@ UptCheck check_fd(int fd, const std::atomic<bool>* cancel)
     case board::UpdateKind::A105Ab:
     case board::UpdateKind::NwRec:
     case board::UpdateKind::InitUpt:
+    case board::UpdateKind::RkRec:
     case board::UpdateKind::None:
         return UptCheck::Bad;
     }
@@ -1268,7 +1269,8 @@ bool ImageArmer::start(const std::string& root, const std::string& file, uint32_
     th_ = std::thread([this, root, file, image_seq, env] {
         lower_priority(10, true);
         why_ = "no image install on this board";
-        if constexpr (board::kUpdateKind == board::UpdateKind::NwRec) {
+        if constexpr (board::kUpdateKind == board::UpdateKind::NwRec ||
+                      board::kUpdateKind == board::UpdateKind::RkRec) {
             UpdWriter w;
             UpdEnv e = env ? *env : upd_env();
             e.image_seq = image_seq;

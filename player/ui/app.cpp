@@ -10216,7 +10216,8 @@ void App::open_queue(int64_t now)
 {
     if (phase_ != Phase::Np || over_ != Over::None || !player_)
         return;
-    queue_.open(hub_.library(), player_, now);
+    if (!press_take(PageId::Queue, 0))
+        queue_.open(hub_.library(), player_, now);
     push_page(PageId::Queue, now);
 }
 
@@ -26227,6 +26228,8 @@ void App::handle(Event e, int64_t now)
         case NowPlaying::Act::None:
             break;
         }
+        if (e.kind == Ev::TouchDown && np_.title_pressed())
+            np_prepare(now);
         return;
     }
     bool by_key = e.kind == Ev::KnobSelect || e.kind == Ev::Pad;
@@ -38440,6 +38443,24 @@ void App::pull_prepare(int item, int64_t now)
     gpu_move_prep(to, (int)to, now);
 }
 
+void App::np_prepare(int64_t now)
+{
+    press_drop(false);
+    prep_ok_ = false;
+    prep_band_ = -1;
+    prep_thumb_ = kNone;
+    prep_hide_ = -1;
+    press_from_ = PressFrom::None;
+    if constexpr (!Backend::kWarm)
+        return;
+    if (move_.live() || over_ != Over::None || !player_ || phase_ != Phase::Np || in_stack(PageId::Queue))
+        return;
+    press_from_ = PressFrom::Np;
+    queue_.open(hub_.library(), player_, now);
+    press_arm(PageId::Queue, 0, true);
+    gpu_move_prep(PageId::Queue, 0, now);
+}
+
 void App::press_start(int64_t now)
 {
     if (phase_ != Phase::Page || stack_.empty())
@@ -39027,6 +39048,8 @@ bool App::press_held()
         return over_ == Over::Sheet && touch_down_ && menu_.pressed() >= 0 && menu_.pressed() == press_item_;
     case PressFrom::Pull:
         return over_ == Over::PullDown && touch_down_ && touch_item_ == press_item_;
+    case PressFrom::Np:
+        return phase_ == Phase::Np && over_ == Over::None && lp_armed_ && np_.title_pressed();
     case PressFrom::Edge:
         return over_ == Over::None && phase_ == Phase::Page && !stack_.empty() && top() == prep_page_ && finger_ &&
                swipe_.state() == Gesture::State::Horizontal && swipe_.edge() != Gesture::Edge::None &&

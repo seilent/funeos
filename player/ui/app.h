@@ -3336,6 +3336,7 @@ private:
     void press_start(int64_t now);
     void sheet_prepare(int item, int64_t now);
     void pull_prepare(int item, int64_t now);
+    void np_prepare(int64_t now);
     void press_words(PageId from, const std::string& text, const TextStyle& st, bool lift);
     bool item_page(int item, PageId& id) const;
     void item_open(PageId id, int64_t now);
@@ -5202,7 +5203,7 @@ private:
     uint32_t press_steps_ = 0, press_takes_ = 0;
     bool press_words_ = true;
     int64_t press_zoom_at_ = 0;
-    enum class PressFrom : uint8_t { None, Home, Page, Sheet, Pull, Edge };
+    enum class PressFrom : uint8_t { None, Home, Page, Sheet, Pull, Edge, Np };
     PressFrom press_from_ = PressFrom::None;
     int press_item_ = -1, press_rows_ = 0;
     struct PressOpen {

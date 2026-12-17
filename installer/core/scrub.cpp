@@ -371,7 +371,7 @@ std::string scrubbed_name(const std::string& name, const Scrub& s)
 
 namespace {
 
-constexpr size_t kMaskNodes = 96, kNoPos = std::string_view::npos;
+constexpr size_t kMaskNodes = 96, kNoPos = std::string_view::npos, kMaskSteps = 1 << 26;
 
 struct MaskNode {
     char kind = 0, c = 0;
@@ -534,7 +534,7 @@ constexpr std::string_view kMaskLines[] = {
 
 class MaskRun {
 public:
-    MaskRun(const MaskRule& r, std::string_view t) : r_(r), t_(t)
+    MaskRun(const MaskRule& r, std::string_view t, size_t& left) : r_(r), t_(t), left_(left)
     {
         for (size_t g = 0; g < 10; g++)
             b[g] = e[g] = kNoPos;
@@ -542,6 +542,9 @@ public:
 
     bool run(size_t k, size_t at, size_t& end)
     {
+        if (!left_)
+            return false;
+        left_--;
         if (k == r_.n) {
             end = at;
             return true;
@@ -559,8 +562,10 @@ public:
         if (x.kind == '$')
             return at == t_.size() && run(k + 1, at, end);
         size_t most = 0;
-        while (most < x.max && at + most < t_.size() && one(x, t_[at + most]))
+        while (most < x.max && at + most < t_.size() && left_ && one(x, t_[at + most])) {
             most++;
+            left_--;
+        }
         for (size_t c = most + 1; c-- > x.min;)
             if (run(k + 1, at + c, end))
                 return true;
@@ -585,14 +590,15 @@ private:
 
     const MaskRule& r_;
     std::string_view t_;
+    size_t& left_;
 };
 
-std::string mask_apply(const MaskRule& r, const std::string& line)
+std::string mask_apply(const MaskRule& r, const std::string& line, size_t& left)
 {
     std::string out;
     size_t at = 0;
-    for (size_t s = 0; s < line.size() && (!r.anchor || s == 0); s++) {
-        MaskRun m(r, line);
+    for (size_t s = 0; s < line.size() && left && (!r.anchor || s == 0); s++) {
+        MaskRun m(r, line, left);
         size_t end = 0;
         if (!m.run(0, s, end))
             continue;
@@ -628,10 +634,13 @@ std::string logmask(const std::string& line)
             v.push_back(mask_rule(l));
         return v;
     }();
+    if (line.size() > 0xffff)
+        return "xx";
     std::string l = line;
+    size_t left = kMaskSteps;
     for (const MaskRule& r : rules)
-        l = mask_apply(r, l);
-    return l;
+        l = mask_apply(r, l, left);
+    return left ? l : "xx";
 }
 
 void serial_words(const std::string& l, std::vector<std::string>& keys, const std::string& data)

@@ -1909,6 +1909,8 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
         a30_span_ = span;
         a30_head_ = std::move(head);
         io_.log.line(tag + "layout ok " + a30_set_ + ", model ok " + a30_set_ + " " + a30_class_);
+        if (!pick_.empty() && pick_ != own->name)
+            io_.log.line(tag + "picked " + pick_ + ", the player reads as " + own->name);
         return true;
     }
     std::string want = j_.get("series");

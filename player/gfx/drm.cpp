@@ -236,6 +236,14 @@ bool DrmPresenter::drm_setup()
             return false;
     for (int y = 0; y < kPortraitH; y++)
         fill_px(buf_[0].px + (size_t)y * (buf_[0].pitch / 4), 0, board::kOutputW);
+    if constexpr (board::kDrmDisableFirst) {
+        drm_mode_crtc off{};
+        off.crtc_id = crtc_;
+        if (drm_io(DRM_IOCTL_MODE_SETCRTC, &off)) {
+            perror("funeos: drm crtc disable");
+            return false;
+        }
+    }
     drm_mode_crtc c{};
     c.set_connectors_ptr = ptr(&conn_);
     c.count_connectors = 1;

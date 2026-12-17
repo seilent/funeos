@@ -40,6 +40,7 @@ trait kHoldKey -1
 trait kHoldSwDev ""
 trait kHoldSwCode -1
 trait kHoldSwOn 1
+trait kDrmDisableFirst 0
 trait kTouchRawH 1334
 trait kTouchBlankFb ""
 trait kKeyRingCw -1

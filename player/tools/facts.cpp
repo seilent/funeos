@@ -549,7 +549,7 @@ int values()
     FD_TRAIT(kGlLoader) FD_TRAIT(kGlBufDir) FD_TRAIT(kGlBufKb) FD_TRAIT(kGlUpSpans)
     FD_TRAIT(kGlProcAddr)
     FD_TRAIT(kWebId) FD_TRAIT(kWebRoot) FD_TRAIT(kColumnW)
-    FD_TRAIT(kRecBusybox) FD_TRAIT(kSwapKeys) FD_TRAIT(kFourthKey) FD_TRAIT(kAdbToggle) FD_TRAIT(kAdbScript)
+    FD_TRAIT(kRecBusybox) FD_TRAIT(kSwapKeys) FD_TRAIT(kFourthKey) FD_TRAIT(kAdbToggle) FD_TRAIT(kAdbScript) FD_TRAIT(kAdbAtStart)
     FD_TRAIT(kHasHold)
     FD_TRAIT(kGetrandom) FD_TRAIT(kExecveat)
     macro("FD_DRM", FD_STR(FD_DRM));
@@ -653,6 +653,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     flag("kCompanionCleared", board::kCompanionCleared);
     text("kLedKind", name(board::kLedKind));
     flag("kAdbToggle", board::kAdbToggle);
+    flag("kAdbAtStart", board::kAdbAtStart);
     text("kAdbScript", board::kAdbScript);
     text("kTouchBlankFb", board::kTouchBlankFb);
     text("kDataUuid", board::kDataUuid);

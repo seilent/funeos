@@ -522,7 +522,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
     if (!host && info_.usb_offered)
         row(Key::UsbStorage, "usb storage", "", true);
     bool debug = editing_ && edit_key_ == Key::UsbDebug ? debug_draft_ : info_.usb_debug_held || prefs_.usb_debug;
-    if (!host && board::kAdbToggle)
+    if (!host && (board::kAdbToggle || board::kAdbAtStart))
         row(Key::UsbDebug, "usb debugging", debug ? "on" : "off", false);
     if (board::kHasWifi && info_.wifi_saved >= 0 && prefs_.wifi_radio)
         row(Key::Wifi, "wi-fi", info_.wifi_saved > 0 ? std::to_string(info_.wifi_saved) + " saved" : "", true);

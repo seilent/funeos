@@ -345,6 +345,8 @@ bool owned(const struct stat& st, mode_t type)
 
 bool usb_debug_default()
 {
+    if (board::kAdbAtStart)
+        return false;
     if (!board::kAdbToggle)
         return true;
     int m = g_marked.load();
@@ -443,7 +445,7 @@ std::string prefs_text(const Prefs& p)
     kv("resume", kResumes[(int)p.resume]);
     kv("usbMode", kUsbModes[(int)p.usb_mode]);
     kv("usbPromptDefault", "on");
-    if (board::kAdbToggle)
+    if (board::kAdbToggle || board::kAdbAtStart)
         kv("usbDebug", p.usb_debug ? "on" : "off");
     if (board::kUacFeedback)
         kv("usbFeedback", p.usb_feedback ? "on" : "off");
@@ -913,7 +915,7 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
                     (m != UsbMode::Web || usb_web_listed()))
                     p.usb_mode = m;
         } else if (k == "usbDebug") {
-            if (board::kAdbToggle)
+            if (board::kAdbToggle || board::kAdbAtStart)
                 p.usb_debug = v == "on" || (v != "off" && usb_debug_default());
         } else if (k == "usbFeedback") {
             if (board::kUacFeedback && (v == "on" || v == "off"))

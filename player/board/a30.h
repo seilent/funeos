@@ -249,6 +249,7 @@ constexpr const char* kBlockDir = "/dev/block";
 constexpr bool kCardNodesMdev = true;
 constexpr bool kAdbToggle = true;
 constexpr const char* kAdbScript = "/usr/libexec/funeos-adb";
+constexpr bool kAdbAtStart = false;
 constexpr bool kUacFeedback = false;
 constexpr const char* kUsbRole = "";
 constexpr const char* kUsbComposite = "";

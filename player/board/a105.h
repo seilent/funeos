@@ -234,6 +234,7 @@ constexpr Kernel kKernels[] = {{Gadget::Configfs, "/sys/kernel/config/usb_gadget
 constexpr const char* kCardHost = "30b50000.mmc";
 constexpr bool kAdbToggle = true;
 constexpr const char* kAdbScript = "/etc/init.d/S05adb";
+constexpr bool kAdbAtStart = false;
 constexpr bool kUacFeedback = false;
 constexpr const char* kUsbRole = "";
 constexpr const char* kUsbComposite = "";

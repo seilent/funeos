@@ -225,6 +225,7 @@ constexpr Kernel kKernels[] = {
 constexpr const char* kCardHost = "4784000.sdhci";
 constexpr bool kAdbToggle = false;
 constexpr const char* kAdbScript = "";
+constexpr bool kAdbAtStart = true;
 constexpr bool kUacFeedback = false;
 constexpr const char* kUsbRole = "";
 constexpr const char* kUsbComposite = "";

@@ -216,6 +216,7 @@ constexpr Kernel kKernels[] = {
 constexpr const char* kCardHost = "";
 constexpr bool kAdbToggle = false;
 constexpr const char* kAdbScript = "";
+constexpr bool kAdbAtStart = false;
 constexpr bool kUacFeedback = false;
 constexpr const char* kUsbRole = "";
 constexpr const char* kUsbComposite = "";

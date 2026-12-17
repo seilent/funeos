@@ -221,6 +221,7 @@ constexpr Kernel kKernels[] = {{Gadget::Configfs, "/sys/kernel/config/usb_gadget
 constexpr const char* kCardHost = "";
 constexpr bool kAdbToggle = true;
 constexpr const char* kAdbScript = "/etc/init.d/adb/S440adb";
+constexpr bool kAdbAtStart = false;
 constexpr bool kUacFeedback = true;
 constexpr const char* kUsbRole = "/sys/devices/platform/tcs1421/tcs1421_cfg";
 constexpr const char* kUsbComposite = "";

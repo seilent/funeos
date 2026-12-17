@@ -10,38 +10,45 @@
 namespace fd {
 
 constexpr int kBoostIdleMs = 300;
+constexpr int kCpuCapSteps = 3;
+constexpr int kCpuCapRetryMs = 1000;
 
 class CpuBoost {
 public:
-    bool open(const char* policy);
+    bool open(const char* policy, const std::string& run);
     void tick(int64_t now_ms, bool drawing);
     void hold(int64_t now_ms, bool on);
     int64_t next_at() const { return on_ && !start_hold_ && !stuck_ ? last_ + kBoostIdleMs : -1; }
     void stop();
+    void cap(int step, int64_t now_ms);
     bool on() const { return on_; }
     int errors() const { return errors_; }
     int lead_ms() const { return lead_; }
 
 private:
     struct Policy {
-        std::string dir, name, path, max, min;
-        bool on = false, refused = false;
+        std::string dir, name, path, max, min, top, capped, orig, mark;
+        bool on = false, refused = false, max_refused = false;
     };
     bool put(Policy& p, const std::string& v);
+    bool put_max(Policy& p, const std::string& v);
+    bool restore(Policy& p);
+    void put_caps();
     void off();
 
     std::vector<Policy> pols_;
-    bool on_ = false, held_ = false, start_hold_ = false, stuck_ = false;
-    int errors_ = 0, lead_ = 0;
-    int64_t last_ = 0;
+    bool on_ = false, held_ = false, start_hold_ = false, stuck_ = false, cap_stuck_ = false;
+    int errors_ = 0, lead_ = 0, cap_ = 0;
+    int64_t last_ = 0, cap_retry_ = 0;
 };
 
 struct NoBoost {
-    bool open(const char*) { return false; }
+    bool open(const char*, const std::string&) { return false; }
     void tick(int64_t, bool) {}
     void hold(int64_t, bool) {}
     int64_t next_at() const { return -1; }
     void stop() {}
+    void cap(int, int64_t) {}
     int lead_ms() const { return 0; }
 };
 

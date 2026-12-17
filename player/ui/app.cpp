@@ -9695,10 +9695,7 @@ void App::auto_notice(int64_t now)
     Prefs p = prefs();
     p.auto_notice = true;
     log_info("funeos: settings autoUpdateNotice on\n");
-    if (prefs_)
-        prefs_->set(p, now);
-    else
-        local_prefs_ = p;
+    store_prefs(p, now);
     settings_.set_prefs(p, now);
     if (p.minor_updates)
         return;
@@ -16008,33 +16005,114 @@ void App::log_prefs(const Prefs& was, const Prefs& now, LogBy by)
 
 void App::apply_prefs(const Prefs& in, int64_t now, LogBy by)
 {
-    Prefs p = in;
+    Prefs p = ov_.any() ? overlay_view(in, prefs(), ov_) : in;
+    const Prefs old = prefs();
     if (p.usb_mode == UsbMode::Audio)
-        p.usb_mode = prefs().usb_mode;
-    p.bt_pick = prefs().bt_pick;
-    p.auto_notice = prefs().auto_notice;
+        p.usb_mode = old.usb_mode;
+    p.bt_pick = old.bt_pick;
+    p.auto_notice = old.auto_notice;
     if (!jack_detect_ && p.output_priority == OutputPriority::Newest)
-        p.output_priority = prefs().output_priority;
-    bool was = prefs().companion, feedback = prefs().usb_feedback, charge = prefs().charge_limit;
-    bool debug = prefs().usb_debug, minor = prefs().minor_updates, radio = prefs().bt_radio, wifi = prefs().wifi_radio;
-    int speed = prefs().charge_speed;
-    NavOrder nav_order = prefs().nav_order;
-    NavButton nav_button = prefs().nav_button;
-    ArtistsBy artists = prefs().artists;
-    int boot = prefs().boot_logo;
-    bool lists = prefs().playlists, books = prefs().books;
-    if (p.output_priority == OutputPriority::Newest && prefs().output_priority != OutputPriority::Newest)
+        p.output_priority = old.output_priority;
+    if (p.output_priority == OutputPriority::Newest && old.output_priority != OutputPriority::Newest)
         newest_jack_ = !bt_sending_ && !bt_holding_;
-    if (p != prefs())
+    if (p != old)
         prefs_rev_++;
-    if (p != prefs() && by != kPrefsApplied)
-        log_prefs(prefs(), p, by);
-    if (cardlog_ && p.companion_phone != prefs().companion_phone)
+    if (p != old && by != kPrefsApplied)
+        log_prefs(old, p, by);
+    if (cardlog_ && p.companion_phone != old.companion_phone)
         cardlog_->set_comp(0);
-    if (prefs_)
-        prefs_->set(p, now);
-    else
-        local_prefs_ = p;
+    store_prefs(p, now);
+    prefs_applied(old, p, now);
+}
+
+void App::store_prefs(const Prefs& p, int64_t now, uint32_t through)
+{
+    Prefs s = p;
+    if (uint32_t m = ov_.mask & ~through) {
+        Overlay keep;
+        keep.mask = m;
+        s = overlay_base(p, base_prefs(), keep);
+    }
+    if (prefs_) {
+        prefs_->set(s, now);
+        return;
+    }
+    if (s != local_prefs_)
+        local_rev_++;
+    local_prefs_ = s;
+}
+
+const Prefs& App::effective() const
+{
+    uint32_t r = prefs_ ? prefs_->rev() : local_rev_;
+    if (eff_rev_ != r || eff_ov_ != ov_rev_) {
+        eff_ = overlay_effective(base_prefs(), ov_);
+        eff_rev_ = r;
+        eff_ov_ = ov_rev_;
+    }
+    return eff_;
+}
+
+void App::set_overlay(const Overlay& o, int64_t now)
+{
+    if (started_ && settings_.editing() && (o.mask & SettingsPage::held_bit(settings_.edit_key()))) {
+        settings_.end_pick(true, now);
+        settings_apply(now);
+    }
+    const Prefs old = prefs();
+    Overlay moved = o;
+    moved.mask |= ov_.mask;
+    ov_ = o;
+    ov_rev_++;
+    if (!started_)
+        return;
+    const Prefs now_p = prefs();
+    if (now_p != old) {
+        prefs_rev_++;
+        prefs_applied(old, now_p, now);
+        settings_.rebase(now_p, moved);
+        settings_.set_prefs(now_p, now);
+    }
+    settings_.set_info(settings_info(), now);
+}
+
+void App::switch_pos(bool held, int64_t now)
+{
+    if (sw_seen_ && held == sw_held_)
+        return;
+    sw_seen_ = true;
+    sw_held_ = held;
+    SwitchPlan pl = switch_plan(switch_cfg(), held, base_prefs());
+    cpu_cap_ = pl.cpu;
+    set_overlay(pl.ov, now);
+}
+
+uint8_t App::hold_lock(bool held) const
+{
+    const SwitchCfg& c = switch_cfg();
+    if (!board::kHasHold || !((held ? c.held : c.free).acts & kSwLock))
+        return 0;
+    return c.lock ? c.lock : lock_of(prefs().hold);
+}
+
+bool App::menu_locked() const
+{
+    constexpr uint8_t rest = kLockTouch | (kLockKeys & ~kLockPower);
+    return (hold_lock(sw_held_) & rest) == rest;
+}
+
+void App::prefs_applied(const Prefs& old, const Prefs& p, int64_t now)
+{
+    bool was = old.companion, feedback = old.usb_feedback, charge = old.charge_limit;
+    bool debug = old.usb_debug, minor = old.minor_updates, radio = old.bt_radio, wifi = old.wifi_radio;
+    int speed = old.charge_speed;
+    NavOrder nav_order = old.nav_order;
+    NavButton nav_button = old.nav_button;
+    ArtistsBy artists = old.artists;
+    int boot = old.boot_logo;
+    bool lists = old.playlists, books = old.books;
+    if (radio && !p.bt_radio)
+        bt_radio_down(now);
     if (p.bt_pick && (p.output_priority != OutputPriority::Headphones || !p.bt_audio))
         pick_to(false, now);
     if (p.companion != was) {
@@ -16135,10 +16213,7 @@ void App::pick_to(bool on, int64_t now)
     Prefs p = prefs();
     p.bt_pick = on;
     log_info("funeos: settings btPick %s\n", on ? "on" : "off");
-    if (prefs_)
-        prefs_->set(p, now);
-    else
-        local_prefs_ = p;
+    store_prefs(p, now);
     settings_.set_prefs(p, now);
     post_output();
 }
@@ -16194,27 +16269,31 @@ bool App::usb_debug_to(bool on, int64_t now)
 
 void App::set_bt_radio(bool on, int64_t now)
 {
-    if (on == prefs().bt_radio)
+    if (on == prefs().bt_radio || ov_.has(PKey::BtRadio))
         return;
     log_info("funeos: settings btRadio %s\n", on ? "on" : "off");
-    if (!on && pair_wait_) {
-        pair_wait_ = false;
-        pair_answer(false);
-    }
-    if (!on && player_ && (bt_sending_ || bt_holding_) && jack_detect_ && !route_in(jack_))
-        player_->pause();
-    if (!on && link_)
-        link_->bye(proto::val::BYE_REASON::bluetoothOff, now);
     Prefs p = prefs();
     p.bt_radio = on;
     apply_prefs(p, now);
     settings_.set_prefs(p, now);
 }
 
+void App::bt_radio_down(int64_t now)
+{
+    if (pair_wait_) {
+        pair_wait_ = false;
+        pair_answer(false);
+    }
+    if (player_ && (bt_sending_ || bt_holding_) && jack_detect_ && !route_in(jack_))
+        player_->pause();
+    if (link_)
+        link_->bye(proto::val::BYE_REASON::bluetoothOff, now);
+}
+
 void App::set_wifi_radio(bool on, int64_t now)
 {
     Prefs p = prefs();
-    if (on == p.wifi_radio)
+    if (on == p.wifi_radio || ov_.has(PKey::WifiRadio))
         return;
     log_info("funeos: settings wifiRadio %s\n", on ? "on" : "off");
     p.wifi_radio = on;
@@ -17828,6 +17907,7 @@ SettingsInfo App::settings_info() const
     i.sleep_end = player_ && player_->end_armed();
     i.end_track = end_track_ok();
     i.scrob_parked = scrob_parked_ != 0;
+    i.held = ov_.mask;
     for (const SvcView& v : svc_views_)
         i.services.push_back({v.id, v.name.empty() ? v.id : v.name,
                               v.prefs_bad                      ? "settings unreadable"
@@ -17962,7 +18042,7 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         pop_page(now);
         return;
     case SettingsPage::Act::Changed:
-        apply_prefs(settings_.merge(prefs()), now);
+        settings_apply(now);
         return;
     case SettingsPage::Act::Rescan:
         open_rescan(now);
@@ -18158,6 +18238,8 @@ void App::settings_apply(int64_t now)
     Prefs p = settings_.merge(prefs());
     if (p != prefs())
         apply_prefs(p, now);
+    if (ov_.any())
+        settings_.set_prefs(prefs(), now);
 }
 
 void App::open_through_sheet(int64_t now)
@@ -26870,8 +26952,9 @@ void App::handle(Event e, int64_t now)
     if (touch && vol_drop(e))
         return;
     if (e.kind == Ev::PowerHold && !board::kHosted &&
-        !(settings_.editing() && settings_.edit_key() == SettingsPage::Key::PowerMenu ? settings_.original().power_menu
-                                                                                       : prefs().power_menu)) {
+        (menu_locked() ||
+         !(settings_.editing() && settings_.edit_key() == SettingsPage::Key::PowerMenu ? settings_.original().power_menu
+                                                                                        : prefs().power_menu))) {
         hold_power_off(e, now);
         return;
     }
@@ -31834,6 +31917,8 @@ void App::pulldown_act(int item, int64_t now)
             toast_.show(now, bt ? "bluetooth" : "wi-fi", "unavailable");
             return;
         }
+        if (ov_.has(bt ? PKey::BtRadio : PKey::WifiRadio))
+            return;
         if (bt && prefs().bt_radio && mode == PageId::Bt && gate_shut(PageId::Bt)) {
             drop_pulldown();
             guard_leave(mode, GuardGo::BtOff, now);
@@ -31864,7 +31949,7 @@ void App::pulldown_act(int item, int64_t now)
         int k = item == PullDown::Brighter
                     ? (int)(std::upper_bound(steps.begin(), steps.end(), p.brightness) - steps.begin())
                     : (int)(std::lower_bound(steps.begin(), steps.end(), p.brightness) - steps.begin()) - 1;
-        if (steps.empty() || k < 0 || k >= (int)steps.size())
+        if (steps.empty() || k < 0 || k >= (int)steps.size() || ov_.has(PKey::Brightness))
             return;
         p.brightness = steps[(size_t)k];
         apply_prefs(p, now);
@@ -31898,6 +31983,8 @@ void App::pull_hold(int item, int64_t now)
         toast_.show(now, bt ? "bluetooth" : "wi-fi", "unavailable");
         return;
     }
+    if (ov_.has(bt ? PKey::BtRadio : PKey::WifiRadio) && !(bt ? prefs().bt_radio : prefs().wifi_radio))
+        return;
     PageId to = PageId::Hub, mode = jump_mode();
     pull_jump(item, to);
     drop_pulldown();

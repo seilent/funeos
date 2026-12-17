@@ -93,6 +93,7 @@ Sys::Sys(const std::string& root, const std::string& run_dir, const std::string&
     root_ = root;
     kdir_ = data_dir + "/" + kSeedDir;
     usb_.set_unit_id(usbnet_.unit_id());
+    read_hold();
 }
 
 bool Sys::open() { return sock_.open(); }

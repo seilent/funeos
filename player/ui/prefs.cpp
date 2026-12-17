@@ -1067,6 +1067,75 @@ std::string fit_text(const std::string& text, const Prefs& was, const Prefs& now
 
 }
 
+namespace {
+
+struct PKeyOps {
+    const char* key;
+    void (*put)(Prefs&, const Prefs&);
+};
+
+template <class T, T Prefs::*M>
+constexpr PKeyOps pkey_ops(const char* key)
+{
+    return {key, [](Prefs& a, const Prefs& b) { a.*M = b.*M; }};
+}
+
+const PKeyOps kPKeys[] = {
+    pkey_ops<bool, &Prefs::wifi_radio>("wifiRadio"),
+    pkey_ops<bool, &Prefs::bt_radio>("btRadio"),
+    pkey_ops<int, &Prefs::screen_off_s>("screenOffSeconds"),
+    pkey_ops<int, &Prefs::brightness>("brightness"),
+    pkey_ops<SaverMode, &Prefs::saver_mode>("saverMode"),
+    pkey_ops<bool, &Prefs::fetch_lyrics>("onlineLyrics"),
+    pkey_ops<bool, &Prefs::fetch_art>("onlinePhotos"),
+    pkey_ops<bool, &Prefs::artist_photo>("artistPhoto"),
+};
+
+static_assert(sizeof kPKeys / sizeof kPKeys[0] == size_t(PKey::Count), "every overlay key has its accessors");
+
+}
+
+void Overlay::put(PKey k, const Prefs& from)
+{
+    kPKeys[size_t(k)].put(vals, from);
+    mask |= 1u << unsigned(k);
+}
+
+Prefs overlay_effective(const Prefs& base, const Overlay& o)
+{
+    Prefs e = base;
+    for (size_t k = 0; k < size_t(PKey::Count); k++)
+        if (o.has(PKey(k)))
+            kPKeys[k].put(e, o.vals);
+    return e;
+}
+
+Prefs overlay_view(const Prefs& in, const Prefs& eff, const Overlay& o)
+{
+    Prefs v = in;
+    for (size_t k = 0; k < size_t(PKey::Count); k++)
+        if (o.has(PKey(k)))
+            kPKeys[k].put(v, eff);
+    return v;
+}
+
+Prefs overlay_base(const Prefs& in, const Prefs& base, const Overlay& o)
+{
+    Prefs s = in;
+    for (size_t k = 0; k < size_t(PKey::Count); k++)
+        if (o.has(PKey(k)))
+            kPKeys[k].put(s, base);
+    return s;
+}
+
+uint32_t overlay_key(const Overlay& o, const std::string& key)
+{
+    for (size_t k = 0; k < size_t(PKey::Count); k++)
+        if (o.has(PKey(k)) && (key == kPKeys[k].key || (PKey(k) == PKey::SaverMode && key == "saverSeconds")))
+            return 1u << unsigned(k);
+    return 0;
+}
+
 void PrefStore::attach(Persist* p, const std::string& dir)
 {
     persist_ = p;
@@ -1085,6 +1154,7 @@ void PrefStore::load()
     if (board::kAdbToggle && !settings_trusted(dir_))
         p_.usb_debug = usb_debug_default();
     dirty_ = false;
+    rev_++;
 }
 
 int64_t PrefStore::delay() { return tok::settings_writeDelay >> kFxBits; }
@@ -1096,6 +1166,7 @@ void PrefStore::set(const Prefs& p, int64_t now)
     p_ = p;
     dirty_ = true;
     changed_ = now;
+    rev_++;
 }
 
 void PrefStore::fit(const Prefs& p)
@@ -1104,6 +1175,7 @@ void PrefStore::fit(const Prefs& p)
         return;
     std::string s = fit_text(text_, p_, p);
     p_ = p;
+    rev_++;
     if (s == text_)
         return;
     text_ = s;

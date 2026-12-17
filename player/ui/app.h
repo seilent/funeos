@@ -71,6 +71,7 @@
 #include "player.h"
 #include "seekramp.h"
 #include "prefs.h"
+#include "switchset.h"
 #include "quickplay.h"
 #include "reader.h"
 #include "rowdesc.h"
@@ -1635,7 +1636,18 @@ public:
     void set_powered(bool p) { host_powered_ = p; }
     void set_prefs(PrefStore* p);
     static Scheme pref_scheme(const Prefs& p);
-    const Prefs& prefs() const { return prefs_ ? prefs_->get() : local_prefs_; }
+    const Prefs& base_prefs() const { return prefs_ ? prefs_->get() : local_prefs_; }
+    const Prefs& prefs() const { return ov_.any() ? effective() : base_prefs(); }
+    const Prefs& effective() const;
+    void set_overlay(const Overlay& o, int64_t now);
+    uint32_t overlay_refusals() const { return ov_refused_; }
+    void set_switch(SwitchStore* s) { sw_ = s; }
+    const SwitchCfg& switch_cfg() const { return sw_ ? sw_->get() : local_sw_; }
+    void switch_pos(bool held, int64_t now);
+    bool switch_held() const { return sw_held_; }
+    uint8_t hold_lock(bool held) const;
+    bool menu_locked() const;
+    int cpu_cap() const { return cpu_cap_; }
     int off_after_s() const { return board::kHosted ? 0 : prefs().screen_off_s; }
     int idle_after_min() const { return board::kHosted ? 0 : prefs().idle_min; }
     void set_background(bool on, int64_t now);
@@ -2751,6 +2763,9 @@ private:
     void choice_close(bool keep, int64_t now);
     bool clock_busy() const;
     void apply_prefs(const Prefs& p, int64_t now, LogBy by = LogBy::Unit);
+    void prefs_applied(const Prefs& old, const Prefs& p, int64_t now);
+    void bt_radio_down(int64_t now);
+    void store_prefs(const Prefs& p, int64_t now, uint32_t through = 0);
     void log_prefs(const Prefs& was, const Prefs& now, LogBy by);
     void player_prefs(const Prefs& p);
     bool usb_mode_to(UsbMode m, int64_t now);
@@ -6293,6 +6308,15 @@ private:
     std::string format_card_;
     PrefStore* prefs_ = nullptr;
     Prefs local_prefs_;
+    uint32_t local_rev_ = 0;
+    Overlay ov_;
+    uint32_t ov_rev_ = 0, ov_refused_ = 0;
+    mutable Prefs eff_;
+    mutable uint32_t eff_rev_ = 0, eff_ov_ = 0;
+    SwitchStore* sw_ = nullptr;
+    SwitchCfg local_sw_;
+    bool sw_seen_ = false, sw_held_ = false;
+    int cpu_cap_ = 0;
     uint32_t prefs_rev_ = 0;
     std::string version_, binary_, root_;
     JackState jack_ = JackState::Unknown, jack_settled_ = JackState::Unknown;

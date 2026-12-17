@@ -148,6 +148,7 @@ lib ui/prefs.cpp
 lib ui/quickplay.cpp
 lib ui/rows.cpp
 lib ui/saver.cpp
+lib ui/switchset.cpp
 lib ui/mvlook.cpp
 lib ui/mvsoftfocus.cpp
 lib ui/mvheadline.cpp

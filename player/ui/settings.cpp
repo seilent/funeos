@@ -148,6 +148,18 @@ int SettingsPage::pivot_named(const std::string& name)
     return -1;
 }
 
+uint32_t SettingsPage::held_bit(Key k)
+{
+    PKey p = k == Key::Brightness     ? PKey::Brightness
+             : k == Key::ScreenOff    ? PKey::ScreenOff
+             : k == Key::Saver        ? PKey::SaverMode
+             : k == Key::ArtistPhoto  ? PKey::ArtistPhoto
+             : k == Key::OnlineLyrics ? PKey::FetchLyrics
+             : k == Key::OnlinePhotos ? PKey::FetchArt
+                                      : PKey::Count;
+    return p == PKey::Count ? 0 : 1u << unsigned(p);
+}
+
 void SettingsPage::start()
 {
     std::vector<const char*> names;
@@ -242,6 +254,12 @@ void SettingsPage::set_prefs(const Prefs& p, int64_t now)
         return;
     prefs_ = q;
     build(now);
+}
+
+void SettingsPage::rebase(const Prefs& p, const Overlay& keys)
+{
+    if (editing_)
+        original_ = overlay_view(original_, p, keys);
 }
 
 Prefs SettingsPage::merge(const Prefs& to)
@@ -394,6 +412,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     std::vector<SRow> out;
     Pivot pv = Pivot::General;
     auto row = [&](Key k, const char* t, std::string v, bool ro) { out.push_back({pv, k, t, std::move(v), ro}); };
+    auto held = [this](Key k) { return (info_.held & held_bit(k)) != 0; };
 
     constexpr bool host = board::kHosted;
     std::tm w = wall_tm(info_.wall);
@@ -468,7 +487,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     row(Key::History, "history", prefs_.history ? "on" : "off", false);
     pv = Pivot::Display;
     if (!host)
-        row(Key::Brightness, "brightness", std::to_string(prefs_.brightness) + "%", false);
+        row(Key::Brightness, "brightness", std::to_string(prefs_.brightness) + "%", held(Key::Brightness));
     if (!host && *board::kPanelGamma)
         row(Key::Wb, "wb", wb_word(prefs_.wb), false);
     if (!host && *board::kLed && info_.led)
@@ -489,7 +508,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     row(Key::BatteryPercent, "battery percent", prefs_.battery_percent ? "on" : "off", false);
     row(Key::StatusVolume, "status volume", prefs_.status_volume ? "on" : "off", false);
     pv = Pivot::Screens;
-    row(Key::Saver, "saver", saver_mode_word(prefs_.saver_mode), false);
+    row(Key::Saver, "saver", saver_mode_word(prefs_.saver_mode), held(Key::Saver));
     if (!host)
         row(Key::ScreenLock, "lock screen", prefs_.screen_lock ? "on" : "off", false);
     row(Key::SaverLyricsScene, "saver lyrics", prefs_.saver_lyrics_scene ? "on" : "off", false);
@@ -497,7 +516,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     row(Key::NpWhenIdle, "now playing when idle", prefs_.np_when_idle ? "on" : "off", false);
     row(Key::Quickplay, "quickplay", prefs_.quickplay ? "on" : "off", false);
     if (!host)
-        row(Key::ArtistPhoto, "artist photo", prefs_.artist_photo ? "on" : "off", false);
+        row(Key::ArtistPhoto, "artist photo", prefs_.artist_photo ? "on" : "off", held(Key::ArtistPhoto));
     row(Key::LyricsStyle, "lyrics style", lyrics_style_shown(prefs_.lyrics_style), false);
     if ((editing_ && edit_key_ == Key::LyricsStyle ? original_.lyrics_style : prefs_.lyrics_style) == LyricsStyle::MV) {
         row(Key::NoSynced, "no synced lyrics", no_synced_shown(prefs_.no_synced), false);
@@ -507,7 +526,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     if (!host && board::kSleep && info_.sleep_lost)
         row(Key::SleepLost, "sleep", "did not wake", true);
     if (!host)
-        row(Key::ScreenOff, "screen off after", row_minutes(prefs_.screen_off_s), false);
+        row(Key::ScreenOff, "screen off after", row_minutes(prefs_.screen_off_s), held(Key::ScreenOff));
     if (phone || (board::kStyleUi && prefs_.ui_style != style::UiStyle::Base)) {
         std::string sv = info_.sleep_end         ? "end of track"
                          : info_.sleep_left > 0 ? std::to_string(info_.sleep_left) + " min left"
@@ -574,8 +593,8 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     }
     auto online = [this](bool on) { return !on ? "off" : info_.fetch_full ? "card full" : "on"; };
     if (board::kHasWifi && prefs_.wifi_radio) {
-        row(Key::OnlineLyrics, "online lyrics", online(prefs_.fetch_lyrics), false);
-        row(Key::OnlinePhotos, "online photos", online(prefs_.fetch_art), false);
+        row(Key::OnlineLyrics, "online lyrics", online(prefs_.fetch_lyrics), held(Key::OnlineLyrics));
+        row(Key::OnlinePhotos, "online photos", online(prefs_.fetch_art), held(Key::OnlinePhotos));
     }
     pv = Pivot::System;
     if (!host && info_.card)

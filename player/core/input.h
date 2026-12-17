@@ -13,6 +13,14 @@ namespace fd {
 
 enum class HoldLock : uint8_t { Screen, Keys, Both };
 
+constexpr uint8_t kLockTouch = 1, kLockVolume = 2, kLockMedia = 4, kLockPower = 8, kLockOther = 16;
+constexpr uint8_t kLockKeys = kLockVolume | kLockMedia | kLockPower | kLockOther;
+
+constexpr uint8_t lock_of(HoldLock h)
+{
+    return h == HoldLock::Screen ? kLockTouch : h == HoldLock::Keys ? kLockKeys : uint8_t(kLockTouch | kLockKeys);
+}
+
 struct WlTouch;
 
 enum class PadGate : uint8_t { Closed, Full, Overlay, Keyboard };
@@ -46,7 +54,7 @@ public:
     void key(int code, int value, int64_t ms, std::vector<Event>& out, bool adc = false, bool avrcp = false);
     void add_keys(int fd, const std::string& name);
     void add_touch(int fd, const TouchCal& cal, int rx = 0, int ry = 0, int slot = 0, int slots = kTouchSlots);
-    bool set_hold(bool on, HoldLock lock, int64_t ms, std::vector<Event>& out);
+    bool set_hold(bool on, uint8_t held_lock, uint8_t free_lock, int64_t ms, std::vector<Event>& out);
     void remote_key(int code, int value, int64_t ms, std::vector<Event>& out);
     void set_remote(bool on) { remote_on_ = on; }
     void want_key_down(bool on) { want_down_ = on; }
@@ -61,8 +69,8 @@ public:
     bool all_up() const;
 #if FD_DEVCTL
     bool release_all(int64_t ms, std::vector<Event>& out);
-    bool hold_now() const { return hold_on_ || hold_key(); }
 #endif
+    bool hold_pos() const { return hold_key(); }
     bool waking() const { return waking_; }
     bool power_key_down() const { return power_down_ >= 0; }
     int64_t power_key_since() const { return power_down_; }
@@ -114,7 +122,7 @@ private:
     void play_hold(int p, int64_t down, int64_t at, std::vector<Event>& out);
     void flush_play(int64_t ms, std::vector<Event>& out);
     void power_key(int value, int64_t ms, std::vector<Event>& out);
-    void forget(int fd, int64_t ms, std::vector<Event>* out);
+    void forget(int fd, int64_t ms, std::vector<Event>* out, uint8_t classes = kLockKeys);
     bool wake_done(int64_t ms);
     bool hold_key() const;
     bool lock_hold(int64_t ms, std::vector<Event>& out);
@@ -154,8 +162,10 @@ private:
     bool remote_on_ = true, rew_down_ = false, ff_down_ = false, rew_end_ = false, ff_end_ = false;
     int64_t rew_at_ = -1, ff_at_ = -1;
     bool waking_ = false;
-    bool lock_touch_ = false, lock_keys_ = false, hold_on_ = false, hold_cut_ = false;
-    HoldLock hold_lock_ = HoldLock::Screen;
+    bool lock_touch_ = false, hold_on_ = false, hold_cut_ = false;
+    uint8_t lock_keys_ = 0;
+    uint8_t hold_lock_ = kLockTouch, free_lock_ = 0;
+    bool key_locked(int code) const;
     bool host_touch_on_ = false;
     int host_id_ = -1;
     std::string input_dir_ = "/dev/input", pad_link_ = board::kPadLink;

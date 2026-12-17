@@ -154,7 +154,7 @@ void App::export_settings(int64_t now)
         place(s.path, false, eq_autoeq_text(s.profile));
     for (const EqGraphicSource& g : eqs_.graphics())
         place(g.path, true, eq_graphic_text(g.gains));
-    Prefs saved = prefs();
+    Prefs saved = base_prefs();
     for (std::string* k : {&saved.eq[0], &saved.eq[1], &saved.eq_preset[0], &saved.eq_preset[1]}) {
         auto it = rels.find(*k);
         if (it != rels.end())

@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <unistd.h>
 
 #include "../core/log.h"
 #include "../lib/util.h"
@@ -14,15 +15,16 @@ namespace fd {
 
 namespace {
 
-std::string freq(const std::string& path)
+std::string digits(const std::string& v)
 {
-    std::string v = trim(read_small(path));
     return v.find_first_not_of("0123456789") == std::string::npos ? v : std::string();
 }
 
+std::string freq(const std::string& path) { return digits(trim(read_small(path))); }
+
 }
 
-bool CpuBoost::open(const char* policy)
+bool CpuBoost::open(const char* policy, const std::string& run)
 {
     std::string dir = policy;
     std::string max = freq(dir + "/scaling_max_freq"), min = freq(dir + "/cpuinfo_min_freq"),
@@ -37,8 +39,16 @@ bool CpuBoost::open(const char* policy)
     p.path = dir + "/scaling_min_freq";
     p.max = max;
     p.min = min;
+    p.top = freq(dir + "/cpuinfo_max_freq");
     if (strtoull(cur.c_str(), nullptr, 10) > strtoull(min.c_str(), nullptr, 10))
         put(p, p.min);
+    p.capped = p.max;
+    if constexpr (board::kHasHold) {
+        p.mark = run + "/funeos.cpucap." + p.name;
+        p.orig = digits(read_mark(p.mark));
+        if (!p.orig.empty() && !restore(p) && !p.mark.empty())
+            cap_stuck_ = true;
+    }
     std::string gov = trim(read_small(dir + "/scaling_governor")), rate;
     std::string lat = freq(dir + "/cpuinfo_transition_latency");
     if (!gov.empty()) {
@@ -140,11 +150,121 @@ void CpuBoost::hold(int64_t now, bool on)
         last_ = now;
 }
 
+bool CpuBoost::put_max(Policy& p, const std::string& v)
+{
+    std::string path = p.dir + "/scaling_max_freq";
+    errno = 0;
+    FILE* f = fopen(path.c_str(), "w");
+    int err = f ? 0 : errno;
+    if (f) {
+        errno = 0;
+        if (fprintf(f, "%s\n", v.c_str()) <= 0)
+            err = errno ? errno : EIO;
+        errno = 0;
+        if (fclose(f) != 0 && !err)
+            err = errno ? errno : EIO;
+    }
+    if (!err) {
+        p.max_refused = false;
+        return true;
+    }
+    if (!p.max_refused)
+        fprintf(stderr, "funeos: cpu cap: write %s to %s: %s\n", v.c_str(), path.c_str(), strerror(err));
+    p.max_refused = true;
+    errors_++;
+    if (err == ENOENT || err == EACCES)
+        p.mark.clear();
+    return false;
+}
+
+bool CpuBoost::restore(Policy& p)
+{
+    if (p.orig != p.capped) {
+        if (!put_max(p, p.orig))
+            return false;
+        p.capped = p.max = p.orig;
+        log_info("funeos: cpu cap off %s max %s\n", p.name.c_str(), p.orig.c_str());
+    }
+    unlink(p.mark.c_str());
+    p.orig.clear();
+    return true;
+}
+
+void CpuBoost::cap(int step, int64_t now)
+{
+    step = std::clamp(step, 0, kCpuCapSteps);
+    if (step == cap_ && (!cap_stuck_ || now < cap_retry_))
+        return;
+    cap_ = step;
+    put_caps();
+    cap_retry_ = now + kCpuCapRetryMs;
+}
+
+void CpuBoost::put_caps()
+{
+    cap_stuck_ = false;
+    if (cap_ && on_)
+        off();
+    static const unsigned kPercent[kCpuCapSteps + 1] = {100, 75, 50, 35};
+    for (Policy& p : pols_) {
+        if (p.mark.empty())
+            continue;
+        if (!cap_) {
+            if (!p.orig.empty() && !restore(p) && !p.mark.empty())
+                cap_stuck_ = true;
+            continue;
+        }
+        if (p.top.empty())
+            continue;
+        if (p.orig.empty()) {
+            std::string was = freq(p.dir + "/scaling_max_freq"), line = was + "\n";
+            if (was.empty() || !write_atomic(p.mark, line.data(), line.size())) {
+                if (!p.max_refused)
+                    fprintf(stderr, "funeos: cpu cap: no record of %s max in %s: %s\n", p.name.c_str(),
+                            p.mark.c_str(), was.empty() ? "no scaling_max_freq" : strerror(errno));
+                p.max_refused = true;
+                errors_++;
+                cap_stuck_ = true;
+                continue;
+            }
+            p.orig = p.capped = was;
+        }
+        unsigned long long top = strtoull(p.top.c_str(), nullptr, 10);
+        unsigned long long floor = strtoull(p.min.c_str(), nullptr, 10);
+        unsigned long long orig = strtoull(p.orig.c_str(), nullptr, 10);
+        unsigned long long want = std::min(std::max(top * kPercent[cap_] / 100, floor), orig), best = 0;
+        std::string table = trim(read_small(p.dir + "/scaling_available_frequencies"));
+        for (size_t at = 0; at < table.size();) {
+            size_t end = table.find_first_not_of("0123456789", at);
+            if (end == at) {
+                at++;
+                continue;
+            }
+            unsigned long long f = strtoull(table.substr(at, end - at).c_str(), nullptr, 10);
+            if (f <= want && f >= floor && f > best)
+                best = f;
+            at = end == std::string::npos ? table.size() : end;
+        }
+        std::string v = std::to_string(best ? best : want);
+        if (v == p.capped)
+            continue;
+        if (!put_max(p, v)) {
+            if (!p.mark.empty())
+                cap_stuck_ = true;
+            continue;
+        }
+        p.capped = p.max = v;
+        log_info("funeos: cpu cap %s max %s\n", p.name.c_str(), v.c_str());
+    }
+}
+
 void CpuBoost::stop()
 {
     start_hold_ = false;
     if (on_)
         off();
+    cap_ = 0;
+    put_caps();
 }
 
 }

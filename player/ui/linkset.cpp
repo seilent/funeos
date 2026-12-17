@@ -34,7 +34,8 @@ std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo&
         RowDesc d = row_desc(s.key, info.bt_role);
         if (!d.id || s.key == K::UiStyle || s.key == K::ColorScheme)
             continue;
-        if (s.key == K::UsbMode && s.read_only && !d.has(flag::readOnly))
+        bool held = (info.held & SettingsPage::held_bit(s.key)) != 0;
+        if (((s.key == K::UsbMode && s.read_only) || held) && !d.has(flag::readOnly))
             d.flags.insert(d.flags.begin(), flag::readOnly);
         if (s.key == K::UsbMode && !board::kUsbCleared) {
             d.values = {"charge"};
@@ -269,10 +270,15 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
     kept.clear();
     refused.clear();
     Prefs cur = prefs();
-    std::vector<LiveRow> rows = live_rows(fonts_, cur, settings_info());
-    std::string lines, seconds;
+    SettingsInfo info = settings_info();
+    if (import)
+        info.held = 0;
+    std::vector<LiveRow> rows = live_rows(fonts_, cur, info);
+    std::string lines, seconds, base_lines;
     bool mode = false, mode_ok = false;
-    size_t at = 0;
+    uint32_t held = 0;
+    size_t held_n = 0, at = 0;
+    Overlay to_base;
     while (at < text.size()) {
         size_t nl = text.find('\n', at);
         std::string line = text.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
@@ -317,14 +323,26 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
                 else if (k == led_slot_level_key((LedSlot)i))
                     ok = led_level_of(v, level);
         }
-        if (ok && k == "saverSeconds")
+        uint32_t bit = overlay_key(ov_, k);
+        bool base_only = bit && import && ok;
+        if (base_only) {
+            to_base.mask |= bit;
+            base_lines += line + "\n";
+        } else if (bit) {
+            ok = false;
+            held |= bit;
+        }
+        if (ok && !base_only && k == "saverSeconds")
             seconds = trim(std::string_view(line).substr(eq + 1));
         mode = mode || k == "saverMode";
         mode_ok = mode_ok || (ok && k == "saverMode");
         std::vector<std::string>& to = ok ? kept : refused;
-        if (std::find(to.begin(), to.end(), k) == to.end())
+        if (std::find(to.begin(), to.end(), k) == to.end()) {
             to.push_back(k);
-        if (ok)
+            if (bit && !ok)
+                held_n++;
+        }
+        if (ok && !base_only)
             lines += line + "\n";
     }
     if (mode && !mode_ok && !seconds.empty()) {
@@ -333,8 +351,11 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
             refused.push_back("saverSeconds");
         seconds.clear();
     }
-    if (kept.empty())
+    ov_refused_ = 0;
+    if (kept.empty()) {
+        ov_refused_ = held_n == refused.size() ? held : 0;
         return proto::err::refused;
+    }
     if (!seconds.empty() && !mode) {
         Prefs old = parse_prefs("saverSeconds=" + seconds + "\n");
         std::vector<std::pair<const char*, std::string>> mapped;
@@ -378,8 +399,11 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
     fit_style(merged, style_faces_);
     if (apply && merged != cur) {
         apply_prefs(merged, now, by);
-        settings_.set_prefs(merged, now);
+        settings_.set_prefs(prefs(), now);
     }
+    if (apply && to_base.any())
+        store_prefs(overlay_view(prefs(), parse_prefs(prefs_text(cur) + base_lines), to_base), now, to_base.mask);
+    ov_refused_ = held;
     return 0;
 }
 

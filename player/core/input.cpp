@@ -103,6 +103,19 @@ bool board_key(int code)
     return false;
 }
 
+uint8_t key_class(int code)
+{
+    if (code == board::kKeyVolUp || code == board::kKeyVolDown || code == board::kKeyRingCw ||
+        code == board::kKeyRingCcw)
+        return kLockVolume;
+    if (code == board::kKeyPower)
+        return kLockPower;
+    if (code == board::kKeyPrev || code == board::kKeyPlay || code == board::kKeyNext || code == KEY_PLAYCD ||
+        code == KEY_PAUSECD)
+        return kLockMedia;
+    return kLockOther;
+}
+
 static_assert(board::kHoldKey <= KEY_MAX, "the hold key fits the key bitmap");
 static_assert(board::kHoldSwCode <= SW_MAX, "the hold switch fits the switch bitmap");
 
@@ -440,14 +453,17 @@ const char* Input::touch_resync(int fd, const char*& what)
     return nullptr;
 }
 
-bool Input::set_hold(bool on, HoldLock lock, int64_t ms, std::vector<Event>& out)
+bool Input::set_hold(bool on, uint8_t held_lock, uint8_t free_lock, int64_t ms, std::vector<Event>& out)
 {
     hold_on_ = on;
-    hold_lock_ = lock;
+    hold_lock_ = held_lock;
+    free_lock_ = free_lock;
     bool cut = lock_hold(ms, out) || hold_cut_;
     hold_cut_ = false;
     return cut;
 }
+
+bool Input::key_locked(int code) const { return lock_keys_ & key_class(code); }
 
 bool Input::hold_key() const
 {
@@ -459,12 +475,13 @@ bool Input::hold_key() const
 
 bool Input::lock_hold(int64_t ms, std::vector<Event>& out)
 {
-    bool on = hold_on_ || hold_key();
-    bool keys = on && hold_lock_ != HoldLock::Screen, touch = on && hold_lock_ != HoldLock::Keys;
-    if (keys && !lock_keys_)
+    uint8_t lock = hold_on_ || hold_key() ? hold_lock_ : free_lock_;
+    uint8_t keys = uint8_t(lock & kLockKeys);
+    bool touch = (lock & kLockTouch) != 0;
+    if (uint8_t fresh = uint8_t(keys & ~lock_keys_))
         for (const Dev& d : devs_)
             if ((d.kind == DevKeys && !d.avrcp) || d.kind == DevRing)
-                forget(d.fd, ms, &out);
+                forget(d.fd, ms, &out, fresh);
     bool cut = touch && !lock_touch_ && was_touching_;
     if (cut) {
         was_touching_ = false;
@@ -511,11 +528,11 @@ bool Input::drop(int fd)
     return cut;
 }
 
-void Input::forget(int fd, int64_t ms, std::vector<Event>* out)
+void Input::forget(int fd, int64_t ms, std::vector<Event>* out, uint8_t classes)
 {
     static const Ev end[3] = {Ev::PrevHoldEnd, Ev::PlayHold, Ev::NextHoldEnd};
     for (int s = 0; s < 6; s++)
-        if (key_down_[s] >= 0 && key_fd_[s] == fd) {
+        if ((classes & kLockMedia) && key_down_[s] >= 0 && key_fd_[s] == fd) {
             int k = s % 3, p = s / 3;
             int64_t down = key_down_[s];
             if (out && key_held_[s] && k != 1)
@@ -532,7 +549,7 @@ void Input::forget(int fd, int64_t ms, std::vector<Event>* out)
             }
         }
     for (int v : {0, 1})
-        if (vol_next_[v] >= 0 && vol_fd_[v] == fd) {
+        if ((classes & kLockVolume) && vol_next_[v] >= 0 && vol_fd_[v] == fd) {
             if (out && board::kHasNav) {
                 if (!vol_held_[v])
                     out->push_back({v ? Ev::VolDownHold : Ev::VolUpHold, ms, 0, 0, Src::Board, false, -1, false,
@@ -542,12 +559,14 @@ void Input::forget(int fd, int64_t ms, std::vector<Event>* out)
             }
             vol_next_[v] = -1;
         }
-    if (power_down_ >= 0 && power_fd_ == fd) {
+    if ((classes & kLockPower) && power_down_ >= 0 && power_fd_ == fd) {
         power_down_ = -1;
         power_tier_ = power_short_ = false;
         power_lost_ = true;
     }
-    wake_down_.clear();
+    wake_down_.erase(std::remove_if(wake_down_.begin(), wake_down_.end(),
+                                    [classes](int c) { return (key_class(c) & classes) != 0; }),
+                     wake_down_.end());
 }
 
 void Input::power_key(int value, int64_t ms, std::vector<Event>& out)
@@ -1503,7 +1522,7 @@ bool Input::read(int fd, std::vector<Event>& out)
                                          (e.type == EV_SW && e.code == board::kHoldSwCode))) {
                     dev->held = e.type == EV_SW ? e.value == board::kHoldSwOn : e.value != 0;
                     hold_cut_ = lock_hold(ms, out) || hold_cut_;
-                } else if (e.type == EV_KEY && !(lock_keys_ && !dev->avrcp)) {
+                } else if (e.type == EV_KEY && !(!dev->avrcp && key_locked(e.code))) {
                     read_fd_ = fd;
                     key(e.code, e.value, ms, out, dev->adc, dev->avrcp);
                     read_fd_ = -1;

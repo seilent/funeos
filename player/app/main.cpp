@@ -15246,6 +15246,9 @@ int main(int argc, char** argv)
     CardLog cardlog;
     cardlog.attach(&persist, dirs.data + "/" + kCardLogFile);
     cardlog.load();
+    SwitchStore swstore;
+    swstore.attach(dirs.data);
+    swstore.load();
     JackWatch jack;
     jack.open(env("FUNEOS_JACK", kJackSource));
     bool style_faces = board::kStyleListed && Fonts::style_present(font_dir);
@@ -15256,6 +15259,13 @@ int main(int argc, char** argv)
         if (audio || priority || ground || styled)
             prefs.fit(fit);
     }
+    bool sw_held = false;
+    Overlay sw_ov;
+    if constexpr (board::kHasHold) {
+        sw_held = (sys && sys->hold()) || in.hold_pos();
+        sw_ov = switch_plan(swstore.get(), sw_held, prefs.get()).ov;
+    }
+    const Prefs boot_prefs = overlay_effective(prefs.get(), sw_ov);
     int jack_fd = -1;
     auto jack_watch = [&] {
         if (jack.fd() == jack_fd)
@@ -15299,7 +15309,7 @@ int main(int argc, char** argv)
         bo.safe = safe;
         bo.con_seq = sig::running_seq();
         bo.companion_only = !board::kBtCleared;
-        const Prefs& pp = prefs.get();
+        const Prefs& pp = boot_prefs;
         bo.settings.role = pp.bt_role;
         bo.settings.receiver_codec = pp.bt_codec;
         bo.settings.headphones_codec = pp.bt_codec_headphones;
@@ -15348,7 +15358,7 @@ int main(int argc, char** argv)
     std::unique_ptr<Wifi> wifi;
     WifiOptions wo;
     wo.txt = dirs.root + "/wifi.txt";
-    wo.blocked = !prefs.get().wifi_radio;
+    wo.blocked = !boot_prefs.wifi_radio;
     char* real_dev = realpath(dev_dir.c_str(), nullptr);
     if (real_dev && exe_path().rfind(std::string(real_dev) + "/", 0) == 0) {
         wo.tool = env("FUNEOS_WIFI_TOOL", wo.tool.c_str());
@@ -15473,7 +15483,7 @@ int main(int argc, char** argv)
     RemoteSw remote_sw;
     if constexpr (!board::kHosted)
         remote_sw.open(env("FUNEOS_REMOTE_SW", board::kRemoteSw));
-    light.percent(prefs.get().brightness);
+    light.percent(boot_prefs.brightness);
     std::string battery = env("FUNEOS_BATTERY", (std::string(board::kBatterySupply) + "/capacity").c_str());
     bool dark = sys && sys->pl_dark();
     uint32_t mtp_seen = 0;
@@ -15588,6 +15598,9 @@ int main(int argc, char** argv)
     app.set_artists_by([&library](bool on) { library.set_artists(on); });
     app.set_books_by([&library](bool on) { library.set_books(on); });
     app.set_prefs(&prefs);
+    app.set_switch(&swstore);
+    if constexpr (board::kHasHold)
+        app.switch_pos(sw_held, start_ms);
     app.force_bt_scope(bt_scope);
     app.jack_edge(jack.state(), start_ms);
     app.set_bt(bt.get(), board::kBtCleared);
@@ -15659,7 +15672,7 @@ int main(int argc, char** argv)
     walk.percent = [&player] { return player.percent(); };
     DevCtl devctl(app, dirs.run, dev_dir);
     devctl.playing = [&player] { return player.playing(); };
-    devctl.hold = [&in] { return in.hold_now(); };
+    devctl.hold = [&app] { return app.switch_held(); };
     if (devctl.flag())
         watch(devctl.fd());
     bool film_was = false;
@@ -16329,7 +16342,7 @@ int main(int argc, char** argv)
     if constexpr (board::kCpuBoost) {
         bool up = false;
         for (const char* policy : board::kBoostPolicies)
-            up = boost.open(policy) || up;
+            up = boost.open(policy, dirs.run) || up;
         if (up && board::kBoostMovesOnly)
             app.set_boost_lead(boost.lead_ms());
         if constexpr (!board::kBoostMotionOnly)
@@ -16503,7 +16516,10 @@ int main(int argc, char** argv)
 #else
         constexpr bool film = false;
 #endif
-        bool hold_cut = in.set_hold(sys && sys->hold(), app.prefs().hold, nms, evs);
+        if constexpr (board::kHasHold)
+            app.switch_pos((sys && sys->hold()) || in.hold_pos(), nms);
+        boost.cap(app.cpu_cap(), nms);
+        bool hold_cut = in.set_hold(sys && sys->hold(), app.hold_lock(true), app.hold_lock(false), nms, evs);
 #if FD_DEVCTL
         if (film)
             walk.film_drop(evs, held);

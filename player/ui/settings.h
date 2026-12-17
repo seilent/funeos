@@ -46,6 +46,7 @@ struct SettingsInfo {
     bool news = false, logs = false, go_back = false, go_checking = false;
     std::string go_why;
     int logs_busy = 0;
+    uint32_t held = 0;
     std::string firmware;
     std::vector<SettingsService> services;
 #ifdef FD_BOARD_A105
@@ -76,7 +77,8 @@ struct SettingsInfo {
                streaming == o.streaming && style_faces == o.style_faces && usb_debug_held == o.usb_debug_held &&
                web == o.web && adb_off == o.adb_off &&
                scrob_parked == o.scrob_parked && package == o.package && unit_low == o.unit_low && news == o.news &&
-               logs == o.logs && logs_busy == o.logs_busy && firmware == o.firmware && services == o.services &&
+               logs == o.logs && logs_busy == o.logs_busy && held == o.held && firmware == o.firmware &&
+               services == o.services &&
                go_back == o.go_back && go_checking == o.go_checking && go_why == o.go_why
 #ifdef FD_BOARD_A105
                && restorable == o.restorable
@@ -287,6 +289,7 @@ public:
     void open(const Prefs& p, const SettingsInfo& info, int64_t now);
     void set_info(const SettingsInfo& info, int64_t now);
     void set_prefs(const Prefs& p, int64_t now);
+    void rebase(const Prefs& p, const Overlay& keys);
     void set_scratch(Surface s, Surface leave = {})
     {
         scratch_ = s;
@@ -334,6 +337,7 @@ public:
     int pivot() const { return pivot_; }
     static int pivot_named(const std::string& name);
     static const char* pivot_name(int p);
+    static uint32_t held_bit(Key k);
     void switch_pivot(int p, int64_t now, int dir = 0);
     void to_top(int64_t now);
     void land();

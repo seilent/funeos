@@ -1987,6 +1987,8 @@ void LinkServer::settings_command(Peer& p, LinkCommand& c, int64_t now)
         res = app_.link_eq_preset(c.body, eq_out(p, c.body), key, made, now);
         code = res.code;
     }
+    if (code == proto::err::refused && c.type == m::SET && !p.refused && app_.overlay_refusals())
+        res.text = kLinkSwitchHeld;
     app_.eq_store().set_by(LogBy::Unit);
     refresh(now, false, c.type == m::DRAFT);
     if (!code && c.type == m::EQ_SET)

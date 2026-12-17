@@ -191,6 +191,32 @@ struct Prefs {
     bool operator!=(const Prefs& o) const { return !(*this == o); }
 };
 
+enum class PKey : uint8_t {
+    WifiRadio,
+    BtRadio,
+    ScreenOff,
+    Brightness,
+    SaverMode,
+    FetchLyrics,
+    FetchArt,
+    ArtistPhoto,
+    Count
+};
+
+struct Overlay {
+    uint32_t mask = 0;
+    Prefs vals;
+
+    bool any() const { return mask != 0; }
+    bool has(PKey k) const { return (mask >> unsigned(k)) & 1u; }
+    void put(PKey k, const Prefs& from);
+};
+
+Prefs overlay_effective(const Prefs& base, const Overlay& o);
+Prefs overlay_view(const Prefs& in, const Prefs& eff, const Overlay& o);
+Prefs overlay_base(const Prefs& in, const Prefs& base, const Overlay& o);
+uint32_t overlay_key(const Overlay& o, const std::string& key);
+
 int balance_limit();
 std::string prefs_text(const Prefs& p);
 std::string prefs_backup_text(const Prefs& p);
@@ -252,6 +278,7 @@ public:
     void load();
     const Prefs& get() const { return p_; }
     const PrefsRead& read() const { return read_; }
+    uint32_t rev() const { return rev_; }
     void set(const Prefs& p, int64_t now);
     void fit(const Prefs& p);
     bool tick(int64_t now);
@@ -269,6 +296,7 @@ private:
     std::string text_;
     bool dirty_ = false;
     int64_t changed_ = 0;
+    uint32_t rev_ = 0;
 };
 
 }

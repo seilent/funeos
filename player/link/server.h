@@ -31,6 +31,7 @@ constexpr int64_t kLinkCardMs = 60000;
 constexpr uint32_t kLinkLyricsAhead = 16;
 constexpr const char* kLinkReceiver = "bluetooth receiver";
 constexpr const char* kLinkUsbDac = "usb dac";
+constexpr const char* kLinkSwitchHeld = "held by the switch";
 constexpr const char* kLinkPoweringOff = "powering off";
 constexpr const char* kLinkStartingUpdate = "starting update";
 constexpr const char* kLinkConnected = "connected";

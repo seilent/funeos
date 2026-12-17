@@ -145,14 +145,24 @@ bool speed_step(uint64_t pct)
     return std::any_of(kSpeedPct, kSpeedPct + kSpeedSteps, [pct](uint64_t s) { return s == pct; });
 }
 
-NowPlaying::Shown NowPlaying::current() const
+namespace {
+
+void fill_later(NowPlaying::Shown& s, const Player* player)
 {
-    Shown s;
-    if (web_shown()) {
-        std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
-        uint32_t t = web_->index;
-        s.from = web_->in_browser();
-        if (!lib || t >= lib->tracks() || lib->track(t).id != web_->track)
+    for (int i = 1; i < kNextLines; i++)
+        s.later[(size_t)i - 1] = player->info(player->upcoming_track((uint32_t)i + 1)).title;
+}
+
+}
+
+NowPlaying::Shown now_source(const WebNow* web, const BtPhone* phone, const std::string* browser, const Player* player)
+{
+    NowPlaying::Shown s;
+    if (web) {
+        std::shared_ptr<const Snapshot> lib = player ? player->library() : nullptr;
+        uint32_t t = web->index;
+        s.from = web->in_browser();
+        if (!lib || t >= lib->tracks() || lib->track(t).id != web->track)
             return s;
         const LibTrack& tr = lib->track(t);
         s.track = t;
@@ -163,31 +173,31 @@ NowPlaying::Shown NowPlaying::current() const
         s.title = lib->str(tr.title);
         return s;
     }
-    if (phone_shown()) {
+    if (phone) {
         uint32_t h = 2166136261u;
-        for (const std::string* t : {&phone_->title, &phone_->artist, &phone_->album})
+        for (const std::string* t : {&phone->title, &phone->artist, &phone->album})
             for (unsigned char ch : *t + "\n")
                 h = (h ^ ch) * 16777619u;
         s.track = h & 0x7FFFFFFFu;
-        s.dur = phone_->duration;
-        s.artist = phone_->artist;
-        s.album_title = phone_->album;
-        s.title = phone_->title;
-        if (phone_->track > 0 && phone_->tracks > 0)
-            s.next = std::to_string(phone_->track) + " of " + std::to_string(phone_->tracks);
-        s.from = "from " + phone_->name;
-        s.img = phone_->img;
+        s.dur = phone->duration;
+        s.artist = phone->artist;
+        s.album_title = phone->album;
+        s.title = phone->title;
+        if (phone->track > 0 && phone->tracks > 0)
+            s.next = std::to_string(phone->track) + " of " + std::to_string(phone->tracks);
+        s.from = "from " + phone->name;
+        s.img = phone->img;
         return s;
     }
-    if (browser_)
-        s.from = *browser_;
-    if (!player_)
+    if (browser)
+        s.from = *browser;
+    if (!player)
         return s;
-    s.key = player_->key();
-    std::shared_ptr<const Snapshot> lib = player_->library();
-    uint32_t t = player_->track();
+    s.key = player->key();
+    std::shared_ptr<const Snapshot> lib = player->library();
+    uint32_t t = player->track();
     if (remote_track(t)) {
-        TrackView v = player_->info(t);
+        TrackView v = player->info(t);
         if (!v.valid)
             return s;
         s.track = t;
@@ -195,8 +205,8 @@ NowPlaying::Shown NowPlaying::current() const
         s.artist = v.artist;
         s.album_title = v.album;
         s.title = v.title;
-        s.next = player_->info(player_->next_track()).title;
-        fill_later(s);
+        s.next = player->info(player->next_track()).title;
+        fill_later(s, player);
         s.path = v.path;
         s.service = v.service;
         s.art = v.art;
@@ -208,20 +218,19 @@ NowPlaying::Shown NowPlaying::current() const
     s.track = t;
     s.album = tr.album < lib->albums() ? tr.album : kNone;
     s.dur = tr.dur_ms;
-    s.book = player_->book();
-    s.stretch = s.book && player_->stretches();
+    s.book = player->book();
+    s.stretch = s.book && player->stretches();
     s.artist = lib->str(tr.artist);
     s.album_title = s.album != kNone ? lib->str(lib->album(s.album).title) : "";
     s.title = lib->str(tr.title);
-    s.next = player_->info(player_->next_track()).title;
-    fill_later(s);
+    s.next = player->info(player->next_track()).title;
+    fill_later(s, player);
     return s;
 }
 
-void NowPlaying::fill_later(Shown& s) const
+NowPlaying::Shown NowPlaying::current() const
 {
-    for (int i = 1; i < kNextLines; i++)
-        s.later[(size_t)i - 1] = player_->info(player_->upcoming_track((uint32_t)i + 1)).title;
+    return now_source(web_shown() ? web_ : nullptr, phone_shown() ? phone_ : nullptr, browser_, player_);
 }
 
 void NowPlaying::note_next()

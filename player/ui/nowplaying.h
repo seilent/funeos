@@ -918,6 +918,22 @@ public:
         Rect clip;
     };
     fx column_bottom() const { return col_bottom_; }
+    struct Shown {
+        uint32_t track = 0xFFFFFFFFu;
+        uint32_t album = 0xFFFFFFFFu;
+        uint32_t dur = 0;
+        uint32_t key = 0;
+        std::string artist, album_title, title, next, from, img, path, service, art;
+        std::array<std::string, 2> later;
+        bool book = false, stretch = false;
+        bool operator==(const Shown& o) const
+        {
+            return track == o.track && album == o.album && dur == o.dur && key == o.key && artist == o.artist &&
+                   album_title == o.album_title && title == o.title && next == o.next && later == o.later &&
+                   from == o.from && img == o.img && path == o.path && service == o.service && art == o.art &&
+                   book == o.book && stretch == o.stretch;
+        }
+    };
 
 private:
     void mark(Site s)
@@ -951,22 +967,6 @@ private:
     void note_by(const char* site, bool full);
     void take_sites();
     void fade_line(int64_t now);
-    struct Shown {
-        uint32_t track = 0xFFFFFFFFu;
-        uint32_t album = 0xFFFFFFFFu;
-        uint32_t dur = 0;
-        uint32_t key = 0;
-        std::string artist, album_title, title, next, from, img, path, service, art;
-        std::array<std::string, 2> later;
-        bool book = false, stretch = false;
-        bool operator==(const Shown& o) const
-        {
-            return track == o.track && album == o.album && dur == o.dur && key == o.key && artist == o.artist &&
-                   album_title == o.album_title && title == o.title && next == o.next && later == o.later &&
-                   from == o.from && img == o.img && path == o.path && service == o.service && art == o.art &&
-                   book == o.book && stretch == o.stretch;
-        }
-    };
     struct Slide {
         bool touch = false, armed = false, locked = false, live = false, up = false, cut = false;
         fx d = 0, from = 0;
@@ -988,7 +988,6 @@ private:
     int text_art() const;
     fx art_du() const;
     const Shown& screen_text() const { return slide_held(slide_now_) ? held_ : shown_; }
-    void fill_later(Shown& s) const;
     fx ring_y() const { return nav_ ? np_lay().ring_nav_y : np_lay().ring_y; }
     int next_lines() const { return nav_ ? np_lay().next_nav_count : np_lay().next_count; }
     fx next_base(int i) const { return np_lay().next_y + i * np_lay().next_pitch; }
@@ -1424,6 +1423,8 @@ private:
     Rect slot_box_;
     bool keep_ = false;
 };
+
+NowPlaying::Shown now_source(const WebNow* web, const BtPhone* phone, const std::string* browser, const Player* player);
 
 constexpr int np_strip_lines() { return std::max(np_lay().next_count, np_lay().next_nav_count); }
 

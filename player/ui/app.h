@@ -428,6 +428,16 @@ public:
     bool saver_panning() const { return animating() && !animating(false); }
     Phase phase() const { return phase_; }
     PageId top() const { return stack_.empty() ? PageId::Hub : stack_.back().id; }
+    bool held(PageId id) const { return in_stack(id); }
+    bool shown(PageId id) const { return phase_ == Phase::Page && top() == id; }
+    bool at_top(PageId id) const { return top() == id; }
+    bool entering(PageId id) const
+    {
+        return (phase_ == Phase::HomeExit || (phase_ == Phase::PageExit && !popping_)) && pending_page_ == id;
+    }
+    bool leaving(PageId id) const { return phase_ == Phase::PageExit && popping_ && top() == id; }
+    bool above(PageId to, PageId mode) const;
+    bool web_open() const { return held(PageId::Web); }
     const char* page_name() const;
     size_t depth() const { return stack_.size(); }
     bool page_at(size_t i, PageId id) const { return i < stack_.size() && stack_[i].id == id; }
@@ -518,7 +528,7 @@ public:
     WebWant web_want() const;
     void web_open_page(int64_t now, bool asked = true);
     void web_back();
-    bool web_mark() const { return web_back_ || in_stack(PageId::Web); }
+    bool web_mark() const { return web_back_ || web_open(); }
     void web_close_page(int64_t now);
     void web_press_pair(int64_t now);
     void web_press_answer(bool ok, int64_t now);
@@ -1521,7 +1531,7 @@ public:
     bool mini() const { return mini_; }
     bool mini_fade(int64_t now);
     fx layer_k() const { return layer_k_; }
-    bool bt_open() const { return in_stack(PageId::Bt); }
+    bool bt_open() const { return held(PageId::Bt); }
     bool take_mini_hide()
     {
         bool h = mini_hide_;
@@ -3019,6 +3029,7 @@ private:
     void svc_favorite(int64_t now);
     void svc_fav_tick();
     void transport(const Event& e, int64_t now);
+    bool transport_core(const Event& e, int64_t now);
     void hub_play(int64_t now, bool knob);
     bool hub_req(PlayReq& r);
     PlayReq detail_req(const DetailPage& pg, std::vector<uint32_t> tracks, uint32_t start) const;
@@ -4051,6 +4062,7 @@ private:
     void row_veto();
     uint32_t row_take(const PlayReq& r);
     void play_unhold();
+    bool play_gate(PlayReq& req, std::function<void(bool, int64_t)>& then, int64_t now);
     void play_open(PlayReq req, std::function<void(bool, int64_t)> then, int64_t now, bool knob);
     void play_open(std::function<bool(int64_t)> f, int64_t now, TrackView warm, bool knob);
     bool play_open_start(int64_t now, bool knob);

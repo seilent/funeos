@@ -548,6 +548,8 @@ App::App(Fonts& fonts, TileCache& tiles)
     kbd_.set_qwerty(board::kQwerty);
     qp_.set_art_room([this](size_t bytes) { return gate_room() >= (long)((bytes + 1023) / 1024); });
     qp_.set_art_fill(Backend::kArtKeep);
+    if constexpr (board::kStyleUi)
+        style_.set_whole([this](uint16_t id, uint32_t v) { return backend_.cpu_run() || backend_.layer_whole(id, v); });
     move_src_.app = this;
     saver_src_.app = this;
     lock_src_.app = this;
@@ -10859,7 +10861,7 @@ void App::render_snapshot(Canvas& c, int64_t now, bool hide_focus, bool covered,
         if (style_on()) {
             Frame f;
             f.reset(style::roles(style_.scheme()).dark, "style", (int)phase_, (int)Over::None, kFrameFull);
-            style_.ops(f, op_ids(OpFamily::Style).first);
+            style_.ops(f, op_ids(OpFamily::Style).first, now_, false);
             FrameScratch sc;
             frame_draw(f, c, style_.src(), sc);
             return;
@@ -12286,8 +12288,8 @@ bool App::np_open_armed() const
                 !(top() == PageId::Bt && (bt_page_.bond_pending() || bt_page_.eq_pane().editing()));
     if constexpr (board::kStyleUi)
         if (style_on()) {
-            home = style_.page() == style::Screen::Home;
-            page = style_.list();
+            home = style_.page() == style::Screen::Home && style_.top_rest();
+            page = style_.list() && style_.top_rest();
         }
     return (home || page) && np_target() && !in_stack(PageId::UsbDac) && !off_ && !po_ && over_ == Over::None &&
            !over_moving_ && !storage_ && !lock_shown_ && !kbd_.active() && !boot_logo_shown() &&
@@ -19603,7 +19605,7 @@ fd::Shown App::style_show(int64_t now, Presenter& p, Rect& d)
         Frame& f = backend_.next();
         f.reset(style::roles(style_.scheme()).dark, "style", (int)phase_, (int)Over::None,
                 page_full_ ? kFrameFull : 0u);
-        style_.ops(f, op_ids(OpFamily::Style).first);
+        style_.ops(f, op_ids(OpFamily::Style).first, now, style_parts_shown());
         FrameHooks hooks;
         ShowOpts o;
         o.commit = true;
@@ -20952,6 +20954,9 @@ void App::cancel_touch()
     take_touch();
     swipe_.cancel();
     pan_end(false, now_);
+    if constexpr (board::kStyleUi)
+        if (style_on())
+            style_.cancel_touch();
     if (lock_shown_ && lock_.committing() && !lock_.dragging())
         lock_end();
     else
@@ -25120,6 +25125,17 @@ bool App::hold_event(const Event& e, int64_t now)
     if (backend_.scheme_holding() && (e.kind == Ev::PowerTap || e.kind == Ev::PowerHold))
         backend_.scheme_end();
     bool vol = e.kind == Ev::VolUp || e.kind == Ev::VolDown || e.kind == Ev::VolUpHold || e.kind == Ev::VolDownHold;
+    if constexpr (board::kStyleUi)
+        if (style_on() && style_.page_moving(now) && !player_key(e) && !continuation(e) && !vol &&
+            e.kind != Ev::PlayHold && e.kind != Ev::PowerTap && e.kind != Ev::PowerHold &&
+            e.kind != Ev::PowerHoldShort) {
+            if (press_end(e.kind) && !held_start(e))
+                end_arrives(e, now);
+            else
+                held_.push_back({e});
+            last_input_ = now;
+            return true;
+        }
     if (backend_.scheme_holding() && !vol && !player_key(e) && !continuation(e)) {
         if (press_end(e.kind) && !held_start(e))
             end_arrives(e, now);
@@ -25346,7 +25362,7 @@ void App::replay(int64_t now)
     bool raw = false, drop = false;
     size_t i = 0;
     for (; i < q.size(); i++) {
-        if (pan_finishing_ || np_wait_ || pan_wait_.on) {
+        if (pan_finishing_ || np_wait_ || pan_wait_.on || style_waits(now)) {
             if (np_wait_ && held_.empty())
                 np_cut();
             held_.insert(held_.end(), q.begin() + i, q.end());
@@ -25903,6 +25919,9 @@ void App::handle(Event e, int64_t now)
                 style_key(e, now);
             return;
         }
+    if constexpr (board::kStyleUi)
+        if (style_on() && (e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp))
+            style_.cancel_touch();
     if (lock_event(e, now))
         return;
     if (over_ == Over::Guard) {
@@ -28530,6 +28549,8 @@ void App::tick_at(int64_t now)
     if constexpr (board::kStyleUi)
         if (style_on()) {
             style_feed(now);
+            if (style_.take_landed())
+                motion_end(now);
             if (!off_ && !po_) {
                 toast_.set_nav(nav_here() && !mini_);
                 toast_.set_place(toast_place(now), now);
@@ -28842,6 +28863,9 @@ int64_t App::wake_step() const
         take(vol_.wake_at(now_));
     else if (!style_on() && vol_owed_ && player_ && !off_ && !vol_.visible(now_) && page_settled() && !animating(false))
         take(now_ + 1);
+    if constexpr (board::kStyleUi)
+        if (style_on() && !zune_over())
+            take(style_.wake_at(now_));
     if (over_ != Over::None && page_np_at_ >= 0)
         take(page_np_at_);
     if ((over_ == Over::Volume || mini_) && player_ && player_->playing() && vol_.lingering(now_))
@@ -31042,6 +31066,9 @@ void App::screen_off(int64_t now)
     albcol_drop();
     if (!off_ && turning())
         turn_land(now);
+    if constexpr (board::kStyleUi)
+        if (!off_ && style_on())
+            style_.screen_off();
     if (off_ || !page_settled())
         return;
     end_np_fade();
@@ -31210,6 +31237,8 @@ const char* App::style_term(bool pan) const
             return *t;
         if (pending_lists_ && !pending_ && page_settled())
             return "pending_lists_ && !pending_ && page_settled()";
+        if (const char* t = style_.motion_term(now_, pan && style_parts_shown()))
+            return t;
         return page_full_ || style_.due() ? "style" : nullptr;
     } else {
         return nullptr;
@@ -31438,6 +31467,10 @@ const char* App::motion_term() const
                    : nullptr;
     if (storage_ && page_settled())
         return (mount_shown() && band_moving(mount_band_, mount_fill())) ? "busy band" : nullptr;
+    if constexpr (board::kStyleUi)
+        if (style_on() && !zune_over())
+            if (const char* t = style_.motion_term(now_, style_parts_shown()))
+                return t;
     if (turning() || move_.live())
         return "page move";
     if (phase_ == Phase::Np)

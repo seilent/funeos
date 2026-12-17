@@ -1,7 +1,9 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "../board/board.h"
@@ -111,12 +113,15 @@ enum class Screen : uint8_t {
     Playlist
 };
 
+enum class Move : uint8_t { Rest, Entering, Leaving };
+
 struct Entry {
     Screen screen = Screen::Home;
     uint32_t item = kNone;
     uint64_t key = 0;
     PageId page = PageId::Hub;
     bool shared = false;
+    Move move = Move::Rest;
 };
 
 struct Lib {
@@ -196,13 +201,14 @@ public:
             c.bare = false;
     }
     void prepare(int64_t now);
-    void ops(Frame& f, uint16_t first) const;
+    void ops(Frame& f, uint16_t first, int64_t now, bool live) const;
     const FrameSources& src() const { return src_; }
+    void set_whole(std::function<bool(uint16_t, uint32_t)> w) { whole_ = std::move(w); }
     void go(Screen s, uint32_t item) { stack_.push_back({s, item, key_of(s, item)}); }
     uint32_t artist_at(uint32_t row) const;
     Act event(const Event& e);
     const PlayAsk& play_ask() const { return play_ask_; }
-    const Lib& shown_lib() const { return shown_.lib; }
+    const Lib& shown_lib() const { return sides_[front_].lib; }
     Target hit(int x, int y) const;
     Rect target_rect(Target t) const;
     std::vector<PageId> back() { return drop_from(stack_.size() > 1 ? stack_.size() - 1 : stack_.size()); }
@@ -215,14 +221,32 @@ public:
     int depth() const { return (int)stack_.size(); }
     int depth_of(PageId id) const;
     Screen page() const { return stack_.back().screen; }
+    Move top_move() const { return stack_.back().move; }
+    bool top_rest() const { return top_move() == Move::Rest; }
     bool list() const;
     bool due() const { return seq_ != posted_seq_; }
     void posted() { posted_seq_ = seq_; }
+    bool page_moving(int64_t now) const { return move_.kind != Kind::None && (move_.at < 0 || now < move_.end); }
+    bool settled(int64_t now) const { return !page_moving(now); }
+    bool take_landed() { return std::exchange(landed_, false); }
+    const char* motion_term(int64_t now, bool) const
+    {
+        return move_.kind != Kind::None && move_.at >= 0 && now < move_.end ? "style move" : nullptr;
+    }
+    int64_t wake_at(int64_t) const { return -1; }
+    void screen_off() { land(); }
+    void cancel_touch() { down_ = false; }
 
 private:
+    enum class Kind : uint8_t { None, Bands, Back, Grow };
+    struct PageMove {
+        Kind kind = Kind::None;
+        int64_t asked = -1, at = -1, end = -1;
+    };
     struct Pl {
-        uint32_t ver = 1;
+        uint32_t ver = 1, whole = 0;
         DamageLog log;
+        uint32_t stand() const { return whole != ver ? whole : 0; }
     };
     struct Cell {
         uint32_t id = kNone;
@@ -231,16 +255,24 @@ private:
              card = false;
     };
     struct Keys {
-        int screen = -1;
-        uint32_t item = kNone, track = kNone, album = kNone;
+        uint32_t track = kNone, album = kNone;
         bool playing = false;
         Status status;
         Home home;
         Now now;
         Card card;
-        Lib lib;
         int64_t second = -1;
         int fill = 0;
+    };
+    struct Side {
+        int screen = -1;
+        uint32_t item = kNone;
+        Lib lib;
+        std::vector<uint32_t> artist_albums;
+        int track_x = 0;
+        Rect ring[4];
+        Rect ring_box;
+        int rings = 0;
     };
     struct Item {
         std::string title, sub, value, number, time;
@@ -260,19 +292,21 @@ private:
 
     static constexpr int kPlText2 = kStyT - kStyP0 + 1, kPls = kPlText2 + 1;
     static int pl_of(uint16_t id);
+    static int side_of(uint16_t id) { return id == kStyP1 || id == kStyL1 ? 1 : 0; }
     bool painted(uint16_t id) const { return on() && pl_of(id) >= 0; }
-    bool art_list() const;
-    bool text_list() const;
-    int row_top(int row) const;
-    int rows_shown() const;
-    int list_size() const;
-    bool list_item(int row, Item& out) const;
+    bool art_list(const Side& sd) const;
+    bool text_list(const Side& sd) const;
+    int row_top(const Side& sd, int row) const;
+    int rows_shown(const Side& sd) const;
+    int list_size(const Side& sd) const;
+    bool list_item(const Side& sd, int row, Item& out) const;
     static std::string album_info(const LibAlbum& al);
-    int track_title_x() const;
-    bool header(std::string& word, std::string& count) const;
-    void ring_find();
-    int info_base() const;
+    int track_title_x(const Side& sd) const;
+    bool header(const Side& sd, std::string& word, std::string& count) const;
+    void ring_find(Side& sd);
+    int info_base(const Side& sd) const;
     void bump(Pl& p, Rect r);
+    void land();
     void write_marks();
     std::vector<PageId> drop_from(size_t at);
     uint64_t key_of(Screen s, uint32_t item) const;
@@ -292,16 +326,16 @@ private:
     void np_ops(Frame& f, uint16_t first) const;
     void list_ops(Frame& f, uint16_t first) const;
     void rail_ops(Frame& f, uint16_t first) const;
-    void paint_page(Canvas& c) const;
+    void paint_page(Canvas& c, const Side& sd) const;
     void paint_status(Canvas& c) const;
     void paint_home(Canvas& c) const;
     void paint_hero(Canvas& c) const;
     void hero_text(Canvas& c, int x, int oy, const std::string& title, const std::string& artist,
                    const std::string& third) const;
-    void paint_header(Canvas& c) const;
-    void paint_album(Canvas& c) const;
-    void paint_rows(Canvas& c) const;
-    void paint_name(Canvas& c) const;
+    void paint_header(Canvas& c, const Side& sd) const;
+    void paint_album(Canvas& c, const Side& sd) const;
+    void paint_rows(Canvas& c, const Side& sd) const;
+    void paint_name(Canvas& c, const Side& sd) const;
     void paint_np(Canvas& c) const;
 
     Fonts& fonts_;
@@ -316,17 +350,16 @@ private:
     Card card_;
     Lib found_;
     std::vector<Entry> stack_{Entry{}};
-    std::vector<uint32_t> artist_albums_;
     fx down_x_ = 0, down_y_ = 0;
     bool down_ = false;
     PlayAsk play_ask_;
     Pl pl_[kPls];
-    int p_front_ = 0, l_front_ = 0;
+    Side sides_[2];
+    int front_ = 0;
+    PageMove move_;
+    bool landed_ = false;
+    std::function<bool(uint16_t, uint32_t)> whole_;
     Keys shown_;
-    Rect ring_[4];
-    Rect ring_box_;
-    int rings_ = 0;
-    int track_x_ = 0;
     Buffer art_{0, 0};
     uint32_t art_gen_ = 0;
     DamageLog art_log_;
@@ -352,8 +385,9 @@ struct NoStyle {
     const Now& now() const;
     void art_ready();
     void prepare(int64_t now);
-    void ops(Frame& f, uint16_t first) const;
+    void ops(Frame& f, uint16_t first, int64_t now, bool live) const;
     const FrameSources& src() const;
+    void set_whole(std::function<bool(uint16_t, uint32_t)> w);
     void go(Screen s, uint32_t item);
     uint32_t artist_at(uint32_t row) const;
     Act event(const Event& e);
@@ -371,9 +405,18 @@ struct NoStyle {
     int depth() const;
     int depth_of(PageId id) const;
     Screen page() const;
+    Move top_move() const;
+    bool top_rest() const;
     bool list() const;
     bool due() const;
     void posted();
+    bool page_moving(int64_t now) const;
+    bool settled(int64_t now) const;
+    bool take_landed();
+    const char* motion_term(int64_t now, bool shown) const;
+    int64_t wake_at(int64_t now) const;
+    void screen_off();
+    void cancel_touch();
 };
 
 }

@@ -211,7 +211,7 @@ RowDesc desc(K k, BtRole role)
         return words("accentOff", kind::toggle, true, toggle, toggle_words);
     case K::UiStyle:
         return words("uiStyle", kind::choice, true, {"original", "rail", "flood", "strip", "stripOnBlack"},
-                     {"ORIGINAL", "RAIL", "FLOOD", "STRIP", "STRIP ON BLACK"});
+                     {"ORIGINAL", "RAIL", "FLOOD", "STRIP", "STRIP DARK"});
     case K::ColorScheme:
         return words("colorScheme", kind::choice, true, {"teal", "red"}, {"TEAL", "RED"});
     case K::Background: {

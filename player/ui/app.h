@@ -450,7 +450,7 @@ public:
     {
         if constexpr (board::kStyleUi)
             if (style_on())
-                return style_.tops(id);
+                return style_.tops(id) && style_.top_rest();
         return phase_ == Phase::Page && top() == id;
     }
     bool at_top(PageId id) const
@@ -464,15 +464,22 @@ public:
     {
         if constexpr (board::kStyleUi)
             if (style_on())
-                return false;
+                return style_.tops(id) && style_.top_move() == style::Move::Entering;
         return (phase_ == Phase::HomeExit || (phase_ == Phase::PageExit && !popping_)) && pending_page_ == id;
     }
     bool leaving(PageId id) const
     {
         if constexpr (board::kStyleUi)
             if (style_on())
-                return false;
+                return style_.tops(id) && style_.top_move() == style::Move::Leaving;
         return phase_ == Phase::PageExit && popping_ && top() == id;
+    }
+    bool style_waits(int64_t now) const
+    {
+        if constexpr (board::kStyleUi)
+            if (style_on())
+                return style_.page_moving(now);
+        return false;
     }
     bool above(PageId to, PageId mode) const;
     bool web_open() const { return held(PageId::Web); }
@@ -3695,6 +3702,7 @@ private:
     }
     bool slot_free() const { return over_ == Over::None || (over_ == Over::Keyboard && !over_moving_); }
     bool zune_over() const { return over_ != Over::None || lock_shown_ || kbd_.active(); }
+    bool style_parts_shown() const { return !off_ && !po_ && !zune_over() && !storage_ && !boot_logo_shown(); }
     void keyboard_act(Keyboard::Act a, int64_t now);
     void wifi_act(WifiPage::Act a, int64_t now);
     void open_wifi_info(int64_t now);
@@ -3716,6 +3724,9 @@ private:
     int item_sub_drop(const Item& it) const;
     bool page_settled() const
     {
+        if constexpr (board::kStyleUi)
+            if (style_on())
+                return phase_ == Phase::Home && !pan_moving_ && style_.settled(now_);
         return (phase_ == Phase::Home && !pan_moving_) || phase_ == Phase::Page || phase_ == Phase::Np;
     }
     void qp_dirty();

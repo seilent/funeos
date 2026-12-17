@@ -120,7 +120,7 @@ struct MvLayout {
     fx margin = 0, clear_ms = 0;
     fx part_dy = 0, tall = 0, pop_ms = 0, rows_h = 0;
     uint8_t fill = 0;
-    bool flow = false, ahead = false, share = false, rim = false;
+    bool flow = false, rim = false;
     const MvKey* keys = nullptr;
     uint8_t n_keys = 0, blink = 0, key_up = 0;
     bool kept = false;

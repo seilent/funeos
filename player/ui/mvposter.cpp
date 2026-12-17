@@ -70,9 +70,6 @@ constexpr std::array<MvLayout, 8> poster_layouts()
     big.kana = mv_fr(0.62);
     big.kana_low = mv_fr(0.36);
     big.line_pitch = mv_fr(0.95);
-    big.fill = 26;
-    big.ahead = true;
-    big.share = true;
     big.reveal = 1;
     MvLayout& call = a[kPosterCall] =
         poster_cut(MvForm::Row, {MvPlace::Home, kHalf, kHalf, mv_anchor(kMvMid, kMvMid)}, fx_int(20));

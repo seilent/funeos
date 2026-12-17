@@ -534,6 +534,8 @@ int mv_roof(const MvLook& look, Saver::MvKind kind, bool latin, bool capped, boo
     return (!capped || rows <= rmax) && tall <= band ? band : -1;
 }
 
+int mv_rows_cap(const MvLook& look, const MvLayout& ly) { return look.engine ? ly.lines : tok::mvBigRows >> kFxBits; }
+
 int mv_disc(double rx, double ry, int em, const MvBox& b)
 {
     return std::max(fx_round(fx_mul(b.w, fx_int(em))),
@@ -9743,7 +9745,6 @@ void Saver::mv_deal(MvPlan& p, const Words& w, const std::vector<int32_t>& wide6
             MvLine& o = p.lines[(size_t)b[x]];
             o.part = (uint8_t)x;
             o.parts = (uint8_t)b.size();
-            o.show = ly.ahead ? l.ms : o.ms;
         }
         i = mv_tail(p.lines, b.back()) + 1;
     }
@@ -13305,10 +13306,8 @@ int Saver::mv_tall(const MvLook& look, const MvLine& l, const Words& w, int32_t 
         fl = &mv_layout(look, lay->fallback);
         kind = mv_kind(fl->form);
     }
-    bool latin = !mv_cjk(t), lgc = mv_latin(t), subbed = !mv_sub(w, l).text.empty(),
-         shared = look.engine && fl->share && l.parts > 1;
-    int rows_max = shared ? std::max(1, fl->lines / l.parts) : look.engine ? fl->lines : tok::mvBigRows >> kFxBits,
-        lyric = mv_px(tok::mvLyric, kMvF);
+    bool latin = !mv_cjk(t), lgc = mv_latin(t), subbed = !mv_sub(w, l).text.empty();
+    int rows_max = mv_rows_cap(look, *fl), lyric = mv_px(tok::mvLyric, kMvF);
     fx grow = fl->widen_long && l.hold >= ms(fl->widen_after_ms) ? fl->widen_long : fl->widen;
     int across = kind == MvKind::Small && grow ? (int)((int64_t)width * kOne / (kOne + grow)) : width;
     if (look.engine && kind == MvKind::Big && fl->part[0].place == MvPlace::Edge)
@@ -13331,7 +13330,7 @@ int Saver::mv_tall(const MvLook& look, const MvLine& l, const Words& w, int32_t 
             fx g = list[k].g;
             int p = mv_px(list[k].z, g), sub = subbed ? pitch_of(mv_px(tok::mvSub, g)) : 0,
                 high = fr ? std::min(span_at(g), mv_fit(frame.y1 - frame.y0)) : span_at(g),
-                room = (high - sub) / (shared ? l.parts : 1),
+                room = high - sub,
                 band = look.engine ? room : fx_round(fx_mul(tok::mvBigBand, fx_int(kMvFitH))) - sub,
                 rp = pitch_of(p) + (l.ruby >= 0 ? pitch_of(ruby_px(p, g)) : 0);
             if (look.engine && fl->rows_h)
@@ -14373,7 +14372,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                 if (!os.empty() && look.engine)
                     mv_rows(ss, os, wide, ou, true);
                 int sub = os.empty() ? 0 : std::min(2, std::max(1, (int)ou.size())) * sp,
-                    room = (span - sub) / (look.engine && ly.share && l.parts > 1 ? l.parts : 1),
+                    room = span - sub,
                     band = look.engine ? room : fx_round(fx_mul(tok::mvBigBand, fx_int(kMvFitH))) - sub,
                     rp = (look.engine && ly.line_pitch ? fx_round(fx_mul(ly.line_pitch, fx_int(p))) : pitch_of(p)) +
                          (o.ruby >= 0 ? pitch_of(ruby_px(p, zf)) : 0);
@@ -14766,12 +14765,9 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     int room = span - (sub.empty() ? 0 : std::max<int>(1, (int)under.size()) * sp);
     if (boxed)
         room -= std::max(0, span - mv_fit(frame.y1 - frame.y0));
-    bool shared = look.engine && lay->share && l.parts > 1;
-    if (shared)
-        room /= l.parts;
     bool held = vert, cut = false;
     int band = look.engine ? room : fx_round(fx_mul(tok::mvBigBand, fx_int(kMvFitH))) - (span - room), roof = room;
-    int rows_max = shared ? std::max(1, lay->lines / l.parts) : look.engine ? lay->lines : tok::mvBigRows >> kFxBits;
+    int rows_max = mv_rows_cap(look, *lay);
     if (look.engine && lay->kana_low) {
         int phrases = 1;
         bool gap = false;
@@ -15864,9 +15860,6 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                 y = std::max(y, up.y1 + fx_round(fx_mul(lay->step_y, fx_int(ey))) - pitch - ink.y0);
             if (Rect up = own && k > 0 && lay->flow && lay->step_x < 0 ? part_ink(l.part - 1) : Rect{}; !up.empty())
                 x = std::min(x, up.x0 + fx_round(fx_mul(lay->step_x, fx_int(em))) + em - ink.x1);
-            if (Rect up = own && k > 0 && lay->share ? part_ink(l.part - 1) : Rect{}; lay->share && n > 1)
-                y = std::max(kPortraitH / 2 + (2 * k - n) * (ink.y1 - ink.y0) / 2 - ink.y0,
-                             !up.empty() ? up.y1 - ink.y0 : m - ink.y0);
             return std::pair<int, int>{x, y};
         };
         if (side <= 0)

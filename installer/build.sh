@@ -483,8 +483,8 @@ linux_build() {
     needed=$(readelf -d "$bin" 2> /dev/null | grep -c NEEDED || true)
     echo "installer: linux $bin $size bytes, $needed NEEDED, $(file -b "$bin")"
     ((needed == 0)) || { echo "installer: $bin has NEEDED entries" >&2; return 1; }
-    ((size < 3880 * 1024)) || {
-        echo "installer: $bin is $size bytes, want under 3880 KiB (3955640 bytes with the restore player list," \
+    ((size < 4068 * 1024)) || {
+        echo "installer: $bin is $size bytes, want under 4068 KiB (4148152 bytes with the m500 flow," \
             "17480 of margin)" >&2
         return 1
     }

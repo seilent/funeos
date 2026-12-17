@@ -55,6 +55,12 @@ case $board in
         lun=$k/functions/mass_storage.0/lun.0/file
         bl=$r/sys/class/backlight/backlight/brightness blv=50
         ;;
+    m500)
+        fam=m500 k=$r/sys/kernel/config/usb_gadget/m500 chost=4784000.sdhci sd=$r/mnt/sd_0
+        inq=$k/functions/mass_storage.0/lun.0/inquiry_string
+        lun=$k/functions/mass_storage.0/lun.0/file
+        bl=$r/sys/class/backlight/panel0-backlight/brightness blv=128
+        ;;
     a30 | a40 | a50)
         fam=mt8590 lun=$g/f_mass_storage/lun/file as=$r/usr/libexec/funeos-adb
         case $board in a30) bcd=0102 ;; a40) bcd=0105 ;; a50) bcd=0104 ;; esac
@@ -81,7 +87,7 @@ rnames="$board.upt update.upt"
 [ $fam = x1600 ] || asd=$r/mnt/sd_0
 . "$r/usr/libexec/funeos-bounded.sh"
 build=
-if [ $fam = x1600 ] || [ $fam = a105 ] || [ $fam = dx160 ] || [ $fam = mt8590 ] || [ $fam = ap80 ]; then
+if [ $fam = x1600 ] || [ $fam = a105 ] || [ $fam = dx160 ] || [ $fam = mt8590 ] || [ $fam = ap80 ] || [ $fam = m500 ]; then
     if [ $fam = x1600 ] || [ $fam = a105 ] || [ $fam = mt8590 ] || [ $fam = ap80 ]; then
         read -r build 2> /dev/null < "$r/etc/funeos/build"
     fi
@@ -1637,7 +1643,7 @@ fix_words() {
         echo "then hold volume up at power on"
         return 0
     fi
-    if [ $fam = dx160 ]; then
+    if [ $fam = dx160 ] || [ $fam = m500 ]; then
         echo "reinstall from a computer"
     elif [ $fam = a105 ]; then
         echo "hold volume down at power on"
@@ -1845,8 +1851,8 @@ crashnet() {
         w="$w, c $c"
     fi
     [ $fam = a105 ] && to_rec "$w" "$l" "$q"
-    if [ $fam = dx160 ]; then
-        say "$w, dx160, no recovery"
+    if [ $fam = dx160 ] || [ $fam = m500 ]; then
+        say "$w, $fam, no recovery"
         crash_dead "$q" "$l"
     fi
     if [ $fam = mt8590 ]; then
@@ -1889,6 +1895,9 @@ crash_dead() {
     if [ $fam = x1600 ]; then
         card force
         kept_k "$sd"
+        dead_logs && lm="logs in funeos-logs on the card"
+    fi
+    if [ $fam = m500 ]; then
         dead_logs && lm="logs in funeos-logs on the card"
     fi
     { read -r a; read -r b; read -r c; } << EOF
@@ -4042,7 +4051,8 @@ launch() {
             say "fatcheck.vol partial lines not reopened, retried at the next start"
         fi
     fi
-    if { [ $fam = x1600 ] || [ $fam = dx160 ]; } && [ $first = 1 ] && [ "$(num "$runs")" != 0 ] && ! crash_sign; then
+    if { [ $fam = x1600 ] || [ $fam = dx160 ] || [ $fam = m500 ]; } && [ $first = 1 ] &&
+        [ "$(num "$runs")" != 0 ] && ! crash_sign; then
         say "n $(num "$runs") from the last boot, no crash sign, n 0"
         put_n 0
     fi
@@ -4083,7 +4093,7 @@ launch() {
             rpass
             continue
         fi
-        if [ $n -ge 3 ] && { [ $fam = x1600 ] || [ $fam = dx160 ]; }; then
+        if [ $n -ge 3 ] && { [ $fam = x1600 ] || [ $fam = dx160 ] || [ $fam = m500 ]; }; then
             crashnet $n
             n=$(num "$runs")
         elif [ $fam = a105 ] && { [ $n -ge 3 ] || { [ $c -ge 3 ] && [ ! -e "$t/funeos.refilled" ]; }; }; then

@@ -55,7 +55,7 @@ trait kKeyVolUp 115
 trait kKeyVolDown 114
 trait kKeyMap Icons
 trait kNextKeyAbove 0
-trait kKeySpans {}
+trait kKeySpans {{115,116,174},{114,174,232},{165,495,632},{164,637,771},{163,776,911}}
 trait kPrevNextVol 0
 trait kCwLouder 0
 trait kAdcHoldMs 500
@@ -128,9 +128,9 @@ trait kQwerty 1
 trait kBackgroundRow 1
 trait kRtGrant 0
 trait kBootLogo 0
-trait kStyleUi 0
-trait kStyleListed 0
-trait kStyleTail 0
+trait kStyleUi 1
+trait kStyleListed 1
+trait kStyleTail 1
 trait kStyleScheme Teal
 trait kRescue 0
 trait kRescueKey -1
@@ -343,4 +343,4 @@ pred rescue 0
 pred screenoffidle 0
 pred setup 0
 pred spans 0
-pred styleui 0
+pred styleui 1

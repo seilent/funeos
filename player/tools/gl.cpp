@@ -427,10 +427,18 @@ struct Buf {
     uint32_t w = 0, h = 0, fourcc = 0;
     void* img = nullptr;
     GLuint tex = 0, fbo = 0, own = 0, own_fbo = 0;
-    GLint filter = GL_NEAREST;
+    GLint filter = GL_NEAREST, own_filter = GL_NEAREST;
+    bool owned = false;
 };
 
 struct Span : gp::Span {
+};
+
+struct OwnSum {
+    double at = -1;
+    uint32_t frames = 0, rebinds = 0, copied = 0, lines = 0;
+    uint64_t bytes = 0;
+    std::map<uint32_t, uint32_t> ids;
 };
 
 struct Gpu {
@@ -439,13 +447,14 @@ struct Gpu {
     EGLDisplay dpy = nullptr;
     EGLContext ctx = nullptr;
     Prog fill, tex, expo, strip, cover, ground, box, scrim, mix, mixn[3];
-    bool strip_on = true, snap_on = true, own_tex = false, no_clear = false, slot_read = false;
-    int draw_time = 0, timed = 0, frame_time = 0, frame_lines = 0, tail_lines = 0;
+    bool strip_on = true, snap_on = true, own_log = false, no_clear = false, slot_read = false;
+    int draw_time = 0, timed = 0, frame_time = 0, frame_lines = 0, tail_lines = 0, own_lines = 0, own_imports = 0;
     GLint max_tex = 0;
     std::vector<double> draw_us;
     Buf mixh;
     float lin_off = fd::kGlLinOff, tie = 0, vw = 0, vh = 0;
     std::map<uint32_t, Buf> bufs;
+    OwnSum sum;
     GLuint prog = 0, unit_tex[kUnits] = {};
     int blend_on = -1, unit = -1, group = -1;
     fd::GlRect scissor{-1, -1, -1, -1};
@@ -608,13 +617,14 @@ void bind_unit(Gpu& g, int unit, Buf& b, GLint filter, bool own = true)
         g.unit = unit;
         g.gl.ActiveTexture(GL_TEXTURE0 + unit);
     }
-    GLuint tx = own && g.own_tex && b.own ? b.own : b.tex;
+    bool o = own && b.owned;
+    GLuint tx = o ? b.own : b.tex;
     if (g.unit_tex[unit] != tx) {
         g.unit_tex[unit] = tx;
         g.gl.BindTexture(GL_TEXTURE_2D, tx);
     }
-    if (b.filter != filter) {
-        b.filter = filter;
+    if (GLint& f = o ? b.own_filter : b.filter; f != filter) {
+        f = filter;
         g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
         g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
     }
@@ -674,19 +684,27 @@ bool aligned(const float* m)
 void own_copy(Gpu& g, Buf& b)
 {
     if (!b.own) {
+        if (g.unit != 0) {
+            g.unit = 0;
+            g.gl.ActiveTexture(GL_TEXTURE0);
+        }
         g.gl.GenTextures(1, &b.own);
         g.gl.BindTexture(GL_TEXTURE_2D, b.own);
-        g.unit_tex[g.unit] = b.own;
-        g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, b.filter);
-        g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, b.filter);
+        g.unit_tex[0] = b.own;
+        g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, b.own_filter);
+        g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, b.own_filter);
         g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        for (int i = 0; i < 8 && g.gl.GetError() != GL_NO_ERROR; i++) {}
         g.gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, (GLsizei)b.w, (GLsizei)b.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        if (GLenum e = g.gl.GetError(); e != GL_NO_ERROR)
+            say("own copy: texture %u for a %ux%u layer failed gl 0x%x, the layer draws from it", b.own, b.w, b.h, e);
         g.gl.GenFramebuffers(1, &b.own_fbo);
         g.gl.BindFramebuffer(GL_FRAMEBUFFER, b.own_fbo);
         g.gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, b.own, 0);
         if (g.gl.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-            say_bulk("own texture probe: fbo incomplete for a %ux%u layer", b.w, b.h);
+            say("own copy: fbo %u for a %ux%u layer incomplete, the layer draws from its copy as is", b.own_fbo, b.w,
+                b.h);
     }
     g.gl.BindFramebuffer(GL_FRAMEBUFFER, b.own_fbo);
     g.gl.Viewport(0, 0, (GLsizei)b.w, (GLsizei)b.h);
@@ -937,6 +955,31 @@ void draw_times_say(Gpu& g, const fd::GlFrameCmd& c)
 }
 
 constexpr int kFrameLines = 256;
+constexpr uint32_t kSumLines = 4096;
+
+void own_sum(Gpu& g, uint32_t seq)
+{
+    OwnSum& s = g.sum;
+    double now = mono_us();
+    s.frames++;
+    if (s.at < 0)
+        s.at = now;
+    if (now - s.at < 1000000)
+        return;
+    std::vector<std::pair<uint32_t, uint32_t>> top(s.ids.begin(), s.ids.end());
+    std::sort(top.begin(), top.end(), [](const auto& a, const auto& b) {
+        return a.second != b.second ? a.second > b.second : a.first < b.first;
+    });
+    std::string ids;
+    for (size_t i = 0; i < top.size() && i < 8; i++)
+        ids += " " + std::to_string(top[i].first) + ":" + std::to_string(top[i].second);
+    say("own sum seq %u frames %u rebinds %u copied %u kB %llu ids%s", seq, s.frames, s.rebinds, s.copied,
+        (unsigned long long)(s.bytes / 1024), ids.c_str());
+    uint32_t lines = s.lines + 1;
+    s = OwnSum{};
+    s.at = now;
+    s.lines = lines;
+}
 
 void frame_say(Gpu& g, uint32_t seq, double recv, double issued, double end)
 {
@@ -1188,10 +1231,12 @@ void up(Gpu& g)
         say("FUNEOS_GL_FRAMETIME %d, a frame from receive to DONE of %d ms or more logs its times in us, at most %d "
             "frames", g.frame_time, g.frame_time, kFrameLines);
     }
-    g.own_tex = getenv("FUNEOS_GL_OWNTEX") != nullptr;
+    g.own_log = fd::board::kGlOwnCopy && getenv("FUNEOS_GL_OWNLOG") != nullptr;
     g.no_clear = getenv("FUNEOS_GL_NOCLEAR") != nullptr;
-    if (g.own_tex)
-        say("FUNEOS_GL_OWNTEX set, layers are sampled from a GPU owned copy made at each rebind");
+    if (g.own_log)
+        say("FUNEOS_GL_OWNLOG set: own rebind lines, each frame's rebind set, and own copy lines, each import, at "
+            "most %d of each; own sum lines, a window of 1 s or more each, at most %u",
+            kFrameLines, kSumLines);
     if (g.no_clear)
         say("FUNEOS_GL_NOCLEAR set, frames draw without the ground clear");
     g.strip_on = !getenv("FUNEOS_GL_STRIPCLAMP");
@@ -1355,6 +1400,12 @@ void on_import(Gpu& g, const gp::Import& m, int fd)
             g.egl.GetError());
         gl_drop(g, b);
     } else {
+        if (fd::board::kGlOwnCopy && !kUp && b.role == gp::Role::Layer) {
+            b.owned = true;
+            own_copy(g, b);
+            if (g.own_log && g.own_imports < kFrameLines && ++g.own_imports)
+                say("own copy id %u %ux%u texture %u fbo %u", m.id, b.w, b.h, b.own, b.own_fbo);
+        }
         g.bufs[m.id] = b;
     }
     gp::Ack a;
@@ -1399,7 +1450,7 @@ using WaitSignal = int (*)(void*, void*, uint32_t);
         poll(nullptr, 0, -1);
 }
 
-void gl_rebind(Gpu& g, Buf& b, const Span* s, int n)
+void gl_rebind(Gpu& g, Buf& b, const Span* s, int n, bool dirty = false)
 {
     if constexpr (kUp) {
         if (!b.img)
@@ -1425,7 +1476,7 @@ void gl_rebind(Gpu& g, Buf& b, const Span* s, int n)
     }
     bind_unit(g, 0, b, b.filter, false);
     g.gl.EGLImageTargetTexture2DOES(GL_TEXTURE_2D, b.img);
-    if (g.own_tex && b.role == gp::Role::Layer)
+    if (b.owned && dirty)
         own_copy(g, b);
 }
 
@@ -1663,13 +1714,35 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
     if ((c.flags & fd::kGlCmdSlotRead) &&
         (!g.slot_read || (int64_t)(c.damage.x1 - c.damage.x0) * (c.damage.y1 - c.damage.y0) > (int64_t)kPx))
         bad("slot read", f.type, (ssize_t)n);
-    std::set<uint32_t> fresh;
+    std::set<uint32_t> fresh, dirty;
     gp::rebinds(c, [&](uint32_t id) { fresh.insert(id); });
+    for (uint32_t i = 0; i < c.count && i < fd::kGlMaxDraws; i++)
+        for (int k = 0; k < fd::gl_srcs(c.draws[i].op); k++)
+            if (c.draws[i].dirty >> k & 1)
+                dirty.insert(c.draws[i].src[k]);
     if constexpr (kUp)
         upload(g, (const unsigned char*)&f + gp::frame_bytes(f.cmd.count));
-    else
-        for (uint32_t id : fresh)
-            gl_rebind(g, g.bufs[id], nullptr, 0);
+    else {
+        bool sum = g.own_log && g.sum.lines < kSumLines;
+        for (uint32_t id : fresh) {
+            Buf& b = g.bufs[id];
+            bool d = dirty.count(id) != 0;
+            gl_rebind(g, b, nullptr, 0, d);
+            if (g.own_log && g.own_lines < kFrameLines && ++g.own_lines)
+                say("own rebind seq %u id %u %s %s", f.seq, id, d ? "dirty" : "first",
+                    b.owned && d ? "copied" : "kept");
+            if (sum) {
+                g.sum.rebinds++;
+                if (b.owned && d) {
+                    g.sum.copied++;
+                    g.sum.bytes += (uint64_t)b.w * b.h * 4;
+                    g.sum.ids[id]++;
+                }
+            }
+        }
+        if (sum)
+            own_sum(g, f.seq);
+    }
     const Buf& t = g.bufs[c.target];
     double at = 0;
     if (g.draw_time) {

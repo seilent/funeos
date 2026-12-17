@@ -14179,9 +14179,9 @@ void gl_env(const std::string& dev, std::vector<std::string>& env)
                         "writable\n");
         return;
     }
-    const std::string dt = "FUNEOS_GL_DRAWTIME=", ft = "FUNEOS_GL_FRAMETIME=", own = "FUNEOS_GL_OWNTEX=1";
+    const std::string dt = "FUNEOS_GL_DRAWTIME=", ft = "FUNEOS_GL_FRAMETIME=", olog = "FUNEOS_GL_OWNLOG=1";
     std::string text(b, (size_t)n);
-    bool draw_on = false, frame_on = false, own_on = false;
+    bool draw_on = false, frame_on = false, olog_on = false;
     int ignored = 0;
     for (size_t at = 0; at < text.size();) {
         size_t end = text.find('\n', at);
@@ -14200,18 +14200,18 @@ void gl_env(const std::string& dev, std::vector<std::string>& env)
         } else if (!frame_on && log_on && key == ft && ms >= 1 && ms <= 1000) {
             env.push_back(ft + std::to_string(ms));
             frame_on = true;
-        } else if (!own_on && line == own) {
-            env.push_back(own);
-            own_on = true;
+        } else if (!olog_on && log_on && line == olog) {
+            env.push_back(olog);
+            olog_on = true;
         } else {
             ignored++;
         }
     }
     if (ignored)
         fprintf(stderr,
-                "funeos: dev/glenv ignored %d lines, it takes FUNEOS_GL_DRAWTIME=1 to 1000, FUNEOS_GL_FRAMETIME=1 to "
-                "1000 with dev/log and %s\n",
-                ignored, own.c_str());
+                "funeos: dev/glenv ignored %d lines, it takes FUNEOS_GL_DRAWTIME=1 to 1000, and with dev/log "
+                "FUNEOS_GL_FRAMETIME=1 to 1000 and %s\n",
+                ignored, olog.c_str());
 }
 #endif
 

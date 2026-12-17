@@ -602,7 +602,7 @@ void warp_part(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, u
         return;
     a = std::min(a, 256);
     size_t stride = src.stride, ds = dst.stride, r0 = (size_t)(part.y0 - oy);
-    const ColSpan* ink = runs && mask ? runs->ink : nullptr;
+    const ColSpan* ink = !runs ? nullptr : mask ? runs->ink : runs->keys;
     const ColSpan* spans = runs && mask && runs->nspan ? runs->spans : nullptr;
     const ColSpan* skip = runs && runs->rest ? runs->skip : nullptr;
     const ColSpan* solid = runs && mask && !skip && runs->sol ? runs->solid : nullptr;

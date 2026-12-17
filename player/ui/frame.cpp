@@ -593,7 +593,7 @@ MapsForms maps_forms(FrameScratch& sc, const LayerRef& l, uint32_t ground)
 }
 
 bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc, const Band* band,
-               const ColSpan* skip, uint32_t ground)
+               const ColSpan* skip, uint32_t ground, bool bare)
 {
     const Xform& xf = q.xf;
     if (xf.swivel)
@@ -650,12 +650,14 @@ bool part_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c, FrameScratch& sc,
         runs.zero_pairs = sc.zero_pairs;
         runs.under = l.under;
         runs.mix = l.mix;
-        const InkCols* ink = masked ? ink_cols_of(sc, l, s.y0 - l.oy, s.y1 - l.oy) : nullptr;
+        const InkCols* ink = masked ? ink_cols_of(sc, l, s.y0 - l.oy, s.y1 - l.oy)
+                             : bare ? ink_cols_of(sc, l)
+                                    : nullptr;
         const InkCols::Band* b = ink ? ink->band(s.y0 - l.oy, s.y1 - l.oy) : nullptr;
         bool owed = b && b->owed;
         if (owed)
             b = nullptr;
-        runs.ink = b ? b->ink.data() : nullptr;
+        (masked ? runs.ink : runs.keys) = b ? b->ink.data() : nullptr;
         if (b && !b->nspan.empty()) {
             runs.spans = b->spans.data();
             runs.nspan = b->nspan.data();
@@ -763,7 +765,7 @@ bool mix_quad(const Op& q, const LayerRef& l)
 template <class S, class Fn> void rect_rows(const S& s, Rect r, Fn fn);
 
 bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t, Rect clip, FrameScratch& sc,
-              const Band* band = nullptr, const ColSpan* skip = nullptr)
+              const Band* band = nullptr, const ColSpan* skip = nullptr, bool bare = false)
 {
     if (t.m && (l.fmt != LayerFmt::Mip || q.xf.hom || q.part))
         return false;
@@ -779,7 +781,7 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
 #ifdef FD_RESCUE
         && cut_path(q)
 #endif
-        && part_quad(q, l, t, c, sc, band, skip, f.ground))
+        && part_quad(q, l, t, c, sc, band, skip, f.ground, bare))
         return true;
     if (toned(q) && !mix_quad(q, l))
         return false;
@@ -1005,6 +1007,22 @@ const ColSpan* cover_of(const Frame& f, int i, const Op& q, const LayerRef& l, c
     return any ? sc.skip.data() : nullptr;
 }
 
+bool bare_under(const Frame& f, int first, int i, const LayerRef& l)
+{
+    const Op& q = f.ops[i];
+    if (!q.part || l.fmt != LayerFmt::Opaque || l.mask || l.secret || l.mix < 256 ||
+        LiveF::pack(l.key) != LiveF::pack(f.ground))
+        return false;
+    Rect have{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h}, s = q.src.intersect(have);
+    for (int j = first; j < i; j++) {
+        const Op& o = f.ops[j];
+        if (o.kind != OpKind::Quad || !o.part || o.layer != q.layer || o.sample != q.sample || o.xf != q.xf ||
+            !o.src.intersect(have).intersect(s).empty())
+            return false;
+    }
+    return true;
+}
+
 Surface surface_of(Pix* px, int w, int h)
 {
     Surface s;
@@ -1046,7 +1064,7 @@ struct PanPair {
 
 struct Plan {
     bool on = false, ground = true, cover = false, cols = false, fuse = false, under = false, own = false,
-         strips = false, fold = false, bound = false, page = false, painted = false;
+         strips = false, fold = false, bound = false, page = false, painted = false, bare = false;
     int lead = 0, l0 = -1, l1 = -1, b0 = -1, b1 = -1, k0 = -1, k1 = -1, ox0 = 0, ox1 = 0, m0 = -1, m1 = -1;
     int q0 = -1, q1 = -1, nw = 0, w[kGroundLanes] = {}, wy0[kGroundLanes] = {}, wy1[kGroundLanes] = {};
     LayerRef ll, bl, ql[2], wl[kGroundLanes];
@@ -3133,7 +3151,8 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
 #endif
                                       ? cover_of(f, i, q, lr, t, src, sc)
                                       : nullptr;
-            if (run_quad(f, i == first, q, lr, t, oc, sc, nullptr, skip))
+            bool bare = pl && pl->bare && bare_under(f, first, i, lr);
+            if (run_quad(f, i == first, q, lr, t, oc, sc, nullptr, skip, bare))
                 continue;
             ok = false;
             if (lr.fmt != LayerFmt::Mip)
@@ -3203,8 +3222,7 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
     }
 }
 
-void ground_rows(const Frame& f, Canvas& c, const FrameSources& src, const Plan& pl, FrameScratch& sc, int first,
-                 bool inked)
+void ground_rows(const Frame& f, Canvas& c, const FrameSources& src, Plan& pl, FrameScratch& sc, int first, bool inked)
 {
     if (!pl.ground)
         return;
@@ -3222,6 +3240,7 @@ void ground_rows(const Frame& f, Canvas& c, const FrameSources& src, const Plan&
                 strips[n++] = i;
         }
     }
+    pl.bare = !n && !pl.cover && !pl.fuse && !pl.own && !pl.cols && !pl.fold;
     auto covered = [&](int y) {
         for (int k = 0; k < n; k++) {
             const Op& o = f.ops[strips[k]];
@@ -3962,6 +3981,30 @@ void ink_band(InkCols::Band& b, const uint8_t* mask, int stride, int w, bool spa
     }
 }
 
+void key_band(InkCols::Band& b, const Surface& s, Pix key)
+{
+    b.ink.assign((size_t)s.w, ColSpan{});
+    for (int y = b.y0; y < b.y1; y++) {
+        const Pix* r = s.px + (size_t)y * s.stride;
+        for (int x = 0; x < s.w; x++) {
+            if (r[x] == key)
+                continue;
+            ColSpan& e = b.ink[(size_t)x];
+            if (e.y0 >= e.y1)
+                e.y0 = (int16_t)y;
+            e.y1 = (int16_t)(y + 1);
+        }
+    }
+}
+
+void cols_band(const InkCols& t, InkCols::Band& b, const LayerRef& l, std::vector<int16_t>& open)
+{
+    if (t.mask)
+        ink_band(b, l.mask, l.s.stride, l.s.w, t.spans, t.runs, t.solid_rows, open);
+    else
+        key_band(b, l.s, (Pix)t.key);
+}
+
 const InkCols* ink_cols_in(FrameScratch& sc, std::unique_ptr<InkCols>& slot, const LayerRef& l, int y0, int y1)
 {
     if (!slot || !slot->matches(l, l.gen))
@@ -3970,7 +4013,7 @@ const InkCols* ink_cols_in(FrameScratch& sc, std::unique_ptr<InkCols>& slot, con
     std::vector<int16_t> open;
     for (InkCols::Band& b : t.bands)
         if (y0 < y1 && sc.ink_frame != sc.frames && b.owed && b.y0 == y0 && b.y1 == y1) {
-            ink_band(b, l.mask, l.s.stride, l.s.w, t.spans, t.runs, t.solid_rows, open);
+            cols_band(t, b, l, open);
             b.owed = false;
             sc.ink_builds++;
             sc.ink_frame = sc.frames;
@@ -3984,7 +4027,7 @@ const InkCols* ink_cols_in(FrameScratch& sc, std::unique_ptr<InkCols>& slot, con
                 continue;
             fresh.y0 = b.y0;
             fresh.y1 = b.y1;
-            ink_band(fresh, l.mask, l.s.stride, l.s.w, t.spans, t.runs, t.solid_rows, open);
+            cols_band(t, fresh, l, open);
             sc.checked_rows += (uint32_t)(b.y1 - b.y0);
             if (fresh.ink == b.ink && fresh.solid == b.solid && fresh.spans == b.spans && fresh.nspan == b.nspan &&
                 fresh.runs == b.runs && fresh.nrun == b.nrun && fresh.full == b.full)
@@ -4006,7 +4049,7 @@ const InkCols* ink_cols_in(FrameScratch& sc, std::unique_ptr<InkCols>& slot, con
 
 const InkCols* ink_cols_of(FrameScratch& sc, const LayerRef& l, int y0, int y1)
 {
-    if (!sc.extents || !l.gen || !l.s.px || !l.mask)
+    if (!sc.extents || !l.gen || !l.s.px || (!l.mask && l.fmt != LayerFmt::Opaque))
         return nullptr;
     if (const InkCols* t = ink_cols_in(sc, sc.ink_cols, l, y0, y1))
         return t;
@@ -4021,7 +4064,7 @@ int ink_cols_land(FrameScratch& sc, const LayerRef& l, uint32_t was, const Rect*
 int ink_cols_land(FrameScratch& sc, std::unique_ptr<InkCols>& slot, const LayerRef& l, uint32_t was, const Rect* bands,
                   int n, int y0, int y1)
 {
-    if (!sc.extents || !l.gen || !l.s.px || !l.mask)
+    if (!sc.extents || !l.gen || !l.s.px || (!l.mask && l.fmt != LayerFmt::Opaque))
         return 0;
     std::vector<Rect> rows;
     Rect have{0, 0, l.s.w, l.s.h};
@@ -4079,7 +4122,7 @@ int ink_cols_fill(FrameScratch& sc, std::unique_ptr<InkCols>& slot, const LayerR
     for (InkCols::Band& b : slot->bands) {
         if (!b.owed)
             continue;
-        ink_band(b, l.mask, l.s.stride, l.s.w, slot->spans, slot->runs, slot->solid_rows, open);
+        cols_band(*slot, b, l, open);
         b.owed = false;
         sc.ink_builds++;
         n++;

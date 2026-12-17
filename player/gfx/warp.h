@@ -63,6 +63,7 @@ struct PartRows {
 
 struct PartRuns {
     const ColSpan* ink = nullptr;
+    const ColSpan* keys = nullptr;
     const ColSpan* spans = nullptr;
     const uint8_t* nspan = nullptr;
     const ColSpan* solid = nullptr;

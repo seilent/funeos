@@ -43560,7 +43560,10 @@ void App::np_ahead()
         return;
 #endif
     if (move_.kind() == MoveKind::T8) {
-        np_home_ahead();
+        if (m.to_home)
+            np_home_ahead();
+        else
+            np_page_ahead();
         return;
     }
     uint16_t arrive = pane_id(true);
@@ -43621,6 +43624,23 @@ void App::np_home_ahead()
     prof::Scope pt(prof::MoveTable);
     for (const Rect& b : bands) {
         ink_cols_of(sc, r, b.y0, b.y1);
+        if (sc.ink_frame == sc.frames)
+            return;
+    }
+}
+
+void App::np_page_ahead()
+{
+    const MoveCtx& m = mv_;
+    LayerRef r;
+    if (m.np_bands.empty() || !move_src_.layer(pane_id(true), r) || r.secret)
+        return;
+    FrameScratch& sc = backend_.scratch();
+    if (!sc.ink_cols || !sc.ink_cols->matches(r, r.gen))
+        ink_cols_land(sc, r, 0, m.np_bands.data(), (int)m.np_bands.size(), 0, kPortraitH);
+    prof::Scope pt(prof::MoveTable);
+    for (const Rect& b : m.np_bands) {
+        ink_cols_of(sc, r, b.y0 - r.oy, b.y1 - r.oy);
         if (sc.ink_frame == sc.frames)
             return;
     }

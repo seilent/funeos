@@ -3449,6 +3449,7 @@ private:
     LayerRef np_buf_ref(int i);
     void np_ahead();
     void np_home_ahead();
+    void np_page_ahead();
     void turn_chrome();
     void turn_slice(int64_t at, bool all);
     void turn_home(int64_t at, Rect band);

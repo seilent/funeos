@@ -61,6 +61,8 @@ $B mkdir -p /dev/pts /dev/usb-ffs/adb /dev/block/by-name /dev/input /dev/dri /de
 $B mount -t devpts devpts /dev/pts
 $B mount -t configfs none /sys/kernel/config
 $B mount -t pstore pstore /sys/fs/pstore
+$B mkdir -p /tmp
+$B mount -t tmpfs tmpfs /tmp
 $B --install -s /bin
 $B ln -s $B /system/bin/sh
 $B ln -s $B /bin/busybox
@@ -177,8 +179,9 @@ if [ $ADB = 1 ] && [ -n "$UDC" ]; then
   log "bound $UDC"
 fi
 if [ $RS = 1 ]; then
-  $B mkdir -p $UD/rootfs/dev $UD/rootfs/proc $UD/rootfs/sys $UD/rootfs/data/funeos
+  $B mkdir -p $UD/rootfs/dev $UD/rootfs/proc $UD/rootfs/sys $UD/rootfs/tmp $UD/rootfs/data/funeos
   $B mount --bind /dev $UD/rootfs/dev
+  $B mount --bind /tmp $UD/rootfs/tmp
   $B mount --bind /proc $UD/rootfs/proc
   $B mount --bind /sys $UD/rootfs/sys
   $B mount --bind $UD/funeos $UD/rootfs/data/funeos

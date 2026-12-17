@@ -27,6 +27,7 @@ constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Ju
                                        "OvPage",   "StyleRest", "StyleMove", "Read", "JumpAhead", "Nav"};
 static_assert(std::size(kWarmByName) == (size_t)WarmBy::Nav + 1, "a log name for every warm set tag");
 constexpr const char* kRestGates[] = {"none", "run", "press", "down", "wait"};
+constexpr const char* kDrawNames[] = {"pinned", "whole", "stand", "stale", "hold"};
 
 void class_census(int cls, const std::vector<int>& of, const std::vector<int>& owner)
 {
@@ -2399,9 +2400,23 @@ bool GlBackend::painted_source(int key, const Op& o, GlSrc& s) const
     if (key >= (int)paint_.size() || (!by_id && !paint_[(size_t)key].known))
         return false;
     const PaintRec& r = paint_[(size_t)key];
+    auto said = [&](const char* how) {
+        if (!by_id || !log_info_on())
+            return;
+        uint16_t l = layer_of(key);
+        if (l < kQpPage0 || l >= kQpPage0 + kQpPageIds)
+            return;
+        QpSaid& q = qp_said_[l - kQpPage0];
+        if (q.ver == o.version && q.stand == o.stand && q.newest == r.e.version && q.how == how)
+            return;
+        q = {o.version, o.stand, r.e.version, how};
+        log_info("funeos: gl qp page %d layer %u ver %u newest %u stand %u: %s\n", (int)r.e.gen - 1, (unsigned)l,
+                 o.version, r.e.version, o.stand, how);
+    };
     if (!r.known) {
         s = GlSrc{(uint32_t)key};
         s.hold = true;
+        said("unknown");
         return true;
     }
     const HoldRec* h = hold_of(key, o.version);
@@ -2411,6 +2426,8 @@ bool GlBackend::painted_source(int key, const Op& o, GlSrc& s) const
               e.fmt == PaintedFmt::Cover ? GlFmt::Cover : GlFmt::Premul};
     uint32_t id = gpu_painted_id(key, e.gen);
     Draw d = draw_of(key, o.version, o.stand);
+    static_assert(std::size(kDrawNames) == (size_t)Draw::Hold + 1, "a log name for every draw kind");
+    said(kDrawNames[(int)d]);
     bool via_pin = d == Draw::Pinned;
     if (via_pin) {
         s.slot |= kGpuHeldSrc;
@@ -3049,6 +3066,22 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
             return;
         if (done < 0)
             grow(key, id, e.version, e.stamp_move);
+        if (done < 0 && log_info_on() && key >= kGpuIdKey0 && !piece && !master && table_.bufs(key) == 1 &&
+            r.nogrow_ver != e.version) {
+            uint32_t was_id = 0, was_ver = 0;
+            int stride = 0;
+            bool whole = false, had = table_.now(key, &stride, false, nullptr, &was_ver, &was_id, &whole) && whole,
+                 kept = keep(key), sets = in_sets(layer);
+            const char* why = !had                                ? "no whole copy"
+                              : was_id != id                      ? "slot holds another page"
+                              : !(kept || (e.stamp_move && sets)) ? "key not kept"
+                              : r.nogrow == pool_gen_ + 1         ? "pool claim refused"
+                                                                  : "grow refused";
+            r.nogrow_ver = e.version;
+            log_info("funeos: gl nogrow key %d page %d layer %u ver %u over %u gen %u: %s, kept %d stamp %d sets %d\n",
+                     key, (int)e.gen - 1, (unsigned)layer, e.version, had ? was_ver : 0u, had ? was_id >> 16 : 0u,
+                     why, (int)kept, (int)e.stamp_move, (int)sets);
+        }
         if (!takes(key, id, e.version, piece ? done >= 0 : done > 0))
             return;
         int64_t t0 = prof::mono_ns(), t1 = t0;

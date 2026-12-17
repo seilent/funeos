@@ -911,7 +911,7 @@ private:
         int dh() const { return one ? ch : px.buf.h; }
         MipView v;
         GlPanTex t;
-        uint32_t ram = 0, want = 0, gen = 0, calls = 0, wait_ver = 0, nogrow = 0, pgen = 0, lgen = 0;
+        uint32_t ram = 0, want = 0, gen = 0, calls = 0, wait_ver = 0, nogrow = 0, nogrow_ver = 0, pgen = 0, lgen = 0;
         int flat = -1, band = -1;
         Rect reach, view;
         bool waits = false;
@@ -931,6 +931,10 @@ private:
         int key = 0;
         PaintedExt e;
         std::vector<uint8_t> ink;
+    };
+    struct QpSaid {
+        uint32_t ver = 0, stand = 0, newest = 0;
+        const char* how = nullptr;
     };
     Try attempt(Frame& f, const FrameSources& src, Presenter& p, FrameHooks& h, const ShowOpts& o, GlStale& stale);
     Shown run(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o,
@@ -1102,6 +1106,7 @@ private:
     uint64_t warm_aside_ = 0;
     bool rest_due_ = false, no_key_ = false, src_said_ = false, in_run_ = false, warm_bind_ = false, busy_now_ = false;
     mutable bool fmt_said_ = false, stand_used_ = false, stand_on_ = false, stand_said_ = false;
+    mutable QpSaid qp_said_[kQpPageIds];
     uint32_t stand_idle_ = 0;
     static constexpr uint32_t kStandTicks = 2;
     std::vector<std::pair<uint16_t, uint32_t>> id_ops_;

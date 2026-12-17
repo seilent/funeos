@@ -48,6 +48,9 @@ enum class Ev {
     Pad,
     PadHold,
     PadUp,
+    PrevDown,
+    PlayDown,
+    NextDown,
 };
 
 enum class Src : uint8_t { Board, Remote, Avrcp };

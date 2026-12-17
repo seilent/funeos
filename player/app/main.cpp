@@ -13834,11 +13834,12 @@ int main(int argc, char** argv)
     prefs.load();
     JackWatch jack;
     jack.open(env("FUNEOS_JACK", kJackSource));
+    bool style_faces = board::kStyleListed && Fonts::style_present(font_dir);
     {
         Prefs fit = prefs.get();
         bool audio = fit_audio(fit, prefs.read()), priority = fit_priority(fit, prefs.read(), jack.detects());
-        bool ground = fit_background(fit, prefs.read());
-        if (audio || priority || ground)
+        bool ground = fit_background(fit, prefs.read()), styled = fit_style(fit, style_faces);
+        if (audio || priority || ground || styled)
             prefs.fit(fit);
     }
     int jack_fd = -1;
@@ -14157,6 +14158,7 @@ int main(int argc, char** argv)
     if (rd.holding)
         app.eq_store().hold(true);
     app.set_jack_detect(jack.detects());
+    app.set_style_faces(style_faces);
     app.set_artists_by([&library](bool on) { library.set_artists(on); });
     app.set_prefs(&prefs);
     app.force_bt_scope(bt_scope);

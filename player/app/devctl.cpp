@@ -134,6 +134,12 @@ const char* ev_word(Ev k)
         return "padhold";
     case Ev::PadUp:
         return "padup";
+    case Ev::PrevDown:
+        return "prevdown";
+    case Ev::PlayDown:
+        return "playdown";
+    case Ev::NextDown:
+        return "nextdown";
     }
     return "?";
 }

@@ -8,7 +8,7 @@ top=$(cd "$1" && pwd)
 list=$top/tools/palcheck.txt
 [[ -f $list ]] || { echo "palcheck.sh: no $list" >&2; exit 2; }
 end='([^A-Za-z0-9_]|$)'
-tok="tok::(color_|light_|accent_light_|accent_h[0-9]|accent_default$end|accent_brightDefault$end|kTokens$end)"
+tok="tok::(color_|light_|style_|accent_light_|accent_h[0-9]|accent_default$end|accent_brightDefault$end|kTokens$end)"
 white="(^|[^A-Za-z0-9_])kWhite$end"
 mask='mip_(view|build|blocks)\(.*(^|[^A-Za-z0-9_])nullptr([^A-Za-z0-9_]|$)|\.m = nullptr'
 

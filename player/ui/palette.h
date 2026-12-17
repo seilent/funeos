@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 
+#include "schemes.h"
 #include "tokens.h"
 
 namespace fd {
@@ -23,5 +24,11 @@ Scheme dark_scheme();
 void set_ui_scheme(Scheme s);
 uint32_t scheme_gen();
 void set_test_palette(Scheme s, const Palette* p);
+
+namespace style {
+
+const Roles& roles(ColorScheme c);
+
+}
 
 }

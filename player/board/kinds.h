@@ -14,6 +14,7 @@ enum class LedKind { Pattern, Pwm2 };
 enum class BackendKind { Cpu, Gl };
 enum class SetupForm { None, Split, Format };
 enum class LogCopy { None, Cardfw, Datafw };
+enum class ColorScheme : uint8_t { Teal, Red };
 
 constexpr bool no_image_install(UpdateKind k) { return k == UpdateKind::None || k == UpdateKind::NwRec; }
 
@@ -47,6 +48,10 @@ struct LedPick {
     const char* key;
     const char* word;
     int id;
+};
+
+struct KeySpan {
+    int key, top, bottom;
 };
 
 struct CodecTable {

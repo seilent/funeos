@@ -76,8 +76,16 @@ enum Tab {
     TPop,
     TPowOut17,
     TPowOut15,
+    TSweep,
+    TLift,
+    TArrive,
+    TRoll,
+    TSoft,
+    TLevel,
     TCount
 };
+
+constexpr bool pinned(int k) { return k == TDecel || k == TStrip || (k >= TSweep && k <= TLevel); }
 
 constexpr double eval(int k, double t)
 {
@@ -104,6 +112,18 @@ constexpr double eval(int k, double t)
         return t >= 1 ? 1 : 1 - cexp(1.7 * cln(1 - t));
     case TPowOut15:
         return t >= 1 ? 1 : 1 - cexp(1.5 * cln(1 - t));
+    case TSweep:
+        return bezier(0.66, 0.0, 0.18, 1.0, t);
+    case TLift:
+        return bezier(0.32, 0.0, 0.12, 1.0, t);
+    case TArrive:
+        return bezier(0.16, 0.6, 0.2, 1.0, t);
+    case TRoll:
+        return bezier(0.7, 0.0, 0.3, 1.0, t);
+    case TSoft:
+        return bezier(0.4, 0.1, 0.3, 1.0, t);
+    case TLevel:
+        return bezier(0.1, 0.4, 0.25, 1.0, t);
     }
     return t;
 }
@@ -118,7 +138,7 @@ constexpr Tables make_tables()
     for (int k = 0; k < TCount; k++)
         for (int i = 0; i <= kSeg; i++) {
             double t = (double)i / kSeg;
-            double y = (k == TDecel || k == TStrip) && (i == 0 || i == kSeg) ? t : eval(k, t);
+            double y = pinned(k) && (i == 0 || i == kSeg) ? t : eval(k, t);
             double q = y * 65536;
             r.v[k][i] = (int32_t)(q < 0 ? q - 0.5 : q + 0.5);
         }
@@ -211,6 +231,18 @@ fx curve(Curve c, fx t)
     }
     case Curve::PowIn15:
         return fx_mul(t, (fx)isqrt((uint64_t)t << kFxBits));
+    case Curve::Sweep:
+        return lookup(TSweep, t);
+    case Curve::Lift:
+        return lookup(TLift, t);
+    case Curve::Arrive:
+        return lookup(TArrive, t);
+    case Curve::Roll:
+        return lookup(TRoll, t);
+    case Curve::Soft:
+        return lookup(TSoft, t);
+    case Curve::Level:
+        return lookup(TLevel, t);
     }
     return t;
 }

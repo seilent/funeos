@@ -55,6 +55,7 @@ trait kKeyVolUp 115
 trait kKeyVolDown 114
 trait kKeyMap Icons
 trait kNextKeyAbove 0
+trait kKeySpans {}
 trait kPrevNextVol 0
 trait kCwLouder 0
 trait kAdcHoldMs 500
@@ -127,6 +128,10 @@ trait kQwerty 1
 trait kBackgroundRow 1
 trait kRtGrant 0
 trait kBootLogo 0
+trait kStyleUi 0
+trait kStyleListed 0
+trait kStyleTail 0
+trait kStyleScheme Teal
 trait kRescue 0
 trait kRescueKey -1
 trait kLogCopy Datafw

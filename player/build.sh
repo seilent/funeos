@@ -208,6 +208,14 @@ declare -A noto_sha=([NotoSansArabic-Light.ttf]=5d3a69f96142d4e11b27f65704f75d00
     [NotoSansHebrew-OFL.txt]=9b9fe028b5ba74d231659a1bbaf0ed09b11e759d1ca6a070999e16d151616b47
     [NotoSerifJP-Regular.otf]=2c9a12dbd4f2408c4610c7ee84a108b62d7236c3775baed618c64d9cb44b2f04
     [NotoSerifJP-OFL.txt]=6a73f9541c2de74158c0e7cf6b0a58ef774f5a780bf191f2d7ec9cc53efe2bf2)
+gab_rev=1f3fb39d6449eefa880543f109f33ede0cd4064f
+gab_url=https://raw.githubusercontent.com/naipefoundry/gabarito/$gab_rev
+gab_ofl_sha=21506cc7106bbfd4aa1c40371f33f9f4296182a8e4bb46658e99af24feb4bfca
+declare -A gab_sha=([Regular]=7b764d6f1c24226508f3b8b45f53c7affc7a267cdaab31b13cb908ad71d04ad1
+    [Medium]=4f8a8502ad4db7ffa5d8f49e260d325cc4e2fe2932f2dfac64f37780a1b50d1e
+    [SemiBold]=c612117a82e0750e6f5d28781d016e710c1bd663ec0617f5e08b0fcba3fd9685
+    [Bold]=687aa53b3b730b60355c47609f01a1bdb632615f01ca83ebfc81d6b06d765e3a
+    [ExtraBold]=3536119857ee33ea2b22644f3e9a16ba4b3ec2c608e4a340161dcc65bbcb561b)
 fb_ver=1.0.16
 fb_url=https://github.com/fribidi/fribidi/releases/download/v${fb_ver}/fribidi-${fb_ver}.tar.xz
 fb_sha=1b1cde5b235d40479e91be2f0e88a309e3214c8ab470ec8a2744d82a5a9ea05c
@@ -620,6 +628,12 @@ deps() {
     serif_cut
     cp "$cache/$serif-cut.otf" "$out/fonts/$serif.otf"
     cp "$cache/NotoSerifJP-OFL.txt" "$out/fonts/"
+    for s in "${!gab_sha[@]}"; do
+        fetch "$gab_url/fonts/ttf/Gabarito-$s.ttf" "$cache/Gabarito-$s.ttf" "${gab_sha[$s]}"
+        cp "$cache/Gabarito-$s.ttf" "$out/fonts/"
+    done
+    fetch "$gab_url/OFL.txt" "$cache/Gabarito-OFL.txt" "$gab_ofl_sha"
+    cp "$cache/Gabarito-OFL.txt" "$out/fonts/"
     if [[ $fall == "$out/fallback" ]]; then
         for f in "$stock_root/usr/resource/fonts/Korean.ttf" "$stock_root/usr/resource/fonts/default.otf"; do
             [[ -f $f ]] || { echo "build.sh: no $f, restore the $board stock rootfs at $stock_root" >&2; exit 1; }

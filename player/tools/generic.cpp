@@ -57,6 +57,7 @@
 #include "../ui/qr.h"
 #include "../ui/roles.h"
 #include "../ui/rows.h"
+#include "../ui/schemes.h"
 #include "../ui/scrollbar.h"
 #include "../ui/size.h"
 #include "../ui/tilt.h"

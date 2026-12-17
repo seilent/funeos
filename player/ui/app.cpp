@@ -17416,6 +17416,7 @@ SettingsInfo App::settings_info() const
     i.kbd_test = dev_kbd_;
     i.streaming = !stream_m_.rows.empty();
     i.fetch_full = lyrics_src_ && lyrics_src_->fetch_room() == FetchRoom::Full;
+    i.style_faces = style_faces_;
     i.wifi_saved = wifi_send_ ? wifi_page_.model().saved_count : -1;
     i.web = web_send_ != nullptr;
     i.backups = !eqs_.backups().empty();
@@ -30539,6 +30540,45 @@ bool App::link_at_rest() const
            presses_rest(now_) && !overlay_moving() && var_at_ < 0 && !np_.touching();
 }
 
+const char* App::card_term() const
+{
+    if ((storage_ && storage_form() != storage_form_) ||
+        (check_play_ && sys_ && !sys_->card_changing() && !sys_->card_run()))
+        return "(storage_ && storage_form() != storage_form_) || (check_play_ && sy...";
+    return nullptr;
+}
+
+const char* App::library_term() const
+{
+    if ((pending_ || pending_artists_) && library_due(now_))
+        return "(pending_ || pending_artists_) && library_due(now_)";
+    return nullptr;
+}
+
+const char* App::service_term() const
+{
+    if (storage_wanted() != storage_ && page_settled())
+        return "storage_wanted() != storage_ && page_settled()";
+    if (pending_usb_dac_ && over_ == Over::None && !storage_ && page_settled())
+        return "pending_usb_dac_ && over_ == Over::None && !storage_ && page_settled()";
+    if (usb_dac_leave_ && phase_ == Phase::Page && top() == PageId::UsbDac)
+        return "usb_dac_leave_ && phase_ == Phase::Page && top() == PageId::UsbDac";
+    if ((usb_pending_ || update_pending_ || row_return_.kind || format_asking_ || format_back_) && page_settled())
+        return "(usb_pending_ || update_pending_ || row_return_.kind || format_aski...";
+    if (apps_free() && apps_errors_.empty() && apps_waiting())
+        return "apps_free() && apps_errors_.empty() && apps_waiting()";
+    return nullptr;
+}
+
+std::optional<const char*> App::storage_term(bool pan) const
+{
+    if (storage_ && page_settled())
+        return (page_full_ || mount_due(now_, pan))
+                   ? "storage_ && page_settled(): page_full_ || mount_due(now_, pan)"
+                   : nullptr;
+    return std::nullopt;
+}
+
 const char* App::animating_term(bool pan) const
 {
     if (backend_.due())
@@ -30602,9 +30642,8 @@ const char* App::animating_term(bool pan) const
         return "(over_ == Over::Dialog || over_ == Over::Guard) && (hold_drawn_ != ...";
     if ((over_ == Over::Sheet || over_ == Over::Guard) && storage_wanted() != storage_ && page_settled())
         return "(over_ == Over::Sheet || over_ == Over::Guard) && storage_wanted() ...";
-    if ((storage_ && storage_form() != storage_form_) ||
-        (check_play_ && sys_ && !sys_->card_changing() && !sys_->card_run()))
-        return "(storage_ && storage_form() != storage_form_) || (check_play_ && sy...";
+    if (const char* t = card_term())
+        return t;
     if (over_ != Over::None)
         return (over_moving_ || over_dirty_ || over_show_ || over_press_ || (over_ == Over::Jump && deco_dirty_) ||
                menu_moving(now_) || over_thumb_fading(now_) || kbd_owed(now_) ||
@@ -30616,8 +30655,8 @@ const char* App::animating_term(bool pan) const
         return "lift_";
     if (kbd_.active() && page_settled() && !lock_shown_)
         return "kbd_.active() && page_settled() && !lock_shown_";
-    if ((pending_ || pending_artists_) && library_due(now_))
-        return "(pending_ || pending_artists_) && library_due(now_)";
+    if (const char* t = library_term())
+        return t;
     bool page = phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np;
     if (page && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_)))
         return "page && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_))";
@@ -30625,16 +30664,8 @@ const char* App::animating_term(bool pan) const
         return "np_strip_due(now_)";
     if (nav_due(now_))
         return "nav_due(now_)";
-    if (storage_wanted() != storage_ && page_settled())
-        return "storage_wanted() != storage_ && page_settled()";
-    if (pending_usb_dac_ && over_ == Over::None && !storage_ && page_settled())
-        return "pending_usb_dac_ && over_ == Over::None && !storage_ && page_settled()";
-    if (usb_dac_leave_ && phase_ == Phase::Page && top() == PageId::UsbDac)
-        return "usb_dac_leave_ && phase_ == Phase::Page && top() == PageId::UsbDac";
-    if ((usb_pending_ || update_pending_ || row_return_.kind || format_asking_ || format_back_) && page_settled())
-        return "(usb_pending_ || update_pending_ || row_return_.kind || format_aski...";
-    if (apps_free() && apps_errors_.empty() && apps_waiting())
-        return "apps_free() && apps_errors_.empty() && apps_waiting()";
+    if (const char* t = service_term())
+        return t;
     if (wake_.t0 >= 0)
         return "wake_.t0 >= 0";
     if (saver_.visible(now_))
@@ -30644,10 +30675,8 @@ const char* App::animating_term(bool pan) const
                    : nullptr;
     if (lock_shown_)
         return lock_due() ? "lock_shown_: lock_due()" : nullptr;
-    if (storage_ && page_settled())
-        return (page_full_ || mount_due(now_, pan))
-                   ? "storage_ && page_settled(): page_full_ || mount_due(now_, pan)"
-                   : nullptr;
+    if (std::optional<const char*> t = storage_term(pan))
+        return *t;
     if (phase_ == Phase::NpEnter || phase_ == Phase::NpExit || (phase_ == Phase::Np && (var_at_ >= 0 || np_pose_)))
         return "phase_ == Phase::NpEnter || phase_ == Phase::NpExit || (phase_ == P...";
     if (lyrics_follow_due() && !np_.touching() && !lyr_art_wait_)
@@ -48036,8 +48065,6 @@ bool App::RestSrc::extent(uint16_t id, PaintedExt& e) const
     return true;
 }
 
-namespace {
-
 Canvas origin_canvas(const Canvas& c, int ox, int oy)
 {
     Surface s = c.surface();
@@ -48048,8 +48075,6 @@ Canvas origin_canvas(const Canvas& c, int ox, int oy)
     Rect cl = c.clip();
     o.set_bound(Rect{cl.x0 - ox, cl.y0 - oy, cl.x1 - ox, cl.y1 - oy});
     return o;
-}
-
 }
 
 Painted App::RestSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const

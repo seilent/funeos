@@ -32,7 +32,7 @@ std::vector<LiveRow> live_rows(Fonts& fonts, const Prefs& p, const SettingsInfo&
     std::vector<LiveRow> out;
     for (const SettingsPage::Shown& s : page.listed(p, info)) {
         RowDesc d = row_desc(s.key, info.bt_role);
-        if (!d.id)
+        if (!d.id || s.key == K::UiStyle || s.key == K::ColorScheme)
             continue;
         if (s.key == K::UsbMode && s.read_only && !d.has(flag::readOnly))
             d.flags.insert(d.flags.begin(), flag::readOnly);
@@ -375,6 +375,7 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
     if (!in_kept("powerOnScale"))
         power_on_keep(merged, cur);
     gain_raise(merged, cur);
+    fit_style(merged, style_faces_);
     if (apply && merged != cur) {
         apply_prefs(merged, now, by);
         settings_.set_prefs(merged, now);

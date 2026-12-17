@@ -35,7 +35,17 @@ constexpr int kFaceTopMille = 1809, kFaceBottomMille = 1049;
 
 constexpr int face_rows(int px) { return (kFaceTopMille * px + 999) / 1000 + (kFaceBottomMille * px + 999) / 1000 + 1; }
 
-enum class Weight { Light, Regular, Bold, SemiLight };
+enum class Weight {
+    Light,
+    Regular,
+    Bold,
+    SemiLight,
+    StyleRegular,
+    StyleMedium,
+    StyleSemiBold,
+    StyleBold,
+    StyleExtraBold
+};
 enum class Case { Lower, Upper, Mixed };
 enum class Need { Hold, Visible, Predicted, Warm };
 
@@ -106,6 +116,7 @@ class Fonts {
 public:
     static constexpr uint64_t kCopyItem = 0xFFull << 56;
     static constexpr int kPrimFaces = 4;
+    static constexpr int kStyleFaces = 5;
 
     Fonts();
     ~Fonts();
@@ -115,6 +126,8 @@ public:
     bool open(const std::string& dir, const std::vector<std::string>& fallback);
     bool open(const std::string& dir, const std::vector<std::string>& fallback, const std::vector<RangedFace>& ranged);
     bool open_serif(const std::string& dir);
+    bool open_style(const std::string& dir);
+    static bool style_present(const std::string& dir);
     void use_copy(const std::string& image, const std::string& dir, mode_t mode = 0644);
     uint64_t drop_copy();
     static uint64_t drop_old_copy(const std::string& image, const std::string& dir);
@@ -346,7 +359,7 @@ private:
         std::vector<std::pair<size_t, size_t>> draw;
         std::vector<std::pair<uint32_t, uint32_t>> ranges;
         uint32_t script = 0;
-        bool ranged = false, joined = false, limited = false, saver = false, serif = false;
+        bool ranged = false, joined = false, limited = false, saver = false, serif = false, style = false;
         std::vector<int16_t> box;
         std::vector<uint8_t> comp;
         std::atomic<CBox*> cbox{nullptr};
@@ -455,10 +468,11 @@ private:
     static float factor(int px, int bucket);
 
     Face prim_[kPrimFaces];
-    int prim_at_[kPrimFaces] = {0, 1, 2, 3};
+    int prim_at_[kPrimFaces + kStyleFaces] = {0, 1, 2, 3, (int)Weight::Regular, (int)Weight::Regular,
+                                              (int)Weight::Bold, (int)Weight::Bold, (int)Weight::Bold};
     std::deque<Face> fall_;
     size_t saver_at_ = 0;
-    int serif_at_ = -1;
+    int serif_at_ = -1, style_at_ = -1;
     Cache plain_, scaled_;
     int budget_ = -1, press_budget_ = -1;
     uint32_t deferrals_ = 0;

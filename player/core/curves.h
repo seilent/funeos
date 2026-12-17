@@ -23,6 +23,12 @@ enum class Curve {
     PowOut15,
     QuartOut,
     PowIn15,
+    Sweep,
+    Lift,
+    Arrive,
+    Roll,
+    Soft,
+    Level,
 };
 
 fx curve(Curve c, fx t);

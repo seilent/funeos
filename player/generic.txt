@@ -85,6 +85,7 @@ ui/qr.h
 ui/roles.h
 ui/rows.cpp
 ui/rows.h
+ui/schemes.h
 ui/scrollbar.cpp
 ui/scrollbar.h
 ui/size.cpp

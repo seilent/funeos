@@ -44,6 +44,34 @@ constexpr Palette make(Scheme s)
 
 constexpr Palette kDark = make(Scheme::Dark), kLight = make(Scheme::Light), kBlack = make(Scheme::Black);
 
+constexpr uint32_t mix(uint32_t a, int p, uint32_t b)
+{
+    uint32_t c = 0;
+    for (int sh = 0; sh < 24; sh += 8)
+        c |= (uint32_t)(((int)(a >> sh & 255) * p + (int)(b >> sh & 255) * (100 - p) + 50) / 100) << sh;
+    return c;
+}
+
+constexpr style::Roles make_roles(style::ColorScheme s)
+{
+    bool teal = s == style::ColorScheme::Teal;
+    style::Roles r{};
+    r.dark = teal ? tok::style_charcoal : tok::style_black;
+    r.light = tok::style_white;
+    r.text2 = teal ? tok::style_grey : mix(r.light, 60, r.dark);
+    r.line = teal ? mix(r.text2, 24, r.dark) : mix(r.light, 16, r.dark);
+    r.key = teal ? tok::style_teal : tok::style_red;
+    r.rail = mix(r.key, 18, r.dark);
+    r.card = mix(r.key, 14, r.dark);
+    r.toast = mix(r.key, 28, r.dark);
+    r.accent = teal ? tok::style_magenta : tok::style_white;
+    r.on_accent = teal ? tok::style_white : tok::style_black;
+    r.on_key = r.dark;
+    return r;
+}
+
+constexpr style::Roles kRoles[] = {make_roles(style::ColorScheme::Teal), make_roles(style::ColorScheme::Red)};
+
 const Palette* g_pal[3] = {&kDark, &kLight, &kBlack};
 Scheme g_scheme = Scheme::Dark;
 uint32_t g_gen = 0;
@@ -71,5 +99,7 @@ void set_test_palette(Scheme s, const Palette* p)
     g_pal[(int)s] = p ? p : s == Scheme::Light ? &kLight : s == Scheme::Black ? &kBlack : &kDark;
     g_gen++;
 }
+
+const style::Roles& style::roles(style::ColorScheme c) { return kRoles[(int)c]; }
 
 }

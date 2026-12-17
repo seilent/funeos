@@ -84,6 +84,8 @@ const char* kHoldNames[] = {"screen only", "keys only", "both"};
 const char* kFourthKeyNames[] = {"play/pause", "previous"};
 const char* kClockNames[] = {"24h", "12h", "off"};
 const char* kBackgroundNames[] = {"gray", "black"};
+const char* kStyleNames[] = {"original", "rail", "flood", "strip", "strip on black"};
+const char* kSchemeNames[] = {"teal", "red"};
 const char* kReplayGainNames[] = {"off", "track", "album"};
 const char* kCrossfeedNames[] = {"off", "default", "chu moy", "jan meier"};
 const char* kTubeNames[] = {"off", "low", "mid", "high"};
@@ -259,6 +261,8 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::Width:
     case Key::BtCodec:
     case Key::Brightness:
+    case Key::UiStyle:
+    case Key::ColorScheme:
     case Key::Background:
     case Key::Accent:
     case Key::Saver:
@@ -413,6 +417,11 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
         row(Key::Wb, "wb", wb_word(prefs_.wb), false);
     if (!host && *board::kLed && info_.led)
         row(Key::Led, "led", led_word(prefs_.led), false);
+    if (board::kStyleListed && info_.style_faces) {
+        row(Key::UiStyle, "style", kStyleNames[(int)prefs_.ui_style], false);
+        if (prefs_.ui_style != style::UiStyle::Base)
+            row(Key::ColorScheme, "color scheme", kSchemeNames[(int)prefs_.color_scheme], false);
+    }
     if (board::kBackgroundRow)
         row(Key::Background, "background", kBackgroundNames[(int)prefs_.background], false);
     row(Key::Accent, "accent", "", false);
@@ -1067,6 +1076,8 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::ChargeLimit:
     case Key::ChargeSpeed:
     case Key::BootLogo:
+    case Key::UiStyle:
+    case Key::ColorScheme:
     case Key::Background:
     case Key::Artists:
     case Key::PlayThrough:
@@ -1162,10 +1173,17 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::SwapKeys:
     case Key::FourthKey:
     case Key::BootLogo:
+    case Key::ColorScheme:
     case Key::Background:
     case Key::MinorUpdates:
         n = 2;
         break;
+    case Key::UiStyle:
+        for (style::UiStyle s : {style::UiStyle::Base, style::UiStyle::Rail, style::UiStyle::Flood,
+                                 style::UiStyle::Strip, style::UiStyle::StripBlack})
+            if (ui_style_listed(s))
+                c.push_back((int)s);
+        return c;
     case Key::NavButton:
         for (int b = 0; b < kNavButtons; b++)
             if (nav_button_listed((NavButton)b))
@@ -1253,6 +1271,10 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return (int)p.off_keys;
     case Key::BootLogo:
         return p.boot_logo;
+    case Key::UiStyle:
+        return (int)p.ui_style;
+    case Key::ColorScheme:
+        return (int)p.color_scheme;
     case Key::Background:
         return (int)p.background;
     case Key::Hold:
@@ -1417,6 +1439,12 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
     case Key::BootLogo:
         p.boot_logo = v;
         break;
+    case Key::UiStyle:
+        p.ui_style = (style::UiStyle)v;
+        break;
+    case Key::ColorScheme:
+        p.color_scheme = (style::ColorScheme)v;
+        break;
     case Key::Background:
         p.background = v ? Background::Black : Background::Gray;
         break;
@@ -1568,7 +1596,8 @@ SettingsPage::Values SettingsPage::values(Key k) const
             w.push_back(row_upper(led_word((LedLevel)i)));
     if (c.empty() || w.size() < c.size())
         return out;
-    if (k == Key::OutputPriority || k == Key::UsbDebug || k == Key::NavButton || k == Key::JackOutput) {
+    if (k == Key::OutputPriority || k == Key::UsbDebug || k == Key::NavButton || k == Key::JackOutput ||
+        k == Key::UiStyle) {
         std::vector<std::string> by;
         for (int x : c)
             by.push_back(w[(size_t)x]);

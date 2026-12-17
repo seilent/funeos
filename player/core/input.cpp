@@ -779,6 +779,7 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
     static const Ev tap[3] = {Ev::Prev, Ev::Play, Ev::Next};
     static const Ev held[3] = {Ev::PrevHold, Ev::PlayHold, Ev::NextHold};
     static const Ev end[3] = {Ev::PrevHoldEnd, Ev::PlayHold, Ev::NextHoldEnd};
+    static const Ev press[3] = {Ev::PrevDown, Ev::PlayDown, Ev::NextDown};
     int p = avrcp ? 1 : 0, s = k + 3 * p;
     Src src = avrcp ? Src::Avrcp : Src::Board;
     if (value) {
@@ -802,6 +803,8 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
             key_code_[s] = code;
             if (k == 1 && !avrcp && board::kHasNav)
                 out.push_back({Ev::SelectDown, ms});
+            if (want_down_ && !avrcp)
+                out.push_back({press[k], ms, 0, 0, src, false, -1, false, ms});
         }
         return;
     }

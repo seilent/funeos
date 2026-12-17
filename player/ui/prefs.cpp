@@ -31,6 +31,8 @@ const char* kHolds[] = {"screen", "keys", "both"};
 const char* kFourthKeys[] = {"play", "previous"};
 const char* kClocks[] = {"24h", "12h", "off"};
 const char* kBackgrounds[] = {"gray", "black"};
+const char* kUiStyles[] = {"original", "rail", "flood", "strip", "stripOnBlack"};
+const char* kColorSchemes[] = {"teal", "red"};
 const char* kReplayGains[] = {"off", "track", "album"};
 const char* kCrossfeeds[] = {"off", "default", "chuMoy", "janMeier"};
 const char* kTubes[] = {"off", "low", "mid", "high"};
@@ -382,6 +384,8 @@ std::string prefs_text(const Prefs& p)
     };
     kv("outputPriority", priority_word(p.output_priority));
     kv("volumeStep", std::to_string(p.volume_step));
+    kv("uiStyle", kUiStyles[(int)p.ui_style]);
+    kv("colorScheme", kColorSchemes[(int)p.color_scheme]);
     kv("background", kBackgrounds[(int)p.background]);
     if (board::kBackgroundRow)
         kv("backgroundDefault", "black");
@@ -630,6 +634,18 @@ bool fit_background(Prefs& p, const PrefsRead& read)
     return true;
 }
 
+bool fit_style(Prefs& p, bool faces)
+{
+    bool on = board::kStyleListed && faces;
+    style::UiStyle s = on && ui_style_listed(p.ui_style) ? p.ui_style : style::UiStyle::Base;
+    style::ColorScheme c = on ? p.color_scheme : board::kStyleScheme;
+    if (s == p.ui_style && c == p.color_scheme)
+        return false;
+    p.ui_style = s;
+    p.color_scheme = c;
+    return true;
+}
+
 Prefs parse_prefs(const std::string& text, PrefsRead* read)
 {
     Prefs p;
@@ -744,6 +760,14 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "statusVolume") {
             if (v == "on" || v == "off")
                 p.status_volume = v == "on";
+        } else if (k == "uiStyle") {
+            for (size_t i = 0; i < std::size(kUiStyles); i++)
+                if (v == kUiStyles[i])
+                    p.ui_style = (style::UiStyle)i;
+        } else if (k == "colorScheme") {
+            for (size_t i = 0; i < std::size(kColorSchemes); i++)
+                if (v == kColorSchemes[i])
+                    p.color_scheme = (style::ColorScheme)i;
         } else if (k == "background") {
             for (int i = 0; i < 2; i++)
                 if (v == kBackgrounds[i])

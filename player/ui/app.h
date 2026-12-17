@@ -62,6 +62,7 @@
 #include "navbar.h"
 #include "nowplaying.h"
 #include "overlay.h"
+#include "pageid.h"
 #include "pagemove.h"
 #include "pages.h"
 #include "pledit.h"
@@ -86,7 +87,6 @@
 namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
-enum class PageId : uint8_t { Hub, Artist, Album, Np, Queue, Settings, Playlists, History, Eq, Bt, List, CompanionPair, Wifi, Search, UsbDac, Stream, Rescan, Service, SvcArtist, SvcAlbum, SvcLogin, AlbumCol, Apps, Led, Web, Books, Wb, SearchHits };
 enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown, Guard, Adjust };
 enum class StoreForm { Usb, Formatting, WorkingUsb, WorkingCard, Mounting };
 constexpr uint8_t kIdleInput = 1, kIdleFinger = 2, kIdleSettle = 4, kIdleOver = 8, kIdleHome = 16, kIdlePage = 32,
@@ -104,6 +104,7 @@ struct WordPath {
 };
 
 bool card_rel(const std::string& rel);
+Canvas origin_canvas(const Canvas& c, int ox, int oy);
 
 enum class DelWhy : uint8_t { Ok, Changed, Card, ReadOnly, Missing, Count, Cue, Path, Running };
 enum class ListEdit : uint8_t { Ok, Card, ReadOnly, FavsUnreadable, Unreadable, TooBig, NoSongs, Failed, Gone, End };
@@ -1558,6 +1559,7 @@ public:
     void set_charge(bool available) { charge_ok_ = available; }
     void set_speed_ok(bool available) { speed_ok_ = available; }
     void set_jack_detect(bool on) { jack_detect_ = on; }
+    void set_style_faces(bool on) { style_faces_ = on; }
     void cancel_touch();
     void touch_cut(int64_t now);
     void touch_lost(int64_t now);
@@ -2445,6 +2447,10 @@ private:
         return sys_ && sys_->card_run() && sys_->card_run_record().trigger != RunTrigger::KnownGood;
     }
     bool library_due(int64_t now) const;
+    const char* card_term() const;
+    const char* library_term() const;
+    const char* service_term() const;
+    std::optional<const char*> storage_term(bool pan) const;
     void close_card_overlays(int64_t now);
     void apply_library(int64_t now);
     std::vector<Pin> unpinned(const Snapshot* was);
@@ -6076,6 +6082,7 @@ private:
     int64_t jack_at_ = -1;
     bool newest_jack_ = false, pick_up_ = false, pick_gone_ = false;
     bool jack_detect_ = board::kJackKind != board::JackKind::None;
+    bool style_faces_ = false;
     std::string pick_path_;
     bool rescue_ = false;
     std::function<int64_t()> wall_;

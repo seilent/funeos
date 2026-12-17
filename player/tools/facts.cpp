@@ -266,6 +266,17 @@ const char* name(board::GateMode v)
     return nullptr;
 }
 
+const char* name(board::ColorScheme v)
+{
+    switch (v) {
+    case board::ColorScheme::Teal:
+        return "Teal";
+    case board::ColorScheme::Red:
+        return "Red";
+    }
+    return nullptr;
+}
+
 std::string fmt(const char* v)
 {
     std::string s = "\"";
@@ -330,6 +341,11 @@ std::string fmt(const board::LedLight& v)
 std::string fmt(const board::LedPick& v)
 {
     return "{" + fmt(v.key) + "," + fmt(v.word) + "," + fmt(v.id) + "}";
+}
+
+std::string fmt(const board::KeySpan& v)
+{
+    return "{" + fmt(v.key) + "," + fmt(v.top) + "," + fmt(v.bottom) + "}";
 }
 
 std::string fmt(const board::Kernel& v)
@@ -445,7 +461,7 @@ int values()
     FD_TRAIT(kHoldKey) FD_TRAIT(kHoldSwDev) FD_TRAIT(kHoldSwCode) FD_TRAIT(kHoldSwOn) FD_TRAIT(kDrmDisableFirst) FD_TRAIT(kFlipStampNow)
     FD_TRAIT(kTouchRawH) FD_TRAIT(kTouchBlankFb) FD_TRAIT(kKeyRingCw) FD_TRAIT(kKeyRingCcw) FD_TRAIT(kRingPairMs)
     FD_TRAIT(kKeyPrev) FD_TRAIT(kKeyPlay) FD_TRAIT(kKeyNext) FD_TRAIT(kKeyPower) FD_TRAIT(kKeyVolUp)
-    FD_TRAIT(kKeyVolDown) FD_TRAIT(kKeyMap) FD_TRAIT(kNextKeyAbove)
+    FD_TRAIT(kKeyVolDown) FD_TRAIT(kKeyMap) FD_TRAIT(kNextKeyAbove) FD_TRAIT(kKeySpans)
     FD_TRAIT(kPrevNextVol) FD_TRAIT(kCwLouder) FD_TRAIT(kAdcHoldMs) FD_TRAIT(kPcmCard) FD_TRAIT(kPcmDevice)
     FD_TRAIT(kPcmName) FD_TRAIT(kCtlLeft) FD_TRAIT(kCtlRight) FD_TRAIT(kCtlBalanceL) FD_TRAIT(kCtlBalanceR)
     FD_TRAIT(kCodecSys) FD_TRAIT(kCodecPower) FD_TRAIT(kCodecGain) FD_TRAIT(kCodecHardMute) FD_TRAIT(kCodecLoader)
@@ -466,7 +482,8 @@ int values()
     FD_TRAIT(kMoveMaskResident) FD_TRAIT(kPressArriveHome) FD_TRAIT(kTilePrewarm) FD_TRAIT(kHasNav) FD_TRAIT(kScaleRow)
     FD_TRAIT(kQwerty) FD_TRAIT(kBackgroundRow)
     FD_TRAIT(kRtGrant)
-    FD_TRAIT(kBootLogo) FD_TRAIT(kRescue) FD_TRAIT(kRescueKey) FD_TRAIT(kLogCopy) FD_TRAIT(kMsgDrm) FD_TRAIT(kHasWifi)
+    FD_TRAIT(kBootLogo) FD_TRAIT(kStyleUi) FD_TRAIT(kStyleListed) FD_TRAIT(kStyleTail) FD_TRAIT(kStyleScheme)
+    FD_TRAIT(kRescue) FD_TRAIT(kRescueKey) FD_TRAIT(kLogCopy) FD_TRAIT(kMsgDrm) FD_TRAIT(kHasWifi)
     FD_TRAIT(kWifi24Only) FD_TRAIT(kWifiHelperMs) FD_TRAIT(kAicWifiHelperMs) FD_TRAIT(kWebPeers) FD_TRAIT(kSleep)
     FD_TRAIT(kScreenOffIdle) FD_TRAIT(kIdleNodes)
     FD_TRAIT(kLateStage) FD_TRAIT(kLdacSink) FD_TRAIT(kNumidMute) FD_TRAIT(kNumidPort) FD_TRAIT(kNumidFilter)

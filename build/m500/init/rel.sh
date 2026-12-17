@@ -4,6 +4,7 @@ G=/sys/kernel/config/usb_gadget/m500
 UD=/mnt/ud
 FLASH=/usr/libexec/funeos-m500-flash
 REC=/usr/libexec/funeos-m500-rec
+SLOT=/usr/libexec/funeos-m500slot
 $B mount -t proc proc /proc
 $B mount -t sysfs sys /sys
 $B mknod /dev/null c 1 3
@@ -147,8 +148,14 @@ fi
 RS=0
 [ $UM = 1 ] && [ -x $UD/rootfs/start ] && RS=1
 ADB=0
-[ $RS = 1 ] && $B rm -f $UD/funeos/install-window
-[ $UM = 1 ] && [ $RS = 0 ] && [ -e $UD/funeos/install-window ] && ADB=1
+if [ $UM = 1 ]; then
+  if [ -e $UD/funeos/install-window ]; then
+    ADB=1
+    [ $RS = 1 ] && $B mv -f $UD/funeos/install-window $UD/funeos/install-window.used && $B sync
+  elif [ $RS = 1 ]; then
+    $B rm -f $UD/funeos/install-window.used
+  fi
+fi
 usbdebug && ADB=1
 [ $UM = 0 ] && log "userdata not mounted, adb follows usbDebug only"
 UDC=
@@ -186,7 +193,10 @@ if [ $RS = 1 ]; then
   $B mount --bind /sys $UD/rootfs/sys
   $B mount --bind $UD/funeos $UD/rootfs/data/funeos
   $B chroot $UD/rootfs /start < /dev/null > $UD/rootfs.log 2>&1 &
-  log "rootfs start $!"
+  SP=$!
+  log "rootfs start $SP"
+  SUF=$($B sed -n 's/^androidboot.slot_suffix = "_\(.\)"$/\1/p' /proc/bootconfig)
+  [ -n "$SUF" ] && ( $B sleep 30; $B kill -0 $SP 2> /dev/null && $SLOT mark $SUF ) &
 fi
 while true; do
   nodes

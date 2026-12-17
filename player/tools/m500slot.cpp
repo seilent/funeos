@@ -1,0 +1,317 @@
+#include <cerrno>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
+#include <linux/fs.h>
+#include <string>
+#include <string_view>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <vector>
+
+#include "../board/board.h"
+#include "../lib/util.h"
+
+namespace {
+
+static_assert(std::string_view(fd::board::kName) == "m500", "funeos-m500slot writes the M500's partition table only");
+
+constexpr size_t kSector = 512;
+constexpr size_t kHeader = 92;
+constexpr uint32_t kMaxCount = 128;
+constexpr uint32_t kEntry = 128;
+constexpr uint64_t kReserved = kMaxCount * kEntry / kSector;
+constexpr size_t kAttrByte = 48 + 6;
+constexpr uint8_t kSuccessful = 0x40;
+constexpr uint8_t kUnbootable = 0x80;
+constexpr char kDisk[] = "/dev/mmcblk0";
+
+uint32_t rd32(const uint8_t* p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
+
+uint64_t rd64(const uint8_t* p) { return rd32(p) | (uint64_t)rd32(p + 4) << 32; }
+
+void wr32(uint8_t* p, uint32_t v)
+{
+    for (int i = 0; i < 4; i++)
+        p[i] = v >> (8 * i);
+}
+
+struct Table {
+    uint64_t lba = 0;
+    uint64_t entries_lba = 0;
+    uint32_t count = 0;
+    size_t bytes = 0;
+    std::vector<uint8_t> hdr;
+    std::vector<uint8_t> ent;
+};
+
+struct Disk {
+    int fd = -1;
+    uint64_t sectors = 0;
+    bool block = false;
+};
+
+int fail(const std::string& why)
+{
+    fprintf(stderr, "funeos-m500slot: %s\n", why.c_str());
+    return 1;
+}
+
+std::string err(const std::string& what) { return what + ": " + strerror(errno); }
+
+bool read_at(int fd, uint64_t lba, void* buf, size_t n)
+{
+    uint8_t* p = (uint8_t*)buf;
+    off_t at = (off_t)(lba * kSector);
+    while (n) {
+        ssize_t r = pread(fd, p, n, at);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            return false;
+        p += r;
+        at += r;
+        n -= (size_t)r;
+    }
+    return true;
+}
+
+bool write_at(int fd, uint64_t lba, const void* buf, size_t n)
+{
+    const uint8_t* p = (const uint8_t*)buf;
+    off_t at = (off_t)(lba * kSector);
+    while (n) {
+        ssize_t r = pwrite(fd, p, n, at);
+        if (r < 0 && errno == EINTR)
+            continue;
+        if (r <= 0)
+            return false;
+        p += r;
+        at += r;
+        n -= (size_t)r;
+    }
+    return fsync(fd) == 0;
+}
+
+uint32_t header_crc(std::vector<uint8_t> h)
+{
+    wr32(&h[16], 0);
+    return fd::crc32(h.data(), kHeader);
+}
+
+bool load(const Disk& d, uint64_t lba, bool primary, Table& t, std::string& why)
+{
+    uint64_t last = d.sectors - 1;
+    t.lba = lba;
+    t.hdr.assign(kSector, 0);
+    if (!read_at(d.fd, lba, t.hdr.data(), kSector)) {
+        why = err("read header at " + std::to_string(lba));
+        return false;
+    }
+    const uint8_t* h = t.hdr.data();
+    if (memcmp(h, "EFI PART", 8) != 0 || rd32(h + 12) != kHeader) {
+        why = "no GPT header at " + std::to_string(lba);
+        return false;
+    }
+    if (header_crc(t.hdr) != rd32(h + 16)) {
+        why = "header crc wrong at " + std::to_string(lba);
+        return false;
+    }
+    t.entries_lba = rd64(h + 72);
+    t.count = rd32(h + 80);
+    t.bytes = (size_t)t.count * kEntry;
+    uint64_t esec = (t.bytes + kSector - 1) / kSector;
+    if (t.count == 0 || t.count > kMaxCount || rd32(h + 84) != kEntry || rd64(h + 24) != lba ||
+        rd64(h + 32) != (primary ? last : 1) || t.entries_lba != (primary ? 2 : last - kReserved)) {
+        why = "header at " + std::to_string(lba) + " is not the layout this tool writes";
+        return false;
+    }
+    t.ent.assign(esec * kSector, 0);
+    if (!read_at(d.fd, t.entries_lba, t.ent.data(), t.ent.size())) {
+        why = err("read entries at " + std::to_string(t.entries_lba));
+        return false;
+    }
+    if (fd::crc32(t.ent.data(), t.bytes) != rd32(h + 88)) {
+        why = "entries crc wrong at " + std::to_string(t.entries_lba);
+        return false;
+    }
+    return true;
+}
+
+bool open_disk(const std::string& path, bool write, Disk& d, std::string& why)
+{
+    struct stat st;
+    if (stat(path.c_str(), &st) != 0) {
+        why = err(path);
+        return false;
+    }
+    d.block = S_ISBLK(st.st_mode);
+    if (!d.block && !S_ISREG(st.st_mode)) {
+        why = path + " is neither a block device nor a file";
+        return false;
+    }
+    if (d.block && path != kDisk) {
+        why = "only " + std::string(kDisk) + " is written";
+        return false;
+    }
+    d.fd = open(path.c_str(), (write ? O_RDWR : O_RDONLY) | O_CLOEXEC);
+    if (d.fd < 0) {
+        why = err(path);
+        return false;
+    }
+    if (d.block) {
+        int ss = 0;
+        uint64_t bytes = 0;
+        if (ioctl(d.fd, BLKSSZGET, &ss) != 0 || ss != (int)kSector || ioctl(d.fd, BLKGETSIZE64, &bytes) != 0) {
+            why = "sector size is not 512";
+            return false;
+        }
+        d.sectors = bytes / kSector;
+    } else {
+        d.sectors = (uint64_t)st.st_size / kSector;
+    }
+    if (d.sectors < 100) {
+        why = "disk too small";
+        return false;
+    }
+    return true;
+}
+
+bool load_both(const Disk& d, Table& p, Table& b, std::string& why)
+{
+    if (!load(d, 1, true, p, why) || !load(d, d.sectors - 1, false, b, why))
+        return false;
+    if (p.count != b.count || memcmp(p.ent.data(), b.ent.data(), p.bytes) != 0) {
+        why = "primary and backup entries differ";
+        return false;
+    }
+    return true;
+}
+
+bool name_is(const uint8_t* e, const std::string& want)
+{
+    for (size_t i = 0; i < 36; i++) {
+        unsigned c = e[56 + 2 * i] | e[57 + 2 * i] << 8;
+        if (i < want.size() ? c != (unsigned char)want[i] : c != 0)
+            return false;
+    }
+    return true;
+}
+
+int find_entry(const Table& t, const std::string& name)
+{
+    int at = -1;
+    for (uint32_t i = 0; i < t.count; i++) {
+        if (name_is(&t.ent[i * kEntry], name)) {
+            if (at >= 0)
+                return -2;
+            at = (int)i;
+        }
+    }
+    return at;
+}
+
+std::string decode(uint8_t b)
+{
+    char s[96];
+    snprintf(s, sizeof s, "0x%02x priority %d active %d retry %d successful %d unbootable %d", b, b & 3, b >> 2 & 1,
+             b >> 3 & 7, b >> 6 & 1, b >> 7 & 1);
+    return s;
+}
+
+void seal(Table& t)
+{
+    uint8_t* h = t.hdr.data();
+    wr32(h + 88, fd::crc32(t.ent.data(), t.bytes));
+    wr32(h + 16, header_crc(t.hdr));
+}
+
+int show(const std::string& path)
+{
+    Disk d;
+    std::string why;
+    if (!open_disk(path, false, d, why))
+        return fail(why);
+    Table p, b;
+    if (!load_both(d, p, b, why))
+        return fail(why);
+    for (const char* n : {"boot_a", "boot_b"}) {
+        int i = find_entry(p, n);
+        if (i < 0)
+            return fail(std::string(n) + (i == -2 ? " is listed twice" : " not found"));
+        printf("%s %s\n", n, decode(p.ent[(size_t)i * kEntry + kAttrByte]).c_str());
+    }
+    close(d.fd);
+    return 0;
+}
+
+int mark(const std::string& path, const std::string& slot)
+{
+    Disk d;
+    std::string why;
+    if (!open_disk(path, true, d, why))
+        return fail(why);
+    Table p, b;
+    if (!load_both(d, p, b, why))
+        return fail(why);
+    std::string name = "boot_" + slot;
+    int i = find_entry(p, name);
+    if (i < 0)
+        return fail(name + (i == -2 ? " is listed twice" : " not found"));
+    size_t at = (size_t)i * kEntry + kAttrByte;
+    uint8_t found = p.ent[at];
+    printf("found %s %s\n", name.c_str(), decode(found).c_str());
+    if (found & kUnbootable)
+        return fail(name + " is marked unbootable, not touched");
+    if (found & kSuccessful) {
+        printf("already successful\n");
+        close(d.fd);
+        return 0;
+    }
+    uint8_t want = found | kSuccessful;
+    p.ent[at] = want;
+    b.ent[at] = want;
+    seal(p);
+    seal(b);
+    size_t sec = (size_t)i * kEntry / kSector;
+    if (!write_at(d.fd, p.entries_lba + sec, &p.ent[sec * kSector], kSector) || !write_at(d.fd, p.lba, p.hdr.data(), kSector) ||
+        !write_at(d.fd, b.entries_lba + sec, &b.ent[sec * kSector], kSector) || !write_at(d.fd, b.lba, b.hdr.data(), kSector))
+        return fail(err("write"));
+    if (d.block)
+        ioctl(d.fd, BLKFLSBUF, 0);
+    Table p2, b2;
+    if (!load_both(d, p2, b2, why))
+        return fail("readback: " + why);
+    if (p2.ent != p.ent || p2.hdr != p.hdr || b2.hdr != b.hdr || p2.ent[at] != want)
+        return fail("readback differs from what was written");
+    printf("marked %s %s\n", name.c_str(), decode(want).c_str());
+    close(d.fd);
+    return 0;
+}
+
+int usage()
+{
+    fprintf(stderr, "usage: funeos-m500slot [--disk FILE] show\n"
+                    "       funeos-m500slot [--disk FILE] mark a|b\n");
+    return 2;
+}
+
+}
+
+int main(int argc, char** argv)
+{
+    std::string path = kDisk;
+    if (argc > 2 && !strcmp(argv[1], "--disk")) {
+        path = argv[2];
+        argc -= 2;
+        argv += 2;
+    }
+    if (argc == 2 && !strcmp(argv[1], "show"))
+        return show(path);
+    if (argc == 3 && !strcmp(argv[1], "mark") && (!strcmp(argv[2], "a") || !strcmp(argv[2], "b")))
+        return mark(path, argv[2]);
+    return usage();
+}

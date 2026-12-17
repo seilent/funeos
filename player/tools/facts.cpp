@@ -578,6 +578,7 @@ int values()
     pred("gpufloor", *board::kGpuFloorNode);
     pred("hosted", board::kHosted);
     pred("initupt", board::kUpdateKind == board::UpdateKind::InitUpt);
+    pred("m500", !strcmp(board::kName, "m500"));
     pred("net", !strcmp(FD_STR(FD_NET), "1"));
     pred("panelgamma", *board::kPanelGamma);
     pred("pkg", board::kPlayerPkg);

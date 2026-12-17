@@ -1193,6 +1193,7 @@ compile() {
     pool binary "$dir/funeos-syncfs" "$cxx" "$@" "$ob/tools_syncfs.cpp.o"
     pool binary "$dir/funeos-socid" "$cxx" "$@" "$ob/tools_socid.cpp.o"
     pool binary "$dir/funeos-flock" "$cxx" "$@" "$ob/tools_flock.cpp.o"
+    [[ ${pred[m500]} == 1 ]] && pool binary "$dir/funeos-m500slot" "$cxx" "$@" "$ob/tools_m500slot.cpp.o" "$ob/lib_util.cpp.o"
     local kern=()
     [[ $board == a105 ]] && kern=("$ob/gfx_kernels.cpp.o")
     pool binary "$dir/funeos-gfxbench" "$cxx" "$@" "$ob/tools_gfxbench.cpp.o" "$ob"/gfx_{backdrop,canvas,compose,glyph,mip,present,rscratch,stb,warp,xform}.cpp.o \
@@ -1723,6 +1724,7 @@ build_dev() {
         [[ ${pred[pkg]} == 1 ]] && "$bin/$tc_host-strip" "$d/funeos-plslot"
         [[ ${pred[bcb]} == 1 && ${pred[ab]} == 0 ]] && "$bin/$tc_host-strip" "$d/funeos-writer"
         [[ ${pred[initupt]} == 1 ]] && "$bin/$tc_host-strip" "$d/funeos-m500-flash"
+        [[ ${pred[m500]} == 1 ]] && "$bin/$tc_host-strip" "$d/funeos-m500slot"
         [[ $board == pb ]] && "$bin/$tc_host-strip" "$d/funeos-ctl"
         [[ $devctl == 1 ]] && "$bin/$tc_host-strip" "$d/funeos-devctl"
         [[ $board == dx160 ]] && "$bin/$tc_host-strip" "$d/funeos-early" "$d/funeos-gl"

@@ -101,6 +101,7 @@ while read S D T O; do
   $B mount -t $T -o ${O:-ro} /dev/block/by-name/$S $D || log "mount fail $S"
 done < /m500w/mounts.list
 UM=0
+FRESH=0
 $B mkdir -p $UD
 if [ -e /dev/block/by-name/userdata ]; then
   BL=$($B blkid /dev/block/by-name/userdata)
@@ -109,7 +110,11 @@ if [ -e /dev/block/by-name/userdata ]; then
     *)
       if $B dd if=/dev/block/by-name/userdata of=/dev/null bs=1024 count=4 2> /dev/null; then
         log "userdata format"
-        $B mke2fs -q -L funedata -i 65536 -m 0 /dev/block/by-name/userdata || log "userdata format fail"
+        if $B mke2fs -q -L funedata -i 65536 -m 0 /dev/block/by-name/userdata; then
+          FRESH=1
+        else
+          log "userdata format fail"
+        fi
       else
         log "userdata read fail, not formatted"
       fi
@@ -124,6 +129,7 @@ if [ -e /dev/block/by-name/userdata ]; then
 fi
 if [ $UM = 1 ]; then
   $B mkdir -p $UD/funeos/update
+  [ $FRESH = 1 ] && : > $UD/funeos/install-window && $B sync
   if [ -e $UD/funeos/update/apply ]; then
     $FLASH apply $UD
     read RES < $UD/funeos/update/result
@@ -137,7 +143,8 @@ fi
 RS=0
 [ $UM = 1 ] && [ -x $UD/rootfs/start ] && RS=1
 ADB=0
-[ $UM = 1 ] && [ $RS = 0 ] && ADB=1
+[ $RS = 1 ] && $B rm -f $UD/funeos/install-window
+[ $UM = 1 ] && [ $RS = 0 ] && [ -e $UD/funeos/install-window ] && ADB=1
 usbdebug && ADB=1
 [ $UM = 0 ] && log "userdata not mounted, adb follows usbDebug only"
 UDC=

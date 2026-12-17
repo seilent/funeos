@@ -133,8 +133,10 @@ std::string os_text()
                     name = name.substr(1, name.size() - 2);
             }
     struct utsname u;
-    if (uname(&u) == 0)
-        put(name, {", kernel ", u.release, " ", u.machine});
+    if (uname(&u) == 0) {
+        std::string rel = u.release;
+        put(name, {", kernel ", rel.substr(0, rel.find_first_not_of("0123456789.")), " ", u.machine});
+    }
     return name;
 #endif
 }
@@ -168,7 +170,7 @@ std::string log_text(const ReportIn& in)
     }
     head += "\n[log]\n";
     Scrub s = scrub_of(in, head);
-    std::string out = scrub_clean(tool_banner(in.version)) + "\n", tail;
+    std::string out = scrubbed(tool_banner(in.version), s) + "\n", tail;
     for (const std::string& l : lines_of(head))
         put(out, {scrubbed(l, s), "\n"});
     for (const std::string& l : in.log)
@@ -225,7 +227,7 @@ std::string write_player_logs(const ReportIn& in, const std::vector<std::pair<st
     std::string name = "funeOS player logs ", out;
     put(name, {utc_stamp(in.at), ".txt"});
     Scrub s = scrub_of(in, "");
-    put(out, {scrub_clean(tool_banner(in.version)), "\ntime ", utc_text(in.at), "\nplayer ", scrubbed(in.serial, s),
+    put(out, {scrubbed(tool_banner(in.version), s), "\ntime ", utc_text(in.at), "\nplayer ", scrubbed(in.serial, s),
               "\n"});
     for (const auto& f : files)
         put(out, {"\n[", f.first, "]\n", player_log_text(in, f.second)});

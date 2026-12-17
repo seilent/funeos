@@ -9019,6 +9019,29 @@ void App::page_home()
         over_dirty_ = true;
 }
 
+void App::page_model()
+{
+    if (over_ == Over::None || phase_ != Phase::Page || stack_.empty() || page_gen_ != page_screen()) {
+        page_model_on_ = false;
+        return;
+    }
+    PageId id = top();
+    PrepStamp s = prep_stamp(id);
+    uint64_t sig = ((uint64_t)s.rev << 32) | s.lib;
+    if (!page_model_on_ || page_model_id_ != id) {
+        page_model_on_ = true;
+        page_model_id_ = id;
+        page_model_sig_ = sig;
+        return;
+    }
+    if (sig == page_model_sig_)
+        return;
+    page_model_sig_ = sig;
+    page_form(page_hide_, page_covered_, page_chrome_, true, kScreen);
+    if (over_ != Over::PullDown)
+        over_dirty_ = true;
+}
+
 void App::lyrics_offset_changed()
 {
     if (lyrics_.track == kNone || lyrics_.pending)
@@ -46386,6 +46409,7 @@ void App::frame_at(int64_t now, Presenter& p)
     if (over_ != Over::None) {
         page_np(now);
         page_home();
+        page_model();
         if (page_handover()) {
             page_late_ = false;
             if (over_ != Over::PullDown)

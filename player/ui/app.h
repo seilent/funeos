@@ -3255,6 +3255,7 @@ private:
     void page_np(int64_t now);
     bool page_np_due() const { return over_ != Over::None && page_np_at_ >= 0 && now_ >= page_np_at_; }
     void page_home();
+    void page_model();
     bool page_home_due() const
     {
         return over_ != Over::None && stack_.empty() && stale_seq_ != page_stale_ && page_gen_ >= 8 &&
@@ -4738,6 +4739,9 @@ private:
     JumpGrid jump_;
     Keyboard kbd_, kbd_prep_;
     uint32_t keys_named_ = 0, page_ver_ = 1, page_named_ = 0, page_gen_ = 0, page_snap_ = 0, page_stale_ = 0;
+    uint64_t page_model_sig_ = 0;
+    PageId page_model_id_ = PageId::Hub;
+    bool page_model_on_ = false;
     bool page_hide_ = false, page_covered_ = false, page_chrome_ = true, page_pure_ = false, page_late_ = false;
     DamageLog page_log_;
     NowPlaying::PageKey page_np_;

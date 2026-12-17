@@ -12708,6 +12708,13 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             fprintf(stderr, "funeos: shot style needs a board with the Style UI\n");
             return 2;
         } else {
+            run = shot_run(f);
+            auto moves_at = std::find(f.begin() + 1, f.end(), "moves");
+            bool live = std::find(f.begin() + 1, f.end(), "idle") != f.end() ||
+                        (moves_at != f.end() && std::find(moves_at, f.end(), "still") == f.end());
+            app.shot_style_still(!live);
+            if (!live)
+                fprintf(stderr, "funeos: shot style idle and bar held at their start pose\n");
             static const std::pair<const char*, style::Screen> screens[] = {
                 {"home", style::Screen::Home},          {"music", style::Screen::Music},
                 {"albums", style::Screen::Albums},      {"artists", style::Screen::Artists},
@@ -12889,23 +12896,9 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                         broken = true;
                                 }});
             }
-            auto tap_at = std::find(f.begin() + 1, f.end(), "tap");
-            if (tap_at != f.end()) {
-                static const std::pair<const char*, style::Hit> hits[] = {
-                    {"item", style::Hit::Item}, {"hero", style::Hit::Hero},     {"recent", style::Hit::Recent},
-                    {"row", style::Hit::Row},   {"header", style::Hit::Header},
-                };
-                std::string what = tap_at + 1 != f.end() ? *(tap_at + 1) : "";
-                const auto* h = std::find_if(std::begin(hits), std::end(hits),
-                                             [&what](const auto& w) { return what == w.first; });
-                if (h == std::end(hits)) {
-                    fprintf(stderr, "funeos: shot style: no tap target %s\n", what.c_str());
-                    return 2;
-                }
-                bool one = h->second == style::Hit::Hero || h->second == style::Hit::Header;
-                style::Target want{h->second, one ? 0 : num((size_t)(tap_at - f.begin()) + 2, 0)};
+            auto tap_hit = [&app, &broken, &acts](int at, style::Target want) {
                 auto down = std::make_shared<Event>(Event{Ev::TouchUp});
-                acts.push_back({900, [&app, &broken, want, down](int t) {
+                acts.push_back({at, [&app, &broken, want, down](int t) {
                                     Rect r = app.shot_style_rect(want);
                                     Event e = std_event({Ev::TouchDown, t, fx_div(fx_int((r.x0 + r.x1) / 2), tok::u),
                                                          fx_div(fx_int((r.y0 + r.y1) / 2), tok::u)});
@@ -12920,7 +12913,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                     *down = e;
                                     app.event(e, t);
                                 }});
-                acts.push_back({950, [&app, down](int t) {
+                acts.push_back({at + 50, [&app, down](int t) {
                                     if (down->kind != Ev::TouchDown)
                                         return;
                                     Event e = *down;
@@ -12928,9 +12921,38 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                     e.ms = t;
                                     app.event(e, t);
                                 }});
+            };
+            auto tap_at = std::find(f.begin() + 1, f.end(), "tap");
+            if (tap_at != f.end()) {
+                static const std::pair<const char*, style::Hit> hits[] = {
+                    {"item", style::Hit::Item}, {"hero", style::Hit::Hero},     {"recent", style::Hit::Recent},
+                    {"row", style::Hit::Row},   {"header", style::Hit::Header},
+                };
+                std::string what = tap_at + 1 != f.end() ? *(tap_at + 1) : "";
+                const auto* h = std::find_if(std::begin(hits), std::end(hits),
+                                             [&what](const auto& w) { return what == w.first; });
+                if (h == std::end(hits)) {
+                    fprintf(stderr, "funeos: shot style: no tap target %s\n", what.c_str());
+                    return 2;
+                }
+                bool one = h->second == style::Hit::Hero || h->second == style::Hit::Header;
+                tap_hit(900, {h->second, one ? 0 : num((size_t)(tap_at - f.begin()) + 2, 0)});
                 for (int at : {1000, 1500})
                     acts.push_back({at, [&app](int) { app.shot_style_stack(); }});
             }
+            if (std::find(f.begin() + 1, f.end(), "prevhold") != f.end()) {
+                key(1100, Ev::PrevDown);
+                key(1500, Ev::PrevHold);
+                acts.push_back({2550, [&app](int) { app.shot_style_hold(); }});
+            }
+            if (std::find(f.begin() + 1, f.end(), "warmlog") != f.end())
+                for (int at = 950; at < 1550; at += kStep)
+                    acts.push_back({at, [&app](int t) {
+                                        int64_t w = app.wake_at();
+                                        std::string in = w < 0 ? "none" : std::to_string(w - t) + " ms";
+                                        fprintf(stderr, "funeos: shot warm owed %d wake in %s\n",
+                                                (int)app.shot_warm_owed(), in.c_str());
+                                    }});
             acts.push_back({600, [&app, &f, &broken, which, album, by_row, n](int) {
                                 uint32_t item = which == style::Screen::Album ? album : by_row ? n : kNone;
                                 if (which == style::Screen::Folders && f.size() > 4) {
@@ -12949,6 +12971,129 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                             }});
             frame_hook = [&app](int t) { app.shot_style_feed(t); };
             end = 600 + num(2, 1000);
+            auto moves = std::find(f.begin() + 1, f.end(), "moves");
+            if (moves != f.end()) {
+                struct Step {
+                    int at;
+                    bool edge;
+                    style::Target want;
+                    bool press = false;
+                    Ev key = Ev::Play;
+                };
+                struct Case {
+                    const char* name;
+                    int length;
+                    std::vector<Step> steps;
+                };
+                static const Case cases[] = {
+                    {"rest", 1000, {}},
+                    {"nav", 8100,
+                     {{600, false, {style::Hit::Item, 0}},
+                      {1800, false, {style::Hit::Row, 0}},
+                      {3100, false, {style::Hit::Row, 1}},
+                      {4700, true, {}},
+                      {5900, true, {}},
+                      {7100, false, {style::Hit::Header, 0}}}},
+                    {"homenp", 3000, {{600, false, {style::Hit::Hero, 0}}, {1800, true, {}}}},
+                    {"idle", 9000, {}},
+                    {"fling", 3512, {}},
+                    {"bar", 6500, {{4200, false, {style::Hit::Item, 0}}, {5000, false, {style::Hit::Header, 0}}}},
+                    {"album", 6000,
+                     {{600, false, {style::Hit::Row, 1}},
+                      {2200, false, {style::Hit::Row, 1}},
+                      {3800, true, {}},
+                      {5000, false, {style::Hit::Header, 0}}}},
+                    {"keys", 17850,
+                     {{0, false, {}, true, Ev::PlayDouble},
+                      {1800, false, {}, true, Ev::Next},
+                      {3300, false, {}, true, Ev::Next},
+                      {4600, false, {}, true, Ev::Prev},
+                      {5900, false, {}, true, Ev::Play},
+                      {7100, false, {}, true, Ev::Play},
+                      {8300, false, {}, true, Ev::PlayDouble},
+                      {9100, false, {}, true, Ev::Next},
+                      {11900, false, {style::Hit::Header, 0}},
+                      {12700, false, {style::Hit::Header, 0}},
+                      {13500, false, {}, true, Ev::Next},
+                      {15900, false, {}, true, Ev::VolUp},
+                      {16000, false, {}, true, Ev::VolUpRelease},
+                      {16050, false, {}, true, Ev::VolUp},
+                      {16150, false, {}, true, Ev::VolUpRelease}}},
+                    {"rapid", 3840,
+                     {{500, false, {}, true, Ev::Next},
+                      {620, false, {}, true, Ev::Next},
+                      {740, false, {}, true, Ev::Next},
+                      {2240, false, {}, true, Ev::Prev},
+                      {2340, false, {}, true, Ev::Prev}}},
+                    {"volume", 9990,
+                     {{500, false, {}, true, Ev::VolUp},     {600, false, {}, true, Ev::VolUpRelease},
+                      {650, false, {}, true, Ev::VolUp},     {750, false, {}, true, Ev::VolUpRelease},
+                      {800, false, {}, true, Ev::VolUp},     {900, false, {}, true, Ev::VolUpRelease},
+                      {950, false, {}, true, Ev::VolUp},     {1050, false, {}, true, Ev::VolUpRelease},
+                      {1100, false, {}, true, Ev::VolUp},    {1200, false, {}, true, Ev::VolUpRelease},
+                      {1250, false, {}, true, Ev::VolUp},    {1350, false, {}, true, Ev::VolUpRelease},
+                      {3050, false, {}, true, Ev::VolDown},  {3150, false, {}, true, Ev::VolDownRelease},
+                      {3230, false, {}, true, Ev::VolDown},  {3330, false, {}, true, Ev::VolDownRelease},
+                      {3410, false, {}, true, Ev::VolDown},  {3510, false, {}, true, Ev::VolDownRelease},
+                      {3590, false, {}, true, Ev::VolDown},  {3690, false, {}, true, Ev::VolDownRelease},
+                      {5290, false, {}, true, Ev::PlayDouble},
+                      {5890, false, {}, true, Ev::VolUp},    {5990, false, {}, true, Ev::VolUpRelease},
+                      {6040, false, {}, true, Ev::VolUp},    {6140, false, {}, true, Ev::VolUpRelease},
+                      {6190, false, {}, true, Ev::VolUp},    {6290, false, {}, true, Ev::VolUpRelease},
+                      {7590, false, {}, true, Ev::PlayDown}, {7990, false, {}, true, Ev::PlayHold}}},
+                };
+                std::string name = moves + 1 != f.end() ? *(moves + 1) : "";
+                const auto* m = std::find_if(std::begin(cases), std::end(cases),
+                                             [&name](const auto& c) { return name == c.first; });
+                if (m == std::end(cases)) {
+                    fprintf(stderr, "funeos: shot style: no moves case %s\n", name.c_str());
+                    return 2;
+                }
+                end = 1200;
+                for (const Step& st : m->steps) {
+                    if (st.press) {
+                        Ev down = st.key == Ev::Prev   ? Ev::PrevDown
+                                  : st.key == Ev::Next ? Ev::NextDown
+                                  : st.key == Ev::Play ? Ev::PlayDown
+                                                       : st.key;
+                        if (down != st.key)
+                            key(end + st.at - 100, down);
+                        key(end + st.at, st.key);
+                        continue;
+                    }
+                    if (!st.edge) {
+                        tap_hit(end + st.at, st.want);
+                        continue;
+                    }
+                    fx y = fx_div(fx_int(kPortraitH / 2), tok::u);
+                    for (int k = 0; k <= 13; k++)
+                        std_ev(end + st.at + 16 * k, k == 0 ? Ev::TouchDown : k == 13 ? Ev::TouchUp : Ev::TouchMove,
+                               fx_div(fx_int(4 + 24 * std::min(k, 12)), tok::u), y);
+                }
+                if (name == "fling") {
+                    fx x = fx_div(fx_int(340), tok::u);
+                    for (int k = 0; k <= 7; k++)
+                        std_ev(end + 600 + 16 * k, k == 0 ? Ev::TouchDown : k == 7 ? Ev::TouchUp : Ev::TouchMove, x,
+                               fx_div(fx_int(1000 - 100 * std::min(k, 6)), tok::u));
+                    fx y = fx_div(fx_int(600), tok::u);
+                    std_ev(end + 2712, Ev::TouchDown, x, y);
+                    std_ev(end + 2762, Ev::TouchUp, x, y);
+                    acts.push_back({end + 2712, [&app](int) {
+                                        style::Target t = app.shot_style_hit(340, 600);
+                                        fprintf(stderr, "funeos: shot style tap at 340 600 hit %d %d\n", (int)t.hit,
+                                                t.n);
+                                    }});
+                }
+                if (name == "idle")
+                    for (int at : {3000, 8000})
+                        acts.push_back({end + at, [&app](int) {
+                                            const char* on = app.animating_term(true);
+                                            const char* rest = app.animating_term(false);
+                                            fprintf(stderr, "funeos: shot style idle term %s rest %s\n",
+                                                    on ? on : "none", rest ? rest : "none");
+                                        }});
+                run = m->length * 60 / 1000 + 1;
+            }
         }
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], bookhome[:SEED[:off]], qp:MS[:SEED[:N[:play[:homeknob:K]]]], qpx:MS[:SEED[:N[:play[:homeknob:K]]]], qpswipe:MS[:low|band], heldask:MS:pair|pairmove|usb, hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
@@ -12967,7 +13112,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                         "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur][:home], "
                         "t16page:MS[:PIVOT], "
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
-                        "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|lines:CASE|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM[:REST]|hometap:ITEM[:REST]|hold:bt|hold:wifi|guard:bt], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|wrap|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums|jumptap:PIVOT|jumptapdone:PIVOT|blank|hits:SUB|toheader[:SUB]|clear|cleared[:cancel]|switch[:none]|switchlate], wifi:MS[:STATE], webui:MS[:row|erase|rise|forgetall|dropaccount|emptytrash|trashchanged|leave[:no]|pair|pairreset|rownolabel|erasenolabel|toastnolabel|erasing|trash], webui:MS:address:starting|failed|stopped|notready|port80busy|usb|usblong|toast|waiting|slowed|playing|unitlow|unitlowtoast|pair|nochanges|cardlong|nonetwork|labellong, webnp:MS[:paused|rings|long|volume|fav|gone|noart|vol0|vol100|wide|saver|savergone|lock|lockgone|locknolabel|nav|volpaused|volgone|volnone|seek|statusvol|nolabel|volnolabel|line|linenolabel|sheet|pull|pullnolabel], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold, style:SCREEN[:MS[:N[:DIR[+DIR...]]]][:none|short|empty][:play][:phone[:art]][:web|webidle|rx|signin][:shrink|reload][:tap:item|hero|recent|row|header[:K]][:pic|gone][:text|long][:sub][:teal|red] (a board with the Style UI; SCREEN home, music, albums, artists, songs, genres, folders, playlists, audiobooks, album, np, artist, genre or playlist; N the album row played, from 72 s when its track runs longer, the album page's, and the artist, genre or playlist row the page opens; shrink a list set without that playlist swapped in at 800 ms, the stack logged at 700 and 1500; reload the library swapped at 800 ms for the same one with a new paths stamp, so the list set resets, a check at 900 that it did, the set back at 1200 and the play's first id and origin logged at 1400 against the held playlist's; tap a touch at 900 and its lift at 950 on the centre of Home's item K, its playing hero, Recent cover K, row K or the header (the album and playlist pages' title block), each checked against the style's own hit report first, the stack logged at 1000 and 1500; DIR the folder the folders screen opens; empty no play history; play keeps it playing; phone a phone's track, art with the phone's art; web, rx and signin a Web UI, receiver or sign in take and its leave, webidle a Web UI take and its idle close after 30 min, the stack logged; pic, gone, text, long and sub set the nothing playing card: a picture copied into the card's Pictures folder, a picture name not on the card, TEXT, a long TEXT, SUBTEXT); "
+                        "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|lines:CASE|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM[:REST]|hometap:ITEM[:REST]|hold:bt|hold:wifi|guard:bt], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|wrap|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums|jumptap:PIVOT|jumptapdone:PIVOT|blank|hits:SUB|toheader[:SUB]|clear|cleared[:cancel]|switch[:none]|switchlate], wifi:MS[:STATE], webui:MS[:row|erase|rise|forgetall|dropaccount|emptytrash|trashchanged|leave[:no]|pair|pairreset|rownolabel|erasenolabel|toastnolabel|erasing|trash], webui:MS:address:starting|failed|stopped|notready|port80busy|usb|usblong|toast|waiting|slowed|playing|unitlow|unitlowtoast|pair|nochanges|cardlong|nonetwork|labellong, webnp:MS[:paused|rings|long|volume|fav|gone|noart|vol0|vol100|wide|saver|savergone|lock|lockgone|locknolabel|nav|volpaused|volgone|volnone|seek|statusvol|nolabel|volnolabel|line|linenolabel|sheet|pull|pullnolabel], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold, style:SCREEN[:MS[:N[:DIR[+DIR...]]]][:none|short|empty][:play][:phone[:art]][:web|webidle|rx|signin][:shrink|reload][:tap:item|hero|recent|row|header[:K]][:warmlog][:moves:CASE][:runN][:pic|gone][:text|long][:sub][:teal|red] (a board with the Style UI; SCREEN home, music, albums, artists, songs, genres, folders, playlists, audiobooks, album, np, artist, genre or playlist; N the album row played, from 72 s when its track runs longer, the album page's, and the artist, genre or playlist row the page opens; shrink a list set without that playlist swapped in at 800 ms, the stack logged at 700 and 1500; reload the library swapped at 800 ms for the same one with a new paths stamp, so the list set resets, a check at 900 that it did, the set back at 1200 and the play's first id and origin logged at 1400 against the held playlist's; tap a touch at 900 and its lift at 950 on the centre of Home's item K, its playing hero, Recent cover K, row K or the header (the album and playlist pages' title block), each checked against the style's own hit report first, the stack logged at 1000 and 1500; warmlog the warm sets' owed state and the next wake logged every 16 ms for 600 ms from the tap's lift; moves:CASE the case's inputs from 1200 ms, with its frames at 60 fps from 1200 ms to the case's end (CASE rest: no input, 1000 ms; nav: taps on Music at 600, on Albums at 1800 and on album row 1 at 3100, edge swipes at 4700 and 5900 and the header at 7100, 8100 ms; album, from Albums: taps on album row 1 at 600 and on its track row 1 at 2200, an edge swipe at 3800 and the header at 5000, 6000 ms); runN N frames at 60 fps from 600 + MS; DIR the folder the folders screen opens; empty no play history; play keeps it playing; phone a phone's track, art with the phone's art; web, rx and signin a Web UI, receiver or sign in take and its leave, webidle a Web UI take and its idle close after 30 min, the stack logged; pic, gone, text, long and sub set the nothing playing card: a picture copied into the card's Pictures folder, a picture name not on the card, TEXT, a long TEXT, SUBTEXT); "
                         "a sleepflag field sets the sleep dev flag, a sleeplost field a last sleep that did not wake, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a lineout field JACK OUTPUT LINE OUT (np opens the line out prompt), a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a collide field SAVER COLLIDE with its report in SHOT.collide.txt, a bgdefault field the board's default BACKGROUND, an accentdefault field the default ACCENT, "
                         "a btoff field the pull down BLUETOOTH OFF, a wifioff field the pull down WI-FI OFF, "

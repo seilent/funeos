@@ -433,6 +433,20 @@ public:
         return over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Guard ? menu_.bounds() : Rect{};
     }
     bool animating(bool pan = true) const;
+    bool style_idle() const
+    {
+        if constexpr (board::kStyleUi)
+            if (style_on())
+                return style_.idle_shown(style_parts_shown());
+        return false;
+    }
+    bool rest_animating() const
+    {
+        if constexpr (board::kStyleUi)
+            if (style_on())
+                return animating(false);
+        return animating();
+    }
     const char* animating_term(bool pan = true) const;
     const char* motion_term() const;
     bool frames_cpu() const { return show_cpu_; }
@@ -837,6 +851,7 @@ public:
             style_.set_card(c);
     }
     void shot_style_feed(int64_t now) { style_feed(now); }
+    bool shot_warm_owed() const { return backend_.warm_owed(); }
     style::Target shot_style_hit(int x, int y) const
     {
         if constexpr (board::kStyleUi)
@@ -859,6 +874,12 @@ public:
             rx_ask_leave(now);
     }
     void shot_style_stack() const;
+    void shot_style_hold() const;
+    void shot_style_still(bool on)
+    {
+        if constexpr (board::kStyleUi)
+            style_.hold_still(on);
+    }
     void shot_ask_state() const;
     void shot_switch_state() const;
     void shot_builtin_ask() { builtin_ask_ = true; }
@@ -2519,6 +2540,8 @@ private:
     void style_switch(int64_t now);
     fd::Shown style_show(int64_t now, Presenter& p, Rect& d);
     void style_feed(int64_t now);
+    void style_warm();
+    void style_warm_drop();
     void style_key(const Event& e, int64_t now);
     void style_touch(const Event& e, int64_t now);
     void style_play(int64_t now);
@@ -3726,7 +3749,7 @@ private:
     {
         if constexpr (board::kStyleUi)
             if (style_on())
-                return phase_ == Phase::Home && !pan_moving_ && style_.settled(now_);
+                return phase_ == Phase::Home && !pan_moving_ && (storage_ || style_.settled(now_));
         return (phase_ == Phase::Home && !pan_moving_) || phase_ == Phase::Page || phase_ == Phase::Np;
     }
     void qp_dirty();
@@ -6098,6 +6121,7 @@ private:
     int lit_drawn_ = -1;
     uint64_t home_seq_ = 0;
     std::vector<uint16_t> home_warm_;
+    std::vector<uint16_t> style_rest_ids_, style_move_ids_;
     bool home_retry_ = false;
     Rect menu_ink_;
     bool peek_stale_ = true, menu_stale_ = true;
@@ -6443,6 +6467,7 @@ private:
     int64_t cover_read_at_ = -1000000;
     uint32_t room_seq_ = 0;
     RoomWait mv_room_, mv_style_room_, cover_room_, style_cover_room_;
+    uint32_t style_play_id_ = 0;
     uint64_t fold_want_ = 0, fold_asked_ = 0, fold_held_ = 0, fold_fail_ = 0;
     int64_t fold_at_ = -1, fold_ms_ = kAheadReadMs;
     long cover_anon_ = -1, cover_avail_ = -1;

@@ -548,8 +548,20 @@ App::App(Fonts& fonts, TileCache& tiles)
     kbd_.set_qwerty(board::kQwerty);
     qp_.set_art_room([this](size_t bytes) { return gate_room() >= (long)((bytes + 1023) / 1024); });
     qp_.set_art_fill(Backend::kArtKeep);
-    if constexpr (board::kStyleUi)
-        style_.set_whole([this](uint16_t id, uint32_t v) { return backend_.cpu_run() || backend_.layer_whole(id, v); });
+    if constexpr (board::kStyleUi) {
+        style_.set_whole([this](uint16_t id, uint32_t v) {
+            if constexpr (std::is_same_v<Backend, CpuBackend>)
+                return true;
+            else
+                return backend_.layer_whole(id, v);
+        });
+        style_.set_held([this](uint16_t id, [[maybe_unused]] uint32_t v) {
+            if constexpr (std::is_same_v<Backend, CpuBackend>)
+                return v;
+            else
+                return backend_.layer_held(id);
+        });
+    }
     move_src_.app = this;
     saver_src_.app = this;
     lock_src_.app = this;
@@ -1355,7 +1367,7 @@ bool App::sprite_room(int64_t cost, int bands, bool whole) const
     if (sprite_bands_ >= 0)
         return bands < sprite_bands_;
     int64_t used = prof::mono_ns() - tick_ns_;
-    if (!animating()) {
+    if (!rest_animating()) {
         if (whole)
             return (cost > 0 && cost <= period_ns_ - used) || (bands == 0 && cost == 0);
         return bands == 0 || cost <= period_ns_ - used;
@@ -7197,7 +7209,7 @@ void App::leave_home(PageId id, int64_t now, bool word)
 {
     if constexpr (board::kStyleUi)
         if (style_on()) {
-            style_.push_shared(id);
+            style_.push_shared(id, now);
             return;
         }
     turns_++;
@@ -7795,7 +7807,7 @@ void App::push_page(PageId id, int64_t now)
 {
     if constexpr (board::kStyleUi)
         if (style_on()) {
-            style_.push_shared(id);
+            style_.push_shared(id, now);
             return;
         }
     int row = push_row_;
@@ -7863,7 +7875,7 @@ void App::pop_page(int64_t now, bool morph)
 {
     if constexpr (board::kStyleUi)
         if (style_on()) {
-            style_left(style_.back(), now);
+            style_left(style_.leave(now), now);
             return;
         }
     prof::Scope pp(prof::PopPage);
@@ -8057,11 +8069,14 @@ void App::style_switch(int64_t now)
             for (PageId id : style_.home())
                 (id == PageId::Bt || id == PageId::UsbDac ? back : left).push_back(id);
             style_left(left, now);
+            style_warm_drop();
             style_.choose(style::UiStyle::Base, style_want_.scheme);
             tiles_.cover_drop();
             style_cover_room_ = RoomWait{};
             home_warm_paint();
             home_under(now);
+            held_.clear();
+            motion_end(now);
             if (key_down_)
                 key_down_(style_on());
             if (back.empty()) {
@@ -10861,7 +10876,7 @@ void App::render_snapshot(Canvas& c, int64_t now, bool hide_focus, bool covered,
         if (style_on()) {
             Frame f;
             f.reset(style::roles(style_.scheme()).dark, "style", (int)phase_, (int)Over::None, kFrameFull);
-            style_.ops(f, op_ids(OpFamily::Style).first, now_, false);
+            style_.ops(f, op_ids(OpFamily::Style).first, now, false);
             FrameScratch sc;
             frame_draw(f, c, style_.src(), sc);
             return;
@@ -19606,6 +19621,8 @@ fd::Shown App::style_show(int64_t now, Presenter& p, Rect& d)
         f.reset(style::roles(style_.scheme()).dark, "style", (int)phase_, (int)Over::None,
                 page_full_ ? kFrameFull : 0u);
         style_.ops(f, op_ids(OpFamily::Style).first, now, style_parts_shown());
+        if (f.over_cap)
+            log_info("funeos: style ops over cap\n");
         FrameHooks hooks;
         ShowOpts o;
         o.commit = true;
@@ -19630,6 +19647,7 @@ void App::style_feed(int64_t now)
         std::shared_ptr<const Snapshot> snap = hub_.library();
         style_.set_lib({snap, artist_list(), hub_.folders(), shown_lists_, genres(snap)});
         style_.set_status({clock_text(), battery_, prefs().battery_percent, sys_ && sys_->charging()});
+        style_.set_swap(board::kSwapKeys && prefs().swap_keys);
         const WebNow* web = web_track() ? &web_np_ : nullptr;
         const BtPhone* phone = phone_track_ || rx_leave_ ? &phone_view_ : nullptr;
         NowPlaying::Shown s = now_source(web, phone, &np_browser_, player_);
@@ -19664,9 +19682,12 @@ void App::style_feed(int64_t now)
             cur.next = player_->next_track();
             cur.queue[0] = s.next;
             cur.queue[1] = s.later[0];
-            cur.pos_ms = player_->position_ms();
+            bool seek = key_seek_.dir && key_seek_.pos >= 0;
+            cur.pos_ms = seek ? key_seek_.pos : player_->position_ms();
+            if (seek)
+                cur.dur_ms = key_seek_.dur;
             cur.at = now;
-            cur.playing = player_->playing();
+            cur.playing = !seek && player_->playing();
         }
         style_.set_now(cur);
         style::Home h;
@@ -19686,7 +19707,10 @@ void App::style_feed(int64_t now)
             }
         }
         style_.set_home(h);
+        style_.set_shown(style_parts_shown(), now);
         style_.prepare(now);
+        if (!storage_)
+            style_warm();
         uint64_t held = tiles_.cover_held();
         long need = tiles_.cover_need_kb();
         if (held != style_cover_room_.id)
@@ -19695,6 +19719,36 @@ void App::style_feed(int64_t now)
             tiles_.cover_retry();
             style_cover_room_ = RoomWait{};
         }
+    }
+}
+
+void App::style_warm()
+{
+    if constexpr (board::kStyleUi) {
+        uint16_t ids[4];
+        int n = style_.rest_ids(ids);
+        if (n != (int)style_rest_ids_.size() || !std::equal(ids, ids + n, style_rest_ids_.begin())) {
+            style_rest_ids_.assign(ids, ids + n);
+            backend_.warm_layers(WarmBy::StyleRest, fd::Warm::Rest, &style_.src(), ids, n);
+            log_info("funeos: style warm StyleRest %d\n", n);
+        }
+        n = style_.move_ids(ids);
+        if (n != (int)style_move_ids_.size() || !std::equal(ids, ids + n, style_move_ids_.begin())) {
+            style_move_ids_.assign(ids, ids + n);
+            backend_.warm_layers(WarmBy::StyleMove, fd::Warm::Move, &style_.src(), ids, n);
+            log_info("funeos: style warm StyleMove %d\n", n);
+        }
+    }
+}
+
+void App::style_warm_drop()
+{
+    if constexpr (board::kStyleUi) {
+        backend_.warm_layers(WarmBy::StyleRest, fd::Warm::Rest, &style_.src(), nullptr, 0);
+        backend_.warm_layers(WarmBy::StyleMove, fd::Warm::Move, &style_.src(), nullptr, 0);
+        style_rest_ids_.clear();
+        style_move_ids_.clear();
+        log_info("funeos: style warm StyleRest 0\n");
     }
 }
 
@@ -19733,6 +19787,14 @@ void App::shot_style_stack() const
     }
 }
 
+void App::shot_style_hold() const
+{
+    if constexpr (board::kStyleUi)
+        log_info("funeos: shot style hold elapsed %s seek %lld player %lld\n",
+                 format_time(style_.elapsed_ms()).c_str(), (long long)key_seek_.pos,
+                 (long long)(player_ ? player_->position_ms() : -1));
+}
+
 void App::shot_ask_state() const
 {
     log_info("funeos: ask state phase %d, settled %d, over %d, closing %d, lock %d, keyboard %d, touch down %d, "
@@ -19769,9 +19831,9 @@ void App::style_key(const Event& e, int64_t now)
             return;
         case Ev::PlayDouble:
             if (style_.page() == style::Screen::Np)
-                style_.back();
+                style_left(style_.leave(now), now);
             else if (!dac_held())
-                style_.go(style::Screen::Np, kNone);
+                style_.open(style::Screen::Np, kNone, now);
             return;
         case Ev::PrevHold:
         case Ev::NextHold:
@@ -19787,6 +19849,20 @@ void App::style_key(const Event& e, int64_t now)
             if (!player_)
                 return;
             step_volume(e.kind == Ev::VolUp ? 1 : -1, now);
+            style_.volume(e.kind == Ev::VolUp ? 1 : -1, vol_pct(), now);
+            return;
+        case Ev::PlayHold:
+            if (player_)
+                style_.volume(0, vol_pct(), now);
+            return;
+        case Ev::PrevDown:
+            style_.press(board::kKeyPrev, now);
+            return;
+        case Ev::PlayDown:
+            style_.press(board::kKeyPlay, now);
+            return;
+        case Ev::NextDown:
+            style_.press(board::kKeyNext, now);
             return;
         default:
             return;
@@ -19801,8 +19877,11 @@ void App::style_touch(const Event& e, int64_t now)
             touch_down_ = false;
             style_.prepare(now);
         }
-        if (style_.event(e) == style::Act::Play)
+        style::Act a = style_.event(e, now);
+        if (a == style::Act::Play)
             style_play(now);
+        else if (a == style::Act::Left)
+            style_left(style_.take_left(), now);
     }
 }
 
@@ -19854,19 +19933,22 @@ void App::style_play(int64_t now)
         } else {
             return;
         }
-        std::function<void(bool, int64_t)> then = [this](bool ok, int64_t at) {
-            if (!ok)
+        uint32_t id = ++style_play_id_;
+        std::function<void(bool, int64_t)> then = [this, id](bool ok, int64_t at) {
+            if (!ok) {
                 log_info("funeos: nothing to play\n");
+                style_.play_failed(id);
+            }
             poll_player(at);
         };
         bool local = false;
         if (!play_gate(req, then, now, &local)) {
             if (local && player_->card_ready())
-                style_.go(style::Screen::Np, kNone);
+                style_.open_play(id, now);
             return;
         }
         local_commit(play_build(std::move(req)), std::move(then), now);
-        style_.go(style::Screen::Np, kNone);
+        style_.open_play(id, now);
     }
 }
 
@@ -25126,9 +25208,9 @@ bool App::hold_event(const Event& e, int64_t now)
         backend_.scheme_end();
     bool vol = e.kind == Ev::VolUp || e.kind == Ev::VolDown || e.kind == Ev::VolUpHold || e.kind == Ev::VolDownHold;
     if constexpr (board::kStyleUi)
-        if (style_on() && style_.page_moving(now) && !player_key(e) && !continuation(e) && !vol &&
-            e.kind != Ev::PlayHold && e.kind != Ev::PowerTap && e.kind != Ev::PowerHold &&
-            e.kind != Ev::PowerHoldShort) {
+        if (style_on() && over_ == Over::None && !lock_shown_ && !storage_ && style_.page_moving(now) &&
+            !player_key(e) && !continuation(e) && !vol && e.kind != Ev::PlayHold && e.kind != Ev::PowerTap &&
+            e.kind != Ev::PowerHold && e.kind != Ev::PowerHoldShort) {
             if (press_end(e.kind) && !held_start(e))
                 end_arrives(e, now);
             else
@@ -26673,8 +26755,8 @@ bool App::warm_due() const
         return false;
     if constexpr (board::kStyleUi)
         if (style_on())
-            return !preloaded_ && page_settled() && (!animating() || undrawn_ >= 2);
-    return (!preloaded_ && page_settled() && (!animating() || undrawn_ >= 2)) ||
+            return !preloaded_ && page_settled() && (!rest_animating() || undrawn_ >= 2);
+    return (!preloaded_ && page_settled() && (!rest_animating() || undrawn_ >= 2)) ||
            (preloaded_ && !faces_warmed_ && fonts_.faces_ready()) ||
            (faces_warmed_ && !on_hub_ && phase_ == Phase::Page && (top() == PageId::Hub || top() == PageId::Books));
 }
@@ -26683,7 +26765,7 @@ void App::warm_tick(int64_t now)
 {
     if (!fonts_.worker())
         return;
-    if (!preloaded_ && page_settled() && (!animating() || undrawn_ >= 2)) {
+    if (!preloaded_ && page_settled() && (!rest_animating() || undrawn_ >= 2)) {
         preloaded_ = true;
         fonts_.preload();
     }
@@ -27609,7 +27691,8 @@ void App::tick_at(int64_t now)
             rest_bump(r);
         }
     }
-    rest_tick_ = !pan_moving_ && !pan_drag_ && !(animating() && !(!style_on() && rest_wait_ && !rest_busy(top(), now)));
+    rest_tick_ = !pan_moving_ && !pan_drag_ &&
+                 !(rest_animating() && !(!style_on() && rest_wait_ && !rest_busy(top(), now)));
     RestTick rt;
     rt.now = now;
     rt.pan = pan_moving_ || pan_drag_;
@@ -27647,7 +27730,7 @@ void App::tick_at(int64_t now)
     backend_.hold_tick(hold_rest ? gpu_rest_tick_ : 0);
     hold_take_ = hold_rest ? std::min(backend_.twins_owed(), gpu_rest_tick_) : 0;
     if (!pan_moving_ && !pan_drag_) {
-        bool up = gpu_p_ && gpu_p_->gpu_up(), moving = animating();
+        bool up = gpu_p_ && gpu_p_->gpu_up(), moving = rest_animating();
         backend_.tick(!rest_tick_);
         if (!style_on()) {
             if (pivot_hold_lag()) {
@@ -28252,7 +28335,7 @@ void App::tick_at(int64_t now)
         flip_owed_ = false;
         if constexpr (board::kStyleUi)
             if (style_on()) {
-                style_.go(style::Screen::Np, kNone);
+                style_.open(style::Screen::Np, kNone, now);
                 np_return_at_ = now;
             }
         if (!style_on()) {
@@ -31068,7 +31151,7 @@ void App::screen_off(int64_t now)
         turn_land(now);
     if constexpr (board::kStyleUi)
         if (!off_ && style_on())
-            style_.screen_off();
+            style_.screen_off(now);
     if (off_ || !page_settled())
         return;
     end_np_fade();
@@ -45930,10 +46013,20 @@ void App::style_page(int64_t now, Presenter& p)
     bt_scope_edge(now);
     usb_dac_edge(now);
     Rect d;
-    if (storage_)
+    if (storage_) {
+        if (!style_rest_ids_.empty() || !style_move_ids_.empty()) {
+            style_warm_drop();
+            if (over_ == Over::None)
+                backend_.warm_layers(WarmBy::OvPage, fd::Warm::Rest, &over_src_, nullptr, 0);
+            if (over_ != Over::Keyboard && !keys_wipe_ && prep1_.kind != Over::Keyboard)
+                backend_.warm_layers(WarmBy::Fan, fd::Warm::Rest, &over_src_, nullptr, 0);
+            if (!lock_shown_ && !lock_warm_)
+                backend_.warm_layers(WarmBy::Lock, fd::Warm::Rest, &lock_src_, nullptr, 0);
+        }
         storage_frame(now, p, d);
-    else
+    } else {
         style_show(now, p, d);
+    }
     if (!d.empty())
         p.present(d);
 }

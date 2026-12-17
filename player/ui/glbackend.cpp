@@ -24,8 +24,8 @@ constexpr int64_t kGpuBeginBytes = ((kGpuBeginMs * 1000000 + kFrameNs - 1) / kFr
 
 constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Jump", "Press",      "NpUnder", "NpAhead",
                                        "QpPages",  "Fan",      "BootLogo",   "Lock", "PageArrive", "PageDrag",
-                                       "OvPage"};
-static_assert(std::size(kWarmByName) == (size_t)WarmBy::OvPage + 1, "a log name for every warm set tag");
+                                       "OvPage",   "StyleRest", "StyleMove"};
+static_assert(std::size(kWarmByName) == (size_t)WarmBy::StyleMove + 1, "a log name for every warm set tag");
 constexpr const char* kRestGates[] = {"none", "run", "press", "down", "wait"};
 
 void class_census(int cls, const std::vector<int>& of, const std::vector<int>& owner)

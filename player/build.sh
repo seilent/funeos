@@ -2158,6 +2158,10 @@ shot_todo() {
         for s in "${ask_list[@]}"; do
             todo+=("$out/styleasks/${s//:/-}.png|$s")
         done
+    elif [[ $what == stylemotion ]]; then
+        for s in "${stylemotion_list[@]}"; do
+            todo+=("$out/stylemotion/${s%%=*}.png|${s#*=}")
+        done
     else
         for s in "${shot_list[@]}"; do
             todo+=("$out/shots/${s//:/-}.png|$s")
@@ -2284,7 +2288,7 @@ case $what in
     host | dev | "$arch" | all) tables_check ;;
 esac
 case $what in
-    shots | shotenv | styleshots | styleasks | all) fonts_check ;;
+    shots | shotenv | styleshots | styleasks | stylemotion | all) fonts_check ;;
 esac
 if [[ $board == pbrec ]]; then
     guard
@@ -2343,7 +2347,7 @@ case $what in
     table) table_out ;;
     formats) formats_out ;;
     shots) shots ;;
-    styleshots | styleasks) styleshots ;;
+    styleshots | styleasks | stylemotion) styleshots ;;
     shotlist)
         todo=()
         shot_todo
@@ -2369,6 +2373,6 @@ case $what in
         fi
         wait "$dev_pid"
         ;;
-    *) echo "usage: build.sh [all|host|dev|$arch|probe|glprobe|gcc|table|formats|shots|shotlist|shotenv|styleshots|styleasks|source|lists|gen|gen-dev]" >&2
+    *) echo "usage: build.sh [all|host|dev|$arch|probe|glprobe|gcc|table|formats|shots|shotlist|shotenv|styleshots|styleasks|stylemotion|source|lists|gen|gen-dev]" >&2
         exit 2 ;;
 esac

@@ -2,12 +2,15 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <array>
 #include <string>
 #include <utility>
 #include <vector>
 
 #include "../board/board.h"
 #include "../core/event.h"
+#include "../core/gesture.h"
+#include "../core/scroll.h"
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../lib/index.h"
@@ -32,6 +35,10 @@ constexpr uint16_t kStyP0 = 349, kStyP1 = 350, kStyL0 = 351, kStyL1 = 352, kStyT
 constexpr uint16_t kStyIds = 10;
 
 constexpr int px_of(fx t) { return t >> kFxBits; }
+constexpr int ms_of(fx t) { return px_of(t); }
+constexpr int fill_px(int64_t pos, int64_t len, int span) { return len > 0 ? (int)((span * pos + len / 2) / len) : 0; }
+constexpr int kHomeSpan = px_of(tok::rail_contentX1) - px_of(tok::rail_homeTextX),
+              kNpSpan = px_of(tok::rail_contentX1) - px_of(tok::rail_contentX0);
 
 constexpr Rect square(int x, int y, int side) { return {x, y, x + side, y + side}; }
 
@@ -66,6 +73,10 @@ constexpr int kMarkPrev = 0, kMarkNext = 1, kMarkPlay = 2, kMarkPause = 3, kMark
 
 constexpr Rect mark_rect(int i) { return square(i * kMarkPitch, 0, kMarkSide); }
 
+constexpr int kDigitX = 96, kDigitW = 54, kDigits = 10;
+
+constexpr Rect digit_rect(int d) { return {kDigitX + d * kDigitW, 0, kDigitX + (d + 1) * kDigitW, kMarkH}; }
+
 constexpr int kHeroSlots = 3, kHeroSlotW = px_of(tok::rail_contentX1) - px_of(tok::rail_homeTextX), kHeroSlotH = 300;
 
 constexpr Rect hero_slot(int i) { return {0, i * kHeroSlotH, kHeroSlotW, (i + 1) * kHeroSlotH}; }
@@ -92,7 +103,12 @@ constexpr bool all_inside(Rect (*at)(int), int n, int w, int h)
 
 static_assert(all_inside(cell_rect, kCells, kArtW, kArtH), "every cover cell sits inside the StyArt extent");
 static_assert(all_inside(mark_rect, kMarks, kMarkW, kMarkH), "every rail glyph cell sits inside the StyMark extent");
+static_assert(all_inside(digit_rect, kDigits, kMarkW, kMarkH),
+              "every volume digit cell sits inside the StyMark extent");
+static_assert(kDigitX >= kMarks * kMarkPitch, "the volume digits sit after the rail glyph cells");
 static_assert(all_inside(hero_slot, kHeroSlots, kText2W, kText2H), "every hero slot sits inside the StyText2 extent");
+static_assert(all_inside(np_slot, kNpSlots, kPortraitW, kNpSlots * kNpSlotH),
+              "every Now Playing slot sits inside the StyT extent");
 static_assert(px_of(tok::rail_glyphX1) - px_of(tok::rail_glyphX0) == kMarkSide, "a rail glyph cell is square");
 
 enum class Screen : uint8_t {
@@ -122,6 +138,7 @@ struct Entry {
     PageId page = PageId::Hub;
     bool shared = false;
     Move move = Move::Rest;
+    pos64 scroll = 0;
 };
 
 struct Lib {
@@ -159,7 +176,7 @@ struct Card {
     std::string picture, text, subtext;
 };
 
-enum class Act : uint8_t { None, Play };
+enum class Act : uint8_t { None, Play, Left };
 enum class Hit : uint8_t { None, Item, Hero, Recent, Row, Header };
 
 struct Target {
@@ -200,22 +217,41 @@ public:
         for (Cell& c : cells_)
             c.bare = false;
     }
+    void set_shown(bool shown, int64_t) { drawn_ = shown; }
     void prepare(int64_t now);
     void ops(Frame& f, uint16_t first, int64_t now, bool live) const;
     const FrameSources& src() const { return src_; }
     void set_whole(std::function<bool(uint16_t, uint32_t)> w) { whole_ = std::move(w); }
+    void set_held(std::function<uint32_t(uint16_t, uint32_t)> h) { held_ = std::move(h); }
+    int rest_ids(uint16_t* out) const;
+    int move_ids(uint16_t* out) const;
     void go(Screen s, uint32_t item) { stack_.push_back({s, item, key_of(s, item)}); }
+    void open(Screen s, uint32_t item, int64_t now);
+    void open_play(uint32_t id, int64_t now);
+    void press(int key, int64_t now);
+    void volume(int dir, int pct, int64_t now);
+    void set_swap(bool on)
+    {
+        seq_ += swap_ != on;
+        swap_ = on;
+    }
+    void play_failed(uint32_t id)
+    {
+        prov_cut_ = prov_cut_ || (prov_on_ && id == prov_id_);
+        prov_on_ = prov_on_ && id != prov_id_;
+    }
+    std::vector<PageId> leave(int64_t now);
     uint32_t artist_at(uint32_t row) const;
-    Act event(const Event& e);
+    Act event(const Event& e, int64_t now);
+    std::vector<PageId> take_left() { return std::exchange(left_, {}); }
     const PlayAsk& play_ask() const { return play_ask_; }
     const Lib& shown_lib() const { return sides_[front_].lib; }
     Target hit(int x, int y) const;
     Rect target_rect(Target t) const;
-    std::vector<PageId> back() { return drop_from(stack_.size() > 1 ? stack_.size() - 1 : stack_.size()); }
-    std::vector<PageId> home() { return drop_from(1); }
-    std::vector<PageId> erase_from(PageId id) { return drop_from((size_t)depth_of(id)); }
+    std::vector<PageId> home();
+    std::vector<PageId> erase_from(PageId id);
     std::vector<PageId> remove(PageId id);
-    void push_shared(PageId id);
+    void push_shared(PageId id, int64_t now = -1);
     bool holds(PageId id) const { return depth_of(id) < depth(); }
     bool tops(PageId id) const { return stack_.back().shared && stack_.back().page == id; }
     int depth() const { return (int)stack_.size(); }
@@ -226,26 +262,45 @@ public:
     bool list() const;
     bool due() const { return seq_ != posted_seq_; }
     void posted() { posted_seq_ = seq_; }
-    bool page_moving(int64_t now) const { return move_.kind != Kind::None && (move_.at < 0 || now < move_.end); }
+    bool page_moving(int64_t now) const { return busy() && (move_.at < 0 || now < move_.end); }
     bool settled(int64_t now) const { return !page_moving(now); }
     bool take_landed() { return std::exchange(landed_, false); }
-    const char* motion_term(int64_t now, bool) const
+    const char* motion_term(int64_t now, bool shown) const;
+    int64_t wake_at(int64_t now) const;
+    int64_t elapsed_ms() const { return shown_.second * 1000; }
+    void hold_still(bool on) { held_still_ = on; }
+    bool idle_shown(bool shown) const { return shown && rest_at_ >= 0 && !busy() && idles(); }
+    void screen_off(int64_t now)
     {
-        return move_.kind != Kind::None && move_.at >= 0 && now < move_.end ? "style move" : nullptr;
+        land(now);
+        turn_at_ = veil_at_ = mark_at_ = line_at_ = tab_in_ = tab_move_ = roll_at_ = level_at_ = -1;
+        key_at_.fill(-1);
+        rest_at_ = -1;
+        track_land(now);
     }
-    int64_t wake_at(int64_t) const { return -1; }
-    void screen_off() { land(); }
-    void cancel_touch() { down_ = false; }
+    void cancel_touch()
+    {
+        down_ = false;
+        edge_.reset();
+        drag_.reset();
+        press_row_ = -1;
+    }
 
 private:
     enum class Kind : uint8_t { None, Bands, Back, Grow };
     struct PageMove {
         Kind kind = Kind::None;
         int64_t asked = -1, at = -1, end = -1;
+        int from = 0, to = 0;
+        Rect src, dst;
+        uint32_t cell = 0;
+        bool ring = false;
+        bool cut = false, said = false;
     };
     struct Pl {
-        uint32_t ver = 1, whole = 0;
+        uint32_t ver = 1, whole = 0, keyed = 0;
         DamageLog log;
+        Rect owed;
         uint32_t stand() const { return whole != ver ? whole : 0; }
     };
     struct Cell {
@@ -262,7 +317,18 @@ private:
         Now now;
         Card card;
         int64_t second = -1;
-        int fill = 0;
+        int64_t pos = 0, len = 0;
+    };
+    struct Slot {
+        Now now;
+        Card card;
+        int64_t second = -1;
+        int64_t pos = 0, len = 0;
+    };
+    struct TrackMove {
+        int64_t asked = -1, at = -1, end = -1;
+        int from = 0, to = -1, np_from = kCellNp, hero_from = kCellHero;
+        bool prev = false, said = false;
     };
     struct Side {
         int screen = -1;
@@ -272,12 +338,20 @@ private:
         int track_x = 0;
         Rect ring[4];
         Rect ring_box;
-        int rings = 0;
+        int rings = 0, ring_row = -1;
+        int cell[kArtSlots] = {};
+        uint32_t shared = 0;
+        pos64 scroll = 0;
+        int win = -1;
     };
     struct Item {
         std::string title, sub, value, number, time;
         uint32_t album = kNone, track = kNone;
         bool tracked = false;
+    };
+    struct Pose {
+        double deg = 0, scale = 1;
+        int a = 256;
     };
     struct StyleSrc : FrameSources {
         Style* st;
@@ -298,6 +372,13 @@ private:
     bool text_list(const Side& sd) const;
     int row_top(const Side& sd, int row) const;
     int rows_shown(const Side& sd) const;
+    int first_row(const Side& sd) const;
+    pos64 limit_of(const Side& sd) const;
+    void scroll_to_front();
+    int list_top(const Side& sd) const { return row_top(sd, 0); }
+    int top_of(const Side& sd, int row) const { return row_top(sd, row) - px64(sd.scroll); }
+    Target hit(const Side& sd, int x, int y) const;
+    Rect target_rect(const Side& sd, Target t) const;
     int list_size(const Side& sd) const;
     bool list_item(const Side& sd, int row, Item& out) const;
     static std::string album_info(const LibAlbum& al);
@@ -305,9 +386,40 @@ private:
     bool header(const Side& sd, std::string& word, std::string& count) const;
     void ring_find(Side& sd);
     int info_base(const Side& sd) const;
+    bool album_text(const Side& sd, std::string& title, std::string& artist, std::string& third) const;
+    Rect line_box(int x0, int x1, int base, int px, int line) const;
+    int hero_boxes(const std::string& title, const std::string& artist, const std::string& third, bool each,
+                   Rect* out) const;
+    int np_boxes(Rect* out) const;
+    bool play_now(const Side& sd, int row, Now& out) const;
+    Rect playing_cover(bool& ring) const;
+    void push_move(Screen s, uint32_t item, int64_t now, Rect from, bool ring);
     void bump(Pl& p, Rect r);
-    void land();
+    bool busy() const { return move_.kind != Kind::None || move_.cut; }
+    bool running() const { return move_.kind != Kind::None && move_.at >= 0; }
+    static bool runs(int64_t at, int64_t now, int ms) { return at >= 0 && now - at < ms; }
+    int veil(int64_t now) const;
+    bool answering(int64_t now) const;
+    bool idles() const;
+    int64_t bar_time(int side, int64_t now) const;
+    void bar_ops(Frame& f, uint16_t id, Rect track, int64_t t) const;
+    Pose in_pose(int64_t now) const;
+    int newest() const { return tm_.to >= 0 ? tm_.to : line_slot_; }
+    void track_ask(int to, bool prev, int64_t now);
+    void track_land(int64_t now);
+    void roles(int base, int* map, const uint32_t* ids, bool phone, uint64_t key, bool card);
+    const Entry& dest() const;
+    bool key(int side, const Entry& e);
+    void cells_for(int side);
+    bool side_whole(int side, uint16_t& id, uint32_t& v) const;
+    int length(Kind k) const;
+    void ask(Kind k, int64_t now);
+    void settle();
+    void cut();
+    void thaw();
+    void land(int64_t now);
     void write_marks();
+    void write_digits();
     std::vector<PageId> drop_from(size_t at);
     uint64_t key_of(Screen s, uint32_t item) const;
     uint32_t item_of(Screen s, uint64_t key) const;
@@ -321,11 +433,19 @@ private:
     int digit_w64(const TextStyle& st) const;
     int draw_tabular(Canvas& c, const TextStyle& st, const std::string& s, int x, int base, uint32_t rgb,
                      bool right) const;
-    void home_ops(Frame& f, uint16_t first) const;
-    void square_ops(Frame& f, uint16_t cell, uint16_t name, Rect r) const;
-    void np_ops(Frame& f, uint16_t first) const;
-    void list_ops(Frame& f, uint16_t first) const;
-    void rail_ops(Frame& f, uint16_t first) const;
+    void side_ops(Frame& f, uint16_t first, int side, Rect band, int64_t t, bool ring, int64_t now) const;
+    void band_ops(Frame& f, uint16_t first, int64_t now) const;
+    void grow_ops(Frame& f, uint16_t first, int64_t t) const;
+    void fall_ops(Frame& f, uint16_t first, int64_t t) const;
+    void rise_ops(Frame& f, uint16_t first, int64_t t) const;
+    void home_ops(Frame& f, uint16_t first, int side, int64_t now) const;
+    void square_ops(Frame& f, uint16_t cell, uint16_t name, Rect r, int side) const;
+    void np_ops(Frame& f, uint16_t first, int side, int64_t now) const;
+    void np_cover(Frame& f, uint16_t first, int side, int64_t now) const;
+    void album_cover(Frame& f, uint16_t first) const;
+    void list_ops(Frame& f, uint16_t first, int side, Rect band, int64_t t, bool ring, int64_t now) const;
+    void rail_ops(Frame& f, uint16_t first, int64_t now) const;
+    void track_ops(Frame& f, uint16_t first, int64_t now) const;
     void paint_page(Canvas& c, const Side& sd) const;
     void paint_status(Canvas& c) const;
     void paint_home(Canvas& c) const;
@@ -352,13 +472,39 @@ private:
     std::vector<Entry> stack_{Entry{}};
     fx down_x_ = 0, down_y_ = 0;
     bool down_ = false;
+    Gesture edge_, drag_;
+    Scroll scroll_{ScrollKind::List};
+    Velocity vel_;
+    int press_row_ = -1;
+    int64_t press_out_ = -1;
+    bool tap_ok_ = true;
+    std::vector<PageId> left_;
     PlayAsk play_ask_;
     Pl pl_[kPls];
     Side sides_[2];
     int front_ = 0;
+    uint32_t shared_gen_ = 0;
     PageMove move_;
-    bool landed_ = false;
+    bool landed_ = false, drawn_ = false;
+    Now prov_;
+    uint32_t prov_from_ = kNone, prov_id_ = 0;
+    bool prov_on_ = false, primed_ = false, prov_cut_ = false;
+    int64_t turn_at_ = -1, veil_at_ = -1, mark_at_ = -1;
+    Pose turn_from_;
+    int veil_from_ = 0, veil_to_ = 0, mark_rings_ = 0;
+    Rect mark_ring_[4];
+    std::array<int64_t, board::kKeySpans.size()> key_at_{};
+    int line_span_ = -1, tab_span_ = -1, tab_from_ = -1, vol_ = -1, vol_from_ = -1, level_from_ = 0, level_to_ = 0;
+    int64_t line_at_ = -1, tab_in_ = -1, tab_last_ = -1, tab_move_ = -1, roll_at_ = -1, level_at_ = -1;
+    bool swap_ = false, digits_ = false, held_still_ = false;
+    int64_t rest_at_ = -1, bar_t_ = -1;
+    Slot slots_[kNpSlots];
+    int line_slot_ = 0;
+    TrackMove tm_;
+    int np_cell_[kNpCells] = {kCellNp, kCellNp + 1, kCellNp + 2};
+    int hero_cell_[kHeroCells] = {kCellHero, kCellHero + 1, kCellHero + 2};
     std::function<bool(uint16_t, uint32_t)> whole_;
+    std::function<uint32_t(uint16_t, uint32_t)> held_;
     Keys shown_;
     Buffer art_{0, 0};
     uint32_t art_gen_ = 0;
@@ -384,22 +530,33 @@ struct NoStyle {
     void set_card(const Card& c);
     const Now& now() const;
     void art_ready();
+    void set_shown(bool shown, int64_t now);
     void prepare(int64_t now);
     void ops(Frame& f, uint16_t first, int64_t now, bool live) const;
     const FrameSources& src() const;
     void set_whole(std::function<bool(uint16_t, uint32_t)> w);
+    void set_held(std::function<uint32_t(uint16_t, uint32_t)> h);
+    int rest_ids(uint16_t* out) const;
+    int move_ids(uint16_t* out) const;
     void go(Screen s, uint32_t item);
+    void open(Screen s, uint32_t item, int64_t now);
+    void open_play(uint32_t id, int64_t now);
+    void play_failed(uint32_t id);
+    void press(int key, int64_t now);
+    void volume(int dir, int pct, int64_t now);
+    void set_swap(bool on);
+    std::vector<PageId> leave(int64_t now);
     uint32_t artist_at(uint32_t row) const;
-    Act event(const Event& e);
+    Act event(const Event& e, int64_t now);
+    std::vector<PageId> take_left();
     const PlayAsk& play_ask() const;
     const Lib& shown_lib() const;
     Target hit(int x, int y) const;
     Rect target_rect(Target t) const;
-    std::vector<PageId> back();
     std::vector<PageId> home();
     std::vector<PageId> erase_from(PageId id);
     std::vector<PageId> remove(PageId id);
-    void push_shared(PageId id);
+    void push_shared(PageId id, int64_t now = -1);
     bool holds(PageId id) const;
     bool tops(PageId id) const;
     int depth() const;
@@ -415,7 +572,10 @@ struct NoStyle {
     bool take_landed();
     const char* motion_term(int64_t now, bool shown) const;
     int64_t wake_at(int64_t now) const;
-    void screen_off();
+    int64_t elapsed_ms() const;
+    void hold_still(bool on);
+    bool idle_shown(bool shown) const;
+    void screen_off(int64_t now);
     void cancel_touch();
 };
 

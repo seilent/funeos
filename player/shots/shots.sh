@@ -599,14 +599,15 @@ for style_scheme in teal red; do
         done
     done
     style_list+=("style:np:1000:0:none:$style_scheme")
+    style_list+=("style:np:2000:0:play:prevhold:$style_scheme")
     for style_screen in artist:1000:0 artist:1000:1 genre:1000:0 playlist:1000:0 playlist:1000:1:shrink; do
         style_list+=("style:$style_screen:$style_scheme")
     done
 done
-for style_tap in home:1000:0:tap:hero home:1000:0:tap:item:0 home:1000:0:tap:recent:0 music:1000:0:tap:row:0 \
-    music:1000:0:tap:header albums:1000:0:tap:header artists:1000:0:tap:row:0 genres:1000:0:tap:row:0 \
-    playlists:1000:0:tap:row:0 album:1000:1:tap:row:1 album:1000:1:play:tap:row:1 album:1000:0:tap:header \
-    playlist:1000:0:tap:row:0 playlist:1000:0:reload:tap:row:0; do
+for style_tap in home:2000:0:tap:hero home:2000:0:tap:item:0 home:2000:0:tap:recent:0 music:2000:0:tap:row:0 \
+    music:2000:0:tap:header albums:2000:0:tap:header artists:2000:0:tap:row:0 genres:2000:0:tap:row:0 \
+    playlists:2000:0:tap:row:0 album:2000:1:tap:row:1 album:2000:1:play:tap:row:1 album:2000:0:tap:header \
+    playlist:2000:0:tap:row:0 playlist:2000:0:reload:tap:row:0; do
     style_list+=("style:$style_tap:teal")
 done
 ask_list=()
@@ -627,6 +628,12 @@ for switch_case in switchui switchrx askusb:answer:switchui asklock:answer:switc
     ask_list+=("style:home:1000:0:$switch_case:restlog:teal" "home:full:$switch_case:trackfirst:restlog")
 done
 ask_list+=(kb:500:text:switchui:restlog)
+stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:1000:0:moves:nav:still:teal
+    homenp=style:home:1000:0:play:moves:homenp:still:teal
+    album=style:albums:1000:0:moves:album:still:teal keys=style:albums:1000:0:moves:keys:still:teal
+    rapid=style:np:1000:0:moves:rapid:still:teal volume=style:np:1000:0:moves:volume:still:teal
+    idle=style:home:1000:0:moves:idle:teal bar=style:home:1000:0:none:moves:bar:teal
+    fling=style:albums:1000:0:moves:fling:teal)
 nav_list=(home=home:navon qp=qp:1000:navon hub=hub:navon hub-songs=hub:songs:9:navon hub-end=hub:songs:@end:navon
     hub-albums=hub:albums:navon album=album:2500:navon album-end=album:2500:2:@end:navon artist=artist:2500:navon
     settings=settings:500:navon settings-end=settings:500:bottom:navon display-off=navbar:500:display

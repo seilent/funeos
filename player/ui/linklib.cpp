@@ -105,7 +105,7 @@ LinkSlot App::link_slot(uint32_t& present) const
         return LinkSlot::None;
     if (!animating())
         return LinkSlot::Rest;
-    return fresh && saver_.visible(now_) ? LinkSlot::Saver : LinkSlot::None;
+    return fresh && (saver_.visible(now_) || style_idle()) ? LinkSlot::Saver : LinkSlot::None;
 }
 
 void App::link_present(int64_t work_us, uint32_t budget_us)

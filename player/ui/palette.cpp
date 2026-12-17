@@ -67,6 +67,8 @@ constexpr style::Roles make_roles(style::ColorScheme s)
     r.accent = teal ? tok::style_magenta : tok::style_white;
     r.on_accent = teal ? tok::style_white : tok::style_black;
     r.on_key = r.dark;
+    r.fill = teal ? r.key : mix(r.key, (int)((100 * (int64_t)tok::rail_fillMix + 32768) >> 16), tok::style_black);
+    r.fill_a = teal ? (int)((256 * (int64_t)tok::rail_fillA + 32768) >> 16) : 256;
     return r;
 }
 

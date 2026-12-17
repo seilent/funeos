@@ -77,6 +77,10 @@ bool vertical_text(std::string_view s);
 bool opens(uint32_t c);
 bool sticks(uint32_t c);
 
+enum class Script : uint8_t { Other, Han, Hira, Kata, Latin };
+
+Script script_of(uint32_t c);
+
 std::vector<RangedFace> rtl_faces(const std::string& dir);
 
 }

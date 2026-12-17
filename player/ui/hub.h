@@ -213,6 +213,7 @@ public:
         ready_ = r;
     }
     const std::string& line(int pivot) const;
+    static std::string empty_line(HubSet set, int pivot);
     bool scanning() const { return scanning_; }
     int found() const { return found_; }
     bool hub_status_shown() const;

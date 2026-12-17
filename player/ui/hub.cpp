@@ -1136,12 +1136,17 @@ const std::string& Hub::line(int p) const
     int n = panes_[p].model() ? panes_[p].model()->count() : 0;
     if (set_ == HubSet::Books) {
         if (!n)
-            line_.assign("no books");
+            line_.assign(empty_line(set_, p));
         return line_;
     }
     if (!n && (p == kGenrePivot || !snap_->music_tracks()))
-        line_.assign("no ").append(kPivotNames[p]);
+        line_.assign(empty_line(set_, p));
     return line_;
+}
+
+std::string Hub::empty_line(HubSet set, int p)
+{
+    return std::string("no ") + (set == HubSet::Books ? kBookNames[0] : kPivotNames[p]);
 }
 
 void Hub::set_scan(bool scanning, int found)

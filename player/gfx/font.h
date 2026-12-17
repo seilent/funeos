@@ -56,6 +56,7 @@ struct TextStyle {
     Case tcase = Case::Mixed;
     bool saver = false;
     bool serif = false;
+    bool tabular = false;
 };
 
 inline constexpr std::pair<uint32_t, uint32_t> kCjkRanges[] = {{0x1100, 0x11FF}, {0x2E80, 0x9FFF}, {0xAC00, 0xD7AF},
@@ -375,6 +376,7 @@ private:
         Dir dir = Dir::Auto;
         bool saver = false;
         bool serif = false;
+        bool tabular = false;
         size_t bytes = 0;
         std::shared_ptr<const TextLayout> l;
     };

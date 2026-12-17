@@ -12,7 +12,7 @@
 
 namespace fd::mem {
 
-enum class Class : int { None, Decode, Tiles, Glyphs, Search };
+enum class Class : int { None, Decode, Tiles, Glyphs, Search, Style };
 enum class Count : int { TileHits, TileMisses, PendingFrames, Bursts, BurstBytes, Kinds };
 enum class Copy : int { Twins, Pages, Scratch, Kinds };
 
@@ -104,7 +104,7 @@ inline bool over_cap()
     return false;
 }
 
-inline size_t statics() { return live(Class::Glyphs) + live(Class::Search); }
+inline size_t statics() { return live(Class::Glyphs) + live(Class::Search) + live(Class::Style); }
 
 inline void copies_set(size_t twins, size_t held, size_t scratch)
 {

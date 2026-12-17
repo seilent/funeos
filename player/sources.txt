@@ -116,6 +116,8 @@ lib ui/accent.cpp
 lib ui/palette.cpp
 lib ui/albcol.cpp
 lib ui/app.cpp
+lib ui/style.cpp styleui
+lib ui/stylerail.cpp styleui
 lib ui/btpage.cpp
 lib ui/btstate.cpp
 lib ui/detail.cpp

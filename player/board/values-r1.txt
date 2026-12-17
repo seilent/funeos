@@ -342,3 +342,4 @@ pred rescue 1
 pred screenoffidle 0
 pred setup 0
 pred spans 0
+pred styleui 0

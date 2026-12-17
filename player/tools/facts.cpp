@@ -577,6 +577,7 @@ int values()
     pred("screenoffidle", board::kScreenOffIdle);
     pred("setup", board::kSetupForm != board::SetupForm::None);
     pred("spans", board::kGlUpSpans > 0);
+    pred("styleui", board::kStyleUi);
     return fflush(stdout) == 0 && !ferror(stdout) ? 0 : 1;
 }
 #endif

@@ -56,6 +56,9 @@ constexpr OrientRange kOrient[] = {
 
 const hb_feature_t kVertFeatures[] = {{HB_TAG('v', 'r', 't', '2'), 1, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END},
                                       {HB_TAG('v', 'k', 'n', 'a'), 1, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END}};
+const hb_feature_t kTabularFeatures[] = {
+    {HB_TAG('t', 'n', 'u', 'm'), 1, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END},
+    {HB_TAG('k', 'e', 'r', 'n'), 0, HB_FEATURE_GLOBAL_START, HB_FEATURE_GLOBAL_END}};
 
 Orient orient(uint32_t c)
 {
@@ -163,26 +166,24 @@ bool sticks(uint32_t c)
            c == 0x309E || c == 0x30FD || c == 0x30FE || (c >= 0x3099 && c <= 0x309C) || c == 0xFF65 || c == 0xFF70;
 }
 
-namespace {
-
-enum Script : uint8_t { kOther, kHan, kHira, kKata, kLatin };
-
 Script script_of(uint32_t c)
 {
     if ((c >= 0x3400 && c <= 0x4DBF) || (c >= 0x4E00 && c <= 0x9FFF) || (c >= 0xF900 && c <= 0xFAFF) ||
         (c >= 0x20000 && c <= 0x3FFFF) || (c >= 0x3005 && c <= 0x3007))
-        return kHan;
+        return Script::Han;
     if (c >= 0x3041 && c <= 0x309F)
-        return kHira;
+        return Script::Hira;
     if ((c >= 0x30A1 && c <= 0x30FF) || (c >= 0x31F0 && c <= 0x31FF) || (c >= 0xFF66 && c <= 0xFF9F))
-        return kKata;
+        return Script::Kata;
     if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
         (c >= 0xC0 && c <= 0x24F && c != 0xD7 && c != 0xF7))
-        return kLatin;
-    return kOther;
+        return Script::Latin;
+    return Script::Other;
 }
 
-bool phrase(Script a, Script b) { return a != kOther && b != kOther && a != b && b != kHira; }
+namespace {
+
+bool phrase(Script a, Script b) { return a != Script::Other && b != Script::Other && a != b && b != Script::Hira; }
 
 }
 
@@ -194,7 +195,7 @@ bool vertical_text(std::string_view s)
         if ((c >= 0x1100 && c <= 0x11FF) || (c >= 0x3130 && c <= 0x318F) || (c >= 0xAC00 && c <= 0xD7AF))
             return false;
         Script k = script_of(c);
-        cjk = cjk || k == kHan || k == kHira || k == kKata;
+        cjk = cjk || k == Script::Han || k == Script::Hira || k == Script::Kata;
     }
     return cjk && !bidi_first_rtl(s);
 }
@@ -278,7 +279,7 @@ std::shared_ptr<const TextLayout> Fonts::lay(const TextStyle& st, std::string_vi
             continue;
         }
         Face& f = face(fi);
-        if (!f.ranged) {
+        if (!f.ranged && !st.tabular) {
             int adv, lsb;
             stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
             l->g.push_back({(uint16_t)fi, (uint8_t)p.level[i], (uint32_t)gid, p.at[i], adv, 0, 0});
@@ -289,7 +290,7 @@ std::shared_ptr<const TextLayout> Fonts::lay(const TextStyle& st, std::string_vi
         while (j < n) {
             int fj, gj;
             if (!bidi_ignorable(p.cp[j]) &&
-                (p.level[j] != p.level[i] || !in_ranges(f, p.cp[j]) || !pick(j, fj, gj) || fj != fi))
+                (p.level[j] != p.level[i] || (f.ranged && !in_ranges(f, p.cp[j])) || !pick(j, fj, gj) || fj != fi))
                 break;
             j++;
         }
@@ -311,7 +312,10 @@ std::shared_ptr<const TextLayout> Fonts::lay(const TextStyle& st, std::string_vi
             flags |= HB_BUFFER_FLAG_EOT;
         hb_buffer_set_flags(hb_buf_, (hb_buffer_flags_t)flags);
         hb_buffer_add_utf8(hb_buf_, l->text.data(), (int)l->text.size(), (unsigned)b, (int)(e - b));
-        hb_shape(font, hb_buf_, nullptr, 0);
+        if (st.tabular)
+            hb_shape(font, hb_buf_, kTabularFeatures, (unsigned)std::size(kTabularFeatures));
+        else
+            hb_shape(font, hb_buf_, nullptr, 0);
         if (!hb_buffer_allocation_successful(hb_buf_)) {
             l->complete = false;
             i = j;
@@ -337,12 +341,12 @@ std::shared_ptr<const TextLayout> Fonts::find_layout(const TextStyle& st, std::s
     if (s.size() > kBidiParaMax)
         s = bidi_pieces(s)[0];
     uint64_t h = hash64(s, (uint64_t)st.weight | (uint64_t)st.tcase << 8 | (uint64_t)d << 16 |
-                               (uint64_t)st.saver << 24 | (uint64_t)st.serif << 25);
+                               (uint64_t)st.saver << 24 | (uint64_t)st.serif << 25 | (uint64_t)st.tabular << 26);
     auto hit = lru_map_.find(h);
     if (hit != lru_map_.end())
         for (std::list<Layout>::iterator e : hit->second)
             if (e->text == s && e->weight == st.weight && e->tcase == st.tcase && e->dir == d && e->saver == st.saver &&
-                e->serif == st.serif) {
+                e->serif == st.serif && e->tabular == st.tabular) {
                 if (keep == 1)
                     lru_.splice(lru_.begin(), lru_, e);
                 return e->l;
@@ -350,7 +354,7 @@ std::shared_ptr<const TextLayout> Fonts::find_layout(const TextStyle& st, std::s
     std::shared_ptr<const TextLayout> l = lay(st, s, d, ready);
     if (keep == 0 || !l->complete)
         return l;
-    Layout e{std::string(s), st.weight, st.tcase, d, st.saver, st.serif, l->bytes() + s.size(), l};
+    Layout e{std::string(s), st.weight, st.tcase, d, st.saver, st.serif, st.tabular, l->bytes() + s.size(), l};
     std::list<Layout>::iterator at = lru_.insert(keep == 1 ? lru_.begin() : lru_.end(), std::move(e));
     lru_map_[h].push_back(at);
     lru_bytes_ += at->bytes;
@@ -359,7 +363,8 @@ std::shared_ptr<const TextLayout> Fonts::find_layout(const TextStyle& st, std::s
         if (old == at)
             old = std::prev(old);
         uint64_t oh = hash64(old->text, (uint64_t)old->weight | (uint64_t)old->tcase << 8 | (uint64_t)old->dir << 16 |
-                                         (uint64_t)old->saver << 24 | (uint64_t)old->serif << 25);
+                                         (uint64_t)old->saver << 24 | (uint64_t)old->serif << 25 |
+                                         (uint64_t)old->tabular << 26);
         std::vector<std::list<Layout>::iterator>& v = lru_map_[oh];
         v.erase(std::find(v.begin(), v.end(), old));
         if (v.empty())
@@ -680,13 +685,13 @@ VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64,
             bool tcy = !space && j - i <= 2 && std::all_of(cp.begin() + (long)i, cp.begin() + (long)j, [](uint32_t c) {
                            return c >= '0' && c <= '9';
                        });
-            if (space && roman == units.size() && j < n && script_of(cp[j]) == kLatin) {
+            if (space && roman == units.size() && j < n && script_of(cp[j]) == Script::Latin) {
                 unit(g0, i, j, em / 2, true);
                 i = j;
                 continue;
             }
             if (!space && !tcy && std::any_of(cp.begin() + (long)i, cp.begin() + (long)j, [](uint32_t c) {
-                    return script_of(c) == kLatin;
+                    return script_of(c) == Script::Latin;
                 })) {
                 int len = 0;
                 for (size_t k = i; k < j; k++) {

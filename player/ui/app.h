@@ -76,6 +76,7 @@
 #include "saver.h"
 #include "settings.h"
 #include "streampage.h"
+#include "style.h"
 #include "svclogin.h"
 #include "svcpage.h"
 #include "syslink.h"
@@ -212,6 +213,7 @@ enum class OpFamily : uint8_t {
     Setup,
     MoveChrome,
     MoveHome,
+    Style,
     Count
 };
 
@@ -228,7 +230,7 @@ inline constexpr OpIds kOpIds[(int)OpFamily::Count] = {{1, 15},   {16, 64}, {1, 
                                                        {160, 4},  {164, 16}, {180, 92}, {252, Frame::kOps},
                                                        {252 + Frame::kOps, 1}, {253 + Frame::kOps, 5},
                                                        {258 + Frame::kOps, 2 * (Chrome::kMaxLabels + 2)},
-                                                       {294 + Frame::kOps, 21}};
+                                                       {294 + Frame::kOps, 21}, {315 + Frame::kOps, Frame::kOps}};
 inline constexpr OpFamily kHomeOps[] = {OpFamily::Home, OpFamily::HomeItems, OpFamily::Overlay, OpFamily::Hud,
                                         OpFamily::Adjust};
 inline constexpr OpFamily kMoveOps[] = {OpFamily::Move,     OpFamily::MoveBands, OpFamily::MoveLeaveBands,
@@ -237,6 +239,7 @@ inline constexpr OpFamily kMoveOps[] = {OpFamily::Move,     OpFamily::MoveBands,
                                         OpFamily::MoveHead, OpFamily::MoveChrome, OpFamily::MoveHome};
 inline constexpr OpFamily kMvOps[] = {OpFamily::Np, OpFamily::Mv};
 inline constexpr OpFamily kVolMvOps[] = {OpFamily::Np, OpFamily::Mv, OpFamily::Hud};
+inline constexpr OpFamily kStyleOps[] = {OpFamily::Style};
 
 constexpr OpIds op_ids(OpFamily f) { return kOpIds[(int)f]; }
 
@@ -252,7 +255,8 @@ template <size_t N> constexpr bool op_ids_apart(const OpFamily (&fs)[N])
     return true;
 }
 
-static_assert(op_ids_apart(kHomeOps) && op_ids_apart(kMoveOps) && op_ids_apart(kMvOps) && op_ids_apart(kVolMvOps),
+static_assert(op_ids_apart(kHomeOps) && op_ids_apart(kMoveOps) && op_ids_apart(kMvOps) && op_ids_apart(kVolMvOps) &&
+                  op_ids_apart(kStyleOps),
               "the op id blocks of one frame do not overlap and each fits the op cap");
 static_assert(Saver::kMvTail + 1 + VolumeHud::kParts < Frame::kOps, "the volume overlay ops leave the mv ground room");
 
@@ -276,6 +280,7 @@ enum class LayerBlock : uint8_t {
     Press,
     Sys,
     Lock,
+    Style,
     Count
 };
 
@@ -283,9 +288,14 @@ inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},
                                                             {128, 32}, {160, 2},  {164, 16}, {192, 82},
                                                             {80, 16},  {96, 16},  {112, 16}, {298, 15},
                                                             {313, 34}, {180, 8},  {188, 3},  {347, 2},
-                                                            {274, 11}, {285, 8},  {293, 4}};
+                                                            {274, 11}, {285, 8},  {293, 4},  {349, 10}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
+
+static_assert(layer_ids(LayerBlock::Style).first == style::kStyP0 &&
+                  layer_ids(LayerBlock::Style).count == style::kStyIds &&
+                  style::kStyRing == style::kStyP0 + style::kStyIds - 1,
+              "the style layers are the Style block");
 
 static_assert(layer_ids(LayerBlock::Setup).first == kSetupPage && layer_ids(LayerBlock::Setup).count == 2 &&
                   kSetupPanel == kSetupPage + 1,
@@ -952,6 +962,8 @@ public:
             first_art();
         if (move_.live() && mv_.tile_on)
             move_tile_art(mv_);
+        if constexpr (board::kStyleUi)
+            style_.art_ready();
     }
     void fonts_ready();
     bool fonts_busy() const { return off_ || animating(false); }
@@ -2407,6 +2419,15 @@ private:
     void sys_step(int64_t now);
     void sys_ops(Frame& f, int64_t now);
     fd::Shown sys_show(int64_t now, Presenter& p, Rect& d);
+    bool style_on() const
+    {
+        if constexpr (board::kStyleUi)
+            return style_.on();
+        else
+            return false;
+    }
+    fd::Shown style_show(int64_t now, Presenter& p, Rect& d);
+    void style_feed(int64_t now);
     void render_storage(Canvas& c);
     std::string mount_line() const;
     BandStep mount_step() const;
@@ -5901,6 +5922,7 @@ private:
     void toast_step(int64_t t);
     void toast_ops(Frame& f, uint16_t fill_id, uint16_t quad_id, uint16_t glow_id) const;
     Backend backend_;
+    std::conditional_t<board::kStyleUi, style::Style, style::NoStyle> style_;
     uint32_t shows_ = 0, none_ticks_ = 0, tick_nones_ = 0, tick_shown_ = 0;
     bool show_cpu_ = false;
     fx pan_drawn_ = -1, pan_x0_ = 0, swipe_x_ = 0;

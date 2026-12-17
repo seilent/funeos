@@ -534,7 +534,8 @@ App::App(Fonts& fonts, TileCache& tiles)
       artist_(fonts, tiles, glyphs_), album_(fonts, tiles, glyphs_), albcol_(fonts, tiles, glyphs_),
       queue_(fonts, tiles, glyphs_), settings_(fonts),
       playlists_(fonts, tiles, glyphs_), list_page_(fonts, tiles, glyphs_), history_(fonts, tiles, glyphs_), eq_(fonts),
-      saver_(fonts), lock_(fonts, tiles, glyphs_), qp_(fonts, tiles), bt_page_(fonts, glyphs_), usb_dac_page_(fonts),
+      saver_(fonts), lock_(fonts, tiles, glyphs_), qp_(fonts, tiles), style_(fonts, tiles), bt_page_(fonts, glyphs_),
+      usb_dac_page_(fonts),
       led_page_(fonts), web_page_(fonts, "web ui"), pair_page_(fonts, glyphs_), wifi_page_(fonts, glyphs_),
       stream_page_(fonts, tiles, glyphs_), apps_page_(fonts, tiles, glyphs_),
       svc_page_(fonts, tiles, glyphs_, SvcPage::Mode::Hub), svc_artist_(fonts, tiles, glyphs_, SvcPage::Mode::Artist),
@@ -15478,6 +15479,9 @@ void App::set_prefs(PrefStore* p)
     set_accent_off(prefs().accent_off);
     scheme_want_ = pref_scheme(prefs());
     scheme_switch(scheme_want_);
+    if constexpr (board::kStyleUi)
+        if (!started_)
+            style_.choose(prefs().ui_style, prefs().color_scheme);
     eqs_.load(prefs().eq, prefs().eq_graphic, prefs().eq_preset, prefs().eq_on);
     eq_card_ = card_mounted();
     eqs_.relist(eq_card_);
@@ -19402,6 +19406,57 @@ fd::Shown App::sys_show(int64_t now, Presenter& p, Rect& d)
         toast_tailed_ = true;
     d = s == fd::Shown::Cpu ? f.damage : Rect{};
     return s;
+}
+
+fd::Shown App::style_show(int64_t now, Presenter& p, Rect& d)
+{
+    if constexpr (board::kStyleUi) {
+        Frame& f = backend_.next();
+        f.reset(style::roles(style_.scheme()).dark, "style", (int)phase_, (int)Over::None,
+                page_full_ ? kFrameFull : 0u);
+        style_.ops(f, op_ids(OpFamily::Style).first);
+        FrameHooks hooks;
+        ShowOpts o;
+        o.commit = true;
+        o.nav = false;
+        o.extra = page_full_ ? kScreen : Rect{};
+        page_full_ = false;
+        fd::Shown s = show(f, style_.src(), p, now, hooks, o);
+        if (s == fd::Shown::Held && !o.extra.empty())
+            page_full_ = true;
+        style_.posted(s != fd::Shown::Held);
+        d = s == fd::Shown::Cpu ? f.damage : Rect{};
+        return s;
+    } else {
+        return fd::Shown::None;
+    }
+}
+
+void App::style_feed(int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        std::shared_ptr<const Snapshot> snap = hub_.library();
+        style_.set_lib({snap, artist_list(), hub_.folders(), shown_lists_, genres(snap)});
+        style_.set_status({clock_text(), battery_, prefs().battery_percent, sys_ && sys_->charging()});
+        style::Home h;
+        if (snap) {
+            h.music = count_label(snap->music_albums(), "album", "albums");
+            int n = 0;
+            for (const QpEntry& e : qp_lists(false, false).history) {
+                if (n == style::kRecentCells)
+                    break;
+                uint32_t a = e.kind == Kind::Album ? e.index : kNone;
+                if (e.kind == Kind::Song && e.index < snap->tracks())
+                    a = snap->track(e.index).album;
+                if (a >= snap->albums() || a == style_.now().album ||
+                    std::find(h.recent, h.recent + n, a) != h.recent + n)
+                    continue;
+                h.recent[n++] = a;
+            }
+        }
+        style_.set_home(h);
+        style_.prepare(now);
+    }
 }
 
 uint32_t App::ask_rescan()
@@ -27750,7 +27805,7 @@ void App::tick_at(int64_t now)
         lock_.set_ground(np_.backdrop_ref());
         lock_check();
     }
-    if (status_shown())
+    if (status_shown() || style_on())
         status_refresh(now);
     int64_t off_ms = (int64_t)off_after_s() * 1000;
     if (!off_ && !po_ && off_ms > 0 && now - screen_off_from() >= off_ms && !screen_hold(now))
@@ -31230,6 +31285,9 @@ Sample op_sample(MipForm f) { return f == MipForm::Nearest ? Sample::Nearest : S
 
 const FrameSources* App::AppSrc::of(uint16_t id) const
 {
+    if constexpr (board::kStyleUi)
+        if (layer_in(LayerBlock::Style, id))
+            return &app.style_.src();
     if (id == kRestPage || id == kRestGround || id == kPageList || layer_in(LayerBlock::Press, id))
         return &app.rest_src_;
     if (layer_in(LayerBlock::Sys, id))
@@ -44683,7 +44741,7 @@ bool App::library_due(int64_t now) const
     bool waits = run_waits();
     if (over_ != Over::None && !waits)
         return false;
-    if (off_ || storage_ || (waits && over_ != Over::None))
+    if (off_ || storage_ || style_on() || (waits && over_ != Over::None))
         return true;
     return (phase_ == Phase::Home && !pan_moving_ && !pan_drag_) || phase_ == Phase::Np ||
            (phase_ == Phase::Page && page_idle(top(), now));
@@ -45201,6 +45259,14 @@ void App::frame_at(int64_t now, Presenter& p)
         }
         return;
     }
+    if constexpr (board::kStyleUi)
+        if (style_on()) {
+            Rect d;
+            style_show(now, p, d);
+            if (!d.empty())
+                p.present(d);
+            return;
+        }
     toast_.set_nav(nav_here() && !mini_);
     toast_.set_place(toast_place(now), now);
     if (qp_rebuild_due())

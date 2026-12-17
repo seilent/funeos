@@ -13357,6 +13357,8 @@ int main(int argc, char** argv)
         return run_chargewait(fonts);
 #endif
     fonts.open_serif(font_dir);
+    if constexpr (board::kStyleUi)
+        fonts.open_style(font_dir);
 #ifndef FD_ALSA
     std::string shot = env("FUNEOS_SHOT", "");
     if (!shot.empty())

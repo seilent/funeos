@@ -15078,8 +15078,10 @@ int main(int argc, char** argv)
         log_info("funeos: auto list %s begin, %zu steps\n", style_list, style_moves.size());
     }
     auto style_listing = [&] { return style_steps && (style_move < style_moves.size() || style_open >= 0); };
+    bool style_rail = style_steps && !zune_steps;
 #elif FD_DEVCTL
     auto style_listing = [] { return false; };
+    bool style_rail = false;
 #endif
     app.set_player(&player);
 #if FD_NET
@@ -15157,6 +15159,16 @@ int main(int argc, char** argv)
     app.set_style_faces(style_faces);
     app.set_artists_by([&library](bool on) { library.set_artists(on); });
     app.set_prefs(&prefs);
+#if FD_DEVCTL
+    if (style_rail && Fonts::style_present(font_dir)) {
+        Prefs pr = prefs.get();
+        pr.ui_style = style::UiStyle::Rail;
+        app.shot_apply_prefs(pr, start_ms);
+        log_info("funeos: auto list style sets the rail style\n");
+    } else if (style_rail) {
+        log_info("funeos: auto list style: no style faces in %s, the list runs without the style\n", font_dir.c_str());
+    }
+#endif
     app.force_bt_scope(bt_scope);
     app.jack_edge(jack.state(), start_ms);
     app.set_bt(bt.get(), board::kBtCleared);

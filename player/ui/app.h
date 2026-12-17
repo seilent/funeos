@@ -4237,7 +4237,7 @@ private:
     bool qp_art_moved(int64_t now);
     bool qp_ready(bool active) const { return !qp_miss(active); }
     int64_t prebuild_at() const;
-    int qp_slices(int64_t now, bool active, int64_t room);
+    int qp_slices(int64_t now, bool active, int64_t room, int ran = 0);
     uint64_t qp_run_key(bool active, const QpView& v, uint64_t art) const;
     bool qp_lv_owed() const { return qp_run_.kept && qp_run_.stage != 0; }
 #ifdef FD_GL
@@ -5277,7 +5277,8 @@ private:
     int64_t edge_since_ = -1, edge_wait_ = 0;
     uint32_t edge_rows_ = 0, pop_rows_ = 0;
     HeldRows edge_held_, edge_skip_;
-    int64_t frame_ns_ = 0, period_ns_ = 16666667, press_row_ns_ = 0, prep_row_ns_ = 0, word_ns_ = 0;
+    int64_t frame_ns_ = 0, move_ns_ = 0, period_ns_ = 16666667, press_row_ns_ = 0, prep_row_ns_ = 0, word_ns_ = 0;
+    bool reserve_off_ = false;
     int press_zoom_ = -1;
     int press_home_ = 0, press_home_item_ = -1;
     PageId press_home_to_ = PageId::Hub;

@@ -1395,6 +1395,8 @@ void App::still_tick(Presenter& p)
 #endif
     bool drawn = p.pans() != still_pans_ || p.posted_seq() != still_seq_, moved = fitted_ || drawn || up != still_up_;
     undrawn_ = drawn || !animating() ? 0 : undrawn_ + 1;
+    if (drawn && rest_animating() && (pan_moving_ || pan_drag_ || !presses_rest(now_)))
+        move_ns_ = frame_ns_;
     fitted_ = floored_ = false;
     still_pans_ = p.pans();
     still_seq_ = p.posted_seq();
@@ -1412,7 +1414,7 @@ bool App::sprite_room(int64_t cost, int bands, bool whole) const
     if (!rest_animating()) {
         if (whole)
             return (cost > 0 && cost <= period_ns_ - used) || (bands == 0 && cost == 0);
-        return bands == 0 || cost <= period_ns_ - used;
+        return bands == 0 || cost <= period_ns_ - (reserve_off_ ? 0 : std::min(move_ns_, period_ns_ / 2)) - used;
     }
     int64_t left = period_ns_ - frame_ns_ - used;
     if (whole)
@@ -2541,7 +2543,9 @@ void App::pan_wait_tick(int64_t now)
         uint64_t sent = backend_.stats().upload;
         room = backend_.tick_budget() - hold_take_ - backend_.ahead_used();
 #endif
+        reserve_off_ = true;
         w.bands += qp_slices(now, w.front, room);
+        reserve_off_ = false;
 #ifdef FD_GL
         backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Prep);
 #endif
@@ -3356,29 +3360,32 @@ void App::prebuild(int64_t now)
     head = !qp_front_ && menu_run_.stage >= 2 && !peek_run_.stage && !qp_.scrolling() && !qp_art_moved(now) &&
            (!qp_ready(true) || qp_lv_owed()) && (qp_run_.stage != 3 || gpu_ahead_room() > 0);
 #endif
-    auto qp = [&] {
+    auto qp = [&](int ran) {
 #ifdef FD_GL
         uint64_t sent = backend_.stats().upload;
-        bool moved = qp_slices(now, !qp_front_, gpu_ahead_room());
+        bool moved = qp_slices(now, !qp_front_, gpu_ahead_room(), ran);
         backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Ahead);
         return moved;
 #else
-        return qp_slices(now, !qp_front_, INT64_MAX);
+        return qp_slices(now, !qp_front_, INT64_MAX, ran);
 #endif
     };
+    int ran = 0;
     if (menu_due()) {
         if (qp_front_)
             prebuild_menu(now);
-        else if (!head || !qp())
+        else if (!head || !qp(0))
             menu_slices(now);
+        ran = 1;
     } else if (menu_warm_due()) {
         menu_warm(now);
+        ran = 1;
     }
     home_glow_ = glow;
     home_back_glow_ = back;
     if (!menu_run_.stage && !peek_run_.stage && (!qp_ready(!qp_front_) || qp_lv_owed() || qp_art_moved(now)) &&
         !qp_.scrolling())
-        qp();
+        qp(ran);
 }
 
 const char* App::qp_miss(bool active, bool l0) const
@@ -3452,7 +3459,7 @@ void App::qp_land_form(int64_t now)
 }
 #endif
 
-int App::qp_slices(int64_t now, bool active, int64_t room)
+int App::qp_slices(int64_t now, bool active, int64_t room, int ran)
 {
 #ifdef FD_GL
     uint64_t sent = backend_.stats().upload;
@@ -3483,7 +3490,7 @@ int App::qp_slices(int64_t now, bool active, int64_t room)
         int64_t t0 = prof::mono_ns();
         int n = 0;
         fonts_.begin_frame(-1);
-        for (; r.stage && ((r.stage == 3 && held) || sprite_fits(r.ns[r.stage - 1], n)); n++) {
+        for (; r.stage && ((r.stage == 3 && held) || sprite_fits(r.ns[r.stage - 1], n + ran)); n++) {
             int k = r.stage - 1;
             int64_t a = prof::mono_ns();
             if (r.stage == 1) {

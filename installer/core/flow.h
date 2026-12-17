@@ -506,6 +506,7 @@ private:
     bool dx_save(Rkusb& rk, const std::string& dir, const std::vector<std::string>& parts, const std::string& list,
                  std::vector<std::pair<std::string, std::string>>& sums, Step& w);
     bool dx_stage(DxStage& st, Step& w);
+    bool dx_keep_recovery(Rkusb& rk, DxStage& st, Step& w);
     std::string dx_rehash(DxStage& st, const std::vector<std::string>& parts) const;
     bool dx_formatted(Rkusb& rk, bool& formatted, Step& w);
     RkError dx_read(Rkusb& rk, uint64_t lba, uint64_t n, std::vector<uint8_t>& out);

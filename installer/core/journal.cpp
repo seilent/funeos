@@ -19,8 +19,8 @@ namespace {
 constexpr const char* kA105CopyKeys[] = {"flow", "orientation", "to_fastboot", "unlock_start"};
 constexpr const char* kA30CopyKeys[] = {"flow", "unit", "model", "stock", "backup", "before", "try", "write",
                                         "rollback", "done", "stop"};
-constexpr const char* kDX160CopyKeys[] = {"flow", "unit", "stock", "before", "try", "write", "rollback", "done",
-                                          "stop"};
+constexpr const char* kDX160CopyKeys[] = {"flow", "unit", "stock", "recovery", "keep", "before", "try", "write",
+                                          "rollback", "done", "stop"};
 constexpr const char* kM500CopyKeys[] = {"flow", "unit", "model", "fw", "android_slot", "write", "pushed", "apply",
                                          "done", "stop"};
 constexpr const char* kPendingKeys[] = {"release", "series", "serial", "expect", "asked", "battery"};

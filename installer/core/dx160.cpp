@@ -27,8 +27,9 @@ struct DxSource {
 struct DxStage {
     std::string dir, list;
     std::vector<std::pair<std::string, std::string>> saved;
-    std::vector<uint8_t> system, boot, patch, save;
+    std::vector<uint8_t> system, boot, patch, save, writer, recovery;
     Rsce rsce;
+    bool held = false, whole = false;
 };
 
 enum class DxPut { Ok, Cut, Failed, Tries, Journal };
@@ -40,12 +41,13 @@ constexpr uint64_t kBlank = 4ull << 20;
 constexpr int kTries = 2;
 constexpr const char* kUserdata = "userdata";
 constexpr const char* kResource = "resource";
-const char* const kStockParts[] = {"parameter", "boot", "resource", "backup", "misc"};
-const char* const kBeforeParts[] = {"boot", "resource", "backup", "misc"};
-const char* const kSmallParts[] = {"parameter", "boot", "backup", "misc"};
-const char* const kWrites[] = {"backup", "boot", "resource"};
-const char* const kSetFiles[] = {"parameter.img", "boot.img",         "resource.img", "backup.img", "misc.img",
-                                 "userdata.img",  "userdata.windows", "stock.sha256", "before.sha256"};
+const char* const kStockParts[] = {"parameter", "boot", "recovery", "resource", "backup", "misc"};
+const char* const kBeforeParts[] = {"boot", "recovery", "resource", "backup", "misc"};
+const char* const kSmallParts[] = {"parameter", "boot", "recovery", "backup", "misc"};
+const char* const kWrites[] = {"backup", "boot", "recovery", "resource"};
+const char* const kSetFiles[] = {"parameter.img", "boot.img",      "recovery.img", "resource.img",
+                                 "backup.img",    "misc.img",      "userdata.img", "userdata.windows",
+                                 "stock.sha256",  "before.sha256"};
 const RkPart kParameter = {"parameter", 0, kRkParm, false};
 
 using Sums = std::vector<std::pair<std::string, std::string>>;
@@ -119,6 +121,17 @@ std::string sb_key(const uint8_t* sb)
 bool zeros(const std::vector<uint8_t>& b)
 {
     return std::all_of(b.begin(), b.end(), [](uint8_t c) { return c == 0; });
+}
+
+bool held_boot(const std::vector<uint8_t>& b)
+{
+    return b.size() >= kSector && std::all_of(b.begin(), b.begin() + kSector, [](uint8_t c) { return c == 0; });
+}
+
+std::string zero_sha(uint64_t n)
+{
+    std::vector<uint8_t> z((size_t)n, 0);
+    return sha_of(z.data(), z.size());
 }
 
 void pad(std::vector<uint8_t>& b) { b.resize((b.size() + kSector - 1) / kSector * kSector, 0); }
@@ -229,6 +242,40 @@ std::string begin_sha(const Journal& j, const std::string& part)
     return sha;
 }
 
+const DX160Head* writer_row(const std::vector<uint8_t>& rec, const std::vector<DX160Head>& heads)
+{
+    std::vector<const DX160Head*> rows;
+    for (const DX160Head& h : heads)
+        if (h.kind == "writer" && h.len <= rec.size())
+            rows.push_back(&h);
+    std::sort(rows.begin(), rows.end(), [](const DX160Head* a, const DX160Head* b) { return a->len < b->len; });
+    sig::Sha256 sum;
+    uint64_t at = 0;
+    for (const DX160Head* h : rows) {
+        uint8_t d[32];
+        sum.add(rec.data() + at, (size_t)(h->len - at));
+        at = h->len;
+        sum.peek(d);
+        if (hex(d, sizeof d) == h->sha)
+            return h;
+    }
+    return nullptr;
+}
+
+bool recovery_ours(const Journal& j, const DxStage& st, const std::vector<DX160Head>& heads)
+{
+    bool wrote = false, ours = st.held ||
+                               (st.recovery.size() >= st.writer.size() &&
+                                memcmp(st.recovery.data(), st.writer.data(), st.writer.size()) == 0) ||
+                               writer_row(st.recovery, heads);
+    since_flow(j, [&](const std::string& k, const std::string& v) {
+        wrote = wrote || (k == "write" && head_word(v) == "recovery");
+        ours = ours || (!wrote && k == "equal" && v == "recovery") ||
+               (k == "left" && v == "recovery" && !st.recovery.empty());
+    });
+    return ours;
+}
+
 std::string unit_line(const std::string& folder, const std::string& key)
 {
     std::string text, v;
@@ -289,6 +336,27 @@ bool rk_disk(void* arg, uint64_t off, uint64_t n, std::vector<uint8_t>& out)
         return false;
     out.assign(b.begin() + (off - first * kSector), b.begin() + (off - first * kSector + n));
     return true;
+}
+
+bool mem_disk(void* arg, uint64_t off, uint64_t n, std::vector<uint8_t>& out)
+{
+    const std::vector<uint8_t>& b = *(const std::vector<uint8_t>*)arg;
+    out.assign(b.begin() + off, b.begin() + (off + n));
+    return true;
+}
+
+bool ext_path(Ext4& x, const std::string& path, uint64_t max, std::string& out)
+{
+    uint32_t ino = 2;
+    for (size_t at = 1; ino && at <= path.size();) {
+        size_t end = std::min(path.find('/', at), path.size());
+        if (!ext_find(x, ino, path.substr(at, end - at), ino))
+            return false;
+        at = end + 1;
+    }
+    std::vector<uint8_t> node;
+    return ino && ext_inode(x, ino, node) && ext_kind(x, node, 0x8000, "a writer file that is no regular file") &&
+           ext_file(x, node, max, out);
 }
 
 std::string versions(const std::vector<DX160Head>& rows)
@@ -909,6 +977,13 @@ bool Flow::dx_asks(Adb* a, Step& w)
         fb_number(j_.kept("emmc"), emmc);
         for (const std::string& p : update ? names(kBeforeParts) : names(kStockParts))
             need += part_len(p, 0);
+        std::string stock = update ? dx_set_dir("stock") : "", list, listed;
+        uint64_t had = 0;
+        if (!stock.empty() && !is_link(stock) && read_file(path_join(stock, "stock.sha256"), list))
+            listed = list_sha(list, "recovery.img", had);
+        if (!stock.empty() && (listed.empty() || had != part_len("recovery", 0) ||
+                               sha256_file(path_join(stock, "recovery.img")) != listed))
+            need += part_len("recovery", 0);
         if (install && ch.size() > 4 && ch.compare(ch.size() - 4, 4, " all") == 0)
             need += part_len(kUserdata, emmc);
         bool read = false;
@@ -1106,6 +1181,20 @@ Flow::Step Flow::dx_head_session(const Seen& s)
             dx_.fw = h->fw;
         }
         io_.log.line("dx160 head session: boot reads as " + dx_.head + (dx_.head == "unknown" ? "" : " " + dx_.fw));
+        if (dx_.head == "unknown" && held_boot(boot)) {
+            std::vector<uint8_t> rec;
+            e = dx_read(rk, part_of("recovery").start, kRkBootMax / kSector, rec);
+            if (!e.ok())
+                return dx_close(rk, dx_rk_fail(rk, e, "recovery"));
+            const DX160Head* h = writer_row(rec, dx_.rel.heads);
+            io_.log.line("dx160 head session: boot's first sector is zero, recovery holds " +
+                         (h ? "the writer of firmware " + h->fw + ", so the head is funeOS's"
+                            : std::string("no writer a row lists")));
+            if (h) {
+                dx_.head = "funeos";
+                dx_.fw = h->fw;
+            }
+        }
     }
     dx_.keyed = true;
     if (!bound_ && !bind(dx_.key, w))
@@ -1392,7 +1481,8 @@ void Flow::dx_cleanup()
         bool made = false, named = false, before = false;
         for (const auto& l : j_.lines()) {
             made = made || (l.first == "sub" && !full.empty() && absolute_path(l.second) == full);
-            named = named || (l.first == "stock" && d.name(l.second) == n);
+            named = named || ((l.first == "stock" || l.first == "keep" || l.first == "recovery") &&
+                              d.name(l.second) == n);
             before = before || (l.first == "before" && d.name(l.second) == n);
         }
         if (!sub_form(n) || named || (before && before_mine(d, n)) || is_link(dir))
@@ -1435,14 +1525,18 @@ std::string Flow::dx_rehash(DxStage& st, const std::vector<std::string>& parts) 
     for (const std::string& p : parts) {
         uint64_t n = 0;
         std::string sha = list_sha(text, p + ".img", n), read;
+        since_flow(j_, [&](const std::string& k, const std::string& v) {
+            if (k == "read" && head_word(v) == p)
+                read = v;
+            if (k == "left" && v == p)
+                read.clear();
+        });
+        if (p == "recovery" && sha.empty() && !n && read.empty())
+            continue;
         if (sha.empty() || n != part_len(p, 0))
             return "the " + st.list + " in that folder has no complete entry for " + p + ".img";
         if (sha256_file(path_join(st.dir, p + ".img")) != sha)
             return "the " + p + ".img in that folder does not match " + st.list;
-        since_flow(j_, [&](const std::string& k, const std::string& v) {
-            if (k == "read" && head_word(v) == p)
-                read = v;
-        });
         if (!read.empty() && read != p + " " + std::to_string(n) + " " + sha)
             return "the " + p + ".img in that folder differs from what the installer read from the player";
         st.saved.push_back({p, sha});
@@ -1587,10 +1681,15 @@ Flow::Step Flow::dx_work(Rkusb& rk)
         return journal_failed();
     std::string fw = update && fu ? fu->fw : !update && ib ? ib->fw : "";
     if (update && !ib && !fu) {
-        std::vector<uint8_t> boot;
-        if (file_bytes(path_join(dir, "boot.img"), 0, part_len("boot", 0), sum_of(sums, "boot"), boot))
-            fw = dx160_kernel_fw(dx_.rel, boot.data(), boot.size());
-        io_.log.line("dx160 the boot's kernel matches " + (fw.empty() ? std::string("no boot row") : "firmware " + fw));
+        std::vector<uint8_t> b;
+        bool read = file_bytes(path_join(dir, "boot.img"), 0, part_len("boot", 0), sum_of(sums, "boot"), b);
+        bool held = read && held_boot(b);
+        if (held)
+            read = file_bytes(path_join(dir, "recovery.img"), 0, part_len("recovery", 0), sum_of(sums, "recovery"), b);
+        if (read)
+            fw = dx160_kernel_fw(dx_.rel, b.data(), b.size());
+        io_.log.line(std::string(held ? "dx160 boot's first sector is zero; the recovery's" : "dx160 the boot's") +
+                     " kernel matches " + (fw.empty() ? std::string("no boot row") : "firmware " + fw));
     }
     if (fw.empty()) {
         if (!drop_set(dir))
@@ -1625,7 +1724,16 @@ Flow::Step Flow::dx_work(Rkusb& rk)
     std::vector<std::string> todo(std::begin(kWrites), std::end(kWrites));
     if (st.patch == st.save)
         todo.pop_back();
-    return dx_forward(rk, st, todo, false, !update);
+    if (st.recovery.size() >= st.writer.size() &&
+        memcmp(st.recovery.data(), st.writer.data(), st.writer.size()) == 0) {
+        io_.log.line("dx160 recovery already holds the writer");
+        todo.erase(std::find(todo.begin(), todo.end(), "recovery"));
+        if (!j_.add("equal", "recovery"))
+            return journal_failed();
+    }
+    if (!dx_keep_recovery(rk, st, w))
+        return w;
+    return dx_forward(rk, st, todo, sum_of(sums, "misc") != zero_sha(part_len("misc", 0)), !update);
 }
 
 bool Flow::dx_stage(DxStage& st, Step& w)
@@ -1666,19 +1774,50 @@ bool Flow::dx_stage(DxStage& st, Step& w)
         return false;
     }
     why = entry_read(dx_.rel, *dx_.rel.entry("system"), st.system);
-    if (!why.empty()) {
-        w = told(Outcome::Failed, "release", fill(kA30ReleaseBad, {dx_.rel.upt, why, rerun_word()}), state_name());
+    std::string rows, ramdisk, fault;
+    Ext4 x{mem_disk, &st.system, st.system.size()};
+    bool other = why.empty() && !(ext_open(x, false) && ext_path(x, kWriterSum, 4096, rows) &&
+                                  ext_path(x, kRkWriterRamdisk, kBootMax, ramdisk));
+    if (other)
+        io_.log.line(std::string("dx160 the writer files did not read: ") + (x.why ? x.why : "not found"));
+    bool files = other && x.why;
+    other = other && !x.why;
+    if (why.empty() && !other && !files && !dx160_writer(st.boot, ramdisk, rows, st.writer, fault)) {
+        other = fault.empty();
+        files = !other;
+        io_.log.line(other ? std::string("dx160 the composed writer is no row of ") + kWriterSum
+                           : "dx160 the writer for firmware " + fw + " did not compose: " + fault);
+    }
+    if (other || files || !why.empty()) {
+        w = told(Outcome::Failed, "release",
+                 other   ? fill(kDX160ReleaseOther, {dx_.rel.upt, dx_.rel.version, rerun_word()})
+                 : files ? fill(kDX160ReleaseFiles, {dx_.rel.upt, rerun_word()})
+                         : fill(kA30ReleaseBad, {dx_.rel.upt, why, rerun_word()}),
+                 state_name());
         return false;
     }
+    io_.log.line("dx160 writer for firmware " + fw + ": " + std::to_string(st.writer.size()) + " bytes, sha256 " +
+                 sha_of(st.writer.data(), st.writer.size()));
     pad(st.boot);
     pad(st.system);
-    std::string res = path_join(st.dir, "resource.img");
-    if (!file_bytes(res, 0, part_len(kResource, 0), sum_of(st.saved, kResource), st.save)) {
-        why = "the resource.img in that folder changed since it was checked";
+    const std::pair<std::string, std::vector<uint8_t>*> loads[] = {
+        {kResource, &st.save}, {"recovery", sum_of(st.saved, "recovery").empty() ? nullptr : &st.recovery}};
+    for (const auto& [p, out] : loads) {
+        if (!out || file_bytes(path_join(st.dir, p + ".img"), 0, part_len(p, 0), sum_of(st.saved, p), *out))
+            continue;
+        why = "the " + p + ".img in that folder changed since it was checked";
         w = told(Outcome::Stopped, "rehash", fill(flow_wrote() ? kDX160SetBadCut : kA30SetBad, {st.dir, why}),
                  state_name());
         return false;
     }
+    st.whole = !sum_of(st.saved, "recovery").empty();
+    std::vector<uint8_t> head(kSector);
+    FILE* f = update ? open_file(path_join(st.dir, "boot.img"), "rb") : nullptr;
+    st.held = f && fread(head.data(), 1, head.size(), f) == head.size() && held_boot(head);
+    if (f)
+        fclose(f);
+    if (st.held)
+        io_.log.line("dx160 the saved boot's first sector is zero: a write that fails leaves the flow for the resume");
     why = rsce_read(st.save.data(), st.save.size(), st.save.size(), st.rsce);
     if (why.empty())
         why = rsce_logos(st.rsce);
@@ -1697,6 +1836,153 @@ bool Flow::dx_stage(DxStage& st, Step& w)
                  fill(kDX160LogoOther, {io_.ui.restore_ibasso(false), io_.ui.install_funeos()}), state_name());
         return false;
     }
+    return true;
+}
+
+bool Flow::dx_keep_recovery(Rkusb& rk, DxStage& st, Step& w)
+{
+    std::string dir = dx_set_dir("stock"), list, sha = sum_of(st.saved, "recovery"), made;
+    uint64_t n = part_len("recovery", 0), had = 0;
+    bool ours = recovery_ours(j_, st, dx_.rel.heads), other = !dir.empty() && dir != st.dir;
+    bool gone = other && !is_link(dir) && path_missing(dir);
+    bool read = other && !gone && !is_link(dir) && read_file(path_join(dir, "stock.sha256"), list);
+    std::string listed = list_sha(list, "recovery.img", had);
+    bool present = !listed.empty() || had;
+    bool whole = !listed.empty() && had == n && sha256_file(path_join(dir, "recovery.img")) == listed;
+    bool broken = other && !gone && (!read || (present && !whole));
+    if (broken)
+        io_.log.line("dx160 the saved copy " + dir + ": " +
+                     (read ? "its recovery.img does not match its stock.sha256" : "its stock.sha256 did not read"));
+    if (broken && !ours && !flow_wrote()) {
+        w = told(Outcome::Stopped, "rehash", fill(kDX160StockGone, {dir}), state_name());
+        return false;
+    }
+    since_flow(j_, [&](const std::string& k, const std::string& v) {
+        if (k == "recovery")
+            set_parse(v, made);
+    });
+    auto add = [&](const std::string& d, const std::string& name) {
+        std::string img = path_join(d, "recovery.img"), tmp = img + ".part", path = path_join(d, name), text;
+        uint64_t have = 0;
+        FILE* f = !is_link(d) && read_file(path, text) ? open_owner(tmp) : nullptr;
+        if (!text.empty() && text.back() != '\n')
+            text += "\n";
+        bool ok = f && fwrite(st.recovery.data(), 1, st.recovery.size(), f) == st.recovery.size();
+        ok = f && flush_file(f) && ok;
+        if (f)
+            fclose(f);
+        if (ok && file_size(tmp, have) && have == n && rename_file(tmp, img) &&
+            write_file(path, text + sha + " recovery.img\nbytes recovery.img " + std::to_string(n) + "\n", true)) {
+            io_.log.line("dx160 the recovery " + sha + " is added to the saved copy " + d);
+            return true;
+        }
+        remove_file(tmp);
+        io_.log.line("dx160 cannot add the recovery to the saved copy " + d);
+        w = told(Outcome::Stopped, "folder",
+                 fill(flow_wrote() ? kFolderSaveFailed : kA30SaveFailed, {img, io_.ui.other_folder(true)}),
+                 state_name());
+        return false;
+    };
+    if (!sha.empty() && ours && j_.flow() != "dx160-update") {
+        std::string path = path_join(st.dir, st.list), text, rest;
+        bool got = read_file(path, text);
+        for (const std::string& l : lines_of(text))
+            if ((l.size() < 13 || l.compare(l.size() - 13, 13, " recovery.img") != 0) &&
+                l.rfind("bytes recovery.img ", 0) != 0)
+                rest += l + "\n";
+        if (!j_.add("left", "recovery")) {
+            w = journal_failed();
+            return false;
+        }
+        if (!got || !write_file(path, rest, true)) {
+            io_.log.line("dx160 cannot take the recovery out of the saved copy " + st.dir);
+            w = told(Outcome::Stopped, "folder",
+                     fill(flow_wrote() ? kFolderSaveFailed : kA30SaveFailed, {path, io_.ui.other_folder(true)}),
+                     state_name());
+            return false;
+        }
+        if (!remove_file(path_join(st.dir, "recovery.img")))
+            io_.log.line("dx160 cannot remove recovery.img from the saved copy " + st.dir);
+        io_.log.line("dx160 recovery holds a funeOS writer, so it is taken out of the saved copy " + st.dir);
+        auto rec = [](const std::pair<std::string, std::string>& x) { return x.first == "recovery"; };
+        st.saved.erase(std::remove_if(st.saved.begin(), st.saved.end(), rec), st.saved.end());
+        sha.clear();
+    }
+    if (sha.empty() && !ours) {
+        std::vector<uint8_t> b;
+        dx_.words = kA30Copying;
+        dx_.done = dx_.said = 0;
+        dx_.total = 2 * n;
+        RkError e = dx_read(rk, part_of("recovery").start, n / kSector, st.recovery);
+        if (e.ok())
+            e = dx_read(rk, part_of("recovery").start, n / kSector, b);
+        if (!e.ok()) {
+            w = dx_rk_fail(rk, e, "recovery");
+            return false;
+        }
+        if (st.recovery != b) {
+            io_.log.line("dx160 recovery read differently twice");
+            w = told(Outcome::Stopped, "read_twice", kDX160ReadTwice, state_name());
+            return false;
+        }
+        st.whole = begin_sha(j_, "recovery").empty();
+        ours = recovery_ours(j_, st, dx_.rel.heads);
+        if (ours)
+            io_.log.line("dx160 recovery holds a funeOS writer, so it is not added to the saved copy " + st.dir);
+        else if (!st.whole)
+            io_.log.line("dx160 recovery was being written when this flow stopped, so it is not added to the saved "
+                         "copy " + st.dir);
+        else {
+            sha = sha_of(b.data(), b.size());
+            if (!add(st.dir, st.list))
+                return false;
+            if (!j_.add("read", "recovery " + std::to_string(n) + " " + sha)) {
+                w = journal_failed();
+                return false;
+            }
+            st.saved.push_back({"recovery", sha});
+        }
+    }
+    bool skip = ours || !st.whole;
+    if (!other || (!broken && !gone && (present || skip)))
+        return true;
+    bool unlisted = j_.get("over") == "unlisted";
+    if (unlisted && !ours)
+        io_.log.line("dx160 the funeOS on the player is one no row lists, so its writer may be in the player's "
+                     "recovery, and that recovery is not saved as iBasso's");
+    if (!broken && !gone && !unlisted && !skip)
+        return add(dir, "stock.sha256");
+    if (made.empty() && !skip && !unlisted) {
+        std::string base = j_.folder(), sub = "stock-" + utc_stamp(io_.clock.unix_s());
+        made = path_join(base, sub);
+        bool fresh = !file_exists(made) && make_dirs(made, true, Found::Fresh);
+        if (fresh && !j_.add("sub", made)) {
+            w = journal_failed();
+            return false;
+        }
+        if (!fresh || !write_file(path_join(made, "stock.sha256"), "", true)) {
+            io_.log.line("dx160 cannot make the saved copy " + made);
+            w = told(Outcome::Stopped, "folder",
+                     fill(flow_wrote() ? kFolderSaveFailed : kA30SaveFailed, {made, io_.ui.other_folder(true)}),
+                     state_name());
+            return false;
+        }
+        if (!add(made, "stock.sha256"))
+            return false;
+        if (!j_.add("recovery", "saved " + sub + " " + base)) {
+            w = journal_failed();
+            return false;
+        }
+    }
+    std::string said = !broken && !gone ? fill(kDX160StockNoRecovery, {dir})
+                       : made.empty()   ? fill(kDX160StockMissing, {dir})
+                                        : fill(kDX160StockSaved, {dir, made});
+    io_.log.line("dx160 the saved copy " + dir +
+                 (gone ? " is missing" : broken ? " is not whole" : " lists no recovery.img") +
+                 (ours ? ", and the player's recovery is funeOS's writer" : ""));
+    note(said);
+    if (dx_.note.find(said) == std::string::npos)
+        dx_.note += std::string(dx_.note.empty() ? "" : " ") + said;
     return true;
 }
 
@@ -1750,7 +2036,10 @@ Flow::Step Flow::dx_forward(Rkusb& rk, DxStage& st, const std::vector<std::strin
     std::vector<DxSource> src(todo.size());
     for (size_t i = 0; i < todo.size(); i++) {
         DxSource& s = src[i];
-        s.mem = todo[i] == "backup" ? &st.system : todo[i] == "boot" ? &st.boot : &st.patch;
+        s.mem = todo[i] == "backup"     ? &st.system
+                : todo[i] == "boot"     ? &st.boot
+                : todo[i] == "recovery" ? &st.writer
+                                        : &st.patch;
         s.sha = sha_of(s.mem->data(), s.mem->size());
         if (todo[i] != kResource)
             s.spans = {{0, s.mem->size()}};
@@ -1764,6 +2053,24 @@ Flow::Step Flow::dx_forward(Rkusb& rk, DxStage& st, const std::vector<std::strin
     }
     dx_.total += (blank ? 2 * kBlank : 0) + (misc ? 2 * part_len("misc", 0) : 0);
     std::string why;
+    auto zeroed = [&](const std::string& p, uint64_t n, Step& w) {
+        DxSource s;
+        s.mem = &zero;
+        s.spans = {{0, n}};
+        s.sha = sha_of(zero.data(), (size_t)n);
+        DxPut r = dx_put(rk, "write", p, s, why);
+        if (r == DxPut::Cut)
+            w = reconnect();
+        else if (r == DxPut::Journal)
+            w = journal_failed();
+        else if (r != DxPut::Ok)
+            w = told(Outcome::Failed, "write", fill(kDX160WriteStopped, {why, io_.ui.restore_ibasso(false)}),
+                     state_name());
+        return r == DxPut::Ok;
+    };
+    Step w;
+    if (misc && !zeroed("misc", part_len("misc", 0), w))
+        return w;
     for (size_t i = 0; i < todo.size(); i++) {
         const std::string& p = todo[i];
         DxPut r = dx_put(rk, "write", p, src[i], why);
@@ -1777,34 +2084,43 @@ Flow::Step Flow::dx_forward(Rkusb& rk, DxStage& st, const std::vector<std::strin
         std::vector<std::string> back = journal_begun(j_);
         back.erase(std::remove(back.begin(), back.end(), std::string(kUserdata)), back.end());
         back.erase(std::remove(back.begin(), back.end(), std::string("misc")), back.end());
+        auto rec = std::find(back.begin(), back.end(), "recovery");
+        if (rec != back.end() && !st.whole) {
+            io_.log.line("dx160 the saved copy " + st.dir + " holds no recovery.img, so recovery is not written back");
+            back.erase(rec);
+        }
+        if (st.held) {
+            io_.log.line("dx160 the saved boot is the writer's held one, so nothing is written back");
+            back.clear();
+        }
         if (r == DxPut::Tries && back.empty())
             return told(Outcome::Stopped, "tries", fill(kDX160TriesOut, {upper_first(io_.ui.restore_ibasso(false))}),
                         state_name());
         if (back.empty())
-            return told(Outcome::Failed, "write", fill(kA30WriteNone, {why}), state_name());
+            return told(Outcome::Failed, "write",
+                        st.held ? fill(kDX160WriteStopped, {why, io_.ui.restore_ibasso(false)})
+                                : fill(kA30WriteNone, {why}),
+                        state_name());
         std::reverse(back.begin(), back.end());
         return dx_back(rk, st, back, why);
     }
-    for (int k = 0; k < 2; k++) {
-        std::string p = k ? kUserdata : "misc";
-        if (!(k ? blank : misc))
-            continue;
-        DxSource s;
-        s.mem = &zero;
-        s.spans = {{0, k ? kBlank : part_len("misc", 0)}};
-        s.sha = sha_of(zero.data(), (size_t)s.spans[0].second);
-        DxPut r = dx_put(rk, "write", p, s, why);
-        if (r == DxPut::Cut)
-            return reconnect();
-        if (r == DxPut::Journal)
+    if (blank && !zeroed(kUserdata, kBlank, w))
+        return w;
+    bool saved = j_.flow() == "dx160-update" && head_word(j_.get("before")) == "saved";
+    std::string before = dx_set_dir("before"), kept = dx_set_dir("keep");
+    bool keep = saved && (kept == before ||
+                          (kept.empty() && j_.get("over") != "unlisted" && !recovery_ours(j_, st, dx_.rel.heads) &&
+                           dx_set_dir("stock").empty()));
+    if (keep) {
+        io_.log.line("dx160 the update's before set " + before + " stays: the installer's record names no backup of "
+                     "iBasso's firmware, and this set holds the recovery the player had before");
+        if (kept.empty() && !j_.add("keep", j_.get("before")))
             return journal_failed();
-        if (r != DxPut::Ok)
-            return told(Outcome::Failed, "write", fill(kDX160WriteStopped, {why, io_.ui.restore_ibasso(false)}),
-                        state_name());
+        dx_.note += std::string(dx_.note.empty() ? "" : " ") + fill(kDX160BeforeKept, {before});
     }
     if (!j_.add("done", unix_text()))
         return journal_failed();
-    if (j_.flow() == "dx160-update" && head_word(j_.get("before")) == "saved") {
+    if (saved && !keep) {
         SetDrop d = dx_sets();
         drop_before(d, d.name(j_.get("before")));
     }
@@ -1825,6 +2141,11 @@ Flow::Step Flow::dx_back(Rkusb& rk, DxStage& st, const std::vector<std::string>&
                 RsceSpan x = rsce_span(st.rsce.entries[k]);
                 s.spans.push_back({x.sector * kSector, x.count * kSector});
             }
+        } else if (p == "recovery") {
+            uint64_t n = std::min<uint64_t>(st.recovery.size(), kRkBootMax);
+            s.mem = &st.recovery;
+            s.sha = sha_of(st.recovery.data(), (size_t)n);
+            s.spans = {{0, n}};
         } else {
             s.path = path_join(st.dir, p + ".img");
             s.spans = {{0, part_len(p, 0)}};
@@ -1898,7 +2219,9 @@ Flow::Step Flow::dx_resume(Rkusb& rk)
         dx_.total += part_len(p, 0);
     const DX160Head& boot = *dx_.rel.row("boot", j_.get("fw"));
     const UptEntry& system = *dx_.rel.entry("system");
-    auto rel_len = [&](const std::string& p) { return p == "backup" ? system.size : p == "boot" ? boot.len : 0; };
+    auto rel_len = [&](const std::string& p) {
+        return p == "backup" ? system.size : p == "boot" ? boot.len : p == "recovery" ? (uint64_t)st.writer.size() : 0;
+    };
     for (const char* p : kBeforeParts) {
         std::vector<uint64_t> at = {part_len(p, 0)};
         if (rel_len(p))
@@ -1911,37 +2234,46 @@ Flow::Step Flow::dx_resume(Rkusb& rk)
     for (const char* p : kWrites) {
         bool res = p == std::string(kResource);
         std::string whole = sum_of(reads, std::string(p) + " " + std::to_string(part_len(p, 0)));
-        std::string want = res                         ? sha_of(st.patch.data(), st.patch.size())
-                           : p == std::string("boot") ? boot.sha
-                                                      : hex(system.sha, sizeof system.sha);
+        std::string want = res                             ? sha_of(st.patch.data(), st.patch.size())
+                           : p == std::string("boot")     ? boot.sha
+                           : p == std::string("recovery") ? sha_of(st.writer.data(), st.writer.size())
+                                                          : hex(system.sha, sizeof system.sha);
         std::string got = res ? whole : sum_of(reads, std::string(p) + " " + std::to_string(rel_len(p)));
+        std::string saved = sum_of(st.saved, p);
         if (got != want)
             fore.push_back(p);
-        if (whole != sum_of(st.saved, p))
+        if (!saved.empty() && whole != saved)
             behind.insert(behind.begin(), p);
     }
-    bool misc = sum_of(reads, "misc " + std::to_string(part_len("misc", 0))) != sum_of(st.saved, "misc");
+    std::string seen = sum_of(reads, "misc " + std::to_string(part_len("misc", 0)));
+    bool misc = seen != zero_sha(part_len("misc", 0)), moved = seen != sum_of(st.saved, "misc");
     io_.log.line("dx160 resume: " + std::to_string(fore.size()) + " parts differ from the release, " +
-                 std::to_string(behind.size()) + " from the saved copy, misc " + (misc ? "differs" : "as saved"));
-    if (journal_rolling(j_))
+                 std::to_string(behind.size()) + " from the saved copy, misc " + (moved ? "differs" : "as saved") +
+                 (misc ? " and not zero" : " and zero"));
+    if (journal_rolling(j_)) {
+        std::string rb = last_of(j_, "recovery");
+        if (sum_of(st.saved, "recovery").empty() && rb.rfind("rollback recovery ", 0) == 0 &&
+            rb != "rollback recovery ok") {
+            io_.log.line("dx160 resume: recovery was being written back from memory when this flow stopped, so this "
+                         "release's writer is written into it");
+            st.recovery = st.writer;
+            behind.insert(behind.begin(), "recovery");
+        }
         return dx_back(rk, st, behind, "");
-    if (!update && behind.empty() && !misc)
+    }
+    if (!update && behind.empty() && !moved)
         return stop("rolled_back", kDX160AsItWas);
     bool formatted = false;
     if (!update && !dx_formatted(rk, formatted, w))
         return w;
     io_.log.line(std::string("dx160 resume: userdata ") + (formatted ? "formatted" : "not formatted"));
-    std::vector<uint8_t> m;
-    std::string img = path_join(st.dir, "misc.img");
-    bool read = misc && file_bytes(img, 0, part_len("misc", 0), sum_of(st.saved, "misc"), m);
-    if (misc && (!read || !zeros(m))) {
-        const char* kept = read ? kDX160MiscKept : kDX160MiscUnread;
-        note(kept);
-        dx_.note = kept;
-        misc = false;
-    }
     if (formatted && !j_.add("formatted", kUserdata))
         return journal_failed();
+    bool equal = std::find(fore.begin(), fore.end(), "recovery") == fore.end();
+    if (equal && !j_.has("equal") && !j_.add("equal", "recovery"))
+        return journal_failed();
+    if (!dx_keep_recovery(rk, st, w))
+        return w;
     return dx_forward(rk, st, fore, misc, !update && !formatted);
 }
 
@@ -1952,12 +2284,37 @@ Flow::Step Flow::dx_restore(Rkusb& rk)
     st.list = "stock.sha256";
     wait_line(fill(kA30Checking, {st.dir}));
     std::string why = dx_rehash(st, dx_.other ? names(kSmallParts) : names(kStockParts)), rows, list;
+    bool rec = !sum_of(st.saved, "recovery").empty();
     if (why.empty() && !read_file(path_join(st.dir, st.list), list))
         why = "the " + st.list + " in that folder did not read";
+    if (why.empty() && rec && !file_bytes(path_join(st.dir, "recovery.img"), 0, part_len("recovery", 0),
+                                          sum_of(st.saved, "recovery"), st.recovery))
+        why = "the recovery.img in that folder changed since it was checked";
     if (!why.empty()) {
         io_.log.line("dx160 the saved copy " + st.dir + ": " + why);
         return told(Outcome::Stopped, "rehash", fill(flow_wrote() ? kDX160SetBadCut : kA30SetBad, {st.dir, why}),
                     state_name());
+    }
+    std::string rdir = dx_set_dir("recovery"), rlist = "stock.sha256", unread, came;
+    if (rdir.empty()) {
+        rdir = dx_set_dir("keep");
+        rlist = "before.sha256";
+    }
+    if (!rec && !rdir.empty()) {
+        std::string img = path_join(rdir, "recovery.img"), text, sha;
+        uint64_t n = part_len("recovery", 0), listed = 0, have = 0;
+        if (!is_link(rdir) && read_file(path_join(rdir, rlist), text))
+            sha = list_sha(text, "recovery.img", listed);
+        rec = !sha.empty() && listed == n && file_size(img, have) && have == n &&
+              file_bytes(img, 0, n, sha, st.recovery);
+        io_.log.line("dx160 the recovery in the saved copy " + rdir +
+                     (rec ? " matches its " + rlist : " is missing or does not match its " + rlist));
+        if (rec) {
+            st.saved.push_back({"recovery", sha});
+            came = rdir;
+        } else {
+            unread = rdir;
+        }
     }
     uint64_t image = 0, room = part_len(kUserdata, rk.emmc());
     std::string image_sha = dx_.other ? "" : list_sha(list, "userdata.img", image);
@@ -1998,8 +2355,10 @@ Flow::Step Flow::dx_restore(Rkusb& rk)
     dx_.words = kA30Reading;
     dx_.done = dx_.said = 0;
     dx_.total = part_len(kResource, 0) + part_len("boot", 0) + part_len("backup", 0) + part_len("misc", 0) + kBlank;
-    dx_.total += image;
-    for (const char* p : {"boot", "backup", "misc"}) {
+    dx_.total += image + (rec ? part_len("recovery", 0) : 0);
+    for (const char* p : {"boot", "recovery", "backup", "misc"}) {
+        if (!rec && p == std::string("recovery"))
+            continue;
         RkError e = dx_sums(rk, p, {part_len(p, 0)}, reads);
         if (!e.ok())
             return dx_rk_fail(rk, e, p);
@@ -2069,14 +2428,27 @@ Flow::Step Flow::dx_restore(Rkusb& rk)
         io_.log.line("dx160 no iBasso logos fit the player's resource: " + (cur_why.empty() ? res_why : cur_why));
         dx_.note = kDX160NoLogoBack;
     }
+    if (!rec && last_of(j_, "recovery") != "write recovery ok") {
+        std::string said = unread.empty() ? std::string(kDX160NoRecoveryBack) : fill(kDX160RecoveryUnread, {unread});
+        io_.log.line("dx160 the saved copy " + st.dir + " holds no recovery.img, so the player's recovery stays");
+        if (dx_.note.find(said) == std::string::npos)
+            dx_.note += std::string(dx_.note.empty() ? "" : " ") + said;
+    }
+    if (came.empty() && !rec && !rdir.empty() && last_of(j_, "recovery") == "write recovery ok")
+        came = rdir;
+    if (!came.empty()) {
+        std::string said = fill(kDX160RecoveryFrom, {came});
+        if (dx_.note.find(said) == std::string::npos)
+            dx_.note += std::string(dx_.note.empty() ? "" : " ") + said;
+    }
     dx_.words = kDX160Restoring;
     dx_.done = dx_.said = dx_.total = 0;
     std::vector<uint8_t> zero(std::max<uint64_t>(kBlank, part_len("misc", 0)), 0), m;
     std::vector<std::string> todo;
     std::vector<DxSource> src;
-    const char* order[] = {"backup", "userdata", "misc", "resource", "boot"};
+    const char* order[] = {"backup", "userdata", "misc", "resource", "recovery", "boot"};
     for (const char* p : order) {
-        if (last_of(j_, p) == std::string("write ") + p + " ok")
+        if (last_of(j_, p) == std::string("write ") + p + " ok" || (!rec && p == std::string("recovery")))
             continue;
         DxSource s;
         std::string part = p;
@@ -2119,10 +2491,16 @@ Flow::Step Flow::dx_restore(Rkusb& rk)
         } else {
             if (sum_of(reads, part + " " + std::to_string(part_len(part, 0))) == sum_of(st.saved, part))
                 continue;
-            s.sha = sum_of(st.saved, part);
-            s.path = path_join(st.dir, part + ".img");
-            s.spans = {{0, part_len(part, 0)}};
-            s.shas = {s.sha};
+            if (part == "recovery") {
+                s.mem = &st.recovery;
+                s.sha = sha_of(st.recovery.data(), kRkBootMax);
+                s.spans = {{0, kRkBootMax}};
+            } else {
+                s.sha = sum_of(st.saved, part);
+                s.path = path_join(st.dir, part + ".img");
+                s.spans = {{0, part_len(part, 0)}};
+                s.shas = {s.sha};
+            }
         }
         for (const auto& x : s.spans)
             dx_.total += 2 * x.second;
@@ -2169,13 +2547,20 @@ Flow::Step Flow::dx_boot(const Seen& s)
         return done("done", fill(kDX160Restored, {dx_.dir}) +
                                 (seen == "none" ? std::string(" ") + kDX160AndroidStarts : std::string()) + note);
     if (restore)
-        return told(Outcome::Failed, "not_started", fill(kDX160RestoreNotStarted, {back}), state_name());
+        return told(Outcome::Failed, "not_started", fill(kDX160RestoreNotStarted, {back}) + note, state_name());
     if (seen == "funeos" && j_.has("over"))
         return done("done", fill(kA30StartedVersion, {dx_.rel.version}) + note);
+    bool ours = false;
+    since_flow(j_, [&](const std::string& k, const std::string& v) {
+        ours = ours || (k == "write" && v == "recovery ok") || (k == "equal" && v == "recovery");
+    });
     if (seen == "funeos" || seen == "none")
-        return done("done", std::string(seen == "funeos" ? kA30StartedFuneos : kDX160FirstStart) + note);
-    return told(Outcome::Failed, "not_started", fill(seen == "loader" ? kDX160BackInLoader : kDX160InRecovery, {back}),
-                state_name());
+        return done("done", std::string(seen == "funeos" ? kA30StartedFuneos
+                                         : ours           ? kDX160FirstWriter
+                                                          : kDX160FirstStart) +
+                                note);
+    const char* text = seen == "loader" ? kDX160BackInLoader : ours ? kDX160InAndroid : kDX160InRecovery;
+    return told(Outcome::Failed, "not_started", fill(text, {back}) + note, state_name());
 }
 
 std::string Flow::dx_state() const

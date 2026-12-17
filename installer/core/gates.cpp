@@ -530,12 +530,22 @@ const char* const kDX160BackInLoader =
     "funeOS did not start. The player came back to the installer. {0}, then install again, and keep the report.";
 const char* const kDX160InRecovery =
     "funeOS did not start. The player shows Android's recovery. {0}, then install again, and keep the report.";
+const char* const kDX160InAndroid =
+    "funeOS did not start. Android started on the player. {0}, then install again, and keep the report.";
 const char* const kDX160FirstStart = "funeOS is starting on the player. On its first start it prepares its storage. If "
                                      "its screen stays dark, run install again.";
+const char* const kDX160FirstWriter =
+    "funeOS is starting on the player. On its first start it prepares its storage. If the player's screen stays dark "
+    "or shows \"plug it into a computer\", turn the player off, run install again, then hold Play, connect the cable, "
+    "and keep holding Play until the next step shows.";
 const char* const kDX160Starts = "The player holds this funeOS, which is starting now.";
 const char* const kDX160Restarting = "The player is restarting into {0}. Keep the cable in.";
 const char* const kDX160CutRelease = "An install of funeOS {0} on this player was interrupted. Put that dx160.upt "
                                      "beside the installer to finish it, or restore iBasso's firmware.";
+const char* const kDX160ReleaseOther = "{0} is funeOS {1}, from a different release than this installer. Put the "
+                                       "dx160.upt from the same release as the installer beside it, then {2}.";
+const char* const kDX160ReleaseFiles = "The funeOS files inside {0} cannot be used. Put the dx160.upt from the same "
+                                       "release as the installer beside it, then {1}.";
 const char* const kDX160RestoreCut =
     "A restore of iBasso's firmware on this player was interrupted. To finish it, {0}.";
 const char* const kDX160AsItWas = "The player holds iBasso's firmware as it was. Run install again.";
@@ -544,6 +554,12 @@ const char* const kDX160CopyBack = "Android starts as new. Copy your files back 
 const char* const kDX160OtherSet = "This backup is from another DX160 ({0}). Only its iBasso firmware is used. Use it?";
 const char* const kDX160NoLogoBack = "iBasso's startup logo could not be put back, so the player keeps the startup "
                                      "logo it has now.";
+const char* const kDX160NoRecoveryBack =
+    "This backup does not hold Android's recovery, so the player keeps the recovery it has now.";
+const char* const kDX160RecoveryUnread =
+    "The recovery saved in {0} is missing or did not read as it was saved, so the player keeps the recovery it has "
+    "now. Put that folder back as it was, then restore iBasso's firmware again.";
+const char* const kDX160RecoveryFrom = "The player's recovery now comes from the copy saved in {0}.";
 const char* const kDX160AndroidStarts =
     "Android is starting on the player. Android's first start after a restore takes a few minutes.";
 const char* const kDX160Restored =
@@ -569,6 +585,22 @@ const char* const kDX160TriesOut = "Writing part of the player's storage failed 
 const char* const kDX160RestoreTries = "Writing part of the player's storage failed twice in this restore. {0}.";
 const char* const kDX160SetBadCut = "The backup in {0} changed since it was made ({1}). Put that folder back as it "
                                     "was, then run the installer again to finish or to restore iBasso's firmware.";
+const char* const kDX160StockGone =
+    "The backup of iBasso's firmware in {0} did not read as it was saved. Put that folder back as it was, or move it "
+    "to another place to update without that backup. Then run the installer again.";
+const char* const kDX160StockMissing =
+    "The backup of iBasso's firmware in {0} is missing or did not read as it was saved. To restore iBasso's firmware "
+    "on this player later, put that folder back as it was, or use iBasso's firmware package.";
+const char* const kDX160StockSaved =
+    "The backup of iBasso's firmware in {0} is missing or did not read as it was saved. To restore iBasso's firmware "
+    "on this player later, put that folder back as it was, or use iBasso's firmware package. The backup in {1} holds "
+    "the recovery this player had before this update. Keep that folder for a restore of iBasso's firmware.";
+const char* const kDX160StockNoRecovery =
+    "The backup of iBasso's firmware in {0} does not hold Android's recovery. To put Android's recovery back on this "
+    "player later, use iBasso's firmware package.";
+const char* const kDX160BeforeKept =
+    "The backup in {0} holds the recovery this player had before this update. Keep that folder for a restore of "
+    "iBasso's firmware.";
 const char* const kDX160NoRecordCut = "The install record does not name this player's backup. To put iBasso's "
                                       "firmware back, {0}. After that, {1}.";
 const char* const kDX160LogoOther = "The startup logo to write now is not the one that was started on the player. To "

@@ -30,7 +30,7 @@ constexpr RkOp kFlashInfo = {0x1a, 0x00, 6, kFlagIn, 1, "READ_FLASH_INFO"};
 constexpr RkOp kReadLba = {0x14, 0x00, 10, kFlagIn, 2, "READ_LBA"};
 constexpr RkOp kWriteLba = {0x15, 0x00, 10, kFlagOut, 3, "WRITE_LBA"};
 constexpr RkOp kReset = {0xff, 0x01, 6, kFlagOut, 4, "DEVICE_RESET"};
-const char* const kWriteNames[] = {"boot", "resource", "backup", "userdata", "misc"};
+const char* const kWriteNames[] = {"boot", "recovery", "resource", "backup", "userdata", "misc"};
 
 static_assert(kTestReady.slot == 0 && kFlashInfo.slot == 1 && kReadLba.slot == 2 && kWriteLba.slot == 3 &&
                   kReset.slot == 4 && kRkResidues == 5,
@@ -491,7 +491,8 @@ RkError Rkusb::write(const char* name, uint64_t at, const uint8_t* data, size_t 
         return fail(RkStatus::NotAllowed, step);
     }
     uint64_t limit = p->grow ? end() : (uint64_t)p->start + p->size, room = limit > p->start ? limit - p->start : 0;
-    if (!n || n % kRkSector || p->start < kRkFloor || (same(name, "boot") && n > kRkBootMax) || at > room ||
+    bool capped = same(name, "boot") || same(name, "recovery");
+    if (!n || n % kRkSector || p->start < kRkFloor || (capped && n > kRkBootMax) || at > room ||
         n / kRkSector > room - at) {
         log_.say("rkusb %s: %s at sector %llu, %llu bytes, room %llu sectors", step, name, (unsigned long long)at,
                  (unsigned long long)n, (unsigned long long)room);

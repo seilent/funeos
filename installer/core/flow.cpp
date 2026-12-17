@@ -1607,7 +1607,8 @@ void Flow::drop_before(const SetDrop& d, const std::string& sub)
     std::string dir = path_join(d.folder, sub), unit;
     auto names = [&](const Journal& j) {
         for (const auto& l : j.lines())
-            if ((l.first == "stock" || l.first == "backup" || (l.first == "before" && &j != &j_)) &&
+            if ((l.first == "stock" || l.first == "backup" || l.first == "recovery" ||
+                 (l.first == "before" && &j != &j_)) &&
                 d.name(l.second) == sub)
                 return true;
         return false;

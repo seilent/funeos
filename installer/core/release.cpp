@@ -344,6 +344,14 @@ std::string dx160_kernel_fw(const DX160Release& r, const uint8_t* boot, size_t n
                         [&r](const DX160Head& h, std::vector<uint8_t>& img) { return dx160_boot(r, h, img); });
 }
 
+bool dx160_writer(const std::vector<uint8_t>& boot, const std::string& ramdisk, const std::string& rows,
+                  std::vector<uint8_t>& out, std::string& why)
+{
+    uint8_t d[32];
+    return rk_writer_listed(boot.data(), boot.size(), (const uint8_t*)ramdisk.data(), ramdisk.size(), rows, rk_sha1,
+                            out, d, why);
+}
+
 const std::vector<DX160Head>& dx160_stock()
 {
     static const std::vector<DX160Head> rows = [] {

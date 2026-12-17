@@ -126,6 +126,8 @@ std::string hex(const uint8_t* p, size_t n);
 std::string entry_read(const Release& r, const UptEntry& e, std::vector<uint8_t>& out);
 std::string dx160_boot(const DX160Release& r, const DX160Head& b, std::vector<uint8_t>& out);
 std::string dx160_kernel_fw(const DX160Release& r, const uint8_t* boot, size_t n);
+bool dx160_writer(const std::vector<uint8_t>& boot, const std::string& ramdisk, const std::string& rows,
+                  std::vector<uint8_t>& out, std::string& why);
 const std::vector<DX160Head>& dx160_stock();
 const char* dx160_data_uuid();
 int fw_cmp(const std::string& a, const std::string& b);

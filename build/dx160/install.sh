@@ -94,11 +94,12 @@ boot.img and system.img md5s in parts/install.txt. oneshot data refuses: Android
 commit: only in the rockusb session dev reached from a oneshot boot, for the boot.img it booted, once: boot.img to
 boot, the recovery cut to recovery, then funeOS adb from boot and mapkeep.sh --promote image.
 dev: from funeOS through rcK to rockusb; with no image it stops there for commit, else after commit it writes the
-named images (data, then system, then resource, then boot), then funeOS adb; a failure in this run's rockusb with
-nothing or only userdata written runs rd 1 back to funeOS. data is dev data: a fresh data.img to userdata, once the
-unit's userdata partition reads as the parameter cut and the eMMC give. boot needs \$FUNEOS_DX160_BOOT_MD5 equal to
-boot.img's md5, data needs \$FUNEOS_DX160_DATA equal to the running boot's /proc/sys/kernel/random/boot_id. A system
-write keeps /data and with it the launcher's crash count for the same build; another build or a data write clears it.
+named images (data, then system, then resource, then boot), after data the whole misc as zeros when a byte of it is
+not zero, each read back, then funeOS adb; a failure in this run's rockusb with nothing, userdata or misc written runs
+rd 1 back to funeOS. data is dev data: a fresh data.img to userdata, once the unit's userdata partition reads as the
+parameter cut and the eMMC give. boot needs \$FUNEOS_DX160_BOOT_MD5 equal to boot.img's md5, data needs
+\$FUNEOS_DX160_DATA equal to the running boot's /proc/sys/kernel/random/boot_id. A system write keeps /data and with
+it the launcher's crash count for the same build; another build or a data write clears it.
 resource is the unit's own resource with logo.bmp and logo_kernel.bmp the BMP of the logo row of
 build/dx160/kernel.txt (build/dx160/logo.bmp.gz by build/dx160/rsce.py logo, tried on the resource cut before the
 loader step). Before any write, dev boot reads the unit's boot, equal to the last boot install.txt records, and keeps
@@ -914,8 +915,10 @@ system_undo() {
 
 dev_undo() {
     rm -f "${run:?}/data.img" "${run:?}/backup-back.img" "${run:?}/userdata-back.img" "${run:?}/boot-back.img" "${run:?}/recovery-back.img" \
-        "${run:?}/resource.img" "${run:?}/resource-back.img" "${parts:?}/boot-prev.img.part" "${parts:?}/resource-prev.img.part"
-    [[ -n $loc ]] && ((!rebooted)) && [[ -z $wrote || $wrote == " userdata" ]] && [[ $(where) == loader ]] || return 0
+        "${run:?}/resource.img" "${run:?}/resource-back.img" "${parts:?}/boot-prev.img.part" "${parts:?}/resource-prev.img.part" \
+        "${run:?}/misc-rl.img" "${run:?}/misc-zero.img" "${run:?}/misc-back.img"
+    [[ -n $loc ]] && ((!rebooted)) && [[ -z $wrote || $wrote == " userdata" || $wrote == " misc" || $wrote == " userdata misc" ]] &&
+        [[ $(where) == loader ]] || return 0
     show "$rk rd 1"
     held && same_loader && timeout "$run_s" "$rk" rd 1 >> "$run/rk.out" 2>&1 && await_funeos || return 1
     say "funeOS adb $(fune_serial) up after rd 1"
@@ -1401,7 +1404,7 @@ cmd_commit() {
 }
 
 cmd_dev() {
-    local o="" f bid rmd5 w=() b=()
+    local o="" f bid rmd5 got zm w=() b=()
     table
     [[ $(where) == funeos ]] || die "dev starts from funeOS adb"
     if (($#)); then
@@ -1430,6 +1433,8 @@ cmd_dev() {
         [[ " $* " != *" system "* ]] || b+=("$images/system.img")
         [[ " $* " != *" boot "* ]] || b+=("$images/boot.img")
         backs_room "${b[@]}"
+        head -c $((pcnt[misc] * 512)) /dev/zero > "$run/misc-zero.img" || die "the zeros for misc not written to $run/misc-zero.img"
+        zm=$(md5 "$run/misc-zero.img")
     else
         o=$(awk '$1 == "oneshot" {l = $0; x = 0} $1 == "commit" || $1 == "back" || $1 == "system" {x = 1} END {if (!x) print l}' \
             "$parts/install.txt" 2> /dev/null)
@@ -1453,6 +1458,16 @@ cmd_dev() {
         w+=(data.img "$dmd5")
         say "data.img written fresh: the launcher's crash count starts at 0"
     fi
+    rk_rl misc "$run/misc-rl.img" || die "the loader read of misc failed"
+    if cmp -s "$run/misc-rl.img" "$run/misc-zero.img"; then
+        rm -f "${run:?}/misc-rl.img"
+        say "misc all zero, not written"
+    else
+        say "misc reads md5 $(md5 "$run/misc-rl.img"), not all zero"
+        rm -f "${run:?}/misc-rl.img"
+        put misc "$run/misc-zero.img" "$zm"
+    fi
+    rm -f "${run:?}/misc-zero.img"
     if [[ " $* " == *" system "* ]]; then
         put backup "$images/system.img" "$(listed "$images/verified.txt" system.img)"
         w+=(system.img "$(listed "$images/verified.txt" system.img)")
@@ -1652,6 +1667,11 @@ cmd_dry() {
                 logo_patch "$parts/resource-prev.img" "$run/resource.img"
             fi
             [[ " ${*:2} " != *" data "* ]] || put userdata "$run/data.img"
+            if (($# > 1)); then
+                rk_rl misc "$run/misc-rl.img"
+                say "when a byte of misc is not zero:"
+                put misc "$run/misc-zero.img"
+            fi
             [[ " ${*:2} " != *" system "* ]] || put backup "$images/system.img"
             [[ " ${*:2} " != *" resource "* ]] || put resource "$run/resource.img"
             [[ " ${*:2} " != *" boot "* ]] || put boot "$images/boot.img"

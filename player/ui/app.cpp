@@ -38613,7 +38613,7 @@ void App::prep_tick(int64_t budget, bool after, bool force)
     }
     if constexpr (!board::kWordResident)
         if (press_from_ == PressFrom::Home && press_words_ && press_zoom_ >= 0 && now_ > press_zoom_at_)
-            press_zoom_tick(none ? 0 : clock ? budget - (prof::mono_ns() - line.at) : -1);
+            press_zoom_tick(none ? 0 : clock ? std::max<int64_t>(0, budget - (prof::mono_ns() - line.at)) : -1);
     if (press_from_ != PressFrom::Page && press_from_ != PressFrom::Edge)
         return;
     PageId id = prep_page_;

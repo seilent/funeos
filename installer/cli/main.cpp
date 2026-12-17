@@ -818,7 +818,7 @@ int run(const std::vector<std::string>& argv, bool wizard)
     if (!args.backup.empty()) {
         args.backup = absolute_path(args.backup);
         if (args.backup.empty())
-            return fail("--backup names a folder the installer cannot turn into a full path.");
+            return fail("--backup names a folder that is not a full path.");
     }
     if (running_as_root())
         return fail("Do not run this as root. To let it open the player as your own user, run once: " + udev_command());
@@ -836,9 +836,9 @@ int run(const std::vector<std::string>& argv, bool wizard)
     }
     bool shell = false;
     if (other_user(shell)) {
-        show("This installer runs under another account than the one signed in to Windows, so its files would go to "
-             "that account. Close it and start it again as the account signed in to Windows. The driver install asks "
-             "for an administrator's password itself.");
+        show("You started the installer under another account than the one signed in to Windows, so its files would "
+             "go to that account. Close it and start it again as the account signed in to Windows. The driver install "
+             "asks for an administrator's password itself.");
         return 1;
     }
     g_here = admin_token();
@@ -849,7 +849,7 @@ int run(const std::vector<std::string>& argv, bool wizard)
         return fail("This computer has an ARM processor. Use an x64 PC or Linux.");
     std::string data = data_dir();
     if (data.empty())
-        return fail("The installer has no folder for its data (HOME or LOCALAPPDATA is not set).");
+        return fail("There is no folder for the installer's data (HOME or LOCALAPPDATA is not set).");
     InstanceLock lock;
     std::string why;
     if (!lock.take(data, why))

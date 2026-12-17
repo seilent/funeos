@@ -24,7 +24,7 @@ const Row kRows[] = {
      "account needs an administrator's password here."},
     {Gate::Allow, "G_ALLOW",
      "Unlock the player's screen. In \"Allow USB debugging?\", tick Always allow from this computer, then OK. The "
-     "fingerprint it shows ends in {0}. If the player does not ask, disconnect the cable and connect it again."},
+     "fingerprint ends in {0}. If the player does not ask, disconnect the cable and connect it again."},
     {Gate::OemUnlock, "G_OEMUNLOCK",
      "Settings > System > Advanced > Developer options: turn on OEM unlocking and confirm."},
     {Gate::Battery, "G_BATTERY", "Charge the player to {0} % (now {1} %). Leave it connected."},
@@ -45,7 +45,7 @@ const Row kRows[] = {
      "choose Settings > power > REBOOT, then FASTBOOT. In the recovery menu, choose REBOOT TO FASTBOOT."},
     {Gate::ToRecovery, "G_TO_RECOVERY",
      "Hold the player's power key and choose REBOOT, then RECOVERY. With POWER MENU off, choose Settings > power > "
-     "REBOOT, then RECOVERY. REBOOT is hidden during USB storage or a card format. This page moves on by itself."},
+     "REBOOT, then RECOVERY. REBOOT is hidden during USB storage or a card format. Then wait on this page."},
     {Gate::Reconnect, "G_RECONNECT", "Disconnect the cable and connect it again."},
     {Gate::PowerOff, "G_POWER_OFF", "Turn the player off, then turn it on again."},
     {Gate::RestoreUnit, "G_RESTORE_UNIT",
@@ -55,7 +55,7 @@ const Row kRows[] = {
      "Another program is using the player's connection. Close other Android or phone tools on this computer, then "
      "disconnect the cable and connect it again. If adb runs on this computer, run adb kill-server."},
     {Gate::Udev, "G_UDEV",
-     "Linux does not let the installer open the player. Run once: {0}, then connect the player again."},
+     "Run once: {0}, then connect the player again."},
     {Gate::One, "G_ONE", "More than one player is connected. Disconnect the others."},
     {Gate::Same, "G_SAME",
      "This is another player (serial number {0}). Connect the player you started with. To use this one instead, {1}."},
@@ -79,17 +79,17 @@ const char* const kDriverLoader =
     "Windows needs a driver for the player in bootloader mode. Select Install driver, then Yes in the Windows prompt. "
     "A standard account needs an administrator's password here.";
 const char* const kDriverDownload =
-    "Windows needs a driver for the player in download mode. The driver also serves other MediaTek devices in download "
-    "mode, and Windows keeps it and its certificate. Select Install driver, then Yes in the Windows prompt. A standard "
+    "Windows needs a driver for the player in download mode. Other MediaTek devices in download mode use the driver "
+    "too, and Windows keeps it and its certificate. Select Install driver, then Yes in the Windows prompt. A standard "
     "account needs an administrator's password here. Once the driver is installed, unplug the player and turn it off. "
     "Wait 10 s, then hold Play and Volume Down while you connect the cable. Keep holding them until you are told to "
     "let go.";
 const char* const kDriverRk =
-    "Windows needs a driver so the installer can read and write the player's storage. The driver also serves other "
-    "Rockchip devices that connect the same way, and Windows keeps it and its certificate. Select Install driver, "
+    "Windows needs a driver to read and write the player's storage. Other Rockchip devices that connect the same way "
+    "use the driver too, and Windows keeps it and its certificate. Select Install driver, "
     "then Yes in the Windows prompt. A standard account needs an administrator's password here.";
-const char* const kDX160Package = "The driver just installed for the player ({0}) also serves other Rockchip devices "
-                                  "that connect the same way. Windows keeps it and its certificate. To remove it: "
+const char* const kDX160Package = "The driver for the player ({0}) was just installed. Other Rockchip devices that "
+                                  "connect the same way use it too. Windows keeps it and its certificate. To remove it: "
                                   "Device Manager, where the player shows as \"DX160 loader mode\", or pnputil "
                                   "/delete-driver {0} /uninstall from an administrator's prompt.";
 const char* const kDX160PlayHold =
@@ -105,7 +105,7 @@ const char* const kWipePrompt = "If the player shows Android recovery asking to 
 const char* const kDarkScreen = "If the screen stays dark, hold the power key until the player restarts.";
 const char* const kScreenOff = "If the screen is off, press the power key.";
 const char* const kLocking = "Relocking the bootloader, about 1 minute. Keep the cable in.";
-const char* const kUnplugged = "The player was disconnected. Connect it again, and the installer goes on where it was.";
+const char* const kUnplugged = "The player was disconnected. Connect it again to go on where you were.";
 const char* const kPutCard = "Put a microSD card in the player.";
 const char* const kCardBack =
     "The microSD card changed after funeOS was copied to it. Put that card back in the player.";
@@ -113,7 +113,7 @@ const char* const kCardSpace =
     "The microSD card in the player needs {0} MB free (now {1} MB). Free space on it, then {2}.";
 const char* const kCardCopying = "Copying funeOS to the player's microSD card: {0} of {1} MB.";
 const char* const kFilesCopying = "Backing up the player's internal storage: {0} of {1} MB.";
-const char* const kInternalFull = "The player's internal storage holds more files than the installer can back up. "
+const char* const kInternalFull = "The player's internal storage holds more files than can be backed up. "
                                   "Copy your files to this computer yourself. Then {0}, and choose not to back up the "
                                   "internal storage.";
 const char* const kPartsCopying = "Backing up the player's partitions: {0} %. Leave the player on its waiting screen.";
@@ -135,7 +135,7 @@ const char* const kCardCheckFirst =
 #endif
 const char* const kPinKept = "This install goes on with funeOS {0}, the version it started with.";
 const char* const kPinRefused =
-    "This install started with funeOS {0}, which this installer does not install. {1}, then install again.";
+    "This install started with funeOS {0}, which cannot be installed from here. {1}, then install again.";
 const char* const kPinMissing = "funeOS {0}, the version this install started with, is not on this computer yet. {1} "
                                 "to get it.";
 const char* const kPinNotInFolder = "funeOS {0}, the version this install started with, is not in {1}. {2}";
@@ -152,10 +152,10 @@ const char* const kHandOff =
     "STORAGE, then ERASE AND SET UP. The player restarts twice into funeOS and can stay on the SONY logo for a few "
     "minutes.\nTo stop, choose BOOT ANDROID. If the player starts Android, {0}.";
 const char* const kHandOffReinstall = "funeOS starts only then.";
-const char* const kStateHanded = "funeOS is waiting for INSTALL FUNE on the player. Android stays on the player.";
+const char* const kStateHanded = "Waiting for INSTALL FUNE on the player. Android stays on the player.";
 
 const char* const kStopOutsideUpdate = "Android was updated on this player since the installer last ran; {0}.";
-const char* const kStopNotSupported = "The player runs software version {1}. This installer supports version {0} only.";
+const char* const kStopNotSupported = "The player runs software version {1}. Only version {0} is supported.";
 const char* const kStopWentBack =
     "funeOS did not start, and the player went back to Android. {0} to try once more.";
 const char* const kStopWentBackAgain = "funeOS could not start on this player. Android works as before.";
@@ -164,9 +164,9 @@ const char* const kStopNotInstalled =
 const char* const kStopOldJournal = "This install was started by an older installer. {0}.";
 const char* const kStopNotYet = "funeOS is not installed yet. Choose BOOT ANDROID on the player.";
 const char* const kStopStockParts =
-    "The installer does not know this Android, so funeOS cannot use its parts. Choose BOOT ANDROID on the player.";
-const char* const kStopStockPartsAgain = "The installer does not know this Android, so funeOS cannot be installed "
-                                         "again. funeOS on the player was not changed.";
+    "This Android is not a known version, so its parts cannot be used. Choose BOOT ANDROID on the player.";
+const char* const kStopStockPartsAgain = "This Android is not a known version, so funeOS cannot be installed again. "
+                                         "funeOS on the player was not changed.";
 const char* const kStopCrashNet = "funeOS does not start on the player.";
 const char* const kStopUpdateFirst =
     "Update the player's software to version {0} first. On the player, connect to Wi-Fi, then Settings > System > "
@@ -175,9 +175,9 @@ const char* const kOneCopyReplaced = "funeOS replaces one of the player's two An
                                      "other. The partition table is saved on this computer either way.";
 const char* const kEraseAsk = "{0} erases the player's internal storage and Android's settings.";
 const char* const kNoLockedRestore =
-    "Relocking the bootloader is not available: the installer does not know this Android.";
+    "Relocking the bootloader is not available: this Android is not a known version.";
 const char* const kStopRelockPart =
-    "The installer does not know this Android, so the bootloader cannot be relocked. {0} instead.";
+    "This Android is not a known version, so the bootloader cannot be relocked. {0} instead.";
 const char* const kStopRelockOld = "funeOS on the player is too old to check Android. {0} again, then {1}.";
 const char* const kAndroidUnread = "Android on the player did not read. {0}";
 const char* const kKeepConnected = "Do not turn the player off now. Keep it connected until this step ends.";
@@ -195,7 +195,7 @@ const char* const kA30NoSessionCut = "The player did not answer in download mode
                                      "then run the installer again to finish or to restore Sony's firmware.";
 const char* const kA30OtherDevice = "Another MediaTek device is in download mode. Disconnect it.";
 const char* const kA30Udev =
-    "Linux does not let the installer open the player. Run once: {0}, then unplug the player and turn it off. "
+    "Run once: {0}, then unplug the player and turn it off. "
     "Wait 10 s, then hold Play and Volume Down while you connect the cable. Keep holding them until you are told to "
     "let go.";
 const char* const kA30Busy =
@@ -213,11 +213,11 @@ const char* const kA30FinishOffer =
 const char* const kA30PickUnit = "This computer has records of more than one player. Is it this one: {0}?";
 const char* const kA30UnitAsk = "Which player are you restoring?";
 const char* const kA30UnitNone = "None of these";
-const char* const kA30Package = "The download mode driver just installed ({0}) also serves other MediaTek devices in "
-                                "download mode, and Windows keeps it and its certificate. To remove it: Device "
+const char* const kA30Package = "The download mode driver ({0}) was just installed. Other MediaTek devices in download "
+                                "mode use it too, and Windows keeps it and its certificate. To remove it: Device "
                                 "Manager, or pnputil /delete-driver {0} /uninstall from an administrator's prompt.";
 const char* const kA30Awake =
-    "The installer could not keep this computer awake ({0}). Run the installer again.";
+    "This computer could not be kept awake ({0}). Run the installer again.";
 const char* const kA30BatteryAsk = "Is the player's battery at {0} % or more?";
 const char* const kA30BatteryDark =
     "Charge the player on a USB charger first: the installer needs its battery at {0} % or more. Is it charged?";
@@ -225,21 +225,21 @@ const char* const kA30Charge = "Charge the player, then run the installer again.
 const char* const kA30EraseAsk = "Installing funeOS erases the player's internal storage, music included. Copy your "
                                  "files off the player first. Updating funeOS keeps them.";
 const char* const kA30RestoreAsk =
-    "Sony's firmware comes back. If the internal storage holds funeOS's data, it is erased, music included.";
-const char* const kA30RestoreAskEarlier = "The player's earlier firmware comes back from the backup. If the internal "
-                                          "storage holds funeOS's data, it is erased, music included.";
-const char* const kA30RestoreOther = "The backup in {0} is from another player. The Sony firmware from that backup "
-                                     "goes on this player, and the rest of this player stays as it is.";
+    "Restore Sony's firmware. funeOS's data on the internal storage is erased, music included.";
+const char* const kA30RestoreAskEarlier = "Restore the player's earlier firmware from the backup. funeOS's data on the "
+                                          "internal storage is erased, music included.";
+const char* const kA30RestoreOther = "The backup in {0} is from another player. You put its Sony firmware on this "
+                                     "player. Nothing else on this player changes.";
 const char* const kA30RestoreOtherMod = "This player runs firmware other than Sony's. The backup in {0} is from "
                                         "another player. Nothing was written to the player.";
 const char* const kA30SpaceFirst =
     "The backup needs {0} GB free on {1} (now {2} GB). Free space on that drive, or {3}.";
 const char* const kA30RoomFirst = "The free space on {0} did not read ({1}). {2}.";
-const char* const kFolderNoPath = "The installer cannot turn {0} into a full path. {1}.";
+const char* const kFolderNoPath = "{0} is not a full path. {1}.";
 const char* const kFolderOther = "{0} holds the backup of another player. {1}.";
 const char* const kFolderSaveFailed = "{0} could not be saved. Free space on that drive, or {1}.";
 const char* const kFolderSaveDenied =
-    "{0} could not be saved: the installer cannot limit that folder to your account. {1}.";
+    "{0} could not be saved: that folder could not be limited to your account. {1}.";
 const char* const kFolderUnread = "{0} cannot be read. {1}.";
 const char* const kFolderOffline = "{0} cannot be read. Connect the drive it is on, then try again, or {1}.";
 const char* const kA30NoSetFirst =
@@ -270,17 +270,17 @@ const char* const kA30BackupCut = "An install of funeOS on this player was inter
                                   "restore sony to put Sony's firmware back, then back it up.";
 const char* const kA30RestoreCut =
     "A restore of Sony's firmware on this player was interrupted. To finish it, {1}. After that, {0}.";
-const char* const kA30CutUnread = "An install of funeOS on this player was interrupted, and the installer's record "
-                                  "does not name the funeOS version it used. To put Sony's firmware back, {0}. After "
+const char* const kA30CutUnread = "An install of funeOS on this player was interrupted, and the install record does "
+                                  "not name the funeOS version it used. To put Sony's firmware back, {0}. After "
                                   "that, {1}.";
-const char* const kA30CutRelease = "An install of funeOS {0} on this player was interrupted. To finish it, the "
-                                   "installer needs that {1}: {2} To put Sony's firmware back instead, {3}.";
+const char* const kA30CutRelease = "An install of funeOS {0} on this player was interrupted. To finish it, use that "
+                                   "{1}: {2} To put Sony's firmware back instead, {3}.";
 const char* const kA30BackupFuneos =
     "This player runs funeOS, and a backup saves Sony's firmware only. This player's Sony backup is the one made at "
     "install.";
 const char* const kA30CidTwice = "The player's two copies of its eMMC CID do not match.";
 const char* const kA30OtherUnit =
-    "The player in download mode is not the one the installer started with. Run the installer again.";
+    "The player in download mode is not the one you started with. Run the installer again.";
 const char* const kA30NoBackupHere = "No record of a backup of this player was found. {0}.";
 const char* const kA30NotModel =
     kA40Ships ? "This player is not an NW-A30, NW-A40 or NW-A50 series player, the models this installer supports."
@@ -299,8 +299,8 @@ const char* const kA30OtherModel =
     "The player is not the model this computer has on record for it. Run the installer again.";
 const char* const kA30OtherSeries =
     "This is an {0} series player, not the {1} series you picked. {2}, and pick the {0} series.";
-const char* const kA30Cm4Unproven = "The firmware of this player's audio processor is a version funeOS has not been "
-                                    "tested with (sha256 {0}). A backup of the player's firmware is in {1}.";
+const char* const kA30Cm4Unproven = "The firmware of this player's audio processor is a version not tested with "
+                                    "funeOS (sha256 {0}). A backup of the player's firmware is in {1}.";
 const char* const kA30ReadFailed =
     "Part of the player's {0} did not read ({1}). Run the installer again.";
 const char* const kA30ReadCut =
@@ -311,7 +311,7 @@ const char* const kA30ReadTwice =
 const char* const kA30SaveFailed =
     "{0} could not be saved. Nothing was written to the player. Free space on that drive, or {1}.";
 const char* const kA30SaveDenied =
-    "{0} could not be saved: the installer cannot limit that folder to your account. Nothing was written to the "
+    "{0} could not be saved: that folder could not be limited to your account. Nothing was written to the "
     "player. {1}.";
 const char* const kA30OtherFolder = "{0} holds the backup of another player. {1}.";
 const char* const kA30Space =
@@ -319,9 +319,9 @@ const char* const kA30Space =
 const char* const kA30Copying = "Backing up the player's firmware: {0} of {1} MB. Keep the cable in.";
 const char* const kA30BackupDone = "The backup is in {0}. Nothing was written to the player.";
 const char* const kA30BackupKept =
-    "The player reads the same as the backup in {0}, which stays as it is. Nothing was written to the player.";
+    "The player matches the backup in {0}, which stays as it is. Nothing was written to the player.";
 const char* const kA30Unconfirmed =
-    "The installer did not confirm {0} before download mode. Run the installer again.";
+    "{0} was not confirmed before download mode. Run the installer again.";
 const char* const kA30SetBadCut = "The backup in {0} changed since it was made ({1}). Put that folder back as it was, "
                                   "then run the installer again to finish or to restore Sony's firmware.";
 const char* const kA30ReleaseCut =
@@ -330,8 +330,8 @@ const char* const kA30Erased = "The player's internal storage was erased. To for
 const char* const kA30Checking = "Checking the backup in {0}.";
 const char* const kA30SetBad = "The backup in {0} changed since it was made ({1}). Put that folder back as it was, "
                                "then run the installer again.";
-const char* const kA30NoRecordCut = "The installer's record does not name this player's backup. To put Sony's "
-                                    "firmware back, {0}. After that, {1}.";
+const char* const kA30NoRecordCut = "The install record does not name this player's backup. To put Sony's firmware "
+                                    "back, {0}. After that, {1}.";
 const char* const kA30ReleaseChanged =
     "{0} changed since it was checked ({1}). Put the whole file there, then {2}.";
 const char* const kA30Reading = "Reading the player's firmware: {0} of {1} MB. Keep the cable in.";
@@ -359,10 +359,10 @@ const char* const kA30RestoreNewer = "The player holds a newer Sony firmware tha
 const char* const kA30RestoreChanged = "The player's firmware changed since the backup in {0} was made. Nothing was "
                                        "written to the player.";
 const char* const kA30NoFat =
-    "The installer could not prepare the internal storage's FAT32 ({0}).";
+    "The internal storage's FAT32 could not be prepared ({0}).";
 const char* const kA30Installed = "The player is turning off. To start it, hold Power until the WALKMAN logo appears. "
-                                  "The first start after an install prepares its storage. Do not hold Power while it "
-                                  "does. If the screen stays dark, hold Power again until the WALKMAN logo appears.";
+                                  "On its first start after an install, the player prepares its storage. Do not hold "
+                                  "Power meanwhile. If the screen stays dark, hold Power again until the WALKMAN logo appears.";
 const char* const kA30Updated =
     "funeOS is updated. The player is turning off. To start it, hold Power until the WALKMAN logo appears.";
 const char* const kA30PutOn =
@@ -372,8 +372,8 @@ const char* const kA30Restored = "Sony's firmware is back on the player. The pla
                                  "second copy of that folder.";
 const char* const kA30RestoredEarlier = "The player's earlier firmware is back. The backup it came from is in {0}. "
                                         "Keep a second copy of that folder.";
-const char* const kA30Table = kA40Ships ? "The installer's NW-A30, NW-A40 and NW-A50 data did not read ({0})."
-                                         : "The installer's NW-A30 and NW-A50 data did not read ({0}).";
+const char* const kA30Table = kA40Ships ? "The NW-A30, NW-A40 and NW-A50 data did not read ({0})."
+                                         : "The NW-A30 and NW-A50 data did not read ({0}).";
 const char* const kA30StateFuneos = "funeOS is on the player.";
 const char* const kA30StateSony = "Sony's firmware is on the player.";
 const char* const kA30StateBack = "The player holds its earlier firmware again.";
@@ -383,7 +383,7 @@ const char* const kDX160Lost =
 const char* const kDX160LostWriting = "The connection to the player was lost while writing. Connect it again, then run "
                                       "the installer again to finish or to restore iBasso's firmware.";
 const char* const kDX160Layout =
-    "This is not an iBasso DX160, or its storage layout is one the installer does not know.";
+    "This is not an iBasso DX160, or its storage layout is not a known one.";
 const char* const kDX160Replug = "Disconnect the cable and connect it again, then run the installer again.";
 const char* const kDX160Recovery = "If the player shows Android's recovery menu, choose Reboot system now there. To "
                                    "install without Android, turn it off, then hold Play, connect the cable, and keep "
@@ -399,44 +399,43 @@ const char* const kDX160NotLoader = "The player did not restart for the installe
 const char* const kDX160NotLoaderCut = "The player did not restart for the installer. Run the installer again to "
                                        "finish or to restore iBasso's firmware.";
 const char* const kDX160RootStop =
-    "This player's Android did not give the installer root access. To install without copying the player's files to "
+    "Root access was not available on this player's Android. To install without copying the player's files to "
     "this computer, turn it off and run install again. Then hold Play, connect the cable, and keep holding Play until "
     "the page moves on.";
-const char* const kDX160KeptRoot = "Android kept the root access the installer turned on. Restart the player, then run "
-                                   "install again.";
+const char* const kDX160KeptRoot = "Root access is still on in Android. Restart the player, then run install again.";
 const char* const kDX160OtherUnit =
-    "This is a different DX160 from the one the installer started with. Connect that one.";
+    "This is a different DX160 from the one you started with. Connect that one.";
 const char* const kDX160OtherChosen =
     "This is a different DX160 from the one you chose. Connect that one.";
-const char* const kDX160Maskrom = "The player is in its chip's own USB mode, which the installer does not use. Unplug "
-                                  "it and keep the report.";
+const char* const kDX160Maskrom = "The player is in its chip's own USB mode, which is not used here. Unplug it and "
+                                  "keep the report.";
 const char* const kDX160FwOld =
     "This player runs iBasso firmware {0}. Update it with iBasso's updater to {1}, then run install again.";
 const char* const kDX160FwUnknown =
-    "This player runs iBasso firmware {0}, which this installer does not know (it knows {1}).";
+    "This player runs iBasso firmware {0}, which is not a known version (known: {1}).";
 const char* const kDX160StockUnknown =
-    "This player's iBasso firmware is not one this installer knows (it knows {0}).";
+    "This player's iBasso firmware is not a known version (known: {0}).";
 const char* const kDX160FuneosFw =
-    "This player's funeOS was installed over an iBasso firmware this installer does not know (it knows {0}).";
+    "This player's funeOS was installed over an iBasso firmware that is not a known version (known: {0}).";
 const char* const kDX160BootBad =
     "This release cannot start on this player with iBasso firmware {0}.";
 const char* const kDX160BootBadOver = "This release cannot start on this player, whose funeOS was installed over "
                                       "iBasso firmware {0}.";
-const char* const kDX160Logo = "The installer cannot put the funeOS startup logo on this player.";
+const char* const kDX160Logo = "The funeOS startup logo could not be put on this player.";
 const char* const kDX160BootBadCut =
     "This release cannot start on this player with iBasso firmware {0}. Run the installer again with a whole copy of "
     "the same dx160.upt to finish, or to restore iBasso's firmware.";
 const char* const kDX160BootBadOverCut =
     "This release cannot start on this player, whose funeOS was installed over iBasso firmware {0}. Run the installer "
     "again with a whole copy of the same dx160.upt to finish, or to restore iBasso's firmware.";
-const char* const kDX160LogoCut = "The installer cannot put the funeOS startup logo on this player. Run the installer "
-                                  "again to finish or to restore iBasso's firmware.";
+const char* const kDX160LogoCut = "The funeOS startup logo could not be put on this player. Run the installer again "
+                                  "to finish or to restore iBasso's firmware.";
 const char* const kDX160Holds = "The player holds {0}, not what it showed earlier. Run install again.";
 const char* const kDX160NoSet = "No complete backup of this player's iBasso firmware was found. Choose the folder that "
                                 "holds its backup.";
 const char* const kDX160SetTooBig = "The internal storage in this backup is larger than the player's internal "
                                     "storage. Choose a folder with a backup that fits.";
-const char* const kDX160NoKey = "The installer could not read this player's storage ID.";
+const char* const kDX160NoKey = "This player's storage ID could not be read.";
 const char* const kDX160BatteryAsk = "Is the player's battery at {0} % or more?";
 const char* const kDX160NoFiles = "The player's files can be copied only while it runs Android.";
 const char* const kDX160EraseAsk = "funeOS replaces Android on the player. The player's internal storage is erased, "
@@ -459,22 +458,22 @@ const char* const kDX160CutRelease = "An install of funeOS {0} on this player wa
 const char* const kDX160RestoreCut =
     "A restore of iBasso's firmware on this player was interrupted. To finish it, {0}.";
 const char* const kDX160AsItWas = "The player holds iBasso's firmware as it was. Run install again.";
-const char* const kDX160RestoreAsk = "iBasso's firmware comes back. funeOS and its data on the player are erased.";
+const char* const kDX160RestoreAsk = "Restore iBasso's firmware. funeOS and its data on the player are erased.";
 const char* const kDX160CopyBack = "Android starts as new. Copy your files back from {0}.";
 const char* const kDX160OtherSet = "This backup is from another DX160 ({0}). Only its iBasso firmware is used. Use it?";
-const char* const kDX160NoLogoBack = "The installer could not put iBasso's startup logo back, so the player keeps the "
-                                     "startup logo it has now.";
+const char* const kDX160NoLogoBack = "iBasso's startup logo could not be put back, so the player keeps the startup "
+                                     "logo it has now.";
 const char* const kDX160AndroidStarts =
     "Android is starting on the player. Android's first start after a restore takes a few minutes.";
 const char* const kDX160Restored = "iBasso's firmware is back on the player. The backup it came from is in {0}. Keep a "
                                    "second copy of that folder.";
 const char* const kDX160RestoreNotStarted = "Android did not start on the player. {0}, and keep the report.";
-const char* const kDX160MiscKept = "One part of the backup holds a command to start Android's recovery, so the "
-                                   "installer left that part out. If the player starts in Android's recovery, choose "
-                                   "Reboot system now there.";
-const char* const kDX160MiscUnread = "One part of the backup did not read as it was saved, so the installer left "
-                                     "that part out. If the player starts in Android's recovery, choose Reboot "
-                                     "system now there.";
+const char* const kDX160MiscKept = "One part of the backup holds a command to start Android's recovery, so that part "
+                                   "was left out. If the player starts in Android's recovery, choose Reboot system "
+                                   "now there.";
+const char* const kDX160MiscUnread = "One part of the backup did not read as it was saved, so that part was left "
+                                     "out. If the player starts in Android's recovery, choose Reboot system now "
+                                     "there.";
 const char* const kDX160Framing = "The connection to the player failed ({0}). Disconnect the cable and connect it "
                                   "again, then run the installer again.";
 const char* const kDX160ReadFailed =
@@ -489,10 +488,10 @@ const char* const kDX160TriesOut = "Writing part of the player's storage failed 
 const char* const kDX160RestoreTries = "Writing part of the player's storage failed twice in this restore. {0}.";
 const char* const kDX160SetBadCut = "The backup in {0} changed since it was made ({1}). Put that folder back as it "
                                     "was, then run the installer again to finish or to restore iBasso's firmware.";
-const char* const kDX160NoRecordCut = "The installer's record does not name this player's backup. To put "
-                                      "iBasso's firmware back, {0}. After that, {1}.";
-const char* const kDX160LogoOther = "The startup logo the installer would write now is not the one it started writing "
-                                    "to the player. To put iBasso's firmware back, {0}. After that, {1}.";
+const char* const kDX160NoRecordCut = "The install record does not name this player's backup. To put iBasso's "
+                                      "firmware back, {0}. After that, {1}.";
+const char* const kDX160LogoOther = "The startup logo to write now is not the one that was started on the player. To "
+                                    "put iBasso's firmware back, {0}. After that, {1}.";
 const char* const kDX160WriteStopped = "Writing funeOS stopped ({0}). Run the installer again to finish, or {1}.";
 const char* const kDX160RestoreStopped = "Writing iBasso's firmware stopped ({0}). {1}.";
 const char* const kDX160Restoring = "Writing iBasso's firmware to the player: {0} of {1} MB. Keep the cable in.";

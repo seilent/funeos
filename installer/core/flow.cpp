@@ -95,8 +95,8 @@ std::string names_list(const std::vector<std::string>& names)
 
 std::string no_stock_parts(const std::vector<std::string>& names)
 {
-    return "The player's partition table has no " + names_list(names) + ". This installer works only with Sony's "
-           "original layout.";
+    return "The player's partition table has no " + names_list(names) + ". Only Sony's original "
+           "layout is supported.";
 }
 
 std::string choices_damaged(const std::string& v, const Journal& j)
@@ -592,7 +592,7 @@ Flow::Step Flow::told(Outcome o, const std::string& code, const std::string& tex
 
 Flow::Step Flow::journal_failed()
 {
-    std::string text = "The installer could not save its progress (" + j_.last_error() +
+    std::string text = "Your progress could not be saved (" + j_.last_error() +
                        "). Free space on that drive, then " + rerun_word() + ".";
     io_.log.line("error: " + text);
     Step s;
@@ -1269,7 +1269,7 @@ bool Flow::bind(const std::string& key, Step& w)
     io_.log.add_key(key);
     io_.log.add_key(journal_shown(key));
     if (!unit_key_ok(key)) {
-        w = fail("The player reports a serial number the installer cannot use (" + journal_shown(key) + ").");
+        w = fail("The player reports a serial number that cannot be used (" + journal_shown(key) + ").");
         return false;
     }
     key_ = key;
@@ -1378,7 +1378,7 @@ bool Flow::pending_start(std::string& why)
         if (!bad.empty())
             io_.log.line("stale " + path + ": " + bad);
         if (!remove_file(path)) {
-            why = "The installer could not remove " + path + ".";
+            why = path + " could not be removed.";
             return false;
         }
     }
@@ -1922,7 +1922,7 @@ Flow::Step Flow::stock_step(const Seen& s)
         return stop("model", model_note(p.model));
     const StockModel* m = io_.stock.find(p.model);
     if (!m || m->version.empty() || m->relock.empty())
-        return stop("rows", "This installer has no data for this NW-A105 model.");
+        return stop("rows", "There is no data for this NW-A105 model.");
     if (kind_ == "install" && !j_.has("preflight") && last_close(j_) == "handed")
         return stop("went_back", again_used() ? std::string(kStopWentBackAgain)
                                               : fill(kStopNotInstalled, {upper_first(rerun_word())}));
@@ -2058,7 +2058,7 @@ bool Flow::walk_internal(Adb& a, Step& w)
             io_.log.line("internal storage: " + why);
         w = io_.ui.cancelled() ? cancelled()
             : full             ? stop("internal_full", fill(kInternalFull, {rerun_word()}))
-                               : fail("The installer could not list the player's internal storage (" + why + ").");
+                               : fail("The player's internal storage could not be listed (" + why + ").");
         return false;
     }
     if (!walked_ && !why.empty())
@@ -2601,16 +2601,16 @@ bool Flow::allowed(const std::string& part) const
 bool Flow::write(Fastboot& fb, const std::string& part, const std::string& data, Step& w)
 {
     if (!allowed(part)) {
-        w = fail("The installer does not write " + part + " in this step.");
+        w = fail("This step does not write " + part + ".");
         return false;
     }
     bool zero = std::all_of(data.begin(), data.end(), [](char c) { return c == 0; });
     if (part == "misc" && data != misc_sector()) {
-        w = fail("The installer writes only its own install record to misc.");
+        w = fail("Only the install record is written to misc.");
         return false;
     }
     if (part == "userdata" && (data.size() != kUserdataHead || !zero)) {
-        w = fail("The installer writes only zeros to the start of userdata.");
+        w = fail("Only zeros are written to the start of userdata.");
         return false;
     }
     if (fb.tainted()) {
@@ -2774,7 +2774,7 @@ bool Flow::parts_present(Fastboot& fb, bool unlocked, Step& w)
     }
     if (!m || m->parts.empty()) {
         std::string stay = loader_end(fb);
-        w = stop("rows", "This installer has no data for this NW-A105 model." + stay);
+        w = stop("rows", "There is no data for this NW-A105 model." + stay);
         return false;
     }
     std::vector<std::string> missing;
@@ -2800,7 +2800,7 @@ bool Flow::parts_present(Fastboot& fb, bool unlocked, Step& w)
         return true;
     std::string stay = loader_end(fb);
     w = stop("stock_layout", "The player's bootloader did not report the size of " + names_list(missing) +
-                                 ". This installer works only with Sony's original layout." + stay);
+                                 ". Only Sony's original layout is supported." + stay);
     return false;
 }
 
@@ -2891,7 +2891,7 @@ bool Flow::unit_lock(Adb& a, Step& w)
         return true;
     }
     if (l == UnitLock::Error) {
-        w = fail("The installer could not reserve the player (" + why + ").");
+        w = fail("The player could not be reserved (" + why + ").");
         return false;
     }
     show(Gate::DevLock);
@@ -3394,7 +3394,7 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
 {
     const StockModel* m = rows();
     if (!m || m->relock.empty())
-        return stop("rows", "This installer has no data for this NW-A105 model.");
+        return stop("rows", "There is no data for this NW-A105 model.");
     if (!j_.has("gpt_saved")) {
         wait_line("Backing up the player's partition table.");
         std::string why, from = save_gpt(a, why);
@@ -3808,7 +3808,7 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o, bool rec)
     if (!model_known(model()))
         return stop("model", model_note(model()));
     if (!m || m->relock.empty())
-        return stop("rows", "This installer has no data for this NW-A105 model.");
+        return stop("rows", "There is no data for this NW-A105 model.");
     if (!j_.has("stock_checked")) {
         wait_line("Checking the player.");
         StockCheck c = check_stock_slot(a, *m, o, false, [&] { return io_.ui.cancelled(); });
@@ -3858,7 +3858,7 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o, bool rec)
     }
     std::string why = tool_line(v.text);
     if (!slots && why == "funeos-abrefill: a/b data: unsupported version")
-        return fail("The player's boot record has a version this installer does not read (" + why +
+        return fail("The player's boot record has a version that cannot be read (" + why +
                     "), so the install cannot read funeOS's boot tries.");
     if (!slots && (why == "funeos-abrefill: a/b data: bad magic" || why == "funeos-abrefill: a/b data: bad crc"))
         return fail("The player's boot record is damaged (" + why +

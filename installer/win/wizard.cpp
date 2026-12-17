@@ -62,7 +62,7 @@ const char* const kShotFolder = "C:\\Users\\username\\funeOS backup\\0123456789a
 const char* const kShotA30 = "C:\\Users\\username\\funeOS backup\\a30-0123456789abcdef0123456789abcdef";
 const char* const kShotDx160 = "C:\\Users\\username\\funeOS backup\\dx160-0123456789abcdef0123456789abcdef";
 const char* const kStopsAfter = "Stopping after this step.";
-const char* const kNoWorker = "The installer could not start.";
+const char* const kNoWorker = "The installer did not start.";
 const char* const kDriverWait = "Waiting for the driver install to finish.";
 const char* const kDriverAgain = "Select Install driver to try again.";
 const char* const kFolderLine = "Backup folder: ";
@@ -1667,8 +1667,8 @@ bool shot_state(const std::string& name)
         {"stop-internal-full", Page::Stop, Gate::None, fill(kInternalFull, {kRerun}),
          "Nothing on the player was changed."},
         {"stop-internal-find", Page::Stop, Gate::None,
-         "The installer could not list the player's internal storage (the search for files of 4 GiB or more ended "
-         "with exit 127 and no output).",
+         "The player's internal storage could not be listed (the search for files of 4 GiB or more ended with exit "
+         "127 and no output).",
          "Nothing on the player was changed."},
         {"dx160-stop-save", Page::Stop, Gate::None, fill(kA30SaveFailed, {set + "\\userdata.windows", kLoadFolder}),
          "Nothing on the player was changed.", true, false, true},

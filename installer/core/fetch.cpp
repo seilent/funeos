@@ -843,7 +843,7 @@ std::string a105_fetch(const std::string& data, const ReleaseIn& in, bool pair, 
                 shown += (shown.empty() ? "" : ", ") + k.version;
             versions.push_back(k.version);
         }
-        out.lines.push_back(lost + " The install started earlier goes on with funeOS " + shown + ".");
+        out.lines.push_back(lost + " You go on with the install you started earlier, using funeOS " + shown + ".");
         source_lines(origin_of(in.feed, dev), versions, out);
     }
     for (const std::string& l : out.lines)

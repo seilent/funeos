@@ -100,8 +100,8 @@ Flow::Step Flow::r1_step(const Seen& s)
         return mode_hold(a, mode);
     mode_seen(mode);
     if (!j_.has("restore_asked")) {
-        if (!io_.ui.ask(Ask::Restore, "Android comes back with its original storage. This erases funeOS's data on "
-                                      "the player. Go on?"))
+        if (!io_.ui.ask(Ask::Restore, "Restore Android with its original storage. funeOS's data on the player is "
+                                      "erased. Go on?"))
             return cancelled();
         if (!unit_lock(a, w))
             return w;
@@ -261,7 +261,7 @@ Flow::Step Flow::r2_fastboot(Fastboot& fb, const Orientation& o)
     if (why.empty() && m)
         why = gpt_stock_check(t, *m);
     if (!m)
-        why = "this installer has no data for this NW-A105 model";
+        why = "there is no data for this NW-A105 model";
     if (!why.empty() && other)
         return stop("gpt", "The partition table in " + src + " is from another player's backup. The table is not an "
                                                              "original table for this player's model (" + why + ").");
@@ -291,10 +291,10 @@ Flow::Step Flow::r2_fastboot(Fastboot& fb, const Orientation& o)
     if (!part_bytes(fb, "userdata", have) || (same ? have != ud_bytes : have > ud_bytes))
         return fb.tainted() ? fb_fault(fb)
                             : stop("gpt", "The player's data partition differs from the table in " + src + ".");
-    std::string text = other ? "The backup in " + io_.folder + " is from another player. This puts its partition "
+    std::string text = other ? "The backup in " + io_.folder + " is from another player. You put its partition "
                                                                "table on this player."
-                             : std::string("This puts back the player's original partition table.");
-    if (!io_.ui.ask(Ask::Restore, text + " The restore erases funeOS's data and Android's storage. " + kKeepConnected +
+                             : std::string("Put back the player's original partition table.");
+    if (!io_.ui.ask(Ask::Restore, text + " funeOS's data and Android's storage are erased. " + kKeepConnected +
                                       " Go on?"))
         return cancelled();
     wait_line(kKeepConnected);
@@ -411,7 +411,7 @@ Flow::Step Flow::r3_funeos(Adb& a, const Orientation& o)
         return to_fastboot(a);
     const StockModel* m = rows();
     if (!m || m->relock.empty())
-        return stop("rows", "This installer cannot relock this NW-A105 model.");
+        return stop("rows", "The bootloader of this NW-A105 model cannot be relocked.");
     if (!relock_checked_) {
         wait_line("Checking Android on the player. This takes a few minutes.");
         std::string boot = sh_text(a, "cat /proc/sys/kernel/random/boot_id");

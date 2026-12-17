@@ -126,6 +126,7 @@ std::string mb(uint64_t n) { return std::to_string((n + kMb / 2) / kMb); }
 
 struct Stage {
     bool read = false, start = false, window = false;
+    std::string board, inode;
 };
 
 Stage stage_of(Adb& a)
@@ -134,13 +135,19 @@ Stage stage_of(Adb& a)
     int rc = -1;
     Stage st;
     st.read = sh(a,
-                 "test -x " + quoted(kM500Start) + " && echo start; test -e " + quoted(kM500Window) +
-                     " && echo window; true",
+                 "test -x " + quoted(kM500Start) + " && echo start && echo \"board $(cat " + quoted(kM500BoardFile) +
+                     ")\" && echo \"inode $(stat -c %i " + quoted(kM500Rootfs) + ")\"; test -e " +
+                     quoted(kM500Window) + " && echo window; true",
                  out, rc) &&
               rc == 0;
     for (const std::string& l : lines_of(out)) {
-        st.start = st.start || trimmed(l) == "start";
-        st.window = st.window || trimmed(l) == "window";
+        std::string t = trimmed(l);
+        st.start = st.start || t == "start";
+        st.window = st.window || t == "window";
+        if (t.rfind("board ", 0) == 0)
+            st.board = trimmed(t.substr(6));
+        if (t.rfind("inode ", 0) == 0)
+            st.inode = trimmed(t.substr(6));
     }
     return st;
 }
@@ -154,10 +161,15 @@ void window_off(Adb& a, Log& log)
         log.line("m500 the install window was not removed (" + (ran ? "exit " + std::to_string(rc) : a.error()) + ")");
 }
 
+bool swapped(const Journal& j, const std::string& inode)
+{
+    std::string was = j.get("rootfs_inode");
+    return was.empty() || (!inode.empty() && inode != was);
+}
+
 std::string seen_word(UnitKind k)
 {
-    return k == UnitKind::M500Funeos     ? "funeos"
-           : k == UnitKind::M500Init     ? "init"
+    return k == UnitKind::M500Init       ? "init"
            : k == UnitKind::M500Android  ? "android"
            : k == UnitKind::M500Fastboot ? "fastboot"
                                          : "";
@@ -422,7 +434,7 @@ bool Flow::m5_mode(const Seen& s, Step& w)
         kind_ = last;
         return true;
     }
-    std::string mode = s.kind == UnitKind::M500Funeos ? "m500-update" : "m500-install";
+    std::string mode = s.kind == UnitKind::M500Init && m5_.fune ? "m500-update" : "m500-install";
     std::string want = m5_.rel.sha_hex + " " + m5_.rel.version + " " + std::to_string(m5_.rel.seq);
     if (open == mode && line == want) {
         kind_ = open;
@@ -911,12 +923,16 @@ Flow::Step Flow::m5_init(const Seen& s)
         return a.restarted() ? session_lost(s) : fail("funeOS on the player did not answer (" + a.error() + ").");
     if (!m5_.bound)
         reads_.push_back(std::string("m500 start ") + (st.start ? "yes" : "no") + " window " +
-                         (st.window ? "yes" : "no"));
+                         (st.window ? "yes" : "no") + (st.start ? " board " + st.board : std::string()));
+    if (st.start && st.board != "m500") {
+        show(Gate::NotM500);
+        return again(kPollMs);
+    }
+    m5_.fune = st.start;
+    m5_.inode = st.inode;
     if (st.start) {
         a.close();
-        Seen f = s;
-        f.kind = UnitKind::M500Funeos;
-        return m5_funeos(f);
+        return m5_funeos(s);
     }
     if (!m5_ours(a, s, w))
         return w;
@@ -969,7 +985,7 @@ Flow::Step Flow::m5_funeos(const Seen& s)
     std::string seq = sh_text(a, "cat " + quoted(kM500Seq));
     uint64_t run = 0;
     bool have = fb_number(seq, run);
-    if (!restore && j_.has("apply") && have && run == m5_.rel.seq) {
+    if (!restore && j_.has("apply") && have && run == m5_.rel.seq && swapped(j_, m5_.inode)) {
         if (kind_ == "m500-install")
             window_off(a, io_.log);
         if (!j_.add("seen", "funeos") || !j_.add("done", unix_text()))
@@ -1011,7 +1027,7 @@ Flow::Step Flow::m5_push(Adb& a, const Seen& s)
                       quoted(dir + "/tries.tmp");
     for (const std::string& n : names)
         cmd += " " + quoted(n) + " " + quoted(n + ".part");
-    bool ran = sh(a, cmd + " && df -k " + quoted(dir), out, rc);
+    bool ran = sh(a, cmd + " && df -Pk " + quoted(dir), out, rc);
     std::vector<std::string> rows = lines_of(out);
     std::istringstream last(rows.empty() ? "" : rows.back());
     std::string fs, blocks, used, avail;
@@ -1027,6 +1043,11 @@ Flow::Step Flow::m5_push(Adb& a, const Seen& s)
     uint64_t total = sizes[0] + sizes[1], need = total + kM500UnpackFactor * tree->size, done = 0, said = 0;
     if (kb * 1024 < need)
         return m5_stop("player_space", fill(kM500Room, {mb(need), mb(kb * 1024)}));
+    uint64_t ino = 0;
+    if (m5_.fune && !fb_number(m5_.inode, ino))
+        return m5_stop("copy", fill(kM500NotCopied, {"the rootfs inode did not read", io_.ui.retry(true)}));
+    if (m5_.fune && !j_.add("rootfs_inode", m5_.inode))
+        return journal_failed();
     auto tick = [&](const char* words) {
         uint64_t t = io_.clock.now_ms() + 1;
         if (said && t - said < kTickMs && done != total)
@@ -1181,9 +1202,7 @@ Flow::Step Flow::m5_boot(const Seen& s)
     if (restore)
         return told(Outcome::Failed, "not_started", fill(kDX160RestoreNotStarted, {back}), state_name());
     if (applied && seen == "none")
-        return told(Outcome::Failed, "not_applied", fill(kM500SeqUnread, {rerun_word()}), state_name());
-    if (!applied && seen == "funeos")
-        return m5_funeos(s);
+        return told(Outcome::Stopped, "not_confirmed", fill(kM500SeqUnread, {rerun_word()}), state_name());
     const char* text = seen == "android" ? kM500InAndroid : seen == "fastboot" ? kM500BackInLoader : kM500NoStart;
     return told(Outcome::Failed, "not_started", fill(text, {back}), state_name());
 }
@@ -1200,7 +1219,7 @@ Flow::Step Flow::m5_check(const Seen& s, bool over)
         io_.log.line("m500 after the apply: no adb, seq unread");
         if (!j_.add("seen", word))
             return journal_failed();
-        return told(Outcome::Failed, "not_applied", fill(kM500SeqUnread, {rerun_word()}), state_name());
+        return told(Outcome::Stopped, "not_confirmed", fill(kM500SeqUnread, {rerun_word()}), state_name());
     }
     Adb a(usb_, io_.clock, io_.log);
     Step w;
@@ -1209,15 +1228,18 @@ Flow::Step Flow::m5_check(const Seen& s, bool over)
     if (!m5_ours(a, s, w))
         return w;
     Stage st = stage_of(a);
+    if (!st.read)
+        return lost() ? reconnect() : session_lost(s);
+    word = st.start ? "funeos" : word;
     std::string dir = kM500UpdateDir, seq = st.start ? sh_text(a, "cat " + quoted(kM500Seq)) : "";
     std::string result = sh_text(a, "cat " + quoted(dir + "/result"));
     std::string held = sh_text(a, "cat " + quoted(dir + "/apply"));
     uint64_t n = 0;
-    bool have = fb_number(seq, n);
-    if (have && n == m5_.rel.seq && kind_ == "m500-install")
+    bool have = fb_number(seq, n), good = have && n == m5_.rel.seq && swapped(j_, st.inode);
+    if (good && kind_ == "m500-install")
         window_off(a, io_.log);
     a.close();
-    if (have && n == m5_.rel.seq) {
+    if (good) {
         m5_.boot_at = 0;
         if (!j_.add("seen", word) || !j_.add("done", unix_text()))
             return journal_failed();

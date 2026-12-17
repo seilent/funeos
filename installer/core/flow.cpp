@@ -839,8 +839,7 @@ Seen Flow::look()
     UnitKind k = p.kind;
     bool full = k != UnitKind::Funeos && k != UnitKind::FuneosNoAdb && k != UnitKind::A30Funeos &&
                 k != UnitKind::A40Funeos && k != UnitKind::A50Funeos && k != UnitKind::DX160Funeos &&
-                k != UnitKind::DX160Loader && k != UnitKind::M500Init && k != UnitKind::M500Funeos &&
-                d.serial.size() > 4;
+                k != UnitKind::DX160Loader && k != UnitKind::M500Init && d.serial.size() > 4;
     bool other = full ? lowered(d.serial) != lowered(serial_) : !unit_tail(d).empty() && unit_tail(d) != mine;
     if (!mine.empty() && other) {
         s.state = "other-serial";
@@ -1055,7 +1054,7 @@ Flow::Step Flow::session_lost(const Seen& s, bool restore)
     if (++unanswered_ < kLostMax) {
         if (!restore)
             io_.log.line("adb device " + s.dev.id + ": the session was lost, read again");
-        bool m5 = s.kind == UnitKind::M500Init || s.kind == UnitKind::M500Funeos;
+        bool m5 = s.kind == UnitKind::M500Init;
         std::string who = s.kind == UnitKind::Funeos || m5 ? "funeOS"
                           : s.kind == UnitKind::Fastboot   ? "The player's bootloader"
                                                            : "Android";
@@ -1944,7 +1943,6 @@ Flow::Step Flow::dispatch(const Seen& s)
     case UnitKind::M500Android:
     case UnitKind::M500Fastboot:
     case UnitKind::M500Init:
-    case UnitKind::M500Funeos:
     case UnitKind::None:
         break;
     }

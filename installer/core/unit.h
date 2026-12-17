@@ -34,6 +34,8 @@ constexpr const char* kM500UpdateDir = "/mnt/ud/funeos/update";
 constexpr const char* kM500Ready = "grep -q ' /mnt/ud ' /proc/mounts && echo ready";
 constexpr const char* kM500Start = "/mnt/ud/rootfs/start";
 constexpr const char* kM500Seq = "/mnt/ud/rootfs/etc/funeos/seq";
+constexpr const char* kM500BoardFile = "/mnt/ud/rootfs/etc/funeos/board";
+constexpr const char* kM500Rootfs = "/mnt/ud/rootfs";
 constexpr const char* kM500Window = "/mnt/ud/funeos/install-window";
 
 namespace m500_guess {
@@ -70,8 +72,7 @@ enum class UnitKind {
     DX160Maskrom,
     M500Android,
     M500Fastboot,
-    M500Init,
-    M500Funeos
+    M500Init
 };
 enum class Board { Any, A105, A30, DX160, M500 };
 

@@ -445,8 +445,6 @@ const char* unit_kind_name(UnitKind k)
         return "m500-fastboot";
     case UnitKind::M500Init:
         return "m500-init";
-    case UnitKind::M500Funeos:
-        return "m500-funeos";
     }
     return "none";
 }
@@ -473,7 +471,6 @@ Board unit_board(UnitKind k)
     case UnitKind::M500Android:
     case UnitKind::M500Fastboot:
     case UnitKind::M500Init:
-    case UnitKind::M500Funeos:
         return Board::M500;
     case UnitKind::StockMtp:
     case UnitKind::StockAdb:
@@ -950,7 +947,6 @@ UnitStatus unit_status(StatusIo& io)
     case UnitKind::M500Android:
     case UnitKind::M500Fastboot:
     case UnitKind::M500Init:
-    case UnitKind::M500Funeos:
         st.state = unit_kind_name(k);
         break;
     case UnitKind::DX160Mtp:

@@ -548,9 +548,10 @@ const char* const kM500ApplyRetry =
     "funeOS did not install on the player ({0}). To try again, {1}. To put HiBy's firmware back, {2}.";
 const char* const kM500NotApplied =
     "This release did not install on the player. {0}, then install again, and keep the report.";
-const char* const kM500SeqUnread = "The funeOS version on the player could not be read. On the player: Settings > "
-                                   "connect > USB DEBUGGING: ON. The setting takes effect when the player restarts. "
-                                   "Restart the player, then {0}.";
+const char* const kM500SeqUnread = "The player restarted to install funeOS. Check that funeOS starts on the player. To "
+                                   "confirm the install here, turn on Settings > connect > USB DEBUGGING on the "
+                                   "player. The setting takes effect when the player restarts. Restart the player, "
+                                   "then {0}.";
 const char* const kM500CutRelease = "An install of funeOS {0} on this player was interrupted. Put that m500.upt beside "
                                     "the installer to finish it, or restore HiBy's firmware.";
 const char* const kM500RestoreCut = "A restore of HiBy's firmware on this player was interrupted. To finish it, {0}.";

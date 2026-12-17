@@ -317,9 +317,11 @@ m500_fw() {
 gen() {
     local dir=$1 all=1
     mkdir -p "$dir/gen"
-    m500_fw
     [[ ${dir##*/} != *-release ]] || all=0
     boards_inc "$dir/gen/boards.inc" "$all"
+    if grep -qxF 'FD_BUILD_BOARD("m500")' "$dir/gen/boards.inc"; then
+        m500_fw
+    fi
     python3 "$repo/player/sig/keys.py" "$repo/build/sign" "$dir/gen/keys.inc"
     python3 "$repo/player/sig/keys.py" --feed "$repo/build/sign" "$dir/gen/feedkeys.inc"
     { printf 'R"stock('; cat "$repo/build/a105/stock.txt"; printf ')stock"\n'; } > "$dir/gen/stock.inc.$$"

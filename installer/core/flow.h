@@ -180,9 +180,9 @@ struct DxRun {
 
 struct M5Run {
     M500Release rel;
-    std::string model, slot, dir, fw, read_fw, wait;
+    std::string model, slot, dir, fw, read_fw, inode, wait;
     uint64_t left_at = 0, boot_at = 0;
-    bool on = false, checked = false, props = false, bound = false, battery = false;
+    bool on = false, checked = false, props = false, bound = false, battery = false, fune = false;
 };
 
 struct Seen {

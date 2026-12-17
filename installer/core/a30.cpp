@@ -991,18 +991,6 @@ struct A30Disk {
     MtkError err;
 };
 
-constexpr uint64_t kLogMax = 1 << 20;
-constexpr size_t kLogTail = 65536;
-
-std::string log_tail(std::string text)
-{
-    if (text.size() <= kLogTail)
-        return text;
-    text.erase(0, text.size() - kLogTail);
-    size_t nl = text.find('\n');
-    return nl == std::string::npos ? "" : text.substr(nl + 1);
-}
-
 bool a30_disk(void* arg, uint64_t off, uint64_t n, std::vector<uint8_t>& out)
 {
     A30Disk& d = *(A30Disk*)arg;
@@ -3024,7 +3012,8 @@ bool Flow::a30_hashes(Mtk& m, std::string& done, Step& w)
     return true;
 }
 
-bool Flow::a30_log_read(Mtk& m, std::vector<std::pair<std::string, std::string>>& files, Step& w)
+bool Flow::a30_log_read(Mtk& m, std::vector<std::pair<std::string, std::string>>& files, std::string& skipped,
+                        Step& w)
 {
     std::string why;
     const ModelTable& t = model_table(why);
@@ -3034,20 +3023,16 @@ bool Flow::a30_log_read(Mtk& m, std::vector<std::pair<std::string, std::string>>
     A30Disk disk{m, contents.start, MtkError()};
     Ext4 x{a30_disk, &disk, a30_span_};
     wait_line("Reading the player's crash.log and hang.log.");
-    uint32_t dir = 0;
-    bool ok = ext_open(x) && ext_find(x, 2, "funeos", dir);
-    for (const char* name : {"crash.log", "hang.log"}) {
-        uint32_t ino = 0;
-        std::vector<uint8_t> node;
-        std::string text;
-        ok = ok && (!dir || ext_find(x, dir, name, ino)) &&
-             (!ino || (ext_inode(x, ino, node) && ext_kind(x, node, 0x8000, "a log that is no regular file") &&
-                       ext_file(x, node, kLogMax, text)));
-        if (ok && ino)
-            files.push_back({name, log_tail(text)});
-    }
+    bool open = ext_open(x), ok = open && player_logs_read(x, files, skipped);
     if (!ok && !disk.err.ok()) {
         w = a30_read_failed(disk.err, "internal storage", "internal storage");
+        return false;
+    }
+    if (!ok && !open && x.sb) {
+        w = told(Outcome::Stopped, "walk",
+                 std::string("The journal of the player's internal storage did not read (") + x.why +
+                     "). Nothing was saved. Start the player once, then save the logs again.",
+                 state_name());
         return false;
     }
     if (!ok) {
@@ -3065,7 +3050,8 @@ bool Flow::a30_log_read(Mtk& m, std::vector<std::pair<std::string, std::string>>
 bool Flow::a30_logs(Mtk& m, bool out, std::string& done, Step& w)
 {
     std::vector<std::pair<std::string, std::string>> files;
-    if (!a30_log_read(m, files, w))
+    std::string skipped;
+    if (!a30_log_read(m, files, skipped, w))
         return false;
     std::string why, cid = a30_cid(m.emmc().cid, why);
     ReportIn in;
@@ -3074,6 +3060,10 @@ bool Flow::a30_logs(Mtk& m, bool out, std::string& done, Step& w)
     in.data = io_.data;
     in.folder = io_.folder;
     in.at = io_.clock.unix_s();
+    if (files.empty() && !skipped.empty()) {
+        w = told(Outcome::Stopped, "walk", skipped.substr(1) + " Nothing was saved.", state_name());
+        return false;
+    }
     if (files.empty()) {
         done = "No log file is on the player.";
         return true;
@@ -3101,6 +3091,7 @@ bool Flow::a30_logs(Mtk& m, bool out, std::string& done, Step& w)
         folder_ = dir;
         done = "Saved " + (files.size() == 2 ? "crash.log and hang.log" : files[0].first) + " in " + dir + ".";
     }
+    done += skipped;
     return true;
 }
 

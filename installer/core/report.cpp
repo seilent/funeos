@@ -250,6 +250,40 @@ std::string player_log_text(const ReportIn& in, const std::string& text)
     return out;
 }
 
+bool player_logs_read(Ext4& x, std::vector<std::pair<std::string, std::string>>& files, std::string& skipped)
+{
+    constexpr uint64_t kMax = 1 << 20;
+    constexpr size_t kTail = 65536;
+    uint32_t dir = 0;
+    if (!ext_find(x, 2, "funeos", dir))
+        return false;
+    for (const char* name : {"crash.log", "hang.log"}) {
+        uint32_t ino = 0;
+        std::vector<uint8_t> node;
+        std::string text;
+        x.why = nullptr;
+        bool ok = !dir || (ext_find(x, dir, name, ino) &&
+                           (!ino || (ext_inode(x, ino, node) &&
+                                     ext_kind(x, node, 0x8000, "a log that is no regular file") &&
+                                     ext_file(x, node, kMax, text))));
+        if (!ok && !x.why)
+            return false;
+        if (!ok) {
+            put(skipped, {" ", name, " was not saved (", x.why, ")."});
+            continue;
+        }
+        if (!ino)
+            continue;
+        if (text.size() > kTail) {
+            text.erase(0, text.size() - kTail);
+            size_t nl = text.find('\n');
+            text = nl == std::string::npos ? "" : text.substr(nl + 1);
+        }
+        files.push_back({name, text});
+    }
+    return true;
+}
+
 std::string player_logs_line(const ReportIn& in, const std::string& path, const std::string& why)
 {
     std::string what = path.empty() ? why : path.substr(path.find_last_of("\\/") + 1);

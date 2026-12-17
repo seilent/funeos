@@ -1467,7 +1467,26 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
     constexpr size_t kGlyphs = std::size(kGlyphKeys);
     int ys[kGlyphs] = {}, as[kGlyphs] = {};
     double degs[kGlyphs] = {}, scales[kGlyphs] = {};
-    Rect rail{rx0, kScreen.y0, rx1, kScreen.y1};
+    Rect rail{rx0, kScreen.y0, rx1, kScreen.y1}, fill;
+    if (fade > 0) {
+        int fms = ms_of(tok::rail_fillMs);
+        fx lv = fx_int(level_to_);
+        if (runs(level_at_, now, fms)) {
+            fx q = curve(Curve::Level, fx_div(fx_int((int)(now - level_at_)), fx_int(fms)));
+            lv = fx_lerp(level_from_, fx_int(level_to_), q);
+        }
+        fill = Rect{rx0, kScreen.y1 - (int)((int64_t)kScreen.y1 * lv / 100 >> kFxBits), rx1, kScreen.y1};
+    }
+    auto fill_op = [&] {
+        if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kRailFill))) {
+            o->src = fill;
+            o->rgb = r.fill;
+            o->a = r.fill_a * fade / 256;
+        }
+    };
+    if (kKnob && fade > 0)
+        fill_op();
+    auto ink = [&](int y) { return kKnob && fade > 0 && fill.y0 < y + kMarkSide / 2 ? r.on_key : r.key; };
     for (size_t i = 0; i < kGlyphs; i++) {
         const board::KeySpan& s = board::kKeySpans[(size_t)span_at(kGlyphKeys[i])];
         bool old = turn && i == 1;
@@ -1476,24 +1495,13 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
         degs[i] = old ? w.deg + (-deg - w.deg) * p : 0;
         scales[i] = old ? w.scale + (out - w.scale) * p : 1;
         as[i] = old ? (int)std::lround(w.a * (1 - p)) : 256;
-        glyph((uint16_t)(kRailGlyphs + i), marks[i], ys[i], degs[i], scales[i], as[i], r.key, kScreen);
+        glyph((uint16_t)(kRailGlyphs + i), marks[i], ys[i], degs[i], scales[i], as[i], ink(ys[i]), kScreen);
     }
     if (turn)
-        glyph(kRailTurn, now_mark, ys[1], deg * (1 - p), in + (1 - in) * p, (int)std::lround(256 * p), r.key,
+        glyph(kRailTurn, now_mark, ys[1], deg * (1 - p), in + (1 - in) * p, (int)std::lround(256 * p), ink(ys[1]),
               kScreen);
-    if (fade > 0) {
-        int fms = ms_of(tok::rail_fillMs);
-        fx lv = fx_int(level_to_);
-        if (runs(level_at_, now, fms)) {
-            fx q = curve(Curve::Level, fx_div(fx_int((int)(now - level_at_)), fx_int(fms)));
-            lv = fx_lerp(level_from_, fx_int(level_to_), q);
-        }
-        Rect fill{rx0, kScreen.y1 - (int)((int64_t)kScreen.y1 * lv / 100 >> kFxBits), rx1, kScreen.y1};
-        if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kRailFill))) {
-            o->src = fill;
-            o->rgb = r.fill;
-            o->a = r.fill_a * fade / 256;
-        }
+    if (!kKnob && fade > 0) {
+        fill_op();
         for (size_t i = 0; i < kGlyphs; i++)
             glyph((uint16_t)(kRailOnKey + i), marks[i], ys[i], degs[i], scales[i], as[i] * fade / 256, r.on_key, fill);
         if (turn)

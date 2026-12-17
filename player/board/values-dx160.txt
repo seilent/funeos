@@ -328,7 +328,7 @@ trait kGpuUpRate 322560
 trait kGpuFrameUs 15150
 trait kGpuDelta0KiB 315
 trait kGpuRestMs 15
-trait kGpuUpTick 336107
+trait kGpuUpTick 1008322
 trait kGpuPaintRate 0
 trait kGpuPaintTick 552960
 trait kGpuBeginMs 50

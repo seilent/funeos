@@ -410,7 +410,7 @@ private:
     bool a30_kind(Mtk& m, Step& w);
     bool a30_hashes(Mtk& m, std::string& done, Step& w);
     bool a30_logs(Mtk& m, bool out, std::string& done, Step& w);
-    bool a30_log_read(Mtk& m, std::vector<std::pair<std::string, std::string>>& files, bool& stale, Step& w);
+    bool a30_log_read(Mtk& m, std::vector<std::pair<std::string, std::string>>& files, Step& w);
     bool a30_read(Mtk& m, uint64_t at, uint64_t n, const std::string& what, std::vector<uint8_t>& out, Step& w);
     Step a30_read_failed(const MtkError& e, const std::string& what, const std::string& area,
                          const std::string& dir = "");

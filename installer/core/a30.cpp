@@ -1985,8 +1985,8 @@ bool Flow::a30_kind(Mtk& m, Step& w)
     if (!sony && !fune && !held) {
         A30Disk disk{m, set.row(kContents)->start, MtkError()};
         Ext4 x{a30_disk, &disk, a30_span_};
-        ext = ext_open(x);
-        if (!ext && !disk.err.ok()) {
+        ext = ext_open(x, false) || x.sb;
+        if (!disk.err.ok()) {
             w = a30_read_failed(disk.err, kContents, "internal storage");
             return false;
         }
@@ -2839,10 +2839,11 @@ Flow::Step Flow::a30_restore(Mtk& m)
     if (!sony && fune.empty()) {
         A30Disk disk{m, contents.start, MtkError()};
         Ext4 x{a30_disk, &disk, a30_span_};
-        if (ext_open(x))
-            fune = "its internal storage holds ext4, funeOS's";
-        else if (!disk.err.ok())
+        bool ext = ext_open(x, false) || x.sb;
+        if (!disk.err.ok())
             return a30_read_failed(disk.err, kContents, "internal storage");
+        if (ext)
+            fune = "its internal storage holds ext4, funeOS's";
     }
     std::vector<std::string> todo;
     if (!sony && !fune.empty()) {
@@ -3021,7 +3022,7 @@ bool Flow::a30_hashes(Mtk& m, std::string& done, Step& w)
     return true;
 }
 
-bool Flow::a30_log_read(Mtk& m, std::vector<std::pair<std::string, std::string>>& files, bool& stale, Step& w)
+bool Flow::a30_log_read(Mtk& m, std::vector<std::pair<std::string, std::string>>& files, Step& w)
 {
     std::string why;
     const ModelTable& t = model_table(why);
@@ -3054,17 +3055,15 @@ bool Flow::a30_log_read(Mtk& m, std::vector<std::pair<std::string, std::string>>
                  state_name());
         return false;
     }
-    stale = (x.incompat & 0x4) != 0;
-    if (stale)
-        io_.log.line("a30 the ext4 journal needs recovery");
+    if (x.incompat & 0x4)
+        io_.log.line("a30 the ext4 journal replayed in memory, " + std::to_string(x.log.size()) + " blocks");
     return true;
 }
 
 bool Flow::a30_logs(Mtk& m, bool out, std::string& done, Step& w)
 {
     std::vector<std::pair<std::string, std::string>> files;
-    bool stale = false;
-    if (!a30_log_read(m, files, stale, w))
+    if (!a30_log_read(m, files, w))
         return false;
     std::string why, cid = a30_cid(m.emmc().cid, why);
     ReportIn in;
@@ -3100,8 +3099,6 @@ bool Flow::a30_logs(Mtk& m, bool out, std::string& done, Step& w)
         folder_ = dir;
         done = "Saved " + (files.size() == 2 ? "crash.log and hang.log" : files[0].first) + " in " + dir + ".";
     }
-    if (stale)
-        done += " The newest lines may be missing.";
     return true;
 }
 

@@ -1863,7 +1863,16 @@ bool Flow::dx_formatted(Rkusb& rk, bool& formatted, Step& w)
     if (ext4_uuid(sb.data()) != uuid)
         return true;
     uint32_t ino = 0;
-    bool ok = ext_open(x) && ext_find(x, 2, ".funeos-data", ino) && ino && ext_inode(x, ino, node) &&
+    bool open = ext_open(x);
+    if (!open && x.sb && disk.err.ok()) {
+        io_.log.line(std::string("dx160 userdata holds the pending UUID, its journal unread: ") + x.why);
+        w = told(Outcome::Stopped, "data_journal",
+                 std::string("The journal of the player's internal storage did not read (") + x.why +
+                     "). Start the player once, then run install again.",
+                 state_name());
+        return false;
+    }
+    bool ok = open && ext_find(x, 2, ".funeos-data", ino) && ino && ext_inode(x, ino, node) &&
               ext_kind(x, node, 0x8000, "a mark that is no regular file") && ext_file(x, node, 4096, text);
     if (!ok && !disk.err.ok()) {
         w = dx_rk_fail(rk, disk.err, kUserdata);
@@ -1898,9 +1907,6 @@ Flow::Step Flow::dx_resume(Rkusb& rk)
         if (!e.ok())
             return dx_rk_fail(rk, e, p);
     }
-    bool formatted = false;
-    if (!update && !dx_formatted(rk, formatted, w))
-        return w;
     std::vector<std::string> fore, behind;
     for (const char* p : kWrites) {
         bool res = p == std::string(kResource);
@@ -1916,12 +1922,15 @@ Flow::Step Flow::dx_resume(Rkusb& rk)
     }
     bool misc = sum_of(reads, "misc " + std::to_string(part_len("misc", 0))) != sum_of(st.saved, "misc");
     io_.log.line("dx160 resume: " + std::to_string(fore.size()) + " parts differ from the release, " +
-                 std::to_string(behind.size()) + " from the saved copy, misc " + (misc ? "differs" : "as saved") +
-                 ", userdata " + (formatted ? "formatted" : "not formatted"));
+                 std::to_string(behind.size()) + " from the saved copy, misc " + (misc ? "differs" : "as saved"));
     if (journal_rolling(j_))
         return dx_back(rk, st, behind, "");
     if (!update && behind.empty() && !misc)
         return stop("rolled_back", kDX160AsItWas);
+    bool formatted = false;
+    if (!update && !dx_formatted(rk, formatted, w))
+        return w;
+    io_.log.line(std::string("dx160 resume: userdata ") + (formatted ? "formatted" : "not formatted"));
     std::vector<uint8_t> m;
     std::string img = path_join(st.dir, "misc.img");
     bool read = misc && file_bytes(img, 0, part_len("misc", 0), sum_of(st.saved, "misc"), m);

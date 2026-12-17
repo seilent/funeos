@@ -144,5 +144,6 @@ std::string rk_misc_rest(const UpdEnv& env, uint8_t* sector = nullptr);
 std::string rk_zero_head(const UpdEnv& env);
 std::string rk_boot_rule(const UpdEnv& env);
 int rk_writer(const std::string& root, uint64_t& size, uint8_t* sha);
+const char* rk_loader_line();
 
 }

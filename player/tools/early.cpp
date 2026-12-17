@@ -8,7 +8,12 @@
 #include <sys/sysmacros.h>
 #include <unistd.h>
 
+#include "../board/board.h"
 #include "../sys/partro.h"
+
+namespace {
+constexpr bool kRecoveryWord = fd::board::kUpdateKind == fd::board::UpdateKind::RkRec;
+}
 
 int main(int argc, char** argv)
 {
@@ -18,9 +23,20 @@ int main(int argc, char** argv)
         fprintf(stderr, "funeos-early: loader: %s\n", strerror(errno));
         return 1;
     }
+    if constexpr (kRecoveryWord) {
+        if (argc == 2 && !strcmp(argv[1], "recovery")) {
+            sync();
+            syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_RESTART2, "recovery");
+            fprintf(stderr, "funeos-early: recovery: %s\n", strerror(errno));
+            return 1;
+        }
+    }
     bool ro = argc == 3 && !strcmp(argv[1], "setro");
     if (!ro && (argc != 3 || strcmp(argv[1], "setrw"))) {
-        fprintf(stderr, "usage: funeos-early setro DEV | setrw DEV | loader\n");
+        if constexpr (kRecoveryWord)
+            fprintf(stderr, "usage: funeos-early setro DEV | setrw DEV | loader | recovery\n");
+        else
+            fprintf(stderr, "usage: funeos-early setro DEV | setrw DEV | loader\n");
         return 2;
     }
     int f = open(argv[2], O_RDONLY | O_CLOEXEC);

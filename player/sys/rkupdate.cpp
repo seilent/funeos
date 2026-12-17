@@ -327,4 +327,6 @@ int rk_writer(const std::string& root, uint64_t& size, uint8_t* sha)
     return fd;
 }
 
+const char* rk_loader_line() { return board::kLoaderLine; }
+
 }

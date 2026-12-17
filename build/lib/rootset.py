@@ -23,7 +23,8 @@ STAGE_ROOTS = [
     "usr/bin/md5sum", "usr/bin/find", "usr/bin/wc", "bin/dmesg", "usr/bin/nohup", "sbin/mkdosfs",
     "sbin/e2fsck", "sbin/mke2fs", "usr/bin/printf", "usr/bin/flock",
 ]
-STAGE_MARKERS = {"etc/funeos/norefill", "etc/funeos/touchfb", "usr/bin/funeos-early", "etc/funeos/devroot"}
+STAGE_MARKERS = {"etc/funeos/norefill", "etc/funeos/touchfb", "usr/bin/funeos-early", "etc/funeos/devroot",
+                 "etc/init.d/S10_dx160_early"}
 A105_ROOTS = STAGE_ROOTS + [
     "etc/init.d/S10_a105_early", "etc/init.d/S93_a105_stockcopy", "bin/nice",
     "usr/bin/funeos-abrefill", "usr/bin/funeos-wdt", "usr/bin/umtprd", "sbin/mdev",

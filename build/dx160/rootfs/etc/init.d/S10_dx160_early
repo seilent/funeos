@@ -182,11 +182,38 @@ pstore() {
     say "pstore $pst, kind $kind"
 }
 
+writer_late() {
+    : > "$r/tmp/funeos/funeos-writer.late"
+}
+
+update() {
+    local out=$r/tmp/funeos/funeos-writer.early rc l
+    [ -x "$r/usr/bin/funeos-writer" ] || return 0
+    (FUNEOS_RUN_DIR=$r/tmp/funeos && export FUNEOS_RUN_DIR &&
+        bounded_run 60 say "$out" writer_late "$r/usr/bin/funeos-writer" early)
+    rc=$?
+    while IFS= read -r l; do
+        [ -n "$l" ] && say "$l"
+    done < "$out"
+    [ -e "$r/tmp/funeos/funeos-writer.late" ] || rm -f "$out"
+    say "funeos-writer early exit $rc"
+    [ $rc = 10 ] || return 0
+    sync
+    if ! "$r/bin/mount" -o remount,ro "$r/data"; then
+        say "data not remounted read only, no restart into the writer"
+        return 0
+    fi
+    "$r/usr/bin/funeos-early" recovery
+    say "funeos-early recovery failed, boot goes on"
+    "$r/bin/mount" -o remount,rw "$r/data" || miss "data not remounted read write"
+}
+
 start() {
     mkdir -m 755 "$r/tmp/funeos" 2> /dev/null
     bounded_run 10 say /dev/null : "$r/sbin/hwclock" -s -u
     data
     pstore
+    update
     vendor
     gpu
 }

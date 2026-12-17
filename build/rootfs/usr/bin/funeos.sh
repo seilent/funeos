@@ -4508,6 +4508,21 @@ launch() {
             "$r/sbin/reboot" -n -f
             exit 0
         fi
+        if [ -e "$t/funeos.recovery" ] && [ $fam = dx160 ]; then
+            put_n 0
+            ul=
+            read -r ul 2> /dev/null < "$lun"
+            if [ -n "$ul" ]; then
+                gate_msg "card exported" "usb storage on" "eject on the host first"
+                quit "exit $status, recovery not taken, card exported"
+            fi
+            rm -f "$t/funeos.recovery" "$t/funeos.stop"
+            say "exit $status, recovery word"
+            rfix_term
+            run_dir && echo recovery 2> /dev/null > "$t/funeos.rebootcmd" || tell "recovery word not written"
+            "$r/sbin/reboot"
+            exit 0
+        fi
         if [ -e "$t/funeos.recovery" ]; then
             put_n 0
             ul=

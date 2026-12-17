@@ -6,9 +6,11 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <linux/input.h>
+#include <linux/reboot.h>
 #include <string>
 #include <sys/mount.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 #include <vector>
 
@@ -28,6 +30,7 @@ constexpr char kGadget[] = "/sys/class/android_usb/android0";
 constexpr char kRun[] = "/tmp/funeos";
 constexpr char kData[] = "/data";
 constexpr int64_t kDrawMs = 5000;
+constexpr bool kRk = fd::board::kUpdateKind == fd::board::UpdateKind::RkRec;
 
 int usage()
 {
@@ -136,6 +139,13 @@ std::string removed(const fd::UpdEnv& env, const std::string& word)
 {
     if (word != "ok")
         return "";
+    if constexpr (kRk) {
+        struct stat d, c;
+        std::string node = fd::emmc_part("userdata");
+        if (node.empty() || stat(node.c_str(), &c) != 0 || stat(kData, &d) != 0 || d.st_dev != c.st_rdev)
+            return std::string(kData) + " is not the userdata partition";
+        return fd::upt_drop_on_ok(word, env.data_dir) ? "" : "the staged image was not removed";
+    }
     struct stat d, c;
     std::string node = fd::dumchar_part("contents");
     if (node.empty() || stat(node.c_str(), &c) != 0 || stat(kData, &d) != 0 || d.st_dev != c.st_rdev)
@@ -151,6 +161,11 @@ std::string removed(const fd::UpdEnv& env, const std::string& word)
 int early()
 {
     fd::UpdEnv env = fd::upd_env();
+    if constexpr (kRk) {
+        const char* rd = getenv("FUNEOS_RUN_DIR");
+        if (rd && *rd)
+            env.run_dir = rd;
+    }
     std::string word, why;
     fd::Early e = fd::upd_early(env, word, why, [&env](const std::string& w) { return removed(env, w); });
     if (!why.empty())
@@ -175,7 +190,8 @@ int main(int argc, char** argv)
         return 64;
     }
     fd::mkdirs(kRun);
-    charge_gadget();
+    if constexpr (!kRk)
+        charge_gadget();
     fd::UpdEnv env = fd::upd_env();
     env.run_dir = kRun;
     env.tmp_dir = std::string(kRun) + "/update";
@@ -192,6 +208,10 @@ int main(int argc, char** argv)
             l = {"connect a charger", s.capacity >= 0 ? std::to_string(s.capacity) + "%" : std::string()};
         if (s.status == fd::kUpdComputer)
             l = computer;
+        if constexpr (kRk) {
+            if (s.status == fd::kUpdComputer)
+                l = {fd::kUpdComputer, fd::rk_loader_line()};
+        }
         if (l != shown)
             draw(l);
         shown = l;
@@ -210,6 +230,8 @@ int main(int argc, char** argv)
     h.mount = [&data](uint8_t src, std::string& root) {
         root = data;
         std::string dev = src == fd::kRecData ? fd::dumchar_part("contents") : "";
+        if constexpr (kRk)
+            dev = src == fd::kRecData ? fd::emmc_part("userdata") : "";
         fd::mkdirs(root);
         unsigned long ro = MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC;
         if (!dev.empty() && mount(dev.c_str(), root.c_str(), "ext4", ro, "") == 0)
@@ -220,6 +242,19 @@ int main(int argc, char** argv)
     };
     h.umount = [&data](uint8_t) { umount(data.c_str()); };
     fd::UpdEnd end = fd::upd_run(env, h);
+    if constexpr (kRk) {
+        if (end == fd::UpdEnd::Reboot) {
+            say("funeos-writer: end " + std::to_string((int)end) + ", restarting");
+            sync();
+            syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_RESTART, nullptr);
+            say(std::string("funeos-writer: restart: ") + strerror(errno));
+        }
+        if (end == fd::UpdEnd::PowerOff && held(env)) {
+            draw({fd::kUpdComputer, fd::rk_loader_line()});
+            say("funeos-writer: end " + std::to_string((int)end));
+            return 0;
+        }
+    }
     if (end == fd::UpdEnd::PowerOff && held(env))
         draw(computer);
     else if (end != fd::UpdEnd::PowerOff)

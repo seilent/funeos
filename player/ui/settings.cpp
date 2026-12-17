@@ -24,7 +24,8 @@ int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int ms_of(fx t) { return t >> kFxBits; }
 constexpr int kAccentOff = -1;
 
-const char* kPivotNames[] = {"output", "effects", "library", "display", "screens", "power", "connect", "system"};
+const char* kPivotNames[] = {"general", "output", "effects", "library", "display", "screens", "power", "connect",
+                             "system"};
 static_assert(std::size(kPivotNames) == (size_t)SettingsPage::Pivot::Count);
 static_assert((int)SettingsPage::Key::LedCharging - (int)SettingsPage::Key::LedIdle + 1 == kLedSlots);
 static_assert((int)SettingsPage::Key::LedChargingLevel - (int)SettingsPage::Key::LedIdleLevel + 1 == kLedSlots);
@@ -361,10 +362,30 @@ void SettingsPage::clock_step(Key k, int d)
 std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
 {
     std::vector<SRow> out;
-    Pivot pv = Pivot::Output;
+    Pivot pv = Pivot::General;
     auto row = [&](Key k, const char* t, std::string v, bool ro) { out.push_back({pv, k, t, std::move(v), ro}); };
 
     constexpr bool host = board::kHosted;
+    std::tm w = wall_tm(info_.wall);
+    char dt[64];
+    snprintf(dt, sizeof dt, "%04d-%02d-%02d %02d:%02d", w.tm_year + 1900, w.tm_mon + 1, w.tm_mday, w.tm_hour, w.tm_min);
+    if (!host)
+        row(Key::DateTime, "date/time", dt, true);
+    row(Key::ClockFormat, "clock", kClockNames[(int)prefs_.clock], false);
+    row(Key::NavBar, "nav bar", prefs_.nav_bar ? "on" : "off", false);
+    if (editing_ && edit_key_ == Key::NavBar ? original_.nav_bar : prefs_.nav_bar) {
+        row(Key::NavOrder, "nav order", nav_order_shown(prefs_.nav_order), false);
+        row(Key::NavButton, "nav button", nav_button_shown(prefs_.nav_button), false);
+    }
+    row(Key::Gestures, "gestures", prefs_.gestures ? "on" : "off", false);
+    row(Key::KanaKeys, "kana keys", prefs_.kana_keys ? "on" : "off", false);
+    if (board::kSwapKeys)
+        row(Key::SwapKeys, "swap prev/next", prefs_.swap_keys ? "on" : "off", false);
+    if (board::kFourthKey)
+        row(Key::FourthKey, "fourth key", kFourthKeyNames[(int)prefs_.fourth_key], false);
+    if (*board::kInputRemote)
+        row(Key::Remote, "in-line remote", prefs_.remote ? "on" : "off", false);
+    pv = Pivot::Output;
     if (!host)
         row(Key::OutputPriority, "priority", priority_shown(prefs_.output_priority), false);
     row(Key::VolumeStep, "volume step", std::to_string(prefs_.volume_step) + "%", false);
@@ -432,7 +453,6 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
         row(Key::BootLogo, "boot logo", info_.boot_busy ? "converting" : kBootLogoNames[prefs_.boot_logo], false);
     if (board::kScaleRow)
         row(Key::Scale, "scale", scale_text(), true);
-    row(Key::ClockFormat, "clock", kClockNames[(int)prefs_.clock], false);
     row(Key::BatteryPercent, "battery percent", prefs_.battery_percent ? "on" : "off", false);
     row(Key::StatusVolume, "status volume", prefs_.status_volume ? "on" : "off", false);
     pv = Pivot::Screens;
@@ -445,13 +465,6 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
     row(Key::Quickplay, "quickplay", prefs_.quickplay ? "on" : "off", false);
     if (!host)
         row(Key::ArtistPhoto, "artist photo", prefs_.artist_photo ? "on" : "off", false);
-    row(Key::NavBar, "nav bar", prefs_.nav_bar ? "on" : "off", false);
-    if (editing_ && edit_key_ == Key::NavBar ? original_.nav_bar : prefs_.nav_bar) {
-        row(Key::NavOrder, "nav order", nav_order_shown(prefs_.nav_order), false);
-        row(Key::NavButton, "nav button", nav_button_shown(prefs_.nav_button), false);
-    }
-    row(Key::Gestures, "gestures", prefs_.gestures ? "on" : "off", false);
-    row(Key::KanaKeys, "kana keys", prefs_.kana_keys ? "on" : "off", false);
     row(Key::LyricsStyle, "lyrics style", lyrics_style_shown(prefs_.lyrics_style), false);
     if ((editing_ && edit_key_ == Key::LyricsStyle ? original_.lyrics_style : prefs_.lyrics_style) == LyricsStyle::MV) {
         row(Key::NoSynced, "no synced lyrics", no_synced_shown(prefs_.no_synced), false);
@@ -482,12 +495,6 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
         row(Key::OffKeys, "screen off keys", kOffKeyNames[(int)prefs_.off_keys], false);
     if (board::kHasHold)
         row(Key::Hold, "hold", kHoldNames[(int)prefs_.hold], false);
-    if (board::kSwapKeys)
-        row(Key::SwapKeys, "swap prev/next", prefs_.swap_keys ? "on" : "off", false);
-    if (board::kFourthKey)
-        row(Key::FourthKey, "fourth key", kFourthKeyNames[(int)prefs_.fourth_key], false);
-    if (*board::kInputRemote)
-        row(Key::Remote, "in-line remote", prefs_.remote ? "on" : "off", false);
     if (!host)
         row(Key::PowerMenu, "power menu", prefs_.power_menu ? "on" : "off", false);
     if (!host && !(editing_ && edit_key_ == Key::PowerMenu ? original_.power_menu : prefs_.power_menu)) {
@@ -541,11 +548,6 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
         row(Key::CopyLogs, "copy logs", info_.logs_busy == 1 ? "copying" : "", true);
         row(Key::CopyFullLogs, "copy full logs", info_.logs_busy == 2 ? "copying" : "", true);
     }
-    std::tm w = wall_tm(info_.wall);
-    char dt[64];
-    snprintf(dt, sizeof dt, "%04d-%02d-%02d %02d:%02d", w.tm_year + 1900, w.tm_mon + 1, w.tm_mday, w.tm_hour, w.tm_min);
-    if (!host)
-        row(Key::DateTime, "date/time", dt, true);
     if (board::kCompanionCleared && prefs_.bt_radio)
         row(Key::Companion, "phone app", prefs_.companion ? "on" : "off", false);
     if (board::kCompanionCleared && prefs_.companion && prefs_.bt_radio)

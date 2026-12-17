@@ -2244,7 +2244,7 @@ shots() {
     ((!failed)) || { echo "build.sh: a shot failed" >&2; return 1; }
     local f sums=()
     for f in "$out/shots/settings-500.png" \
-        "$out/shots/settings-1200-pivot-"{effects,library,display,screens,power,connect,system}.png; do
+        "$out/shots/settings-1200-pivot-"{output,effects,library,display,screens,power,connect,system}.png; do
         [[ -f $f ]] && sums+=("$(md5sum < "$f")")
     done
     (($(printf '%s\n' "${sums[@]}" | sort -u | grep -c .) == ${#sums[@]})) ||

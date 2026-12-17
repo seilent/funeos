@@ -255,7 +255,7 @@ public:
         ColorScheme,
         Count
     };
-    enum class Pivot : uint8_t { Output, Effects, Library, Display, Screens, Power, Connect, System, Count };
+    enum class Pivot : uint8_t { General, Output, Effects, Library, Display, Screens, Power, Connect, System, Count };
     enum class RowKind : uint8_t { None, Live, Draft, Step };
     struct Values {
         std::vector<std::string> words;

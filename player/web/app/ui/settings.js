@@ -280,9 +280,9 @@ export class Settings {
       scrollbar(host, nav, { beside: -9, step: ROW });
     if (body) {
       scrollbar(host, body, { beside: 0, step: ROW, line: true });
-      if (cur === 'theme')
+      if (group === 'software' && cur === 'theme')
         this.theme(body);
-      else if (cur === 'general')
+      else if (group === 'software' && cur === 'general')
         this.general(body);
       else if (cur === 'eq')
         this.eq(body);

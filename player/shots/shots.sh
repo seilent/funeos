@@ -65,11 +65,11 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     settings:500:about:checking settings:500:about:long settings:500:clock:edit settings:500:clock:tapstep settings:500:type:return
     settings:500:update settings:500:updated settings:500:updated:0 settings:500:updated:0:key settings:500:updated:2 settings:500:updated:3
     settings:500:updatefail:0 settings:500:updatefail:1 settings:500:updatefail:2 settings:500:updatefail:3
-    settings:1200:pivot:effects settings:1200:pivot:library settings:1200:pivot:display settings:1200:pivot:screens settings:1200:pivot:power settings:1200:pivot:system settings:500:focus:eareq eq:500:correction eq:500:correction:top eq:500:headroom eq:500:headroom:dsd eq:500:peak eq:500:peakzero eq:500:peakedit
+    settings:1200:pivot:general settings:1200:pivot:general:navon settings:1200:pivot:output settings:1200:pivot:output:bottom settings:1200:pivot:effects settings:1200:pivot:library settings:1200:pivot:display settings:1200:pivot:screens settings:1200:pivot:power settings:1200:pivot:system settings:500:focus:eareq eq:500:correction eq:500:correction:top eq:500:headroom eq:500:headroom:dsd eq:500:peak eq:500:peakzero eq:500:peakedit
     bteq:500:stage bteq:500:stage:up bteq:500:stage:down bteq:500:stage:sheet bteq:500:headphones:correction
     settings:1200:pivot:screens:bottom:lyricsmv settings:1200:pivot:screens:bottom settings:500:editkey:lyricsstyle
     settings:500:editkey:nosynced settings:1200:pivot:screens:bottom:lyricsmv:navon
-    settings:150:pivot:effects settings:450:pivot:effects settings:500:autobt playlists:500 playlists:500:1 playlists:500:2 playlists:500:none playlists:500:3 playlists:500:sheet
+    settings:150:pivot:output settings:450:pivot:output settings:500:autobt playlists:500 playlists:500:1 playlists:500:2 playlists:500:none playlists:500:3 playlists:500:sheet
     playlists:500:play artist:2500:1:play
     history:500 history:500:3 history:500:3:play history:500:empty history:500:empty:new history:150:t5 history:500:new history:500:new:play history:500:sheet
     hub:500:empty:artists hub:500:empty:albums hub:500:empty:songs hub:500:empty:genres hub:500:empty:folders queue:500:empty

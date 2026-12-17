@@ -3371,13 +3371,16 @@ look_route() {
                     home_at "$sc-settings-open-$s" end
                     tap 300 "$(row settings)"
                     shot "$sc-settings-open-$s" settings
+                    swipe 560 700 160 700 12 35
+                    shot "$sc-settings-output-$s" settings
+                    case " $st " in *" settings 1 "*) ;; *) say "WALK_STOP $sc-settings-output-$s: want the output pivot, settings 1$(hold_on)"; exit 4 ;; esac
                     if [ $s = 0 ]; then
                         swipe 360 1000 360 500 12 35
                         shot "$sc-settings-flick" settings none - on 3000
                     fi
                     swipe 560 700 160 700 12 35
                     shot "$sc-settings-effects-$s" settings
-                    case " $st " in *" settings 1 "*) ;; *) say "WALK_STOP $sc-settings-effects-$s: want the effects pivot, settings 1$(hold_on)"; exit 4 ;; esac
+                    case " $st " in *" settings 2 "*) ;; *) say "WALK_STOP $sc-settings-effects-$s: want the effects pivot, settings 2$(hold_on)"; exit 4 ;; esac
                     tap 300 420
                     shot "$sc-settings-eq-$s" eq
                     lg=$(logsize)

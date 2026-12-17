@@ -80,7 +80,10 @@ enum GpuClass : int {
 };
 
 constexpr int kClsNpFlat = kGpuClasses, kClsNpMixFlat = kGpuClasses + 1;
-constexpr int kGpuClassesAll = kGpuClasses + (board::kGlUpSpans > 0 ? 2 : 0);
+constexpr int kNpFlatClasses = board::kGlUpSpans > 0 ? 2 : 0;
+constexpr int kClsStyArt = kGpuClasses + kNpFlatClasses, kClsStyMark = kClsStyArt + 1, kClsStyText = kClsStyArt + 2;
+constexpr int kStyleClasses = board::kStyleTail ? 3 : 0;
+constexpr int kGpuClassesAll = kGpuClasses + kNpFlatClasses + kStyleClasses;
 
 using GpuClassMask = uint64_t;
 
@@ -111,7 +114,7 @@ struct GpuKeyDef {
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
 constexpr int kGpuPageBand = 160;
 
-inline constexpr std::array<GpuKeyDef, 76> kGpuIdDefs{{
+inline constexpr std::array<GpuKeyDef, 76> kGpuBaseDefs{{
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsPeek, 1, false, GpuKind::Scratch},     {kClsSub, 1, false, GpuKind::Scratch},
@@ -155,6 +158,22 @@ inline constexpr std::array<GpuKeyDef, 76> kGpuIdDefs{{
     {kClsScreen, 2, false, GpuKind::Painted},   {kClsScreen, 2, false, GpuKind::Painted},
     {kClsStrip1, 1, false, GpuKind::Strip},
 }};
+inline constexpr std::array<GpuKeyDef, 3> kGpuStyleDefs{{
+    {kClsStyArt, 2, false, GpuKind::Master},
+    {kClsStyMark, 1, false, GpuKind::Master},
+    {kClsStyText, 2, false, GpuKind::Painted},
+}};
+constexpr size_t kGpuIdRows = kGpuBaseDefs.size() + (board::kStyleTail ? kGpuStyleDefs.size() : 0);
+
+constexpr std::array<GpuKeyDef, kGpuIdRows> gpu_id_defs()
+{
+    std::array<GpuKeyDef, kGpuIdRows> d{};
+    for (size_t i = 0; i < kGpuIdRows; i++)
+        d[i] = i < kGpuBaseDefs.size() ? kGpuBaseDefs[i] : kGpuStyleDefs[i - kGpuBaseDefs.size()];
+    return d;
+}
+
+inline constexpr std::array<GpuKeyDef, kGpuIdRows> kGpuIdDefs = gpu_id_defs();
 constexpr int kGpuIdKey0 = kGpuLastKey + 1, kGpuKeys = kGpuLastKey + (int)kGpuIdDefs.size();
 
 constexpr GpuKeyDef gpu_key_def(int key)
@@ -316,7 +335,9 @@ constexpr std::array<int, kGpuClassesAll> gpu_class_counts()
 {
     std::array<int, kGpuClassesAll> n{};
     for (int c = 0, i = 0; c < kGpuClassesAll; c++)
-        n[(size_t)c] = c == kClsTileGlow ? board::kGpuCountsTileGlow : board::kGpuCounts[i++];
+        n[(size_t)c] = c >= kClsStyArt     ? board::kGpuCountsStyle[c - kClsStyArt]
+                       : c == kClsTileGlow ? board::kGpuCountsTileGlow
+                                           : board::kGpuCounts[i++];
     return n;
 }
 
@@ -342,8 +363,8 @@ constexpr int gpu_pool_bufs()
 
 constexpr int kGlFdBase = 5, kGlFdPerImage = 0;
 
-static_assert(sizeof board::kGpuCounts / sizeof board::kGpuCounts[0] + 1 == kGpuClassesAll,
-              "a count per pool class, the tile glow's in kGpuCountsTileGlow");
+static_assert(sizeof board::kGpuCounts / sizeof board::kGpuCounts[0] + 1 + kStyleClasses == kGpuClassesAll,
+              "a count per pool class, the tile glow's in kGpuCountsTileGlow and the style tail's in kGpuCountsStyle");
 static_assert(gpu_counts_hold(), "every class holds the buffers of its resident keys");
 
 constexpr int gpu_piece_rows(int cls)

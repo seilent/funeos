@@ -38,6 +38,7 @@
 #include "rowdesc.h"
 #include "size.h"
 #include "steps.h"
+#include "stylesize.h"
 #include "switchwords.h"
 #if FD_WEB_HOOKS
 #include <dirent.h>
@@ -4277,6 +4278,13 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsNpSnap] = {gl::kScreenSlotW, gl::kScreenSlotH};
     s[kClsNpSnap].group = true;
     s[kClsNpStrip] = {gl::kScreenSlotW, kNpStripRows + 2};
+    if constexpr (board::kStyleTail) {
+        static_assert(style::kArtW + 2 <= 1839 && style::kArtH + 2 <= 1839,
+                      "the style atlas class has no side past the widest the A105 binds");
+        s[kClsStyArt] = {style::kArtW + 2, style::kArtH + 2};
+        s[kClsStyMark] = {style::kMarkW + 2, style::kMarkH + 2};
+        s[kClsStyText] = {style::kText2W + 2, style::kText2H + 2};
+    }
     for (int c = 0; c < kGpuClassesAll; c++)
         s[(size_t)c].bufs = counts[c] + (probe && c == kClsScreen ? kGpuProbeBufs : 0);
     gpu_twin_classes(s);

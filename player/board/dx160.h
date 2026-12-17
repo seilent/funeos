@@ -122,6 +122,7 @@ constexpr bool kPressArriveHome = false;
 constexpr int kGpuCounts[] = {17, 3, 3, 2, 2, 11, 6, 9, 4, 2, 6, 2, 6, 2, 2, 2, 4, 4, 2, 2, 2, 2, 2, 2, 0, 1, 1, 1, 1,
                                3, 2, 1, 2, 1, 2};
 constexpr int kGpuCountsTileGlow = 4;
+constexpr int kGpuCountsStyle[] = {0, 0, 0};
 constexpr bool kTilePrewarm = false;
 constexpr bool kHasNav = false;
 constexpr bool kQwerty = true;

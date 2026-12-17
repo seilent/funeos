@@ -13346,7 +13346,9 @@ int Saver::mv_tall(const MvLook& look, const MvLine& l, const Words& w, int32_t 
                 if (pp.ay == 0 || pp.ay == kOne)
                     tr.t = tr.b = 0;
             }
-            int fw = tr.held ? kMvFitW : look.engine && fl->margin ? mv_fit(kPortraitW - 2 * px(fl->margin)) : width,
+            int fw = tr.held || (look.engine && fl->balance) ? kMvFitW
+                     : look.engine && fl->margin             ? mv_fit(kPortraitW - 2 * px(fl->margin))
+                                                             : width,
                 fh = tr.held ? kMvFitH : high;
             int ink = (int)(std::min<int64_t>(std::max<int64_t>(0, w64), row) / 64);
             bool clear = !cand || (ew + tr.l + tr.r <= fw && rows * rp + sub + tr.t + tr.b <= fh);
@@ -14309,7 +14311,9 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     Rect frame = mv_part_frame(look, l.layout, pp, win, wk);
     auto clears = [&](const MvLayout& ly, const MvReach& r, int w0, int h0, bool framed) {
         int rm = look.engine && ly.margin ? px(ly.margin) : m,
-            fw = framed && !frame.empty() ? mv_fit(frame.x1 - frame.x0) : mv_fit(kPortraitW - 2 * rm),
+            fw = framed && !frame.empty()    ? mv_fit(frame.x1 - frame.x0)
+                 : look.engine && ly.balance ? kMvFitW
+                                             : mv_fit(kPortraitW - 2 * rm),
             fh = framed && !frame.empty() ? mv_fit(frame.y1 - frame.y0) : std::min(span, mv_fit(kPortraitH - 2 * rm));
         return r.held ? w0 + r.l + r.r <= kMvFitW && h0 + r.t + r.b <= kMvFitH
                       : w0 + r.l + r.r <= fw && h0 + r.t + r.b <= fh;

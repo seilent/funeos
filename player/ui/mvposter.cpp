@@ -64,12 +64,13 @@ constexpr std::array<MvLayout, 8> poster_layouts()
     rows.flow = true;
     rows.fill = 120;
     MvLayout& big =
-        a[kPosterBig] = poster_cut(MvForm::BigRow, {MvPlace::Edge, 0, kHalf, mv_anchor(kMvLeft, kMvMid)}, fx_int(90));
+        a[kPosterBig] = poster_cut(MvForm::BigRow, {MvPlace::Edge, 0, kHalf, mv_anchor(kMvLeft, kMvMid)}, fx_int(72));
     big.min_size = fx_int(36);
     big.lines = 3;
     big.kana = mv_fr(0.62);
     big.kana_low = mv_fr(0.36);
     big.line_pitch = mv_fr(0.95);
+    big.balance = true;
     big.reveal = 1;
     MvLayout& call = a[kPosterCall] =
         poster_cut(MvForm::Row, {MvPlace::Home, kHalf, kHalf, mv_anchor(kMvMid, kMvMid)}, fx_int(20));

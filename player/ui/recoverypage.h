@@ -39,7 +39,6 @@ public:
         std::vector<std::string> asks;
         std::string value;
         std::vector<std::string> words;
-        std::string yes, keep;
         std::string body, sub;
     };
 

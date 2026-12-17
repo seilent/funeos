@@ -17,7 +17,6 @@
 #include "../lib/util.h"
 #include "../sig/sig.h"
 #include "../sys/backlight.h"
-#include "../ui/switchwords.h"
 #include "../ui/tokens.h"
 
 namespace fd {
@@ -523,7 +522,7 @@ std::vector<RecoveryPage::Row> image_rows(Fonts& f, const FwList& L, const Rescu
         bool ask = m.known || (asking && m.path == asking->path);
         const FwImage& w = ask && !m.known ? *asking : m;
         RecoveryPage::Row r{m.known ? "known" : ask ? "imageyes" : "image", m.title, RecoveryPage::Act::Row, {},
-                            fw_value(m), {}, kYes, kNo};
+                            fw_value(m)};
         if (ask && !k_bad) {
             std::pair<std::string, std::string> b = image_body(f, w, v.k_version, L.record);
             r.asks = {fw_title(w)};
@@ -541,8 +540,7 @@ std::vector<RecoveryPage::Row> image_rows(Fonts& f, const FwList& L, const Rescu
         }
     }
     if (L.update && L.update_ours && !(L.recovery_row && L.recovery.update)) {
-        RecoveryPage::Row r{"updatemove", "update.upt", RecoveryPage::Act::Row, {"move update.upt?"}, "move aside",
-                            {}, kYes, kNo};
+        RecoveryPage::Row r{"updatemove", "update.upt", RecoveryPage::Act::Row, {"move update.upt?"}, "move aside"};
         r.body = "this moves it to the funeos-firmware folder";
         items.push_back(r);
         paths.push_back("");

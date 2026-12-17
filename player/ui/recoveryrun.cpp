@@ -192,7 +192,7 @@ std::vector<std::string> InstallRun::asks() const
 {
     if (card_ != upd_card_word(UpdCard::Ready))
         return {};
-    return {"install from the card"};
+    return {"install from the card?"};
 }
 
 void InstallRun::hold_form()
@@ -201,7 +201,7 @@ void InstallRun::hold_form()
     form_ = Form::Hold;
     page_.menu("waiting for the computer",
                {{"", "computer backup", A::None, {}, "waiting", {"waiting", "100%"}},
-                {"", "skip backup", A::Skip, {"no computer backup"}},
+                {"", "skip backup", A::Skip, {"skip the backup?"}},
                 {"", "power off", A::PowerOff, {}}},
                0);
 }
@@ -216,7 +216,7 @@ void InstallRun::install_form()
         words.push_back(upd_card_word(c));
     page_.menu(io_.slot ? io_.slot() : "",
                {{"", "install fune", A::Install, asks(), card_, words},
-                {"", "boot android", A::Android, {kSwitchAndroid}, {}, {}, {}, {}, kSwitchAndroidA105Body},
+                {"", "boot android", A::Android, {kSwitchAndroid}, {}, {}, kSwitchAndroidA105Body},
                 {"", "reboot to fastboot", A::Fastboot, {}},
                 {"", "power off", A::PowerOff, {}}},
                0);

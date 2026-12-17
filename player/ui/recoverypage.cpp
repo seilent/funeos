@@ -11,6 +11,7 @@
 #include "roles.h"
 #include "rows.h"
 #include "size.h"
+#include "switchwords.h"
 
 namespace fd {
 
@@ -172,8 +173,8 @@ void RecoveryPage::open_ask(int row, int at, int64_t now)
     if (!lines.empty())
         items_.push_back(lines[0]);
     ask_lead_ = (int)items_.size();
-    items_.push_back(rows_[row].yes.empty() ? rows_[row].title : rows_[row].yes);
-    items_.push_back(rows_[row].keep.empty() ? "cancel" : rows_[row].keep);
+    items_.push_back(kYes);
+    items_.push_back(kNo);
     menu_.open(Menu::Dialog, rows_[row].asks[at], items_, now, false, ask_lead_ ? 0 : -1, false, ask_lead_);
     if (ask_lead_) {
         menu_.lead_parts({lines.size() > 1 ? lines[1] : ""}, {rows_[row].sub});

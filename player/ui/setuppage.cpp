@@ -82,9 +82,9 @@ void SetupPage::open_sheet(int64_t now)
 void SetupPage::open_confirm(int64_t now)
 {
     if constexpr (board::kSetupForm == board::SetupForm::Format)
-        open(Over::Confirm, "erase internal storage?", {"erase and format", "cancel"}, 1, 0, now);
+        open(Over::Confirm, "erase internal storage?", {kYes, kNo}, 1, 0, now);
     else
-        open(Over::Confirm, "erase android data?", {"erase and set up", "cancel"}, 1, 0, now);
+        open(Over::Confirm, "erase android data?", {kYes, kNo}, 1, 0, now);
 }
 
 void SetupPage::toast(const std::string& line, const std::string& sub, int64_t now)
@@ -107,7 +107,7 @@ void SetupPage::open_next(int64_t now)
     Over n = next_;
     next_ = Over::None;
     if (n == Over::Android)
-        open(Over::Android, kSwitchAndroid, {"boot android", "cancel"}, 1, 0, now);
+        open(Over::Android, kSwitchAndroid, {kYes, kNo}, 1, 0, now);
     else if (n == Over::Choice)
         choice(now);
     if constexpr (board::kSetupForm == board::SetupForm::Format) {

@@ -47,8 +47,6 @@ struct RescueRow {
     std::array<const char*, 2> asks;
     RecoveryPage::Act act;
     const char* body;
-    const char* yes;
-    const char* keep;
     const char* sub;
 };
 

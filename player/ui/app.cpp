@@ -1011,18 +1011,24 @@ bool App::home_moving(int64_t now) const
     return false;
 }
 
+void App::menu_level()
+{
+    if constexpr (board::kMipPan) {
+        uint8_t* m = mask_of(layer_[1]);
+        prof::Scope pb(prof::MipBuild);
+        mip_build(layer_[1].surface(), m, kScreen, menu_key(m), menu1_);
+        menu1_gen_++;
+        menu_band_ = menu1_.r.y1;
+        menu_level_ok_ = false;
+    }
+}
+
 void App::sprite_menu(const PanForm& f, Sprite& out)
 {
+    menu_level();
     if constexpr (board::kMipPan) {
         Surface s = layer_[1].surface();
         uint8_t* m = mask_of(layer_[1]);
-        {
-            prof::Scope pb(prof::MipBuild);
-            mip_build(s, m, kScreen, menu_key(m), menu1_);
-            menu1_gen_++;
-            menu_band_ = menu1_.r.y1;
-            menu_level_ok_ = false;
-        }
         MipLayer l{mip_view(s, m, kScreen, menu_key(m)), mip_view(menu1_)};
         Projection pr = menu_projection(kOne);
         prof::Scope ps(prof::MipSprite);
@@ -1192,6 +1198,11 @@ uint64_t App::peek_stamp(int64_t now)
     return h ? h : 1;
 }
 
+uint32_t App::front_menu_ver() const
+{
+    return mip_pick(kScreen, menu_projection(kOne), pan_form_.sw) ? menu1_gen_ : layer1_gen_;
+}
+
 uint64_t App::front_sig_rest(int64_t now)
 {
     uint64_t h = qp_.stamp(now, qp_.offset(), false, kPortraitH);
@@ -1199,7 +1210,8 @@ uint64_t App::front_sig_rest(int64_t now)
         return 0;
     Rect rr = home_ring_rect(home_view_px(), false);
     h = qp_terms(h);
-    for (uint64_t v : {(uint64_t)pan_form_.menu, (uint64_t)menu_sprite_gen_, (uint64_t)(int64_t)qp_.focus(),
+    for (uint64_t v : {(uint64_t)pan_form_.menu, (uint64_t)front_menu_ver(), (uint64_t)pan_ring_gen_,
+                       (uint64_t)(int64_t)qp_.focus(),
                        (uint64_t)np_track(), (uint64_t)(int64_t)rr.x0, (uint64_t)(int64_t)rr.y0,
                        (uint64_t)(int64_t)rr.x1, (uint64_t)(int64_t)rr.y1,
                        (uint64_t)(int64_t)alpha256(peek_enter_.at(now))})
@@ -1248,7 +1260,7 @@ bool App::peek_holds(int64_t now)
 
 bool App::menu_holds(int64_t now)
 {
-    return menu_sig_ && !menu_run_.rows && !menu_sprite_.px.empty() && menu_sig(now) == menu_sig_;
+    return menu_sig_ && !menu_run_.rows && menu_sig(now) == menu_sig_;
 }
 
 [[gnu::section(".saverstart.qp_layer_render")]]
@@ -1677,9 +1689,6 @@ void App::menu_slices(int64_t now, bool drawn)
             r.stage = 0;
         Surface ms = layer_[1].surface();
         uint8_t* mm = mask_of(layer_[1]);
-        Projection pr = menu_projection(kOne);
-        Rect sr = projected_bounds(kScreen, pr).intersect(kScreen);
-        int rows = std::max(1, (sr.y1 - sr.y0 + kSpriteBands - 1) / kSpriteBands);
         int64_t t0 = prof::mono_ns();
         int n = 0;
         fonts_.begin_frame(-1);
@@ -1703,32 +1712,14 @@ void App::menu_slices(int64_t now, bool drawn)
         for (; r.stage && sprite_fits(r.ns[r.stage - 1], n); n++) {
             int k = r.stage - 1;
             int64_t a = prof::mono_ns();
-            if (r.stage == 2) {
-                if (level_bands(menu1_, menu_band_, ms, mm, menu_key(mm), &menu0_, false)) {
-                    menu1_gen_++;
-                    r.stage = 3;
-                    r.row = 0;
-                }
-            } else {
-                MipLayer l{mip_view(ms, mm, kScreen, menu_key(mm)), mip_view(menu1_)};
-                int to = r.row + rows;
-                {
-                    prof::Scope ps(prof::MipSprite);
-                    mip_sprite(l, pr, pan_form_.menu, mip_pick(kScreen, pr, pan_form_.sw), mip_sc_, menu_sprite_,
-                               r.row, to);
-                }
-                menu_sprite_gen_++;
-                int h = menu_sprite_.r.y1 - menu_sprite_.r.y0;
-                r.row = std::min(to, h);
-                r.rows = std::max(1, r.row);
-                if (r.row >= h) {
-                    menu_stale_ = false;
-                    menu_level_ok_ = true;
-                    menu_moved_ = 0;
-                    menu_sig_ = menu_owed_ ? 0 : r.sig;
-                    menu_runs_++;
-                    r.stage = r.rows = 0;
-                }
+            if (level_bands(menu1_, menu_band_, ms, mm, menu_key(mm), &menu0_, false)) {
+                menu1_gen_++;
+                menu_stale_ = false;
+                menu_level_ok_ = true;
+                menu_moved_ = 0;
+                menu_sig_ = menu_owed_ ? 0 : r.sig;
+                menu_runs_++;
+                r.stage = r.rows = 0;
             }
             r.ns[k] = prof::mono_ns() - a;
         }
@@ -1740,24 +1731,6 @@ void App::menu_slices(int64_t now, bool drawn)
 }
 
 #ifndef FD_ALSA
-void App::shot_sprite_whole(bool front, int64_t now, Sprite& out)
-{
-    fonts_.begin_frame(-1);
-    if (front) {
-        render_menu_layer(now, 0, -1);
-        sprite_menu(pan_form_, out);
-    } else {
-        menu_scratch();
-        Canvas c = layer_canvas(layer_[1]);
-        c.set_clip(kScreen);
-        qp_ground_ = flat_ground(c, ui_scheme());
-        c.ground(kScreen, qp_ground_);
-        qp_.render(c, now, false, false);
-        sprite_peek(layer_[1].surface(), peek_mask(layer_[1]), pan_form_, out);
-    }
-    fonts_.begin_frame(kGlyphCap);
-}
-
 void App::shot_qp_whole(int64_t now, bool active)
 {
     if constexpr (board::kMipPan) {
@@ -1813,8 +1786,7 @@ void App::ensure_sprites(int64_t now)
         } else {
             int64_t a = prof::mono_ns();
             render_menu_layer(now, 0, now);
-            sprite_menu(pan_form_, menu_sprite_);
-            menu_sprite_gen_++;
+            menu_level();
             menu_sig_ = menu_owed_ ? 0 : menu_sig(now);
             menu_builds_++;
             log_info("funeos: sprite build menu ensure layer1 %.2f ms\n", (prof::mono_ns() - a) / 1e6);
@@ -2370,13 +2342,12 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
             sprite_peek(layer_[1].surface(), peek_mask(layer_[1]), nf ? nf->f : live, sp);
         }
     };
-    auto settled = [&](Sprite& sp) {
+    auto settled = [&](const Named* nf, Sprite& sp) {
         Canvas c(out.surface());
         if (front) {
-            std::swap(sp, menu_sprite_);
+            pan_form_ = nf->project ? live : nf->f;
             render_front(c, end, false);
-            std::swap(sp, menu_sprite_);
-            menu_sprite_gen_++;
+            pan_form_ = live;
         } else {
             std::vector<Rec> recs;
             home_recs(end, recs);
@@ -2389,7 +2360,7 @@ bool App::shot_pan_dump(bool front, int64_t now, const std::string& dir)
     for (int k = 0; ok && k < kForms; k++) {
         Sprite fs;
         end_sprite(&forms[k], fs);
-        settled(fs);
+        settled(&forms[k], fs);
         ok = write_png(d + "/forms/" + forms[k].name + (front ? "/qp-front.png" : "/home.png"), out.surface());
     }
     Sprite sp;
@@ -3610,8 +3581,7 @@ void App::prebuild_menu(int64_t now)
         fonts_.begin_frame(-1);
         render_menu_layer(now, 0, -1);
         fonts_.begin_frame(kGlyphCap);
-        sprite_menu(pan_form_, menu_sprite_);
-        menu_sprite_gen_++;
+        menu_level();
         menu_sig_ = menu_owed_ ? 0 : menu_sig(now);
         menu_builds_++;
         if (qp_front_)
@@ -3759,23 +3729,20 @@ void App::pan_finish(int64_t now)
                                                               : nullptr;
         pan_stale_ = pan_stale_ || qp_.animating(now);
         bool front = qp_front_, rest = false;
-        Rect moved[32];
-        int nmoved = 0;
         if (front && pan_focus_ && menu_moved_ && !pan_stale_ && !pan_end_built_) {
             if (home_moving(now))
                 pan_stale_ = true;
             else
-                rest = (nmoved = menu_focus_levels(now, moved)) > 0;
+                rest = menu_focus_levels(now) > 0;
         }
-        bool keep = !pan_stale_ && (front ? !menu_stale_ && !menu_moved_ && !menu_sprite_.px.empty()
+        bool keep = !pan_stale_ && (front ? !menu_stale_ && !menu_moved_ && menu_view(1)
                                           : !peek_stale_ && !peek_sprite_.px.empty() && qp_.offset() == peek_off_);
-        bool by_move = !why;
         if (!why)
             why = keep                      ? "keep"
                   : pan_stale_              ? "home"
                   : front && menu_stale_    ? "menu"
                   : front && menu_moved_    ? "moved"
-                  : front                   ? "sprite"
+                  : front                   ? "level"
                   : peek_stale_             ? "peek"
                   : peek_sprite_.px.empty() ? "sprite"
                                             : "off";
@@ -3813,28 +3780,11 @@ void App::pan_finish(int64_t now)
             return;
         }
         if (!keep && front) {
-            bool ranged = by_move && rest && !pan_stale_ && !menu_stale_ && menu_moved_ &&
-                          !menu_sprite_.px.empty() && !menu_run_.rows && menu_band_ >= menu1_.r.y1;
             menu_bands(true);
             if (rest) {
                 menu_level_ok_ = true;
                 menu_moved_ = 0;
             }
-            Projection pr = menu_projection(kOne);
-            int lv = mip_pick(kScreen, pr, pan_form_.sw);
-            {
-                prof::Scope ps(prof::MipSprite);
-                if (ranged) {
-                    pan_sprite_rows_ =
-                        mip_sprite_rects(lm_, pr, pan_form_.menu, lv, mip_sc_, menu_sprite_, moved, nmoved);
-                } else {
-                    mip_sprite(lm_, pr, pan_form_.menu, lv, mip_sc_, menu_sprite_);
-                    pan_sprite_rows_ = menu_sprite_.r.y1 - menu_sprite_.r.y0;
-                }
-            }
-            log_info("funeos: pan end sprite rows %d of %d, %s\n", pan_sprite_rows_,
-                     menu_sprite_.r.y1 - menu_sprite_.r.y0, ranged ? "moved" : "whole");
-            menu_sprite_gen_++;
             menu_stale_ = false;
             menu_sig_ = 0;
             menu_run_.stage = menu_run_.rows = 0;
@@ -31587,7 +31537,6 @@ void App::mem_regions(std::vector<MemRegion>& out) const
     level("menu", 1, lm_.l1, layer1_gen_);
     level("qp", 0, lq_.l0, qp_gen_);
     level("qp", 1, lq_.l1, qp_gen_);
-    mem_region(out, "menu_sprite", menu_sprite_.px);
     mem_region(out, "peek_sprite", peek_sprite_.px);
     const ArtKeep<Canvas::T>& keep = qp_.art_keep();
     char ktag[16];
@@ -34641,8 +34590,8 @@ void App::front_build(Frame& f, int64_t at, uint32_t ground, bool hide_focus, bo
             o->a = alpha256(tok::motion_quickplayAlpha);
             o->sample = op_sample(pan_form_.menu);
             o->level = lm;
-            o->version = lm ? menu1_gen_ : layer1_gen_;
-            o->bounds = menu_sprite_.r;
+            o->version = front_menu_ver();
+            o->bounds = projected_bounds(kScreen, menu_projection(kOne)).intersect(kScreen);
         }
     Rect rr = home_ring_rect(home_view_px(), false);
     if (!rr.intersect(kScreen).empty() && lr_.l0.v)
@@ -42359,7 +42308,7 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
     if (m.np_form == NpForm::Front) {
         if (t8)
             qp_.hold_scroll();
-        Rect r = menu_sprite_.r;
+        Rect r = projected_bounds(kScreen, menu_projection(kOne)).intersect(kScreen);
         m.np_peek_r = {std::max({r.x0, m.np_pane.x1, m.np_src.x1}), r.y0, r.x1, r.y1};
         if (m.np_src.x1 > m.np_pane.x1) {
             Rect band{m.np_pane.x1, 0, m.np_src.x1, kPortraitH};

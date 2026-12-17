@@ -844,7 +844,6 @@ public:
     Surface move_layer(bool arrive) { return move_buf(arrive ? mv_.arrive : mv_.leave).surface(); }
     const uint8_t* move_mask(bool arrive);
     bool move_arrived() const { return mv_.arrive_ok; }
-    const Sprite& menu_sprite() const { return menu_sprite_; }
     void shot_prebuild(bool on) { prebuild_on_ = on; }
     void shot_menu_changed() { menu_stale_ = pan_stale_ = full_ = staled("shot"); }
     void shot_home_scroll(pos64 p)
@@ -1465,11 +1464,8 @@ public:
     }
     bool shot_pan_layers(bool front, int64_t now) { return pan_layers(front, now); }
     bool shot_menu_levels_ok() const { return menu_level_ok_; }
-    int shot_pan_sprite_rows() const { return pan_sprite_rows_; }
     void shot_menu_run_rows(int rows) { menu_run_.rows = rows; }
     void shot_menu_band(int band) { menu_band_ = band; }
-    void shot_menu_sprite_drop() { menu_sprite_.px.clear(); }
-    void shot_sprite_whole(bool front, int64_t now, Sprite& out);
     void shot_qp_whole(int64_t now, bool active);
     void shot_pan_frame(int64_t now, fx t, const Surface& dst) { pan_frame(now, t, dst); }
     const FrameSources& shot_frame_sources() const { return home_src_; }
@@ -1993,7 +1989,6 @@ public:
         int64_t at = -1, last = -1;
     };
     const T5Probe& t5_probe() const { return t5_probe_; }
-    bool menu_sprite_ready() const { return !menu_stale_ && !menu_moved_; }
     bool pan_ending(int64_t now) const
     {
         return board::kMipPan && pan_moving_ && pan_built_ && pan_now(now) >= pan_.end();
@@ -3923,6 +3918,7 @@ private:
     void front_ops(Frame& f);
     void front_build(Frame& f, int64_t at, uint32_t ground, bool hide_focus, bool presses, bool screen);
     uint64_t front_sig_rest(int64_t now);
+    uint32_t front_menu_ver() const;
     uint64_t front_sig(int64_t now);
     bool front_pressed(int64_t now) const;
     bool front_screen() const;
@@ -4220,6 +4216,7 @@ private:
     void qp_layer_render(int64_t now, bool active, pos64 off, bool presses, Rect band);
     bool preload_quiet(int64_t now) const;
     void pan_finish(int64_t now);
+    void menu_level();
     void sprite_menu(const PanForm& f, Sprite& out);
     void sprite_peek(const Surface& s, const uint8_t* m, const PanForm& f, Sprite& out);
     const uint8_t* peek_mask(LayerBuf& b);
@@ -4646,8 +4643,6 @@ private:
     std::vector<QpRec> qpb_recs_;
     uint32_t qpb_layout_ = 0;
     bool qpb_owed_ = true;
-    uint32_t menu_sprite_gen_ = 0;
-    int pan_sprite_rows_ = 0;
     struct FrontShown {
         uint64_t sig = 0;
         bool seen = false;
@@ -6158,7 +6153,7 @@ private:
     Tween pan_, peek_enter_;
     int64_t knob_at_ = -1;
     int peek_drawn_ = -1, ring_drawn_ = -1;
-    Sprite peek_sprite_, menu_sprite_, peek_side_;
+    Sprite peek_sprite_, peek_side_;
     HomeSrc home_src_;
     QpWin qp_win_;
     mutable std::vector<uint32_t> qp_vers_;

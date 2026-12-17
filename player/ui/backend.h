@@ -129,7 +129,6 @@ public:
     static constexpr bool pane_held(int, uint32_t, uint32_t) { return true; }
     static constexpr bool page_twin(int) { return false; }
     static constexpr bool rest_warm() { return false; }
-    static constexpr bool front_ahead() { return false; }
     static constexpr bool spans() { return false; }
     static constexpr int painted_key(uint16_t) { return 0; }
     static constexpr void master_warm(const FrameSources&, uint16_t, uint32_t, int64_t&, bool = false) {}

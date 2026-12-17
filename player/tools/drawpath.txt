@@ -32,7 +32,7 @@ ratchet|direct|ui/app.cpp|App::draw_page|2
 ratchet|direct|ui/app.cpp|App::draw_saver|1
 ratchet|direct|ui/app.cpp|App::np_show|1
 ratchet|direct|ui/app.cpp|App::rest_sync|1
-ratchet|gl|ui/app.cpp|*|545
+ratchet|gl|ui/app.cpp|*|543
 ratchet|gl|ui/app.h|*|44
 ratchet|gl|ui/glroles.h|*|49
 ratchet|gl|ui/nowplaying.h|*|3

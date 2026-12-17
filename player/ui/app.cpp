@@ -3934,22 +3934,21 @@ void App::draw_pan(int64_t now, Presenter& p)
     pan_prep(pt, t);
     Frame& f = backend_.next();
     pan_ops(f, pt, t);
-    if (backend_.front_ahead()) {
-        qp_.presses_shown(now);
-        tile_glow_tick(now);
-    }
+    qp_.presses_shown(now);
+    tile_glow_tick(now);
 #ifdef FD_GL
     pan_glow_ops(f);
     gpu_pan_masters(f);
-    struct Prep : HomeHooks {
+    struct Prep : FrameHooks {
+        App& a;
         int64_t pt;
         fx t;
-        Prep(App& app, int64_t at, fx v) : HomeHooks(app), pt(at), t(v) {}
+        Prep(App& app, int64_t at, fx v) : a(app), pt(at), t(v) {}
         int gpu(Presenter& pr) override { return a.gpu_pan_prep(pt, t, pr); }
         void posted(uint32_t) override { a.gpu_pan_bands(); }
     } prep(*this, pt, t);
 #else
-    HomeHooks prep(*this);
+    FrameHooks prep;
 #endif
     fd::Shown sh = show(f, home_src_, p, now, prep);
     bool held = sh == fd::Shown::Held;
@@ -13811,7 +13810,7 @@ Painted App::ToastSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int o
 void App::saver_show(Frame& f, Presenter& p, int64_t now)
 {
     toast_drawn_ = toast_.visible(now);
-    HomeHooks h(*this);
+    FrameHooks h;
     ShowOpts o;
     o.probe = saver_shows_;
     o.sole = true;
@@ -32754,11 +32753,8 @@ Rect App::draw_home(int64_t now, Presenter& p)
                   : tiles_.gen() != front_drawn_.tiles      ? "cache"
                                                             : nullptr;
         front_cause_ = why;
-        if (backend_.front_ahead()) {
-            qp_.look_ahead(now, true, false);
-            qp_.presses_shown(now);
-            tile_glow_tick(now);
-        }
+        front_marks(now);
+        tile_glow_tick(now);
         front_ops(f, part ? qp_.press_damage() : Rect{});
         tail_ops(f, now);
         struct Front : HomeHooks {
@@ -32853,7 +32849,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
     o.commit = true;
     retry_ = watermark_owed_ = false;
     ring_drawn_ = ra;
-    HomeHooks prep(*this);
+    FrameHooks prep;
     fd::Shown sh = show(f, home_src_, p, now, prep, o);
     if (sh == fd::Shown::None || sh == fd::Shown::Held)
         return {};
@@ -45655,7 +45651,7 @@ void App::over_show(Presenter& p, int64_t now, Rect clip)
     uint16_t pid = 0;
 #ifdef FD_GL
     OverHooks lowers(*this);
-    HomeHooks home(*this);
+    FrameHooks home;
     bool gpu = over_lowers();
     FrameHooks& h = gpu ? static_cast<FrameHooks&>(lowers) : home;
     if (gpu) {
@@ -45667,7 +45663,7 @@ void App::over_show(Presenter& p, int64_t now, Rect clip)
         over_bind(over_fr_);
     }
 #else
-    HomeHooks h(*this);
+    FrameHooks h;
 #endif
     fd::Shown shown = show(over_fr_, over_src_, p, now, h, o);
     over_shown_ver_ = over_ver_;

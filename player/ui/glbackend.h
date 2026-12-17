@@ -652,7 +652,6 @@ public:
     bool pane_held(int key, uint32_t layer, uint32_t version) const { return held(key, layer, version); }
     bool page_twin(int page) const { return twins_ && twins_->page_twin(page); }
     static constexpr bool rest_warm() { return true; }
-    static constexpr bool front_ahead() { return true; }
     void paint_ahead(const FrameSources& src, const uint16_t* layers, int n, int64_t& budget, int64_t allowance = -1);
     int64_t paint_unspent(const FrameSources& src, const uint16_t* layers, int n);
     AheadMark ahead_mark() const { return {ahead_used_, stats().upload}; }

@@ -4003,15 +4003,17 @@ private:
         int refused(const Op& o) const override;
         bool unready(const Op& o) const override;
     };
-    struct MoveHooks : HomeHooks {
-        using HomeHooks::HomeHooks;
+    struct MoveHooks : FrameHooks {
+        App& a;
+        explicit MoveHooks(App& app) : a(app) {}
         void bind(const Frame& f, Presenter& p) override { a.gpu_move_bind(f, p); }
         int warm(uint16_t* ids, int cap) override;
         int land(uint16_t* keys, int cap) override;
         void after(Presenter& p, int64_t& budget) override;
     };
-    struct OverHooks : HomeHooks {
-        using HomeHooks::HomeHooks;
+    struct OverHooks : FrameHooks {
+        App& a;
+        explicit OverHooks(App& app) : a(app) {}
         void bind(const Frame& f, Presenter&) override { a.over_bind(f); }
         void after(Presenter&, int64_t& budget) override { a.over_put(budget); }
     };
@@ -4185,7 +4187,9 @@ private:
     static constexpr Painted panel_content(uint16_t, uint32_t, Canvas&, int, int, int) { return Painted::Gone; }
     static constexpr bool qp_art_latch() { return false; }
     static constexpr void qp_l0_arm(bool, int64_t) {}
-    using MoveHooks = HomeHooks;
+    struct MoveHooks : FrameHooks {
+        explicit MoveHooks(App&) {}
+    };
 #endif
     void pan_levels();
     void menu1_touch(const Rect* rs, int n);

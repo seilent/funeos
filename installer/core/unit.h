@@ -42,7 +42,7 @@ namespace m500_guess {
 constexpr uint16_t kFastbootPids[] = {0xd00d};
 constexpr uint16_t kAdbPids[] = {0x4e11};
 constexpr uint16_t kInitPid = 0xd002, kInitBcd = 0x206;
-constexpr const char* kDownloadMax = "0x10000000";
+constexpr const char* kDownloadMax = "804481024";
 constexpr const char* kBrand = "HiBy";
 constexpr const char* kDevice = "M500_MIKU";
 constexpr const char* kFwProp = "ro.build.display.id";

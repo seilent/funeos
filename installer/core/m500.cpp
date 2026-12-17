@@ -409,7 +409,7 @@ bool Flow::m5_bind(const Seen& s, Step& w)
     return true;
 }
 
-bool Flow::m5_mode(const Seen& s, Step& w)
+bool Flow::m5_mode(Step& w)
 {
     std::string open = j_.flow_open() ? j_.flow() : "", last = j_.flow(), line = j_.get("release");
     bool wrote = journal_broken(j_) || (!open.empty() && j_.has("write"));
@@ -434,7 +434,7 @@ bool Flow::m5_mode(const Seen& s, Step& w)
         kind_ = last;
         return true;
     }
-    std::string mode = s.kind == UnitKind::M500Init && m5_.fune ? "m500-update" : "m500-install";
+    std::string mode = "m500-install";
     std::string want = m5_.rel.sha_hex + " " + m5_.rel.version + " " + std::to_string(m5_.rel.seq);
     if (open == mode && line == want) {
         kind_ = open;
@@ -679,10 +679,6 @@ Flow::Step Flow::m5_fastboot(const Seen& s)
     if (!m5_fb_ours(fb, s, w)) {
         fb.close();
         return w;
-    }
-    if (kind_ == "m500-update") {
-        fb.close();
-        return told(Outcome::Stopped, "in_loader", fill(kM500InLoader, {rerun_word()}), state_name());
     }
     FbReply u = fb.getvar("unlocked");
     if (!u.ok())

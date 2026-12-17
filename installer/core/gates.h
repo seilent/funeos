@@ -295,7 +295,6 @@ extern const char* const kM500FwUnknown;
 extern const char* const kM500FwNone;
 extern const char* const kM500Slot;
 extern const char* const kM500SlotMoved;
-extern const char* const kM500InLoader;
 extern const char* const kM500TooBig;
 extern const char* const kM500Writing;
 extern const char* const kM500Erasing;

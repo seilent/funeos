@@ -49,7 +49,7 @@ Page m500_page(const Journal& j, const std::string& want)
         return Page::Restoring;
     if (copying(j))
         return Page::Files;
-    return j.has("to_fastboot") || j.flow() == "m500-update" ? Page::Writing : Page::Checks;
+    return j.has("to_fastboot") ? Page::Writing : Page::Checks;
 }
 
 }

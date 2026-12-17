@@ -516,7 +516,6 @@ const char* const kM500FwNone = "This player's HiBy firmware version is not on r
 const char* const kM500Slot = "The player is not ready for funeOS. Restart the player, then run the installer again.";
 const char* const kM500SlotMoved = "funeOS was partly written, and the player is no longer ready for it. {0}, then "
                                    "install again, and keep the report.";
-const char* const kM500InLoader = "The player is in its bootloader. Restart it into funeOS, then {0}.";
 const char* const kM500TooBig = "This release does not fit the player. Keep the report.";
 const char* const kM500Writing = "Writing funeOS to the player: step {0} of {1}. Keep the cable in.";
 const char* const kM500Erasing = "Erasing the player's internal storage. Keep the cable in.";

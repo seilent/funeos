@@ -533,7 +533,7 @@ private:
     bool m5_ours(Adb& a, const Seen& s, Step& w);
     bool m5_fb_ours(Fastboot& fb, const Seen& s, Step& w);
     bool m5_bind(const Seen& s, Step& w);
-    bool m5_mode(const Seen& s, Step& w);
+    bool m5_mode(Step& w);
     bool m5_asks(Adb* a, bool android, Step& w);
     bool m5_battery(Adb* a, bool android, Step& w);
     bool m5_restore_asks(Step& w);

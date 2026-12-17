@@ -1,0 +1,283 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+t=$r/tmp/funeos
+card=${FUNEOS_LIBRARY_ROOT:-$r/mnt/sd_0}
+chost=${FUNEOS_CARD_HOST:-4784000.sdhci}
+ud=${FUNEOS_UD:-$r/mnt/ud}
+data=${FUNEOS_DATA_DIR:-$ud/funeos}
+misc=${FUNEOS_MISC_NODE:-$r/dev/block/by-name/misc}
+flasher=${FUNEOS_M500_FLASH:-$r/usr/libexec/funeos-m500-flash}
+datafw=$r/usr/libexec/funeos-datafw
+do_reboot=${FUNEOS_REBOOT:-reboot -f}
+do_poweroff=${FUNEOS_POWEROFF:-poweroff -f}
+hold_s=${FUNEOS_HOLD_S:-600}
+export PATH=$r/sbin:$r/usr/sbin:$r/bin:$r/usr/bin:$PATH
+. "$r/usr/libexec/funeos-bounded.sh"
+watcher=
+failed=
+bound=0
+
+say() {
+    echo "funeos-m500-rec: $*" 2> /dev/null >> "$r/dev/kmsg"
+    echo "funeos-m500-rec: $*" >&2
+}
+
+state() {
+    echo "$*" > "$t/funeos-rescue.card.new" && mv "$t/funeos-rescue.card.new" "$t/funeos-rescue.card"
+}
+
+mounted() {
+    grep -q " $1 " "$r/proc/mounts" 2> /dev/null
+}
+
+clear_misc() {
+    if [ ! -e "$misc" ]; then
+        say "no $misc, misc not cleared"
+        return 0
+    fi
+    if e=$(dd if="$r/dev/zero" of="$misc" bs=32 count=1 conv=notrunc 2>&1); then
+        sync
+        say "misc $misc bytes 0 to 31 cleared"
+    else
+        say "misc $misc not cleared: $(echo "$e" | sed -n '$p')"
+    fi
+    return 0
+}
+
+card_disk() {
+    for b in "$r"/sys/block/mmcblk*; do
+        b=${b##*/}
+        case $b in *boot* | *rpmb) continue ;; esac
+        case $(readlink "$r/sys/block/$b" 2> /dev/null) in
+            */"$chost"/*)
+                echo "$b"
+                return 0
+                ;;
+        esac
+    done
+    return 1
+}
+
+card_layout() {
+    : > "$t/layout.log"
+    bounded_run 10 say "$t/layout.log" true "$r/usr/bin/funeos-fatck" --layout "$r/dev/$1" || return 1
+    read -r lfs lnode x < "$t/layout.log"
+}
+
+mount_card() {
+    disk=$(card_disk) || {
+        state "none no card"
+        return 1
+    }
+    [ -b "$r/dev/$disk" ] || return 2
+    mounted "$card" && return 0
+    if ! card_layout "$disk"; then
+        case $(sed -n '$p' "$t/layout.log") in *"partition table not listed"*) return 2 ;; esac
+        state "none card not read"
+        say "card $disk layout not read: $(sed -n '$p' "$t/layout.log")"
+        return 1
+    fi
+    case $lfs in
+        fat12 | fat16 | fat32) ty=vfat ;;
+        exfat) ty=exfat ;;
+        *)
+            state "none no fat or exfat volume on the card"
+            say "card $disk has no fat or exfat volume"
+            return 1
+            ;;
+    esac
+    case $lnode in
+        "$disk" | "$disk"p[1-9] | "$disk"p[1-9][0-9]) ;;
+        *)
+            state "none card not read"
+            say "card $disk layout names node $lnode"
+            return 1
+            ;;
+    esac
+    [ -b "$r/dev/$lnode" ] || return 2
+    mkdir -p "$card"
+    if bounded_run 10 say "$t/mount.log" true mount -t "$ty" -o nodev,nosuid,noexec,noatime "$r/dev/$lnode" "$card"; then
+        state rw
+        return 0
+    fi
+    if bounded_run 10 say "$t/mount.log" true mount -t "$ty" -o ro,nodev,nosuid,noexec,noatime "$r/dev/$lnode" "$card"; then
+        state "ro card mounted read only"
+        return 0
+    fi
+    state "none card not read"
+    say "card $lnode not mounted: $(sed -n '$p' "$t/mount.log" 2> /dev/null)"
+    return 1
+}
+
+unmount_card() {
+    mounted "$card" || return 0
+    sync
+    umount "$card" || say "$card not unmounted"
+    return 0
+}
+
+watch_card() {
+    while :; do
+        sleep 2
+        n=$(card_disk)
+        if [ -n "$n" ]; then
+            if ! mounted "$card" && [ "$n" != "$failed" ]; then
+                mount_card
+                [ $? = 1 ] && failed=$n
+            fi
+        elif mounted "$card"; then
+            unmount_card
+            state "none no card"
+        elif [ -n "$failed" ]; then
+            failed=
+            state "none no card"
+        fi
+    done
+}
+
+stop_watch() {
+    [ -n "$watcher" ] && kill "$watcher" 2> /dev/null
+    watcher=
+    return 0
+}
+
+flash_live() {
+    read -r p b 2> /dev/null < "$ud/funeos/update/flash.lock/pid" || return 1
+    [ "$b" = "$(cat "$r/proc/sys/kernel/random/boot_id" 2> /dev/null)" ] && kill -0 "$p" 2> /dev/null
+}
+
+down() {
+    stop_watch
+    while flash_live; do
+        sleep 1
+    done
+    unmount_card
+    data_off
+    sync
+    say "$1"
+    if [ "$1" = reboot ]; then
+        $do_reboot
+    else
+        $do_poweroff
+    fi
+    while :; do
+        sleep 60
+    done
+}
+
+data_on() {
+    [ "$data" != "$r/data/funeos" ] && [ -d "$data" ] || return 0
+    mounted "$r/data" && return 0
+    if mkdir -p "$r/data" && mount --bind "${data%/*}" "$r/data"; then
+        bound=1
+        return 0
+    fi
+    say "${data%/*} not bound at $r/data"
+    return 1
+}
+
+data_off() {
+    [ $bound = 1 ] || return 0
+    umount "$r/data" || say "$r/data not unmounted"
+    bound=0
+    return 0
+}
+
+copy_logs() {
+    case ${1:-} in
+        '' | full) ;;
+        *)
+            echo "logs takes full or nothing"
+            return 1
+            ;;
+    esac
+    case $(sed -n 1p "$t/funeos-rescue.card" 2> /dev/null) in
+        rw*) ;;
+        *)
+            echo "card $card not mounted rw"
+            return 1
+            ;;
+    esac
+    [ -x "$datafw" ] || {
+        echo "logs not copied: no funeos-datafw in this recovery"
+        return 1
+    }
+    FUNEOS_ROOT=$r "$datafw" logs "$card/funeos-logs" ${1:+"$1"}
+    return $?
+}
+
+install_image() {
+    f=$card/$1
+    [ -f "$f" ] || {
+        echo "$1 not on the card"
+        return 1
+    }
+    [ -x "$flasher" ] || {
+        echo "$1 not installed: no installer in this recovery"
+        return 1
+    }
+    mounted "$ud" || {
+        echo "$1 not installed: storage not mounted"
+        return 1
+    }
+    [ -x "$datafw" ] && FUNEOS_ROOT=$r "$datafw" battery || {
+        echo "$1 not installed: battery"
+        return 1
+    }
+    "$flasher" install "$f"
+    return $?
+}
+
+hold() {
+    lm=
+    copy_logs > "$t/hold.log" 2>&1 && lm="logs in funeos-logs on the card"
+    bounded_run 5 say "$t/fbmsg.log" true "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" \
+        "recovery menu does not start" "funeos-rescue exit $1" ${lm:+"$lm"} "power off in $((hold_s / 60)) min"
+    sleep "$hold_s"
+    down poweroff
+}
+
+run() {
+    why=${1:-nostart}
+    mkdir -p "$r/tmp"
+    mounted "$r/tmp" || mount -t tmpfs tmpfs "$r/tmp"
+    mkdir -p "$t" && chmod 755 "$t"
+    [ "$why" = key ] && clear_misc
+    data_on
+    mount_card
+    watch_card < /dev/null > /dev/null 2>&1 &
+    watcher=$!
+    i=0
+    while [ $i -lt 3 ]; do
+        FUNEOS_RUN_DIR=$t FUNEOS_FONTS=$r/usr/share/funeos/fonts FUNEOS_LIBRARY_ROOT=$card FUNEOS_DATA_DIR=$data \
+            FUNEOS_DATA_MOUNT=$ud "$r/usr/bin/funeos-rescue" --rescue "$why" < /dev/null >> "$t/funeos.log" 2>&1
+        rc=$?
+        case $rc in
+            0)
+                stop_watch
+                unmount_card
+                data_off
+                return 0
+                ;;
+            11) down reboot ;;
+            12) down poweroff ;;
+            14) continue ;;
+            10 | 13 | 15) say "funeos-rescue exit $rc has no m500 row" ;;
+        esac
+        i=$((i + 1))
+        say "funeos-rescue exit $rc, $i of 3"
+    done
+    say "3 exits, held $hold_s s"
+    hold "$rc"
+}
+
+case ${1:-} in
+    run) run "${2:-}" ;;
+    logs) copy_logs "${2:-}" ;;
+    install) install_image "${2:-m500.upt}" ;;
+    *)
+        echo "usage: funeos-m500-rec run nostart|crash|key | logs [full] | install FILE" >&2
+        exit 2
+        ;;
+esac

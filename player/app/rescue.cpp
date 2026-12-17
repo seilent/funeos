@@ -43,11 +43,15 @@ bool exists(const std::string& p)
     return lstat(p.c_str(), &st) == 0;
 }
 
-bool card_in(const std::string& root)
+bool card_in(const RescueEnv& e)
 {
+    if (rescue_board() == kRescueM500) {
+        std::string s = read_card(e).state;
+        return s == "rw" || s == "ro";
+    }
     const char* present = board::kernel().card_present;
-    return (!*present || trim(read_small(root + present)) == "Y") && exists(root + "/sys/block/mmcblk0") &&
-           exists(root + "/dev/mmcblk0");
+    return (!*present || trim(read_small(e.root + present)) == "Y") && exists(e.root + "/sys/block/mmcblk0") &&
+           exists(e.root + "/dev/mmcblk0");
 }
 
 bool real_dir(const std::string& p)
@@ -200,14 +204,21 @@ bool slot_live(const std::string& data, const std::string& was)
 
 std::string rescue_line(const RescueArgs& a)
 {
+    bool safe = rescue_board() != kRescueM500;
     if (a.entry == "crash")
-        return a.why.empty() ? "crashed 3 times. try safe mode" : "crashed 3 times, " + a.why;
+        return !a.why.empty() ? "crashed 3 times, " + a.why
+               : safe         ? "crashed 3 times. try safe mode"
+                              : "crashed 3 times";
     if (a.entry == "memory")
-        return a.why.empty() ? "out of memory 3 times. try safe mode" : "memory limit 3 times, " + a.why;
+        return !a.why.empty() ? "memory limit 3 times, " + a.why
+               : safe         ? "out of memory 3 times. try safe mode"
+                              : "out of memory 3 times";
     if (a.entry == "journal")
         return kDataRepair;
     if (a.entry == "data" || a.entry == "package")
         return a.why;
+    if (a.entry == "nostart")
+        return "fune did not start";
     if (a.entry == "recovery")
         return "the install did not start";
     return "";
@@ -350,6 +361,9 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
             line = title + (id == "flash" ? " not installed" : " not kept as known good");
             sub = busy ? "try again in a minute" : l;
         }
+    } else if (id == "install") {
+        line = std::string(board::kName) + ".upt not installed";
+        sub = busy ? "try again in a minute" : l;
     } else if (id == "builtin") {
         line = "could not switch to the built in player";
         sub = l;
@@ -721,7 +735,7 @@ void Rescue::open(int64_t now)
     marks_.start(env_.run, "", "");
     marks_.heartbeat(now);
     beat_at_ = input_at_ = poll_at_ = now;
-    card_was_ = card_in(env_.root);
+    card_was_ = card_in(env_);
     refresh();
     bool adopted = run_.adopt(now);
     if (args_.quiet && (adopted || args_.ums || !hand_)) {
@@ -758,6 +772,7 @@ void Rescue::refresh()
     view_.kept_two = data_.kept_two;
     view_.start = data_.start;
     view_.player = !args_.player.empty() && view_.data && exists(env_.data + "/player");
+    view_.image = regular(env_.card + "/" + board::kName + ".upt");
     bool marker = first_one(path("/etc/funeos/testkey"));
     view_.usb_on = usb_debug_value(read_small(env_.data + "/settings.ini"), marker) == "on";
     backups_ = view_.card ? list_backups(env_.card, board::kName) : std::vector<std::string>{};
@@ -899,7 +914,7 @@ void Rescue::working(int64_t now)
     const RescueRow* r = rescue_row(verb_id_.c_str());
     bool card = verb_id_ == "restoretar" || verb_id_ == "plinstall" ||
                 (verb_id_ == "plback" && !board::kPlayerKeepData) ||
-                (r && r->helper && strcmp(r->helper, kCardfw) == 0);
+                (r && r->helper && (strcmp(r->helper, kCardfw) == 0 || strcmp(r->helper, kM500Rec) == 0));
     std::string line = verb_id_ == "plbattery" ? "working"
                      : !run_.writing()         ? "reading the card"
                      : "working " + std::to_string(s) + " s" + (card ? ". keep the card in" : "");
@@ -1375,6 +1390,10 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
     case Job::None: {
         std::string id = verb_id_, line, sub, title = title_;
         refresh();
+        if (id == "install" && d.known && d.rc == 0) {
+            exit_ = kRescueReboot;
+            return;
+        }
         bool home = d.rc == 0 && (id == "restoretar" || id == "keepold" || id == "resetdevice" || id == "resetuser" ||
                                   id == "factory" || id == "builtin");
         if (id == "set") {
@@ -1653,12 +1672,22 @@ void Rescue::tick(int64_t now)
         done_verb(d, now);
     if (now - poll_at_ >= kCardPollMs) {
         poll_at_ = now;
-        bool here = card_in(env_.root);
+        bool here = card_in(env_);
         if (here && !card_was_)
             card_new_ = true;
         if (!here)
             card_new_ = false;
         card_was_ = here;
+        if (rescue_board() == kRescueM500 && !run_.live() && job_ == Job::None && !asking_ && !page_.confirming() &&
+            !page_.list_open()) {
+            RescueCard c = read_card(env_);
+            if (c.state != card_.state || c.why != card_.why) {
+                const auto& rows = page_.rows();
+                std::string id = page_.focus() < (int)rows.size() ? rows[(size_t)page_.focus()].id : "start";
+                refresh();
+                show(at_, row_index(at_, id));
+            }
+        }
     }
     if (card_new_ && !run_.live() && job_ == Job::None && !done())
         exit_ = kRescueCard;

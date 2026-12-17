@@ -269,7 +269,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         return 1;
     RecoveryPage page(fonts);
     RescueView v;
-    v.card = v.card_rw = v.data = true;
+    v.card = v.card_rw = v.data = v.image = true;
     v.backups = 2;
     v.k = RescueK::Flash;
     for (const SetSpec& sp : rescueset_specs())
@@ -617,5 +617,6 @@ int main(int argc, char** argv)
     re.run = env("FUNEOS_RUN_DIR", "/tmp/funeos");
     re.data = env("FUNEOS_DATA_DIR", "/data/funeos");
     re.card = env("FUNEOS_LIBRARY_ROOT", board::kMount);
+    re.data_mount = env("FUNEOS_DATA_MOUNT", rescue_board() == kRescueM500 ? kM500Data : re.data_mount);
     return loop(fonts, re, a);
 }

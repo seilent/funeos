@@ -24,13 +24,17 @@ enum class RescueShow : uint8_t {
     RestoreK,
     Stock,
     Player,
+    Image,
+    CardRw,
 };
 
-constexpr uint8_t kRescueV1 = 1, kRescueR1 = 2, kRescueA105 = 4, kRescueVR = kRescueV1 | kRescueR1;
+constexpr uint8_t kRescueV1 = 1, kRescueR1 = 2, kRescueA105 = 4, kRescueM500 = 8, kRescueVR = kRescueV1 | kRescueR1;
 constexpr const char* kCardfw = "/usr/libexec/funeos-cardfw";
 constexpr const char* kDatafw = "/usr/libexec/funeos-datafw";
 constexpr const char* kFwsig = "/usr/bin/funeos-fwsig";
 constexpr const char* kPlslot = "/usr/bin/funeos-plslot";
+constexpr const char* kM500Rec = "/usr/libexec/funeos-m500-rec";
+constexpr const char* kM500Data = "/mnt/ud";
 
 struct RescueRow {
     const char* id;
@@ -55,7 +59,7 @@ enum class RescueK : uint8_t { None, Flash, Restore, Stock };
 struct RescueView {
     bool start = true;
     bool card = false, card_rw = false;
-    bool data = false, kept_two = false, usb_on = false, player = false;
+    bool data = false, kept_two = false, usb_on = false, player = false, image = false;
     int backups = 0;
     RescueK k = RescueK::None;
     bool stock_old = false;

@@ -25,3 +25,4 @@ rm all player/app/main.cpp
 /usr/libexec/funeos-adb kAdbScript=/usr/libexec/funeos-adb player/board/a30.h
 /usr/libexec/funeos-svc - player/svc/builtin.h
 /usr/bin/funeos-con - player/con/trust.h
+/usr/libexec/funeos-m500-rec - player/ui/rescuerows.h

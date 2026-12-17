@@ -1,0 +1,34 @@
+set -eu
+: "${FONTS:?FONTS is the dir holding the player faces}"
+: "${OUT:?OUT is the dir the list and the recmark file go to}"
+: "${RECMARK:=0}"
+repo=$(cd "$(dirname "$0")/../../.." && pwd)
+b=m500
+die() {
+    echo "extra.sh: $*" >&2
+    exit 1
+}
+. "$repo/build/lib/identity.sh"
+po=$repo/player/out/m500
+mkdir -p "$OUT"
+: > "$OUT/recmark"
+{
+    echo "755:usr/bin/funeos-rescue=$po/a64/funeos-rescue"
+    echo "755:usr/bin/funeos-flock=$po/a64/funeos-flock"
+    echo "755:usr/bin/funeos-fbmsg=$po/a64/funeos-fbmsg"
+    echo "755:usr/bin/funeos-fatck=$po/a64/funeos-fatck"
+    echo "755:usr/libexec/funeos-m500-rec=$repo/build/m500/recovery/funeos-m500-rec"
+    echo "755:usr/libexec/funeos-datafw=$repo/build/rootfs/usr/libexec/funeos-datafw"
+    echo "644:usr/libexec/funeos-bounded.sh=$repo/build/rootfs/usr/libexec/funeos-bounded.sh"
+    echo "644:usr/libexec/funeos-logmask.sed=$repo/build/rootfs/usr/libexec/funeos-logmask.sed"
+    echo "644:etc/funeos/datatable=$po/datatable"
+    echo "644:etc/funeos/board=$OUT/board"
+    [ "${RECMARK:-0}" = 1 ] && echo "644:m500w/recmark=$OUT/recmark"
+    for f in $(face_files ramdisk); do
+        echo "644:usr/share/funeos/fonts/$f=$FONTS/$f"
+    done
+} > "$OUT/extra.txt"
+echo m500 > "$OUT/board"
+while IFS== read -r _ src; do
+    [ -s "$src" ] || [ "$src" = "$OUT/recmark" ] || die "$src is missing or empty"
+done < "$OUT/extra.txt"

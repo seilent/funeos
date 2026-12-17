@@ -366,12 +366,12 @@ rec_lib rec/hub.cpp
 rec_lib rec/flow.cpp
 rec_deny sys/abdata.cpp
 rec_deny sys/boottarget.cpp
-rescue_src ui/recoverypage.cpp rescue
-rescue_src ui/menuframe.cpp rescue
-rescue_src ui/rescuerows.cpp rescue
-rescue_src app/rescuerun.cpp rescue
-rescue_src app/rescue.cpp rescue|ab
-rescue_src app/rescue_main.cpp rescue
+rescue_src ui/recoverypage.cpp rescue|initupt
+rescue_src ui/menuframe.cpp rescue|initupt
+rescue_src ui/rescuerows.cpp rescue|initupt
+rescue_src app/rescuerun.cpp rescue|initupt
+rescue_src app/rescue.cpp rescue|ab|initupt
+rescue_src app/rescue_main.cpp rescue|initupt
 rescue_lib core/clock.cpp
 rescue_lib core/curves.cpp
 rescue_lib core/gesture.cpp

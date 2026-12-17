@@ -33,6 +33,18 @@ const std::vector<RescueRow> kTable = {
      A::Fastboot},
     {"a105off", "power off", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0, {}, A::PowerOff},
 
+    {"start", "start fune", kRescueM500, P::Top, S::Always, K::Exit, 0, P::None, nullptr, {}, 0, {}, A::Row},
+    {"install", "install m500.upt", kRescueM500, P::Top, S::Image, K::Write, 0, P::None, kM500Rec,
+     {"install", "m500.upt"}, 900, {"install m500.upt?"}, A::Row, "installs the version on the card", kYes,
+     kNo},
+    {"logs", "copy logs", kRescueM500, P::Top, S::CardRw, K::Write, 0, P::None, kM500Rec, {"logs"}, 120,
+     {"copy logs to the card?"}, A::Row, "into funeos-logs on the card", kYes, kNo},
+    {"fulllogs", "copy full logs", kRescueM500, P::Top, S::CardRw, K::Write, 0, P::None, kM500Rec, {"logs", "full"},
+     300, {"copy full logs?"}, A::Row, "every log on the dap, into funeos-logs", kYes, kNo,
+     "pairings and logins stay out"},
+    {"reboot", "reboot", kRescueM500, P::Top, S::Always, K::Exit, 11, P::None, nullptr, {}, 0, {}, A::Row},
+    {"poweroff", "power off", kRescueM500, P::Top, S::Always, K::Exit, 12, P::None, nullptr, {}, 0, {}, A::Row},
+
     {"start", "start fune", kRescueVR, P::Top, S::Start, K::Exit, 0, P::None, nullptr, {}, 0, {}, A::Row},
     {"safe", "start in safe mode", kRescueVR, P::Top, S::Start, K::Exit, 10, P::None, nullptr, {}, 0, {}, A::Row},
     {"builtin", "built in player", kRescueVR, P::Top, S::Player, K::Write, 0, P::None, kPlslot,
@@ -120,7 +132,8 @@ const std::vector<RescueRow> kTable = {
      {"restore this backup?"}, A::Row, nullptr, "EQ, balance and volume limits stay"},
     {"backupsback", "back", kRescueVR, P::Backups, S::Always, K::Back, 0, P::Data, nullptr, {}, 0, {}, A::Row},
 
-    {"more", "more", kRescueVR | kRescueA105, P::None, S::Always, K::More, 0, P::None, nullptr, {}, 0, {}, A::Row},
+    {"more", "more", kRescueVR | kRescueA105, P::None, S::Always, K::More, 0, P::None, nullptr, {}, 0, {},
+     A::Row},
     {"topback", "back", kRescueVR, P::None, S::Always, K::Back, 0, P::Top, nullptr, {}, 0, {}, A::Row},
 };
 
@@ -182,7 +195,11 @@ const char* rescue_page_header(RescuePage p)
 uint8_t rescue_board()
 {
     constexpr std::string_view n = board::kName;
-    return n == "v1" ? kRescueV1 : n == "r1" ? kRescueR1 : n == "a105" ? kRescueA105 : 0;
+    return n == "v1"     ? kRescueV1
+           : n == "r1"   ? kRescueR1
+           : n == "a105" ? kRescueA105
+           : n == "m500" ? kRescueM500
+                         : 0;
 }
 
 const std::vector<RescueRow>& rescue_table() { return kTable; }
@@ -224,6 +241,10 @@ bool rescue_shown(const RescueRow& r, const RescueView& v)
         return v.card_rw && v.k == RescueK::Stock;
     case S::Player:
         return v.player;
+    case S::Image:
+        return v.card && v.image;
+    case S::CardRw:
+        return v.card_rw;
     }
     return false;
 }

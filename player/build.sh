@@ -1174,10 +1174,12 @@ compile() {
     for s in "${rescue_src[@]}"; do
         [[ $s == app/rescue_main.cpp ]] || robj+=("$ob/${s//\//_}.o")
     done
-    if [[ $board == v1 || $board == r1 ]]; then
+    if [[ $board == v1 || $board == r1 || $board == m500 ]]; then
         for s in "${rescue_lib[@]}"; do
-            [[ " ${rescue_own[*]} " == *" $s "* ]] && rlib+=("$ob/rescue_${s//\//_}.o") || rlib+=("$ob/${s//\//_}.o")
+            [[ " ${rescue_own[*]} " == *" $s "* && $board != m500 ]] && rlib+=("$ob/rescue_${s//\//_}.o") ||
+                rlib+=("$ob/${s//\//_}.o")
         done
+        [[ $board == m500 ]] && rlib+=("$ob/gfx_drm.cpp.o")
         [[ $dir == "$host" ]] && rhost=("$ob/gfx_png.cpp.o" "$ob/spng.o" "$ob"/zlib_*.o)
         [[ $dir == "$host" ]] || rmap=(-Wl,-Map,"$dir/funeos-rescue.map")
         pool binary "$dir/funeos-rescue" "$cxx" "$@" "${robj[@]}" "$ob/app_rescue_main.cpp.o" "${rlib[@]}" "${xobj[@]}" \
@@ -1652,15 +1654,17 @@ gcc_a32g() {
 }
 
 rescue_guards() {
-    local bin=$1 d=$2 f=$2/funeos-rescue ob=$2/obj o n s text size t x fs loaded=0 loads=0 bad=()
+    local bin=$1 d=$2 f=$2/funeos-rescue ob=$2/obj o n s text size t x fs loaded=0 loads=0 bad=() cap=
     declare -A allow=()
     for s in "${rescue_src[@]}" "${rescue_lib[@]}"; do
-        if [[ " ${rescue_own[*]} " == *" $s "* ]]; then
+        if [[ " ${rescue_own[*]} " == *" $s "* && $board != m500 ]]; then
             allow[$ob/rescue_${s//\//_}.o]=1
         else
             allow[$ob/${s//\//_}.o]=1
         fi
     done
+    [[ $board == m500 ]] && allow[$ob/gfx_drm.cpp.o]=1
+    [[ $board == v1 || $board == r1 ]] && cap=$rescue_cap
     while read -r o; do
         [[ $o == "$ob"/* ]] || continue
         n=${o##*/}
@@ -1694,10 +1698,10 @@ rescue_guards() {
         printf 'build.sh: rescue guard: %s\n' "${bad[@]}" >&2
         exit 1
     fi
-    [[ -z $rescue_cap ]] || ((loaded <= rescue_cap)) ||
-        { echo "build.sh: $f $loaded bytes loaded ($size in the file), over the cap $rescue_cap" >&2; exit 1; }
+    [[ -z $cap ]] || ((loaded <= cap)) ||
+        { echo "build.sh: $f $loaded bytes loaded ($size in the file), over the cap $cap" >&2; exit 1; }
     echo "build.sh: rescue guards pass: link set, watchdog, static, audio, $size bytes," \
-        "$loaded loaded${rescue_cap:+, cap $rescue_cap}"
+        "$loaded loaded${cap:+, cap $cap}"
 }
 
 build_dev() {
@@ -1729,7 +1733,7 @@ build_dev() {
         ((lsmode)) || python3 "$here/audio/tools/rtcheck.py" "$aout/$arch/rt-probe.map" "$d/funeos.map"
     fi
     if ((lsmode == 0)); then
-        [[ $board == v1 || $board == r1 ]] && rescue_guards "$bin" "$d"
+        [[ $board == v1 || $board == r1 || $board == m500 ]] && rescue_guards "$bin" "$d"
         "$bin/$tc_host-strip" "$d/funeos" "$d/funeos-gen" \
             "$d/funeos-btcheck" "$d/funeos-bipcheck" "$d/funeos-fbprobe" "$d/funeos-fbband" \
             "$d/funeos-fbmsg" "$d/funeos-fblogo" "$d/funeos-fatck" "$d/funeos-fatls" "$d/funeos-gfxbench" \
@@ -1737,6 +1741,7 @@ build_dev() {
             "$d/funeos-flipprobe" "$d/funeos-tornprobe" "$d/funeos-wdt" "$d/funeos-render" \
             "$d/funeos-generic"
         [[ ${pred[pkg]} == 1 ]] && "$bin/$tc_host-strip" "$d/funeos-plslot"
+        [[ $board == m500 ]] && "$bin/$tc_host-strip" "$d/funeos-rescue"
         [[ ${pred[bcb]} == 1 && ${pred[ab]} == 0 ]] && "$bin/$tc_host-strip" "$d/funeos-writer"
         [[ ${pred[initupt]} == 1 ]] && "$bin/$tc_host-strip" "$d/funeos-m500-flash"
         [[ ${pred[m500]} == 1 ]] && "$bin/$tc_host-strip" "$d/funeos-m500slot"

@@ -1472,11 +1472,6 @@ public:
     void shot_sprite_whole(bool front, int64_t now, Sprite& out);
     void shot_qp_whole(int64_t now, bool active);
     void shot_pan_frame(int64_t now, fx t, const Surface& dst) { pan_frame(now, t, dst); }
-    Rect shot_cpu_frame(const Frame& f, Presenter& p)
-    {
-        HomeHooks h(*this);
-        return backend_.cpu(f, AppSrc(*this, home_src_), p, now_, h);
-    }
     const FrameSources& shot_frame_sources() const { return home_src_; }
     size_t shot_frame_scratch() const { return backend_.scratch().bytes(); }
     const Frame& shot_home_frame() const { return backend_.base(); }
@@ -1491,9 +1486,6 @@ public:
     TileCache& shot_tiles() { return tiles_; }
     void shot_front_ring(Canvas& c) { front_ring(c, now_); }
     void shot_qp_front(Canvas& c) { qp_.render_at(c, now_, true, false, qp_.offset(), true, kPortraitH); }
-    Rect shot_front_drawn() const { return front_drawn_.drawn; }
-    const char* shot_front_why() const { return front_drawn_.why; }
-    const char* shot_front_cause() const { return front_cause_; }
     const char* shot_snap_why() const { return snap_why_; }
     uint32_t shot_snap_helds() const { return snap_helds_; }
     const char* shot_front_snap() const { return front_snap_why_; }
@@ -1508,7 +1500,6 @@ public:
     void shot_home_bare(const Surface& dst, int64_t now);
     void shot_home_subs(const Surface& dst, int64_t now);
     void shot_home_glow(int item, int64_t now, bool pressed);
-    void shot_front_keep(bool on) { front_keep_on_ = on; }
     void shot_prebuild_menu(int64_t now) { prebuild_menu(now); }
     bool shot_app_layer(uint16_t id, LayerRef& r) const { return AppSrc(*this, home_src_).layer(id, r); }
     uint16_t shot_pane_id(bool arrive) const { return pane_id(arrive); }
@@ -3923,19 +3914,6 @@ private:
         bool paint(const Op& o, Canvas& c) const override { return route(o.layer).paint(o, c); }
         bool retained(const Op& o, RetainedOps& out) const override { return route(o.layer).retained(o, out); }
     };
-    struct HomeHooks : FrameHooks {
-        App& a;
-        Rect front;
-        bool front_live = false;
-        const char* front_why = nullptr;
-        explicit HomeHooks(App& app) : a(app) {}
-        bool begin(const Frame& f, Presenter& p) override;
-        bool draw(const Frame& f, Presenter& p, int64_t now, Rect& drawn) override;
-#ifdef FD_GL
-        int part_from(const Frame& f) override;
-        bool part(const Frame& f, Canvas& c, int64_t now, Rect r, int end) override;
-#endif
-    };
     struct HudHooks : FrameHooks {
         App& a;
         bool adjust;
@@ -3950,11 +3928,8 @@ private:
     void home_scratch(int64_t now);
     const char* home_held(const std::vector<Rec>& recs, Rect* rs, int& n, int cap);
     bool home_snap(Canvas& c, int64_t now, const std::vector<Rec>& recs);
-    void home_tails(const Frame& f, Presenter& p, Rect clip, int64_t now);
     void tail_ops(Frame& f, int64_t now);
-    void front_ops(Frame& f, Rect damage);
-    Rect front_damage(int64_t now);
-    const char* front_layer(Canvas& c, int64_t now, int menu_a);
+    void front_ops(Frame& f);
     uint64_t front_sig_rest(int64_t now);
     uint64_t front_sig(int64_t now);
     bool front_pressed(int64_t now) const;
@@ -3966,7 +3941,6 @@ private:
     void tile_glow_prewarm(int64_t now);
     bool tile_glow_rest_shape(int& item, GlowRec& g, std::vector<Rect>& holes) const;
     void front_snapped(int64_t at, const char* why, bool pixels);
-    bool front_copy(Canvas& c, int64_t now, int menu_a);
     void pan_prep(int64_t now, fx t);
     bool menu_view(int level) const;
     bool qp1_ready() const;
@@ -4682,15 +4656,10 @@ private:
     bool qpb_owed_ = true;
     uint32_t menu_sprite_gen_ = 0;
     int pan_sprite_rows_ = 0;
-    struct FrontDrawn {
-        std::vector<QpRec> recs;
-        Rect drawn, leave;
-        uint64_t seq = 0, tiles = 0, sig = 0;
-        pos64 off = 0;
-        uint32_t layout = 0, menu = 0;
-        const char* why = nullptr;
-        bool ok = false, seen = false;
-    } front_drawn_;
+    struct FrontShown {
+        uint64_t sig = 0;
+        bool seen = false;
+    } front_shown_;
     struct FrontSnap {
         uint32_t gen = 0;
         uint64_t sig = 0;
@@ -4698,7 +4667,7 @@ private:
     } front_snap_;
     const char* front_snap_why_ = nullptr;
     uint32_t front_helds_ = 0;
-    bool front_keep_on_ = true, snap_held_on_ = true, front_snap_on_ = true;
+    bool snap_held_on_ = true, front_snap_on_ = true;
     const char* snap_why_ = nullptr;
     uint32_t snap_helds_ = 0;
     uint32_t qp_gen_ = 0, qp_page_gen_ = 0, qp_ground_ = tok::key_layer;
@@ -6316,7 +6285,6 @@ private:
     bool peek_side_on_ = false, peek_held_ = false;
     int64_t peek_cost_was_ = 0;
     bool peek_fallback_ = false, stamp_off_ = false;
-    const char* front_cause_ = nullptr;
     int peek_unknown_ = 0;
     bool touch_menu_ = false, land_qp_ = false;
     int battery_ = -1;

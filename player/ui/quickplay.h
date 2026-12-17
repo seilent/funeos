@@ -85,19 +85,10 @@ void qp_fill(std::shared_ptr<const Snapshot> s, const Marks* m, const QpResolved
 struct QpRec {
     Rect r;
     const Image* img = nullptr;
-    const void* pix = nullptr;
-    fx look = 0, ring = 0;
     CoverTile cover = CoverTile::Wait;
     uint32_t gen = 0;
     int border = 0;
     bool shown = false, ok = true;
-
-    bool same_rest(const QpRec& o) const
-    {
-        return r.x0 == o.r.x0 && r.y0 == o.r.y0 && r.x1 == o.r.x1 && r.y1 == o.r.y1 && img == o.img && pix == o.pix &&
-               gen == o.gen && cover == o.cover && border == o.border && shown == o.shown;
-    }
-    bool same(const QpRec& o) const { return same_rest(o) && look == o.look && ring == o.ring; }
 };
 
 class Quickplay {
@@ -282,7 +273,7 @@ private:
     CoverTile art_of(const QpTile& t, int side, const Image*& img, uint64_t& key) const;
     QpArt art_rec(int i, int y, int side, int r0, int r1, const Image* img, CoverTile cover, uint32_t gen) const;
     bool holds(int64_t now, bool active, bool hide_focus, pos64 off, int rows) const;
-    void look_up(int64_t now, bool active, bool hide_focus, pos64 off, bool presses, int rows);
+    void look_up(bool active, bool hide_focus, pos64 off, int rows);
     void layout();
     void clamp_focus_to_view();
     void wrap_hint();

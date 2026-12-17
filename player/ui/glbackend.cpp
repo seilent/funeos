@@ -4072,7 +4072,7 @@ template <class P> bool GlBackend::part_of(const void* ctx, const Op& o, uint8_t
 }
 
 template <class P, class S>
-int64_t GlBackend::part_paint(P& q, const Frame& f, const FrameSources& src, S& p, int64_t now, FrameHooks& h)
+int64_t GlBackend::part_paint(P& q, const Frame& f, const FrameSources& src, S& p)
 {
     static_assert(S::kParts >= kGlParts, "the presenter stages a row set for every part rect");
     if (q.nparts == 0) {
@@ -4084,7 +4084,7 @@ int64_t GlBackend::part_paint(P& q, const Frame& f, const FrameSources& src, S& 
     Rect painted[kGlParts];
     Canvas c(p.draw_target());
     int64_t px = 0;
-    bool hook = q.part_at >= h.part_from(f);
+    bool ok = true;
     for (int k = 0; k < q.nparts; k++) {
         const Rect& r = q.parts[k];
         bool kept = false;
@@ -4094,11 +4094,8 @@ int64_t GlBackend::part_paint(P& q, const Frame& f, const FrameSources& src, S& 
         if (a.empty())
             continue;
         c.set_clip(a);
-        if (!hook || !h.part(f, c, now, a, q.part_at + 1)) {
-            c.fill(a, f.ground & 0xFFFFFF);
-            if (!frame_draw_ops(f, 0, q.part_at + 1, c, src, cpu_.scratch()))
-                h.part(f, c, now, a, q.part_at + 1);
-        }
+        c.fill(a, f.ground & 0xFFFFFF);
+        ok = frame_draw_ops(f, 0, q.part_at + 1, c, src, cpu_.scratch()) && ok;
         painted[k] = a;
         px += (int64_t)(a.x1 - a.x0) * (a.y1 - a.y0);
     }
@@ -4107,6 +4104,9 @@ int64_t GlBackend::part_paint(P& q, const Frame& f, const FrameSources& src, S& 
     q.prev_at = q.part_at;
     q.prev_id = q.part_id;
     p.gpu_part(q.parts, painted, q.nparts);
+    if (!ok && !std::exchange(parts_said_, true))
+        fprintf(stderr, "funeos: gl parts %s: ops to op %d did not draw, op id %u, layer %u\n", run_.label, q.part_at,
+                (unsigned)f.ops[q.part_at].id, (unsigned)f.ops[q.part_at].layer);
     if (log_frames_on())
         log_info("funeos: gl parts %s: %d rects to op %d, %lld px painted, op id %u, layer %u\n", run_.label, q.nparts,
                  q.part_at, (long long)px, (unsigned)f.ops[q.part_at].id, (unsigned)f.ops[q.part_at].layer);
@@ -4372,7 +4372,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
     if (post) {
         int64_t part_px = -1;
         if constexpr (kGlPartLayer)
-            part_px = part_paint(flat_, f, src, p, now, h);
+            part_px = part_paint(flat_, f, src, p);
         uint32_t seq = 0;
         GlPostParts pp = parts;
         if (!same_rect(Rect{cmd_.damage.x0, cmd_.damage.y0, cmd_.damage.x1, cmd_.damage.y1}, f.damage))
@@ -4619,7 +4619,7 @@ Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t n
     if (s == Shown::Cpu) {
         if (!o.commit)
             cpu_.owe(f);
-        drawn = cpu_.cpu(f, src, p, now, h, o.sole);
+        drawn = cpu_.cpu(f, src, p, h, o.sole);
         posted_.clear();
         posted_seq_ = 0;
         supersede(drawn);

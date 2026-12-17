@@ -567,10 +567,6 @@ public:
     void detach();
     void buffers_lost();
     Shown show(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o);
-    Rect cpu(const Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h)
-    {
-        return cpu_.cpu(f, src, p, now, h);
-    }
     int warm_rows(const Frame& f, const FrameSources& src)
     {
         return run_.path == GpuPath::Cpu ? cpu_.warm_rows(f, src) : 0;
@@ -1026,7 +1022,7 @@ private:
     void group_posted(uint32_t seq);
     void flats_lost();
     template <class P, class S>
-    int64_t part_paint(P& q, const Frame& f, const FrameSources& src, S& p, int64_t now, FrameHooks& h);
+    int64_t part_paint(P& q, const Frame& f, const FrameSources& src, S& p);
     template <class P> void part_none(P& q) { q.nprev = 0; }
     template <class P> void part_bind(P& q)
     {
@@ -1104,6 +1100,7 @@ private:
     int rest_gate_ = 0;
     uint64_t warm_aside_ = 0;
     bool rest_due_ = false, no_key_ = false, src_said_ = false, in_run_ = false, warm_bind_ = false, busy_now_ = false;
+    bool parts_said_ = false;
     mutable bool fmt_said_ = false, stand_used_ = false, stand_on_ = false, stand_said_ = false;
     mutable QpSaid qp_said_[kQpPageIds];
     uint32_t stand_idle_ = 0;

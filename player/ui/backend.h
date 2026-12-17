@@ -53,9 +53,6 @@ struct FrameHooks {
     virtual void cpu() {}
     virtual int gpu(Presenter&) { return 1; }
     virtual bool begin(const Frame&, Presenter&) { return false; }
-    virtual bool draw(const Frame&, Presenter&, int64_t, Rect&) { return false; }
-    virtual int part_from(const Frame&) { return Frame::kOps; }
-    virtual bool part(const Frame&, Canvas&, int64_t, Rect, int) { return false; }
     virtual void bind(const Frame&, Presenter&) {}
     virtual int warm(uint16_t*, int) { return 0; }
     virtual int land(uint16_t*, int) { return 0; }
@@ -140,7 +137,7 @@ public:
     const Frame& next() const { return fr_[fi_ ^ 1]; }
     const Frame& base() const { return fr_[fi_]; }
     Rect diff(Frame& f, const FrameSources& src, Rect extra);
-    Rect cpu(const Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, bool sole = false);
+    Rect cpu(const Frame& f, const FrameSources& src, Presenter& p, FrameHooks& h, bool sole = false);
     void shown(Frame& f, bool commit, Rect drawn);
     void owe(Frame& f) const;
     void direct(Rect r)

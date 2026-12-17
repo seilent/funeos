@@ -61,7 +61,7 @@ Rect CpuBackend::diff(Frame& f, const FrameSources& src, Rect extra)
     return d.intersect(kScreen);
 }
 
-Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, bool sole)
+Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, FrameHooks& h, bool sole)
 {
     bool part = !(f.flags & kFrameFull) && !f.damage.empty() && !whole(f.damage);
     bool apart = (f.flags & kFrameParts) && !(f.flags & kFrameFull) && p.keeps_last() && !f.parts.whole;
@@ -83,9 +83,6 @@ Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, int6
             if (i == f.n)
                 s = FrameScratch::CopySlot{};
         }
-    Rect drawn;
-    if (h.draw(f, p, now, drawn))
-        return drawn;
     uint32_t was = takes_of(p);
     bool pan = f.flags & kFramePan;
     Canvas c(kPanWarp && pan ? p.warp_target() : p.draw_target());
@@ -117,7 +114,7 @@ Rect CpuBackend::cpu(const Frame& f, const FrameSources& src, Presenter& p, int6
         else
             p.present(kScreen);
     }
-    drawn = part ? f.damage : kScreen;
+    Rect drawn = part ? f.damage : kScreen;
     if (shows_own_ && !pan)
         p.present(drawn);
     return drawn;
@@ -152,7 +149,7 @@ void CpuBackend::shown(Frame& f, bool commit, Rect drawn)
     pend_ = held;
 }
 
-Shown CpuBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o)
+Shown CpuBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t, FrameHooks& h, const ShowOpts& o)
 {
     if (o.commit) {
         f.damage = diff(f, src, o.extra);
@@ -161,7 +158,7 @@ Shown CpuBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t 
     } else {
         owe(f);
     }
-    shown(f, o.commit, cpu(f, src, p, now, h, o.sole));
+    shown(f, o.commit, cpu(f, src, p, h, o.sole));
     return Shown::Cpu;
 }
 
@@ -189,8 +186,17 @@ void CpuBackend::warm_layers(WarmBy by, Warm owner, const FrameSources* src, con
         return;
     }
     if (at != sets_.end() && at->owner == owner && at->src == src && at->ids.size() == (size_t)n &&
-        std::equal(at->ids.begin(), at->ids.end(), ids))
+        std::equal(at->ids.begin(), at->ids.end(), ids)) {
+        bool moved = sc_.windows_on && std::any_of(ids, ids + n, [&](uint16_t id) {
+            const FrameScratch::Window* w = sc_.window(id);
+            PaintedExt e;
+            return src->extent(id, e) && !e.r.empty() && window_kind(e) &&
+                   (w && w->place == FrameScratch::kOwnPlace) != e.resident;
+        });
+        if (moved)
+            place();
         return;
+    }
     if (at == sets_.end())
         at = sets_.insert(sets_.end(), WarmSet{by});
     at->owner = owner;

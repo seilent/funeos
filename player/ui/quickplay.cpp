@@ -450,7 +450,7 @@ bool Quickplay::holds(int64_t now, bool active, bool hide_focus, pos64 off, int 
            h.rev == tiles_.rev() && h.gen == tiles_.gen() && recs_.size() == (size_t)count();
 }
 
-void Quickplay::look_up(int64_t now, bool active, bool hide_focus, pos64 off, bool presses, int rows)
+void Quickplay::look_up(bool active, bool hide_focus, pos64 off, int rows)
 {
     Scope scope(Fit::Kept, "qp");
     recs_.assign((size_t)count(), QpRec{});
@@ -464,8 +464,6 @@ void Quickplay::look_up(int64_t now, bool active, bool hide_focus, pos64 off, bo
         q.shown = true;
         q.r = {x, y, x + side, y + side};
         q.border = active && !hide_focus && key_focus_ && i == focus_ ? b : 0;
-        q.look = presses ? press_.lit(i, now) : 0;
-        q.ring = presses ? press_.ring(i, now) : 0;
         uint64_t key = 0;
         q.cover = art_of(t, side, q.img, key);
         if (q.img) {
@@ -476,7 +474,6 @@ void Quickplay::look_up(int64_t now, bool active, bool hide_focus, pos64 off, bo
             if (seen != q.img)
                 q.gen = 0;
         }
-        q.pix = q.img ? q.img->mem.data() : nullptr;
     }
 }
 
@@ -484,7 +481,7 @@ const std::vector<QpRec>& Quickplay::look_ahead(int64_t now, bool active, bool h
 {
     pos64 off = scroll_.pos();
     if (!holds(now, active, hide_focus, off, kPortraitH))
-        look_up(now, active, hide_focus, off, true, kPortraitH);
+        look_up(active, hide_focus, off, kPortraitH);
     held_ = {now, off, tiles_.rev(), tiles_.gen(), active, hide_focus, true, kPortraitH};
     return recs_;
 }
@@ -500,7 +497,7 @@ void Quickplay::render_at(Canvas& c, int64_t now, bool active, bool hide_focus, 
     draw_heads(c, px64(-off));
     if (!held) {
         prof::Scope pl(prof::QpLook);
-        look_up(now, active, hide_focus, off, presses, rows);
+        look_up(active, hide_focus, off, rows);
     }
     bool ok = true;
     glows_.clear();

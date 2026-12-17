@@ -4398,7 +4398,7 @@ launch() {
             fix_card cut
             rm -rf "$lock"
             [ $fam = a105 ] || wdt_stop
-            if [ $rc = 1 ] && { [ $fam = x1600 ] || [ $fam = ap80 ]; }; then
+            if { [ $rc = 1 ] && { [ $fam = x1600 ] || [ $fam = ap80 ]; }; } || [ $fam = m500 ]; then
                 bounded "$r/usr/bin/funeos-syncfs" "$r/data"
                 "$r/sbin/poweroff" -n -f
             else

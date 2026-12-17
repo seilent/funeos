@@ -224,8 +224,12 @@ const char* const kA30EraseAsk = "Installing funeOS over Sony's firmware erases 
                                  "included. Copy your files off the player first. Updating funeOS keeps them.";
 const char* const kA30RestoreAsk =
     "Sony's firmware comes back. If the internal storage holds funeOS's data, it is erased, music included.";
+const char* const kA30RestoreAskEarlier = "The player's earlier firmware comes back from the backup. If the internal "
+                                          "storage holds funeOS's data, it is erased, music included.";
 const char* const kA30RestoreOther = "The backup in {0} is from another player. The Sony firmware from that backup "
                                      "goes on this player, and the rest of this player stays as it is.";
+const char* const kA30RestoreOtherMod = "This player runs firmware other than Sony's. The backup in {0} is from "
+                                        "another player. Nothing was written to the player.";
 const char* const kA30SpaceFirst =
     "The backup needs {0} GB free on {1} (now {2} GB). Free space on that drive, or {3}.";
 const char* const kA30RoomFirst = "The free space on {0} did not read ({1}). {2}.";
@@ -245,10 +249,14 @@ const char* const kA30NotStarted = "The player did not start funeOS. If it is da
                                    "appears. If it shows FORMAT, choose it. If it stays dark, {0}. After that, {1}.";
 const char* const kA30NotStartedSony =
     "The player did not start Sony's firmware. If it stays dark, hold Power until the WALKMAN logo appears, then {0}.";
+const char* const kA30NotStartedEarlier = "The player did not start its earlier firmware. If it stays dark, hold Power "
+                                          "until the WALKMAN logo appears, then {0}.";
 const char* const kA30StartedFuneos = "funeOS started on the player.";
 const char* const kA30StartedVersion = "funeOS {0} started on the player.";
 const char* const kA30StartedSony = "Sony's firmware started on the player. The backup it came from is in {0}. Keep a "
                                     "second copy of that folder.";
+const char* const kA30StartedEarlier = "The player's earlier firmware started. The backup it came from is in {0}. "
+                                       "Keep a second copy of that folder.";
 const char* const kA30NoEnd =
     "The player's download mode did not end. First unplug it and hold Power until the WALKMAN logo appears.";
 const char* const kA30NoEndCut = "The player's download mode did not end. Unplug it and leave it off.";
@@ -340,11 +348,14 @@ const char* const kA30WriteNone = "Writing funeOS stopped ({0}). Run the install
 const char* const kA30WriteStopped =
     "Writing funeOS stopped ({0}). Run the installer again to finish or to restore Sony's firmware.";
 const char* const kA30RestoreStopped = "Writing Sony's firmware stopped ({0}). {1}.";
+const char* const kA30RestoreStoppedEarlier = "Writing the player's earlier firmware back stopped ({0}). {1}.";
 const char* const kA30TriesOut = "Writing part of the player's firmware failed twice, so it is not written again. "
                                  "{0}.";
 const char* const kA30RestoreTries = "Writing part of the player's storage failed twice in this restore. {0}.";
 const char* const kA30ResumeSony = "The player holds Sony's firmware. {0}";
 const char* const kA30RestoreNewer = "The player holds a newer Sony firmware than the backup.";
+const char* const kA30RestoreChanged = "The player's firmware changed since the backup in {0} was made. Nothing was "
+                                       "written to the player.";
 const char* const kA30NoFat =
     "The installer could not prepare the internal storage's FAT32 ({0}).";
 const char* const kA30Installed = "The player is turning off. To start it, hold Power until the WALKMAN logo appears. "
@@ -357,6 +368,8 @@ const char* const kA30PutOn =
 const char* const kA30Restored = "Sony's firmware is back on the player. The player is turning off. To start it, hold "
                                  "Power until the WALKMAN logo appears. The backup it came from is in {0}. Keep a "
                                  "second copy of that folder.";
+const char* const kA30RestoredEarlier = "The player's earlier firmware is back. The backup it came from is in {0}. "
+                                        "Keep a second copy of that folder.";
 const char* const kA30Table = kA40Ships ? "The installer's NW-A30, NW-A40 and NW-A50 data did not read ({0})."
                                          : "The installer's NW-A30 and NW-A50 data did not read ({0}).";
 const char* const kA30StateFuneos = "funeOS is on the player.";

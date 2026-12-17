@@ -815,7 +815,8 @@ uint64_t save_need(const ModelSet& set, const std::vector<std::string>& parts)
     return need;
 }
 
-std::string restore_check(const Journal& j, const ModelSet& set, A30Stage& st, const HeadRow*& row, Log& log)
+std::string restore_check(const Journal& j, const ModelSet& set, A30Stage& st, const HeadRow*& row, bool own,
+                          Log& log)
 {
     uint64_t floor = 0;
     for (const auto& l : j.lines())
@@ -829,7 +830,7 @@ std::string restore_check(const Journal& j, const ModelSet& set, A30Stage& st, c
     Sums seen;
     const HeadRow* h = heads_row(set.heads, "sony", set, st.dir, st.saved, seen);
     if (!h)
-        return "its files match no Sony firmware the installer knows";
+        return own ? "" : "its files match no Sony firmware the installer knows";
     if (h->seq < floor)
         return "it is older than the player's Sony firmware";
     row = h;
@@ -1266,8 +1267,9 @@ bool Flow::a30_first_set(Step& w)
     const HeadRow* row = nullptr;
     st.dir = path_join(from, sub);
     wait_line(fill(kA30Checking, {st.dir}));
-    why = restore_check(j, *set, st, row, io_.log);
-    if (row)
+    why = restore_check(j, *set, st, row, !other_set_, io_.log);
+    a30_sony_ask_ = row != nullptr;
+    if (why.empty())
         return true;
     io_.log.line("a30 " + st.dir + " is no restore set: " + why);
     w = told(Outcome::Stopped, "no_set", fill(kA30SetBadFirst, {st.dir, why, upper_first(io_.ui.set_folder())}),
@@ -1299,7 +1301,7 @@ bool Flow::a30_pre(const Seen& s, Step& w)
         }
     }
     if (restore && !asked(j_, "restore")) {
-        if (!io_.ui.ask(Ask::Restore, kA30RestoreAsk)) {
+        if (!io_.ui.ask(Ask::Restore, a30_sony_ask_ ? kA30RestoreAsk : kA30RestoreAskEarlier)) {
             w = cancelled();
             return false;
         }
@@ -1423,6 +1425,7 @@ Flow::Step Flow::a30_boot(const Seen& s)
     if (c && j_.flow() == "a30-install")
         bound += kFormatS2Ms * (a30_span_ ? a30_span_ / kSector : c->sectors) / low;
     bool sony = j_.flow() == "a30-restore", mine = false;
+    bool earlier = sony && j_.get("rehash") == "ok earlier";
     if (const UptBoard* set = sony_board(a30_set_)) {
         UnitKind own = sony_unit(*set, sony);
         mine = s.kind == own || (sony && set != &kA30Board && s.kind == UnitKind::A30Sony &&
@@ -1436,12 +1439,13 @@ Flow::Step Flow::a30_boot(const Seen& s)
         v = journal_shown(v.substr(std::min(v.size(), v.find(' ') + 1)));
         if (!sony && j_.has("over"))
             return done("done", fill(kA30StartedVersion, {v}));
-        return done("done", sony ? fill(kA30StartedSony, {a30_dir_}) : kA30StartedFuneos);
+        return done("done",
+                    sony ? fill(earlier ? kA30StartedEarlier : kA30StartedSony, {a30_dir_}) : kA30StartedFuneos);
     }
     if (io_.clock.now_ms() + 1 - a30_boot_at_ >= bound) {
         a30_boot_at_ = 0;
         return told(Outcome::Failed, "not_started",
-                    sony ? fill(kA30NotStartedSony, {io_.ui.restore_sony(true)})
+                    sony ? fill(earlier ? kA30NotStartedEarlier : kA30NotStartedSony, {io_.ui.restore_sony(true)})
                          : fill(kA30NotStarted, {io_.ui.restore_sony(false), io_.ui.install_funeos()}),
                     state_name());
     }
@@ -1566,18 +1570,21 @@ Flow::Step Flow::a30_step(const Seen& s)
         w = journal_failed();
     if (!ran && !cut && w.kind == 2)
         w.res.text = std::string(kA30LetGoStop) + " " + w.res.text;
-    bool finished = w.kind == 2 && w.res.outcome == Outcome::Done && j_.has("done"), boot = ended && finished;
+    bool finished = w.kind == 2 && w.res.outcome == Outcome::Done && j_.has("done");
+    bool boot = ended && finished &&
+                !(kind_ == "a30-restore" && (a30_from_ == "kas" || a30_from_.compare(0, 7, "conf_bk") == 0));
     bool half = a30_state() == kA30StateCut || (!bound_ && a30_tie_.cut);
     const std::string& code = w.res.code;
     bool usable = w.res.outcome == Outcome::Done || w.res.outcome == Outcome::Cancelled || code == "cid" ||
                   code == "funeos_backup" || code == "cm4" || code == "newer" || code == "contents" ||
+                  code == "other_set" ||
                   (code == "model" && (w.res.text.find(kA30NotModel) != std::string::npos ||
                                        w.res.text.find(kA30NotLayout) != std::string::npos ||
                                        w.res.text.find(kA30SeriesUnknown) != std::string::npos));
     if (!ended && !cut && !lost() && w.kind == 2)
         w.res.text = finished ? std::string(kA30NoEnd) + " " + w.res.text
                               : w.res.text + " " + (half ? kA30NoEndCut : kA30NoEnd);
-    else if (ended && w.kind == 2 && !boot)
+    else if (ended && w.kind == 2 && !finished)
         w.res.text += std::string(" ") + (half ? kA30OffCut : usable ? kA30Off : kA30TurningOff);
     if (!boot)
         return w;
@@ -2586,7 +2593,9 @@ A30Put Flow::a30_put(Mtk& m, A30Stage& st, const std::string& step, const std::s
 bool Flow::a30_layout_same(Mtk& m, Step& w)
 {
     std::vector<uint8_t> b;
-    const char* words = kind_ == "a30-restore" ? kA30RestoreStopped : kA30WriteStopped;
+    const char* words = kind_ != "a30-restore"            ? kA30WriteStopped
+                        : j_.get("rehash") == "ok earlier" ? kA30RestoreStoppedEarlier
+                                                           : kA30RestoreStopped;
     MtkError e = m.read(0, kSector, [&](const uint8_t* p, size_t n) {
         b.insert(b.end(), p, p + n);
         return true;
@@ -2821,14 +2830,14 @@ Flow::Step Flow::a30_restore(Mtk& m)
     st.dir = path_join(from, sub);
     wait_line(fill(kA30Checking, {st.dir}));
     const HeadRow* row = nullptr;
-    why = restore_check(j_, set, st, row, io_.log);
-    if (!row) {
+    why = restore_check(j_, set, st, row, !other_set_, io_.log);
+    if (!why.empty()) {
         io_.log.line("a30 " + st.dir + " is no restore set: " + why);
         return told(Outcome::Stopped, "no_set",
                     fill(kA30SetBadFirst, {st.dir, why, upper_first(io_.ui.set_folder())}), state_name());
     }
-    io_.log.line("a30 restore from " + st.dir + ", Sony row " + row->row);
-    if (!j_.add("rehash", "ok"))
+    io_.log.line("a30 restore from " + st.dir + (row ? ", Sony row " + row->row : ", the player's earlier firmware"));
+    if (!j_.add("rehash", row ? "ok sony " + row->row : "ok earlier"))
         return journal_failed();
     std::vector<uint8_t> img;
     why = fat32_image(cls, io_.clock.unix_s(), img);
@@ -2857,6 +2866,12 @@ Flow::Step Flow::a30_restore(Mtk& m)
     if (!pass(kTwice, std::size(kTwice), heads))
         return w;
     const HeadRow* sony = read_row(set.heads, "sony", heads, 3);
+    std::vector<uint8_t> first;
+    if (!a30_read(m, contents.start, kSector, kContents, first, w))
+        return w;
+    bool keep = fat32_kept(first, cls.sectors);
+    if (keep)
+        io_.log.line("a30 contents holds a FAT32 of the class's " + std::to_string(cls.sectors) + " sectors and stays");
     std::string last, fune;
     for (const auto& l : j_.lines()) {
         if (l.first == "flow")
@@ -2865,6 +2880,10 @@ Flow::Step Flow::a30_restore(Mtk& m)
             fune = "this player's journal last finished a write of funeOS";
         else if (l.first == "done")
             fune.clear();
+    }
+    if (!fune.empty() && keep) {
+        io_.log.line("a30 restore: " + fune + ", and its internal storage holds a FAT32 since");
+        fune.clear();
     }
     if (!sony && fune.empty()) {
         A30Disk disk{m, contents.start, MtkError()};
@@ -2875,32 +2894,36 @@ Flow::Step Flow::a30_restore(Mtk& m)
         if (ext)
             fune = "its internal storage holds ext4, funeOS's";
     }
-    std::vector<std::string> todo;
-    if (!sony && !fune.empty()) {
+    bool all = !sony && !fune.empty(), mod = other_set_ && a30_from_.compare(0, 7, "conf_bk") == 0;
+    Sums now;
+    if (all) {
         io_.log.line("a30 restore: the player runs funeOS (bootimg, tee1 and tee2 read as no Sony row; " + fune +
                      "), so every part is written with no full read");
-        for (const char* p : kWriteOrder)
-            todo.insert(todo.begin(), p);
-    } else {
+    } else if (!mod) {
         io_.log.line("a30 restore: bootimg, tee1 and tee2 read as " +
                      (sony ? "Sony's " + sony->row : std::string("no known row and nothing says funeOS")) +
                      ", so every part is read for the newer check and the equal part skip");
         st.words = kA30Reading;
         if (!pass(kWriteOrder, std::size(kWriteOrder), reads))
             return w;
-        const HeadRow* now = read_row(set.heads, "sony", reads);
-        if (now && now->seq > row->seq)
+        const HeadRow* newer = read_row(set.heads, "sony", reads);
+        if (row && newer && newer->seq > row->seq)
             return told(Outcome::Stopped, "newer", kA30RestoreNewer, state_name());
         for (const char* p : kWriteOrder)
-            if (sum_of(reads, std::string(p) + " " + std::to_string(set.row(p)->size)) != sum_of(st.saved, p))
-                todo.insert(todo.begin(), p);
+            now.push_back({p, sum_of(reads, std::string(p) + " " + std::to_string(set.row(p)->size))});
     }
-    std::vector<uint8_t> first;
-    if (!a30_read(m, contents.start, kSector, kContents, first, w))
-        return w;
-    bool keep = fat32_kept(first, cls.sectors);
-    if (keep)
-        io_.log.line("a30 contents holds a FAT32 of the class's " + std::to_string(cls.sectors) + " sectors and stays");
+    A30Pick pick = a30_restore_pick(j_.lines(), st.saved, now,
+                                    std::vector<std::string>(std::begin(kWriteOrder), std::end(kWriteOrder)), all,
+                                    other_set_, a30_from_);
+    if (pick.stop == "other_set") {
+        io_.log.line("a30 restore: the series came from " + a30_from_ + ", and the set is another player's");
+        return told(Outcome::Stopped, "other_set", fill(kA30RestoreOtherMod, {io_.folder}), state_name());
+    }
+    if (pick.stop == "newer") {
+        io_.log.line("a30 restore: " + pick.part + " differs from the set, and no write of funeOS left it");
+        return told(Outcome::Stopped, "newer", fill(kA30RestoreChanged, {st.dir}), state_name());
+    }
+    std::vector<std::string> todo = pick.todo;
     if (io_.ui.cancelled())
         return cancelled();
     bool fresh = true;
@@ -2911,7 +2934,7 @@ Flow::Step Flow::a30_restore(Mtk& m)
         todo.insert(fresh ? todo.begin() : todo.end(), kContents);
     if (!keep && fresh)
         io_.log.line("a30 no write of this player is confirmed on record, so contents goes first");
-    st.words = kA30Restoring;
+    st.words = row ? kA30Restoring : kA30WritingBack;
     st.done = st.said = 0;
     st.total = keep ? 0 : 2 * (img.size() + 3 * kSector);
     for (const std::string& p : todo)
@@ -2927,7 +2950,9 @@ Flow::Step Flow::a30_restore(Mtk& m)
                 return reconnect();
             if (r == A30Put::Refused)
                 return told(Outcome::Failed, "refused",
-                            fill(kA30RestoreStopped, {why, upper_first(io_.ui.restore_sony(true))}), state_name());
+                            fill(row ? kA30RestoreStopped : kA30RestoreStoppedEarlier,
+                                 {why, upper_first(io_.ui.restore_sony(true))}),
+                            state_name());
             if (r == A30Put::Journal)
                 return journal_failed();
             io_.log.line("a30 restore " + part + ": " + why);
@@ -2941,13 +2966,15 @@ Flow::Step Flow::a30_restore(Mtk& m)
     if (!j_.add("done", unix_text()))
         return journal_failed();
     a30_dir_ = st.dir;
-    return done("done", fill(kA30Restored, {st.dir}));
+    return done("done", row ? fill(kA30Restored, {st.dir}) : fill(kA30RestoredEarlier, {st.dir}) + " " + kA30Off);
 }
 
 std::string Flow::a30_state() const
 {
     if (j_.has("done"))
-        return j_.flow() == "a30-restore" ? kA30StateSony : kA30StateFuneos;
+        return j_.flow() != "a30-restore"       ? kA30StateFuneos
+               : j_.get("rehash") == "ok earlier" ? kA30StateBack
+                                                  : kA30StateSony;
     if (head_word(j_.get("stop")) == "rolled_back")
         return kA30StateBack;
     if (journal_broken(j_) || j_.has("write") || j_.has("rollback"))

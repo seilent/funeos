@@ -38,8 +38,9 @@ constexpr const char* kStaleLog = "stale ";
 constexpr const char* kStaleFolder = ": folder ";
 constexpr const char* kSecret = "<secret>";
 constexpr const char* kMail = "<mail>";
-const char* const kSecretKeys[] = {"psk",          "passphrase",    "password",      "secret", "api_key", "apikey",
-                                   "access_token", "refresh_token", "authorization", "cookie", "key"};
+const char* const kSecretKeys[] = {"psk",          "passphrase",    "password",      "passwd", "pwd",    "secret",
+                                   "api_key",      "apikey",        "access_token",  "refresh_token", "token",
+                                   "authorization", "cookie",        "key"};
 constexpr size_t kPemRun = 16;
 #ifdef _WIN32
 const char* const kOwnWords[] = {"administrator", "default", "owner", "player", "public"};

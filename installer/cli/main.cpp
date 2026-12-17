@@ -851,7 +851,7 @@ int run(const std::vector<std::string>& argv, bool wizard)
         return 1;
     }
     g_here = admin_token();
-    g_token = "token: type " + type + ", admins " + (g_here ? "enabled" : "no") + ", driver " +
+    g_token = "elevation: type " + type + ", admins " + (g_here ? "enabled" : "no") + ", driver " +
               (g_here ? "child" : "runas") + ", desktop user " + (shell ? "same" : "none");
 #endif
     if (arm64_windows())

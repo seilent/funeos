@@ -5264,6 +5264,7 @@ bool App::quickplay_touch(const Event& in, int64_t now)
         return true;
     case Ev::TouchDown: {
         touch_menu_ = menu_peek_hit(in);
+        bool calm = !qp_.others_moving() && qp_.presses().rest(now);
         if (touch_menu_ && qp_.key_focus())
             full_ = true;
         qp_.drop_key_focus();
@@ -5276,7 +5277,7 @@ bool App::quickplay_touch(const Event& in, int64_t now)
             qp_.event(e, now);
             qp_ask_ = true;
         }
-        front_dirty_ = true;
+        front_dirty_ = front_dirty_ || touch_menu_ || !calm || !qp_.pressed_tile() || qp_.press_damage().empty();
         return false;
     }
     case Ev::TouchMove:

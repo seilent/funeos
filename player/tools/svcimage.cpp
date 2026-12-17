@@ -52,6 +52,8 @@ std::string machine(const std::string& path)
     unsigned m = h[EI_DATA] == ELFDATA2MSB ? (unsigned)h[18] << 8 | h[19] : (unsigned)h[19] << 8 | h[18];
     if (m == EM_MIPS && h[EI_CLASS] == ELFCLASS32 && h[EI_DATA] == ELFDATA2LSB)
         return "mips32el";
+    if (m == EM_ARM && h[EI_CLASS] == ELFCLASS32 && h[EI_DATA] == ELFDATA2LSB)
+        return "arm";
     if (m == EM_X86_64)
         return "x86_64";
     if (m == EM_AARCH64)

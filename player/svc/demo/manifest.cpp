@@ -14,7 +14,7 @@ SvcManifest svc_demo_manifest(bool dev)
     m.version_text = "0.0.1";
     m.major = (uint8_t)sp::major;
     m.minor = (uint8_t)sp::minor;
-    m.boards = {sp::val::BOARD::v1, sp::val::BOARD::a105};
+    m.boards = {sp::val::BOARD::v1, sp::val::BOARD::a105, sp::val::BOARD::a30};
     m.caps = 1u << sp::val::CAP::stream | 1u << sp::val::CAP::streamTimed | 1u << sp::val::CAP::favorites |
              1u << sp::val::CAP::playEvents | 1u << sp::val::CAP::lyrics | 1u << sp::val::CAP::download;
     m.pivots = {{"favorites", "favorites"}, {"albums", "albums"}, {"downloads", "downloads", true}};

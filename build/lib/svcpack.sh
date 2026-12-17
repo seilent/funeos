@@ -84,8 +84,8 @@ files() {
         [[ $(field dev "$info") == "$([[ $kind == dev ]] && echo 1 || echo 0)" ]] ||
             die "$m dev flag $(field dev "$info"), build/lib/svc.txt has $id $kind"
         [[ $(field band "$info") == "0 0" ]] || die "$m has an image band ($(field band "$info")), a built in helper has none"
-        if ! for_board "$info" "$board"; then
-            echo "svcpack: $id is not for $board, not packed" >&2
+        if ! for_board "$info" "$svcboard"; then
+            echo "svcpack: $id is not for $svcboard, not packed" >&2
             continue
         fi
         if [[ $kind == dev ]] && ((!test)); then
@@ -128,8 +128,8 @@ verify() {
     [[ $tc != fwtest || $board == a105 ]] || die "usr/bin/funeos is a fwtest build for $board, fwtest is the a105's"
     echo "svcpack: etc/funeos/trust $tc, the class of usr/bin/funeos"
     marker "$out" "$root" "$tc"
-    got=$("$tool" check "$root" "$board" "$kind" "$owner") || rc=$?
-    ((rc <= 1)) || die "$tool check $root $board failed, rc $rc"
+    got=$("$tool" check "$root" "$svcboard" "$kind" "$owner") || rc=$?
+    ((rc <= 1)) || die "$tool check $root $svcboard failed, rc $rc"
     while read -r id st size flag mach; do
         [[ -n $id ]] || continue
         if [[ $st != ok ]]; then
@@ -168,7 +168,7 @@ verify() {
     while read -r id want; do
         [[ -n $id && ($want == release || $kind == test) ]] || continue
         info=$("$tool" manifest "$out/svc/$id/manifest" 2> /dev/null) || { bad+=("no manifest for $id in $out"); continue; }
-        if for_board "$info" "$board" && [[ " ${packed[*]} " != *" $id "* ]]; then
+        if for_board "$info" "$svcboard" && [[ " ${packed[*]} " != *" $id "* ]]; then
             bad+=("$want helper $id is not packed")
         fi
     done <<< "$rows"
@@ -179,16 +179,18 @@ verify() {
     echo "svcpack: ${#packed[@]} helpers verified ($kind key image)"
 }
 
-board=${2:-} arch=mips
+board=${2:-} svcboard=${2:-} arch=mips
 if [[ -n $board ]]; then
     . "$repo/player/dev/boards.sh"
     board_facts "$board" || usage
     arch=$board_arch
+    svcboard=${board_image##*/}
 fi
 case $arch in
     mips) machine=mips32el ;;
     a64 | a64g) machine=aarch64 ;;
-    *) die "board $board arch $arch, want mips, a64 or a64g" ;;
+    a32) machine=arm ;;
+    *) die "board $board arch $arch, want mips, a64, a64g or a32" ;;
 esac
 case ${1:-} in
     list) (($# == 1)) || usage; entries ;;

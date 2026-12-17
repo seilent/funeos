@@ -2095,6 +2095,11 @@ demo_style() {
     ffmpeg -hide_banner -loglevel error -y -i "$r/folder/a.flac" -c copy \
         -metadata genre='Progressive Electronic And Ambient Soundtrack' "$r/folder/genre.flac"
     mv "$r/folder/genre.flac" "$r/folder/a.flac"
+    f=$(cd "$r" && find . -name '01 Neko Lebel.flac' -print -quit)
+    [[ -n $f ]] || { echo "build.sh: demo-style track 01 Neko Lebel missing" >&2; exit 1; }
+    ffmpeg -hide_banner -loglevel error -y -i "$r/$f" -f lavfi -i anullsrc=r=8000:cl=mono -t 180 -map 1:a \
+        -map_metadata 0 -metadata title='Neko Jupel' -c:a flac "$r/descender.flac"
+    mv "$r/descender.flac" "$r/$f"
     find "$r" -exec touch -h -d @1791640260 {} +
     "$out/host/funeos" --scan "$r" "$out/demo-style/data" "$out/demo-style" > /dev/null
 }

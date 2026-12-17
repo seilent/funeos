@@ -1727,6 +1727,7 @@ public:
     }
     GpuStats gpu_stats() const { return backend_.stats(); }
     bool gpu_frames() const { return backend_.frames(frame_seq_); }
+    uint64_t frame_seq() const { return frame_seq_; }
     int gpu_depth() const { return backend_.depth(); }
     GpuPaths gpu_paths() const { return backend_.paths(); }
     GpuUps gpu_ups(uint32_t seq) const { return backend_.ups_of(seq); }

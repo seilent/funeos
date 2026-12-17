@@ -83,6 +83,7 @@ constexpr int kClsNpFlat = kGpuClasses, kClsNpMixFlat = kGpuClasses + 1;
 constexpr int kNpFlatClasses = board::kGlUpSpans > 0 ? 2 : 0;
 constexpr int kClsStyArt = kGpuClasses + kNpFlatClasses, kClsStyMark = kClsStyArt + 1, kClsStyText = kClsStyArt + 2;
 constexpr int kStyleClasses = board::kStyleTail ? 3 : 0;
+static_assert(!board::kStyleListed || board::kStyleTail, "a board that lists the style has its tail classes");
 constexpr int kGpuClassesAll = kGpuClasses + kNpFlatClasses + kStyleClasses;
 
 using GpuClassMask = uint64_t;

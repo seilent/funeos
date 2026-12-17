@@ -610,6 +610,7 @@ for style_tap in home:2000:0:tap:hero home:2000:0:tap:item:0 home:2000:0:tap:rec
     playlist:2000:0:tap:row:0 playlist:2000:0:reload:tap:row:0; do
     style_list+=("style:$style_tap:teal")
 done
+style_list+=(style:np:1000:0:volcap:teal)
 ask_list=()
 for ask_case in askusb asknotice askplayer askupdate askgoback askbuiltin askimport askpin askpinshow askpair askweb \
     askapp askapperror askkeys askvol asklock asklockpin askdiscard asklockclock asklockvol askhold askstorage; do
@@ -629,9 +630,9 @@ for switch_case in switchui switchrx askusb:answer:switchui asklock:answer:switc
 done
 ask_list+=(kb:500:text:switchui:restlog)
 stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:1000:0:moves:nav:still:teal
-    homenp=style:home:1000:0:play:moves:homenp:still:teal
-    album=style:albums:1000:0:moves:album:still:teal keys=style:albums:1000:0:moves:keys:still:teal
-    rapid=style:np:1000:0:moves:rapid:still:teal volume=style:np:1000:0:moves:volume:still:teal
+    homenp=style:home:1000:1:play:moves:homenp:still:teal
+    album=style:albums:1000:0:moves:album:still:teal keys=style:albums:1000:1:mix:moves:keys:still:teal
+    rapid=style:np:1000:1:mix:moves:rapid:still:teal volume=style:np:1000:0:onalbums:moves:volume:still:teal
     idle=style:home:1000:0:moves:idle:teal bar=style:home:1000:0:none:moves:bar:teal
     fling=style:albums:1000:0:moves:fling:teal)
 nav_list=(home=home:navon qp=qp:1000:navon hub=hub:navon hub-songs=hub:songs:9:navon hub-end=hub:songs:@end:navon

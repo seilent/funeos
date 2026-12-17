@@ -7875,6 +7875,8 @@ void App::pop_page(int64_t now, bool morph)
 {
     if constexpr (board::kStyleUi)
         if (style_on()) {
+            if (style_.depth() > 1 && style_.top_move() != style::Move::Leaving)
+                style_.cancel_touch();
             style_left(style_.leave(now), now);
             return;
         }
@@ -19630,6 +19632,15 @@ fd::Shown App::style_show(int64_t now, Presenter& p, Rect& d)
         o.extra = page_full_ ? kScreen : Rect{};
         page_full_ = false;
         fd::Shown s = show(f, style_.src(), p, now, hooks, o);
+#if FD_DEVCTL
+        if (log_frames_on()) {
+            static const char* const kShownName[] = {"none", "cpu", "gpu", "held"};
+            const char* term = style_.motion_term(now, style_parts_shown());
+            log_info("funeos: style frame %llu at %lld %s shown %s damage %d %d %d %d ops %d\n",
+                     (unsigned long long)frame_seq_, (long long)now, term ? term : "rest", kShownName[(int)s],
+                     f.damage.x0, f.damage.y0, f.damage.x1, f.damage.y1, f.n);
+        }
+#endif
         if (s == fd::Shown::Held && !o.extra.empty())
             page_full_ = true;
         if (s != fd::Shown::Held)
@@ -19830,9 +19841,11 @@ void App::style_key(const Event& e, int64_t now)
                 transport_core(e, now);
             return;
         case Ev::PlayDouble:
-            if (style_.page() == style::Screen::Np)
+            if (style_.page() == style::Screen::Np) {
+                if (style_.top_move() != style::Move::Leaving)
+                    style_.cancel_touch();
                 style_left(style_.leave(now), now);
-            else if (!dac_held())
+            } else if (!dac_held())
                 style_.open(style::Screen::Np, kNone, now);
             return;
         case Ev::PrevHold:
@@ -27782,7 +27795,7 @@ void App::tick_at(int64_t now)
                 lag = gpu_lag();
             }
         }
-        if (down_tick_ && !animating())
+        if (down_tick_ && !rest_animating())
             down_tick_ = false;
         if (!style_on()) {
             if (lyr_exit_ && (phase_ != Phase::Np || !np_.lyrics_shown()))
@@ -28299,7 +28312,7 @@ void App::tick_at(int64_t now)
                 saver_.drop_lead();
                 saver_warm_ = -1;
             }
-            if (saver_armed() && saver_warm_ != due && now >= due - Saver::kLeadMs && now < due && !animating()) {
+            if (saver_armed() && saver_warm_ != due && now >= due - Saver::kLeadMs && now < due && !rest_animating()) {
                 saver_warm_ = due;
                 saver_text();
                 saver_lead_ = saver_lead();
@@ -28768,9 +28781,9 @@ int64_t App::wake_step() const
     if (saver_armed()) {
         if (t16_prep_at_ < 0 && t16_staged(now_))
             take(saver_from() + saver_after_ms_ - kT16PrepMs);
-        if (saver_warm_ != saver_from() + saver_after_ms_ && !animating())
+        if (saver_warm_ != saver_from() + saver_after_ms_ && !rest_animating())
             take(std::max(now_ + 1, saver_from() + saver_after_ms_ - Saver::kLeadMs));
-        take(animating() ? saver_from() + saver_after_ms_ : std::max(now_ + 1, saver_from() + saver_after_ms_));
+        take(rest_animating() ? saver_from() + saver_after_ms_ : std::max(now_ + 1, saver_from() + saver_after_ms_));
     }
     if (turn_.at >= 0)
         take(now_ + 1);
@@ -33227,7 +33240,7 @@ void App::shot_home_sub(size_t i, const std::string& s)
 
 int64_t App::gpu_ahead_room() const
 {
-    return !qp_front_ && animating() ? 0 : gpu_rest_tick_ - hold_take_ - backend_.ahead_used();
+    return !qp_front_ && rest_animating() ? 0 : gpu_rest_tick_ - hold_take_ - backend_.ahead_used();
 }
 
 void App::pan_glow_ops(Frame& f)

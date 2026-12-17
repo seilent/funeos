@@ -45,6 +45,14 @@ constexpr Rect square(int x, int y, int side) { return {x, y, x + side, y + side
 constexpr int kNpSide = px_of(tok::rail_npCover), kHeroSide = px_of(tok::rail_homeCover),
               kRecentSide = px_of(tok::rail_recentCover), kRowSide = px_of(tok::rail_artCover),
               kPickSide = px_of(tok::rail_pickTile);
+
+constexpr Rect np_art() { return square(px_of(tok::rail_contentX0), px_of(tok::rail_npCoverY), kNpSide); }
+constexpr Rect hero_art() { return square(px_of(tok::rail_contentX0), px_of(tok::rail_homeCoverY), kHeroSide); }
+constexpr Rect recent_art(int i)
+{
+    return square(px_of(i == 0 ? tok::rail_recent0X : i == 1 ? tok::rail_recent1X : tok::rail_recent2X),
+                  px_of(tok::rail_recentTop), kRecentSide);
+}
 constexpr int kNpCells = 3, kHeroCells = 3, kRecentCells = 3, kRowCells = 18, kRowCellsAcross = 9, kPickCells = 6;
 constexpr int kCellNp = 0, kCellHero = kCellNp + kNpCells, kCellAlbum = kCellHero + kHeroCells,
               kCellRecent = kCellAlbum + 1, kCellRow = kCellRecent + kRecentCells, kCellPick = kCellRow + kRowCells,
@@ -73,7 +81,7 @@ constexpr int kMarkPrev = 0, kMarkNext = 1, kMarkPlay = 2, kMarkPause = 3, kMark
 
 constexpr Rect mark_rect(int i) { return square(i * kMarkPitch, 0, kMarkSide); }
 
-constexpr int kDigitX = 96, kDigitW = 54, kDigits = 10;
+constexpr int kDigitX = 96, kDigitW = 54, kDigitCells = 10;
 
 constexpr Rect digit_rect(int d) { return {kDigitX + d * kDigitW, 0, kDigitX + (d + 1) * kDigitW, kMarkH}; }
 
@@ -88,6 +96,7 @@ constexpr Rect text_slot(int i) { return {0, i * kTextSlotH, kPortraitW, (i + 1)
 
 constexpr int kNpSlots = 3, kNpSlotH = 416;
 constexpr int kNpLinesTop = px_of(tok::rail_npTitleBaseline) - px_of(tok::rail_npTitleLine);
+constexpr int kNpBoxes = 6;
 
 constexpr Rect np_slot(int i) { return {0, i * kNpSlotH, kPortraitW, (i + 1) * kNpSlotH}; }
 
@@ -103,7 +112,7 @@ constexpr bool all_inside(Rect (*at)(int), int n, int w, int h)
 
 static_assert(all_inside(cell_rect, kCells, kArtW, kArtH), "every cover cell sits inside the StyArt extent");
 static_assert(all_inside(mark_rect, kMarks, kMarkW, kMarkH), "every rail glyph cell sits inside the StyMark extent");
-static_assert(all_inside(digit_rect, kDigits, kMarkW, kMarkH),
+static_assert(all_inside(digit_rect, kDigitCells, kMarkW, kMarkH),
               "every volume digit cell sits inside the StyMark extent");
 static_assert(kDigitX >= kMarks * kMarkPitch, "the volume digits sit after the rail glyph cells");
 static_assert(all_inside(hero_slot, kHeroSlots, kText2W, kText2H), "every hero slot sits inside the StyText2 extent");
@@ -275,15 +284,15 @@ public:
         land(now);
         turn_at_ = veil_at_ = mark_at_ = line_at_ = tab_in_ = tab_move_ = roll_at_ = level_at_ = -1;
         key_at_.fill(-1);
-        rest_at_ = -1;
+        rest_at_ = press_out_ = -1;
         track_land(now);
+        settle_scroll();
     }
     void cancel_touch()
     {
         down_ = false;
         edge_.reset();
-        drag_.reset();
-        press_row_ = -1;
+        settle_scroll();
     }
 
 private:
@@ -329,10 +338,12 @@ private:
         int64_t asked = -1, at = -1, end = -1;
         int from = 0, to = -1, np_from = kCellNp, hero_from = kCellHero;
         bool prev = false, said = false;
+        int next = -1;
     };
     struct Side {
         int screen = -1;
         uint32_t item = kNone;
+        uint64_t key = 0;
         Lib lib;
         std::vector<uint32_t> artist_albums;
         int track_x = 0;
@@ -342,12 +353,24 @@ private:
         int cell[kArtSlots] = {};
         uint32_t shared = 0;
         pos64 scroll = 0;
-        int win = -1;
+        int win = -1, end = -1;
+        bool waits = false;
     };
     struct Item {
         std::string title, sub, value, number, time;
         uint32_t album = kNone, track = kNone;
         bool tracked = false;
+    };
+    struct RowFit {
+        TextStyle title, sub;
+        std::string line, sub_line;
+        int x = 0;
+    };
+    struct HomeLine {
+        const char* text = "";
+        TextStyle st;
+        int x = 0, base = 0;
+        bool right = false, dim = false;
     };
     struct Pose {
         double deg = 0, scale = 1;
@@ -374,9 +397,15 @@ private:
     int rows_shown(const Side& sd) const;
     int first_row(const Side& sd) const;
     pos64 limit_of(const Side& sd) const;
-    void scroll_to_front();
+    void scroll_to_front(bool keep);
+    void settle_scroll();
+    void cover(int side);
     int list_top(const Side& sd) const { return row_top(sd, 0); }
     int top_of(const Side& sd, int row) const { return row_top(sd, row) - px64(sd.scroll); }
+    Rect row_art(const Side& sd, int row) const
+    {
+        return square(px_of(tok::rail_contentX0), top_of(sd, row) + px_of(tok::rail_artCoverTop), kRowSide);
+    }
     Target hit(const Side& sd, int x, int y) const;
     Rect target_rect(const Side& sd, Target t) const;
     int list_size(const Side& sd) const;
@@ -388,9 +417,19 @@ private:
     int info_base(const Side& sd) const;
     bool album_text(const Side& sd, std::string& title, std::string& artist, std::string& third) const;
     Rect line_box(int x0, int x1, int base, int px, int line) const;
+    void hero_title(const std::string& title, std::vector<std::string>& lines) const;
+    std::string hero_sub(const std::string& s) const;
+    int np_line(const TextStyle& st, const std::string& s, std::string& out) const;
     int hero_boxes(const std::string& title, const std::string& artist, const std::string& third, bool each,
-                   Rect* out) const;
-    int np_boxes(Rect* out) const;
+                   Rect* out, int* ink = nullptr) const;
+    int np_boxes(const Slot& sl, Rect* out, int& row, int* ink = nullptr) const;
+    int track_boxes(const Slot& sl, bool on_np, Rect* out, int& row, int* ink = nullptr) const;
+    int home_lines(HomeLine* out) const;
+    int home_boxes(Rect* out, int* ink) const;
+    Rect row_band(const Side& sd, int k) const;
+    RowFit row_fit(const Side& sd, const Item& it, int right64) const;
+    int row_ink(const Side& sd, int row) const;
+    int line_y(const board::KeySpan& s, int& left, bool both) const;
     bool play_now(const Side& sd, int row, Now& out) const;
     Rect playing_cover(bool& ring) const;
     void push_move(Screen s, uint32_t item, int64_t now, Rect from, bool ring);
@@ -401,17 +440,25 @@ private:
     int veil(int64_t now) const;
     bool answering(int64_t now) const;
     bool idles() const;
+    bool bar_rests(int64_t now) const;
+    void tab_pose(int64_t now, int& dx, int& fade) const;
+    void tab_rect(int64_t now, int& top, int& bottom) const;
+    int focus_a(int64_t now) const;
+    Rect focus_rect(const Side& sd, int row, int dy) const;
     int64_t bar_time(int side, int64_t now) const;
-    void bar_ops(Frame& f, uint16_t id, Rect track, int64_t t) const;
+    void bar_ops(Frame& f, uint16_t id, Rect track, Rect clip, int64_t t) const;
     Pose in_pose(int64_t now) const;
-    int newest() const { return tm_.to >= 0 ? tm_.to : line_slot_; }
-    void track_ask(int to, bool prev, int64_t now);
+    int newest() const { return tm_.next >= 0 ? tm_.next : tm_.to >= 0 ? tm_.to : line_slot_; }
+    void track_ask(int to, int64_t now);
     void track_land(int64_t now);
-    void roles(int base, int* map, const uint32_t* ids, bool phone, uint64_t key, bool card);
+    void cell_roles(int base, int* map, const uint32_t* ids, bool phone, uint64_t key, bool card, int from);
     const Entry& dest() const;
     bool key(int side, const Entry& e);
     void cells_for(int side);
     bool side_whole(int side, uint16_t& id, uint32_t& v) const;
+    bool grow_ready(const Now& nw, int& cell) const;
+    bool cover_ready(int c0, int c1, uint32_t id, bool track, int& cell) const;
+    bool flight_veiled() const;
     int length(Kind k) const;
     void ask(Kind k, int64_t now);
     void settle();
@@ -433,18 +480,18 @@ private:
     int digit_w64(const TextStyle& st) const;
     int draw_tabular(Canvas& c, const TextStyle& st, const std::string& s, int x, int base, uint32_t rgb,
                      bool right) const;
-    void side_ops(Frame& f, uint16_t first, int side, Rect band, int64_t t, bool ring, int64_t now) const;
-    void band_ops(Frame& f, uint16_t first, int64_t now) const;
-    void grow_ops(Frame& f, uint16_t first, int64_t t) const;
-    void fall_ops(Frame& f, uint16_t first, int64_t t) const;
+    void side_ops(Frame& f, uint16_t first, int side, Rect band, int64_t t, bool ring, int64_t now, bool live) const;
+    void band_ops(Frame& f, uint16_t first, int64_t now, bool live) const;
+    void grow_ops(Frame& f, uint16_t first, int64_t t, bool live) const;
+    void fall_ops(Frame& f, uint16_t first, int64_t t, bool live) const;
     void rise_ops(Frame& f, uint16_t first, int64_t t) const;
-    void home_ops(Frame& f, uint16_t first, int side, int64_t now) const;
+    void home_ops(Frame& f, uint16_t first, int side, int64_t now, bool live) const;
     void square_ops(Frame& f, uint16_t cell, uint16_t name, Rect r, int side) const;
-    void np_ops(Frame& f, uint16_t first, int side, int64_t now) const;
+    void np_ops(Frame& f, uint16_t first, int side, int64_t now, bool live) const;
     void np_cover(Frame& f, uint16_t first, int side, int64_t now) const;
     void album_cover(Frame& f, uint16_t first) const;
     void list_ops(Frame& f, uint16_t first, int side, Rect band, int64_t t, bool ring, int64_t now) const;
-    void rail_ops(Frame& f, uint16_t first, int64_t now) const;
+    void rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const;
     void track_ops(Frame& f, uint16_t first, int64_t now) const;
     void paint_page(Canvas& c, const Side& sd) const;
     void paint_status(Canvas& c) const;
@@ -493,10 +540,13 @@ private:
     Pose turn_from_;
     int veil_from_ = 0, veil_to_ = 0, mark_rings_ = 0;
     Rect mark_ring_[4];
+    int digit_w64_[kDigitCells] = {};
     std::array<int64_t, board::kKeySpans.size()> key_at_{};
-    int line_span_ = -1, tab_span_ = -1, tab_from_ = -1, vol_ = -1, vol_from_ = -1, level_from_ = 0, level_to_ = 0;
+    int line_span_ = -1, tab_span_ = -1, tab_from_ = -1, vol_ = -1, vol_from_ = -1, level_to_ = 0;
+    fx level_from_ = 0;
     int64_t line_at_ = -1, tab_in_ = -1, tab_last_ = -1, tab_move_ = -1, roll_at_ = -1, level_at_ = -1;
-    bool swap_ = false, digits_ = false, held_still_ = false;
+    int tab_dx0_ = 0, tab_fade0_ = 0, tab_top0_ = 0, tab_bottom0_ = 0;
+    bool swap_ = false, digits_ = false, held_still_ = false, answered_ = false;
     int64_t rest_at_ = -1, bar_t_ = -1;
     Slot slots_[kNpSlots];
     int line_slot_ = 0;

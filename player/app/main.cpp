@@ -12738,6 +12738,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             }
             uint32_t album = snap->album_order(n);
             bool idle = std::find(f.begin() + 1, f.end(), "none") != f.end();
+            bool mix = std::find(f.begin() + 1, f.end(), "mix") != f.end();
             style::Card card;
             for (const std::string& w : sf) {
                 if (w == "pic" || w == "gone")
@@ -12761,14 +12762,22 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             }
             bool playing = std::find(f.begin() + 1, f.end(), "play") != f.end();
             if (!idle)
-                acts.push_back({500, [&player, snap, album, playing](int) {
+                acts.push_back({500, [&player, snap, album, playing, mix, n](int) {
                                     std::vector<uint32_t> tracks;
-                                    for (uint32_t k = 0; k < snap->album(album).count; k++)
+                                    for (uint32_t k = 0; mix && k < 8 && n + k < snap->music_albums(); k++)
+                                        tracks.push_back(
+                                            snap->album_track(snap->album(snap->album_order(n + k)).first));
+                                    for (uint32_t k = 0; !mix && k < snap->album(album).count; k++)
                                         tracks.push_back(snap->album_track(snap->album(album).first + k));
                                     player.play(tracks, 0);
                                     if (!playing)
                                         player.pause();
                                 }});
+            if (std::find(f.begin() + 1, f.end(), "volcap") != f.end()) {
+                acts.push_back({500, [&player](int) { player.set_volume(255, 0); }});
+                key(1000, Ev::VolUp);
+                key(1100, Ev::VolUpRelease);
+            }
             if (std::find(f.begin() + 1, f.end(), "phone") != f.end()) {
                 app.force_bt_scope(true);
                 app.set_bt(&shot_bt_send);
@@ -12953,7 +12962,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                         fprintf(stderr, "funeos: shot warm owed %d wake in %s\n",
                                                 (int)app.shot_warm_owed(), in.c_str());
                                     }});
-            acts.push_back({600, [&app, &f, &broken, which, album, by_row, n](int) {
+            bool on_albums = std::find(f.begin() + 1, f.end(), "onalbums") != f.end();
+            acts.push_back({600, [&app, &f, &broken, which, album, by_row, n, on_albums](int) {
                                 uint32_t item = which == style::Screen::Album ? album : by_row ? n : kNone;
                                 if (which == style::Screen::Folders && f.size() > 4) {
                                     std::string dir = f[4];
@@ -12967,6 +12977,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                         return;
                                     }
                                 }
+                                if (on_albums)
+                                    app.shot_style(style::Screen::Albums, kNone);
                                 app.shot_style(which, item);
                             }});
             frame_hook = [&app](int t) { app.shot_style_feed(t); };
@@ -12996,8 +13008,11 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                       {7100, false, {style::Hit::Header, 0}}}},
                     {"homenp", 3000, {{600, false, {style::Hit::Hero, 0}}, {1800, true, {}}}},
                     {"idle", 9000, {}},
-                    {"fling", 3512, {}},
-                    {"bar", 6500, {{4200, false, {style::Hit::Item, 0}}, {5000, false, {style::Hit::Header, 0}}}},
+                    {"fling", 4200, {}},
+                    {"bar", 10300,
+                     {{4200, false, {style::Hit::Item, 0}},
+                      {5400, false, {style::Hit::Header, 0}},
+                      {9200, false, {style::Hit::Recent, 0}}}},
                     {"album", 6000,
                      {{600, false, {style::Hit::Row, 1}},
                       {2200, false, {style::Hit::Row, 1}},
@@ -13015,6 +13030,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                       {11900, false, {style::Hit::Header, 0}},
                       {12700, false, {style::Hit::Header, 0}},
                       {13500, false, {}, true, Ev::Next},
+                      {14700, false, {}, true, Ev::PlayDown},
                       {15900, false, {}, true, Ev::VolUp},
                       {16000, false, {}, true, Ev::VolUpRelease},
                       {16050, false, {}, true, Ev::VolUp},
@@ -13023,28 +13039,32 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                      {{500, false, {}, true, Ev::Next},
                       {620, false, {}, true, Ev::Next},
                       {740, false, {}, true, Ev::Next},
+                      {960, false, {}, true, Ev::Next},
                       {2240, false, {}, true, Ev::Prev},
                       {2340, false, {}, true, Ev::Prev}}},
-                    {"volume", 9990,
+                    {"volume", 12100,
                      {{500, false, {}, true, Ev::VolUp},     {600, false, {}, true, Ev::VolUpRelease},
                       {650, false, {}, true, Ev::VolUp},     {750, false, {}, true, Ev::VolUpRelease},
                       {800, false, {}, true, Ev::VolUp},     {900, false, {}, true, Ev::VolUpRelease},
                       {950, false, {}, true, Ev::VolUp},     {1050, false, {}, true, Ev::VolUpRelease},
                       {1100, false, {}, true, Ev::VolUp},    {1200, false, {}, true, Ev::VolUpRelease},
                       {1250, false, {}, true, Ev::VolUp},    {1350, false, {}, true, Ev::VolUpRelease},
-                      {3050, false, {}, true, Ev::VolDown},  {3150, false, {}, true, Ev::VolDownRelease},
-                      {3230, false, {}, true, Ev::VolDown},  {3330, false, {}, true, Ev::VolDownRelease},
-                      {3410, false, {}, true, Ev::VolDown},  {3510, false, {}, true, Ev::VolDownRelease},
-                      {3590, false, {}, true, Ev::VolDown},  {3690, false, {}, true, Ev::VolDownRelease},
-                      {5290, false, {}, true, Ev::PlayDouble},
-                      {5890, false, {}, true, Ev::VolUp},    {5990, false, {}, true, Ev::VolUpRelease},
-                      {6040, false, {}, true, Ev::VolUp},    {6140, false, {}, true, Ev::VolUpRelease},
+                      {1800, false, {}, true, Ev::VolDown},  {1900, false, {}, true, Ev::VolDownRelease},
+                      {3350, false, {}, true, Ev::VolDown},  {3450, false, {}, true, Ev::VolDownRelease},
+                      {3530, false, {}, true, Ev::VolDown},  {3630, false, {}, true, Ev::VolDownRelease},
+                      {3710, false, {}, true, Ev::VolDown},  {3810, false, {}, true, Ev::VolDownRelease},
+                      {3890, false, {}, true, Ev::VolDown},  {3990, false, {}, true, Ev::VolDownRelease},
+                      {5590, false, {}, true, Ev::PlayDouble},
                       {6190, false, {}, true, Ev::VolUp},    {6290, false, {}, true, Ev::VolUpRelease},
-                      {7590, false, {}, true, Ev::PlayDown}, {7990, false, {}, true, Ev::PlayHold}}},
+                      {6340, false, {}, true, Ev::VolUp},    {6440, false, {}, true, Ev::VolUpRelease},
+                      {6490, false, {}, true, Ev::VolUp},    {6590, false, {}, true, Ev::VolUpRelease},
+                      {6900, false, {}, true, Ev::PlayDown}, {7300, false, {}, true, Ev::PlayHold},
+                      {8900, false, {}, true, Ev::PlayDown}, {9300, false, {}, true, Ev::PlayHold},
+                      {10600, false, {}, true, Ev::VolUp},   {10700, false, {}, true, Ev::VolUpRelease}}},
                 };
                 std::string name = moves + 1 != f.end() ? *(moves + 1) : "";
                 const auto* m = std::find_if(std::begin(cases), std::end(cases),
-                                             [&name](const auto& c) { return name == c.first; });
+                                             [&name](const auto& c) { return name == c.name; });
                 if (m == std::end(cases)) {
                     fprintf(stderr, "funeos: shot style: no moves case %s\n", name.c_str());
                     return 2;
@@ -13052,13 +13072,16 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 end = 1200;
                 for (const Step& st : m->steps) {
                     if (st.press) {
-                        Ev down = st.key == Ev::Prev   ? Ev::PrevDown
-                                  : st.key == Ev::Next ? Ev::NextDown
-                                  : st.key == Ev::Play ? Ev::PlayDown
-                                                       : st.key;
+                        bool twice = st.key == Ev::PlayDouble;
+                        Ev down = st.key == Ev::Prev            ? Ev::PrevDown
+                                  : st.key == Ev::Next          ? Ev::NextDown
+                                  : st.key == Ev::Play || twice ? Ev::PlayDown
+                                                                : st.key;
+                        if (twice)
+                            key(end + st.at - 250, down);
                         if (down != st.key)
                             key(end + st.at - 100, down);
-                        key(end + st.at, st.key);
+                        key(end + st.at + (st.key == Ev::Play ? (int)(tok::input_knobDoubleMs >> kFxBits) : 0), st.key);
                         continue;
                     }
                     if (!st.edge) {
@@ -13086,12 +13109,14 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                 }
                 if (name == "idle")
                     for (int at : {3000, 8000})
-                        acts.push_back({end + at, [&app](int) {
+                        acts.push_back({end + at, [&app](int t) {
                                             const char* on = app.animating_term(true);
                                             const char* rest = app.animating_term(false);
-                                            fprintf(stderr, "funeos: shot style idle term %s rest %s\n",
+                                            fprintf(stderr, "funeos: shot style idle term at %d %s rest %s\n", t,
                                                     on ? on : "none", rest ? rest : "none");
                                         }});
+                if (name == "volume")
+                    acts.push_back({end, [&player](int) { player.set_volume(160, 0); }});
                 run = m->length * 60 / 1000 + 1;
             }
         }
@@ -17144,6 +17169,14 @@ int main(int argc, char** argv)
                 if (ph != carry_ph)
                     carry_ph = ph;
             }
+#if FD_DEVCTL
+            if constexpr (board::kStyleUi)
+                if (log_frames_on())
+                    log_info("funeos: frame %llu %s work %lld us up %llu B gpu %u presents %u gpu up %d\n",
+                             (unsigned long long)app.frame_seq(), ph.c_str(), (long long)(work / 1000),
+                             (unsigned long long)(g1.upload - g0.upload), g1.frames - g0.frames,
+                             p.frame_presents(), (int)g0.up);
+#endif
             App::Motion pm = app.motion(App::MotionId::Pan);
             st.motion_begun(pm.label, pm.begin);
 #endif

@@ -472,8 +472,8 @@ linux_build() {
     needed=$(readelf -d "$bin" 2> /dev/null | grep -c NEEDED || true)
     echo "installer: linux $bin $size bytes, $needed NEEDED, $(file -b "$bin")"
     ((needed == 0)) || { echo "installer: $bin has NEEDED entries" >&2; return 1; }
-    ((size < 3828 * 1024)) || {
-        echo "installer: $bin is $size bytes, want under 3828 KiB (3906488 bytes with the journal replay," \
+    ((size < 3856 * 1024)) || {
+        echo "installer: $bin is $size bytes, want under 3856 KiB (3935160 bytes with the nw-a series rule," \
             "13384 of margin)" >&2
         return 1
     }

@@ -34,6 +34,9 @@ constexpr int64_t kRemoveMs = 30000, kOffMs = 30000;
 constexpr char kPlslotBin[] = "/usr/bin/funeos-plslot";
 constexpr uint64_t kNwaMiscBytes = 0x80000, kNwaRecoveryBytes = 0x1000000;
 constexpr bool kAb = board::kUpdateKind == board::UpdateKind::A105Ab;
+constexpr bool kNw = board::kUpdateKind == board::UpdateKind::NwRec;
+constexpr bool kRk = board::kUpdateKind == board::UpdateKind::RkRec;
+static_assert(kAb || kNw || kRk, "the engine runs on an a/b, a nw-a or a rockchip recovery board");
 
 constexpr bool same(const char* a, const char* b)
 {
@@ -60,12 +63,19 @@ constexpr size_t upt_index(const char* name)
     return i;
 }
 
-constexpr size_t kRecBoot = rec_index(kAb ? "boot" : "bootimg"), kRecSystem = rec_index(kAb ? "system" : "android");
+constexpr size_t kRecBoot = rec_index(kNw ? "bootimg" : "boot"),
+                 kRecSystem = rec_index(kAb ? "system" : kNw ? "android" : "backup");
 static_assert(kRecBoot < kRecEntries && kRecSystem < kRecEntries, "the record names the boot and system parts");
-static_assert(kAb || (upt_index(board::kRecNames[kRecBoot]) < kUptBoard.entries &&
-                      upt_index(board::kRecNames[kRecSystem]) < kUptBoard.entries &&
-                      upt_index("tee") < kUptBoard.entries),
+static_assert(!kNw || (upt_index(board::kRecNames[kRecBoot]) < kUptBoard.entries &&
+                       upt_index(board::kRecNames[kRecSystem]) < kUptBoard.entries &&
+                       upt_index("tee") < kUptBoard.entries),
               "the container holds every record entry and the tee");
+static_assert(!kRk || (kRecEntries == 2 && kRecBoot == kRecEntries - 1 && upt_index("heads") < kUptBoard.entries &&
+                       upt_index("boots") < kUptBoard.entries && upt_index("system") < kUptBoard.entries &&
+                       upt_index("logo") < kUptBoard.entries),
+              "the record names backup then boot, the container its heads, boots, system and logo");
+
+constexpr size_t rk_entry(size_t i) { return i == kRecBoot ? kUptBoard.entries : upt_index("system"); }
 
 bool size_of(const std::string& path, uint64_t& out)
 {
@@ -142,7 +152,7 @@ Have install_record(const UpdEnv& env, uint8_t* s, UpdRecord& r, int& fs, std::s
 UpdEnv upd_env()
 {
     UpdEnv env;
-    env.misc = kAb ? misc_device() : dumchar_part("misc");
+    env.misc = kAb || kRk ? misc_device() : dumchar_part("misc");
     env.ab_conf = read_text(kAbConfig);
     env.cmdline = read_text("/proc/cmdline");
     env.card_root = board::kMount;
@@ -153,8 +163,10 @@ UpdEnv upd_env()
 
 std::string slot_part(const UpdEnv& env, const char* name, int slot)
 {
-    if constexpr (!kAb)
+    if constexpr (kNw)
         return dumchar_part(name);
+    if constexpr (kRk)
+        return emmc_part(name, env.sys_block, env.dev_dir);
     return emmc_part(std::string(name) + (slot ? "_b" : "_a"), env.sys_block, env.dev_dir);
 }
 
@@ -264,6 +276,8 @@ bool nvp_node(const UpdEnv& env, const NvpNode& n, std::vector<uint8_t>& out, Nv
 
 std::string nwa_model(const UpdEnv& env)
 {
+    if constexpr (kRk)
+        return "";
     std::vector<uint8_t> fpi;
     NvpAt at = NvpAt::Bad;
     if (!nvp_node(env, kNvpFpi, fpi, at))
@@ -334,6 +348,8 @@ std::string nwa_tee(const UpdEnv& env, const UptHeader& h, const std::function<v
 
 std::string nwa_layout(const UpdEnv& env)
 {
+    if constexpr (kRk)
+        return rk_layout(env);
     std::string p9 = slot_part(env, "recovery", 0);
     if (part_bytes(env, env.misc) != kNwaMiscBytes || p9.empty() || part_bytes(env, p9) != kNwaRecoveryBytes)
         return "layout: misc or recovery is not the size the layout names";
@@ -444,9 +460,21 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         std::string m = nwa_model(env);
         if (!m.empty())
             return "model: " + m;
+        if constexpr (kRk) {
+            uint64_t at = 0;
+            std::string w = texted ? rk_heads(env, file, h, heads, at, {}) : "heads entry not read";
+            if (w.empty() && at != env.image_seq)
+                w = "the unit's parts are seq " + std::to_string(at) + ", the running image " +
+                    std::to_string(env.image_seq);
+            if (!w.empty())
+                return "heads: " + w;
+            w = rk_logo(h);
+            if (!w.empty())
+                return w;
+        }
     }
     for (size_t i = 0; i < kRecEntries; i++) {
-        const UptEntry& c = h.e[kAb ? upt_entry(i, (size_t)pick) : upt_index(board::kRecNames[i])];
+        const UptEntry& c = h.e[kRk ? rk_entry(i) : kAb ? upt_entry(i, (size_t)pick) : upt_index(board::kRecNames[i])];
         std::string dev = slot_part(env, board::kRecNames[i], fs);
         if (dev.empty())
             return std::string("no ") + board::kRecNames[i] + " partition";
@@ -458,6 +486,10 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
     }
     if (kAb && !part_sha(slot_part(env, "boot", fs), r.e[kRecEntries - 1].size, r.boot_before, {}, env.io))
         return "boot not read";
+    if constexpr (kRk) {
+        if (!part_sha(slot_part(env, "boot", fs), r.e[kRecBoot].size, r.boot_before, {}, env.io))
+            return "boot not read";
+    }
     uint64_t n = 0;
     if (kAb && size_of(env.data_dir + "/" + name, n) && n == (uint64_t)st.st_size)
         r.source |= kRecData;
@@ -467,7 +499,7 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         r.source |= kRecCard;
     if (!r.source)
         return kAb ? "file not in " + env.data_dir + " or on the card" : "file not in " + env.data_dir;
-    if constexpr (!kAb) {
+    if constexpr (kNw) {
         uint64_t at = 0;
         std::string w = texted ? nwa_heads(env, heads, at, {}) : "heads entry not read";
         if (w.empty() && at != env.image_seq)
@@ -495,6 +527,11 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         e = sector_read(env.misc, s, env.io);
         if (e != AbError::Ok)
             return std::string("misc: ") + ab_error_name(e);
+        if constexpr (kRk) {
+            std::string w = rk_misc_rest(env, s);
+            if (!w.empty())
+                return w;
+        }
         if (std::any_of(s, s + kBcbCommandSize, [](uint8_t b) { return b != 0; })) {
             bcb_compose(s, BcbCommand::Clear);
             e = sector_write(env.misc, s, env.io);
@@ -511,9 +548,31 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         if (!kept && !part_put(writer->fd, 0, p9, writer->size, writer->sha, {}, env.io))
             return "recovery not written";
     }
+    if constexpr (kRk) {
+        bcb_compose(s, BcbCommand::Clear, "", &r);
+        e = sector_write(env.misc, s, env.io);
+        return e == AbError::Ok ? "" : std::string("misc: ") + ab_error_name(e);
+    }
     bcb_compose(s, BcbCommand::Recovery, "", &r);
     e = sector_write(env.misc, s, env.io);
     return e == AbError::Ok ? "" : std::string("misc: ") + ab_error_name(e);
+}
+
+namespace {
+
+inline bool early_late(const UpdEnv& env, std::string& word, std::string& why)
+{
+    std::string m;
+    for (const char* f : {"/funeos-writer.late", "/funeos.booted"})
+        if (m.empty() && access((env.run_dir + f).c_str(), F_OK) == 0)
+            m = env.run_dir + f;
+    if (m.empty())
+        return false;
+    word.clear();
+    why += ", " + m + " is there, the boot went on without this step: no misc or result written";
+    return true;
+}
+
 }
 
 Early upd_early(const UpdEnv& env, std::string& word, std::string& why,
@@ -540,6 +599,10 @@ Early upd_early(const UpdEnv& env, std::string& word, std::string& why,
     auto cleared = [&](const std::string& w, const std::string& what) {
         word = w;
         why = what;
+        if constexpr (kRk) {
+            if (early_late(env, word, why))
+                return Early::Nothing;
+        }
         AbError c = sector_write(env.misc, clear, env.io);
         if (c != AbError::Ok) {
             why += std::string(", misc: ") + ab_error_name(c);
@@ -548,6 +611,11 @@ Early upd_early(const UpdEnv& env, std::string& word, std::string& why,
         return Early::Cleared;
     };
     auto taken = [&](const std::string& w, const std::string& what) {
+        if constexpr (kRk) {
+            why = what;
+            if (early_late(env, word, why))
+                return Early::Nothing;
+        }
         std::string left = before ? before(w) : std::string();
         if (left.empty())
             return cleared(w, what);
@@ -557,6 +625,10 @@ Early upd_early(const UpdEnv& env, std::string& word, std::string& why,
     if (rd == RecRead::None) {
         if (bcb_crash(s) != BcbCrash::None)
             return cleared("", "crash entry cleared");
+        if constexpr (kRk) {
+            if (rec_magic(s))
+                return cleared("", "a record of ours whose crc differs, cleared");
+        }
         std::string w = bcb_result(s);
         if (w.empty())
             return Early::Nothing;
@@ -610,11 +682,11 @@ Early upd_early(const UpdEnv& env, std::string& word, std::string& why,
         return rearm(chg ? Early::Charge : Early::Rearm);
     }
     if (r.state == RecState::Armed) {
-        bool set = !kAb && std::any_of(s, s + kBcbCommandSize, [](uint8_t b) { return b != 0; });
+        bool set = kNw && std::any_of(s, s + kBcbCommandSize, [](uint8_t b) { return b != 0; });
         return cleared("interrupted", set ? "armed record, interrupted, its boot command set: LK did not take it"
                                           : "armed record, interrupted");
     }
-    if constexpr (!kAb) {
+    if constexpr (kNw || kRk) {
         bool all = true;
         for (size_t i = 0; all && i < kRecEntries; i++) {
             uint8_t sha[32];
@@ -623,6 +695,32 @@ Early upd_early(const UpdEnv& env, std::string& word, std::string& why,
         }
         if (all)
             return taken("ok", "writing record, every part already the record's");
+        if constexpr (kRk) {
+            uint8_t boot[32];
+            std::string dev = slot_part(env, "boot", fs);
+            if (!dev.empty() && part_sha(dev, r.e[kRecBoot].size, boot, {}, env.io) &&
+                memcmp(boot, r.boot_before, 32) == 0)
+                return cleared("interrupted", "writing record, boot untouched, interrupted");
+            if ((r.reserved[0] & kRecWriterHeld) || r.count <= r.reserved[1]) {
+                word = "held";
+                why = r.reserved[0] & kRecWriterHeld ? "writing record, held, kept"
+                                                     : "writing record, no writer boot since the last re-arm, kept";
+                early_late(env, word, why);
+                return Early::Nothing;
+            }
+            why = "writing record, not re-armed";
+            if (early_late(env, word, why))
+                return Early::Nothing;
+            r.reserved[1] = r.count;
+            bcb_compose(s, BcbCommand::Clear, "", &r);
+            e = sector_write(env.misc, s, env.io);
+            if (e != AbError::Ok) {
+                why = std::string("writing record, misc: ") + ab_error_name(e);
+                return Early::Nothing;
+            }
+            why = "writing record, re-armed";
+            return Early::Rearm;
+        }
         why = "writing record, re-armed";
         return rearm(Early::Rearm);
     }
@@ -714,7 +812,12 @@ private:
     bool source(std::string& why);
     bool fetch(uint8_t src);
     bool in_place();
-    size_t entry(size_t i) const { return kAb ? upt_entry(i, dtbo_) : upt_index(board::kRecNames[i]); }
+    size_t entry(size_t i) const
+    {
+        if constexpr (kRk)
+            return rk_entry(i);
+        return kAb ? upt_entry(i, dtbo_) : upt_index(board::kRecNames[i]);
+    }
     bool write_image(size_t i);
     bool write_system(size_t i);
 
@@ -735,6 +838,8 @@ private:
 bool Engine::put(BcbCommand c, const std::string& word, bool rec)
 {
     uint8_t s[kMiscSector];
+    if constexpr (kRk)
+        c = BcbCommand::Clear;
     bcb_compose(s, c, word, rec ? &r_ : nullptr);
     AbError e = sector_write(env_.misc, s, env_.io);
     if (e != AbError::Ok)
@@ -774,6 +879,19 @@ UpdEnd Engine::install_exit(const std::string& why)
 
 UpdEnd Engine::clear(const std::string& word)
 {
+    if constexpr (kRk) {
+        log("record cleared, res=" + word);
+        show("restarting");
+        std::string w = rk_misc_rest(env_);
+        if (!w.empty()) {
+            log(w);
+            return UpdEnd::Stop;
+        }
+        if (!put(BcbCommand::Clear, word, false))
+            return UpdEnd::Stop;
+        stop("clear");
+        return UpdEnd::Reboot;
+    }
     log("record cleared, res=" + word);
     show(kAb ? "restarting" : "powering off");
     if (!put(BcbCommand::Clear, word, false))
@@ -799,6 +917,13 @@ UpdEnd Engine::hold(const std::string& why)
 {
     log("held, " + why + ", command and record kept");
     show("powering off");
+    if constexpr (kRk) {
+        if (r_.count >= kUpdBoots) {
+            r_.reserved[0] |= kRecWriterHeld;
+            if (!put(BcbCommand::Clear))
+                return UpdEnd::Stop;
+        }
+    }
     return UpdEnd::PowerOff;
 }
 
@@ -827,6 +952,14 @@ UpdEnd Engine::no_image(const std::string& why)
 
 UpdEnd Engine::finish()
 {
+    if constexpr (kRk) {
+        bool equal[kRecSlots] = {};
+        uint8_t boot[32];
+        bool all = hash_slot(equal, boot);
+        for (size_t i = 0; all && i < kRecEntries; i++)
+            all = equal[i];
+        return all ? clear("ok") : hold("a part differs from the record after the write");
+    }
     if constexpr (!kAb)
         return clear("ok");
     r_.stage = kRecReset;
@@ -903,12 +1036,16 @@ bool Engine::battery(UpdEnd& end)
                 end = refuse("battery under " + std::to_string(env_.battery_min) + "%");
                 return false;
             }
-            if (kAb && r_.state == RecState::Armed) {
+            if ((kAb || kRk) && r_.state == RecState::Armed) {
                 end = keep("battery");
                 return false;
             }
-            if (r_.count > 0)
+            if constexpr (kRk) {
+                if (r_.count >= kUpdBoots)
+                    r_.reserved[0] |= kRecWriterHeld;
+            } else if (r_.count > 0) {
                 r_.count--;
+            }
             show("powering off, plug in to go on");
             end = put(BcbCommand::Recovery) ? UpdEnd::PowerOff : UpdEnd::Stop;
             return false;
@@ -1054,7 +1191,31 @@ bool Engine::source(std::string& why)
         return false;
     }
     uint32_t floor = (uint32_t)r_.floor;
-    if constexpr (!kAb) {
+    if constexpr (kRk) {
+        std::string w;
+        if (r_.state == RecState::Writing) {
+            log("writing, the staged file is the record's, heads not checked, floor " + std::to_string(floor));
+            w = texted ? rk_boot(copy_, head_, heads, r_.e[kRecBoot].sha) : "heads entry not read";
+        } else {
+            uint64_t at = 0;
+            std::vector<std::pair<std::string, std::string>> seen;
+            for (size_t i = 0; have_parts_ && i < kRecEntries; i++)
+                seen.push_back({std::string(board::kRecNames[i]) + " " + std::to_string(r_.e[i].size),
+                                sha_hex(parts_[i])});
+            w = texted ? rk_heads(env_, copy_, head_, heads, at, h_.feed, seen) : "heads entry not read";
+            if (w.empty() && at >= UINT32_MAX)
+                w = "heads row seq " + std::to_string(at) + " above any statement seq";
+            if (w.empty())
+                floor = std::max(floor, (uint32_t)at + 1);
+        }
+        if (!w.empty()) {
+            log("heads: " + w);
+            why = "heads";
+            return false;
+        }
+        floor = std::max(floor, env_.own_seq == UINT32_MAX ? UINT32_MAX : env_.own_seq + 1);
+    }
+    if constexpr (kNw) {
         std::string m = nwa_model(env_);
         if (!m.empty()) {
             log("model: " + m);
@@ -1105,7 +1266,7 @@ bool Engine::source(std::string& why)
             return false;
         }
     }
-    if constexpr (!kAb) {
+    if constexpr (kNw) {
         std::string w = nwa_tee(env_, head_, h_.feed);
         if (!w.empty()) {
             log(w);
@@ -1120,6 +1281,8 @@ bool Engine::source(std::string& why)
 
 bool Engine::write_image(size_t i)
 {
+    if constexpr (kRk)
+        return write_system(i);
     std::string dev = slot_part(env_, board::kRecNames[i], fs_), mark = env_.run_dir + "/funeos.writing";
     const UptEntry& e = head_.e[entry(i)];
     if (!touch(mark))
@@ -1145,6 +1308,10 @@ bool Engine::write_system(size_t i)
     std::string dev = slot_part(env_, board::kRecNames[i], fs_), mark = env_.run_dir + "/funeos.writing";
     const UptEntry& e = head_.e[entry(i)];
     size_t head = (size_t)std::min<uint64_t>(kChunk, e.size), lead = std::min<size_t>(kAb ? kMiscSector : 4096, head);
+    if constexpr (kRk) {
+        if (i == kRecBoot)
+            lead = std::min<size_t>(kMiscSector, head);
+    }
     std::vector<uint8_t> buf(kChunk), zero(kChunk, 0);
     if (!touch(mark))
         log("funeos.writing not written");
@@ -1169,8 +1336,17 @@ bool Engine::write_system(size_t i)
         ok = ok && (e.size == head ||
                     (range_sha(dev, head, e.size - head, got, h_.feed, env_.io) && memcmp(want, got, 32) == 0));
         bool headed = ok;
-        ok = ok && get(0, head) && put_at(buf.data() + lead, head - lead, lead) && put_at(buf.data(), lead, 0) &&
-             part_sha(dev, e.size, got, h_.feed, env_.io) && memcmp(got, e.sha, 32) == 0;
+        if constexpr (kRk) {
+            ok = ok && get(0, head) && put_at(buf.data() + lead, head - lead, lead);
+            if (ok)
+                sig::sha256(buf.data() + lead, head - lead, want);
+            ok = ok && range_sha(dev, lead, head - lead, got, h_.feed, env_.io) && memcmp(want, got, 32) == 0 &&
+                 put_at(buf.data(), lead, 0) && part_sha(dev, e.size, got, h_.feed, env_.io) &&
+                 memcmp(got, e.sha, 32) == 0;
+        } else {
+            ok = ok && get(0, head) && put_at(buf.data() + lead, head - lead, lead) && put_at(buf.data(), lead, 0) &&
+                 part_sha(dev, e.size, got, h_.feed, env_.io) && memcmp(got, e.sha, 32) == 0;
+        }
         if (!ok && headed && !put_at(zero.data(), lead, 0))
             log("system head not zeroed again");
         if (in >= 0)
@@ -1278,6 +1454,22 @@ UpdEnd Engine::run()
                 ", command cleared");
         else
             log(std::string(kind_name(r_.kind)) + " record on a board with no a/b slots, command cleared");
+        if constexpr (kRk) {
+            std::string w = bcb_crash(s) == BcbCrash::NoRec ? "the no record word already set" : rk_boot_rule(env_);
+            if (!w.empty()) {
+                log(w + ", held");
+                show(kUpdComputer);
+                return UpdEnd::PowerOff;
+            }
+            w = rk_misc_rest(env_);
+            if (!w.empty()) {
+                log(w);
+                return UpdEnd::Stop;
+            }
+            log("boot passes its rules, the no record word set, restarting");
+            bcb_crash_compose(s, BcbCrash::NoRec);
+            return sector_write(env_.misc, s, env_.io) == AbError::Ok ? UpdEnd::Reboot : UpdEnd::Stop;
+        }
         if (!kAb && nwa_fup(env_)) {
             log("nvp fup set or its table not read, no record of ours: a computer restores this unit");
             show(kUpdComputer);
@@ -1298,6 +1490,10 @@ UpdEnd Engine::run()
         touch(counted);
         if (kAb || r_.count < UINT8_MAX)
             r_.count++;
+        if constexpr (kRk) {
+            uint8_t held = r_.reserved[0] & kRecWriterHeld ? kRecWriterTry : 0;
+            r_.reserved[0] = (uint8_t)((r_.reserved[0] & ~(kRecWriterHeld | kRecWriterTry)) | held);
+        }
         if (!put(BcbCommand::Recovery))
             return UpdEnd::Stop;
         log(std::string(kind_name(r_.kind)) + " " + (r_.state == RecState::Armed ? "armed" : "writing") + " stage " +
@@ -1319,12 +1515,27 @@ UpdEnd Engine::run()
         return r_.state == RecState::Armed ? clear("write") : exit("write");
     memcpy(boot_, boot, 32);
     have_boot_ = true;
+    if constexpr (kRk) {
+        bool all = true;
+        for (size_t i = 0; i < kRecEntries; i++)
+            all = all && equal[i];
+        if (all)
+            return clear("ok");
+    }
     if (r_.state == RecState::Writing && std::all_of(equal, equal + kRecEntries, [](bool e) { return e; }))
         return finish();
     if (kAb && rec_stale(r_, boot))
         return clear("stale");
     if (kAb && r_.count > kUpdBoots)
         return r_.state == RecState::Armed ? keep("tries") : exit("tries");
+    if constexpr (kRk) {
+        if (r_.count > kUpdBoots && !(r_.reserved[0] & kRecWriterTry)) {
+            r_.reserved[0] |= kRecWriterHeld;
+            log("boot " + std::to_string(r_.count) + " past " + std::to_string(kUpdBoots) + " with no held mark, held");
+            show(kUpdComputer);
+            return put(BcbCommand::Clear) ? UpdEnd::PowerOff : UpdEnd::Stop;
+        }
+    }
     if (h_.page)
         h_.page();
     show("checking the update", r_.state == RecState::Writing);
@@ -1336,6 +1547,16 @@ UpdEnd Engine::run()
         return no_image(why);
     if (stop("copied"))
         return UpdEnd::Reboot;
+    if constexpr (kRk) {
+        r_.state = RecState::Writing;
+        if (!put(BcbCommand::Clear))
+            return UpdEnd::Stop;
+        std::string w = rk_zero_head(env_);
+        if (!w.empty())
+            return hold(w);
+        equal[kRecBoot] = false;
+        log("writing set, boot header zeroed");
+    }
     for (size_t i = 0; i < kRecEntries; i++) {
         if (kAb && i == 1 && !(equal[1] && equal[2] && equal[3]) && have_ab_ && stock_bootable(ab_, 1 - fs_)) {
             r_.state = RecState::Writing;

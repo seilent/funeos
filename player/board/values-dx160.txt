@@ -243,7 +243,8 @@ trait kAheadMarginKb 1024
 trait kCmaKb 0
 trait kArtPin {art=0,bt_art=0}
 trait kThumbPx {522,333,687,252,57,293}
-trait kEmmcDisk ""
+trait kEmmcDisk "mmcblk1"
+trait kLoaderLine "turn it off, then hold play and plug it in"
 trait kArtAskedFirst 1
 trait kArtPreload 1
 trait kSaverGroundCut 0
@@ -297,12 +298,12 @@ trait kFormatTable 0
 trait kRecoveryCard 0
 trait kMkfsExfat "/usr/sbin/mkfs.exfat"
 trait kFsckExfat "/usr/sbin/fsck.exfat"
-trait kUpdateKind None
-trait kUpdateFile ""
+trait kUpdateKind RkRec
+trait kUpdateFile "dx160.upt"
 trait kSignFile "dx160.upt"
 trait kUpdateOther ""
 trait kRecoveryNames {""}
-trait kRecNames {""}
+trait kRecNames {"backup","boot"}
 trait kNvpModel ""
 trait kRecoveryCardRw 0
 trait kUpdateProduct ""
@@ -379,7 +380,7 @@ type Backend fd::GlBackend
 thumbs 522 333 687 252 57 293
 tok u 4.5
 pred ab 0
-pred bcb 0
+pred bcb 1
 pred bgal 1
 pred cpuboost 1
 pred drm_presenter 1
@@ -394,7 +395,7 @@ pred panelgamma 0
 pred pkg 0
 pred reader 0
 pred rescue 0
-pred rk 0
+pred rk 1
 pred screenoffidle 0
 pred setup 0
 pred spans 0

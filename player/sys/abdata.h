@@ -35,14 +35,14 @@ struct AbSlot {
 enum class AbError { Ok, Io, Magic, Version, Crc, Slot, Unbootable, Readback };
 enum class AbEdit { Refill, Reset, Unbootable };
 enum class BcbCommand { Clear, Recovery, Bootloader };
-enum class BcbCrash { None, Crash, CrashAdb, Package, PackageAdb };
+enum class BcbCrash { None, Crash, CrashAdb, Package, PackageAdb, NoRec };
 enum class SlotRole { Stock, Funeos };
 
 enum class RecKind : uint8_t { Update = 1, Reflash = 2, Install = 3 };
 enum class RecState : uint8_t { Armed = 1, Writing = 2 };
 enum class RecStage : uint8_t { None = 0 };
 enum class RecRead { None, Mine, Unknown };
-constexpr uint8_t kRecData = 1, kRecCard = 2, kRecHoldDone = 1;
+constexpr uint8_t kRecData = 1, kRecCard = 2, kRecHoldDone = 1, kRecWriterHeld = 2, kRecWriterTry = 4;
 
 constexpr RecStage rec_stage(size_t entry) { return (RecStage)(entry + 1); }
 constexpr RecStage kRecReset = rec_stage(kRecEntries);

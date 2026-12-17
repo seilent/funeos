@@ -431,6 +431,8 @@ bool upd_writer(const std::string& root)
 
 int upd_writer_same(const std::string& root, uint64_t& size, uint8_t* sha)
 {
+    if constexpr (board::kUpdateKind == board::UpdateKind::RkRec)
+        return rk_writer(root, size, sha);
     std::string want;
     int fd = writer_open(root, want, size);
     if (fd < 0)

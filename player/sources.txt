@@ -210,6 +210,7 @@ lib sys/setup.cpp ab
 lib sys/a105upt.cpp bcb|initupt
 lib sys/initupt.cpp initupt
 lib sys/a105update.cpp bcb
+lib sys/rkupdate.cpp rk
 lib ui/gllower.cpp gl
 lib ui/glbackend.cpp gl
 lib ui/recoverypage.cpp ab

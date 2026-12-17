@@ -509,6 +509,10 @@ std::string bcb_result(const uint8_t* sector)
 
 const char* bcb_crash_word(BcbCrash c)
 {
+    if constexpr (kRk) {
+        if (c == BcbCrash::NoRec)
+            return "norec";
+    }
     return c == BcbCrash::Crash        ? "crash"
            : c == BcbCrash::CrashAdb   ? "crashadb"
            : c == BcbCrash::Package    ? "package"
@@ -518,7 +522,7 @@ const char* bcb_crash_word(BcbCrash c)
 
 void bcb_crash_compose(uint8_t* sector, BcbCrash c)
 {
-    bcb_compose(sector, BcbCommand::Recovery);
+    bcb_compose(sector, kRk ? BcbCommand::Clear : BcbCommand::Recovery);
     if (c != BcbCrash::None)
         put_text(sector + kStatusAt, kStatusSize, std::string(kWhy) + bcb_crash_word(c));
 }
@@ -529,6 +533,10 @@ BcbCrash bcb_crash(const uint8_t* sector)
     for (BcbCrash c : {BcbCrash::Crash, BcbCrash::CrashAdb, BcbCrash::Package, BcbCrash::PackageAdb})
         if (s == std::string(kWhy) + bcb_crash_word(c))
             return c;
+    if constexpr (kRk) {
+        if (s == std::string(kWhy) + bcb_crash_word(BcbCrash::NoRec))
+            return BcbCrash::NoRec;
+    }
     return BcbCrash::None;
 }
 

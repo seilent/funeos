@@ -1150,7 +1150,7 @@ compile() {
         [[ $s == lib/render.cpp ]] && extra=("-DFUNEOS_RENDER_RULES=\"$render_rules\"")
         [[ $s == lib/artstore.cpp ]] && extra=("-DFUNEOS_ART_RULES=\"$art_rules\"")
         [[ $s == lib/seal.cpp || $s == link/webauth.cpp || $s == web/srv/http.cpp ]] && extra=("${mflags[@]}")
-        [[ $s == sys/avb.cpp ]] && extra=("${sflags[@]}")
+        [[ $s == sys/avb.cpp || $s == sys/rkupdate.cpp ]] && extra=("${sflags[@]}")
         [[ $s == tools/blitbench.cpp ]] && extra=(-I"$pixman_dir/pixman")
         [[ ($s == ui/* || $s == gfx/*) && " ${rescue_lib[*]} " == *" $s "* ]] &&
             extra+=(-ffunction-sections -fdata-sections)
@@ -1247,9 +1247,12 @@ compile() {
     [[ $board == a105 ]] && pool binary "$dir/funeos-abrefill" "$cxx" "$@" "$ob/tools_abrefill.cpp.o" \
         "$ob"/sys_{abdata,avb,partro}.cpp.o "$ob"/{lib_util,bt_spawn}.cpp.o "$ob"/sys_{a105update,a105upt}.cpp.o \
         "$ob"/sys_{cardlayout,cardparts,fat,fatdir,fatid}.cpp.o "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections -lpthread
+    local wrk=()
+    [[ ${pred[rk]} == 1 ]] && wrk=("$ob/sys_rkupdate.cpp.o")
     [[ ${pred[bcb]} == 1 && ${pred[ab]} == 0 ]] && pool binary "$dir/funeos-writer" "$cxx" "$@" "$ob/tools_writer.cpp.o" \
         "$ob"/sys_{abdata,avb,partro}.cpp.o "$ob"/{lib_util,bt_spawn}.cpp.o "$ob"/sys_{a105update,a105upt}.cpp.o \
-        "$ob"/sys_{cardlayout,cardparts,fat,fatdir,fatid}.cpp.o "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections -lpthread
+        "$ob"/sys_{cardlayout,cardparts,fat,fatdir,fatid}.cpp.o "${wrk[@]}" "${sobj0[@]}" "${mobj0[@]}" \
+        -Wl,--gc-sections -lpthread
     [[ ${pred[initupt]} == 1 ]] && pool binary "$dir/funeos-m500-flash" "$cxx" "$@" "$ob/tools_m500flash.cpp.o" \
         "$ob/lib_util.cpp.o" "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
     [[ $board == a105 ]] && pool binary "$dir/funeos-kernbench" "$cxx" "$@" "$ob/tools_kernbench.cpp.o" \

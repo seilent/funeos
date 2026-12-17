@@ -132,4 +132,17 @@ std::string upd_recovery_install(const UpdEnv& env, const std::string& at);
 AbError upd_setup_gpt(const UpdEnv& env, const std::string& name, const std::string& at, int out,
                       const std::string& sums);
 
+struct UptHeader;
+struct UptEntry;
+std::string rk_layout(const UpdEnv& env);
+std::string rk_heads(const UpdEnv& env, const std::string& path, UptHeader& h, const std::string& text, uint64_t& seq,
+                     const std::function<void()>& feed,
+                     const std::vector<std::pair<std::string, std::string>>& seen = {});
+std::string rk_boot(const std::string& path, UptHeader& h, const std::string& text, const uint8_t* sha);
+std::string rk_logo(const UptHeader& h);
+std::string rk_misc_rest(const UpdEnv& env, uint8_t* sector = nullptr);
+std::string rk_zero_head(const UpdEnv& env);
+std::string rk_boot_rule(const UpdEnv& env);
+int rk_writer(const std::string& root, uint64_t& size, uint8_t* sha);
+
 }

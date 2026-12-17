@@ -314,6 +314,7 @@ trait kSwapKeys 1
 trait kFourthKey 0
 trait kAdbToggle 0
 trait kAdbScript ""
+trait kAdbAtStart 0
 trait kHasHold 0
 trait kGetrandom 1
 trait kExecveat 1
@@ -338,6 +339,7 @@ pred gl 0
 pred gpufloor 0
 pred hosted 0
 pred initupt 0
+pred m500 0
 pred net 0
 pred panelgamma 0
 pred pkg 0

@@ -351,6 +351,7 @@ trait kSwapKeys 1
 trait kFourthKey 0
 trait kAdbToggle 1
 trait kAdbScript "/etc/init.d/S05adb"
+trait kAdbAtStart 0
 trait kHasHold 0
 trait kGetrandom 1
 trait kExecveat 1
@@ -375,6 +376,7 @@ pred gl 1
 pred gpufloor 1
 pred hosted 0
 pred initupt 0
+pred m500 0
 pred net 1
 pred panelgamma 0
 pred pkg 0

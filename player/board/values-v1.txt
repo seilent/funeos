@@ -313,6 +313,7 @@ trait kSwapKeys 0
 trait kFourthKey 0
 trait kAdbToggle 1
 trait kAdbScript "/etc/init.d/adb/S440adb"
+trait kAdbAtStart 0
 trait kHasHold 0
 trait kGetrandom 1
 trait kExecveat 1
@@ -337,6 +338,7 @@ pred gl 0
 pred gpufloor 0
 pred hosted 0
 pred initupt 0
+pred m500 0
 pred net 1
 pred panelgamma 0
 pred pkg 1

@@ -798,7 +798,7 @@ void Style::tab_pose(int64_t now, int& dx, int& fade) const
     dx = std::max(fx_round(fx_mul(fx_int(tab_dx0_), kOne - soft(ti, tin))),
                   to > 0 ? fx_round(fx_mul(fx_int(shift), soft(to, tout))) : 0);
     fade = std::min(tab_fade0_ + fx_round(fx_mul(fx_int(256 - tab_fade0_), soft(ti, ffade))),
-                    to > 0 ? fx_round(fx_mul(fx_int(256), kOne - soft(to, ffade))) : 256);
+                    to > 0 ? fx_round(fx_mul(fx_int(256), kOne - soft(to, tout))) : 256);
 }
 
 void Style::tab_rect(int64_t now, int& top, int& bottom) const

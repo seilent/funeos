@@ -385,7 +385,7 @@ struct MaskRule {
     std::array<MaskNode, kMaskNodes> nodes{};
     size_t n = 0;
     uint8_t groups = 0;
-    bool global = false, ok = false;
+    bool global = false, ok = false, anchor = false;
 };
 
 constexpr size_t rule_part(std::string_view l, size_t at)
@@ -430,6 +430,11 @@ constexpr MaskRule mask_rule(std::string_view l)
     while (i < p.size()) {
         MaskNode x;
         char c = p[i];
+        if (c == '^' && i == 0) {
+            r.anchor = true;
+            i++;
+            continue;
+        }
         if (p.substr(i, 2) == "\\(") {
             if (open != kNoPos || r.groups == 9)
                 return r;
@@ -586,7 +591,7 @@ std::string mask_apply(const MaskRule& r, const std::string& line)
 {
     std::string out;
     size_t at = 0;
-    for (size_t s = 0; s < line.size(); s++) {
+    for (size_t s = 0; s < line.size() && (!r.anchor || s == 0); s++) {
         MaskRun m(r, line);
         size_t end = 0;
         if (!m.run(0, s, end))

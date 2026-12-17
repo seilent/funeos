@@ -22,3 +22,7 @@ s/\(Invalid SSID line '\).*/\1xx'./
 s/\(invalid quotation '\).*/\1xx'./
 s/\(Invalid configuration line '\).*/\1xx'./
 s/\(needed for SSID \).*/\1xx/
+s/^\(Name=\).*/\1xx/
+s/^\(Key=\).*/\1xx/
+s/\(psk=\).*/\1xx/
+s/\(web [a-z0-9 ]*from \)[0-9]*\.[0-9]*\.[0-9]*\.[0-9]*/\1xx/

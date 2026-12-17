@@ -886,11 +886,11 @@ private:
     void upd_recover();
     std::string upd_dir() const
     {
-        return board::kUpdateKind == board::UpdateKind::NwRec ? data_ + "/update" : card_dir_ + "/update";
+        return board::staged_image(board::kUpdateKind) ? data_ + "/update" : card_dir_ + "/update";
     }
     std::string upd_name(const std::string& path) const
     {
-        return board::kUpdateKind == board::UpdateKind::NwRec ? path : path.substr(card_root_.size() + 1);
+        return board::staged_image(board::kUpdateKind) ? path : path.substr(card_root_.size() + 1);
     }
     void upd_sweep();
     bool thumb_sweep_step();
@@ -1088,9 +1088,9 @@ private:
     int stage_open(const Upd& u, const std::string& path, int flags);
     static bool stage_job(const UpdJob& j)
     {
-        return board::kUpdateKind == board::UpdateKind::NwRec && !j.pkg && j.kind != UpdJob::Drop;
+        return board::staged_image(board::kUpdateKind) && !j.pkg && j.kind != UpdJob::Drop;
     }
-    bool stage_copy() const { return board::kUpdateKind == board::UpdateKind::NwRec && copy_.on && !copy_.pkg; }
+    bool stage_copy() const { return board::staged_image(board::kUpdateKind) && copy_.on && !copy_.pkg; }
     bool stage_due() const;
     bool stage_step(std::unique_lock<std::mutex>& l);
     bool copy_start(Upd& u, const std::string& want, const std::string& hash, uint32_t size, uint32_t mount);

@@ -29,6 +29,7 @@
 #include "../core/memledger.h"
 #include "../sys/abdata.h"
 #include "../sys/fwid.h"
+#include "../sys/initupt.h"
 #include "../sys/update.h"
 #include "bootlogo.h"
 #include "cards.h"
@@ -2423,7 +2424,7 @@ bool ArtService::settle()
         posted = true;
     }
     for (bool pkg : {false, true})
-        if ((pkg ? pkg_ : upd_).active && (pkg || board::kUpdateKind != board::UpdateKind::NwRec)) {
+        if ((pkg ? pkg_ : upd_).active && (pkg || !board::staged_image(board::kUpdateKind))) {
             UpdJob a;
             a.kind = UpdJob::Data;
             a.pkg = pkg;
@@ -2576,13 +2577,13 @@ void ArtService::update(UpdJob j)
 
 bool ArtService::stage_due() const
 {
-    return board::kUpdateKind == board::UpdateKind::NwRec &&
+    return board::staged_image(board::kUpdateKind) &&
            (stage_copy() || std::any_of(upds_.begin(), upds_.end(), stage_job));
 }
 
 bool ArtService::stage_step(std::unique_lock<std::mutex>& l)
 {
-    if constexpr (board::kUpdateKind != board::UpdateKind::NwRec)
+    if constexpr (!board::staged_image(board::kUpdateKind))
         return false;
     auto it = std::find_if(upds_.begin(), upds_.end(), stage_job);
     bool copy = it == upds_.end();
@@ -2834,7 +2835,7 @@ bool ArtService::upd_kept() const
 
 std::string ArtService::upd_dst(const std::string& version, const std::string& sig) const
 {
-    if (board::kUpdateKind == board::UpdateKind::NwRec)
+    if (board::staged_image(board::kUpdateKind))
         return upd_dir() + "/" + board::kUpdateFile;
     if (!k_file(card_root_))
         return card_root_ + "/" + board::kUpdateFile;
@@ -2990,7 +2991,7 @@ uint64_t ArtService::card_room(uint64_t& reserve)
 
 uint64_t ArtService::upd_room(const Upd& u, uint64_t& reserve)
 {
-    if (board::kUpdateKind != board::UpdateKind::NwRec || &u != &upd_)
+    if (!board::staged_image(board::kUpdateKind) || &u != &upd_)
         return card_room(reserve);
     struct statvfs v {};
     reserve = std::max<uint64_t>(kUpdStageReserve, cards_need(data_) + slot_reserve(data_, board::kPlayerPkg));
@@ -2999,7 +3000,7 @@ uint64_t ArtService::upd_room(const Upd& u, uint64_t& reserve)
 
 int ArtService::stage_open(const Upd& u, const std::string& path, int flags)
 {
-    if (board::kUpdateKind != board::UpdateKind::NwRec || &u != &upd_)
+    if (!board::staged_image(board::kUpdateKind) || &u != &upd_)
         return ::open(path.c_str(), flags | O_CLOEXEC);
     int fd = ::open(path.c_str(), flags | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     struct stat st;
@@ -3171,7 +3172,7 @@ void ArtService::copy_end(bool held, int err)
 
 UpdCode ArtService::upd_begin(const UpdJob& j, UpdDone& d)
 {
-    constexpr bool stage = board::kUpdateKind == board::UpdateKind::NwRec;
+    constexpr bool stage = board::staged_image(board::kUpdateKind);
     uint32_t mount = stage ? 0 : mount_.load();
     part_back(upd_, mount);
     bool same = upd_.mount == mount && upd_.stored.empty();
@@ -3295,7 +3296,7 @@ UpdCode ArtService::upd_sums(const std::string& path, std::string& md5, uint8_t*
     sig::Sha256 h;
     std::vector<uint8_t> buf(64u << 10);
     UpdCode code = UpdCode::Ok;
-    constexpr bool stage = board::kUpdateKind == board::UpdateKind::NwRec;
+    constexpr bool stage = board::staged_image(board::kUpdateKind);
     for (off_t at = 0;;) {
         if (stage ? quit_ || (holding_.load() && ack_.load() != gen_.load()) : holding_.load()) {
             code = UpdCode::Busy;
@@ -3337,21 +3338,30 @@ UpdCode ArtService::upd_store(const std::string& sig, const std::string& md5, st
     }
     if (ok && upd_hold_.load())
         return UpdCode::Busy;
-    if constexpr (board::kUpdateKind == board::UpdateKind::NwRec) {
-        uint8_t s[kMiscSector];
-        UpdRecord r;
-        std::string misc = dumchar_part("misc");
+    if constexpr (board::staged_image(board::kUpdateKind)) {
         const char* kept = nullptr;
-        if (misc.empty())
-            kept = "not found";
-        else if (sector_read(misc, s) != AbError::Ok)
-            kept = "not read";
-        else if (rec_decode(s, r) == RecRead::Mine && r.file == board::kUpdateFile)
-            kept = "holds an install record for it";
-        else if (bcb_result(s) == "ok")
-            kept = "holds an ok result not yet read";
+        if constexpr (board::kUpdateKind == board::UpdateKind::InitUpt) {
+            struct stat hs;
+            std::string rec = upd_dir() + "/" + kInitApply, res = upd_dir() + "/" + kInitResult;
+            if (lstat(rec.c_str(), &hs) == 0 || errno != ENOENT)
+                kept = "the install record is there";
+            else if (lstat(res.c_str(), &hs) == 0 || errno != ENOENT)
+                kept = "an install result is not yet read";
+        } else {
+            uint8_t s[kMiscSector];
+            UpdRecord r;
+            std::string misc = dumchar_part("misc");
+            if (misc.empty())
+                kept = "misc not found";
+            else if (sector_read(misc, s) != AbError::Ok)
+                kept = "misc not read";
+            else if (rec_decode(s, r) == RecRead::Mine && r.file == board::kUpdateFile)
+                kept = "misc holds an install record for it";
+            else if (bcb_result(s) == "ok")
+                kept = "misc holds an ok result not yet read";
+        }
         if (kept) {
-            fprintf(stderr, "funeos: %s kept, misc %s\n", dst.c_str(), kept);
+            fprintf(stderr, "funeos: %s kept, %s\n", dst.c_str(), kept);
             return UpdCode::Busy;
         }
         std::string sigd = dst + ".sig";
@@ -3855,7 +3865,7 @@ void ArtService::upd_job(UpdJob& j)
             d.code = UpdCode::BadValue;
         } else if (upd_hold_.load()) {
             d.code = UpdCode::Busy;
-        } else if (board::kUpdateKind != board::UpdateKind::NwRec && upd_other()) {
+        } else if (!board::staged_image(board::kUpdateKind) && upd_other()) {
             d.code = UpdCode::Other;
         } else if ((read = upd_sums(upd_.stored.empty() ? part : upd_.stored, sum, sha)) != UpdCode::Ok) {
             d.code = read;
@@ -3876,7 +3886,7 @@ void ArtService::upd_job(UpdJob& j)
                 upd_.bad.clear();
             }
         }
-        if (board::kUpdateKind == board::UpdateKind::NwRec && read == UpdCode::Busy && !quit_) {
+        if (board::staged_image(board::kUpdateKind) && read == UpdCode::Busy && !quit_) {
             std::lock_guard<std::mutex> l(mu_);
             upds_.push_front(std::move(j));
             return;

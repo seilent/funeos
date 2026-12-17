@@ -128,9 +128,11 @@ if [ -e /dev/block/by-name/userdata ]; then
   fi
 fi
 if [ $UM = 1 ]; then
-  $B mkdir -p $UD/funeos/update
+  $B mkdir -p -m 700 $UD/funeos/update
+  $B chmod 700 $UD/funeos/update
   [ $FRESH = 1 ] && : > $UD/funeos/install-window && $B sync
   if [ -e $UD/funeos/update/apply ]; then
+    $B rm -f $UD/funeos/update/result
     $FLASH apply $UD
     read RES < $UD/funeos/update/result
     log "apply $RES"

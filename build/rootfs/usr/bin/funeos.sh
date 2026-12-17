@@ -87,8 +87,8 @@ rnames="$board.upt update.upt"
 [ $fam = x1600 ] || asd=$r/mnt/sd_0
 . "$r/usr/libexec/funeos-bounded.sh"
 build=
-if [ $fam = x1600 ] || [ $fam = a105 ] || [ $fam = dx160 ] || [ $fam = mt8590 ] || [ $fam = ap80 ] || [ $fam = m500 ]; then
-    if [ $fam = x1600 ] || [ $fam = a105 ] || [ $fam = mt8590 ] || [ $fam = ap80 ]; then
+if [ $fam != none ]; then
+    if [ $fam != dx160 ]; then
         read -r build 2> /dev/null < "$r/etc/funeos/build"
     fi
     case $build in *[!0-9a-f]*) build= ;; esac
@@ -1415,7 +1415,7 @@ devtrust() {
 
 slot() {
     local p
-    [ $fam = x1600 ] || [ $fam = a105 ] ||
+    [ $fam = x1600 ] || [ $fam = a105 ] || [ $fam = m500 ] ||
         { [ $fam = mt8590 ] && [ -f "$r/usr/bin/funeos-plslot" ] && [ ! -L "$r/usr/bin/funeos-plslot" ]; } || return 1
     for p in "$@"; do
         { [ -e "$d/$p" ] || [ -L "$d/$p" ]; } && return 0
@@ -4287,7 +4287,7 @@ launch() {
             fi
             say "player mark with no slot"
         fi
-        if { [ $fam = x1600 ] || [ $fam = a105 ] || [ $fam = mt8590 ]; } && [ -e "$t/funeos.player" ]; then
+        if { [ $fam = x1600 ] || [ $fam = a105 ] || [ $fam = mt8590 ] || [ $fam = m500 ]; } && [ -e "$t/funeos.player" ]; then
             hand=
             [ "$(find "$t/funeos.player" -maxdepth 0 -type f -user "$(id -u)" 2> /dev/null)" = "$t/funeos.player" ] &&
                 hand=$(head -c 1024 "$t/funeos.player" 2> /dev/null | head -n 1)
@@ -4304,7 +4304,8 @@ launch() {
                 continue
             fi
             case $fam:$hand in
-                "a105:install "* | "a105:quiet "* | "a105:back "* | "mt8590:install "* | "mt8590:quiet "* | "mt8590:back "*)
+                "a105:install "* | "a105:quiet "* | "a105:back "* | "mt8590:install "* | "mt8590:quiet "* | \
+                    "mt8590:back "* | "m500:install "* | "m500:quiet "* | "m500:back "*)
                     put_n 0
                     plinstall "$hand"
                     continue
@@ -4322,6 +4323,14 @@ launch() {
             why=$(sed -n "$why,\$ s/^funeos-abrefill: arm refused: //p" "$log" | tail -n 1)
             put "$t/funeos.update" "arm${why:+ $why}"
             continue
+        fi
+        if [ -e "$t/funeos.recovery" ] && [ $fam = m500 ]; then
+            rm -f "$t/funeos.recovery" "$t/funeos.stop"
+            put_n 0
+            say "exit $status, update armed, reboot"
+            bounded sync || say "sync not done before the reboot"
+            "$r/sbin/reboot" -n -f
+            exit 0
         fi
         if [ -e "$t/funeos.recovery" ]; then
             put_n 0

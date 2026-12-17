@@ -1216,6 +1216,8 @@ compile() {
     [[ ${pred[bcb]} == 1 && ${pred[ab]} == 0 ]] && pool binary "$dir/funeos-writer" "$cxx" "$@" "$ob/tools_writer.cpp.o" \
         "$ob"/sys_{abdata,avb,partro}.cpp.o "$ob"/{lib_util,bt_spawn}.cpp.o "$ob"/sys_{a105update,a105upt}.cpp.o \
         "$ob"/sys_{cardlayout,fat}.cpp.o "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections -lpthread
+    [[ ${pred[initupt]} == 1 ]] && pool binary "$dir/funeos-m500-flash" "$cxx" "$@" "$ob/tools_m500flash.cpp.o" \
+        "$ob/lib_util.cpp.o" "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
     [[ $board == a105 ]] && pool binary "$dir/funeos-kernbench" "$cxx" "$@" "$ob/tools_kernbench.cpp.o" \
         "$ob"/gfx_{canvas,compose,kernels,mip,warp,xform}.cpp.o "$ob/core_curves.cpp.o"
     [[ $board == a105 ]] && pool binary "$dir/funeos-gcprobe" "$cxx" "$@" "$ob/tools_gcprobe.cpp.o"
@@ -1275,6 +1277,7 @@ compile() {
     if ((lsmode == 0)); then
         local f tc bins=(funeos funeos-fwsig)
         [[ ${pred[pkg]} == 1 ]] && bins+=(funeos-plslot)
+        [[ ${pred[initupt]} == 1 ]] && bins+=(funeos-m500-flash)
         for f in "${bins[@]}"; do
             tc=$(python3 "$here/sig/keys.py" --trust "$repo/build/sign" "$dir/$f") || return 1
             [[ $tc == "$trust" ]] || { echo "build.sh: $dir/$f is a $tc build, want $trust" >&2; return 1; }
@@ -1719,6 +1722,7 @@ build_dev() {
             "$d/funeos-generic"
         [[ ${pred[pkg]} == 1 ]] && "$bin/$tc_host-strip" "$d/funeos-plslot"
         [[ ${pred[bcb]} == 1 && ${pred[ab]} == 0 ]] && "$bin/$tc_host-strip" "$d/funeos-writer"
+        [[ ${pred[initupt]} == 1 ]] && "$bin/$tc_host-strip" "$d/funeos-m500-flash"
         [[ $board == pb ]] && "$bin/$tc_host-strip" "$d/funeos-ctl"
         [[ $devctl == 1 ]] && "$bin/$tc_host-strip" "$d/funeos-devctl"
         [[ $board == dx160 ]] && "$bin/$tc_host-strip" "$d/funeos-early" "$d/funeos-gl"

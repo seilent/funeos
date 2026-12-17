@@ -18,6 +18,8 @@ inline constexpr const UptBoard& kUptBoard = kA50Board;
 inline constexpr const UptBoard& kUptBoard = kA40Board;
 #elif defined(FD_BOARD_A30)
 inline constexpr const UptBoard& kUptBoard = kA30Board;
+#elif defined(FD_BOARD_M500)
+inline constexpr const UptBoard& kUptBoard = kM500Board;
 #else
 inline constexpr const UptBoard& kUptBoard = kA105Board;
 #endif

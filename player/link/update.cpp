@@ -13,7 +13,7 @@ namespace fd {
 
 namespace {
 
-constexpr bool kStage = board::kUpdateKind == board::UpdateKind::NwRec;
+constexpr bool kStage = board::staged_image(board::kUpdateKind);
 
 bool hex32(const std::string& s)
 {

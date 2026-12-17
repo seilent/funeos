@@ -335,6 +335,7 @@ pred dx160 0
 pred gl 0
 pred gpufloor 0
 pred hosted 1
+pred initupt 0
 pred net 0
 pred panelgamma 0
 pred pkg 0

@@ -13,7 +13,7 @@ namespace fd {
 constexpr size_t kUptHead = 4096, kUptName = 16, kUptEntrySize = 64, kUptRelease = 64;
 constexpr size_t kUptMagic = 8, kUptEntriesAt = 24, kUptCrcAt = kUptHead - 4, kUptChangeAt = kUptMagic + 4;
 constexpr uint32_t kUptVersion = 2, kMinSeqRecFirst = 0, kMinSeqA30 = 0, kMinSeqA40 = 0, kMinSeqA50 = 0,
-                   kMinSeqDX160 = 0;
+                   kMinSeqDX160 = 0, kMinSeqM500 = 0;
 
 struct UptBoard {
     const char* board;
@@ -49,6 +49,11 @@ inline constexpr const char* kDX160Names[] = {"heads", "boots", "system", "logo"
 inline constexpr uint64_t kDX160Caps[] = {65536, 134217728, 117440512, 16777216};
 inline constexpr UptBoard kDX160Board = {"dx160", "iBasso DX160", "dx160.upt", "dx160.upt.sig", "FND160U1", "FND160C1",
                              std::size(kDX160Names), kDX160Names, kDX160Caps, 256ull << 20, kMinSeqDX160};
+inline constexpr const char* kM500Names[] = {"boot", "initboot", "rootfs"};
+inline constexpr uint64_t kM500Caps[] = {100663296, 33554432, 805306368};
+inline constexpr UptBoard kM500Board = {"m500", "HiBy M500", "m500.upt", "m500.upt.sig", "FNM500U1", "FNM500C1",
+                            std::size(kM500Names), kM500Names, kM500Caps, 1ull << 30, kMinSeqM500};
+inline constexpr uint64_t kM500UnpackFactor = 4;
 
 constexpr size_t upt_changes_at(const UptBoard& b) { return kUptEntriesAt + b.entries * kUptEntrySize + kUptRelease; }
 
@@ -56,7 +61,8 @@ static_assert(upt_changes_at(kA105Board) + kUptChangeAt <= kUptCrcAt &&
               upt_changes_at(kA30Board) + kUptChangeAt <= kUptCrcAt &&
               upt_changes_at(kA40Board) + kUptChangeAt <= kUptCrcAt &&
               upt_changes_at(kA50Board) + kUptChangeAt <= kUptCrcAt &&
-              upt_changes_at(kDX160Board) + kUptChangeAt <= kUptCrcAt);
+              upt_changes_at(kDX160Board) + kUptChangeAt <= kUptCrcAt &&
+              upt_changes_at(kM500Board) + kUptChangeAt <= kUptCrcAt);
 
 struct UptEntry {
     std::string name;

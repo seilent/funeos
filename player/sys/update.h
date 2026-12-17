@@ -24,8 +24,9 @@ struct UptStamp {
 
 struct UptInfo {
     UptSign sign = UptSign::Unsigned;
-    std::string name, version, other, why, title, changes;
+    std::string name, version, other, why, title, changes, sha;
     bool running = false;
+    uint32_t seq = 0;
 };
 
 inline int update_battery_min() { return tok::update_batteryMin >> 16; }

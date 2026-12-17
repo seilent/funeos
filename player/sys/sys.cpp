@@ -14,6 +14,7 @@
 #include "../lib/cards.h"
 #include "../lib/util.h"
 #include "a105upt.h"
+#include "initupt.h"
 
 namespace fd {
 
@@ -133,6 +134,12 @@ void Sys::start(int64_t now)
             log_info("funeos: toast vendor %s\n", ve.part.empty() ? "none" : ve.part.c_str());
             push(ve);
         }
+    }
+    if constexpr (board::kUpdateKind == board::UpdateKind::InitUpt) {
+        UptInfo info;
+        std::string line;
+        if (init_result(data_ + "/update", line, info))
+            update_note(UpdateNote::Result, ("result " + line).c_str(), info);
     }
     if constexpr (board::kPlayerPkg) {
         std::string res = data_ + "/player.result", line = read_mark(res), keep = run_note("funeos.nokeep");
@@ -843,7 +850,7 @@ void Sys::poll_update()
         update_note(gone ? UpdateNote::Missing : UpdateNote::Bad, gone ? "no file" : "bad file");
         return;
     }
-    if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab) {
+    if constexpr (board::card_image(board::kUpdateKind)) {
         if (info.running) {
             info.title = upt_same_title(info);
             info.other = upt_same_text(info);
@@ -856,7 +863,7 @@ void Sys::poll_update()
         update_note(UpdateNote::Battery, "battery low");
         return;
     }
-    if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab) {
+    if constexpr (board::card_image(board::kUpdateKind)) {
         std::string why = upt_confirm(info);
         if (!why.empty()) {
             info.other = upt_confirm_text(info);
@@ -880,9 +887,12 @@ bool Sys::image_arm(const std::string& file) { return writer_.present() && arm_.
 bool Sys::update_check(const std::string& path)
 {
     upt_ok_ = false;
-    if (card_changing() || card_run() || !upt_.start(upt_root_, upt_floor_, upd_env_, path))
+    std::string at = path;
+    if (board::kUpdateKind == board::UpdateKind::InitUpt && at.empty())
+        at = data_ + "/update/" + board::kUpdateFile;
+    if (card_changing() || card_run() || !upt_.start(upt_root_, upt_floor_, upd_env_, at))
         return false;
-    upt_want_ = path;
+    upt_want_ = at;
     return true;
 }
 
@@ -914,6 +924,17 @@ bool Sys::update_run()
         return false;
     }
 #endif
+    if constexpr (board::kUpdateKind == board::UpdateKind::InitUpt) {
+        std::string why = init_arm(data_ + "/update", upt_path_, upt_info_);
+        if (!why.empty()) {
+            UptInfo info;
+            info.other = why == "record not written" ? upt_result_text("arm")
+                         : why == "file not read"    ? init_result_text("file")
+                                                     : upt_keep_text(why);
+            update_note(UpdateNote::Result, ("arm, " + why).c_str(), info);
+            return false;
+        }
+    }
     recovery_ = poweroff_ = true;
     return true;
 }

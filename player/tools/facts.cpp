@@ -63,6 +63,8 @@ const char* name(board::UpdateKind v)
         return "A105Ab";
     case board::UpdateKind::NwRec:
         return "NwRec";
+    case board::UpdateKind::InitUpt:
+        return "InitUpt";
     case board::UpdateKind::None:
         return "None";
     }
@@ -570,6 +572,7 @@ int values()
     pred("gl", board::kBackend == board::BackendKind::Gl);
     pred("gpufloor", *board::kGpuFloorNode);
     pred("hosted", board::kHosted);
+    pred("initupt", board::kUpdateKind == board::UpdateKind::InitUpt);
     pred("net", !strcmp(FD_STR(FD_NET), "1"));
     pred("panelgamma", *board::kPanelGamma);
     pred("pkg", board::kPlayerPkg);

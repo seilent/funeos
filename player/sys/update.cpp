@@ -28,6 +28,7 @@
 #include "a105update.h"
 #include "a105upt.h"
 #include "fwid.h"
+#include "initupt.h"
 #include "isoread.h"
 
 namespace fd {
@@ -105,6 +106,7 @@ UptCheck check_fd(int fd, const std::atomic<bool>* cancel)
         return check_v1(fd, cancel);
     case board::UpdateKind::A105Ab:
     case board::UpdateKind::NwRec:
+    case board::UpdateKind::InitUpt:
     case board::UpdateKind::None:
         return UptCheck::Bad;
     }
@@ -1000,6 +1002,8 @@ UptCheck check_upt(const std::string& path, const std::atomic<bool>* cancel, Upt
 {
     if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab)
         return a105_check_upt(path, cancel, stamp, info, floor, env);
+    if constexpr (board::kUpdateKind == board::UpdateKind::InitUpt)
+        return init_check_upt(path, cancel, stamp, info, floor);
     int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return UptCheck::Missing;
@@ -1052,7 +1056,7 @@ FwList fw_list(const std::string& card, const char* board, uint32_t floor, uint3
                FwClock now, const std::atomic<bool>* cancel, const char* old_key, const std::string& data)
 {
     FwList L;
-    if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab) {
+    if constexpr (board::card_image(board::kUpdateKind)) {
         FwWalk w = fw_walk(card, board, kFwEntries, kFwWalkMs, now, false);
         L.images = false;
         L.capped = w.capped;

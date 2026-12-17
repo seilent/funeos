@@ -179,45 +179,47 @@ namespace {
 
 enum class SlotMatch { Same, Other, Failed, Cancelled };
 
-SlotMatch slot_same(const UptHeader& h, const UpdEnv& env, const std::atomic<bool>* cancel, std::string& why)
+SlotMatch slot_same(const UptHeader& h, const UpdEnv* given, const std::atomic<bool>* cancel, std::string& why)
 {
     if constexpr (board::kUpdateKind != board::UpdateKind::A105Ab) {
         why = "no a/b slots";
         return SlotMatch::Failed;
-    }
-    if (slot_of(env.cmdline) < 0) {
-        why = "slot suffix not read";
-        return SlotMatch::Failed;
-    }
-    AbConfig cfg;
-    int fs = ab_config(env.ab_conf, env.cmdline, cfg) ? funeos_slot(cfg) : -1;
-    if (fs < 0) {
-        why = "ab.conf not read";
-        return SlotMatch::Failed;
-    }
-    if (fs != cfg.own)
-        return SlotMatch::Other;
-    for (size_t i : {kRecEntries - 1, (size_t)1, (size_t)2, (size_t)0}) {
-        std::string dev = slot_part(env, board::kRecNames[i], fs);
-        uint64_t room = dev.empty() ? 0 : part_bytes(env, dev);
-        bool hit = false, read = room > 0;
-        for (size_t c = upt_entry(i, kUptDtbo); read && !hit && c <= upt_entry(i, kUptDtbo004); c++) {
-            uint8_t sha[32];
-            if (h.e[c].size > room)
-                continue;
-            read = part_sha(dev, h.e[c].size, sha, {}, env.io, cancel);
-            hit = read && memcmp(sha, h.e[c].sha, sizeof(sha)) == 0;
-        }
-        if (cancel && cancel->load())
-            return SlotMatch::Cancelled;
-        if (!read) {
-            why = std::string(board::kRecNames[i]) + slot_suffix(fs) + " not read";
+    } else {
+        const UpdEnv& env = given ? *given : upd_env();
+        if (slot_of(env.cmdline) < 0) {
+            why = "slot suffix not read";
             return SlotMatch::Failed;
         }
-        if (!hit)
+        AbConfig cfg;
+        int fs = ab_config(env.ab_conf, env.cmdline, cfg) ? funeos_slot(cfg) : -1;
+        if (fs < 0) {
+            why = "ab.conf not read";
+            return SlotMatch::Failed;
+        }
+        if (fs != cfg.own)
             return SlotMatch::Other;
+        for (size_t i : {kRecEntries - 1, (size_t)1, (size_t)2, (size_t)0}) {
+            std::string dev = slot_part(env, board::kRecNames[i], fs);
+            uint64_t room = dev.empty() ? 0 : part_bytes(env, dev);
+            bool hit = false, read = room > 0;
+            for (size_t c = upt_entry(i, kUptDtbo); read && !hit && c <= upt_entry(i, kUptDtbo004); c++) {
+                uint8_t sha[32];
+                if (h.e[c].size > room)
+                    continue;
+                read = part_sha(dev, h.e[c].size, sha, {}, env.io, cancel);
+                hit = read && memcmp(sha, h.e[c].sha, sizeof(sha)) == 0;
+            }
+            if (cancel && cancel->load())
+                return SlotMatch::Cancelled;
+            if (!read) {
+                why = std::string(board::kRecNames[i]) + slot_suffix(fs) + " not read";
+                return SlotMatch::Failed;
+            }
+            if (!hit)
+                return SlotMatch::Other;
+        }
+        return SlotMatch::Same;
     }
-    return SlotMatch::Same;
 }
 
 }
@@ -247,7 +249,7 @@ UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel
     UptSig s;
     UptError e = upt_sig(path + ".sig", sha, (uint64_t)st.st_size, head.seq, floor, s);
     std::string why;
-    SlotMatch m = slot_same(head, env ? *env : upd_env(), cancel, why);
+    SlotMatch m = slot_same(head, env, cancel, why);
     if (m == SlotMatch::Cancelled)
         return UptCheck::Cancelled;
     if (m == SlotMatch::Failed) {
@@ -350,7 +352,8 @@ std::string upt_keep(const std::string& path, const std::string& dir, const UptK
 
 std::string upt_keep_text(const std::string& why)
 {
-    return why == "no room" ? "not enough room on the dap" : "could not copy a105.upt to the dap";
+    return why == "no room" ? "not enough room on the dap"
+                            : "could not copy " + std::string(board::kUpdateFile) + " to the dap";
 }
 
 std::string upt_confirm_text(const UptInfo& info)
@@ -422,10 +425,10 @@ std::string upt_result_text(const std::string& word)
     static const std::pair<const char*, const char*> words[] = {
         {"interrupted", "stopped before it began"},
         {"battery", "battery low, plug it in and try again"},
-        {"nofile", "a105.upt not found"},
-        {"badsig", "a105.upt is not signed"},
-        {"seq", "a105.upt is older"},
-        {"size", "a105.upt failed the check"},
+        {"nofile", " not found"},
+        {"badsig", " is not signed"},
+        {"seq", " is older"},
+        {"size", " failed the check"},
         {"stale", "fune was installed again"},
         {"tries", "it failed 3 times"},
         {"write", "could not write the update"},
@@ -437,7 +440,7 @@ std::string upt_result_text(const std::string& word)
         return upt_arm_text(word.substr(4));
     for (const auto& w : words)
         if (word == w.first)
-            return w.second;
+            return w.second[0] == ' ' ? board::kUpdateFile + std::string(w.second) : w.second;
     return word;
 }
 

@@ -9419,7 +9419,7 @@ void App::link_update_ready(int64_t now, bool package, const std::string& name, 
     PlJob j;
     j.name = name;
     if (!package) {
-        if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab) {
+        if constexpr (board::card_image(board::kUpdateKind)) {
             upt_push_ = true;
             return;
         }
@@ -18272,10 +18272,10 @@ void App::begin_rows(const RowItem& focus, int64_t now)
 
 void App::update_start(int64_t now)
 {
-    constexpr bool a105 = board::kUpdateKind == board::UpdateKind::A105Ab;
-    bool list = !fw_recovery_ && ((board::kUpdateKind == board::UpdateKind::V1Ota && board::kRescue) || a105 ||
+    constexpr bool upt = board::card_image(board::kUpdateKind);
+    bool list = !fw_recovery_ && ((board::kUpdateKind == board::UpdateKind::V1Ota && board::kRescue) || upt ||
                                   (board::kPlayerPkg && board::no_image_install(board::kUpdateKind)));
-    std::string path = a105 && fw_recovery_ ? fw_list_.recovery.path : "";
+    std::string path = upt && fw_recovery_ ? fw_list_.recovery.path : "";
     fw_recovery_ = false;
     const char* guard = !sys_                   ? nullptr
                         : sys_->card_changing() ? "card_changing"

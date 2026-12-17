@@ -290,17 +290,18 @@ trait kMkfsAlign 1
 trait kFatClusterCap 33554432
 trait kFormatK 0
 trait kMkfsExfat ""
-trait kUpdateKind None
-trait kUpdateFile ""
+trait kUpdateKind InitUpt
+trait kUpdateFile "m500.upt"
+trait kSignFile "m500.upt"
 trait kUpdateOther ""
-trait kRecoveryNames {""}
+trait kRecoveryNames {"m500.upt"}
 trait kRecNames {""}
 trait kNvpModel ""
 trait kRecoveryCardRw 0
 trait kUpdateProduct ""
 trait kDeviceName "fune m500"
-trait kPlayerPkg 0
-trait kPlayerFile ""
+trait kPlayerPkg 1
+trait kPlayerFile "m500-player.fnpl"
 trait kPlayerKeepData 1
 trait kUsbMaker "fune"
 trait kSetupDisk ""
@@ -336,9 +337,10 @@ pred dx160 0
 pred gl 0
 pred gpufloor 0
 pred hosted 0
+pred initupt 1
 pred net 0
 pred panelgamma 0
-pred pkg 0
+pred pkg 1
 pred rescue 0
 pred screenoffidle 0
 pred setup 0

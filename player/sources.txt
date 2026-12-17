@@ -200,7 +200,8 @@ lib sys/avb.cpp bcb
 lib sys/boottarget.cpp ab
 lib sys/gpt.cpp ab
 lib sys/setup.cpp ab
-lib sys/a105upt.cpp bcb
+lib sys/a105upt.cpp bcb|initupt
+lib sys/initupt.cpp initupt
 lib sys/a105update.cpp bcb
 lib ui/gllower.cpp gl
 lib ui/glbackend.cpp gl
@@ -279,6 +280,7 @@ tools gfx/fblogo.cpp
 tools tools/drmprobe.cpp bgal
 tools tools/abrefill.cpp ab
 tools tools/writer.cpp bcb&!ab
+tools tools/m500flash.cpp initupt
 tools tools/kernbench.cpp bgal
 tools tools/gcprobe.cpp bgal
 tools tools/gc2d.cpp bgal

@@ -14,6 +14,7 @@
 #include "../gfx/present.h"
 #include "../gfx/shape.h"
 #include "../sys/backlight.h"
+#include "../ui/accent.h"
 #include "../ui/tokens.h"
 #include "rescue.h"
 #ifndef FD_ALSA
@@ -273,10 +274,15 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
     size_t plus = name.find('+');
     std::string stem = name.substr(0, plus), state = plus == std::string::npos ? "" : name.substr(plus + 1);
     const char* unread = state == "noseq" ? kSeqUnread : state == "nobuild" ? kBuildUnread : nullptr;
-    if (!state.empty() && !unread) {
+    if (!state.empty() && !unread && state != "hue") {
         fprintf(stderr, "funeos-rescue: shot %s names no image state\n", name.c_str());
         return 2;
     }
+    int hue = 0;
+    bool off = true;
+    accent_read(state == "hue" ? "accentHue=200\n" : "", hue, off);
+    set_accent_hue(hue);
+    set_accent_off(off);
     size_t dash = stem.find('-');
     std::string head = stem.substr(0, dash), tail = dash == std::string::npos ? "" : stem.substr(dash + 1);
     const RescueRow* ask = head == "confirm" ? rescue_row(tail.c_str()) : nullptr;

@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <string>
 
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
@@ -7,6 +8,7 @@
 
 namespace fd {
 
+void accent_read(const std::string& text, int& hue, bool& off);
 int hue_on_grid(int hue);
 uint32_t accent_for(int hue, Scheme s);
 uint32_t accent(Scheme s);

@@ -17,6 +17,7 @@
 #include "../lib/util.h"
 #include "../sig/sig.h"
 #include "../sys/backlight.h"
+#include "../ui/accent.h"
 #include "../ui/tokens.h"
 
 namespace fd {
@@ -763,6 +764,11 @@ void Rescue::refresh()
     backups_ = view_.card ? list_backups(env_.card, board::kName) : std::vector<std::string>{};
     view_.backups = (int)backups_.size();
     std::string ini = view_.data ? rescueset_load(env_.data + "/settings.ini") : "";
+    int hue = 0;
+    bool off = true;
+    accent_read(ini, hue, off);
+    set_accent_hue(hue);
+    set_accent_off(off);
     sets_.clear();
     view_.set_values.clear();
     for (const SetSpec& sp : rescueset_specs()) {

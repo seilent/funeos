@@ -1,8 +1,11 @@
 #include "accent.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
+#include <string_view>
 
+#include "../lib/util.h"
 #include "roles.h"
 #include "tokens.h"
 
@@ -11,10 +14,40 @@ namespace fd {
 namespace {
 
 constexpr int kStep = (int)(tok::accent_hueStep >> 16);
+constexpr int kHueDefault = (int)(tok::accent_hueDefault >> 16);
 
-int g_hue = (int)(tok::accent_hueDefault >> 16);
+int g_hue = kHueDefault;
 bool g_off = kAccentOffDefault;
 
+}
+
+void accent_read(const std::string& text, int& hue, bool& off)
+{
+    bool has_hue = false, has_off = false;
+    hue = kHueDefault;
+    off = kAccentOffDefault;
+    size_t at = 0;
+    while (at < text.size()) {
+        size_t nl = text.find('\n', at);
+        std::string_view line =
+            std::string_view(text).substr(at, nl == std::string::npos ? std::string::npos : nl - at);
+        at = nl == std::string::npos ? text.size() : nl + 1;
+        size_t eq = line.find('=');
+        if (eq == std::string::npos)
+            continue;
+        std::string k = trim(line.substr(0, eq)), v = trim(line.substr(eq + 1));
+        char* end = nullptr;
+        long n = v.empty() || v.size() > 9 ? 0 : strtol(v.c_str(), &end, 10);
+        if (k == "accentOff" && (v == "on" || v == "off")) {
+            off = v == "on";
+            has_off = true;
+        } else if (k == "accentHue" && end && !*end) {
+            hue = hue_on_grid((int)n);
+            has_hue = true;
+        }
+    }
+    if (has_hue && !has_off)
+        off = false;
 }
 
 int hue_on_grid(int hue)

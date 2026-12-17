@@ -3968,12 +3968,12 @@ int item_layer_h(const Role& r) { return 2 * (text_px(r.size) + item_pad()); }
 
 int item_pen_y(const Role& r) { return text_px(r.size) + item_pad(); }
 
+constexpr int kFocusCols = 256;
+
 }
 
 #ifdef FD_GL
 namespace {
-
-constexpr int kFocusCols = 256;
 
 constexpr uint32_t hud_layer(int key) { return (uint32_t)key | 1u << 16; }
 
@@ -10774,11 +10774,9 @@ void App::page_site(int64_t now, bool hide_focus, bool covered, bool chrome, boo
 void App::page_form(bool hide_focus, bool covered, bool chrome, bool count, Rect site)
 {
     uint32_t gen = page_screen();
-#ifdef FD_GL
     Rect r = page_damage(gen, hide_focus, covered, chrome, count ? site : Rect{});
-#else
-    Rect r = kScreen;
-#endif
+    if constexpr (!Backend::kWarm)
+        r = kScreen;
     page_hide_ = hide_focus;
     page_covered_ = covered;
     page_chrome_ = chrome;
@@ -36252,6 +36250,7 @@ bool App::gpu_put_rects(int role, GpuLayer& l, std::vector<Rect>& owed, int64_t&
     budget -= std::max<int64_t>(up, 1);
     return owed.empty();
 }
+#endif
 
 App::PrepStamp App::twin_key(PageId id)
 {
@@ -36265,6 +36264,7 @@ App::PrepStamp App::twin_key(PageId id)
     return s;
 }
 
+#ifdef FD_GL
 void App::twin_before(PageId id, Rect band, bool whole)
 {
     band = band.intersect(kScreen);
@@ -36355,6 +36355,7 @@ bool App::twin_current(PageId id, bool press)
         return false;
     return press || page_focus(id) == twin_focus_;
 }
+#endif
 
 int App::page_focus(PageId id)
 {
@@ -36366,8 +36367,10 @@ int App::page_focus(PageId id)
 
 Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, Rect site)
 {
+#ifdef FD_GL
     Rect bands = std::exchange(page_twin_owe_, Rect{});
     uint32_t moves = std::exchange(page_twin_moves_, 0);
+#endif
     if (gen < 8 || stack_.empty() || top() == PageId::Np) {
         warm_focus_ = -2;
         return kScreen;
@@ -36375,23 +36378,36 @@ Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, 
     PageId id = top();
     int focus = page_focus(id), thumb = thumb_key(id), was = warm_focus_;
     PrepStamp key = twin_key(id), a = key, b = warm_key_;
+#ifdef FD_GL
     a.gen -= leave_gen_;
     b.gen -= warm_leave_;
+#endif
     a.scroll = b.scroll;
     bool same = gen == page_gen_ && warm_page_ == id && warm_full_ == full_gen_ && a == b && was != -2;
-    bool scrolled = key.scroll != warm_key_.scroll, twin = leave_gen_ != warm_leave_,
-         told = twin && leave_gen_ - warm_leave_ == moves, thumbed = thumb != warm_thumb_;
+    bool scrolled = key.scroll != warm_key_.scroll,
+#ifdef FD_GL
+         twin = leave_gen_ != warm_leave_, told = twin && leave_gen_ - warm_leave_ == moves,
+#endif
+         thumbed = thumb != warm_thumb_;
     warm_page_ = id;
     warm_focus_ = focus;
     warm_thumb_ = thumb;
+#ifdef FD_GL
     warm_leave_ = leave_gen_;
+#endif
     warm_full_ = full_gen_;
     warm_key_ = key;
-    if (!same || (scrolled && site.empty()) || (twin && !told))
+    if (!same || (scrolled && site.empty())
+#ifdef FD_GL
+        || (twin && !told)
+#endif
+    )
         return kScreen;
     Rect r = site;
+#ifdef FD_GL
     if (twin)
         r = r.unite(bands);
+#endif
     if (focus != was)
         r = r.unite(page_focus_band(id, was)).unite(page_focus_band(id, focus));
     if (thumbed)
@@ -36425,6 +36441,7 @@ Rect App::page_thumb_rect(PageId id)
     return r.empty() ? kScreen : r;
 }
 
+#ifdef FD_GL
 bool App::twin_ready() const
 {
     return gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_ && !off_ && phase_ == Phase::Page && !stack_.empty() &&
@@ -36637,6 +36654,7 @@ void App::twin_step(Presenter& p)
         gpu_rest_words(p, budget);
     twin_rest_done_ = done;
 }
+#endif
 
 Rect App::press_rows(PageId id, int row)
 {
@@ -36658,6 +36676,7 @@ Rect App::press_rows(PageId id, int row)
     return Rect{0, v->row_px(row) - reach, kPortraitW, v->row_px(row + 1) + reach}.intersect(kScreen);
 }
 
+#ifdef FD_GL
 void App::twin_press(PageId id, int row)
 {
     twin_bands_.clear();
@@ -47849,13 +47868,9 @@ void App::pivot_book(PageId id, int64_t now)
             m.restage();
     });
     pane_check(id);
-#ifdef FD_GL
     const Chrome* ch = id == PageId::Np ? nullptr : chrome_of(id);
     if (t5 || (ch && ch->moving(now)))
         chrome_gen_++;
-#else
-    (void)t5;
-#endif
     if (moving) {
         const FrameScratch& sc = backend_.scratch();
         size_t used = table_bytes(sc);

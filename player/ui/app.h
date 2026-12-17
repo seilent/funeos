@@ -4067,8 +4067,10 @@ private:
     void twin_keep();
     void twin_unpress(PageId id, int64_t now);
     bool twin_in_bands(const Rect& r, uint32_t bands) const;
+#endif
     int page_focus(PageId id);
     Rect press_rows(PageId id, int row);
+#ifdef FD_GL
     bool gpu_put_rects(int role, GpuLayer& l, std::vector<Rect>& owed, int64_t& budget, bool both);
     void np_band_put(GpuLayer& n, int64_t& budget, int64_t left);
     void np_owed_put(GpuLayer& n);
@@ -5179,10 +5181,12 @@ private:
 #ifdef FD_GL
     void np_page_land(PageId id);
     void np_page_focus(PageId id, int64_t at);
+#endif
     PrepStamp twin_key(PageId id);
     Rect page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, Rect site);
     Rect page_focus_band(PageId id, int focus);
     Rect page_thumb_rect(PageId id);
+#ifdef FD_GL
     void page_warm_set();
     void twin_key_note(const char* at, const PrepStamp& k);
 #endif
@@ -5550,7 +5554,10 @@ private:
     uint64_t shot_hud_seq_ = 0;
     LayerBuf leave_twin_;
     int np_page_focus_ = -1, np_page_thumb_ = -1;
-    uint32_t leave_gen_ = 0, tile_gen_ = 0, pivrow_gen_ = 0, chrome_gen_ = 0;
+    uint32_t leave_gen_ = 0, tile_gen_ = 0, pivrow_gen_ = 0;
+#endif
+    uint32_t chrome_gen_ = 0;
+#ifdef FD_GL
     uint32_t leave_twin_ground_ = tok::key_layer;
     Buffer* shot_land_ = nullptr;
     int64_t shot_spare_ = -1;
@@ -5611,11 +5618,15 @@ private:
          gprep_on_ = false;
     PageId twin_page_ = PageId::Hub, gprep_to_ = PageId::Hub;
     PrepStamp twin_stamp_;
+#endif
     PrepStamp warm_key_;
     PageId warm_page_ = PageId::Hub;
     int warm_focus_ = -2, warm_thumb_ = -2;
+#ifdef FD_GL
     uint32_t warm_leave_ = 0;
+#endif
     uint64_t warm_full_ = 0;
+#ifdef FD_GL
     Rect page_twin_owe_;
     uint32_t page_twin_moves_ = 0;
     uint32_t twin_owed_bands_ = 0, twin_glyph_bands_ = 0, twin_glyph_lost_ = 0, twin_press_bits_ = 0;

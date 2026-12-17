@@ -72,9 +72,9 @@ const char* const kSavedLine = "The log is on the Desktop: ";
 const int kTemplates[kPages] = {IDD_WELCOME, IDD_RELEASE,   IDD_CONNECT, IDD_PREPARE,  IDD_CHECKS,   IDD_CHOICES,
                                 IDD_ERASE,   IDD_FILES,     IDD_UNLOCK,  IDD_RECOVERY, IDD_HANDOFF,  IDD_DONE,
                                 IDD_RESTORE, IDD_RESTORING, IDD_CONFIRM, IDD_STOP,     IDD_DOWNLOAD, IDD_WRITING,
-                                IDD_PLAYER};
+                                IDD_PLAYER,  IDD_UNIT};
 
-enum class Ev { Show, Note, Ask, Choose, Pick, End, Report, Driver, Boards };
+enum class Ev { Show, Note, Ask, Choose, Pick, Unit, End, Report, Driver, Boards };
 
 struct Event {
     Ev kind = Ev::Show;
@@ -82,6 +82,7 @@ struct Event {
     Gate gate = Gate::None;
     Ask ask = Ask::Erase;
     bool a30 = false, reinstall = false;
+    int plugged = -1;
     LONG gen = 0;
     std::string text, extra;
     std::vector<std::string> notes, players;
@@ -126,6 +127,8 @@ struct App {
     std::vector<std::string> offered;
     std::string pick;
     bool unpicked = false;
+    std::vector<std::string> unit_rows;
+    int unit_plugged = -1, unit_at = -1;
 };
 
 App* g = nullptr;
@@ -236,6 +239,17 @@ public:
         e->page = Page::Player;
         e->players = players;
         return post(e) && wait() ? g->pick : "";
+    }
+
+    int unit(const std::string& text, const std::vector<std::string>& rows, int plugged, bool) override
+    {
+        Event* e = new Event;
+        e->kind = Ev::Unit;
+        e->page = Page::Unit;
+        e->text = text;
+        e->notes = rows;
+        e->plugged = plugged;
+        return post(e) && wait() ? g->unit_at : -1;
     }
 
     bool cancelled() override
@@ -739,9 +753,14 @@ void buttons(Page p)
         f = PSWIZB_NEXT;
     else if (p == Page::Restore || p == Page::Player)
         f = PSWIZB_BACK | PSWIZB_NEXT;
+    else if (p == Page::Unit)
+        f = g->pages[(int)Page::Unit] &&
+                    SendDlgItemMessageW(g->pages[(int)Page::Unit], IDC_UNITS, LB_GETCURSEL, 0, 0) != LB_ERR
+                ? PSWIZB_NEXT
+                : 0;
     else
         f = (g->target != p ? PSWIZB_NEXT : 0) | (back_to(p) != Page::Count ? PSWIZB_BACK : 0);
-    if ((p == Page::Erase || p == Page::Player) && !g->waiting)
+    if ((p == Page::Erase || p == Page::Player || p == Page::Unit) && !g->waiting)
         f = 0;
     PropSheet_SetWizButtons(g->sheet, f);
 }
@@ -968,6 +987,20 @@ void show_player()
                 PostMessageW(g->sheet, WM_NEXTDLGCTL, (WPARAM)GetDlgItem(h, r.id), TRUE);
 }
 
+void show_units()
+{
+    HWND h = g->pages[(int)Page::Unit];
+    if (!h)
+        return;
+    set_text(h, IDC_TEXT, st(Page::Unit).text);
+    HWND list = GetDlgItem(h, IDC_UNITS);
+    SendMessageW(list, LB_RESETCONTENT, 0, 0);
+    for (const std::string& r : g->unit_rows)
+        SendMessageW(list, LB_ADDSTRING, 0, (LPARAM)wide(r).c_str());
+    if (g->unit_plugged >= 0)
+        SendMessageW(list, LB_SETCURSEL, (WPARAM)g->unit_plugged, 0);
+}
+
 void list_start()
 {
     if (g->shot == Page::Count) {
@@ -1068,6 +1101,19 @@ void handle(const Event& e)
         g->offered = e.players;
         show_player();
         navigate(Page::Player);
+        break;
+    case Ev::Unit:
+        g->waiting = true;
+        if (g->cancel) {
+            answer(false);
+            break;
+        }
+        g->unit_rows = e.notes;
+        g->unit_plugged = e.plugged;
+        g->unit_at = -1;
+        st(Page::Unit).text = e.text;
+        show_units();
+        navigate(Page::Unit);
         break;
     case Ev::End: {
         if (g->worker) {
@@ -1230,6 +1276,15 @@ Page next_from(HWND h, Page p)
         answer(true);
         buttons(p);
         return Page::Count;
+    case Page::Unit: {
+        LRESULT at = SendDlgItemMessageW(h, IDC_UNITS, LB_GETCURSEL, 0, 0);
+        if (at == LB_ERR)
+            return Page::Count;
+        g->unit_at = (int)at;
+        answer(true);
+        buttons(p);
+        return Page::Count;
+    }
     case Page::Erase:
     case Page::Confirm:
         answer(true);
@@ -1322,6 +1377,8 @@ bool notify(HWND h, Page p, UINT code, LRESULT& r)
         }
         if (p == Page::Player)
             show_player();
+        if (p == Page::Unit)
+            show_units();
         if (p == Page::Restore)
             list_start();
         else if (g->lister)
@@ -1407,6 +1464,13 @@ INT_PTR CALLBACK page_proc(HWND h, UINT m, WPARAM w, LPARAM l)
         apply(p);
         return TRUE;
     }
+    if (m == WM_COMMAND && LOWORD(w) == IDC_UNITS && p == Page::Unit) {
+        if (HIWORD(w) == LBN_SELCHANGE)
+            buttons(p);
+        else if (HIWORD(w) == LBN_DBLCLK && g->waiting && SendMessageW((HWND)l, LB_GETCURSEL, 0, 0) != LB_ERR)
+            PropSheet_PressButton(g->sheet, PSBTN_NEXT);
+        return TRUE;
+    }
     if (m == WM_COMMAND && HIWORD(w) == BN_CLICKED) {
         command(h, p, LOWORD(w));
         return TRUE;
@@ -1454,6 +1518,9 @@ bool shot_state(const std::string& name)
     } shots[] = {
         {"welcome", Page::Welcome, Gate::None, "", ""},
         {"player", Page::Player, Gate::None, "", "", false, false, false, {}, {}, shipped_players()},
+        {"unit", Page::Unit, Gate::None, kA30UnitAsk, "", false, false, false, {}, {},
+         {"NW-A30 series, serial ending 0123, last used 2026-12-13 for an install",
+          "NW-A50 series, serial ending 4567, last used 2026-12-10 for a restore, unfinished", kA30UnitNone}},
         {"player-dx160", Page::Player, Gate::None, "", "", false, false, false, {}, {},
          {"a105", "a30", "a40", "a50", "dx160"}},
         {"player-norelease", Page::Stop, Gate::None, fill(kA30NoRelease, {kA50Board.file, kFromFolder}),
@@ -1643,6 +1710,10 @@ bool shot_state(const std::string& name)
         g->choice = s.choice;
         g->boards = s.boards;
         g->offered = s.players;
+        if (s.page == Page::Unit) {
+            g->unit_rows = s.players;
+            g->unit_plugged = 0;
+        }
         if (g->choice.folder.empty())
             g->choice.folder = kShotFolder;
         return true;

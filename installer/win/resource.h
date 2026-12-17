@@ -21,6 +21,7 @@
 #define IDD_DOWNLOAD 118
 #define IDD_WRITING 119
 #define IDD_PLAYER 120
+#define IDD_UNIT 121
 
 #define IDB_G_RECMENU 203
 #define IDB_G_TO_FASTBOOT 204
@@ -65,3 +66,4 @@
 #define IDC_TO_RESTORE 1042
 #define IDC_SAVE 1043
 #define IDC_RELEASE 1044
+#define IDC_UNITS 1045

@@ -15,6 +15,7 @@ public:
 Clock& system_clock();
 std::string utc_text(int64_t unix_s);
 std::string utc_date(int64_t unix_s);
+std::string local_date(int64_t unix_s);
 std::string utc_stamp(int64_t unix_s);
 
 }

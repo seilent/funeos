@@ -1037,6 +1037,71 @@ std::string a30_label(const A30Known& k)
            (k.cut ? ", interrupted" : k.open ? ", unfinished" : "");
 }
 
+std::string a30_row(const A30Known& k, size_t tail)
+{
+    const UptBoard* board = sony_board(k.series);
+    std::string series = board ? std::string(board->label) + " series" : "Series unknown";
+    std::string run = k.ran == "a30-install"   ? "an install"
+                      : k.ran == "a30-update"  ? "an update"
+                      : k.ran == "a30-restore" ? "a restore"
+                      : k.ran == "a30-backup"  ? "a backup"
+                                               : "";
+    std::string serial = k.serials.empty() ? "no serial number recorded" : journal_shown(k.serials.back());
+    if (!k.serials.empty())
+        serial = serial.size() > tail ? "serial ending " + serial.substr(serial.size() - tail) : "serial " + serial;
+    std::string when = k.last > 0 ? " " + local_date(k.last) : "";
+    return series + ", " + serial + (run.empty() ? ", nothing done yet" : ", last used" + when + " for " + run) +
+           (k.cut ? ", interrupted" : k.open ? ", unfinished" : "");
+}
+
+std::vector<std::string> a30_rows(const std::vector<const A30Known*>& v)
+{
+    std::vector<std::string> rows;
+    for (size_t tail = 4;; tail++) {
+        rows.clear();
+        for (const A30Known* k : v)
+            rows.push_back(a30_row(*k, tail));
+        std::vector<std::string> sorted = rows;
+        std::sort(sorted.begin(), sorted.end());
+        if (std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end() || tail >= 80)
+            break;
+    }
+    for (size_t i = 0; i < rows.size(); i++)
+        if (std::count(rows.begin(), rows.end(), rows[i]) > 1)
+            rows[i] += " (" + std::to_string(i + 1) + ")";
+    return rows;
+}
+
+bool a30_serial_tie(const A30Known& k, const std::string& usb, const std::string& series)
+{
+    if (!series.empty() && !k.series.empty() && series != k.series)
+        return false;
+    std::string u = lower(usb);
+    return std::any_of(k.serials.begin(), k.serials.end(), [&](const std::string& d) {
+        bool sony = u.size() == 14 && u.substr(7) == d;
+        bool fune = u.rfind("fune_", 0) == 0 && u.size() >= 4 && d.size() == 7 && u.substr(u.size() - 4) == d.substr(3);
+        return d.size() == 7 && (sony || fune);
+    });
+}
+
+std::string a30_kind_series(UnitKind k)
+{
+    switch (k) {
+    case UnitKind::A30Sony:
+    case UnitKind::A30Funeos:
+        return kA30Board.board;
+    case UnitKind::A40Sony:
+    case UnitKind::A40Funeos:
+        return kA40Board.board;
+    case UnitKind::A50Sony:
+    case UnitKind::A50Funeos:
+        return kA50Board.board;
+    default:
+        break;
+    }
+    return "";
+}
+
 }
 
 std::vector<A30Known> a30_known(const std::string& data)
@@ -1059,6 +1124,7 @@ std::vector<A30Known> a30_known(const std::string& data)
             out.push_back(k);
             continue;
         }
+        std::string cur;
         for (const auto& l : j.lines()) {
             std::istringstream in(l.second);
             std::string word, set;
@@ -1067,6 +1133,13 @@ std::vector<A30Known> a30_known(const std::string& data)
                 k.serials.push_back(l.second);
             if (l.first == "model" && word == "ok")
                 k.series = set;
+            if (l.first == "flow")
+                cur = word;
+            if (l.first == "run" && !set.empty() && set.find_first_not_of("0123456789") == std::string::npos &&
+                set.size() < 12 && std::stoll(set) >= k.last) {
+                k.last = std::stoll(set);
+                k.ran = cur;
+            }
         }
         k.folder = !j.folder().empty() ? j.folder() : default_folder(n);
         if (k.series.empty())
@@ -1085,14 +1158,8 @@ void a30_status(const std::string& data, UnitStatus& st)
     bool a30 = false;
     for (const UptBoard* b : kSonyBoards)
         a30 = a30 || (sony_ships(*b) && st.state.rfind(std::string(b->board) + "-", 0) == 0);
-    std::string u = lower(st.usb_serial);
-    auto same = [&](const std::string& d) {
-        bool sony = u.size() == 14 && u.substr(7) == d;
-        bool fune = u.rfind("fune_", 0) == 0 && u.size() >= 4 && d.size() == 7 && u.substr(u.size() - 4) == d.substr(3);
-        return d.size() == 7 && (sony || fune);
-    };
     for (const A30Known& k : a30_known(data)) {
-        bool tie = std::any_of(k.serials.begin(), k.serials.end(), same);
+        bool tie = a30_serial_tie(k, st.usb_serial, "");
         if (a30 && k.cut && (tie || st.state == "a30-download"))
             st.state = "a30-broken";
         st.notes.push_back(k.key + ": " +
@@ -1111,6 +1178,31 @@ void Flow::a30_scan()
     }
 }
 
+A30Known Flow::a30_select(const Seen& s)
+{
+    std::vector<const A30Known*> v;
+    for (const A30Known& k : a30_known_)
+        if (k.bad.empty())
+            v.push_back(&k);
+    A30Known none;
+    if (v.empty())
+        return none;
+    std::stable_sort(v.begin(), v.end(), [](const A30Known* a, const A30Known* b) { return a->last > b->last; });
+    std::string series = a30_kind_series(s.kind);
+    int plugged = -1;
+    for (size_t i = 0; i < v.size() && plugged < 0; i++)
+        if (a30_serial_tie(*v[i], s.dev.serial, series))
+            plugged = (int)i;
+    bool matched = plugged >= 0;
+    for (size_t i = 0; i < v.size() && plugged < 0 && !series.empty(); i++)
+        if (v[i]->series == series && !(!s.dev.serial.empty() && !v[i]->serials.empty()))
+            plugged = (int)i;
+    std::vector<std::string> rows = a30_rows(v);
+    rows.push_back(kA30UnitNone);
+    int at = io_.ui.unit(kA30UnitAsk, rows, plugged, matched);
+    return at >= 0 && at < (int)v.size() ? *v[at] : none;
+}
+
 A30Known Flow::a30_pick(const std::string& mode, bool finish, std::vector<A30Known>& several) const
 {
     bool restore = mode == "a30-restore";
@@ -1121,7 +1213,7 @@ A30Known Flow::a30_pick(const std::string& mode, bool finish, std::vector<A30Kno
     for (const A30Known& k : a30_known_) {
         bool cut = k.cut && (k.flow == "a30-install" || k.flow == "a30-update");
         bool mine = k.series.empty() || k.series == pick_;
-        if (k.bad.empty() && (restore || (mode == "a30-install" && cut && finish && mine)))
+        if (k.bad.empty() && mode == "a30-install" && cut && finish && mine)
             hit.push_back(&k);
     }
     A30Known k;
@@ -1181,7 +1273,7 @@ bool Flow::a30_offer()
     return io_.ui.ask(Ask::Finish, kA30FinishOffer);
 }
 
-bool Flow::a30_open(Step& w)
+bool Flow::a30_open(const Seen& s, Step& w)
 {
     bool finish = a30_offer();
     std::string why;
@@ -1192,6 +1284,13 @@ bool Flow::a30_open(Step& w)
     std::string mode = want_ != "install" ? want_ : "a30-install", series = want_ == "install" ? pick_ : "";
     std::vector<A30Known> several;
     A30Known k = a30_pick(mode, finish, several);
+    if (mode == "a30-restore" && k.key.empty()) {
+        k = a30_select(s);
+        if (io_.ui.cancelled()) {
+            w = cancelled();
+            return false;
+        }
+    }
     for (const A30Known& x : several)
         if (io_.ui.ask(&x == &several.back() ? Ask::LastUnit : Ask::Unit, fill(kA30PickUnit, {a30_label(x)}))) {
             k = x;
@@ -1528,7 +1627,7 @@ Flow::Step Flow::a30_step(const Seen& s)
         return a30_boot(s);
     Step w;
     bool asked = kind_.empty() || !a30_ready_ || (io_.mtk_inf && a30_inf_.empty());
-    if (kind_.empty() && !a30_open(w))
+    if (kind_.empty() && !a30_open(s, w))
         return w;
     if (!a30_ready_ && !a30_pre(s, w))
         return w;

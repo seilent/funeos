@@ -70,6 +70,7 @@ public:
     virtual bool ask(Ask a, const std::string& text) = 0;
     virtual bool choose(Choices& c, const std::vector<std::string>& notes) = 0;
     virtual std::string pick(const std::vector<std::string>& players) = 0;
+    virtual int unit(const std::string& text, const std::vector<std::string>& rows, int plugged, bool matched) = 0;
     virtual bool cancelled() = 0;
     virtual std::string rerun(bool install) = 0;
     virtual std::string retry(bool install) = 0;
@@ -138,6 +139,8 @@ struct FlowIo {
 struct A30Known {
     std::string key, flow, series, folder, release, bad;
     std::vector<std::string> serials;
+    int64_t last = 0;
+    std::string ran;
     bool cut = false, open = false;
 };
 
@@ -396,7 +399,8 @@ private:
     FlowResult a30_end(FlowResult r);
     bool dx_driver(Step& w);
     FlowResult dx_end(FlowResult r);
-    bool a30_open(Step& w);
+    bool a30_open(const Seen& s, Step& w);
+    A30Known a30_select(const Seen& s);
     bool a30_pre(const Seen& s, Step& w);
     int a30_battery(const Seen& s, std::string& cid);
     bool a30_level_tie(const std::string& cid, Step& w);

@@ -76,6 +76,7 @@ const char* page_title(Page p, bool reinstall)
     case Page::Writing:
         return "Backing up and writing";
     case Page::Player:
+    case Page::Unit:
         return "Which player?";
     case Page::Stop:
     case Page::Count:

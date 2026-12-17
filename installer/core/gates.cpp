@@ -211,6 +211,8 @@ const char* const kA30FinishOffer =
               : "An install of funeOS on an NW-A30 or NW-A50 series player was interrupted. Finish it now, with the "
                 "player in download mode?";
 const char* const kA30PickUnit = "This computer has records of more than one player. Is it this one: {0}?";
+const char* const kA30UnitAsk = "Which player are you restoring?";
+const char* const kA30UnitNone = "None of these";
 const char* const kA30Package = "The download mode driver just installed ({0}) also serves other MediaTek devices in "
                                 "download mode, and Windows keeps it and its certificate. To remove it: Device "
                                 "Manager, or pnputil /delete-driver {0} /uninstall from an administrator's prompt.";

@@ -75,6 +75,22 @@ std::string utc_date(int64_t unix_s)
     return b;
 }
 
+std::string local_date(int64_t unix_s)
+{
+    tm t{};
+    time_t s = (time_t)unix_s;
+#ifdef _WIN32
+    if (localtime_s(&t, &s) != 0)
+        return "0000-00-00";
+#else
+    if (!localtime_r(&s, &t))
+        return "0000-00-00";
+#endif
+    char b[48];
+    snprintf(b, sizeof b, "%04d-%02d-%02d", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);
+    return b;
+}
+
 std::string utc_stamp(int64_t unix_s)
 {
     std::string u = utc_text(unix_s), s;

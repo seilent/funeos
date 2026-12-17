@@ -12,6 +12,7 @@ board/board.h
 board/dx160.h
 board/glkinds.h
 board/kinds.h
+board/m500.h
 board/pb.h
 board/pbrec.h
 board/r1.h

@@ -59,7 +59,7 @@ END {
         printf "#include \"%s\"\n", r1
         print "#elif defined(FD_BOARD_V1)"
         printf "#include \"%s\"\n", alt
-        print "#elif defined(FD_BOARD_A105)"
+        print "#elif defined(FD_BOARD_A105) || defined(FD_BOARD_M500)"
         printf "#include \"%s\"\n", a105
         print "#elif defined(FD_BOARD_PB)"
         printf "#include \"%s\"\n", pb

@@ -104,9 +104,18 @@ bool board_key(int code)
 }
 
 static_assert(board::kHoldKey <= KEY_MAX, "the hold key fits the key bitmap");
+static_assert(board::kHoldSwCode <= SW_MAX, "the hold switch fits the switch bitmap");
 
 int hold_bit(int fd, bool state)
 {
+    if constexpr (board::kHoldSwCode >= 0) {
+        uint8_t sw[SW_MAX / 8 + 1] = {};
+        int c = board::kHoldSwCode;
+        if (ioctl(fd, state ? EVIOCGSW(sizeof sw) : EVIOCGBIT(EV_SW, sizeof sw), sw) < 0)
+            return -1;
+        int b = (sw[c / 8] >> (c % 8)) & 1;
+        return state ? b == board::kHoldSwOn : b;
+    }
     uint8_t bits[KEY_MAX / 8 + 1] = {};
     int k = board::kHoldKey;
     unsigned long req = state ? EVIOCGKEY(sizeof bits) : EVIOCGBIT(EV_KEY, sizeof bits);
@@ -277,7 +286,8 @@ void Input::open_all(bool log_touch)
             log_info("funeos: touch seed slot %d x %d y %d\n", slot_, raw_x_, raw_y_);
         }
         bool adc = *board::kInputAdcKeys && !strcmp(name, board::kInputAdcKeys);
-        bool hold = kind == DevKeys && hold_bit(fd, false) == 1;
+        bool hold = kind == DevKeys && (!*board::kHoldSwDev || !strcmp(name, board::kHoldSwDev)) &&
+            hold_bit(fd, false) == 1;
         bool held = hold && hold_bit(fd, true) == 1;
         if (kind == DevPad)
             pad_fd_ = fd;
@@ -1486,8 +1496,9 @@ bool Input::read(int fd, std::vector<Event>& out)
                             dev->held = h;
                         hold_cut_ = lock_hold(ms, out) || hold_cut_;
                     }
-                } else if (dev->hold && e.type == EV_KEY && e.code == board::kHoldKey) {
-                    dev->held = e.value != 0;
+                } else if (dev->hold && ((e.type == EV_KEY && e.code == board::kHoldKey) ||
+                                         (e.type == EV_SW && e.code == board::kHoldSwCode))) {
+                    dev->held = e.type == EV_SW ? e.value == board::kHoldSwOn : e.value != 0;
                     hold_cut_ = lock_hold(ms, out) || hold_cut_;
                 } else if (e.type == EV_KEY && !(lock_keys_ && !dev->avrcp)) {
                     read_fd_ = fd;

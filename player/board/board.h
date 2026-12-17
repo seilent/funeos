@@ -26,6 +26,9 @@
 #elif defined(FD_BOARD_R4)
 #include "r4.h"
 #define FD_DRM 1
+#elif defined(FD_BOARD_M500)
+#include "m500.h"
+#define FD_DRM 1
 #elif defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
 #include "a30.h"
 #define FD_GL 1
@@ -45,7 +48,6 @@ static_assert(!fd::board::kMem.ledger || fd::board::kMem.ram_kb > 0, "a ledger b
 namespace fd::board {
 constexpr bool kSwapKeys = kKeyPrev >= 0 && kKeyNext >= 0 && kKeyMap == KeyMap::Icons;
 constexpr bool kFourthKey = kKeyPrev < 0 && kKeyPlay >= 0 && kKeyNext >= 0 && kKeyMap == KeyMap::Icons;
-constexpr bool kHasHold = *kHoldSwitch || kHoldKey >= 0;
 namespace dflt {
 constexpr int kGlUpSpans = 0;
 constexpr long kGlBufKb = 0;
@@ -55,8 +57,12 @@ constexpr const char* kBlockDir = "/dev";
 constexpr bool kCardNodesMdev = false;
 constexpr std::array<const char*, 1> kRecNames{""};
 constexpr const char* kNvpModel = "";
+constexpr const char* kHoldSwDev = "";
+constexpr int kHoldSwCode = -1;
+constexpr int kHoldSwOn = 1;
 }
 using namespace dflt;
+constexpr bool kHasHold = *kHoldSwitch || kHoldKey >= 0 || board::kHoldSwCode >= 0;
 }
 
 #ifdef FD_PREFETCH

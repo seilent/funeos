@@ -5,7 +5,7 @@
 #include "tokens-r1.h"
 #elif defined(FD_BOARD_V1)
 #include "tokens-v1.h"
-#elif defined(FD_BOARD_A105)
+#elif defined(FD_BOARD_A105) || defined(FD_BOARD_M500)
 #include "tokens-a105.h"
 #elif defined(FD_BOARD_PB)
 #include "tokens-pb.h"

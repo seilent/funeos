@@ -6,6 +6,7 @@
 #include <cstring>
 #include <cstdio>
 #include <fcntl.h>
+#include <mutex>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -1379,12 +1380,24 @@ bool card_in(const UpdEnv& env)
     return read_text(env.sys_block + "/mmcblk1/device/type") == "SD\n" && exists(env.dev_dir + "/mmcblk1");
 }
 
+void card_say(const std::string& line)
+{
+    static std::mutex m;
+    static std::string last;
+    std::lock_guard<std::mutex> g(m);
+    if (line == last)
+        return;
+    last = line;
+    if (!line.empty())
+        fprintf(stderr, "funeos-update: card layout: %s\n", line.c_str());
+}
+
 bool card_mount(const UpdEnv& env, const std::string& at, std::string* again = nullptr, bool ro = true)
 {
     std::string disk = env.dev_dir + "/mmcblk1", why;
     int f = ::open(disk.c_str(), O_RDONLY | O_CLOEXEC);
     if (f < 0) {
-        fprintf(stderr, "funeos-update: card layout: open %s: %s\n", disk.c_str(), strerror(errno));
+        card_say("open " + disk + ": " + strerror(errno));
         return false;
     }
     FatFdReader r(f);
@@ -1396,9 +1409,10 @@ bool card_mount(const UpdEnv& env, const std::string& at, std::string* again = n
         return false;
     }
     if (e) {
-        fprintf(stderr, "funeos-update: card layout: %s %s: %s\n", disk.c_str(), why.c_str(), strerror(e));
+        card_say(disk + " " + why + ": " + strerror(e));
         return false;
     }
+    card_say("");
     const char* type = card_mount_type(l.fs);
     return *type && mount_ro(env, env.dev_dir + "/" + l.node, at, type, "", ro);
 }

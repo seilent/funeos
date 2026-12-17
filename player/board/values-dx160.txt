@@ -339,7 +339,7 @@ trait kGpuPaintRate 0
 trait kGpuPaintTick 552960
 trait kGpuBeginMs 50
 trait kGpuHolds 3
-trait kGpuPoolKb 343040
+trait kGpuPoolKb 391168
 trait kGlRoutes {Held,End,Held,Held,Held,End,CpuFrame,LastWhole}
 trait kGlLoss End
 trait kGlNeed 3

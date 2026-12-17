@@ -338,7 +338,7 @@ constexpr int64_t kGpuPaintRate = 0;
 constexpr int64_t kGpuPaintTick = 552960;
 constexpr int64_t kGpuBeginMs = 50;
 constexpr int kGpuHolds = 3;
-constexpr long kGpuPoolKb = 343040;
+constexpr long kGpuPoolKb = 391168;
 constexpr GlLoss kGlLoss = GlLoss::End;
 constexpr GlRoute kGlRoutes[] = {GlRoute::Held, GlRoute::End, GlRoute::Held, GlRoute::Held,
                                  GlRoute::Held, GlRoute::End, GlRoute::CpuFrame, GlRoute::LastWhole};

@@ -224,15 +224,16 @@ std::string saved_line(const ReportIn& in, const std::string& path, const std::s
 std::string write_player_logs(const ReportIn& in, const std::vector<std::pair<std::string, std::string>>& files,
                               const std::string& dir, std::string& why)
 {
-    std::string name = "funeOS player logs ", out;
-    put(name, {utc_stamp(in.at), ".txt"});
+    std::string name = "funeOS player logs " + utc_stamp(in.at), out;
+    std::string path = path_join(dir, name + ".txt");
+    for (int n = 2; !dir.empty() && file_exists(path) && n <= 99; n++)
+        path = path_join(dir, name + " " + std::to_string(n) + ".txt");
     Scrub s = scrub_of(in, "");
     put(out, {scrubbed(tool_banner(in.version), s), "\ntime ", utc_text(in.at), "\nplayer ", scrubbed(in.serial, s),
               "\n"});
     for (const auto& f : files)
         put(out, {"\n[", f.first, "]\n", player_log_text(in, f.second)});
-    std::string path = path_join(dir, name);
-    if (dir.empty() || !write_file(path, out, true)) {
+    if (dir.empty() || file_exists(path) || !write_file(path, out, true)) {
         why = "The logs did not save (";
         put(why, {dir.empty() ? "its folder did not read" : path, dir.empty() ? "" : " did not write", ")."});
         return "";

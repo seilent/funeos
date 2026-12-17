@@ -36,6 +36,11 @@ constexpr const char* kUnusable = "that cannot be used (";
 constexpr const char* kBatteryLine = ": battery ";
 constexpr const char* kStaleLog = "stale ";
 constexpr const char* kStaleFolder = ": folder ";
+constexpr const char* kSecret = "<secret>";
+constexpr const char* kMail = "<mail>";
+const char* const kSecretKeys[] = {"psk",          "passphrase",    "password",      "secret", "api_key", "apikey",
+                                   "access_token", "refresh_token", "authorization", "cookie", "key"};
+constexpr size_t kPemRun = 16;
 #ifdef _WIN32
 const char* const kOwnWords[] = {"administrator", "default", "owner", "player", "public"};
 #else
@@ -126,6 +131,20 @@ void harvest(const std::string& l, const char* mark, bool any, bool ci, std::vec
         if (any || (w.find_first_of("0123456789") != std::string::npos && w.rfind("0x", 0) != 0))
             keys.push_back(w);
     }
+}
+
+size_t past_quotes(const std::string& l, size_t at)
+{
+    while (at < l.size() && (l[at] == ' ' || l[at] == '\t' || l[at] == '"' || l[at] == '\'' || l[at] == '\\'))
+        at++;
+    return at;
+}
+
+bool jwt_char(char c) { return word_char(c) || c == '_' || c == '-'; }
+
+bool mail_char(char c, bool local)
+{
+    return jwt_char(c) || (unsigned char)c >= 0x80 || c == '<' || c == '>' || (local && (c == '.' || c == '+'));
 }
 
 }
@@ -351,6 +370,92 @@ std::string scrubbed(const std::string& line, const Scrub& s)
             guid = i == 8 || i == 13 || i == 18 || i == 23 ? l[at + i] == '-' : isxdigit((unsigned char)l[at + i]) != 0;
         if (guid)
             l.replace(at, 36, l.rfind("disk ", 0) == 0 ? "<disk>" : "<guid>");
+    }
+    for (const char* k : kSecretKeys) {
+        bool link = strcmp(k, "key") == 0;
+        for (size_t at = find_ci(l, k, 0); at != std::string::npos; at = find_ci(l, k, at + 1)) {
+            size_t e = past_quotes(l, at + strlen(k));
+            if ((link && at && word_char(l[at - 1])) || e >= l.size() || (l[e] != '=' && (link || l[e] != ':')))
+                continue;
+            size_t v = past_quotes(l, e + 1);
+            if (v < l.size() && l.compare(v, std::string::npos, kSecret) != 0)
+                l.replace(v, std::string::npos, kSecret);
+        }
+    }
+    for (size_t at = find_ci(l, "bearer", 0); at != std::string::npos; at = find_ci(l, "bearer", at + 1)) {
+        size_t v = past_quotes(l, at + 6), e = std::min(l.find_first_of(" \t\"'\\", v), l.size());
+        if (v > at + 6 && v < l.size() && l.compare(v, e - v, kSecret) != 0)
+            l.replace(v, e - v, kSecret);
+    }
+    for (size_t at = l.find("eyJ"); at != std::string::npos;) {
+        size_t e = at + 3;
+        while (e < l.size() && jwt_char(l[e]))
+            e++;
+        if (l.compare(e, 4, ".eyJ") != 0) {
+            at = l.find("eyJ", e);
+            continue;
+        }
+        for (e += 4; e < l.size() && jwt_char(l[e]);)
+            e++;
+        if (e + 1 < l.size() && l[e] == '.' && jwt_char(l[e + 1]))
+            for (e++; e < l.size() && jwt_char(l[e]);)
+                e++;
+        l.replace(at, e - at, kSecret);
+        at = l.find("eyJ", at + strlen(kSecret));
+    }
+    for (size_t at = find_ci(l, "sk", 0); at != std::string::npos; at = find_ci(l, "sk", at + 1)) {
+        if (at && word_char(l[at - 1]))
+            continue;
+        size_t b = past_quotes(l, at + 2), e = 0;
+        if (b < l.size() && (l[b] == ':' || l[b] == '='))
+            b = past_quotes(l, b + 1);
+        for (e = b; e < l.size() && isxdigit((unsigned char)l[e]);)
+            e++;
+        if (e - b >= 32)
+            l.replace(b, e - b, kSecret);
+    }
+    for (size_t at = find_ci(l, "-----begin ", 0); at != std::string::npos; at = find_ci(l, "-----begin ", at + 1)) {
+        size_t b = at + 11, e = l.find("-----", b);
+        if (find_ci(l.substr(b, e == std::string::npos ? e : e - b), "private key", 0) == std::string::npos)
+            continue;
+        size_t end = find_ci(l, "-----end ", b);
+        end = end == std::string::npos ? end : l.find("-----", end + 9);
+        l.replace(at, end == std::string::npos ? end : end + 5 - at, kSecret);
+    }
+    size_t pb = stamp_end(l), pe = 0, up = 0, low = 0, hex = 0;
+    while (pb < l.size() && (l[pb] == ' ' || l[pb] == '\t'))
+        pb++;
+    for (pe = pb; pe < l.size() && (word_char(l[pe]) || l[pe] == '+' || l[pe] == '/'); pe++) {
+        up += isupper((unsigned char)l[pe]) != 0;
+        low += islower((unsigned char)l[pe]) != 0;
+        hex += isxdigit((unsigned char)l[pe]) || l[pe] == 'x' || l[pe] == 'X';
+    }
+    size_t run = pe - pb;
+    while (pe < l.size() && pe < pb + run + 2 && l[pe] == '=')
+        pe++;
+    size_t pt = pe;
+    while (pt < l.size() && (l[pt] == ' ' || l[pt] == '\t'))
+        pt++;
+    if (run >= kPemRun && pt == l.size() && up && low && run > up + low && run > hex)
+        l.replace(pb, pe - pb, kSecret);
+    for (size_t a = l.find('@'); a != std::string::npos; a = l.find('@', a + 1)) {
+        size_t s = a, e = a + 1, end = 0, dots = 0;
+        while (s && mail_char(l[s - 1], true))
+            s--;
+        for (size_t f = e;; f = ++e) {
+            while (e < l.size() && mail_char(l[e], false))
+                e++;
+            if (e == f)
+                break;
+            end = e;
+            if (e + 1 >= l.size() || l[e] != '.' || !mail_char(l[e + 1], false))
+                break;
+            dots++;
+        }
+        if (s == a || !dots)
+            continue;
+        l.replace(s, end - s, kMail);
+        a = s + strlen(kMail) - 1;
     }
     return l;
 }

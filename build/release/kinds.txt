@@ -3,3 +3,4 @@ v0.5.2 player
 v0.5.3.1 image
 v0.6.0 image
 v0.6.0.1 image
+v0.6.0.2 image

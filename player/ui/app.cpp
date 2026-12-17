@@ -11775,6 +11775,13 @@ void App::dialog_accept(int64_t now)
             svc_sign_out(v->id, now);
         return;
     }
+#ifdef FD_BOARD_A105
+    if (dialog_ == DialogKind::Restore) {
+        if (item == kYes && restore_ && !restore_())
+            toast_.show(now, "battery under " + std::to_string(update_battery_min()) + "%", "plug it in first");
+        return;
+    }
+#endif
     if (item == "screen off") {
         screen_off(now);
     } else if (item == "suspend") {
@@ -11805,11 +11812,6 @@ void App::dialog_accept(int64_t now)
         } else if (over_ == Over::Guard && guard_go_ == GuardGo::UsbDac) {
             guard_go_ = GuardGo::UsbAnswer;
         }
-#ifdef FD_BOARD_A105
-    } else if (item == "erase and restore") {
-        if (restore_ && !restore_())
-            toast_.show(now, "battery under " + std::to_string(update_battery_min()) + "%", "plug it in first");
-#endif
     } else if (item == "cancel" && dialog_ == DialogKind::Usb) {
         if (sys_)
             sys_->keep_playing();
@@ -17907,7 +17909,7 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
     case SettingsPage::Act::RestoreAndroid:
         if (!restore_)
             return;
-        open_dialog(DialogKind::Restore, "erase fune data?", {"erase and restore", "cancel"}, 1, now);
+        open_dialog(DialogKind::Restore, "erase fune data?", {kYes, kNo}, 1, now);
         return;
     case SettingsPage::Act::PowerReboot:
         open_reboot_sheet(now);

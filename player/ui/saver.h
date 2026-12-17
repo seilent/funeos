@@ -1368,6 +1368,9 @@ private:
         int scanned = 0, lack = 0, pin = -1;
         bool pin_rows = false;
         fx z = 0;
+        uint32_t brk[3] = {};
+        uint8_t brks = 0;
+        int8_t tier = -1;
     };
     struct MvDisc {
         int x = 0, y = 0, d = 0, px = 0, over = 0;

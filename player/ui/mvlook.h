@@ -501,6 +501,8 @@ constexpr bool mv_valid(const MvLook& k)
         }
         if (l.box.pad < 0 || l.win_dy <= -kHalf || l.win_dy >= kHalf || (l.rules && mv_holds(k)))
             return false;
+        if (l.balance && (l.lines > 3 || l.line_pitch <= 0 || l.rows_h || (l.kana && !l.kana_low)))
+            return false;
         if (l.box_fade && (l.form == MvForm::Row || l.form == MvForm::Block || l.form == MvForm::Card) &&
             l.offset_em <= 0 && !l.fade && !l.wipe && !l.n_keys)
             return false;

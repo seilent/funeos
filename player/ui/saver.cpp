@@ -272,6 +272,19 @@ bool lead_head(std::string_view t, bool word, std::string_view& h, std::string_v
     return !h.empty();
 }
 
+std::string_view mv_trim(std::string_view v)
+{
+    const char *p = v.data(), *e = p + v.size(), *a = e, *z = e;
+    for (const char* c = p; c < e;) {
+        const char* b = c;
+        if (!blank_cp(utf8_next(c, e))) {
+            a = std::min(a, b);
+            z = c;
+        }
+    }
+    return v.substr((size_t)(a - p), (size_t)(z - a));
+}
+
 bool stop_cp(uint32_t c)
 {
     return c == ',' || c == '.' || c == ';' || c == ':' || c == '?' || c == '!' || c == '"' || c == '\'' ||
@@ -14772,16 +14785,6 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     bool held = vert, cut = false;
     int band = look.engine ? room : fx_round(fx_mul(tok::mvBigBand, fx_int(kMvFitH))) - (span - room), roof = room;
     int rows_max = mv_rows_cap(look, *lay);
-    if (look.engine && lay->kana_low) {
-        int phrases = 1;
-        bool gap = false;
-        for (const char *c = main.data(), *e = c + main.size(); c < e;) {
-            bool b = blank_cp(utf8_next(c, e));
-            phrases += b && !gap;
-            gap = b;
-        }
-        rows_max = std::min(rows_max, phrases);
-    }
     auto row_pitch = [&](int p) {
         return (look.engine && lay->line_pitch ? fx_round(fx_mul(lay->line_pitch, fx_int(p))) : pitch_of(p)) +
                (vert || ruby.empty() ? 0 : pitch_of(ruby_px(p, zf)));
@@ -14901,16 +14904,20 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     };
     auto indent = [&] { return lay->indent && !hw ? fx_round(fx_mul(lay->indent, fx_int(st.px))) : 0; };
     auto breaks = [&](int wide, std::vector<MvRow>& out, bool sp,
-                      const std::function<int(const GlyphRun&, uint32_t)>& less) {
+                      const std::function<int(const GlyphRun&, uint32_t)>& less, uint32_t from = 0) {
         int in = indent();
         if (!in)
-            return mv_rows(st, body, wide, out, words, sp, less);
+            return mv_rows(st, body, wide, out, words, sp, less, from);
         std::function<int(const GlyphRun&, uint32_t)> steps = [&](const GlyphRun& r, uint32_t b) {
             int k = (int)std::count_if(out.begin(), out.end(), [&](const MvRow& o) { return o.b < b; });
             return (less ? less(r, b) : 0) - k * in;
         };
-        return mv_rows(st, body, wide, out, words, sp, steps);
+        return mv_rows(st, body, wide, out, words, sp, steps, from);
     };
+    bool bal = false;
+    uint32_t brk[3] = {};
+    uint8_t brks = 0;
+    int8_t split_tier = -1;
     auto lay_rows = [&](int wide) {
         held = vert;
         cut = false;
@@ -14924,15 +14931,21 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             int tall = INT32_MAX;
             bool drawn = false;
             const auto& sh = lay->kana && ja && (lay->split || (a.r0 && shrinks)) ? shrink : none;
-            if (GlyphRun one = look.engine && lay->kana_low && (!a.r0 || shrinks) ? fonts_.run(st, body, Dir::Auto)
-                                                                                   : GlyphRun{};
-                !one.g.empty() && (one.width64 + 63) / 64 - jumbled(one, 0, st.px, body, phrase) <= wide - hw) {
-                rows.assign(1, MvRow{0, std::move(one)});
-                tall = row_pitch(st.px) + head_x(st.px);
-            } else if (breaks(wide - hw, rows, lay->split, sh)) {
+            if (bal && tries[k].capped) {
+                rows.clear();
+                tall = (brks + 1) * row_pitch(st.px) + head_x(st.px);
+                for (int r = 0; r <= brks; r++) {
+                    uint32_t b0 = r ? brk[r - 1] : 0, b1 = r < brks ? brk[r] : (uint32_t)body.size();
+                    std::string_view t = mv_trim(body.substr(b0, b1 - b0));
+                    MvRow& o = rows.emplace_back(
+                        MvRow{(uint32_t)(t.data() - body.data()), fonts_.run(st, t, Dir::Auto)});
+                    if ((o.run.width64 + 63) / 64 - jumbled(o.run, o.b, st.px, body, phrase) > wide - hw)
+                        tall = INT32_MAX;
+                }
+            } else if (bal ? breaks(wide - hw, rows, false, shrink, 1) : breaks(wide - hw, rows, lay->split, sh)) {
                 tall = (int)rows.size() * row_pitch(st.px) + head_x(st.px);
-                drawn = sh && !lay->split;
-            } else if (sh && !lay->split && breaks(wide - hw, rows, false, none)) {
+                drawn = bal || (sh && !lay->split);
+            } else if (!bal && sh && !lay->split && breaks(wide - hw, rows, false, none)) {
                 tall = (int)rows.size() * row_pitch(st.px) + head_x(st.px);
             }
             for (std::vector<MvRow> wider;; drawn = false) {
@@ -14958,7 +14971,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                     missed(k, true, by);
                     held = false;
                 }
-                if (held || !drawn || !shrunk || !breaks(wide - hw, wider, false, none) ||
+                if (held || !drawn || !shrunk || !breaks(wide - hw, wider, false, none, bal ? 1 : 0) ||
                     std::equal(wider.begin(), wider.end(), rows.begin(), rows.end(),
                                [](const MvRow& x, const MvRow& y) { return x.b == y.b; }))
                     break;
@@ -14976,6 +14989,191 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     };
     if (look.engine && lay->wrap)
         across = std::min(across, fx_round(fx_mul(lay->wrap, fx_int(mv_px(lay->size, kOne)))));
+    bal = look.engine && lay->balance && !vert && body.size() <= kBidiParaMax && !rtl(body);
+    if (look.engine && lay->kana_low && !bal) {
+        int phrases = 1;
+        bool gap = false;
+        for (const char *c = main.data(), *e = c + main.size(); c < e;) {
+            bool b = blank_cp(utf8_next(c, e));
+            phrases += b && !gap;
+            gap = b;
+        }
+        rows_max = std::min(rows_max, phrases);
+    }
+    if (bal && a.r0 && a.r0->tier >= 0) {
+        std::copy(a.r0->brk, a.r0->brk + 3, brk);
+        brks = a.r0->brks;
+        split_tier = a.r0->tier;
+    } else if (bal) {
+        int P = mv_px(lay->size, kMvF), most = rows_max, taller = pitch_of(mv_px(tok::mvSub, kMvF)) - sp,
+            bandf = band - (sub.empty() ? 0 : std::max<int>(1, (int)under.size()) * taller);
+        TextStyle cs = st;
+        cs.px = P;
+        cs.track64 = flat(P, latin);
+        GlyphRun run = fonts_.run(cs, body, Dir::Auto);
+        std::vector<std::pair<uint32_t, size_t>> at;
+        for (size_t gi = 0; gi < run.g.size(); gi++)
+            at.push_back({run.g[gi].byte, gi});
+        std::sort(at.begin(), at.end());
+        std::vector<int64_t> sum(at.size() + 1, 0), lead(at.size() + 1, 0);
+        for (size_t j = 0; j < at.size(); j++) {
+            size_t gi = at[j].second;
+            int64_t next = gi + 1 < run.g.size() ? run.g[gi + 1].x64 : run.width64, adv = next - run.g[gi].x64,
+                    drawn = adv * kana_at(body, phrase, at[j].first, false) / kOne;
+            sum[j + 1] = sum[j] + drawn;
+            lead[j] = adv - drawn;
+        }
+        auto glyph_at = [&](uint32_t b) {
+            return (size_t)(std::lower_bound(at.begin(), at.end(), std::pair<uint32_t, size_t>{b, 0}) - at.begin());
+        };
+        struct Pt {
+            uint32_t b;
+            int tier, ink;
+            bool after;
+            size_t start, stop;
+        };
+        constexpr uint32_t kAfter[] = {0x306F, 0x304C, 0x3092, 0x306B, 0x3067, 0x3068, 0x3082, 0x3078, 0x3084, 0x306E};
+        auto kana_cp = [](uint32_t c) { return c >= 0x3041 && c <= 0x30FF && c != 0x30FB; };
+        auto width_cut = [&](uint32_t q, uint32_t c) {
+            return mv_glyph_cut(q, c) && kana_cp(q) && kana_cp(c) && q != 0x3063 && q != 0x30C3 && q != 0x30FC;
+        };
+        std::vector<Pt> pts;
+        uint32_t prev = 0, back = 0, first = (uint32_t)body.size(), last = (uint32_t)body.size();
+        int inks = 0;
+        bool marked = false;
+        for (const char *p = body.data(), *e = p + body.size(); p < e;) {
+            uint32_t b = (uint32_t)(p - body.data()), c = utf8_next(p, e);
+            bool ink = !blank_cp(c) && !mark_cp(c);
+            if (b > 0 && ink && !sticks(c) && !opens(prev)) {
+                int t = mv_break(back, prev, c, true) || opens(c) ? 1
+                        : mv_break(back, prev, c, true, true)     ? 2
+                        : width_cut(prev, c)                      ? 3
+                                                                  : 0;
+                if (t)
+                    pts.push_back({b, t, inks, !marked && std::count(std::begin(kAfter), std::end(kAfter), prev) > 0,
+                                   glyph_at(b), glyph_at(last)});
+            }
+            inks += ink;
+            if (!blank_cp(c)) {
+                first = std::min(first, b);
+                last = (uint32_t)(p - body.data());
+            }
+            if (mark_cp(c)) {
+                marked = true;
+                continue;
+            }
+            back = prev;
+            prev = c;
+            marked = false;
+        }
+        size_t g_first = glyph_at(first), g_last = glyph_at(last);
+        struct Set {
+            const Pt* cut[3] = {};
+            int n = 0, after = 0;
+            int64_t size = 0, wide = 0, thin = 0;
+        };
+        auto score = [&](Set& s) {
+            s.thin = INT64_MAX;
+            for (int r = 0; r <= s.n; r++) {
+                if (s.n && (r < s.n ? s.cut[r]->ink : inks) - (r ? s.cut[r - 1]->ink : 0) < 2)
+                    return false;
+                size_t g0 = r ? s.cut[r - 1]->start : g_first, g1 = r < s.n ? s.cut[r]->stop : g_last;
+                int64_t em = sum[g1] - sum[g0] + lead[g0];
+                s.wide = std::max(s.wide, em);
+                s.thin = std::min(s.thin, em);
+            }
+            s.size = std::min({(int64_t)across * 64 * 64 * P / std::max<int64_t>(1, s.wide),
+                               (int64_t)bandf * 64 * kOne / ((s.n + 1) * (int64_t)lay->line_pitch), (int64_t)P * 64});
+            return true;
+        };
+        auto beats = [](const Set& x, const Set& y, bool three) {
+            if (x.size != y.size)
+                return x.size > y.size;
+            if (x.n != y.n)
+                return x.n < y.n;
+            if (three && x.after != y.after)
+                return x.after > y.after;
+            return x.wide != y.wide ? x.wide < y.wide : x.thin > y.thin;
+        };
+        std::vector<const Pt*> t1, t2, t23;
+        int ink0 = 0;
+        for (const Pt& q : pts) {
+            if (q.tier == 1 && q.ink - ink0 >= 2) {
+                t1.push_back(&q);
+                ink0 = q.ink;
+            }
+            if (q.tier == 2)
+                t2.push_back(&q);
+            if (q.tier >= 2)
+                t23.push_back(&q);
+        }
+        if (!t1.empty() && inks - t1.back()->ink < 2)
+            t1.pop_back();
+        bool base = (int)t1.size() < most;
+        Set best[4];
+        bool got[4] = {};
+        auto offer = [&](int t, const std::vector<const Pt*>& pool, const int* ix, int k) {
+            Set s;
+            bool ok = t != 3;
+            for (size_t i = 0; base && i < t1.size(); i++)
+                s.cut[s.n++] = t1[i];
+            for (int i = 0; i < k; i++) {
+                s.cut[s.n++] = pool[(size_t)ix[i]];
+                ok = ok || pool[(size_t)ix[i]]->tier == 3;
+            }
+            if (!ok)
+                return;
+            std::sort(s.cut, s.cut + s.n, [](const Pt* x, const Pt* y) { return x->b < y->b; });
+            for (int i = 0; i < s.n; i++)
+                s.after += s.cut[i]->after;
+            if (score(s) && (!got[t] || beats(s, best[t], t == 3))) {
+                best[t] = s;
+                got[t] = true;
+            }
+        };
+        auto combos = [](int n, int k, auto&& f) {
+            if (k < 1 || k > n)
+                return;
+            int ix[3] = {};
+            for (int i = 0; i < k; i++)
+                ix[i] = i;
+            for (;;) {
+                f(ix);
+                int i = k - 1;
+                while (i >= 0 && ix[i] == n - k + i)
+                    i--;
+                if (i < 0)
+                    return;
+                ix[i]++;
+                for (int j = i + 1; j < k; j++)
+                    ix[j] = ix[j - 1] + 1;
+            }
+        };
+        if (base && !t1.empty())
+            offer(1, t1, nullptr, 0);
+        else if (!base)
+            combos((int)t1.size(), most - 1, [&](const int* ix) { offer(1, t1, ix, most - 1); });
+        for (int k = 1; base && k < most - (int)t1.size(); k++) {
+            combos((int)t2.size(), k, [&](const int* ix) { offer(2, t2, ix, k); });
+            combos((int)t23.size(), k, [&](const int* ix) { offer(3, t23, ix, k); });
+        }
+        Set pick;
+        score(pick);
+        int won = 0;
+        if (got[1] && best[1].size > pick.size) {
+            pick = best[1];
+            won = 1;
+        }
+        for (int t = 2; t <= 3; t++)
+            if (got[t] && 4 * best[t].size >= 5 * pick.size) {
+                pick = best[t];
+                won = t;
+            }
+        brks = (uint8_t)pick.n;
+        for (int i = 0; i < pick.n; i++)
+            brk[i] = pick.cut[i]->b;
+        split_tier = (int8_t)won;
+    }
     bool narrow = true;
     if (a.only >= 0 && !a.narrow) {
         lay_rows(roomw);
@@ -15584,6 +15782,9 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
     f.cut[1] = sub_cut;
     f.cut[2] = ruby_cut;
     f.cut[3] = lead_cut;
+    std::copy(brk, brk + 3, f.brk);
+    f.brks = brks;
+    f.tier = split_tier;
     uint32_t seed = (uint32_t)hash64(ar_.title, hash64(ar_.artist));
     bool after = l.pair >= 0 && l.pair < phrase && prior && !prior->ink.empty();
     bool ruled = kind == MvKind::Vert && (!rules.empty() || s.held || after);

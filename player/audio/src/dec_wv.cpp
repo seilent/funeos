@@ -456,9 +456,10 @@ public:
         io_.need_kb = need;
         io_.grow = false;
     }
-    bool route(bool pipe) override
+    bool route(bool pipe, PipeCodec codec) override
     {
         pipe_ = pipe;
+        codec_ = codec;
         return fits();
     }
     double eq_load() const override { return eq_load_; }
@@ -502,10 +503,11 @@ private:
                 return false;
             }
             double at = double(dsd_rate_) / 2822400 * ch_, dec = w.dsd[mode_ == kWvHighMode ? 2 : mode_] * at;
-            load = (fmt_.pad & kDopFlag) ? w.dop * at + dec : eq_fixed(pipe_, fmt_.rate, dsd_class(fmt_)) + dec;
+            load = (fmt_.pad & kDopFlag) ? w.dop * at + dec
+                                         : eq_fixed(pipe_, codec_, fmt_.rate, dsd_class(fmt_)) + dec;
             eq_load_ = (fmt_.pad & kDopFlag) ? 0 : std::max(eq_load_, dec);
         } else {
-            load = eq_fixed(pipe_, fmt_.rate, 0) + (w.base + w.term * terms_) * fmt_.rate / 1000 * ch_;
+            load = eq_fixed(pipe_, codec_, fmt_.rate, 0) + (w.base + w.term * terms_) * fmt_.rate / 1000 * ch_;
             tmax_ = std::max(tmax_, terms_);
             eq_load_ = std::max(0.0, (w.base + w.term * tmax_) * fmt_.rate / 1000 * ch_);
         }
@@ -673,6 +675,7 @@ private:
     double eq_load_ = 0;
     int bps_ = 0;
     bool failed_ = false, eof_ = false, pipe_ = false;
+    PipeCodec codec_ = PipeCodec::Ldac;
 };
 
 }

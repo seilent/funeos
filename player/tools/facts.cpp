@@ -391,7 +391,7 @@ template <class T, size_t N> std::string fmt(const std::array<T, N>& v)
 std::string fmt(const board::EqCost& v)
 {
     return "{band=" + fmt(v.band) + ",pcm=" + fmt(v.pcm) + ",dsd=" + fmt(v.dsd) + ",out=" + fmt(v.out) + ",pipe=" +
-           fmt(v.pipe) + ",ldac=" + fmt(v.ldac) + ",budget=" + fmt(v.budget) + ",phone=" + fmt(v.phone) + "}";
+           fmt(v.pipe) + ",codec=" + fmt(v.codec) + ",budget=" + fmt(v.budget) + ",phone=" + fmt(v.phone) + "}";
 }
 
 std::string fmt(const board::WvCost& v)

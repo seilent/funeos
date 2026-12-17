@@ -487,6 +487,8 @@ public:
     }
     void set_run_ahead_ms(uint32_t ms) { run_ahead_ms_ = ms; }
     void set_eq(EqSet* set, EqOut out = EqOut::Dac);
+    void set_pipe_codec(PipeCodec c) { pipe_codec_.store(uint8_t(c), std::memory_order_relaxed); }
+    PipeCodec pipe_codec() const { return PipeCodec(pipe_codec_.load(std::memory_order_relaxed)); }
     void gate_dac_eq(bool on);
     bool dac_eq_gated() const { return dac_gate_.load(); }
     uint32_t eq_capped() const { return eq_cap_.load(std::memory_order_relaxed); }
@@ -967,7 +969,9 @@ private:
     XfeedCoef xf_table_[kXfeedPresets][kEqRates];
     std::atomic<int> tube_want_{0};
     TubeCoef tb_coef_[kTubeLevels][kEqRates] = {};
-    int8_t eq_budget_[kEqOuts][kEqRates][kDsdClasses] = {};
+    int8_t eq_budget_[1 + kPipeCodecs][kEqRates][kDsdClasses] = {};
+    std::atomic<uint8_t> pipe_codec_{uint8_t(PipeCodec::Ldac)};
+    static_assert(std::atomic<uint8_t>::is_always_lock_free);
     std::atomic<uint32_t> eq_cap_{0};
     uint32_t cmd_seq_ = 0;
     Resampler live_rs_{(kRsServoPhases + 1) * kRsServoTaps, false, false, true};

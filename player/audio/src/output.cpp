@@ -740,6 +740,7 @@ void Engine::output_loop()
     const EqRateRow* row = nullptr;
     int8_t rec_eqb[kEqOuts];
     memset(rec_eqb, -1, sizeof rec_eqb);
+    uint8_t row_codec = pipe_codec_.load(std::memory_order_relaxed);
     EqState eqst;
     eq_reset(eqst);
     uint32_t eq_slots = 0;
@@ -898,7 +899,7 @@ void Engine::output_loop()
         int i = 0;
         while (i < kEqRates && kEqRateList[i] != in_rate)
             i++;
-        int budget = i < kEqRates ? eq_budget_[out][i][cls] : 0;
+        int budget = i < kEqRates ? eq_budget_[out == int(EqOut::Pipe) ? 1 + row_codec : 0][i][cls] : 0;
         if constexpr (fd::board::kHybrid)
             if (mx_.on && out == int(EqOut::Dac) && i < kEqRates)
                 eqb = mx_.eqb[out];
@@ -932,6 +933,7 @@ void Engine::output_loop()
     };
     auto select_row = [&]() {
         int out = int(open && !sink_->dac() ? EqOut::Pipe : EqOut::Dac);
+        row_codec = pipe_codec_.load(std::memory_order_relaxed);
         eq = eqs[out];
         uint32_t cap = 0;
         row = open && !dop ? pcm_row(eq, out, orate, fmt.rate, dsd_class(fmt), rec_eqb[out], cap) : nullptr;
@@ -5171,7 +5173,7 @@ void Engine::output_loop()
             if (!dec_out_.empty() || unserved())
                 continue;
         }
-        bool eqb_moved = false;
+        bool eqb_moved = pipe_codec_.load(std::memory_order_relaxed) != row_codec;
         for (int o = 0; o < kEqOuts; o++)
             eqb_moved |= rec_eqb[o] != r->eqb[o];
         if constexpr (fd::board::kHybrid)

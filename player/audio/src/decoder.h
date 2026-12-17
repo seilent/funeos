@@ -3,6 +3,7 @@
 #include <memory>
 #include <string>
 #include "dsdrate.h"
+#include "eq.h"
 #include "format.h"
 #include "source.h"
 
@@ -27,7 +28,7 @@ public:
     virtual uint64_t end_slack() const { return 0; }
     virtual void fade_out() {}
     virtual void fade_back() {}
-    virtual bool route(bool) { return true; }
+    virtual bool route(bool, PipeCodec) { return true; }
     virtual double eq_load() const { return 0; }
     bool dsd() const { return dsd_; }
     void set_seek(SeekData* data, bool exact)

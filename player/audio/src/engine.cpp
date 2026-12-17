@@ -184,14 +184,15 @@ Engine::Engine(Sink* sink, Mixer* mixer) : sink_(sink), mixer_(mixer)
     for (int l = 0; l < kTubeLevels; l++)
         for (int r = 0; r < kEqRates; r++)
             tube_coef(l, kEqRateList[r], tb_coef_[l][r]);
-    for (int o = 0; o < kEqOuts; o++)
+    for (int o = 0; o < 1 + kPipeCodecs; o++)
         for (int r = 0; r < kEqRates; r++)
             for (int c = 0; c < kDsdClasses; c++)
-                eq_budget_[o][r][c] = int8_t(eq_budget(EqOut(o) == EqOut::Pipe, kEqRateList[r], c, 0));
+                eq_budget_[o][r][c] = int8_t(eq_budget(o > 0, PipeCodec(o > 0 ? o - 1 : 0), kEqRateList[r], c, 0));
     if constexpr (fd::board::kHybrid)
         for (int r = 0; r < kEqRates; r++)
             for (int c = 0; c < kDsdClasses; c++)
-                eq_live_[r][c] = int8_t(eq_budget(false, kEqRateList[r], c, live_cost(kEqRateList[r])));
+                eq_live_[r][c] =
+                    int8_t(eq_budget(false, PipeCodec::Ldac, kEqRateList[r], c, live_cost(kEqRateList[r])));
     ring_.set_wakers(&out_w_, &dec_w_);
     live_ring_.set_wakers(&out_w_, &live_w_);
     ev_fd_ = fd::plat::wake_open();
@@ -1780,6 +1781,7 @@ void Engine::decode_loop()
     ReadAhead* tail_ra = nullptr;
     std::unique_ptr<Decoder> tail;
     bool route_seen = dac_route();
+    PipeCodec codec_seen = pipe_codec();
     uint32_t tail_gen = 0;
     uint64_t tail_frame = 0;
     int32_t tail_gain = kUnityGain;
@@ -1940,20 +1942,23 @@ void Engine::decode_loop()
     double eqb_load = -1;
     uint32_t eqb_rate = 0;
     int eqb_cls = 0;
+    PipeCodec eqb_codec = PipeCodec::Ldac;
     int8_t eqb[kEqOuts] = {};
     int8_t eqb_mix[kEqOuts] = {};
     auto set_eqb = [&](RecHeader* r, double load) {
         int cls = dsd_class(r->fmt);
-        if (load != eqb_load || r->fmt.rate != eqb_rate || cls != eqb_cls) {
+        PipeCodec pc = pipe_codec();
+        if (load != eqb_load || r->fmt.rate != eqb_rate || cls != eqb_cls || pc != eqb_codec) {
             eqb_load = load;
             eqb_rate = r->fmt.rate;
             eqb_cls = cls;
+            eqb_codec = pc;
             for (int o = 0; o < kEqOuts; o++)
-                eqb[o] = load > 0 ? int8_t(eq_budget(EqOut(o) == EqOut::Pipe, eqb_rate, eqb_cls, load)) : -1;
+                eqb[o] = load > 0 ? int8_t(eq_budget(EqOut(o) == EqOut::Pipe, pc, eqb_rate, eqb_cls, load)) : -1;
             if constexpr (fd::board::kHybrid) {
                 double mix = load + live_cost(eqb_rate);
                 for (int o = 0; o < kEqOuts; o++)
-                    eqb_mix[o] = int8_t(eq_budget(EqOut(o) == EqOut::Pipe, eqb_rate, eqb_cls, mix));
+                    eqb_mix[o] = int8_t(eq_budget(EqOut(o) == EqOut::Pipe, pc, eqb_rate, eqb_cls, mix));
             }
         }
         memcpy(r->eqb, eqb, sizeof eqb);
@@ -2460,7 +2465,7 @@ void Engine::decode_loop()
                 o->close_all();
                 return false;
             }
-            if (!d->route(!next_dac())) {
+            if (!d->route(!next_dac(), pipe_codec())) {
                 fprintf(stderr, "funeos: fade %s: %s, no fade\n", e.path.c_str(), d->error().c_str());
                 d.reset();
                 o->close_all();
@@ -2478,7 +2483,7 @@ void Engine::decode_loop()
                 fade_sd = slot_for(o, e);
                 d = make_decoder(o->current(), err, dop_.load(), fade_sd, e.exact);
             }
-            if (d && !d->route(!next_dac())) {
+            if (d && !d->route(!next_dac(), pipe_codec())) {
                 err = d->error();
                 d.reset();
             }
@@ -2675,7 +2680,7 @@ void Engine::decode_loop()
             dec = primed  ? std::move(handed)
                   : reuse ? std::move(keep_dec)
                           : make_decoder(ra->current(), err, dop_.load(), sd, queue[i].exact);
-            if (dec && !dec->route(!next_dac())) {
+            if (dec && !dec->route(!next_dac(), pipe_codec())) {
                 err = dec->error();
                 dec.reset();
             }
@@ -3003,12 +3008,13 @@ void Engine::decode_loop()
             hold_seen = h;
             hold_until = h ? now + int64_t(int32_t(h - uint32_t(now / 1000000))) * 1000000 : 0;
         }
-        if (bool on = dac_route(); on != route_seen) {
+        if (bool on = dac_route(); on != route_seen || pipe_codec() != codec_seen) {
             route_seen = on;
+            codec_seen = pipe_codec();
             if (dec)
-                dec->route(!on);
+                dec->route(!on, codec_seen);
             if (tail)
-                tail->route(!on);
+                tail->route(!on, codec_seen);
         }
         if (pending.on && !dec && !held && (!live_tok || live_mix)) {
             Pending pd = pending;

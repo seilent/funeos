@@ -32,6 +32,19 @@ std::string bt_artist(const TrackView& v)
     return a;
 }
 
+fa::PipeCodec pipe_codec_of(const std::string& name)
+{
+    if (name == "SBC")
+        return fa::PipeCodec::Sbc;
+    if (name == "AAC")
+        return fa::PipeCodec::Aac;
+    if (name == "aptX")
+        return fa::PipeCodec::Aptx;
+    if (name == "aptX-HD")
+        return fa::PipeCodec::AptxHd;
+    return fa::PipeCodec::Ldac;
+}
+
 }
 
 fa::PcmFormat BtLink::pcm_format(uint32_t code, uint32_t rate, uint32_t channels)
@@ -361,6 +374,12 @@ void BtLink::on_model(const BtModel& m, int64_t now)
             pcm_delay_ = c.delay;
             pipe_->set_delay(c.delay);
         }
+    for (auto& c : m_.pcms)
+        if (c.path == src_path_ && engine_ && pipe_codec_of(c.codec) != engine_->pipe_codec()) {
+            engine_->set_pipe_codec(pipe_codec_of(c.codec));
+            log_info("funeos: bluetooth codec %s at %lld ms\n", c.codec.empty() ? "unknown" : c.codec.c_str(),
+                     (long long)now);
+        }
     if (hold_.phone.empty() && !refused_.empty()) {
         std::string phone = phone_of(refused_);
         if (!conn.count(phone) || !pcm_running(refused_)) {
@@ -469,6 +488,11 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                 update_audio(now);
                 pipe_->set_gain(gain(now));
                 pipe_->set_delay(pcm_delay_ = 0);
+                std::string codec;
+                for (auto& p : m_.pcms)
+                    if (p.path == e.path)
+                        codec = p.codec;
+                engine_->set_pipe_codec(pipe_codec_of(codec));
                 fa::PipeTarget t{e.pcm_fd, e.ctl_fd, e.rate, f};
                 bool wait = !again && player_ && !player_->eq_ready_for(int(fa::EqOut::Pipe), pcm_address(e.path));
                 drop_kept();
@@ -488,8 +512,9 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                 else
                     attach_route(now, nullptr);
                 last_volume_ = last_sent_ = -1;
-                log_info("funeos: bluetooth send %s, format 0x%04x, %u Hz%s\n", bt_masked(e.path).c_str(), e.format,
-                         e.rate, again ? ", reattached" : "");
+                log_info("funeos: bluetooth send %s, %s format 0x%04x, %u Hz%s\n", bt_masked(e.path).c_str(),
+                         codec.empty() ? "unknown codec" : codec.c_str(), e.format, e.rate,
+                         again ? ", reattached" : "");
                 break;
             }
         }

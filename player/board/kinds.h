@@ -21,7 +21,7 @@ constexpr bool staged_image(UpdateKind k) { return k == UpdateKind::NwRec || k =
 constexpr bool card_image(UpdateKind k) { return k == UpdateKind::A105Ab || k == UpdateKind::InitUpt; }
 
 struct EqCost {
-    double band, pcm, dsd[4], out[5], pipe[5], ldac, budget;
+    double band, pcm, dsd[4], out[5], pipe[5], codec[5], budget;
     double phone = 0;
 };
 

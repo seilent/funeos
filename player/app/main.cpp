@@ -179,6 +179,9 @@ static_assert(board::kHasWifi == bool(FD_NET));
 static_assert(std::string_view(board::kName) != "v1" || board::kSvcBoard == svcproto::val::BOARD::v1);
 static_assert(std::string_view(board::kName) != "r1" || board::kSvcBoard == svcproto::val::BOARD::r1);
 static_assert(std::string_view(board::kName) != "a105" || board::kSvcBoard == svcproto::val::BOARD::a105);
+static_assert(std::string_view(board::kName) != "a30" || board::kSvcBoard == svcproto::val::BOARD::a30);
+static_assert(std::string_view(board::kName) != "a40" || board::kSvcBoard == svcproto::val::BOARD::a30);
+static_assert(std::string_view(board::kName) != "a50" || board::kSvcBoard == svcproto::val::BOARD::a30);
 static_assert(board::kSvcBoard == 0 || svc_floors(board::kSvcBoard)->board == board::kSvcBoard);
 #endif
 

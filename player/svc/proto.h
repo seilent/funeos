@@ -16,7 +16,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "acea834d-5b8f-48c8-bacf-193072b2d711"},
     {"magic", "0x56534446"},
     {"major", "1"},
-    {"minor", "14"},
+    {"minor", "15"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "61434"},
@@ -109,6 +109,7 @@ inline constexpr EnumValue kEnums[] = {
     {"BOARD", 1, "v1"},
     {"BOARD", 2, "r1"},
     {"BOARD", 3, "a105"},
+    {"BOARD", 4, "a30"},
     {"CAP", 0, "loginDeviceCode"},
     {"CAP", 1, "loginPkce"},
     {"CAP", 2, "secrets"},
@@ -200,7 +201,7 @@ inline constexpr EnumValue kEnums[] = {
     {"INPUT_KIND", 4, "keyUp"},
     {"INPUT_KIND", 5, "turn"},
 };
-inline constexpr int kEnumCount = 94;
+inline constexpr int kEnumCount = 95;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "helper", "req"},
@@ -536,7 +537,7 @@ inline constexpr int kTagCount = 264;
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x56534446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 14;
+inline constexpr int64_t minor = 15;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 61434;
@@ -688,6 +689,7 @@ inline constexpr uint8_t ap80 = 0;
 inline constexpr uint8_t v1 = 1;
 inline constexpr uint8_t r1 = 2;
 inline constexpr uint8_t a105 = 3;
+inline constexpr uint8_t a30 = 4;
 }
 namespace CAP {
 inline constexpr uint8_t loginDeviceCode = 0;

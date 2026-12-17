@@ -308,6 +308,8 @@ SvcManifestError svc_manifest_parse(const uint8_t* p, size_t n, SvcManifest& out
     return E::None;
 }
 
+bool svc_canvas_barred(uint8_t board) { return board == sp::val::BOARD::a30; }
+
 SvcManifestError svc_manifest_fits(const SvcManifest& m, uint8_t board, uint32_t image_seq, bool dev_image)
 {
     using E = SvcManifestError;
@@ -316,6 +318,8 @@ SvcManifestError svc_manifest_fits(const SvcManifest& m, uint8_t board, uint32_t
     if (m.minor < kSvcMinorMin)
         return E::ProtoOld;
     if (std::find(m.boards.begin(), m.boards.end(), board) == m.boards.end())
+        return E::Board;
+    if (m.kind == sp::val::KIND::canvas && svc_canvas_barred(board))
         return E::Board;
     if (!dev_image && m.min_image && image_seq < m.min_image)
         return E::BandLow;

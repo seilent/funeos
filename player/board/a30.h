@@ -16,7 +16,7 @@ constexpr const char* kName = "a40";
 #else
 constexpr const char* kName = "a30";
 #endif
-constexpr uint8_t kSvcBoard = 0;
+constexpr uint8_t kSvcBoard = 4;
 
 constexpr int kScreenW = 480;
 constexpr int kScreenH = 800;

@@ -17,6 +17,7 @@ constexpr SvcFloors kSvcFloors[] = {
     {svcproto::val::BOARD::v1, 5360, 3072, 2048, 240 * 320 * 2, 240, 320, svcproto::val::PIXEL::rgb565},
     {svcproto::val::BOARD::r1, 4724, 3072, 2048, 480 * 800 * 2, 480, 800, svcproto::val::PIXEL::rgb565},
     {svcproto::val::BOARD::a105, 8192, 4096, 2048, 720 * 1280 * 4, 720, 1280, svcproto::val::PIXEL::xrgb8888},
+    {svcproto::val::BOARD::a30, 8192, 4096, 2048, 480 * 800 * 4, 480, 800, svcproto::val::PIXEL::xrgb8888},
 };
 
 constexpr uint32_t kSvcLuaHostKb = 1024;

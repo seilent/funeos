@@ -1,6 +1,6 @@
 board a30
 trait kName "a30"
-trait kSvcBoard 0
+trait kSvcBoard 4
 trait kScreenW 480
 trait kScreenH 800
 trait kBackdropW 480

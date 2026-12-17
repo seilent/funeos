@@ -167,7 +167,7 @@ face_set() {
 }
 
 face_files() {
-    local prim rtl serif f lic=()
+    local prim rtl serif ui style= f lic=()
     prim=$(sed -n 's/^const char\* kFaceFiles\[Fonts::kPrimFaces\] = {\(.*\)};$/\1/p' "$repo/player/gfx/font.cpp" | tr -d '",')
     [[ -n $prim ]] || die "no kFaceFiles list in player/gfx/font.cpp"
     rtl=$(sed -n '/^std::vector<RangedFace> rtl_faces(/,/^}/s|.*dir + "/\([^"]*\)".*|\1|p' "$repo/player/gfx/shape.cpp" | paste -sd' ')
@@ -175,10 +175,20 @@ face_files() {
     serif=$(sed -n 's/^const char\* kSerifFace = "\([^"]*\)";$/\1/p' "$repo/player/gfx/font.cpp")
     [[ -n $serif ]] || die "no kSerifFace in player/gfx/font.cpp"
     [[ ${1:-} != ramdisk ]] || serif=
+    if [[ ${1:-} != ramdisk ]]; then
+        ui=$("$repo/build/lib/trait.sh" "$b" kStyleUi) || die "no kStyleUi in the $b board facts"
+        if [[ $ui == 1 ]]; then
+            style=$(sed -n '/^const char\* kStyleFiles\[Fonts::kStyleFaces\] = {/,/};$/p' "$repo/player/gfx/font.cpp" |
+                paste -sd' ' | sed -n 's/^const char\* kStyleFiles\[Fonts::kStyleFaces\] = {\(.*\)};$/\1/p' |
+                tr -d '",' | tr -s ' ')
+            [[ -n $style ]] || die "no kStyleFiles list in player/gfx/font.cpp"
+            lic+=("${style%%-*}-OFL.txt")
+        fi
+    fi
     for f in $rtl $serif; do
         lic+=("${f%-*}-OFL.txt")
     done
-    echo "$prim $rtl${serif:+ $serif} ${lic[*]}"
+    echo "$prim $rtl${serif:+ $serif}${style:+ $style} ${lic[*]}"
 }
 
 player_faces() {

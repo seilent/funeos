@@ -33193,7 +33193,7 @@ uint32_t App::qp_page_ver(int p) const
 
 int App::qp_page_wants(uint16_t* ids, int cap) const
 {
-    int pages = qp_pages(), n = 0, b = qp_win_.base, dir = qp_win_.dir;
+    int pages = qp_pages(), n = 0, b = qp_win_.base, dir = qp_win_.dir, step = dir < 0 ? -1 : 1;
     if (pages <= 0)
         return 0;
     int first = 0, last = 0;
@@ -33203,9 +33203,9 @@ int App::qp_page_wants(uint16_t* ids, int cap) const
         if (p >= b && p < std::min(b + (int)kQpPageIds, pages) && n < cap && std::find(ids, ids + n, id) == ids + n)
             ids[n++] = id;
     };
-    for (int p = dir > 0 ? first : last; p >= first && p <= last; p += dir)
+    for (int p = step > 0 ? first : last; p >= first && p <= last; p += step)
         add(p);
-    if (qp_.scrolling() && !qp_t8()) {
+    if (qp_.scrolling() && !qp_t8() && dir) {
         int end = 0;
         {
             Scope scope(Fit::Kept, "qp");
@@ -33217,9 +33217,9 @@ int App::qp_page_wants(uint16_t* ids, int cap) const
         add(dir > 0 ? first - 1 : last + 1);
         return n;
     }
-    for (int d = 1; d <= 2; d++) {
-        add(dir > 0 ? last + d : first - d);
-        add(dir > 0 ? first - d : last + d);
+    for (int d = 1; d < (int)kQpPageIds; d++) {
+        add(step > 0 ? last + d : first - d);
+        add(step > 0 ? first - d : last + d);
     }
     return n;
 }
@@ -33316,7 +33316,8 @@ void App::qp_page_tick()
     if (on || qp_warm_on_) {
         uint16_t ids[kQpPageIds];
         int n = on ? qp_page_wants(ids, kQpPageIds) : 0;
-        backend_.warm_layers(fd::WarmBy::QpPages, s.flinging() ? fd::Warm::Move : fd::Warm::Rest, &home_src_, ids, n);
+        backend_.warm_layers(fd::WarmBy::QpPages, qp_.scrolling() ? fd::Warm::Move : fd::Warm::Rest,
+                             &home_src_, ids, n);
         bool asks = backend_.warm_owed() ||
                     std::any_of(qp_owed_.begin(), qp_owed_.end(), [](uint8_t o) { return o != 0; });
         for (int i = 0, asked = 0; asks && i < n && asked < 2; i++) {
@@ -33342,7 +33343,8 @@ void App::qp_window()
 {
     int pages = qp_pages(), first = 0, last = 0;
     qp_span(qp_view_top(), first, last);
-    qp_win_.base = std::clamp(qp_win_.dir > 0 ? first - 2 : last - 5, 0, std::max(0, pages - (int)kQpPageIds));
+    int at = qp_win_.dir > 0 ? first - 2 : qp_win_.dir < 0 ? last - 5 : first - 3;
+    qp_win_.base = std::clamp(at, 0, std::max(0, pages - (int)kQpPageIds));
 }
 
 uint32_t App::qp_stand(int p, uint16_t id, uint32_t cur) const

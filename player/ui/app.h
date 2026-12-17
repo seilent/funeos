@@ -3879,7 +3879,7 @@ private:
         Painted cover(uint16_t id, uint32_t v, uint8_t* rows, int stride, Rect clip, int ox, int oy) const override;
     };
     struct QpWin {
-        int base = 0, dir = 1, turn = 0;
+        int base = 0, dir = 0, turn = 0;
     };
     bool qp_t8() const;
     int qp_view_top() const;

@@ -84,7 +84,7 @@ bool output_line(const EngineEvent& ev, char* out, size_t n);
 
 enum TraceKind : uint32_t {
     TraceFirstStep, TraceRefused, TraceOpenPrepare, TraceNoStep, TraceXrunDeep, TraceXrunShallow, TraceAhead,
-    TracePollError, TraceWritePrepare, TraceNoRoom, kTraceKinds
+    TracePollError, TraceWritePrepare, TraceNoRoom, TraceXrunFirst, kTraceKinds
 };
 
 #ifdef FD_LPA_FALLS

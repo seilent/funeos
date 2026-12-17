@@ -780,7 +780,8 @@ void Engine::output_loop()
     uint32_t tr_n[kTraceKinds] = {}, tr_trip = 0, tr_seen = 0, tr_opens = 0, tr_fam = 0, lp_step_q = 0, tr_xq = 0;
     uint64_t tr_xhw = 0;
 #else
-    bool lp_ramp = false, lp_err = false, lp_wlog = false, lp_deep = false, lp_deep_pub = false, lp_gap_long = false;
+    bool lp_ramp = false, lp_err = false, lp_wlog = false, lp_deep = false, lp_deep_pub = false, lp_gap_long = false,
+         lp_first = false, lp_xf = false;
     int64_t vol_t = 0, lp_slept = 0, lp_start_boot = 0;
     uint32_t lp_steps = 0, lp_wake_steps = 0, lp_xr = 0, lp_shallow = 0;
     int64_t lp_step_boot = 0, lp_ref_mono = 0, lp_wake_mono = 0, lp_off = 0, lp_wlog_off = 0, lp_wlog_mono = 0;
@@ -1406,6 +1407,8 @@ void Engine::output_loop()
 #ifndef FD_LPA_FALLS
         tr_cut = UINT64_MAX;
         lp_deep = want_long();
+        lp_first = true;
+        lp_xf = false;
         lpa_idle_set(false);
         lp_step_gap = 0;
 #endif
@@ -1980,6 +1983,9 @@ void Engine::output_loop()
             if (sink_->xruns() != xr) {
                 tr_xq = lp_step_q;
                 tr_xhw = lp_last_hw;
+#ifndef FD_LPA_FALLS
+                lp_xf = lp_first && !lp_steps;
+#endif
             }
             if (r == kWritePrepareFailed) {
                 EngineEvent te;
@@ -3716,8 +3722,9 @@ void Engine::output_loop()
         lp_ramp = lp_volume();
         int64_t mono = Engine::clock_ns(CLOCK_MONOTONIC);
         bool xr = sink_->xruns() != lp_xr;
-        if (xr && !lp_deep) {
-            xrun_trace(TraceXrunShallow, mono);
+        if (xr && (!lp_deep || lp_xf)) {
+            xrun_trace(lp_deep ? TraceXrunFirst : TraceXrunShallow, mono);
+            lp_first = lp_xf = false;
             lp_xr = sink_->xruns();
             lp_started = false;
             lp_step_gap = 0;

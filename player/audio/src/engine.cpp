@@ -1058,7 +1058,7 @@ bool lpa_trace_line(const EngineEvent& ev, char* out, size_t n)
         return false;
     static const char* const kinds[kTraceKinds] = {"first step", "refused",      "open prepare", "no step",
                                                    "xrun deep",  "xrun shallow", "run ahead",    "poll error",
-                                                   "write prepare", "no room"};
+                                                   "write prepare", "no room", "xrun first"};
     static const char* const states[] = {"open",     "setup",  "prepared",  "running",     "xrun",
                                          "draining", "paused", "suspended", "disconnected"};
     static const char* const steps[] = {"codec or mixer", "open", "other"};
@@ -1098,6 +1098,7 @@ bool lpa_trace_line(const EngineEvent& ev, char* out, size_t n)
         break;
     case TraceXrunDeep:
     case TraceXrunShallow:
+    case TraceXrunFirst:
         snprintf(p, left,
                  ", last record %s, %u queued at the last step, %u frames since the open, %u ms since it, "
                  "stalled %u, %s, state %s%s%s",

@@ -266,6 +266,8 @@ RowDesc desc(K k, BtRole role)
     case K::SaverLyricsScene:
         return words("saverLyricsScene", kind::toggle, true, toggle, toggle_words);
     case K::SaverBlur:
+    case K::NpWhenIdle:
+        return words("nowPlayingWhenIdle", kind::toggle, true, toggle, toggle_words);
         return words("saverBlur", kind::toggle, true, toggle, toggle_words);
     case K::ArtistPhoto:
         return words("artistPhoto", kind::toggle, true, toggle, toggle_words);
@@ -420,6 +422,7 @@ bool web_row(K k)
     case K::Saver:
     case K::SaverLyricsScene:
     case K::SaverBlur:
+    case K::NpWhenIdle:
     case K::Quickplay:
     case K::ArtistPhoto:
     case K::LyricsStyle:

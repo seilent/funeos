@@ -12338,7 +12338,10 @@ bool App::np_open_armed() const
            bt_.window == BtWindow::None && holds_ == 0 && !ramp_.on() && !finger_;
 }
 
-bool App::np_return_armed() const { return !np_held_ && np_return_at_ <= last_input_ && np_open_armed(); }
+bool App::np_return_armed() const
+{
+    return prefs().np_when_idle && !np_held_ && np_return_at_ <= last_input_ && np_open_armed();
+}
 
 bool App::flip_ready() const
 {
@@ -28374,7 +28377,7 @@ void App::tick_at(int64_t now)
         flip_lapse(now);
     }
     bool flip = flip_ready();
-    if (np_open_armed() && (flip || (!np_held_ && np_return_at_ <= last_input_ &&
+    if (np_open_armed() && (flip || (prefs().np_when_idle && !np_held_ && np_return_at_ <= last_input_ &&
                                      now - std::max(last_input_, np_free_at_) >= np_return_ms_))) {
         flip_owed_ = false;
         if constexpr (board::kStyleUi)

@@ -66,6 +66,7 @@ const std::vector<DataKey>& data_keys()
         {"clock", U},
         {"batteryPercent", U},
         {"statusVolume", U},
+        {"nowPlayingWhenIdle", U},
         {"quickplay", U},
         {"artistPhoto", U},
         {"lyricsStyle", U},

@@ -427,6 +427,7 @@ std::string prefs_text(const Prefs& p)
     kv("clock", kClocks[(int)p.clock]);
     kv("batteryPercent", p.battery_percent ? "on" : "off");
     kv("statusVolume", p.status_volume ? "on" : "off");
+    kv("nowPlayingWhenIdle", p.np_when_idle ? "on" : "off");
     kv("quickplay", p.quickplay ? "on" : "off");
     kv("artistPhoto", p.artist_photo ? "on" : "off");
     kv("lyricsStyle", kLyricsStyles[(int)p.lyrics_style]);
@@ -794,6 +795,9 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "saverBlur") {
             if (v == "on" || v == "off")
                 p.saver_blur = v == "on";
+        } else if (k == "nowPlayingWhenIdle") {
+            if (v == "on" || v == "off")
+                p.np_when_idle = v == "on";
         } else if (k == "artistPhoto") {
             if (v == "on" || v == "off")
                 p.artist_photo = v == "on";

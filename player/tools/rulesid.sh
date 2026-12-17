@@ -22,8 +22,8 @@ out=(
     bootlogo.h cardlog.cpp cardlog.h cards.cpp cards.h chglog.cpp chglog.h fetchtab.cpp fetchtab.h folders.cpp folders.h
     hold.h ident.cpp ident.h inflate.cpp inflate.h jmemarena.c jpegio.h logseam.h lrc.cpp lrc.h lrcstore.cpp lrcstore.h
     md5.h memres.cpp memres.h nwa.h persist.cpp persist.h playlog.cpp playlog.h remote.cpp remote.h render.cpp render.h
-    rules.cpp rules.txt seal.cpp seal.h search.cpp search.h sizeword.h svcplay.cpp svcplay.h thumbs.h upt.h watch.cpp
-    watch.h
+    rkboot.h rules.cpp rules.txt seal.cpp seal.h search.cpp search.h sizeword.h svcplay.cpp svcplay.h thumbs.h upt.h
+    watch.cpp watch.h
 )
 declare -A on
 for f in "${in[@]}"; do on[$f]=in; done

@@ -7,10 +7,14 @@
 #include <utility>
 #include <vector>
 
+#include "../../player/lib/rkboot.h"
 #include "../../player/lib/upt.h"
 #include "../../player/sig/sig.h"
 
 namespace fd::inst {
+
+using fd::DX160Head;
+using fd::dx160_head_of;
 
 constexpr uint32_t kMinSeq = 0;
 
@@ -89,11 +93,6 @@ struct A30Release : Release {
     bool whole = false;
 };
 
-struct DX160Head {
-    std::string kind, fw, sha, system_sha;
-    uint64_t seq = 0, off = 0, len = 0, system_len = 0;
-};
-
 struct DX160Release : Release {
     std::vector<DX160Head> heads;
     const DX160Head* row(const std::string& kind, const std::string& fw) const;
@@ -125,14 +124,10 @@ std::string release_head(const std::string& dir, M500Release& out);
 std::string release_seq_check(const Release& r, uint32_t unit_seq);
 std::string hex(const uint8_t* p, size_t n);
 std::string entry_read(const Release& r, const UptEntry& e, std::vector<uint8_t>& out);
-std::string dx160_heads(const std::string& text, uint64_t boots, std::vector<DX160Head>& out);
 std::string dx160_boot(const DX160Release& r, const DX160Head& b, std::vector<uint8_t>& out);
-std::string boot_rule(const uint8_t* d, size_t n);
-const DX160Head* dx160_head_of(const uint8_t* boot, size_t n, const std::vector<DX160Head>& rows);
 std::string dx160_kernel_fw(const DX160Release& r, const uint8_t* boot, size_t n);
 const std::vector<DX160Head>& dx160_stock();
 const char* dx160_data_uuid();
 int fw_cmp(const std::string& a, const std::string& b);
-bool fw_form(const std::string& v);
 
 }

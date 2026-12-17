@@ -325,7 +325,6 @@ struct UpdDone {
 };
 
 constexpr int64_t kUpdStaleS = 7 * 86400;
-constexpr uint64_t kUpdStageReserve = 1u << 20;
 constexpr uint32_t kUpdCkStep = 1u << 20, kUpdCopyChunk = 256u << 10;
 constexpr int64_t kUpdCopyStallNs = 10000000000;
 

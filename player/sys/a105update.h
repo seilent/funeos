@@ -139,6 +139,7 @@ std::string rk_heads(const UpdEnv& env, const std::string& path, UptHeader& h, c
                      const std::function<void()>& feed,
                      const std::vector<std::pair<std::string, std::string>>& seen = {});
 std::string rk_boot(const std::string& path, UptHeader& h, const std::string& text, const uint8_t* sha);
+std::string rk_running(const UpdEnv& env, const std::string& path, const UptHeader& head);
 std::string rk_logo(const UptHeader& h);
 std::string rk_misc_rest(const UpdEnv& env, uint8_t* sector = nullptr);
 std::string rk_zero_head(const UpdEnv& env);

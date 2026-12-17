@@ -28,6 +28,8 @@ constexpr bool card_image(UpdateKind k)
 {
     return k == UpdateKind::A105Ab || k == UpdateKind::InitUpt || k == UpdateKind::RkRec;
 }
+constexpr bool a105_card(UpdateKind k) { return k == UpdateKind::A105Ab || k == UpdateKind::RkRec; }
+constexpr bool card_stage(UpdateKind k) { return staged_image(k) && card_image(k) && k != UpdateKind::InitUpt; }
 
 struct EqCost {
     double band, pcm, dsd[4], out[5], pipe[5], codec[5], budget;

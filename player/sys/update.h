@@ -174,6 +174,7 @@ public:
     bool start(const std::string& root, const std::string& file, uint32_t image_seq, const UpdEnv* env = nullptr);
     void stop();
     bool running() const { return th_.joinable() && !done_.load(); }
+    bool arming() const { return th_.joinable(); }
     bool take(std::string& why);
 
 private:

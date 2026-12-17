@@ -1921,7 +1921,8 @@ std::vector<SettingsPage::Item> SettingsPage::about_items(const SettingsInfo& in
         out.push_back({Key::GoBack, "go back", info.go_why, true});
     if (info.news)
         out.push_back({Key::WhatsNew, "what's new", ""});
-    if (info.sys && (!board::no_image_install(board::kUpdateKind) || board::kPlayerPkg))
+    if (info.sys && (!board::no_image_install(board::kUpdateKind) || board::card_image(board::kUpdateKind) ||
+                     board::kPlayerPkg))
         out.push_back({Key::Update, info.updating ? "checking" : "update firmware", ""});
     if (info.go_back)
         out.push_back({Key::GoBack, info.go_checking ? "checking" : "go back", ""});

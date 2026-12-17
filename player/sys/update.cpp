@@ -1003,7 +1003,7 @@ bool upt_stamp(const std::string& path, UptStamp& out)
 UptCheck check_upt(const std::string& path, const std::atomic<bool>* cancel, UptStamp* stamp, UptInfo* info,
                    uint32_t floor, const UpdEnv* env)
 {
-    if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab)
+    if constexpr (board::a105_card(board::kUpdateKind))
         return a105_check_upt(path, cancel, stamp, info, floor, env);
     if constexpr (board::kUpdateKind == board::UpdateKind::InitUpt)
         return init_check_upt(path, cancel, stamp, info, floor);
@@ -1077,7 +1077,8 @@ FwList fw_list(const std::string& card, const char* board, uint32_t floor, uint3
             L.recovery.mtime = (int64_t)st.st_mtime;
             L.recovery_row = true;
         }
-        fw_packages(L, pl_list(w, cancel, L), left);
+        if constexpr (board::kPlayerPkg)
+            fw_packages(L, pl_list(w, cancel, L), left);
         return L;
     }
     if constexpr (board::kPlayerPkg && board::no_image_install(board::kUpdateKind)) {

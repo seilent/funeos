@@ -2999,7 +2999,7 @@ uint64_t ArtService::upd_room(const Upd& u, uint64_t& reserve)
     if (!board::staged_image(board::kUpdateKind) || &u != &upd_)
         return card_room(reserve);
     struct statvfs v {};
-    reserve = std::max<uint64_t>(kUpdStageReserve, cards_need(data_) + slot_reserve(data_, board::kPlayerPkg));
+    reserve = stage_reserve(data_, board::kPlayerPkg);
     return statvfs(upd_dir().c_str(), &v) == 0 ? (uint64_t)v.f_bavail * v.f_frsize : 0;
 }
 

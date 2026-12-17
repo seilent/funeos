@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <functional>
@@ -19,6 +20,7 @@ constexpr const char* kArtSumFile = "art.sum";
 constexpr size_t kCardSample = 16, kCardSampleHits = 12;
 constexpr uint64_t kCardFloor = 4u << 20, kCardMargin = 2u << 20, kLauncherMargin = 576u << 10;
 constexpr uint64_t kUpdReserve = 64u << 20;
+constexpr uint64_t kUpdStageReserve = 1u << 20;
 constexpr const char* kCardfwLock = "/tmp/funeos/funeos-cardfw.lock";
 constexpr const char* kCardfwLockOld = "/tmp/funeos-cardfw.lock";
 
@@ -47,6 +49,10 @@ void cardfw_hold(bool on);
 uint64_t card_need(const std::string& dir, uint64_t floor, uint64_t margin);
 uint64_t cards_need(const std::string& data_dir);
 uint64_t slot_reserve(const std::string& data_dir, bool pkg);
+inline uint64_t stage_reserve(const std::string& data_dir, bool pkg)
+{
+    return std::max<uint64_t>(kUpdStageReserve, cards_need(data_dir) + slot_reserve(data_dir, pkg));
+}
 uint64_t card_floor(const std::string& data_dir, const std::string& dir, uint64_t floor, uint64_t margin, bool pkg);
 bool cardfw_lock_live(int dirfd, const std::string& name, const std::string& proc = "/proc");
 bool web_cardfw_held(const std::string& proc = "/proc");

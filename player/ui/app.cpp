@@ -12158,13 +12158,15 @@ void App::sys_event(const SysEvent& e, int64_t now)
     case SysEvent::UpdateFailed: {
         upd_hold_ = false;
         fw_norec_ = upt_pushed_ = false;
+        if constexpr (board::card_stage(board::kUpdateKind))
+            upd_confirmed_ = false;
         if (board::kPlayerPkg && e.update == UpdateNote::Result && e.upt.other == "player updated" && sys_) {
             pl_ok_ = pl_start_ = true;
             sys_->set_run_note("funeos.prune", "due");
         }
         if (board::kPlayerPkg && e.update == UpdateNote::Result)
             pl_picked(e.upt.version, e.upt.why);
-        if ((board::kUpdateKind == board::UpdateKind::A105Ab || board::kPlayerPkg) && e.update == UpdateNote::Result)
+        if ((board::card_image(board::kUpdateKind) || board::kPlayerPkg) && e.update == UpdateNote::Result)
             toast_.show(now, e.upt.title.empty() ? "update failed" : e.upt.title, e.upt.other);
         else if (e.update == UpdateNote::Other)
             toast_.show(now, "update failed", "remove " + e.upt.other);
@@ -18303,7 +18305,9 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         open_keyboard(kbtest_request(), now);
         return;
     case SettingsPage::Act::Update:
-        if ((board::no_image_install(board::kUpdateKind) && !board::kPlayerPkg) || upd_wait_ || go_checking_ ||
+        if ((board::no_image_install(board::kUpdateKind) && !board::card_image(board::kUpdateKind) &&
+             !board::kPlayerPkg) ||
+            upd_wait_ || go_checking_ ||
             (sys_ && sys_->update_checking()))
             return;
         upd_hold_ = true;

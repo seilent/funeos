@@ -20,6 +20,7 @@ namespace fd {
 namespace {
 
 constexpr size_t kChunk = 1u << 20;
+constexpr bool kRk = board::kUpdateKind == board::UpdateKind::RkRec;
 
 bool read_all(int fd, uint8_t* p, size_t n, uint64_t at)
 {
@@ -245,16 +246,30 @@ UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel
         return r == UptError::Cancelled ? UptCheck::Cancelled : UptCheck::Bad;
     if (!info)
         return UptCheck::Ok;
+    if constexpr (board::card_stage(board::kUpdateKind)) {
+        struct stat ds;
+        if (lstat((env ? env->data_dir : std::string(kUpdDataDir)).c_str(), &ds) == 0 &&
+            (!S_ISDIR(ds.st_mode) || !stage_dir_ok(ds))) {
+            info->why = "could not save the update, use a computer";
+            return UptCheck::Bad;
+        }
+    }
     info->version.clear();
     UptSig s;
     UptError e = upt_sig(path + ".sig", sha, (uint64_t)st.st_size, head.seq, floor, s);
     std::string why;
-    SlotMatch m = slot_same(head, env, cancel, why);
+    SlotMatch m;
+    if constexpr (kRk) {
+        why = rk_running(env ? *env : upd_env(), path, head);
+        m = cancel && cancel->load() ? SlotMatch::Cancelled : why.empty() ? SlotMatch::Other : SlotMatch::Failed;
+    } else {
+        m = slot_same(head, env, cancel, why);
+    }
     if (m == SlotMatch::Cancelled)
         return UptCheck::Cancelled;
     if (m == SlotMatch::Failed) {
         fprintf(stderr, "funeos: update check, %s\n", why.c_str());
-        info->why = "installed firmware unreadable";
+        info->why = kRk ? "installed firmware unknown, use a computer" : "installed firmware unreadable";
         return UptCheck::Bad;
     }
     info->running = m == SlotMatch::Same;
@@ -330,8 +345,15 @@ bool copy_part(const std::string& from, const std::string& to, const UptKeepIo& 
 std::string upt_keep(const std::string& path, const std::string& dir, const UptKeepIo& io)
 {
     std::string name = base_of(path), to = dir + "/" + name;
-    if (!mkdirs(dir, dir_mode(board::kDataMode)))
+    if constexpr (board::card_stage(board::kUpdateKind)) {
+        struct stat ds;
+        if (!mkdirs(dir, 0700))
+            return "no update dir";
+        if (lstat(dir.c_str(), &ds) != 0 || !S_ISDIR(ds.st_mode) || !stage_dir_ok(ds))
+            return "update dir not private";
+    } else if (!mkdirs(dir, dir_mode(board::kDataMode))) {
         return "no update dir";
+    }
     uint64_t need = file_size(path) + file_size(path + ".sig");
     if (need == 0)
         return "no file";
@@ -339,7 +361,7 @@ std::string upt_keep(const std::string& path, const std::string& dir, const UptK
     if (int e = io.space(dir, avail, total))
         return std::string("statvfs: ") + strerror(e);
     uint64_t have = avail + file_size(to) + file_size(to + ".sig");
-    if (need + std::max<uint64_t>(64ull << 20, total / 20) > have)
+    if (need + (board::card_stage(board::kUpdateKind) ? 0 : std::max<uint64_t>(64ull << 20, total / 20)) > have)
         return "no room";
     if (!copy_part(path, to, io) || !copy_part(path + ".sig", to + ".sig", io))
         return "copy failed";
@@ -352,6 +374,10 @@ std::string upt_keep(const std::string& path, const std::string& dir, const UptK
 
 std::string upt_keep_text(const std::string& why)
 {
+    if constexpr (board::card_stage(board::kUpdateKind)) {
+        if (why == "update dir not private")
+            return "could not save the update, use a computer";
+    }
     return why == "no room" ? "not enough room on the dap"
                             : "could not copy " + std::string(board::kUpdateFile) + " to the dap";
 }
@@ -388,6 +414,16 @@ bool upt_drop_on_ok(const std::string& word, const std::string& dir)
 
 std::string upt_arm_text(const std::string& why)
 {
+    if constexpr (kRk) {
+        if (why.rfind("logo entry ", 0) == 0)
+            return "this update needs the computer installer";
+        if (why.rfind("heads: ", 0) == 0) {
+            bool unknown = why.find(" has no boot row") != std::string::npos;
+            return unknown || why == "heads: the unit's parts match no funeos row"
+                       ? "installed firmware unknown, use a computer"
+                       : board::kUpdateFile + std::string(" failed the check");
+        }
+    }
     std::string f = board::kUpdateFile;
     if (why.find(" boot tries left, want ") != std::string::npos)
         return "too few boot tries are left";
@@ -422,6 +458,12 @@ std::string upt_result_title(const std::string& word)
 
 std::string upt_result_text(const std::string& word)
 {
+    if constexpr (board::card_stage(board::kUpdateKind)) {
+        if (word == "held")
+            return "it did not finish, use a computer";
+        if (word == "heads")
+            return "installed firmware unknown, use a computer";
+    }
     static const std::pair<const char*, const char*> words[] = {
         {"interrupted", "stopped before it began"},
         {"battery", "battery low, plug it in and try again"},

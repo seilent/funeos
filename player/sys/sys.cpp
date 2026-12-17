@@ -13,12 +13,23 @@
 #include "../core/log.h"
 #include "../lib/cards.h"
 #include "../lib/util.h"
+#include "a105update.h"
 #include "a105upt.h"
 #include "initupt.h"
 
 namespace fd {
 
 namespace {
+
+inline const UpdEnv* stage_env(const SdPaths& p)
+{
+    static const UpdEnv e = [&p] {
+        UpdEnv x = upd_env();
+        x.data_dir = p.fix_side + "/update";
+        return x;
+    }();
+    return &e;
+}
 
 const char* note_name(SdNote n)
 {
@@ -61,6 +72,14 @@ const char* note_name(SdNote n)
         return "format not finished";
     }
     return "?";
+}
+
+inline int stage_space(const std::string& dir, uint64_t& avail, uint64_t& total)
+{
+    int e = dir_space(dir, avail, total);
+    uint64_t reserve = stage_reserve(dir_of(dir), board::kPlayerPkg);
+    avail = avail > reserve ? avail - reserve : 0;
+    return e;
 }
 
 }
@@ -116,7 +135,7 @@ void Sys::start(int64_t now)
     log_info("funeos: sd start %s, disk %s\n", sd_state_name(sd_.state()), sd_.disk().c_str());
     if (!rel.empty())
         died(rel.substr(0, rel.find(' ')));
-    if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab) {
+    if constexpr (board::a105_card(board::kUpdateKind)) {
         std::string res = dir_of(sd_.paths().release) + "/funeos.update";
         std::string word = trim(read_small(res));
         ::unlink(res.c_str());
@@ -128,12 +147,14 @@ void Sys::start(int64_t now)
             info.title = upt_result_title(word);
             update_note(UpdateNote::Result, ("result " + word).c_str(), info);
         }
-        std::string vf = dir_of(sd_.paths().release) + "/funeos.vendorfail";
-        if (access(vf.c_str(), F_OK) == 0) {
-            SysEvent ve{SysEvent::VendorFailed};
-            ve.part = trim(read_small(vf));
-            log_info("funeos: toast vendor %s\n", ve.part.empty() ? "none" : ve.part.c_str());
-            push(ve);
+        if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab) {
+            std::string vf = dir_of(sd_.paths().release) + "/funeos.vendorfail";
+            if (access(vf.c_str(), F_OK) == 0) {
+                SysEvent ve{SysEvent::VendorFailed};
+                ve.part = trim(read_small(vf));
+                log_info("funeos: toast vendor %s\n", ve.part.empty() ? "none" : ve.part.c_str());
+                push(ve);
+            }
         }
     }
     if constexpr (board::kUpdateKind == board::UpdateKind::InitUpt) {
@@ -303,6 +324,10 @@ int Sys::format(FormatFs fs)
     next_ = 0;
     if constexpr (board::kFormatK) {
         if (kphase_ != KPhase::None || keep_.running())
+            return EBUSY;
+    }
+    if constexpr (board::card_stage(board::kUpdateKind)) {
+        if (arm_.arming())
             return EBUSY;
     }
     if (sd_.formattable() && !battery_ok()) {
@@ -825,6 +850,26 @@ void Sys::poll_update()
         le.logs = ld;
         push(le);
     }
+    if constexpr (board::card_stage(board::kUpdateKind)) {
+        std::string why;
+        if (image_arm_take(why) && why.empty()) {
+            if (!power_wait_ && sd_.state() == SdState::Exported) {
+                UptInfo ai;
+                ai.other = upt_result_text("arm");
+                ai.title = upt_result_title("arm");
+                update_note(UpdateNote::Result, "arm, the card exported when the arm ended, no restart", ai);
+            } else if (!power_wait_) {
+                sd_.abort();
+                keep_.cancel();
+                recovery_ = poweroff_ = true;
+            }
+        } else if (!why.empty()) {
+            UptInfo ai;
+            ai.other = upt_result_text("arm " + why);
+            ai.title = upt_result_title("arm " + why);
+            update_note(UpdateNote::Result, ("arm, " + why).c_str(), ai);
+        }
+    }
     UptCheck r;
     UptStamp stamp;
     UptInfo info;
@@ -840,7 +885,7 @@ void Sys::poll_update()
         return;
     }
     if (r != UptCheck::Ok) {
-        if constexpr (board::kUpdateKind == board::UpdateKind::A105Ab) {
+        if constexpr (board::a105_card(board::kUpdateKind)) {
             if (r == UptCheck::Bad && !info.why.empty()) {
                 info.title = std::string(board::kUpdateFile) + " not checked";
                 info.other = info.why;
@@ -884,7 +929,12 @@ void Sys::poll_update()
     push(e);
 }
 
-bool Sys::image_arm(const std::string& file) { return writer_.present() && arm_.start(root_, file, fw_seq_, upd_env_); }
+bool Sys::image_arm(const std::string& file)
+{
+    if constexpr (board::card_stage(board::kUpdateKind))
+        return writer_.present() && arm_.start(root_, file, fw_seq_, stage_env(sd_.paths()));
+    return writer_.present() && arm_.start(root_, file, fw_seq_, upd_env_);
+}
 
 bool Sys::update_check(const std::string& path)
 {
@@ -892,7 +942,11 @@ bool Sys::update_check(const std::string& path)
     std::string at = path;
     if (board::kUpdateKind == board::UpdateKind::InitUpt && at.empty())
         at = data_ + "/update/" + board::kUpdateFile;
-    if (card_changing() || card_run() || !upt_.start(upt_root_, upt_floor_, upd_env_, at))
+    const UpdEnv* env = upd_env_;
+    if constexpr (board::card_stage(board::kUpdateKind))
+        env = stage_env(sd_.paths());
+    if (card_changing() || card_run() ||
+        !upt_.start(upt_root_, board::kUpdateKind == board::UpdateKind::RkRec ? image_floor() : upt_floor_, env, at))
         return false;
     upt_want_ = at;
     return true;
@@ -902,11 +956,17 @@ bool Sys::update_run()
 {
     if (sd_.state() == SdState::Exported || card_changing() || card_run() || poweroff_)
         return false;
+    if constexpr (board::card_stage(board::kUpdateKind)) {
+        if (formatting())
+            return false;
+    }
     UptStamp now;
-    if (upt_ok_ && !upt_data_ && recovery_pick(upt_root_) != std::vector<std::string>{upt_info_.name}) {
-        upt_ok_ = false;
-        update_note(UpdateNote::Other, "recovery images changed since the check", upt_info_);
-        return false;
+    if constexpr (!board::card_stage(board::kUpdateKind)) {
+        if (upt_ok_ && !upt_data_ && recovery_pick(upt_root_) != std::vector<std::string>{upt_info_.name}) {
+            upt_ok_ = false;
+            update_note(UpdateNote::Other, "recovery images changed since the check", upt_info_);
+            return false;
+        }
     }
     if (!upt_ok_ || !upt_stamp(upt_path_, now) || !(now == upt_stamp_)) {
         upt_ok_ = false;
@@ -937,6 +997,29 @@ bool Sys::update_run()
             return false;
         }
     }
+    if constexpr (board::card_stage(board::kUpdateKind)) {
+        std::string dir = stage_env(sd_.paths())->data_dir;
+        UptInfo info;
+        if (dir != kUpdDataDir) {
+            info.other = upt_result_text("arm");
+            update_note(UpdateNote::Result, ("data dir, " + dir + " is not the writer's " + kUpdDataDir).c_str(), info);
+            return false;
+        }
+        UptKeepIo io;
+        io.space = stage_space;
+        std::string why = upt_data_ ? "" : upt_keep(upt_path_, dir, io);
+        if (!why.empty()) {
+            info.other = upt_keep_text(why);
+            update_note(UpdateNote::Result, ("data copy, " + why).c_str(), info);
+            return false;
+        }
+        if (!image_arm(dir + "/" + board::kUpdateFile)) {
+            info.other = upt_result_text("arm");
+            update_note(UpdateNote::Result, writer_.present() ? "arm busy" : "no writer", info);
+            return false;
+        }
+        return true;
+    }
     recovery_ = poweroff_ = true;
     return true;
 }
@@ -949,7 +1032,7 @@ void Sys::tick(int64_t now)
     r_.poll();
     if (sd_.pending())
         sd_.poll();
-    if (power_wait_ && !sd_.clearing()) {
+    if (power_wait_ && !sd_.clearing() && !(board::card_stage(board::kUpdateKind) && arm_.arming())) {
         power_wait_ = false;
         if (sd_.state() != SdState::Exported) {
             sd_.abort();
@@ -1042,7 +1125,7 @@ PowerOff Sys::power_off(bool confirmed)
     }
     sd_.abort();
     keep_.cancel();
-    poweroff_ = true;
+    power_go();
     return PowerOff::Started;
 }
 
@@ -1055,7 +1138,7 @@ void Sys::power_off_now(bool battery)
         sd_.unexport(false, true);
     sd_.abort();
     keep_.cancel();
-    poweroff_ = true;
+    power_go();
 }
 
 bool Sys::take(SysEvent& e)

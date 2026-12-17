@@ -206,6 +206,25 @@ std::string rk_boot(const std::string& path, UptHeader& h, const std::string& te
     return "no boot row is the record's boot";
 }
 
+std::string rk_running(const UpdEnv& env, const std::string& path, const UptHeader& head)
+{
+    const UptEntry* e = entry_named(head, "heads");
+    if (!e)
+        return "no heads entry";
+    std::string text(e->size, '\0');
+    int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    bool read = fd >= 0 && pread_full(fd, (uint8_t*)&text[0], text.size(), e->off);
+    if (fd >= 0)
+        close(fd);
+    uint8_t sha[32];
+    sig::sha256(text.data(), text.size(), sha);
+    if (!read || memcmp(sha, e->sha, sizeof sha) != 0)
+        return "heads entry not read";
+    UptHeader h = head;
+    uint64_t seq = 0;
+    return rk_heads(env, path, h, text, seq, {});
+}
+
 std::string rk_logo(const UptHeader& h)
 {
     const UptEntry* logo = entry_named(h, "logo");

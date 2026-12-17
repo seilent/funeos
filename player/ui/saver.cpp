@@ -19623,7 +19623,7 @@ void Saver::mv_line_draw(Frame& f, const MvSlot& s, int64_t pos, int64_t now, in
             r.x1 = std::min(r.x1, fwd + r.x1 - hi);
         return r;
     };
-    bool boxed = !(P ? bare : s.on_card) && (!lay.box.out || pos < off - ms(lay.box.out));
+    bool boxed = !(P ? bare : s.on_card);
     Rect cuts[8];
     int nc = 0;
     for (const Rect& b : s.boxes) {

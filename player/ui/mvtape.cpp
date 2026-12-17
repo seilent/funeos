@@ -104,7 +104,6 @@ constexpr std::array<MvLayout, 16> tape_layouts()
     col.box.lead = col.box.tail = mv_fr(0.12);
     col.box.top = mv_fr(-0.015);
     col.box.bottom = mv_fr(1.015);
-    col.box.out = fx_int(83);
     col.box.pad = 0;
     MvLayout& vcol = a[kTapeVerseCol] = tape_boxed(col);
     vcol.bare = kTapeCol;

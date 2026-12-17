@@ -228,6 +228,15 @@ public:
         x = tile_x(i) + tile_side(i) / 2;
         y = (fx)((pos64)tile_top(i) - scroll_.pos()) + tile_side(i) / 2;
     }
+#if FD_DEVCTL
+    int tile_of(int section) const
+    {
+        for (size_t i = 0; i < tiles_v_.size(); i++)
+            if (tiles_v_[i].section == section)
+                return (int)i;
+        return -1;
+    }
+#endif
 
     void move(int delta, int64_t now);
     bool pad(PadKey k, int64_t now);

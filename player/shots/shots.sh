@@ -633,6 +633,8 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     homenp=style:home:1000:1:play:moves:homenp:still:teal
     album=style:albums:1000:0:moves:album:still:teal keys=style:albums:1000:1:mix:moves:keys:still:teal
     rapid=style:np:1000:1:mix:moves:rapid:still:teal volume=style:np:1000:0:onalbums:moves:volume:still:teal
+    homerapid=style:home:1000:1:mix:moves:homerapid:still:teal
+    homekey=style:home:1000:1:moves:homekey:still:teal
     idle=style:home:1000:0:moves:idle:teal bar=style:home:1000:0:none:moves:bar:teal
     fling=style:albums:1000:0:moves:fling:teal)
 nav_list=(home=home:navon qp=qp:1000:navon hub=hub:navon hub-songs=hub:songs:9:navon hub-end=hub:songs:@end:navon

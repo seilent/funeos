@@ -859,6 +859,16 @@ public:
         else
             return {};
     }
+#if FD_DEVCTL || !defined(FD_ALSA)
+    const std::vector<style::MotionCase>& style_cases() const { return style_.motion_cases(); }
+    std::string style_state() const
+    {
+        if constexpr (board::kStyleUi)
+            return style_.state_line(now_);
+        else
+            return {};
+    }
+#endif
     Rect shot_style_rect(style::Target t) const
     {
         if constexpr (board::kStyleUi)
@@ -2136,6 +2146,15 @@ public:
     };
     bool walk_point(WalkTarget t, int index, fx& x, fx& y);
     bool walk_clear(fx x, fx y) const;
+    bool walk_qp_tile(int section, fx& x, fx& y)
+    {
+        Scope scope(Fit::Std, "walk");
+        int i = qp_.tile_of(section);
+        if (i < 0 || phase_ != Phase::Home || !qp_front_ || over_ != Over::None)
+            return false;
+        qp_.tile_center(i, x, y);
+        return y >= tok::statusTop + tok::statusHeight && y < canvas_h() && qp_.tile_at(x, y) == i;
+    }
 #endif
     bool lyrics_sheet_up() const { return over_ == Over::Sheet && sheet_.lyrics; }
     void hold_np_return(bool on)
@@ -6267,10 +6286,10 @@ private:
 #ifdef FD_BOARD_A105
     std::function<bool()> restore_;
     std::function<std::string(BootTarget)> boot_target_;
-    bool reboot_sheet_ = false;
     void open_reboot_sheet(int64_t now);
     void boot_pick(BootTarget t, const std::string& label, int64_t now);
 #endif
+    bool reboot_sheet_ = false;
     Persist* persist_ = nullptr;
     ChgLog* log_ = nullptr;
     mutable std::weak_ptr<const Snapshot> span_lib_;

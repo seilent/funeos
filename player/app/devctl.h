@@ -14,7 +14,24 @@ constexpr size_t kDevRing = 256;
 constexpr size_t kDevSlots = 8;
 constexpr int64_t kDevReqMs = 1000;
 
-enum class DevRk : uint8_t { Page, Phase, Overlay, Qp, Saver, Lyrics, Mv, Screen, Hold, Play, Pause, Key, Rest };
+enum class DevRk : uint8_t {
+    Page,
+    Phase,
+    Overlay,
+    Qp,
+    Saver,
+    Lyrics,
+    Mv,
+    Screen,
+    Hold,
+    Play,
+    Pause,
+    Key,
+#ifdef FD_BOARD_A105
+    Step,
+#endif
+    Rest
+};
 
 class DevCtl {
 public:
@@ -24,6 +41,10 @@ public:
     DevCtl& operator=(const DevCtl&) = delete;
 
     std::function<bool()> playing, hold;
+#ifdef FD_BOARD_A105
+    int step_go = 0;
+    void step_rec(int n, int64_t now) { put(DevRk::Step, now, n, 0, 0, nullptr); }
+#endif
 
     bool flag();
     bool armed() const { return armed_; }

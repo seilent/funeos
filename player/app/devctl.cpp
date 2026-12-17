@@ -19,7 +19,11 @@ namespace {
 __attribute__((used)) const char kDevctlMark[] = "FUNEOS_DEVCTL 1";
 
 const char* const kRkWords[] = {"page",   "phase",  "overlay", "qp",   "saver", "lyrics", "mv",
-                                "screen", "hold",   "play",    "pause", "key",  "rest"};
+                                "screen", "hold",   "play",    "pause", "key",
+#ifdef FD_BOARD_A105
+                                "step",
+#endif
+                                "rest"};
 static_assert(sizeof kRkWords / sizeof kRkWords[0] == (size_t)DevRk::Rest + 1, "every record kind has a word");
 
 const char* over_word(Over o)
@@ -395,6 +399,11 @@ size_t DevCtl::rec_line(const Rec& r, char* at, size_t room, size_t n) const
     case DevRk::Hold:
         fill(at, room, n, " %s", r.word);
         break;
+#ifdef FD_BOARD_A105
+    case DevRk::Step:
+        fill(at, room, n, " %d", (int)r.a);
+        break;
+#endif
     case DevRk::Play:
     case DevRk::Pause:
     case DevRk::Rest:
@@ -497,12 +506,30 @@ void DevCtl::serve(int fd, const char* text, size_t len, int64_t now)
             fill(out, kDevReserve, n, " %s\n", stats_label(app_, now).c_str());
             return answer(fd, n);
         }
+#ifdef FD_BOARD_A105
+        if (!strcmp(w[1], "style")) {
+            fill(out, kDevReserve, n, " %s\n", app_.style_state().c_str());
+            return answer(fd, n);
+        }
+#endif
         if (!strcmp(w[1], "playing"))
             return say(fd, playing && playing() ? "play" : "pause");
         if (!strcmp(w[1], "hold"))
             return say(fd, hold && hold() ? "on" : "off");
         return say(fd, "err usage");
     }
+#ifdef FD_BOARD_A105
+    if (!strcmp(w[0], "step") && c == 2) {
+        long k = 0;
+        if (!num(w[1], step_go + 1, step_go + 1, k))
+            return say(fd, "err usage");
+        if (app_.style_state().find(" settled 1") == std::string::npos)
+            return say(fd, "err busy");
+        step_go = (int)k;
+        log_info("funeos: auto list step %d released\n", step_go);
+        return say(fd, "ok");
+    }
+#endif
     if (!strcmp(w[0], "quiet")) {
         long ms = 0;
         if (c == 3 && !strcmp(w[1], "on") && num(w[2], 1, kDevWaitMaxMs, ms)) {

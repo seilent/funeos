@@ -153,8 +153,10 @@ void Style::choose(UiStyle s, ColorScheme c)
     move_ = PageMove{};
     for (Pl& p : pl_)
         p.owed = {};
+    pl_owed_ = 0;
     landed_ = prov_on_ = primed_ = prov_cut_ = false;
-    turn_at_ = veil_at_ = mark_at_ = line_at_ = tab_in_ = tab_last_ = tab_move_ = roll_at_ = level_at_ = -1;
+    turn_at_ = veil_at_ = mark_at_ = line_at_ = line_fade_ = tab_in_ = tab_last_ = tab_move_ = roll_at_ =
+        level_at_ = -1;
     key_at_.fill(-1);
     rest_at_ = bar_t_ = press_out_ = -1;
     press_row_ = -1;
@@ -211,20 +213,26 @@ void Style::prepare(int64_t now)
         return;
     if (!digits_)
         write_digits();
+    if (pl_owed_ && !fonts_.owes()) {
+        uint32_t owed = std::exchange(pl_owed_, 0u);
+        for (int i = 0; i < kPls; i++)
+            if (owed & (1u << i))
+                bump(pl_[i], extent_rect(i == kPlText2 ? kStyText2 : (uint16_t)(kStyP0 + i)));
+        log_info("funeos: style rebump owed layers %x\n", (unsigned)owed);
+    }
     bool answer = answering(now) || runs(turn_at_, now, ms_of(tok::rail_turnMs)) ||
                   runs(veil_at_, now, ms_of(tok::rail_veilMs)) || runs(mark_at_, now, ms_of(tok::rail_markFade)) ||
                   runs(press_out_, now, ms_of(tok::rail_focusOut));
     if (answered_ && !answer)
         seq_++;
     answered_ = answer;
-    int vms = ms_of(tok::rail_veilMs);
-    if (running() && line_span_ >= 0 && line_at_ >= 0 && now >= std::max(move_.at, line_at_) + vms) {
-        int left = 0;
-        if (line_y(board::kKeySpans[(size_t)line_span_], left, true) < 0 && left >= px_of(tok::rail_x0))
-            line_at_ = -1;
-    }
+    line_hold(now);
+    if (line_fade_ >= 0 && now >= line_fade_ + ms_of(tok::rail_veilMs))
+        line_at_ = line_fade_ = -1;
     if (running() && now >= move_.end)
         land(now);
+    if (line_fade_ >= 0 && held_left() >= px_of(tok::rail_x0))
+        line_at_ = line_fade_ = -1;
     if (tm_.at >= 0 && now >= tm_.end) {
         track_land(now);
         seq_++;
@@ -494,14 +502,16 @@ void Style::prepare(int64_t now)
                 land(now);
             } else {
                 move_.at = now;
+                line_hold(now);
                 move_.end = now + length(move_.kind);
                 seq_++;
                 log_info("funeos: style move %s %d to %d asked %lld at %lld end %lld\n", kKindName[(int)move_.kind],
                          sides_[move_.from].screen, sides_[move_.to].screen, (long long)move_.asked,
                          (long long)move_.at, (long long)move_.end);
             }
-        } else if (!move_.said && now - move_.asked > kMoveWaitMs) {
-            move_.said = true;
+        } else if (uint32_t by = 1u << (whole ? 0 : id - kStyP0 + 1);
+                   !(move_.said & by) && now - move_.asked > kMoveWaitMs) {
+            move_.said |= by;
             if (whole)
                 log_info("funeos: style move %s waits %lld for cell %d id %u, written %d art %d owed %d pending %d\n",
                          kKindName[(int)move_.kind], (long long)(now - move_.asked), cell,
@@ -755,6 +765,105 @@ const char* Style::motion_term(int64_t now, bool shown) const
     return nullptr;
 }
 
+#if FD_DEVCTL || !defined(FD_ALSA)
+std::string Style::state_line(int64_t now) const
+{
+    static const char* const kScreenName[] = {"home",     "music",      "albums", "artists",      "songs",
+                                              "genres",   "folders",    "playlists", "audiobooks", "album",
+                                              "np",       "shared",     "artistalbums", "genrealbums", "playlist"};
+    static_assert(std::size(kScreenName) == (size_t)Screen::Playlist + 1, "every screen has a name");
+    std::string s = "style";
+    for (size_t i = 0; i < stack_.size(); i++)
+        s += (i ? "," : " ") + std::string(kScreenName[(int)stack_[i].screen]);
+    bool settled = !busy() && tm_.to < 0 && !scroll_.moving() && !answering(now);
+    char b[224];
+    snprintf(b, sizeof b, " move %s at %lld end %lld track at %lld end %lld answer %d scroll %lld moving %d settled %d",
+             kKindName[(int)move_.kind], (long long)move_.at, (long long)move_.end, (long long)tm_.at,
+             (long long)tm_.end, (int)answering(now), (long long)scroll_.pos(), (int)scroll_.moving(), (int)settled);
+    return s + b;
+}
+
+const std::vector<MotionCase>& Style::motion_cases()
+{
+    constexpr MotionAct kEdge = MotionAct::Edge, kKey = MotionAct::Key;
+    constexpr const char *kHome = "home", *kMusic = "home,music", *kAlbums = "home,music,albums",
+                         *kAlbum = "home,music,albums,album", *kNp = "home,np", *kAlbumsNp = "home,music,albums,np";
+    static const std::vector<MotionCase> cases = {
+        {"rest", 1000, {Screen::Home, 0, kHome}, {}},
+        {"nav", 8100, {Screen::Home, 0, kHome},
+         {{600, {Hit::Item, 0}, kMusic},
+          {1800, {Hit::Row, 0}, kAlbums},
+          {3100, {Hit::Row, 1}, kAlbum},
+          {4700, {}, kAlbums, kEdge},
+          {5900, {}, kMusic, kEdge},
+          {7100, {Hit::Header, 0}, kHome}}},
+        {"homenp", 3000, {Screen::Home, 1, kHome, true}, {{600, {Hit::Hero, 0}, kNp}, {1800, {}, kHome, kEdge}}},
+        {"idle", 9000, {Screen::Home, 0, kHome}, {}},
+        {"fling", 4200, {Screen::Albums, 0, kAlbums},
+         {{600, {}, "", MotionAct::Fling}, {2712, {}, kAlbum, MotionAct::Stop}}},
+        {"bar", 10300, {Screen::Home, 0, kHome, false, false, false, true},
+         {{4200, {Hit::Item, 0}, kMusic}, {5400, {Hit::Header, 0}, kHome}, {9200, {Hit::Recent, 0}, "home,album"}}},
+        {"album", 6000, {Screen::Albums, 0, kAlbums},
+         {{600, {Hit::Row, 1}, kAlbum},
+          {2200, {Hit::Row, 1}, "home,music,albums,album,np"},
+          {3800, {}, kAlbum, kEdge},
+          {5000, {Hit::Header, 0}, kAlbums}}},
+        {"keys", 17850, {Screen::Albums, 1, kAlbums, false, true},
+         {{0, {}, kAlbumsNp, kKey, Ev::PlayDouble},
+          {1800, {}, kAlbumsNp, kKey, Ev::Next},
+          {3300, {}, kAlbumsNp, kKey, Ev::Next},
+          {4600, {}, kAlbumsNp, kKey, Ev::Prev},
+          {5900, {}, kAlbumsNp, kKey, Ev::Play},
+          {7100, {}, kAlbumsNp, kKey, Ev::Play},
+          {8300, {}, kAlbums, kKey, Ev::PlayDouble},
+          {9100, {}, kAlbums, kKey, Ev::Next},
+          {11900, {Hit::Header, 0}, kMusic},
+          {12700, {Hit::Header, 0}, kHome},
+          {13500, {}, kHome, kKey, Ev::Next},
+          {14700, {}, kHome, kKey, Ev::PlayDown},
+          {15900, {}, "", kKey, Ev::VolUp},
+          {16000, {}, "", kKey, Ev::VolUpRelease},
+          {16050, {}, "", kKey, Ev::VolUp},
+          {16150, {}, kHome, kKey, Ev::VolUpRelease}}},
+        {"rapid", 3840, {Screen::Np, 1, kNp, false, true},
+         {{500, {}, "", kKey, Ev::Next},
+          {620, {}, "", kKey, Ev::Next},
+          {740, {}, "", kKey, Ev::Next},
+          {960, {}, "", kKey, Ev::Next},
+          {2240, {}, "", kKey, Ev::Prev},
+          {2340, {}, kNp, kKey, Ev::Prev}}},
+        {"homerapid", 3840, {Screen::Home, 1, kHome, false, true},
+         {{500, {}, "", kKey, Ev::Next},
+          {620, {}, "", kKey, Ev::Next},
+          {740, {}, "", kKey, Ev::Next},
+          {960, {}, "", kKey, Ev::Next},
+          {2240, {}, "", kKey, Ev::Prev},
+          {2340, {}, kHome, kKey, Ev::Prev}}},
+        {"volume", 12100, {Screen::Np, 0, kAlbumsNp, false, false, true},
+         {{500, {}, "", kKey, Ev::VolUp},     {600, {}, "", kKey, Ev::VolUpRelease},
+          {650, {}, "", kKey, Ev::VolUp},     {750, {}, "", kKey, Ev::VolUpRelease},
+          {800, {}, "", kKey, Ev::VolUp},     {900, {}, "", kKey, Ev::VolUpRelease},
+          {950, {}, "", kKey, Ev::VolUp},     {1050, {}, "", kKey, Ev::VolUpRelease},
+          {1100, {}, "", kKey, Ev::VolUp},    {1200, {}, "", kKey, Ev::VolUpRelease},
+          {1250, {}, "", kKey, Ev::VolUp},    {1350, {}, "", kKey, Ev::VolUpRelease},
+          {1800, {}, "", kKey, Ev::VolDown},  {1900, {}, "", kKey, Ev::VolDownRelease},
+          {3350, {}, "", kKey, Ev::VolDown},  {3450, {}, "", kKey, Ev::VolDownRelease},
+          {3530, {}, "", kKey, Ev::VolDown},  {3630, {}, "", kKey, Ev::VolDownRelease},
+          {3710, {}, "", kKey, Ev::VolDown},  {3810, {}, "", kKey, Ev::VolDownRelease},
+          {3890, {}, "", kKey, Ev::VolDown},  {3990, {}, "", kKey, Ev::VolDownRelease},
+          {5590, {}, "", kKey, Ev::PlayDouble},
+          {6190, {}, "", kKey, Ev::VolUp},    {6290, {}, "", kKey, Ev::VolUpRelease},
+          {6340, {}, "", kKey, Ev::VolUp},    {6440, {}, "", kKey, Ev::VolUpRelease},
+          {6490, {}, "", kKey, Ev::VolUp},    {6590, {}, "", kKey, Ev::VolUpRelease},
+          {6900, {}, "", kKey, Ev::PlayDown}, {7300, {}, "", kKey, Ev::PlayHold},
+          {8900, {}, "", kKey, Ev::PlayDown}, {9300, {}, "", kKey, Ev::PlayHold},
+          {10600, {}, "", kKey, Ev::VolUp},   {10700, {}, kAlbums, kKey, Ev::VolUpRelease}}},
+        {"homekey", 3000, {Screen::Home, 1, kHome}, {{600, {}, kNp, kKey, Ev::PlayDouble}, {1800, {}, kHome, kEdge}}},
+    };
+    return cases;
+}
+#endif
+
 bool Style::idles() const
 {
     Screen top = stack_.back().screen;
@@ -945,11 +1054,16 @@ int Style::rest_ids(uint16_t* out) const
 
 int Style::move_ids(uint16_t* out) const
 {
-    if (!on() || !busy())
+    if (!on())
         return 0;
-    out[0] = (uint16_t)(kStyP0 + move_.to);
-    out[1] = (uint16_t)(kStyL0 + move_.to);
-    return 2;
+    int n = 0;
+    if (busy()) {
+        out[n++] = (uint16_t)(kStyP0 + move_.to);
+        out[n++] = (uint16_t)(kStyL0 + move_.to);
+    }
+    if ((busy() && move_.kind == Kind::Grow) || tm_.to >= 0)
+        out[n++] = kStyArt;
+    return n;
 }
 
 int Style::depth_of(PageId id) const
@@ -1788,10 +1902,16 @@ Painted Style::StyleSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int
     else
         st->paint_page(o, st->sides_[side_of(id)]);
     bool owed = f.owed_epoch() != epoch || f.fallback_misses() != misses || f.deferrals() != deferred;
+    if (owed)
+        st->pl_owed_ |= 1u << pl_of(id);
 #if FD_DEVCTL
     if (log_frames_on())
         log_info("funeos: style paint %u v %u %lld us%s\n", (unsigned)id, (unsigned)v,
                  (long long)((prof::mono_ns() - t0) / 1000), owed ? " owed" : "");
+    if (log_frames_on() && owed)
+        log_info("funeos: style owed %u v %u epoch %u misses %u deferrals %u owes %d\n", (unsigned)id, (unsigned)v,
+                 (unsigned)(f.owed_epoch() - epoch), (unsigned)(f.fallback_misses() - misses),
+                 (unsigned)(f.deferrals() - deferred), (int)f.owes());
 #endif
     return owed ? Painted::Owed : Painted::Done;
 }

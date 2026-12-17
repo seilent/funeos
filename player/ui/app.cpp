@@ -11046,9 +11046,9 @@ bool App::rescue_offered() const { return board::kRescue && !(sys_ && (sys_->exp
 
 #ifdef FD_BOARD_A105
 bool App::reboot_offered() const { return boot_target_ && !(sys_ && (sys_->exported() || sys_->formatting())); }
+#endif
 
 bool App::reboot_sheet_open() const { return reboot_sheet_; }
-#endif
 
 bool App::open_leave(UsbLeave why, int64_t now)
 {
@@ -19620,8 +19620,9 @@ fd::Shown App::style_show(int64_t now, Presenter& p, Rect& d)
 {
     if constexpr (board::kStyleUi) {
         Frame& f = backend_.next();
+        uint32_t still = style_.motion_term(now, false) ? 0u : kFrameRest;
         f.reset(style::roles(style_.scheme()).dark, "style", (int)phase_, (int)Over::None,
-                page_full_ ? kFrameFull : 0u);
+                (page_full_ ? kFrameFull : 0u) | still);
         style_.ops(f, op_ids(OpFamily::Style).first, now, style_parts_shown());
         if (f.over_cap)
             log_info("funeos: style ops over cap\n");

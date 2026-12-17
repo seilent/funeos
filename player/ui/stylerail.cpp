@@ -139,6 +139,7 @@ void Style::side_ops(Frame& f, uint16_t first, int side, Rect band, int64_t t, b
         o->version = pl_[side].ver;
         o->stand = pl_[side].stand();
         o->src = band;
+        o->blend = Blend::Ground;
     }
     if (sd.screen == (int)Screen::Home)
         home_ops(f, first, side, now, live);
@@ -308,6 +309,7 @@ void Style::grow_ops(Frame& f, uint16_t first, int64_t t, bool live) const
         o->version = pl_[side].ver;
         o->stand = pl_[side].stand();
         o->src = kScreen;
+        o->blend = Blend::Ground;
     }
     if (t < ms)
         fall_ops(f, first, t, live);
@@ -845,7 +847,9 @@ void Style::press(int key, int64_t now)
     if (n != line_span_ || !runs(line_at_, now, ms_of(tok::rail_lineMs) + ms_of(tok::rail_lineFade))) {
         line_span_ = n;
         line_at_ = now;
+        line_fade_ = -1;
     }
+    line_hold(now);
     seq_++;
 }
 
@@ -1199,9 +1203,35 @@ int Style::row_ink(const Side& sd, int row) const
     return rf.x + (w64 + 63) / 64;
 }
 
-int Style::line_y(const board::KeySpan& s, int& left, bool both) const
+void Style::line_hold(int64_t now)
 {
-    int h = px_of(tok::rail_lineH), c = (s.top + s.bottom) / 2, n = 0, x0 = px_of(tok::rail_contentX0);
+    if (!running() || line_span_ < 0 || line_fade_ >= 0 ||
+        !runs(line_at_, now, ms_of(tok::rail_lineMs) + ms_of(tok::rail_lineFade)))
+        return;
+    const board::KeySpan& s = board::kKeySpans[(size_t)line_span_];
+    int left = 0;
+    bool own = move_.at - line_at_ >= ms_of(tok::rail_lineMs);
+    if (!own && (line_y(s, left, true, -1) >= 0 || left < px_of(tok::rail_x0)))
+        return;
+    int ly = line_y(s, left, false, -1);
+    line_fade_ = std::max(move_.at, line_at_);
+    line_c_ = ly < 0 ? (s.top + s.bottom) / 2 : ly;
+    line_left_ = left;
+    line_own_ = own;
+}
+
+int Style::held_left() const
+{
+    if (running() && move_.at <= line_fade_)
+        return line_left_;
+    int left = 0;
+    line_y(board::kKeySpans[(size_t)line_span_], left, true, line_c_);
+    return std::max(left, line_left_);
+}
+
+int Style::line_y(const board::KeySpan& s, int& left, bool both, int at) const
+{
+    int h = px_of(tok::rail_lineH), c = at >= 0 ? at : (s.top + s.bottom) / 2, n = 0, x0 = px_of(tok::rail_contentX0);
     Rect b[kLineBoxes];
     int ink[kLineBoxes] = {};
     bool arts[kLineBoxes] = {};
@@ -1259,9 +1289,10 @@ int Style::line_y(const board::KeySpan& s, int& left, bool both) const
         if (both && running())
             boxes(1 - front_, inks);
     };
-    collect(false);
+    if (at < 0)
+        collect(false);
     int best = -1, bd = -1;
-    for (int y0 = s.top, run = -1; y0 <= s.bottom - h + 1; y0++) {
+    for (int y0 = s.top, run = -1; at < 0 && y0 <= s.bottom - h + 1; y0++) {
         bool clear = y0 <= s.bottom - h;
         for (int i = 0; i < n && clear; i++)
             clear = y0 + h <= b[i].y0 || y0 >= b[i].y1;
@@ -1310,14 +1341,17 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
     if (line_span_ >= 0 && runs(line_at_, now, lms + lfade)) {
         const board::KeySpan& s = board::kKeySpans[(size_t)line_span_];
         int64_t t = now - line_at_;
-        int left = 0, ly = line_y(s, left, true), fade = 256;
-        if (ly < 0 && left >= rx0 && running()) {
+        int left = 0, c = line_c_, h = px_of(tok::rail_lineH), fade = 256;
+        if (line_fade_ < 0) {
+            int ly = line_y(s, left, true, -1);
+            c = ly < 0 ? (s.top + s.bottom) / 2 : ly;
+        } else {
             int vms = ms_of(tok::rail_veilMs);
-            int64_t mt = std::clamp<int64_t>(now - std::max(move_.at, line_at_), 0, vms);
-            ly = line_y(s, left, false);
-            fade = fx_round(fx_mul(fx_int(256), kOne - curve(Curve::Soft, fx_div(fx_int((int)mt), fx_int(vms)))));
+            int64_t mt = std::clamp<int64_t>(now - line_fade_, 0, vms);
+            if (!line_own_)
+                fade = fx_round(fx_mul(fx_int(256), kOne - curve(Curve::Soft, fx_div(fx_int((int)mt), fx_int(vms)))));
+            left = held_left();
         }
-        int c = ly < 0 ? (s.top + s.bottom) / 2 : ly, h = px_of(tok::rail_lineH);
         fx q = curve(Curve::Sweep, fx_div(fx_int((int)t), fx_int(lms)));
         int w = fx_round(fx_mul(fx_int(std::max(rx0 - left, 0)), q));
         if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpKeyLine))) {

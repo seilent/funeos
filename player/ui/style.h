@@ -193,6 +193,32 @@ struct Target {
     int n = -1;
 };
 
+#if FD_DEVCTL || !defined(FD_ALSA)
+enum class MotionAct : uint8_t { Tap, Edge, Fling, Stop, Key };
+
+struct MotionStep {
+    int at;
+    Target want;
+    const char* leaves = "";
+    MotionAct act = MotionAct::Tap;
+    Ev key = Ev::Play;
+};
+
+struct MotionStart {
+    Screen screen;
+    uint32_t row;
+    const char* leaves;
+    bool play = false, mix = false, onalbums = false, none = false;
+};
+
+struct MotionCase {
+    const char* name;
+    int length;
+    MotionStart start;
+    std::vector<MotionStep> steps;
+};
+#endif
+
 struct PlayAsk {
     Screen screen = Screen::Home;
     uint32_t item = kNone, row = 0;
@@ -275,6 +301,10 @@ public:
     bool settled(int64_t now) const { return !page_moving(now); }
     bool take_landed() { return std::exchange(landed_, false); }
     const char* motion_term(int64_t now, bool shown) const;
+#if FD_DEVCTL || !defined(FD_ALSA)
+    std::string state_line(int64_t now) const;
+    static const std::vector<MotionCase>& motion_cases();
+#endif
     int64_t wake_at(int64_t now) const;
     int64_t elapsed_ms() const { return shown_.second * 1000; }
     void hold_still(bool on) { held_still_ = on; }
@@ -282,7 +312,7 @@ public:
     void screen_off(int64_t now)
     {
         land(now);
-        turn_at_ = veil_at_ = mark_at_ = line_at_ = tab_in_ = tab_move_ = roll_at_ = level_at_ = -1;
+        turn_at_ = veil_at_ = mark_at_ = line_at_ = line_fade_ = tab_in_ = tab_move_ = roll_at_ = level_at_ = -1;
         key_at_.fill(-1);
         rest_at_ = press_out_ = -1;
         track_land(now);
@@ -304,7 +334,8 @@ private:
         Rect src, dst;
         uint32_t cell = 0;
         bool ring = false;
-        bool cut = false, said = false;
+        bool cut = false;
+        uint32_t said = 0;
     };
     struct Pl {
         uint32_t ver = 1, whole = 0, keyed = 0;
@@ -429,7 +460,9 @@ private:
     Rect row_band(const Side& sd, int k) const;
     RowFit row_fit(const Side& sd, const Item& it, int right64) const;
     int row_ink(const Side& sd, int row) const;
-    int line_y(const board::KeySpan& s, int& left, bool both) const;
+    int line_y(const board::KeySpan& s, int& left, bool both, int at) const;
+    void line_hold(int64_t now);
+    int held_left() const;
     bool play_now(const Side& sd, int row, Now& out) const;
     Rect playing_cover(bool& ring) const;
     void push_move(Screen s, uint32_t item, int64_t now, Rect from, bool ring);
@@ -544,12 +577,12 @@ private:
     std::array<int64_t, board::kKeySpans.size()> key_at_{};
     int line_span_ = -1, tab_span_ = -1, tab_from_ = -1, vol_ = -1, vol_from_ = -1, level_to_ = 0;
     fx level_from_ = 0;
-    int64_t line_at_ = -1, tab_in_ = -1, tab_last_ = -1, tab_move_ = -1, roll_at_ = -1, level_at_ = -1;
+    int64_t line_at_ = -1, tab_in_ = -1, tab_last_ = -1, tab_move_ = -1, roll_at_ = -1, level_at_ = -1, line_fade_ = -1;
     int tab_dx0_ = 0, tab_fade0_ = 0, tab_top0_ = 0, tab_bottom0_ = 0;
-    bool swap_ = false, digits_ = false, held_still_ = false, answered_ = false;
+    bool swap_ = false, digits_ = false, held_still_ = false, answered_ = false, line_own_ = false;
     int64_t rest_at_ = -1, bar_t_ = -1;
     Slot slots_[kNpSlots];
-    int line_slot_ = 0;
+    int line_slot_ = 0, line_c_ = 0, line_left_ = 0;
     TrackMove tm_;
     int np_cell_[kNpCells] = {kCellNp, kCellNp + 1, kCellNp + 2};
     int hero_cell_[kHeroCells] = {kCellHero, kCellHero + 1, kCellHero + 2};
@@ -561,6 +594,7 @@ private:
     DamageLog art_log_;
     Cell cells_[kCells];
     bool art_owed_ = false;
+    uint32_t pl_owed_ = 0;
     Buffer mark_{0, 0};
     uint32_t mark_gen_ = 0;
     uint32_t seq_ = 0, posted_seq_ = 0;
@@ -621,6 +655,14 @@ struct NoStyle {
     bool settled(int64_t now) const;
     bool take_landed();
     const char* motion_term(int64_t now, bool shown) const;
+#if FD_DEVCTL || !defined(FD_ALSA)
+    std::string state_line(int64_t now) const;
+    static const std::vector<MotionCase>& motion_cases()
+    {
+        static const std::vector<MotionCase> none;
+        return none;
+    }
+#endif
     int64_t wake_at(int64_t now) const;
     int64_t elapsed_ms() const;
     void hold_still(bool on);

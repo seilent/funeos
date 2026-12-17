@@ -359,6 +359,48 @@ std::vector<Step> auto_script(int cycles, bool albums)
 constexpr int kR1CycleMs = 45000;
 #endif
 constexpr int64_t kPanelNs = 16300000;
+constexpr int kTapLift = 50;
+
+inline std::vector<uint32_t> style_tracks(const Snapshot& s, uint32_t n, bool mix)
+{
+    std::vector<uint32_t> tracks;
+    const LibAlbum& album = s.album(s.album_order(n));
+    for (uint32_t k = 0; mix && k < 8 && n + k < s.music_albums(); k++)
+        tracks.push_back(s.album_track(s.album(s.album_order(n + k)).first));
+    for (uint32_t k = 0; !mix && k < album.count; k++)
+        tracks.push_back(s.album_track(album.first + k));
+    return tracks;
+}
+
+#if FD_DEVCTL || !defined(FD_ALSA)
+template <class Tap, class Touch, class Key>
+void motion_inputs(const style::MotionStep& st, int at, Tap tap, Touch touch, Key key)
+{
+    if (st.act == style::MotionAct::Tap) {
+        tap(at, st.want);
+    } else if (st.act == style::MotionAct::Key) {
+        bool twice = st.key == Ev::PlayDouble;
+        Ev down = st.key == Ev::Prev            ? Ev::PrevDown
+                  : st.key == Ev::Next          ? Ev::NextDown
+                  : st.key == Ev::Play || twice ? Ev::PlayDown
+                                                : st.key;
+        if (twice)
+            key(at - 250, down);
+        if (down != st.key)
+            key(at - 100, down);
+        key(at + (st.key == Ev::Play ? (int)(tok::input_knobDoubleMs >> kFxBits) : 0), st.key);
+    } else if (st.act == style::MotionAct::Stop) {
+        touch(at, Ev::TouchDown, 340, 600);
+        touch(at + kTapLift, Ev::TouchUp, 340, 600);
+    } else {
+        bool fling = st.act == style::MotionAct::Fling;
+        int n = fling ? 7 : 13;
+        for (int k = 0; k <= n; k++)
+            touch(at + 16 * k, k == 0 ? Ev::TouchDown : k == n ? Ev::TouchUp : Ev::TouchMove,
+                  fling ? 340 : 4 + 24 * std::min(k, 12), fling ? 1000 - 100 * std::min(k, 6) : kPortraitH / 2);
+    }
+}
+#endif
 
 #if FD_DEVCTL
 std::vector<Step> auto_r1_script(int cycles)
@@ -502,6 +544,163 @@ void apply_step(const Step& st, int64_t ms, App& app, PrefStore& prefs, std::vec
         break;
     }
 }
+
+#ifdef FD_BOARD_A105
+constexpr int64_t kStyleHoldMs = 3600000;
+constexpr int kStyleLandMs = 500, kZuneLandMs = 1200;
+
+struct StyleMove {
+    size_t step;
+    const char* name;
+    const char* leaves;
+    const char* state;
+};
+
+std::vector<Step> style_script(const App& app, std::vector<StyleMove>& moves)
+{
+    std::vector<Step> s;
+    auto tap = [&s](int at, style::Target want) {
+        s.push_back({at, RStyle, (int)want.hit, want.n});
+        s.push_back({at + kTapLift, RLift, 0});
+    };
+    auto touch = [&s](int at, Ev e, int x, int y) {
+        s.push_back({at, e == Ev::TouchDown ? RDown : e == Ev::TouchUp ? RUp : RMove, y * 1000 / kPortraitH,
+                     x * 1000 / kPortraitW});
+    };
+    auto key = [&s](int at, Ev e) { s.push_back({at, RKey, (int)e}); };
+    const std::vector<style::MotionCase>& cases = app.style_cases();
+    int b = 1500;
+    long depth = 1;
+    for (size_t i = 0; i < cases.size(); i++) {
+        const style::MotionCase& c = cases[i];
+        moves.push_back({s.size(), c.name, c.start.leaves, "screen on"});
+        for (long k = 1; k < depth; k++, b += 700)
+            motion_inputs({0, {}, "", style::MotionAct::Edge}, b, tap, touch, key);
+        s.push_back({b, RSetup, (int)i});
+        b += 600;
+        bool ends = true;
+        for (const style::MotionStep& st : c.steps) {
+            if (ends)
+                moves.push_back({s.size(), c.name, "", "screen on"});
+            motion_inputs(st, b + st.at, tap, touch, key);
+            ends = *st.leaves != 0;
+            if (ends)
+                moves.back().leaves = st.leaves;
+        }
+        const char* last = moves.back().leaves;
+        depth = 1 + std::count(last, last + strlen(last), ',');
+        b += c.length + 1500;
+    }
+    return s;
+}
+
+std::vector<Step> zune_script(std::vector<StyleMove>& moves)
+{
+    std::vector<Step> s;
+    int b = 1500;
+    auto move = [&](const char* name, const char* state, Step st) {
+        moves.push_back({s.size(), name, "", state});
+        s.push_back(st);
+        b = st.at + 1500;
+    };
+    auto tile = [&](const char* name, int section) {
+        move(name, "phase nowplaying", {b, RZune, section});
+        s.push_back({b - 1500 + kTapLift, RLift, 0});
+    };
+    auto press = [&](const char* name, Ev e) {
+        moves.push_back({s.size(), name, "", "phase nowplaying"});
+        motion_inputs(
+            {0, {}, "", style::MotionAct::Key, e}, b + 250, [](int, style::Target) {}, [](int, Ev, int, int) {},
+            [&s](int at, Ev k) { s.push_back({at, RKey, (int)k}); });
+        b = s.back().at + 1500;
+    };
+    move("setup", "phase home", {b, RSetup, -1});
+    move("qp", "phase home;qp front", {b, RQp, 1});
+    tile("playing", kPlayingSection);
+    press("next", Ev::Next);
+    press("next", Ev::Next);
+    press("prev", Ev::Prev);
+    press("play", Ev::Play);
+    press("play", Ev::Play);
+    press("volup", Ev::VolUp);
+    s.push_back({b - 1400, RKey, (int)Ev::VolUpRelease});
+    move("back", "phase home", {b, SBack, 0});
+    move("qp", "phase home;qp front", {b, RQp, 1});
+    tile("history", 1);
+    move("back", "phase home", {b, SBack, 0});
+    return s;
+}
+
+bool style_step(const Step& st, int64_t ms, App& app, Player& player, Event& held, std::vector<Event>& out)
+{
+    if (st.what == RLift) {
+        if (held.kind == Ev::TouchDown)
+            out.push_back({Ev::TouchUp, ms, held.x, held.y});
+        held.kind = Ev::TouchUp;
+        return true;
+    }
+    if (st.what == RZune) {
+        fx x = 0, y = 0;
+        bool ok = st.arg == kPlayingSection ? app.walk_point(App::WalkTarget::QpPlaying, 0, x, y)
+                                            : app.walk_qp_tile(st.arg, x, y);
+        log_info("funeos: auto zune tile %d at %d %d %s\n", st.arg, (int)(fx_mul(x, tok::u) >> kFxBits),
+                 (int)(fx_mul(y, tok::u) >> kFxBits), ok ? "hit" : "miss");
+        if (ok) {
+            held = {Ev::TouchDown, ms, x, y};
+            out.push_back(held);
+        }
+        return true;
+    }
+    if (st.what == RSetup && st.arg < 0) {
+        std::shared_ptr<const Snapshot> snap = app.hub().library();
+        if (!snap || !snap->music_albums()) {
+            log_info("funeos: auto setup zune: no album row 0 on the card\n");
+            return true;
+        }
+        player.set_volume(0, ms);
+        player.play(style_tracks(*snap, 0, false), 0);
+        player.pause();
+        std::string now = state_line(app);
+        log_info("funeos: auto setup zune row 0 album %u, %s", snap->album_order(0), now.c_str());
+        return true;
+    }
+    if (st.what == RStyle) {
+        style::Target want{(style::Hit)st.arg, st.x};
+        Rect r = app.shot_style_rect(want);
+        int cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2;
+        style::Target got = app.shot_style_hit(cx, cy);
+        log_info("funeos: auto style tap %d %d at %d %d hit %d %d\n", st.arg, st.x, cx, cy, (int)got.hit, got.n);
+        if (r.empty() || got.hit != want.hit || got.n != want.n)
+            return true;
+        held = {Ev::TouchDown, ms, fx_div(fx_int(cx), tok::u), fx_div(fx_int(cy), tok::u)};
+        out.push_back(held);
+        return true;
+    }
+    if (st.what != RSetup)
+        return false;
+    const style::MotionCase& c = app.style_cases()[st.arg];
+    const style::MotionStart& go = c.start;
+    std::shared_ptr<const Snapshot> snap = app.hub().library();
+    if (!snap || go.row >= snap->music_albums()) {
+        log_info("funeos: auto setup %s: no album row %u on the card\n", c.name, go.row);
+        return true;
+    }
+    uint32_t album = snap->album_order(go.row);
+    player.set_volume(0, ms);
+    if (!go.none) {
+        player.play(style_tracks(*snap, go.row, go.mix), 0);
+        if (!go.play)
+            player.pause();
+    }
+    if (go.onalbums)
+        app.shot_style(style::Screen::Albums, kNone);
+    app.shot_style(go.screen, go.screen == style::Screen::Album ? album : kNone);
+    log_info("funeos: auto setup %s %s row %u album %u%s%s%s%s, %s\n", c.name, go.leaves, go.row, album,
+             go.play ? " play" : "", go.mix ? " mix" : "", go.onalbums ? " onalbums" : "", go.none ? " none" : "",
+             app.style_state().c_str());
+    return true;
+}
+#endif
 #endif
 
 struct ShotSys : SysLink {
@@ -12762,14 +12961,8 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
             }
             bool playing = std::find(f.begin() + 1, f.end(), "play") != f.end();
             if (!idle)
-                acts.push_back({500, [&player, snap, album, playing, mix, n](int) {
-                                    std::vector<uint32_t> tracks;
-                                    for (uint32_t k = 0; mix && k < 8 && n + k < snap->music_albums(); k++)
-                                        tracks.push_back(
-                                            snap->album_track(snap->album(snap->album_order(n + k)).first));
-                                    for (uint32_t k = 0; !mix && k < snap->album(album).count; k++)
-                                        tracks.push_back(snap->album_track(snap->album(album).first + k));
-                                    player.play(tracks, 0);
+                acts.push_back({500, [&player, snap, playing, mix, n](int) {
+                                    player.play(style_tracks(*snap, n, mix), 0);
                                     if (!playing)
                                         player.pause();
                                 }});
@@ -12922,7 +13115,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                                     *down = e;
                                     app.event(e, t);
                                 }});
-                acts.push_back({at + 50, [&app, down](int t) {
+                acts.push_back({at + kTapLift, [&app, down](int t) {
                                     if (down->kind != Ev::TouchDown)
                                         return;
                                     Event e = *down;
@@ -12983,130 +13176,72 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                             }});
             frame_hook = [&app](int t) { app.shot_style_feed(t); };
             end = 600 + num(2, 1000);
+#ifndef FD_ALSA
             auto moves = std::find(f.begin() + 1, f.end(), "moves");
             if (moves != f.end()) {
-                struct Step {
-                    int at;
-                    bool edge;
-                    style::Target want;
-                    bool press = false;
-                    Ev key = Ev::Play;
-                };
-                struct Case {
-                    const char* name;
-                    int length;
-                    std::vector<Step> steps;
-                };
-                static const Case cases[] = {
-                    {"rest", 1000, {}},
-                    {"nav", 8100,
-                     {{600, false, {style::Hit::Item, 0}},
-                      {1800, false, {style::Hit::Row, 0}},
-                      {3100, false, {style::Hit::Row, 1}},
-                      {4700, true, {}},
-                      {5900, true, {}},
-                      {7100, false, {style::Hit::Header, 0}}}},
-                    {"homenp", 3000, {{600, false, {style::Hit::Hero, 0}}, {1800, true, {}}}},
-                    {"idle", 9000, {}},
-                    {"fling", 4200, {}},
-                    {"bar", 10300,
-                     {{4200, false, {style::Hit::Item, 0}},
-                      {5400, false, {style::Hit::Header, 0}},
-                      {9200, false, {style::Hit::Recent, 0}}}},
-                    {"album", 6000,
-                     {{600, false, {style::Hit::Row, 1}},
-                      {2200, false, {style::Hit::Row, 1}},
-                      {3800, true, {}},
-                      {5000, false, {style::Hit::Header, 0}}}},
-                    {"keys", 17850,
-                     {{0, false, {}, true, Ev::PlayDouble},
-                      {1800, false, {}, true, Ev::Next},
-                      {3300, false, {}, true, Ev::Next},
-                      {4600, false, {}, true, Ev::Prev},
-                      {5900, false, {}, true, Ev::Play},
-                      {7100, false, {}, true, Ev::Play},
-                      {8300, false, {}, true, Ev::PlayDouble},
-                      {9100, false, {}, true, Ev::Next},
-                      {11900, false, {style::Hit::Header, 0}},
-                      {12700, false, {style::Hit::Header, 0}},
-                      {13500, false, {}, true, Ev::Next},
-                      {14700, false, {}, true, Ev::PlayDown},
-                      {15900, false, {}, true, Ev::VolUp},
-                      {16000, false, {}, true, Ev::VolUpRelease},
-                      {16050, false, {}, true, Ev::VolUp},
-                      {16150, false, {}, true, Ev::VolUpRelease}}},
-                    {"rapid", 3840,
-                     {{500, false, {}, true, Ev::Next},
-                      {620, false, {}, true, Ev::Next},
-                      {740, false, {}, true, Ev::Next},
-                      {960, false, {}, true, Ev::Next},
-                      {2240, false, {}, true, Ev::Prev},
-                      {2340, false, {}, true, Ev::Prev}}},
-                    {"volume", 12100,
-                     {{500, false, {}, true, Ev::VolUp},     {600, false, {}, true, Ev::VolUpRelease},
-                      {650, false, {}, true, Ev::VolUp},     {750, false, {}, true, Ev::VolUpRelease},
-                      {800, false, {}, true, Ev::VolUp},     {900, false, {}, true, Ev::VolUpRelease},
-                      {950, false, {}, true, Ev::VolUp},     {1050, false, {}, true, Ev::VolUpRelease},
-                      {1100, false, {}, true, Ev::VolUp},    {1200, false, {}, true, Ev::VolUpRelease},
-                      {1250, false, {}, true, Ev::VolUp},    {1350, false, {}, true, Ev::VolUpRelease},
-                      {1800, false, {}, true, Ev::VolDown},  {1900, false, {}, true, Ev::VolDownRelease},
-                      {3350, false, {}, true, Ev::VolDown},  {3450, false, {}, true, Ev::VolDownRelease},
-                      {3530, false, {}, true, Ev::VolDown},  {3630, false, {}, true, Ev::VolDownRelease},
-                      {3710, false, {}, true, Ev::VolDown},  {3810, false, {}, true, Ev::VolDownRelease},
-                      {3890, false, {}, true, Ev::VolDown},  {3990, false, {}, true, Ev::VolDownRelease},
-                      {5590, false, {}, true, Ev::PlayDouble},
-                      {6190, false, {}, true, Ev::VolUp},    {6290, false, {}, true, Ev::VolUpRelease},
-                      {6340, false, {}, true, Ev::VolUp},    {6440, false, {}, true, Ev::VolUpRelease},
-                      {6490, false, {}, true, Ev::VolUp},    {6590, false, {}, true, Ev::VolUpRelease},
-                      {6900, false, {}, true, Ev::PlayDown}, {7300, false, {}, true, Ev::PlayHold},
-                      {8900, false, {}, true, Ev::PlayDown}, {9300, false, {}, true, Ev::PlayHold},
-                      {10600, false, {}, true, Ev::VolUp},   {10700, false, {}, true, Ev::VolUpRelease}}},
-                };
+                const std::vector<style::MotionCase>& cases = app.style_cases();
                 std::string name = moves + 1 != f.end() ? *(moves + 1) : "";
-                const auto* m = std::find_if(std::begin(cases), std::end(cases),
-                                             [&name](const auto& c) { return name == c.name; });
+                auto m = std::find_if(std::begin(cases), std::end(cases),
+                                      [&name](const auto& c) { return name == c.name; });
                 if (m == std::end(cases)) {
                     fprintf(stderr, "funeos: shot style: no moves case %s\n", name.c_str());
                     return 2;
                 }
+                const style::MotionStart& go = m->start;
+                if (go.screen != which || go.row != n || go.play != playing || go.mix != mix ||
+                    go.onalbums != on_albums || go.none != idle) {
+                    fprintf(stderr, "funeos: %s: start differs from the shot word\n", m->name);
+                    return 2;
+                }
                 end = 1200;
-                for (const Step& st : m->steps) {
-                    if (st.press) {
-                        bool twice = st.key == Ev::PlayDouble;
-                        Ev down = st.key == Ev::Prev            ? Ev::PrevDown
-                                  : st.key == Ev::Next          ? Ev::NextDown
-                                  : st.key == Ev::Play || twice ? Ev::PlayDown
-                                                                : st.key;
-                        if (twice)
-                            key(end + st.at - 250, down);
-                        if (down != st.key)
-                            key(end + st.at - 100, down);
-                        key(end + st.at + (st.key == Ev::Play ? (int)(tok::input_knobDoubleMs >> kFxBits) : 0), st.key);
-                        continue;
-                    }
-                    if (!st.edge) {
-                        tap_hit(end + st.at, st.want);
-                        continue;
-                    }
-                    fx y = fx_div(fx_int(kPortraitH / 2), tok::u);
-                    for (int k = 0; k <= 13; k++)
-                        std_ev(end + st.at + 16 * k, k == 0 ? Ev::TouchDown : k == 13 ? Ev::TouchUp : Ev::TouchMove,
-                               fx_div(fx_int(4 + 24 * std::min(k, 12)), tok::u), y);
-                }
-                if (name == "fling") {
-                    fx x = fx_div(fx_int(340), tok::u);
-                    for (int k = 0; k <= 7; k++)
-                        std_ev(end + 600 + 16 * k, k == 0 ? Ev::TouchDown : k == 7 ? Ev::TouchUp : Ev::TouchMove, x,
-                               fx_div(fx_int(1000 - 100 * std::min(k, 6)), tok::u));
-                    fx y = fx_div(fx_int(600), tok::u);
-                    std_ev(end + 2712, Ev::TouchDown, x, y);
-                    std_ev(end + 2762, Ev::TouchUp, x, y);
-                    acts.push_back({end + 2712, [&app](int) {
-                                        style::Target t = app.shot_style_hit(340, 600);
-                                        fprintf(stderr, "funeos: shot style tap at 340 600 hit %d %d\n", (int)t.hit,
-                                                t.n);
+                auto leaves = [&app, &broken, &acts, m](int at, int k, const char* want, bool calm) {
+                    acts.push_back({at, [&app, &broken, m, k, want, calm](int t) {
+                                        std::string s = app.style_state();
+                                        std::string got = s.substr(6, s.find(" move") - 6);
+                                        if (got != want) {
+                                            fprintf(stderr, "funeos: %s: leaves %s got %s\n", m->name, want,
+                                                    got.c_str());
+                                            broken = true;
+                                        }
+                                        if (calm && s.find(" settled 1") == std::string::npos) {
+                                            fprintf(stderr, "funeos: %s: move %d not settled at %d\n", m->name, k, t);
+                                            broken = true;
+                                        }
                                     }});
+                };
+                const char* ended = go.leaves;
+                int k = 0;
+                for (const style::MotionStep& st : m->steps) {
+                    int first = INT_MAX;
+                    motion_inputs(
+                        st, end + st.at,
+                        [&](int at, style::Target want) {
+                            first = std::min(first, at);
+                            tap_hit(at, want);
+                        },
+                        [&](int at, Ev e, int x, int y) {
+                            first = std::min(first, at);
+                            std_ev(at, e, fx_div(fx_int(x), tok::u), fx_div(fx_int(y), tok::u));
+                            if (st.act == style::MotionAct::Stop && e == Ev::TouchDown)
+                                acts.push_back({at, [&app, x, y](int) {
+                                                    style::Target t = app.shot_style_hit(x, y);
+                                                    fprintf(stderr, "funeos: shot style tap at %d %d hit %d %d\n", x,
+                                                            y, (int)t.hit, t.n);
+                                                }});
+                        },
+                        [&](int at, Ev e) {
+                            first = std::min(first, at);
+                            key(at, e);
+                        });
+                    if (ended)
+                        leaves(first - kStep, k++, ended, first >= end);
+                    ended = *st.leaves ? st.leaves : nullptr;
                 }
+                if (!ended) {
+                    fprintf(stderr, "funeos: %s: no leaves at its end\n", m->name);
+                    return 2;
+                }
+                leaves(end + m->length - kStep, k, ended, true);
                 if (name == "idle")
                     for (int at : {3000, 8000})
                         acts.push_back({end + at, [&app](int t) {
@@ -13119,6 +13254,7 @@ uint32_t shot_book(const Snapshot* s, const char* title, std::vector<uint32_t>& 
                     acts.push_back({end, [&player](int) { player.set_volume(160, 0); }});
                 run = m->length * 60 / 1000 + 1;
             }
+#endif
         }
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED], bookhome[:SEED[:off]], qp:MS[:SEED[:N[:play[:homeknob:K]]]], qpx:MS[:SEED[:N[:play[:homeknob:K]]]], qpswipe:MS[:low|band], heldask:MS:pair|pairmove|usb, hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
@@ -14928,6 +15064,23 @@ int main(int argc, char** argv)
     int64_t start_ms = t0 / 1000000;
     App app(fonts, tiles);
     app.set_presenter(&p);
+#if FD_DEVCTL && defined(FD_BOARD_A105)
+    std::vector<StyleMove> style_moves;
+    size_t style_move = 0;
+    int style_open = -1;
+    int64_t style_last = 0;
+    Event style_tap{Ev::TouchUp};
+    bool zune_steps = access((dev_dir + "/autozune").c_str(), F_OK) == 0, style_parked = false;
+    bool style_steps = zune_steps || access((dev_dir + "/autostyle").c_str(), F_OK) == 0;
+    const char* style_list = zune_steps ? "zune" : "style";
+    if (style_steps) {
+        script = zune_steps ? zune_script(style_moves) : style_script(app, style_moves);
+        log_info("funeos: auto list %s begin, %zu steps\n", style_list, style_moves.size());
+    }
+    auto style_listing = [&] { return style_steps && (style_move < style_moves.size() || style_open >= 0); };
+#elif FD_DEVCTL
+    auto style_listing = [] { return false; };
+#endif
     app.set_player(&player);
 #if FD_NET
     svc_app = &app;
@@ -15910,7 +16063,7 @@ int main(int argc, char** argv)
             else if (in.release_all(nms, evs))
                 app.touch_cut(nms);
         }
-        app.hold_np_return(walk.live || film);
+        app.hold_np_return(walk.live || film || style_listing());
         size_t held = evs.size();
 #else
         constexpr bool film = false;
@@ -16633,9 +16786,46 @@ int main(int argc, char** argv)
 #if FD_DEVCTL
         if (film)
             walk.film_drop(evs, ticked);
+#ifdef FD_BOARD_A105
+        if (style_open >= 0) {
+            size_t next = (size_t)style_open + 1;
+            size_t done = next < style_moves.size() ? style_moves[next].step : script.size();
+            bool calm = zune_steps || app.style_state().find(" settled 1") != std::string::npos;
+            if (next_step >= done && nms >= style_last + (zune_steps ? kZuneLandMs : kStyleLandMs) && calm) {
+                const StyleMove& m = style_moves[style_open];
+                log_info("funeos: auto list %s step %d case %s style %s%ssettled 1 state %s\n", style_list,
+                         style_open + 1, m.name, m.leaves, *m.leaves ? ";" : "", m.state);
+                if ((size_t)style_open + 1 == style_moves.size())
+                    log_info("funeos: auto list %s end, %zu steps\n", style_list, style_moves.size());
+                devctl.step_rec(style_open + 1, nms);
+                style_open = -1;
+            }
+        }
+        if (style_parked && style_open < 0 && devctl.step_go > (int)style_move) {
+            start_ms = nms - script[next_step].at;
+            style_parked = false;
+        }
+#endif
         while (next_step < script.size() && nms >= start_ms + script[next_step].at) {
+#ifdef FD_BOARD_A105
+            if (style_steps && style_move < style_moves.size() && next_step == style_moves[style_move].step) {
+                if (style_open >= 0 || devctl.step_go <= (int)style_move) {
+                    start_ms = nms - script[next_step].at + kStyleHoldMs;
+                    style_parked = true;
+                    break;
+                }
+                std::string was = zune_steps ? state_line(app) : app.style_state() + "\n";
+                log_info("funeos: auto list %s go %zu at %d ms, %s", style_list, style_move + 1, script[next_step].at,
+                         was.c_str());
+                style_open = (int)style_move++;
+            }
+            style_last = nms;
+#endif
             size_t at = evs.size();
-            apply_step(script[next_step], nms, app, prefs, evs);
+#ifdef FD_BOARD_A105
+            if (!style_steps || !style_step(script[next_step], nms, app, player, style_tap, evs))
+#endif
+                apply_step(script[next_step], nms, app, prefs, evs);
             if (walk.live && (script[next_step].what == RDown || script[next_step].what == RUp))
                 walk.down = script[next_step].what == RDown;
             for (; at < evs.size(); at++)
@@ -16772,7 +16962,7 @@ int main(int argc, char** argv)
             boost.tick(nms, true);
 #endif
 #if FD_DEVCTL
-        app.hold_np_return(walk.live || walk.filming());
+        app.hold_np_return(walk.live || walk.filming() || style_listing());
 #endif
         app.tick(nms);
 #if FD_DEVCTL

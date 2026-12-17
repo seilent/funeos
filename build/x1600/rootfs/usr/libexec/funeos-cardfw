@@ -1738,6 +1738,11 @@ cmd_stopped() {
         [ -z "$x" ] || "$r/usr/bin/funeos-fatck" --fmtpend "$d/format.pend" --dev "$dev" --cid "$x" || rc=$?
         [ $rc = 0 ] || { say "card format not finished, funeos-fatck --fmtpend exit $rc"; return 3; }
     fi
+    case $f in
+        fat12 | fat16 | fat32) f=vfat x=vfat.opts ;;
+        exfat) x=card.opts ;;
+        *) say "card does not mount, no file system"; return 1 ;;
+    esac
     "$r/usr/bin/funeos-fatck" --probe "$dev" --record "$d/fatcheck.vol" --pend "$d/fatfix.pend" || rc=$?
     if [ $rc = 5 ]; then
         rc=0
@@ -1757,11 +1762,6 @@ cmd_stopped() {
     fi
     mnt=$r/tmp/cardfw.mnt.$$
     mkdir "$mnt" || { mnt=; say "no mount dir"; return 1; }
-    case $f in
-        fat12 | fat16 | fat32) f=vfat x=vfat.opts ;;
-        exfat) x=card.opts ;;
-        *) say "card does not mount, no file system"; return 1 ;;
-    esac
     o=
     read -r o 2> /dev/null < "$r/etc/funeos/$x"
     [ -n "$o" ] || { say "card does not mount, no $x"; return 1; }

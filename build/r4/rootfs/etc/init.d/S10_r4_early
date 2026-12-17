@@ -1,0 +1,180 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+tag=funeos-s10
+mkfs_s=300
+
+. "$r/usr/libexec/funeos-stage.sh"
+. "$r/usr/libexec/funeos-bounded.sh"
+
+miss() {
+    if [ "$(cat "$r/etc/funeos/testkey")" = 1 ] || [ -f "$r/etc/funeos/devroot" ]; then
+        say "$1, held on adb with no player"
+    else
+        say "$1, held with no player and no adb"
+    fi
+    chmod 644 "$r/etc/init.d/S92_03_start_music_player" || say "S92_03_start_music_player left executable"
+    bounded_run 10 say /dev/null : "$r/bin/sync"
+    exit 0
+}
+
+fsck_feed() {
+    return 0
+}
+
+fsck_limit() {
+    say "e2fsck /dev/$1 still running after 120 s, killed"
+    kill -9 "$2"
+}
+
+zeros() {
+    [ "$(dd if="$1" bs=65536 count=16 2> /dev/null | wc -c)" = 1048576 ] &&
+        [ -z "$(dd if="$1" bs=65536 count=16 2> /dev/null | tr -d '\0' | head -c 1)" ]
+}
+
+uuid() {
+    dd if="$1" bs=1 skip=1128 count=16 2> /dev/null | od -An -tx1 | tr -d ' \n'
+}
+
+unformed() {
+    local l k=$r/data/.funeos-data e=
+    [ ! -L "$k" ] && [ -d "$r/data/lost+found" ] && [ ! -L "$r/data/lost+found" ] || return 1
+    if [ -e "$k" ]; then
+        [ -f "$k" ] && [ ! -s "$k" ] || return 1
+        e=".funeos-data
+"
+    fi
+    l=$(ls -1A "$r/data/lost+found") && [ -z "$l" ] || return 1
+    l=$(ls -1A "$r/data") || return 1
+    [ "$l" = "${e}lost+found" ] && return 0
+    [ "$l" = "${e}funeos
+lost+found" ] && [ -d "$r/data/funeos" ] && [ ! -L "$r/data/funeos" ] || return 1
+    l=$(ls -1A "$r/data/funeos") && [ -z "$l" ]
+}
+
+format() {
+    local p=$1 u=$3 f i=0 rc a b st x
+    [ -n "$u" ] || miss "no data uuid in /etc/funeos/datauuid, /dev/block/$p not formatted"
+    say "/dev/block/$p $2, format"
+    MKE2FS_CONFIG=$r/etc/mke2fs.conf "$r/sbin/mke2fs" -q -F -t ext4 -b 4096 -m 0 -U "$u" \
+        -E lazy_itable_init=0,lazy_journal_init=0,nodiscard "$r/dev/block/$p" < /dev/null > /dev/null 2>&1 &
+    f=$!
+    while kill -0 $f 2> /dev/null && [ $i -lt $((mkfs_s / 2)) ]; do
+        sleep 2
+        i=$((i + 1))
+    done
+    if kill -0 $f 2> /dev/null; then
+        say "mke2fs /dev/block/$p still running after $mkfs_s s, killed"
+        kill -9 $f
+        i=0
+        while read -r a b st x 2> /dev/null < "$r/proc/$f/stat" && [ "$st" != Z ]; do
+            if [ $i -ge 50 ]; then
+                miss "mke2fs /dev/block/$p still in state $st 10 s after its kill, not waited for"
+            fi
+            sleep 0.2
+            i=$((i + 1))
+        done
+    fi
+    wait $f
+    rc=$?
+    [ $rc = 0 ] || miss "mke2fs /dev/block/$p exit $rc"
+    fsck "block/$p" 120 || miss "/dev/block/$p not checked after the format"
+    bounded_run 30 say /dev/null : "$r/bin/mount" -t ext4 -o rw,noatime,nodev,nosuid "$r/dev/block/$p" "$r/data" ||
+        miss "/dev/block/$p not mounted after the format"
+    mkdir -m 700 "$r/data/funeos" && bounded_run 10 say /dev/null : "$r/bin/sync" &&
+        (umask 022 && echo r4 > "$r/data/.funeos-data") && bounded_run 10 say /dev/null : "$r/bin/sync" ||
+        miss "/dev/block/$p data mark not written after the format"
+    say "/dev/block/$p formatted, uuid $u"
+}
+
+data() {
+    local p m= w= c=0
+    set -- $(parts "$(emmc)" userdata)
+    [ $# = 1 ] || miss "$# userdata partitions"
+    p=$1
+    read -r w 2> /dev/null < "$r/etc/funeos/datauuid"
+    if zeros "$r/dev/block/$p"; then
+        format "$p" "first 1 MiB zero" "$w"
+    else
+        ext4 "$r/dev/block/$p" || miss "/dev/block/$p is not ext4"
+        [ -n "$w" ] && [ "$(uuid "$r/dev/block/$p")" = "$(echo "$w" | tr -d -)" ] || w=
+        "$r/usr/bin/funeos-early" setro "$r/dev/block/$p" || miss "/dev/block/$p not set read only"
+        bounded_run 30 say /dev/null : "$r/bin/mount" -t ext4 -o ro,noload "$r/dev/block/$p" "$r/data" ||
+            miss "/dev/block/$p not mounted read only"
+        read -r m 2> /dev/null < "$r/data/.funeos-data"
+        [ "$m" != r4 ] && [ -n "$w" ] && unformed && c=1
+        "$r/bin/umount" "$r/data" || miss "/dev/block/$p not unmounted after the mark read"
+        "$r/usr/bin/funeos-early" setrw "$r/dev/block/$p" || miss "/dev/block/$p not set read write"
+        if [ $c = 1 ]; then
+            format "$p" "a cut format" "$w"
+        else
+            [ "$m" = r4 ] || miss "/dev/block/$p data mark ${m:-not found}"
+            fsck "block/$p" 120 || miss "/dev/block/$p not checked"
+            bounded_run 30 say /dev/null : "$r/bin/mount" -t ext4 -o rw,noatime,nodev,nosuid "$r/dev/block/$p" "$r/data" ||
+                miss "/dev/block/$p not mounted"
+        fi
+    fi
+    say "data /dev/block/$p"
+    journal
+}
+
+ro() {
+    set -- "$1" "$2" "$3" "$4" $(parts "$(emmc)" "$1")
+    if [ $# != 5 ]; then
+        say "$(($# - 4)) $1 partitions, nothing on $4"
+        return 1
+    fi
+    "$r/usr/bin/funeos-early" setro "$r/dev/block/$5" || {
+        say "/dev/block/$5 not set read only, nothing on $4"
+        return 1
+    }
+    bounded_run 30 say /dev/null : "$r/bin/mount" -t "$2" -o "$3" "$r/dev/block/$5" "$r$4" || {
+        say "$1 /dev/block/$5 not mounted on $4"
+        return 1
+    }
+    say "$1 /dev/block/$5 on $4 read only"
+    return 0
+}
+
+rfs() {
+    local p d=$r/data/vendor
+    mkdir -p "$d" && "$r/bin/mount" -t tmpfs -o mode=771,nodev,nosuid,noexec tmpfs "$d" || {
+        say "no tmpfs on /data/vendor"
+        return 1
+    }
+    for p in mpss adsp; do
+        mkdir -p "$d/rfsrw/$p/readwrite" "$d/rfsrw/$p/shared" "$d/rfsrw/$p/hlos"
+    done
+    mkdir -p "$d/tombstones/rfs/modem" "$d/tombstones/rfs/lpass"
+    say "rfs dirs on a tmpfs /data/vendor"
+    return 0
+}
+
+pstore() {
+    local s=$r/tmp/funeos-pstore-state
+    {
+        echo "kind none"
+        echo "record none"
+        echo "pstore none"
+    } > "$s.tmp" && mv -f "$s.tmp" "$s"
+    say "pstore none, the kernel has no pstore"
+}
+
+start() {
+    mkdir -m 755 "$r/tmp/funeos" 2> /dev/null
+    bounded_run 10 say /dev/null : "$r/sbin/hwclock" -s -u
+    if ro modem_a vfat ro,nodev,nosuid,noexec /vendor/firmware_mnt; then
+        echo /vendor/firmware_mnt/image > "$r/sys/module/firmware_class/parameters/path" || say "firmware path not set"
+    fi
+    ro bluetooth_a vfat ro,nodev,nosuid,noexec /vendor/bt_firmware
+    ro persist ext4 ro,noload,nodev,nosuid,noexec /mnt/vendor/persist
+    data
+    pstore
+    rfs
+}
+
+case "$1" in
+    start) start 2> /dev/null ;;
+esac
+
+exit 0

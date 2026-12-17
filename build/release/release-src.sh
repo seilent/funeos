@@ -6,6 +6,7 @@ shopt -s nullglob
 repo=$(cd "$(dirname "$0")/../.." && pwd)
 cache=${FUNEOS_CACHE:-$HOME/.cache/funeos}
 export FUNEOS_KERNEL_OUT=${FUNEOS_KERNEL_OUT:-$repo-kernel-out}
+export FUNEOS_R4_DEVROOT=0 FUNEOS_A30_DEVROOT=0
 die() {
     echo "release-src: $*" >&2
     exit 1

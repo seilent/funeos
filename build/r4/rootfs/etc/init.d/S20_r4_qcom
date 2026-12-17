@@ -1,0 +1,102 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+tag=funeos-s20
+out=/dev/null
+pids=
+
+. "$r/usr/libexec/funeos-stage.sh"
+. "$r/usr/libexec/funeos-bounded.sh"
+
+[ -e "$r/data/funeos/dev/log" ] && out=$r/tmp/funeos/s20.log
+
+run() {
+    setsid "$@" < /dev/null >> "$out" 2>&1 &
+    pids="$pids ${1##*/}:$!"
+}
+
+wait_for() {
+    local limit=$(($1 * 10)) i=0
+    shift
+    while ! "$@"; do
+        i=$((i + 1))
+        [ $i -ge $limit ] && return 1
+        sleep 0.1
+    done
+    return 0
+}
+
+polling() {
+    local w=
+    read -r w 2> /dev/null < "$r/proc/$1/wchan"
+    case $w in
+        *poll*) return 0 ;;
+    esac
+    return 1
+}
+
+asleep() {
+    local a b st x
+    read -r a b st x 2> /dev/null < "$r/proc/$1/stat" && [ "$st" = S ]
+}
+
+ready() {
+    local t=$1 x
+    shift
+    for x in "$@"; do
+        wait_for 5 "$t" "${x#*:}" || say "${x%:*} ${x#*:} not $t after 5 s"
+    done
+}
+
+base() {
+    local n
+    "$r/bin/mount" -t selinuxfs selinuxfs "$r/sys/fs/selinux" || say "selinuxfs not mounted"
+    "$r/bin/mount" -o bind "$r/etc/funeos/selinux-deny0" "$r/sys/fs/selinux/deny_unknown" || say "deny_unknown not bound"
+    mkdir -p "$r/dev/binderfs" "$r/dev/socket"
+    "$r/bin/mount" -t binder binder "$r/dev/binderfs" || {
+        say "binderfs not mounted, no qualcomm daemons"
+        return 1
+    }
+    for n in binder hwbinder vndbinder; do
+        ln -s "binderfs/$n" "$r/dev/$n" || say "dev/$n not linked"
+    done
+    return 0
+}
+
+qcom() {
+    local x m
+    base || return 0
+    run "$r/system/bin/logd"
+    wait_for 5 [ -S "$r/dev/socket/logdw" ] || say "no dev/socket/logdw after 5 s"
+    m=$pids
+    run "$r/system/bin/servicemanager"
+    run "$r/system/bin/hwservicemanager"
+    run "$r/system/bin/servicemanager" /dev/vndbinder
+    ready polling ${pids#"$m"}
+    m=$pids
+    run "$r/vendor/bin/qrtr-ns" -f
+    ready polling ${pids#"$m"}
+    bounded_run 10 say "$out" : "$r/vendor/bin/irsc_util" "$r/vendor/etc/sec_config" || say "irsc_util failed"
+    m=$pids
+    run "$r/vendor/bin/pd-mapper"
+    run "$r/vendor/bin/pm-service"
+    run "$r/vendor/bin/rmt_storage"
+    run "$r/vendor/bin/tftp_server"
+    ready asleep ${pids#"$m"}
+    for x in $pids; do
+        kill -0 "${x#*:}" 2> /dev/null || say "${x%:*} exited"
+    done
+    if bounded_run 30 say "$out" : "$r/sbin/insmod" "$r/lib/modules/$(uname -r)/qca_cld3_wlan.ko"; then
+        say "daemons up, qca_cld3_wlan.ko in"
+    else
+        say "qca_cld3_wlan.ko not inserted"
+    fi
+    return 0
+}
+
+case "$1" in
+    start) (setsid "$r/bin/sh" "$0" run < /dev/null > /dev/null 2>&1 &) ;;
+    run) qcom 2> /dev/null ;;
+esac
+
+exit 0

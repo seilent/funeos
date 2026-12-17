@@ -1264,7 +1264,8 @@ compile() {
         "$ob"/{gfx_bgal,gfx_bgalsyms-dx160,tools_glload_bgal,tools_glload,tools_gl,tools_glcommon}.cpp.o \
         "$ob/uncompr.o" "$ob"/zlib_*.o \
         -lpthread -lm
-    [[ $board == dx160 ]] && pool binary "$dir/funeos-early" "$cxx" "$@" "$ob/tools_early.cpp.o" "$ob/sys_partro.cpp.o"
+    [[ $board == dx160 || $board == r4 ]] && pool binary "$dir/funeos-early" "$cxx" "$@" "$ob/tools_early.cpp.o" \
+        "$ob/sys_partro.cpp.o"
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-gltest" "$cxx" "$@" \
         "$ob/tools_gltest.cpp.o" "$ob"/{gfx_glclient,gfx_glscene,lib_inflate,svc_spawn,lib_util,core_log}.cpp.o \
         "$ob"/zlib_*.o "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
@@ -1755,6 +1756,7 @@ build_dev() {
         [[ $board == pb ]] && "$bin/$tc_host-strip" "$d/funeos-ctl"
         [[ $devctl == 1 ]] && "$bin/$tc_host-strip" "$d/funeos-devctl"
         [[ $board == dx160 ]] && "$bin/$tc_host-strip" "$d/funeos-early" "$d/funeos-gl"
+        [[ $board == r4 ]] && "$bin/$tc_host-strip" "$d/funeos-early"
         [[ $board == a105 ]] && "$bin/$tc_host-strip" "$d/funeos-drmprobe" "$d/funeos-abrefill" "$d/funeos-kernbench" \
             "$d/funeos-gcprobe" "$d/funeos-gc2d" "$d/funeos-blitbench" "$d/funeos-gl" "$d/funeos-gltest" "$d/funeos-glerr"
         ((net)) && "$bin/$tc_host-strip" "$d/funeos-svcprobe" "$d/funeos-svcexe" "$d/funeos-svcdemo" \

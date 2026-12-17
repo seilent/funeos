@@ -2,6 +2,7 @@ recipe=${recipe:-$repo/build/$b/image.conf}
 [[ -f $recipe ]] || { echo "fw-$b: no $recipe" >&2; exit 2; }
 rdir=${recipe%/image.conf}
 work=${FUNEOS_WORK:-$repo/work}
+devroot=0
 
 conf() {
     awk -v k="$1" -v m="$1@$b" '$1 == k || $1 == m {w = $1; $1 = ""; if (w == m) {o = o substr($0, 2) "\n"; f = 1}
@@ -1605,6 +1606,8 @@ EOF
     ((rc != 0)) || die "the mtd0 write helper's marker in $lab: ${bad//$'\n'/ }"
     ((rc == 1)) || die "the mtd0 write helper's marker search failed"
     [[ $(cat "$t/rn/etc/funeos/board") == "$b" ]] || die "etc/funeos/board is not $b"
+    [[ ${devroot:-0} == 1 || (! -e $t/rn/etc/funeos/devroot && ! -L $t/rn/etc/funeos/devroot) ]] ||
+        die "etc/funeos/devroot in a build with no dev root"
     cmp -s "$t/rn/etc/funeos/formats" "$o/formats" || die "etc/funeos/formats differs from the player build"
     case $("$repo/build/lib/trait.sh" "$b" kPlayerKeepData) in
         0) [[ ! -e $t/rn/etc/funeos/keepdata ]] || die "etc/funeos/keepdata with kPlayerKeepData 0" ;;

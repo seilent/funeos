@@ -22,7 +22,7 @@ STAGE_ROOTS = [
     "usr/bin/md5sum", "usr/bin/find", "usr/bin/wc", "bin/dmesg", "usr/bin/nohup", "sbin/mkdosfs",
     "sbin/e2fsck", "sbin/mke2fs", "usr/bin/printf", "usr/bin/flock",
 ]
-STAGE_MARKERS = {"etc/funeos/norefill", "etc/funeos/touchfb", "usr/bin/funeos-early"}
+STAGE_MARKERS = {"etc/funeos/norefill", "etc/funeos/touchfb", "usr/bin/funeos-early", "etc/funeos/devroot"}
 A105_ROOTS = STAGE_ROOTS + [
     "etc/init.d/S10_a105_early", "etc/init.d/S93_a105_stockcopy", "bin/nice",
     "usr/bin/funeos-abrefill", "usr/bin/funeos-wdt", "usr/bin/umtprd", "sbin/mdev",
@@ -40,6 +40,10 @@ DX160_ROOTS = STAGE_ROOTS + ["etc/init.d/S10_dx160_early", "usr/bin/funeos-early
                              "usr/libexec/funeos-bt/bluealsad", "usr/bin/brcm_patchram_plus", "usr/bin/dbus-daemon"]
 DX160_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "vendor/", "mnt/", "run/")
 DX160_MARKERS = STAGE_MARKERS | {"usr/bin/funeos-abrefill", "usr/bin/funeos-wdt"}
+R4_ROOTS = [p for p in DX160_ROOTS if "funeos-bt" not in p and p not in (
+    "etc/init.d/S10_dx160_early", "usr/bin/umtprd", "usr/bin/brcm_patchram_plus", "usr/bin/dbus-daemon")] + [
+    "etc/init.d/S02_r4_dev", "etc/init.d/S10_r4_early", "etc/init.d/S20_r4_qcom", "sbin/mdev"]
+R4_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "mnt/", "run/", "vendor/firmware_mnt/", "vendor/bt_firmware/")
 A30_ROOTS = [p for p in STAGE_ROOTS if p not in ("sbin/usb_adb_enable.sh", "usr/bin/adbon")] + [
     "usr/libexec/funeos-adb", "usr/libexec/funeos-data", "sbin/tune2fs", "sbin/mdev", "sbin/insmod",
     "usr/libexec/funeos-bt/funeos-bt", "usr/libexec/funeos-bt/bluetoothd", "usr/libexec/funeos-bt/bluealsad",
@@ -91,6 +95,10 @@ OWN = {
 }
 OWN["a50"] = {**OWN["a30"], "header": "a30"}
 OWN["a40"] = OWN["a50"]
+OWN["r4"] = {**OWN["dx160"], "roots": R4_ROOTS, "runtime": R4_RUNTIME, "outside": R4_RUNTIME,
+             "dynamic": ("system/", "apex/", "vendor/"),
+             "links": {"system/bin/linker64": "/apex/com.android.runtime/bin/linker64"},
+             "dirs": ["dev", "proc", "sys", "tmp", "run", "data", "vendor", "system", "apex", "mnt/sd_0", "root"]}
 HELPERS = {
     "kRescue": ["usr/bin/funeos-rescue"], "kLateStage": ["usr/libexec/funeos-late"],
     "kHasWifi": ["usr/libexec/funeos-wifi/funeos-wifi", "usr/libexec/funeos-wifi/udhcpc.script"],

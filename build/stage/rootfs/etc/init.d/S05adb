@@ -102,7 +102,7 @@ on() {
 }
 
 start() {
-    if [ "$(cat "$r/etc/funeos/testkey")" = 1 ]; then
+    if [ "$(cat "$r/etc/funeos/testkey")" = 1 ] || [ -f "$r/etc/funeos/devroot" ]; then
         on
     else
         gadget

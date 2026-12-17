@@ -33,6 +33,7 @@ want=$(awk '$1 == "board" {$1 = ""; print substr($0, 2)}' "$f")
 [[ -z ${FUNEOS_MTP_OUT:-} ]] || die "FUNEOS_MTP_OUT '$FUNEOS_MTP_OUT' is for dev images only"
 [[ -z ${FUNEOS_BUSYBOX_STOCK:-} ]] || die "FUNEOS_BUSYBOX_STOCK '$FUNEOS_BUSYBOX_STOCK' is for dev images only"
 [[ ${FUNEOS_A30_DEVROOT:-0} == 0 ]] || die "FUNEOS_A30_DEVROOT '$FUNEOS_A30_DEVROOT' builds a dev root image, not a release"
+[[ ${FUNEOS_R4_DEVROOT:-0} == 0 ]] || die "FUNEOS_R4_DEVROOT '$FUNEOS_R4_DEVROOT' builds a dev root image, not a release"
 [[ -z ${FUNEOS_SIG_TESTKEY:-} ]] || die "FUNEOS_SIG_TESTKEY '$FUNEOS_SIG_TESTKEY' is for test builds only"
 [[ ${FUNEOS_DEVCTL:-0} == 0 ]] || die "FUNEOS_DEVCTL '$FUNEOS_DEVCTL' builds the dev control, not a release"
 unset FUNEOS_PLAYER_OUT

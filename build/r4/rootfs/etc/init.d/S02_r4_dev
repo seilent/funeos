@@ -1,0 +1,31 @@
+#!/bin/sh
+
+r=${FUNEOS_ROOT:-}
+tag=funeos-s02
+
+. "$r/usr/libexec/funeos-stage.sh"
+
+start() {
+    local e u n d
+    echo /sbin/mdev > "$r/proc/sys/kernel/hotplug" || say "hotplug not set to mdev"
+    "$r/sbin/mdev" -s || say "mdev -s exit $?"
+    if ! e=$(emmc); then
+        say "no single eMMC, no by-name links"
+        return 0
+    fi
+    mkdir -p "$r/dev/block/bootdevice/by-name"
+    for u in "$r"/sys/class/block/"$e"p*/uevent; do
+        n=$(sed -n 's/^PARTNAME=//p' "$u")
+        d=$(sed -n 's/^DEVNAME=//p' "$u")
+        [ -n "$n" ] && [ -b "$r/dev/block/$d" ] || continue
+        ln -s "../../$d" "$r/dev/block/bootdevice/by-name/$n" || say "by-name/$n not linked"
+    done
+    say "mdev up, $(ls "$r/dev/block/bootdevice/by-name" | wc -l) by-name links on $e"
+    return 0
+}
+
+case "$1" in
+    start) start 2> /dev/null ;;
+esac
+
+exit 0

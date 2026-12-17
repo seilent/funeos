@@ -255,10 +255,10 @@ const char* const kA30NotStartedEarlier = "The player did not start its earlier 
                                           "until the WALKMAN logo appears, then {0}.";
 const char* const kA30StartedFuneos = "funeOS started on the player.";
 const char* const kA30StartedVersion = "funeOS {0} started on the player.";
-const char* const kA30StartedSony = "Sony's firmware started on the player. The backup it came from is in {0}. Keep a "
-                                    "second copy of that folder.";
-const char* const kA30StartedEarlier = "The player's earlier firmware started. The backup it came from is in {0}. "
-                                       "Keep a second copy of that folder.";
+const char* const kA30StartedSony =
+    "Sony's firmware started on the player. The backup it came from is in {0}.";
+const char* const kA30StartedEarlier =
+    "The player's earlier firmware started. The backup it came from is in {0}.";
 const char* const kA30NoEnd =
     "The player's download mode did not end. First unplug it and hold Power until the WALKMAN logo appears.";
 const char* const kA30NoEndCut = "The player's download mode did not end. Unplug it and leave it off.";
@@ -368,10 +368,9 @@ const char* const kA30Updated =
 const char* const kA30PutOn =
     "funeOS {0} is installed. The player is turning off. To start it, hold Power until the WALKMAN logo appears.";
 const char* const kA30Restored = "Sony's firmware is back on the player. The player is turning off. To start it, hold "
-                                 "Power until the WALKMAN logo appears. The backup it came from is in {0}. Keep a "
-                                 "second copy of that folder.";
-const char* const kA30RestoredEarlier = "The player's earlier firmware is back. The backup it came from is in {0}. "
-                                        "Keep a second copy of that folder.";
+                                 "Power until the WALKMAN logo appears. The backup it came from is in {0}.";
+const char* const kA30RestoredEarlier =
+    "The player's earlier firmware is back. The backup it came from is in {0}.";
 const char* const kA30Table = kA40Ships ? "The NW-A30, NW-A40 and NW-A50 data did not read ({0})."
                                          : "The NW-A30 and NW-A50 data did not read ({0}).";
 const char* const kA30StateFuneos = "funeOS is on the player.";
@@ -465,8 +464,8 @@ const char* const kDX160NoLogoBack = "iBasso's startup logo could not be put bac
                                      "logo it has now.";
 const char* const kDX160AndroidStarts =
     "Android is starting on the player. Android's first start after a restore takes a few minutes.";
-const char* const kDX160Restored = "iBasso's firmware is back on the player. The backup it came from is in {0}. Keep a "
-                                   "second copy of that folder.";
+const char* const kDX160Restored =
+    "iBasso's firmware is back on the player. The backup it came from is in {0}.";
 const char* const kDX160RestoreNotStarted = "Android did not start on the player. {0}, and keep the report.";
 const char* const kDX160MiscKept = "One part of the backup holds a command to start Android's recovery, so that part "
                                    "was left out. If the player starts in Android's recovery, choose Reboot system "

@@ -359,6 +359,14 @@ bool drm_prepare(DrmOut& o)
 
 bool drm_commit(const DrmOut& o)
 {
+    if constexpr (fd::board::kDrmDisableFirst) {
+        drm_mode_crtc off{};
+        off.crtc_id = o.crtc;
+        if (ioctl(o.fd, DRM_IOCTL_MODE_SETCRTC, &off)) {
+            perror("fbmsg: drm crtc disable");
+            return false;
+        }
+    }
     if (o.dpms) {
         drm_mode_obj_set_property s{};
         s.value = DRM_MODE_DPMS_ON;

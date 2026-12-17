@@ -243,7 +243,7 @@ std::string player_log_text(const ReportIn& in, const std::string& text)
     Scrub s = scrub_of(in, "");
     std::string out;
     for (const std::string& l : lines_of(text))
-        put(out, {logmask(scrubbed(l, s)), "\n"});
+        put(out, {scrubbed(logmask(l), s), "\n"});
     return out;
 }
 

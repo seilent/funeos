@@ -236,10 +236,35 @@ void SettingsPage::set_prefs(const Prefs& p, int64_t now)
     Prefs q = p;
     if (q.usb_mode == UsbMode::Audio)
         q.usb_mode = prefs_.usb_mode;
+    base_ = q;
     if (q == prefs_)
         return;
     prefs_ = q;
     build(now);
+}
+
+Prefs SettingsPage::merge(const Prefs& to)
+{
+    if (prefs_ == base_)
+        return to;
+    std::map<std::string, std::string> was = ini_map(prefs_text(base_)), is = ini_map(prefs_text(prefs_));
+    auto moved = [&](const std::string& k) {
+        auto a = was.find(k), b = is.find(k);
+        return (a == was.end()) != (b == is.end()) || (a != was.end() && a->second != b->second);
+    };
+    std::string text;
+    auto take = [&](const std::string& lines, bool mine) {
+        for (size_t at = 0, nl = 0; at < lines.size(); at = nl + 1) {
+            nl = std::min(lines.find('\n', at), lines.size());
+            std::string line = lines.substr(at, nl - at);
+            if (moved(line.substr(0, line.find('='))) == mine)
+                text += line + "\n";
+        }
+    };
+    take(prefs_text(to), false);
+    take(prefs_text(prefs_), true);
+    base_ = prefs_;
+    return parse_prefs(text);
 }
 
 bool SettingsPage::editable(const SRow& r) const

@@ -17749,7 +17749,7 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         pop_page(now);
         return;
     case SettingsPage::Act::Changed:
-        apply_prefs(settings_.prefs(), now);
+        apply_prefs(settings_.merge(prefs()), now);
         return;
     case SettingsPage::Act::Rescan:
         open_rescan(now);
@@ -17939,8 +17939,9 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
 
 void App::settings_apply(int64_t now)
 {
-    if (settings_.prefs() != prefs())
-        apply_prefs(settings_.prefs(), now);
+    Prefs p = settings_.merge(prefs());
+    if (p != prefs())
+        apply_prefs(p, now);
 }
 
 void App::open_through_sheet(int64_t now)

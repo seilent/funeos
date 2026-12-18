@@ -334,6 +334,7 @@ public:
     void to_top(int64_t now);
     void land();
     const Prefs& prefs() const { return prefs_; }
+    Prefs merge(const Prefs& to);
     const Prefs& original() const { return original_; }
     UsbMode usb_draft() const { return usb_draft_; }
     bool debug_draft() const { return debug_draft_; }
@@ -539,7 +540,7 @@ private:
     Spot spots_[(int)Pivot::Count];
     pos64 from_off_ = 0;
     std::vector<fx> from_tops_, from_heights_, in_tops_, in_heights_;
-    Prefs prefs_, original_;
+    Prefs prefs_, original_, base_;
     SettingsInfo info_;
     uint32_t info_rev_ = 0, layouts_ = 0;
     std::vector<SRow> all_, rows_;

@@ -241,8 +241,7 @@ void App::link_cancel(int64_t now)
     row_return_ = {};
     if (settings_.cancel(now)) {
         any = true;
-        if (settings_.prefs() != prefs())
-            apply_prefs(settings_.prefs(), now);
+        settings_apply(now);
     }
     bool eq = eq_.cancel(now);
     eq = bt_page_.eq_pane().cancel(now) || eq;

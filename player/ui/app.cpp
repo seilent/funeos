@@ -4263,6 +4263,7 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsStrip0] = {3, gl::kScreenSlotH};
     s[kClsStrip1] = {3, gl::kScreenSlotH};
     s[kClsRowTail] = {gl::kScreenSlotW, gl::kTailRows + 2};
+    s[kClsMvSubs] = {kPortraitW * 3 / 2 + 2, kSubLines * (item_layer_h(role::homeSubtitle) + 2) + 2};
     for (int k = 0; k < 4; k++)
         s[(size_t)kClsHudStatic + k] = {hud_layout(k >= 2).atlas[k & 1].w, hud_layout(k >= 2).atlas[k & 1].h};
     int art = std_px(tok::npArt) + 2;
@@ -4451,6 +4452,7 @@ void App::shot_gpu_attach(Presenter* p, const int* counts, GpuClassMask evict)
 {
     gpu_p_ = p;
     backend_.attach(*p, twins_, gpu_classes(up_probe_on_, counts, fold_on_), evict, up_probe_on_);
+    subs_warm_on_ = false;
     home_warm_.clear();
     read_warm_.clear();
     hud_atlas_say();
@@ -4925,8 +4927,14 @@ bool App::play_open_start(int64_t now, bool knob)
         play_src_ += std::string("-") + play_via_;
     np_up_us_ = fa::Engine::clock_ns(CLOCK_MONOTONIC) / 1000;
     open_now_playing(now, knob);
-    if (phase_ == Phase::NpEnter)
+    if (phase_ == Phase::NpEnter || np_cold_pend_)
         return true;
+    play_open_drop(now);
+    return false;
+}
+
+void App::play_open_drop(int64_t now)
+{
     np_pend_ = false;
     play_unhold();
     play_request();
@@ -4934,7 +4942,41 @@ bool App::play_open_start(int64_t now, bool knob)
         std::exchange(np_commit_, nullptr)(now);
     if (player_)
         player_->release_art(true);
+}
+
+bool App::np_cold_wait_ok() const { return !off_ && !pan_drag_ && !move_.live(); }
+
+bool App::np_cold_hold(int64_t now, bool knob)
+{
+    bool cold = phase_ == Phase::Home && !qp_front_ && np_cold_wait_ok() && home_sub_strip(now) &&
+                backend_.gpu_on() && !backend_.layer_whole(kMvSubs, subs_gen_);
+    if (cold && np_cold_at_ < 0)
+        np_cold_at_ = now;
+    if (cold && !np_cold_go_) {
+        np_cold_pend_ = true;
+        np_cold_knob_ = np_cold_knob_ || knob;
+        return true;
+    }
+    if (np_cold_at_ >= 0)
+        log_info("funeos: np open waited %lld ms for the subtitle strip\n", (long long)(now - np_cold_at_));
+    np_cold_at_ = -1;
+    if (std::exchange(np_cold_pend_, false))
+        held_due_ = true;
     return false;
+}
+
+void App::np_cold_open(int64_t now)
+{
+    bool knob = std::exchange(np_cold_knob_, false);
+    np_cold_pend_ = false;
+    open_now_playing(now, knob);
+    np_cold_go_ = false;
+    if (np_cold_pend_)
+        return;
+    np_cold_at_ = -1;
+    held_due_ = true;
+    if (np_pend_ && phase_ != Phase::NpEnter)
+        play_open_drop(now);
 }
 
 bool App::play_gate(PlayReq& req, std::function<void(bool, int64_t)>& then, int64_t now, bool* local)
@@ -8227,13 +8269,21 @@ void App::style_switch(int64_t now)
             backend_.warm_layers(WarmBy::PageDrag, fd::Warm::Press, &rest_src_, nullptr, 0);
             backend_.warm_layers(WarmBy::NpUnder, fd::Warm::Rest, &move_src_, nullptr, 0);
             backend_.warm_layers(WarmBy::NpAhead, fd::Warm::Ahead, &move_src_, nullptr, 0);
+            backend_.warm_layers(WarmBy::HomeSubs, fd::Warm::Rest, &move_src_, nullptr, 0);
             backend_.warm_layers(WarmBy::QpPages, fd::Warm::Rest, &home_src_, nullptr, 0);
             backend_.warm_layers(WarmBy::OvPage, fd::Warm::Rest, &over_src_, nullptr, 0);
             backend_.warm_layers(WarmBy::Fan, fd::Warm::Rest, &over_src_, nullptr, 0);
             press_warm(nullptr, 0);
             home_warm_.clear();
             qp_warm_on_ = rest_warm_on_ = rest_switch_on_ = rest_arrive_ = rest_warm_under_ = list_drag_on_ = false;
-            np_under_on_ = np_ahead_on_ = kbd_warmed_ = false;
+            np_under_on_ = np_ahead_on_ = kbd_warmed_ = subs_warm_on_ = false;
+            if (np_cold_pend_) {
+                np_cold_pend_ = np_cold_knob_ = np_cold_go_ = false;
+                np_cold_at_ = -1;
+                held_due_ = true;
+                if (np_pend_)
+                    play_open_drop(now);
+            }
             backend_.warm(fd::Warm::Rest, nullptr, 0);
             backend_.warm(fd::Warm::Press, nullptr, 0);
             std::vector<PageId> carry;
@@ -8552,6 +8602,7 @@ void App::turn_land(int64_t now)
         exit_stack();
     move_drop_held();
     move_stop();
+    mv_.subs_on = false;
     if (np_moving()) {
         np_pose_take();
         np_end();
@@ -8569,6 +8620,7 @@ void App::turn_land(int64_t now)
 
 void App::np_end()
 {
+    mv_.subs_on = false;
     Rect held = np_.art_rect();
     bool drop_owed = np_.unhold_drop();
     np_cuts_restore();
@@ -26314,6 +26366,17 @@ bool App::hold_event(const Event& e, int64_t now)
         }
         return true;
     }
+    if (np_cold_pend_ && player_key(e)) {
+        np_cold_go_ = true;
+        np_cold_open(now);
+    }
+    if (np_cold_pend_ && !player_key(e) && !continuation(e)) {
+        if (press_end(e.kind) && !held_start(e))
+            end_arrives(e, now);
+        else
+            held_.push_back({e});
+        return true;
+    }
     if (e.kind == Ev::TouchDown && pan_drag_)
         pan_end(false, now);
     bool touch = e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp;
@@ -26573,7 +26636,7 @@ void App::drain(int64_t now)
 
 void App::replay(int64_t now)
 {
-    if (np_wait_ || backend_.scheme_holding())
+    if (np_wait_ || np_cold_pend_ || backend_.scheme_holding())
         return;
     if (over_motion())
         overlay_land(now);
@@ -26592,7 +26655,7 @@ void App::replay(int64_t now)
     bool raw = false, drop = false;
     size_t i = 0;
     for (; i < q.size(); i++) {
-        if (pan_finishing_ || np_wait_ || pan_wait_.on || style_waits(now)) {
+        if (pan_finishing_ || np_wait_ || np_cold_pend_ || pan_wait_.on || style_waits(now)) {
             if (np_wait_ && held_.empty())
                 np_cut();
             held_.insert(held_.end(), q.begin() + i, q.end());
@@ -28262,6 +28325,8 @@ void App::style_mark(int key, uint32_t shows)
 void App::fonts_ready()
 {
     art_ready(true);
+    if (subs_owed_)
+        subs_key_ = 0;
     for (InkBox& b : ink_boxes_)
         if (!b.whole)
             b = {};
@@ -28726,6 +28791,17 @@ void App::tick_at(int64_t now)
         page_rest(now);
         nav_warm(now);
         np_under_warm();
+        home_subs_rest();
+        if (np_cold_pend_ && (phase_ != Phase::Home || over_ != Over::None)) {
+            np_cold_pend_ = np_cold_knob_ = false;
+            np_cold_at_ = -1;
+            held_due_ = true;
+            if (np_pend_)
+                play_open_drop(now);
+        } else if (np_cold_pend_ && (!np_cold_wait_ok() || qp_front_ || !backend_.gpu_on() || !home_sub_strip(now) ||
+                                     backend_.layer_whole(kMvSubs, subs_gen_))) {
+            np_cold_open(now);
+        }
         qp_page_tick();
         if (rest_draws(now) && rest_change(top(), now)) {
             rest_bump(rest_take(top(), now));
@@ -28802,7 +28878,7 @@ void App::tick_at(int64_t now)
         rt.np_touch = phase_ == Phase::Np && (touch_held() || np_.interacting(now));
         rt.down = down_tick_;
         rt.input = input_waiting_ && input_waiting_();
-        rt.held = held;
+        rt.held = held || np_cold_pend_;
         rt.direct = frame_direct_;
         if (!style_on()) {
             tick_lag_ = lag;
@@ -30786,6 +30862,8 @@ void App::open_now_playing(int64_t now, bool knob)
         return;
     if (shown(PageId::UsbDac) && guard_pass_ != PageId::UsbDac)
         return;
+    if (np_cold_hold(now, knob))
+        return;
     PressCut cut = np_press_cut(now);
     int64_t at = leave_on_screen() && leave_.shown_at >= 0 ? leave_.shown_at : now;
     bool leave = leave_here(), hit = leave && leave_take();
@@ -30987,6 +31065,7 @@ void App::open_now_playing(int64_t now, bool knob)
 void App::np_home_layer(int64_t now, LayerBuf& dst, Rect band)
 {
     Scope scope(Fit::Std, "home");
+    bool bare = !qp_front_ && home_sub_strip(now);
     fonts_.begin_frame(-1);
     if (&dst == &layer_[0])
         layer0_gen_++;
@@ -31007,6 +31086,11 @@ void App::np_home_layer(int64_t now, LayerBuf& dst, Rect band)
     } else {
         std::vector<Rec> recs;
         home_recs(now, recs);
+        std::vector<size_t> lines;
+        if (bare)
+            home_sub_lines(recs, lines);
+        for (size_t i : lines)
+            recs[i].v = 0;
         render_home(c, now, recs, true, 0, -1, alpha256(peek_alpha(now)), true, -1, {}, act_press_at(home_press_, now));
     }
     fonts_.begin_frame(kGlyphCap);
@@ -35277,8 +35361,8 @@ constexpr uint16_t kMvLeave = 32, kMvArrive = 33, kMvTile = 34, kMvStrip = 35, k
 constexpr uint16_t kMvHeadRow = 38, kMvRowWord = 54;
 
 static_assert(layer_in(LayerBlock::Move, kMvLeave) && layer_in(LayerBlock::Move, kMvHeadRow) &&
-                  layer_in(LayerBlock::Move, kMvFade + 3) && layer_in(LayerBlock::Move, kMvUnder) &&
-                  layer_in(LayerBlock::Move, kMvRowWord + 1),
+                  layer_in(LayerBlock::Move, kMvSubs) && layer_in(LayerBlock::Move, kMvFade + 3) &&
+                  layer_in(LayerBlock::Move, kMvUnder) && layer_in(LayerBlock::Move, kMvRowWord + 1),
               "the move layer ids sit in the Move block");
 static_assert(kNpStrips <= layer_ids(LayerBlock::NpStrip).count, "the now playing strip ids fit their block");
 static_assert(op_ids(OpFamily::MoveHome).count == 5 + layer_ids(LayerBlock::HomeItems).count,
@@ -35408,6 +35492,17 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         r.fmt = LayerFmt::Masked;
         r.oy = m.tail_y;
         r.gen = app->tail_gen_;
+        return true;
+    }
+    if (id == kMvSubs) {
+        Layer& t = app->subs_;
+        if (t.buf.pix.empty())
+            return false;
+        r.s = t.surface();
+        r.mask = t.mask.data();
+        r.key = tok::key_layer;
+        r.fmt = LayerFmt::Masked;
+        r.gen = app->subs_gen_;
         return true;
     }
     if (id == kMvPivRow) {
@@ -41134,6 +41229,99 @@ void App::turn_sub_bands(int64_t at)
 #endif
 }
 
+void App::home_sub_lines(const std::vector<Rec>& recs, std::vector<size_t>& out)
+{
+    out.clear();
+    for (size_t i = 0; i < recs.size() && i < items_.size() && out.size() < (size_t)kSubLines; i++)
+        if (items_[i].sub_w64 > 0 && !home_sub_row(recs[i], items_[i]).empty())
+            out.push_back(i);
+}
+
+bool App::home_sub_strip(int64_t at)
+{
+    Scope scope(Fit::Std, "home");
+    std::vector<Rec> recs;
+    home_recs(at, recs);
+    std::vector<size_t> lines;
+    home_sub_lines(recs, lines);
+    TextStyle ss = role::homeSubtitle.style();
+    int x64 = to64(tok::homeTextX) + to64(tok::homeSubtitleX), asc = fonts_.ascent(ss.px);
+    int row = asc + fonts_.descent(ss.px);
+    int w = kPortraitW;
+    for (size_t i : lines)
+        w = std::max(w, (x64 + items_[i].sub_w64 + 63) / 64 + 2);
+    w = std::min(w, kPortraitW * 3 / 2);
+    int h = row * (int)lines.size();
+    sub_homes_.clear();
+    if (h <= 0) {
+        sub_srcs_.clear();
+        subs_key_ = 0;
+        return false;
+    }
+    uint64_t key = 1469598103934665603ull;
+    auto mix = [&](uint64_t v) { key = (key ^ v) * 1099511628211ull; };
+    for (int v : {(int)ss.weight, ss.px, ss.track64, (int)ss.tcase, w, row, x64})
+        mix((uint64_t)(int64_t)v);
+    for (size_t i : lines) {
+        int drop = item_sub_drop(items_[i]), base = recs[i].base + drop;
+        sub_homes_.push_back(Rect{0, base - asc, w, base - asc + row});
+        mix(i);
+        mix((uint64_t)(int64_t)drop);
+        mix((uint64_t)(int64_t)recs[i].v);
+        for (const char* ch = items_[i].sub; *ch; ch++)
+            mix((unsigned char)*ch);
+        mix(0x100);
+    }
+    if (key == subs_key_ && subs_.buf.w == w && subs_.buf.h == h)
+        return true;
+    if (subs_.buf.w != w || subs_.buf.h != h)
+        subs_ = Layer(w, h);
+    Canvas c(subs_);
+    c.set_keyed(true);
+    c.ground(Rect{0, 0, w, h}, tok::key_layer);
+    uint32_t epoch = fonts_.owed_epoch(), deferred = fonts_.deferrals();
+    int budget = fonts_.budget(), press = fonts_.press_budget();
+    fonts_.begin_frame(-1);
+    bool drawn = true;
+    for (size_t k = 0; k < lines.size(); k++) {
+        size_t i = lines[k];
+        Rect s{0, row * (int)k, w, row * (int)(k + 1)};
+        c.set_bound(s);
+        c.set_clip(s);
+        drawn = fonts_.draw(c, ss, items_[i].sub, x64, s.y0 + asc, kWhite, recs[i].v) && drawn;
+    }
+    fonts_.set_budget(budget, press);
+    subs_owed_ = !drawn || fonts_.owed_epoch() != epoch || fonts_.deferrals() != deferred;
+    sub_srcs_.clear();
+    for (size_t k = 0; k < lines.size(); k++) {
+        int y0 = row * (int)k;
+        Rect ink;
+        if (!fonts_.line_box(ss, items_[lines[k]].sub, x64, y0 + asc, ink)) {
+            subs_owed_ = true;
+            ink = Rect{0, y0, w, y0 + row};
+        }
+        int x0 = std::max(0, ink.x0), x1 = std::min(w, ink.x1);
+        sub_srcs_.push_back(!ink.empty() && x0 < x1 ? Rect{x0, y0, x1, y0 + row} : Rect{});
+    }
+    subs_key_ = key;
+    subs_gen_++;
+    return true;
+}
+
+void App::home_subs_rest()
+{
+    const uint16_t ids[] = {kMvSubs};
+    bool rest = phase_ == Phase::Home && !qp_front_ && !move_.live() && over_ == Over::None && !off_ && !po_ &&
+                !storage_ && !lock_shown_ && !boot_logo_shown();
+    if (rest && !np_cold_pend_ && animating(false))
+        return;
+    bool on = rest && home_sub_strip(now_);
+    if (on == subs_warm_on_)
+        return;
+    subs_warm_on_ = on;
+    backend_.warm_layers(WarmBy::HomeSubs, fd::Warm::Rest, &move_src_, ids, on ? 1 : 0);
+}
+
 void App::band_rows()
 {
     MoveCtx& m = mv_;
@@ -42601,6 +42789,7 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
             mask_alloc(layer_[0]);
     } else if (m.np_form == NpForm::Ring) {
         home_bands(Part::NpLeave);
+        m.subs_on = home_sub_strip(now_);
     }
     m.np_home_eye = t8 ? m.to_home : m.np_form == NpForm::Ring;
     m.np_heye = m.np_peye;
@@ -44105,6 +44294,8 @@ bool App::np_ops(Frame& f, int64_t at)
             o->part = part;
             if (layer == kMvUnder)
                 o->version = under_named();
+            else if (layer == kMvSubs)
+                o->version = subs_gen_;
         }
     };
     auto shift = [](fx x, fx y) { return Xform::at(fx_int(fx_round(x)), fx_int(fx_round(y))); };
@@ -44224,6 +44415,16 @@ bool App::np_ops(Frame& f, int64_t at)
             for (size_t i = 0; hx.front() && i < m.np_bands.size() && i < (size_t)kNpLeaveBands; i++)
                 quad(pane_id(false), (uint16_t)(kMoveNpLeave + i), m.np_bands[i], hx, v.at(Part::NpLeave, Prop::A, at),
                      true);
+            for (size_t i = 0; m.subs_on && i < sub_srcs_.size() && i < sub_homes_.size(); i++) {
+                int off = sub_homes_[i].y0 - sub_srcs_[i].y0;
+                Xform xf = hx;
+                xf.angle = v.at(Part::Sub, Prop::R, at);
+                xf.y += fx_int(off);
+                xf.eye -= off;
+                if (xf.front())
+                    quad(kMvSubs, (uint16_t)(kMoveLeaveBand + i), sub_srcs_[i], xf, v.at(Part::NpLeave, Prop::A, at),
+                         true);
+            }
             return;
         }
         Rect src = front ? m.np_pane_src : kScreen;

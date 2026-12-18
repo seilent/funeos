@@ -165,6 +165,8 @@ constexpr Key kT7HomeR[] = {{0, 0},           {17, F(-7.0)},   {33, F(-12.2)},  
                             {83, F(-26.0)},   {100, F(-30.7)}, {117, F(-35.5)}, {133, F(-40.3)}, {150, F(-45.1)},
                             {167, F(-49.9)},  {200, F(-59.4)}, {233, F(-63.8)}, {283, F(-75.6)}, {300, F(-79.5)},
                             {335, F(-85.93)}};
+constexpr Key kT7SubR[] = {{0, 0},         {50, 0},          {200, F(-45.5)}, {233, F(-48.0)},
+                           {283, F(-60.7)}, {300, F(-64.6)}, {335, F(-71.0)}};
 constexpr fx kT7HomeHinge = F(2.1);
 constexpr Key kT7HomePeekX[] = {{0, 0},          {17, F(7.8)},   {50, F(14.6)},  {83, F(21.8)},
                                 {117, F(30.4)},  {150, F(34.3)}, {183, F(38.9)}, {217, F(42.6)},
@@ -945,6 +947,7 @@ void PageMove::np_legs(MoveKind k, const MoveEnds& e)
     if (e.np_form == NpForm::Ring) {
         keys(Part::NpLeave, Prop::R, kT7HomeR, nkeys(kT7HomeR));
         set(Part::NpLeave, Prop::PX, fx_mul(kT7HomeHinge, e.px_u));
+        keys(Part::Sub, Prop::R, kT7SubR, nkeys(kT7SubR));
     } else {
         keys(Part::NpLeave, Prop::R, kT7PaneR, nkeys(kT7PaneR));
         px(kT7PaneX, nkeys(kT7PaneX), ks);

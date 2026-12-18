@@ -1136,7 +1136,9 @@ public:
                               kMoveArriveParts = kMoveLeaveParts + Chrome::kMaxLabels + 2,
                               kMoveHomeParts = op_ids(OpFamily::MoveHome).first;
     static constexpr int kNpLeaveBands = 9;
+    static constexpr int kSubLines = 8;
     static_assert(kMoveNpLeave + kNpLeaveBands <= op_ids(OpFamily::Np).end(), "the T7 leave bands fit the np op block");
+    static_assert(kSubLines <= op_ids(OpFamily::MoveLeaveBands).count, "the T7 subtitle lines fit their op block");
     static constexpr uint16_t kOverPage = op_ids(OpFamily::Overlay).first, kOverBand = kOverPage + 1,
                               kOverBandPage = kOverPage + 2, kOverGround = kOverPage + 3, kOverScrim = kOverPage + 4,
                               kOverPanel = kOverPage + 5, kOverToast = kOverPage + 7,
@@ -1770,6 +1772,7 @@ public:
         gpu_p_ = p;
         backend_.attach(*p, twins_, gpu_classes(up_probe_on_, kGpuClassCounts.data(), fold_on_),
                         gpu_class_bit(kClsScreen), up_probe_on_);
+        subs_warm_on_ = false;
         home_warm_.clear();
         read_warm_.clear();
         hud_atlas_say();
@@ -3456,6 +3459,9 @@ private:
     void turn_slice(int64_t at, bool all);
     void turn_home(int64_t at, Rect band);
     void turn_sub_bands(int64_t at);
+    void home_sub_lines(const std::vector<Rec>& recs, std::vector<size_t>& out);
+    bool home_sub_strip(int64_t at);
+    void home_subs_rest();
     void np_tick();
     void np_strips_render(bool status);
     void np_ring_render();
@@ -4318,6 +4324,10 @@ private:
     void play_open(PlayReq req, std::function<void(bool, int64_t)> then, int64_t now, bool knob);
     void play_open(std::function<bool(int64_t)> f, int64_t now, TrackView warm, bool knob);
     bool play_open_start(int64_t now, bool knob);
+    void play_open_drop(int64_t now);
+    bool np_cold_hold(int64_t now, bool knob);
+    bool np_cold_wait_ok() const;
+    void np_cold_open(int64_t now);
     void play_request();
     void play_hold(const TrackView& v);
     void play_flush(int64_t now);
@@ -5301,6 +5311,13 @@ private:
     };
     PressOpen press_;
     uint32_t layer0_gen_ = 0, content_gen_ = 0, tail_gen_ = 0, layer0_show_gen_ = 0, layer0_out_gen_ = 0;
+    uint32_t subs_gen_ = 0;
+    Layer subs_{0, 0};
+    std::vector<Rect> sub_homes_, sub_srcs_;
+    uint64_t subs_key_ = 0;
+    bool subs_owed_ = false, subs_warm_on_ = false;
+    bool np_cold_pend_ = false, np_cold_go_ = false, np_cold_knob_ = false;
+    int64_t np_cold_at_ = -1;
     uint32_t lend_gen_[3] = {}, lend_seen_[3] = {}, menu_lend_ = 0;
     bool layer0_out_ = false, menu_lent_ = false, rest_tick_ = false;
     int frames_page_ = -1;
@@ -5406,6 +5423,7 @@ private:
         uint32_t arrive_top_gen = 0;
         Rect leave_line, arrive_line;
         Layer tail{0, 0};
+        bool subs_on = false;
         uint32_t tail_ground = tok::key_layer;
         int tail_y = 0, bar_x = kPortraitW, leave_bar_x = kPortraitW;
         bool tail_on = false, tail_leave = false;

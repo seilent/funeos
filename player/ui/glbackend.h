@@ -76,6 +76,7 @@ enum GpuClass : int {
     kClsNpSnap,
     kClsNpStrip,
     kClsTileGlow,
+    kClsMvSubs,
     kGpuClasses
 };
 
@@ -283,6 +284,8 @@ constexpr GpuKeyDef gpu_key_def(int key)
         return {kClsNpTicks, 2, true, GpuKind::Painted, kTailNpTicks};
     case gl::NpBar:
         return {kClsNpStatus, 2, true, GpuKind::Painted, kTailNpStatus};
+    case gl::MvSubs:
+        return {kClsMvSubs, 1, true, GpuKind::Master, kMvSubs};
     }
     return {-1, 0, false};
 }
@@ -443,6 +446,7 @@ static_assert(gpu_master_key(kNpBd0 + kNpBds - 1) == gl::NpBd5 && gpu_master_key
                   gpu_master_key(kNpRest) == 0 && gl::NpBd5 - gl::NpBd0 + 1 == kNpBds &&
                   gl::NpArt2 - gl::NpArt0 + 1 == kNpArts,
               "the master keys name the now playing backdrop and art layers");
+static_assert(gpu_master_key(kMvSubs) == gl::MvSubs, "the subtitle strip's master key names its layer");
 static_assert(kGlFdBase + 2 + kGlFdPerImage * (3 + gpu_pool_bufs() + kGpuProbeBufs) <= (int)board::kGlNofile,
               "the helper's fds for the targets and the pool fit its NOFILE");
 static_assert(3 + kGpuWinLayers + kGpuWinDumps + gpu_pool_bufs() + kGpuProbeBufs + (int)kGlInFlight <=

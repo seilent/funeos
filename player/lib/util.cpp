@@ -520,6 +520,28 @@ std::string read_small(const std::string& path)
     return s;
 }
 
+namespace {
+
+bool owned(const struct stat& st, mode_t type)
+{
+    return (st.st_mode & S_IFMT) == type && st.st_uid == geteuid() && !(st.st_mode & 022);
+}
+
+}
+
+bool settings_trusted(const std::string& dir)
+{
+    struct stat st;
+    if (lstat(dir.c_str(), &st) != 0 || !owned(st, S_IFDIR))
+        return false;
+    int fd = ::open((dir + "/settings.ini").c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    bool ok = fstat(fd, &st) == 0 && owned(st, S_IFREG);
+    ::close(fd);
+    return ok;
+}
+
 int renameat_noreplace(int from_dir, const char* from, int to_dir, const char* to)
 {
     return plat::rename_noreplace(from_dir, from, to_dir, to) == 0 ? 0 : -1;

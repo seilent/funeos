@@ -60,7 +60,6 @@ constexpr int kWbFloor = 600;
 inline std::string wb_word(int step) { return step <= 0 ? "neutral" : std::to_string(step); }
 bool usb_debug_default();
 void set_usb_debug_marker(const std::string& path);
-bool settings_trusted(const std::string& dir);
 constexpr const char* kRetiredKeys[] = {"autoNowPlaying", "scrobbleCard", "size"};
 constexpr const char* kSyncKeys[] = {"volumeStep", "crossfeed", "tube", "stereoWidth", "replaygain", "crossfade",
                                      "playThrough", "resume", "accentHue", "accentOff", "clock", "batteryPercent",

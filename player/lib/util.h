@@ -88,6 +88,7 @@ inline ssize_t pwrite_at(int fd, const void* p, size_t n, off_t at) { return pla
 
 bool read_file(const std::string& path, std::vector<uint8_t>& out, size_t cap, int flags = 0);
 std::string read_small(const std::string& path);
+bool settings_trusted(const std::string& dir);
 std::string lock_pid(int dirfd, const std::string& path);
 std::string proc_root_cmdline(int dir, size_t cap);
 int renameat_noreplace(int from_dir, const char* from, int to_dir, const char* to);

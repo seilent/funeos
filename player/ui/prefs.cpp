@@ -4,10 +4,7 @@
 #include <atomic>
 #include <cctype>
 #include <cstdlib>
-#include <fcntl.h>
 #include <iterator>
-#include <sys/stat.h>
-#include <unistd.h>
 
 #include "../board/board.h"
 #include "../lib/chglog.h"
@@ -336,11 +333,6 @@ namespace {
 std::string g_marker = "/etc/funeos/testkey";
 std::atomic<int> g_marked{-1};
 
-bool owned(const struct stat& st, mode_t type)
-{
-    return (st.st_mode & S_IFMT) == type && st.st_uid == geteuid() && !(st.st_mode & 022);
-}
-
 }
 
 bool usb_debug_default()
@@ -362,19 +354,6 @@ void set_usb_debug_marker(const std::string& path)
 {
     g_marker = path;
     g_marked.store(-1);
-}
-
-bool settings_trusted(const std::string& dir)
-{
-    struct stat st;
-    if (lstat(dir.c_str(), &st) != 0 || !owned(st, S_IFDIR))
-        return false;
-    int fd = ::open((dir + "/settings.ini").c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-    if (fd < 0)
-        return false;
-    bool ok = fstat(fd, &st) == 0 && owned(st, S_IFREG);
-    ::close(fd);
-    return ok;
 }
 
 std::string prefs_text(const Prefs& p)

@@ -756,8 +756,9 @@ void Rescue::refresh()
     view_.start = data_.start;
     view_.player = !args_.player.empty() && view_.data && exists(env_.data + "/player");
     view_.image = regular(env_.card + "/" + board::kName + ".upt");
-    bool marker = first_one(path("/etc/funeos/testkey"));
-    view_.usb_on = usb_debug_value(read_small(env_.data + "/settings.ini"), marker) == "on";
+    bool marker = !board::kAdbAtStart && (!board::kAdbToggle || first_one(path("/etc/funeos/testkey")));
+    view_.usb_on =
+        usb_debug_value(settings_trusted(env_.data) ? read_small(env_.data + "/settings.ini") : "", marker) == "on";
     backups_ = view_.card ? list_backups(env_.card, board::kName) : std::vector<std::string>{};
     view_.backups = (int)backups_.size();
     std::string ini = view_.data ? rescueset_load(env_.data + "/settings.ini") : "";

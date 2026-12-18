@@ -119,14 +119,14 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `adbd` | libmincrypt | `android-4.2.2_r1` | BSD-3-Clause | https://android.googlesource.com/platform/system/core/+/refs/tags/android-4.2.2_r1/libmincrypt | `rsa.c`, `rsa_e_3.c`, `rsa_e_f4.c`, `sha.c`, `NOTICE` |
 | `e2fsck`, `mke2fs` (NW-A105, DX160) | e2fsprogs | 1.47.1 | GPL-2.0-only; `lib/ext2fs`, `lib/e2p` LGPL-2.0-only; `lib/uuid` BSD-3-Clause; `lib/et`, `lib/ss` MIT | https://e2fsprogs.sourceforge.net/ | `e2fsprogs-1.47.1.tar.xz` (built by `build/pkg/e2fsprogs.sh a64`) |
 | `e2fsck`, `mke2fs`, `tune2fs` (NW-A30, NW-A40 and NW-A50 series) | e2fsprogs | 1.47.1 | GPL-2.0-only; `lib/ext2fs`, `lib/e2p` LGPL-2.0-only; `lib/uuid` BSD-3-Clause; `lib/et`, `lib/ss` MIT | https://e2fsprogs.sourceforge.net/ | `e2fsprogs-1.47.1.tar.xz` (built by `build/pkg/e2fsprogs.sh a32`) |
-| `wpa_supplicant` (NW-A105, DX160) | wpa_supplicant, custom config | 2.12 | BSD-3-Clause | https://w1.fi/wpa_supplicant/ | `wpa_supplicant-2.12.tar.gz` (built by `build/pkg/wpa_supplicant.sh` with `FUNEOS_PKG_ARCH=a64`) |
+| `wpa_supplicant` (NW-A105, DX160, HiBy M500) | wpa_supplicant, custom config | 2.12 | BSD-3-Clause | https://w1.fi/wpa_supplicant/ | `wpa_supplicant-2.12.tar.gz` (built by `build/pkg/wpa_supplicant.sh` with `FUNEOS_PKG_ARCH=a64`) |
 | `wpa_supplicant` (NW-A30, NW-A40 and NW-A50 series) | wpa_supplicant, custom config | 2.12 | BSD-3-Clause | https://w1.fi/wpa_supplicant/ | `wpa_supplicant-2.12.tar.gz` (built by `build/pkg/wpa_supplicant.sh` with `FUNEOS_PKG_ARCH=a32`) |
 | `wpa_supplicant` | libnl | 3.12.0 | LGPL-2.1-only | https://github.com/thom311/libnl | `libnl-3.12.0.tar.gz` (built by `build/pkg/libnl.sh`) |
-| `btattach`, `btmgmt` (NW-A105, DX160) | BlueZ tools | 5.87 | GPL-2.0-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` |
+| `btattach`, `btmgmt` (NW-A105, DX160, HiBy M500) | BlueZ tools | 5.87 | GPL-2.0-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` |
 | `btattach`, `btmgmt` (NW-A30, NW-A40 and NW-A50 series) | BlueZ tools | 5.87 | GPL-2.0-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` (built by `player/bt/build.sh` with `BOARD=a30`, `BOARD=a40` or `BOARD=a50`) |
 | `btmgmt` | GNU Readline | 8.3 | GPL-3.0-or-later | https://tiswww.case.edu/php/chet/readline/rltop.html | `readline-8.3.tar.gz` |
 | `btmgmt` | ncurses | 6.6 | X11-distribute-modifications-variant | https://invisible-island.net/ncurses/ | `ncurses-6.6.tar.gz` |
-| `dbus-daemon` (NW-A105, DX160) | dbus | 1.16.2 | AFL-2.1 or GPL-2.0-or-later | https://dbus.freedesktop.org/ | `dbus-1.16.2.tar.xz` |
+| `dbus-daemon` (NW-A105, DX160, HiBy M500) | dbus | 1.16.2 | AFL-2.1 or GPL-2.0-or-later | https://dbus.freedesktop.org/ | `dbus-1.16.2.tar.xz` |
 | `dbus-daemon` (NW-A30, NW-A40 and NW-A50 series) | dbus | 1.16.2 | AFL-2.1 or GPL-2.0-or-later | https://dbus.freedesktop.org/ | `dbus-1.16.2.tar.xz` (built by `player/bt/build.sh` with `BOARD=a30`, `BOARD=a40` or `BOARD=a50`) |
 | `dbus-daemon` | Expat | 2.9.0 | MIT | https://libexpat.github.io/ | `expat-2.9.0.tar.xz` |
 | `brcm_patchram_plus` (DX160) | brcm-patchram-plus, patched (`build/pkg/brcm_patchram_plus-patchdir.patch`) | AsteroidOS `8b4a2d84` | Apache-2.0 | https://github.com/AsteroidOS/brcm-patchram-plus | `brcm_patchram_plus-8b4a2d84.c`, `brcm_patchram_plus-8b4a2d84.c.COPYING` (`src/main.c` and `COPYING`, fetched by `build/pkg/brcm_patchram_plus.sh`) |
@@ -261,7 +261,7 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `/usr/share/alsa/` (V1, R1, AP80) | alsa-lib 1.2.16.1 `src/conf/` | LGPL-2.1-or-later |
 | `/etc/inittab` (V1, R1) | Buildroot 2020.02.1 `package/busybox/inittab` (Copyright (C) 2001 Erik Andersen) | GPL-2.0-or-later |
 | `/etc/mdev.conf` (V1, R1) | Buildroot 2020.02.1 `package/busybox/mdev.conf` | GPL-2.0-or-later |
-| `/usr/libexec/funeos-wifi/udhcpc.script` (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series) | Buildroot 2020.02.1 `package/busybox/udhcpc.script` | GPL-2.0-or-later |
+| `/usr/libexec/funeos-wifi/udhcpc.script` (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, HiBy M500) | Buildroot 2020.02.1 `package/busybox/udhcpc.script` | GPL-2.0-or-later |
 | `/etc/mke2fs.conf` (NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series) | e2fsprogs 1.47.1 `misc/mke2fs.conf.in`, trimmed | GPL-2.0-only |
 
 ## CA Certificates (TempoTec V1, HiBy R1, Sony NW-A105, iBasso DX160 and Sony NW-A30, NW-A40 and NW-A50 Series)
@@ -278,13 +278,13 @@ UI carries its own copies of four Selawik faces in `/usr/libexec/funeos-web/font
 | Font | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
 | Selawik (NW-A30, NW-A40 and NW-A50 series web UI copies in `/usr/libexec/funeos-web/fonts`) | 1.01 | OFL-1.1 | https://github.com/microsoft/Selawik | `OFL.txt` installed next to the faces (in `/usr/share/funeos/fonts`, for the web UI copies too) |
-| Noto Sans Arabic (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80) | 2.013 | OFL-1.1 | https://github.com/notofonts/arabic | `NotoSansArabic-OFL.txt` installed next to the faces |
-| Noto Sans Hebrew (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80) | 3.001 | OFL-1.1 | https://github.com/notofonts/hebrew | `NotoSansHebrew-OFL.txt` installed next to the faces |
-| Noto Sans Thai Light and Regular (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80) | 2.002 | OFL-1.1 | https://github.com/notofonts/thai | `NotoSansThai-OFL.txt` installed next to the faces |
-| Noto Serif JP Regular, subset to `player/gfx/fontserif.txt` (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80) | 2.003 | OFL-1.1 | https://github.com/notofonts/noto-cjk | `NotoSerifJP-OFL.txt` installed next to the face |
-| Gabarito Regular, Medium, SemiBold, Bold and ExtraBold (NW-A105) | 1.000, gabarito `1f3fb39d` | OFL-1.1 | https://github.com/naipefoundry/gabarito | `Gabarito-OFL.txt` installed next to the faces |
+| Noto Sans Arabic (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80, HiBy M500) | 2.013 | OFL-1.1 | https://github.com/notofonts/arabic | `NotoSansArabic-OFL.txt` installed next to the faces |
+| Noto Sans Hebrew (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80, HiBy M500) | 3.001 | OFL-1.1 | https://github.com/notofonts/hebrew | `NotoSansHebrew-OFL.txt` installed next to the faces |
+| Noto Sans Thai Light and Regular (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80, HiBy M500) | 2.002 | OFL-1.1 | https://github.com/notofonts/thai | `NotoSansThai-OFL.txt` installed next to the faces |
+| Noto Serif JP Regular, subset to `player/gfx/fontserif.txt` (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80, HiBy M500) | 2.003 | OFL-1.1 | https://github.com/notofonts/noto-cjk | `NotoSerifJP-OFL.txt` installed next to the face |
+| Gabarito Regular, Medium, SemiBold, Bold and ExtraBold (NW-A105, HiBy M500) | 1.000, gabarito `1f3fb39d` | OFL-1.1 | https://github.com/naipefoundry/gabarito | `Gabarito-OFL.txt` installed next to the faces |
 | Noto Sans S Chinese DemiLight (`/usr/resource/fonts/default.otf`; the stock file on the V1, R1 and AP80) | 1.000, noto-cjk `a384263c` | Apache-2.0 | https://github.com/googlefonts/noto-cjk | `noto-cjk-a384263c-LICENSE` |
-| NanumGothic Bold (`/usr/resource/fonts/Korean.ttf`; Debian fonts-nanum 20140930-1 on the NW-A105, DX160 and the NW-A30, NW-A40 and NW-A50 series, the stock file on the AP80, a modified subset of the stock file named funeOS Hangul on the V1 and R1) | 3.020 | OFL-1.1 | https://sources.debian.org/src/fonts-nanum/20140930-1/ | `fonts-nanum-20140930-1-copyright` |
+| NanumGothic Bold (`/usr/resource/fonts/Korean.ttf`; Debian fonts-nanum 20140930-1 on the NW-A105, DX160, HiBy M500 and the NW-A30, NW-A40 and NW-A50 series, the stock file on the AP80, a modified subset of the stock file named funeOS Hangul on the V1 and R1) | 3.020 | OFL-1.1 | https://sources.debian.org/src/fonts-nanum/20140930-1/ | `fonts-nanum-20140930-1-copyright` |
 | CS ChatThaiUI (`/usr/resource/fonts/Thai.ttf`; the stock file on the V1 and R1, not loaded) | v1 | CC-BY-4.0 | http://boonuni.org | not attached (the stock file, unchanged) |
 
 - Copyright 2015, Microsoft Corporation (www.microsoft.com), with Reserved Font Name Selawik.

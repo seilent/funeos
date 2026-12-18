@@ -365,7 +365,7 @@ bool staged(const UpdEnv& env, const struct stat& st)
 {
     int d = ::open(env.data_dir.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     struct stat ds, fs;
-    bool in = d >= 0 && fstat(d, &ds) == 0 && ds.st_uid == geteuid() && !(ds.st_mode & 077) &&
+    bool in = d >= 0 && fstat(d, &ds) == 0 && stage_dir_ok(ds) &&
               fstatat(d, board::kUpdateFile, &fs, AT_SYMLINK_NOFOLLOW) == 0 && fs.st_dev == st.st_dev &&
               fs.st_ino == st.st_ino && fs.st_nlink == 1 && fs.st_uid == ds.st_uid;
     if (d >= 0)

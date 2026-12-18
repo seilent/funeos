@@ -3023,7 +3023,7 @@ bool ArtService::stage_ok()
     struct stat st;
     if (mkdir(dir.c_str(), 0700) != 0 && errno != EEXIST)
         return false;
-    if (lstat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 077)) {
+    if (lstat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) || !stage_dir_ok(st)) {
         fprintf(stderr, "funeos: %s is not a 700 folder of this user, no image stored\n", dir.c_str());
         errno = EPERM;
         return false;

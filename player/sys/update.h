@@ -2,7 +2,9 @@
 #include <atomic>
 #include <cstdint>
 #include <string>
+#include <sys/stat.h>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 #include "../sig/sig.h"
@@ -30,6 +32,7 @@ struct UptInfo {
 };
 
 inline int update_battery_min() { return tok::update_batteryMin >> 16; }
+inline bool stage_dir_ok(const struct stat& st) { return st.st_uid == geteuid() && !(st.st_mode & 077); }
 std::string md5_hex(const void* data, size_t n);
 bool upt_stamp(const std::string& path, UptStamp& out);
 std::vector<std::string> recovery_pick(const std::string& card_root);

@@ -80,7 +80,7 @@ std::string init_arm(const std::string& dir, const std::string& path, const UptI
 {
     struct stat st;
     if ((mkdir(dir.c_str(), 0700) != 0 && errno != EEXIST) || lstat(dir.c_str(), &st) != 0 || !S_ISDIR(st.st_mode) ||
-        st.st_uid != geteuid() || (st.st_mode & 077))
+        !stage_dir_ok(st))
         return "no update dir";
     std::string to = dir + "/" + board::kUpdateFile;
     if (path != to) {

@@ -10575,8 +10575,10 @@ std::pair<int64_t, bool> Saver::mv_shot_at(const MvPlan& p, const MvSpan& s)
 
 int64_t Saver::mv_gap_at(const MvPlan& p, const MvSpan& s)
 {
-    if (!p.look->gap_read)
-        return s.a + ms(tok::motion_mvFlashUp);
+    if (!p.look->gap_read) {
+        int64_t at = s.a + ms(tok::motion_mvFlashUp);
+        return at + ms(tok::motion_mvCut) <= (s.b >= p.end ? s.b : mv_shot_at(p, s).first) ? at : -1;
+    }
     return s.b >= p.end || mv_shot_at(p, s).first - s.a >= ms(tok::motion_mvShotMin) ? s.a : -1;
 }
 
@@ -21315,7 +21317,7 @@ template <class F> void mv_expo_events(const Saver::MvPlan& p, int64_t from, int
         }
     }
     for (const Saver::MvSpan& g : p.gaps)
-        if (g.a > 0 && g.a + up >= from - after && g.a + up <= to + before)
+        if (g.a > 0 && g.a + up >= from - after && g.a + up <= to + before && Saver::mv_gap_at(p, g) >= 0)
             visit(kExpo[1], g.a + up);
 }
 

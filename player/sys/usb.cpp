@@ -220,6 +220,7 @@ void Usb::set_debug(bool on, bool user)
 void Usb::adb_spawn(const char* verb)
 {
     adb_off_ = strcmp(verb, "off") == 0;
+    adb_verb_ = verb;
     adb_killed_ = false;
     adb_at_ = ops_.now_ms();
     adb_pid_ = p_.script.empty() ? -1 : ops_.spawn({p_.script, verb}, -1);
@@ -236,7 +237,7 @@ void Usb::adb_spawn(const char* verb)
 void Usb::adb_done(int code)
 {
     adb_pid_ = 0;
-    log_info("funeos: usb adb %s ended %d\n", adb_off_ ? "off" : "on", code);
+    log_info("funeos: usb adb %s ended %d\n", adb_verb_, code);
     if (!adb_off_)
         return;
     bool pending = off_pending_;
@@ -260,6 +261,24 @@ void Usb::debug_rebind()
     current_ = current();
 }
 
+bool Usb::mark_waits()
+{
+    if (board::kernel().gadget != board::Gadget::AndroidUsb || gadget_ready()) {
+        mark_waits_ = false;
+        adb_stopped_ = false;
+        return false;
+    }
+    if (!mark_waits_)
+        log_info("funeos: usb adb waits, gadget not restored, no %s\n", p_.start_ok.c_str());
+    mark_waits_ = true;
+    adb_down_ = want_debug_;
+    if (!want_debug_ && !adb_stopped_) {
+        adb_stopped_ = true;
+        adb_spawn("stop");
+    }
+    return true;
+}
+
 void Usb::debug_step()
 {
     if (!board::kAdbToggle)
@@ -268,7 +287,7 @@ void Usb::debug_step()
         int code = 0;
         if (!ops_.reap(adb_pid_, &code)) {
             if (!adb_killed_ && ops_.now_ms() - adb_at_ >= kAdbScriptMs) {
-                fprintf(stderr, "funeos: usb adb %s not ended after %lld ms, killed\n", adb_off_ ? "off" : "on",
+                fprintf(stderr, "funeos: usb adb %s not ended after %lld ms, killed\n", adb_verb_,
                         (long long)kAdbScriptMs);
                 ops_.kill_group(adb_pid_);
                 adb_killed_ = true;
@@ -279,6 +298,8 @@ void Usb::debug_step()
         return;
     }
     if (off_retry_ && !debug_ && want_debug_ == debug_) {
+        if (mark_waits())
+            return;
         off_retry_ = false;
         off_retried_ = true;
         off_pending_ = true;
@@ -287,6 +308,10 @@ void Usb::debug_step()
     }
     if (want_debug_ == debug_) {
         debug_waits_ = false;
+        if (mark_waits_ && !debug_)
+            adb_down_ = false;
+        mark_waits_ = false;
+        adb_stopped_ = false;
         return;
     }
     if (current() == UsbMode::Mtp) {
@@ -295,6 +320,8 @@ void Usb::debug_step()
         debug_waits_ = true;
         return;
     }
+    if (mark_waits())
+        return;
     debug_waits_ = false;
     off_retry_ = false;
     adb_down_ = false;

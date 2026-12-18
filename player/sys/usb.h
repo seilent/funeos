@@ -119,6 +119,7 @@ private:
     void adb_spawn(const char* verb);
     void adb_done(int code);
     void debug_rebind();
+    bool mark_waits();
     pid_t running(const char* comm) const;
     bool adb_off_running() const { return off_pending_ || (adb_pid_ > 0 && adb_off_); }
 
@@ -141,7 +142,9 @@ private:
     int64_t stuck_ms_ = -1;
     bool stuck_logged_ = false;
     bool debug_ = true, want_debug_ = true, held_ = false, off_pending_ = false, adb_off_ = false;
-    bool adb_killed_ = false, off_retry_ = false, off_retried_ = false, debug_waits_ = false;
+    bool adb_killed_ = false, off_retry_ = false, off_retried_ = false, debug_waits_ = false, mark_waits_ = false;
+    bool adb_stopped_ = false;
+    const char* adb_verb_ = "";
     bool adb_stash_ = false, host_cfg_ = false, was_bound_ = false, adb_down_ = false, off_owed_ = false;
     bool storage_waits_ = false, storage_failed_ = false, sink_noted_ = false;
     int lone_ = 0, adb_polls_ = 0;

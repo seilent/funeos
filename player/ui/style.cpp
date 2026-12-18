@@ -1276,7 +1276,8 @@ pos64 Style::limit_of(const Side& sd) const
 {
     if (!art_list(sd) && !text_list(sd))
         return 0;
-    return pos_u(fx_div(fx_int(std::max(0, row_top(sd, list_size(sd)) - kScreen.y1)), ppu()));
+    pos64 over = std::max(0, row_top(sd, list_size(sd)) - kScreen.y1);
+    return (over << kFxBits) * kOne / ppu();
 }
 
 void Style::scroll_to_front(bool keep)

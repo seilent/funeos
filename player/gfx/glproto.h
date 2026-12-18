@@ -10,7 +10,8 @@
 
 namespace fd::glproto {
 
-constexpr uint32_t kProto = 14;
+constexpr uint32_t kProtoRaised = 16;
+constexpr uint32_t kProto = board::kFrameOps == 96 ? 14 : kProtoRaised;
 
 constexpr uint32_t kCapFence = 1;
 constexpr uint32_t kCapSurfaceless = 2;
@@ -249,11 +250,13 @@ template <class Out> void rebinds(const GlFrameCmd& c, Out out)
         out(first);
 }
 
-static_assert(kProto == 14 && kGlMaxDraws == 96 && sizeof(GlDraw) == 212 && offsetof(Hello, proto) == 4 &&
-                  sizeof(Hello) == 84 && sizeof(Import) == 28 && sizeof(Ack) == 12 && sizeof(Forget) == 8 &&
-                  sizeof(Done) == 16 && sizeof(Quit) == 4 && kFrameHead == 40 && sizeof(Frame) == 20392 &&
-                  sizeof(SpanMsg) == 8 && offsetof(SpanMsg, seq) == 4,
-              "the proto 14 wire layout: a layout change needs a kProto bump");
+static_assert(kProto == (kGlMaxDraws == 96 ? 14 : kProtoRaised) && kGlMaxDraws == board::kFrameOps &&
+                  sizeof(GlDraw) == 212 && offsetof(Hello, proto) == 4 && sizeof(Hello) == 84 &&
+                  sizeof(Import) == 28 && sizeof(Ack) == 12 && sizeof(Forget) == 8 && sizeof(Done) == 16 &&
+                  sizeof(Quit) == 4 && kFrameHead == 40 &&
+                  sizeof(Frame) == kFrameHead + kGlMaxDraws * sizeof(GlDraw) && sizeof(SpanMsg) == 8 &&
+                  offsetof(SpanMsg, seq) == 4,
+              "the wire layout: a layout change needs a kProto bump");
 static_assert(sizeof(Span) == 16 && offsetof(Span, y0) == 4 && offsetof(Span, y1) == 6 && offsetof(Span, x0) == 8 &&
                   offsetof(Span, x1) == 10 && offsetof(Span, lanes) == 12 &&
                   kMsgMax == sizeof(Frame) + (board::kGlUpSpans > 0 ? spans_bytes((uint32_t)board::kGlUpSpans) : 0) &&

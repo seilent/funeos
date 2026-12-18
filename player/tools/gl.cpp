@@ -260,7 +260,8 @@ constexpr size_t kSayRoom = 4096;
 constexpr size_t kLogFullLen = sizeof "funeos-gl: log full, 4294967295 lines dropped\n" - 1;
 constexpr size_t kBulkFullLen = sizeof "funeos-gl: bgal and vendor lines stop, 4294967295 dropped\n" - 1;
 static_assert(sizeof "funeos-gl: drawtime us over 1000 frames:" + (sizeof " half 99999999" - 1) +
-                      fd::kGlMaxDraws * (sizeof " d95:255/4294967295 99999999" - 1) <
+                      fd::kGlMaxDraws * (sizeof " d95:255/4294967295 99999999" - 1) +
+                      (fd::kGlMaxDraws > 100 ? fd::kGlMaxDraws - 100 : 0) <
                   bgal::kLineMax,
               "a drawtime line fits a log line");
 

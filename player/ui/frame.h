@@ -80,7 +80,7 @@ struct DamageList {
 };
 
 struct Frame {
-    static constexpr int kOps = 96, kHoms = 8;
+    static constexpr int kOps = board::kFrameOps, kHoms = 8;
     uint32_t ground = 0;
     Op ops[kOps];
     Hom homs[kHoms];

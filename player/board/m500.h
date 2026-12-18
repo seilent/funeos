@@ -132,6 +132,7 @@ constexpr bool kBootLogo = false;
 constexpr bool kStyleUi = true;
 constexpr bool kStyleListed = true;
 constexpr bool kStyleTail = true;
+constexpr int kFrameOps = 103;
 constexpr ColorScheme kStyleScheme = ColorScheme::Teal;
 constexpr bool kRescue = false;
 constexpr int kRescueKey = -1;

@@ -309,6 +309,7 @@ trait kUsbMaker "fune"
 trait kSetupForm None
 trait kGlBufKb 0
 trait kGlUpSpans 0
+trait kFrameOps 96
 trait kWebId 1061
 trait kWebRoot "/usr/share/funeos"
 trait kSwapKeys 0

@@ -347,6 +347,7 @@ trait kGlLoader Dl
 trait kGlBufDir "/dev/funeos-gl"
 trait kGlBufKb 193540
 trait kGlUpSpans 384
+trait kFrameOps 96
 trait kGlProcAddr 0
 trait kWebId 1061
 trait kWebRoot "/usr/libexec/funeos-web"

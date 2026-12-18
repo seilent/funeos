@@ -2,6 +2,8 @@
 #include <cmath>
 #include <cstdint>
 
+#include "../board/board.h"
+
 namespace fd {
 
 enum class GlOp : uint32_t { Fill = 1, Quad = 2, Strip = 3, ScrimMix = 4, StripMix = 5, Mix = 7, Box = 8 };
@@ -23,7 +25,7 @@ constexpr int gl_lane_byte(int lane) { return lane == 3 ? 3 : 2 - lane; }
 
 constexpr uint32_t kGlAlphaOne = 256;
 constexpr uint32_t kGlGainMax = 4 * kGlAlphaOne;
-constexpr uint32_t kGlMaxDraws = 96;
+constexpr uint32_t kGlMaxDraws = board::kFrameOps;
 constexpr int kGlSrcs = 3;
 constexpr uint32_t kGlMixHalf = 1;
 constexpr uint32_t kGlCmdNoClear = 1;

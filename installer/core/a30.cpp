@@ -1504,11 +1504,20 @@ bool Flow::a30_pre(const Seen& s, Step& w)
             return false;
         }
     }
-    std::string last = head_word(j_.get("battery"));
+    std::istringstream had(j_.get("battery"));
+    std::string last, at, last_cid;
+    had >> last >> at >> last_cid;
     bool charged = asked(j_, "battery") || battery_level(last) >= kBatteryMin;
     std::string read_cid;
-    int pct = charged ? -1 : a30_battery(s, read_cid);
-    if (pct >= 0 && !j_.add("battery", std::to_string(pct) + " " + unix_text() + " " + read_cid)) {
+    int pct = charged ? -1 : a30_battery(s, read_cid), top = -1;
+    for (const auto& l : j_.lines()) {
+        if (l.first == "flow")
+            top = -1;
+        if (l.first == "battery")
+            top = std::max(top, battery_level(head_word(l.second)));
+    }
+    bool fresh = pct > top || (pct >= kBatteryMin && read_cid != last_cid);
+    if (fresh && !j_.add("battery", std::to_string(pct) + " " + unix_text() + " " + read_cid)) {
         w = journal_failed();
         return false;
     }

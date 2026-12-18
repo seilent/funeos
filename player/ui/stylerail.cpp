@@ -66,6 +66,8 @@ constexpr int span_at(int key)
     return -1;
 }
 
+constexpr int key_mid(const board::KeySpan& s) { return (s.top + s.bottom) / 2; }
+
 fx soft(int64_t t, int span) { return curve(Curve::Soft, fx_div(fx_int((int)t), fx_int(span))); }
 
 constexpr int kTickKeys[] = {board::kKeyVolUp, board::kKeyVolDown};
@@ -1220,14 +1222,11 @@ void Style::line_hold(int64_t now)
         !runs(line_at_, now, ms_of(tok::rail_lineMs) + ms_of(tok::rail_lineFade)))
         return;
     const board::KeySpan& s = board::kKeySpans[(size_t)line_span_];
-    int left = 0;
     bool own = move_.at - line_at_ >= ms_of(tok::rail_lineMs);
-    if (!own && (line_y(s, left, true, -1) >= 0 || left < px_of(tok::rail_x0)))
+    if (!own && line_left(s, true) < px_of(tok::rail_x0))
         return;
-    int ly = line_y(s, left, false, -1);
     line_fade_ = std::max(move_.at, line_at_);
-    line_c_ = ly < 0 ? (s.top + s.bottom) / 2 : ly;
-    line_left_ = left;
+    line_left_ = line_left(s, false);
     line_own_ = own;
 }
 
@@ -1235,18 +1234,16 @@ int Style::held_left() const
 {
     if (running() && move_.at <= line_fade_)
         return line_left_;
-    int left = 0;
-    line_y(board::kKeySpans[(size_t)line_span_], left, true, line_c_);
-    return std::max(left, line_left_);
+    return std::max(line_left(board::kKeySpans[(size_t)line_span_], true), line_left_);
 }
 
-int Style::line_y(const board::KeySpan& s, int& left, bool both, int at) const
+int Style::line_left(const board::KeySpan& s, bool both) const
 {
-    int h = px_of(tok::rail_lineH), c = at >= 0 ? at : (s.top + s.bottom) / 2, n = 0, x0 = px_of(tok::rail_contentX0);
+    int h = px_of(tok::rail_lineH), n = 0, x0 = px_of(tok::rail_contentX0);
     Rect b[kLineBoxes];
     int ink[kLineBoxes] = {};
     bool arts[kLineBoxes] = {};
-    auto boxes = [&](int side, bool inks) {
+    auto boxes = [&](int side) {
         const Side& sd = sides_[side];
         Rect t[kSetBoxes];
         int e[kSetBoxes] = {}, row = -1;
@@ -1268,20 +1265,20 @@ int Style::line_y(const board::KeySpan& s, int& left, bool both, int at) const
         bool np = sd.screen == (int)Screen::Np, home = sd.screen == (int)Screen::Home;
         bool page = sd.screen == (int)Screen::Album || sd.screen == (int)Screen::Playlist;
         if (np || home) {
-            add(track_boxes(slots_[line_slot_], np, t, row, inks ? e : nullptr));
+            add(track_boxes(slots_[line_slot_], np, t, row, e));
             if (tm_.at >= 0)
-                add(track_boxes(slots_[tm_.to], np, t, row, inks ? e : nullptr));
+                add(track_boxes(slots_[tm_.to], np, t, row, e));
             art(np ? np_art() : hero_art());
         }
         if (home) {
-            add(home_boxes(t, inks ? e : nullptr));
+            add(home_boxes(t, e));
             for (int i = 0; i < kRecentCells; i++)
                 if (shown_.home.recent[i] != kNone)
                     art(recent_art(i));
         }
         std::string title, artist, third;
         if (page && album_text(sd, title, artist, third))
-            add(hero_boxes(title, artist, third, true, t, inks ? e : nullptr));
+            add(hero_boxes(title, artist, third, true, t, e));
         if (page)
             art(hero_art());
         if (!art_list(sd) && !text_list(sd))
@@ -1294,35 +1291,10 @@ int Style::line_y(const board::KeySpan& s, int& left, bool both, int at) const
                 art(row_art(sd, k));
         }
     };
-    auto collect = [&](bool inks) {
-        n = 0;
-        boxes(front_, inks);
-        if (both && running())
-            boxes(1 - front_, inks);
-    };
-    if (at < 0)
-        collect(false);
-    int best = -1, bd = -1;
-    for (int y0 = s.top, run = -1; at < 0 && y0 <= s.bottom - h + 1; y0++) {
-        bool clear = y0 <= s.bottom - h;
-        for (int i = 0; i < n && clear; i++)
-            clear = y0 + h <= b[i].y0 || y0 >= b[i].y1;
-        if (clear && run < 0)
-            run = y0;
-        if (clear || run < 0)
-            continue;
-        int lo = run + h / 2, hi = y0 - 1 + h / 2, d = c < lo ? lo - c : c > hi ? c - hi : 0;
-        if (bd < 0 || d < bd) {
-            bd = d;
-            best = (lo + hi) / 2;
-        }
-        run = -1;
-    }
-    left = x0;
-    if (best >= 0)
-        return best;
-    collect(true);
-    int g = px_of(tok::rail_x0) - px_of(tok::rail_contentX1), y0 = c - h / 2;
+    boxes(front_);
+    if (both && running())
+        boxes(1 - front_);
+    int left = x0, g = px_of(tok::rail_x0) - px_of(tok::rail_contentX1), y0 = key_mid(s) - h / 2;
     bool text = false;
     for (int i = 0; i < n; i++)
         if (y0 + h > b[i].y0 && y0 < b[i].y1) {
@@ -1341,7 +1313,7 @@ int Style::line_y(const board::KeySpan& s, int& left, bool both, int at) const
     }
     if (!text)
         left = x0;
-    return -1;
+    return left;
 }
 
 void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
@@ -1352,10 +1324,9 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
     if (line_span_ >= 0 && runs(line_at_, now, lms + lfade)) {
         const board::KeySpan& s = board::kKeySpans[(size_t)line_span_];
         int64_t t = now - line_at_;
-        int left = 0, c = line_c_, h = px_of(tok::rail_lineH), fade = 256;
+        int left = 0, c = key_mid(s), h = px_of(tok::rail_lineH), fade = 256;
         if (line_fade_ < 0) {
-            int ly = line_y(s, left, true, -1);
-            c = ly < 0 ? (s.top + s.bottom) / 2 : ly;
+            left = line_left(s, true);
         } else {
             int vms = ms_of(tok::rail_veilMs);
             int64_t mt = std::clamp<int64_t>(now - line_fade_, 0, vms);
@@ -1494,7 +1465,7 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
         const board::KeySpan& s = board::kKeySpans[(size_t)span_at(kGlyphKeys[i])];
         bool old = turn && i == 1;
         const Pose& w = turn_from_;
-        ys[i] = (s.top + s.bottom) / 2 - kMarkSide / 2;
+        ys[i] = key_mid(s) - kMarkSide / 2;
         degs[i] = old ? w.deg + (-deg - w.deg) * p : 0;
         scales[i] = old ? w.scale + (out - w.scale) * p : 1;
         as[i] = old ? (int)std::lround(w.a * (1 - p)) : 256;

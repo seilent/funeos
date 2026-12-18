@@ -460,7 +460,7 @@ private:
     Rect row_band(const Side& sd, int k) const;
     RowFit row_fit(const Side& sd, const Item& it, int right64) const;
     int row_ink(const Side& sd, int row) const;
-    int line_y(const board::KeySpan& s, int& left, bool both, int at) const;
+    int line_left(const board::KeySpan& s, bool both) const;
     void line_hold(int64_t now);
     int held_left() const;
     bool play_now(const Side& sd, int row, Now& out) const;
@@ -582,7 +582,7 @@ private:
     bool swap_ = false, digits_ = false, held_still_ = false, answered_ = false, line_own_ = false;
     int64_t rest_at_ = -1, bar_t_ = -1;
     Slot slots_[kNpSlots];
-    int line_slot_ = 0, line_c_ = 0, line_left_ = 0;
+    int line_slot_ = 0, line_left_ = 0;
     TrackMove tm_;
     int np_cell_[kNpCells] = {kCellNp, kCellNp + 1, kCellNp + 2};
     int hero_cell_[kHeroCells] = {kCellHero, kCellHero + 1, kCellHero + 2};

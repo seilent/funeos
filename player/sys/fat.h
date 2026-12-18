@@ -83,6 +83,7 @@ inline uint32_t fat_entry(const uint8_t* p, uint32_t c, int bits)
 
 int fat_geom(const uint8_t* sector, uint64_t size, FatGeom* g, std::string* why);
 bool fat_over_cap(const FatGeom& g);
+size_t fat_check_need(const FatGeom& g);
 #if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
 constexpr bool kFatRlimits = false;
 #else
@@ -184,8 +185,8 @@ FatCheck fat_repair(FatReader& r, FatWriter& w, FatStore& s, uint64_t size, FatA
 size_t fat_repair_bound(uint64_t size);
 
 struct FatVolume {
-    uint32_t serial = 0, total = 0, bps = 0;
-    bool dirty = false, has_serial = false, over_cap = false;
+    uint32_t serial = 0, total = 0, bps = 0, scale = 1, fix_scale = 1;
+    bool dirty = false, has_serial = false;
     uint64_t sectors = 0;
     std::string fp, fs, label, hash;
 };

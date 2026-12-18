@@ -345,7 +345,7 @@ int probe(const std::string& path, const std::string& record, const std::string&
     close(f);
     if (rc == fd::kFatIo)
         return fd::kFatIo;
-    if (rc == fd::kFatNotChecked || v.over_cap)
+    if (rc == fd::kFatNotChecked)
         return fd::kFatClean;
     if (rc != fd::kFatClean)
         return fd::kFatProbeCheck;
@@ -372,7 +372,10 @@ int key(const std::string& path)
     close(f);
     if (rc != fd::kFatClean)
         return rc;
-    printf("%s\n", fd::fat_vol(v.serial, v.total).c_str());
+    std::string line = fd::fat_vol(v.serial, v.total);
+    if (v.scale >= 2)
+        line += " " + std::to_string(v.scale);
+    printf("%s\n", line.c_str());
     return 0;
 }
 
@@ -668,7 +671,7 @@ int main(int argc, char** argv)
         exfat_check(f, size, out, bound.empty() ? 0 : (int64_t)strtoull(bound.c_str(), nullptr, 10));
     fd::FatGeom g;
     std::string why;
-    if (fd::fat_geom(s, size, &g, &why) == fd::kFatClean && !fd::fat_over_cap(g) && fd::fat_limit(g.need()))
+    if (fd::fat_geom(s, size, &g, &why) == fd::kFatClean && fd::fat_limit(fd::fat_check_need(g)))
         stop(out, fd::kFatIo, "limit");
     fd::FatAlloc a;
     finish(out, fd::fat_check(r, size, a, progress.empty() ? nullptr : &prog,

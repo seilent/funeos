@@ -392,7 +392,7 @@ private:
     void read_volume();
     void repair_claimed(SdJob& j);
     void repair_poll();
-    bool stall_fd(const std::string& pd, std::string* on) const;
+    void stop_where(const std::string& pd, std::string* on) const;
     void repair_end();
     int fold(const std::string& res, const FatVolume& v, bool* ro_only, bool* need, bool* card = nullptr);
     void stop_fix(bool ask = false);

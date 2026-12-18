@@ -492,6 +492,7 @@ pend_card() {
     [ $rc != 1 ] || return 1
     [ $rc = 0 ] || { say "card layout not read${p:+, $p}, kept as a pending repair"; return 0; }
     k=$("$r/usr/bin/funeos-fatck" --key "$p" 2> /dev/null) || return 0
+    k=${k%% *}
     [ -n "$k" ] || return 0
     x=$(cat "$d/fatfix.pend" 2> /dev/null) || { say "fatfix.pend not read, kept as a pending repair"; return 0; }
     printf '%s\n' "$x" | awk -v k="$k" '$1 == k {f = 1} END {exit !f}'

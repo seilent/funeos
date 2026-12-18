@@ -37,7 +37,6 @@ constexpr const auto& kMkfs = board::kMkfs;
 constexpr const auto& kMkfsExfat = board::kMkfsExfat;
 constexpr char kFatck[] = "/usr/bin/funeos-fatck";
 constexpr int64_t kCheckMs = 120000, kCheckSlackMs = 10000, kRepairMs = 120000, kRunStallMs = 60000, kProgMs = 250;
-constexpr uint32_t kFormatClusterCap = 32u << 20;
 
 bool exists(const std::string& p) { return access(p.c_str(), F_OK) == 0; }
 
@@ -127,7 +126,7 @@ std::string masked_opts(const std::string& opts)
 
 bool exfat_ro(const std::string& type) { return board::kExfatReadOnly && type == "exfat"; }
 
-int64_t repair_ms(const FatVolume& v) { return v.fs == "exfat" ? kRepairMs + kCheckSlackMs : kRepairMs; }
+int64_t repair_ms(const FatVolume& v) { return v.fs == "exfat" ? kRepairMs + kCheckSlackMs : v.fix_scale * kRepairMs; }
 
 constexpr int64_t kReleaseMs = 10000, kMountWaitMs = 30000, kIoLateMs = 10000, kSeqWaitMs = 5000;
 
@@ -743,7 +742,7 @@ unsigned format_spc(uint64_t sectors)
                    : bytes <= 192ull << 30 ? 32
                                            : 64;
     for (; spc <= 128; spc *= 2)
-        if (sectors / spc <= kFormatClusterCap)
+        if (sectors / spc <= kFatUnitClusters)
             return spc;
     return 0;
 }
@@ -1022,7 +1021,7 @@ int RealOps::volume(const std::string& part, FatVolume* v)
     if (rc == kFatClean) {
         ErrnoReader r(f);
         rc = fat_volume(r, size, v);
-        if (rc == kFatClean && v->over_cap)
+        if (rc == kFatClean && v->scale >= 2)
             rc = kFatNotChecked;
         if (r.err)
             failed("read " + std::to_string(r.at), r.err);
@@ -1806,7 +1805,7 @@ void SdMachine::volume_done(SdJob& j)
     landed(j);
     if (reread_) {
         reread_ = false;
-        if (j.rc[0] == kFatClean) {
+        if (j.rc[0] == kFatClean || (j.rc[0] == kFatNotChecked && j.vol.scale >= 2)) {
             vol_ = j.vol;
             have_vol_ = true;
             mount_type_ = card_mount_type(j.vol.fs);
@@ -1841,6 +1840,12 @@ void SdMachine::volume_done(SdJob& j)
         fprintf(stderr, "funeos: sd repair pending with a torn sector, card read only, no check\n");
         check_note(SdNote::CheckErrors, forced_);
         forced_ = false;
+        mount_now(false, true);
+        return;
+    }
+    if (want == 5) {
+        fprintf(stderr, "funeos: sd repair pending on a card only CHECK CARD checks, card read only, no check\n");
+        check_note(SdNote::CheckErrors, false);
         mount_now(false, true);
         return;
     }
@@ -2019,13 +2024,13 @@ void SdMachine::adopt_done(SdJob& j, bool rw, bool mode, bool wp)
     }
     landed(j);
     if (adopt_ == Adopt::Boot) {
-        have_vol_ = j.rc[0] == kFatClean;
+        have_vol_ = j.rc[0] == kFatClean || (j.rc[0] == kFatNotChecked && j.vol.scale >= 2);
         if (have_vol_)
             vol_ = j.vol;
         if (boot_run_ > 0) {
             check_ = boot_run_;
             check_own_ = false;
-            check_until_ = ops_.now_ms() + kCheckMs + kCheckSlackMs;
+            check_until_ = ops_.now_ms() + j.vol.scale * kCheckMs + kCheckSlackMs;
             ro_noted_ = ro_by_check_ = !rw;
             log_info("funeos: sd check %d still runs\n", (int)boot_run_);
             append(AppendKind::Restart);
@@ -2314,7 +2319,7 @@ void SdMachine::release_tail()
 {
     phase_ = Phase::Tail;
     if (then_ == SdThen::Check) {
-        forced_ = !rerun_;
+        forced_ = !rerun_ || (have_vol_ && vol_.scale >= 2);
         rerun_ = false;
         begin_mount(Adopt::None, RunTrigger::CheckCard);
         return;
@@ -3469,12 +3474,25 @@ bool SdMachine::fmt_gate(SdJob& j)
     case FatFmtGate::Held:
         break;
     }
-    if (j.vol.hash.empty())
+    if (j.vol.hash.empty()) {
         held_end("sector 0 not read");
-    else if (l.seen == j.vol.hash)
+    } else if (l.seen == j.vol.hash) {
         held_end("its check failed on this sector 0 before");
-    else
+    } else if (j.rc[0] == kFatNotChecked && j.vol.scale >= 2 && !forced_) {
+        fprintf(stderr,
+                "funeos: sd %s format not finished on a card only CHECK CARD checks, card read only, no check\n",
+                part_.c_str());
+        vol_ = j.vol;
+        have_vol_ = true;
+        label_ok_ = j.ok[0];
+        if (run_.live && !seen("fmthold")) {
+            see("fmthold");
+            hooks_.note(SdNote::FormatUnfinished);
+        }
+        mount_now(false, true);
+    } else {
         pend_begin(j, l);
+    }
     return false;
 }
 
@@ -3512,14 +3530,15 @@ void SdMachine::pend_begin(const SdJob& j, const FatFmtLine& l)
         pend_end(false, false, std::string("open: ") + strerror(e));
         return;
     }
-    pid_t pid = ops_.spawn({kFatck, "--bound", std::to_string(kCheckMs), "--out", p_.fmt_out}, fd, true);
+    int64_t ms = j.vol.scale * kCheckMs;
+    pid_t pid = ops_.spawn({kFatck, "--bound", std::to_string(ms), "--out", p_.fmt_out}, fd, true);
     ops_.drop(fd);
     if (pid <= 0) {
         pend_end(false, false, std::string("spawn ") + kFatck + " failed");
         return;
     }
     pend_ = pid;
-    pend_until_ = ops_.now_ms() + kCheckMs + kCheckSlackMs;
+    pend_until_ = ops_.now_ms() + ms + kCheckSlackMs;
     log_info("funeos: sd check %s after a format that did not finish, pid %d\n", part_.c_str(), (int)pid);
 }
 
@@ -3699,7 +3718,7 @@ bool SdMachine::wants_check(const std::string& d, int r, const FatVolume& v)
         return skip();
     vol_ = v;
     have_vol_ = true;
-    if (r == kFatNotChecked) {
+    if (r == kFatNotChecked && (v.scale < 2 || (!forced && !pend_has(v)))) {
         if (!record_line().empty())
             record("");
         mount_kind_ = AppendKind::Copy;
@@ -3740,7 +3759,8 @@ bool SdMachine::start_check(const std::string& part)
         forced_ = false;
         return false;
     }
-    pid_t pid = ops_.spawn({kFatck, "--bound", std::to_string(kCheckMs), "--out", p_.check_out}, fd, true);
+    int64_t ms = (have_vol_ ? vol_.scale : 1) * kCheckMs;
+    pid_t pid = ops_.spawn({kFatck, "--bound", std::to_string(ms), "--out", p_.check_out}, fd, true);
     ops_.drop(fd);
     if (pid <= 0) {
         fprintf(stderr, "funeos: sd check: spawn %s failed\n", kFatck);
@@ -3759,7 +3779,7 @@ bool SdMachine::start_check(const std::string& part)
     }
     check_ = pid;
     check_own_ = true;
-    check_until_ = ops_.now_ms() + kCheckMs + kCheckSlackMs;
+    check_until_ = ops_.now_ms() + ms + kCheckSlackMs;
     ioend_check_ = ioend_pending_ ? pid : 0;
     log_info("funeos: sd check %s, pid %d, card read only\n", part.c_str(), (int)pid);
     return true;
@@ -3860,9 +3880,24 @@ void SdMachine::check_end(char stopped)
     bool stale = was.veto == "cap" && !crc.empty() && was.veto_crc == crc && (cls == kFatClean || cls == kFatReport) &&
                  repairable && few && was.cap_rerun != state;
     bool exfix = ex && cls == kFatBlocking && !board::kExfatReadOnly;
-    bool fix = (cls == kFatClean || cls == kFatReport || art || exfix) && repairable && !was.torn && was.fixfail < 2 &&
-               (was.veto.empty() || was.veto_crc != crc || stale);
-    auto mark = [this, fix, crc, stale, state](const char* c) {
+    bool spendable = (cls == kFatClean || cls == kFatReport || art || exfix) && repairable && !was.torn;
+    bool own = have_vol_ && !pend_has(vol_);
+    bool moved = own && spendable && was.fixfail >= 2 && was.veto == "spent" && !crc.empty() && crc != was.veto_crc;
+    bool rearm = moved && was.rerun != state, spend = own && !rearm && was.fixfail >= 2 && !crc.empty();
+    bool fix = spendable && (was.fixfail < 2 || rearm) && (was.veto.empty() || was.veto_crc != crc || stale);
+    auto respend = [rearm, spend, crc, state](FatRecord& r) {
+        if (rearm) {
+            r.fixfail = 1;
+            r.veto = r.veto_crc = "";
+            r.rerun = state;
+        } else if (spend) {
+            r.veto = "spent";
+            r.veto_crc = crc;
+            if (!r.rerun.empty())
+                r.rerun = state;
+        }
+    };
+    auto mark = [this, fix, crc, stale, state, respend](const char* c) {
         if (!have_vol_)
             return;
         rec(vol_, [&](FatRecord& r) {
@@ -3879,6 +3914,7 @@ void SdMachine::check_end(char stopped)
                 r.veto = r.veto_crc = "";
                 r.cap_rerun = state;
             }
+            respend(r);
         });
     };
     if ((cls == kFatClean || cls == kFatReport) && have_vol_ && pend_has(vol_)) {
@@ -3912,6 +3948,10 @@ void SdMachine::check_end(char stopped)
         check_note(SdNote::CheckErrors, forced);
         return;
     }
+    if (rearm)
+        log_info("funeos: sd repair runs once more for this card state\n");
+    else if (moved)
+        log_info("funeos: sd repair ran once more for this card state, not run again\n");
     auto held = [this, cls, forced] {
         fprintf(stderr, "funeos: sd check ended %d with a repair pending, card read only\n", cls);
         append(AppendKind::Restart);
@@ -3953,10 +3993,11 @@ void SdMachine::check_end(char stopped)
             fprintf(stderr, "funeos: sd check errors: %s, card read only\n",
                     cls == kFatMismatch ? "reads differ" : found.empty() ? why.c_str() : found.c_str());
             if (have_vol_)
-                rec(vol_, [fix](FatRecord& r) {
+                rec(vol_, [fix, respend](FatRecord& r) {
                     r.cls = "errors";
                     r.fix = fix;
                     r.closed.clear();
+                    respend(r);
                 });
         }
         append(AppendKind::Restart);
@@ -4179,6 +4220,8 @@ int SdMachine::repair_wanted(SdJob& j)
     bool pend = pend_has(v), spent = r.fixfail >= 2;
     if (pend && r.torn)
         return 4;
+    if (pend && v.scale >= 2 && !forced_)
+        return 5;
     if (pend && spent)
         return 2;
     if (forced_) {
@@ -4189,7 +4232,7 @@ int SdMachine::repair_wanted(SdJob& j)
     }
     if (pend)
         return pend_tried_ ? 0 : 1;
-    return r.fix && !r.torn && !spent && repair_due(v) ? 1 : 0;
+    return v.scale < 2 && r.fix && !r.torn && !spent && repair_due(v) ? 1 : 0;
 }
 
 bool SdMachine::repair_due(const FatVolume& v) const
@@ -4223,7 +4266,7 @@ void SdMachine::repair_claimed(SdJob& j)
                                      "--start",  j.text,     "--out",  p_.fix_out,
                                      "--log",    p_.fix_log, "--pend", p_.fix_pend,
                                      "--side",   p_.fix_side, "--progress", p_.fix_prog,
-                                     "--bound",  std::to_string(kRepairMs)};
+                                     "--bound",  std::to_string(fix_vol_.fix_scale * kRepairMs)};
     if (fix_vol_.fs == "exfat") {
         argv.push_back("--claim");
         argv.push_back(part_);
@@ -4284,12 +4327,11 @@ void SdMachine::repair_poll()
         return;
     std::string pd = p_.proc + "/" + std::to_string(fix_), on;
     char s = proc_state(pd);
-    if (s == 'D' && stall_fd(pd, &on)) {
-        count_fail(fix_vol_);
-        fix_counted_ = true;
-        on += ", counted";
-    }
-    fprintf(stderr, "funeos: sd repair %d still running after %d s in state %c%s, stopped\n", (int)fix_,
+    if (s == 'D')
+        stop_where(pd, &on);
+    count_fail(fix_vol_);
+    fix_counted_ = true;
+    fprintf(stderr, "funeos: sd repair %d still running after %d s in state %c%s, counted, stopped\n", (int)fix_,
             (int)(fix_ms_ / 1000), s, on.c_str());
     ops_.stop(fix_);
     ::unlink((fix_launcher_ ? p_.fix_fold : p_.fix_out).c_str());
@@ -4297,19 +4339,17 @@ void SdMachine::repair_poll()
     fix_killed_ = true;
 }
 
-bool SdMachine::stall_fd(const std::string& pd, std::string* on) const
+void SdMachine::stop_where(const std::string& pd, std::string* on) const
 {
     std::string sc = trim(read_small(pd + "/syscall"));
     char nr[24] = "";
     unsigned long long a0 = 0;
     if (sscanf(sc.c_str(), "%23s %llx", nr, &a0) != 2 || nr[0] == '-') {
         *on = ", syscall " + std::string(sc.empty() ? "?" : nr[0] == '-' ? nr : sc.c_str());
-        return false;
+        return;
     }
     std::string fd = pd + "/fd/" + std::to_string(a0), link = link_of(fd);
     *on = ", fd " + std::to_string(a0) + " " + (link.empty() ? std::string("?") : link);
-    unsigned fm = 0, fn = 0, cm = 0, cn = 0;
-    return ops_.rdev(fd, &fm, &fn) == 0 && ops_.rdev(part_, &cm, &cn) == 0 && fm == cm && fn == cn;
 }
 
 void SdMachine::repair_end()
@@ -4594,7 +4634,12 @@ bool SdMachine::adopt_fix()
     fix_launcher_ = c.find(std::string("\0--out\0", 7) + p_.fix_fold + '\0') != std::string::npos;
     lend();
     fix_card_ = fix_need_ = false;
-    fix_ms_ = kRepairMs + (c.find(std::string("\0--claim\0", 9)) != std::string::npos ? kCheckSlackMs : 0);
+    unsigned long long bound = 0;
+    size_t b = c.find(std::string("\0--bound\0", 9));
+    if (b != std::string::npos)
+        sscanf(c.c_str() + b + 9, "%9llu", &bound);
+    fix_ms_ = std::max<int64_t>(kRepairMs, (int64_t)bound) +
+              (c.find(std::string("\0--claim\0", 9)) != std::string::npos ? kCheckSlackMs : 0);
     fix_until_ = ops_.now_ms() + fix_ms_;
     disk_ = d;
     part_.clear();

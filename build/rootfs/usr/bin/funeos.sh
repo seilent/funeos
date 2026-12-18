@@ -3546,7 +3546,7 @@ mtp_stop() {
 }
 
 rcard() {
-    local dev i=0 u x y f p rc key= kr=0 cls= ro= h rep=0 why= lty lnode
+    local dev i=0 u x y f p rc key= sc= kr=0 cls= ro= h rep=0 why= lty lnode
     lun_clear
     if lun_set; then
         rrec exported
@@ -3658,15 +3658,18 @@ rcard() {
                 rrec none card check still running
                 return 0
             fi
-            read -r key x 2> /dev/null < "$t/funeos-rescue.vol"
+            read -r key sc x 2> /dev/null < "$t/funeos-rescue.vol"
             rm -f "$t/funeos-rescue.vol"
             case $key in *[!0-9A-Za-z:-]*) key= ;; esac
+            case $sc in *[!0-9]*) sc= ;; esac
             if [ -n "$key" ] && [ -f "$t/funeos-rescue.checked" ]; then
                 while read -r u x y; do
                     [ "$u" = "$key" ] && cls=$x && rep=${y:-0}
                 done < "$t/funeos-rescue.checked"
             fi
-            if [ -z "$cls" ]; then
+            if [ -z "$cls" ] && [ -n "$sc" ]; then
+                say "card check skipped, scale $sc, CHECK CARD checks it"
+            elif [ -z "$cls" ]; then
                 echo $blv 2> /dev/null > "$bl"
                 bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "checking the card, keep it in"
                 rm -f "$t/funeos-rescue.fatck"
@@ -3695,7 +3698,9 @@ rcard() {
                 8) ro="card has errors, check it on a computer" ;;
                 *)
                     if [ -s "$d/fatfix.pend" ]; then
-                        if [ -z "$key" ]; then
+                        if [ -n "$sc" ]; then
+                            ro="repair pending"
+                        elif [ -z "$key" ]; then
                             say "no card key, funeos-fatck --key exit $kr, kept as a pending repair"
                             ro="repair pending"
                         elif ! x=$(cat "$d/fatfix.pend" 2> /dev/null); then

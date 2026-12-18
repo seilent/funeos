@@ -113,6 +113,34 @@ size_t bit_bytes(uint32_t n) { return ((size_t)n + 7) / 8; }
 
 size_t page_count(const FatGeom& g) { return (g.fat_bytes() + kPage - 1) / kPage; }
 
+constexpr size_t kLoopSlots = kDepthCap + 2;
+static_assert(board::kFatClusterCap >= kFatUnitClusters, "a pass covers at least one unit");
+
+size_t cap_need(bool repair)
+{
+    FatGeom g;
+    g.bits = 32;
+    g.max_cluster = board::kFatClusterCap + 2;
+    return repair ? g.repair_need() : g.need();
+}
+
+uint64_t window_of(const FatGeom& g, bool repair)
+{
+    if (!fat_over_cap(g))
+        return g.max_cluster;
+    size_t rest = (repair ? g.repair_need() : g.need()) - bit_bytes(g.max_cluster);
+    size_t more = kLoopSlots * 3 * sizeof(uint32_t) + bit_bytes(kFatFixClusters) +
+                  (repair ? 0 : (size_t)kFatFixClusters * sizeof(uint32_t));
+    return (uint64_t)(cap_need(repair) - rest - more) * 8;
+}
+
+uint32_t fat_scale(const FatGeom& g, bool repair)
+{
+    uint64_t w = window_of(g, repair), p = (g.max_cluster + w - 1) / w;
+    uint64_t u = ((uint64_t)g.max_cluster - 2 + kFatUnitClusters - 1) / kFatUnitClusters;
+    return (uint32_t)(p > u ? p : u);
+}
+
 class Bits {
 public:
     bool make(FatAlloc& a, uint32_t n)
@@ -157,7 +185,7 @@ struct Buf {
 };
 
 struct Level {
-    uint32_t cluster, block, next, zeros;
+    uint32_t cluster, block, next, zeros, start;
     bool scanned, first;
     uint8_t place, sum, name, seen;
     uint8_t subs[kUnit / 32 / 8];
@@ -232,6 +260,9 @@ public:
     ~Checker()
     {
         b_bits_.drop(a_);
+        flags_.drop(a_);
+        own_.b.drop(a_);
+        loop_.drop(a_);
         crc_.drop(a_);
         crc2_.drop(a_);
         c1_.drop(a_);
@@ -272,19 +303,48 @@ private:
     bool fat(uint32_t c, uint32_t* v);
     bool walked(uint64_t n, bool page)
     {
-        c_.walk_reads++;
-        c_.walk_bytes += n;
+        if (!pass_) {
+            c_.walk_reads++;
+            c_.walk_bytes += n;
+        }
+        walk_ += n;
         if (!blocked_ && c_.blocking()) {
             blocked_ = true;
             c_.budget = charged_ + kBudgetFloor;
         }
         if (page || blocked_)
             charged_ += n;
-        if (charged_ > c_.budget || c_.walk_bytes > kWalkCap + range_bytes_)
+        if (charged_ > c_.budget || walk_ > kWalkCap + range_bytes_)
             return fail(kFatNotChecked, "budget");
         return true;
     }
-    bool step(uint32_t* c, bool* end);
+    bool seen(uint32_t c) const { return c - lo_ < span_ && b_bits_.get(c - lo_); }
+    void see(uint32_t c)
+    {
+        if (c - lo_ < span_)
+            b_bits_.set(c - lo_);
+    }
+    void unsee(uint32_t c)
+    {
+        if (c - lo_ < span_)
+            b_bits_.clear(c - lo_);
+    }
+    uint32_t* loop_at(size_t slot) { return loop_.p ? loop_.p + slot * 3 : nullptr; }
+    void loop_from(size_t slot, uint32_t start)
+    {
+        if (uint32_t* s = loop_at(slot)) {
+            s[0] = start;
+            s[1] = 1;
+            s[2] = 0;
+        }
+    }
+    size_t lost_ix(uint32_t c) const
+    {
+        const uint32_t* at = std::lower_bound(lost_->begin(), lost_->end(), c);
+        return at != lost_->end() && *at == c ? (size_t)(at - lost_->begin()) : SIZE_MAX;
+    }
+    bool step(uint32_t* c, bool* end, uint32_t* loop);
+    void phase_lost();
     void heads();
     void order();
     bool cut_to(uint32_t c, uint32_t w) const;
@@ -304,10 +364,13 @@ private:
     Scan* scan_;
     FatProgress* prog_;
     int64_t until_;
-    uint64_t reached_ = 0, charged_ = 0;
+    uint64_t reached_ = 0, charged_ = 0, walk_ = 0;
     bool blocked_ = false;
-    Bits b_bits_;
-    Buf<uint32_t> crc_, crc2_;
+    uint32_t pass_ = 0, passes_ = 1, lo_ = 0, span_ = 0;
+    Bits b_bits_, flags_;
+    List own_;
+    List* lost_ = nullptr;
+    Buf<uint32_t> crc_, crc2_, loop_;
     Buf<uint8_t> c1_, c2_, lru_, unit_;
     Buf<Level> stack_;
     int32_t tag_[kPages];
@@ -470,7 +533,7 @@ bool Checker::fat(uint32_t c, uint32_t* v)
     return true;
 }
 
-bool Checker::step(uint32_t* c, bool* end)
+bool Checker::step(uint32_t* c, bool* end, uint32_t* loop)
 {
     uint32_t v;
     if (!fat(*c, &v))
@@ -493,11 +556,22 @@ bool Checker::step(uint32_t* c, bool* end)
         c_.range_reached++;
         return false;
     }
-    if (b_bits_.get(v)) {
+    if (seen(v)) {
         c_.revisit++;
         return false;
     }
-    b_bits_.set(v);
+    see(v);
+    if (loop) {
+        if (v == loop[0]) {
+            c_.revisit++;
+            return false;
+        }
+        if (++loop[2] == loop[1]) {
+            loop[0] = v;
+            loop[1] *= 2;
+            loop[2] = 0;
+        }
+    }
     reached_++;
     *c = v;
     return true;
@@ -506,9 +580,11 @@ bool Checker::step(uint32_t* c, bool* end)
 void Checker::file(uint32_t start, uint32_t size, uint8_t place)
 {
     bool ours = place == kAtSvc || place == kAtArt;
-    c_.files++;
-    if (!blocked_)
-        c_.budget += kPage;
+    if (!pass_) {
+        c_.files++;
+        if (!blocked_)
+            c_.budget += kPage;
+    }
     if (start == 0) {
         if (size > 0)
             c_.start0_size++;
@@ -518,16 +594,17 @@ void Checker::file(uint32_t start, uint32_t size, uint8_t place)
         c_.start_range++;
         return;
     }
-    if (b_bits_.get(start)) {
+    if (seen(start)) {
         c_.revisit++;
         return;
     }
-    b_bits_.set(start);
+    see(start);
     reached_++;
     uint64_t want = ((uint64_t)size + g_.csize() - 1) / g_.csize(), n = 1;
     uint32_t c = start, keep = start, from = scan_ ? scan_->tail.n : 0;
-    bool end = false, cut = ours && size && scan_;
-    while (step(&c, &end) && !end) {
+    bool end = false, cut = ours && size && scan_ && !pass_;
+    loop_from(kLoopSlots - 1, start);
+    while (step(&c, &end, loop_at(kLoopSlots - 1)) && !end) {
         n++;
         if (n == want)
             keep = c;
@@ -536,7 +613,7 @@ void Checker::file(uint32_t start, uint32_t size, uint8_t place)
     }
     if (cut && (stop_ || !end))
         scan_->tail.n = from;
-    if (stop_ || !end)
+    if (stop_ || !end || pass_)
         return;
     if (size == 0)
         c_.size0_start++;
@@ -558,30 +635,39 @@ void Checker::file(uint32_t start, uint32_t size, uint8_t place)
 
 bool Checker::enter(uint32_t start, uint8_t place)
 {
-    c_.dirs++;
-    if (!blocked_)
-        c_.budget += kPage;
+    if (!pass_) {
+        c_.dirs++;
+        if (!blocked_)
+            c_.budget += kPage;
+    }
     if (start < 2 || start >= g_.max_cluster) {
         c_.start_range++;
         return false;
     }
-    if (b_bits_.get(start)) {
+    if (seen(start)) {
         c_.revisit++;
         return false;
     }
-    b_bits_.set(start);
+    if (passes_ > 1 && !pass_)
+        for (int i = 0; i <= top_; i++)
+            if (stack_.p[i].start == start) {
+                c_.revisit++;
+                return false;
+            }
+    see(start);
     reached_++;
     if (top_ >= kDepthCap) {
         c_.depth++;
         return false;
     }
     Level& l = stack_.p[++top_];
-    l.cluster = start;
+    l.cluster = l.start = start;
     l.block = l.zeros = 0;
     l.scanned = false;
     l.first = true;
     l.place = place;
     l.name = l.seen = 0;
+    loop_from((size_t)top_, start);
     return true;
 }
 
@@ -727,10 +813,12 @@ bool Checker::scan(Level& l, uint32_t n)
         l.zeros = 0;
     }
     l.first = false;
-    if (l.place == kAtArt && top_ >= 3)
-        c_.erased_art += erased;
-    else
-        c_.erased += erased;
+    if (!pass_) {
+        if (l.place == kAtArt && top_ >= 3)
+            c_.erased_art += erased;
+        else
+            c_.erased += erased;
+    }
     l.scanned = true;
     l.next = 0;
     return !stop_;
@@ -762,6 +850,8 @@ bool Checker::drop(const Level& l, uint32_t i, const uint8_t* e)
         c_.into_free++;
         return true;
     }
+    if (pass_)
+        return true;
     if (scan_ && c_.art_drop < kFatFixHeads)
         for (uint32_t j = 0; j <= run; j++) {
             Slot& s = scan_->del[scan_->dels++];
@@ -775,9 +865,10 @@ bool Checker::drop(const Level& l, uint32_t i, const uint8_t* e)
 void Checker::phase_d()
 {
     int64_t t0 = now_ms();
-    c_.budget = (uint64_t)range_bytes_ * 8 > kBudgetFloor ? (uint64_t)range_bytes_ * 8 : kBudgetFloor;
-    if (!b_bits_.make(a_, g_.max_cluster) || !lru_.make(a_, (size_t)kPages * kPage) || !unit_.make(a_, kUnit) ||
-        !stack_.make(a_, kDepthCap + 1)) {
+    if (!pass_)
+        c_.budget = (uint64_t)range_bytes_ * 8 > kBudgetFloor ? (uint64_t)range_bytes_ * 8 : kBudgetFloor;
+    if (!b_bits_.make(a_, span_) || (!lru_.p && !lru_.make(a_, (size_t)kPages * kPage)) ||
+        (!unit_.p && !unit_.make(a_, kUnit)) || !stack_.make(a_, kDepthCap + 1)) {
         nomem();
         return;
     }
@@ -787,16 +878,17 @@ void Checker::phase_d()
     }
     top_ = 0;
     Level& root = stack_.p[0];
-    root.cluster = g_.bits == 32 ? g_.root_cluster : 0;
+    root.cluster = root.start = g_.bits == 32 ? g_.root_cluster : 0;
     root.block = root.zeros = 0;
     root.scanned = root.first = false;
     root.place = kAtOther;
     root.name = root.seen = 0;
     reached_ = 0;
     if (g_.bits == 32) {
-        b_bits_.set(g_.root_cluster);
+        see(g_.root_cluster);
         reached_++;
     }
+    loop_from(0, root.cluster);
     uint64_t used = (uint64_t)g_.max_cluster - 2 - c_.free - c_.bad;
     if (prog_)
         prog_->begin("d", used);
@@ -833,7 +925,7 @@ void Checker::phase_d()
             else if (top_ == 1 && (art_hit_[i >> 3] >> (i & 7) & 1))
                 place = kAtArt;
             uint32_t s = entry_start(e, g_.bits), v = 1;
-            if (place == kAtArt && top_ >= 2 && s >= 2 && s < g_.max_cluster && !b_bits_.get(s) && !fat(s, &v))
+            if (place == kAtArt && top_ >= 2 && s >= 2 && s < g_.max_cluster && !seen(s) && !fat(s, &v))
                 return;
             if (v == 0) {
                 if (!drop(l, i, e))
@@ -850,7 +942,7 @@ void Checker::phase_d()
         }
         uint32_t c = l.cluster;
         bool end = false;
-        if (!step(&c, &end) || end) {
+        if (!step(&c, &end, loop_at((size_t)top_)) || end) {
             if (stop_)
                 return;
             top_--;
@@ -860,11 +952,13 @@ void Checker::phase_d()
         if (l.place == kAtArt && top_ >= 3 && !fat(c, &v))
             return;
         if (v == 0) {
-            b_bits_.clear(c);
+            unsee(c);
             reached_--;
-            c_.art_cut++;
-            if (scan_)
-                scan_->end(l.cluster, scan_->tail.n);
+            if (!pass_) {
+                c_.art_cut++;
+                if (scan_)
+                    scan_->end(l.cluster, scan_->tail.n);
+            }
             top_--;
             continue;
         }
@@ -877,7 +971,7 @@ void Checker::phase_d()
         unit_.drop(a_);
     }
     stack_.drop(a_);
-    c_.ms_d = now_ms() - t0;
+    c_.ms_d += now_ms() - t0;
     if (prog_)
         prog_->end(reached_);
 }
@@ -887,16 +981,21 @@ void Checker::phase_l()
     int64_t t0 = now_ms();
     bool two = scan_ && g_.fats == 2 && c_.fat2_sectors;
     size_t chunk = two ? kChunk / 2 : kChunk;
+    int bits = g_.bits;
+    uint32_t hi = lo_ + span_;
+    size_t from = (size_t)(entry_off(lo_, bits) / kPage * kPage);
+    size_t to = (size_t)((((uint64_t)hi * (uint64_t)bits + 7) / 8 + kPage - 1) / kPage * kPage);
+    if (to > range_bytes_)
+        to = range_bytes_;
     if (prog_)
-        prog_->begin("l", range_bytes_);
+        prog_->begin("l", to - from);
     if (!c1_.make(a_, chunk) || (two && !c2_.make(a_, chunk))) {
         nomem();
         return;
     }
-    int bits = g_.bits;
     uint32_t bad = bad_value(bits), low = low_mask(bits), flags = entry1_flags(bits);
-    for (size_t off = 0; off < range_bytes_; off += chunk) {
-        size_t n = range_bytes_ - off < chunk ? range_bytes_ - off : chunk;
+    for (size_t off = from; off < to; off += chunk) {
+        size_t n = to - off < chunk ? to - off : chunk;
         if (!read(g_.fat_off(0) + off, c1_.p, n))
             return;
         r_.done(g_.fat_off(0) + off, n);
@@ -906,7 +1005,7 @@ void Checker::phase_l()
             r_.done(g_.fat_off(1) + off, n);
         }
         if (prog_)
-            prog_->at(off + n);
+            prog_->at(off - from + n);
         for (size_t p = 0; p < n; p += kPage)
             if (crc32(c1_.p + p, n - p < kPage ? n - p : kPage) != crc_.p[(off + p) / kPage] ||
                 (two && crc32(c2_.p + p, n - p < kPage ? n - p : kPage) != crc2_.p[(off + p) / kPage])) {
@@ -915,9 +1014,9 @@ void Checker::phase_l()
             }
         uint32_t first = (uint32_t)((uint64_t)off * 8 / (uint64_t)bits);
         uint32_t last = (uint32_t)((uint64_t)(off + n) * 8 / (uint64_t)bits);
-        if (last > g_.max_cluster)
-            last = g_.max_cluster;
-        for (uint32_t c = first; c < last; c++) {
+        if (last > hi)
+            last = hi;
+        for (uint32_t c = first < lo_ ? lo_ : first; c < last; c++) {
             size_t at = (size_t)(c - first) * (size_t)bits / 8;
             uint32_t raw1 = fat_entry(c1_.p + at, c, bits), v = raw1 & low;
             uint32_t raw2 = two ? fat_entry(c2_.p + at, c, bits) : raw1;
@@ -931,45 +1030,99 @@ void Checker::phase_l()
                     else
                         scan_->entry1 = true;
                 } else if (v == w) {
-                } else if (b_bits_.get(c) && v != bad && w != bad && cut_to(c, w)) {
-                } else if (b_bits_.get(c) || v == bad || w == bad) {
+                } else if (seen(c) && v != bad && w != bad && cut_to(c, w)) {
+                } else if (seen(c) || v == bad || w == bad) {
                     scan_->veto = "veto";
                 } else if (v == 0) {
                     scan_->mirror.add(c);
                 }
             }
-            if (c < 2 || v == 0 || v == bad || b_bits_.get(c))
+            if (c < 2 || v == 0 || v == bad || seen(c))
                 continue;
             c_.lost++;
-            if (scan_) {
-                scan_->lost.add(c);
-                if (v >= 2 && v < g_.max_cluster && b_bits_.get(v))
-                    scan_->into.add(c);
-            }
+            if (lost_)
+                lost_->add(c);
+            if (scan_ && passes_ == 1 && v >= 2 && v < g_.max_cluster && seen(v))
+                scan_->into.add(c);
             if (v < 2 || (v < bad && v >= g_.max_cluster))
                 c_.range_lost++;
         }
     }
     c2_.drop(a_);
     if (prog_)
-        prog_->end(range_bytes_);
-    if (c_.lost && !phase_ln("l2", false))
-        return;
-    if (c_.lost && scan_ && scan_->lost.n <= kFatFixClusters) {
-        if (prog_)
-            prog_->begin("l3", scan_->lost.n);
-        for (uint32_t c : scan_->lost)
-            if (!b_bits_.get(c)) {
-                c_.lost_chains++;
-                scan_->heads.add(c);
-            }
-        if (prog_)
-            prog_->end(scan_->lost.n);
-    } else if (c_.lost && !phase_ln("l3", true)) {
-        return;
+        prog_->end(to - from);
+    if (passes_ == 1) {
+        if (c_.lost && !phase_ln("l2", false))
+            return;
+        if (c_.lost && scan_ && scan_->lost.n <= kFatFixClusters) {
+            if (prog_)
+                prog_->begin("l3", scan_->lost.n);
+            for (uint32_t c : scan_->lost)
+                if (!b_bits_.get(c)) {
+                    c_.lost_chains++;
+                    scan_->heads.add(c);
+                }
+            if (prog_)
+                prog_->end(scan_->lost.n);
+        } else if (c_.lost && !phase_ln("l3", true)) {
+            return;
+        }
     }
     c1_.drop(a_);
-    c_.ms_l = now_ms() - t0;
+    c_.ms_l += now_ms() - t0;
+}
+
+void Checker::phase_lost()
+{
+    int64_t t0 = now_ms();
+    const List& lost = *lost_;
+    if (!c_.lost || lost.n > kFatFixClusters)
+        return;
+    if (!flags_.make(a_, lost.n) || !c1_.make(a_, kChunk)) {
+        nomem();
+        return;
+    }
+    if (prog_)
+        prog_->begin("l2", range_bytes_);
+    int bits = g_.bits;
+    uint32_t bad = bad_value(bits), low = low_mask(bits), lo = *lost.begin(), hi = lost.end()[-1];
+    for (size_t off = 0; off < range_bytes_; off += kChunk) {
+        size_t n = range_bytes_ - off < kChunk ? range_bytes_ - off : kChunk;
+        if (!read(g_.fat_off(0) + off, c1_.p, n))
+            return;
+        r_.done(g_.fat_off(0) + off, n);
+        if (prog_)
+            prog_->at(off + n);
+        for (size_t p = 0; p < n; p += kPage)
+            if (crc32(c1_.p + p, n - p < kPage ? n - p : kPage) != crc_.p[(off + p) / kPage]) {
+                fail(kFatMismatch, "mismatch");
+                return;
+            }
+        uint32_t first = (uint32_t)((uint64_t)off * 8 / (uint64_t)bits);
+        uint32_t last = (uint32_t)((uint64_t)(off + n) * 8 / (uint64_t)bits);
+        if (last > g_.max_cluster)
+            last = g_.max_cluster;
+        for (uint32_t c = first < 2 ? 2 : first; c < last; c++) {
+            uint32_t v = fat_entry(c1_.p + (size_t)(c - first) * (size_t)bits / 8, c, bits) & low;
+            size_t i = v >= lo && v <= hi && v < bad ? lost_ix(v) : SIZE_MAX;
+            if (i != SIZE_MAX)
+                flags_.set((uint32_t)i);
+        }
+    }
+    if (prog_) {
+        prog_->end(range_bytes_);
+        prog_->begin("l3", lost.n);
+    }
+    for (uint32_t i = 0; i < lost.n; i++)
+        if (!flags_.get(i)) {
+            c_.lost_chains++;
+            if (scan_)
+                scan_->heads.add(lost.b.p[i]);
+        }
+    if (prog_)
+        prog_->end(lost.n);
+    c1_.drop(a_);
+    c_.ms_l += now_ms() - t0;
 }
 
 bool Checker::phase_ln(const char* phase, bool l3)
@@ -1069,13 +1222,30 @@ void Checker::heads()
                 return;
             if (v == 0 || v >= bad || v < 2 || v >= g_.max_cluster)
                 break;
-            if (std::binary_search(scan_->into.begin(), scan_->into.end(), c)) {
-                scan_->knot = true;
-                return;
+            if (passes_ == 1) {
+                if (std::binary_search(scan_->into.begin(), scan_->into.end(), c)) {
+                    scan_->knot = true;
+                    return;
+                }
+                if (!b_bits_.get(v))
+                    break;
+                b_bits_.clear(v);
+            } else {
+                size_t i = lost_ix(v);
+                if (i == SIZE_MAX) {
+                    uint32_t w;
+                    if (!fat(v, &w))
+                        return;
+                    if (w != 0 && w != bad) {
+                        scan_->knot = true;
+                        return;
+                    }
+                    break;
+                }
+                if (!flags_.get((uint32_t)i))
+                    break;
+                flags_.clear((uint32_t)i);
             }
-            if (!b_bits_.get(v))
-                break;
-            b_bits_.clear(v);
             c = v;
         }
         size_t m = g_.csize();
@@ -1092,8 +1262,8 @@ void Checker::heads()
             }
         }
     }
-    for (uint32_t c : scan_->lost)
-        if (b_bits_.get(c)) {
+    for (const uint32_t* c = scan_->lost.begin(); c != scan_->lost.end(); c++)
+        if (passes_ == 1 ? b_bits_.get(*c) : flags_.get((uint32_t)(c - scan_->lost.begin()))) {
             scan_->knot = true;
             return;
         }
@@ -1103,18 +1273,50 @@ void Checker::heads()
 
 void Checker::run()
 {
+    uint64_t w = window_of(g_, scan_ != nullptr);
+    passes_ = (uint32_t)((g_.max_cluster + w - 1) / w);
     if (prog_)
-        prog_->need(5);
+        prog_->need((scan_ ? 7 : 5) + 2 * (passes_ - 1));
     boot_sectors();
     if (!stop_)
         phase_f();
-    if (!stop_)
+    lost_ = scan_ ? &scan_->lost : passes_ > 1 ? &own_ : nullptr;
+    if (!stop_ && passes_ > 1 &&
+        ((!scan_ && !own_.make(a_, kFatFixClusters)) || !loop_.make(a_, kLoopSlots * 3)))
+        nomem();
+    uint64_t charged = 0, walk = 0;
+    uint32_t p = 0;
+    for (; p < passes_ && !stop_ && !(p && c_.blocking()); p++) {
+        pass_ = p;
+        if (p == 1) {
+            charged = charged_;
+            walk = walk_;
+            loop_.drop(a_);
+        }
+        if (p) {
+            charged_ = walk_ = 0;
+            b_bits_.drop(a_);
+        }
+        lo_ = (uint32_t)(p * w);
+        span_ = (uint32_t)std::min<uint64_t>(w, g_.max_cluster - lo_);
         phase_d();
-    if (!stop_ && scan_)
-        order();
-    if (!stop_)
-        phase_l();
-    if (!stop_ && scan_ && c_.lost && scan_->lost.n <= kFatFixClusters &&
+        if (!stop_ && scan_ && !p)
+            order();
+        if (!stop_)
+            phase_l();
+    }
+    pass_ = 0;
+    bool post = passes_ == 1;
+    if (!post) {
+        b_bits_.drop(a_);
+        span_ = 0;
+        charged_ = charged;
+        walk_ = walk;
+        post = !stop_ && p == passes_;
+        if (post)
+            phase_lost();
+    }
+    if (post && !stop_ && scan_ && c_.lost && scan_->lost.n <= kFatFixClusters &&
         (scan_->heads.n <= kFatFixHeads || scan_->lost.n <= kFatFixFew))
         heads();
     bool broken = c_.blocking() || ((c_.art_drop || c_.art_cut) && stop_ != kFatNotChecked);
@@ -2449,11 +2651,6 @@ void Repair::check(Scan& scan, bool* refused)
         c_.exit = gr;
         return;
     }
-    if (fat_over_cap(c_.g)) {
-        c_.exit = kFatNotChecked;
-        c_.why = "cap";
-        return;
-    }
     if (c_.g.serial != o_.serial || c_.g.total != o_.total) {
         c_.exit = kFatNotChecked;
         c_.why = "volume";
@@ -2838,8 +3035,7 @@ void Repair::body()
         }
         FatGeom g;
         std::string why;
-        bool ident = fat_geom(s, size_, &g, &why) == kFatClean && !fat_over_cap(g) && g.serial == o_.serial &&
-                     g.total == o_.total;
+        bool ident = fat_geom(s, size_, &g, &why) == kFatClean && g.serial == o_.serial && g.total == o_.total;
         Run run;
         int err = 0;
         if (!load(en, &run, &err)) {
@@ -3099,7 +3295,9 @@ int fat_geom(const uint8_t* s, uint64_t size, FatGeom* g, std::string* why)
     return kFatClean;
 }
 
-bool fat_over_cap(const FatGeom& g) { return g.max_cluster - 2 > board::kFatClusterCap; }
+bool fat_over_cap(const FatGeom& g) { return g.max_cluster > 2 && g.max_cluster - 2 > board::kFatClusterCap; }
+
+size_t fat_check_need(const FatGeom& g) { return fat_over_cap(g) ? cap_need(false) : g.need(); }
 
 bool FatCheck::blocking() const
 {
@@ -3130,15 +3328,12 @@ FatCheck fat_check(FatReader& r, uint64_t size, FatAlloc& a, FatProgress* p, int
         c.exit = kFatBlocking;
     } else if (g != kFatClean) {
         c.exit = g;
-    } else if (fat_over_cap(c.g)) {
-        c.exit = kFatNotChecked;
-        c.why = "cap";
     } else {
         c.vol = fat_vol(c.g.serial, c.g.total);
         c.dirty_state = c.g.state & 1;
         size_t limit = a.limit;
         if (a.limit == SIZE_MAX)
-            a.limit = c.g.need();
+            a.limit = fat_check_need(c.g);
         Checker(r, a, c, nullptr, p, until).run();
         a.limit = limit;
     }
@@ -3277,7 +3472,8 @@ int fat_volume(FatReader& r, uint64_t size, FatVolume* v)
         return exfat_volume(s, size, v);
     if (rc != kFatClean)
         return rc;
-    v->over_cap = g.max_cluster - 2 > kFatUnitClusters;
+    v->scale = fat_scale(g, false);
+    v->fix_scale = fat_scale(g, true);
     uint32_t cb = clean_bit(g.bits);
     if (cb && r.read(g.fat_off(0) + (uint64_t)(g.bits / 8), e, (size_t)(g.bits / 8)))
         return kFatIo;
@@ -3303,6 +3499,8 @@ int fat_backup_volume(FatReader& r, uint64_t size, FatVolume* v)
     v->serial = g.serial;
     v->total = g.total;
     v->has_serial = true;
+    v->scale = fat_scale(g, false);
+    v->fix_scale = fat_scale(g, true);
     return kFatClean;
 }
 
@@ -3401,6 +3599,8 @@ int fat_probe(const FatVolume& v, const std::string& record, const std::string& 
 {
     if (fat_pend_has(pend, v))
         return kFatProbeCheck;
+    if (v.scale >= 2)
+        return kFatClean;
     std::string line = fat_line(record, v);
     if (line.empty())
         return v.dirty ? kFatProbeCheck : kFatClean;

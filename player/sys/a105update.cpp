@@ -1414,7 +1414,7 @@ std::string card_rw_why(const UpdEnv& env, const CardLayout& l, const std::strin
     int pe = store.get(data + "/fatfix.pend", &pend);
     std::vector<uint8_t> rec;
     read_file(data + "/fatcheck.vol", rec, 64 << 10);
-    if (rc != kFatIo && rc != kFatNotChecked && !v.over_cap &&
+    if (rc != kFatIo && rc != kFatNotChecked &&
         (rc != kFatClean || (pe && pe != ENOENT) ||
          fat_probe(v, std::string(rec.begin(), rec.end()), pe ? "" : pend) == kFatProbeCheck))
         return "card needs a check";

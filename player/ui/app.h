@@ -6708,6 +6708,7 @@ private:
     std::shared_ptr<const App*> self_ = std::make_shared<const App*>(this);
     Rect timed_rows_[DamageLog::kParts];
     int timed_n_ = 0;
+    bool close_mark_ = false;
 };
 
 }

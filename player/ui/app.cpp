@@ -10782,8 +10782,11 @@ void App::page_form(bool hide_focus, bool covered, bool chrome, bool count, Rect
     int n = 0;
     Rect r = page_damage(gen, hide_focus, covered, chrome, count ? site : Rect{}, parts, n);
     if constexpr (!Backend::kWarm) {
-        r = parts[0] = kScreen;
-        n = 1;
+        bool closing = close_mark_ && !count && page_covered_ && !covered;
+        if (!closing || hide_focus != page_hide_ || chrome != page_chrome_) {
+            r = parts[0] = kScreen;
+            n = 1;
+        }
     }
     page_hide_ = hide_focus;
     page_covered_ = covered;
@@ -22138,17 +22141,22 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
     case Keyboard::Act::Back:
         if (kbd_.request().target == KbTarget::Search) {
             search_due_ = -1;
-            if (search_query_.empty() || search_clear_)
+            if (search_query_.empty() || search_clear_) {
                 pop_page(now);
-            else
+            } else {
+                close_mark_ = true;
                 close_keyboard(now);
+                close_mark_ = false;
+            }
             return;
         }
         if (kbd_.edited()) {
             discard_slot_ = -1;
             open_dialog(DialogKind::Discard, "discard text?", {kYes, kNo}, 1, now);
         } else {
+            close_mark_ = true;
             close_keyboard(now);
+            close_mark_ = false;
         }
         return;
     case Keyboard::Act::Done: {

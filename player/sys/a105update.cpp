@@ -6,7 +6,9 @@
 #include <cstring>
 #include <cstdio>
 #include <fcntl.h>
+#include <linux/fs.h>
 #include <mutex>
+#include <sys/ioctl.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -1392,7 +1394,54 @@ void card_say(const std::string& line)
         fprintf(stderr, "funeos-update: card layout: %s\n", line.c_str());
 }
 
-bool card_mount(const UpdEnv& env, const std::string& at, std::string* again = nullptr, bool ro = true)
+std::string card_rw_why(const UpdEnv& env, const CardLayout& l, const std::string& data)
+{
+    if (board::kExfatReadOnly && l.fs == "exfat")
+        return "card is exfat, read only";
+    std::string node = env.dev_dir + "/" + l.node;
+    int f = ::open(node.c_str(), O_RDONLY | O_CLOEXEC);
+    if (f < 0)
+        return "card not read";
+    FatFdReader r(f);
+    uint64_t size = 0;
+    uint8_t s[512];
+    FatVolume v;
+    int rc = ioctl(f, BLKGETSIZE64, &size) == 0 ? fat_volume(r, size, &v) : kFatIo;
+    int e = r.read(0, s, sizeof s);
+    ::close(f);
+    std::string pend;
+    FatFileStore store;
+    int pe = store.get(data + "/fatfix.pend", &pend);
+    std::vector<uint8_t> rec;
+    read_file(data + "/fatcheck.vol", rec, 64 << 10);
+    if (rc != kFatIo && rc != kFatNotChecked && !v.over_cap &&
+        (rc != kFatClean || (pe && pe != ENOENT) ||
+         fat_probe(v, std::string(rec.begin(), rec.end()), pe ? "" : pend) == kFatProbeCheck))
+        return "card needs a check";
+    std::string fmt = data + "/format.pend", cid = trim(read_text(env.sys_block + "/mmcblk1/device/cid"));
+    if (!exists(fmt) || cid.empty())
+        return "";
+    if (e)
+        return "card not read";
+    FatFmtLine line;
+    int err = 0;
+    switch (fat_fmt_gate(fmt, cid, fat_fmt_hash(s), &line, &err)) {
+    case FatFmtGate::None:
+    case FatFmtGate::Dropped:
+        return "";
+    case FatFmtGate::DropFailed:
+        fprintf(stderr, "funeos-update: %s: the line of %s not dropped: %s\n", fmt.c_str(), cid.c_str(), strerror(err));
+        return "";
+    case FatFmtGate::Held:
+        return "card format not finished";
+    case FatFmtGate::Unread:
+        break;
+    }
+    return "card format record not read";
+}
+
+bool card_mount(const UpdEnv& env, const std::string& at, std::string* again = nullptr, bool ro = true,
+                const std::string& data = "", std::string* refused = nullptr)
 {
     std::string disk = env.dev_dir + "/mmcblk1", why;
     int f = ::open(disk.c_str(), O_RDONLY | O_CLOEXEC);
@@ -1413,6 +1462,12 @@ bool card_mount(const UpdEnv& env, const std::string& at, std::string* again = n
         return false;
     }
     card_say("");
+    std::string no = ro ? "" : card_rw_why(env, l, data);
+    if (!no.empty()) {
+        if (refused)
+            *refused = no;
+        return false;
+    }
     const char* type = card_mount_type(l.fs);
     return *type && mount_ro(env, env.dev_dir + "/" + l.node, at, type, "", ro);
 }
@@ -1831,9 +1886,12 @@ bool upd_mount_card(const UpdEnv& env, const std::string& at, const std::functio
     return false;
 }
 
-bool upd_mount_card_rw(const UpdEnv& env, const std::string& at)
+std::string upd_mount_card_rw(const UpdEnv& env, const std::string& at, const std::string& data)
 {
-    return card_in(env) && card_mount(env, at, nullptr, false);
+    std::string why;
+    if (card_in(env) && card_mount(env, at, nullptr, false, data, &why))
+        return "";
+    return why.empty() ? "no card" : why;
 }
 
 std::string upd_recovery_install(const UpdEnv& env, const std::string& at)

@@ -3467,12 +3467,8 @@ int run_recovery(Fonts& fonts)
     };
     rio.logs = [&e] {
         bool data = upd_mount_data(e, "/data", {}, true);
-        std::string why;
-        if (!data) {
-            why = "data not read";
-        } else if (!upd_mount_card_rw(e, board::kMount)) {
-            why = "no card";
-        } else {
+        std::string why = data ? upd_mount_card_rw(e, board::kMount, "/data/funeos") : "data not read";
+        if (why.empty()) {
             LogCopier copier;
             LogsDone done;
             if (!copier.start(false)) {

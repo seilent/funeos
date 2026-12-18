@@ -127,7 +127,7 @@ bool upd_data_slot(const UpdEnv& env, const std::string& at, const std::function
 UpdData upd_builtin(const UpdEnv& env, const std::string& at, const UpdHooks& h, std::string& line);
 bool upd_mount_card(const UpdEnv& env, const std::string& at, const std::function<void()>& feed,
                     const std::function<void(int)>& sleep_ms);
-bool upd_mount_card_rw(const UpdEnv& env, const std::string& at);
+std::string upd_mount_card_rw(const UpdEnv& env, const std::string& at, const std::string& data);
 std::string upd_recovery_install(const UpdEnv& env, const std::string& at);
 AbError upd_setup_gpt(const UpdEnv& env, const std::string& name, const std::string& at, int out,
                       const std::string& sums);

@@ -334,6 +334,11 @@ These parts of the images are not built here.
   Bluetooth power device and driver (`build/lib/cywdhdfix.py`), with no source offer
 - R1: the AIC8800D80 firmware from the AICSemi archive, with no license text
 - AP80: HiBy's stock 3.10 kernel and rootfs
+- HiBy M500: HiBy's 5.15.153-android13-8-g84497f562fd2 kernel, the `boot_b.img` of HiBy firmware 1.40 pinned by
+  sha256 in `build/m500/kernel.txt`, shipped unchanged as `boot.img`, with no source offer
+- HiBy M500: in `init_boot.img`, HiBy's own `init_boot` ramdisk kept whole under the funeOS init (its first stage init
+  as `init.real`, its kernel modules and their load lists, `build/m500/init/mkcpio6.py`), and HiBy's touch driver
+  `gt9xx.ko` (modinfo `license=GPL v2`), with no source offer
 - NW-A105: the Wi-Fi and QCA Bluetooth firmware stay on the unit's own vendor partition and load from
   `/vendor/firmware`; the image holds only two links to the Bluetooth files (`rampatch_tlv_3.2.tlv`,
   `nvm_tlv_3.2.bin`) in `/lib/firmware/qca/`

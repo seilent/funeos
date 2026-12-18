@@ -9001,23 +9001,21 @@ void App::page_home()
 
 void App::page_model()
 {
-    if (over_ == Over::None || phase_ != Phase::Page || stack_.empty() || page_gen_ != page_screen()) {
-        page_model_on_ = false;
+    if (phase_ != Phase::Page || stack_.empty() || top() == PageId::Np || page_gen_ != page_screen())
         return;
-    }
     PageId id = top();
     PrepStamp s = prep_stamp(id);
-    uint64_t sig = ((uint64_t)s.rev << 32) | s.lib;
-    if (!page_model_on_ || page_model_id_ != id) {
-        page_model_on_ = true;
-        page_model_id_ = id;
-        page_model_sig_ = sig;
+    bool known = warm_page_ == id, rows = known && s.lib == warm_key_.lib && s.warm.gen == warm_key_.warm.gen;
+    if (rows && s.rev == warm_key_.rev)
         return;
+    Rect site = kScreen;
+    if (rows && id == PageId::Settings && s.scroll == warm_key_.scroll) {
+        site = settings_.content_dirt();
+        warm_key_.rev = s.rev;
+        if (site.empty())
+            return;
     }
-    if (sig == page_model_sig_)
-        return;
-    page_model_sig_ = sig;
-    page_form(page_hide_, page_covered_, page_chrome_, true, kScreen);
+    page_form(page_hide_, page_covered_, page_chrome_, true, site);
     if (over_ != Over::PullDown)
         over_dirty_ = true;
 }
@@ -35816,6 +35814,10 @@ Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, 
     uint32_t moves = std::exchange(page_twin_moves_, 0);
     if (gen < 8 || stack_.empty() || top() == PageId::Np) {
         warm_focus_ = -2;
+        if (!stack_.empty() && top() != PageId::Np) {
+            warm_page_ = top();
+            warm_key_ = twin_key(warm_page_);
+        }
         return kScreen;
     }
     PageId id = top();

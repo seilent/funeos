@@ -8,6 +8,7 @@
 #include "../audio/src/tube.h"
 #include "../audio/src/xfeed.h"
 #include "../board/board.h"
+#include "../gfx/wrap.h"
 #include "../lib/util.h"
 #include "../sys/wall.h"
 #include "accent.h"
@@ -667,7 +668,8 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
     auto same = [](const SRow& a, const SRow& b) {
         return a.key == b.key && a.title == b.title && a.value == b.value && a.read_only == b.read_only &&
                a.swatch == b.swatch && a.words == b.words && a.lines == b.lines && a.svc == b.svc && a.sub == b.sub &&
-               a.pad == b.pad && a.band == b.band && a.sub_y == b.sub_y && a.height == b.height;
+               a.sub_lines == b.sub_lines && a.pad == b.pad && a.band == b.band && a.sub_y == b.sub_y &&
+               a.height == b.height;
     };
     if (!scope_ || dirty_ || rows_.size() != was_rows.size() || tops_ != was_tops) {
         dirty_ = true;
@@ -691,6 +693,7 @@ void SettingsPage::measure(SRow& r, const std::vector<std::string>& cands) const
     r.band = pitch;
     r.sub_y = 0;
     r.height = sz().settingsPitch;
+    r.sub_lines.clear();
     if (!r.sub)
         return;
     TextStyle ts = role::pageRowTitle.style(), vs = sz().settingsValue.style(), ss = sz().settingsSub.style();
@@ -703,7 +706,10 @@ void SettingsPage::measure(SRow& r, const std::vector<std::string>& cands) const
         if (settings_value_lines(fonts_, role::pageRowTitle, wide, v, editable(r)).size() > 1)
             drawn = std::max(drawn, two_value);
     int block = r.key == Key::EarEq ? std::max(two_title, two_value) : drawn;
-    int gap = px(kOne), sub = fonts_.ascent(ss.px) + fonts_.descent(ss.px);
+    r.sub_lines = wrap_lines(fonts_, ss, r.sub, to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge), SIZE_MAX);
+    if (r.sub_lines.empty())
+        r.sub_lines.push_back(r.sub);
+    int gap = px(kOne), sub = (fonts_.ascent(ss.px) + fonts_.descent(ss.px)) * (int)r.sub_lines.size();
     int h = block + gap + sub + 2 * fx_floor(ts.px * tok::settingsSubPad);
     r.pad = (h - drawn - gap - sub) / 2;
     r.band = drawn;
@@ -2226,8 +2232,12 @@ void SettingsPage::row_parts(int i, int top, SettingsParts& p, const LineBox& bo
     }
     if (r.sub) {
         TextStyle ss = sz().settingsSub.style();
-        p.sub = settings_text_box(fonts_, {{ss, r.sub, to64(tok::hubEdge), top + r.sub_y + fonts_.ascent(ss.px)}},
-                                  Rect{0, top, right64 >> 6, top + px(r.height)}.intersect(p.band), box);
+        int line_h = fonts_.ascent(ss.px) + fonts_.descent(ss.px);
+        std::vector<GlowText> st;
+        for (size_t k = 0; k < r.sub_lines.size(); k++)
+            st.push_back({ss, r.sub_lines[k].c_str(), to64(tok::hubEdge),
+                          top + r.sub_y + fonts_.ascent(ss.px) + (int)k * line_h});
+        p.sub = settings_text_box(fonts_, st, Rect{0, top, right64 >> 6, top + px(r.height)}.intersect(p.band), box);
     }
     settings_glow_text(fonts_, role::pageRowTitle, r.lines, y, clip_x, h, to64(tok::hubEdge), p.glow, p.glow_clip);
     p.title = settings_text_box(fonts_, p.glow, p.glow_clip, box);
@@ -2274,7 +2284,8 @@ SettingsPage::Act SettingsPage::act_on(int row, int64_t now)
 uint64_t SettingsPage::row_stamp(int i) const
 {
     const SRow& r = rows_[(size_t)i];
-    return stamp_mix({hash64(r.title), hash64(r.value), r.sub ? hash64(r.sub) : 0, (uint64_t)r.swatch,
+    return stamp_mix({hash64(r.title), hash64(r.value), r.sub ? hash64(r.sub) : 0, (uint64_t)r.sub_lines.size(),
+                      (uint64_t)r.swatch,
                       (uint64_t)(editing_ && r.key == edit_key_), (uint64_t)layouts_});
 }
 
@@ -2348,9 +2359,12 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
     if (r.sub) {
         TextStyle ss = sz().settingsSub.style();
         Rect clip{0, top, right64 >> 6, top + px(r.height)};
-        ok = draw_clipped(c, fonts_, ss, r.sub, to64(tok::hubEdge), top + r.sub_y + fonts_.ascent(ss.px),
-                          alpha256(sub_alpha(i, now)), clip, {}, kWhite) &&
-             ok;
+        int line_h = fonts_.ascent(ss.px) + fonts_.descent(ss.px);
+        for (size_t k = 0; k < r.sub_lines.size(); k++)
+            ok = draw_clipped(c, fonts_, ss, r.sub_lines[k], to64(tok::hubEdge),
+                              top + r.sub_y + fonts_.ascent(ss.px) + (int)k * line_h, alpha256(sub_alpha(i, now)), clip,
+                              {}, kWhite) &&
+                 ok;
     }
     if (!rest_ && glow_.key() == i && !lit && !glow_.live(now))
         glow_.clear();

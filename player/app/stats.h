@@ -234,16 +234,26 @@ struct FrameRing {
 
     void refuse(const char* k, const char* move, bool full)
     {
+        if (refused_n > kRefused)
+            return;
         uint32_t h = 2166136261u;
         for (const char* s : {k, move})
             for (const char* c = s; *c; c++)
                 h = (h ^ (uint8_t)*c) * 16777619u;
-        for (int i = 0; i < refused_n; i++)
+        for (int i = 0; i < std::min(refused_n, kRefused); i++)
             if (refused[i] == h)
                 return;
-        if (refused_n < kRefused)
-            refused[refused_n++] = h;
         char b[192];
+        if (refused_n == kRefused) {
+            refused_n++;
+            snprintf(b, sizeof b, "funeos: frame labels: %d refusals said, the rest unsaid", kRefused);
+            if (sink)
+                sink(b);
+            else
+                log_info("%s\n", b);
+            return;
+        }
+        refused[refused_n++] = h;
         snprintf(b, sizeof b, "funeos: frame labels: %.63s%s%.15s not kept, %s %d %s", k, *move ? "-" : "", move,
                  full ? "the table holds" : "longer than", full ? kLabels : kName - 1, full ? "names" : "bytes");
         if (sink)

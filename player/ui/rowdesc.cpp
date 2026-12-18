@@ -266,9 +266,9 @@ RowDesc desc(K k, BtRole role)
     case K::SaverLyricsScene:
         return words("saverLyricsScene", kind::toggle, true, toggle, toggle_words);
     case K::SaverBlur:
+        return words("saverBlur", kind::toggle, true, toggle, toggle_words);
     case K::NpWhenIdle:
         return words("nowPlayingWhenIdle", kind::toggle, true, toggle, toggle_words);
-        return words("saverBlur", kind::toggle, true, toggle, toggle_words);
     case K::ArtistPhoto:
         return words("artistPhoto", kind::toggle, true, toggle, toggle_words);
     case K::LyricsStyle:

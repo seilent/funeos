@@ -363,6 +363,14 @@ bool SettingsPage::editable(const SRow& r) const
     }
 }
 
+std::string SettingsPage::usb_live() const
+{
+    UsbMode um = info_.usb_dac ? UsbMode::Audio : prefs_.usb_mode;
+    if (um == UsbMode::Prompt && info_.usb_web && info_.usb_failed)
+        um = UsbMode::Web;
+    return std::string(kUsbNames[(int)um]) + (info_.usb_failed ? " (failed)" : "");
+}
+
 std::string SettingsPage::clock_value(Key k) const
 {
     std::tm t = k == field_ ? clock_ : wall_tm(info_.wall);
@@ -563,16 +571,10 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     }
     pv = Pivot::Connect;
     bool usb_edit = editing_ && edit_key_ == Key::UsbMode;
-    UsbMode um = usb_edit ? usb_draft_ : info_.usb_dac ? UsbMode::Audio : prefs_.usb_mode;
-    if (um == UsbMode::Prompt && info_.usb_web && info_.usb_failed && !usb_edit)
-        um = UsbMode::Web;
     bool charge_only = !board::kUsbCleared || info_.charge_file;
     if (!host)
         row(Key::UsbMode, "usb mode",
-            charge_only ? "charge"
-                        : std::string(kUsbNames[(int)um]) +
-                              (info_.usb_failed && !usb_edit ? " (failed)" : ""),
-            charge_only);
+            charge_only ? "charge" : usb_edit ? std::string(kUsbNames[(int)usb_draft_]) : usb_live(), charge_only);
     if (!host && info_.usb_offered)
         row(Key::UsbStorage, "usb storage", "", true);
     bool debug = editing_ && edit_key_ == Key::UsbDebug ? debug_draft_ : info_.usb_debug_held || prefs_.usb_debug;
@@ -657,6 +659,10 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
             r.words.push_back("scan failed");
         } else if (r.key == Key::Scrobble && info_.scrob_parked)
             r.words.push_back(scrobble_shown(prefs_.scrobble, true));
+        else if (r.key == Key::UsbMode && !r.read_only) {
+            r.words.push_back(usb_live());
+            r.words.push_back(kUsbNames[(int)prefs_.usb_mode]);
+        }
         if (r.key == Key::Rescan && info_.not_read)
             r.words.push_back(unread);
         std::vector<std::string> cands = r.words;
@@ -671,11 +677,22 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
             rows_.push_back(r);
     tops_.assign(rows_.size(), 0);
     heights_.assign(rows_.size(), 0);
+    stamps_.assign(rows_.size(), 0);
     fx y = 0;
+    shape_ = rows_.size();
     for (size_t i = 0; i < rows_.size(); i++) {
+        const SRow& r = rows_[i];
         tops_[i] = y;
         heights_[i] = rows_[i].height;
         y += rows_[i].height;
+        shape_ = stamp_mix({shape_, (uint64_t)rows_[i].key, hash64(rows_[i].svc),
+                            (uint64_t)(uint32_t)rows_[i].height});
+        stamps_[i] = stamp_mix({hash64(r.value), r.sub ? hash64(r.sub) : 0, (uint64_t)r.swatch, (uint64_t)editable(r),
+                                (uint64_t)(uint32_t)r.pad, (uint64_t)(uint32_t)r.band, (uint64_t)(uint32_t)r.sub_y});
+        for (const std::string& l : r.lines)
+            stamps_[i] = stamp_mix({stamps_[i], hash64(l)});
+        for (const std::string& l : r.sub_lines)
+            stamps_[i] = stamp_mix({stamps_[i], hash64(l)});
     }
     content_h_ = y;
     if (motion_.switching(now) && (tops_ != in_tops_ || heights_ != in_heights_))
@@ -1761,12 +1778,17 @@ void SettingsPage::set_index(Key k, int i)
     }
 }
 
+bool SettingsPage::lifts(int i) const
+{
+    if (!focusable(i) || !editable(rows_[(size_t)i]))
+        return false;
+    RowKind r = row_kind(rows_[(size_t)i].key);
+    return r == RowKind::Live || r == RowKind::Draft;
+}
+
 bool SettingsPage::begin_pick(int64_t now)
 {
-    if (editing_ || !focusable(focus_) || !editable(rows_[(size_t)focus_]))
-        return false;
-    RowKind r = row_kind(focus_key());
-    if (r != RowKind::Live && r != RowKind::Draft)
+    if (editing_ || !lifts(focus_))
         return false;
     begin_edit(now);
     return true;
@@ -2348,6 +2370,11 @@ uint64_t SettingsPage::row_stamp(int i) const
                       (uint64_t)(editing_ && r.key == edit_key_), (uint64_t)layouts_});
 }
 
+uint64_t SettingsPage::lift_stamp(int i) const
+{
+    return stamp_mix({stamps_[(size_t)i], (uint64_t)(editing_ && rows_[(size_t)i].key == edit_key_)});
+}
+
 bool SettingsPage::press_served(int64_t now) const
 {
     if (editing_)
@@ -2394,7 +2421,7 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
     const SRow& r = rows_[(size_t)i];
     int h = r.band, y = top + r.pad;
     fx mix = focus_mix(i, now);
-    bool lit = rest_ ? i == step_row_ && step_lit_ : lit_.on(i, now);
+    bool lit = rest_ ? i == step_row_ && step_lit_ : lift_ ? lit_.up_on(i, now) : lit_.on(i, now);
     fx ta = lit ? tok::alpha_full : fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix);
     fx va = fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, mix);
     int right64 = to64(canvas_w() - tok::hubEdge);
@@ -2425,11 +2452,12 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
                               {}, kWhite) &&
                  ok;
     }
-    if (!rest_ && glow_.key() == i && !lit && !glow_.live(now))
+    bool bare = rest_ || lift_;
+    if (!bare && glow_.key() == i && !lit && !glow_.live(now))
         glow_.clear();
-    if (!rest_ && back_glow_.key() == i && !back_glow_.live(now))
+    if (!bare && back_glow_.key() == i && !back_glow_.live(now))
         back_glow_.clear();
-    PressGlow* glow = rest_ ? nullptr : glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr;
+    PressGlow* glow = bare ? nullptr : glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr;
     return (i == hide_row ||
             draw_settings_title(c, fonts_, role::pageRowTitle, r.lines, y, alpha256(ta), clip_x, h, glow, now)) &&
            ok;

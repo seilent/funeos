@@ -313,6 +313,7 @@ public:
     PaneGround pivot_ground() const { return PaneGround::page(ui_scheme()); }
     void set_twin(bool on) { twin_ = on; }
     void set_rest(bool on) { rest_ = on; }
+    void set_lift(bool on) { lift_ = on; }
     int rest_row() const { return rest_row_; }
     void set_rest_row(int row) { rest_row_ = row; }
     void set_rest_step(int row, bool up, bool lit)
@@ -402,6 +403,8 @@ public:
         return dirty_ || retry_ || !rows_due_.empty();
     }
     Rect content_dirt() const;
+    const HeldRows& rows_due() const { return rows_due_; }
+    void rows_done() { rows_due_.clear(); }
     bool press_served(int64_t now) const;
     bool idle(int64_t now) const;
     bool in_motion(int64_t now) const;
@@ -433,6 +436,9 @@ public:
     Rect body() const { return content_rect(); }
     uint32_t gen() const { return layouts_; }
     uint64_t row_stamp(int i) const;
+    uint64_t shape() const { return shape_; }
+    uint64_t lift_stamp(int i) const;
+    bool lifts(int i) const;
     void rows_rest(int64_t now);
     void press_rows(int64_t now, HeldRows& out) const;
     Key key_at(int i) const { return i >= 0 && i < (int)rows_.size() ? rows_[(size_t)i].key : Key::None; }
@@ -520,6 +526,7 @@ private:
     int get(Key k, const Prefs& p) const;
     void put(Key k, Prefs& p, int v) const;
     bool editable(const SRow& r) const;
+    std::string usb_live() const;
     bool focusable(int i) const { return i >= 0 && i < (int)rows_.size(); }
     int nearest(int from, int dir) const;
     void set_focus(int i, int64_t now, bool animate);
@@ -552,8 +559,10 @@ private:
     Prefs prefs_, original_, base_;
     SettingsInfo info_;
     uint32_t info_rev_ = 0, layouts_ = 0;
+    uint64_t shape_ = 0;
     std::vector<SRow> all_, rows_;
     std::vector<fx> tops_, heights_;
+    std::vector<uint64_t> stamps_;
     fx content_h_ = 0;
     bool editing_ = false, keyed_ = false;
     Key edit_key_ = Key::None;
@@ -577,7 +586,8 @@ private:
     LitRow lit_;
     PressGlow glow_, back_glow_;
     bool key_glow_ = false;
-    bool dirty_ = true, retry_ = false, twin_ = false, rest_ = false, press_dirty_ = false, paint_ = false;
+    bool dirty_ = true, retry_ = false, twin_ = false, rest_ = false, lift_ = false, press_dirty_ = false,
+         paint_ = false;
     bool step_up_ = false, step_lit_ = false, scope_ = false;
     int rest_row_ = -1, step_row_ = -1;
     HeldRows rows_drawn_, rows_due_;

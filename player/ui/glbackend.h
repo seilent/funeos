@@ -909,7 +909,8 @@ private:
         uint32_t ram = 0, want = 0, gen = 0, calls = 0, wait_ver = 0, nogrow = 0, nogrow_ver = 0, pgen = 0, lgen = 0;
         int flat = -1, band = -1;
         Rect reach, view;
-        bool waits = false;
+        bool waits = false, keep_all = false;
+        Rect keep;
         GpuBandList left, acc;
         DamageLog log;
     };

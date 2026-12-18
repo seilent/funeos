@@ -76,6 +76,7 @@ public:
         rest_ = on;
         eq_.set_rest(on);
     }
+    void set_lift(bool on) { eq_.set_lift(on); }
     void list_paint(Canvas& c, int64_t now) { draw_content(c, now, false); }
     Rect list_clip() const { return content_rect(); }
     PivotMotion& pivot_motion() { return motion_; }

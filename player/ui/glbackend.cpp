@@ -24,8 +24,8 @@ constexpr int64_t kGpuBeginBytes = ((kGpuBeginMs * 1000000 + kFrameNs - 1) / kFr
 
 constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Jump", "Press",      "NpUnder", "NpAhead",
                                        "QpPages",  "Fan",      "BootLogo",   "Lock", "PageArrive", "PageDrag",
-                                       "OvPage",   "StyleRest", "StyleMove", "Read", "JumpAhead", "Nav"};
-static_assert(std::size(kWarmByName) == (size_t)WarmBy::Nav + 1, "a log name for every warm set tag");
+                                       "OvPage",   "StyleRest", "StyleMove", "Read", "JumpAhead", "Nav", "Lift"};
+static_assert(std::size(kWarmByName) == (size_t)WarmBy::Lift + 1, "a log name for every warm set tag");
 constexpr const char* kRestGates[] = {"none", "run", "press", "down", "wait"};
 constexpr const char* kDrawNames[] = {"pinned", "whole", "stand", "stale", "hold"};
 
@@ -239,6 +239,17 @@ int span_bands(Rect at, Rect slot, Rect* out, int n)
         if (Rect r = span_place(at, slot, out[i]); !r.empty())
             out[m++] = r;
     return n < 0 ? -1 : m;
+}
+
+int damage_parts(const FrameSources& src, uint16_t layer, uint32_t from, uint32_t to, Rect* parts)
+{
+    Rect d;
+    int n = src.damage_bands(layer, from, to, parts, kGpuBands);
+    if (n < 0 && src.damage(layer, from, to, d)) {
+        parts[0] = d;
+        n = 1;
+    }
+    return n;
 }
 
 constexpr int kLandKeys = 15;
@@ -3034,7 +3045,28 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
     if (piece && lo >= hi)
         return;
     int at = std::clamp((r.view.empty() ? (r.reach.y0 + r.reach.y1) / 2 : r.view.y0) - e.r.y0, lo, hi), first = 0;
-    for (int done = rows(key, id, e.version, &first); piece || done < h + 2;) {
+    int done = rows(key, id, e.version, &first);
+    if (piece && !master && done < 0) {
+        bool all = held(key, id, r.ram);
+        int f = 0, d = all ? h + 2 : rows(key, id, r.ram, &f);
+        Rect parts[kGpuBands];
+        int n = d > f && !table_.pinned(key) ? damage_parts(src, layer, r.ram, e.version, parts) : -1;
+        int c0 = f > 0 ? f - 1 : 0, c1 = d > h ? h : d - 1;
+        r.left.clear();
+        r.keep = Rect{0, f, w + 2, d};
+        r.keep_all = all;
+        for (int i = 0; i < n; i++)
+            r.left.add(Rect{0, std::clamp(parts[i].y0 - e.r.y0 - 1, c0, c1), w,
+                            std::clamp(parts[i].y1 - e.r.y0 + 1, c0, c1)});
+        if (n >= 0 && r.left.empty()) {
+            table_.carry(key, id, e.version, all, f, d);
+            r.ram = e.version;
+            if (held(key, id, e.version))
+                return;
+            done = rows(key, id, e.version, &first);
+        }
+    }
+    while (piece || done < h + 2) {
         if (warm_late(budget, 0, 0))
             return;
         int n = joint_ ? band_rows(w + 2, budget / 2, budget / 2) : band_rows(w + 2, left, budget);
@@ -3042,8 +3074,12 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
         if (n < 1)
             return;
         int y0 = done > 0 ? done - 1 : 0, y1 = std::min(y0 + n, h);
-        bool full = y1 == h;
-        if (piece) {
+        bool full = y1 == h, owe = piece && !r.left.empty();
+        if (owe) {
+            y0 = r.left.r[0].y0;
+            y1 = std::min(y0 + n, r.left.r[0].y1);
+            full = false;
+        } else if (piece) {
             int c0 = first > 0 ? first - 1 : 0, c1 = done > h ? h : done - 1;
             if (done < 0 || c1 < lo || c0 > hi)
                 c0 = c1 = at;
@@ -3132,7 +3168,16 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
             stand_reset();
         budget -= std::max(up, up_bytes);
         r.t = gl_pan_geom(v);
-        if (full)
+        if (piece)
+            r.ram = e.version;
+        if (owe) {
+            r.left.r[0].y0 = y1;
+            if (r.left.r[0].y0 >= r.left.r[0].y1)
+                r.left.r[0] = r.left.r[--r.left.n];
+            if (r.left.empty())
+                table_.carry(key, id, e.version, r.keep_all, r.keep.y0, r.keep.y1);
+        }
+        if (full || (owe && held(key, id, e.version)))
             return;
         done = piece ? rows(key, id, e.version, &first) : r1;
     }
@@ -3188,12 +3233,8 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
         r.log.clear();
     } else if (e.version != r.want) {
         auto owe = [&](uint32_t from) {
-            Rect parts[kGpuBands], d;
-            int n = src.damage_bands(layer, from, e.version, parts, kGpuBands);
-            if (n < 0 && src.damage(layer, from, e.version, d)) {
-                parts[0] = d;
-                n = 1;
-            }
+            Rect parts[kGpuBands];
+            int n = damage_parts(src, layer, from, e.version, parts);
             for (int i = 0; i < n; i++)
                 r.left.add(parts[i].intersect(all));
             return n >= 0;

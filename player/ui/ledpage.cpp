@@ -44,6 +44,12 @@ void LedPage::set_rows(const std::vector<LRow>& rows, int64_t now)
     uint64_t key = list_.focus_key();
     int was = rows_.count();
     rows_.v = rows;
+    shape_ = rows_.v.size();
+    for (const LRow& r : rows_.v)
+        shape_ = stamp_mix({shape_, (uint64_t)r.key});
+    stamps_.resize(rows_.v.size());
+    for (size_t i = 0; i < rows_.v.size(); i++)
+        stamps_[i] = row_stamp((int)i);
     if (!list_.keep_motion(&rows_, was, key))
         list_.reset_model(&rows_, now, key);
     dirty_ = true;
@@ -104,12 +110,13 @@ bool LedPage::draw_content(Canvas& c, int64_t now)
         if (rest_ && i == hide_whole_)
             continue;
         const LRow& r = rows_.v[(size_t)i];
-        bool lit = rest_ ? i == step_row_ && step_lit_ : lit_.on(i, now);
-        if (!rest_ && glow_.key() == i && !lit && !glow_.live(now))
+        bool lit = rest_ ? i == step_row_ && step_lit_ : lift_ ? lit_.up_on(i, now) : lit_.on(i, now);
+        bool bare = rest_ || lift_;
+        if (!bare && glow_.key() == i && !lit && !glow_.live(now))
             glow_.clear();
-        if (!rest_ && back_glow_.key() == i && !back_glow_.live(now))
+        if (!bare && back_glow_.key() == i && !back_glow_.live(now))
             back_glow_.clear();
-        PressGlow* g = rest_ ? nullptr : glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr;
+        PressGlow* g = bare ? nullptr : glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr;
         ok = draw_settings_row(c, fonts_, role::pageRowTitle, r.title, r.value, top, list_.row_alpha(i, now, kOne, 0),
                                r.words, lit, g, now, r.key == edit_, r.mixed) &&
              ok;
@@ -183,6 +190,16 @@ uint64_t LedPage::row_stamp(int i) const
     for (const std::string& w : r.words)
         h = stamp_mix({h, hash64(w)});
     return h;
+}
+
+uint64_t LedPage::lift_stamp(int i) const
+{
+    return stamp_mix({stamps_[(size_t)i], (uint64_t)(rows_.v[(size_t)i].key == edit_)});
+}
+
+bool LedPage::lifts(int i) const
+{
+    return i >= 0 && i < rows_.count() && !SettingsPage::led_state_key(rows_.v[(size_t)i].key);
 }
 
 void LedPage::row_parts(int i, int top, SettingsParts& p, const LineBox& box) const

@@ -498,6 +498,22 @@ int SlotTable::rows(int slot, uint32_t layer, uint32_t version, int* first) cons
     return b.layer == layer && b.version == version && !b.whole ? b.rows : -1;
 }
 
+void SlotTable::carry(int slot, uint32_t layer, uint32_t version, bool whole, int first, int rows)
+{
+    if (!bound(slot))
+        return;
+    Slot& sl = slots_[slot - 1];
+    Rec& b = sl.b[0];
+    if (sl.n != 1 || sl.writing >= 0 || sl.pin >= 0 || b.layer != layer)
+        return;
+    b.version = version;
+    b.whole = whole;
+    b.first = whole ? 0 : first;
+    b.rows = whole ? b.h : rows;
+    sl.cur = whole ? 0 : -1;
+    sl.band = whole ? -1 : 0;
+}
+
 void SlotTable::ground_of(int slot, uint32_t src, int& gx, uint32_t& gnd) const
 {
     gx = 0;

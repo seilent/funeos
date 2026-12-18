@@ -173,6 +173,12 @@ void EqPane::build(int64_t now, uint64_t focus)
     uint64_t key = focus ? focus : list_.focus_key();
     int was = rows_.count();
     rows_.v = std::move(out);
+    shape_ = rows_.v.size();
+    for (const ERow& r : rows_.v)
+        shape_ = stamp_mix({shape_, row_key(r)});
+    stamps_.resize(rows_.v.size());
+    for (size_t i = 0; i < rows_.v.size(); i++)
+        stamps_[i] = row_stamp((int)i);
     if (!list_.keep_motion(&rows_, was, key))
         list_.reset_model(&rows_, now, key);
     if (editing_ && list_.focus_key() != edit_key_)
@@ -362,14 +368,30 @@ bool EqPane::end_field(int64_t now)
     return true;
 }
 
-bool EqPane::begin_pick()
+bool EqPane::lifts(int i) const
 {
-    int i = list_.focus_row();
     if (!store_ || i < 0 || i >= (int)rows().size())
         return false;
     const ERow& r = rows()[(size_t)i];
-    if ((r.kind != ERow::Mode && r.kind != ERow::Profile && r.kind != ERow::Preset && !on_row(r)) || other_stage(r))
+    return (r.kind == ERow::Mode || r.kind == ERow::Profile || r.kind == ERow::Preset || on_row(r)) && !other_stage(r);
+}
+
+bool EqPane::lift_ahead(int i) const
+{
+    if (lifts(i))
+        return true;
+    if (editing_ || !store_ || i < 0 || i >= (int)rows().size())
         return false;
+    ERow::Kind k = rows()[(size_t)i].kind;
+    return k == ERow::Preamp || k == ERow::Gain;
+}
+
+bool EqPane::begin_pick()
+{
+    int i = list_.focus_row();
+    if (!lifts(i))
+        return false;
+    const ERow& r = rows()[(size_t)i];
     field_snap_ = store_->snapshot(output_);
     pick_row_ = r;
     pick_on_ = true;
@@ -626,7 +648,7 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
     fx enter = enter_of(i, now);
     int shift = enter < kOne ? to64(fx_mul(kOne - enter, tok::motion_listChangeShift)) : 0;
     fx mix = list_.row_alpha(i, now, kOne, 0), dim = dim_of(r, now);
-    bool lit = rest_ ? i == step_row_ && step_lit_ : lit_.on(i, now);
+    bool lit = rest_ ? i == step_row_ && step_lit_ : lift_ ? lit_.up_on(i, now) : lit_.on(i, now);
     fx ta = lit ? tok::alpha_full
                 : fx_lerp(fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix),
                           fx_lerp(tok::alpha_low, tok::alpha_high, mix), dim);
@@ -639,11 +661,12 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
     int x64 = g.x64, right64 = g.right64, tbase = g.tbase, tpitch = g.tpitch, h = g.h;
     Rect gc = g.gc;
     bool ok = true;
-    if (!rest_ && glow_.key() == i && !lit && !glow_.live(now))
+    bool bare = rest_ || lift_;
+    if (!bare && glow_.key() == i && !lit && !glow_.live(now))
         glow_.clear();
-    if (!rest_ && back_glow_.key() == i && !back_glow_.live(now))
+    if (!bare && back_glow_.key() == i && !back_glow_.live(now))
         back_glow_.clear();
-    if (PressGlow* p = rest_ ? nullptr : glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr) {
+    if (PressGlow* p = bare ? nullptr : glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr) {
         std::vector<GlowText> gt;
         settings_glow_text(fonts_, role::pageRowTitle, tl, top, kPortraitW, h, x64, gt, gc);
         ok = p->draw(c, fonts_, gt, gt.size(), gc, {}, now);
@@ -689,6 +712,11 @@ uint64_t EqPane::row_stamp(int i) const
 {
     const ERow& r = rows_.v[(size_t)i];
     return stamp_mix({hash64(r.title), hash64(r.value), (uint64_t)r.kind, (uint64_t)other_stage(r)});
+}
+
+uint64_t EqPane::lift_stamp(int i) const
+{
+    return stamp_mix({stamps_[(size_t)i], (uint64_t)(editing_ && i == list_.focus_row())});
 }
 
 Rect EqPane::body() const { return Rect{0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}; }

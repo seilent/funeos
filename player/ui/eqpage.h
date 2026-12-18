@@ -54,6 +54,11 @@ public:
         for (EqPane& q : panes_)
             q.set_rest(on);
     }
+    void set_lift(bool on)
+    {
+        for (EqPane& q : panes_)
+            q.set_lift(on);
+    }
     void list_paint(Canvas& c, int64_t now) { eq_pane().draw_content(c, now, false); }
     Rect list_clip() const { return content_rect(); }
     PivotMotion& pivot_motion() { return motion_; }

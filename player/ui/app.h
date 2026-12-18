@@ -287,6 +287,7 @@ enum class LayerBlock : uint8_t {
     Style,
     Read,
     Nav,
+    Lift,
     Count
 };
 
@@ -295,7 +296,7 @@ inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},
                                                             {80, 16},  {96, 16},  {112, 16}, {298, 15},
                                                             {382, 42}, {180, 8},  {188, 3},  {347, 2},
                                                             {274, 11}, {285, 8},  {293, 4},  {349, 12},
-                                                            {kReadPage0, kReadPages}, {364, 1}};
+                                                            {kReadPage0, kReadPages}, {364, 1}, {424, 6}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 
@@ -345,6 +346,20 @@ static_assert(layer_ids(LayerBlock::Press).first == kPressHalo && kPressStep == 
 constexpr bool press_cover(uint16_t id)
 {
     return id < kPressStep || (id >= kPressRingHalo && id < kPressOver) || id >= kPressCell;
+}
+constexpr uint16_t kLiftRow = 424;
+constexpr int kLiftScan = 4, kLiftFades = 2, kLiftRows = kLiftScan + kLiftFades;
+constexpr int kPressAll = kPressParts + kLiftRows;
+static_assert(layer_ids(LayerBlock::Lift).first == kLiftRow && layer_ids(LayerBlock::Lift).count == kLiftRows,
+              "the lift rows are the Lift block: a layer for each row in play (live, previous and two rest rows) "
+              "and a whole one more for each of the two that fade");
+constexpr uint16_t press_id(int k)
+{
+    return (uint16_t)(k < kPressParts ? kPressHalo + k : kLiftRow + k - kPressParts);
+}
+constexpr int press_part_of(uint16_t id)
+{
+    return layer_in(LayerBlock::Lift, id) ? kPressParts + id - kLiftRow : id - kPressHalo;
 }
 template <class P, class = void> inline constexpr bool kRestFramed = false;
 template <class P> inline constexpr bool kRestFramed<P, std::void_t<decltype(P::kRestFrame)>> = P::kRestFrame;
@@ -5978,9 +5993,10 @@ private:
         RestLook look;
         int step = -1, fade = -1;
         fx mix = 0;
-        bool list = false;
+        bool list = false, still = false;
         uint32_t drawn = 0, seq = 0;
         uint64_t base = 0;
+        int64_t at = -1;
     };
     struct PressRow {
         Rect box, test, title, strip[3];
@@ -5990,7 +6006,7 @@ private:
         bool up = false, hide = false, lit = false, tq = false;
     };
     std::vector<Rect> press_holes_;
-    PressPart press_part_[kPressParts];
+    PressPart press_part_[kPressAll];
     TileText press_text_;
     std::vector<GlowText> press_glow_;
     struct HideTest {
@@ -6011,6 +6027,9 @@ private:
     std::vector<uint8_t> hide_m_;
     uint16_t press_warm_ids_[kPressParts] = {};
     int press_warm_n_ = 0;
+    uint16_t lift_warm_ids_[kLiftRows] = {};
+    int lift_warm_n_ = 0;
+    fd::Warm lift_warm_by_ = fd::Warm::Press;
     bool press_short_ = false;
     Rect press_ring_was_, press_ring_;
     Coverage press_arc_;
@@ -6050,6 +6069,7 @@ private:
     uint32_t parts_pass_ = 0;
     void press_ops(Frame& f) const;
     void press_warm(const uint16_t* ids, int n);
+    void lift_warm(bool on, fd::Warm by);
     bool press_hide(PageId id, int row, Rect box, uint64_t what, const RestLook& look);
     void press_drew(PageId id, int64_t now);
     Painted press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a);
@@ -6088,11 +6108,11 @@ private:
     bool list_geom(PageId id, ListGeom& g);
     pos64 list_offset(PageId id);
     bool list_moving(PageId id);
-    bool list_busy(PageId id, int64_t now);
+    bool list_busy(PageId id, int64_t now, bool lift = false);
     bool list_draws(int64_t now);
     bool lift_list(int64_t now);
     Painted list_content(uint32_t v, Canvas& c, int oy);
-    Painted list_render(Canvas& c, int oy, const RestLook& look, int step, fx mix, int hide);
+    Painted list_render(Canvas& c, int oy, const RestLook& look, int step, fx mix, int hide, int64_t at = -1);
     struct ListStep {
         int kind = 0, k = -1, a = 0;
         Rect clip;
@@ -6103,14 +6123,19 @@ private:
     Rect list_step_rect_;
     bool list_steps(PageId id, int64_t now, const ListGeom& g, bool build);
     bool list_scan(PageId id, int64_t now, const ListGeom& g, bool build);
+    bool lift_scan(PageId id, int64_t now, const ListGeom& g, bool frame);
+    void list_step_ops(Frame& f, const ListGeom& g, uint16_t first, int cap, bool flat);
     int list_pure(PageId id, ListView& v, int row, Rect box, const RestLook& look, bool test);
     int list_layer(int row, Rect rows, Rect box, int view, const RestLook& look, int step, fx mix, uint64_t key,
-                   uint64_t base, bool* used, int fade);
-    int list_newest(int row, uint64_t base) const;
+                   uint64_t base, bool* used, int fade, bool lift = false);
+    int list_newest(int row, uint64_t base, bool lift = false) const;
     bool list_frame(int64_t now, Presenter& p, Rect& d);
     void list_settle(bool same, int64_t now);
-    void list_bump(const Rect* parts, int n);
+    void list_bump(const Rect* parts, int n, bool exact = false);
+    void list_lead(const Rect* parts, int n);
+    void rows_lead(PageId id);
     void list_take(PageId id, int64_t now);
+    DamageLog list_log_;
     uint32_t list_ver_ = 1, list_rest_ver_ = 0, list_run_ver_ = 0;
     RestLook list_look_;
     uint32_t list_seq_ = 0;

@@ -45,7 +45,7 @@ constexpr Warm kWarmOrder[] = {Warm::Move, Warm::Press, Warm::Ahead, Warm::Rest,
 
 enum class WarmBy : uint8_t {
     HomeRest, RestPage, RestSwitch, Jump, Press, NpUnder, NpAhead, QpPages, Fan, BootLogo, Lock, PageArrive, PageDrag,
-    OvPage, StyleRest, StyleMove, Read, JumpAhead, Nav
+    OvPage, StyleRest, StyleMove, Read, JumpAhead, Nav, Lift
 };
 
 struct FrameHooks {

@@ -203,6 +203,7 @@ struct LitRow {
     }
     void reset() { row = -1; }
     bool on(int r, int64_t now) const { return r >= 0 && r == row && (until < 0 || now < until); }
+    bool up_on(int r, int64_t now) const { return r >= 0 && r == row && now < end; }
 };
 
 struct PressSlots {

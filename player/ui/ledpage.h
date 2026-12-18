@@ -54,6 +54,9 @@ public:
     uint32_t gen() const { return list_.gen(); }
     Rect body() const { return content_rect(); }
     uint64_t row_stamp(int i) const;
+    uint64_t shape() const { return stamp_mix({shape_, (uint64_t)(uint32_t)list_.pitch()}); }
+    uint64_t lift_stamp(int i) const;
+    bool lifts(int i) const;
     void row_parts(int i, int top, SettingsParts& p, const LineBox& box = {}) const;
     void rows_rest(int64_t now);
     void press_rows(int64_t now, HeldRows& out) const;
@@ -78,6 +81,7 @@ public:
         rest_ = on;
         list_.set_rest(on);
     }
+    void set_lift(bool on) { lift_ = on; }
     void list_paint(Canvas& c, int64_t now) { draw_content(c, now); }
     Rect list_clip() const { return content_rect(); }
     bool idle(int64_t now) const;
@@ -134,7 +138,10 @@ private:
     Chrome chrome_;
     Rows rows_;
     ListView list_;
-    bool dirty_ = true, retry_ = false, twin_ = false, rest_ = false, press_dirty_ = false, step_lit_ = false;
+    uint64_t shape_ = 0;
+    std::vector<uint64_t> stamps_;
+    bool dirty_ = true, retry_ = false, twin_ = false, rest_ = false, lift_ = false, press_dirty_ = false,
+         step_lit_ = false;
     bool lit_drawn_ = false;
     int step_row_ = -1, hide_whole_ = -1;
     HeldRows rows_drawn_;

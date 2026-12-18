@@ -131,6 +131,7 @@ public:
     void ring(int slot, int j, int w, int h);
     bool whole(int slot, uint32_t layer) const;
     int rows(int slot, uint32_t layer, uint32_t version, int* first = nullptr) const;
+    void carry(int slot, uint32_t layer, uint32_t version, bool whole, int first, int rows);
     bool resolve(GlFrameCmd& c);
     void commit(uint32_t seq, GlFrameCmd& c);
     void redirty(const uint32_t* ids, size_t n);

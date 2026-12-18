@@ -75,6 +75,7 @@ public:
         phones_list_.set_rest(on);
         eq_.set_rest(on);
     }
+    void set_lift(bool on) { eq_.set_lift(on); }
     ListView* rest_list()
     {
         return pivot_ == Phone ? &phones_list_ : pivot_ == Headphones ? &list_ : pivot_ == Eq ? &eq_.list() : nullptr;

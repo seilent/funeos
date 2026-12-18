@@ -113,6 +113,10 @@ public:
     Rect body() const;
     fx row_dim(int i, int64_t now) const;
     uint64_t row_stamp(int i) const;
+    uint64_t shape() const { return stamp_mix({shape_, (uint64_t)(uint32_t)list_.pitch()}); }
+    uint64_t lift_stamp(int i) const;
+    bool lifts(int i) const;
+    bool lift_ahead(int i) const;
     void row_parts(int i, int top, SettingsParts& p, const LineBox& box = {}) const;
     void rows_rest(int64_t now);
     void press_rows(int64_t now, HeldRows& out) const;
@@ -128,6 +132,7 @@ public:
         rest_ = on;
         list_.set_rest(on);
     }
+    void set_lift(bool on) { lift_ = on; }
     void to_top(int64_t now)
     {
         if (list_.to_top(now))
@@ -185,6 +190,8 @@ private:
     Rows rows_;
     ListView list_;
     uint32_t rev_ = 0, levels_rev_ = 0;
+    uint64_t shape_ = 0;
+    std::vector<uint64_t> stamps_;
     std::string peak_line_;
     int64_t enter_at_ = -1, stage_at_ = -1;
     bool enter_held_ = false;
@@ -200,7 +207,7 @@ private:
     bool touch_list_ = false, touch_down_ = false;
     LitRow lit_;
     PressGlow glow_, back_glow_;
-    bool key_glow_ = false, rest_ = false, press_dirty_ = false, step_lit_ = false, lit_drawn_ = false;
+    bool key_glow_ = false, rest_ = false, lift_ = false, press_dirty_ = false, step_lit_ = false, lit_drawn_ = false;
     bool stage_drawn_ = false;
     int step_row_ = -1, hide_whole_ = -1;
     HeldRows rows_drawn_;

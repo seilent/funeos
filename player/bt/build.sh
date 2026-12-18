@@ -475,7 +475,7 @@ btcc() {
             shift
         elif [[ $a == *.c ]]; then
             [[ $a == /* ]] || a=$PWD/$a
-            [[ $a == "$here"/* ]] && srcs+=("$a") || args+=("$a")
+            [[ $a == "$here"/* || $a == "$out"/* ]] && srcs+=("$a") || args+=("$a")
         else
             args+=("$a")
         fi

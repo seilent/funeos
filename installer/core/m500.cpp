@@ -165,7 +165,7 @@ bool flow_has(const Journal& j, const std::string& key, const std::string& value
 std::string mb(uint64_t n) { return std::to_string((n + kMb / 2) / kMb); }
 
 struct Stage {
-    bool read = false, start = false, window = false;
+    bool read = false, start = false, window = false, board_fail = false;
     std::string board, inode;
 };
 
@@ -175,17 +175,18 @@ Stage stage_of(Adb& a)
     int rc = -1;
     Stage st;
     st.read = sh(a,
-                 "test -x " + quoted(kM500Start) + " && echo start && echo \"board $(cat " + quoted(kM500BoardFile) +
-                     ")\" && echo \"inode $(stat -c %i " + quoted(kM500Rootfs) + ")\"; test -e " +
-                     quoted(kM500Window) + " && echo window; true",
+                 "test -x " + quoted(kM500Start) + " && echo start && { b=$(cat " + quoted(kM500BoardFile) +
+                     ") && echo \"board ok $b\" || echo \"board fail\"; } && echo \"inode $(stat -c %i " +
+                     quoted(kM500Rootfs) + ")\"; test -e " + quoted(kM500Window) + " && echo window; true",
                  out, rc) &&
               rc == 0;
     for (const std::string& l : lines_of(out)) {
         std::string t = trimmed(l);
         st.start = st.start || t == "start";
         st.window = st.window || t == "window";
-        if (t.rfind("board ", 0) == 0)
-            st.board = trimmed(t.substr(6));
+        st.board_fail = st.board_fail || t == "board fail";
+        if (t.rfind("board ok ", 0) == 0)
+            st.board = trimmed(t.substr(9));
         if (t.rfind("inode ", 0) == 0)
             st.inode = trimmed(t.substr(6));
     }
@@ -1029,6 +1030,10 @@ Flow::Step Flow::m5_init(const Seen& s)
     if (!m5_.bound)
         reads_.push_back(std::string("m500 start ") + (st.start ? "yes" : "no") + " window " +
                          (st.window ? "yes" : "no") + (st.start ? " board " + st.board : std::string()));
+    if (st.start && st.board_fail) {
+        io_.log.line(std::string("m500 ") + kM500BoardFile + " not read");
+        return fail(std::string("funeOS on the player could not read ") + kM500BoardFile + ".");
+    }
     if (st.start && st.board != "m500") {
         show(Gate::NotM500);
         return again(kPollMs);
@@ -1061,8 +1066,12 @@ Flow::Step Flow::m5_init(const Seen& s)
     for (size_t i = 0; kind_ == "m500-install" && i < std::size(kParts); i++) {
         const UptEntry* e = m5_.rel.entry(kEntries[i]);
         std::string part = slot_part(kParts[i], slot), sha = e ? hex(e->sha, sizeof e->sha) : "";
-        if (!e || part.empty() || flow_write(j_, part) != "ok " + sha)
+        if (!e || part.empty())
             continue;
+        if (flow_write(j_, part).empty()) {
+            io_.log.line("m500 " + part + " has no write line in this flow, not read back");
+            continue;
+        }
         wait_line(kM500Verifying);
         if (!sh(a, fill(m500_guess::kPartSha, {std::to_string(e->size), part}), out, rc,
                 adb_rate_ms(kAdbMsgMs, e->size)))

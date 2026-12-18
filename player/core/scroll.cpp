@@ -264,6 +264,19 @@ void Scroll::fit(pos64 limit, pos64 lo, pos64 hi)
     fit_at_ = pos_;
 }
 
+bool Scroll::shift(pos64 by)
+{
+    if (!anim_ && !fling_)
+        return false;
+    pos_ += by;
+    from_ += by;
+    to_ += by;
+    glide_to_ += by;
+    if (reach_)
+        reach_ += by;
+    return true;
+}
+
 void Scroll::stop()
 {
     if (back_)

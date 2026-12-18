@@ -46,6 +46,7 @@ public:
     pos64 pos_in() const { return pos_ < 0 ? 0 : pos_ > limit_ ? limit_ : pos_; }
     void set(pos64 p);
     void fit(pos64 limit, pos64 lo, pos64 hi);
+    bool shift(pos64 by);
 
     void begin(fx finger);
     void drag(fx finger, int64_t v_finger = 0);

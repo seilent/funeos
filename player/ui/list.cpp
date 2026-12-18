@@ -117,13 +117,16 @@ bool ListView::keep_motion(const ListModel* m, int was, uint64_t key)
 void ListView::reset_model(const ListModel* m, int64_t, uint64_t key)
 {
     pos64 screen = (pos64)row_ * pitch_ - scroll_.pos_in();
+    int was = row_, r = 0, c = 0;
     m_ = m;
+    bool found = key && m_->find(key, r, c);
+    bool carried = found && scroll_.shift((pos64)(r - was) * pitch_);
     sync_limit();
-    int r = 0, c = 0;
-    if (key && m_->find(key, r, c)) {
+    if (found) {
         row_ = r;
         col_ = c;
-        scroll_.set((pos64)row_ * pitch_ - screen);
+        if (!carried)
+            scroll_.set((pos64)row_ * pitch_ - screen);
     } else {
         clamp_focus();
         scroll_.set(scroll_.pos());

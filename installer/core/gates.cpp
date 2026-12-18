@@ -181,7 +181,8 @@ const char* const kStartsOver = "{0}, so the install starts over.";
 const char* const kOldJournal = "You started this install with an older installer";
 const char* const kOutsideUpdate = "Android was updated on this player since you last ran the installer";
 const char* const kStopNotYet = "funeOS is not installed yet. Choose BOOT ANDROID on the player.";
-const char* const kVersionNote = "The player has software version {1}, and funeOS was made for version {0}. The install goes on.";
+const char* const kVersionNote =
+    "You can install funeOS on software version {1}, but funeOS was made for version {0}.";
 const char* const kStopCrashNet = "funeOS does not start on the player.";
 const char* const kOneCopyReplaced = "funeOS replaces one of the player's two Android systems; Android stays on the "
                                      "other. The partition table is saved on this computer either way.";

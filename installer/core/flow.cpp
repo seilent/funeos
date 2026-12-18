@@ -2035,7 +2035,8 @@ Flow::Step Flow::stock_step(const Seen& s)
     if (!run.valid())
         return fail("Android reports no active system ('" + p.slot + "').");
     if (rec.valid() && run.s() != rec.s()) {
-        if (m && p.version == m->version && !j_.has("unlock_start"))
+        std::string was = head_word(j_.get("stock_S"));
+        if (version_ok(was) && version_ok(p.version) && version_cmp(p.version, was) > 0 && !j_.has("unlock_start"))
             return j_.has("fb_write") ? stop("outside_update", fill(kStopOutsideUpdate, {rerun_word()}))
                                       : begin_again("outside_update", kOutsideUpdate);
         none_line(kToLoader);

@@ -1,6 +1,7 @@
 #include "style.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <iterator>
 
 #include "../core/gesture.h"
@@ -55,7 +56,8 @@ constexpr Screen kMusicScreens[] = {Screen::Albums, Screen::Artists, Screen::Son
 static_assert(std::size(kMusicRows) == std::size(kMusicScreens), "a Music row for each list it opens");
 constexpr Screen kHomeScreens[] = {Screen::Music, Screen::Playlists, Screen::Audiobooks};
 constexpr PageId kSharedPages[] = {PageId::Bt, PageId::CompanionPair, PageId::Wifi, PageId::SvcLogin, PageId::UsbDac,
-                                   PageId::Web, PageId::Settings, PageId::Service, PageId::SvcArtist, PageId::SvcAlbum};
+                                   PageId::Web, PageId::Settings, PageId::Service, PageId::SvcArtist, PageId::SvcAlbum,
+                                   PageId::Eq, PageId::Rescan};
 constexpr const char* kKindName[] = {"none", "bands", "back", "grow", "shrink"};
 constexpr int64_t kMoveWaitMs = 300;
 
@@ -1206,7 +1208,7 @@ std::vector<PageId> Style::remove(PageId id)
 void Style::push_shared(PageId id, int64_t now)
 {
     if (std::find(std::begin(kSharedPages), std::end(kSharedPages), id) == std::end(kSharedPages)) {
-        log_info("funeos: style push %d is no shared page\n", (int)id);
+        fprintf(stderr, "funeos: style push %d is no shared page\n", (int)id);
         return;
     }
     const Entry& top = stack_.back();

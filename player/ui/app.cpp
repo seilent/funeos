@@ -16851,7 +16851,7 @@ void App::web_act(LedPage::Act a, int64_t now)
         return;
     switch (web_page_.focus_key()) {
     case K::WebAddress:
-        if (wifi_page_.model().saved_count != 0 || !wifi_send_ || !prefs().wifi_radio || phase_ != Phase::Page ||
+        if (wifi_page_.model().saved_count != 0 || !wifi_send_ || !prefs().wifi_radio || !shown(PageId::Web) ||
             over_ != Over::None || web_usb_on())
             return;
         wifi_page_.open(now);
@@ -20038,6 +20038,50 @@ bool App::shared_event(PageId id, const Event& e, int64_t now, bool by_key, bool
         web_act(web_page_.event(e, now), now);
         return true;
     }
+    if (id == PageId::Rescan) {
+        rescan_event(e, now);
+        return true;
+    }
+    if (id == PageId::Eq) {
+        switch (eq_.event(e, now)) {
+        case EqPage::Act::Back:
+            pop_page(now);
+            break;
+        case EqPage::Act::Changed:
+            eq_changed(now);
+            break;
+        case EqPage::Act::Delete:
+            open_eq_delete(now);
+            break;
+        case EqPage::Act::Update:
+            open_eq_update(now);
+            break;
+        case EqPage::Act::Reset:
+            open_eq_reset(now);
+            break;
+        case EqPage::Act::Rename:
+            open_eq_rename(now);
+            break;
+        case EqPage::Act::Band:
+            eq_sheet_act(EqPane::Act::Band, now);
+            break;
+        case EqPage::Act::BandAdded:
+            eq_sheet_act(EqPane::Act::BandAdded, now);
+            break;
+        case EqPage::Act::Import:
+            eq_sheet_act(EqPane::Act::Import, now);
+            break;
+        case EqPage::Act::Pick:
+            eq_sheet_act(EqPane::Act::Pick, now);
+            break;
+        case EqPage::Act::Export:
+            eq_export(now);
+            break;
+        case EqPage::Act::None:
+            break;
+        }
+        return true;
+    }
     return false;
 }
 
@@ -20149,17 +20193,17 @@ void App::rescan_tick(int64_t now)
         return;
     if (!shows)
         return;
-    bool pop = phase_ == Phase::Page && top() == PageId::Rescan && over_ == Over::None && !storage_ && !off_;
+    bool pop = shown(PageId::Rescan) && over_ == Over::None && !storage_ && !off_;
     if (pop && !rescan_drawn_)
         return;
     rescan_n_ = 0;
     scan_fail_owed_ = false;
     bool failed = !scan_good_ && scan_status_ != ScanStatus::CardOut;
-    if (in_stack(PageId::Rescan)) {
+    if (held(PageId::Rescan)) {
         if (pop) {
             pop_page(now);
         } else {
-            bool shown = top() == PageId::Rescan;
+            bool shown = at_top(PageId::Rescan);
             stack_remove(PageId::Rescan);
             if (shown) {
                 settings_.set_info(settings_info(), now);
@@ -20256,7 +20300,7 @@ void App::render_rescan(Canvas& c, int64_t now, bool bare)
                     alpha256(role::listCount.alpha));
         draw_band(rescan_band_, c, now, -1, rescan_step(), tok::page_contentTop, true);
     }
-    if (phase_ == Phase::Page)
+    if (phase_ == Phase::Page || (style_on() && held(PageId::Rescan)))
         rescan_drawn_ = true;
 }
 
@@ -24785,11 +24829,11 @@ bool App::exit_gated(PageId id) const
 
 EqPane* App::eq_pane()
 {
-    if (top() == PageId::Eq)
+    if (at_top(PageId::Eq))
         return &eq_.eq_pane();
-    if (top() == PageId::Bt && bt_page_.pivot() == BtPage::Eq)
+    if (at_top(PageId::Bt) && bt_page_.pivot() == BtPage::Eq)
         return &bt_page_.eq_pane();
-    if (top() == PageId::UsbDac && usb_dac_page_.pivot() == UsbDacPage::Eq)
+    if (at_top(PageId::UsbDac) && usb_dac_page_.pivot() == UsbDacPage::Eq)
         return &usb_dac_page_.eq_pane();
     return nullptr;
 }
@@ -26479,56 +26523,12 @@ void App::handle(Event e, int64_t now)
             press_start(now);
         return;
     }
-    if (phase_ == Phase::Page && top() == PageId::Rescan) {
-        rescan_event(e, now);
-        return;
-    }
     if (phase_ == Phase::Page && top() == PageId::Wb) {
         wb_event(e, now);
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::Led) {
         led_act(led_page_.event(e, now), now);
-        return;
-    }
-    if (phase_ == Phase::Page && top() == PageId::Eq) {
-        switch (eq_.event(e, now)) {
-        case EqPage::Act::Back:
-            pop_page(now);
-            break;
-        case EqPage::Act::Changed:
-            eq_changed(now);
-            break;
-        case EqPage::Act::Delete:
-            open_eq_delete(now);
-            break;
-        case EqPage::Act::Update:
-            open_eq_update(now);
-            break;
-        case EqPage::Act::Reset:
-            open_eq_reset(now);
-            break;
-        case EqPage::Act::Rename:
-            open_eq_rename(now);
-            break;
-        case EqPage::Act::Band:
-            eq_sheet_act(EqPane::Act::Band, now);
-            break;
-        case EqPage::Act::BandAdded:
-            eq_sheet_act(EqPane::Act::BandAdded, now);
-            break;
-        case EqPage::Act::Import:
-            eq_sheet_act(EqPane::Act::Import, now);
-            break;
-        case EqPage::Act::Pick:
-            eq_sheet_act(EqPane::Act::Pick, now);
-            break;
-        case EqPage::Act::Export:
-            eq_export(now);
-            break;
-        case EqPage::Act::None:
-            break;
-        }
         return;
     }
     if (phase_ != Phase::Home && phase_ != Phase::HomeEnter)
@@ -46448,6 +46448,10 @@ void App::frame_at(int64_t now, Presenter& p)
             frame_storage(now);
             frame_services(now);
             auto_notice(now);
+            if (at_top(PageId::Eq))
+                eq_.sync(now);
+            else if (EqPane* q = eq_pane())
+                q->sync(now);
             if (boot_logo_frame(now, p))
                 return;
             style_page(now, p);

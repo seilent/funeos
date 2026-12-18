@@ -196,7 +196,7 @@ void fat_ident(const uint8_t* sector0, FatVolume* v);
 std::string fat_fs(const uint8_t* sector0);
 
 struct FatRecord {
-    std::string cls, veto, veto_crc, rerun, closed;
+    std::string cls, veto, veto_crc, rerun, cap_rerun, closed;
     bool fix = false, torn = false;
     int fixfail = 0;
 };

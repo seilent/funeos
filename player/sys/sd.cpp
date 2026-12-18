@@ -3858,7 +3858,7 @@ void SdMachine::check_end(char stopped)
     bool art = cls == kFatBlocking && repairable && !ex;
     std::string state = fat_rerun_state(cls, dirty, crc);
     bool stale = was.veto == "cap" && !crc.empty() && was.veto_crc == crc && (cls == kFatClean || cls == kFatReport) &&
-                 repairable && few && was.rerun != state;
+                 repairable && few && was.cap_rerun != state;
     bool exfix = ex && cls == kFatBlocking && !board::kExfatReadOnly;
     bool fix = (cls == kFatClean || cls == kFatReport || art || exfix) && repairable && !was.torn && was.fixfail < 2 &&
                (was.veto.empty() || was.veto_crc != crc || stale);
@@ -3877,7 +3877,7 @@ void SdMachine::check_end(char stopped)
                 r.veto = r.veto_crc = "";
             if (stale && r.veto == "cap" && r.veto_crc == crc) {
                 r.veto = r.veto_crc = "";
-                r.rerun = state;
+                r.cap_rerun = state;
             }
         });
     };
@@ -3977,7 +3977,8 @@ void SdMachine::check_end(char stopped)
                 rec(vol_, [budget](FatRecord& r) {
                     r.cls = budget ? "partial" : "deep";
                     r.closed.clear();
-                    if (!budget && !r.fix && !r.torn && !r.fixfail && r.veto.empty() && r.rerun.empty())
+                    if (!budget && !r.fix && !r.torn && !r.fixfail && r.veto.empty() && r.rerun.empty() &&
+                        r.cap_rerun.empty())
                         r = FatRecord{};
                 });
         };
@@ -4408,7 +4409,7 @@ int SdMachine::fold(const std::string& res, const FatVolume& v, bool* ro_only, b
             r.veto = why;
             r.veto_crc = crc;
             if (why == "cap")
-                r.rerun = state;
+                r.cap_rerun = state;
         }
         switch (cls) {
         case kFatClean:
@@ -4424,7 +4425,7 @@ int SdMachine::fold(const std::string& res, const FatVolume& v, bool* ro_only, b
                 r.veto = why;
                 r.veto_crc = crc;
                 if (why == "cap")
-                    r.rerun = state;
+                    r.cap_rerun = state;
             }
             return;
         case kFatReport:

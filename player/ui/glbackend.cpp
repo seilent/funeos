@@ -28,6 +28,7 @@ constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Ju
 static_assert(std::size(kWarmByName) == (size_t)WarmBy::Lift + 1, "a log name for every warm set tag");
 constexpr const char* kRestGates[] = {"none", "run", "press", "down", "wait"};
 constexpr const char* kDrawNames[] = {"pinned", "whole", "stand", "stale", "hold"};
+constexpr int kSaidGpuRun = 60;
 
 void class_census(int cls, const std::vector<int>& of, const std::vector<int>& owner)
 {
@@ -3896,6 +3897,7 @@ void GlBackend::say_down(const Frame& f, int cause) const
 
 bool GlBackend::cpu_onset(const Frame& f, int key)
 {
+    gpu_said_run_ = 0;
     int n = (int)std::size(said_);
     for (int i = 0; i < std::min(said_n_, n); i++)
         if (said_[i].key == key && std::strcmp(said_[i].label, f.label) == 0)
@@ -3906,7 +3908,7 @@ bool GlBackend::cpu_onset(const Frame& f, int key)
     }
     if (said_n_ == n) {
         said_n_++;
-        fprintf(stderr, "funeos: gl cpu: %d reasons said, the rest unsaid until a gpu frame\n", n);
+        fprintf(stderr, "funeos: gl cpu: %d reasons said, the rest unsaid until a run of gpu frames\n", n);
     }
     return false;
 }
@@ -4656,7 +4658,7 @@ Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t n
         in_run_ = false;
         table_.land();
         drop_gone();
-        if (s == Shown::Gpu)
+        if (s == Shown::Gpu && gpu_said_run_ < kSaidGpuRun && ++gpu_said_run_ == kSaidGpuRun)
             said_n_ = 0;
     } else if (p_) {
         bool other = p_ != &p, down = !other && (twins_->bad() || !p.gpu_up());

@@ -1140,7 +1140,7 @@ private:
     uint32_t probe_ = 0;
     bool probe_none_ = false;
     Said said_[32];
-    int said_n_ = 0;
+    int said_n_ = 0, gpu_said_run_ = 0;
     GlMiss miss_;
     uint8_t why_ = 0;
     bool cls_ = false;

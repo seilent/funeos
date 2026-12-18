@@ -627,6 +627,7 @@ private:
     int raw_changed(const TreeSum& t, std::vector<std::string>& touched);
     bool cues_equal(const TreeSum& t) const;
     void close_window(uint64_t stamp, Persist* persist);
+    bool write_sum(TreeSum& t, Persist* persist);
     uint64_t card_gen() const { return o_.card_gen ? o_.card_gen() : 0; }
     bool card_busy() const { return o_.card_busy && o_.card_busy(); }
     uint64_t card_mtp() const { return o_.card_mtp ? o_.card_mtp() : 0; }
@@ -758,7 +759,7 @@ private:
     std::vector<uint32_t> artist_names_, artist_keys_;
     std::vector<std::vector<std::pair<uint32_t, uint32_t>>> artist_spells_;
     std::vector<uint32_t> album_rows_;
-    bool rules_moved_ = false;
+    bool rules_moved_ = false, rules_due_ = false;
     Pool artist_folds_;
     std::vector<uint32_t> artist_slots_;
     std::vector<uint32_t> artist_ord_input_;
@@ -1529,6 +1530,23 @@ bool Scan::cues_equal(const TreeSum& t) const
 void Scan::close_window(uint64_t stamp, Persist* persist)
 {
     auto no = [this](std::string why) { st_.sum_why = std::move(why); };
+    if (o_.fs) {
+        if (!rules_due_)
+            return;
+        if (o_.partial)
+            return no("partial");
+        if (!st_.error.empty())
+            return no("error");
+        if (o_.cancel && o_.cancel->load())
+            return no("cancel");
+        for (const std::string& e : st_.not_read)
+            if (e.back() == '/' || o_.fs->root(o_.root + "/" + e).cls != TreeErr::Ok)
+                return no("not read");
+        TreeSum t;
+        if (!write_sum(t, persist))
+            no("write");
+        return;
+    }
     if (!have_a_)
         return;
     if (!st_.not_read.empty())
@@ -1568,13 +1586,10 @@ void Scan::close_window(uint64_t stamp, Persist* persist)
         if (b.dirs[i].key != pass_a_.dirs[i].key || b.dirs[i].digest != pass_a_.dirs[i].digest)
             return no("digest");
     TreeSum t;
-    char rules[17] = {};
-    strncpy(rules, scan_rules(), 16);
     t.stamp = stamp;
     t.mask = o_.id_mask;
     t.lib = kLibVersion;
     t.books = books_on();
-    t.rules = rules;
     t.env = pass_a_.env;
     for (const TreeDir& d : pass_a_.dirs)
         t.keys.push_back({d.key, d.digest});
@@ -1583,13 +1598,23 @@ void Scan::close_window(uint64_t stamp, Persist* persist)
     t.playlists = st_.playlists;
     t.cues = cues_;
     t.eq_files = st_.eq_files;
+    if (!write_sum(t, persist))
+        no("write");
+}
+
+bool Scan::write_sum(TreeSum& t, Persist* persist)
+{
+    char rules[17] = {};
+    strncpy(rules, scan_rules(), 16);
+    t.rules = rules;
     std::vector<uint8_t> bytes = tree_bytes(t);
     std::string path = o_.data_dir + "/" + kTreeFile;
     if (persist)
         persist->write(path, std::move(bytes), "", board::kDataMode);
     else if (!write_atomic(path, bytes.data(), bytes.size(), "", board::kDataMode))
-        return no("write");
+        return false;
     st_.sum_written = true;
+    return true;
 }
 
 bool Scan::touched(const std::string& rel) const
@@ -2376,8 +2401,10 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     {
         std::vector<uint8_t> sum;
         TreeSum was;
-        rules_moved_ = old_ && read_file(o_.data_dir + "/" + kTreeFile, sum, kTreeCap) && tree_parse(sum, was) &&
-                       was.rules != std::string(scan_rules()).substr(0, 16);
+        bool got = read_file(o_.data_dir + "/" + kTreeFile, sum, kTreeCap) && tree_parse(sum, was);
+        bool moved = !got || was.rules != std::string(scan_rules()).substr(0, 16);
+        rules_due_ = o_.fs && moved;
+        rules_moved_ = old_ && moved && (o_.fs || got);
     }
     st_.raw_fails = o_.raw_fails;
     if (o_.confirm && o_.tree_pass && !o_.fs && !o_.partial) {

@@ -24,6 +24,7 @@ constexpr uint16_t kRailGround = 0, kRailIdle = 1, kRailGlyphs = 3, kRailTurn = 
 constexpr uint16_t kOpRows = 1, kOpAlbumCell = 1, kOpAlbumRows = 2, kOpRing = 30;
 constexpr uint16_t kOpNpLines = 1, kOpNpCell = 2, kOpNpTrack = 3, kOpNpFill = 4, kOpNpName = 5, kOpNpVeil = 6;
 constexpr uint16_t kOpFocus = 58, kOpKeyLine = 80, kOpFlyVeil = 85, kOpTab = 86;
+constexpr uint16_t kOpFormLead = 87, kOpFormGround = 92, kOpNoticeBar = 93, kOpFormText = 94;
 constexpr const char* kHomeItems[] = {"Music", "Playlists", "Audiobooks", "Settings"};
 constexpr int kHomeRows = (int)std::size(kHomeItems), kHomeLines = kHomeRows + 2, kHeroBoxes = 4;
 constexpr const char* kRecent = "Recent";
@@ -37,6 +38,9 @@ constexpr TextStyle kNpNext{Weight::StyleRegular, px_of(tok::rail_npNext)};
 constexpr TextStyle kHomeLabel{Weight::StyleBold, px_of(tok::rail_homeLabel)};
 constexpr TextStyle kHomeCount{Weight::StyleRegular, px_of(tok::rail_homeCount)};
 constexpr TextStyle kRecentLabel{Weight::StyleRegular, px_of(tok::rail_recentLabel)};
+constexpr TextStyle kToastTitle{Weight::StyleSemiBold, px_of(tok::rail_toastTitle)};
+constexpr TextStyle kToastArtist{Weight::StyleRegular, px_of(tok::rail_toastArtist)};
+constexpr TextStyle kNoticeLine{Weight::StyleRegular, px_of(tok::rail_noticeText)};
 
 constexpr int artist_base(size_t title_lines)
 {
@@ -67,6 +71,16 @@ constexpr int span_at(int key)
 }
 
 constexpr int key_mid(const board::KeySpan& s) { return (s.top + s.bottom) / 2; }
+
+Rect toast_box(int span)
+{
+    const board::KeySpan& s = board::kKeySpans[(size_t)span];
+    int x1 = px_of(tok::rail_contentX1), h = std::max(s.bottom - s.top, px_of(tok::rail_toastMinH));
+    int y0 = key_mid(s) - h / 2;
+    return {x1 - px_of(tok::rail_toastW), y0, x1, y0 + h};
+}
+
+constexpr Rect kNoticeBar{kScreen.x0, px_of(tok::rail_noticeY0), px_of(tok::rail_x0), px_of(tok::rail_noticeY1)};
 
 fx soft(int64_t t, int span) { return curve(Curve::Soft, fx_div(fx_int((int)t), fx_int(span))); }
 
@@ -933,6 +947,126 @@ void Style::volume(int dir, int pct, int64_t now)
     seq_++;
 }
 
+bool Style::toast(const std::string& title, const std::string& artist, int key, int64_t now)
+{
+    const Entry& to = dest();
+    if (to.screen == Screen::Home || to.screen == Screen::Np ||
+        (to.shared && (to.page == PageId::Bt || to.page == PageId::UsbDac)))
+        return false;
+    if (swap_ && (key == board::kKeyPrev || key == board::kKeyNext))
+        key = key == board::kKeyPrev ? board::kKeyNext : board::kKeyPrev;
+    int n = span_at(key);
+    if (n < 0)
+        return false;
+    if (drawn_) {
+        toast_title_ = title;
+        toast_artist_ = artist;
+    }
+    form_show(Form::Card, n, now);
+    return true;
+}
+
+void Style::notice(const std::string& line, int64_t now)
+{
+    if (drawn_)
+        notice_line_ = line;
+    form_show(Form::Notice, -1, now);
+}
+
+void Style::form_pose(const FormRun& r, int64_t now, int& a, int& b) const
+{
+    bool card = r.kind == Form::Card;
+    int away = card ? px_of(tok::rail_toastShift) : px_of(tok::rail_noticeY0) - px_of(tok::rail_noticeY1);
+    int lag = card ? ms_of(tok::rail_toastLead) : 0;
+    auto at = [&](int from, int to, int64_t t, int ms) {
+        fx q = curve(card ? Curve::Soft : Curve::Sweep,
+                     fx_div(fx_int((int)std::clamp<int64_t>(t, 0, ms)), fx_int(ms)));
+        return fx_round(fx_lerp(fx_int(from), fx_int(to), q));
+    };
+    if (r.in_at < 0) {
+        a = b = away;
+        return;
+    }
+    int64_t out = form_out_at(r);
+    if (now >= out) {
+        int ms = card ? ms_of(tok::rail_toastOut) : ms_of(tok::rail_noticeOut);
+        b = at(r.out_at >= 0 ? r.b0 : 0, away, now - out, ms);
+        a = at(r.out_at >= 0 ? r.a0 : 0, away, now - out - lag, ms);
+        return;
+    }
+    int ms = card ? ms_of(tok::rail_toastIn) : ms_of(tok::rail_noticeIn);
+    a = at(r.a0, 0, now - r.in_at, ms);
+    b = at(r.b0, 0, now - r.in_at - lag, ms);
+}
+
+Rect Style::form_rect(int64_t now) const
+{
+    if (form_.kind == Form::None || !form_.drawn || form_.in_at < 0 || now >= form_end(form_))
+        return {};
+    int a = 0, b = 0;
+    form_pose(form_, now, a, b);
+    if (form_.kind == Form::Notice)
+        return Rect{kNoticeBar.x0, kNoticeBar.y0 + a, kNoticeBar.x1, kNoticeBar.y1 + a}.intersect(kNoticeBar);
+    Rect c = toast_box(form_.span);
+    Rect left{kScreen.x0, kScreen.y0, px_of(tok::rail_x0), kScreen.y1};
+    return Rect{c.x0 + std::min(a, px_of(tok::rail_toastBarW) + b), c.y0, c.x1 + std::max(a, b), c.y1}.intersect(left);
+}
+
+void Style::form_ops(Frame& f, uint16_t first, int64_t now) const
+{
+    if (form_.kind == Form::None || !form_.drawn || form_.in_at < 0)
+        return;
+    const Roles& r = *roles_;
+    const Pl& p = pl_[kPlText2];
+    int a = 0, b = 0;
+    form_pose(form_, now, a, b);
+    if (form_.kind == Form::Notice) {
+        Rect bar = kNoticeBar, s = form_slot(1);
+        int x0 = px_of(tok::rail_contentX0), lh = fonts_.ascent(kNoticeLine.px) + fonts_.descent(kNoticeLine.px);
+        int top = bar.y0 + (bar.y1 - bar.y0 - lh) / 2 + a;
+        if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpFormGround))) {
+            o->src = Rect{bar.x0, bar.y0 + a, bar.x1, bar.y1 + a}.intersect(bar);
+            o->rgb = r.card;
+            o->clip = bar;
+        }
+        if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpNoticeBar))) {
+            o->src = Rect{bar.x0, bar.y0 + a, bar.x0 + px_of(tok::rail_noticeBarW), bar.y1 + a}.intersect(bar);
+            o->rgb = r.accent;
+            o->clip = bar;
+        }
+        if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + kOpFormText))) {
+            o->layer = kStyText2;
+            o->version = p.ver;
+            o->stand = p.stand();
+            o->src = s;
+            o->xf = Xform::at(fx_int(x0 - s.x0), fx_int(top - s.y0));
+            o->clip = bar;
+        }
+        return;
+    }
+    Rect c = toast_box(form_.span), s = form_slot(0);
+    int th = fonts_.ascent(kToastTitle.px) + fonts_.descent(kToastTitle.px);
+    int ah = fonts_.ascent(kToastArtist.px) + fonts_.descent(kToastArtist.px);
+    int top = c.y0 + (c.y1 - c.y0 - th - ah) / 2;
+    if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpFormLead))) {
+        o->src = {c.x0 + a, c.y0, c.x1 + a, c.y1};
+        o->rgb = r.accent;
+    }
+    if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpFormGround))) {
+        o->src = {c.x0 + px_of(tok::rail_toastBarW) + b, c.y0, c.x1 + b, c.y1};
+        o->rgb = r.toast;
+    }
+    if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + kOpFormText))) {
+        int x = c.x0 + px_of(tok::rail_toastInset) + b;
+        o->layer = kStyText2;
+        o->version = p.ver;
+        o->stand = p.stand();
+        o->src = s;
+        o->xf = Xform::at(fx_int(x - s.x0), fx_int(top - s.y0));
+        o->clip = {c.x0 + b, c.y0, c.x1 + b, c.y1};
+    }
+}
+
 int Style::veil(int64_t now) const
 {
     int ms = px_of(tok::rail_veilMs);
@@ -1376,6 +1510,7 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
             o->a = (t < lms ? 256 : fx_round(fx_mul(fx_int(256), kOne - soft(t - lms, lfade)))) * fade / 256;
         }
     }
+    form_ops(f, first, now);
     int thold = ms_of(tok::rail_tabHold), tout = ms_of(tok::rail_tabOut), fade = 0;
     if (tab_span_ >= 0 && tab_in_ >= 0 && now < tab_last_ + thold + tout) {
         int tx0 = px_of(tok::rail_volTabX0), dx = 0, top = 0, bottom = 0;
@@ -1742,6 +1877,26 @@ void Style::paint_hero(Canvas& c) const
         draw_tabular(c, times, format_time(sl.second * 1000), s.x0, base, r.text2, false);
         draw_tabular(c, times, format_time(n.dur_ms), s.x1, base, r.text2, true);
     }
+}
+
+void Style::paint_form(Canvas& c) const
+{
+    const Roles& r = *roles_;
+    std::vector<std::string> lines;
+    auto line = [&](const TextStyle& st, const std::string& s, Rect slot, int base, uint32_t rgb) {
+        fit(st, s, (slot.x1 - slot.x0) * 64, 1, lines);
+        if (!lines.empty())
+            draw_line(c, st, lines[0], slot.x0, base, rgb, false);
+    };
+    Rect t = form_slot(0), n = form_slot(1);
+    if (!c.clip().intersect(t).empty()) {
+        int base = t.y0 + fonts_.ascent(kToastTitle.px);
+        line(kToastTitle, toast_title_, t, base, r.light);
+        base += fonts_.descent(kToastTitle.px) + fonts_.ascent(kToastArtist.px);
+        line(kToastArtist, toast_artist_, t, base, r.text2);
+    }
+    if (!c.clip().intersect(n).empty())
+        line(kNoticeLine, notice_line_, n, n.y0 + fonts_.ascent(kNoticeLine.px), r.light);
 }
 
 void Style::hero_text(Canvas& c, int x, int oy, const std::string& title, const std::string& artist,

@@ -90,6 +90,15 @@ constexpr int kHeroSlots = 3, kHeroSlotW = px_of(tok::rail_contentX1) - px_of(to
 
 constexpr Rect hero_slot(int i) { return {0, i * kHeroSlotH, kHeroSlotW, (i + 1) * kHeroSlotH}; }
 
+constexpr int kFormSlotH = 96,
+              kToastSlotW = px_of(tok::rail_toastW) - px_of(tok::rail_toastInset) - px_of(tok::rail_toastEllipsis);
+
+constexpr Rect form_slot(int i)
+{
+    int y = kHeroSlots * kHeroSlotH + i * kFormSlotH;
+    return {0, y, i ? kText2W : kToastSlotW, y + kFormSlotH};
+}
+
 constexpr int kArtSlots = 16, kArtSlotH = 80, kArtSlotDy = 36, kTextSlots = 26, kTextSlotH = 48, kTextSlotDy = 24;
 constexpr int kArtAbove = 3, kTextAbove = 6;
 
@@ -124,6 +133,9 @@ static_assert(all_inside(digit_rect, kDigitCells, kMarkW, kMarkH),
               "every volume digit cell sits inside the StyMark extent");
 static_assert(kDigitX >= kMarks * kMarkPitch, "the volume digits sit after the rail glyph cells");
 static_assert(all_inside(hero_slot, kHeroSlots, kText2W, kText2H), "every hero slot sits inside the StyText2 extent");
+static_assert(all_inside(form_slot, 2, kText2W, kText2H), "the toast and notice slots sit inside the StyText2 extent");
+static_assert(form_slot(0).y0 >= hero_slot(kHeroSlots - 1).y1 && form_slot(1).y0 >= form_slot(0).y1,
+              "the toast and notice slots sit below the hero slots and apart");
 static_assert(all_inside(np_slot, kNpSlots, kPortraitW, kNpSlots * kNpSlotH),
               "every Now Playing slot sits inside the StyT extent");
 static_assert(px_of(tok::rail_glyphX1) - px_of(tok::rail_glyphX0) == kMarkSide, "a rail glyph cell is square");
@@ -249,6 +261,14 @@ public:
     void open_play(uint32_t id, int64_t now);
     void press(int key, int64_t now);
     void volume(int dir, int pct, int64_t now);
+    bool toast(const std::string& title, const std::string& artist, int key, int64_t now);
+    void notice(const std::string& line, int64_t now);
+    void form_out(int64_t now);
+    bool form_up(int64_t now) const;
+    bool form_showing(int64_t now) const;
+    int64_t form_hold_end(int64_t now) const;
+    int64_t form_wake(int64_t now) const;
+    bool form_at(const Event& e, int64_t now) const;
     void set_swap(bool on)
     {
         seq_ += swap_ != on;
@@ -302,10 +322,12 @@ public:
         rest_at_ = press_out_ = -1;
         track_land(now);
         settle_scroll();
+        form_drop();
     }
     void cancel_touch()
     {
         down_ = false;
+        form_down_ = Form::None;
         edge_.reset();
         settle_scroll();
     }
@@ -362,6 +384,14 @@ private:
         int from = 0, to = -1, np_from = kCellNp, hero_from = kCellHero;
         bool prev = false, said = false;
         int next = -1;
+    };
+    enum class Form : uint8_t { None, Card, Notice };
+    struct FormRun {
+        Form kind = Form::None;
+        int span = -1;
+        int64_t asked = -1, in_at = -1, out_at = -1, hold_from = -1;
+        int a0 = 0, b0 = 0;
+        bool drawn = true, swap = false, said = false;
     };
     struct Side {
         int screen = -1;
@@ -466,6 +496,17 @@ private:
     void shrink();
     void push_move(Screen s, uint32_t item, int64_t now, Rect from, bool ring);
     void bump(Pl& p, Rect r);
+    void bump_form(Form k);
+    void form_show(Form k, int span, int64_t now);
+    void form_step(int64_t now);
+    void form_drop();
+    void form_clear(Form k);
+    const FormRun& form_last() const { return form_next_.kind != Form::None ? form_next_ : form_; }
+    int64_t form_land(const FormRun& r) const;
+    int64_t form_out_at(const FormRun& r) const;
+    int64_t form_end(const FormRun& r) const;
+    void form_pose(const FormRun& r, int64_t now, int& a, int& b) const;
+    Rect form_rect(int64_t now) const;
     bool busy() const { return move_.kind != Kind::None || move_.cut; }
     bool running() const { return move_.kind != Kind::None && move_.at >= 0; }
     int grow_from() const { return move_.kind == Kind::Shrink ? move_.to : move_.from; }
@@ -526,11 +567,13 @@ private:
     void album_cover(Frame& f, uint16_t first) const;
     void list_ops(Frame& f, uint16_t first, int side, Rect band, int64_t t, bool ring, int64_t now) const;
     void rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const;
+    void form_ops(Frame& f, uint16_t first, int64_t now) const;
     void track_ops(Frame& f, uint16_t first, int64_t now) const;
     void paint_page(Canvas& c, const Side& sd) const;
     void paint_status(Canvas& c) const;
     void paint_home(Canvas& c) const;
     void paint_hero(Canvas& c) const;
+    void paint_form(Canvas& c) const;
     void hero_text(Canvas& c, int x, int oy, const std::string& title, const std::string& artist,
                    const std::string& third) const;
     void paint_header(Canvas& c, const Side& sd) const;
@@ -587,6 +630,10 @@ private:
     Slot slots_[kNpSlots];
     int line_slot_ = 0, line_left_ = 0;
     TrackMove tm_;
+    FormRun form_, form_next_;
+    std::string toast_title_, toast_artist_, notice_line_;
+    Form form_down_ = Form::None;
+    int form_ph_ = 0;
     int np_cell_[kNpCells] = {kCellNp, kCellNp + 1, kCellNp + 2};
     int hero_cell_[kHeroCells] = {kCellHero, kCellHero + 1, kCellHero + 2};
     std::function<bool(uint16_t, uint32_t)> whole_;
@@ -634,6 +681,14 @@ struct NoStyle {
     void play_failed(uint32_t id);
     void press(int key, int64_t now);
     void volume(int dir, int pct, int64_t now);
+    bool toast(const std::string& title, const std::string& artist, int key, int64_t now);
+    void notice(const std::string& line, int64_t now);
+    void form_out(int64_t now);
+    bool form_up(int64_t now) const;
+    bool form_showing(int64_t now) const;
+    int64_t form_hold_end(int64_t now) const;
+    int64_t form_wake(int64_t now) const;
+    bool form_at(const Event& e, int64_t now) const;
     void set_swap(bool on);
     std::vector<PageId> leave(int64_t now);
     uint32_t artist_at(uint32_t row) const;

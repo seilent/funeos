@@ -170,6 +170,12 @@ void Style::choose(UiStyle s, ColorScheme c)
     veil_from_ = veil_to_ = mark_rings_ = line_slot_ = 0;
     tm_ = TrackMove{};
     std::fill(std::begin(slots_), std::end(slots_), Slot{});
+    form_ = form_next_ = FormRun{};
+    toast_title_.clear();
+    toast_artist_.clear();
+    notice_line_.clear();
+    form_down_ = Form::None;
+    form_ph_ = 0;
     down_ = false;
     edge_.reset();
     if (!on()) {
@@ -545,6 +551,7 @@ void Style::prepare(int64_t now)
             sd.hair[sd.hairs++] = {px_of(tok::rail_contentX0), top, px_of(tok::rail_contentX1), top + line};
         }
     }
+    form_step(now);
     bool on_np = stack_.back().screen == Screen::Np;
     int ask = on_np ? np_cell_[0] : hero_cell_[0];
     if (cells_[ask].card) {
@@ -605,6 +612,213 @@ void Style::bump(Pl& p, Rect r)
     p.log.add(p.ver, p.ver + 1, r);
     p.ver++;
     seq_++;
+}
+
+void Style::bump_form(Form k)
+{
+    Pl& p = pl_[kPlText2];
+    p.log.add(p.ver, p.ver + 1, form_slot(k == Form::Card ? 0 : 1));
+    p.ver++;
+    seq_++;
+}
+
+void Style::form_clear(Form k)
+{
+    if (k == Form::Card) {
+        toast_title_.clear();
+        toast_artist_.clear();
+    } else {
+        notice_line_.clear();
+    }
+    bump_form(k);
+}
+
+void Style::form_drop()
+{
+    if (form_next_.kind != Form::None)
+        form_clear(form_next_.kind);
+    if (form_.kind != Form::None && form_.drawn)
+        form_clear(form_.kind);
+    form_ = form_next_ = FormRun{};
+}
+
+void Style::form_show(Form k, int span, int64_t now)
+{
+    if (!drawn_) {
+        form_drop();
+        form_.kind = k;
+        form_.span = span;
+        form_.asked = form_.in_at = now;
+        form_.drawn = false;
+        return;
+    }
+    bump_form(k);
+    if (form_.kind == k && form_.drawn) {
+        if (form_next_.kind != Form::None) {
+            form_clear(form_next_.kind);
+            form_next_ = FormRun{};
+        }
+        if (form_.in_at < 0 || now < form_out_at(form_)) {
+            form_.swap = form_.in_at >= 0;
+            return;
+        }
+        int a = 0, b = 0;
+        form_pose(form_, now, a, b);
+        form_.a0 = a;
+        form_.b0 = b;
+        form_.in_at = now;
+        form_.out_at = form_.hold_from = -1;
+        form_.swap = true;
+        return;
+    }
+    if (form_.kind == Form::None || !form_.drawn || form_.in_at < 0) {
+        if (form_.kind != Form::None && form_.kind != k && form_.drawn)
+            form_clear(form_.kind);
+        form_ = FormRun{};
+        form_.kind = k;
+        form_.span = span;
+        form_.asked = now;
+        return;
+    }
+    if (now < form_out_at(form_)) {
+        int a = 0, b = 0;
+        form_pose(form_, now, a, b);
+        form_.a0 = a;
+        form_.b0 = b;
+        form_.out_at = now;
+        form_.swap = false;
+    }
+    form_next_ = FormRun{};
+    form_next_.kind = k;
+    form_next_.span = span;
+    form_next_.asked = now;
+}
+
+void Style::form_step(int64_t now)
+{
+    if (form_.kind != Form::None && form_.in_at >= 0 && now >= form_end(form_)) {
+        if (form_.drawn)
+            form_clear(form_.kind);
+        form_ = std::exchange(form_next_, FormRun{});
+        form_.asked = form_.kind != Form::None ? now : -1;
+    }
+    Screen to = dest().screen;
+    if (to == Screen::Home || to == Screen::Np) {
+        if (form_next_.kind == Form::Card) {
+            form_clear(Form::Card);
+            form_next_ = FormRun{};
+        }
+        if (form_.kind == Form::Card && form_.drawn && form_next_.kind == Form::None)
+            form_out(now);
+    }
+    const char* name = form_.kind == Form::Card ? "toast" : "notice";
+    uint32_t v = pl_[kPlText2].ver;
+    if (form_.kind != Form::None && form_.drawn && form_.in_at < 0) {
+        if (whole_(kStyText2, v)) {
+            form_.in_at = now;
+            form_.a0 = form_.b0 = form_.kind == Form::Card ? px_of(tok::rail_toastShift)
+                                                           : px_of(tok::rail_noticeY0) - px_of(tok::rail_noticeY1);
+            log_info("funeos: style move %s asked %lld at %lld end %lld\n", name, (long long)form_.asked,
+                     (long long)now, (long long)form_end(form_));
+        } else if (!form_.said && now - form_.asked > kMoveWaitMs) {
+            form_.said = true;
+            log_info("funeos: style move %s waits %lld for %u %u\n", name, (long long)(now - form_.asked),
+                     (unsigned)kStyText2, (unsigned)v);
+        }
+    }
+    if (form_.swap && whole_(kStyText2, v)) {
+        form_.swap = false;
+        form_.hold_from = std::max(now, form_land(form_));
+        seq_++;
+    }
+    int ph = form_.kind == Form::None   ? 0
+             : form_.in_at < 0          ? 1
+             : now < form_land(form_)   ? 2
+             : now < form_out_at(form_) ? 3
+                                        : 4;
+    if (ph != form_ph_) {
+        form_ph_ = ph;
+        seq_++;
+    }
+}
+
+void Style::form_out(int64_t now)
+{
+    if (form_next_.kind != Form::None) {
+        form_clear(form_next_.kind);
+        form_next_ = FormRun{};
+        return;
+    }
+    if (form_.kind == Form::None)
+        return;
+    if (form_.in_at < 0) {
+        form_clear(form_.kind);
+        form_ = FormRun{};
+        return;
+    }
+    if (now >= form_out_at(form_))
+        return;
+    int a = 0, b = 0;
+    form_pose(form_, now, a, b);
+    form_.a0 = a;
+    form_.b0 = b;
+    form_.out_at = now;
+    form_.swap = false;
+}
+
+int64_t Style::form_land(const FormRun& r) const
+{
+    bool card = r.kind == Form::Card;
+    return r.in_at + (card ? ms_of(tok::rail_toastLead) + ms_of(tok::rail_toastIn) : ms_of(tok::rail_noticeIn));
+}
+
+int64_t Style::form_out_at(const FormRun& r) const
+{
+    if (r.out_at >= 0)
+        return r.out_at;
+    bool card = r.kind == Form::Card;
+    return std::max(form_land(r), r.hold_from) + (card ? ms_of(tok::rail_toastHold) : ms_of(tok::rail_noticeHold));
+}
+
+int64_t Style::form_end(const FormRun& r) const
+{
+    bool card = r.kind == Form::Card;
+    int out = card ? ms_of(tok::rail_toastLead) + ms_of(tok::rail_toastOut) : ms_of(tok::rail_noticeOut);
+    return form_out_at(r) + out;
+}
+
+bool Style::form_up(int64_t now) const
+{
+    const FormRun& r = form_last();
+    return r.kind != Form::None && (r.in_at < 0 || now < form_end(r));
+}
+
+bool Style::form_showing(int64_t now) const
+{
+    const FormRun& r = form_last();
+    return r.kind != Form::None && (r.in_at < 0 || now < form_out_at(r));
+}
+
+int64_t Style::form_hold_end(int64_t now) const
+{
+    const FormRun& r = form_last();
+    return r.kind == Form::None || r.in_at < 0 || now < form_land(r) ? INT64_MAX : form_out_at(r);
+}
+
+int64_t Style::form_wake(int64_t now) const
+{
+    if (form_.kind == Form::None || form_.in_at < 0)
+        return -1;
+    int64_t hold = form_out_at(form_), end = form_end(form_);
+    return now < hold ? hold : now < end ? end : -1;
+}
+
+bool Style::form_at(const Event& e, int64_t now) const
+{
+    Rect r = form_rect(now);
+    Event p = std_event(e);
+    int x = p.px_x >> kFxBits, y = p.px_y >> kFxBits;
+    return x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1;
 }
 
 const Entry& Style::dest() const
@@ -785,7 +999,9 @@ void Style::ask(Kind k, int64_t now)
 
 const char* Style::motion_term(int64_t now, bool shown) const
 {
-    if ((running() && now < move_.end) || (tm_.at >= 0 && now < tm_.end))
+    bool form = form_.kind != Form::None && form_.drawn && form_.in_at >= 0 &&
+                (now < form_land(form_) || (now >= form_out_at(form_) && now < form_end(form_)));
+    if ((running() && now < move_.end) || (tm_.at >= 0 && now < tm_.end) || form)
         return "style move";
     if (runs(turn_at_, now, px_of(tok::rail_turnMs)) || runs(veil_at_, now, px_of(tok::rail_veilMs)) ||
         runs(mark_at_, now, px_of(tok::rail_markFade)) || answering(now) || scroll_.moving() ||
@@ -1518,6 +1734,7 @@ Act Style::event(const Event& e, int64_t now)
         drag_.reset();
         press_row_ = -1;
         tap_ok_ = true;
+        form_down_ = form_at(e, now) ? form_.kind : Form::None;
         if (edge_down(e))
             edge_.arm(e.x, e.y, Gesture::Edge::Left, false, false, e.ms);
         const Side& sd = sides_[front_];
@@ -1528,7 +1745,7 @@ Act Style::event(const Event& e, int64_t now)
             tap_ok_ = !list || !scroll_.grab(e.ms);
             Event p = std_event(e);
             Target t = hit(p.px_x >> kFxBits, p.px_y >> kFxBits);
-            if (tap_ok_ && (t.hit == Hit::Row || t.hit == Hit::Item)) {
+            if (tap_ok_ && form_down_ == Form::None && (t.hit == Hit::Row || t.hit == Hit::Item)) {
                 press_row_ = t.n;
                 press_out_ = -1;
                 seq_++;
@@ -1573,6 +1790,11 @@ Act Style::event(const Event& e, int64_t now)
     }
     if (!tap)
         return Act::None;
+    if (form_down_ != Form::None) {
+        if (std::exchange(form_down_, Form::None) == Form::Card)
+            open(Screen::Np, kNone, now);
+        return Act::None;
+    }
     Event p = std_event(e);
     Target t = hit(p.px_x >> kFxBits, p.px_y >> kFxBits);
     const Side& sd = sides_[front_];
@@ -1900,9 +2122,10 @@ Painted Style::StyleSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int
 #if FD_DEVCTL
     int64_t t0 = log_frames_on() ? prof::mono_ns() : 0;
 #endif
-    if (id == kStyText2)
+    if (id == kStyText2) {
         st->paint_hero(o);
-    else if (id == kStyT)
+        st->paint_form(o);
+    } else if (id == kStyT)
         st->paint_np(o);
     else if (id == kStyL0 || id == kStyL1)
         st->paint_rows(o, st->sides_[side_of(id)]);

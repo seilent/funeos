@@ -9385,7 +9385,7 @@ void App::undo_lyrics()
     lyr_hand_track_ = lyr_hold_hand_;
     if (lyr_hold_toast_) {
         if (toast_.artist() == "lyrics on" || toast_.artist() == "lyrics off")
-            toast_.hide();
+            toast_drop(now_);
     } else {
         np_.set_lyrics_mode(!np_.lyrics_mode());
         np_.set_dim(np_.lyrics_shown(), 0);
@@ -9944,7 +9944,7 @@ void App::pl_tick(int64_t now)
         return;
     if (!sys_)
         return;
-    if (!pl_toasts_.empty() && !off_ && last_input_ > pl_toast_at_ && !toast_.visible(now)) {
+    if (!pl_toasts_.empty() && !off_ && last_input_ > pl_toast_at_ && !toast_up(now)) {
         toast_.show(now, pl_toasts_.front().first, pl_toasts_.front().second);
         pl_toasts_.erase(pl_toasts_.begin());
     }
@@ -13892,7 +13892,7 @@ void App::show_saver(int64_t now, uint32_t seed, int64_t at)
     turn_.hid = saver_.mv() && toast_.track();
     if (turn_.hid) {
         turn_.toast = toast_;
-        toast_.hide();
+        toast_drop(now);
     }
     int rows = 0, paths = 0;
     {
@@ -19695,6 +19695,20 @@ void App::style_feed(int64_t now)
         }
         style_.set_home(h);
         style_.set_shown(style_parts_shown(), now);
+        if (uint32_t shows = toast_.shows(); shows != style_take_) {
+            style_take_ = shows;
+            style_raw_ = !off_ && !style_parts_shown();
+            style_form_on_ = false;
+            if (!style_raw_) {
+                if (toast_.visible(now) && !toast_.track()) {
+                    style_.notice(toast_.artist(), now);
+                    style_form_on_ = true;
+                } else if (toast_.visible(now) && style_mark_key_ >= 0 && shows == style_mark_shows_) {
+                    style_form_on_ = style_.toast(toast_.title(), toast_.artist(), style_mark_key_, now);
+                }
+                toast_.hide();
+            }
+        }
         style_.prepare(now);
         if (!storage_)
             style_warm();
@@ -19707,6 +19721,38 @@ void App::style_feed(int64_t now)
             style_cover_room_ = RoomWait{};
         }
     }
+}
+
+bool App::toast_up(int64_t now) const
+{
+    if constexpr (board::kStyleUi)
+        if (style_on() && !style_raw_ && toast_.shows() == style_take_)
+            return style_form_on_ && style_.form_up(now);
+    return toast_.visible(now);
+}
+
+bool App::toast_holding(int64_t now) const
+{
+    if constexpr (board::kStyleUi)
+        if (style_on() && !style_raw_ && toast_.shows() == style_take_)
+            return style_form_on_ && style_.form_showing(now);
+    return toast_.showing(now);
+}
+
+int64_t App::toast_hold_end() const
+{
+    if constexpr (board::kStyleUi)
+        if (style_on() && !style_raw_ && toast_.shows() == style_take_)
+            return style_form_on_ ? style_.form_hold_end(now_) : INT64_MIN;
+    return toast_.hold_end();
+}
+
+void App::toast_drop(int64_t now)
+{
+    if constexpr (board::kStyleUi)
+        if (style_on() && !style_raw_ && toast_.shows() == style_take_ && style_form_on_)
+            style_.form_out(now);
+    toast_.hide();
 }
 
 void App::style_warm()
@@ -19827,11 +19873,26 @@ void App::style_key(const Event& e, int64_t now)
             return;
         switch (e.kind) {
         case Ev::Play:
-        case Ev::Prev:
-        case Ev::Next:
             if (!dac_held())
                 transport_core(e, now);
             return;
+        case Ev::Prev:
+        case Ev::Next: {
+            if (dac_held())
+                return;
+            uint32_t shows = toast_.shows(), from = player_ ? player_->key() : 0;
+            uint32_t gen = player_ ? player_->building() : 0;
+            int key = e.kind == Ev::Prev ? board::kKeyPrev : board::kKeyNext;
+            if (!transport_core(e, now) || e.src != Src::Board)
+                return;
+            if (player_->key() != from) {
+                style_mark(key, shows);
+            } else if (gen) {
+                style_held_key_ = key;
+                style_held_gen_ = gen;
+            }
+            return;
+        }
         case Ev::PlayDouble:
             if (style_.page() == style::Screen::Np) {
                 if (style_.top_move() != style::Move::Leaving)
@@ -19883,7 +19944,7 @@ void App::style_touch(const Event& e, int64_t now)
             style_.prepare(now);
         }
         if (e.kind == Ev::TouchDown)
-            shared_touch_ = style_.page_rest() && !style_.edge_down(e);
+            shared_touch_ = style_.page_rest() && !style_.edge_down(e) && !style_.form_at(e, now);
         if (shared_touch_) {
             if (style_.page_rest()) {
                 shared_event(style_.page_top(), e, now, false, false);
@@ -25161,16 +25222,16 @@ void App::hold_locked(int64_t now)
     if (po_ || off_ || over_ == Over::Volume || over_ == Over::Jump || over_ == Over::PullDown)
         return;
     bool words = toast_.artist() == kHoldLine && toast_.title() == kHoldHint;
-    if (words && toast_.showing(now))
+    if (words && toast_holding(now))
         return;
-    if ((over_ == Over::Dialog || over_ == Over::Guard) && !words && toast_.visible(now))
+    if ((over_ == Over::Dialog || over_ == Over::Guard) && !words && toast_up(now))
         hide_toast();
     toast_.show(now, kHoldLine, kHoldHint);
 }
 
 bool App::hold_toast_up(int64_t now) const
 {
-    return toast_.visible(now) && toast_.artist() == kHoldLine && toast_.title() == kHoldHint;
+    return toast_up(now) && toast_.artist() == kHoldLine && toast_.title() == kHoldHint;
 }
 
 bool App::player_key(const Event& e) const
@@ -26998,7 +27059,7 @@ void App::track_toast(int64_t now, const std::string& artist, const std::string&
         track_owed_title_ = title;
         return;
     }
-    if (!holds()) {
+    if (!holds() || style_on()) {
         toast_.show(now, artist, title, true);
         return;
     }
@@ -27114,7 +27175,7 @@ void App::fail_read(int64_t now)
     if (!n)
         return;
     FailWords w{n, f.run, sys_ ? sys_->mounts() : 0, mounted || !f.card ? f.title : ""};
-    if (fail_.up && toast_.shows() == fail_.shows && toast_.showing(now)) {
+    if (fail_.up && toast_.shows() == fail_.shows && toast_holding(now)) {
         FailWords up = fail_.swap ? fail_.held : fail_.shown;
         if (f.run == up.run) {
             up.n += n;
@@ -27146,7 +27207,7 @@ void App::fail_hold(const FailWords& w, int64_t now)
 {
     fail_.held = w;
     fail_.wait = true;
-    if (!holds())
+    if (!holds() || style_on())
         return;
     std::vector<WarmText> l;
     Toast::warm(fail_text(w.n, w.title), "", l, true);
@@ -27161,7 +27222,7 @@ void App::fail_show(const FailWords& w, int64_t now)
     toast_.show(now, s, "", false, true);
     fail_.shown = w;
     fail_.shows = toast_.shows();
-    fail_.end = toast_.hold_end();
+    fail_.end = toast_hold_end();
     fail_.up = true;
 }
 
@@ -27177,27 +27238,27 @@ bool App::fail_can_draw() const
            !move_.live() && !pan_moving_ && !pan_drag_;
 }
 
-bool App::fail_free(int64_t now) const { return !toast_.visible(now) && !toast_hold_.on; }
+bool App::fail_free(int64_t now) const { return !toast_up(now) && !toast_hold_.on; }
 
 bool App::fail_busy(int64_t now) const
 {
-    return (fail_.shows && toast_.shows() == fail_.shows && toast_.visible(now)) || fail_.owed.n || fail_.wait;
+    return (fail_.shows && toast_.shows() == fail_.shows && toast_up(now)) || fail_.owed.n || fail_.wait;
 }
 
 void App::fail_tick(int64_t now)
 {
     if (fail_.up) {
-        bool ours = toast_.shows() == fail_.shows && toast_.visible(now);
+        bool ours = toast_.shows() == fail_.shows && toast_up(now);
         if (!ours || fail_blocked()) {
             if (ours)
-                toast_.hide();
+                toast_drop(now);
             fail_.up = false;
             if (now < fail_.end)
                 fail_owe(fail_.shown);
-        } else if (!toast_.showing(now)) {
+        } else if (!toast_holding(now)) {
             fail_.up = false;
         } else {
-            fail_.end = toast_.hold_end();
+            fail_.end = toast_hold_end();
         }
     }
     if (fail_.owed.n && !fail_.wait) {
@@ -27219,7 +27280,7 @@ void App::fail_tick(int64_t now)
         fail_.swap = false;
         if (moved)
             return;
-        if (fail_.up && toast_.shows() == fail_.shows && toast_.showing(now))
+        if (fail_.up && toast_.shows() == fail_.shows && toast_holding(now))
             fail_show(fail_.held, now);
         else
             fail_owe({added, fail_.held.run, fail_.held.mounts, fail_.held.title});
@@ -27242,8 +27303,8 @@ void App::fail_card_out(int64_t now)
         fail_hold_.on = false;
         hold_posted_ = false;
     }
-    if (fail_.shows && toast_.shows() == fail_.shows && toast_.visible(now))
-        toast_.hide();
+    if (fail_.shows && toast_.shows() == fail_.shows && toast_up(now))
+        toast_drop(now);
     fail_.up = false;
 }
 
@@ -27254,18 +27315,33 @@ void App::track_toast_tick(int64_t now)
     bool bt = phase_ == Phase::Page && !stack_.empty() && top() == PageId::Bt;
     if ((phase_ != Phase::Home && phase_ != Phase::Page) || (track_owed_phone_ && (!phone_track_ || bt))) {
         track_toast_owed_ = false;
+        style_owed_key_ = -1;
         return;
     }
-    if (off_ || fail_busy(now) || toast_.visible(now))
+    if (off_ || fail_busy(now) || toast_up(now))
         return;
     track_toast_owed_ = false;
+    int key = std::exchange(style_owed_key_, -1);
     if (track_owed_phone_) {
         track_toast(now, track_owed_artist_, track_owed_title_, true);
         return;
     }
     TrackView v = player_ ? player_->info(player_->track()) : TrackView();
+    uint32_t shows = toast_.shows();
     if (v.valid)
         track_toast(now, v.artist, v.title);
+    if (key >= 0)
+        style_mark(key, shows);
+}
+
+void App::style_mark(int key, uint32_t shows)
+{
+    if (toast_.shows() != shows && toast_.track()) {
+        style_mark_key_ = key;
+        style_mark_shows_ = toast_.shows();
+    } else if (track_toast_owed_ && !track_owed_phone_) {
+        style_owed_key_ = key;
+    }
 }
 
 void App::fonts_ready()
@@ -27541,6 +27617,11 @@ void App::poll_player(int64_t now)
     if (play_then_ && dac_held())
         play_veto(play_gen_, LinkResult(proto::err::refused, kLinkUsbDac));
     bool changed = player_->tick(now);
+    int held = -1;
+    if constexpr (board::kStyleUi)
+        if (style_held_key_ >= 0 && player_->building() != style_held_gen_)
+            held = std::exchange(style_held_key_, -1);
+    uint32_t shows = toast_.shows();
     fail_read(now);
     if (play_then_)
         play_end(play_gen_, player_->outcome(play_gen_));
@@ -27620,6 +27701,8 @@ void App::poll_player(int64_t now)
     if (!v.valid)
         return;
     track_toast(now, v.artist, v.title);
+    if (held >= 0)
+        style_mark(held, shows);
 }
 
 void App::set_wifi(WifiSend* s)
@@ -27910,7 +27993,7 @@ void App::tick_at(int64_t now)
     if (!style_on()) {
         albcol_fire(now);
     }
-    if (!po_ && !po_queue_.empty() && !toast_.visible(now)) {
+    if (!po_ && !po_queue_.empty() && !toast_up(now)) {
         SysEvent e = po_queue_.front();
         po_queue_.erase(po_queue_.begin());
         sys_event(e, now);
@@ -28657,9 +28740,7 @@ void App::tick_at(int64_t now)
         block_rest(now);
     }
     fail_tick(now);
-    if (!style_on()) {
-        track_toast_tick(now);
-    }
+    track_toast_tick(now);
     hold_tick(now);
     if (!style_on()) {
         svc_fav_tick();
@@ -29009,6 +29090,9 @@ int64_t App::wake_step() const
     take(saver_boost_at());
     if (phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np)
         take(toast_.wake_at(now_));
+    if constexpr (board::kStyleUi)
+        if (style_on())
+            take(style_.form_wake(now_));
     take(nav_.press.due(now_));
     if (phase_ == Phase::Np && over_ == Over::None)
         take(strip_.wake_at(now_));

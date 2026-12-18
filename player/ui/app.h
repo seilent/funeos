@@ -4301,9 +4301,14 @@ private:
     bool fail_free(int64_t now) const;
     bool fail_busy(int64_t now) const;
     void track_toast_tick(int64_t now);
+    void style_mark(int key, uint32_t shows);
+    bool toast_up(int64_t now) const;
+    bool toast_holding(int64_t now) const;
+    int64_t toast_hold_end() const;
+    void toast_drop(int64_t now);
     void hide_toast()
     {
-        toast_.hide();
+        toast_drop(now_);
         toast_hold_.on = false;
     }
     void bt_post(BtCommand::Type t, const std::string& path = "", const std::string& value = "");
@@ -6075,6 +6080,10 @@ private:
     style::Now style_now_;
     style::Status style_status_;
     style::Home style_home_;
+    uint32_t style_take_ = 0, style_mark_shows_ = 0;
+    int style_mark_key_ = -1, style_owed_key_ = -1, style_held_key_ = -1;
+    uint32_t style_held_gen_ = 0;
+    bool style_raw_ = false, style_form_on_ = false;
     uint32_t shows_ = 0, none_ticks_ = 0, tick_nones_ = 0, tick_shown_ = 0;
     bool show_cpu_ = false;
     fx pan_drawn_ = -1, pan_x0_ = 0, swipe_x_ = 0;

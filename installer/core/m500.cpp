@@ -39,7 +39,7 @@ const StockRow kStock[] = {
 
 bool row_set(const StockRow& r) { return strlen(r.boot_sha) == 64 && strlen(r.init_sha) == 64; }
 
-std::string versions()
+std::string versions(const char* last = " and ")
 {
     std::vector<std::string> v;
     for (const StockRow& r : kStock)
@@ -47,7 +47,7 @@ std::string versions()
             v.push_back(r.fw);
     std::string s;
     for (size_t i = 0; i < v.size(); i++)
-        s += (i == 0 ? "" : i + 1 == v.size() ? " and " : ", ") + v[i];
+        s += (i == 0 ? "" : i + 1 == v.size() ? last : ", ") + v[i];
     return s.empty() ? "none" : s;
 }
 
@@ -57,6 +57,27 @@ const StockRow* stock_row(const std::string& fw)
         if (row_set(r) && fw == r.fw)
             return &r;
     return nullptr;
+}
+
+std::string back_fw(const std::string& fw)
+{
+    const StockRow* r = stock_row(fw);
+    return "HiBy firmware " + (r ? std::string(r->fw) : versions(" or "));
+}
+
+std::string back_files(const std::string& fw)
+{
+    return fw == kInstallFw ? std::string("HiBy's firmware files for this player") : "the files of " + back_fw(fw);
+}
+
+std::string fw_note_text(const std::string& fw, const std::string& back, bool full)
+{
+    if (fw == kInstallFw)
+        return "";
+    std::string head =
+        fw.empty() ? fill(kM500FwUnread, {kInstallFw}) : fill(kM500FwOther, {journal_shown(fw), kInstallFw});
+    return full ? head + " " + kM500FwGoesOn + " " + kM500FwMay + " " + fill(kM500FwBack, {back, back_fw(fw)})
+                : head + " " + kM500FwMay;
 }
 
 std::string stock_find(const std::string& dir, const StockRow& r)
@@ -484,12 +505,15 @@ bool Flow::m5_battery(Adb* a, bool android, Step& w)
 bool Flow::m5_asks(Adb* a, bool android, Step& w)
 {
     std::string fw = j_.kept("fw");
-    if (kind_ == "m500-install" && !flow_wrote() && fw != kInstallFw) {
+    if (kind_ == "m500-install" && !flow_wrote() && fw != kInstallFw &&
+        j_.get("fw_note") != (fw.empty() ? std::string("none") : fw)) {
         io_.log.line("m500 HiBy firmware " + (fw.empty() ? std::string("not read") : journal_shown(fw)) +
                      ", this release's boot is from " + kInstallFw);
-        w = m5_stop("firmware",
-                    fw.empty() ? std::string(kM500FwUnread) : fill(kM500FwOther, {journal_shown(fw), kInstallFw}));
-        return false;
+        if (!j_.add("fw_note", fw.empty() ? std::string("none") : fw)) {
+            w = journal_failed();
+            return false;
+        }
+        note(fw_note_text(fw, io_.ui.restore_hiby(false), true));
     }
     if (!m5_battery(a, android, w))
         return false;
@@ -567,7 +591,11 @@ bool Flow::m5_asks(Adb* a, bool android, Step& w)
     if (!j_.has("internal"))
         j_.add("internal", "skip");
     if (!flow_has(j_, "asked", "erase")) {
-        if (!io_.ui.ask(Ask::Erase, internal ? kM500EraseAsk : kM500EraseNoFiles)) {
+        std::string erase = fill(internal ? kM500EraseAsk : kM500EraseNoFiles, {back_files(j_.kept("fw"))});
+        std::string fwn = fw_note_text(j_.kept("fw"), io_.ui.restore_hiby(false), false);
+        if (!fwn.empty())
+            erase = fwn + " " + erase;
+        if (!io_.ui.ask(Ask::Erase, erase)) {
             w = cancelled();
             return false;
         }
@@ -584,18 +612,31 @@ bool Flow::m5_restore_asks(Step& w)
 {
     if (m5_.dir.empty()) {
         std::string fw = j_.kept("fw");
+        std::string dir = !io_.folder.empty() ? io_.folder : base_folder();
         const StockRow* row = stock_row(fw);
         if (!row) {
+            std::string held;
+            for (const StockRow& r : kStock) {
+                if (row || !row_set(r))
+                    continue;
+                std::string miss = stock_find(dir, r);
+                if (miss.empty())
+                    row = &r;
+                else
+                    held = miss;
+            }
             io_.log.line("m500 restore: HiBy firmware " +
-                         (fw.empty() ? std::string("not on record") : journal_shown(fw)) + ", rows for " + versions());
+                         (fw.empty() ? std::string("not on record") : journal_shown(fw)) + ", rows for " + versions() +
+                         (row ? ", the files in the folder are HiBy firmware " + std::string(row->fw) : ": " + held));
+        }
+        if (!row) {
             w = m5_stop("firmware", fw.empty() ? fill(kM500FwNone, {versions()})
                                                : fill(kM500FwUnknown, {journal_shown(fw), versions()}));
             return false;
         }
-        std::string dir = !io_.folder.empty() ? io_.folder : base_folder();
         std::string why = stock_find(dir, *row);
         io_.log.line("m500 restore folder " + (dir.empty() ? std::string("none") : dir) + ": " +
-                     (why.empty() ? "HiBy firmware " + fw : why));
+                     (why.empty() ? "HiBy firmware " + std::string(row->fw) : why));
         if (!why.empty()) {
             w = m5_stop("no_set", fill(kM500NoStock, {dir, row->fw, io_.ui.other_folder(true)}));
             return false;

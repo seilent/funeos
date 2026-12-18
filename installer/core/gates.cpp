@@ -530,8 +530,12 @@ const char* const kM500NotLoader = "The player's bootloader answer is not known 
 const char* const kM500NotSeen = "Start the player in Android with USB debugging on, then run the installer again.";
 const char* const kM500OtherUnit =
     "This is a different M500 from the one you started with. Connect that one.";
-const char* const kM500FwOther = "This player runs HiBy firmware {0}. Only HiBy firmware {1} is supported.";
-const char* const kM500FwUnread = "This player's HiBy firmware version could not be read.";
+const char* const kM500FwOther = "This player has HiBy firmware {0}. funeOS was made for HiBy firmware {1}.";
+const char* const kM500FwUnread =
+    "This player's HiBy firmware could not be read. funeOS was made for HiBy firmware {0}.";
+const char* const kM500FwGoesOn = "The install goes on.";
+const char* const kM500FwMay = "On this firmware funeOS may not start, or may start with no picture or sound.";
+const char* const kM500FwBack = "You can put back only {1}, from its files: {0}.";
 const char* const kM500FwUnknown = "This player's HiBy firmware {0} is not a known version (known: {1}).";
 const char* const kM500FwNone = "This player's HiBy firmware version is not on record (known: {0}). Keep the report.";
 const char* const kM500Slot = "The player is not ready for funeOS. Restart the player, then run the installer again.";
@@ -577,12 +581,10 @@ const char* const kM500CutRelease = "An install of funeOS {0} on this player was
 const char* const kM500RestoreCut = "A restore of HiBy's firmware on this player was interrupted. To finish it, {0}.";
 const char* const kM500EraseAsk = "Android on the player is replaced by funeOS. The player's internal storage is "
                                   "erased, music and apps included. The files you chose are copied to this computer "
-                                  "first. To put Android back later, you need HiBy's firmware files for this player. "
-                                  "Erase and go on?";
+                                  "first. To put Android back later, you need {0}. Erase and go on?";
 const char* const kM500EraseNoFiles = "Android on the player is replaced by funeOS. The player's internal storage is "
                                       "erased, music and apps included. No files were copied from this player. To put "
-                                      "Android back later, you need HiBy's firmware files for this player. Erase and "
-                                      "go on?";
+                                      "Android back later, you need {0}. Erase and go on?";
 const char* const kM500NoStock = "No boot.img and init_boot.img of HiBy firmware {1} are in {0}. Put both files of "
                                  "that firmware in one folder, then {2}.";
 const char* const kM500StockChanged =

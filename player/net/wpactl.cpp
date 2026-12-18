@@ -6,6 +6,7 @@
 #include <deque>
 #include <string_view>
 
+#include "../lib/seal.h"
 #include "../lib/util.h"
 
 namespace fd {
@@ -23,7 +24,7 @@ int hexv(char c)
     return -1;
 }
 
-bool printable(const std::string& s)
+bool printable(std::string_view s)
 {
     for (unsigned char c : s)
         if (c < 0x20 || c > 0x7e)
@@ -76,16 +77,37 @@ std::string unquote(std::string_view v)
     return std::string(v.size() >= 2 && v.front() == '"' && v.back() == '"' ? v.substr(1, v.size() - 2) : v);
 }
 
-constexpr size_t kPskQuotes = 2;
+constexpr size_t kPskHex = 64;
+constexpr size_t kPskBytes = 32;
+constexpr unsigned kPskRounds = 4096;
 
-void put_psk(std::string& out, const std::string& psk)
+void put_hex(std::string& out, std::string_view bytes)
 {
-    bool raw = psk.size() == 64;
-    if (!raw)
-        out.push_back('"');
-    out.append(psk);
-    if (!raw)
-        out.push_back('"');
+    static const char d[] = "0123456789abcdef";
+    for (unsigned char c : bytes) {
+        out += d[c >> 4];
+        out += d[c & 15];
+    }
+}
+
+bool put_key(std::string& out, [[maybe_unused]] const std::string& ssid, std::string_view psk)
+{
+    if (!wpa_psk_ok(psk))
+        return false;
+    if (psk.size() == kPskHex) {
+        out.append(psk);
+        return true;
+    }
+#if FD_NET
+    uint8_t k[kPskBytes];
+    bool good = seal_pbkdf2_sha1(psk, ssid, kPskRounds, k, sizeof k);
+    if (good)
+        put_hex(out, std::string_view((const char*)k, sizeof k));
+    explicit_bzero(k, sizeof k);
+    return good;
+#else
+    return false;
+#endif
 }
 
 bool conf_ssid(const std::string& v, std::string& out)
@@ -123,6 +145,81 @@ std::string word(const std::string& line, const char* key)
         at += k.size();
     }
     return "";
+}
+
+constexpr std::string_view kPskKey = "\tpsk=";
+
+struct ConfBlock {
+    size_t psk = std::string::npos, end = 0;
+    std::string ssid;
+    bool open = false, ok = false;
+};
+
+std::vector<std::string_view> conf_lines(const std::string& conf)
+{
+    std::vector<std::string_view> lines = views(conf, '\n');
+    if (lines.back().empty())
+        lines.pop_back();
+    return lines;
+}
+
+std::string_view conf_strip(std::string_view l)
+{
+    size_t end = l.find('#'), s = 0;
+    while (end != std::string_view::npos) {
+        size_t q = l.find('"', s);
+        if (q == std::string_view::npos || q > end)
+            break;
+        q = l.find('"', q + 1);
+        if (q == std::string_view::npos)
+            break;
+        s = q + 1;
+        if (s > end)
+            end = l.find('#', s);
+    }
+    return trim_view(l.substr(0, end));
+}
+
+std::vector<ConfBlock> conf_blocks(const std::vector<std::string_view>& lines)
+{
+    std::vector<ConfBlock> blocks;
+    bool in = false;
+    for (size_t i = 0; i < lines.size(); i++) {
+        std::string_view l = conf_strip(lines[i]);
+        if (!in && l == "network={") {
+            in = true;
+            blocks.push_back({});
+        } else if (in && l == "}") {
+            in = false;
+            blocks.back().end = i;
+        } else if (in && l.compare(0, 5, "ssid=") == 0) {
+            blocks.back().ok = conf_ssid(std::string(trim_view(lines[i]).substr(5)), blocks.back().ssid);
+        } else if (in && l == "key_mgmt=NONE") {
+            blocks.back().open = true;
+        } else if (in && l.compare(0, 4, "psk=") == 0) {
+            blocks.back().psk = i;
+        }
+    }
+    if (in)
+        blocks.pop_back();
+    return blocks;
+}
+
+void conf_text(const std::vector<std::string_view>& lines, std::string& out)
+{
+    size_t total = 0;
+    for (std::string_view l : lines)
+        total += l.size() + 1;
+    out.clear();
+    out.reserve(total);
+    for (std::string_view l : lines)
+        out.append(l).push_back('\n');
+}
+
+void wipe_all(std::deque<std::string>& own)
+{
+    for (std::string& s : own)
+        wipe_text(s);
 }
 
 }
@@ -322,12 +419,9 @@ bool wpa_hidden(const std::string& ssid)
 
 std::string wpa_hex(const std::string& bytes)
 {
-    static const char d[] = "0123456789abcdef";
     std::string out;
-    for (unsigned char c : bytes) {
-        out += d[c >> 4];
-        out += d[c & 15];
-    }
+    out.reserve(bytes.size() * 2);
+    put_hex(out, bytes);
     return out;
 }
 
@@ -338,7 +432,7 @@ std::string wpa_ssid_arg(const std::string& ssid)
     return wpa_hex(ssid);
 }
 
-bool wpa_psk_ok(const std::string& psk)
+bool wpa_psk_ok(std::string_view psk)
 {
     if (psk.size() == 64) {
         for (char c : psk)
@@ -349,14 +443,15 @@ bool wpa_psk_ok(const std::string& psk)
     return psk.size() >= 8 && psk.size() <= 63 && printable(psk);
 }
 
-std::string wpa_psk_cmd(const std::string& id, const std::string& psk)
+bool wpa_psk_cmd(const std::string& id, const std::string& ssid, const std::string& psk, std::string& cmd)
 {
     constexpr std::string_view kSet = "SET_NETWORK ", kPsk = " psk ";
-    std::string cmd;
-    cmd.reserve(kSet.size() + id.size() + kPsk.size() + psk.size() + kPskQuotes);
+    cmd.reserve(kSet.size() + id.size() + kPsk.size() + kPskHex);
     cmd.append(kSet).append(id).append(kPsk);
-    put_psk(cmd, psk);
-    return cmd;
+    if (put_key(cmd, ssid, psk))
+        return true;
+    wipe_text(cmd);
+    return false;
 }
 
 std::string wpa_redact(const std::string& cmd)
@@ -452,43 +547,18 @@ int wifi_txt(const std::string& text, std::vector<WifiTxtNet>& out)
     return out.empty() ? 1 : 0;
 }
 
-std::string wpa_conf_add(const std::string& conf, const std::vector<WifiTxtNet>& nets, const std::string& run)
+bool wpa_conf_add(const std::string& conf, const std::vector<WifiTxtNet>& nets, const std::string& run,
+                  std::string& out)
 {
-    struct Block {
-        size_t psk = std::string::npos, end = 0;
-        std::string ssid;
-        bool open = false, ok = false;
-    };
-    constexpr std::string_view kPskKey = "\tpsk=", kEnd = "\n}";
+    constexpr std::string_view kEnd = "\n}";
     std::deque<std::string> own;
-    std::vector<std::string_view> lines = views(conf, '\n');
-    if (lines.back().empty())
-        lines.pop_back();
+    std::vector<std::string_view> lines = conf_lines(conf);
     if (lines.empty()) {
         own.push_back("ctrl_interface=" + run + "/ctrl");
         own.push_back("update_config=1");
         lines = {own[0], own[1]};
     }
-    std::vector<Block> blocks;
-    bool in = false;
-    for (size_t i = 0; i < lines.size(); i++) {
-        std::string_view l = trim_view(lines[i]);
-        if (!in && l == "network={") {
-            in = true;
-            blocks.push_back({});
-        } else if (in && l == "}") {
-            in = false;
-            blocks.back().end = i;
-        } else if (in && l.compare(0, 5, "ssid=") == 0) {
-            blocks.back().ok = conf_ssid(std::string(l.substr(5)), blocks.back().ssid);
-        } else if (in && l == "key_mgmt=NONE") {
-            blocks.back().open = true;
-        } else if (in && l.compare(0, 4, "psk=") == 0) {
-            blocks.back().psk = i;
-        }
-    }
-    if (in)
-        blocks.pop_back();
+    std::vector<ConfBlock> blocks = conf_blocks(lines);
     for (const WifiTxtNet& n : nets) {
         bool open = n.psk.empty();
         auto it = blocks.begin();
@@ -500,9 +570,12 @@ std::string wpa_conf_add(const std::string& conf, const std::vector<WifiTxtNet>&
         if (!open) {
             own.emplace_back();
             std::string& p = own.back();
-            p.reserve(kPskKey.size() + n.psk.size() + kPskQuotes + kEnd.size());
+            p.reserve(kPskKey.size() + kPskHex + kEnd.size());
             p.append(kPskKey);
-            put_psk(p, n.psk);
+            if (!put_key(p, n.ssid, n.psk)) {
+                wipe_all(own);
+                return false;
+            }
             if (found && it->psk == std::string::npos)
                 p.append(kEnd);
             psk = p;
@@ -512,7 +585,7 @@ std::string wpa_conf_add(const std::string& conf, const std::vector<WifiTxtNet>&
                 lines[it->psk != std::string::npos ? it->psk : it->end] = psk;
             continue;
         }
-        Block b;
+        ConfBlock b;
         b.ssid = n.ssid;
         b.open = open;
         b.ok = true;
@@ -526,16 +599,41 @@ std::string wpa_conf_add(const std::string& conf, const std::vector<WifiTxtNet>&
         b.end = lines.size() - 1;
         blocks.push_back(b);
     }
-    size_t total = 0;
-    for (std::string_view l : lines)
-        total += l.size() + 1;
-    std::string out;
-    out.reserve(total);
-    for (std::string_view l : lines)
-        out.append(l).push_back('\n');
-    for (std::string& s : own)
-        wipe_text(s);
-    return out;
+    conf_text(lines, out);
+    wipe_all(own);
+    return true;
+}
+
+int wpa_conf_rekey(const std::string& conf, std::string& out, std::vector<int>& kept)
+{
+    kept.clear();
+    std::deque<std::string> own;
+    std::vector<std::string_view> lines = conf_lines(conf);
+    std::vector<ConfBlock> blocks = conf_blocks(lines);
+    int done = 0;
+    for (size_t i = 0; i < blocks.size(); i++) {
+        const ConfBlock& b = blocks[i];
+        if (b.psk == std::string::npos)
+            continue;
+        std::string_view v = trim_view(lines[b.psk]).substr(4);
+        if (v.size() < 2 || v.front() != '"' || v.back() != '"')
+            continue;
+        std::string_view pass = v.substr(1, v.size() - 2);
+        own.emplace_back();
+        std::string& p = own.back();
+        p.reserve(kPskKey.size() + kPskHex);
+        p.append(kPskKey);
+        if (!b.ok || pass.size() == kPskHex || !put_key(p, b.ssid, pass)) {
+            kept.push_back((int)i + 1);
+            continue;
+        }
+        lines[b.psk] = p;
+        done++;
+    }
+    if (done)
+        conf_text(lines, out);
+    wipe_all(own);
+    return done;
 }
 
 }

@@ -373,6 +373,11 @@ void Wifi::pump_helper(int64_t now)
         return;
     hverb_ = helpers_.front();
     helpers_.erase(helpers_.begin());
+    if (hverb_ == "up" && !rekeyed_) {
+        rekeyed_ = true;
+        rekey_conf();
+        now = wifi_now_ms();
+    }
     hout_.clear();
     int p[2];
     if (pipe2(p, O_CLOEXEC) != 0) {
@@ -653,8 +658,8 @@ void Wifi::join(const WifiCommand& c)
     if (good && c.sec == WifiSec::Open)
         good = ok("SET_NETWORK " + id + " key_mgmt NONE");
     else if (good) {
-        std::string cmd = wpa_psk_cmd(id, c.psk);
-        good = wpa_psk_ok(c.psk) && ok(cmd);
+        std::string cmd;
+        good = wpa_psk_cmd(id, c.ssid, c.psk, cmd) && ok(cmd);
         wipe_text(cmd);
     }
     if (good && c.hidden)
@@ -933,8 +938,8 @@ bool Wifi::import_live(const std::vector<WifiTxtNet>& nets)
         if (it != m_.saved.end()) {
             good = true;
             if (sec != WifiSec::Open) {
-                std::string cmd = wpa_psk_cmd(std::to_string(it->id), n.psk);
-                good = ok(cmd);
+                std::string cmd;
+                good = wpa_psk_cmd(std::to_string(it->id), n.ssid, n.psk, cmd) && ok(cmd);
                 wipe_text(cmd);
             }
         } else if (request("ADD_NETWORK", r) && !trim(r).empty() &&
@@ -950,8 +955,8 @@ bool Wifi::import_live(const std::vector<WifiTxtNet>& nets)
             if (good && sec == WifiSec::Open) {
                 good = ok("SET_NETWORK " + id + " key_mgmt NONE");
             } else if (good) {
-                std::string cmd = wpa_psk_cmd(id, n.psk);
-                good = ok(cmd);
+                std::string cmd;
+                good = wpa_psk_cmd(id, n.ssid, n.psk, cmd) && ok(cmd);
                 wipe_text(cmd);
             }
             good = good && ok("ENABLE_NETWORK " + id);
@@ -983,14 +988,39 @@ bool Wifi::import_conf(const std::vector<WifiTxtNet>& nets)
         wipe_text(old);
         return false;
     }
-    std::string out = wpa_conf_add(old, nets, o_.run);
+    std::string out;
+    bool good = wpa_conf_add(old, nets, o_.run, out);
     wipe_text(old);
-    bool good = write_atomic(o_.conf, out.data(), out.size(), "", 0600);
+    good = good && write_atomic(o_.conf, out.data(), out.size(), "", 0600);
     wipe_text(out);
     if (!good)
         return false;
     count_conf();
     return true;
+}
+
+void Wifi::rekey_conf()
+{
+    struct stat st;
+    if (stat(o_.conf.c_str(), &st) != 0)
+        return;
+    std::string old = slurp(o_.conf, true);
+    if ((off_t)old.size() != st.st_size) {
+        wipe_text(old);
+        fprintf(stderr, "funeos: wi-fi config not read whole, its passphrases stay\n");
+        return;
+    }
+    std::string out;
+    std::vector<int> kept;
+    int done = wpa_conf_rekey(old, out, kept);
+    wipe_text(old);
+    for (int n : kept)
+        fprintf(stderr, "funeos: wi-fi config network %d keeps its passphrase, no key made\n", n);
+    if (done && !write_atomic(o_.conf, out.data(), out.size(), "", 0600))
+        fprintf(stderr, "funeos: wi-fi config keys not written: %s\n", strerror(errno));
+    else if (done)
+        line("config: %d passphrases made keys", done);
+    wipe_text(out);
 }
 
 void Wifi::import_txt()

@@ -129,6 +129,7 @@ private:
     void import_txt();
     bool import_live(const std::vector<WifiTxtNet>& nets);
     bool import_conf(const std::vector<WifiTxtNet>& nets);
+    void rekey_conf();
     void count_conf();
     bool daemon_alive() const;
     bool alive(pid_t p, const char* name) const;
@@ -145,7 +146,7 @@ private:
     bool fresh_ = false, quit_ = false, first_ = true;
     std::atomic<bool> stopping_{false}, card_{false}, reading_{false}, down_{false};
     std::atomic<pid_t> tid_{0};
-    bool txt_ = false;
+    bool txt_ = false, rekeyed_ = false;
     int efd_ = -1, wake_ = -1;
     Sock cmd_, ev_;
     int seq_ = 0;

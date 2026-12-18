@@ -8,6 +8,7 @@
 #include "mbedtls/chachapoly.h"
 #include "mbedtls/hkdf.h"
 #include "mbedtls/md.h"
+#include "mbedtls/pkcs5.h"
 
 #include "../core/ifaces.h"
 #include "../core/rand.h"
@@ -46,6 +47,16 @@ bool seal_random(uint8_t* out, size_t n)
 }
 
 size_t seal_size(size_t plain) { return kSealHead + plain + kSealTagBytes; }
+
+bool seal_pbkdf2_sha1(std::string_view pass, std::string_view salt, unsigned rounds, uint8_t* out, size_t n)
+{
+    bool good = mbedtls_pkcs5_pbkdf2_hmac_ext(MBEDTLS_MD_SHA1, (const unsigned char*)pass.data(), pass.size(),
+                                              (const unsigned char*)salt.data(), salt.size(), rounds, (uint32_t)n,
+                                              out) == 0;
+    if (!good)
+        explicit_bzero(out, n);
+    return good;
+}
 
 bool SealKey::set(const uint8_t* key, size_t n)
 {

@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace fd {
@@ -38,13 +39,15 @@ WpaEvent wpa_event(const std::string& line);
 WifiSec wpa_security(const std::string& flags);
 bool wpa_hidden(const std::string& ssid);
 std::string wpa_ssid_arg(const std::string& ssid);
-bool wpa_psk_ok(const std::string& psk);
-std::string wpa_psk_cmd(const std::string& id, const std::string& psk);
+bool wpa_psk_ok(std::string_view psk);
+bool wpa_psk_cmd(const std::string& id, const std::string& ssid, const std::string& psk, std::string& cmd);
 std::string wpa_redact(const std::string& cmd);
 std::string wpa_hex(const std::string& bytes);
 int wpa_conf_networks(const std::string& conf);
 std::string wifi_shown(const std::string& ssid);
 int wifi_txt(const std::string& text, std::vector<WifiTxtNet>& out);
-std::string wpa_conf_add(const std::string& conf, const std::vector<WifiTxtNet>& nets, const std::string& run);
+bool wpa_conf_add(const std::string& conf, const std::vector<WifiTxtNet>& nets, const std::string& run,
+                  std::string& out);
+int wpa_conf_rekey(const std::string& conf, std::string& out, std::vector<int>& kept);
 
 }

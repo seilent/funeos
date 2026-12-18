@@ -2,6 +2,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 namespace fd {
 
@@ -17,6 +18,7 @@ struct SealKind {
 
 bool seal_random(uint8_t* out, size_t n);
 size_t seal_size(size_t plain);
+bool seal_pbkdf2_sha1(std::string_view pass, std::string_view salt, unsigned rounds, uint8_t* out, size_t n);
 
 class SealKey {
 public:

@@ -40,7 +40,7 @@ constexpr const char* kSecret = "<secret>";
 constexpr const char* kMail = "<mail>";
 const char* const kSecretKeys[] = {"psk",          "passphrase",    "password",      "passwd", "pwd",    "secret",
                                    "api_key",      "apikey",        "access_token",  "refresh_token", "token",
-                                   "authorization", "cookie",        "key"};
+                                   "authorization", "cookie",        "presharedkey", "key"};
 constexpr size_t kPemRun = 16;
 #ifdef _WIN32
 const char* const kOwnWords[] = {"administrator", "default", "owner", "player", "public"};

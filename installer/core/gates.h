@@ -97,6 +97,7 @@ extern const char* const kOldJournal;
 extern const char* const kOutsideUpdate;
 extern const char* const kStopNotYet;
 extern const char* const kVersionNote;
+extern const char* const kBootRecordNote;
 extern const char* const kStopCrashNet;
 extern const char* const kOneCopyReplaced;
 extern const char* const kEraseAsk;

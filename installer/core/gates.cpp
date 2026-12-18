@@ -183,6 +183,9 @@ const char* const kOutsideUpdate = "Android was updated on this player since you
 const char* const kStopNotYet = "funeOS is not installed yet. Choose BOOT ANDROID on the player.";
 const char* const kVersionNote =
     "You can install funeOS on software version {1}, but funeOS was made for version {0}.";
+const char* const kBootRecordNote = "The player's boot record did not read, so the number of start attempts "
+                                    "funeOS has left is unknown. The install goes on, and Android may start the next "
+                                    "time the player restarts.";
 const char* const kStopCrashNet = "funeOS does not start on the player.";
 const char* const kOneCopyReplaced = "funeOS replaces one of the player's two Android systems; Android stays on the "
                                      "other. The partition table is saved on this computer either way.";

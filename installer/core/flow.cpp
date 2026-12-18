@@ -66,6 +66,12 @@ std::string tool_line(const std::string& out)
     return "";
 }
 
+constexpr const char* kRecordBadMagic = "funeos-abrefill: a/b data: bad magic";
+constexpr const char* kRecordBadCrc = "funeos-abrefill: a/b data: bad crc";
+constexpr const char* kRecordBadPattern = "'^funeos-abrefill: a/b data: (bad magic|bad crc)$'";
+
+bool record_rewritten(const std::string& line) { return line == kRecordBadMagic || line == kRecordBadCrc; }
+
 std::string show_reason(const std::string& out)
 {
     std::string t = tool_line(out);
@@ -3065,11 +3071,13 @@ Flow::Step Flow::to_fastboot(Adb& a)
     if (!unit_lock(a, w))
         return w;
     const std::string shown = run_file("funeos.show"), writing = run_file("funeos.writing");
-    const std::string install = run_file("funeos.install");
-    std::string out, cmd = "rm -f " + shown + "; echo step writing && test ! -e " + writing +
+    const std::string install = run_file("funeos.install"), shown_err = run_file("funeos.showerr");
+    const std::string bad_record = std::string(kRecordBadPattern) + " " + shown_err;
+    std::string out, cmd = "rm -f " + shown + " " + shown_err + "; echo step writing && test ! -e " + writing +
                            " && echo step install && ! grep -E '^(writing|finishing)' " + install +
-                           " && echo step show && funeos-abrefill show 2>&1 > " + shown +
-                           " && echo step slots && grep -q '^slot ' " + shown +
+                           " && echo step show && { funeos-abrefill show > " + shown + " 2> " + shown_err +
+                           "; r=$?; cat " + shown_err + "; test $r -eq 0 || grep -qE " + bad_record + "; }" +
+                           " && echo step slots && { grep -q '^slot ' " + shown + " || grep -qE " + bad_record + "; }" +
                            " && echo step record && ! grep -E '^record v1 ([a-z]+ writing|update|reflash) ' " + shown +
                            " && echo step bootloader && funeos-abrefill bootloader 2>&1 && reboot";
     std::string text;
@@ -3092,6 +3100,9 @@ Flow::Step Flow::to_fastboot(Adb& a)
         lock_owner_.clear();
         a.close();
         io_.log.line(read ? std::string("to_fastboot sent (rc 0)") : "to_fastboot sent (step bootloader, the run cut)");
+        const std::string said_line = tool_line(read ? out : text);
+        if (record_rewritten(said_line))
+            io_.log.line("to_fastboot: the boot record did not read (" + said_line + ")");
         none_line(kToLoader);
         return again();
     }
@@ -4006,12 +4017,16 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o, bool rec)
     if (!slots && why == "funeos-abrefill: a/b data: unsupported version")
         return fail("The player's boot record has a version that cannot be read (" + why +
                     "), so the install cannot read funeOS's boot tries.");
-    if (!slots && (why == "funeos-abrefill: a/b data: bad magic" || why == "funeos-abrefill: a/b data: bad crc"))
-        return fail("The player's boot record is damaged (" + why +
-                    "), so the install cannot read funeOS's boot tries.");
-    if (!slots)
+    bool record_bad = !slots && record_rewritten(why);
+    if (record_bad && !j_.has("record_bad")) {
+        io_.log.line("funeOS on the player cannot read the boot record: " + why);
+        if (!j_.add("record_bad", why))
+            return journal_failed();
+        note(kBootRecordNote);
+    }
+    if (!slots && !record_bad)
         return fail(misc_words(v));
-    if (!own && !j_.has("no_own")) {
+    if (!record_bad && !own && !j_.has("no_own")) {
         io_.log.line("funeOS on the player does not say which system is its own");
         if (!j_.add("no_own"))
             return journal_failed();

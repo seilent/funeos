@@ -101,7 +101,7 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | Binary | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|---|
 | `flash_erase`, `nandwrite`, `nanddump`, `ubiattach`, `ubimkvol`, `ubidetach` | mtd-utils | 2.3.1 | GPL-2.0-or-later | https://git.infradead.org/mtd-utils.git | `mtd-utils-2.3.1.tar.bz2` (built by `build/pkg/mtd-utils.sh` with `build/pkg/pkg.sh` and `player/objects.sh`) |
-| `mkfs.exfat` (TempoTec V1, HiBy R1 and Hidizs AP80), `fsck.exfat` (TempoTec V1 and HiBy R1) | exfatprogs, patched | 1.3.2 | GPL-2.0-or-later | https://github.com/exfatprogs/exfatprogs | `exfatprogs-1.3.2.tar.xz` (built by `build/pkg/exfatprogs.sh` with `build/pkg/exfatprogs-fat-zero.patch`, `build/pkg/exfatprogs-fsck-fix.patch`, `build/pkg/pkg.sh` and `player/objects.sh`) |
+| `mkfs.exfat`, `fsck.exfat` | exfatprogs, patched | 1.3.2 | GPL-2.0-or-later | https://github.com/exfatprogs/exfatprogs | `exfatprogs-1.3.2.tar.xz` (built by `build/pkg/exfatprogs.sh` with `build/pkg/exfatprogs-fat-zero.patch`, `build/pkg/exfatprogs-fsck-fix.patch`, `build/pkg/pkg.sh` and `player/objects.sh`) |
 | `busybox` | BusyBox, custom config, patched | 1.31.1 | GPL-2.0-only | https://busybox.net/ | `busybox-1.31.1.tar.bz2` (built by `build/pkg/busybox.sh` with `build/pkg/busybox-mkfs-vfat.patch`, `build/pkg/busybox-udhcpd-relay.patch`, `build/pkg/busybox-x1600.config` and `build/pkg/pkg.sh`; `busybox.sh` also changes the `stime` calls of `coreutils/date.c` and `util-linux/rdate.c` to `clock_settime`) |
 | `adbd` | android-tools adbd, patched | 4.2.2+git20130218 | Apache-2.0; the Ubuntu `3ubuntu41` patches GPL-2.0-or-later | https://launchpad.net/ubuntu/+source/android-tools | `android-tools_4.2.2+git20130218.orig.tar.xz`, `android-tools_4.2.2+git20130218-3ubuntu41.debian.tar.gz` (the Buildroot patches are fetched by `build/pkg/adbd/build.sh` from Buildroot 2026.08 `package/android-tools/`; the script and `build/pkg/adbd/patches/` are in this repo) |
 | `adbd` | libmincrypt | `android-4.2.2_r1` | BSD-3-Clause | https://android.googlesource.com/platform/system/core/+/refs/tags/android-4.2.2_r1/libmincrypt | `rsa.c`, `rsa_e_3.c`, `rsa_e_f4.c`, `sha.c`, `NOTICE` |
@@ -149,8 +149,9 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `btmgmt` | GLib | 2.88.4 | LGPL-2.1-or-later | https://gitlab.gnome.org/GNOME/glib | `glib-2.88.4.tar.xz` |
 | `btmgmt` | GNU Readline | 8.3 | GPL-3.0-or-later | https://tiswww.case.edu/php/chet/readline/rltop.html | `readline-8.3.tar.gz` |
 | `btmgmt` | ncurses | 6.6 | X11-distribute-modifications-variant | https://invisible-island.net/ncurses/ | `ncurses-6.6.tar.gz` |
-| `dbus-daemon`, `hciattach`, `btmgmt`, `funeos-psload` | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
-| `dbus-daemon`, `hciattach`, `btmgmt`, `funeos-psload` | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
+| `mkfs.exfat` | exfatprogs, patched | 1.3.2 | GPL-2.0-or-later | https://github.com/exfatprogs/exfatprogs | `exfatprogs-1.3.2.tar.xz` (built by `build/pkg/exfatprogs.sh` with `build/pkg/exfatprogs-fat-zero.patch`, `build/pkg/exfatprogs-fsck-fix.patch`, `build/pkg/pkg.sh` and `player/objects.sh`) |
+| `dbus-daemon`, `hciattach`, `btmgmt`, `mkfs.exfat`, `funeos-psload` | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
+| `dbus-daemon`, `hciattach`, `btmgmt`, `mkfs.exfat`, `funeos-psload` | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
 ## Installer (`funeos-install`, `funeos-install.exe`)
 

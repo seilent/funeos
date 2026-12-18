@@ -63,6 +63,7 @@ EOF
                 die "set FUNEOS_M500_INITBOOT to the init_boot image build/m500/init/mkrel.sh writes"
             cp "$stock/$bootimg" "$out/boot.img"
             cp "$initboot" "$out/init_boot.img"
+            hook_kernel initcheck "$out/init_boot.img"
             python3 -I "$repo/build/m500/upt.py" rootfs "$dir/$b.files" "$dir/stage" "$epoch" "$out/rootfs.tgz" ||
                 die "rootfs.tgz not written"
             {
@@ -83,8 +84,35 @@ EOF
             [[ -n $initboot && -f $initboot ]] ||
                 die "set FUNEOS_M500_INITBOOT to the init_boot image build/m500/init/mkrel.sh writes"
             cmp -s "$out/init_boot.img" "$initboot" || die "init_boot.img is not $initboot"
+            hook_kernel initcheck "$out/init_boot.img"
             python3 -I "$repo/build/m500/upt.py" tree "$dir/$b.files" "$epoch" "$out/rootfs.tgz" ||
                 die "rootfs.tgz does not hold what build/m500/fw.sh rootfs staged"
+            ;;
+        initcheck)
+            local t=$dir/initcheck po=${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b n s
+            rm -rf "${t:?}"
+            mkdir -p "$t"
+            unpack_bootimg --boot_img "$1" --out "$t" > /dev/null || die "$1 is not a boot image unpack_bootimg reads"
+            while read -r n s; do
+                lz4 -dc "$t/ramdisk" | cpio -i --quiet --to-stdout "$n" 2> /dev/null | cmp -s - "$s" ||
+                    die "$1: $n is not $s"
+            done <<EOF
+init $repo/build/m500/init/rel.sh
+usr/libexec/funeos-m500-flash $po/$arch/funeos-m500-flash
+usr/libexec/funeos-m500slot $po/$arch/funeos-m500slot
+usr/libexec/funeos-m500-rec $repo/build/m500/recovery/funeos-m500-rec
+usr/bin/funeos-rescue $po/$arch/funeos-rescue
+usr/bin/funeos-flock $po/$arch/funeos-flock
+usr/bin/funeos-fbmsg $po/$arch/funeos-fbmsg
+usr/bin/funeos-fatck $po/$arch/funeos-fatck
+usr/bin/e2fsck $e2fs/e2fsck
+usr/libexec/funeos-datafw $repo/build/rootfs/usr/libexec/funeos-datafw
+usr/libexec/funeos-bounded.sh $repo/build/rootfs/usr/libexec/funeos-bounded.sh
+usr/libexec/funeos-logmask.sed $repo/build/rootfs/usr/libexec/funeos-logmask.sed
+etc/funeos/datatable $po/datatable
+EOF
+            rm -rf "${t:?}"
+            echo "fw-m500: $1 holds this build's init, flasher, slot tool, recovery and its tools"
             ;;
         name)
             echo "$(hook_kernel kv release), HiBy firmware $fw"

@@ -6,6 +6,7 @@ release_keys() {
     local bins=("$1/$arch/funeos" "$1/$arch/funeos-fwsig")
     [[ " ${tools[*]} " == *" funeos-plslot "* ]] && bins+=("$1/$arch/funeos-plslot")
     [[ " ${tools[*]} " == *" funeos-writer "* ]] && bins+=("$1/$arch/funeos-writer")
+    [[ -e $1/$arch/funeos-m500-flash ]] && bins+=("$1/$arch/funeos-m500-flash")
     python3 "$repo/player/sig/keys.py" --absent "$repo/build/sign" "${bins[@]}" ||
         die "release version (seq $(cat "$1/seq")) with a test key in ${bins[*]##*/}"
 }

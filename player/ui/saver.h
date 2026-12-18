@@ -228,14 +228,15 @@ public:
     static size_t cut_bytes(int side, int w, int h, int angle, Pt dir, bool slot);
     static bool cut(const Image& src, int w, int h, int angle, Pt dir, bool slot, Image* tile,
                     std::vector<uint8_t>* cover, SpanTile* span, const std::function<bool()>& go);
-    static constexpr uint16_t kMvGround = 313, kMvCardOld = kMvGround + 1, kMvCard = kMvCardOld + 1,
+    static constexpr uint16_t kMvGround = 382, kMvCardOld = kMvGround + 1, kMvCard = kMvCardOld + 1,
                               kMvEdge = kMvCard + 1, kMvLeak = kMvEdge + 1, kMvGrain = kMvLeak + 1,
                               kMvRule = kMvGrain + 1, kMvShot = kMvRule + 1, kMvLine = kMvShot + 1,
                               kMvSlots = kMvSlotMax, kMvBlur = kMvLine + kMvSlots, kMvMask = kMvBlur + 2,
                               kMvWord = kMvMask + 1, kMvGrey = kMvWord + 1, kMvPage = kMvGrey + 1,
                               kMvPages = kMvPageMax, kMvSpot = kMvPage + kMvPages, kMvGreyBlur = kMvSpot + 1,
-                              kMvEnd = 347;
-    static_assert(kMvGreyBlur + 1 < kMvEnd, "the mv layer ids end at 346");
+                              kMvAhead = kMvGreyBlur + 2, kMvWide = kMvAhead + 1, kMvNext = kMvWide + kMvSlots,
+                              kMvEnd = kMvNext + 1;
+    static_assert(kMvEnd == kMvGround + 42, "the mv layer ids end at 423");
     static constexpr int kMvTail = 3;
     static constexpr int kMvLevels = (tok::mvBlurLevels >> kFxBits) > 2 ? tok::mvBlurLevels >> kFxBits : 2;
     static constexpr double kMvArcSag = 0.0635, kMvRuby = 0.23;

@@ -24,7 +24,6 @@ namespace {
 
 constexpr uint64_t kRkMisc = 0x400000;
 constexpr size_t kRkBlock = 1u << 20, kRkLead = 512;
-constexpr char kWriterRamdisk[] = "/usr/libexec/funeos-writer/ramdisk.img";
 constexpr char kLogoSum[] = "/etc/funeos/logo";
 
 bool sha1_spans(const RkSpan* spans, size_t n, uint8_t* id)
@@ -306,7 +305,7 @@ std::string rk_boot_rule(const UpdEnv& env)
 
 int rk_writer(const std::string& root, uint64_t& size, uint8_t* sha)
 {
-    std::string sum = root + kWriterSum, ramdisk = root + kWriterRamdisk, why;
+    std::string sum = root + kWriterSum, ramdisk = root + kRkWriterRamdisk, why;
     struct stat st;
     if (lstat(sum.c_str(), &st) != 0 && errno == ENOENT)
         return -1;
@@ -317,20 +316,10 @@ int rk_writer(const std::string& root, uint64_t& size, uint8_t* sha)
         why = ramdisk + " is no root file of at most 33554432 bytes";
     else if (!read_boot(emmc_part("boot"), boot))
         why = "boot does not read as a boot image";
-    else
-        why = rk_compose(boot.data(), boot.size(), rd.data(), rd.size(), sha1_spans, out);
-    if (why.empty()) {
-        sig::sha256(out.data(), out.size(), sha);
-        std::string text(rows.begin(), rows.end()), bytes = std::to_string(out.size()), hex = rk_hex(sha, 32);
+    else if (!rk_writer_listed(boot.data(), boot.size(), rd.data(), rd.size(), std::string(rows.begin(), rows.end()),
+                               sha1_spans, out, sha, why) &&
+             why.empty())
         why = "the composed writer is no row of " + sum;
-        for (size_t at = 0; at < text.size() && !why.empty();) {
-            size_t nl = text.find('\n', at);
-            std::vector<std::string> w = spaced(text.substr(at, nl == std::string::npos ? std::string::npos : nl - at));
-            at = nl == std::string::npos ? text.size() : nl + 1;
-            if (w.size() == 3 && w[1] == bytes && w[2] == hex)
-                why.clear();
-        }
-    }
     int fd = why.empty() ? (int)syscall(SYS_memfd_create, "funeos-writer", MFD_CLOEXEC) : -1;
     if (why.empty() && (fd < 0 || !pwrite_full(fd, out.data(), out.size(), 0))) {
         why = "the composed writer not held in memory";

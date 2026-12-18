@@ -14,6 +14,8 @@
 namespace fd {
 
 constexpr uint64_t kBootMax = 33554432, kBootPage = 2048;
+constexpr char kWriterSum[] = "/etc/funeos/writer";
+constexpr char kRkWriterRamdisk[] = "/usr/libexec/funeos-writer/ramdisk.img";
 
 struct DX160Head {
     std::string kind, fw, sha, system_sha;
@@ -230,6 +232,26 @@ inline std::string rk_compose(const uint8_t* boot, size_t n, const uint8_t* ramd
     memcpy(out.data() + 576, id, sizeof id);
     memset(out.data() + 576 + sizeof id, 0, 12);
     return "";
+}
+
+inline bool rk_writer_listed(const uint8_t* boot, size_t n, const uint8_t* ramdisk, size_t rn, const std::string& rows,
+                             const RkSha1& sha1, std::vector<uint8_t>& out, uint8_t* sha, std::string& why)
+{
+    why = rk_compose(boot, n, ramdisk, rn, sha1, out);
+    if (!why.empty())
+        return false;
+    sig::sha256(out.data(), out.size(), sha);
+    std::string bytes = std::to_string(out.size()), want = rk_hex(sha, 32);
+    for (size_t at = 0, nl = 0; at < rows.size(); at = nl + 1) {
+        nl = rows.find('\n', at);
+        if (nl == std::string::npos)
+            nl = rows.size();
+        std::vector<std::string> w = spaced(rows.substr(at, nl - at));
+        if (w.size() == 3 && w[1] == bytes && w[2] == want)
+            return true;
+    }
+    out.clear();
+    return false;
 }
 
 }

@@ -23,6 +23,7 @@
 #include "../core/ifaces.h"
 #include "../lib/cards.h"
 #include "../lib/md5.h"
+#include "../lib/rkboot.h"
 #include "../lib/util.h"
 #include "../sig/sig.h"
 #include "a105update.h"

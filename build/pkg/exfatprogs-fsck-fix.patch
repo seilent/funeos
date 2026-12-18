@@ -1,22 +1,56 @@
 --- a/fsck/fsck.c
 +++ b/fsck/fsck.c
-@@ -53,6 +53,7 @@
+@@ -12,6 +12,8 @@
+ #include <string.h>
+ #include <errno.h>
+ #include <locale.h>
++#include <signal.h>
++#include <time.h>
+ 
+ #include "exfat_ondisk.h"
+ #include "libexfat.h"
+@@ -47,12 +49,31 @@
+ struct exfat_fsck exfat_fsck;
+ struct exfat_stat exfat_stat;
+ struct path_resolve_ctx path_resolve_ctx;
++static long long repair_ms = -1, repair_until;
++static bool repair_late;
++static volatile sig_atomic_t repair_stop;
++
++static void fsck_stop(int sig)
++{
++	(void)sig;
++	repair_stop = 1;
++}
++
++static long long fsck_now_ms(void)
++{
++	struct timespec t;
++
++	clock_gettime(CLOCK_MONOTONIC, &t);
++	return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
++}
+ 
+ static struct option opts[] = {
+ 	{"repair",	no_argument,	NULL,	'r' },
  	{"repair-yes",	no_argument,	NULL,	'y' },
  	{"repair-no",	no_argument,	NULL,	'n' },
  	{"repair-auto",	no_argument,	NULL,	'p' },
 +	{"repair-fix",	no_argument,	NULL,	'f' },
++	{"repair-time",	required_argument,	NULL,	't' },
  	{"rescue",	no_argument,	NULL,	's' },
  	{"version",	no_argument,	NULL,	'V' },
  	{"verbose",	no_argument,	NULL,	'v' },
-@@ -71,6 +72,7 @@
+@@ -71,6 +92,8 @@
  	fprintf(stderr, "\t-n | --repair-no     No repair\n");
  	fprintf(stderr, "\t-p | --repair-auto   Repair automatically\n");
  	fprintf(stderr, "\t-a                   Repair automatically\n");
-+	fprintf(stderr, "\t-f | --repair-fix    Repair only what keeps every file as it is\n");
++	fprintf(stderr, "\t-f | --repair-fix    Repair only what keeps every file as it is, stop between directories on SIGTERM\n");
++	fprintf(stderr, "\t-t | --repair-time MS  Stop -f between directories after MS milliseconds\n");
  	fprintf(stderr, "\t-b | --ignore-bad-fs Try to recover even if exfat is not found\n");
  	fprintf(stderr, "\t-s | --rescue        Assign orphaned clusters to files\n");
  	fprintf(stderr, "\t-P | --progress      Show progress bar\n");
-@@ -173,8 +175,11 @@
+@@ -173,8 +196,11 @@
  			progress_update(&exfat_fsck.progress_bar, 1);
  
  		/* This cluster is allocated or not */
@@ -29,7 +63,7 @@
  		if (next == EXFAT_BAD_CLUSTER) {
  			if (repair_file_ask(de_iter, node,
  					    ER_FILE_INVALID_CLUS,
-@@ -268,6 +273,8 @@
+@@ -268,6 +294,8 @@
  
  		if (exfat_get_inode_next_clus(exfat, node, clus, &next)) {
  			exfat_err("ERROR: failed to read the fat entry of root");
@@ -38,16 +72,30 @@
  			goto out_trunc;
  		}
  
-@@ -1789,7 +1796,7 @@
+@@ -1511,6 +1539,13 @@
+ 	list_add(&exfat->root->list, &exfat->dir_list);
+ 
+ 	while (!list_empty(&exfat->dir_list)) {
++		if (repair_stop ||
++		    (repair_ms >= 0 && fsck_now_ms() >= repair_until)) {
++			repair_late = true;
++			ret = -ETIME;
++			goto out;
++		}
++
+ 		dir = list_entry(exfat->dir_list.next,
+ 				 struct exfat_inode, list);
+ 
+@@ -1789,7 +1824,7 @@
  		exfat_err("failed to init locale/codeset\n");
  
  	opterr = 0;
 -	while ((c = getopt_long(argc, argv, "arynpbsPVvh", opts, NULL)) != EOF) {
-+	while ((c = getopt_long(argc, argv, "arynpfbsPVvh", opts, NULL)) != EOF) {
++	while ((c = getopt_long(argc, argv, "arynpfbsPVvht:", opts, NULL)) != EOF) {
  		switch (c) {
  		case 'n':
  			if (ui.options & FSCK_OPTS_REPAIR_ALL)
-@@ -1812,6 +1819,11 @@
+@@ -1812,6 +1847,17 @@
  				usage(argv[0]);
  			ui.options |= FSCK_OPTS_REPAIR_AUTO;
  			break;
@@ -56,10 +104,48 @@
 +				usage(argv[0]);
 +			ui.options |= FSCK_OPTS_REPAIR_FIX;
 +			break;
++		case 't':
++			if (repair_ms >= 0 || !*optarg || strlen(optarg) > 12 ||
++			    strspn(optarg, "0123456789") != strlen(optarg))
++				usage(argv[0]);
++			repair_ms = strtoll(optarg, NULL, 10);
++			break;
  		case 'b':
  			ui.options |= FSCK_OPTS_IGNORE_BAD_FS_NAME;
  			break;
-@@ -1927,7 +1939,9 @@
+@@ -1837,8 +1883,19 @@
+ 
+ 	show_version();
+ 	if (optind != argc - 1 ||
+-	    (ui.options & FSCK_OPTS_REPAIR_ASK && ui.options & FSCK_OPTS_PROGRESS_BAR))
++	    (ui.options & FSCK_OPTS_REPAIR_ASK && ui.options & FSCK_OPTS_PROGRESS_BAR) ||
++	    (repair_ms >= 0 && !(ui.options & FSCK_OPTS_REPAIR_FIX)))
+ 		usage(argv[0]);
++	if (repair_ms >= 0)
++		repair_until = fsck_now_ms() + repair_ms;
++	if (ui.options & FSCK_OPTS_REPAIR_FIX) {
++		struct sigaction sa;
++
++		memset(&sa, 0, sizeof(sa));
++		sa.sa_handler = fsck_stop;
++		sa.sa_flags = SA_RESTART;
++		sigaction(SIGTERM, &sa, NULL);
++	}
+ 
+ 	if (version_only)
+ 		exit(FSCK_EXIT_SYNTAX_ERROR);
+@@ -1905,6 +1962,10 @@
+ 
+ 	exfat_debug("verifying directory entries...\n");
+ 	ret = exfat_filesystem_check(&exfat_fsck);
++	if (repair_late && fsync(bd.dev_fd)) {
++		repair_late = false;
++		ret = -EIO;
++	}
+ 	if (ret)
+ 		goto out;
+ 
+@@ -1927,13 +1988,17 @@
  		ret = -EIO;
  		goto out;
  	}
@@ -70,6 +156,15 @@
  		exfat_mark_volume_dirty(exfat_fsck.exfat, false);
  
  out:
+ 	exfat_show_info(&exfat_fsck, ui.ei.dev_name);
+ err:
+-	if (ret && ret != -EINVAL)
++	if (repair_late)
++		exit_code = FSCK_EXIT_USER_CANCEL;
++	else if (ret && ret != -EINVAL)
+ 		exit_code = FSCK_EXIT_OPERATION_ERROR;
+ 	else if (ret == -EINVAL ||
+ 		 exfat_stat.error_count != exfat_stat.fixed_count)
 --- a/fsck/fsck.h
 +++ b/fsck/fsck.h
 @@ -13,11 +13,12 @@

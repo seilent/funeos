@@ -104,6 +104,17 @@ struct ExfatRun {
     std::vector<std::string> said;
 };
 
+volatile sig_atomic_t exfat_pid = 0, exfat_term = 0;
+
+void exfat_stop(int)
+{
+    int e = errno;
+    exfat_term = 1;
+    if (exfat_pid > 0)
+        kill(exfat_pid, SIGTERM);
+    errno = e;
+}
+
 void exfat_take(ExfatRun& x, bool out, const std::string& l)
 {
     if (!out) {
@@ -127,9 +138,17 @@ void exfat_take(ExfatRun& x, bool out, const std::string& l)
 
 size_t exfat_need(uint32_t clusters) { return (size_t)(3 * ((uint64_t)clusters / 8 + 1) + (16u << 20)); }
 
-ExfatRun exfat_run(const char* mode, const char* dev, int keep, size_t need, int64_t bound_ms)
+ExfatRun exfat_run(const char* mode, const char* dev, int keep, size_t need, int64_t bound_ms,
+                   const std::string& budget)
 {
     ExfatRun x;
+    std::vector<const char*> args = {fd::board::kFsckExfat, mode};
+    if (!budget.empty()) {
+        args.push_back("-t");
+        args.push_back(budget.c_str());
+    }
+    args.push_back(dev);
+    args.push_back(nullptr);
     int out[2], err[2];
     if (pipe2(out, O_CLOEXEC) != 0)
         return x;
@@ -138,16 +157,28 @@ ExfatRun exfat_run(const char* mode, const char* dev, int keep, size_t need, int
         close(out[1]);
         return x;
     }
+    sigset_t term, was;
+    sigemptyset(&term);
+    sigaddset(&term, SIGTERM);
+    sigprocmask(SIG_BLOCK, &term, &was);
     pid_t parent = getpid(), pid = fork();
     if (pid == 0) {
+        signal(SIGTERM, SIG_DFL);
+        sigprocmask(SIG_SETMASK, &was, nullptr);
         int n = open("/dev/null", O_RDONLY);
         if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != parent || n < 0 || dup2(n, 0) < 0 ||
             dup2(out[1], 1) < 0 || dup2(err[1], 2) < 0 || (keep >= 0 && keep != 3 && dup2(keep, 3) < 0) ||
             (keep == 3 && fcntl(3, F_SETFD, 0) != 0) || fd::fat_limit(need) != 0)
             _exit(127);
-        execl(fd::board::kFsckExfat, fd::board::kFsckExfat, mode, dev, (char*)nullptr);
+        execv(fd::board::kFsckExfat, const_cast<char* const*>(args.data()));
         _exit(127);
     }
+    if (pid > 0)
+        exfat_pid = pid;
+    bool asked = exfat_term;
+    sigprocmask(SIG_SETMASK, &was, nullptr);
+    if (asked && pid > 0)
+        kill(pid, SIGTERM);
     close(out[1]);
     close(err[1]);
     if (pid < 0) {
@@ -197,6 +228,7 @@ ExfatRun exfat_run(const char* mode, const char* dev, int keep, size_t need, int
             }
         }
     }
+    exfat_pid = 0;
     if (x.late)
         kill(pid, SIGKILL);
     for (pollfd& q : p)
@@ -212,17 +244,18 @@ ExfatRun exfat_run(const char* mode, const char* dev, int keep, size_t need, int
 
 [[noreturn]] void exfat_end(const std::string& out, const fd::FatVolume& v, const ExfatRun& x, bool repair)
 {
-    int cls = x.code == 0   ? fd::kFatClean
-              : x.code == 1 ? (repair ? fd::kFatRepaired : fd::kFatNotChecked)
-              : x.code == 4 ? fd::kFatBlocking
-              : x.code == 8 ? fd::kFatIo
-                            : fd::kFatNotChecked;
-    if (x.code != 0 && x.code != 1)
+    bool cut = repair && x.code == 32;
+    int cls = x.code == 0          ? fd::kFatClean
+              : x.code == 1        ? (repair ? fd::kFatRepaired : fd::kFatNotChecked)
+              : x.code == 4 || cut ? fd::kFatBlocking
+              : x.code == 8        ? fd::kFatIo
+                                   : fd::kFatNotChecked;
+    if (x.code != 0 && x.code != 1 && !cut)
         for (const std::string& l : x.said)
             fprintf(stderr, "funeos-fatck: fsck.exfat: %s\n", l.c_str());
     fd::FatCheck c;
     c.exit = cls;
-    c.why = x.late                       ? "time"
+    c.why = x.late || cut                ? "time"
             : x.code == 0 || x.code == 1 ? ""
             : x.code == 4 || x.code == 8 ? "exfat"
             : x.code < 0                 ? "exfat signal"
@@ -247,7 +280,7 @@ ExfatRun exfat_run(const char* mode, const char* dev, int keep, size_t need, int
     int rc = fd::fat_volume(r, size, &v);
     if (rc != fd::kFatClean)
         stop(out, rc, rc == fd::kFatIo ? "io" : "exfat");
-    exfat_end(out, v, exfat_run("-n", "/proc/self/fd/3", f, exfat_need(v.total), bound_ms), false);
+    exfat_end(out, v, exfat_run("-n", "/proc/self/fd/3", f, exfat_need(v.total), bound_ms, ""), false);
 }
 
 [[noreturn]] void exfat_repair(int f, const std::string& claim, uint64_t size, const std::string& out,
@@ -271,11 +304,15 @@ ExfatRun exfat_run(const char* mode, const char* dev, int keep, size_t need, int
         o.progress->begin("exfat", 1);
     }
     close(f);
-    ExfatRun x = exfat_run("-f", claim.c_str(), -1, exfat_need(v.total), 0);
+    struct sigaction sa {};
+    sa.sa_handler = exfat_stop;
+    sa.sa_flags = SA_RESTART;
+    sigaction(SIGTERM, &sa, nullptr);
+    ExfatRun x = exfat_run("-f", claim.c_str(), -1, exfat_need(v.total), 0, o.bound ? std::to_string(o.bound) : "");
     if (o.progress)
         o.progress->end(1);
     std::vector<uint64_t> runs;
-    if ((x.code == 0 || x.code == 1 || x.code == 4) &&
+    if ((x.code == 0 || x.code == 1 || x.code == 4 || x.code == 32) &&
         (pend_text(o.pend, &text) || !store.put(o.pend, fd::fat_pend_drop(text, v, &runs))))
         fprintf(stderr, "funeos-fatck: %s: the line of %s not dropped\n", o.pend.c_str(),
                 fd::fat_vol(v.serial, v.total).c_str());

@@ -119,6 +119,7 @@ public:
     virtual pid_t spawn(const std::vector<std::string>& argv, int keep, bool oom = false) = 0;
     virtual bool reap(pid_t pid, int* code) = 0;
     virtual void stop(pid_t pid) = 0;
+    virtual void term(pid_t pid) = 0;
     virtual void kill_uid(int uid) { (void)uid; }
     virtual void kill_group(pid_t pid) { (void)pid; }
     virtual int open_ro(const std::string& path, int* fd) = 0;
@@ -154,6 +155,7 @@ public:
     pid_t spawn(const std::vector<std::string>& argv, int keep, bool oom) override;
     bool reap(pid_t pid, int* code) override;
     void stop(pid_t pid) override;
+    void term(pid_t pid) override;
     void kill_uid(int uid) override;
     void kill_group(pid_t pid) override;
     int open_ro(const std::string& path, int* fd) override;
@@ -393,7 +395,7 @@ private:
     bool stall_fd(const std::string& pd, std::string* on) const;
     void repair_end();
     int fold(const std::string& res, const FatVolume& v, bool* ro_only, bool* need, bool* card = nullptr);
-    void stop_fix();
+    void stop_fix(bool ask = false);
     void fold_launcher();
     void fold_cut();
     void lend();
@@ -515,11 +517,11 @@ private:
     uint32_t mounts_ = 0;
     pid_t fix_ = 0;
     bool fix_own_ = false, fix_card_ = false, fix_need_ = false, fix_adopted_ = false, pend_tried_ = false;
-    bool fix_prog_ = false, fix_killed_ = false, fix_counted_ = false, ioend_pending_ = false;
+    bool fix_prog_ = false, fix_killed_ = false, fix_counted_ = false, ioend_pending_ = false, fix_launcher_ = false;
     pid_t ioend_check_ = 0;
     FatVolume ioend_vol_;
     bool reread_ = false, reread_need_ = false, reread_ro_ = false, rerun_ = false, artfix_ = false;
-    int64_t fix_until_ = 0;
+    int64_t fix_until_ = 0, fix_ms_ = 0;
     FatVolume fix_vol_;
     SdRun run_;
     bool keep_ = false;

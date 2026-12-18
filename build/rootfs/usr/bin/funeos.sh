@@ -115,6 +115,7 @@ holdbad=
 hung=0
 tainted_seen=0
 bleft=
+rfix= rfixd= rfixv=
 clist=
 ckeep=
 cpend=
@@ -1388,6 +1389,7 @@ EOF
     fi
     rc=0
     card_close 30 recovery || rc=$?
+    rfix_term
     rm -rf "$lock"
     if [ $rc = 1 ]; then
         bounded "$r/usr/bin/funeos-syncfs" "$r/data"
@@ -2110,7 +2112,7 @@ card_disk() {
 }
 
 fix_card() {
-    local part vol start x src rc
+    local part vol start x src rc p
     [ -e "$t/funeos.fatfix.want" ] || return 0
     read -r part vol start x 2>/dev/null < "$t/funeos.fatfix.want"
     rm -f "$t/funeos.fatfix.want"
@@ -2129,13 +2131,57 @@ fix_card() {
     bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "checking the card, keep it in"
     echo $blv 2> /dev/null > "$bl"
     rc=0
-    bounded_for 90 "$r/usr/bin/funeos-fatck" --repair --claim "$r$part" --vol "$vol" --start "$start" \
+    bounded_for 100 "$r/usr/bin/funeos-fatck" --repair --claim "$r$part" --vol "$vol" --start "$start" \
         --out "$d/fatfix.out" --log "$d/fatfix.log" --pend "$d/fatfix.pend" --side "$d" --bound 90000 || rc=$?
     say "card repair $part exit $rc"
-    if [ "${1:-}" = cut ] && [ -n "$bleft" ]; then
-        put "$d/fatfix.cut" "$vol" || say "card repair $part cut record not written"
-        say "card repair $part cut at its 90 s bound"
+    p=$bleft
+    case ${1:-} in
+        cut | off) ;;
+        *)
+            rfix=$p rfixd=$part rfixv=$vol
+            return 0
+            ;;
+    esac
+    [ -n "$p" ] || return 0
+    fix_cut "$1" "$p" "$part" "$vol"
+}
+
+rfix_term() {
+    local p=$rfix
+    rfix=
+    [ -n "$p" ] && [ ! -e "$t/funeos.fatfix.want" ] && named "$p" funeos-fatck || return 0
+    fix_cut off "$p" "$rfixd" "$rfixv"
+}
+
+fix_cut() {
+    local m=$1 p=$2 part=$3 vol=$4 i a b st x rc w
+    put "$d/fatfix.cut" "$vol" || say "card repair $part cut record not written"
+    say "card repair $part cut after its 100 s bound"
+    [ "$m" = off ] || return 0
+    st=Z
+    read -r a b st x 2>/dev/null < "/proc/$p/stat"
+    w="ended at its bound"
+    if [ "$st" != Z ]; then
+        w="stopped by TERM"
+        kill -TERM "$p" 2> /dev/null
     fi
+    i=0
+    while read -r a b st x 2>/dev/null < "/proc/$p/stat" && [ "$st" != Z ]; do
+        if [ $i -ge 50 ]; then
+            say "card repair $part still running 10 s after TERM"
+            i=
+            break
+        fi
+        [ $((i % 5)) = 0 ] && wd_feed
+        sleep 0.2
+        i=$((i + 1))
+    done
+    if [ -n "$i" ]; then
+        rc=0
+        wait "$p" || rc=$?
+        say "card repair $part $w, exit $rc"
+    fi
+    bounded sync || say "card repair $part, card not synced"
 }
 
 writer_bump() {
@@ -3819,7 +3865,8 @@ rexit() {
                 vwait
                 lun_clear
                 rescue_close
-                fix_card cut
+                rfix_term
+                fix_card off
                 rm -rf "$lock"
                 "$r/sbin/reboot"
                 exit 0
@@ -3830,7 +3877,8 @@ rexit() {
                 lun_clear
                 rescue_close
                 put_n 0
-                fix_card cut
+                rfix_term
+                fix_card off
                 rm -rf "$lock"
                 wdt_stop
                 "$r/sbin/poweroff"
@@ -4400,7 +4448,7 @@ launch() {
         if [ -e "$t/funeos.poweroff" ] && [ $fam = mt8590 ]; then
             put_n 0
             say "exit $status, poweroff"
-            fix_card cut
+            fix_card off
             rm -rf "$lock"
             mt_off
             exit 0
@@ -4411,7 +4459,7 @@ launch() {
             [ $fam = a105 ] && [ $hbs = 1 ] && [ -z "$(norefill)" ] && true > "$t/funeos.userdown"
             rc=0
             card_close 30 poweroff || rc=$?
-            fix_card cut
+            fix_card off
             rm -rf "$lock"
             [ $fam = a105 ] || wdt_stop
             if { [ $rc = 1 ] && { [ $fam = x1600 ] || [ $fam = ap80 ]; }; } || [ $fam = m500 ]; then

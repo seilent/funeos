@@ -2243,7 +2243,7 @@ bool Flow::a30_kind(Mtk& m, Step& w)
     if (!sony && !fune && !held) {
         A30Disk disk{m, set.row(kContents)->start, MtkError()};
         Ext4 x{a30_disk, &disk, a30_span_};
-        ext = ext_open(x, false) || x.sb;
+        ext = ext_open(x, false);
         if (!disk.err.ok()) {
             w = a30_read_failed(disk.err, kContents, "internal storage");
             return false;
@@ -3178,7 +3178,7 @@ Flow::Step Flow::a30_restore(Mtk& m)
     if (!sony && fune.empty()) {
         A30Disk disk{m, contents.start, MtkError()};
         Ext4 x{a30_disk, &disk, a30_span_};
-        bool ext = ext_open(x, false) || x.sb;
+        bool ext = ext_open(x, false);
         if (!disk.err.ok())
             return a30_read_failed(disk.err, kContents, "internal storage");
         if (ext)

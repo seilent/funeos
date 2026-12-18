@@ -617,6 +617,7 @@ for style_scheme in teal red; do
     done
     style_list+=("style:np:1000:0:none:$style_scheme")
     style_list+=("style:np:2000:0:play:prevhold:$style_scheme")
+    style_list+=("style:home:500:0:nextdown:run30:$style_scheme" "style:home:500:0:playdown:run30:$style_scheme")
     for style_screen in artist:1000:0 artist:1000:1 genre:1000:0 playlist:1000:0 playlist:1000:1:shrink; do
         style_list+=("style:$style_screen:$style_scheme")
     done
@@ -628,6 +629,10 @@ for style_tap in home:2000:0:tap:hero home:2000:0:tap:item:0 home:2000:0:tap:rec
     style_list+=("style:$style_tap:teal")
 done
 style_list+=(style:np:1000:0:volcap:teal)
+for style_page in 7500:0:tap:item:3:pagetap:pivot:display 3500:0:tap:item:3:pagetap:header \
+    7500:0:tap:item:3:pagetap:row:style 8400:0:tap:item:3:pagetap:sheet:0; do
+    style_list+=("style:home:$style_page:teal")
+done
 ask_list=()
 for ask_case in askusb asknotice askplayer askupdate askgoback askbuiltin askimport askpin askpinshow askpair askweb \
     askapp askapperror askkeys askvol asklock asklockpin askdiscard asklockclock asklockvol askhold askstorage; do
@@ -653,7 +658,11 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     homerapid=style:home:1000:1:mix:moves:homerapid:still:teal
     homekey=style:home:1000:1:moves:homekey:still:teal
     idle=style:home:1000:0:moves:idle:teal bar=style:home:1000:0:none:moves:bar:teal
-    fling=style:albums:1000:0:moves:fling:teal)
+    fling=style:albums:1000:0:moves:fling:teal flingbig=stylebig:style:albums:1000:0:moves:fling:teal
+    plnp=style:playlist:1000:0:moves:plnp:still:teal songsnp=style:songs:1000:0:moves:songsnp:still:teal
+    songsoff=style:songs:1000:0:moves:songsoff:still:teal ringnp=style:albums:1000:1:play:moves:ringnp:still:teal
+    recentback=style:home:1000:0:moves:recentback:still:teal plback=style:playlists:1000:0:moves:plback:still:teal
+    npnone=style:home:1000:0:none:moves:npnone:still:teal settings=style:home:1000:0:moves:settings:still:teal)
 nav_list=(home=home:navon qp=qp:1000:navon hub=hub:navon hub-songs=hub:songs:9:navon hub-end=hub:songs:@end:navon
     hub-albums=hub:albums:navon album=album:2500:navon album-end=album:2500:2:@end:navon artist=artist:2500:navon
     settings=settings:500:navon settings-end=settings:500:bottom:navon display-off=navbar:500:display

@@ -885,6 +885,9 @@ public:
     }
     void shot_style_stack() const;
     void shot_style_hold() const;
+#if FD_DEVCTL || !defined(FD_ALSA)
+    bool shot_page_point(const std::string& part, const std::string& arg, fx& x, fx& y) const;
+#endif
     void shot_style_still(bool on)
     {
         if constexpr (board::kStyleUi)

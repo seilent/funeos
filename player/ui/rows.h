@@ -64,6 +64,7 @@ public:
     TextStyle header_style() const;
     const std::string& word() const { return word_; }
     int pivot_x64(int i) const;
+    int pivot_w64(int i) const { return w64_[i == active_][(size_t)i]; }
     bool draw(Canvas& c, Fonts& f, int64_t now) const;
     int pivot_hit(fx x, fx y) const;
     bool header_hit(fx x, fx y) const;

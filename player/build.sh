@@ -2110,6 +2110,14 @@ demo_cases() {
         > "$out/demo-cases/data/eq/Écouteurs à Zoë.txt"
 }
 
+demo_stylebig() {
+    rm -rf "${out:?}/demo-stylebig"
+    mkdir -p "$out/demo-stylebig"
+    "$out/host/funeos-gen" "$out/demo-stylebig/root" 619 2 3 "$out/fixtures/img/cover600.jpg" > /dev/null
+    find "$out/demo-stylebig/root" -exec touch -h -d @1791640260 {} +
+    "$out/host/funeos" --scan "$out/demo-stylebig/root" "$out/demo-stylebig/data" "$out/demo-stylebig" > /dev/null
+}
+
 demo_style() {
     rm -rf "${out:?}/demo-style"
     cp -a "$out/demo" "$out/demo-style"
@@ -2152,6 +2160,7 @@ shot() {
     [[ $screen == group:* ]] && d=$out/demo-group screen=${screen#group:}
     [[ $screen == cue:* ]] && d=$out/demo-cue screen=${screen#cue:}
     [[ $screen == cases:* ]] && d=$out/demo-cases screen=${screen#cases:}
+    [[ $screen == stylebig:* ]] && d=$out/demo-stylebig screen=${screen#stylebig:}
     local art=art
     [[ $screen == bd* || $screen == abl* || $screen == lydim* || $screen == lyfade* ]] && art=art-bd
     [[ $screen == lyind:*:white ]] && art=art-white
@@ -2286,6 +2295,9 @@ styleshots() {
     local k
     for k in "${todo[@]}"; do
         [[ ${k#*|} == cases:* ]] && { demo_cases; break; }
+    done
+    for k in "${todo[@]}"; do
+        [[ ${k#*|} == stylebig:* ]] && { demo_stylebig; break; }
     done
     shot_dir "$what"
     local pooled=() failed=0 j file screen

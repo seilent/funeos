@@ -19734,6 +19734,56 @@ void App::shot_style(style::Screen s, uint32_t item)
     }
 }
 
+#if FD_DEVCTL || !defined(FD_ALSA)
+bool App::shot_page_point(const std::string& part, const std::string& arg, fx& x, fx& y) const
+{
+    const Chrome& ch = settings_.chrome();
+    auto u = [](int px) { return fx_div(fx_int(px), ppu()); };
+    auto on_screen = [&] {
+        int px = to_px(x) >> kFxBits, py = to_px(y) >> kFxBits;
+        return px >= 0 && px < kPortraitW && py >= 0 && py < kPortraitH;
+    };
+    if (part == "header") {
+        int hx = std::max(ch.header_x64(), 0), hw = std::min(ch.header_x64() + ch.header_w64(), kPortraitW * 64);
+        x = u((hx + hw) / 128);
+        y = std::min(kept_u(tok::headerBand), tok::pivotTop) / 2;
+        return hx < hw && on_screen() && ch.header_hit(x, y) && ch.pivot_hit(x, y) < 0;
+    }
+    if (part == "pivot") {
+        int to = -1, at = -1;
+        for (int i = 0; i < ch.pivots(); i++) {
+            int x0 = ch.pivot_x64(i), x1 = x0 + ch.pivot_w64(i);
+            if (arg == ch.name(i))
+                to = i;
+            if (x0 >= 0 && x1 <= kPortraitW * 64 && (to < 0 || i == to))
+                at = i;
+        }
+        if (to < 0 || at < 0)
+            return false;
+        x = u((ch.pivot_x64(at) + ch.pivot_w64(at) / 2) / 64);
+        y = (tok::pivotTop + tok::pivotBottom) / 2;
+        return on_screen() && ch.pivot_hit(x, y) == at;
+    }
+    if (part == "row" && arg == "style") {
+        int i = settings_.row_of(SettingsPage::Key::UiStyle);
+        if (i < 0)
+            return false;
+        x = u(kPortraitW / 2);
+        y = u(settings_.row_px(i)) + settings_.row_height(i) / 2;
+        return on_screen() && settings_.touch_row(y) == i;
+    }
+    if (part == "sheet" && over_ == Over::Sheet) {
+        int i = atoi(arg.c_str());
+        Rect r = menu_.row_rect(i);
+        x = u((r.x0 + r.x1) / 2);
+        y = u((r.y0 + r.y1) / 2);
+        return !r.empty() && r.x0 >= 0 && r.y0 >= 0 && r.x1 <= kPortraitW && r.y1 <= kPortraitH &&
+               menu_.hit(y) == i;
+    }
+    return false;
+}
+#endif
+
 void App::shot_style_stack() const
 {
     if constexpr (board::kStyleUi) {

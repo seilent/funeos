@@ -1125,7 +1125,7 @@ bool BtPage::rest_busy(int64_t now)
         return press && !press_served(now);
     }
     if (pivot_ == Pairing)
-        return !press_.rest(now) && pairing_sweep(now) > 0;
+        return false;
     ListView* l = press_list();
     if (!l)
         return eq_.list().offset() != drawn_off_ || eq_.rest_busy(now, drawn_at_);
@@ -1139,10 +1139,9 @@ int BtPage::press_ring(int64_t now, RingAt& at, fx& lit) const
     lit = pivot_ == Pairing ? press_.lit(now) : 0;
     if (lit <= 0)
         return 0;
-    if (pairing_sweep(now) > 0)
-        return -1;
     at = pairing_.press_ring();
     at.clip = at.clip.intersect(content_rect());
+    at.arc = pairing_sweep(now);
     return 1;
 }
 

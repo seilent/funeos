@@ -49849,7 +49849,7 @@ bool App::RestSrc::extent(uint16_t id, PaintedExt& e) const
         e.version = a.press_part_[k].ver;
         e.bind = PaintedBind::Whole;
         e.overlap = id >= kPressStep && id < kPressStep + kPressStepIds;
-        e.fmt = press_cover(id) ? PaintedFmt::Cover : PaintedFmt::Premul;
+        e.fmt = press_cover(id) && !a.press_part_[k].arc ? PaintedFmt::Cover : PaintedFmt::Premul;
         e.keyed = a.press_part_[k].list;
         return !e.r.empty();
     }
@@ -50832,6 +50832,7 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
         }
         q.list = false;
         q.rings = 0;
+        q.arc = false;
     };
     uint64_t look = stamp_mix({(uint64_t)scheme_gen(), (uint64_t)(accent(ui_scheme()) & 0xFFFFFFu),
                                (uint64_t)accent_off(), (uint64_t)rest_gen_, (uint64_t)(v ? v->gen() : 0)});
@@ -50921,7 +50922,7 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
                 RingAt ra[kPressRings];
                 Rect rect[kPressRings], u;
                 int alpha[kPressRings] = {};
-                uint64_t key = stamp_mix({look, (uint64_t)row, (uint64_t)j});
+                uint64_t key = stamp_mix({look, (uint64_t)row, (uint64_t)j}), geo = key;
                 for (int i = 0; i < c; i++) {
                     const RingAt& g = a[i];
                     int in = g.d - 2 * g.stroke;
@@ -50943,19 +50944,27 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
                     alpha[m++] = alpha256(j ? fx_mul(l[i], tok::vol_discAlpha) : l[i]);
                     u = u.unite(r);
                     key = stamp_mix({key, (uint64_t)g.d, (uint64_t)g.stroke, (uint64_t)g.cx, (uint64_t)g.cy,
-                                     (uint64_t)g.clip.y0, (uint64_t)g.clip.y1});
+                                     (uint64_t)g.clip.y0, (uint64_t)g.clip.y1, (uint64_t)g.arc});
+                    geo = stamp_mix({geo, (uint64_t)g.d, (uint64_t)g.stroke, (uint64_t)g.cx, (uint64_t)g.cy,
+                                     (uint64_t)g.clip.y0, (uint64_t)g.clip.y1, (uint64_t)(g.arc > 0)});
                 }
                 if (!m)
                     continue;
                 if (used[k])
                     return false;
-                set(k, row, key, u, 256);
                 PressPart& q = pp[k];
+                if (q.layer && q.ver && backend_.layer_whole((uint16_t)(kPressHalo + k), q.ver)) {
+                    q.whole_ver = q.ver;
+                    q.whole_geo = q.geo;
+                }
+                set(k, row, key, u, 256);
+                q.geo = geo;
                 q.rings = m;
                 for (int t = 0; t < m; t++) {
                     q.ring[t] = ra[t];
                     q.ring_r[t] = rect[t];
                     q.ring_a[t] = alpha[t];
+                    q.arc = q.arc || ra[t].arc > 0;
                     if (alpha[t] > 0)
                         press_ring_ = press_ring_.unite(rect[t]);
                 }
@@ -51030,8 +51039,15 @@ void App::press_ops(Frame& f) const
     for (int k : kOrder) {
         const PressPart& q = press_part_[k];
         uint16_t id = (uint16_t)(kPressHalo + k);
-        if (q.row < 0 || (q.layer && !backend_.layer_whole(id, q.ver)))
+        uint32_t ver = q.ver;
+        if (q.row < 0)
             continue;
+        if (q.layer && !backend_.layer_whole(id, ver)) {
+            ver = q.arc && q.whole_ver && q.whole_geo == q.geo && backend_.layer_held(id) == q.whole_ver ? q.whole_ver
+                                                                                                         : 0;
+            if (!ver)
+                continue;
+        }
         if (!q.layer) {
             Rect clip[3] = {q.r, q.part[0], q.part[1]};
             int a[3] = {q.a, q.part_a[0], q.part_a[1]};
@@ -51052,11 +51068,11 @@ void App::press_ops(Frame& f) const
                 if (q.ring_a[m] > 0)
                     if (Op* o = f.add(OpKind::Quad, op)) {
                         o->layer = id;
-                        o->version = q.ver;
+                        o->version = ver;
                         o->src = q.ring_r[m];
                         o->bounds = q.ring_r[m];
                         o->a = q.ring_a[m];
-                        o->rgb = press_cover(id) ? kWhite : 0;
+                        o->rgb = press_cover(id) && !q.arc ? kWhite : 0;
                     }
             }
             continue;
@@ -51064,7 +51080,7 @@ void App::press_ops(Frame& f) const
         if (q.a > 0)
             if (Op* o = f.add(OpKind::Quad, (uint16_t)(20 + k))) {
                 o->layer = id;
-                o->version = q.ver;
+                o->version = ver;
                 o->src = q.r;
                 o->bounds = q.r;
                 o->a = q.a;
@@ -51203,7 +51219,19 @@ Painted App::press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, i
         for (int m = 0; m < q.rings; m++) {
             const RingAt& at = q.ring[m];
             c.set_clip(Rect{at.clip.x0 + ox, at.clip.y0 + oy, at.clip.x1 + ox, at.clip.y1 + oy}.intersect(keep));
-            if (id == kPressRingHalo || id == kPressOver)
+            bool halo = id == kPressRingHalo || id == kPressOver;
+            int in = at.d - 2 * at.stroke;
+            if (at.arc > 0 && (halo || in > 0)) {
+                if (at.d != press_arc_d_ || at.stroke != press_arc_stroke_ || at.arc != press_arc_sweep_) {
+                    arc_coverage(at.d, at.stroke, tok::ringArcStart >> kFxBits, at.arc, press_arc_);
+                    press_arc_d_ = at.d;
+                    press_arc_stroke_ = at.stroke;
+                    press_arc_sweep_ = at.arc;
+                }
+                const Coverage& part =
+                    halo ? glyphs_.halo(at.d, at.stroke, ring_halo(at.d), 0) : glyphs_.ring(in, in / 2);
+                draw_ring_part_arc(c, part, press_arc_, at.cx + ox, at.cy + oy, accent(ui_scheme()), a);
+            } else if (halo)
                 draw_ring_halo(c, glyphs_, at.d, at.stroke, at.cx + ox, at.cy + oy, a, ring_halo(at.d), 0);
             else
                 draw_ring_disc(c, glyphs_, at.d, at.stroke, at.cx + ox, at.cy + oy, a);

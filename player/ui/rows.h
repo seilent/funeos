@@ -286,7 +286,7 @@ int row_thumbs_top(const Row& r, int top);
 int row_thumbs_x(Fonts& f, const Row& r);
 Rect divider_tile(Fonts& f, const Row& r, int top, int* w64 = nullptr);
 struct RingAt {
-    int d = 0, stroke = 0, cx = 0, cy = 0;
+    int d = 0, stroke = 0, cx = 0, cy = 0, arc = 0;
     Rect clip;
 };
 RingAt list_ring_at(const Row& r, int top, bool focused, int left = 0);
@@ -372,6 +372,7 @@ void draw_ring_press(Canvas& c, GlyphCache& g, int d, int stroke, int cx, int cy
                      int spread, fx halo_a);
 void draw_ring_halo(Canvas& c, GlyphCache& g, int d, int stroke, int cx, int cy, int a, int halo, int spread);
 void draw_ring_disc(Canvas& c, GlyphCache& g, int d, int stroke, int cx, int cy, int a);
+void draw_ring_part_arc(Canvas& c, const Coverage& part, const Coverage& arc, int cx, int cy, uint32_t ink, int a);
 void draw_glyph_press(Canvas& c, GlyphCache& g, const char* name, int size, int cx, int cy, fx lit, int a256 = 256);
 void draw_letter_tile(Canvas& c, Rect t, int border, int border_a, uint32_t ground, const Zoom& z);
 

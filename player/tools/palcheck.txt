@@ -30,7 +30,8 @@ ui/app.cpp|f.reset(tok::color_black, label, phase_ == Phase::Home ? -1 : (int)ph
 ui/app.cpp|r.key = tok::color_black;|1
 ui/app.cpp|buf_ground(b) = tok::color_black;|1
 ui/app.cpp|o->rgb = kWhite;|15
-ui/app.cpp|o->rgb = press_cover(id) ? kWhite : 0;|2
+ui/app.cpp|o->rgb = press_cover(id) && !q.arc ? kWhite : 0;|1
+ui/app.cpp|o->rgb = press_cover(id) ? kWhite : 0;|1
 ui/app.cpp|o->rgb = s.kind == 1 ? kWhite : bg;|1
 ui/app.cpp|l.v = mip_view(b->surface(), opaque ? nullptr : mask_of(*b), kScreen,|1
 ui/app.cpp|l.v = mip_view(content_.surface(), nullptr, kScreen, tok::key_layer);|1
@@ -215,6 +216,7 @@ ui/rows.cpp|ok = f.draw(c, runs[i], rtl ? x64 - runs[i].width64 : x64, base[i], 
 ui/rows.cpp|c.coverage(out.rot.data(), out.w, out.h, g.r.x0 - r, g.r.y0 - r, kWhite, a);|1
 ui/rows.cpp|draw_centered(c, g.halo(d, stroke, halo, spread), cx, cy, kWhite, a);|1
 ui/rows.cpp|draw_centered(c, g.ring(in, in / 2), cx, cy, kWhite, a);|1
+ui/rows.cpp|c.coverage(white.data(), part.w, part.h, x0, y0, kWhite, 256);|1
 ui/rows.cpp|draw_centered(c, g.glow(name, size, px(tok::pressGlowDilate), px(tok::pressGlow)), cx, cy, kWhite,|1
 ui/rows.cpp|c.blend({t.x0, t.y0, t.x1, t.y0 + bw}, kWhite, ba);|1
 ui/rows.cpp|c.blend({t.x0, t.y1 - bw, t.x1, t.y1}, kWhite, ba);|1

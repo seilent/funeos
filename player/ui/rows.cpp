@@ -1773,6 +1773,33 @@ void draw_ring_disc(Canvas& c, GlyphCache& g, int d, int stroke, int cx, int cy,
         draw_centered(c, g.ring(in, in / 2), cx, cy, kWhite, a);
 }
 
+void draw_ring_part_arc(Canvas& c, const Coverage& part, const Coverage& arc, int cx, int cy, uint32_t ink, int a)
+{
+    if (part.w <= 0 || a <= 0)
+        return;
+    thread_local std::vector<uint8_t> white, tint;
+    size_t n = (size_t)part.w * (size_t)part.h;
+    white.resize(n);
+    tint.resize(n);
+    int x0 = cx - part.w / 2, y0 = cy - part.h / 2, ax = x0 - (cx - arc.w / 2), ay = y0 - (cy - arc.h / 2);
+    for (int y = 0; y < part.h; y++) {
+        int ty = y + ay;
+        for (int x = 0; x < part.w; x++) {
+            int p = part.rot[part.index(x, y)], tx = x + ax;
+            int h = p ? (p + 1) * a >> 8 : 0;
+            int k = tx >= 0 && tx < arc.w && ty >= 0 && ty < arc.h ? arc.rot[arc.index(tx, ty)] : 0;
+            int s = k ? k + 1 : 0, hs = h * s;
+            int w = !s ? h : hs < 65536 ? (h * (256 - s) * 256 + (65536 - hs) / 2) / (65536 - hs) : 0;
+            int t = (hs + 128) >> 8;
+            size_t i = (size_t)y * (size_t)part.w + (size_t)x;
+            white[i] = (uint8_t)std::max(w - 1, 0);
+            tint[i] = (uint8_t)std::max(t - 1, 0);
+        }
+    }
+    c.coverage(white.data(), part.w, part.h, x0, y0, kWhite, 256);
+    c.coverage(tint.data(), part.w, part.h, x0, y0, ink, 256);
+}
+
 void draw_glyph_press(Canvas& c, GlyphCache& g, const char* name, int size, int cx, int cy, fx lit, int a256)
 {
     if (lit <= 0 || size <= 0)

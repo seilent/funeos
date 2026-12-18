@@ -382,8 +382,7 @@ bool PairPage::content_due(int64_t now) const
 bool PairPage::rest_busy(int64_t now) const
 {
     int64_t pulse = ms_of(tok::motion_pulse_t4);
-    return chrome_.moving(now) || chrome_.moving(now_) || now - ring_pulse_ < pulse || now_ - ring_pulse_ < pulse ||
-           (!press_.rest(now) && sweep(now) > 0);
+    return chrome_.moving(now) || chrome_.moving(now_) || now - ring_pulse_ < pulse || now_ - ring_pulse_ < pulse;
 }
 
 int PairPage::press_ring(int64_t now, RingAt& at, fx& lit) const
@@ -391,10 +390,9 @@ int PairPage::press_ring(int64_t now, RingAt& at, fx& lit) const
     lit = press_.lit(now);
     if (lit <= 0)
         return 0;
-    if (sweep(now) > 0)
-        return -1;
     at = pairing_.press_ring();
     at.clip = at.clip.intersect(content_rect());
+    at.arc = sweep(now);
     return 1;
 }
 

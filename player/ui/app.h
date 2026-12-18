@@ -5964,9 +5964,9 @@ private:
     RestLook rest_look_, rest_prev_look_;
     struct PressPart {
         int row = -1, glow = 0, a = 0;
-        bool up = false, layer = false, lit = false;
-        uint64_t key = 0;
-        uint32_t ver = 0;
+        bool up = false, layer = false, lit = false, arc = false;
+        uint64_t key = 0, geo = 0, whole_geo = 0;
+        uint32_t ver = 0, whole_ver = 0;
         Rect r, clip, title, part[2];
         int part_a[2] = {};
         std::vector<GlowText> t;
@@ -6013,6 +6013,8 @@ private:
     int press_warm_n_ = 0;
     bool press_short_ = false;
     Rect press_ring_was_, press_ring_;
+    Coverage press_arc_;
+    int press_arc_d_ = 0, press_arc_stroke_ = 0, press_arc_sweep_ = 0;
     ListView* press_list(PageId id);
     DetailPage* rest_detail(PageId id);
     int rest_ring(PageId id);

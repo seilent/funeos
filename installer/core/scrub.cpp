@@ -387,21 +387,22 @@ std::string scrubbed(const std::string& line, const Scrub& s)
         if (guid)
             l.replace(at, 36, l.rfind("disk ", 0) == 0 ? "<disk>" : "<guid>");
     }
+    for (size_t at = find_ci(l, "bearer", 0); at != std::string::npos; at = find_ci(l, "bearer", at + 1)) {
+        size_t v = past_quotes(l, at + 6), e = std::min(l.find_first_of(" \t\"'\\", v), l.size());
+        if (v > at + 6 && v < l.size() && l.compare(v, e - v, kSecret) != 0)
+            l.replace(v, e - v, kSecret);
+    }
     for (const char* k : kSecretKeys) {
-        bool link = strcmp(k, "key") == 0;
+        bool link = strcmp(k, "key") == 0, word = link || strcmp(k, "token") == 0;
         for (size_t at = find_ci(l, k, 0); at != std::string::npos; at = find_ci(l, k, at + 1)) {
             size_t e = past_quotes(l, at + strlen(k));
             if ((link && at && word_char(l[at - 1])) || e >= l.size() || (l[e] != '=' && l[e] != ':'))
                 continue;
             size_t v = past_quotes(l, e + 1);
-            if (v < l.size() && l.compare(v, std::string::npos, kSecret) != 0)
-                l.replace(v, std::string::npos, kSecret);
+            size_t end = word ? std::min(l.find_first_of(" \t\"'\\", v), l.size()) : l.size();
+            if (v < l.size() && l.compare(v, end - v, kSecret) != 0)
+                l.replace(v, end - v, kSecret);
         }
-    }
-    for (size_t at = find_ci(l, "bearer", 0); at != std::string::npos; at = find_ci(l, "bearer", at + 1)) {
-        size_t v = past_quotes(l, at + 6), e = std::min(l.find_first_of(" \t\"'\\", v), l.size());
-        if (v > at + 6 && v < l.size() && l.compare(v, e - v, kSecret) != 0)
-            l.replace(v, e - v, kSecret);
     }
     for (size_t at = l.find("eyJ"); at != std::string::npos;) {
         size_t e = at + 3;

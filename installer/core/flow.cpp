@@ -3541,8 +3541,8 @@ Flow::Step Flow::recovery_step(Adb& a, const Orientation& f, const RecView& v)
                             "The funeOS recovery did not start the install in 40 s.");
     }
     wait_done("pick");
-    if (!j_.has("recovery_seen"))
-        j_.add("recovery_seen", unix_text());
+    if (!j_.has("recovery_seen") && !j_.add("recovery_seen", unix_text()))
+        return journal_failed();
     none_line(kUnplugged);
     Step w;
     if (!unit_lock(a, w))
@@ -3564,7 +3564,8 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
             return io_.ui.cancelled()
                        ? cancelled()
                        : fail("The player's original partition table did not copy to this computer (" + why + ").");
-        j_.add("gpt_saved", from);
+        if (!j_.add("gpt_saved", from))
+            return journal_failed();
     }
     if (j_.get("readback") != "ok") {
         wait_line("Checking what was written.");
@@ -3576,7 +3577,8 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
         if (!b.unread.empty())
             return fail("Reading back " + b.part + " failed (" + b.unread + ").");
         if (!b.part.empty()) {
-            j_.add("readback", "differ " + b.part + " " + b.got + " " + b.want);
+            if (!j_.add("readback", "differ " + b.part + " " + b.got + " " + b.want))
+                return journal_failed();
             if (rec_busy(rec_view(a))) {
                 hand(o);
                 none_line(kAfterWrites);
@@ -3587,7 +3589,8 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
             return stop("readback", "funeOS on the player does not match what was written. Choose BOOT ANDROID on "
                                     "the player, then " + rerun_word() + ".");
         }
-        j_.add("readback", "ok");
+        if (!j_.add("readback", "ok"))
+            return journal_failed();
     }
     if (!j_.has("stock_checked")) {
         wait_line("Checking Android on the player.");
@@ -3601,18 +3604,22 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
             return fail(fill(kAndroidUnread, {io_.ui.retry(want_ == "install")}));
         }
         if (c.source_ok) {
-            j_.add("stock_verified");
+            if (!j_.add("stock_verified"))
+                return journal_failed();
         } else {
             io_.log.line("stock parts: vendor or m4_os of " + model() + " is not its stock row's");
             note(kStockPartsNote);
         }
         if (!c.unread.empty()) {
-            j_.add("relock_rows", "unread " + c.unread);
+            if (!j_.add("relock_rows", "unread " + c.unread))
+                return journal_failed();
         } else if (!c.mismatch.empty()) {
+            if (!j_.add("relock_rows", "differ " + c.mismatch))
+                return journal_failed();
             note(kNoLockedRestore);
-            j_.add("relock_rows", "differ " + c.mismatch);
         }
-        j_.add("stock_checked");
+        if (!j_.add("stock_checked"))
+            return journal_failed();
     }
     if (!j_.has("bootloader_F")) {
         const std::string keys[2] = {"bootloader_F", "bootloader_S"};
@@ -3626,7 +3633,8 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
             reads_.push_back(keys[i] + " " + line);
             if (line.find("-ga243e37") == std::string::npos)
                 reads_.push_back("note: " + keys[i] + " is not a u-boot build of commit a243e37");
-            j_.add(keys[i], line);
+            if (!j_.add(keys[i], line))
+                return journal_failed();
         }
     }
     if (!j_.has("parts")) {
@@ -3634,15 +3642,18 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
         bool internal = false;
         PartSet set = PartSet::Small;
         if (ch.empty()) {
+            if (!j_.add("choices", "off small"))
+                return journal_failed();
             note(kNoChoice);
-            j_.add("choices", "off small");
         } else if (!choices_parse(ch, internal, set)) {
             return fail(choices_damaged(ch, j_), "journal");
         }
         if (set == PartSet::None) {
-            j_.add("parts", "skip");
+            if (!j_.add("parts", "skip"))
+                return journal_failed();
         } else if (file_exists(path_join(folder_, "parts.txt"))) {
-            j_.add("parts", "kept");
+            if (!j_.add("parts", "kept"))
+                return journal_failed();
         } else {
             Step w;
             if (!a105_unit(w))
@@ -3687,6 +3698,8 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
     }
     drop(Gate::CardFile);
     hand(o);
+    if (j_.broken())
+        return journal_failed();
     return done("handed", hand_page());
 }
 
@@ -3989,18 +4002,22 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o, bool rec)
             return fail(fill(kAndroidUnread, {io_.ui.retry(want_ == "install")}));
         }
         if (c.source_ok) {
-            j_.add("stock_verified");
+            if (!j_.add("stock_verified"))
+                return journal_failed();
         } else {
             io_.log.line("stock parts: vendor or m4_os of " + model() + " is not its stock row's");
             note(kStockPartsNote);
         }
         if (!c.unread.empty()) {
-            j_.add("relock_rows", "unread " + c.unread);
+            if (!j_.add("relock_rows", "unread " + c.unread))
+                return journal_failed();
         } else if (!c.mismatch.empty() && !c.old_form) {
+            if (!j_.add("relock_rows", "differ " + c.mismatch))
+                return journal_failed();
             note(kNoLockedRestore);
-            j_.add("relock_rows", "differ " + c.mismatch);
         }
-        j_.add("stock_checked");
+        if (!j_.add("stock_checked"))
+            return journal_failed();
     }
     RecView v;
     int src = -1;
@@ -4075,12 +4092,13 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o, bool rec)
         Step bw;
         if (!battery_ok(pct, cpath + ": " + cline, bw))
             return bw;
-        j_.add("battery", std::to_string(pct) + " " + unix_text());
+        if (!j_.add("battery", std::to_string(pct) + " " + unix_text()))
+            return journal_failed();
     }
-    if (!j_.has("floor"))
-        j_.add("floor", std::to_string(unit_seq));
-    if (!j_.has("choices"))
-        j_.add("choices", "off all");
+    if (!j_.has("floor") && !j_.add("floor", std::to_string(unit_seq)))
+        return journal_failed();
+    if (!j_.has("choices") && !j_.add("choices", "off all"))
+        return journal_failed();
     if (!rec && !j_.has("parts") && !file_exists(path_join(folder_, "parts.txt"))) {
         Step w;
         if (!a105_unit(w))
@@ -4092,12 +4110,13 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o, bool rec)
                            ? cancelled()
                            : fail("The player's original partition table did not copy to this computer (" + why +
                                   ").");
-            j_.add("gpt_pulled");
+            if (!j_.add("gpt_pulled"))
+                return journal_failed();
         }
         return parts_step(a, o, PartSet::All);
     }
-    if (!rec && !j_.has("parts"))
-        j_.add("parts", "kept");
+    if (!rec && !j_.has("parts") && !j_.add("parts", "kept"))
+        return journal_failed();
     if (!j_.has("card") || j_.later("card_drop", "card")) {
         Step w;
         if (!unit_lock(a, w))

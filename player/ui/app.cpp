@@ -52049,6 +52049,11 @@ bool App::list_scan(PageId id, int64_t now, const ListGeom& g, bool build)
 
 bool App::list_frame(int64_t now, Presenter& p, Rect& d)
 {
+    if (list_wait_ && !list_run_ && (list_cpu_ || list_due_)) {
+        list_rest_ver_ = rest_ver_;
+        list_run_ver_ = list_ver_;
+        list_look_ = rest_look_;
+    }
     if (!list_draws(now))
         return false;
     PageId id = top();

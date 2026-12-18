@@ -2449,6 +2449,11 @@ void Repair::check(Scan& scan, bool* refused)
         c_.exit = gr;
         return;
     }
+    if (fat_over_cap(c_.g)) {
+        c_.exit = kFatNotChecked;
+        c_.why = "cap";
+        return;
+    }
     if (c_.g.serial != o_.serial || c_.g.total != o_.total) {
         c_.exit = kFatNotChecked;
         c_.why = "volume";
@@ -2833,7 +2838,8 @@ void Repair::body()
         }
         FatGeom g;
         std::string why;
-        bool ident = fat_geom(s, size_, &g, &why) == kFatClean && g.serial == o_.serial && g.total == o_.total;
+        bool ident = fat_geom(s, size_, &g, &why) == kFatClean && !fat_over_cap(g) && g.serial == o_.serial &&
+                     g.total == o_.total;
         Run run;
         int err = 0;
         if (!load(en, &run, &err)) {
@@ -3081,8 +3087,6 @@ int fat_geom(const uint8_t* s, uint64_t size, FatGeom* g, std::string* why)
         clusters = fat_clusters - 2;
     if (!clusters || clusters > (g->bits == 32 ? 0x0FFFFFF6u : g->bits == 16 ? 0xFFF4u : 0xFF4u))
         return bad("clusters");
-    if (clusters > board::kFatClusterCap)
-        return skip("cap");
     g->max_cluster = (uint32_t)clusters + 2;
     if (g->bits == 32 && (g->ext_flags & 0x80))
         return skip("mirror");
@@ -3094,6 +3098,8 @@ int fat_geom(const uint8_t* s, uint64_t size, FatGeom* g, std::string* why)
     }
     return kFatClean;
 }
+
+bool fat_over_cap(const FatGeom& g) { return g.max_cluster - 2 > board::kFatClusterCap; }
 
 bool FatCheck::blocking() const
 {
@@ -3124,6 +3130,9 @@ FatCheck fat_check(FatReader& r, uint64_t size, FatAlloc& a, FatProgress* p, int
         c.exit = kFatBlocking;
     } else if (g != kFatClean) {
         c.exit = g;
+    } else if (fat_over_cap(c.g)) {
+        c.exit = kFatNotChecked;
+        c.why = "cap";
     } else {
         c.vol = fat_vol(c.g.serial, c.g.total);
         c.dirty_state = c.g.state & 1;
@@ -3268,6 +3277,7 @@ int fat_volume(FatReader& r, uint64_t size, FatVolume* v)
         return exfat_volume(s, size, v);
     if (rc != kFatClean)
         return rc;
+    v->over_cap = g.max_cluster - 2 > kFatUnitClusters;
     uint32_t cb = clean_bit(g.bits);
     if (cb && r.read(g.fat_off(0) + (uint64_t)(g.bits / 8), e, (size_t)(g.bits / 8)))
         return kFatIo;
@@ -3647,8 +3657,9 @@ FatCheck fat_repair(FatReader& r, FatWriter& w, FatStore& s, uint64_t size, FatA
         uint8_t b[512];
         FatGeom g;
         std::string why;
-        a.limit = r.read(0, b, 512) == 0 && fat_geom(b, size, &g, &why) == kFatClean ? g.repair_need()
-                                                                                         : fat_repair_bound(size);
+        a.limit = r.read(0, b, 512) == 0 && fat_geom(b, size, &g, &why) == kFatClean && !fat_over_cap(g)
+                      ? g.repair_need()
+                      : fat_repair_bound(size);
     }
     c.vol = fat_vol(o.serial, o.total);
     Repair(r, w, s, size, a, o, c).run();

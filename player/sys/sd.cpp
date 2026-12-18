@@ -37,6 +37,7 @@ constexpr const auto& kMkfs = board::kMkfs;
 constexpr const auto& kMkfsExfat = board::kMkfsExfat;
 constexpr char kFatck[] = "/usr/bin/funeos-fatck";
 constexpr int64_t kCheckMs = 120000, kCheckSlackMs = 10000, kRepairMs = 120000, kRunStallMs = 60000, kProgMs = 250;
+constexpr uint32_t kFormatClusterCap = 32u << 20;
 
 bool exists(const std::string& p) { return access(p.c_str(), F_OK) == 0; }
 
@@ -753,7 +754,7 @@ unsigned format_spc(uint64_t sectors)
                    : bytes <= 192ull << 30 ? 32
                                            : 64;
     for (; spc <= 128; spc *= 2)
-        if (sectors / spc <= board::kFatClusterCap)
+        if (sectors / spc <= kFormatClusterCap)
             return spc;
     return 0;
 }
@@ -1031,6 +1032,8 @@ int RealOps::volume(const std::string& part, FatVolume* v)
     if (rc == kFatClean) {
         ErrnoReader r(f);
         rc = fat_volume(r, size, v);
+        if (rc == kFatClean && v->over_cap)
+            rc = kFatNotChecked;
         if (r.err)
             failed("read " + std::to_string(r.at), r.err);
         else

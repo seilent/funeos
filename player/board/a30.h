@@ -323,7 +323,7 @@ constexpr const char* kMkfsLabel = "FUNEA30";
 #endif
 constexpr bool kMkfsExcl = false;
 constexpr bool kMkfsAlign = true;
-constexpr uint32_t kFatClusterCap = 32u << 20;
+constexpr uint32_t kFatClusterCap = 0x0FFFFFF6u;
 constexpr bool kFormatK = false;
 constexpr bool kFormatTable = false;
 constexpr char kMkfsExfat[] = "";

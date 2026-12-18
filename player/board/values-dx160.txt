@@ -289,7 +289,7 @@ trait kMkfs "/sbin/mkdosfs"
 trait kMkfsLabel "FUNEDX160"
 trait kMkfsExcl 0
 trait kMkfsAlign 1
-trait kFatClusterCap 33554432
+trait kFatClusterCap 268435446
 trait kFormatK 0
 trait kFormatTable 0
 trait kMkfsExfat "/usr/sbin/mkfs.exfat"

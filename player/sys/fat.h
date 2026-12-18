@@ -10,6 +10,7 @@ namespace fd {
 constexpr int kFatClean = 0, kFatBlocking = 2, kFatNotChecked = 3, kFatIo = 4, kFatProbeCheck = 5, kFatReport = 6,
               kFatRepaired = 7, kFatMismatch = 8, kFatUnfinished = 9;
 constexpr uint32_t kFatFixClusters = 8192, kFatFixHeads = 8, kFatFixFew = 128, kFatFixSectors = 128, kFatPendLines = 4;
+constexpr uint32_t kFatUnitClusters = 32u << 20;
 static_assert(kFatFixHeads <= kFatFixFew && kFatFixFew <= kFatFixClusters, "head caps are ordered");
 constexpr size_t kFatLogRotate = 256 << 10, kFatLogCap = 2 << 20;
 constexpr size_t kFatRecordLines = 16;
@@ -81,6 +82,7 @@ inline uint32_t fat_entry(const uint8_t* p, uint32_t c, int bits)
 }
 
 int fat_geom(const uint8_t* sector, uint64_t size, FatGeom* g, std::string* why);
+bool fat_over_cap(const FatGeom& g);
 #if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
 constexpr bool kFatRlimits = false;
 #else
@@ -183,7 +185,7 @@ size_t fat_repair_bound(uint64_t size);
 
 struct FatVolume {
     uint32_t serial = 0, total = 0, bps = 0;
-    bool dirty = false, has_serial = false;
+    bool dirty = false, has_serial = false, over_cap = false;
     uint64_t sectors = 0;
     std::string fp, fs, label, hash;
 };

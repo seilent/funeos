@@ -96,18 +96,71 @@ mount_card() {
             ;;
     esac
     [ -b "$r/dev/$lnode" ] || return 2
+    ro=$(card_ro "$disk") || return 1
     mkdir -p "$card"
-    if bounded_run 10 say "$t/mount.log" true mount -t "$ty" -o nodev,nosuid,noexec,noatime "$r/dev/$lnode" "$card"; then
-        state rw
-        return 0
-    fi
-    if bounded_run 10 say "$t/mount.log" true mount -t "$ty" -o ro,nodev,nosuid,noexec,noatime "$r/dev/$lnode" "$card"; then
-        state "ro card mounted read only"
+    if bounded_run 10 say "$t/mount.log" true mount -t "$ty" -o ${ro:+ro,}nodev,nosuid,noexec,noatime \
+        "$r/dev/$lnode" "$card"; then
+        if [ -n "$ro" ]; then
+            state "ro $ro"
+        else
+            state rw
+        fi
         return 0
     fi
     state "none card not read"
     say "card $lnode not mounted: $(sed -n '$p' "$t/mount.log" 2> /dev/null)"
     return 1
+}
+
+card_ro() {
+    x=
+    read -r x 2> /dev/null < "$r/sys/block/$1/ro"
+    if [ "$x" = 1 ]; then
+        echo "write protected"
+        return 0
+    fi
+    if ! mounted "$ud" || [ ! -d "$data" ]; then
+        echo "storage not mounted"
+        return 0
+    fi
+    if [ -e "$data/format.pend" ]; then
+        cid=
+        read -r cid 2> /dev/null < "$r/sys/block/$1/device/cid"
+        if [ -n "$cid" ]; then
+            : > "$t/fmtpend.log"
+            bounded_run 10 say "$t/fmtpend.log" true "$r/usr/bin/funeos-fatck" --fmtpend "$data/format.pend" \
+                --dev "$r/dev/$lnode" --cid "$cid"
+            rc=$?
+            case $rc in
+                0) ;;
+                9)
+                    state "none card format not finished"
+                    say "card $lnode format not finished"
+                    return 1
+                    ;;
+                *)
+                    state "none card not read"
+                    say "card $lnode format record not read, funeos-fatck --fmtpend exit $rc"
+                    return 1
+                    ;;
+            esac
+        fi
+    fi
+    if [ -e "$data/fatfix.pend" ] && { ! p=$(cat "$data/fatfix.pend" 2> /dev/null) || [ -n "$p" ]; }; then
+        echo "repair pending"
+        return 0
+    fi
+    : > "$t/probe.log"
+    bounded_run 10 say "$t/probe.log" true "$r/usr/bin/funeos-fatck" --probe "$r/dev/$lnode" \
+        --record "$data/fatcheck.vol" --pend "$data/fatfix.pend"
+    rc=$?
+    if kill -0 "$bounded_pid" 2> /dev/null; then
+        state "none card not read"
+        say "card $lnode probe still running after 10 s"
+        return 1
+    fi
+    [ $rc = 5 ] && echo "check needed"
+    return 0
 }
 
 unmount_card() {

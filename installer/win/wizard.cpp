@@ -1519,7 +1519,7 @@ bool shot_state(const std::string& name)
     std::string set = std::string(kShotDx160) + "\\stock-20261208-101500";
     std::string a30_set = std::string(kShotA30) + "\\20261208-101500", off = std::string(" ") + kA30TurningOff;
     std::string a30_folder = std::string(kFolderLine) + kShotA30;
-    std::string long_a30 = "C:\\Users\\alexandra.richardson\\funeOS backup\\a30-0123456789abcdef0123456789abcdef";
+    std::string long_a30 = "C:\\Users\\funeos-shot-long-user-name\\funeOS backup\\a30-0123456789abcdef0123456789abcdef";
     std::string half = std::string(" ") + kA30OffCut;
     std::string copy = std::string(kShotDx160) + "\\20261208-101500\\internal";
     std::string package = "\n" + fill(kDX160Package, {"oem42.inf"}), dx_folder = std::string(kFolderLine) + kShotDx160;

@@ -416,6 +416,7 @@ rail.homeProgressH 6 px
 rail.homeProgressY 340 px
 rail.homeTime 24 px
 rail.homeTimeBaseline 376 px
+rail.homeRowH 44 px
 rail.homeItemsTop 416 px
 rail.homeItemH 112 px
 rail.hairline 1 px
@@ -460,6 +461,7 @@ rail.npProgressH 6 px
 rail.npProgressY 930 px
 rail.npTime 24 px
 rail.npTimeBaseline 970 px
+rail.npRowPad 12 px
 rail.npNext 26 px
 rail.npNext0Baseline 1060 px
 rail.npNext1Baseline 1104 px
@@ -473,6 +475,15 @@ rail.noticeY0 56 px
 rail.noticeY1 136 px
 rail.noticeBarW 6 px
 rail.noticeText 26 px
+rail.toastIn 280 ms
+rail.toastLead 60 ms
+rail.toastHold 1400 ms
+rail.toastOut 300 ms
+rail.toastShift 536 px
+rail.toastEllipsis 24 px
+rail.noticeIn 300 ms
+rail.noticeHold 3000 ms
+rail.noticeOut 300 ms
 rail.volTabX0 576 px
 rail.volNumber 56 px
 rail.volNumberCx 628 px

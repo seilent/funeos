@@ -233,3 +233,15 @@
  	}
  
  	if (pr->prompt_type & ERP_RENAME) {
+@@ -132,7 +136,10 @@
+ 		       print_num);
+ 		repair = print_num;
+ 	} else {
+-		printf(". %s (y/N)? %c\n", prompts[pr->prompt_type],
++		printf(". %s%s (y/N)? %c\n", prompts[pr->prompt_type],
++		       pr->flags & ERF_KEEP_FILES &&
++		       fsck->options & (FSCK_OPTS_REPAIR_NO | FSCK_OPTS_REPAIR_FIX) ?
++		       " keep" : "",
+ 		       repair ? 'y' : 'n');
+ 	}
+ 	return repair;

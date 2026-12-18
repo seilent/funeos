@@ -99,7 +99,7 @@ int pend_text(const std::string& path, std::string* text)
 struct ExfatRun {
     int code = -1;
     bool late = false;
-    uint32_t fix = 0, cut = 0, drop = 0, name = 0;
+    uint32_t keep = 0, fix = 0, cut = 0, drop = 0, name = 0, yes = 0;
     std::string prev;
     std::vector<std::string> said;
 };
@@ -115,14 +115,16 @@ void exfat_stop(int)
     errno = e;
 }
 
-void exfat_take(ExfatRun& x, bool out, const std::string& l)
+void exfat_take(ExfatRun& x, bool out, const std::string& l, bool over)
 {
     if (!out) {
         if (x.said.size() < 3)
             x.said.push_back(l);
         return;
     }
-    uint32_t* n = l.find(". Fix (y/N)? ") != std::string::npos        ? &x.fix
+    uint32_t* n = over                                                ? &x.fix
+                  : l.find(". Fix keep (y/N)? ") != std::string::npos ? &x.keep
+                  : l.find(". Fix (y/N)? ") != std::string::npos      ? &x.fix
                   : l.find(". Truncate (y/N)? ") != std::string::npos ? &x.cut
                   : l.find(". Delete (y/N)? ") != std::string::npos   ? &x.drop
                   : l.find("Select (Number : ") != std::string::npos  ? &x.name
@@ -132,6 +134,8 @@ void exfat_take(ExfatRun& x, bool out, const std::string& l)
         return;
     }
     (*n)++;
+    if (l.size() >= 3 && l.compare(l.size() - 3, 3, "? y") == 0)
+        x.yes++;
     if (x.said.size() < 3)
         x.said.push_back(l.compare(0, 2, ". ") == 0 || l.compare(0, 6, "Select") == 0 ? x.prev + " " + l : l);
 }
@@ -189,6 +193,7 @@ ExfatRun exfat_run(const char* mode, const char* dev, int keep, size_t need, int
     int64_t until = bound_ms > 0 ? fd::clock_ms(CLOCK_MONOTONIC) + bound_ms : 0;
     pollfd p[2] = {{out[0], POLLIN, 0}, {err[0], POLLIN, 0}};
     std::string line[2];
+    bool over[2] = {false, false};
     int live = 2;
     while (live) {
         int wait = -1;
@@ -220,10 +225,13 @@ ExfatRun exfat_run(const char* mode, const char* dev, int keep, size_t need, int
             }
             for (ssize_t j = 0; j < k; j++) {
                 if (b[j] == '\n') {
-                    exfat_take(x, i == 0, line[i]);
+                    exfat_take(x, i == 0, line[i], over[i]);
                     line[i].clear();
+                    over[i] = false;
                 } else if (line[i].size() < 1024) {
                     line[i] += b[j];
+                } else {
+                    over[i] = true;
                 }
             }
         }
@@ -263,10 +271,11 @@ ExfatRun exfat_run(const char* mode, const char* dev, int keep, size_t need, int
     c.dirty_state = v.dirty;
     c.vol = fd::fat_vol(v.serial, v.total);
     if (repair)
-        c.writes = x.fix;
+        c.writes = x.yes;
     std::string more = "fs exfat\nexfat " + std::to_string(x.code) + "\n";
-    const std::pair<const char*, uint32_t> counts[] = {
-        {"exfat_fix", x.fix}, {"exfat_cut", x.cut}, {"exfat_drop", x.drop}, {"exfat_name", x.name}};
+    const std::pair<const char*, uint32_t> counts[] = {{"exfat_keep", x.keep}, {"exfat_fix", x.fix},
+                                                       {"exfat_cut", x.cut},   {"exfat_drop", x.drop},
+                                                       {"exfat_name", x.name}};
     for (const auto& [k, n] : counts)
         if (n)
             more += std::string(k) + " " + std::to_string(n) + "\n";

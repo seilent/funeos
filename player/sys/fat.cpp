@@ -3675,7 +3675,7 @@ bool fat_repairable(const std::string& results, bool* few)
     int cls = atoi(results.c_str());
     auto all = lines_of(results, nullptr);
     if (std::find(all.begin(), all.end(), "fs exfat") != all.end()) {
-        uint64_t rc = 0, fix = 0, other = 0;
+        uint64_t rc = 0, keep = 0, other = 0;
         for (auto& l : all) {
             auto w = words(l);
             uint64_t v = 0;
@@ -3683,14 +3683,14 @@ bool fat_repairable(const std::string& results, bool* few)
                 continue;
             if (w[0] == "exfat")
                 rc = v;
-            else if (w[0] == "exfat_fix")
-                fix = v;
-            else if (w[0] == "exfat_cut" || w[0] == "exfat_drop" || w[0] == "exfat_name")
+            else if (w[0] == "exfat_keep")
+                keep = v;
+            else if (w[0] == "exfat_fix" || w[0] == "exfat_cut" || w[0] == "exfat_drop" || w[0] == "exfat_name")
                 other += v;
         }
         if (few)
             *few = false;
-        return cls == kFatBlocking && rc == 4 && fix && !other;
+        return cls == kFatBlocking && rc == 4 && keep && !other;
     }
     if (cls != kFatClean && cls != kFatReport && cls != kFatBlocking)
         return false;

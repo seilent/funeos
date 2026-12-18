@@ -16,6 +16,7 @@
 #include <sys/stat.h>
 #include <sys/un.h>
 #include <sys/wait.h>
+#include <system_error>
 #include <time.h>
 #include <unistd.h>
 
@@ -103,14 +104,22 @@ int64_t wifi_now_ms()
 bool Wifi::start()
 {
     efd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    wake_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (efd_ >= 0)
+        wake_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (efd_ < 0 || wake_ < 0) {
+        fprintf(stderr, "funeos: wi-fi unavailable, eventfd: %s\n", strerror(errno));
         down_ = true;
         return false;
     }
     blocked_ = o_.blocked;
     kick(wake_);
-    th_ = std::thread([this] { loop(); });
+    try {
+        th_ = std::thread([this] { loop(); });
+    } catch (const std::system_error& e) {
+        fprintf(stderr, "funeos: wi-fi unavailable, thread: %s\n", e.what());
+        down_ = true;
+        return false;
+    }
     pthread_setname_np(th_.native_handle(), "fd-wifi");
     return true;
 }

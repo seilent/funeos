@@ -13,6 +13,7 @@
 #include <signal.h>
 #include <sys/syscall.h>
 #include <sys/eventfd.h>
+#include <system_error>
 #include <time.h>
 #include <unistd.h>
 
@@ -613,13 +614,22 @@ BtArt::BtArt(const BtArtOptions& o) : s_(std::make_shared<State>())
 bool BtArt::start()
 {
     s_->wake = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    s_->efd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    s_->stop = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    if (s_->wake < 0 || s_->efd < 0 || s_->stop < 0)
+    if (s_->wake >= 0)
+        s_->efd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (s_->efd >= 0)
+        s_->stop = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (s_->wake < 0 || s_->efd < 0 || s_->stop < 0) {
+        fprintf(stderr, "funeos: bluetooth art unavailable, eventfd: %s\n", strerror(errno));
         return false;
+    }
     arm_signal();
     std::shared_ptr<State> s = s_;
-    th_ = std::thread([s] { s->run(); });
+    try {
+        th_ = std::thread([s] { s->run(); });
+    } catch (const std::system_error& e) {
+        fprintf(stderr, "funeos: bluetooth art unavailable, thread: %s\n", e.what());
+        return false;
+    }
     pthread_setname_np(th_.native_handle(), "fd-btart");
     return true;
 }

@@ -1,11 +1,14 @@
 #include "bt.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <poll.h>
 #include <pthread.h>
 #include <sys/eventfd.h>
+#include <system_error>
 #include <time.h>
 #include <unistd.h>
 
@@ -50,13 +53,21 @@ Bt::Bt(const BtOptions& o)
 bool Bt::start()
 {
     efd_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-    wake_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (efd_ >= 0)
+        wake_ = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
     if (efd_ < 0 || wake_ < 0) {
+        fprintf(stderr, "funeos: bluetooth unavailable, eventfd: %s\n", strerror(errno));
         down_ = true;
         return false;
     }
     kick(wake_);
-    th_ = std::thread([this] { loop(); });
+    try {
+        th_ = std::thread([this] { loop(); });
+    } catch (const std::system_error& e) {
+        fprintf(stderr, "funeos: bluetooth unavailable, thread: %s\n", e.what());
+        down_ = true;
+        return false;
+    }
     pthread_setname_np(th_.native_handle(), "fd-bt");
     return true;
 }

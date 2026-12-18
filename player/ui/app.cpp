@@ -4151,7 +4151,7 @@ std::string App::gpu_misfit(Fonts& fonts)
         for (int k = kGpuIdKey0; k <= kGpuKeys; k++) {
             GpuKeyDef d = gpu_key_def(k);
             const GpuSlotSize& r = cls[(size_t)d.cls];
-            if (d.kind == kind && !d.piece && d.bufs == bufs && r.w >= w && r.h >= h && (cover || !r.fold))
+            if (d.kind == kind && !d.piece && (!bufs || d.bufs == bufs) && r.w >= w && r.h >= h && (cover || !r.fold))
                 return std::string();
         }
         char b[128];
@@ -4164,7 +4164,7 @@ std::string App::gpu_misfit(Fonts& fonts)
     }
     Rect nav = NavBar::band();
     bad = bad.empty() ? held("nav band", nav.x1 - nav.x0 + 2, nav.y1 - nav.y0 + 2, GpuKind::Painted, 2, false) : bad;
-    bad = bad.empty() ? held("quickplay page", px(tok::qpW) + 2, kPortraitH + 2, GpuKind::Band, 1, false) : bad;
+    bad = bad.empty() ? held("quickplay page", px(tok::qpW) + 2, kPortraitH + 2, GpuKind::Band, 0, false) : bad;
     {
         Scope qp(Fit::Kept, "qp");
         int side = px(Quickplay::playing_art()) + 2 * tile_glow_reach() + 2;

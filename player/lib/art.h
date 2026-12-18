@@ -882,7 +882,8 @@ private:
     bool ix_work() const
     {
         return ix_due_ || lrc_ix_.walking() || cover_ix_.walking() || naming_ || !lrc_moves_.empty() || tag_new_ ||
-               tag_at_ < tag_work_.size();
+               tag_at_ < tag_work_.size() ||
+               (!tag_arts_.empty() && (!artists_ || (!unsettled_ && store_.settled() && !store_.walk_failed())));
     }
     void fetch_close(bool flush);
     void note_fill();
@@ -1003,6 +1004,7 @@ private:
     std::vector<uint64_t> tag_keys_, tag_cur_;
     std::vector<std::pair<uint64_t, uint32_t>> tag_left_;
     std::vector<TagArtist> tag_arts_;
+    bool tag_arts_held_ = false;
     std::deque<PushJob> pushes_;
     ArtistKeys prune_;
     std::deque<PushDone> push_done_;

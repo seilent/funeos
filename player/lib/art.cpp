@@ -6027,7 +6027,10 @@ void ArtService::tag_drop()
     tag_cur_.clear();
     tag_left_.clear();
     tag_keys_.clear();
+    if (!tag_arts_.empty())
+        fprintf(stderr, "funeos: art %zu artist id moves dropped, the tag work stopped\n", tag_arts_.size());
     tag_arts_.clear();
+    tag_arts_held_ = false;
     tag_snap_.reset();
     tag_at_ = 0;
     tag_gen_ = 0;
@@ -6120,13 +6123,33 @@ void ArtService::tag_art()
         else if (w++ != r)
             tag_arts_[w - 1] = std::move(tag_arts_[r]);
     tag_arts_.erase(tag_arts_.begin() + (std::ptrdiff_t)w, tag_arts_.end());
-    PushCode g = artists_ ? walk_gate() : PushCode::Failed;
+    if (!artists_) {
+        tag_arts_.clear();
+        tag_arts_held_ = false;
+        return;
+    }
+    if (!log_ || log_->card() != tag_card_ || fetch_stopped()) {
+        fprintf(stderr, "funeos: art %zu artist id moves dropped, %s\n", tag_arts_.size(),
+                fetch_stopped() ? "fetching stopped" : "the card changed");
+        tag_arts_.clear();
+        tag_arts_held_ = false;
+        return;
+    }
+    PushCode g = walk_gate();
     if (g == PushCode::Busy)
         return;
+    if (g != PushCode::Ok) {
+        if (!tag_arts_held_)
+            fprintf(stderr, "funeos: art %zu artist id moves wait, %s\n", tag_arts_.size(),
+                    g == PushCode::NoSpace    ? "the art store has no space"
+                    : g == PushCode::ReadOnly ? "the art store is read only"
+                                              : "the art store walk failed");
+        tag_arts_held_ = true;
+        return;
+    }
+    tag_arts_held_ = false;
     std::vector<TagArtist> arts;
     arts.swap(tag_arts_);
-    if (g != PushCode::Ok || !log_ || log_->card() != tag_card_ || fetch_stopped())
-        return;
     bool gone = false;
     for (const TagArtist& a : arts) {
         const ArtistEntry* e = art_entry(a.key);

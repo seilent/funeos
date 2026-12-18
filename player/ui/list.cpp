@@ -513,16 +513,20 @@ bool ListView::focus_moving(int64_t now) const
     return now <= focus_at_ || !alpha_in_.done(now) || !alpha_out_.done(now);
 }
 
-Rect ListView::row_rect(int row, int pad) const
+Rect ListView::row_rect(int row, int pad) const { return row_band(row, pad, false); }
+
+Rect ListView::row_band(int row, int pad, bool drawn) const
 {
     int n = m_ ? m_->count() : 0;
-    if (row < 0 || row >= n || row < first_visible() || row > last_visible())
+    if (row < 0 || row >= n || row < (drawn ? first_drawn() : first_visible()) || row > last_visible())
         return {};
     int y0 = row_px(row), y1 = row_px(row + 1);
     return Rect{0, y0 - pad, kPortraitW, y1 + pad}.intersect(kScreen);
 }
 
-void ListView::held_rows(HeldRows& out, int64_t now) const
+void ListView::held_rows(HeldRows& out, int64_t now) const { held_band(out, now, false); }
+
+void ListView::held_band(HeldRows& out, int64_t now, bool drawn) const
 {
     auto add = [&](Rect r) {
         if (!r.empty())
@@ -530,10 +534,10 @@ void ListView::held_rows(HeldRows& out, int64_t now) const
     };
     if (focus_moving(now))
         for (int r : {row_, prev_row_, down_row_})
-            add(row_rect(r, 0));
+            add(row_band(r, 0, drawn));
     for (const PressGlow* g : {&glow_, &back_glow_})
         if (g->live(now))
-            add(row_rect(g->key(), g->reach()));
+            add(row_band(g->key(), g->reach(), drawn));
 }
 
 void held_add(HeldRows& v, Rect r)
@@ -560,20 +564,22 @@ void ListView::touch_rows(HeldRows& out, int64_t now) const
 
 void ListView::timed_rows(HeldRows& out, int64_t now) const
 {
-    held_rows(out, now);
+    held_band(out, now, true);
     int pad = std::max(glow_.reach(), back_glow_.reach());
     int tile = art_rows || !cell_x.empty() ? std::max(pad, tile_glow_reach()) : pad;
     for (const PressSlots::Slot* s : {&press_.on, &press_.back})
         if (s->item >= 0 && s->p.moving(now))
-            held_add(out, row_rect(s->item / 4, tile));
+            held_add(out, row_band(s->item / 4, tile, true));
 }
 
 void ListView::accent_rows(HeldRows& out) const
 {
-    int lo = first_visible(), hi = last_visible();
+    if (!m_ || m_->count() == 0 || pitch_ <= 0)
+        return;
+    int lo = first_drawn(), hi = last_visible();
     for (const Row& s : slots_)
         if (s.gen == gen_ && s.index >= lo && s.index <= hi && s.accent)
-            held_add(out, row_rect(s.index, 0));
+            held_add(out, row_band(s.index, 0, true));
 }
 
 void ListView::owe_rows(HeldRows& drawn, Rect body, HeldRows& out, int64_t now) const

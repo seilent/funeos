@@ -566,13 +566,18 @@ Flow::Step Flow::begin_again(const std::string& code, const std::string& text)
         return journal_failed();
     if (bound_)
         j_.copy();
-    note(fill(kStartsOver, {text}));
+    Board b = flow_board();
     kind_.clear();
     wait_name_.clear();
     wait_at_ = 0;
     model_checked_ = false;
-    if (want_ == "install")
+    if (want_ == "install") {
         rel_ = io_.a105 && io_.a105->has_latest ? &io_.a105->latest : nullptr;
+        Step w;
+        if (b != Board::A30 && b != Board::DX160 && b != Board::M500 && io_.a105 && !pin(w))
+            return w;
+    }
+    note(fill(kStartsOver, {text}));
     return again();
 }
 

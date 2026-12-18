@@ -485,9 +485,9 @@ linux_build() {
     needed=$(readelf -d "$bin" 2> /dev/null | grep -c NEEDED || true)
     echo "installer: linux $bin $size bytes, $needed NEEDED, $(file -b "$bin")"
     ((needed == 0)) || { echo "installer: $bin has NEEDED entries" >&2; return 1; }
-    ((size < 4140 * 1024)) || {
-        echo "installer: $bin is $size bytes, want under 4140 KiB (4225976 bytes with the card layout and the notes," \
-            "13384 of margin)" >&2
+    ((size < 4160 * 1024)) || {
+        echo "installer: $bin is $size bytes, want under 4160 KiB (4242360 bytes with the older Sony restore," \
+            "17480 of margin)" >&2
         return 1
     }
     trust_check "$bin"

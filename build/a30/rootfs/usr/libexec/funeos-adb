@@ -53,24 +53,27 @@ on() {
     return 1
 }
 
+stop() {
+    running || return 0
+    killall adbd
+    wait_adbd down && return 0
+    say "adbd still runs 5 s after killall"
+    return 1
+}
+
 off() {
     local e=0
     functions mass_storage || e=1
-    if running; then
-        killall adbd
-        if ! wait_adbd down; then
-            say "adbd still runs 5 s after killall"
-            e=1
-        fi
-    fi
+    stop || e=1
     return $e
 }
 
 case "$1" in
     on) on ;;
     off) off ;;
+    stop) stop ;;
     *)
-        echo "usage: funeos-adb on|off" >&2
+        echo "usage: funeos-adb on|off|stop" >&2
         exit 2
         ;;
 esac

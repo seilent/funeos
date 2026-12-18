@@ -166,6 +166,10 @@ case "$1" in
         "$1"
         exit $?
         ;;
+    stop)
+        halt
+        exit $?
+        ;;
 esac
 
 exit 0

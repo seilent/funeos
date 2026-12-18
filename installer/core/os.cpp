@@ -1017,6 +1017,20 @@ bool running_elevated()
 #endif
 }
 
+std::string os_error(bool crt)
+{
+#ifdef _WIN32
+    if (!crt) {
+        DWORD e = GetLastError();
+        return "error " + std::to_string(e);
+    }
+#else
+    (void)crt;
+#endif
+    int e = errno;
+    return strerror(e);
+}
+
 namespace {
 
 void status_got(int code, const std::string& url, HttpGot& got)

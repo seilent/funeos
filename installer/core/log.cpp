@@ -51,7 +51,7 @@ Log::~Log()
 
 bool Log::open(const std::string& path)
 {
-    std::string was = path_, dir = dir_of(path), data = dir_of(dir), why, use = path;
+    std::string was = path_, dir = dir_of(path), data = dir_of(dir), why;
     if (f_)
         fclose(f_);
     f_ = nullptr;
@@ -73,26 +73,15 @@ bool Log::open(const std::string& path)
     }
     if (!was.empty() && (was != path || grew_) && !scrub_file(was, "", why))
         line("log " + name_of(was) + " was not scrubbed again (" + why + ")");
-    bool made = path_missing(use), marked = !made && log_marked(use);
-    if (!made && (!marked || unfinished(use)) && !scrub_file(use, "", why)) {
-        if (marked) {
-            line("log " + name_of(path) + " was not scrubbed again (" + why + "), so this run appends to it");
-        } else {
-            std::string base = use.substr(0, use.size() - 4);
-            for (int i = 2; i <= kSeqMax && !path_missing(use); i++)
-                use = base + "." + std::to_string(i) + ".log";
-            if (!path_missing(use)) {
-                line("log " + name_of(path) + " was not scrubbed (" + why + "), and no free name is left beside it");
-                return false;
-            }
-            line("log " + name_of(path) + " was not scrubbed (" + why + "), so this run writes " + name_of(use));
-            made = true;
-        }
+    bool made = path_missing(path);
+    if (!made && (!log_marked(path) || unfinished(path)) && !scrub_file(path, "", why)) {
+        line("log " + name_of(path) + " was not scrubbed (" + why + "), so no log file is written for this run");
+        return false;
     }
-    f_ = open_append(use);
+    f_ = open_append(path);
     if (!f_)
         return false;
-    path_ = use;
+    path_ = path;
     if (made)
         fprintf(f_, "%s\n", kLogMark);
     for (const std::string& l : lines())
@@ -189,10 +178,14 @@ void Log::retag(const std::string& data, const std::string& key)
 
 bool Log::scrub_file(const std::string& path, const std::string& key, std::string& why)
 {
-    why = "it did not read";
+    auto failed = [&why](const char* step, bool crt) {
+        std::string e = os_error(crt);
+        why = std::string(step) + " failed: " + e;
+        return false;
+    };
     FILE* in = open_read(path);
     if (!in)
-        return false;
+        return failed("read", false);
     ScrubSeed s = seed_;
     std::vector<std::string> words;
     std::string l, d, tmp = path + ".part";
@@ -207,34 +200,29 @@ bool Log::scrub_file(const std::string& path, const std::string& key, std::strin
         if (folder_line(l, kReleaseLog, d))
             fresh(s.releases, d);
     }
-    seed_keys(s);
-    bool ok = !ferror(in) && seek_file(in, 0), made = false, head = true;
+    bool ok = (!ferror(in) && seek_file(in, 0)) || failed("read", true), made = false, head = true;
     if (ok) {
-        why = "it did not write";
-        FILE* out = open_owner(tmp);
+        seed_keys(s);
         Scrub sc = scrub_make(s);
+        FILE* out = open_owner(tmp);
         made = out != nullptr;
-        ok = made && fprintf(out, "%s\n", kLogMark) > 0;
+        ok = (made || failed("write", false)) && (fprintf(out, "%s\n", kLogMark) > 0 || failed("write", true));
         while (ok && read_line(in, l)) {
             if (!head || l != kLogMark)
-                ok = fputs((scrubbed(l, sc) + "\n").c_str(), out) >= 0;
+                ok = fputs((scrubbed(l, sc) + "\n").c_str(), out) >= 0 || failed("write", true);
             head = false;
         }
-        if (ok && ferror(in)) {
-            ok = false;
-            why = "it did not read";
-        }
-        ok = made && flush_file(out) && ok;
-        ok = made && fclose(out) == 0 && ok;
+        ok = ok && (!ferror(in) || failed("read", true));
+        ok = ok && (flush_file(out) || failed("write", true));
+        if (made && fclose(out) != 0 && ok)
+            ok = failed("write", true);
     }
     fclose(in);
-    ok = ok && renamed(tmp, path, rename_file(tmp, path));
+    ok = ok && (renamed(tmp, path, rename_file(tmp, path)) || failed("rename", false));
     if (!ok && made)
         remove_file(tmp);
     if (ok && file_exists(path + ".redo"))
         remove_file(path + ".redo");
-    else if (!ok && log_marked(path))
-        write_file(path + ".redo", "", true);
     return ok;
 }
 

@@ -45,6 +45,7 @@ bool random_bytes(void* out, size_t n);
 std::string random_hex(size_t bytes);
 bool running_as_root();
 bool running_elevated();
+std::string os_error(bool crt = false);
 
 struct HttpGot {
     int status = 0;

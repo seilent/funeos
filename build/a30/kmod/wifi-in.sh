@@ -18,6 +18,10 @@ export PATH=/tc/bin:$PATH
 cfg=$(md5sum < "$o/config" | cut -c1-32)
 [[ -f $o/differs.txt ]] || { echo "wifi: no $o/differs.txt from the main stage" >&2; exit 1; }
 mapfile -t differs < "$o/differs.txt"
+for k in buildtime c bp; do
+    [[ $(grep -cE "^[[:space:]]*$k([[:space:]]|\$)" "$a/wifi.txt") == 1 && $(grep -cE "^$k [^ ]" "$a/wifi.txt") == 1 ]] ||
+        { echo "wifi: wifi.txt wants one $k row, of the form '$k VALUE'" >&2; exit 1; }
+done
 if [[ $(cat "$src/.funeos-gpl" 2> /dev/null) != "$gpl_sha" ]]; then
     echo "wifi: extracting the GPL tree"
     rm -rf "${src:?}"
@@ -42,6 +46,7 @@ read -r bm bd by bt bx <<< "$(wifi buildtime)"
     { echo "wifi: wifi.txt buildtime row '$(wifi buildtime)', want 'Mmm DD YYYY HH:MM:SS'" >&2; exit 1; }
 kcf="KCFLAGS=-Wno-builtin-macro-redefined -D__DATE__='\"$bm $bd $by\"' -D__TIME__='\"$bt\"'"
 read -ra cmk <<< "$(wifi c)"
+rm -f "$cmod"
 echo "wifi: make M=${cmod%/*} ${cmk[*]} $kcf modules"
 "${MK[@]}" -j"$jobs" M="${cmod%/*}" "${cmk[@]}" "$kcf" modules < /dev/null
 

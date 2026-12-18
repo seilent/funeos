@@ -70,6 +70,8 @@ const char* note_name(SdNote n)
         return "formatting failed, too many formats not finished";
     case SdNote::FormatUnfinished:
         return "format not finished";
+    case SdNote::StorageWaits:
+        return "usb storage waiting, card busy";
     }
     return "?";
 }
@@ -97,6 +99,9 @@ Sys::Sys(const std::string& root, const std::string& run_dir, const std::string&
       speed_(speed ? *speed : speed_ops_, board::kChargeNormal), upt_root_(root + board::kMount),
       hold_path_(*board::kHoldSwitch ? root + board::kHoldSwitch : "")
 {
+    usb_.set_hold([this] {
+        return formatting() || sd_.run_busy() || (board::card_stage(board::kUpdateKind) && arm_.arming());
+    });
     fw_build_ = trim(read_small(root + "/etc/funeos/build"));
     if (!fw_hex32(fw_build_))
         fw_build_.clear();
@@ -853,12 +858,7 @@ void Sys::poll_update()
     if constexpr (board::card_stage(board::kUpdateKind)) {
         std::string why;
         if (image_arm_take(why) && why.empty()) {
-            if (!power_wait_ && sd_.state() == SdState::Exported) {
-                UptInfo ai;
-                ai.other = upt_result_text("arm");
-                ai.title = upt_result_title("arm");
-                update_note(UpdateNote::Result, "arm, the card exported when the arm ended, no restart", ai);
-            } else if (!power_wait_) {
+            if (!power_wait_) {
                 sd_.abort();
                 keep_.cancel();
                 recovery_ = poweroff_ = true;

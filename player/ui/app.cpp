@@ -12032,6 +12032,10 @@ void App::show_note(SdNote n, int64_t now)
         toast_.show(now, "format not finished", "format the card again");
         return;
     }
+    if (n == SdNote::StorageWaits) {
+        toast_.show(now, "usb storage waiting", "card busy");
+        return;
+    }
     int k = (int)n;
     toast_.show(now, kNote[k][0], kNote[k][1]);
 }

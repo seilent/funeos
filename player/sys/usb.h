@@ -80,6 +80,7 @@ public:
     void keep_playing();
     void audio_answer();
     bool storage(bool from_dialog);
+    void set_hold(std::function<bool()> held) { hold_ = std::move(held); }
     bool leave(UsbLeave why);
     bool take(UsbEvent& e);
     bool audio_up() const { return current_ == UsbMode::Audio; }
@@ -100,6 +101,7 @@ private:
     bool mtp_wait_ = false;
     int64_t mtp_ask_at_ = 0;
     void apply();
+    bool job_holds() const { return hold_ && hold_(); }
     bool gadget_ready() const;
     std::string read_state() const;
     std::string udc_name() const;
@@ -165,6 +167,8 @@ private:
     const char* adb_verb_ = "";
     bool adb_stash_ = false, host_cfg_ = false, was_bound_ = false, adb_down_ = false, off_owed_ = false;
     bool storage_waits_ = false, storage_failed_ = false, sink_noted_ = false;
+    std::function<bool()> hold_;
+    bool storage_held_ = false;
     int lone_ = 0, adb_polls_ = 0;
     pid_t adb_pid_ = 0, adb_seen_ = 0;
     int64_t adb_at_ = 0;

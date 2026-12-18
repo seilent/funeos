@@ -42,7 +42,8 @@ enum class SdNote {
     FormatUnitFull,
     FormatUnitReadOnly,
     FormatCapped,
-    FormatUnfinished
+    FormatUnfinished,
+    StorageWaits
 };
 enum class DevMatch { Same, Different, Unknown };
 constexpr int kNotWritten = 0, kWriteSent = 1, kWritten = 2;
@@ -335,6 +336,7 @@ public:
     uint32_t mounts() const { return mounts_; }
     const SdRun& run() const { return run_; }
     bool card_run() const { return run_.live; }
+    bool run_busy() const { return run_.live && !run_.stalled; }
     void card_step(uint32_t id, CardStep s);
     void card_live(uint32_t id);
     void keep_begin();

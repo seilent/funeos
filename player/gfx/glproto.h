@@ -234,7 +234,7 @@ template <class InfoOf> bool spans_ok(const unsigned char* t, size_t bytes, Info
     return true;
 }
 
-template <class Out> void rebinds(const GlFrameCmd& c, Out out)
+template <class Out> bool rebinds(const GlFrameCmd& c, Out out)
 {
     uint32_t first = 0;
     bool any = false;
@@ -249,6 +249,7 @@ template <class Out> void rebinds(const GlFrameCmd& c, Out out)
         }
     if (!any && first)
         out(first);
+    return any;
 }
 
 static_assert(kProto == (kGlMaxDraws == 96 ? 15 : kProtoRaised) && kGlMaxDraws == board::kFrameOps &&

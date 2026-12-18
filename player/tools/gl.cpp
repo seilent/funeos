@@ -1768,12 +1768,8 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
     if ((c.flags & fd::kGlCmdSlotRead) &&
         (!g.slot_read || (int64_t)(c.damage.x1 - c.damage.x0) * (c.damage.y1 - c.damage.y0) > (int64_t)kPx))
         bad("slot read", f.type, (ssize_t)n);
-    std::set<uint32_t> fresh, dirty;
-    gp::rebinds(c, [&](uint32_t id) { fresh.insert(id); });
-    for (uint32_t i = 0; i < c.count && i < fd::kGlMaxDraws; i++)
-        for (int k = 0; k < fd::gl_srcs(c.draws[i].op); k++)
-            if (c.draws[i].dirty >> k & 1)
-                dirty.insert(c.draws[i].src[k]);
+    std::set<uint32_t> fresh;
+    bool dirty = gp::rebinds(c, [&](uint32_t id) { fresh.insert(id); });
     if constexpr (kUp) {
         drawn_ids(c, win().drawn);
         upload(g, (const unsigned char*)&f + gp::frame_bytes(f.cmd.count), &win().drawn, true);
@@ -1781,14 +1777,13 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         bool sum = g.own_log && g.sum.lines < kSumLines;
         for (uint32_t id : fresh) {
             Buf& b = g.bufs[id];
-            bool d = dirty.count(id) != 0;
-            gl_rebind(g, b, nullptr, 0, d);
+            gl_rebind(g, b, nullptr, 0, dirty);
             if (g.own_log && g.own_lines < kFrameLines && ++g.own_lines)
-                say("own rebind seq %u id %u %s %s", f.seq, id, d ? "dirty" : "first",
-                    b.owned && d ? "copied" : "kept");
+                say("own rebind seq %u id %u %s %s", f.seq, id, dirty ? "dirty" : "first",
+                    b.owned && dirty ? "copied" : "kept");
             if (sum) {
                 g.sum.rebinds++;
-                if (b.owned && d) {
+                if (b.owned && dirty) {
                     g.sum.copied++;
                     g.sum.bytes += (uint64_t)b.w * b.h * 4;
                     g.sum.ids[id]++;

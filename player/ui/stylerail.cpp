@@ -436,7 +436,7 @@ void Style::fall_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live
             fill({tx, py + dy, tx + w, py + ph + dy}, r.key, pr);
         Rect track{tx, py + dy, x1, py + ph + dy};
         if (!shown_.now.valid && live && !held_still_)
-            bar_ops(f, id++, track, track.intersect(pr), bar_t_);
+            bar_ops(f, id++, track, track.intersect(pr), bar_time(from, now));
         int items = px_of(tok::rail_homeItemsTop), pitch = px_of(tok::rail_homeItemH);
         for (int i = 0; i < kHomeRows; i++) {
             Rect box{kScreen.x0, items + i * pitch, rail, items + (i + 1) * pitch};

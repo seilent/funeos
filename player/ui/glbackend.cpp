@@ -25,8 +25,8 @@ constexpr int64_t kGpuBeginBytes = ((kGpuBeginMs * 1000000 + kFrameNs - 1) / kFr
 constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Jump", "Press",      "NpUnder", "NpAhead",
                                        "QpPages",  "Fan",      "BootLogo",   "Lock", "PageArrive", "PageDrag",
                                        "OvPage",   "StyleRest", "StyleMove", "Read", "JumpAhead", "Nav", "Lift",
-                                       "HomeSubs"};
-static_assert(std::size(kWarmByName) == (size_t)WarmBy::HomeSubs + 1, "a log name for every warm set tag");
+                                       "HomeSubs", "MovePrep",  "WordRest",  "MoveWords"};
+static_assert(std::size(kWarmByName) == (size_t)WarmBy::MoveWords + 1, "a log name for every warm set tag");
 constexpr const char* kRestGates[] = {"none", "run", "press", "down", "wait"};
 constexpr const char* kDrawNames[] = {"pinned", "whole", "stand", "stale", "hold"};
 constexpr int kSaidGpuRun = 60;
@@ -413,7 +413,14 @@ GpuSlotSize GlBackend::shape(int key) const
     if (gpu_key_def(key).packed)
         return GpuSlotSize{kGpuPackW, kGpuPackH, true, 1};
     int c = gpu_key_def(key).cls;
-    return c >= 0 && c < (int)classes_.size() ? classes_[(size_t)c] : GpuSlotSize{};
+    if (c < 0 || c >= (int)classes_.size())
+        return GpuSlotSize{};
+    GpuSlotSize s = classes_[(size_t)c];
+    if (gpu_stacked(key)) {
+        s.h = gpu_stack_level(key) ? s.h - s.top : s.top;
+        s.top = 0;
+    }
+    return s;
 }
 
 bool GlBackend::keep(int key) const
@@ -466,6 +473,8 @@ bool GlBackend::bind(int key, int tiers, bool quiet)
         return true;
     if (gpu_key_def(key).packed)
         return bind_packed(key, tiers);
+    if (gpu_stacked(key))
+        return bind_stacked(key, tiers, quiet);
     int cls = gpu_key_def(key).cls, need = table_.bufs(key);
     if (!make_room(cls, need, tiers, key)) {
         if (!quiet)
@@ -502,6 +511,8 @@ bool GlBackend::bind_packed(int key, int tiers)
     KeyRec& r = recs_[(size_t)key];
     uint32_t done = p_->gpu_done_seq();
     auto free_q = [&](int p) {
+        if (pool_cls_[(size_t)packs_[(size_t)p].buf] != gpu_key_def(key).cls)
+            return -1;
         for (int q = 0; q < kGpuPacks; q++)
             if (!packs_[(size_t)p].key[q])
                 return q;
@@ -544,6 +555,39 @@ bool GlBackend::bind_packed(int key, int tiers)
     return true;
 }
 
+bool GlBackend::bind_stacked(int key, int tiers, bool quiet)
+{
+    int cls = gpu_key_def(key).cls, lv = gpu_stack_level(key), p = pack_of(lv ? key - 1 : key + 1);
+    const GpuSlotSize& c = classes_[(size_t)cls];
+    bool claimed = p < 0;
+    if (claimed) {
+        int i = claim(cls, tiers, key);
+        if (i < 0) {
+            if (!quiet)
+                say_short(key);
+            return false;
+        }
+        owner_[(size_t)i] = -1;
+        packs_.push_back(PackRec{i, {}});
+        p = (int)packs_.size() - 1;
+        if constexpr (board::kGlLoss == board::GlLoss::End)
+            class_census(cls, pool_cls_, owner_);
+    }
+    PackRec& pk = packs_[(size_t)p];
+    pk.key[lv] = (uint16_t)key;
+    if (claimed)
+        demand(cls, key);
+    SlotBuf v = pool_[(size_t)pk.buf];
+    v.oy = lv ? c.top : 0;
+    v.px += (size_t)v.oy * (size_t)v.stride;
+    v.h = lv ? c.h - c.top : c.top;
+    KeyRec& r = recs_[(size_t)key];
+    r.n = 1;
+    r.buf[0] = pk.buf;
+    table_.assign(key, &v, 1);
+    return true;
+}
+
 bool GlBackend::make_room(int cls, int need, int tiers, int key, bool dry)
 {
     int have = 0;
@@ -578,7 +622,7 @@ bool GlBackend::make_room(int cls, int need, int tiers, int key, bool dry)
                 return !(best || best_pack >= 0) || (l != best_left ? l : (int32_t)(at - best_at) < 0);
             };
             for (int k = 1; k < (int)recs_.size(); k++) {
-                if (gpu_key_def(k).packed || !free_key(k, tier))
+                if (gpu_key_def(k).packed || gpu_stacked(k) || !free_key(k, tier))
                     continue;
                 bool l = left(k);
                 uint32_t at = l ? recs_[(size_t)k].left : recs_[(size_t)k].used;
@@ -1276,15 +1320,22 @@ void GlBackend::warm_layers(WarmBy by, Warm owner, const FrameSources* src, cons
         int keys[kGlPieces], np = piece_keys(id, keys);
         if (!np)
             keys[np++] = set_key(id);
+        bool had = false;
         for (int j = 0; j < np; j++)
-            if (keys[j] > 0 && keys[j] < (int)recs_.size())
+            if (keys[j] > 0 && keys[j] < (int)recs_.size()) {
                 recs_[(size_t)keys[j]].left = left;
+                had = had || bound(keys[j]);
+            }
+        return had;
     };
     auto changed = [&](const std::vector<uint16_t>& was) {
         stamp_++;
+        bool freed = false;
         for (uint16_t id : was)
             if (!in_sets(id))
-                stamp(id, stamp_);
+                freed = stamp(id, stamp_) || freed;
+        if (freed)
+            pool_gen_++;
         for (int i = 0; i < n; i++)
             if (std::find(was.begin(), was.end(), ids[i]) == was.end())
                 stamp(ids[i], 0);

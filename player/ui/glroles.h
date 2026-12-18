@@ -91,8 +91,6 @@ enum MoveKey : int {
     NpStatus,
     NpStrip,
     Tile,
-    WordA,
-    WordB,
     PivRow,
     RowTail,
     ToastGlow,
@@ -130,7 +128,9 @@ enum MoveKey : int {
     OvPage,
     NpRest1,
     MvSubs,
-    Keys = MvSubs
+    Word0,
+    Word19 = Word0 + 19,
+    Keys = Word19
 };
 
 constexpr int kScreenSlotW = board::kScreenW + 2, kScreenSlotH = board::kScreenH + 2;

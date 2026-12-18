@@ -15,6 +15,7 @@ struct GpuSlotSize {
     int bufs = 2;
     bool group = false;
     int fold = 0;
+    int top = 0;
 };
 
 constexpr int gpu_fold_rows(const GpuSlotSize& s) { return s.fold ? (s.h + s.fold - 1) / s.fold : 0; }

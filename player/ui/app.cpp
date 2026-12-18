@@ -4163,6 +4163,18 @@ std::string App::gpu_misfit(Fonts& fonts)
         bad = over("mark level 0", box, 0, kClsMark);
         bad = bad.empty() ? over("mark level 1", half(box), 1, kClsMark) : bad;
     }
+    if (const GpuSlotSize& wc = cls[(size_t)kClsWord]; bad.empty()) {
+        MipView v;
+        v.shift = 1;
+        v.r = half(Rect{0, 0, wc.w - 2, wc.top - 2});
+        GlPanTex t = gl_pan_geom(v);
+        if (wc.top < 3 || t.w > wc.w || t.h > wc.h - wc.top) {
+            char b[128];
+            std::snprintf(b, sizeof b, "word level 1 %dx%d over the %dx%d under its level 0's %d rows", t.w, t.h,
+                          wc.w, wc.h - wc.top, wc.top);
+            bad = b;
+        }
+    }
     Scope scope(Fit::Std, "home");
     auto held = [&](const char* what, int w, int h, GpuKind kind, int bufs, bool cover) {
         for (int k = kGpuIdKey0; k <= kGpuKeys; k++) {
@@ -4218,7 +4230,7 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     int h0 = item_layer_h(role::homeItem);
     Rect rr = home_ring_rect(0);
     Rect pk = projected_bounds(panel, qp_projection(0)).intersect(kScreen);
-    auto unit = [](int l) { return std::max(l, std_px(fx_div(fx_int(l), fx_int(3)))); };
+    auto unit = slot_unit;
     s[kClsScreen] = {gl::kScreenSlotW, gl::kScreenSlotH};
     s[kClsPanel] = size(panel, 0);
     s[kClsQph] = size(panel, 1);
@@ -4227,7 +4239,8 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsItem] = {kPortraitW + 2, h0 + 2};
     s[kClsGlow] = {kPortraitW + 2, h0 + 2};
     s[kClsSub] = {kPortraitW + 2, item_sub_layer_h() + 2};
-    s[kClsWord] = {unit(1680), unit(452)};
+    s[kClsWord] = {word_slot().x1, word_slot().y1 + word_slot(1).y1};
+    s[kClsWord].top = word_slot().y1;
     s[kClsHead] = {gl::kScreenSlotW, std_px(tok::pivotTop) + 2};
     s[kClsPivot] = {Chrome::kStripW + 2, Chrome::strip_h_max() + 2};
     s[kClsPanRing] = size(home_ring_rect(0, false), 0);
@@ -4455,6 +4468,9 @@ void App::shot_gpu_attach(Presenter* p, const int* counts, GpuClassMask evict)
     subs_warm_on_ = false;
     home_warm_.clear();
     read_warm_.clear();
+    prep_words_.clear();
+    rest_words_.clear();
+    move_words_.clear();
     hud_atlas_say();
 }
 
@@ -4550,7 +4566,7 @@ void App::gpu_ahead(Presenter& p)
             pivot_rest(chrome);
         if (chrome > 0)
             album_rest(chrome);
-        twin_step(p);
+        twin_step();
         if (twin_rest_done_)
             np_page_step(p);
         if (!twin_lag())
@@ -8270,6 +8286,9 @@ void App::style_switch(int64_t now)
             backend_.warm_layers(WarmBy::NpUnder, fd::Warm::Rest, &move_src_, nullptr, 0);
             backend_.warm_layers(WarmBy::NpAhead, fd::Warm::Ahead, &move_src_, nullptr, 0);
             backend_.warm_layers(WarmBy::HomeSubs, fd::Warm::Rest, &move_src_, nullptr, 0);
+            word_warm(WarmBy::MovePrep, fd::Warm::Press, prep_words_, nullptr, 0);
+            word_warm(WarmBy::WordRest, fd::Warm::Rest, rest_words_, nullptr, 0);
+            word_warm(WarmBy::MoveWords, fd::Warm::Move, move_words_, nullptr, 0);
             backend_.warm_layers(WarmBy::QpPages, fd::Warm::Rest, &home_src_, nullptr, 0);
             backend_.warm_layers(WarmBy::OvPage, fd::Warm::Rest, &over_src_, nullptr, 0);
             backend_.warm_layers(WarmBy::Fan, fd::Warm::Rest, &over_src_, nullptr, 0);
@@ -23906,7 +23925,7 @@ void App::search_words()
         row_warm_seq_ = move_seq_ + 1;
         row_warm_up_ = false;
     }
-    word_want(b.text, b.st, row_warm_seq_, false, path);
+    word_left(word_want(b.text, b.st, row_warm_seq_, false, path), PageId::SearchHits);
     words_tick();
 }
 
@@ -33096,7 +33115,7 @@ const FrameSources* App::AppSrc::of(uint16_t id) const
     if (layer_in(LayerBlock::Home, id) || layer_in(LayerBlock::HomeItems, id) || layer_in(LayerBlock::QpPage, id) ||
         layer_in(LayerBlock::HomeParts, id))
         return &app.home_src_;
-    if (move_block(id))
+    if (move_block(id) || layer_in(LayerBlock::Word, id))
         return &app.move_src_;
     if (layer_in(LayerBlock::Overlay, id))
         return &app.over_src_;
@@ -34331,29 +34350,6 @@ bool App::shot_twin_rest() const
            leave_owed_.empty();
 }
 
-int App::shot_word_views()
-{
-    int n = 0;
-    for (int role : {gl::WordA, gl::WordB}) {
-        const GpuLayer& l = gpu_mv_[role - gl::MvB0];
-        if (!l.painted)
-            continue;
-        if (l.v.blocks)
-            return -1;
-        for (WordSet& w : words_)
-            for (int k = 0; k < 2; k++)
-                for (int level = 0; level < 2; level++)
-                    if (w.ready && word_img(w, k, level) == l.stamp) {
-                        const MipLayer* ml = word_view(w.r[k]);
-                        const MipView& v = level ? ml->l1 : ml->l0;
-                        if (v.v != l.v.v || v.m != l.v.m)
-                            return -1;
-                    }
-        n++;
-    }
-    return n;
-}
-
 void App::shot_home_sub(size_t i, const std::string& s)
 {
     if (i >= items_.size())
@@ -35355,14 +35351,12 @@ void App::tail_ops(Frame& f, int64_t now)
 namespace {
 
 constexpr uint16_t kMvLeave = 32, kMvArrive = 33, kMvTile = 34, kMvStrip = 35, kMvPivRow = 36, kMvTail = 37,
-                   kMvWord = 40, kMvZoom = 42, kMvLeaveWord = 44, kMvFade = 46, kMvNpRing = 50, kMvNpTicks = 51,
-                   kMvNpStatus = 52, kMvNpArt = 53, kMvNpLeave = 60, kMvNpArrive = 61, kMvUnder = 62,
-                   kMvNpStrip = layer_ids(LayerBlock::NpStrip).first;
-constexpr uint16_t kMvHeadRow = 38, kMvRowWord = 54;
+                   kMvNpRing = 50, kMvNpTicks = 51, kMvNpStatus = 52, kMvNpArt = 53, kMvNpLeave = 60,
+                   kMvNpArrive = 61, kMvUnder = 62, kMvNpStrip = layer_ids(LayerBlock::NpStrip).first;
+constexpr uint16_t kMvHeadRow = 38;
 
 static_assert(layer_in(LayerBlock::Move, kMvLeave) && layer_in(LayerBlock::Move, kMvHeadRow) &&
-                  layer_in(LayerBlock::Move, kMvSubs) && layer_in(LayerBlock::Move, kMvFade + 3) &&
-                  layer_in(LayerBlock::Move, kMvUnder) && layer_in(LayerBlock::Move, kMvRowWord + 1),
+                  layer_in(LayerBlock::Move, kMvSubs) && layer_in(LayerBlock::Move, kMvUnder),
               "the move layer ids sit in the Move block");
 static_assert(kNpStrips <= layer_ids(LayerBlock::NpStrip).count, "the now playing strip ids fit their block");
 static_assert(op_ids(OpFamily::MoveHome).count == 5 + layer_ids(LayerBlock::HomeItems).count,
@@ -35423,15 +35417,6 @@ bool mv_leave(uint16_t id) { return id == kMvLeave || id == kMvNpLeave; }
 bool mode_on(const char* mode, const char* want) { return std::strcmp(mode, want) == 0; }
 
 fx fx_of64(int x64) { return (fx)((int64_t)x64 * 1024); }
-
-#ifdef FD_GL
-int word_group(uint16_t id)
-{
-    if (id == kMvRowWord || id == kMvRowWord + 1)
-        return 5;
-    return id >= kMvWord && id < kMvFade + 4 ? (id - kMvWord) / 2 : -1;
-}
-#endif
 
 std::string fold_word(std::string s)
 {
@@ -35591,33 +35576,15 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         r.fmt = LayerFmt::Masked;
         return true;
     }
-    if (id >= kMvWord && id < kMvLeaveWord + 2) {
-        bool zoom = id >= kMvZoom && id < kMvLeaveWord, lw = id >= kMvLeaveWord;
-        int k = id - (lw ? kMvLeaveWord : zoom ? kMvZoom : kMvWord);
-        int set = lw     ? app->word_find(m.leave_word, m.leave_word_st, m.leave_path)
-                  : zoom ? app->word_find(m.zoom, m.zoom_st, m.zoom_path)
-                         : app->word_find(m.word, m.word_st, m.morph ? m.morph_path : WordPath{});
-        if (set < 0 || !app->words_[(size_t)set].ready)
+    if (layer_in(LayerBlock::Word, id)) {
+        int set = -1, k = 0, level = 0;
+        if (!app->word_of(id, set, k, level))
             return false;
+        WordSet::Raster& wr = app->words_[(size_t)set].r[k];
         r.fmt = LayerFmt::Mip;
-        r.mip = app->word_view(app->words_[(size_t)set].r[k]);
-        return true;
-    }
-    if (id == kMvRowWord || id == kMvRowWord + 1) {
-        int set = app->word_find(m.row_text, m.row_st, WordPath{});
-        if (set < 0 || !app->words_[(size_t)set].ready)
-            return false;
-        r.fmt = LayerFmt::Mip;
-        r.mip = app->word_view(app->words_[(size_t)set].r[id - kMvRowWord]);
-        return true;
-    }
-    if (id >= kMvFade && id < kMvFade + 4) {
-        const MoveCtx::Fade& f = m.fade[(id - kMvFade) / 2];
-        int set = app->word_find(f.text, f.st, f.path);
-        if (set < 0 || !app->words_[(size_t)set].ready)
-            return false;
-        r.fmt = LayerFmt::Mip;
-        r.mip = app->word_view(app->words_[(size_t)set].r[(id - kMvFade) % 2]);
+        r.mip = app->word_cut_view(wr);
+        r.level = (uint8_t)level;
+        r.gen = word_img(app->words_[(size_t)set], k, level, wr.cut[level]);
         return true;
     }
     return false;
@@ -35676,8 +35643,6 @@ int App::move_role(uint16_t id) const
         return id == kMvNpRing ? gl::NpRing : id == kMvNpTicks ? gl::NpTicks : gl::NpStatus;
     if (id >= kMvNpStrip && id < kMvNpStrip + kNpStrips)
         return gl::NpStrip;
-    if (int g = word_group(id); g >= 0)
-        return word_role_[g];
     return id == kMvTile     ? gl::Tile
            : id == kMvPivRow ? gl::PivRow
            : id == kMvTail   ? gl::RowTail
@@ -35693,16 +35658,11 @@ void App::gpu_move_bind(const Frame& f, Presenter&)
         np_leave_twin_ =
             !np && mv_.from == PageId::Np && mv_.leave_drawn && !mv_.leave && !mv_.leave_owed && np_snap_now();
     }
-    if (!np) {
-        if (word_run_ != move_serial()) {
-            word_run_ = move_serial();
-            std::fill(std::begin(word_role_), std::end(word_role_), 0);
-        }
-        gpu_words(f);
-    }
+    if (!np)
+        move_words_warm(f);
     auto bind = [&](uint16_t layer, OpKind ok) {
         int role = move_role(layer);
-        if (!role || ok != OpKind::Quad || (role >= gl::WordA && role <= gl::WordB))
+        if (!role || ok != OpKind::Quad)
             return;
         GpuLayer& l = gpu_mv_[role - gl::MvB0];
         uint32_t stamp = tile_gen_;
@@ -35861,7 +35821,7 @@ int App::MoveHooks::warm(uint16_t* ids, int cap)
     return n;
 }
 
-void App::MoveHooks::after(Presenter& p, int64_t& budget)
+void App::MoveHooks::after(Presenter&, int64_t& budget)
 {
     int64_t spare = a.shot_spare_ >= 0 ? a.shot_spare_ : std::max<int64_t>(0, a.period_ns_ - a.frame_ns_) / 2;
     if (a.move_.kind() == MoveKind::T7) {
@@ -35914,9 +35874,9 @@ void App::MoveHooks::after(Presenter& p, int64_t& budget)
         a.twin_debt_tries_ = 0;
     }
     int64_t slack = std::max<int64_t>(0, budget) + kGpuUpRate * spare / 1000000;
-    int roles[4] = {a.move_role(kMvArrive), a.move_role(kMvLeave), gl::WordA, gl::WordB};
+    int roles[2] = {a.move_role(kMvArrive), a.move_role(kMvLeave)};
     bool later = roles[0] == gl::MvB1 && a.move_.at(Part::Content, Prop::A, a.now_) <= 0;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 2; i++) {
         int role = roles[i];
         if (!role || (i == 1 && role == roles[0]) || (i == 0 && later))
             continue;
@@ -35924,7 +35884,7 @@ void App::MoveHooks::after(Presenter& p, int64_t& budget)
         if (m.painted && !m.over && m.rows < std::min(m.t.h, m.avail))
             a.backend_.upload(role, m, slack);
     }
-    a.move_chrome_ahead(p, slack);
+    a.move_chrome_ahead(slack);
     GpuLayer& m = a.gpu_mv_[gl::MvB1 - gl::MvB0];
     if (!later || !m.painted)
         return;
@@ -36900,7 +36860,7 @@ Rect texture_rect(Rect r)
 
 }
 
-void App::move_chrome_ahead(Presenter& p, int64_t& budget)
+void App::move_chrome_ahead(int64_t& budget)
 {
     uint16_t ls[12];
     int n = 0;
@@ -36914,19 +36874,6 @@ void App::move_chrome_ahead(Presenter& p, int64_t& budget)
                 (int)std::size(kPivStrips));
     if (n && budget > 0)
         backend_.paint_ahead(pivot_src_, ls, n, budget);
-    int set = mv_.row_text.empty() ? -1 : word_find(mv_.row_text, mv_.row_st, WordPath{});
-    if (set < 0 || !words_[(size_t)set].ready || budget <= 0 ||
-        !(mv_.shown < mv_.morph_end || mv_.arrive_kind == MorphSide::Kind::Row))
-        return;
-    int busy = 0;
-    uint32_t keep = 0;
-    for (uint16_t id : {kMvWord, kMvZoom, kMvLeaveWord, kMvFade, (uint16_t)(kMvFade + 2)})
-        if (word_role_[word_group(id)]) {
-            busy++;
-            keep = twins_.twin(id)->stamp;
-        }
-    if (busy < 2 && !word_next_held_)
-        gpu_word_put(p, set, 0, keep, budget);
 }
 
 int App::move_chrome_layers(bool leave, uint16_t* ls, int cap)
@@ -36967,246 +36914,64 @@ int App::move_chrome_layers(bool leave, uint16_t* ls, int cap)
     return n;
 }
 
-uint32_t App::word_img(const WordSet& w, int k, int level, Rect cut)
+uint16_t App::word_fits(int set, int k, int level)
 {
-    const WordSet::Raster& r = w.r[k];
-    uint64_t s = stamp_mix({w.born, (uint64_t)r.w, (uint64_t)r.h, (uint64_t)k, (uint64_t)level});
-    if (!cut.empty())
-        s = stamp_mix({s, (uint64_t)cut.x0, (uint64_t)cut.x1});
-    return (uint32_t)s | 1u;
+    word_cuts(set, k);
+    const MipLayer* ml = word_cut_view(words_[(size_t)set].r[k]);
+    const Rect& v = level ? ml->l1.r : ml->l0.r;
+    Rect slot = word_slot(level);
+    return v.x1 - v.x0 + 2 <= slot.x1 && v.y1 - v.y0 + 2 <= slot.y1 ? word_id(set, k, level) : 0;
 }
 
-bool App::word_next(int g, const WordSet& w, int& k, int& level) const
+int App::word_prep_sets(int (&want)[2]) const
 {
-    if (g < 0 || g > 2)
-        return false;
-    Part part = g == 0 ? Part::Word : g == 1 ? Part::Zoom : Part::LeaveWord;
-    int64_t end = std::max(move_.end_at(), move_.part_end(part));
-    for (int64_t t = mv_.shown + 2; t <= end; t += 2) {
-        fx s = move_.at(part, Prop::S, t);
-        int nk = word_raster(w, s, word_x(g, t, s));
-        fx rs = nk ? fx_div(fx_mul(s, fx_int(w.r[0].px)), fx_int(std::max(1, w.r[1].px))) : s;
-        int nl = rs <= kOne / 2 ? 1 : 0;
-        if (nk != k || nl != level) {
-            k = nk;
-            level = nl;
-            return true;
-        }
-    }
-    return false;
-}
-
-Rect App::word_cut(int g, const WordSet& w, int k, int level) const
-{
-    if (k != 0)
-        return {};
-    const WordSet::Raster& r = w.r[0];
-    constexpr double kMargin = 4;
-    double lo = 1e9, hi = -1e9;
-    auto take = [&](fx x, fx s) {
-        double sd = (double)s / kOne, xd = (double)x / kOne;
-        if (word_raster(w, s, x) != 0 || (level ? sd > 33.0 / 64 : sd < 31.0 / 64))
-            return;
-        lo = std::min(lo, r.pen - (xd + kMargin) / sd);
-        hi = std::max(hi, r.pen + (kPortraitW + kMargin - xd) / sd);
-    };
-    if (g <= 2) {
-        Part part = g == 0 ? Part::Word : g == 1 ? Part::Zoom : Part::LeaveWord;
-        int64_t end = std::max(move_.end_at(), move_.part_end(part));
-        for (int64_t t = move_.t0();; t = std::min(t + 2, end)) {
-            fx s = move_.at(part, Prop::S, t);
-            take(word_x(g, t, s), s);
-            if (t >= end)
-                break;
-        }
-    } else if (g == 5) {
-        take(mv_.row_x, kOne);
-    } else {
-        const MoveCtx::Fade& fd = mv_.fade[g - 3];
-        take(fd.x, fd.s);
-    }
-    if (lo > hi)
-        return {};
-    Rect cut{std::max(0, (int)std::floor(lo) - 2), 0, std::min(r.w, (int)std::ceil(hi) + 2), r.h};
-    return cut.x0 < cut.x1 ? cut : Rect{};
-}
-
-int App::move_word(uint16_t id, int& k) const
-{
-    const MoveCtx& m = mv_;
-    int g = word_group(id);
-    if (g < 0)
-        return -1;
-    k = (id - kMvWord) % 2;
-    int set = g == 0   ? word_find(m.word, m.word_st, m.morph ? m.morph_path : WordPath{})
-              : g == 1 ? word_find(m.zoom, m.zoom_st, m.zoom_path)
-              : g == 2 ? word_find(m.leave_word, m.leave_word_st, m.leave_path)
-              : g == 5 ? word_find(m.row_text, m.row_st, WordPath{})
-                       : word_find(m.fade[g - 3].text, m.fade[g - 3].st, m.fade[g - 3].path);
-    return set >= 0 && words_[(size_t)set].ready ? set : -1;
-}
-
-void App::gpu_words(const Frame& f)
-{
-    struct Use {
-        int g = -1, set = -1, k = 0, level = 0, role = 0;
-        uint32_t img = 0;
-        Rect cut;
-    };
-    Use use[6];
     int n = 0;
-    for (int i = 0; i < f.n && n < 6; i++) {
-        const Op& o = f.ops[i];
-        int g = o.kind == OpKind::Quad ? word_group(o.layer) : -1;
-        if (g < 0 || std::any_of(use, use + n, [&](const Use& u) { return u.g == g; }))
-            continue;
-        Use u;
-        u.g = g;
-        u.set = move_word(o.layer, u.k);
-        u.level = std::clamp(o.level, 0, 1);
-        if (u.set >= 0) {
-            WordSet::Raster& r = words_[(size_t)u.set].r[u.k];
-            const MipLayer* ml = word_view(r);
-            if (gl_pan_geom(u.level ? ml->l1 : ml->l0).w > gpu_size(gl::WordA).w)
-                u.cut = word_cut(u.g, words_[(size_t)u.set], u.k, u.level);
-            u.img = word_img(words_[(size_t)u.set], u.k, u.level, u.cut);
-        }
-        use[n++] = u;
-    }
-    bool taken[2] = {};
-    auto stamp = [&](int role) { return gpu_mv_[role - gl::MvB0].painted ? gpu_mv_[role - gl::MvB0].stamp : 0u; };
-    for (int i = 0; i < n; i++)
-        for (int r : {gl::WordA, gl::WordB})
-            if (use[i].img && !use[i].role && !taken[r - gl::WordA] && stamp(r) == use[i].img) {
-                use[i].role = r;
-                taken[r - gl::WordA] = true;
-            }
-    auto bind = [&](int role, const Use& u) {
-        GpuLayer& l = gpu_mv_[role - gl::MvB0];
-        const MipLayer* ml = word_view(words_[(size_t)u.set].r[u.k]);
-        l.v = u.level ? ml->l1 : ml->l0;
-        l.v.blocks = nullptr;
-        if (!u.cut.empty())
-            l.v.r = l.v.r.intersect(u.level ? Rect{u.cut.x0 >> 1, l.v.r.y0, (u.cut.x1 + 1) >> 1, l.v.r.y1}
-                                            : Rect{u.cut.x0, l.v.r.y0, u.cut.x1, l.v.r.y1});
-        l.opaque = false;
-        l.sprite = nullptr;
-        l.avail = 1 << 30;
-        l.t = gl_pan_geom(l.v);
-        int& widest = u.cut.empty() ? word_whole_w_ : word_cut_w_;
-        widest = std::max(widest, l.t.w);
-        if (!u.cut.empty())
-            log_info("funeos: gl word cut %s: level %d, %d of %d px, slot %d\n", words_[(size_t)u.set].text.c_str(),
-                     u.level, l.t.w, gl_pan_geom(u.level ? ml->l1 : ml->l0).w, gpu_size(role).w);
-        l.at = l.v.r;
-        l.stamp = u.img;
-        backend_.fit(l, role);
-    };
-    for (int i = 0; i < n; i++) {
-        Use& u = use[i];
-        if (!u.img || u.role)
-            continue;
-        for (int r : {gl::WordA, gl::WordB})
-            if (!u.role && !taken[r - gl::WordA]) {
-                u.role = r;
-                taken[r - gl::WordA] = true;
-            }
-        if (u.role)
-            bind(u.role, u);
-    }
-    word_next_held_ = false;
-    for (int i = 0; i < n; i++) {
-        Use nx = use[i];
-        if (!use[i].role || !word_next(nx.g, words_[(size_t)nx.set], nx.k, nx.level))
-            continue;
-        WordSet::Raster& r = words_[(size_t)nx.set].r[nx.k];
-        const MipLayer* ml = word_view(r);
-        nx.cut = gl_pan_geom(nx.level ? ml->l1 : ml->l0).w > gpu_size(gl::WordA).w
-                     ? word_cut(nx.g, words_[(size_t)nx.set], nx.k, nx.level)
-                     : Rect{};
-        nx.img = word_img(words_[(size_t)nx.set], nx.k, nx.level, nx.cut);
-        int warm = 0;
-        for (int r2 : {gl::WordA, gl::WordB}) {
-            if (stamp(r2) == nx.img) {
-                warm = 0;
-                taken[r2 - gl::WordA] = true;
-                word_next_held_ = true;
-                break;
-            }
-            if (!warm && !taken[r2 - gl::WordA])
-                warm = r2;
-        }
-        if (warm) {
-            taken[warm - gl::WordA] = true;
-            word_next_held_ = true;
-            bind(warm, nx);
-        }
-    }
-    std::fill(std::begin(word_role_), std::end(word_role_), 0);
-    for (int i = 0; i < n; i++)
-        word_role_[use[i].g] = use[i].role;
-}
-
-bool App::gpu_word_put(Presenter&, int set, int k, uint32_t keep, int64_t& budget)
-{
-    WordSet::Raster& r = words_[(size_t)set].r[k];
-    uint32_t img = word_img(words_[(size_t)set], k, 0);
-    int role = 0;
-    for (int c : {gl::WordA, gl::WordB})
-        if (gpu_mv_[c - gl::MvB0].painted && gpu_mv_[c - gl::MvB0].stamp == img)
-            role = c;
-    if (!role)
-        for (int c : {gl::WordA, gl::WordB})
-            if (!role && (!gpu_mv_[c - gl::MvB0].painted || gpu_mv_[c - gl::MvB0].stamp != keep))
-                role = c;
-    if (!role)
-        return false;
-    GpuLayer& l = gpu_mv_[role - gl::MvB0];
-    if (!l.painted || l.stamp != img) {
-        if (gl_pan_geom(word_view(r)->l0).w > gpu_size(role).w)
-            return false;
-        l.v = word_view(r)->l0;
-        l.v.blocks = nullptr;
-        l.opaque = false;
-        l.sprite = nullptr;
-        l.avail = 1 << 30;
-        l.t = gl_pan_geom(l.v);
-        l.at = l.v.r;
-        l.stamp = img;
-        backend_.fit(l, role);
-    }
-    return l.rows >= l.t.h || backend_.upload(role, l, budget);
-}
-
-void App::word_unbind(const WordSet& w)
-{
-    for (GpuLayer& l : gpu_mv_)
-        for (const WordSet::Raster& r : w.r)
-            for (const MipView* v : {&r.layer.l0, &r.layer.l1})
-                if ((v->v || v->m) && l.v.v == v->v && l.v.m == v->m) {
-                    l.painted = false;
-                    l.v = MipView{};
-                }
-}
-
-void App::gpu_rest_words(Presenter& p, int64_t& budget)
-{
-    int want[2] = {-1, -1}, n = 0;
     for (size_t i = 0; i < words_.size() && n < 2; i++)
         if (words_[i].ready && row_warm_seq_ && words_[i].move == row_warm_seq_ && press_from_ != PressFrom::None)
             want[n++] = (int)i;
-    int best = -1;
-    for (size_t i = 0; i < words_.size(); i++)
-        if (words_[i].ready && words_[i].resident && (int)i != want[0] &&
-            (best < 0 || words_[i].seen > words_[(size_t)best].seen))
-            best = (int)i;
-    if (n < 2 && best >= 0)
-        want[n++] = best;
-    for (int i = 0; i < n && budget > 0; i++) {
-        int o = want[1 - i];
-        uint32_t keep = o >= 0 ? word_img(words_[(size_t)o], 0, 0) : 0;
-        gpu_word_put(p, want[i], 0, keep, budget);
+    return n;
+}
+
+void App::move_words_warm(const Frame& f)
+{
+    word_warm(WarmBy::MovePrep, fd::Warm::Press, prep_words_, nullptr, 0);
+    uint16_t ids[16];
+    int n = 0;
+    auto add = [&](uint16_t id) {
+        if (id && n < (int)std::size(ids) && std::find(ids, ids + n, id) == ids + n)
+            ids[n++] = id;
+    };
+    for (int i = 0; i < f.n; i++)
+        if (f.ops[i].kind == OpKind::Quad && layer_in(LayerBlock::Word, f.ops[i].layer))
+            add(f.ops[i].layer);
+    int drawn = n;
+    for (int i = 0; i < f.n; i++) {
+        const Op& o = f.ops[i];
+        int g = o.id == kMoveWord ? 0 : o.id == kMoveZoom ? 1 : o.id == kMoveLeaveWord ? 2 : -1;
+        int set = -1, k = 0, level = 0;
+        if (g >= 0 && o.kind == OpKind::Quad && word_of(o.layer, set, k, level) &&
+            word_next(g, words_[(size_t)set], k, level))
+            add(word_fits(set, k, level));
     }
+    int row = mv_.row_text.empty() ? -1 : word_find(mv_.row_text, mv_.row_st, WordPath{});
+    if (row >= 0 && words_[(size_t)row].ready &&
+        (mv_.shown < mv_.morph_end || mv_.arrive_kind == MorphSide::Kind::Row))
+        add(word_fits(row, 0, 0));
+    word_warm(WarmBy::MoveWords, fd::Warm::Move, move_words_, ids + drawn, n - drawn);
+    if (!log_info_on())
+        return;
+    int sets[16], ns = 0, slots = 0;
+    for (int i = 0; i < n; i++) {
+        int set = -1, k = 0, level = 0;
+        if (word_of(ids[i], set, k, level) && std::find(sets, sets + ns, set) == sets + ns)
+            sets[ns++] = set;
+    }
+    for (const WordSet& w : words_)
+        for (const WordSet::Raster& r : w.r)
+            slots += r.slot >= 0;
+    word_ids_most_ = std::max(word_ids_most_, n);
+    word_sets_most_ = std::max(word_sets_most_, ns);
+    word_slots_most_ = std::max(word_slots_most_, slots);
 }
 
 bool App::move_source(const Op& o, GlSrc& s) const
@@ -37658,7 +37423,7 @@ void App::rest_sync(Presenter& p)
     p.gpu_resync();
 }
 
-void App::twin_step(Presenter& p)
+void App::twin_step()
 {
     if (!twin_ready())
         return;
@@ -37761,8 +37526,18 @@ void App::twin_step(Presenter& p)
     if (owing && twin_debt_tries_ >= kTwinDebtTries)
         owing = false;
     bool done = !twin_owed_bands_ && !twin_glyph_bands_ && l.rows >= l.t.h && leave_owed_.empty() && !owing;
-    if (done && budget > 0)
-        gpu_rest_words(p, budget);
+    if (done && budget > 0) {
+        int want[2] = {-1, -1}, n = word_prep_sets(want), best = -1, m = 0;
+        for (size_t i = 0; i < words_.size(); i++)
+            if (words_[i].ready && words_[i].resident && (int)i != want[0] &&
+                (best < 0 || words_[i].seen > words_[(size_t)best].seen))
+                best = (int)i;
+        uint16_t ids[2];
+        for (int level = 0; level < 2 && n < 2 && best >= 0; level++)
+            if (uint16_t wid = word_fits(best, 0, level))
+                ids[m++] = wid;
+        word_warm(WarmBy::WordRest, fd::Warm::Rest, rest_words_, ids, m);
+    }
     twin_rest_done_ = done;
 }
 
@@ -37817,6 +37592,8 @@ void App::gpu_move_prep(PageId target, int item, int64_t now)
     uint16_t keys[2] = {gl::MvB1, gl::Np};
     int n = gprep_on_ ? 1 : 0;
     backend_.warm(fd::Warm::Press, target == PageId::Np ? keys + 1 : keys, n);
+    if (!gprep_on_)
+        word_warm(WarmBy::MovePrep, fd::Warm::Press, prep_words_, nullptr, 0);
     if (gprep_on_ && target == PageId::Np && phase_ == Phase::Page)
         np_ahead_ = true;
     twin_bands_.clear();
@@ -38008,6 +37785,7 @@ void App::gpu_move_cancel(int64_t now)
     (void)now;
     gprep_on_ = false;
     backend_.warm(fd::Warm::Press, nullptr, 0);
+    word_warm(WarmBy::MovePrep, fd::Warm::Press, prep_words_, nullptr, 0);
     twin_bands_.clear();
     twin_next_ = twin_need_ = 0;
     twin_free_bands_ = 0;
@@ -38054,8 +37832,15 @@ void App::gpu_prep_up(Presenter& p, int64_t budget)
         n += chrome_layers(gprep_to_, ls + n, 4);
     if (n && budget > 0)
         backend_.paint_ahead(pivot_src_, ls, n, budget);
-    if (budget > 0)
-        gpu_rest_words(p, budget);
+    int want[2] = {-1, -1}, sets = word_prep_sets(want), m = 0;
+    uint16_t ids[4];
+    for (int i = 0; i < sets; i++)
+        for (int level = 0; level < 2; level++)
+            if (uint16_t wid = word_fits(want[i], 0, level))
+                ids[m++] = wid;
+    word_warm(WarmBy::MovePrep, fd::Warm::Press, prep_words_, ids, m);
+    if (sets == 2)
+        word_warm(WarmBy::WordRest, fd::Warm::Rest, rest_words_, nullptr, 0);
     backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Prep);
 }
 #endif
@@ -38485,7 +38270,7 @@ void App::row_word_warm(PageId id, int row)
     PageId to = id == PageId::Playlists ? PageId::List : id == PageId::Stream ? PageId::Service : PageId::Eq;
     TextStyle hs = header_style(to);
     row_warm_seq_ = move_seq_ + 1;
-    word_want(text, hs, row_warm_seq_, false);
+    word_left(word_want(text, hs, row_warm_seq_, false), to);
     words_tick();
 }
 
@@ -38556,12 +38341,19 @@ void App::words_tick()
 
 void App::word_drop(const WordSet& w)
 {
-    word_unbind(w);
     if (!w.ready)
         for (const WordSet::Raster& r : w.r)
             for (const WordSet::Glyph& g : r.g)
                 if (!g.got)
                     fonts_.drop_direct(g.face, r.px, (int)g.gid);
+}
+
+void App::word_warm(WarmBy by, fd::Warm owner, std::vector<uint16_t>& on, const uint16_t* ids, int n)
+{
+    if (on.size() == (size_t)n && std::equal(on.begin(), on.end(), ids))
+        return;
+    on.assign(ids, ids + n);
+    backend_.warm_layers(by, owner, &move_src_, on.data(), n);
 }
 
 void App::words_free(uint32_t move)
@@ -38671,7 +38463,7 @@ TextStyle App::home_zoom_style() const
 int App::word_raster(const WordSet& w, fx s, fx x)
 {
     bool whole = !w.trim || x + (int64_t)w.reach * s >= fx_int(kPortraitW);
-    return (s >= kOne / 4 && whole) || w.r[1].px == w.r[0].px ? 0 : 1;
+    return (s >= kWordRaster0From && whole) || w.r[1].px == w.r[0].px ? 0 : 1;
 }
 
 fx App::word_x(int g, int64_t t, fx s) const
@@ -38707,6 +38499,257 @@ const MipLayer* App::word_view(WordSet::Raster& r)
     else
         r.layer = {mip_cover(r.cov.data(), (size_t)r.w, area, kWhite, &r.b0), mip_view(r.l1)};
     return &r.layer;
+}
+
+uint32_t App::word_img(const WordSet& w, int k, int level, Rect cut)
+{
+    const WordSet::Raster& r = w.r[k];
+    uint64_t s = stamp_mix({w.born, (uint64_t)r.w, (uint64_t)r.h, (uint64_t)k, (uint64_t)level});
+    if (!cut.empty())
+        s = stamp_mix({s, (uint64_t)cut.x0, (uint64_t)cut.x1});
+    return (uint32_t)s | 1u;
+}
+
+int64_t App::word_end(int g) const
+{
+    int64_t end = std::max(move_.end_at(), move_.part_end(g == 0 ? Part::Word : g == 1 ? Part::Zoom : Part::LeaveWord));
+    return g == 1 ? std::max(end, move_.part_end(Part::Word)) : end;
+}
+
+int App::word_poses(int g, int64_t t, fx (&x)[2], fx (&s)[2]) const
+{
+    int n = 0;
+    if (g == 0) {
+        s[n] = move_.at(Part::Word, Prop::S, t);
+        x[n] = word_x(0, t, s[n]);
+        n++;
+    } else if (g == 1) {
+        if (move_.at(Part::Zoom, Prop::A, t) > 0 && move_.at(Part::Header, Prop::A, t) <= 0) {
+            s[n] = move_.at(Part::Zoom, Prop::S, t);
+            x[n] = word_x(1, t, s[n]);
+            n++;
+        }
+        fx s0 = 0, s1 = 0;
+        if (!mv_.morph && !mv_.word.empty() && move_.at(Part::Face, Prop::A, t) > 0 &&
+            move_.has(Part::Word, Prop::S) && move_.span(Part::Word, Prop::S, s0, s1)) {
+            fx item_s = move_.kind() == MoveKind::T2 ? s0 : s1;
+            if (item_s > 0) {
+                x[n] = move_.at(Part::Word, Prop::X, t);
+                s[n++] = fx_div(move_.at(Part::Word, Prop::S, t), item_s);
+            }
+        }
+    } else if (g == 2 && move_.at(Part::LeaveWord, Prop::A, t) > 0) {
+        s[n] = move_.at(Part::LeaveWord, Prop::S, t);
+        x[n] = word_x(2, t, s[n]);
+        n++;
+    }
+    return n;
+}
+
+bool App::word_next(int g, const WordSet& w, int& k, int& level) const
+{
+    if (g < 0 || g > 2)
+        return false;
+    int64_t end = word_end(g);
+    for (int64_t t = mv_.shown + 2; t <= end; t += 2) {
+        fx x[2], s[2];
+        for (int i = 0, n = word_poses(g, t, x, s); i < n; i++) {
+            int nk = word_raster(w, s[i], x[i]);
+            fx rs = nk ? fx_div(fx_mul(s[i], fx_int(w.r[0].px)), fx_int(std::max(1, w.r[1].px))) : s[i];
+            int nl = rs <= kOne / 2 ? 1 : 0;
+            if (nk != k || nl != level) {
+                k = nk;
+                level = nl;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+Rect App::word_cut(int g, const WordSet& w, int k, int level) const
+{
+    if (k != 0)
+        return {};
+    const WordSet::Raster& r = w.r[0];
+    double lo = 1e9, hi = -1e9;
+    auto take = [&](fx x, fx s) {
+        double sd = (double)s / kOne, xd = (double)x / kOne;
+        if (word_raster(w, s, x) != 0 || (level ? sd > kWordLevel1To : sd < kWordLevel0From))
+            return;
+        lo = std::min(lo, r.pen - (xd + kWordCutMargin) / sd);
+        hi = std::max(hi, r.pen + (kPortraitW + kWordCutMargin - xd) / sd);
+    };
+    if (g <= 2) {
+        int64_t end = word_end(g);
+        for (int64_t t = move_.t0();; t = std::min(t + 2, end)) {
+            fx x[2], s[2];
+            for (int i = 0, n = word_poses(g, t, x, s); i < n; i++)
+                take(x[i], s[i]);
+            if (t >= end)
+                break;
+        }
+    } else if (g == 5) {
+        take(mv_.row_x, kOne);
+    } else {
+        const MoveCtx::Fade& fd = mv_.fade[g - 3];
+        take(fd.x, fd.s);
+    }
+    if (lo > hi)
+        return {};
+    Rect cut{std::max(0, (int)std::floor(lo) - 2), 0, std::min(r.w, (int)std::ceil(hi) + 2), r.h};
+    return cut.x0 < cut.x1 ? cut : Rect{};
+}
+
+Rect App::word_rest_cut(const WordSet& w, int k, int level)
+{
+    if (k != 0)
+        return {};
+    const WordSet::Raster& r = w.r[0];
+    double from = level ? (double)kWordRaster0From / kOne : kWordLevel0From;
+    double hi = r.pen + (kPortraitW + kWordCutMargin - std::min(0.0, (double)w.left / kOne)) / from;
+    Rect cut{0, 0, std::min(r.w, (int)std::ceil(hi) + 2), r.h};
+    return cut.x0 < cut.x1 ? cut : Rect{};
+}
+
+void App::word_left(int set, PageId to)
+{
+    if (set < 0)
+        return;
+    fx x = 0, y = 0;
+    header_rest(to, x, y);
+    WordSet& w = words_[(size_t)set];
+    if (x < w.left) {
+        w.left = x;
+        for (WordSet::Raster& r : w.r)
+            r.cut_rest = false;
+    }
+}
+
+Rect App::word_slot(int level)
+{
+    Scope scope(Fit::Std, "move");
+    return Rect{0, 0, slot_unit(1680), slot_unit(level ? 289 : 575)};
+}
+
+int App::slot_unit(int l) { return std::max(l, std_px(fx_div(fx_int(l), fx_int(3)))); }
+
+int App::word_set(int g) const
+{
+    const MoveCtx& m = mv_;
+    int set = g == 0   ? word_find(m.word, m.word_st, m.morph ? m.morph_path : WordPath{})
+              : g == 1 ? word_find(m.zoom, m.zoom_st, m.zoom_path)
+              : g == 2 ? word_find(m.leave_word, m.leave_word_st, m.leave_path)
+              : g == 5 ? word_find(m.row_text, m.row_st, WordPath{})
+                       : word_find(m.fade[g - 3].text, m.fade[g - 3].st, m.fade[g - 3].path);
+    return set >= 0 && words_[(size_t)set].ready ? set : -1;
+}
+
+void App::word_cuts(int set, int k)
+{
+    WordSet& w = words_[(size_t)set];
+    WordSet::Raster& r = w.r[k];
+    bool live = move_.live();
+    if (live ? r.cut_run == move_serial() : r.cut_rest)
+        return;
+    if (live)
+        r.cut_run = move_serial();
+    r.cut_rest = !live;
+    Rect slot = word_slot();
+    const MipLayer* ml = word_view(r);
+    int whole[2] = {ml->l0.r.x1 - ml->l0.r.x0 + 2, ml->l1.r.x1 - ml->l1.r.x0 + 2};
+    for (int lv = 0; lv < 2; lv++) {
+        Rect c;
+        if (whole[lv] > slot.x1 && !live)
+            c = word_rest_cut(w, k, lv);
+        else if (whole[lv] > slot.x1)
+            for (int g = 0; g < 6; g++)
+                if (word_set(g) == set)
+                    c = c.unite(word_cut(g, w, k, lv));
+        Rect& kept = r.cut[lv];
+        if (!live || c.empty() || kept.empty() || kept.x0 > c.x0 || kept.x1 < c.x1)
+            kept = c;
+    }
+    const MipLayer* cl = word_cut_view(r);
+    for (int lv = 0; lv < 2; lv++) {
+        const Rect& v = lv ? cl->l1.r : cl->l0.r;
+        if (!live && v.x1 - v.x0 + 2 > slot.x1)
+            r.cut[lv] = Rect{};
+        else if (!r.cut[lv].empty())
+            log_info("funeos: word cut %s: level %d, %d of %d px, slot %d%s\n", w.text.c_str(), lv, v.x1 - v.x0 + 2,
+                     whole[lv], slot.x1, live ? "" : ", at rest");
+    }
+}
+
+uint16_t App::word_id(int set, int k, int level, bool draw)
+{
+    WordSet::Raster& r = words_[(size_t)set].r[k];
+    word_cuts(set, k);
+    r.named = frame_seq_;
+    if (draw)
+        r.drawn = frame_seq_;
+    if (r.slot < 0) {
+        auto warm = [&](int slot) {
+            for (const std::vector<uint16_t>* on : {&prep_words_, &rest_words_, &move_words_})
+                for (uint16_t id : *on)
+                    if ((id - kWord0) / 2 == slot)
+                        return true;
+            return false;
+        };
+        bool used[kWordSlots] = {};
+        WordSet::Raster* old = nullptr;
+        int rank = 0;
+        for (WordSet& o : words_)
+            for (WordSet::Raster& q : o.r) {
+                if (q.slot < 0)
+                    continue;
+                used[q.slot] = true;
+                if (q.drawn && q.drawn == frame_seq_)
+                    continue;
+                int qr = q.drawn && q.drawn + 1 == frame_seq_ ? 2 : warm(q.slot) ? 1 : 0;
+                if (!old || qr < rank ||
+                    (qr == rank && (q.drawn < old->drawn || (q.drawn == old->drawn && q.named < old->named)))) {
+                    old = &q;
+                    rank = qr;
+                }
+            }
+        int at = -1;
+        for (int s = 0; s < kWordSlots; s++)
+            if (!used[s] && (at < 0 || word_slot_drawn_[s] < word_slot_drawn_[at]))
+                at = s;
+        r.slot = at >= 0 ? at : std::exchange(old->slot, -1);
+    }
+    if (draw)
+        word_slot_drawn_[r.slot] = frame_seq_;
+    return (uint16_t)(kWord0 + 2 * r.slot + level);
+}
+
+bool App::word_of(uint16_t id, int& set, int& k, int& level) const
+{
+    if (!layer_in(LayerBlock::Word, id))
+        return false;
+    int slot = (id - kWord0) / 2;
+    level = (id - kWord0) % 2;
+    for (size_t i = 0; i < words_.size(); i++)
+        for (k = 0; k < 2; k++)
+            if (words_[i].r[k].slot == slot) {
+                set = (int)i;
+                return words_[i].ready;
+            }
+    return false;
+}
+
+const MipLayer* App::word_cut_view(WordSet::Raster& r)
+{
+    r.cut_layer = *word_view(r);
+    for (int lv = 0; lv < 2; lv++) {
+        const Rect& c = r.cut[lv];
+        MipView& v = lv ? r.cut_layer.l1 : r.cut_layer.l0;
+        if (!c.empty())
+            v.r = v.r.intersect(lv ? Rect{c.x0 >> 1, v.r.y0, (c.x1 + 1) >> 1, v.r.y1}
+                                   : Rect{c.x0, v.r.y0, c.x1, v.r.y1});
+    }
+    return &r.cut_layer;
 }
 
 uint32_t& App::buf_gen(LayerBuf& b)
@@ -39420,11 +39463,11 @@ void App::move_prepare(int item, int row, int64_t now)
 #endif
     if (leave)
         prep_band_ = 0;
-    press_words(id, text, hs, lift);
+    press_words(id, to, text, hs, lift);
     gpu_move_prep(to, key, now);
 }
 
-void App::press_words(PageId from, const std::string& text, const TextStyle& st, bool lift)
+void App::press_words(PageId from, PageId to, const std::string& text, const TextStyle& st, bool lift)
 {
     if (!forms_.word_morph)
         return;
@@ -39437,7 +39480,7 @@ void App::press_words(PageId from, const std::string& text, const TextStyle& st,
         header_rest(from, pen, base);
         word_want(hw, header_style(from), row_warm_seq_, false, WordPath{pen, kOne, pen, kOne, true});
     }
-    word_want(text, st, row_warm_seq_, false);
+    word_left(word_want(text, st, row_warm_seq_, false), to);
     words_tick();
 }
 
@@ -39469,7 +39512,7 @@ void App::sheet_prepare(int item, int64_t now)
             sheet_open(to, idx, now);
             press_arm(to, (int)idx, true);
         }
-    press_words(top(), text, header_style(to), false);
+    press_words(top(), to, text, header_style(to), false);
     gpu_move_prep(to, (int)idx, now);
 }
 
@@ -40603,6 +40646,8 @@ void App::move_start(MoveKind k, int64_t now)
 #endif
     if (move_.live())
         move_stop();
+    if (!np_move(k))
+        word_warm(WarmBy::WordRest, fd::Warm::Rest, rest_words_, nullptr, 0);
     if (mv_.to_home && !np_move(k)) {
         prof::Scope pk(prof::MovePeek);
         move_peek(now);
@@ -41468,11 +41513,17 @@ void App::move_stop()
         return;
     if (mv_.head_kept || mv_.head_full)
         log_info("funeos: move head %u kept %u full %u\n", mv_.seq, mv_.head_kept, mv_.head_full);
+    if (word_ids_most_)
+        log_info("funeos: move words %s: ids %d sets %d slots %d of %d\n", kMoveKinds[(int)move_.kind()],
+                 word_ids_most_, word_sets_most_, word_slots_most_, kWordSlots);
+    word_ids_most_ = word_sets_most_ = word_slots_most_ = 0;
     if (leave_read_at_ >= 0)
         leave_read("stop", now_);
     words_free(mv_.seq);
     move_.stop();
     backend_.warm_layers(WarmBy::PageArrive, fd::Warm::Ahead, &rest_src_, nullptr, 0);
+    word_warm(WarmBy::MovePrep, fd::Warm::Press, prep_words_, nullptr, 0);
+    word_warm(WarmBy::MoveWords, fd::Warm::Move, move_words_, nullptr, 0);
     hide_row_word(mv_.hide_page, -1);
     if (retargeting_)
         return;
@@ -41729,33 +41780,49 @@ void App::move_ops(Frame& f, int64_t at)
     mv_.word_drawn = mv_.start_drawn = mv_.leave_sprite = mv_.arrive_sprite = mv_.headrow_drawn = false;
     fx hext = fx_int(std_px(tok::pivotTop) - std_px(tok::page_headerBaseline));
     Sample word_sample = mode_on(tok::motion_wordSample, "linear") ? Sample::Linear : Sample::Nearest;
-    auto sprite = [&](uint16_t op, uint16_t base, const std::string& text, const TextStyle& st, fx s, fx x, fx y,
-                      int a, const WordPath& path, int bottom) {
+    enum class Site : int { Morph, Fade0, Fade1, Faced, Word, Leave, Zoom, ArriveRow, LeaveRow, Count };
+    constexpr int kSites = (int)Site::Count;
+    constexpr uint16_t kSiteOps[] = {kMoveWord,
+                                     kMoveFade,
+                                     (uint16_t)(kMoveFade + 1),
+                                     kMoveZoom,
+                                     kMoveWord,
+                                     kMoveLeaveWord,
+                                     kMoveZoom,
+                                     (uint16_t)(kMoveArriveParts + 1 + Chrome::kMaxLabels),
+                                     (uint16_t)(kMoveLeaveParts + 1 + Chrome::kMaxLabels)};
+    static_assert((int)std::size(kSiteOps) == kSites, "every word sprite site has one op id");
+    static_assert(kWordSlots > kSites, "a frame draws one word raster per site, so a slot no site holds is left");
+    auto sprite = [&](Site site, bool row, const std::string& text, const TextStyle& st, fx s, fx x, fx y, int a,
+                      const WordPath& path, int bottom) {
         int set = word_find(text, st, path), k = 0;
         const MipLayer* l = word_layer(set, s, x, k);
         if (!l)
             return false;
         const WordSet::Raster& r = words_[(size_t)set].r[k];
         fx rs = k ? fx_div(fx_mul(s, fx_int(words_[(size_t)set].r[0].px)), fx_int(r.px)) : s;
-        Op* o = f.add(OpKind::Quad, op);
-        if (!o)
-            return false;
         Projection pr;
         pr.scale = std::max(rs, (fx)1);
         pr.x = x - fx_mul(fx_int(r.pen), pr.scale);
         pr.y = y - fx_mul(fx_int(r.base), pr.scale);
-        o->layer = (uint16_t)(base + k);
-        o->src = Rect{0, 0, r.w, r.h};
+        Rect src{0, 0, r.w, r.h};
+        int level = mip_pick(src, pr, kMipSwitch);
+        Op* o = f.add(OpKind::Quad, kSiteOps[(int)site]);
+        if (!o)
+            return false;
+        o->layer = word_id(set, k, level, true);
+        o->version = word_img(words_[(size_t)set], k, level, r.cut[level]);
+        o->src = src;
         o->xf = Xform::of(pr);
         o->a = a;
-        fx right = fx_int(base == kMvRowWord ? m.row_right : kPortraitW);
+        fx right = fx_int(row ? m.row_right : kPortraitW);
         if (path.on && path.r0 < fx_int(kPortraitW))
             right = std::min(right, x + fx_mul(fx_div(path.r0 - path.x0, path.s0), s));
         if (path.on && path.r1 < fx_int(kPortraitW))
             right = std::min(right, x + fx_mul(fx_div(path.r1 - path.x1, path.s1), s));
         o->clip = Rect{0, 0, std::clamp(fx_round(right), 0, kPortraitW), std::clamp(bottom, 0, kPortraitH)};
         o->sample = word_sample;
-        o->level = mip_pick(o->src, pr, kMipSwitch);
+        o->level = level;
         return true;
     };
     auto progress = [&](Prop q, fx now_v) {
@@ -41777,7 +41844,7 @@ void App::move_ops(Frame& f, int64_t at)
             bottom = std::min(bottom, ink + fx_round(v.at(Part::Pivots, Prop::Y, at)));
         }
         int wa = alpha256(fx_mul(m.word_look, v.at(Part::Word, Prop::A, at)));
-        mv_.arrive_sprite = wa > 0 && sprite(kMoveWord, kMvWord, m.word, m.word_st, s, x, y, wa, m.morph_path, bottom);
+        mv_.arrive_sprite = wa > 0 && sprite(Site::Morph, false, m.word, m.word_st, s, x, y, wa, m.morph_path, bottom);
     }
     for (int i = 0; i < 2; i++) {
         const MoveCtx::Fade& fd = m.fade[i];
@@ -41787,7 +41854,7 @@ void App::move_ops(Frame& f, int64_t at)
         int e = (int)std::clamp<int64_t>(at - m.fade_at, 0, span);
         int a = alpha256(fx_mul(fd.a, kOne - fx_div(fx_int(e), fx_int(span))));
         if (a > 0)
-            sprite((uint16_t)(kMoveFade + i), (uint16_t)(kMvFade + 2 * i), fd.text, fd.st, fd.s, fd.x, fd.y, a, fd.path,
+            sprite(i ? Site::Fade1 : Site::Fade0, false, fd.text, fd.st, fd.s, fd.x, fd.y, a, fd.path,
                    fx_round(fd.y + fx_mul(hext, fd.s)));
     }
     if (!m.morph && !m.word.empty() && v.at(Part::Word, Prop::A, at) > 0) {
@@ -41808,11 +41875,11 @@ void App::move_ops(Frame& f, int64_t at)
         bool spans = face > 0 && v.span(Part::Word, Prop::S, s0, s1);
         fx item_s = mk == MoveKind::T2 ? s0 : s1;
         bool faced = spans && item_s > 0 &&
-                     sprite(kMoveZoom, kMvZoom, m.zoom, m.zoom_st, fx_div(s, item_s), wx, y, alpha256(fa), WordPath{},
+                     sprite(Site::Faced, false, m.zoom, m.zoom_st, fx_div(s, item_s), wx, y, alpha256(fa), WordPath{},
                             bottom);
         fx wl = !faced ? wa : face >= kOne ? 0 : fx_div(fx_mul(wa, kOne - face), kOne - fa);
         bool drew = morph && (!faced || wl > 0) &&
-                    sprite(kMoveWord, kMvWord, m.word, m.word_st, s, wx, y, alpha256(wl), WordPath{}, bottom);
+                    sprite(Site::Word, false, m.word, m.word_st, s, wx, y, alpha256(wl), WordPath{}, bottom);
         if (faced || drew)
             mv_.word_drawn = true;
         else
@@ -41826,13 +41893,13 @@ void App::move_ops(Frame& f, int64_t at)
         fx y = py + fx_mul(m.leave_base - py, s) + v.at(Part::LeaveWord, Prop::Y, at);
         int a = alpha256(fx_mul(m.leave_lit ? tok::alpha_full : header_alpha(m.from), v.at(Part::LeaveWord, Prop::A, at)));
         mv_.leave_sprite =
-            sprite(kMoveLeaveWord, kMvLeaveWord, m.leave_word, m.leave_word_st, s, x, y, a, m.leave_path,
+            sprite(Site::Leave, false, m.leave_word, m.leave_word_st, s, x, y, a, m.leave_path,
                    fx_round(y + fx_mul(hext, s)));
     }
     if (!m.zoom.empty() && v.at(Part::Zoom, Prop::A, at) > 0 && v.at(Part::Header, Prop::A, at) <= 0) {
         fx s = v.at(Part::Zoom, Prop::S, at), py = v.at(Part::Zoom, Prop::PY, at);
         fx y = py + fx_mul(m.zoom_base - py, s);
-        sprite(kMoveZoom, kMvZoom, m.zoom, m.zoom_st, s, word_x(1, at, s), y,
+        sprite(Site::Zoom, false, m.zoom, m.zoom_st, s, word_x(1, at, s), y,
                alpha256(fx_mul(header_alpha(m.to), v.at(Part::Zoom, Prop::A, at))), m.zoom_path,
                fx_round(y + fx_mul(hext, s)));
     }
@@ -41840,8 +41907,8 @@ void App::move_ops(Frame& f, int64_t at)
         int n0 = f.n, row_a = 0;
         move_chrome_ops(f, leave, row_a);
         if (row_a > 0)
-            sprite((uint16_t)((leave ? kMoveLeaveParts : kMoveArriveParts) + 1 + Chrome::kMaxLabels), kMvRowWord,
-                   m.row_text, m.row_st, kOne, m.row_x, fx_int(fx_round(m.row_y)), row_a, WordPath{}, kPortraitH);
+            sprite(leave ? Site::LeaveRow : Site::ArriveRow, true, m.row_text, m.row_st, kOne, m.row_x,
+                   fx_int(fx_round(m.row_y)), row_a, WordPath{}, kPortraitH);
         std::rotate(f.ops + pos, f.ops + n0, f.ops + f.n);
         return f.n - n0;
     };

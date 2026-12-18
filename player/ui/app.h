@@ -288,6 +288,7 @@ enum class LayerBlock : uint8_t {
     Read,
     Nav,
     Lift,
+    Word,
     Count
 };
 
@@ -296,7 +297,8 @@ inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},
                                                             {80, 16},  {96, 16},  {112, 16}, {298, 15},
                                                             {382, 42}, {180, 8},  {188, 3},  {347, 2},
                                                             {274, 11}, {285, 8},  {293, 4},  {349, 12},
-                                                            {kReadPage0, kReadPages}, {364, 1}, {424, 6}};
+                                                            {kReadPage0, kReadPages}, {364, 1}, {424, 6},
+                                                            {313, 20}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 
@@ -367,6 +369,8 @@ template <class P, class = void> inline constexpr bool kRestSynced = false;
 template <class P> inline constexpr bool kRestSynced<P, std::void_t<decltype(P::kRestSync)>> = P::kRestSync;
 static_assert(layer_ids(LayerBlock::Nav).first == kNavBand && layer_ids(LayerBlock::Nav).count == 1,
               "the nav band layer is the Nav block");
+static_assert(layer_ids(LayerBlock::Word).first == kWord0 && layer_ids(LayerBlock::Word).count == kWordIds,
+              "the move word layers are the Word block");
 static_assert(layer_in(LayerBlock::Sys, kSysHead) && layer_in(LayerBlock::Sys, kSysLogo + 1) &&
                   layer_in(LayerBlock::Sys, kSysGround),
               "the system screen layers sit in the Sys block");
@@ -1775,6 +1779,9 @@ public:
         subs_warm_on_ = false;
         home_warm_.clear();
         read_warm_.clear();
+        prep_words_.clear();
+        rest_words_.clear();
+        move_words_.clear();
         hud_atlas_say();
     }
     void shot_fold(bool on) { fold_on_ = on; }
@@ -1835,8 +1842,6 @@ public:
         snapshot_state(now);
         render_snapshot(dst, now, false, false, false);
     }
-    int shot_word_cut_w() const { return word_cut_w_; }
-    int shot_word_whole_w() const { return word_whole_w_; }
     void shot_land_capture(Buffer* b) { shot_land_ = b; }
     void shot_move_cpu(const Surface& dst);
     void shot_gpu_first_tick(int64_t bytes) { gpu_first_tick_ = bytes; }
@@ -1878,7 +1883,6 @@ public:
     uint32_t shot_twin_glyph_lost() const { return twin_glyph_lost_; }
     int shot_hub_thumb_px() const;
     int shot_thumb_key() const { return stack_.empty() ? -1 : thumb_key(top()); }
-    int shot_word_views();
     uint32_t shot_twin_ver() const { return leave_ver_; }
     uint16_t shot_pivot_in();
     bool shot_pane_a_held() const;
@@ -1929,7 +1933,7 @@ public:
     uint32_t shot_twin_owed() const { return twin_owed_bands_; }
     bool shot_twin_lag() const { return twin_lag(); }
     bool shot_twin_ready() const { return twin_ready(); }
-    void shot_twin_step(Presenter& p) { twin_step(p); }
+    void shot_twin_step() { twin_step(); }
     int shot_pivot_views();
     Chrome* shot_chrome(PageId id);
     bool shot_pivot_cpu(const Frame& f, Canvas& c);
@@ -3400,7 +3404,7 @@ private:
     void sheet_prepare(int item, int64_t now);
     void pull_prepare(int item, int64_t now);
     void np_prepare(int64_t now);
-    void press_words(PageId from, const std::string& text, const TextStyle& st, bool lift);
+    void press_words(PageId from, PageId to, const std::string& text, const TextStyle& st, bool lift);
     bool item_page(int item, PageId& id) const;
     void item_open(PageId id, int64_t now);
     bool sheet_push(int item, PageId& to, uint32_t& idx) const;
@@ -4116,10 +4120,11 @@ private:
     bool np_page_focus_due() const;
     bool np_page_due() const;
     void np_page_step(Presenter& p);
-    void move_chrome_ahead(Presenter& p, int64_t& budget);
+    void move_chrome_ahead(int64_t& budget);
     int move_chrome_layers(bool leave, uint16_t* ls, int cap);
-    int move_word(uint16_t id, int& k) const;
-    void gpu_words(const Frame& f);
+    uint16_t word_fits(int set, int k, int level);
+    int word_prep_sets(int (&want)[2]) const;
+    void move_words_warm(const Frame& f);
     void gpu_bind_twin(GpuLayer& l);
     void gpu_bind_arrive(GpuLayer& l, bool opaque);
     void twin_before(PageId id, Rect band, bool whole);
@@ -4131,7 +4136,7 @@ private:
     bool twin_lag() const;
     bool twin_owing() const;
     bool twin_scan_wait(PageId id) const;
-    void twin_step(Presenter& p);
+    void twin_step();
     void twin_press(PageId id, int row);
     void twin_keep();
     void twin_unpress(PageId id, int64_t now);
@@ -4145,7 +4150,6 @@ private:
     void np_band_drop();
     void gpu_prep_up(Presenter& p, int64_t budget);
     bool gpu_press_owed() const;
-    void gpu_rest_words(Presenter& p, int64_t& budget);
     uint32_t twin_stamp() const { return leave_ver_ << 4 | 6u << 1; }
     uint32_t arrive_stamp(bool opaque) const { return content_ver_ << 4 | 1u << 1 | (opaque ? 1u : 0u); }
     GpuSlotSize gpu_size(int key) const { return backend_.shape(key); }
@@ -5359,6 +5363,12 @@ private:
             MipBlocks b0;
             Layer color{0, 0};
             MipLayer layer;
+            int slot = -1;
+            Rect cut[2];
+            uint32_t cut_run = 0;
+            bool cut_rest = false;
+            uint64_t named = 0, drawn = 0;
+            MipLayer cut_layer;
         };
         struct Job {
             Raster r[2];
@@ -5369,25 +5379,35 @@ private:
         uint32_t move = 0;
         bool resident = false, rest = false, ready = false, hold = false, trim = false;
         int reach = 0;
+        fx left = 0;
         uint64_t seen = 0, born = 0;
         WordPath path;
         Raster r[2];
         std::shared_ptr<Job> job;
     };
     static_assert(std::is_nothrow_move_constructible_v<WordSet>, "words_ growth keeps every set's rasters in place");
+    static constexpr int kWordSlots = kWordIds / 2;
+    static constexpr double kWordCutMargin = 4, kWordLevel0From = 31.0 / 64, kWordLevel1To = 33.0 / 64;
+    static constexpr fx kWordRaster0From = kOne / 4;
     static void word_compose(WordSet::Raster* r);
     static int word_raster(const WordSet& w, fx s, fx x);
     fx word_x(int g, int64_t t, fx s) const;
-#ifdef FD_GL
     static uint32_t word_img(const WordSet& w, int k, int level, Rect cut = Rect{});
     Rect word_cut(int g, const WordSet& w, int k, int level) const;
+    static Rect word_rest_cut(const WordSet& w, int k, int level);
+    void word_left(int set, PageId to);
     bool word_next(int g, const WordSet& w, int& k, int& level) const;
-    bool gpu_word_put(Presenter& p, int set, int k, uint32_t keep, int64_t& budget);
-    void word_unbind(const WordSet& w);
-#else
-    void word_unbind(const WordSet&) {}
-#endif
+    int64_t word_end(int g) const;
+    int word_poses(int g, int64_t t, fx (&x)[2], fx (&s)[2]) const;
+    static Rect word_slot(int level = 0);
+    static int slot_unit(int l);
+    int word_set(int g) const;
+    void word_cuts(int set, int k);
+    uint16_t word_id(int set, int k, int level, bool draw = false);
+    bool word_of(uint16_t id, int& set, int& k, int& level) const;
+    const MipLayer* word_cut_view(WordSet::Raster& r);
     void word_drop(const WordSet& w);
+    void word_warm(WarmBy by, fd::Warm owner, std::vector<uint16_t>& on, const uint16_t* ids, int n);
     struct MoveCtx {
         PageId from = PageId::Hub, to = PageId::Hub;
         bool from_home = false, to_home = false;
@@ -5573,6 +5593,9 @@ private:
     std::vector<WordSet> words_;
     uint32_t rest_seq_ = 0, rest_face_gen_ = 0;
     bool rest_fail_ = false;
+    int word_ids_most_ = 0, word_sets_most_ = 0, word_slots_most_ = 0;
+    uint64_t word_slot_drawn_[kWordSlots] = {};
+    std::vector<uint16_t> prep_words_, rest_words_, move_words_;
     bool word_build(WordSet& w, bool now = false);
     const MipLayer* word_layer(int set, fx s, fx x, int& raster);
     const MipLayer* word_view(WordSet::Raster& r);
@@ -5658,7 +5681,6 @@ private:
     uint32_t leave_twin_ground_ = tok::key_layer;
     Buffer* shot_land_ = nullptr;
     int64_t shot_spare_ = -1;
-    int word_cut_w_ = 0, word_whole_w_ = 0;
     uint32_t ring_gen_ = 0, ticks_gen_ = 0, status_gen_ = 0, np_strip_gen_ = 0;
     std::unique_ptr<Frame> np_snap_fr_;
     mutable std::unique_ptr<Frame> np_ops_fr_, np_bare_fr_;
@@ -5737,9 +5759,6 @@ private:
     int twin_wait_frames_ = 0;
     bool twin_keep_on_ = true, twin_drop_one_ = false, twin_debt_hold_ = false;
     int twin_debt_tries_ = 0;
-    int word_role_[6] = {};
-    bool word_next_held_ = false;
-    uint32_t word_run_ = 0;
     uint32_t peek_gen_ = 0;
     int64_t gpu_lead_ = 0;
 #ifndef FD_ALSA

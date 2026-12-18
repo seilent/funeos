@@ -201,6 +201,8 @@ constexpr GpuKeyDef gpu_key_def(int key)
     }
     if (key >= gl::NpBd0 && key <= gl::NpBd5)
         return {kClsScreen, 1, false, GpuKind::Master, (uint16_t)(kNpBd0 + (key - gl::NpBd0)), true};
+    if (key >= gl::Word0 && key <= gl::Word19)
+        return {kClsWord, 1, false, GpuKind::Master, (uint16_t)(kWord0 + (key - gl::Word0))};
     if (key == gl::NpMix)
         return {kClsNpMix, 2, false, GpuKind::Master, kNpMix};
     if (key == gl::NpBdRest)
@@ -234,9 +236,6 @@ constexpr GpuKeyDef gpu_key_def(int key)
         return {kClsNpStrip, 2};
     case gl::Tile:
         return {kClsTile, 2};
-    case gl::WordA:
-    case gl::WordB:
-        return {kClsWord, 2};
     case gl::PivRow:
         return {kClsPivRow, 2};
     case gl::RowTail:
@@ -447,6 +446,9 @@ static_assert(gpu_master_key(kNpBd0 + kNpBds - 1) == gl::NpBd5 && gpu_master_key
                   gl::NpArt2 - gl::NpArt0 + 1 == kNpArts,
               "the master keys name the now playing backdrop and art layers");
 static_assert(gpu_master_key(kMvSubs) == gl::MvSubs, "the subtitle strip's master key names its layer");
+static_assert(gpu_master_key(kWord0) == gl::Word0 && gpu_master_key(kWord0 + kWordIds - 1) == gl::Word19 &&
+                  gl::Word19 - gl::Word0 + 1 == kWordIds,
+              "the move word master keys name the Word block's layers");
 static_assert(kGlFdBase + 2 + kGlFdPerImage * (3 + gpu_pool_bufs() + kGpuProbeBufs) <= (int)board::kGlNofile,
               "the helper's fds for the targets and the pool fit its NOFILE");
 static_assert(3 + kGpuWinLayers + kGpuWinDumps + gpu_pool_bufs() + kGpuProbeBufs + (int)kGlInFlight <=
@@ -499,6 +501,27 @@ constexpr bool gpu_half(int key)
 {
     return gpu_key_def(key).packed || key == gl::NpMix || (board::kGlUpSpans > 0 && key == kGpuNpMixFlatKey);
 }
+
+constexpr bool gpu_stacked(int key) { return key >= gl::Word0 && key <= gl::Word19; }
+
+constexpr int gpu_stack_level(int key) { return (key - gl::Word0) & 1; }
+
+constexpr bool gpu_stacks_pair()
+{
+    for (int k = 1; k <= kGpuKeys; k++) {
+        if (!gpu_stacked(k))
+            continue;
+        int sib = gpu_stack_level(k) ? k - 1 : k + 1;
+        GpuKeyDef d = gpu_key_def(k), s = gpu_key_def(sib);
+        if (!gpu_stacked(sib) || d.packed || d.resident || d.bufs != 1 || s.cls != d.cls ||
+            (d.layer - kWord0) % 2 != gpu_stack_level(k) || (d.layer - kWord0) / 2 != (s.layer - kWord0) / 2)
+            return false;
+    }
+    return true;
+}
+
+static_assert(gpu_stacks_pair(), "a raster slot's two word keys stack in one buffer of their class: each key's sibling "
+                                 "is stacked, of its class and its slot, at the other level");
 
 struct GlTwins {
     virtual ~GlTwins() = default;
@@ -959,6 +982,7 @@ private:
     bool bind(int key, int tiers, bool quiet = false);
     void say_short(int key);
     bool bind_packed(int key, int tiers);
+    bool bind_stacked(int key, int tiers, bool quiet);
     int claim(int cls, int tiers, int key);
     bool make_room(int cls, int need, int tiers, int key, bool dry = false);
     enum class Busy : uint8_t { Pool, Wait, Bound };

@@ -33,6 +33,7 @@ constexpr uint16_t kSetupPage = 347, kSetupPanel = 348;
 constexpr uint16_t kSetupOpPage = 253 + Frame::kOps, kSetupOpScrim = kSetupOpPage + 1, kSetupOpPanel = kSetupOpPage + 2,
                    kSetupOpToastScrim = kSetupOpPage + 3, kSetupOpToast = kSetupOpPage + 4;
 constexpr uint16_t kNavBand = 364;
+constexpr uint16_t kWord0 = 313, kWordIds = 20;
 constexpr uint16_t kLockSheet = 293, kLockPage = 294, kLockLyric0 = 295;
 constexpr uint16_t kReadPage0 = 361, kReadPages = 3;
 
@@ -46,7 +47,7 @@ constexpr Warm kWarmOrder[] = {Warm::Move, Warm::Press, Warm::Ahead, Warm::Rest,
 
 enum class WarmBy : uint8_t {
     HomeRest, RestPage, RestSwitch, Jump, Press, NpUnder, NpAhead, QpPages, Fan, BootLogo, Lock, PageArrive, PageDrag,
-    OvPage, StyleRest, StyleMove, Read, JumpAhead, Nav, Lift, HomeSubs
+    OvPage, StyleRest, StyleMove, Read, JumpAhead, Nav, Lift, HomeSubs, MovePrep, WordRest, MoveWords
 };
 
 struct FrameHooks {

@@ -2230,11 +2230,60 @@ template <class S, class Fn> void rect_rows(const S& s, Rect r, Fn fn)
 
 constexpr int kWindowTries = 3;
 
+int band_put(Rect* out, int m, int cap, Rect r, bool cols)
+{
+    for (;;) {
+        bool merged = false;
+        for (int i = 0; i < m && !merged; i++)
+            if (r.y0 <= out[i].y1 && out[i].y0 <= r.y1 && (!cols || (r.x0 <= out[i].x1 && out[i].x0 <= r.x1))) {
+                r = r.unite(out[i]);
+                out[i] = out[--m];
+                merged = true;
+            }
+        if (merged)
+            continue;
+        if (m < cap)
+            break;
+        int near = 0, gap = 0;
+        for (int i = 0; i < m; i++) {
+            int g = std::max(out[i].y0 - r.y1, r.y0 - out[i].y1);
+            if (i == 0 || g < gap) {
+                gap = g;
+                near = i;
+            }
+        }
+        r = r.unite(out[near]);
+        out[near] = out[--m];
+    }
+    out[m++] = r;
+    return m;
+}
+
+void band_next(FrameScratch::Window& w)
+{
+    if (!w.bn)
+        return;
+    int k = 0;
+    for (int i = 1; i < w.bn; i++)
+        if (w.band[i].y0 < w.band[k].y0)
+            k = i;
+    w.p0 = w.band[k].y0;
+    w.p1 = w.band[k].y1;
+    w.band[k] = w.band[--w.bn];
+}
+
 void owe_rows(FrameScratch::Window& w, int y0, int y1)
 {
     if (y0 >= y1)
         return;
     bool owed = w.p0 < w.p1;
+    if (w.bands) {
+        if (owed)
+            w.bn = band_put(w.band, w.bn, DamageLog::kParts, Rect{w.r.x0, w.p0, w.r.x1, w.p1}, false);
+        w.bn = band_put(w.band, w.bn, DamageLog::kParts, Rect{w.r.x0, y0, w.r.x1, y1}, false);
+        band_next(w);
+        return;
+    }
     w.p0 = owed ? std::min(w.p0, y0) : y0;
     w.p1 = owed ? std::max(w.p1, y1) : y1;
 }
@@ -2323,6 +2372,10 @@ bool window_quad(const Frame& f, bool first, const Op& q, const PaintedExt& e, T
     owe_rows(*w, w->o0, w->o1);
     w->o0 = w->o1 = 0;
     out = window_paint(sc, *w, src, q.version, e.epoch, INT_MAX);
+    while (out != Painted::Gone && w->p0 < w->p1) {
+        Painted a = window_paint(sc, *w, src, q.version, e.epoch, INT_MAX);
+        out = a == Painted::Done ? out : a;
+    }
     if (out == Painted::Gone) {
         sc.window_drop(q.layer);
         return true;
@@ -3184,6 +3237,7 @@ FrameScratch::Window* window_place(FrameScratch& sc, uint16_t layer, const Paint
     w.version = e.version;
     w.epoch = e.epoch;
     w.opaque = e.opaque;
+    w.bands = e.bands && n == e.r.y1 - e.r.y0;
     w.y0 = w.p0 = y0;
     w.n = n;
     w.p1 = y0 + n;
@@ -3219,10 +3273,15 @@ Painted window_paint(FrameScratch& sc, FrameScratch::Window& w, const FrameSourc
                      uint32_t epoch, int rows)
 {
     if (version != w.version || epoch != w.epoch) {
-        Rect d;
-        int end = w.y0 + w.n;
-        bool known = epoch == w.epoch && src.damage(w.layer, w.version, version, d);
-        owe_rows(w, known ? std::max(d.y0, w.y0) : w.y0, known ? std::min(d.y1, end) : end);
+        Rect d, parts[DamageLog::kParts];
+        int end = w.y0 + w.n, k = -1;
+        if (w.bands && epoch == w.epoch)
+            k = src.damage_bands(w.layer, w.version, version, parts, DamageLog::kParts);
+        bool known = k < 0 && epoch == w.epoch && src.damage(w.layer, w.version, version, d);
+        if (k < 0)
+            owe_rows(w, known ? std::max(d.y0, w.y0) : w.y0, known ? std::min(d.y1, end) : end);
+        for (int i = 0; i < k; i++)
+            owe_rows(w, std::max(parts[i].y0, w.y0), std::min(parts[i].y1, end));
         owe_rows(w, w.o0, w.o1);
         w.o0 = w.o1 = w.tries = 0;
         w.version = version;
@@ -3260,6 +3319,8 @@ Painted window_paint(FrameScratch& sc, FrameScratch::Window& w, const FrameSourc
             w.o0 = w.o1 = 0;
     }
     w.p0 = y1;
+    if (w.p0 >= w.p1)
+        band_next(w);
     window_wrote(sc, w);
     return r;
 }
@@ -4334,32 +4395,6 @@ int DamageLog::bands(uint32_t v0, uint32_t v1, Rect* out, int cap, bool cols) co
     if (cap < 1)
         return -1;
     int m = 0;
-    auto put = [&](Rect r) {
-        for (;;) {
-            bool merged = false;
-            for (int i = 0; i < m && !merged; i++)
-                if (r.y0 <= out[i].y1 && out[i].y0 <= r.y1 && (!cols || (r.x0 <= out[i].x1 && out[i].x0 <= r.x1))) {
-                    r = r.unite(out[i]);
-                    out[i] = out[--m];
-                    merged = true;
-                }
-            if (merged)
-                continue;
-            if (m < cap)
-                break;
-            int near = 0, gap = 0;
-            for (int i = 0; i < m; i++) {
-                int g = std::max(out[i].y0 - r.y1, r.y0 - out[i].y1);
-                if (i == 0 || g < gap) {
-                    gap = g;
-                    near = i;
-                }
-            }
-            r = r.unite(out[near]);
-            out[near] = out[--m];
-        }
-        out[m++] = r;
-    };
     uint32_t want = v1;
     for (int k = 0; k < n && want != v0; k++) {
         const Step& s = steps[(at - 1 - k + kDepth) % kDepth];
@@ -4367,7 +4402,7 @@ int DamageLog::bands(uint32_t v0, uint32_t v1, Rect* out, int cap, bool cols) co
             return -1;
         for (int i = 0; i < s.parts; i++)
             if (!s.part[i].empty())
-                put(s.part[i]);
+                m = band_put(out, m, cap, s.part[i], cols);
         want = s.from;
     }
     return want == v0 ? m : -1;

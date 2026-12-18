@@ -10778,16 +10778,20 @@ void App::page_site(int64_t now, bool hide_focus, bool covered, bool chrome, boo
 void App::page_form(bool hide_focus, bool covered, bool chrome, bool count, Rect site)
 {
     uint32_t gen = page_screen();
-    Rect r = page_damage(gen, hide_focus, covered, chrome, count ? site : Rect{});
-    if constexpr (!Backend::kWarm)
-        r = kScreen;
+    Rect parts[DamageLog::kParts];
+    int n = 0;
+    Rect r = page_damage(gen, hide_focus, covered, chrome, count ? site : Rect{}, parts, n);
+    if constexpr (!Backend::kWarm) {
+        r = parts[0] = kScreen;
+        n = 1;
+    }
     page_hide_ = hide_focus;
     page_covered_ = covered;
     page_chrome_ = chrome;
     if (r.empty())
         return;
     page_gen_ = gen;
-    page_log_.add(page_ver_, page_ver_ + 1, r);
+    page_log_.add(page_ver_, page_ver_ + 1, parts, n);
     page_ver_++;
     page_stale_ = stale_seq_;
     page_t_ = now_;
@@ -36457,8 +36461,10 @@ int App::page_focus(PageId id)
     return v ? v->focus_row() * kFocusCols + v->focus_col() : -1;
 }
 
-Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, Rect site)
+Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, Rect site, Rect* parts, int& n)
 {
+    n = 1;
+    parts[0] = kScreen;
 #ifdef FD_GL
     Rect bands = std::exchange(page_twin_owe_, Rect{});
     uint32_t moves = std::exchange(page_twin_moves_, 0);
@@ -36495,20 +36501,34 @@ Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, 
 #endif
     )
         return kScreen;
-    Rect r = site;
+    Rect r;
+    n = 0;
+    auto put = [&](Rect p) {
+        p = p.intersect(kScreen);
+        if (p.empty())
+            return;
+        r = r.unite(p);
+        if (n < DamageLog::kParts)
+            parts[n++] = p;
+        else
+            parts[n - 1] = parts[n - 1].unite(p);
+    };
+    put(site);
 #ifdef FD_GL
     if (twin)
-        r = r.unite(bands);
+        put(bands);
 #endif
-    if (focus != was)
-        r = r.unite(page_focus_band(id, was)).unite(page_focus_band(id, focus));
+    if (focus != was) {
+        put(page_focus_band(id, was));
+        put(page_focus_band(id, focus));
+    }
     if (thumbed)
-        r = r.unite(page_thumb_rect(id));
+        put(page_thumb_rect(id));
     if (hide_focus != page_hide_ || covered != page_covered_)
-        r = r.unite(page_focus_band(id, focus));
+        put(page_focus_band(id, focus));
     if (chrome != page_chrome_ && bar_here())
-        r = r.unite(NavBar::band());
-    return r.intersect(kScreen);
+        put(NavBar::band());
+    return r;
 }
 
 Rect App::page_focus_band(PageId id, int focus)
@@ -44015,6 +44035,8 @@ bool App::OverSrc::damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
 
 int App::OverSrc::damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out, int cap) const
 {
+    if (id == kOvPage)
+        return app->page_log_.bands(v0, v1, out, cap);
     if (id == kOvParts)
         return app->jparts_log_.bands(v0, v1, out, cap, true);
     if (id == kOvKeys) {
@@ -44038,7 +44060,7 @@ bool App::OverSrc::extent(uint16_t id, PaintedExt& e) const
         e.gen = app->page_gen_;
         e.version = app->page_ver_;
         e.bind = PaintedBind::Twin;
-        e.opaque = e.hold = e.overlap = e.copy = true;
+        e.opaque = e.hold = e.overlap = e.copy = e.bands = true;
         e.secret = app->page_secret_ || app->page_wipe_ ||
                    ((app->page_gen_ == 4 || app->page_screen() == 4) && (app->kbd_.secret_text() || app->keys_secret_));
         e.nowindow = e.secret;

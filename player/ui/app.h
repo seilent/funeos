@@ -5188,7 +5188,7 @@ private:
     void np_page_focus(PageId id, int64_t at);
 #endif
     PrepStamp twin_key(PageId id);
-    Rect page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, Rect site);
+    Rect page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, Rect site, Rect* parts, int& n);
     Rect page_focus_band(PageId id, int focus);
     Rect page_thumb_rect(PageId id);
 #ifdef FD_GL

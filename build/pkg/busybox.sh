@@ -29,6 +29,8 @@ case ${BOARD:-ap80} in
 esac
 mkfs_patch=
 [[ $bb_ver != 1.31.1 ]] || mkfs_patch=$repo/build/pkg/busybox-mkfs-vfat.patch
+relay_patch=
+[[ ${BOARD:-ap80} == ap80 ]] || relay_patch=$repo/build/pkg/busybox-udhcpd-relay.patch
 stock=${FUNEOS_BUSYBOX_STOCK:-$stock}
 target=${1:-host}
 cc=gcc
@@ -97,7 +99,7 @@ ccid() {
         echo "$tc_sha"
     fi
 }
-stamp=$( (echo "$bb_sha"; echo "$list"; echo "$fopts"; ccid; echo "${cpu[*]}"; cat "$0" ${cfg:+"$cfg"} ${mkfs_patch:+"$mkfs_patch"}) | sha256sum | cut -c1-16)
+stamp=$( (echo "$bb_sha"; echo "$list"; echo "$fopts"; ccid; echo "${cpu[*]}"; cat "$0" ${cfg:+"$cfg"} ${mkfs_patch:+"$mkfs_patch"} ${relay_patch:+"$relay_patch"}) | sha256sum | cut -c1-16)
 lock=$dst.lock
 dst=$dst-$stamp
 fresh() { [[ -x $dst/bin/busybox ]]; }
@@ -134,12 +136,8 @@ done
 if [[ -n $mkfs_patch ]]; then
     patch -p1 -s --no-backup-if-mismatch < "$mkfs_patch" || { echo "busybox.sh: $mkfs_patch does not apply" >&2; exit 1; }
 fi
-if [[ ${BOARD:-ap80} != ap80 ]]; then
-    f=networking/udhcp/dhcpd.c
-    rt='if (packet.gateway_nip) { bb_info_msg("relayed packet, ignoring"); continue; }'
-    [[ $(grep -cF 'if (packet.hlen != 6) {' "$f") == 1 ]] || { echo "busybox.sh: no single hlen test in $f" >&2; exit 1; }
-    sed -i -e "/if (packet\.hlen != 6) {/,/^[[:space:]]*}\$/{/^[[:space:]]*}\$/a $rt" -e '}' "$f"
-    [[ $(grep -cxF "$rt" "$f") == 1 ]] || { echo "busybox.sh: no single relay test in $f" >&2; exit 1; }
+if [[ -n $relay_patch ]]; then
+    patch -p1 -s -F0 --no-backup-if-mismatch < "$relay_patch" || { echo "busybox.sh: $relay_patch does not apply" >&2; exit 1; }
 fi
 [[ -z $cfg && $target == host ]] || export KCONFIG_NOTIMESTAMP=1
 if [[ -n $cfg ]]; then

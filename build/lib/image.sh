@@ -1516,6 +1516,7 @@ stage_verify() {
         unsquashfs -q -n -d "$t/rn" "$out/system.img" > /dev/null || die "unsquashfs failed"
         unsquashfs -lln "$out/system.img" | awk '$NF ~ /^squashfs-root/ || $6 ~ /^squashfs-root/' > "$t/list"
     fi
+    grep -qaF 'relayed packet, ignoring' "$t/rn/bin/busybox" || die "bin/busybox has no relay drop"
     bad=$(
         python3 - "$t/list" "$dir/$b.files" "$t/rn" "$pre" <<'EOF'
 import hashlib, os, stat, sys

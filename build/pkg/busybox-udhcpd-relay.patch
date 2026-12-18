@@ -1,0 +1,13 @@
+--- a/networking/udhcp/dhcpd.c
++++ b/networking/udhcp/dhcpd.c
+@@ -1022,6 +1022,10 @@
+ 			bb_info_msg("MAC length != 6, ignoring packet");
+ 			continue;
+ 		}
++		if (packet.gateway_nip) {
++			bb_info_msg("relayed packet, ignoring");
++			continue;
++		}
+ 		if (packet.op != BOOTREQUEST) {
+ 			bb_info_msg("not a REQUEST, ignoring packet");
+ 			continue;

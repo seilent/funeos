@@ -244,6 +244,10 @@ const char* const kA30RestoreAsk =
     "Restore Sony's firmware. funeOS's data on the internal storage is erased, music included.";
 const char* const kA30RestoreAskEarlier = "Restore the player's earlier firmware from the backup. funeOS's data on the "
                                           "internal storage is erased, music included.";
+const char* const kA30RestoreAskOlder =
+    "Restore Sony's firmware from the backup, an older version than the newest this player held. funeOS's data on "
+    "the internal storage is erased, music included.";
+const char* const kA30OlderNote = "You are putting back an older Sony firmware than this player had.";
 const char* const kA30RestoreOther = "The backup in {0} is from another player. You put its Sony firmware on this "
                                      "player. Nothing else on this player changes.";
 const char* const kA30RestoreOtherMod = "This player runs firmware other than Sony's. The backup in {0} is from "

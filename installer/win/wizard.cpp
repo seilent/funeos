@@ -1645,6 +1645,7 @@ bool shot_state(const std::string& name)
         {"a30-stop-series-unknown", Page::Stop, Gate::None, std::string(kA30SeriesUnknown) + " " + kA30Off,
          "Nothing on the player was changed.", true},
         {"a30-restore-earlier", Page::Confirm, Gate::None, kA30RestoreAskEarlier, ""},
+        {"a30-restore-older", Page::Confirm, Gate::None, kA30RestoreAskOlder, ""},
         {"a30-stop-changed", Page::Stop, Gate::None, fill(kA30RestoreChanged, {a30_set}) + " " + kA30Off,
          "Nothing on the player was changed.", true},
         {"a30-stop-other-mod", Page::Stop, Gate::None, fill(kA30RestoreOtherMod, {kShotA30}) + " " + kA30Off,

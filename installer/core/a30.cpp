@@ -853,15 +853,31 @@ uint64_t save_need(const ModelSet& set, const std::vector<std::string>& parts)
     return need;
 }
 
-std::string restore_check(const Journal& j, const ModelSet& set, A30Stage& st, const HeadRow*& row, bool own,
-                          Log& log)
+struct OlderPair {
+    const char* older;
+    const char* newer;
+};
+
+const OlderPair kOlderPairs[] = {{"a35-1.10", "a30-1.20"}};
+
+bool older_ok(const std::string& older, const std::string& newer)
 {
-    uint64_t floor = 0;
+    for (const OlderPair& p : kOlderPairs)
+        if (older == p.older && newer == p.newer)
+            return true;
+    return false;
+}
+
+std::string restore_check(const Journal& j, const ModelSet& set, A30Stage& st, const HeadRow*& row, bool own,
+                          Log& log, bool& older)
+{
+    std::vector<const HeadRow*> held;
     for (const auto& l : j.lines())
         for (size_t i = 0; l.first == "heads" && i + 4 <= set.heads.size(); i += 4)
             if (set.heads[i].kind == "sony" && set.heads[i].row == l.second)
-                floor = std::max(floor, set.heads[i].seq);
+                held.push_back(&set.heads[i]);
     row = nullptr;
+    older = false;
     std::string bad = set_check(st.dir, "backup.sha256", set, st, log);
     if (!bad.empty())
         return bad;
@@ -869,8 +885,15 @@ std::string restore_check(const Journal& j, const ModelSet& set, A30Stage& st, c
     const HeadRow* h = heads_row(set.heads, "sony", set, st.dir, st.saved, seen);
     if (!h)
         return own ? "" : "its files match no known Sony firmware";
-    if (h->seq < floor)
-        return "it is older than the player's Sony firmware";
+    for (const HeadRow* x : held) {
+        if (x->seq <= h->seq)
+            continue;
+        if (!older_ok(h->row, x->row))
+            return "it is older than the player's Sony firmware";
+        older = true;
+        log.line("a30 restore: the backup's Sony " + h->row + " is older than the player's " + x->row +
+                 "; sec_ro, logo and cm4 hold the same bytes in both, so the restore goes on");
+    }
     row = h;
     return "";
 }
@@ -1402,7 +1425,7 @@ bool Flow::a30_first_set(Step& w)
     const HeadRow* row = nullptr;
     st.dir = path_join(from, sub);
     wait_line(fill(kA30Checking, {st.dir}));
-    why = restore_check(j, *set, st, row, !other_set_, io_.log);
+    why = restore_check(j, *set, st, row, !other_set_, io_.log, a30_older_);
     a30_sony_ask_ = row != nullptr;
     if (why.empty())
         return true;
@@ -1436,7 +1459,8 @@ bool Flow::a30_pre(const Seen& s, Step& w)
         }
     }
     if (restore && !asked(j_, "restore")) {
-        if (!io_.ui.ask(Ask::Restore, a30_sony_ask_ ? kA30RestoreAsk : kA30RestoreAskEarlier)) {
+        const char* ask = a30_older_ ? kA30RestoreAskOlder : a30_sony_ask_ ? kA30RestoreAsk : kA30RestoreAskEarlier;
+        if (!io_.ui.ask(Ask::Restore, ask)) {
             w = cancelled();
             return false;
         }
@@ -3026,7 +3050,8 @@ Flow::Step Flow::a30_restore(Mtk& m)
     st.dir = path_join(from, sub);
     wait_line(fill(kA30Checking, {st.dir}));
     const HeadRow* row = nullptr;
-    why = restore_check(j_, set, st, row, !other_set_, io_.log);
+    bool older = false;
+    why = restore_check(j_, set, st, row, !other_set_, io_.log, older);
     if (!why.empty()) {
         io_.log.line("a30 " + st.dir + " is no restore set: " + why);
         return told(Outcome::Stopped, "no_set",
@@ -3090,7 +3115,7 @@ Flow::Step Flow::a30_restore(Mtk& m)
         if (ext)
             fune = "its internal storage holds ext4, funeOS's";
     }
-    bool all = !sony && !fune.empty(), mod = other_set_ && a30_from_.compare(0, 7, "conf_bk") == 0;
+    bool all = !sony && !fune.empty(), all_parts = false, mod = other_set_ && a30_from_.compare(0, 7, "conf_bk") == 0;
     Sums now;
     if (all) {
         io_.log.line("a30 restore: the player runs funeOS (bootimg, tee1 and tee2 read as no Sony row; " + fune +
@@ -3103,14 +3128,20 @@ Flow::Step Flow::a30_restore(Mtk& m)
         if (!pass(kWriteOrder, std::size(kWriteOrder), reads))
             return w;
         const HeadRow* newer = read_row(set.heads, "sony", reads);
-        if (row && newer && newer->seq > row->seq)
-            return told(Outcome::Stopped, "newer", kA30RestoreNewer, state_name());
+        if (row && newer && newer->seq > row->seq) {
+            if (!older_ok(row->row, newer->row))
+                return told(Outcome::Stopped, "newer", kA30RestoreNewer, state_name());
+            io_.log.line("a30 restore: the player holds Sony " + newer->row + ", newer than the backup's " + row->row +
+                         "; sec_ro, logo and cm4 hold the same bytes in both, so the restore goes on");
+            older = true;
+            all_parts = true;
+        }
         for (const char* p : kWriteOrder)
             now.push_back({p, sum_of(reads, std::string(p) + " " + std::to_string(set.row(p)->size))});
     }
     A30Pick pick = a30_restore_pick(j_.lines(), st.saved, now,
-                                    std::vector<std::string>(std::begin(kWriteOrder), std::end(kWriteOrder)), all,
-                                    other_set_, a30_from_);
+                                    std::vector<std::string>(std::begin(kWriteOrder), std::end(kWriteOrder)),
+                                    all || all_parts, other_set_, a30_from_);
     if (pick.stop == "other_set") {
         io_.log.line("a30 restore: the series came from " + a30_from_ + ", and the set is another player's");
         return told(Outcome::Stopped, "other_set", fill(kA30RestoreOtherMod, {io_.folder}), state_name());
@@ -3122,6 +3153,11 @@ Flow::Step Flow::a30_restore(Mtk& m)
     std::vector<std::string> todo = pick.todo;
     if (io_.ui.cancelled())
         return cancelled();
+    if (older && !j_.has("older_note")) {
+        if (!j_.add("older_note", row->row))
+            return journal_failed();
+        note(kA30OlderNote);
+    }
     bool fresh = true;
     for (const auto& l : j_.lines())
         fresh = fresh && !((l.first == "write" || l.first == "rollback") && l.second.size() > 3 &&

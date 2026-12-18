@@ -132,6 +132,8 @@ extern const char* const kA30Charge;
 extern const char* const kA30EraseAsk;
 extern const char* const kA30RestoreAsk;
 extern const char* const kA30RestoreAskEarlier;
+extern const char* const kA30RestoreAskOlder;
+extern const char* const kA30OlderNote;
 extern const char* const kA30RestoreOther;
 extern const char* const kA30RestoreOtherMod;
 extern const char* const kA30SpaceFirst;

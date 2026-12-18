@@ -1575,7 +1575,7 @@ Act Style::event(const Event& e, int64_t now)
         drag_.reset();
         press_row_ = -1;
         tap_ok_ = true;
-        if (stack_.size() > 1 && e.x < std_u(tok::gesture_edge))
+        if (edge_down(e))
             edge_.arm(e.x, e.y, Gesture::Edge::Left, false, false, e.ms);
         const Side& sd = sides_[front_];
         bool list = art_list(sd) || text_list(sd);

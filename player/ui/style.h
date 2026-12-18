@@ -289,6 +289,9 @@ public:
     void push_shared(PageId id, int64_t now = -1);
     bool holds(PageId id) const { return depth_of(id) < depth(); }
     bool tops(PageId id) const { return stack_.back().shared && stack_.back().page == id; }
+    PageId page_top() const { return stack_.back().page; }
+    bool page_rest() const { return stack_.back().shared && top_rest(); }
+    bool edge_down(const Event& e) const { return stack_.size() > 1 && e.x < std_u(tok::gesture_edge); }
     int depth() const { return (int)stack_.size(); }
     int depth_of(PageId id) const;
     Screen page() const { return stack_.back().screen; }
@@ -646,6 +649,9 @@ struct NoStyle {
     void push_shared(PageId id, int64_t now = -1);
     bool holds(PageId id) const;
     bool tops(PageId id) const;
+    PageId page_top() const;
+    bool page_rest() const;
+    bool edge_down(const Event& e) const;
     int depth() const;
     int depth_of(PageId id) const;
     Screen page() const;

@@ -19837,6 +19837,16 @@ void App::style_touch(const Event& e, int64_t now)
             touch_down_ = false;
             style_.prepare(now);
         }
+        if (e.kind == Ev::TouchDown)
+            shared_touch_ = style_.page_rest() && !style_.edge_down(e);
+        if (shared_touch_) {
+            if (style_.page_rest())
+                shared_event(style_.page_top(), e, now, false, false);
+            else if (e.kind == Ev::TouchUp)
+                take_touch();
+            shared_touch_ = e.kind != Ev::TouchUp;
+            return;
+        }
         style::Act a = style_.event(e, now);
         if (a == style::Act::Play)
             style_play(now);
@@ -19847,6 +19857,123 @@ void App::style_touch(const Event& e, int64_t now)
             leave_home(PageId::Settings, now);
         }
     }
+}
+
+bool App::shared_event(PageId id, const Event& e, int64_t now, bool by_key, bool prep)
+{
+    if (id == PageId::Settings) {
+        settings_act(settings_.event(e, now), now);
+        if (prep)
+            press_start(now);
+        return true;
+    }
+    if (id == PageId::Service) {
+        svc_act(svc_page_, svc_page_.event(e, now), now, by_key);
+        if (prep)
+            press_start(now);
+        return true;
+    }
+    if (id == PageId::SvcArtist) {
+        svc_act(svc_artist_, svc_artist_.event(e, now), now, by_key);
+        if (prep)
+            press_start(now);
+        return true;
+    }
+    if (id == PageId::SvcAlbum) {
+        svc_act(svc_album_, svc_album_.event(e, now), now, by_key);
+        return true;
+    }
+    if (id == PageId::SvcLogin) {
+        svc_login_act(svc_login_.event(e, now), now);
+        return true;
+    }
+    if (id == PageId::Bt) {
+        int was = bt_page_.pivot();
+        BtPage::Act a = bt_page_.event(e, now);
+        if (was != BtPage::Eq && bt_page_.pivot() == BtPage::Eq)
+            eqs_.relist(card_mounted());
+        switch (a) {
+        case BtPage::Act::Back:
+            user_back(now);
+            break;
+        case BtPage::Act::NowPlaying:
+            open_now_playing(now, by_key);
+            break;
+        case BtPage::Act::NoPhone:
+            if (bt_.last_phone.empty())
+                toast_.show(now, "bluetooth", "connect from your phone");
+            else
+                bt_post(BtCommand::PhoneSelect, bt_.last_phone);
+            break;
+        case BtPage::Act::Played:
+            flip_mark();
+            break;
+        case BtPage::Act::EqChanged:
+            eq_changed(now);
+            break;
+        case BtPage::Act::EqDelete:
+            open_eq_delete(now);
+            break;
+        case BtPage::Act::EqUpdate:
+            open_eq_update(now);
+            break;
+        case BtPage::Act::EqReset:
+            open_eq_reset(now);
+            break;
+        case BtPage::Act::EqRename:
+            open_eq_rename(now);
+            break;
+        case BtPage::Act::Codec:
+            open_codec_sheet(now);
+            break;
+        case BtPage::Act::Bluetooth:
+            open_audio_sheet(now);
+            break;
+        case BtPage::Act::EqBand:
+            eq_sheet_act(EqPane::Act::Band, now);
+            break;
+        case BtPage::Act::EqBandAdded:
+            eq_sheet_act(EqPane::Act::BandAdded, now);
+            break;
+        case BtPage::Act::EqImport:
+            eq_sheet_act(EqPane::Act::Import, now);
+            break;
+        case BtPage::Act::EqPick:
+            eq_sheet_act(EqPane::Act::Pick, now);
+            break;
+        case BtPage::Act::EqExport:
+            eq_export(now);
+            break;
+        case BtPage::Act::None:
+            break;
+        }
+        return true;
+    }
+    if (id == PageId::UsbDac) {
+        int was = usb_dac_page_.pivot();
+        UsbDacPage::Act a = usb_dac_page_.event(e, now);
+        if (was != UsbDacPage::Eq && usb_dac_page_.pivot() == UsbDacPage::Eq)
+            eqs_.relist(card_mounted());
+        usb_dac_act(a, now);
+        return true;
+    }
+    if (id == PageId::CompanionPair) {
+        PairPage::Act a = pair_page_.event(e, now);
+        if (a == PairPage::Act::Back)
+            pop_page(now);
+        else if (a == PairPage::Act::Open)
+            pair_window(true, now);
+        return true;
+    }
+    if (id == PageId::Wifi) {
+        wifi_act(wifi_page_.event(e, now), now);
+        return true;
+    }
+    if (id == PageId::Web) {
+        web_act(web_page_.event(e, now), now);
+        return true;
+    }
+    return false;
 }
 
 void App::style_play(int64_t now)
@@ -21000,6 +21127,7 @@ void App::cancel_touch()
     take_touch();
     swipe_.cancel();
     pan_end(false, now_);
+    shared_touch_ = false;
     if constexpr (board::kStyleUi)
         if (style_on())
             style_.cancel_touch();
@@ -25976,8 +26104,11 @@ void App::handle(Event e, int64_t now)
             return;
         }
     if constexpr (board::kStyleUi)
-        if (style_on() && (e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp))
+        if (style_on() && (e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp)) {
             style_.cancel_touch();
+            if (std::exchange(shared_touch_, false))
+                take_touch();
+        }
     if (lock_event(e, now))
         return;
     if (over_ == Over::Guard) {
@@ -26248,12 +26379,8 @@ void App::handle(Event e, int64_t now)
         detail_act(queue_, queue_.event(e, now), now, by_key);
         return;
     }
-    if (phase_ == Phase::Page && top() == PageId::Settings) {
-        settings_act(settings_.event(e, now), now);
-        if (prep)
-            press_start(now);
+    if (phase_ == Phase::Page && shared_event(top(), e, now, by_key, prep))
         return;
-    }
     if (phase_ == Phase::Page && top() == PageId::List) {
         detail_act(list_page_, list_page_.event(e, now), now, by_key);
         return;
@@ -26290,114 +26417,8 @@ void App::handle(Event e, int64_t now)
         wb_event(e, now);
         return;
     }
-    if (phase_ == Phase::Page && top() == PageId::Service) {
-        svc_act(svc_page_, svc_page_.event(e, now), now, by_key);
-        if (prep)
-            press_start(now);
-        return;
-    }
-    if (phase_ == Phase::Page && top() == PageId::SvcArtist) {
-        svc_act(svc_artist_, svc_artist_.event(e, now), now, by_key);
-        if (prep)
-            press_start(now);
-        return;
-    }
-    if (phase_ == Phase::Page && top() == PageId::SvcAlbum) {
-        svc_act(svc_album_, svc_album_.event(e, now), now, by_key);
-        return;
-    }
-    if (phase_ == Phase::Page && top() == PageId::SvcLogin) {
-        svc_login_act(svc_login_.event(e, now), now);
-        return;
-    }
-    if (phase_ == Phase::Page && top() == PageId::Bt) {
-        int was = bt_page_.pivot();
-        BtPage::Act a = bt_page_.event(e, now);
-        if (was != BtPage::Eq && bt_page_.pivot() == BtPage::Eq)
-            eqs_.relist(card_mounted());
-        switch (a) {
-        case BtPage::Act::Back:
-            user_back(now);
-            break;
-        case BtPage::Act::NowPlaying:
-            open_now_playing(now, by_key);
-            break;
-        case BtPage::Act::NoPhone:
-            if (bt_.last_phone.empty())
-                toast_.show(now, "bluetooth", "connect from your phone");
-            else
-                bt_post(BtCommand::PhoneSelect, bt_.last_phone);
-            break;
-        case BtPage::Act::Played:
-            flip_mark();
-            break;
-        case BtPage::Act::EqChanged:
-            eq_changed(now);
-            break;
-        case BtPage::Act::EqDelete:
-            open_eq_delete(now);
-            break;
-        case BtPage::Act::EqUpdate:
-            open_eq_update(now);
-            break;
-        case BtPage::Act::EqReset:
-            open_eq_reset(now);
-            break;
-        case BtPage::Act::EqRename:
-            open_eq_rename(now);
-            break;
-        case BtPage::Act::Codec:
-            open_codec_sheet(now);
-            break;
-        case BtPage::Act::Bluetooth:
-            open_audio_sheet(now);
-            break;
-        case BtPage::Act::EqBand:
-            eq_sheet_act(EqPane::Act::Band, now);
-            break;
-        case BtPage::Act::EqBandAdded:
-            eq_sheet_act(EqPane::Act::BandAdded, now);
-            break;
-        case BtPage::Act::EqImport:
-            eq_sheet_act(EqPane::Act::Import, now);
-            break;
-        case BtPage::Act::EqPick:
-            eq_sheet_act(EqPane::Act::Pick, now);
-            break;
-        case BtPage::Act::EqExport:
-            eq_export(now);
-            break;
-        case BtPage::Act::None:
-            break;
-        }
-        return;
-    }
-    if (phase_ == Phase::Page && top() == PageId::UsbDac) {
-        int was = usb_dac_page_.pivot();
-        UsbDacPage::Act a = usb_dac_page_.event(e, now);
-        if (was != UsbDacPage::Eq && usb_dac_page_.pivot() == UsbDacPage::Eq)
-            eqs_.relist(card_mounted());
-        usb_dac_act(a, now);
-        return;
-    }
-    if (phase_ == Phase::Page && top() == PageId::CompanionPair) {
-        PairPage::Act a = pair_page_.event(e, now);
-        if (a == PairPage::Act::Back)
-            pop_page(now);
-        else if (a == PairPage::Act::Open)
-            pair_window(true, now);
-        return;
-    }
-    if (phase_ == Phase::Page && top() == PageId::Wifi) {
-        wifi_act(wifi_page_.event(e, now), now);
-        return;
-    }
     if (phase_ == Phase::Page && top() == PageId::Led) {
         led_act(led_page_.event(e, now), now);
-        return;
-    }
-    if (phase_ == Phase::Page && top() == PageId::Web) {
-        web_act(web_page_.event(e, now), now);
         return;
     }
     if (phase_ == Phase::Page && top() == PageId::Eq) {

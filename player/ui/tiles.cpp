@@ -1208,12 +1208,19 @@ bool TileCache::slot_take(Slot& s, DecodeFor kind)
     s.asked = false;
     if (d.ok && d.img) {
         s.wait = std::move(d.img);
+        if (s.failed == d.id)
+            s.failed = 0;
         return false;
     }
-    if (d.held || d.room)
+    if (d.held || d.room) {
         s.held = true;
-    else if (!d.none)
+    } else if (!d.none) {
         s.failed = d.id;
+        s.failed_mtime = d.mtime;
+        s.failed_size = d.size;
+    } else if (s.failed == d.id) {
+        s.failed = 0;
+    }
     return true;
 }
 
@@ -1237,9 +1244,7 @@ void TileCache::slot_drop(Slot& s, DecodeFor kind)
             publish(this, bytes_);
         rev_++;
     }
-    uint64_t failed = s.failed;
-    s = Slot{};
-    s.failed = failed;
+    s = Slot{0, s.failed, s.failed_mtime, s.failed_size};
 }
 
 bool TileCache::cover_ask(uint32_t track, int px)
@@ -1292,8 +1297,11 @@ bool TileCache::card_ask(const std::string& name, int px)
     a.w = a.h = px;
     a.need = 256 + (long)(((size_t)px * px * sizeof(Pix) + 512) >> 10);
     a.unindexed = true;
-    if (k == cover_slot_.failed)
-        return true;
+    if (k == cover_slot_.failed) {
+        a.failed = true;
+        a.src.mtime = cover_slot_.failed_mtime;
+        a.src.size = cover_slot_.failed_size;
+    }
     cover_slot_.at = clock_ms(CLOCK_MONOTONIC);
     slot_send(cover_slot_, thumb_cost(px));
     return true;

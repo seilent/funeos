@@ -438,7 +438,7 @@ struct DecodeAsk {
     int w = 0, h = 0, vw = 0, vh = 0;
     long need = 0;
     int64_t at = 0;
-    bool urgent = false, unindexed = false;
+    bool urgent = false, unindexed = false, failed = false;
 };
 
 struct DecodeDone {
@@ -446,6 +446,7 @@ struct DecodeDone {
     uint64_t id = 0;
     bool ok = false, held = false, room = false, none = false;
     ArtStatus status = ArtStatus::Ok;
+    int64_t mtime = 0, size = 0;
     std::string why;
     std::shared_ptr<const Image> img;
     std::vector<uint32_t> map;

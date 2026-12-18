@@ -7048,6 +7048,7 @@ void ArtService::saver_rows(DecodeAsk& a, DecodeDone& d)
                 (fold_pending_ ? fold_ask_.need : 0) + (cover_pending_ ? cover_ask_.need : 0);
     }
     std::string why;
+    bool same = false;
     auto img = std::make_shared<Image>();
     if (!cover_room(what, a.id, need)) {
         d.room = true;
@@ -7078,11 +7079,20 @@ void ArtService::saver_rows(DecodeAsk& a, DecodeDone& d)
                 st = ArtStatus::Io;
                 why = a.src.path + " changed since the index";
             } else {
-                if (a.unindexed)
+                if (a.unindexed) {
                     len = (uint64_t)fs.st_size;
-                crash::PathScope at(a.src.path.c_str());
-                st = decode_rows(fd, a.src.off, len, a.src.kind, a.w, a.h, arena_, sink, &decode_stop_[k], &why,
-                                 kSaverLaneMax);
+                    d.mtime = (int64_t)fs.st_mtime;
+                    d.size = (int64_t)fs.st_size;
+                    same = a.failed && d.mtime == a.src.mtime && d.size == a.src.size;
+                }
+                if (same) {
+                    st = ArtStatus::Failed;
+                    why = a.src.path + " unchanged since its failure";
+                } else {
+                    crash::PathScope at(a.src.path.c_str());
+                    st = decode_rows(fd, a.src.off, len, a.src.kind, a.w, a.h, arena_, sink, &decode_stop_[k], &why,
+                                     kSaverLaneMax);
+                }
             }
             if (fd >= 0)
                 ::close(fd);
@@ -7097,7 +7107,7 @@ void ArtService::saver_rows(DecodeAsk& a, DecodeDone& d)
         d.img = std::move(img);
     else
         d.why = why;
-    if (!d.ok && !d.held && !d.room && !d.none)
+    if (!d.ok && !d.held && !d.room && !d.none && !same)
         fprintf(stderr, "funeos: %s %016llx failed: %s\n", what, (unsigned long long)a.id, why.c_str());
     if (t0 && d.ok)
         log_info("funeos: %s %016llx %dx%d built in %.1f ms, arena peak %zu KiB\n", what, (unsigned long long)a.id,

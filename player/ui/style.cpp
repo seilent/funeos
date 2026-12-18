@@ -465,8 +465,6 @@ void Style::prepare(int64_t now)
     const uint32_t ids[kNpCells] = {cn.valid ? cn.track : kNone, cn.valid ? cn.next : kNone,
                                     cn.valid ? cn.prev : kNone};
     bool hero_card = card && shows(Screen::Home);
-    if (!cn.phone && hero_card && !cells_[hero_cell_[0]].card)
-        tiles_.cover_unfail();
     cell_roles(kCellHero, hero_cell_, ids, cn.phone, cn.phone_key, hero_card, tm_.to >= 0 ? tm_.hero_from : -1);
     if (shows(Screen::Np))
         cell_roles(kCellNp, np_cell_, ids, cn.phone, cn.phone_key, card, tm_.to >= 0 ? tm_.np_from : -1);

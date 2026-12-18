@@ -371,6 +371,7 @@ private:
     };
     struct Slot {
         uint64_t want = 0, failed = 0;
+        int64_t failed_mtime = 0, failed_size = 0;
         DecodeAsk ask;
         bool asked = false, held = false, capped = false;
         std::shared_ptr<const Image> img, wait;

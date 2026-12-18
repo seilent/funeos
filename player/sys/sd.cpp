@@ -275,8 +275,23 @@ struct ErrnoReader : FatFdReader {
     uint64_t at = 0;
 };
 
-void part_job(SysOps& ops, int fd, const std::string& sys, bool wide, SdJob& j)
+bool gpt_mbr(const uint8_t* s)
 {
+    for (int i = 0; s[510] == 0x55 && s[511] == 0xAA && i < 4; i++)
+        if (s[446 + 16 * i + 4] == 0xEE)
+            return true;
+    return false;
+}
+
+unsigned part_num(const std::string& d, const std::string& n)
+{
+    std::string pre = d + "p", rest = n.compare(0, pre.size(), pre) == 0 ? n.substr(pre.size()) : "";
+    return !d.empty() && rest.size() < 4 && numeric(rest.c_str()) ? (unsigned)atoi(rest.c_str()) : 0;
+}
+
+void part_job(SysOps& ops, int fd, const std::string& block, const std::string& d, unsigned num, bool wide, SdJob& j)
+{
+    std::string sys = block + "/" + d + "/" + d + "p" + std::to_string(num);
     uint64_t start = strtoull(read_small(sys + "/start").c_str(), nullptr, 10);
     uint64_t size = strtoull(read_small(sys + "/size").c_str(), nullptr, 10);
     uint8_t s[512];
@@ -287,17 +302,25 @@ void part_job(SysOps& ops, int fd, const std::string& sys, bool wide, SdJob& j)
     int rc = fat_volume(r, size * 512, &v);
     if (v.fs == "fat32" && (rc == kFatBlocking || rc == kFatIo))
         return;
-    uint8_t to = board::kExfatReadOnly && v.fs == "exfat" ? 0 : part_type(s, start, size, v, wide);
+    j.part_n = num;
+    if (gpt_mbr(s))
+        return;
+    if (num > 4) {
+        j.part_logical = v.fs == "fat32" || v.fs == "exfat";
+        return;
+    }
+    uint8_t to = board::kExfatReadOnly && v.fs == "exfat" ? 0 : part_type(s, num, start, size, v, wide);
     if (!to)
         return;
     uint8_t w[512], got[512];
+    size_t at = 446 + 16 * (num - 1) + 4;
     memcpy(w, s, sizeof w);
-    w[450] = to;
-    j.part_was = s[450];
+    w[at] = to;
+    j.part_was = s[at];
     j.part_to = to;
     j.part_err = ops.write_sector(fd, 0, s, w, got, &j.part_wrote);
     if (j.part_err == EILSEQ) {
-        j.part_got = got[450];
+        j.part_got = got[at];
         j.part_old = memcmp(got, s, sizeof got) == 0;
     }
 }
@@ -366,24 +389,26 @@ void table_job(SysOps& ops, const std::string& node, const std::string& block, c
 
 void part_log(const SdJob& j)
 {
+    if (j.part_logical)
+        log_info("funeos: sd partition %u is a logical partition, its type byte is kept\n", j.part_n);
     if (!j.part_to)
         return;
     if (!j.part_err) {
-        log_info("funeos: sd partition 1 type %02x set to %02x, the volume is %s\n", j.part_was, j.part_to,
+        log_info("funeos: sd partition %u type %02x set to %02x, the volume is %s\n", j.part_n, j.part_was, j.part_to,
                  j.part_to == 0x07 ? "exfat" : "fat32");
         return;
     }
     if (j.part_err == EILSEQ) {
-        fprintf(stderr, "funeos: sd partition 1 type %02x to %02x: read back type %02x, sector 0 %s\n", j.part_was,
-                j.part_to, j.part_got, j.part_old ? "still the old one" : "now matches neither");
+        fprintf(stderr, "funeos: sd partition %u type %02x to %02x: read back type %02x, sector 0 %s\n", j.part_n,
+                j.part_was, j.part_to, j.part_got, j.part_old ? "still the old one" : "now matches neither");
         return;
     }
     if (j.part_wrote) {
-        fprintf(stderr, "funeos: sd partition 1 type %02x to %02x: written, read back failed: %s\n", j.part_was,
-                j.part_to, strerror(j.part_err));
+        fprintf(stderr, "funeos: sd partition %u type %02x to %02x: written, read back failed: %s\n", j.part_n,
+                j.part_was, j.part_to, strerror(j.part_err));
         return;
     }
-    fprintf(stderr, "funeos: sd partition 1 type %02x to %02x: %s\n", j.part_was, j.part_to,
+    fprintf(stderr, "funeos: sd partition %u type %02x to %02x: %s\n", j.part_n, j.part_was, j.part_to,
             j.part_err == ESTALE ? "sector 0 changed, not written" : strerror(j.part_err));
 }
 
@@ -602,20 +627,18 @@ bool exfat_tree_covered(const std::string& opts, const std::string& version)
            t.find(",tz=UTC,") == std::string::npos && trim(version) == "FS Version 2.2.0-3arter97";
 }
 
-uint8_t part_type(const uint8_t* s, uint64_t start, uint64_t size, const FatVolume& v, bool wide)
+uint8_t part_type(const uint8_t* s, unsigned num, uint64_t start, uint64_t size, const FatVolume& v, bool wide)
 {
-    if (s[510] != 0x55 || s[511] != 0xAA)
+    if (s[510] != 0x55 || s[511] != 0xAA || num < 1 || num > 4 || gpt_mbr(s))
         return 0;
-    for (int i = 0; i < 4; i++)
-        if (s[446 + 16 * i + 4] == 0xEE)
-            return 0;
-    uint32_t at = le32(s + 454), n = le32(s + 458);
+    const uint8_t* e = s + 446 + 16 * (num - 1);
+    uint32_t at = le32(e + 8), n = le32(e + 12);
     if (at != start || at < 2048 || n != size)
         return 0;
     bool ex = v.fs == "exfat";
     if ((!ex && v.fs != "fat32") || !v.sectors || !v.bps || v.sectors > (uint64_t)n * 512 / v.bps)
         return 0;
-    uint8_t t = s[450], want = ex ? 0x07 : 0x0C;
+    uint8_t t = e[4], want = ex ? 0x07 : 0x0C;
     if (t == want || (!ex && t == 0x0B))
         return 0;
     if (wide)
@@ -1508,22 +1531,22 @@ void SdMachine::mount_prepare()
     if (k == 1)
         ::rmdir(p_.mnt.c_str());
     disk_ = d;
-    bool p1 = vol_node() == d + "p1";
+    unsigned num = part_num(d, vol_node());
     part_.clear();
     mount_type_.clear();
     mstep_ = Mstep::Probe;
     std::string node = p_.dev + "/" + d, cid = p_.block + "/" + d + "/device/cid", fcid = fmt_cid_;
-    std::string sys = p_.block + "/" + d + "/" + d + "p1", seqf = p_.uevent_seq, block = p_.block;
-    bool type = fmt && p1 && !fcid.empty() && !hw_ro() && hooks_.power_ok(), wide = fmt_wide_;
+    std::string seqf = p_.uevent_seq, block = p_.block;
+    bool type = fmt && num && !fcid.empty() && !hw_ro() && hooks_.power_ok(), wide = fmt_wide_;
     std::vector<FatFmtLine> pend;
     int pe = 0;
     int64_t prefer = fat_fmt_read(p_.fmt_pend, &pend, &pe) ? fat_fmt_start(pend, trim(read_small(cid))) : -1;
     io("probe",
-       [node, cid, fcid, sys, seqf, type, wide, block, d, prefer](SysOps& ops, SdJob& j) {
+       [node, cid, fcid, num, seqf, type, wide, block, d, prefer](SysOps& ops, SdJob& j) {
            int fd = -1;
            if (type && !ops.claim(node, &fd)) {
                if (trim(read_small(cid)) == fcid)
-                   part_job(ops, fd, sys, wide, j);
+                   part_job(ops, fd, block, d, num, wide, j);
                ops.drop(fd);
            }
            j.rc = {ops.rereadpt(node), read_layout(ops, node, block, d, j, prefer)};
@@ -2194,17 +2217,17 @@ void SdMachine::release_tail()
     if (have_vol_)
         record("deep");
     phase_ = Phase::Lun;
-    std::string d = disk(), dk = p_.dev + "/" + d, v = dev_path(d), lun = p_.lun;
-    std::string sys = p_.block + "/" + d + "/" + d + "p1";
-    bool type = !hw_ro() && vol_node() == d + "p1";
+    std::string d = disk(), dk = p_.dev + "/" + d, v = dev_path(d), lun = p_.lun, block = p_.block;
+    unsigned num = part_num(d, vol_node());
+    bool type = !hw_ro() && num;
     io("lun",
-       [dk, v, lun, sys, type](SysOps& ops, SdJob& j) {
+       [dk, v, lun, block, d, num, type](SysOps& ops, SdJob& j) {
            int fd = -1;
            int c = ops.claim(dk, &fd);
            int e = 0;
            if (!c) {
                if (type)
-                   part_job(ops, fd, sys, false, j);
+                   part_job(ops, fd, block, d, num, false, j);
                e = ops.put(lun, v);
                j.text = trim(read_small(lun));
                if (e || j.text != v)

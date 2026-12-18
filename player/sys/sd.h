@@ -89,7 +89,7 @@ bool mount_masked(const std::string& opts);
 std::string names_key(const MountLine& m);
 const char* exfat_tree_why(const std::string& opts, bool* utf8);
 bool exfat_tree_covered(const std::string& opts, const std::string& version);
-uint8_t part_type(const uint8_t* s, uint64_t start, uint64_t size, const FatVolume& v, bool wide);
+uint8_t part_type(const uint8_t* s, unsigned num, uint64_t start, uint64_t size, const FatVolume& v, bool wide);
 unsigned format_spc(uint64_t sectors);
 
 class SysOps {
@@ -179,7 +179,8 @@ struct SdJob {
     int part_err = 0;
     int64_t seq = -1;
     uint8_t part_was = 0, part_to = 0, part_got = 0;
-    bool part_old = false, part_wrote = false;
+    unsigned part_n = 0;
+    bool part_old = false, part_wrote = false, part_logical = false;
     bool failed = false;
     std::atomic<bool> done{false};
 };

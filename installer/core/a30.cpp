@@ -2489,6 +2489,11 @@ std::string Flow::a30_whole(const std::string& series, const std::string& cut)
             continue;
         }
         if (!f.head) {
+            if (why == kNotListed && sha_form(sha)) {
+                io_.log.line("the cut flow's release " + sha + " is not on the feed; the newest " + f.board.file +
+                             " is fetched");
+                why = f.fetch(f.board, "", f.whole);
+            }
             if (!f.why.empty() && refused.empty())
                 refused = fill(kA30ReleaseBad, {f.board.file, f.why, rerun_word()});
             continue;

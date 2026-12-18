@@ -170,6 +170,7 @@ public:
     uint32_t frame() const { return frame_; }
     void shown(bool full);
     uint32_t owed_epoch() const { return owed_epoch_; }
+    uint32_t landed() const { return landed_; }
     void set_need(Need n) { need_ = n; }
     void set_arm(bool on) { arm_ = on; }
     bool warm(const TextStyle& st, const char* utf8, Need n, int bucket = 0);
@@ -466,7 +467,7 @@ private:
     void composite_box(Face& f, int gid, int& x0, int& y0, int& x1, int& y1);
     bool bitmap_box(Face& f, int gid, float sx, float sy, float dx, float dy, int& ix0, int& iy0, int& ix1, int& iy1);
     bool table_box(Face& f, int gid, int* b);
-    Glyph* glyph(int face, int px, int gid, int x, int y, bool& pending, bool& miss);
+    Glyph* glyph(int face, int px, int gid, int x, int y, bool& pending, bool& miss, bool asks = true);
     Glyph* find(Cache& c, uint64_t key);
     Glyph make(int face, int px, int gid, float factor, float sx = 0, float sy = 0);
     Glyph turned(int face, int px, int gid, int angle, float sx = 0, float sy = 0);
@@ -501,8 +502,8 @@ private:
     std::vector<int> band_faces_;
     Need need_ = Need::Visible;
     bool arm_ = false;
-    uint32_t frame_ = 1, mark_ = 1, owed_epoch_ = 0, rasters_ = 0;
-    bool owed_in_ = false;
+    uint32_t frame_ = 1, mark_ = 1, owed_epoch_ = 0, landed_ = 0, rasters_ = 0;
+    bool owed_in_ = false, face_in_ = false;
     std::vector<Rect> boxes_;
     std::vector<std::list<uint64_t>::iterator> drop_;
     static constexpr size_t kGoneRing = 512;

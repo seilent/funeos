@@ -1212,25 +1212,28 @@ int64_t GlBackend::piece_owed(int key, uint32_t version) const
     return 0;
 }
 
+bool GlBackend::band_whole(int key, int b, Rect reach, int hp, uint32_t version) const
+{
+    const PaintRec& r = paint_[(size_t)key];
+    uint32_t id = gpu_painted_id(key, r.e.gen);
+    if (!r.known || r.band != b)
+        return false;
+    if (held(key, id, version))
+        return true;
+    int first = 0, done = rows(key, id, version, &first);
+    int y0 = std::max(reach.y0, b * hp) - b * hp + 1, y1 = std::min(reach.y1, (b + 1) * hp) - b * hp + 1;
+    return done >= 0 && first <= y0 && done >= y1;
+}
+
 bool GlBackend::pieces_whole(const int* keys, int n, uint32_t version) const
 {
     Rect reach = paint_[(size_t)keys[0]].reach;
     int hp = shape(keys[0]).h - 2;
     if (hp <= 0 || reach.empty())
         return false;
-    for (int b = fdiv(reach.y0, hp); b <= fdiv(reach.y1 - 1, hp); b++) {
-        int key = keys[wrap(b, n)], first = 0;
-        const PaintRec& r = paint_[(size_t)key];
-        uint32_t id = gpu_painted_id(key, r.e.gen);
-        if (!r.known || r.band != b)
+    for (int b = fdiv(reach.y0, hp); b <= fdiv(reach.y1 - 1, hp); b++)
+        if (!band_whole(keys[wrap(b, n)], b, reach, hp, version))
             return false;
-        if (held(key, id, version))
-            continue;
-        int done = rows(key, id, version, &first);
-        int y0 = std::max(reach.y0, b * hp) - b * hp + 1, y1 = std::min(reach.y1, (b + 1) * hp) - b * hp + 1;
-        if (done < 0 || first > y0 || done < y1)
-            return false;
-    }
     return true;
 }
 
@@ -1341,7 +1344,32 @@ void GlBackend::warm_layers(WarmBy by, Warm owner, const FrameSources* src, cons
     warm_spans();
 }
 
-bool GlBackend::set_owed(const WarmSet& w) const
+bool GlBackend::layer_waits(uint16_t layer, int key, uint32_t version, bool landing) const
+{
+    auto waits = [&](int k) {
+        const PaintRec& r = paint_[(size_t)k];
+        return r.waits_at(version, landing ? landed_ : r.wait_land);
+    };
+    int keys[kGlPieces], n = gpu_key_def(key).piece ? piece_keys(layer, keys) : 0;
+    if (!n)
+        return waits(key);
+    Rect reach = paint_[(size_t)keys[0]].reach;
+    int hp = shape(keys[0]).h - 2;
+    if (hp <= 0 || reach.empty())
+        return false;
+    bool any = false;
+    for (int b = fdiv(reach.y0, hp); b <= fdiv(reach.y1 - 1, hp); b++) {
+        int k = keys[wrap(b, n)];
+        if (band_whole(k, b, reach, hp, version))
+            continue;
+        if (!waits(k))
+            return false;
+        any = true;
+    }
+    return any;
+}
+
+bool GlBackend::set_owed(const WarmSet& w, bool landing) const
 {
     for (size_t i = 0; i < w.ids.size(); i++) {
         if (w.miss[i] == pool_gen_ + 1)
@@ -1367,8 +1395,7 @@ bool GlBackend::set_owed(const WarmSet& w) const
         if ((kind != GpuKind::Painted && kind != GpuKind::Scratch && kind != GpuKind::Band) ||
             !w.src->extent(w.ids[i], e) || e.r.empty())
             continue;
-        const PaintRec& r = paint_[(size_t)k];
-        if (!(r.waits && r.wait_ver == e.version) && !layer_whole(w.ids[i], e.version))
+        if (!layer_waits(w.ids[i], k, e.version, landing) && !layer_whole(w.ids[i], e.version))
             return true;
     }
     return false;
@@ -1524,7 +1551,7 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
                     } else if ((kind == GpuKind::Painted || kind == GpuKind::Scratch || kind == GpuKind::Band) &&
                                w.src->extent(w.ids[i], e) && !e.r.empty()) {
                         PaintRec& r = paint_[(size_t)k];
-                        if ((r.waits && r.wait_ver == e.version) || (piece && !piece_ext(k, e, Rect{})))
+                        if (r.waits_at(e.version, landed_) || (piece && !piece_ext(k, e, Rect{})))
                             continue;
                         if (!piece)
                             take_ext(r, e);
@@ -1560,6 +1587,7 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
 
 void GlBackend::rest_step(const RestTick& tick)
 {
+    landed_ = tick.landed;
     if (!tick.pan && std::exchange(rest_due_, false) && open_) {
         pend_free();
         shrink();
@@ -1589,9 +1617,9 @@ void GlBackend::rest_step(const RestTick& tick)
     warm_rest(tick);
 }
 
-int GlBackend::sets_owed() const
+int GlBackend::sets_owed(bool landing) const
 {
-    return (int)std::count_if(sets_.begin(), sets_.end(), [&](const WarmSet& w) { return set_owed(w); });
+    return (int)std::count_if(sets_.begin(), sets_.end(), [&](const WarmSet& w) { return set_owed(w, landing); });
 }
 
 void GlBackend::warm_rest(const RestTick& tick)
@@ -1603,7 +1631,7 @@ void GlBackend::warm_rest(const RestTick& tick)
     if constexpr (board::kGlUpSpans > 0)
         budget = std::min(budget, kGpuUpTick);
     int64_t cap = budget, up = 0;
-    stand_idle_ += budget > 0 && paint_tick_ > 0 && sets_owed();
+    stand_idle_ += budget > 0 && paint_tick_ > 0 && sets_owed(false);
     if (budget > 0) {
         bool was_joint = std::exchange(joint_, joint);
         bool was_paint = std::exchange(rest_paint_, !tick.finger && (!tick.moving || run_.in_hold));
@@ -1613,7 +1641,7 @@ void GlBackend::warm_rest(const RestTick& tick)
     }
     rest_up_ += up;
     spend(up, Spend::Ahead);
-    if (!sets_owed())
+    if (!sets_owed(false))
         stand_reset();
     warm_spans();
     if constexpr (board::kGlUpSpans > 0)
@@ -2954,7 +2982,9 @@ void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int
     band_b_ = bytes;
     r.calls++;
     r.waits = a != Painted::Done;
+    r.gone = a == Painted::Gone;
     r.wait_ver = e.version;
+    r.wait_land = landed_;
     left = std::max<int64_t>(left - bytes, 0);
     painted_add(bytes);
     if (a == Painted::Gone || (lead && a == Painted::Owed && whole(key, id)))
@@ -3140,7 +3170,9 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
             left = std::max<int64_t>(left - bytes, 0);
             painted_add(bytes);
             r.waits = a != Painted::Done;
+            r.gone = a == Painted::Gone;
             r.wait_ver = e.version;
+            r.wait_land = landed_;
             if (a != Painted::Done)
                 return;
         }
@@ -3283,7 +3315,9 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
             r.secret = r.secret || e.secret;
             r.dirty = true;
             r.waits = a != Painted::Done;
+            r.gone = a == Painted::Gone;
             r.wait_ver = r.want;
+            r.wait_land = landed_;
             left -= (int64_t)(band.x1 - band.x0) * n * bpp;
             painted_add((int64_t)(band.x1 - band.x0) * n * bpp, one ? 0 : 2);
             if (a == Painted::Gone)

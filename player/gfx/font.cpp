@@ -42,6 +42,7 @@ namespace {
 
 constexpr size_t kJobCap = 256;
 constexpr size_t kJobGrow = 256;
+constexpr bool kDeferWarm = board::kBackend == board::BackendKind::Cpu;
 constexpr int kDirect = 0xFE;
 constexpr int kTurnCw = 0xFD;
 constexpr int kTurnCcw = 0xFC;
@@ -1574,6 +1575,7 @@ Fonts::Glyph* Fonts::claim(Cache& c, uint64_t key, int fi, int px, int gid, floa
             if (done_[i].job.key == key) {
                 Done d = std::move(done_[i]);
                 done_.erase(done_.begin() + (long)i);
+                landed_++;
                 lk.unlock();
                 if (d.job.owed) {
                     owed_in_ = true;
@@ -1585,6 +1587,7 @@ Fonts::Glyph* Fonts::claim(Cache& c, uint64_t key, int fi, int px, int gid, floa
             if (jobs_[i].key == key) {
                 owed = jobs_[i].owed;
                 jobs_.erase(jobs_.begin() + (long)i);
+                landed_++;
                 break;
             }
     }
@@ -1596,20 +1599,23 @@ Fonts::Glyph* Fonts::claim(Cache& c, uint64_t key, int fi, int px, int gid, floa
     return g;
 }
 
-Fonts::Glyph* Fonts::glyph(int fi, int px, int gid, int x, int y, bool& pending, bool& miss)
+Fonts::Glyph* Fonts::glyph(int fi, int px, int gid, int x, int y, bool& pending, bool& miss, bool asks)
 {
     uint64_t key = key_of(0, fi, px, gid);
     if (Glyph* g = find(plain_, key))
         return g;
-    if (fi >= kPrimFaces)
-        misses_++;
     if (th_.joinable() && fi >= kPrimFaces && budget_ >= 0) {
+        misses_++;
         note_src(key, SrcDraw);
         ask(key, need_, need_ == Need::Visible, false, x, y);
         miss = true;
         return nullptr;
     }
     if (budget_ == 0) {
+        if (asks && th_.joinable()) {
+            note_src(key, SrcDraw);
+            ask(key, kDeferWarm ? Need::Warm : need_, false, false, x, y);
+        }
         pending = true;
         deferrals_++;
         return nullptr;
@@ -1646,11 +1652,10 @@ Fonts::Glyph* Fonts::scaled(int fi, int px, int gid, int b, int x, int y, bool& 
     got = key(b);
     if (Glyph* g = find(scaled_, got))
         return g;
-    if (fi >= kPrimFaces)
-        misses_++;
     bool later = th_.joinable() && fi >= kPrimFaces;
     if (later) {
         bool whole = budget_ < 0;
+        misses_++;
         note_src(got, SrcDraw);
         ask(got, whole ? Need::Visible : need_, whole || need_ == Need::Visible, whole, x, y);
         subst = true;
@@ -1669,6 +1674,9 @@ Fonts::Glyph* Fonts::scaled(int fi, int px, int gid, int b, int x, int y, bool& 
                     press_budget_--;
                 return g;
             }
+        } else if (th_.joinable()) {
+            note_src(got, SrcDraw);
+            ask(got, kDeferWarm ? Need::Warm : need_, false, false, x, y);
         }
         pending = true;
         deferrals_++;
@@ -1685,7 +1693,7 @@ Fonts::Glyph* Fonts::scaled(int fi, int px, int gid, int b, int x, int y, bool& 
     if (later)
         return glyph(fi, px, gid, x, y, pending, miss);
     bool more = false, lost = false;
-    return glyph(fi, px, gid, x, y, more, lost);
+    return glyph(fi, px, gid, x, y, more, lost, false);
 }
 
 int Fonts::width64(const TextStyle& st, const char* s)
@@ -2492,11 +2500,14 @@ bool Fonts::pump()
     uint64_t v;
     ssize_t r = read(efd_, &v, sizeof v);
     (void)r;
+    bool face = false;
     {
         std::lock_guard<std::mutex> lk(mu_);
         got_.clear();
         got_.swap(done_);
+        face = std::exchange(face_in_, false);
     }
+    landed_ += face || !got_.empty();
     bool owed = owed_in_;
     owed_in_ = false;
     for (Done& d : got_) {
@@ -2550,6 +2561,7 @@ void Fonts::run()
             load_face(face(fi), true);
             lk.lock();
             loading_ = false;
+            face_in_ = true;
             signal();
             continue;
         }

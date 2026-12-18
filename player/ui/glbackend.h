@@ -909,7 +909,9 @@ private:
         uint32_t ram = 0, want = 0, gen = 0, calls = 0, wait_ver = 0, nogrow = 0, nogrow_ver = 0, pgen = 0, lgen = 0;
         int flat = -1, band = -1;
         Rect reach, view;
-        bool waits = false, keep_all = false;
+        uint32_t wait_land = 0;
+        bool waits = false, gone = false, keep_all = false;
+        bool waits_at(uint32_t v, uint32_t land) const { return waits && wait_ver == v && (gone || wait_land == land); }
         Rect keep;
         GpuBandList left, acc;
         DamageLog log;
@@ -956,7 +958,8 @@ private:
     bool make_room(int cls, int need, int tiers, int key, bool dry = false);
     enum class Busy : uint8_t { Pool, Wait, Bound };
     Busy busy_bind(int key);
-    bool set_owed(const WarmSet& w) const;
+    bool set_owed(const WarmSet& w, bool landing = true) const;
+    bool layer_waits(uint16_t layer, int key, uint32_t version, bool landing) const;
     int pack_of(int key) const;
     void evict(int key, int by = 0);
     void shrink();
@@ -971,6 +974,7 @@ private:
     int piece_keys(uint16_t layer, int* keys) const;
     int piece_make(uint16_t layer, GpuKind kind, int w);
     bool piece_ext(int key, const PaintedExt& e, Rect view);
+    bool band_whole(int key, int b, Rect reach, int hp, uint32_t version) const;
     bool pieces_whole(const int* keys, int n, uint32_t version) const;
     int64_t piece_owed(int key, uint32_t version) const;
     int64_t id_owed() const;
@@ -984,7 +988,7 @@ private:
     bool warm_late(int64_t& budget, int64_t paint, int64_t copy) const;
     void warm_rest(const RestTick& tick);
     void warm_said();
-    int sets_owed() const;
+    int sets_owed(bool landing = true) const;
     void warm_spans();
     void span_ahead(const uint16_t* keys, int n, int64_t cap);
     void drop_gone();
@@ -1104,7 +1108,7 @@ private:
     bool parts_said_ = false;
     mutable bool fmt_said_ = false, stand_used_ = false, stand_on_ = false, stand_said_ = false;
     mutable QpSaid qp_said_[kQpPageIds];
-    uint32_t stand_idle_ = 0;
+    uint32_t stand_idle_ = 0, landed_ = 0;
     static constexpr uint32_t kStandTicks = 2;
     std::vector<std::pair<uint16_t, uint32_t>> id_ops_;
     uint16_t hold_ids_[16] = {};

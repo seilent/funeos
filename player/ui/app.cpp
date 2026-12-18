@@ -28656,6 +28656,7 @@ void App::tick_at(int64_t now)
         lend_planes();
     }
     rt.spare = rest_tick_ ? band_spare() : 0;
+    rt.landed = fonts_.landed();
     backend_.rest_step(rt);
     if (!style_on()) {
         lend_back();
@@ -50057,10 +50058,10 @@ Painted App::HudSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy,
     if (adjust || !app->mini_ || id != op_ids(OpFamily::Hud).first + kMiniCaption || v != app->mini_cap_ver_)
         return Painted::Gone;
     App& a = const_cast<App&>(*app);
-    uint32_t misses = a.fonts_.fallback_misses();
+    uint32_t misses = a.fonts_.fallback_misses(), deferred = a.fonts_.deferrals();
     Canvas o = origin_canvas(c, ox, oy);
     a.mini_caption(o);
-    return a.fonts_.fallback_misses() != misses ? Painted::Owed : Painted::Done;
+    return a.fonts_.fallback_misses() != misses || a.fonts_.deferrals() != deferred ? Painted::Owed : Painted::Done;
 }
 
 Painted App::rest_render(Canvas& c, PageId pg, const RestLook& look, int step, bool up, int hide, bool lit,

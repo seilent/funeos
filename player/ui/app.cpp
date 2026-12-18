@@ -28199,23 +28199,19 @@ void App::tick_at(int64_t now)
     std::string status = card_status();
     if (status != status_) {
         status_ = status;
-        if (!style_on()) {
-            turn_bump(TurnSite::Card);
-            hub_.set_status(status);
-            books_hub_.set_status(status);
-            playlists_.set_status(status);
-            history_.set_status(status);
-            queue_.set_status(status);
-            qp_.set_status(status);
-            qp_dirty();
-            gone_pop_ = !status.empty();
-        }
+        turn_bump(TurnSite::Card);
+        hub_.set_status(status);
+        books_hub_.set_status(status);
+        playlists_.set_status(status);
+        history_.set_status(status);
+        queue_.set_status(status);
+        qp_.set_status(status);
+        qp_dirty();
+        gone_pop_ = !status.empty();
         bool unfinished = sys_ && sys_->card_unfinished();
-        if (!style_on()) {
-            svc_page_.set_unfinished(unfinished);
-            svc_artist_.set_unfinished(unfinished);
-            svc_album_.set_unfinished(unfinished);
-        }
+        svc_page_.set_unfinished(unfinished);
+        svc_artist_.set_unfinished(unfinished);
+        svc_album_.set_unfinished(unfinished);
         eqs_.set_card_unfinished(unfinished);
     }
     bool mounted = !sys_ || sys_->mounted();

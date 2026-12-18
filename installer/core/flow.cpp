@@ -568,6 +568,8 @@ Flow::Step Flow::begin_again(const std::string& code, const std::string& text)
         j_.copy();
     Board b = flow_board();
     kind_.clear();
+    walk_.clear();
+    walked_ = false;
     wait_name_.clear();
     wait_at_ = 0;
     model_checked_ = false;
@@ -2164,7 +2166,10 @@ bool Flow::walk_internal(Adb& a, Step& w)
             io_.log.line("internal storage: " + why);
         w = io_.ui.cancelled() ? cancelled()
             : full             ? stop("internal_full", fill(kInternalFull, {rerun_word()}))
-                               : fail("The player's internal storage could not be listed (" + why + ").");
+                               : stop("internal_read", "The player's internal storage could not be listed (" + why +
+                                                           "). " + upper_first(rerun_word()) +
+                                                           ", then back up again or choose not to back up the internal "
+                                                           "storage.");
         return false;
     }
     if (!walked_ && !why.empty())
@@ -2273,11 +2278,6 @@ Flow::Step Flow::preflight(Adb& a, const StockProps& p, const Orientation& run)
         j_.add("choices", std::string("off ") + part_set_name(ps));
         j_.add("space", "ok");
         j_.add("internal", "skip");
-    } else if (!walked_) {
-        Step w;
-        wait_line(kReadingInternal);
-        if (!walk_internal(a, w))
-            return w;
     }
     if (!j_.add("preflight", "done"))
         return journal_failed();

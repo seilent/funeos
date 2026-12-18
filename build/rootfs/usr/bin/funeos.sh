@@ -1953,9 +1953,11 @@ dead_logs() {
             continue
         fi
         [ -f "$d/$f" ] && [ ! -L "$d/$f" ] || continue
-        if bounded sh -c 'e=; [ "$(wc -c < "$1")" -le 65536 ] || e=1d
-            tail -c 65536 "$1" | sed ${e:+-e "$e"} -f "$3" > "$2.tmp" && mv -f "$2.tmp" "$2" && sync ||
-                { rm -f "$2.tmp"; exit 1; }' sh "$d/$f" "$o/$f" "$mk"; then
+        if bounded sh -c 'umask 077; e=; [ "$(wc -c < "$1")" -le 65536 ] || e=1d
+            tail -c 65536 "$1" > "$4.in" && sed ${e:+-e "$e"} -f "$3" "$4.in" > "$4" && cp "$4" "$2.tmp" &&
+                cmp -s "$4" "$2.tmp" && mv -f "$2.tmp" "$2" && sync && rm -f "$4.in" "$4" && exit 0
+            rm -f "$2.tmp" "$4.in" "$4"
+            exit 1' sh "$d/$f" "$o/$f" "$mk" "$t/dead.$f.$$"; then
             k=$((k + 1))
         else
             w="$f not written"

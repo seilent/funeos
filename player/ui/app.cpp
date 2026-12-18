@@ -50492,8 +50492,6 @@ int App::press_ring(PageId id, ListView* v, int count, int64_t now, const RestLo
             DetailPage* d = hub_page(id) || id == PageId::AlbumCol ? nullptr : rest_detail(id);
             bool col = id == PageId::AlbumCol && row.cells[0].album != kNone;
             bool hr = hub_page(id) && row.ring && row.kind == Row::Item;
-            if (hr && row.arc > 0)
-                return -1;
             if (col)
                 at = albcol_.ring_at(r, r == named.row);
             else if (hr)

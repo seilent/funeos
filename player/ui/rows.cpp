@@ -931,16 +931,6 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
             else
                 draw_centered(c, g->glyph(r.glyph, d / 2), cx, cy, kWhite, a);
         }
-        if (r.arc > 0) {
-            const Coverage& arc = r.arc_cv ? *r.arc_cv : g->arc(d, stroke, tok::ringArcStart >> kFxBits, r.arc);
-            if (r.ring_scale != kOne) {
-                Coverage ac;
-                scale_coverage(arc, fx_round(d * r.ring_scale), ac);
-                draw_centered(c, ac, cx, cy, accent(ui_scheme()), 256);
-            } else {
-                draw_centered(c, arc, cx, cy, accent(ui_scheme()), 256);
-            }
-        }
         c.set_clip(keep);
     }
     if (!r.number.empty())

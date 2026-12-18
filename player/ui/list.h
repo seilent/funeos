@@ -44,9 +44,8 @@ struct Row {
     mutable int album_x64 = 0, album_px = 0;
     const std::vector<uint32_t>* thumbs = nullptr;
     const char* glyph = "play";
-    int arc = 0, level = -1;
+    int level = -1;
     fx ring_scale = kOne, ring_lit = 0;
-    const Coverage* arc_cv = nullptr;
     int ncells = 0;
     Cell cells[std::max(tok::gridCols, tok::gridColsLand) >> kFxBits];
 };

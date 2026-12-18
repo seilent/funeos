@@ -204,6 +204,11 @@ std::string copy_refused(const std::string& sc)
     return "";
 }
 
+bool refused_form(const std::string& refused)
+{
+    return trimmed(refused.substr(head_word(refused).size())).rfind("refused ", 0) == 0;
+}
+
 bool gpt_original(const std::string& primary)
 {
     GptTable t;
@@ -547,6 +552,28 @@ Flow::Step Flow::stop(const std::string& code, const std::string& text)
     if (bound_)
         j_.copy();
     return s;
+}
+
+Flow::Step Flow::begin_again(const std::string& code, const std::string& text)
+{
+    if (lost())
+        return reconnect();
+    if (std::find(begun_again_.begin(), begun_again_.end(), code) != begun_again_.end())
+        return stop(code, text + ". " + upper_first(rerun_word()) + ".");
+    begun_again_.push_back(code);
+    io_.log.line(code + ": " + text);
+    if (!j_.add("stop", code + " " + text))
+        return journal_failed();
+    if (bound_)
+        j_.copy();
+    note(fill(kStartsOver, {text}));
+    kind_.clear();
+    wait_name_.clear();
+    wait_at_ = 0;
+    model_checked_ = false;
+    if (want_ == "install")
+        rel_ = io_.a105 && io_.a105->has_latest ? &io_.a105->latest : nullptr;
+    return again();
 }
 
 Flow::Step Flow::fail(const std::string& text)
@@ -1929,7 +1956,7 @@ Flow::Step Flow::dispatch(const Seen& s)
         if (!j_.add("run", run_id_ + " " + unix_text()))
             return journal_failed();
         if ((kind_ == "install" || kind_ == "reinstall") && !j_.has("order"))
-            return stop("old_journal", fill(kStopOldJournal, {upper_first(rerun_word())}));
+            return begin_again("old_journal", kOldJournal);
     }
     if (s.kind == UnitKind::StockMtp || s.kind == UnitKind::StockRecovery) {
         Step w;
@@ -2004,7 +2031,8 @@ Flow::Step Flow::stock_step(const Seen& s)
         return fail("Android reports no active system ('" + p.slot + "').");
     if (rec.valid() && run.s() != rec.s()) {
         if (m && p.version == m->version && !j_.has("unlock_start"))
-            return stop("outside_update", fill(kStopOutsideUpdate, {rerun_word()}));
+            return j_.has("fb_write") ? stop("outside_update", fill(kStopOutsideUpdate, {rerun_word()}))
+                                      : begin_again("outside_update", kOutsideUpdate);
         none_line(kToLoader);
         a.reboot_bootloader();
         return again();
@@ -2195,9 +2223,9 @@ Flow::Step Flow::preflight(Adb& a, const StockProps& p, const Orientation& run)
     if (j_.has("again")) {
         Orientation kept = Orientation::parse(j_.kept("orientation"));
         if (kept.valid() && kept != run)
-            return stop("outside_update", fill(kStopOutsideUpdate, {rerun_word()}));
+            return begin_again("outside_update", kOutsideUpdate);
         if (!j_.kept("model").empty() && j_.kept("model") != p.model)
-            return stop("model_changed", "This player now reports another model (" + p.model + ").");
+            return begin_again("model_changed", "The model of this player changed (" + p.model + ")");
     }
     if (!recorded().valid()) {
         j_.add("orientation", run.text());
@@ -2915,8 +2943,12 @@ bool Flow::model_check(Adb& a, Step& w, bool rec)
         return false;
     }
     if (!model().empty() && model() != m.model) {
-        w = stop("model_changed", "This player now reports another model (" + m.model + ").");
-        return false;
+        io_.log.line("model_changed: the player reports " + m.model + ", the record has " + model());
+        if (!j_.add("model", m.model)) {
+            w = journal_failed();
+            return false;
+        }
+        note("The model of this player changed (" + m.model + "), so that model is used.");
     }
     if (j_.get("model").empty())
         j_.add("model", m.model);
@@ -3090,7 +3122,12 @@ bool Flow::crash_net(Adb& a, Step& w)
     };
     auto dead = [&](const std::string& why, const std::string& text) {
         io_.log.line("crash net: " + why);
-        w = stop("crash_net", text);
+        if (!j_.add("crash_net", why)) {
+            w = journal_failed();
+            return false;
+        }
+        note(text + " Installing funeOS again.");
+        w = now();
         return false;
     };
     const std::string marks = "pcryh";
@@ -3236,17 +3273,27 @@ Flow::Step Flow::past_handoff(Adb& a, const Orientation& o, const std::string& m
     std::string sc;
     sh_cat(a, run_file("funeos.stockcopy"), sc);
     std::string refused = copy_refused(sc);
-    if (!refused.empty())
+    if (!refused.empty() && !refused_form(refused))
         return told(Outcome::Stopped, "stockcopy",
                     "funeOS could not copy the parts it needs from Android (" + refused + ").",
                     "funeOS is on the player.");
     Step w;
-    if (!gl_up(a, w))
+    std::string off;
+    if (!gl_up(a, w, off))
         return w;
-    return told(Outcome::Done, "handed", "", "funeOS runs on the player.");
+    std::string state = "funeOS runs on the player.";
+    if (!refused.empty()) {
+        io_.log.line("stockcopy: " + refused);
+        state += std::string(" ") + kStockCopyNote;
+    }
+    if (!off.empty()) {
+        io_.log.line("gl: " + off);
+        state += std::string(" ") + kGlNote;
+    }
+    return told(Outcome::Done, "handed", "", state);
 }
 
-bool Flow::gl_up(Adb& a, Step& w)
+bool Flow::gl_up(Adb& a, Step& w, std::string& off)
 {
     std::string out, got[2];
     std::string cmd = "echo p; pidof funeos-gl; echo f; grep -m 1 -E 'funeos: gl (init failed|off)' " +
@@ -3269,9 +3316,8 @@ bool Flow::gl_up(Adb& a, Step& w)
         return false;
     }
     if (!got[1].empty()) {
-        w = told(Outcome::Stopped, "gl", "funeOS on the player runs without its GPU helper (" + got[1] + ").",
-                 "funeOS is on the player.");
-        return false;
+        off = "funeOS on the player runs without its GPU helper (" + got[1] + ").";
+        return true;
     }
     if (k == 2 && !got[0].empty() && got[0] == gl_pid_ && t - gl_seen_ >= kGlUpMs)
         return true;
@@ -3280,10 +3326,8 @@ bool Flow::gl_up(Adb& a, Step& w)
         gl_seen_ = t;
     }
     if (t - gl_at_ >= kStartMs) {
-        w = told(Outcome::Stopped, "gl",
-                 "funeOS on the player did not start its GPU helper in " + std::to_string(kStartMs / 1000) + " s.",
-                 "funeOS is on the player.");
-        return false;
+        off = "funeOS on the player did not start its GPU helper in " + std::to_string(kStartMs / 1000) + " s.";
+        return true;
     }
     wait_line("funeOS is starting.");
     w = again(gl_pid_.empty() ? kSlowMs : kGlUpMs);
@@ -3435,14 +3479,13 @@ Flow::Step Flow::rec_dispatch(Adb& a, const Orientation& f)
         show(Gate::RecMenu);
         return again();
     }
-    std::string rerun = upper_first(rerun_word()) + ".";
     if (!v.record) {
         io_.log.line("install record gone, recovery result " + (v.result.empty() ? "none" : journal_shown(v.result)));
-        return stop("record_gone", "The player's recovery dropped this install. " + rerun);
+        return begin_again("record_gone", "The recovery menu dropped this install");
     }
     io_.log.line("another install record: " + journal_shown(v.kind) + " " + journal_shown(v.state) + " for slot " +
                  journal_shown(v.target) + ", release " + journal_shown(v.sha.substr(0, 8)));
-    return stop("record_other", "The player has another install waiting. " + rerun);
+    return begin_again("record_other", "The player has another install waiting");
 }
 
 Flow::Step Flow::recovery_step(Adb& a, const Orientation& f, const RecView& v)
@@ -3451,9 +3494,13 @@ Flow::Step Flow::recovery_step(Adb& a, const Orientation& f, const RecView& v)
         Orientation o = recorded();
         if (o.valid() && o != f)
             return fail("funeOS runs from the partitions this computer recorded as Android's.");
-        if (!v.seq_ok || v.seq != rel_->seq)
-            return fail("The funeOS recovery on the player is another version (seq " + std::to_string(v.seq) +
-                        ", this release " + std::to_string(rel_->seq) + ").");
+        if ((!v.seq_ok || v.seq != rel_->seq) && !j_.has("recovery_seq")) {
+            std::string seq = "seq " + std::to_string(v.seq) + ", this release " + std::to_string(rel_->seq);
+            io_.log.line("recovery is another version (" + seq + ")");
+            if (!j_.add("recovery_seq", seq))
+                return journal_failed();
+            note("The funeOS recovery on the player is another version, so the install may not finish.");
+        }
     }
     if (v.bcb == "bootonce-bootloader") {
         none_line(kToLoader);
@@ -3461,8 +3508,12 @@ Flow::Step Flow::recovery_step(Adb& a, const Orientation& f, const RecView& v)
                             "The player did not restart into its bootloader within 15 s of its recovery menu choice.");
     }
     if (v.bcb != kBcbRecovery) {
-        if (!v.bcb.empty())
-            return fail("The funeOS recovery is in an unknown state ('" + v.bcb + "', not " + kBcbRecovery + ").");
+        if (!v.bcb.empty() && j_.get("bcb") != journal_shown(v.bcb)) {
+            io_.log.line("recovery bcb '" + journal_shown(v.bcb) + "', not " + kBcbRecovery);
+            if (!j_.add("bcb", journal_shown(v.bcb)))
+                return journal_failed();
+            note("The funeOS recovery is in an unknown state, so the install may not start.");
+        }
         return bounded_wait("pick", kStartMs, "funeOS is starting.",
                             "The funeOS recovery did not start the install in 40 s.");
     }
@@ -3880,9 +3931,15 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o, bool rec)
         std::string sc;
         sh_cat(a, run_file("funeos.stockcopy"), sc);
         std::string refused = copy_refused(sc);
-        if (!refused.empty())
+        if (!refused.empty() && !refused_form(refused))
             return stop("stockcopy", "funeOS could not copy the parts it needs from Android (" + refused + ").");
-        if (!j_.has("again")) {
+        if (!refused.empty() && !j_.has("stockcopy")) {
+            io_.log.line("stockcopy: " + refused);
+            if (!j_.add("stockcopy", refused))
+                return journal_failed();
+            note(kStockCopyNote);
+        }
+        if (!j_.has("again") && !j_.has("crash_net")) {
             Step w;
             if (!crash_net(a, w))
                 return w;
@@ -3953,16 +4010,33 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o, bool rec)
                     "), so the install cannot read funeOS's boot tries.");
     if (!slots)
         return fail(misc_words(v));
-    if (!own)
-        return fail("funeOS on the player does not say which system is its own. The install cannot go on with this "
-                    "funeOS image.");
-    if (tries < kTriesMin)
-        return stop("tries", "funeOS has too few boot tries left. Restart funeOS, then " + rerun_word() + ".");
+    if (!own && !j_.has("no_own")) {
+        io_.log.line("funeOS on the player does not say which system is its own");
+        if (!j_.add("no_own"))
+            return journal_failed();
+        note("funeOS does not say which system the player starts, so Android may start the next time the player "
+             "restarts.");
+    }
+    if (own && tries < kTriesMin && !j_.has("tries")) {
+        io_.log.line("funeOS boot tries " + (tries < 0 ? std::string("unread") : std::to_string(tries)) + ", under " +
+                     std::to_string(kTriesMin));
+        if (!j_.add("tries", std::to_string(tries)))
+            return journal_failed();
+        note("funeOS has too few start attempts left, so Android may start the next time the player restarts.");
+    }
     std::string seq = sh_text(a, "cat /etc/funeos/seq");
     uint64_t unit_seq = 0;
-    if (!fb_number(seq, unit_seq))
-        return fail("funeOS on the player reports an unknown version ('" + seq + "').");
-    std::string older = release_seq_check(*rel_, (uint32_t)unit_seq);
+    bool seq_read = fb_number(seq, unit_seq);
+    if (!seq_read && !j_.has("seq_unread")) {
+        io_.log.line("funeOS on the player reports an unknown version ('" + seq + "')");
+        if (!j_.add("seq_unread", journal_shown(seq)))
+            return journal_failed();
+        note("The funeOS version on the player did not read, so this release may be older than the one on the "
+             "player.");
+    }
+    if (!seq_read)
+        unit_seq = 0;
+    std::string older = seq_read ? release_seq_check(*rel_, (uint32_t)unit_seq) : "";
     if (!older.empty())
         return stop("older", older);
     if (!j_.has("battery")) {

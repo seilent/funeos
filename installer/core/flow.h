@@ -307,6 +307,7 @@ private:
     Step mode_hold(Adb& a, const std::string& mode);
     Step now();
     Step stop(const std::string& code, const std::string& text);
+    Step begin_again(const std::string& code, const std::string& text);
     Step fail(const std::string& text);
     Step fail(const std::string& text, const char* code);
     Step fb_fault(Fastboot& fb, const std::string& part = "");
@@ -392,7 +393,7 @@ private:
     int card_volume(Adb& a, const std::string& disk, fd::CardLayout& lay, std::string& why);
     bool rec_unmount(Adb& a, std::string& why);
     bool crash_net(Adb& a, Step& w);
-    bool gl_up(Adb& a, Step& w);
+    bool gl_up(Adb& a, Step& w, std::string& off);
     Step to_fastboot(Adb& a);
     UnitLock lock_take(Adb& a, std::string& why);
     bool unit_lock(Adb& a, Step& w);
@@ -602,6 +603,7 @@ private:
     std::string gl_pid_;
     uint64_t gl_at_ = 0, gl_seen_ = 0;
     bool model_checked_ = false;
+    std::vector<std::string> begun_again_;
     std::string wait_name_;
     uint64_t wait_at_ = 0;
 };

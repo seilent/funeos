@@ -254,14 +254,22 @@ Flow::Step Flow::r2_fastboot(Fastboot& fb, const Orientation& o)
     GptTable t;
     std::string why = gpt_parse(data, t);
     const StockModel* m = rows();
-    if (model().empty())
-        return stop("rows",
-                    "This computer has no record of the player's model. Start the player into funeOS, then " +
-                        rerun_word() + ".");
-    if (why.empty() && m)
-        why = gpt_stock_check(t, *m);
-    if (!m)
-        why = "there is no data for this NW-A105 model";
+    if (model().empty()) {
+        io_.log.line("rows: no model on record, the table is checked against every model's part rows");
+        if (!j_.has("r2_model_note") && j_.add("r2_model_note", "yes"))
+            note("This computer has no record of the player's model, so the partition table is checked against the "
+                 "one all NW-A105 models share.");
+        for (const StockModel& s : io_.stock.models)
+            if (why.empty())
+                why = gpt_stock_check(t, s);
+        if (io_.stock.models.empty())
+            why = "there is no data for this NW-A105 model";
+    } else {
+        if (why.empty() && m)
+            why = gpt_stock_check(t, *m);
+        if (!m)
+            why = "there is no data for this NW-A105 model";
+    }
     if (!why.empty() && other)
         return stop("gpt", "The partition table in " + src + " is from another player's backup. The table is not an "
                                                              "original table for this player's model (" + why + ").");

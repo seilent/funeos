@@ -178,7 +178,9 @@ const char* const kStopWentBack =
 const char* const kStopWentBackAgain = "funeOS could not start on this player. Android works as before.";
 const char* const kStopNotInstalled =
     "funeOS was not installed, and the player went back to Android. {0} to try once more.";
-const char* const kStopOldJournal = "This install was started by an older installer. {0}.";
+const char* const kStartsOver = "{0}, so the install starts over.";
+const char* const kOldJournal = "You started this install with an older installer";
+const char* const kOutsideUpdate = "Android was updated on this player since you last ran the installer";
 const char* const kStopNotYet = "funeOS is not installed yet. Choose BOOT ANDROID on the player.";
 const char* const kStopStockParts =
     "This Android is not a known version, so its parts cannot be used. Choose BOOT ANDROID on the player.";
@@ -193,6 +195,9 @@ const char* const kOneCopyReplaced = "funeOS replaces one of the player's two An
 const char* const kEraseAsk = "{0} erases the player's internal storage and Android's settings.";
 const char* const kNoLockedRestore =
     "Relocking the bootloader is not available: this Android is not a known version.";
+const char* const kStockCopyNote =
+    "The parts funeOS needs from Android were not copied, so some features may not work.";
+const char* const kGlNote = "funeOS runs without its graphics support, so animations may not be smooth.";
 const char* const kStopRelockPart =
     "This Android is not a known version, so the bootloader cannot be relocked. {0} instead.";
 const char* const kStopRelockOld = "funeOS on the player is too old to check Android. {0} again, then {1}.";
@@ -318,11 +323,6 @@ const char* const kA30OtherSeries =
     "This is an {0} series player, not the {1} series you picked. {2}, and pick the {0} series.";
 const char* const kA30Cm4Note = "The firmware of this player's audio processor is a version not tested with funeOS, "
                                 "so playback with the screen off may not work (sha256 {0}).";
-const char* const kA30ReadFailed =
-    "Part of the player's {0} did not read ({1}). Run the installer again.";
-const char* const kA30ReadCut =
-    "Part of the player's {0} did not read ({1}). Run the installer again to finish or to restore Sony's firmware.";
-const char* const kA30RestoreRead = "Part of the player's {0} did not read ({1}). {2}.";
 const char* const kA30PickNote = "This player's NW-A series could not be read, so funeOS for the {0} series you picked "
                                  "is on it. If the player is of another series, funeOS may not work as it should.";
 const char* const kA30MidNote = "This player's {0} GB storage is not the size Sony recorded, so it may have been "
@@ -331,6 +331,11 @@ const char* const kA30SmallNote = "This player's internal storage is smaller tha
                                   "player, so you cannot restore Sony's firmware with this installer.";
 const char* const kA30CutNote =
     "An install of funeOS {0} on this player was interrupted. funeOS {1} was installed in its place.";
+const char* const kA30ReadFailed =
+    "Part of the player's {0} did not read ({1}). Run the installer again.";
+const char* const kA30ReadCut =
+    "Part of the player's {0} did not read ({1}). Run the installer again to finish or to restore Sony's firmware.";
+const char* const kA30RestoreRead = "Part of the player's {0} did not read ({1}). {2}.";
 const char* const kA30ReadTwice =
     "Part of the player's firmware read differently twice. Run the installer again.";
 const char* const kA30SaveFailed =

@@ -23,6 +23,43 @@ log() {
 unmark() {
   $B dd if=/dev/zero of=$UDN bs=24 count=1 conv=notrunc 2> /dev/null && $B sync
 }
+slotmark() {
+  H=
+  while [ -z "$H" ]; do
+    if ! $B kill -0 $1 2> /dev/null; then
+      log "slot $2 not marked, rootfs $1 is gone before the first frame, each start spends one retry"
+      return
+    fi
+    H=$($B cat /tmp/funeos/funeos.home 2> /dev/null)
+    [ -n "$H" ] || $B sleep 5
+  done
+  $B sleep 25
+  HB=$($B cat /tmp/funeos/funeos.hb 2> /dev/null)
+  $B sleep 5
+  if ! $B kill -0 $1 2> /dev/null; then
+    log "slot $2 not marked, rootfs $1 is gone within 30 s of the first frame, each start spends one retry"
+    return
+  fi
+  if [ "$($B cat /tmp/funeos/funeos.home 2> /dev/null)" != "$H" ]; then
+    log "slot $2 not marked, funeos.home changed or was removed within 30 s of the first frame, each start spends one retry"
+    return
+  fi
+  if [ "$($B cat /tmp/funeos/funeos.hb 2> /dev/null)" = "$HB" ]; then
+    log "slot $2 not marked, no player heartbeat in the last 5 s of the 30 s after the first frame, each start spends one retry"
+    return
+  fi
+  OUT=$($SLOT mark $2 2>&1)
+  RC=$?
+  OUT=$(printf '%s\n' "$OUT" | $B tr '\n' ' ')
+  OUT=${OUT% }
+  if [ $RC != 0 ]; then
+    log "slot mark $2 refused, rc $RC: $OUT"
+    return
+  fi
+  case "$OUT" in
+    *"marked boot_"* | *"repaired "*) log "slot mark $2: $OUT" ;;
+  esac
+}
 modargs() {
   case "$1" in
     msm_drm.ko) echo "dsi_display0=qcom,mdss_dsi_boe499_720p_video" ;;
@@ -225,7 +262,11 @@ if [ $RS = 1 ]; then
   SP=$!
   log "rootfs start $SP"
   SUF=$($B sed -n 's/^androidboot.slot_suffix = "_\(.\)"$/\1/p' /proc/bootconfig)
-  [ -n "$SUF" ] && ( $B sleep 30; $B kill -0 $SP 2> /dev/null && $SLOT mark $SUF ) &
+  if [ -n "$SUF" ]; then
+    slotmark $SP $SUF &
+  else
+    log "slot mark skipped, no androidboot.slot_suffix in bootconfig"
+  fi
 fi
 while true; do
   nodes

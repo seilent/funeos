@@ -404,6 +404,7 @@ int usage()
 
 int main(int argc, char** argv)
 {
+    setvbuf(stdout, nullptr, _IOLBF, 0);
     if (argc == 2 && !strcmp(argv[1], "show"))
         return show();
     if (argc == 3 && !strcmp(argv[1], "mark") && (!strcmp(argv[2], "a") || !strcmp(argv[2], "b")))

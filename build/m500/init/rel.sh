@@ -105,29 +105,36 @@ while read S D T O; do
 done < /m500w/mounts.list
 UM=0
 FRESH=0
+U=/dev/block/by-name/userdata
 $B mkdir -p $UD
-if [ -e /dev/block/by-name/userdata ]; then
-  BL=$($B blkid /dev/block/by-name/userdata)
+if [ -e $U ]; then
+  BL=$($B blkid $U)
   case "$BL" in
     *'LABEL="funedata"'*'TYPE="ext'*) ;;
     *)
-      if $B dd if=/dev/block/by-name/userdata of=/dev/null bs=1024 count=4 2> /dev/null; then
+      if [ "$($B dd if=$U bs=24 count=1 2> /dev/null)" != funeos-userdata-format-1 ]; then
+        log "userdata not funedata and not marked for a format: ${BL:-blkid found nothing}"
+      elif ! $B dd if=/dev/zero of=$U bs=24 count=1 conv=notrunc 2> /dev/null; then
+        log "userdata format mark not cleared, not formatted"
+      elif $B mke2fs -q -L funedata -i 65536 -m 0 $U; then
         log "userdata format"
-        if $B mke2fs -q -L funedata -i 65536 -m 0 /dev/block/by-name/userdata; then
-          FRESH=1
-        else
-          log "userdata format fail"
-        fi
+        FRESH=1
       else
-        log "userdata read fail, not formatted"
+        log "userdata format fail"
       fi
       ;;
   esac
-  if $B mount -t ext4 /dev/block/by-name/userdata $UD; then
+  if $B mount -t ext4 $U $UD; then
     UM=1
     log "userdata mounted"
   else
     log "userdata mount fail"
+    $B mkdir -p /tmp/funeos
+    if $REC repair; then
+      UM=1
+    else
+      $REC run nostart
+    fi
   fi
 fi
 if [ $UM = 1 ]; then

@@ -18,6 +18,8 @@ constexpr uint64_t kPollMs = 2000, kTickMs = 2000, kMb = 1000000, kLeaveMs = 150
 constexpr uint64_t kBootBoundMs = 600000, kApplyBoundMs = 900000, kReadyMs = 300000, kSeqMs = 40000;
 constexpr size_t kChunk = 4 * kSyncDataMax;
 constexpr const char* kUserdata = "userdata";
+constexpr char kFormatMark[] = "funeos-userdata-format-1";
+constexpr size_t kFormatMarkLen = 4096;
 constexpr const char* kInstallFw = "1.40";
 const char* const kParts[] = {"boot", "init_boot"};
 const char* const kEntries[] = {"boot", "initboot"};
@@ -827,27 +829,51 @@ bool Flow::m5_put(Fastboot& fb, const std::string& part, const std::vector<uint8
     return true;
 }
 
-bool Flow::m5_wipe(Fastboot& fb, Step& w)
+bool Flow::m5_wipe(Fastboot& fb, Step& w, bool mark)
 {
-    if (flow_write(j_, kUserdata) == "ok erase")
+    const std::string word = mark ? "mark" : "blank";
+    std::string was = flow_write(j_, kUserdata);
+    bool booted = j_.later("reboot", "write") && !j_.has("apply");
+    if (was == "ok " + word && !booted)
         return true;
-    wait_line(kM500Erasing);
-    if (!j_.add("write", std::string(kUserdata) + " begin erase")) {
+    if (was != "ok erase" || booted) {
+        wait_line(kM500Erasing);
+        if (!j_.add("write", std::string(kUserdata) + " begin erase")) {
+            fb.close();
+            w = journal_failed();
+            return false;
+        }
+        FbReply r = fb.erase(kUserdata);
+        if (!r.ok()) {
+            w = m5_fb_fail(fb, fb_what(std::string("erase:") + kUserdata, kUserdata), r);
+            return false;
+        }
+        if (!j_.add("write", std::string(kUserdata) + " ok erase")) {
+            fb.close();
+            w = journal_failed();
+            return false;
+        }
+        io_.log.line("m500 userdata erased");
+    }
+    std::vector<uint8_t> block(kFormatMarkLen, 0);
+    if (mark)
+        memcpy(block.data(), kFormatMark, sizeof kFormatMark - 1);
+    if (!j_.add("write", std::string(kUserdata) + " begin " + word)) {
         fb.close();
         w = journal_failed();
         return false;
     }
-    FbReply r = fb.erase(kUserdata);
+    FbReply r = fb.flash(kUserdata, block.data(), block.size());
     if (!r.ok()) {
-        w = m5_fb_fail(fb, fb_what(std::string("erase:") + kUserdata, kUserdata), r);
+        w = m5_fb_fail(fb, fb_what(std::string("flash:") + kUserdata, kUserdata), r);
         return false;
     }
-    if (!j_.add("write", std::string(kUserdata) + " ok erase")) {
+    if (!j_.add("write", std::string(kUserdata) + " ok " + word)) {
         fb.close();
         w = journal_failed();
         return false;
     }
-    io_.log.line("m500 userdata erased");
+    io_.log.line(mark ? "m500 userdata marked for its first format" : "m500 userdata start zeroed");
     return true;
 }
 
@@ -890,7 +916,7 @@ Flow::Step Flow::m5_write(Fastboot& fb, int slot)
         if (!m5_put(fb, parts[i], data, sha, w))
             return w;
     }
-    if (!m5_wipe(fb, w))
+    if (!m5_wipe(fb, w, true))
         return w;
     return m5_leave(fb, slot);
 }
@@ -923,7 +949,7 @@ Flow::Step Flow::m5_restore(Fastboot& fb, int slot)
         if (!m5_put(fb, parts[i], data, shas[i], w))
             return w;
     }
-    if (!m5_wipe(fb, w))
+    if (!m5_wipe(fb, w, false))
         return w;
     if (!j_.add("done", unix_text())) {
         fb.close();
@@ -1317,8 +1343,10 @@ std::string Flow::m5_state() const
         return kA30StateCut;
     if (j_.has("apply"))
         return kM500StateCopied;
-    if (j_.has("write"))
-        return flow_write(j_, kUserdata) == "ok erase" ? kM500StatePart : kM500StateWritten;
+    if (j_.has("write")) {
+        std::string u = flow_write(j_, kUserdata);
+        return u == "ok erase" || u == "ok mark" ? kM500StatePart : kM500StateWritten;
+    }
     return "Nothing on the player was changed.";
 }
 

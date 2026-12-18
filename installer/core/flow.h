@@ -548,7 +548,7 @@ private:
     bool m5_fits(Fastboot& fb, const std::vector<std::string>& parts, const std::vector<uint64_t>& sizes, Step& w);
     bool m5_put(Fastboot& fb, const std::string& part, const std::vector<uint8_t>& data, const std::string& sha,
                 Step& w);
-    bool m5_wipe(Fastboot& fb, Step& w);
+    bool m5_wipe(Fastboot& fb, Step& w, bool mark);
     std::string m5_state() const;
 
     Step restore_dispatch(const Seen& s);

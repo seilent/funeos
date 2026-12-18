@@ -3,7 +3,6 @@ set -euo pipefail
 
 jobs=$1 gpl_sha=$2
 a=/a30
-pins=$a/$3
 o=/out
 src=$o/wsrc
 wo=$o/wifi
@@ -17,7 +16,8 @@ wifi() {
 
 export PATH=/tc/bin:$PATH
 cfg=$(md5sum < "$o/config" | cut -c1-32)
-mapfile -t differs < <(awk '$1 == "differs" {print $2}' "$pins")
+[[ -f $o/differs.txt ]] || { echo "wifi: no $o/differs.txt from the main stage" >&2; exit 1; }
+mapfile -t differs < "$o/differs.txt"
 if [[ $(cat "$src/.funeos-gpl" 2> /dev/null) != "$gpl_sha" ]]; then
     echo "wifi: extracting the GPL tree"
     rm -rf "${src:?}"

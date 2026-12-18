@@ -84,10 +84,22 @@ std::string a30_note_words(const Journal& j)
     for (const A30Note& n : kA30Notes) {
         if (!j.has(n.key))
             continue;
+        size_t holes = 0;
+        for (const char* p = *n.text; *p; ++p)
+            if (p[0] == '{' && p[1] >= '0' && p[1] <= '9' && p[2] == '}')
+                holes = std::max(holes, (size_t)(p[1] - '0') + 1);
         std::vector<std::string> args;
         std::istringstream in(j.get(n.key));
-        for (std::string a; in >> a;)
+        for (size_t i = 0; i + 1 < holes; ++i) {
+            std::string a;
+            if (!(in >> a))
+                break;
             args.push_back(a);
+        }
+        std::string rest;
+        std::getline(in >> std::ws, rest);
+        if (holes)
+            args.push_back(rest);
         out += " " + fill(*n.text, args);
     }
     return out;
@@ -2477,6 +2489,11 @@ std::string Flow::a30_whole(const std::string& series, const std::string& cut)
         if (!f.head && f.fetch) {
             checking(f.board.file);
             std::string why = f.fetch(f.board, sha_form(sha) ? sha : "", f.whole);
+            if (why == kNotListed && sha_form(sha)) {
+                io_.log.line("the cut flow's release " + sha + " is not on the feed; the newest " + f.board.file +
+                             " is fetched");
+                why = f.fetch(f.board, "", f.whole);
+            }
             if (why.empty()) {
                 any = true;
                 version_line(f.whole.version);
@@ -2489,11 +2506,6 @@ std::string Flow::a30_whole(const std::string& series, const std::string& cut)
             continue;
         }
         if (!f.head) {
-            if (why == kNotListed && sha_form(sha)) {
-                io_.log.line("the cut flow's release " + sha + " is not on the feed; the newest " + f.board.file +
-                             " is fetched");
-                why = f.fetch(f.board, "", f.whole);
-            }
             if (!f.why.empty() && refused.empty())
                 refused = fill(kA30ReleaseBad, {f.board.file, f.why, rerun_word()});
             continue;

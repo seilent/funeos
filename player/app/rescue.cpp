@@ -1675,7 +1675,7 @@ void Rescue::tick(int64_t now)
             }
         }
     }
-    if (card_new_ && !run_.live() && job_ == Job::None && !done())
+    if (card_new_ && rescue_board() != kRescueM500 && !run_.live() && job_ == Job::None && !done())
         exit_ = kRescueCard;
     if (!asking_ && job_ == Job::None && at_ == RescuePage::Firmware && !page_.confirming() && page_.settled(now)) {
         const std::vector<RecoveryPage::Row>& rows = page_.rows();

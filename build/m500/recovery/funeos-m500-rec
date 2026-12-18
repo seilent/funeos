@@ -387,8 +387,7 @@ run() {
                 ;;
             11) down reboot ;;
             12) down poweroff ;;
-            14) continue ;;
-            10 | 13 | 15) say "funeos-rescue exit $rc has no m500 row" ;;
+            10 | 13 | 14 | 15) say "funeos-rescue exit $rc has no m500 row" ;;
         esac
         i=$((i + 1))
         say "funeos-rescue exit $rc, $i of 3"

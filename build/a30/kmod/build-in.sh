@@ -99,6 +99,9 @@ while IFS= read -r l; do
         { echo "kernel: ${pins##*/} row '$l', want 'differs NAME.ko'" >&2; exit 1; }
     differs[${BASH_REMATCH[1]}]=1
 done < "$pins"
+for k in "${!differs[@]}"; do
+    echo "$k"
+done | LC_ALL=C sort > "$o/differs.txt"
 n=0
 while read -r m; do
     m=${m#kernel/}

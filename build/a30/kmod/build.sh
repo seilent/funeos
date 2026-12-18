@@ -246,7 +246,7 @@ wo=$out/wifi
 start=$(date +%s)
 if ! "${pm[@]}" run --rm -v "$here:/a30:ro" -v "$out:/out" -v "$gpl:/gpl.tar.gz:ro" -v "$icx:/icx:ro" \
     -v "$tcd:/tc:ro" "$image" \
-    bash -c 'bash /a30/build-in.sh "$1" "$2" "$4" && { [[ $3 != wifi ]] || bash /a30/wifi-in.sh "$1" "$2" "$4"; }' bash \
+    bash -c 'bash /a30/build-in.sh "$1" "$2" "$4" && { [[ $3 != wifi ]] || bash /a30/wifi-in.sh "$1" "$2"; }' bash \
     "$(nproc)" "$gpl_sha" "$stage" "${pins##*/}" > "$log" 2>&1; then
     grep -E '^(kernel|wifi):' "$log" || true
     tail -n 30 "$log"
@@ -291,7 +291,7 @@ fi
         echo "oot ${f##*/} $(stat -c %s "$f") $(md5sum < "$f" | cut -c1-32)" \
             "$(cmp -s "$f" "$st/modules/${f##*/}" && echo "equal to Sony's" || echo "differs from Sony's")"
     done
-    awk '$1 == "differs" {print "differs", $2}' "$pins"
+    sed 's/^/differs /' "$out/differs.txt"
     sed -n 's/^check: //p' "$out/check.txt"
     if [[ $stage == wifi ]]; then
         echo "wifi bp.config $(md5sum < "$wo/bp.config" | cut -c1-32)"

@@ -27961,7 +27961,7 @@ void App::tick_at(int64_t now)
     if (pick_path_.empty())
         pick_up_ = pick_gone_ = false;
     post_output();
-    if (!style_on()) {
+    if (!style_on() || held(PageId::Bt)) {
         bt_page_.set_jack_first(!audio_off() && jack_detect_ && output_effective(), now);
         bt_page_.set_no_output(player_ && player_->no_output(), now);
     }
@@ -27988,18 +27988,16 @@ void App::tick_at(int64_t now)
             net_page_(wifi_hold);
     }
     page_hold_tick(now);
-    if (!style_on()) {
-        if (over_ == Over::Dialog && dialog_ == DialogKind::WifiForget && !over_closing_ &&
-            (!held(PageId::Wifi) || wifi_page_.forget_held()))
-            close_overlay(now);
-        if (!(sys_ && sys_->card_changing()) && over_ == Over::Sheet && sheet_.format && format_stale())
-            close_row_sheet(false, now);
-        if (!(sys_ && sys_->card_changing()) && ((format_open() && format_stale()) || (check_open() && check_stale()) ||
-                                                  (rebuild_open() && rebuild_stale())))
-            close_overlay(now);
-        if (over_ == Over::Sheet && (sheet_.art || sheet_.artists) && !prefs().artist_photo)
-            close_overlay(now);
-    }
+    if (over_ == Over::Dialog && dialog_ == DialogKind::WifiForget && !over_closing_ &&
+        (!held(PageId::Wifi) || wifi_page_.forget_held()))
+        close_overlay(now);
+    if (!(sys_ && sys_->card_changing()) && over_ == Over::Sheet && sheet_.format && format_stale())
+        close_row_sheet(false, now);
+    if (!(sys_ && sys_->card_changing()) && ((format_open() && format_stale()) || (check_open() && check_stale()) ||
+                                              (rebuild_open() && rebuild_stale())))
+        close_overlay(now);
+    if (!style_on() && over_ == Over::Sheet && (sheet_.art || sheet_.artists) && !prefs().artist_photo)
+        close_overlay(now);
     now_ = now;
     if (nudge_ != Nudge::Idle) {
         nudge(now);
@@ -28147,23 +28145,23 @@ void App::tick_at(int64_t now)
                 open_value_sheet(now);
             own_open_ = false;
         }
-        if (!stack_.empty() && top() == PageId::Bt) {
-            bt_page_.set_codec(codec_value());
-            bt_page_.set_audio(prefs().bt_audio);
-            if (over_ == Over::Sheet && sheet_.value)
-                settings_.set_info(settings_info(), now);
-        }
         if (in_stack(PageId::Led))
             led_rows();
     }
+    if (at_top(PageId::Bt)) {
+        bt_page_.set_codec(codec_value());
+        bt_page_.set_audio(prefs().bt_audio);
+        if (over_ == Over::Sheet && sheet_.value)
+            settings_.set_info(settings_info(), now);
+    }
     web_tick(now);
+    if (held(PageId::UsbDac)) {
+        usb_dac_rows();
+        usb_dac_page_.set_state(usb_dac_, usb_dac_rise_, now);
+        if (over_ == Over::Sheet && sheet_.value)
+            settings_.set_info(settings_info(), now);
+    }
     if (!style_on()) {
-        if (in_stack(PageId::UsbDac)) {
-            usb_dac_rows();
-            usb_dac_page_.set_state(usb_dac_, usb_dac_rise_, now);
-            if (over_ == Over::Sheet && sheet_.value)
-                settings_.set_info(settings_info(), now);
-        }
         if (pd_value_ != SettingsPage::Key::None && phase_ == Phase::Page && top() == PageId::UsbDac && page_settled() &&
             over_ == Over::None && usb_dac_page_.idle(now)) {
             SettingsPage::Key k = pd_value_;
@@ -28462,9 +28460,7 @@ void App::tick_at(int64_t now)
     if (shown(PageId::Settings))
         settings_.set_info(settings_info(), now);
     power_tick(now);
-    if (!style_on()) {
-        value_tick(now);
-    }
+    value_tick(now);
     if (upd_wait_ && !po_ && upd_art_->update_hold_acked(upd_mark_)) {
         upd_wait_ = false;
         update_start(now);
@@ -28538,8 +28534,8 @@ void App::tick_at(int64_t now)
     }
     if (pair_wait_ && !off_ && !po_ && over_ == Over::None && page_settled())
         open_pair_ask(now);
+    row_tick(now);
     if (!style_on()) {
-        row_tick(now);
         kbd_long(now);
         input_depth_++;
         if (lp_armed_ && now - lp_at_ >= ms(tok::input_keyHoldMs))

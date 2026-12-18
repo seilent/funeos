@@ -276,7 +276,7 @@ SetupPage::Act SetupPage::event(const Event& e, int64_t now)
             panel_dirty_ = true;
             return accept(i - lead_, now);
         }
-        bool scrim = menu_.form() == Menu::Dialog ? !menu_.title_hit(down_x_, down_y_)
+        bool scrim = menu_.form() == Menu::Dialog ? !menu_.title_hit(down_x_, down_y_) && !menu_.lead_hit(down_y_)
                                                   : down_y_ < fx_div(fx_int(kPortraitH - menu_.panel_h()), ppu());
         if (scrim && !keep)
             close(now);

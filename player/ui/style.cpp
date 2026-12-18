@@ -401,7 +401,7 @@ void Style::prepare(int64_t now)
         int first = first_row(fr), end = rows_shown(fr);
         bool art = art_list(fr);
         if (first != fr.win) {
-            int span = art ? kArtSlots : kTextSlots, back = art ? 3 : 6;
+            int span = art ? kArtSlots : kTextSlots, back = art ? kArtAbove : kTextAbove;
             int lo = std::max(0, first - back), hi = std::min(list_size(fr), first + span - back);
             for (int r = lo; r < hi; r++)
                 if (fr.win < 0 || r < fr.win - back || r >= fr.win + span - back)
@@ -742,7 +742,8 @@ int Style::length(Kind k) const
             last += px_of(tok::rail_rowRiseLag) + px_of(tok::rail_rowRiseGap) * (rows - 1);
         return std::max(px_of(tok::rail_growMs), last + px_of(tok::rail_riseMs));
     }
-    int gap = ms_of(tok::rail_bandGap), bands = 3 * gap + ms_of(tok::rail_bandLead) + ms_of(tok::rail_bandMs);
+    int gap = ms_of(tok::rail_bandGap);
+    int bands = (kBands - 1) * gap + ms_of(tok::rail_bandLead) + ms_of(tok::rail_bandMs);
     int rows = k == Kind::Bands ? rows_shown(sd) - first_row(sd) : 0;
     return rows ? std::max(bands, ms_of(tok::rail_rowsFrom) + ms_of(tok::rail_rowsGap) * (rows - 1) +
                                       ms_of(tok::rail_rowsMs))

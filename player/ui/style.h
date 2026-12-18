@@ -90,6 +90,7 @@ constexpr int kHeroSlots = 3, kHeroSlotW = px_of(tok::rail_contentX1) - px_of(to
 constexpr Rect hero_slot(int i) { return {0, i * kHeroSlotH, kHeroSlotW, (i + 1) * kHeroSlotH}; }
 
 constexpr int kArtSlots = 16, kArtSlotH = 80, kArtSlotDy = 36, kTextSlots = 26, kTextSlotH = 48, kTextSlotDy = 24;
+constexpr int kArtAbove = 3, kTextAbove = 6;
 
 constexpr Rect art_slot(int i) { return {0, i * kArtSlotH, kPortraitW, (i + 1) * kArtSlotH}; }
 constexpr Rect text_slot(int i) { return {0, i * kTextSlotH, kPortraitW, (i + 1) * kTextSlotH}; }
@@ -99,6 +100,8 @@ constexpr int kNpLinesTop = px_of(tok::rail_npTitleBaseline) - px_of(tok::rail_n
 constexpr int kNpBoxes = 6;
 
 constexpr Rect np_slot(int i) { return {0, i * kNpSlotH, kPortraitW, (i + 1) * kNpSlotH}; }
+
+constexpr int kBands = kPortraitH / px_of(tok::rail_bandH);
 
 constexpr bool all_inside(Rect (*at)(int), int n, int w, int h)
 {

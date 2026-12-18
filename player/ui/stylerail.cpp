@@ -116,6 +116,7 @@ static_assert(kOpRows + 3 * kArtRowsFit <= kOpRing && kOpRows + 2 * kTextRowsFit
                   kOpAlbumRows + 2 * kTrackRowsFit < kOpFall,
               "the row ops end before the ring and the moves");
 static_assert(2 * kArtRowsFit <= kRowCells, "both sides' art rows fit the row cells at once");
+static_assert(kBands * px_of(tok::rail_bandH) == kPortraitH, "the rail's bands cover the screen");
 static_assert(kNpLinesTop + kNpSlotH <= kPortraitH && px_of(tok::rail_npNext1Baseline) < kNpLinesTop + kNpSlotH,
               "the Now Playing lines fit one StyT slot on the screen");
 
@@ -158,7 +159,7 @@ void Style::band_ops(Frame& f, uint16_t first, int64_t now, bool live) const
 {
     bool back = move_.kind == Kind::Back;
     int64_t t = now - move_.at;
-    int side = back ? move_.from : move_.to, w = kScreen.x1, h = px_of(tok::rail_bandH), n = kScreen.y1 / h;
+    int side = back ? move_.from : move_.to, w = kScreen.x1, h = px_of(tok::rail_bandH), n = kBands;
     int ms = ms_of(tok::rail_bandMs), lead = ms_of(tok::rail_bandLead), gap = ms_of(tok::rail_bandGap);
     auto slide = [&](int64_t at) {
         return fx_round(fx_mul(fx_int(w), curve(Curve::Sweep, fx_div(fx_int((int)at), fx_int(ms)))));
@@ -1613,8 +1614,8 @@ void Style::paint_rows(Canvas& c, const Side& sd) const
     TextStyle times{Weight::StyleRegular, px_of(tok::rail_trackTime)};
     int x0 = px_of(tok::rail_contentX0), x1 = px_of(tok::rail_contentX1);
     Item it;
-    int first = first_row(sd), lo = std::max(0, first - (art ? 3 : 6));
-    int hi = std::min(list_size(sd), first + (art ? 13 : 20));
+    int first = first_row(sd), back = art ? kArtAbove : kTextAbove, lo = std::max(0, first - back);
+    int hi = std::min(list_size(sd), first + (art ? kArtSlots : kTextSlots) - back);
     for (int row = lo; row < hi; row++) {
         Rect s = art ? art_slot(row % kArtSlots) : text_slot(row % kTextSlots);
         if (c.clip().intersect(s).empty() || !list_item(sd, row, it))

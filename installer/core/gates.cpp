@@ -183,6 +183,9 @@ const char* const kOutsideUpdate = "Android was updated on this player since you
 const char* const kStopNotYet = "funeOS is not installed yet. Choose BOOT ANDROID on the player.";
 const char* const kVersionNote =
     "You can install funeOS on software version {1}, but funeOS was made for version {0}.";
+const char* const kModelNote =
+    "Android on this player is for a different NW-A105 model than when you last ran the installer. The data for that "
+    "model is used.";
 const char* const kBootRecordNote = "The player's boot record did not read, so the number of start attempts "
                                     "funeOS has left is unknown. The install goes on, and Android may start the next "
                                     "time the player restarts.";

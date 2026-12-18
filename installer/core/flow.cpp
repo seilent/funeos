@@ -2966,7 +2966,7 @@ bool Flow::model_check(Adb& a, Step& w, bool rec)
             w = journal_failed();
             return false;
         }
-        note("The model of this player changed (" + m.model + "), so that model is used.");
+        note(kModelNote);
     }
     if (j_.get("model").empty())
         j_.add("model", m.model);

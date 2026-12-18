@@ -1018,7 +1018,7 @@ int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, boo
             if (d.kind != kind)
                 continue;
             any = any ? any : k;
-            if (bufs && d.bufs != bufs)
+            if (d.piece || (bufs && d.bufs != bufs))
                 continue;
             int64_t g = std::max(0, w - shape(k).w) + (int64_t)std::max(0, h - shape(k).h);
             if (!near || g < gap) {

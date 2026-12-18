@@ -1526,6 +1526,8 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
 void Style::paint_page(Canvas& c, const Side& sd) const
 {
     c.fill(kScreen, roles_->dark);
+    if (sd.screen == (int)Screen::Shared && page_paint_)
+        page_paint_(c, sd.page);
     paint_status(c);
     if (sd.screen == (int)Screen::Home)
         paint_home(c);

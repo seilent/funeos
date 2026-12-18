@@ -561,6 +561,7 @@ App::App(Fonts& fonts, TileCache& tiles)
             else
                 return backend_.layer_held(id);
         });
+        style_.set_page_paint([this](Canvas& c, PageId id) { shared_paint(c, id); });
     }
     move_src_.app = this;
     saver_src_.app = this;
@@ -17838,7 +17839,7 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
             format_confirm(now);
         return;
     case SettingsPage::Act::CompanionPair:
-        if (phase_ != Phase::Page || over_ != Over::None)
+        if (!shown(PageId::Settings) || over_ != Over::None)
             return;
         pair_window(false, now);
         return;
@@ -17857,7 +17858,7 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         return;
 #endif
     case SettingsPage::Act::Wifi:
-        if (phase_ != Phase::Page || over_ != Over::None || !wifi_send_ || !prefs().wifi_radio)
+        if (!shown(PageId::Settings) || over_ != Over::None || !wifi_send_ || !prefs().wifi_radio)
             return;
         if (press_take(PageId::Wifi, (int)SettingsPage::Key::Wifi))
             wifi_page_.scan();
@@ -17876,7 +17877,7 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         push_page(PageId::Led, now);
         return;
     case SettingsPage::Act::WebUi:
-        if (phase_ != Phase::Page || over_ != Over::None || !web_send_ || !(prefs().wifi_radio || web_usb_on()))
+        if (!shown(PageId::Settings) || over_ != Over::None || !web_send_ || !(prefs().wifi_radio || web_usb_on()))
             return;
         web_rows();
         web_pop_ = false;
@@ -19764,8 +19765,10 @@ bool App::shot_page_point(const std::string& part, const std::string& arg, fx& x
         y = (tok::pivotTop + tok::pivotBottom) / 2;
         return on_screen() && ch.pivot_hit(x, y) == at;
     }
-    if (part == "row" && arg == "style") {
-        int i = settings_.row_of(SettingsPage::Key::UiStyle);
+    if (part == "row" && (arg == "style" || arg == "wifi")) {
+        int i = settings_.row_of(arg == "wifi" ? SettingsPage::Key::Wifi : SettingsPage::Key::UiStyle);
+        log_info("funeos: shot page row %s at %d on pivot %s, style faces %d\n", arg.c_str(), i,
+                 ch.active() >= 0 && ch.active() < ch.pivots() ? ch.name(ch.active()) : "none", (int)style_faces_);
         if (i < 0)
             return false;
         x = u(kPortraitW / 2);
@@ -19890,8 +19893,10 @@ void App::style_touch(const Event& e, int64_t now)
         if (e.kind == Ev::TouchDown)
             shared_touch_ = style_.page_rest() && !style_.edge_down(e);
         if (shared_touch_) {
-            if (style_.page_rest())
+            if (style_.page_rest()) {
                 shared_event(style_.page_top(), e, now, false, false);
+                style_.bump_page();
+            }
             else if (e.kind == Ev::TouchUp)
                 take_touch();
             shared_touch_ = e.kind != Ev::TouchUp;
@@ -31374,6 +31379,8 @@ const char* App::style_term(bool pan) const
             return "pending_lists_ && !pending_ && page_settled()";
         if (const char* t = style_.motion_term(now_, pan && style_parts_shown()))
             return t;
+        if (style_.page_rest() && page_animating(style_.page_top(), now_, false))
+            return "style_.page_rest() && page_animating(style_.page_top(), now_, false)";
         return page_full_ || style_.due() ? "style" : nullptr;
     } else {
         return nullptr;
@@ -46245,10 +46252,23 @@ void App::style_page(int64_t now, Presenter& p)
         }
         storage_frame(now, p, d);
     } else {
+        if (style_.page_rest() && (page_full_ || page_animating(style_.page_top(), now, false)))
+            style_.bump_page();
         style_show(now, p, d);
     }
     if (!d.empty())
         p.present(d);
+}
+
+void App::shared_paint(Canvas& c, PageId id)
+{
+#if FD_DEVCTL || !defined(FD_ALSA)
+    int64_t t0 = prof::mono_ns();
+#endif
+    render_page(id, c, now_, false, false, false);
+#if FD_DEVCTL || !defined(FD_ALSA)
+    log_info("funeos: style shared paint %d %lld us\n", (int)id, (long long)((prof::mono_ns() - t0) / 1000));
+#endif
 }
 
 void App::frame_at(int64_t now, Presenter& p)

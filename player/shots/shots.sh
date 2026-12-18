@@ -629,10 +629,13 @@ for style_tap in home:2000:0:tap:hero home:2000:0:tap:item:0 home:2000:0:tap:rec
     style_list+=("style:$style_tap:teal")
 done
 style_list+=(style:np:1000:0:volcap:teal)
-for style_page in 7500:0:tap:item:3:pagetap:pivot:display 3500:0:tap:item:3:pagetap:header \
-    7500:0:tap:item:3:pagetap:row:style 8400:0:tap:item:3:pagetap:sheet:0; do
+for style_page in 2000:0:tap:item:3 9900:0:tap:item:3:pagetap:pivot:display 3500:0:tap:item:3:pagetap:header \
+    1000:0:rxstay:run60 1000:0:webidle:run60; do
     style_list+=("style:home:$style_page:teal")
 done
+[[ $board == m500 ]] && style_list+=(style:home:9900:0:tap:item:3:pagetap:row:style:teal
+    style:home:10700:0:tap:item:3:pagetap:sheet:0:teal)
+[[ $board == a105 ]] && style_list+=(style:home:9900:0:tap:item:3:pagetap:row:wifi:teal)
 ask_list=()
 for ask_case in askusb asknotice askplayer askupdate askgoback askbuiltin askimport askpin askpinshow askpair askweb \
     askapp askapperror askkeys askvol asklock asklockpin askdiscard asklockclock asklockvol askhold askstorage; do

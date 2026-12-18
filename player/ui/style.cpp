@@ -572,6 +572,12 @@ int Style::pl_of(uint16_t id)
     return id == kStyText2 ? kPlText2 : -1;
 }
 
+void Style::bump_page()
+{
+    if (sides_[front_].screen == (int)Screen::Shared)
+        bump(pl_[front_], kScreen);
+}
+
 void Style::bump(Pl& p, Rect r)
 {
     if (running()) {
@@ -600,7 +606,7 @@ bool Style::key(int side, const Entry& e)
         held.lists = sd.lib.lists;
     }
     const Lib& lib = hold ? held : lib_;
-    bool page = sd.screen != (int)e.screen || sd.item != e.item;
+    bool page = sd.screen != (int)e.screen || sd.item != e.item || sd.page != e.page;
     if (!page && same_lib(sd.lib, lib))
         return false;
     if (side == front_ && sd.screen >= 0 && (sd.screen != (int)e.screen || sd.key != e.key))
@@ -608,6 +614,7 @@ bool Style::key(int side, const Entry& e)
     sd.screen = (int)e.screen;
     sd.item = e.item;
     sd.key = e.key;
+    sd.page = e.page;
     sd.lib = lib;
     sd.artist_albums.clear();
     if (e.screen == Screen::ArtistAlbums && lib_.snap && artist_row(*lib_.snap, lib_.artists.get(), e.item))

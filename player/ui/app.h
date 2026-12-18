@@ -2569,6 +2569,7 @@ private:
     void style_key(const Event& e, int64_t now);
     void style_touch(const Event& e, int64_t now);
     bool shared_event(PageId id, const Event& e, int64_t now, bool by_key, bool prep);
+    void shared_paint(Canvas& c, PageId id);
     void style_play(int64_t now);
     void render_storage(Canvas& c);
     std::string mount_line() const;

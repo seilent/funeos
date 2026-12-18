@@ -258,6 +258,8 @@ public:
     const FrameSources& src() const { return src_; }
     void set_whole(std::function<bool(uint16_t, uint32_t)> w) { whole_ = std::move(w); }
     void set_held(std::function<uint32_t(uint16_t, uint32_t)> h) { held_ = std::move(h); }
+    void set_page_paint(std::function<void(Canvas&, PageId)> p) { page_paint_ = std::move(p); }
+    void bump_page();
     int rest_ids(uint16_t* out) const;
     int move_ids(uint16_t* out) const;
     void go(Screen s, uint32_t item) { stack_.push_back({s, item, key_of(s, item)}); }
@@ -378,6 +380,7 @@ private:
         int screen = -1;
         uint32_t item = kNone;
         uint64_t key = 0;
+        PageId page = PageId::Hub;
         Lib lib;
         std::vector<uint32_t> artist_albums;
         int track_x = 0;
@@ -594,6 +597,7 @@ private:
     int hero_cell_[kHeroCells] = {kCellHero, kCellHero + 1, kCellHero + 2};
     std::function<bool(uint16_t, uint32_t)> whole_;
     std::function<uint32_t(uint16_t, uint32_t)> held_;
+    std::function<void(Canvas&, PageId)> page_paint_;
     Keys shown_;
     Buffer art_{0, 0};
     uint32_t art_gen_ = 0;
@@ -626,6 +630,8 @@ struct NoStyle {
     const FrameSources& src() const;
     void set_whole(std::function<bool(uint16_t, uint32_t)> w);
     void set_held(std::function<uint32_t(uint16_t, uint32_t)> h);
+    void set_page_paint(std::function<void(Canvas&, PageId)> p);
+    void bump_page();
     int rest_ids(uint16_t* out) const;
     int move_ids(uint16_t* out) const;
     void go(Screen s, uint32_t item);

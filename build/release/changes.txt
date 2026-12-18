@@ -15,3 +15,5 @@ v0.6.0.2 Crash screen saves logs to the card
 v0.6.0.2 Crash screen clears after a power cycle
 v0.6.0.3 Memory card fix for the NW-A40 series
 v0.6.0.3 Crash fix for some Settings lists
+v0.6.0.4 Wi-Fi on the NW-A40 and NW-A50 series
+v0.6.0.4 NW-A40 and A50 web UI, player updates

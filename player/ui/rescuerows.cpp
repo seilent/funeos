@@ -35,13 +35,11 @@ const std::vector<RescueRow> kTable = {
 
     {"start", "start fune", kRescueM500, P::Top, S::Always, K::Exit, 0, P::None, nullptr, {}, 0, {}, A::Row},
     {"install", "install m500.upt", kRescueM500, P::Top, S::Image, K::Write, 0, P::None, kM500Rec,
-     {"install", "m500.upt"}, 900, {"install m500.upt?"}, A::Row, "installs the version on the card", kYes,
-     kNo},
+     {"install", "m500.upt"}, 900, {"install m500.upt?"}, A::Row, "installs the version on the card"},
     {"logs", "copy logs", kRescueM500, P::Top, S::CardRw, K::Write, 0, P::None, kM500Rec, {"logs"}, 120,
-     {"copy logs to the card?"}, A::Row, "into funeos-logs on the card", kYes, kNo},
+     {"copy logs to the card?"}, A::Row, "into funeos-logs on the card"},
     {"fulllogs", "copy full logs", kRescueM500, P::Top, S::CardRw, K::Write, 0, P::None, kM500Rec, {"logs", "full"},
-     300, {"copy full logs?"}, A::Row, "every log on the dap, into funeos-logs", kYes, kNo,
-     "pairings and logins stay out"},
+     300, {"copy full logs?"}, A::Row, "every log on the dap, into funeos-logs", "pairings and logins stay out"},
     {"reboot", "reboot", kRescueM500, P::Top, S::Always, K::Exit, 11, P::None, nullptr, {}, 0, {}, A::Row},
     {"poweroff", "power off", kRescueM500, P::Top, S::Always, K::Exit, 12, P::None, nullptr, {}, 0, {}, A::Row},
 

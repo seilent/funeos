@@ -221,7 +221,11 @@ install_image() {
         echo "$1 not installed: storage not mounted"
         return 1
     }
-    [ -x "$datafw" ] && FUNEOS_ROOT=$r "$datafw" battery || {
+    [ -x "$datafw" ] || {
+        echo "$1 not installed: no funeos-datafw in this recovery"
+        return 1
+    }
+    FUNEOS_ROOT=$r "$datafw" battery || {
         echo "$1 not installed: battery"
         return 1
     }

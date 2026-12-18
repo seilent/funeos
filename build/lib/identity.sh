@@ -186,7 +186,7 @@ face_files() {
         fi
     fi
     for f in $ranged $serif; do
-        lic+=("${f%-*}-OFL.txt")
+        [[ " ${lic[*]} " == *" ${f%-*}-OFL.txt "* ]] || lic+=("${f%-*}-OFL.txt")
     done
     echo "$prim $ranged${serif:+ $serif}${style:+ $style} ${lic[*]}"
 }

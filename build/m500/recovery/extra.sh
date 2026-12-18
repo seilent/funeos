@@ -24,11 +24,20 @@ mkdir -p "$OUT"
     echo "644:etc/funeos/datatable=$po/datatable"
     echo "644:etc/funeos/board=$OUT/board"
     [ "${RECMARK:-0}" = 1 ] && echo "644:m500w/recmark=$OUT/recmark"
+    echo "644:usr/share/funeos/fonts/OFL.txt=$FONTS/OFL.txt"
     for f in $(face_files ramdisk); do
         echo "644:usr/share/funeos/fonts/$f=$FONTS/$f"
     done
 } > "$OUT/extra.txt"
 echo m500 > "$OUT/board"
+twice=$(cut -d= -f1 "$OUT/extra.txt" | sort | uniq -d)
+[ -z "$twice" ] || die "listed twice: $twice"
+rm -rf "${OUT:?}/stage"
+mkdir -p "$OUT/stage/usr/share/funeos/fonts"
+while IFS== read -r dest src; do
+    case ${dest#*:} in usr/share/funeos/fonts/*) cp "$src" "$OUT/stage/${dest#*:}" ;; esac
+done < "$OUT/extra.txt"
+font_check "$OUT/stage" "the m500 recovery ramdisk"
 while IFS== read -r _ src; do
     [ -s "$src" ] || [ "$src" = "$OUT/recmark" ] || die "$src is missing or empty"
 done < "$OUT/extra.txt"

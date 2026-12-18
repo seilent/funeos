@@ -230,6 +230,7 @@ public:
     size_t scaled_bytes() const { return scaled_.bytes; }
     size_t plain_bytes() const { return plain_.bytes; }
     size_t plain_count() const { return plain_.map.size(); }
+    uint32_t plain_rev() const { return plain_.rev; }
     size_t scaled_count() const { return scaled_.map.size(); }
     size_t plain_nodes() const { return plain_.lru.size(); }
     uint32_t rasters() const { return rasters_; }

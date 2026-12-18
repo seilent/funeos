@@ -188,7 +188,7 @@ void Style::choose(UiStyle s, ColorScheme c)
         mark_ = Buffer(kMarkW, kMarkH);
         art_gen_++;
         write_marks();
-        digits_ = false;
+        digits_ = digits_failed_ = digits_said_ = false;
         if constexpr (board::kMem.ledger) {
             size_t n = (art_.pix.size() + mark_.pix.size()) * sizeof(Pix);
             mem::set(this, mem::Class::Style, n, n);
@@ -213,7 +213,7 @@ void Style::prepare(int64_t now)
 {
     if (!on())
         return;
-    if (!digits_)
+    if (!digits_ && (!digits_failed_ || fonts_.plain_rev() != digits_rev_) && !fonts_.owes())
         write_digits();
     if (pl_owed_ && !fonts_.owes()) {
         uint32_t owed = std::exchange(pl_owed_, 0u);
@@ -1644,7 +1644,7 @@ void Style::write_digits()
 {
     TextStyle st{Weight::StyleBold, px_of(tok::rail_volNumber)};
     int base = (kMarkH + fonts_.ascent(st.px) - fonts_.descent(st.px)) / 2;
-    uint32_t epoch = fonts_.owed_epoch();
+    uint32_t epoch = fonts_.owed_epoch(), deferred = fonts_.deferrals();
     bool ok = true;
     Buffer scratch(kDigitW, kMarkH);
     Surface m = mark_.surface();
@@ -1661,8 +1661,13 @@ void Style::write_digits()
                 m.at(r.x0 + x, r.y0 + y) = LiveF::pack((LiveF::unpack(s.at(x, y)) >> 8 & 255) << 8);
     }
     digits_ = ok && fonts_.owed_epoch() == epoch;
-    if (!digits_)
+    if (!digits_) {
+        digits_failed_ = !fonts_.owes() && fonts_.deferrals() == deferred;
+        digits_rev_ = fonts_.plain_rev();
+        if (digits_failed_ && !std::exchange(digits_said_, true))
+            fprintf(stderr, "funeos: style volume digits not drawn, no glyph owed\n");
         return;
+    }
     mark_gen_++;
     seq_++;
     log_info("funeos: style marks digits written\n");

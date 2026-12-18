@@ -560,7 +560,9 @@ private:
     fx level_from_ = 0;
     int64_t line_at_ = -1, tab_in_ = -1, tab_last_ = -1, tab_move_ = -1, roll_at_ = -1, level_at_ = -1, line_fade_ = -1;
     int tab_dx0_ = 0, tab_fade0_ = 0, tab_top0_ = 0, tab_bottom0_ = 0;
-    bool swap_ = false, digits_ = false, held_still_ = false, answered_ = false, line_own_ = false;
+    bool swap_ = false, digits_ = false, digits_failed_ = false, digits_said_ = false, held_still_ = false,
+         answered_ = false, line_own_ = false;
+    uint32_t digits_rev_ = 0;
     int64_t rest_at_ = -1, bar_t_ = -1;
     Slot slots_[kNpSlots];
     int line_slot_ = 0, line_left_ = 0;

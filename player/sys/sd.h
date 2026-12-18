@@ -402,7 +402,7 @@ private:
     bool hw_ro() const;
     bool adopt_fix();
     bool pend_has(const FatVolume& v) const;
-    bool fix_child(pid_t pid) const;
+    bool fix_child(pid_t pid, std::string* cmd = nullptr) const;
     void adopt_done(SdJob& j, bool rw, bool mode, bool wp);
     void format_note(bool ok);
     void format_over(bool ok);

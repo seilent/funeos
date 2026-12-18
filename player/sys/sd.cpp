@@ -966,11 +966,10 @@ bool RealOps::reap(pid_t pid, int* code)
     if (r == 0)
         return false;
     if (r < 0 && errno == ECHILD) {
-        std::string c = read_small("/proc/" + std::to_string(pid) + "/cmdline");
-        if (c.compare(0, sizeof kMkfs, kMkfs, sizeof kMkfs) == 0 ||
-            c.compare(0, sizeof kFatck, kFatck, sizeof kFatck) == 0 ||
-            (*kMkfsExfat && c.compare(0, sizeof kMkfsExfat, kMkfsExfat, sizeof kMkfsExfat) == 0))
-            return false;
+        const char* bins[] = {kMkfs, kFatck, kMkfsExfat};
+        for (const char* b : bins)
+            if (*b && proc_cmdline("/proc", pid, real_of(b)).compare(0, strlen(b) + 1, b, strlen(b) + 1) == 0)
+                return false;
     }
     *code = r == pid && WIFEXITED(st) ? WEXITSTATUS(st) : -1;
     return true;
@@ -4168,11 +4167,14 @@ bool SdMachine::pend_has(const FatVolume& v) const
     return fat_pend_has(read_small(p_.fix_pend), v);
 }
 
-bool SdMachine::fix_child(pid_t pid) const
+bool SdMachine::fix_child(pid_t pid, std::string* cmd) const
 {
     std::string c = proc_cmdline(p_.proc, pid, real_of(kFatck));
-    return c.compare(0, sizeof kFatck, kFatck, sizeof kFatck) == 0 &&
-           c.find(std::string("\0--repair\0", 10)) != std::string::npos;
+    bool ok = c.compare(0, sizeof kFatck, kFatck, sizeof kFatck) == 0 &&
+              c.find(std::string("\0--repair\0", 10)) != std::string::npos;
+    if (ok && cmd)
+        *cmd = std::move(c);
+    return ok;
 }
 
 int SdMachine::repair_wanted(SdJob& j)
@@ -4567,11 +4569,12 @@ bool SdMachine::hw_ro() const
 bool SdMachine::adopt_fix()
 {
     pid_t pid = (pid_t)atoi(trim(read_small(p_.fix_marker)).c_str());
-    if (!fix_child(pid)) {
+    std::string c;
+    if (!fix_child(pid, &c)) {
         pid = 0;
         if (DIR* d = opendir(p_.proc.c_str())) {
             while (dirent* e = readdir(d))
-                if (numeric(e->d_name) && fix_child((pid_t)atoi(e->d_name))) {
+                if (numeric(e->d_name) && fix_child((pid_t)atoi(e->d_name), &c)) {
                     pid = (pid_t)atoi(e->d_name);
                     break;
                 }
@@ -4583,7 +4586,6 @@ bool SdMachine::adopt_fix()
         ::unlink(p_.fix_prog.c_str());
         return false;
     }
-    std::string c = read_small(p_.proc + "/" + std::to_string(pid) + "/cmdline");
     fix_prog_ = c.find(std::string("\0--progress\0", 12)) != std::string::npos;
     if (!fix_prog_)
         ::unlink(p_.fix_prog.c_str());

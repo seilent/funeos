@@ -12,7 +12,6 @@ namespace fd::inst {
 constexpr unsigned kFbCommandMs = 10000, kFbChunkMs = 30000, kFbDrainMs = 100, kFbFlushMs = 3000, kFbFlushReadMs = 50;
 constexpr uint64_t kFbGetvarMs = 10000, kFbUnlockMs = 300000, kFbEraseMs = 300000;
 constexpr size_t kFbPacketMax = 512, kFbCommandMax = 64, kFbChunk = 1u << 20;
-constexpr uint32_t kFbDownloadMax = 0x19000000;
 
 enum class FbStatus { Okay, Fail, Data, Timeout, OutTimeout, Bad, Usb };
 enum class FbProbe { Ours, Other, Silent, Desync };
@@ -92,7 +91,7 @@ private:
     uint8_t in_ = 0, out_ = 0;
     std::string id_, serial_, probe_text_, open_step_;
     const FbLoader* loader_ = &kFbA105;
-    uint64_t max_ = kFbDownloadMax;
+    uint64_t max_ = 0;
     FbProbe probe_ = FbProbe::Silent;
     FbFault fault_;
     bool busy_ = false, open_ = false, tainted_ = false, probed_ = false, clean_ = false;

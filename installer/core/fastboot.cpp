@@ -151,8 +151,10 @@ UsbError Fastboot::open(const UsbDevice& d, bool busy_unlock, const std::string&
 {
     close();
     loader_ = &loader;
-    max_ = kFbDownloadMax;
-    fb_number(loader.download_max, max_);
+    max_ = 0;
+    open_step_ = "the fastboot download size";
+    if (!fb_number(loader.download_max, max_))
+        return UsbError::Other;
     open_step_ = "the fastboot interface lookup";
     const UsbIface* f = d.iface(0xff, 0x42, 0x03);
     if (!f || !f->ep_in || !f->ep_out)
@@ -442,7 +444,7 @@ bool Fastboot::flush()
     int writes = 0;
     bool replied = false;
     std::string end;
-    while (!replied && sent < (uint64_t)kFbDownloadMax + kFbChunk) {
+    while (!replied && sent < max_ + kFbChunk) {
         UsbError e = t_.bulk_out(out_, zero.data(), zero.size(), kFbFlushMs);
         writes++;
         if (e != UsbError::Ok) {

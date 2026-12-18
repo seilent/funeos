@@ -255,7 +255,7 @@ cmd_unpack() {
 player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} g=$dir/gen d f
     local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} adbd=${FUNEOS_ADBD_OUT:-$repo/build/pkg/adbd/out}
-    local id web dhcp mtd exf x bb ver fonts wr
+    local id web dhcp mtd exf x y bb ver fonts wr
     face_set "$o/fonts"
     local falls=("${fallnames[@]%%:*}")
     for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/devctl" "$o/datatable" "$o/formats" "${fonts[@]}" "$o/ca/ca.der" \
@@ -378,11 +378,13 @@ player_files() {
         install -D -m 775 "$mtd/$f" "$g/usr/sbin/$f"
     done
     x=$("$repo/build/lib/trait.sh" "$b" kMkfsExfat) || die "no kMkfsExfat in the $b board facts"
+    y=$("$repo/build/lib/trait.sh" "$b" kFsckExfat) || die "no kFsckExfat in the $b board facts"
     exf=
-    if [[ -n $x ]]; then
+    if [[ -n $x || -n $y ]]; then
         exf=$("$repo/build/pkg/exfatprogs.sh" | tail -n 1) || die "build/pkg/exfatprogs.sh failed"
-        install -D -m 775 "$exf/mkfs.exfat" "$g$x"
     fi
+    [[ -z $x ]] || install -D -m 775 "$exf/mkfs.exfat" "$g$x"
+    [[ -z $y ]] || install -D -m 775 "$exf/fsck.exfat" "$g$y"
     bb=$(BOARD=$b FUNEOS_BUSYBOX_STOCK=$u/rootfs/bin/busybox "$repo/build/pkg/busybox.sh" "$arch") ||
         die "build/pkg/busybox.sh $arch failed"
     bb=${bb%/bin}
@@ -808,6 +810,13 @@ EOF
     else
         ! sudo -n test -e "$t/rn/usr/sbin/mkfs.exfat" || die "usr/sbin/mkfs.exfat in the image, kMkfsExfat is empty"
     fi
+    x=$("$repo/build/lib/trait.sh" "$b" kFsckExfat) || die "no kFsckExfat in the $b board facts"
+    if [[ -n $x ]]; then
+        sudo -n cmp -s "$t/rn$x" "$dir/gen$x" || die "${x#/} is not the build/pkg/exfatprogs.sh one"
+        echo "fw-$b: ${x#/} exfatprogs $(sudo -n md5sum < "$t/rn$x" | cut -c1-32)"
+    else
+        ! sudo -n test -e "$t/rn/usr/sbin/fsck.exfat" || die "usr/sbin/fsck.exfat in the image, kFsckExfat is empty"
+    fi
     sudo -n cmp -s "$t/rn/bin/busybox" "$dir/gen/bin/busybox" || die "bin/busybox is not the build/pkg/busybox.sh one"
     ! sudo -n cmp -s "$t/rn/bin/busybox" "$u/rootfs/bin/busybox" || die "bin/busybox is the stock one"
     sudo -n grep -qaF 'relayed packet, ignoring' "$t/rn/bin/busybox" || die "bin/busybox has no relay drop"
@@ -1032,8 +1041,9 @@ stage_inputs() {
     bb=${bb%/bin}
     e2fs=$("$repo/build/pkg/e2fsprogs.sh" "$arch")
     mkexf=$("$repo/build/lib/trait.sh" "$b" kMkfsExfat) || die "no kMkfsExfat in the $b board facts"
+    ckexf=$("$repo/build/lib/trait.sh" "$b" kFsckExfat) || die "no kFsckExfat in the $b board facts"
     exf=
-    if [[ -n $mkexf ]]; then
+    if [[ -n $mkexf || -n $ckexf ]]; then
         exf=$(FUNEOS_PKG_ARCH=$arch "$repo/build/pkg/exfatprogs.sh" | tail -n 1) || die "build/pkg/exfatprogs.sh failed"
     fi
     if [[ $arch == a32 ]]; then
@@ -1207,8 +1217,11 @@ stage_rootfs() {
     add 755 "$e2fs/e2fsck" sbin/e2fsck e2fsprogs
     add 755 "$e2fs/mke2fs" sbin/mke2fs e2fsprogs
     add 644 "$e2fs/NOTICE" usr/share/doc/funeos/licenses/e2fsprogs.txt e2fsprogs
-    if [[ -n $exf ]]; then
+    if [[ -n $mkexf ]]; then
         add 755 "$exf/mkfs.exfat" "${mkexf#/}" exfatprogs
+    fi
+    if [[ -n $ckexf ]]; then
+        add 755 "$exf/fsck.exfat" "${ckexf#/}" exfatprogs
     fi
     if [[ $arch == a32 ]]; then
         add 755 "$e2fs/tune2fs" sbin/tune2fs e2fsprogs
@@ -1600,6 +1613,12 @@ EOF
         echo "fw-$b: ${mkexf#/} exfatprogs $(md5sum < "$t/rn$mkexf" | cut -c1-32)"
     else
         [[ ! -e $t/rn/usr/sbin/mkfs.exfat ]] || die "usr/sbin/mkfs.exfat in system.img, kMkfsExfat is empty"
+    fi
+    if [[ -n $ckexf ]]; then
+        cmp -s "$t/rn$ckexf" "$exf/fsck.exfat" || die "${ckexf#/} is not the build/pkg/exfatprogs.sh one"
+        echo "fw-$b: ${ckexf#/} exfatprogs $(md5sum < "$t/rn$ckexf" | cut -c1-32)"
+    else
+        [[ ! -e $t/rn/usr/sbin/fsck.exfat ]] || die "usr/sbin/fsck.exfat in system.img, kFsckExfat is empty"
     fi
     echo "fw-$b: passwords locked, no mtd0 write helper or its marker, board $b, init scripts end in exit 0, init and" \
         "sourced scripts parse with sh -n, card options as the board"

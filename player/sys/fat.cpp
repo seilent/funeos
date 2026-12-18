@@ -18,6 +18,7 @@
 #include "../board/board.h"
 #include "../lib/cards.h"
 #include "../lib/util.h"
+#include "fatdir.h"
 
 namespace fd {
 
@@ -3058,6 +3059,27 @@ std::string fat_results(const FatCheck& c)
     return o + b;
 }
 
+namespace {
+
+int exfat_volume(const uint8_t* s, uint64_t size, FatVolume* v)
+{
+    ExfatGeom g;
+    std::string why;
+    if (!exfat_geom(s, size, &g, &why))
+        return why == "sector" ? kFatNotChecked : kFatBlocking;
+    uint8_t m[512];
+    memcpy(m, s, sizeof m);
+    m[106] &= 0x06;
+    m[107] = 0;
+    m[112] = 0;
+    v->total = g.clusters;
+    v->dirty = s[106] & 0x02;
+    v->fp = fat_fingerprint(m, nullptr);
+    return kFatClean;
+}
+
+}
+
 int fat_volume(FatReader& r, uint64_t size, FatVolume* v)
 {
     *v = FatVolume{};
@@ -3072,6 +3094,8 @@ int fat_volume(FatReader& r, uint64_t size, FatVolume* v)
     if (!v->has_serial)
         v->serial = g.serial;
     v->total = g.total;
+    if (v->fs == "exfat" && *board::kFsckExfat)
+        return exfat_volume(s, size, v);
     if (rc != kFatClean)
         return rc;
     if (r.read(g.fat_off(0) + (uint64_t)(g.bits / 8), e, (size_t)(g.bits / 8)))
@@ -3462,6 +3486,25 @@ bool fat_repairable(const std::string& results, bool* few)
     if (results.empty() || results[0] < '0' || results[0] > '9')
         return false;
     int cls = atoi(results.c_str());
+    auto all = lines_of(results, nullptr);
+    if (std::find(all.begin(), all.end(), "fs exfat") != all.end()) {
+        uint64_t rc = 0, fix = 0, other = 0;
+        for (auto& l : all) {
+            auto w = words(l);
+            uint64_t v = 0;
+            if (w.size() != 2 || !parse64(w[1], &v))
+                continue;
+            if (w[0] == "exfat")
+                rc = v;
+            else if (w[0] == "exfat_fix")
+                fix = v;
+            else if (w[0] == "exfat_cut" || w[0] == "exfat_drop" || w[0] == "exfat_name")
+                other += v;
+        }
+        if (few)
+            *few = false;
+        return cls == kFatBlocking && rc == 4 && fix && !other;
+    }
     if (cls != kFatClean && cls != kFatReport && cls != kFatBlocking)
         return false;
     bool trig = false, art = false, two = false;
@@ -3517,6 +3560,17 @@ std::string fat_pend_drop(const std::string& pend, const FatVolume& v, std::vect
         else
             keep.push_back(p);
     }
+    return pend_text(keep, bad);
+}
+
+std::string fat_pend_add(const std::string& pend, const FatVolume& v)
+{
+    std::vector<std::string> bad;
+    std::vector<Pend> keep;
+    for (auto& p : pend_parse(pend, &bad))
+        if (p.vol != fat_vol(v.serial, v.total))
+            keep.push_back(p);
+    keep.push_back({fat_vol(v.serial, v.total), 0, 0});
     return pend_text(keep, bad);
 }
 

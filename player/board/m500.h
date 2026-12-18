@@ -294,6 +294,7 @@ constexpr bool kMkfsAlign = true;
 constexpr uint32_t kFatClusterCap = 32u << 20;
 constexpr bool kFormatK = false;
 constexpr char kMkfsExfat[] = "/usr/sbin/mkfs.exfat";
+constexpr char kFsckExfat[] = "/usr/sbin/fsck.exfat";
 constexpr UpdateKind kUpdateKind = UpdateKind::InitUpt;
 constexpr const char* kUpdateFile = "m500.upt";
 constexpr const char* kSignFile = "m500.upt";

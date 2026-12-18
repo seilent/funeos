@@ -291,6 +291,7 @@ trait kMkfsAlign 1
 trait kFatClusterCap 33554432
 trait kFormatK 1
 trait kMkfsExfat "/usr/sbin/mkfs.exfat"
+trait kFsckExfat "/usr/sbin/fsck.exfat"
 trait kUpdateKind V1Ota
 trait kUpdateFile "v1.upt"
 trait kUpdateOther "update.upt"

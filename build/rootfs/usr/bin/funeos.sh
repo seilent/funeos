@@ -2268,7 +2268,7 @@ card_mount() {
     fi
     if [ "${3:-}" = ro ]; then
         o=$o,ro
-    elif [ "$2" = vfat ] && [ "${3:-}" = force ] && pending; then
+    elif [ "${3:-}" = force ] && pending; then
         say "card $1 has a repair pending, mounted read only"
         o=$o,ro
     fi

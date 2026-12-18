@@ -3500,7 +3500,8 @@ void SdMachine::check_end(char stopped)
                                          "through_bad", "short_chain", "start_range", "start0_size", "range_reached",
                                          "depth",      "art_drop",   "art_cut",       "lost",        "lost_chains",
                                          "range_lost", "long_chain", "long_svc",      "long_art",    "size0_start",
-                                         "erased",     "erased_art"};
+                                         "erased",     "erased_art", "exfat_fix",     "exfat_cut",   "exfat_drop",
+                                         "exfat_name"};
     for (size_t a = res.find('\n'); a != std::string::npos && a + 1 < res.size();) {
         size_t b = res.find('\n', a + 1);
         std::string line = res.substr(a + 1, (b == std::string::npos ? res.size() : b) - a - 1);
@@ -3531,11 +3532,13 @@ void SdMachine::check_end(char stopped)
     FatRecord was = fat_record(record_line());
     bool fixed = was.cls == "fixed";
     bool few = false, repairable = fat_repairable(res, &few);
-    bool art = cls == kFatBlocking && repairable;
+    bool ex = have_vol_ && vol_.fs == "exfat";
+    bool art = cls == kFatBlocking && repairable && !ex;
     std::string state = fat_rerun_state(cls, dirty, crc);
     bool stale = was.veto == "cap" && !crc.empty() && was.veto_crc == crc && (cls == kFatClean || cls == kFatReport) &&
                  repairable && few && was.rerun != state;
-    bool fix = (cls == kFatClean || cls == kFatReport || art) && repairable && !was.torn && was.fixfail < 2 &&
+    bool exfix = ex && cls == kFatBlocking && !board::kExfatReadOnly;
+    bool fix = (cls == kFatClean || cls == kFatReport || art || exfix) && repairable && !was.torn && was.fixfail < 2 &&
                (was.veto.empty() || was.veto_crc != crc || stale);
     auto mark = [this, fix, crc, stale, state](const char* c) {
         if (!have_vol_)
@@ -3626,11 +3629,11 @@ void SdMachine::check_end(char stopped)
             mark("errors");
         } else {
             fprintf(stderr, "funeos: sd check errors: %s, card read only\n",
-                    cls == kFatMismatch ? "reads differ" : found.c_str());
+                    cls == kFatMismatch ? "reads differ" : found.empty() ? why.c_str() : found.c_str());
             if (have_vol_)
-                rec(vol_, [](FatRecord& r) {
+                rec(vol_, [fix](FatRecord& r) {
                     r.cls = "errors";
-                    r.fix = false;
+                    r.fix = fix;
                     r.closed.clear();
                 });
         }
@@ -3840,6 +3843,8 @@ int SdMachine::repair_wanted(SdJob& j)
 {
     if (!have_vol_ || trim(read_small(p_.block + "/" + disk_ + "/ro")) == "1")
         return 0;
+    if (board::kExfatReadOnly && vol_.fs == "exfat")
+        return 0;
     FatVolume v = vol_;
     if (j.rc[0] != kFatClean && j.vol2.has_serial && !pend_has(v) && pend_has(j.vol2))
         v = j.vol2;
@@ -3893,6 +3898,12 @@ void SdMachine::repair_claimed(SdJob& j)
                                      "--log",    p_.fix_log, "--pend", p_.fix_pend,
                                      "--side",   p_.fix_side, "--progress", p_.fix_prog,
                                      "--bound",  std::to_string(kRepairMs)};
+    if (fix_vol_.fs == "exfat") {
+        argv.push_back("--claim");
+        argv.push_back(part_);
+        ops_.drop(fd);
+        fd = -1;
+    }
     std::string line;
     for (const std::string& a : argv)
         line += (line.empty() ? "" : " ") + a;

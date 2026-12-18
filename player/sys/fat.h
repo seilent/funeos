@@ -194,6 +194,7 @@ std::string fat_record_text(const FatRecord& r);
 int fat_probe(const FatVolume& v, const std::string& record, const std::string& pend = "");
 bool fat_pend_has(const std::string& pend, const FatVolume& v);
 std::string fat_pend_drop(const std::string& pend, const FatVolume& v, std::vector<uint64_t>* runs);
+std::string fat_pend_add(const std::string& pend, const FatVolume& v);
 
 struct FatFmtLine {
     std::string cid, serial, hash, seen, start;

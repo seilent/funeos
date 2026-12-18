@@ -630,8 +630,11 @@ void Wifi::join(const WifiCommand& c)
     bool good = ok("SET_NETWORK " + id + " ssid " + wpa_ssid_arg(c.ssid));
     if (good && c.sec == WifiSec::Open)
         good = ok("SET_NETWORK " + id + " key_mgmt NONE");
-    else if (good)
-        good = wpa_psk_ok(c.psk) && ok("SET_NETWORK " + id + " psk " + wpa_psk_arg(c.psk));
+    else if (good) {
+        std::string cmd = "SET_NETWORK " + id + " psk " + wpa_psk_arg(c.psk);
+        good = wpa_psk_ok(c.psk) && ok(cmd);
+        wipe_text(cmd);
+    }
     if (good && c.hidden)
         good = ok("SET_NETWORK " + id + " scan_ssid 1");
     if (good)
@@ -1116,8 +1119,10 @@ void Wifi::loop()
         if (p[2].revents)
             read_helper();
         pump_helper(wifi_now_ms());
-        for (const WifiCommand& c : cmds)
+        for (WifiCommand& c : cmds) {
             command(c);
+            wipe_text(c.psk);
+        }
         while (!events_.empty()) {
             std::string s = events_.front();
             events_.pop_front();

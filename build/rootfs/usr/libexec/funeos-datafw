@@ -456,6 +456,7 @@ card_dev() {
     case $board in
         a105) h=30b50000.mmc ;;
         dx160) h=ff0c0000.dwmmc ;;
+        m500) h=4784000.sdhci ;;
         a30 | a40 | a50) h=mtk-msdc.1 k=/dev/block ;;
     esac
     if [ -n "$h" ]; then

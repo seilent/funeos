@@ -558,6 +558,24 @@ void ListView::touch_rows(HeldRows& out, int64_t now) const
         held_add(out, row_rect(r, tile));
 }
 
+void ListView::timed_rows(HeldRows& out, int64_t now) const
+{
+    held_rows(out, now);
+    int pad = std::max(glow_.reach(), back_glow_.reach());
+    int tile = art_rows || !cell_x.empty() ? std::max(pad, tile_glow_reach()) : pad;
+    for (const PressSlots::Slot* s : {&press_.on, &press_.back})
+        if (s->item >= 0 && s->p.moving(now))
+            held_add(out, row_rect(s->item / 4, tile));
+}
+
+void ListView::accent_rows(HeldRows& out) const
+{
+    int lo = first_visible(), hi = last_visible();
+    for (const Row& s : slots_)
+        if (s.gen == gen_ && s.index >= lo && s.index <= hi && s.accent)
+            held_add(out, row_rect(s.index, 0));
+}
+
 void ListView::owe_rows(HeldRows& drawn, Rect body, HeldRows& out, int64_t now) const
 {
     HeldRows all = std::move(drawn);

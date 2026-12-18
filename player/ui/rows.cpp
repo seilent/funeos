@@ -487,6 +487,17 @@ Rect Chrome::press_rect(int part) const
     return Rect{0, base - 2 * pp, kPortraitW, base + pp};
 }
 
+Rect Chrome::label_band() const
+{
+    int base = px(tok::page_pivotBaseline);
+    Rect r;
+    for (const ChromePart& p : pivot_parts_)
+        if (!p.hidden)
+            for (int k = 0; k < 2; k++)
+                r = r.unite(Rect{0, base + p.dy - band_[k][0], kPortraitW, base + p.dy + band_[k][1]});
+    return r;
+}
+
 TextStyle Chrome::header_style() const
 {
     TextStyle s = role::pageHeader.std_style();

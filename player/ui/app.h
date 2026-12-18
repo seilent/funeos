@@ -5191,6 +5191,8 @@ private:
     Rect page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, Rect site, Rect* parts, int& n);
     Rect page_focus_band(PageId id, int focus);
     Rect page_thumb_rect(PageId id);
+    int page_timed(PageId id, Rect* out);
+    int page_accents(PageId id, Rect* out);
 #ifdef FD_GL
     void page_warm_set();
     void twin_key_note(const char* at, const PrepStamp& k);
@@ -6704,6 +6706,8 @@ private:
     std::vector<uint64_t> link_served_;
     uint32_t link_served_rev_ = 0;
     std::shared_ptr<const App*> self_ = std::make_shared<const App*>(this);
+    Rect timed_rows_[DamageLog::kParts];
+    int timed_n_ = 0;
 };
 
 }

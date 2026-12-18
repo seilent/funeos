@@ -36461,6 +36461,25 @@ int App::page_focus(PageId id)
     return v ? v->focus_row() * kFocusCols + v->focus_col() : -1;
 }
 
+namespace {
+
+int damage_put(Rect* parts, int n, Rect p)
+{
+    p = p.intersect(kScreen);
+    if (p.empty())
+        return n;
+    for (int i = 0; i < n; i++)
+        if (same_rect(parts[i].unite(p), parts[i]))
+            return n;
+    if (n < DamageLog::kParts)
+        parts[n++] = p;
+    else
+        parts[n - 1] = parts[n - 1].unite(p);
+    return n;
+}
+
+}
+
 Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, Rect site, Rect* parts, int& n)
 {
     n = 1;
@@ -36495,6 +36514,11 @@ Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, 
 #endif
     warm_full_ = full_gen_;
     warm_key_ = key;
+    Rect was_timed[DamageLog::kParts];
+    int was_n = timed_n_;
+    std::copy(timed_rows_, timed_rows_ + was_n, was_timed);
+    timed_n_ = page_timed(id, timed_rows_);
+    bool shown = !hide_focus && !covered;
     if (!same || (scrolled && site.empty())
 #ifdef FD_GL
         || (twin && !told)
@@ -36504,14 +36528,8 @@ Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, 
     Rect r;
     n = 0;
     auto put = [&](Rect p) {
-        p = p.intersect(kScreen);
-        if (p.empty())
-            return;
-        r = r.unite(p);
-        if (n < DamageLog::kParts)
-            parts[n++] = p;
-        else
-            parts[n - 1] = parts[n - 1].unite(p);
+        r = r.unite(p.intersect(kScreen));
+        n = damage_put(parts, n, p);
     };
     put(site);
 #ifdef FD_GL
@@ -36528,6 +36546,16 @@ Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, 
         put(page_focus_band(id, focus));
     if (chrome != page_chrome_ && bar_here())
         put(NavBar::band());
+    for (int i = 0; i < was_n; i++)
+        put(was_timed[i]);
+    for (int i = 0; i < timed_n_; i++)
+        put(timed_rows_[i]);
+    if (shown != (!page_hide_ && !page_covered_)) {
+        Rect accents[DamageLog::kParts];
+        int k = page_accents(id, accents);
+        for (int i = 0; i < k; i++)
+            put(accents[i]);
+    }
     return r;
 }
 
@@ -36551,6 +36579,48 @@ Rect App::page_thumb_rect(PageId id)
     Rect r;
     with_pivot_page(id, [&](auto& pg) { r = pg.draw_mark().thumb.r; });
     return r.empty() ? kScreen : r;
+}
+
+int App::page_timed(PageId id, Rect* out)
+{
+    Scope scope(page_fit(id), "move");
+    int n = 0;
+    if (id == PageId::Settings) {
+        bool fading = settings_.focus_fading(now_);
+        PressGlow& a = settings_.glow_at(0);
+        PressGlow& b = settings_.glow_at(1);
+        for (int r : {fading ? settings_.prev_row() : -1, fading ? settings_.focus_row() : -1,
+                      a.live(now_) ? a.key() : -1, b.live(now_) ? b.key() : -1, settings_.lit_row(now_)})
+            n = damage_put(out, n, press_rows(id, r));
+    } else if (ListView* v = list_view(id)) {
+        HeldRows rows;
+        v->timed_rows(rows, now_);
+        for (const Rect& r : rows)
+            n = damage_put(out, n, r);
+    }
+    if (const Chrome* c = header_chrome(id); c && c->moving(now_))
+        n = damage_put(out, n, c->label_band());
+    with_pivot_page(id, [&](auto& pg) {
+        if (pg.pivot_motion().active(now_))
+            n = damage_put(out, n, pg.pane_area());
+    });
+    return n;
+}
+
+int App::page_accents(PageId id, Rect* out)
+{
+    bool reads = hub_page(id) || id == PageId::Artist || id == PageId::Album || id == PageId::Queue ||
+                 id == PageId::Playlists || id == PageId::History || id == PageId::List;
+    ListView* v = reads ? list_view(id) : nullptr;
+    if (!v)
+        return 0;
+    Scope scope(page_fit(id), "move");
+    HeldRows rows;
+    v->accent_rows(rows);
+    int n = 0;
+    for (const Rect& r : rows)
+        n = damage_put(out, n, r);
+    return n;
 }
 
 #ifdef FD_GL

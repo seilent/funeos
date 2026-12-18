@@ -104,6 +104,7 @@ public:
         return press_ == part && (part == kHeader || !up_ || (at_ == press_at_ && moving(now)));
     }
     Rect press_rect(int part) const;
+    Rect label_band() const;
     static constexpr int kStripW = 2 * (kPortraitW - 1) + 2, kMaxLabels = 16;
     int strip_labels(int layout, int travel, StripLabel* out, int cap) const;
     int strip_rows(int layout, int travel) const;

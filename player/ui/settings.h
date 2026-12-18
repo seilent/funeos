@@ -415,6 +415,7 @@ public:
     int prev_row() const { return prev_focus_; }
     PressGlow& glow_at(int k) { return k ? back_glow_ : glow_; }
     bool lit_on(int row, int64_t now) const { return lit_.on(row, now); }
+    int lit_row(int64_t now) const { return lit_.on(lit_.row, now) ? lit_.row : -1; }
     fx row_alpha(int row, int64_t now, fx focused, fx other) const
     {
         return fx_lerp(other, focused, focus_mix(row, now));

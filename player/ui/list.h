@@ -295,6 +295,8 @@ public:
     Rect row_rect(int row, int pad) const;
     void held_rows(HeldRows& out, int64_t now) const;
     void touch_rows(HeldRows& out, int64_t now) const;
+    void timed_rows(HeldRows& out, int64_t now) const;
+    void accent_rows(HeldRows& out) const;
     void owe_rows(HeldRows& drawn, Rect body, HeldRows& out, int64_t now) const;
     pos64 offset() const { return scroll_.pos(); }
     int view_px() const { return paint_ ? paint_view_ : px64((pos64)top_ - scroll_.pos()); }

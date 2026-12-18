@@ -103,7 +103,8 @@ public:
     virtual int claim_rw(const std::string& path, int* fd) = 0;
     virtual void drop(int fd) = 0;
     virtual int read_at(int fd, uint64_t off, void* buf, size_t n) = 0;
-    virtual int write_sector0(int fd, const uint8_t* was, const uint8_t* want, uint8_t* got, bool* wrote) = 0;
+    virtual int write_sector(int fd, uint64_t off, const uint8_t* was, const uint8_t* want, uint8_t* got,
+                             bool* wrote) = 0;
     virtual int rereadpt(const std::string& disk) = 0;
     virtual int mknod(const std::string& path, unsigned major, unsigned minor) = 0;
     virtual int rdev(const std::string& path, unsigned* major, unsigned* minor) = 0;
@@ -138,7 +139,7 @@ public:
     int claim_rw(const std::string& path, int* fd) override;
     void drop(int fd) override;
     int read_at(int fd, uint64_t off, void* buf, size_t n) override;
-    int write_sector0(int fd, const uint8_t* was, const uint8_t* want, uint8_t* got, bool* wrote) override;
+    int write_sector(int fd, uint64_t off, const uint8_t* was, const uint8_t* want, uint8_t* got, bool* wrote) override;
     int rereadpt(const std::string& disk) override;
     int mknod(const std::string& path, unsigned major, unsigned minor) override;
     int rdev(const std::string& path, unsigned* major, unsigned* minor) override;
@@ -373,6 +374,7 @@ private:
     void probe_done(SdJob& j);
     void seq_poll();
     void node_ready();
+    void disk_target();
     void volume_done(SdJob& j);
     void mount_now(bool need, bool ro_only);
     void mount_done(SdJob& j, const std::vector<std::pair<std::string, MountOpts>>& tries, bool need, bool ro_only,
@@ -497,6 +499,7 @@ private:
     int part_tries_ = 0;
     int fmt_note_ = -1;
     bool fmt_type_ = false, fmt_wide_ = false, fmt_live_ = false, fmt_spawned_ = false, fmt_table_ = false;
+    bool fmt_disk_ = false;
     std::string fmt_cid_;
     FormatFs fmt_fs_ = FormatFs::Fat32;
     std::string part_, mount_type_;

@@ -12,6 +12,8 @@ namespace {
 
 constexpr uint8_t kEsp[16] = {0x28, 0x73, 0x2A, 0xC1, 0x1F, 0xF8, 0xD2, 0x11,
                               0xBA, 0x4B, 0x00, 0xA0, 0xC9, 0x3E, 0xC9, 0x3B};
+constexpr uint8_t kMsr[16] = {0x16, 0xE3, 0xC9, 0xE3, 0x5C, 0x0B, 0xB8, 0x4D,
+                              0x81, 0x7D, 0xF9, 0x2D, 0xF0, 0x02, 0x15, 0xAE};
 
 uint32_t le32(const uint8_t* p)
 {
@@ -112,7 +114,7 @@ int card_layout(FatReader& r, const std::vector<CardPart>& parts, uint64_t total
         uint64_t first = p.start;
         if (gpt && p.n <= count) {
             const uint8_t* ent = &ents[(size_t)(p.n - 1) * 128];
-            skip[i] = !memcmp(ent, kEsp, sizeof kEsp);
+            skip[i] = !memcmp(ent, kEsp, sizeof kEsp) || !memcmp(ent, kMsr, sizeof kMsr);
             first = le64(ent + 32) * (lbs / 512);
         } else if (!gpt && mbr && p.n <= 4) {
             const uint8_t* ent = s + 446 + 16 * (p.n - 1);

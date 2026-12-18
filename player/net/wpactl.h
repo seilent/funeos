@@ -48,6 +48,6 @@ std::string wifi_shown(const std::string& ssid);
 int wifi_txt(const std::string& text, std::vector<WifiTxtNet>& out);
 bool wpa_conf_add(const std::string& conf, const std::vector<WifiTxtNet>& nets, const std::string& run,
                   std::string& out);
-int wpa_conf_rekey(const std::string& conf, std::string& out, std::vector<int>& kept);
+int wpa_conf_mend(const std::string& conf, std::string& out, std::vector<int>& kept);
 
 }

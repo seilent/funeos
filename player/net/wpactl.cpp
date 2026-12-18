@@ -150,7 +150,7 @@ std::string word(const std::string& line, const char* key)
 constexpr std::string_view kPskKey = "\tpsk=";
 
 struct ConfBlock {
-    size_t psk = std::string::npos, end = 0;
+    size_t psk = std::string::npos, ssid_at = std::string::npos, end = 0;
     std::string ssid;
     bool open = false, ok = false;
 };
@@ -194,6 +194,7 @@ std::vector<ConfBlock> conf_blocks(const std::vector<std::string_view>& lines)
             blocks.back().end = i;
         } else if (in && l.compare(0, 5, "ssid=") == 0) {
             blocks.back().ok = conf_ssid(std::string(trim_view(lines[i]).substr(5)), blocks.back().ssid);
+            blocks.back().ssid_at = i;
         } else if (in && l == "key_mgmt=NONE") {
             blocks.back().open = true;
         } else if (in && l.compare(0, 4, "psk=") == 0) {
@@ -604,7 +605,7 @@ bool wpa_conf_add(const std::string& conf, const std::vector<WifiTxtNet>& nets, 
     return true;
 }
 
-int wpa_conf_rekey(const std::string& conf, std::string& out, std::vector<int>& kept)
+int wpa_conf_mend(const std::string& conf, std::string& out, std::vector<int>& kept)
 {
     kept.clear();
     std::deque<std::string> own;
@@ -613,6 +614,14 @@ int wpa_conf_rekey(const std::string& conf, std::string& out, std::vector<int>& 
     int done = 0;
     for (size_t i = 0; i < blocks.size(); i++) {
         const ConfBlock& b = blocks[i];
+        if (b.ok && b.ssid_at != std::string::npos && b.ssid.find('"') != std::string::npos) {
+            std::string_view s = trim_view(lines[b.ssid_at]).substr(5);
+            if (s.size() >= 2 && s.front() == '"' && s.back() == '"') {
+                own.push_back("\tssid=" + wpa_hex(b.ssid));
+                lines[b.ssid_at] = own.back();
+                done++;
+            }
+        }
         if (b.psk == std::string::npos)
             continue;
         std::string_view v = trim_view(lines[b.psk]).substr(4);

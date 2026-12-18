@@ -373,9 +373,8 @@ void Wifi::pump_helper(int64_t now)
         return;
     hverb_ = helpers_.front();
     helpers_.erase(helpers_.begin());
-    if (hverb_ == "up" && !rekeyed_) {
-        rekeyed_ = true;
-        rekey_conf();
+    if (hverb_ == "up") {
+        mend_conf();
         now = wifi_now_ms();
     }
     hout_.clear();
@@ -999,7 +998,7 @@ bool Wifi::import_conf(const std::vector<WifiTxtNet>& nets)
     return true;
 }
 
-void Wifi::rekey_conf()
+void Wifi::mend_conf()
 {
     struct stat st;
     if (stat(o_.conf.c_str(), &st) != 0)
@@ -1007,19 +1006,19 @@ void Wifi::rekey_conf()
     std::string old = slurp(o_.conf, true);
     if ((off_t)old.size() != st.st_size) {
         wipe_text(old);
-        fprintf(stderr, "funeos: wi-fi config not read whole, its passphrases stay\n");
+        fprintf(stderr, "funeos: wi-fi config not read whole, not mended\n");
         return;
     }
     std::string out;
     std::vector<int> kept;
-    int done = wpa_conf_rekey(old, out, kept);
+    int done = wpa_conf_mend(old, out, kept);
     wipe_text(old);
     for (int n : kept)
         fprintf(stderr, "funeos: wi-fi config network %d keeps its passphrase, no key made\n", n);
     if (done && !write_atomic(o_.conf, out.data(), out.size(), "", 0600))
-        fprintf(stderr, "funeos: wi-fi config keys not written: %s\n", strerror(errno));
+        fprintf(stderr, "funeos: wi-fi config not mended: %s\n", strerror(errno));
     else if (done)
-        line("config: %d passphrases made keys", done);
+        line("config: %d lines mended", done);
     wipe_text(out);
 }
 

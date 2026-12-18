@@ -32,10 +32,12 @@ usage: installer/build.sh TARGET...
            the Alpine image
   linux    static x86_64 funeos-install in the Alpine container (podman)
   win64    funeos-install.exe with $mingw-g++ (wizard, CLI and drivers)
-  linux-release, win64-release  the same as linux and win64 as release builds (no FD_SIG_FWTEST), out/<target>
+  linux-release, win64-release  the same as linux and win64 as release builds (no FD_SIG_FWTEST), out/<target>,
+           versioned only by FUNEOS_INSTALL_VERSION
   sign     out/win64-signed/funeos-install.exe: win64-release's exe signed with the funeos-install-win key in
-           \$FUNEOS_WIN_KEYS (default ~/keystores/funeos-install-win) and an RFC 3161 time stamp, then verified
-  release  the release archives, versioned only by FUNEOS_INSTALL_VERSION or .funeos-release
+           \$FUNEOS_WIN_KEYS (default ~/keystores/funeos-install-win) and an RFC 3161 time stamp, then verified,
+           with FUNEOS_INSTALL_VERSION set
+  release  the release archives, versioned only by FUNEOS_INSTALL_VERSION
   version  print the version a build stamps and exit, "version release" the release's
   lists    the compile and link lines of every target, as player/board/configs.txt holds them
   gen      the sources and the generated headers of every target, no compile
@@ -60,8 +62,6 @@ known_dlls=(advapi32 combase comdlg32 gdi32 imm32 kernel32 msvcrt ole32 oleaut32
     shlwapi user32 ws2_32)
 winsrc=() play=()
 tool_ver=${FUNEOS_INSTALL_VERSION:-}
-desc_err=
-desc_failed=0
 no_ver=$((lsmode != 0))
 if ((no_ver == 0 && $# > 0)); then
     no_ver=1
@@ -70,24 +70,19 @@ if ((no_ver == 0 && $# > 0)); then
     done
 fi
 if [[ -z $tool_ver ]] && ((no_ver == 0)); then
-    desc_file=$(mktemp) || { echo "installer: mktemp failed" >&2; exit 1; }
-    if tool_ver=$(git -C "$repo" describe --tags --always --dirty 2> "$desc_file"); then
+    if tool_ver=$(git -C "$repo" describe --tags --always --dirty 2> /dev/null); then
         [[ $tool_ver =~ ^[A-Za-z0-9._+-]+$ ]] ||
-            { echo "installer: git describe gives '$tool_ver', not a version" >&2; rm -f "${desc_file:?}"; exit 1; }
+            { echo "installer: git describe gives '$tool_ver', not a version" >&2; exit 1; }
     else
-        desc_failed=1
-        desc_err=$(head -n 1 "$desc_file")
         tool_ver=dev
     fi
-    rm -f "${desc_file:?}"
 fi
 ((lsmode == 0)) || tool_ver=@version
 
 release_ver() {
     local v=${FUNEOS_INSTALL_VERSION:-}
-    [[ -n $v || ! -f $repo/.funeos-release ]] || v=$(awk '$1 == "version" {print $2}' "$repo/.funeos-release")
     [[ $v =~ ^[A-Za-z0-9._+-]+$ ]] || {
-        echo "installer: release needs a version from FUNEOS_INSTALL_VERSION or $repo/.funeos-release, got '$v'" >&2
+        echo "installer: $1 needs a version from FUNEOS_INSTALL_VERSION, got '$v'" >&2
         return 1
     }
     tool_ver=$v
@@ -102,7 +97,7 @@ env_ver() {
 
 if [[ ${1:-} == version ]]; then
     inner=1
-    [[ ${2:-} != release ]] || release_ver || exit 1
+    [[ ${2:-} != release ]] || release_ver release || exit 1
     env_ver || exit 1
     echo "$tool_ver"
     exit 0
@@ -642,9 +637,8 @@ if ((lsmode)); then
 fi
 (($#)) || { usage; failed=1; exit 2; }
 for t in "$@"; do
-    [[ $t != release ]] || release_ver || { failed=1; exit 1; }
-    [[ $t != linux-release && $t != win64-release ]] || ((desc_failed == 0)) ||
-        { echo "installer: $t needs a version: git describe failed (${desc_err:-no message})" >&2; failed=1; exit 1; }
+    [[ $t != release && $t != linux-release && $t != win64-release && $t != sign ]] || release_ver "$t" ||
+        { failed=1; exit 1; }
 done
 env_ver || { failed=1; exit 1; }
 mkdir -p "$out"

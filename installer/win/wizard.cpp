@@ -1600,6 +1600,9 @@ bool shot_state(const std::string& name)
          std::string(kA30StateSony) + "\n" + a30_folder, true},
         {"a30-done-funeos", Page::Done, Gate::None, kA30StartedFuneos,
          std::string(kA30StateFuneos) + "\n" + a30_folder, true},
+        {"a30-done-funeos-unread-cut", Page::Done, Gate::None,
+         std::string(kA30StartedFuneos) + " " + fill(kA30CutUnreadNote, {"0.6.0"}),
+         std::string(kA30StateFuneos) + "\n" + a30_folder, true},
         {"a30-done-long", Page::Done, Gate::None, fill(kA30StartedSony, {long_a30 + "\\20261208-101500"}),
          std::string(kA30StateSony) + "\n" + kFolderLine + long_a30, true},
         {"a30-stop", Page::Stop, Gate::None, fill(kA30NoRelease, {kA30Board.file, kFromFolder}) + off,
@@ -1665,8 +1668,6 @@ bool shot_state(const std::string& name)
          kA30StateCut, true},
         {"a30-stop-norecord-cut-noband", Page::Stop, Gate::None, std::string(kA30NoRecordCutNoBand) + half,
          kA30StateCut, true},
-        {"a30-stop-unread-cut-noband", Page::Stop, Gate::None,
-         std::string(kA30LetGoStop) + " " + kA30CutUnreadNoBand + half, kA30StateCut, true},
         {"a30-stop-setbad-cut-noband", Page::Stop, Gate::None,
          fill(kA30SetBadCutNoBand,
               {a30_set, "the tee1.img in that folder differs from what the installer read from the player"}) +

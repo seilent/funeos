@@ -305,12 +305,6 @@ const char* const kA30BackupCut = "An install of funeOS on this player was inter
                                   "restore sony to put Sony's firmware back, then back it up.";
 const char* const kA30RestoreCut =
     "A restore of Sony's firmware on this player was interrupted. To finish it, {1}. After that, {0}.";
-const char* const kA30CutUnreadNoBand =
-    "An install of funeOS on this player was interrupted, and the install record does not name the funeOS version it "
-    "used.";
-const char* const kA30CutUnread = "An install of funeOS on this player was interrupted, and the install record does "
-                                  "not name the funeOS version it used. To put Sony's firmware back, {0}. After "
-                                  "that, {1}.";
 const char* const kA30CutRelease = "An install of funeOS {0} on this player was interrupted. To finish it, use that "
                                    "{1}: {2} To put Sony's firmware back instead, {3}.";
 const char* const kA30CutReleaseNoBand =
@@ -361,6 +355,9 @@ const char* const kA30NoBandRestore =
 const char* const kA30NoRoom =
     "The part of this player's internal storage that holds music is too small for funeOS. Nothing was written to the "
     "player.";
+const char* const kA30CutUnreadNote =
+    "An install or update of funeOS on this player was interrupted, and the install record did not name the version. "
+    "funeOS {0} was installed in its place.";
 const char* const kA30CutNote =
     "An install of funeOS {0} on this player was interrupted. funeOS {1} was installed in its place.";
 const char* const kA30ReadFailed =
@@ -399,7 +396,9 @@ const char* const kA30ErasedNoBand = "The player's internal storage was erased. 
 const char* const kA30Checking = "Checking the backup in {0}.";
 const char* const kA30SetBad = "The backup in {0} changed since it was made ({1}). Put that folder back as it was, "
                                "then run the installer again.";
-const char* const kA30NoRecordCutNoBand = "The install record does not name this player's backup.";
+const char* const kA30NoRecordCutNoBand =
+    "The install record does not name this player's backup, so the interrupted install or update cannot be finished "
+    "with this installer.";
 const char* const kA30NoRecordCut = "The install record does not name this player's backup. To put Sony's firmware "
                                     "back, {0}. After that, {1}.";
 const char* const kA30ReleaseChanged =

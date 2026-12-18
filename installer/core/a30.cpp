@@ -77,7 +77,8 @@ const A30Note kA30Notes[] = {{"picked", &kA30PickNote},
                              {"mid_off", &kA30MidNote},
                              {"cm4", &kA30Cm4Note},
                              {"small", &kA30SmallNote},
-                             {"cut_release", &kA30CutNote}};
+                             {"cut_release", &kA30CutNote},
+                             {"cut_unread", &kA30CutUnreadNote}};
 
 const char* write_stopped(const std::string& cls) { return cls.empty() ? kA30WriteStoppedFinish : kA30WriteStopped; }
 
@@ -2639,6 +2640,7 @@ bool Flow::a30_mode(bool wrote, Step& w)
     std::istringstream line(j_.get("release"));
     std::string sha, version, last = j_.flow(), series = j_.get("series"), code, why;
     line >> sha >> version;
+    bool unread = resume && !sha_form(sha);
     if (kind_ == "a30-backup" && wrote) {
         bool restore = last == "a30-restore";
         code = restore ? "restore_cut" : "install_cut";
@@ -2648,17 +2650,13 @@ bool Flow::a30_mode(bool wrote, Step& w)
     } else if (resume && last != "a30-install" && last != "a30-update") {
         code = "restore_cut";
         why = fill(kA30RestoreCut, {io_.ui.install_funeos(), io_.ui.restore_sony(false)});
-    } else if (resume && !sha_form(sha)) {
-        code = "release_unread";
-        why = a30_no_band_journal() ? std::string(kA30CutUnreadNoBand)
-                                    : fill(kA30CutUnread, {io_.ui.restore_sony(false), io_.ui.install_funeos()});
-        io_.log.line("the cut flow's release line reads '" + journal_shown(j_.get("release")) + "'");
     } else if (resume && !pick_.empty() && !series.empty() && series != pick_) {
         code = "series";
         why = a30_other_series(series);
     }
     std::string now = pending_.get("release");
-    bool other = why.empty() && resume && pending_.has("series") && head_word(now) != sha && !a30_kept(series, sha);
+    bool other = why.empty() && resume && (unread || pending_.has("series")) && head_word(now) != sha &&
+                 !a30_kept(series, sha);
     if (other && !sha_form(head_word(now))) {
         code = "other_release";
         why = a30_cut_words(version, sony_file_words(series), a30_no_band_journal());
@@ -2669,9 +2667,13 @@ bool Flow::a30_mode(bool wrote, Step& w)
     }
     if (other) {
         std::string next = now.substr(std::min(now.size(), now.find(' ') + 1));
-        io_.log.line("a30 the cut install of funeOS " + journal_shown(version) + " " + sha + " goes on with " + now);
+        io_.log.line(unread ? "the cut flow's release line reads '" + journal_shown(j_.get("release")) +
+                                  "'; it goes on with " + now
+                            : "a30 the cut install of funeOS " + journal_shown(version) + " " + sha + " goes on with " +
+                                  now);
+        std::string key = unread ? "cut_unread" : "cut_release";
         if (!j_.add("release", now) ||
-            (!j_.has("cut_release") && !j_.add("cut_release", journal_shown(version) + " " + next))) {
+            (!j_.has(key) && !j_.add(key, (unread ? std::string() : journal_shown(version) + " ") + next))) {
             w = journal_failed();
             return false;
         }

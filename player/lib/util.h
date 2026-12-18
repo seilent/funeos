@@ -30,6 +30,7 @@ int hex_nibble(char c);
 std::string pct_decode(std::string_view s);
 std::string trim(std::string_view s);
 bool uuid_ok(std::string_view s);
+void wipe_text(std::string& s);
 
 inline std::string bt_masked(std::string_view s)
 {

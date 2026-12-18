@@ -239,6 +239,13 @@ bool uuid_ok(std::string_view s)
     return true;
 }
 
+void wipe_text(std::string& s)
+{
+    s.resize(s.capacity());
+    explicit_bzero(&s[0], s.size());
+    s.clear();
+}
+
 std::string dir_of(const std::string& p)
 {
     size_t k = p.rfind('/');

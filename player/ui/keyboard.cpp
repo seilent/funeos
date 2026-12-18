@@ -473,11 +473,8 @@ void Keyboard::close(bool held)
 
 void Keyboard::wipe()
 {
-    for (std::string* s : {&text_, &req_.initial}) {
-        s->resize(s->capacity());
-        std::fill(s->begin(), s->end(), '\0');
-        s->clear();
-    }
+    for (std::string* s : {&text_, &req_.initial})
+        wipe_text(*s);
     focus_ = password() ? 1 : 0;
     edits_++;
 }
@@ -720,7 +717,8 @@ void Keyboard::mark()
     uint32_t to = kb_mark(last);
     if (text_.empty() || to == last || at + utf8(to).size() > req_.max)
         return;
-    text_ = text_.substr(0, at) + utf8(to);
+    text_.resize(at);
+    utf8_put(text_, to);
     edits_++;
 }
 
@@ -1410,7 +1408,7 @@ void Keyboard::draw_field(Canvas& c, Fonts& f, bool bare)
         c.fill(Rect{std::max(under, left), box_bottom, cx, box_bottom + cw}.intersect(clip), p.accent);
     }
     c.fill({cx, box_top, cx + cw, box_bottom}, p.accent);
-    std::fill(dots.begin(), dots.end(), '\0');
+    wipe_text(dots);
 }
 
 bool Keyboard::press_cell(Key& cell) const

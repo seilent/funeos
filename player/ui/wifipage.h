@@ -165,7 +165,7 @@ private:
     };
 
     void build(int64_t now);
-    void post(WifiCommand c);
+    void post(const WifiCommand& c);
     Act row_action(int row);
     bool row_kb(int row, KbTarget& kb) const;
     KbRequest keyboard_for(KbTarget kb, const std::string& ssid) const;

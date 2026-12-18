@@ -3,6 +3,7 @@
 #include <algorithm>
 
 #include "../board/board.h"
+#include "../lib/util.h"
 #include "accent.h"
 #include "size.h"
 
@@ -79,7 +80,7 @@ void WifiPage::start()
 
 Rect WifiPage::content_rect() const { return {0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}; }
 
-void WifiPage::post(WifiCommand c)
+void WifiPage::post(const WifiCommand& c)
 {
     if (send_)
         send_->post(c);
@@ -93,7 +94,7 @@ void WifiPage::open(int64_t now, bool ask)
     scanned_ = scanning_ = false;
     hidden_ = false;
     ssid_.clear();
-    typed_.clear();
+    wipe_text(typed_);
     typed_for_.clear();
     build(now);
     list_.set_focus(0, 0, now, false);
@@ -123,7 +124,7 @@ void WifiPage::set_model(const WifiModel& m, int64_t now)
     if (!m.up)
         scanned_ = false;
     if (m.connected && m.join == WifiJoin::None && m.ssid == typed_for_) {
-        typed_.clear();
+        wipe_text(typed_);
         typed_for_.clear();
     }
     m_ = m;
@@ -464,6 +465,7 @@ WifiPage::Act WifiPage::typed(KbTarget t, const std::string& text)
     }
     if (t != KbTarget::WifiPassword)
         return Act::None;
+    wipe_text(typed_);
     typed_ = text;
     typed_for_ = target_.ssid;
     WifiCommand c;
@@ -476,6 +478,7 @@ WifiPage::Act WifiPage::typed(KbTarget t, const std::string& text)
     if (hidden_)
         hidden_post(c);
     post(c);
+    wipe_text(c.psk);
     return Act::None;
 }
 

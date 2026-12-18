@@ -44,7 +44,7 @@
  int build_response(mtp_ctx * ctx, uint32_t tx_id, uint16_t type, uint16_t status, void * buffer, int maxsize, void * datain,int size);
 --- a/src/fs_handles_db.c
 +++ b/src/fs_handles_db.c
-@@ -227,6 +227,119 @@
+@@ -227,6 +227,127 @@
  	return 0;
  }
  
@@ -101,6 +101,8 @@
 +	if( n < 0 )
 +	{
 +		PRINT_ERROR("id reserve %s read: %s", path, strerror(errno));
++		close(reserve_fd);
++		reserve_fd = -1;
 +		return -1;
 +	}
 +
@@ -110,6 +112,8 @@
 +		if( n != RESERVE_REC || rec[RESERVE_REC - 1] != '\n' )
 +		{
 +			PRINT_ERROR("id reserve %s is not a record", path);
++			close(reserve_fd);
++			reserve_fd = -1;
 +			return -1;
 +		}
 +
@@ -123,6 +127,8 @@
 +			else
 +			{
 +				PRINT_ERROR("id reserve %s is not a record", path);
++				close(reserve_fd);
++				reserve_fd = -1;
 +				return -1;
 +			}
 +		}
@@ -130,6 +136,8 @@
 +		if( base < 1 || base >= HANDLE_LIMIT )
 +		{
 +			PRINT_ERROR("id reserve %s holds %08x", path, base);
++			close(reserve_fd);
++			reserve_fd = -1;
 +			return -1;
 +		}
 +	}
@@ -164,7 +172,7 @@
  fs_handles_db * init_fs_db(void * mtp_ctx)
  {
  	fs_handles_db * db;
-@@ -237,13 +350,219 @@
+@@ -237,13 +358,219 @@
  	if( db )
  	{
  		memset(db,0,sizeof(fs_handles_db));
@@ -385,7 +393,7 @@
  void deinit_fs_db(fs_handles_db * fsh)
  {
  	if (fsh)
-@@ -298,16 +617,31 @@
+@@ -298,16 +625,31 @@
  fs_entry * alloc_entry(fs_handles_db * db, filefoundinfo *fileinfo, uint32_t parent, uint32_t storage_id)
  {
  	fs_entry * entry;
@@ -420,7 +428,7 @@
  	memset(entry, 0, sizeof(fs_entry));
  
  	entry->handle = db->next_handle;
-@@ -318,8 +652,7 @@
+@@ -318,8 +660,7 @@
  	entry->name = strdup(fileinfo->filename);
  	if( !entry->name )
  	{
@@ -430,7 +438,7 @@
  		db->next_handle--;
  
  		return NULL;
-@@ -347,19 +680,17 @@
+@@ -347,19 +688,17 @@
  fs_entry * alloc_root_entry(fs_handles_db * db, uint32_t storage_id)
  {
  	fs_entry * entry;
@@ -454,7 +462,7 @@
  	memset(entry, 0, sizeof(fs_entry));
  
  	entry->handle = 0x00000000;
-@@ -369,6 +700,7 @@
+@@ -369,6 +708,7 @@
  	entry->name = strdup("/");
  	if (!entry->name)
  	{
@@ -462,7 +470,7 @@
  		return NULL;
  	}
  
-@@ -413,6 +745,7 @@
+@@ -413,6 +753,7 @@
  	char * path;
  	DIR* dir;
  	int ret;
@@ -470,7 +478,7 @@
  	filefoundinfo fileinfo;
  	struct stat64 entrystat;
  
-@@ -432,7 +765,12 @@
+@@ -432,7 +773,12 @@
  			if( strcmp(fileinfo.filename,"..") && strcmp(fileinfo.filename,".") && \
  				(((mtp_ctx *)db->mtp_ctx)->usb_cfg.show_hidden_files || fileinfo.filename[0] != '.') )
  			{
@@ -484,7 +492,7 @@
  			}
  
  		}while(fs_find_next_file(dir, base, &fileinfo));
-@@ -454,12 +792,7 @@
+@@ -454,12 +800,7 @@
  				if(ret)
  				{
  					PRINT_DEBUG("scan_and_add_folder : discard entry %s - stat error", path);
@@ -498,7 +506,7 @@
  				}
  				else
  				{
-@@ -471,6 +804,9 @@
+@@ -471,6 +812,9 @@
  		}
  	}while(entry);
  
@@ -508,7 +516,7 @@
  	if(dir)
  		return 0;
  	else
-@@ -570,6 +906,8 @@
+@@ -570,6 +914,8 @@
  		if( curentry->parent && ( curentry->parent != 0xFFFFFFFF ) )
  		{
  			curentry = get_entry_by_handle(db, curentry->parent);

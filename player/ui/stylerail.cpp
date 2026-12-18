@@ -550,12 +550,12 @@ void Style::rise_ops(Frame& f, uint16_t first, int64_t t) const
         quad(page, b[i], b[i].x0, b[i].y0 + lift(from + gap * i, b[i].y1 - b[i].y0), b[i]);
     }
     int64_t start = from + gap * (nb ? nb - 1 : 0) + px_of(tok::rail_rowRiseLag);
-    int n = rows_shown(sd), end = top_of(sd, n);
+    int n = rows_shown(sd), end = top_of(sd, n), first_r = first_row(sd);
     bool last = n && n == list_size(sd) && end < kScreen.y1;
     Rect view{kScreen.x0, list_top(sd), kScreen.x1, kScreen.y1};
-    for (int i = first_row(sd); i < n; i++) {
+    for (int i = first_r; i < n; i++) {
         int top = top_of(sd, i), bottom = top_of(sd, i + 1);
-        int d = lift(start + px_of(tok::rail_rowRiseGap) * i, bottom - top);
+        int d = lift(start + px_of(tok::rail_rowRiseGap) * (i - first_r), bottom - top);
         Rect box = Rect{kScreen.x0, top, kScreen.x1, bottom}.intersect(view);
         quad(rows, text_slot(i % kTextSlots), kScreen.x0, row_band(sd, i).y0 + d, box);
         fill({x0, top + d, x1, top + line + d}, r.line, box);

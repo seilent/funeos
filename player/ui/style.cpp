@@ -735,7 +735,7 @@ int Style::length(Kind k) const
         } else {
             std::string title, artist, third;
             lines = album_text(sd, title, artist, third) ? hero_boxes(title, artist, third, true, b) : 0;
-            rows = rows_shown(sd);
+            rows = rows_shown(sd) - first_row(sd);
         }
         int last = px_of(tok::rail_riseFrom) + px_of(tok::rail_riseGap) * std::max(lines - 1, 0);
         if (rows)
@@ -743,7 +743,7 @@ int Style::length(Kind k) const
         return std::max(px_of(tok::rail_growMs), last + px_of(tok::rail_riseMs));
     }
     int gap = ms_of(tok::rail_bandGap), bands = 3 * gap + ms_of(tok::rail_bandLead) + ms_of(tok::rail_bandMs);
-    int rows = k == Kind::Bands ? rows_shown(sd) : 0;
+    int rows = k == Kind::Bands ? rows_shown(sd) - first_row(sd) : 0;
     return rows ? std::max(bands, ms_of(tok::rail_rowsFrom) + ms_of(tok::rail_rowsGap) * (rows - 1) +
                                       ms_of(tok::rail_rowsMs))
                 : bands;

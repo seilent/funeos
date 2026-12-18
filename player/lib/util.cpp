@@ -184,15 +184,17 @@ std::string pct_decode(std::string_view s)
     return out;
 }
 
-std::string trim(std::string_view s)
+std::string_view trim_view(std::string_view s)
 {
     size_t a = 0, b = s.size();
     while (a < b && (unsigned char)s[a] <= ' ')
         a++;
     while (b > a && (unsigned char)s[b - 1] <= ' ')
         b--;
-    return std::string(s.substr(a, b - a));
+    return s.substr(a, b - a);
 }
+
+std::string trim(std::string_view s) { return std::string(trim_view(s)); }
 
 bool uuid_ok(std::string_view s)
 {

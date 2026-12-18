@@ -39,7 +39,7 @@ WifiSec wpa_security(const std::string& flags);
 bool wpa_hidden(const std::string& ssid);
 std::string wpa_ssid_arg(const std::string& ssid);
 bool wpa_psk_ok(const std::string& psk);
-std::string wpa_psk_arg(const std::string& psk);
+std::string wpa_psk_cmd(const std::string& id, const std::string& psk);
 std::string wpa_redact(const std::string& cmd);
 std::string wpa_hex(const std::string& bytes);
 int wpa_conf_networks(const std::string& conf);

@@ -44,17 +44,22 @@ void drain(int fd)
     (void)r;
 }
 
-std::string slurp(const std::string& path)
+constexpr size_t kSlurpCap = 1 << 16;
+
+std::string slurp(const std::string& path, bool secret = false)
 {
     std::string out;
     int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
     if (fd < 0)
         return out;
     char buf[1024];
+    if (secret)
+        out.reserve(kSlurpCap + sizeof buf);
     ssize_t n;
-    while (out.size() < (1 << 16) && ((n = read(fd, buf, sizeof buf)) > 0 || (n < 0 && errno == EINTR)))
+    while (out.size() < kSlurpCap && ((n = read(fd, buf, sizeof buf)) > 0 || (n < 0 && errno == EINTR)))
         if (n > 0)
             out.append(buf, (size_t)n);
+    explicit_bzero(buf, sizeof buf);
     close(fd);
     return out;
 }
@@ -136,6 +141,12 @@ void Wifi::stop()
         kick(wake_);
     if (th_.joinable())
         th_.join();
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        for (WifiCommand& c : cmds_)
+            wipe_text(c.psk);
+        cmds_.clear();
+    }
     close_sock(cmd_);
     close_sock(ev_);
     if (hfd_ >= 0) {
@@ -155,6 +166,8 @@ void Wifi::post(const WifiCommand& c)
         return;
     {
         std::lock_guard<std::mutex> l(mu_);
+        if (quit_)
+            return;
         cmds_.push_back(c);
     }
     kick(wake_);
@@ -640,7 +653,7 @@ void Wifi::join(const WifiCommand& c)
     if (good && c.sec == WifiSec::Open)
         good = ok("SET_NETWORK " + id + " key_mgmt NONE");
     else if (good) {
-        std::string cmd = "SET_NETWORK " + id + " psk " + wpa_psk_arg(c.psk);
+        std::string cmd = wpa_psk_cmd(id, c.psk);
         good = wpa_psk_ok(c.psk) && ok(cmd);
         wipe_text(cmd);
     }
@@ -918,7 +931,12 @@ bool Wifi::import_live(const std::vector<WifiTxtNet>& nets)
         auto it = std::find_if(m_.saved.begin(), m_.saved.end(),
                                [&](const WpaNet& s) { return s.ssid == n.ssid && s.sec == sec; });
         if (it != m_.saved.end()) {
-            good = sec == WifiSec::Open || ok("SET_NETWORK " + std::to_string(it->id) + " psk " + wpa_psk_arg(n.psk));
+            good = true;
+            if (sec != WifiSec::Open) {
+                std::string cmd = wpa_psk_cmd(std::to_string(it->id), n.psk);
+                good = ok(cmd);
+                wipe_text(cmd);
+            }
         } else if (request("ADD_NETWORK", r) && !trim(r).empty() &&
                    trim(r).find_first_not_of("0123456789") == std::string::npos) {
             WpaNet w;
@@ -928,10 +946,15 @@ bool Wifi::import_live(const std::vector<WifiTxtNet>& nets)
             added.push_back(w.id);
             m_.saved.push_back(w);
             std::string id = std::to_string(w.id);
-            good = ok("SET_NETWORK " + id + " ssid " + wpa_ssid_arg(n.ssid)) &&
-                   ok(sec == WifiSec::Open ? "SET_NETWORK " + id + " key_mgmt NONE"
-                                           : "SET_NETWORK " + id + " psk " + wpa_psk_arg(n.psk)) &&
-                   ok("ENABLE_NETWORK " + id);
+            good = ok("SET_NETWORK " + id + " ssid " + wpa_ssid_arg(n.ssid));
+            if (good && sec == WifiSec::Open) {
+                good = ok("SET_NETWORK " + id + " key_mgmt NONE");
+            } else if (good) {
+                std::string cmd = wpa_psk_cmd(id, n.psk);
+                good = ok(cmd);
+                wipe_text(cmd);
+            }
+            good = good && ok("ENABLE_NETWORK " + id);
         } else {
             good = false;
         }
@@ -955,11 +978,16 @@ bool Wifi::import_conf(const std::vector<WifiTxtNet>& nets)
     mkdir(dir.c_str(), 0700);
     struct stat st;
     bool have = stat(o_.conf.c_str(), &st) == 0;
-    std::string old = slurp(o_.conf);
-    if (have && (off_t)old.size() != st.st_size)
+    std::string old = slurp(o_.conf, true);
+    if (have && (off_t)old.size() != st.st_size) {
+        wipe_text(old);
         return false;
+    }
     std::string out = wpa_conf_add(old, nets, o_.run);
-    if (!write_atomic(o_.conf, out.data(), out.size(), "", 0600))
+    wipe_text(old);
+    bool good = write_atomic(o_.conf, out.data(), out.size(), "", 0600);
+    wipe_text(out);
+    if (!good)
         return false;
     count_conf();
     return true;
@@ -976,7 +1004,7 @@ void Wifi::import_txt()
     struct stat st;
     bool got = card_ && !o_.txt.empty() && stat(o_.txt.c_str(), &st) == 0;
     if (got) {
-        text = slurp(o_.txt);
+        text = slurp(o_.txt, true);
         size = st.st_size;
     }
     reading_ = false;
@@ -986,22 +1014,26 @@ void Wifi::import_txt()
     int bad = wifi_txt(text, nets);
     if (!bad && (off_t)text.size() != size)
         bad = (int)std::count(text.begin(), text.end(), '\n') + 1;
+    wipe_text(text);
     m_.txt_seq++;
+    bool saved = !bad && (attached_ ? import_live(nets) : import_conf(nets));
+    std::vector<std::pair<std::string, bool>> seen;
+    for (WifiTxtNet& n : nets) {
+        if (std::find(seen.begin(), seen.end(), std::make_pair(n.ssid, n.psk.empty())) == seen.end())
+            seen.emplace_back(n.ssid, n.psk.empty());
+        wipe_text(n.psk);
+    }
     if (bad) {
         m_.txt = WifiImport::Bad;
         m_.txt_n = bad;
         line("wifi.txt line %d not read", bad);
         return;
     }
-    if (!(attached_ ? import_live(nets) : import_conf(nets))) {
+    if (!saved) {
         m_.txt = WifiImport::Failed;
         line("wifi.txt not saved");
         return;
     }
-    std::vector<std::pair<std::string, bool>> seen;
-    for (const WifiTxtNet& n : nets)
-        if (std::find(seen.begin(), seen.end(), std::make_pair(n.ssid, n.psk.empty())) == seen.end())
-            seen.emplace_back(n.ssid, n.psk.empty());
     m_.txt = WifiImport::Saved;
     m_.txt_n = (int)seen.size();
     line("wifi.txt %zu networks saved", seen.size());
@@ -1048,8 +1080,11 @@ void Wifi::persist()
 
 void Wifi::count_conf()
 {
-    if (!attached_)
-        m_.saved_count = wpa_conf_networks(slurp(o_.conf));
+    if (!attached_) {
+        std::string conf = slurp(o_.conf, true);
+        m_.saved_count = wpa_conf_networks(conf);
+        wipe_text(conf);
+    }
 }
 
 pid_t Wifi::pid_file(const char* name) const

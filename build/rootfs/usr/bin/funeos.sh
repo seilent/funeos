@@ -1901,7 +1901,28 @@ crashnet() {
         w="$w, c $c"
     fi
     [ $fam = a105 ] && to_rec "$w" "$l" "$q"
-    if [ $fam = dx160 ] || [ $fam = m500 ]; then
+    if [ $fam = m500 ]; then
+        if devbin && devtrust; then
+            say "$w, dev binary, no recovery"
+            return 0
+        fi
+        dlogs=0
+        dead_logs && dlogs=1
+        if put_n 0 && put "$d/recovery.want" $e; then
+            card_close 30 crashnet:recovery
+            if bounded "$r/usr/bin/funeos-syncfs" "$r/data"; then
+                say "$w, crash net, recovery"
+                "$r/sbin/reboot" -n -f
+                exit 0
+            fi
+            rm -f "$d/recovery.want"
+            say "$w, recovery request not synced"
+        else
+            say "$w, recovery request not written"
+        fi
+        crash_dead "$q" "$l"
+    fi
+    if [ $fam = dx160 ]; then
         say "$w, $fam, no recovery"
         crash_dead "$q" "$l"
     fi
@@ -1950,7 +1971,12 @@ crash_dead() {
         kept_k "$sd"
         [ $hung != 0 ] || card_layout mmcblk0
     fi
-    case $fam in x1600 | mt8590 | a105 | dx160 | ap80 | m500) dead_logs && lm="logs in funeos-logs on the card" ;; esac
+    case $fam in
+        x1600 | mt8590 | a105 | dx160 | ap80 | m500)
+            [ -n "${dlogs:-}" ] || { dead_logs && dlogs=1; }
+            [ "${dlogs:-}" = 1 ] && lm="logs in funeos-logs on the card"
+            ;;
+    esac
     { read -r a; read -r b; read -r c; } << EOF
 $(fix_words)
 EOF
@@ -4461,8 +4487,14 @@ launch() {
             continue
         fi
         if [ -e "$t/funeos.recovery" ] && [ $fam = m500 ]; then
-            rm -f "$t/funeos.recovery" "$t/funeos.stop"
             put_n 0
+            ul=
+            read -r ul 2> /dev/null < "$lun"
+            if [ -n "$ul" ]; then
+                gate_msg "card exported" "usb storage on" "eject on the host first"
+                quit "exit $status, recovery not taken, card exported"
+            fi
+            rm -f "$t/funeos.recovery" "$t/funeos.stop"
             say "exit $status, update armed, reboot"
             bounded sync || say "sync not done before the reboot"
             "$r/sbin/reboot" -n -f

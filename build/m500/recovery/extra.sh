@@ -1,7 +1,6 @@
 set -eu
 : "${FONTS:?FONTS is the dir holding the player faces}"
-: "${OUT:?OUT is the dir the list and the recmark file go to}"
-: "${RECMARK:=0}"
+: "${OUT:?OUT is the dir the list goes to}"
 repo=$(cd "$(dirname "$0")/../../.." && pwd)
 b=m500
 die() {
@@ -12,7 +11,6 @@ die() {
 po=$repo/player/out/m500
 e2=$("$repo/build/pkg/e2fsprogs.sh" a64) || die "build/pkg/e2fsprogs.sh a64 failed"
 mkdir -p "$OUT"
-: > "$OUT/recmark"
 {
     echo "755:usr/bin/funeos-rescue=$po/a64/funeos-rescue"
     echo "755:usr/bin/funeos-flock=$po/a64/funeos-flock"
@@ -26,7 +24,6 @@ mkdir -p "$OUT"
     echo "644:usr/libexec/funeos-logmask.sed=$repo/build/rootfs/usr/libexec/funeos-logmask.sed"
     echo "644:etc/funeos/datatable=$po/datatable"
     echo "644:etc/funeos/board=$OUT/board"
-    [ "${RECMARK:-0}" = 1 ] && echo "644:m500w/recmark=$OUT/recmark"
     echo "644:usr/share/funeos/fonts/OFL.txt=$FONTS/OFL.txt"
     for f in $(face_files ramdisk); do
         echo "644:usr/share/funeos/fonts/$f=$FONTS/$f"
@@ -42,5 +39,5 @@ while IFS== read -r dest src; do
 done < "$OUT/extra.txt"
 font_check "$OUT/stage" "the m500 recovery ramdisk"
 while IFS== read -r _ src; do
-    [ -s "$src" ] || [ "$src" = "$OUT/recmark" ] || die "$src is missing or empty"
+    [ -s "$src" ] || die "$src is missing or empty"
 done < "$OUT/extra.txt"

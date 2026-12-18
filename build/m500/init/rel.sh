@@ -19,6 +19,9 @@ exec > /dev/kmsg 2>&1
 log() {
   echo "m500 $*" > /dev/kmsg
 }
+unmark() {
+  $B dd if=/dev/zero of=$UDN bs=24 count=1 conv=notrunc 2> /dev/null && $B sync
+}
 modargs() {
   case "$1" in
     msm_drm.ko) echo "dsi_display0=qcom,mdss_dsi_boe499_720p_video" ;;
@@ -105,18 +108,23 @@ while read S D T O; do
 done < /m500w/mounts.list
 UM=0
 FRESH=0
-U=/dev/block/by-name/userdata
-$B mkdir -p $UD
-if [ -e $U ]; then
-  BL=$($B blkid $U)
+REQ=
+UDN=/dev/block/by-name/userdata
+MARK=funeos-userdata-format-1
+$B mkdir -p $UD /tmp/funeos
+if [ -e $UDN ]; then
+  BL=$($B blkid $UDN)
+  M=$($B dd if=$UDN bs=24 count=1 2> /dev/null)
   case "$BL" in
-    *'LABEL="funedata"'*'TYPE="ext'*) ;;
+    *'LABEL="funedata"'*'TYPE="ext'*)
+      [ "$M" = $MARK ] && ! unmark && log "userdata format mark beside funedata not cleared"
+      ;;
     *)
-      if [ "$($B dd if=$U bs=24 count=1 2> /dev/null)" != funeos-userdata-format-1 ]; then
+      if [ "$M" != $MARK ]; then
         log "userdata not funedata and not marked for a format: ${BL:-blkid found nothing}"
-      elif ! $B dd if=/dev/zero of=$U bs=24 count=1 conv=notrunc 2> /dev/null; then
+      elif ! unmark; then
         log "userdata format mark not cleared, not formatted"
-      elif $B mke2fs -q -L funedata -i 65536 -m 0 $U; then
+      elif $B mke2fs -q -b 4096 -L funedata -i 65536 -m 0 $UDN; then
         log "userdata format"
         FRESH=1
       else
@@ -124,18 +132,19 @@ if [ -e $U ]; then
       fi
       ;;
   esac
-  if $B mount -t ext4 $U $UD; then
+  if $B mount -t ext4 $UDN $UD; then
     UM=1
     log "userdata mounted"
   else
     log "userdata mount fail"
-    $B mkdir -p /tmp/funeos
-    if $REC repair; then
-      UM=1
-    else
-      $REC run nostart
-    fi
+    $REC repair boot && UM=1
   fi
+fi
+if [ $UM = 1 ] && [ -e $UD/funeos/recovery.want ]; then
+  read REQ < $UD/funeos/recovery.want
+  $B rm -f $UD/funeos/recovery.want
+  $B sync
+  [ "$REQ" = memory ] || REQ=crash
 fi
 if [ $UM = 1 ]; then
   $B mkdir -p -m 700 $UD/funeos/update
@@ -151,25 +160,25 @@ if [ $UM = 1 ]; then
     esac
   fi
 fi
-[ -e /m500w/recmark ] && $REC run key
-if [ $UM = 0 ] && $B grep -q " $UD " /proc/mounts; then
-  UM=1
-  $B mkdir -p -m 700 $UD/funeos/update
-  $B chmod 700 $UD/funeos/update
-fi
-RS=0
-[ $UM = 1 ] && [ -x $UD/rootfs/start ] && RS=1
-ADB=0
-if [ $UM = 1 ]; then
-  if [ -e $UD/funeos/install-window ]; then
-    ADB=1
-    [ $RS = 1 ] && $B mv -f $UD/funeos/install-window $UD/funeos/install-window.used && $B sync
-  elif [ $RS = 1 ]; then
-    $B rm -f $UD/funeos/install-window.used
+[ -n "$REQ" ] && $REC run $REQ
+while [ $UM = 0 ]; do
+  $REC run nostart
+  if $B grep -q " $UD " /proc/mounts; then
+    UM=1
+    $B mkdir -p -m 700 $UD/funeos/update
+    $B chmod 700 $UD/funeos/update
   fi
+done
+RS=0
+[ -x $UD/rootfs/start ] && RS=1
+ADB=0
+if [ -e $UD/funeos/install-window ]; then
+  ADB=1
+  [ $RS = 1 ] && $B mv -f $UD/funeos/install-window $UD/funeos/install-window.used && $B sync
+elif [ $RS = 1 ]; then
+  $B rm -f $UD/funeos/install-window.used
 fi
 usbdebug && ADB=1
-[ $UM = 0 ] && log "userdata not mounted, adb follows usbDebug only"
 UDC=
 I=0
 while [ $I -lt 30 ]; do

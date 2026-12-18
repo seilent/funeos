@@ -6,7 +6,6 @@ card=${FUNEOS_LIBRARY_ROOT:-$r/mnt/sd_0}
 chost=${FUNEOS_CARD_HOST:-4784000.sdhci}
 ud=${FUNEOS_UD:-$r/mnt/ud}
 data=${FUNEOS_DATA_DIR:-$ud/funeos}
-misc=${FUNEOS_MISC_NODE:-$r/dev/block/by-name/misc}
 flasher=${FUNEOS_M500_FLASH:-$r/usr/libexec/funeos-m500-flash}
 datafw=$r/usr/libexec/funeos-datafw
 do_reboot=${FUNEOS_REBOOT:-reboot -f}
@@ -29,20 +28,6 @@ state() {
 
 mounted() {
     grep -q " $1 " "$r/proc/mounts" 2> /dev/null
-}
-
-clear_misc() {
-    if [ ! -e "$misc" ]; then
-        say "no $misc, misc not cleared"
-        return 0
-    fi
-    if e=$(dd if="$r/dev/zero" of="$misc" bs=32 count=1 conv=notrunc 2>&1); then
-        sync
-        say "misc $misc bytes 0 to 31 cleared"
-    else
-        say "misc $misc not cleared: $(echo "$e" | sed -n '$p')"
-    fi
-    return 0
 }
 
 card_disk() {
@@ -203,12 +188,22 @@ flash_live() {
 fsck_live() {
     local p a b st x
     read -r p 2> /dev/null < "$t/fsck.pid" || return 1
-    read -r a b st x 2> /dev/null < "$r/proc/$p/stat" && [ "$st" != Z ]
+    if read -r a b st x 2> /dev/null < "$r/proc/$p/stat" && [ "$b" = "(e2fsck)" ] && [ "$st" != Z ]; then
+        return 0
+    fi
+    rm -f "$t/fsck.pid"
+    return 1
 }
 
 down() {
     stop_watch
-    fsck_live && say "e2fsck still running, $1 waits for it"
+    if fsck_live; then
+        w="the player turns off once it ends"
+        [ "$1" = reboot ] && w="the player restarts once it ends"
+        say "e2fsck still running, $1 waits for it"
+        bounded_run 5 say "$t/fbmsg.log" true "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" \
+            "storage check running" "$w"
+    fi
     while flash_live || fsck_live; do
         sleep 1
     done
@@ -311,15 +306,30 @@ repair_storage() {
         echo "storage check still running"
         return 1
     }
-    mkdir -p "$ud"
+    mkdir -p "$ud" "$t"
+    [ "${1:-}" = boot ] && bounded_run 5 say "$t/fbmsg.log" true "$r/usr/bin/funeos-fbmsg" \
+        "$r/usr/share/funeos/fonts/selawk.ttf" "checking storage" "keep the player on"
     : > "$t/fsck.log"
-    bounded_run 240 say "$t/fsck.log" true e2fsck -p "$node"
-    rc=$?
-    if kill -0 "$bounded_pid" 2> /dev/null; then
-        echo "$bounded_pid" > "$t/fsck.pid"
-        echo "storage not repaired: e2fsck still running after 240 s"
-        return 1
-    fi
+    other=
+    case $(blkid "$node" 2> /dev/null) in
+        *' TYPE="ext'* | '') ;;
+        *TYPE=*) other=1 ;;
+    esac
+    for sb in - 32768:4096 16384:2048 8193:1024; do
+        if [ $sb = - ]; then
+            bounded_run 240 say "$t/fsck.log" true e2fsck -p "$node"
+        else
+            say "e2fsck exit 8, the backup superblock at ${sb%:*} for block size ${sb#*:} next"
+            bounded_run 240 say "$t/fsck.log" true e2fsck -p -b "${sb%:*}" -B "${sb#*:}" "$node"
+        fi
+        rc=$?
+        if kill -0 "$bounded_pid" 2> /dev/null; then
+            echo "$bounded_pid" > "$t/fsck.pid"
+            echo "storage not repaired: e2fsck still running after 240 s"
+            return 1
+        fi
+        [ $rc = 8 ] && [ -z "$other" ] || break
+    done
     case $rc in
         0 | 1 | 2) ;;
         *)
@@ -334,7 +344,13 @@ repair_storage() {
         echo "storage not mounted after the check"
         return 1
     fi
-    data_on
+    if [ "${1:-}" != boot ]; then
+        data_on
+        if [ "$(sed -n 1p "$t/funeos-rescue.card" 2> /dev/null)" = "ro storage not mounted" ]; then
+            unmount_card
+            state "none card mounts again"
+        fi
+    fi
     echo "storage repaired"
     return 0
 }
@@ -353,7 +369,6 @@ run() {
     mkdir -p "$r/tmp"
     mounted "$r/tmp" || mount -t tmpfs tmpfs "$r/tmp"
     mkdir -p "$t" && chmod 755 "$t"
-    [ "$why" = key ] && clear_misc
     data_on
     mount_card
     watch_card < /dev/null > /dev/null 2>&1 &
@@ -386,9 +401,9 @@ case ${1:-} in
     run) run "${2:-}" ;;
     logs) copy_logs "${2:-}" ;;
     install) install_image "${2:-m500.upt}" ;;
-    repair) repair_storage ;;
+    repair) repair_storage "${2:-}" ;;
     *)
-        echo "usage: funeos-m500-rec run nostart|crash|key | logs [full] | install FILE | repair" >&2
+        echo "usage: funeos-m500-rec run nostart|crash|memory | logs [full] | install FILE | repair [boot]" >&2
         exit 2
         ;;
 esac

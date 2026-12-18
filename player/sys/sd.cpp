@@ -25,6 +25,7 @@
 #include "../core/clock.h"
 #include "../core/log.h"
 #include "../lib/cards.h"
+#include "../lib/crc.h"
 #include "../lib/util.h"
 #include "fatdir.h"
 
@@ -184,6 +185,14 @@ uint32_t le32(const uint8_t* p)
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
+uint64_t le64(const uint8_t* p) { return (uint64_t)le32(p) | (uint64_t)le32(p + 4) << 32; }
+
+void put32(uint8_t* p, uint32_t v)
+{
+    for (int i = 0; i < 4; i++)
+        p[i] = (uint8_t)(v >> 8 * i);
+}
+
 bool made_exfat(FatReader& r, const uint8_t* s, uint64_t size, const std::string& old)
 {
     ExfatGeom x;
@@ -289,7 +298,80 @@ unsigned part_num(const std::string& d, const std::string& n)
     return !d.empty() && rest.size() < 4 && numeric(rest.c_str()) ? (unsigned)atoi(rest.c_str()) : 0;
 }
 
-void part_job(SysOps& ops, int fd, const std::string& block, const std::string& d, unsigned num, bool wide, SdJob& j)
+constexpr uint8_t kBasicData[16] = {0xA2, 0xA0, 0xD0, 0xEB, 0xE5, 0xB9, 0x33, 0x44,
+                                    0x87, 0xC0, 0x68, 0xB6, 0xB7, 0x26, 0x99, 0xC7};
+constexpr uint8_t kLinuxData[16] = {0xAF, 0x3D, 0xC6, 0x0F, 0x83, 0x84, 0x72, 0x47,
+                                    0x8E, 0x79, 0x3D, 0x69, 0xD8, 0x47, 0x7D, 0xE4};
+
+void gpt_type(SysOps& ops, int fd, const std::string& block, const std::string& d, uint64_t start, uint64_t size,
+              unsigned num, const FatVolume& v, bool wide, SdJob& j)
+{
+    if (v.fs != "fat32" && v.fs != "exfat")
+        return;
+    std::string sys = block + "/" + d;
+    uint64_t total = strtoull(read_small(sys + "/size").c_str(), nullptr, 10);
+    uint64_t lbs = strtoull(read_small(sys + "/queue/logical_block_size").c_str(), nullptr, 10);
+    j.gpt_step = 0;
+    if (lbs != 512 || total < 3) {
+        j.part_why = "not 512 byte sectors";
+        return;
+    }
+    uint64_t last = total - 1;
+    OpsReader r(ops, fd, 0);
+    std::vector<uint8_t> pe, be;
+    uint32_t pc = 0, bc = 0;
+    uint8_t ph[512], bh[512], nph[512], nbh[512], got[512];
+    if (card_gpt_read(r, 1, 512, last, &pe, &pc) || !pc || r.read(512, ph, sizeof ph)) {
+        j.part_why = "primary gpt not read";
+        return;
+    }
+    if (le64(ph + 32) != last || card_gpt_read(r, last, 512, last, &be, &bc) || bc != pc || be != pe ||
+        r.read(last * 512, bh, sizeof bh)) {
+        j.part_why = "backup gpt not read or not equal";
+        return;
+    }
+    uint32_t esz = le32(ph + 84);
+    if (!esz || 512 % esz || le32(bh + 84) != esz) {
+        j.part_why = "entry size";
+        return;
+    }
+    uint64_t off = (uint64_t)(num - 1) * esz, sec = off / 512;
+    const uint8_t* ent = num >= 1 && num <= pc && (sec + 1) * 512 <= pe.size() ? &pe[off] : nullptr;
+    uint8_t none[16] = {};
+    if (!ent || !memcmp(ent, none, 16) || le64(ent + 32) != start || le64(ent + 40) < start ||
+        le64(ent + 40) - start + 1 != size) {
+        j.part_why = "entry does not match the partition";
+        return;
+    }
+    j.gpt_step = -1;
+    if (!memcmp(ent, kBasicData, 16) || (!wide && memcmp(ent, kLinuxData, 16)) || !v.sectors || !v.bps ||
+        v.sectors > size * 512 / v.bps)
+        return;
+    std::vector<uint8_t> ne = pe;
+    memcpy(&ne[off], kBasicData, 16);
+    uint32_t crc = crc_core(ne.data(), ne.size(), 0);
+    auto seal = [crc](const uint8_t* h, uint8_t* out) {
+        memcpy(out, h, 512);
+        put32(out + 88, crc);
+        put32(out + 16, 0);
+        put32(out + 16, crc_core(out, le32(h + 12), 0));
+    };
+    seal(bh, nbh);
+    seal(ph, nph);
+    const uint64_t at[4] = {(le64(bh + 72) + sec) * 512, last * 512, (le64(ph + 72) + sec) * 512, 512};
+    const uint8_t* was[4] = {&be[sec * 512], bh, &pe[sec * 512], ph};
+    const uint8_t* want[4] = {&ne[sec * 512], nbh, &ne[sec * 512], nph};
+    for (int k = 0; k < 4; k++) {
+        j.gpt_step = k + 1;
+        j.part_err = ops.write_sector(fd, at[k], was[k], want[k], got, &j.part_wrote);
+        if (j.part_err)
+            return;
+    }
+    j.gpt_step = 5;
+}
+
+void part_job(SysOps& ops, int fd, const std::string& block, const std::string& d, unsigned num, bool wide, bool gpt,
+              SdJob& j)
 {
     std::string sys = block + "/" + d + "/" + d + "p" + std::to_string(num);
     uint64_t start = strtoull(read_small(sys + "/start").c_str(), nullptr, 10);
@@ -303,8 +385,11 @@ void part_job(SysOps& ops, int fd, const std::string& block, const std::string& 
     if (v.fs == "fat32" && (rc == kFatBlocking || rc == kFatIo))
         return;
     j.part_n = num;
-    if (gpt_mbr(s))
+    if (gpt_mbr(s)) {
+        if (gpt && !(board::kExfatReadOnly && v.fs == "exfat"))
+            gpt_type(ops, fd, block, d, start, size, num, v, wide, j);
         return;
+    }
     if (num > 4) {
         j.part_logical = v.fs == "fat32" || v.fs == "exfat";
         return;
@@ -389,8 +474,16 @@ void table_job(SysOps& ops, const std::string& node, const std::string& block, c
 
 void part_log(const SdJob& j)
 {
+    static const char* const steps[] = {"", "backup array", "backup header", "primary array", "primary header"};
     if (j.part_logical)
         log_info("funeos: sd partition %u is a logical partition, its type byte is kept\n", j.part_n);
+    if (j.gpt_step == 0)
+        fprintf(stderr, "funeos: sd partition %u type kept: %s\n", j.part_n, j.part_why);
+    else if (j.gpt_step == 5)
+        log_info("funeos: sd partition %u type set to basic data\n", j.part_n);
+    else if (j.gpt_step > 0)
+        fprintf(stderr, "funeos: sd partition %u type to basic data: %s %s: %s\n", j.part_n, steps[j.gpt_step],
+                j.part_wrote ? "written" : "not written", strerror(j.part_err));
     if (!j.part_to)
         return;
     if (!j.part_err) {
@@ -1546,7 +1639,7 @@ void SdMachine::mount_prepare()
            int fd = -1;
            if (type && !ops.claim(node, &fd)) {
                if (trim(read_small(cid)) == fcid)
-                   part_job(ops, fd, block, d, num, wide, j);
+                   part_job(ops, fd, block, d, num, wide, true, j);
                ops.drop(fd);
            }
            j.rc = {ops.rereadpt(node), read_layout(ops, node, block, d, j, prefer)};
@@ -2227,7 +2320,7 @@ void SdMachine::release_tail()
            int e = 0;
            if (!c) {
                if (type)
-                   part_job(ops, fd, block, d, num, false, j);
+                   part_job(ops, fd, block, d, num, false, false, j);
                e = ops.put(lun, v);
                j.text = trim(read_small(lun));
                if (e || j.text != v)

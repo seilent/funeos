@@ -180,6 +180,8 @@ struct SdJob {
     int64_t seq = -1;
     uint8_t part_was = 0, part_to = 0, part_got = 0;
     unsigned part_n = 0;
+    int gpt_step = -1;
+    const char* part_why = "";
     bool part_old = false, part_wrote = false, part_logical = false;
     bool failed = false;
     std::atomic<bool> done{false};

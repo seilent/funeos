@@ -38,7 +38,9 @@ bool table(const uint8_t* s)
     return false;
 }
 
-int gpt_read(FatReader& r, uint64_t lba, uint64_t lbs, uint64_t last, std::vector<uint8_t>* ents, uint32_t* count)
+}
+
+int card_gpt_read(FatReader& r, uint64_t lba, uint64_t lbs, uint64_t last, std::vector<uint8_t>* ents, uint32_t* count)
 {
     std::vector<uint8_t> h(lbs);
     ents->clear();
@@ -61,8 +63,6 @@ int gpt_read(FatReader& r, uint64_t lba, uint64_t lbs, uint64_t last, std::vecto
     *ents = std::move(t);
     *count = le32(&h[80]);
     return 0;
-}
-
 }
 
 int card_layout(FatReader& r, const std::vector<CardPart>& parts, uint64_t total, uint64_t lbs, const std::string& disk,
@@ -93,12 +93,12 @@ int card_layout(FatReader& r, const std::vector<CardPart>& parts, uint64_t total
     std::vector<uint8_t> ents;
     uint32_t count = 0;
     if (gpt && blocks > 2) {
-        if (int e = gpt_read(r, 1, lbs, blocks - 1, &ents, &count)) {
+        if (int e = card_gpt_read(r, 1, lbs, blocks - 1, &ents, &count)) {
             *why = "gpt header";
             return e;
         }
         if (!count) {
-            if (int e = gpt_read(r, blocks - 1, lbs, blocks - 1, &ents, &count)) {
+            if (int e = card_gpt_read(r, blocks - 1, lbs, blocks - 1, &ents, &count)) {
                 *why = "gpt backup header";
                 return e;
             }

@@ -6,7 +6,6 @@
 #include <fcntl.h>
 #include <grp.h>
 #include <string>
-#include <sys/ioctl.h>
 #include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
@@ -16,9 +15,6 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
-
-#include "../board/board.h"
-#include "../svc/admit.h"
 
 namespace {
 
@@ -189,94 +185,6 @@ void canvas()
     close(cfd);
 }
 
-constexpr uid_t kAshmemUid = 65534;
-constexpr unsigned long kAshmemSetName = _IOW(0x77, 1, char[256]);
-constexpr unsigned long kAshmemSetSize = _IOW(0x77, 3, size_t);
-constexpr unsigned long kAshmemGetSize = _IO(0x77, 4);
-constexpr unsigned long kAshmemSetProtMask = _IOW(0x77, 5, unsigned long);
-constexpr const fd::SvcFloors* kFloors = fd::svc_floors(fd::board::kSvcBoard);
-constexpr bool kAshmem = kFloors && kFloors->ashmem;
-constexpr size_t kAshmemSize = kAshmem ? kFloors->frame_bytes : 0;
-
-long shmem_kb()
-{
-    FILE* f = fopen("/proc/meminfo", "re");
-    if (!f)
-        return -1;
-    char line[128];
-    long kb = -1;
-    while (kb < 0 && fgets(line, sizeof line, f))
-        sscanf(line, "Shmem: %ld kB", &kb);
-    fclose(f);
-    return kb;
-}
-
-int child_ashmem(int fd)
-{
-    if (setgroups(0, nullptr) != 0 || setresgid(kAshmemUid, kAshmemUid, kAshmemUid) != 0 ||
-        setresuid(kAshmemUid, kAshmemUid, kAshmemUid) != 0)
-        return 120;
-    uid_t r, e, s;
-    if (getresuid(&r, &e, &s) != 0 || r != kAshmemUid || e != kAshmemUid || s != kAshmemUid)
-        return 121;
-    if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0)
-        return 122;
-    say("ashmem-child-ftruncate", ftruncate(fd, 0), errno);
-    say("ashmem-child-write", (int)write(fd, "x", 1), errno);
-    say("ashmem-child-fallocate", fallocate(fd, 0, 0, (off_t)kAshmemSize * 2), errno);
-    say("ashmem-child-set-size", ioctl(fd, kAshmemSetSize, kAshmemSize * 2), errno);
-    void* w = mmap(nullptr, kAshmemSize, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    say("ashmem-child-map-rw", w == MAP_FAILED ? -1 : 0, errno);
-    if (w != MAP_FAILED) {
-        ((unsigned char*)w)[0] = 0x5a;
-        ((unsigned char*)w)[kAshmemSize - 1] = 0xa5;
-        munmap(w, kAshmemSize);
-    }
-    void* x = mmap(nullptr, kAshmemSize, PROT_READ | PROT_EXEC, MAP_SHARED, fd, 0);
-    say("ashmem-child-map-exec", x == MAP_FAILED ? -1 : 0, errno);
-    if (x != MAP_FAILED)
-        munmap(x, kAshmemSize);
-    int o = open("/dev/ashmem", O_RDWR | O_CLOEXEC);
-    say("ashmem-child-open", o, errno);
-    if (o >= 0)
-        close(o);
-    fflush(stdout);
-    return 0;
-}
-
-void ashmem()
-{
-    int fd = open("/dev/ashmem", O_RDWR | O_CLOEXEC);
-    say("ashmem-open", fd, errno);
-    if (fd < 0)
-        return;
-    char name[256] = "svcprobe-canvas";
-    say("ashmem-set-name", ioctl(fd, kAshmemSetName, name), errno);
-    say("ashmem-set-size", ioctl(fd, kAshmemSetSize, kAshmemSize), errno);
-    say("ashmem-set-prot-mask", ioctl(fd, kAshmemSetProtMask, (unsigned long)(PROT_READ | PROT_WRITE)), errno);
-    long before = shmem_kb();
-    void* m = mmap(nullptr, kAshmemSize, PROT_READ, MAP_SHARED, fd, 0);
-    say("ashmem-map", m == MAP_FAILED ? -1 : 0, errno);
-    if (m == MAP_FAILED) {
-        close(fd);
-        return;
-    }
-    const volatile unsigned char* p = (const volatile unsigned char*)m;
-    for (size_t o = 0; o < kAshmemSize; o += (size_t)sysconf(_SC_PAGESIZE))
-        (void)p[o];
-    printf("svcprobe ashmem-shmem-kb before %ld after %ld\n", before, shmem_kb());
-    printf("svcprobe ashmem-get-size %d\n", ioctl(fd, kAshmemGetSize));
-    say("ashmem-set-size-after-map", ioctl(fd, kAshmemSetSize, kAshmemSize * 2), errno);
-    struct stat st;
-    if (fstat(fd, &st) == 0)
-        printf("svcprobe ashmem-fstat-size %lld\n", (long long)st.st_size);
-    run_child("ashmem-drop-65534", child_ashmem, fd);
-    printf("svcprobe ashmem-child-bytes %s\n", p[0] == 0x5a && p[kAshmemSize - 1] == 0xa5 ? "ok" : "missing");
-    munmap(m, kAshmemSize);
-    fflush(stdout);
-    close(fd);
-}
-
 void probe()
 {
     printf("svcprobe uid %d pid %d\n", (int)getuid(), (int)getpid());
@@ -305,10 +213,7 @@ void probe()
         run_child("execveat-memfd", child_execveat_memfd, mfd);
         close(mfd);
     }
-    if (kAshmem)
-        ashmem();
-    else
-        canvas();
+    canvas();
     run_child("drop-1020-execveat", child_drop, 0);
     run_child("limits", child_limits, 0);
     seqpacket();
@@ -407,10 +312,7 @@ int main(int argc, char** argv)
         return 0;
     }
     if (argc > 1 && !strcmp(argv[1], "canvas")) {
-        if (kAshmem)
-            ashmem();
-        else
-            canvas();
+        canvas();
         return 0;
     }
     if (argc > 1) {

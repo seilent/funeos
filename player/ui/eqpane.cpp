@@ -730,6 +730,16 @@ void EqPane::press_rows(int64_t now, HeldRows& out) const
     held_owe(rows_drawn_, drawn, body(), out);
 }
 
+void EqPane::timed_rows(HeldRows& out, int64_t now) const
+{
+    list_.timed_rows(out, now);
+    for (const PressGlow* g : {&glow_, &back_glow_})
+        if (g->live(now))
+            held_add(out, list_.row_rect(g->key(), g->reach()));
+    if (lit_.on(lit_.row, now))
+        held_add(out, list_.row_rect(lit_.row, 0));
+}
+
 bool EqPane::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
     (void)hide_focus;

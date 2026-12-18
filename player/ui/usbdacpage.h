@@ -115,6 +115,7 @@ public:
     void row_parts(int i, int top, SettingsParts& p, const LineBox& box = {}) const;
     void rows_rest(int64_t now);
     void press_rows(int64_t now, HeldRows& out) const;
+    void timed_rows(HeldRows& out, int64_t now) const;
     void mark(int64_t now);
     void set_rest_step(int row, bool up, bool lit, int hide)
     {

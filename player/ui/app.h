@@ -5187,6 +5187,7 @@ private:
     Rect page_thumb_rect(PageId id);
     int page_timed(PageId id, Rect* out);
     int page_accents(PageId id, Rect* out);
+    static bool page_covers(PageId id);
 #ifdef FD_GL
     void np_page_land(PageId id);
     void np_page_focus(PageId id, int64_t at);
@@ -6694,6 +6695,7 @@ private:
     int warm_focus_ = -2, warm_thumb_ = -2;
     uint64_t warm_full_ = 0;
     Rect page_twin_owe_;
+    HeldRows damage_rows_;
     Rect timed_rows_[DamageLog::kParts];
     int timed_n_ = 0;
     bool close_mark_ = false;

@@ -7277,9 +7277,10 @@ const char* App::page_name() const
     return "?";
 }
 
-void App::render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered)
+void App::render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_focus, bool cover)
 {
     Scope scope(page_fit(id), "render_page");
+    bool covered = cover && page_covers(id);
     if (!page_pure_)
         pivot_book(id, now);
     switch (id) {
@@ -35904,10 +35905,14 @@ int App::page_timed(PageId id, Rect* out)
         for (int r : {fading ? settings_.prev_row() : -1, fading ? settings_.focus_row() : -1,
                       a.live(now_) ? a.key() : -1, b.live(now_) ? b.key() : -1, settings_.lit_row(now_)})
             n = damage_put(out, n, press_rows(id, r));
-    } else if (ListView* v = list_view(id)) {
-        HeldRows rows;
-        v->timed_rows(rows, now_);
-        for (const Rect& r : rows)
+    } else {
+        damage_rows_.clear();
+        if (id == PageId::Bt)
+            bt_page_.timed_rows(damage_rows_, now_);
+        else if (!with_row_page(id, [&](auto& rp) { rp.timed_rows(damage_rows_, now_); }))
+            if (ListView* v = list_view(id))
+                v->timed_rows(damage_rows_, now_);
+        for (const Rect& r : damage_rows_)
             n = damage_put(out, n, r);
     }
     if (const Chrome* c = header_chrome(id); c && c->moving(now_))
@@ -35919,18 +35924,22 @@ int App::page_timed(PageId id, Rect* out)
     return n;
 }
 
+bool App::page_covers(PageId id)
+{
+    return hub_page(id) || id == PageId::Artist || id == PageId::Album || id == PageId::Queue ||
+           id == PageId::Playlists || id == PageId::History || id == PageId::List;
+}
+
 int App::page_accents(PageId id, Rect* out)
 {
-    bool reads = hub_page(id) || id == PageId::Artist || id == PageId::Album || id == PageId::Queue ||
-                 id == PageId::Playlists || id == PageId::History || id == PageId::List;
-    ListView* v = reads ? list_view(id) : nullptr;
+    ListView* v = page_covers(id) ? list_view(id) : nullptr;
     if (!v)
         return 0;
     Scope scope(page_fit(id), "move");
-    HeldRows rows;
-    v->accent_rows(rows);
+    damage_rows_.clear();
+    v->accent_rows(damage_rows_);
     int n = 0;
-    for (const Rect& r : rows)
+    for (const Rect& r : damage_rows_)
         n = damage_put(out, n, r);
     return n;
 }

@@ -226,6 +226,16 @@ void LedPage::press_rows(int64_t now, HeldRows& out) const
     held_owe(rows_drawn_, drawn, content_rect(), out);
 }
 
+void LedPage::timed_rows(HeldRows& out, int64_t now) const
+{
+    list_.timed_rows(out, now);
+    for (const PressGlow* g : {&glow_, &back_glow_})
+        if (g->live(now))
+            held_add(out, list_.row_rect(g->key(), g->reach()));
+    if (lit_.on(lit_.row, now))
+        held_add(out, list_.row_rect(lit_.row, 0));
+}
+
 bool LedPage::idle(int64_t now) const
 {
     return !list_.moving() && !list_.pressed() && !touch_down_ && !chrome_.moving(now) && !animating(now);

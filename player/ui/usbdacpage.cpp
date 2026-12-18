@@ -543,6 +543,19 @@ void UsbDacPage::press_rows(int64_t now, HeldRows& out) const
     held_owe(rows_drawn_, drawn, content_rect(), out);
 }
 
+void UsbDacPage::timed_rows(HeldRows& out, int64_t now) const
+{
+    int pad = std::max(glow_.reach(), back_glow_.reach());
+    if (focus_fading(now))
+        for (int r : {focus_, prev_focus_})
+            held_add(out, row_rect(r, pad));
+    for (const PressGlow* g : {&glow_, &back_glow_})
+        if (g->live(now))
+            held_add(out, row_rect(g->key(), g->reach()));
+    if (lit_.on(lit_.row, now))
+        held_add(out, row_rect(lit_.row, 0));
+}
+
 bool UsbDacPage::idle(int64_t now) const
 {
     return !touch_down_ && !motion_.active(now) && !chrome_.moving(now) &&

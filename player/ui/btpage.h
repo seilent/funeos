@@ -122,6 +122,7 @@ public:
     Rect body() const { return content_rect(); }
     void rows_rest(int64_t now);
     void press_rows(int64_t now, HeldRows& out);
+    void timed_rows(HeldRows& out, int64_t now) const;
     bool press_stale(int64_t now) const { return press_dirty_ || glow_.moving(now) || back_glow_.moving(now); }
     bool press_served(int64_t now) const;
     bool focus_moving(int64_t now) const { return !settings_mix_.done(now); }

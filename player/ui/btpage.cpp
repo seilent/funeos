@@ -913,6 +913,25 @@ void BtPage::press_rows(int64_t now, HeldRows& out)
     }
 }
 
+void BtPage::timed_rows(HeldRows& out, int64_t now) const
+{
+    if (pivot_ == Settings) {
+        int pad = std::max(glow_.reach(), back_glow_.reach());
+        if (focus_moving(now))
+            for (int r : {settings_focus(), settings_prev_})
+                held_add(out, row_rect(r, pad));
+        for (const PressGlow* g : {&glow_, &back_glow_})
+            if (g->live(now))
+                held_add(out, row_rect(g->key(), g->reach()));
+    } else if (pivot_ == Eq) {
+        eq_.timed_rows(out, now);
+    } else if (pivot_ == Phone || pivot_ == Headphones) {
+        (pivot_ == Phone ? phones_list_ : list_).timed_rows(out, now);
+        if (pivot_ == Phone && phone_.active && (!phone_press_.rest(now) || phone_glow_.live(now)))
+            held_add(out, phone_rect());
+    }
+}
+
 void BtPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
     if (pivot_ == Phone)

@@ -13,14 +13,19 @@ using Ranges = std::vector<std::pair<size_t, size_t>>;
 using Width = std::function<int(size_t, size_t)>;
 using Step = std::function<size_t(size_t, size_t)>;
 
+bool thai_follow(uint32_t c) { return c == 0x0E30 || c == 0x0E32 || c == 0x0E33 || c == 0x0E45; }
+
 size_t plain_next(std::string_view s, size_t p, size_t end)
 {
     const char* q = s.data() + p;
     const char* e = s.data() + end;
-    utf8_next(q, e);
+    uint32_t c0 = utf8_next(q, e);
+    if (c0 >= 0x0E40 && c0 <= 0x0E44 && q < e)
+        utf8_next(q, e);
     while (q < e && (unsigned char)*q >= 0x80) {
         const char* r = q;
-        if (!bidi_mark(utf8_next(r, e)))
+        uint32_t c = utf8_next(r, e);
+        if (!bidi_mark(c) && !thai_follow(c))
             break;
         q = r;
     }
@@ -281,10 +286,25 @@ std::vector<std::pair<size_t, size_t>> wrap_ranges(std::string_view s, int width
 
 size_t cluster_next(const TextLayout& l, size_t p, size_t end)
 {
-    size_t i = (size_t)(std::lower_bound(l.g.begin(), l.g.end(), p + 1,
-                                         [](const TextLayout::G& g, size_t b) { return g.byte < b; }) -
-                        l.g.begin());
-    return std::max(p + 1, std::min(end, i < l.g.size() ? (size_t)l.g[i].byte : end));
+    auto next = [&](size_t from) {
+        size_t i = (size_t)(std::lower_bound(l.g.begin(), l.g.end(), from + 1,
+                                             [](const TextLayout::G& g, size_t b) { return g.byte < b; }) -
+                            l.g.begin());
+        return std::max(from + 1, std::min(end, i < l.g.size() ? (size_t)l.g[i].byte : end));
+    };
+    size_t q = next(p);
+    const char* t = l.text.data();
+    const char* te = t + l.text.size();
+    auto at = [&](size_t b) {
+        const char* c = t + b;
+        return b < l.text.size() ? utf8_next(c, te) : 0u;
+    };
+    uint32_t cp = at(p);
+    if (cp >= 0x0E40 && cp <= 0x0E44 && q < end)
+        q = next(q);
+    while (q < end && thai_follow(at(q)))
+        q = next(q);
+    return q;
 }
 
 size_t wrap_lines(std::vector<std::string>& out, Fonts& f, const TextStyle& st, std::string_view s, int width64,

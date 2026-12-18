@@ -13,3 +13,4 @@ v0.6.0 Bluetooth, card and playback fixes
 v0.6.0.1 Storage setup fix at first start
 v0.6.0.2 Crash screen saves logs to the card
 v0.6.0.2 Crash screen clears after a power cycle
+v0.6.0.3 The NW-A40 series finds its memory card

@@ -79,6 +79,8 @@ const A30Note kA30Notes[] = {{"picked", &kA30PickNote},
                              {"small", &kA30SmallNote},
                              {"cut_release", &kA30CutNote}};
 
+const char* write_stopped(const std::string& cls) { return cls.empty() ? kA30WriteStoppedFinish : kA30WriteStopped; }
+
 std::string a30_note_words(const Journal& j)
 {
     std::string out;
@@ -1189,12 +1191,14 @@ std::vector<A30Known> a30_known(const std::string& data)
         std::string cur;
         for (const auto& l : j.lines()) {
             std::istringstream in(l.second);
-            std::string word, set;
-            in >> word >> set;
+            std::string word, set, cls;
+            in >> word >> set >> cls;
             if (l.first == "nvp_serial" && l.second != "unread")
                 k.serials.push_back(l.second);
-            if (l.first == "model" && word == "ok")
+            if (l.first == "model" && word == "ok") {
                 k.series = set;
+                k.no_band = cls.empty();
+            }
             if (l.first == "flow")
                 cur = word;
             if (l.first == "run" && !set.empty() && set.find_first_not_of("0123456789") == std::string::npos &&
@@ -1375,7 +1379,7 @@ bool Flow::a30_open(const Seen& s, Step& w)
     if (expect && !k.series.empty())
         series = k.series;
     if (want_ == "install") {
-        std::string refused = a30_whole(series, k.cut ? k.release : "");
+        std::string refused = a30_whole(series, k.cut ? k.release : "", k.no_band);
         if (!refused.empty()) {
             w = io_.ui.cancelled() ? cancelled() : told(Outcome::Failed, "release", refused, state_name());
             return false;
@@ -1604,10 +1608,14 @@ Flow::Step Flow::a30_boot(const Seen& s)
     }
     if (io_.clock.now_ms() + 1 - a30_boot_at_ >= bound) {
         a30_boot_at_ = 0;
-        return told(Outcome::Failed, "not_started",
-                    sony ? fill(earlier ? kA30NotStartedEarlier : kA30NotStartedSony, {io_.ui.restore_sony(true)})
-                         : fill(kA30NotStarted, {io_.ui.restore_sony(false), io_.ui.install_funeos()}),
-                    state_name());
+        std::string words;
+        if (sony)
+            words = fill(earlier ? kA30NotStartedEarlier : kA30NotStartedSony, {io_.ui.restore_sony(true)});
+        else if (a30_class_.empty())
+            words = fill(kA30NotStartedFinish, {io_.ui.install_funeos()});
+        else
+            words = fill(kA30NotStarted, {io_.ui.restore_sony(false), io_.ui.install_funeos()});
+        return told(Outcome::Failed, "not_started", words, state_name());
     }
     wait_line(s.kind == UnitKind::A30Download ? kA30BootDownload : a30_done_.text);
     return again();
@@ -1677,7 +1685,8 @@ bool Flow::a30_enter(const Seen& s, Mtk& m, Step& w)
         present(Gate::A30Entry, kA30OtherDevice);
         return false;
     }
-    w = told(Outcome::Stopped, "no_session", fill(a30_tie_.cut ? kA30NoSessionCut : kA30NoSession, {mtk_error_text(e)}),
+    const char* none = a30_tie_.no_band ? kA30NoSessionCutNoBand : kA30NoSessionCut;
+    w = told(Outcome::Stopped, "no_session", fill(a30_tie_.cut ? none : kA30NoSession, {mtk_error_text(e)}),
              state_name());
     return false;
 }
@@ -2022,13 +2031,16 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
             matched.push_back(&s);
     }
     if (matched.empty())
-        return refuse("layout", differ, kA30NotLayout);
+        return refuse("layout", differ, flow_wrote() ? kA30NotLayoutWrote : kA30NotLayout);
     auto band = std::find_if(t.classes.begin(), t.classes.end(),
                              [&](const SizeClass& x) { return em.ua_size >= x.lo && em.ua_size < x.hi; });
     bool banded = band != t.classes.end();
     bool writes_funeos = kind_ == "a30-install" || kind_ == "a30-update" || kind_ == "a30-resume";
     if (!banded && !reads && !writes_funeos)
-        return refuse("model", {"differ user_area"}, kind_ == "a30-restore" ? kA30NoBandRestore : kA30NotLayout);
+        return refuse("model", {"differ user_area"},
+                      kind_ == "a30-restore" ? kA30NoBandRestore
+                      : flow_wrote()         ? kA30NotLayoutWrote
+                                             : kA30NotLayout);
     if (!banded)
         io_.log.line(tag + "model differ user_area");
     const LayoutRow& nvp = *matched[0]->row("nvp");
@@ -2108,10 +2120,10 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
         io_.log.line(tag + "model differ series " + own->name);
     size_t at = (size_t)(own - t.sets.begin());
     if (std::find(matched.begin(), matched.end(), &*own) == matched.end())
-        return refuse("layout", {differ[at]}, kA30NotLayout);
+        return refuse("layout", {differ[at]}, flow_wrote() ? kA30NotLayoutWrote : kA30NotLayout);
     const LayoutRow* mine = own->row("nvp");
     if (mine->start != nvp.start || mine->size != nvp.size)
-        return refuse("model", {"differ nvp"}, kA30NotLayout);
+        return refuse("model", {"differ nvp"}, flow_wrote() ? kA30NotLayoutWrote : kA30NotLayout);
     const LayoutRow& contents =
         *std::find_if(own->layout.begin(), own->layout.end(), [](const LayoutRow& x) { return !x.sized; });
     auto p29 = std::find_if(c.entries.begin(), c.entries.end(), [&](const Entry& x) { return x.pn == contents.pn; });
@@ -2156,14 +2168,14 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
         return refuse("model", {"differ series " + own->name}, a30_other_series(own->name), "series");
     if (!want.empty() && want != own->name)
         return refuse("model", {"differ series " + own->name},
-                      kind_ == "a30-resume" ? a30_cut_words(version, sony_file_words(want))
+                      kind_ == "a30-resume" ? a30_cut_words(version, sony_file_words(want), !banded)
                                             : std::string(kA30OtherModel));
     fpi();
     const A30Release* r = a30_release(own->name);
     std::string file = sony_file_words(own->name);
     bool needs = kind_ == "a30-install" || kind_ == "a30-update" || kind_ == "a30-resume";
     if (kind_ == "a30-resume" && (!r || r->sha_hex != sha) && !a30_kept(own->name, sha)) {
-        w = told(Outcome::Stopped, "other_release", a30_cut_words(version, file), state_name());
+        w = told(Outcome::Stopped, "other_release", a30_cut_words(version, file, !banded), state_name());
         return false;
     }
     r = a30_release(own->name);
@@ -2275,7 +2287,10 @@ Flow::Step Flow::a30_read_failed(const MtkError& e, const std::string& what, con
         return reconnect();
     if (!dir.empty() && !drop_set(dir))
         io_.log.line("the unsaved set " + dir + " stays for the next run");
-    const char* words = kind_ == "a30-restore" ? kA30RestoreRead : flow_wrote() ? kA30ReadCut : kA30ReadFailed;
+    const char* words = kind_ == "a30-restore" ? kA30RestoreRead
+                        : !flow_wrote()        ? kA30ReadFailed
+                        : a30_no_band_journal() ? kA30ReadCutNoBand
+                                               : kA30ReadCut;
     return told(Outcome::Stopped, "read",
                 fill(words, {area, mtk_error_text(e), upper_first(io_.ui.restore_sony(true))}), state_name());
 }
@@ -2492,7 +2507,7 @@ SetDrop Flow::a30_sets() const
     return d;
 }
 
-std::string Flow::a30_whole(const std::string& series, const std::string& cut)
+std::string Flow::a30_whole(const std::string& series, const std::string& cut, bool no_band)
 {
     std::istringstream line(cut);
     std::string sha, version;
@@ -2535,7 +2550,7 @@ std::string Flow::a30_whole(const std::string& series, const std::string& cut)
             }
             io_.log.line(why + "; the " + f.board.label + " series is off for this run");
             if (refused.empty() && (why != kNotListed || sha_form(sha)))
-                refused = why == kNotListed ? a30_cut_words(version, f.board.file)
+                refused = why == kNotListed ? a30_cut_words(version, f.board.file, no_band)
                                             : fill(kNotDownloaded, {why, io_.ui.retry(true)});
             continue;
         }
@@ -2576,10 +2591,28 @@ bool Flow::a30_kept(const std::string& series, const std::string& sha)
     return true;
 }
 
-std::string Flow::a30_cut_words(const std::string& version, const std::string& file) const
+std::string Flow::a30_cut_words(const std::string& version, const std::string& file, bool no_band) const
 {
-    return fill(kA30CutRelease,
+    return fill(no_band ? kA30CutReleaseNoBand : kA30CutRelease,
                 {journal_shown(version), file, io_.ui.release_folder(), io_.ui.restore_sony(false)});
+}
+
+bool Flow::a30_no_band_journal() const
+{
+    bool none = false;
+    for (const auto& l : j_.lines()) {
+        std::vector<std::string> w = spaced(l.second);
+        if (l.first == "flow")
+            none = false;
+        if (l.first == "model" && !w.empty() && w[0] == "ok")
+            none = w.size() == 2;
+    }
+    return none;
+}
+
+std::string Flow::a30_out()
+{
+    return a30_class_.empty() ? io_.ui.install_funeos() : upper_first(io_.ui.restore_sony(false));
 }
 
 std::string Flow::a30_other_series(const std::string& read) const
@@ -2609,13 +2642,16 @@ bool Flow::a30_mode(bool wrote, Step& w)
     if (kind_ == "a30-backup" && wrote) {
         bool restore = last == "a30-restore";
         code = restore ? "restore_cut" : "install_cut";
-        why = restore ? fill(kA30RestoreCut, {"back it up", io_.ui.restore_sony(false)}) : kA30BackupCut;
+        why = restore                  ? fill(kA30RestoreCut, {"back it up", io_.ui.restore_sony(false)})
+              : a30_no_band_journal() ? kA30BackupCutNoBand
+                                      : kA30BackupCut;
     } else if (resume && last != "a30-install" && last != "a30-update") {
         code = "restore_cut";
         why = fill(kA30RestoreCut, {io_.ui.install_funeos(), io_.ui.restore_sony(false)});
     } else if (resume && !sha_form(sha)) {
         code = "release_unread";
-        why = fill(kA30CutUnread, {io_.ui.restore_sony(false), io_.ui.install_funeos()});
+        why = a30_no_band_journal() ? std::string(kA30CutUnreadNoBand)
+                                    : fill(kA30CutUnread, {io_.ui.restore_sony(false), io_.ui.install_funeos()});
         io_.log.line("the cut flow's release line reads '" + journal_shown(j_.get("release")) + "'");
     } else if (resume && !pick_.empty() && !series.empty() && series != pick_) {
         code = "series";
@@ -2625,7 +2661,7 @@ bool Flow::a30_mode(bool wrote, Step& w)
     bool other = why.empty() && resume && pending_.has("series") && head_word(now) != sha && !a30_kept(series, sha);
     if (other && !sha_form(head_word(now))) {
         code = "other_release";
-        why = a30_cut_words(version, sony_file_words(series));
+        why = a30_cut_words(version, sony_file_words(series), a30_no_band_journal());
     }
     if (!why.empty()) {
         w = told(Outcome::Stopped, code, why, state_name());
@@ -2683,14 +2719,16 @@ bool Flow::a30_stage(A30Stage& st, const std::string& sub, const std::string& li
     if (!stamp_form(sub)) {
         io_.log.line("a30 the installer's record names no backup: '" + journal_shown(sub) + "'");
         w = told(Outcome::Stopped, "rehash",
-                 fill(kA30NoRecordCut, {io_.ui.restore_sony(false), io_.ui.install_funeos()}), state_name());
+                 a30_class_.empty() ? std::string(kA30NoRecordCutNoBand)
+                                    : fill(kA30NoRecordCut, {io_.ui.restore_sony(false), io_.ui.install_funeos()}),
+                 state_name());
         return false;
     }
     wait_line(fill(kA30Checking, {st.dir}));
     auto bad = [&](const std::string& cause) {
         io_.log.line("a30 the saved copy " + st.dir + ": " + cause);
-        w = told(Outcome::Stopped, "rehash", fill(flow_wrote() ? kA30SetBadCut : kA30SetBad, {st.dir, cause}),
-                 state_name());
+        const char* cut = a30_class_.empty() ? kA30SetBadCutNoBand : kA30SetBadCut;
+        w = told(Outcome::Stopped, "rehash", fill(flow_wrote() ? cut : kA30SetBad, {st.dir, cause}), state_name());
         return false;
     };
     bool update = j_.flow() == "a30-update";
@@ -2721,7 +2759,9 @@ bool Flow::a30_stage(A30Stage& st, const std::string& sub, const std::string& li
         return true;
     io_.log.line("a30 release: " + why);
     w = told(Outcome::Failed, "release",
-             fill(flow_wrote() ? kA30ReleaseCut : kA30ReleaseChanged,
+             fill(!flow_wrote()            ? kA30ReleaseChanged
+                  : a30_class_.empty() ? kA30ReleaseCutNoBand
+                                       : kA30ReleaseCut,
                   {st.r->upt, why, rerun_word(), io_.ui.restore_sony(false)}),
              state_name());
     return false;
@@ -2824,13 +2864,25 @@ A30Put Flow::a30_put(Mtk& m, A30Stage& st, const std::string& step, const std::s
 bool Flow::a30_layout_same(Mtk& m, Step& w)
 {
     std::vector<uint8_t> b;
-    const char* words = kind_ != "a30-restore"            ? kA30WriteStopped
+    const char* words = kind_ != "a30-restore"            ? write_stopped(a30_class_)
                         : j_.get("rehash") == "ok earlier" ? kA30RestoreStoppedEarlier
                                                            : kA30RestoreStopped;
     MtkError e = m.read(0, kSector, [&](const uint8_t* p, size_t n) {
         b.insert(b.end(), p, p + n);
         return true;
     });
+    if (e.ok() && kind_ != "a30-restore" && a30_head_.size() >= kChainBytes) {
+        std::string table_why;
+        std::vector<uint8_t> head = a30_head_;
+        if (head.size() >= b.size())
+            std::copy(b.begin(), b.end(), head.begin());
+        Chain now = chain_read(head);
+        bool matches = false;
+        for (const ModelSet& s : model_table(table_why).sets)
+            matches = matches || layout_differ(s, now).empty();
+        if (!matches)
+            words = kA30WriteLayoutChanged;
+    }
     if (!e.ok() && (mtk_cut(e) || lost())) {
         io_.log.line("a30 read partition table: " + mtk_error_text(e));
         w = reconnect();
@@ -2863,7 +2915,7 @@ Flow::Step Flow::a30_forward(Mtk& m, A30Stage& st, const std::vector<std::string
         if (r == A30Put::Cut)
             return reconnect();
         if (r == A30Put::Refused)
-            return told(Outcome::Failed, "refused", fill(kA30WriteStopped, {why}), state_name());
+            return told(Outcome::Failed, "refused", fill(write_stopped(a30_class_), {why}), state_name());
         if (r == A30Put::Journal)
             return journal_failed();
         io_.log.line("a30 write " + p + ": " + why);
@@ -2871,8 +2923,8 @@ Flow::Step Flow::a30_forward(Mtk& m, A30Stage& st, const std::vector<std::string
         bool blanked = std::find(back.begin(), back.end(), kContents) != back.end();
         back.erase(std::remove(back.begin(), back.end(), std::string(kContents)), back.end());
         if (r == A30Put::Tries && !blanked)
-            return told(Outcome::Stopped, "tries", fill(kA30TriesOut, {upper_first(io_.ui.restore_sony(false))}),
-                        state_name());
+            return told(Outcome::Stopped, "tries",
+                        fill(a30_class_.empty() ? kA30TriesOutNoBand : kA30TriesOut, {a30_out()}), state_name());
         if (back.empty())
             return told(Outcome::Failed, "write", fill(kA30WriteNone, {why}), state_name());
         Step w;
@@ -2888,7 +2940,7 @@ Flow::Step Flow::a30_forward(Mtk& m, A30Stage& st, const std::vector<std::string
         if (r == A30Put::Cut)
             return reconnect();
         if (r == A30Put::Refused)
-            return told(Outcome::Failed, "refused", fill(kA30WriteStopped, {why}), state_name());
+            return told(Outcome::Failed, "refused", fill(write_stopped(a30_class_), {why}), state_name());
         if (r == A30Put::Journal)
             return journal_failed();
         io_.log.line("a30 write contents: " + why);
@@ -2933,20 +2985,20 @@ Flow::Step Flow::a30_back(Mtk& m, A30Stage& st, const std::vector<std::string>& 
                 break;
             if (r == A30Put::Cut)
                 return reconnect();
+            bool none = a30_class_.empty();
             if (r == A30Put::Refused)
                 return told(Outcome::Failed, "refused",
-                            cause.empty() ? fill(kA30BackCut, {why, upper_first(io_.ui.restore_sony(false))})
-                                          : fill(kA30BackFailed, {cause, upper_first(io_.ui.restore_sony(false))}),
+                            cause.empty() ? fill(none ? kA30BackCutNoBand : kA30BackCut, {why, a30_out()})
+                                          : fill(none ? kA30BackFailedNoBand : kA30BackFailed, {cause, a30_out()}),
                             state_name());
             if (r == A30Put::Journal)
                 return journal_failed();
             io_.log.line("a30 rollback " + p + ": " + why);
             if (r == A30Put::Tries)
                 return told(Outcome::Failed, "rollback",
-                            cause.empty()
-                                ? fill(kA30BackCut,
-                                       {last.empty() ? why : last, upper_first(io_.ui.restore_sony(false))})
-                                : fill(kA30BackFailed, {cause, upper_first(io_.ui.restore_sony(false))}),
+                            cause.empty() ? fill(none ? kA30BackCutNoBand : kA30BackCut,
+                                                 {last.empty() ? why : last, a30_out()})
+                                          : fill(none ? kA30BackFailedNoBand : kA30BackFailed, {cause, a30_out()}),
                             state_name());
             last = why;
             Step w;
@@ -2956,7 +3008,8 @@ Flow::Step Flow::a30_back(Mtk& m, A30Stage& st, const std::vector<std::string>& 
     std::vector<std::string> began = journal_begun(j_);
     std::string text = cause.empty() ? std::string(kA30BackFinished) : fill(kA30RolledBack, {cause});
     if (std::find(began.begin(), began.end(), kContents) != began.end())
-        text += " " + fill(kA30Erased, {io_.ui.restore_sony(false)});
+        text += " " + (a30_class_.empty() ? fill(kA30ErasedNoBand, {io_.ui.install_funeos()})
+                                          : fill(kA30Erased, {io_.ui.restore_sony(false)}));
     return stop("rolled_back", text);
 }
 

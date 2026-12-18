@@ -517,9 +517,13 @@ Flow::Step Flow::reconnect()
         Step s;
         s.kind = 2;
         bool a30 = b == Board::A30;
-        const char* written = a30 ? kA30LostWriting : b == Board::M500 ? kM500LostWriting : kDX160LostWriting;
+        bool none = a30 && kind_ != "a30-restore" && a30_no_band_journal();
+        const char* written = a30                ? (none ? kA30LostWritingNoBand : kA30LostWriting)
+                              : b == Board::M500 ? kM500LostWriting
+                                                 : kDX160LostWriting;
+        const char* cut = a30_tie_.no_band ? kA30LostCutNoBand : kA30LostCut;
         const char* text = flow_wrote() ? written
-                           : a30        ? (a30_tie_.cut ? kA30LostCut : kA30Lost)
+                           : a30        ? (a30_tie_.cut ? cut : kA30Lost)
                                         : kDX160Lost;
         s.res = {Outcome::Failed, "lost", text, state_name()};
         return s;

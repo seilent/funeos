@@ -148,7 +148,7 @@ struct A30Known {
     std::vector<std::string> serials;
     int64_t last = 0;
     std::string ran;
-    bool cut = false, open = false;
+    bool cut = false, open = false, no_band = false;
 };
 
 std::vector<A30Known> a30_known(const std::string& data);
@@ -444,10 +444,12 @@ private:
     SetDrop dx_sets() const;
     bool before_mine(const SetDrop& d, const std::string& sub) const;
     void drop_before(const SetDrop& d, const std::string& sub);
-    std::string a30_whole(const std::string& series, const std::string& cut);
+    std::string a30_whole(const std::string& series, const std::string& cut, bool no_band);
     bool a30_kept(const std::string& series, const std::string& sha);
     const A30Release* a30_release(const std::string& series) const;
-    std::string a30_cut_words(const std::string& version, const std::string& file) const;
+    std::string a30_cut_words(const std::string& version, const std::string& file, bool no_band) const;
+    bool a30_no_band_journal() const;
+    std::string a30_out();
     std::string a30_other_series(const std::string& read) const;
     bool a30_mode(bool wrote, Step& w);
     bool a30_confirmed(Step& w);

@@ -204,8 +204,16 @@ const char* const kA30Lost = "The connection to the player was lost. Unplug it, 
                              "appears, then run the installer again.";
 const char* const kA30LostWriting = "The connection to the player was lost while writing. Unplug it and leave it off, "
                                     "then run the installer again to finish or to restore Sony's firmware.";
+const char* const kA30LostWritingNoBand =
+    "The connection to the player was lost while writing. Unplug it and leave it off, then run the installer "
+    "again to finish.";
+const char* const kA30LostCutNoBand =
+    "The connection to the player was lost. Unplug it and leave it off, then run the installer again to finish.";
 const char* const kA30LostCut = "The connection to the player was lost. Unplug it and leave it off, then run the "
                                 "installer again to finish or to restore Sony's firmware.";
+const char* const kA30NoSessionCutNoBand =
+    "The player did not answer in download mode ({0}). Unplug it and leave it off, then run the installer again to "
+    "finish.";
 const char* const kA30NoRelease = "No funeOS release for this player was found ({0}). {1}";
 const char* const kA30ReleaseBad = "{0} failed its check ({1}). Put the whole file there, then {2}.";
 const char* const kA30NoSession = "The player did not answer in download mode ({0}). Unplug it, hold Power until the "
@@ -272,6 +280,8 @@ const char* const kA30BootDownload =
     "The player is in download mode. Unplug it and hold Power until the WALKMAN logo appears. Then connect the cable.";
 const char* const kA30NotStarted = "The player did not start funeOS. If it is dark, hold Power until the WALKMAN logo "
                                    "appears. If it shows FORMAT, choose it. If it stays dark, {0}. After that, {1}.";
+const char* const kA30NotStartedFinish = "The player did not start funeOS. If it is dark, hold Power until the WALKMAN "
+                                         "logo appears. If it shows FORMAT, choose it. If it stays dark, {0}.";
 const char* const kA30NotStartedSony =
     "The player did not start Sony's firmware. If it stays dark, hold Power until the WALKMAN logo appears, then {0}.";
 const char* const kA30NotStartedEarlier = "The player did not start its earlier firmware. If it stays dark, hold Power "
@@ -289,15 +299,22 @@ const char* const kA30Off = "The player is turning off. To start it, hold Power 
 const char* const kA30OffCut = "The player is turning off. Unplug it and leave it off.";
 const char* const kA30TurningOff = "The player is turning off.";
 const char* const kA30CableIn = "Keep the cable in.";
+const char* const kA30BackupCutNoBand =
+    "An install of funeOS on this player was interrupted. Run install to finish it.";
 const char* const kA30BackupCut = "An install of funeOS on this player was interrupted. Run install to finish it, or "
                                   "restore sony to put Sony's firmware back, then back it up.";
 const char* const kA30RestoreCut =
     "A restore of Sony's firmware on this player was interrupted. To finish it, {1}. After that, {0}.";
+const char* const kA30CutUnreadNoBand =
+    "An install of funeOS on this player was interrupted, and the install record does not name the funeOS version it "
+    "used.";
 const char* const kA30CutUnread = "An install of funeOS on this player was interrupted, and the install record does "
                                   "not name the funeOS version it used. To put Sony's firmware back, {0}. After "
                                   "that, {1}.";
 const char* const kA30CutRelease = "An install of funeOS {0} on this player was interrupted. To finish it, use that "
                                    "{1}: {2} To put Sony's firmware back instead, {3}.";
+const char* const kA30CutReleaseNoBand =
+    "An install of funeOS {0} on this player was interrupted. To finish it, use that {1}: {2}";
 const char* const kA30BackupFuneos =
     "This player runs funeOS, and a backup saves Sony's firmware only. This player's Sony backup is the one made at "
     "install.";
@@ -313,6 +330,11 @@ const char* const kA30NotLayout =
                 "written to the player."
               : "This player's internal storage does not match an NW-A30 or an NW-A50 series player. Nothing was "
                 "written to the player.";
+const char* const kA30NotLayoutWrote =
+    kA40Ships ? "This player's internal storage does not match an NW-A30, NW-A40 or NW-A50 series player. Writing to "
+                "it had already begun."
+              : "This player's internal storage does not match an NW-A30 or an NW-A50 series player. Writing to it "
+                "had already begun.";
 const char* const kA30SeriesUnknown =
     "This player's NW-A series could not be read. Nothing was written to the player.";
 const char* const kA30SmallContents =
@@ -345,6 +367,8 @@ const char* const kA30ReadFailed =
     "Part of the player's {0} did not read ({1}). Run the installer again.";
 const char* const kA30ReadCut =
     "Part of the player's {0} did not read ({1}). Run the installer again to finish or to restore Sony's firmware.";
+const char* const kA30ReadCutNoBand =
+    "Part of the player's {0} did not read ({1}). Run the installer again to finish.";
 const char* const kA30RestoreRead = "Part of the player's {0} did not read ({1}). {2}.";
 const char* const kA30ReadTwice =
     "Part of the player's firmware read differently twice. Run the installer again.";
@@ -362,14 +386,20 @@ const char* const kA30BackupKept =
     "The player matches the backup in {0}, which stays as it is. Nothing was written to the player.";
 const char* const kA30Unconfirmed =
     "{0} was not confirmed before download mode. Run the installer again.";
+const char* const kA30SetBadCutNoBand = "The backup in {0} changed since it was made ({1}). Put that folder back as it "
+                                         "was, then run the installer again to finish.";
 const char* const kA30SetBadCut = "The backup in {0} changed since it was made ({1}). Put that folder back as it was, "
                                   "then run the installer again to finish or to restore Sony's firmware.";
 const char* const kA30ReleaseCut =
     "{0} changed since it was checked ({1}). Put the whole file there, then {2} to finish, or {3}.";
+const char* const kA30ReleaseCutNoBand =
+    "{0} changed since it was checked ({1}). Put the whole file there, then {2} to finish.";
 const char* const kA30Erased = "The player's internal storage was erased. To format it, {0}.";
+const char* const kA30ErasedNoBand = "The player's internal storage was erased. To set it up for funeOS, {0}.";
 const char* const kA30Checking = "Checking the backup in {0}.";
 const char* const kA30SetBad = "The backup in {0} changed since it was made ({1}). Put that folder back as it was, "
                                "then run the installer again.";
+const char* const kA30NoRecordCutNoBand = "The install record does not name this player's backup.";
 const char* const kA30NoRecordCut = "The install record does not name this player's backup. To put Sony's firmware "
                                     "back, {0}. After that, {1}.";
 const char* const kA30ReleaseChanged =
@@ -385,14 +415,22 @@ const char* const kA30BackFinished =
     "The player's earlier firmware was written back and checked. Run the installer again.";
 const char* const kA30BackFailed =
     "Writing funeOS stopped ({0}), and the player's earlier firmware did not go back whole. {1}.";
+const char* const kA30BackFailedNoBand =
+    "Writing funeOS stopped ({0}), and the player's earlier firmware did not go back whole. To write it back, {1}.";
 const char* const kA30BackCut = "The player's earlier firmware did not go back whole ({0}). {1}.";
+const char* const kA30BackCutNoBand =
+    "The player's earlier firmware did not go back whole ({0}). To write it back, {1}.";
 const char* const kA30WriteNone = "Writing funeOS stopped ({0}). Run the installer again.";
 const char* const kA30WriteStopped =
     "Writing funeOS stopped ({0}). Run the installer again to finish or to restore Sony's firmware.";
+const char* const kA30WriteStoppedFinish = "Writing funeOS stopped ({0}). Run the installer again to finish.";
+const char* const kA30WriteLayoutChanged =
+    "Writing funeOS stopped ({0}). The player's storage no longer matches an NW-A series player, so another run "
+    "stops at the start.";
 const char* const kA30RestoreStopped = "Writing Sony's firmware stopped ({0}). {1}.";
 const char* const kA30RestoreStoppedEarlier = "Writing the player's earlier firmware back stopped ({0}). {1}.";
-const char* const kA30TriesOut = "Writing part of the player's firmware failed twice, so it is not written again. "
-                                 "{0}.";
+const char* const kA30TriesOut = "Writing part of the player's firmware failed twice. {0}.";
+const char* const kA30TriesOutNoBand = "Writing part of the player's firmware failed twice. To try again, {0}.";
 const char* const kA30RestoreTries = "Writing part of the player's storage failed twice in this restore. {0}.";
 const char* const kA30ResumeSony = "The player holds Sony's firmware. {0}";
 const char* const kA30RestoreNewer = "The player holds a newer Sony firmware than the backup.";

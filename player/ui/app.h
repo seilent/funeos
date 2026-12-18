@@ -2111,7 +2111,7 @@ public:
     static KbRequest kbtest_request();
     static KbRequest svc_search_request(const SvcPage& pg);
     Keyboard& keyboard() { return kbd_; }
-    static constexpr int kSecrets = 2;
+    static constexpr int kSecrets = 4;
     int secrets(Rect out[kSecrets]) const;
     bool password_up() const;
     bool pad_keyboard() const;

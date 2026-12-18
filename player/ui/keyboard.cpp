@@ -1765,4 +1765,25 @@ bool Keyboard::secret(Rect& r) const
     return true;
 }
 
+int Keyboard::secret_keys(Rect out[2]) const
+{
+    Scope scope(Fit::Kept, "kbd");
+    int n = 0;
+    if (!secret_text())
+        return n;
+    int focus = focus_code();
+    for (const Key& k : keys())
+        if (n < 2 && (k.code == down_ || k.code == focus))
+            out[n++] = px_rect(k);
+    return n;
+}
+
+int Keyboard::field_px() const
+{
+    Scope scope(Fit::Kept, "kbd");
+    Role tr = role::listPrimary;
+    tr.size = tok::kb_fieldText;
+    return tr.style().px;
+}
+
 }

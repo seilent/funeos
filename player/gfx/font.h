@@ -174,6 +174,7 @@ public:
     bool serif_ready();
     bool faces_ready() const;
     void drop_warm();
+    void drop_px(int px);
     void begin_frame(int raster_cap)
     {
         ui_id_ = std::this_thread::get_id();

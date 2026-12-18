@@ -2434,6 +2434,31 @@ void Fonts::drop_warm()
                 jobs_.end());
 }
 
+void Fonts::drop_px(int px)
+{
+    auto at = [px](uint64_t k) { return key_bucket(k) == 0 && key_px(k) == px; };
+    for (auto it = plain_.lru.begin(); it != plain_.lru.end();) {
+        if (!at(*it)) {
+            ++it;
+            continue;
+        }
+        auto old = plain_.map.find(*it);
+        std::vector<uint8_t>& rot = old->second.rot;
+        explicit_bzero(rot.data(), rot.size());
+        plain_.bytes -= rot.size() + 64;
+        gone(*it);
+        plain_.map.erase(old);
+        it = plain_.lru.erase(it);
+        plain_.rev++;
+    }
+    if (!th_.joinable())
+        return;
+    std::lock_guard<std::mutex> lk(mu_);
+    jobs_.erase(std::remove_if(jobs_.begin(), jobs_.end(), [&at](const Job& j) { return at(j.key); }), jobs_.end());
+    done_.erase(std::remove_if(done_.begin(), done_.end(), [&at](const Done& d) { return at(d.job.key); }),
+                done_.end());
+}
+
 size_t Fonts::queued()
 {
     std::lock_guard<std::mutex> lk(mu_);

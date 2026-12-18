@@ -125,6 +125,8 @@ public:
     uint32_t ground() const { return colors().ground; }
     static constexpr int kFanOps = 16, kFanRing = 10, kFanParts = 12;
     bool secret(Rect& r) const;
+    int secret_keys(Rect out[2]) const;
+    int field_px() const;
     bool secret_text() const { return secret_request(req_); }
     static bool secret_request(const KbRequest& r) { return r.kind == KbKind::Password || r.target == KbTarget::BtPin; }
 

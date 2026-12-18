@@ -1784,6 +1784,8 @@ void GlBackend::pin_view(uint16_t layer, uint32_t version)
     if (!open_ || !key || key >= (int)paint_.size() || !paint_[(size_t)key].known)
         return;
     PaintedExt e = paint_[(size_t)key].e;
+    if (e.secret || paint_[(size_t)key].secret)
+        return;
     uint32_t id = gpu_painted_id(key, e.gen);
     if (!table_.pin(key, id, version))
         return;

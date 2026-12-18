@@ -21886,6 +21886,11 @@ int App::secrets(Rect out[kSecrets]) const
          locked = lock_shown_ && kbd_.active() && (over_moving_ || lock_.drawn_offset() > 0);
     if ((over_ == Over::Keyboard || under || locked) && kbd_.secret(r))
         out[n++] = over_moving_ ? kScreen : r;
+    if (over_ == Over::Keyboard || under || locked) {
+        Rect k[2];
+        for (int i = 0, m = kbd_.secret_keys(k); i < m; i++)
+            out[n++] = over_moving_ ? kScreen : k[i];
+    }
     if ((pair_code_open() && pair_code_) || (over_ == Over::Dialog && dialog_ == DialogKind::WebPair)) {
         Rect t = menu_.title_rect();
         out[n++] = over_moving_ ? kScreen : Rect{0, t.y0, kPortraitW, t.y1};
@@ -22005,8 +22010,10 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
         close_keyboard(now);
         if (target == KbTarget::DevEcho && kbd_.request().kind == KbKind::Text)
             toast_.show(now, title, text);
-        if (target == KbTarget::WifiPassword)
+        if (target == KbTarget::WifiPassword) {
             wifi_page_.typed(target, text);
+            wipe_text(text);
+        }
         if (target == KbTarget::EqRename && eqs_.rename_preset(eq_rename_, text, now))
             eq_changed(now);
         if (target == KbTarget::PlRename)
@@ -44021,6 +44028,7 @@ void App::kbd_warm()
     }
     if (shut) {
         kbd_.wipe();
+        fonts_.drop_px(kbd_.field_px());
         keys_cover();
         if (over_ != Over::None)
             over_dirty_ = true;

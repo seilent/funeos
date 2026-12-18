@@ -109,7 +109,7 @@ fa::Ready RemoteRing::ready_locked(int64_t off, int64_t n) const
         return fa::Ready::Failed;
     if (off + n <= hi)
         return fa::Ready::Yes;
-    if (off < hi && hi - lo >= cap_bytes())
+    if (off < hi && (hi - lo >= cap_bytes() || (clipped && !failed && hi >= limit && !credit_due.load())))
         return fa::Ready::Yes;
     return failed ? fa::Ready::Failed : fa::Ready::Wait;
 }
@@ -692,6 +692,7 @@ void RemoteHub::tick()
         if (!r.credit_due.load() && !r.clipped)
             continue;
         credit_locked(r, false);
+        r.wake_locked();
     }
 }
 

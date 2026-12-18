@@ -3376,9 +3376,17 @@ int run_recovery(Fonts& fonts)
         std::vector<uint8_t> ini;
         std::string at = run + "/mnt-data";
         if (upd_mount_data(e, at, recovery_hooks(e, run, dog, fed).feed, true)) {
-            if (!read_file(at + "/funeos/settings.ini", ini, 1u << 16, O_NOFOLLOW))
+            errno = 0;
+            if (!read_file(at + "/funeos/settings.ini", ini, 1u << 16, O_NOFOLLOW)) {
+                if (errno != ENOENT)
+                    fprintf(stderr, "funeos: recovery accent: settings.ini read failed: %s\n",
+                            errno ? strerror(errno) : "over 64 KiB");
                 ini.clear();
-            umount(at.c_str());
+            }
+            if (umount(at.c_str()))
+                fprintf(stderr, "funeos: recovery accent: unmount of the data partition failed: %s\n", strerror(errno));
+        } else {
+            fprintf(stderr, "funeos: recovery accent: the data partition did not mount read only\n");
         }
         int hue = 0;
         bool off = true;

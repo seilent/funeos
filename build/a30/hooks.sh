@@ -521,7 +521,7 @@ hook_pack() {
 }
 
 hook_verify_extra() {
-    local g v l lb p s m n f h lw lg wid bad ct cz cs ch wr j wm wj= cm=
+    local g v l lb p s m n f h lw lg wid bad ct cz wr j wm wj= cm=
     [[ $(cat "$t/rn/etc/funeos/board") == "$b" && $(cat "$t/rn/etc/funeos/trust") == "$(trust_class "$o")" &&
         $(cat "$t/rn/etc/funeos/testkey") == "$(testkey_mark "$o")" ]] ||
         die "etc/funeos board, trust and testkey are not $b and the player build's class and marker"
@@ -613,24 +613,11 @@ hook_verify_extra() {
         [[ $(sha256sum < "$t/rn/$p" | cut -c1-64) == "$m" ]] || die "$p in the image is not sha256 $m, its build/a30/stockfiles.txt row"
     done < <(a30_stockfiles)
     ct=$(sed -n 's/^trait kCodecTables .*{"\([^"]*\)","[^"]*\/ovt",[0-9]*}.*$/\1/p' "$repo/player/board/values-$b.txt")
-    if [[ $ct == /run/* ]]; then
-        cz=$("$repo/build/lib/trait.sh" "$b" kCodecPorts | tr ',' '\n' | sed -n 's/^ovt://p')
-        [[ $cz =~ ^[0-9]+$ ]] || die "no ovt size in the kCodecPorts of $b"
-        cs=$t/rn/etc/init.d/S12_a30_mods
-        ! package a40region || cs=$t/rn/etc/init.d/S12_a40_region
-        grep -qF "\"\$r$ct\"" "$cs" ||
-            die "etc/init.d/${cs##*/} in the image makes no $ct, the ovt table of kCodecTables"
-        package a40region || grep -qE "^[[:space:]]*([a-z0-9]+ [|] )*$b( [|] [a-z0-9]+)*[)] codec_table ;;" "$cs" ||
-            die "etc/init.d/${cs##*/} in the image runs codec_table() in no case arm naming $b"
-        ch=$({ grep -o 't=/system/usr/share/audio_dac/[A-Za-z0-9_.]*\.tbl' "$cs" || true; } | cut -c3- |
-            LC_ALL=C sort -u)
-        [[ -n $ch ]] || die "etc/init.d/${cs##*/} in the image names no link target for $ct"
-        for p in $ch; do
-            [[ -f $t/rn$p && ! -L $t/rn$p && $(stat -c %s "$t/rn$p") == "$cz" ]] ||
-                die "$p, a target of the $ct link ${cs##*/} makes, is not a regular file of $cz bytes in the image"
-        done
-        cm=" $(paste -sd, <<< "$ch" | sed 's/,/, /g') at $cz bytes as the $ct targets,"
-    fi
+    cz=$("$repo/build/lib/trait.sh" "$b" kCodecPorts | tr ',' '\n' | sed -n 's/^ovt://p')
+    [[ $cz =~ ^[0-9]+$ ]] || die "no ovt size in the kCodecPorts of $b"
+    [[ $ct == /system/usr/share/audio_dac/*.tbl && -f $t/rn$ct && ! -L $t/rn$ct && $(stat -c %s "$t/rn$ct") == "$cz" ]] ||
+        die "${ct:-no path}, the ovt table of kCodecTables, is not a regular file of $cz bytes in the image's system/usr/share/audio_dac"
+    cm=" $ct at $cz bytes as the ovt table,"
     for f in "${oots[@]}"; do
         read -r p s m < <(awk -v n="$f" '$1 == n' "$dir/oot.txt") || true
         h=$(md5sum < "$t/rn/lib/modules/$f" | cut -c1-32)

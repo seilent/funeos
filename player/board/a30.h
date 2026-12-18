@@ -86,19 +86,19 @@ constexpr const char* kCtlPort = "output device";
 #if defined(FD_BOARD_A40)
 constexpr const char* kCodecKernel = "Linux version 3.10.26 (slave@azslave50) (gcc version 4.8 (GCC) ) #1 SMP PREEMPT Fri Oct 20 16:00:34 JST 2017";
 constexpr CodecTable kCodecTables[] = {
-    {"/run/funeos-codec/ov.tbl", "/proc/icx_audio_cxd3778gf_data/ovt", 2 * 27 * 121 * 13 + 8},
+    {"/system/usr/share/audio_dac/ov_1290.tbl", "/proc/icx_audio_cxd3778gf_data/ovt", 2 * 27 * 121 * 13 + 8},
     {"/system/usr/share/audio_dac/tc_1290.tbl", "/proc/icx_audio_cxd3778gf_data/tct", 9 * 320 + 8},
 };
 #elif defined(FD_BOARD_A50)
 constexpr const char* kCodecKernel = "Linux version 3.10.26 (slave@azslave5q) (gcc version 4.8 (GCC) ) #1 SMP PREEMPT Wed Jul 31 16:22:50 JST 2019";
 constexpr CodecTable kCodecTables[] = {
-    {"/run/funeos-codec/ov.tbl", "/proc/icx_audio_cxd3778gf_data/ovt", 2 * 27 * 121 * 13 + 8},
+    {"/system/usr/share/audio_dac/ov_1291.tbl", "/proc/icx_audio_cxd3778gf_data/ovt", 2 * 27 * 121 * 13 + 8},
     {"/system/usr/share/audio_dac/tc_1291.tbl", "/proc/icx_audio_cxd3778gf_data/tct", 9 * 320 + 8},
 };
 #else
 constexpr const char* kCodecKernel = "Linux version 3.10.26 (slave@azslave5h) (gcc version 4.8 (GCC) ) #1 SMP PREEMPT Wed Jul 31 16:24:44 JST 2019";
 constexpr CodecTable kCodecTables[] = {
-    {"/run/funeos-codec/ov.tbl", "/proc/icx_audio_cxd3778gf_data/ovt", 2 * 27 * 121 * 13 + 8},
+    {"/system/usr/share/audio_dac/ov_1291.tbl", "/proc/icx_audio_cxd3778gf_data/ovt", 2 * 27 * 121 * 13 + 8},
     {"/system/usr/share/audio_dac/tc_1291.tbl", "/proc/icx_audio_cxd3778gf_data/tct", 9 * 320 + 8},
 };
 #endif

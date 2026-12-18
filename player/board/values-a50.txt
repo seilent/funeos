@@ -82,7 +82,7 @@ trait kCodecDsdMuteMs 0
 trait kPrepareAtWrite 0
 trait kCtlPort "output device"
 trait kCodecKernel "Linux version 3.10.26 (slave@azslave5q) (gcc version 4.8 (GCC) ) #1 SMP PREEMPT Wed Jul 31 16:22:50 JST 2019"
-trait kCodecTables {{"/run/funeos-codec/ov.tbl","/proc/icx_audio_cxd3778gf_data/ovt",84950},{"/system/usr/share/audio_dac/tc_1291.tbl","/proc/icx_audio_cxd3778gf_data/tct",2888}}
+trait kCodecTables {{"/system/usr/share/audio_dac/ov_1291.tbl","/proc/icx_audio_cxd3778gf_data/ovt",84950},{"/system/usr/share/audio_dac/tc_1291.tbl","/proc/icx_audio_cxd3778gf_data/tct",2888}}
 trait kCtlFilter ""
 trait kCtlDop ""
 trait kCtlDre ""

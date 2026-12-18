@@ -15,18 +15,8 @@ nvp() {
     esac
 }
 
-codec_table() {
-    local t=/system/usr/share/audio_dac/ov_1291.tbl
-    mkdir -p "$r/run/funeos-codec" && ln -sf "$t" "$r/run/funeos-codec/ov.tbl" ||
-        say "no /run/funeos-codec/ov.tbl link to $t made, no codec table linked"
-}
-
 start() {
-    local n board
-    board=$(cat "$r/etc/funeos/board" 2> /dev/null)
-    case $board in
-        a30 | a50) codec_table ;;
-    esac
+    local n
     n=$(nvp)
     if [ -n "$n" ]; then
         "$r/sbin/insmod" "$r/lib/modules/icx_nvp_emmc.ko" storage_name="$n" || say "icx_nvp_emmc.ko not loaded"

@@ -2755,12 +2755,15 @@ A30Put Flow::a30_put(Mtk& m, A30Stage& st, const std::string& step, const std::s
     const SizeClass* cls = t.size_class(a30_class_);
     const uint64_t cap = cls ? cls->sectors * kSector : a30_span_;
     int tries = 0;
+    std::string ran;
     for (const auto& l : j_.lines()) {
         std::istringstream in(l.second);
         std::string p, n, kind;
         in >> p >> n >> kind;
-        if (l.first == "flow")
+        if (l.first == "flow" || (l.first == "run" && p != ran))
             tries = 0;
+        if (l.first == "run")
+            ran = p;
         if (l.first == "try" && p == part && kind == step)
             tries++;
     }

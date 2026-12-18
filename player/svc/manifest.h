@@ -86,7 +86,6 @@ const char* svc_manifest_error_name(SvcManifestError e);
 bool svc_id_ok(std::string_view id);
 bool svc_setting_key_ok(std::string_view key);
 SvcManifestError svc_manifest_parse(const uint8_t* p, size_t n, SvcManifest& out);
-bool svc_canvas_barred(uint8_t board);
 SvcManifestError svc_manifest_fits(const SvcManifest& m, uint8_t board, uint32_t image_seq, bool dev_image);
 const char* svc_fit_word(const SvcManifest& m, SvcManifestError e);
 LinkWriter svc_manifest_write(const SvcManifest& m);

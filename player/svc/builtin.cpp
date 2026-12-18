@@ -520,9 +520,6 @@ bool SvcBuiltin::check(const std::string& id, int* out_fd, SvcListed& out, bool 
     if (!why) {
         SvcManifestError e = svc_manifest_fits(out.manifest, d_.board, d_.image_seq, d_.test_image);
         out.fit = e;
-        if (e == SvcManifestError::Board && out.manifest.kind == sp::val::KIND::canvas && svc_canvas_barred(d_.board))
-            fprintf(stderr, "funeos: svc: %s not for this player, canvas needs memfd_create, which this kernel lacks\n",
-                    id.c_str());
         if (e == SvcManifestError::ProtoOld || e == SvcManifestError::ProtoNew)
             why = "proto";
         else if (e == SvcManifestError::BandLow || e == SvcManifestError::BandHigh)

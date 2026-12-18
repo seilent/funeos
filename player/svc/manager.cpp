@@ -12,6 +12,7 @@
 #include <poll.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
+#include <sys/ioctl.h>
 #include <sys/ipc.h>
 #include <sys/mman.h>
 #include <sys/msg.h>
@@ -1178,6 +1179,11 @@ void SvcManager::canvas_close(const std::string& id, int64_t now)
         stop(*r, "closed", sp::val::QUIT_REASON::user, false, now);
 }
 
+constexpr unsigned long kAshmemSetName = _IOW(0x77, 1, char[256]);
+constexpr unsigned long kAshmemSetSize = _IOW(0x77, 3, size_t);
+constexpr unsigned long kAshmemGetSize = _IO(0x77, 4);
+constexpr unsigned long kAshmemSetProtMask = _IOW(0x77, 5, unsigned long);
+
 bool SvcManager::canvas_buffers(Run& r, int64_t now)
 {
     const SvcFloors& f = *svc_floors(o_.board);
@@ -1189,12 +1195,32 @@ bool SvcManager::canvas_buffers(Run& r, int64_t now)
     c.size = (size_t)c.stride * f.height;
     const int seals = F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL;
     for (int i = 0; i < 2; i++) {
-        int fd = (int)syscall(SYS_memfd_create, "funeos-canvas", MFD_CLOEXEC | MFD_ALLOW_SEALING);
-        struct stat st;
-        bool ok = fd >= 0 && ftruncate(fd, (off_t)c.size) == 0 && fallocate(fd, 0, 0, (off_t)c.size) == 0 &&
-                  fcntl(fd, F_ADD_SEALS, seals) == 0 && fcntl(fd, F_GET_SEALS) == seals &&
-                  ops_->fd_size(fd) == (int64_t)c.size && fstat(fd, &st) == 0;
-        void* m = ok ? mmap(nullptr, c.size, PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED;
+        int fd;
+        struct stat st = {};
+        void* m = MAP_FAILED;
+        if (f.ashmem) {
+            char name[256] = "funeos-canvas";
+            fd = ::open("/dev/ashmem", O_RDWR | O_CLOEXEC);
+            if (fd >= 0 && ioctl(fd, kAshmemSetName, name) == 0 && ioctl(fd, kAshmemSetSize, c.size) == 0 &&
+                ioctl(fd, kAshmemSetProtMask, (unsigned long)(PROT_READ | PROT_WRITE)) == 0)
+                m = mmap(nullptr, c.size, PROT_READ, MAP_SHARED, fd, 0);
+            if (m != MAP_FAILED && (size_t)ioctl(fd, kAshmemGetSize) != c.size) {
+                munmap(m, c.size);
+                m = MAP_FAILED;
+            }
+            if (m != MAP_FAILED) {
+                const size_t page = (size_t)sysconf(_SC_PAGESIZE);
+                const volatile uint8_t* p = (const volatile uint8_t*)m;
+                for (size_t o = 0; o < c.size; o += page)
+                    (void)p[o];
+            }
+        } else {
+            fd = (int)syscall(SYS_memfd_create, "funeos-canvas", MFD_CLOEXEC | MFD_ALLOW_SEALING);
+            bool ok = fd >= 0 && ftruncate(fd, (off_t)c.size) == 0 && fallocate(fd, 0, 0, (off_t)c.size) == 0 &&
+                      fcntl(fd, F_ADD_SEALS, seals) == 0 && fcntl(fd, F_GET_SEALS) == seals &&
+                      ops_->fd_size(fd) == (int64_t)c.size && fstat(fd, &st) == 0;
+            m = ok ? mmap(nullptr, c.size, PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED;
+        }
         if (m == MAP_FAILED) {
             if (fd >= 0)
                 ::close(fd);
@@ -3558,7 +3584,7 @@ void SvcManager::sample(Run& r, int64_t now)
     j.gen = r.gen;
     j.uid = (int)r.uid;
     for (int i = 0; i < 2; i++)
-        if (r.cv.fd[i] >= 0)
+        if (r.cv.fd[i] >= 0 && !svc_floors(o_.board)->ashmem)
             j.seed.push_back({r.cv.dev[i], r.cv.ino[i]});
     post(std::move(j));
 }

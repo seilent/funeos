@@ -149,12 +149,13 @@ static void buffer(const uint8_t* p, size_t n, int fd)
     fprintf(stderr, "buffer %u %ux%u stride %u format %u size %lld alloc %lld seals %d\n", i,
             (unsigned)num(f, k, CT_BUFFER_WIDTH), (unsigned)num(f, k, CT_BUFFER_HEIGHT),
             (unsigned)num(f, k, CT_BUFFER_STRIDE), (unsigned)num(f, k, CT_BUFFER_FORMAT), size, alloc, seals);
-    if (i > 1 || fd < 0 || size <= 0) {
+    size_t len = (size_t)num(f, k, CT_BUFFER_STRIDE) * (size_t)num(f, k, CT_BUFFER_HEIGHT);
+    if (i > 1 || fd < 0 || len == 0) {
         if (fd >= 0)
             close(fd);
         return;
     }
-    void* m = mmap(NULL, (size_t)size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    void* m = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
     if (m == MAP_FAILED) {
         fprintf(stderr, "buffer %u map failed\n", i);
         close(fd);
@@ -162,7 +163,7 @@ static void buffer(const uint8_t* p, size_t n, int fd)
     }
     bufs[i].fd = fd;
     bufs[i].p = m;
-    bufs[i].size = (size_t)size;
+    bufs[i].size = len;
     bufs[i].w = (uint32_t)num(f, k, CT_BUFFER_WIDTH);
     bufs[i].h = (uint32_t)num(f, k, CT_BUFFER_HEIGHT);
     bufs[i].stride = (uint32_t)num(f, k, CT_BUFFER_STRIDE);

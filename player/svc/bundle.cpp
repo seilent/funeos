@@ -361,9 +361,6 @@ SvcSig svc_fits(const SvcHeader& h, uint8_t board, uint32_t image_seq, bool dev_
     SvcManifestError e = svc_manifest_fits(h.manifest, board, image_seq, dev_image);
     if (why)
         *why = e;
-    if (e == SvcManifestError::Board && h.manifest.kind == sp::val::KIND::canvas && svc_canvas_barred(board))
-        fprintf(stderr, "funeos: svc: %s not for this player, canvas needs memfd_create, which this kernel lacks\n",
-                h.manifest.id.c_str());
     switch (e) {
     case SvcManifestError::None:
         return SvcSig::Ok;

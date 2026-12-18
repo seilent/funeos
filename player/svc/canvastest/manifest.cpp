@@ -14,7 +14,7 @@ SvcManifest svc_canvastest_manifest(bool dev)
     m.version_text = "0.0.1";
     m.major = (uint8_t)sp::major;
     m.minor = (uint8_t)sp::minor;
-    m.boards = {sp::val::BOARD::v1, sp::val::BOARD::r1, sp::val::BOARD::a105};
+    m.boards = {sp::val::BOARD::v1, sp::val::BOARD::r1, sp::val::BOARD::a105, sp::val::BOARD::a30};
     m.caps = 1u << sp::val::CAP::canvas;
     m.kind = sp::val::KIND::canvas;
     m.api = kSvcApiMin;

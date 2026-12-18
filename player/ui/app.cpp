@@ -7929,6 +7929,8 @@ void App::page_leave(PageId id, int64_t now)
     }
     if (id == PageId::SvcLogin)
         svc_login_.leave();
+    if (id == PageId::Wifi)
+        wifi_page_.drop_typed();
 }
 
 void App::leave_tiles(PageId id)
@@ -21964,9 +21966,9 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
                 c.value = std::to_string(pair_token_);
                 c.pin = text;
                 bt_send_->post(c);
-                std::fill(c.pin.begin(), c.pin.end(), '\0');
+                wipe_text(c.pin);
             }
-            std::fill(text.begin(), text.end(), '\0');
+            wipe_text(text);
             pair_token_ = 0;
             close_keyboard(now);
             return;

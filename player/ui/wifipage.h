@@ -141,6 +141,7 @@ public:
     KbRequest keyboard() const;
     bool pressed_keyboard(KbRequest& r) const;
     Act typed(KbTarget t, const std::string& text);
+    void drop_typed();
     Act security(bool open);
     const std::string& typed_ssid() const { return ssid_; }
     bool take_hidden(std::string& word, std::string& ssid);

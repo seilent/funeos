@@ -482,6 +482,12 @@ WifiPage::Act WifiPage::typed(KbTarget t, const std::string& text)
     return Act::None;
 }
 
+void WifiPage::drop_typed()
+{
+    wipe_text(typed_);
+    typed_for_.clear();
+}
+
 WifiPage::Act WifiPage::security(bool open)
 {
     hidden_ = true;

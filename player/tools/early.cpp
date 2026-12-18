@@ -6,6 +6,7 @@
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/sysmacros.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 #include "../board/board.h"
@@ -13,19 +14,51 @@
 
 namespace {
 constexpr bool kRecoveryWord = fd::board::kUpdateKind == fd::board::UpdateKind::RkRec;
+
+void say(const char* l)
+{
+    fputs(l, stderr);
+    int k = open("/dev/kmsg", O_WRONLY | O_CLOEXEC);
+    if (k < 0)
+        return;
+    if (write(k, l, strlen(l)) < 0)
+        perror("funeos-early: kmsg");
+    close(k);
+}
+
+void sync_bounded()
+{
+    pid_t p = fork();
+    if (p == 0) {
+        sync();
+        _exit(0);
+    }
+    if (p < 0) {
+        char l[128];
+        snprintf(l, sizeof l, "funeos-early: sync not started: %s\n", strerror(errno));
+        say(l);
+        return;
+    }
+    for (int i = 0; i < 300; i++) {
+        if (waitpid(p, nullptr, WNOHANG) != 0)
+            return;
+        usleep(100000);
+    }
+    say("funeos-early: sync still running after 30 s, left running\n");
+}
 }
 
 int main(int argc, char** argv)
 {
     if (argc == 2 && !strcmp(argv[1], "loader")) {
-        sync();
+        sync_bounded();
         syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_RESTART2, "loader");
         fprintf(stderr, "funeos-early: loader: %s\n", strerror(errno));
         return 1;
     }
     if constexpr (kRecoveryWord) {
         if (argc == 2 && !strcmp(argv[1], "recovery")) {
-            sync();
+            sync_bounded();
             syscall(SYS_reboot, LINUX_REBOOT_MAGIC1, LINUX_REBOOT_MAGIC2, LINUX_REBOOT_CMD_RESTART2, "recovery");
             fprintf(stderr, "funeos-early: recovery: %s\n", strerror(errno));
             return 1;

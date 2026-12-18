@@ -8,7 +8,6 @@ export PATH=/sbin:/usr/sbin:/bin:/usr/bin
 
 miss() {
     say "$1, loader"
-    sync
     /usr/bin/funeos-early loader
     while :; do
         sleep 60

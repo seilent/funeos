@@ -2294,7 +2294,7 @@ Flow::Step Flow::card_step(Adb& a, bool funeos)
         return reconnect();
     if (stuck)
         return bounded_wait("card_write", kStartMs, kCardCheck,
-                            type.empty() ? std::string(kCardUnmounted)
+                            type.empty() ? fill(kCardUnmounted, {rerun_word()})
                                          : fill(kCardNoWrite, {io_.ui.retry(true)}));
     wait_done("card_write");
     if (dir.empty()) {

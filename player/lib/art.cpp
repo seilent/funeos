@@ -6001,7 +6001,12 @@ void ArtService::tag_one(size_t i, LrcDone& d)
                     shown = src != LrcSource::Beside && src != LrcSource::Tag;
                 }
                 had = true;
-                gone = evict_key(lrc_ix_, FetchKind::Lyrics, keys[k], false) || gone;
+                if (!evict_key(lrc_ix_, FetchKind::Lyrics, keys[k], false)) {
+                    fprintf(stderr, "funeos: art lyric %016llx not removed: %s\n", (unsigned long long)keys[k],
+                            strerror(errno));
+                    continue;
+                }
+                gone = true;
             }
             tabs_.marks.drop(lk, keys[k], 0);
         }
@@ -6049,7 +6054,8 @@ void ArtService::tag_step(LrcDone& d)
         tag_drop();
         return;
     }
-    for (int64_t t0 = mono_ns(); tag_at_ < tag_work_.size() && mono_ns() - t0 < kWalkEveryNs; tag_at_++)
+    for (int64_t t0 = mono_ns(); tag_at_ < tag_work_.size() && mono_ns() - t0 < kWalkEveryNs && !fetch_stopped();
+         tag_at_++)
         tag_one(tag_at_, d);
     if (tag_at_ >= tag_work_.size()) {
         tag_work_.clear();

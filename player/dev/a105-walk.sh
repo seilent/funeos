@@ -3171,6 +3171,9 @@ motion_route() {
         home_at t3m-settings end
         tap 300 "$(row settings)"
         shot t3m-settings settings
+        swipe 560 700 160 700 12 35
+        shot t4m-output settings
+        case " $st " in *" settings 1 "*) ;; *) say "WALK_STOP t4m-output: want the output pivot, settings 1$(hold_on)"; exit 4 ;; esac
         swipe 360 1000 360 500 12 35
         shot t5m-settings settings
         swipe 14 700 434 700 12 35

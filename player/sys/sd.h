@@ -357,6 +357,8 @@ private:
     void release_tail();
     void lun_done(SdJob& j, const std::string& v);
     int format_tail();
+    int format_table(const std::string& d, const std::string& cid, uint64_t bound, bool ex);
+    void table_done(SdJob& j, const std::string& d, uint64_t start);
     void back_mounted();
     void then_note();
     void begin_mount(Adopt a = Adopt::None, RunTrigger t = RunTrigger::Insert);
@@ -494,7 +496,7 @@ private:
     bool d_logged_ = false, d_wait_ = false, mount_logged_ = false, label_ok_ = false, boot_end_ = false;
     int part_tries_ = 0;
     int fmt_note_ = -1;
-    bool fmt_type_ = false, fmt_wide_ = false, fmt_live_ = false, fmt_spawned_ = false;
+    bool fmt_type_ = false, fmt_wide_ = false, fmt_live_ = false, fmt_spawned_ = false, fmt_table_ = false;
     std::string fmt_cid_;
     FormatFs fmt_fs_ = FormatFs::Fat32;
     std::string part_, mount_type_;

@@ -302,6 +302,48 @@ void part_job(SysOps& ops, int fd, const std::string& sys, bool wide, SdJob& j)
     }
 }
 
+void table_job(SysOps& ops, const std::string& node, const std::string& block, const std::string& d,
+               const std::string& seqf, const std::string& mseq, uint64_t start, uint64_t total, uint8_t type,
+               SdJob& j)
+{
+    int fd = -1, e = ops.claim(node, &fd);
+    uint8_t s[512], w[512] = {}, got[512];
+    j.text = "claim";
+    if (!e) {
+        j.text = "sector 0";
+        e = ops.read_at(fd, 0, s, sizeof s);
+    }
+    if (!e) {
+        w[450] = type;
+        for (int i = 0; i < 4; i++) {
+            w[454 + i] = (uint8_t)(start >> 8 * i);
+            w[458 + i] = (uint8_t)((total - start) >> 8 * i);
+        }
+        w[510] = 0x55;
+        w[511] = 0xAA;
+        j.text = "write";
+        e = ops.write_sector0(fd, s, w, got, &j.part_wrote);
+    }
+    ops.drop(fd);
+    if (!e) {
+        j.text = "BLKRRPART";
+        e = ops.rereadpt(node);
+    }
+    if (!e)
+        e = read_layout(ops, node, block, d, j, (int64_t)start);
+    j.rc = {e};
+    std::string n = !e && board::kCardNodesMdev ? trim(read_small(seqf)) : "";
+    if (!numeric(n.c_str()))
+        return;
+    int64_t seq = (int64_t)strtoull(n.c_str(), nullptr, 10), end = clock_ms(CLOCK_MONOTONIC) + kSeqWaitMs;
+    while (access(mseq.c_str(), R_OK) == 0 && clock_ms(CLOCK_MONOTONIC) < end) {
+        std::string t = trim(read_small(mseq));
+        if (numeric(t.c_str()) && (int64_t)strtoull(t.c_str(), nullptr, 10) > seq)
+            return;
+        usleep(20000);
+    }
+}
+
 void part_log(const SdJob& j)
 {
     if (!j.part_to)
@@ -1061,6 +1103,8 @@ void SdMachine::set(SdState s)
     }
     if (s == SdState::Formatting)
         hooks_.card_formatting();
+    else
+        fmt_table_ = false;
     if (s == SdState::Exported)
         lend();
     if (s == SdState::CardOut || s == SdState::Unmounted || s == SdState::Exported || s == SdState::Formatting) {
@@ -2946,6 +2990,10 @@ int SdMachine::format_tail()
     std::string d = disk(), n = vol_node(), part = p_.dev + "/" + n, held;
     std::string cid = trim(read_small(p_.block + "/" + d + "/device/cid"));
     bool ex = fmt_fs_ == FormatFs::Exfat;
+    uint64_t au = strtoull(read_small(p_.block + "/" + d + "/device/preferred_erase_size").c_str(), nullptr, 10);
+    uint64_t bound = au ? std::min<uint64_t>(au & -au, 64u << 20) : 4u << 20;
+    if (board::kFormatTable && !d.empty() && n == d)
+        return format_table(d, cid, bound, ex);
     int claim = -1;
     int ce = ops_.claim(part, board::kMkfsExcl || ex ? nullptr : &claim);
     if (ce) {
@@ -2976,8 +3024,6 @@ int SdMachine::format_tail()
         begin_mount(Adopt::None, RunTrigger::FormatEnd);
         return EIO;
     }
-    uint64_t au = strtoull(read_small(p_.block + "/" + d + "/device/preferred_erase_size").c_str(), nullptr, 10);
-    uint64_t bound = au ? std::min<uint64_t>(au & -au, 64u << 20) : 4u << 20;
     if (ex)
         argv = {kMkfsExfat, "-K", "-C", "-b", std::to_string(bound), "-L", board::kMkfsLabel, part};
     else if (board::kMkfsAlign)
@@ -3032,10 +3078,71 @@ int SdMachine::format_tail()
     return 0;
 }
 
+int SdMachine::format_table(const std::string& d, const std::string& cid, uint64_t bound, bool ex)
+{
+    std::string held, node = p_.dev + "/" + d, block = p_.block, seqf = p_.uevent_seq, mseq = p_.mdev_seq;
+    uint64_t total = strtoull(read_small(p_.block + "/" + d + "/size").c_str(), nullptr, 10), start = bound / 512;
+    if (capped(cid, &held)) {
+        format_over(false);
+        capped_note(held);
+        begin_mount(Adopt::None, RunTrigger::FormatEnd);
+        return EDQUOT;
+    }
+    if (!start || start >= total || total - start > 0xFFFFFFFFu) {
+        fprintf(stderr, "funeos: sd format: %s of %llu sectors takes no partition from sector %llu, not formatted\n",
+                d.c_str(), (unsigned long long)total, (unsigned long long)start);
+        format_over(false);
+        hooks_.note(SdNote::FormatFailed);
+        begin_mount(Adopt::None, RunTrigger::FormatEnd);
+        return EIO;
+    }
+    uint8_t type = ex ? 0x07 : 0x0C;
+    fmt_table_ = true;
+    set(SdState::Formatting);
+    log_info("funeos: sd format %s: partition table, partition 1 from sector %llu, type %02x\n", node.c_str(),
+             (unsigned long long)start, type);
+    io("table",
+       [node, block, d, seqf, mseq, start, total, type](SysOps& ops, SdJob& j) {
+           table_job(ops, node, block, d, seqf, mseq, start, total, type, j);
+       },
+       [this, d, start](SdJob& j) { table_done(j, d, start); });
+    return 0;
+}
+
+void SdMachine::table_done(SdJob& j, const std::string& d, uint64_t start)
+{
+    if (state_ != SdState::Formatting)
+        return;
+    set(SdState::Unmounted);
+    if (j.part_wrote)
+        left_ = true;
+    std::string p1 = d + "p1";
+    int e = j.rc[0];
+    unsigned maj = 0, min = 0;
+    if (!e && (j.lay.node != p1 || j.lay.start != start)) {
+        e = ENOENT;
+        j.text = "layout " + card_layout_line(j.lay);
+    } else if (!e && !part_node(d, p1, &maj, &min)) {
+        e = ENOENT;
+        j.text = p_.dev + "/" + p1;
+    }
+    if (e) {
+        fprintf(stderr, "funeos: sd format: %s partition table: %s: %s, sector 0 %s, not formatted\n", d.c_str(),
+                j.text.c_str(), strerror(e), j.part_wrote ? "written" : "as before");
+        format_over(false);
+        hooks_.note(e == EBUSY && j.text == "claim" ? SdNote::Busy : SdNote::FormatFailed);
+        begin_mount(Adopt::None, RunTrigger::FormatEnd);
+        return;
+    }
+    log_info("funeos: sd format: %s partition table written, layout %s\n", d.c_str(), card_layout_line(j.lay).c_str());
+    part_ = p_.dev + "/" + p1;
+    format_tail();
+}
+
 void SdMachine::child()
 {
     reap_checks();
-    if (state_ != SdState::Formatting)
+    if (state_ != SdState::Formatting || fmt_table_)
         return;
     int code = -1;
     if (mkfs_ > 0) {

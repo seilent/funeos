@@ -433,13 +433,17 @@ int open_pack(const std::string& file)
 
 int floor_of(uint32_t& floor)
 {
-    std::string p = data + "/rootfs/etc/funeos/seq", s;
     floor = 0;
-    int r = read_reg(p, 64, s);
-    if (r == 0)
-        return kOk;
-    if (r < 0 || !seq_of(fd::trim(s.substr(0, s.find('\n'))), floor))
-        return fail(kStatement, "seq floor " + p + " not read");
+    for (const std::string& p : {data + "/rootfs/etc/funeos/seq", upd + "/floor"}) {
+        std::string s;
+        uint32_t v = 0;
+        int r = read_reg(p, 64, s);
+        if (r == 0)
+            continue;
+        if (r < 0 || !seq_of(fd::trim(s.substr(0, s.find('\n'))), v))
+            return fail(kStatement, "seq floor " + p + " not read");
+        floor = std::max(floor, v);
+    }
     return kOk;
 }
 
@@ -777,7 +781,12 @@ int install_fd(int in, const std::string& file, const Record* rec)
     if (rc != kOk)
         return kInitbootBad;
     step(3);
-    return swap();
+    if ((rc = swap()) != kOk)
+        return rc;
+    std::string fl = upd + "/floor", seq = std::to_string(k.st.seq) + "\n";
+    if (!fd::write_atomic(fl, seq.data(), seq.size(), fl + ".tmp", 0600))
+        say(err("write " + fl));
+    return kOk;
 }
 
 int install_locked(const std::string& file, const Record* rec)

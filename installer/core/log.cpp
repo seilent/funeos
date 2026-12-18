@@ -90,10 +90,12 @@ void Log::tidy(const std::string& dir)
 {
     std::vector<std::string> names, units;
     std::string unread;
-    if (!list_dir(dir, names))
-        return;
     if (!unit_serials(dir_of(dir), units, &unread))
         line(unread);
+    if (!list_dir(dir, names, &unread)) {
+        line("log folder was not read (" + unread + ")");
+        return;
+    }
     for (const std::string& n : names) {
         std::string tag = name_tag(n);
         if (!tag.empty() && tag != "none" && tag != kNoUnitTag && tag.rfind("player-", 0) != 0)

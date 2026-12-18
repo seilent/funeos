@@ -36,6 +36,7 @@ private:
     Clock& clock_;
     FILE* f_ = nullptr;
     std::string path_, tidied_;
+    bool grew_ = false;
     std::deque<std::string> tail_;
     std::vector<std::string> kept_;
     ScrubSeed seed_;

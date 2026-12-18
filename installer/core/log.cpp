@@ -36,6 +36,15 @@ Log::Log(Clock& c) : clock_(c), scrub_(scrub_make(seed_)) {}
 
 Log::~Log()
 {
+    std::string why;
+    if (!f_)
+        return;
+    fclose(f_);
+    f_ = nullptr;
+    if (!grew_ || scrub_file(path_, "", why))
+        return;
+    f_ = open_append(path_);
+    line("log " + name_of(path_) + " was not scrubbed again (" + why + ")");
     if (f_)
         fclose(f_);
 }
@@ -62,7 +71,7 @@ bool Log::open(const std::string& path)
         tidied_ = dir;
         tidy(dir);
     }
-    if (!was.empty() && was != path && !scrub_file(was, "", why))
+    if (!was.empty() && (was != path || grew_) && !scrub_file(was, "", why))
         line("log " + name_of(was) + " was not scrubbed again (" + why + ")");
     bool made = path_missing(use), marked = !made && log_marked(use);
     if (!made && (!marked || unfinished(use)) && !scrub_file(use, "", why)) {
@@ -89,6 +98,7 @@ bool Log::open(const std::string& path)
     for (const std::string& l : lines())
         fprintf(f_, "%s\n", l.c_str());
     fflush(f_);
+    grew_ = false;
     return true;
 }
 
@@ -209,11 +219,15 @@ void Log::take(const std::string& raw)
 
 void Log::rescrub()
 {
+    bool unmarked = f_ && !grew_ && !write_file(path_ + ".redo", "", true);
+    grew_ = true;
     scrub_ = scrub_make(seed_);
     for (std::string& l : kept_)
         l = scrubbed(l, scrub_);
     for (std::string& l : tail_)
         l = scrubbed(l, scrub_);
+    if (unmarked)
+        line("log " + name_of(path_) + ".redo was not written");
 }
 
 void Log::add_key(const std::string& key)

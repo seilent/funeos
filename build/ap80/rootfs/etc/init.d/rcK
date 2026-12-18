@@ -6,8 +6,9 @@ sd=$r/mnt/sd_0
 t=$r/tmp/funeos
 m=$t/funeos-cardcheck
 c=$t/funeos-cardro
-n=$r/dev/funeos-cardro.p1
+n=$r/dev/funeos-cardro.node
 co=$t/funeos-cardro.out
+ly=$t/funeos-cardro.lay
 lun=$r/sys/class/android_usb/android0/f_mass_storage/lun/file
 stock=6cf63b7a214012aca2b127adc066e899
 
@@ -88,39 +89,58 @@ busy() {
     return 1
 }
 
-p1node() {
-    local x=
-    read -r x 2> /dev/null < "$r/sys/block/mmcblk0/mmcblk0p1/dev"
+volnode() {
+    local x= s=$r/sys/block/mmcblk0
+    [ "$1" = mmcblk0 ] || s=$s/$1
+    read -r x 2> /dev/null < "$s/dev"
     case $x in
         *[!0-9:]* | :* | *: | *:*:*) x= ;;
     esac
     case $x in
         *:*) ;;
-        *) say "card check failed: no /dev/mmcblk0p1 and its sys dev reads no major:minor"; return 1 ;;
+        *) say "card check failed: no $r/dev/$1 and its sys dev reads no major:minor"; return 1 ;;
     esac
     rm -f "${n:?}"
     (umask 022 && mknod -m 0600 "$n" b "${x%:*}" "${x#*:}") || { say "card check failed: $n b $x not made"; return 1; }
 }
 
+layout() {
+    local f= e= x=
+    lnode=
+    lfs=
+    rm -f "${ly:?}"
+    if bound "funeos-fatck --layout on $r/dev/mmcblk0" sh -c 'o=$1; shift; "$@" > "$o" 2>&1' sh "$ly" \
+        "$r/usr/bin/funeos-fatck" --layout "$r/dev/mmcblk0"; then
+        read -r f lnode x 2> /dev/null < "$ly"
+    else
+        read -r e 2> /dev/null < "$ly"
+    fi
+    rm -f "${ly:?}"
+    case $lnode in - | mmcblk0 | mmcblk0p[1-9] | mmcblk0p[1-9][0-9]) ;; *) f= ;; esac
+    case $f in
+        fat12 | fat16 | fat32) lfs=vfat ;;
+        exfat) lfs=exfat ;;
+        *) say "card check failed: funeos-fatck --layout gave ${e:-$f ${lnode:--}}, not mounted"; return 1 ;;
+    esac
+}
+
 card_ro() {
-    local dev o x= rc
+    local dev o x= rc f
     read -r x 2> /dev/null < "$lun"
     [ -z "$x" ] || { say "card check failed: the card is exported over USB, not mounted"; return 1; }
     ! busy || return 1
     [ -f "$r/usr/libexec/funeos-bounded.sh" ] ||
         { say "card check failed: no funeos-bounded.sh, not mounted"; return 1; }
     . "$r/usr/libexec/funeos-bounded.sh"
-    if [ -e "$r/sys/block/mmcblk0/mmcblk0p1" ]; then
-        dev=$r/dev/mmcblk0p1
-        [ -b "$dev" ] || { p1node && dev=$n; } || return 1
-    else
-        dev=$r/dev/mmcblk0
-        [ -b "$dev" ] || { say "card check failed: no mmcblk0p1 or $dev block node"; return 1; }
-    fi
-    read -r o 2> /dev/null < "$r/etc/funeos/vfat.opts"
-    [ -n "$o" ] || { say "card check failed: no vfat.opts, $dev not mounted"; rm -f "${n:?}"; return 1; }
+    [ -b "$r/dev/mmcblk0" ] || { say "card check failed: no $r/dev/mmcblk0 block node"; return 1; }
+    layout || return 1
+    dev=$r/dev/$lnode
+    [ -b "$dev" ] || { volnode "$lnode" && dev=$n; } || return 1
+    case $lfs in vfat) f=vfat.opts ;; *) f=card.opts ;; esac
+    read -r o 2> /dev/null < "$r/etc/funeos/$f"
+    [ -n "$o" ] || { say "card check failed: no $f, $dev not mounted"; rm -f "${n:?}"; return 1; }
     (umask 022 && mkdir -p "$c") || { say "card check failed: no $c"; rm -f "${n:?}"; return 1; }
-    if ! (umask 022 && bound "the read only mount of $dev at $c" mount -t vfat -o "$o,ro" "$dev" "$c"); then
+    if ! (umask 022 && bound "the read only mount of $dev at $c" mount -t "$lfs" -o "$o,ro" "$dev" "$c"); then
         rmdir "$c" 2> /dev/null
         rm -f "${n:?}"
         say "card check failed: $dev not mounted read only at $c"

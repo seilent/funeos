@@ -4,6 +4,7 @@ r=${FUNEOS_ROOT:-}
 p=$r/sys/bus/platform/drivers/ingenic,mmc/13450000.msc/present
 q=$r/sys/bus/platform/drivers/jzmmc_v1.2/jzmmc_v1.2.0/present
 sd=$r/mnt/sd_0
+lay=$r/tmp/funeos/funeos-card.lay
 
 say() {
     echo "funeos-card: $*" 2> /dev/null > "$r/dev/kmsg"
@@ -53,20 +54,74 @@ fmtpend() {
     return $brc
 }
 
+layout() {
+    local n=3 cid= e= f= x=
+    [ ! -e "$r/data/funeos/format.pend" ] || read -r cid 2> /dev/null < "$r/sys/block/mmcblk0/device/cid"
+    while :; do
+        lnode=
+        lty=
+        e=
+        f=
+        set -- "$r/dev/mmcblk0"
+        [ -z "$cid" ] || set -- "$@" --fmtpend "$r/data/funeos/format.pend" --cid "$cid"
+        rm -f "$lay"
+        bound "funeos-fatck --layout on $r/dev/mmcblk0" sh -c 'o=$1; shift; "$@" > "$o" 2>&1' sh "$lay" \
+            "$r/usr/bin/funeos-fatck" --layout "$@" || { rm -f "$lay"; return 1; }
+        if [ "$brc" = 0 ]; then
+            read -r f lnode x 2> /dev/null < "$lay"
+        else
+            read -r e 2> /dev/null < "$lay"
+        fi
+        rm -f "$lay"
+        n=$((n - 1))
+        case $brc:$e in
+            1:*"partition table not listed"*) [ $n -gt 0 ] || break ;;
+            *) break ;;
+        esac
+        say "card mmcblk0 layout not read, $e, read again in 1 s"
+        sleep 1
+    done
+    case $lnode in - | mmcblk0 | mmcblk0p[1-9] | mmcblk0p[1-9][0-9]) ;; *) f= ;; esac
+    case $f in
+        fat12 | fat16 | fat32) lty=vfat ;;
+        exfat) lty=exfat ;;
+        none) ;;
+        *)
+            lnode=
+            say "card mmcblk0 layout not read, funeos-fatck --layout exit $brc${e:+, $e}, not mounted, left to funeos"
+            return 1
+            ;;
+    esac
+}
+
+node_wait() {
+    local i=0
+    while [ "$lnode" != - ] && [ ! -e "$r/dev/$lnode" ] && [ $i -lt 10 ]; do
+        sleep 0.2
+        i=$((i + 1))
+    done
+}
+
 early() {
-    local x= i=0
+    local x= i=0 dev
     read -r x 2> /dev/null < "$q"
     if [ "$x" = Y ]; then
-        while [ ! -e "$r/dev/mmcblk0p1" ] && [ $i -lt 10 ]; do
+        while [ ! -e "$r/dev/mmcblk0" ] && [ $i -lt 10 ]; do
             sleep 0.2
             i=$((i + 1))
         done
     fi
-    if [ -e "$r/dev/mmcblk0p1" ]; then
-        { probe "$r/dev/mmcblk0p1" && fmtpend "$r/dev/mmcblk0p1"; } || return 0
-    elif [ "$x" = Y ] && [ -e "$r/data/funeos/format.pend" ]; then
-        say "no mmcblk0p1 within 2 s with format.pend present, card left to funeos"
-        return 0
+    if [ -e "$r/dev/mmcblk0" ]; then
+        layout || return 0
+        node_wait
+        dev=$r/dev/$lnode
+        if [ "$lnode" != - ] && [ -e "$dev" ]; then
+            { [ -z "$lty" ] || probe "$dev"; } && fmtpend "$dev" || return 0
+            [ "$lnode" = mmcblk0p1 ] || { say "card $lnode is not mmcblk0p1, left to funeos"; return 0; }
+        elif [ -e "$r/data/funeos/format.pend" ]; then
+            say "no card volume within 2 s with format.pend present, card left to funeos"
+            return 0
+        fi
     fi
     rmdir "$sd"
     sync
@@ -74,26 +129,35 @@ early() {
 }
 
 card() {
-    local x= o= dev v e
+    local x= o= f dev v
     read -r x 2> /dev/null < "$p"
     [ "$x" = Y ] || { early; return 0; }
-    dev=$r/dev/mmcblk0p1
-    [ -e "$dev" ] || dev=$r/dev/mmcblk0
-    if [ ! -e "$dev" ]; then
+    if [ ! -e "$r/dev/mmcblk0" ]; then
         if [ -e "$r/sys/block/mmcblk0" ]; then
-            say "mmcblk0 detected with no $dev node, card not mounted"
+            say "mmcblk0 detected with no $r/dev/mmcblk0 node, card not mounted"
         else
             say "no card, nothing mounted"
         fi
         return 0
     fi
-    read -r o 2> /dev/null < "$r/etc/funeos/vfat.opts"
-    [ -n "$o" ] || { say "no vfat.opts, $dev not mounted"; return 0; }
-    [ "$dev" != "$r/dev/mmcblk0p1" ] || { probe "$dev" && fmtpend "$dev"; } || return 0
+    layout || return 0
+    if [ "$lnode" = - ]; then
+        say "card mmcblk0 has no fat or exfat volume, nothing mounted"
+        return 0
+    fi
+    node_wait
+    dev=$r/dev/$lnode
+    [ -e "$dev" ] || { say "mmcblk0 layout names $lnode with no $dev node, card not mounted"; return 0; }
+    case $lty in
+        vfat) f=vfat.opts ;;
+        exfat) f=card.opts ;;
+        *) say "$dev has no fat or exfat file system, not mounted"; return 0 ;;
+    esac
+    read -r o 2> /dev/null < "$r/etc/funeos/$f"
+    [ -n "$o" ] || { say "no $f, $dev not mounted"; return 0; }
+    { probe "$dev" && fmtpend "$dev"; } || return 0
     mkdir -p "$sd"
-    v=$(mount -t vfat -o "$o" "$dev" "$sd" 2>&1) && return 0
-    e=$(mount -t exfat "$dev" "$sd" 2>&1) && return 0
-    say "$dev not mounted at $sd, vfat: $v, exfat: $e"
+    v=$(mount -t "$lty" -o "$o" "$dev" "$sd" 2>&1) || say "$dev not mounted at $sd, $lty: $v"
 }
 
 case "$1" in

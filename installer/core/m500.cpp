@@ -165,8 +165,8 @@ bool flow_has(const Journal& j, const std::string& key, const std::string& value
 std::string mb(uint64_t n) { return std::to_string((n + kMb / 2) / kMb); }
 
 struct Stage {
-    bool read = false, start = false, window = false, board_fail = false;
-    std::string board, inode;
+    bool read = false, start = false, window = false;
+    std::string board, board_why, inode;
 };
 
 Stage stage_of(Adb& a)
@@ -176,15 +176,19 @@ Stage stage_of(Adb& a)
     Stage st;
     st.read = sh(a,
                  "test -x " + quoted(kM500Start) + " && echo start && { b=$(cat " + quoted(kM500BoardFile) +
-                     ") && echo \"board ok $b\" || echo \"board fail\"; } && echo \"inode $(stat -c %i " +
-                     quoted(kM500Rootfs) + ")\"; test -e " + quoted(kM500Window) + " && echo window; true",
+                     " 2>&1) && [ -n \"$b\" ] && echo \"board ok $b\" || echo \"board fail ${b:-empty}\"; } && " +
+                     "echo \"inode $(stat -c %i " + quoted(kM500Rootfs) + ")\"; test -e " + quoted(kM500Window) +
+                     " && echo window; true",
                  out, rc) &&
               rc == 0;
     for (const std::string& l : lines_of(out)) {
         std::string t = trimmed(l);
         st.start = st.start || t == "start";
         st.window = st.window || t == "window";
-        st.board_fail = st.board_fail || t == "board fail";
+        if (t == "board ok")
+            st.board_why = "empty";
+        if (t.rfind("board fail", 0) == 0)
+            st.board_why = trimmed(t.substr(10));
         if (t.rfind("board ok ", 0) == 0)
             st.board = trimmed(t.substr(9));
         if (t.rfind("inode ", 0) == 0)
@@ -636,13 +640,17 @@ bool Flow::m5_restore_asks(Step& w)
         StockFiles f = stock_read(dir);
         const StockRow* row = stock_row(fw);
         if (!row) {
-            for (const StockRow& r : kStock)
-                if (!row && row_set(r) && stock_match(f, r).empty())
+            std::string miss;
+            for (const StockRow& r : kStock) {
+                if (row || !row_set(r))
+                    continue;
+                miss = stock_match(f, r);
+                if (miss.empty())
                     row = &r;
+            }
             io_.log.line("m500 restore: HiBy firmware " +
                          (fw.empty() ? std::string("not on record") : journal_shown(fw)) + ", rows for " + versions() +
-                         (row ? ", the files in the folder are HiBy firmware " + std::string(row->fw)
-                              : ": " + (f.why.empty() ? "the files in the folder match no row" : f.why)));
+                         (row ? ", the files in the folder are HiBy firmware " + std::string(row->fw) : ": " + miss));
         }
         if (!row) {
             w = m5_stop("firmware", fw.empty() ? fill(kM500FwNone, {versions()})
@@ -858,7 +866,7 @@ bool Flow::m5_wipe(Fastboot& fb, Step& w, bool mark)
 {
     const std::string word = mark ? "mark" : "blank";
     std::string was = flow_write(j_, kUserdata);
-    bool booted = j_.later("reboot", "write") && !j_.has("apply");
+    bool booted = j_.later("reboot", "write") && !j_.has("pushed") && !j_.has("apply");
     if (was == "ok " + word && !booted)
         return true;
     if (was != "ok erase" || booted) {
@@ -880,6 +888,15 @@ bool Flow::m5_wipe(Fastboot& fb, Step& w, bool mark)
         }
         io_.log.line("m500 userdata erased");
     }
+    bool marked = false;
+    for (const auto& l : j_.lines()) {
+        if (l.first == "write" && l.second == std::string(kUserdata) + " ok mark")
+            marked = true;
+        if (l.first == "reboot")
+            marked = false;
+    }
+    if (!mark && !marked)
+        return true;
     std::vector<uint8_t> block(kFormatMarkLen, 0);
     if (mark)
         memcpy(block.data(), kFormatMark, sizeof kFormatMark - 1);
@@ -1030,9 +1047,10 @@ Flow::Step Flow::m5_init(const Seen& s)
     if (!m5_.bound)
         reads_.push_back(std::string("m500 start ") + (st.start ? "yes" : "no") + " window " +
                          (st.window ? "yes" : "no") + (st.start ? " board " + st.board : std::string()));
-    if (st.start && st.board_fail) {
-        io_.log.line(std::string("m500 ") + kM500BoardFile + " not read");
-        return fail(std::string("funeOS on the player could not read ") + kM500BoardFile + ".");
+    if (st.start && !st.board_why.empty()) {
+        io_.log.line(std::string("m500 ") + kM500BoardFile + " not read: " + journal_shown(st.board_why));
+        return fail(std::string("funeOS on the player could not read ") + kM500BoardFile + " (" +
+                    journal_shown(st.board_why) + ").");
     }
     if (st.start && st.board != "m500") {
         show(Gate::NotM500);
@@ -1261,8 +1279,10 @@ Flow::Step Flow::m5_boot(const Seen& s)
     if (!j_.add("seen", seen))
         return journal_failed();
     std::string back = upper_first(io_.ui.restore_hiby(restore));
+    if (restore && (seen == "android" || seen == "none") && !j_.add("done", unix_text()))
+        return journal_failed();
     if (restore && seen == "android")
-        return j_.add("done", unix_text()) ? done("done", kM500Restored) : journal_failed();
+        return done("done", kM500Restored);
     if (restore && seen == "none")
         return told(Outcome::Stopped, "not_confirmed", fill(kM500RestoreUnseen, {io_.ui.restore_hiby(true)}),
                     state_name());

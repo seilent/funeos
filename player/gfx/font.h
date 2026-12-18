@@ -197,7 +197,6 @@ public:
     uint32_t deferrals() const { return deferrals_; }
     void set_band(bool on) { band_ = on && th_.joinable(); }
 #ifndef FD_ALSA
-    void hold_faces(int mode) { face_hold_ = mode; }
     int queued_need(Need n)
     {
         std::lock_guard<std::mutex> lk(mu_);
@@ -498,7 +497,6 @@ private:
     int budget_ = -1, press_budget_ = -1;
     uint32_t deferrals_ = 0;
     bool band_ = false;
-    int face_hold_ = 0;
     std::vector<int> band_faces_;
     Need need_ = Need::Visible;
     bool arm_ = false;

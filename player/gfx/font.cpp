@@ -917,15 +917,9 @@ bool Fonts::resolve_ready(Weight w, uint32_t cp, int& fi, int& gid, bool ranged,
     int p = prim_at_[(int)w];
     fi = -1;
     gid = 0;
-    if (band_ && face_hold_ == 2) {
-        band_face(p, 2);
-        return false;
-    }
     auto take = [&](size_t i) {
         Face& f = fall_[i];
         int s = f.state.load(std::memory_order_acquire);
-        if (band_ && face_hold_ == 1 && s == 1)
-            s = 2;
         if (s == 0 || s == 2) {
             if (band_) {
                 band_face(kPrimFaces + (int)i, s);
@@ -2433,8 +2427,6 @@ void Fonts::band_face(int fi, int state)
 
 bool Fonts::face_settled(int fi) const
 {
-    if (face_hold_ == 2 || (face_hold_ == 1 && fi >= kPrimFaces))
-        return false;
     const Face& f = fi < kPrimFaces ? prim_[fi] : fall_[(size_t)(fi - kPrimFaces)];
     int s = f.state.load(std::memory_order_acquire);
     return s == 1 || s == -1;

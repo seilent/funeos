@@ -319,7 +319,7 @@ std::string table_row(const std::vector<std::string>& w, ModelTable& t)
         s->cm4.push_back(h);
     } else if (k == "kas") {
         if (w.size() != 4 || !s->kas.empty() || !sha_form(w[2]))
-            return "want kas <set> <64 lowercase hex> <source>, once per set";
+            return "want kas <set> <sha256> <source>, once per set";
         s->kas = w[2];
     } else {
         return "a " + k + " row of another form";

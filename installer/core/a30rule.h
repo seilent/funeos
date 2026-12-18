@@ -5,7 +5,9 @@
 #include <vector>
 
 #include "../../player/lib/nwa.h"
+#include "../../player/sig/sig.h"
 #include "ext4.h"
+#include "release.h"
 
 namespace fd::inst {
 
@@ -59,7 +61,9 @@ inline A30Series a30_series(const std::vector<A30SetKey>& sets, int64_t band, co
         return nullptr;
     };
     auto by_kas = [&](const uint8_t* p) -> const A30SetKey* {
-        std::string k((const char*)p, kNvpKas.size);
+        uint8_t h[32];
+        sig::sha256(p, kNvpKas.size, h);
+        std::string k = hex(h, sizeof h);
         for (const A30SetKey& s : sets)
             if (s.kas == k)
                 return &s;

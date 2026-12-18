@@ -172,7 +172,6 @@ const char* const kHandOffReinstall = "funeOS starts only then.";
 const char* const kStateHanded = "Waiting for INSTALL FUNE on the player. Android stays on the player.";
 
 const char* const kStopOutsideUpdate = "Android was updated on this player since the installer last ran; {0}.";
-const char* const kStopNotSupported = "The player runs software version {1}. Only version {0} is supported.";
 const char* const kStopWentBack =
     "funeOS did not start, and the player went back to Android. {0} to try once more.";
 const char* const kStopWentBackAgain = "funeOS could not start on this player. Android works as before.";
@@ -182,14 +181,8 @@ const char* const kStartsOver = "{0}, so the install starts over.";
 const char* const kOldJournal = "You started this install with an older installer";
 const char* const kOutsideUpdate = "Android was updated on this player since you last ran the installer";
 const char* const kStopNotYet = "funeOS is not installed yet. Choose BOOT ANDROID on the player.";
-const char* const kStopStockParts =
-    "This Android is not a known version, so its parts cannot be used. Choose BOOT ANDROID on the player.";
-const char* const kStopStockPartsAgain = "This Android is not a known version, so funeOS cannot be installed again. "
-                                         "funeOS on the player was not changed.";
+const char* const kVersionNote = "The player has software version {1}, and funeOS was made for version {0}. The install goes on.";
 const char* const kStopCrashNet = "funeOS does not start on the player.";
-const char* const kStopUpdateFirst =
-    "Update the player's software to version {0} first. On the player, connect to Wi-Fi, then Settings > System > "
-    "Advanced > System updates. The player updates itself and restarts.";
 const char* const kOneCopyReplaced = "funeOS replaces one of the player's two Android systems; Android stays on the "
                                      "other. The partition table is saved on this computer either way.";
 const char* const kEraseAsk = "{0} erases the player's internal storage and Android's settings.";

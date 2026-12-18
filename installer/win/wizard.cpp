@@ -1575,7 +1575,7 @@ bool shot_state(const std::string& name)
         {"handoff", Page::Handoff, Gate::None, hand, handed},
         {"handoff-reinstall", Page::Handoff, Gate::None,
          fill(kHandOff, {"run the installer again", std::string(" ") + kHandOffReinstall}), handed},
-        {"stop", Page::Stop, Gate::None, fill(kStopUpdateFirst, {"4.06.00"}) + " Then " + kRerun + ".",
+        {"stop", Page::Stop, Gate::None, kStopNotYet,
          "Nothing on the player was changed."},
         {"restore", Page::Restore, Gate::None, "", ""},
         {"restore-a105", Page::Restore, Gate::None, "", "", false, false, false, {}, {Board::A105}},

@@ -2221,10 +2221,6 @@ Flow::Step Flow::preflight(Adb& a, const StockProps& p, const Orientation& run)
     if (!version_ok(p.version))
         return fail("Android reports an unknown version ('" + p.version + "').");
     int c = version_cmp(p.version, m->version);
-    if (c < 0)
-        return stop("update_first", fill(kStopUpdateFirst, {m->version}) + " Then " + rerun_word() + ".");
-    if (c > 0)
-        return stop("newer", fill(kStopNotSupported, {m->version, p.version}));
     if (j_.has("again")) {
         Orientation kept = Orientation::parse(j_.kept("orientation"));
         if (kept.valid() && kept != run)
@@ -2282,7 +2278,10 @@ Flow::Step Flow::preflight(Adb& a, const StockProps& p, const Orientation& run)
         if (!walk_internal(a, w))
             return w;
     }
-    j_.add("preflight", "done");
+    if (!j_.add("preflight", "done"))
+        return journal_failed();
+    if (c != 0)
+        note(fill(kVersionNote, {m->version, p.version}));
     return now();
 }
 
@@ -3584,6 +3583,8 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
         }
         if (c.source_ok)
             j_.add("stock_verified");
+        else
+            io_.log.line("stock parts: vendor or m4_os of " + model() + " is not its stock row's");
         if (!c.unread.empty()) {
             j_.add("relock_rows", "unread " + c.unread);
         } else if (!c.mismatch.empty()) {
@@ -3591,10 +3592,6 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
             j_.add("relock_rows", "differ " + c.mismatch);
         }
         j_.add("stock_checked");
-    }
-    if (!j_.has("stock_verified")) {
-        io_.log.line("stock parts: vendor or m4_os of " + model() + " is not its stock row's");
-        return stop("stock_parts", kStopStockParts);
     }
     if (!j_.has("bootloader_F")) {
         const std::string keys[2] = {"bootloader_F", "bootloader_S"};
@@ -3972,6 +3969,8 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o, bool rec)
         }
         if (c.source_ok)
             j_.add("stock_verified");
+        else
+            io_.log.line("stock parts: vendor or m4_os of " + model() + " is not its stock row's");
         if (!c.unread.empty()) {
             j_.add("relock_rows", "unread " + c.unread);
         } else if (!c.mismatch.empty() && !c.old_form) {
@@ -3979,10 +3978,6 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o, bool rec)
             j_.add("relock_rows", "differ " + c.mismatch);
         }
         j_.add("stock_checked");
-    }
-    if (!j_.has("stock_verified")) {
-        io_.log.line("stock parts: vendor or m4_os of " + model() + " is not its stock row's");
-        return stop("stock_parts", kStopStockPartsAgain);
     }
     RecView v;
     int src = -1;

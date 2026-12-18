@@ -1675,7 +1675,7 @@ Flow::Step Flow::a30_step(const Seen& s)
     bool half = a30_state() == kA30StateCut || (!bound_ && a30_tie_.cut);
     const std::string& code = w.res.code;
     bool usable = w.res.outcome == Outcome::Done || w.res.outcome == Outcome::Cancelled || code == "cid" ||
-                  code == "funeos_backup" || code == "cm4" || code == "newer" || code == "contents" ||
+                  code == "funeos_backup" || code == "newer" || code == "contents" ||
                   code == "other_set" ||
                   (code == "model" && (w.res.text.find(kA30NotModel) != std::string::npos ||
                                        w.res.text.find(kA30NotLayout) != std::string::npos ||
@@ -1900,8 +1900,8 @@ Flow::Step Flow::a30_session(Mtk& m)
             return journal_failed();
         return done("backup_only", fill(kept.empty() ? kA30BackupDone : kA30BackupKept, {held}));
     }
-    if (!cm4.empty())
-        return stop("cm4", fill(kA30Cm4Unproven, {cm4, held}));
+    if (!cm4.empty() && !j_.add("cm4", cm4))
+        return journal_failed();
     A30Stage st;
     if (!a30_stage(st, kept.empty() ? sub : kept, "backup.sha256", w))
         return w;
@@ -2780,7 +2780,10 @@ Flow::Step Flow::a30_forward(Mtk& m, A30Stage& st, const std::vector<std::string
         drop_before(a30_sets(), sub);
     if (j_.flow() == "a30-update" && j_.has("over"))
         return done("done", fill(kA30PutOn, {st.r->version}));
-    return done("done", j_.flow() == "a30-update" ? kA30Updated : kA30Installed);
+    std::string text = j_.flow() == "a30-update" ? kA30Updated : kA30Installed;
+    if (j_.has("cm4"))
+        text += " " + fill(kA30Cm4Note, {j_.get("cm4")});
+    return done("done", text);
 }
 
 Flow::Step Flow::a30_back(Mtk& m, A30Stage& st, const std::vector<std::string>& todo, const std::string& cause)

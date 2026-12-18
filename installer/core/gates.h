@@ -167,7 +167,7 @@ extern const char* const kA30SeriesUnknown;
 extern const char* const kA30SmallContents;
 extern const char* const kA30OtherModel;
 extern const char* const kA30OtherSeries;
-extern const char* const kA30Cm4Unproven;
+extern const char* const kA30Cm4Note;
 extern const char* const kA30ReadFailed;
 extern const char* const kA30ReadCut;
 extern const char* const kA30RestoreRead;

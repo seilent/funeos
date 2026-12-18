@@ -2,6 +2,16 @@ c CONFIG_MTK_COMBO_WIFI=m KBUILD_SUBDIR_CCFLAGS=-DMTK_WCN_WMT_STP_EXP_SYMBOL_ABS
 bp CONFIG_MTK_CONNSYS_WIFI=m CONFIG_MTK_WLAN_SUPPORT=y CONFIG_MTK_WLAN_CHIP=CONSYS
 order compat.ko cfg80211.ko mtk_wmt_wifi_soc.ko wlan_mt.ko
 uses mtk_stp_wmt_soc.ko
-layout net/core/dev.o alloc_netdev_mqs free_netdev
-layout net/core/net_namespace.o copy_net_ns
+layout net/core/skbuff.o __alloc_skb __netdev_alloc_skb kfree_skb skb_put skb_push skb_pull skb_trim pskb_expand_head __pskb_pull_tail skb_copy_bits
+layout net/core/dev.o alloc_netdev_mqs free_netdev register_netdevice unregister_netdevice_queue dev_close dev_change_net_namespace __dev_get_by_index dev_get_by_index netif_rx netif_rx_ni __netif_schedule register_netdevice_notifier unregister_netdevice_notifier
+layout net/core/net_namespace.o copy_net_ns get_net_ns_by_pid __put_net register_pernet_device unregister_pernet_device
+layout net/ethernet/eth.o eth_type_trans ether_setup eth_mac_addr
+layout net/sched/sch_generic.o netif_carrier_on netif_carrier_off
+layout net/netlink/af_netlink.o netlink_unicast netlink_broadcast_filtered
+layout net/netlink/genetlink.o genlmsg_put __genl_register_family genl_register_ops genl_register_mc_group genl_unregister_family
+layout lib/nlattr.o nla_put nla_parse
+layout net/socket.o __sock_create sock_release
+layout net/ipv4/inet_connection_sock.o inet_csk_get_port
+layout drivers/base/core.o device_initialize
+layout drivers/base/power/wakeup.o wakeup_source_prepare wakeup_source_add __pm_stay_awake __pm_relax
 buildtime Jan 01 2000 00:00:00

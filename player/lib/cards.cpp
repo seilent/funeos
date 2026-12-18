@@ -353,7 +353,13 @@ bool cardfw_lock_root(int dirfd, const std::string& name)
 
 bool cardfw_put_back(int run, const std::string& aside, int dirfd, const std::string& name)
 {
-    return renameat_noreplace(run, aside.c_str(), dirfd, name.c_str()) == 0;
+    if (renameat_noreplace(run, aside.c_str(), dirfd, name.c_str()) == 0)
+        return true;
+    if (errno != EINVAL && errno != ENOSYS && errno != EOPNOTSUPP)
+        return false;
+    struct stat st;
+    return fstatat(dirfd, name.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT &&
+           renameat(run, aside.c_str(), dirfd, name.c_str()) == 0;
 }
 
 static std::string cardfw_lock_path(int dirfd, const std::string& name, int run)
@@ -435,10 +441,11 @@ bool cardfw_lock_live(int dirfd, const std::string& name, const std::string& pro
     if (pid.empty() || pid.find_first_not_of("0123456789") != std::string::npos ||
         pid.find_first_not_of('0') == std::string::npos)
         return false;
-    std::vector<uint8_t> raw;
-    if (!read_file(proc + "/" + pid + "/cmdline", raw, 4096))
+    int dir = ::open((proc + "/" + pid).c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (dir < 0)
         return false;
-    std::string text(raw.begin(), raw.end());
+    std::string text = proc_root_cmdline(dir, 4096);
+    ::close(dir);
     std::replace(text.begin(), text.end(), '\0', ' ');
     std::vector<std::string> words;
     for (size_t at = 0; at < text.size() && words.size() < 2;) {

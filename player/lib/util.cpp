@@ -544,6 +544,29 @@ std::string lock_pid(int dirfd, const std::string& path)
     return out;
 }
 
+namespace {
+
+std::string at_text(int dir, const char* name, size_t cap)
+{
+    int fd = ::openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0)
+        return "";
+    std::string out(cap, '\0');
+    ssize_t n = ::read(fd, &out[0], cap);
+    ::close(fd);
+    out.resize(n > 0 ? (size_t)n : 0);
+    return out;
+}
+
+}
+
+std::string proc_root_cmdline(int dir, size_t cap)
+{
+    if (("\n" + at_text(dir, "status", 4096)).find("\nUid:\t0\t0\t0\t0\n") == std::string::npos)
+        return "";
+    return at_text(dir, "cmdline", cap);
+}
+
 std::string read_mark(const std::string& path)
 {
     struct stat st;

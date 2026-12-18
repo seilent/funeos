@@ -50,18 +50,6 @@ std::string link_of(const std::string& p)
     return std::string(buf, (size_t)n);
 }
 
-std::string at_text(int dir, const char* name, size_t cap)
-{
-    int fd = ::openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
-    if (fd < 0)
-        return "";
-    std::string out(cap, '\0');
-    ssize_t n = ::read(fd, &out[0], cap);
-    ::close(fd);
-    out.resize(n > 0 ? (size_t)n : 0);
-    return out;
-}
-
 std::string real_of(const char* bin)
 {
     char* real = realpath(bin, nullptr);
@@ -80,9 +68,8 @@ std::string proc_cmdline(const std::string& proc, pid_t pid, const std::string& 
     std::string out;
     char exe[4096];
     ssize_t n = ::readlinkat(dir, "exe", exe, sizeof exe - 1);
-    if (n > 0 && std::string(exe, (size_t)n) == want &&
-        ("\n" + at_text(dir, "status", 4096)).find("\nUid:\t0\t0\t0\t0\n") != std::string::npos)
-        out = at_text(dir, "cmdline", 65536);
+    if (n > 0 && std::string(exe, (size_t)n) == want)
+        out = proc_root_cmdline(dir, 65536);
     ::close(dir);
     return out;
 }

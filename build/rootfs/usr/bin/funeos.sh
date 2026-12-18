@@ -1993,6 +1993,8 @@ cardfw_marker() {
 named() {
     local a
     case $1 in '' | *[!0-9]*) return 1 ;; esac
+    grep -qE '^Uid:[[:space:]]+0[[:space:]]+0[[:space:]]+0[[:space:]]+0[[:space:]]*$' "$pr/$1/status" 2> /dev/null ||
+        return 1
     a=$(tr '\0' ' ' 2> /dev/null < "$pr/$1/cmdline")
     set -f
     set -- "$2" $a

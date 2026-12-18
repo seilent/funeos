@@ -14879,7 +14879,13 @@ int main(int argc, char** argv)
     std::unique_ptr<Sys> sys;
     if (sys_on) {
         if (int cardfw_run = cardfw_run_open(); cardfw_run >= 0) {
-            cardfw_lock_sweep(cardfw_run);
+            int gate = cardfw_lock_gate(cardfw_run, kCardfwLock);
+            int data = gate >= 0 ? cardfw_lock_gate(cardfw_run, "funeos-datafw.lock") : -1;
+            if (data >= 0)
+                cardfw_lock_sweep(cardfw_run);
+            for (int g : {data, gate})
+                if (g >= 0)
+                    ::close(g);
             ::close(cardfw_run);
         }
         sys = std::make_unique<Sys>(env("FUNEOS_SYS_ROOT", ""), dirs.run, dev_dir, dirs.data, ops, rd);

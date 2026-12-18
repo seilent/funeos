@@ -489,7 +489,10 @@ DataState read_data(const RescueEnv& e, pid_t own_group)
             s.held = true;
     }
     if (!pid.empty() && pid.find_first_not_of("0123456789") == std::string::npos) {
-        std::string cmd = read_small(e.root + "/proc/" + pid + "/cmdline");
+        int dir = ::open((e.root + "/proc/" + pid).c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        std::string cmd = dir >= 0 ? proc_root_cmdline(dir, 1u << 16) : "";
+        if (dir >= 0)
+            ::close(dir);
         std::vector<std::string> av;
         for (size_t at = 0; at < cmd.size() && av.size() < 2;) {
             size_t z = cmd.find('\0', at);

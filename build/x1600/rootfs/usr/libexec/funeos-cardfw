@@ -135,6 +135,8 @@ named() {
     shift
     n=" $* "
     case $p in '' | *[!0-9]*) return 1 ;; esac
+    grep -qE '^Uid:[[:space:]]+0[[:space:]]+0[[:space:]]+0[[:space:]]+0[[:space:]]*$' "$pr/$p/status" 2> /dev/null ||
+        return 1
     a=$(tr '\0' ' ' 2> /dev/null < "$pr/$p/cmdline")
     set -f
     set -- $a

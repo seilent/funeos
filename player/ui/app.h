@@ -6281,7 +6281,7 @@ private:
     StoreForm storage_form_ = StoreForm::Usb;
     bool format_refocus_ = false;
     FormatFs format_pick_ = FormatFs::Fat32;
-    bool format_large_ = false, format_asking_ = false, format_back_ = false;
+    bool format_large_ = false, format_small_ = false, format_asking_ = false, format_back_ = false;
     bool po_ = false, po_update_ = false;
     std::vector<SysEvent> po_held_, po_queue_;
     std::string format_card_;

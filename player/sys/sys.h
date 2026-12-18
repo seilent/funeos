@@ -177,6 +177,7 @@ public:
     }
     bool formattable() const { return sd_.formattable(); }
     bool format_too_large() const { return sd_.format_too_large(); }
+    bool format_too_small() const { return sd_.format_too_small(); }
     bool card_unfinished() const { return sd_.card_unfinished(); }
     std::string card_id() const { return sd_.card_id(); }
     std::function<std::string()> card_cid() const { return sd_.card_cid(); }

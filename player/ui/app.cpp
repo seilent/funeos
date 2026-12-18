@@ -17830,11 +17830,14 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         format_mounted_ = sys_->mounted();
         format_card_ = sys_->card_id();
         format_large_ = sys_->format_too_large();
+        format_small_ = sys_->format_too_small();
         format_pick_ = FormatFs::Fat32;
         if (*board::kMkfsExfat)
-            open_format_sheet(format_large_ ? FormatFs::Exfat : sys_->card_fs(), now);
+            open_format_sheet(format_large_ || format_small_ ? FormatFs::Exfat : sys_->card_fs(), now);
         else if (format_large_)
             open_dialog(DialogKind::Format, "card too large to format", {"close"}, 0, now);
+        else if (format_small_)
+            open_dialog(DialogKind::Format, "card too small to format", {"close"}, 0, now);
         else
             format_confirm(now);
         return;
@@ -18191,7 +18194,7 @@ std::vector<App::RowItem> App::row_group()
     }
 #endif
     if (sheet_.format) {
-        if (!format_large_)
+        if (!format_large_ && !format_small_)
             out.push_back({SettingsPage::Key::None, EqField::Type, "fat32", "", "fat32"});
         out.push_back({SettingsPage::Key::None, EqField::Type, "exfat", "", "exfat"});
         return out;

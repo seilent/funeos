@@ -306,6 +306,7 @@ public:
     void child();
     bool formattable() const;
     bool format_too_large() const;
+    bool format_too_small() const;
     bool format_capped() const;
     FormatFs card_fs() const;
     bool checking() const { return check_ > 0; }

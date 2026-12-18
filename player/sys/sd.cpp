@@ -758,6 +758,28 @@ unsigned format_spc(uint64_t sectors)
     return 0;
 }
 
+namespace {
+
+uint64_t erase_bound(const std::string& block, const std::string& d)
+{
+    uint64_t au = strtoull(read_small(block + "/" + d + "/device/preferred_erase_size").c_str(), nullptr, 10);
+    return au ? std::min<uint64_t>(au & -au, 64u << 20) : 4u << 20;
+}
+
+bool fat32_fits(uint64_t sectors, uint64_t hidden, uint64_t bound, unsigned spc, bool padded)
+{
+    uint64_t b = padded && bound / 512 ? bound / 512 : 1, align = std::min<uint64_t>(b, (16u << 20) / 512);
+    uint64_t first = padded ? 6 : 32, res = first + (align - (hidden + first) % align) % align;
+    if (!spc || sectors <= res)
+        return false;
+    uint64_t fat = (((sectors - res) / spc + 2) * 4 + 511) / 512;
+    for (uint64_t i = 0; i < b && (hidden + res + 2 * fat) % b; i++)
+        fat++;
+    return res + 2 * fat + spc < sectors && (sectors - res - 2 * fat) / spc >= 65525;
+}
+
+}
+
 std::string names_key(const MountLine& m)
 {
     if (m.type == "exfat")
@@ -3070,6 +3092,17 @@ bool SdMachine::format_too_large() const
     return read_node(p_.block, disk(), vol_node(), &size, &start) && !format_spc(size);
 }
 
+bool SdMachine::format_too_small() const
+{
+    uint64_t size = 0;
+    std::string d = disk(), start;
+    if (!read_node(p_.block, d, vol_node(), &size, &start))
+        return false;
+    unsigned spc = format_spc(size);
+    return spc && !fat32_fits(size, strtoull(start.c_str(), nullptr, 10), erase_bound(p_.block, d), spc,
+                              board::kMkfsAlign);
+}
+
 bool SdMachine::capped(const std::string& cid, std::string* held) const
 {
     std::vector<FatFmtLine> lines;
@@ -3099,7 +3132,7 @@ int SdMachine::format(FormatFs fs)
     if (observe())
         return EPERM;
     bool ex = fs == FormatFs::Exfat;
-    if (!formattable() || (ex ? !*kMkfsExfat : format_too_large()))
+    if (!formattable() || (ex ? !*kMkfsExfat : format_too_large() || format_too_small()))
         return EINVAL;
     std::string d = disk(), n = vol_node(), held;
     std::string cid = trim(read_small(p_.block + "/" + d + "/device/cid"));
@@ -3137,8 +3170,7 @@ int SdMachine::format_tail()
     std::string d = disk(), n = vol_node(), part = p_.dev + "/" + n, held;
     std::string cid = trim(read_small(p_.block + "/" + d + "/device/cid"));
     bool ex = fmt_fs_ == FormatFs::Exfat;
-    uint64_t au = strtoull(read_small(p_.block + "/" + d + "/device/preferred_erase_size").c_str(), nullptr, 10);
-    uint64_t bound = au ? std::min<uint64_t>(au & -au, 64u << 20) : 4u << 20;
+    uint64_t bound = erase_bound(p_.block, d);
     bool disk_done = fmt_disk_;
     fmt_disk_ = false;
     if (!d.empty() && n == d && !disk_done)

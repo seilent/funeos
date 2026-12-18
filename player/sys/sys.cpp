@@ -310,8 +310,8 @@ int Sys::format(FormatFs fs)
         return EAGAIN;
     }
     if constexpr (board::kFormatK) {
-        if (sd_.formattable() && (fs == FormatFs::Exfat || !sd_.format_too_large()) && !sd_.format_capped() &&
-            !fw_build_.empty()) {
+        if (sd_.formattable() && (fs == FormatFs::Exfat || (!sd_.format_too_large() && !sd_.format_too_small())) &&
+            !sd_.format_capped() && !fw_build_.empty()) {
             std::string cid = trim(read_small(sd_.paths().block + "/" + sd_.disk() + "/device/cid"));
             bool mounted = sd_.state() == SdState::Mounted;
             if (fw_hex32(cid) && (mounted || kseed_held(kdir_, cid))) {

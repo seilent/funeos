@@ -1,3 +1,4 @@
+crc.h
 cue.cpp
 cue.h
 flacseek.h

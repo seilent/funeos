@@ -88,6 +88,7 @@ lib/artstore.cpp
 lib/artstore.h
 lib/cards.cpp
 lib/cards.h
+lib/crc.h
 lib/cue.cpp
 lib/cue.h
 lib/fetchtab.cpp

@@ -17,6 +17,10 @@
 #include "unit.h"
 #include "usb.h"
 
+namespace fd {
+struct CardLayout;
+}
+
 namespace fd::inst {
 
 class Adb;
@@ -352,7 +356,7 @@ private:
     Step stock_step(const Seen& s);
     Step preflight(Adb& a, const StockProps& p, const Orientation& run);
     Step card_step(Adb& a, bool funeos);
-    std::string card_dir(Adb& a, bool funeos, bool& ready, bool& stuck);
+    std::string card_dir(Adb& a, bool funeos, bool& ready, bool& stuck, std::string& type);
     Step card_push(Adb& a, const std::string& dir);
     std::string card_files(Adb& a, const std::string& dir);
     Step fastboot_step(const Seen& s);
@@ -385,6 +389,7 @@ private:
     Step parts_step(Adb& a, const Orientation& o, PartSet set);
     Step reinstall(Adb& a, const Orientation& o, bool rec);
     Step rec_card(Adb& a, const Orientation& o);
+    int card_volume(Adb& a, const std::string& disk, fd::CardLayout& lay, std::string& why);
     bool rec_unmount(Adb& a, std::string& why);
     bool crash_net(Adb& a, Step& w);
     bool gl_up(Adb& a, Step& w);

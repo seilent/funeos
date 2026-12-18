@@ -21,6 +21,8 @@ struct CardLayout {
 std::vector<CardPart> card_parts(const std::string& block, const std::string& disk);
 int card_layout(FatReader& r, const std::string& block, const std::string& disk, CardLayout* out, std::string* why,
                 int64_t prefer = -1);
+int card_layout(FatReader& r, const std::vector<CardPart>& parts, uint64_t total, uint64_t lbs, const std::string& disk,
+                CardLayout* out, std::string* why, int64_t prefer = -1);
 const char* card_mount_type(const std::string& fs);
 std::string card_layout_line(const CardLayout& l);
 

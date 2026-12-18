@@ -17,6 +17,7 @@
 #include "../core/plat.h"
 #include "../core/plat_linux.h"
 #include "../core/rand.h"
+#include "../lib/crc.h"
 #include "../lib/fetchtab.h"
 #include "../lib/lrc.h"
 #include "../lib/remote.h"

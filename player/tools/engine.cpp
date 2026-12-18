@@ -46,6 +46,7 @@
 #include "../lib/artkeys.h"
 #include "../lib/artstore.h"
 #include "../lib/cards.h"
+#include "../lib/crc.h"
 #include "../lib/cue.h"
 #include "../lib/fetchtab.h"
 #include "../lib/flacseek.h"

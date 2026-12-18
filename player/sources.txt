@@ -81,7 +81,9 @@ lib lib/watch.cpp
 lib sys/backlight.cpp
 lib sys/battery.cpp
 lib sys/fat.cpp
+lib sys/fatid.cpp
 lib sys/cardlayout.cpp
+lib sys/cardparts.cpp
 lib sys/fatdir.cpp
 lib sys/led.cpp
 lib sys/memgate.cpp

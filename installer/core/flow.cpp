@@ -1,13 +1,16 @@
 #include "flow.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <charconv>
 #include <cstdio>
+#include <cstring>
 #include <sstream>
 #include <system_error>
 
 #include "../../player/lib/md5.h"
 #include "../../player/sig/sig.h"
+#include "../../player/sys/cardlayout.h"
 #include "adb.h"
 #include "evidence.h"
 #include "fastboot.h"
@@ -232,6 +235,27 @@ Sink into(std::string& to, size_t cap)
         return true;
     };
 }
+
+struct CardReader : fd::FatReader {
+    CardReader(Adb& a, const std::string& dev, const Stop& stop) : a(a), dev(dev), stop(stop) {}
+    int read(uint64_t off, void* buf, size_t n) override
+    {
+        uint64_t count = (n + kSector - 1) / kSector;
+        if (!n || off % kSector)
+            return EINVAL;
+        std::string out;
+        if (!a.exec("dd if=" + dev + " bs=" + std::to_string(kSector) + " skip=" + std::to_string(off / kSector) +
+                        " count=" + std::to_string(count) + " 2> /dev/null",
+                    into(out, count * kSector), kAdbMsgMs, "", adb_rate_ms(kAdbMsgMs, count * kSector), stop) ||
+            out.size() < n)
+            return EIO;
+        memcpy(buf, out.data(), n);
+        return 0;
+    }
+    Adb& a;
+    std::string dev;
+    Stop stop;
+};
 
 }
 
@@ -2232,11 +2256,13 @@ Flow::Step Flow::preflight(Adb& a, const StockProps& p, const Orientation& run)
 Flow::Step Flow::card_step(Adb& a, bool funeos)
 {
     bool ready = true, stuck = false;
-    std::string dir = card_dir(a, funeos, ready, stuck);
+    std::string type, dir = card_dir(a, funeos, ready, stuck, type);
     if (lost())
         return reconnect();
     if (stuck)
-        return bounded_wait("card_write", kStartMs, kCardCheck, fill(kCardNoWrite, {io_.ui.retry(true)}));
+        return bounded_wait("card_write", kStartMs, kCardCheck,
+                            type.empty() ? fill(kCardUnmounted, {dir_of(rel_->upt)})
+                                         : fill(kCardNoWrite, {io_.ui.retry(true)}));
     wait_done("card_write");
     if (dir.empty()) {
         uint64_t sig = 0;
@@ -2258,15 +2284,18 @@ Flow::Step Flow::card_step(Adb& a, bool funeos)
         return j_.add("card", "ok " + dir) ? now() : journal_failed();
     }
     io_.log.line("the card: " + why);
+    if (type == "exfat")
+        return stop("card_exfat", fill(kCardExfat, {dir_of(rel_->upt), rerun_word()}));
     if (j_.get("card_pushed") == rel_->sha_hex)
         return stop("card_copy", fill(kCardNotCopied, {why, io_.ui.retry(true)}));
     return card_push(a, dir);
 }
 
-std::string Flow::card_dir(Adb& a, bool funeos, bool& ready, bool& stuck)
+std::string Flow::card_dir(Adb& a, bool funeos, bool& ready, bool& stuck, std::string& type)
 {
     ready = true;
     stuck = false;
+    type.clear();
     if (funeos) {
         std::string out, files;
         for (const char* f : {"funeos.fatck", "funeos.fatfix", "funeos.mkfs", "funeos.sdrel"})
@@ -2274,7 +2303,8 @@ std::string Flow::card_dir(Adb& a, bool funeos, bool& ready, bool& stuck)
         int rc = -1;
         std::string cmd = "for b in /sys/block/mmcblk*; do case $(readlink $b) in */" + std::string(kCardHost) +
                           "/*) echo dev ;; esac; done; grep -q ' " + kFuneosCard + " [^ ]* rw,' /proc/mounts" +
-                          " && echo rw; ls" + files + " 2> /dev/null | grep -q . && echo job; true";
+                          " && echo rw; sed -n 's|^[^ ]* " + kFuneosCard + " \\([^ ]*\\) .*|type \\1|p' /proc/mounts" +
+                          "; ls" + files + " 2> /dev/null | grep -q . && echo job; true";
         bool ran = sh(a, cmd, out, rc);
         if (!ran || rc != 0) {
             io_.log.line("the card: " + (ran ? "exit " + std::to_string(rc) : a.error()));
@@ -2282,12 +2312,15 @@ std::string Flow::card_dir(Adb& a, bool funeos, bool& ready, bool& stuck)
         }
         bool dev = false, rw = false, job = false;
         for (const std::string& l : lines_of(out)) {
-            dev = dev || trimmed(l) == "dev";
-            rw = rw || trimmed(l) == "rw";
-            job = job || trimmed(l) == "job";
+            std::string t = trimmed(l);
+            dev = dev || t == "dev";
+            rw = rw || t == "rw";
+            job = job || t == "job";
+            if (t.rfind("type ", 0) == 0)
+                type = t.substr(5);
         }
-        ready = rw && !job;
-        stuck = dev && !rw && !job;
+        ready = (rw || type == "exfat") && !job;
+        stuck = dev && !rw && type != "exfat" && !job;
         return dev ? kFuneosCard : "";
     }
     std::vector<SyncEnt> ents;
@@ -2300,8 +2333,11 @@ std::string Flow::card_dir(Adb& a, bool funeos, bool& ready, bool& stuck)
     if (!listed)
         io_.log.line(std::string("the card: ") + kStorage + ": " + a.error());
     for (const SyncEnt& e : ents)
-        if (listed && (e.mode & 0170000) == 0040000 && e.name != "emulated" && e.name != "self")
+        if (listed && (e.mode & 0170000) == 0040000 && e.name != "emulated" && e.name != "self") {
+            std::string vold = sh_text(a, "grep -F " + quoted(" /mnt/media_rw/" + e.name + " ") + " /proc/mounts");
+            io_.log.line("the card: " + e.name + " mounts " + journal_shown(vold));
             return std::string(kStorage) + "/" + e.name;
+        }
     return "";
 }
 
@@ -2309,7 +2345,7 @@ Flow::Step Flow::card_push(Adb& a, const std::string& dir)
 {
     const std::string retry = io_.ui.retry(true);
     const std::string names[2] = {kA105Board.file, kA105Board.sig}, files[2] = {rel_->upt, rel_->sig};
-    uint64_t sizes[2] = {rel_->size, 0}, kb = 0, freed = 0, done = 0, said = 0;
+    uint64_t sizes[2] = {rel_->size, 0}, kb = 0, card_kb = 0, freed = 0, done = 0, said = 0;
     if (!file_size(rel_->sig, sizes[1]))
         return fail(rel_->sig + " did not read.");
     std::string out, fs, blocks, used, avail, why;
@@ -2317,7 +2353,8 @@ Flow::Step Flow::card_push(Adb& a, const std::string& dir)
     bool ran = sh(a, "df -k " + quoted(dir), out, rc);
     std::vector<std::string> rows = lines_of(out);
     std::istringstream last(rows.empty() ? "" : rows.back());
-    if (!ran || rc != 0 || !(last >> fs >> blocks >> used >> avail) || !fb_number(avail, kb))
+    if (!ran || rc != 0 || !(last >> fs >> blocks >> used >> avail) || !fb_number(avail, kb) ||
+        !fb_number(blocks, card_kb))
         return lost() ? reconnect()
                       : fail("The free space on the player's microSD card did not read (" +
                              (!ran ? a.error() : "df -k " + dir + ": exit " + std::to_string(rc)) + ").");
@@ -2330,6 +2367,9 @@ Flow::Step Flow::card_push(Adb& a, const std::string& dir)
     }
     a.sync_end();
     uint64_t total = sizes[0] + sizes[1], want = total > freed ? total - freed : 0;
+    if (card_kb * 1024 < total)
+        return stop("card_small", fill(kCardSmall, {std::to_string((total + kMb - 1) / kMb),
+                                                    std::to_string(card_kb * 1024 / kMb), rerun_word()}));
     if (kb * 1024 < want)
         return stop("card_space", fill(kCardSpace, {std::to_string((want + kMb - 1) / kMb),
                                                     std::to_string(kb * 1024 / kMb), rerun_word()}));
@@ -3986,6 +4026,45 @@ bool Flow::rec_unmount(Adb& a, std::string& why)
     return rc == 0;
 }
 
+int Flow::card_volume(Adb& a, const std::string& disk, fd::CardLayout& lay, std::string& why)
+{
+    const std::string sys = "/sys/block/" + disk, pre = disk + "p";
+    std::string out, total_text, lbs_text;
+    int rc = -1;
+    bool ran = sh(a, "echo t$(cat " + sys + "/size 2> /dev/null) l$(cat " + sys + "/queue/logical_block_size 2> " +
+                         "/dev/null); for p in " + sys + "/" + pre + "*; do [ -e $p/start ] && echo ${p##*/} " +
+                         "$(cat $p/start 2> /dev/null) $(cat $p/size 2> /dev/null); done; true",
+                  out, rc);
+    std::vector<std::string> rows = lines_of(out);
+    std::istringstream first(rows.empty() ? "" : rows[0]);
+    uint64_t total = 0, lbs = 512;
+    if (!ran || rc != 0 || !(first >> total_text) || total_text[0] != 't' || !fb_number(total_text.substr(1), total)) {
+        why = sys + "/size did not read (" + (ran ? journal_shown(out) : a.error()) + ")";
+        return EIO;
+    }
+    if (!(first >> lbs_text) || lbs_text[0] != 'l' || !fb_number(lbs_text.substr(1), lbs))
+        lbs = 512;
+    std::vector<fd::CardPart> parts;
+    for (size_t i = 1; i < rows.size(); i++) {
+        std::istringstream row(rows[i]);
+        std::string name, start, size;
+        uint64_t n = 0;
+        fd::CardPart p;
+        if (!(row >> name >> start >> size) || name.compare(0, pre.size(), pre) != 0 ||
+            !fb_number(name.substr(pre.size()), n) || !n || n > 256 || !fb_number(start, p.start) ||
+            !fb_number(size, p.sectors))
+            continue;
+        p.n = (unsigned)n;
+        parts.push_back(p);
+    }
+    std::sort(parts.begin(), parts.end(), [](const fd::CardPart& x, const fd::CardPart& y) { return x.n < y.n; });
+    CardReader r(a, "/dev/" + disk, [&] { return io_.ui.cancelled(); });
+    int e = fd::card_layout(r, parts, total, lbs, disk, &lay, &why);
+    if (e && e != EAGAIN)
+        why = "the card's " + why + " did not read";
+    return e;
+}
+
 Flow::Step Flow::rec_card(Adb& a, const Orientation& o)
 {
     const std::string card = run_file("inst-card"), sys = run_file("inst-sys"), retry = io_.ui.retry(true);
@@ -4013,9 +4092,8 @@ Flow::Step Flow::rec_card(Adb& a, const Orientation& o)
         return w;
     std::string disk = sh_text(a, "for b in /sys/block/mmcblk*; do case $(readlink $b) in */" + std::string(kCardHost) +
                                       "/*) echo ${b##*/} ;; esac; done");
-    std::string dev = "/dev/" + disk + "p1";
     if (disk.empty() || disk.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789") != std::string::npos ||
-        !sh_ok(a, "test -b " + dev)) {
+        !sh_ok(a, "test -b /dev/" + disk)) {
         if (lost())
             return reconnect();
         uint64_t sig = 0;
@@ -4029,8 +4107,27 @@ Flow::Step Flow::rec_card(Adb& a, const Orientation& o)
         wait_line(kCardCheck);
         return again(kSlowMs);
     }
-    if (!sh(a, "mkdir -p -m 700 " + card + " && { mount -t vfat -o ro,nodev,nosuid,noexec " + dev + " " + card +
-                   " || mount -t exfat -o ro,nodev,nosuid,noexec " + dev + " " + card + "; }",
+    fd::CardLayout lay;
+    int e = card_volume(a, disk, lay, why);
+    if (lost())
+        return reconnect();
+    if (e && io_.ui.cancelled())
+        return cancelled();
+    if (e == EAGAIN) {
+        if (wait_name_ != "card_layout")
+            io_.log.line("the card: layout " + why);
+        return bounded_wait("card_layout", kStartMs, kCardCheck, fill(kCardNoVolume, {rerun_word()}));
+    }
+    wait_done("card_layout");
+    if (e) {
+        io_.log.line("the card: " + why);
+        return stop("card_copy", fill(kCardNotCopied, {why, retry}));
+    }
+    io_.log.line("the card: layout " + fd::card_layout_line(lay));
+    const std::string type = fd::card_mount_type(lay.fs), dev = "/dev/" + lay.node;
+    if (type.empty() || lay.node.empty())
+        return stop("card_volume", fill(kCardNoVolume, {rerun_word()}));
+    if (!sh(a, "mkdir -p -m 700 " + card + " && mount -t " + type + " -o ro,nodev,nosuid,noexec " + dev + " " + card,
             out, rc) ||
         rc != 0) {
         if (lost())
@@ -4049,6 +4146,8 @@ Flow::Step Flow::rec_card(Adb& a, const Orientation& o)
     if (why.empty())
         return j_.add("card", "ok " + card) ? now() : journal_failed();
     io_.log.line("the card: " + why);
+    if (type == "exfat")
+        return stop("card_exfat", fill(kCardExfat, {dir_of(rel_->upt), rerun_word()}));
     if (j_.get("card_pushed") == rel_->sha_hex)
         return stop("card_copy", fill(kCardNotCopied, {why, retry}));
     std::string part = o.f_part("system"),

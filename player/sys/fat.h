@@ -180,6 +180,7 @@ struct FatVolume {
 
 int fat_volume(FatReader& r, uint64_t size, FatVolume* v);
 int fat_backup_volume(FatReader& r, uint64_t size, FatVolume* v);
+void fat_ident(const uint8_t* sector0, FatVolume* v);
 std::string fat_fs(const uint8_t* sector0);
 
 struct FatRecord {

@@ -29,6 +29,7 @@ core/plat.h
 core/plat_linux.h
 core/rand.h
 jobs.sh
+lib/crc.h
 lib/fetchtab.h
 lib/lrc.cpp
 lib/lrc.h

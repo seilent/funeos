@@ -1205,8 +1205,10 @@ compile() {
         "${fhost[@]}"
     pool binary "$dir/funeos-fblogo" "$cxx" "$@" "$ob/tools_fblogo.cpp.o" "$ob/gfx_fblogo.cpp.o" "$ob/lib_arena.cpp.o" \
         "$ob"/jpeg_*.o "$ob/jmemarena.o" -Wl,--gc-sections
-    pool binary "$dir/funeos-fatck" "$cxx" "$@" "$ob/tools_fatck.cpp.o" "$ob"/sys_{fat,cardlayout}.cpp.o "$ob"/lib_util.cpp.o
-    pool binary "$dir/funeos-fatls" "$cxx" "$@" "$ob/tools_fatls.cpp.o" "$ob"/sys_{fat,fatdir}.cpp.o "$ob"/lib_util.cpp.o
+    pool binary "$dir/funeos-fatck" "$cxx" "$@" "$ob/tools_fatck.cpp.o" \
+        "$ob"/sys_{fat,fatid,cardlayout,cardparts}.cpp.o "$ob"/lib_util.cpp.o
+    pool binary "$dir/funeos-fatls" "$cxx" "$@" "$ob/tools_fatls.cpp.o" "$ob"/sys_{fat,fatid,fatdir}.cpp.o \
+        "$ob"/lib_util.cpp.o
     pool binary "$dir/funeos-syncfs" "$cxx" "$@" "$ob/tools_syncfs.cpp.o"
     pool binary "$dir/funeos-socid" "$cxx" "$@" "$ob/tools_socid.cpp.o"
     pool binary "$dir/funeos-flock" "$cxx" "$@" "$ob/tools_flock.cpp.o"
@@ -1230,10 +1232,10 @@ compile() {
         -lpthread
     [[ $board == a105 ]] && pool binary "$dir/funeos-abrefill" "$cxx" "$@" "$ob/tools_abrefill.cpp.o" \
         "$ob"/sys_{abdata,avb,partro}.cpp.o "$ob"/{lib_util,bt_spawn}.cpp.o "$ob"/sys_{a105update,a105upt}.cpp.o \
-        "$ob"/sys_{cardlayout,fat}.cpp.o "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections -lpthread
+        "$ob"/sys_{cardlayout,cardparts,fat,fatid}.cpp.o "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections -lpthread
     [[ ${pred[bcb]} == 1 && ${pred[ab]} == 0 ]] && pool binary "$dir/funeos-writer" "$cxx" "$@" "$ob/tools_writer.cpp.o" \
         "$ob"/sys_{abdata,avb,partro}.cpp.o "$ob"/{lib_util,bt_spawn}.cpp.o "$ob"/sys_{a105update,a105upt}.cpp.o \
-        "$ob"/sys_{cardlayout,fat}.cpp.o "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections -lpthread
+        "$ob"/sys_{cardlayout,cardparts,fat,fatid}.cpp.o "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections -lpthread
     [[ ${pred[initupt]} == 1 ]] && pool binary "$dir/funeos-m500-flash" "$cxx" "$@" "$ob/tools_m500flash.cpp.o" \
         "$ob/lib_util.cpp.o" "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
     [[ $board == a105 ]] && pool binary "$dir/funeos-kernbench" "$cxx" "$@" "$ob/tools_kernbench.cpp.o" \

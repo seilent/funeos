@@ -1527,6 +1527,8 @@ bool shot_state(const std::string& name)
     dx.dx160 = dx_all.dx160 = true;
     dx.folder = dx_all.folder = kShotDx160;
     dx_all.dx160_all = 25962217472ull;
+    const std::string releases = "C:\\Users\\username\\AppData\\Local\\funeos-install\\releases\\"
+                                 "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
     struct Shot {
         const char* name;
         Page page;
@@ -1554,6 +1556,16 @@ bool shot_state(const std::string& name)
         {"to-recovery", Page::Connect, Gate::ToRecovery, gate_text(Gate::ToRecovery), ""},
         {"to-fastboot", Page::Restoring, Gate::ToFastboot, gate_text(Gate::ToFastboot), ""},
         {"checks", Page::Checks, Gate::Space, gate_text(Gate::Space, {"6.0", kShotFolder, "2.1", kOtherFolder}), ""},
+        {"card-file", Page::Checks, Gate::CardFile, gate_text(Gate::CardFile, {"421"}), ""},
+        {"card-novolume", Page::Stop, Gate::None, fill(kCardNoVolume, {kRerun}), "Nothing on the player was changed."},
+        {"card-nowrite", Page::Stop, Gate::None, fill(kCardNoWrite, {"Select Retry to try again."}),
+         "Nothing on the player was changed."},
+        {"card-exfat", Page::Stop, Gate::None, fill(kCardExfat, {releases, kRerun}),
+         "Nothing on the player was changed."},
+        {"card-space", Page::Stop, Gate::None, fill(kCardSpace, {"421", "180", kRerun}),
+         "Nothing on the player was changed."},
+        {"card-small", Page::Stop, Gate::None, fill(kCardSmall, {"421", "255", kRerun}),
+         "Nothing on the player was changed."},
         {"choices", Page::Choices, Gate::None, model_note("icx1293_001") + "\n" + kOneCopyReplaced, ""},
         {"erase", Page::Erase, Gate::None,
          fill(kEraseAsk, {"Unlocking the bootloader"}) + " " + ask_words(Ask::Erase), ""},

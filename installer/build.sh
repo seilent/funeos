@@ -462,7 +462,7 @@ linkto() {
 }
 
 linux_in() {
-    local dir=${1:-/out} play=(core/json net/http net/url)
+    local dir=${1:-/out} play=(core/json net/http net/url sys/cardlayout sys/fatid)
     ((lsmode)) || libusb "$dir" "" gcc --disable-udev
     objects "$dir" g++ gcc
     linkto "$dir/funeos-install" g++ -static -s "${fobjs[@]}" "${objs[@]}" "$dir/libusb/lib/libusb-1.0.a" -pthread \
@@ -519,7 +519,7 @@ gen_all() {
 win_libs=(-lcomctl32 -lsetupapi -lole32 -luuid -lshell32 -lntdll)
 
 win64_build() {
-    local dir=$out/win64$kind winflags winsrc=(route drivers wizard) play=(core/json)
+    local dir=$out/win64$kind winflags winsrc=(route drivers wizard) play=(core/json sys/cardlayout sys/fatid)
     if ((lsmode == 0)); then
         sources
         gen "$dir"

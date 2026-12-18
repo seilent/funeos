@@ -121,6 +121,21 @@ const char* const kInternalFull = "The player's internal storage holds more file
 const char* const kPartsCopying = "Backing up the player's partitions: {0} %. Leave the player on its waiting screen.";
 const char* const kCardNotCopied = "The funeOS files did not copy to the microSD card ({0}). {1}";
 const char* const kCardNoWrite = "The player cannot write to its microSD card. {0}";
+const char* const kCardNoVolume =
+    "The microSD card in the player is not formatted as FAT32 or exFAT. Put a microSD card formatted as FAT32 in the "
+    "player, then {0}.";
+const char* const kCardExfat =
+    "funeOS was not copied to the player's microSD card because the card is formatted as exFAT. Put the card in a card "
+    "reader on this computer, copy a105.upt and a105.upt.sig from {0} to the card's top folder, put the card back in "
+    "the player and {1}.";
+const char* const kCardSmall =
+    "The microSD card in the player holds {1} MB, and funeOS needs {0} MB. Put a bigger microSD card in the player, "
+    "then {2}.";
+const char* const kCardUnmounted =
+    "funeOS was not copied to the player's microSD card because the card does not open on the player. Put the card in "
+    "a card reader on this computer and check that it is formatted as FAT32 or exFAT. Copy a105.upt and a105.upt.sig "
+    "from {0} to the card's top folder, put the card back in the player, start the player into its recovery menu and "
+    "choose INSTALL FUNE.";
 #ifdef _WIN32
 const char* const kCardCheckFirst =
     "funeOS was not copied to the player's microSD card because the card needs a check first. Put the card in a card "

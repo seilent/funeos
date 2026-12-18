@@ -1,13 +1,10 @@
 #include "cardlayout.h"
 
-#include <algorithm>
 #include <cerrno>
-#include <cstdlib>
 #include <cstring>
-#include <dirent.h>
 #include <utility>
 
-#include "../lib/util.h"
+#include "../lib/crc.h"
 
 namespace fd {
 
@@ -22,14 +19,6 @@ uint32_t le32(const uint8_t* p)
 }
 
 uint64_t le64(const uint8_t* p) { return (uint64_t)le32(p) | (uint64_t)le32(p + 4) << 32; }
-
-bool number(const std::string& s, uint64_t* v)
-{
-    if (s.empty() || s.size() > 19 || s.find_first_not_of("0123456789") != std::string::npos)
-        return false;
-    *v = strtoull(s.c_str(), nullptr, 10);
-    return true;
-}
 
 std::string kind(const uint8_t* s)
 {
@@ -59,13 +48,13 @@ int gpt_read(FatReader& r, uint64_t lba, uint64_t lbs, uint64_t last, std::vecto
         return 0;
     memset(&h[16], 0, 4);
     uint64_t first = le64(&h[40]), end = le64(&h[48]), at = le64(&h[72]), bytes = (uint64_t)le32(&h[80]) * 128;
-    if (crc32(h.data(), size) != crc || le64(&h[24]) != lba || first > last || end > last || end < first ||
+    if (crc_core(h.data(), size, 0) != crc || le64(&h[24]) != lba || first > last || end > last || end < first ||
         le32(&h[84]) != 128 || !bytes || bytes > (1u << 20) || at > last || at * lbs + bytes > (last + 1) * lbs)
         return 0;
     std::vector<uint8_t> t(bytes);
     if (int e = r.read(at * lbs, t.data(), t.size()))
         return e;
-    if (crc32(t.data(), t.size()) != le32(&h[88]))
+    if (crc_core(t.data(), t.size(), 0) != le32(&h[88]))
         return 0;
     *ents = std::move(t);
     *count = le32(&h[80]);
@@ -74,45 +63,16 @@ int gpt_read(FatReader& r, uint64_t lba, uint64_t lbs, uint64_t last, std::vecto
 
 }
 
-std::vector<CardPart> card_parts(const std::string& block, const std::string& disk)
-{
-    std::vector<CardPart> out;
-    std::string sys = block + "/" + disk, pre = disk + "p";
-    DIR* d = disk.empty() ? nullptr : opendir(sys.c_str());
-    if (!d)
-        return out;
-    while (dirent* e = readdir(d)) {
-        std::string name = e->d_name;
-        uint64_t n = 0;
-        CardPart p;
-        if (name.compare(0, pre.size(), pre) != 0 || !number(name.substr(pre.size()), &n) || !n ||
-            n > 256 || !number(trim(read_small(sys + "/" + name + "/start")), &p.start) ||
-            !number(trim(read_small(sys + "/" + name + "/size")), &p.sectors))
-            continue;
-        p.n = (unsigned)n;
-        out.push_back(p);
-    }
-    closedir(d);
-    std::sort(out.begin(), out.end(), [](const CardPart& a, const CardPart& b) { return a.n < b.n; });
-    return out;
-}
-
-int card_layout(FatReader& r, const std::string& block, const std::string& disk, CardLayout* out, std::string* why,
-                int64_t prefer)
+int card_layout(FatReader& r, const std::vector<CardPart>& parts, uint64_t total, uint64_t lbs, const std::string& disk,
+                CardLayout* out, std::string* why, int64_t prefer)
 {
     *out = CardLayout{};
     why->clear();
-    uint64_t total = 0;
-    if (disk.empty() || !number(trim(read_small(block + "/" + disk + "/size")), &total)) {
-        *why = block + "/" + disk + "/size";
-        return ENOENT;
-    }
     uint8_t s[512], b[512];
     if (int e = r.read(0, s, sizeof s)) {
         *why = "sector 0";
         return e;
     }
-    std::vector<CardPart> parts = card_parts(block, disk);
     if (parts.empty()) {
         std::string fs = kind(s);
         if (fs == "none" && table(s)) {
@@ -125,9 +85,7 @@ int card_layout(FatReader& r, const std::string& block, const std::string& disk,
     bool mbr = s[510] == 0x55 && s[511] == 0xAA, gpt = false;
     for (int i = 0; mbr && i < 4; i++)
         gpt = gpt || s[446 + 16 * i + 4] == 0xEE;
-    uint64_t lbs = 512;
-    std::string queue = trim(read_small(block + "/" + disk + "/queue/logical_block_size"));
-    if (!number(queue, &lbs) || (lbs != 512 && lbs != 4096))
+    if (lbs != 512 && lbs != 4096)
         lbs = 512;
     uint64_t blocks = total * 512 / lbs;
     std::vector<uint8_t> ents;

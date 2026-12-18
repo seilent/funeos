@@ -54,6 +54,7 @@ gfx/wrap.cpp
 gfx/wrap.h
 gfx/xform.cpp
 gfx/xform.h
+lib/crc.h
 lib/kana.h
 lib/section.cpp
 lib/section.h

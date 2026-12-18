@@ -40,6 +40,7 @@
 #include "../gfx/wayland.h"
 #include "../gfx/wrap.h"
 #include "../gfx/xform.h"
+#include "../lib/crc.h"
 #include "../lib/kana.h"
 #include "../lib/section.h"
 #include "../lib/util.h"

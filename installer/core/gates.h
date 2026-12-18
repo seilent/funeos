@@ -104,6 +104,7 @@ extern const char* const kOneCopyReplaced;
 extern const char* const kEraseAsk;
 extern const char* const kNoLockedRestore;
 extern const char* const kStockCopyNote;
+extern const char* const kStockPartsNote;
 extern const char* const kGlNote;
 extern const char* const kStopRelockPart;
 extern const char* const kStopRelockOld;

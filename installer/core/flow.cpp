@@ -3600,10 +3600,12 @@ Flow::Step Flow::recovery_run(Adb& a, const Orientation& o)
             io_.log.line("stock read failed " + c.why);
             return fail(fill(kAndroidUnread, {io_.ui.retry(want_ == "install")}));
         }
-        if (c.source_ok)
+        if (c.source_ok) {
             j_.add("stock_verified");
-        else
+        } else {
             io_.log.line("stock parts: vendor or m4_os of " + model() + " is not its stock row's");
+            note(kStockPartsNote);
+        }
         if (!c.unread.empty()) {
             j_.add("relock_rows", "unread " + c.unread);
         } else if (!c.mismatch.empty()) {
@@ -3986,10 +3988,12 @@ Flow::Step Flow::reinstall(Adb& a, const Orientation& o, bool rec)
             io_.log.line("stock read failed " + c.why);
             return fail(fill(kAndroidUnread, {io_.ui.retry(want_ == "install")}));
         }
-        if (c.source_ok)
+        if (c.source_ok) {
             j_.add("stock_verified");
-        else
+        } else {
             io_.log.line("stock parts: vendor or m4_os of " + model() + " is not its stock row's");
+            note(kStockPartsNote);
+        }
         if (!c.unread.empty()) {
             j_.add("relock_rows", "unread " + c.unread);
         } else if (!c.mismatch.empty() && !c.old_form) {

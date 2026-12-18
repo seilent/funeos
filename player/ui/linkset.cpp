@@ -329,7 +329,8 @@ uint8_t App::merge_prefs(const std::string& text, const std::vector<std::string>
     }
     if (mode && !mode_ok && !seconds.empty()) {
         kept.erase(std::find(kept.begin(), kept.end(), "saverSeconds"));
-        refused.push_back("saverSeconds");
+        if (std::find(refused.begin(), refused.end(), "saverSeconds") == refused.end())
+            refused.push_back("saverSeconds");
         seconds.clear();
     }
     if (kept.empty())

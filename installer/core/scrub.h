@@ -37,7 +37,7 @@ std::string scrub_clean(const std::string& s);
 size_t stamp_end(const std::string& l);
 bool marked(const std::string& l, const char* key);
 bool hex32(const std::string& s);
-std::string log_tag(const std::string& key);
+std::string log_tag(const std::string& key, const std::vector<std::string>& units);
 std::string name_tag(const std::string& name, int* seq = nullptr);
 
 }

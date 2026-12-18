@@ -104,9 +104,12 @@ bool Log::open(const std::string& path)
 
 void Log::tidy(const std::string& dir)
 {
-    std::vector<std::string> names;
+    std::vector<std::string> names, units;
+    std::string unread;
     if (!list_dir(dir, names))
         return;
+    if (!unit_serials(dir_of(dir), units, &unread))
+        line(unread);
     for (const std::string& n : names) {
         std::string tag = name_tag(n);
         if (!tag.empty() && tag != "none" && tag != kNoUnitTag && tag.rfind("player-", 0) != 0)
@@ -122,7 +125,7 @@ void Log::tidy(const std::string& dir)
             continue;
         bool none = tag == "none", old = none || (tag != kNoUnitTag && tag.rfind("player-", 0) != 0);
         if (old) {
-            std::string base = n.substr(0, 11) + log_tag(none ? "" : tag), from = path_join(dir, n);
+            std::string base = n.substr(0, 11) + log_tag(none ? "" : tag, units), from = path_join(dir, n);
             bool moved = false;
             for (int i = 1; !moved && i <= kSeqMax; i++) {
                 at = base + (i == 1 ? "" : "." + std::to_string(i)) + ".log";
@@ -147,6 +150,40 @@ void Log::tidy(const std::string& dir)
         std::string p = path_join(dir, at);
         if ((!log_marked(p) || unfinished(p)) && !scrub_file(p, old && !none ? tag : "", why))
             line("log " + at + " was not scrubbed (" + why + ")");
+    }
+}
+
+void Log::retag(const std::string& data, const std::string& key)
+{
+    std::string dir = path_join(data, "logs");
+    std::vector<std::string> units, others, names;
+    if (!unit_serials(data, units, nullptr) || !list_dir(dir, names))
+        return;
+    for (const std::string& u : units)
+        if (lower(u) != lower(key) && unit_key_ok(u))
+            others.push_back(u);
+    for (const std::string& u : others) {
+        std::string was = log_tag(u, others), now = log_tag(u, units);
+        if (was == now)
+            continue;
+        for (const std::string& n : names) {
+            int seq = 1;
+            if (name_tag(n, &seq) != was)
+                continue;
+            std::string from = path_join(dir, n), to;
+            bool moved = false;
+            for (int i = seq; !moved && i <= kSeqMax; i++) {
+                to = path_join(dir, n.substr(0, 11) + now + (i == 1 ? "" : "." + std::to_string(i)) + ".log");
+                moved = renamed(from, to, rename_new(from, to));
+                if (!moved && path_missing(to))
+                    break;
+            }
+            if (!moved)
+                line("log " + n + " was not renamed to " + name_of(to));
+            for (const char* m : {".part", ".redo"})
+                if (moved && file_exists(from + m) && !rename_file(from + m, to + m))
+                    line("log " + n + m + " was not renamed to " + name_of(to) + m);
+        }
     }
 }
 
@@ -293,7 +330,9 @@ void Log::say(const char* fmt, ...)
 
 std::string log_path(const std::string& data, int64_t unix_s, const std::string& serial)
 {
-    return path_join(path_join(data, "logs"), utc_date(unix_s) + "-" + log_tag(serial) + ".log");
+    std::vector<std::string> units;
+    unit_serials(data, units, nullptr);
+    return path_join(path_join(data, "logs"), utc_date(unix_s) + "-" + log_tag(serial, units) + ".log");
 }
 
 bool log_marked(const std::string& path)

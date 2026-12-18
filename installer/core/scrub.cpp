@@ -164,9 +164,23 @@ bool hex32(const std::string& s)
     return s.size() == 32 && s.find_first_not_of("0123456789abcdef") == std::string::npos;
 }
 
-std::string log_tag(const std::string& key)
+std::string log_tag(const std::string& key, const std::vector<std::string>& units)
 {
-    return key.size() < 5 ? kNoUnitTag : "player-" + lower(key.substr(key.size() - 4));
+    std::string k = lower(key);
+    if (k.rfind("player-", 0) == 0)
+        return k;
+    if (k.size() < 5)
+        return kNoUnitTag;
+    std::string me = key_cid(k).empty() ? k : key_cid(k);
+    size_t n = 4;
+    for (const std::string& u : units) {
+        std::string o = lower(u);
+        if (o == k || !unit_key_ok(o) || key_cid(o) == me)
+            continue;
+        while (n < k.size() && o.size() >= n && o.compare(o.size() - n, n, k, k.size() - n, n) == 0)
+            n++;
+    }
+    return "player-" + k.substr(k.size() - n);
 }
 
 std::string name_tag(const std::string& name, int* seq)
@@ -182,7 +196,7 @@ std::string name_tag(const std::string& name, int* seq)
     size_t dot = tag.rfind('.');
     if (dot != std::string::npos && dot + 1 < tag.size() && dot + 6 > tag.size() &&
         tag.find_first_not_of("0123456789", dot + 1) == std::string::npos &&
-        ((dot == 11 && tag.rfind("player-", 0) == 0) || tag.compare(0, dot, kNoUnitTag) == 0)) {
+        ((dot >= 11 && tag.rfind("player-", 0) == 0) || tag.compare(0, dot, kNoUnitTag) == 0)) {
         if (seq)
             *seq = atoi(tag.c_str() + dot + 1);
         tag.erase(dot);
@@ -272,9 +286,10 @@ std::string scrubbed(const std::string& line, const Scrub& s)
     }
     for (const auto& k : s.serials)
         for (size_t at = find_ci(l, k.first, 0), next = 0; at != std::string::npos; at = find_ci(l, k.first, next)) {
-            size_t mask = l.rfind("player-", at);
-            bool inside = mask != std::string::npos && mask + 11 > at && mask + 11 <= l.size() &&
-                          l.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyz", mask + 7) >= mask + 11;
+            size_t mask = l.rfind("player-", at), end = 0;
+            if (mask != std::string::npos)
+                end = std::min(l.size(), l.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyz", mask + 7));
+            bool inside = mask != std::string::npos && end >= mask + 11 && at < end;
             next = at + 1;
             if (!inside && (k.first.size() >= 8 || bounded(l, at, k.first.size()))) {
                 l.replace(at, k.first.size(), k.second);
@@ -809,7 +824,9 @@ void serial_words(const std::string& l, std::vector<std::string>& keys, const st
 Scrub scrub_make(const ScrubSeed& in)
 {
     Scrub s;
-    std::vector<std::string> keys = in.keys;
+    std::vector<std::string> keys = in.keys, units;
+    if (!in.data.empty())
+        unit_serials(in.data, units, nullptr);
     for (size_t i = 0; i < keys.size(); i++) {
         std::string k = lower(keys[i]);
         bool ok = unit_key_ok(k), plain = k.find_first_of("0123456789") == std::string::npos || k.rfind("0x", 0) == 0;
@@ -818,7 +835,7 @@ Scrub scrub_make(const ScrubSeed& in)
             had = had || h.first == k;
         if (had)
             continue;
-        s.serials.push_back({k, ok && k.size() >= 5 ? "player-" + k.substr(k.size() - 4) : "<serial>"});
+        s.serials.push_back({k, ok && k.size() >= 5 ? log_tag(k, units) : "<serial>"});
         if (ok && !key_cid(k).empty())
             keys.push_back(key_cid(k));
     }

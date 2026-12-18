@@ -23,6 +23,7 @@ public:
     void add_key(const std::string& key);
     void add_folder(const std::string& dir);
     void add_record(const std::string& key, const std::string& value);
+    void retag(const std::string& data, const std::string& key);
     const std::string& path() const { return path_; }
     const std::deque<std::string>& tail() const { return tail_; }
     std::deque<std::string> lines() const;

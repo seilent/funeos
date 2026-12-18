@@ -1375,10 +1375,13 @@ bool Flow::bind(const std::string& key, Step& w)
     key_ = key;
     if (flow_board() == Board::A30)
         pending_ = j_;
+    bool made = path_missing(unit_dir(io_.data, key));
     if (!j_.open(path_join(unit_dir(io_.data, key), kJournalFile), why)) {
         w = fail(why);
         return false;
     }
+    if (made)
+        io_.log.retag(io_.data, key);
     if (j_.lines().empty()) {
         std::string from = !io_.folder.empty() && !other_set_ ? io_.folder : default_folder(key), lwhy;
         io_.log.add_folder(from);

@@ -313,7 +313,7 @@ ReportIn newest_log(const std::string& data, const std::string& version, size_t 
     if (tag.rfind("player-", 0) == 0) {
         if (unit_serials(data, keys, nullptr))
             for (const std::string& k : keys)
-                if (log_tag(k) == tag)
+                if (log_tag(k, keys) == tag)
                     in.serial = in.serial.empty() ? k : tag;
         if (in.serial.empty())
             in.serial = tag;
@@ -337,9 +337,10 @@ std::deque<std::string> unit_log(const std::string& data, const std::string& ser
     std::deque<std::string> out, kept;
     std::string dir = path_join(data, "logs");
     bool none = serial == "none" || serial == kNoUnitTag;
-    std::string tag = none ? kNoUnitTag : serial.rfind("player-", 0) == 0 ? serial : log_tag(serial);
+    std::vector<std::string> all, units;
+    unit_serials(data, units, nullptr);
+    std::string tag = none ? kNoUnitTag : log_tag(serial, units);
     std::vector<std::pair<std::pair<std::string, int>, std::string>> names;
-    std::vector<std::string> all;
     std::string why;
     if (!list_dir(dir, all, &why))
         out.push_back("The installer's log folder did not read (" + why + ").");

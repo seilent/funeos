@@ -39,6 +39,14 @@ void wr32(uint8_t* p, uint32_t v)
         p[i] = v >> (8 * i);
 }
 
+void wr64(uint8_t* p, uint64_t v)
+{
+    wr32(p, (uint32_t)v);
+    wr32(p + 4, (uint32_t)(v >> 32));
+}
+
+enum class Got { Ok, Bad, Fail };
+
 struct Table {
     uint64_t lba = 0;
     uint64_t entries_lba = 0;
@@ -102,23 +110,23 @@ uint32_t header_crc(std::vector<uint8_t> h)
     return fd::crc32(h.data(), kHeader);
 }
 
-bool load(const Disk& d, uint64_t lba, bool primary, Table& t, std::string& why)
+Got load(const Disk& d, uint64_t lba, bool primary, Table& t, std::string& why)
 {
     uint64_t last = d.sectors - 1;
     t.lba = lba;
     t.hdr.assign(kSector, 0);
     if (!read_at(d.fd, lba, t.hdr.data(), kSector)) {
         why = err("read header at " + std::to_string(lba));
-        return false;
+        return Got::Fail;
     }
     const uint8_t* h = t.hdr.data();
     if (memcmp(h, "EFI PART", 8) != 0 || rd32(h + 12) != kHeader) {
         why = "no GPT header at " + std::to_string(lba);
-        return false;
+        return Got::Bad;
     }
     if (header_crc(t.hdr) != rd32(h + 16)) {
         why = "header crc wrong at " + std::to_string(lba);
-        return false;
+        return Got::Bad;
     }
     t.entries_lba = rd64(h + 72);
     t.count = rd32(h + 80);
@@ -127,18 +135,18 @@ bool load(const Disk& d, uint64_t lba, bool primary, Table& t, std::string& why)
     if (t.count == 0 || t.count > kMaxCount || rd32(h + 84) != kEntry || rd64(h + 24) != lba ||
         rd64(h + 32) != (primary ? last : 1) || t.entries_lba != (primary ? 2 : last - kReserved)) {
         why = "header at " + std::to_string(lba) + " is not the layout this tool writes";
-        return false;
+        return Got::Fail;
     }
     t.ent.assign(esec * kSector, 0);
     if (!read_at(d.fd, t.entries_lba, t.ent.data(), t.ent.size())) {
         why = err("read entries at " + std::to_string(t.entries_lba));
-        return false;
+        return Got::Fail;
     }
     if (fd::crc32(t.ent.data(), t.bytes) != rd32(h + 88)) {
         why = "entries crc wrong at " + std::to_string(t.entries_lba);
-        return false;
+        return Got::Bad;
     }
-    return true;
+    return Got::Ok;
 }
 
 bool open_disk(const std::string& path, bool write, Disk& d, std::string& why)
@@ -182,7 +190,7 @@ bool open_disk(const std::string& path, bool write, Disk& d, std::string& why)
 
 bool load_both(const Disk& d, Table& p, Table& b, std::string& why)
 {
-    if (!load(d, 1, true, p, why) || !load(d, d.sectors - 1, false, b, why))
+    if (load(d, 1, true, p, why) != Got::Ok || load(d, d.sectors - 1, false, b, why) != Got::Ok)
         return false;
     if (p.count != b.count || memcmp(p.ent.data(), b.ent.data(), p.bytes) != 0) {
         why = "primary and backup entries differ";
@@ -229,15 +237,85 @@ void seal(Table& t)
     wr32(h + 16, header_crc(t.hdr));
 }
 
+void rebuild(const Disk& d, const Table& from, bool primary, Table& t)
+{
+    uint64_t last = d.sectors - 1;
+    t = from;
+    t.lba = primary ? 1 : last;
+    t.entries_lba = primary ? 2 : last - kReserved;
+    uint8_t* h = t.hdr.data();
+    wr64(h + 24, t.lba);
+    wr64(h + 32, primary ? last : 1);
+    wr64(h + 72, t.entries_lba);
+    seal(t);
+}
+
+bool settle(const Disk& d, Table& p, Table& b, Table*& fixed, std::string& state, std::string& why)
+{
+    std::string pw, bw;
+    Got gp = load(d, 1, true, p, pw);
+    Got gb = load(d, d.sectors - 1, false, b, bw);
+    fixed = nullptr;
+    if (gp == Got::Fail) {
+        why = pw;
+        return false;
+    }
+    if (gb == Got::Fail) {
+        why = bw;
+        return false;
+    }
+    if (gp == Got::Bad && gb == Got::Bad) {
+        why = "both tables bad: " + pw + ", " + bw;
+        return false;
+    }
+    if (gp == Got::Bad) {
+        rebuild(d, b, true, p);
+        fixed = &p;
+        state = "primary from backup: " + pw;
+        return true;
+    }
+    if (gb == Got::Bad) {
+        rebuild(d, p, false, b);
+        fixed = &b;
+        state = "backup from primary: " + bw;
+        return true;
+    }
+    if (p.count != b.count) {
+        why = "primary and backup entry counts differ";
+        return false;
+    }
+    if (memcmp(p.ent.data(), b.ent.data(), p.bytes) == 0)
+        return true;
+    for (size_t i = 0; i < p.bytes; i++) {
+        if (p.ent[i] != b.ent[i] && i % kEntry != kAttrByte) {
+            why = "primary and backup entries differ";
+            return false;
+        }
+    }
+    Table t;
+    rebuild(d, p, false, t);
+    if (memcmp(t.hdr.data(), b.hdr.data(), 16) != 0 || memcmp(&t.hdr[20], &b.hdr[20], 88 - 20) != 0) {
+        why = "primary and backup headers differ";
+        return false;
+    }
+    b = t;
+    fixed = &b;
+    state = "backup from primary: attribute bytes differ";
+    return true;
+}
+
 int show(const std::string& path)
 {
     Disk d;
-    std::string why;
+    std::string why, state;
     if (!open_disk(path, false, d, why))
         return fail(why);
     Table p, b;
-    if (!load_both(d, p, b, why))
+    Table* fixed = nullptr;
+    if (!settle(d, p, b, fixed, state, why))
         return fail(why);
+    if (fixed)
+        printf("mark repairs %s\n", state.c_str());
     for (const char* n : {"boot_a", "boot_b"}) {
         int i = find_entry(p, n);
         if (i < 0)
@@ -251,11 +329,12 @@ int show(const std::string& path)
 int mark(const std::string& path, const std::string& slot)
 {
     Disk d;
-    std::string why;
+    std::string why, state;
     if (!open_disk(path, true, d, why))
         return fail(why);
     Table p, b;
-    if (!load_both(d, p, b, why))
+    Table* fixed = nullptr;
+    if (!settle(d, p, b, fixed, state, why))
         return fail(why);
     std::string name = "boot_" + slot;
     int i = find_entry(p, name);
@@ -266,6 +345,19 @@ int mark(const std::string& path, const std::string& slot)
     printf("found %s %s\n", name.c_str(), decode(found).c_str());
     if (found & kUnbootable)
         return fail(name + " is marked unbootable, not touched");
+    if (fixed) {
+        if (!write_at(d.fd, fixed->entries_lba, fixed->ent.data(), fixed->ent.size()) ||
+            !write_at(d.fd, fixed->lba, fixed->hdr.data(), kSector))
+            return fail(err("write"));
+        if (d.block)
+            ioctl(d.fd, BLKFLSBUF, 0);
+        Table p2, b2;
+        if (!load_both(d, p2, b2, why))
+            return fail("readback: " + why);
+        if (p2.ent != p.ent || p2.hdr != p.hdr || b2.ent != b.ent || b2.hdr != b.hdr)
+            return fail("readback differs from what was written");
+        printf("repaired %s\n", state.c_str());
+    }
     if (found & kSuccessful) {
         printf("already successful\n");
         close(d.fd);
@@ -295,7 +387,9 @@ int mark(const std::string& path, const std::string& slot)
 int usage()
 {
     fprintf(stderr, "usage: funeos-m500slot [--disk FILE] show\n"
-                    "       funeos-m500slot [--disk FILE] mark a|b\n");
+                    "       funeos-m500slot [--disk FILE] mark a|b\n"
+                    "show: boot_a and boot_b attribute bytes, after 'mark repairs ...' when a GPT copy needs a repair\n"
+                    "mark: the successful bit set in both GPT copies, after 'repaired ...' when one needed a repair\n");
     return 2;
 }
 

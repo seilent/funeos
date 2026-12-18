@@ -663,7 +663,7 @@ Flow::Step Flow::dx_android(const Seen& s)
     if (!dx_.bound) {
         dx_.left_at = 0;
         if (!dx_.why.empty())
-            return told(Outcome::Stopped, dx_.why == kDX160Logo ? "logo" : "key", dx_.why, state_name());
+            return told(Outcome::Stopped, dx_.why == kDX160Logo ? "logo" : "storage_id", dx_.why, state_name());
         if (!dx_bind(s, w))
             return w;
     }
@@ -698,7 +698,7 @@ Flow::Step Flow::dx_funeos(const Seen& s)
         if (!dx_reads(a, w))
             return w;
         if (!dx_.why.empty())
-            return told(Outcome::Stopped, dx_.why == kDX160Logo ? "logo" : "key", dx_.why, state_name());
+            return told(Outcome::Stopped, dx_.why == kDX160Logo ? "logo" : "storage_id", dx_.why, state_name());
         dx_.keyed = true;
         dx_.head = "funeos";
     }
@@ -1172,7 +1172,7 @@ bool Flow::dx_open(Rkusb& rk, const Seen& s, Step& w)
     dx_.reset = true;
     std::string key = sb_key(sb.data()), want = bound_ ? key_ : dx_.expect;
     if (key.empty()) {
-        w = told(Outcome::Stopped, "key", kDX160NoKey, state_name());
+        w = told(Outcome::Stopped, "storage_id", kDX160NoKey, state_name());
         return false;
     }
     if (!want.empty() && key != want) {

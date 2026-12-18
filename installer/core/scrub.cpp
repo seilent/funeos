@@ -376,7 +376,7 @@ std::string scrubbed(const std::string& line, const Scrub& s)
         bool link = strcmp(k, "key") == 0;
         for (size_t at = find_ci(l, k, 0); at != std::string::npos; at = find_ci(l, k, at + 1)) {
             size_t e = past_quotes(l, at + strlen(k));
-            if ((link && at && word_char(l[at - 1])) || e >= l.size() || (l[e] != '=' && (link || l[e] != ':')))
+            if ((link && at && word_char(l[at - 1])) || e >= l.size() || (l[e] != '=' && l[e] != ':'))
                 continue;
             size_t v = past_quotes(l, e + 1);
             if (v < l.size() && l.compare(v, std::string::npos, kSecret) != 0)

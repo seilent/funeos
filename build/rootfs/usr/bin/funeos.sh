@@ -250,6 +250,7 @@ gl_stuck() {
     k=$(($(num "$gls") + 1))
     if ! { new600 "$gls.$$.tmp" "$k${build:+ $build}" && bounded_for 5 "$r/usr/bin/funeos-syncfs" "$r/data" &&
         mv -f "$gls.$$.tmp" "$gls" && bounded_for 5 "$r/usr/bin/funeos-syncfs" "$r/data"; }; then
+        rm -f "$gls.$$.tmp"
         hung=$h
         tell "gl helper $p still there $ms ms after the player, stuck count $k not written to $gls"
         crash_dead "gl stuck count not written" "crash record not saved"
@@ -299,6 +300,7 @@ boot_mark() {
         hung=$h
         return 0
     fi
+    rm -f "$1.$$.tmp"
     hung=$h
     return 1
 }

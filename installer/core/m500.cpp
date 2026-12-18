@@ -689,6 +689,7 @@ Flow::Step Flow::m5_android(const Seen& s)
     if (!m5_.bound && !m5_bind(s, w))
         return w;
     dx_label("fw", m5_.read_fw);
+    dx_label("android_slot", m5_.slot);
     if (j_.broken())
         return journal_failed();
     if (kind_ != "m500-restore" && flow_wrote())
@@ -935,34 +936,49 @@ Flow::Step Flow::m5_restore(Fastboot& fb, int slot)
         fb.close();
         return m5_stop("no_set", fill(kM500NoStock, {m5_.dir, m5_.fw, io_.ui.other_folder(true)}));
     }
-    std::vector<std::string> parts = {slot_part("boot", slot), slot_part("init_boot", slot)};
-    std::vector<uint64_t> sizes = {row->boot_len, row->init_len};
+    bool wrote[2] = {false, false};
+    wrote[slot] = true;
+    for (const auto& l : j_.lines())
+        for (int s = 0; s < 2 && l.first == "write"; s++)
+            wrote[s] = wrote[s] || head_word(l.second) == slot_part("boot", s) ||
+                       head_word(l.second) == slot_part("init_boot", s);
     const char* const files[] = {"boot.img", "init_boot.img"};
     const char* const shas[] = {row->boot_sha, row->init_sha};
+    std::vector<std::string> parts;
+    std::vector<uint64_t> sizes;
+    std::vector<int> pick;
+    for (int s = 0; s < 2; s++) {
+        if (!wrote[s])
+            continue;
+        parts.push_back(slot_part("boot", s));
+        sizes.push_back(row->boot_len);
+        pick.push_back(0);
+        parts.push_back(slot_part("init_boot", s));
+        sizes.push_back(row->init_len);
+        pick.push_back(1);
+    }
     Step w;
     if (!m5_fits(fb, parts, sizes, w))
         return w;
     for (size_t i = 0; i < parts.size(); i++) {
-        if (flow_write(j_, parts[i]) == std::string("ok ") + shas[i])
+        const char* sha = shas[pick[i]];
+        if (flow_write(j_, parts[i]) == std::string("ok ") + sha)
             continue;
         std::vector<uint8_t> data;
-        std::string path = path_join(m5_.dir, files[i]);
-        if (!file_checked(path, sizes[i], shas[i], data)) {
+        std::string path = path_join(m5_.dir, files[pick[i]]);
+        if (!file_checked(path, sizes[i], sha, data)) {
             fb.close();
             io_.log.line("m500 " + path + " changed since it was checked");
             return m5_stop("rehash", fill(kM500StockChanged, {m5_.dir, rerun_word()}));
         }
         wait_line(fill(kM500Restoring, {std::to_string(i + 1), std::to_string(parts.size())}));
-        if (!m5_put(fb, parts[i], data, shas[i], w))
+        if (!m5_put(fb, parts[i], data, sha, w))
             return w;
     }
     if (!m5_wipe(fb, w, false))
         return w;
-    if (!j_.add("done", unix_text())) {
-        fb.close();
-        return journal_failed();
-    }
-    return m5_leave(fb, slot);
+    int android = slot_index(j_.kept("android_slot"));
+    return m5_leave(fb, android >= 0 ? android : slot);
 }
 
 Flow::Step Flow::m5_leave(Fastboot& fb, int slot)
@@ -1268,7 +1284,7 @@ Flow::Step Flow::m5_boot(const Seen& s)
         return journal_failed();
     std::string back = upper_first(io_.ui.restore_hiby(restore));
     if (restore && seen == "android")
-        return done("done", kM500Restored);
+        return j_.add("done", unix_text()) ? done("done", kM500Restored) : journal_failed();
     if (restore && seen == "none")
         return told(Outcome::Stopped, "not_confirmed", fill(kM500RestoreUnseen, {io_.ui.restore_hiby(true)}),
                     state_name());

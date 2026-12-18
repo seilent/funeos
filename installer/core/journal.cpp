@@ -21,7 +21,8 @@ constexpr const char* kA30CopyKeys[] = {"flow", "unit", "model", "stock", "backu
                                         "rollback", "done", "stop"};
 constexpr const char* kDX160CopyKeys[] = {"flow", "unit", "stock", "before", "try", "write", "rollback", "done",
                                           "stop"};
-constexpr const char* kM500CopyKeys[] = {"flow", "unit", "model", "fw", "write", "pushed", "apply", "done", "stop"};
+constexpr const char* kM500CopyKeys[] = {"flow", "unit", "model", "fw", "android_slot", "write", "pushed", "apply",
+                                         "done", "stop"};
 constexpr const char* kPendingKeys[] = {"release", "series", "serial", "expect", "asked", "battery"};
 
 std::string first_word(const std::string& s) { return s.substr(0, s.find(' ')); }

@@ -49,6 +49,12 @@ A30_ROOTS = [p for p in STAGE_ROOTS if p not in ("sbin/usb_adb_enable.sh", "usr/
 ]
 A30_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "mnt/", "run/")
 A30_MARKERS = DX160_MARKERS
+M500_ROOTS = STAGE_ROOTS + [
+    "usr/libexec/funeos-wifi/funeos-wifi", "usr/libexec/funeos-wifi/udhcpc.script", "usr/sbin/wpa_supplicant",
+    "sbin/insmod", "sbin/rmmod", "sbin/ifconfig", "sbin/route", "sbin/udhcpc", "bin/uname", "bin/mktemp",
+    "usr/libexec/funeos-bt/funeos-bt", "usr/libexec/funeos-bt/bluetoothd", "usr/libexec/funeos-bt/bluealsad",
+    "usr/bin/btattach", "usr/bin/btmgmt", "usr/bin/dbus-daemon",
+]
 M500_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "mnt/", "run/")
 
 
@@ -77,7 +83,7 @@ OWN = {
         "dirs": ["dev", "proc", "sys", "tmp", "run", "data", "system", "lib/modules", "mnt/sd_0", "root"],
     },
     "m500": {
-        "machine": 183, "class": 2, "arch": "aarch64", "roots": STAGE_ROOTS, "runtime": M500_RUNTIME,
+        "machine": 183, "class": 2, "arch": "aarch64", "roots": M500_ROOTS, "runtime": M500_RUNTIME,
         "markers": DX160_MARKERS, "outside": M500_RUNTIME, "init": ("init", ["init"]), "flags": (),
         "files": ["etc/inittab", "etc/funeos/board", "etc/funeos/testkey", "etc/passwd", "etc/group", "etc/shadow"],
         "links": {}, "dirs": ["dev", "proc", "sys", "tmp", "run", "data", "mnt/sd_0", "root"],

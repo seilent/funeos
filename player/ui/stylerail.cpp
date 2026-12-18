@@ -18,7 +18,6 @@ constexpr uint16_t kOpPage = 0, kOpHeroText = 1, kOpHeroCell = 2, kOpTrack = 3, 
                    kOpRecent = 9, kOpHeroName = 12, kOpSweep = 13, kOpHeroVeil = 14, kOpFall = 60, kOpBands = 61,
                    kOpRise = 65, kOpBandKeys = 66, kOpFly = 70, kOpFlyRing = 71, kOpStrip = 75, kOpStripCover = 76,
                    kOpOldLines = 77, kOpNewLines = 78, kOpStripVeil = 79, kOpRingFills = 81, kOpRail = 88;
-constexpr int kNpRowPad = 12, kHomeRowH = 44;
 constexpr uint16_t kRailGround = 0, kRailIdle = 1, kRailGlyphs = 3, kRailTurn = 6, kRailFill = 7, kRailOnKey = 8,
                    kRailSpans = 11, kRailOnAccent = 14, kRailTicks = 17, kRailTurnOnKey = 19, kRailTurnOnAccent = 20;
 constexpr uint16_t kOpRows = 1, kOpAlbumCell = 1, kOpAlbumRows = 2, kOpRing = 30;
@@ -292,7 +291,8 @@ int Style::np_boxes(const Slot& sl, Rect* out, int& row, int* ink) const
     row = k;
     if (ink)
         ink[k] = x1;
-    out[k++] = {x0, px_of(tok::rail_npProgressY) - kNpRowPad, x1, px_of(tok::rail_npTimeBaseline) + kNpRowPad};
+    int pad = px_of(tok::rail_npRowPad);
+    out[k++] = {x0, px_of(tok::rail_npProgressY) - pad, x1, px_of(tok::rail_npTimeBaseline) + pad};
     for (int q = 0; q < 2; q++)
         if (n.valid && !n.queue[q].empty()) {
             end(kNpNext, n.queue[q]);
@@ -312,7 +312,7 @@ int Style::track_boxes(const Slot& sl, bool on_np, Rect* out, int& row, int* ink
         int nb = n.valid ? hero_boxes(n.title, n.artist, n.album_title, false, b.r, b.ink)
                          : hero_boxes(sl.card.text, sl.card.subtext, "", false, b.r, b.ink);
         int py = px_of(tok::rail_homeProgressY);
-        b.r[nb] = {px_of(tok::rail_homeTextX), py, px_of(tok::rail_contentX1), py + kHomeRowH};
+        b.r[nb] = {px_of(tok::rail_homeTextX), py, px_of(tok::rail_contentX1), py + px_of(tok::rail_homeRowH)};
         b.ink[nb] = px_of(tok::rail_contentX1);
         b.row = nb;
         b.n = nb + 1;

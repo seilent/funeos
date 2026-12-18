@@ -8,10 +8,16 @@
 
 namespace glc {
 
-void drain(Gl& gl)
+GLenum drain(Gl& gl)
 {
-    for (int i = 0; i < 16 && gl.GetError(); i++) {
+    GLenum first = GL_NO_ERROR;
+    for (int i = 0; i < 16; i++) {
+        GLenum e = gl.GetError();
+        if (e == GL_NO_ERROR)
+            break;
+        first = first == GL_NO_ERROR ? e : first;
     }
+    return first;
 }
 
 bool gl_load(Egl& egl, Gl& gl, std::string& why)

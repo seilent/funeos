@@ -215,7 +215,7 @@ extern const char* kFsCol;
 int64_t now_ns();
 void identity(float* m);
 GLuint shader(Gl& gl, GLenum type, const char* src);
-void drain(Gl& gl);
+GLenum drain(Gl& gl);
 bool program(Gl& gl, GLint* um, const char* fsrc = kFs, GLuint* out = nullptr);
 bool is_dmabuf(int fd);
 GLuint image_texture(Ctx& c, int fd, int pitch, void** img, uint32_t fourcc = DRM_FORMAT_ARGB8888);

@@ -702,9 +702,11 @@ bool aligned(const float* m)
     return m[1] == 0 && m[4] == 0 && m[3] == 0 && m[7] == 0 && m[15] == 1 && m[0] != 0 && m[5] != 0;
 }
 
-void own_copy(Gpu& g, Buf& b)
+bool own_copy(Gpu& g, Buf& b)
 {
     if (!b.own) {
+        if (GLenum e = drain(g.gl))
+            say("own copy: gl 0x%x was pending before the copy of a %ux%u layer", e, b.w, b.h);
         if (g.unit != 0) {
             g.unit = 0;
             g.gl.ActiveTexture(GL_TEXTURE0);
@@ -716,16 +718,19 @@ void own_copy(Gpu& g, Buf& b)
         g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, b.own_filter);
         g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        for (int i = 0; i < 8 && g.gl.GetError() != GL_NO_ERROR; i++) {}
         g.gl.TexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, (GLsizei)b.w, (GLsizei)b.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        if (GLenum e = g.gl.GetError(); e != GL_NO_ERROR)
-            say("own copy: texture %u for a %ux%u layer failed gl 0x%x, the layer draws from it", b.own, b.w, b.h, e);
+        if (GLenum e = g.gl.GetError(); e != GL_NO_ERROR) {
+            say("own copy: texture %u for a %ux%u layer failed gl 0x%x, the import fails", b.own, b.w, b.h, e);
+            return false;
+        }
         g.gl.GenFramebuffers(1, &b.own_fbo);
         g.gl.BindFramebuffer(GL_FRAMEBUFFER, b.own_fbo);
         g.gl.FramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, b.own, 0);
-        if (g.gl.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
-            say("own copy: fbo %u for a %ux%u layer incomplete, the layer draws from its copy as is", b.own_fbo, b.w,
-                b.h);
+        if (g.gl.CheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+            say("own copy: fbo %u for a %ux%u layer incomplete, the import fails", b.own_fbo, b.w, b.h);
+            g.gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
+            return false;
+        }
     }
     g.gl.BindFramebuffer(GL_FRAMEBUFFER, b.own_fbo);
     g.gl.Viewport(0, 0, (GLsizei)b.w, (GLsizei)b.h);
@@ -745,6 +750,7 @@ void own_copy(Gpu& g, Buf& b)
     tap_rect(g, p.c0, b, all, false);
     blend(g, false);
     g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    return true;
 }
 
 void draw_box(Gpu& g, const GlDraw& d)
@@ -1358,7 +1364,8 @@ bool gl_import(Gpu& g, Buf& b, const gp::Import& m, int fd)
         g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        drain(g.gl);
+        if (GLenum e = drain(g.gl))
+            say("import %u: gl 0x%x was pending before its texture", m.id, e);
         GLenum f = cpu ? kBgra : GL_RGBA;
         g.gl.TexImage2D(GL_TEXTURE_2D, 0, (GLint)f, (GLsizei)m.w, (GLsizei)m.h, 0, f, GL_UNSIGNED_BYTE, b.img);
         bool ok = g.gl.GetError() == 0;
@@ -1394,7 +1401,8 @@ bool gl_import(Gpu& g, Buf& b, const gp::Import& m, int fd)
         g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         g.gl.TexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        drain(g.gl);
+        if (GLenum e = drain(g.gl))
+            say("import %u: gl 0x%x was pending before its image", m.id, e);
         g.gl.EGLImageTargetTexture2DOES(GL_TEXTURE_2D, b.img);
         ok = g.gl.GetError() == 0;
     }
@@ -1422,19 +1430,19 @@ void on_import(Gpu& g, const gp::Import& m, int fd)
     b.h = m.h;
     b.fourcc = m.fourcc;
     bool ok = gl_import(g, b, m, fd);
-    if (!ok) {
+    if (!ok)
         say("import %u %ux%u pitch %u fourcc 0x%x failed egl 0x%x", m.id, m.w, m.h, m.pitch, m.fourcc,
             g.egl.GetError());
-        gl_drop(g, b);
-    } else {
-        if (fd::board::kGlOwnCopy && !kUp && b.role == gp::Role::Layer) {
-            b.owned = true;
-            own_copy(g, b);
-            if (g.own_log && g.own_imports < kFrameLines && ++g.own_imports)
-                say("own copy id %u %ux%u texture %u fbo %u", m.id, b.w, b.h, b.own, b.own_fbo);
-        }
-        g.bufs[m.id] = b;
+    if (ok && fd::board::kGlOwnCopy && !kUp && b.role == gp::Role::Layer) {
+        b.owned = true;
+        ok = own_copy(g, b);
+        if (ok && g.own_log && g.own_imports < kFrameLines && ++g.own_imports)
+            say("own copy id %u %ux%u texture %u fbo %u", m.id, b.w, b.h, b.own, b.own_fbo);
     }
+    if (ok)
+        g.bufs[m.id] = b;
+    else
+        gl_drop(g, b);
     gp::Ack a;
     a.type = gp::kImported;
     a.id = m.id;

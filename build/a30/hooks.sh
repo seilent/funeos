@@ -522,7 +522,7 @@ hook_pack() {
 }
 
 hook_verify_extra() {
-    local g v l lb p s m n f h lw lg wid bad ct cz cs ch wr j wm wj= cm=
+    local g v l lb p s m n f h lw lg wid bad ct cz cs ch wr j wm wj= cm= rc jl
     [[ $(cat "$t/rn/etc/funeos/board") == "$b" && $(cat "$t/rn/etc/funeos/trust") == "$(trust_class "$o")" &&
         $(cat "$t/rn/etc/funeos/testkey") == "$(testkey_mark "$o")" ]] ||
         die "etc/funeos board, trust and testkey are not $b and the player build's class and marker"
@@ -533,7 +533,9 @@ hook_verify_extra() {
     else
         [[ ! -e $t/rn/etc/funeos/devroot && ! -L $t/rn/etc/funeos/devroot ]] ||
             die "etc/funeos/devroot in a build with no dev root"
-        p=$(grep -rlF -- funeos-devroot-image "$t/rn" || true)
+        rc=0
+        p=$(grep -rlF -D skip -- funeos-devroot-image "$t/rn") || rc=$?
+        ((rc <= 1)) || die "the dev root mark scan of $t/rn failed, grep rc $rc${p:+, and ${p%%$'\n'*} holds the mark}"
         [[ -z $p ]] || die "${p%%$'\n'*} holds the dev root mark in a build with no dev root"
     fi
     f=$t/rn/usr/libexec/funeos-writer/recovery.img
@@ -591,7 +593,12 @@ hook_verify_extra() {
             j=${wr//./\\.}
             wm="drwxr-xr-x 0/0 \.$j|-rwxr-xr-x 0/0 \.$j/funeos-web|drwxr-xr-x 0/0 \.$j/(web|fonts)(/[^/]+)*"
             wm+="|-rw-r--r-- 0/0 \.$j/(web|fonts)/[^/]+(/[^/]+)*"
-            bad=$(grep -E -- " \.$j(/|$)" "$t/list" | grep -vxE -- "$wm" || true)
+            rc=0
+            jl=$(grep -E -- " \.$j(/|$)" "$t/list") || rc=$?
+            ((rc == 0)) || die "the $wr jail rows of $t/list were not read, grep rc $rc"
+            rc=0
+            bad=$(grep -vxE -- "$wm" <<< "$jl") || rc=$?
+            ((rc <= 1)) || die "the $wr jail scan of $t/list failed, grep rc $rc"
             [[ -z $bad ]] || die "$wr holds ${bad%%$'\n'*}, beyond the helper, web/ and fonts/ at 0:0 755 and 644"
             [[ -f $t/rn$wr/web/manifest && ! -L $t/rn$wr/web/manifest ]] || die "no web/manifest under $wr in the image"
             wj=", its jail $wr checked whole"
@@ -652,7 +659,9 @@ hook_verify_extra() {
         [[ -z $p ]] || die "${p%%$'\n'*} is in the image"
     done
     for f in "${guarded[@]}"; do
-        p=$(grep -rlIF -- "$f" "$t/rn" || true)
+        rc=0
+        p=$(grep -rlIF -D skip -- "$f" "$t/rn") || rc=$?
+        ((rc <= 1)) || die "the scan of $t/rn for $f failed, grep rc $rc${p:+, and ${p%%$'\n'*} names it}"
         [[ -z $p ]] || die "${p%%$'\n'*} names $f"
     done
     bad=$(python3 - "$t/rn" "$("$repo/build/lib/trait.sh" "$b" kGlLibDir)" <<'EOF'
@@ -668,6 +677,8 @@ def inside(p):
 
 def read(p):
     r = subprocess.run(["readelf", "-W", "-d", "-l", "-V", p], capture_output=True, text=True)
+    if r.returncode:
+        sys.exit(f"readelf {p}: rc {r.returncode}: {r.stderr.strip()}")
     need, run, interp, defs, wants, part, cur = [], [], None, set(), [], None, None
     for line in r.stdout.splitlines():
         m = re.search(r"\(NEEDED\).*\[(.*)\]", line)

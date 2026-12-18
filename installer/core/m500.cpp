@@ -740,7 +740,13 @@ Flow::Step Flow::m5_enter(Adb& a)
 Flow::Step Flow::m5_fastboot(const Seen& s)
 {
     Fastboot fb(usb_, io_.clock, io_.log);
-    UsbError e = fb.open(s.dev, false, serial_, kFbM500);
+    uint64_t need = 0;
+    for (const StockRow& r : kStock)
+        need = std::max({need, r.boot_len, r.init_len});
+    for (const char* n : kEntries)
+        if (const UptEntry* x = m5_.rel.entry(n))
+            need = std::max<uint64_t>(need, x->size);
+    UsbError e = fb.open(s.dev, false, serial_, kFbM500, need);
     if (e != UsbError::Ok)
         return open_failed(e, s.dev, fb.open_step());
     opened();

@@ -2874,8 +2874,6 @@ bool SdMachine::formattable() const
 
 bool SdMachine::format_too_large() const
 {
-    if (!board::kMkfsAlign)
-        return false;
     uint64_t size = 0;
     std::string start;
     return read_node(p_.block, disk(), vol_node(), &size, &start) && !format_spc(size);
@@ -2965,28 +2963,28 @@ int SdMachine::format_tail()
         return EDQUOT;
     }
     std::vector<std::string> argv = {kMkfs, "-F", "32", "-n", board::kMkfsLabel, part};
-    if (board::kMkfsAlign || ex) {
-        uint64_t size = 0;
-        std::string start;
-        bool gone = !read_node(p_.block, d, n, &size, &start);
-        unsigned spc = gone || ex ? 0 : format_spc(size);
-        if (gone || (!ex && !spc)) {
-            fprintf(stderr, "funeos: sd format: %s %s, not formatted\n", part.c_str(),
-                    gone ? "gone" : "over the cluster cap");
-            ops_.drop(claim);
-            format_over(false);
-            hooks_.note(SdNote::FormatFailed);
-            begin_mount(Adopt::None, RunTrigger::FormatEnd);
-            return EIO;
-        }
-        uint64_t au = strtoull(read_small(p_.block + "/" + d + "/device/preferred_erase_size").c_str(), nullptr, 10);
-        uint64_t bound = au ? std::min<uint64_t>(au & -au, 64u << 20) : 4u << 20;
-        if (ex)
-            argv = {kMkfsExfat, "-K", "-C", "-b", std::to_string(bound), "-L", board::kMkfsLabel, part};
-        else
-            argv = {kMkfs, "-F", "32", "-s", std::to_string(spc), "-h", start, "-B", std::to_string(bound), "-n",
-                    board::kMkfsLabel, part};
+    uint64_t size = 0;
+    std::string start;
+    bool gone = !read_node(p_.block, d, n, &size, &start);
+    unsigned spc = gone || ex ? 0 : format_spc(size);
+    if (gone || (!ex && !spc)) {
+        fprintf(stderr, "funeos: sd format: %s %s, not formatted\n", part.c_str(),
+                gone ? "gone" : "over the cluster cap");
+        ops_.drop(claim);
+        format_over(false);
+        hooks_.note(SdNote::FormatFailed);
+        begin_mount(Adopt::None, RunTrigger::FormatEnd);
+        return EIO;
     }
+    uint64_t au = strtoull(read_small(p_.block + "/" + d + "/device/preferred_erase_size").c_str(), nullptr, 10);
+    uint64_t bound = au ? std::min<uint64_t>(au & -au, 64u << 20) : 4u << 20;
+    if (ex)
+        argv = {kMkfsExfat, "-K", "-C", "-b", std::to_string(bound), "-L", board::kMkfsLabel, part};
+    else if (board::kMkfsAlign)
+        argv = {kMkfs, "-F", "32", "-s", std::to_string(spc), "-h", start, "-B", std::to_string(bound), "-n",
+                board::kMkfsLabel, part};
+    else
+        argv = {kMkfs, "-F", "32", "-s", std::to_string(spc), "-n", board::kMkfsLabel, part};
     uint64_t span = 0;
     std::string from;
     int we = fmt_write(cid, read_node(p_.block, d, n, &span, &from) ? from : "");

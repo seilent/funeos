@@ -97,9 +97,21 @@ nodes() {
     $B mknod $T c ${MM%:*} ${MM#*:}
   done
 }
+trusted() {
+  [ ! -L $1 ] && [ -O $1 ] || return 1
+  P=$($B ls -ldn $1) || return 1
+  case "$P" in
+    ?????w* | ????????w*) return 1 ;;
+  esac
+}
 usbdebug() {
-  [ -f $UD/funeos/settings.ini ] || return 1
-  V=$($B sed -n 's/^[[:space:]]*usbDebug[[:space:]]*=[[:space:]]*//p' $UD/funeos/settings.ini | $B tail -n 1 | $B tr -d '\r ')
+  F=$UD/funeos/settings.ini
+  [ -f $F ] || [ -L $F ] || return 1
+  if ! trusted $UD/funeos || ! trusted $F; then
+    log "settings.ini untrusted, usbDebug off"
+    return 1
+  fi
+  V=$($B sed -n 's/^[[:space:]]*usbDebug[[:space:]]*=[[:space:]]*//p' $F | $B tail -n 1 | $B tr -d '\r ')
   [ "$V" = on ]
 }
 down() {

@@ -1151,7 +1151,7 @@ void PrefStore::load()
     p_ = got ? parse_prefs(text_, &read_) : Prefs{};
     if (!read_.lyrics_form)
         p_.saver_lyrics_scene = false;
-    if (board::kAdbToggle && !settings_trusted(dir_))
+    if ((board::kAdbToggle || board::kAdbAtStart) && !settings_trusted(dir_))
         p_.usb_debug = usb_debug_default();
     dirty_ = false;
     rev_++;

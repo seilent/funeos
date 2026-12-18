@@ -109,15 +109,10 @@ struct PaneRows {
 };
 
 PaneRows g_pane_rows[2];
-int bands_of(int64_t ns)
-{
-    int64_t out = (int64_t)(tok::motion_pivotOut >> kFxBits) * 1000000;
-    return ns > 0 ? (int)std::max<int64_t>(1, (out + ns - 1) / ns) : 1;
-}
 
 uint32_t g_pane_ser = 0, g_pane_run = 0, g_planes_written = 0;
 bool g_pane_room = true;
-int g_pane_bands = bands_of(16666667);
+int64_t g_pane_period = 16666667;
 
 uint32_t next_pane_ser()
 {
@@ -559,7 +554,7 @@ void PivotMotion::set_views(Surface in, Surface out)
     out_ser_ = next_pane_ser();
 }
 
-void PivotMotion::set_period(int64_t ns) { g_pane_bands = bands_of(ns); }
+void PivotMotion::set_period(int64_t ns) { g_pane_period = ns; }
 
 void PivotMotion::planes_written() { g_planes_written++; }
 
@@ -575,8 +570,6 @@ bool PivotMotion::prepared(uint64_t stamp) const
 {
     return out_ready_ && out_stamp_ == stamp && out_planes_ == g_planes_written;
 }
-
-int PivotMotion::bands() { return g_pane_bands; }
 
 uint64_t stamp_text(uint64_t h, const std::string& s)
 {
@@ -666,7 +659,13 @@ Rect PivotMotion::in_band(Rect area, int64_t now, uint64_t stamp)
     }
     if (!split())
         return {};
-    int step = (area.y1 - area.y0 + g_pane_bands - 1) / g_pane_bands;
+    int64_t out = tok::motion_pivotOut >> kFxBits;
+    int64_t left_ns = (out - 1 - std::clamp<int64_t>(now - at_, 0, out)) * 1000000;
+    int64_t frames = 1;
+    if (g_pane_period > 0)
+        frames = std::max<int64_t>(1, (left_ns + g_pane_period - 1) / g_pane_period);
+    int64_t rows = std::max(0, area.y1 - y0);
+    int step = (int)((rows + frames - 1) / frames);
     return Rect{area.x0, y0, area.x1, std::min(area.y1, y0 + step)};
 }
 

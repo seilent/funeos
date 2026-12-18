@@ -195,7 +195,6 @@ public:
     const Surface& out() const { return out_; }
     const Surface& shown(int64_t now) const { return entering(now) ? in_ : out_; }
     static void set_period(int64_t ns);
-    static int bands();
     uint32_t run() const { return run_; }
     uint32_t in_ser() const { return in_ser_; }
     Rect last_band() const { return last_band_; }

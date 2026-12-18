@@ -68,7 +68,7 @@ std::string fat_fs(const uint8_t* s)
     fat_ident(s, &v);
     if (v.fs.empty() || v.fs == "exfat")
         return v.fs;
-    return bpb_mounts(s) && (v.fs != "fat32" || !(le16(s + 17) % (le16(s + 11) / 32))) ? v.fs : "";
+    return bpb_mounts(s) && !(le16(s + 17) % (le16(s + 11) / 32)) ? v.fs : "";
 }
 
 }

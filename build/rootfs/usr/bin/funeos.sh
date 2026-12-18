@@ -1943,6 +1943,8 @@ dead_logs() {
         w="the card is $ty, not vfat or exfat"
     elif [ ! -s "$mk" ]; then
         w="no log mask"
+    elif [ $hung != 0 ]; then
+        w="a bounded call left running"
     fi
     if [ -z "$w" ]; then
         bounded mkdir -p "$o" || w="no funeos-logs dir"

@@ -35768,6 +35768,193 @@ constexpr int kTwinRetries = 3;
 
 int64_t App::band_spare() const { return std::max<int64_t>(period_ns_ - frame_ns_, period_ns_ / 4) / 2; }
 
+App::PrepStamp App::twin_key(PageId id)
+{
+    PrepStamp s = prep_stamp(id);
+    s.gen = chrome_gen_;
+    if (hub_page(id)) {
+        Scope scope(page_fit(id), "twin_key");
+        prof::Scope pt(prof::TwinThumbs);
+        s.warm.art = hub_at(id).thumb_stamp();
+    }
+    return s;
+}
+
+int App::page_focus(PageId id)
+{
+    if (id == PageId::Settings)
+        return settings_.focus_row() * kFocusCols;
+    ListView* v = list_view(id);
+    return v ? v->focus_row() * kFocusCols + v->focus_col() : -1;
+}
+
+namespace {
+
+int damage_put(Rect* parts, int n, Rect p)
+{
+    p = p.intersect(kScreen);
+    if (p.empty())
+        return n;
+    for (int i = 0; i < n; i++)
+        if (same_rect(parts[i].unite(p), parts[i]))
+            return n;
+    if (n < DamageLog::kParts)
+        parts[n++] = p;
+    else
+        parts[n - 1] = parts[n - 1].unite(p);
+    return n;
+}
+
+}
+
+Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, Rect site, Rect* parts, int& n)
+{
+    n = 1;
+    parts[0] = kScreen;
+    Rect bands = std::exchange(page_twin_owe_, Rect{});
+    uint32_t moves = std::exchange(page_twin_moves_, 0);
+    if (gen < 8 || stack_.empty() || top() == PageId::Np) {
+        warm_focus_ = -2;
+        return kScreen;
+    }
+    PageId id = top();
+    int focus = page_focus(id), thumb = thumb_key(id), was = warm_focus_;
+    PrepStamp key = twin_key(id), a = key, b = warm_key_;
+    a.gen -= leave_gen_;
+    b.gen -= warm_leave_;
+    a.scroll = b.scroll;
+    bool same = gen == page_gen_ && warm_page_ == id && warm_full_ == full_gen_ && a == b && was != -2;
+    bool scrolled = key.scroll != warm_key_.scroll, twin = leave_gen_ != warm_leave_,
+         told = twin && leave_gen_ - warm_leave_ == moves, thumbed = thumb != warm_thumb_;
+    warm_page_ = id;
+    warm_focus_ = focus;
+    warm_thumb_ = thumb;
+    warm_leave_ = leave_gen_;
+    warm_full_ = full_gen_;
+    warm_key_ = key;
+    Rect was_timed[DamageLog::kParts];
+    int was_n = timed_n_;
+    std::copy(timed_rows_, timed_rows_ + was_n, was_timed);
+    timed_n_ = page_timed(id, timed_rows_);
+    bool shown = !hide_focus && !covered;
+    if (!same || (scrolled && site.empty()) || (twin && !told))
+        return kScreen;
+    Rect r;
+    n = 0;
+    auto put = [&](Rect p) {
+        r = r.unite(p.intersect(kScreen));
+        n = damage_put(parts, n, p);
+    };
+    put(site);
+    if (twin)
+        put(bands);
+    if (focus != was) {
+        put(page_focus_band(id, was));
+        put(page_focus_band(id, focus));
+    }
+    if (thumbed)
+        put(page_thumb_rect(id));
+    if (hide_focus != page_hide_ || covered != page_covered_)
+        put(page_focus_band(id, focus));
+    if (chrome != page_chrome_ && bar_here())
+        put(NavBar::band());
+    for (int i = 0; i < was_n; i++)
+        put(was_timed[i]);
+    for (int i = 0; i < timed_n_; i++)
+        put(timed_rows_[i]);
+    if (shown != (!page_hide_ && !page_covered_)) {
+        Rect accents[DamageLog::kParts];
+        int k = page_accents(id, accents);
+        for (int i = 0; i < k; i++)
+            put(accents[i]);
+    }
+    return r;
+}
+
+Rect App::page_focus_band(PageId id, int focus)
+{
+    if (focus < 0)
+        return kScreen;
+    Rect r = press_rows(id, focus / kFocusCols);
+    if (!r.empty())
+        return r;
+    ListView* v = id == PageId::Settings ? nullptr : list_view(id);
+    r = v ? rest_focus_box(id, *v, focus / kFocusCols, focus % kFocusCols) : Rect{};
+    if (r.empty())
+        return kScreen;
+    Scope scope(page_fit(id), "move");
+    return r.grow(px(tok::pressGlowDilate) + px(tok::pressGlow) + 2).intersect(kScreen);
+}
+
+Rect App::page_thumb_rect(PageId id)
+{
+    Rect r;
+    with_pivot_page(id, [&](auto& pg) { r = pg.draw_mark().thumb.r; });
+    return r.empty() ? kScreen : r;
+}
+
+int App::page_timed(PageId id, Rect* out)
+{
+    Scope scope(page_fit(id), "move");
+    int n = 0;
+    if (id == PageId::Settings) {
+        bool fading = settings_.focus_fading(now_);
+        PressGlow& a = settings_.glow_at(0);
+        PressGlow& b = settings_.glow_at(1);
+        for (int r : {fading ? settings_.prev_row() : -1, fading ? settings_.focus_row() : -1,
+                      a.live(now_) ? a.key() : -1, b.live(now_) ? b.key() : -1, settings_.lit_row(now_)})
+            n = damage_put(out, n, press_rows(id, r));
+    } else if (ListView* v = list_view(id)) {
+        HeldRows rows;
+        v->timed_rows(rows, now_);
+        for (const Rect& r : rows)
+            n = damage_put(out, n, r);
+    }
+    if (const Chrome* c = header_chrome(id); c && c->moving(now_))
+        n = damage_put(out, n, c->label_band());
+    with_pivot_page(id, [&](auto& pg) {
+        if (pg.pivot_motion().active(now_))
+            n = damage_put(out, n, pg.pane_area());
+    });
+    return n;
+}
+
+int App::page_accents(PageId id, Rect* out)
+{
+    bool reads = hub_page(id) || id == PageId::Artist || id == PageId::Album || id == PageId::Queue ||
+                 id == PageId::Playlists || id == PageId::History || id == PageId::List;
+    ListView* v = reads ? list_view(id) : nullptr;
+    if (!v)
+        return 0;
+    Scope scope(page_fit(id), "move");
+    HeldRows rows;
+    v->accent_rows(rows);
+    int n = 0;
+    for (const Rect& r : rows)
+        n = damage_put(out, n, r);
+    return n;
+}
+
+Rect App::press_rows(PageId id, int row)
+{
+    if (row < 0)
+        return {};
+    Scope scope(page_fit(id), "move");
+    int reach = px(tok::pressGlowDilate) + px(tok::pressGlow) + 2;
+    if (id == PageId::Settings) {
+        if (row >= settings_.row_count())
+            return {};
+        int y1 = px64((pos64)settings_.row_top(row) + settings_.row_height(row)) + settings_.view_px();
+        return Rect{0, settings_.row_px(row) - reach, kPortraitW, y1 + reach}.intersect(kScreen);
+    }
+    ListView* v = list_view(id);
+    if (!v || !v->cell_x.empty() || v->pitch() <= 0)
+        return {};
+    if (v->art_rows)
+        reach = std::max(reach, tile_glow_reach() + 2);
+    return Rect{0, v->row_px(row) - reach, kPortraitW, v->row_px(row + 1) + reach}.intersect(kScreen);
+}
+
 #ifdef FD_GL
 namespace {
 
@@ -36355,21 +36542,7 @@ bool App::gpu_put_rects(int role, GpuLayer& l, std::vector<Rect>& owed, int64_t&
     budget -= std::max<int64_t>(up, 1);
     return owed.empty();
 }
-#endif
 
-App::PrepStamp App::twin_key(PageId id)
-{
-    PrepStamp s = prep_stamp(id);
-    s.gen = chrome_gen_;
-    if (hub_page(id)) {
-        Scope scope(page_fit(id), "twin_key");
-        prof::Scope pt(prof::TwinThumbs);
-        s.warm.art = hub_at(id).thumb_stamp();
-    }
-    return s;
-}
-
-#ifdef FD_GL
 void App::twin_before(PageId id, Rect band, bool whole)
 {
     band = band.intersect(kScreen);
@@ -36460,179 +36633,7 @@ bool App::twin_current(PageId id, bool press)
         return false;
     return press || page_focus(id) == twin_focus_;
 }
-#endif
 
-int App::page_focus(PageId id)
-{
-    if (id == PageId::Settings)
-        return settings_.focus_row() * kFocusCols;
-    ListView* v = list_view(id);
-    return v ? v->focus_row() * kFocusCols + v->focus_col() : -1;
-}
-
-namespace {
-
-int damage_put(Rect* parts, int n, Rect p)
-{
-    p = p.intersect(kScreen);
-    if (p.empty())
-        return n;
-    for (int i = 0; i < n; i++)
-        if (same_rect(parts[i].unite(p), parts[i]))
-            return n;
-    if (n < DamageLog::kParts)
-        parts[n++] = p;
-    else
-        parts[n - 1] = parts[n - 1].unite(p);
-    return n;
-}
-
-}
-
-Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, Rect site, Rect* parts, int& n)
-{
-    n = 1;
-    parts[0] = kScreen;
-#ifdef FD_GL
-    Rect bands = std::exchange(page_twin_owe_, Rect{});
-    uint32_t moves = std::exchange(page_twin_moves_, 0);
-#endif
-    if (gen < 8 || stack_.empty() || top() == PageId::Np) {
-        warm_focus_ = -2;
-        return kScreen;
-    }
-    PageId id = top();
-    int focus = page_focus(id), thumb = thumb_key(id), was = warm_focus_;
-    PrepStamp key = twin_key(id), a = key, b = warm_key_;
-#ifdef FD_GL
-    a.gen -= leave_gen_;
-    b.gen -= warm_leave_;
-#endif
-    a.scroll = b.scroll;
-    bool same = gen == page_gen_ && warm_page_ == id && warm_full_ == full_gen_ && a == b && was != -2;
-    bool scrolled = key.scroll != warm_key_.scroll,
-#ifdef FD_GL
-         twin = leave_gen_ != warm_leave_, told = twin && leave_gen_ - warm_leave_ == moves,
-#endif
-         thumbed = thumb != warm_thumb_;
-    warm_page_ = id;
-    warm_focus_ = focus;
-    warm_thumb_ = thumb;
-#ifdef FD_GL
-    warm_leave_ = leave_gen_;
-#endif
-    warm_full_ = full_gen_;
-    warm_key_ = key;
-    Rect was_timed[DamageLog::kParts];
-    int was_n = timed_n_;
-    std::copy(timed_rows_, timed_rows_ + was_n, was_timed);
-    timed_n_ = page_timed(id, timed_rows_);
-    bool shown = !hide_focus && !covered;
-    if (!same || (scrolled && site.empty())
-#ifdef FD_GL
-        || (twin && !told)
-#endif
-    )
-        return kScreen;
-    Rect r;
-    n = 0;
-    auto put = [&](Rect p) {
-        r = r.unite(p.intersect(kScreen));
-        n = damage_put(parts, n, p);
-    };
-    put(site);
-#ifdef FD_GL
-    if (twin)
-        put(bands);
-#endif
-    if (focus != was) {
-        put(page_focus_band(id, was));
-        put(page_focus_band(id, focus));
-    }
-    if (thumbed)
-        put(page_thumb_rect(id));
-    if (hide_focus != page_hide_ || covered != page_covered_)
-        put(page_focus_band(id, focus));
-    if (chrome != page_chrome_ && bar_here())
-        put(NavBar::band());
-    for (int i = 0; i < was_n; i++)
-        put(was_timed[i]);
-    for (int i = 0; i < timed_n_; i++)
-        put(timed_rows_[i]);
-    if (shown != (!page_hide_ && !page_covered_)) {
-        Rect accents[DamageLog::kParts];
-        int k = page_accents(id, accents);
-        for (int i = 0; i < k; i++)
-            put(accents[i]);
-    }
-    return r;
-}
-
-Rect App::page_focus_band(PageId id, int focus)
-{
-    if (focus < 0)
-        return kScreen;
-    Rect r = press_rows(id, focus / kFocusCols);
-    if (!r.empty())
-        return r;
-    ListView* v = id == PageId::Settings ? nullptr : list_view(id);
-    r = v ? rest_focus_box(id, *v, focus / kFocusCols, focus % kFocusCols) : Rect{};
-    if (r.empty())
-        return kScreen;
-    Scope scope(page_fit(id), "move");
-    return r.grow(px(tok::pressGlowDilate) + px(tok::pressGlow) + 2).intersect(kScreen);
-}
-
-Rect App::page_thumb_rect(PageId id)
-{
-    Rect r;
-    with_pivot_page(id, [&](auto& pg) { r = pg.draw_mark().thumb.r; });
-    return r.empty() ? kScreen : r;
-}
-
-int App::page_timed(PageId id, Rect* out)
-{
-    Scope scope(page_fit(id), "move");
-    int n = 0;
-    if (id == PageId::Settings) {
-        bool fading = settings_.focus_fading(now_);
-        PressGlow& a = settings_.glow_at(0);
-        PressGlow& b = settings_.glow_at(1);
-        for (int r : {fading ? settings_.prev_row() : -1, fading ? settings_.focus_row() : -1,
-                      a.live(now_) ? a.key() : -1, b.live(now_) ? b.key() : -1, settings_.lit_row(now_)})
-            n = damage_put(out, n, press_rows(id, r));
-    } else if (ListView* v = list_view(id)) {
-        HeldRows rows;
-        v->timed_rows(rows, now_);
-        for (const Rect& r : rows)
-            n = damage_put(out, n, r);
-    }
-    if (const Chrome* c = header_chrome(id); c && c->moving(now_))
-        n = damage_put(out, n, c->label_band());
-    with_pivot_page(id, [&](auto& pg) {
-        if (pg.pivot_motion().active(now_))
-            n = damage_put(out, n, pg.pane_area());
-    });
-    return n;
-}
-
-int App::page_accents(PageId id, Rect* out)
-{
-    bool reads = hub_page(id) || id == PageId::Artist || id == PageId::Album || id == PageId::Queue ||
-                 id == PageId::Playlists || id == PageId::History || id == PageId::List;
-    ListView* v = reads ? list_view(id) : nullptr;
-    if (!v)
-        return 0;
-    Scope scope(page_fit(id), "move");
-    HeldRows rows;
-    v->accent_rows(rows);
-    int n = 0;
-    for (const Rect& r : rows)
-        n = damage_put(out, n, r);
-    return n;
-}
-
-#ifdef FD_GL
 bool App::twin_ready() const
 {
     return gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_ && !off_ && phase_ == Phase::Page && !stack_.empty() &&
@@ -36845,29 +36846,7 @@ void App::twin_step(Presenter& p)
         gpu_rest_words(p, budget);
     twin_rest_done_ = done;
 }
-#endif
 
-Rect App::press_rows(PageId id, int row)
-{
-    if (row < 0)
-        return {};
-    Scope scope(page_fit(id), "move");
-    int reach = px(tok::pressGlowDilate) + px(tok::pressGlow) + 2;
-    if (id == PageId::Settings) {
-        if (row >= settings_.row_count())
-            return {};
-        int y1 = px64((pos64)settings_.row_top(row) + settings_.row_height(row)) + settings_.view_px();
-        return Rect{0, settings_.row_px(row) - reach, kPortraitW, y1 + reach}.intersect(kScreen);
-    }
-    ListView* v = list_view(id);
-    if (!v || !v->cell_x.empty() || v->pitch() <= 0)
-        return {};
-    if (v->art_rows)
-        reach = std::max(reach, tile_glow_reach() + 2);
-    return Rect{0, v->row_px(row) - reach, kPortraitW, v->row_px(row + 1) + reach}.intersect(kScreen);
-}
-
-#ifdef FD_GL
 void App::twin_press(PageId id, int row)
 {
     twin_bands_.clear();

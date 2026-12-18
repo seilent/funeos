@@ -291,7 +291,7 @@ trait kMkfsExcl 0
 trait kMkfsAlign 1
 trait kFatClusterCap 33554432
 trait kFormatK 0
-trait kMkfsExfat ""
+trait kMkfsExfat "/usr/sbin/mkfs.exfat"
 trait kUpdateKind None
 trait kUpdateFile ""
 trait kSignFile "dx160.upt"

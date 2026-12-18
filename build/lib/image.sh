@@ -1031,6 +1031,11 @@ stage_inputs() {
     bb=$(BOARD=${rdir##*/} FUNEOS_WORK=$repo/work "$repo/build/pkg/busybox.sh" "$arch")
     bb=${bb%/bin}
     e2fs=$("$repo/build/pkg/e2fsprogs.sh" "$arch")
+    mkexf=$("$repo/build/lib/trait.sh" "$b" kMkfsExfat) || die "no kMkfsExfat in the $b board facts"
+    exf=
+    if [[ -n $mkexf ]]; then
+        exf=$(FUNEOS_PKG_ARCH=$arch "$repo/build/pkg/exfatprogs.sh" | tail -n 1) || die "build/pkg/exfatprogs.sh failed"
+    fi
     if [[ $arch == a32 ]]; then
         glibc=$(FUNEOS_PKG_ARCH=$arch "$repo/build/pkg/glibc.sh") || die "build/pkg/glibc.sh failed"
     fi
@@ -1202,6 +1207,9 @@ stage_rootfs() {
     add 755 "$e2fs/e2fsck" sbin/e2fsck e2fsprogs
     add 755 "$e2fs/mke2fs" sbin/mke2fs e2fsprogs
     add 644 "$e2fs/NOTICE" usr/share/doc/funeos/licenses/e2fsprogs.txt e2fsprogs
+    if [[ -n $exf ]]; then
+        add 755 "$exf/mkfs.exfat" "${mkexf#/}" exfatprogs
+    fi
     if [[ $arch == a32 ]]; then
         add 755 "$e2fs/tune2fs" sbin/tune2fs e2fsprogs
         while IFS= read -r p; do
@@ -1296,6 +1304,9 @@ stage_rootfs() {
     fi
     if [[ $arch == a32 ]]; then
         lics+=("$glibc/licenses")
+    fi
+    if [[ -n $exf ]]; then
+        lics+=("$exf/licenses")
     fi
     for d in "${lics[@]}"; do
         compgen -G "$d/*.txt" > /dev/null || die "no license texts in $d"
@@ -1584,6 +1595,12 @@ EOF
     [[ $(cat "$t/rn/etc/funeos/vfat.opts") == "$("$repo/build/lib/vfatopts.sh" "$b")" &&
         $(cat "$t/rn/etc/funeos/card.opts") == "$("$repo/build/lib/vfatopts.sh" "$b" group)" ]] ||
         die "vfat.opts or card.opts differs from player/board/$b.h"
+    if [[ -n $mkexf ]]; then
+        cmp -s "$t/rn$mkexf" "$exf/mkfs.exfat" || die "${mkexf#/} is not the build/pkg/exfatprogs.sh one"
+        echo "fw-$b: ${mkexf#/} exfatprogs $(md5sum < "$t/rn$mkexf" | cut -c1-32)"
+    else
+        [[ ! -e $t/rn/usr/sbin/mkfs.exfat ]] || die "usr/sbin/mkfs.exfat in system.img, kMkfsExfat is empty"
+    fi
     echo "fw-$b: passwords locked, no mtd0 write helper or its marker, board $b, init scripts end in exit 0, init and" \
         "sourced scripts parse with sh -n, card options as the board"
     if package bt; then

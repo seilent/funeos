@@ -1396,6 +1396,9 @@ bool GlBackend::set_owed(const WarmSet& w, bool landing) const
         if ((kind != GpuKind::Painted && kind != GpuKind::Scratch && kind != GpuKind::Band) ||
             !w.src->extent(w.ids[i], e) || e.r.empty())
             continue;
+        if (k >= kGpuIdKey0 && !gpu_key_def(k).piece &&
+            (shape(k).w < e.r.x1 - e.r.x0 + 2 || shape(k).h < e.r.y1 - e.r.y0 + 2))
+            return true;
         if (!layer_waits(w.ids[i], k, e.version, landing) && !layer_whole(w.ids[i], e.version))
             return true;
     }

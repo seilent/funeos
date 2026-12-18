@@ -738,13 +738,16 @@ Flow::Step Flow::m5_fastboot(const Seen& s)
         return fail(fill(kM500NotLoader, {"'" + journal_shown(c.text) + "'"}));
     }
     std::string was = j_.get("fb_slot");
-    if (kind_ != "m500-restore" && !was.empty() && was != slot_letter(slot)) {
-        fb.close();
-        return told(Outcome::Stopped, "slot", fill(kM500SlotMoved, {upper_first(io_.ui.restore_hiby(false))}),
-                    state_name());
-    }
+    bool moved = kind_ != "m500-restore" && !was.empty() && was != slot_letter(slot), wrote_was = false;
+    for (size_t i = 0; moved && i < std::size(kParts); i++)
+        wrote_was = wrote_was || !flow_write(j_, slot_part(kParts[i], slot_index(was))).empty();
+    if (moved)
+        io_.log.line("m500 fb_slot " + was + ", the bootloader slot is " + slot_letter(slot) +
+                     (wrote_was ? ", funeOS was written to " + was : ", nothing was written to " + was));
+    if (wrote_was)
+        note(kM500SlotMoved);
     int android = slot_index(m5_.slot);
-    if (was.empty() && android >= 0 && android != slot) {
+    if ((was.empty() || (moved && !wrote_was)) && android >= 0 && android != slot) {
         fb.close();
         io_.log.line("m500 Android slot " + slot_letter(android) + ", bootloader slot " + slot_letter(slot));
         return m5_stop("slot", kM500Slot);

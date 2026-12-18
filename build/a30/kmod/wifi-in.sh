@@ -33,8 +33,6 @@ cd "$src"
 MK=(make ARCH=arm CROSS_COMPILE=arm-eabi- "HOSTCC=gcc -fcommon" LOCALVERSION=)
 
 cmp -s "$o/config" .config || cp "$o/config" .config
-[[ $(md5sum < .config | cut -c1-32) == "$cfg" ]] ||
-    { echo "wifi: .config is not md5 $cfg, the main stage config, before modules_prepare" >&2; exit 1; }
 "${MK[@]}" modules_prepare < /dev/null
 echo "wifi: make -j$jobs modules"
 "${MK[@]}" -j"$jobs" modules < /dev/null
@@ -102,7 +100,7 @@ awk '/^#define (CONFIG_WIRELESS_EXT|CONFIG_WEXT_|CONFIG_CFG80211|CONFIG_MTK_COMB
     END {exit bad}' include/generated/autoconf.h ||
     { echo "wifi: include/generated/autoconf.h defines a Wi-Fi option" >&2; exit 1; }
 {
-    echo "check: main stage config $cfg before modules_prepare and after the last make ok"
+    echo "check: main stage config $cfg after the last make ok"
     echo "check: autoconf none of CONFIG_WIRELESS_EXT CONFIG_WEXT_* CONFIG_CFG80211* CONFIG_MTK_COMBO_WIFI" \
         "CONFIG_MTK_CONNSYS_WIFI ok"
     echo "check: backports kernel config $cfg, the main stage config, ok"

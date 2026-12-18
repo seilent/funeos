@@ -6222,18 +6222,23 @@ void ArtService::push_job(PushJob& j)
             failed_code_ = d.code;
         }
         break;
-    case PushJob::End:
+    case PushJob::End: {
         if (j.push != active_push_ || !active_push_) {
             d.code = j.push && j.push == failed_push_ ? failed_code_ : PushCode::Refused;
             break;
         }
         active_push_ = 0;
+        uint64_t key = artist_key(push_name_);
+        ArtistEntry was = store_.drawn(key);
         d.code = store_.end(j.crc, made_now());
         publish_read();
-        keys = d.code == PushCode::Ok || d.code == PushCode::NoSpace || d.code == PushCode::WriteError;
+        ArtistEntry now = store_.drawn(key);
+        bool moved = now.crc != was.crc || now.full != was.full || now.fx != was.fx || now.fy != was.fy;
+        keys = d.code == PushCode::Ok || ((d.code == PushCode::NoSpace || d.code == PushCode::WriteError) && moved);
         if (keys)
-            log_photo(artist_key(push_name_), push_prov_);
+            log_photo(key, push_prov_);
         break;
+    }
     case PushJob::List:
         d.code = walk_gate();
         if (d.code != PushCode::Ok)

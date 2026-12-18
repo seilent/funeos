@@ -746,10 +746,17 @@ Flow::Step Flow::m5_fastboot(const Seen& s)
     if (moved)
         io_.log.line("m500 fb_slot " + was + ", the bootloader slot is " + slot_letter(slot) +
                      (wrote_was ? ", funeOS was written to " + was : ", nothing was written to " + was));
-    if (wrote_was)
-        note(kM500SlotMoved);
+    if (wrote_was) {
+        for (const char* v : {"slot-retry-count:", "slot-unbootable:", "slot-successful:"}) {
+            FbReply g = fb.getvar(v + was);
+            io_.log.line(std::string("m500 getvar ") + v + was + " " +
+                         (g.ok() ? "'" + journal_shown(g.text) + "'" : "failed"));
+        }
+        fb.close();
+        return m5_stop("slot_moved", fill(kM500SlotMoved, {io_.ui.restore_hiby(false)}));
+    }
     int android = slot_index(m5_.slot);
-    if ((was.empty() || (moved && !wrote_was)) && android >= 0 && android != slot) {
+    if ((was.empty() || moved) && android >= 0 && android != slot) {
         fb.close();
         io_.log.line("m500 Android slot " + slot_letter(android) + ", bootloader slot " + slot_letter(slot));
         return m5_stop("slot", kM500Slot);

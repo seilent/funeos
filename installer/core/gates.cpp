@@ -598,8 +598,8 @@ const char* const kM500FwBack = "You can put back only {1}, from its files: {0}.
 const char* const kM500FwUnknown = "This player's HiBy firmware {0} is not a known version (known: {1}).";
 const char* const kM500FwNone = "This player's HiBy firmware version is not on record (known: {0}). Keep the report.";
 const char* const kM500Slot = "The player is not ready for funeOS. Restart the player, then run the installer again.";
-const char* const kM500SlotMoved = "The player switched to the other of its two systems. funeOS was partly "
-                                   "written to the one it used before, and the install goes on with this one.";
+const char* const kM500SlotMoved = "The player switched to the other of its two systems after funeOS was written to "
+                                   "the first one. The install stopped. To put HiBy's firmware back, {0}.";
 const char* const kM500TooBig = "This release does not fit the player. Keep the report.";
 const char* const kM500Writing = "Writing funeOS to the player: step {0} of {1}. Keep the cable in.";
 const char* const kM500Erasing = "Erasing the player's internal storage. Keep the cable in.";

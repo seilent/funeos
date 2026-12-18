@@ -21,11 +21,6 @@ bool fresh(std::vector<std::string>& in, const std::string& v)
     return true;
 }
 
-bool renamed(const std::string& from, const std::string& to, bool ok)
-{
-    return ok || (path_missing(from) && !path_missing(to));
-}
-
 std::string name_of(const std::string& path) { return path.substr(path.find_last_of("\\/") + 1); }
 
 bool unfinished(const std::string& path) { return file_exists(path + ".part") || file_exists(path + ".redo"); }
@@ -113,28 +108,10 @@ void Log::tidy(const std::string& dir)
         if (tag.empty())
             continue;
         bool none = tag == "none", old = none || (tag != kNoUnitTag && tag.rfind("player-", 0) != 0);
-        if (old) {
-            std::string base = n.substr(0, 11) + log_tag(none ? "" : tag, units), from = path_join(dir, n);
-            bool moved = false;
-            for (int i = 1; !moved && i <= kSeqMax; i++) {
-                at = base + (i == 1 ? "" : "." + std::to_string(i)) + ".log";
-                std::string to = path_join(dir, at);
-                moved = renamed(from, to, rename_new(from, to));
-                if (!moved && same_inode(from, to)) {
-                    moved = remove_file(from);
-                    if (moved)
-                        line("log " + n + " was a second name of " + at + ", so that name was dropped");
-                    break;
-                }
-                if (!moved && path_missing(to))
-                    break;
-            }
-            if (!moved) {
-                line("log " + n + " was not renamed to " + base + ".log");
-                if (!scrub_file(from, none ? "" : tag, why))
-                    line("log " + n + " was not scrubbed (" + why + ")");
-                continue;
-            }
+        if (old && !rename_log(dir, n, n.substr(0, 11) + log_tag(none ? "" : tag, units), 1, at)) {
+            if (!scrub_file(path_join(dir, n), none ? "" : tag, why))
+                line("log " + n + " was not scrubbed (" + why + ")");
+            continue;
         }
         std::string p = path_join(dir, at);
         if ((!log_marked(p) || unfinished(p)) && !scrub_file(p, old && !none ? tag : "", why))
@@ -160,20 +137,35 @@ void Log::retag(const std::string& data, const std::string& key)
             if (name_tag(n, &seq) != was)
                 continue;
             std::string from = path_join(dir, n), to;
-            bool moved = false;
-            for (int i = seq; !moved && i <= kSeqMax; i++) {
-                to = path_join(dir, n.substr(0, 11) + now + (i == 1 ? "" : "." + std::to_string(i)) + ".log");
-                moved = renamed(from, to, rename_new(from, to));
-                if (!moved && path_missing(to))
-                    break;
-            }
-            if (!moved)
-                line("log " + n + " was not renamed to " + name_of(to));
+            if (!rename_log(dir, n, n.substr(0, 11) + now, seq, to))
+                continue;
             for (const char* m : {".part", ".redo"})
-                if (moved && file_exists(from + m) && !rename_file(from + m, to + m))
-                    line("log " + n + m + " was not renamed to " + name_of(to) + m);
+                if (file_exists(from + m) && !rename_file(from + m, path_join(dir, to) + m))
+                    line("log " + n + m + " was not renamed to " + to + m);
         }
     }
+}
+
+bool Log::rename_log(const std::string& dir, const std::string& name, const std::string& base, int seq, std::string& at)
+{
+    for (int i = seq; i <= kSeqMax; i++) {
+        at = base + (i == 1 ? "" : "." + std::to_string(i)) + ".log";
+        if (!path_missing(path_join(dir, at)))
+            continue;
+        bool synced = true;
+        if (!rename_file(path_join(dir, name), path_join(dir, at), &synced)) {
+            std::string e = os_error();
+            line("log " + name + " was not renamed to " + at + " (" + e + ")");
+            return false;
+        }
+        if (!synced) {
+            std::string e = os_error();
+            line("log " + at + ": folder sync failed (" + e + ")");
+        }
+        return true;
+    }
+    line("log " + name + " was not renamed (no free name for " + base + ".log)");
+    return false;
 }
 
 bool Log::scrub_file(const std::string& path, const std::string& key, std::string& why)
@@ -218,12 +210,16 @@ bool Log::scrub_file(const std::string& path, const std::string& key, std::strin
             ok = failed("write", true);
     }
     fclose(in);
-    ok = ok && (renamed(tmp, path, rename_file(tmp, path)) || failed("rename", false));
-    if (!ok && made)
+    bool synced = true, moved = ok && (rename_file(tmp, path, &synced) || failed("rename", false));
+    if (!moved && made)
         remove_file(tmp);
-    if (ok && file_exists(path + ".redo"))
+    if (moved && !synced) {
+        std::string e = os_error();
+        line("log " + name_of(path) + ": folder sync failed (" + e + ")");
+    }
+    if (moved && file_exists(path + ".redo"))
         remove_file(path + ".redo");
-    return ok;
+    return moved;
 }
 
 void Log::take(const std::string& raw)

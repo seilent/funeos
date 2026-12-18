@@ -32,6 +32,7 @@ private:
     void take(const std::string& raw);
     void rescrub();
     void tidy(const std::string& dir);
+    bool rename_log(const std::string& dir, const std::string& name, const std::string& base, int seq, std::string& at);
     bool scrub_file(const std::string& path, const std::string& key, std::string& why);
 
     Clock& clock_;

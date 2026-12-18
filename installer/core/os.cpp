@@ -21,7 +21,6 @@
 #else
 #include <dirent.h>
 #include <fcntl.h>
-#include <linux/fs.h>
 #include <linux/magic.h>
 #include <netdb.h>
 #include <poll.h>
@@ -29,7 +28,6 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
-#include <sys/syscall.h>
 #include <sys/vfs.h>
 #include <unistd.h>
 
@@ -700,48 +698,20 @@ bool is_link(const std::string& path)
 #endif
 }
 
-bool rename_file(const std::string& from, const std::string& to)
+bool rename_file(const std::string& from, const std::string& to, bool* synced)
 {
 #ifdef _WIN32
+    if (synced)
+        *synced = true;
     return MoveFileExW(wpath(from).c_str(), wpath(to).c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
 #else
-    return rename(from.c_str(), to.c_str()) == 0 && sync_dir(to);
-#endif
-}
-
-bool rename_new(const std::string& from, const std::string& to)
-{
-#ifdef _WIN32
-    return MoveFileExW(wpath(from).c_str(), wpath(to).c_str(), MOVEFILE_WRITE_THROUGH);
-#else
-    if (syscall(SYS_renameat2, AT_FDCWD, from.c_str(), AT_FDCWD, to.c_str(), RENAME_NOREPLACE) != 0) {
-        if ((errno != EINVAL && errno != ENOSYS) || link(from.c_str(), to.c_str()) != 0)
-            return false;
-        if (unlink(from.c_str()) != 0) {
-            unlink(to.c_str());
-            return false;
-        }
-    }
-    return sync_dir(to);
-#endif
-}
-
-bool same_inode(const std::string& a, const std::string& b)
-{
-#ifdef _WIN32
-    DWORD share = FILE_SHARE_READ | FILE_SHARE_WRITE;
-    HANDLE x = named_open(wpath(a), FILE_READ_ATTRIBUTES, share, OPEN_EXISTING);
-    HANDLE y = x == INVALID_HANDLE_VALUE ? x : named_open(wpath(b), FILE_READ_ATTRIBUTES, share, OPEN_EXISTING);
-    BY_HANDLE_FILE_INFORMATION fi;
-    bool same = y != INVALID_HANDLE_VALUE && GetFileInformationByHandle(x, &fi) && same_file(fi, y);
-    if (y != INVALID_HANDLE_VALUE)
-        CloseHandle(y);
-    if (x != INVALID_HANDLE_VALUE)
-        CloseHandle(x);
-    return same;
-#else
-    struct stat x, y;
-    return lstat(a.c_str(), &x) == 0 && lstat(b.c_str(), &y) == 0 && x.st_dev == y.st_dev && x.st_ino == y.st_ino;
+    if (rename(from.c_str(), to.c_str()) != 0)
+        return false;
+    bool ok = sync_dir(to);
+    if (!synced)
+        return ok;
+    *synced = ok;
+    return true;
 #endif
 }
 

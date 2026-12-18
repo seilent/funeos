@@ -906,10 +906,12 @@ void Style::volume(int dir, int pct, int64_t now)
         }
     }
     tab_last_ = now;
-    int top = 0, bottom = 0;
-    tab_rect(tab_move_ + ms_of(tok::rail_tabMove), top, bottom);
-    log_info("funeos: style tab level %d span %d %d fill %d\n", vol_, top, bottom,
-             kScreen.y1 - kScreen.y1 * level_to_ / 100);
+    if (log_info_on()) {
+        int top = 0, bottom = 0;
+        tab_rect(tab_move_ + ms_of(tok::rail_tabMove), top, bottom);
+        log_info("funeos: style tab level %d span %d %d fill %d\n", vol_, top, bottom,
+                 kScreen.y1 - kScreen.y1 * level_to_ / 100);
+    }
     seq_++;
 }
 

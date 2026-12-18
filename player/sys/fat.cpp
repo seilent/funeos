@@ -26,6 +26,7 @@ namespace {
 
 constexpr size_t kChunk = 256 << 10;
 constexpr size_t kPage = 16 << 10;
+static_assert((0xFF6u * 12 + 7) / 8 <= kPage, "fat12 fat is one page");
 constexpr int kPages = 16;
 constexpr size_t kUnit = 64 << 10;
 constexpr int kDepthCap = 130;
@@ -43,17 +44,74 @@ int64_t now_ms()
     return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
 
-uint32_t bad_value(int bits) { return bits == 32 ? 0x0FFFFFF7u : 0xFFF7u; }
+uint32_t bad_value(int bits) { return bits == 32 ? 0x0FFFFFF7u : bits == 16 ? 0xFFF7u : 0xFF7u; }
 
-uint32_t extd(int bits) { return bits == 32 ? 0x0FFFFF00u : 0xFF00u; }
+uint32_t extd(int bits) { return bits == 32 ? 0x0FFFFF00u : bits == 16 ? 0xFF00u : 0xF00u; }
 
-uint32_t clean_bit(int bits) { return bits == 32 ? 0x08000000u : 0x8000u; }
+uint32_t clean_bit(int bits) { return bits == 32 ? 0x08000000u : bits == 16 ? 0x8000u : 0; }
 
-uint32_t entry_at(const uint8_t* p, int bits) { return bits == 32 ? le32(p) & 0x0FFFFFFFu : le16(p); }
+uint32_t entry1_flags(int bits) { return bits == 32 ? 0x0C000000u : bits == 16 ? 0xC000u : 0; }
+
+uint32_t low_mask(int bits) { return bits == 32 ? 0x0FFFFFFFu : bits == 16 ? 0xFFFFu : 0xFFFu; }
+
+uint32_t entry_at(const uint8_t* p, uint32_t c, int bits) { return fat_entry(p, c, bits) & low_mask(bits); }
+
+void raw_put(uint8_t* p, uint32_t c, int bits, uint32_t v)
+{
+    if (bits == 12) {
+        if (c & 1) {
+            p[0] = (uint8_t)((p[0] & 0x0F) | (v & 0x0F) << 4);
+            p[1] = (uint8_t)(v >> 4);
+        } else {
+            p[0] = (uint8_t)v;
+            p[1] = (uint8_t)((p[1] & 0xF0) | (v >> 8 & 0x0F));
+        }
+        return;
+    }
+    p[0] = (uint8_t)v;
+    p[1] = (uint8_t)(v >> 8);
+    if (bits == 32) {
+        p[2] = (uint8_t)(v >> 16);
+        p[3] = (uint8_t)(v >> 24);
+    }
+}
+
+uint64_t entry_off(uint32_t c, int bits) { return (uint64_t)c * (uint64_t)bits / 8; }
+
+uint64_t last_sector(uint32_t c, int bits) { return ((uint64_t)c * (uint64_t)bits + (uint64_t)bits - 1) / 4096; }
+
+bool in_sector(uint64_t at, uint64_t rel) { return at >= rel && at < rel + 512; }
+
+uint32_t piece(const uint8_t* s, uint64_t rel, uint64_t e, int bits, uint32_t* mask)
+{
+    uint8_t v[4] = {}, m[4] = {};
+    uint64_t at = e * (uint64_t)bits / 8;
+    for (int i = 0; i < 4; i++)
+        if (in_sector(at + i, rel)) {
+            v[i] = s[at + i - rel];
+            m[i] = 0xFF;
+        }
+    if (mask)
+        *mask = fat_entry(m, (uint32_t)e, bits);
+    return fat_entry(v, (uint32_t)e, bits);
+}
+
+void piece_put(uint8_t* s, uint64_t rel, uint64_t e, int bits, uint32_t x)
+{
+    uint8_t v[4] = {};
+    uint64_t at = e * (uint64_t)bits / 8;
+    for (int i = 0; i < 4; i++)
+        if (in_sector(at + i, rel))
+            v[i] = s[at + i - rel];
+    raw_put(v, (uint32_t)e, bits, x);
+    for (int i = 0; i < 4; i++)
+        if (in_sector(at + i, rel))
+            s[at + i - rel] = v[i];
+}
 
 size_t bit_bytes(uint32_t n) { return ((size_t)n + 7) / 8; }
 
-size_t page_count(const FatGeom& g) { return ((size_t)g.max_cluster * (g.bits / 8) + kPage - 1) / kPage; }
+size_t page_count(const FatGeom& g) { return (g.fat_bytes() + kPage - 1) / kPage; }
 
 class Bits {
 public:
@@ -293,8 +351,10 @@ void Checker::boot_sectors()
 void Checker::phase_f()
 {
     int64_t t0 = now_ms();
-    int es = g_.bits / 8;
-    size_t used_bytes = (size_t)g_.max_cluster * es;
+    int bits = g_.bits;
+    uint32_t low = low_mask(bits);
+    size_t used_bytes = g_.fat_bytes();
+    bool pad = (uint64_t)g_.max_cluster * (uint64_t)bits % 8 != 0;
     range_bytes_ = page_count(g_) * kPage;
     if (range_bytes_ > (uint64_t)g_.fat_len * 512)
         range_bytes_ = (size_t)g_.fat_len * 512;
@@ -329,24 +389,28 @@ void Checker::phase_f()
                 size_t m = used_bytes - (off + s) < 512 ? used_bytes - (off + s) : 512;
                 if (m > n - s)
                     m = n - s;
-                if (memcmp(c1_.p + s, c2_.p + s, m) != 0)
+                size_t half = pad && off + s + m == used_bytes;
+                if (memcmp(c1_.p + s, c2_.p + s, m - half) != 0 ||
+                    (half && ((c1_.p[s + m - 1] ^ c2_.p[s + m - 1]) & 0x0F)))
                     c_.fat2_sectors++;
             }
-        uint32_t first = (uint32_t)(off / es), last = (uint32_t)((off + n) / es);
+        uint32_t first = (uint32_t)((uint64_t)off * 8 / (uint64_t)bits);
+        uint32_t last = (uint32_t)((uint64_t)(off + n) * 8 / (uint64_t)bits);
         if (last > g_.max_cluster)
             last = g_.max_cluster;
         for (uint32_t c = first; c < last; c++) {
-            uint32_t v = entry_at(c1_.p + (size_t)(c - first) * es, g_.bits);
+            uint32_t v = fat_entry(c1_.p + (size_t)(c - first) * (size_t)bits / 8, c, bits) & low;
             if (c == 0) {
                 f1_ok = (v & extd(g_.bits)) == extd(g_.bits);
                 if (g_.fats == 2) {
-                    uint32_t w = entry_at(c2_.p, g_.bits);
+                    uint32_t w = entry_at(c2_.p, 0, g_.bits);
                     f2_ok = (w & extd(g_.bits)) == extd(g_.bits);
                 }
                 continue;
             }
             if (c == 1) {
-                c_.dirty_fat1 = !(v & clean_bit(g_.bits));
+                uint32_t cb = clean_bit(g_.bits);
+                c_.dirty_fat1 = cb && !(v & cb);
                 continue;
             }
             if (v == 0) {
@@ -383,7 +447,7 @@ void Checker::phase_f()
 
 bool Checker::fat(uint32_t c, uint32_t* v)
 {
-    size_t byte = (size_t)c * (g_.bits / 8);
+    size_t byte = (size_t)entry_off(c, g_.bits);
     int32_t page = (int32_t)(byte / kPage);
     int slot = -1, old = 0;
     for (int i = 0; i < kPages && slot < 0; i++)
@@ -402,7 +466,7 @@ bool Checker::fat(uint32_t c, uint32_t* v)
         tag_[slot] = page;
     }
     age_[slot] = ++clock_;
-    *v = entry_at(lru_.p + (size_t)slot * kPage + byte % kPage, g_.bits);
+    *v = entry_at(lru_.p + (size_t)slot * kPage + byte % kPage, c, g_.bits);
     return true;
 }
 
@@ -829,9 +893,8 @@ void Checker::phase_l()
         nomem();
         return;
     }
-    int es = g_.bits / 8;
-    uint32_t bad = bad_value(g_.bits), low = g_.bits == 32 ? 0x0FFFFFFFu : 0xFFFFu;
-    uint32_t flags = g_.bits == 32 ? 0x0C000000u : 0xC000u;
+    int bits = g_.bits;
+    uint32_t bad = bad_value(bits), low = low_mask(bits), flags = entry1_flags(bits);
     for (size_t off = 0; off < range_bytes_; off += chunk) {
         size_t n = range_bytes_ - off < chunk ? range_bytes_ - off : chunk;
         if (!read(g_.fat_off(0) + off, c1_.p, n))
@@ -850,16 +913,16 @@ void Checker::phase_l()
                 fail(kFatMismatch, "mismatch");
                 return;
             }
-        uint32_t first = (uint32_t)(off / es), last = (uint32_t)((off + n) / es);
+        uint32_t first = (uint32_t)((uint64_t)off * 8 / (uint64_t)bits);
+        uint32_t last = (uint32_t)((uint64_t)(off + n) * 8 / (uint64_t)bits);
         if (last > g_.max_cluster)
             last = g_.max_cluster;
         for (uint32_t c = first; c < last; c++) {
-            const uint8_t* e1 = c1_.p + (size_t)(c - first) * es;
-            uint32_t v = entry_at(e1, g_.bits);
-            if (two && memcmp(e1, c2_.p + (size_t)(c - first) * es, es) != 0) {
-                uint32_t raw1 = es == 4 ? le32(e1) : le16(e1);
-                const uint8_t* e2 = c2_.p + (size_t)(c - first) * es;
-                uint32_t raw2 = es == 4 ? le32(e2) : le16(e2), w = raw2 & low;
+            size_t at = (size_t)(c - first) * (size_t)bits / 8;
+            uint32_t raw1 = fat_entry(c1_.p + at, c, bits), v = raw1 & low;
+            uint32_t raw2 = two ? fat_entry(c2_.p + at, c, bits) : raw1;
+            if (raw1 != raw2) {
+                uint32_t w = raw2 & low;
                 if (c == 0)
                     scan_->veto = "veto";
                 else if (c == 1) {
@@ -913,8 +976,8 @@ bool Checker::phase_ln(const char* phase, bool l3)
 {
     if (prog_)
         prog_->begin(phase, range_bytes_);
-    int es = g_.bits / 8;
-    uint32_t bad = bad_value(g_.bits);
+    int bits = g_.bits;
+    uint32_t bad = bad_value(bits), low = low_mask(bits);
     for (size_t off = 0; off < range_bytes_; off += c1_.n) {
         size_t n = range_bytes_ - off < c1_.n ? range_bytes_ - off : c1_.n;
         if (!read(g_.fat_off(0) + off, c1_.p, n))
@@ -925,11 +988,12 @@ bool Checker::phase_ln(const char* phase, bool l3)
         for (size_t p = 0; p < n; p += kPage)
             if (crc32(c1_.p + p, n - p < kPage ? n - p : kPage) != crc_.p[(off + p) / kPage])
                 return fail(kFatMismatch, "mismatch");
-        uint32_t first = (uint32_t)(off / es), last = (uint32_t)((off + n) / es);
+        uint32_t first = (uint32_t)((uint64_t)off * 8 / (uint64_t)bits);
+        uint32_t last = (uint32_t)((uint64_t)(off + n) * 8 / (uint64_t)bits);
         if (last > g_.max_cluster)
             last = g_.max_cluster;
         for (uint32_t c = first < 2 ? 2 : first; c < last; c++) {
-            uint32_t v = entry_at(c1_.p + (size_t)(c - first) * es, g_.bits);
+            uint32_t v = fat_entry(c1_.p + (size_t)(c - first) * (size_t)bits / 8, c, bits) & low;
             if (!l3 && v >= 2 && v < bad && v < g_.max_cluster) {
                 b_bits_.set(v);
             } else if (l3 && v != 0 && v != bad && !b_bits_.get(c)) {
@@ -947,7 +1011,7 @@ bool Checker::phase_ln(const char* phase, bool l3)
 void Checker::order()
 {
     Scan& s = *scan_;
-    uint32_t n = s.cuts(), per = 512 / (uint32_t)(g_.bits / 8), sec[kFatFixHeads];
+    uint32_t n = s.cuts(), per = g_.bits == 12 ? 1024 : 4096 / (uint32_t)g_.bits, sec[kFatFixHeads];
     bool before[kFatFixHeads][kFatFixHeads] = {}, done[kFatFixHeads] = {};
     for (uint32_t i = 0; i < n; i++)
         sec[i] = s.ends[i] / per;
@@ -982,7 +1046,7 @@ bool Checker::cut_to(uint32_t c, uint32_t w) const
     const Scan& s = *scan_;
     if (w == 0)
         return std::binary_search(s.tail.begin(), s.tail.end(), c);
-    return w == (g_.bits == 32 ? 0x0FFFFFFFu : 0xFFFFu) && std::binary_search(s.ends, s.ends + s.cuts(), c);
+    return w == low_mask(g_.bits) && std::binary_search(s.ends, s.ends + s.cuts(), c);
 }
 
 bool Checker::lost_at(uint32_t c) const
@@ -1187,20 +1251,6 @@ std::vector<std::string> lines_of(const std::string& text, bool* torn)
 
 int state_off(const FatGeom& g) { return g.bits == 32 ? 65 : 37; }
 
-uint32_t low_mask(int bits) { return bits == 32 ? 0x0FFFFFFFu : 0xFFFFu; }
-
-uint32_t raw_at(const uint8_t* p, int bits) { return bits == 32 ? le32(p) : le16(p); }
-
-void raw_put(uint8_t* p, int bits, uint32_t v)
-{
-    p[0] = (uint8_t)v;
-    p[1] = (uint8_t)(v >> 8);
-    if (bits == 32) {
-        p[2] = (uint8_t)(v >> 16);
-        p[3] = (uint8_t)(v >> 24);
-    }
-}
-
 void le32_put(uint8_t* p, uint32_t v)
 {
     for (int i = 0; i < 4; i++)
@@ -1254,8 +1304,8 @@ bool geom_parse(const std::vector<std::string>& w, size_t at, FatGeom* g)
     g->max_cluster = (uint32_t)v[11];
     g->serial = (uint32_t)v[12];
     g->ext_flags = (uint16_t)v[13];
-    return (g->bits == 16 || g->bits == 32) && g->fats >= 1 && g->fats <= 2 && g->fat_len && g->reserved &&
-           g->max_cluster > 2 && g->total > g->data_start;
+    return (g->bits == 12 || g->bits == 16 || g->bits == 32) && g->fats >= 1 && g->fats <= 2 && g->fat_len &&
+           g->reserved && g->max_cluster > 2 && g->total > g->data_start;
 }
 
 bool same_geom(const FatGeom& a, const FatGeom& b) { return geom_text(a) == geom_text(b); }
@@ -1354,6 +1404,7 @@ struct Run {
     uint32_t tab = 0;
     std::vector<Pl> p;
     std::vector<Wl> w;
+    std::map<uint64_t, std::vector<uint8_t>> afters;
     bool planned = false;
 };
 
@@ -1440,6 +1491,16 @@ int load_run(std::string_view text, uint64_t id, uint64_t off, Run* run)
                 x.sector < x.lo || x.sector - x.lo >= x.wcrc.size())
                 return EBADMSG;
             run->w.push_back(x);
+        } else if (w[0] == "a") {
+            uint64_t s;
+            std::vector<uint8_t> img(512);
+            if (w.size() != 4 || run->g.bits != 12 || !parse64(w[2], &s) || !unhexs(w[3], img.data(), 512) ||
+                fat_copy(run->g, s) < 0)
+                return EBADMSG;
+            const Pl* p = find_p_in(run->p, s);
+            if (!p || p->before == p->after || crc32(img.data(), 512) != p->after)
+                return EBADMSG;
+            run->afters[s] = img;
         } else if (w[0] == "d" && w.size() == 3) {
             uint64_t s;
             if (parse64(w[2], &s))
@@ -1620,9 +1681,10 @@ private:
     bool assess(const Run& run, Assess& a, const char** why);
     bool torn(const Run& run, Assess& a);
     bool apply(const Run& run, Assess& a);
+    bool refresh(const Run& run, uint64_t skip);
     bool redo(const Run& run);
     bool unfinished(const Run& run);
-    void rotate();
+    void rotate(bool torn);
     void check(Scan& scan, bool* refused);
     void repair(Checker& ck, Scan& scan);
     bool after_of(const Item& it, const uint8_t* before, uint8_t* out);
@@ -1908,26 +1970,66 @@ bool Repair::prepare(const Run& run, Assess& a, const char** why)
         for (uint64_t s = lo; s < hi; s++)
             known_[s].assign(sc.begin() + (long)((s - lo) * 512), sc.begin() + (long)((s - lo + 1) * 512));
     }
+    std::map<uint64_t, std::vector<uint8_t>> read_before;
+    auto before_of = [&](uint64_t s, const uint8_t** out) -> int {
+        const Wl* w = nullptr;
+        for (auto& x : run.w)
+            if (x.sector == s && (!w || x.seq < w->seq))
+                w = &x;
+        if (w) {
+            *out = w->image;
+            return 1;
+        }
+        auto it = read_before.find(s);
+        if (it == read_before.end()) {
+            std::vector<uint8_t> b(512);
+            if (!sector(s, b.data()))
+                return -1;
+            const Pl* p = find_p(run, s);
+            if (!p || crc32(b.data(), 512) != p->before)
+                b.clear();
+            it = read_before.emplace(s, b).first;
+        }
+        *out = it->second.data();
+        return it->second.empty() ? 0 : 1;
+    };
+    auto pieces = [&](uint64_t s, const uint8_t* from, const uint8_t* to) {
+        uint64_t rel = (s - g_.reserved - (uint64_t)fat_copy(g_, s) * g_.fat_len) * 512, bits = (uint64_t)g_.bits;
+        uint32_t low = low_mask(g_.bits);
+        for (uint64_t e = rel * 8 / bits; e * bits < (rel + 512) * 8; e++) {
+            uint32_t m, x = piece(from, rel, e, g_.bits, &m), y = piece(to, rel, e, g_.bits, nullptr);
+            if (x == y)
+                continue;
+            ((y & low) == (low & m) ? guard_.ends : guard_.entries).push_back((uint32_t)e);
+            guard_.entry1 = guard_.entry1 || e == 1;
+        }
+    };
     for (auto& x : run.w) {
         guard_.windows.push_back({x.lo, x.lo + x.wcrc.size()});
-        int k = fat_copy(g_, x.sector);
         uint8_t after[512];
         memcpy(after, x.image, 512);
         apply_ranges(x.ranges, after);
-        if (k >= 0) {
-            uint64_t rel = (x.sector - g_.reserved - (uint64_t)k * g_.fat_len) * 512;
-            int es = g_.bits / 8;
-            for (int i = 0; i < 512; i += es)
-                if (memcmp(x.image + i, after + i, (size_t)es)) {
-                    bool end = (raw_at(after + i, g_.bits) & low_mask(g_.bits)) == low_mask(g_.bits);
-                    (end ? guard_.ends : guard_.entries).push_back((uint32_t)((rel + (uint64_t)i) / es));
-                }
-            guard_.entry1 = guard_.entry1 || (rel == 0 && memcmp(x.image + es, after + es, (size_t)es));
+        if (fat_copy(g_, x.sector) >= 0) {
+            pieces(x.sector, x.image, after);
         } else if (x.kind == "de" && x.sector >= g_.data_start) {
             for (int i = 0; i < 512; i += 32)
                 if (x.image[i] != after[i])
                     guard_.dels.push_back(x.sector * 512 + (uint64_t)i);
         }
+    }
+    for (auto& [s, img] : run.afters) {
+        uint64_t at = s;
+        if (!a.f || std::any_of(run.w.begin(), run.w.end(), [&](const Wl& x) { return x.sector == at; }))
+            continue;
+        uint64_t lo, hi;
+        window(s, &lo, &hi);
+        guard_.windows.push_back({lo, hi});
+        const uint8_t* b = nullptr;
+        int got = before_of(s, &b);
+        if (got < 0)
+            return false;
+        if (got)
+            pieces(s, b, img.data());
     }
     for (auto* v : {&guard_.entries, &guard_.ends}) {
         std::sort(v->begin(), v->end());
@@ -1935,6 +2037,18 @@ bool Repair::prepare(const Run& run, Assess& a, const char** why)
     }
     std::sort(guard_.dels.begin(), guard_.dels.end());
     guard_.dels.erase(std::unique(guard_.dels.begin(), guard_.dels.end()), guard_.dels.end());
+    for (uint32_t e : guard_.ends) {
+        uint64_t s1 = g_.reserved + entry_off(e, g_.bits) / 512, s2 = g_.reserved + last_sector(e, g_.bits);
+        if (!a.f || s1 == s2)
+            continue;
+        const uint8_t *b1 = nullptr, *b2 = nullptr;
+        int got1 = before_of(s1, &b1), got2 = got1 > 0 ? before_of(s2, &b2) : 0;
+        if (got1 < 0 || got2 < 0)
+            return false;
+        if (got1 && got2)
+            guard_.olds.push_back({e, piece(b1, (s1 - g_.reserved) * 512, e, g_.bits, nullptr) |
+                                          piece(b2, (s2 - g_.reserved) * 512, e, g_.bits, nullptr)});
+    }
     if (a.f && (!a.plan || a.plan->before != a.first->before || a.plan->after != a.f->after)) {
         *why = "log";
         return true;
@@ -2116,16 +2230,8 @@ bool Repair::apply(const Run& run, Assess& a)
             table(k)[p] = crc32(pre_.p, (size_t)(ph - pl) * 512);
         }
     }
-    for (auto& x : run.w)
-        if (fat_copy(g_, x.sector) < 0 && x.seq != f.seq && known_.count(x.sector)) {
-            uint8_t after[512];
-            memcpy(after, x.image, 512);
-            apply_ranges(x.ranges, after);
-            if (!sector(x.sector, mine))
-                return false;
-            if (!memcmp(mine, after, 512))
-                memcpy(known_[x.sector].data(), after, 512);
-        }
+    if (!refresh(run, f.seq))
+        return false;
     if (a.tc != a.plan->before && a.tc != a.plan->after) {
         uint8_t after[512];
         memcpy(after, a.first->image, 512);
@@ -2134,6 +2240,21 @@ bool Repair::apply(const Run& run, Assess& a)
             return false;
         c_.redo++;
     }
+    return true;
+}
+
+bool Repair::refresh(const Run& run, uint64_t skip)
+{
+    for (auto& x : run.w)
+        if (fat_copy(g_, x.sector) < 0 && x.seq != skip && known_.count(x.sector)) {
+            uint8_t after[512], mine[512];
+            memcpy(after, x.image, 512);
+            apply_ranges(x.ranges, after);
+            if (!sector(x.sector, mine))
+                return false;
+            if (!memcmp(mine, after, 512))
+                memcpy(known_[x.sector].data(), after, 512);
+        }
     return true;
 }
 
@@ -2171,6 +2292,28 @@ bool Repair::redo(const Run& run)
             if (crc32(cur, 512) == x.after)
                 log("d " + num(run.id) + " " + num(x.seq), false);
         }
+    bool roll = !run.afters.empty() &&
+                std::any_of(run.w.begin(), run.w.end(), [&](const Wl& x) { return fat_copy(g_, x.sector) >= 0; });
+    if (roll && !refresh(run, 0))
+        return false;
+    for (auto& p : run.p) {
+        auto it = run.afters.find(p.sector);
+        if (!roll || it == run.afters.end())
+            continue;
+        uint8_t cur[512];
+        if (!sector(p.sector, cur))
+            return false;
+        uint32_t c = crc32(cur, 512);
+        if (c == p.after)
+            continue;
+        if (c != p.before) {
+            c_.guard++;
+            return fail(kFatIo, "guard");
+        }
+        if (!put(p.sector, it->second.data(), fat_copy(g_, p.sector) ? "f2" : "f1", &p.before, nullptr))
+            return false;
+        c_.redo++;
+    }
     if (!unfinished(run))
         return false;
     log("end " + num(run.id) + " redo " + num(c_.redo), true);
@@ -2201,9 +2344,9 @@ void Repair::end_stop(uint64_t id, bool fresh)
         finish_run(id);
 }
 
-void Repair::rotate()
+void Repair::rotate(bool torn)
 {
-    if (s_.size(o_.log) < (long long)kFatLogRotate)
+    if (!torn && s_.size(o_.log) < (long long)kFatLogRotate)
         return;
     Buf<char> b;
     size_t n = 0;
@@ -2211,6 +2354,10 @@ void Repair::rotate()
         b.drop(a_);
         if (pend_.empty())
             s_.rename(o_.log, o_.log + ".1");
+        return;
+    }
+    if (torn && (!n || b.p[n - 1] == '\n')) {
+        b.drop(a_);
         return;
     }
     std::string_view t(b.p, n);
@@ -2266,17 +2413,19 @@ bool Repair::after_of(const Item& it, const uint8_t* before, uint8_t* out)
                 out[d % 512] = 0xE5;
         return true;
     }
-    int es = g_.bits / 8;
-    uint64_t rel = (it.sector - g_.reserved - (uint64_t)it.kind * g_.fat_len) * 512;
-    for (int i = 0; i < 512; i += es) {
-        uint64_t e = (rel + (uint64_t)i) / (uint64_t)es;
-        uint32_t high = g_.bits == 32 ? raw_at(out + i, 32) & 0xF0000000u : 0;
+    uint64_t rel = (it.sector - g_.reserved - (uint64_t)it.kind * g_.fat_len) * 512, bits = (uint64_t)g_.bits;
+    uint32_t low = low_mask(g_.bits);
+    for (uint64_t e = rel * 8 / bits; e * bits < (rel + 512) * 8; e++) {
+        uint32_t v = piece(out, rel, e, g_.bits, nullptr);
         if (e == 1 && entry1_)
-            raw_put(out + i, g_.bits, entry1_raw_ | clean_bit(g_.bits));
+            v = entry1_raw_ | clean_bit(g_.bits);
         else if (e >= 2 && std::binary_search(targets_.begin(), targets_.end(), (uint32_t)e))
-            raw_put(out + i, g_.bits, high);
+            v &= ~low;
         else if (e >= 2 && std::binary_search(ends_.begin(), ends_.end(), (uint32_t)e))
-            raw_put(out + i, g_.bits, high | low_mask(g_.bits));
+            v |= low;
+        else
+            continue;
+        piece_put(out, rel, e, g_.bits, v);
     }
     return true;
 }
@@ -2373,20 +2522,23 @@ void Repair::repair(Checker& ck, Scan& scan)
         dels_.push_back(scan.del[d].off);
     std::sort(dels_.begin(), dels_.end());
     entry1_ = !art && (c_.dirty_fat1 || scan.entry1);
-    int es = g.bits / 8;
     uint8_t e1[4] = {};
-    if (r_.read(g.fat_off(0) + (uint64_t)es, e1, (size_t)es)) {
+    if (r_.read(g.fat_off(0) + entry_off(1, g.bits), e1, g.bits == 32 ? 4 : 2)) {
         c_.exit = kFatIo;
         return refuse("io");
     }
-    entry1_raw_ = raw_at(e1, g.bits);
-    std::vector<uint32_t> secs;
+    entry1_raw_ = fat_entry(e1, 1, g.bits);
+    std::vector<uint32_t> secs, end_secs;
     bool lost0 = false;
     for (auto* v : {&targets_, &ends_})
         for (uint32_t e : *v) {
-            secs.push_back((uint32_t)((uint64_t)e * es / 512));
+            secs.push_back((uint32_t)(entry_off(e, g.bits) / 512));
             lost0 = lost0 || secs.back() == 0;
+            secs.push_back((uint32_t)last_sector(e, g.bits));
+            if (v == &ends_)
+                end_secs.insert(end_secs.end(), secs.end() - 2, secs.end());
         }
+    std::sort(end_secs.begin(), end_secs.end());
     if (entry1_)
         secs.push_back(0);
     std::sort(secs.begin(), secs.end());
@@ -2394,20 +2546,27 @@ void Repair::repair(Checker& ck, Scan& scan)
     if (secs.size() > kFatFixSectors)
         return refuse("cap");
     std::vector<uint32_t> order(scan.order, scan.order + scan.orders);
+    auto unit = [&](uint32_t i) { return g.bits == 12 ? i / 3 : i; };
     for (uint32_t i : secs)
-        if (std::find(order.begin(), order.end(), i) == order.end())
-            order.push_back(i);
+        if (std::find(order.begin(), order.end(), unit(i)) == order.end())
+            order.push_back(unit(i));
     fi_free_ = c_.free + (art ? 0 : c_.lost) + scan.tail.n;
     fi_next_ = c_.fsinfo_next;
     std::vector<Item> items, late;
     std::vector<Pl> plan, seen;
     uint8_t cur[512], aft[512];
+    std::map<uint64_t, std::vector<uint8_t>> befores, afters;
     auto add = [&](uint64_t sector, int kind, std::vector<Item>& to) -> bool {
         if (r_.read(sector * 512, cur, 512))
             return false;
         Item it{sector, kind, crc32(cur, 512), 0};
         after_of(it, cur, aft);
         it.after = crc32(aft, 512);
+        if (g.bits == 12 && kind <= 1) {
+            befores[sector].assign(cur, cur + 512);
+            if (it.before != it.after)
+                afters[sector].assign(aft, aft + 512);
+        }
         if (it.before != it.after)
             to.push_back(it);
         else
@@ -2426,12 +2585,15 @@ void Repair::repair(Checker& ck, Scan& scan)
             if (scan.del[j].off / 512 == s && memcmp(cur + scan.del[j].off % 512, scan.del[j].e, 32))
                 return refuse("veto");
     }
-    for (uint32_t i : order)
+    for (uint32_t u : order)
         for (int k : {1, 0})
-            if (!add(g.reserved + (uint64_t)k * g.fat_len + i, k, i == 0 && !lost0 ? late : items)) {
-                c_.exit = kFatIo;
-                return refuse("io");
-            }
+            for (bool end : {true, false})
+                for (uint32_t i : secs)
+                    if (unit(i) == u && std::binary_search(end_secs.begin(), end_secs.end(), i) == end &&
+                        !add(g.reserved + (uint64_t)k * g.fat_len + i, k, i == 0 && !lost0 ? late : items)) {
+                        c_.exit = kFatIo;
+                        return refuse("io");
+                    }
     bool fsinfo = art ? scan.tail.n > 0 : c_.lost || scan.longs || fsinfo_due_;
     if (info && fsinfo && !add(g.fsinfo, 2, items)) {
         c_.exit = kFatIo;
@@ -2468,6 +2630,12 @@ void Repair::repair(Checker& ck, Scan& scan)
     mix.insert(mix.end(), dirs.begin(), dirs.end());
     guard_.entries = targets_;
     guard_.ends = ends_;
+    for (uint32_t e : ends_) {
+        uint64_t s1 = g.reserved + entry_off(e, g.bits) / 512, s2 = g.reserved + last_sector(e, g.bits);
+        if (s1 != s2 && befores.count(s1) && befores.count(s2))
+            guard_.olds.push_back({e, piece(befores[s1].data(), (s1 - g.reserved) * 512, e, g.bits, nullptr) |
+                                          piece(befores[s2].data(), (s2 - g.reserved) * 512, e, g.bits, nullptr)});
+    }
     guard_.dels = dels_;
     guard_.entry1 = entry1_;
     uint64_t id = o_.run ? o_.run : (uint64_t)uptime_ms();
@@ -2543,7 +2711,10 @@ void Repair::repair(Checker& ck, Scan& scan)
         pl += " " + num(p.sector) + ":" + hex32(p.before) + ":" + hex32(p.after);
     std::string head = (size > 0 ? "\n" : "") + seal("run " + num(id) + " " + num(o_.start) + " " + geom_text(g) + " " +
                                                       hex32(tab));
-    if (!s_.append(o_.log, head, false) || !log(pl, true)) {
+    std::string al;
+    for (auto& [s, img] : afters)
+        al += seal("a " + num(id) + " " + num(s) + " " + hexs(img.data(), 512));
+    if (!s_.append(o_.log, head, false) || !log(pl, true) || (!al.empty() && !s_.append(o_.log, al, true))) {
         c_.exit = kFatIo;
         return refuse("store");
     }
@@ -2652,6 +2823,7 @@ void Repair::body()
         if (p.vol == vol)
             mine = &p;
     if (mine) {
+        rotate(true);
         Pend en = *mine;
         uint8_t s[512];
         if (r_.read(0, s, 512)) {
@@ -2718,7 +2890,7 @@ void Repair::body()
         c_.why = "torn";
         return;
     }
-    rotate();
+    rotate(false);
     tab_[0] = tab_[1] = nullptr;
     pre_.drop(a_);
     post_.drop(a_);
@@ -2902,14 +3074,12 @@ int fat_geom(const uint8_t* s, uint64_t size, FatGeom* g, std::string* why)
     uint64_t clusters = (g->total - data) / g->spc;
     if (g->bits != 32)
         g->bits = clusters > 0xFF4 ? 16 : 12;
-    if (g->bits == 12)
-        return skip("fat12");
-    uint64_t fat_clusters = (uint64_t)(512 * 8 / g->bits) * g->fat_len;
+    uint64_t fat_clusters = (uint64_t)g->fat_len * 512 * 8 / (uint64_t)g->bits;
     if (fat_clusters < 3)
         return bad("fat");
     if (clusters > fat_clusters - 2)
         clusters = fat_clusters - 2;
-    if (!clusters || clusters > (g->bits == 32 ? 0x0FFFFFF6u : 0xFFF4u))
+    if (!clusters || clusters > (g->bits == 32 ? 0x0FFFFFF6u : g->bits == 16 ? 0xFFF4u : 0xFF4u))
         return bad("clusters");
     if (clusters > board::kFatClusterCap)
         return skip("cap");
@@ -3098,9 +3268,10 @@ int fat_volume(FatReader& r, uint64_t size, FatVolume* v)
         return exfat_volume(s, size, v);
     if (rc != kFatClean)
         return rc;
-    if (r.read(g.fat_off(0) + (uint64_t)(g.bits / 8), e, (size_t)(g.bits / 8)))
+    uint32_t cb = clean_bit(g.bits);
+    if (cb && r.read(g.fat_off(0) + (uint64_t)(g.bits / 8), e, (size_t)(g.bits / 8)))
         return kFatIo;
-    v->dirty = (g.state & 1) || !(entry_at(e, g.bits) & clean_bit(g.bits));
+    v->dirty = (g.state & 1) || (cb && !(entry_at(e, 1, g.bits) & cb));
     bool info = g.bits == 32 && g.fsinfo < g.reserved;
     if (info && r.read((uint64_t)g.fsinfo * 512, fsinfo, 512))
         return kFatIo;
@@ -3416,22 +3587,27 @@ bool FatGuard::change(uint64_t s, const uint8_t* b, const uint8_t* a)
     int k = fat_copy(g, s);
     if (k < 0)
         return fire();
-    int es = g.bits / 8;
-    uint32_t low = low_mask(g.bits), flags = g.bits == 32 ? 0x0C000000u : 0xC000u;
-    uint64_t rel = (s - g.reserved - (uint64_t)k * g.fat_len) * 512;
-    for (int i = 0; i < 512; i += es) {
-        if (!memcmp(b + i, a + i, (size_t)es))
+    uint32_t low = low_mask(g.bits), flags = entry1_flags(g.bits);
+    uint64_t rel = (s - g.reserved - (uint64_t)k * g.fat_len) * 512, bits = (uint64_t)g.bits;
+    for (uint64_t e = rel * 8 / bits; e * bits < (rel + 512) * 8; e++) {
+        uint32_t m, x = piece(b, rel, e, g.bits, &m), y = piece(a, rel, e, g.bits, nullptr);
+        if (x == y)
             continue;
-        uint64_t e = (rel + (uint64_t)i) / (uint64_t)es;
-        uint32_t x = raw_at(b + i, g.bits), y = raw_at(a + i, g.bits);
         if (e == 1) {
             if (!entry1 || ((x ^ y) & ~flags))
                 return fire();
             continue;
         }
         bool end = std::binary_search(ends.begin(), ends.end(), (uint32_t)e);
+        uint32_t old = x & low;
+        if (end && (m & low) != low) {
+            auto o = std::lower_bound(olds.begin(), olds.end(), std::make_pair((uint32_t)e, 0u));
+            if (o == olds.end() || o->first != e || ((o->second ^ x) & m & low))
+                return fire();
+            old |= o->second & low & ~m;
+        }
         if (e < 2 || e >= g.max_cluster || ((x ^ y) & ~low) != 0 ||
-            (end ? (y & low) != low || (x & low) < 2 || (x & low) >= g.max_cluster
+            (end ? (y & low) != (low & m) || old < 2 || old >= g.max_cluster
                  : !std::binary_search(entries.begin(), entries.end(), (uint32_t)e) || (y & low) != 0))
             return fire();
     }

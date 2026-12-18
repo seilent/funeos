@@ -249,15 +249,15 @@ private:
         return false;
     }
 
-    bool end(uint32_t c) const { return c >= (g_.bits == 32 ? 0x0FFFFFF8u : 0xFFF8u); }
+    bool end(uint32_t c) const { return c >= (g_.bits == 32 ? 0x0FFFFFF8u : g_.bits == 16 ? 0xFFF8u : 0xFF8u); }
 
     bool next(uint32_t c, uint32_t& n)
     {
-        uint64_t off = g_.fat_off(0) + (uint64_t)c * (uint64_t)(g_.bits / 8);
-        uint64_t block = off & ~4095ull;
+        uint64_t off = g_.fat_off(0) + (uint64_t)c * (uint64_t)g_.bits / 8;
+        uint64_t block = g_.bits == 12 ? g_.fat_off(0) : off & ~4095ull;
         if (block != fat_at_) {
             uint64_t end_fat = g_.fat_off(1);
-            size_t len = (size_t)std::min<uint64_t>(4096, end_fat - block);
+            size_t len = (size_t)std::min<uint64_t>(g_.bits == 12 ? g_.fat_bytes() : 4096, end_fat - block);
             fat_.resize(len);
             int e = r_.read(block, fat_.data(), len);
             if (e)
@@ -265,7 +265,7 @@ private:
             fat_at_ = block;
         }
         const uint8_t* p = fat_.data() + (off - block);
-        n = g_.bits == 32 ? le32(p) & 0x0FFFFFFFu : le16(p);
+        n = fat_entry(p, c, g_.bits) & 0x0FFFFFFFu;
         return true;
     }
 

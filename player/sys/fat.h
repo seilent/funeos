@@ -67,9 +67,18 @@ struct FatGeom {
     uint64_t root_off() const { return fat_off(fats); }
     uint64_t cluster_off(uint32_t c) const { return ((uint64_t)data_start + (uint64_t)(c - 2) * spc) * 512; }
     uint32_t csize() const { return spc * 512; }
+    size_t fat_bytes() const { return (size_t)(((uint64_t)max_cluster * (uint64_t)bits + 7) / 8); }
     size_t need() const;
     size_t repair_need() const;
 };
+
+inline uint32_t fat_entry(const uint8_t* p, uint32_t c, int bits)
+{
+    uint32_t v = (uint32_t)(p[0] | p[1] << 8);
+    if (bits == 32)
+        return v | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+    return bits == 16 ? v : c & 1 ? v >> 4 : v & 0xFFFu;
+}
 
 int fat_geom(const uint8_t* sector, uint64_t size, FatGeom* g, std::string* why);
 #if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
@@ -153,6 +162,7 @@ struct FatFileStore : FatStore {
 struct FatGuard {
     FatGeom g;
     std::vector<uint32_t> entries, ends;
+    std::vector<std::pair<uint32_t, uint32_t>> olds;
     std::vector<uint64_t> dels;
     std::vector<std::pair<uint64_t, uint64_t>> windows;
     bool entry1 = false;

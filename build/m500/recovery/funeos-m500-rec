@@ -203,6 +203,10 @@ copy_logs() {
         echo "logs not copied: no funeos-datafw in this recovery"
         return 1
     }
+    mounted "$ud" || {
+        echo "logs not copied: storage not mounted"
+        return 1
+    }
     FUNEOS_ROOT=$r "$datafw" logs "$card/funeos-logs" ${1:+"$1"}
     return $?
 }

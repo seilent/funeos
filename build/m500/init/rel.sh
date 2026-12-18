@@ -143,8 +143,8 @@ if [ $UM = 1 ]; then
       ok* | "fail initboot"*) down ;;
     esac
   fi
-  [ -e /m500w/recmark ] && $REC run key
 fi
+[ -e /m500w/recmark ] && $REC run key
 RS=0
 [ $UM = 1 ] && [ -x $UD/rootfs/start ] && RS=1
 ADB=0

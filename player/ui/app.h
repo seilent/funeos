@@ -1419,7 +1419,7 @@ public:
     bool shot_over_banded() const { return over_banded_; }
     Rect shot_over_band() const { return over_band_; }
     uint32_t shot_toast_ver() const { return toast_ver_; }
-    bool shot_toast_shown() const { return toast_.visible(now_); }
+    bool shot_toast_shown() const { return toast_up(now_); }
     void shot_toast_step(int64_t t) { toast_step(t); }
     void shot_toast_ops(Frame& f) const { toast_ops(f, 10, 11, 12); }
     void shot_next_tick() { frame_seq_++; }
@@ -2249,7 +2249,7 @@ public:
         return r;
     }
     void cancel_exit();
-    bool toast_visible() const { return toast_.visible(now_); }
+    bool toast_visible() const { return toast_up(now_); }
     bool toast_moving() const { return toast_.moving(now_); }
     std::string toast_text() const { return toast_.artist() + " / " + toast_.title(); }
     bool toast_track() const { return toast_.track(); }

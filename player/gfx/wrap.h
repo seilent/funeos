@@ -16,7 +16,7 @@ struct WrapSpec {
     size_t min_lines = 1, max_lines = SIZE_MAX;
     Break mode = Break::Greedy;
     int comma64 = 0;
-    bool path = false, gt = false, whole = false, alone = false;
+    bool path = false, gt = false, whole = false, alone = false, dots = true;
 };
 
 struct TextBlock {

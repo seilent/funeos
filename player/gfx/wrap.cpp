@@ -132,7 +132,7 @@ bool comma_lines(std::string_view s, int width64, const WrapSpec& w, const Width
     size_t m = e.cut.size(), bj = 0, bk = 0;
     int top = INT_MAX;
     for (size_t j = 0; j < m; j++) {
-        if (s[e.cut[j] - 1] != ',' && !(e.cut[j] >= 3 && s.compare(e.cut[j] - 3, 3, "...") == 0))
+        if (s[e.cut[j] - 1] != ',' && !(w.dots && e.cut[j] >= 3 && s.compare(e.cut[j] - 3, 3, "...") == 0))
             continue;
         int head = e.span(0, j);
         if (head > e.limit || head >= top)

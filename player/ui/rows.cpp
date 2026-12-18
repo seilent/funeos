@@ -1125,7 +1125,7 @@ std::vector<std::string> settings_value_lines(Fonts& f, const Role& role, const 
 std::vector<std::string> settings_title_split(Fonts& f, const Role& role, const std::string& title, int comma64)
 {
     thread_local TextBlock b;
-    wrap_block(f, role.style(), title, INT_MAX, {2, 2, Break::Even, comma64, false, true, false, true}, b);
+    wrap_block(f, role.style(), title, INT_MAX, {2, 2, Break::Even, comma64, false, true, false, true, false}, b);
     return block_strings(title, b);
 }
 

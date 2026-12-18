@@ -10777,6 +10777,7 @@ void App::lift_opener(int64_t now)
         Canvas lc = layer_canvas(layer_[1]);
         layer_bounds_ = menu_.render(lc, fonts_, now, false);
         fonts_.begin_frame(kGlyphCap);
+        over_whole();
     }
     over_dirty_ = false;
     fx y = fx_div(fx_int(menu_.bottom_px() - menu_.panel_h()), ppu()) - tok::gutter;

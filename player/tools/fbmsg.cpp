@@ -23,6 +23,8 @@
 #include <drm/drm.h>
 #include <drm/drm_fourcc.h>
 #include <drm/drm_mode.h>
+
+#include "../gfx/drmpick.h"
 #endif
 #include "../gfx/fblayout.h"
 #include "../gfx/rscratch.h"
@@ -158,15 +160,10 @@ constexpr char kHolderPid[] = "/tmp/funeos-fbmsg.pid";
 
 struct DrmOut {
     int fd = -1;
-    uint32_t conn = 0, crtc = 0, fb = 0, dpms = 0;
-    drm_mode_modeinfo mode{};
+    uint32_t fb = 0;
+    fd::DrmPick pick;
+    int io(unsigned long req, void* arg) const { return ioctl(fd, req, arg); }
 };
-
-template <class T>
-uint64_t ptr(T* p)
-{
-    return (uint64_t)(uintptr_t)p;
-}
 
 void holder_stop()
 {
@@ -199,98 +196,6 @@ void holder_stop()
         usleep(50000);
 }
 
-bool drm_pick(DrmOut& o)
-{
-    drm_mode_card_res res{};
-    if (ioctl(o.fd, DRM_IOCTL_MODE_GETRESOURCES, &res)) {
-        perror("fbmsg: drm resources");
-        return false;
-    }
-    std::vector<uint32_t> crtcs(res.count_crtcs), conns(res.count_connectors);
-    drm_mode_card_res got{};
-    got.count_crtcs = res.count_crtcs;
-    got.crtc_id_ptr = ptr(crtcs.data());
-    got.count_connectors = res.count_connectors;
-    got.connector_id_ptr = ptr(conns.data());
-    if (ioctl(o.fd, DRM_IOCTL_MODE_GETRESOURCES, &got)) {
-        perror("fbmsg: drm resources");
-        return false;
-    }
-    crtcs.resize(std::min<size_t>(crtcs.size(), got.count_crtcs));
-    conns.resize(std::min<size_t>(conns.size(), got.count_connectors));
-    std::vector<uint32_t> encs, props;
-    uint32_t enc = 0;
-    for (uint32_t id : conns) {
-        drm_mode_get_connector c{};
-        c.connector_id = id;
-        if (ioctl(o.fd, DRM_IOCTL_MODE_GETCONNECTOR, &c) || c.connection != 1 || !c.count_modes)
-            continue;
-        std::vector<drm_mode_modeinfo> modes(c.count_modes);
-        encs.assign(c.count_encoders, 0);
-        props.assign(c.count_props, 0);
-        std::vector<uint64_t> vals(c.count_props);
-        drm_mode_get_connector full{};
-        full.connector_id = id;
-        full.count_modes = c.count_modes;
-        full.modes_ptr = ptr(modes.data());
-        full.count_encoders = c.count_encoders;
-        full.encoders_ptr = ptr(encs.data());
-        full.count_props = c.count_props;
-        full.props_ptr = ptr(props.data());
-        full.prop_values_ptr = ptr(vals.data());
-        if (ioctl(o.fd, DRM_IOCTL_MODE_GETCONNECTOR, &full) || full.connection != 1 || !full.count_modes)
-            continue;
-        modes.resize(std::min<size_t>(modes.size(), full.count_modes));
-        encs.resize(std::min<size_t>(encs.size(), full.count_encoders));
-        props.resize(std::min<size_t>(props.size(), full.count_props));
-        o.mode = modes[0];
-        for (const drm_mode_modeinfo& m : modes)
-            if (m.type & DRM_MODE_TYPE_PREFERRED) {
-                o.mode = m;
-                break;
-            }
-        o.conn = id;
-        enc = full.encoder_id;
-        break;
-    }
-    if (!o.conn) {
-        fprintf(stderr, "fbmsg: drm has no connected connector with a mode\n");
-        return false;
-    }
-    if (o.mode.hdisplay != fd::board::kOutputW || o.mode.vdisplay != fd::board::kOutputH) {
-        fprintf(stderr, "fbmsg: drm mode %ux%u is not the %s layout\n", o.mode.hdisplay, o.mode.vdisplay,
-                fd::board::kName);
-        return false;
-    }
-    if (enc)
-        encs.insert(encs.begin(), enc);
-    for (uint32_t e : encs) {
-        drm_mode_get_encoder g{};
-        g.encoder_id = e;
-        if (ioctl(o.fd, DRM_IOCTL_MODE_GETENCODER, &g))
-            continue;
-        o.crtc = g.crtc_id;
-        for (size_t i = 0; !o.crtc && i < crtcs.size() && i < 32; i++)
-            if (g.possible_crtcs >> i & 1)
-                o.crtc = crtcs[i];
-        if (o.crtc)
-            break;
-    }
-    if (!o.crtc) {
-        fprintf(stderr, "fbmsg: drm connector %u has no crtc\n", o.conn);
-        return false;
-    }
-    for (uint32_t id : props) {
-        drm_mode_get_property g{};
-        g.prop_id = id;
-        if (!ioctl(o.fd, DRM_IOCTL_MODE_GETPROPERTY, &g) && strncmp(g.name, "DPMS", sizeof g.name) == 0) {
-            o.dpms = id;
-            break;
-        }
-    }
-    return true;
-}
-
 bool drm_prepare(DrmOut& o)
 {
     namespace b = fd::board;
@@ -304,7 +209,7 @@ bool drm_prepare(DrmOut& o)
         perror("fbmsg: drm master");
         return false;
     }
-    if (!drm_pick(o))
+    if (!fd::drm_pick([&o](unsigned long r, void* a) { return o.io(r, a); }, "fbmsg", o.pick))
         return false;
     drm_mode_create_dumb c{};
     c.width = (uint32_t)b::kOutputW;
@@ -359,31 +264,25 @@ bool drm_prepare(DrmOut& o)
 
 bool drm_commit(const DrmOut& o)
 {
-    if constexpr (fd::board::kDrmDisableFirst) {
-        drm_mode_crtc off{};
-        off.crtc_id = o.crtc;
-        if (ioctl(o.fd, DRM_IOCTL_MODE_SETCRTC, &off)) {
-            perror("fbmsg: drm crtc disable");
-            return false;
-        }
-    }
-    if (o.dpms) {
+    if (!fd::drm_first_off([&o](unsigned long r, void* a) { return o.io(r, a); }, o.pick.crtc, "fbmsg"))
+        return false;
+    if (o.pick.dpms) {
         drm_mode_obj_set_property s{};
         s.value = DRM_MODE_DPMS_ON;
-        s.prop_id = o.dpms;
-        s.obj_id = o.conn;
+        s.prop_id = o.pick.dpms;
+        s.obj_id = o.pick.conn;
         s.obj_type = DRM_MODE_OBJECT_CONNECTOR;
         if (ioctl(o.fd, DRM_IOCTL_MODE_OBJ_SETPROPERTY, &s))
             perror("fbmsg: drm dpms");
     }
-    uint32_t conn = o.conn;
+    uint32_t conn = o.pick.conn;
     drm_mode_crtc c{};
-    c.set_connectors_ptr = ptr(&conn);
+    c.set_connectors_ptr = fd::drm_ptr(&conn);
     c.count_connectors = 1;
-    c.crtc_id = o.crtc;
+    c.crtc_id = o.pick.crtc;
     c.fb_id = o.fb;
     c.mode_valid = 1;
-    c.mode = o.mode;
+    c.mode = o.pick.mode;
     if (ioctl(o.fd, DRM_IOCTL_MODE_SETCRTC, &c)) {
         perror("fbmsg: drm setcrtc");
         return false;
@@ -393,13 +292,32 @@ bool drm_commit(const DrmOut& o)
 
 int drm_hold(const DrmOut& o)
 {
+    int ready[2];
+    if (pipe2(ready, O_CLOEXEC)) {
+        perror("fbmsg: pipe");
+        return 1;
+    }
     pid_t p = fork();
     if (p < 0) {
         perror("fbmsg: fork");
+        close(ready[0]);
+        close(ready[1]);
         return 1;
     }
-    if (p > 0)
-        return 0;
+    if (p > 0) {
+        close(ready[1]);
+        char b = 0;
+        ssize_t n;
+        do
+            n = read(ready[0], &b, 1);
+        while (n < 0 && errno == EINTR);
+        close(ready[0]);
+        if (n == 1)
+            return 0;
+        fprintf(stderr, "fbmsg: the holder did not start\n");
+        return 1;
+    }
+    close(ready[0]);
     setsid();
     if (ioctl(o.fd, DRM_IOCTL_DROP_MASTER, nullptr))
         perror("fbmsg: drm drop master");
@@ -410,13 +328,16 @@ int drm_hold(const DrmOut& o)
         dup2(nul, 2);
     }
     for (int i = 3; i < 256; i++)
-        if (i != o.fd && i != nul)
+        if (i != o.fd && i != nul && i != ready[1])
             close(i);
     int pf = open(kHolderPid, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (pf >= 0) {
         dprintf(pf, "%d\n", (int)getpid());
         close(pf);
     }
+    if (write(ready[1], "1", 1) != 1)
+        _exit(1);
+    close(ready[1]);
     for (;;)
         pause();
 }

@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include "../core/crash.h"
+#include "drmpick.h"
 #include "fblayout.h"
 #include "presentmode.h"
 
@@ -64,9 +65,9 @@ uint64_t ptr(T* p)
 constexpr size_t kDoneCap = 256;
 constexpr int64_t kCrtcSlowNs = 1000000000;
 #ifdef FD_BOARD_PBREC
-constexpr bool kFlipFallback = true, kDsiOnly = true;
+constexpr bool kFlipFallback = true;
 #else
-constexpr bool kFlipFallback = false, kDsiOnly = false;
+constexpr bool kFlipFallback = false;
 #endif
 static_assert(board::kOutputW == kPortraitW && board::kOutputH == kPortraitH, "the canvas fills the output");
 
@@ -133,100 +134,17 @@ bool DrmPresenter::drm_setup()
         return false;
     }
     master_ = true;
-    drm_mode_card_res res{};
-    if (drm_io(DRM_IOCTL_MODE_GETRESOURCES, &res)) {
-        perror("funeos: drm resources");
+    auto io = [this](unsigned long req, void* arg) { return drm_io(req, arg); };
+    DrmPick pick;
+    if (!drm_pick(io, "funeos", pick))
         return false;
-    }
-    std::vector<uint32_t> crtcs(res.count_crtcs), conns(res.count_connectors);
-    drm_mode_card_res got{};
-    got.count_crtcs = res.count_crtcs;
-    got.crtc_id_ptr = ptr(crtcs.data());
-    got.count_connectors = res.count_connectors;
-    got.connector_id_ptr = ptr(conns.data());
-    if (drm_io(DRM_IOCTL_MODE_GETRESOURCES, &got)) {
-        perror("funeos: drm resources");
-        return false;
-    }
-    crtcs.resize(std::min<size_t>(crtcs.size(), got.count_crtcs));
-    conns.resize(std::min<size_t>(conns.size(), got.count_connectors));
-    std::vector<uint32_t> encs, props;
-    uint32_t enc = 0;
-    drm_mode_modeinfo mode{};
-    for (uint32_t id : conns) {
-        drm_mode_get_connector c{};
-        c.connector_id = id;
-        if (drm_io(DRM_IOCTL_MODE_GETCONNECTOR, &c) || c.connection != 1 || !c.count_modes)
-            continue;
-        if constexpr (kDsiOnly)
-            if (c.connector_type != DRM_MODE_CONNECTOR_DSI)
-                continue;
-        std::vector<drm_mode_modeinfo> modes(c.count_modes);
-        encs.assign(c.count_encoders, 0);
-        props.assign(c.count_props, 0);
-        std::vector<uint64_t> vals(c.count_props);
-        drm_mode_get_connector full{};
-        full.connector_id = id;
-        full.count_modes = c.count_modes;
-        full.modes_ptr = ptr(modes.data());
-        full.count_encoders = c.count_encoders;
-        full.encoders_ptr = ptr(encs.data());
-        full.count_props = c.count_props;
-        full.props_ptr = ptr(props.data());
-        full.prop_values_ptr = ptr(vals.data());
-        if (drm_io(DRM_IOCTL_MODE_GETCONNECTOR, &full) || full.connection != 1 || !full.count_modes)
-            continue;
-        modes.resize(std::min<size_t>(modes.size(), full.count_modes));
-        encs.resize(std::min<size_t>(encs.size(), full.count_encoders));
-        props.resize(std::min<size_t>(props.size(), full.count_props));
-        mode = modes[0];
-        for (const drm_mode_modeinfo& m : modes)
-            if (m.type & DRM_MODE_TYPE_PREFERRED) {
-                mode = m;
-                break;
-            }
-        conn_ = id;
-        enc = full.encoder_id;
-        break;
-    }
-    if (!conn_) {
-        fprintf(stderr, "funeos: drm has no connected connector with a mode\n");
-        return false;
-    }
-    if (mode.hdisplay != board::kOutputW || mode.vdisplay != board::kOutputH) {
-        fprintf(stderr, "funeos: drm mode %ux%u is not the %s layout\n", mode.hdisplay, mode.vdisplay,
-                board::kName);
-        return false;
-    }
+    conn_ = pick.conn;
+    crtc_ = pick.crtc;
+    dpms_prop_ = pick.dpms;
+    drm_mode_modeinfo mode = pick.mode;
     period_ns_ = mode.clock ? (int64_t)mode.htotal * mode.vtotal * 1000000 / mode.clock : 16666667;
     if constexpr (kFlipFallback)
         mode_ = mode;
-    if (enc)
-        encs.insert(encs.begin(), enc);
-    for (uint32_t e : encs) {
-        drm_mode_get_encoder g{};
-        g.encoder_id = e;
-        if (drm_io(DRM_IOCTL_MODE_GETENCODER, &g))
-            continue;
-        crtc_ = g.crtc_id;
-        for (size_t i = 0; !crtc_ && i < crtcs.size() && i < 32; i++)
-            if (g.possible_crtcs >> i & 1)
-                crtc_ = crtcs[i];
-        if (crtc_)
-            break;
-    }
-    if (!crtc_) {
-        fprintf(stderr, "funeos: drm connector %u has no crtc\n", conn_);
-        return false;
-    }
-    for (uint32_t id : props) {
-        drm_mode_get_property g{};
-        g.prop_id = id;
-        if (!drm_io(DRM_IOCTL_MODE_GETPROPERTY, &g) && strncmp(g.name, "DPMS", sizeof g.name) == 0) {
-            dpms_prop_ = id;
-            break;
-        }
-    }
     if (!dpms_prop_) {
         fprintf(stderr, "funeos: drm connector %u has no DPMS property\n", conn_);
         return false;
@@ -236,14 +154,8 @@ bool DrmPresenter::drm_setup()
             return false;
     for (int y = 0; y < kPortraitH; y++)
         fill_px(buf_[0].px + (size_t)y * (buf_[0].pitch / 4), 0, board::kOutputW);
-    if constexpr (board::kDrmDisableFirst) {
-        drm_mode_crtc off{};
-        off.crtc_id = crtc_;
-        if (drm_io(DRM_IOCTL_MODE_SETCRTC, &off)) {
-            perror("funeos: drm crtc disable");
-            return false;
-        }
-    }
+    if (!drm_first_off(io, crtc_, "funeos"))
+        return false;
     drm_mode_crtc c{};
     c.set_connectors_ptr = ptr(&conn_);
     c.count_connectors = 1;

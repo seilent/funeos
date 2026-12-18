@@ -190,7 +190,9 @@ put() {
     case $1 in
         "$d"/*) new600 "$1.$$.tmp" "$2" ;;
         *) echo "$2" > "$1.$$.tmp" ;;
-    esac && mv -f "$1.$$.tmp" "$1"
+    esac && mv -f "$1.$$.tmp" "$1" && return 0
+    rm -f "$1.$$.tmp"
+    return 1
 }
 
 vol_reopen() {
@@ -210,13 +212,17 @@ down_mark() {
     local b
     [ $fam = a105 ] || return 0
     read -r b 2> /dev/null < "$r/proc/sys/kernel/random/boot_id" || return 0
-    new600 "$d/shutdown.id.$$.tmp" "$b" && sync && mv -f "$d/shutdown.id.$$.tmp" "$d/shutdown.id" && sync
+    new600 "$d/shutdown.id.$$.tmp" "$b" && sync && mv -f "$d/shutdown.id.$$.tmp" "$d/shutdown.id" && sync && return 0
+    rm -f "$d/shutdown.id.$$.tmp"
+    return 1
 }
 
 put_n() {
     [ $dok = 1 ] || return 1
     [ "$(num "$runs")" = "$1" ] && [ -e "$runs" ] && return 0
-    new600 "$runs.$$.tmp" "$1${build:+ $build}" && sync && mv -f "$runs.$$.tmp" "$runs" && sync
+    new600 "$runs.$$.tmp" "$1${build:+ $build}" && sync && mv -f "$runs.$$.tmp" "$runs" && sync && return 0
+    rm -f "$runs.$$.tmp"
+    return 1
 }
 
 gl_fam() {

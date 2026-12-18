@@ -67,7 +67,7 @@ EOF
 }
 
 player_files() {
-    local o=${FUNEOS_PLAYER_OUT:-$repo/player/out} dst=$ovl/player fonts f ver
+    local o=${FUNEOS_PLAYER_OUT:-$repo/player/out} dst=$ovl/player fonts f ver exf
     face_set "$o/fonts"
     for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/datatable" "${fonts[@]}"; do
         [[ -f $f ]] || die "no $f, run player/build.sh mips"
@@ -83,6 +83,10 @@ player_files() {
     mkdir -p "$dst/etc/funeos"
     "$repo/build/lib/vfatopts.sh" ap80 > "$dst/etc/funeos/vfat.opts"
     chmod 664 "$dst/etc/funeos/vfat.opts"
+    "$repo/build/lib/vfatopts.sh" ap80 group > "$dst/etc/funeos/card.opts"
+    chmod 664 "$dst/etc/funeos/card.opts"
+    exf=$("$repo/build/pkg/exfatprogs.sh" | tail -n 1) || die "build/pkg/exfatprogs.sh failed"
+    install -D -m 775 "$exf/mkfs.exfat" "$dst/usr/sbin/mkfs.exfat"
     install -m 664 "$o/seq" "$dst/etc/funeos/seq"
     install -m 664 "$o/datatable" "$dst/etc/funeos/datatable"
     trust_class "$o" > "$dst/etc/funeos/trust"
@@ -106,7 +110,7 @@ player_files() {
         "$bt/bin/funeos-psload"
     install -D -m 775 -t "$dst/usr/bin" "$bt/bin/amixer" "$bt/bin/dbus-daemon" "$bt/bin/btmgmt"
     alsa_tree "$work/stock/rootfs" "$bt" build/ap80/alsa.txt build/ap80/player.delete "$dst"
-    local lic=("$o/licenses" "$o/audio/licenses" "$bt/licenses" "$bt/licenses-ap80") d
+    local lic=("$o/licenses" "$o/audio/licenses" "$bt/licenses" "$bt/licenses-ap80" "$exf/licenses") d
     rm -rf "$dst/usr/share/doc/funeos/licenses"
     for d in "${lic[@]}"; do
         compgen -G "$d/*.txt" > /dev/null || { echo "fw: no license texts in $d" >&2; exit 1; }

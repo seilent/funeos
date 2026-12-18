@@ -278,7 +278,7 @@ trait kExfatUtf8Charset 0
 trait kMount "/mnt/sd_0"
 trait kMountRoot ""
 trait kVfatData "codepage=936,iocharset=utf8,shortname=mixed,errors=remount-ro"
-trait kCardGroup ""
+trait kCardGroup "iocharset=utf8"
 trait kCardMask ""
 trait kMtp 0
 trait kMtpId 0
@@ -290,7 +290,7 @@ trait kMkfsExcl 1
 trait kMkfsAlign 0
 trait kFatClusterCap 33554432
 trait kFormatK 0
-trait kMkfsExfat ""
+trait kMkfsExfat "/usr/sbin/mkfs.exfat"
 trait kUpdateKind Ap80Iso
 trait kUpdateFile "update.upt"
 trait kSignFile "ap80.upt"

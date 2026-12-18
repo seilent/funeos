@@ -82,21 +82,38 @@ std::string fw_note_text(const std::string& fw, const std::string& back, bool fu
                 : head + " " + kM500FwMay;
 }
 
-std::string stock_find(const std::string& dir, const StockRow& r)
-{
-    if (dir.empty())
-        return "no folder is named";
-    std::string boot = path_join(dir, "boot.img"), init = path_join(dir, "init_boot.img");
+struct StockFiles {
+    std::string why, bs, is;
     uint64_t bn = 0, in = 0;
+};
+
+StockFiles stock_read(const std::string& dir)
+{
+    StockFiles f;
+    if (dir.empty()) {
+        f.why = "no folder is named";
+        return f;
+    }
+    std::string boot = path_join(dir, "boot.img"), init = path_join(dir, "init_boot.img");
     if (is_link(dir) || is_link(boot) || is_link(init))
-        return "the folder or a file in it is a link";
-    if (!file_size(boot, bn) || !file_size(init, in))
-        return "boot.img or init_boot.img is missing";
-    std::string bs = sha256_file(boot), is = sha256_file(init);
-    if (r.boot_len == bn && r.init_len == in && bs == r.boot_sha && is == r.init_sha)
+        f.why = "the folder or a file in it is a link";
+    else if (!file_size(boot, f.bn) || !file_size(init, f.in))
+        f.why = "boot.img or init_boot.img is missing";
+    if (!f.why.empty())
+        return f;
+    f.bs = sha256_file(boot);
+    f.is = sha256_file(init);
+    return f;
+}
+
+std::string stock_match(const StockFiles& f, const StockRow& r)
+{
+    if (!f.why.empty())
+        return f.why;
+    if (r.boot_len == f.bn && r.init_len == f.in && f.bs == r.boot_sha && f.is == r.init_sha)
         return "";
-    return "boot.img of " + std::to_string(bn) + " bytes, sha256 " + bs + ", and init_boot.img of " +
-           std::to_string(in) + " bytes, sha256 " + is + ", are not HiBy firmware " + r.fw;
+    return "boot.img of " + std::to_string(f.bn) + " bytes, sha256 " + f.bs + ", and init_boot.img of " +
+           std::to_string(f.in) + " bytes, sha256 " + f.is + ", are not HiBy firmware " + r.fw;
 }
 
 std::string apply_why(const std::string& word)
@@ -615,28 +632,23 @@ bool Flow::m5_restore_asks(Step& w)
     if (m5_.dir.empty()) {
         std::string fw = j_.kept("fw");
         std::string dir = !io_.folder.empty() ? io_.folder : base_folder();
+        StockFiles f = stock_read(dir);
         const StockRow* row = stock_row(fw);
         if (!row) {
-            std::string held;
-            for (const StockRow& r : kStock) {
-                if (row || !row_set(r))
-                    continue;
-                std::string miss = stock_find(dir, r);
-                if (miss.empty())
+            for (const StockRow& r : kStock)
+                if (!row && row_set(r) && stock_match(f, r).empty())
                     row = &r;
-                else
-                    held = miss;
-            }
             io_.log.line("m500 restore: HiBy firmware " +
                          (fw.empty() ? std::string("not on record") : journal_shown(fw)) + ", rows for " + versions() +
-                         (row ? ", the files in the folder are HiBy firmware " + std::string(row->fw) : ": " + held));
+                         (row ? ", the files in the folder are HiBy firmware " + std::string(row->fw)
+                              : ": " + (f.why.empty() ? "the files in the folder match no row" : f.why)));
         }
         if (!row) {
             w = m5_stop("firmware", fw.empty() ? fill(kM500FwNone, {versions()})
                                                : fill(kM500FwUnknown, {journal_shown(fw), versions()}));
             return false;
         }
-        std::string why = stock_find(dir, *row);
+        std::string why = stock_match(f, *row);
         io_.log.line("m500 restore folder " + (dir.empty() ? std::string("none") : dir) + ": " +
                      (why.empty() ? "HiBy firmware " + std::string(row->fw) : why));
         if (!why.empty()) {
@@ -647,7 +659,11 @@ bool Flow::m5_restore_asks(Step& w)
         m5_.fw = row->fw;
     }
     if (!flow_has(j_, "asked", "restore")) {
-        std::string text = fill(kM500RestoreAsk, {m5_.fw}), top, sub, copy;
+        std::string text = fill(kM500RestoreAsk, {m5_.fw}), top, sub, copy, had = j_.kept("fw");
+        if (had != m5_.fw)
+            text = (had.empty() ? fill(kM500RestoreFwUnread, {m5_.fw})
+                                : fill(kM500RestoreFwOther, {journal_shown(had), m5_.fw})) +
+                   " " + text;
         for (const auto& l : j_.lines()) {
             if (l.first == "flow")
                 sub.clear();

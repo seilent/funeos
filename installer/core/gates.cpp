@@ -594,7 +594,7 @@ const char* const kM500FwUnread =
     "This player's HiBy firmware could not be read. funeOS was made for HiBy firmware {0}.";
 const char* const kM500FwGoesOn = "The install goes on.";
 const char* const kM500FwMay = "On this firmware funeOS may not start, or may start with no picture or sound.";
-const char* const kM500FwBack = "You can put back only {1}, from its files: {0}.";
+const char* const kM500FwBack = "To put back {1} later, you need its boot.img and init_boot.img. Then {0}.";
 const char* const kM500FwUnknown = "This player's HiBy firmware {0} is not a known version (known: {1}).";
 const char* const kM500FwNone = "This player's HiBy firmware version is not on record (known: {0}). Keep the report.";
 const char* const kM500Slot = "The player is not ready for funeOS. Restart the player, then run the installer again.";
@@ -649,6 +649,11 @@ const char* const kM500NoStock = "No boot.img and init_boot.img of HiBy firmware
 const char* const kM500StockChanged =
     "The HiBy firmware files in {0} changed since they were checked. Put them back as they were, then {1}.";
 const char* const kM500RestoreAsk = "Restore HiBy's firmware {0}. funeOS and its data on the player are erased.";
+const char* const kM500RestoreFwOther = "This player ran HiBy firmware {0}, and the files in the folder are HiBy "
+                                        "firmware {1}. The player may not start Android with parts of both.";
+const char* const kM500RestoreFwUnread = "This player's HiBy firmware version is not on record, and the files in the "
+                                         "folder are HiBy firmware {0}. The player may not start Android if it ran "
+                                         "another version.";
 const char* const kM500Restoring = "Writing HiBy's firmware to the player: step {0} of {1}. Keep the cable in.";
 const char* const kM500Restored = "HiBy's firmware is restored on the player.";
 const char* const kM500RestoreUnseen = "HiBy's firmware was written to the player. Check that the player starts HiBy's "

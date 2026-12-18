@@ -364,6 +364,8 @@ extern const char* const kM500EraseNoFiles;
 extern const char* const kM500NoStock;
 extern const char* const kM500StockChanged;
 extern const char* const kM500RestoreAsk;
+extern const char* const kM500RestoreFwOther;
+extern const char* const kM500RestoreFwUnread;
 extern const char* const kM500Restoring;
 extern const char* const kM500Restored;
 extern const char* const kM500RestoreUnseen;

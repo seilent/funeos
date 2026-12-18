@@ -147,7 +147,8 @@ bool fb_number(const std::string& text, uint64_t& out)
 
 uint64_t fb_flash_ms(size_t n) { return 30000 + (uint64_t)n / 1000; }
 
-UsbError Fastboot::open(const UsbDevice& d, bool busy_unlock, const std::string& want_serial, const FbLoader& loader)
+UsbError Fastboot::open(const UsbDevice& d, bool busy_unlock, const std::string& want_serial, const FbLoader& loader,
+                        uint64_t flush_max)
 {
     close();
     loader_ = &loader;
@@ -155,6 +156,7 @@ UsbError Fastboot::open(const UsbDevice& d, bool busy_unlock, const std::string&
     open_step_ = "the fastboot download size";
     if (!fb_number(loader.download_max, max_))
         return UsbError::Other;
+    flush_ = loader.serial_probe ? max_ : flush_max;
     open_step_ = "the fastboot interface lookup";
     const UsbIface* f = d.iface(0xff, 0x42, 0x03);
     if (!f || !f->ep_in || !f->ep_out)
@@ -198,7 +200,7 @@ UsbError Fastboot::open(const UsbDevice& d, bool busy_unlock, const std::string&
 FbProbe Fastboot::check(const UsbDevice& d, const std::string& want, UsbError& e)
 {
     bool by_serial = d.serial.empty() && loader_->serial_probe;
-    bool bound = loader_->serial_probe && !by_serial && !want.empty() && lower(d.serial) == lower(want);
+    bool bound = flush_ > 0 && !by_serial && !want.empty() && lower(d.serial) == lower(want);
     std::string cmd = by_serial ? "getvar:serialno" : "getvar:max-download-size";
     bool resent = false, flushed = false;
     e = UsbError::Ok;
@@ -444,7 +446,7 @@ bool Fastboot::flush()
     int writes = 0;
     bool replied = false;
     std::string end;
-    while (!replied && sent < max_ + kFbChunk) {
+    while (!replied && sent < flush_ + kFbChunk) {
         UsbError e = t_.bulk_out(out_, zero.data(), zero.size(), kFbFlushMs);
         writes++;
         if (e != UsbError::Ok) {

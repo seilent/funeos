@@ -53,7 +53,7 @@ class Fastboot {
 public:
     Fastboot(Transport& t, Clock& c, Log& log) : t_(t), c_(c), log_(log) {}
     UsbError open(const UsbDevice& d, bool busy_unlock, const std::string& want_serial = "",
-                  const FbLoader& loader = kFbA105);
+                  const FbLoader& loader = kFbA105, uint64_t flush_max = 0);
     void close();
     bool busy_unlock() const { return busy_; }
     uint64_t download_cap() const { return max_; }
@@ -91,7 +91,7 @@ private:
     uint8_t in_ = 0, out_ = 0;
     std::string id_, serial_, probe_text_, open_step_;
     const FbLoader* loader_ = &kFbA105;
-    uint64_t max_ = 0;
+    uint64_t max_ = 0, flush_ = 0;
     FbProbe probe_ = FbProbe::Silent;
     FbFault fault_;
     bool busy_ = false, open_ = false, tainted_ = false, probed_ = false, clean_ = false;

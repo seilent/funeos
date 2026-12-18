@@ -19797,42 +19797,6 @@ bool App::shot_page_point(const std::string& part, const std::string& arg, fx& x
 }
 #endif
 
-void App::shot_style_stack() const
-{
-    if constexpr (board::kStyleUi) {
-        std::string ids;
-        for (int i = 0; i <= (int)PageId::SearchHits; i++)
-            if (style_.holds((PageId)i))
-                ids += " " + std::to_string(i) + "@" + std::to_string(style_.depth_of((PageId)i));
-        log_info("funeos: style stack depth %d, shared%s\n", style_.depth(), ids.c_str());
-    }
-}
-
-void App::shot_style_hold() const
-{
-    if constexpr (board::kStyleUi)
-        log_info("funeos: shot style hold elapsed %s seek %lld player %lld\n",
-                 format_time(style_.elapsed_ms()).c_str(), (long long)key_seek_.pos,
-                 (long long)(player_ ? player_->position_ms() : -1));
-}
-
-void App::shot_ask_state() const
-{
-    log_info("funeos: ask state phase %d, settled %d, over %d, closing %d, lock %d, keyboard %d, touch down %d, "
-             "seek holds %d\n",
-             (int)phase_, (int)page_settled(), (int)over_, (int)overlay_closing(), (int)lock_shown_, (int)kbd_.active(),
-             (int)touch_down_, seek_holds_);
-}
-
-void App::shot_switch_state() const
-{
-    std::string ids;
-    for (const StackEntry& e : stack_)
-        ids += " " + std::to_string((int)e.id);
-    log_info("funeos: switch state style %d, zune stack%s, over %d, items %zu, keyboard %d, text length %zu\n",
-             (int)style_on(), ids.c_str(), (int)over_, dialog_items_.size(), (int)kbd_.active(), kbd_.text().size());
-}
-
 void App::style_key(const Event& e, int64_t now)
 {
     if constexpr (board::kStyleUi) {

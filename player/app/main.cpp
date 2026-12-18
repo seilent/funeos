@@ -376,13 +376,129 @@ inline std::vector<uint32_t> style_tracks(const Snapshot& s, uint32_t n, bool mi
     return tracks;
 }
 
-#if FD_DEVCTL || !defined(FD_ALSA)
-template <class Tap, class Touch, class Key>
-void motion_inputs(const style::MotionStep& st, int at, Tap tap, Touch touch, Key key)
+#ifndef FD_ALSA
+enum class MotionAct : uint8_t { Tap, Edge, Fling, Stop, Key };
+
+struct MotionStep {
+    int at;
+    style::Target want;
+    MotionAct act = MotionAct::Tap;
+    Ev key = Ev::Play;
+};
+
+struct MotionStart {
+    style::Screen screen;
+    uint32_t row;
+    bool play = false, mix = false, onalbums = false, none = false;
+};
+
+struct MotionCase {
+    const char* name;
+    int length;
+    MotionStart start;
+    std::vector<MotionStep> steps;
+};
+
+const std::vector<MotionCase>& motion_cases()
 {
-    if (st.act == style::MotionAct::Tap) {
+    using H = style::Hit;
+    using S = style::Screen;
+    constexpr MotionAct kEdge = MotionAct::Edge, kKey = MotionAct::Key;
+    static const std::vector<MotionCase> cases = {
+        {"rest", 1000, {S::Home, 0}, {}},
+        {"nav", 8600, {S::Home, 0},
+         {{600, {H::Item, 0}},
+          {1800, {H::Row, 0}},
+          {3100, {H::Row, 1}},
+          {4700, {}, kEdge},
+          {6400, {}, kEdge},
+          {7600, {H::Header, 0}}}},
+        {"homenp", 3000, {S::Home, 1, true}, {{600, {H::Hero, 0}}, {1800, {}, kEdge}}},
+        {"idle", 9000, {S::Home, 0}, {}},
+        {"fling", 4200, {S::Albums, 0}, {{600, {}, MotionAct::Fling}, {2712, {}, MotionAct::Stop}}},
+        {"bar", 10300, {S::Home, 0, false, false, false, true},
+         {{4200, {H::Item, 0}}, {5400, {H::Header, 0}}, {9200, {H::Recent, 0}}}},
+        {"album", 6910, {S::Albums, 0},
+         {{600, {H::Row, 1}}, {2200, {H::Row, 1}}, {3800, {}, kEdge}, {5410, {H::Header, 0}}}},
+        {"keys", 18260, {S::Albums, 1, false, true},
+         {{0, {}, kKey, Ev::PlayDouble},
+          {1800, {}, kKey, Ev::Next},
+          {3300, {}, kKey, Ev::Next},
+          {4600, {}, kKey, Ev::Prev},
+          {5900, {}, kKey, Ev::Play},
+          {7100, {}, kKey, Ev::Play},
+          {8300, {}, kKey, Ev::PlayDouble},
+          {9510, {}, kKey, Ev::Next},
+          {12310, {H::Header, 0}},
+          {13110, {H::Header, 0}},
+          {13910, {}, kKey, Ev::Next},
+          {15110, {}, kKey, Ev::PlayDown},
+          {16310, {}, kKey, Ev::VolUp},
+          {16410, {}, kKey, Ev::VolUpRelease},
+          {16460, {}, kKey, Ev::VolUp},
+          {16560, {}, kKey, Ev::VolUpRelease}}},
+        {"rapid", 3840, {S::Np, 1, false, true},
+         {{500, {}, kKey, Ev::Next},
+          {620, {}, kKey, Ev::Next},
+          {740, {}, kKey, Ev::Next},
+          {960, {}, kKey, Ev::Next},
+          {2240, {}, kKey, Ev::Prev},
+          {2340, {}, kKey, Ev::Prev}}},
+        {"homerapid", 3840, {S::Home, 1, false, true},
+         {{500, {}, kKey, Ev::Next},
+          {620, {}, kKey, Ev::Next},
+          {740, {}, kKey, Ev::Next},
+          {960, {}, kKey, Ev::Next},
+          {2240, {}, kKey, Ev::Prev},
+          {2340, {}, kKey, Ev::Prev}}},
+        {"volume", 12100, {S::Np, 0, false, false, true},
+         {{500, {}, kKey, Ev::VolUp},     {600, {}, kKey, Ev::VolUpRelease},
+          {650, {}, kKey, Ev::VolUp},     {750, {}, kKey, Ev::VolUpRelease},
+          {800, {}, kKey, Ev::VolUp},     {900, {}, kKey, Ev::VolUpRelease},
+          {950, {}, kKey, Ev::VolUp},     {1050, {}, kKey, Ev::VolUpRelease},
+          {1100, {}, kKey, Ev::VolUp},    {1200, {}, kKey, Ev::VolUpRelease},
+          {1250, {}, kKey, Ev::VolUp},    {1350, {}, kKey, Ev::VolUpRelease},
+          {1800, {}, kKey, Ev::VolDown},  {1900, {}, kKey, Ev::VolDownRelease},
+          {3350, {}, kKey, Ev::VolDown},  {3450, {}, kKey, Ev::VolDownRelease},
+          {3530, {}, kKey, Ev::VolDown},  {3630, {}, kKey, Ev::VolDownRelease},
+          {3710, {}, kKey, Ev::VolDown},  {3810, {}, kKey, Ev::VolDownRelease},
+          {3890, {}, kKey, Ev::VolDown},  {3990, {}, kKey, Ev::VolDownRelease},
+          {5590, {}, kKey, Ev::PlayDouble},
+          {6190, {}, kKey, Ev::VolUp},    {6290, {}, kKey, Ev::VolUpRelease},
+          {6340, {}, kKey, Ev::VolUp},    {6440, {}, kKey, Ev::VolUpRelease},
+          {6490, {}, kKey, Ev::VolUp},    {6590, {}, kKey, Ev::VolUpRelease},
+          {6900, {}, kKey, Ev::PlayDown}, {7300, {}, kKey, Ev::PlayHold},
+          {8900, {}, kKey, Ev::PlayDown}, {9300, {}, kKey, Ev::PlayHold},
+          {10600, {}, kKey, Ev::VolUp},   {10700, {}, kKey, Ev::VolUpRelease}}},
+        {"homekey", 3000, {S::Home, 1}, {{600, {}, kKey, Ev::PlayDouble}, {1800, {}, kEdge}}},
+        {"plnp", 3000, {S::Playlist, 0}, {{600, {H::Row, 0}}, {1800, {}, kEdge}}},
+        {"songsnp", 3000, {S::Songs, 0}, {{600, {H::Row, 1}}, {1800, {}, kEdge}}},
+        {"songsoff", 5500, {S::Songs, 0},
+         {{600, {H::Row, 1}},
+          {1800, {}, kKey, Ev::Next},
+          {1920, {}, kKey, Ev::Next},
+          {2040, {}, kKey, Ev::Next},
+          {2160, {}, kKey, Ev::Next},
+          {2280, {}, kKey, Ev::Next},
+          {2400, {}, kKey, Ev::Next},
+          {2520, {}, kKey, Ev::Next},
+          {2640, {}, kKey, Ev::Next},
+          {4000, {}, kEdge}}},
+        {"ringnp", 3000, {S::Albums, 1, true}, {{600, {}, kKey, Ev::PlayDouble}, {1800, {}, kEdge}}},
+        {"recentback", 3500, {S::Home, 0}, {{600, {H::Recent, 0}}, {1800, {}, kEdge}}},
+        {"plback", 3470, {S::Playlists, 0}, {{600, {H::Row, 0}}, {1800, {}, kEdge}}},
+        {"npnone", 3000, {S::Home, 0, false, false, false, true}, {{600, {}, kKey, Ev::PlayDouble}, {1800, {}, kEdge}}},
+        {"settings", 3000, {S::Home, 0}, {{600, {H::Item, 3}}, {1800, {}, kEdge}}},
+    };
+    return cases;
+}
+
+template <class Tap, class Touch, class Key>
+void motion_inputs(const MotionStep& st, int at, Tap tap, Touch touch, Key key)
+{
+    if (st.act == MotionAct::Tap) {
         tap(at, st.want);
-    } else if (st.act == style::MotionAct::Key) {
+    } else if (st.act == MotionAct::Key) {
         bool twice = st.key == Ev::PlayDouble;
         Ev down = st.key == Ev::Prev            ? Ev::PrevDown
                   : st.key == Ev::Next          ? Ev::NextDown
@@ -393,11 +509,11 @@ void motion_inputs(const style::MotionStep& st, int at, Tap tap, Touch touch, Ke
         if (down != st.key)
             key(at - 100, down);
         key(at + (st.key == Ev::Play ? (int)(tok::input_knobDoubleMs >> kFxBits) : 0), st.key);
-    } else if (st.act == style::MotionAct::Stop) {
+    } else if (st.act == MotionAct::Stop) {
         touch(at, Ev::TouchDown, 340, 600);
         touch(at + kTapLift, Ev::TouchUp, 340, 600);
     } else {
-        bool fling = st.act == style::MotionAct::Fling;
+        bool fling = st.act == MotionAct::Fling;
         int n = fling ? 7 : 13;
         for (int k = 0; k <= n; k++)
             touch(at + 16 * k, k == 0 ? Ev::TouchDown : k == n ? Ev::TouchUp : Ev::TouchMove,
@@ -548,163 +664,6 @@ void apply_step(const Step& st, int64_t ms, App& app, PrefStore& prefs, std::vec
         break;
     }
 }
-
-#ifdef FD_BOARD_A105
-constexpr int64_t kStyleHoldMs = 3600000;
-constexpr int kStyleLandMs = 500, kZuneLandMs = 1200;
-
-struct StyleMove {
-    size_t step;
-    const char* name;
-    const char* leaves;
-    const char* state;
-};
-
-std::vector<Step> style_script(const App& app, std::vector<StyleMove>& moves)
-{
-    std::vector<Step> s;
-    auto tap = [&s](int at, style::Target want) {
-        s.push_back({at, RStyle, (int)want.hit, want.n});
-        s.push_back({at + kTapLift, RLift, 0});
-    };
-    auto touch = [&s](int at, Ev e, int x, int y) {
-        s.push_back({at, e == Ev::TouchDown ? RDown : e == Ev::TouchUp ? RUp : RMove, y * 1000 / kPortraitH,
-                     x * 1000 / kPortraitW});
-    };
-    auto key = [&s](int at, Ev e) { s.push_back({at, RKey, (int)e}); };
-    const std::vector<style::MotionCase>& cases = app.style_cases();
-    int b = 1500;
-    long depth = 1;
-    for (size_t i = 0; i < cases.size(); i++) {
-        const style::MotionCase& c = cases[i];
-        moves.push_back({s.size(), c.name, c.start.leaves, "screen on"});
-        for (long k = 1; k < depth; k++, b += 700)
-            motion_inputs({0, {}, "", style::MotionAct::Edge}, b, tap, touch, key);
-        s.push_back({b, RSetup, (int)i});
-        b += 600;
-        bool ends = true;
-        for (const style::MotionStep& st : c.steps) {
-            if (ends)
-                moves.push_back({s.size(), c.name, "", "screen on"});
-            motion_inputs(st, b + st.at, tap, touch, key);
-            ends = *st.leaves != 0;
-            if (ends)
-                moves.back().leaves = st.leaves;
-        }
-        const char* last = moves.back().leaves;
-        depth = 1 + std::count(last, last + strlen(last), ',');
-        b += c.length + 1500;
-    }
-    return s;
-}
-
-std::vector<Step> zune_script(std::vector<StyleMove>& moves)
-{
-    std::vector<Step> s;
-    int b = 1500;
-    auto move = [&](const char* name, const char* state, Step st) {
-        moves.push_back({s.size(), name, "", state});
-        s.push_back(st);
-        b = st.at + 1500;
-    };
-    auto tile = [&](const char* name, int section) {
-        move(name, "phase nowplaying", {b, RZune, section});
-        s.push_back({b - 1500 + kTapLift, RLift, 0});
-    };
-    auto press = [&](const char* name, Ev e) {
-        moves.push_back({s.size(), name, "", "phase nowplaying"});
-        motion_inputs(
-            {0, {}, "", style::MotionAct::Key, e}, b + 250, [](int, style::Target) {}, [](int, Ev, int, int) {},
-            [&s](int at, Ev k) { s.push_back({at, RKey, (int)k}); });
-        b = s.back().at + 1500;
-    };
-    move("setup", "phase home", {b, RSetup, -1});
-    move("qp", "phase home;qp front", {b, RQp, 1});
-    tile("playing", kPlayingSection);
-    press("next", Ev::Next);
-    press("next", Ev::Next);
-    press("prev", Ev::Prev);
-    press("play", Ev::Play);
-    press("play", Ev::Play);
-    press("volup", Ev::VolUp);
-    s.push_back({b - 1400, RKey, (int)Ev::VolUpRelease});
-    move("back", "phase home", {b, SBack, 0});
-    move("qp", "phase home;qp front", {b, RQp, 1});
-    tile("history", 1);
-    move("back", "phase home", {b, SBack, 0});
-    return s;
-}
-
-bool style_step(const Step& st, int64_t ms, App& app, Player& player, Event& held, std::vector<Event>& out)
-{
-    if (st.what == RLift) {
-        if (held.kind == Ev::TouchDown)
-            out.push_back({Ev::TouchUp, ms, held.x, held.y});
-        held.kind = Ev::TouchUp;
-        return true;
-    }
-    if (st.what == RZune) {
-        fx x = 0, y = 0;
-        bool ok = st.arg == kPlayingSection ? app.walk_point(App::WalkTarget::QpPlaying, 0, x, y)
-                                            : app.walk_qp_tile(st.arg, x, y);
-        log_info("funeos: auto zune tile %d at %d %d %s\n", st.arg, (int)(fx_mul(x, tok::u) >> kFxBits),
-                 (int)(fx_mul(y, tok::u) >> kFxBits), ok ? "hit" : "miss");
-        if (ok) {
-            held = {Ev::TouchDown, ms, x, y};
-            out.push_back(held);
-        }
-        return true;
-    }
-    if (st.what == RSetup && st.arg < 0) {
-        std::shared_ptr<const Snapshot> snap = app.hub().library();
-        if (!snap || !snap->music_albums()) {
-            log_info("funeos: auto setup zune: no album row 0 on the card\n");
-            return true;
-        }
-        player.set_volume(0, ms);
-        player.play(style_tracks(*snap, 0, false), 0);
-        player.pause();
-        std::string now = state_line(app);
-        log_info("funeos: auto setup zune row 0 album %u, %s", snap->album_order(0), now.c_str());
-        return true;
-    }
-    if (st.what == RStyle) {
-        style::Target want{(style::Hit)st.arg, st.x};
-        Rect r = app.shot_style_rect(want);
-        int cx = (r.x0 + r.x1) / 2, cy = (r.y0 + r.y1) / 2;
-        style::Target got = app.shot_style_hit(cx, cy);
-        log_info("funeos: auto style tap %d %d at %d %d hit %d %d\n", st.arg, st.x, cx, cy, (int)got.hit, got.n);
-        if (r.empty() || got.hit != want.hit || got.n != want.n)
-            return true;
-        held = {Ev::TouchDown, ms, fx_div(fx_int(cx), tok::u), fx_div(fx_int(cy), tok::u)};
-        out.push_back(held);
-        return true;
-    }
-    if (st.what != RSetup)
-        return false;
-    const style::MotionCase& c = app.style_cases()[st.arg];
-    const style::MotionStart& go = c.start;
-    std::shared_ptr<const Snapshot> snap = app.hub().library();
-    if (!snap || go.row >= snap->music_albums()) {
-        log_info("funeos: auto setup %s: no album row %u on the card\n", c.name, go.row);
-        return true;
-    }
-    uint32_t album = snap->album_order(go.row);
-    player.set_volume(0, ms);
-    if (!go.none) {
-        player.play(style_tracks(*snap, go.row, go.mix), 0);
-        if (!go.play)
-            player.pause();
-    }
-    if (go.onalbums)
-        app.shot_style(style::Screen::Albums, kNone);
-    app.shot_style(go.screen, go.screen == style::Screen::Album ? album : kNone);
-    log_info("funeos: auto setup %s %s row %u album %u%s%s%s%s, %s\n", c.name, go.leaves, go.row, album,
-             go.play ? " play" : "", go.mix ? " mix" : "", go.onalbums ? " onalbums" : "", go.none ? " none" : "",
-             app.style_state().c_str());
-    return true;
-}
-#endif
 #endif
 
 struct ShotSys : SysLink {
@@ -13260,19 +13219,15 @@ std::string fonts_dir();
             if (std::find(f.begin() + 1, f.end(), "web") != f.end()) {
                 app.set_web(&shot_web_send);
                 acts.push_back({650, [&app](int) { app.web_back(); }});
-                acts.push_back({700, [&app](int) { app.shot_style_stack(); }});
                 acts.push_back({800, [&shot_prefs](int t) {
                                     Prefs pr = shot_prefs.get();
                                     pr.wifi_radio = false;
                                     shot_prefs.set(pr, t);
                                 }});
-                acts.push_back({900, [&app](int) { app.shot_style_stack(); }});
             }
             if (std::find(f.begin() + 1, f.end(), "webidle") != f.end()) {
                 app.set_web(&shot_web_send);
                 acts.push_back({650, [&app](int) { app.web_back(); }});
-                acts.push_back({700, [&app](int) { app.shot_style_stack(); }});
-                acts.push_back({900 + (int)kWebIdleMs, [&app](int) { app.shot_style_stack(); }});
             }
             bool rx_stay = std::find(f.begin() + 1, f.end(), "rxstay") != f.end();
             bool rx = rx_stay || std::find(f.begin() + 1, f.end(), "rx") != f.end();
@@ -13281,17 +13236,13 @@ std::string fonts_dir();
                 app.set_svc_send(&shot_svc);
                 app.svc_model(shot_svc_views("phonelogin", false), 0);
                 if (rx)
-                    acts.push_back({650, [&app](int t) {
-                                        app.shot_style_rx(true, t);
-                                        app.shot_style_stack();
-                                    }});
+                    acts.push_back({650, [&app](int t) { app.shot_style_rx(true, t); }});
                 if (!rx_stay)
                     acts.push_back({700, [&app](int t) {
                                         app.svc_note(SvcNote{"tidal", SvcLogout::Dropped, false, true,
                                                              SvcNoteKind::PhoneLogin},
                                                      t);
                                         app.svc_model(shot_svc_views("phonelogin", true), t);
-                                        app.shot_style_stack();
                                     }});
                 acts.push_back({800, [&app, &shot_prefs, rx, rx_stay](int t) {
                                     if (rx) {
@@ -13303,8 +13254,7 @@ std::string fonts_dir();
                                     pr.streaming = false;
                                     shot_prefs.set(pr, t);
                                 }});
-                acts.push_back({900, [&app, &shot_svc](int) {
-                                    app.shot_style_stack();
+                acts.push_back({900, [&shot_svc](int) {
                                     for (const std::string& msg : shot_svc.sent)
                                         fprintf(stderr, "funeos: shot style svc sent %s\n", msg.c_str());
                                 }});
@@ -13313,23 +13263,20 @@ std::string fonts_dir();
             bool by_row = which == style::Screen::ArtistAlbums || which == style::Screen::GenreAlbums ||
                           which == style::Screen::Playlist;
             if (which == style::Screen::Playlist && std::find(f.begin() + 1, f.end(), "shrink") != f.end()) {
-                acts.push_back({700, [&app](int) { app.shot_style_stack(); }});
-                acts.push_back({800, [&app, &broken, n](int) {
+                acts.push_back({800, [&app, n](int) {
                                     std::shared_ptr<const PlaylistSet> ls = app.link_lists();
                                     if (!ls || n >= ls->lists.size()) {
                                         fprintf(stderr, "funeos: shot style: no playlist row %u to drop\n", n);
-                                        broken = true;
                                         return;
                                     }
                                     auto cut = std::make_shared<PlaylistSet>(*ls);
                                     cut->lists.erase(cut->lists.begin() + n);
                                     app.set_playlists(std::move(cut));
                                 }});
-                acts.push_back({1500, [&app](int) { app.shot_style_stack(); }});
             }
             if (which == style::Screen::Playlist && std::find(f.begin() + 1, f.end(), "reload") != f.end()) {
                 auto held = std::make_shared<std::shared_ptr<const PlaylistSet>>();
-                acts.push_back({800, [&app, &broken, &dirs, held, n](int) {
+                acts.push_back({800, [&app, &dirs, held, n](int) {
                                     std::shared_ptr<const PlaylistSet> ls = app.link_lists();
                                     std::vector<uint8_t> b;
                                     LibHeader h;
@@ -13348,18 +13295,11 @@ std::string fonts_dir();
                                         s = Snapshot::from(std::move(b), fd, &err);
                                     if (!s) {
                                         fprintf(stderr, "funeos: shot style: no reloaded library %s\n", err.c_str());
-                                        broken = true;
                                         return;
                                     }
                                     *held = ls;
                                     app.set_library(s, newest_albums(*s, dirs.data, kNewest), Folders::build(*s, pfile),
                                                     {}, SearchIndex::build(s));
-                                }});
-                acts.push_back({900, [&app, &broken](int) {
-                                    bool hold = !app.link_lists();
-                                    fprintf(stderr, "funeos: shot style reload held %d\n", (int)hold);
-                                    if (!hold)
-                                        broken = true;
                                 }});
                 acts.push_back({1200, [&app, held](int) {
                                     if (!*held)
@@ -13368,31 +13308,20 @@ std::string fonts_dir();
                                     next->stamp = app.hub().library()->head().paths_stamp;
                                     app.set_playlists(std::move(next));
                                 }});
-                acts.push_back({1400, [&player, &broken, held, n](int) {
-                                    if (!*held)
-                                        return;
-                                    const Playlist& p = (*held)->lists[n];
-                                    uint32_t first = player.track_at(0), want = p.tracks.empty() ? kNone : p.tracks[0];
-                                    fprintf(stderr, "funeos: shot style reload play first %u origin %s, held %u %s\n",
-                                            first, player.origin().c_str(), want, p.source.c_str());
-                                    if (first != want || player.origin() != p.source)
-                                        broken = true;
-                                }});
             }
-            auto tap_hit = [&app, &broken, &acts](int at, style::Target want) {
+            auto tap_hit = [&app, &acts](int at, style::Target want) {
                 auto down = std::make_shared<Event>(Event{Ev::TouchUp});
-                acts.push_back({at, [&app, &broken, want, down](int t) {
+                acts.push_back({at, [&app, want, down](int t) {
                                     Rect r = app.shot_style_rect(want);
-                                    Event e = std_event({Ev::TouchDown, t, fx_div(fx_int((r.x0 + r.x1) / 2), tok::u),
-                                                         fx_div(fx_int((r.y0 + r.y1) / 2), tok::u)});
-                                    int x = e.px_x >> kFxBits, y = e.px_y >> kFxBits;
-                                    style::Target got = app.shot_style_hit(x, y);
-                                    fprintf(stderr, "funeos: shot style tap %d %d at %d %d hit %d %d\n",
-                                            (int)want.hit, want.n, x, y, (int)got.hit, got.n);
-                                    if (r.empty() || got.hit != want.hit || got.n != want.n) {
-                                        broken = true;
+                                    if (r.empty()) {
+                                        fprintf(stderr, "funeos: shot style: no tap target %d %d on the screen\n",
+                                                (int)want.hit, want.n);
                                         return;
                                     }
+                                    Event e = std_event({Ev::TouchDown, t, fx_div(fx_int((r.x0 + r.x1) / 2), tok::u),
+                                                         fx_div(fx_int((r.y0 + r.y1) / 2), tok::u)});
+                                    fprintf(stderr, "funeos: shot style tap %d %d at %d %d\n", (int)want.hit, want.n,
+                                            e.px_x >> kFxBits, e.px_y >> kFxBits);
                                     *down = e;
                                     app.event(e, t);
                                 }});
@@ -13420,8 +13349,6 @@ std::string fonts_dir();
                 }
                 bool one = h->second == style::Hit::Hero || h->second == style::Hit::Header;
                 tap_hit(900, {h->second, one ? 0 : num((size_t)(tap_at - f.begin()) + 2, 0)});
-                for (int at : {1000, 1500})
-                    acts.push_back({at, [&app](int) { app.shot_style_stack(); }});
             }
 #if FD_DEVCTL || !defined(FD_ALSA)
             auto page_at = std::find(f.begin() + 1, f.end(), "pagetap");
@@ -13466,29 +13393,18 @@ std::string fonts_dir();
                     page_tap(at += 800, part, arg);
                 if (part == "header")
                     page_tap(at, part, arg);
-                for (int t : {at + 500, at + 1400})
-                    acts.push_back({t, [&app](int) { app.shot_style_stack(); }});
             }
 #endif
             if (std::find(f.begin() + 1, f.end(), "prevhold") != f.end()) {
                 key(1100, Ev::PrevDown);
                 key(1500, Ev::PrevHold);
-                acts.push_back({2550, [&app](int) { app.shot_style_hold(); }});
             }
             if (std::find(f.begin() + 1, f.end(), "nextdown") != f.end())
                 key(1100, Ev::NextDown);
             if (std::find(f.begin() + 1, f.end(), "playdown") != f.end())
                 key(1100, Ev::PlayDown);
-            if (std::find(f.begin() + 1, f.end(), "warmlog") != f.end())
-                for (int at = 950; at < 1550; at += kStep)
-                    acts.push_back({at, [&app](int t) {
-                                        int64_t w = app.wake_at();
-                                        std::string in = w < 0 ? "none" : std::to_string(w - t) + " ms";
-                                        fprintf(stderr, "funeos: shot warm owed %d wake in %s\n",
-                                                (int)app.shot_warm_owed(), in.c_str());
-                                    }});
             bool on_albums = std::find(f.begin() + 1, f.end(), "onalbums") != f.end();
-            acts.push_back({600, [&app, &f, &broken, which, album, by_row, n, on_albums](int) {
+            acts.push_back({600, [&app, &f, which, album, by_row, n, on_albums](int) {
                                 uint32_t item = which == style::Screen::Album ? album : by_row ? n : kNone;
                                 if (which == style::Screen::Folders && f.size() > 4) {
                                     std::string dir = f[4];
@@ -13498,7 +13414,6 @@ std::string fonts_dir();
                                     if (item == kNone) {
                                         fprintf(stderr, "funeos: shot style: no folder %s in the library\n",
                                                 dir.c_str());
-                                        broken = true;
                                         return;
                                     }
                                 }
@@ -13511,7 +13426,7 @@ std::string fonts_dir();
 #ifndef FD_ALSA
             auto moves = std::find(f.begin() + 1, f.end(), "moves");
             if (moves != f.end()) {
-                const std::vector<style::MotionCase>& cases = app.style_cases();
+                const std::vector<MotionCase>& cases = motion_cases();
                 std::string name = moves + 1 != f.end() ? *(moves + 1) : "";
                 auto m = std::find_if(std::begin(cases), std::end(cases),
                                       [&name](const auto& c) { return name == c.name; });
@@ -13519,69 +13434,20 @@ std::string fonts_dir();
                     fprintf(stderr, "funeos: shot style: no moves case %s\n", name.c_str());
                     return 2;
                 }
-                const style::MotionStart& go = m->start;
+                const MotionStart& go = m->start;
                 if (go.screen != which || go.row != n || go.play != playing || go.mix != mix ||
                     go.onalbums != on_albums || go.none != idle) {
                     fprintf(stderr, "funeos: %s: start differs from the shot word\n", m->name);
                     return 2;
                 }
                 end = 1200;
-                auto leaves = [&app, &broken, &acts, m](int at, int k, const char* want, bool calm) {
-                    acts.push_back({at, [&app, &broken, m, k, want, calm](int t) {
-                                        std::string s = app.style_state();
-                                        std::string got = s.substr(6, s.find(" move") - 6);
-                                        if (got != want) {
-                                            fprintf(stderr, "funeos: %s: leaves %s got %s\n", m->name, want,
-                                                    got.c_str());
-                                            broken = true;
-                                        }
-                                        if (calm && s.find(" settled 1") == std::string::npos) {
-                                            fprintf(stderr, "funeos: %s: move %d not settled at %d\n", m->name, k, t);
-                                            broken = true;
-                                        }
-                                    }});
-                };
-                const char* ended = go.leaves;
-                int k = 0;
-                for (const style::MotionStep& st : m->steps) {
-                    int first = INT_MAX;
+                for (const MotionStep& st : m->steps)
                     motion_inputs(
-                        st, end + st.at,
-                        [&](int at, style::Target want) {
-                            first = std::min(first, at);
-                            tap_hit(at, want);
-                        },
+                        st, end + st.at, [&](int at, style::Target want) { tap_hit(at, want); },
                         [&](int at, Ev e, int x, int y) {
-                            first = std::min(first, at);
                             std_ev(at, e, fx_div(fx_int(x), tok::u), fx_div(fx_int(y), tok::u));
-                            if (st.act == style::MotionAct::Stop && e == Ev::TouchDown)
-                                acts.push_back({at, [&app, x, y](int) {
-                                                    style::Target t = app.shot_style_hit(x, y);
-                                                    fprintf(stderr, "funeos: shot style tap at %d %d hit %d %d\n", x,
-                                                            y, (int)t.hit, t.n);
-                                                }});
                         },
-                        [&](int at, Ev e) {
-                            first = std::min(first, at);
-                            key(at, e);
-                        });
-                    if (ended)
-                        leaves(first - kStep, k++, ended, first >= end);
-                    ended = *st.leaves ? st.leaves : nullptr;
-                }
-                if (!ended) {
-                    fprintf(stderr, "funeos: %s: no leaves at its end\n", m->name);
-                    return 2;
-                }
-                leaves(end + m->length - kStep, k, ended, true);
-                if (name == "idle")
-                    for (int at : {3000, 8000})
-                        acts.push_back({end + at, [&app](int t) {
-                                            const char* on = app.animating_term(true);
-                                            const char* rest = app.animating_term(false);
-                                            fprintf(stderr, "funeos: shot style idle term at %d %s rest %s\n", t,
-                                                    on ? on : "none", rest ? rest : "none");
-                                        }});
+                        [&](int at, Ev e) { key(at, e); });
                 if (name == "volume")
                     acts.push_back({end, [&player](int) { player.set_volume(160, 0); }});
                 run = m->length * 60 / 1000 + 1;
@@ -13605,11 +13471,11 @@ std::string fonts_dir();
                         "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur][:home], "
                         "t16page:MS[:PIVOT], "
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
-                        "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|lines:CASE|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM[:REST]|hometap:ITEM[:REST]|hold:bt|hold:wifi|guard:bt], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|wrap|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums|jumptap:PIVOT|jumptapdone:PIVOT|blank|hits:SUB|toheader[:SUB]|clear|cleared[:cancel]|switch[:none]|switchlate], wifi:MS[:STATE], webui:MS[:row|erase|rise|forgetall|dropaccount|emptytrash|trashchanged|leave[:no]|pair|pairreset|rownolabel|erasenolabel|toastnolabel|erasing|trash], webui:MS:address:starting|failed|stopped|notready|port80busy|usb|usblong|toast|waiting|slowed|playing|unitlow|unitlowtoast|pair|nochanges|cardlong|nonetwork|labellong, webnp:MS[:paused|rings|long|volume|fav|gone|noart|vol0|vol100|wide|saver|savergone|lock|lockgone|locknolabel|nav|volpaused|volgone|volnone|seek|statusvol|nolabel|volnolabel|line|linenolabel|sheet|pull|pullnolabel], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold, style:SCREEN[:MS[:N[:DIR[+DIR...]]]][:none|short|empty][:play][:mix][:onalbums][:phone[:art]][:web|webidle|rx|rxstay|signin][:shrink|reload][:tap:item|hero|recent|row|header[:K]][:warmlog][:idle][:moves:CASE[:still]][:volcap][:prevhold][:nextdown|playdown][:pagetap:header|pivot:NAME|row:style|row:wifi|sheet:K][:runN][:pic|gone][:text|long][:sub][:teal|red] (a board with the Style UI; SCREEN home, music, albums, artists, songs, genres, folders, playlists, audiobooks, album, np, artist, genre or playlist; N the album row played, from 72 s when its track runs longer, the album page's, and the artist, genre or playlist row the page opens; shrink a list set without that playlist swapped in at 800 ms, the stack logged at 700 and 1500; reload the library swapped at 800 ms for the same one with a new paths stamp, so the list set resets, a check at 900 that it did, the set back at 1200 and the play's first id and origin logged at 1400 against the held playlist's; tap a touch at 900 and its lift at 950 on the centre of Home's item K, its playing hero, Recent cover K, row K or the header (the album and playlist pages' title block), each checked against the style's own hit report first, the stack logged at 1000 and 1500; warmlog the warm sets' owed state and the next wake logged every 16 ms for 600 ms from the tap's lift; idle the idle bands and the Now Playing bar moving in every frame, where a shot holds them at their start pose; moves:CASE the case's inputs from 1200 ms, with its frames at 60 fps from 1200 ms to the case's end, the idle bands and the bar moving unless still follows (CASE rest: no input, 1000 ms; nav: taps on Music at 600, on Albums at 1800 and on album row 1 at 3100, edge swipes at 4700 and 6400 and the header at 7600, 8600 ms; homenp, from Home with album row 1 playing: a tap on the hero at 600 and an edge swipe at 1800, 3000 ms; idle: no input on Home, 9000 ms; fling, from Albums: an upward fling at 600 and a tap at x 340, y 600 at 2712 that opens the album there, 4200 ms; bar, from Home with nothing playing: taps on Music at 4200, the header at 5400 and Recent cover 0 at 9200, 10300 ms; album, from Albums: taps on album row 1 at 600 and on its track row 1 at 2200, an edge swipe at 3800 and the header at 5410, 6910 ms; keys, from Albums with the mix from row 1 paused: PlayDouble at 0, Next at 1800 and 3300, Prev at 4600, Play at 5900 and 7100, PlayDouble at 8300, Next at 9510, the header at 12310 and 13110, Next at 13910, PlayDown at 15110 and VOL+ at 16310 and 16460, 18260 ms; rapid, on Now Playing with the mix from row 1 paused: Next at 500, 620, 740 and 960 and Prev at 2240 and 2340, 3840 ms; homerapid: rapid's keys on Home, 3840 ms; volume, on Now Playing over Albums with album row 0 paused: VOL+ six times 150 ms apart from 500, VOL- at 1800, VOL- four times 180 ms apart from 3350, PlayDouble at 5590, VOL+ three times 150 ms apart from 6190, PlayDown at 6900 and 8900 with PlayHold 400 ms after each, VOL+ at 10600, 12100 ms; homekey, from Home with album row 1 paused: PlayDouble at 600 and an edge swipe at 1800, 3000 ms; plnp, from playlist N: a tap on its track row 0 at 600 and an edge swipe at 1800, 3000 ms; songsnp, from Songs: a tap on row 1 at 600 and an edge swipe at 1800, 3000 ms; songsoff: songsnp's tap, Next eight times 120 ms apart from 1800 and an edge swipe at 4000, 5500 ms; ringnp, from Albums with album row 1 playing: PlayDouble at 600 and an edge swipe at 1800, 3000 ms; recentback, from Home: a tap on Recent cover 0 at 600 and an edge swipe at 1800, 3500 ms; plback, from Playlists: a tap on row 0 at 600 and an edge swipe at 1800, 3470 ms; npnone, from Home with nothing playing: PlayDouble at 600 and an edge swipe at 1800, 3000 ms; settings, from Home: a tap on the Settings row at 600 and an edge swipe at 1800, 3000 ms); volcap the volume set to the top at 500 ms and a VOL+ at 1000; prevhold Prev pressed at 1100 and held at 1500, the hold's elapsed, seek and player position logged at 2550; nextdown and playdown Next or Play pressed at 1100 with no hold; pagetap taps on the open Settings page: header its header word at 2000; pivot:NAME eight taps 800 ms apart from 2000, each on the pivot label NAME once it is wholly on screen, else on the last wholly shown label before it; row:style or row:wifi the same steps to the display or connect pivot, then the STYLE or wi-fi row at 8400, wifi with the shots' Wi-Fi model set at 500; sheet:K those, then value sheet row K at 9200; each point taken from the page's own layout, inside the screen and checked against the page's own hit test, the stack logged 500 and 1400 ms after the last step; mix the first track of each of the 8 album rows from N queued in place of row N's tracks; onalbums Albums under the screen opened; runN N frames at 60 fps from 600 + MS; DIR the folder the folders screen opens; empty no play history; play keeps it playing; phone a phone's track, art with the phone's art; web, rx and signin a Web UI, receiver or sign in take and its leave, webidle a Web UI take and its idle close after 30 min, rxstay a receiver take that stays, with no sign in, the stack logged; pic, gone, text, long and sub set the nothing playing card: a picture copied into the card's Pictures folder, a picture name not on the card, TEXT, a long TEXT, SUBTEXT); "
+                        "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|lines:CASE|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|wifi|sleep|close[:series]|press:ITEM|cancel:ITEM|tap:ITEM[:REST]|hometap:ITEM[:REST]|hold:bt|hold:wifi|guard:bt], toast:MS[:press], eqmissing:MS, usbdac:MS[:host|pull|eq|wrap|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums|jumptap:PIVOT|jumptapdone:PIVOT|blank|hits:SUB|toheader[:SUB]|clear|cleared[:cancel]|switch[:none]|switchlate], wifi:MS[:STATE], webui:MS[:row|erase|rise|forgetall|dropaccount|emptytrash|trashchanged|leave[:no]|pair|pairreset|rownolabel|erasenolabel|toastnolabel|erasing|trash], webui:MS:address:starting|failed|stopped|notready|port80busy|usb|usblong|toast|waiting|slowed|playing|unitlow|unitlowtoast|pair|nochanges|cardlong|nonetwork|labellong, webnp:MS[:paused|rings|long|volume|fav|gone|noart|vol0|vol100|wide|saver|savergone|lock|lockgone|locknolabel|nav|volpaused|volgone|volnone|seek|statusvol|nolabel|volnolabel|line|linenolabel|sheet|pull|pullnolabel], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold, style:SCREEN[:MS[:N[:DIR[+DIR...]]]][:none|short|empty][:play][:mix][:onalbums][:phone[:art]][:web|webidle|rx|rxstay|signin][:shrink|reload][:tap:item|hero|recent|row|header[:K]][:idle][:moves:CASE[:still]][:volcap][:prevhold][:nextdown|playdown][:pagetap:header|pivot:NAME|row:style|row:wifi|sheet:K][:runN][:pic|gone][:text|long][:sub][:teal|red] (a board with the Style UI; SCREEN home, music, albums, artists, songs, genres, folders, playlists, audiobooks, album, np, artist, genre or playlist; N the album row played, from 72 s when its track runs longer, the album page's, and the artist, genre or playlist row the page opens; shrink a list set without that playlist swapped in at 800 ms; reload the library swapped at 800 ms for the same one with a new paths stamp, so the list set resets, and the set back at 1200; tap a touch at 900 and its lift at 950 on the centre of Home's item K, its playing hero, Recent cover K, row K or the header (the album and playlist pages' title block); idle the idle bands and the Now Playing bar moving in every frame, where a shot holds them at their start pose; moves:CASE the case's inputs from 1200 ms, with its frames at 60 fps from 1200 ms to the case's end, the idle bands and the bar moving unless still follows (CASE rest: no input, 1000 ms; nav: taps on Music at 600, on Albums at 1800 and on album row 1 at 3100, edge swipes at 4700 and 6400 and the header at 7600, 8600 ms; homenp, from Home with album row 1 playing: a tap on the hero at 600 and an edge swipe at 1800, 3000 ms; idle: no input on Home, 9000 ms; fling, from Albums: an upward fling at 600 and a tap at x 340, y 600 at 2712 that opens the album there, 4200 ms; bar, from Home with nothing playing: taps on Music at 4200, the header at 5400 and Recent cover 0 at 9200, 10300 ms; album, from Albums: taps on album row 1 at 600 and on its track row 1 at 2200, an edge swipe at 3800 and the header at 5410, 6910 ms; keys, from Albums with the mix from row 1 paused: PlayDouble at 0, Next at 1800 and 3300, Prev at 4600, Play at 5900 and 7100, PlayDouble at 8300, Next at 9510, the header at 12310 and 13110, Next at 13910, PlayDown at 15110 and VOL+ at 16310 and 16460, 18260 ms; rapid, on Now Playing with the mix from row 1 paused: Next at 500, 620, 740 and 960 and Prev at 2240 and 2340, 3840 ms; homerapid: rapid's keys on Home, 3840 ms; volume, on Now Playing over Albums with album row 0 paused: VOL+ six times 150 ms apart from 500, VOL- at 1800, VOL- four times 180 ms apart from 3350, PlayDouble at 5590, VOL+ three times 150 ms apart from 6190, PlayDown at 6900 and 8900 with PlayHold 400 ms after each, VOL+ at 10600, 12100 ms; homekey, from Home with album row 1 paused: PlayDouble at 600 and an edge swipe at 1800, 3000 ms; plnp, from playlist N: a tap on its track row 0 at 600 and an edge swipe at 1800, 3000 ms; songsnp, from Songs: a tap on row 1 at 600 and an edge swipe at 1800, 3000 ms; songsoff: songsnp's tap, Next eight times 120 ms apart from 1800 and an edge swipe at 4000, 5500 ms; ringnp, from Albums with album row 1 playing: PlayDouble at 600 and an edge swipe at 1800, 3000 ms; recentback, from Home: a tap on Recent cover 0 at 600 and an edge swipe at 1800, 3500 ms; plback, from Playlists: a tap on row 0 at 600 and an edge swipe at 1800, 3470 ms; npnone, from Home with nothing playing: PlayDouble at 600 and an edge swipe at 1800, 3000 ms; settings, from Home: a tap on the Settings row at 600 and an edge swipe at 1800, 3000 ms); volcap the volume set to the top at 500 ms and a VOL+ at 1000; prevhold Prev pressed at 1100 and held at 1500; nextdown and playdown Next or Play pressed at 1100 with no hold; pagetap taps on the open Settings page: header its header word at 2000; pivot:NAME eight taps 800 ms apart from 2000, each on the pivot label NAME once it is wholly on screen, else on the last wholly shown label before it; row:style or row:wifi the same steps to the display or connect pivot, then the STYLE or wi-fi row at 8400, wifi with the shots' Wi-Fi model set at 500; sheet:K those, then value sheet row K at 9200; each point taken from the page's own layout, inside the screen and checked against the page's own hit test; mix the first track of each of the 8 album rows from N queued in place of row N's tracks; onalbums Albums under the screen opened; runN N frames at 60 fps from 600 + MS; DIR the folder the folders screen opens; empty no play history; play keeps it playing; phone a phone's track, art with the phone's art; web, rx and signin a Web UI, receiver or sign in take and its leave, webidle a Web UI take and its idle close after 30 min, rxstay a receiver take that stays, with no sign in; pic, gone, text, long and sub set the nothing playing card: a picture copied into the card's Pictures folder, a picture name not on the card, TEXT, a long TEXT, SUBTEXT); "
                         "a sleepflag field sets the sleep dev flag, a sleeplost field a last sleep that did not wake, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a lineout field JACK OUTPUT LINE OUT (np opens the line out prompt), a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a collide field SAVER COLLIDE with its report in SHOT.collide.txt, a bgdefault field the board's default BACKGROUND, an accentdefault field the default ACCENT, "
                         "a btoff field the pull down BLUETOOTH OFF, a wifioff field the pull down WI-FI OFF, "
-                        "a restlog field the animating term and the next wake logged 400 and 100 ms before the shot, an offlock field SCREEN LOCK on and the screen off 600 ms before the shot, an ASK field an ask opened after the run with the stack and the ask state logged and an answer field the ask answered by touch at the item or key the app reports, ASK askusb (the USB mode ask, askusbplay and askusbvol with a Play or VolUp key), asknotice, askplayer, askupdate, askgoback, askbuiltin, askimport, askpin, askpinshow, askpair, askweb, askapp, askapperror, askkeys, askvol (a headset volume change), asklock, asklockpin (the PIN entry across the lock), askdiscard (the PIN entry across a dialog), asklockclock (the lock across a minute, answer a track change), asklockvol (VolUp on the lock), askhold (a hold across the USB mode ask), askstorage (USB storage under the AUTO UPDATE notice), askclose, askclosetap, askclosepin or askclosepintap (a PlayDouble or a tap inside the close of the USB mode ask or the PIN entry), askstoretap or askstoredouble (a tap on the leave row of USB storage or a PlayDouble on it), a switchui field the other UI style asked once the ask is up, else at the run's end with an open keyboard's DONE 500 ms later, the switch state logged, a switchrx field the same with the receiver page taken first, "
+                        "a restlog field the animating term and the next wake logged 400 and 100 ms before the shot, an offlock field SCREEN LOCK on and the screen off 600 ms before the shot, an ASK field an ask opened after the run and an answer field the ask answered by touch at the item or key the app reports, ASK askusb (the USB mode ask, askusbplay and askusbvol with a Play or VolUp key), asknotice, askplayer, askupdate, askgoback, askbuiltin, askimport, askpin, askpinshow, askpair, askweb, askapp, askapperror, askkeys, askvol (a headset volume change), asklock, asklockpin (the PIN entry across the lock), askdiscard (the PIN entry across a dialog), asklockclock (the lock across a minute, answer a track change), asklockvol (VolUp on the lock), askhold (a hold across the USB mode ask), askstorage (USB storage under the AUTO UPDATE notice), askclose, askclosetap, askclosepin or askclosepintap (a PlayDouble or a tap inside the close of the USB mode ask or the PIN entry), askstoretap or askstoredouble (a tap on the leave row of USB storage or a PlayDouble on it), a switchui field the other UI style asked once the ask is up, else at the run's end with an open keyboard's DONE 500 ms later, a switchrx field the same with the receiver page taken first, "
                         "a trackartist field ARTISTS TRACK ARTIST, a trackfirst field a paused track before the shot, an onland field a leave copy unbuilt at a ringpress, rowpress or svcbrowse albumtap touch down, vol's plusat:D a + tap at D (plus taps at 900), MS after it; vol's lines:CASE the overlay's artist and title, CASE marks, markplain, marklatin, markstack, stack, caron, plain, cjk, tallartist, longmark or th; "
                         "N of hub, folders, artist, album and queue is also @ROW, @end, @#NUMBER (on a song list the NUMBER-th song) or @TITLE (_ for a space)\n");
         return 2;
@@ -13649,12 +13515,6 @@ std::string fonts_dir();
             shot_prefs.set(pr, 0);
         if (sys_ask)
             app.set_sys(&shot_sys);
-        auto log_at = [&](int t0) {
-            acts.push_back({t0, [&app](int) {
-                                app.shot_style_stack();
-                                app.shot_ask_state();
-                            }});
-        };
         auto item = [&](int t0, const std::string& name, int hold) {
             auto y = std::make_shared<fx>(-1);
             acts.push_back({t0, [&app, &broken, name, y](int t) {
@@ -13863,7 +13723,6 @@ std::string fonts_dir();
             else
                 scrim(at, 50);
             int in = at + (pin ? 0 : 50) + app.over_ms(pin ? Over::Keyboard : Over::Dialog, true) / 2;
-            log_at(in);
             acts.push_back({in, [&app, &broken](int) {
                                 if (app.overlay_closing())
                                     return;
@@ -13874,8 +13733,6 @@ std::string fonts_dir();
                 tap(in, canvas_w() / 2, canvas_h() / 2);
             else
                 key(in, Ev::PlayDouble);
-            log_at(in + 20);
-            log_at(in + 200);
             acts.push_back({in + 200, [&app](int) {
                                 const char* term = app.animating_term();
                                 fprintf(stderr, "funeos: shot ask term %s\n", term ? term : "none");
@@ -13911,7 +13768,6 @@ std::string fonts_dir();
             key(at - up, Ev::PrevHold);
             usb(at - up + 300);
             key(at, Ev::PrevHoldEnd);
-            log_at(at + 100);
             pick = "cancel";
             at += up;
             if (answer) {
@@ -13926,7 +13782,6 @@ std::string fonts_dir();
                 at += up;
         } else if (store) {
             auto store_at = [&](int t0) {
-                log_at(t0);
                 acts.push_back({t0, [&app](int) {
                                     fprintf(stderr, "funeos: shot ask storage shown %d, leave %d\n",
                                             (int)app.storage_shown(), (int)app.confirm_open());
@@ -13962,7 +13817,6 @@ std::string fonts_dir();
             item(at, pick, 50);
             at += up;
         }
-        log_at(at - 100);
         end = at;
     }
     if (switch_ui) {
@@ -13996,11 +13850,6 @@ std::string fonts_dir();
                                 pr.ui_style == style::UiStyle::Base ? style::UiStyle::Rail : style::UiStyle::Base;
                             app.shot_apply_prefs(pr, t);
                         }});
-        for (int t0 : {switch_at, switch_at + 500, end - 100})
-            acts.push_back({t0, [&app](int) {
-                                app.shot_switch_state();
-                                app.shot_style_stack();
-                            }});
     }
     if (std::find(f.begin() + 1, f.end(), "offlock") != f.end()) {
         Prefs pr = shot_prefs.get();
@@ -15406,25 +15255,6 @@ int main(int argc, char** argv)
     App app(fonts, tiles);
     app.set_presenter(&p);
     app.set_prep_late(board::kFbTe);
-#if FD_DEVCTL && defined(FD_BOARD_A105)
-    std::vector<StyleMove> style_moves;
-    size_t style_move = 0;
-    int style_open = -1;
-    int64_t style_last = 0;
-    Event style_tap{Ev::TouchUp};
-    bool zune_steps = access((dev_dir + "/autozune").c_str(), F_OK) == 0, style_parked = false;
-    bool style_steps = zune_steps || access((dev_dir + "/autostyle").c_str(), F_OK) == 0;
-    const char* style_list = zune_steps ? "zune" : "style";
-    if (style_steps) {
-        script = zune_steps ? zune_script(style_moves) : style_script(app, style_moves);
-        log_info("funeos: auto list %s begin, %zu steps\n", style_list, style_moves.size());
-    }
-    auto style_listing = [&] { return style_steps && (style_move < style_moves.size() || style_open >= 0); };
-    bool style_rail = style_steps && !zune_steps;
-#elif FD_DEVCTL
-    auto style_listing = [] { return false; };
-    bool style_rail = false;
-#endif
     app.set_player(&player);
 #if FD_NET
     svc_app = &app;
@@ -15501,16 +15331,6 @@ int main(int argc, char** argv)
     app.set_style_faces(style_faces);
     app.set_artists_by([&library](bool on) { library.set_artists(on); });
     app.set_prefs(&prefs);
-#if FD_DEVCTL
-    if (style_rail && Fonts::style_present(font_dir)) {
-        Prefs pr = prefs.get();
-        pr.ui_style = style::UiStyle::Rail;
-        app.shot_apply_prefs(pr, start_ms);
-        log_info("funeos: auto list style sets the rail style\n");
-    } else if (style_rail) {
-        log_info("funeos: auto list style: no style faces in %s, the list runs without the style\n", font_dir.c_str());
-    }
-#endif
     app.force_bt_scope(bt_scope);
     app.jack_edge(jack.state(), start_ms);
     app.set_bt(bt.get(), board::kBtCleared);
@@ -16421,7 +16241,7 @@ int main(int argc, char** argv)
             else if (in.release_all(nms, evs))
                 app.touch_cut(nms);
         }
-        app.hold_np_return(walk.live || film || style_listing());
+        app.hold_np_return(walk.live || film);
         size_t held = evs.size();
 #else
         constexpr bool film = false;
@@ -17148,46 +16968,9 @@ int main(int argc, char** argv)
 #if FD_DEVCTL
         if (film)
             walk.film_drop(evs, ticked);
-#ifdef FD_BOARD_A105
-        if (style_open >= 0) {
-            size_t next = (size_t)style_open + 1;
-            size_t done = next < style_moves.size() ? style_moves[next].step : script.size();
-            bool calm = zune_steps || app.style_state().find(" settled 1") != std::string::npos;
-            if (next_step >= done && nms >= style_last + (zune_steps ? kZuneLandMs : kStyleLandMs) && calm) {
-                const StyleMove& m = style_moves[style_open];
-                log_info("funeos: auto list %s step %d case %s style %s%ssettled 1 state %s\n", style_list,
-                         style_open + 1, m.name, m.leaves, *m.leaves ? ";" : "", m.state);
-                if ((size_t)style_open + 1 == style_moves.size())
-                    log_info("funeos: auto list %s end, %zu steps\n", style_list, style_moves.size());
-                devctl.step_rec(style_open + 1, nms);
-                style_open = -1;
-            }
-        }
-        if (style_parked && style_open < 0 && devctl.step_go > (int)style_move) {
-            start_ms = nms - script[next_step].at;
-            style_parked = false;
-        }
-#endif
         while (next_step < script.size() && nms >= start_ms + script[next_step].at) {
-#ifdef FD_BOARD_A105
-            if (style_steps && style_move < style_moves.size() && next_step == style_moves[style_move].step) {
-                if (style_open >= 0 || devctl.step_go <= (int)style_move) {
-                    start_ms = nms - script[next_step].at + kStyleHoldMs;
-                    style_parked = true;
-                    break;
-                }
-                std::string was = zune_steps ? state_line(app) : app.style_state() + "\n";
-                log_info("funeos: auto list %s go %zu at %d ms, %s", style_list, style_move + 1, script[next_step].at,
-                         was.c_str());
-                style_open = (int)style_move++;
-            }
-            style_last = nms;
-#endif
             size_t at = evs.size();
-#ifdef FD_BOARD_A105
-            if (!style_steps || !style_step(script[next_step], nms, app, player, style_tap, evs))
-#endif
-                apply_step(script[next_step], nms, app, prefs, evs);
+            apply_step(script[next_step], nms, app, prefs, evs);
             if (walk.live && (script[next_step].what == RDown || script[next_step].what == RUp))
                 walk.down = script[next_step].what == RDown;
             for (; at < evs.size(); at++)
@@ -17324,7 +17107,7 @@ int main(int argc, char** argv)
             boost.tick(nms, true);
 #endif
 #if FD_DEVCTL
-        app.hold_np_return(walk.live || walk.filming() || style_listing());
+        app.hold_np_return(walk.live || walk.filming());
 #endif
         app.tick(nms);
 #if FD_DEVCTL

@@ -193,32 +193,6 @@ struct Target {
     int n = -1;
 };
 
-#if FD_DEVCTL || !defined(FD_ALSA)
-enum class MotionAct : uint8_t { Tap, Edge, Fling, Stop, Key };
-
-struct MotionStep {
-    int at;
-    Target want;
-    const char* leaves = "";
-    MotionAct act = MotionAct::Tap;
-    Ev key = Ev::Play;
-};
-
-struct MotionStart {
-    Screen screen;
-    uint32_t row;
-    const char* leaves;
-    bool play = false, mix = false, onalbums = false, none = false;
-};
-
-struct MotionCase {
-    const char* name;
-    int length;
-    MotionStart start;
-    std::vector<MotionStep> steps;
-};
-#endif
-
 struct PlayAsk {
     Screen screen = Screen::Home;
     uint32_t item = kNone, row = 0;
@@ -308,10 +282,8 @@ public:
     const char* motion_term(int64_t now, bool shown) const;
 #if FD_DEVCTL || !defined(FD_ALSA)
     std::string state_line(int64_t now) const;
-    static const std::vector<MotionCase>& motion_cases();
 #endif
     int64_t wake_at(int64_t now) const;
-    int64_t elapsed_ms() const { return shown_.second * 1000; }
     void hold_still(bool on) { held_still_ = on; }
     bool idle_shown(bool shown) const { return shown && rest_at_ >= 0 && !busy() && idles(); }
     void screen_off(int64_t now)
@@ -672,14 +644,8 @@ struct NoStyle {
     const char* motion_term(int64_t now, bool shown) const;
 #if FD_DEVCTL || !defined(FD_ALSA)
     std::string state_line(int64_t now) const;
-    static const std::vector<MotionCase>& motion_cases()
-    {
-        static const std::vector<MotionCase> none;
-        return none;
-    }
 #endif
     int64_t wake_at(int64_t now) const;
-    int64_t elapsed_ms() const;
     void hold_still(bool on);
     bool idle_shown(bool shown) const;
     void screen_off(int64_t now);

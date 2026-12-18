@@ -39,7 +39,7 @@ struct Step {
 };
 
 enum { SCw, SCcw, SPress, SRelease, SBack, SPivot, SDown, SMove, SUp, SJump, SPower, SSheet, RDown, RMove, RUp, RKey,
-       RQp, RNp, RPull, RPhoto, RClose, RStyle, RZune, RLift, RSetup };
+       RQp, RNp, RPull, RPhoto, RClose };
 
 inline fx canvas_at(int32_t size, int per_mille) { return (fx)((int64_t)size * per_mille / 1000); }
 #endif

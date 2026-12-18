@@ -851,16 +851,7 @@ public:
             style_.set_card(c);
     }
     void shot_style_feed(int64_t now) { style_feed(now); }
-    bool shot_warm_owed() const { return backend_.warm_owed(); }
-    style::Target shot_style_hit(int x, int y) const
-    {
-        if constexpr (board::kStyleUi)
-            return style_.hit(x, y);
-        else
-            return {};
-    }
 #if FD_DEVCTL || !defined(FD_ALSA)
-    const std::vector<style::MotionCase>& style_cases() const { return style_.motion_cases(); }
     std::string style_state() const
     {
         if constexpr (board::kStyleUi)
@@ -883,8 +874,6 @@ public:
         else
             rx_ask_leave(now);
     }
-    void shot_style_stack() const;
-    void shot_style_hold() const;
 #if FD_DEVCTL || !defined(FD_ALSA)
     bool shot_page_point(const std::string& part, const std::string& arg, fx& x, fx& y) const;
 #endif
@@ -893,8 +882,6 @@ public:
         if constexpr (board::kStyleUi)
             style_.hold_still(on);
     }
-    void shot_ask_state() const;
-    void shot_switch_state() const;
     void shot_builtin_ask() { builtin_ask_ = true; }
     Surface shot_qp_layer()
     {
@@ -2150,15 +2137,6 @@ public:
     };
     bool walk_point(WalkTarget t, int index, fx& x, fx& y);
     bool walk_clear(fx x, fx y) const;
-    bool walk_qp_tile(int section, fx& x, fx& y)
-    {
-        Scope scope(Fit::Std, "walk");
-        int i = qp_.tile_of(section);
-        if (i < 0 || phase_ != Phase::Home || !qp_front_ || over_ != Over::None)
-            return false;
-        qp_.tile_center(i, x, y);
-        return y >= tok::statusTop + tok::statusHeight && y < canvas_h() && qp_.tile_at(x, y) == i;
-    }
 #endif
     bool lyrics_sheet_up() const { return over_ == Over::Sheet && sheet_.lyrics; }
     void hold_np_return(bool on)

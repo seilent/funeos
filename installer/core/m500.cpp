@@ -1169,64 +1169,17 @@ Flow::Step Flow::m5_push(Adb& a, const Seen& s)
         said = t;
         wait_line(fill(words, {mb(done), mb(total)}));
     };
-    if (!a.sync_start())
-        why = a.error();
-    for (int i = 0; i < 2 && why.empty(); i++) {
-        FILE* f = open_file(files[i], "rb");
-        if (!f) {
-            why = files[i] + " did not open";
-            break;
-        }
-        bool sent = a.send(names[i] + ".part", 0600, (uint32_t)io_.clock.unix_s(), [&](std::string& chunk) {
-            if (io_.ui.cancelled())
-                return false;
-            chunk.resize(kChunk);
-            chunk.resize(fread(&chunk[0], 1, chunk.size(), f));
-            done += chunk.size();
-            tick(kM500Copying);
-            return !ferror(f);
-        });
-        fclose(f);
-        if (!sent)
-            why = a.error();
-    }
-    a.sync_end();
+    const std::string parts[2] = {names[0] + ".part", names[1] + ".part"}, shas[2] = {r.sha_hex, sig_sha};
+    why = send_files(a, parts, files, 2, 0600, kChunk, [&](uint64_t n) {
+        done += n;
+        tick(kM500Copying);
+    });
     done = said = 0;
-    if (why.empty() && !a.sync_start())
-        why = a.error();
-    for (int i = 0; i < 2 && why.empty(); i++) {
-        std::string part = names[i] + ".part";
-        SyncStat st;
-        if (!a.stat(part, st)) {
-            why = part + ": " + a.error();
-            break;
-        }
-        if ((st.mode & 0170000) != 0100000 || st.size != (uint32_t)sizes[i]) {
-            why = part + " is missing or of another size";
-            break;
-        }
-        sig::Sha256 h;
-        uint64_t took = 0;
-        bool over = false;
-        if (!a.recv(part, [&](const uint8_t* p, size_t n) {
-                over = n > sizes[i] - took;
-                if (over)
-                    return false;
-                took += n;
-                done += n;
-                h.add(p, n);
-                tick(kM500Checking);
-                return true;
-            }, adb_rate_ms(kAdbMsgMs, sizes[i]), [&] { return io_.ui.cancelled(); })) {
-            why = over ? part + " is longer than this release's" : part + ": " + a.error();
-            break;
-        }
-        uint8_t got[32];
-        h.end(got);
-        if (took != sizes[i] || hex(got, sizeof got) != (i ? sig_sha : r.sha_hex))
-            why = part + " is not this release's";
-    }
-    a.sync_end();
+    if (why.empty())
+        why = check_files(a, parts, sizes, shas, 2, [&](uint64_t n) {
+            done += n;
+            tick(kM500Checking);
+        });
     if (lost())
         return reconnect();
     if (!why.empty() && io_.ui.cancelled())

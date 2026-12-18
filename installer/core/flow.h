@@ -360,6 +360,10 @@ private:
     std::string card_dir(Adb& a, bool funeos, bool& ready, bool& stuck, std::string& type);
     Step card_push(Adb& a, const std::string& dir);
     std::string card_files(Adb& a, const std::string& dir);
+    std::string send_files(Adb& a, const std::string* dest, const std::string* src, int n, uint32_t mode, size_t chunk,
+                           const std::function<void(uint64_t)>& sent);
+    std::string check_files(Adb& a, const std::string* path, const uint64_t* size, const std::string* sha, int n,
+                            const std::function<void(uint64_t)>& read);
     Step fastboot_step(const Seen& s);
     Step busy_unlock(Fastboot& fb, const Seen& s);
     Step unlock(Fastboot& fb, const Orientation& o);

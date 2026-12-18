@@ -2425,33 +2425,17 @@ Flow::Step Flow::card_push(Adb& a, const std::string& dir)
     ran = sh(a, rm, out, rc);
     if (!ran || rc != 0)
         why = !ran ? a.error() : "rm -f: exit " + std::to_string(rc);
-    else if (!a.sync_start())
-        why = a.error();
-    for (int i = 0; i < 2 && why.empty(); i++) {
-        FILE* f = open_file(files[i], "rb");
-        if (!f) {
-            why = files[i] + " did not open";
-            break;
-        }
-        bool sent = a.send(dir + "/" + names[i] + ".part", 0644, (uint32_t)io_.clock.unix_s(), [&](std::string& chunk) {
-            if (io_.ui.cancelled())
-                return false;
-            chunk.resize(kPushChunk);
-            chunk.resize(fread(&chunk[0], 1, chunk.size(), f));
-            done += chunk.size();
+    const std::string parts[2] = {dir + "/" + names[0] + ".part", dir + "/" + names[1] + ".part"};
+    if (why.empty())
+        why = send_files(a, parts, files, 2, 0644, kPushChunk, [&](uint64_t n) {
+            done += n;
             uint64_t t = io_.clock.now_ms() + 1;
             if (!said || t - said >= kProgressMs || done == total) {
                 said = t;
                 wait_line(fill(kCardCopying, {std::to_string((done + kMb / 2) / kMb),
                                               std::to_string((total + kMb / 2) / kMb)}));
             }
-            return !ferror(f);
         });
-        fclose(f);
-        if (!sent)
-            why = a.error();
-    }
-    a.sync_end();
     if (lost())
         return reconnect();
     if (!why.empty() && io_.ui.cancelled())
@@ -2470,40 +2454,76 @@ Flow::Step Flow::card_push(Adb& a, const std::string& dir)
 
 std::string Flow::card_files(Adb& a, const std::string& dir)
 {
+    uint64_t sizes[2] = {rel_->size, 0};
+    file_size(rel_->sig, sizes[1]);
+    const std::string paths[2] = {dir + "/" + kA105Board.file, dir + "/" + kA105Board.sig};
+    const std::string shas[2] = {rel_->sha_hex, sha256_file(rel_->sig)};
+    return check_files(a, paths, sizes, shas, 2, [](uint64_t) {});
+}
+
+std::string Flow::send_files(Adb& a, const std::string* dest, const std::string* src, int n, uint32_t mode,
+                             size_t chunk, const std::function<void(uint64_t)>& sent)
+{
     if (!a.sync_start())
         return a.error();
     std::string why;
-    uint64_t sizes[2] = {rel_->size, 0};
-    file_size(rel_->sig, sizes[1]);
-    for (int i = 0; i < 2 && why.empty(); i++) {
-        std::string name = i ? kA105Board.sig : kA105Board.file, path = dir + "/" + name;
-        SyncStat st;
-        if (!a.stat(path, st)) {
-            why = path + ": " + a.error();
+    for (int i = 0; i < n && why.empty(); i++) {
+        FILE* f = open_file(src[i], "rb");
+        if (!f) {
+            why = src[i] + " did not open";
             break;
         }
-        if ((st.mode & 0170000) != 0100000 || st.size != (uint32_t)sizes[i]) {
-            why = path + " is missing or of another size";
+        bool ok = a.send(dest[i], mode, (uint32_t)io_.clock.unix_s(), [&](std::string& c) {
+            if (io_.ui.cancelled())
+                return false;
+            c.resize(chunk);
+            c.resize(fread(&c[0], 1, c.size(), f));
+            sent(c.size());
+            return !ferror(f);
+        });
+        fclose(f);
+        if (!ok)
+            why = a.error();
+    }
+    a.sync_end();
+    return why;
+}
+
+std::string Flow::check_files(Adb& a, const std::string* path, const uint64_t* size, const std::string* sha, int n,
+                              const std::function<void(uint64_t)>& read)
+{
+    if (!a.sync_start())
+        return a.error();
+    std::string why;
+    for (int i = 0; i < n && why.empty(); i++) {
+        SyncStat st;
+        if (!a.stat(path[i], st)) {
+            why = path[i] + ": " + a.error();
+            break;
+        }
+        if ((st.mode & 0170000) != 0100000 || st.size != (uint32_t)size[i]) {
+            why = path[i] + " is missing or of another size";
             break;
         }
         sig::Sha256 h;
         uint64_t took = 0;
         bool over = false;
-        if (!a.recv(path, [&](const uint8_t* p, size_t n) {
-                over = n > sizes[i] - took;
+        if (!a.recv(path[i], [&](const uint8_t* p, size_t k) {
+                over = k > size[i] - took;
                 if (over)
                     return false;
-                took += n;
-                h.add(p, n);
+                took += k;
+                h.add(p, k);
+                read(k);
                 return true;
-            }, adb_rate_ms(kAdbMsgMs, sizes[i]), [&] { return io_.ui.cancelled(); })) {
-            why = over ? path + " is not this release's" : path + ": " + a.error();
+            }, adb_rate_ms(kAdbMsgMs, size[i]), [&] { return io_.ui.cancelled(); })) {
+            why = over ? path[i] + " is not this release's" : path[i] + ": " + a.error();
             break;
         }
         uint8_t got[32];
         h.end(got);
-        if (hex(got, sizeof got) != (i ? sha256_file(rel_->sig) : rel_->sha_hex))
-            why = path + " is not this release's";
+        if (took != size[i] || hex(got, sizeof got) != sha[i])
+            why = path[i] + " is not this release's";
     }
     a.sync_end();
     return why;

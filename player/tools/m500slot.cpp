@@ -59,7 +59,6 @@ struct Table {
 struct Disk {
     int fd = -1;
     uint64_t sectors = 0;
-    bool block = false;
 };
 
 int fail(const std::string& why)
@@ -149,38 +148,25 @@ Got load(const Disk& d, uint64_t lba, bool primary, Table& t, std::string& why)
     return Got::Ok;
 }
 
-bool open_disk(const std::string& path, bool write, Disk& d, std::string& why)
+bool open_disk(bool write, Disk& d, std::string& why)
 {
+    d.fd = open(kDisk, (write ? O_RDWR : O_RDONLY) | O_CLOEXEC);
     struct stat st;
-    if (stat(path.c_str(), &st) != 0) {
-        why = err(path);
+    if (d.fd < 0 || fstat(d.fd, &st) != 0) {
+        why = err(kDisk);
         return false;
     }
-    d.block = S_ISBLK(st.st_mode);
-    if (!d.block && !S_ISREG(st.st_mode)) {
-        why = path + " is neither a block device nor a file";
+    if (!S_ISBLK(st.st_mode)) {
+        why = std::string(kDisk) + " is not a block device";
         return false;
     }
-    if (d.block && path != kDisk) {
-        why = "only " + std::string(kDisk) + " is written";
+    int ss = 0;
+    uint64_t bytes = 0;
+    if (ioctl(d.fd, BLKSSZGET, &ss) != 0 || ss != (int)kSector || ioctl(d.fd, BLKGETSIZE64, &bytes) != 0) {
+        why = "sector size is not 512";
         return false;
     }
-    d.fd = open(path.c_str(), (write ? O_RDWR : O_RDONLY) | O_CLOEXEC);
-    if (d.fd < 0) {
-        why = err(path);
-        return false;
-    }
-    if (d.block) {
-        int ss = 0;
-        uint64_t bytes = 0;
-        if (ioctl(d.fd, BLKSSZGET, &ss) != 0 || ss != (int)kSector || ioctl(d.fd, BLKGETSIZE64, &bytes) != 0) {
-            why = "sector size is not 512";
-            return false;
-        }
-        d.sectors = bytes / kSector;
-    } else {
-        d.sectors = (uint64_t)st.st_size / kSector;
-    }
+    d.sectors = bytes / kSector;
     if (d.sectors < 100) {
         why = "disk too small";
         return false;
@@ -304,11 +290,11 @@ bool settle(const Disk& d, Table& p, Table& b, Table*& fixed, std::string& state
     return true;
 }
 
-int show(const std::string& path)
+int show()
 {
     Disk d;
     std::string why, state;
-    if (!open_disk(path, false, d, why))
+    if (!open_disk(false, d, why))
         return fail(why);
     Table p, b;
     Table* fixed = nullptr;
@@ -326,11 +312,11 @@ int show(const std::string& path)
     return 0;
 }
 
-int mark(const std::string& path, const std::string& slot)
+int mark(const std::string& slot)
 {
     Disk d;
     std::string why, state;
-    if (!open_disk(path, true, d, why))
+    if (!open_disk(true, d, why))
         return fail(why);
     Table p, b;
     Table* fixed = nullptr;
@@ -349,8 +335,7 @@ int mark(const std::string& path, const std::string& slot)
         if (!write_at(d.fd, fixed->entries_lba, fixed->ent.data(), fixed->ent.size()) ||
             !write_at(d.fd, fixed->lba, fixed->hdr.data(), kSector))
             return fail(err("write"));
-        if (d.block)
-            ioctl(d.fd, BLKFLSBUF, 0);
+        ioctl(d.fd, BLKFLSBUF, 0);
         Table p2, b2;
         if (!load_both(d, p2, b2, why))
             return fail("readback: " + why);
@@ -372,8 +357,7 @@ int mark(const std::string& path, const std::string& slot)
     if (!write_at(d.fd, p.entries_lba + sec, &p.ent[sec * kSector], kSector) || !write_at(d.fd, p.lba, p.hdr.data(), kSector) ||
         !write_at(d.fd, b.entries_lba + sec, &b.ent[sec * kSector], kSector) || !write_at(d.fd, b.lba, b.hdr.data(), kSector))
         return fail(err("write"));
-    if (d.block)
-        ioctl(d.fd, BLKFLSBUF, 0);
+    ioctl(d.fd, BLKFLSBUF, 0);
     Table p2, b2;
     if (!load_both(d, p2, b2, why))
         return fail("readback: " + why);
@@ -386,8 +370,8 @@ int mark(const std::string& path, const std::string& slot)
 
 int usage()
 {
-    fprintf(stderr, "usage: funeos-m500slot [--disk FILE] show\n"
-                    "       funeos-m500slot [--disk FILE] mark a|b\n"
+    fprintf(stderr, "usage: funeos-m500slot show\n"
+                    "       funeos-m500slot mark a|b\n"
                     "show: boot_a and boot_b attribute bytes, after 'mark repairs ...' when a GPT copy needs a repair\n"
                     "mark: the successful bit set in both GPT copies, after 'repaired ...' when one needed a repair\n");
     return 2;
@@ -397,15 +381,9 @@ int usage()
 
 int main(int argc, char** argv)
 {
-    std::string path = kDisk;
-    if (argc > 2 && !strcmp(argv[1], "--disk")) {
-        path = argv[2];
-        argc -= 2;
-        argv += 2;
-    }
     if (argc == 2 && !strcmp(argv[1], "show"))
-        return show(path);
+        return show();
     if (argc == 3 && !strcmp(argv[1], "mark") && (!strcmp(argv[2], "a") || !strcmp(argv[2], "b")))
-        return mark(path, argv[2]);
+        return mark(argv[2]);
     return usage();
 }

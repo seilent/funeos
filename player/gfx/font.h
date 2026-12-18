@@ -48,6 +48,7 @@ enum class Weight {
 };
 constexpr uint16_t weight_bit(Weight w) { return (uint16_t)(1u << (int)w); }
 constexpr uint16_t kAllWeights = 0x1FF;
+static_assert(kAllWeights == (1u << ((int)Weight::StyleExtraBold + 1)) - 1, "kAllWeights holds one bit per Weight");
 enum class Case { Lower, Upper, Mixed };
 enum class Need { Hold, Visible, Predicted, Warm };
 

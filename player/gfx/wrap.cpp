@@ -15,13 +15,24 @@ using Step = std::function<size_t(size_t, size_t)>;
 
 bool thai_follow(uint32_t c) { return c == 0x0E30 || c == 0x0E32 || c == 0x0E33 || c == 0x0E45; }
 
+bool thai_sonorant(uint32_t c)
+{
+    return c == 0x0E07 || c == 0x0E0D || c == 0x0E19 || c == 0x0E21 || c == 0x0E22 || c == 0x0E23 || c == 0x0E25 ||
+           c == 0x0E27;
+}
+
 size_t plain_next(std::string_view s, size_t p, size_t end)
 {
     const char* q = s.data() + p;
     const char* e = s.data() + end;
     uint32_t c0 = utf8_next(q, e);
     if (c0 >= 0x0E40 && c0 <= 0x0E44 && q < e)
-        utf8_next(q, e);
+        c0 = utf8_next(q, e);
+    if (c0 == 0x0E2B && q < e) {
+        const char* r = q;
+        if (thai_sonorant(utf8_next(r, e)))
+            q = r;
+    }
     while (q < e && (unsigned char)*q >= 0x80) {
         const char* r = q;
         uint32_t c = utf8_next(r, e);
@@ -300,7 +311,11 @@ size_t cluster_next(const TextLayout& l, size_t p, size_t end)
         return b < l.text.size() ? utf8_next(c, te) : 0u;
     };
     uint32_t cp = at(p);
-    if (cp >= 0x0E40 && cp <= 0x0E44 && q < end)
+    if (cp >= 0x0E40 && cp <= 0x0E44 && q < end) {
+        cp = at(q);
+        q = next(q);
+    }
+    if (cp == 0x0E2B && q < end && thai_sonorant(at(q)))
         q = next(q);
     while (q < end && thai_follow(at(q)))
         q = next(q);

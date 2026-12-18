@@ -237,6 +237,43 @@ install_image() {
     return $?
 }
 
+repair_storage() {
+    node=$r/dev/block/by-name/userdata
+    [ -e "$node" ] || {
+        echo "storage partition not found"
+        return 1
+    }
+    mounted "$ud" && {
+        echo "storage already mounted"
+        return 1
+    }
+    mkdir -p "$ud"
+    : > "$t/fsck.log"
+    bounded_run 240 say "$t/fsck.log" true e2fsck -p "$node"
+    rc=$?
+    if kill -0 "$bounded_pid" 2> /dev/null; then
+        echo "storage not repaired: e2fsck still running after 240 s"
+        return 1
+    fi
+    case $rc in
+        0 | 1 | 2) ;;
+        *)
+            say "e2fsck exit $rc: $(sed -n '$p' "$t/fsck.log")"
+            echo "storage not repaired: e2fsck exit $rc"
+            return 1
+            ;;
+    esac
+    : > "$t/mount.log"
+    if ! bounded_run 10 say "$t/mount.log" true mount -t ext4 "$node" "$ud"; then
+        say "storage not mounted: $(sed -n '$p' "$t/mount.log")"
+        echo "storage not mounted after the check"
+        return 1
+    fi
+    data_on
+    echo "storage repaired"
+    return 0
+}
+
 hold() {
     lm=
     copy_logs > "$t/hold.log" 2>&1 && lm="logs in funeos-logs on the card"
@@ -284,8 +321,9 @@ case ${1:-} in
     run) run "${2:-}" ;;
     logs) copy_logs "${2:-}" ;;
     install) install_image "${2:-m500.upt}" ;;
+    repair) repair_storage ;;
     *)
-        echo "usage: funeos-m500-rec run nostart|crash|key | logs [full] | install FILE" >&2
+        echo "usage: funeos-m500-rec run nostart|crash|key | logs [full] | install FILE | repair" >&2
         exit 2
         ;;
 esac

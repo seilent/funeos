@@ -145,6 +145,11 @@ if [ $UM = 1 ]; then
   fi
 fi
 [ -e /m500w/recmark ] && $REC run key
+if [ $UM = 0 ] && $B grep -q " $UD " /proc/mounts; then
+  UM=1
+  $B mkdir -p -m 700 $UD/funeos/update
+  $B chmod 700 $UD/funeos/update
+fi
 RS=0
 [ $UM = 1 ] && [ -x $UD/rootfs/start ] && RS=1
 ADB=0

@@ -10,6 +10,7 @@ die() {
 }
 . "$repo/build/lib/identity.sh"
 po=$repo/player/out/m500
+e2=$("$repo/build/pkg/e2fsprogs.sh" a64) || die "build/pkg/e2fsprogs.sh a64 failed"
 mkdir -p "$OUT"
 : > "$OUT/recmark"
 {
@@ -17,6 +18,8 @@ mkdir -p "$OUT"
     echo "755:usr/bin/funeos-flock=$po/a64/funeos-flock"
     echo "755:usr/bin/funeos-fbmsg=$po/a64/funeos-fbmsg"
     echo "755:usr/bin/funeos-fatck=$po/a64/funeos-fatck"
+    echo "755:usr/bin/e2fsck=$e2/e2fsck"
+    echo "644:usr/share/doc/funeos/licenses/e2fsprogs.txt=$e2/NOTICE"
     echo "755:usr/libexec/funeos-m500-rec=$repo/build/m500/recovery/funeos-m500-rec"
     echo "755:usr/libexec/funeos-datafw=$repo/build/rootfs/usr/libexec/funeos-datafw"
     echo "644:usr/libexec/funeos-bounded.sh=$repo/build/rootfs/usr/libexec/funeos-bounded.sh"

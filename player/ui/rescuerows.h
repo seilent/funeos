@@ -26,6 +26,7 @@ enum class RescueShow : uint8_t {
     Player,
     Image,
     CardRw,
+    NoData,
 };
 
 constexpr uint8_t kRescueV1 = 1, kRescueR1 = 2, kRescueA105 = 4, kRescueM500 = 8, kRescueVR = kRescueV1 | kRescueR1;

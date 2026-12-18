@@ -294,6 +294,7 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
                : id == "resetdevice" ? "settings reset"
                : id == "resetuser"   ? "settings reset"
                : id == "builtin"     ? "switched to the built in player"
+               : id == "repair"      ? "storage repaired"
                                      : title + " done";
         sub = id == "logs" || id == "fulllogs" ? "in funeos-logs on the card"
               : id == "restoretar" || id == "builtin" ? "start fune to use it"
@@ -309,6 +310,7 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
     }
     line = id == "backup"        ? "not backed up"
            : id == "logs"        ? "logs not copied"
+           : id == "repair"      ? "storage not repaired"
            : id == "fulllogs"    ? "full logs not copied"
            : id == "restoretar"  ? "not restored"
            : id == "keepold"     ? "older copy not used"
@@ -364,6 +366,8 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
     } else if (id == "install") {
         line = std::string(board::kName) + ".upt not installed";
         sub = busy ? "try again in a minute" : l;
+    } else if (id == "repair") {
+        sub = l;
     } else if (id == "builtin") {
         line = "could not switch to the built in player";
         sub = l;

@@ -34,6 +34,8 @@ const std::vector<RescueRow> kTable = {
     {"a105off", "power off", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0, {}, A::PowerOff},
 
     {"start", "start fune", kRescueM500, P::Top, S::Always, K::Exit, 0, P::None, nullptr, {}, 0, {}, A::Row},
+    {"repair", "repair storage", kRescueM500, P::Top, S::NoData, K::Write, 0, P::None, kM500Rec, {"repair"}, 300,
+     {"repair storage?"}, A::Row, "checks the dap's storage and keeps its data"},
     {"install", "install m500.upt", kRescueM500, P::Top, S::Image, K::Write, 0, P::None, kM500Rec,
      {"install", "m500.upt"}, 900, {"install m500.upt?"}, A::Row, "installs the version on the card"},
     {"logs", "copy logs", kRescueM500, P::Top, S::CardRw, K::Write, 0, P::None, kM500Rec, {"logs"}, 120,
@@ -240,9 +242,11 @@ bool rescue_shown(const RescueRow& r, const RescueView& v)
     case S::Player:
         return v.player;
     case S::Image:
-        return v.card && v.image;
+        return v.data && v.card && v.image;
     case S::CardRw:
-        return v.card_rw;
+        return v.data && v.card_rw;
+    case S::NoData:
+        return !v.data;
     }
     return false;
 }

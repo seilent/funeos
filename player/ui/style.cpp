@@ -43,6 +43,8 @@ bool in_set(const uint32_t (&set)[N], uint32_t c)
 }
 constexpr int kTimesTop = px_of(tok::rail_homeProgressY) + px_of(tok::rail_homeProgressH) - px_of(tok::rail_homeCoverY);
 constexpr int kNpTimesTop = px_of(tok::rail_npProgressY) + px_of(tok::rail_npProgressH) - kNpLinesTop;
+static_assert(px_of(tok::rail_artPitch) > 0 && px_of(tok::rail_trackPitch) > 0 && px_of(tok::rail_textPitch) > 0,
+              "every list row pitch is above 0");
 constexpr const char* kWordMusic = "Music";
 constexpr const char* kWordAlbums = "Albums";
 constexpr const char* kWordArtists = "Artists";
@@ -1260,10 +1262,8 @@ int Style::row_top(const Side& sd, int row) const
 
 int Style::rows_shown(const Side& sd) const
 {
-    int n = 0, size = list_size(sd), dy = px64(sd.scroll);
-    while (n < size && row_top(sd, n) - dy < kScreen.y1)
-        n++;
-    return n;
+    int top = row_top(sd, 0), pitch = row_top(sd, 1) - top, span = kScreen.y1 + px64(sd.scroll) - top;
+    return std::min(list_size(sd), span > 0 ? (span + pitch - 1) / pitch : 0);
 }
 
 pos64 Style::limit_of(const Side& sd) const
@@ -1315,10 +1315,8 @@ void Style::settle_scroll()
 
 int Style::first_row(const Side& sd) const
 {
-    int r = 0, n = list_size(sd), top = list_top(sd), dy = px64(sd.scroll);
-    while (r < n && row_top(sd, r + 1) - dy <= top)
-        r++;
-    return r;
+    int pitch = row_top(sd, 1) - list_top(sd);
+    return std::clamp(px64(sd.scroll) / pitch, 0, list_size(sd));
 }
 
 int Style::list_size(const Side& sd) const

@@ -27,6 +27,7 @@ constexpr uint16_t kDX160MtpPids[] = {0x0001, 0x0002, 0x0003, 0x0004};
 constexpr uint64_t kStatusAllowMs = 10000;
 constexpr size_t kCidLen = 16, kUuidLen = 16;
 constexpr const char* kA30Prefix = "a30-";
+constexpr const char* kA345Prefix = "a345-";
 constexpr const char* kDX160Prefix = "dx160-";
 constexpr const char* kM500Prefix = "m500-";
 constexpr const char* kM500Serial = "m500init";

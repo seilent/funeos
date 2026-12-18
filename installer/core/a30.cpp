@@ -1209,7 +1209,9 @@ std::vector<A30Known> a30_known(const std::string& data)
             }
         }
         k.folder = !j.folder().empty() ? j.folder() : default_folder(n);
-        if (k.series.empty())
+        if (n.rfind(kA345Prefix, 0) == 0)
+            k.series.clear();
+        else if (k.series.empty())
             k.series = unit_value(k.folder, "series");
         k.flow = j.flow();
         k.release = j.get("release");
@@ -1275,7 +1277,9 @@ A30Known Flow::a30_pick(const std::string& mode, bool finish, std::vector<A30Kno
     bool restore = mode == "a30-restore";
     std::string series = restore && !io_.folder.empty() ? unit_value(io_.folder, "series") : "";
     std::string cid = restore && !io_.folder.empty() ? lower(unit_value(io_.folder, "cid")) : "";
-    std::string key = (sony_board(series) ? series : std::string(kA30Board.board)) + "-" + cid;
+    if (!sony_board(series))
+        series.clear();
+    std::string key = (series.empty() ? std::string(kA345Prefix) : series + "-") + cid;
     std::vector<const A30Known*> hit;
     for (const A30Known& k : a30_known_) {
         bool cut = k.cut && (k.flow == "a30-install" || k.flow == "a30-update");
@@ -1778,6 +1782,7 @@ bool Flow::a30_expect(const std::string& cid, Step& w)
         known = known || key_cid(k.key) == cid;
     for (const UptBoard* b : kSonyBoards)
         known = known || file_exists(default_folder(b->board + ("-" + cid)));
+    known = known || file_exists(default_folder(kA345Prefix + cid));
     if (kind_ == "a30-restore" && !known) {
         io_.log.line("this computer holds no record of the player in download mode");
         w = told(Outcome::Stopped, "no_set", fill(kA30NoBackupHere, {upper_first(io_.ui.set_folder())}),
@@ -1819,12 +1824,16 @@ bool Flow::a30_name(Mtk& m, const std::string& cid, std::string& key, Step& w)
     if (key.empty() && key_cid(a30_tie_.key) == cid &&
         file_exists(path_join(unit_dir(io_.data, a30_tie_.key), kJournalFile)))
         key = a30_tie_.key;
+    std::vector<std::string> names;
     for (const UptBoard* b : kSonyBoards)
-        if (key.empty() && file_exists(path_join(unit_dir(io_.data, b->board + ("-" + cid)), kJournalFile)))
-            key = b->board + ("-" + cid);
-    for (const UptBoard* b : kSonyBoards)
-        if (key.empty() && file_exists(default_folder(b->board + ("-" + cid))))
-            key = b->board + ("-" + cid);
+        names.push_back(b->board + ("-" + cid));
+    names.push_back(kA345Prefix + cid);
+    for (const std::string& n : names)
+        if (key.empty() && file_exists(path_join(unit_dir(io_.data, n), kJournalFile)))
+            key = n;
+    for (const std::string& n : names)
+        if (key.empty() && file_exists(default_folder(n)))
+            key = n;
     if (!key.empty()) {
         io_.log.add_key(key);
         io_.log.line("a30 the record of this player is " + key);
@@ -1832,7 +1841,7 @@ bool Flow::a30_name(Mtk& m, const std::string& cid, std::string& key, Step& w)
     }
     if (!a30_guard(m, w, true))
         return false;
-    key = a30_set_ + "-" + cid;
+    key = (a30_from_ == "the first set" ? std::string(kA345Prefix) : a30_set_ + "-") + cid;
     io_.log.add_key(key);
     io_.log.line("a30 no record of this player on this computer; its new record is " + key);
     return true;
@@ -2198,7 +2207,7 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
         noted.push_back({"no_band", "none"});
     bool ok = j_.add("layout", "ok " + a30_set_) &&
               j_.add("model", "ok " + a30_set_ + (a30_class_.empty() ? "" : " " + a30_class_)) &&
-              (j_.has("series") || j_.add("series", a30_set_)) &&
+              (j_.has("series") || a30_from_ == "the first set" || j_.add("series", a30_set_)) &&
               j_.add("nvp_serial", digits.empty() ? "unread" : digits) &&
               ((kind_ != "a30-install" && kind_ != "a30-update") || j_.has("release") ||
                j_.add("release", r->sha_hex + " " + r->version));
@@ -2425,7 +2434,8 @@ bool Flow::a30_unit(bool* refused)
 {
     const char* const keys[] = {"chip", "cid", "series", "class", "set"};
     std::string path = path_join(folder_, "unit.txt"), old, text;
-    std::vector<std::string> v = {a30_chip_, key_cid(key_), a30_set_, a30_class_, ""};
+    std::string series = a30_from_ == "the first set" ? "a345" : a30_set_;
+    std::vector<std::string> v = {a30_chip_, key_cid(key_), series, a30_class_, ""};
     for (const auto& l : j_.lines()) {
         std::istringstream in(l.second);
         std::string word, a, b;
@@ -2433,7 +2443,7 @@ bool Flow::a30_unit(bool* refused)
         if (l.first == "stock" && (word == "saved" || word == "kept"))
             v[4] = a;
         if (a30_set_.empty() && l.first == "model" && word == "ok") {
-            v[2] = a;
+            v[2] = key_.rfind(kA345Prefix, 0) == 0 ? "" : a;
             v[3] = b;
         }
     }

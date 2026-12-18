@@ -759,6 +759,8 @@ std::string key_cid(const std::string& key)
         if (key.rfind(pre, 0) == 0 && unit_key_ok(key))
             return key.substr(pre.size());
     }
+    if (key.rfind(kA345Prefix, 0) == 0 && unit_key_ok(key))
+        return key.substr(std::string(kA345Prefix).size());
     return "";
 }
 
@@ -772,6 +774,8 @@ bool unit_key_ok(const std::string& key)
     for (const UptBoard* b : kSonyBoards)
         if (low.rfind(std::string(b->board) + "-", 0) == 0)
             return hex_key(std::string(b->board) + "-", kCidLen);
+    if (low.rfind(kA345Prefix, 0) == 0)
+        return hex_key(kA345Prefix, kCidLen);
     if (low.rfind(kDX160Prefix, 0) == 0)
         return hex_key(kDX160Prefix, kUuidLen);
     if (low.rfind(kM500Prefix, 0) == 0) {

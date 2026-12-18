@@ -2469,8 +2469,10 @@ Flow::Step Flow::dx_restore(Rkusb& rk)
             bool read = part == "misc" && file_bytes(misc, 0, n, sum_of(st.saved, "misc"), m);
             if (part == "misc" && (!read || !zeros(m))) {
                 const char* kept = read ? kDX160MiscKept : kDX160MiscUnread;
-                note(kept);
-                dx_.note += std::string(dx_.note.empty() ? "" : " ") + kept;
+                if (dx_.note.find(kept) == std::string::npos) {
+                    note(kept);
+                    dx_.note += std::string(dx_.note.empty() ? "" : " ") + kept;
+                }
                 continue;
             }
             if (part == kUserdata && zeros(head))

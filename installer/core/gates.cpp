@@ -132,10 +132,10 @@ const char* const kCardSmall =
     "The microSD card in the player holds {1} MB, and funeOS needs {0} MB. Put a bigger microSD card in the player, "
     "then {2}.";
 const char* const kCardUnmounted =
-    "funeOS was not copied to the player's microSD card because the card does not open on the player. Put the card in "
-    "a card reader on this computer and check that it is formatted as FAT32 or exFAT. Copy a105.upt and a105.upt.sig "
-    "from {0} to the card's top folder, put the card back in the player, start the player into its recovery menu and "
-    "choose INSTALL FUNE.";
+    "funeOS was not copied to the player's microSD card because the card does not open on the player. Hold the "
+    "player's power key and choose REBOOT, then RECOVERY. With POWER MENU off, choose Settings > power > REBOOT, then "
+    "RECOVERY. Then wait on this page: funeOS is copied to the card from the recovery menu. If the card still does not "
+    "open, put it in a card reader on this computer and check that it is formatted as FAT32 or exFAT.";
 #ifdef _WIN32
 const char* const kCardCheckFirst =
     "funeOS was not copied to the player's microSD card because the card needs a check first. Put the card in a card "

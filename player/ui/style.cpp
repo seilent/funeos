@@ -316,13 +316,16 @@ void Style::prepare(int64_t now)
         shared_gen_++;
         bump(page, kScreen);
     }
-    shown_.home = home_;
+    if (shown_.home.music != home_.music)
+        shown_.home.music = home_.music;
+    std::copy(std::begin(home_.recent), std::end(home_.recent), shown_.home.recent);
     bool lines = !same_lines(shown_.now, nw);
     bool name = shown_.now.phone != nw.phone || shown_.now.phone_key != nw.phone_key ||
                 shown_.now.phone_name != nw.phone_name;
     if (lines || name || shown_.now.queue[0] != nw.queue[0] || shown_.now.queue[1] != nw.queue[1]) {
         shown_.now = nw;
         slots_[newest()].now = nw;
+        slots_[newest()].boxes[0] = slots_[newest()].boxes[1] = Boxes{};
         if (lines)
             bump(hero, hero_slot(newest()));
         if (name) {
@@ -341,6 +344,7 @@ void Style::prepare(int64_t now)
         }
         shown_.card = card_;
         slots_[newest()].card = card_;
+        slots_[newest()].boxes[0] = slots_[newest()].boxes[1] = Boxes{};
         if (!nw.valid) {
             bump(hero, hero_slot(newest()));
             bump(np, np_slot(newest()));
@@ -616,6 +620,8 @@ bool Style::key(int side, const Entry& e)
     sd.key = e.key;
     sd.page = e.page;
     sd.lib = lib;
+    sd.lines = Boxes{};
+    sd.info = sd.ink_row[0] = sd.ink_row[1] = -1;
     sd.artist_albums.clear();
     if (e.screen == Screen::ArtistAlbums && lib_.snap && artist_row(*lib_.snap, lib_.artists.get(), e.item))
         sd.artist_albums = artist_albums(*lib_.snap, lib_.artists.get(), e.item);
@@ -731,10 +737,9 @@ int Style::length(Kind k) const
         Rect b[kNpBoxes];
         int row = -1, lines = 0, rows = 0;
         if (sd.screen == (int)Screen::Np) {
-            lines = np_boxes(slots_[line_slot_], b, row);
+            lines = track_boxes(slots_[line_slot_], true, b, row);
         } else {
-            std::string title, artist, third;
-            lines = album_text(sd, title, artist, third) ? hero_boxes(title, artist, third, true, b) : 0;
+            lines = page_boxes(sd, b);
             rows = rows_shown(sd) - first_row(sd);
         }
         int last = px_of(tok::rail_riseFrom) + px_of(tok::rail_riseGap) * std::max(lines - 1, 0);

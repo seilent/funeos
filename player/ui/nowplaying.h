@@ -1424,7 +1424,8 @@ private:
     bool keep_ = false;
 };
 
-NowPlaying::Shown now_source(const WebNow* web, const BtPhone* phone, const std::string* browser, const Player* player);
+void now_source(NowPlaying::Shown& s, const WebNow* web, const BtPhone* phone, const std::string* browser,
+                const Player* player);
 
 constexpr int np_strip_lines() { return std::max(np_lay().next_count, np_lay().next_nav_count); }
 

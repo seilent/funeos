@@ -19615,30 +19615,47 @@ fd::Shown App::style_show(int64_t now, Presenter& p, Rect& d)
 void App::style_feed(int64_t now)
 {
     if constexpr (board::kStyleUi) {
+        static const std::string kEmpty;
+        auto put = [](std::string& to, const std::string& from) {
+            if (to != from)
+                to = from;
+        };
         std::shared_ptr<const Snapshot> snap = hub_.library();
         style_.set_lib({snap, artist_list(), hub_.folders(), shown_lists_, genres(snap)});
-        style_.set_status({clock_text(), battery_, prefs().battery_percent, sys_ && sys_->charging()});
+        style::Status& st = style_status_;
+        put(st.clock, clock_text());
+        st.battery = battery_;
+        st.percent = prefs().battery_percent;
+        st.charging = sys_ && sys_->charging();
+        style_.set_status(st);
         style_.set_swap(board::kSwapKeys && prefs().swap_keys);
         const WebNow* web = web_track() ? &web_np_ : nullptr;
         const BtPhone* phone = phone_track_ || rx_leave_ ? &phone_view_ : nullptr;
-        NowPlaying::Shown s = now_source(web, phone, &np_browser_, player_);
-        style::Now cur;
+        const NowPlaying::Shown& s = style_src_;
+        now_source(style_src_, web, phone, &np_browser_, player_);
+        style::Now& cur = style_now_;
+        bool queued = web || (!phone && player_);
         cur.valid = s.track != kNone;
-        cur.title = s.title;
-        cur.artist = s.artist;
-        cur.album_title = s.album_title;
+        put(cur.title, s.title);
+        put(cur.artist, s.artist);
+        put(cur.album_title, s.album_title);
+        put(cur.queue[0], queued ? s.next : kEmpty);
+        put(cur.queue[1], queued ? s.later[0] : kEmpty);
+        put(cur.phone_name, phone ? phone_view_.name : kEmpty);
         cur.dur_ms = s.dur;
+        cur.track = cur.album = cur.prev = cur.next = kNone;
+        cur.pos_ms = cur.at = 0;
+        cur.playing = cur.phone = false;
+        cur.phone_key = 0;
+        cur.phone_art = nullptr;
         if (web) {
             cur.track = s.track;
             cur.album = s.album;
-            cur.queue[0] = s.next;
-            cur.queue[1] = s.later[0];
             cur.pos_ms = web_np_.pos_ms;
             cur.at = web_np_.at;
             cur.playing = web_np_.playing;
         } else if (phone) {
             cur.phone = true;
-            cur.phone_name = phone_view_.name;
             cur.phone_key = art_.matches(phone_view_) && !art_.jpg.empty()
                                 ? TileCache::saver_key(art_.serial, art_.handle, art_.crc)
                                 : 0;
@@ -19651,8 +19668,6 @@ void App::style_feed(int64_t now)
             cur.album = s.album;
             cur.prev = player_->prev_track();
             cur.next = player_->next_track();
-            cur.queue[0] = s.next;
-            cur.queue[1] = s.later[0];
             bool seek = key_seek_.dir && key_seek_.pos >= 0;
             cur.pos_ms = seek ? key_seek_.pos : player_->position_ms();
             if (seek)
@@ -19661,9 +19676,10 @@ void App::style_feed(int64_t now)
             cur.playing = !seek && player_->playing();
         }
         style_.set_now(cur);
-        style::Home h;
+        style::Home& h = style_home_;
+        std::fill(std::begin(h.recent), std::end(h.recent), kNone);
+        put(h.music, snap ? count_label(snap->music_albums(), "album", "albums") : kEmpty);
         if (snap) {
-            h.music = count_label(snap->music_albums(), "album", "albums");
             int n = 0;
             for (const QpEntry& e : qp_lists(false, false).history) {
                 if (n == style::kRecentCells)

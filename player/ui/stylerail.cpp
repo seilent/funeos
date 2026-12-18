@@ -293,17 +293,39 @@ int Style::np_boxes(const Slot& sl, Rect* out, int& row, int* ink) const
 
 int Style::track_boxes(const Slot& sl, bool on_np, Rect* out, int& row, int* ink) const
 {
-    if (on_np)
-        return np_boxes(sl, out, row, ink);
-    const Now& n = sl.now;
-    int nb = n.valid ? hero_boxes(n.title, n.artist, n.album_title, false, out, ink)
-                     : hero_boxes(sl.card.text, sl.card.subtext, "", false, out, ink);
-    int py = px_of(tok::rail_homeProgressY);
-    out[nb] = {px_of(tok::rail_homeTextX), py, px_of(tok::rail_contentX1), py + kHomeRowH};
+    Boxes& b = sl.boxes[on_np];
+    if (!b.ok && on_np) {
+        b.n = np_boxes(sl, b.r, b.row, b.ink);
+    } else if (!b.ok) {
+        const Now& n = sl.now;
+        int nb = n.valid ? hero_boxes(n.title, n.artist, n.album_title, false, b.r, b.ink)
+                         : hero_boxes(sl.card.text, sl.card.subtext, "", false, b.r, b.ink);
+        int py = px_of(tok::rail_homeProgressY);
+        b.r[nb] = {px_of(tok::rail_homeTextX), py, px_of(tok::rail_contentX1), py + kHomeRowH};
+        b.ink[nb] = px_of(tok::rail_contentX1);
+        b.row = nb;
+        b.n = nb + 1;
+    }
+    b.ok = true;
+    std::copy(b.r, b.r + b.n, out);
     if (ink)
-        ink[nb] = px_of(tok::rail_contentX1);
-    row = nb;
-    return nb + 1;
+        std::copy(b.ink, b.ink + b.n, ink);
+    row = b.row;
+    return b.n;
+}
+
+int Style::page_boxes(const Side& sd, Rect* out, int* ink) const
+{
+    Boxes& b = sd.lines;
+    if (!b.ok) {
+        std::string title, artist, third;
+        b.n = album_text(sd, title, artist, third) ? hero_boxes(title, artist, third, true, b.r, b.ink) : 0;
+        b.ok = true;
+    }
+    std::copy(b.r, b.r + b.n, out);
+    if (ink)
+        std::copy(b.ink, b.ink + b.n, ink);
+    return b.n;
 }
 
 void Style::grow_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live) const
@@ -418,10 +440,9 @@ void Style::fall_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live
             fill({sq.x0, sq.y0 + d, sq.x1, sq.y1 + d}, r.card, sq);
             quad(rows, pl_[pl_of(rows)].ver, pl_[pl_of(rows)].stand(), s, 0, ny + d, sq);
         }
-        const Now& n = shown_.now;
-        Rect b[4];
-        int nb = n.valid ? hero_boxes(n.title, n.artist, n.album_title, false, b)
-                         : hero_boxes(shown_.card.text, shown_.card.subtext, "", false, b);
+        Rect b[kNpBoxes];
+        int nb = -1;
+        track_boxes(slots_[newest()], false, b, nb);
         const Pl& hp = pl_[pl_of(kStyText2)];
         for (int i = 0; i < nb; i++) {
             Rect s = b[i];
@@ -429,7 +450,7 @@ void Style::fall_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live
                  s.y0 + drop(s.y1 - s.y0), s);
         }
         int py = px_of(tok::rail_homeProgressY), ph = px_of(tok::rail_homeProgressH);
-        Rect pr{tx, py, x1, py + kHomeRowH};
+        Rect pr = b[nb];
         int dy = drop(pr.y1 - pr.y0);
         quad(kStyText2, hp.ver, hp.stand(), {0, py + sy, x1 - tx, pr.y1 + sy}, tx, py + dy, pr);
         fill({tx, py + dy, x1, py + ph + dy}, r.line, pr);
@@ -527,7 +548,7 @@ void Style::rise_ops(Frame& f, uint16_t first, int64_t t) const
     f.add(OpKind::Group, (uint16_t)(first + kOpRise));
     if (sd.screen == (int)Screen::Np) {
         Rect b[kNpBoxes];
-        int row = -1, nb = np_boxes(slots_[line_slot_], b, row), py = px_of(tok::rail_npProgressY),
+        int row = -1, nb = track_boxes(slots_[line_slot_], true, b, row), py = px_of(tok::rail_npProgressY),
             ph = px_of(tok::rail_npProgressH);
         int sy = np_slot(line_slot_).y0 - kNpLinesTop;
         for (int i = 0; i < nb; i++) {
@@ -542,9 +563,8 @@ void Style::rise_ops(Frame& f, uint16_t first, int64_t t) const
         f.add(OpKind::End, 0);
         return;
     }
-    std::string title, artist, third;
-    Rect b[4];
-    int nb = album_text(sd, title, artist, third) ? hero_boxes(title, artist, third, true, b) : 0;
+    Rect b[kNpBoxes];
+    int nb = page_boxes(sd, b);
     uint16_t page = (uint16_t)(kStyP0 + grow_to()), rows = (uint16_t)(kStyL0 + grow_to());
     for (int i = 0; i < nb; i++) {
         fill(b[i], r.dark, b[i]);
@@ -1210,14 +1230,20 @@ Style::RowFit Style::row_fit(const Side& sd, const Item& it, int right64) const
 
 int Style::row_ink(const Side& sd, int row) const
 {
+    int& x = sd.ink_x[row & 1];
+    if (std::exchange(sd.ink_row[row & 1], row) == row)
+        return x;
     Item it;
-    if (!list_item(sd, row, it))
-        return px_of(tok::rail_contentX0);
-    if (!art_list(sd) && (it.tracked || !it.value.empty()))
-        return px_of(tok::rail_contentX1);
-    RowFit rf = row_fit(sd, it, 0);
-    int w64 = std::max(fonts_.width64(rf.title, rf.line.c_str()), fonts_.width64(rf.sub, rf.sub_line.c_str()));
-    return rf.x + (w64 + 63) / 64;
+    if (!list_item(sd, row, it)) {
+        x = px_of(tok::rail_contentX0);
+    } else if (!art_list(sd) && (it.tracked || !it.value.empty())) {
+        x = px_of(tok::rail_contentX1);
+    } else {
+        RowFit rf = row_fit(sd, it, 0);
+        int w64 = std::max(fonts_.width64(rf.title, rf.line.c_str()), fonts_.width64(rf.sub, rf.sub_line.c_str()));
+        x = rf.x + (w64 + 63) / 64;
+    }
+    return x;
 }
 
 void Style::line_hold(int64_t now)
@@ -1280,11 +1306,10 @@ int Style::line_left(const board::KeySpan& s, bool both) const
                 if (shown_.home.recent[i] != kNone)
                     art(recent_art(i));
         }
-        std::string title, artist, third;
-        if (page && album_text(sd, title, artist, third))
-            add(hero_boxes(title, artist, third, true, t, e));
-        if (page)
+        if (page) {
+            add(page_boxes(sd, t, e));
             art(hero_art());
+        }
         if (!art_list(sd) && !text_list(sd))
             return;
         for (int k = first_row(sd); k < rows_shown(sd); k++) {
@@ -1763,6 +1788,8 @@ void Style::paint_np(Canvas& c) const
 
 int Style::info_base(const Side& sd) const
 {
+    if (sd.info >= 0)
+        return sd.info;
     const Snapshot* s = sd.lib.snap.get();
     const PlaylistSet* ls = sd.lib.lists.get();
     std::string title;
@@ -1772,7 +1799,8 @@ int Style::info_base(const Side& sd) const
         title = s->str(s->album(sd.item).title);
     std::vector<std::string> lines;
     hero_title(title, lines);
-    return artist_base(lines.size()) + px_of(tok::rail_homeSubLine);
+    sd.info = artist_base(lines.size()) + px_of(tok::rail_homeSubLine);
+    return sd.info;
 }
 
 Rect Style::target_rect(Target t) const { return target_rect(sides_[front_], t); }

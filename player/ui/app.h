@@ -6071,6 +6071,10 @@ private:
         style::UiStyle style = style::UiStyle::Base;
         style::ColorScheme scheme = board::kStyleScheme;
     } style_want_;
+    NowPlaying::Shown style_src_;
+    style::Now style_now_;
+    style::Status style_status_;
+    style::Home style_home_;
     uint32_t shows_ = 0, none_ticks_ = 0, tick_nones_ = 0, tick_shown_ = 0;
     bool show_cpu_ = false;
     fx pan_drawn_ = -1, pan_x0_ = 0, swipe_x_ = 0;

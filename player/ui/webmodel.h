@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace fd {
@@ -87,7 +88,8 @@ struct WebNow {
     bool playing = false, shuffle = false, repeat = false, held = false;
     int volume = -1;
     std::string label;
-    std::string in_browser() const { return label.empty() ? "in browser" : "in browser " + label; }
+    std::string_view in_browser_head() const { return label.empty() ? "in browser" : "in browser "; }
+    std::string in_browser() const { return std::string(in_browser_head()) + label; }
     int64_t position_ms(int64_t now) const
     {
         int64_t p = std::max<int64_t>(0, pos_ms + (playing ? now - at : 0));

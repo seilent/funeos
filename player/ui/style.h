@@ -339,11 +339,18 @@ private:
         int64_t second = -1;
         int64_t pos = 0, len = 0;
     };
+    struct Boxes {
+        Rect r[kNpBoxes];
+        int ink[kNpBoxes] = {};
+        int n = 0, row = -1;
+        bool ok = false;
+    };
     struct Slot {
         Now now;
         Card card;
         int64_t second = -1;
         int64_t pos = 0, len = 0;
+        mutable Boxes boxes[2];
     };
     struct TrackMove {
         int64_t asked = -1, at = -1, end = -1;
@@ -367,6 +374,8 @@ private:
         pos64 scroll = 0;
         int win = -1, end = -1;
         bool waits = false;
+        mutable Boxes lines;
+        mutable int info = -1, ink_row[2] = {-1, -1}, ink_x[2] = {};
     };
     struct Item {
         std::string title, sub, value, number, time;
@@ -436,6 +445,7 @@ private:
                    Rect* out, int* ink = nullptr) const;
     int np_boxes(const Slot& sl, Rect* out, int& row, int* ink = nullptr) const;
     int track_boxes(const Slot& sl, bool on_np, Rect* out, int& row, int* ink = nullptr) const;
+    int page_boxes(const Side& sd, Rect* out, int* ink = nullptr) const;
     int home_lines(HomeLine* out) const;
     int home_boxes(Rect* out, int* ink) const;
     Rect row_band(const Side& sd, int k) const;

@@ -147,90 +147,124 @@ bool speed_step(uint64_t pct)
 
 namespace {
 
-void fill_later(NowPlaying::Shown& s, const Player* player)
+void put(std::string& to, std::string_view head, std::string_view tail = {})
 {
-    for (int i = 1; i < kNextLines; i++)
-        s.later[(size_t)i - 1] = player->info(player->upcoming_track((uint32_t)i + 1)).title;
+    size_t n = head.size();
+    if (to.size() != n + tail.size() || to.compare(0, n, head) != 0 || to.compare(n, tail.size(), tail) != 0)
+        to.assign(head).append(tail);
 }
 
-}
-
-NowPlaying::Shown now_source(const WebNow* web, const BtPhone* phone, const std::string* browser, const Player* player)
+std::string_view title_of(const Player* player, const Snapshot* lib, uint32_t t)
 {
-    NowPlaying::Shown s;
-    if (web) {
-        std::shared_ptr<const Snapshot> lib = player ? player->library() : nullptr;
-        uint32_t t = web->index;
-        s.from = web->in_browser();
-        if (!lib || t >= lib->tracks() || lib->track(t).id != web->track)
-            return s;
-        const LibTrack& tr = lib->track(t);
-        s.track = t;
-        s.album = tr.album < lib->albums() ? tr.album : kNone;
-        s.dur = tr.dur_ms;
-        s.artist = lib->str(tr.artist);
-        s.album_title = s.album != kNone ? lib->str(lib->album(s.album).title) : "";
-        s.title = lib->str(tr.title);
-        return s;
-    }
-    if (phone) {
-        uint32_t h = 2166136261u;
-        for (const std::string* t : {&phone->title, &phone->artist, &phone->album})
-            for (unsigned char ch : *t + "\n")
-                h = (h ^ ch) * 16777619u;
-        s.track = h & 0x7FFFFFFFu;
-        s.dur = phone->duration;
-        s.artist = phone->artist;
-        s.album_title = phone->album;
-        s.title = phone->title;
-        if (phone->track > 0 && phone->tracks > 0)
-            s.next = std::to_string(phone->track) + " of " + std::to_string(phone->tracks);
-        s.from = "from " + phone->name;
-        s.img = phone->img;
-        return s;
-    }
-    if (browser)
-        s.from = *browser;
-    if (!player)
-        return s;
-    s.key = player->key();
-    std::shared_ptr<const Snapshot> lib = player->library();
-    uint32_t t = player->track();
     if (remote_track(t)) {
-        TrackView v = player->info(t);
-        if (!v.valid)
-            return s;
-        s.track = t;
-        s.dur = v.dur_ms;
-        s.artist = v.artist;
-        s.album_title = v.album;
-        s.title = v.title;
-        s.next = player->info(player->next_track()).title;
-        fill_later(s, player);
-        s.path = v.path;
-        s.service = v.service;
-        s.art = v.art;
-        return s;
+        const TrackView* v = player->remote().get(t);
+        return v ? std::string_view(v->title) : std::string_view();
     }
-    if (!lib || t == kNone || t >= lib->tracks())
-        return s;
-    const LibTrack& tr = lib->track(t);
-    s.track = t;
-    s.album = tr.album < lib->albums() ? tr.album : kNone;
-    s.dur = tr.dur_ms;
-    s.book = player->book();
-    s.stretch = s.book && player->stretches();
-    s.artist = lib->str(tr.artist);
-    s.album_title = s.album != kNone ? lib->str(lib->album(s.album).title) : "";
-    s.title = lib->str(tr.title);
-    s.next = player->info(player->next_track()).title;
-    fill_later(s, player);
-    return s;
+    return lib && t < lib->tracks() ? lib->str(lib->track(t).title) : "";
+}
+
+}
+
+void now_source(NowPlaying::Shown& s, const WebNow* web, const BtPhone* phone, const std::string* browser,
+                const Player* player)
+{
+    std::shared_ptr<const Snapshot> lib = player ? player->library() : nullptr;
+    uint32_t track = kNone, album = kNone, dur = 0, key = 0;
+    std::string_view artist, album_title, title, next, from, from_tail, img, path, service, art, later[2];
+    bool book = false, stretch = false, queue = false;
+    char count[32] = "";
+    if (web) {
+        from = web->in_browser_head();
+        from_tail = web->label;
+        uint32_t t = web->index;
+        if (lib && t < lib->tracks() && lib->track(t).id == web->track) {
+            const LibTrack& tr = lib->track(t);
+            track = t;
+            album = tr.album < lib->albums() ? tr.album : kNone;
+            dur = tr.dur_ms;
+            artist = lib->str(tr.artist);
+            album_title = album != kNone ? lib->str(lib->album(album).title) : "";
+            title = lib->str(tr.title);
+        }
+    } else if (phone) {
+        uint32_t h = 2166136261u;
+        for (const std::string* t : {&phone->title, &phone->artist, &phone->album}) {
+            for (unsigned char ch : *t)
+                h = (h ^ ch) * 16777619u;
+            h = (h ^ (unsigned char)'\n') * 16777619u;
+        }
+        track = h & 0x7FFFFFFFu;
+        dur = phone->duration;
+        artist = phone->artist;
+        album_title = phone->album;
+        title = phone->title;
+        if (phone->track > 0 && phone->tracks > 0) {
+            snprintf(count, sizeof count, "%u of %u", (unsigned)phone->track, (unsigned)phone->tracks);
+            next = count;
+        }
+        from = "from ";
+        from_tail = phone->name;
+        img = phone->img;
+    } else {
+        if (browser)
+            from_tail = *browser;
+        uint32_t t = player ? player->track() : kNone;
+        key = player ? player->key() : 0;
+        if (player && remote_track(t)) {
+            const TrackView* v = player->remote().get(t);
+            if (v && v->valid) {
+                track = t;
+                dur = v->dur_ms;
+                artist = v->artist;
+                album_title = v->album;
+                title = v->title;
+                path = v->path;
+                service = v->service;
+                art = v->art;
+                queue = true;
+            }
+        } else if (lib && t != kNone && t < lib->tracks()) {
+            const LibTrack& tr = lib->track(t);
+            track = t;
+            album = tr.album < lib->albums() ? tr.album : kNone;
+            dur = tr.dur_ms;
+            book = player->book();
+            stretch = book && player->stretches();
+            artist = lib->str(tr.artist);
+            album_title = album != kNone ? lib->str(lib->album(album).title) : "";
+            title = lib->str(tr.title);
+            queue = true;
+        }
+    }
+    if (queue) {
+        next = title_of(player, lib.get(), player->next_track());
+        for (int i = 1; i < kNextLines; i++)
+            later[i - 1] = title_of(player, lib.get(), player->upcoming_track((uint32_t)i + 1));
+    }
+    s.track = track;
+    s.album = album;
+    s.dur = dur;
+    s.key = key;
+    put(s.artist, artist);
+    put(s.album_title, album_title);
+    put(s.title, title);
+    put(s.next, next);
+    put(s.from, from, from_tail);
+    put(s.img, img);
+    put(s.path, path);
+    put(s.service, service);
+    put(s.art, art);
+    put(s.later[0], later[0]);
+    put(s.later[1], later[1]);
+    s.book = book;
+    s.stretch = stretch;
 }
 
 NowPlaying::Shown NowPlaying::current() const
 {
-    return now_source(web_shown() ? web_ : nullptr, phone_shown() ? phone_ : nullptr, browser_, player_);
+    Shown s;
+    now_source(s, web_shown() ? web_ : nullptr, phone_shown() ? phone_ : nullptr, browser_, player_);
+    return s;
 }
 
 void NowPlaying::note_next()

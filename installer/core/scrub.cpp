@@ -439,8 +439,11 @@ std::string scrubbed(const std::string& line, const Scrub& s)
         pt++;
     if (run >= kPemRun && pt == l.size() && up && low && run > up + low && run > hex)
         l.replace(pb, pe - pb, kSecret);
-    for (size_t a = l.find('@'); a != std::string::npos; a = l.find('@', a + 1)) {
-        size_t s = a, e = a + 1, end = 0, dots = 0;
+    for (size_t a = l.find_first_of("@%"); a != std::string::npos; a = l.find_first_of("@%", a + 1)) {
+        size_t at_len = l[a] == '@' ? 1 : l.compare(a, 3, "%40") == 0 ? 3 : 0;
+        if (!at_len)
+            continue;
+        size_t s = a, e = a + at_len, end = 0, dots = 0;
         while (s && mail_char(l[s - 1], true))
             s--;
         for (size_t f = e;; f = ++e) {

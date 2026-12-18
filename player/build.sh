@@ -680,8 +680,13 @@ deps() {
     cp "$fb_dir/COPYING" "$out/licenses/fribidi.txt"
     cat "$hb_dir/COPYING" "$hb_dir/src/ms-use/COPYING" > "$out/licenses/harfbuzz.txt"
     sed -n '1,/^SPDX-License-Identifier: Unicode-3.0$/p' "$cache/icu-$uni_rev-LICENSE" > "$out/licenses/unicode.txt"
+    local up=/usr/bin/funeos
+    case $board in
+        a30 | a40 | a50) up+=" and /lib/modules/exfat.ko" ;;
+        a105) up+=" and the kernel" ;;
+    esac
     {
-        printf 'exFAT recommended up-case table (/usr/bin/funeos, Table 25 as bytes):\n'
+        printf 'exFAT recommended up-case table (%s, Table 25 as bytes):\n' "$up"
         printf 'exFAT File System Specification, Copyright (c) Microsoft Corporation\n'
         printf '(%s), under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).\n\n' "$upcase_url"
         cat "$cache/spdx-d685a936-CC-BY-4.0.txt"

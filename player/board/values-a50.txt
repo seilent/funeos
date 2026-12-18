@@ -259,7 +259,7 @@ trait kPhoneNextChunks 16
 trait kPhoneWav 0
 trait kExfatReadOnly 0
 trait kExfatTreePass 1
-trait kExfatUtf8Charset 0
+trait kExfatUtf8Charset 1
 trait kMount "/mnt/sd_0"
 trait kMountRoot ""
 trait kVfatData "codepage=437,iocharset=utf8,shortname=mixed,errors=remount-ro,noatime,gid=1010,fmask=0007,dmask=0007"

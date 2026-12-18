@@ -287,7 +287,7 @@ constexpr uint32_t kPhoneNextChunks = 16;
 constexpr bool kPhoneWav = false;
 constexpr bool kExfatReadOnly = false;
 constexpr bool kExfatTreePass = true;
-constexpr bool kExfatUtf8Charset = false;
+constexpr bool kExfatUtf8Charset = true;
 constexpr const char* kMount = "/mnt/sd_0";
 constexpr const char* kMountRoot = "";
 constexpr const char* kVfatData = "codepage=437,iocharset=utf8,shortname=mixed,errors=remount-ro,noatime,gid=1010,fmask=0007,dmask=0007";

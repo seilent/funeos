@@ -727,7 +727,7 @@ def do_pair(p, a):
         r = link.ask('WEB_PAIR_BEGIN', [('commit', commit(pb, nb))], REPLY_S)
     except Refused as e:
         if e.code == p.err['busy'] and e.text == 'pairing':
-            raise LinkError('someone else is pairing: press CANCEL on the device')
+            raise LinkError('someone else is pairing: press NO on the device')
         raise LinkError('pairing %s: press PAIR BROWSER on the device first' % e)
     pd, nd = get(r, 'key') or b'', get(r, 'nonce') or b''
     if len(pd) != 32 or len(nd) != 16:

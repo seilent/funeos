@@ -149,10 +149,10 @@ const char* const kCharging = "The player is charging. Leave the cable in.";
 const char* const kSettingUp = "The player is setting up funeOS. Finish on the player.";
 const char* const kHandOff =
     "The computer part is done. You can disconnect the cable now.\nOn the player (volume keys move, the power key "
-    "chooses): INSTALL FUNE, then on the next screen move to INSTALL FUNE and choose it.{1}\nAfter the restart, "
-    "tap, or move with the volume keys and press the play key: INTERNAL STORAGE and the size funeOS gets, SET UP "
-    "STORAGE, then ERASE AND SET UP. The player restarts twice into funeOS and can stay on the SONY logo for a few "
-    "minutes.\nTo stop, choose BOOT ANDROID. If the player starts Android, {0}.";
+    "chooses): INSTALL FUNE, then YES.{1}\nAfter the restart, tap, or move with the volume keys and press the play "
+    "key: INTERNAL STORAGE and the size funeOS gets, SET UP STORAGE, then YES. The player restarts twice into funeOS "
+    "and can stay on the SONY logo for a few minutes.\nTo stop, choose BOOT ANDROID. If the player starts Android, "
+    "{0}.";
 const char* const kHandOffReinstall = "funeOS starts only then.";
 const char* const kStateHanded = "Waiting for INSTALL FUNE on the player. Android stays on the player.";
 

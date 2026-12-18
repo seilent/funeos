@@ -47121,11 +47121,11 @@ void App::frame_at(int64_t now, Presenter& p)
     if (qp_front_ && !pan_wait_.on && prebuild_rest(now) && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_ &&
         !menu_run_.stage && !peek_run_.stage && !qp_.scrolling() &&
         (qp_lv_owed() || (!qp_ready(true) && !qp_ready(false)))) {
-        int cap = fonts_.budget();
+        int cap = fonts_.budget(), press = fonts_.press_budget();
         uint64_t sent = backend_.stats().upload;
         qp_slices(now, false, backend_.tick_budget() - hold_take_ - backend_.ahead_used());
         backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Prep);
-        fonts_.begin_frame(cap);
+        fonts_.set_budget(cap, press);
     }
 #endif
     bool retake = frame_storage(now);
@@ -48284,7 +48284,7 @@ bool App::block_write(PageId id, int k, int what)
     LayerBuf& b = k ? content_ : layer_[0];
     BlockMark& m = blk_mark_[k];
     uint32_t was = buf_gen(b), owed = fonts_.owed_epoch();
-    int budget = fonts_.budget();
+    int budget = fonts_.budget(), press = fonts_.press_budget();
     with_block(id, [&](auto& pg) {
         Scope scope(page_fit(id), "block");
         pg.name_prev(m.page == id && m.gen == was ? m.name : Rect{});
@@ -48303,7 +48303,7 @@ bool App::block_write(PageId id, int k, int what)
             ok = pg.block_draw(c, false) && ok;
         if (what & 2)
             ok = pg.block_draw(c, true) && ok;
-        fonts_.begin_frame(budget);
+        fonts_.set_budget(budget, press);
         if (!(what & 1))
             n = 0;
         if (what & 2) {
@@ -49215,7 +49215,7 @@ bool App::album_ahead(AlbumPage& ap, const AlbumQuads& q, int64_t now)
     fx pitch = ap.pane().pitch();
     int y0 = px64((pos64)f * pitch), n = px64((pos64)(f + 1) * pitch) - y0;
     uint32_t owed = fonts_.owed_epoch();
-    int budget = fonts_.budget();
+    int budget = fonts_.budget(), press = fonts_.press_budget();
     fonts_.begin_frame(-1);
     Buffer both(kPortraitW, 2 * n);
     Canvas bc(both.surface());
@@ -49239,7 +49239,7 @@ bool App::album_ahead(AlbumPage& ap, const AlbumQuads& q, int64_t now)
         ok = ap.paint_rows(c, y0 + d0, y0 + d1, top, now, q.rows_focus, true);
         pane_log(layer_[0], alb_ahead_at_, true);
     }
-    fonts_.begin_frame(budget);
+    fonts_.set_budget(budget, press);
     alb_ahead_row_ = f;
     alb_ahead_d0_ = d0;
     w = AlbumBand{v, 0, buf_gen(layer_[0]), ok && fonts_.owed_epoch() == owed};
@@ -50027,7 +50027,7 @@ Painted App::page_content(uint32_t v, Canvas& c, int ox, int oy, int a)
         return Painted::Gone;
     if (page_home_due())
         return Painted::Gone;
-    int cap = fonts_.budget();
+    int cap = fonts_.budget(), press = fonts_.press_budget();
     uint32_t epoch = fonts_.owed_epoch(), misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
     Canvas o = origin_canvas(c, ox, oy);
     if (page_screen() != 4)
@@ -50038,7 +50038,7 @@ Painted App::page_content(uint32_t v, Canvas& c, int ox, int oy, int a)
     render_snapshot(o, t, page_hide_, page_covered_, page_chrome_, false, true);
     if (lifted)
         std::swap(*lift_, *page_lift_);
-    fonts_.begin_frame(cap);
+    fonts_.set_budget(cap, press);
     bool owed = fonts_.owed_epoch() != epoch || fonts_.fallback_misses() != misses || fonts_.deferrals() != deferred;
     return owed ? Painted::Owed : Painted::Done;
 }
@@ -52097,7 +52097,7 @@ bool App::album_window(AlbumPage& ap, const AlbumQuads& q, int64_t now, bool fra
     uint32_t rows0 = alb_rows_;
     uint64_t rv = ap.rows_base_version();
     uint32_t owed = fonts_.owed_epoch();
-    int budget = fonts_.budget();
+    int budget = fonts_.budget(), press = fonts_.press_budget();
     fonts_.begin_frame(-1);
     bool same = m.on && m.page == PageId::Album && m.album == ap.album() && m.rows_version == rv && m.h == alb_h_ &&
                 m.gen == buf_gen(layer_[0]) && m.shown == q.rows_focus;
@@ -52167,7 +52167,7 @@ bool App::album_window(AlbumPage& ap, const AlbumQuads& q, int64_t now, bool fra
             m.bottom = end;
         }
     }
-    fonts_.begin_frame(budget);
+    fonts_.set_budget(budget, press);
     m.on = m.on && ok && fonts_.owed_epoch() == owed;
     return m.on;
 }
@@ -52181,7 +52181,7 @@ bool App::album_w7(AlbumPage& ap)
     w = AlbumBand{v, raw, buf_gen(layer_[0]), true};
     alb_w7n_++;
     uint32_t owed = fonts_.owed_epoch();
-    int budget = fonts_.budget();
+    int budget = fonts_.budget(), press = fonts_.press_budget();
     fonts_.begin_frame(-1);
     Canvas c(layer_[0].surface());
     bool ok = true;
@@ -52194,7 +52194,7 @@ bool App::album_w7(AlbumPage& ap)
         ok = ap.paint_raster(r, c, at) && ok;
         all = all.unite(at);
     }
-    fonts_.begin_frame(budget);
+    fonts_.set_budget(budget, press);
     pane_log(layer_[0], Rect{0, all.y0, kPortraitW, all.y1}, true);
     w.on = ok && fonts_.owed_epoch() == owed;
     return w.on;

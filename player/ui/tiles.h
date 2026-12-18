@@ -162,6 +162,7 @@ public:
     const Image* get(uint32_t album, int px, CoverTile* cover = nullptr);
     uint64_t art_key(uint32_t album);
     const Image* peek(uint32_t album, int px);
+    uint32_t entry_gen(uint32_t album, int px);
     const Image* get_list(uint32_t album, int px, const void* pane, int64_t now, int rank, CoverTile* cover = nullptr);
     CoverTile album_cover(uint32_t album, int px, uint32_t* gen = nullptr);
     bool album_source(uint32_t album) { return source(album) != nullptr; }

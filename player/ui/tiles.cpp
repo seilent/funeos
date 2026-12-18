@@ -250,6 +250,15 @@ const Image* TileCache::peek(uint32_t album, int px)
     return it != map_.end() && it->second.ok ? &it->second.img : nullptr;
 }
 
+uint32_t TileCache::entry_gen(uint32_t album, int px)
+{
+    const ArtSource* s = source(album);
+    if (!s)
+        return 0;
+    auto it = map_.find(key(*s, px));
+    return it != map_.end() && it->second.ok ? it->second.gen : 0;
+}
+
 const Image* TileCache::get_list(uint32_t album, int px, const void* pane, int64_t now, int rank, CoverTile* cover)
 {
 #ifndef FD_ALSA

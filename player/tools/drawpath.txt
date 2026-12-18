@@ -32,7 +32,7 @@ ratchet|direct|ui/app.cpp|App::draw_page|2
 ratchet|direct|ui/app.cpp|App::draw_saver|1
 ratchet|direct|ui/app.cpp|App::np_show|1
 ratchet|direct|ui/app.cpp|App::rest_sync|1
-ratchet|gl|ui/app.cpp|*|516
+ratchet|gl|ui/app.cpp|*|507
 ratchet|gl|ui/app.h|*|42
 ratchet|gl|ui/glroles.h|*|50
 ratchet|gl|ui/nowplaying.h|*|3
@@ -45,7 +45,7 @@ ratchet|hooks|ui/app.cpp|App::pivot_frame|1
 ratchet|hooks|ui/app.cpp|App::saver_show|2
 ratchet|hooks|ui/app.cpp|App::show|1
 ratchet|hooks|ui/app.h|App|6
-ratchet|owner|ui/app.cpp|App::Twins::evicted|4
+ratchet|owner|ui/app.cpp|App::Twins::evicted|3
 ratchet|owner|ui/app.cpp|App::Twins::key|7
 ratchet|owner|ui/app.cpp|App::Twins::op_key|4
 ratchet|owner|ui/app.cpp|App::Twins::page_twin|1

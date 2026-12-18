@@ -38,7 +38,6 @@ ui/app.cpp|l.v = mip_view(content_.surface(), nullptr, kScreen, tok::key_layer);
 ui/app.cpp|l.v = mip_view(content_.surface(), opaque ? nullptr : mask_of(content_), kScreen,|1
 ui/app.cpp|l.v = mip_view(leave_twin_.surface(), opaque ? nullptr : mask_of(leave_twin_), kScreen,|1
 ui/app.cpp|l.v = mip_view(b.surface(), nullptr, kScreen, tok::key_layer);|1
-ui/app.cpp|l.v = mip_view(s, nullptr, 0, 0, tok::key_layer);|1
 ui/app.cpp|np_source(now, true, tok::color_black, true);|1
 ui/app.cpp|colors.push_back(w == "off" ? kWhite : accent_for(atoi(w.c_str()), ui_scheme()));|1
 ui/app.cpp|std_px(tok::headerXHeightBottom) + oy, kWhite, alpha256(role::hubHeader.alpha) * a / 256);|1

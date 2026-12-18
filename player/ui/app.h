@@ -1776,7 +1776,7 @@ public:
         gpu_p_ = p;
         backend_.attach(*p, twins_, gpu_classes(up_probe_on_, kGpuClassCounts.data(), fold_on_),
                         gpu_class_bit(kClsScreen), up_probe_on_);
-        subs_warm_on_ = false;
+        subs_warm_on_ = alb_warm_on_ = false;
         home_warm_.clear();
         read_warm_.clear();
         prep_words_.clear();
@@ -3466,6 +3466,7 @@ private:
     void home_sub_lines(const std::vector<Rec>& recs, std::vector<size_t>& out);
     bool home_sub_strip(int64_t at);
     void home_subs_rest();
+    void album_art_rest();
     void np_tick();
     void np_strips_render(bool status);
     void np_ring_render();
@@ -4543,6 +4544,7 @@ private:
     int album_marks(const AlbumPage& ap, const AlbumQuads& q) const;
     void album_lock_note(int rule, int marks, int travel, int64_t now);
     void album_ops(Frame& f, AlbumPage& ap, const AlbumQuads& q, int64_t now);
+    const Image* album_art(uint32_t& gen, bool touch = false);
     bool album_frame(int64_t now, Presenter& p, Rect& d);
     int strip_slot(PageId id, const Chrome& ch, int layout, int travel, int row);
     void home_pan(int d, int64_t now);
@@ -5459,7 +5461,7 @@ private:
         Rect tile_rect;
         Image tile;
         std::vector<uint8_t> tile_mask;
-        bool tile_on = false;
+        bool tile_on = false, tile_rest = false;
         int tile_px = 0;
         uint32_t tile_album = kNone;
         WarmStamp stamp, leave_stamp;
@@ -5831,9 +5833,10 @@ private:
     int alb_ahead_row_ = -1, alb_ahead_d0_ = 0;
     bool alb_ahead_live_ = false;
     int alb_h_ = 0, alb_fade_[8] = {}, alb_nfade_ = 0, alb_v0_ = 0;
-    const Image* alb_art_ = nullptr;
+    uint32_t alb_art_album_ = kNone;
+    int alb_art_px_ = 0;
     bool alb_art_shown_ = false, alb_live_ = false, alb_gpu_ = false, alb_start_ = false, alb_said_ = false;
-    bool alb_owed_ = true, alb_lag_on_ = false, alb_due_ = false;
+    bool alb_owed_ = true, alb_lag_on_ = false, alb_due_ = false, alb_warm_on_ = false;
     AlbumQuads alb_lag_q_;
     pos64 alb_lag_off_ = 0;
     uint32_t alb_run_ = 0, alb_rows_ = 0, alb_w7n_ = 0, alb_pressn_ = 0;
@@ -5864,7 +5867,7 @@ private:
     DamageLog piv_log_[2];
     uint32_t piv_lver_[2] = {}, piv_lgen_[2] = {}, piv_lseen_[2] = {};
 #ifdef FD_GL
-    GpuLayer gpu_pane_a_, gpu_alb_art_;
+    GpuLayer gpu_pane_a_;
     uint64_t over_land_seq_ = 0;
     struct PivHooks : FrameHooks {
         App& a;
@@ -5885,7 +5888,6 @@ private:
     int pivot_hold_pane() const;
     bool pivot_hold_lag() const;
     void pivot_hold_put(int64_t& budget);
-    bool album_bind_art();
     bool album_rest(int64_t& budget);
     bool album_lag() const;
     int pivot_target(PageId id, int target, int fslot);

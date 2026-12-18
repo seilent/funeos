@@ -733,8 +733,13 @@ std::shared_ptr<WebOp> WebAuth::save()
     WebKey tag{};
     uint8_t which = (uint8_t)((dirty_ids_ ? kFileIds : 0) | (dirty_tokens_ || dirty_login_ ? kFileTokens : 0) |
                               (dirty_login_ ? kFileLogin : 0));
-    if (!loaded_ || !account_tag(account_, tag))
+    if (!loaded_)
         return track(run([](WebOp&) { return false; }), which);
+    if (!account_tag(account_, tag)) {
+        fprintf(stderr, "funeos: web login store not written: account hash\n");
+        link_wipe(tag.data(), tag.size());
+        return track(run([](WebOp&) { return false; }), which);
+    }
     auto files = std::make_shared<WebFiles>();
     std::vector<uint8_t> &id = files->id, &secret = files->secret, &login = files->login, &tokens = files->tokens;
     bool ids = std::exchange(dirty_ids_, false), lg = std::exchange(dirty_login_, false),

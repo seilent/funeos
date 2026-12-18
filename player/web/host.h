@@ -129,7 +129,7 @@ private:
     int lfd_ = -1, ctl_ = -1;
     pid_t pid_ = 0;
     bool held_ = false, stopping_ = false, killed_ = false, running_ = false, sticky_ = false, dropping_ = false;
-    bool late_ = false, radio_ = false, latched_ = false;
+    bool late_ = false, radio_ = false, latched_ = false, serve_usb_ = false, served_ = false, reap_noted_ = false;
     int drops_ = 0;
     int64_t kill_at_ = -1, bind_from_ = -1, bind_at_ = -1, drop_at_ = -1, last_ = 0;
 };

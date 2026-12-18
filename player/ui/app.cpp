@@ -16931,6 +16931,12 @@ uint32_t App::seen_track() const
     return player_ ? player_->track() : kNone;
 }
 
+static bool web_served_at(const std::string& a, const std::string& ip)
+{
+    constexpr size_t n = sizeof "http://" - 1;
+    return a.size() == n + ip.size() && a.compare(0, n, "http://") == 0 && a.compare(n, std::string::npos, ip) == 0;
+}
+
 std::string App::web_address() const
 {
     const std::string& a = web_m_.address;
@@ -16943,7 +16949,7 @@ std::string App::web_address() const
             return "stopped";
         if (!sys_->usb_web_up() || sys_->usb_net_failed())
             return "failed";
-        if (sys_->usb_net_up() && a == "http://" + sys_->usb_net_ip())
+        if (sys_->usb_net_up() && web_served_at(a, sys_->usb_net_ip()))
             return a;
         return "starting";
     }
@@ -17542,7 +17548,7 @@ void App::web_usb_tick(int64_t now)
     web_paged_ = paged;
     if (usb && !paged && web_m_.ask.gen)
         web_send_->answer(web_m_.ask.gen, false, now);
-    bool served = usb && web_m_.running && web_m_.address == "http://" + sys_->usb_net_ip();
+    bool served = usb && web_m_.running && web_served_at(web_m_.address, sys_->usb_net_ip());
     if (served && !web_served_ && !off_)
         web_toast(now);
     web_served_ = served && (web_served_ || !off_);

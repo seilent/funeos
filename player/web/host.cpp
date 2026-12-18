@@ -133,7 +133,7 @@ bool WebHost::ready() const
 
 void WebHost::opened()
 {
-    sticky_ = latched_ = false;
+    sticky_ = latched_ = served_ = false;
     busy_ip_.clear();
     bind_from_ = bind_at_ = -1;
     address_.clear();
@@ -173,6 +173,11 @@ void WebHost::tick(const WebWant& w, int64_t now)
         killed_ = true;
         latch("no exit in " + std::to_string(kWebStopMs) + " ms, killed");
     }
+    if (killed_ && pid_ > 0 && !reap_noted_ && now >= kill_at_ + kWebStopMs) {
+        fprintf(stderr, "funeos: web helper %d not reaped %lld ms after the kill, the next serve waits\n", (int)pid_,
+                (long long)kWebStopMs);
+        reap_noted_ = true;
+    }
     if (w.radio != radio_) {
         radio_ = w.radio;
         if (o_.hold)
@@ -182,6 +187,11 @@ void WebHost::tick(const WebWant& w, int64_t now)
         held_ = w.hold;
         if (!held_)
             link_.web_page(false);
+    }
+    if (sticky_ && served_ && pid_ <= 0 && w.hold && w.radio == serve_usb_) {
+        sticky_ = served_ = false;
+        busy_ip_.clear();
+        address_.clear();
     }
     if (sticky_ && !busy_ip_.empty() && w.ip != busy_ip_) {
         sticky_ = false;
@@ -210,6 +220,8 @@ void WebHost::tick(const WebWant& w, int64_t now)
 
 void WebHost::start(const std::string& ip, const std::string& dev, int64_t now)
 {
+    serve_usb_ = !radio_;
+    served_ = true;
     int lfd = ops_->listen(ip, dev, o_.port);
     if (lfd < 0) {
         if (bind_from_ < 0)
@@ -286,7 +298,7 @@ void WebHost::start(const std::string& ip, const std::string& dev, int64_t now)
     ip_ = ip;
     dev_ = dev;
     running_ = true;
-    stopping_ = killed_ = false;
+    stopping_ = killed_ = reap_noted_ = false;
     address_ = "http://" + ip;
     epoll_event ev{};
     ev.events = EPOLLIN;
@@ -360,7 +372,7 @@ void WebHost::exited(int st, int64_t now)
     drops_ = 0;
     drop_at_ = -1;
     bool asked = stopping_;
-    stopping_ = killed_ = false;
+    stopping_ = killed_ = reap_noted_ = false;
     kill_at_ = -1;
     if (asked)
         return;
@@ -387,7 +399,7 @@ void WebHost::fault(const std::string& why, int64_t now, const char* detail)
 
 void WebHost::latch(const std::string& why)
 {
-    latched_ = true;
+    latched_ = latched_ || serve_usb_;
     fail_record(o_.fail, "web", "helper " + why);
 }
 

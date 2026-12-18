@@ -38591,14 +38591,14 @@ void App::pull_prepare(int item, int64_t now)
 
 void App::np_prepare(int64_t now)
 {
+    if constexpr (!Backend::kWarm)
+        return;
     press_drop(false);
     prep_ok_ = false;
     prep_band_ = -1;
     prep_thumb_ = kNone;
     prep_hide_ = -1;
     press_from_ = PressFrom::None;
-    if constexpr (!Backend::kWarm)
-        return;
     if (move_.live() || over_ != Over::None || !player_ || phase_ != Phase::Np || in_stack(PageId::Queue))
         return;
     press_from_ = PressFrom::Np;
@@ -39129,7 +39129,8 @@ bool App::press_take(PageId to, int key)
     s.gen = 0;
     s.warm.gen = 0;
     s.warm.art = 0;
-    if (press_.to == to && press_.key == key && !in_stack(to) && s == press_.opened) {
+    if (press_.to == to && press_.key == key && !in_stack(to) && s == press_.opened &&
+        !(to == PageId::Queue && queue_.stale())) {
         press_.taken = true;
         return true;
     }

@@ -605,27 +605,31 @@ int Persist::run_move(const std::string& root, const std::string& from, const st
         ::close(fd);
         return EBUSY;
     }
+    auto sync_at = [fd](const std::string& n) {
+        int e = fsync_file(fd, n) ? 0 : errno;
+        if (fsync(fd) != 0 && errno != EINVAL && !e)
+            e = errno;
+        return e;
+    };
     if (rename_at(fd, src.c_str(), tmp.c_str(), false) != 0) {
         err = errno;
         ::close(fd);
         return err;
     }
-    fsync_file(fd, tmp);
-    fsync(fd);
+    err = sync_at(tmp);
     at = MoveAt::Tmp;
     if (wrote_)
         wrote_(dir + "/" + tmp);
     if (rename_at(fd, tmp.c_str(), name.c_str(), true) == 0) {
-        fsync_file(fd, name);
-        fsync(fd);
+        int e = sync_at(name);
+        err = err ? err : e;
         at = MoveAt::New;
         if (wrote_)
             wrote_(dir + "/" + name);
     } else {
         err = errno;
         if (rename_at(fd, tmp.c_str(), src.c_str(), true) == 0) {
-            fsync_file(fd, src);
-            fsync(fd);
+            sync_at(src);
             at = MoveAt::Old;
             if (wrote_)
                 wrote_(dir + "/" + src);

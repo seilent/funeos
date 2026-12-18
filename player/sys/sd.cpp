@@ -2199,11 +2199,16 @@ bool SdMachine::begin_release(SdThen t)
     deadline_ = now() + kReleaseMs;
     ui_end_ = cancel_ = false;
     set(SdState::Releasing);
+    release_mark(t);
+    advance_release();
+    return true;
+}
+
+void SdMachine::release_mark(SdThen t)
+{
     std::string text = std::string(sd_then_name(t)) + " " + std::to_string(clock_ms(CLOCK_BOOTTIME)) + "\n";
     if (!write_atomic(p_.release, text.data(), text.size()))
         fprintf(stderr, "funeos: sd release marker %s not written\n", p_.release.c_str());
-    advance_release();
-    return true;
 }
 
 void SdMachine::back_mounted() { set(SdState::Mounted); }
@@ -2331,6 +2336,11 @@ void SdMachine::release_tail()
     }
     if (have_vol_)
         record("deep");
+    lun_begin();
+}
+
+void SdMachine::lun_begin()
+{
     phase_ = Phase::Lun;
     std::string d = disk(), dk = p_.dev + "/" + d, v = dev_path(d), lun = p_.lun, block = p_.block;
     unsigned num = part_num(d, vol_node());
@@ -2386,6 +2396,16 @@ bool SdMachine::export_card()
         return false;
     if (state_ == SdState::Releasing && then_ == SdThen::Export && !ui_end_)
         return true;
+    if (state_ == SdState::Unmounted && !keep_ && !detaching_ && !io_failed_ && present(disk()) && !mounted() &&
+        lun_empty()) {
+        hold(HoldKind::Gone);
+        then_ = SdThen::Export;
+        ui_end_ = cancel_ = false;
+        set(SdState::Releasing);
+        release_mark(SdThen::Export);
+        lun_begin();
+        return true;
+    }
     if (state_ != SdState::Mounted) {
         if (state_ != SdState::Exported)
             hooks_.note(state_ == SdState::CardOut                                          ? SdNote::CardOut

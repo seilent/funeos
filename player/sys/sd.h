@@ -360,6 +360,8 @@ private:
     void release_timeout();
     void flush_done(SdJob& j);
     void release_tail();
+    void release_mark(SdThen t);
+    void lun_begin();
     void lun_done(SdJob& j, const std::string& v);
     int format_tail();
     int format_table(const std::string& d, const std::string& cid, uint64_t bound, bool ex);

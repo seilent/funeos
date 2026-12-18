@@ -126,8 +126,8 @@ void Style::ops(Frame& f, uint16_t first, int64_t now, bool live) const
     if (!running()) {
         side_ops(f, first, front_, kScreen, -1, true, now, live);
         track_ops(f, first, now);
-    } else if (move_.kind == Kind::Grow) {
-        grow_ops(f, first, now - move_.at, live);
+    } else if (move_.kind == Kind::Grow || move_.kind == Kind::Shrink) {
+        grow_ops(f, first, move_.kind == Kind::Grow ? now - move_.at : move_.end - now, now, live);
     } else {
         bool back = move_.kind == Kind::Back;
         side_ops(f, first, back ? move_.to : move_.from, kScreen, -1, back, now, live);
@@ -305,10 +305,10 @@ int Style::track_boxes(const Slot& sl, bool on_np, Rect* out, int& row, int* ink
     return nb + 1;
 }
 
-void Style::grow_ops(Frame& f, uint16_t first, int64_t t, bool live) const
+void Style::grow_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live) const
 {
     int ms = px_of(tok::rail_growMs);
-    int side = t < ms ? move_.from : move_.to;
+    int side = t < ms ? grow_from() : grow_to();
     if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + kOpPage))) {
         o->layer = (uint16_t)(kStyP0 + side);
         o->version = pl_[side].ver;
@@ -317,9 +317,9 @@ void Style::grow_ops(Frame& f, uint16_t first, int64_t t, bool live) const
         o->blend = Blend::Ground;
     }
     if (t < ms)
-        fall_ops(f, first, t, live);
-    else if (sides_[move_.to].screen == (int)Screen::Np)
-        np_cover(f, first, move_.to, move_.at + t);
+        fall_ops(f, first, t, now, live);
+    else if (sides_[grow_to()].screen == (int)Screen::Np)
+        np_cover(f, first, grow_to(), now);
     else
         album_cover(f, first);
     if (t >= px_of(tok::rail_riseFrom))
@@ -337,7 +337,7 @@ void Style::grow_ops(Frame& f, uint16_t first, int64_t t, bool live) const
         o->sample = Sample::Linear;
     }
     if (flight_veiled())
-        if (int a = veil(move_.at + t))
+        if (int a = veil(now))
             if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpFlyVeil))) {
                 o->src = {fx_round(x), fx_round(y), fx_round(x) + fx_round(w), fx_round(y) + fx_round(w)};
                 o->rgb = roles_->dark;
@@ -360,13 +360,14 @@ void Style::grow_ops(Frame& f, uint16_t first, int64_t t, bool live) const
         }
 }
 
-void Style::fall_ops(Frame& f, uint16_t first, int64_t t, bool live) const
+void Style::fall_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live) const
 {
     const Roles& r = *roles_;
-    const Side& sd = sides_[move_.from];
+    const Side& sd = sides_[grow_from()];
     int x0 = px_of(tok::rail_contentX0), x1 = px_of(tok::rail_contentX1), rail = px_of(tok::rail_x0);
     int tx = px_of(tok::rail_homeTextX), line = px_of(tok::rail_hairline), k = 0;
-    uint16_t id = first, page = (uint16_t)(kStyP0 + move_.from), rows = (uint16_t)(kStyL0 + move_.from);
+    int from = grow_from();
+    uint16_t id = first, page = (uint16_t)(kStyP0 + from), rows = (uint16_t)(kStyL0 + from);
     int gap = px_of(tok::rail_fallGap), ms = px_of(tok::rail_fallMs);
     auto drop = [&](int h) {
         fx p = curve(Curve::Lift, fx_div(fx_int((int)t - gap * k++), fx_int(ms)));
@@ -392,7 +393,7 @@ void Style::fall_ops(Frame& f, uint16_t first, int64_t t, bool live) const
     auto sheet = [&](Rect box) {
         int dy = drop(box.y1 - box.y0);
         fill(box, r.dark, box);
-        quad(page, pl_[move_.from].ver, pl_[move_.from].stand(), box, box.x0, box.y0 + dy, box);
+        quad(page, pl_[from].ver, pl_[from].stand(), box, box.x0, box.y0 + dy, box);
         return dy;
     };
     f.add(OpKind::Group, (uint16_t)(first + kOpFall));
@@ -402,7 +403,7 @@ void Style::fall_ops(Frame& f, uint16_t first, int64_t t, bool live) const
         if (!(shown_.now.phone && !shown_.now.phone_key) && !cells_[hero_cell_[0]].lost && !same_rect(hc, move_.src)) {
             int d = drop(kHeroSide);
             quad(kStyArt, art_gen_, 0, cell_rect(hero_cell_[0]), hc.x0, hc.y0 + d, hc);
-            if (int a = veil(move_.at + t))
+            if (int a = veil(now))
                 if (Op* o = f.add(OpKind::Fill, id++)) {
                     o->src = {hc.x0, hc.y0 + d, hc.x1, hc.y1 + d};
                     o->rgb = r.dark;
@@ -472,7 +473,7 @@ void Style::fall_ops(Frame& f, uint16_t first, int64_t t, bool live) const
             fill({x0, top + d, x1, top + line + d}, r.line, box);
         if (last && i == n - 1)
             fill({x0, end + d, x1, end + line + d}, r.line, box);
-        int fa = i == press_row_ ? focus_a(move_.at + t) : 0;
+        int fa = i == press_row_ ? focus_a(now) : 0;
         if (fa > 0)
             if (Op* o = f.add(OpKind::Fill, id++)) {
                 o->src = focus_rect(sd, i, d);
@@ -496,7 +497,7 @@ void Style::fall_ops(Frame& f, uint16_t first, int64_t t, bool live) const
 void Style::rise_ops(Frame& f, uint16_t first, int64_t t) const
 {
     const Roles& r = *roles_;
-    const Side& sd = sides_[move_.to];
+    const Side& sd = sides_[grow_to()];
     int ms = px_of(tok::rail_riseMs), from = px_of(tok::rail_riseFrom), gap = px_of(tok::rail_riseGap);
     int x0 = px_of(tok::rail_contentX0), x1 = px_of(tok::rail_contentX1), line = px_of(tok::rail_hairline);
     uint16_t id = first;
@@ -543,7 +544,7 @@ void Style::rise_ops(Frame& f, uint16_t first, int64_t t) const
     std::string title, artist, third;
     Rect b[4];
     int nb = album_text(sd, title, artist, third) ? hero_boxes(title, artist, third, true, b) : 0;
-    uint16_t page = (uint16_t)(kStyP0 + move_.to), rows = (uint16_t)(kStyL0 + move_.to);
+    uint16_t page = (uint16_t)(kStyP0 + grow_to()), rows = (uint16_t)(kStyL0 + grow_to());
     for (int i = 0; i < nb; i++) {
         fill(b[i], r.dark, b[i]);
         quad(page, b[i], b[i].x0, b[i].y0 + lift(from + gap * i, b[i].y1 - b[i].y0), b[i]);

@@ -326,7 +326,7 @@ public:
     }
 
 private:
-    enum class Kind : uint8_t { None, Bands, Back, Grow };
+    enum class Kind : uint8_t { None, Bands, Back, Grow, Shrink };
     struct PageMove {
         Kind kind = Kind::None;
         int64_t asked = -1, at = -1, end = -1;
@@ -464,11 +464,14 @@ private:
     void line_hold(int64_t now);
     int held_left() const;
     bool play_now(const Side& sd, int row, Now& out) const;
-    Rect playing_cover(bool& ring) const;
+    Rect playing_cover(int side, bool& ring) const;
+    void shrink();
     void push_move(Screen s, uint32_t item, int64_t now, Rect from, bool ring);
     void bump(Pl& p, Rect r);
     bool busy() const { return move_.kind != Kind::None || move_.cut; }
     bool running() const { return move_.kind != Kind::None && move_.at >= 0; }
+    int grow_from() const { return move_.kind == Kind::Shrink ? move_.to : move_.from; }
+    int grow_to() const { return 1 - grow_from(); }
     static bool runs(int64_t at, int64_t now, int ms) { return at >= 0 && now - at < ms; }
     int veil(int64_t now) const;
     bool answering(int64_t now) const;
@@ -515,8 +518,8 @@ private:
                      bool right) const;
     void side_ops(Frame& f, uint16_t first, int side, Rect band, int64_t t, bool ring, int64_t now, bool live) const;
     void band_ops(Frame& f, uint16_t first, int64_t now, bool live) const;
-    void grow_ops(Frame& f, uint16_t first, int64_t t, bool live) const;
-    void fall_ops(Frame& f, uint16_t first, int64_t t, bool live) const;
+    void grow_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live) const;
+    void fall_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live) const;
     void rise_ops(Frame& f, uint16_t first, int64_t t) const;
     void home_ops(Frame& f, uint16_t first, int side, int64_t now, bool live) const;
     void square_ops(Frame& f, uint16_t cell, uint16_t name, Rect r, int side) const;

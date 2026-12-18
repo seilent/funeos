@@ -56,7 +56,7 @@ static_assert(std::size(kMusicRows) == std::size(kMusicScreens), "a Music row fo
 constexpr Screen kHomeScreens[] = {Screen::Music, Screen::Playlists, Screen::Audiobooks};
 constexpr PageId kSharedPages[] = {PageId::Bt, PageId::CompanionPair, PageId::Wifi, PageId::SvcLogin, PageId::UsbDac,
                                    PageId::Web, PageId::Settings, PageId::Service, PageId::SvcArtist, PageId::SvcAlbum};
-constexpr const char* kKindName[] = {"none", "bands", "back", "grow"};
+constexpr const char* kKindName[] = {"none", "bands", "back", "grow", "shrink"};
 constexpr int64_t kMoveWaitMs = 300;
 
 uint32_t folder_of(const Folders& f, uint32_t item) { return item < f.count() ? item : 0; }
@@ -497,6 +497,10 @@ void Style::prepare(int64_t now)
         uint32_t v = 0;
         int cell = -1;
         bool whole = side_whole(move_.to, id, v);
+        if (whole && move_.kind == Kind::Back) {
+            shrink();
+            whole = side_whole(move_.to, id, v);
+        }
         if (whole && grow_ready(nw, cell)) {
             if (move_.cut) {
                 land(now);
@@ -673,7 +677,7 @@ bool Style::side_whole(int side, uint16_t& id, uint32_t& v) const
     }
     id = kStyArt;
     v = art_gen_;
-    return move_.kind != Kind::Grow || whole_(id, v);
+    return (move_.kind != Kind::Grow && move_.kind != Kind::Shrink) || whole_(id, v);
 }
 
 bool Style::grow_ready(const Now& nw, int& cell) const
@@ -709,14 +713,14 @@ bool Style::cover_ready(int c0, int c1, uint32_t id, bool track, int& cell) cons
 
 bool Style::flight_veiled() const
 {
-    return sides_[move_.from].screen == (int)Screen::Home &&
+    return sides_[grow_from()].screen == (int)Screen::Home &&
            same_rect(move_.src, hero_art());
 }
 
 int Style::length(Kind k) const
 {
-    const Side& sd = sides_[move_.to];
-    if (k == Kind::Grow) {
+    const Side& sd = sides_[k == Kind::Shrink ? move_.from : move_.to];
+    if (k == Kind::Grow || k == Kind::Shrink) {
         Rect b[kNpBoxes];
         int row = -1, lines = 0, rows = 0;
         if (sd.screen == (int)Screen::Np) {
@@ -957,13 +961,13 @@ void Style::push_move(Screen s, uint32_t item, int64_t now, Rect from, bool ring
 void Style::open(Screen s, uint32_t item, int64_t now)
 {
     bool ring = false;
-    Rect from = s == Screen::Np ? playing_cover(ring) : Rect{};
+    Rect from = s == Screen::Np ? playing_cover(front_, ring) : Rect{};
     push_move(s, item, now, from, ring);
 }
 
-Rect Style::playing_cover(bool& ring) const
+Rect Style::playing_cover(int side, bool& ring) const
 {
-    const Side& sd = sides_[front_];
+    const Side& sd = sides_[side];
     ring = false;
     if (!shown_.now.valid)
         return {};
@@ -977,6 +981,51 @@ Rect Style::playing_cover(bool& ring) const
         return {};
     ring = true;
     return row_art(sd, sd.ring_row);
+}
+
+void Style::shrink()
+{
+    const Side &b = sides_[move_.from], &a = sides_[move_.to];
+    Screen s = (Screen)a.screen;
+    bool np = b.screen == (int)Screen::Np, ring = false;
+    const Cell& c = cells_[np ? np_cell_[0] : kCellAlbum];
+    if (!c.art || c.lost || (np && shown_.now.phone && !shown_.now.phone_key) ||
+        (b.screen == (int)Screen::Album && (c.id != b.item || c.track)))
+        return;
+    bool pl = a.lib.snap && a.lib.lists && a.item < a.lib.lists->lists.size();
+    Rect to;
+    Item it;
+    if (np && s == Screen::Playlist) {
+        if (pl && shown_.album != kNone && list_album(*a.lib.snap, a.lib.lists->lists[a.item]) == shown_.album)
+            to = hero_art();
+    } else if (np && s == Screen::Songs) {
+        for (int r = first_row(a), n = rows_shown(a); shown_.now.valid && to.empty() && r < n; r++)
+            if (list_item(a, r, it) && it.track == shown_.now.track)
+                to = row_art(a, r);
+    } else if (np) {
+        to = playing_cover(move_.to, ring);
+    } else if (b.screen == (int)Screen::Album && s == Screen::Home) {
+        for (int i = 0; to.empty() && i < kRecentCells; i++)
+            if (shown_.home.recent[i] == b.item)
+                to = recent_art(i);
+    } else if (b.screen == (int)Screen::Album && (s == Screen::Albums || s == Screen::Audiobooks ||
+                                                  s == Screen::ArtistAlbums || s == Screen::GenreAlbums)) {
+        for (int r = first_row(a), n = rows_shown(a); to.empty() && r < n; r++)
+            if (list_item(a, r, it) && it.album == b.item) {
+                to = row_art(a, r);
+                ring = a.rings && a.ring_row == r;
+            }
+    } else if (b.screen == (int)Screen::Playlist && s == Screen::Playlists && (int)b.item >= first_row(a) &&
+               (int)b.item < rows_shown(a)) {
+        to = row_art(a, (int)b.item);
+    }
+    if (to.empty())
+        return;
+    move_.kind = Kind::Shrink;
+    move_.src = to;
+    move_.dst = np ? np_art() : hero_art();
+    move_.cell = np ? kCellNp : kCellAlbum;
+    move_.ring = ring;
 }
 
 bool Style::play_now(const Side& sd, int row, Now& out) const
@@ -1061,7 +1110,7 @@ int Style::move_ids(uint16_t* out) const
         out[n++] = (uint16_t)(kStyP0 + move_.to);
         out[n++] = (uint16_t)(kStyL0 + move_.to);
     }
-    if ((busy() && move_.kind == Kind::Grow) || tm_.to >= 0)
+    if ((busy() && (move_.kind == Kind::Grow || move_.kind == Kind::Shrink)) || tm_.to >= 0)
         out[n++] = kStyArt;
     return n;
 }

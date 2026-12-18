@@ -19581,8 +19581,10 @@ fd::Shown App::style_show(int64_t now, Presenter& p, Rect& d)
         f.reset(style::roles(style_.scheme()).dark, "style", (int)phase_, (int)Over::None,
                 (page_full_ ? kFrameFull : 0u) | still);
         style_.ops(f, op_ids(OpFamily::Style).first, now, style_parts_shown());
-        if (f.over_cap)
-            log_info("funeos: style ops over cap\n");
+        if (!f.over_cap)
+            style_cap_said_ = false;
+        else if (!std::exchange(style_cap_said_, true))
+            fprintf(stderr, "funeos: style frame over the op cap, %d ops\n", f.n);
         FrameHooks hooks;
         ShowOpts o;
         o.commit = true;

@@ -4871,7 +4871,7 @@ private:
     bool np_src_status_ = false;
     uint32_t np_src_slices_ = 0, np_shifts_ = 0;
     DamageLog behind_log_;
-    bool vol_cap_said_ = false;
+    bool vol_cap_said_ = false, style_cap_said_ = false;
     bool vol_mv_open_ = false;
     uint32_t vol_mv_drops_ = 0;
     uint32_t starts_seen_ = 0, start_key_ = kNone;

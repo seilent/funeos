@@ -7783,14 +7783,14 @@ bool App::page_held(PageId id, int64_t now, HeldRows* out) const
 
 void App::push_page(PageId id, int64_t now)
 {
+    int row = push_row_;
+    push_row_ = -1;
+    bool held = std::exchange(hold_next_, false);
     if constexpr (board::kStyleUi)
         if (style_on()) {
             style_.push_shared(id, now);
             return;
         }
-    int row = push_row_;
-    push_row_ = -1;
-    bool held = std::exchange(hold_next_, false);
     if ((phase_ != Phase::Page && phase_ != Phase::Np) || over_ != Over::None)
         return;
     turns_++;

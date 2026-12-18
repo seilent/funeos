@@ -330,6 +330,15 @@ const char* const kA30MidNote = "This player's {0} GB storage is not the size So
                                 "replaced.";
 const char* const kA30SmallNote = "This player's internal storage is smaller than Sony's firmware needs on a {0} GB "
                                   "player, so you cannot restore Sony's firmware with this installer.";
+const char* const kA30NoBandNote =
+    "This player's internal storage is not a size on the installer's list, so it may have been replaced. You cannot "
+    "restore Sony's firmware with this installer.";
+const char* const kA30NoBandRestore =
+    "You cannot restore Sony's firmware on this player with this installer: its internal storage is not a size on the "
+    "installer's list. Nothing was written to the player.";
+const char* const kA30NoRoom =
+    "The part of this player's internal storage that holds music is too small for funeOS. Nothing was written to the "
+    "player.";
 const char* const kA30CutNote =
     "An install of funeOS {0} on this player was interrupted. funeOS {1} was installed in its place.";
 const char* const kA30ReadFailed =

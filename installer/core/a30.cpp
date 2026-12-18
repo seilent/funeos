@@ -73,6 +73,7 @@ struct A30Note {
 };
 
 const A30Note kA30Notes[] = {{"picked", &kA30PickNote},
+                             {"no_band", &kA30NoBandNote},
                              {"mid_off", &kA30MidNote},
                              {"cm4", &kA30Cm4Note},
                              {"small", &kA30SmallNote},
@@ -898,7 +899,7 @@ std::string restore_check(const Journal& j, const ModelSet& set, A30Stage& st, c
     return "";
 }
 
-std::string target_of(const ModelSet& s, const SizeClass& c, const std::vector<uint8_t>& head, uint64_t ua,
+std::string target_of(const ModelSet& s, uint64_t cap, const std::vector<uint8_t>& head, uint64_t ua,
                       const std::string& part, const A30Source& src, const Window& x, MtkAllowlist& out)
 {
     const LayoutRow* r = s.row(part);
@@ -909,7 +910,7 @@ std::string target_of(const ModelSet& s, const SizeClass& c, const std::vector<u
     if (e == ch.entries.end() || e->start != r->start || (r->sized && e->size != r->size))
         return "part of the player's storage is not where the installer's data puts it";
     uint64_t room = r->sized ? r->size : src.room, n = (x.len + kSector - 1) / kSector * kSector;
-    if (!r->sized && (room > c.sectors * kSector || r->start > ua || room > ua - r->start))
+    if (!r->sized && (room > cap || r->start > ua || room > ua - r->start))
         return "a write runs past the room for it in the player's storage";
     if (r->start < kMtkPartBase || x.off % kSector || !n || x.off > room || n > room - x.off)
         return "part of a write runs past the room for it in the player's storage";
@@ -1578,10 +1579,10 @@ Flow::Step Flow::a30_boot(const Seen& s)
     std::string why;
     const ModelTable& t = model_table(why);
     const SizeClass* c = t.size_class(a30_class_);
-    uint64_t low = c ? c->sectors : 1, bound = kReactMs + kBootS2Ms;
+    uint64_t low = c ? c->sectors : UINT64_MAX, bound = kReactMs + kBootS2Ms;
     for (const SizeClass& x : t.classes)
         low = std::min(low, x.sectors);
-    if (c && j_.flow() == "a30-install")
+    if ((c || a30_span_) && j_.flow() == "a30-install")
         bound += kFormatS2Ms * (a30_span_ ? a30_span_ / kSector : c->sectors) / low;
     bool sony = j_.flow() == "a30-restore", mine = false;
     bool earlier = sony && j_.get("rehash") == "ok earlier";
@@ -1739,6 +1740,7 @@ Flow::Step Flow::a30_step(const Seen& s)
                   code == "other_set" ||
                   (code == "model" && (w.res.text.find(kA30NotModel) != std::string::npos ||
                                        w.res.text.find(kA30NotLayout) != std::string::npos ||
+                                       w.res.text.find(kA30NoBandRestore) != std::string::npos ||
                                        w.res.text.find(kA30SeriesUnknown) != std::string::npos));
     if (!ended && !cut && !lost() && w.kind == 2)
         w.res.text = finished ? std::string(kA30NoEnd) + " " + w.res.text
@@ -2024,8 +2026,9 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
     auto band = std::find_if(t.classes.begin(), t.classes.end(),
                              [&](const SizeClass& x) { return em.ua_size >= x.lo && em.ua_size < x.hi; });
     bool banded = band != t.classes.end();
-    if (!banded && !reads)
-        return refuse("model", {"differ user_area"}, kA30NotLayout);
+    bool writes_funeos = kind_ == "a30-install" || kind_ == "a30-update" || kind_ == "a30-resume";
+    if (!banded && !reads && !writes_funeos)
+        return refuse("model", {"differ user_area"}, kind_ == "a30-restore" ? kA30NoBandRestore : kA30NotLayout);
     if (!banded)
         io_.log.line(tag + "model differ user_area");
     const LayoutRow& nvp = *matched[0]->row("nvp");
@@ -2125,6 +2128,11 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
             return refuse("layout", {"small " + own->name + " contents"}, fill(kA30SmallContents, {band->name}),
                           "contents");
     }
+    if (!banded && puts && span < kBlank) {
+        io_.log.line("a30 contents room " + std::to_string(span) + " under the " + std::to_string(kBlank) +
+                     " bytes the install blanks");
+        return refuse("layout", {"small " + own->name + " contents"}, kA30NoRoom, "contents");
+    }
     auto fpi = [&] {
         io_.log.line(std::string("a30 nvp ") + nodes[2].first->name + " " +
                      hex(nodes[2].second.data(), nodes[2].second.size()));
@@ -2173,6 +2181,8 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
         return false;
     if (small && (kind_ == "a30-install" || kind_ == "a30-update"))
         noted.push_back({"small", a30_class_});
+    if (!banded && (kind_ == "a30-install" || kind_ == "a30-update"))
+        noted.push_back({"no_band", "none"});
     bool ok = j_.add("layout", "ok " + a30_set_) &&
               j_.add("model", "ok " + a30_set_ + (a30_class_.empty() ? "" : " " + a30_class_)) &&
               (j_.has("series") || j_.add("series", a30_set_)) &&
@@ -2742,7 +2752,8 @@ A30Put Flow::a30_put(Mtk& m, A30Stage& st, const std::string& step, const std::s
     std::string err;
     const ModelTable& t = model_table(err);
     const ModelSet& set = *t.set(a30_set_);
-    const SizeClass& cls = *t.size_class(a30_class_);
+    const SizeClass* cls = t.size_class(a30_class_);
+    const uint64_t cap = cls ? cls->sectors * kSector : a30_span_;
     int tries = 0;
     for (const auto& l : j_.lines()) {
         std::istringstream in(l.second);
@@ -2761,7 +2772,7 @@ A30Put Flow::a30_put(Mtk& m, A30Stage& st, const std::string& step, const std::s
         return A30Put::Journal;
     std::vector<MtkAllowlist> allow(src.windows.size());
     for (size_t k = 0; k < src.windows.size(); k++) {
-        why = target_of(set, cls, a30_head_, m.emmc().ua_size, part, src, src.windows[k], allow[k]);
+        why = target_of(set, cap, a30_head_, m.emmc().ua_size, part, src, src.windows[k], allow[k]);
         if (!why.empty())
             return A30Put::Failed;
     }

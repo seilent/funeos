@@ -323,6 +323,14 @@ const char* const kA30ReadFailed =
 const char* const kA30ReadCut =
     "Part of the player's {0} did not read ({1}). Run the installer again to finish or to restore Sony's firmware.";
 const char* const kA30RestoreRead = "Part of the player's {0} did not read ({1}). {2}.";
+const char* const kA30PickNote = "This player's NW-A series could not be read, so funeOS for the {0} series you picked "
+                                 "is on it. If the player is of another series, funeOS may not work as it should.";
+const char* const kA30MidNote = "This player's {0} GB storage is not the size Sony recorded, so it may have been "
+                                "replaced.";
+const char* const kA30SmallNote = "This player's internal storage is smaller than Sony's firmware needs on a {0} GB "
+                                  "player, so you cannot restore Sony's firmware with this installer.";
+const char* const kA30CutNote =
+    "An install of funeOS {0} on this player was interrupted. funeOS {1} was installed in its place.";
 const char* const kA30ReadTwice =
     "Part of the player's firmware read differently twice. Run the installer again.";
 const char* const kA30SaveFailed =

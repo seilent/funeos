@@ -46252,8 +46252,10 @@ void App::style_page(int64_t now, Presenter& p)
         }
         storage_frame(now, p, d);
     } else {
-        if (style_.page_rest() && (page_full_ || page_animating(style_.page_top(), now, false)))
-            style_.bump_page();
+        if constexpr (board::kStyleUi) {
+            if (style_.page_rest() && (page_full_ || page_animating(style_.page_top(), now, false)))
+                style_.bump_page();
+        }
         style_show(now, p, d);
     }
     if (!d.empty())

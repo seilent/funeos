@@ -388,25 +388,12 @@ std::vector<GlyphRun> wrap_runs(Fonts& f, const TextStyle& st, const std::string
     return out;
 }
 
-uint64_t wrap_key(const TextStyle& st, std::string_view s, int width64, const WrapSpec& w)
-{
-    const uint64_t v[] = {(uint64_t)st.weight | (uint64_t)st.tcase << 8 | (uint64_t)st.saver << 16 |
-                              (uint64_t)st.serif << 17 | (uint64_t)(uint32_t)st.px << 32,
-                          (uint64_t)(uint32_t)st.track64 | (uint64_t)(uint32_t)width64 << 32,
-                          (uint64_t)w.min_lines,
-                          (uint64_t)w.max_lines,
-                          (uint64_t)w.mode | (uint64_t)w.path << 8 | (uint64_t)w.gt << 9 | (uint64_t)w.whole << 10 |
-                              (uint64_t)w.alone << 11 | (uint64_t)(uint32_t)w.comma64 << 32};
-    return hash64(s, hash64(std::string_view((const char*)v, sizeof v)));
-}
-
 void wrap_block(Fonts& f, const TextStyle& st, std::string_view s, int width64, const WrapSpec& w, TextBlock& out,
                 int keep)
 {
     out.lines.clear();
     out.width64.clear();
     out.runs.clear();
-    out.key = wrap_key(st, s, width64, w);
     out.complete = true;
     uint32_t d0 = f.deferrals();
     if (w.alone || bidi_plain(s, Dir::Auto)) {
@@ -449,11 +436,6 @@ void wrap_block(Fonts& f, const TextStyle& st, std::string_view s, int width64, 
         for (GlyphRun& r : out.runs)
             r.complete = false;
     }
-}
-
-int block_height(Fonts& f, const TextStyle& st, const TextBlock& b, int gap)
-{
-    return b.lines.empty() ? 0 : f.ascent(st.px) + f.descent(st.px) + (int)(b.lines.size() - 1) * gap;
 }
 
 bool draw_block(Canvas& c, Fonts& f, const TextStyle& st, std::string_view s, const TextBlock& b, int x64,

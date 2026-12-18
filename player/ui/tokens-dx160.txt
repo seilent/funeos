@@ -2185,4 +2185,3 @@ npSeekBandX1Land 0 u
 npSeekBandBottomLand 0 u
 textLines 3 count
 nameLines 2 count
-npArtMin 0.5 ratio

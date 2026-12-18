@@ -288,13 +288,13 @@ inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},
                                                             {128, 32}, {160, 2},  {164, 16}, {192, 82},
                                                             {80, 16},  {96, 16},  {112, 16}, {298, 15},
                                                             {313, 34}, {180, 8},  {188, 3},  {347, 2},
-                                                            {274, 11}, {285, 8},  {293, 4},  {349, 10}};
+                                                            {274, 11}, {285, 8},  {293, 4},  {349, 12}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 
 static_assert(layer_ids(LayerBlock::Style).first == style::kStyP0 &&
                   layer_ids(LayerBlock::Style).count == style::kStyIds &&
-                  style::kStyRing == style::kStyP0 + style::kStyIds - 1,
+                  style::kStyHairFrom == style::kStyP0 + style::kStyIds - 1,
               "the style layers are the Style block");
 
 static_assert(layer_ids(LayerBlock::Setup).first == kSetupPage && layer_ids(LayerBlock::Setup).count == 2 &&

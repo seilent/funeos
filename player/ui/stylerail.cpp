@@ -89,11 +89,8 @@ constexpr bool spans_listed()
 
 static_assert(spans_listed(), "the board's key span table holds every key the rail marks");
 
-constexpr int rows_fit(fx top, fx pitch) { return (kPortraitH - px_of(top) + px_of(pitch) - 1) / px_of(pitch); }
 constexpr bool in_slot(fx base, fx size, int dy) { return px_of(base) - px_of(size) >= dy; }
 
-constexpr int kArtRowsFit = rows_fit(tok::rail_artTop, tok::rail_artPitch);
-constexpr int kTextRowsFit = rows_fit(tok::rail_textTop, tok::rail_textPitch);
 constexpr int kTrackRowsFit = rows_fit(tok::rail_trackTop, tok::rail_trackPitch);
 constexpr int kSetBoxes = std::max(kNpBoxes, kHomeLines);
 constexpr int kLineBoxes = 2 * std::max({2 * kNpBoxes + kHomeLines + 1 + kRecentCells,
@@ -1004,7 +1001,8 @@ void Style::list_ops(Frame& f, uint16_t first, int side, Rect band, int64_t t, b
             o->a = a;
         }
         if (!art) {
-            hairline((uint16_t)(id + 1), top);
+            if (t >= 0)
+                hairline((uint16_t)(id + 1), top);
             continue;
         }
         if (Op* o = f.add(OpKind::Quad, (uint16_t)(id + 1))) {
@@ -1016,11 +1014,18 @@ void Style::list_ops(Frame& f, uint16_t first, int side, Rect band, int64_t t, b
             o->a = a;
             o->clip = view;
         }
-        if (k)
+        if (k && t >= 0)
             hairline((uint16_t)(id + 2), top);
     }
+    if (t < 0 && sd.hairs)
+        if (Op* o = f.add(OpKind::Fill, (uint16_t)(at + per - 1))) {
+            o->layer = running() && side == move_.from ? kStyHairFrom : kStyHair;
+            o->src = band;
+            o->rgb = r.line;
+            o->clip = view;
+        }
     int end = top_of(sd, n);
-    if (!art && n && n == list_size(sd) && meets(end, end + line)) {
+    if (!art && t >= 0 && n && n == list_size(sd) && meets(end, end + line)) {
         arrive(n - 1 - first_r);
         if (a > 0)
             hairline((uint16_t)(at + per * (n - first_r)), end);

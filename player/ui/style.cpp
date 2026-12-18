@@ -531,6 +531,18 @@ void Style::prepare(int64_t now)
                          (unsigned)v);
         }
     }
+    for (Side& sd : sides_) {
+        sd.hairs = 0;
+        bool art = art_list(sd);
+        if (sd.screen < 0 || (!art && !text_list(sd)))
+            continue;
+        int line = px_of(tok::rail_hairline), n = rows_shown(sd), end = !art && n && n == list_size(sd) ? n + 1 : n;
+        for (int k = art ? std::max(1, first_row(sd)) : first_row(sd); k < end && sd.hairs < (int)std::size(sd.hair);
+             k++) {
+            int top = top_of(sd, k);
+            sd.hair[sd.hairs++] = {px_of(tok::rail_contentX0), top, px_of(tok::rail_contentX1), top + line};
+        }
+    }
     bool on_np = stack_.back().screen == Screen::Np;
     int ask = on_np ? np_cell_[0] : hero_cell_[0];
     if (cells_[ask].card) {
@@ -1849,12 +1861,21 @@ bool Style::StyleSrc::extent(uint16_t id, PaintedExt& e) const
 
 bool Style::StyleSrc::rects(uint16_t id, const Rect*& out, int& n) const
 {
-    const Side& sd = st->sides_[st->running() ? st->move_.to : st->front_];
-    if (id != kStyRing || !st->on() || !sd.rings)
+    bool run = st->running();
+    if (!st->on() || (id == kStyHairFrom && !run))
         return false;
-    out = sd.ring;
-    n = sd.rings;
-    return true;
+    const Side& sd = st->sides_[id == kStyHairFrom ? st->move_.from : run ? st->move_.to : st->front_];
+    if (id == kStyRing && sd.rings) {
+        out = sd.ring;
+        n = sd.rings;
+        return true;
+    }
+    if ((id == kStyHair || id == kStyHairFrom) && sd.hairs) {
+        out = sd.hair;
+        n = sd.hairs;
+        return true;
+    }
+    return false;
 }
 
 bool Style::StyleSrc::damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const

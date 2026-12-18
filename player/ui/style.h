@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -31,8 +32,8 @@ struct AlbumArtistList;
 namespace style {
 
 constexpr uint16_t kStyP0 = 349, kStyP1 = 350, kStyL0 = 351, kStyL1 = 352, kStyT = 353, kStyArt = 355, kStyMark = 356,
-                   kStyText2 = 357, kStyRing = 358;
-constexpr uint16_t kStyIds = 10;
+                   kStyText2 = 357, kStyRing = 358, kStyHair = 359, kStyHairFrom = 360;
+constexpr uint16_t kStyIds = 12;
 
 constexpr int px_of(fx t) { return t >> kFxBits; }
 constexpr int ms_of(fx t) { return px_of(t); }
@@ -94,6 +95,10 @@ constexpr int kArtAbove = 3, kTextAbove = 6;
 
 constexpr Rect art_slot(int i) { return {0, i * kArtSlotH, kPortraitW, (i + 1) * kArtSlotH}; }
 constexpr Rect text_slot(int i) { return {0, i * kTextSlotH, kPortraitW, (i + 1) * kTextSlotH}; }
+
+constexpr int rows_fit(fx top, fx pitch) { return (kPortraitH - px_of(top) + px_of(pitch) - 1) / px_of(pitch); }
+constexpr int kArtRowsFit = rows_fit(tok::rail_artTop, tok::rail_artPitch);
+constexpr int kTextRowsFit = rows_fit(tok::rail_textTop, tok::rail_textPitch);
 
 constexpr int kNpSlots = 3, kNpSlotH = 416;
 constexpr int kNpLinesTop = px_of(tok::rail_npTitleBaseline) - px_of(tok::rail_npTitleLine);
@@ -369,6 +374,8 @@ private:
         Rect ring[4];
         Rect ring_box;
         int rings = 0, ring_row = -1;
+        Rect hair[std::max(kArtRowsFit, kTextRowsFit) + 1];
+        int hairs = 0;
         int cell[kArtSlots] = {};
         uint32_t shared = 0;
         pos64 scroll = 0;

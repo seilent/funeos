@@ -49,3 +49,4 @@ lib/modules/mtk_stp_bt_soc.ko a40-1.10:system/lib/modules/mtk_stp_bt_soc.ko 6b58
 lib/modules/icx_nvp_emmc.ko a40-1.10:system/lib/modules/icx_nvp_emmc.ko 4a9df4536294e2a076ea99ad01782f5d5157922a30adacd3d280124e302e5334 a40
 lib/modules/cxd3778gf_dnc_core.ko a40-1.10:system/lib/modules/cxd3778gf_dnc_core.ko 32533ea19b0f03381558a2c2ffb45c881316191927ec30460df169d228b6727c a40
 lib/modules/icx_usbscsi.ko a40-1.10:system/lib/modules/icx_usbscsi.ko 90371cbaefc725ac6d59912babebc040d3d9e7c9fccd632b21ef59193c26a6b4 a40
+lib/modules/icx_carddet.ko a40-1.10:system/lib/modules/icx_carddet.ko 359f949e98c21a035097091adcac460245b8aa692024ab07ff88dc5e9b7b6704 a40

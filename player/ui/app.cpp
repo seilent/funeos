@@ -46359,16 +46359,7 @@ void App::style_page(int64_t now, Presenter& p)
         p.present(d);
 }
 
-void App::shared_paint(Canvas& c, PageId id)
-{
-#if FD_DEVCTL || !defined(FD_ALSA)
-    int64_t t0 = prof::mono_ns();
-#endif
-    render_page(id, c, now_, false, false, false);
-#if FD_DEVCTL || !defined(FD_ALSA)
-    log_info("funeos: style shared paint %d %lld us\n", (int)id, (long long)((prof::mono_ns() - t0) / 1000));
-#endif
-}
+void App::shared_paint(Canvas& c, PageId id) { render_page(id, c, now_, false, false, false); }
 
 void App::frame_at(int64_t now, Presenter& p)
 {

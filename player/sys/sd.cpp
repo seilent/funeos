@@ -3167,7 +3167,7 @@ int SdMachine::format(FormatFs fs)
     if (observe())
         return EPERM;
     bool ex = fs == FormatFs::Exfat;
-    if (!formattable() || (ex ? !*kMkfsExfat : format_too_large() || format_too_small()))
+    if (!formattable() || (ex ? !*kMkfsExfat || board::kExfatReadOnly : format_too_large() || format_too_small()))
         return EINVAL;
     std::string d = disk(), n = vol_node(), held;
     std::string cid = trim(read_small(p_.block + "/" + d + "/device/cid"));

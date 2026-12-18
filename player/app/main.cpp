@@ -7772,7 +7772,8 @@ std::string fonts_dir();
                                     app.sys_event({SysEvent::Toast, m == "done" ? SdNote::Formatted : SdNote::FormatFailed},
                                                   t);
                                 }});
-            if (*board::kMkfsExfat && (m == "confirm" || m == "unread" || m == "unfinished")) {
+            if (*board::kMkfsExfat && !board::kExfatReadOnly &&
+                (m == "confirm" || m == "unread" || m == "unfinished")) {
                 key(at + 700, Ev::KnobSelect);
                 at += 700;
             }

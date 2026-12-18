@@ -17839,7 +17839,7 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         format_large_ = sys_->format_too_large();
         format_small_ = sys_->format_too_small();
         format_pick_ = FormatFs::Fat32;
-        if (*board::kMkfsExfat)
+        if (*board::kMkfsExfat && !board::kExfatReadOnly)
             open_format_sheet(format_large_ || format_small_ ? FormatFs::Exfat : sys_->card_fs(), now);
         else if (format_large_)
             open_dialog(DialogKind::Format, "card too large to format", {"close"}, 0, now);
@@ -24299,7 +24299,7 @@ void App::overlay_back(int64_t now)
     else if (over_ == Over::Dialog) {
         if (dialog_ == DialogKind::FwPick && fw_pick_.package)
             pl_went(fw_pick_.version, fw_pick_.seq, "kept");
-        format_back_ = dialog_ == DialogKind::Format && *board::kMkfsExfat;
+        format_back_ = dialog_ == DialogKind::Format && *board::kMkfsExfat && !board::kExfatReadOnly;
         dialog_dismiss(now);
     } else if (over_ == Over::Sheet && sheet_.value)
         close_value_sheet(true, false, now);

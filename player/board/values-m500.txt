@@ -313,6 +313,7 @@ trait kWebId 0
 trait kWebRoot "/usr/share/funeos"
 trait kSwapKeys 1
 trait kFourthKey 0
+trait kFilterRow 0
 trait kAdbToggle 0
 trait kAdbScript ""
 trait kAdbAtStart 1

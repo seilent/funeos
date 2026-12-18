@@ -397,7 +397,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
     }
     if (board::kHasFullScale && info_.full_scale)
         row(Key::Gain, "gain", gain_word(editing_ && edit_key_ == Key::Gain ? gain_draft_ : prefs_.output_gain), false);
-    if (!host)
+    if (!host && board::kFilterRow)
         row(Key::Filter, "digital filter", board::kFilters[prefs_.filter], false);
     if (board::kDop)
         row(Key::DsdOutput, "dsd output", prefs_.dsd_output == DsdOutput::Pcm ? "pcm" : "dop", false);

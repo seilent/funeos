@@ -311,6 +311,7 @@ trait kWebId 1061
 trait kWebRoot "/usr/share/funeos"
 trait kSwapKeys 0
 trait kFourthKey 1
+trait kFilterRow 1
 trait kAdbToggle 1
 trait kAdbScript "/etc/init.d/adb/S440adb"
 trait kAdbAtStart 0

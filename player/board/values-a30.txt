@@ -350,6 +350,7 @@ trait kWebId 1061
 trait kWebRoot "/usr/libexec/funeos-web"
 trait kSwapKeys 1
 trait kFourthKey 0
+trait kFilterRow 0
 trait kAdbToggle 1
 trait kAdbScript "/usr/libexec/funeos-adb"
 trait kAdbAtStart 0

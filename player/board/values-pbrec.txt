@@ -309,6 +309,7 @@ trait kColumnW 540
 trait kRecBusybox "/blockie/recovery/bin/busybox"
 trait kSwapKeys 0
 trait kFourthKey 0
+trait kFilterRow 0
 trait kAdbToggle 0
 trait kAdbScript ""
 trait kAdbAtStart 0

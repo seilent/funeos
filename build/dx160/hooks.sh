@@ -434,6 +434,11 @@ upt_facts() {
         s=$(hook_kernel src "$f") || exit 1
         fwargs+=("$f" "$s" "$out/boot-$f.img")
     done
+    e2fs_host
+    "$e2h/debugfs" -R "cat /etc/funeos/writer" "$out/system.img" > "$dir/writer.rows" 2> "$dir/writer.err" ||
+        die "debugfs refuses $out/system.img"
+    [[ -z $(grep -v '^debugfs ' "$dir/writer.err") && -s $dir/writer.rows ]] ||
+        die "etc/funeos/writer not read from $out/system.img: $(grep -v '^debugfs ' "$dir/writer.err" | sed -n 1,3p)"
 }
 
 hook_pack() {
@@ -471,8 +476,8 @@ hook_pack() {
             upt_facts
             rm -f "$upt" "$upt.sig"
             python3 -I "$repo/build/dx160/upt.py" pack "$seq" "$(hook_kernel kv release)" "$changes" "$out/system.img" \
-                "$repo/build/dx160/logo.bmp.gz" "$table" "$repo/build/dx160/installer.txt" "$upt" "${prev:--}" \
-                "${fwargs[@]}" || die "${upt##*/} not written"
+                "$dir/writer.rows" "$repo/build/dx160/logo.bmp.gz" "$table" "$repo/build/dx160/installer.txt" "$upt" \
+                "${prev:--}" "${fwargs[@]}" || die "${upt##*/} not written"
             note=", unsigned until build/sign/fw-sign.sh signs a tagged release"
             if ((seq == 0)); then
                 tc=$(trust_class "$o") || exit 1
@@ -501,8 +506,8 @@ hook_pack() {
                 die "$out/build.txt has no upt line for these bytes of $upt"
             python3 -I "$repo/build/dx160/upt.py" table "$repo/build/dx160/installer.txt" || die "build/dx160/installer.txt does not check"
             python3 -I "$repo/build/dx160/upt.py" check "$seq" "$(hook_kernel kv release)" "$changes" "$out/system.img" \
-                "$repo/build/dx160/logo.bmp.gz" "$table" "$repo/build/dx160/installer.txt" "$upt" "${prev:--}" \
-                "${fwargs[@]}" || die "${upt##*/} check failed"
+                "$dir/writer.rows" "$repo/build/dx160/logo.bmp.gz" "$table" "$repo/build/dx160/installer.txt" "$upt" \
+                "${prev:--}" "${fwargs[@]}" || die "${upt##*/} check failed"
             hook_pack self
             ;;
         summary)

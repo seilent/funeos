@@ -55,11 +55,13 @@ the fune logo as logo (the BMP of kernel.txt's logo row, build/dx160/logo.bmp.gz
 etc/funeos/changes as its change block. A seq 0 build of class release leaves it unsigned; a seq 0 test
 build of class testkey (FUNEOS_SIG_TESTKEY=1) signs it with the test key into dx160.upt.sig, checked with the host
 funeos-fwsig (BOARD=dx160 player/build.sh host, needed by every seq 0 build); a tagged release (seq above 0) is signed
-by build/sign/fw-sign.sh. Its ibasso rows are build/dx160/installer.txt's, one per
-firmware in kernel.txt order, each the stock boot over its header lengths. \$FUNEOS_DX160_PREV names the previous
-release's dx160.upt, whose ibasso and funeos rows the new heads extend; a build of a seq above 0 needs it, or
-\$FUNEOS_DX160_FIRST set to its version for the first release; build/release/release-build.sh sets the one a release
-needs from the signing ledger and the kept set (the recipe's prev line) and refuses either from its environment. data
+by build/sign/fw-sign.sh. Its ibasso rows are build/dx160/installer.txt's, one per firmware in kernel.txt order, each
+the stock boot over its header lengths. Each build adds a funeos and a writer row per firmware, the writer row with the
+bytes and sha256 of its etc/funeos/writer row in system.img, one writer row per funeos row. \$FUNEOS_DX160_PREV names
+the previous release's dx160.upt, whose ibasso, funeos and writer rows the new heads extend; a build of a seq above 0
+needs it, or \$FUNEOS_DX160_FIRST set to its version for the first release; build/release/release-build.sh sets the
+one a release needs from the signing ledger and the kept set (the recipe's prev line) and refuses either from its
+environment. data
 DIR writes DIR/data.img, the /data install state for the userdata partition: .funeos-data and funeos/settings.ini
 with usbDebug=on. rows FW BOOT prints the kernel.txt rows
 and the installer.txt ibasso row of a stock boot image of firmware FW. seq FILE prints the seq a dx160.upt carries, 0

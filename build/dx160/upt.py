@@ -79,6 +79,9 @@ def row_of(f):
             length(f[4], BOOT_MAX) and SHA.fullmatch(f[5]) and f[6] == "system" and length(f[7], CAPS[2]) and \
             SHA.fullmatch(f[8]):
         return ("funeos", int(f[1]), f[2], "boot", int(f[4]), f[5], "system", int(f[7]), f[8])
+    if f[0] == "writer" and len(f) == 5 and NUM.fullmatch(f[1]) and FW.fullmatch(f[2]) and length(f[3], BOOT_MAX) and \
+            SHA.fullmatch(f[4]):
+        return ("writer", int(f[1]), f[2], int(f[3]), f[4])
     return None
 
 
@@ -90,7 +93,7 @@ def parse_heads(text, where, boots_size):
     lines = text.split("\n")
     if lines[-1] != "":
         die("%s does not end in a newline" % where)
-    kinds = ("ibasso", "boot", "funeos")
+    kinds = ("ibasso", "boot", "funeos", "writer")
     rows = []
     for no, line in enumerate(lines[:-1], 1):
         r = row_of(line.split(" "))
@@ -112,6 +115,11 @@ def parse_heads(text, where, boots_size):
     keys = [(r[1], r[2]) for r in fu]
     if len(set(keys)) != len(keys) or [r[1] for r in fu] != sorted(r[1] for r in fu) or any(r[2] not in ib for r in fu):
         die("%s: funeos rows repeat, fall in seq or name a firmware with no ibasso row" % where)
+    wr = [r for r in rows if r[0] == "writer"]
+    wkeys = [(r[1], r[2]) for r in wr]
+    if len(set(wkeys)) != len(wkeys) or [r[1] for r in wr] != sorted(r[1] for r in wr) or \
+            sorted(wkeys) != sorted(keys):
+        die("%s: writer rows repeat, fall in seq or are not one per funeos row" % where)
     return rows
 
 
@@ -128,6 +136,23 @@ def installer_rows(path):
         if r is None:
             die("%s:%d: bad ibasso row %r" % (path, no, line))
         rows.append(r)
+    return rows
+
+
+def writer_rows(path, fws):
+    rows = {}
+    lines = open(path).read().split("\n")
+    if lines[-1] != "":
+        die("%s does not end in a newline" % path)
+    for no, line in enumerate(lines[:-1], 1):
+        f = line.split(" ")
+        if len(f) != 3 or not FW.fullmatch(f[0]) or f[0] in rows or not length(f[1], BOOT_MAX) or \
+                not SHA.fullmatch(f[2]):
+            die("%s:%d: bad or repeated writer row %r" % (path, no, line))
+        rows[f[0]] = (int(f[1]), f[2])
+    if sorted(rows) != sorted(fw for fw, _, _ in fws):
+        die("%s has writer rows for %s, the build's firmwares are %s" %
+            (path, " ".join(sorted(rows)) or "none", " ".join(sorted(fw for fw, _, _ in fws))))
     return rows
 
 
@@ -170,13 +195,14 @@ def entry_bytes(path, ent):
     return b
 
 
-def want_heads(seq, installer, prev, fws, system):
+def want_heads(seq, installer, prev, fws, system, writer):
+    wrows = writer_rows(writer, fws)
     inst = installer_rows(installer)
     got = [stock_row(fw, stock) for fw, stock, _ in fws]
     if inst != got:
         die("the ibasso rows of %s are not the stock boots' of build/dx160/kernel.txt, which are, in its order:\n%s" %
             (installer, text_of(got).rstrip("\n")))
-    ib, fu = inst, []
+    ib, fu, wr = inst, [], []
     if prev:
         p = read_upt(prev)
         if p["seq"] == 0 or seq <= p["seq"]:
@@ -187,6 +213,7 @@ def want_heads(seq, installer, prev, fws, system):
             die("%s drops an ibasso row of %s" % (installer, prev))
         ib = pi + [r for r in inst if r not in pi]
         fu = [r for r in rows if r[0] == "funeos"]
+        wr = [r for r in rows if r[0] == "writer"]
     img = {fw: path for fw, _, path in fws}
     ssize, ssha = os.path.getsize(system), sha_file(system)
     boots, at = [], 0
@@ -194,8 +221,9 @@ def want_heads(seq, installer, prev, fws, system):
         n, s = os.path.getsize(img[r[1]]), sha_file(img[r[1]])
         boots.append(("boot", r[1], at, n, s))
         fu.append(("funeos", seq, r[1], "boot", n, s, "system", ssize, ssha))
+        wr.append(("writer", seq, r[1]) + wrows[r[1]])
         at += blocks(n)
-    rows = ib + boots + fu
+    rows = ib + boots + fu + wr
     parse_heads(text_of(rows), "the new heads", at)
     return text_of(rows).encode(), [img[r[1]] for r in ib], at
 
@@ -222,8 +250,8 @@ def logo_of(gz, table):
     return b
 
 
-def cmd_pack(seq, release, changes, system, logo, table, installer, upt, prev, fws):
-    heads, imgs, bsize = want_heads(seq, installer, prev, fws, system)
+def cmd_pack(seq, release, changes, system, writer, logo, table, installer, upt, prev, fws):
+    heads, imgs, bsize = want_heads(seq, installer, prev, fws, system, writer)
     lg = logo_of(logo, table)
     c = open(changes, "rb").read()
     r = release.encode()
@@ -280,14 +308,14 @@ def zeros_at(path, off, n):
         return f.read(n) == bytes(n)
 
 
-def cmd_check(seq, release, changes, system, logo, table, installer, upt, prev, fws):
+def cmd_check(seq, release, changes, system, writer, logo, table, installer, upt, prev, fws):
     h = read_upt(upt)
     lg = logo_of(logo, table)
     if h["seq"] != seq or h["release"] != release:
         die("%s: seq %d release %s, the build has seq %d release %s" % (upt, h["seq"], h["release"], seq, release))
     if h["changes"] != open(changes, "rb").read():
         die("%s: the change block text is not %s" % (upt, changes))
-    heads, imgs, bsize = want_heads(seq, installer, prev, fws, system)
+    heads, imgs, bsize = want_heads(seq, installer, prev, fws, system, writer)
     e = h["entries"]
     if entry_bytes(upt, e[0]) != heads:
         die("%s: heads differs from %s, the previous file and this build's own rows" % (upt, installer))
@@ -359,9 +387,9 @@ def cmd_info(upt):
 
 def main():
     a = sys.argv[1:]
-    if a[:1] in (["pack"], ["check"]) and len(a) >= 13 and (len(a) - 10) % 3 == 0 and NUM.fullmatch(a[1]):
-        (cmd_pack if a[0] == "pack" else cmd_check)(int(a[1]), a[2], a[3], a[4], a[5], a[6], a[7], a[8],
-                                                    a[9] if a[9] != "-" else "", fws_of(a[10:]))
+    if a[:1] in (["pack"], ["check"]) and len(a) >= 14 and (len(a) - 11) % 3 == 0 and NUM.fullmatch(a[1]):
+        (cmd_pack if a[0] == "pack" else cmd_check)(int(a[1]), a[2], a[3], a[4], a[5], a[6], a[7], a[8], a[9],
+                                                    a[10] if a[10] != "-" else "", fws_of(a[11:]))
     elif a[:1] == ["head"] and len(a) == 3 and FW.fullmatch(a[1]):
         sys.stdout.write(text_of([stock_row(a[1], a[2])]))
     elif a[:1] == ["table"] and len(a) == 2:
@@ -371,7 +399,7 @@ def main():
     elif a[:1] == ["info"] and len(a) == 2:
         cmd_info(a[1])
     else:
-        raise SystemExit("usage: upt.py pack|check SEQ RELEASE CHANGES SYSTEM LOGO TABLE INSTALLER UPT PREV|-\n"
+        raise SystemExit("usage: upt.py pack|check SEQ RELEASE CHANGES SYSTEM WRITER LOGO TABLE INSTALLER UPT PREV|-\n"
                          "           FW STOCK IMAGE...\n"
                          "       upt.py head FW STOCK\n"
                          "       upt.py table INSTALLER\n"

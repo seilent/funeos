@@ -83,7 +83,7 @@ inline std::string dx160_heads(const std::string& text, uint64_t boots, std::vec
         at = nl + 1;
         DX160Head h;
         h.kind = w[0];
-        int k = h.kind == "ibasso" ? 0 : h.kind == "boot" ? 1 : h.kind == "funeos" ? 2 : -1;
+        int k = h.kind == "ibasso" ? 0 : h.kind == "boot" ? 1 : h.kind == "funeos" ? 2 : h.kind == "writer" ? 3 : -1;
         bool ok = k == 0 ? w.size() == 5 && fw_form(w[1]) && w[2] == "image" && length_ok(w[3], kBootMax, h.len) &&
                                sha_form(w[4])
                   : k == 1 ? w.size() == 5 && fw_form(w[1]) && dec(w[2], h.off) && length_ok(w[3], kBootMax, h.len) &&
@@ -91,19 +91,21 @@ inline std::string dx160_heads(const std::string& text, uint64_t boots, std::vec
                   : k == 2 ? w.size() == 9 && dec(w[1], h.seq) && fw_form(w[2]) && w[3] == "boot" &&
                                  length_ok(w[4], kBootMax, h.len) && sha_form(w[5]) && w[6] == "system" &&
                                  length_ok(w[7], kDX160Caps[2], h.system_len) && sha_form(w[8])
+                  : k == 3 ? w.size() == 5 && dec(w[1], h.seq) && fw_form(w[2]) && length_ok(w[3], kBootMax, h.len) &&
+                                 sha_form(w[4])
                            : false;
         if (!ok || k < stage)
-            return "line " + std::to_string(n) + " is no ibasso, boot or funeos row in its place";
+            return "line " + std::to_string(n) + " is no ibasso, boot, funeos or writer row in its place";
         stage = k;
-        h.fw = w[k == 2 ? 2 : 1];
+        h.fw = w[k >= 2 ? 2 : 1];
         h.sha = w[k == 2 ? 5 : 4];
         if (k == 2)
             h.system_sha = w[8];
         out.push_back(h);
     }
-    std::vector<const DX160Head*> ib, bo, fu;
+    std::vector<const DX160Head*> ib, bo, fu, wr;
     for (const DX160Head& h : out)
-        (h.kind == "ibasso" ? ib : h.kind == "boot" ? bo : fu).push_back(&h);
+        (h.kind == "ibasso" ? ib : h.kind == "boot" ? bo : h.kind == "funeos" ? fu : wr).push_back(&h);
     if (ib.empty() || bo.size() != ib.size())
         return "the boot rows are not one per ibasso row";
     uint64_t at = 0;
@@ -126,6 +128,18 @@ inline std::string dx160_heads(const std::string& text, uint64_t boots, std::vec
         for (size_t k = 0; k < i; k++)
             if (fu[k]->seq == fu[i]->seq && fu[k]->fw == fu[i]->fw)
                 return "funeos row " + std::to_string(i + 1) + " comes twice";
+    }
+    if (wr.size() != fu.size())
+        return "the writer rows are not one per funeos row";
+    for (size_t i = 0; i < wr.size(); i++) {
+        bool known = false;
+        for (const DX160Head* f : fu)
+            known = known || (f->seq == wr[i]->seq && f->fw == wr[i]->fw);
+        if (!known || (i && wr[i]->seq < wr[i - 1]->seq))
+            return "writer row " + std::to_string(i + 1) + " names no funeos row or falls in seq";
+        for (size_t k = 0; k < i; k++)
+            if (wr[k]->seq == wr[i]->seq && wr[k]->fw == wr[i]->fw)
+                return "writer row " + std::to_string(i + 1) + " comes twice";
     }
     return "";
 }

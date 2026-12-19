@@ -27,7 +27,7 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     note:500:4 note:500:7 lowbatt:500 powerusb:500 toast:150 toast:2000 delro:600 eqmissing:1000 settings:500 settings:500:8 settings:500:bottom
     settings:120:edit settings:500:edit settings:500:edit:2 settings:500:accent settings:500:editkey:volume
     settings:500:editkey:usbmode settings:500:editkey:saver settings:500:editkey:screenoff
-    settings:500:editkey:idle settings:500:editkey:sleep settings:500:editkey:lockknob settings:500:editkey:offkeys
+    settings:500:editkey:idle settings:500:editkey:lockknob settings:500:editkey:offkeys
     settings:500:editkey:remote settings:500:editkey:playthrough settings:500:editkey:playthrough:1
     settings:500:editkey:playthrough:2 settings:500:editkey:playthrough:3 settings:500:editkey:playthrough:4
     settings:500:playthrough:pick
@@ -46,13 +46,13 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     settings:500:editkey:clock:1 settings:500:editkey:percent:1
     settings:500:editkey:quickplay:1 settings:500:editkey:artistphoto:1 settings:500:editkey:npwhenidle settings:500:editkey:kanakeys settings:500:editkey:brightness
     settings:500:editkey:brightness:2
-    settings:500:editkey:phoneapp settings:500:editkey:sleep45 settings:500:editkey:sleep999
+    settings:500:editkey:phoneapp
     settings:1200:scrobble settings:1200:scrobble:parked settings:500:editkey:scrobble settings:500:editkey:scrobble:1
     settings:1200:scrobble:parked:unfocused settings:500:editkey:scrobble:parked
     clock:1000 clock:1000:12h clock:1000:percent clock:1000:12h:percent clock:1000:off:percent clock:1000:old
     clock:1000:album clock:1000:vol clock:1000:percent:vol clock:1000:album:vol clock:1000:album:percent:vol
     clock:1000:link
-    settings:500:editkey:statvol:1 settings:500:sleep settings:500:idle
+    settings:500:editkey:statvol:1 settings:500:idle
     settings:500:format settings:500:format:confirm settings:500:format:unread settings:500:format:screen
     settings:500:format:done settings:500:format:fail settings:500:format:large settings:500:format:capped
     settings:500:format:unfinished hub:500:unfinished settings:500:check settings:500:check:confirm
@@ -419,7 +419,7 @@ for e in {0..18}; do setup_list+=("setup:500:error:$e"); done
 
 rate_list=(settings:500:rate:44100:pcm settings:500:rate:352800:dop settings:500:rate:705600:dop settings:500:rate:384000:pcm
     settings:500:rate:768000:pcm settings:500:rate:705600:dop:unf settings:500:rate:44100:pcm:unf)
-row_list=(settings:500:row:btnp settings:500:row:eq settings:500:row:sleep999 settings:500:row:sleep9)
+row_list=(settings:500:row:btnp settings:500:row:eq)
 shot_list+=("${row_list[@]}")
 log_copy=$("$repo/build/lib/trait.sh" "$board" kLogCopy) || { echo "build.sh: no kLogCopy for $board" >&2; exit 2; }
 [[ $log_copy != None ]] && shot_list+=(settings:500:row:logs settings:500:row:logscopying
@@ -523,7 +523,9 @@ pd_list=(pulldown:100 pulldown:500 pulldown:500:home pulldown:500:sleep pulldown
 [[ $board == v1 || $board == r1 || $board == a105 ]] && pd_list+=(pulldown:500:wifi pulldown:500:wifioff
     pulldown:500:tap:wifi pulldown:500:hold:wifi pulldown:500:hold:wifi:wifioff)
 for r in "${pd_items[@]}"; do pd_list+=("pulldown:500:press:$r" "pulldown:500:cancel:$r"); done
-pd_list+=(pulldown:500:tap:dim pulldown:500:tap:bright pulldown:500:tap:play pulldown:500:close)
+pd_list+=(pulldown:500:tap:dim pulldown:500:tap:bright pulldown:500:tap:play pulldown:500:close
+    pulldown:500:tap:sleep:1500 pulldown:500:tap:sleep:1500:left pulldown:500:tap:sleep:1500:left999
+    pulldown:500:hometap:sleep:1500 pulldown:500:hometap:sleep:1500:left)
 shot_list+=("${pd_list[@]}")
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(wifi:500:dropped pulldown:500:wifidown)
 usbdac_list=(usbdac:500:host:none usbdac:500:host:connected usbdac:500:host:active usbdac:500:host:active:384000
@@ -629,8 +631,8 @@ for style_tap in home:2000:0:tap:hero home:2000:0:tap:item:0 home:2000:0:tap:rec
     style_list+=("style:$style_tap:teal")
 done
 style_list+=(style:np:1000:0:volcap:teal)
-for style_page in 2000:0:tap:item:3 9900:0:tap:item:3:pagetap:pivot:display 3500:0:tap:item:3:pagetap:header \
-    1000:0:rxstay:run60 1000:0:webidle:run60; do
+for style_page in 2000:0:tap:item:3 9900:0:tap:item:3:pagetap:pivot:display 9900:0:tap:item:3:pagetap:pivot:power \
+    3500:0:tap:item:3:pagetap:header 1000:0:rxstay:run60 1000:0:webidle:run60; do
     style_list+=("style:home:$style_page:teal")
 done
 [[ $board == m500 ]] && style_list+=(style:home:9900:0:tap:item:3:pagetap:row:style:teal

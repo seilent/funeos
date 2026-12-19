@@ -16,7 +16,7 @@ public:
     ChunkPool(const ChunkPool&) = delete;
     ChunkPool& operator=(const ChunkPool&) = delete;
 
-    uint32_t reserve(ChunkOwner o, uint32_t want);
+    uint32_t reserve(ChunkOwner o, uint32_t want, uint32_t have = 0, uint32_t least = 0);
     void release(ChunkOwner o, uint32_t n);
     uint8_t* take(ChunkOwner o);
     void give(ChunkOwner o, uint8_t* p);

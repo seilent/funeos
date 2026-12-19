@@ -22,6 +22,7 @@ constexpr uint32_t kRemoteFadeChunks = 24;
 constexpr int64_t kRemoteRateMs = 10000;
 constexpr int64_t kRemoteFillMs = 100;
 constexpr uint32_t kRemoteChunksMax = 64;
+constexpr uint32_t kRemoteFloorChunks = 2;
 constexpr int64_t kRemoteStaleMsg = 4096;
 constexpr size_t kRemoteTombs = 16;
 static_assert(kRemoteChunk == fa::kPoolChunk, "a svc ring chunk is a pool chunk");

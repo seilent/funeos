@@ -40,13 +40,15 @@ ChunkPool::~ChunkPool()
     g_pool.compare_exchange_strong(self, nullptr);
 }
 
-uint32_t ChunkPool::reserve(ChunkOwner o, uint32_t want)
+uint32_t ChunkPool::reserve(ChunkOwner o, uint32_t want, uint32_t have, uint32_t least)
 {
     std::lock_guard<std::mutex> g(mu_);
     Owner& w = owners_[(int)o];
     uint32_t mine = w.cap > w.reserved ? w.cap - w.reserved : 0;
     uint32_t all = cap_ > reserved_ ? cap_ - reserved_ : 0;
     uint32_t n = std::min({want, mine, all});
+    if (have + n < least && have + want >= least)
+        n = 0;
     w.reserved += n;
     reserved_ += n;
     return n;

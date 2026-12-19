@@ -109,7 +109,7 @@ fa::Ready RemoteRing::ready_locked(int64_t off, int64_t n) const
         return fa::Ready::Failed;
     if (off + n <= hi)
         return fa::Ready::Yes;
-    if (off < hi && (hi - lo >= cap_bytes() || (clipped && !failed && hi >= limit && !credit_due.load())))
+    if (off < hi && (hi - lo >= cap_bytes() || (clipped && !failed && hi >= limit && (!opened || !credit_due.load()))))
         return fa::Ready::Yes;
     return failed ? fa::Ready::Failed : fa::Ready::Wait;
 }
@@ -133,6 +133,8 @@ void RemoteRing::stale_locked() { stale += std::max<int64_t>(0, limit - hi) + 2 
 void RemoteRing::reserve_locked()
 {
     uint32_t n = chunks_for(lo, limit);
+    if (limit > 0 && !failed && !ended)
+        n = std::max(n, std::min(reserved, kRemoteFloorChunks));
     if (n < reserved) {
         fa::chunk_pool().release(fa::ChunkOwner::Svc, reserved - n);
         reserved = n;
@@ -228,7 +230,8 @@ int64_t RemoteSource::copy_at(void* dst, int64_t n, int64_t off)
         }
         r.read_hi = std::max(r.read_hi, off + m);
         r.trim_locked();
-        if (r.lo - r.credit_lo >= r.cap_bytes() / 4 && !r.credit_due.exchange(true))
+        if ((r.lo - r.credit_lo >= r.cap_bytes() / 4 || (r.clipped && r.lo > r.credit_lo)) &&
+            !r.credit_due.exchange(true))
             due = true;
     }
     if (due)
@@ -441,15 +444,19 @@ void RemoteHub::open_locked(RemoteRing& r)
 void RemoteHub::credit_locked(RemoteRing& r, bool force)
 {
     r.credit_due = false;
-    if (!attached_ || !r.opened || r.seeking || r.moved || r.changed || r.ended || r.failed)
+    if (!attached_ || !r.opened || r.seeking || r.moved || r.changed || r.ended || r.failed) {
+        r.credit_lo = r.lo;
         return;
-    uint32_t want = chunks_for(r.lo, r.lo + r.cap_bytes());
+    }
+    int64_t span = r.size >= 0 ? std::min<int64_t>(r.cap_bytes(), std::max<int64_t>(0, r.size - r.lo)) : r.cap_bytes();
+    uint32_t want = chunks_for(r.lo, r.lo + span);
     if (want > r.reserved)
-        r.reserved += fa::chunk_pool().reserve(fa::ChunkOwner::Svc, want - r.reserved);
+        r.reserved += fa::chunk_pool().reserve(fa::ChunkOwner::Svc, want - r.reserved, r.reserved, kRemoteFloorChunks);
     int64_t room = (int64_t)r.reserved * kRemoteChunk;
-    r.clipped = room < r.cap_bytes();
-    int64_t to = std::max(r.limit, r.lo + std::min<int64_t>(r.cap_bytes(), room));
+    r.clipped = room < span;
+    int64_t to = std::max(r.limit, r.lo + std::min<int64_t>(span, room));
     if (to <= r.limit && !force) {
+        r.credit_lo = r.lo;
         r.reserve_locked();
         return;
     }

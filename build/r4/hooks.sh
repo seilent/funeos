@@ -211,7 +211,7 @@ hook_pack() {
 }
 
 hook_verify_extra() {
-    local w o n=0 h rel p s m rc s10=$t/rn/etc/init.d/S10_r4_early
+    local w o n=0 h rel p s m rc s10=$t/rn/etc/init.d/S10_r4_early s02=$t/rn/etc/init.d/S02_r4_dev
     r4_release_check
     if [[ ${FUNEOS_SIG_TESTKEY:-} == 1 ]]; then
         [[ $(cat "$t/rn/etc/funeos/board") == r4 && $(cat "$t/rn/etc/funeos/trust") == testkey &&
@@ -270,10 +270,15 @@ hook_verify_extra() {
         grep -qxF -- '    bounded_run 30 say /dev/null : "$r/bin/mount" -t "$2" -o "$3" "$r/dev/block/$5" "$r$4" || {' "$s10" &&
         grep -qxF -- '    "$r/usr/bin/funeos-early" setro "$r/dev/block/$5" || {' "$s10" ||
         die "etc/init.d/S10_r4_early names modem_a, bluetooth_a or persist elsewhere, or its ro step mounts other than read only"
+    awk '$0 == "    true > \"$r/dev/mdev.seq\" || say \"mdev.seq not made, mdev runs unordered\"" && !h {s = NR}
+        $0 == "    echo /sbin/mdev > \"$r/proc/sys/kernel/hotplug\" || say \"hotplug not set to mdev\"" {h = NR}
+        END {exit !(s && h)}' "$s02" ||
+        die "etc/init.d/S02_r4_dev does not make an empty /dev/mdev.seq before it sets /sbin/mdev as the hotplug helper"
     echo "fw-r4: board r4, trust $(cat "$t/rn/etc/funeos/trust"), marker $(cat "$t/rn/etc/funeos/testkey")," \
         "$([[ $devroot == 1 ]] && echo "the dev root mark in the root and boot.img" || echo "no dev root mark"), card host $h," \
         "datauuid $(cat "$t/rn/etc/funeos/datauuid"), $n codepage and iocharset words built into the kernel," \
         "$(grep -vc ' link ' "$stockfiles") stock files at their build/r4/stockfiles.txt sha256," \
         "lib/modules/$rel/qca_cld3_wlan.ko with vermagic $rel, no stock supplicant, toybox or BlueZ," \
-        "S10 mounts modem_a, bluetooth_a and persist read only after setro"
+        "S10 mounts modem_a, bluetooth_a and persist read only after setro," \
+        "S02 makes /dev/mdev.seq before it sets the mdev hotplug helper"
 }

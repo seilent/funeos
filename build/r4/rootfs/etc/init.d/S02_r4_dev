@@ -7,6 +7,7 @@ tag=funeos-s02
 
 start() {
     local e u n d
+    true > "$r/dev/mdev.seq" || say "mdev.seq not made, mdev runs unordered"
     echo /sbin/mdev > "$r/proc/sys/kernel/hotplug" || say "hotplug not set to mdev"
     "$r/sbin/mdev" -s || say "mdev -s exit $?"
     if ! e=$(emmc); then

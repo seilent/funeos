@@ -1817,7 +1817,7 @@ fin() {
     wt_flush
     case " $VR " in *" stop "*) parts_end ;; esac
     if [ "$mode" = walk ] && [ -n "$il" ] && [ -z "$WE" ]; then
-        idscan
+        idscan end
         [ "$idn" = 1 ] &&
             say "WALK_IDENT a new unit id came up in the walk's log window"
     fi
@@ -2751,7 +2751,14 @@ since() {
 
 idscan() {
     [ -n "$il" ] || return 0
-    since "$il" | grep -aq "funeos: ident: .*a new unit id" && idn=1
+    if since "$il" | grep -aq "funeos: ident: .*a new unit id"; then
+        idn=1
+    elif [ "${1:-}" = end ]; then
+        [ ! -e "$W/rot.${il%% *}.${il##* }" ] ||
+            say "WALK_IDENT unknown: the log rotated more than once since its mark, a new unit id line may be in the lost part"
+    else
+        win_ok "$il" ident
+    fi
     il=$(logsize)
     return 0
 }

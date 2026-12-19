@@ -12,6 +12,8 @@ namespace fd {
 
 constexpr uint64_t kTreeReadCap = 256ull << 20;
 constexpr size_t kTreeDirBytes = 65536 * 32;
+constexpr uint64_t kMusicPassBytes = 16ull << 20;
+constexpr int64_t kMusicPassMs = 6000;
 
 struct FatTreeOpts {
     uint64_t read_cap = kTreeReadCap;
@@ -39,6 +41,7 @@ struct ExfatGeom {
 bool exfat_geom(const uint8_t* sector, uint64_t size, ExfatGeom* g, std::string* why);
 int exfat_roots_set(int fd, uint64_t size, std::string* why);
 bool fat_tree_fd(int fd, uint64_t size, const std::atomic<bool>* cancel, TreePass& out, const FatTreeOpts& o = {});
+bool fat_tree_music(int fd, uint64_t* left_bytes, int64_t* left_ms);
 bool fat_tree_image(const std::string& path, const std::atomic<bool>* cancel, TreePass& out, const FatTreeOpts& o = {});
 bool fat_tree_mounted(const std::string& root, const std::string& src, const std::string& opts,
                       const std::atomic<bool>* cancel, TreePass& out, const FatTreeOpts& o = {});

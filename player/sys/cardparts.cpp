@@ -45,7 +45,7 @@ std::vector<CardPart> card_parts(const std::string& block, const std::string& di
 }
 
 int card_layout(FatReader& r, const std::string& block, const std::string& disk, CardLayout* out, std::string* why,
-                int64_t prefer)
+                int64_t prefer, const std::function<bool(const std::string& node)>& music)
 {
     *out = CardLayout{};
     why->clear();
@@ -56,7 +56,7 @@ int card_layout(FatReader& r, const std::string& block, const std::string& disk,
     }
     if (!number(trim(read_small(block + "/" + disk + "/queue/logical_block_size")), &lbs))
         lbs = 512;
-    return card_layout(r, card_parts(block, disk), total, lbs, disk, out, why, prefer);
+    return card_layout(r, card_parts(block, disk), total, lbs, disk, out, why, prefer, music);
 }
 
 bool card_recovery_reads(FatReader& r, const std::string& block, const std::string& disk, const CardLayout& l)

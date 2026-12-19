@@ -1,7 +1,9 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <cstring>
 #include <string>
+#include <strings.h>
 #include <vector>
 
 namespace fd {
@@ -47,6 +49,37 @@ struct Tags {
     bool stik2 = false;
     std::string unplayable;
 };
+
+inline Format format_ext(const char* name, bool books)
+{
+    const char* dot = strrchr(name, '.');
+    if (!dot)
+        return Format::None;
+    dot++;
+    if (strcasecmp(dot, "flac") == 0)
+        return Format::Flac;
+    if (strcasecmp(dot, "mp3") == 0)
+        return Format::Mp3;
+    if (strcasecmp(dot, "m4a") == 0 || strcasecmp(dot, "mp4") == 0 || (strcasecmp(dot, "m4b") == 0 && books))
+        return Format::Mp4;
+    if (strcasecmp(dot, "wav") == 0)
+        return Format::Wav;
+    if (strcasecmp(dot, "aif") == 0 || strcasecmp(dot, "aiff") == 0 || strcasecmp(dot, "aifc") == 0)
+        return Format::Aiff;
+    if (strcasecmp(dot, "caf") == 0)
+        return Format::Caf;
+    if (strcasecmp(dot, "ape") == 0)
+        return Format::Ape;
+    if (strcasecmp(dot, "wv") == 0)
+        return Format::WavPack;
+    if (strcasecmp(dot, "dsf") == 0)
+        return Format::Dsf;
+    if (strcasecmp(dot, "dff") == 0)
+        return Format::Dff;
+    if (strcasecmp(dot, "ogg") == 0 || strcasecmp(dot, "oga") == 0 || strcasecmp(dot, "opus") == 0)
+        return Format::Ogg;
+    return Format::None;
+}
 
 Format format_of(const char* name);
 ArtKind art_kind_of(const uint8_t* head, size_t n);

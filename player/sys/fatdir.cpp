@@ -17,6 +17,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "../lib/tags.h"
 #include "exfatup.h"
 #include "fat.h"
 
@@ -1513,6 +1514,38 @@ bool fat_tree_fd(int fd, uint64_t size, const std::atomic<bool>* cancel, TreePas
     if (!ok)
         out.dirs.clear();
     return ok;
+}
+
+bool fat_tree_music(int fd, uint64_t* left_bytes, int64_t* left_ms)
+{
+    if (*left_ms <= 0 || !*left_bytes)
+        return true;
+    struct stat st;
+    uint64_t size = 0;
+    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode))
+        size = (uint64_t)st.st_size;
+    else if (ioctl(fd, BLKGETSIZE64, &size) != 0)
+        size = 0;
+    int64_t until = now_ms() + *left_ms;
+    std::atomic<bool> stop{false};
+    bool hit = false;
+    FatTreeOpts o;
+    o.read_cap = *left_bytes;
+    o.on_dir = [&] {
+        if (now_ms() >= until)
+            stop = true;
+    };
+    o.on_entry = [&](const std::string& path, bool dir, uint64_t, uint32_t) {
+        if (!dir && format_ext(path.c_str(), true) != Format::None) {
+            hit = true;
+            stop = true;
+        }
+    };
+    TreePass out;
+    bool ok = fat_tree_fd(fd, size, &stop, out, o);
+    *left_ms = std::max<int64_t>(0, until - now_ms());
+    *left_bytes -= std::min(out.read_bytes, *left_bytes);
+    return hit || !ok;
 }
 
 int exfat_roots_set(int fd, uint64_t size, std::string* why)

@@ -253,7 +253,19 @@ int read_layout(SysOps& ops, const std::string& disk, const std::string& block, 
         return e;
     }
     OpsReader r(ops, fd, 0);
-    e = card_layout(r, block, d, &j.lay, &j.text, prefer);
+    std::string dir = disk.substr(0, disk.rfind('/') + 1);
+    int64_t left = kMusicPassMs;
+    uint64_t bytes = kMusicPassBytes;
+    std::function<bool(const std::string&)> music;
+    if (board::kRecoveryCard)
+        music = [&](const std::string& n) {
+            int v = -1;
+            bool m = ops.open_ro(dir + n, &v) != 0 || fat_tree_music(v, &bytes, &left);
+            if (v >= 0)
+                ops.drop(v);
+            return m;
+        };
+    e = card_layout(r, block, d, &j.lay, &j.text, prefer, music);
     j.rec = !e && board::kRecoveryCard && card_recovery_reads(r, block, d, j.lay);
     ops.drop(fd);
     return e;

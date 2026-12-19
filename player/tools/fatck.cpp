@@ -21,6 +21,7 @@
 #include "../lib/util.h"
 #include "../sys/cardlayout.h"
 #include "../sys/fat.h"
+#include "../sys/fatdir.h"
 
 namespace {
 
@@ -462,8 +463,19 @@ int layout(const std::string& path, const std::string& pend, const std::string& 
     }
     fd::FatFdReader r(f);
     fd::CardLayout l;
-    std::string why;
-    int e = fd::card_layout(r, block, name, &l, &why, prefer);
+    std::string why, dir = path.substr(0, slash == std::string::npos ? 0 : slash + 1);
+    int64_t left = fd::kMusicPassMs;
+    uint64_t bytes = fd::kMusicPassBytes;
+    std::function<bool(const std::string&)> music;
+    if (fd::board::kRecoveryCard)
+        music = [&](const std::string& n) {
+            int v = open((dir + n).c_str(), O_RDONLY | O_CLOEXEC);
+            bool m = v < 0 || fd::fat_tree_music(v, &bytes, &left);
+            if (v >= 0)
+                close(v);
+            return m;
+        };
+    int e = fd::card_layout(r, block, name, &l, &why, prefer, music);
     bool rec = !e && fd::board::kRecoveryCard && fd::card_recovery_reads(r, block, name, l);
     close(f);
     if (e) {

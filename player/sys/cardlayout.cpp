@@ -66,7 +66,8 @@ int card_gpt_read(FatReader& r, uint64_t lba, uint64_t lbs, uint64_t last, std::
 }
 
 int card_layout(FatReader& r, const std::vector<CardPart>& parts, uint64_t total, uint64_t lbs, const std::string& disk,
-                CardLayout* out, std::string* why, int64_t prefer)
+                CardLayout* out, std::string* why, int64_t prefer,
+                const std::function<bool(const std::string& node)>& music)
 {
     *out = CardLayout{};
     why->clear();
@@ -144,20 +145,32 @@ int card_layout(FatReader& r, const std::vector<CardPart>& parts, uint64_t total
         *out = CardLayout{fs, node, p.n, p.start, p.sectors};
         return 0;
     }
-    for (size_t i = 0; i < parts.size(); i++) {
+    std::vector<CardLayout> vols;
+    for (size_t i = 0; i < parts.size() && (vols.empty() || music); i++) {
         const CardPart& p = parts[i];
         if (skip[i])
             continue;
         std::string node = disk + "p" + std::to_string(p.n), fs;
         if (int e = look(p, node, &fs)) {
-            *out = CardLayout{};
-            return e;
-        }
-        if (fs != "none" || out->node.empty())
-            *out = CardLayout{fs, node, p.n, p.start, p.sectors};
-        if (fs != "none")
+            if (vols.empty()) {
+                *out = CardLayout{};
+                return e;
+            }
+            why->clear();
             break;
+        }
+        if (fs != "none")
+            vols.push_back(CardLayout{fs, node, p.n, p.start, p.sectors});
+        else if (out->node.empty())
+            *out = CardLayout{fs, node, p.n, p.start, p.sectors};
     }
+    if (!vols.empty())
+        *out = vols.size() > 1 ? vols.back() : vols[0];
+    for (size_t i = 0; vols.size() > 1 && i < vols.size(); i++)
+        if (music(vols[i].node)) {
+            *out = vols[i];
+            break;
+        }
     return 0;
 }
 

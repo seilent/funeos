@@ -48952,6 +48952,7 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
             if (level <= 0 || !(hub ? hub->cell_glow(item / 4, item % 4, foc, level, g)
                                     : dp && dp->cell_glow(item / 4, item % 4, foc, level, g)))
                 continue;
+            v->press_drew(item / 4, item % 4);
             if (!std::exchange(holes, true)) {
                 if (hub)
                     hub->glow_holes(press_holes_);
@@ -49152,7 +49153,7 @@ void App::press_drew(PageId id, int64_t now)
     const PressSlots& ps = v->presses();
     for (int item : {ps.on.item, ps.back.item})
         if (item >= 0)
-            v->press_look(item / 4, item % 4, now);
+            v->press_record(item / 4, item % 4, now);
 }
 
 Painted App::press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a)
@@ -49280,7 +49281,7 @@ bool App::list_busy(PageId id, int64_t now)
         if constexpr (kListLit<std::decay_t<decltype(pg)>>)
             lit = pg.list_lit(now);
     });
-    return busy || lit || (ch && ch->moving(now)) || (v && (v->glow_live(now) || !v->presses().rest(now))) ||
+    return busy || lit || (ch && ch->moving(now)) || (v && (v->glow_live(now) || v->press_shown(now))) ||
            (id == PageId::Bt && bt_page_.phone_lit(now));
 }
 

@@ -128,10 +128,8 @@ ui/list.cpp|c.coverage(mask_.rot.data(), mask_.w, mask_.h, x_, y_, kWhite, a);|1
 ui/lock.cpp|px(tok::saverClockBaseline), kWhite, alpha256(role::saverClock.alpha));|1
 ui/lock.cpp|draw_centered(c, glyphs_.glyph("bluetooth", px(tok::lockBtGlyph)), ax + side / 2, ay + side / 2, kWhite,|1
 ui/lock.cpp|c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);|1
-ui/lock.cpp|ok = fonts_.draw(c, role::lockTitle.style(), title_.c_str(), x64, px(title), kWhite,|1
-ui/lock.cpp|ok = fonts_.draw(c, role::lockArtist.style(), artist_.c_str(), x64, px(artist), kWhite,|1
-ui/lock.cpp|ok = fonts_.draw(c, role::lockAlbum.style(), album_title_.c_str(), x64, px(album), kWhite,|1
-ui/lock.cpp|px(tok::lockLyricBaseline) + oy, kWhite, a);|1
+ui/lock.cpp|ok = draw_block(c, fonts_, st[i], *s[i], text_b_[i], x64, first[i], box_[i], c.clip(), false, kWhite,|1
+ui/lock.cpp|px(tok::lockLyricBaseline) - lift_ + oy, kWhite, a);|1
 ui/navbar.cpp|draw_centered(c, g.glyph("searchRing", gs), cx, cy, kWhite, a);|1
 ui/navbar.cpp|draw_centered(c, g.glyph("searchHandle", gs), cx, cy, kWhite, a);|1
 ui/navbar.cpp|draw_centered(c, g.glyph(name, gs), cx, cy, kWhite, a);|1

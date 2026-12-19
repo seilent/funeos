@@ -103,20 +103,72 @@ Rect LockPage::clock_band()
     return Rect{0, base - 2 * p, kPortraitW, base + p / 2}.intersect(kScreen);
 }
 
+void LockPage::lay_text() const
+{
+    Scope scope(Fit::Kept, "lock");
+    const TextStyle st[3] = {role::lockTitle.style(), role::lockArtist.style(), role::lockAlbum.style()};
+    const std::string* s[3] = {&title_, &artist_, &album_title_};
+    int room64 = to64(tok::canvasW - tok::edge) - to64(tok::lockTextX);
+    bool ready = fonts_.faces_ready();
+    if (lay_set_ && lay_ok_ && lay_gen_ == text_gen_ && room64_ == room64 && lay_ready_ == ready &&
+        lay_px_[0] == st[0].px && lay_px_[1] == st[1].px && lay_px_[2] == st[2].px)
+        return;
+    size_t name = (size_t)(tok::nameLines >> kFxBits);
+    int lift = 0;
+    bool ok = true;
+    for (int i = 0; i < 3; i++) {
+        wrap_block(fonts_, st[i], *s[i], room64, {1, name}, text_b_[i]);
+        box_[i] = fonts_.ascent(st[i].px) + fonts_.descent(st[i].px);
+        lines_[i] = std::max(1, (int)text_b_[i].lines.size());
+        lift += (lines_[i] - 1) * box_[i];
+        lay_px_[i] = st[i].px;
+        ok = ok && text_b_[i].complete;
+    }
+    if (lift != lift_)
+        lift_gen_++;
+    lift_ = lift;
+    lay_gen_ = text_gen_;
+    room64_ = room64;
+    lay_ready_ = ready;
+    lay_ok_ = ok;
+    lay_set_ = true;
+}
+
+void LockPage::firsts(int (&first)[3]) const
+{
+    lay_text();
+    Scope scope(Fit::Kept, "lock");
+    fx title = tok::lockArtY + tok::lockTitleDrop, artist = title + tok::lockArtistPitch,
+       album = artist + tok::lockAlbumPitch;
+    int up_album = (lines_[2] - 1) * box_[2], up_artist = up_album + (lines_[1] - 1) * box_[1];
+    first[0] = px(title) - up_artist - (lines_[0] - 1) * box_[0];
+    first[1] = px(artist) - up_artist;
+    first[2] = px(album) - up_album;
+}
+
+uint32_t LockPage::lyric_ver(int slot) const
+{
+    lay_text();
+    return line_ver_[slot] + lift_gen_;
+}
+
 Rect LockPage::band() const
 {
+    lay_text();
     Scope scope(Fit::Kept, "lock");
     int lp = lyric_role().style().px, tp = role::lockTitle.style().px, ap = role::lockAlbum.style().px;
     fx title = tok::lockArtY + tok::lockTitleDrop, album = title + tok::lockArtistPitch + tok::lockAlbumPitch;
-    int top = std::min({px(tok::lockLyricBaseline) - 2 * lp, px(tok::lockArtY), px(title) - tp});
+    int lift = std::max(lift_, drawn_lift_);
+    int top = std::min({px(tok::lockLyricBaseline) - lift - 2 * lp, px(tok::lockArtY), px(title) - lift - tp});
     int bottom = std::max(px(tok::lockArtY) + std_px(tok::lockArt), px(album) + ap);
     return Rect{0, top, kPortraitW, bottom}.intersect(kScreen);
 }
 
-Rect LockPage::lyric_rect()
+Rect LockPage::lyric_rect() const
 {
+    lay_text();
     Scope scope(Fit::Kept, "lock");
-    int base = px(tok::lockLyricBaseline), lp = lyric_role().style().px;
+    int base = px(tok::lockLyricBaseline) - lift_, lp = lyric_role().style().px;
     return Rect{0, base - 2 * lp, kPortraitW, base + lp}.intersect(kScreen);
 }
 
@@ -135,13 +187,14 @@ bool LockPage::lyric_paint(Canvas& c, int slot, int ox, int oy, int a)
     if (line.s.empty())
         return true;
     lay(line);
+    lay_text();
     const GlyphRun& run = line.run;
     int right64 = to64(tok::canvasW - tok::edge);
     int x1 = std::min(kPortraitW, px(tok::canvasW - tok::edge) + ((run.ink_right64 + 63) >> 6));
     Rect keep = c.clip();
     c.set_clip(Rect{px(tok::edge) + ox, oy, x1 + ox, kPortraitH + oy}.intersect(keep));
     bool ok = fonts_.draw(c, run, (line.right ? right64 - run.width64 : to64(tok::edge)) + 64 * ox,
-                          px(tok::lockLyricBaseline) + oy, kWhite, a);
+                          px(tok::lockLyricBaseline) - lift_ + oy, kWhite, a);
     c.set_clip(keep);
     return ok && line.laid;
 }
@@ -205,17 +258,16 @@ void LockPage::render(Canvas& c, int64_t now, Rect r, bool sheet)
         }
         c.set_clip(Rect{px(tok::lockTextX), 0, px(tok::canvasW - tok::edge), kPortraitH}.intersect(r));
         int x64 = to64(tok::lockTextX);
-        fx title = tok::lockArtY + tok::lockTitleDrop;
-        fx artist = title + tok::lockArtistPitch, album = artist + tok::lockAlbumPitch;
-        ok = fonts_.draw(c, role::lockTitle.style(), title_.c_str(), x64, px(title), kWhite,
-                         alpha256(role::lockTitle.alpha)) &&
-             ok;
-        ok = fonts_.draw(c, role::lockArtist.style(), artist_.c_str(), x64, px(artist), kWhite,
-                         alpha256(role::lockArtist.alpha)) &&
-             ok;
-        ok = fonts_.draw(c, role::lockAlbum.style(), album_title_.c_str(), x64, px(album), kWhite,
-                         alpha256(role::lockAlbum.alpha)) &&
-             ok;
+        int first[3];
+        firsts(first);
+        const TextStyle st[3] = {role::lockTitle.style(), role::lockArtist.style(), role::lockAlbum.style()};
+        const std::string* s[3] = {&title_, &artist_, &album_title_};
+        const int al[3] = {alpha256(role::lockTitle.alpha), alpha256(role::lockArtist.alpha),
+                           alpha256(role::lockAlbum.alpha)};
+        for (int i = 0; i < 3; i++)
+            ok = draw_block(c, fonts_, st[i], *s[i], text_b_[i], x64, first[i], box_[i], c.clip(), false, kWhite,
+                            al[i]) &&
+                 ok;
         if (!sheet) {
             c.set_clip(r);
             ok = lyric_paint(c, lyric_slot(now), 0, 0, lyric_a(now)) && ok;
@@ -227,6 +279,7 @@ void LockPage::render(Canvas& c, int64_t now, Rect r, bool sheet)
     bool content_in = inside(content), clock_in = inside(clock_band());
     if (content_in) {
         text_dirty_ = art_dirty_ = false;
+        drawn_lift_ = lift_;
         art_owed_ = owed;
     }
     if (clock_in)

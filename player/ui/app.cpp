@@ -15512,7 +15512,7 @@ bool App::LockSrc::extent(uint16_t id, PaintedExt& e) const
     int s = id - kLockLyric0;
     if (s < 0 || s > 1 || !app->lock_.lyric_on(s))
         return false;
-    e.r = LockPage::lyric_rect();
+    e.r = app->lock_.lyric_rect();
     e.version = app->lock_.lyric_ver(s);
     e.bind = PaintedBind::Whole;
     return true;
@@ -15590,7 +15590,7 @@ void App::lock_ops(int64_t now, int off, int a)
         if (Op* o = f.add(OpKind::Quad, kLockOpLyric)) {
             o->layer = (uint16_t)(kLockLyric0 + s);
             o->version = lock_.lyric_ver(s);
-            o->src = LockPage::lyric_rect();
+            o->src = lock_.lyric_rect();
             o->xf = Xform::at(0, -fx_int(off));
             o->a = lock_.lyric_a(now) * a / 256;
         }
@@ -15649,7 +15649,7 @@ void App::draw_lock(int64_t now, Presenter& p)
     }
     r = r.unite(lock_owe_);
     if (lock_lyric_due(now))
-        r = r.unite(LockPage::lyric_rect());
+        r = r.unite(lock_.lyric_rect());
     if (Rect s; lock_switch())
         r = r.unite(lock_log_.span(lock_named_[1], lock_ver_, s) ? s : kScreen);
     if (shifted) {

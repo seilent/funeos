@@ -172,7 +172,7 @@ private:
     int64_t over_at_ = 0, dots_at_ = -1, off_at_ = -1, band_next_ = 0, text_at_ = 0;
     bool band_ok_ = false, page_ok_ = false, page_base_ = false, layer_ok_ = false, glow_ok_ = false;
     bool content_dirty_ = false;
-    Rect ink_{};
+    Rect ink_{}, toast_drawn_{};
     std::vector<Pix> ground_row_;
     std::vector<int> ink_x0_, ink_x1_;
     int under_draws_ = 0, row_draws_ = 0;

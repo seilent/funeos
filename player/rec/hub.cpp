@@ -1445,6 +1445,7 @@ void HubPage::frame(int64_t now, Presenter& p)
         p.present(r);
     };
     fonts_.begin_frame(-1);
+    toast_.lay(fonts_);
     settle(now);
     if (flash_until_ >= 0 && now >= flash_until_) {
         flash_until_ = -1;
@@ -1510,13 +1511,14 @@ void HubPage::frame(int64_t now, Presenter& p)
         (content || strip || toast)) {
         Rect d{};
         for (Rect r : {content ? (form_ == Form::Page ? lay().sub : lay().content) : Rect{},
-                       strip ? lay().strip : Rect{}, toast ? toast_.rect() : Rect{}})
+                       strip ? lay().strip : Rect{}, toast ? toast_.rect() : Rect{}, toast ? toast_drawn_ : Rect{}})
             if (!r.empty())
                 d = d.empty() ? r : d.unite(r);
         c.set_clip(d);
         draw_page(c, now);
         c.set_clip(d);
         toast_.draw(c, fonts_, now);
+        toast_drawn_ = toast_.visible(now) ? toast_.rect() : Rect{};
         c.set_clip(lay().screen);
         show(d);
         glow_ok_ = !toast_.visible(now);
@@ -1570,6 +1572,7 @@ void HubPage::frame(int64_t now, Presenter& p)
     }
     c.set_clip(lay().screen);
     toast_.draw(c, fonts_, now);
+    toast_drawn_ = toast_.visible(now) ? toast_.rect() : Rect{};
     show(lay().screen);
     band_ok_ = form_ == Form::Progress && !toast_.visible(now);
     glow_ok_ = !toast_.visible(now);

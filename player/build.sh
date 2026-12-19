@@ -1385,7 +1385,8 @@ build_host() {
     if ((glpool && lsmode == 0)) && [[ $htarget == host ]]; then
         FUNEOS_FONTS="$out/fonts" FUNEOS_FALLBACK_DIR="$fall" "$host/funeos" --pool > "$host/pool.txt" ||
             { echo "build.sh: $host/funeos --pool: the gpu pool is over kGpuPoolKb or its buffer files over kGlBufKb," \
-                "a pan id is over its class or a font does not open, see $host/pool.txt and stderr" >&2; exit 1; }
+                "a pan id is over its class, the primary font's hhea is not Toast::height_max's" \
+                "or a font does not open, see $host/pool.txt and stderr" >&2; exit 1; }
         cmp -s "$host/pool.txt" "$here/board/pool-$board.txt" ||
             { echo "build.sh: player/board/pool-$board.txt is not what $host/funeos --pool prints," \
                 "copy $host/pool.txt there in the same commit" >&2; exit 1; }

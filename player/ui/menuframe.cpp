@@ -10,7 +10,7 @@ namespace fd {
 
 void MenuFrame::toast_step(int64_t now)
 {
-    toast_on_ = toast_.visible(now) && toast_.look(now, toast_look_);
+    toast_on_ = toast_.visible(now) && toast_.look(fonts_, now, toast_look_);
     if (!toast_on_)
         return;
     std::string text = toast_.line(0) + "\n" + toast_.line(1);

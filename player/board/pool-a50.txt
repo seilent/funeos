@@ -12,7 +12,7 @@ class 10 962x65 alloc 962x65 bufs 6 buffer 253952
 class 11 74x74 alloc 74x21 bufs 2 buffer 8192
 class 12 116x116 alloc 116x31 bufs 6 buffer 16384
 class 13 109x248 alloc 109x248 bufs 2 buffer 110592
-class 14 482x82 alloc 482x23 bufs 2 buffer 45056
+class 14 482x200 alloc 482x52 bufs 2 buffer 102400
 class 15 208x208 alloc 208x208 bufs 2 buffer 176128
 class 16 482x60 alloc 482x60 bufs 4 buffer 118784
 class 17 482x59 alloc 482x59 bufs 4 buffer 114688
@@ -21,7 +21,7 @@ class 19 1006x124 alloc 1006x124 bufs 2 buffer 499712
 class 20 3x802 alloc 3x802 bufs 2 buffer 12288
 class 21 3x802 alloc 3x802 bufs 2 buffer 12288
 class 22 482x17 alloc 482x17 bufs 2 buffer 36864
-class 23 482x82 alloc 482x23 bufs 2 buffer 45056
+class 23 482x200 alloc 482x52 bufs 2 buffer 102400
 class 24 482x802 alloc 482x802 bufs 0 buffer 1548288
 class 25 208x291 alloc 208x291 bufs 1 buffer 245760
 class 26 576x635 alloc 576x635 bufs 1 buffer 1466368
@@ -40,5 +40,5 @@ targets 3 480x800 buffer 1536000
 screen layers 2 480x800 buffer 1536000
 readback buffers 2 480x800 buffer 1536000
 cpu written buffers count 2 copies, the file and its texture
-buffer files 79000 KiB, two sets 158000 KiB, tmpfs 193540 KiB
-pool 163276 KiB bound 192516 KiB
+buffer files 79224 KiB, two sets 158448 KiB, tmpfs 193540 KiB
+pool 163724 KiB bound 192516 KiB

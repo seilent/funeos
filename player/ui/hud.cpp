@@ -84,16 +84,6 @@ const Role& hud_artist() { return role::volArtist; }
 
 const Role& hud_title() { return role::volTitle; }
 
-bool text(Canvas& c, Fonts& f, const Role& r, const std::string& s, int x64, int base, int a, Rect clip,
-          const Zoom& z = {})
-{
-    Rect keep = c.clip();
-    c.set_clip(z.rect(clip).intersect(keep));
-    bool ok = c.clip().empty() || f.draw(c, r.style(), s.c_str(), x64, base, kWhite, a, z);
-    c.set_clip(keep);
-    return ok;
-}
-
 Rect ascent_box(Fonts& f, const TextStyle& ns, const std::string& num, int x64, int base)
 {
     int w = (f.width64(ns, num.c_str()) + 63) >> 6, x0 = x64 >> 6;
@@ -2071,12 +2061,32 @@ void AdjustHud::ops(Frame& fr, int64_t now, uint16_t first) const
     }
 }
 
+namespace {
+
+const Role& toast_role(bool typed, int i) { return i ? toast_title() : typed ? toast_line() : toast_artist(); }
+
+int face_box(int px)
+{
+    return (kFaceAscent * px + kFaceUpem - 1) / kFaceUpem + (kFaceDescent * px + kFaceUpem - 1) / kFaceUpem;
+}
+
+}
+
+Toast::Toast()
+{
+    size_t n = (size_t)(tok::textLines >> kFxBits);
+    for (TextBlock& b : b_)
+        block_room(b, n);
+    glow_text_room(glow_t_, 2 * n);
+}
+
 void Toast::show(int64_t now, const std::string& artist, const std::string& title, bool track, bool typed)
 {
     Scope scope(Fit::Page, "toast");
     shows_++;
     Phase p = phase(now);
     typed_ = typed;
+    laid_ = false;
     if (p == In || p == Hold) {
         artist_ = artist;
         title_ = title;
@@ -2144,11 +2154,34 @@ int Toast::surface_px() const { return nav_ ? NavBar::band().y0 : kPortraitH; }
 int Toast::strip_y(fx e) const
 {
     if (bottom())
-        return surface_px() - px(height()) + fx_round(to_px(fx_mul(sz().toastTravel, kOne - e)));
+        return surface_px() - height_px() + fx_round(to_px(fx_mul(sz().toastTravel, kOne - e)));
     return fx_round(to_px(fx_mul(-sz().toastTravel, kOne - e)));
 }
 
-fx Toast::height() const { return typed_ ? sz().toastLineHeight : sz().toastHeight; }
+fx Toast::height() const
+{
+    return (typed_ ? sz().toastLineHeight : sz().toastHeight) + fx_div(fx_int(more_), ppu());
+}
+
+int Toast::height_px() const { return px(typed_ ? sz().toastLineHeight : sz().toastHeight) + more_; }
+
+int Toast::lines_of(int i) const { return std::max(1, (int)b_[i].lines.size()); }
+
+int Toast::first_base(int i) const
+{
+    if (typed_)
+        return px(sz().toastLineBaseline);
+    return i ? px(sz().toastTitleBaseline) + (lines_of(0) - 1) * box_[0] : px(sz().toastArtistBaseline);
+}
+
+int Toast::x64_of() const { return typed_ ? to64(sz().toastLineX) : to64(tok::edge); }
+
+int Toast::room64_of(int i) const
+{
+    if (typed_ && i == 0)
+        return to64(canvas_w() - sz().toastLineEnd) - to64(sz().toastLineX);
+    return to64(canvas_w() - tok::edge) - to64(tok::edge);
+}
 
 Toast::Phase Toast::phase(int64_t now) const
 {
@@ -2195,13 +2228,6 @@ fx Toast::fade(int64_t now) const
     return kOne - curve(Curve::EaseOut, progress(t, ms(tok::motion_toastOut)));
 }
 
-int Toast::strip_top(int64_t now) const
-{
-    Scope scope(Fit::Page, "toast");
-    fx e = pos(now);
-    return e > 0 ? strip_y(e) : -1;
-}
-
 bool Toast::moving(int64_t now) const
 {
     Scope scope(Fit::Page, "toast");
@@ -2242,9 +2268,9 @@ Rect Toast::rect() const
     Scope scope(Fit::Page, "toast");
     if (bottom()) {
         int b = surface_px();
-        return {0, b - px(height()), kPortraitW, b};
+        return {0, b - height_px(), kPortraitW, b};
     }
-    return {0, 0, kPortraitW, px(height())};
+    return {0, 0, kPortraitW, height_px()};
 }
 
 bool Toast::covers(int64_t now) const
@@ -2253,18 +2279,63 @@ bool Toast::covers(int64_t now) const
     return pos(now) >= kOne && fade(now) >= kOne;
 }
 
-bool Toast::look(int64_t now, Look& l)
+void Toast::lay(Fonts& f)
+{
+    Scope scope(Fit::Page, "toast");
+    bool ready = f.faces_ready();
+    int n = typed_ ? 1 : 2, sizes[2] = {0, 0}, rooms[2] = {0, 0};
+    for (int i = 0; i < n; i++) {
+        sizes[i] = toast_role(typed_, i).style().px;
+        rooms[i] = room64_of(i);
+    }
+    if (laid_ && laid_ok_ && laid_ready_ == ready && laid_typed_ == typed_ && laid_px_[0] == sizes[0] &&
+        laid_px_[1] == sizes[1] && laid_room_[0] == rooms[0] && laid_room_[1] == rooms[1])
+        return;
+    size_t most = (size_t)(tok::textLines >> kFxBits);
+    bool ok = true;
+    more_ = 0;
+    for (int i = 0; i < 2; i++) {
+        if (i >= n) {
+            b_[i].lines.clear();
+            b_[i].width64.clear();
+            b_[i].runs.clear();
+            box_[i] = 0;
+            continue;
+        }
+        wrap_block(f, toast_role(typed_, i).style(), i ? title_ : artist_, rooms[i], {1, most}, b_[i]);
+        box_[i] = f.ascent(sizes[i]) + f.descent(sizes[i]);
+        more_ += (lines_of(i) - 1) * box_[i];
+        ok = ok && b_[i].complete;
+    }
+    for (int i = 0; i < 2; i++) {
+        laid_px_[i] = sizes[i];
+        laid_room_[i] = rooms[i];
+    }
+    laid_ = true;
+    laid_ok_ = ok;
+    laid_ready_ = ready;
+    laid_typed_ = typed_;
+    int h = height_px();
+    if (laid_h_ >= 0 && h != laid_h_)
+        changed_ = true;
+    laid_h_ = h;
+}
+
+bool Toast::look(Fonts& f, int64_t now, Look& l)
 {
     Scope scope(Fit::Page, "toast");
     set_place(place_, now);
     changed_ = false;
+    lay(f);
     fx e = pos(now), a = fade(now);
     drawn_e_ = e;
     drawn_f_ = a;
-    if (e <= 0 || a <= 0)
+    if (a <= 0 || (e <= 0 && phase(now) != Out))
         return false;
     l.y = strip_y(e);
-    l.h = px(height());
+    l.h = height_px();
+    if (e <= 0 && (bottom() ? l.y >= surface_px() : l.y + l.h <= 0))
+        return false;
     l.strip = Rect{0, l.y, kPortraitW, l.y + l.h};
     if (bottom())
         l.strip.y1 = std::min(l.strip.y1, surface_px());
@@ -2288,47 +2359,66 @@ bool Toast::glow_at(Canvas& c, Fonts& f, int y, Rect clip, fx a, fx lit)
 {
     Scope scope(Fit::Page, "toast");
     PressGlow* g = glow_.follow(0, fx_mul(lit, a), lit > 0);
-    if (typed_)
-        return !g || g->draw(c, f, {{toast_line().style(), artist_, to64(sz().toastLineX),
-                                     y + px(sz().toastLineBaseline)}},
-                             1, clip, {}, 0);
-    int ab = y + px(sz().toastArtistBaseline), tb = y + px(sz().toastTitleBaseline);
-    return !g || g->draw(c, f,
-                         {{toast_artist().style(), artist_, to64(tok::edge), ab},
-                          {toast_title().style(), title_, to64(tok::edge), tb}},
-                         2, clip, {}, 0);
+    if (!g)
+        return true;
+    int n = typed_ ? 1 : 2, x64 = x64_of();
+    size_t k = 0;
+    glow_text_room(glow_t_, b_[0].lines.size() + b_[1].lines.size());
+    for (int i = 0; i < n; i++) {
+        const std::string& s = i ? title_ : artist_;
+        for (size_t j = 0; j < b_[i].lines.size(); j++) {
+            const std::pair<size_t, size_t>& r = b_[i].lines[j];
+            GlowText& t = glow_t_[k++];
+            t.st = toast_role(typed_, i).style();
+            t.s.assign(s, r.first, r.second - r.first);
+            t.x64 = x64;
+            t.base = y + first_base(i) + (int)j * box_[i];
+        }
+    }
+    return g->draw(c, f, glow_t_, k, clip, {}, 0);
 }
 
 bool Toast::lines_at(Canvas& c, Fonts& f, int y, Rect clip, fx a)
 {
     Scope scope(Fit::Page, "toast");
-    if (typed_)
-        return text(c, f, toast_line(), artist_, to64(sz().toastLineX), y + px(sz().toastLineBaseline),
-                    mul_a(a, toast_line().alpha), clip);
-    int ab = y + px(sz().toastArtistBaseline), tb = y + px(sz().toastTitleBaseline);
-    bool ok = text(c, f, toast_artist(), artist_, to64(tok::edge), ab, mul_a(a, toast_artist().alpha), clip);
-    return text(c, f, toast_title(), title_, to64(tok::edge), tb, mul_a(a, toast_title().alpha), clip) && ok;
+    if (clip.intersect(c.clip()).empty())
+        return true;
+    int n = typed_ ? 1 : 2, x64 = x64_of();
+    bool ok = true;
+    for (int i = 0; i < n; i++) {
+        const Role& r = toast_role(typed_, i);
+        bool drawn = draw_block(c, f, r.style(), i ? title_ : artist_, b_[i], x64, y + first_base(i), box_[i], clip,
+                                false, kWhite, mul_a(a, r.alpha));
+        ok = drawn && ok;
+    }
+    return ok;
 }
 
 int Toast::height_max()
 {
     Scope scope(Fit::Std, "toast max");
-    fx h = std::max(tok::toastHeight, tok::toastLineHeight);
-    return px(h);
+    int more = (tok::textLines >> kFxBits) - 1;
+    return std::max(px(tok::toastHeight) +
+                        more * (face_box(toast_artist().style().px) + face_box(toast_title().style().px)),
+                    px(tok::toastLineHeight) + more * face_box(toast_line().style().px));
 }
 
-bool Toast::line_fits(Fonts& f, const std::string& s)
+std::string Toast::face_misfit(Fonts& f)
 {
-    Scope scope(Fit::Page, "toast");
-    int room64 = to64(canvas_w() - sz().toastLineEnd) - to64(sz().toastLineX);
-    return f.width64(toast_line().style(), s.c_str()) <= room64;
+    int a = 0, d = 0, u = 0;
+    if (f.vmetrics(a, d, u) && a == kFaceAscent && d == kFaceDescent && u == kFaceUpem)
+        return {};
+    char b[160];
+    snprintf(b, sizeof b, "toast: the primary face's hhea ascent %d, descent %d of %d units are not %d, %d of %d", a,
+             d, u, kFaceAscent, kFaceDescent, kFaceUpem);
+    return b;
 }
 
 void Toast::draw(Canvas& c, Fonts& f, int64_t now)
 {
     Scope scope(Fit::Page, "toast");
     Look l;
-    if (!look(now, l))
+    if (!look(f, now, l))
         return;
     Rect keep = c.clip();
     c.blend(l.strip, tok::color_black, l.scrim);

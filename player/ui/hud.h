@@ -17,6 +17,7 @@
 namespace fd {
 
 constexpr int kHudInkTopMille = 1322, kHudInkBottomMille = 549;
+constexpr int kFaceAscent = 2027, kFaceDescent = 431, kFaceUpem = 2048;
 
 Surface cov_view(int w, int h);
 
@@ -424,13 +425,13 @@ public:
         int y = 0, h = 0, scrim = 0;
         fx a = 0, lit = 0;
     };
+    Toast();
     void show(int64_t now, const std::string& artist, const std::string& title, bool track = false, bool typed = false);
     bool placed() const { return placed_; }
     bool bottom() const { return placed_ && place_ == Bottom; }
     void set_place(Place p, int64_t now);
     void to_top(int64_t now);
     void set_nav(bool on) { nav_ = on; }
-    int strip_top(int64_t now) const;
     void follow(fx text, fx strip)
     {
         follow_text_ = text;
@@ -488,15 +489,16 @@ public:
     Rect rect() const;
     bool covers(int64_t now) const;
     void draw(Canvas& c, Fonts& f, int64_t now);
-    bool look(int64_t now, Look& l);
+    void lay(Fonts& f);
+    bool look(Fonts& f, int64_t now, Look& l);
     const std::string& line(int i) const { return i ? title_ : artist_; }
     bool text_at(Canvas& c, Fonts& f, int y, Rect clip, fx a, fx lit);
     bool glow_at(Canvas& c, Fonts& f, int y, Rect clip, fx a, fx lit);
     bool lines_at(Canvas& c, Fonts& f, int y, Rect clip, fx a);
     static int height_max();
+    static std::string face_misfit(Fonts& f);
     static void warm(const std::string& artist, const std::string& title, std::vector<WarmText>& out,
                      bool typed = false);
-    static bool line_fits(Fonts& f, const std::string& s);
     static int out_ms();
 
 private:
@@ -509,6 +511,11 @@ private:
     int surface_px() const;
     int strip_y(fx e) const;
     fx height() const;
+    int height_px() const;
+    int lines_of(int i) const;
+    int first_base(int i) const;
+    int x64_of() const;
+    int room64_of(int i) const;
 
     Phase phase_ = Hidden;
     fx drawn_e_ = -1, drawn_f_ = -1;
@@ -523,6 +530,10 @@ private:
     uint32_t shows_ = 0;
     Press press_;
     PressGlow glow_;
+    TextBlock b_[2];
+    std::vector<GlowText> glow_t_;
+    int box_[2] = {0, 0}, laid_px_[2] = {0, 0}, laid_room_[2] = {0, 0}, more_ = 0, laid_h_ = -1;
+    bool laid_ = false, laid_ok_ = false, laid_ready_ = false, laid_typed_ = false;
 };
 
 class NavStrip {

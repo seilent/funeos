@@ -99,7 +99,7 @@ ui/hub.cpp|draw_text(c, cs, cell.sub, x * 64, lift_ys_[1], alpha256(caption_role
 ui/hub.cpp|kWhite);|2
 ui/hub.cpp|{}, kWhite);|1
 ui/hub.cpp|alpha256(role::quickplayHint.alpha), area, {}, kWhite);|1
-ui/hud.cpp|bool ok = c.clip().empty() || f.draw(c, r.style(), s.c_str(), x64, base, kWhite, a, z);|1
+ui/hud.cpp|false, kWhite, mul_a(a, r.alpha));|1
 ui/hud.cpp|ok = f.draw(c, st, line.c_str(), x64, base + (int)k * line_gap(f, st.px), kWhite, 256) && ok;|1
 ui/hud.cpp|build_part(i, r, [&](Canvas& c) { draw_centered(c, cv, cx - r.x0, cy - r.y0, kWhite, 256); });|1
 ui/hud.cpp|build_part(i, r, [&](Canvas& c) { owed = !f.draw(c, st, s.c_str(), x64 - r.x0 * 64, base - r.y0, kWhite, 256); });|1

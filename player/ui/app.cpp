@@ -4200,7 +4200,8 @@ std::string App::gpu_misfit(Fonts& fonts)
         return std::string(b);
     };
     auto half = [](Rect r) { return Rect{r.x0 >> 1, r.y0 >> 1, (r.x1 + 1) >> 1, (r.y1 + 1) >> 1}; };
-    std::string bad = over("menu level 0", kScreen, 0, kClsScreen);
+    std::string bad = Toast::face_misfit(fonts);
+    bad = bad.empty() ? over("menu level 0", kScreen, 0, kClsScreen) : bad;
     bad = bad.empty() ? over("menu level 1", half(kScreen), 1, kClsHalf) : bad;
     bad = bad.empty() ? over("pan ring", home_ring_rect(0, false), 0, kClsPanRing) : bad;
     for (int par = 0; par < 2 && bad.empty(); par++) {
@@ -13722,7 +13723,7 @@ void App::toast_step(int64_t t)
     if (toast_seq_ == frame_seq_)
         return;
     toast_seq_ = frame_seq_;
-    toast_on_ = toast_.visible(t) && toast_.look(t, toast_look_);
+    toast_on_ = toast_.visible(t) && toast_.look(fonts_, t, toast_look_);
     if (!toast_on_)
         return;
     std::string text = toast_.line(0) + "\n" + toast_.line(1);
@@ -17026,28 +17027,12 @@ std::string App::web_fit(const std::string& title, const std::string& value, std
     return cut(settings_wide_line(fonts_, role, lines), value, tail, false);
 }
 
-void App::web_toast(int64_t now)
-{
-    Scope scope(Fit::Page, "web toast");
-    TextStyle s = sz().toastTitle.style();
-    int room64 = to64(canvas_w() - tok::edge) - to64(tok::edge);
-    auto fits = [&](const std::string& v) { return fonts_.width64(s, v.c_str()) <= room64; };
-    toast_.show(now, "web ui", web_cut(web_address(), "", fits));
-}
+void App::web_toast(int64_t now) { toast_.show(now, "web ui", web_address()); }
 
 void App::web_changing(const std::string& label, int64_t now)
 {
-    if (off_)
-        return;
-    if (label.empty()) {
-        toast_.show(now, "web ui", "changing files");
-        return;
-    }
-    Scope scope(Fit::Page, "web changing");
-    TextStyle s = sz().toastTitle.style();
-    int room64 = to64(canvas_w() - tok::edge) - to64(tok::edge);
-    auto fits = [&](const std::string& v) { return fonts_.width64(s, v.c_str()) <= room64; };
-    toast_.show(now, "web ui", web_cut(label, " is changing files", fits));
+    if (!off_)
+        toast_.show(now, "web ui", label.empty() ? "changing files" : label + " is changing files");
 }
 
 void App::web_data_low(int64_t now)
@@ -27991,10 +27976,7 @@ void App::fail_hold(const FailWords& w, int64_t now)
 
 void App::fail_show(const FailWords& w, int64_t now)
 {
-    std::string s = fail_text(w.n, w.title);
-    if (w.n == 1 && !w.title.empty() && !sentence_end(w.title) && !Toast::line_fits(fonts_, s))
-        s.pop_back();
-    toast_.show(now, s, "", false, true);
+    toast_.show(now, fail_text(w.n, w.title), "", false, true);
     fail_.shown = w;
     fail_.shows = toast_.shows();
     fail_.end = toast_hold_end();
@@ -47261,6 +47243,7 @@ void App::frame_at(int64_t now, Presenter& p)
     FrameMark mark(fonts_, tiles_, p, framing_);
     System sys(*this);
     now_ = now;
+    toast_.lay(fonts_);
     if (layer0_out_ && layer0_gen_ != layer0_out_gen_)
         layer0_back("a page render");
     frame_seq_++;
@@ -47495,6 +47478,7 @@ void App::frame_at(int64_t now, Presenter& p)
     }
     bt_scope_edge(now);
     usb_dac_edge(now);
+    toast_.lay(fonts_);
     bool page = phase_ == Phase::Home || phase_ == Phase::Page || phase_ == Phase::Np;
     toast_owed_ = {};
     if (page && (toast_.moving(now) || toast_drawn_ != toast_.visible(now))) {

@@ -498,11 +498,12 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                          {{stem == "install" ? "installing v0.6.0" : "installing fune v0.5.1", ""}});
     } else if (head == "toast") {
         VerbDone d;
-        bool logs = tail == "fulllogs" || tail == "fulllogsfull", pl = tail == "player";
+        bool logs = tail == "fulllogs" || tail == "fulllogsfull", pl = tail == "player", kk = tail == "keepk";
         bool bi = tail == "builtin" || tail == "builtinfail";
-        d.rc = tail == "fail" || tail == "flash" || tail == "fulllogsfull" || pl || tail == "builtinfail" ? 1 : 0;
+        d.rc = tail == "fail" || tail == "flash" || kk || tail == "fulllogsfull" || pl || tail == "builtinfail" ? 1 : 0;
         d.out = tail == "fail"           ? "datafw: data dir busy\n"
                 : tail == "flash"        ? "cardfw: v0.6.0 not installed: card full, needs 60 MB\n"
+                : kk                     ? "cardfw: v0.5.3.1-12-g1a2b3c4 not kept: card full, needs 60 MB\n"
                 : pl                     ? "space\n"
                 : tail == "builtin"      ? "removed\n"
                 : tail == "builtinfail"  ? "busy\n"
@@ -510,8 +511,14 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                 : tail == "fulllogsfull" ? "datafw: card free 900 KB, the logs need 24576 KB\n"
                                          : "datafw: backup v1-20261114-101500.tar, md5 0f3c9a71, 18 files\n";
         std::string l, sub;
-        rescue_toast(tail == "flash" ? "flash" : pl ? "plinstall" : bi ? "builtin" : logs ? "fulllogs" : "backup",
+        rescue_toast(tail == "flash" ? "flash"
+                     : kk            ? "keepk"
+                     : pl            ? "plinstall"
+                     : bi            ? "builtin"
+                     : logs          ? "fulllogs"
+                                     : "backup",
                      tail == "flash" ? "v0.6.0"
+                     : kk            ? "v0.5.3.1-12-g1a2b3c4"
                      : pl            ? "fune v0.5.1"
                      : bi            ? "built in player"
                      : logs          ? "copy full logs"

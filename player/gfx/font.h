@@ -249,6 +249,7 @@ public:
     void set_gate(std::function<void(uint64_t key)> g) { gate_ = std::move(g); }
     int ascent(int px) const;
     int descent(int px) const;
+    bool vmetrics(int& ascent, int& descent, int& upem) const;
     int ink_ascent(int px) const;
     int ink_descent(int px) const;
 

@@ -2916,6 +2916,18 @@ int Fonts::descent(int px) const
     return (int)(((int64_t)-d * px + f.upem_raw - 1) / f.upem_raw);
 }
 
+bool Fonts::vmetrics(int& ascent, int& descent, int& upem) const
+{
+    const Face& f = prim_[1];
+    if (f.state.load(std::memory_order_acquire) != 1)
+        return false;
+    int g;
+    stbtt_GetFontVMetrics(f.info, &ascent, &descent, &g);
+    descent = -descent;
+    upem = f.upem_raw;
+    return true;
+}
+
 int Fonts::ink_ascent(int px) const
 {
     int m = ascent(px);

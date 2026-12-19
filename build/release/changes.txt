@@ -17,3 +17,4 @@ v0.6.0.3 Memory card fix for the NW-A40 series
 v0.6.0.3 Crash fix for some Settings lists
 v0.6.0.4 Wi-Fi on the NW-A40 and NW-A50 series
 v0.6.0.4 NW-A40 and A50 web UI, player updates
+v0.6.0.4 exFAT cards on the NW-A30, A40 and A50

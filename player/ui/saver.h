@@ -81,7 +81,7 @@ public:
         int lane = -1;
     };
     struct Break {
-        int copy = 0, keep = 0, add = 0;
+        int copy = 0, add = 0;
     };
     struct CopySeg {
         int copy = -1;
@@ -585,7 +585,7 @@ public:
     }
     int64_t copy_off(int i, int c) const { return has(i) ? lane_copy_off(ar_.lanes[(size_t)i], c) : 0; }
     bool lane_spans(int y, int k, Spans& out) const;
-    bool try_break(int i, int copy, int keep, int add);
+    bool try_break(int i, int copy, int add);
     void undo_break(int i);
     bool hold_capped(int i) const { return has(i) && ar_.lanes[(size_t)i].capped; }
     bool lane_unfit(int i) const { return has(i) && ar_.lanes[(size_t)i].unfit; }
@@ -860,12 +860,13 @@ private:
         int64_t across = 0, ox = 0, oy = 0;
         bool half = false, two = false;
         int ahead_cut = 0, grow = 0;
-        bool capped = false, unfit = false, probed = false, probe_hit = false, cross_cap = false, cap_told = false;
+        bool capped = false, unfit = false, probed = false, probe_hit = false, cross_cap = false, cap_told = false,
+             behind_told = false;
         Span span[2];
         Blocker block;
         Verse w[2];
         bool pieced = false;
-        int brk_copy = 0, brk_keep = 0, brk_by = -1;
+        int brk_copy = 0, brk_by = -1;
         int64_t brk_edge = 0, brk_start = 0;
         bool nofit = false;
         int nofit_by = -1;
@@ -1018,7 +1019,7 @@ private:
     const Bare& bare_of(const Lane& l, size_t k) const;
     Rect bare_box(const Lane& l, const std::vector<G>& v, size_t k) const;
     Rect small_box(const Lane& l, size_t k, bool bare, double small) const;
-    bool out_wait(int y, bool& capped);
+    bool out_wait(int y, bool& capped, bool say);
     int64_t whoosh_hold(int y, const std::vector<Need>& v, int64_t cap, bool& capped);
     bool tile_gap(int y, int k, int64_t from, bool& capped);
     bool self_gap(int y, const std::vector<Need>& v, bool& capped);
@@ -1052,9 +1053,8 @@ private:
     bool copy_occupy(const Lane& l, int c, double r0, double r1, double v0, double v1, double gap,
                      std::vector<std::pair<double, double>>& runs, std::vector<Seg>& out) const;
     int64_t lane_copy_off(const Lane& l, int c) const;
-    void lane_copy_glyphs(const Lane& l, int c, const std::vector<G>& v, size_t& g0, size_t& g1) const;
     void lane_copy_range(const Lane& l, int64_t t, int& c0, int& c1) const;
-    int64_t break_edge(const Lane& l, int copy, int keep) const;
+    int64_t break_edge(const Lane& l, int copy) const;
     int64_t brk_add(const Lane& l) const;
     void carry_break(Lane& l, int copy, int64_t edge, int64_t start);
     void glyph_span(const Lane& l, int k, int& x0, int& x1) const;

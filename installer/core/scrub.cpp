@@ -148,6 +148,15 @@ bool mail_char(char c, bool local)
     return jwt_char(c) || (unsigned char)c >= 0x80 || c == '<' || c == '>' || (local && (c == '.' || c == '+'));
 }
 
+std::string key_body(const std::string& k)
+{
+    std::string c = key_cid(k);
+    if (!c.empty())
+        return c;
+    std::string m = kM500Prefix;
+    return k.rfind(m, 0) == 0 && unit_key_ok(k) ? k.substr(m.size()) : k;
+}
+
 }
 
 std::string scrub_clean(const std::string& s) { return clean_text(s, kFffd, "\t"); }
@@ -171,11 +180,11 @@ std::string log_tag(const std::string& key, const std::vector<std::string>& unit
         return k;
     if (k.size() < 5)
         return kNoUnitTag;
-    std::string me = key_cid(k).empty() ? k : key_cid(k);
+    std::string me = key_body(k);
     size_t n = 4;
     for (const std::string& u : units) {
         std::string o = lower(u);
-        if (o == k || !unit_key_ok(o) || key_cid(o) == me)
+        if (o == k || !unit_key_ok(o) || key_body(o) == me)
             continue;
         while (n < k.size() && o.size() >= n && o.compare(o.size() - n, n, k, k.size() - n, n) == 0)
             n++;
@@ -836,7 +845,8 @@ Scrub scrub_make(const ScrubSeed& in)
             had = had || h.first == k;
         if (had)
             continue;
-        s.serials.push_back({k, ok && k.size() >= 5 ? log_tag(k, units) : "<serial>"});
+        std::string tag = ok && k.size() >= 5 ? log_tag(k, units) : "<serial>";
+        s.serials.push_back({k, tag == "player-" + k ? "<serial>" : tag});
         if (ok && !key_cid(k).empty())
             keys.push_back(key_cid(k));
     }

@@ -16216,7 +16216,11 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         ey = hw ? st.px : em,
         ex = lay->form != MvForm::Row && lay->form != MvForm::BigRow ? ey : hw ? mv_px(tries[chose].z, kOne) : em0;
     int stride = lay->stack ? lay->parts : 1;
-    const MvPart& part = lay->part[lay->stack ? l.part % stride : std::min<int>(l.part, lay->parts - 1)];
+    MvPart part = lay->part[lay->stack ? l.part % stride : std::min<int>(l.part, lay->parts - 1)];
+    if (kind == MvKind::Big && part.place == MvPlace::Edge && !part.ax && part.anchor % 3 == kMvLeft && rtl(body)) {
+        part.ax = kOne;
+        part.anchor = mv_anchor(kMvRight, part.anchor / 3);
+    }
     std::vector<std::pair<int, int>> foot[2];
     bool sized = (bbx.kind == MvBoxKind::Bar && bbx.min_w) || bbx.kind == MvBoxKind::Disc ||
                  (bbx.kind == MvBoxKind::Pill && bbx.min_w);

@@ -13164,13 +13164,13 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
         out.push_back({b0 + (uint32_t)(k.data() - t.data()), fonts_.run(st, k, d)});
         return holds_run(out.back().run, out.back().b);
     };
-    bool bidi = d == Dir::Rtl || mv_bidi(s), worded = words && !split && !bidi && mv_latin(s);
+    bool bidi = d == Dir::Rtl || mv_bidi(s), spaced = bidi || mv_latin(s), worded = words && !split && !bidi && spaced;
     if (s.size() <= kBidiParaMax) {
         GlyphRun all = fonts_.run(st, s, d);
         bool whole = holds_run(all, 0), edged = true;
         uint32_t comma = 0;
         uint32_t cut = whole && !split ? 0 : mv_cut(s, words, split, from, worded ? &comma : nullptr, &edged, bidi);
-        if (whole && (!cut || (bidi && !edged))) {
+        if (whole && (!cut || (spaced && !edged))) {
             out.push_back({0, std::move(all)});
             return true;
         }
@@ -13185,7 +13185,7 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
         bool fit = row(0, cut);
         fit = row(cut, (uint32_t)s.size()) && fit;
         if (fit)
-            return edged || !(worded || bidi);
+            return edged || !(worded || bidi || (split && spaced));
         out.clear();
     }
     bool fit = true;

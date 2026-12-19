@@ -49629,6 +49629,7 @@ void App::rest_drew(Rect r)
     if (stack_.empty() || !rest_admits(top()) || r.intersect(kScreen).empty())
         return;
     rest_bump(r);
+    list_lead(&r, 1);
     rest_prev_ = 0;
     rest_shown_ = rest_ver_;
     press_ring_was_ = press_ring_was_.unite(ring_owed(top(), now_));

@@ -480,8 +480,8 @@ linux_build() {
     needed=$(readelf -d "$bin" 2> /dev/null | grep -c NEEDED || true)
     echo "installer: linux $bin $size bytes, $needed NEEDED, $(file -b "$bin")"
     ((needed == 0)) || { echo "installer: $bin has NEEDED entries" >&2; return 1; }
-    ((size < 4216 * 1024)) || {
-        echo "installer: $bin is $size bytes, want under 4216 KiB (4295608 bytes when the cap was set," \
+    ((size < 4296 * 1024)) || {
+        echo "installer: $bin is $size bytes, want under 4296 KiB (4377528 bytes with the dx160 recovery writer," \
             "21576 of margin)" >&2
         return 1
     }

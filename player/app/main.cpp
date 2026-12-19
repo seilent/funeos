@@ -4690,6 +4690,12 @@ std::string fonts_dir();
                     pr.color_scheme = w == "teal" ? style::ColorScheme::Teal : style::ColorScheme::Red;
                 if (w == "rx" || w == "rxstay" || w == "signin")
                     pr.streaming = true;
+                if (w == "listsoff")
+                    pr.playlists = false;
+                if (w == "booksoff")
+                    pr.books = false;
+                if (w == "historyoff")
+                    pr.history = false;
             }
         }
         std::string how = sf.size() > 2 ? sf[2] : "";
@@ -4787,7 +4793,8 @@ std::string fonts_dir();
     for (const char* w : {"btoff", "wifioff"})
         f.erase(std::remove(f.begin() + 1, f.end(), std::string(w)), f.end());
     if (f[0] == "style")
-        for (const char* w : {"teal", "red", "pic", "gone", "text", "sub", "long"})
+        for (const char* w :
+             {"teal", "red", "pic", "gone", "text", "sub", "long", "listsoff", "booksoff", "historyoff"})
             f.erase(std::remove(f.begin() + 1, f.end(), std::string(w)), f.end());
     auto max30_at = std::find(f.begin() + 1, f.end(), "max30");
     bool max30 = max30_at != f.end();

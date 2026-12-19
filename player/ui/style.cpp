@@ -329,6 +329,8 @@ void Style::prepare(int64_t now)
     }
     if (shown_.home.music != home_.music)
         shown_.home.music = home_.music;
+    shown_.home.lists = home_.lists;
+    shown_.home.books = home_.books;
     std::copy(std::begin(home_.recent), std::end(home_.recent), shown_.home.recent);
     bool lines = !same_lines(shown_.now, nw);
     bool name = shown_.now.phone != nw.phone || shown_.now.phone_key != nw.phone_key ||

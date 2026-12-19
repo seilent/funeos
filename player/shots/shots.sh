@@ -631,6 +631,9 @@ for style_scheme in teal red; do
     style_list+=("style:np:1000:0:none:$style_scheme")
     style_list+=("style:np:2000:0:play:prevhold:$style_scheme")
     style_list+=("style:home:500:0:nextdown:run30:$style_scheme" "style:home:500:0:playdown:run30:$style_scheme")
+    for style_off in listsoff booksoff historyoff listsoff:booksoff:historyoff; do
+        style_list+=("style:home:1000:1:$style_off:$style_scheme")
+    done
     for style_screen in artist:1000:0 artist:1000:1 genre:1000:0 playlist:1000:0 playlist:1000:1:shrink; do
         style_list+=("style:$style_screen:$style_scheme")
     done

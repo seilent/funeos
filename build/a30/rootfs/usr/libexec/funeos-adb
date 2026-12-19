@@ -31,8 +31,8 @@ functions() {
 }
 
 wait_adbd() {
-    local i=0
-    while [ $i -lt 25 ]; do
+    local i=0 n=${2:-25}
+    while [ $i -lt $n ]; do
         if running; then
             [ "$1" = up ] && return 0
         else
@@ -55,9 +55,12 @@ on() {
 
 stop() {
     running || return 0
-    killall adbd
-    wait_adbd down && return 0
-    say "adbd still runs 5 s after killall"
+    killall adbd 2> /dev/null
+    wait_adbd down 15 && return 0
+    say "adbd still runs 3 s after killall, killall -9"
+    killall -9 adbd 2> /dev/null
+    wait_adbd down 10 && return 0
+    say "adbd still runs 2 s after killall -9"
     return 1
 }
 

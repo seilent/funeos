@@ -270,6 +270,8 @@ void Usb::adb_done(int code)
 {
     adb_pid_ = 0;
     log_info("funeos: usb adb %s ended %d\n", adb_verb_, code);
+    if (code != 0 && strcmp(adb_verb_, "stop") == 0)
+        fprintf(stderr, "funeos: usb adb stop failed %d\n", code);
     if (!adb_off_)
         return;
     bool pending = off_pending_;

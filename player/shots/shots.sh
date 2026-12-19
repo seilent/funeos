@@ -524,7 +524,7 @@ pd_items=(bt sleep dim bright brightness prev play next track)
 [[ $board == v1 ]] && pd_items+=(wifi gain)
 [[ $board == r1 || $board == a105 ]] && pd_items+=(wifi)
 pd_list=(pulldown:100 pulldown:500 pulldown:500:wrap pulldown:500:wrappast pulldown:500:home pulldown:500:sleep
-    pulldown:500:btoff pulldown:500:tap:bt
+    pulldown:500:sleep999 pulldown:500:btoff pulldown:500:tap:bt
     pulldown:500:hometap:bt pulldown:500:hometap:bt:btoff pulldown:500:hometap:bt:1000 pulldown:500:hold:bt
     pulldown:500:hold:bt:btoff pulldown:500:guard:bt)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && pd_list+=(pulldown:500:wifi pulldown:500:wifioff
@@ -639,7 +639,8 @@ for style_tap in home:2000:0:tap:hero home:2000:0:tap:item:0 home:2000:0:tap:rec
 done
 style_list+=(style:np:1000:0:volcap:teal)
 for style_page in 2000:0:tap:item:3 9900:0:tap:item:3:pagetap:pivot:display 9900:0:tap:item:3:pagetap:pivot:power \
-    3500:0:tap:item:3:pagetap:header 1000:0:rxstay:run60 1000:0:webidle:run60; do
+    9900:0:tap:item:3:pagetap:pivot:power:sleep999 3500:0:tap:item:3:pagetap:header 1000:0:rxstay:run60 \
+    1000:0:webidle:run60; do
     style_list+=("style:home:$style_page:teal")
 done
 [[ $board == m500 ]] && style_list+=(style:home:9900:0:tap:item:3:pagetap:row:style:teal

@@ -16246,15 +16246,21 @@ void App::usb_dac_rows()
 
 void App::open_usb_dac_sheet(SettingsPage::Key k, int64_t now)
 {
+    const char* t = k == SettingsPage::Key::Gain          ? "gain"
+                    : k == SettingsPage::Key::UsbFeedback ? "usb dac feedback"
+                                                          : "output";
+    open_key_sheet(k, t, now);
+}
+
+void App::open_key_sheet(SettingsPage::Key k, const char* title, int64_t now)
+{
     if (!page_settled() || over_ != Over::None)
         return;
     settings_.set_prefs(prefs(), now);
     settings_.set_info(settings_info(), now);
     if (!settings_.begin_key_pick(k, now))
         return;
-    show_value_sheet(now, k == SettingsPage::Key::Gain           ? "gain"
-                          : k == SettingsPage::Key::UsbFeedback ? "usb dac feedback"
-                                                                : "output");
+    show_value_sheet(now, title);
 }
 
 void App::led_rows()
@@ -25065,12 +25071,9 @@ void App::leave_held(int64_t now)
         open_settings_page(now);
         break;
     case GuardGo::Gain:
-    case GuardGo::Sleep:
     case GuardGo::Brightness:
         open_settings_page(now);
-        pd_value_ = go == GuardGo::Gain    ? SettingsPage::Key::Gain
-                    : go == GuardGo::Sleep ? SettingsPage::Key::Sleep
-                                           : SettingsPage::Key::Brightness;
+        pd_value_ = go == GuardGo::Gain ? SettingsPage::Key::Gain : SettingsPage::Key::Brightness;
         break;
     case GuardGo::Search:
         open_search_page(now);
@@ -28237,8 +28240,18 @@ void App::tick_at(int64_t now)
             if (!(i == pull_.info()))
                 pull_.set(i);
         }
-        if (pd_value_ != SettingsPage::Key::None && phase_ == Phase::Page && top() == PageId::Settings && page_settled() &&
-            over_ == Over::None) {
+        if (pd_value_ == SettingsPage::Key::Sleep &&
+            (over_ != Over::None || phase_ != pd_phase_ || turns_ != pd_turns_))
+            pd_value_ = SettingsPage::Key::None;
+        if (pd_value_ == SettingsPage::Key::Sleep && page_settled() && over_ == Over::None &&
+            (phase_ != Phase::Page || page_idle(top(), now))) {
+            pd_value_ = SettingsPage::Key::None;
+            own_open_ = true;
+            open_key_sheet(SettingsPage::Key::Sleep, "bedtime timer", now);
+            own_open_ = false;
+        }
+        if (pd_value_ != SettingsPage::Key::None && pd_value_ != SettingsPage::Key::Sleep && phase_ == Phase::Page &&
+            top() == PageId::Settings && page_settled() && over_ == Over::None) {
             SettingsPage::Key k = pd_value_;
             pd_value_ = SettingsPage::Key::None;
             own_open_ = true;
@@ -31112,10 +31125,7 @@ void App::pulldown_act(int item, int64_t now)
     if (jump && ((dac && item == PullDown::Gain) || jump_blocked(to))) {
         drop_pulldown();
         if (item != PullDown::Gain || !dac) {
-            GuardGo go = item == PullDown::Gain         ? GuardGo::Gain
-                         : item == PullDown::Brightness ? GuardGo::Brightness
-                                                        : GuardGo::Sleep;
-            guard_leave(mode, go, now);
+            guard_leave(mode, item == PullDown::Gain ? GuardGo::Gain : GuardGo::Brightness, now);
             return;
         }
         pivot_settle(PageId::UsbDac, now);
@@ -31149,13 +31159,16 @@ void App::pulldown_act(int item, int64_t now)
         return;
     }
     case PullDown::Gain:
-    case PullDown::Sleep:
     case PullDown::Brightness:
         drop_pulldown();
         open_settings_page(now);
-        pd_value_ = item == PullDown::Gain    ? SettingsPage::Key::Gain
-                    : item == PullDown::Sleep ? SettingsPage::Key::Sleep
-                                              : SettingsPage::Key::Brightness;
+        pd_value_ = item == PullDown::Gain ? SettingsPage::Key::Gain : SettingsPage::Key::Brightness;
+        return;
+    case PullDown::Sleep:
+        drop_pulldown();
+        pd_value_ = SettingsPage::Key::Sleep;
+        pd_phase_ = phase_;
+        pd_turns_ = turns_;
         return;
     case PullDown::Dimmer:
     case PullDown::Brighter: {
@@ -39279,7 +39292,7 @@ int App::svc_key(const std::string& id) { return (int)(std::hash<std::string>{}(
 bool App::pull_jump(int item, PageId& to)
 {
     to = item == PullDown::Bluetooth ? PageId::Bt : item == PullDown::Wifi ? PageId::Wifi : PageId::Settings;
-    return item == PullDown::Bluetooth || item == PullDown::Wifi || item == PullDown::Gain || item == PullDown::Sleep ||
+    return item == PullDown::Bluetooth || item == PullDown::Wifi || item == PullDown::Gain ||
            item == PullDown::Brightness;
 }
 

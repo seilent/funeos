@@ -313,7 +313,7 @@ void PullDown::draw_tile(Canvas& c, Fonts& f, GlyphCache& g, int item, int64_t n
         break;
     case Sleep:
         centered(c, f, info_.sleep.c_str(), t, alpha256(role::listPrimary.alpha), glow);
-        corner(c, f, "sleep", t, 256);
+        corner(c, f, "bedtime", t, 256);
         break;
     case Dimmer:
     case Brighter: {

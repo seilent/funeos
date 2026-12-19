@@ -496,7 +496,7 @@ private:
     }
     std::string focus_svc() const { return focusable(focus_) ? rows_[(size_t)focus_].svc : std::string(); }
     void build(int64_t now) { build(now, focus_key(), focus_svc()); }
-    std::vector<SRow> listed_rows() const;
+    std::vector<SRow> listed_rows(bool phone = false) const;
     void build(int64_t now, Key keep, const std::string& keep_svc = std::string());
     void measure(SRow& r, const std::vector<std::string>& cands) const;
     pos64 overflow() const;

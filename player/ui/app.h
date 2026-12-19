@@ -2733,6 +2733,7 @@ private:
     void usb_dac_act(UsbDacPage::Act a, int64_t now);
     void usb_dac_rows();
     void open_usb_dac_sheet(SettingsPage::Key k, int64_t now);
+    void open_key_sheet(SettingsPage::Key k, const char* title, int64_t now);
     void led_rows();
     void open_led_sheet(SettingsPage::Key k, int64_t now);
     void open_led_form(SettingsPage::Key k, int64_t now);
@@ -2764,7 +2765,7 @@ private:
     std::string web_card_value(std::string& head, bool erasing) const;
     void play_edge();
     enum class GuardGo : uint8_t {
-        Leave, Home, NowPlaying, Bluetooth, Settings, Gain, Sleep, Brightness, Search, Wifi, UsbDac, UsbAnswer, BtOff
+        Leave, Home, NowPlaying, Bluetooth, Settings, Gain, Brightness, Search, Wifi, UsbDac, UsbAnswer, BtOff
     };
     void guard_toast(PageId id, int64_t now);
     void open_guard(PageId mode, GuardGo go, int64_t now);
@@ -4941,8 +4942,8 @@ private:
     Gesture swipe_;
     bool swipe_seen_ = false, swipe_watched_ = false, swipe_variant_ = false, swipe_qp_ = false, swipe_took_ = false,
          swipe_peek_ = false;
-    Phase swipe_phase_ = Phase::Home;
-    uint32_t turns_ = 0, swipe_turns_ = 0;
+    Phase swipe_phase_ = Phase::Home, pd_phase_ = Phase::Home;
+    uint32_t turns_ = 0, swipe_turns_ = 0, pd_turns_ = 0;
     Toast toast_;
     NavBar nav_;
     NavStrip strip_;

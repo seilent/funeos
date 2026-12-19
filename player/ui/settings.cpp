@@ -385,7 +385,7 @@ void SettingsPage::clock_step(Key k, int d)
     t.tm_mday = std::min(t.tm_mday, days_in(t.tm_year + 1900, t.tm_mon));
 }
 
-std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
+std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
 {
     std::vector<SRow> out;
     Pivot pv = Pivot::General;
@@ -501,11 +501,13 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
         row(Key::SleepLost, "sleep", "did not wake", true);
     if (!host)
         row(Key::ScreenOff, "screen off after", row_minutes(prefs_.screen_off_s), false);
-    std::string sv = info_.sleep_end         ? "end of track"
-                     : info_.sleep_left > 0 ? std::to_string(info_.sleep_left) + " min left"
-                                            : "off";
-    std::string sd = sleep_draft_ == kSleepEnd ? "end of track" : off_or(sleep_draft_, "min");
-    row(Key::Sleep, "sleep timer", editing_ && edit_key_ == Key::Sleep ? sd : sv, false);
+    if (phone || (board::kStyleUi && prefs_.ui_style != style::UiStyle::Base)) {
+        std::string sv = info_.sleep_end         ? "end of track"
+                         : info_.sleep_left > 0 ? std::to_string(info_.sleep_left) + " min left"
+                                                : "off";
+        std::string sd = sleep_draft_ == kSleepEnd ? "end of track" : off_or(sleep_draft_, "min");
+        row(Key::Sleep, "bedtime timer", editing_ && edit_key_ == Key::Sleep ? sd : sv, false);
+    }
     if (!host)
         row(Key::Idle, "idle shutdown", off_or(prefs_.idle_min, "min"), false);
     if (!host && board::kSleep && info_.sleep)
@@ -595,7 +597,7 @@ std::vector<SettingsPage::Shown> SettingsPage::listed(const Prefs& p, const Sett
     prefs_ = p;
     info_ = info;
     std::vector<Shown> out;
-    for (const SRow& r : listed_rows())
+    for (const SRow& r : listed_rows(true))
         out.push_back({r.pivot, r.key, r.title, r.value, r.read_only});
     return out;
 }

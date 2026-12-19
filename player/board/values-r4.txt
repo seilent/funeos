@@ -282,7 +282,7 @@ trait kCardGroup "iocharset=utf8,noatime,gid=1010,fmask=0007,dmask=0007"
 trait kCardMask "noatime,gid=1010,fmask=0007,dmask=0007"
 trait kMtp 0
 trait kMtpId 1010
-trait kDataMode 420
+trait kDataMode 416
 trait kDataUuid "de175be0-ca63-42d8-be05-43e4fac67322"
 trait kMtpUsbBuffer 16384
 trait kMkfs "/sbin/mkdosfs"

@@ -269,7 +269,7 @@ constexpr const char* kMountRoot = "";
 constexpr const char* kVfatData = "codepage=437,iocharset=utf8,shortname=mixed,errors=remount-ro,noatime,gid=1010,fmask=0007,dmask=0007";
 constexpr const char* kCardGroup = "iocharset=utf8,noatime,gid=1010,fmask=0007,dmask=0007";
 constexpr const char* kCardMask = "noatime,gid=1010,fmask=0007,dmask=0007";
-constexpr int kDataMode = 0644;
+constexpr int kDataMode = 0640;
 constexpr const char* kDataUuid = "de175be0-ca63-42d8-be05-43e4fac67322";
 constexpr bool kUsbWeb = false;
 constexpr bool kMtp = false;

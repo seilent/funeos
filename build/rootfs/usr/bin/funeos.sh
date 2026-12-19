@@ -62,6 +62,11 @@ case $board in
         lun=$k/functions/mass_storage.0/lun.0/file
         bl=$r/sys/class/backlight/panel0-backlight/brightness blv=128
         ;;
+    r4)
+        fam=r4 k=$r/sys/kernel/config/usb_gadget/funeos chost=4784000.sdhci sd=$r/mnt/sd_0
+        as=$r/etc/init.d/S05adb inq=$k/functions/mass_storage.0/lun.0/inquiry_string
+        bl=$r/sys/class/backlight/panel0-backlight/brightness blv=102
+        ;;
     a30 | a40 | a50)
         fam=mt8590 lun=$g/f_mass_storage/lun/file as=$r/usr/libexec/funeos-adb
         case $board in a30) bcd=0102 ;; a40) bcd=0105 ;; a50) bcd=0104 ;; esac
@@ -1693,7 +1698,7 @@ fix_words() {
         echo "then hold volume up at power on"
         return 0
     fi
-    if [ $fam = dx160 ]; then
+    if [ $fam = dx160 ] || [ $fam = r4 ]; then
         echo "reinstall from a computer"
     elif [ $fam = m500 ]; then
         echo "hold play at power on"
@@ -1925,7 +1930,7 @@ crashnet() {
         fi
         crash_dead "$q" "$l"
     fi
-    if [ $fam = dx160 ]; then
+    if [ $fam = dx160 ] || [ $fam = r4 ]; then
         say "$w, $fam, no recovery"
         crash_dead "$q" "$l"
     fi
@@ -1975,7 +1980,7 @@ crash_dead() {
         [ $hung != 0 ] || card_layout mmcblk0
     fi
     case $fam in
-        x1600 | mt8590 | a105 | dx160 | ap80 | m500)
+        x1600 | mt8590 | a105 | dx160 | ap80 | m500 | r4)
             [ -n "${dlogs:-}" ] || { dead_logs && dlogs=1; }
             [ "${dlogs:-}" = 1 ] && lm="logs in funeos-logs on the card"
             ;;
@@ -4203,7 +4208,7 @@ launch() {
             say "fatcheck.vol partial lines not reopened, retried at the next start"
         fi
     fi
-    if { [ $fam = x1600 ] || [ $fam = dx160 ] || [ $fam = m500 ]; } && [ $first = 1 ] &&
+    if { [ $fam = x1600 ] || [ $fam = dx160 ] || [ $fam = m500 ] || [ $fam = r4 ]; } && [ $first = 1 ] &&
         [ "$(num "$runs")" != 0 ] && ! crash_sign; then
         say "n $(num "$runs") from the last boot, no crash sign, n 0"
         put_n 0
@@ -4258,7 +4263,7 @@ launch() {
             rpass
             continue
         fi
-        if [ $n -ge 3 ] && { [ $fam = x1600 ] || [ $fam = dx160 ] || [ $fam = m500 ]; }; then
+        if [ $n -ge 3 ] && { [ $fam = x1600 ] || [ $fam = dx160 ] || [ $fam = m500 ] || [ $fam = r4 ]; }; then
             crashnet $n
             n=$(num "$runs")
         elif [ $fam = a105 ] && { [ $n -ge 3 ] || { [ $c -ge 3 ] && [ ! -e "$t/funeos.refilled" ]; }; }; then

@@ -258,6 +258,7 @@ log "udc=$UDC adb=$ADB rootfs=$RS"
 $B mkdir $G
 echo 0x18d1 > $G/idVendor
 echo 0xd002 > $G/idProduct
+echo high-speed > $G/max_speed
 $B mkdir -p $G/strings/0x409 $G/configs/c.1/strings/0x409 $G/functions/ffs.adb
 echo fune > $G/strings/0x409/manufacturer
 echo "fune m500" > $G/strings/0x409/product

@@ -436,12 +436,14 @@ void Style::fall_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live
     };
     f.add(OpKind::Group, (uint16_t)(first + kOpFall));
     if (sd.screen == (int)Screen::Home) {
-        int top = px_of(tok::rail_homeCoverY), sy = hero_slot(line_slot_).y0 - top;
+        HeroSrc src = hero_src();
+        const Now& hn = *src.now;
+        int top = px_of(tok::rail_homeCoverY), sy = hero_slot(src.slot).y0 - top;
         Rect hc = hero_art();
-        if (!(shown_.now.phone && !shown_.now.phone_key) && !cells_[hero_cell_[0]].lost && !same_rect(hc, move_.src)) {
+        if (!(hn.phone && !hn.phone_key) && !cells_[src.cell].lost && !same_rect(hc, move_.src)) {
             int d = drop(kHeroSide);
-            quad(kStyArt, art_gen_, 0, cell_rect(hero_cell_[0]), hc.x0, hc.y0 + d, hc);
-            if (int a = veil(now))
+            quad(kStyArt, art_gen_, 0, cell_rect(src.cell), hc.x0, hc.y0 + d, hc);
+            if (int a = src.held ? home_hold_.veil : veil(now))
                 if (Op* o = f.add(OpKind::Fill, id++)) {
                     o->src = {hc.x0, hc.y0 + d, hc.x1, hc.y1 + d};
                     o->rgb = r.dark;
@@ -449,7 +451,7 @@ void Style::fall_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live
                     o->a = a;
                 }
         }
-        if (shown_.now.phone && !shown_.now.phone_key) {
+        if (hn.phone && !hn.phone_key) {
             Rect sq = hero_art(), s = text_slot(0);
             int d = drop(kHeroSide), ny = (sq.y0 + sq.y1) / 2 - kTextSlotH / 2;
             fill({sq.x0, sq.y0 + d, sq.x1, sq.y1 + d}, r.card, sq);
@@ -457,7 +459,7 @@ void Style::fall_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live
         }
         Rect b[kNpBoxes];
         int nb = -1;
-        track_boxes(slots_[newest()], false, b, nb);
+        track_boxes(slots_[src.slot], false, b, nb);
         const Pl& hp = pl_[pl_of(kStyText2)];
         for (int i = 0; i < nb; i++) {
             Rect s = b[i];
@@ -469,10 +471,10 @@ void Style::fall_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live
         int dy = drop(pr.y1 - pr.y0);
         quad(kStyText2, hp.ver, hp.stand(), {0, py + sy, x1 - tx, pr.y1 + sy}, tx, py + dy, pr);
         fill({tx, py + dy, x1, py + ph + dy}, r.line, pr);
-        if (int w = fill_px(shown_.pos, shown_.len, kHomeSpan))
+        if (int w = fill_px(src.pos, src.len, kHomeSpan))
             fill({tx, py + dy, tx + w, py + ph + dy}, r.key, pr);
         Rect track{tx, py + dy, x1, py + ph + dy};
-        if (!shown_.now.valid && live && !held_still_)
+        if (!hn.valid && live && !held_still_)
             bar_ops(f, id++, track, track.intersect(pr), bar_time(from, now));
         int items = px_of(tok::rail_homeItemsTop), pitch = px_of(tok::rail_homeItemH);
         for (int i = 0; i < home_rows(); i++) {
@@ -1211,13 +1213,23 @@ void Style::list_ops(Frame& f, uint16_t first, int side, Rect band, int64_t t, b
         }
 }
 
+Style::HeroSrc Style::hero_src() const
+{
+    if (home_hold_.slot >= 0) {
+        const Slot& s = slots_[home_hold_.slot];
+        return {home_hold_.slot, home_hold_.cell, &s.now, s.pos, s.len, true};
+    }
+    return {line_slot_, tm_.to >= 0 ? tm_.hero_from : hero_cell_[0], &shown_.now, shown_.pos, shown_.len, false};
+}
+
 void Style::home_ops(Frame& f, uint16_t first, int side, int64_t now, bool live) const
 {
     const Roles& r = *roles_;
     int x0 = px_of(tok::rail_contentX0), x1 = px_of(tok::rail_contentX1), tx = px_of(tok::rail_homeTextX);
     int top = px_of(tok::rail_homeCoverY);
+    HeroSrc hs = hero_src();
     if (Op* o = tm_.at < 0 ? f.add(OpKind::Quad, (uint16_t)(first + kOpHeroText)) : nullptr) {
-        Rect s = hero_slot(line_slot_);
+        Rect s = hero_slot(hs.slot);
         o->layer = kStyText2;
         o->version = pl_[pl_of(kStyText2)].ver;
         o->stand = pl_[pl_of(kStyText2)].stand();
@@ -1226,17 +1238,17 @@ void Style::home_ops(Frame& f, uint16_t first, int side, int64_t now, bool live)
         o->clip = {tx, top, tx + s.x1 - s.x0, top + s.y1 - s.y0};
     }
     Rect art = hero_art();
-    if (shown_.now.phone && !shown_.now.phone_key)
+    if (hs.now->phone && !hs.now->phone_key)
         square_ops(f, (uint16_t)(first + kOpHeroCell), (uint16_t)(first + kOpHeroName), art, side);
-    else if (!cells_[tm_.to >= 0 ? tm_.hero_from : hero_cell_[0]].lost)
+    else if (!cells_[hs.cell].lost)
         if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + kOpHeroCell))) {
-            Rect s = cell_rect(tm_.to >= 0 ? tm_.hero_from : hero_cell_[0]);
+            Rect s = cell_rect(hs.cell);
             o->layer = kStyArt;
             o->version = art_gen_;
             o->src = s;
             o->xf = Xform::at(fx_int(art.x0 - s.x0), fx_int(art.y0 - s.y0));
         }
-    if (int a = veil(now))
+    if (int a = hs.held ? home_hold_.veil : veil(now))
         if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpHeroVeil))) {
             o->src = art;
             o->rgb = r.dark;
@@ -1247,13 +1259,13 @@ void Style::home_ops(Frame& f, uint16_t first, int side, int64_t now, bool live)
         o->src = {tx, y, x1, y + h};
         o->rgb = r.line;
     }
-    if (tm_.at < 0 && fill_px(shown_.pos, shown_.len, kHomeSpan) > 0)
+    if (tm_.at < 0 && fill_px(hs.pos, hs.len, kHomeSpan) > 0)
         if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpFill))) {
-            o->src = {tx, y, tx + fill_px(shown_.pos, shown_.len, kHomeSpan), y + h};
+            o->src = {tx, y, tx + fill_px(hs.pos, hs.len, kHomeSpan), y + h};
             o->rgb = r.key;
         }
     Rect track{tx, y, x1, y + h};
-    if (!shown_.now.valid)
+    if (!hs.now->valid)
         bar_ops(f, (uint16_t)(first + kOpFill), track, track, live ? bar_time(side, now) : -1);
     int rows = px_of(tok::rail_homeItemsTop), pitch = px_of(tok::rail_homeItemH), line = px_of(tok::rail_hairline);
     for (int i = 0; i < home_rows(); i++)
@@ -1449,7 +1461,7 @@ int Style::line_left(const board::KeySpan& s, bool both) const
         bool np = sd.screen == (int)Screen::Np, home = sd.screen == (int)Screen::Home;
         bool page = sd.screen == (int)Screen::Album || sd.screen == (int)Screen::Playlist;
         if (np || home) {
-            add(track_boxes(slots_[line_slot_], np, t, row, e));
+            add(track_boxes(slots_[home ? hero_src().slot : line_slot_], np, t, row, e));
             if (tm_.at >= 0)
                 add(track_boxes(slots_[tm_.to], np, t, row, e));
             art(np ? np_art() : hero_art());
@@ -1821,7 +1833,7 @@ void Style::paint_rows(Canvas& c, const Side& sd) const
 
 void Style::paint_name(Canvas& c, const Side& sd) const
 {
-    const Now& n = shown_.now;
+    const Now& n = sd.screen == (int)Screen::Home ? *hero_src().now : shown_.now;
     Rect s = text_slot(0);
     if (!n.phone || n.phone_key || c.clip().intersect(s).empty())
         return;
@@ -2015,7 +2027,7 @@ Target Style::hit(const Side& sd, int x, int y) const
         return x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1;
     };
     if (sd.screen == (int)Screen::Home) {
-        if (shown_.now.valid && in({Hit::Hero, 0}))
+        if (hero_src().now->valid && in({Hit::Hero, 0}))
             return {Hit::Hero, 0};
         for (int i = 0; i < home_rows(); i++)
             if (in({Hit::Item, i}))

@@ -198,7 +198,7 @@ struct Status {
 
 struct Home {
     std::string music;
-    uint32_t recent[kRecentCells] = {kNone, kNone, kNone};
+    uint32_t recent[kRecentCells] = {kNone, kNone, kNone}, songs[kRecentCells] = {kNone, kNone, kNone};
     bool lists = true, books = true;
 };
 constexpr int kListsRow = 1, kBooksRow = 2;
@@ -388,6 +388,15 @@ private:
         bool prev = false, said = false;
         int next = -1;
     };
+    struct HomeHold {
+        int slot = -1, cell = -1, veil = 0;
+    };
+    struct HeroSrc {
+        int slot, cell;
+        const Now* now;
+        int64_t pos, len;
+        bool held;
+    };
     enum class Form : uint8_t { None, Card, Notice };
     struct FormRun {
         Form kind = Form::None;
@@ -565,6 +574,7 @@ private:
     void grow_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live) const;
     void fall_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live) const;
     void rise_ops(Frame& f, uint16_t first, int64_t t) const;
+    HeroSrc hero_src() const;
     void home_ops(Frame& f, uint16_t first, int side, int64_t now, bool live) const;
     void square_ops(Frame& f, uint16_t cell, uint16_t name, Rect r, int side) const;
     void np_ops(Frame& f, uint16_t first, int side, int64_t now, bool live) const;
@@ -635,6 +645,7 @@ private:
     Slot slots_[kNpSlots];
     int line_slot_ = 0, line_left_ = 0;
     TrackMove tm_;
+    HomeHold home_hold_;
     FormRun form_, form_next_;
     std::string toast_title_, toast_artist_, notice_line_;
     Form form_down_ = Form::None;

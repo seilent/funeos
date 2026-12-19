@@ -171,6 +171,7 @@ void Style::choose(UiStyle s, ColorScheme c)
     line_span_ = tab_span_ = tab_from_ = vol_ = vol_from_ = -1;
     veil_from_ = veil_to_ = mark_rings_ = line_slot_ = 0;
     tm_ = TrackMove{};
+    home_hold_ = HomeHold{};
     std::fill(std::begin(slots_), std::end(slots_), Slot{});
     form_ = form_next_ = FormRun{};
     toast_title_.clear();
@@ -291,6 +292,13 @@ void Style::prepare(int64_t now)
         } else {
             tm_.next = -1;
             track_land(now);
+            if (home_hold_.slot == line_slot_) {
+                int spare = (line_slot_ + 1) % kNpSlots;
+                slots_[spare] = Slot{nw, card_, -1};
+                bump(hero, hero_slot(spare));
+                bump(np, np_slot(spare));
+                line_slot_ = spare;
+            }
         }
         shown_.track = track;
         shared_gen_++;
@@ -322,16 +330,21 @@ void Style::prepare(int64_t now)
         shared_gen_++;
         bump(page, {0, 0, px_of(tok::rail_x0), px_of(tok::rail_statusH)});
     }
-    if (shown_.home.music != home_.music || shown_.home.lists != home_.lists || shown_.home.books != home_.books ||
-        (shown_.home.recent[0] != kNone) != (home_.recent[0] != kNone)) {
-        shared_gen_++;
-        bump(page, kScreen);
+    bool homes = busy() && (sides_[move_.from].screen == (int)Screen::Home ||
+                            sides_[move_.to].screen == (int)Screen::Home);
+    if (!homes) {
+        if (shown_.home.music != home_.music || shown_.home.lists != home_.lists ||
+            shown_.home.books != home_.books || (shown_.home.recent[0] != kNone) != (home_.recent[0] != kNone)) {
+            shared_gen_++;
+            bump(page, kScreen);
+        }
+        if (shown_.home.music != home_.music)
+            shown_.home.music = home_.music;
+        shown_.home.lists = home_.lists;
+        shown_.home.books = home_.books;
+        std::copy(std::begin(home_.recent), std::end(home_.recent), shown_.home.recent);
+        std::copy(std::begin(home_.songs), std::end(home_.songs), shown_.home.songs);
     }
-    if (shown_.home.music != home_.music)
-        shown_.home.music = home_.music;
-    shown_.home.lists = home_.lists;
-    shown_.home.books = home_.books;
-    std::copy(std::begin(home_.recent), std::end(home_.recent), shown_.home.recent);
     bool lines = !same_lines(shown_.now, nw);
     bool name = shown_.now.phone != nw.phone || shown_.now.phone_key != nw.phone_key ||
                 shown_.now.phone_name != nw.phone_name;
@@ -484,11 +497,12 @@ void Style::prepare(int64_t now)
     const uint32_t ids[kNpCells] = {cn.valid ? cn.track : kNone, cn.valid ? cn.next : kNone,
                                     cn.valid ? cn.prev : kNone};
     bool hero_card = card && shows(Screen::Home);
-    cell_roles(kCellHero, hero_cell_, ids, cn.phone, cn.phone_key, hero_card, tm_.to >= 0 ? tm_.hero_from : -1);
+    cell_roles(kCellHero, hero_cell_, ids, cn.phone, cn.phone_key, hero_card,
+               home_hold_.cell >= 0 ? home_hold_.cell : tm_.to >= 0 ? tm_.hero_from : -1);
     if (shows(Screen::Np))
         cell_roles(kCellNp, np_cell_, ids, cn.phone, cn.phone_key, card, tm_.to >= 0 ? tm_.np_from : -1);
     for (int i = 0; i < kRecentCells; i++)
-        want(kCellRecent + i, home_.recent[i], false);
+        want(kCellRecent + i, shown_.home.recent[i], false);
     const Side& al = sides_[to].screen == (int)Screen::Album || sides_[to].screen == (int)Screen::Playlist
                          ? sides_[to]
                          : sides_[front_];
@@ -1093,6 +1107,7 @@ void Style::land(int64_t now)
         veil_at_ = now;
     }
     settle();
+    home_hold_ = HomeHold{};
     front_ = move_.to;
     press_row_ = -1;
     scroll_to_front(false);
@@ -1175,10 +1190,6 @@ void Style::shrink()
                 to = row_art(a, r);
     } else if (np) {
         to = playing_cover(move_.to, ring);
-    } else if (b.screen == (int)Screen::Album && s == Screen::Home) {
-        for (int i = 0; to.empty() && i < kRecentCells; i++)
-            if (shown_.home.recent[i] == b.item)
-                to = recent_art(i);
     } else if (b.screen == (int)Screen::Album && (s == Screen::Albums || s == Screen::Audiobooks ||
                                                   s == Screen::ArtistAlbums || s == Screen::GenreAlbums)) {
         for (int r = first_row(a), n = rows_shown(a); to.empty() && r < n; r++)
@@ -1203,7 +1214,10 @@ bool Style::play_now(const Side& sd, int row, Now& out) const
 {
     const Snapshot* s = sd.lib.snap.get();
     Item it;
-    if (!s || !list_item(sd, row, it) || it.track >= s->tracks())
+    bool home = sd.screen == (int)Screen::Home;
+    if (home)
+        it.track = play_ask_.item;
+    if (!s || (!home && !list_item(sd, row, it)) || it.track >= s->tracks())
         return false;
     const LibTrack& tr = s->track(it.track);
     out = Now{};
@@ -1216,7 +1230,7 @@ bool Style::play_now(const Side& sd, int row, Now& out) const
         out.album_title = s->str(s->album(out.album).title);
     out.dur_ms = tr.dur_ms;
     bool book = (Screen)sd.screen == Screen::Album && s->book_album(sd.item);
-    for (int r = row + 1, k = 0, n = list_size(sd); !book && k < 2 && r < n; r++) {
+    for (int r = row + 1, k = 0, n = home ? 0 : list_size(sd); !book && k < 2 && r < n; r++) {
         if (!list_item(sd, r, it) || it.track >= s->tracks())
             continue;
         if (!k)
@@ -1243,7 +1257,13 @@ void Style::open_play(uint32_t id, int64_t now)
         from = hero;
     else if (s == Screen::Songs && row >= first_row(sd) && row < rows_shown(sd))
         from = row_art(sd, row);
+    else if (s == Screen::Home)
+        from = recent_art(row);
     push_move(Screen::Np, kNone, now, from, false);
+    if (s == Screen::Home && sides_[move_.from].screen == (int)Screen::Home) {
+        HeroSrc h = hero_src();
+        home_hold_ = {h.slot, h.cell, veil(now)};
+    }
 }
 
 std::vector<PageId> Style::leave(int64_t now)
@@ -1823,8 +1843,8 @@ Act Style::event(const Event& e, int64_t now)
         return at == (int)std::size(kHomeScreens) ? Act::Settings : Act::None;
     }
     case Hit::Recent:
-        push_move(Screen::Album, shown_.home.recent[t.n], now, target_rect(t), false);
-        return Act::None;
+        play_ask_ = {Screen::Home, shown_.home.songs[t.n], (uint32_t)t.n};
+        return Act::Play;
     case Hit::Header:
         left_ = leave(now);
         return Act::Left;

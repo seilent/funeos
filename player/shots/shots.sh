@@ -640,7 +640,7 @@ for style_scheme in teal red; do
         style_list+=("style:$style_screen:$style_scheme")
     done
 done
-for style_tap in home:2000:0:tap:hero home:2000:0:tap:item:0 home:2000:0:tap:recent:0 music:2000:0:tap:row:0 \
+for style_tap in home:2000:0:tap:hero home:2000:0:tap:item:0 home:2000:0:tap:recentnp:0 music:2000:0:tap:row:0 \
     music:2000:0:tap:header albums:2000:0:tap:header artists:2000:0:tap:row:0 genres:2000:0:tap:row:0 \
     playlists:2000:0:tap:row:0 album:2000:1:tap:row:1 album:2000:1:play:tap:row:1 album:2000:0:tap:header \
     playlist:2000:0:tap:row:0 playlist:2000:0:reload:tap:row:0; do
@@ -679,11 +679,11 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     rapid=style:np:1000:1:mix:moves:rapid:still:teal volume=style:np:1000:0:onalbums:moves:volume:still:teal
     homerapid=style:home:1000:1:mix:moves:homerapid:still:teal
     homekey=style:home:1000:1:moves:homekey:still:teal
-    idle=style:home:1000:0:moves:idle:teal bar=style:home:1000:0:none:moves:bar:teal
+    idle=style:home:1000:0:moves:idle:teal barnp=style:home:1000:0:none:moves:barnp:teal
     fling=style:albums:1000:0:moves:fling:teal flingbig=stylebig:style:albums:1000:0:moves:fling:teal
     plnp=style:playlist:1000:0:moves:plnp:still:teal songsnp=style:songs:1000:0:moves:songsnp:still:teal
     songsoff=style:songs:1000:0:moves:songsoff:still:teal ringnp=style:albums:1000:1:play:moves:ringnp:still:teal
-    recentback=style:home:1000:0:moves:recentback:still:teal plback=style:playlists:1000:0:moves:plback:still:teal
+    recentnp=style:home:1000:0:moves:recentnp:still:teal plback=style:playlists:1000:0:moves:plback:still:teal
     npnone=style:home:1000:0:none:moves:npnone:still:teal settings=style:home:1000:0:moves:settings:still:teal)
 nav_list=(home=home:navon qp=qp:1000:navon hub=hub:navon hub-songs=hub:songs:9:navon hub-end=hub:songs:@end:navon
     hub-albums=hub:albums:navon album=album:2500:navon album-end=album:2500:2:@end:navon artist=artist:2500:navon

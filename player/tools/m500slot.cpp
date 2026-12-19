@@ -9,6 +9,7 @@
 #include <string_view>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 #include <vector>
 
@@ -28,6 +29,8 @@ constexpr size_t kAttrByte = 48 + 6;
 constexpr uint8_t kSuccessful = 0x40;
 constexpr uint8_t kUnbootable = 0x80;
 constexpr char kDisk[] = "/dev/mmcblk0";
+constexpr char kSysDisk[] = "/sys/class/block/mmcblk0";
+constexpr char kEmmcHost[] = "/4744000.sdhci/";
 
 uint32_t rd32(const uint8_t* p) { return p[0] | p[1] << 8 | p[2] << 16 | (uint32_t)p[3] << 24; }
 
@@ -158,6 +161,26 @@ bool open_disk(bool write, Disk& d, std::string& why)
     }
     if (!S_ISBLK(st.st_mode)) {
         why = std::string(kDisk) + " is not a block device";
+        return false;
+    }
+    char* rp = realpath(kSysDisk, nullptr);
+    std::string at = rp ? rp : "";
+    free(rp);
+    if (at.empty()) {
+        why = err(kSysDisk);
+        return false;
+    }
+    if (at.find(kEmmcHost) == std::string::npos) {
+        why = std::string(kDisk) + " is not on the eMMC host: " + at;
+        return false;
+    }
+    unsigned ma = 0, mi = 0;
+    FILE* f = fopen((std::string(kSysDisk) + "/dev").c_str(), "re");
+    bool got = f && fscanf(f, "%u:%u", &ma, &mi) == 2;
+    if (f)
+        fclose(f);
+    if (!got || major(st.st_rdev) != ma || minor(st.st_rdev) != mi) {
+        why = std::string(kDisk) + " is not the node of " + kSysDisk;
         return false;
     }
     int ss = 0;

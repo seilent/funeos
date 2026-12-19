@@ -492,6 +492,9 @@ void fw_collect(FwList& L, const std::vector<FwImage>& got, const FwRecord* k, c
         imgs.push_back(m);
     }
     L.rows = fw_order(imgs, running, k);
+    if (L.recovery_row)
+        L.recovery.title = (fw_name_ok(L.recovery.version) ? "fune " : "") +
+                           fw_shown(L.recovery.version, L.recovery.build, L.recovery.name);
 }
 
 bool fw_own_player(const std::string& exe, bool safe) { return exe == "/usr/bin/funeos" && !safe; }

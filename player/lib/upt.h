@@ -53,7 +53,7 @@ inline constexpr const char* kM500Names[] = {"boot", "initboot", "rootfs"};
 inline constexpr uint64_t kM500Caps[] = {100663296, 33554432, 805306368};
 inline constexpr UptBoard kM500Board = {"m500", "HiBy M500", "m500.upt", "m500.upt.sig", "FNM500U1", "FNM500C1",
                             std::size(kM500Names), kM500Names, kM500Caps, 1ull << 30, kMinSeqM500};
-inline constexpr uint64_t kM500UnpackFactor = 4;
+inline constexpr uint64_t kM500UnpackFactor = 5;
 
 constexpr size_t upt_changes_at(const UptBoard& b) { return kUptEntriesAt + b.entries * kUptEntrySize + kUptRelease; }
 

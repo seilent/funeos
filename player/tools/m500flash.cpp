@@ -45,6 +45,7 @@ enum Exit {
 };
 
 constexpr size_t kBlock = 64u << 10;
+constexpr uint64_t kSpaceLeft = 128ull << 20;
 constexpr size_t kProcMax = 1u << 20;
 constexpr size_t kHeld = 96u << 20;
 constexpr uint32_t kTryMax = 3;
@@ -588,64 +589,76 @@ int unpack(int in, const std::string& file, const fd::UptEntry& e, const std::st
 {
     std::string bb = "/bin/busybox";
     const char* argv[] = {"busybox", "tar", "xzf", "-", "-C", to.c_str(), nullptr};
-    int p[2];
-    if (mkdir(to.c_str(), 0755) != 0)
+    int t = open(data.c_str(), O_TMPFILE | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
+    if (t < 0)
+        return fail(kUnpack, err("tmpfile in " + data));
+    Sha256 h;
+    std::vector<uint8_t> buf(kBlock);
+    for (uint64_t at = 0; at < e.size; at += kBlock) {
+        size_t n = (size_t)std::min<uint64_t>(kBlock, e.size - at);
+        if (!read_at(in, buf.data(), n, e.off + at)) {
+            int er = errno;
+            close(t);
+            errno = er;
+            return fail(kFile, err("read " + file));
+        }
+        h.add(buf.data(), n);
+        if (!write_all(t, buf.data(), n)) {
+            int er = errno;
+            close(t);
+            errno = er;
+            return fail(er == ENOSPC ? kSpace : kUnpack, err("copy the rootfs into " + data));
+        }
+    }
+    uint8_t sha[kShaLen];
+    h.end(sha);
+    if (memcmp(sha, e.sha, kShaLen) != 0) {
+        close(t);
+        return fail(kFile, file + " changed after its check");
+    }
+    if (lseek(t, 0, SEEK_SET) != 0) {
+        int er = errno;
+        close(t);
+        errno = er;
+        return fail(kUnpack, err("seek the rootfs copy"));
+    }
+    if (mkdir(to.c_str(), 0755) != 0) {
+        int er = errno;
+        close(t);
+        errno = er;
         return fail(kUnpack, err("mkdir " + to));
-    if (pipe2(p, O_CLOEXEC) != 0)
-        return fail(kUnpack, err("pipe"));
+    }
     fflush(stdout);
     fflush(stderr);
     pid_t pid = fork();
     if (pid == 0) {
         signal(SIGPIPE, SIG_DFL);
         umask(0);
-        if (dup2(p[0], 0) == 0 && dup2(2, 1) == 1)
+        if (dup2(t, 0) == 0 && dup2(2, 1) == 1)
             execv(bb.c_str(), (char* const*)argv);
         _exit(127);
     }
     int er = errno;
-    close(p[0]);
+    close(t);
     if (pid < 0) {
-        close(p[1]);
         errno = er;
         return fail(kUnpack, err("fork"));
     }
-    Sha256 h;
-    std::vector<uint8_t> buf(kBlock);
-    bool feed = true, got = true;
-    for (uint64_t at = 0; at < e.size; at += kBlock) {
-        size_t n = (size_t)std::min<uint64_t>(kBlock, e.size - at);
-        got = read_at(in, buf.data(), n, e.off + at);
-        if (!got) {
-            er = errno;
-            break;
-        }
-        h.add(buf.data(), n);
-        if (feed && !write_all(p[1], buf.data(), n)) {
-            feed = false;
-            close(p[1]);
-        }
-    }
-    if (feed)
-        close(p[1]);
     int status = 0;
     pid_t w = waitpid(pid, &status, 0);
     while (w < 0 && errno == EINTR)
         w = waitpid(pid, &status, 0);
-    uint8_t sha[kShaLen];
-    h.end(sha);
-    if (!got) {
-        errno = er;
-        return fail(kFile, err("read " + file));
-    }
     if (w != pid)
         return fail(kUnpack, err("waitpid"));
-    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
-        return fail(kUnpack, bb + " tar " +
-                                 (WIFEXITED(status) ? "exit " + std::to_string(WEXITSTATUS(status))
-                                                    : "signal " + std::to_string(WTERMSIG(status))));
-    if (memcmp(sha, e.sha, kShaLen) != 0)
-        return fail(kFile, file + " changed while the rootfs was unpacked");
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        std::string why = bb + " tar " +
+                          (WIFEXITED(status) ? "exit " + std::to_string(WEXITSTATUS(status))
+                                             : "signal " + std::to_string(WTERMSIG(status)));
+        struct statvfs v;
+        if (statvfs(data.c_str(), &v) == 0 && (uint64_t)v.f_bavail * v.f_frsize < kSpaceLeft)
+            return fail(kSpace, why + ", " + data + " full");
+        return fail(kUnpack, why);
+    }
     return kOk;
 }
 
@@ -766,8 +779,11 @@ int install_fd(int in, const std::string& file, const Record* rec)
         if (room < need)
             return fail(kSpace, data + " has " + std::to_string(room) + " bytes free, the rootfs needs " +
                                     std::to_string(need));
-        if ((rc = unpack(in, file, tree, fresh)) != kOk)
+        if ((rc = unpack(in, file, tree, fresh)) != kOk) {
+            if (!rm_in_data("rootfs.new"))
+                say(err("remove " + fresh));
             return rc;
+        }
         sync();
         if (!fd::write_atomic(mark, sum.data(), sum.size(), mark + ".tmp", 0644))
             return fail(kUnpack, err("write " + mark));

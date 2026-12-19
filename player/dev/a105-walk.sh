@@ -1443,8 +1443,7 @@ restore() {
     case $RT in
     kill | sim)
         if [ -e "$S/gpu.before" ]; then
-            gpu_state > "$S/gpu.after"
-            cmp -s "$S/gpu.before" "$S/gpu.after" || say "WALK_GPU CHANGED after the restore: before $(tr '\n' ';' < "$S/gpu.before") after $(tr '\n' ';' < "$S/gpu.after")"
+            ! gpu_moved || say "WALK_GPU CHANGED after the restore: before $(tr '\n' ';' < "$S/gpu.before") after $(tr '\n' ';' < "$S/gpu.after")"
         fi
         ;;
     esac
@@ -1572,12 +1571,16 @@ card_check() {
     fi
 }
 
-changes() {
-    [ -e "$S/gpu.before" ] || return 0
+gpu_moved() {
     gpu_state > "$S/gpu.after"
     grep -v '^gpu.pend ' "$S/gpu.before" > "$S/gpu.before.np"
     grep -v '^gpu.pend ' "$S/gpu.after" > "$S/gpu.after.np"
-    if cmp -s "$S/gpu.before.np" "$S/gpu.after.np"; then
+    ! cmp -s "$S/gpu.before.np" "$S/gpu.after.np"
+}
+
+changes() {
+    [ -e "$S/gpu.before" ] || return 0
+    if ! gpu_moved; then
         say "WALK_GPU unchanged: $(tr '\n' ';' < "$S/gpu.after") (gpu.pend is checked after the stop)"
     else
         case $RT in

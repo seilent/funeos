@@ -5,6 +5,7 @@ UD=/mnt/ud
 FLASH=/usr/libexec/funeos-m500-flash
 REC=/usr/libexec/funeos-m500-rec
 SLOT=/usr/libexec/funeos-m500slot
+EMMC=4744000.sdhci
 $B mount -t proc proc /proc
 $B mount -t sysfs sys /sys
 $B mknod /dev/null c 1 3
@@ -36,7 +37,14 @@ nodes() {
     $B mknod /dev/$N b ${MM%:*} ${MM#*:}
     $B ln -s /dev/$N /dev/block/$N
     PN=$($B sed -n 's/^PARTNAME=//p' $D/uevent)
-    [ -n "$PN" ] && $B ln -s /dev/$N /dev/block/by-name/$PN
+    case $(cd -P $D 2> /dev/null && pwd) in
+      */$EMMC/*) ;;
+      *) [ -n "$PN" ] && log "partition $N on another host, not linked"; PN= ;;
+    esac
+    case "$PN" in
+      *[!A-Za-z0-9_.-]*) log "partition $N name not linked: $PN"; PN= ;;
+    esac
+    [ -n "$PN" ] && $B ln -s /dev/$N "/dev/block/by-name/$PN"
   done
   for D in /sys/class/input/event* /sys/class/drm/card0 /sys/class/drm/renderD128 /sys/class/sound/*; do
     [ -e $D/dev ] || continue

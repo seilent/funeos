@@ -405,6 +405,7 @@ constexpr uint32_t kGlNeed = 0;
 constexpr const char* kGlExts[] = {"EGL_KHR_fence_sync"};
 constexpr bool kGlFragHigh = false;
 constexpr bool kGlOwnCopy = false;
+constexpr uint64_t kGlOwnCopyPermille = 0;
 #if defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
 constexpr uint32_t kGlBoard = kGlBoardA50;
 #else

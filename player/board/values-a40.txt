@@ -343,6 +343,7 @@ trait kGlNeed 0
 trait kGlExts {"EGL_KHR_fence_sync"}
 trait kGlFragHigh 0
 trait kGlOwnCopy 0
+trait kGlOwnCopyPermille 0
 trait kGlBoard 3
 trait kGlLoader Dl
 trait kGlBufDir "/dev/funeos-gl"

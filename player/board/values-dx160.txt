@@ -343,6 +343,7 @@ trait kGlNeed 3
 trait kGlExts {"EGL_EXT_image_dma_buf_import","EGL_KHR_surfaceless_context","EGL_KHR_fence_sync","EGL_ANDROID_native_fence_sync"}
 trait kGlFragHigh 1
 trait kGlOwnCopy 0
+trait kGlOwnCopyPermille 0
 trait kGlBoard 4
 trait kGlLoader Bgal
 trait kGlBufKb 0

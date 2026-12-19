@@ -586,7 +586,7 @@ std::string set_need(const std::string& set, int targets, GlConfig& c)
     std::string mi = read_text("/proc/meminfo");
     size_t a = mi.find("CmaFree:");
     long long cma = a == std::string::npos ? -1 : strtoll(mi.c_str() + a + 8, nullptr, 10);
-    c.as_bytes = gl_as_bytes(kb);
+    c.as_bytes = gl_as_bytes(kb, (peak + 1023) >> 10);
     printf("RESULT gltest scene set buffers %llu kB (%zu textures, at most %llu kB live, %d targets), CmaFree %lld kB, "
            "RLIMIT_AS %llu kB\n",
            (unsigned long long)kb, live.size(), (unsigned long long)(peak >> 10), targets, cma,

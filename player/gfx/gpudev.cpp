@@ -95,6 +95,7 @@ void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& clas
         pool += gpu_win_size();
     }
     std::string by;
+    uint64_t layer = 0;
     at = 0;
     for (size_t i = 0; i < classes.size(); i++) {
         uint64_t kb = 0;
@@ -103,6 +104,8 @@ void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& clas
             pool += pool_[at].size;
             kb += pool_[at].size;
         }
+        if (!classes[i].group)
+            layer += kb;
         char one[64];
         snprintf(one, sizeof one, "%s%dx%d%s%s %d %llu", i ? ", " : "", classes[i].w, gpu_alloc_h(classes[i]),
                  classes[i].opaque ? " xr24" : "", classes[i].fold ? " fold" : "", classes[i].bufs,
@@ -111,7 +114,7 @@ void GpuDevice::gpu_open(const GlConfig& c, const std::vector<GpuSlotSize>& clas
     }
     GlConfig cfg = c;
     if (cfg.as_bytes == kGlAsBytes)
-        cfg.as_bytes = gl_as_bytes(pool >> 10);
+        cfg.as_bytes = gl_as_bytes(pool >> 10, layer >> 10);
     if (ok)
         log_info("funeos: gl pool %llu KiB, at depth 2 %llu KiB, RLIMIT_AS %llu KiB, classes %s\n",
                  (unsigned long long)(pool >> 10), (unsigned long long)((pool + (ng < 3 ? gbuf_[0].size : 0)) >> 10),

@@ -202,7 +202,16 @@ bool gl_write_down(const std::string& data_dir, const std::string& boot_id)
     return id.size() > 1 && write_atomic(data_dir + "/shutdown.id", id.data(), id.size(), "", board::kDataMode);
 }
 
-uint64_t gl_as_bytes(uint64_t pool_kb) { return std::max(kGlAsBytes, (board::kGlAsBaseKb + pool_kb + 32768) << 10); }
+static_assert((board::kGlOwnCopy && board::kGlUpSpans == 0) == (board::kGlOwnCopyPermille > 0),
+              "a board with owned copies counts them in the helper's address space, and only such a board does");
+static_assert(!board::kGlOwnCopy || board::kDisplay != board::Display::Fbdev,
+              "the scan copy window's layers are not in the owned copy count, so an fbdev board has no owned copies");
+
+uint64_t gl_as_bytes(uint64_t pool_kb, uint64_t layer_kb)
+{
+    uint64_t own_kb = layer_kb * board::kGlOwnCopyPermille / 1000;
+    return std::max(kGlAsBytes, (board::kGlAsBaseKb + pool_kb + own_kb + 32768) << 10);
+}
 
 bool gl_write_count(const std::string& path, int v)
 {

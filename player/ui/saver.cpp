@@ -744,9 +744,9 @@ bool mv_break(uint32_t back, uint32_t prev, uint32_t c, bool words, bool split =
         return false;
     if (!words)
         return blank_cp(prev) || phrase_cp(prev) || cjk_stop(prev) || stop_cp(prev) || cjk_cp(c) != cjk_cp(prev);
-    bool word = latin_cp(c) || (c >= '0' && c <= '9');
-    return blank_cp(prev) || cjk_stop(prev) || (stop_cp(prev) && !word) || cjk_cp(prev) != cjk_cp(c) ||
-           ((prev == '-' || prev == 0x2010) && latin_cp(back) && latin_cp(c));
+    return blank_cp(prev) || cjk_stop(prev) ||
+           (stop_cp(prev) && !(latin_cp(c) || (c >= 0x370 && mv_script(c) == 1) || (c >= '0' && c <= '9'))) ||
+           cjk_cp(prev) != cjk_cp(c) || ((prev == '-' || prev == 0x2010) && latin_cp(back) && latin_cp(c));
 }
 
 bool mv_glyph_cut(uint32_t prev, uint32_t c)

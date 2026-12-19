@@ -684,7 +684,14 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     plnp=style:playlist:1000:0:moves:plnp:still:teal songsnp=style:songs:1000:0:moves:songsnp:still:teal
     songsoff=style:songs:1000:0:moves:songsoff:still:teal ringnp=style:albums:1000:1:play:moves:ringnp:still:teal
     recentnp=style:home:1000:0:moves:recentnp:still:teal plback=style:playlists:1000:0:moves:plback:still:teal
-    npnone=style:home:1000:0:none:moves:npnone:still:teal settings=style:home:1000:0:moves:settings:still:teal)
+    npnone=style:home:1000:0:none:moves:npnone:still:teal settings=style:home:1000:0:moves:settings:still:teal
+    homerise=style:home:1000:0:moves:homerise:still:accentoff:teal
+    musicrise=style:music:1000:0:moves:musicrise:still:accentoff:teal
+    musicdeep=style:music:1000:0:moves:musicdeep:still:accentoff:teal
+    artistrise=style:artists:1000:0:moves:artistrise:still:accentoff:teal
+    genrerise=style:genres:1000:0:moves:genrerise:still:accentoff:teal
+    ringfall=style:music:1000:0:play:moves:ringfall:still:accentoff:teal
+    folderrise=style:folders:1000:0:flac+live:moves:folderrise:still:accentoff:teal)
 nav_list=(home=home:navon qp=qp:1000:navon hub=hub:navon hub-songs=hub:songs:9:navon hub-end=hub:songs:@end:navon
     hub-albums=hub:albums:navon album=album:2500:navon album-end=album:2500:2:@end:navon artist=artist:2500:navon
     settings=settings:500:navon settings-end=settings:500:bottom:navon display-off=navbar:500:display

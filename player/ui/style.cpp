@@ -56,13 +56,12 @@ constexpr const char* kWordBooks = "Audiobooks";
 constexpr const char* kMusicRows[] = {kWordAlbums, kWordArtists, kWordSongs, kWordGenres, kWordFolders};
 constexpr Screen kMusicScreens[] = {Screen::Albums, Screen::Artists, Screen::Songs, Screen::Genres, Screen::Folders};
 static_assert(std::size(kMusicRows) == std::size(kMusicScreens), "a Music row for each list it opens");
-constexpr Screen kHomeScreens[] = {Screen::Music, Screen::Playlists, Screen::Audiobooks};
 static_assert(kHomeScreens[kListsRow] == Screen::Playlists && kHomeScreens[kBooksRow] == Screen::Audiobooks,
               "each switch hides its own home row");
 constexpr PageId kSharedPages[] = {PageId::Bt, PageId::CompanionPair, PageId::Wifi, PageId::SvcLogin, PageId::UsbDac,
                                    PageId::Web, PageId::Settings, PageId::Service, PageId::SvcArtist, PageId::SvcAlbum,
                                    PageId::Eq, PageId::Rescan};
-constexpr const char* kKindName[] = {"none", "bands", "back", "grow", "shrink"};
+constexpr const char* kKindName[] = {"none", "bands", "back", "grow", "shrink", "rise", "fall"};
 constexpr int64_t kMoveWaitMs = 300;
 
 uint32_t folder_of(const Folders& f, uint32_t item) { return item < f.count() ? item : 0; }
@@ -530,7 +529,16 @@ void Style::prepare(int64_t now)
         bool whole = side_whole(move_.to, id, v);
         if (whole && move_.kind == Kind::Back) {
             shrink();
+            if (move_.kind == Kind::Back)
+                fall();
             whole = side_whole(move_.to, id, v);
+        }
+        if (whole && move_.kind == Kind::Rise) {
+            move_.dst = header_box(sides_[move_.to]);
+            move_.count = count_box(sides_[move_.to]);
+            move_.empty = empty_box(sides_[move_.to]);
+            if (move_.dst.empty())
+                move_.kind = Kind::Bands;
         }
         if (whole && grow_ready(nw, cell)) {
             if (move_.cut) {
@@ -994,12 +1002,15 @@ int Style::length(Kind k) const
             last += px_of(tok::rail_rowRiseLag) + px_of(tok::rail_rowRiseGap) * (rows - 1);
         return std::max(px_of(tok::rail_growMs), last + px_of(tok::rail_riseMs));
     }
-    int gap = ms_of(tok::rail_bandGap);
-    int bands = (kBands - 1) * gap + ms_of(tok::rail_bandLead) + ms_of(tok::rail_bandMs);
+    if (k == Kind::Rise || k == Kind::Fall) {
+        const Side& ls = sides_[k == Kind::Rise ? move_.to : move_.from];
+        int rows = rows_shown(ls) - first_row(ls);
+        return ms_of(tok::rail_growMs) + ms_of(tok::rail_rowsGap) * std::max(rows - 1, 0) + ms_of(tok::rail_rowsMs);
+    }
     int rows = k == Kind::Bands ? rows_shown(sd) - first_row(sd) : 0;
-    return rows ? std::max(bands, ms_of(tok::rail_rowsFrom) + ms_of(tok::rail_rowsGap) * (rows - 1) +
-                                      ms_of(tok::rail_rowsMs))
-                : bands;
+    return rows ? std::max(bands_ms(), ms_of(tok::rail_rowsFrom) + ms_of(tok::rail_rowsGap) * (rows - 1) +
+                                           ms_of(tok::rail_rowsMs))
+                : bands_ms();
 }
 
 void Style::ask(Kind k, int64_t now)
@@ -1038,6 +1049,7 @@ std::string Style::state_line(int64_t now) const
                                               "genres",   "folders",    "playlists", "audiobooks", "album",
                                               "np",       "shared",     "artistalbums", "genrealbums", "playlist"};
     static_assert(std::size(kScreenName) == (size_t)Screen::Playlist + 1, "every screen has a name");
+    static_assert(std::size(kKindName) == (size_t)Kind::Fall + 1, "every move kind has a name");
     std::string s = "style";
     for (size_t i = 0; i < stack_.size(); i++)
         s += (i ? "," : " ") + std::string(kScreenName[(int)stack_[i].screen]);
@@ -1167,6 +1179,52 @@ Rect Style::playing_cover(int side, bool& ring) const
         return {};
     ring = true;
     return row_art(sd, sd.ring_row);
+}
+
+void Style::rise(int side, int row)
+{
+    Rect box, at;
+    if (move_.kind != Kind::Bands || move_.from != side || !label_at(side, row, box, at))
+        return;
+    move_.kind = Kind::Rise;
+    move_.layer = (uint16_t)(kStyL0 + side);
+    move_.box = box;
+    move_.src = at;
+}
+
+void Style::fall()
+{
+    const Side &b = sides_[move_.from], &a = sides_[move_.to];
+    Screen s = (Screen)b.screen, under = (Screen)a.screen;
+    int row = -1;
+    if (under == Screen::Home) {
+        for (int i = 0; i < home_rows(); i++)
+            if (home_at(i) < (int)std::size(kHomeScreens) && kHomeScreens[home_at(i)] == s)
+                row = i;
+    } else if (under == Screen::Music) {
+        for (int i = 0; i < (int)std::size(kMusicScreens); i++)
+            if (kMusicScreens[i] == s)
+                row = i;
+    } else if (under == Screen::Artists && s == Screen::ArtistAlbums) {
+        for (int r = first_row(a), n = rows_shown(a); r < n; r++)
+            if (artist_at((uint32_t)r) == b.item)
+                row = r;
+    } else if (under == Screen::Genres && s == Screen::GenreAlbums) {
+        row = (int)b.item;
+    } else if (under == Screen::Folders && s == Screen::Folders && a.lib.folders && a.lib.folders->count()) {
+        const Folders& f = *a.lib.folders;
+        row = (int)(b.item - f.dir(folder_of(f, a.item)).child);
+    }
+    Rect head = header_box(b), box, at;
+    if (row < 0 || head.empty() || !label_at(move_.to, row, box, at))
+        return;
+    move_.kind = Kind::Fall;
+    move_.layer = (uint16_t)(kStyL0 + move_.to);
+    move_.box = box;
+    move_.src = at;
+    move_.dst = head;
+    move_.count = count_box(b);
+    move_.empty = empty_box(b);
 }
 
 void Style::shrink()
@@ -1830,6 +1888,7 @@ Act Style::event(const Event& e, int64_t now)
     }
     Event p = std_event(e);
     Target t = hit(p.px_x >> kFxBits, p.px_y >> kFxBits);
+    int tapped = front_;
     const Side& sd = sides_[front_];
     Screen s = (Screen)sd.screen;
     switch (t.hit) {
@@ -1838,8 +1897,10 @@ Act Style::event(const Event& e, int64_t now)
         return Act::None;
     case Hit::Item: {
         int at = home_at(t.n);
-        if (at < (int)std::size(kHomeScreens))
+        if (at < (int)std::size(kHomeScreens)) {
             open(kHomeScreens[at], kNone, now);
+            rise(tapped, t.n);
+        }
         return at == (int)std::size(kHomeScreens) ? Act::Settings : Act::None;
     }
     case Hit::Recent:
@@ -1860,6 +1921,7 @@ Act Style::event(const Event& e, int64_t now)
     switch (s) {
     case Screen::Music:
         open(kMusicScreens[t.n], kNone, now);
+        rise(tapped, t.n);
         return Act::None;
     case Screen::Albums:
     case Screen::Audiobooks:
@@ -1870,9 +1932,11 @@ Act Style::event(const Event& e, int64_t now)
         return Act::None;
     case Screen::Artists:
         open(Screen::ArtistAlbums, artist_at((uint32_t)t.n), now);
+        rise(tapped, t.n);
         return Act::None;
     case Screen::Genres:
         open(Screen::GenreAlbums, (uint32_t)t.n, now);
+        rise(tapped, t.n);
         return Act::None;
     case Screen::Playlists:
         push_move(Screen::Playlist, (uint32_t)t.n, now, cover, false);
@@ -1881,6 +1945,7 @@ Act Style::event(const Event& e, int64_t now)
         if (!it.tracked) {
             const Folders& f = *sd.lib.folders;
             open(Screen::Folders, f.dir(folder_of(f, sd.item)).child + (uint32_t)t.n, now);
+            rise(tapped, t.n);
             return Act::None;
         }
         break;
@@ -2116,11 +2181,11 @@ bool Style::StyleSrc::extent(uint16_t id, PaintedExt& e) const
 
 bool Style::StyleSrc::rects(uint16_t id, const Rect*& out, int& n) const
 {
-    bool run = st->running();
-    if (!st->on() || (id == kStyHairFrom && !run))
+    bool run = st->running(), from = id == kStyRingFrom || id == kStyHairFrom;
+    if (!st->on() || (from && !run))
         return false;
-    const Side& sd = st->sides_[id == kStyHairFrom ? st->move_.from : run ? st->move_.to : st->front_];
-    if (id == kStyRing && sd.rings) {
+    const Side& sd = st->sides_[from ? st->move_.from : run ? st->move_.to : st->front_];
+    if ((id == kStyRing || id == kStyRingFrom) && sd.rings) {
         out = sd.ring;
         n = sd.rings;
         return true;

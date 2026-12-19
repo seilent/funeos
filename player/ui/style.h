@@ -31,8 +31,8 @@ struct AlbumArtistList;
 
 namespace style {
 
-constexpr uint16_t kStyP0 = 349, kStyP1 = 350, kStyL0 = 351, kStyL1 = 352, kStyT = 353, kStyArt = 355, kStyMark = 356,
-                   kStyText2 = 357, kStyRing = 358, kStyHair = 359, kStyHairFrom = 360;
+constexpr uint16_t kStyP0 = 349, kStyP1 = 350, kStyL0 = 351, kStyL1 = 352, kStyT = 353, kStyRingFrom = 354,
+                   kStyArt = 355, kStyMark = 356, kStyText2 = 357, kStyRing = 358, kStyHair = 359, kStyHairFrom = 360;
 constexpr uint16_t kStyIds = 12;
 
 constexpr int px_of(fx t) { return t >> kFxBits; }
@@ -99,7 +99,7 @@ constexpr Rect form_slot(int i)
     return {0, y, i ? kText2W : kToastSlotW, y + kFormSlotH};
 }
 
-constexpr int kArtSlots = 16, kArtSlotH = 80, kArtSlotDy = 36, kTextSlots = 26, kTextSlotH = 48, kTextSlotDy = 24;
+constexpr int kArtSlots = 15, kArtSlotH = 80, kArtSlotDy = 36, kTextSlots = 25, kTextSlotH = 48, kTextSlotDy = 24;
 constexpr int kArtAbove = 3, kTextAbove = 6;
 
 constexpr Rect art_slot(int i) { return {0, i * kArtSlotH, kPortraitW, (i + 1) * kArtSlotH}; }
@@ -116,6 +116,10 @@ constexpr int kNpBoxes = 6;
 constexpr Rect np_slot(int i) { return {0, i * kNpSlotH, kPortraitW, (i + 1) * kNpSlotH}; }
 
 constexpr int kBands = kPortraitH / px_of(tok::rail_bandH);
+constexpr int bands_ms()
+{
+    return (kBands - 1) * ms_of(tok::rail_bandGap) + ms_of(tok::rail_bandLead) + ms_of(tok::rail_bandMs);
+}
 
 constexpr bool all_inside(Rect (*at)(int), int n, int w, int h)
 {
@@ -157,6 +161,8 @@ enum class Screen : uint8_t {
     GenreAlbums,
     Playlist
 };
+
+inline constexpr Screen kHomeScreens[] = {Screen::Music, Screen::Playlists, Screen::Audiobooks};
 
 enum class Move : uint8_t { Rest, Entering, Leaving };
 
@@ -336,13 +342,15 @@ public:
     }
 
 private:
-    enum class Kind : uint8_t { None, Bands, Back, Grow, Shrink };
+    enum class Kind : uint8_t { None, Bands, Back, Grow, Shrink, Rise, Fall };
     struct PageMove {
         Kind kind = Kind::None;
         int64_t asked = -1, at = -1, end = -1;
         int from = 0, to = 0;
         Rect src, dst;
         uint32_t cell = 0;
+        uint16_t layer = 0;
+        Rect box, count, empty;
         bool ring = false;
         bool cut = false;
         uint32_t said = 0;
@@ -508,6 +516,16 @@ private:
     bool play_now(const Side& sd, int row, Now& out) const;
     Rect playing_cover(int side, bool& ring) const;
     void shrink();
+    void rise(int side, int row);
+    void fall();
+    bool label_at(int side, int row, Rect& box, Rect& at) const;
+    std::string header_fit(const std::string& word, int count64) const;
+    std::string header_line(const Side& sd) const;
+    Rect header_box(const Side& sd) const;
+    Rect count_box(const Side& sd) const;
+    Rect empty_box(const Side& sd) const;
+    void label_ops(Frame& f, uint16_t first, int64_t t) const;
+    void title_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live) const;
     void push_move(Screen s, uint32_t item, int64_t now, Rect from, bool ring);
     void bump(Pl& p, Rect r);
     void bump_form(Form k);
@@ -523,7 +541,13 @@ private:
     Rect form_rect(int64_t now) const;
     bool busy() const { return move_.kind != Kind::None || move_.cut; }
     bool running() const { return move_.kind != Kind::None && move_.at >= 0; }
-    int grow_from() const { return move_.kind == Kind::Shrink ? move_.to : move_.from; }
+    bool label_move() const { return move_.kind == Kind::Rise || move_.kind == Kind::Fall; }
+    bool flying(int64_t now) const
+    {
+        return running() && label_move() &&
+               (move_.kind == Kind::Rise ? now - move_.at : move_.end - now) < ms_of(tok::rail_growMs);
+    }
+    int grow_from() const { return move_.kind == Kind::Shrink || move_.kind == Kind::Fall ? move_.to : move_.from; }
     int grow_to() const { return 1 - grow_from(); }
     static bool runs(int64_t at, int64_t now, int ms) { return at >= 0 && now - at < ms; }
     int veil(int64_t now) const;

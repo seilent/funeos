@@ -23,13 +23,15 @@ constexpr uint16_t kRailGround = 0, kRailIdle = 1, kRailGlyphs = 3, kRailTurn = 
                    kRailSpans = 11, kRailOnAccent = 14, kRailTicks = 17, kRailTurnOnKey = 19, kRailTurnOnAccent = 20;
 constexpr uint16_t kOpRows = 1, kOpAlbumCell = 1, kOpAlbumRows = 2, kOpRing = 30;
 constexpr uint16_t kOpNpLines = 1, kOpNpCell = 2, kOpNpTrack = 3, kOpNpFill = 4, kOpNpName = 5, kOpNpVeil = 6;
-constexpr uint16_t kOpFocus = 58, kOpKeyLine = 80, kOpFlyVeil = 85, kOpTab = 86;
+constexpr uint16_t kOpFocus = 58, kOpKeyLine = 80, kOpFlyVeil = 85, kOpTab = 86, kOpLabel = 89, kOpHide = 90,
+                   kOpHeader = 91, kOpPageFade = kOpFly, kOpHeadFade = kOpFlyRing;
 constexpr uint16_t kOpFormLead = 87, kOpFormGround = 92, kOpNoticeBar = 93, kOpFormText = 94;
 constexpr const char* kHomeItems[] = {"Music", "Playlists", "Audiobooks", "Settings"};
 constexpr int kHomeRows = (int)std::size(kHomeItems), kHomeLines = kHomeRows + 2, kHeroBoxes = 4;
 static_assert(std::string_view(kHomeItems[kListsRow]) == "Playlists" &&
                   std::string_view(kHomeItems[kBooksRow]) == "Audiobooks",
               "each switch hides its own home row");
+static_assert(std::size(kHomeScreens) + 1 == std::size(kHomeItems), "every home row but the last opens a screen");
 constexpr const char* kRecent = "Recent";
 constexpr TextStyle kTrackNumber{Weight::StyleRegular, px_of(tok::rail_trackNumber)};
 constexpr TextStyle kHeroTitle{Weight::StyleBold, px_of(tok::rail_homeTitle)};
@@ -44,6 +46,9 @@ constexpr TextStyle kRecentLabel{Weight::StyleRegular, px_of(tok::rail_recentLab
 constexpr TextStyle kToastTitle{Weight::StyleSemiBold, px_of(tok::rail_toastTitle)};
 constexpr TextStyle kToastArtist{Weight::StyleRegular, px_of(tok::rail_toastArtist)};
 constexpr TextStyle kNoticeLine{Weight::StyleRegular, px_of(tok::rail_noticeText)};
+constexpr TextStyle kHeaderWord{Weight::StyleBold, px_of(tok::rail_header)};
+constexpr TextStyle kHeaderCount{Weight::StyleRegular, px_of(tok::rail_headerCount)};
+constexpr TextStyle kTextValue{Weight::StyleRegular, px_of(tok::rail_textValue)};
 
 constexpr int artist_base(size_t title_lines)
 {
@@ -109,6 +114,8 @@ static_assert(spans_listed(), "the board's key span table holds every key the ra
 constexpr bool in_slot(fx base, fx size, int dy) { return px_of(base) - px_of(size) >= dy; }
 
 constexpr int kTrackRowsFit = rows_fit(tok::rail_trackTop, tok::rail_trackPitch);
+constexpr Rect kHeadSlot = art_slot(kArtSlots);
+constexpr int kHeadBase = kHeadSlot.y0 - kArtSlotDy + px_of(tok::rail_artTitleBaseline);
 constexpr int kSetBoxes = std::max(kNpBoxes, kHomeLines);
 constexpr int kLineBoxes = 2 * std::max({2 * kNpBoxes + kHomeLines + 1 + kRecentCells,
                                          kHeroBoxes + 1 + kTrackRowsFit + 1, kTextRowsFit + 1, 2 * (kArtRowsFit + 1)});
@@ -116,6 +123,14 @@ constexpr int kLineBoxes = 2 * std::max({2 * kNpBoxes + kHomeLines + 1 + kRecent
 static_assert(kArtRowsFit <= kArtSlots && kArtRowsFit <= kRowCells && kTextRowsFit <= kTextSlots &&
                   kTrackRowsFit <= kTextSlots,
               "every shown row has its own slot and cover cell");
+static_assert(kArtSlots >= kArtRowsFit + 1 + 2 * kArtAbove &&
+                  kTextSlots >= std::max(kTextRowsFit, kTrackRowsFit) + 1 + 2 * kTextAbove,
+              "a row ring holds every row a scroll shows and as many rows below as it keeps above");
+static_assert(kHeadSlot.y1 <= kPortraitH && art_slot(kArtSlots - 1).y1 <= kHeadSlot.y0 &&
+                  text_slot(kTextSlots - 1).y1 <= kHeadSlot.y0 &&
+                  px_of(tok::rail_header) <= px_of(tok::rail_artTitle) &&
+                  in_slot(tok::rail_artTitleBaseline, tok::rail_header, kArtSlotDy),
+              "the header word's slot sits below both row rings in the StyL extent and holds the word");
 static_assert(all_inside(art_slot, kArtSlots, kPortraitW, kPortraitH) &&
                   all_inside(text_slot, kTextSlots, kPortraitW, kPortraitH),
               "every row slot sits inside the StyL extent");
@@ -142,8 +157,13 @@ void Style::ops(Frame& f, uint16_t first, int64_t now, bool live) const
     if (!running()) {
         side_ops(f, first, front_, kScreen, -1, true, now, live);
         track_ops(f, first, now);
-    } else if (move_.kind == Kind::Grow || move_.kind == Kind::Shrink) {
-        grow_ops(f, first, move_.kind == Kind::Grow ? now - move_.at : move_.end - now, now, live);
+    } else if (move_.kind == Kind::Grow || move_.kind == Kind::Shrink || label_move()) {
+        bool fwd = move_.kind == Kind::Grow || move_.kind == Kind::Rise;
+        int64_t t = fwd ? now - move_.at : move_.end - now;
+        if (label_move())
+            title_ops(f, first, t, now, live);
+        else
+            grow_ops(f, first, t, now, live);
     } else {
         bool back = move_.kind == Kind::Back;
         side_ops(f, first, back ? move_.to : move_.from, kScreen, -1, back, now, live);
@@ -168,6 +188,11 @@ void Style::side_ops(Frame& f, uint16_t first, int side, Rect band, int64_t t, b
         np_ops(f, first, side, now, live);
     else if (art_list(sd) || text_list(sd))
         list_ops(f, first, side, band, t, ring, now);
+    if (side == grow_from() && flying(now) && !move_.src.intersect(band).empty())
+        if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpHide))) {
+            o->src = move_.src;
+            o->rgb = roles_->dark;
+        }
 }
 
 void Style::band_ops(Frame& f, uint16_t first, int64_t now, bool live) const
@@ -1199,9 +1224,9 @@ void Style::list_ops(Frame& f, uint16_t first, int side, Rect band, int64_t t, b
     }
     if (!sd.rings || !meets(sd.ring_box.y0, sd.ring_box.y1))
         return;
-    if (ring) {
+    if (ring || t < 0) {
         if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpRing))) {
-            o->layer = kStyRing;
+            o->layer = running() && side == move_.from ? kStyRingFrom : kStyRing;
             o->src = sd.ring_box;
             o->rgb = r.accent;
             o->a = in;
@@ -1369,6 +1394,134 @@ int Style::home_boxes(Rect* out, int* ink) const
         k++;
     }
     return k;
+}
+
+bool Style::label_at(int side, int row, Rect& box, Rect& at) const
+{
+    const Side& sd = sides_[side];
+    if (sd.screen == (int)Screen::Home) {
+        HomeLine ls[kHomeLines];
+        if (row < 0 || row >= std::min(home_lines(ls), home_rows() - 1))
+            return false;
+        const HomeLine& l = ls[row];
+        box = at = line_box(l.x, l.x + (fonts_.width64(l.st, l.text) + 63) / 64, l.base, l.st.px, 0);
+        return true;
+    }
+    bool art = art_list(sd);
+    Item it;
+    if ((!art && !text_list(sd)) || row < first_row(sd) || row >= rows_shown(sd) || !list_item(sd, row, it) ||
+        it.tracked)
+        return false;
+    Rect s = art ? art_slot(row % kArtSlots) : text_slot(row % kTextSlots);
+    RowFit rf = row_fit(sd, it, art || it.value.empty() ? 0 : fonts_.width64(kTextValue, it.value.c_str()));
+    int base = art ? s.y0 - kArtSlotDy + px_of(tok::rail_artTitleBaseline)
+                   : s.y0 - kTextSlotDy + px_of(tok::rail_textBaseline);
+    int dy = row_band(sd, row).y0 - s.y0;
+    box = line_box(rf.x, rf.x + (fonts_.width64(rf.title, rf.line.c_str()) + 63) / 64, base, rf.title.px, 0);
+    at = {box.x0, box.y0 + dy, box.x1, box.y1 + dy};
+    return !rf.line.empty() && at.y0 >= list_top(sd) && at.y1 <= kScreen.y1;
+}
+
+std::string Style::header_fit(const std::string& word, int count64) const
+{
+    int x0 = px_of(tok::rail_contentX0), x1 = px_of(tok::rail_contentX1);
+    std::vector<std::string> lines;
+    fit(kHeaderWord, word, x1 * 64 - x0 * 64 - (count64 ? count64 + px_of(tok::rail_trackTitleGap) * 64 : 0), 1, lines);
+    return lines.empty() ? std::string() : lines[0];
+}
+
+std::string Style::header_line(const Side& sd) const
+{
+    std::string word, count;
+    if (!header(sd, word, count))
+        return {};
+    return header_fit(word, count.empty() ? 0 : fonts_.width64(kHeaderCount, count.c_str()));
+}
+
+Rect Style::header_box(const Side& sd) const
+{
+    std::string line = header_line(sd);
+    if (line.empty())
+        return {};
+    int x0 = px_of(tok::rail_contentX0), x1 = x0 + (fonts_.width64(kHeaderWord, line.c_str()) + 63) / 64;
+    return line_box(x0, x1, px_of(tok::rail_headerBaseline), kHeaderWord.px, 0);
+}
+
+Rect Style::count_box(const Side& sd) const
+{
+    std::string word, count;
+    if (!header(sd, word, count) || count.empty())
+        return {};
+    int x1 = px_of(tok::rail_contentX1), x0 = x1 - (fonts_.width64(kHeaderCount, count.c_str()) + 63) / 64;
+    return line_box(x0, x1, px_of(tok::rail_headerBaseline), kHeaderCount.px, 0);
+}
+
+Rect Style::empty_box(const Side& sd) const
+{
+    std::string word, count;
+    if (!header(sd, word, count) || count.empty() || list_size(sd))
+        return {};
+    bool art = art_list(sd);
+    TextStyle none{Weight::StyleRegular, px_of(art ? tok::rail_artSub : tok::rail_textValue)};
+    std::string empty = empty_word((Screen)sd.screen);
+    int x0 = px_of(tok::rail_contentX0), x1 = x0 + (fonts_.width64(none, empty.c_str()) + 63) / 64;
+    int base = row_top(sd, 0) + px_of(art ? tok::rail_artTitleBaseline : tok::rail_textBaseline);
+    return line_box(x0, x1, base, none.px, 0);
+}
+
+void Style::title_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live) const
+{
+    int ms = ms_of(tok::rail_growMs);
+    if (t < ms) {
+        side_ops(f, first, grow_from(), kScreen, -1, move_.kind == Kind::Fall, now, live);
+        int fade = ms_of(tok::rail_veilMs);
+        fx p = curve(Curve::Soft, fx_div(fx_int((int)std::min<int64_t>(t, fade)), fx_int(fade)));
+        if (int a = fx_round(fx_mul(fx_int(256), p)))
+            if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpPageFade))) {
+                o->src = {kScreen.x0, px_of(tok::rail_statusH), px_of(tok::rail_x0), kScreen.y1};
+                o->rgb = roles_->dark;
+                o->a = a;
+            }
+        label_ops(f, first, t);
+        return;
+    }
+    side_ops(f, first, grow_to(), kScreen, t - ms + ms_of(tok::rail_rowsFrom), false, now, live);
+    fx p = curve(Curve::Arrive, fx_div(fx_int((int)(t - ms)), fx_int(ms_of(tok::rail_rowsMs))));
+    int a = 256 - fx_round(fx_mul(fx_int(256), p));
+    const Rect boxes[] = {move_.count, move_.empty};
+    for (size_t i = 0; i < std::size(boxes); i++)
+        if (Op* o = a > 0 && !boxes[i].empty() ? f.add(OpKind::Fill, (uint16_t)(first + kOpHeadFade + i)) : nullptr) {
+            o->src = boxes[i];
+            o->rgb = roles_->dark;
+            o->a = a;
+        }
+}
+
+void Style::label_ops(Frame& f, uint16_t first, int64_t t) const
+{
+    int len = ms_of(tok::rail_growMs);
+    fx p = curve(Curve::Sweep, fx_div(fx_int((int)std::min<int64_t>(t, len)), fx_int(len)));
+    Rect s = move_.src, d = move_.dst, b = move_.box;
+    if (b.empty())
+        return;
+    int dy = kHeadBase - px_of(tok::rail_headerBaseline), in = fx_round(fx_mul(fx_int(256), p));
+    fx x = fx_lerp(fx_int(s.x0), fx_int(d.x0), p), y = fx_lerp(fx_int(s.y0), fx_int(d.y0), p);
+    fx h = fx_lerp(fx_int(s.y1 - s.y0), fx_int(d.y1 - d.y0), p);
+    auto word = [&](uint16_t id, uint16_t layer, Rect box, int a) {
+        fx scale = fx_div(h, fx_int(box.y1 - box.y0));
+        if (Op* o = a > 0 ? f.add(OpKind::Quad, (uint16_t)(first + id)) : nullptr) {
+            o->layer = layer;
+            o->version = pl_[pl_of(layer)].ver;
+            o->stand = pl_[pl_of(layer)].stand();
+            o->src = box;
+            o->xf = Xform::at(x - fx_mul(scale, fx_int(box.x0)), y - fx_mul(scale, fx_int(box.y0)));
+            o->xf.scale = scale;
+            o->sample = Sample::Linear;
+            o->a = a;
+        }
+    };
+    word(kOpLabel, move_.layer, b, 256 - in);
+    word(kOpHeader, (uint16_t)(kStyL0 + grow_to()), {d.x0, d.y0 + dy, d.x1, d.y1 + dy}, in);
 }
 
 Rect Style::row_band(const Side& sd, int k) const
@@ -1744,14 +1897,9 @@ void Style::paint_header(Canvas& c, const Side& sd) const
     if (!header(sd, word, count))
         return;
     const Roles& r = *roles_;
-    TextStyle head{Weight::StyleBold, px_of(tok::rail_header)};
-    TextStyle sub{Weight::StyleRegular, px_of(tok::rail_headerCount)};
     int x0 = px_of(tok::rail_contentX0), x1 = px_of(tok::rail_contentX1), base = px_of(tok::rail_headerBaseline);
-    int cw = draw_line(c, sub, count, x1, base, r.text2, true);
-    std::vector<std::string> lines;
-    fit(head, word, x1 * 64 - x0 * 64 - (cw ? cw + px_of(tok::rail_trackTitleGap) * 64 : 0), 1, lines);
-    if (!lines.empty())
-        draw_line(c, head, lines[0], x0, base, r.light, false);
+    int cw = draw_line(c, kHeaderCount, count, x1, base, r.text2, true);
+    draw_line(c, kHeaderWord, header_fit(word, cw), x0, base, r.light, false);
     if (!count.empty() && !list_size(sd)) {
         bool art = art_list(sd);
         TextStyle none{Weight::StyleRegular, px_of(art ? tok::rail_artSub : tok::rail_textValue)};
@@ -1803,14 +1951,18 @@ int Style::track_title_x(const Side& sd) const
 void Style::paint_rows(Canvas& c, const Side& sd) const
 {
     bool art = art_list(sd);
+    const Roles& r = *roles_;
     if (!art && !text_list(sd)) {
         paint_name(c, sd);
+        HomeLine ls[kHomeLines];
+        for (int i = 0, n = sd.screen == (int)Screen::Home ? std::min(home_lines(ls), home_rows() - 1) : 0; i < n; i++)
+            draw_line(c, ls[i].st, ls[i].text, ls[i].x, ls[i].base, r.light, false);
         return;
     }
-    const Roles& r = *roles_;
-    TextStyle value{Weight::StyleRegular, px_of(tok::rail_textValue)};
     TextStyle times{Weight::StyleRegular, px_of(tok::rail_trackTime)};
     int x0 = px_of(tok::rail_contentX0), x1 = px_of(tok::rail_contentX1);
+    if (!c.clip().intersect(kHeadSlot).empty())
+        draw_line(c, kHeaderWord, header_line(sd), x0, kHeadBase, r.light, false);
     Item it;
     int first = first_row(sd), back = art ? kArtAbove : kTextAbove, lo = std::max(0, first - back);
     int hi = std::min(list_size(sd), first + (art ? kArtSlots : kTextSlots) - back);
@@ -1832,7 +1984,7 @@ void Style::paint_rows(Canvas& c, const Side& sd) const
             draw_line(c, rf.title, rf.line, rf.x, base, it.track == shown_.track ? r.key : r.light, false);
             continue;
         }
-        RowFit rf = row_fit(sd, it, draw_line(c, value, it.value, x1, base, r.text2, true));
+        RowFit rf = row_fit(sd, it, draw_line(c, kTextValue, it.value, x1, base, r.text2, true));
         draw_line(c, rf.title, rf.line, rf.x, base, r.light, false);
     }
 }

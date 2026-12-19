@@ -626,6 +626,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     text("kMkfs", board::kMkfs);
     text("kMkfsExfat", board::kMkfsExfat);
     text("kFsckExfat", board::kFsckExfat);
+    flag("kExfatReadOnly", board::kExfatReadOnly);
     list("kRecoveryNames", board::kRecoveryNames);
     flag("kPlayerPkg", board::kPlayerPkg);
     text("kPlayerFile", board::kPlayerFile);

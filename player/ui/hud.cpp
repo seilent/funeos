@@ -224,6 +224,15 @@ constexpr bool plate_tilts(int i) { return i != VolumeHud::PNumber && i != Volum
 
 }
 
+VolumeHud::VolumeHud()
+{
+    size_t n = (size_t)(tok::nameLines >> kFxBits);
+    block_room(artist_b_, n);
+    block_room(title_b_, n);
+    was_a_.reserve(n);
+    was_t_.reserve(n);
+}
+
 void VolumeHud::show(int64_t now, int percent, bool playing, const std::string& artist, const std::string& title)
 {
     Scope scope(Fit::Kept, "vol");
@@ -1412,7 +1421,8 @@ void VolumeHud::build(Fonts& f, GlyphCache& g, bool spare)
                        text_right() * 64 - to64(tok::vol_textX), {1, most, Break::Greedy, 0, false, false, false, true},
                        t ? title_b_ : artist_b_);
         };
-        std::vector<std::pair<size_t, size_t>> was_a = artist_b_.lines, was_t = title_b_.lines;
+        was_a_ = artist_b_.lines;
+        was_t_ = title_b_.lines;
         if (fresh) {
             shrink_ = {};
             wrap(false, (size_t)(tok::nameLines >> kFxBits));
@@ -1423,7 +1433,7 @@ void VolumeHud::build(Fonts& f, GlyphCache& g, bool spare)
             wrap(t, block_n(t ? title_b_ : artist_b_) - 1);
             shrink_ = {};
         }
-        bool broke = artist_b_.lines != was_a || title_b_.lines != was_t;
+        bool broke = artist_b_.lines != was_a_ || title_b_.lines != was_t_;
         lift_for_ = title_;
         lift_artist_ = artist_;
         lift_set_ = !owed;

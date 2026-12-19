@@ -20,6 +20,12 @@ const Role& lyric_role() { return sz().npLyricNext; }
 
 }
 
+LockPage::LockPage(Fonts& f, TileCache& t, GlyphCache& g) : fonts_(f), tiles_(t), glyphs_(g)
+{
+    for (TextBlock& b : text_b_)
+        block_room(b, (size_t)(tok::nameLines >> kFxBits));
+}
+
 void LockPage::show(int64_t, bool whole)
 {
     lyric_at_ = -1000000;

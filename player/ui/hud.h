@@ -36,6 +36,7 @@ constexpr VolLay vol_lay()
 
 class VolumeHud {
 public:
+    VolumeHud();
     enum Hit { None = -1, Exit, Plus, Minus, Prev, Ring, Next };
     enum class Act : uint8_t { None, Pass, Plus, Minus, Prev, Ring, Next, Volume, Seek, Draw, SeekEnd };
     struct Pos {
@@ -335,6 +336,7 @@ private:
     int near_[4] = {-1, -1, -1, -1};
     int artist_base_ = 0, title_base_ = 0, title_px_ = 0;
     TextBlock artist_b_, title_b_;
+    std::vector<std::pair<size_t, size_t>> was_a_, was_t_;
     Shrink shrink_;
     bool lift_set_ = false, lift_ready_ = false;
     std::string lift_for_, lift_artist_;

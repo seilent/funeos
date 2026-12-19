@@ -19,7 +19,7 @@ namespace fd {
 
 class LockPage {
 public:
-    LockPage(Fonts& f, TileCache& t, GlyphCache& g) : fonts_(f), tiles_(t), glyphs_(g) {}
+    LockPage(Fonts& f, TileCache& t, GlyphCache& g);
     void show(int64_t now, bool whole = true);
     void set_phone_art(const PhoneArt* a, const BtPhone* p)
     {

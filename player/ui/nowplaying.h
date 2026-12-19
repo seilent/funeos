@@ -132,6 +132,10 @@ public:
     NowPlaying(Fonts& f, TileCache& t, GlyphCache& g) : fonts_(f), tiles_(t), glyphs_(g)
     {
         press_[kMarkPress].scaled = true;
+        size_t n = (size_t)(tok::nameLines >> kFxBits);
+        glow_text_room(title_text_, n);
+        for (Drop* d : {&drops_[0], &drops_[1], &drop_hold_, &kept_.drop, &slot_drop_})
+            d->room(n);
     }
     void set_player(Player* p) { player_ = p; }
     void sync(int64_t now);
@@ -1372,6 +1376,13 @@ private:
         int base[4] = {}, gap[4] = {};
         TextBlock next_b[3];
         int next_y[3] = {};
+        void room(size_t n)
+        {
+            for (TextBlock& b : head)
+                block_room(b, n);
+            for (TextBlock& b : next_b)
+                block_room(b, n);
+        }
     };
     struct HeldView {
         bool on = false, variant = false, land = false;
@@ -1426,7 +1437,7 @@ private:
     mutable Drop drops_[2];
     Drop drop_hold_;
     bool drop_held_ = false;
-    Drop drop_rec(const Shown& t) const;
+    const Drop& drop_rec(const Shown& t) const;
     const Image* rest_bd_px_ = nullptr;
     uint32_t rest_bd_ver_ = 0;
     struct MixRec {

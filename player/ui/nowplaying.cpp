@@ -2401,7 +2401,7 @@ fx NowPlaying::title_du() const
     return fx_div(fx_int(title_dy()), ppu());
 }
 
-NowPlaying::Drop NowPlaying::drop_rec(const Shown& t) const
+const NowPlaying::Drop& NowPlaying::drop_rec(const Shown& t) const
 {
     Scope scope(Fit::Kept, "np");
     return drop_ref(t);

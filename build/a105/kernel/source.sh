@@ -14,7 +14,6 @@ die() {
 src=$1/tree/$ksrc
 dst=$2
 table=$here/kernel.txt
-[[ -f $table ]] || table=$here/../../../kernel/boards/a105/kernel.txt
 [[ -f $table ]] || die "no kernel table $table"
 recipe=$here/../image.conf
 [[ -f $recipe ]] || die "no recipe $recipe with the ktree line"

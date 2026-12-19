@@ -33,7 +33,7 @@ hook_kernel() {
                 case $p in dir | rev | release) continue ;; esac
                 [[ -f $kernel/$p ]] || die "no $kernel/$p"
                 have=$(md5sum < "$kernel/$p" | cut -c1-32)
-                [[ $have == "$want" ]] || die "$kernel/$p md5 $have, kernel/boards/a105/kernel.txt has $want"
+                [[ $have == "$want" ]] || die "$kernel/$p md5 $have, build/a105/kernel/kernel.txt has $want"
             done < "$table"
             grep -qaF "Linux version $release (" "$kernel/Image" || die "$kernel/Image is not release $release"
             grep -qaF "MemAvailable:" "$kernel/Image" ||

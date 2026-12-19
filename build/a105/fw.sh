@@ -11,7 +11,7 @@ sfx=
 [[ $bringup == 1 ]] && sfx=-bringup
 dir=${FUNEOS_A105_SCRATCH:-$work/a105-fw$sfx}
 out=$work/out/a105$sfx
-table=$repo/kernel/boards/a105/kernel.txt
+table=$repo/build/a105/kernel/kernel.txt
 kernel=${FUNEOS_A105_KERNEL:-$repo/$(awk '$1 == "dir" {print $2}' "$table")}
 stock=${FUNEOS_A105_STOCK:-$repo/work/nw-a105/ota/img000}
 bootb_src=${FUNEOS_A105_BOOTB:-$repo/work/nw-a105/root/ap/apatch-boot-r2.img}
@@ -36,7 +36,7 @@ usage: build/a105/fw.sh rootfs
        build/a105/fw.sh verify
        build/a105/fw.sh all
        build/a105/fw.sh imglist
-Kernel: \$FUNEOS_A105_KERNEL (default the dir in kernel/boards/a105/kernel.txt), every file checked against that
+Kernel: \$FUNEOS_A105_KERNEL (default the dir in build/a105/kernel/kernel.txt), every file checked against that
 table, its config with CONFIG_EXFAT_FS=y. Scratch: \$FUNEOS_A105_SCRATCH (default \$FUNEOS_WORK/a105-fw). Output:
 \$FUNEOS_WORK/out/a105/.
 \$FUNEOS_A105_BRINGUP=1 adds /etc/funeos/norefill (no A/B refill on any path) and builds into a105-fw-bringup and

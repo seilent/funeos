@@ -25,8 +25,7 @@ WORK is a fresh dir. TARBALL is Sony's 2021 gpl_source.tgz (sha256 $sha).
 tree extracts kernel_imx into WORK/tree/$ksrc and applies patches/series.
 The full build then builds in WORK/tree/$kobj, stages into WORK/stage in the
 kernel.txt layout, checks every row of KERNEL_TXT (default kernel.txt beside
-this script, else the repo's kernel/boards/a105/kernel.txt), writes hash to
-WORK/stage/ktree, and in the repo checks the ktree line of
+this script), writes hash to WORK/stage/ktree, and in the repo checks the ktree line of
 build/a105/image.conf against hash. hash prints the sha256 of the files here
 but kernel.txt.
 Toolchain: \$FUNEOS_A105_TC, required by the full build.
@@ -95,7 +94,6 @@ fi
 w=$1
 tgz=$2
 table=${3:-$here/kernel.txt}
-[[ -n ${3:-} || -f $table ]] || table=$here/../../../kernel/boards/a105/kernel.txt
 [[ ! -e $w ]] || die "$w exists, give a fresh work dir"
 [[ -f $tgz ]] || die "no tarball $tgz"
 [[ $mode == tree || -f $table ]] || die "no kernel table $table"

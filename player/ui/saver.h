@@ -5,6 +5,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <optional>
 #include <random>
 #include <string>
 #include <string_view>
@@ -1330,9 +1331,9 @@ private:
     };
     bool mv_rows(const TextStyle& st, std::string_view s, int width, std::vector<MvRow>& out, bool words = false,
                  bool split = false, const std::function<int(const GlyphRun&, uint32_t)>& less = {},
-                 uint32_t from = 0);
+                 uint32_t from = 0, std::optional<Dir> base = std::nullopt);
     GlyphRun mv_dots(const TextStyle& st, std::string_view t, int width, std::string_view tail = {},
-                     uint32_t* kept = nullptr);
+                     uint32_t* kept = nullptr, Dir d = Dir::Auto);
     struct MvFit {
         bool vert = false, capped = false, narrow = true;
         int px = 0, at = -1, rows = 0;

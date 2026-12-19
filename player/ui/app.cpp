@@ -4289,7 +4289,9 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
         e.sh = fx_int(kPortraitH);
         int left = 0, right = 0;
         PageMove::pivrow_span(e, kPortraitW, left, right);
-        s[kClsPivRow] = {right - left + 2, unit(124)};
+        Scope pg(page_fit(PageId::Artist), "move");
+        int grow = ((tok::nameLines >> kFxBits) - 1) * hud_text_h(role::detailName);
+        s[kClsPivRow] = {right - left + 2, std::max(unit(124), std_px(fx_div(fx_int(124), fx_int(3))) + grow)};
     }
     s[kClsStrip0] = {3, gl::kScreenSlotH};
     s[kClsStrip1] = {3, gl::kScreenSlotH};

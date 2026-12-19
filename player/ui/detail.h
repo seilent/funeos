@@ -120,6 +120,16 @@ struct TileText {
 
 void tile_glow_text(const TileText& t, std::vector<GlowText>& out);
 
+struct HeadLines {
+    std::string text, first;
+    TextBlock b;
+    int px = 0, w64 = 0, grow = 0;
+    bool ready = false;
+
+    bool lay(Fonts& f, const TextStyle& st, std::string_view s, int width64);
+    bool draw(Canvas& c, Fonts& f, const TextStyle& st, int x64, int base, int a, Rect clip) const;
+};
+
 struct RingRow {
     const char* const* glyphs = nullptr;
     const fx* xs = nullptr;
@@ -552,6 +562,7 @@ public:
     bool album_art_rect(int row, Rect& r) const;
     bool draw_name(Canvas& c, int dy, int dx = 0);
     int name_dy(int* top = nullptr) const;
+    int name_grow() const { return name_.grow; }
     int block_bands(Rect* out, int cap) const;
     Rect name_prev_{};
     Rect ring_band() const;
@@ -567,6 +578,7 @@ public:
     void leave_bands(std::vector<Rect>& r, std::vector<Part>& p) const override;
     Rect act_press(Canvas& c, int64_t now) override;
     void list_live(int64_t now) override;
+    bool step(int64_t now) override;
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;
@@ -588,7 +600,13 @@ private:
     void draw_motion(Canvas& c, int64_t now);
     void pivot_band(int64_t now);
     void leave(int64_t now);
+    bool lay_name();
+    void retop(int64_t now);
+    fx grow_u() const { return fx_div(fx_int(name_.grow), ppu()); }
+    fx rows_top_u() const { return kept_u(tok::detailRowsTop) + grow_u(); }
+    int ring_top() const { return px(tok::detailRingTop) + name_.grow; }
 
+    HeadLines name_;
     Chrome chrome_;
     PivotMotion motion_;
     Surface scratch_;
@@ -674,18 +692,33 @@ public:
     Rect art_rect() const;
     const Image* art_image() const;
     void hide_art(bool on) { no_art_ = on; }
+    int artist_grow() const { return artist_l_.grow; }
+    pos64 head_u() const
+    {
+        return album_lay().docks ? (pos64)fx_div(fx_int(artist_l_.grow + title_l_.grow), ppu()) : 0;
+    }
     pos64 dock() const { return std::clamp<pos64>(list_.lift() - kept_u(kShrink), 0, kept_u(kDock)); }
     pos64 art_side() const { return (pos64)kept_u(tok::tileL) - std::min<pos64>(list_.lift(), kept_u(kShrink)); }
-    pos64 art_top() const { return (pos64)kept_u(album_lay().art_top) - dock(); }
+    pos64 art_top() const
+    {
+        return (pos64)kept_u(album_lay().art_top) + head_u() - dock() - head_u() * dock() / kept_u(kDock);
+    }
     pos64 text_rise() const;
     pos64 text_x() const;
-    pos64 rows_top() const { return art_top() + art_side() + kept_u(tok::albumRowsGap); }
+    pos64 rows_top() const
+    {
+        return (pos64)kept_u(album_lay().art_top) + head_u() - dock() + art_side() + kept_u(tok::albumRowsGap);
+    }
     bool has_rings() const { return !rows_.tracks.empty(); }
-    int ring_top_px() const { return px64((pos64)kept_u(tok::albumRowsTop) - list_.top()) + list_.view_px(); }
+    int ring_top_px() const
+    {
+        return px64((pos64)kept_u(tok::albumRowsTop) + head_u() - list_.top()) + list_.view_px();
+    }
     pos64 ring_bottom() const { return (pos64)list_.top() - list_.offset(); }
     pos64 ring_fade_start() const
     {
-        return std::max<pos64>(0, (pos64)kept_u(tok::albumRowsTop + tok::detailBlockRing) - content_bottom());
+        return std::max<pos64>(0, (pos64)kept_u(tok::albumRowsTop + tok::detailBlockRing) + head_u() -
+                                      content_bottom());
     }
     int ring_alpha() const;
     int ring_hit(fx x, fx y) const;
@@ -769,8 +802,11 @@ private:
     bool live_spot(int& row, uint32_t& ms) const;
     uint32_t spot_left(int row, uint32_t ms) const;
     void attach_rows(bool force);
+    bool lay_head();
+    void retop(int64_t now);
     void draw_rings(Canvas& c, int64_t now, bool hide_focus);
     int lines_top() const;
+    int lines_bottom() const;
     bool paint_row(Canvas& c, int r, int top, int64_t now, bool focus_shown, bool rings_off = false);
     void fade_focus();
     Act ring_act();
@@ -784,6 +820,7 @@ private:
     bool art_touch_ = false, live_ = false;
     uint32_t spot_rev_ = 0;
     uint64_t key_ = 0;
+    HeadLines artist_l_, title_l_;
     TrackRows rows_;
     ListView list_;
     RingRow rings_{kAlbumRingGlyphs, kAlbumRingX, 3, false};
@@ -865,10 +902,10 @@ bool lib_book(const Snapshot* s, uint32_t album);
 bool draw_album_header(Canvas& c, Fonts& f, const char* word = "albums", fx right = tok::canvasW);
 bool album_header_hit(Fonts& f, fx x, fx y, const char* word = "albums", fx right = tok::canvasW);
 void album_leave_bands(Fonts& f, const char* artist, const char* album, Rect art, int rows, const ListView& list,
-                       std::vector<Rect>& r, std::vector<Part>& p);
+                       std::vector<Rect>& r, std::vector<Part>& p, int grow = 0);
 int name_drop(Fonts& f, const Chrome& ch, const std::string& name, int* top = nullptr);
 void detail_leave_bands(int rows, int name_top, const ListView& list, int press_ring, bool press_row,
-                        std::vector<Rect>& r, std::vector<Part>& p);
+                        std::vector<Rect>& r, std::vector<Part>& p, int grow = 0);
 int64_t act_press_at(const Press& p, int64_t now);
 Rect press_band_of(const std::vector<Rect>& r, const std::vector<Part>& p);
 

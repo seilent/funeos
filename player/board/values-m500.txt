@@ -133,7 +133,8 @@ trait kStyleListed 1
 trait kStyleTail 1
 trait kStyleScheme Teal
 trait kRescue 0
-trait kRescueKey -1
+trait kRescueKey 164
+trait kRescueKeyDev "gpio-keys-hiby"
 trait kLogCopy Datafw
 trait kMsgDrm 1
 trait kHasWifi 0

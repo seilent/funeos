@@ -68,6 +68,7 @@ constexpr const char* kNvpModel = "";
 constexpr const char* kFsckExfat = "";
 constexpr bool kMsgDrm = false;
 constexpr const char* kHoldSwDev = "";
+constexpr const char* kRescueKeyDev = kInputAdcKeys;
 constexpr int kHoldSwCode = -1;
 constexpr int kHoldSwOn = 1;
 constexpr bool kDrmDisableFirst = false;

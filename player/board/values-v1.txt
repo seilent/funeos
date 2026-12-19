@@ -134,6 +134,7 @@ trait kStyleTail 0
 trait kStyleScheme Teal
 trait kRescue 1
 trait kRescueKey 164
+trait kRescueKeyDev "jz adc keyboard"
 trait kLogCopy Cardfw
 trait kMsgDrm 0
 trait kHasWifi 1

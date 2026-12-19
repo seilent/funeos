@@ -4,6 +4,7 @@ G=/sys/kernel/config/usb_gadget/m500
 UD=/mnt/ud
 FLASH=/usr/libexec/funeos-m500-flash
 REC=/usr/libexec/funeos-m500-rec
+RESC=/usr/bin/funeos-rescue
 SLOT=/usr/libexec/funeos-m500slot
 EMMC=4744000.sdhci
 $B mount -t proc proc /proc
@@ -129,6 +130,7 @@ $B ln -s $B /system/bin/sh
 $B ln -s $B /bin/busybox
 PATH=/bin:/m500w
 export PATH
+. /usr/libexec/funeos-bounded.sh
 log "rel start"
 $B mkdir /m500.ld
 for PASS in 1 2 3 4 5 6; do
@@ -158,6 +160,10 @@ while [ $I -lt 60 ]; do
   I=$((I + 1))
   $B sleep 1
 done
+bounded_run 8 log /dev/kmsg true $RESC --held
+KEY=0
+[ -f /tmp/funeos-rescue.key ] && KEY=1
+$B rm -f /tmp/funeos-rescue.key /tmp/funeos-rescue.done
 while read S D T O; do
   [ -n "$S" ] || continue
   $B mkdir -p $D
@@ -202,12 +208,14 @@ if [ $UM = 1 ] && [ -e $UD/funeos/recovery.want ]; then
   $B rm -f $UD/funeos/recovery.want
   $B sync
   [ "$REQ" = memory ] || REQ=crash
+elif [ $UM = 1 ] && [ $KEY = 1 ]; then
+  REQ=key
 fi
 if [ $UM = 1 ]; then
   $B mkdir -p -m 700 $UD/funeos/update
   $B chmod 700 $UD/funeos/update
   [ $FRESH = 1 ] && : > $UD/funeos/install-window && $B sync
-  if [ -e $UD/funeos/update/apply ]; then
+  if [ "$REQ" != key ] && [ -e $UD/funeos/update/apply ]; then
     $B rm -f $UD/funeos/update/result
     $FLASH apply $UD
     read RES < $UD/funeos/update/result

@@ -131,7 +131,7 @@ int open_adc(const std::string& root)
     while (dirent* e = readdir(d)) {
         if (strncmp(e->d_name, "event", 5) != 0)
             continue;
-        if (trim(read_small(dir + "/" + e->d_name + "/device/name")) != board::kInputAdcKeys)
+        if (trim(read_small(dir + "/" + e->d_name + "/device/name")) != board::kRescueKeyDev)
             continue;
         fd = ::open((root + "/dev/input/" + e->d_name).c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
         if (fd >= 0)

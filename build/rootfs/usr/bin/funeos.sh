@@ -1693,8 +1693,11 @@ fix_words() {
         echo "then hold volume up at power on"
         return 0
     fi
-    if [ $fam = dx160 ] || [ $fam = m500 ]; then
+    if [ $fam = dx160 ]; then
         echo "reinstall from a computer"
+    elif [ $fam = m500 ]; then
+        echo "hold play at power on"
+        echo "for the recovery menu"
     elif [ $fam = a105 ]; then
         echo "hold volume down at power on"
         echo "then pick BOOT ANDROID"

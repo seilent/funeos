@@ -167,6 +167,8 @@ bool DrmPresenter::drm_setup()
         perror("funeos: drm setcrtc");
         return false;
     }
+    if constexpr (board::kMsgDrm)
+        drm_holder_stop();
     front_ = 0;
     owed_[0] = owed_[1] = kScreen;
     return true;

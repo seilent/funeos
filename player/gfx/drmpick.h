@@ -1,11 +1,14 @@
 #pragma once
 #include <algorithm>
 #include <cerrno>
+#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <drm/drm.h>
 #include <drm/drm_mode.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <vector>
 
 #include "../board/board.h"
@@ -24,6 +27,54 @@ constexpr bool kDrmDsiOnly = false;
 #endif
 
 inline uint64_t drm_ptr(const void* p) { return (uint64_t)(uintptr_t)p; }
+
+constexpr char kDrmHolderPid[] = "/tmp/funeos-fbmsg.pid";
+
+inline bool drm_gone(const char* stat)
+{
+    char b[256] = "";
+    FILE* f = fopen(stat, "r");
+    if (!f)
+        return true;
+    size_t n = fread(b, 1, sizeof b - 1, f);
+    fclose(f);
+    b[n] = 0;
+    const char* e = strrchr(b, ')');
+    return !e || e[1] != ' ' || e[2] == 'Z';
+}
+
+inline void drm_holder_stop()
+{
+    int pfd = open(kDrmHolderPid, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (pfd < 0)
+        return;
+    FILE* f = fdopen(pfd, "r");
+    if (!f) {
+        close(pfd);
+        return;
+    }
+    long pid = 0;
+    int got = fscanf(f, "%ld", &pid);
+    fclose(f);
+    unlink(kDrmHolderPid);
+    if (got != 1 || pid <= 1)
+        return;
+    char path[64], comm[32] = "";
+    snprintf(path, sizeof path, "/proc/%ld/comm", pid);
+    FILE* c = fopen(path, "r");
+    if (!c)
+        return;
+    if (!fgets(comm, sizeof comm, c))
+        comm[0] = 0;
+    fclose(c);
+    comm[strcspn(comm, "\n")] = 0;
+    if (strcmp(comm, "funeos-fbmsg"))
+        return;
+    kill((pid_t)pid, SIGTERM);
+    snprintf(path, sizeof path, "/proc/%ld/stat", pid);
+    for (int i = 0; i < 20 && kill((pid_t)pid, 0) == 0 && !drm_gone(path); i++)
+        usleep(50000);
+}
 
 template <class Io>
 bool drm_pick(Io io, const char* who, DrmPick& p)

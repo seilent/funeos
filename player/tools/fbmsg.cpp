@@ -1,6 +1,5 @@
 #include <algorithm>
 #include <cerrno>
-#include <csignal>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -156,7 +155,6 @@ int shoot(const char* path, int lines, char** text)
 
 #ifdef FD_DRM
 constexpr char kDrmCard[] = "/dev/dri/card0";
-constexpr char kHolderPid[] = "/tmp/funeos-fbmsg.pid";
 
 struct DrmOut {
     int fd = -1;
@@ -165,41 +163,10 @@ struct DrmOut {
     int io(unsigned long req, void* arg) const { return ioctl(fd, req, arg); }
 };
 
-void holder_stop()
-{
-    int pfd = open(kHolderPid, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
-    if (pfd < 0)
-        return;
-    FILE* f = fdopen(pfd, "r");
-    if (!f) {
-        close(pfd);
-        return;
-    }
-    long pid = 0;
-    int got = fscanf(f, "%ld", &pid);
-    fclose(f);
-    if (got != 1 || pid <= 1)
-        return;
-    char path[64], comm[32] = "";
-    snprintf(path, sizeof path, "/proc/%ld/comm", pid);
-    FILE* c = fopen(path, "r");
-    if (!c)
-        return;
-    if (!fgets(comm, sizeof comm, c))
-        comm[0] = 0;
-    fclose(c);
-    comm[strcspn(comm, "\n")] = 0;
-    if (strcmp(comm, "funeos-fbmsg"))
-        return;
-    kill((pid_t)pid, SIGTERM);
-    for (int i = 0; i < 20 && kill((pid_t)pid, 0) == 0; i++)
-        usleep(50000);
-}
-
 bool drm_prepare(DrmOut& o)
 {
     namespace b = fd::board;
-    holder_stop();
+    fd::drm_holder_stop();
     o.fd = open(kDrmCard, O_RDWR | O_CLOEXEC);
     if (o.fd < 0) {
         fprintf(stderr, "fbmsg: %s: %s\n", kDrmCard, strerror(errno));
@@ -330,7 +297,7 @@ int drm_hold(const DrmOut& o)
     for (int i = 3; i < 256; i++)
         if (i != o.fd && i != nul && i != ready[1])
             close(i);
-    int pf = open(kHolderPid, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+    int pf = open(fd::kDrmHolderPid, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (pf >= 0) {
         dprintf(pf, "%d\n", (int)getpid());
         close(pf);

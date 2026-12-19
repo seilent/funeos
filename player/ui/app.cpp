@@ -52210,7 +52210,7 @@ bool App::list_scan(PageId id, int64_t now, const ListGeom& g, bool build)
         if (band.empty())
             continue;
         Row& row = v->slot(r);
-        bool lf = r == look.row, nf = r == live.row, fade = fading && (nf || r == v->prev_row());
+        bool lf = r == look.row, nf = r == live.row, fade = fading && !focus_binary(row) && (nf || r == v->prev_row());
         bool search = hub && hub->search_row(r), item = row.kind == Row::Item && !row.ring;
         if (row.kind == Row::Item && (row.hide || (row.accent && row.ring)))
             continue;

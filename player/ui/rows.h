@@ -294,6 +294,7 @@ Rect list_primary_run(Fonts& f, const Row& r, int top, bool ring, int left, Glow
 bool list_glow_text(Fonts& f, const Row& r, int top, bool ring, int left, GlowText& t, Rect& clip);
 Rect line_ink_box(Fonts& f, const TextStyle& st, const std::string& s, int x64, int base, bool* whole = nullptr);
 void search_glow_text(Fonts& f, const std::string& q, int top, fx l, fx r, GlowText& t, Rect& clip);
+bool focus_binary(const Row& r);
 bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx primary_alpha, bool focused = false,
                    PressGlow* glow = nullptr, int64_t now = 0, bool focus_shown = false, int left = 0);
 void search_box_frame(Canvas& c, Rect box, uint32_t rgb);

@@ -791,7 +791,7 @@ inline void zm_t16_ops(Frame& f, int64_t e, bool ground, bool parts, Rect ring, 
             o->xf = i == 2 || i == 3 ? art : page;
             o->a = a;
             o->part = true;
-            o->join = i == 2;
+            o->join = true;
         }
     }
 }

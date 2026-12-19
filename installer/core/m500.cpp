@@ -987,12 +987,26 @@ Flow::Step Flow::m5_restore(Fastboot& fb, int slot)
         fb.close();
         return m5_stop("no_set", fill(kM500NoStock, {m5_.dir, m5_.fw, io_.ui.other_folder(true)}));
     }
-    bool wrote[2] = {false, false};
-    wrote[slot] = true;
-    for (const auto& l : j_.lines())
-        for (int s = 0; s < 2 && l.first == "write"; s++)
-            wrote[s] = wrote[s] || head_word(l.second) == slot_part("boot", s) ||
-                       head_word(l.second) == slot_part("init_boot", s);
+    bool named = false, wrote[2] = {false, false};
+    for (int s = 0; s < 2; s++) {
+        std::string last[2];
+        bool seen = false;
+        for (int p = 0; p < 2; p++) {
+            std::string part = slot_part(kParts[p], s);
+            for (const auto& l : j_.lines())
+                if (l.first == "write" && head_word(l.second) == part) {
+                    seen = true;
+                    last[p] = l.second.substr(std::min(l.second.size(), part.size() + 1));
+                }
+        }
+        bool hiby = false;
+        for (const StockRow& r : kStock)
+            hiby = hiby || (row_set(r) && last[0] == std::string("ok ") + r.boot_sha &&
+                            last[1] == std::string("ok ") + r.init_sha);
+        named = named || seen;
+        wrote[s] = seen && !hiby;
+    }
+    wrote[slot] = wrote[slot] || !named || m5_.ours;
     const char* const files[] = {"boot.img", "init_boot.img"};
     const char* const shas[] = {row->boot_sha, row->init_sha};
     std::vector<std::string> parts;
@@ -1082,6 +1096,7 @@ Flow::Step Flow::m5_init(const Seen& s)
     if (!m5_ours(a, s, w))
         return w;
     if (kind_ == "m500-restore") {
+        m5_.ours = true;
         if (!m5_asks(nullptr, false, w))
             return w;
         return m5_enter(a);
@@ -1131,6 +1146,7 @@ Flow::Step Flow::m5_funeos(const Seen& s)
     if (!m5_ours(a, s, w))
         return w;
     bool restore = kind_ == "m500-restore";
+    m5_.ours = m5_.ours || restore;
     std::string seq = sh_text(a, "cat " + quoted(kM500Seq));
     uint64_t run = 0;
     bool have = fb_number(seq, run);

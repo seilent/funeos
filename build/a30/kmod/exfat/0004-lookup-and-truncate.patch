@@ -1,6 +1,7 @@
-On Linux 3.10 a lookup that finds a directory already linked under another parent fails with a file system error,
-where that kernel's d_splice_alias would give the directory a second connected dentry, and a truncate first waits for
-the direct I/O in flight, as that kernel's vfat does.
+Below Linux 3.19 a lookup that finds a directory already linked under another parent fails with a file system error,
+where that kernel's d_splice_alias would give the directory a second connected dentry, and a directory's
+d_splice_alias runs before s_lock is dropped, so two lookups of one directory in different parents cannot both pass
+that check. Below 3.16 a truncate first waits for the direct I/O in flight, as 3.10's vfat does.
 
 --- a/file.c
 +++ b/file.c
@@ -16,7 +17,7 @@ the direct I/O in flight, as that kernel's vfat does.
  			goto out;
 --- a/namei.c
 +++ b/namei.c
-@@ -891,6 +891,18 @@
+@@ -891,8 +891,27 @@
  		mutex_unlock(&EXFAT_SB(sb)->s_lock);
  		return alias;
  	}
@@ -34,4 +35,13 @@ the direct I/O in flight, as that kernel's vfat does.
 +#endif
  	dput(alias);
  out:
++#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 19, 0)
++	if (inode && S_ISDIR(inode->i_mode)) {
++		alias = d_splice_alias(inode, dentry);
++		mutex_unlock(&EXFAT_SB(sb)->s_lock);
++		return alias;
++	}
++#endif
  	mutex_unlock(&EXFAT_SB(sb)->s_lock);
+ 	if (!inode)
+ #if LINUX_VERSION_CODE >= KERNEL_VERSION(4, 16, 0)

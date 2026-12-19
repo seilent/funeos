@@ -15258,8 +15258,17 @@ void App::lock_text()
                         web_now_.in_browser(), false, known);
     } else if (lib && t < lib->tracks()) {
         const LibTrack& tr = lib->track(t);
-        lock_.set_track(t, lib->str(tr.title), lib->str(tr.artist),
-                        tr.album < lib->albums() ? lib->str(lib->album(tr.album).title) : "", false);
+        std::string title = lib->str(tr.title), artist = lib->str(tr.artist);
+        std::string album = tr.album < lib->albums() ? lib->str(lib->album(tr.album).title) : "";
+#ifndef FD_ALSA
+        if (!shot_saver_title_.empty())
+            title = shot_saver_title_;
+        if (!shot_saver_artist_.empty())
+            artist = shot_saver_artist_;
+        if (!shot_saver_album_.empty())
+            album = shot_saver_album_;
+#endif
+        lock_.set_track(t, title, artist, album, false);
     } else if (remote_track(t)) {
         TrackView v = player_->info(t);
         lock_.set_track(kNone, v.title, v.artist, v.album, false);

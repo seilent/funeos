@@ -1,4 +1,4 @@
-shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many:20 qp:1000:full:0:play qpx:200 qpx:1000 qpx:1000:full:6 saverwake:500:home:photo qpswipe:500 qpswipe:500:low qpswipe:500:band heldask:500:pair heldask:500:pairmove heldask:500:usb hub hub:albums
+shot_list=(home home:full home:full:off home:full:wrapbt home:full:wrapbtpast qp:150 qp:1000 qp:1000:empty qp:1000:long qp:1000:many:20 qp:1000:full:0:play qpx:200 qpx:1000 qpx:1000:full:6 saverwake:500:home:photo qpswipe:500 qpswipe:500:low qpswipe:500:band heldask:500:pair heldask:500:pairmove heldask:500:usb hub hub:albums
     hub:songs hub:songs:9 hub:songs:9:play hub:albums:5 hub:genres hub:genres:2 hub:playlists hub:playlists:1 hub:folders hub:folders:3
     hub:artists:play hub:artists:trackartist hub:albums:play hub:genres:play hub:playlists:play hub:folders:play
     folders:500:flac folders:500:flac:2 folders:500:flac:2:play folders:500:flac+live folders:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus
@@ -11,7 +11,12 @@ shot_list=(home home:full home:full:off qp:150 qp:1000 qp:1000:empty qp:1000:lon
     album:6000:@Venvensa_Soven:0:play:89:saveroff album:6000:@Venvensa_Soven:0:play:115:saveroff album:6000:@Venvensa_Soven:0:play:215:saveroff
     album:6000:@Venvensa_Soven:4:play:200:saveroff album:6000:@Venvensa_Soven:0:play:tap:50:saveroff
     album:6000:@Venvensa_Soven:0:play:tap:70:saveroff album:6000:@Venvensa_Soven:0:play:tap:1000:saveroff
-    album:6000:@0_Long_Album_Title_Clipped_At_The_Tile_Width:0:play:saveroff albumx:500 fling:songs:150
+    album:6000:@0_Long_Album_Title_Clipped_At_The_Tile_Width:0:play:saveroff
+    album:6000:@0_Long_Album_Title_Clipped_At_The_Tile_Width:0:play:63:saveroff
+    album:6000:@0_Long_Album_Title_Clipped_At_The_Tile_Width:0:play:89:saveroff
+    album:6000:@0_Long_Album_Title_Clipped_At_The_Tile_Width:0:play:115:saveroff
+    album:6000:@0_Long_Album_Title_Clipped_At_The_Tile_Width:0:play:215:saveroff
+    artist:2500:@An_Artist_Name_Long_Enough_To_Clip_At_The_Right_Edge:0:songs albumx:500 fling:songs:150
     fling:songs:900 thumbfade:2700 thumbfade:4800 t2:100 t2:300 t2:450 t2:600 t4:100 t4:200 t4:400 t12:150 t12:500 sheet:500:artist
     sheet:500:album sheet:500:albums sheet:500:qp sheet:500:qplong sheet:500:songs sheet:500:genres
     sheet:500:playlists hold:300 hold:600 t13:120 t13:400
@@ -187,7 +192,8 @@ shot_list+=(settings:500:priority:bluetooth settings:500:priority:headphones set
 [[ $board == v1 ]] && shot_list+=(vol:300:seek vol:300:full settings:500:about:full:drag)
 shot_list+=(vol:300:lines:marks vol:300:lines:markplain vol:300:lines:marklatin vol:300:lines:markstack
     vol:300:lines:stack vol:300:lines:caron vol:300:lines:plain vol:300:lines:cjk vol:300:lines:tallartist
-    vol:300:lines:longmark vol:300:lines:kana vol:300:lines:kananfc)
+    vol:300:lines:longmark vol:300:lines:kana vol:300:lines:kananfc vol:300:lines:wraptitle vol:300:lines:wrapartist
+    vol:300:lines:wrapboth vol:300:lines:wrappast)
 [[ $board == v1 ]] && shot_list+=(settings:500:about:adboff)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:package settings:500:package:pin
     settings:500:package:confirm settings:500:package:result settings:500:package:low settings:500:about:package
@@ -319,7 +325,7 @@ sub_list=(settings:500:focus:priority settings:500:focus:gain settings:500:focus
     settings:500:focus:scrobble settings:500:focus:format settings:500:focus:eareq:earlong
     settings:500:focus:eareq:earsplit)
 shot_list+=("${sub_list[@]}")
-lock_list=(lock:500 lock:500:drag:120 lock:500:commit:250 lock:500:spring:250)
+lock_list=(lock:500 lock:500:drag:120 lock:500:commit:250 lock:500:spring:250 lock:500:wrap lock:500:wrappast)
 shot_list+=("${lock_list[@]}")
 shot_list+=(settings:1200:pivot:screens:saveroff settings:1200:pivot:power:off10 btpair:12000:open:off10
     settings:500:focus:playthrough settings:500:editkey:saver:1:saveroff settings:500:editkey:screenoff:1:off10)
@@ -492,7 +498,7 @@ lyind_list=(lyind:1000:short lyind:1000:longtitle lyind:1000:longnext lyind:1000
     lyind:1000:plain lyind:1000:none lyind:1000:idle:saveroff lyind:1000:mode lyind:1000:bt lyind:1000:white
     lyind:1000:fullstatus lyind:1000:fullstatus:nopct lyind:1000:fullstatus:vol
     lyind:1000:fullstatus:vol:nopct lyind:1000:fullstatus:link lyind:1000:fullstatus:vol:link lyind:1000:press
-    lyind:1000:tap)
+    lyind:1000:tap lyind:1000:wrap lyind:1000:wrappast)
 shot_list+=("${lyind_list[@]}")
 ringpress_list=()
 for r in home np0 np1 np2 npbt0 lymode1 backnp backalbum artist0 artist2 pairbt pairapp; do
@@ -517,7 +523,8 @@ shot_list+=("${press_list[@]}")
 pd_items=(bt sleep dim bright brightness prev play next track)
 [[ $board == v1 ]] && pd_items+=(wifi gain)
 [[ $board == r1 || $board == a105 ]] && pd_items+=(wifi)
-pd_list=(pulldown:100 pulldown:500 pulldown:500:home pulldown:500:sleep pulldown:500:btoff pulldown:500:tap:bt
+pd_list=(pulldown:100 pulldown:500 pulldown:500:wrap pulldown:500:wrappast pulldown:500:home pulldown:500:sleep
+    pulldown:500:btoff pulldown:500:tap:bt
     pulldown:500:hometap:bt pulldown:500:hometap:bt:btoff pulldown:500:hometap:bt:1000 pulldown:500:hold:bt
     pulldown:500:hold:bt:btoff pulldown:500:guard:bt)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && pd_list+=(pulldown:500:wifi pulldown:500:wifioff
@@ -677,7 +684,8 @@ nav_list=(home=home:navon qp=qp:1000:navon hub=hub:navon hub-songs=hub:songs:9:n
     playing=hub:songs:9:play:navon glyph-np=hub:songs:9:play:navon:navnp glyph-bt=hub:navon:navbt glyph-next=hub:navon:navnext
     glyph-shuffle=hub:navon:navshuffle glyph-search=hub:navon:navsearch glyph-settings=hub:navon:navsettings
     jump=jump:500:top:navon
-    np=np:navon np-longnext=lyind:1000:longnext:navon np-shown=navbar:1000:reveal:navon np-lyrics=navbar:1000:lyrics:navon
+    np=np:navon np-longnext=lyind:1000:longnext:navon np-wrap=lyind:1000:wrap:navon
+    np-wrappast=lyind:1000:wrappast:navon np-shown=navbar:1000:reveal:navon np-lyrics=navbar:1000:lyrics:navon
     np-playing=navbar:1000:playing:navon np-queue=navbar:1000:queue:navon saver=saver:500:navon
     home-settings=navbar:500:settings home-settings-on=navbar:500:settings:navon home-live-on=navbar:500:liveon
     home-trip=navbar:500:trip about=settings:500:about:full:navon)
@@ -727,7 +735,7 @@ bt_shot() {
         $1 == ringpress:*:npbt* || $1 == ringpress:*:pairbt* || $1 == rowpress:*:bt* || $1 == pulldown:*:bt ||
         $1 == pulldown:*:press:bt || $1 == pulldown:*:cancel:bt || $1 == *:navbt || $1 == *:navbt:* ||
         $1 == settings:*:autobt || $1 == saver:*:phone* || $1 == lyind:*:bt ||
-        $1 == abl:*:bt || $1 == apk:*:bt || $1 == *:btoff || $1 == *:btoff:* ]]
+        $1 == abl:*:bt || $1 == apk:*:bt || $1 == *:btoff || $1 == *:btoff:* || $1 == home:*:wrapbt* ]]
 }
 apps_shot() {
     [[ $1 == apps:* || $1 == rowpress:*:apps:* ]]

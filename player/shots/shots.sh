@@ -154,7 +154,9 @@ shot_list=(home home:full home:full:off home:full:wrapbt home:full:wrapbtpast qp
 [[ $board == v1 ]] && shot_list+=(abl:500:keys)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:format:keep settings:500:format:refused
     settings:500:format:refusedro)
-[[ $board == v1 ]] && shot_list+=(settings:500:format:sheet settings:500:format:sheetexfat
+mkfs_exfat=$("$repo/build/lib/trait.sh" "$board" kMkfsExfat) || { echo "build.sh: no kMkfsExfat for $board" >&2; exit 2; }
+exfat_ro=$("$repo/build/lib/trait.sh" "$board" kExfatReadOnly) || { echo "build.sh: no kExfatReadOnly for $board" >&2; exit 2; }
+[[ -n $mkfs_exfat && $exfat_ro == 0 ]] && shot_list+=(settings:500:format:sheet settings:500:format:sheetexfat
     settings:1500:format:sheetback)
 
 kb_list=(kb:500:empty kb:500:text kb:500:long kb:500:pass kb:500:passhidden kb:500:passshort kb:500:passlong kb:500:pinlong

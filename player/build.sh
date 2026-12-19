@@ -1240,7 +1240,7 @@ compile() {
         "$ob"/sys_{cardlayout,cardparts,fat,fatdir,fatid}.cpp.o "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections -lpthread
     [[ ${pred[bcb]} == 1 && ${pred[ab]} == 0 ]] && pool binary "$dir/funeos-writer" "$cxx" "$@" "$ob/tools_writer.cpp.o" \
         "$ob"/sys_{abdata,avb,partro}.cpp.o "$ob"/{lib_util,bt_spawn}.cpp.o "$ob"/sys_{a105update,a105upt}.cpp.o \
-        "$ob"/sys_{cardlayout,cardparts,fat,fatid}.cpp.o "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections -lpthread
+        "$ob"/sys_{cardlayout,cardparts,fat,fatdir,fatid}.cpp.o "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections -lpthread
     [[ ${pred[initupt]} == 1 ]] && pool binary "$dir/funeos-m500-flash" "$cxx" "$@" "$ob/tools_m500flash.cpp.o" \
         "$ob/lib_util.cpp.o" "${sobj0[@]}" "${mobj0[@]}" -Wl,--gc-sections
     [[ $board == a105 ]] && pool binary "$dir/funeos-kernbench" "$cxx" "$@" "$ob/tools_kernbench.cpp.o" \

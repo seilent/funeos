@@ -293,8 +293,8 @@ trait kMkfsAlign 1
 trait kFatClusterCap 268435446
 trait kFormatK 0
 trait kFormatTable 0
-trait kMkfsExfat ""
-trait kFsckExfat ""
+trait kMkfsExfat "/usr/sbin/mkfs.exfat"
+trait kFsckExfat "/usr/sbin/fsck.exfat"
 trait kUpdateKind NwRec
 trait kUpdateFile "a30.upg"
 trait kSignFile "a30.upg"

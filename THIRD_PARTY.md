@@ -108,7 +108,7 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | all | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | all | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
-## Sony NW-A105, iBasso DX160, Sony NW-A30, NW-A40 and NW-A50 Series Tools
+## Sony NW-A105, iBasso DX160, HiBy M500, Sony NW-A30, NW-A40 and NW-A50 Series Tools
 
 | Binary | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|---|
@@ -121,6 +121,7 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `e2fsck`, `mke2fs` (NW-A105, DX160) | e2fsprogs | 1.47.1 | GPL-2.0-only; `lib/ext2fs`, `lib/e2p` LGPL-2.0-only; `lib/uuid` BSD-3-Clause; `lib/et`, `lib/ss` MIT | https://e2fsprogs.sourceforge.net/ | `e2fsprogs-1.47.1.tar.xz` (built by `build/pkg/e2fsprogs.sh a64`) |
 | `e2fsck`, `mke2fs`, `tune2fs` (NW-A30, NW-A40 and NW-A50 series) | e2fsprogs | 1.47.1 | GPL-2.0-only; `lib/ext2fs`, `lib/e2p` LGPL-2.0-only; `lib/uuid` BSD-3-Clause; `lib/et`, `lib/ss` MIT | https://e2fsprogs.sourceforge.net/ | `e2fsprogs-1.47.1.tar.xz` (built by `build/pkg/e2fsprogs.sh a32`) |
 | `mkfs.exfat`, `fsck.exfat` (NW-A105, DX160, HiBy M500) | exfatprogs, patched | 1.3.2 | GPL-2.0-or-later | https://github.com/exfatprogs/exfatprogs | `exfatprogs-1.3.2.tar.xz` (built by `build/pkg/exfatprogs.sh` with `FUNEOS_PKG_ARCH=a64`, `build/pkg/exfatprogs-fat-zero.patch` and `build/pkg/exfatprogs-fsck-fix.patch`) |
+| `mkfs.exfat`, `fsck.exfat` (NW-A30, NW-A40 and NW-A50 series) | exfatprogs, patched | 1.3.2 | GPL-2.0-or-later | https://github.com/exfatprogs/exfatprogs | `exfatprogs-1.3.2.tar.xz` (built by `build/pkg/exfatprogs.sh` with `FUNEOS_PKG_ARCH=a32`, `build/pkg/exfatprogs-fat-zero.patch` and `build/pkg/exfatprogs-fsck-fix.patch`) |
 | `wpa_supplicant` (NW-A105, DX160, HiBy M500) | wpa_supplicant, custom config | 2.12 | BSD-3-Clause | https://w1.fi/wpa_supplicant/ | `wpa_supplicant-2.12.tar.gz` (built by `build/pkg/wpa_supplicant.sh` with `FUNEOS_PKG_ARCH=a64`) |
 | `wpa_supplicant` (NW-A30, NW-A40 and NW-A50 series) | wpa_supplicant, custom config | 2.12 | BSD-3-Clause | https://w1.fi/wpa_supplicant/ | `wpa_supplicant-2.12.tar.gz` (built by `build/pkg/wpa_supplicant.sh` with `FUNEOS_PKG_ARCH=a32`) |
 | `wpa_supplicant` | libnl | 3.12.0 | LGPL-2.1-only | https://github.com/thom311/libnl | `libnl-3.12.0.tar.gz` (built by `build/pkg/libnl.sh`) |

@@ -326,7 +326,8 @@ constexpr bool kMkfsAlign = true;
 constexpr uint32_t kFatClusterCap = 0x0FFFFFF6u;
 constexpr bool kFormatK = false;
 constexpr bool kFormatTable = false;
-constexpr char kMkfsExfat[] = "";
+constexpr char kMkfsExfat[] = "/usr/sbin/mkfs.exfat";
+constexpr char kFsckExfat[] = "/usr/sbin/fsck.exfat";
 constexpr UpdateKind kUpdateKind = UpdateKind::NwRec;
 #if defined(FD_BOARD_A50)
 constexpr const char* kUpdateFile = "a50.upg";

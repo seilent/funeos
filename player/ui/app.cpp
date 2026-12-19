@@ -39042,7 +39042,7 @@ void App::pivrow_render(PageId id, int left, int right)
     if (!ch || ch->pivots() == 0)
         return;
     Scope scope(page_fit(id), "move");
-    int y0 = px(tok::pivotTop), y1 = px(tok::page_contentTop);
+    int y0 = px(tok::pivotTop), y1 = std::max(px(tok::page_contentTop), line_band(id).y1);
     if (y1 <= y0)
         return;
     int w = right - left;
@@ -39166,7 +39166,8 @@ Rect App::line_band(PageId id)
         return {};
     Scope scope(page_fit(id), "move");
     int drop = std::max(0, id == PageId::Artist ? artist_.name_dy() : svc_artist_.name_dy());
-    int bottom = px(tok::detailNameBaseline) + drop + std::max(1, fonts_.descent(role::detailName.style().px));
+    int grow = id == PageId::Artist ? artist_.name_grow() : 0;
+    int bottom = px(tok::detailNameBaseline) + drop + grow + std::max(1, fonts_.descent(role::detailName.style().px));
     return Rect{0, px(tok::pivotTop), kPortraitW, bottom};
 }
 
@@ -41908,7 +41909,7 @@ bool App::np_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
         if (m.to == PageId::Album) {
             int top = n > 0 ? std::clamp(y[0], hy, kPortraitH) : kPortraitH;
             int art = std::clamp(album_.art_rect().y0, hy, top);
-            int mid = std::clamp((px(tok::npTextTop) + px(tok::npAlbumBaseline)) / 2, hy, art);
+            int mid = std::clamp((px(tok::npTextTop) + px(tok::npAlbumBaseline)) / 2 + album_.artist_grow(), hy, art);
             m.np_cut.push_back({0, hy, kPortraitW, mid});
             m.np_cut.push_back({0, mid, kPortraitW, art});
         }
@@ -41955,7 +41956,7 @@ void App::page_bands(PageId id, std::vector<Rect>& r, std::vector<Part>& p)
     band(0, hy, Part::NpUHeader);
     if (id == PageId::Album) {
         int art = std::clamp(album_.art_rect().y0, hy, top);
-        int mid = std::clamp((px(tok::npTextTop) + px(tok::npAlbumBaseline)) / 2, hy, art);
+        int mid = std::clamp((px(tok::npTextTop) + px(tok::npAlbumBaseline)) / 2 + album_.artist_grow(), hy, art);
         band(hy, mid, Part::NpUArtist);
         band(mid, art, Part::NpUHeader);
         head = art;

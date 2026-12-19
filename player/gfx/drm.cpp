@@ -143,7 +143,7 @@ bool DrmPresenter::drm_setup()
     dpms_prop_ = pick.dpms;
     drm_mode_modeinfo mode = pick.mode;
     period_ns_ = mode.clock ? (int64_t)mode.htotal * mode.vtotal * 1000000 / mode.clock : 16666667;
-    if constexpr (kFlipFallback)
+    if constexpr (kFlipFallback || board::kDrmDisableFirst)
         mode_ = mode;
     if (!dpms_prop_) {
         fprintf(stderr, "funeos: drm connector %u has no DPMS property\n", conn_);
@@ -154,23 +154,31 @@ bool DrmPresenter::drm_setup()
             return false;
     for (int y = 0; y < kPortraitH; y++)
         fill_px(buf_[0].px + (size_t)y * (buf_[0].pitch / 4), 0, board::kOutputW);
+    if (!drm_set(buf_[0].fb, mode))
+        return false;
+    if constexpr (board::kMsgDrm)
+        drm_holder_stop();
+    front_ = 0;
+    owed_[0] = owed_[1] = kScreen;
+    return true;
+}
+
+bool DrmPresenter::drm_set(uint32_t fb, const drm_mode_modeinfo& mode)
+{
+    auto io = [this](unsigned long req, void* arg) { return drm_io(req, arg); };
     if (!drm_first_off(io, crtc_, "funeos"))
         return false;
     drm_mode_crtc c{};
     c.set_connectors_ptr = ptr(&conn_);
     c.count_connectors = 1;
     c.crtc_id = crtc_;
-    c.fb_id = buf_[0].fb;
+    c.fb_id = fb;
     c.mode_valid = 1;
     c.mode = mode;
     if (drm_io(DRM_IOCTL_MODE_SETCRTC, &c)) {
         perror("funeos: drm setcrtc");
         return false;
     }
-    if constexpr (board::kMsgDrm)
-        drm_holder_stop();
-    front_ = 0;
-    owed_[0] = owed_[1] = kScreen;
     return true;
 }
 
@@ -984,8 +992,12 @@ void DrmPresenter::sleep(bool on)
         drm_settle(lk);
         return;
     }
+    int b = front_;
     lk.unlock();
-    drm_dpms(DRM_MODE_DPMS_ON);
+    if constexpr (board::kDrmDisableFirst)
+        drm_set(drm_buf(b).fb, mode_);
+    else
+        drm_dpms(DRM_MODE_DPMS_ON);
     touch_fb(false);
     lk.lock();
     dark_ = false;

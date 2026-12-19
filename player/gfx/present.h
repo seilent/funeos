@@ -633,6 +633,7 @@ private:
 
     bool drm_attach(const std::string& spec, int fd, DrmIoctl io, DrmMap map, bool own);
     bool drm_setup();
+    bool drm_set(uint32_t fb, const drm_mode_modeinfo& mode);
 #ifdef FD_GL
     GpuBuf& drm_buf(int i) { return i < 2 ? buf_[i] : tgt_[i - 2]; }
 #else

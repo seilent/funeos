@@ -336,6 +336,7 @@ These parts of the images are not built here.
 - AP80: HiBy's stock 3.10 kernel and rootfs
 - HiBy M500: HiBy's 5.15.153-android13-8-g84497f562fd2 kernel, the `boot_b.img` of HiBy firmware 1.40 pinned by
   sha256 in `build/m500/kernel.txt`, shipped unchanged as `boot.img`, with no source offer
+- HiBy M500: the exFAT recommended up-case table in HiBy's kernel, under CC BY 4.0
 - HiBy M500: in `init_boot.img`, HiBy's own `init_boot` ramdisk kept whole under the funeOS init (its first stage init
   as `init.real`, its kernel modules and their load lists, `build/m500/init/mkcpio6.py`), and HiBy's touch driver
   `gt9xx.ko` (modinfo `license=GPL v2`), with no source offer

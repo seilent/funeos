@@ -716,7 +716,7 @@ deps() {
     local up=(/usr/bin/funeos) ups exf t i
     case $board in
         a30 | a40 | a50) up+=(/lib/modules/exfat.ko) ;;
-        v1 | r1 | a105 | ap80) up+=("the kernel") ;;
+        v1 | r1 | a105 | dx160 | m500 | ap80) up+=("the kernel") ;;
     esac
     for t in kMkfsExfat kFsckExfat; do
         exf=$("$repo/build/lib/trait.sh" "$board" "$t") || { echo "build.sh: no $t for $board" >&2; exit 1; }

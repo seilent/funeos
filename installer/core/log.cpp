@@ -36,7 +36,12 @@ Log::~Log()
         return;
     fclose(f_);
     f_ = nullptr;
-    if (!grew_ || scrub_file(path_, "", why))
+    if (!grew_) {
+        if (!remove_file(path_ + ".redo"))
+            line("log " + name_of(path_) + ".redo was not removed");
+        return;
+    }
+    if (scrub_file(path_, "", why))
         return;
     f_ = open_append(path_);
     line("log " + name_of(path_) + " was not scrubbed again (" + why + ")");
@@ -66,16 +71,28 @@ bool Log::open(const std::string& path)
         tidied_ = dir;
         tidy(dir);
     }
-    if (!was.empty() && (was != path || grew_) && !scrub_file(was, "", why))
+    if (!was.empty() && was == path && !grew_) {
+        if (!remove_file(was + ".redo"))
+            line("log " + name_of(was) + ".redo was not removed");
+    } else if (!was.empty() && !scrub_file(was, "", why)) {
         line("log " + name_of(was) + " was not scrubbed again (" + why + ")");
+    }
     bool made = path_missing(path);
     if (!made && (!log_marked(path) || unfinished(path)) && !scrub_file(path, "", why)) {
         line("log " + name_of(path) + " was not scrubbed (" + why + "), so no log file is written for this run");
         return false;
     }
-    f_ = open_append(path);
-    if (!f_)
+    if (!write_file(path + ".redo", "", true)) {
+        line("log " + name_of(path) + ".redo was not written, so no log file is written for this run");
         return false;
+    }
+    f_ = open_append(path);
+    if (!f_) {
+        line("log " + name_of(path) + " was not opened (" + os_error() + "), so no log file is written for this run");
+        if (!remove_file(path + ".redo"))
+            line("log " + name_of(path) + ".redo was not removed");
+        return false;
+    }
     path_ = path;
     if (made)
         fprintf(f_, "%s\n", kLogMark);
@@ -242,15 +259,12 @@ void Log::take(const std::string& raw)
 
 void Log::rescrub()
 {
-    bool unmarked = f_ && !grew_ && !write_file(path_ + ".redo", "", true);
     grew_ = true;
     scrub_ = scrub_make(seed_);
     for (std::string& l : kept_)
         l = scrubbed(l, scrub_);
     for (std::string& l : tail_)
         l = scrubbed(l, scrub_);
-    if (unmarked)
-        line("log " + name_of(path_) + ".redo was not written");
 }
 
 void Log::add_key(const std::string& key)

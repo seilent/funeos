@@ -355,7 +355,7 @@ k_read() {
 
 k_card() {
     k_read && return 0
-    if [ "$kw" = - ]; then
+    if [ "$kw" = c ]; then
         say "$1: card has other partitions"
     else
         say "$2: card layout not read"
@@ -1766,7 +1766,11 @@ cmd_stopped() {
         -) say "no card"; return 1 ;;
         *) say "card layout not read"; return 1 ;;
     esac
-    [ "$lword" = k ] || { say "K refused: card has other partitions"; return 1; }
+    case $lword in
+        k) ;;
+        c) say "K refused: card has other partitions"; return 1 ;;
+        *) say "K not placed: card layout not read"; return 1 ;;
+    esac
     f=$lfs
     dev=$r/dev/$lnode
     [ -e "$dev" ] || { say "no card"; return 1; }

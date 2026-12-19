@@ -476,13 +476,14 @@ int layout(const std::string& path, const std::string& pend, const std::string& 
             return m;
         };
     int e = fd::card_layout(r, block, name, &l, &why, prefer, music);
-    bool rec = !e && fd::board::kRecoveryCard && fd::card_recovery_reads(r, block, name, l);
+    bool covered = false;
+    bool rec = !e && fd::board::kRecoveryCard && fd::card_recovery_reads(r, block, name, l, &covered);
     close(f);
     if (e) {
         fprintf(stderr, "funeos-fatck: layout: %s %s: %s\n", path.c_str(), why.c_str(), strerror(e));
         return 1;
     }
-    printf("%s %s\n", fd::card_layout_line(l).c_str(), rec ? "k" : "-");
+    printf("%s %s\n", fd::card_layout_line(l).c_str(), rec ? "k" : covered ? "c" : "-");
     return 0;
 }
 

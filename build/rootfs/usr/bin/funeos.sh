@@ -1337,8 +1337,10 @@ recovery() {
     if [ $fam = x1600 ]; then
         if [ $hung != 0 ] || ! card_layout mmcblk0; then
             rw="card not read"
-        elif [ "$lrec" != k ]; then
+        elif [ "$lrec" = c ]; then
             rw="card has other partitions"
+        elif [ "$lrec" != k ]; then
+            rw="card not read"
         fi
         if [ -n "$rw" ]; then
             "$r/usr/bin/bootmode.sh" >> "$log" 2>&1 || say "bootmode.sh could not set the normal boot"
@@ -1674,7 +1676,7 @@ fix_words() {
         echo "hold power for 12 s to restart"
         return 0
     fi
-    if [ $fam = x1600 ] && [ "${lrec:-}" = - ] &&
+    if [ $fam = x1600 ] && case ${lrec:-} in c | -) true ;; *) false ;; esac &&
         case ${lty:-} in vfat | exfat) true ;; *) false ;; esac; then
         echo "to reinstall, copy $board.upt"
         echo "to a card with one partition"

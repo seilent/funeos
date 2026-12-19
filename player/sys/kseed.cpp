@@ -785,7 +785,7 @@ KDone run(const KJob& j, const std::atomic<bool>* cancel, const std::atomic<bool
     if (trim(read_small(j.cidf)) != j.cid)
         return quit(KEnd::Cut, "");
     if (board::kRecoveryCard && !j.rec)
-        return quit(KEnd::Kept, "card has other partitions");
+        return quit(KEnd::Kept, "recovery cannot read the card");
     ::unlink((j.card + "/" + s.twin + ".sig.push.tmp").c_str());
     KRoot f = root_files(j, s, cancel);
     bool have = false;

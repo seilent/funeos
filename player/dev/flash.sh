@@ -8,7 +8,7 @@ adb_bin=${FUNEOS_ADB:-adb}
 sadb=${FUNEOS_FLASH_HOST_ADB:-adb}
 conf=${FUNEOS_FLASH_CONF:-$HOME/.config/funeos/flash.conf}
 flash_cmd= flash_host= flash_data= flash_tmp= flash_tree= flash_stock=
-flash_flock= flash_flock_md5= flash_plslot= flash_plslot_md5=
+flash_flock= flash_flock_md5= flash_plslot= flash_plslot_md5= flash_fatck= flash_fatck_md5=
 [[ ! -f $conf || -L $conf || ! -O $conf ]] || . "$conf"
 read -r -a bh <<< "${FUNEOS_FLASH_CMD:-$flash_cmd}"
 shost=${FUNEOS_FLASH_HOST-$flash_host}
@@ -28,6 +28,8 @@ hflock=${FUNEOS_FLASH_FLOCK:-$flash_flock}
 hflock_md5=${FUNEOS_FLASH_FLOCK_MD5:-$flash_flock_md5}
 hplslot=${FUNEOS_FLASH_PLSLOT:-$flash_plslot}
 hplslot_md5=${FUNEOS_FLASH_PLSLOT_MD5:-$flash_plslot_md5}
+hfatck=${FUNEOS_FLASH_FATCK:-$flash_fatck}
+hfatck_md5=${FUNEOS_FLASH_FATCK_MD5:-$flash_fatck_md5}
 src=$repo/build/x1600/rootfs/usr/libexec/funeos-cardfw
 R='${FUNEOS_ROOT:-}'
 lite='systemd-run --user --scope -q -p MemoryMax=2G -p CPUWeight=50'
@@ -50,11 +52,12 @@ usage: player/dev/flash.sh plan BOARD
 BOARD is a row of player/board/boards.txt with a flash_rest. IMG is a path on the build host, DESCRIBE the version it carries.
 The build host, its tmp dir, the data store, the build host tree this tree is synced to before fw.sh info and the stock
 unpack linked as its work/ come from ~/.config/funeos/flash.conf (flash_cmd, flash_host, flash_tmp, flash_data,
-flash_tree, flash_stock; FUNEOS_FLASH_CONF names another file) or the FUNEOS_FLASH_* variables. flash_flock and
-flash_plslot name a funeos-flock and a funeos-plslot on the build host by absolute path, each pinned by its md5 in
-flash_flock_md5 and flash_plslot_md5. One is pushed, with the unit on the build host's adb, only to a unit whose image
-lacks it (for funeos-plslot, one that removes every go back record) and only when this tree's player/out (or
-FUNEOS_PLAYER_OUT) holds no build of it.
+flash_tree, flash_stock; FUNEOS_FLASH_CONF names another file) or the FUNEOS_FLASH_* variables. flash_flock,
+flash_plslot and flash_fatck name a funeos-flock, a funeos-plslot and a funeos-fatck on the build host by absolute
+path, each pinned by its md5 in flash_flock_md5, flash_plslot_md5 and flash_fatck_md5. One is pushed, with the unit on
+the build host's adb, only to a unit whose image lacks it (for funeos-plslot, one that removes every go back record;
+for funeos-fatck, one that reads the card layout) and only when this tree's player/out (or FUNEOS_PLAYER_OUT) holds no
+build of it.
 EOF
     exit 2
 }
@@ -221,6 +224,7 @@ tool_put() {
     case $n in
         funeos-flock) p=$hflock m=$hflock_md5 ;;
         funeos-plslot) p=$hplslot m=$hplslot_md5 ;;
+        funeos-fatck) p=$hfatck m=$hfatck_md5 ;;
     esac
     if [[ -f $src ]]; then
         m=$(md5sum < "$src" | cut -c1-32) from="the tree has"
@@ -264,9 +268,15 @@ helper() {
     [[ $have == "$want" ]] || die "pushed funeos-cardfw md5 ${have:-none}, the tree has $want"
     H=$R$rd/funeos-cardfw
     have=$(D "[ -x $R/usr/bin/funeos-flock ] && echo yes; true") || die "the unit's funeos-flock not looked for over adb"
+    if [[ $have != yes ]]; then
+        tool_put funeos-flock $rd/funeos-flock "no funeos-flock on the unit for the pushed funeos-cardfw"
+        HE="FUNEOS_FLOCK=$R$rd/funeos-flock "
+    fi
+    have=$(D "tr '\000' '\n' < $R/usr/bin/funeos-fatck | grep -q -F -e 'funeos-fatck --layout DISK' && echo yes; true") ||
+        die "the unit's funeos-fatck not read over adb"
     [[ $have != yes ]] || return 0
-    tool_put funeos-flock $rd/funeos-flock "no funeos-flock on the unit for the pushed funeos-cardfw"
-    HE="FUNEOS_FLOCK=$R$rd/funeos-flock "
+    tool_put funeos-fatck $rd/funeos-fatck "the unit's funeos-fatck reads no card layout for the pushed funeos-cardfw"
+    HE="${HE}FUNEOS_FATCK=$R$rd/funeos-fatck "
 }
 
 slot_off() {
@@ -1296,6 +1306,7 @@ what="flash.sh $v"
 [[ $owner =~ ^[A-Za-z0-9._-]+$ ]] || { echo "flash.sh: bad FUNEOS_DEVLOCK_OWNER '$owner'" >&2; exit 2; }
 pair_check flock "$hflock" "$hflock_md5"
 pair_check plslot "$hplslot" "$hplslot_md5"
+pair_check fatck "$hfatck" "$hfatck_md5"
 case $v in
     plan) (($# == 2)) || usage; cmd_plan ;;
     flash)

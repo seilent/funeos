@@ -322,13 +322,14 @@ writable() {
 }
 
 layout_read() {
-    local o x rc=0 l
+    local o x rc=0 l fk=$r/usr/bin/funeos-fatck
+    [ "${FUNEOS_FATCK:-}" != "$r/data/funeos-flash/funeos-fatck" ] || fk=$FUNEOS_FATCK
     x=
     [ ! -e "$d/format.pend" ] || read -r x 2> /dev/null < "$r/sys/block/mmcblk0/device/cid"
     . "$r/usr/libexec/funeos-bounded.sh"
     o=$r/tmp/cardfw.layout.$$
     true > "$o"
-    bounded_run 10 say "$o" true "$r/usr/bin/funeos-fatck" --layout "$r/dev/mmcblk0" \
+    bounded_run 10 say "$o" true "$fk" --layout "$r/dev/mmcblk0" \
         ${x:+--fmtpend "$d/format.pend" --cid "$x"} || rc=$?
     l=$(cat "$o" 2> /dev/null)
     rm -f "${o:?}"

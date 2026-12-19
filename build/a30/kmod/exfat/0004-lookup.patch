@@ -1,20 +1,8 @@
 Below Linux 3.19 a lookup that finds a directory already linked under another parent fails with a file system error,
 where that kernel's d_splice_alias would give the directory a second connected dentry, and a directory's
 d_splice_alias runs before s_lock is dropped, so two lookups of one directory in different parents cannot both pass
-that check. Below 3.16 a truncate first waits for the direct I/O in flight, as 3.10's vfat does.
+that check.
 
---- a/file.c
-+++ b/file.c
-@@ -401,6 +401,9 @@
- #endif
- 
- 	if (attr->ia_valid & ATTR_SIZE) {
-+#if LINUX_VERSION_CODE < KERNEL_VERSION(3, 16, 0)
-+		inode_dio_wait(inode);
-+#endif
- 		error = exfat_block_truncate_page(inode, attr->ia_size);
- 		if (error)
- 			goto out;
 --- a/namei.c
 +++ b/namei.c
 @@ -891,8 +891,27 @@

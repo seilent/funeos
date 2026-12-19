@@ -25,3 +25,4 @@
 0036-exfat-fix-used_clusters-accounting-during-cluster-al.patch ac8e815bec64d322f6420a1c7a498c0f81c8bdf1c0f2a8e6f8d565d8a6c737e7
 0037-exfat-validate-vendor-allocation-directory-entries.patch c147169a5a2d72fb369321d254b46f75cac7c37fbfdf9e599024b9351b5cada9
 0038-exfat-clear-the-volume-dirty-flag-only-when-remounti.patch f424bb643d37afc567659c7ab2560ce07e435eac5820b2afa2fa8a5652e85504
+0126-exfat-wait-for-direct-io-before-a-size-change.patch 72792b9c2ef819158072b9b2601de4161a59bfa13017232d121393925eab9359

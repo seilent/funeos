@@ -2326,6 +2326,9 @@ private:
         Tween enter, alpha;
         int sub_w64 = 0, name_w64 = 0;
         fx drop = tok::homeSubtitleDrop;
+        TextBlock sub_b;
+        int sub_gap = 0, sub_more = 0;
+        fx extra = 0, above = 0;
     };
     struct Rec {
         Rect r;
@@ -2336,6 +2339,7 @@ private:
     pos64 home_view() const;
     fx home_off() const { return (fx)home_scroll_.pos(); }
     int home_view_px() const;
+    fx item_baseline(int i) const;
     fx watermark_baseline() const;
     int strip_offset(int64_t now) const;
     void home_limit();

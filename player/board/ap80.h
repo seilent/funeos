@@ -306,6 +306,7 @@ constexpr bool kMkfsAlign = false;
 constexpr uint32_t kFatClusterCap = 32u << 20;
 constexpr bool kFormatK = false;
 constexpr bool kFormatTable = true;
+constexpr bool kRecoveryCard = false;
 constexpr char kMkfsExfat[] = "/usr/sbin/mkfs.exfat";
 constexpr UpdateKind kUpdateKind = UpdateKind::Ap80Iso;
 constexpr const char* kUpdateFile = "update.upt";

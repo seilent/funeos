@@ -1323,7 +1323,7 @@ on_term() {
 }
 
 recovery() {
-    local a b c rc=0 why= rk=
+    local a b c rc=0 why= rk= lty lnode lrec rw=
     if [ $fam = mt8590 ]; then
         rm -rf "$lock"
         mt_off "no recovery menu"
@@ -1333,6 +1333,23 @@ recovery() {
         hold_say recovery "recovery held by dev/holdreboot"
         cpend=
         return 2
+    fi
+    if [ $fam = x1600 ]; then
+        if [ $hung != 0 ] || ! card_layout mmcblk0; then
+            rw="card not read"
+        elif [ "$lrec" != k ]; then
+            rw="card has other partitions"
+        fi
+        if [ -n "$rw" ]; then
+            "$r/usr/bin/bootmode.sh" >> "$log" 2>&1 || say "bootmode.sh could not set the normal boot"
+            if rescue_ok; then
+                resc=recovery rwhy=$rw
+                say "recovery refused on card mmcblk0: $rw, rescue"
+                return 1
+            fi
+            say "recovery refused on card mmcblk0: $rw"
+            crash_dead "recovery refused on card mmcblk0: $rw" "$rw" "stopped"
+        fi
     fi
     if slot player player.new player.gone player.prev player.prev.next player.allow player.back && ! plslot 30 remove flash; then
         plfail "player update not removed${pline:+: $pline}" "player update not removed"
@@ -1590,7 +1607,7 @@ plresult() {
 }
 
 plinstall() {
-    local l="$1" rc=0 h x m y w q= b= cdir= own= c lty lnode
+    local l="$1" rc=0 h x m y w q= b= cdir= own= c lty lnode lrec
     case $l in
         "install "*) l="player ${l#install }" ;;
         "back "*) b=1 ;;
@@ -1655,6 +1672,13 @@ fix_words() {
     fi
     if [ $fam = mt8590 ]; then
         echo "hold power for 12 s to restart"
+        return 0
+    fi
+    if [ $fam = x1600 ] && [ "${lrec:-}" = - ] &&
+        case ${lty:-} in vfat | exfat) true ;; *) false ;; esac; then
+        echo "to reinstall, copy $board.upt"
+        echo "to a card with one partition"
+        echo "then hold volume up at power on"
         return 0
     fi
     if [ -n "$ktwin" ]; then
@@ -1747,7 +1771,7 @@ gate_ro() {
 }
 
 recovery_gate() {
-    local v= x dev n f rc=0 seq=0 lty lnode
+    local v= x dev n f rc=0 seq=0 lty lnode lrec
     mtp_strays
     read -r seq 2>/dev/null < "$r/etc/funeos/seq"
     case $seq in '' | *[!0-9]*) seq=0 ;; esac
@@ -1918,10 +1942,11 @@ crashnet() {
 }
 
 crash_dead() {
-    local lm= a= b= c=
+    local lm= a= b= c= lty lnode lrec
     if [ $fam = x1600 ]; then
         card force
         kept_k "$sd"
+        [ $hung != 0 ] || card_layout mmcblk0
     fi
     case $fam in x1600 | mt8590 | a105 | dx160 | ap80 | m500) dead_logs && lm="logs in funeos-logs on the card" ;; esac
     { read -r a; read -r b; read -r c; } << EOF
@@ -2230,6 +2255,7 @@ card_layout() {
     local rc f x e n=${2:-1} cid=
     lty=
     lnode=
+    lrec=
     [ ! -e "$d/format.pend" ] || read -r cid 2> /dev/null < "$r/sys/block/$1/device/cid"
     while :; do
         rc=0
@@ -2238,7 +2264,7 @@ card_layout() {
         bounded sh -c 'o=$1; shift; "$@" > "$o" 2>&1' sh "$t/funeos.layout" "$r/usr/bin/funeos-fatck" --layout \
             "$r$blk/$1" ${cid:+--fmtpend "$d/format.pend" --cid "$cid"} || rc=$?
         if [ $rc = 0 ]; then
-            read -r f lnode x 2> /dev/null < "$t/funeos.layout"
+            read -r f lnode x x x lrec x 2> /dev/null < "$t/funeos.layout"
         else
             read -r e 2> /dev/null < "$t/funeos.layout"
         fi
@@ -2262,7 +2288,7 @@ card_layout() {
 }
 
 card() {
-    local dev m x c rc i lty lnode
+    local dev m x c rc i lty lnode lrec
     [ -e "$t/funeos.mkfs" ] && return 0
     [ -e "$t/funeos.fatck" ] && return 0
     [ "$1" != force ] && [ -e "$t/funeos.fatfix" ] && return 0
@@ -3546,7 +3572,7 @@ mtp_stop() {
 }
 
 rcard() {
-    local dev i=0 u x y f p rc key= sc= kr=0 cls= ro= h rep=0 why= lty lnode
+    local dev i=0 u x y f p rc key= sc= kr=0 cls= ro= h rep=0 why= lty lnode lrec
     lun_clear
     if lun_set; then
         rrec exported

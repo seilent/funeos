@@ -14,7 +14,7 @@ constexpr size_t kSeedsMax = 3;
 struct KJob {
     std::string card, dir, cid, cidf, root, run, data;
     uint32_t seq = 0;
-    bool prep = false, mounted = false, older = false, screen = false;
+    bool prep = false, mounted = false, older = false, screen = false, rec = false;
 };
 
 enum class KEnd : uint8_t { Seed, Neither, Unwritten, Placed, Dropped, Kept, Cut };

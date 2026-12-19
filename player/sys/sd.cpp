@@ -254,6 +254,7 @@ int read_layout(SysOps& ops, const std::string& disk, const std::string& block, 
     }
     OpsReader r(ops, fd, 0);
     e = card_layout(r, block, d, &j.lay, &j.text, prefer);
+    j.rec = !e && board::kRecoveryCard && card_recovery_reads(r, block, d, j.lay);
     ops.drop(fd);
     return e;
 }
@@ -1605,6 +1606,8 @@ void SdMachine::mount_prepare()
                 adopt_ = Adopt::Check;
             bool rw = !(mount_opts(m.opts).flags & MS_RDONLY), wp = hw_ro(), mode = exfat_ro(m.type) || wp;
             bool lay = adopt_ != Adopt::Kept;
+            if (lay)
+                rec_ = false;
             std::string part = part_, cid = p_.block + "/" + d + "/device/cid", node = p_.dev + "/" + d;
             std::string block = p_.block;
             std::vector<FatFmtLine> pend;
@@ -1640,6 +1643,7 @@ void SdMachine::mount_prepare()
     disk_ = d;
     unsigned num = part_num(d, vol_node());
     part_.clear();
+    rec_ = false;
     mount_type_.clear();
     mstep_ = Mstep::Probe;
     std::string node = p_.dev + "/" + d, cid = p_.block + "/" + d + "/device/cid", fcid = fmt_cid_;
@@ -1681,7 +1685,10 @@ void SdMachine::probe_done(SdJob& j)
         return;
     }
     log_info("funeos: sd %s layout %s\n", disk_.c_str(), card_layout_line(j.lay).c_str());
+    if (board::kRecoveryCard && !j.rec)
+        log_info("funeos: sd %s: recovery cannot read this card\n", disk_.c_str());
     part_ = j.lay.node.empty() ? "" : p_.dev + "/" + j.lay.node;
+    rec_ = j.rec;
     mount_type_ = card_mount_type(j.lay.fs);
     if (!board::kCardNodesMdev) {
         node_ready();
@@ -1768,6 +1775,7 @@ void SdMachine::disk_target()
     if (hw_ro())
         return;
     part_ = p_.dev + "/" + disk_;
+    rec_ = false;
     mount_failed_ = true;
 }
 
@@ -2022,6 +2030,8 @@ void SdMachine::adopt_done(SdJob& j, bool rw, bool mode, bool wp)
         dead_retry(present(disk_));
         return;
     }
+    if (adopt_ != Adopt::Kept)
+        rec_ = j.rec;
     landed(j);
     if (adopt_ == Adopt::Boot) {
         have_vol_ = j.rc[0] == kFatClean || (j.rc[0] == kFatNotChecked && j.vol.scale >= 2);
@@ -3094,6 +3104,7 @@ bool SdMachine::orphan()
         for (const std::string& n : nodes)
             if (is_mkfs(pid, n))
                 part_ = n;
+        rec_ = false;
         return true;
     }
     orphan_ = 0;
@@ -3353,6 +3364,7 @@ void SdMachine::table_done(SdJob& j, const std::string& d, uint64_t start)
         log_info("funeos: sd format: %s partition table written, layout %s\n", d.c_str(),
                  card_layout_line(j.lay).c_str());
         part_ = p_.dev + "/" + p1;
+        rec_ = false;
     } else {
         fmt_disk_ = true;
     }
@@ -4643,6 +4655,7 @@ bool SdMachine::adopt_fix()
     fix_until_ = ops_.now_ms() + fix_ms_;
     disk_ = d;
     part_.clear();
+    rec_ = false;
     mount_type_.clear();
     std::string node = p_.dev + "/" + d, block = p_.block;
     io("layout", [node, block, d](SysOps& ops, SdJob& j) { j.rc = {read_layout(ops, node, block, d, j)}; },
@@ -4652,6 +4665,7 @@ bool SdMachine::adopt_fix()
                return;
            }
            part_ = j.lay.node.empty() ? "" : p_.dev + "/" + j.lay.node;
+           rec_ = j.rec;
            mount_type_ = card_mount_type(j.lay.fs);
        });
     adopt_ = Adopt::None;

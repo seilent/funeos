@@ -438,6 +438,7 @@ void Sys::keep_start(bool screen)
     j.root = root_;
     j.data = data_;
     j.screen = screen;
+    j.rec = sd_.recovery_card();
     ktried_ = sd_.mounts();
     sd_.keep_begin();
     kheld_ = true;

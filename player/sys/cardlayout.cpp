@@ -161,6 +161,28 @@ int card_layout(FatReader& r, const std::vector<CardPart>& parts, uint64_t total
     return 0;
 }
 
+bool card_recovery_reads(FatReader& r, const std::vector<CardPart>& parts, const CardLayout& l)
+{
+    if (l.node.empty() || !*card_mount_type(l.fs))
+        return false;
+    if (!l.part)
+        return parts.empty();
+    bool listed = false;
+    uint8_t b[512];
+    for (const CardPart& p : parts) {
+        if (p.n == l.part)
+            listed = p.start == l.start;
+        if (p.n <= l.part)
+            continue;
+        if (r.read(p.start * 512, b, sizeof b) || !fat_fs(b).empty() || !memcmp(b + 3, "NTFS    ", 8) ||
+            !memcmp(b, "hsqs", 4))
+            return false;
+        if (p.sectors > 64 && (r.read((p.start + 64) * 512, b, sizeof b) || !memcmp(b + 1, "CD001", 5)))
+            return false;
+    }
+    return listed;
+}
+
 const char* card_mount_type(const std::string& fs)
 {
     if (fs == "exfat")

@@ -185,7 +185,7 @@ struct SdJob {
     int gpt_step = -1;
     const char* part_why = "";
     bool part_old = false, part_wrote = false, part_logical = false;
-    bool failed = false;
+    bool failed = false, rec = false;
     std::atomic<bool> done{false};
 };
 
@@ -339,6 +339,7 @@ public:
     void keep_end(const char* why);
     bool keeping() const { return keep_; }
     bool card_unfinished() const { return held_; }
+    bool recovery_card() const { return rec_; }
 
 private:
     enum class Phase { Hold, Flush, Tail, Lun };
@@ -511,6 +512,7 @@ private:
     std::string fmt_cid_;
     FormatFs fmt_fs_ = FormatFs::Fat32;
     std::string part_, mount_type_;
+    bool rec_ = false;
     FatVolume ident_;
     std::string ident_cid_;
     bool ident_on_ = false, ident_quiet_ = false, absent_ = false;

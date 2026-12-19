@@ -289,6 +289,7 @@ trait kMkfsAlign 0
 trait kFatClusterCap 33554432
 trait kFormatK 0
 trait kFormatTable 0
+trait kRecoveryCard 0
 trait kMkfsExfat ""
 trait kFsckExfat ""
 trait kUpdateKind None

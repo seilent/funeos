@@ -71,6 +71,13 @@ bool ends(const std::string& s, const std::string& tail)
     return s.size() >= tail.size() && s.compare(s.size() - tail.size(), tail.size(), tail) == 0;
 }
 
+std::string card_why(const std::string& l)
+{
+    return ends(l, ": card has other partitions") ? "card has other partitions"
+           : ends(l, ": card layout not read")    ? "card not read"
+                                                  : l;
+}
+
 std::vector<std::string> lines(const std::string& s)
 {
     std::vector<std::string> out;
@@ -220,7 +227,7 @@ std::string rescue_line(const RescueArgs& a)
     if (a.entry == "nostart")
         return "fune did not start";
     if (a.entry == "recovery")
-        return "the install did not start";
+        return a.why.empty() ? "the install did not start" : "the install did not start, " + a.why;
     return "";
 }
 
@@ -356,6 +363,8 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
         if (at != std::string::npos) {
             line = l.substr(0, at + tag.size() - 2) + (id == "flash" ? "" : " as known good");
             sub = l.substr(at + tag.size());
+            if (sub == "card layout not read")
+                sub = "card not read";
         } else if (ends(l, " has no recovery menu")) {
             line = l;
             sub.clear();
@@ -1291,7 +1300,7 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
         refuse(then_.empty() ? "known good not put back"
                : then_ == "known" ? "known good not installed"
                                   : pick_.title + " not installed",
-               last, now);
+               card_why(last), now);
         then_.clear();
         return;
     case Job::Flash: {
@@ -1319,7 +1328,8 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
         refuse(line, sub, now);
         return;
     }
-    case Job::RestoreK:
+    case Job::RestoreK: {
+        std::string why = card_why(last);
         if (!then_.empty()) {
             std::string p = then_;
             then_.clear();
@@ -1330,13 +1340,14 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
                 more.push_back("--unsigned");
             if (d.rc == 0 && p != "known" && verb(Job::Flash, rescue_row("flash"), more, then_title_, now))
                 return;
-            refuse(p == "known" ? "known good not installed" : pick_.title + " not installed", last, now);
+            refuse(p == "known" ? "known good not installed" : pick_.title + " not installed", why, now);
             return;
         }
         pend_line_ = d.rc == 0 ? "known good put back" : "known good not put back";
-        pend_sub_ = last;
+        pend_sub_ = why;
         firmware(now);
         return;
+    }
     case Job::Battery: {
         if (d.known && d.rc == 0 && !d.bound) {
             slot_was_ = slot_statement(env_.data);

@@ -59,4 +59,9 @@ int card_layout(FatReader& r, const std::string& block, const std::string& disk,
     return card_layout(r, card_parts(block, disk), total, lbs, disk, out, why, prefer);
 }
 
+bool card_recovery_reads(FatReader& r, const std::string& block, const std::string& disk, const CardLayout& l)
+{
+    return card_recovery_reads(r, card_parts(block, disk), l);
+}
+
 }

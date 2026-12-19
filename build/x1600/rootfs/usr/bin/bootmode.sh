@@ -13,6 +13,7 @@ same() {
     [ "$(nanddump -q -s 0 -l 256 -a $dev | head -c 256 | md5sum)" = "$(printf "%-256s" "$1" | md5sum)" ]
 }
 
+same $want && exit 0
 put $want
 same $want && exit 0
 echo "bootmode.sh: $dev does not read back $want, writing ota:kernel" >&2

@@ -632,6 +632,8 @@ int cardfw(const std::vector<std::string>& args, const std::atomic<bool>* cancel
 
 KEnd refusal(const std::string& out)
 {
+    if (out.find(": card has other partitions") != std::string::npos)
+        return KEnd::Kept;
     for (const char* w : {"refused", "does not end in the md5", "exists with md5", "exists, no first record"})
         if (out.find(w) != std::string::npos)
             return KEnd::Dropped;
@@ -782,6 +784,8 @@ KDone run(const KJob& j, const std::atomic<bool>* cancel, const std::atomic<bool
         return quit(KEnd::Dropped, why);
     if (trim(read_small(j.cidf)) != j.cid)
         return quit(KEnd::Cut, "");
+    if (board::kRecoveryCard && !j.rec)
+        return quit(KEnd::Kept, "card has other partitions");
     ::unlink((j.card + "/" + s.twin + ".sig.push.tmp").c_str());
     KRoot f = root_files(j, s, cancel);
     bool have = false;

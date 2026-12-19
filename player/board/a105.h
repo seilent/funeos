@@ -307,6 +307,7 @@ constexpr bool kMkfsAlign = true;
 constexpr uint32_t kFatClusterCap = 0x0FFFFFF6u;
 constexpr bool kFormatK = false;
 constexpr bool kFormatTable = false;
+constexpr bool kRecoveryCard = false;
 constexpr char kMkfsExfat[] = "/usr/sbin/mkfs.exfat";
 constexpr char kFsckExfat[] = "/usr/sbin/fsck.exfat";
 constexpr UpdateKind kUpdateKind = UpdateKind::A105Ab;

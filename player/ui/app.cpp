@@ -18817,6 +18817,10 @@ void App::row_accept(int64_t now)
         if (!fw_checking_.empty())
             return;
         if (it.path == "\nrecovery") {
+            if (board::kRecoveryCard && sys_ && !sys_->recovery_card()) {
+                toast_.show(now, it.title + " not installed", "card has other partitions");
+                return;
+            }
             close_row_sheet(false, now);
             fw_recovery_ = true;
             fw_norec_ = fw_list_.images;
@@ -18830,6 +18834,10 @@ void App::row_accept(int64_t now)
                 m = &r;
         if (!m)
             return;
+        if (board::kRecoveryCard && !m->package && sys_ && !sys_->recovery_card()) {
+            toast_.show(now, m->title + (keep ? " not kept" : " not installed"), "card has other partitions");
+            return;
+        }
         if (fw_list_.k_bad && !keep && !m->package) {
             toast_.show(now, "the known good copy is damaged", "");
             return;

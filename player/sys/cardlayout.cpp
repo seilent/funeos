@@ -174,26 +174,40 @@ int card_layout(FatReader& r, const std::vector<CardPart>& parts, uint64_t total
     return 0;
 }
 
-bool card_recovery_reads(FatReader& r, const std::vector<CardPart>& parts, const CardLayout& l)
+bool card_recovery_reads(FatReader& r, const std::vector<CardPart>& parts, const CardLayout& l, bool* covered)
 {
-    if (l.node.empty() || !*card_mount_type(l.fs))
+    if (covered)
+        *covered = false;
+    if (l.node.empty())
         return false;
+    bool mounts = *card_mount_type(l.fs);
     if (!l.part)
-        return parts.empty();
-    bool listed = false;
+        return mounts && parts.empty();
+    bool listed = false, read = true;
     uint8_t b[512];
     for (const CardPart& p : parts) {
         if (p.n == l.part)
             listed = p.start == l.start;
         if (p.n <= l.part)
             continue;
-        if (r.read(p.start * 512, b, sizeof b) || !fat_fs(b).empty() || !memcmp(b + 3, "NTFS    ", 8) ||
-            !memcmp(b, "hsqs", 4))
+        if (r.read(p.start * 512, b, sizeof b)) {
+            read = false;
+            continue;
+        }
+        bool cover = !fat_fs(b).empty() || !memcmp(b + 3, "NTFS    ", 8) || !memcmp(b, "hsqs", 4);
+        if (!cover && p.sectors > 64) {
+            if (r.read((p.start + 64) * 512, b, sizeof b))
+                read = false;
+            else
+                cover = !memcmp(b + 1, "CD001", 5);
+        }
+        if (cover) {
+            if (covered)
+                *covered = true;
             return false;
-        if (p.sectors > 64 && (r.read((p.start + 64) * 512, b, sizeof b) || !memcmp(b + 1, "CD001", 5)))
-            return false;
+        }
     }
-    return listed;
+    return mounts && listed && read;
 }
 
 const char* card_mount_type(const std::string& fs)

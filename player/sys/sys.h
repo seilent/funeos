@@ -180,6 +180,7 @@ public:
     bool format_too_small() const { return sd_.format_too_small(); }
     bool card_unfinished() const { return sd_.card_unfinished(); }
     bool recovery_card() const { return sd_.recovery_card(); }
+    bool format_whole() const { return sd_.format_whole(); }
     std::string card_id() const { return sd_.card_id(); }
     std::function<std::string()> card_cid() const { return sd_.card_cid(); }
     bool formatting() const { return sd_.state() == SdState::Formatting || kscreen_; }

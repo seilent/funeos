@@ -18577,11 +18577,13 @@ void App::open_format_sheet(FormatFs focus, int64_t now)
 
 void App::format_confirm(int64_t now)
 {
-    open_dialog(DialogKind::Format,
-                format_mounted_           ? "format card?"
-                : sys_->card_unfinished() ? "format card again?"
-                                          : "format unreadable card?",
-                {kYes, kNo}, 1, now);
+    const char* title = format_mounted_           ? "format card?"
+                        : sys_->card_unfinished() ? "format card again?"
+                                                  : "format unreadable card?";
+    if (sys_->format_whole())
+        open_dialog(DialogKind::Format, title, {"every partition on the card is erased", kYes, kNo}, 2, now, 1);
+    else
+        open_dialog(DialogKind::Format, title, {kYes, kNo}, 1, now);
 }
 
 void App::eq_sheet_act(EqPane::Act a, int64_t now)
@@ -18818,7 +18820,8 @@ void App::row_accept(int64_t now)
             return;
         if (it.path == "\nrecovery") {
             if (board::kRecoveryCard && sys_ && !sys_->recovery_card()) {
-                toast_.show(now, it.title + " not installed", "card has other partitions");
+                toast_.show(now, it.title + " not installed",
+                            sys_->format_whole() ? "card has other partitions" : "card unreadable");
                 return;
             }
             close_row_sheet(false, now);
@@ -18835,7 +18838,8 @@ void App::row_accept(int64_t now)
         if (!m)
             return;
         if (board::kRecoveryCard && !m->package && sys_ && !sys_->recovery_card()) {
-            toast_.show(now, m->title + (keep ? " not kept" : " not installed"), "card has other partitions");
+            toast_.show(now, m->title + (keep ? " not kept" : " not installed"),
+                        sys_->format_whole() ? "card has other partitions" : "card unreadable");
             return;
         }
         if (fw_list_.k_bad && !keep && !m->package) {

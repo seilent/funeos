@@ -185,7 +185,7 @@ struct SdJob {
     int gpt_step = -1;
     const char* part_why = "";
     bool part_old = false, part_wrote = false, part_logical = false;
-    bool failed = false, rec = false;
+    bool failed = false, rec = false, cover = false;
     std::atomic<bool> done{false};
 };
 
@@ -340,6 +340,7 @@ public:
     bool keeping() const { return keep_; }
     bool card_unfinished() const { return held_; }
     bool recovery_card() const { return rec_; }
+    bool format_whole() const { return board::kRecoveryCard && cover_; }
 
 private:
     enum class Phase { Hold, Flush, Tail, Lun };
@@ -508,11 +509,11 @@ private:
     int part_tries_ = 0;
     int fmt_note_ = -1;
     bool fmt_type_ = false, fmt_wide_ = false, fmt_live_ = false, fmt_spawned_ = false, fmt_table_ = false;
-    bool fmt_disk_ = false;
+    bool fmt_disk_ = false, fmt_whole_ = false;
     std::string fmt_cid_;
     FormatFs fmt_fs_ = FormatFs::Fat32;
     std::string part_, mount_type_;
-    bool rec_ = false;
+    bool rec_ = false, cover_ = false;
     FatVolume ident_;
     std::string ident_cid_;
     bool ident_on_ = false, ident_quiet_ = false, absent_ = false;

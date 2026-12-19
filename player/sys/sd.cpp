@@ -266,7 +266,7 @@ int read_layout(SysOps& ops, const std::string& disk, const std::string& block, 
             return m;
         };
     e = card_layout(r, block, d, &j.lay, &j.text, prefer, music);
-    j.rec = !e && board::kRecoveryCard && card_recovery_reads(r, block, d, j.lay);
+    j.rec = !e && board::kRecoveryCard && card_recovery_reads(r, block, d, j.lay, &j.cover);
     ops.drop(fd);
     return e;
 }
@@ -1619,7 +1619,7 @@ void SdMachine::mount_prepare()
             bool rw = !(mount_opts(m.opts).flags & MS_RDONLY), wp = hw_ro(), mode = exfat_ro(m.type) || wp;
             bool lay = adopt_ != Adopt::Kept;
             if (lay)
-                rec_ = false;
+                rec_ = cover_ = false;
             std::string part = part_, cid = p_.block + "/" + d + "/device/cid", node = p_.dev + "/" + d;
             std::string block = p_.block;
             std::vector<FatFmtLine> pend;
@@ -1655,7 +1655,7 @@ void SdMachine::mount_prepare()
     disk_ = d;
     unsigned num = part_num(d, vol_node());
     part_.clear();
-    rec_ = false;
+    rec_ = cover_ = false;
     mount_type_.clear();
     mstep_ = Mstep::Probe;
     std::string node = p_.dev + "/" + d, cid = p_.block + "/" + d + "/device/cid", fcid = fmt_cid_;
@@ -1701,6 +1701,7 @@ void SdMachine::probe_done(SdJob& j)
         log_info("funeos: sd %s: recovery cannot read this card\n", disk_.c_str());
     part_ = j.lay.node.empty() ? "" : p_.dev + "/" + j.lay.node;
     rec_ = j.rec;
+    cover_ = j.cover;
     mount_type_ = card_mount_type(j.lay.fs);
     if (!board::kCardNodesMdev) {
         node_ready();
@@ -1787,7 +1788,7 @@ void SdMachine::disk_target()
     if (hw_ro())
         return;
     part_ = p_.dev + "/" + disk_;
-    rec_ = false;
+    rec_ = cover_ = false;
     mount_failed_ = true;
 }
 
@@ -2042,8 +2043,10 @@ void SdMachine::adopt_done(SdJob& j, bool rw, bool mode, bool wp)
         dead_retry(present(disk_));
         return;
     }
-    if (adopt_ != Adopt::Kept)
+    if (adopt_ != Adopt::Kept) {
         rec_ = j.rec;
+        cover_ = j.cover;
+    }
     landed(j);
     if (adopt_ == Adopt::Boot) {
         have_vol_ = j.rc[0] == kFatClean || (j.rc[0] == kFatNotChecked && j.vol.scale >= 2);
@@ -2208,6 +2211,7 @@ void SdMachine::format_over(bool ok)
         return;
     fmt_live_ = false;
     fmt_fs_ = FormatFs::Fat32;
+    fmt_whole_ = false;
     hooks_.format_end(fmt_spawned_, ok);
 }
 
@@ -3116,7 +3120,7 @@ bool SdMachine::orphan()
         for (const std::string& n : nodes)
             if (is_mkfs(pid, n))
                 part_ = n;
-        rec_ = false;
+        rec_ = cover_ = false;
         return true;
     }
     orphan_ = 0;
@@ -3137,15 +3141,15 @@ bool SdMachine::formattable() const
 bool SdMachine::format_too_large() const
 {
     uint64_t size = 0;
-    std::string start;
-    return read_node(p_.block, disk(), vol_node(), &size, &start) && !format_spc(size);
+    std::string d = disk(), start;
+    return read_node(p_.block, d, format_whole() ? d : vol_node(), &size, &start) && !format_spc(size);
 }
 
 bool SdMachine::format_too_small() const
 {
     uint64_t size = 0;
     std::string d = disk(), start;
-    if (!read_node(p_.block, d, vol_node(), &size, &start))
+    if (!read_node(p_.block, d, format_whole() ? d : vol_node(), &size, &start))
         return false;
     unsigned spc = format_spc(size);
     return spc && !fat32_fits(size, strtoull(start.c_str(), nullptr, 10), erase_bound(p_.block, d), spc,
@@ -3183,7 +3187,8 @@ int SdMachine::format(FormatFs fs)
     bool ex = fs == FormatFs::Exfat;
     if (!formattable() || (ex ? !*kMkfsExfat || board::kExfatReadOnly : format_too_large() || format_too_small()))
         return EINVAL;
-    std::string d = disk(), n = vol_node(), held;
+    bool whole = format_whole();
+    std::string d = disk(), n = whole ? d : vol_node(), held;
     std::string cid = trim(read_small(p_.block + "/" + d + "/device/cid"));
     if (capped(cid, &held)) {
         capped_note(held);
@@ -3191,10 +3196,15 @@ int SdMachine::format(FormatFs fs)
     }
     unsigned maj = 0, min = 0;
     if (!part_node(d, n, &maj, &min)) {
-        fprintf(stderr, "funeos: sd format: no %s\n", n.empty() ? ("volume on " + d).c_str() : part_.c_str());
+        fprintf(stderr, "funeos: sd format: no %s\n",
+                n.empty() ? ("volume on " + d).c_str() : (p_.dev + "/" + n).c_str());
         hooks_.note(SdNote::FormatFailed);
         return ENOENT;
     }
+    if (whole && n != vol_node())
+        log_info("funeos: sd format: a partition above %s covers it, the whole card %s is formatted\n",
+                 part_.c_str(), d.c_str());
+    fmt_whole_ = whole;
     fmt_live_ = true;
     fmt_spawned_ = false;
     fmt_fs_ = fs;
@@ -3216,7 +3226,7 @@ int SdMachine::format(FormatFs fs)
 
 int SdMachine::format_tail()
 {
-    std::string d = disk(), n = vol_node(), part = p_.dev + "/" + n, held;
+    std::string d = disk(), n = fmt_whole_ ? d : vol_node(), part = p_.dev + "/" + n, held;
     std::string cid = trim(read_small(p_.block + "/" + d + "/device/cid"));
     bool ex = fmt_fs_ == FormatFs::Exfat;
     uint64_t bound = erase_bound(p_.block, d);
@@ -3376,7 +3386,7 @@ void SdMachine::table_done(SdJob& j, const std::string& d, uint64_t start)
         log_info("funeos: sd format: %s partition table written, layout %s\n", d.c_str(),
                  card_layout_line(j.lay).c_str());
         part_ = p_.dev + "/" + p1;
-        rec_ = false;
+        rec_ = cover_ = false;
     } else {
         fmt_disk_ = true;
     }
@@ -4667,7 +4677,7 @@ bool SdMachine::adopt_fix()
     fix_until_ = ops_.now_ms() + fix_ms_;
     disk_ = d;
     part_.clear();
-    rec_ = false;
+    rec_ = cover_ = false;
     mount_type_.clear();
     std::string node = p_.dev + "/" + d, block = p_.block;
     io("layout", [node, block, d](SysOps& ops, SdJob& j) { j.rc = {read_layout(ops, node, block, d, j)}; },
@@ -4678,6 +4688,7 @@ bool SdMachine::adopt_fix()
            }
            part_ = j.lay.node.empty() ? "" : p_.dev + "/" + j.lay.node;
            rec_ = j.rec;
+           cover_ = j.cover;
            mount_type_ = card_mount_type(j.lay.fs);
        });
     adopt_ = Adopt::None;

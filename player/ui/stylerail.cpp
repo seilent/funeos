@@ -131,6 +131,7 @@ static_assert(kOpRows + 3 * kArtRowsFit <= kOpRing && kOpRows + 2 * kTextRowsFit
               "the row ops end before the ring and the moves");
 static_assert(2 * kArtRowsFit <= kRowCells, "both sides' art rows fit the row cells at once");
 static_assert(kBands * px_of(tok::rail_bandH) == kPortraitH, "the rail's bands cover the screen");
+static_assert(ms_of(tok::rail_fallMs) <= ms_of(tok::rail_growMs), "a grow's last block is down when its page switches");
 static_assert(kNpLinesTop + kNpSlotH <= kPortraitH && px_of(tok::rail_npNext1Baseline) < kNpLinesTop + kNpSlotH,
               "the Now Playing lines fit one StyT slot on the screen");
 
@@ -406,9 +407,10 @@ void Style::fall_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live
     int tx = px_of(tok::rail_homeTextX), line = px_of(tok::rail_hairline), k = 0;
     int from = grow_from();
     uint16_t id = first, page = (uint16_t)(kStyP0 + from), rows = (uint16_t)(kStyL0 + from);
-    int gap = px_of(tok::rail_fallGap), ms = px_of(tok::rail_fallMs);
+    int gap = px_of(tok::rail_fallGap), ms = px_of(tok::rail_fallMs), cap = px_of(tok::rail_growMs) - ms, step = gap;
+    auto spread = [&](int blocks) { step = blocks > 1 ? std::min(gap, cap / (blocks - 1)) : gap; };
     auto drop = [&](int h) {
-        fx p = curve(Curve::Lift, fx_div(fx_int((int)t - gap * k++), fx_int(ms)));
+        fx p = curve(Curve::Lift, fx_div(fx_int((int)t - step * k++), fx_int(ms)));
         return fx_round(fx_mul(fx_int(h), p));
     };
     auto quad = [&](uint16_t layer, uint32_t ver, uint32_t stand, Rect src, int x, int y, Rect clip) {
@@ -440,7 +442,13 @@ void Style::fall_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live
         const Now& hn = *src.now;
         int top = px_of(tok::rail_homeCoverY), sy = hero_slot(src.slot).y0 - top;
         Rect hc = hero_art();
-        if (!(hn.phone && !hn.phone_key) && !cells_[src.cell].lost && !same_rect(hc, move_.src)) {
+        bool keyless = hn.phone && !hn.phone_key, recent = shown_.home.recent[0] != kNone;
+        bool cover = !keyless && !cells_[src.cell].lost && !same_rect(hc, move_.src);
+        Rect b[kNpBoxes];
+        int nb = -1;
+        track_boxes(slots_[src.slot], false, b, nb);
+        spread(cover + keyless + nb + 1 + home_rows() + recent + 1);
+        if (cover) {
             int d = drop(kHeroSide);
             quad(kStyArt, art_gen_, 0, cell_rect(src.cell), hc.x0, hc.y0 + d, hc);
             if (int a = src.held ? home_hold_.veil : veil(now))
@@ -451,15 +459,12 @@ void Style::fall_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live
                     o->a = a;
                 }
         }
-        if (hn.phone && !hn.phone_key) {
+        if (keyless) {
             Rect sq = hero_art(), s = text_slot(0);
             int d = drop(kHeroSide), ny = (sq.y0 + sq.y1) / 2 - kTextSlotH / 2;
             fill({sq.x0, sq.y0 + d, sq.x1, sq.y1 + d}, r.card, sq);
             quad(rows, pl_[pl_of(rows)].ver, pl_[pl_of(rows)].stand(), s, 0, ny + d, sq);
         }
-        Rect b[kNpBoxes];
-        int nb = -1;
-        track_boxes(slots_[src.slot], false, b, nb);
         const Pl& hp = pl_[pl_of(kStyText2)];
         for (int i = 0; i < nb; i++) {
             Rect s = b[i];
@@ -482,7 +487,7 @@ void Style::fall_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live
             int d = sheet(box);
             fill({x0, box.y0 + d, x1, box.y0 + line + d}, r.line, box);
         }
-        if (shown_.home.recent[0] != kNone)
+        if (recent)
             sheet({kScreen.x0, items + home_rows() * pitch, rail, px_of(tok::rail_recentTop)});
         int dr = drop(kRecentSide);
         for (int i = 0; i < kRecentCells; i++) {
@@ -495,12 +500,13 @@ void Style::fall_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live
     }
     Screen sc = (Screen)sd.screen;
     bool album = sc == Screen::Album || sc == Screen::Playlist, art_rows = art_list(sd);
+    int n = rows_shown(sd), end = top_of(sd, n);
+    spread(1 + std::max(n - first_row(sd), 0));
     if (album)
         sheet({tx, px_of(tok::rail_statusH), x1, info_base(sd) + px_of(tok::rail_titleBlockPad)});
     else
         sheet({kScreen.x0, px_of(tok::rail_statusH), rail, row_top(sd, 0)});
     const Pl& lp = pl_[pl_of(rows)];
-    int n = rows_shown(sd), end = top_of(sd, n);
     bool last = !art_rows && n && n == list_size(sd) && end < kScreen.y1;
     for (int i = first_row(sd); i < n; i++) {
         int top = top_of(sd, i), bottom = top_of(sd, i + 1), d = drop(bottom - top);

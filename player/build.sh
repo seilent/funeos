@@ -713,13 +713,21 @@ deps() {
     cp "$fb_dir/COPYING" "$out/licenses/fribidi.txt"
     cat "$hb_dir/COPYING" "$hb_dir/src/ms-use/COPYING" > "$out/licenses/harfbuzz.txt"
     sed -n '1,/^SPDX-License-Identifier: Unicode-3.0$/p' "$cache/icu-$uni_rev-LICENSE" > "$out/licenses/unicode.txt"
-    local up=/usr/bin/funeos
+    local up=(/usr/bin/funeos) ups exf t i
     case $board in
-        a30 | a40 | a50) up+=" and /lib/modules/exfat.ko" ;;
-        a105) up+=" and the kernel" ;;
+        a30 | a40 | a50) up+=(/lib/modules/exfat.ko) ;;
+        v1 | r1 | a105 | ap80) up+=("the kernel") ;;
     esac
+    for t in kMkfsExfat kFsckExfat; do
+        exf=$("$repo/build/lib/trait.sh" "$board" "$t") || { echo "build.sh: no $t for $board" >&2; exit 1; }
+        [[ -z $exf ]] || up+=("$exf")
+    done
+    ups=${up[0]}
+    for ((i = 1; i < ${#up[@]}; i++)); do
+        if ((i == ${#up[@]} - 1)); then ups+=" and ${up[i]}"; else ups+=", ${up[i]}"; fi
+    done
     {
-        printf 'exFAT recommended up-case table (%s, Table 25 as bytes):\n' "$up"
+        printf 'exFAT recommended up-case table (%s, Table 25 as bytes):\n' "$ups"
         printf 'exFAT File System Specification, Copyright (c) Microsoft Corporation\n'
         printf '(%s), under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/).\n\n' "$upcase_url"
         cat "$cache/spdx-d685a936-CC-BY-4.0.txt"

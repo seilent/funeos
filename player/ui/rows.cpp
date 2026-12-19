@@ -859,6 +859,8 @@ Rect line_ink_box(Fonts& f, const TextStyle& st, const std::string& s, int x64, 
     return box;
 }
 
+bool focus_binary(const Row& r) { return r.kind == Row::Divider; }
+
 bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx alpha, bool focused,
                    PressGlow* glow, int64_t now, bool focus_shown, int left)
 {

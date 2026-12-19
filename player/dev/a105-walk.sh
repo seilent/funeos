@@ -2083,7 +2083,7 @@ row() {
     playlists) echo 631 ;;
     history) echo 796 ;;
     apps) echo 961 ;;
-    settings) echo 1126 ;;
+    settings) echo 961 ;;
     esac
 }
 
@@ -2095,7 +2095,7 @@ home_at() {
     top) swipe 90 400 90 1100 12 35 ;;
     end)
         swipe 90 1100 90 400 12 35
-        [ "$(ini_get "$D/settings.ini" btRadio)" = off ] && hf=$1
+        hf=$1
         ;;
     esac
     kf=$keepfb
@@ -2106,7 +2106,7 @@ home_at() {
     qp_is "$1-home$2" rest
 }
 
-home_few() { [ -n "$hf" ] && [ "$hf" = "$1" ] && echo ", btRadio=off: with no books or streaming item Home has five items and Settings sits at 961, not 1126"; }
+home_few() { [ -n "$hf" ] && [ "$hf" = "$1" ] && echo ", Home shows five rows (home_view is five homePitch rows) and Settings is the last item in kHomeOrder, so after the swipe to the end it sits at 961 with five or more items and at 796 with four (no bluetooth, books, streaming or apps item)"; }
 
 tap() {
     start_at "$1" "$2"

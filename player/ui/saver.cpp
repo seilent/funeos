@@ -1941,7 +1941,8 @@ void Saver::grounded(int64_t now)
 [[gnu::section(".saverstart.lay_wanted")]]
 bool Saver::lay_wanted(int64_t now) const
 {
-    if (mv_on_ || by_frame_ || by_whole_ || spare_ || lay_n_ > 0 || !visible(now) || src_.expired())
+    if (board::kBackdropRows || mv_on_ || by_frame_ || by_whole_ || spare_ || lay_n_ > 0 || !visible(now) ||
+        src_.expired())
         return false;
     Stage st = stage(now);
     if (st != Stage::Cut && st != Stage::In && st != Stage::Hold && st != Stage::Out)
@@ -7165,7 +7166,7 @@ void Saver::lay_band(int64_t now)
         return;
     }
     std::shared_ptr<const Backdrop> b = src_.lock();
-    if (!b) {
+    if (board::kBackdropRows || !b) {
         if (board::kSaverGroundCut && lay_n_ >= 0)
             spare_.reset();
         lay_n_ = -1;
@@ -7214,7 +7215,7 @@ void Saver::lay_band(int64_t now)
 [[gnu::section(".saverstart.shaded")]]
 std::unique_ptr<Image> Saver::shaded(const std::shared_ptr<const Backdrop>& b, std::unique_ptr<Image> reuse)
 {
-    if (!b)
+    if (board::kBackdropRows || !b)
         return nullptr;
     std::unique_ptr<Image> img = reuse ? std::move(reuse) : screen_frame();
     Canvas gc(Surface{img->mem.data()});

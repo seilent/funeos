@@ -215,10 +215,14 @@ bool asked_now(const Journal& j, const std::string& what)
     return got;
 }
 
-int tries_of(const Journal& j, const std::string& part)
+int tries_of(const Journal& j, const std::string& part, const std::string& step)
 {
     int n = 0;
-    since_flow(j, [&](const std::string& k, const std::string& v) { n += k == "try" && head_word(v) == part; });
+    std::string tail = " " + step;
+    since_flow(j, [&](const std::string& k, const std::string& v) {
+        n += k == "try" && head_word(v) == part && v.size() > tail.size() &&
+             v.compare(v.size() - tail.size(), tail.size(), tail) == 0;
+    });
     return n;
 }
 
@@ -1988,12 +1992,12 @@ bool Flow::dx_keep_recovery(Rkusb& rk, DxStage& st, Step& w)
 
 DxPut Flow::dx_put(Rkusb& rk, const std::string& step, const std::string& part, const DxSource& src, std::string& why)
 {
-    int tries = tries_of(j_, part);
+    int tries = tries_of(j_, part, step);
     if (tries >= kTries) {
         why = "writing part of the player's storage failed " + std::to_string(kTries) + " times";
         return DxPut::Tries;
     }
-    if (!j_.add("try", part + " " + std::to_string(tries + 1)))
+    if (!j_.add("try", part + " " + std::to_string(tries + 1) + " " + step))
         return DxPut::Journal;
     const RkPart& p = part_of(part.c_str());
     std::vector<uint8_t> buf, back;

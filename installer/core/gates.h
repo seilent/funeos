@@ -315,6 +315,7 @@ extern const char* const kDX160WriteStopped;
 extern const char* const kDX160RestoreStopped;
 extern const char* const kDX160Restoring;
 extern const char* const kDX160StateIbasso;
+extern const char* const kM500StartedRestart;
 extern const char* const kM500LostWriting;
 extern const char* const kM500Locked;
 extern const char* const kM500LockedRestore;

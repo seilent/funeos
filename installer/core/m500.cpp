@@ -197,13 +197,24 @@ Stage stage_of(Adb& a)
     return st;
 }
 
-void window_off(Adb& a, Log& log)
+bool window_off(Adb& a, Log& log)
 {
     std::string out;
     int rc = -1;
-    bool ran = sh(a, "rm -f " + quoted(kM500Window) + " " + quoted(std::string(kM500Window) + ".used"), out, rc);
-    if (!ran || rc != 0)
+    std::string w = quoted(kM500Window), u = quoted(std::string(kM500Window) + ".used");
+    bool ran = sh(a, "if [ -e " + w + " ] || [ -e " + u + " ]; then rm -f " + w + " " + u + " && sync && echo closed; fi",
+                  out, rc);
+    if (!ran || rc != 0) {
         log.line("m500 the install window was not removed (" + (ran ? "exit " + std::to_string(rc) : a.error()) + ")");
+        return false;
+    }
+    if (trimmed(out) != "closed")
+        return false;
+    if (!a.reboot()) {
+        log.line("m500 the restart that closes the install window was not sent (" + a.error() + ")");
+        return false;
+    }
+    return true;
 }
 
 bool swapped(const Journal& j, const std::string& inode)
@@ -1124,11 +1135,12 @@ Flow::Step Flow::m5_funeos(const Seen& s)
     uint64_t run = 0;
     bool have = fb_number(seq, run);
     if (!restore && j_.has("apply") && have && run == m5_.rel.seq && swapped(j_, m5_.inode)) {
-        if (kind_ == "m500-install")
-            window_off(a, io_.log);
+        bool restarts = kind_ == "m500-install" && window_off(a, io_.log);
+        if (restarts && !gone(s.dev.id, kLeaveMs, s.kind))
+            io_.log.line("m500 the player did not restart after the install window closed");
         if (!j_.add("seen", "funeos") || !j_.add("done", unix_text()))
             return journal_failed();
-        return done("done", fill(kA30StartedVersion, {m5_.rel.version}));
+        return done("done", fill(restarts ? kM500StartedRestart : kA30StartedVersion, {m5_.rel.version}));
     }
     if (!restore && !have)
         return bounded_wait("m500_seq", kSeqMs, "funeOS is starting.",
@@ -1329,14 +1341,15 @@ Flow::Step Flow::m5_check(const Seen& s, bool over)
     std::string held = sh_text(a, "cat " + quoted(dir + "/apply"));
     uint64_t n = 0;
     bool have = fb_number(seq, n), good = have && n == m5_.rel.seq && swapped(j_, st.inode);
-    if (good && kind_ == "m500-install")
-        window_off(a, io_.log);
+    bool restarts = good && kind_ == "m500-install" && window_off(a, io_.log);
     a.close();
+    if (restarts && !gone(s.dev.id, kLeaveMs, s.kind))
+        io_.log.line("m500 the player did not restart after the install window closed");
     if (good) {
         m5_.boot_at = 0;
         if (!j_.add("seen", word) || !j_.add("done", unix_text()))
             return journal_failed();
-        return done("done", fill(kA30StartedVersion, {m5_.rel.version}));
+        return done("done", fill(restarts ? kM500StartedRestart : kA30StartedVersion, {m5_.rel.version}));
     }
     std::string failed =
         head_word(result) == "fail" ? head_word(result.substr(std::min<size_t>(result.size(), 5))) : "";

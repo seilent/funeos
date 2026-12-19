@@ -9,6 +9,7 @@
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
+#include "../gfx/wrap.h"
 #include "frame.h"
 #include "list.h"
 #include "tokens.h"
@@ -289,7 +290,7 @@ private:
     void look_key(const Look& l, int* out) const;
     void build_text(int i, Fonts& f, const TextStyle& st, const std::string& s, int x64, int base, Rect keep);
     static void line_bases(Fonts& f, int& artist, int& title);
-    void place_lines(Fonts& f, int& artist, int& title, int& tpx, Shrink& s, bool& owed) const;
+    bool place_lines(Fonts& f, int& artist, int& title, int& tpx, Shrink& s, bool& owed) const;
     void build_line(int i, Fonts& f, const std::string& s);
     void build_readout(Fonts& f);
     void build(Fonts& f, GlyphCache& g, bool spare);
@@ -333,6 +334,7 @@ private:
     uint32_t ver_seq_ = 0, builds_ = 0;
     int near_[4] = {-1, -1, -1, -1};
     int artist_base_ = 0, title_base_ = 0, title_px_ = 0;
+    TextBlock artist_b_, title_b_;
     Shrink shrink_;
     bool lift_set_ = false, lift_ready_ = false;
     std::string lift_for_, lift_artist_;

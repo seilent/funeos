@@ -3993,7 +3993,8 @@ int hud_digits_h(const Role& r)
 int hud_line_h(const Role& r)
 {
     int p = r.style().px;
-    return (kHudInkTopMille * p + 999) / 1000 + (kHudInkBottomMille * p + 999) / 1000;
+    return (kHudInkTopMille * p + 999) / 1000 + (kHudInkBottomMille * p + 999) / 1000 +
+           (int)((tok::nameLines >> kFxBits) - 1) * hud_text_h(r);
 }
 
 constexpr int kHudCellDepth = 2;

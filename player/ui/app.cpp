@@ -10545,17 +10545,13 @@ bool App::walk_point(WalkTarget t, int index, fx& x, fx& y)
         }
         return false;
     case WalkTarget::Mark:
-        x = NowPlaying::kMarkX;
-        y = NowPlaying::kMarkY;
+        np_.mark_tap(x, y);
         return phase_ == Phase::Np && over_ == Over::None && !saver_.visible(now_) && lyrics_any() &&
                np_.mark_hit(x, y, now_);
-    case WalkTarget::Art: {
-        constexpr NpLay l = np_lay();
-        x = l.art_x + l.art / 2;
-        y = l.art_top + l.art / 2;
+    case WalkTarget::Art:
+        np_.art_tap(x, y);
         return phase_ == Phase::Np && over_ == Over::None && !saver_.visible(now_) && !np_.lyrics_shown() &&
                np_.art_hit(x, y);
-    }
     case WalkTarget::Peek:
         x = peek_tap_x();
         y = peek_tap_y();

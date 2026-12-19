@@ -29,10 +29,10 @@ class 27 1088x94 alloc 1088x94 bufs 1 buffer 409600
 class 28 1088x452 alloc 1088x452 bufs 1 buffer 1970176
 class 29 689x689 alloc 704x689 bufs 3 buffer 1941504
 class 30 1082x1355 alloc 1088x1355 bufs 2 buffer 5898240
-class 31 1082x269 alloc 1088x269 bufs 1 buffer 1171456
+class 31 1082x531 alloc 1088x531 bufs 1 buffer 2314240
 class 32 540x960 alloc 544x960 bufs 2 buffer 2088960
 class 33 1082x1922 alloc 1088x1922 bufs 1 buffer 8368128
 class 34 1082x2749 alloc 1088x2749 bufs 2 buffer 11964416
 class 35 786x786 alloc 800x199 bufs 4 buffer 638976
 targets 3 1080x1920 buffer 8355840
-pool 338508 KiB bound 343040 KiB
+pool 339624 KiB bound 343040 KiB

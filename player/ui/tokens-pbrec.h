@@ -2211,8 +2211,9 @@ inline constexpr Token kTokens[] = {
     {"npSeekBandBottomLand", "267.8", "u", 17550541},
     {"textLines", "3", "count", 196608},
     {"nameLines", "2", "count", 131072},
+    {"npArtMin", "0.5", "ratio", 32768},
 };
-inline constexpr int kTokenCount = 2200;
+inline constexpr int kTokenCount = 2201;
 
 inline constexpr int32_t u = (int32_t)kTokens[0].num;
 inline constexpr int32_t canvasW = (int32_t)kTokens[1].num;
@@ -4414,5 +4415,6 @@ inline constexpr int32_t npSeekBandX1Land = (int32_t)kTokens[2196].num;
 inline constexpr int32_t npSeekBandBottomLand = (int32_t)kTokens[2197].num;
 inline constexpr int32_t textLines = (int32_t)kTokens[2198].num;
 inline constexpr int32_t nameLines = (int32_t)kTokens[2199].num;
+inline constexpr int32_t npArtMin = (int32_t)kTokens[2200].num;
 
 }

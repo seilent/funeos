@@ -495,7 +495,7 @@ bool NowPlaying::art_fading()
 Rect NowPlaying::art_rect() const
 {
     Scope scope(Fit::Kept, "np");
-    int side = std_px(tok::npArt), ax = px(tok::npArtX), ay = px(tok::npArtTop) + art_dy();
+    int side = art_side(), ax = px(tok::npArtX), ay = px(tok::npArtTop) + art_dy();
     return {ax, ay, ax + side, ay + side};
 }
 
@@ -509,7 +509,7 @@ const Image* NowPlaying::art_shown()
 {
     Scope scope(Fit::Kept, "np");
     int side = std_px(tok::npArt);
-    return tiles_.track(shown_.track, side);
+    return fit_art(kCovers, tiles_.track(shown_.track, side), art_side(), tiles_.rev());
 }
 
 const Image* NowPlaying::art_tile(int64_t now)
@@ -527,7 +527,7 @@ void NowPlaying::render_art(Canvas& c, int64_t now, int x, int y)
 {
     const Image* img = art_tile(now);
     Scope scope(Fit::Kept, "np");
-    int side = std_px(tok::npArt);
+    int side = art_side();
     Rect r{x, y, x + side, y + side};
     c.blend(r, tok::color_tile, 256);
     if (img && art_a_ > 0)
@@ -538,11 +538,20 @@ void NowPlaying::draw_cover(Canvas& c, uint32_t track, int x, int y, int side, i
 {
     const Image* img = nullptr;
     uint64_t key = 0;
+    int tile = std_px(tok::npArt);
     if (shown)
-        img = tiles_.track(track, side);
+        img = tiles_.track(track, tile);
     else
-        tiles_.cover(track, side, false, img, key);
-    if (img)
+        tiles_.cover(track, tile, false, img, key);
+    if (img && img->w != side) {
+        const Cover* k = std::find_if(cover_, cover_ + kCovers,
+                                      [&](const Cover& o) { return o.tile == img && o.img && o.img->w == side; });
+        if (k != cover_ + kCovers)
+            img = k->img;
+    }
+    if (img && img->w != side)
+        c.blit_bilinear(*img, Rect64{x * 64, y * 64, (x + side) * 64, (y + side) * 64}, a);
+    else if (img)
         c.blit(*img, x, y, a);
     else
         c.blend({x, y, x + side, y + side}, tok::color_tile, a);
@@ -588,6 +597,63 @@ void NowPlaying::draw_text(Canvas& c, const TextStyle& st, const std::string& s,
     c.set_clip(keep);
 }
 
+void NowPlaying::draw_lines(Canvas& c, const TextStyle& st, const std::string& s, const TextBlock& b, int x64, int base,
+                            int gap, int a, Rect clip, bool cull)
+{
+    thread_local std::string line;
+    for (size_t i = 0; i < b.lines.size(); i++) {
+        int y = base + (int)i * gap;
+        Rect k = c.clip();
+        if (cull && (y + st.px <= k.y0 || y - 2 * st.px >= k.y1))
+            continue;
+        line.assign(s, b.lines[i].first, b.lines[i].second - b.lines[i].first);
+        draw_text(c, st, line, x64, y, a, clip);
+    }
+}
+
+size_t NowPlaying::title_glow_text(const Shown& t, const Drop& d, int dy)
+{
+    const TextBlock& b = d.head[3];
+    size_t n = std::max<size_t>(1, b.lines.size());
+    glow_text_room(title_text_, n);
+    for (size_t i = 0; i < n; i++) {
+        GlowText& g = title_text_[i];
+        g.st = title_role().style();
+        if (b.lines.size() > 1)
+            g.s.assign(t.title, b.lines[i].first, b.lines[i].second - b.lines[i].first);
+        else
+            g.s.assign(t.title);
+        g.x64 = to64(tok::npTextX);
+        g.base = d.base[3] + (int)i * d.gap[3] + dy;
+    }
+    return n;
+}
+
+const Image* NowPlaying::fit_art(int slot, const Image* src, int side, uint64_t gen)
+{
+    if (!src || src->w == side)
+        return src;
+    uint64_t key = ((uint64_t)(uintptr_t)src * 1000003u ^ gen) * 1000003u ^ (uint64_t)side;
+    if (slot >= kCovers) {
+        for (int i : {fit_shown_, fit_shown_ ^ 1})
+            if (fit_key_[kCovers + i] == key) {
+                fit_shown_ = i;
+                return &fit_[kCovers + i];
+            }
+        fit_shown_ ^= 1;
+        slot = kCovers + fit_shown_;
+    } else if (fit_key_[slot] == key) {
+        return &fit_[slot];
+    }
+    Image& f = fit_[slot];
+    f.w = f.h = side;
+    f.mem.assign((size_t)side * side, {});
+    Canvas c(frame_view(&f));
+    c.blit_bilinear(*src, Rect64{0, 0, side * 64, side * 64}, 256);
+    fit_key_[slot] = key;
+    return &f;
+}
+
 void NowPlaying::draw_row(Canvas& c, int line, const GlyphRun& r, int x64, int base, int a, Rect clip, int cap, int y0,
                           int y1)
 {
@@ -628,9 +694,8 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t) const
         std::string v = s.artist + '\x1f' + s.album_title + '\x1f' + s.title;
         for (int i = 0; i < next_lines(); i++)
             v += '\x1f' + (i ? s.later[(size_t)i - 1] : s.next);
-        return v + '\x1f' + std::to_string(px(tok::npTitleY)) + '\x1f' + s.from + '\x1f' +
-               std::to_string(std::max(0, dr.drop)) + ',' + std::to_string(dr.lift) + ',' + std::to_string(dr.down) +
-               '\x1f' + (variant_ ? '1' : '0');
+        return v + '\x1f' + std::to_string(px(tok::npTitleY)) + '\x1f' + s.from + '\x1f' + drop_word(dr) + '\x1f' +
+               (variant_ ? '1' : '0');
     };
     uint64_t idle = (uint32_t)idle_alpha(t);
     bool on[3] = {}, text[3] = {};
@@ -659,7 +724,7 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t) const
                        (st.bt ? 1 : 0) + (st.link ? 2 : 0) + (st.percent ? 4 : 0));
     }
     std::string tk = d      ? view_key(hv ? hv->shown : kept_.shown, *d)
-                     : held ? view_key(held_, drop_rec(held_))
+                     : held ? view_key(held_, drop_ref(held_))
                             : shown_key();
     k.look = mix(mix(h(tk), (hv ? hv->rest.mark_on : held ? held_mark_ : mark_shown()) ? 1 : 0),
                  (uint64_t)title_glow_.key());
@@ -701,7 +766,7 @@ Rect NowPlaying::page_band(const PageKey& a, const PageKey& b) const
         r = r.unite(status_rect());
     if (a.art != b.art || a.slide != b.slide) {
         Scope scope(Fit::Kept, "np");
-        int ax = px(tok::npArtX), ay = art_row_y(), side = std_px(tok::npArt);
+        int ax = px(tok::npArtX), ay = art_row_y(), side = art_row_side();
         r = r.unite(a.slide != b.slide ? Rect{0, ay, kPortraitW, ay + side} : Rect{ax, ay, ax + side, ay + side});
     }
     if (a.line != b.line)
@@ -795,15 +860,30 @@ bool NowPlaying::mark_hit(fx x, fx y, int64_t now) const
 {
     if (!mark_live_ || !(slide_held(now) ? held_mark_ : mark_shown()))
         return false;
-    fx half = tok::npMarkHit / 2, my = kMarkY + kLay.mark_art * art_du();
-    return x >= std::max(kMarkX - half, kLay.art_x + kLay.art) && x < std::min(kMarkX + half, tok::canvasW) &&
+    fx half = tok::npMarkHit / 2, mx = 0, my = 0, cut = kLay.mark_art * cut_du();
+    mark_tap(mx, my);
+    return x >= std::max(mx - half, kLay.art_x + kLay.art - cut) && x < std::min(mx + half, tok::canvasW) &&
            y >= my - half && y < my + half;
 }
 
 bool NowPlaying::art_hit(fx x, fx y) const
 {
-    fx top = kLay.art_top + art_du();
-    return x >= kLay.art_x && x < kLay.art_x + kLay.art && y >= top && y < top + kLay.art;
+    fx top = kLay.art_top + art_du(), side = kLay.art - cut_du();
+    return x >= kLay.art_x && x < kLay.art_x + side && y >= top && y < top + side;
+}
+
+void NowPlaying::mark_tap(fx& x, fx& y) const
+{
+    fx cut = kLay.mark_art * cut_du();
+    x = kMarkX - cut;
+    y = kMarkY + kLay.mark_art * art_du() - cut;
+}
+
+void NowPlaying::art_tap(fx& x, fx& y) const
+{
+    fx half = (kLay.art - cut_du()) / 2;
+    x = kLay.art_x + half;
+    y = kLay.art_top + art_du() + half;
 }
 
 void NowPlaying::set_lyrics_mode(bool on)
@@ -1631,6 +1711,7 @@ NowPlaying::Ticks NowPlaying::ticks_of(int64_t pos, int64_t dur, bool buffering,
     int w = bar.x1 - bar.x0;
     k.on = true;
     k.y = bar.y0;
+    k.w = w;
     k.fill = dur > 0 ? (int)(std::clamp<int64_t>(pos, 0, dur) * w / dur) : 0;
     k.left = nout ? "NO AUDIO OUTPUT" : buffering ? "BUFFERING" : format_time(pos);
     if (dur > 0 && !buffering && !nout)
@@ -1654,7 +1735,7 @@ void NowPlaying::paint_ticks(Canvas& c, const Ticks& k, int oy)
     }
     TextStyle ts = time_role().style();
     int a = alpha256(NowPlaying::kTimeRole.alpha);
-    int base = px(tok::npProgressY + time_base()) + art_dy() + dy;
+    int base = px(tok::npProgressY + time_base()) + under_dy() + dy;
     int sx = to64(tok::npArtX);
     {
         Ink ink(c, InkRole::Sub, kPartTimeL);
@@ -1670,21 +1751,23 @@ int NowPlaying::rem_x64(const Ticks& k)
 {
     TextStyle ts = time_role().style();
     int pair = fonts_.width64(ts, k.left.c_str()) + to64(tok::npTimePairGap) + fonts_.width64(ts, k.rem.c_str());
-    fx right = k.wide || pair > to64(tok::npArt) ? tok::canvasW - tok::edge : tok::npArtX + tok::npArt;
-    return to64(right) - fonts_.width64(ts, k.rem.c_str());
+    int cut = art_cut() << 6;
+    bool wide = k.wide || pair > to64(tok::npArt) - cut;
+    int right = wide ? to64(tok::canvasW - tok::edge) : to64(tok::npArtX + tok::npArt) - cut;
+    return right - fonts_.width64(ts, k.rem.c_str());
 }
 
 int NowPlaying::ticks_damage(const Ticks& a, const Ticks& b, Rect* out)
 {
     Scope scope(Fit::Kept, "np");
-    if (a.on != b.on || a.y != b.y)
+    if (a.on != b.on || a.y != b.y || a.w != b.w)
         return -1;
     int n = 0;
     Rect bar = bar_rect();
     if (a.fill != b.fill)
         out[n++] = Rect{bar.x0 + std::min(a.fill, b.fill), bar.y0, bar.x0 + std::max(a.fill, b.fill), bar.y1};
     TextStyle ts = time_role().style();
-    int base = px(tok::npProgressY + time_base()) + art_dy();
+    int base = px(tok::npProgressY + time_base()) + under_dy();
     auto run = [&](const std::string& s0, int x0, const std::string& s1, int x1) {
         if (s0 == s1 && x0 == x1)
             return true;
@@ -1707,7 +1790,7 @@ void NowPlaying::ticks_slots(const Ticks& k)
 {
     Scope scope(Fit::Kept, "np");
     TextStyle ts = time_role().style();
-    int base = px(tok::npProgressY + time_base()) + art_dy();
+    int base = px(tok::npProgressY + time_base()) + under_dy();
     Rect r;
     if (fonts_.raster_box(ts, k.left.c_str(), to64(tok::npArtX), base, 0, r))
         ticks_slot_[0] = ticks_slot_[0].unite(r);
@@ -1734,8 +1817,8 @@ bool NowPlaying::held_times(int64_t now, int64_t& pos, int64_t& dur) const
 
 Rect NowPlaying::bar_rect() const
 {
-    int x0 = px(tok::npArtX), y0 = px(tok::npArtTop) + art_dy() + std_px(tok::npArt) + px(tok::npBarGap);
-    return {x0, y0, x0 + std_px(tok::npArt), y0 + px(tok::npBarHeight)};
+    int side = art_side(), x0 = px(tok::npArtX), y0 = px(tok::npArtTop) + art_dy() + side + px(tok::npBarGap);
+    return {x0, y0, x0 + side, y0 + px(tok::npBarHeight)};
 }
 
 void NowPlaying::ring_states(bool* on, const char** names, bool* text) const
@@ -1963,9 +2046,9 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     c.set_clip(band);
     if (InkRecs* r = c.recs())
         r->clear(c.clip());
-    int side = std_px(tok::npArt), ax = px(tok::npArtX), ay = art_row_y();
+    int tile = std_px(tok::npArt), side = art_row_side(), ax = px(tok::npArtX), ay = art_row_y();
     const Image* phone_art =
-        phone_shown() && art_ && art_->matches(phone_->address, shown_.img) && art_->np.w == side ? &art_->np : nullptr;
+        phone_shown() && art_ && art_->matches(phone_->address, shown_.img) && art_->np.w == tile ? &art_->np : nullptr;
     bool art_cover =
         !lyrics_shown() && !sliding && parts.content >= 256 && (!phone_shown() || phone_art) && !art_blank();
     if (backdrop)
@@ -1985,12 +2068,11 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     Rect text_clip{px(kLay.text_x), 0, px(kLay.text_right), kPortraitH};
     int top_dy = fx_round(to_px(parts.top_dy));
     const Drop* d = hv ? &hv->drop : kept_.text >= 0 ? &kept_.drop : nullptr;
-    int lift = d ? d->lift : 0, down = d ? d->down : 0,
-        drop = std::max(0, d ? d->drop : artist_drop(t, &lift, &down));
+    const Drop& dr = d ? *d : drop_ref(t);
     if (variant_ || (!t.from.empty() && !lyrics_shown())) {
         Ink ink(c, InkRole::Sub, kPartArtist);
-        draw_text(c, from_role().style(), t.from, to64(kLay.text_x), px(kLay.from_y) - lift + top_dy,
-                  alpha256(from_role().alpha) * parts.top >> 8, text_clip);
+        draw_lines(c, from_role().style(), t.from, dr.head[0], to64(kLay.text_x), dr.base[0] + top_dy, dr.gap[0],
+                   alpha256(from_role().alpha) * parts.top >> 8, text_clip);
     }
     if (lyrics_shown()) {
         draw_lyrics(c, now);
@@ -2008,13 +2090,13 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     }
     {
         Ink ink(c, InkRole::Plane, kPartArtist);
-        draw_text(c, artist_role().style(), t.artist, to64(tok::npTextX), px(tok::npArtistY) + drop + top_dy,
-                  alpha256(artist_role().alpha) * parts.top >> 8, text_clip);
+        draw_lines(c, artist_role().style(), t.artist, dr.head[1], to64(tok::npTextX), dr.base[1] + top_dy, dr.gap[1],
+                   alpha256(artist_role().alpha) * parts.top >> 8, text_clip);
     }
     {
         Ink ink(c, InkRole::Plane, kPartAlbum);
-        draw_text(c, album_role().style(), t.album_title, to64(tok::npTextX), px(tok::npAlbumY) + down + top_dy,
-                  alpha256(album_role().alpha) * parts.top >> 8, text_clip);
+        draw_lines(c, album_role().style(), t.album_title, dr.head[2], to64(tok::npTextX), dr.base[2] + top_dy,
+                   dr.gap[2], alpha256(album_role().alpha) * parts.top >> 8, text_clip);
     }
     if ((art_hole_ || art_skip_) && art_cover)
         c.ground({ax, ay, ax + side, ay + side}, under);
@@ -2022,7 +2104,7 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     {
         Ink art(c, InkRole::Tile, kPartArt);
         if ((hv ? hv->rest.glyph : phone_shown() && !phone_art) && aa > 0) {
-            draw_centered(c, glyphs_.glyph("bluetooth", px(tok::npBtGlyph)), ax + side / 2, ay + side / 2, kWhite, aa);
+            draw_centered(c, glyphs_.glyph("bluetooth", bt_glyph_px(side)), ax + side / 2, ay + side / 2, kWhite, aa);
         } else if (aa > 0 && sliding) {
             int o = fx_round(to_px(slide_offset(now))), w = px(tok::canvasW);
             if (drag_.target != kNone) {
@@ -2035,7 +2117,8 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
                     draw_cover(c, drag_.prev, ax + o - w, ay, side, aa, false);
             }
         } else if (aa > 0 && !art_skip_ && !art_blank()) {
-            const Image* img = phone_shown() ? phone_art : tiles_.track(shown_.track, side);
+            const Image* img = phone_shown() ? phone_art : tiles_.track(shown_.track, tile);
+            img = fit_art(kCovers, img, side, phone_art ? (uint64_t)art_->gen : tiles_.rev());
             if (img) {
                 art_drawn_ = img;
                 art_a_ = art_in(now);
@@ -2063,20 +2146,20 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
     {
         Ink ink(c, InkRole::Plane, kPartTitle);
         if (title_glow_.key() >= 0) {
-            std::vector<GlowText> gt{{ts, t.title, to64(tok::npTextX), px(tok::npTitleY)}};
-            if (!title_glow_.draw(c, fonts_, gt, gt.size(), text_clip, {}, now))
+            size_t n = title_glow_text(t, dr, 0);
+            if (!title_glow_.draw(c, fonts_, title_text_, n, text_clip, {}, now))
                 mark(kSiteGlowDraw);
         }
-        draw_text(c, ts, t.title, to64(tok::npTextX), px(tok::npTitleY),
-                  alpha256(title_role().alpha) * parts.title >> 8, text_clip);
+        draw_lines(c, ts, t.title, dr.head[3], to64(tok::npTextX), dr.base[3], dr.gap[3],
+                   alpha256(title_role().alpha) * parts.title >> 8, text_clip);
     }
     const Role& nr = next_role(variant_);
     int next_x64 = to64(tok::npTextX + tok::npNextIndent), next_a = alpha256(nr.alpha) * parts.title >> 8;
     {
         Ink ink(c, InkRole::Sub, kPartNext);
-        for (int i = 0; i < next_lines(); i++)
-            draw_text(c, nr.style(), i ? t.later[(size_t)i - 1] : t.next, next_x64, px(next_base(i)), next_a,
-                      text_clip);
+        for (int i = 0; i < dr.next_n; i++)
+            draw_lines(c, nr.style(), i ? t.later[(size_t)i - 1] : t.next, dr.next_b[i], next_x64, dr.next_y[i],
+                       dr.next_gap, next_a, text_clip);
     }
     draw_rings(c, now, hide_focus, hv ? &hv->rest : nullptr);
     draw_status_bar(c, now, hv ? &hv->status : nullptr);
@@ -2094,15 +2177,13 @@ void NowPlaying::render(Canvas& c, int64_t now, bool hide_focus, bool backdrop, 
 
 void NowPlaying::wake_bands(Rect* out) const
 {
-    int down = 0, art = art_dy();
-    if (!cover_shown())
-        artist_drop(shown_, nullptr, &down);
+    int down = cover_shown() ? 0 : drop_ref(shown_).down, art = art_dy(), title = title_dy();
     int e[kWakeBands + 1] = {0,
                              px(tok::npBackRingY + tok::npBackRing),
                              px(tok::npArtTop) + art + down,
                              bar_rect().y1,
-                             px((tok::npProgressY + tok::npTimeBaseline + kTitleTop) / 2) + art / 2,
-                             px(tok::npTitleY + tok::npNextDrop / 3),
+                             px((tok::npProgressY + tok::npTimeBaseline + kTitleTop) / 2) + (under_dy() + title) / 2,
+                             px(tok::npTitleY + tok::npNextDrop / 3) + title + title_add(),
                              px(ring_y() - tok::npRing / 2 - tok::npRingStroke),
                              kPortraitH};
     for (int i = 1; i <= kWakeBands; i++)
@@ -2117,61 +2198,139 @@ bool NowPlaying::cover_shown() const
            (art_ && phone_ && art_->matches(phone_->address, shown_.img) && art_->np.w == std_px(tok::npArt));
 }
 
-int NowPlaying::artist_drop(const Shown& t, int* lift, int* down, int* art) const
+const NowPlaying::Drop& NowPlaying::drop_ref(const Shown& t) const
 {
-    const Drop* d = drop_held_ && drop_hold_.ppu == ppu() ? &drop_hold_ : nullptr;
-    int flags = (int)variant_ | (int)lyrics_shown() << 1 | (int)cover_shown() << 2;
-    for (const Drop& m : drops_)
-        if (!d && m.flags == flags && m.ppu == ppu() && m.artist == t.artist && m.album == t.album_title &&
-            m.title == t.title && m.from == t.from)
-            d = &m;
-    Drop n;
-    if (!d) {
-        n = Drop{t.artist, t.album_title, t.title, t.from, ppu(), flags};
-        if ((n.drop = drop_of(t, n.lift, n.down, n.art)) >= 0) {
-            drops_[drop_slot_] = n;
-            drop_slot_ ^= 1;
-        }
-        d = &n;
+    auto same = [&](const Drop& m) {
+        return m.artist == t.artist && m.album == t.album_title && m.title == t.title && m.from == t.from &&
+               m.next == t.next && m.later == t.later;
+    };
+    if (drop_held_ && same(drop_hold_))
+        return drop_hold_;
+    int flags = (int)variant_ | (int)lyrics_shown() << 1 | (int)cover_shown() << 2 | (int)nav_ << 3;
+    int k = &t == &held_;
+    Drop& m = drops_[k];
+    if (m.flags == flags && same(m) && (m.drop >= 0 || m.laid == fonts_.frame()))
+        return m;
+    if (const Drop& o = drops_[k ^ 1]; o.drop >= 0 && o.flags == flags && same(o)) {
+        m = o;
+        return m;
     }
-    if (lift)
-        *lift = d->lift;
-    if (down)
-        *down = d->down;
-    if (art)
-        *art = d->art;
-    return d->drop;
+    Scope scope(Fit::Kept, "np");
+    m.artist = t.artist;
+    m.album = t.album_title;
+    m.title = t.title;
+    m.from = t.from;
+    m.next = t.next;
+    m.later = t.later;
+    m.flags = flags;
+    m.lift = m.down = 0;
+    m.laid = fonts_.frame();
+    m.drop = drop_of(t, m);
+    return m;
 }
 
-int NowPlaying::drop_of(const Shown& t, int& lift, int& down, int& art) const
+const NowPlaying::Drop& NowPlaying::screen_drop() const
 {
-    if (lyrics_shown())
-        return 0;
+    return kept_.text >= 0 ? kept_.drop : drop_ref(screen_text());
+}
+
+int NowPlaying::drop_of(const Shown& t, Drop& d) const
+{
     Rect clip{px(kLay.text_x), 0, px(kLay.text_right), kPortraitH};
-    int x64 = to64(tok::npTextX), base = px(tok::npArtistY), clear = fx_round(tok::markClearPx), drop = 0, got = 0;
-    GlyphRun from;
+    int x64 = to64(tok::npTextX), fx64 = to64(kLay.text_x), clear = fx_round(tok::markClearPx), drop = 0, got = 0;
+    bool lyr = lyrics_shown();
+    size_t most = lyr ? 1 : (size_t)(tok::nameLines >> kFxBits);
+    TextStyle fs = from_role().style(), as = artist_role().style(), ls = album_role().style(),
+              ts = title_role().style(), ns = next_role(variant_).style();
+    auto wrap = [&](const TextStyle& st, const std::string& s, int at64, size_t n, TextBlock& b) {
+        wrap_block(fonts_, st, s, (clip.x1 << 6) - at64, {1, n, Break::Greedy, 0, false, false, false, true}, b);
+    };
+    auto more = [](const TextBlock& b) { return std::max(0, (int)b.lines.size() - 1); };
+    auto text = [](const std::string& s, const TextBlock& b, bool last) {
+        if (b.lines.empty())
+            return s;
+        std::pair<size_t, size_t> r = last ? b.lines.back() : b.lines.front();
+        return s.substr(r.first, r.second - r.first);
+    };
+    auto run = [&](const TextStyle& st, const std::string& s, const TextBlock& b, bool last) {
+        return fonts_.run(st, text(s, b, last), Dir::Auto);
+    };
+    const TextStyle* styles[4] = {&fs, &as, &ls, &ts};
+    const std::string* texts[4] = {&t.from, &t.artist, &t.album_title, &t.title};
+    int add[4] = {};
+    for (int i = 0; i < 4; i++) {
+        wrap(*styles[i], *texts[i], i ? x64 : fx64, most, d.head[i]);
+        d.gap[i] = fonts_.ascent(styles[i]->px) + fonts_.descent(styles[i]->px);
+        add[i] = more(d.head[i]) * d.gap[i];
+    }
+    int side = std_px(tok::npArt), give = side - std_px(fx_mul(tok::npArt, tok::npArtMin));
+    int ty = px(tok::npTitleY), nl = next_lines();
+    int floor = nl > 0 ? std::max(ty, px(next_base(nl - 1))) : ty;
+    auto owed = [&] { return std::max(0, ty + add[0] + add[1] + add[2] + add[3] - floor); };
+    for (int i : {3, 2})
+        while (owed() > give && d.head[i].lines.size() > 1) {
+            wrap(*styles[i], *texts[i], x64, d.head[i].lines.size() - 1, d.head[i]);
+            add[i] = more(d.head[i]) * d.gap[i];
+        }
+    int push = add[0] + add[1] + add[2], cut = std::min(owed(), give);
+    d.side = side - cut;
+    d.title_dy = push - cut;
+    d.art = push;
+    d.next_gap = fonts_.ascent(ns.px) + fonts_.descent(ns.px);
+    d.next_n = 0;
+    bool whole = true;
+    for (int k = 0, extra = 0; k < nl; k++) {
+        TextBlock& b = d.next_b[k];
+        const std::string& nt = k ? t.later[(size_t)k - 1] : t.next;
+        int nx64 = to64(tok::npTextX + tok::npNextIndent), first = px(next_base(k)) + d.title_dy + add[3] + extra;
+        wrap(ns, nt, nx64, most, b);
+        if (first + more(b) * d.next_gap > floor && b.lines.size() > 1)
+            wrap(ns, nt, nx64, 1, b);
+        whole = whole && b.complete;
+        if (first + more(b) * d.next_gap > floor)
+            break;
+        d.next_y[k] = first;
+        d.next_n = k + 1;
+        extra += more(b) * d.next_gap;
+    }
+    int fy = px(kLay.from_y), ay0 = px(tok::npArtistY) + add[0], ly0 = px(tok::npAlbumY) + add[0] + add[1];
+    d.base[0] = fy;
+    d.base[1] = ay0;
+    d.base[2] = ly0;
+    d.base[3] = ty + d.title_dy;
+    for (const TextBlock& b : d.head)
+        whole = whole && b.complete;
+    if (!whole)
+        return -1;
+    if (lyr)
+        return 0;
+    GlyphRun from_top, from_low;
     if (!t.from.empty()) {
         int ft = 0, fb = 0;
-        from = fonts_.run(from_role().style(), t.from, Dir::Auto);
-        if (!fonts_.ink_rows(from, to64(kLay.text_x), clip.x0, clip.x1, ft, fb))
+        from_top = run(fs, t.from, d.head[0], false);
+        from_low = d.head[0].lines.size() > 1 ? run(fs, t.from, d.head[0], true) : from_top;
+        if (!fonts_.ink_rows(from_low, fx64, clip.x0, clip.x1, ft, fb))
             return -1;
-        drop = got = mark_drop(fonts_, artist_role().style(), t.artist, x64, clip, base, px(kLay.from_y) + fb);
+        drop = got = mark_drop(fonts_, as, text(t.artist, d.head[1], false), x64, clip, ay0, fy + add[0] + fb);
         if (drop < 0)
             return -1;
     }
-    if (t.album_title.empty())
+    if (t.album_title.empty()) {
+        d.base[1] = ay0 + drop;
         return drop;
-    GlyphRun lr = fonts_.run(album_role().style(), t.album_title, Dir::Auto);
+    }
+    GlyphRun lr = run(ls, t.album_title, d.head[2], false);
+    GlyphRun low_run = d.head[2].lines.size() > 1 ? run(ls, t.album_title, d.head[2], true) : lr;
     if (drop > 0) {
         int gap = drop + clear;
-        if (!fonts_.ink_gap(fonts_.run(artist_role().style(), t.artist, Dir::Auto), x64, base, lr, x64,
-                            px(tok::npAlbumY), clip.x0, clip.x1, gap))
+        if (!fonts_.ink_gap(run(as, t.artist, d.head[1], true), x64, ay0 + add[1], lr, x64, ly0, clip.x0, clip.x1,
+                            gap))
             return -1;
         got = std::max(0, gap - clear);
     }
-    int side = std_px(tok::npArt), ax = px(tok::npArtX), ay = px(tok::npArtTop), lt = 0, lb = 0, up = 0, dy = 0;
-    int under = cover_shown() ? ay : ay + side / 2 - px(tok::npBtGlyph) / 2;
-    if (!fonts_.ink_rows(lr, x64, ax, ax + side, lt, lb))
+    int ax = px(tok::npArtX), ay = px(tok::npArtTop) + push, lt = 0, lb = 0, up = 0, dy = 0;
+    int under = cover_shown() ? ay : ay + d.side / 2 - bt_glyph_px(d.side) / 2, ll = ly0 + add[2];
+    if (!fonts_.ink_rows(low_run, x64, ax, ax + d.side, lt, lb))
         return -1;
     if (got < drop) {
         int ring = 0, rx0 = 0, rx1 = 0, rt = 0, rb = 0;
@@ -2181,36 +2340,33 @@ int NowPlaying::drop_of(const Shown& t, int& lift, int& down, int& art) const
             rx0 = px(tok::npBackRingX);
             rx1 = px(tok::npBackRingX + tok::npBackRing);
         }
-        if (!fonts_.ink_rows(from, to64(kLay.text_x), rx0, rx1, rt, rb))
+        if (!fonts_.ink_rows(from_top, fx64, rx0, rx1, rt, rb))
             return -1;
-        up = std::clamp(px(kLay.from_y) + rt - ring - clear, 0, drop - got);
-        dy = std::clamp(under - px(tok::npAlbumY) - lb - clear, 0, drop - got - up);
+        up = std::clamp(fy + rt - ring - clear, 0, drop - got);
+        dy = std::clamp(under - ll - lb - clear, 0, drop - got - up);
     }
-    int low = px(tok::npAlbumY) + lb + dy, rest = drop - got - up - dy, mv = 0;
+    int low = ll + lb + dy, rest = drop - got - up - dy, mv = 0;
     if (low + rest + clear > under) {
         int tt = 0, tb = 0, ht = 0, hb = 0;
-        if (!fonts_.ink_rows(fonts_.run(title_role().style(), t.title, Dir::Auto), tt, tb) ||
+        if (!fonts_.ink_rows(run(ts, t.title, d.head[3], false), tt, tb) ||
             !fonts_.ho_band(time_role().style(), ht, hb))
             return -1;
         int room = px(tok::npTitleY) + tt - px(tok::npProgressY + time_base()) - hb - clear;
         mv = std::max(0, std::min(low + rest + clear - under, room));
         dy += std::clamp(under + mv - clear - low, 0, rest);
     }
-    lift = up;
-    down = dy;
-    art = mv;
+    d.lift = up;
+    d.down = dy;
+    d.art = push + mv;
+    d.base[0] = fy - up;
+    d.base[1] = ay0 + got + dy;
+    d.base[2] = ly0 + dy;
     return got + dy;
 }
 
 int NowPlaying::art_dy() const { return kept_.text >= 0 ? kept_.drop.art : text_art(); }
 
-int NowPlaying::text_art() const
-{
-    Scope scope(Fit::Kept, "np");
-    int a = 0;
-    artist_drop(screen_text(), nullptr, nullptr, &a);
-    return a;
-}
+int NowPlaying::text_art() const { return drop_ref(screen_text()).art; }
 
 fx NowPlaying::art_du() const
 {
@@ -2218,13 +2374,37 @@ fx NowPlaying::art_du() const
     return fx_div(fx_int(art_dy()), ppu());
 }
 
+int NowPlaying::art_side() const { return screen_drop().side; }
+
+int NowPlaying::art_row_side() const
+{
+    return held_view_.on && held_view_.land ? held_view_.rest.side : art_side();
+}
+
+int NowPlaying::title_dy() const { return screen_drop().title_dy; }
+
+int NowPlaying::title_add() const
+{
+    const Drop& d = screen_drop();
+    return std::max(0, (int)d.head[3].lines.size() - 1) * d.gap[3];
+}
+
+fx NowPlaying::cut_du() const
+{
+    Scope scope(Fit::Kept, "np");
+    return fx_div(fx_int(art_cut()), ppu());
+}
+
+fx NowPlaying::title_du() const
+{
+    Scope scope(Fit::Kept, "np");
+    return fx_div(fx_int(title_dy()), ppu());
+}
+
 NowPlaying::Drop NowPlaying::drop_rec(const Shown& t) const
 {
     Scope scope(Fit::Kept, "np");
-    Drop d;
-    d.ppu = ppu();
-    d.drop = artist_drop(t, &d.lift, &d.down, &d.art);
-    return d;
+    return drop_ref(t);
 }
 
 bool NowPlaying::hold_drop()
@@ -2240,20 +2420,28 @@ bool NowPlaying::unhold_drop()
     if (!std::exchange(drop_held_, false))
         return false;
     Scope scope(Fit::Kept, "np");
-    int lift = 0, down = 0, art = 0, drop = artist_drop(screen_text(), &lift, &down, &art);
+    const Drop& n = drop_ref(screen_text());
     const Drop& h = drop_hold_;
-    return drop != h.drop || lift != h.lift || down != h.down || art != h.art;
+    return n.drop != h.drop || drop_word(n) != drop_word(h);
 }
 
 void NowPlaying::part_rects(Rect* out) const
 {
     Scope scope(Fit::Kept, "np");
     int ap = artist_role().style().px, lp = album_role().style().px;
-    int lift = 0, down = 0, art = art_dy(), drop = std::max(0, artist_drop(shown_, &lift, &down));
+    int lift = 0, down = 0, low = 0, album = 0;
+    {
+        const Drop& d = drop_ref(shown_);
+        lift = d.lift;
+        down = d.down;
+        low = d.base[1] + std::max(0, (int)d.head[1].lines.size() - 1) * d.gap[1];
+        album = d.base[2];
+    }
+    int art = art_dy(), title = title_dy();
     int top = px(tok::npArtistY) - fonts_.ascent(ap);
     if (variant_ || (!shown_.from.empty() && !lyrics_shown()))
         top = std::min(top, px(tok::npFromBaseline) - lift - fonts_.ascent(from_role().style().px));
-    int mid = (px(tok::npArtistY) + drop + fonts_.descent(ap) + px(tok::npAlbumY) + down - fonts_.ascent(lp) + 1) / 2;
+    int mid = (low + fonts_.descent(ap) + album - fonts_.ascent(lp) + 1) / 2;
     Rect bar = bar_rect();
     int e[] = {0,
                top,
@@ -2261,15 +2449,15 @@ void NowPlaying::part_rects(Rect* out) const
                px(tok::npArtTop) + art + (cover_shown() ? 0 : down),
                bar.y0,
                bar.y1,
-               px((tok::npProgressY + time_base() + kTitleTop) / 2) + art / 2,
-               px(tok::npTitleY + tok::npNextDrop / 3),
+               px((tok::npProgressY + time_base() + kTitleTop) / 2) + (under_dy() + title) / 2,
+               px(tok::npTitleY + tok::npNextDrop / 3) + title + title_add(),
                px(ring_y() - tok::npRing / 2 - tok::npRingStroke),
                kPortraitH};
     constexpr int n = (int)(sizeof e / sizeof e[0]);
     for (int i = 1; i < n; i++)
         e[i] = std::min(std::max(e[i], e[i - 1]), kPortraitH);
     auto row = [&](int i) { return Rect{0, e[i], kPortraitW, e[i + 1]}; };
-    int tx = px(tok::npArtX) + std_px(tok::npArt) / 2, rx = px((kRingX[0] + kRingX[1]) / 2);
+    int tx = px(tok::npArtX) + art_side() / 2, rx = px((kRingX[0] + kRingX[1]) / 2);
     for (int i = 0; i < kParts; i++)
         out[i] = {};
     int st = px(tok::npStatusTop), sh = px(tok::npStatusHeight), tp = text_px(tok::npStatusText);
@@ -2435,7 +2623,7 @@ Rect NowPlaying::update(Canvas& c, int64_t now)
     seek_dirty_ = false;
     TextStyle ts = time_role().style();
     Rect band{0, bar_rect().y0, kPortraitW,
-              px(tok::npProgressY + time_base()) + art_dy() + fonts_.descent(ts.px) + 1};
+              px(tok::npProgressY + time_base()) + under_dy() + fonts_.descent(ts.px) + 1};
     c.set_clip(band);
     paint_backdrop(c, bd_drawn_, band);
     draw_times(c, now);
@@ -2977,8 +3165,8 @@ NowPlaying::Act NowPlaying::lyrics_event(const Event& e, int64_t now)
 int64_t NowPlaying::seek_target() const
 {
     Scope scope(Fit::Kept, "np");
-    fx x = std::clamp(seek_x_, kLay.art_x, kLay.art_x + kLay.art);
-    return (int64_t)shown_.dur * (x - kLay.art_x) / kLay.art;
+    fx side = kLay.art - cut_du(), x = std::clamp(seek_x_, kLay.art_x, kLay.art_x + side);
+    return (int64_t)shown_.dur * (x - kLay.art_x) / side;
 }
 
 bool NowPlaying::seek_band_hit(const Event& in) const
@@ -2986,14 +3174,15 @@ bool NowPlaying::seek_band_hit(const Event& in) const
     Scope scope(Fit::Kept, "np");
     Event e = scoped(in);
     return !lyrics_shown() && (!variant_ || web_src_) && player_ && shown_.track != kNone && shown_.dur > 0 &&
-           e.x >= kLay.seek_x0 && e.x < kLay.seek_x1 && e.y >= kLay.progress_y + art_du() && e.y < kLay.seek_bottom;
+           e.x >= kLay.seek_x0 && e.x < kLay.seek_x1 - cut_du() && e.y >= kLay.progress_y + art_du() - cut_du() &&
+           e.y < kLay.seek_bottom + title_du();
 }
 
 bool NowPlaying::title_pressed() const
 {
     Scope scope(Fit::Kept, "np");
     return touch_down_ && !mark_down_ && !variant_ && !lyrics_mode_ && shown_.track != kNone &&
-           touch_x_ >= kLay.text_x && touch_x_ < tok::canvasW - tok::edge && touch_y_ >= kTitleTop &&
+           touch_x_ >= kLay.text_x && touch_x_ < tok::canvasW - tok::edge && touch_y_ >= kTitleTop + title_du() &&
            touch_y_ < title_bottom();
 }
 
@@ -3005,13 +3194,15 @@ bool NowPlaying::backdrop_pressed() const
     fx x = touch_x_, y = touch_y_;
     if (back_ring_hit(x, y, kNpBackRing))
         return false;
-    if (x >= kLay.seek_x0 && x < kLay.seek_x1 && y >= kLay.progress_y + art_du() && y < kLay.seek_bottom)
+    if (x >= kLay.seek_x0 && x < kLay.seek_x1 - cut_du() && y >= kLay.progress_y + art_du() - cut_du() &&
+        y < kLay.seek_bottom + title_du())
         return false;
     if (mark_down_)
         return true;
     if (ring_hit(x, y) >= 0)
         return false;
-    if (!lyrics_shown() && x >= kLay.text_x && x < tok::canvasW - tok::edge && y >= kTitleTop && y < title_bottom())
+    if (!lyrics_shown() && x >= kLay.text_x && x < tok::canvasW - tok::edge && y >= kTitleTop + title_du() &&
+        y < title_bottom())
         return false;
     return !lyrics_shown() || y < kLay.lyric_top || y >= lyrics_bottom(sz().npAlbumPitch);
 }
@@ -3175,8 +3366,8 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
             title_glow_.down(0, now);
             mark(kSiteEventGlow);
         }
-        if (e.x >= tok::npTextX && e.x < tok::canvasW - tok::edge && e.y >= kTitleTop && e.y < title_bottom() &&
-            !title_focus_) {
+        if (e.x >= tok::npTextX && e.x < tok::canvasW - tok::edge && e.y >= kTitleTop + title_du() &&
+            e.y < title_bottom() && !title_focus_) {
             title_focus_ = true;
             mark(kSiteEventFocus);
         }
@@ -3246,7 +3437,7 @@ NowPlaying::Act NowPlaying::event(const Event& in, int64_t now)
             toggle_ring(i, now);
             return Act::None;
         }
-        if (x >= kLay.text_x && x < tok::canvasW - tok::edge && y >= kTitleTop && y < title_bottom())
+        if (x >= kLay.text_x && x < tok::canvasW - tok::edge && y >= kTitleTop + title_du() && y < title_bottom())
             return Act::Queue;
         if (slid)
             return Act::None;
@@ -3359,19 +3550,23 @@ Rect NowPlaying::text_ink_box() const
         y0 = std::min(y0, base - fonts_.ink_ascent(p) - 1);
         y1 = std::max(y1, base + fonts_.ink_descent(p) + 1);
     };
+    auto lines = [&](const Role& r, int base, const TextBlock& b, int gap) {
+        line(r, base);
+        line(r, base + std::max(0, (int)b.lines.size() - 1) * gap);
+    };
     auto text = [&](const Shown& s) {
-        int lift = 0, down = 0, drop = std::max(0, artist_drop(s, &lift, &down));
+        const Drop& d = drop_ref(s);
         if (!s.from.empty())
-            line(from_role(), px(kLay.from_y) - lift);
-        line(artist_role(), px(tok::npArtistY) + drop);
-        line(album_role(), px(tok::npAlbumY) + down);
+            lines(from_role(), d.base[0], d.head[0], d.gap[0]);
+        lines(artist_role(), d.base[1], d.head[1], d.gap[1]);
+        lines(album_role(), d.base[2], d.head[2], d.gap[2]);
+        lines(title_role(), d.base[3], d.head[3], d.gap[3]);
+        for (int i = 0; i < d.next_n; i++)
+            lines(next_role(variant_), d.next_y[i], d.next_b[i], d.next_gap);
     };
     text(shown_);
     if (text_held_)
         text(held_);
-    line(title_role(), px(tok::npTitleY));
-    for (int i = 0; i < next_lines(); i++)
-        line(next_role(variant_), px(next_base(i)));
     y0 = std::clamp(y0, 0, kPortraitH);
     return Rect{0, y0, kPortraitW, std::clamp(std::max(y1, y0 + 1), y0, kPortraitH)};
 }
@@ -3385,9 +3580,12 @@ Rect NowPlaying::glow_box() const
 
 Rect NowPlaying::glow_ink_box() const
 {
-    int p = title_role().style().px, base = px(tok::npTitleY);
+    Scope scope(Fit::Kept, "np");
+    const Drop& d = kept_.text >= 0 ? kept_.drop : drop_ref(text_held_ ? held_ : shown_);
+    int p = title_role().style().px, base = d.base[3];
+    int last = base + std::max(0, (int)d.head[3].lines.size() - 1) * d.gap[3];
     int y0 = std::clamp(base - fonts_.ink_ascent(p) - kGlowPad, 0, kPortraitH);
-    return Rect{0, y0, kPortraitW, std::min(kPortraitH, base + fonts_.ink_descent(p) + kGlowPad)};
+    return Rect{0, y0, kPortraitW, std::min(kPortraitH, last + fonts_.ink_descent(p) + kGlowPad)};
 }
 
 std::shared_ptr<const Image> NowPlaying::rest_bd() const
@@ -3457,7 +3655,7 @@ Rect NowPlaying::ticks_rect() const
 {
     Scope scope(Fit::Kept, "np");
     TextStyle ts = time_role().style();
-    int base = px(tok::npProgressY + time_base()) + art_dy();
+    int base = px(tok::npProgressY + time_base()) + under_dy();
     Rect bar = bar_rect();
     return {0, std::min(bar.y0, base - fonts_.ascent(ts.px) - 1), kPortraitW,
             std::max(bar.y1, base + fonts_.descent(ts.px) + 1)};
@@ -3510,7 +3708,7 @@ void NowPlaying::status_step(int64_t now, bool first)
 void NowPlaying::covers(int64_t now)
 {
     Scope scope(Fit::Kept, "np");
-    int side = std_px(tok::npArt), ax = px(tok::npArtX), w = px(tok::canvasW);
+    int side = std_px(tok::npArt), ax = px(tok::npArtX), w = px(tok::canvasW), fit_side = art_side();
     bool sliding = drag_.live || drag_.d != 0 || slide_busy();
     struct Want {
         uint32_t track;
@@ -3584,7 +3782,7 @@ void NowPlaying::covers(int64_t now)
         if (j == held_view_.cover)
             continue;
         Cover& c = cover_[j];
-        const Image* img = c.img;
+        const Image* img = c.tile;
         uint64_t key = 0;
         c.art = 0;
         if (c.track == kNone) {
@@ -3606,9 +3804,12 @@ void NowPlaying::covers(int64_t now)
         }
         c.rev = tiles_.rev();
         c.queued = tiles_.waiting();
-        c.img = img;
+        c.tile = img;
+        uint64_t fit = fit_key_[j];
+        c.img = kQuadDim ? img : fit_art(j, img, fit_side, c.art ? (uint64_t)c.art : tiles_.rev());
         c.wait = c.wait && !c.img;
-        if (c.img != was[j].img || c.track != was[j].track || c.art != was[j].art)
+        if (c.img != was[j].img || c.tile != was[j].tile || fit_key_[j] != fit || c.track != was[j].track ||
+            c.art != was[j].art)
             cover_ver_[j]++;
         if (!sliding && c.drawn && c.shown && c.img) {
             art_drawn_ = c.img;
@@ -3756,7 +3957,7 @@ void NowPlaying::step(int64_t now)
             text_ver_[text_slot_] = ++text_next_[text_slot_];
         }
         slot_text_ = text_held_ ? held_ : shown_;
-        slot_drop_ = drop_rec(slot_text_);
+        slot_drop_ = drop_rec(text_held_ ? held_ : shown_);
     }
     slot_box_ = text_box();
     ahead_ = false;
@@ -3811,7 +4012,9 @@ NowPlaying::RestLook NowPlaying::rest_look(int64_t now)
     l.glyph = phone_shown() && !art_drawn_;
     l.size = px(tok::npRing);
     l.ring_y = px(ring_y());
-    l.art_y = art_rect().y0;
+    Rect ar = art_rect();
+    l.art_y = ar.y0;
+    l.side = ar.x1 - ar.x0;
     fx idle = idle_alpha(now), idle_q = kQuadDim ? alpha256(idle) << 8 : idle;
     bool on[3], text[3];
     const char* names[3];
@@ -3852,23 +4055,23 @@ int NowPlaying::rest_damage(const RestLook& a, const RestLook& b, Rect* out) con
     };
     if (a.back != b.back)
         put(back_ring_clip(kNpBackRing));
-    Rect ar = art_rect();
-    auto art_at = [&](int y) { return Rect{ar.x0, y, ar.x1, y + (ar.y1 - ar.y0)}; };
-    auto mark_at = [&](int y) {
-        Rect r = art_at(y);
+    int ax = px(tok::npArtX);
+    auto art_at = [&](const RestLook& l) { return Rect{ax, l.art_y, ax + l.side, l.art_y + l.side}; };
+    auto mark_at = [&](const RestLook& l) {
+        Rect r = art_at(l);
         int s = std::max(2, ring), cx = r.x1 + px(tok::tileLGutter) + ring / 2, my = r.y1 - (ring + 1) / 2;
         return Rect{cx - s / 2 - 2, my - s / 2 - 2, cx + s / 2 + 2, my + s / 2 + 2};
     };
-    bool moved = a.art_y != b.art_y;
+    bool moved = a.art_y != b.art_y || a.side != b.side;
     if (a.glyph != b.glyph || (moved && (a.glyph || b.glyph))) {
-        put(art_at(a.art_y));
+        put(art_at(a));
         if (moved)
-            put(art_at(b.art_y));
+            put(art_at(b));
     }
     if (a.mark != b.mark || a.mark_on != b.mark_on || (moved && (a.mark_on || b.mark_on))) {
-        put(mark_at(a.art_y));
+        put(mark_at(a));
         if (moved)
-            put(mark_at(b.art_y));
+            put(mark_at(b));
     }
     int cy = px(ring_y());
     for (int i = 0; i < std::max(a.n, b.n); i++) {
@@ -4039,6 +4242,7 @@ int NowPlaying::rest_boxes(Rect* out) const
     a.size = b.size = rest_look_.size;
     a.ring_y = b.ring_y = rest_look_.ring_y;
     a.art_y = b.art_y = rest_look_.art_y;
+    a.side = b.side = rest_look_.side;
     a.n = b.n = 3;
     b.back = b.mark = kOne;
     b.mark_on = b.glyph = true;
@@ -4061,8 +4265,24 @@ std::string NowPlaying::shown_key() const
 std::string NowPlaying::drop_key(const Shown& t) const
 {
     Scope scope(Fit::Kept, "np");
-    int lift = 0, down = 0, drop = std::max(0, artist_drop(t, &lift, &down));
-    return std::to_string(drop) + ',' + std::to_string(lift) + ',' + std::to_string(down);
+    return drop_word(drop_ref(t));
+}
+
+std::string NowPlaying::drop_word(const Drop& d)
+{
+    std::string w = std::to_string(std::max(0, d.drop));
+    for (int v : {d.lift, d.down, d.art, d.side, d.title_dy, d.next_n})
+        w += ',' + std::to_string(v);
+    auto block = [&w](const TextBlock& b) {
+        w += ',' + std::to_string(b.lines.size()) + (b.complete ? '+' : '-');
+        for (const std::pair<size_t, size_t>& l : b.lines)
+            w += ':' + std::to_string(l.second);
+    };
+    for (const TextBlock& b : d.head)
+        block(b);
+    for (int i = 0; i < d.next_n; i++)
+        block(d.next_b[i]);
+    return w;
 }
 
 bool NowPlaying::interacting(int64_t now) const
@@ -4210,6 +4430,15 @@ void NowPlaying::ops(Frame& f, OpsMode m, uint16_t first, int alpha, bool glow) 
                     o->blend = Blend::Copy;
                 else
                     o->a = art_a_;
+                int t = cover_[i].img->w, x = cover_[i].x, s = ar.x1 - ar.x0;
+                if (t != s) {
+                    fx k = fx_div(fx_int(s), fx_int(t));
+                    o->src = {x, ar.y0, x + t, ar.y0 + t};
+                    o->xf = Xform::at(fx_int(x) - x * k, fx_int(ar.y0) - ar.y0 * k);
+                    o->xf.scale = k;
+                    o->clip = r;
+                    o->sample = Sample::Linear;
+                }
             }
         } else {
             id++;
@@ -4374,7 +4603,7 @@ void NowPlaying::hold_view(bool glow, bool land)
     h.glow_key = glow ? title_glow_.key() : -1;
     h.at = rest_at_;
     h.shown = kept_.text >= 0 ? kept_.shown : text_held_ ? held_ : shown_;
-    h.drop = kept_.text >= 0 ? kept_.drop : drop_rec(h.shown);
+    h.drop = kept_.text >= 0 ? kept_.drop : drop_rec(text_held_ ? held_ : shown_);
     h.ticks = ticks_;
     h.status = kept_.status ? kept_.seen : status_seen_;
     h.rest = rest_look_;
@@ -4453,7 +4682,7 @@ Painted NowPlaying::np_content(uint16_t id, uint32_t v, Canvas& c, int ox, int o
     parts_.content = parts_.back = parts_.rings = parts_.status = parts_.title = parts_.top = std::clamp(a, 0, 256);
     MarkKeep was = hold_marks();
     uint32_t owe = fonts_.owed_epoch(), misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
-    int side = std_px(tok::npArt), ax = px(tok::npArtX);
+    int ax = px(tok::npArtX);
     Rect text_clip{px(tok::npTextX), oy, px(tok::npTextRight), kPortraitH + oy};
     switch (id) {
     case kTailNpTicks:
@@ -4482,17 +4711,18 @@ Painted NowPlaying::np_content(uint16_t id, uint32_t v, Canvas& c, int ox, int o
         const RestLook& l = h ? h->rest : rest_look_;
         draw_back_ring(c, glyphs_, false, l.back, kNpBackRing, parts_.back);
         if (l.glyph)
-            draw_centered(c, glyphs_.glyph("bluetooth", px(tok::npBtGlyph)), ax + side / 2, l.art_y + side / 2,
+            draw_centered(c, glyphs_.glyph("bluetooth", bt_glyph_px(l.side)), ax + l.side / 2, l.art_y + l.side / 2,
                           kWhite, parts_.content);
         if (l.mark_on)
-            draw_mark(c, ax, l.art_y, side, l.mark);
+            draw_mark(c, ax, l.art_y, l.side, l.mark);
         draw_rings(c, rest_at_, false, &l);
         break;
     }
     case kNpGlow: {
         const Shown& t = h ? h->shown : kept_.text >= 0 ? kept_.shown : text_held_ ? held_ : shown_;
-        std::vector<GlowText> gt{{title_role().style(), t.title, to64(tok::npTextX), px(tok::npTitleY) + oy}};
-        if (!title_glow_.draw(c, fonts_, gt, gt.size(), text_clip, {}, h ? h->at : rest_at_, parts_.content))
+        const Drop& d = h ? h->drop : kept_.text >= 0 ? kept_.drop : drop_ref(t);
+        size_t n = title_glow_text(t, d, oy);
+        if (!title_glow_.draw(c, fonts_, title_text_, n, text_clip, {}, h ? h->at : rest_at_, parts_.content))
             mark(kSiteContentGlow);
         break;
     }
@@ -4501,26 +4731,21 @@ Painted NowPlaying::np_content(uint16_t id, uint32_t v, Canvas& c, int ox, int o
                        : kept_.text >= 0 && id - kNpText0 == kept_.text ? kept_.shown
                        : text_held_ && id == kNpText0 + text_slot_      ? held_
                                                                         : shown_;
-        auto line = [&](const TextStyle& st, const std::string& s, int x64, int base, int la) {
-            Rect k = c.clip();
-            if (base + st.px > k.y0 && base - 2 * st.px < k.y1)
-                draw_text(c, st, s, x64, base, la, text_clip);
+        const Drop* k = h ? &h->drop : kept_.text >= 0 && id - kNpText0 == kept_.text ? &kept_.drop : nullptr;
+        const Drop& d = k ? *k : drop_ref(t);
+        auto lines = [&](const Role& r, const std::string& s, int i, int x64) {
+            draw_lines(c, r.style(), s, d.head[i], x64, d.base[i] + oy, d.gap[i], alpha256(r.alpha), text_clip, true);
         };
-        const Drop* d = h ? &h->drop : kept_.text >= 0 && id - kNpText0 == kept_.text ? &kept_.drop : nullptr;
-        int lift = d ? d->lift : 0, down = d ? d->down : 0,
-            drop = std::max(0, d ? d->drop : artist_drop(t, &lift, &down));
         if (!t.from.empty())
-            line(from_role().style(), t.from, to64(kLay.text_x), px(kLay.from_y) - lift + oy,
-                 alpha256(from_role().alpha));
-        line(artist_role().style(), t.artist, to64(tok::npTextX), px(tok::npArtistY) + drop + oy,
-             alpha256(artist_role().alpha));
-        line(album_role().style(), t.album_title, to64(tok::npTextX), px(tok::npAlbumY) + down + oy,
-             alpha256(album_role().alpha));
-        line(title_role().style(), t.title, to64(tok::npTextX), px(tok::npTitleY) + oy, alpha256(title_role().alpha));
+            lines(from_role(), t.from, 0, to64(kLay.text_x));
+        lines(artist_role(), t.artist, 1, to64(tok::npTextX));
+        lines(album_role(), t.album_title, 2, to64(tok::npTextX));
+        lines(title_role(), t.title, 3, to64(tok::npTextX));
         const Role& nr = next_role(h ? h->variant : variant_);
         int next_x64 = to64(tok::npTextX + tok::npNextIndent), next_a = alpha256(nr.alpha);
-        for (int i = 0; i < next_lines(); i++)
-            line(nr.style(), i ? t.later[(size_t)i - 1] : t.next, next_x64, px(next_base(i)) + oy, next_a);
+        for (int i = 0; i < d.next_n; i++)
+            draw_lines(c, nr.style(), i ? t.later[(size_t)i - 1] : t.next, d.next_b[i], next_x64, d.next_y[i] + oy,
+                       d.next_gap, next_a, text_clip, true);
         break;
     }
     }

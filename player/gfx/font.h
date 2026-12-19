@@ -164,6 +164,7 @@ public:
         frame_++;
         boxes_.clear();
     }
+    uint32_t frame() const { return frame_; }
     void shown(bool full);
     uint32_t owed_epoch() const { return owed_epoch_; }
     void set_need(Need n) { need_ = n; }

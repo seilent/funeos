@@ -17,6 +17,7 @@
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
 #include "../gfx/shape.h"
+#include "../gfx/wrap.h"
 #include "../bt/bt.h"
 #include "../lib/lrc.h"
 #include "btstate.h"
@@ -280,7 +281,10 @@ public:
     int text_slot() const { return text_slot_; }
     void set_keep(bool on);
     bool kept() const { return kept_.text >= 0 || kept_.status; }
-    bool kept_moves() const { return kept_.text >= 0 && kept_.drop.art != text_art(); }
+    bool kept_moves() const
+    {
+        return kept_.text >= 0 && (kept_.drop.art != text_art() || kept_.drop.side != drop_ref(screen_text()).side);
+    }
     void land_kept(bool text, bool status);
     uint32_t rest_bd_ver() const { return rest_bd_ver_; }
     bool np_retained(const Op& o, RetainedOps& out) const;
@@ -290,7 +294,9 @@ public:
     Rect text_ink_box() const;
     Rect glow_ink_box() const;
     static constexpr int kTextBoxH = std::max(902, std_px(fx_div(fx_int(902), fx_int(3))));
-    static constexpr int kGlowBoxH = std::max(178, std_px(fx_div(fx_int(178), fx_int(3))));
+    static constexpr int kGlowBoxH =
+        std::max(178, std_px(fx_div(fx_int(178), fx_int(3)))) +
+        ((tok::nameLines >> kFxBits) - 1) * face_rows(std_text_px(tok::type_npViewTitle_size));
     static constexpr int kGlowPad = 24;
     int mix_recipe(uint32_t ver, uint16_t* layer, uint32_t* lver, int* a, uint32_t& fill) const
     {
@@ -330,7 +336,10 @@ public:
     bool hold_drop();
     bool unhold_drop();
     bool drop_held() const { return drop_held_; }
-    bool drop_ready() const { return drop_held_ && drop_hold_.drop >= 0; }
+    bool drop_ready() const
+    {
+        return drop_held_ && drop_hold_.drop >= 0 && &drop_ref(screen_text()) == &drop_hold_;
+    }
     void cut_rows(std::vector<Rect>& out) const;
     void lay_lyrics(Canvas& c, int64_t now);
     Rect art_rect() const;
@@ -762,6 +771,8 @@ public:
     bool mark_shown() const { return !variant_ && !lyrics_mode_ && mark_; }
     bool mark_hit(fx x, fx y, int64_t now) const;
     bool art_hit(fx x, fx y) const;
+    void mark_tap(fx& x, fx& y) const;
+    void art_tap(fx& x, fx& y) const;
     void set_mark_live(bool on) { mark_live_ = on; }
     void shot_text(const std::string& title, const std::string& next, bool set_next)
     {
@@ -982,11 +993,26 @@ private:
         }
     };
     Shown current() const;
-    int artist_drop(const Shown& t, int* lift = nullptr, int* down = nullptr, int* art = nullptr) const;
-    int drop_of(const Shown& t, int& lift, int& down, int& art) const;
+    struct Drop;
+    const Drop& drop_ref(const Shown& t) const;
+    static int bt_glyph_px(int side) { return std::min(px(tok::npBtGlyph), side); }
+    const Drop& screen_drop() const;
+    int drop_of(const Shown& t, Drop& d) const;
     int art_dy() const;
     int text_art() const;
     fx art_du() const;
+    int art_side() const;
+    int art_row_side() const;
+    int art_cut() const { return std_px(tok::npArt) - art_side(); }
+    int under_dy() const { return art_dy() - art_cut(); }
+    int title_dy() const;
+    int title_add() const;
+    fx cut_du() const;
+    fx title_du() const;
+    const Image* fit_art(int slot, const Image* src, int side, uint64_t gen);
+    void draw_lines(Canvas& c, const TextStyle& st, const std::string& s, const TextBlock& b, int x64, int base, int gap,
+                    int a, Rect clip, bool cull = false);
+    size_t title_glow_text(const Shown& t, const Drop& d, int dy);
     const Shown& screen_text() const { return slide_held(slide_now_) ? held_ : shown_; }
     fx ring_y() const { return nav_ ? np_lay().ring_nav_y : np_lay().ring_y; }
     int next_lines() const { return nav_ ? np_lay().next_nav_count : np_lay().next_count; }
@@ -1091,11 +1117,12 @@ private:
     bool x888_shade(const Backdrop& b) const;
     struct Ticks {
         std::string left, rem;
-        int fill = 0, y = 0;
+        int fill = 0, y = 0, w = 0;
         bool on = false, wide = false;
         bool operator==(const Ticks& o) const
         {
-            return left == o.left && rem == o.rem && fill == o.fill && y == o.y && on == o.on && wide == o.wide;
+            return left == o.left && rem == o.rem && fill == o.fill && y == o.y && w == o.w && on == o.on &&
+                   wide == o.wide;
         }
     };
     Ticks ticks_at(int64_t now) const;
@@ -1234,6 +1261,7 @@ private:
     fx touch_x_ = 0, touch_y_ = 0;
     Press press_[5];
     PressGlow title_glow_;
+    std::vector<GlowText> title_text_;
     const Image* art_drawn_ = nullptr;
     int art_a_ = 256;
     bool art_skip_ = false, art_hole_ = false;
@@ -1310,6 +1338,7 @@ private:
     std::string text_key_;
     struct Cover {
         const Image* img = nullptr;
+        const Image* tile = nullptr;
         int x = 0;
         uint32_t track = kNone;
         uint64_t rev = 0;
@@ -1329,15 +1358,20 @@ private:
     struct RestLook {
         fx back = 0, mark = 0;
         bool mark_on = false, glyph = false;
-        int n = 0, size = 0, ring_y = 0, art_y = 0;
+        int n = 0, size = 0, ring_y = 0, art_y = 0, side = 0;
         RingLook ring[3];
     };
     RestLook rest_look(int64_t now);
     int rest_damage(const RestLook& a, const RestLook& b, Rect* out) const;
     struct Drop {
-        std::string artist, album, title, from;
-        fx ppu = 0;
-        int flags = -1, drop = 0, lift = 0, down = 0, art = 0;
+        std::string artist, album, title, from, next;
+        std::array<std::string, 2> later;
+        int flags = -1, drop = 0, lift = 0, down = 0, art = 0, side = 0, title_dy = 0, next_n = 0, next_gap = 0;
+        uint32_t laid = 0;
+        TextBlock head[4];
+        int base[4] = {}, gap[4] = {};
+        TextBlock next_b[3];
+        int next_y[3] = {};
     };
     struct HeldView {
         bool on = false, variant = false, land = false;
@@ -1372,6 +1406,7 @@ private:
     void ring_states(bool* on, const char** names, bool* text) const;
     std::string shown_key() const;
     std::string drop_key(const Shown& t) const;
+    static std::string drop_word(const Drop& d);
     RestLook rest_look_;
     DamageLog rest_log_, ticks_log_;
     uint32_t rest_mark_ = 0, ticks_mark_ = 0;
@@ -1381,12 +1416,14 @@ private:
     int glow_key_ = -1, status_a_ = 256;
     static constexpr int kCovers = 3;
     Cover cover_[kCovers];
+    Image fit_[kCovers + 2];
+    uint64_t fit_key_[kCovers + 2] = {};
+    int fit_shown_ = 0;
     bool text_held_ = false, mark_on_ = false, covers_ahead_ = false;
     const Image* bd_px_[kBdFrames] = {};
     mutable std::weak_ptr<const Image> bd_ring_[kBdFrames - 1];
     mutable uint32_t bd_ring_ver_[kBdFrames - 1] = {};
     mutable Drop drops_[2];
-    mutable int drop_slot_ = 0;
     Drop drop_hold_;
     bool drop_held_ = false;
     Drop drop_rec(const Shown& t) const;

@@ -1223,7 +1223,7 @@ export class Player {
         const n = this.app.state || {};
         if (n.sleepEnd || n.sleepLeftS) {
           this.setSleep(n.sleepEnd ? 'track' : Math.ceil(n.sleepLeftS / 60));
-          this.app.request('DRAFT', { kind: 'sleep', minutes: 0 }).catch((e) => this.app.fail('sleep', e));
+          this.app.request('DRAFT', { kind: 'sleep', minutes: 0 }).catch((e) => this.app.fail('bedtime timer', e));
         }
         return true;
       }
@@ -1304,10 +1304,10 @@ export class Player {
     if ((n.repeat || 'off') !== this.repeat)
       this.app.request('TRANSPORT', { cmd: 'repeat', repeat: this.repeat }).catch((e) => this.app.fail('repeat', e));
     if (this.sleep === 'track')
-      this.app.request('DRAFT', { kind: 'sleep', sleepEnd: true }).catch((e) => this.app.fail('sleep', e));
+      this.app.request('DRAFT', { kind: 'sleep', sleepEnd: true }).catch((e) => this.app.fail('bedtime timer', e));
     else if (this.sleepAt) {
       const minutes = Math.max(1, Math.ceil((this.sleepAt - Date.now()) / 60000));
-      this.app.request('DRAFT', { kind: 'sleep', minutes }).catch((e) => this.app.fail('sleep', e));
+      this.app.request('DRAFT', { kind: 'sleep', minutes }).catch((e) => this.app.fail('bedtime timer', e));
     }
     this.setSleep(null);
     this.stop();

@@ -1230,8 +1230,8 @@ export class Device {
     empty.disabled = !p.queue.length;
     const mins = typeof p.sleep === 'number' && !SLEEPS.includes(p.sleep) ? [...SLEEPS, p.sleep].sort((a, b) => a - b) :
       SLEEPS;
-    const sleeps = [[null, 'sleep timer off'], ...mins.map((n) => [n, 'sleep timer ' + n + ' min']),
-      ['track', 'sleep timer end of track']];
+    const sleeps = [[null, 'bedtime timer off'], ...mins.map((n) => [n, 'bedtime timer ' + n + ' min']),
+      ['track', 'bedtime timer end of track']];
     const at = Math.max(0, sleeps.findIndex(([v]) => v === p.sleep));
     const sleep = el('button', 'combo f-sb10', sleeps[at][1]);
     sleep.setAttribute('aria-haspopup', 'menu');

@@ -192,10 +192,10 @@ export class NowPlaying {
     const s = this.app.state || {};
     let text = '';
     if (!this.app.browser() && s.sleepEnd)
-      text = 'sleep timer end of track';
+      text = 'bedtime timer end of track';
     else if (!this.app.browser() && s.sleepLeftS) {
       const left = s.sleepLeftS - (performance.now() - this.app.stateAt) / 1000;
-      text = 'sleep timer ' + Math.max(1, Math.ceil(left / 60)) + ' min left';
+      text = 'bedtime timer ' + Math.max(1, Math.ceil(left / 60)) + ' min left';
     }
     const t = n.firstChild.lastChild;
     if (t.data !== text)

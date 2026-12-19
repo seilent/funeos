@@ -48900,6 +48900,7 @@ void App::pivot_ops(Frame& f, PageId id, int64_t now)
             o->a = alpha256(ch->label_alpha(l.i, now));
         }
     }
+    toast_step(now);
     toast_ops(f, 4, 5, 6);
 }
 
@@ -51568,6 +51569,7 @@ void App::album_ops(Frame& f, AlbumPage& ap, const AlbumQuads& q, int64_t now)
             o->src = Chrome::header_band();
             o->a = alpha256(role::albumHeader.alpha);
         }
+    toast_step(now);
     toast_ops(f, 4, 5, 6);
 }
 

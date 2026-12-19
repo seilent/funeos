@@ -28238,7 +28238,7 @@ void App::tick_at(int64_t now)
                 hold_posted_ = false;
             }
             if (!(i == pull_.info()))
-                pull_.set(i);
+                pull_.set(i, fonts_);
         }
         if (pd_value_ == SettingsPage::Key::Sleep &&
             (over_ != Over::None || phase_ != pd_phase_ || turns_ != pd_turns_))
@@ -30895,7 +30895,7 @@ void App::open_pulldown(int64_t now)
         leave_.pd = true;
         leave_.shown_at = now;
     }
-    pull_.set(pulldown_info(now));
+    pull_.set(pulldown_info(now), fonts_);
     pull_.open(now);
     pull_drawn_ = {-kOne, -kOne};
     bool kept = prep1_.kind == Over::PullDown && pull_prep_ == pull_.info();
@@ -45201,7 +45201,7 @@ void App::pull_layer_prep(int64_t now)
     if (over_ != Over::None || storage_ || phase_ != Phase::Page || stack_.empty())
         return;
     PullDown pd = pull_;
-    pd.set(pulldown_info(now));
+    pd.set(pulldown_info(now), fonts_);
     pd.open(now);
     uint32_t epoch = fonts_.owed_epoch();
     {

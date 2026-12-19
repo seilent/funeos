@@ -5,6 +5,7 @@
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
+#include "../gfx/wrap.h"
 #include "list.h"
 
 namespace fd {
@@ -44,7 +45,7 @@ public:
     void open(int64_t now);
     void close(int64_t now);
     void dismiss() { shown_ = false; }
-    void set(const Info& i) { info_ = i; }
+    void set(const Info& i, Fonts& f);
     const Info& info() const { return info_; }
     bool visible(int64_t now) const { return shown_ && (fade_at_ < 0 || now < fade_at_ + panel_close_ms()); }
     bool closing() const { return fade_at_ >= 0; }
@@ -82,6 +83,8 @@ private:
     int slot(int item) const;
     fx grid_top() const;
     fx ring_y() const;
+    fx track_top() const;
+    void lay_track(Fonts& f) const;
     void draw_tile(Canvas& c, Fonts& f, GlyphCache& g, int item, int64_t now);
     void draw_player(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d);
 
@@ -92,6 +95,11 @@ private:
     bool drawn_ok_ = false;
     fx drawn_lit_[kItems] = {};
     int inset_ = 0;
+    mutable TextBlock track_b_[2];
+    mutable std::string track_s_[2];
+    mutable int track_px_[2] = {}, track_box_[2] = {}, track_lines_[2] = {1, 1}, track_room64_ = 0;
+    mutable bool track_set_ = false, track_ready_ = false, track_ok_ = false;
+    std::vector<GlowText> track_glow_;
     PressSlots press_;
     PressGlow glow_, back_glow_;
 };

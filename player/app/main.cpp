@@ -16873,6 +16873,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         rt.wait_out();
         now = now_ns();
         nms = now / 1000000;
+        app.wake_at(now);
 #ifdef FD_SCREEN_OFF_IDLE
         for (int i = 0; low && engine && i < n; i++)
             if (ev[i].data.fd == engine->event_fd()) {

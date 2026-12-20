@@ -1382,7 +1382,7 @@ bool App::sprite_room(int64_t cost, int bands, bool whole) const
         return false;
     if (sprite_bands_ >= 0)
         return bands < sprite_bands_;
-    int64_t used = prof::mono_ns() - tick_ns_ + (slicing_ ? tick_tail_ns_ : 0);
+    int64_t used = prof::mono_ns() - tick_from_ + (slicing_ ? tick_tail_ns_ : 0);
     if (!rest_animating()) {
         if (whole)
             return (cost > 0 && cost <= period_ns_ - used) || (bands == 0 && cost == 0);
@@ -28814,6 +28814,8 @@ void App::tick_at(int64_t now)
             np_.invalidate("drop_owed", true);
     }
     tick_ns_ = prof::mono_ns();
+    tick_from_ = wake_ns_ > 0 && wake_ns_ <= tick_ns_ ? wake_ns_ : tick_ns_;
+    wake_ns_ = 0;
     tick_ran_ = 0;
     slices_end_ = -1;
     if (undrawn_ && !animating())

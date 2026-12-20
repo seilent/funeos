@@ -1121,6 +1121,7 @@ public:
     void fonts_ready();
     bool fonts_busy() const { return off_ || animating(false); }
     void fonts_ui(int64_t now);
+    void wake_at(int64_t ns) { wake_ns_ = ns; }
     bool copy_hold() const;
     void shot_snapshot(const Surface& dst, int64_t now, bool hide, bool covered);
     int lift_page_dy() const;
@@ -6388,7 +6389,8 @@ private:
     int still_ = 0, undrawn_ = 0;
     uint32_t still_pans_ = 0, still_seq_ = 0;
     uint64_t still_up_ = 0;
-    int64_t tick_ns_ = 0, sprite_wake_ = -1, frame_qp_ns_ = 0, tick_tail_ns_ = 0, slices_end_ = -1;
+    int64_t tick_ns_ = 0, sprite_wake_ = -1, frame_qp_ns_ = 0, tick_tail_ns_ = 0, slices_end_ = -1, wake_ns_ = 0,
+            tick_from_ = 0;
     int tick_ran_ = 0;
     bool slicing_ = false;
     int peek_decays_ = 0, peek_hold_ticks_ = 0;

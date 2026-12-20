@@ -358,7 +358,8 @@ int mark(const std::string& slot)
         if (!write_at(d.fd, fixed->entries_lba, fixed->ent.data(), fixed->ent.size()) ||
             !write_at(d.fd, fixed->lba, fixed->hdr.data(), kSector))
             return fail(err("write"));
-        ioctl(d.fd, BLKFLSBUF, 0);
+        if (ioctl(d.fd, BLKFLSBUF, 0) != 0)
+            return fail(err("flush"));
         Table p2, b2;
         if (!load_both(d, p2, b2, why))
             return fail("readback: " + why);
@@ -380,7 +381,8 @@ int mark(const std::string& slot)
     if (!write_at(d.fd, p.entries_lba + sec, &p.ent[sec * kSector], kSector) || !write_at(d.fd, p.lba, p.hdr.data(), kSector) ||
         !write_at(d.fd, b.entries_lba + sec, &b.ent[sec * kSector], kSector) || !write_at(d.fd, b.lba, b.hdr.data(), kSector))
         return fail(err("write"));
-    ioctl(d.fd, BLKFLSBUF, 0);
+    if (ioctl(d.fd, BLKFLSBUF, 0) != 0)
+        return fail(err("flush"));
     Table p2, b2;
     if (!load_both(d, p2, b2, why))
         return fail("readback: " + why);

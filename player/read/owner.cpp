@@ -432,7 +432,9 @@ ReadClass ReadOwner::spawn(const ReadBook& b, ReadSpace* space, int64_t now)
                     {RLIMIT_STACK, kReadStackBytes}};
 #else
         s.limits = {{RLIMIT_NPROC, 1},
+#ifndef __SANITIZE_ADDRESS__
                     {RLIMIT_AS, as_bytes() + kReadHostAsSlack},
+#endif
                     {RLIMIT_FSIZE, size},
                     {RLIMIT_CPU, kReadHostCpuS},
                     {RLIMIT_MEMLOCK, 0},

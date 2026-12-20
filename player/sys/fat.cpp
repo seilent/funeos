@@ -4005,25 +4005,53 @@ std::vector<FatFmtLine> fat_fmt_lines(const std::string& text)
     return out;
 }
 
+namespace {
+
+std::string fmt_side(const std::string& path) { return path.substr(0, path.rfind('/') + 1) + "format.start"; }
+
+}
+
 bool fat_fmt_read(const std::string& path, std::vector<FatFmtLine>* lines, int* err)
 {
-    std::string text;
+    std::string text, side;
     FatFileStore s;
     int e = s.get(path, &text);
     lines->clear();
+    if (!e || e == ENOENT)
+        e = s.get(fmt_side(path), &side);
     if (e && e != ENOENT) {
         *err = e;
         return false;
     }
     *lines = fat_fmt_lines(text);
+    for (auto& l : lines_of(side, nullptr)) {
+        std::string t;
+        std::vector<std::string> w;
+        if (!unseal(l, &t))
+            continue;
+        w = words(t);
+        if (w.size() != 4 || w[3].empty() || w[3].size() >= 20 ||
+            w[3].find_first_not_of("0123456789") != std::string::npos)
+            continue;
+        for (FatFmtLine& f : *lines)
+            if (f.cid == w[0] && f.serial == w[1] && f.hash == w[2] && f.start.empty())
+                f.start = w[3];
+    }
     return true;
 }
 
 int fat_fmt_put(const std::string& path, const std::vector<FatFmtLine>& lines)
 {
-    std::string text;
-    for (auto& l : lines)
-        text += seal(l.cid + " " + l.serial + " " + l.hash + " " + l.seen + (l.start.empty() ? "" : " " + l.start));
+    std::string text, side, at = fmt_side(path);
+    for (auto& l : lines) {
+        text += seal(l.cid + " " + l.serial + " " + l.hash + " " + l.seen);
+        if (!l.start.empty())
+            side += seal(l.cid + " " + l.serial + " " + l.hash + " " + l.start);
+    }
+    errno = 0;
+    if (side.empty() ? unlink(at.c_str()) != 0 && errno != ENOENT
+                     : !write_atomic(at, side.data(), side.size(), "", board::kDataMode))
+        return errno ? errno : EIO;
     errno = 0;
     if (write_atomic(path, text.data(), text.size(), "", board::kDataMode))
         return 0;

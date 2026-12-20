@@ -482,7 +482,7 @@ lists_all() {
         for t in asan tsan "$arch"; do
             awk -v g="audio-$board-gen" '$1 != g' "$lsdir/$t"
         done
-    } | lsnorm "$out" @aout "$cache" @cache "$repo" @repo ${rout:+"$rout" @rout} > "$lsdir/all"
+    } | lsnorm ${rout:+"-ffile-prefix-map=$rout" "-ffile-prefix-map=@rout"} "$out" @aout "$cache" @cache "$repo" @repo > "$lsdir/all"
     lsfold "$lsdir/all"
 }
 

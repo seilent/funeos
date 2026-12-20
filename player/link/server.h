@@ -449,7 +449,7 @@ private:
              token_said_del = false, token_said_scrob = false, token_said_pl = false;
         int64_t hello_at = -1, frame_at = -1;
         int fd = -1, events = -1;
-        bool ready = false, copy_wait = false, copy_owed = false, bye_owed = false;
+        bool ready = false, copy_wait = false, copy_owed = false, bye_owed = false, sent_log_owner = false;
         PhoneStage stage;
         uint32_t schema = 0, settings = 0, live_rev = 0;
         std::vector<uint8_t> svc_state, svc_state_key;
@@ -545,6 +545,7 @@ private:
     LinkResult phone_play(const Peer& p, LinkCommand& c, int64_t now);
     LinkResult phone_add(Peer& p, const LinkCommand& c, int64_t now);
     bool phone_bit(const Peer& p) const { return p.phone && p.s->app_bit(proto::feature::phoneFiles); }
+    bool log_owner(const Peer& p) const;
     void pull_poll(int64_t now);
     void pull_check(int64_t now);
     void pull_stop(int64_t now);

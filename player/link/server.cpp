@@ -697,9 +697,11 @@ bool LinkServer::state_push(Peer& p, int64_t now)
     if (sect && scan >= 0 && scan != p.sent_scan && !scan_due &&
         (next_at_ < 0 || p.sent_scan_at + proto::pushGateMs < next_at_))
         next_at_ = p.sent_scan_at + proto::pushGateMs;
-    bool owed = p.state_owed && !app_.web_card_playing();
+    bool owed = p.state_owed && !app_.web_card_playing(), own = log_owner(p);
+    if (!own)
+        sig.play_log = 0;
     bool due = p.sent_at < 0 || !sig.same(p.sent) || rev != p.sent_rev || (qp && qrev != p.sent_qp) || scan_due ||
-               owed || (made_bit(p) && sig.art_rev != p.sent.art_rev) || p.copy_owed;
+               owed || (made_bit(p) && sig.art_rev != p.sent.art_rev) || p.copy_owed || own != p.sent_log_owner;
     if (!due && sig.playing)
         due = (!quiet() && now - p.sent_at >= proto::stateIntervalMs) || (moved && drifted(p, sig.position, now));
     if (!due && !sig.playing && p.sent.position != sig.position)
@@ -713,7 +715,7 @@ bool LinkServer::state_push(Peer& p, int64_t now)
                    (uint32_t)qp << 7 | (uint32_t)img << 8 | (uint32_t)books_bit(p) << 9 | (uint32_t)eq_slots(p) << 10 |
                    (uint32_t)now_scan << 13 | (uint32_t)pages_bit(p) << 14 | (uint32_t)about_bit(p) << 15 |
                    (uint32_t)syl_bit(p) << 16 | (uint32_t)fetch_bit(p) << 17 | (uint32_t)phone << 18 |
-                   (uint32_t)made_bit(p) << 19 | (uint32_t)owner << 20;
+                   (uint32_t)made_bit(p) << 19 | (uint32_t)owner << 20 | (uint32_t)own << 21;
     StateBody one;
     StateBody* b = nullptr;
     for (StateBody& x : bodies_)
@@ -741,7 +743,7 @@ bool LinkServer::state_push(Peer& p, int64_t now)
         w.u32(proto::tag::STATE::snapRev, snap_rev_);
         if (sig.art)
             w.u32(proto::tag::STATE::phoneArtCrc, sig.art_crc);
-        if (s.play_log)
+        if (s.play_log && own)
             w.u32(proto::tag::STATE::playLogSeq, s.play_log);
         if (s.card_log && p.card_log)
             w.u32(proto::tag::STATE::cardLogSeq, s.card_log);
@@ -793,6 +795,7 @@ bool LinkServer::state_push(Peer& p, int64_t now)
     }
     p.sent = sig;
     p.sent_rev = rev;
+    p.sent_log_owner = own;
     if (qp)
         p.sent_qp = qrev;
     if (sect && scan != p.sent_scan) {
@@ -3097,6 +3100,8 @@ void LinkServer::bind_issue(LinkHello& reply, uint64_t app_features)
         reply.bind_token = bind_bytes_;
 }
 
+bool LinkServer::log_owner(const Peer& p) const { return app_.link_bind_phone(p.device); }
+
 void LinkServer::card_hello(LinkHello& reply, uint64_t app_features)
 {
     uint64_t bit = 1ull << proto::feature::cardLog;
@@ -3479,15 +3484,19 @@ bool LinkServer::play_log(Peer& p, LinkCommand& c, int64_t now)
     }
     PlayLog* log = app_.link_play_log();
     uint8_t code = p.refused ? (uint8_t)proto::err::refused : !log ? (uint8_t)proto::err::busy : 0;
+    bool own = log_owner(p);
     if (!code && c.type == m::PLAYLOG_ACK) {
-        if (!c.body.has("log") || !c.body.has("upTo")) {
+        if (!own) {
+            code = proto::err::refused;
+        } else if (!c.body.has("log") || !c.body.has("upTo")) {
             code = proto::err::badValue;
         } else {
             PlayAck a = log->ack(c.body.u("log"), (uint32_t)std::min<uint64_t>(c.body.u("upTo"), UINT32_MAX));
             code = a == PlayAck::WrongLog ? proto::err::staleRev : a == PlayAck::BadValue ? proto::err::badValue : 0;
         }
-        log_info("funeos: companion %s seq %u up to %llu, %s\n", name, c.seq, (unsigned long long)c.body.u("upTo"),
-                 code ? err_text(code) : "ok");
+        log_info("funeos: companion %s seq %u up to %llu, %s, session %u%s\n", name, c.seq,
+                 (unsigned long long)c.body.u("upTo"), code ? err_text(code) : "ok", p.gen,
+                 own ? "" : ", not the bound phone");
         if (code)
             p.s->fail(c, code, err_text(code), now);
         else
@@ -3501,14 +3510,14 @@ bool LinkServer::play_log(Peer& p, LinkCommand& c, int64_t now)
     namespace t = proto::tag::PLAYLOG_GET_reply;
     const size_t fill = (size_t)proto::maxPayload * proto::pageFillPct / 100;
     uint64_t after = c.body.u("after"), count = c.body.has("count") ? c.body.u("count") : UINT64_MAX;
-    uint32_t newest = log->newest(), first = log->first();
+    uint32_t newest = own ? log->newest() : 0, first = own ? log->first() : 0;
     LinkWriter w;
     w.u64(t::log, log->id());
     if (newest)
         w.u32(t::newest, newest);
     if (first)
         w.u32(t::first, first);
-    if (log->has_zone())
+    if (own && log->has_zone())
         w.i32(t::zoneS, log->zone_s());
     size_t used = w.size() + proto::tlvHeaderBytes + 1;
     uint32_t sent = 0, last = (uint32_t)after;
@@ -3536,8 +3545,8 @@ bool LinkServer::play_log(Peer& p, LinkCommand& c, int64_t now)
         last = e.seq;
     }
     w.flag(t::more, more);
-    log_info("funeos: companion PLAYLOG_GET seq %u after %llu: %u entries to %u of %u\n", c.seq,
-             (unsigned long long)after, sent, last, newest);
+    log_info("funeos: companion PLAYLOG_GET seq %u after %llu: %u entries to %u of %u, session %u%s\n", c.seq,
+             (unsigned long long)after, sent, last, newest, p.gen, own ? "" : ", not the bound phone");
     p.s->reply(c, w, now);
     return true;
 }

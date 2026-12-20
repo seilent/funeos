@@ -750,7 +750,7 @@ void BtPage::draw_phone(Canvas& c, int64_t now, bool hide_focus)
         const Row& row = l.slot(r);
         bool focused = !hide_focus && phone_focus_ == 2 && r == l.focus_row();
         fx a = phone_focus_ == 2 ? l.row_alpha(r, now, tok::type_listPlaylist_alpha, tok::type_listPlaylist_alphaDim)
-                                 : tok::type_listPlaylist_alphaDim;
+                                 : l.row_flat(r, tok::type_listPlaylist_alphaDim);
         ok = draw_list_row(c, fonts_, &glyphs_, row, top, a, focused, l.glow(r, now), now) && ok;
     }
     c.set_clip(keep);

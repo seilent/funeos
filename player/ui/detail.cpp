@@ -867,7 +867,7 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cove
                            ring ? 0 : p.press_frame(r, 0, now), hidden_, ring ? p.press_look(r, 0, now) : 0);
         } else {
             Row& row = p.slot(r);
-            fx a = rings_.on ? tok::type_listPrimary_alphaDim
+            fx a = rings_.on ? p.row_flat(r, tok::type_listPrimary_alphaDim)
                              : p.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
             if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, false, p.glow(r, now), now,
                                focus_shown && !covered))
@@ -1899,9 +1899,12 @@ AlbumQuads AlbumPage::quads(int64_t now, bool hide_focus, bool covered)
 bool AlbumPage::paint_row(Canvas& c, int r, int top, int64_t now, bool focus_shown, bool rings_off)
 {
     bool rings = rings_.on && !rings_off;
+    Row& row = list_.slot(r);
     fx a = rings ? tok::type_listPrimary_alphaDim
                  : list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
-    return draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, false, list_.glow(r, now), now, focus_shown && !rings);
+    if (rings_.on)
+        a = list_.row_flat(r, a);
+    return draw_list_row(c, fonts_, &glyphs_, row, top, a, false, list_.glow(r, now), now, focus_shown && !rings);
 }
 
 bool AlbumPage::paint_rows(Canvas& c, int y0, int y1, int at, int64_t now, bool focus_shown, bool rings_off)
@@ -2321,8 +2324,9 @@ void QueuePage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cover
     }
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
         int top = list_.row_px(r);
+        Row& row = list_.slot(r);
         fx a = list_.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim);
-        if (!draw_list_row(c, fonts_, &glyphs_, list_.slot(r), top, a, false, list_.glow(r, now), now,
+        if (!draw_list_row(c, fonts_, &glyphs_, row, top, a, false, list_.glow(r, now), now,
                            !hide_focus && !covered))
             retry_ = true;
     }

@@ -42,6 +42,8 @@ struct Row {
     bool song = false;
     std::string album;
     mutable int album_x64 = 0, album_px = 0;
+    mutable fx pair_hi = -1, pair_lo = -1;
+    mutable bool listed = false;
     const std::vector<uint32_t>* thumbs = nullptr;
     const char* glyph = "play";
     int arc = 0, level = -1;
@@ -341,6 +343,7 @@ public:
     AskRows asks(bool bottom_first, bool above, int ahead, int budget) const;
     void log_fling(const char* name);
     fx row_alpha(int row, int64_t now, fx focused, fx other) const;
+    fx row_flat(int row, fx a) const;
 
     Row& slot(int row);
     bool presses_on_items(int64_t now, bool all_items = false) const;

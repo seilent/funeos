@@ -16,6 +16,16 @@ bounded_run() {
     wait "$p"
 }
 
+card_host() {
+    chost= blk=/dev
+    case $1 in
+        a105) chost=30b50000.mmc ;;
+        dx160) chost=ff0c0000.dwmmc ;;
+        m500 | r4) chost=4784000.sdhci ;;
+        a30 | a40 | a50) chost=mtk-msdc.1 blk=/dev/block ;;
+    esac
+}
+
 card_start() {
     local s
     s=$(cat "$2/$1/stat" 2> /dev/null) || return 0

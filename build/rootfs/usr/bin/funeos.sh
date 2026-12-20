@@ -33,9 +33,7 @@ pm=$r/dev/pmsg0
 board=$(cat "$r/etc/funeos/board" 2>/dev/null)
 bl=$r/sys/class/backlight/backlight_pwm0/brightness
 blv=35
-chost=
 bcd=
-blk=/dev
 kick=1
 comp=
 lun=
@@ -45,32 +43,31 @@ case $board in
     v1) fam=x1600 lun=$k/functions/mass_storage.0/lun.0/file ;;
     r1) fam=x1600 kick=0 lun=$k/functions/mass_storage.0/lun.0/file ;;
     a105)
-        fam=a105 k=$r/sys/kernel/config/usb_gadget/funeos chost=30b50000.mmc
+        fam=a105 k=$r/sys/kernel/config/usb_gadget/funeos
         as=$r/etc/init.d/S05adb inq=$k/functions/mass_storage.0/lun.0/inquiry_string
         lun=$k/functions/mass_storage.0/lun.0/file
         bl=$r/sys/class/backlight/backlight/brightness blv=89
         ;;
     dx160)
-        fam=dx160 k=$r/sys/kernel/config/usb_gadget/funeos chost=ff0c0000.dwmmc comp=$g/state
+        fam=dx160 k=$r/sys/kernel/config/usb_gadget/funeos comp=$g/state
         as=$r/etc/init.d/S05adb inq=$k/functions/mass_storage.0/lun.0/inquiry_string
         lun=$k/functions/mass_storage.0/lun.0/file
         bl=$r/sys/class/backlight/backlight/brightness blv=50
         ;;
     m500)
-        fam=m500 k=$r/sys/kernel/config/usb_gadget/m500 chost=4784000.sdhci sd=$r/mnt/sd_0
+        fam=m500 k=$r/sys/kernel/config/usb_gadget/m500 sd=$r/mnt/sd_0
         inq=$k/functions/mass_storage.0/lun.0/inquiry_string
         lun=$k/functions/mass_storage.0/lun.0/file
         bl=$r/sys/class/backlight/panel0-backlight/brightness blv=128
         ;;
     r4)
-        fam=r4 k=$r/sys/kernel/config/usb_gadget/funeos chost=4784000.sdhci sd=$r/mnt/sd_0
+        fam=r4 k=$r/sys/kernel/config/usb_gadget/funeos sd=$r/mnt/sd_0
         as=$r/etc/init.d/S05adb inq=$k/functions/mass_storage.0/lun.0/inquiry_string
         bl=$r/sys/class/backlight/panel0-backlight/brightness blv=102
         ;;
     a30 | a40 | a50)
         fam=mt8590 lun=$g/f_mass_storage/lun/file as=$r/usr/libexec/funeos-adb
         case $board in a30) bcd=0102 ;; a40) bcd=0105 ;; a50) bcd=0104 ;; esac
-        chost=mtk-msdc.1 blk=/dev/block
         bl=$r/sys/class/leds/lcd-backlight/brightness blv=89
         ;;
     ap80)
@@ -92,6 +89,7 @@ asd=$sd
 rnames="$board.upt update.upt"
 [ $fam = x1600 ] || asd=$r/mnt/sd_0
 . "$r/usr/libexec/funeos-bounded.sh"
+card_host "$board"
 build=
 if [ $fam != none ]; then
     if [ $fam != dx160 ]; then

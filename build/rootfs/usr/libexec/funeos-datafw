@@ -454,13 +454,10 @@ fixing() {
 }
 
 card_dev() {
-    local b= x l h= k=/dev o=$r/tmp/funeos-datafw.$$.layout rc=0
-    case $board in
-        a105) h=30b50000.mmc ;;
-        dx160) h=ff0c0000.dwmmc ;;
-        m500) h=4784000.sdhci ;;
-        a30 | a40 | a50) h=mtk-msdc.1 k=/dev/block ;;
-    esac
+    local b= x l h k o=$r/tmp/funeos-datafw.$$.layout rc=0 chost blk
+    card_host "$board"
+    h=$chost
+    k=$blk
     if [ -n "$h" ]; then
         for x in "$r"/sys/block/mmcblk*; do
             case ${x##*/} in *boot* | *rpmb) continue ;; esac

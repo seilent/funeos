@@ -634,6 +634,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     text("kGadget", name(board::kKernels[0].gadget));
     text("kGadgetPath", board::kKernels[0].gadget_path);
     text("kCardHost", board::kCardHost);
+    text("kBlockDir", board::kBlockDir);
     text("kUpdateKind", name(board::kUpdateKind));
     text("kUpdateFile", board::kUpdateFile);
     text("kSignFile", board::kSignFile);

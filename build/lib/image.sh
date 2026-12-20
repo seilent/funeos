@@ -597,6 +597,18 @@ launch_check() {
         "no cgroup, RT runtime or SELinux change"
 }
 
+host_check() {
+    local run=() h k got
+    [[ ${2:-} != sudo ]] || run=(sudo -n)
+    h=$("$repo/build/lib/trait.sh" "$b" kCardHost) || die "no kCardHost in the $b board facts"
+    k=$("$repo/build/lib/trait.sh" "$b" kBlockDir) || die "no kBlockDir in the $b board facts"
+    got=$("${run[@]}" cat "$1/usr/libexec/funeos-bounded.sh" |
+        sh -c '. /dev/stdin && card_host "$1" && printf "%s %s\n" "$chost" "$blk"' sh "$b") ||
+        die "card_host of usr/libexec/funeos-bounded.sh did not run"
+    [[ $got == "$h $k" ]] || die "card_host gives $b the card host and block dir [$got], the board facts [$h $k]"
+    echo "fw-$b: card_host gives the card host ${h:-none} under $k, as kCardHost and kBlockDir"
+}
+
 cmd_verify() {
     local bad s92 p type mode from base want have got id web dhcp f mo inits bs reports rc x
     t=$dir/verify
@@ -742,6 +754,7 @@ EOF
     [[ -z $(sudo -n find "$t/rn/etc/init.d" -maxdepth 1 -name 'S92*' ! -name S92_03_start_music_player) ]] ||
         die "another S92 script"
     launch_check "$t/rn" sudo
+    host_check "$t/rn" sudo
     for p in "${execs[@]}"; do
         sudo -n test -x "$t/rn/$p" || die "$p not executable in the image"
     done
@@ -1606,6 +1619,7 @@ EOF
     ((rc != 0)) || die "the mtd0 write helper's marker in $lab: ${bad//$'\n'/ }"
     ((rc == 1)) || die "the mtd0 write helper's marker search failed"
     [[ $(cat "$t/rn/etc/funeos/board") == "$b" ]] || die "etc/funeos/board is not $b"
+    host_check "$t/rn"
     [[ ${devroot:-0} == 1 || (! -e $t/rn/etc/funeos/devroot && ! -L $t/rn/etc/funeos/devroot) ]] ||
         die "etc/funeos/devroot in a build with no dev root"
     cmp -s "$t/rn/etc/funeos/formats" "$o/formats" || die "etc/funeos/formats differs from the player build"

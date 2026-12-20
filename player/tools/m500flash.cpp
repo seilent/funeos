@@ -41,7 +41,7 @@ enum Exit {
     kBusy = 10,
     kRecord = 11,
     kTries = 12,
-    kInitbootBad = 13
+    kPartBad = 13
 };
 
 constexpr size_t kBlock = 64u << 10;
@@ -116,8 +116,8 @@ const char* word(int rc)
         return "record";
     case kTries:
         return "tries";
-    case kInitbootBad:
-        return "initboot";
+    case kPartBad:
+        return "part";
     }
     return "file";
 }
@@ -128,7 +128,7 @@ int finish(int rc)
         printf("ok\n");
     else
         printf("fail %s\n", word(rc));
-    return rc == kRecord || rc == kTries ? kFile : rc == kInitbootBad ? kWrite : rc;
+    return rc == kRecord || rc == kTries ? kFile : rc == kPartBad ? kWrite : rc;
 }
 
 void step(size_t i)
@@ -789,13 +789,15 @@ int install_fd(int in, const std::string& file, const Record* rec)
             return fail(kUnpack, err("write " + mark));
     }
     step(1);
-    if ((rc = flash(in, file, bootimg, bt, kWrite)) != kOk)
-        return rc;
-    step(2);
-    if ((rc = flash(in, file, initimg, ib, kInitbootBad)) == kInitbootBad)
-        rc = write_entry(in, file, initimg, ib, kInitbootBad);
+    if ((rc = flash(in, file, bootimg, bt, kPartBad)) == kPartBad)
+        rc = write_entry(in, file, bootimg, bt, kPartBad);
     if (rc != kOk)
-        return kInitbootBad;
+        return kPartBad;
+    step(2);
+    if ((rc = flash(in, file, initimg, ib, kPartBad)) == kPartBad)
+        rc = write_entry(in, file, initimg, ib, kPartBad);
+    if (rc != kOk)
+        return kPartBad;
     step(3);
     if ((rc = swap()) != kOk)
         return rc;
@@ -848,7 +850,7 @@ int apply_locked(const std::string& rec)
     if (!fd::write_atomic(upd + "/result", out.data(), out.size(), upd + "/result.tmp", 0600))
         say(err("write " + upd + "/result"));
     for (const std::string& p : {rec, tries})
-        if (rc != kInitbootBad && unlink(p.c_str()) != 0 && errno != ENOENT)
+        if (rc != kPartBad && unlink(p.c_str()) != 0 && errno != ENOENT)
             say(err("remove " + p));
     if (!fd::fsync_dir(upd))
         say(err("fsync " + upd));

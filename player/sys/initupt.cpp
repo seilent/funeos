@@ -115,7 +115,7 @@ std::string init_result_text(const std::string& word)
         return std::string(board::kUpdateFile) + " failed the check";
     if (word == "slot" || word == "node" || word == "unpack")
         return upt_result_text("write");
-    if (word == "initboot")
+    if (word == "part")
         return "the update could not be written, try again";
     if (word == "space")
         return "not enough room on the dap";
@@ -142,7 +142,7 @@ bool init_result(const std::string& dir, std::string& line, UptInfo& info)
     }
     line = read_mark(res);
     uint32_t seq = 0;
-    bool read = result_line(line, word, seq), ok = read && word == "ok", again = read && word == "initboot";
+    bool read = result_line(line, word, seq), ok = read && word == "ok", again = read && word == "part";
     if ((!again && (!gone(rec) || !gone(tries))) || (ok && !upt_drop_on_ok(word, dir)) || !gone(res))
         fprintf(stderr, "funeos: %s not cleared after the result, %s\n", dir.c_str(), strerror(errno));
     if (!read) {

@@ -665,7 +665,7 @@ const char* const kM500WhyCheck = "m500.upt failed the check";
 const char* const kM500WhyWrite = "writing to the player's storage failed";
 const char* const kM500WhySpace = "not enough room on the player";
 const char* const kM500WhyBusy = "the player was busy";
-const char* const kM500WhyInitboot = "writing to the player's storage failed twice";
+const char* const kM500WhyTwice = "writing to the player's storage failed twice";
 const char* const kM500WhyTries = "the install did not finish after 3 tries";
 const char* const kM500ApplyRetry =
     "funeOS did not install on the player ({0}). To try again, {1}. To put HiBy's firmware back, {2}.";

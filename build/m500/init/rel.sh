@@ -244,7 +244,7 @@ if [ $UM = 1 ]; then
     read RES < $UD/funeos/update/result
     log "apply $RES"
     case "$RES" in
-      ok* | "fail initboot"*) down ;;
+      ok* | "fail part"*) down ;;
     esac
   fi
 fi

@@ -366,7 +366,7 @@ extern const char* const kM500WhyCheck;
 extern const char* const kM500WhyWrite;
 extern const char* const kM500WhySpace;
 extern const char* const kM500WhyBusy;
-extern const char* const kM500WhyInitboot;
+extern const char* const kM500WhyTwice;
 extern const char* const kM500WhyTries;
 extern const char* const kM500ApplyRetry;
 extern const char* const kM500NotApplied;

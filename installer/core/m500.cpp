@@ -1380,9 +1380,9 @@ Flow::Step Flow::m5_check(const Seen& s, bool over)
                  (held.empty() ? std::string("none") : journal_shown(held)));
     if (!j_.add("seen", word))
         return journal_failed();
-    if (failed == "initboot" || failed == "tries")
+    if (failed == "part" || failed == "tries")
         return told(Outcome::Failed, "apply",
-                    fill(kM500ApplyRetry, {failed == "initboot" ? kM500WhyInitboot : kM500WhyTries, rerun_word(),
+                    fill(kM500ApplyRetry, {failed == "part" ? kM500WhyTwice : kM500WhyTries, rerun_word(),
                                            io_.ui.restore_hiby(false)}),
                     state_name());
     std::string why = apply_why(failed);

@@ -46835,7 +46835,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
         if (pv != pull_page_ && !page_log_.span(pull_page_, pv, pg))
             pg = kScreen;
         PanelLook l = pull_.look(now);
-        bool slid = over_dirty_ || l.dy != pull_drawn_.dy || l.alpha != pull_drawn_.alpha;
+        bool slid = over_dirty_ || over_show_ || l.dy != pull_drawn_.dy || l.alpha != pull_drawn_.alpha;
         if (d.empty() && !slid && pg.empty()) {
             tick_nones_ += !backend_.due();
             return;

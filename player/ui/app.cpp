@@ -47855,13 +47855,14 @@ void App::frame_at(int64_t now, Presenter& p)
     nav_posted_ = nav_only_post_ = false;
     struct NavEnd {
         App& a;
+        uint64_t seq;
         bool tail;
         ~NavEnd()
         {
-            if (!tail && !a.nav_posted_)
+            if (!tail && !a.nav_posted_ && a.frame_seq_ == seq)
                 a.nav_gone();
         }
-    } nav_end{*this, false};
+    } nav_end{*this, frame_seq_, false};
     if (off_) {
         if (black_pending_ && !backend_.holds_down()) {
             Rect d;

@@ -3321,6 +3321,8 @@ private:
     void page_np(int64_t now);
     bool page_np_due() const { return over_ != Over::None && page_np_at_ >= 0 && now_ >= page_np_at_; }
     void page_home();
+    bool page_model_owed();
+    bool page_under_drawn(int64_t now) const;
     void page_model();
     bool page_home_due() const
     {
@@ -4827,7 +4829,7 @@ private:
     NowPlaying::PageKey page_np_;
     int64_t page_t_ = -1, page_np_at_ = -1;
     std::optional<Scroll> page_lift_;
-    bool page_secret_ = false, page_wipe_ = false, snap_secret_ = false;
+    bool page_secret_ = false, page_wipe_ = false, snap_secret_ = false, page_model_due_ = false;
     bool keys_wipe_ = false, kbd_hold_ = false, keys_secret_ = false;
     fx kbd_down_x_ = 0, kbd_down_y_ = 0;
     bool kbd_fan_ = false, kbd_warmed_ = false;

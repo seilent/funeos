@@ -9281,15 +9281,29 @@ void App::page_home()
         over_dirty_ = true;
 }
 
+bool App::page_model_owed()
+{
+    if (over_ == Over::None || phase_ != Phase::Page || stack_.empty() || top() == PageId::Np ||
+        page_gen_ != page_screen())
+        return false;
+    PageId id = top();
+    PrepStamp s = prep_stamp(id);
+    return warm_page_ != id || s.lib != warm_key_.lib || s.warm.gen != warm_key_.warm.gen || s.rev != warm_key_.rev;
+}
+
+bool App::page_under_drawn(int64_t now) const
+{
+    return page_screen() >= 8 && (over_ != Over::Jump || alpha256(jump_look(now - over_start_).page) > 0);
+}
+
 void App::page_model()
 {
-    if (phase_ != Phase::Page || stack_.empty() || top() == PageId::Np || page_gen_ != page_screen())
+    page_model_due_ = false;
+    if (!page_model_owed())
         return;
     PageId id = top();
     PrepStamp s = prep_stamp(id);
-    bool known = warm_page_ == id, rows = known && s.lib == warm_key_.lib && s.warm.gen == warm_key_.warm.gen;
-    if (rows && s.rev == warm_key_.rev)
-        return;
+    bool rows = warm_page_ == id && s.lib == warm_key_.lib && s.warm.gen == warm_key_.warm.gen;
     Rect site = kScreen;
     if (rows && id == PageId::Settings && s.scroll == warm_key_.scroll) {
         site = settings_.content_dirt();
@@ -28759,11 +28773,13 @@ void App::tick(int64_t now)
     if (!step_on_ && step_last_ < 0) {
         step_skew_ = 0;
         tick_at(now);
+        page_model_due_ = page_under_drawn(now) && page_model_owed();
         return;
     }
     int64_t t = step_time(now);
     step_skew_ = t - now;
     tick_at(t);
+    page_model_due_ = page_under_drawn(t) && page_model_owed();
     step_begin(t);
 }
 
@@ -32552,6 +32568,8 @@ const char* App::animating_term(bool pan) const
         return "page_np_due()";
     if (page_home_due())
         return "page_home_due()";
+    if (page_model_due_)
+        return "page_model_due_";
     if (page_handover())
         return "page_handover()";
     if (over_ == Over::Volume)

@@ -2502,17 +2502,15 @@ bool window_quad(const Frame& f, bool first, const Op& q, const PaintedExt& e, T
 }
 
 Painted painted_quad(const Frame& f, bool first, const Op& q, const PaintedExt& e, Tgt& t, Rect oc,
-                     const FrameSources& src, FrameScratch& sc, bool& held, const Op* next, Rect nc, const Plan* pl,
-                     bool& fused)
+                     const FrameSources& src, FrameScratch& sc, const Op* next, Rect nc, const Plan* pl, bool& fused)
 {
     Rect s = q.src.intersect(e.r);
     if (s.empty() || q.a <= 0)
         return Painted::Done;
-    if (Painted w = Painted::Done; window_quad(f, first, q, e, t, oc, s, src, sc, w, next, nc, pl, fused)) {
-        held = true;
+    if (Painted w = Painted::Done; window_quad(f, first, q, e, t, oc, s, src, sc, w, next, nc, pl, fused))
         return w;
-    }
-    bool composed = e.overlap ? q.a < 256 : window_kind(e) && q.blend == Blend::Over && !e.opaque;
+    bool composed =
+        !px_translate(q.xf) || (e.overlap ? q.a < 256 : window_kind(e) && q.blend == Blend::Over && !e.opaque);
     if (composed && sampled(q, s).intersect(oc).intersect(t.clip).intersect(t.s.rect()).empty())
         return Painted::Done;
     if (sc.twin_ref || composed) {
@@ -3119,16 +3117,15 @@ void draw_range(const Frame& f, int i0, int i1, Tgt& t, fx dx, fx dy, Rect clip,
                     continue;
                 }
                 prof::Scope pp(prof::FramePainted);
-                bool held = false, fused = false, next = i == first && i + 1 < i1;
+                bool fused = false, next = i == first && i + 1 < i1;
                 Op n = next ? f.ops[i + 1] : Op{};
                 n.src = shift(n.src, dx, dy);
                 Rect nc = shift(n.clip, dx, dy).intersect(clip);
-                Painted r = src.extent_at(o.layer, o.version, e)
-                                ? painted_quad(f, i == first, q, e, t, oc, src, sc, held, next ? &n : nullptr, nc, pl,
-                                               fused)
-                                : Painted::Gone;
-                ok = ok && r == Painted::Done &&
-                     (held || sc.twin_ref || (e.overlap && q.a < 256) || px_translate(q.xf));
+                Painted r =
+                    src.extent_at(o.layer, o.version, e)
+                        ? painted_quad(f, i == first, q, e, t, oc, src, sc, next ? &n : nullptr, nc, pl, fused)
+                        : Painted::Gone;
+                ok = ok && r == Painted::Done;
                 if (r == Painted::Owed)
                     sc.owed.set((size_t)i);
                 if (r == Painted::Gone && pl && pl->painted && i == first) {

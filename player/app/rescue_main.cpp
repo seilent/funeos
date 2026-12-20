@@ -377,6 +377,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         tail = "root";
     if (tail == "stock" && head == "firmware")
         tail = "norecord";
+    v.reboot = rescue_asks_reboot(a, v.start, false);
     std::vector<RecoveryPage::Row> rows;
     FwRecord krec;
     FwList fw;
@@ -493,7 +494,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
     bool copied = head == "toast" && (tail == "logs" || tail == "logsro" || tail == "logsbusy");
     if (at == RescuePage::Top)
         for (int i = 0; i < (int)rows.size(); i++)
-            if (strcmp(rows[(size_t)i].id, copied ? "logs" : rescue_focus(a.entry)) == 0)
+            if (strcmp(rows[(size_t)i].id, copied ? "logs" : rescue_focus(a, v.start, false)) == 0)
                 focus = i;
     page.menu(rescue_page_header(at), line, rows, focus);
     page.split_line(at == RescuePage::Firmware);

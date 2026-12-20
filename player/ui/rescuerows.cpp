@@ -56,10 +56,10 @@ const std::vector<RescueRow> kTable = {
     {"safe", "start in safe mode", kRescueVR, P::Top, S::Start, K::Exit, 10, P::None, nullptr, {}, 0, {}, A::Row},
     {"builtin", "built in player", kRescueVR, P::Top, S::Player, K::Write, 0, P::None, kPlslot,
      {"remove", "rescue"}, 30, {"use the built in player?"}, A::Row, "this removes the player update"},
+    {"reboot", "reboot", kRescueVR, P::Top, S::Reboot, K::Exit, 11, P::None, nullptr, {}, 0, {}, A::Row},
     {"settings", "settings", kRescueVR, P::Top, S::Always, K::Page, 0, P::Settings, nullptr, {}, 0, {}, A::Row},
     {"data", "data", kRescueVR, P::Top, S::Always, K::Page, 0, P::Data, nullptr, {}, 0, {}, A::Row},
     {"firmware", "firmware", kRescueVR, P::Top, S::Always, K::Page, 0, P::Firmware, nullptr, {}, 0, {}, A::Row},
-    {"reboot", "reboot", kRescueVR, P::Top, S::NoStart, K::Exit, 11, P::None, nullptr, {}, 0, {}, A::Row},
     {"poweroff", "power off", kRescueVR, P::Top, S::NoStart, K::Exit, 12, P::None, nullptr, {}, 0, {}, A::Row},
 
     {"brightness", "brightness", kRescueVR, P::Settings, S::Data, K::Set, 0, P::None, nullptr, {}, 0, {}, A::Row},
@@ -231,6 +231,8 @@ bool rescue_shown(const RescueRow& r, const RescueView& v)
         return v.start;
     case S::NoStart:
         return !v.start;
+    case S::Reboot:
+        return !v.start || v.reboot;
     case S::Card:
         return v.card;
     case S::Data:

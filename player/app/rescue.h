@@ -53,7 +53,8 @@ struct DataState {
 
 std::string rescue_line(const RescueArgs& a);
 std::string rescue_key_hint();
-const char* rescue_focus(const std::string& entry);
+bool rescue_asks_reboot(const RescueArgs& a, bool start, bool held);
+const char* rescue_focus(const RescueArgs& a, bool start, bool held);
 std::string rescue_top_line(const RescueArgs& a, bool start, bool held, const std::string& state);
 std::string backup_name(const std::string& file);
 int rescue_sheet(const SetSpec& s, int cur, std::vector<std::string>& items, std::vector<int>& vals);

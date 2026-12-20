@@ -222,8 +222,17 @@ std::string rescue_key_hint()
                                                 : "power to pick, hold it to turn off";
 }
 
-const char* rescue_focus(const std::string& entry)
+bool rescue_asks_reboot(const RescueArgs& a, bool start, bool held)
 {
+    std::string why = rescue_line(a);
+    return why == kDataRepair || (why.empty() && (!start || held));
+}
+
+const char* rescue_focus(const RescueArgs& a, bool start, bool held)
+{
+    if (rescue_asks_reboot(a, start, held))
+        return "reboot";
+    const std::string& entry = a.entry;
     if (entry == "package")
         return "builtin";
     if (entry != "crash" && entry != "memory")
@@ -752,7 +761,7 @@ void Rescue::open(int64_t now)
     else if (hand_ || !pend_line_.empty())
         firmware(now);
     else
-        show(RescuePage::Top, row_index(RescuePage::Top, rescue_focus(args_.entry)));
+        show(RescuePage::Top, row_index(RescuePage::Top, rescue_focus(args_, view_.start, data_.held)));
 }
 
 void Rescue::refresh()
@@ -764,6 +773,7 @@ void Rescue::refresh()
     view_.data = data_.mounted && !data_.held;
     view_.kept_two = data_.kept_two;
     view_.start = data_.start;
+    view_.reboot = rescue_asks_reboot(args_, view_.start, data_.held);
     view_.player = !args_.player.empty() && view_.data && exists(env_.data + "/player");
     view_.upt.clear();
     for (const char* n : board::kRecoveryNames)

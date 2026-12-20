@@ -15,6 +15,7 @@ enum class RescueShow : uint8_t {
     Never,
     Start,
     NoStart,
+    Reboot,
     Card,
     Data,
     DataCard,
@@ -61,7 +62,7 @@ struct RescueRow {
 enum class RescueK : uint8_t { None, Flash, Restore, Stock };
 
 struct RescueView {
-    bool start = true;
+    bool start = true, reboot = false;
     bool card = false, card_rw = false;
     bool data = false, kept_two = false, usb_on = false, player = false, image = false;
     int backups = 0;

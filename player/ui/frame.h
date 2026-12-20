@@ -154,6 +154,13 @@ struct Frame {
         o.id = id;
         return &o;
     }
+    Op* add_rows(uint16_t id, int y)
+    {
+        Op* o = add(OpKind::Quad, id);
+        if (o)
+            o->xf = Xform::rows(y);
+        return o;
+    }
     const Hom* homography(const double* m)
     {
         if (nh >= kHoms) {

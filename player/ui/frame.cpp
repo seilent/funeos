@@ -1040,7 +1040,7 @@ size_t plane_need() { return (size_t)kPortraitW * kPortraitH * sizeof(Pix); }
 PageCase held_case(const Frame& f, int i, int end, const Tgt& t, const FrameSources& src, const FrameScratch& sc)
 {
     const Op& g = f.ops[i];
-    if (g.kind != OpKind::Group || !frame_group_keyed(g) || end >= f.n || !g.xf.plain() || g.xf.x || g.xf.y ||
+    if (g.kind != OpKind::Group || !frame_group_keyed(g) || end >= f.n || !g.xf.plain() || !g.xf.still() ||
         g.xf.swivel || g.a < 256 || g.rgb != f.ground || t.m || t.s.w != kPortraitW || t.s.h != kPortraitH ||
         !same_rect(frame_group_area(f, i, end), kScreen))
         return PageCase::No;
@@ -1081,7 +1081,7 @@ bool scrim_fits(const Frame& f, const Op& q, const LayerRef& l, const Op& n, con
 {
     Rect have{0, 0, l.s.w, l.s.h};
     if (t.m || toned(q) || n.kind != OpKind::Fill || n.layer || n.over_of || !opaque_fmt(l.fmt) || !q.xf.plain() ||
-        q.xf.swivel || q.xf.x || q.xf.y || q.a < 256 || q.sample != Sample::Nearest || l.ox || l.oy ||
+        q.xf.swivel || !q.xf.still() || q.a < 256 || q.sample != Sample::Nearest || l.ox || l.oy ||
         l.s.w != t.s.w || l.s.h != t.s.h || l.secret ||
         (l.fmt == LayerFmt::Opaque && l.keyed && LiveF::pack(l.key) != LiveF::pack(f.ground)) ||
         !same_rect(q.src.intersect(have), have) || !same_rect(oc, nc))
@@ -1709,8 +1709,7 @@ void strip_rows(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
 bool solid_cover(const Op& o, const LayerRef& l, Rect clip)
 {
     Rect have{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h};
-    return l.fmt == LayerFmt::Solid && !toned(o) && !l.ox && !l.oy && o.xf.plain() && !o.xf.swivel && !o.xf.x &&
-           !o.xf.y &&
+    return l.fmt == LayerFmt::Solid && !toned(o) && !l.ox && !l.oy && o.xf.plain() && !o.xf.swivel && o.xf.still() &&
            o.sample == Sample::Nearest && covers(o.src.intersect(have), clip) &&
            covers(o.clip.intersect(kScreen), clip);
 }
@@ -1824,7 +1823,7 @@ bool keyed_shape(const Op& o, const LayerRef& l, Rect clip)
 {
     Rect have{l.ox, l.oy, l.ox + l.s.w, l.oy + l.s.h};
     return o.blend == Blend::Over && o.a > 0 && !toned(o) && l.fmt == LayerFmt::Opaque && !l.ox && !l.oy &&
-           o.xf.plain() && !o.xf.swivel && !o.xf.x && !o.xf.y && o.sample == Sample::Nearest &&
+           o.xf.plain() && !o.xf.swivel && o.xf.still() && o.sample == Sample::Nearest &&
            covers(o.src.intersect(have), clip) && covers(o.clip.intersect(kScreen), clip);
 }
 
@@ -2105,8 +2104,8 @@ void plan_frame(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
     }
     PaintedExt e0;
     if (pl.m0 < 0 && o0.kind == OpKind::Quad && !src.layer(o0.layer, l0) && src.extent(o0.layer, e0) && e0.opaque &&
-        o0.a >= 256 && !toned(o0) && o0.sample == Sample::Nearest && o0.xf.plain() && !o0.xf.swivel && !o0.xf.x &&
-        !o0.xf.y && covers(o0.src.intersect(e0.r).intersect(o0.clip), clip)) {
+        o0.a >= 256 && !toned(o0) && o0.sample == Sample::Nearest && o0.xf.plain() && !o0.xf.swivel && o0.xf.still() &&
+        covers(o0.src.intersect(e0.r).intersect(o0.clip), clip)) {
         LayerRef l{surface_of(nullptr, t.s.w, t.s.h), nullptr, 0, LayerFmt::Opaque, 0, 0};
         l.keyed = false;
         Rect r, d;
@@ -2517,7 +2516,7 @@ Painted painted_quad(const Frame& f, bool first, const Op& q, const PaintedExt& 
         bool kept = composed && sc.copies && (e.fade_copy ? sc.fade_room && sc.fade_fits(q.layer, e.r) : e.copy);
         Rect a = s;
         if (px_translate(q.xf) && !kept) {
-            int ox = fx_round(q.xf.x), oy = fx_round(q.xf.y);
+            int ox = fx_round(q.xf.x), oy = fx_round(q.xf.y) + q.xf.rows_y();
             Rect v =
                 Rect{s.x0 + ox, s.y0 + oy, s.x1 + ox, s.y1 + oy}.intersect(oc).intersect(t.clip).intersect(t.s.rect());
             if (v.empty())
@@ -2575,18 +2574,21 @@ Painted painted_quad(const Frame& f, bool first, const Op& q, const PaintedExt& 
         if (cs && !hit)
             cs->secret = cs->secret || e.secret;
         Rect pr = take ? e.r : a;
+        int ry = q.xf.rows_y();
         LayerRef lr{surface_of(px.data(), pr.x1 - pr.x0, pr.y1 - pr.y0), opaque ? nullptr : m.data(), 0,
-                    opaque ? LayerFmt::Opaque : LayerFmt::Masked, pr.x0, pr.y0};
+                    opaque ? LayerFmt::Opaque : LayerFmt::Masked, pr.x0, pr.y0 + ry};
         lr.keyed = false;
         lr.five = e.five;
         lr.painted = true;
         Op p = q;
-        p.src = a;
+        p.src = Rect{a.x0, a.y0 + ry, a.x1, a.y1 + ry};
+        if (ry)
+            p.xf = Xform::at(q.xf.x, q.xf.y);
         if (!opaque || !run_quad(f, first, p, lr, t, oc, sc))
             quad_px(p, lr, t, oc, tone_of(p, sc));
         return r;
     }
-    int ox = fx_round(q.xf.x), oy = fx_round(q.xf.y);
+    int ox = fx_round(q.xf.x), oy = fx_round(q.xf.y) + q.xf.rows_y();
     Canvas c(t.s, t.m);
     c.set_clip(Rect{s.x0 + ox, s.y0 + oy, s.x1 + ox, s.y1 + oy}.intersect(oc).intersect(t.clip));
     if (c.clip().empty())
@@ -4796,6 +4798,7 @@ void hash_op(Fnv& h, const Op& o, bool member, int depth)
     h.rect(o.bounds);
     h.put(o.xf.x);
     h.put(o.xf.y);
+    h.put(o.xf.rows_y());
     h.put(o.xf.scale);
     h.put(o.xf.angle);
     h.put(o.xf.hinge);

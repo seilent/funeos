@@ -53,8 +53,8 @@ void Xform::inverse(double* m, bool kernel) const
         c = cos_deg(angle) / 65536.0;
         s = sin_deg(angle) / 65536.0;
     }
-    double h = hinge, cam_x = camera(), dd = d ? d : 1, sc = scale / 65536.0, px = x / 65536.0, py = y / 65536.0,
-           es = eye * s / dd, cz = -z;
+    double h = hinge, cam_x = camera(), dd = d ? d : 1, sc = scale / 65536.0, px = x / 65536.0,
+           py = y / 65536.0 + rows_y_, es = eye * s / dd, cz = -z;
     double sm[9] = {1 / sc, 0, -px / sc, 0, 1 / sc, -py / sc, 0, 0, 1};
     double ay[9] = {1 - h * s / dd - cz * (1 - c) / dd, 0,
                     h * c - h + h * cam_x * s / dd + cam_x * cz * (1 - c) / dd + cz * s, -es,
@@ -67,7 +67,7 @@ void Xform::inverse(double* m, bool kernel) const
 void Xform::forward(double* m, bool kernel) const
 {
     if (hom) {
-        double t[9] = {1, 0, x / 65536.0, 0, 1, y / 65536.0, 0, 0, 1}, g[9];
+        double t[9] = {1, 0, x / 65536.0, 0, 1, y / 65536.0 + rows_y_, 0, 0, 1}, g[9];
         std::copy(hom->h, hom->h + 9, g);
         mat3_mul(t, g, m);
         return;
@@ -85,7 +85,8 @@ Rect xform_bounds(const Xform& f, Rect r)
     if (f.plain()) {
         auto lo = [](int v, fx t) { return (int)std::floor(v + t / 65536.0); };
         auto hi = [](int v, fx t) { return (int)std::ceil(v + t / 65536.0); };
-        return {lo(r.x0, f.x), lo(r.y0, f.y), hi(r.x1, f.x), hi(r.y1, f.y)};
+        int ry = f.rows_y();
+        return {lo(r.x0, f.x), lo(r.y0, f.y) + ry, hi(r.x1, f.x), hi(r.y1, f.y) + ry};
     }
     double m[9];
     f.forward(m);

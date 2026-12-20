@@ -152,8 +152,9 @@ public:
         std::string a = read_line();
         c.internal = a.empty() || a == "y" || a == "Y" || a == "yes";
         if (c.dx160) {
-            printf("Partition backup: 1 small: the player's firmware partitions (about 0.18 GB, default), "
-                   "2 everything: every partition, the internal storage as one image too");
+            printf("Partition backup: 1 small: partition table, Android's boot and recovery, and the small partitions "
+                   "(about %.2f GB, default), 2 everything: the same and the internal storage as one image",
+                   (double)c.dx160_small / 1e9);
             if (c.dx160_all)
                 printf(" (about %.1f GB)", (double)c.dx160_all / 1e9);
             printf(": ");

@@ -928,11 +928,10 @@ bool Flow::dx_asks(Adb* a, Step& w)
         c.folder = folder_;
         uint64_t emmc = 0;
         c.dx160 = true;
-        if (fb_number(j_.kept("emmc"), emmc) && emmc) {
-            c.dx160_all = part_len(kUserdata, emmc);
-            for (const char* p : kStockParts)
-                c.dx160_all += part_len(p, 0);
-        }
+        for (const char* p : kStockParts)
+            c.dx160_small += part_len(p, 0);
+        if (fb_number(j_.kept("emmc"), emmc) && emmc)
+            c.dx160_all = part_len(kUserdata, emmc) + c.dx160_small;
         std::vector<std::string> notes;
         if (!android)
             notes.push_back(kDX160NoFiles);

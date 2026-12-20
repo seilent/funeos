@@ -947,10 +947,12 @@ bool pick_folder(HWND owner, std::string& out)
 void fill_choices(HWND h)
 {
     bool dx = g->choice.dx160, m5 = g->choice.m500;
-    char all[48] = "Everything";
+    char all[48] = "Everything", small[48] = "Small (about 0.23 GB)";
     if (g->choice.dx160_all)
         snprintf(all, sizeof all, "Everything (about %.1f GB)", (double)g->choice.dx160_all / 1e9);
-    set_text(h, IDC_PARTS_SMALL, dx ? "Small (about 0.18 GB)" : "Small (about 0.23 GB)");
+    if (dx)
+        snprintf(small, sizeof small, "Small (about %.2f GB)", (double)g->choice.dx160_small / 1e9);
+    set_text(h, IDC_PARTS_SMALL, small);
     set_text(h, IDC_PARTS_ALL, dx ? all : "Everything (about 4.6 GB)");
     for (int id : {IDC_PARTS, IDC_PARTS_SMALL, IDC_PARTS_ALL})
         ShowWindow(GetDlgItem(h, id), m5 ? SW_HIDE : SW_SHOW);
@@ -1589,6 +1591,7 @@ bool shot_state(const std::string& name)
     Choices dx, dx_all;
     dx.dx160 = dx_all.dx160 = true;
     dx.folder = dx_all.folder = kShotDx160;
+    dx.dx160_small = dx_all.dx160_small = 243269632ull;
     dx_all.dx160_all = 25962217472ull;
     const std::string releases = "C:\\Users\\username\\AppData\\Local\\funeos-install\\releases\\"
                                  "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";

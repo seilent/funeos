@@ -64,7 +64,7 @@ struct Choices {
     bool internal = true, dx160 = false, m500 = false;
     PartSet parts = PartSet::Small;
     std::string folder;
-    uint64_t dx160_all = 0;
+    uint64_t dx160_all = 0, dx160_small = 0;
 };
 
 class Ui {

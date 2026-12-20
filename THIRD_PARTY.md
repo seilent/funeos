@@ -108,21 +108,21 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | all | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | all | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
-## Sony NW-A105, iBasso DX160, HiBy M500, Sony NW-A30, NW-A40 and NW-A50 Series Tools
+## Sony NW-A105, iBasso DX160, HiBy M500, HiBy R4, Sony NW-A30, NW-A40 and NW-A50 Series Tools
 
 | Binary | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|---|
-| `busybox` (NW-A105, DX160, HiBy M500) | BusyBox, custom config, patched | 1.31.1 | GPL-2.0-only | https://busybox.net/ | `busybox-1.31.1.tar.bz2` (built by `build/pkg/busybox.sh a64` with `build/pkg/busybox-mkfs-vfat.patch`, `build/pkg/busybox-udhcpd-relay.patch` and `build/pkg/pkg.sh`; `busybox.sh` also changes the `stime` calls of `coreutils/date.c` and `util-linux/rdate.c` to `clock_settime`) |
+| `busybox` (NW-A105, DX160, HiBy M500, HiBy R4) | BusyBox, custom config, patched | 1.31.1 | GPL-2.0-only | https://busybox.net/ | `busybox-1.31.1.tar.bz2` (built by `build/pkg/busybox.sh a64` with `build/pkg/busybox-mkfs-vfat.patch`, `build/pkg/busybox-udhcpd-relay.patch` and `build/pkg/pkg.sh`; `busybox.sh` also changes the `stime` calls of `coreutils/date.c` and `util-linux/rdate.c` to `clock_settime`) |
 | `busybox` (NW-A30, NW-A40 and NW-A50 series) | BusyBox, custom config, patched | 1.31.1 | GPL-2.0-only | https://busybox.net/ | `busybox-1.31.1.tar.bz2` (built by `build/pkg/busybox.sh a32` with `build/pkg/busybox-mkfs-vfat.patch`, `build/pkg/busybox-udhcpd-relay.patch` and `build/pkg/pkg.sh`; `busybox.sh` also changes the `stime` calls of `coreutils/date.c` and `util-linux/rdate.c` to `clock_settime`) |
-| `adbd` (NW-A105, DX160, HiBy M500) | android-tools adbd, patched | 4.2.2+git20130218 | Apache-2.0; the Ubuntu `3ubuntu41` patches GPL-2.0-or-later | https://launchpad.net/ubuntu/+source/android-tools | `android-tools_4.2.2+git20130218.orig.tar.xz`, `android-tools_4.2.2+git20130218-3ubuntu41.debian.tar.gz` (the Buildroot patches are fetched by `build/pkg/adbd/build.sh` from Buildroot 2026.08 `package/android-tools/`; the script and `build/pkg/adbd/patches/` are in this repo) |
+| `adbd` (NW-A105, DX160, HiBy M500, HiBy R4) | android-tools adbd, patched | 4.2.2+git20130218 | Apache-2.0; the Ubuntu `3ubuntu41` patches GPL-2.0-or-later | https://launchpad.net/ubuntu/+source/android-tools | `android-tools_4.2.2+git20130218.orig.tar.xz`, `android-tools_4.2.2+git20130218-3ubuntu41.debian.tar.gz` (the Buildroot patches are fetched by `build/pkg/adbd/build.sh` from Buildroot 2026.08 `package/android-tools/`; the script and `build/pkg/adbd/patches/` are in this repo) |
 | `adbd` (NW-A30, NW-A40 and NW-A50 series) | android-tools adbd, patched | 4.2.2+git20130218 | Apache-2.0; the Ubuntu `3ubuntu41` patches GPL-2.0-or-later | https://launchpad.net/ubuntu/+source/android-tools | `android-tools_4.2.2+git20130218.orig.tar.xz`, `android-tools_4.2.2+git20130218-3ubuntu41.debian.tar.gz` (built by `build/pkg/adbd/build.sh a32`, with the same Buildroot patches and `build/pkg/adbd/patches/`) |
 | `adbd` | libmincrypt | `android-4.2.2_r1` | BSD-3-Clause | https://android.googlesource.com/platform/system/core/+/refs/tags/android-4.2.2_r1/libmincrypt | `rsa.c`, `rsa_e_3.c`, `rsa_e_f4.c`, `sha.c`, `NOTICE` |
 | `e2fsck` (HiBy M500) | e2fsprogs | 1.47.1 | GPL-2.0-only; `lib/ext2fs`, `lib/e2p` LGPL-2.0-only; `lib/uuid` BSD-3-Clause; `lib/et`, `lib/ss` MIT | https://e2fsprogs.sourceforge.net/ | `e2fsprogs-1.47.1.tar.xz` (built by `build/pkg/e2fsprogs.sh a64`) |
-| `e2fsck`, `mke2fs` (NW-A105, DX160) | e2fsprogs | 1.47.1 | GPL-2.0-only; `lib/ext2fs`, `lib/e2p` LGPL-2.0-only; `lib/uuid` BSD-3-Clause; `lib/et`, `lib/ss` MIT | https://e2fsprogs.sourceforge.net/ | `e2fsprogs-1.47.1.tar.xz` (built by `build/pkg/e2fsprogs.sh a64`) |
+| `e2fsck`, `mke2fs` (NW-A105, DX160, HiBy R4) | e2fsprogs | 1.47.1 | GPL-2.0-only; `lib/ext2fs`, `lib/e2p` LGPL-2.0-only; `lib/uuid` BSD-3-Clause; `lib/et`, `lib/ss` MIT | https://e2fsprogs.sourceforge.net/ | `e2fsprogs-1.47.1.tar.xz` (built by `build/pkg/e2fsprogs.sh a64`) |
 | `e2fsck`, `mke2fs`, `tune2fs` (NW-A30, NW-A40 and NW-A50 series) | e2fsprogs | 1.47.1 | GPL-2.0-only; `lib/ext2fs`, `lib/e2p` LGPL-2.0-only; `lib/uuid` BSD-3-Clause; `lib/et`, `lib/ss` MIT | https://e2fsprogs.sourceforge.net/ | `e2fsprogs-1.47.1.tar.xz` (built by `build/pkg/e2fsprogs.sh a32`) |
 | `mkfs.exfat`, `fsck.exfat` (NW-A105, DX160, HiBy M500) | exfatprogs, patched | 1.3.2 | GPL-2.0-or-later; the up-case table in `include/upcase_table.h` CC BY 4.0 | https://github.com/exfatprogs/exfatprogs | `exfatprogs-1.3.2.tar.xz` (built by `build/pkg/exfatprogs.sh` with `FUNEOS_PKG_ARCH=a64`, `build/pkg/exfatprogs-fat-zero.patch` and `build/pkg/exfatprogs-fsck-fix.patch`) |
 | `mkfs.exfat`, `fsck.exfat` (NW-A30, NW-A40 and NW-A50 series) | exfatprogs, patched | 1.3.2 | GPL-2.0-or-later; the up-case table in `include/upcase_table.h` CC BY 4.0 | https://github.com/exfatprogs/exfatprogs | `exfatprogs-1.3.2.tar.xz` (built by `build/pkg/exfatprogs.sh` with `FUNEOS_PKG_ARCH=a32`, `build/pkg/exfatprogs-fat-zero.patch` and `build/pkg/exfatprogs-fsck-fix.patch`) |
-| `wpa_supplicant` (NW-A105, DX160, HiBy M500) | wpa_supplicant, custom config | 2.12 | BSD-3-Clause | https://w1.fi/wpa_supplicant/ | `wpa_supplicant-2.12.tar.gz` (built by `build/pkg/wpa_supplicant.sh` with `FUNEOS_PKG_ARCH=a64`) |
+| `wpa_supplicant` (NW-A105, DX160, HiBy M500, HiBy R4) | wpa_supplicant, custom config | 2.12 | BSD-3-Clause | https://w1.fi/wpa_supplicant/ | `wpa_supplicant-2.12.tar.gz` (built by `build/pkg/wpa_supplicant.sh` with `FUNEOS_PKG_ARCH=a64`) |
 | `wpa_supplicant` (NW-A30, NW-A40 and NW-A50 series) | wpa_supplicant, custom config | 2.12 | BSD-3-Clause | https://w1.fi/wpa_supplicant/ | `wpa_supplicant-2.12.tar.gz` (built by `build/pkg/wpa_supplicant.sh` with `FUNEOS_PKG_ARCH=a32`) |
 | `wpa_supplicant` | libnl | 3.12.0 | LGPL-2.1-only | https://github.com/thom311/libnl | `libnl-3.12.0.tar.gz` (built by `build/pkg/libnl.sh`) |
 | `btattach`, `btmgmt` (NW-A105, DX160, HiBy M500) | BlueZ tools | 5.87 | GPL-2.0-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` |
@@ -266,8 +266,8 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `/usr/share/alsa/` (V1, R1, AP80) | alsa-lib 1.2.16.1 `src/conf/` | LGPL-2.1-or-later |
 | `/etc/inittab` (V1, R1) | Buildroot 2020.02.1 `package/busybox/inittab` (Copyright (C) 2001 Erik Andersen) | GPL-2.0-or-later |
 | `/etc/mdev.conf` (V1, R1) | Buildroot 2020.02.1 `package/busybox/mdev.conf` | GPL-2.0-or-later |
-| `/usr/libexec/funeos-wifi/udhcpc.script` (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, HiBy M500) | Buildroot 2020.02.1 `package/busybox/udhcpc.script` | GPL-2.0-or-later |
-| `/etc/mke2fs.conf` (NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, HiBy M500) | e2fsprogs 1.47.1 `misc/mke2fs.conf.in`, trimmed | GPL-2.0-only |
+| `/usr/libexec/funeos-wifi/udhcpc.script` (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, HiBy M500, HiBy R4) | Buildroot 2020.02.1 `package/busybox/udhcpc.script` | GPL-2.0-or-later |
+| `/etc/mke2fs.conf` (NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, HiBy M500, HiBy R4) | e2fsprogs 1.47.1 `misc/mke2fs.conf.in`, trimmed | GPL-2.0-only |
 
 ## CA Certificates (TempoTec V1, HiBy R1, Sony NW-A105, iBasso DX160 and Sony NW-A30, NW-A40 and NW-A50 Series)
 
@@ -282,14 +282,14 @@ UI carries its own copies of four Selawik faces in `/usr/libexec/funeos-web/font
 
 | Font | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
-| Selawik (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80, HiBy M500; the NW-A30, NW-A40 and NW-A50 series web UI also carries copies in `/usr/libexec/funeos-web/fonts`) | 1.01 | OFL-1.1 | https://github.com/microsoft/Selawik | `OFL.txt` installed next to the faces (in `/usr/share/funeos/fonts`, for the web UI copies too) |
-| Noto Sans Arabic (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80, HiBy M500) | 2.013 | OFL-1.1 | https://github.com/notofonts/arabic | `NotoSansArabic-OFL.txt` installed next to the faces |
-| Noto Sans Hebrew (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80, HiBy M500) | 3.001 | OFL-1.1 | https://github.com/notofonts/hebrew | `NotoSansHebrew-OFL.txt` installed next to the faces |
-| Noto Sans Thai Light and Regular (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80, HiBy M500) | 2.002 | OFL-1.1 | https://github.com/notofonts/thai | `NotoSansThai-OFL.txt` installed next to the faces |
-| Noto Serif JP Regular, subset to `player/gfx/fontserif.txt` (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80, HiBy M500) | 2.003 | OFL-1.1 | https://github.com/notofonts/noto-cjk | `NotoSerifJP-OFL.txt` installed next to the face |
+| Selawik (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80, HiBy M500, HiBy R4; the NW-A30, NW-A40 and NW-A50 series web UI also carries copies in `/usr/libexec/funeos-web/fonts`) | 1.01 | OFL-1.1 | https://github.com/microsoft/Selawik | `OFL.txt` installed next to the faces (in `/usr/share/funeos/fonts`, for the web UI copies too) |
+| Noto Sans Arabic (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80, HiBy M500, HiBy R4) | 2.013 | OFL-1.1 | https://github.com/notofonts/arabic | `NotoSansArabic-OFL.txt` installed next to the faces |
+| Noto Sans Hebrew (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80, HiBy M500, HiBy R4) | 3.001 | OFL-1.1 | https://github.com/notofonts/hebrew | `NotoSansHebrew-OFL.txt` installed next to the faces |
+| Noto Sans Thai Light and Regular (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80, HiBy M500, HiBy R4) | 2.002 | OFL-1.1 | https://github.com/notofonts/thai | `NotoSansThai-OFL.txt` installed next to the faces |
+| Noto Serif JP Regular, subset to `player/gfx/fontserif.txt` (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80, HiBy M500, HiBy R4) | 2.003 | OFL-1.1 | https://github.com/notofonts/noto-cjk | `NotoSerifJP-OFL.txt` installed next to the face |
 | Gabarito Regular, Medium, SemiBold, Bold and ExtraBold (NW-A105, HiBy M500) | 1.000, gabarito `1f3fb39d` | OFL-1.1 | https://github.com/naipefoundry/gabarito | `Gabarito-OFL.txt` installed next to the faces |
 | Noto Sans S Chinese DemiLight (`/usr/resource/fonts/default.otf`; the stock file on the V1, R1 and AP80) | 1.000, noto-cjk `a384263c` | Apache-2.0 | https://github.com/googlefonts/noto-cjk | `noto-cjk-a384263c-LICENSE` |
-| NanumGothic Bold (`/usr/resource/fonts/Korean.ttf`; Debian fonts-nanum 20140930-1 on the NW-A105, DX160, HiBy M500 and the NW-A30, NW-A40 and NW-A50 series, the stock file on the AP80, a modified subset of the stock file named funeOS Hangul on the V1 and R1) | 3.020 | OFL-1.1 | https://sources.debian.org/src/fonts-nanum/20140930-1/ | `fonts-nanum-20140930-1-copyright` |
+| NanumGothic Bold (`/usr/resource/fonts/Korean.ttf`; Debian fonts-nanum 20140930-1 on the NW-A105, DX160, HiBy M500, HiBy R4 and the NW-A30, NW-A40 and NW-A50 series, the stock file on the AP80, a modified subset of the stock file named funeOS Hangul on the V1 and R1) | 3.020 | OFL-1.1 | https://sources.debian.org/src/fonts-nanum/20140930-1/ | `fonts-nanum-20140930-1-copyright` |
 | CS ChatThaiUI (`/usr/resource/fonts/Thai.ttf`; the stock file on the V1 and R1, not loaded) | v1 | CC-BY-4.0 | http://boonuni.org | not attached (the stock file, unchanged) |
 
 - Copyright 2015, Microsoft Corporation (www.microsoft.com), with Reserved Font Name Selawik.

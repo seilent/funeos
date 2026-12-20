@@ -29,12 +29,31 @@ namespace {
 
 constexpr size_t kPathHead = 24, kPathTail = 16, kRecHead = 42;
 constexpr size_t kTrackV7 = 80, kAlbumV10 = 56;
+constexpr uint32_t kIdsVersion = 1;
+constexpr size_t kIdsCap = 4u << 20;
+
+struct IdsHead {
+    char magic[8];
+    uint32_t version, albums, rows, lib_crc;
+    uint64_t paths_stamp;
+    uint32_t crc, pad;
+};
+
+struct IdsRow {
+    uint32_t album;
+    uint8_t state, pad[3];
+    uint64_t art_key, first_key, art_cid, first_cid;
+};
+
+static_assert(sizeof(IdsHead) == 40 && sizeof(IdsRow) == 40, "albumids.bin layout");
+
+bool kept_cid(Cid c) { return c == Cid::Computed || c == Cid::Failed; }
 
 const char* head_error(const LibHeader& h, uint64_t size)
 {
     if (memcmp(h.magic, kLibMagic, 8) != 0)
         return "magic";
-    if ((h.version < 7 || h.version > kLibVersion) || h.header_bytes != sizeof(LibHeader))
+    if ((h.version < 7 || h.version > kLibReadVersion) || h.header_bytes != sizeof(LibHeader))
         return "version";
     if (size > kLibCap || h.body_bytes != size - sizeof h)
         return "crc";
@@ -139,7 +158,15 @@ Snapshot::~Snapshot()
 
 std::shared_ptr<const Snapshot> Snapshot::from(std::vector<uint8_t> bytes, int paths_fd, std::string* err)
 {
-    auto fail = [&](const char* why) -> std::shared_ptr<const Snapshot> {
+    std::shared_ptr<Snapshot> s = make(std::move(bytes), paths_fd, err);
+    if (s && !s->wide_albums_.empty())
+        s->states(s->wide_albums_.data(), nullptr);
+    return s;
+}
+
+std::shared_ptr<Snapshot> Snapshot::make(std::vector<uint8_t> bytes, int paths_fd, std::string* err)
+{
+    auto fail = [&](const char* why) -> std::shared_ptr<Snapshot> {
         if (err)
             *err = why;
         if (paths_fd >= 0)
@@ -218,8 +245,6 @@ std::shared_ptr<const Snapshot> Snapshot::from(std::vector<uint8_t> bytes, int p
     for (uint32_t i = 0; i < h.n_links; i++)
         if (s->track_artists_[i] >= h.n_artists)
             return fail("link");
-    if (astride != sizeof(LibAlbum))
-        s->states(s->wide_albums_.data(), nullptr);
     s->music();
     return s;
 }
@@ -307,7 +332,7 @@ std::vector<Segment> Snapshot::segments() const
     add(q.pool.data(), q.pool.size());
     pad();
     add(q.tracks.data(), q.tracks.size() * sizeof(LibTrack));
-    add(q.albums.data(), q.albums.size() * sizeof(LibAlbum));
+    add(packed_albums_.data(), packed_albums_.size());
     add(q.artists.data(), q.artists.size() * sizeof(LibArtist));
     pad();
     add(q.album_tracks.data(), q.album_tracks.size() * 4);
@@ -358,7 +383,7 @@ std::shared_ptr<const Snapshot> Snapshot::build(LibParts parts, uint64_t stamp, 
     h.off_tracks = at;
     at += h.n_tracks * (uint32_t)sizeof(LibTrack);
     h.off_albums = at;
-    at += h.n_albums * (uint32_t)sizeof(LibAlbum);
+    at += h.n_albums * (uint32_t)kAlbumV10;
     h.off_artists = at;
     at += h.n_artists * (uint32_t)sizeof(LibArtist);
     pad();
@@ -378,6 +403,9 @@ std::shared_ptr<const Snapshot> Snapshot::build(LibParts parts, uint64_t stamp, 
     h.body_bytes = at - (uint32_t)sizeof h;
     s->point();
     s->states(s->parts_->albums.data(), carry);
+    s->packed_albums_.resize((size_t)h.n_albums * kAlbumV10);
+    for (uint32_t i = 0; i < h.n_albums; i++)
+        memcpy(s->packed_albums_.data() + (size_t)i * kAlbumV10, &q.albums[i], kAlbumV10);
     uint32_t crc = 0;
     std::vector<Segment> segs = s->segments();
     for (size_t i = 1; i < segs.size(); i++)
@@ -505,7 +533,106 @@ std::shared_ptr<const Snapshot> Snapshot::load(const std::string& dir, std::stri
             *err = "paths bad";
         return nullptr;
     }
-    return from(std::move(bytes), fd, err);
+    std::shared_ptr<Snapshot> s = make(std::move(bytes), fd, err);
+    if (s && !s->wide_albums_.empty())
+        s->read_ids(dir);
+    return s;
+}
+
+void Snapshot::read_ids(const std::string& dir)
+{
+    std::string path = dir + "/" + kAlbumIdsFile;
+    std::vector<uint8_t> b;
+    std::vector<IdsRow> rows;
+    IdsHead h{};
+    if (read_file(path, b, kIdsCap)) {
+        if (b.size() >= sizeof h)
+            memcpy(&h, b.data(), sizeof h);
+        size_t n = b.size() >= sizeof h ? (b.size() - sizeof h) / sizeof(IdsRow) : 0;
+        if (b.size() < sizeof h || memcmp(h.magic, kAlbumIdsMagic, 8) != 0 || h.version != kIdsVersion ||
+            h.rows != n || b.size() != sizeof h + n * sizeof(IdsRow) ||
+            crc32(b.data() + sizeof h, n * sizeof(IdsRow)) != h.crc) {
+            fprintf(stderr, "funeos: %s not read, its art ids computed again\n", path.c_str());
+        } else {
+            rows.resize(n);
+            memcpy(rows.data(), b.data() + sizeof h, n * sizeof(IdsRow));
+        }
+    }
+    bool same = !rows.empty() && h.lib_crc == head_.crc && h.albums == albums() && rows.size() == albums() &&
+                h.paths_stamp == head_.paths_stamp;
+    for (uint32_t a = 0; same && a < albums(); a++)
+        same = rows[a].album == a;
+    if (same) {
+        for (const IdsRow& r : rows) {
+            LibAlbum& al = wide_albums_[r.album];
+            al.cid_state = r.state;
+            al.art_cid = r.art_cid;
+            al.first_cid = r.first_cid;
+        }
+        return;
+    }
+    states(wide_albums_.data(), nullptr);
+    std::unordered_map<uint64_t, std::pair<Cid, uint64_t>> was;
+    for (const IdsRow& r : rows) {
+        LibAlbum o{};
+        o.cid_state = r.state;
+        if (kept_cid(cid_art(o)) && r.art_key)
+            was.emplace(r.art_key, std::make_pair(cid_art(o), r.art_cid));
+        if (kept_cid(cid_first(o)) && r.first_key)
+            was.emplace(r.first_key, std::make_pair(cid_first(o), r.first_cid));
+    }
+    for (uint32_t a = 0; a < albums() && !was.empty(); a++) {
+        LibAlbum& al = wide_albums_[a];
+        Cid art = cid_art(al), first = cid_first(al);
+        if (art != Cid::Pending && first != Cid::Pending)
+            continue;
+        AlbumKeys k = album_keys(*this, a);
+        auto take = [&](const std::string& key, Cid& c, uint64_t& id) {
+            auto it = c == Cid::Pending && !key.empty() ? was.find(hash64(key)) : was.end();
+            if (it == was.end())
+                return;
+            c = it->second.first;
+            id = c == Cid::Computed ? it->second.second : 0;
+        };
+        take(k.art, art, al.art_cid);
+        take(k.first, first, al.first_cid);
+        al.cid_state = cid_states(art, first);
+    }
+}
+
+bool Snapshot::write_ids(const std::string& dir, mode_t mode) const
+{
+    std::vector<IdsRow> rows(albums());
+    for (uint32_t a = 0; a < albums(); a++) {
+        const LibAlbum& al = album(a);
+        Cid art = cid_art(al), first = cid_first(al);
+        IdsRow& r = rows[a];
+        r.album = a;
+        r.state = al.cid_state;
+        r.art_cid = al.art_cid;
+        r.first_cid = al.first_cid;
+        if (!kept_cid(art) && !kept_cid(first))
+            continue;
+        AlbumKeys k = album_keys(*this, a);
+        r.art_key = kept_cid(art) && !k.art.empty() ? hash64(k.art) : 0;
+        r.first_key = kept_cid(first) && !k.first.empty() ? hash64(k.first) : 0;
+    }
+    IdsHead h{};
+    memcpy(h.magic, kAlbumIdsMagic, 8);
+    h.version = kIdsVersion;
+    h.albums = albums();
+    h.rows = (uint32_t)rows.size();
+    h.lib_crc = head_.crc;
+    h.paths_stamp = head_.paths_stamp;
+    h.crc = crc32(rows.data(), rows.size() * sizeof(IdsRow));
+    std::vector<Segment> segs = {{&h, sizeof h}};
+    if (!rows.empty())
+        segs.push_back({rows.data(), rows.size() * sizeof(IdsRow)});
+    std::string path = dir + "/" + kAlbumIdsFile;
+    if (write_atomic(path, segs, "", mode))
+        return true;
+    fprintf(stderr, "funeos: %s: write failed: %s\n", path.c_str(), strerror(errno));
+    return false;
 }
 
 bool Snapshot::probe(const std::string& dir, std::string* err)

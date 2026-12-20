@@ -1059,7 +1059,7 @@ bool Scan::file(const std::string& rel, const char* name, int64_t mtime, int64_t
     auto want = splits_.find(rel);
     bool fresh = o_.reparse || want != splits_.end();
     uint32_t old_version = old_ ? old_->head().version : 0;
-    bool kept = old_version == 9 || old_version == 10 || old_version == kLibVersion;
+    bool kept = old_version == 9 || old_version == kLibVersion || old_version == kLibReadVersion;
     const OldRec* old = kept && !fresh ? oldt_.find(key, key2, -1) : nullptr;
     if (old && old->stamp == ((uint32_t)mtime ^ cue_stamp(p.cue_mtime, p.cue_size)) && old->size == (uint32_t)size &&
         !fills_artist(old->track) && !flac_reread(old->track, fmt, name))
@@ -2582,6 +2582,8 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     } else if (!synced) {
         fprintf(stderr, "funeos: scan: %s not synced after the library commit: %s\n", o_.data_dir.c_str(), strerror(e));
     }
+    if (landed == 2)
+        snap->write_ids(o_.data_dir, board::kDataMode);
     staged(stages_.splits, [&] { write_splits(persist); });
     close_window(snap->head().paths_stamp, persist);
     staged(stages_.remap, [&] {

@@ -1048,11 +1048,14 @@ void Library::art_ids(std::shared_ptr<const Snapshot>& cur, uint32_t gen)
         fprintf(stderr, "funeos: scan art ids: %u ids not published\n", p.ids);
     if (ids) {
         std::string lib_path = o_.data_dir + "/" + kLibFile;
-        std::string room = lib_room(o_.data_dir, (uint64_t)ids->head().body_bytes + sizeof(LibHeader));
+        bool lib = s->head().version != kLibVersion;
+        std::string room = lib_room(o_.data_dir, lib ? (uint64_t)ids->head().body_bytes + sizeof(LibHeader) : 0);
         if (!room.empty())
             fprintf(stderr, "funeos: scan art ids: %s\n", room.c_str());
-        else if (!write_atomic(lib_path, ids->segments(), "", board::kDataMode))
+        else if (lib && !write_atomic(lib_path, ids->segments(), "", board::kDataMode))
             fprintf(stderr, "funeos: %s: write failed: %s\n", lib_path.c_str(), strerror(errno));
+        else
+            ids->write_ids(o_.data_dir, board::kDataMode);
         if (publish_ids(ids, gen))
             cur = ids;
     }

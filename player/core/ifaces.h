@@ -4,8 +4,10 @@
 
 namespace fd {
 
-constexpr uint32_t kLibVersion = 11;
+constexpr uint32_t kLibVersion = 10;
+constexpr uint32_t kLibReadVersion = 11;
 constexpr char kLibMagic[8] = {'F', 'D', 'L', 'I', 'B', 'R', 'A', 'Y'};
+constexpr char kAlbumIdsMagic[8] = {'F', 'D', 'A', 'L', 'B', 'I', 'D', '1'};
 constexpr char kPathMagic[8] = {'F', 'D', 'P', 'A', 'T', 'H', 'S', '2'};
 constexpr char kPathEnd[8] = {'F', 'D', 'P', 'A', 'T', 'H', 'E', 'N'};
 constexpr char kTreeMagic[8] = {'F', 'D', 'T', 'R', 'E', 'E', 'S', '2'};
@@ -95,7 +97,9 @@ constexpr IfaceRow iface_row(const char* name, uint64_t v) { return {name, nullp
 
 constexpr IfaceRow kIfaces[] = {
     FD_IFACE(kLibVersion),
+    FD_IFACE(kLibReadVersion),
     FD_IFACE(kLibMagic),
+    FD_IFACE(kAlbumIdsMagic),
     FD_IFACE(kPathMagic),
     FD_IFACE(kPathEnd),
     FD_IFACE(kTreeMagic),

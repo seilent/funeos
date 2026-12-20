@@ -14628,12 +14628,16 @@ int run_scan(int argc, char** argv)
             if (p.ids && !ids)
                 fprintf(stderr, "funeos: scan art ids: %u ids not published\n", p.ids);
             if (ids) {
-                std::string room = lib_room(o.data_dir, (uint64_t)ids->head().body_bytes + sizeof(LibHeader));
+                bool lib = s->head().version != kLibVersion;
+                std::string room =
+                    lib_room(o.data_dir, lib ? (uint64_t)ids->head().body_bytes + sizeof(LibHeader) : 0);
                 if (!room.empty()) {
                     fprintf(stderr, "funeos: scan art ids: %s\n", room.c_str());
                     return 1;
                 }
-                if (!write_atomic(o.data_dir + "/" + kLibFile, ids->segments(), "", board::kDataMode))
+                if (lib && !write_atomic(o.data_dir + "/" + kLibFile, ids->segments(), "", board::kDataMode))
+                    return 1;
+                if (!ids->write_ids(o.data_dir, board::kDataMode))
                     return 1;
             }
             printf("SCAN pass %d: art ids %u albums, read %u, %llu bytes, carried %u, failed %u, pending %u, %u io "

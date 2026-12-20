@@ -9055,6 +9055,7 @@ void App::card_back()
     bd_want_ = 0;
     bd_crc_ = 0;
     bd_dirty_ = true;
+    bd_drop_ahead();
     art_ready(true);
     want_lyrics();
 }
@@ -28602,6 +28603,7 @@ void App::scheme_switch(Scheme s)
         bd_src_->set_shade(NowPlaying::backdrop_shade(), NowPlaying::backdrop_folded(), palette(dark_scheme()).bg);
     bd_shown_ = 0;
     bd_ask_ = true;
+    bd_drop_ahead();
     full_redraw("background");
     if (started_)
         backend_.scheme_hold();
@@ -28880,7 +28882,7 @@ void App::tick_at(int64_t now)
     rt.pan = pan_moving_ || pan_drag_;
 #ifdef FD_GL
     if (!style_on()) {
-        np_.set_covers_ahead(ahead_on_ && phase_ == Phase::Np && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_);
+        np_.set_covers_ahead(np_gpu_ahead());
         np_.set_keep(np_ops_gate() && phase_ == Phase::Np);
         if (keep_view_at_ >= 0 &&
             (!np_ops_gate() || phase_ != Phase::Np || !np_view_owed() || now - keep_view_at_ >= kNpVarWaitMs)) {
@@ -30193,6 +30195,20 @@ bool screen_sized(uint64_t id, const Image* plain, const Image* folded, const Ba
     return false;
 }
 
+constexpr int64_t kBdStageSayMs = 1000;
+
+std::shared_ptr<BdImage> bd_image(BackdropDone& d)
+{
+    if (!d.ok || !d.plain)
+        return nullptr;
+    std::shared_ptr<BdImage> img = std::make_shared<BdImage>();
+    img->key = d.key ^ (uint64_t)d.crc << 32;
+    img->plain = std::move(d.plain);
+    if (!d.img.mem.empty())
+        img->x888 = std::make_shared<const Backdrop>(std::move(d.img));
+    return img;
+}
+
 }
 
 void App::backdrop_tick(int64_t now)
@@ -30218,7 +30234,9 @@ void App::backdrop_tick(int64_t now)
         bd_blocks_gen_ = g;
         svc_asked_.clear();
     }
-    bd_dirty_ = bd_src_->take_keys(bd_keys_) || bd_dirty_ || prefs().artist_photo != bd_on_;
+    bool keys = bd_src_->take_keys(bd_keys_);
+    bd_near_stale_ = bd_near_stale_ || keys;
+    bd_dirty_ = keys || bd_dirty_ || prefs().artist_photo != bd_on_;
     bd_on_ = prefs().artist_photo;
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
     uint32_t t = seen_track();
@@ -30253,15 +30271,7 @@ void App::backdrop_tick(int64_t now)
         } else if (svc) {
             artists = split_artists({sv.artist}, "");
         }
-        for (const std::string& a : artists) {
-            uint64_t k = artist_key(a);
-            auto it = std::lower_bound(bd_keys_.begin(), bd_keys_.end(), std::make_pair(k, 0u));
-            if (it != bd_keys_.end() && it->first == k) {
-                want = it->first;
-                crc = it->second;
-                break;
-            }
-        }
+        bd_key_of(artists, want, crc);
         std::string asked = sv.service + "\n" + sv.artist_art;
         bool ask = !want && svc && svc_art_ && !sv.artist_art.empty() && !artists.empty() && !svc_asked_.count(asked);
         if (ask && bd_src_->blocked(artist_key(artists[0])))
@@ -30272,6 +30282,8 @@ void App::backdrop_tick(int64_t now)
             bd_want_ = want;
             bd_crc_ = crc;
             bd_ask_ = true;
+            bd_stage_ = BdAhead{};
+            np_.stage(0, nullptr);
             if (board::kSaverGroundCut) {
                 copy_cancel();
                 a1_ = a1_ || waking;
@@ -30300,9 +30312,15 @@ void App::backdrop_tick(int64_t now)
     if (!wait)
         bd_room_ = RoomWait{};
     if (!held && !wait && (cover != bd_cover_ || (!cover && bd_ask_))) {
+        bool ahead_wait = !cover && bd_want_ && bd_ahead_side_ >= 0 && bd_ahead_ask_.key == bd_want_ &&
+                          bd_ahead_ask_.crc == bd_crc_;
+        if (!ahead_wait)
+            bd_ahead_side_ = -1;
         bd_cover_ = cover;
         bd_ask_ = false;
         if (cover) {
+            bd_stage_ = BdAhead{};
+            np_.stage(0, nullptr);
             if (bd_want_)
                 bd_src_->backdrop(0, 0, bd_shown_);
         } else if (!bd_want_) {
@@ -30312,7 +30330,19 @@ void App::backdrop_tick(int64_t now)
             cover_shown_ = 0;
             bd_src_->backdrop(0, 0);
         } else if (bd_want_ != bd_shown_ || bd_crc_ != bd_shown_crc_ || !np_.backdrop_image()) {
-            bd_src_->backdrop(bd_want_, bd_crc_);
+            int s = -1;
+            for (int i = 0; i < 2 && s < 0; i++)
+                if (bd_ahead_[i].img && bd_ahead_[i].key == bd_want_ && bd_ahead_[i].crc == bd_crc_)
+                    s = i;
+            if (s >= 0) {
+                std::shared_ptr<BdImage> img = std::move(bd_ahead_[s].img);
+                bd_ahead_[s] = BdAhead{};
+                np_.stage(1 + s, nullptr);
+                bd_hand(std::move(img), bd_want_, bd_crc_, true, now, s ? ", kept" : ", ahead");
+                bd_src_->backdrop(0, 0, bd_want_);
+            } else if (!ahead_wait) {
+                bd_src_->backdrop(bd_want_, bd_crc_);
+            }
         } else {
             bd_src_->backdrop(0, 0, bd_shown_);
         }
@@ -30321,43 +30351,223 @@ void App::backdrop_tick(int64_t now)
         bd_seen_at_ = now;
     BackdropDone d;
     bool kept = board::kSaverGroundCut && waking && wake_ground_ && saver_.laid_ground();
-    if (!held && !kept && bd_src_->take_backdrop(d) && !bd_cover_ && bd_want_ && d.key == bd_want_ &&
-        d.crc == bd_crc_) {
-        d.ok = d.ok && screen_sized(d.key, d.plain.get(), nullptr, d.img);
-        if (bd_change_at_ >= 0 && d.ok)
-            log_info("funeos: backdrop %016llx handed off %lld ms after the track change, %lld ms after its track "
-                     "showed\n",
-                     (unsigned long long)d.key, (long long)(now - bd_change_at_),
-                     (long long)(bd_seen_at_ >= 0 ? now - bd_seen_at_ : -1));
-        bd_change_at_ = -1;
-        bd_shown_ = d.ok ? d.key : 0;
-        bd_shown_crc_ = d.crc;
-        cover_shown_ = 0;
-        bool cut = saver_.shown() || (board::kSaverGroundCut && lock_shown_);
-        uint64_t id = d.key ^ (uint64_t)d.crc << 32;
-        int64_t at = !cut && waking ? wake_end() : -1;
-        if (board::kSaverGroundCut && np_.handed() && d.ok && np_.next_key() == id) {
-            at = np_.next_at();
-            np_.drop_next();
-        } else if (board::kSaverGroundCut && np_.handed() && !d.ok) {
-            np_.drop_handed();
-        } else if (board::kSaverGroundCut && np_.handed() && np_.handed_key() == id && !np_.handed_blur()) {
-            cut = true;
+    if (!held && !kept && bd_src_->take_backdrop(d)) {
+        int side = bd_ahead_side_ >= 0 && d.ahead && d.key == bd_ahead_ask_.key && d.crc == bd_ahead_ask_.crc
+                       ? bd_ahead_side_
+                       : -1;
+        if (side >= 0)
+            bd_ahead_side_ = -1;
+        if (!bd_cover_ && bd_want_ && d.key == bd_want_ && d.crc == bd_crc_) {
+            d.ok = d.ok && screen_sized(d.key, d.plain.get(), nullptr, d.img);
+            bool ahead = d.ahead && d.ok;
+            bd_hand(bd_image(d), d.key, d.crc, d.ok, now, ahead ? ", ahead" : "");
+            if (ahead)
+                bd_src_->backdrop(0, 0, d.key);
+        } else if (side >= 0) {
+            d.ok = d.ok && screen_sized(d.key, d.plain.get(), nullptr, d.img);
+            BdAhead& a = bd_ahead_[side];
+            a.key = d.key;
+            a.crc = d.crc;
+            a.img = bd_image(d);
+            np_.stage(1 + side, a.img ? a.img->plain : nullptr);
         }
-        bool next = at >= 0 && !waking;
-        std::shared_ptr<BdImage> img;
-        if (d.ok && d.plain) {
-            img = std::make_shared<BdImage>();
-            img->key = id;
-            img->plain = std::move(d.plain);
-            if (!d.img.mem.empty())
-                img->x888 = std::make_shared<const Backdrop>(std::move(d.img));
-        }
-        np_.set_backdrop(std::move(img), now, cut, cut ? -1 : at);
-        if (next && !cut)
-            np_.backdrop_from(at);
     }
+    bd_stage_tick(now);
+    bd_ahead_tick(now);
     fold_tick(now);
+}
+
+bool App::np_gpu_ahead() const
+{
+#ifdef FD_GL
+    return !style_on() && ahead_on_ && phase_ == Phase::Np && gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_;
+#else
+    return false;
+#endif
+}
+
+bool App::bd_stage_on() const
+{
+    return np_gpu_ahead() && np_.by_ops();
+}
+
+bool App::bd_stage_owed() const
+{
+    uint16_t layer = 0;
+    uint32_t ver = 0;
+    if (!np_.by_ops())
+        return false;
+    for (int i = 0; i < NowPlaying::kStages; i++)
+        if (np_.stage_layer(i, layer, ver) && !backend_.master_whole(np_rest_src_, layer, ver))
+            return true;
+    return false;
+}
+
+void App::bd_key_of(const std::vector<std::string>& artists, uint64_t& want, uint32_t& crc) const
+{
+    for (const std::string& a : artists) {
+        uint64_t k = artist_key(a);
+        auto it = std::lower_bound(bd_keys_.begin(), bd_keys_.end(), std::make_pair(k, 0u));
+        if (it != bd_keys_.end() && it->first == k) {
+            want = it->first;
+            crc = it->second;
+            return;
+        }
+    }
+}
+
+void App::bd_hand(std::shared_ptr<BdImage> img, uint64_t key, uint32_t crc, bool ok, int64_t now, const char* how)
+{
+    bd_stage_ = BdAhead{};
+    bool cut = saver_.shown() || (board::kSaverGroundCut && lock_shown_);
+    uint64_t id = key ^ (uint64_t)crc << 32;
+    int64_t at = !cut && wake_.t0 >= 0 ? wake_end() : -1;
+    if (board::kSaverGroundCut && np_.handed() && ok && np_.next_key() == id) {
+        at = np_.next_at();
+        np_.drop_next();
+    } else if (board::kSaverGroundCut && np_.handed() && !ok) {
+        np_.drop_handed();
+    } else if (board::kSaverGroundCut && np_.handed() && np_.handed_key() == id && !np_.handed_blur()) {
+        cut = true;
+    }
+    if (img && !cut && at < 0 && bd_stage_on()) {
+        np_.stage(0, img->plain);
+        uint16_t layer = 0;
+        uint32_t ver = 0;
+        if (!np_.stage_layer(0, layer, ver) || !backend_.master_whole(np_rest_src_, layer, ver)) {
+            bd_stage_.key = key;
+            bd_stage_.crc = crc;
+            bd_stage_.img = std::move(img);
+            bd_stage_at_ = now;
+            bd_stage_how_ = how;
+            bd_stage_said_ = false;
+            return;
+        }
+    }
+    bd_set(std::move(img), key, crc, ok, now, cut, at, how);
+}
+
+void App::bd_set(std::shared_ptr<BdImage> img, uint64_t key, uint32_t crc, bool ok, int64_t now, bool cut, int64_t at,
+                 const char* how)
+{
+    if (bd_change_at_ >= 0 && ok)
+        log_info("funeos: backdrop %016llx handed off %lld ms after the track change, %lld ms after its track "
+                 "showed%s\n",
+                 (unsigned long long)key, (long long)(now - bd_change_at_),
+                 (long long)(bd_seen_at_ >= 0 ? now - bd_seen_at_ : -1), how);
+    bd_change_at_ = -1;
+    bd_keep_left();
+    bd_shown_ = ok ? key : 0;
+    bd_shown_crc_ = crc;
+    cover_shown_ = 0;
+    bool next = at >= 0 && wake_.t0 < 0;
+    np_.set_backdrop(std::move(img), now, cut, cut ? -1 : at);
+    np_.stage(0, nullptr);
+    if (next && !cut)
+        np_.backdrop_from(at);
+}
+
+void App::bd_keep_left()
+{
+    std::shared_ptr<BdImage> b = np_.backdrop_shared();
+    bool keep = np_gpu_ahead() && bd_shown_ && b && b->plain && b->key == (bd_shown_ ^ (uint64_t)bd_shown_crc_ << 32);
+    bd_ahead_[1] = BdAhead{};
+    if (keep) {
+        bd_ahead_[1].key = bd_shown_;
+        bd_ahead_[1].crc = bd_shown_crc_;
+        bd_ahead_[1].img = std::move(b);
+    }
+    np_.stage(2, keep ? bd_ahead_[1].img->plain : nullptr);
+}
+
+void App::bd_stage_tick(int64_t now)
+{
+    if (!bd_stage_.img)
+        return;
+    uint16_t layer = 0;
+    uint32_t ver = 0;
+    bool whole = np_.stage_layer(0, layer, ver) && backend_.master_whole(np_rest_src_, layer, ver);
+    bool cut = saver_.shown() || (board::kSaverGroundCut && lock_shown_);
+    if (!whole && !cut && bd_stage_on()) {
+        if (!bd_stage_said_ && over_ == Over::None && now - bd_stage_at_ >= kBdStageSayMs) {
+            bd_stage_said_ = true;
+            log_info("funeos: backdrop %016llx staged, not resident after %lld ms\n", (unsigned long long)bd_stage_.key,
+                     (long long)(now - bd_stage_at_));
+        }
+        return;
+    }
+    log_info("funeos: backdrop %016llx staged %lld ms until %s\n", (unsigned long long)bd_stage_.key,
+             (long long)(now - bd_stage_at_),
+             whole ? "resident" : cut ? "a cut" : np_gpu_ahead() ? "the lyrics" : "Now Playing left the GPU");
+    std::shared_ptr<BdImage> img = std::move(bd_stage_.img);
+    uint64_t key = bd_stage_.key;
+    uint32_t crc = bd_stage_.crc;
+    bd_stage_ = BdAhead{};
+    bd_set(std::move(img), key, crc, true, now, cut, -1, bd_stage_how_);
+}
+
+void App::bd_ahead_tick(int64_t now)
+{
+    bool on = np_gpu_ahead() && bd_on_ && !phone_track_ && player_ && !player_->empty();
+    std::shared_ptr<const Snapshot> lib = on ? player_->library() : nullptr;
+    uint64_t want[2] = {};
+    uint32_t crc[2] = {};
+    if (lib && (bd_near_stale_ || lib.get() != bd_near_lib_ || player_->next_track() != bd_near_[0] ||
+                player_->prev_target() != bd_near_[1])) {
+        bd_near_stale_ = false;
+        bd_near_lib_ = lib.get();
+        bd_near_[0] = player_->next_track();
+        bd_near_[1] = player_->prev_target();
+        for (int s = 0; s < 2; s++) {
+            bd_near_want_[s] = 0;
+            bd_near_crc_[s] = 0;
+            if (bd_near_[s] >= lib->tracks())
+                continue;
+            std::vector<std::string> artists, mbids;
+            link_artists(*lib, bd_near_[s], artists, mbids);
+            bd_key_of(artists, bd_near_want_[s], bd_near_crc_[s]);
+        }
+    }
+    for (int s = 0; s < 2 && lib; s++)
+        if (bd_near_want_[s] != bd_want_ || bd_near_crc_[s] != bd_crc_) {
+            want[s] = bd_near_want_[s];
+            crc[s] = bd_near_crc_[s];
+        }
+    auto near = [&](const BdAhead& a) {
+        return (a.key == want[0] && a.crc == crc[0]) || (a.key == want[1] && a.crc == crc[1]);
+    };
+    for (int s = 0; s < 2; s++) {
+        BdAhead& a = bd_ahead_[s];
+        if (!a.key || near(a))
+            continue;
+        if (a.img)
+            log_info("funeos: backdrop %016llx %s dropped, %s\n", (unsigned long long)a.key, s ? "kept" : "ahead",
+                     on ? "neither neighbour" : "Now Playing left the GPU");
+        a = BdAhead{};
+        np_.stage(1 + s, nullptr);
+    }
+    if (bd_ahead_side_ >= 0 && (want[0] != bd_ahead_ask_.key || crc[0] != bd_ahead_ask_.crc))
+        bd_ahead_side_ = -1;
+    bool shown = bd_want_ ? bd_shown_ == bd_want_ && bd_shown_crc_ == bd_crc_ && np_.backdrop_image() : !bd_shown_;
+    bool settled = shown && !bd_stage_.img && !bd_ask_ && !bd_cover_ && !np_.backdrop_fading(now);
+    if (!on || !settled || bd_ahead_side_ >= 0 || !want[0])
+        return;
+    for (const BdAhead& a : bd_ahead_)
+        if (a.key == want[0] && a.crc == crc[0])
+            return;
+    bd_ahead_ask_.key = want[0];
+    bd_ahead_ask_.crc = crc[0];
+    bd_ahead_side_ = 0;
+    bd_src_->backdrop(want[0], crc[0], 0, true);
+}
+
+void App::bd_drop_ahead()
+{
+    bd_ahead_[0] = bd_ahead_[1] = bd_stage_ = BdAhead{};
+    bd_ahead_side_ = -1;
+    bd_near_stale_ = true;
+    for (int i = 0; i < NowPlaying::kStages; i++)
+        np_.stage(i, nullptr);
 }
 
 bool App::cover_view() const
@@ -36506,11 +36716,18 @@ void App::np_fill(int64_t& budget, int64_t allow)
     }
     if (np_.by_ops() || np_exit_pend()) {
         backend_.master_warm(np_rest_src_, kTailNpBdRest, np_.rest_bd_ver(), budget);
+        uint16_t bl = 0;
+        uint32_t bv = 0;
+        if (np_.stage_layer(0, bl, bv))
+            backend_.master_warm(np_rest_src_, bl, bv, budget);
         np_.cover_ahead(now_);
         uint16_t art[kNpArts];
         uint32_t ver[kNpArts];
         for (int i = 0, n = np_.art_slots(art, ver, kNpArts); i < n; i++)
             backend_.master_warm(np_rest_src_, art[i], ver[i], budget);
+        for (int i = 1; i < NowPlaying::kStages; i++)
+            if (np_.stage_layer(i, bl, bv))
+                backend_.master_warm(np_rest_src_, bl, bv, budget);
         backend_.masters_ahead(np_rest_src_, budget);
         backend_.paint_ahead(np_rest_src_, kNpRestLayers, (int)(sizeof kNpRestLayers / sizeof kNpRestLayers[0]),
                              budget, allow);
@@ -36606,7 +36823,7 @@ bool App::np_rest_lag() const
     if (!gpu_p_ || !gpu_p_->gpu_up() || gpu_bad_ || over_ != Over::None || move_.live())
         return false;
     if (phase_ == Phase::Np)
-        return nav_held_ || np_ops_owed() ||
+        return nav_held_ || np_ops_owed() || bd_stage_owed() ||
                (!off_ &&
                 ((np_.by_ops() && !np_pose_ && !np_snap_current(np_stage_.snapped)) || !np_band_owed_.empty()));
     if (off_ || !np_home_ready())

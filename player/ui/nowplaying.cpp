@@ -3629,6 +3629,9 @@ int NowPlaying::ring_of(const std::shared_ptr<const Image>& g) const
         for (int j = 0; j < kNpBds; j++)
             if (std::shared_ptr<const Image> s = bd_ptr(j); s && same(bd_ring_[r], s))
                 return true;
+        for (const std::shared_ptr<const Image>& s : stage_)
+            if (s && same(bd_ring_[r], s))
+                return true;
         return false;
     };
     int free = -1;
@@ -3874,6 +3877,16 @@ int NowPlaying::art_slots(uint16_t* layer, uint32_t* ver, int cap) const
     return n;
 }
 
+bool NowPlaying::stage_layer(int i, uint16_t& layer, uint32_t& ver) const
+{
+    int r = ring_of(stage_[i]);
+    if (r < 0)
+        return false;
+    layer = (uint16_t)(kNpBd0 + r);
+    ver = bd_ring_ver_[r];
+    return true;
+}
+
 void NowPlaying::step(int64_t now)
 {
     ops_gen_++;
@@ -3900,6 +3913,8 @@ void NowPlaying::step(int64_t now)
         }
     for (int i = 0; i < kNpBds; i++)
         ring_of(bd_ptr(i));
+    for (const std::shared_ptr<const Image>& s : stage_)
+        ring_of(s);
     if (const Image* g = rest_bd().get(); g != rest_bd_px_) {
         rest_bd_px_ = g;
         rest_bd_ver_++;

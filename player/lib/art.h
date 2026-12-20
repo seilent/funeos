@@ -351,7 +351,7 @@ constexpr size_t kBootListMax = 200;
 struct BackdropDone {
     uint64_t key = 0;
     uint32_t crc = 0;
-    bool ok = false;
+    bool ok = false, ahead = false;
     Backdrop img;
     std::shared_ptr<Image> plain;
 };
@@ -623,7 +623,7 @@ public:
     size_t push_backlog() const { return backlog_.load(); }
     uint32_t link_jobs_done() const { return link_done_.load(); }
     uint32_t art_rev() const { return art_rev_.load(); }
-    void backdrop(uint64_t key, uint32_t crc, uint64_t keep = 0);
+    void backdrop(uint64_t key, uint32_t crc, uint64_t keep = 0, bool ahead = false);
     bool take_backdrop(BackdropDone& out);
     void cover(CoverAsk a);
     bool take_cover(CoverDone& out);
@@ -790,7 +790,7 @@ private:
     void push_busy(const PushJob& j);
     void publish_blocks();
     void publish_read();
-    void decode_backdrop_job(uint64_t key, uint32_t crc);
+    void decode_backdrop_job(uint64_t key, uint32_t crc, bool ahead = false);
     void art_nice(int n);
     bool ui_fifo() const
     {
@@ -804,7 +804,7 @@ private:
         uint64_t key, want;
         uint32_t crc;
         uint16_t fx, fy;
-        bool first;
+        bool first, ahead;
         int n;
         CutWhy why;
     };
@@ -1154,7 +1154,8 @@ private:
     PushCode failed_code_ = PushCode::Ok;
     std::atomic<size_t> backlog_{0};
     std::atomic<uint32_t> link_done_{0}, art_rev_{0};
-    bool artists_ = false, reindex_ = false, keys_new_ = false, bd_pending_ = false, prune_due_ = false;
+    bool artists_ = false, reindex_ = false, keys_new_ = false, bd_pending_ = false, bd_want_ahead_ = false,
+         prune_due_ = false;
     bool gone_ = false, clear_ = false, rerun_ = false, incomplete_logged_ = false;
     bool walk_rush_ = false, writable_ = true, screen_ = true;
     bool unsettled_ = false;

@@ -276,6 +276,9 @@ public:
     bool cover_owed() const;
     void cover_ready(const std::string& id, const std::string& ref);
     int art_slots(uint16_t* layer, uint32_t* ver, int cap) const;
+    static constexpr int kStages = 3;
+    void stage(int i, std::shared_ptr<const Image> g) { stage_[i] = std::move(g); }
+    bool stage_layer(int i, uint16_t& layer, uint32_t& ver) const;
     void status_step(int64_t now, bool first = false);
     uint32_t status_ver() const { return kept_.status ? kept_.status_ver : status_ver_; }
     int status_alpha() const { return status_a_; }
@@ -589,6 +592,7 @@ public:
 #endif
     bool has_backdrop() const { return bd_ || mix_ || bd_prev_; }
     const BdImage* backdrop_image() const { return band_.f ? band_.img.get() : bd_.get(); }
+    std::shared_ptr<BdImage> backdrop_shared() const { return band_.f ? band_.img : bd_; }
     const BdImage* test_shown() const { return bd_.get(); }
     void set_mix_bands(bool on) { mix_bands_ = on; }
     void set_fold_room(std::function<bool()> room) { fold_room_ = std::move(room); }
@@ -1335,6 +1339,7 @@ private:
     std::function<void()> freed_;
     std::unique_ptr<Image> mix_;
     std::shared_ptr<const Image> handed_, next_;
+    std::shared_ptr<const Image> stage_[kStages];
     uint64_t handed_key_ = 0, next_key_ = 0;
     int64_t next_at_ = -1;
     bool handed_blur_ = false, next_out_ = false;

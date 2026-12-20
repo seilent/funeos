@@ -6507,7 +6507,7 @@ bool ArtService::render_cut(void* p)
         c.why = CutWhy::Hold;
         return true;
     }
-    if (board::kUiRt && c.first && !s.bd_raised_ && !s.sync_ && c.key == c.want && s.ui_fifo()) {
+    if (board::kUiRt && c.first && !s.bd_raised_ && !s.sync_ && c.key == c.want && !c.ahead && s.ui_fifo()) {
         s.bd_raised_ = true;
         s.art_nice(0);
     }
@@ -6580,9 +6580,11 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
     if (!arena_ready())
         return Draw::None;
     uint64_t want = 0;
+    bool ahead = false;
     {
         std::lock_guard<std::mutex> l(mu_);
         want = bd_want_;
+        ahead = bd_want_ahead_;
     }
     for (int round = 0; round < 2; round++) {
         std::string path, why;
@@ -6659,7 +6661,7 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
                     fsync_dir(dir_of(rp));
             }
         }
-        RenderCtx ctx{this, key, want, dr.crc, dr.fx, dr.fy, first, 0, CutWhy::None};
+        RenderCtx ctx{this, key, want, dr.crc, dr.fx, dr.fy, first, ahead, 0, CutWhy::None};
         RenderPoll poll{render_cut, &ctx};
         std::vector<uint8_t> out;
         Render r = render_backdrop(fd, bd_w_, bd_h_, dr.fx, dr.fy, arena_, poll, out, nullptr, &why);
@@ -6692,28 +6694,40 @@ ArtService::Draw ArtService::draw_backdrop(uint64_t key, bool first, Backdrop* i
     return Draw::None;
 }
 
-void ArtService::backdrop(uint64_t key, uint32_t crc, uint64_t keep)
+void ArtService::backdrop(uint64_t key, uint32_t crc, uint64_t keep, bool ahead)
 {
+    ahead = ahead && key;
     if (sync_ && sync_hold_ && key) {
+        if (ahead) {
+            BackdropDone d;
+            d.key = key;
+            d.crc = crc;
+            d.ahead = true;
+            std::lock_guard<std::mutex> l(mu_);
+            bd_done_.push_back(std::move(d));
+            return;
+        }
         sync_bd_ = key;
         sync_bd_crc_ = crc;
         return;
     }
     if (sync_) {
         sync_bd_ = 0;
-        decode_backdrop_job(key, crc);
+        decode_backdrop_job(key, crc, ahead);
         if (!key && keep)
             publish_entry(keep);
         return;
     }
     {
         std::lock_guard<std::mutex> l(mu_);
-        if (key)
+        if (key && !ahead)
             visible_locked();
         bd_want_ = key;
         bd_want_crc_ = crc;
+        bd_want_ahead_ = ahead;
         bd_pending_ = key != 0;
-        bd_keep_ = key ? 0 : keep;
+        if (!ahead)
+            bd_keep_ = key ? 0 : keep;
     }
     cv_.notify_one();
 }
@@ -6726,11 +6740,12 @@ void ArtService::art_nice(int n)
         lower_priority(n, false);
 }
 
-void ArtService::decode_backdrop_job(uint64_t key, uint32_t crc)
+void ArtService::decode_backdrop_job(uint64_t key, uint32_t crc, bool ahead)
 {
     BackdropDone d;
     d.key = key;
     d.crc = crc;
+    d.ahead = ahead;
     int64_t t0 = timing_ns();
     if (artists_ && key) {
         const int* shade;
@@ -6739,7 +6754,7 @@ void ArtService::decode_backdrop_job(uint64_t key, uint32_t crc)
             std::lock_guard<std::mutex> l(mu_);
             shade = shade_;
             bg = shade_bg_;
-            bd_raised_ = board::kUiRt && ui_fifo() && key == bd_want_;
+            bd_raised_ = board::kUiRt && ui_fifo() && key == bd_want_ && !ahead;
         }
         if (bd_raised_)
             art_nice(0);
@@ -6773,11 +6788,11 @@ void ArtService::decode_backdrop_job(uint64_t key, uint32_t crc)
     }
     if (d.ok)
         store_.touch(key, (int64_t)time(nullptr));
-    if (key)
+    if (key && !ahead)
         publish_entry(key);
     if (t0)
-        log_info("funeos: backdrop %016llx %s in %.1f ms\n", (unsigned long long)key, d.ok ? "decoded" : "failed",
-                 ms(mono_ns() - t0));
+        log_info("funeos: backdrop %016llx %s in %.1f ms%s\n", (unsigned long long)key, d.ok ? "decoded" : "failed",
+                 ms(mono_ns() - t0), ahead ? ", ahead" : "");
     std::lock_guard<std::mutex> l(mu_);
     bd_done_.push_back(std::move(d));
 }
@@ -8628,6 +8643,7 @@ void ArtService::run()
         bool sweep = false;
         uint64_t bk = 0, rk = 0;
         uint32_t bc = 0;
+        bool ba = false;
         int task = 0, low = 0;
         bool read = false, fill = false, clear = false, first = false, ahead = false, pre = false, emptied = false;
         ArtistKeys pk;
@@ -8801,6 +8817,14 @@ void ArtService::run()
                 decode_rushed_[k] = false;
                 task = 19;
             };
+            bool bd_up = dec && bd_pending_ && !tiles && !(bd_yield_ && (!jobs_.empty() || !reads_.empty()));
+            auto take_backdrop_ask = [&] {
+                bk = bd_want_;
+                bc = bd_want_crc_;
+                ba = bd_want_ahead_;
+                bd_pending_ = bd_yield_ = false;
+                task = 3;
+            };
             if (urgent >= 0) {
                 take_decode_ask(urgent);
             } else if (dec && !boots_.empty() && (!held_ || boot_file())) {
@@ -8865,11 +8889,8 @@ void ArtService::run()
                 j = std::move(first_);
                 first_on_ = false;
                 first = true;
-            } else if (dec && bd_pending_ && !tiles && !(bd_yield_ && (!jobs_.empty() || !reads_.empty()))) {
-                bk = bd_want_;
-                bc = bd_want_crc_;
-                bd_pending_ = bd_yield_ = false;
-                task = 3;
+            } else if (bd_up && !bd_want_ahead_) {
+                take_backdrop_ask();
             } else if (dec && lay_pending_ && !tiles) {
                 la = std::move(lay_ask_);
                 lay_ask_ = LayAsk{};
@@ -8898,6 +8919,8 @@ void ArtService::run()
                 bk = bd_keep_;
                 bd_keep_ = 0;
                 task = 8;
+            } else if (bd_up && reads_.empty()) {
+                take_backdrop_ask();
             } else if (!thumb_writes_.empty() &&
                        (!(bd_pending_ || cover_pending_ || ground_pending_ || lay_pending_ || fold_pending_ ||
                           decode_any()) ||
@@ -9062,7 +9085,7 @@ void ArtService::run()
             push_job(pj);
             link_done_++;
         } else if (task == 3) {
-            decode_backdrop_job(bk, bc);
+            decode_backdrop_job(bk, bc, ba);
         } else if (task == 13) {
             cover_job(ca);
         } else if (task == 14) {

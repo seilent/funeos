@@ -3360,6 +3360,17 @@ private:
     void end_np_fade();
     void np_back(int64_t now);
     void backdrop_tick(int64_t now);
+    bool np_gpu_ahead() const;
+    bool bd_stage_on() const;
+    bool bd_stage_owed() const;
+    void bd_key_of(const std::vector<std::string>& artists, uint64_t& want, uint32_t& crc) const;
+    void bd_hand(std::shared_ptr<BdImage> img, uint64_t key, uint32_t crc, bool ok, int64_t now, const char* how);
+    void bd_set(std::shared_ptr<BdImage> img, uint64_t key, uint32_t crc, bool ok, int64_t now, bool cut, int64_t at,
+                const char* how);
+    void bd_keep_left();
+    void bd_stage_tick(int64_t now);
+    void bd_ahead_tick(int64_t now);
+    void bd_drop_ahead();
     bool cover_view() const;
     bool cover_room(int64_t now, const char* what, uint64_t id, long need, const Image* tile, bool yield = true,
                     bool log = true, bool fresh = true);
@@ -6689,6 +6700,20 @@ private:
     uint64_t bd_want_ = 0, bd_shown_ = 0;
     uint32_t bd_crc_ = 0, bd_shown_crc_ = 0, bd_track_ = kNone;
     bool bd_phone_ = false, bd_dirty_ = false, bd_on_ = true, bd_ask_ = false, bd_cover_ = false, bd_hold_ = false;
+    struct BdAhead {
+        uint64_t key = 0;
+        uint32_t crc = 0;
+        std::shared_ptr<BdImage> img;
+    };
+    BdAhead bd_ahead_[2], bd_ahead_ask_, bd_stage_;
+    int bd_ahead_side_ = -1;
+    int64_t bd_stage_at_ = -1;
+    const char* bd_stage_how_ = "";
+    bool bd_stage_said_ = false;
+    const Snapshot* bd_near_lib_ = nullptr;
+    uint32_t bd_near_[2] = {kNone, kNone}, bd_near_crc_[2] = {};
+    uint64_t bd_near_want_[2] = {};
+    bool bd_near_stale_ = true;
     uint32_t bd_blocks_gen_ = 0;
     RoomWait bd_room_, lay_room_;
     bool bd_view_ = false, bd_exit_view_ = false, cover_wait_ = false;

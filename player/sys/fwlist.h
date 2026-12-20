@@ -14,7 +14,7 @@ constexpr int64_t kFwBudgetMs = 5000;
 constexpr int64_t kFwWalkMs = 3000;
 constexpr const char* kSettingsBack = "some settings may reset";
 constexpr const char* kImageTest = "it will install only if it has a recovery menu";
-constexpr const char* kNoRecordBody = "no known good copy to fall back to";
+constexpr const char* kNoRecordBody = "no safe version to fall back to";
 constexpr const char* kNoWayBack = "no way back after this update";
 
 enum class FwClass : uint8_t { Signed, UnknownKey, Unsigned, Hidden, Unread };

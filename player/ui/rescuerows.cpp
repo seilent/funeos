@@ -97,14 +97,14 @@ const std::vector<RescueRow> kTable = {
     {"stopstorage", "stop usb storage", kRescueVR, P::Storage, S::Always, K::Exit, 14, P::None, nullptr, {}, 0, {},
      A::Row},
 
-    {"restorek", "put known good back", kRescueVR, P::Firmware, S::RestoreK, K::Write, 0, P::None, kCardfw,
-     {"place", "<board>", "K"}, 300, {"put known good back?"}, A::Row},
+    {"restorek", "put the safe version back", kRescueVR, P::Firmware, S::RestoreK, K::Write, 0, P::None, kCardfw,
+     {"place", "<board>", "K"}, 300, {"put the safe version back?"}, A::Row},
     {"stock", "install recovery file", kRescueVR, P::Firmware, S::Stock, K::Exit, 13, P::None, nullptr, {}, 0, {},
      A::Row, kNoRecordBody},
     {"firmwareback", "back", kRescueVR, P::Firmware, S::Always, K::Back, 0, P::Top, nullptr, {}, 0, {}, A::Row},
 
-    {"flashk", "known good", kRescueVR, P::Firmware, S::Never, K::Read, 13, P::None, kCardfw, {"check", "<board>"}, 60,
-     {}, A::Row},
+    {"flashk", "safe version", kRescueVR, P::Firmware, S::Never, K::Read, 13, P::None, kCardfw, {"check", "<board>"},
+     60, {}, A::Row},
     {"resolve", "firmware", kRescueVR, P::Firmware, S::Never, K::Write, 0, P::None, kCardfw, {"resolve", "<board>"},
      60, {}, A::Row},
     {"keeproot", "firmware", kRescueVR, P::Firmware, S::Never, K::Write, 0, P::None, kCardfw,
@@ -260,7 +260,7 @@ std::vector<RecoveryPage::Row> rescue_rows(RescuePage page, const RescueView& v)
         out.push_back(rescue_page_row(r));
         std::string upt = std::string(board::kName) + ".upt";
         if (strcmp(r.id, "restorek") == 0) {
-            out.back().body = upt + " goes back to " + (v.k_version.empty() ? "the known good copy" : v.k_version);
+            out.back().body = upt + " goes back to " + (v.k_version.empty() ? "the safe version" : v.k_version);
             out.back().sub = v.root_version.empty() ? "" : v.root_version + " moves to funeos-firmware";
         } else if (strcmp(r.id, "stock") == 0) {
             std::string f = v.stock_name.empty() ? upt : v.stock_name;

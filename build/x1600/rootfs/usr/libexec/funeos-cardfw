@@ -1379,7 +1379,7 @@ cmd_flash() {
     pick_rel "$b" "$rel" || { say "$n not installed: not a listed image"; return 1; }
     writable || return 1
     k_card "$n not installed" "$n not installed" || return 1
-    resolve "$b" || { say "$n not installed: known good copy damaged"; return 1; }
+    resolve "$b" || { say "$n not installed: safe version damaged"; return 1; }
     if [ -e "$c/update.upt" ] || [ -L "$c/update.upt" ]; then
         say "$n not installed: $(update_words)"
         return 1
@@ -1391,11 +1391,11 @@ cmd_flash() {
             return 1
         fi
     elif [ ! -e "$c/$b.upt.k" ] && [ ! -L "$c/$b.upt.k" ]; then
-        say "$n not installed: no known good copy on the card"
+        say "$n not installed: no safe version on the card"
         return 1
     else
-        cmd_check "$b" || { say "$n not installed: known good copy damaged"; return 1; }
-        rec_read "$c/$b.upt.k" "$b" 5 || { say "$n not installed: known good copy damaged"; return 1; }
+        cmd_check "$b" || { say "$n not installed: safe version damaged"; return 1; }
+        rec_read "$c/$b.upt.k" "$b" 5 || { say "$n not installed: safe version damaged"; return 1; }
     fi
     battery_space "$n" "$f" || return 1
     fp=$c/$b.upt.part.$$ fs=$c/$b.upt.sig.part.$$
@@ -1434,7 +1434,7 @@ cmd_flash() {
     [ -z "$us" ] || v=$n
     name_ok "$v" || v=$n
     m=$(md5of "$fp") || { say "$v not installed: file damaged"; return 1; }
-    [ "$m" != "$kmd5" ] || { say "$v not installed: same as the known good copy"; return 1; }
+    [ "$m" != "$kmd5" ] || { say "$v not installed: same as the safe version"; return 1; }
     rootfs_of "$b" "$fp" "$rel" "$v" || return 1
     say "md5 $m"
     say "build ${bl:-none}"
@@ -1496,7 +1496,7 @@ cmd_keepk() {
     hex32 "$run" || { say "$n not kept: no running build"; return 1; }
     writable || return 1
     if [ -e "$c/$b.upt.k" ] || [ -L "$c/$b.upt.k" ]; then
-        say "$n not kept: the card has a known good version"
+        say "$n not kept: the card has a safe version"
         return 1
     fi
     if [ -e "$c/update.upt" ] || [ -L "$c/update.upt" ]; then
@@ -1575,7 +1575,7 @@ cmd_keepk() {
     fs=
     keeproot "$b" "$tw" || { say "$n not kept: $b.upt not kept"; return 1; }
     cmd_place "$b" K --first "$tw" "$m" "$bl" || return 1
-    say "$v kept as known good"
+    say "$v kept as the safe version"
 }
 
 mtd5() {

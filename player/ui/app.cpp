@@ -9929,7 +9929,7 @@ void App::pl_done(const PlDone& d, int64_t now)
         } else if (m.lines_bad || fw_name(m.version, "", "") != m.version) {
             toast_.show(now, m.title + " not installed", "file damaged");
         } else if (d.list.k_bad) {
-            toast_.show(now, "the known good copy is damaged", "");
+            toast_.show(now, "the safe version is damaged", "");
         } else if (d.list.update && d.list.record) {
             toast_.show(now, "update.upt in the way",
                         d.list.update_ours ? "move it aside in recovery" : "remove it on a computer");
@@ -18437,7 +18437,7 @@ std::vector<App::RowItem> App::row_group()
                            !fw_keep_ && r.name == fw_checking_ ? "checking" : r.name, "\nrecovery", false, true});
         if (const FwImage* k = fw_keep_item())
             out.push_back({SettingsPage::Key::None, EqField::Type, "keep " + fw_shown(k->version, k->build, k->name) +
-                                                                        " as known good",
+                                                                        " as the safe version",
                            fw_keep_ && k->name == fw_checking_ ? "checking" : "", "\nkeep"});
         return out;
     }
@@ -18593,8 +18593,8 @@ void App::fw_dialog(DialogKind kind, const std::string& title, std::pair<std::st
 void App::fw_ask(const FwImage& m, bool keep, int64_t now)
 {
     if (keep) {
-        fw_dialog(DialogKind::FwKeep, "keep as known good?", {"recovery can put it back if a later version fails", ""},
-                  kYes, kNo, now);
+        fw_dialog(DialogKind::FwKeep, "keep as the safe version?",
+                  {"recovery can put it back if a later version fails", ""}, kYes, kNo, now);
         return;
     }
     std::string k;
@@ -19085,7 +19085,7 @@ void App::row_accept(int64_t now)
             return;
         }
         if (fw_list_.k_bad && !keep && !m->package) {
-            toast_.show(now, "the known good copy is damaged", "");
+            toast_.show(now, "the safe version is damaged", "");
             return;
         }
         fw_keep_ = keep;

@@ -42,9 +42,9 @@ Over Wi-Fi, in the Zune desktop's style: Settings > connect > WEB UI.
 
 ## Recovery
 
-The V1 and R1 have a recovery that needs no PC: hold Play at boot, or pick RECOVERY in the power menu. A known good
-image stays on the card for recovery to flash back. Recovery also has safe mode, the built in player after a player
-update, backup and restore to the card, resets and log copies. I hope you never need it.
+The V1 and R1 have a recovery that needs no PC: hold Play at boot, or pick RECOVERY in the power menu. A safe version
+of the firmware stays on the card for recovery to flash back. Recovery also has safe mode, the built in player after a
+player update, backup and restore to the card, resets and log copies. I hope you never need it.
 
 On the NW-A105, recovery is in the power menu under REBOOT > RECOVERY, for installing an image from the card or
 booting Android.

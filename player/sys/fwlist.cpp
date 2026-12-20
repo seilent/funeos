@@ -332,7 +332,7 @@ std::string fw_value(const FwImage& m)
         if (m.older)
             v.push_back("older");
     } else if (m.known) {
-        v.push_back("known good");
+        v.push_back("safe");
     } else if (signed_row(m)) {
         if (m.older)
             v.push_back("older");
@@ -354,7 +354,7 @@ std::string fw_title(const FwImage& m)
     if (m.package)
         return m.running ? "reinstall player update?" : "install player update?";
     if (m.known && !signed_row(m))
-        return "install known good?";
+        return "install the safe version?";
     if (m.cls == FwClass::UnknownKey)
         return "unknown key firmware?";
     if (!signed_row(m))
@@ -391,8 +391,8 @@ std::pair<std::string, std::string> fw_body(const FwImage& m, const std::string&
                 kSettingsBack};
     if (!m.id)
         return {kImageTest, kSettingsBack};
-    return {k.empty() ? std::string("restarts to install. K stays as known good")
-                      : "this restarts the dap to install it. " + kv + " stays as known good",
+    return {k.empty() ? std::string("restarts to install. K stays as the safe version")
+                      : "this restarts the dap to install it. " + kv + " stays as the safe version",
             two};
 }
 
@@ -514,9 +514,9 @@ std::string fw_line(const FwList& L, const FwLineCtx& c)
         if (!L.record && L.recovery_hidden)
             return L.recovery.name + " is too old";
         if (!L.record)
-            return "no known good copy on the card";
+            return "no safe version on the card";
         if (c.k_damaged || L.k_bad)
-            return "the known good copy is damaged";
+            return "the safe version is damaged";
         return "";
     }();
     if (!c.image.empty())

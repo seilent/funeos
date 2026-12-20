@@ -361,7 +361,7 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
         std::string tag = id == "flash" ? " not installed: " : " not kept: ";
         size_t at = l.find(tag);
         if (at != std::string::npos) {
-            line = l.substr(0, at + tag.size() - 2) + (id == "flash" ? "" : " as known good");
+            line = l.substr(0, at + tag.size() - 2) + (id == "flash" ? "" : " as the safe version");
             sub = l.substr(at + tag.size());
             if (sub == "card layout not read")
                 sub = "card not read";
@@ -369,7 +369,7 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
             line = l;
             sub.clear();
         } else {
-            line = title + (id == "flash" ? " not installed" : " not kept as known good");
+            line = title + (id == "flash" ? " not installed" : " not kept as the safe version");
             sub = busy ? "try again in a minute" : l;
         }
     } else if (id == "install") {
@@ -741,7 +741,7 @@ Rescue::Rescue(Fonts& f, RescueEnv env, RescueArgs a, RescueClock clock)
         fprintf(stderr, "funeos-rescue: handoff refused, %s\n", why.empty() ? "no image" : why.c_str());
         bool named = !args_.version.empty() && fw_name(args_.version, "", "") == args_.version;
         std::string v = !named ? (pl ? "player update" : "firmware") : pl ? "fune " + args_.version : args_.version;
-        pend_line_ = v + (args_.entry == "keepk" ? " not kept as known good" : " not installed");
+        pend_line_ = v + (args_.entry == "keepk" ? " not kept as the safe version" : " not installed");
         pend_sub_ = "start fune and pick it again";
     }
 }
@@ -1175,19 +1175,19 @@ void Rescue::hand_go(int64_t now)
         }
         return;
     }
-    std::string v = args_.version.empty() ? "known good" : args_.version;
+    std::string v = args_.version.empty() ? "safe version" : args_.version;
     if (!view_.card_rw) {
         refuse(v + " not installed", card_line(card_), now);
         return;
     }
     if (k_bad_) {
-        refuse(v + " not installed", "known good copy damaged", now);
+        refuse(v + " not installed", "safe version damaged", now);
         return;
     }
     if (!args_.known.empty()) {
         hand_ = false;
         if (krec_.build != args_.known || view_.k != RescueK::Flash) {
-            refuse("known good not installed", "the card changed since it was picked", now);
+            refuse("safe version not installed", "the card changed since it was picked", now);
             return;
         }
         verb(Job::FlashK, rescue_row("flashk"), {}, "installing " + view_.k_version, now);
@@ -1195,7 +1195,7 @@ void Rescue::hand_go(int64_t now)
     }
     bool keep = args_.entry == "keepk";
     if (!image_why_.empty()) {
-        refuse(v + (keep ? " not kept as known good" : " not installed"), image_why_, now);
+        refuse(v + (keep ? " not kept as the safe version" : " not installed"), image_why_, now);
         return;
     }
     const FwImage* m = nullptr;
@@ -1207,13 +1207,14 @@ void Rescue::hand_go(int64_t now)
     if (!m || std::to_string(m->size) != args_.size || std::to_string(m->mtime) != args_.mtime ||
         m->version != args_.version || std::to_string(m->seq) != args_.seq ||
         (m->build.empty() ? "-" : m->build) != args_.build) {
-        refuse(v + (keep ? " not kept as known good" : " not installed"), "the file changed since it was picked", now);
+        refuse(v + (keep ? " not kept as the safe version" : " not installed"), "the file changed since it was picked",
+               now);
         return;
     }
     if (keep) {
         hand_ = false;
         if (fw_.record || m->cls != FwClass::Signed || !m->id || m->build.empty() || m->build != build_) {
-            refuse(v + " not kept as known good", "only a signed copy of the running firmware", now);
+            refuse(v + " not kept as the safe version", "only a signed copy of the running firmware", now);
             return;
         }
         pick_ = *m;
@@ -1273,7 +1274,7 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
             exit_ = kRescueFlash;
             return;
         }
-        refuse("known good not installed", last, now);
+        refuse("safe version not installed", last, now);
         return;
     case Job::KeepRoot:
         if (d.rc == 0 && !then_.empty() && pick_.root && then_ == pick_.path) {
@@ -1297,8 +1298,8 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
         }
         if (d.rc == 0 && verb(Job::RestoreK, rescue_row("restorek"), {}, title_, now))
             return;
-        refuse(then_.empty() ? "known good not put back"
-               : then_ == "known" ? "known good not installed"
+        refuse(then_.empty() ? "safe version not put back"
+               : then_ == "known" ? "safe version not installed"
                                   : pick_.title + " not installed",
                card_why(last), now);
         then_.clear();
@@ -1340,10 +1341,10 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
                 more.push_back("--unsigned");
             if (d.rc == 0 && p != "known" && verb(Job::Flash, rescue_row("flash"), more, then_title_, now))
                 return;
-            refuse(p == "known" ? "known good not installed" : pick_.title + " not installed", why, now);
+            refuse(p == "known" ? "safe version not installed" : pick_.title + " not installed", why, now);
             return;
         }
-        pend_line_ = d.rc == 0 ? "known good put back" : "known good not put back";
+        pend_line_ = d.rc == 0 ? "safe version put back" : "safe version not put back";
         pend_sub_ = why;
         firmware(now);
         return;
@@ -1464,7 +1465,7 @@ void Rescue::pick(const std::string& id, int64_t now)
     if (id == "image" || id == "imageyes" || id == "known") {
         const FwImage* m = image_at(p);
         if (k_bad_) {
-            toast(k_why_.empty() ? "the known good copy is damaged" : k_why_, "", now);
+            toast(k_why_.empty() ? "the safe version is damaged" : k_why_, "", now);
             return;
         }
         if (!m)

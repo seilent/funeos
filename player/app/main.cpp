@@ -816,7 +816,7 @@ void apply_step(const Step& st, int64_t ms, App& app, PrefStore& prefs, std::vec
 #endif
 
 struct ShotSys : SysLink {
-    bool exp = false, offered = false, unread = false, out = false;
+    bool exp = false, offered = false, unread = false, out = false, asked = false;
     bool exported() const override { return exp; }
     bool card_out() const override { return out; }
     bool mounted() const override { return !exp && !unread && !fmt && !rel && !out; }
@@ -826,6 +826,8 @@ struct ShotSys : SysLink {
     bool card_run() const override { return rec.live; }
     SdRun card_run_record() const override { return rec; }
     bool usb_offered() const override { return offered; }
+    bool usb_listed() const override { return offered; }
+    bool usb_dialog() const override { return asked; }
     bool usb_storage(bool) override { return true; }
     void keep_playing() override { kept++; }
     bool leave_storage(UsbLeave) override { return true; }
@@ -7111,7 +7113,10 @@ std::string fonts_dir();
             if (has("play") && snap && snap->albums())
                 acts.push_back(
                     {500, [&player, snap](int) { player.play({snap->album_track(snap->album(0).first)}, 0); }});
-            acts.push_back({open, [&](int t) { app.sys_event({SysEvent::UsbDialog}, t); }});
+            acts.push_back({open, [&](int t) {
+                                shot_sys.asked = true;
+                                app.sys_event({SysEvent::UsbDialog}, t);
+                            }});
             end = open + ms;
             if (has("cancel")) {
                 int at = knob(open + 600, 1 + board::kMtp + board::kUsbDac + usb_web_listed());
@@ -7119,7 +7124,10 @@ std::string fonts_dir();
                 end = at + ms;
             }
             if (has("unplug")) {
-                acts.push_back({open + 600, [&](int t) { app.sys_event({SysEvent::UsbDialogClose}, t); }});
+                acts.push_back({open + 600, [&](int t) {
+                                    shot_sys.asked = false;
+                                    app.sys_event({SysEvent::UsbDialogClose}, t);
+                                }});
                 end = open + 600 + ms;
             }
         } else if (kind == "storage") {
@@ -7173,6 +7181,11 @@ std::string fonts_dir();
             shot_sys.offered = true;
             key(1000, Ev::PowerHold);
             end = 1000 + ms;
+            if (f.size() > 2 && f[2] == "usb") {
+                int at = knob(1800, 2 + (board::kSleep && shot_flag));
+                key(at, Ev::KnobSelect);
+                end = at + ms;
+            }
         }
     } else if (kind == "rescan" && f.size() > 2 && f[2] == "rebuild") {
         app.set_sys(&shot_sys);
@@ -14175,7 +14188,7 @@ std::string fonts_dir();
         }
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED[:wrapbt|wrapbtpast]], bookhome[:SEED[:off]], qp:MS[:SEED[:N[:play[:homeknob:K]]]], qpx:MS[:SEED[:N[:play[:homeknob:K]]]], qpswipe:MS[:low|band], heldask:MS:pair|pairmove|usb, hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
-                        "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS[:hub][:play][:cancel][:unplug], storage:MS[:leave|poweroff|hold[:mount|:close]|working[:card][:hold]], rescan:MS[:N|end|fail|nocard|rebuild|hold[:close]], mount:MS[:wait|repair|scannew|checkcard[+hold][+vol][:N]|bootknown|bootapply|bootnew], poweroff:MS:update|wait|abandon|holdfmt, note:MS:N, lowbatt:MS, powerusb:MS, "
+                        "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS[:hub][:play][:cancel][:unplug], storage:MS[:leave|poweroff|hold[:mount|:close]|working[:card][:hold]], rescan:MS[:N|end|fail|nocard|rebuild|hold[:close]], mount:MS[:wait|repair|scannew|checkcard[+hold][+vol][:N]|bootknown|bootapply|bootnew], poweroff:MS:update|wait|abandon|holdfmt, note:MS:N, lowbatt:MS, powerusb:MS[:usb], "
                         "settings:MS[:N|edit[:N]|npback|editkey:ROW[:N|parked|hold|wrap]|focus:ROW[:earlong|earsplit|earthree]|bgpick|led[:N[:sheet|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv][:usbmodeweb][:webfailed]|pivot:N|update|updated|updatefail:N|fwpick|fwkeep|format[:confirm|unread|screen|done|fail]|recovery|powermenu|suspend[:jackin]|reboot], "
                         "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty|head:ja|ar|th|en|@TITLE (no play)], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]|th], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum|th][:nextMS][:volMS][:voltouchMS][:hideMS], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo[:light]]][:nextMS][:volMS][:voltouchMS][:hideMS][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "

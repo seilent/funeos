@@ -33414,9 +33414,9 @@ const char* App::animating_term(bool pan) const
                    ? "over_ == Over::Volume: over_dirty_ || vol_.moving(now_) || !vol_.vi..."
                    : nullptr;
     if (over_ == Over::PullDown)
-        return (over_dirty_ || !pull_.visible(now_) || !pull_.damage(now_).empty() ||
+        return (over_dirty_ || over_owed_ || !pull_.visible(now_) || !pull_.damage(now_).empty() ||
                pull_.look(now_).dy != pull_drawn_.dy || pull_.look(now_).alpha != pull_drawn_.alpha)
-                   ? "over_ == Over::PullDown: over_dirty_ || !pull_.visible(now_) || !pu..."
+                   ? "over_ == Over::PullDown: over_dirty_ || over_owed_ || !pull_.visibl..."
                    : nullptr;
     if (over_ == Over::Adjust)
         return (over_dirty_ || adj_hud_.moving(now_) || !adj_hud_.visible(now_) || toast_.moving(now_) ||
@@ -46896,7 +46896,7 @@ void App::pull_ops(Frame& f, const PullDown& pd, int64_t now)
 void App::over_show(Presenter& p, int64_t now, Rect clip)
 {
     over_fr_.damage = clip;
-    over_show_ = false;
+    over_show_ = over_owed_ = false;
     uint32_t nv = nav_band_ver(over_fr_);
     if (!clip.empty())
         nav_damage(over_fr_, nv);
@@ -47120,7 +47120,7 @@ bool App::panel_bind(Rect at)
 bool App::over_put(int64_t& budget)
 {
     int64_t cap = std::min(budget, kGpuUpTick), was = cap;
-    bool held = true;
+    bool held = true, first = false, second = false;
     GpuLayer& l = gpu_panel_;
     for (int pass = 0; pass < 2 && held && (pass == 0 || cap == was); pass++) {
         if (!l.painted || l.over || over_ == Over::None || !over_lowers() || over_panel_.empty())
@@ -47129,7 +47129,12 @@ bool App::over_put(int64_t& budget)
         SlotDamage d = sp.damage();
         bool up = backend_.upload(gl::OvPanel, l, cap, pass == 1, &d);
         held = held && (pass == 1 || up);
+        if (pass == 0)
+            first = up;
+        else
+            second = up;
     }
+    over_owed_ = over_ == Over::PullDown && first && !second;
     budget -= was - cap;
     return held;
 }
@@ -47795,7 +47800,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
         if (pv != pull_page_ && !page_log_.span(pull_page_, pv, pg))
             pg = kScreen;
         PanelLook l = pull_.look(now);
-        bool slid = over_dirty_ || over_show_ || l.dy != pull_drawn_.dy || l.alpha != pull_drawn_.alpha;
+        bool slid = over_dirty_ || over_show_ || over_owed_ || l.dy != pull_drawn_.dy || l.alpha != pull_drawn_.alpha;
         if (d.empty() && !slid && pg.empty()) {
             tick_nones_ += !backend_.due();
             return;

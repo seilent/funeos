@@ -267,7 +267,7 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `/etc/inittab` (V1, R1) | Buildroot 2020.02.1 `package/busybox/inittab` (Copyright (C) 2001 Erik Andersen) | GPL-2.0-or-later |
 | `/etc/mdev.conf` (V1, R1) | Buildroot 2020.02.1 `package/busybox/mdev.conf` | GPL-2.0-or-later |
 | `/usr/libexec/funeos-wifi/udhcpc.script` (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, HiBy M500) | Buildroot 2020.02.1 `package/busybox/udhcpc.script` | GPL-2.0-or-later |
-| `/etc/mke2fs.conf` (NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series) | e2fsprogs 1.47.1 `misc/mke2fs.conf.in`, trimmed | GPL-2.0-only |
+| `/etc/mke2fs.conf` (NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, HiBy M500) | e2fsprogs 1.47.1 `misc/mke2fs.conf.in`, trimmed | GPL-2.0-only |
 
 ## CA Certificates (TempoTec V1, HiBy R1, Sony NW-A105, iBasso DX160 and Sony NW-A30, NW-A40 and NW-A50 Series)
 
@@ -282,7 +282,7 @@ UI carries its own copies of four Selawik faces in `/usr/libexec/funeos-web/font
 
 | Font | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
-| Selawik (NW-A30, NW-A40 and NW-A50 series web UI copies in `/usr/libexec/funeos-web/fonts`) | 1.01 | OFL-1.1 | https://github.com/microsoft/Selawik | `OFL.txt` installed next to the faces (in `/usr/share/funeos/fonts`, for the web UI copies too) |
+| Selawik (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80, HiBy M500; the NW-A30, NW-A40 and NW-A50 series web UI also carries copies in `/usr/libexec/funeos-web/fonts`) | 1.01 | OFL-1.1 | https://github.com/microsoft/Selawik | `OFL.txt` installed next to the faces (in `/usr/share/funeos/fonts`, for the web UI copies too) |
 | Noto Sans Arabic (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80, HiBy M500) | 2.013 | OFL-1.1 | https://github.com/notofonts/arabic | `NotoSansArabic-OFL.txt` installed next to the faces |
 | Noto Sans Hebrew (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80, HiBy M500) | 3.001 | OFL-1.1 | https://github.com/notofonts/hebrew | `NotoSansHebrew-OFL.txt` installed next to the faces |
 | Noto Sans Thai Light and Regular (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, AP80, HiBy M500) | 2.002 | OFL-1.1 | https://github.com/notofonts/thai | `NotoSansThai-OFL.txt` installed next to the faces |

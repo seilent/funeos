@@ -95,7 +95,7 @@ static int64_t past_id3(Source* src, uint8_t (&after)[10], bool search, int64_t*
     auto get = [src](uint64_t off, void* dst, size_t n) {
         return src->pread(dst, int64_t(n), int64_t(off)) == int64_t(n);
     };
-    int64_t to = int64_t(fd::flac_start(get, size, w.lo, uint64_t(at)));
+    int64_t to = int64_t(fd::flac_start(get, w.hi, w.lo, uint64_t(at)));
     uint8_t f[10];
     if (to != at && src->pread(f, sizeof f, to) == int64_t(sizeof f)) {
         memcpy(after, f, sizeof after);

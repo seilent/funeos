@@ -263,7 +263,7 @@ public:
     bool budgeted() const override { return true; }
     uint32_t stream_id() const override { return seg_->id; }
     bool failed() const override;
-    bool window_readable(uint64_t& lo, uint64_t at, uint64_t hi) const override;
+    bool window_readable(uint64_t& lo, uint64_t at, uint64_t& hi) const override;
 
     bool claims() const { return claim_; }
     PhoneSegStat seg_stat() const;

@@ -334,7 +334,7 @@ bool RemoteSource::failed() const
     return ring_->failed;
 }
 
-bool RemoteSource::window_readable(uint64_t& lo, uint64_t at, uint64_t hi) const
+bool RemoteSource::window_readable(uint64_t& lo, uint64_t at, uint64_t& hi) const
 {
     std::lock_guard<std::mutex> g(ring_->mu);
     const RemoteRing& r = *ring_;

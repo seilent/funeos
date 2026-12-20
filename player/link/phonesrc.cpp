@@ -1422,19 +1422,27 @@ bool LinkSource::failed() const
     return seg_->failed;
 }
 
-bool LinkSource::window_readable(uint64_t& lo, uint64_t at, uint64_t hi) const
+bool LinkSource::window_readable(uint64_t& lo, uint64_t at, uint64_t& hi) const
 {
     std::lock_guard<std::mutex> g(seg_->mu);
     const PhoneSeg& s = *seg_;
-    int64_t a = (int64_t)lo, b = (int64_t)hi;
+    int64_t a = (int64_t)lo, b = (int64_t)hi, t = (int64_t)at;
     if (s.failed || (s.closed && s.sources == 0))
         return false;
-    if (s.side && a >= s.side_lo && b <= s.side_top)
+    if (!(t >= s.lo && t < s.hi) && s.side && t >= s.side_lo && t < s.side_top) {
+        a = std::max(a, s.side_lo);
+        b = std::min(b, s.side_top);
+        lo = (uint64_t)a;
+        hi = (uint64_t)b;
         return b <= s.side_hi() || waiter();
+    }
+    if (t >= s.lo)
+        b = std::min(b, s.lo + ((t - s.lo) / kPhoneChunkBytes + 2) * kPhoneChunkBytes - 1);
     a = std::max(a, trim_to(s.lo, std::max(s.read_hi, b)));
-    if (!claim_ || a >= s.hi || a > (int64_t)at)
+    if (!claim_ || a >= s.hi || a > t)
         return false;
     lo = (uint64_t)a;
+    hi = (uint64_t)b;
     return b <= s.hi || waiter();
 }
 

@@ -335,7 +335,7 @@ bool CpuBackend::warm_owed(WarmBy by) const
     return false;
 }
 
-bool CpuBackend::layer_whole(uint16_t layer, uint32_t version) const
+bool CpuBackend::layer_whole(uint16_t layer, uint32_t version, Rect) const
 {
     const FrameScratch::Window* w = sc_.window(layer);
     if (!w || !w->warm || w->shown)

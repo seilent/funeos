@@ -667,7 +667,7 @@ public:
                         uint32_t* layer = nullptr) const;
     bool held(int key, uint32_t layer, uint32_t version) const;
     bool whole(int key, uint32_t layer) const;
-    bool layer_whole(uint16_t layer, uint32_t version) const;
+    bool layer_whole(uint16_t layer, uint32_t version, Rect rows = {}) const;
     bool rest_keep(uint16_t layer, uint32_t version) const { return gpu_ready() && layer_whole(layer, version); }
     uint32_t layer_held(uint16_t layer) const;
     bool stand_stalled() const { return stand_on_ && stand_idle_ >= kStandTicks; }
@@ -1005,7 +1005,7 @@ private:
     int piece_make(uint16_t layer, GpuKind kind, int w);
     bool piece_ext(int key, const PaintedExt& e, Rect view);
     bool band_whole(int key, int b, Rect reach, int hp, uint32_t version) const;
-    bool pieces_whole(const int* keys, int n, uint32_t version) const;
+    bool pieces_whole(const int* keys, int n, uint32_t version, Rect rows = {}) const;
     int64_t piece_owed(int key, uint32_t version) const;
     int64_t id_owed() const;
     int master_key(uint16_t layer) const;

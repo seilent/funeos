@@ -1271,10 +1271,15 @@ bool GlBackend::band_whole(int key, int b, Rect reach, int hp, uint32_t version)
     return done >= 0 && first <= y0 && done >= y1;
 }
 
-bool GlBackend::pieces_whole(const int* keys, int n, uint32_t version) const
+bool GlBackend::pieces_whole(const int* keys, int n, uint32_t version, Rect rows) const
 {
     Rect reach = paint_[(size_t)keys[0]].reach;
     int hp = shape(keys[0]).h - 2;
+    if (!rows.empty()) {
+        if (rows.y0 < reach.y0 || rows.y1 > reach.y1)
+            return false;
+        reach = Rect{reach.x0, rows.y0, reach.x1, rows.y1};
+    }
     if (hp <= 0 || reach.empty())
         return false;
     for (int b = fdiv(reach.y0, hp); b <= fdiv(reach.y1 - 1, hp); b++)
@@ -1863,7 +1868,7 @@ bool GlBackend::held(int key, uint32_t layer, uint32_t version) const
 
 bool GlBackend::whole(int key, uint32_t layer) const { return open_ && p_->gpu_up() && table_.whole(key, layer); }
 
-bool GlBackend::layer_whole(uint16_t layer, uint32_t version) const
+bool GlBackend::layer_whole(uint16_t layer, uint32_t version, Rect rows) const
 {
     if (!open_ && scr_ && !scr_->scan_on())
         return true;
@@ -1871,7 +1876,7 @@ bool GlBackend::layer_whole(uint16_t layer, uint32_t version) const
         if (!open_ || (!p_->gpu_up() && p_->gpu_off()))
             return true;
     if (int keys[kGlPieces], n = piece_keys(layer, keys); n > 0)
-        return pieces_whole(keys, n, version);
+        return pieces_whole(keys, n, version, rows);
     if (int key = painted_key(layer)) {
         if (key >= (int)paint_.size() || !paint_[(size_t)key].known)
             return false;

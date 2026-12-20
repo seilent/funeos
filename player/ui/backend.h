@@ -120,7 +120,7 @@ public:
     bool warm_owed() const;
     bool warm_owed(WarmBy by) const;
     static constexpr int64_t rest_spent() { return 0; }
-    bool layer_whole(uint16_t layer, uint32_t version) const;
+    bool layer_whole(uint16_t layer, uint32_t version, Rect rows = {}) const;
     static constexpr uint32_t layer_held(uint16_t) { return 0; }
     static constexpr bool stand_stalled() { return false; }
     static constexpr bool master_whole(const FrameSources&, uint16_t, uint32_t) { return true; }

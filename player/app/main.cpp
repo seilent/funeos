@@ -4982,8 +4982,11 @@ std::string fonts_dir();
         app.set_library(Snapshot::empty());
     if (snap && !boot) {
         bool no_new = kind == "history" && f.size() > 3 && f[3] == "new";
+        CardView cv;
+        if (kind == "phonenp")
+            cv = CardView{1, 1, dirs.data, false, false, true};
         app.set_library(snap, no_new ? std::vector<uint32_t>{} : newest_albums(*snap, dirs.data, kNewest),
-                        Folders::build(*snap, dirs.data + "/" + kPathsFile), {}, SearchIndex::build(snap));
+                        Folders::build(*snap, dirs.data + "/" + kPathsFile), {}, SearchIndex::build(snap), cv);
         app.set_artist_list(album_artist_list(snap));
         PlaylistSet lists;
         bool none = kind == "playlists" && f.size() > 2 && f[2] == "none";

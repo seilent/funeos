@@ -4697,12 +4697,18 @@ bool SdMachine::adopt_fix()
     fix_ms_ = std::max<int64_t>(kRepairMs, (int64_t)bound) +
               (c.find(std::string("\0--claim\0", 9)) != std::string::npos ? kCheckSlackMs : 0);
     fix_until_ = ops_.now_ms() + fix_ms_;
+    int64_t prefer = -1;
+    unsigned long long from = 0;
+    size_t st = c.find(std::string("\0--start\0", 9));
+    if (st != std::string::npos && sscanf(c.c_str() + st + 9, "%19llu", &from) == 1)
+        prefer = (int64_t)from;
     disk_ = d;
     part_.clear();
     rec_ = cover_ = false;
     mount_type_.clear();
     std::string node = p_.dev + "/" + d, block = p_.block;
-    io("layout", [node, block, d](SysOps& ops, SdJob& j) { j.rc = {read_layout(ops, node, block, d, j)}; },
+    io("layout",
+       [node, block, d, prefer](SysOps& ops, SdJob& j) { j.rc = {read_layout(ops, node, block, d, j, prefer)}; },
        [this](SdJob& j) {
            if (j.rc[0]) {
                fprintf(stderr, "funeos: sd %s layout: %s: %s\n", disk_.c_str(), j.text.c_str(), strerror(j.rc[0]));

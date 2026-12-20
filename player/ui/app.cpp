@@ -55762,11 +55762,12 @@ void App::nav_warm(int64_t now)
     int n = land || page ? 1 : 0;
     for (int i = 0; i < n; i++)
         nav_note(ids[i], now, land);
-    uint16_t set = n ? ids[0] : 0;
+    int w = nav_on() && !stack_.empty() ? 0 : n;
+    uint16_t set = w ? ids[0] : 0;
     if (set == nav_warm_)
         return;
     nav_warm_ = set;
-    backend_.warm_layers(WarmBy::Nav, fd::Warm::Rest, &nav_src_, ids, n);
+    backend_.warm_layers(WarmBy::Nav, fd::Warm::Rest, &nav_src_, ids, w);
 }
 
 int App::nav_parts(uint32_t v, Rect* out, int cap) const

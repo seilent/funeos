@@ -208,6 +208,7 @@ lib sys/boottarget.cpp ab
 lib sys/gpt.cpp ab
 lib sys/setup.cpp ab
 lib sys/a105upt.cpp bcb|initupt
+lib sys/upttext.cpp bcb|initupt
 lib sys/initupt.cpp initupt
 lib sys/a105update.cpp bcb
 lib sys/rkupdate.cpp rk
@@ -420,6 +421,7 @@ rescue_lib lib/section.cpp
 rescue_lib lib/util.cpp
 rescue_lib sys/backlight.cpp
 rescue_lib sys/fwlist.cpp
+rescue_lib sys/upttext.cpp initupt
 rescue_lib ui/accent.cpp
 rescue_lib ui/palette.cpp
 rescue_lib ui/frame.cpp

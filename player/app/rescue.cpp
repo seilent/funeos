@@ -16,6 +16,7 @@
 #include "../lib/util.h"
 #include "../sig/sig.h"
 #include "../sys/backlight.h"
+#include "../sys/upttext.h"
 #include "../ui/accent.h"
 #include "../ui/tokens.h"
 
@@ -382,6 +383,9 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
     } else if (id == "install") {
         line = std::string(board::kName) + ".upt not installed";
         sub = busy ? "try again in a minute" : l;
+        if constexpr (board::kUpdateKind == board::UpdateKind::InitUpt)
+            if (!busy && head(l, "fail "))
+                sub = init_result_text(l.substr(5));
     } else if (id == "repair") {
         sub = l;
     } else if (id == "builtin") {

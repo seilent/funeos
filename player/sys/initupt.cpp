@@ -109,23 +109,6 @@ std::string init_arm(const std::string& dir, const std::string& path, const UptI
     return "";
 }
 
-std::string init_result_text(const std::string& word)
-{
-    if (word == "file" || word == "statement" || word == "record")
-        return std::string(board::kUpdateFile) + " failed the check";
-    if (word == "slot" || word == "node" || word == "unpack")
-        return upt_result_text("write");
-    if (word == "part")
-        return "the update could not be written, try again";
-    if (word == "space")
-        return "not enough room on the dap";
-    if (word == "busy")
-        return "try again in a minute";
-    if (word == "tries")
-        return "the update did not finish";
-    return upt_result_text(word);
-}
-
 bool init_result(const std::string& dir, std::string& line, UptInfo& info)
 {
     std::string res = dir + "/" + kInitResult, rec = dir + "/" + kInitApply, tries = dir + "/" + kInitTries, word;

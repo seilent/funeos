@@ -416,78 +416,9 @@ bool upt_drop_on_ok(const std::string& word, const std::string& dir)
     return (unlink((kept + ".sig").c_str()) == 0 || errno == ENOENT) && gone;
 }
 
-std::string upt_arm_text(const std::string& why)
-{
-    if constexpr (kRk) {
-        if (why.rfind("logo entry ", 0) == 0)
-            return "this update needs the computer installer";
-        if (why.rfind("heads: ", 0) == 0) {
-            bool unknown = why.find(" has no boot row") != std::string::npos;
-            return unknown || why == "heads: the unit's parts match no funeos row"
-                       ? "installed firmware unknown, use a computer"
-                       : board::kUpdateFile + std::string(" failed the check");
-        }
-    }
-    std::string f = board::kUpdateFile;
-    if (why.find(" boot tries left, want ") != std::string::npos)
-        return "too few boot tries are left";
-    if (why == "unsigned, statement key")
-        return f + " has an unknown key";
-    if (why == "unsigned, statement board")
-        return f + " is not for this model";
-    if (why == "unsigned, statement size")
-        return f + " failed the check";
-    if (why.rfind("unsigned", 0) == 0)
-        return f + " is not signed";
-    if (why == "older")
-        return f + " is older";
-    if (why.rfind("model:", 0) == 0)
-        return "model unknown, use a computer";
-    if (why == "no file" || why.rfind("file not in ", 0) == 0)
-        return f + " not found";
-    if (why.rfind("container: ", 0) == 0 || why.rfind("statement seq ", 0) == 0 ||
-        why.find(" above its partition") != std::string::npos)
-        return f + " failed the check";
-    if (why == "the player update was not removed")
-        return "player update not removed";
-    if (why.rfind("tee entry ", 0) == 0)
-        return "this update needs the computer installer";
-    return "it did not start";
-}
-
 std::string upt_result_title(const std::string& word)
 {
     return word.rfind("arm model:", 0) == 0 ? "update refused" : "update failed";
-}
-
-std::string upt_result_text(const std::string& word)
-{
-    if constexpr (board::card_stage(board::kUpdateKind)) {
-        if (word == "held")
-            return "it did not finish, use a computer";
-        if (word == "heads")
-            return "installed firmware unknown, use a computer";
-    }
-    static const std::pair<const char*, const char*> words[] = {
-        {"interrupted", "stopped before it began"},
-        {"battery", "battery low, plug it in and try again"},
-        {"nofile", " not found"},
-        {"badsig", " is not signed"},
-        {"seq", " is older"},
-        {"size", " failed the check"},
-        {"stale", "fune was installed again"},
-        {"tries", "it failed 3 times"},
-        {"write", "could not write the update"},
-        {"arm", "it did not start"},
-    };
-    if (word.empty() || word == "ok")
-        return "";
-    if (word.rfind("arm ", 0) == 0)
-        return upt_arm_text(word.substr(4));
-    for (const auto& w : words)
-        if (word == w.first)
-            return w.second[0] == ' ' ? board::kUpdateFile + std::string(w.second) : w.second;
-    return word;
 }
 
 }

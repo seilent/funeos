@@ -6,21 +6,11 @@
 #include <unistd.h>
 #include <vector>
 
+#include "../lib/hex.h"
 #include "../sig/sig.h"
 #include "isoread.h"
 
 namespace fd {
-
-std::string fw_hex(const uint8_t* p, size_t n)
-{
-    static const char* d = "0123456789abcdef";
-    std::string s;
-    for (size_t i = 0; i < n; i++) {
-        s += d[p[i] >> 4];
-        s += d[p[i] & 15];
-    }
-    return s;
-}
 
 namespace {
 
@@ -147,7 +137,7 @@ FwImage fw_identify(const std::string& path, const char* board, uint32_t floor, 
         m.lines_bad = lines < 0;
     }
     if (stmt && (c == sig::FwCheck::Ok || c == sig::FwCheck::Key))
-        m.key = fw_hex(s.id, sig::kIdLen);
+        m.key = hex_str(s.id, sig::kIdLen);
     if (stmt && c == sig::FwCheck::Ok) {
         if (m.id && (id.version != s.version || id.seq != s.seq)) {
             m.hide = FwHide::Disagree;

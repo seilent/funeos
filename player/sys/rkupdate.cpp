@@ -12,11 +12,12 @@
 #include <unistd.h>
 #include <vector>
 
+#include "../lib/hex.h"
 #include "../lib/rkboot.h"
+#include "../lib/rksha1.h"
 #include "../lib/util.h"
 #include "../sig/sig.h"
 #include "a105upt.h"
-#include "mbedtls/sha1.h"
 
 namespace fd {
 
@@ -25,18 +26,6 @@ namespace {
 constexpr uint64_t kRkMisc = 0x400000;
 constexpr size_t kRkBlock = 1u << 20, kRkLead = 512;
 constexpr char kLogoSum[] = "/etc/funeos/logo";
-
-bool sha1_spans(const RkSpan* spans, size_t n, uint8_t* id)
-{
-    mbedtls_sha1_context c;
-    mbedtls_sha1_init(&c);
-    bool ok = mbedtls_sha1_starts(&c) == 0;
-    for (size_t i = 0; ok && i < n; i++)
-        ok = mbedtls_sha1_update(&c, spans[i].data, spans[i].size) == 0;
-    ok = ok && mbedtls_sha1_finish(&c, id) == 0;
-    mbedtls_sha1_free(&c);
-    return ok;
-}
 
 bool pread_full(int fd, uint8_t* p, size_t n, uint64_t at)
 {
@@ -130,9 +119,9 @@ std::string rk_slice(const std::string& path, UptHeader& h, const UptEntry& boot
         return "the boot row of " + row.fw + " not read";
     uint8_t sha[32];
     sig::sha256(img.data(), img.size(), sha);
-    if (rk_hex(sha, sizeof sha) != row.sha)
+    if (hex_str(sha, sizeof sha) != row.sha)
         return "the boot row of " + row.fw + " differs from its sum";
-    std::string why = boot_rule(img.data(), img.size(), sha1_spans);
+    std::string why = boot_rule(img.data(), img.size(), rk_sha1);
     if (!why.empty())
         return "the boot row of " + row.fw + ": " + why;
     UptEntry boot;
@@ -157,7 +146,8 @@ std::string rk_layout(const UpdEnv& env)
 }
 
 std::string rk_heads(const UpdEnv& env, const std::string& path, UptHeader& h, const std::string& text, uint64_t& seq,
-                     const std::function<void()>& feed, const std::vector<std::pair<std::string, std::string>>& seen)
+                     const std::function<void()>& feed, const std::vector<std::pair<std::string, std::string>>& seen,
+                     const std::atomic<bool>* cancel)
 {
     const UptEntry* boots = nullptr;
     std::vector<DX160Head> rows;
@@ -165,22 +155,10 @@ std::string rk_heads(const UpdEnv& env, const std::string& path, UptHeader& h, c
     if (!why.empty())
         return why;
     std::vector<std::pair<std::string, std::string>> known = seen;
-    auto prefix = [&](const char* part, uint64_t n) {
-        std::string key = std::string(part) + " " + std::to_string(n);
-        for (const auto& x : known)
-            if (x.first == key)
-                return x.second;
-        std::string dev = slot_part(env, part, 0), got;
-        uint8_t sha[32];
-        if (!dev.empty() && part_sha(dev, n, sha, feed, env.io))
-            got = rk_hex(sha, sizeof sha);
-        known.push_back({key, got});
-        return got;
-    };
     const DX160Head* fu = nullptr;
     for (const DX160Head& r : rows)
-        if (!fu && r.kind == "funeos" && prefix("boot", r.len) == r.sha &&
-            prefix("backup", r.system_len) == r.system_sha)
+        if (!fu && r.kind == "funeos" && part_prefix(env, "boot", r.len, feed, known, cancel) == r.sha &&
+            part_prefix(env, "backup", r.system_len, feed, known, cancel) == r.system_sha)
             fu = &r;
     if (!fu)
         return "the unit's parts match no funeos row";
@@ -198,14 +176,15 @@ std::string rk_boot(const std::string& path, UptHeader& h, const std::string& te
     std::string why = heads_of(h, text, boots, rows);
     if (!why.empty())
         return why;
-    std::string want = rk_hex(sha, 32);
+    std::string want = hex_str(sha, 32);
     for (const DX160Head& r : rows)
         if (r.kind == "boot" && r.sha == want)
             return rk_slice(path, h, *boots, r);
     return "no boot row is the record's boot";
 }
 
-std::string rk_running(const UpdEnv& env, const std::string& path, const UptHeader& head)
+std::string rk_running(const UpdEnv& env, const std::string& path, const UptHeader& head,
+                       const std::atomic<bool>* cancel)
 {
     const UptEntry* e = entry_named(head, "heads");
     if (!e)
@@ -221,13 +200,13 @@ std::string rk_running(const UpdEnv& env, const std::string& path, const UptHead
         return "heads entry not read";
     UptHeader h = head;
     uint64_t seq = 0;
-    return rk_heads(env, path, h, text, seq, {});
+    return rk_heads(env, path, h, text, seq, {}, {}, cancel);
 }
 
 std::string rk_logo(const UptHeader& h)
 {
     const UptEntry* logo = entry_named(h, "logo");
-    return logo && rk_hex(logo->sha, sizeof logo->sha) == trim(read_text(kLogoSum))
+    return logo && hex_str(logo->sha, sizeof logo->sha) == trim(read_text(kLogoSum))
                ? ""
                : "logo entry differs from the running image's";
 }
@@ -300,7 +279,7 @@ std::string rk_boot_rule(const UpdEnv& env)
     std::vector<uint8_t> img;
     if (!read_boot(slot_part(env, "boot", 0), img))
         return "boot does not read as a boot image";
-    return boot_rule(img.data(), img.size(), sha1_spans);
+    return boot_rule(img.data(), img.size(), rk_sha1);
 }
 
 int rk_writer(const std::string& root, uint64_t& size, uint8_t* sha)
@@ -317,7 +296,7 @@ int rk_writer(const std::string& root, uint64_t& size, uint8_t* sha)
     else if (!read_boot(emmc_part("boot"), boot))
         why = "boot does not read as a boot image";
     else if (!rk_writer_listed(boot.data(), boot.size(), rd.data(), rd.size(), std::string(rows.begin(), rows.end()),
-                               sha1_spans, out, sha, why) &&
+                               rk_sha1, out, sha, why) &&
              why.empty())
         why = "the composed writer is no row of " + sum;
     int fd = why.empty() ? (int)syscall(SYS_memfd_create, "funeos-writer", MFD_CLOEXEC) : -1;

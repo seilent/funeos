@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "../sig/sig.h"
+#include "hex.h"
 #include "nwa.h"
 #include "upt.h"
 
@@ -35,17 +36,6 @@ inline uint32_t rk_le32(const uint8_t* p)
 }
 
 inline uint64_t rk_paged(uint64_t n) { return (n + kBootPage - 1) / kBootPage * kBootPage; }
-
-inline std::string rk_hex(const uint8_t* p, size_t n)
-{
-    static const char* x = "0123456789abcdef";
-    std::string s;
-    for (size_t i = 0; i < n; i++) {
-        s += x[p[i] >> 4];
-        s += x[p[i] & 15];
-    }
-    return s;
-}
 
 inline bool dec(const std::string& s, uint64_t& v)
 {
@@ -182,7 +172,7 @@ inline const DX160Head* dx160_head_of(const uint8_t* boot, size_t n, const std::
         if ((h.kind != "ibasso" && h.kind != "funeos") || h.len > n)
             continue;
         sig::sha256(boot, (size_t)h.len, sha);
-        if (rk_hex(sha, sizeof sha) == h.sha)
+        if (hex_str(sha, sizeof sha) == h.sha)
             return &h;
     }
     return nullptr;
@@ -241,7 +231,7 @@ inline bool rk_writer_listed(const uint8_t* boot, size_t n, const uint8_t* ramdi
     if (!why.empty())
         return false;
     sig::sha256(out.data(), out.size(), sha);
-    std::string bytes = std::to_string(out.size()), want = rk_hex(sha, 32);
+    std::string bytes = std::to_string(out.size()), want = hex_str(sha, 32);
     for (size_t at = 0, nl = 0; at < rows.size(); at = nl + 1) {
         nl = rows.find('\n', at);
         if (nl == std::string::npos)

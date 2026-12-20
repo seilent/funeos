@@ -16,6 +16,7 @@
 
 #include "../board/board.h"
 #include "../bt/spawn.h"
+#include "../lib/hex.h"
 #include "../lib/nwa.h"
 #include "../lib/util.h"
 #include "../sig/sig.h"
@@ -184,6 +185,21 @@ bool part_sha(const std::string& dev, uint64_t n, uint8_t* sha, const std::funct
     return range_sha(dev, 0, n, sha, tick, io, cancel);
 }
 
+std::string part_prefix(const UpdEnv& env, const std::string& part, uint64_t n, const std::function<void()>& feed,
+                        std::vector<std::pair<std::string, std::string>>& seen, const std::atomic<bool>* cancel)
+{
+    std::string key = part + " " + std::to_string(n);
+    for (const auto& x : seen)
+        if (x.first == key)
+            return x.second;
+    std::string dev = slot_part(env, part.c_str(), 0), got;
+    uint8_t sha[32];
+    if (!dev.empty() && part_sha(dev, n, sha, feed, env.io, cancel))
+        got = hex_str(sha, sizeof sha);
+    seen.push_back({key, got});
+    return got;
+}
+
 bool rec_stale(const UpdRecord& r, const uint8_t* boot_sha)
 {
     if (memcmp(boot_sha, r.boot_before, 32) == 0 || memcmp(boot_sha, r.e[kRecEntries - 1].sha, 32) == 0)
@@ -294,18 +310,8 @@ bool nwa_fup(const UpdEnv& env)
     return !nvp_node(env, kNvpFup, fup, at) || at == NvpAt::Bad || nvp_fup_set(fup);
 }
 
-std::string sha_hex(const uint8_t* sha)
-{
-    std::string out;
-    for (size_t i = 0; i < 32; i++) {
-        out += "0123456789abcdef"[sha[i] >> 4];
-        out += "0123456789abcdef"[sha[i] & 15];
-    }
-    return out;
-}
-
 std::string nwa_heads(const UpdEnv& env, const std::string& text, uint64_t& seq, const std::function<void()>& feed,
-                      std::vector<std::pair<std::string, std::string>> seen = {})
+                      std::vector<std::pair<std::string, std::string>> seen, const std::atomic<bool>* cancel)
 {
     std::vector<HeadRow> rows;
     std::string why = heads_rows(text, rows);
@@ -317,21 +323,31 @@ std::string nwa_heads(const UpdEnv& env, const std::string& text, uint64_t& seq,
     if (!why.empty())
         return why;
     const HeadRow* row = heads_match(rows, "funeos", [&](const HeadRow& h) {
-        std::string key = h.part + " " + std::to_string(h.length);
-        for (const auto& x : seen)
-            if (x.first == key)
-                return x.second;
-        std::string dev = slot_part(env, h.part.c_str(), 0), got;
-        uint8_t sha[32];
-        if (!dev.empty() && part_sha(dev, h.length, sha, feed, env.io))
-            got = sha_hex(sha);
-        seen.push_back({key, got});
-        return got;
+        return part_prefix(env, h.part, h.length, feed, seen, cancel);
     });
     if (!row)
         return "the unit's parts match no funeos row";
     seq = row->seq;
     return "";
+}
+
+std::string board_heads(const UpdEnv& env, const std::string& path, UptHeader& h, const std::string& text,
+                        uint64_t& seq, const std::function<void()>& feed,
+                        const std::vector<std::pair<std::string, std::string>>& seen)
+{
+    if constexpr (kRk)
+        return rk_heads(env, path, h, text, seq, feed, seen);
+    else
+        return nwa_heads(env, text, seq, feed, seen, nullptr);
+}
+
+std::string arm_heads(const UpdEnv& env, const std::string& file, UptHeader& h, const std::string& text, bool texted)
+{
+    uint64_t at = 0;
+    std::string w = texted ? board_heads(env, file, h, text, at, {}, {}) : "heads entry not read";
+    if (w.empty() && at != env.image_seq)
+        w = "the unit's parts are seq " + std::to_string(at) + ", the running image " + std::to_string(env.image_seq);
+    return w.empty() ? "" : "heads: " + w;
 }
 
 std::string nwa_tee(const UpdEnv& env, const UptHeader& h, const std::function<void()>& feed)
@@ -461,14 +477,9 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         if (!m.empty())
             return "model: " + m;
         if constexpr (kRk) {
-            uint64_t at = 0;
-            std::string w = texted ? rk_heads(env, file, h, heads, at, {}) : "heads entry not read";
-            if (w.empty() && at != env.image_seq)
-                w = "the unit's parts are seq " + std::to_string(at) + ", the running image " +
-                    std::to_string(env.image_seq);
-            if (!w.empty())
-                return "heads: " + w;
-            w = rk_logo(h);
+            std::string w = arm_heads(env, file, h, heads, texted);
+            if (w.empty())
+                w = rk_logo(h);
             if (!w.empty())
                 return w;
         }
@@ -500,14 +511,9 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
     if (!r.source)
         return kAb ? "file not in " + env.data_dir + " or on the card" : "file not in " + env.data_dir;
     if constexpr (kNw) {
-        uint64_t at = 0;
-        std::string w = texted ? nwa_heads(env, heads, at, {}) : "heads entry not read";
-        if (w.empty() && at != env.image_seq)
-            w = "the unit's parts are seq " + std::to_string(at) + ", the running image " +
-                std::to_string(env.image_seq);
-        if (!w.empty())
-            return "heads: " + w;
-        w = nwa_tee(env, h, {});
+        std::string w = arm_heads(env, file, h, heads, texted);
+        if (w.empty())
+            w = nwa_tee(env, h, {});
         if (!w.empty())
             return w;
     }
@@ -955,7 +961,9 @@ UpdEnd Engine::finish()
     if constexpr (kRk) {
         bool equal[kRecSlots] = {};
         uint8_t boot[32];
-        bool all = hash_slot(equal, boot);
+        if (!hash_slot(equal, boot))
+            return hold("a part not read after the write");
+        bool all = true;
         for (size_t i = 0; all && i < kRecEntries; i++)
             all = equal[i];
         return all ? clear("ok") : hold("a part differs from the record after the write");
@@ -1191,18 +1199,27 @@ bool Engine::source(std::string& why)
         return false;
     }
     uint32_t floor = (uint32_t)r_.floor;
-    if constexpr (kRk) {
+    if constexpr (kNw || kRk) {
+        if constexpr (kNw) {
+            std::string m = nwa_model(env_);
+            if (!m.empty()) {
+                log("model: " + m);
+                why = "model";
+                return false;
+            }
+        }
         std::string w;
         if (r_.state == RecState::Writing) {
             log("writing, the staged file is the record's, heads not checked, floor " + std::to_string(floor));
-            w = texted ? rk_boot(copy_, head_, heads, r_.e[kRecBoot].sha) : "heads entry not read";
+            if constexpr (kRk)
+                w = texted ? rk_boot(copy_, head_, heads, r_.e[kRecBoot].sha) : "heads entry not read";
         } else {
             uint64_t at = 0;
             std::vector<std::pair<std::string, std::string>> seen;
             for (size_t i = 0; have_parts_ && i < kRecEntries; i++)
                 seen.push_back({std::string(board::kRecNames[i]) + " " + std::to_string(r_.e[i].size),
-                                sha_hex(parts_[i])});
-            w = texted ? rk_heads(env_, copy_, head_, heads, at, h_.feed, seen) : "heads entry not read";
+                                hex_str(parts_[i], 32)});
+            w = texted ? board_heads(env_, copy_, head_, heads, at, h_.feed, seen) : "heads entry not read";
             if (w.empty() && at >= UINT32_MAX)
                 w = "heads row seq " + std::to_string(at) + " above any statement seq";
             if (w.empty())
@@ -1212,33 +1229,6 @@ bool Engine::source(std::string& why)
             log("heads: " + w);
             why = "heads";
             return false;
-        }
-        floor = std::max(floor, env_.own_seq == UINT32_MAX ? UINT32_MAX : env_.own_seq + 1);
-    }
-    if constexpr (kNw) {
-        std::string m = nwa_model(env_);
-        if (!m.empty()) {
-            log("model: " + m);
-            why = "model";
-            return false;
-        }
-        if (r_.state == RecState::Writing) {
-            log("writing, the staged file is the record's, heads not checked, floor " + std::to_string(floor));
-        } else {
-            uint64_t at = 0;
-            std::vector<std::pair<std::string, std::string>> seen;
-            for (size_t i = 0; have_parts_ && i < kRecEntries; i++)
-                seen.push_back({std::string(board::kRecNames[i]) + " " + std::to_string(r_.e[i].size),
-                                sha_hex(parts_[i])});
-            std::string w = texted ? nwa_heads(env_, heads, at, h_.feed, seen) : "heads entry not read";
-            if (w.empty() && at >= UINT32_MAX)
-                w = "heads row seq " + std::to_string(at) + " above any statement seq";
-            if (!w.empty()) {
-                log("heads: " + w);
-                why = "heads";
-                return false;
-            }
-            floor = std::max(floor, (uint32_t)at + 1);
         }
         floor = std::max(floor, env_.own_seq == UINT32_MAX ? UINT32_MAX : env_.own_seq + 1);
     }

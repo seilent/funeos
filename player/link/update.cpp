@@ -3,6 +3,7 @@
 #include "../board/board.h"
 #include "../core/log.h"
 #include "../lib/art.h"
+#include "../lib/hex.h"
 #include "../sys/fwid.h"
 #include "../sys/fwlist.h"
 #include "../sys/update.h"
@@ -227,7 +228,7 @@ void LinkServer::update(Peer& p, LinkCommand& c, int64_t now)
         if (!code && want_.gen && p.gen == want_.gen && st.version == want_.version && st.seq == want_.seq) {
             uint8_t h[sig::kShaLen];
             sig::sha256(j.sig.data(), j.sig.size(), h);
-            j.go = fw_hex(h, sizeof h) == want_.hash;
+            j.go = hex_str(h, sizeof h) == want_.hash;
         }
     } else if (c.type == m::UPD_END && !code) {
         if (art_->update_held())

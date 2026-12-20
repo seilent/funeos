@@ -4,8 +4,9 @@
 #include <cstring>
 #include <vector>
 
+#include "../../player/lib/hex.h"
+#include "../../player/lib/rksha1.h"
 #include "gpt.h"
-#include "mbedtls/sha1.h"
 #include "os.h"
 #include "stock.h"
 
@@ -48,18 +49,6 @@ static_assert(kUptCrcAt - upt_changes_at(kM500Board) - kUptChangeAt == kM500Chan
 
 uint32_t le32(const uint8_t* p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
 
-bool rk_sha1(const RkSpan* spans, size_t n, uint8_t* id)
-{
-    mbedtls_sha1_context c;
-    mbedtls_sha1_init(&c);
-    bool ok = mbedtls_sha1_starts(&c) == 0;
-    for (size_t i = 0; ok && i < n; i++)
-        ok = mbedtls_sha1_update(&c, spans[i].data, spans[i].size) == 0;
-    ok = ok && mbedtls_sha1_finish(&c, id) == 0;
-    mbedtls_sha1_free(&c);
-    return ok;
-}
-
 std::string digits(const std::string& s)
 {
     size_t at = s.find_first_not_of('0');
@@ -68,7 +57,7 @@ std::string digits(const std::string& s)
 
 }
 
-std::string hex(const uint8_t* p, size_t n) { return rk_hex(p, n); }
+std::string hex(const uint8_t* p, size_t n) { return hex_str(p, n); }
 
 const UptEntry* Release::entry(const std::string& name) const
 {

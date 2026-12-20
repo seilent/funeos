@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "../board/board.h"
+#include "../lib/hex.h"
 #include "../lib/util.h"
 #include "a105upt.h"
 #include "fwid.h"
@@ -71,7 +72,7 @@ UptCheck init_check_upt(const std::string& path, const std::atomic<bool>* cancel
     info->why = s.why;
     info->changes = head.changes;
     info->seq = s.seq;
-    info->sha = fw_hex(sha, sizeof sha);
+    info->sha = hex_str(sha, sizeof sha);
     info->running = s.sign != UptSign::Unsigned && s.seq == floor;
     return UptCheck::Ok;
 }

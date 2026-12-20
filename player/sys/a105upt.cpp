@@ -260,7 +260,11 @@ UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel
     std::string why;
     SlotMatch m;
     if constexpr (kRk) {
-        why = rk_running(env ? *env : upd_env(), path, head);
+        if (e != UptError::Ok) {
+            fprintf(stderr, "funeos: update check, %s\n", upt_error_name(e));
+            return UptCheck::Bad;
+        }
+        why = rk_running(env ? *env : upd_env(), path, head, cancel);
         m = cancel && cancel->load() ? SlotMatch::Cancelled : why.empty() ? SlotMatch::Other : SlotMatch::Failed;
     } else {
         m = slot_same(head, env, cancel, why);
@@ -269,7 +273,7 @@ UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel
         return UptCheck::Cancelled;
     if (m == SlotMatch::Failed) {
         fprintf(stderr, "funeos: update check, %s\n", why.c_str());
-        info->why = kRk ? "installed firmware unknown, use a computer" : "installed firmware unreadable";
+        info->why = kRk ? upt_arm_text("heads: " + why) : "installed firmware unreadable";
         return UptCheck::Bad;
     }
     info->running = m == SlotMatch::Same;

@@ -99,6 +99,9 @@ std::string slot_part(const UpdEnv& env, const char* name, int slot);
 uint64_t part_bytes(const UpdEnv& env, const std::string& dev);
 bool part_sha(const std::string& dev, uint64_t n, uint8_t* sha, const std::function<void()>& tick = {},
               const MiscIo& io = {}, const std::atomic<bool>* cancel = nullptr);
+std::string part_prefix(const UpdEnv& env, const std::string& part, uint64_t n, const std::function<void()>& feed,
+                        std::vector<std::pair<std::string, std::string>>& seen,
+                        const std::atomic<bool>* cancel = nullptr);
 bool rec_stale(const UpdRecord& r, const uint8_t* boot_sha);
 bool charger_boot(const std::string& cmdline);
 std::string upd_player_off(const char* tag);
@@ -137,9 +140,11 @@ struct UptEntry;
 std::string rk_layout(const UpdEnv& env);
 std::string rk_heads(const UpdEnv& env, const std::string& path, UptHeader& h, const std::string& text, uint64_t& seq,
                      const std::function<void()>& feed,
-                     const std::vector<std::pair<std::string, std::string>>& seen = {});
+                     const std::vector<std::pair<std::string, std::string>>& seen = {},
+                     const std::atomic<bool>* cancel = nullptr);
 std::string rk_boot(const std::string& path, UptHeader& h, const std::string& text, const uint8_t* sha);
-std::string rk_running(const UpdEnv& env, const std::string& path, const UptHeader& head);
+std::string rk_running(const UpdEnv& env, const std::string& path, const UptHeader& head,
+                       const std::atomic<bool>* cancel = nullptr);
 std::string rk_logo(const UptHeader& h);
 std::string rk_misc_rest(const UpdEnv& env, uint8_t* sector = nullptr);
 std::string rk_zero_head(const UpdEnv& env);

@@ -22,6 +22,7 @@
 #include "../core/clock.h"
 #include "../core/ifaces.h"
 #include "../lib/cards.h"
+#include "../lib/hex.h"
 #include "../lib/md5.h"
 #include "../lib/rkboot.h"
 #include "../lib/util.h"
@@ -318,7 +319,7 @@ bool pl_statement(const std::string& path, FwImage& m, sig::PlStatement& st, std
         std::string raw = st.body + std::string((const char*)st.sig, sizeof st.sig);
         uint8_t h[sig::kShaLen];
         sig::sha256(raw.data(), raw.size(), h);
-        sha = fw_hex(h, sizeof h);
+        sha = hex_str(h, sizeof h);
     }
     if (c != sig::PlCheck::Ok) {
         m.word = sig::pl_reason(c);
@@ -357,7 +358,7 @@ void pl_prune(const PlJob& j, PlDone& d, const std::atomic<bool>* cancel)
         std::string sha;
         if (!pl_statement(j.card + "/" + n, m, st, sha))
             continue;
-        std::string pin = fw_hex(st.pin, sizeof st.pin);
+        std::string pin = hex_str(st.pin, sizeof st.pin);
         if (((pin == j.build && st.seq < j.seq) || (pin != j.build && pin != kbuild)) &&
             unlink((j.card + "/" + n).c_str()) == 0) {
             fprintf(stderr, "funeos: %s removed, pinned to %s at seq %u\n", n.c_str(), st.pin_version.c_str(),
@@ -453,7 +454,7 @@ int upd_writer_same(const std::string& root, uint64_t& size, uint8_t* sha)
     h.end(sha);
     struct stat st;
     bool kept = fstat(fd, &st) == 0 && (uint64_t)st.st_size == size;
-    if (got == size && kept && fw_hex(sha, sig::kShaLen) == want)
+    if (got == size && kept && hex_str(sha, sig::kShaLen) == want)
         return fd;
     ::close(fd);
     fprintf(stderr, "funeos: %s%s %s, no image install\n", root.c_str(), kWriterImage,
@@ -638,7 +639,7 @@ UptCheck pl_stage(const std::string& card, const std::string& data, bool writabl
     }
     uint8_t h[sig::kShaLen];
     sig::sha256(raw.data(), raw.size(), h);
-    std::string sha = fw_hex(h, sizeof h), dir = pl_back_dir(card, data), name[2], held[2], r = "fune " + run.version;
+    std::string sha = hex_str(h, sizeof h), dir = pl_back_dir(card, data), name[2], held[2], r = "fune " + run.version;
     std::lock_guard<std::mutex> l(stage_mu);
     sig::PrevLine p;
     std::string pp = data + "/player.prev";

@@ -51031,18 +51031,20 @@ void App::list_settle(bool same, int64_t now)
     list_look_due_ = same && (owe || rest_look_ != drawn);
     list_look_owe_ = list_look_due_ && owed;
     bool bump = !list_look_due_ && (owe || rest_look_ != drawn);
-    rest_bump(kScreen, {}, false);
     if (bump) {
         list_log_.clear();
         list_owe_ = false;
         list_owed_n_ = 0;
         list_ver_++;
     }
-    if (same && list_cpu_) {
-        rest_shown_ = rest_ver_;
-    } else if (same && (shown + 1 == rest_ver_ || backend_.rest_keep(kRestPage, shown))) {
-        rest_prev_ = shown;
-        rest_prev_look_ = at;
+    if (ListView* v = same ? rest_list(rest_id_) : nullptr; v && v->collapse()) {
+        rest_bump(kScreen, {}, false);
+        if (list_cpu_) {
+            rest_shown_ = rest_ver_;
+        } else if (shown + 1 == rest_ver_ || backend_.rest_keep(kRestPage, shown)) {
+            rest_prev_ = shown;
+            rest_prev_look_ = at;
+        }
     }
     list_wait_ = same;
 }

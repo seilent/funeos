@@ -43298,8 +43298,11 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
                 o->a = 256;
                 o->rest = rest;
             }
-            if (Op* o = quad(kOverLift, kPageList, Rect{g.r.x0, g.r.y0 - g.view, g.r.x1, g.r.y1 - g.view},
-                             Xform::at(0, fx_int(g.view)), 256)) {
+            if (Op* o = f.add_rows(kOverLift, g.view)) {
+                o->layer = kPageList;
+                o->src = Rect{g.r.x0, g.r.y0 - g.view, g.r.x1, g.r.y1 - g.view};
+                o->a = 256;
+                o->rest = rest;
                 o->version = list_ver_;
                 o->clip = g.r;
             }
@@ -48133,18 +48136,18 @@ Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeo
                     o->src = parts[i];
                     o->a = 256;
                 }
-        if (Op* o = f.add(OpKind::Quad, 20)) {
+        if (Op* o = f.add_rows(20, list->view)) {
             o->layer = kPageList;
             o->version = list_run_ver_;
             o->src = Rect{l.x0, l.y0 - list->view, l.x1, l.y1 - list->view};
-            o->xf = Xform::at(0, fx_int(list->view));
             o->clip = l;
             o->a = 256;
         }
         for (size_t i = 0; i < list_steps_.size() && i < 24; i++) {
             const ListStep& s = list_steps_[i];
-            Op* o = f.add(s.kind == 2 ? OpKind::Quad : s.kind == 0 && !rest_flat_ ? OpKind::Strip : OpKind::Fill,
-                          (uint16_t)(60 + i));
+            uint16_t oid = (uint16_t)(60 + i);
+            Op* o = s.kind == 2 ? f.add_rows(oid, list->view)
+                                : f.add(s.kind == 0 && !rest_flat_ ? OpKind::Strip : OpKind::Fill, oid);
             if (!o)
                 break;
             o->clip = s.clip;
@@ -48154,7 +48157,6 @@ Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeo
                 o->layer = (uint16_t)(kPressHalo + s.k);
                 o->version = press_part_[s.k].ver;
                 o->src = Rect{s.clip.x0, s.clip.y0 - list->view, s.clip.x1, s.clip.y1 - list->view};
-                o->xf = Xform::at(0, fx_int(list->view));
             } else if (o->kind == OpKind::Strip) {
                 o->layer = kRestGround;
                 o->version = rest_ground_ver();
@@ -50040,8 +50042,9 @@ void App::album_ops(Frame& f, AlbumPage& ap, const AlbumQuads& q, int64_t now)
     }
     if (alb_ahead_live_) {
         Rect s = alb_ahead_at_;
-        int row = px64((pos64)alb_ahead_row_ * ap.pane().pitch()) + alb_ahead_d0_;
-        quad(21, s, 0, q.pane_y + row - s.y0, q.rows_clip, 256);
+        int y = q.pane_y + px64((pos64)alb_ahead_row_ * ap.pane().pitch()) + alb_ahead_d0_;
+        if (y < q.rows_clip.y1 && y + s.y1 - s.y0 > q.rows_clip.y0)
+            quad(21, s, 0, y - s.y0, q.rows_clip, 256);
     }
     Rect la = alb_at_[(int)AlbumRaster::Lines];
     quad(12, la, q.lines_x - la.x0, q.lines_y - la.y0, q.lines_clip, 256);

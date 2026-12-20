@@ -34,9 +34,9 @@ struct Xform {
     fx angle = 0;
     int hinge = 0, d = 1;
     bool swivel = false;
+    bool cam = false;
     int eye = 0;
     const Hom* hom = nullptr;
-    bool cam = false;
     int cx = 0;
     int z = 0;
 
@@ -47,7 +47,17 @@ struct Xform {
         f.y = y;
         return f;
     }
-    static Xform of(const Projection& p) { return {p.x, p.y, p.scale, p.angle, p.hinge, p.d, false}; }
+    static Xform of(const Projection& p)
+    {
+        Xform f;
+        f.x = p.x;
+        f.y = p.y;
+        f.scale = p.scale;
+        f.angle = p.angle;
+        f.hinge = p.hinge;
+        f.d = p.d;
+        return f;
+    }
     static Xform homography(const Hom* m)
     {
         Xform f;
@@ -56,18 +66,30 @@ struct Xform {
     }
     Projection projection() const { return {x, y, scale, angle, hinge, d}; }
     bool plain() const { return scale == kOne && angle == 0 && !hom; }
+    int rows_y() const { return rows_y_; }
+    bool still() const { return x == 0 && y == 0 && rows_y_ == 0; }
     int camera() const { return cam ? cx : hinge; }
     bool front() const;
     bool operator==(const Xform& o) const
     {
         if (!hom != !o.hom || (hom && !(*hom == *o.hom)))
             return false;
-        return x == o.x && y == o.y && scale == o.scale && angle == o.angle && hinge == o.hinge && d == o.d &&
-               swivel == o.swivel && eye == o.eye && camera() == o.camera() && z == o.z;
+        return x == o.x && y == o.y && rows_y_ == o.rows_y_ && scale == o.scale && angle == o.angle &&
+               hinge == o.hinge && d == o.d && swivel == o.swivel && eye == o.eye && camera() == o.camera() && z == o.z;
     }
     bool operator!=(const Xform& o) const { return !(*this == o); }
     void inverse(double* m, bool kernel = false) const;
     void forward(double* m, bool kernel = false) const;
+
+private:
+    friend struct Frame;
+    static Xform rows(int y)
+    {
+        Xform f;
+        f.rows_y_ = y;
+        return f;
+    }
+    int rows_y_ = 0;
 };
 
 Rect xform_bounds(const Xform& f, Rect r);

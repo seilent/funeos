@@ -504,8 +504,8 @@ struct Lower {
         if (gm != kId || (ga != (int)kGlAlphaOne && b.kind != OpKind::Fill) || ga <= 0)
             return 0;
         Rect rr = shifted(b.src, dx, dy);
-        bool copy = b.kind == OpKind::Quad && b.blend == Blend::Copy && b.a >= 256 && b.xf.plain() && b.gain == 256 &&
-                    !b.lift && !b.post_a;
+        bool copy = b.kind == OpKind::Quad && b.blend == Blend::Copy && b.a >= 256 && b.xf.plain() &&
+                    b.xf.still() && b.gain == 256 && !b.lift && !b.post_a;
         if ((!copy && !(b.kind == OpKind::Fill && b.a >= 256 && !b.layer)) || rr.empty())
             return 0;
         auto alike = [&](const Op& o) { return same(o.src, b.src) && same(o.clip, b.clip); };
@@ -518,8 +518,8 @@ struct Lower {
                 at++;
                 continue;
             }
-            if (o.kind != OpKind::Quad || o.blend != Blend::Over || !o.xf.plain() || o.a <= 0 || o.gain != 256 ||
-                o.lift || o.post_a || !alike(o))
+            if (o.kind != OpKind::Quad || o.blend != Blend::Over || !o.xf.plain() || !o.xf.still() || o.a <= 0 ||
+                o.gain != 256 || o.lift || o.post_a || !alike(o))
                 break;
             ids[n++] = at++;
         }
@@ -594,8 +594,8 @@ struct Lower {
         if (o.kind == OpKind::Fill)
             return o.a >= 256 && !o.layer;
         GlSrc q;
-        return o.kind == OpKind::Quad && o.blend == Blend::Copy && o.a >= 256 && o.xf.plain() && o.xf.x == 0 &&
-               o.xf.y == 0 && o.gain == 256 && !o.lift && !o.post_a && s.source(o, q) && q.fmt == GlFmt::Opaque;
+        return o.kind == OpKind::Quad && o.blend == Blend::Copy && o.a >= 256 && o.xf.plain() && o.xf.still() &&
+               o.gain == 256 && !o.lift && !o.post_a && s.source(o, q) && q.fmt == GlFmt::Opaque;
     }
 
     Rect solid_hole(int at, int i1, fx dx, fx dy, Rect area) const

@@ -414,7 +414,7 @@ void part_job(SysOps& ops, int fd, const std::string& block, const std::string& 
 
 void table_job(SysOps& ops, const std::string& node, const std::string& block, const std::string& d,
                const std::string& seqf, const std::string& mseq, uint64_t start, uint64_t total, uint8_t type,
-               bool table, SdJob& j)
+               bool table, bool wipe, SdJob& j)
 {
     int fd = -1, e = ops.claim(node, &fd);
     uint8_t s[512], w[512] = {}, got[512];
@@ -431,11 +431,11 @@ void table_job(SysOps& ops, const std::string& node, const std::string& block, c
         j.text = "gpt backup header";
         e = clear(total - 1);
     }
-    if (!e && table) {
+    if (!e && (table || wipe)) {
         j.text = "gpt header";
         e = clear(1);
     }
-    if (!e && table) {
+    if (!e && (table || wipe)) {
         j.text = "sector 0";
         e = ops.read_at(fd, 0, s, sizeof s);
     }
@@ -451,6 +451,16 @@ void table_job(SysOps& ops, const std::string& node, const std::string& block, c
         bool wrote = false;
         e = ops.write_sector(fd, 0, s, w, got, &wrote);
         j.part_wrote = j.part_wrote || wrote;
+    } else if (!e && wipe) {
+        uint8_t z[512];
+        memcpy(z, s, sizeof z);
+        memset(z + 446, 0, 64);
+        if (memcmp(z, s, sizeof z)) {
+            j.text = "write";
+            bool wrote = false;
+            e = ops.write_sector(fd, 0, s, z, got, &wrote);
+            j.part_wrote = j.part_wrote || wrote;
+        }
     }
     ops.drop(fd);
     if (e || !table) {
@@ -3343,14 +3353,15 @@ int SdMachine::format_table(const std::string& d, const std::string& cid, uint64
         return EIO;
     }
     uint8_t type = ex ? 0x07 : 0x0C;
+    bool wipe = !table && fmt_whole_;
     fmt_table_ = true;
     set(SdState::Formatting);
     if (table)
         log_info("funeos: sd format %s: partition table, partition 1 from sector %llu, type %02x\n", node.c_str(),
                  (unsigned long long)start, type);
     io("table",
-       [node, block, d, seqf, mseq, start, total, type, table](SysOps& ops, SdJob& j) {
-           table_job(ops, node, block, d, seqf, mseq, start, total, type, table, j);
+       [node, block, d, seqf, mseq, start, total, type, table, wipe](SysOps& ops, SdJob& j) {
+           table_job(ops, node, block, d, seqf, mseq, start, total, type, table, wipe, j);
        },
        [this, d, start](SdJob& j) { table_done(j, d, start); });
     return 0;
@@ -3388,6 +3399,8 @@ void SdMachine::table_done(SdJob& j, const std::string& d, uint64_t start)
         part_ = p_.dev + "/" + p1;
         rec_ = cover_ = false;
     } else {
+        if (j.part_wrote)
+            log_info("funeos: sd format: %s old partition table cleared\n", d.c_str());
         fmt_disk_ = true;
     }
     format_tail();

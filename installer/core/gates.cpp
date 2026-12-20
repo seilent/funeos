@@ -344,7 +344,7 @@ const char* const kA30OtherModel =
 const char* const kA30OtherSeries =
     "This is an {0} series player, not the {1} series you picked. {2}, and pick the {0} series.";
 const char* const kA30Cm4Note = "The firmware of this player's audio processor is a version not tested with funeOS, "
-                                "so playback with the screen off may not work (sha256 {0}).";
+                                "so playback with the screen off may not work.";
 const char* const kA30PickNote = "This player's NW-A series could not be read, so funeOS for the {0} series you picked "
                                  "is on it. If the player is of another series, funeOS may not work as it should.";
 const char* const kA30MidNote = "This player's {0} GB storage is not the size Sony recorded, so it may have been "

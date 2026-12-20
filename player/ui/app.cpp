@@ -692,6 +692,8 @@ void App::start(int64_t now)
     if (style_on()) {
         phase_ = Phase::Home;
         motion_end(now);
+    } else if (enter_waits()) {
+        enter_wait_ = {true, now, 0};
     } else {
         begin_home_enter(now, ms(tok::motion_homeEnterStagger));
         motion_begin(now);
@@ -1504,9 +1506,10 @@ void App::peek_slices(int64_t now, bool all)
     if constexpr (board::kMipPan) {
         SpriteRun& r = peek_run_;
         uint64_t sig = peek_stamp(now);
-        if (!sig && !all)
+        bool hold = enter_wait_.on;
+        if (!sig && !all && !hold)
             return;
-        if (!r.stage || r.sig != sig) {
+        if (!r.stage || (r.sig != sig && !hold)) {
             r.stage = 1;
             r.row = 0;
             r.sig = sig;
@@ -1526,7 +1529,7 @@ void App::peek_slices(int64_t now, bool all)
         int n = 0;
         fonts_.begin_frame(-1);
         for (; r.stage; n++) {
-            bool whole = next && r.stage == 3 && !t8;
+            bool whole = next && r.stage == 3 && !t8 && !hold;
             int k = whole ? 3 : r.stage - 1;
             if (!all && !sprite_fits(r.ns[k], n, whole))
                 break;
@@ -1556,7 +1559,7 @@ void App::peek_slices(int64_t now, bool all)
                     qp1_gen_++;
                 }
             } else {
-                if (r.gen != qp_gen_ &&
+                if (r.gen != qp_gen_ && !hold &&
                     (all || whole || (r.row > 0 && r.row + rows >= peek_sprite_.r.y1 - peek_sprite_.r.y0))) {
                     r.stage = 1;
                     r.row = 0;
@@ -1580,7 +1583,7 @@ void App::peek_slices(int64_t now, bool all)
                 r.rows = peek_side_on_ ? 0 : std::max(1, r.row);
                 if (r.row >= h) {
                     qp_.set_retry(r.retry);
-                    peek_stale_ = r.retry;
+                    peek_stale_ = r.retry || (hold && (!sig || sig != r.sig || r.gen != qp_gen_));
                     peek_sig_ = r.retry ? 0 : r.sig;
                     peek_tried_ = r.retry ? r.sig : 0;
                     peek_runs_++;
@@ -5608,6 +5611,36 @@ void App::begin_home_enter(int64_t now, int stagger)
     pan_press_end();
     phase_end_ = now + end;
     full_ = true;
+}
+
+bool App::enter_waits()
+{
+    return board::kMipPan && phase_ == Phase::HomeEnter && stack_.empty() && !qp_front_ && over_ == Over::None &&
+           !off_ && !po_ && !storage_ && !lock_shown_ && !saver_.shown() && prefs().quickplay && prebuild_on_ &&
+           sprite_bands_ != 0 && qp_back() && !peek_builds_ && !peek_runs_;
+}
+
+void App::enter_wait_tick(int64_t now)
+{
+    EnterWait& w = enter_wait_;
+    if (enter_waits()) {
+        w.ticks++;
+        if (!peek_run_.stage && qp_rebuild_due())
+            rebuild_quickplay();
+        peek_slices(now, false);
+        return;
+    }
+    w.on = false;
+    log_info("funeos: home enter held %lld ms, %d ticks, peek %s\n", (long long)(now - w.at), w.ticks,
+             peek_runs_ ? "banded" : peek_builds_ ? "whole" : "unbuilt");
+    if (phase_ == Phase::HomeEnter) {
+        begin_home_enter(now, ms(tok::motion_homeEnterStagger));
+        motion_begin(now);
+        return;
+    }
+    for (Item& it : items_)
+        it.enter.set(kOne);
+    peek_enter_.set(kOne);
 }
 
 void App::move_focus(int to, int64_t now, bool animate)
@@ -21448,7 +21481,7 @@ bool App::frame_held(int64_t now)
             log_info("funeos: first drawable frame at %lld ms, run %u from %lld ms\n", (long long)now,
                      sys_->card_run_record().id, (long long)sys_->card_run_record().start);
     }
-    if (turn_.at >= 0)
+    if ((enter_wait_.on && !style_on()) || turn_.at >= 0)
         return true;
     if (held_at(now))
         return true;
@@ -29040,7 +29073,9 @@ void App::tick_at(int64_t now)
         leave_tick(now);
         leave_cols_tick(layer0_gen_ == g0);
         bool quiet = now - last_input_ >= kPrebuildMs && !(input_waiting_ && input_waiting_());
-        if (pan_wait_.on)
+        if (enter_wait_.on)
+            enter_wait_tick(now);
+        else if (pan_wait_.on)
             pan_wait_tick(now);
         else if (bd_warm_due())
             bd_warm();
@@ -29864,7 +29899,7 @@ int64_t App::wake_step() const
         take(post_end_ >= 0 && postpone_ && !post_shown() ? std::max(now_ + 1, post_end_ + 2 * period_ms()) : now_ + 1);
     if (!style_on() && prebuild_due(now_))
         take(prebuild_runs() ? std::max(prebuild_at(), now_ + 16) : prebuild_at());
-    if (!style_on() && pan_wait_.on)
+    if (!style_on() && (pan_wait_.on || enter_wait_.on))
         take(now_ + 16);
     if (!style_on() && prep_late_ && press_from_ != PressFrom::None && !move_.live() &&
         (press_.band >= 0 || prep_band_ >= 0 || press_home_ > 0 ||

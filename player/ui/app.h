@@ -4321,6 +4321,8 @@ private:
     bool pan_wait(bool front, bool drag, fx x, int64_t now);
     void pan_wait_tick(int64_t now);
     void pan_wait_drop(const char* why);
+    bool enter_waits();
+    void enter_wait_tick(int64_t now);
     void quickplay_event(const Event& e, int64_t now);
     bool quickplay_touch(const Event& e, int64_t now);
     void play_tile(int64_t now, bool knob);
@@ -5198,6 +5200,11 @@ private:
         uint64_t sent = 0;
         size_t held = 0;
     } pan_wait_;
+    struct EnterWait {
+        bool on = false;
+        int64_t at = 0;
+        int ticks = 0;
+    } enter_wait_;
     bool pan_held_ = false;
     int64_t pan_held_at_ = -1;
     bool press_return_on_ = true, pan_clip_on_ = true;

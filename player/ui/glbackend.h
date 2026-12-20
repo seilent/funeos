@@ -787,6 +787,7 @@ public:
     static constexpr bool holds_twins() { return true; }
     void drop_secret(uint16_t layer, uint32_t version);
     uint64_t run_seq() const { return run_.seq; }
+    bool run_uploads() const { return run_.uploads; }
     int64_t tick_budget() const { return tick_; }
     int64_t begin_budget() const;
     int64_t ahead_used() const { return ahead_used_; }
@@ -811,7 +812,7 @@ private:
         int64_t at = 0;
         GpuPath path = GpuPath::None;
         int holds = 0;
-        bool lost = false, moved = false;
+        bool lost = false, moved = false, uploads = false;
         uint32_t run = 0, post = 0, first = 0;
         bool post_stale = false, land = false, nostale_said = false, in_hold = false, rest = false, waited = false,
              rest_said = false;

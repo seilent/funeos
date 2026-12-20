@@ -640,14 +640,24 @@ stpbt() {
     ((lsmode)) || "$T/bin/$H-strip" "$out/bin/funeos-stpbt"
 }
 
-csr() {
+bz_hciattach() {
     local cc=$T/bin/$H-gcc b=$S/bluez-5.87
-    btcc "$cc" $fast $arch -static -Wall -Wextra -o "$out/bin/funeos-psload" "$here/tools/psload.c" -Wl,--gc-sections
-    btcc "$cc" $small $arch -static -I"$b" -I"$b/lib" -o "$out/bin/hciattach" "$b/tools/hciattach.c" \
+    btcc "$cc" $small $arch -static -I"$b" -I"$b/lib" "$@" -o "$out/bin/hciattach" "$b/tools/hciattach.c" \
         "$b/tools/hciattach_st.c" "$b/tools/hciattach_ti.c" "$b/tools/hciattach_tialt.c" "$b/tools/hciattach_ath3k.c" \
         "$b/tools/hciattach_qualcomm.c" "$b/tools/hciattach_intel.c" "$b/tools/hciattach_bcm43xx.c" -L"$P/usr/lib" \
         -lbluetooth -Wl,--gc-sections
-    ((lsmode)) || "$T/bin/$H-strip" "$out/bin/funeos-psload" "$out/bin/hciattach"
+    ((lsmode)) || "$T/bin/$H-strip" "$out/bin/hciattach"
+}
+
+csr() {
+    btcc "$T/bin/$H-gcc" $fast $arch -static -Wall -Wextra -o "$out/bin/funeos-psload" "$here/tools/psload.c" \
+        -Wl,--gc-sections
+    ((lsmode)) || "$T/bin/$H-strip" "$out/bin/funeos-psload"
+    bz_hciattach
+}
+
+bcm() {
+    bz_hciattach -DFIRMWARE_DIR=\"/lib/firmware/brcm\"
 }
 
 bt_lists() {
@@ -656,7 +666,8 @@ bt_lists() {
     if [[ $bt_arch == a32 ]]; then
         stpbt > "$lsdir/raw"
     elif [[ $bt_arch != a64g ]]; then
-        (st_ldacrt && st_aptxrt && st_asrsrt && tools && { [[ $bt_arch != mips ]] || csr; }) > "$lsdir/raw"
+        (st_ldacrt && st_aptxrt && st_asrsrt && tools && { [[ $bt_arch != mips ]] || csr; } &&
+            { [[ $bt_arch != a64 ]] || bcm; }) > "$lsdir/raw"
     else
         : > "$lsdir/raw"
     fi
@@ -814,6 +825,7 @@ all() {
         collect
         tools
         [[ $bt_arch != mips ]] || csr
+        [[ $bt_arch != a64 ]] || bcm
     fi
     repro
     list

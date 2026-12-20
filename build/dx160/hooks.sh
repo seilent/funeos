@@ -48,8 +48,7 @@ hook_kernel() {
             ;;
         inputs)
             if package bt; then
-                bpp=$(FUNEOS_PKG_ARCH=$arch "$repo/build/pkg/brcm_patchram_plus.sh") ||
-                    die "build/pkg/brcm_patchram_plus.sh $arch failed"
+                [[ -f $bt/bin/hciattach ]] || die "no $bt/bin/hciattach, run BOARD=$b player/bt/build.sh"
             fi
             ;;
         check)
@@ -198,8 +197,7 @@ EOF
                 add 644 "$vendor/$s" "$p" vendor
             done < "$repo/build/dx160/vendor.txt"
             if package bt; then
-                add 755 "$bpp/brcm_patchram_plus" usr/bin/brcm_patchram_plus pkg
-                add 644 "$bpp/licenses/brcm_patchram_plus.txt" usr/share/doc/funeos/licenses/brcm_patchram_plus.txt license
+                add 755 "$bt/bin/hciattach" usr/bin/hciattach bt
             fi
             stage_ramdisk "$dir/writer.files" "$dir/wrd" writer
             python3 "$repo/build/lib/cpio.py" write "$dir/writer.files" "$dir/wrd" "$epoch" "$dir/writer.img" ||

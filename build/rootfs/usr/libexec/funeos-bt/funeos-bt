@@ -330,8 +330,7 @@ chip_dx160() {
     local a
     conf "$dname"
     a=$(bdaddr "$r/data/funeos/bt/bt_macaddr.txt")
-    start hciattach "$r/usr/bin/brcm_patchram_plus" --enable_hci --baudrate 1500000 --no2bytes \
-        --patchdir "$r/lib/firmware/brcm" "$r/dev/ttyS0" --tosleep=50000 --use_baudrate_for_download --bd_addr "$a"
+    start hciattach "$r/usr/bin/hciattach" -n -s 115200 "$r/dev/ttyS0" bcm43xx 1500000 flow nosleep "$a"
 }
 
 sdio_aic() {
@@ -519,7 +518,10 @@ cmd_init() {
         hci_up || failed "no hci0"
     elif [ $fam = dx160 ]; then
         wait_for 10 stpbt_up
-        pid_of hciattach > /dev/null || failed "brcm_patchram_plus exited: $(tail -n 1 "$run/hciattach.log" 2> /dev/null | masked)"
+        ! grep -q "^Patch not found" "$run/hciattach.log" 2> /dev/null ||
+            failed "no patch in /lib/firmware/brcm for the chip's local name"
+        pid_of hciattach > /dev/null ||
+            failed "hciattach exited: $(tail -n 1 "$run/hciattach.log" 2> /dev/null | masked)"
         hci_up || failed "no hci0"
     else
         wait_for 10 hci_up || failed "no hci0"

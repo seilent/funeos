@@ -132,7 +132,8 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `dbus-daemon` (NW-A105, DX160, HiBy M500) | dbus | 1.16.2 | AFL-2.1 or GPL-2.0-or-later | https://dbus.freedesktop.org/ | `dbus-1.16.2.tar.xz` |
 | `dbus-daemon` (NW-A30, NW-A40 and NW-A50 series) | dbus | 1.16.2 | AFL-2.1 or GPL-2.0-or-later | https://dbus.freedesktop.org/ | `dbus-1.16.2.tar.xz` (built by `player/bt/build.sh` with `BOARD=a30`, `BOARD=a40` or `BOARD=a50`) |
 | `dbus-daemon` | Expat | 2.9.0 | MIT | https://libexpat.github.io/ | `expat-2.9.0.tar.xz` |
-| `brcm_patchram_plus` (DX160) | brcm-patchram-plus, patched (`build/pkg/brcm_patchram_plus-patchdir.patch`) | AsteroidOS `8b4a2d84` | Apache-2.0 | https://github.com/AsteroidOS/brcm-patchram-plus | `brcm_patchram_plus-8b4a2d84.c`, `brcm_patchram_plus-8b4a2d84.c.COPYING` (`src/main.c` and `COPYING`, fetched by `build/pkg/brcm_patchram_plus.sh`) |
+| `hciattach` (DX160) | BlueZ tools, `hciattach` only | 5.87 | GPL-2.0-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` (built by `player/bt/build.sh` with `BOARD=dx160`) |
+| `hciattach` (DX160) | libbluetooth (BlueZ) | 5.87 | GPL-2.0-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` |
 | all | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | all | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
@@ -440,9 +441,6 @@ These parts of the images are not built here.
 - `libcutils.so` and `liblog.so` (NW-A30, NW-A40 and NW-A50 series): Copyright (c) 2005-2008, The Android Open Source Project
   (in `aosp-libcutils-liblog.txt`, with the Apache-2.0 text Sony gives with it).
 - wpa_supplicant: Copyright (c) 2002-2026, Jouni Malinen <j@w1.fi> and contributors. All Rights Reserved.
-- brcm-patchram-plus: Copyright (C) 2009-2011 Broadcom Corporation. I changed `src/main.c`: a `--patchdir` option
-  that reads the controller's local name and loads the patch of that name, and an exit on a failed UART read
-  (`build/pkg/brcm_patchram_plus-patchdir.patch`).
 - Expat: Copyright (c) 1998-2000 Thai Open Source Software Center Ltd and Clark Cooper, Copyright (c) 2001-2025 Expat
   maintainers.
 - ncurses: Copyright 2018-2024,2025 Thomas E. Dickey, Copyright 1998-2017,2018 Free Software Foundation, Inc.
@@ -464,7 +462,7 @@ Each file in `/usr/share/doc/funeos/licenses/` is named after its component: `mu
 `bluez-alsa.txt`, `alsa-lib.txt`, `alsa-utils.txt`, `dbus.txt`, `glib.txt`, `pcre2.txt`, `libffi.txt`, `sbc.txt`,
 `libopenaptx.txt`, `libopenaptx-readme.txt`, `ldacBT.txt`, `libldac.txt`, `libldac-notice.txt`, `libldac-dec.txt`,
 `libldac-dec-notice.txt`, `umtprd.txt`, `mbedtls.txt`, `mtd-utils.txt`, `busybox.txt`, `linux.txt`, `android-tools.txt`,
-`mincrypt.txt`, `e2fsprogs.txt`, `exfatprogs.txt`, `wpa_supplicant.txt`, `libnl.txt`, `brcm_patchram_plus.txt`,
+`mincrypt.txt`, `e2fsprogs.txt`, `exfatprogs.txt`, `wpa_supplicant.txt`, `libnl.txt`,
 `expat.txt`, `readline.txt`, `ncurses.txt`, `ca-certificates.txt`, `noto-cjk.txt`, `nanum.txt`, `chatthai.txt`,
 `qcacld.txt`, `glibc.txt`, `libgcc.txt`, `aosp-libglibc_bridge.txt`,
 `aosp-libcutils-liblog.txt`.

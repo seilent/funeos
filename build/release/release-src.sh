@@ -143,7 +143,6 @@ for k in "${kassets[@]}"; do
 done
 
 "$repo/player/build.sh" source
-FUNEOS_PKG_ARCH=a64 "$repo/build/pkg/brcm_patchram_plus.sh" source
 FUNEOS_PKG_ARCH=a32 "$repo/build/pkg/glibc.sh" source
 
 FUNEOS_MTP_OUT=$tmp/mtp "$repo/player/mtp/build.sh" src

@@ -36157,6 +36157,7 @@ bool App::MoveSrc::layer(uint16_t id, LayerRef& r) const
         r.fmt = LayerFmt::Masked;
         r.ox = m.pivrow_left;
         r.oy = m.pivrow_y;
+        r.gen = app->pivrow_gen_;
         return true;
     }
     if (id == kMvHeadRow) {
@@ -40625,9 +40626,7 @@ void App::pivrow_render(PageId id, int left, int right)
     int w = right - left;
     m.pivrow = Layer(w, y1 - y0);
     m.pivrow_y = y0;
-#ifdef FD_GL
     pivrow_gen_++;
-#endif
     Canvas c(m.pivrow);
     uint32_t g = palette(ui_scheme()).bg;
     c.set_keyed(true, g);

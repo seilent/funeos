@@ -5393,7 +5393,8 @@ private:
         PrepStamp opened, stamp;
     };
     PressOpen press_;
-    uint32_t layer0_gen_ = 0, content_gen_ = 0, tail_gen_ = 0, layer0_show_gen_ = 0, layer0_out_gen_ = 0;
+    uint32_t layer0_gen_ = 0, content_gen_ = 0, tail_gen_ = 0, pivrow_gen_ = 0, layer0_show_gen_ = 0,
+             layer0_out_gen_ = 0;
     uint32_t subs_gen_ = 0;
     Layer subs_{0, 0};
     std::vector<Rect> sub_homes_, sub_srcs_;
@@ -5756,7 +5757,7 @@ private:
     uint64_t shot_hud_seq_ = 0;
     LayerBuf leave_twin_;
     int np_page_focus_ = -1, np_page_thumb_ = -1;
-    uint32_t tile_gen_ = 0, pivrow_gen_ = 0;
+    uint32_t tile_gen_ = 0;
     uint32_t leave_twin_ground_ = tok::key_layer;
     Buffer* shot_land_ = nullptr;
     int64_t shot_spare_ = -1;

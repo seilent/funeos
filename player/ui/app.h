@@ -3465,7 +3465,7 @@ private:
     Chrome* chrome_look(bool leave, ChromeLook& l);
     void move_chrome_ops(Frame& f, bool leave, int& row_a);
     void move_home_ops(Frame& f);
-    bool move_retargetable();
+    bool move_retargetable() const;
     void move_retarget(int64_t now);
     void leave_read(const char* where, int64_t at);
     void move_touch_down(const Event& e);

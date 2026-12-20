@@ -42425,7 +42425,7 @@ void App::move_home_ops(Frame& f)
     }
 }
 
-bool App::move_retargetable()
+bool App::move_retargetable() const
 {
     if (!move_.live() || move_.reversed() || !mv_.swapped || phase_ != Phase::PageEnter || stack_.empty() ||
         over_ != Over::None)
@@ -42433,8 +42433,7 @@ bool App::move_retargetable()
     PageId id = top();
     if (id == PageId::Np || id == PageId::UsbDac || (guarded(id) && exit_gated(id)))
         return false;
-    if ((id == PageId::Bt && bt_page_.back_key() != BtPage::Act::Back) ||
-        (id == PageId::CompanionPair && pair_page_.back_key() != PairPage::Act::Back))
+    if ((id == PageId::Bt && bt_page_.header_closes()) || (id == PageId::CompanionPair && pair_page_.window_open()))
         return false;
     return !(hub_page(id) && hub_at(id).pivot() == kFolderPivot) && id != PageId::Service;
 }

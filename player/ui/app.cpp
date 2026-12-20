@@ -9020,11 +9020,26 @@ void App::card_back()
     want_lyrics();
 }
 
-std::string App::card_status() const
+CardWhy App::card_why() const
 {
     if (!sys_ || sys_->mounted() || sys_->exported() || sys_->formatting() || sys_->card_changing())
-        return "";
-    return sys_->card_out() ? "no card" : sys_->card_unfinished() ? "format not finished" : "card error";
+        return CardWhy::None;
+    return sys_->card_out() ? CardWhy::Out : sys_->card_unfinished() ? CardWhy::Unfinished : CardWhy::Error;
+}
+
+std::string App::card_status() const
+{
+    switch (card_why()) {
+    case CardWhy::Out:
+        return "no card";
+    case CardWhy::Unfinished:
+        return "format not finished";
+    case CardWhy::Error:
+        return "card error";
+    case CardWhy::None:
+        break;
+    }
+    return "";
 }
 
 void App::card_gone(int64_t now)
@@ -18045,6 +18060,7 @@ SettingsInfo App::settings_info() const
     }
     about_info(i);
     i.logs = board::kLogCopy != board::LogCopy::None && i.sys && i.card;
+    i.card_why = card_why();
     i.logs_busy = sys_ && sys_->logs_copying() ? logs_full_ ? 2 : 1 : 0;
     i.usb_dac = usb_dac_on();
     i.usb_failed = sys_ && (sys_->usb_switch_failed() || (web_usb_on() && web_m_.latched));

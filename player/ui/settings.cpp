@@ -28,6 +28,8 @@ constexpr int kAccentOff = -1;
 const char* kPivotNames[] = {"general", "output", "effects", "library", "display", "screens", "power", "connect",
                              "system"};
 static_assert(std::size(kPivotNames) == (size_t)SettingsPage::Pivot::Count);
+const char* kCardWords[] = {"", "no card", "format not finished", "unreadable"};
+static_assert(std::size(kCardWords) == (size_t)CardWhy::Error + 1);
 static_assert((int)SettingsPage::Key::LedCharging - (int)SettingsPage::Key::LedIdle + 1 == kLedSlots);
 static_assert((int)SettingsPage::Key::LedChargingLevel - (int)SettingsPage::Key::LedIdleLevel + 1 == kLedSlots);
 constexpr int kDropped = board::kHosted ? (int)SettingsPage::Pivot::Connect : -1;
@@ -599,6 +601,8 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
         row(Key::OnlinePhotos, "online photos", online(prefs_.fetch_art), held(Key::OnlinePhotos));
     }
     pv = Pivot::System;
+    if (!host && info_.card_why != CardWhy::None)
+        row(Key::CardState, "card", kCardWords[(int)info_.card_why], true);
     if (!host && info_.card)
         row(Key::ExportSettings, "export settings", "", true);
     if (!host && info_.card && info_.backups)
@@ -654,6 +658,8 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
             r.words.push_back("checking");
         else if (r.key == Key::CopyLogs || r.key == Key::CopyFullLogs)
             r.words.push_back("copying");
+        else if (r.key == Key::CardState)
+            r.words.assign(std::begin(kCardWords) + 1, std::end(kCardWords));
         else if (r.key == Key::Rescan) {
             r.words.push_back("scanning");
             r.words.push_back("scan failed");

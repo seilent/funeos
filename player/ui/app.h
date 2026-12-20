@@ -3306,6 +3306,7 @@ private:
     void want_lyrics();
     void remote_held(RemoteHeld& h) const;
     void card_back();
+    CardWhy card_why() const;
     std::string card_status() const;
     void card_gone(int64_t now);
     void lyrics_loaded();

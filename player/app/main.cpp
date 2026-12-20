@@ -7355,6 +7355,13 @@ std::string fonts_dir();
                                     app.sys_event(e, t);
                                 }});
                 fk = which == "logsfull" ? K::CopyFullLogs : K::CopyLogs;
+            } else if (which == "cardnone" || which == "cardunfinished" || which == "cardbad" ||
+                       which == "cardnonedim") {
+                shot_sys.out = which == "cardnone" || which == "cardnonedim";
+                shot_sys.held = which == "cardunfinished";
+                shot_sys.unread = which == "cardunfinished" || which == "cardbad";
+                app.set_sys(&shot_sys);
+                fk = which == "cardnonedim" ? K::About : K::CardState;
             } else {
                 fprintf(stderr, "shot: unknown settings row %s\n", which.c_str());
                 return 2;

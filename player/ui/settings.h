@@ -23,6 +23,8 @@ struct SettingsService {
 
 constexpr int kSleepEnd = -1;
 
+enum class CardWhy : uint8_t { None, Out, Unfinished, Error };
+
 struct SettingsInfo {
     bool usb_offered = false, charge_file = false, card_out = false, updating = false, sys = false;
     bool jack_detect = board::kJackKind != board::JackKind::None;
@@ -47,6 +49,7 @@ struct SettingsInfo {
     std::string go_why;
     int logs_busy = 0;
     uint32_t held = 0;
+    CardWhy card_why = CardWhy::None;
     std::string firmware;
     std::vector<SettingsService> services;
 #ifdef FD_BOARD_A105
@@ -78,6 +81,7 @@ struct SettingsInfo {
                web == o.web && adb_off == o.adb_off &&
                scrob_parked == o.scrob_parked && package == o.package && unit_low == o.unit_low && news == o.news &&
                logs == o.logs && logs_busy == o.logs_busy && held == o.held && firmware == o.firmware &&
+               card_why == o.card_why &&
                services == o.services &&
                go_back == o.go_back && go_checking == o.go_checking && go_why == o.go_why
 #ifdef FD_BOARD_A105
@@ -259,6 +263,7 @@ public:
         Playlists,
         History,
         Apps,
+        CardState,
         Count
     };
     enum class Pivot : uint8_t { General, Output, Effects, Library, Display, Screens, Power, Connect, System, Count };

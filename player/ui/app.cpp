@@ -11302,8 +11302,7 @@ void App::lift_opener(int64_t now)
         prof::Scope pl(prof::Layer1);
         fonts_.begin_frame(-1);
         menu_scratch();
-        Canvas lc = layer_canvas(layer_[1]);
-        layer_bounds_ = menu_.render(lc, fonts_, now, false);
+        layer_bounds_ = over_render(layer_[1], now);
         fonts_.begin_frame(kGlyphCap);
         over_whole();
     }

@@ -404,8 +404,8 @@ const char* const kA30Checking = "Checking the backup in {0}.";
 const char* const kA30SetBad = "The backup in {0} changed since it was made ({1}). Put that folder back as it was, "
                                "then run the installer again.";
 const char* const kA30NoRecordCutNoBand =
-    "The install record does not name this player's backup, so the interrupted install or update cannot be finished "
-    "with this installer.";
+    "The install record does not name this player's backup. The interrupted install or update cannot be finished, "
+    "and Sony's firmware cannot be restored, with this installer. Keep the report.";
 const char* const kA30NoRecordCut = "The install record does not name this player's backup. To put Sony's firmware "
                                     "back, {0}. After that, {1}.";
 const char* const kA30ReleaseChanged =
@@ -431,10 +431,12 @@ const char* const kA30WriteStopped =
     "Writing funeOS stopped ({0}). Run the installer again to finish or to restore Sony's firmware.";
 const char* const kA30WriteStoppedFinish = "Writing funeOS stopped ({0}). Run the installer again to finish.";
 const char* const kA30WriteLayoutChanged =
-    kA40Ships ? "Writing funeOS stopped ({0}). The player's storage no longer matches an NW-A30, NW-A40 or NW-A50 "
-                "series player, so another run stops at the start."
-              : "Writing funeOS stopped ({0}). The player's storage no longer matches an NW-A30 or an NW-A50 series "
-                "player, so another run stops at the start.";
+    kA40Ships ? "Writing funeOS stopped ({0}). The player's internal storage no longer matches an NW-A30, NW-A40 or "
+                "NW-A50 series player. Neither funeOS nor Sony's firmware can be written to it with this installer. "
+                "Keep the report."
+              : "Writing funeOS stopped ({0}). The player's internal storage no longer matches an NW-A30 or an NW-A50 "
+                "series player. Neither funeOS nor Sony's firmware can be written to it with this installer. Keep the "
+                "report.";
 const char* const kA30RestoreStopped = "Writing Sony's firmware stopped ({0}). {1}.";
 const char* const kA30RestoreStoppedEarlier = "Writing the player's earlier firmware back stopped ({0}). {1}.";
 const char* const kA30TriesOut = "Writing part of the player's firmware failed twice. {0}.";

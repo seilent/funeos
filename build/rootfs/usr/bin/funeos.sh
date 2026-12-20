@@ -150,7 +150,7 @@ cnm=
 rbin=$r/usr/bin/funeos-rescue
 rmode=0
 resc=
-rwhy=
+rwhy= gwhy=
 dwhy=
 hent= hcls= hver= hseq= hsize= hmt= hbld= himg= hkg= hneed= hq= hb= rq=
 pbin= pver= pline= pst=
@@ -1721,6 +1721,12 @@ fix_words() {
 
 gate_msg() {
     local a b c
+    if [ -n "${gmenu:-}" ]; then
+        say "recovery gate: $1, menu"
+        gate_back
+        gwhy=$2
+        return 1
+    fi
     say "crash net: $1, no recovery"
     echo $blv 2> /dev/null > "$bl"
     if [ -n "${3:-}" ]; then
@@ -1779,7 +1785,7 @@ gate_ro() {
 }
 
 recovery_gate() {
-    local v= x dev n f rc=0 seq=0 lty lnode lrec
+    local v= x dev n f rc=0 seq=0 lty lnode lrec gmenu=${1:-}
     mtp_strays
     read -r seq 2>/dev/null < "$r/etc/funeos/seq"
     case $seq in '' | *[!0-9]*) seq=0 ;; esac
@@ -1814,6 +1820,7 @@ recovery_gate() {
     done
     if [ -z "$f" ]; then
         gate_back
+        [ -z "${gmenu:-}" ] || { gwhy="no card image"; return 1; }
         crash_dead "crash net: no card image" "crashed 3 times in a row"
     fi
     for n in $rnames; do
@@ -1965,6 +1972,11 @@ crashnet() {
         crash_dead "$q" "$l"
     fi
     if [ $fam = ap80 ]; then
+        if rescue_ok; then
+            resc=$e
+            say "$w, crash net, rescue"
+            return
+        fi
         say "$w, crash net, no recovery"
         crash_dead "$q" "$l"
     fi
@@ -3215,7 +3227,7 @@ settle() {
     local rc=0
     jrun || rc=$?
     [ $rc = 0 ] && return 0
-    if rescue_ok; then
+    if rescue_ok && { [ $rc != 2 ] || [ $fam != ap80 ]; }; then
         [ -n "$resc" ] || resc=journal
         say "data dir not settled, journal rc $rc, rescue"
         return 1
@@ -3298,8 +3310,11 @@ quiet_mark() {
 }
 
 rescue_ok() {
-    [ $fam = x1600 ] && [ -f "$rbin" ] && [ ! -L "$rbin" ] && [ -x "$rbin" ] &&
-        [ "$(find "$rbin" -maxdepth 0 -type f -user "$(id -u)" 2> /dev/null)" = "$rbin" ]
+    local u
+    u=$(id -u)
+    [ $fam != ap80 ] || u=1001
+    { [ $fam = x1600 ] || [ $fam = ap80 ]; } && [ -f "$rbin" ] && [ ! -L "$rbin" ] && [ -x "$rbin" ] &&
+        [ "$(find "$rbin" -maxdepth 0 -type f -user "$u" 2> /dev/null)" = "$rbin" ]
 }
 
 rdone() {
@@ -3314,7 +3329,7 @@ rdone() {
 
 rkey() {
     local f=$r/tmp/funeos-rescue.key x= y
-    [ $fam = x1600 ] || return 0
+    { [ $fam = x1600 ] || [ $fam = ap80 ]; } || return 0
     if [ "$1" = 1 ] && rescue_ok && [ -f "$r/etc/init.d/S12z_funeos_rescue" ]; then
         rdone
     fi
@@ -3324,7 +3339,7 @@ rkey() {
         resc=key
         [ "$x" = logo ] && rlogo=1
         say "rescue key held, ${x:-power} form"
-    elif [ "$1" = 1 ] && [ $fam = x1600 ] && [ "$(find "$f" -maxdepth 0 -type f -user "$(id -u)" 2> /dev/null)" = "$f" ]; then
+    elif [ "$1" = 1 ] && [ "$(find "$f" -maxdepth 0 -type f -user "$(id -u)" 2> /dev/null)" = "$f" ]; then
         rm -f "$f"
         say "rescue key held with no usable rescue"
         crash_dead "no rescue" "no recovery menu"
@@ -3871,7 +3886,7 @@ rleave() {
         return 0
     fi
     rtook=1
-    resc= rwhy= rums=0 rlogo=0 pst=
+    resc= rwhy= gwhy= rums=0 rlogo=0 pst=
     say "rescue left"
     data_stop && settle && data_dir
 }
@@ -3904,7 +3919,7 @@ rexit() {
                 jrun || rc=$?
                 if [ $rc = 1 ]; then
                     say "rescue exit $status, data dir not settled"
-                    resc=journal rwhy= rums=0
+                    resc=journal rwhy= gwhy= rums=0
                     return 0
                 fi
                 [ $rc = 0 ] || say "data dir: two copies kept, funeos starts on funeos"
@@ -3920,7 +3935,7 @@ rexit() {
                 slot_reset
                 safe1=0
                 [ $status = 0 ] || safe1=1
-                resc= rwhy= rums=0 rlogo=0 pst=
+                resc= rwhy= gwhy= rums=0 rlogo=0 pst=
                 data_dir
                 say "rescue exit $status, start funeos"
                 return 0
@@ -3961,6 +3976,11 @@ rexit() {
                 runmount
                 gone_wait
                 put_n 0
+                if [ $fam = ap80 ] && ! recovery_gate menu; then
+                    [ "$e" != memory ] || put "$memx" 0
+                    resc=recovery rwhy=
+                    return 0
+                fi
                 recovery || rc=$?
                 [ "$rc" != 2 ] || rleave "rescue exit 13, recovery held"
                 return 0
@@ -3968,7 +3988,7 @@ rexit() {
             14)
                 say "rescue exit 14, card step"
                 lun_clear
-                rums=0
+                rums=0 gwhy=
                 if lun_set; then
                     rums=1
                     rrec exported
@@ -3992,7 +4012,7 @@ rexit() {
     if [ -n "$rq" ]; then
         vwait
         quiet_mark rescue "$rq"
-        rq= resc= rwhy= rlogo=0
+        rq= resc= rwhy= gwhy= rlogo=0
         if data_stop && settle; then
             slot_reset
             safe1=0 pst=
@@ -4019,7 +4039,8 @@ data_dir() {
 }
 
 rpass() {
-    local e=$resc
+    local e=$resc sd=$sd
+    [ $fam != ap80 ] || sd=$asd
     rmode=1
     gadget
     if [ $rums = 0 ]; then
@@ -4050,7 +4071,7 @@ rpass() {
         resc=menu
         hent= hcls= hver= hseq= hsize= hmt= hbld= himg= hkg= hneed= hq= hb=
     fi
-    [ -z "$rwhy" ] || set -- "$@" --why "$rwhy"
+    [ -z "${gwhy:-$rwhy}" ] || set -- "$@" --why "${gwhy:-$rwhy}"
     [ -n "$pst" ] || ! data_up || pst=$(slot_id)
     if slot player && data_up; then
         set -- "$@" --player "${pver:--}"
@@ -4088,7 +4109,7 @@ cmd_rcard() {
 }
 
 launch() {
-    local n c mx mode bin arg p u first=0 why scr b1=0 hand ul
+    local n c mx mode bin arg p u first=0 why scr b1=0 hand ul gm
     cd /
     umask 022
     echo 1 2> /dev/null > "$r/proc/sys/fs/protected_symlinks"
@@ -4269,15 +4290,21 @@ launch() {
             crashnet $n
             continue
         elif [ $n -ge 3 ]; then
+            gm=
+            rescue_ok && gm=menu
             if devbin && devtrust; then
                 say "n $n, dev binary, no recovery"
             elif [ -n "$build" ] && [ "$(cat "$d/crashnet.build" 2> /dev/null)" = "$build" ]; then
-                crash_dead "crash net: mark names this build" "crashed 3 times in a row"
-            elif ! recovery_gate; then
-                quit "crash net"
+                [ -n "$gm" ] || crash_dead "crash net: mark names this build" "crashed 3 times in a row"
+                say "n $n, crash net: mark names this build, rescue"
+                resc=crash rwhy="a reinstall was already tried"
+            elif ! recovery_gate $gm; then
+                [ -n "$gm" ] || quit "crash net"
+                resc=crash
             elif [ -z "$build" ] || ! { put "$d/crashnet.build" "$build" && sync; }; then
                 gate_back
-                crash_dead "crash net mark not written" "crash record not saved"
+                [ -n "$gm" ] || crash_dead "crash net mark not written" "crash record not saved"
+                resc=crash rwhy="crash record not saved"
             elif put_n 0; then
                 say "n $n, recovery"
                 recovery
@@ -4408,7 +4435,7 @@ launch() {
                 hand=$(head -c 1024 "$t/funeos.rescue" 2> /dev/null | head -n 1)
             rm -f "$t/funeos.rescue"
             put_n 0
-            if [ "${hand%% *}" = quiet ] && ! { rescue_ok && data_up && hand_read "$hand"; }; then
+            if [ "${hand%% *}" = quiet ] && ! { [ $fam != ap80 ] && rescue_ok && data_up && hand_read "$hand"; }; then
                 if rescue_ok && data_up; then
                     quiet_mark handoff "$hand"
                 else
@@ -4417,12 +4444,12 @@ launch() {
                 say "exit $status, quiet handoff ends, funeos starts again"
             elif rescue_ok; then
                 resc=menu
-                if [ -n "$hand" ] && hand_read "$hand"; then
+                if [ $fam != ap80 ] && [ -n "$hand" ] && hand_read "$hand"; then
                     resc=$hent
                 elif [ -n "$hand" ]; then
                     say "rescue handoff refused, the menu instead"
                 fi
-                if [ -n "$hq" ]; then
+                if [ -n "$hq" ] && [ "$resc" != menu ]; then
                     say "exit $status, quiet handoff, rescue installs fune $hver"
                 else
                     say "exit $status, rescue from the power menu${hent:+, $hent}"

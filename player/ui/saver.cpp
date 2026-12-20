@@ -15766,10 +15766,13 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                 less[i] += shrunk(laid[i], gi);
             wide = std::max(wide, (laid[i].row->run.width64 + 63) / 64 - less[i]);
         }
+        bool mirror = hw && body_dir == Dir::Rtl;
         for (size_t i = 0; i < laid.size(); i++) {
             const Row& r = laid[i];
             int x0 = hw ? hw : (wide - (r.row->run.width64 + 63) / 64 + less[i]) / 2, shift = 0,
                 drop = fx_round(fx_mul(lay->kana_drop, fx_int(r.st->px)));
+            if (mirror)
+                x0 = wide - (r.row->run.width64 + 63) / 64 + less[i];
             if (lay->indent && !hw && !r.part)
                 x0 = (r.id - first) * fx_round(fx_mul(lay->indent, fx_int(st.px)));
             if (int kx = lay->part[std::min<int>(l.part, lay->parts - 1)].anchor % 3; lay->flush && !hw && kx != kMvMid)
@@ -15802,11 +15805,12 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                     Rect{ox + b.x0, oy + b.y0, ox + b.x1, oy + b.y1}, r.id, r.part);
             }
         }
+        int hpen = mirror ? wide + hw - ((hrun.width64 + 63) >> 6) : 0;
         for (const GlyphRun::G& q : hrun.g) {
             Rect b;
             if (!fonts_.glyph_box(q.face, hs.px, (int)q.gid, b) || b.empty())
                 continue;
-            int ox = (q.x64 + q.dx64 + 32) >> 6, oy = asc + (q.dy64 >> 6);
+            int ox = hpen + ((q.x64 + q.dx64 + 32) >> 6), oy = asc + (q.dy64 >> 6);
             put(hs, q.face, 0, q.gid, (uint32_t)head_at + q.byte, ox, oy,
                 Rect{ox + b.x0, oy + b.y0, ox + b.x1, oy + b.y1}, 0, false);
         }
@@ -15820,10 +15824,11 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             };
             std::vector<RubySyl> ys = ruby_syls(mainw, rubyw);
             std::vector<const MvGlyph*> tie(ys.size(), nullptr);
-            std::vector<int> x0s((size_t)nr, INT32_MAX);
+            std::vector<int> x0s((size_t)nr, INT32_MAX), x1s((size_t)nr, INT32_MIN);
             for (const MvGlyph& q : g)
                 if (int r = row_of(q); r >= 0) {
                     x0s[(size_t)r] = std::min(x0s[(size_t)r], q.box.x0);
+                    x1s[(size_t)r] = std::max(x1s[(size_t)r], q.box.x1);
                     for (size_t k = 0; k < ys.size(); k++)
                         if (q.byte >= ys[k].m0 && q.byte < ys[k].m1 && (!tie[k] || q.byte < tie[k]->byte))
                             tie[k] = &q;
@@ -15873,11 +15878,21 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                     GlyphRun run = fonts_.run(rs, t, Dir::Auto);
                     int tw = (run.width64 + 63) >> 6,
                         x = ux0 <= ux1 ? (ux0 + ux1 - tw) / 2 : x0s[(size_t)r] == INT32_MAX ? 0 : x0s[(size_t)r];
+                    if (mirror && ux0 > ux1 && x1s[(size_t)r] > INT32_MIN)
+                        x = x1s[(size_t)r] - tw;
                     if (end[(size_t)r] > INT32_MIN)
                         x = std::max(x, end[(size_t)r] + gap);
-                    x = std::max(x, -spare);
+                    x = mirror ? std::min(std::max(x, hw - spare), hw + wide + spare - tw) : std::max(x, -spare);
                     uint32_t n = (uint32_t)t.size();
-                    if (x + tw > wide + spare) {
+                    if (mirror && tw > wide + 2 * spare) {
+                        full[(size_t)r] = 1;
+                        run = mv_dots(rs, t, wide + 2 * spare, {}, &n);
+                        tw = (run.width64 + 63) >> 6;
+                        if (tw > wide + 2 * spare)
+                            continue;
+                        x = hw + wide + spare - tw;
+                    }
+                    if (!mirror && x + tw > wide + spare) {
                         full[(size_t)r] = 1;
                         run = mv_dots(rs, t, wide + spare - x, {}, &n);
                         tw = (run.width64 + 63) >> 6;

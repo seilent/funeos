@@ -289,7 +289,8 @@ fetch() {
         return
     fi
     local part=$dst.part.$$
-    curl -sSfL --http1.1 --retry 4 --retry-all-errors -o "$part" "$url" || { echo "build.sh: download failed for $url" >&2; exit 1; }
+    curl -sSfL --http1.1 --retry 4 --retry-all-errors -o "$part" "$url" ||
+        { rm -f "$part"; echo "build.sh: download failed for $url" >&2; exit 1; }
     echo "$sha  $part" | sha256sum -c --status || { rm -f "$part"; echo "build.sh: sha256 mismatch for $url" >&2; exit 1; }
     mv "$part" "$dst"
 }
@@ -316,7 +317,7 @@ noto_get() {
         return
     fi
     local part=$dst.part.$$
-    unzip -p "$zip" "$name" > "$part" || { echo "build.sh: no $name in $zip" >&2; exit 1; }
+    unzip -p "$zip" "$name" > "$part" || { rm -f "$part"; echo "build.sh: no $name in $zip" >&2; exit 1; }
     echo "$sha  $part" | sha256sum -c --status ||
         { rm -f "$part"; echo "build.sh: sha256 mismatch for $name in $zip" >&2; exit 1; }
     mv "$part" "$dst"

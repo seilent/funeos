@@ -6494,6 +6494,7 @@ void Saver::step(int64_t now)
             int64_t edge = l.brk_edge, start = l.brk_start;
             lay(l);
             if (period && l.period) {
+                lane_gen_ += l.period > period;
                 l.period = std::max(l.period, period);
                 l.count = count;
                 carry_break(l, copy, edge, start);

@@ -1,0 +1,213 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Sun, 20 Dec 2026 21:10:00 +0900
+Subject: [PATCH] Bluetooth: hci_qca: wake a deep sleeping chip by its RX line
+
+A chip in deep sleep wakes on a long low level on its RX line, not on
+the in-band WAKE_IND byte. When the NVM's tag 27 names that wake source
+(data[4] bits 2 and 3 equal to 1), the ldisc path sends one 0x00 byte at
+38400 baud with flow control off on the first wake retransmit and on
+every tenth after it, holding the tx queue meanwhile. It then restores
+the speed and flow control, and sends WAKE_IND again while the chip has
+not answered.
+
+Kernel revision r1.
+---
+--- a/drivers/bluetooth/btqca.h
++++ b/drivers/bluetooth/btqca.h
+@@ -93,6 +93,7 @@
+ 	uint8_t user_baud_rate;
+ 	enum qca_tlv_dnld_mode dnld_mode;
+ 	enum qca_tlv_dnld_mode dnld_type;
++	u8 wakeup_src;
+ };
+ 
+ struct edl_event_hdr {
+@@ -157,7 +158,7 @@
+ int qca_set_bdaddr_rome(struct hci_dev *hdev, const bdaddr_t *bdaddr);
+ int qca_uart_setup(struct hci_dev *hdev, uint8_t baudrate,
+ 		   enum qca_btsoc_type soc_type, struct qca_btsoc_version ver,
+-		   const char *firmware_name);
++		   const char *firmware_name, u8 *wakeup_src);
+ int qca_read_soc_version(struct hci_dev *hdev, struct qca_btsoc_version *ver,
+ 			 enum qca_btsoc_type);
+ int qca_set_bdaddr(struct hci_dev *hdev, const bdaddr_t *bdaddr);
+@@ -186,7 +187,7 @@
+ static inline int qca_uart_setup(struct hci_dev *hdev, uint8_t baudrate,
+ 				 enum qca_btsoc_type soc_type,
+ 				 struct qca_btsoc_version ver,
+-				 const char *firmware_name)
++				 const char *firmware_name, u8 *wakeup_src)
+ {
+ 	return -EOPNOTSUPP;
+ }
+--- a/drivers/bluetooth/btqca.c
++++ b/drivers/bluetooth/btqca.c
+@@ -325,6 +325,9 @@
+ 				 */
+ 				tlv_nvm->data[0] |= 0x01;
+ 
++				if (tag_len >= 5)
++					config->wakeup_src = (tlv_nvm->data[4] >> 2) & 0x3;
++
+ 				break;
+ 			}
+ 
+@@ -574,7 +577,7 @@
+ 
+ int qca_uart_setup(struct hci_dev *hdev, uint8_t baudrate,
+ 		   enum qca_btsoc_type soc_type, struct qca_btsoc_version ver,
+-		   const char *firmware_name)
++		   const char *firmware_name, u8 *wakeup_src)
+ {
+ 	struct qca_fw_config config;
+ 	const char *variant = "";
+@@ -589,6 +592,7 @@
+ 	bt_dev_info(hdev, "QCA controller version 0x%08x", soc_ver);
+ 
+ 	config.user_baud_rate = baudrate;
++	config.wakeup_src = 0;
+ 
+ 	/* Firmware files to download are based on ROM version.
+ 	 * ROM version is derived from last two bytes of soc_ver.
+@@ -671,6 +675,9 @@
+ 		return err;
+ 	}
+ 
++	if (wakeup_src)
++		*wakeup_src = config.wakeup_src;
++
+ 	if (soc_type == QCA_WCN3950 || soc_type >= QCA_WCN3991) {
+ 		err = qca_disable_soc_logging(hdev);
+ 		if (err < 0)
+--- a/drivers/bluetooth/hci_qca.c
++++ b/drivers/bluetooth/hci_qca.c
+@@ -31,6 +31,7 @@
+ #include <linux/regulator/consumer.h>
+ #include <linux/serdev.h>
+ #include <linux/mutex.h>
++#include <linux/tty.h>
+ #include <asm/unaligned.h>
+ 
+ #include <net/bluetooth/bluetooth.h>
+@@ -80,6 +81,7 @@
+ 	QCA_BT_OFF,
+ 	QCA_ROM_FW,
+ 	QCA_DEBUGFS_CREATED,
++	QCA_RXD_WAKE,
+ };
+ 
+ enum qca_capabilities {
+@@ -153,9 +155,12 @@
+ 	u32 tx_idle_delay;
+ 	struct timer_list wake_retrans_timer;
+ 	u32 wake_retrans;
++	u32 wake_tries;
++	u8 wakeup_src;
+ 	struct workqueue_struct *workqueue;
+ 	struct work_struct ws_awake_rx;
+ 	struct work_struct ws_awake_device;
++	struct work_struct ws_rxd_wake;
+ 	struct work_struct ws_rx_vote_off;
+ 	struct work_struct ws_tx_vote_off;
+ 	struct work_struct ctrl_memdump_evt;
+@@ -392,6 +397,7 @@
+ 		BT_ERR("Failed to send WAKE to device");
+ 
+ 	qca->ibs_sent_wakes++;
++	qca->wake_tries = 0;
+ 
+ 	/* Start retransmit timer */
+ 	retrans_delay = msecs_to_jiffies(qca->wake_retrans);
+@@ -403,6 +409,43 @@
+ 	hci_uart_tx_wakeup(hu);
+ }
+ 
++static void qca_wq_rxd_wake(struct work_struct *work)
++{
++	struct qca_data *qca = container_of(work, struct qca_data,
++					    ws_rxd_wake);
++	struct hci_uart *hu = qca->hu;
++	struct tty_struct *tty = hu->tty;
++	unsigned long flags;
++	unsigned int speed;
++	u8 zero = 0;
++
++	flush_work(&hu->write_work);
++	tty_wait_until_sent(tty, msecs_to_jiffies(50));
++	speed = tty_get_baud_rate(tty);
++
++	hci_uart_set_flow_control(hu, true);
++	hci_uart_set_baudrate(hu, 38400);
++	if (tty->ops->write(tty, &zero, 1) != 1)
++		bt_dev_err(hu->hdev, "RxD wake byte not written");
++	tty_wait_until_sent(tty, msecs_to_jiffies(50));
++	hci_uart_set_baudrate(hu, speed);
++	hci_uart_set_flow_control(hu, false);
++
++	clear_bit(QCA_RXD_WAKE, &qca->flags);
++
++	spin_lock_irqsave(&qca->hci_ibs_lock, flags);
++	if (qca->tx_ibs_state == HCI_IBS_TX_WAKING) {
++		if (send_hci_ibs_cmd(HCI_IBS_WAKE_IND, hu) < 0)
++			BT_ERR("Failed to send WAKE to device");
++		qca->ibs_sent_wakes++;
++		mod_timer(&qca->wake_retrans_timer,
++			  jiffies + msecs_to_jiffies(qca->wake_retrans));
++	}
++	spin_unlock_irqrestore(&qca->hci_ibs_lock, flags);
++
++	hci_uart_tx_wakeup(hu);
++}
++
+ static void qca_wq_awake_rx(struct work_struct *work)
+ {
+ 	struct qca_data *qca = container_of(work, struct qca_data,
+@@ -514,6 +557,11 @@
+ 	switch (qca->tx_ibs_state) {
+ 	case HCI_IBS_TX_WAKING:
+ 		/* No WAKE_ACK, retransmit WAKE */
++		if (qca->wakeup_src == 1 && qca->wake_tries++ % 10 == 0) {
++			set_bit(QCA_RXD_WAKE, &qca->flags);
++			queue_work(qca->workqueue, &qca->ws_rxd_wake);
++			break;
++		}
+ 		retransmit = true;
+ 		if (send_hci_ibs_cmd(HCI_IBS_WAKE_IND, hu) < 0) {
+ 			BT_ERR("Failed to acknowledge device wake up");
+@@ -588,6 +636,7 @@
+ 
+ 	INIT_WORK(&qca->ws_awake_rx, qca_wq_awake_rx);
+ 	INIT_WORK(&qca->ws_awake_device, qca_wq_awake_device);
++	INIT_WORK(&qca->ws_rxd_wake, qca_wq_rxd_wake);
+ 	INIT_WORK(&qca->ws_rx_vote_off, qca_wq_serial_rx_clock_vote_off);
+ 	INIT_WORK(&qca->ws_tx_vote_off, qca_wq_serial_tx_clock_vote_off);
+ 	INIT_WORK(&qca->ctrl_memdump_evt, qca_controller_memdump);
+@@ -1246,6 +1295,9 @@
+ {
+ 	struct qca_data *qca = hu->priv;
+ 
++	if (test_bit(QCA_RXD_WAKE, &qca->flags))
++		return NULL;
++
+ 	return skb_dequeue(&qca->txq);
+ }
+ 
+@@ -1817,7 +1869,7 @@
+ 
+ 	/* Setup patch / NVM configurations */
+ 	ret = qca_uart_setup(hdev, qca_baudrate, soc_type, ver,
+-			firmware_name);
++			firmware_name, hu->serdev ? NULL : &qca->wakeup_src);
+ 	if (!ret) {
+ 		clear_bit(QCA_IBS_DISABLED, &qca->flags);
+ 		qca_debugfs_init(hdev);
+@@ -2331,6 +2383,8 @@
+ 
+ 	cancel_work_sync(&qca->ws_awake_device);
+ 	cancel_work_sync(&qca->ws_awake_rx);
++	cancel_work_sync(&qca->ws_rxd_wake);
++	clear_bit(QCA_RXD_WAKE, &qca->flags);
+ 
+ 	spin_lock_irqsave_nested(&qca->hci_ibs_lock,
+ 				 flags, SINGLE_DEPTH_NESTING);

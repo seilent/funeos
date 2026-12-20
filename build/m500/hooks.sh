@@ -3,52 +3,29 @@ hook_kernel() {
     shift
     case $op in
         kv)
-            awk -v k="$1" '$1 == k {print $2}' "$table"
-            ;;
-        fv)
-            awk -v f="$fw" -v k="$1" '$1 == "fw" && $2 == f && $3 == k {print $4, $5}' "$table"
-            ;;
-        stock)
-            local r
-            r=$(realpath -e "$stock/$bootimg") || die "no $stock/$bootimg, the stock boot of firmware $fw"
-            [[ -f $stock/$bootimg.sha256 ]] || die "no $stock/$bootimg.sha256, the sum of $stock/$bootimg"
-            (cd "$stock" && sha256sum -c --quiet --strict "$bootimg.sha256") > /dev/null ||
-                die "$stock/$bootimg ($r) is not its $bootimg.sha256"
-            echo "fw-m500: the stock boot of $stock matches its sum"
+            awk -v k="$1" '$1 == k {print $2}' "$ktable"
             ;;
         check)
-            local s want size have rel
+            local p want have rel
             [[ $(awk '$1 == "fw" {print $2}' "$table" | sort -u | wc -l) == 1 && $fw =~ ^[0-9]+(\.[0-9]+)+$ &&
                 $(awk -v f="$fw" '$1 == "fw" && $2 == f {print $3}' "$table" | sort | tr '\n' ' ') == "boot " ]] ||
                 die "build/m500/kernel.txt names no firmware or more than one, or not one dotted number with one boot row"
-            s=$stock/$bootimg
-            [[ -f $s ]] || die "no $s, the stock boot of firmware $fw: set FUNEOS_M500_STOCK"
-            read -r want size <<< "$(hook_kernel fv boot)"
-            [[ $want =~ ^[0-9a-f]{64}$ && $size =~ ^[1-9][0-9]*$ ]] ||
-                die "build/m500/kernel.txt gives firmware $fw the boot row '$want $size', want a sha256 and a size"
-            have=$(sha256sum < "$s" | cut -c1-64)
-            [[ $have == "$want" && $(stat -L -c %s "$s") == "$size" ]] ||
-                die "$s is sha256 $have, $(stat -L -c %s "$s") bytes; build/m500/kernel.txt has firmware $fw boot $want, $size bytes"
-            hook_kernel cut "$s" "$dir/fw/$fw"
+            want=$(conf ktree)
+            have=$("$repo/build/m500/kernel/build.sh" hash) || die "build/m500/kernel/build.sh hash failed"
+            [[ $have == "$want" ]] ||
+                die "build/m500/kernel/ hashes to $have, the ktree line of $recipe is ${want:-missing}"
+            have=
+            [[ ! -f $kernel/ktree ]] || have=$(cat "$kernel/ktree")
+            [[ $have == "$want" ]] ||
+                die "$kernel/ktree is ${have:-missing}, the ktree line of $recipe is ${want:-missing}"
+            while read -r p want; do
+                case $p in dir | rev | release) continue ;; esac
+                [[ -f $kernel/$p ]] || die "no $kernel/$p"
+                have=$(sha256sum < "$kernel/$p" | cut -c1-64)
+                [[ $have == "$want" ]] || die "$kernel/$p sha256 $have, build/m500/kernel/kernel.txt has $want"
+            done < "$ktable"
             rel=$(hook_kernel kv release)
-            grep -qaF -- "Linux version $rel " "$dir/fw/$fw/kernel" || die "the $fw kernel is not release $rel"
-            ;;
-        cut)
-            mkdir -p "$2"
-            python3 - "$1" "$2" <<'EOF' || die "no kernel and config cut from $1"
-import gzip, struct, sys
-d = open(sys.argv[1], "rb").read()
-o = sys.argv[2]
-ks, rs, hs, ver = (struct.unpack_from("<I", d, x)[0] for x in (8, 12, 20, 40))
-assert d[:8] == b"ANDROID!" and ver == 4 and hs == 1584, "no Android boot image v4"
-assert ks and rs == 0, "no kernel, or a ramdisk, in the stock boot"
-k = d[4096:4096 + ks]
-i = k.find(b"IKCFG_ST")
-e = k.find(b"IKCFG_ED", i + 8)
-assert i >= 0 and e > i, "no IKCFG_ST and IKCFG_ED config in the kernel"
-open(o + "/kernel", "wb").write(k)
-open(o + "/config", "wb").write(gzip.decompress(k[i + 8:e]))
-EOF
+            grep -qaF "Linux version $rel (" "$kernel/Image" || die "$kernel/Image is not release $rel"
             ;;
         pack)
             local f
@@ -61,13 +38,13 @@ EOF
                 die "no $dir/stage or $out/system.img, run build/m500/fw.sh rootfs"
             [[ -n $initboot && -f $initboot ]] ||
                 die "set FUNEOS_M500_INITBOOT to the init_boot image build/m500/init/mkrel.sh writes"
-            cp "$stock/$bootimg" "$out/boot.img"
+            cp "$kernel/boot.img" "$out/boot.img"
             cp "$initboot" "$out/init_boot.img"
             hook_kernel initcheck "$out/init_boot.img"
             python3 -I "$repo/build/m500/upt.py" rootfs "$dir/$b.files" "$dir/stage" "$epoch" "$out/rootfs.tgz" ||
                 die "rootfs.tgz not written"
             {
-                echo "firmware $fw: boot.img from $stock/$bootimg $(hook_kernel fv boot | cut -d' ' -f1)"
+                echo "boot.img from $kernel, kernel rev $(hook_kernel kv rev) $(sha256sum < "$out/boot.img" | cut -c1-64)"
                 echo "init_boot.img from $initboot $(sha256sum < "$out/init_boot.img" | cut -c1-64)"
                 echo "rootfs.tgz $(stat -c %s "$out/rootfs.tgz") bytes, $(wc -l < "$dir/$b.files") entries"
                 echo "release $(hook_kernel name)"
@@ -79,8 +56,8 @@ EOF
         verify)
             [[ -f $out/boot.img && -f $out/md5.txt ]] || die "no $out/boot.img, run build/m500/fw.sh all"
             (cd "$out" && md5sum -c --quiet md5.txt) || die "md5.txt does not match the images"
-            [[ $(sha256sum < "$out/boot.img" | cut -c1-64) == "$(hook_kernel fv boot | cut -d' ' -f1)" ]] ||
-                die "boot.img is not the stock boot of build/m500/kernel.txt firmware $fw"
+            [[ $(sha256sum < "$out/boot.img" | cut -c1-64) == "$(hook_kernel kv boot.img)" ]] ||
+                die "boot.img is not the boot.img of build/m500/kernel/kernel.txt"
             [[ -n $initboot && -f $initboot ]] ||
                 die "set FUNEOS_M500_INITBOOT to the init_boot image build/m500/init/mkrel.sh writes"
             cmp -s "$out/init_boot.img" "$initboot" || die "init_boot.img is not $initboot"
@@ -229,9 +206,9 @@ hook_verify_extra() {
             iocharset=*) o=CONFIG_NLS_$(echo "${w#*=}" | tr a-z- A-Z_) ;;
             *) continue ;;
         esac
-        grep -qx "$o=y" "$kconfig" || die "$w needs $o=y, which the $fw kernel config lacks"
+        grep -qx "$o=y" "$kconfig" || die "$w needs $o=y, which the kernel config $kconfig lacks"
         n=$((n + 1))
     done
     echo "fw-m500: board m500, trust $(cat "$t/rn/etc/funeos/trust"), marker $(cat "$t/rn/etc/funeos/testkey")," \
-        "$n codepage and iocharset words built into the $fw kernel"
+        "$n codepage and iocharset words built into the kernel"
 }

@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Sun, 20 Dec 2026 21:10:00 +0900
+Subject: [PATCH] firmware_loader: read an empty firmware_class.path
+
+A read of firmware_class.path with no path set returns an empty value.
+Before, it wrote a zero byte before the start of its buffer and returned
+-1, which user space read as EPERM.
+
+Kernel revision r1.
+---
+--- a/drivers/base/firmware_loader/main.c
++++ b/drivers/base/firmware_loader/main.c
+@@ -528,6 +528,9 @@
+ 			count += scnprintf(buffer + count, PATH_SIZE, "%s%s", fw_path_para[i], ",");
+ 	}
+ 
++	if (!count)
++		return 0;
++
+ 	buffer[count - 1] = '\0';
+ 
+ 	return count - 1;

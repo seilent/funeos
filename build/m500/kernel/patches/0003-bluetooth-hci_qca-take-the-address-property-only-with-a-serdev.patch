@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Sun, 20 Dec 2026 21:10:00 +0900
+Subject: [PATCH] Bluetooth: hci_qca: take the address property only with a serdev
+
+HCI_QUIRK_USE_BDADDR_PROPERTY is set only when the device has a serdev,
+the one place a firmware node can give the address. On the ldisc path
+the controller comes up configured with the address its NVM holds.
+
+Kernel revision r1.
+---
+--- a/drivers/bluetooth/hci_qca.c
++++ b/drivers/bluetooth/hci_qca.c
+@@ -1785,7 +1785,8 @@
+ 	    qca_is_wcn399x(soc_type) ||
+ 	    qca_is_wcn6750(soc_type) ||
+ 	    qca_is_wcn6855(soc_type)) {
+-		set_bit(HCI_QUIRK_USE_BDADDR_PROPERTY, &hdev->quirks);
++		if (hu->serdev)
++			set_bit(HCI_QUIRK_USE_BDADDR_PROPERTY, &hdev->quirks);
+ 
+ 		ret = qca_read_soc_version(hdev, &ver, soc_type);
+ 		if (ret)

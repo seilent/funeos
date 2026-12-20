@@ -1,0 +1,5 @@
+0001-bluetooth-qca-wcn3950-on-the-hci_uart-ldisc-path.patch
+0002-bluetooth-btqca-read-an-nvm-file-in-a-type-4-container.patch
+0003-bluetooth-hci_qca-take-the-address-property-only-with-a-serdev.patch
+0004-firmware_loader-read-an-empty-firmware_class.path.patch
+0005-bluetooth-hci_qca-wake-a-deep-sleeping-chip-by-its-rx-line.patch

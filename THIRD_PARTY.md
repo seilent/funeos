@@ -249,6 +249,14 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `wm_key.ko`, `icx_usbconn.ko` (`/lib/modules`), built out of tree from Sony's `icx_key` and `icx_usbconn` sources against the NW-A57 kernel source, `wm_key.ko` patched (`build/a30/kmod/patches/icx_key/`: its probe marks each key channel's resume status unread, as Sony's ZX300 2.02 module does); Sony's NW-A40 1.10 module ships where its bytes equal the build, the build's where they differ | 3.10.26 | GPL by modinfo | https://prodgpl.blob.core.windows.net/download/Audio/NW-A57/ (Sony's NW-A57 package set) | `icx_key.tar.gz` (sha256 `477e7e8cdfab2694b1613f5c2456a64ad89ee16277d80f03a67a746ddf262eba`), `icx_usbconn.tar.gz` (sha256 `a6f33fbaf027cf5a714809b9e97897047077acc7f579c94cd8aff724e212e9ff`), `nw-a57-linux-kernel-3.10.26.tar.gz`, `funeos-a30-kmod.tar.gz` |
 | `exfat.ko` (`/lib/modules`), the exFAT driver of linux-exfat-oot `68072a2` with the NW-A105 exFAT fixes (patches 0013 to 0038 of `build/a105/kernel/patches/`, each commit named in its patch, and our own patch 0126) and the Linux 3.10 patches of `build/a30/kmod/exfat/`, built out of tree against the NW-A57 kernel source with the configuration of Sony's NW-A40 1.10 kernel | linux-exfat-oot `68072a2`, 3.10.26 | GPL-2.0-or-later; the up-case table in `nls.c` CC BY 4.0 | https://github.com/namjaejeon/linux-exfat-oot | `funeos-a30-kmod.tar.gz` (the driver patches 0012 to 0038 and 0126, and `build/a30/kmod/exfat/`), `nw-a57-linux-kernel-3.10.26.tar.gz` |
 
+## HiBy M500 Kernel (`m500.upt`)
+
+| Component | Version | License | Upstream | Source asset |
+|---|---|---|---|---|
+| Linux, the Android common kernel, tag `android13-5.15-2024-09_r1` (commit `a5cbf9472ba5`; the `Image` in `boot.img`) | 5.15.153 | GPL-2.0-only; the exFAT up-case table in `fs/exfat/nls.c` CC BY 4.0 | https://android.googlesource.com/kernel/common, the tag's `git archive --format=tar` output android13-5.15-2024-09_r1.tar, sha256 `c066b029b63e3d9c83abf84fac0c1b074b1fbdd463cdd02c36a6eed82e85eb3c` | `funeos-m500-kernel.tar.gz` (the patched tree as `common/`, `build/m500/kernel/` as `kernel/`: patches, the module certificate, build scripts and the kernel table) |
+| funeOS kernel patches and build scripts (`build/m500/kernel/`) | this repo | GPL-2.0-only | this repo | `funeos-m500-kernel.tar.gz` |
+| Linux WCN3950 Bluetooth support, backported (patch 0001) | `1e61db4fe7c3` | GPL-2.0-only | https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git | `funeos-m500-kernel.tar.gz` |
+
 ## Sony NW-A30, NW-A40 and NW-A50 Series GNU C Library and GCC Runtime (`/lib/arm-linux-gnueabihf`)
 
 | Component | Version | License | Upstream | Source asset |
@@ -333,9 +341,6 @@ These parts of the images are not built here.
   Bluetooth power device and driver (`build/lib/cywdhdfix.py`), with no source offer
 - R1: the AIC8800D80 firmware from the AICSemi archive, with no license text
 - AP80: HiBy's stock 3.10 kernel and rootfs
-- HiBy M500: HiBy's 5.15.153-android13-8-g84497f562fd2 kernel, the `boot_b.img` of HiBy firmware 1.40 pinned by
-  sha256 in `build/m500/kernel.txt`, shipped unchanged as `boot.img`, with no source offer
-- HiBy M500: the exFAT recommended up-case table in HiBy's kernel, under CC BY 4.0
 - HiBy M500: in `init_boot.img`, HiBy's own `init_boot` ramdisk kept whole under the funeOS init (its first stage init
   as `init.real`, its kernel modules and their load lists, `build/m500/init/mkcpio6.py`), HiBy's touch driver
   `gt9xx.ko`, and its `cnss_utils.ko` and Bluetooth power driver `btpower.ko` (each modinfo `license=GPL v2`), with no

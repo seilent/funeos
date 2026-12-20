@@ -1,0 +1,336 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: seilent <github@seilent.net>
+Date: Sun, 20 Dec 2026 21:10:00 +0900
+Subject: [PATCH] Bluetooth: qca: WCN3950 on the hci_uart ldisc path
+
+The WCN3950 support of Linux 1e61db4fe7c3 is backported to btqca and
+hci_qca: the SoC ids and type, the rampatch and NVM names
+qca/cmbtfw<rom>.tlv and qca/cmnv<rom><variant>.bin, the NVM baud byte in
+tag 17 data[1], SoC logging off, the MSFT opcode, the speed change with
+flow control off, the power pulses and the regulator values.
+
+On the ldisc path (btattach -P qca, with no serdev) the driver reads the
+chip's version once at setup and takes WCN3950 for its SoC ids, ROME for
+every other one. The wake prevention and the memory dump no longer
+dereference a NULL serdev on that path.
+
+Kernel revision r1.
+---
+--- a/drivers/bluetooth/btqca.h
++++ b/drivers/bluetooth/btqca.h
+@@ -37,6 +37,9 @@
+ 
+ #define QCA_WCN3991_SOC_ID		(0x40014320)
+ 
++#define QCA_WCN3950_SOC_ID_T		(0x40074130)
++#define QCA_WCN3950_SOC_ID_S		(0x40075130)
++
+ /* QCA chipset version can be decided by patch and SoC
+  * version, combination with upper 2 bytes from SoC
+  * and lower 2 bytes from patch will be used.
+@@ -140,6 +143,7 @@
+ 	QCA_INVALID = -1,
+ 	QCA_AR3002,
+ 	QCA_ROME,
++	QCA_WCN3950,
+ 	QCA_WCN3990,
+ 	QCA_WCN3998,
+ 	QCA_WCN3991,
+--- a/drivers/bluetooth/btqca.c
++++ b/drivers/bluetooth/btqca.c
+@@ -273,7 +273,8 @@
+ 				tlv_nvm->data[0] |= 0x80;
+ 
+ 				/* UART Baud Rate */
+-				if (soc_type >= QCA_WCN3991)
++				if (soc_type == QCA_WCN3950 ||
++				    soc_type >= QCA_WCN3991)
+ 					tlv_nvm->data[1] = nvm_baud_rate;
+ 				else
+ 					tlv_nvm->data[2] = nvm_baud_rate;
+@@ -534,6 +535,7 @@
+ 		   const char *firmware_name)
+ {
+ 	struct qca_fw_config config;
++	const char *variant = "";
+ 	int err;
+ 	u8 rom_ver = 0;
+ 	u32 soc_ver;
+@@ -553,7 +555,10 @@
+ 
+ 	/* Download rampatch file */
+ 	config.type = TLV_TYPE_PATCH;
+-	if (qca_is_wcn399x(soc_type)) {
++	if (soc_type == QCA_WCN3950) {
++		snprintf(config.fwname, sizeof(config.fwname),
++			 "qca/cmbtfw%02x.tlv", rom_ver);
++	} else if (qca_is_wcn399x(soc_type)) {
+ 		snprintf(config.fwname, sizeof(config.fwname),
+ 			 "qca/crbtfw%02x.tlv", rom_ver);
+ 	} else if (soc_type == QCA_QCA6390) {
+@@ -588,7 +593,15 @@
+ 	if (firmware_name)
+ 		snprintf(config.fwname, sizeof(config.fwname),
+ 			 "qca/%s", firmware_name);
+-	else if (qca_is_wcn399x(soc_type)) {
++	else if (soc_type == QCA_WCN3950) {
++		if (le32_to_cpu(ver.soc_id) == QCA_WCN3950_SOC_ID_T)
++			variant = "t";
++		else if (le32_to_cpu(ver.soc_id) == QCA_WCN3950_SOC_ID_S)
++			variant = "s";
++
++		snprintf(config.fwname, sizeof(config.fwname),
++			 "qca/cmnv%02x%s.bin", rom_ver, variant);
++	} else if (qca_is_wcn399x(soc_type)) {
+ 		if (ver.soc_id == QCA_WCN3991_SOC_ID) {
+ 			snprintf(config.fwname, sizeof(config.fwname),
+ 				 "qca/crnv%02xu.bin", rom_ver);
+@@ -616,7 +629,7 @@
+ 		return err;
+ 	}
+ 
+-	if (soc_type >= QCA_WCN3991) {
++	if (soc_type == QCA_WCN3950 || soc_type >= QCA_WCN3991) {
+ 		err = qca_disable_soc_logging(hdev);
+ 		if (err < 0)
+ 			return err;
+@@ -626,6 +639,7 @@
+ 	 * VsMsftOpCode.
+ 	 */
+ 	switch (soc_type) {
++	case QCA_WCN3950:
+ 	case QCA_WCN3990:
+ 	case QCA_WCN3991:
+ 	case QCA_WCN3998:
+--- a/drivers/bluetooth/hci_qca.c
++++ b/drivers/bluetooth/hci_qca.c
+@@ -166,6 +166,7 @@
+ 	wait_queue_head_t suspend_wait_q;
+ 	enum qca_memdump_states memdump_state;
+ 	struct mutex hci_memdump_lock;
++	enum qca_btsoc_type ldisc_soc_type;
+ 
+ 	/* For debugging purpose */
+ 	u64 ibs_sent_wacks;
+@@ -243,7 +244,9 @@
+ 
+ 		soc_type = qsd->btsoc_type;
+ 	} else {
+-		soc_type = QCA_ROME;
++		struct qca_data *qca = hu->priv;
++
++		soc_type = qca->ldisc_soc_type;
+ 	}
+ 
+ 	return soc_type;
+@@ -601,12 +604,15 @@
+ 
+ 	qca->vote_last_jif = jiffies;
+ 
++	qca->ldisc_soc_type = QCA_ROME;
++
+ 	hu->priv = qca;
+ 
+ 	if (hu->serdev) {
+ 		qcadev = serdev_device_get_drvdata(hu->serdev);
+ 
+-		if (qca_is_wcn399x(qcadev->btsoc_type) ||
++		if (qcadev->btsoc_type == QCA_WCN3950 ||
++		    qca_is_wcn399x(qcadev->btsoc_type) ||
+ 		    qca_is_wcn6750(qcadev->btsoc_type))
+ 			hu->init_speed = qcadev->init_speed;
+ 
+@@ -1123,7 +1129,7 @@
+ 				    qca_memdump->received_dump,
+ 				    qca_memdump->ram_dump_size);
+ 			memdump_buf = qca_memdump->memdump_buf_head;
+-			dev_coredumpv(&hu->serdev->dev, memdump_buf,
++			dev_coredumpv(hu->serdev ? &hu->serdev->dev : &hu->hdev->dev, memdump_buf,
+ 				      qca_memdump->received_dump, GFP_KERNEL);
+ 			cancel_delayed_work(&qca->ctrl_memdump_timeout);
+ 			kfree(qca->qca_memdump);
+@@ -1314,7 +1320,8 @@
+ 		      msecs_to_jiffies(CMD_TRANS_TIMEOUT_MS));
+ 
+ 	/* Give the controller time to process the request */
+-	if (qca_is_wcn399x(qca_soc_type(hu)) ||
++	if (qca_soc_type(hu) == QCA_WCN3950 ||
++	    qca_is_wcn399x(qca_soc_type(hu)) ||
+ 	    qca_is_wcn6750(qca_soc_type(hu)) ||
+ 	    qca_is_wcn6855(qca_soc_type(hu)))
+ 		usleep_range(1000, 10000);
+@@ -1392,7 +1399,8 @@
+ 
+ static int qca_check_speeds(struct hci_uart *hu)
+ {
+-	if (qca_is_wcn399x(qca_soc_type(hu)) ||
++	if (qca_soc_type(hu) == QCA_WCN3950 ||
++	    qca_is_wcn399x(qca_soc_type(hu)) ||
+ 	    qca_is_wcn6750(qca_soc_type(hu)) ||
+ 	    qca_is_wcn6855(qca_soc_type(hu))) {
+ 		if (!qca_get_speed(hu, QCA_INIT_SPEED) &&
+@@ -1427,7 +1435,8 @@
+ 		/* Disable flow control for wcn3990 to deassert RTS while
+ 		 * changing the baudrate of chip and host.
+ 		 */
+-		if (qca_is_wcn399x(soc_type) ||
++		if (soc_type == QCA_WCN3950 ||
++		    qca_is_wcn399x(soc_type) ||
+ 		    qca_is_wcn6750(soc_type) ||
+ 		    qca_is_wcn6855(soc_type))
+ 			hci_uart_set_flow_control(hu, true);
+@@ -1446,7 +1455,8 @@
+ 		host_set_baudrate(hu, speed);
+ 
+ error:
+-		if (qca_is_wcn399x(soc_type) ||
++		if (soc_type == QCA_WCN3950 ||
++		    qca_is_wcn399x(soc_type) ||
+ 		    qca_is_wcn6750(soc_type) ||
+ 		    qca_is_wcn6855(soc_type))
+ 			hci_uart_set_flow_control(hu, false);
+@@ -1590,6 +1600,9 @@
+ 	struct hci_uart *hu = hci_get_drvdata(hdev);
+ 	bool wakeup;
+ 
++	if (!hu->serdev)
++		return false;
++
+ 	/* BT SoC attached through the serial bus is handled by the serdev driver.
+ 	 * So we need to use the device handle of the serdev driver to get the
+ 	 * status of device may wakeup.
+@@ -1624,7 +1637,7 @@
+ 		}
+ 	}
+ 
+-	if (qca_is_wcn399x(soc_type)) {
++	if (soc_type == QCA_WCN3950 || qca_is_wcn399x(soc_type)) {
+ 		/* Forcefully enable wcn399x to enter in to boot mode. */
+ 		host_set_baudrate(hu, 2400);
+ 		ret = qca_send_power_pulse(hu, false);
+@@ -1646,7 +1659,7 @@
+ 
+ 	qca_set_speed(hu, QCA_INIT_SPEED);
+ 
+-	if (qca_is_wcn399x(soc_type)) {
++	if (soc_type == QCA_WCN3950 || qca_is_wcn399x(soc_type)) {
+ 		ret = qca_send_power_pulse(hu, true);
+ 		if (ret)
+ 			return ret;
+@@ -1683,7 +1696,8 @@
+ 	if (!hu->serdev)
+ 		return 0;
+ 
+-	if (qca_is_wcn399x(soc_type) ||
++	if (soc_type == QCA_WCN3950 ||
++	    qca_is_wcn399x(soc_type) ||
+ 	    qca_is_wcn6750(soc_type) ||
+ 	    qca_is_wcn6855(soc_type)) {
+ 		ret = qca_regulator_init(hu);
+@@ -1700,6 +1714,26 @@
+ 	return ret;
+ }
+ 
++static int qca_ldisc_read_soc_type(struct hci_uart *hu)
++{
++	struct qca_data *qca = hu->priv;
++	struct qca_btsoc_version ver;
++	u32 soc_id;
++	int ret;
++
++	qca_set_speed(hu, QCA_INIT_SPEED);
++
++	ret = qca_read_soc_version(hu->hdev, &ver, QCA_ROME);
++	if (ret)
++		return ret;
++
++	soc_id = le32_to_cpu(ver.soc_id);
++	if (soc_id == QCA_WCN3950_SOC_ID_S || soc_id == QCA_WCN3950_SOC_ID_T)
++		qca->ldisc_soc_type = QCA_WCN3950;
++
++	return 0;
++}
++
+ static int qca_setup(struct hci_uart *hu)
+ {
+ 	struct hci_dev *hdev = hu->hdev;
+@@ -1719,13 +1753,22 @@
+ 	/* Patch downloading has to be done without IBS mode */
+ 	set_bit(QCA_IBS_DISABLED, &qca->flags);
+ 
++	if (!hu->serdev) {
++		ret = qca_ldisc_read_soc_type(hu);
++		if (ret)
++			return ret;
++
++		soc_type = qca_soc_type(hu);
++	}
++
+ 	/* Enable controller to do both LE scan and BR/EDR inquiry
+ 	 * simultaneously.
+ 	 */
+ 	set_bit(HCI_QUIRK_SIMULTANEOUS_DISCOVERY, &hdev->quirks);
+ 
+ 	bt_dev_info(hdev, "setting up %s",
+-		qca_is_wcn399x(soc_type) ? "wcn399x" :
++		(soc_type == QCA_WCN3950 ||
++		 qca_is_wcn399x(soc_type)) ? "wcn399x" :
+ 		(soc_type == QCA_WCN6750) ? "wcn6750" :
+ 		(soc_type == QCA_WCN6855) ? "wcn6855" : "ROME/QCA6390");
+ 
+@@ -1738,7 +1781,8 @@
+ 
+ 	clear_bit(QCA_SSR_TRIGGERED, &qca->flags);
+ 
+-	if (qca_is_wcn399x(soc_type) ||
++	if (soc_type == QCA_WCN3950 ||
++	    qca_is_wcn399x(soc_type) ||
+ 	    qca_is_wcn6750(soc_type) ||
+ 	    qca_is_wcn6855(soc_type)) {
+ 		set_bit(HCI_QUIRK_USE_BDADDR_PROPERTY, &hdev->quirks);
+@@ -1760,7 +1804,8 @@
+ 		qca_baudrate = qca_get_baudrate_value(speed);
+ 	}
+ 
+-	if (!(qca_is_wcn399x(soc_type) ||
++	if (!(soc_type == QCA_WCN3950 ||
++	      qca_is_wcn399x(soc_type) ||
+ 	      qca_is_wcn6750(soc_type) ||
+ 	      qca_is_wcn6855(soc_type))) {
+ 		/* Get QCA version information */
+@@ -1831,6 +1876,17 @@
+ 	.dequeue	= qca_dequeue,
+ };
+ 
++static const struct qca_device_data qca_soc_data_wcn3950 = {
++	.soc_type = QCA_WCN3950,
++	.vregs = (struct qca_vreg []) {
++		{ "vddio", 15000  },
++		{ "vddxo", 60000  },
++		{ "vddrf", 155000 },
++		{ "vddch0", 585000 },
++	},
++	.num_vregs = 4,
++};
++
+ static const struct qca_device_data qca_soc_data_wcn3990 = {
+ 	.soc_type = QCA_WCN3990,
+ 	.vregs = (struct qca_vreg []) {
+@@ -2065,7 +2121,8 @@
+ 		BT_DBG("UART will pick default operating speed");
+ 
+ 	if (data &&
+-	    (qca_is_wcn399x(data->soc_type) ||
++	    (data->soc_type == QCA_WCN3950 ||
++	     qca_is_wcn399x(data->soc_type) ||
+ 	     qca_is_wcn6750(data->soc_type) ||
+ 	     qca_is_wcn6855(data->soc_type))) {
+ 		qcadev->btsoc_type = data->soc_type;
+@@ -2356,6 +2413,7 @@
+ 	{ .compatible = "qcom,qca6174-bt" },
+ 	{ .compatible = "qcom,qca6390-bt", .data = &qca_soc_data_qca6390},
+ 	{ .compatible = "qcom,qca9377-bt" },
++	{ .compatible = "qcom,wcn3950-bt", .data = &qca_soc_data_wcn3950},
+ 	{ .compatible = "qcom,wcn3990-bt", .data = &qca_soc_data_wcn3990},
+ 	{ .compatible = "qcom,wcn3991-bt", .data = &qca_soc_data_wcn3991},
+ 	{ .compatible = "qcom,wcn3998-bt", .data = &qca_soc_data_wcn3998},

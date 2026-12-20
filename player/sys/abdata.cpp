@@ -33,6 +33,7 @@ constexpr const char* kResult = "funeos res=";
 constexpr const char* kWhy = "funeos why=";
 constexpr bool kRk = board::kUpdateKind == board::UpdateKind::RkRec;
 static_assert(!kRk || board::kEmmcDisk[0] != '\0', "a board with an rkrec update names its emmc disk");
+constexpr const char* kDisk = *board::kEmmcDisk ? board::kEmmcDisk : "mmcblk2";
 
 struct Buf {
     uint8_t* p = (uint8_t*)aligned_alloc(kAlign, kAlign);
@@ -673,25 +674,17 @@ bool ab_config(const std::string& text, const std::string& cmdline, AbConfig& ou
 
 std::string emmc_part(const std::string& part, const std::string& sys_block, const std::string& dev_dir)
 {
-    if constexpr (kRk) {
-        if (read_text(sys_block + "/" + board::kEmmcDisk + "/device/type") != "MMC\n")
-            return "";
-    } else if (read_text(sys_block + "/mmcblk2/device/type") != "MMC\n") {
+    if (read_text(sys_block + "/" + kDisk + "/device/type") != "MMC\n")
         return "";
-    }
     DIR* d = opendir(sys_block.c_str());
     if (!d)
         return "";
     std::string found;
     int n = 0;
+    size_t k = strlen(kDisk);
     while (dirent* e = readdir(d)) {
-        if constexpr (kRk) {
-            size_t k = strlen(board::kEmmcDisk);
-            if (strncmp(e->d_name, board::kEmmcDisk, k) != 0 || e->d_name[k] != 'p')
-                continue;
-        } else if (strncmp(e->d_name, "mmcblk2p", 8) != 0) {
+        if (strncmp(e->d_name, kDisk, k) != 0 || e->d_name[k] != 'p')
             continue;
-        }
         std::string s = read_text(sys_block + "/" + e->d_name + "/uevent"), name;
         bool hit = false;
         for (size_t at = 0; at < s.size();) {
@@ -744,22 +737,13 @@ std::string slot_suffix(int slot) { return slot == 0 ? "_a" : slot == 1 ? "_b" :
 
 std::string block_path(const std::string& name, const std::string& sys_block, const std::string& dev_dir)
 {
-    if constexpr (kRk) {
-        const std::string disk = board::kEmmcDisk;
-        if (name != disk && name != disk + "boot0" && name != disk + "boot1")
-            return emmc_part(name, sys_block, dev_dir);
-        if (read_text(sys_block + "/" + disk + "/device/type") != "MMC\n" ||
-            access((sys_block + "/" + name).c_str(), F_OK) != 0)
-            return "";
-        return dev_dir + "/" + name;
-    } else {
-        if (name != "mmcblk2" && name != "mmcblk2boot0" && name != "mmcblk2boot1")
-            return emmc_part(name, sys_block, dev_dir);
-        if (read_text(sys_block + "/mmcblk2/device/type") != "MMC\n" ||
-            access((sys_block + "/" + name).c_str(), F_OK) != 0)
-            return "";
-        return dev_dir + "/" + name;
-    }
+    const std::string disk = kDisk;
+    if (name != disk && name != disk + "boot0" && name != disk + "boot1")
+        return emmc_part(name, sys_block, dev_dir);
+    if (read_text(sys_block + "/" + disk + "/device/type") != "MMC\n" ||
+        access((sys_block + "/" + name).c_str(), F_OK) != 0)
+        return "";
+    return dev_dir + "/" + name;
 }
 
 bool block_size(const std::string& path, uint64_t& bytes, const MiscIo& io)

@@ -66,7 +66,7 @@ bool CpuBoost::open(const char* policy, const std::string& run)
     if constexpr (board::kHasHold) {
         p.mark = run + "/funeos.cpucap." + p.name;
         p.orig = digits(read_mark(p.mark));
-        if (!p.orig.empty() && !restore(p) && !p.mark.empty())
+        if (!p.orig.empty() && !restore(p))
             cap_stuck_ = true;
     }
     std::string gov = trim(read_small(dir + "/scaling_governor")), rate;
@@ -164,7 +164,7 @@ bool CpuBoost::put_max(Policy& p, const std::string& v)
 {
     int err = write_line(p.max_path, v);
     if (!err) {
-        p.max_refused = false;
+        p.max_refused = p.max_gone = false;
         return true;
     }
     if (!p.max_refused)
@@ -172,7 +172,7 @@ bool CpuBoost::put_max(Policy& p, const std::string& v)
     p.max_refused = true;
     errors_++;
     if (err == ENOENT || err == EACCES)
-        p.mark.clear();
+        p.max_gone = true;
     return false;
 }
 
@@ -209,11 +209,11 @@ void CpuBoost::put_caps()
         if (p.mark.empty())
             continue;
         if (!cap_) {
-            if (!p.orig.empty() && !restore(p) && !p.mark.empty())
+            if (!p.orig.empty() && !restore(p))
                 cap_stuck_ = true;
             continue;
         }
-        if (p.top.empty())
+        if (p.top.empty() || p.max_gone)
             continue;
         if (p.orig.empty()) {
             std::string was = freq(p.max_path);
@@ -250,7 +250,7 @@ void CpuBoost::put_caps()
         if (v == p.capped)
             continue;
         if (!put_max(p, v)) {
-            if (!p.mark.empty())
+            if (!p.max_gone)
                 cap_stuck_ = true;
             continue;
         }

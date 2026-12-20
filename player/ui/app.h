@@ -5850,7 +5850,7 @@ private:
     PageId list_check_id_ = PageId::Np;
     bool list_check_ = false;
     bool list_run_ = false, list_wait_ = false, list_cpu_ = false, list_drag_on_ = false, list_owe_ = false;
-    bool list_due_ = false;
+    bool list_due_ = false, list_look_due_ = false;
     bool gpu_land_skip(Presenter& p);
     int64_t piv_lead_at_ = -1, piv_lead_from_ = -1;
     uint32_t piv_lead_run_ = 0;

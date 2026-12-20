@@ -74,7 +74,8 @@ const char* key_sub(SettingsPage::Key k)
     case K::OffKeys: return "keys that work while the screen is off";
     case K::Hold: return "what the hold switch locks";
     case K::UsbMode: return "what to do when you plug in USB";
-    case K::UsbDebug: return "adb shell over the USB cable";
+    case K::UsbDebug:
+        return board::kAdbAtStart ? "adb shell over USB, from the next start" : "adb shell over the USB cable";
     case K::Companion: return "let funeCOMP connect over Bluetooth";
     case K::Scrobble: return "send what you play to scrobble services";
 #ifdef FD_BOARD_A105

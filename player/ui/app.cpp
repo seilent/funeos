@@ -6149,6 +6149,7 @@ bool App::link_phone_known(const std::string& path) const
 
 void App::svc_art_ready(const std::string& id, const std::string& ref)
 {
+    list_landed(nullptr);
     if (np_.shown_service() == id && np_.shown_art() == ref)
         np_.invalidate("svc_art_ready");
     np_.cover_ready(id, ref);
@@ -50568,6 +50569,49 @@ uint32_t App::ground_ver(bool flat) const
 
 uint32_t App::rest_ground_ver() const { return ground_ver(rest_flat_); }
 
+namespace {
+
+constexpr int kRestCut = 4;
+
+bool rect_covers(const Rect& a, const Rect& b) { return a.x0 <= b.x0 && a.y0 <= b.y0 && a.x1 >= b.x1 && a.y1 >= b.y1; }
+
+}
+
+bool App::rest_cut_stale(bool list, const Rect& l) const
+{
+    const Rect& c = rest_clip_;
+    return rest_cuts_ && (!list || l.x0 != c.x0 || l.y0 != c.y0 || l.x1 != c.x1 || l.y1 != c.y1);
+}
+
+int App::rest_cut(const Rect* in, int n, Rect* out)
+{
+    ListGeom g;
+    bool list = rest_bound() && list_geom(rest_id_, g);
+    if (rest_cut_stale(list, g.r)) {
+        in = &kScreen;
+        n = 1;
+    }
+    rest_cuts_ = list;
+    rest_clip_ = list ? g.r : Rect{};
+    if (!list) {
+        std::copy(in, in + n, out);
+        return n;
+    }
+    const Rect& l = g.r;
+    int k = 0;
+    for (int i = 0; i < n; i++) {
+        const Rect& r = in[i];
+        const Rect cut[kRestCut] = {{r.x0, r.y0, r.x1, std::min(r.y1, l.y0)},
+                                    {r.x0, std::max(r.y0, l.y1), r.x1, r.y1},
+                                    {r.x0, std::max(r.y0, l.y0), std::min(r.x1, l.x0), std::min(r.y1, l.y1)},
+                                    {std::max(r.x0, l.x1), std::max(r.y0, l.y0), r.x1, std::min(r.y1, l.y1)}};
+        for (const Rect& c : cut)
+            if (!c.empty())
+                out[k++] = c;
+    }
+    return k;
+}
+
 void App::rest_bump(Rect r, Rect also, bool list)
 {
     Rect parts[2] = {r.intersect(kScreen), also.intersect(kScreen)};
@@ -50576,22 +50620,34 @@ void App::rest_bump(Rect r, Rect also, bool list)
         parts[n++] = parts[1];
     if (!n)
         return;
-    Rect span = parts[0].unite(parts[1]);
-    bool whole = span.x0 <= 0 && span.y0 <= 0 && span.x1 >= kScreen.x1 && span.y1 >= kScreen.y1;
-    bool keep = !whole && rest_bound() && rest_shown_ == rest_ver_ && backend_.rest_keep(kRestPage, rest_ver_);
-    bool carry = !whole && rest_prev_ && rest_shown_ == rest_prev_ && backend_.rest_keep(kRestPage, rest_prev_);
-    rest_log_.add(rest_ver_, rest_ver_ + 1, parts, n);
-    rest_ver_++;
-    if (keep) {
-        rest_prev_ = rest_shown_;
-        rest_prev_look_ = rest_look_;
-    } else if (!carry) {
-        rest_prev_ = 0;
+    Rect span = n > 1 ? parts[0].unite(parts[1]) : parts[0];
+    ListGeom g;
+    bool lg = rest_bound() && list_geom(rest_id_, g);
+    bool whole = (span.x0 <= 0 && span.y0 <= 0 && span.x1 >= kScreen.x1 && span.y1 >= kScreen.y1) ||
+                 rest_cut_stale(lg, g.r);
+    Rect out[2 * kRestCut];
+    if (int k = rest_cut(parts, n, out)) {
+        bool keep = !whole && rest_bound() && rest_shown_ == rest_ver_ && backend_.rest_keep(kRestPage, rest_ver_);
+        bool carry = !whole && rest_prev_ && rest_shown_ == rest_prev_ && backend_.rest_keep(kRestPage, rest_prev_);
+        rest_log_.add(rest_ver_, rest_ver_ + 1, out, k);
+        rest_ver_++;
+        if (keep) {
+            rest_prev_ = rest_shown_;
+            rest_prev_look_ = rest_look_;
+        } else if (!carry) {
+            rest_prev_ = 0;
+        }
     }
     rest_at_ = now_;
     rest_look_.ring = rest_ring(rest_id_);
-    if (list)
-        list_bump(parts, n);
+    if (!list || !lg)
+        return;
+    Rect in[2];
+    int m = 0;
+    for (int i = 0; i < n; i++)
+        if (!(in[m] = parts[i].intersect(g.r)).empty())
+            m++;
+    list_bump(in, m, !whole);
 }
 
 void App::list_bump(const Rect* parts, int n, bool exact)
@@ -50600,25 +50656,47 @@ void App::list_bump(const Rect* parts, int n, bool exact)
     if (!rest_bound() || !list_geom(rest_id_, g))
         return;
     Rect in = exact ? Rect{g.r.x0, g.r.y0 - g.lead, g.r.x1, g.r.y1 + g.lead} : g.r;
-    exact = exact && n <= DamageLog::kParts && !list_owe_;
+    bool hit = false;
+    for (int i = 0; i < n; i++) {
+        const Rect& p = parts[i];
+        hit = hit || !p.intersect(in).empty();
+        exact = exact && !rect_covers(p, g.r);
+    }
+    if (!hit)
+        return;
     Rect at[DamageLog::kParts];
-    for (int i = 0; i < n; i++)
-        if (!parts[i].intersect(in).empty()) {
-            if (list_run_) {
-                list_owe_ = true;
-                return;
-            }
-            for (int j = 0; exact && j < n; j++)
-                at[j] = Rect{parts[j].x0, parts[j].y0 - g.view, parts[j].x1, parts[j].y1 - g.view};
-            if (exact) {
-                list_log_.add(list_ver_, list_ver_ + 1, at, n);
-            } else {
-                list_log_.clear();
-                list_owe_ = false;
-            }
-            list_ver_++;
-            return;
+    int m = 0;
+    for (int i = 0; exact && i < n; i++) {
+        Rect a{parts[i].x0, parts[i].y0 - g.view, parts[i].x1, parts[i].y1 - g.view};
+        if (m < DamageLog::kParts)
+            at[m++] = a;
+        else
+            at[m - 1] = at[m - 1].unite(a);
+    }
+    list_log_at(at, m, exact);
+}
+
+void App::list_log_at(const Rect* at, int n, bool exact)
+{
+    if (list_run_) {
+        if (!exact)
+            list_owe_ = true;
+        for (int i = 0; !list_owe_ && i < n; i++) {
+            if (list_owed_n_ < DamageLog::kParts)
+                list_owed_[list_owed_n_++] = at[i];
+            else
+                list_owed_[list_owed_n_ - 1] = list_owed_[list_owed_n_ - 1].unite(at[i]);
         }
+        return;
+    }
+    if (exact && !list_owe_) {
+        list_log_.add(list_ver_, list_ver_ + 1, at, n);
+    } else {
+        list_log_.clear();
+        list_owe_ = false;
+        list_owed_n_ = 0;
+    }
+    list_ver_++;
 }
 
 void App::list_lead(const Rect* parts, int n)
@@ -50629,13 +50707,13 @@ void App::list_lead(const Rect* parts, int n)
     Rect lead{g.r.x0, g.r.y0 - g.lead, g.r.x1, g.r.y1 + g.lead}, at[DamageLog::kParts];
     int k = 0;
     for (int i = 0; i < n; i++) {
-        if (!parts[i].intersect(g.r).empty() || parts[i].intersect(lead).empty())
+        const Rect& p = parts[i];
+        if (rect_covers(g.r, p) || p.intersect(lead).empty())
             continue;
-        if (k == DamageLog::kParts) {
-            list_bump(&g.r, 1);
-            return;
-        }
-        at[k++] = parts[i];
+        if (k < DamageLog::kParts)
+            at[k++] = p;
+        else
+            at[k - 1] = at[k - 1].unite(p);
     }
     if (k)
         list_bump(at, k, true);
@@ -50662,7 +50740,9 @@ void App::list_take(PageId id, int64_t now)
     if (r.empty() || !list_geom(id, g))
         return;
     const Rect& l = g.r;
-    list_owe_ = list_owe_ || !r.intersect(l).empty();
+    Rect in = r.intersect(l);
+    if (!in.empty())
+        list_bump(&in, 1, true);
     rest_bump(Rect{r.x0, r.y0, r.x1, std::min(r.y1, l.y0)}, Rect{r.x0, std::max(r.y0, l.y1), r.x1, r.y1}, false);
     rest_bump(Rect{r.x0, std::max(r.y0, l.y0), std::min(r.x1, l.x0), std::min(r.y1, l.y1)},
               Rect{std::max(r.x0, l.x1), std::max(r.y0, l.y0), r.x1, std::min(r.y1, l.y1)}, false);
@@ -50672,10 +50752,13 @@ void App::rest_drew(Rect r)
 {
     if (stack_.empty() || !rest_admits(top()) || r.intersect(kScreen).empty())
         return;
+    uint32_t lv = list_ver_;
     rest_bump(r);
     list_lead(&r, 1);
     rest_prev_ = 0;
     rest_shown_ = rest_ver_;
+    if (list_shown_ == lv)
+        list_shown_ = list_ver_;
     press_ring_was_ = press_ring_was_.unite(ring_owed(top(), now_));
 }
 
@@ -50703,12 +50786,72 @@ void App::rest_art(PageId id)
         s.cells[i] = {at, stamp_mix({(uint64_t)cover, gen})};
         same = same && s.was[i].first == at;
     }
+    Rect lp[DamageLog::kParts];
+    int k = 0;
     for (size_t i = 0; same && i < s.cells.size(); i++)
         if (s.cells[i].second != s.was[i].second) {
-            rest_bump((*cells)[i].r);
-            list_lead(&(*cells)[i].r, 1);
+            const Rect& r = (*cells)[i].r;
+            rest_bump(r, {}, false);
+            if (k < DamageLog::kParts)
+                lp[k++] = r;
+            else
+                lp[k - 1] = lp[k - 1].unite(r);
         }
+    if (k)
+        list_bump(lp, k, true);
     s.on = true;
+}
+
+void App::list_wait_note(Rect r, const std::vector<TileCache::WaitTile>& keys, bool svc)
+{
+    int k = 0;
+    for (int i = 0; i < list_waits_n_; i++)
+        if (!rect_covers(r, list_waits_[i].r))
+            list_waits_[k++] = list_waits_[i];
+    list_waits_n_ = k;
+    if (keys.empty() && !svc)
+        return;
+    if (list_waits_n_ == kListWaits) {
+        ListWait& last = list_waits_[kListWaits - 1];
+        last.r = last.r.unite(r);
+        last.any = true;
+        return;
+    }
+    ListWait& w = list_waits_[list_waits_n_++];
+    w.r = r;
+    w.n = 0;
+    w.svc = svc;
+    w.any = false;
+    for (const TileCache::WaitTile& key : keys) {
+        if (std::any_of(w.key, w.key + w.n, [&](const TileCache::WaitTile& t) { return t.same(key); }))
+            continue;
+        if (w.n == ListWait::kKeys) {
+            w.any = true;
+            break;
+        }
+        w.key[w.n++] = key;
+    }
+}
+
+void App::list_landed(const TileCache::LandedList* landed)
+{
+    Rect at[DamageLog::kParts];
+    int n = 0, k = 0;
+    for (int i = 0; i < list_waits_n_; i++) {
+        const ListWait& w = list_waits_[i];
+        bool hit = w.any || (w.svc && !landed);
+        for (int j = 0; !hit && landed && j < w.n; j++)
+            hit = tiles_.lands_wait(*landed, w.key[j]);
+        if (!hit)
+            list_waits_[k++] = w;
+        else if (n < DamageLog::kParts)
+            at[n++] = w.r;
+        else
+            at[n - 1] = at[n - 1].unite(w.r);
+    }
+    list_waits_n_ = k;
+    if (n)
+        list_log_at(at, n, true);
 }
 
 ArtCells* App::page_art(PageId id)
@@ -50752,9 +50895,12 @@ void App::page_rest(int64_t now)
         list_wait_ = false;
     if (list_look_due_ && !list_wait_ && !list_run_) {
         list_look_due_ = false;
-        list_log_.clear();
-        list_owe_ = false;
-        list_ver_++;
+        if (std::exchange(list_look_owe_, false) || !list_look_bump()) {
+            list_log_.clear();
+            list_owe_ = false;
+            list_owed_n_ = 0;
+            list_ver_++;
+        }
     }
     bool lifts = page && over_ == Over::Sheet && (lift_ || lift_open_) && over_moving_ && !over_closing_;
     if (page && !list_run_) {
@@ -50765,13 +50911,11 @@ void App::page_rest(int64_t now)
                 const RestLook at = rest_look_;
                 Rect parts[4], spans[4];
                 int n = 0, ns = 0;
-                bool exact = true;
                 auto add = [&](Rect r, int row) {
                     Rect span = r;
                     if constexpr (std::is_same_v<V, ListView>)
                         if (row >= 0 && row < (v->model() ? v->model()->count() : 0))
                             span = span.unite(Rect{0, v->row_px(row), kPortraitW, v->row_px(row + 1)});
-                    exact = exact && (span.empty() || (span.y0 > 0 && span.y1 < kScreen.y1));
                     if (!span.empty())
                         spans[ns++] = span;
                     if (!(r = r.intersect(kScreen)).empty())
@@ -50799,16 +50943,15 @@ void App::page_rest(int64_t now)
                 v->set_rest_row(to.rest);
                 to.ring = rest_look_.ring;
                 rest_look_ = to;
-                if (n) {
-                    rest_log_.add(rest_ver_, rest_ver_ + 1, parts, n);
+                Rect out[4 * kRestCut];
+                if (int k = n ? rest_cut(parts, n, out) : 0) {
+                    rest_log_.add(rest_ver_, rest_ver_ + 1, out, k);
                     rest_prev_ = rest_ver_++;
                     rest_prev_look_ = at;
-                    rest_look_.ring = rest_ring(id);
                 }
+                rest_look_.ring = rest_ring(id);
                 if (std::is_same_v<V, ListView> && list_wait_)
                     list_look_due_ = list_look_due_ || rest_look_ != list_look_;
-                else if (!exact)
-                    list_bump(&kScreen, 1);
                 else if (ns)
                     list_bump(spans, ns, true);
             }
@@ -50878,17 +51021,21 @@ void App::list_settle(bool same, int64_t now)
     const RestLook at = rest_look_;
     if (ListView* v = same ? rest_list(rest_id_) : nullptr) {
         rest_look_ = {v->focus_moving(now) ? v->rest_row() : v->focus_row(), v->focus_row(), v->focus_col()};
+        rest_look_.ring = rest_ring(rest_id_);
         v->set_rest_row(rest_look_.rest);
     }
     uint32_t shown = rest_shown_;
-    bool owe = std::exchange(list_owe_, false) || list_look_due_;
+    bool owed = std::exchange(list_owe_, false) || (list_look_due_ && list_look_owe_);
+    bool owe = owed || list_owed_n_ || list_look_due_;
     const RestLook& drawn = list_look_due_ ? list_look_ : at;
     list_look_due_ = same && (owe || rest_look_ != drawn);
+    list_look_owe_ = list_look_due_ && owed;
     bool bump = !list_look_due_ && (owe || rest_look_ != drawn);
     rest_bump(kScreen, {}, false);
     if (bump) {
         list_log_.clear();
         list_owe_ = false;
+        list_owed_n_ = 0;
         list_ver_++;
     }
     if (same && list_cpu_) {
@@ -50898,6 +51045,39 @@ void App::list_settle(bool same, int64_t now)
         rest_prev_look_ = at;
     }
     list_wait_ = same;
+}
+
+bool App::list_look_bump()
+{
+    ListView* v = rest_bound() ? rest_list(rest_id_) : nullptr;
+    int count = v && v->model() ? v->model()->count() : -1;
+    const RestLook &was = list_look_, &to = rest_look_;
+    if (count < 0 || was.ring != to.ring)
+        return false;
+    Rect spans[4];
+    int ns = 0;
+    auto add = [&](Rect r, int row) {
+        if (row >= 0 && row < count)
+            r = r.unite(Rect{0, v->row_px(row), kPortraitW, v->row_px(row + 1)});
+        if (!r.empty())
+            spans[ns++] = r;
+    };
+    if (was.rest != to.rest) {
+        add(v->row_rect(was.rest, 0), was.rest);
+        add(v->row_rect(to.rest, 0), to.rest);
+    }
+    if (was.row != to.row || was.col != to.col) {
+        add(rest_focus_box(rest_id_, *v, was.row, was.col), was.row);
+        add(rest_focus_box(rest_id_, *v, to.row, to.col), to.row);
+    }
+    if (ns)
+        list_bump(spans, ns, true);
+    if (list_owed_n_) {
+        list_log_.add(list_ver_, list_ver_ + 1, list_owed_, list_owed_n_);
+        list_owed_n_ = 0;
+        list_ver_++;
+    }
+    return true;
 }
 
 void App::rest_bind(PageId id, size_t depth, uint64_t key)
@@ -50910,8 +51090,10 @@ void App::rest_bind(PageId id, size_t depth, uint64_t key)
     rest_bump(kScreen, {}, false);
     list_log_.clear();
     list_ver_++;
-    list_look_due_ = false;
+    list_look_due_ = list_look_owe_ = false;
     rest_art_ = {};
+    list_owed_n_ = 0;
+    list_waits_n_ = 0;
     if (ListView* v = rest_list(id))
         rest_look_ = {v->rest_row(), v->focus_row(), v->focus_col()};
     else if (id == PageId::Settings)
@@ -51271,10 +51453,10 @@ Thumb App::rest_thumb(PageId id, int64_t now)
     return t;
 }
 
-Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeom* list, bool still)
+Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeom* list, bool still, bool steps)
 {
     uint32_t bg = palette(ui_scheme()).bg;
-    f.reset(bg, list ? "list" : "rest", (int)phase_, (int)over_, kFrameParts | (still ? kFrameRest : 0u));
+    f.reset(bg, list && steps ? "list" : "rest", (int)phase_, (int)over_, kFrameParts | (still ? kFrameRest : 0u));
     rest_flat_ = !page_gradient(id);
     if (!rest_flat_)
         if (Op* o = f.add(OpKind::Strip, 1)) {
@@ -51304,14 +51486,15 @@ Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeo
                 }
         if (Op* o = f.add_rows(20, list->view)) {
             o->layer = kPageList;
-            o->version = list_run_ver_;
+            o->version = steps ? list_run_ver_ : list_ver_;
             o->src = Rect{l.x0, l.y0 - list->view, l.x1, l.y1 - list->view};
             o->clip = l;
             o->a = 256;
         }
-        list_step_ops(f, *list, 60, 24, rest_flat_);
+        if (steps)
+            list_step_ops(f, *list, 60, 24, rest_flat_);
     }
-    if (!list)
+    if (!list || !steps)
         press_ops(f);
     Thumb t = rest_thumb(id, now);
     Chrome* ch = album_header(id) ? nullptr : chrome_of(id);
@@ -51372,10 +51555,15 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     bool change = rest_change(id, now);
     if (change)
         rest_bump(rest_take(id, now));
+    ListGeom g;
+    bool list = list_geom(id, g);
+    if (rest_cut_stale(list, g.r))
+        rest_bump(kScreen, {}, false);
+    bool moved = list && list_shown_ != list_ver_;
     bool owned = rest_prev_ && rest_shown_ == rest_prev_ && rest_logged(rest_prev_, rest_ver_);
     bool swap = owned && backend_.layer_whole(kRestPage, rest_ver_), toast = rest_toast(now);
     if (!(fade && fade->fading(now)) && !rest_due_ && !page_full_ && !change && !toast && !press && !swap &&
-        rest_shown_ == rest_ver_ && !nav_due(now))
+        rest_shown_ == rest_ver_ && !moved && !nav_due(now))
         return refuse();
     d = {};
     uint32_t qv = backend_.layer_whole(kRestPage, rest_ver_)             ? rest_ver_
@@ -51383,11 +51571,12 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
                                                                          : 0;
     if (!press_parts(id, now, qv ? qv : rest_ver_))
         return refuse();
-    if (!qv) {
+    if (!qv || (list && !backend_.layer_whole(kPageList, list_ver_,
+                                              Rect{g.r.x0, g.r.y0 - g.view, g.r.x1, g.r.y1 - g.view}))) {
         rest_wait_ = true;
         return true;
     }
-    if (!rest_due_ && !page_full_ && qv == rest_shown_ && !toast_.visible(now) && !toast_drawn_ &&
+    if (!rest_due_ && !page_full_ && qv == rest_shown_ && !moved && !toast_.visible(now) && !toast_drawn_ &&
         !rest_thumb(id, now).on() && !press && !nav_due(now))
         return true;
     DrawMark m;
@@ -51397,7 +51586,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     Thumb t;
     {
         Scope scope(page_fit(id), "rest_ops");
-        t = rest_ops(f, id, now, qv);
+        t = rest_ops(f, id, now, qv, list ? &g : nullptr, true, false);
     }
     uint32_t nv = nav_band_ver(f);
     bool full = page_full_;
@@ -51410,6 +51599,13 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
         l.add(kScreen);
     for (int i = 0; i < n; i++)
         l.add(owed[i]);
+    int ln = moved ? list_log_.bands(list_shown_, list_ver_, owed, DamageList::kMax) : 0;
+    if (ln < 0)
+        l.add(g.r);
+    for (int i = 0; i < ln; i++)
+        l.add(Rect{owed[i].x0, owed[i].y0 + g.view, owed[i].x1, owed[i].y1 + g.view}.intersect(g.r));
+    if (list && !list_step_rect_.empty())
+        l.add(list_step_rect_);
     if (t != m.thumb)
         l.add(thumb_column(t, m.thumb));
     if (toast)
@@ -51447,6 +51643,8 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
         else
             with_row_page(id, [&](auto& rp) { rp.rows_rest(now); });
         tick_nones_ += !backend_.due() && qv == rest_ver_;
+        if (list)
+            list_shown_ = list_ver_;
         return true;
     }
     FrameHooks hooks;
@@ -51468,6 +51666,11 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     m.at = now;
     page_mark(id, m, true);
     rest_shown_ = qv;
+    if (list) {
+        list_shown_ = list_ver_;
+        list_step_rect_ = {};
+        list_step_stamp_ = 0;
+    }
     press_drew(id, now);
     d = s == fd::Shown::Cpu ? f.damage : Rect{};
     return true;
@@ -52541,6 +52744,7 @@ Painted App::list_render(Canvas& c, int oy, const RestLook& look, int step, fx m
     int hid = pg == PageId::Settings ? settings_.hide_row : hv ? hv->hide_title : -1;
     bool owed = false;
     uint32_t misses = fonts_.fallback_misses(), deferred = fonts_.deferrals(), waits = tiles_.waits();
+    std::vector<TileCache::WaitTile> waited;
     {
         DrawMarks keep(*this, true, pg, true);
         Owed ow(fonts_, owed);
@@ -52562,6 +52766,7 @@ Painted App::list_render(Canvas& c, int oy, const RestLook& look, int step, fx m
                 lv->set_rest_mix(step, mix);
             }
         }
+        tiles_.wait_sink(live ? nullptr : &waited);
         albcol_hide_clear();
         hide_row_word(pg, hide);
         tiles_.mute(true);
@@ -52579,6 +52784,7 @@ Painted App::list_render(Canvas& c, int oy, const RestLook& look, int step, fx m
                 q.set_lift(false);
         });
         tiles_.mute(false);
+        tiles_.wait_sink(nullptr);
         hide_row_word(pg, hid);
         if (move_.live())
             albcol_hide(pg);
@@ -52595,8 +52801,8 @@ Painted App::list_render(Canvas& c, int oy, const RestLook& look, int step, fx m
             fonts_.set_budget(budget, press);
         }
     }
-    if (!live && tiles_.waits() != waits)
-        list_owe_ = true;
+    if (!live)
+        list_wait_note(Rect{cl.x0, cl.y0 - oy, cl.x1, cl.y1 - oy}, waited, tiles_.waits() - waits > waited.size());
     owed = owed || fonts_.fallback_misses() != misses || fonts_.deferrals() != deferred;
     return owed ? Painted::Owed : Painted::Done;
 }
@@ -53091,6 +53297,7 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
         page_full_ = false;
     list_cpu_ = s == fd::Shown::Cpu && !list_due_;
     rest_shown_ = list_rest_ver_;
+    list_shown_ = list_run_ver_;
     list_step_stamp_ = stamp;
     list_step_rect_ = steps;
     toast_tailed_ = true;

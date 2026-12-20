@@ -1103,6 +1103,7 @@ public:
         if (!rest_owns(PageId::SvcAlbum))
             svc_album_.invalidate();
         TileCache::LandedList landed = tiles_.take_landed();
+        list_landed(&landed);
         if (full) {
             qp_pages_dirty();
         } else {
@@ -6213,6 +6214,8 @@ private:
     Rect rest_focus_box(PageId id, ListView& v, int row, int col);
     uint32_t ground_ver(bool flat) const;
     uint32_t rest_ground_ver() const;
+    bool rest_cut_stale(bool list, const Rect& l) const;
+    int rest_cut(const Rect* in, int n, Rect* out);
     void rest_bump(Rect r, Rect also = {}, bool list = true);
     void rest_drew(Rect r);
     void page_rest(int64_t now);
@@ -6238,7 +6241,8 @@ private:
         Rect r;
         int top = 0, view = 0, lead = 0;
     };
-    Thumb rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeom* list = nullptr, bool still = true);
+    Thumb rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeom* list = nullptr, bool still = true,
+                   bool steps = true);
     bool rest_frame(int64_t now, Presenter& p, Rect& d);
     bool list_geom(PageId id, ListGeom& g);
     pos64 list_offset(PageId id);
@@ -6266,19 +6270,36 @@ private:
     int list_newest(int row, uint64_t base, bool lift = false) const;
     bool list_frame(int64_t now, Presenter& p, Rect& d);
     void list_settle(bool same, int64_t now);
+    bool list_look_bump();
     void list_bump(const Rect* parts, int n, bool exact = false);
     void list_lead(const Rect* parts, int n);
+    void list_log_at(const Rect* at, int n, bool exact);
+    void list_wait_note(Rect r, const std::vector<TileCache::WaitTile>& keys, bool svc);
+    void list_landed(const TileCache::LandedList* landed);
     void rows_lead(PageId id);
     void list_take(PageId id, int64_t now);
     DamageLog list_log_;
-    uint32_t list_ver_ = 1, list_rest_ver_ = 0, list_run_ver_ = 0;
+    Rect list_owed_[DamageLog::kParts];
+    int list_owed_n_ = 0;
+    struct ListWait {
+        static constexpr int kKeys = 16;
+        Rect r;
+        TileCache::WaitTile key[kKeys];
+        int n = 0;
+        bool svc = false, any = false;
+    };
+    static constexpr int kListWaits = 32;
+    ListWait list_waits_[kListWaits];
+    int list_waits_n_ = 0;
+    uint32_t list_ver_ = 1, list_rest_ver_ = 0, list_run_ver_ = 0, list_shown_ = 0;
     RestLook list_look_;
     uint32_t list_seq_ = 0;
     int64_t list_check_at_ = -1;
     PageId list_check_id_ = PageId::Np;
     bool list_check_ = false;
     bool list_run_ = false, list_wait_ = false, list_cpu_ = false, list_drag_on_ = false, list_owe_ = false;
-    bool list_due_ = false, list_look_due_ = false;
+    bool list_due_ = false, list_look_due_ = false, list_look_owe_ = false, rest_cuts_ = false;
+    Rect rest_clip_;
     bool gpu_land_skip(Presenter& p);
     int64_t piv_lead_at_ = -1, piv_lead_from_ = -1;
     uint32_t piv_lead_run_ = 0;

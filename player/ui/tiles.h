@@ -189,7 +189,21 @@ public:
             return all;
         }
     };
+    struct WaitTile {
+        uint64_t key = 0;
+        uint32_t album = 0;
+        int px = 0;
+        bool svc = false;
+        bool same(const WaitTile& o) const
+        {
+            return svc == o.svc && (svc ? key == o.key : album == o.album && px == o.px);
+        }
+    };
     LandedList take_landed() { return std::exchange(landed_, LandedList{}); }
+    bool lands_wait(const LandedList& l, const WaitTile& w) const
+    {
+        return w.svc ? l.match(w.key) : lands_album(l, w.album, w.px);
+    }
     bool lands_album(const LandedList& l, uint32_t album, int px) const;
     bool lands_track(const LandedList& l, uint32_t track, int px) const;
     bool lands_service(const LandedList& l, const std::string& id, const std::string& ref, int px) const;
@@ -205,6 +219,7 @@ public:
     void mute(bool on) { mute_ = on; }
     bool muted() const { return mute_; }
     uint32_t waits() const { return waits_; }
+    void wait_sink(std::vector<WaitTile>* out) { wait_sink_ = out; }
     void shown(bool full)
     {
         if (!full)
@@ -420,7 +435,8 @@ private:
     bool ahead_room(size_t cost, bool evict);
     void drop(std::unordered_map<uint64_t, Entry>::iterator it);
     uint64_t key(const ArtSource& s, int px) const;
-    const Entry* svc_entry(const std::string& id, const std::string& ref, int px, SvcArtState& st);
+    const Entry* svc_entry(const std::string& id, const std::string& ref, int px, SvcArtState& st,
+                           uint64_t* tile = nullptr);
     bool album_for(const ArtSource& s, int px) const;
     const Image* fetch(const ArtSource& s, int px, const ArtSource* alt = nullptr, bool* failed = nullptr);
     void note(const void* pane, uint64_t k, int64_t now);
@@ -467,6 +483,7 @@ private:
     bool probe_ = false, probe_svc_ = false, quiet_ = false;
     int pre_gap_ = -1;
     bool pre_on_ = false, pre_said_ = false, pre_idle_ = false;
+    std::vector<WaitTile>* wait_sink_ = nullptr;
 #ifndef FD_ALSA
     std::vector<std::pair<uint32_t, int>>* list_ranks_ = nullptr;
 #endif

@@ -270,6 +270,8 @@ const Image* TileCache::get_list(uint32_t album, int px, const void* pane, int64
         if (cover)
             *cover = t;
         waits_ += t == CoverTile::Wait;
+        if (t == CoverTile::Wait && wait_sink_)
+            wait_sink_->push_back({0, album, px, false});
         return peek(album, px);
     }
     if (cover)
@@ -297,7 +299,8 @@ const Image* TileCache::get_list(uint32_t album, int px, const void* pane, int64
     return it != map_.end() && it->second.ok ? &it->second.img : nullptr;
 }
 
-const TileCache::Entry* TileCache::svc_entry(const std::string& id, const std::string& ref, int px, SvcArtState& st)
+const TileCache::Entry* TileCache::svc_entry(const std::string& id, const std::string& ref, int px, SvcArtState& st,
+                                             uint64_t* tile)
 {
     SvcArtFile f;
     st = !svc_art_ || ref.empty() ? SvcArtState::Missed : svc_art_->peek(id, ref, f);
@@ -307,7 +310,10 @@ const TileCache::Entry* TileCache::svc_entry(const std::string& id, const std::s
     s.id = svc_art_id(id, ref);
     s.mtime = f.mtime;
     s.size = f.size;
-    auto it = map_.find(key(s, px));
+    uint64_t k = key(s, px);
+    if (tile)
+        *tile = k;
+    auto it = map_.find(k);
     return it == map_.end() ? nullptr : &it->second;
 }
 
@@ -634,12 +640,15 @@ const Image* TileCache::service(const std::string& id, const std::string& ref, i
 {
     if (mute_) {
         SvcArtState st = SvcArtState::Missed;
-        const Entry* e = svc_entry(id, ref, px, st);
+        uint64_t k = 0;
+        const Entry* e = svc_entry(id, ref, px, st, &k);
         const Image* img = e && e->ok ? &e->img : nullptr;
         CoverTile t = img ? CoverTile::Ready : st == SvcArtState::Missed || e ? CoverTile::None : CoverTile::Wait;
         if (cover)
             *cover = t;
         waits_ += t == CoverTile::Wait;
+        if (t == CoverTile::Wait && st == SvcArtState::Ready && wait_sink_)
+            wait_sink_->push_back({k, 0, px, true});
         return img;
     }
     ArtSource s;

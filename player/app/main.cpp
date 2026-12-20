@@ -14746,12 +14746,8 @@ size_t frame_dump(Presenter& p, App& app, const std::string& fb, const std::stri
 
 static_assert(kLauncherIface == 3);
 
-int main(int argc, char** argv)
+__attribute__((noinline)) static int player_main(int argc, char** argv)
 {
-#ifdef FD_READER
-    if (argc == 1 && strcmp(argv[0], kReadName) == 0)
-        read_helper_main();
-#endif
 #ifdef FD_GL
     if (argc > 1 && strcmp(argv[1], "--pool") == 0)
         return run_pool();
@@ -18160,4 +18156,13 @@ int main(int argc, char** argv)
     return host_exit(gate_exit, p.activated(), p.lost());
 #endif
     return present_lost ? 1 : gate_exit ? 3 : 0;
+}
+
+int main(int argc, char** argv)
+{
+#ifdef FD_READER
+    if (argc == 1 && strcmp(argv[0], kReadName) == 0)
+        read_helper_main();
+#endif
+    return player_main(argc, argv);
 }

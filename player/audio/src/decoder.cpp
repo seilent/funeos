@@ -68,22 +68,30 @@ static uint32_t le32(const uint8_t* p)
     return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
 }
 
+static int64_t id3_len(const uint8_t* h)
+{
+    return (int64_t(h[6] & 0x7f) << 21 | int64_t(h[7] & 0x7f) << 14 | int64_t(h[8] & 0x7f) << 7 | (h[9] & 0x7f)) + 10 +
+           ((h[5] & 0x10) ? 10 : 0);
+}
+
 static int64_t past_id3(Source* src, uint8_t (&after)[10], bool search, int64_t* mp3_at = nullptr)
 {
     int64_t at = 0, last = -1;
     bool cut = false;
     for (int k = 0; k < fd::kFlacId3Tags && !memcmp(after, "ID3", 3) && after[3] >= 2 && after[3] <= 4; k++) {
         last = at;
-        at += int64_t(after[6] & 0x7f) << 21 | int64_t(after[7] & 0x7f) << 14 | int64_t(after[8] & 0x7f) << 7 |
-              (after[9] & 0x7f);
-        at += 10 + ((after[5] & 0x10) ? 10 : 0);
+        at += id3_len(after);
         if (src->pread(after, sizeof after, at) != int64_t(sizeof after)) {
             cut = true;
             break;
         }
     }
-    if (mp3_at)
+    if (mp3_at) {
         *mp3_at = cut ? last : at;
+        int64_t size = src->size();
+        if (last < 0 && !memcmp(after, "ID3", 3) && (size < 0 || id3_len(after) < size))
+            *mp3_at = id3_len(after);
+    }
     if (!search || last < 0 || !memcmp(after, "fLaC", 4) || !memcmp(after, "wvpk", 4) ||
         !memcmp(after, "MAC ", 4) || is_mp3_sync(after))
         return at;

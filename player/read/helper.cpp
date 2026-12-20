@@ -127,6 +127,15 @@ bool no_root()
            gr && ge && gs;
 }
 
+bool caps_clear()
+{
+    __user_cap_header_struct h{};
+    h.version = _LINUX_CAPABILITY_VERSION_3;
+    h.pid = 0;
+    __user_cap_data_struct d[_LINUX_CAPABILITY_U32S_3] = {};
+    return syscall(SYS_capset, &h, d) == 0;
+}
+
 bool caps_none()
 {
     __user_cap_header_struct h{};
@@ -266,8 +275,8 @@ bool ids_are(uid_t id)
     if (syscall(kSysSetgroups, 0L, nullptr) != 0 || syscall(kSysSetresgid, id, id, id) != 0 ||
         syscall(kSysSetresuid, id, id, id) != 0)
         _exit(kReadEntryExit);
-    if (!ids_are((uid_t)id) || syscall(kSysGetgroups, 0L, nullptr) != 0 || !no_root() || !caps_none() ||
-        !nofile_none())
+    if (!ids_are((uid_t)id) || syscall(kSysGetgroups, 0L, nullptr) != 0 || !no_root() || !caps_clear() ||
+        !caps_none() || !nofile_none())
         _exit(kReadEntryExit);
     run(role, parent);
 }
@@ -286,7 +295,7 @@ void read_helper_host()
     ReadRole role = ReadRole::Open;
     pid_t parent = 0;
     if (setrlimit(RLIMIT_NOFILE, &none) != 0 || !env_role(role, parent) || prctl(PR_GET_SECUREBITS, 0, 0, 0, 0) != 0 ||
-        !no_root() || !caps_none() || !nofile_none())
+        !no_root() || !caps_clear() || !caps_none() || !nofile_none())
         _exit(kReadEntryExit);
     run(role, parent);
 }

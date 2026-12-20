@@ -2091,6 +2091,8 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
         Ext4 x{a30_disk, &disk, opt->size};
         x.piece = kMtkReadPacket;
         std::string why = a30_conf_read(x, nvp.size, a30_conf_);
+        if (x.cut)
+            io_.log.line("a30 option2: " + ext_cut(x));
         if (!why.empty() && !disk.err.ok()) {
             w = a30_read_failed(disk.err, "option2", "storage");
             return false;
@@ -3416,6 +3418,8 @@ bool Flow::a30_log_read(Mtk& m, std::vector<std::pair<std::string, std::string>>
     Ext4 x{a30_disk, &disk, a30_span_};
     wait_line("Reading the player's crash.log and hang.log.");
     bool open = ext_open(x), ok = open && player_logs_read(x, files, skipped);
+    if (x.cut)
+        io_.log.line("a30 internal storage: " + ext_cut(x));
     if (!ok && !disk.err.ok()) {
         w = a30_read_failed(disk.err, "internal storage", "internal storage");
         return false;

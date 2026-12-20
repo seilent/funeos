@@ -195,9 +195,14 @@ bool ext_replay(Ext4& x, const std::vector<uint8_t>& s)
     size_t room = x.bs - (csum ? 4 : 0);
     std::vector<uint8_t> chunk;
     uint64_t from = 0, have = 0, left = maxlen - first, lb = start;
+    const char* bad = nullptr;
+    bool out = false;
     auto next = [&](const uint8_t*& p) {
-        if (!left--)
-            return ext_fail(x, "a journal it does not read");
+        if (out || !left) {
+            out = bad != nullptr;
+            return out ? false : ext_fail(x, "a journal it does not read");
+        }
+        left--;
         if (lb < from || lb >= from + have) {
             uint64_t n = 1;
             while (n < kJbdRead / x.bs && lb + n < maxlen && at[lb + n] == at[lb] + n)
@@ -221,20 +226,22 @@ bool ext_replay(Ext4& x, const std::vector<uint8_t>& s)
     std::vector<Copy> pend;
     std::vector<uint64_t> gone;
     std::map<uint64_t, std::vector<uint8_t>> copies;
-    const char* bad = nullptr;
     auto mark = [&](const char* why) {
         if (!bad)
             bad = why;
     };
     for (const uint8_t* p = nullptr;;) {
-        if (!next(p))
+        if (!next(p)) {
+            if (out)
+                break;
             return false;
+        }
         uint32_t kind = be32(p + 4);
         if (be32(p) != kJbdMagic || be32(p + 8) != seq)
             break;
         if (kind == 1) {
             if (csum && be32(p + x.bs - 4) != jbd_sum(seed, p, x.bs, x.bs - 4))
-                return ext_fail(x, "a journal checksum that does not match");
+                mark("a journal checksum that does not match");
             std::vector<uint8_t> d(p, p + x.bs);
             for (size_t t = 12; t + tag <= room;) {
                 const uint8_t* g = &d[t];
@@ -242,8 +249,11 @@ bool ext_replay(Ext4& x, const std::vector<uint8_t>& s)
                 uint32_t sum = incompat & kJbdCsum3 ? be32(g + 12) : (uint32_t)g[4] << 8 | g[5];
                 uint64_t fs = be32(g) | (incompat & kJbd64 ? (uint64_t)be32(g + 8) << 32 : 0);
                 const uint8_t* q = nullptr;
-                if (!next(q))
+                if (!next(q)) {
+                    if (out)
+                        break;
                     return false;
+                }
                 if (fs >= x.blocks)
                     mark("a journal block past the filesystem");
                 else
@@ -253,8 +263,11 @@ bool ext_replay(Ext4& x, const std::vector<uint8_t>& s)
                     break;
             }
         } else if (kind == 2) {
-            if (csum && be32(p + 16) != jbd_sum(seed, p, x.bs, 16))
-                return ext_fail(x, "a journal checksum that does not match");
+            if (csum && be32(p + 16) != jbd_sum(seed, p, x.bs, 16)) {
+                x.cut = true;
+                x.cut_seq = seq;
+                break;
+            }
             if (bad)
                 return ext_fail(x, bad);
             const uint8_t id[4] = {(uint8_t)(seq >> 24), (uint8_t)(seq >> 16), (uint8_t)(seq >> 8), (uint8_t)seq};
@@ -298,6 +311,13 @@ std::string ext4_uuid(const uint8_t* sb)
     bool zero = std::all_of(u, u + kUuidLen, [](uint8_t b) { return b == 0; });
     bool ones = std::all_of(u, u + kUuidLen, [](uint8_t b) { return b == 0xff; });
     return sb[0x38] != 0x53 || sb[0x39] != 0xef || zero || ones ? "" : hex(u, kUuidLen);
+}
+
+std::string ext_cut(const Ext4& x)
+{
+    return x.cut ? "the journal replay ended before transaction " + std::to_string(x.cut_seq) +
+                       ", whose commit block checksum does not match"
+                 : "";
 }
 
 bool ext_open(Ext4& x, bool replay)

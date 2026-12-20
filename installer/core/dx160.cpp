@@ -2188,6 +2188,8 @@ bool Flow::dx_formatted(Rkusb& rk, bool& formatted, Step& w)
         return true;
     uint32_t ino = 0;
     bool open = ext_open(x);
+    if (x.cut)
+        io_.log.line("dx160 userdata: " + ext_cut(x));
     if (!open && x.sb && disk.err.ok()) {
         io_.log.line(std::string("dx160 userdata holds the pending UUID, its journal unread: ") + x.why);
         w = told(Outcome::Stopped, "data_journal",

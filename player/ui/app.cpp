@@ -50295,7 +50295,7 @@ void App::page_rest(int64_t now)
     }
     bool moving = false;
     with_pivot_page(id, [&](auto& pg) { moving = pg.pivot_motion().active(now); });
-    const uint16_t ids[] = {kPageList, kRestPage};
+    const uint16_t ids[] = {kRestPage, kPageList};
     bool settled = page && screen && over_ == Over::None && !move_.live() && !touch_down_ && !kbd_.active() &&
                    !saver_.shown() && !moving;
     bool covered = page && screen && rest_owns(id) && !move_.live() && !saver_.shown() && !moving &&
@@ -50317,7 +50317,7 @@ void App::page_rest(int64_t now)
     bool sw = rest_switch_ && !moving && screen;
     if (sw != rest_switch_on_) {
         rest_switch_on_ = sw;
-        backend_.warm_layers(WarmBy::RestSwitch, fd::Warm::Rest, &rest_src_, ids + 1, sw ? 1 : 0);
+        backend_.warm_layers(WarmBy::RestSwitch, fd::Warm::Rest, &rest_src_, ids, sw ? 1 : 0);
     }
 }
 
@@ -50375,7 +50375,7 @@ void App::rest_bind(PageId id, size_t depth, uint64_t key)
 
 void App::rest_arrive(PageId id, int64_t now)
 {
-    const uint16_t ids[] = {kPageList, kRestPage};
+    const uint16_t ids[] = {kRestPage, kPageList};
     bool on = rest_admits(id) && rest_screen();
     size_t depth = phase_ == Phase::HomeExit ? 1
                    : popping_                ? stack_.size() - 1

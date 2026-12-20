@@ -5690,10 +5690,20 @@ std::string fonts_dir();
                 at += 800;
             }
         }
-        if (how == "sheet" || how == "resetsheet") {
-            at = knob(at, how == "sheet" ? 1 : 2) + 300;
+        if (how == "sheet" || how == "resetsheet" || how == "sheetrows") {
+            at = knob(at, how == "resetsheet" ? 2 : 1) + 300;
             acts.push_back({at, [&app](int t) { app.open_sheet(t); }});
             at += 800;
+            if (how == "sheetrows") {
+                at += 400;
+                acts.push_back({at, [&app](int t) {
+                                    AppsModel m = app.apps();
+                                    if (!m.rows.empty())
+                                        m.rows.front().word = "morning lark";
+                                    app.apps_model(m, t);
+                                }});
+                key(at + 600, Ev::KnobCw);
+            }
         } else if (how == "installerror") {
             acts.push_back({at, [&app](int t) {
                                 AppsDone d;

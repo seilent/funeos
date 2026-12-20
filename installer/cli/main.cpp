@@ -187,7 +187,7 @@ public:
             for (size_t i = 0; i < players.size(); i++)
                 if (a == std::to_string(i + 1))
                     return players[i];
-            if (feof(stdin) || g_stop.load() != 0)
+            if (feof(stdin) || ferror(stdin) || g_stop.load() != 0)
                 return "";
         }
     }
@@ -197,7 +197,7 @@ public:
         printf("\nType the number of the player you are restoring.\n");
         for (size_t i = 0; i < rows.size(); i++)
             printf("%zu %s%s\n", i + 1, rows[i].c_str(), (int)i == plugged && matched ? " (plugged in)" : "");
-        for (int tries = 0; tries < 3; tries++) {
+        for (;;) {
             if (plugged >= 0)
                 printf("Type the number [%d]: ", plugged + 1);
             else
@@ -209,10 +209,9 @@ public:
             for (size_t i = 0; i < rows.size(); i++)
                 if (a == std::to_string(i + 1))
                     return (int)i;
-            if (feof(stdin) || g_stop.load() != 0)
+            if (feof(stdin) || ferror(stdin) || g_stop.load() != 0)
                 return -1;
         }
-        return -1;
     }
 
     bool cancelled() override

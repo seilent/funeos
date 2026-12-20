@@ -19,6 +19,9 @@ start() {
         n=$(sed -n 's/^PARTNAME=//p' "$u")
         d=$(sed -n 's/^DEVNAME=//p' "$u")
         [ -n "$n" ] && [ -b "$r/dev/block/$d" ] || continue
+        case "$n" in
+            */* | . | ..) say "$d name $n not a file name, not linked"; continue ;;
+        esac
         ln -s "../../$d" "$r/dev/block/bootdevice/by-name/$n" || say "by-name/$n not linked"
     done
     say "mdev up, $(ls "$r/dev/block/bootdevice/by-name" | wc -l) by-name links on $e"

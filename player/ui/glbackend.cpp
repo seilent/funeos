@@ -1865,6 +1865,8 @@ bool GlBackend::whole(int key, uint32_t layer) const { return open_ && p_->gpu_u
 
 bool GlBackend::layer_whole(uint16_t layer, uint32_t version) const
 {
+    if (!open_ && scr_ && !scr_->scan_on())
+        return true;
     if constexpr (gl_route(board::GlKey::NotUp) == board::GlRoute::CpuSession)
         if (!open_ || (!p_->gpu_up() && p_->gpu_off()))
             return true;

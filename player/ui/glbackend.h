@@ -592,6 +592,7 @@ public:
         attach(p, no_twins_, classes, evict, probe);
     }
     void detach();
+    void screen(const Presenter* p) { scr_ = p; }
     void buffers_lost();
     Shown show(Frame& f, const FrameSources& src, Presenter& p, int64_t now, FrameHooks& h, const ShowOpts& o);
     int warm_rows(const Frame& f, const FrameSources& src)
@@ -1094,6 +1095,7 @@ private:
 
     CpuBackend cpu_;
     Presenter* p_ = nullptr;
+    const Presenter* scr_ = nullptr;
     GlNoTwins no_twins_;
     GlTwins* twins_ = nullptr;
     std::vector<GpuSlotSize> classes_;

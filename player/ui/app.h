@@ -438,7 +438,11 @@ public:
     void event(const Event& e, int64_t now);
     void drain(int64_t now);
     void frame(int64_t now, Presenter& p, int64_t motion = -1);
-    void set_presenter(Presenter* p) { pres_ = p; }
+    void set_presenter(Presenter* p)
+    {
+        pres_ = p;
+        backend_.screen(p);
+    }
     void pan_done(uint32_t seq);
     void set_step_clock(bool on);
     void set_step_flag(bool on)

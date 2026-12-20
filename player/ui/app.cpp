@@ -39914,7 +39914,7 @@ void App::prep_after(int64_t target, bool drew)
     int64_t now = prof::mono_ns(), due = target;
     if (due < 0)
         due = animating() && frame_begin_ns_ >= 0 ? frame_begin_ns_ + period_ns_ : now + period_ns_ - frame_ns_;
-    prep_tick(due - now - (board::kFbTe ? kTeFirstWake : kPrepWakeStandIn), true, drew && due > now);
+    prep_tick(due - now - kTeFirstWake, true, drew && due > now);
 }
 
 void App::prep_tick(int64_t budget, bool after, bool force)

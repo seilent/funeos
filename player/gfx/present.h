@@ -67,7 +67,6 @@ uint16_t rgb565(uint32_t rgb);
 
 constexpr int kTurnBand = 8;
 constexpr int64_t kTeFirstWake = 1900000;
-constexpr int64_t kPrepWakeStandIn = kTeFirstWake;
 void turn_rows(const SurfaceT<X888, Rot>& fb, const SurfaceT<X888, Rows>& back, Rect mem, uint32_t* band);
 
 extern std::atomic<uint32_t> g_present_check_fails;

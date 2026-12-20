@@ -340,6 +340,8 @@ public:
     int first_visible() const;
     int first_drawn() const;
     int last_visible() const;
+    int first_at(pos64 off) const;
+    int last_at(pos64 off) const;
     bool slow() const;
     AskRows asks(bool bottom_first, bool above, int ahead, int budget) const;
     void log_fling(const char* name);
@@ -363,8 +365,6 @@ public:
 
 private:
     pos64 lift_at(pos64 off) const { return std::clamp<pos64>(off, 0, collapse_); }
-    int first_at(pos64 off) const;
-    int last_at(pos64 off) const;
     Rect row_band(int row, int pad, bool drawn) const;
     void held_band(HeldRows& out, int64_t now, bool drawn) const;
     void clamp_focus();

@@ -22816,6 +22816,12 @@ void App::albcol_pick_letter(int section, int64_t now)
         return;
     } else {
         jump_pick_ = section;
+        if constexpr (board::kGlyphsAhead)
+            if (hub_page(top())) {
+                std::vector<WarmText> l;
+                hub_at(top()).warm_jump(section, l);
+                warm_list(std::move(l), Need::Predicted, false, true);
+            }
         return;
     }
     page_state(now, false, false);

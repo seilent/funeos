@@ -349,6 +349,7 @@ public:
     void sections(bool avail[kSectionCount]) const;
     int focus_section() const;
     void jump(int section, int64_t now);
+    void warm_jump(int section, std::vector<WarmText>& out);
     bool letter_pressed() const;
     bool query_pressed() const;
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const;
@@ -367,6 +368,8 @@ public:
     bool cell_rects(int row, int col, Rect& tile, Rect& title);
 
 private:
+    void warm_rows(int p, int r0, int r1, std::vector<WarmText>& out);
+    int jump_span(int section, pos64& start, pos64& to);
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered);
     void tile_tail(const AskRows& asks, bool grid, bool rows, int64_t now);
     void grid_bottom(int last, int n);

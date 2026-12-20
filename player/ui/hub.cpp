@@ -1472,9 +1472,14 @@ void Hub::warm_pivot(int p, std::vector<WarmText>& out)
 {
     if (p < 0 || p >= pivots() || !models_[p])
         return;
+    warm_rows(p, panes_[p].first_drawn(), panes_[p].last_visible(), out);
+}
+
+void Hub::warm_rows(int p, int r0, int r1, std::vector<WarmText>& out)
+{
     ListView& pane = panes_[p];
     int n = pane.model() && pane.pitch() > 0 ? pane.model()->count() : 0;
-    for (int r = pane.first_drawn(); n > 0 && r <= pane.last_visible(); r++) {
+    for (int r = std::max(r0, 0); r < n && r <= r1; r++) {
         Row& row = pane.slot(r);
         if (query_row(r)) {
             if (!row.hide)
@@ -1972,24 +1977,51 @@ void Hub::prewarm(int64_t now)
     tiles_.keep(&pane, pane_name(album_pivot()), now, pane.offset(), true);
 }
 
-void Hub::jump(int section, int64_t now)
+int Hub::jump_span(int section, pos64& start, pos64& to)
 {
     SectionModel* m = models_[pivot_].get();
-    ListView& pane = panes_[pivot_];
     int row = m ? m->row_of(section) : -1;
     if (row < 0)
+        return -1;
+    ListView& pane = panes_[pivot_];
+    const Scroll& s = pane.scroll();
+    to = std::clamp<pos64>((pos64)row * pane.pitch() - tok::motion_jumpScrollRest, 0, s.limit());
+    pos64 cut = tok::motion_jumpScrollCut;
+    start = s.pos();
+    if (to - start > cut)
+        start = to - cut;
+    else if (start - to > cut)
+        start = to + cut;
+    return row;
+}
+
+void Hub::jump(int section, int64_t now)
+{
+    pos64 start = 0, to = 0;
+    int row = jump_span(section, start, to);
+    if (row < 0)
         return;
-    int col = m->col_of(section);
-    pane.set_focus(row, col, now, false);
+    ListView& pane = panes_[pivot_];
+    pane.set_focus(row, models_[pivot_]->col_of(section), now, false);
     Scroll& s = pane.scroll();
-    pos64 to = std::clamp<pos64>((pos64)row * pane.pitch() - tok::motion_jumpScrollRest, 0, s.limit());
-    pos64 cut = tok::motion_jumpScrollCut, from = s.pos();
-    if (to - from > cut)
-        s.set(to - cut);
-    else if (from - to > cut)
-        s.set(to + cut);
+    if (start != s.pos())
+        s.set(start);
     s.animate(now, to, tok::motion_jumpScroll >> kFxBits, Curve::Decel);
     dirty_ = true;
+}
+
+void Hub::warm_jump(int section, std::vector<WarmText>& out)
+{
+    pos64 start = 0, to = 0;
+    if (jump_span(section, start, to) < 0)
+        return;
+    ListView& pane = panes_[pivot_];
+    int a0 = pane.first_at(start - pane.above()), a1 = pane.last_at(start);
+    warm_rows(pivot_, a0, a1, out);
+    if (to > start)
+        warm_rows(pivot_, a1 + 1, pane.last_at(to), out);
+    else
+        warm_rows(pivot_, pane.first_at(to - pane.above()), a0 - 1, out);
 }
 
 bool Hub::pad(PadKey k, int64_t now)

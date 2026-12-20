@@ -36741,8 +36741,6 @@ Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, 
     PageId id = top();
     int focus = page_focus(id), thumb = thumb_key(id), was = warm_focus_;
     PrepStamp key = twin_key(id), a = key, b = warm_key_;
-    a.gen -= leave_gen_;
-    b.gen -= warm_leave_;
     a.scroll = b.scroll;
     bool same = gen == page_gen_ && warm_page_ == id && warm_full_ == full_gen_ && a == b && was != -2;
     bool scrolled = key.scroll != warm_key_.scroll, twin = leave_gen_ != warm_leave_,

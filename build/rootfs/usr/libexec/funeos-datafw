@@ -260,8 +260,9 @@ begin() {
 }
 
 step() {
-    local s=$1 out=$r/tmp/funeos-datafw.$$.out rc=0
+    local s=$1 out=$t/funeos-datafw.$$.out rc=0
     shift
+    rundir || { say "run dir $t is not a root owned 755 directory, ${1##*/} not run"; return 1; }
     true > "$out"
     bounded_run "$s" say "$out" true "$@" || rc=$?
     sed 's/^/datafw: /' "$out" 2> /dev/null
@@ -454,7 +455,7 @@ fixing() {
 }
 
 card_dev() {
-    local b= x l h k o=$r/tmp/funeos-datafw.$$.layout rc=0 chost blk
+    local b= x h k o=$t/funeos-datafw.$$.layout rc=0 chost blk lfs lnode lrec
     card_host "$board"
     h=$chost
     k=$blk
@@ -467,19 +468,15 @@ card_dev() {
         b=mmcblk0
     fi
     [ -n "$b" ] && [ -e "$r$k/$b" ] || return 1
-    x=
-    [ ! -e "$d/format.pend" ] || read -r x 2> /dev/null < "$r/sys/block/$b/device/cid"
+    rundir || { echo "run dir $t is not a root owned 755 directory"; return 2; }
     true > "$o"
-    bounded_run 10 say "$o" true "$r/usr/bin/funeos-fatck" --layout "$r$k/$b" \
-        ${x:+--fmtpend "$d/format.pend" --cid "$x"} || rc=$?
-    l=$(cat "$o" 2> /dev/null)
+    layout_run "$r$k/$b" "$d" bounded_run 10 say "$o" true "$r/usr/bin/funeos-fatck" || rc=$?
+    [ $rc = 0 ] || { cat "$o" 2> /dev/null; rm -f "${o:?}"; return 2; }
+    layout_line "$o" "$b" || rc=2
     rm -f "${o:?}"
-    [ $rc = 0 ] || { echo "$l"; return 2; }
-    x=${l%% *}
-    l=${l#* }
-    l=${l%% *}
-    case $l in "$b" | "$b"p[1-9] | "$b"p[1-9][0-9]) ;; -) return 1 ;; *) return 2 ;; esac
-    [ "$x $l" != "none $b" ] && [ -e "$r$k/$l" ] && echo "$r$k/$l"
+    [ $rc = 0 ] || return 2
+    [ "$lnode" != - ] || return 1
+    [ "$lfs $lnode" != "none $b" ] && [ -e "$r$k/$lnode" ] && echo "$r$k/$lnode"
 }
 
 pend_card() {

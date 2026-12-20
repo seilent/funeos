@@ -2286,19 +2286,18 @@ fmtpend() {
 }
 
 card_layout() {
-    local rc f x e n=${2:-1} cid=
+    local rc f e n=${2:-1} lfs
     lty=
     lnode=
     lrec=
-    [ ! -e "$d/format.pend" ] || read -r cid 2> /dev/null < "$r/sys/block/$1/device/cid"
     while :; do
         rc=0
         f=
         e=
-        bounded sh -c 'o=$1; shift; "$@" > "$o" 2>&1' sh "$t/funeos.layout" "$r/usr/bin/funeos-fatck" --layout \
-            "$r$blk/$1" ${cid:+--fmtpend "$d/format.pend" --cid "$cid"} || rc=$?
+        layout_run "$r$blk/$1" "$d" bounded sh -c 'o=$1; shift; "$@" > "$o" 2>&1' sh "$t/funeos.layout" \
+            "$r/usr/bin/funeos-fatck" || rc=$?
         if [ $rc = 0 ]; then
-            read -r f lnode x x x lrec x 2> /dev/null < "$t/funeos.layout"
+            layout_line "$t/funeos.layout" "$1" && f=$lfs
         else
             read -r e 2> /dev/null < "$t/funeos.layout"
         fi
@@ -2308,7 +2307,6 @@ card_layout() {
         say "card $1 layout not read, $e, read again in 1 s"
         sleep 1
     done
-    case $lnode in - | "$1" | "$1"p[1-9] | "$1"p[1-9][0-9]) ;; *) f= ;; esac
     case $f in
         fat12 | fat16 | fat32) lty=vfat ;;
         exfat) lty=exfat ;;

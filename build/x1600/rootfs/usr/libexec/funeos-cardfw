@@ -322,22 +322,18 @@ writable() {
 }
 
 layout_read() {
-    local o x rc=0 l fk=$r/usr/bin/funeos-fatck
+    local o=$t/cardfw.layout.$$ rc=0 fk=$r/usr/bin/funeos-fatck lrec
     [ "${FUNEOS_FATCK:-}" != "$r/data/funeos-flash/funeos-fatck" ] || fk=$FUNEOS_FATCK
-    x=
-    [ ! -e "$d/format.pend" ] || read -r x 2> /dev/null < "$r/sys/block/mmcblk0/device/cid"
     . "$r/usr/libexec/funeos-bounded.sh"
-    o=$r/tmp/cardfw.layout.$$
+    rundir || { say "card layout not read: run dir $t is not a root owned 755 directory"; return 1; }
     true > "$o"
-    bounded_run 10 say "$o" true "$fk" --layout "$r/dev/mmcblk0" \
-        ${x:+--fmtpend "$d/format.pend" --cid "$x"} || rc=$?
-    l=$(cat "$o" 2> /dev/null)
+    layout_run "$r/dev/mmcblk0" "$d" bounded_run 10 say "$o" true "$fk" || rc=$?
+    [ $rc = 0 ] || { say "card layout not read: $(cat "$o" 2> /dev/null)"; rm -f "${o:?}"; return 1; }
+    layout_line "$o" mmcblk0 || rc=1
     rm -f "${o:?}"
-    [ $rc = 0 ] || { say "card layout not read: $l"; return 1; }
-    set -f
-    set -- $l
-    set +f
-    lfs=${1:-} lnode=${2:-} lword=${6:-}
+    lword=$lrec
+    [ $rc = 0 ] || say "card layout not read: node $lnode"
+    return $rc
 }
 
 k_read() {
@@ -1762,11 +1758,7 @@ cmd_stopped() {
     [ -z "$x" ] || { say "the card is exported"; return 3; }
     [ -e "$r/dev/mmcblk0" ] || { say "no card"; return 1; }
     layout_read || return 1
-    case $lnode in
-        mmcblk0 | mmcblk0p[1-9] | mmcblk0p[1-9][0-9]) ;;
-        -) say "no card"; return 1 ;;
-        *) say "card layout not read"; return 1 ;;
-    esac
+    [ "$lnode" != - ] || { say "no card"; return 1; }
     case $lword in
         k) ;;
         c) say "K refused: card has other partitions"; return 1 ;;

@@ -26,6 +26,21 @@ card_host() {
     esac
 }
 
+layout_run() {
+    local dev=$1 dir=$2 x=
+    shift 2
+    [ ! -e "$dir/format.pend" ] || read -r x 2> /dev/null < "$r/sys/block/${dev##*/}/device/cid"
+    "$@" --layout "$dev" ${x:+--fmtpend "$dir/format.pend" --cid "$x"}
+}
+
+layout_line() {
+    local x
+    lfs= lnode= lrec=
+    read -r lfs lnode x x x lrec x 2> /dev/null < "$1"
+    case $lnode in - | "$2" | "$2"p[1-9] | "$2"p[1-9][0-9]) return 0 ;; esac
+    return 1
+}
+
 card_start() {
     local s
     s=$(cat "$2/$1/stat" 2> /dev/null) || return 0

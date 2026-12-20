@@ -34873,7 +34873,10 @@ void App::home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, 
 {
     Scope scope(Fit::Std, "home");
     bool full = full_ || drawn_.size() != recs.size();
-    f.reset(palette(ui_scheme()).bg, "home", (int)Phase::Home, (int)Over::None, (full ? kFrameFull : 0u) | kFrameParts);
+    bool still = phase_ == Phase::Home && !home_moving(now) && !home_scroll_.moving() && !home_drag_ &&
+                 presses_rest(now) && peek_enter_.done(now);
+    f.reset(palette(ui_scheme()).bg, "home", (int)Phase::Home, (int)Over::None,
+            (full ? kFrameFull : 0u) | kFrameParts | (still ? kFrameRest : 0u));
     fx scroll = fx_int(-home_view_px());
     int lit = home_items_.held() ? home_items_.on.item : -1;
     for (size_t i = 0; i < recs.size(); i++)

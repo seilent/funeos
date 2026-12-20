@@ -522,7 +522,7 @@ bool Flow::m5_battery(Adb* a, bool android, Step& w)
     }
     std::string out, level;
     int rc = -1;
-    std::string cmd = android ? "dumpsys battery" : std::string("cat ") + m500_guess::kBattery;
+    std::string cmd = android ? "dumpsys battery" : std::string("cat ") + kM500Battery;
     bool ran = sh(*a, cmd, out, rc) && rc == 0;
     for (const std::string& l : lines_of(out)) {
         std::string t = trimmed(l);

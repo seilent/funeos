@@ -38,6 +38,7 @@ constexpr const char* kM500Seq = "/mnt/ud/rootfs/etc/funeos/seq";
 constexpr const char* kM500BoardFile = "/mnt/ud/rootfs/etc/funeos/board";
 constexpr const char* kM500Rootfs = "/mnt/ud/rootfs";
 constexpr const char* kM500Window = "/mnt/ud/funeos/install-window";
+constexpr const char* kM500Battery = "/sys/class/power_supply/cw2015/capacity";
 
 namespace m500_guess {
 constexpr uint16_t kFastbootPids[] = {0xd00d};
@@ -48,7 +49,6 @@ constexpr const char* kBrand = "HiBy";
 constexpr const char* kDevice = "M500_MIKU";
 constexpr const char* kFwProp = "ro.build.display.id";
 constexpr const char* kPartSha = "head -c {0} /dev/block/by-name/{1} | sha256sum";
-constexpr const char* kBattery = "/sys/class/power_supply/battery/capacity";
 }
 
 enum class UnitKind {

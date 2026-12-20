@@ -1120,6 +1120,16 @@ bool Sys::set_usb_mode(UsbMode m, bool user)
     return ok;
 }
 
+bool Sys::usb_return(UsbMode m, UsbMode pick)
+{
+    next_ = 0;
+    usbnet_.clear();
+    bool ok = m == UsbMode::Prompt ? usb_.set_row(UsbMode::Storage, true, true, pick, true)
+                                   : usb_.set_row(m, true, false, pick, true);
+    collect();
+    return ok;
+}
+
 bool Sys::leave_storage(UsbLeave why)
 {
     next_ = 0;

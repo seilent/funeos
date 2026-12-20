@@ -22,6 +22,13 @@ public:
     virtual void card_live(uint32_t id) { (void)id; }
     virtual uint32_t mounts() const { return 0; }
     virtual bool usb_offered() const = 0;
+    virtual bool usb_listed() const { return false; }
+    virtual bool usb_dialog() const { return false; }
+    virtual bool usb_return(UsbMode m, UsbMode pick)
+    {
+        (void)pick;
+        return set_usb_mode(m);
+    }
     virtual bool usb_storage(bool from_dialog) = 0;
     virtual bool usb_mtp(bool from_dialog)
     {
@@ -199,6 +206,9 @@ public:
     void card_live(uint32_t id) override { s_.card_live(id); }
     uint32_t mounts() const override { return s_.mounts(); }
     bool usb_offered() const override { return s_.usb_offered(); }
+    bool usb_listed() const override { return s_.usb_listed(); }
+    bool usb_dialog() const override { return s_.usb_dialog(); }
+    bool usb_return(UsbMode m, UsbMode pick) override { return s_.usb_return(m, pick); }
     bool usb_storage(bool from_dialog) override { return s_.usb_storage(from_dialog); }
     bool usb_mtp(bool from_dialog) override { return s_.usb_mtp(from_dialog); }
     bool usb_web(bool from_dialog) override { return s_.usb_web(from_dialog); }

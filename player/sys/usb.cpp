@@ -447,8 +447,10 @@ void Usb::poll()
     unbound_check();
     std::string online = trim(read_small(p_.online));
     bool cfs = board::kernel().gadget == board::Gadget::Configfs;
-    bool gone = online == "0" || (state_ == "DISCONNECTED" && (!cfs || was_bound_));
     int64_t now = ops_.now_ms();
+    if (state_ != "DISCONNECTED")
+        switch_at_ = -1;
+    bool gone = online == "0" || (state_ == "DISCONNECTED" && (cfs ? was_bound_ : switch_at_ < 0));
     if (gone || online != "1" || state_ != "addressed" || !bound())
         stuck_ms_ = -1;
     else if (stuck_ms_ < 0)
@@ -476,6 +478,7 @@ void Usb::poll()
         unlink(p_.session.c_str());
         plugged_ = mtp_blocked_ = mtp_noted_ = storage_failed_ = false;
         answer_owed_ = switch_noted_ = false;
+        once_was_.clear();
         tries_ = 0;
         log_info("funeos: usb disconnected, plug session ends\n");
         if (sd_.state() == SdState::Exported)
@@ -493,20 +496,28 @@ void Usb::poll()
             ev_.push_back({UsbEvent::Note, SdNote::CardError});
         }
     }
-    if (storage_waits_ && (storage_failed_ || (tries_ >= 2 && tried_mode_ == UsbMode::Storage))) {
-        storage_waits_ = false;
+    if ((storage_waits_ || storage_held_) &&
+        (storage_failed_ || (tries_ >= 2 && tried_mode_ == UsbMode::Storage))) {
+        storage_waits_ = storage_held_ = false;
         fprintf(stderr, "funeos: usb storage wait ended, the switch failed\n");
+        if ((row_ != UsbMode::Storage || !once_was_.empty()) && answer() == "storage")
+            end_once();
     }
     if (storage_waits_ && !adb_off_running() && !off_retry_ && configured() && current() == UsbMode::Storage) {
         storage_waits_ = false;
         storage(false);
     }
-    if (storage_held_ && offered()) {
+    if (storage_held_ && (offered() || (answer() == "storage" && !job_holds() && listed() &&
+                                        current() == UsbMode::Storage))) {
         storage_held_ = false;
         storage(false);
     }
     if (sd_.take_eject() && answer() == "storage")
-        keep_playing();
+        end_once();
+    if (!storage_waits_ && !storage_held_ && (row_ != UsbMode::Storage || !once_was_.empty()) &&
+        answer() == "storage" && !sd_.clearing() && sd_.state() != SdState::Exported &&
+        sd_.state() != SdState::Releasing)
+        end_once();
     if (answer_owed_ && sd_.state() == SdState::Exported)
         answer_owed_ = false;
     if (names_done() && offered() && !dialog_ && (answer().empty() || answer_owed_)) {
@@ -529,10 +540,16 @@ UsbMode Usb::effective() const
 {
     if (charge_file_)
         return UsbMode::Charge;
-    std::string a = plugged_ && (board::kUsbWeb || mtp_) ? answer() : "";
-    if (row_ == UsbMode::Web || (board::kUsbWeb && a == "web"))
+    std::string a = plugged_ ? answer() : "";
+    if (board::kUsbCleared && a == "storage")
+        return UsbMode::Storage;
+    if (board::kUsbWeb && a == "web")
         return UsbMode::Web;
-    if (mtp_ && plugged_ && (row_ == UsbMode::Mtp || a == "mtp"))
+    if (mtp_ && plugged_ && a == "mtp")
+        return UsbMode::Mtp;
+    if (row_ == UsbMode::Web)
+        return UsbMode::Web;
+    if (mtp_ && plugged_ && row_ == UsbMode::Mtp)
         return UsbMode::Mtp;
     return row_ == UsbMode::Mtp ? UsbMode::Charge : row_;
 }
@@ -592,14 +609,25 @@ void Usb::mtp_poll()
     if (!mtp_->take_exit(x))
         return;
     mtp_->unmount();
+    bool recorded = false;
     if (exists(c + "ffs.mtp") || !bound()) {
-        UsbMode t = target();
-        bind_set(t == UsbMode::Mtp ? fallback() : t, kick ? Owner::Hook : Owner::Writer);
+        UsbMode t = target(), to = t == UsbMode::Mtp ? fallback() : t;
+        if (int e = bind_set(to, kick ? Owner::Hook : Owner::Writer)) {
+            bool up = bound();
+            std::string ls = links();
+            switch_record("switch " + std::string(functions_of(to, debug_)) + " " + std::to_string(e) + " bound " +
+                          (up ? "1 kept " + ls : "0 kept none down " + ls));
+            recorded = true;
+            tried_mode_ = to;
+            tries_ = 2;
+            storage_failed_ = storage_failed_ || to == UsbMode::Storage;
+            switch_state(to, "switch failed after mtp", false);
+        }
     }
     mtp_->remove();
     current_ = current();
     watch_ = 3;
-    switch_recorded_ = false;
+    switch_recorded_ = recorded;
     if (!x.expected) {
         fprintf(stderr, "funeos: usb mtp %s, %s until the next plug or pick\n",
                 x.ready ? "server exited" : "server did not start", debug_ ? "adb alone" : "charge");
@@ -686,7 +714,7 @@ bool Usb::mtp(bool from_dialog)
     if (!mtp_ || !configured())
         return false;
     if (from_dialog || dialog_ || answer().empty()) {
-        dialog_ = false;
+        dialog_ = storage_waits_ = storage_held_ = false;
         mtp_blocked_ = false;
         write_atomic(p_.session, "mtp\n", 4);
     }
@@ -699,7 +727,7 @@ bool Usb::web(bool from_dialog)
     if (!usb_web_listed() || !configured())
         return false;
     if (from_dialog || dialog_ || answer().empty()) {
-        dialog_ = false;
+        dialog_ = storage_waits_ = storage_held_ = false;
         write_atomic(p_.session, "web\n", 4);
     }
     return true;
@@ -768,15 +796,31 @@ bool Usb::offered() const
            !sd_.run_busy() && !job_holds() && gadget_ready() && current() == UsbMode::Storage;
 }
 
+bool Usb::listed() const
+{
+    return board::kUsbCleared && row_set_ && configured() && !charge_file_ && !storage_waits_ &&
+           sd_.state() != SdState::Exported && sd_.state() != SdState::Releasing && gadget_ready();
+}
+
 void Usb::keep_playing()
 {
     dialog_ = storage_waits_ = storage_held_ = false;
     write_atomic(p_.session, "keep\n", 5);
 }
 
+void Usb::end_once()
+{
+    std::string a = std::exchange(once_was_, std::string());
+    if (a.empty())
+        return keep_playing();
+    dialog_ = storage_waits_ = storage_held_ = false;
+    a += '\n';
+    write_atomic(p_.session, a.data(), a.size());
+}
+
 void Usb::audio_answer()
 {
-    dialog_ = false;
+    dialog_ = storage_waits_ = storage_held_ = false;
     write_atomic(p_.session, "audio\n", 6);
 }
 
@@ -785,25 +829,48 @@ bool Usb::storage(bool from_dialog)
     if (!board::kUsbCleared)
         return false;
     state_ = read_state();
-    if ((from_dialog || dialog_ || answer().empty()) && configured()) {
+    bool moved = effective() != UsbMode::Storage;
+    if (moved && !listed())
+        return false;
+    if (moved || from_dialog) {
+        SdState s = sd_.state();
+        if (s == SdState::Mounting) {
+            ev_.push_back({UsbEvent::Note, SdNote::Busy});
+            return false;
+        }
+        if (s != SdState::Mounted && !sd_.unmounted_export())
+            return sd_.export_card();
+    }
+    if ((from_dialog || dialog_ || answer().empty() || moved) && configured()) {
+        std::string a = answer();
+        if (moved)
+            once_was_ = a == "mtp" || a == "web" ? a : std::string();
+        else if (a != "storage")
+            once_was_.clear();
         dialog_ = false;
         write_atomic(p_.session, "storage\n", 8);
     }
-    if (!configured() || mode() != UsbMode::Storage || !gadget_ready())
+    if (!configured() || effective() != UsbMode::Storage || !gadget_ready())
         return false;
     if (sd_.state() == SdState::Exported)
         return true;
     if (job_holds()) {
-        if (!storage_held_) {
+        if (!storage_held_ || from_dialog) {
             log_info("funeos: usb storage waits, a card or update job runs\n");
             ev_.push_back({UsbEvent::Note, SdNote::StorageWaits});
+        }
+        if (!storage_held_) {
+            storage_failed_ = false;
+            tries_ = 0;
         }
         storage_held_ = true;
         return true;
     }
-    if (adb_off_running() || off_retry_) {
+    bool once = moved || storage_waits_;
+    if (adb_off_running() || off_retry_ || (once && current() != UsbMode::Storage)) {
         if (!storage_waits_) {
-            log_info("funeos: usb storage waits for adb off\n");
+            log_info(once && current() != UsbMode::Storage ? "funeos: usb storage waits for the storage set\n"
+                                                           : "funeos: usb storage waits for adb off\n");
             storage_failed_ = false;
             tries_ = 0;
         }
@@ -818,16 +885,31 @@ bool Usb::storage(bool from_dialog)
     return sd_.export_card();
 }
 
-bool Usb::set_row(UsbMode m, bool user, bool ask)
+bool Usb::set_row(UsbMode m, bool user, bool ask, UsbMode pick, bool back)
 {
     if (m != UsbMode::Storage && sd_.state() == SdState::Exported)
         return false;
-    if (user) {
+    bool once = back && pick != UsbMode::Mtp && pick != UsbMode::Web && answer() == "storage" &&
+                (storage_waits_ || storage_held_);
+    if (user && !once) {
         std::string a = answer();
         bool store = m == UsbMode::Storage && row_ != UsbMode::Audio && sd_.state() != SdState::Exported &&
                      sd_.state() != SdState::Releasing;
-        if (a == "web" || (store && (a == "keep" || a == "storage")))
+        bool plug = a == "storage" || a == "mtp" || a == "web";
+        if (store && (plug || a == "keep"))
             unlink(p_.session.c_str());
+        else if (plug)
+            keep_playing();
+        if (pick == UsbMode::Mtp || pick == UsbMode::Web)
+            state_ = read_state();
+        if (pick == UsbMode::Mtp && mtp_ && configured()) {
+            dialog_ = false;
+            write_atomic(p_.session, "mtp\n", 4);
+        } else if (pick == UsbMode::Web && usb_web_listed() && configured()) {
+            dialog_ = false;
+            write_atomic(p_.session, "web\n", 4);
+        }
+        once_was_.clear();
         tries_ = 0;
         mtp_blocked_ = false;
         answer_owed_ = storage_waits_ = storage_held_ = false;
@@ -836,7 +918,7 @@ bool Usb::set_row(UsbMode m, bool user, bool ask)
     row_ = board::kUsbCleared ? m : UsbMode::Charge;
     ask_ = ask;
     row_set_ = true;
-    if (row_ != UsbMode::Storage) {
+    if (row_ != UsbMode::Storage && !once) {
         sd_.cancel();
         storage_waits_ = storage_held_ = false;
     }
@@ -860,8 +942,11 @@ bool Usb::leave(UsbLeave why)
     if (sd_.state() == SdState::Exported && !sd_.unexport(why != UsbLeave::PowerOff, false))
         return false;
     answer_owed_ = false;
-    if (answer() == "storage")
-        keep_playing();
+    if (answer() == "storage") {
+        if (why == UsbLeave::Charge || why == UsbLeave::Mtp || why == UsbLeave::Web || why == UsbLeave::Audio)
+            once_was_.clear();
+        end_once();
+    }
     if (why == UsbLeave::Charge) {
         row_ = UsbMode::Charge;
         apply();
@@ -896,6 +981,7 @@ bool Usb::names_done()
 int Usb::write_set(const char* functions, bool cls, bool audio)
 {
     names_ = true;
+    switch_at_ = ops_.now_ms();
     int e = ops_.put(p_.gadget + "/enable", "0");
     e = e ? e : ops_.put(p_.gadget + "/functions", functions);
     if (!e && cls) {

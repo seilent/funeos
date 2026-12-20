@@ -2433,14 +2433,19 @@ void SdMachine::lun_done(SdJob& j, const std::string& v)
     begin_mount(Adopt::None, RunTrigger::ExportEnd);
 }
 
+bool SdMachine::unmounted_export() const
+{
+    return state_ == SdState::Unmounted && !keep_ && !detaching_ && !io_failed_ && present(disk()) && !mounted() &&
+           lun_empty();
+}
+
 bool SdMachine::export_card()
 {
     if (observe())
         return false;
     if (state_ == SdState::Releasing && then_ == SdThen::Export && !ui_end_)
         return true;
-    if (state_ == SdState::Unmounted && !keep_ && !detaching_ && !io_failed_ && present(disk()) && !mounted() &&
-        lun_empty()) {
+    if (unmounted_export()) {
         hold(HoldKind::Gone);
         then_ = SdThen::Export;
         ui_end_ = cancel_ = false;

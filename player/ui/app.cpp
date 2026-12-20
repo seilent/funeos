@@ -11377,8 +11377,8 @@ void App::open_power_menu(int64_t now)
     std::vector<std::string> items = {"screen off", "suspend", "power off"};
     if (!suspend_offered())
         items.erase(items.begin() + 1);
-    if (sys_ && sys_->usb_offered())
-        items.push_back("usb storage");
+    if (sys_ && sys_->usb_listed())
+        items.push_back("usb");
     if (rescue_offered())
         items.push_back("recovery");
 #ifdef FD_BOARD_A105
@@ -11754,7 +11754,7 @@ void App::dialog_cancel(int64_t now)
         keep_pick_ = 3;
     if (dialog_ == DialogKind::BootLogo)
         boot_end(false, now);
-    if (dialog_ == DialogKind::Usb && sys_)
+    if (dialog_ == DialogKind::Usb && sys_ && sys_->usb_dialog())
         sys_->keep_playing();
     if (dialog_ == DialogKind::PairCode)
         pair_answer(false);
@@ -12110,6 +12110,8 @@ void App::dialog_accept(int64_t now)
         return;
     }
 #endif
+    if (dialog_ == DialogKind::Usb && item != "usb audio" && item != "cancel")
+        usb_dac_note_drop(now);
     if (item == "screen off") {
         screen_off(now);
     } else if (item == "suspend") {
@@ -12122,15 +12124,18 @@ void App::dialog_accept(int64_t now)
     } else if (item == "reboot" && dialog_ == DialogKind::Power) {
         open_reboot_sheet(now);
 #endif
+    } else if (item == "usb" && dialog_ == DialogKind::Power) {
+        if (sys_ && sys_->usb_listed())
+            usb_pending_ = true;
     } else if (item == "usb storage") {
         kbd_.close();
         if (sys_)
-            sys_->usb_storage(dialog_ == DialogKind::Usb);
+            sys_->usb_storage(true);
     } else if (item == "mtp") {
-        if (sys_)
+        if (sys_ && !usb_pick_after_dac(UsbMode::Mtp, now))
             sys_->usb_mtp(dialog_ == DialogKind::Usb);
     } else if (item == "web ui") {
-        if (sys_)
+        if (sys_ && !usb_pick_after_dac(UsbMode::Web, now))
             sys_->usb_web(dialog_ == DialogKind::Usb);
     } else if (item == "usb audio") {
         kbd_.close();
@@ -12143,7 +12148,7 @@ void App::dialog_accept(int64_t now)
             guard_note_go_ = GuardGo::UsbAnswer;
         }
     } else if (item == "cancel" && dialog_ == DialogKind::Usb) {
-        if (sys_)
+        if (sys_ && sys_->usb_dialog())
             sys_->keep_playing();
     }
 }
@@ -12216,11 +12221,12 @@ void App::sys_event(const SysEvent& e, int64_t now)
         toast_.show(now, "low battery", std::to_string(e.capacity) + "%");
         break;
     case SysEvent::UsbDialog:
-        usb_pending_ = true;
+        usb_pending_ = !usb_dialog_open();
+        usb_dac_pick_ = false;
         usb_settle_at_ = -1;
         break;
     case SysEvent::UsbDialogClose:
-        usb_pending_ = false;
+        usb_pending_ = usb_dac_pick_ = false;
         if (usb_dialog_open())
             close_overlay(now);
         if (guard_go_ == GuardGo::UsbAnswer)
@@ -16780,6 +16786,27 @@ void App::leave_usb_dac(int64_t now)
     }
 }
 
+void App::usb_dac_note_drop(int64_t now)
+{
+    if (!guard_note_up(now) || (guard_note_go_ != GuardGo::UsbDac && guard_note_go_ != GuardGo::UsbAnswer))
+        return;
+    toast_drop(now);
+    guard_note_shows_ = 0;
+}
+
+bool App::usb_pick_after_dac(UsbMode m, int64_t now)
+{
+    if (dialog_ != DialogKind::Usb || !usb_dac_on())
+        return false;
+    bool in = usb_dac_sent_;
+    leave_usb_dac(now);
+    if (!in)
+        return false;
+    usb_dac_pick_ = true;
+    usb_dac_to_ = m;
+    return true;
+}
+
 void App::usb_dac_edge(int64_t now)
 {
     if (over_ == Over::Guard && !exit_gated(guard_page_))
@@ -16796,8 +16823,11 @@ void App::usb_dac_edge(int64_t now)
         mode_pause(PageId::UsbDac);
     prefs_rev_++;
     log_info("funeos: usb dac scope %s\n", s ? "in" : "out");
-    if (sys_)
-        sys_->set_usb_mode(s ? UsbMode::Audio : prefs().usb_mode);
+    bool pick = !s && std::exchange(usb_dac_pick_, false);
+    if (sys_ && !s)
+        sys_->usb_return(prefs().usb_mode, pick ? usb_dac_to_ : UsbMode::Charge);
+    else if (sys_)
+        sys_->set_usb_mode(UsbMode::Audio);
 }
 
 void App::usb_dac_rows()
@@ -47937,6 +47967,11 @@ void App::frame_services(int64_t now)
     usb_dac_take(now);
     svc_phone_take(now);
     rx_ask_take(now);
+    if (sys_ && !sys_->usb_dialog() && !sys_->usb_listed()) {
+        usb_pending_ = false;
+        if (usb_dialog_open() && !over_closing_)
+            close_overlay(now);
+    }
     if (usb_pending_ && slot_free() && page_settled()) {
         usb_pending_ = false;
         std::vector<std::string> items = {"usb storage"};

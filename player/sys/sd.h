@@ -293,6 +293,7 @@ public:
     void reconcile();
     bool mount();
     bool export_card();
+    bool unmounted_export() const;
     bool unexport(bool remount, bool quiet);
     bool clearing() const { return clearing_; }
     bool take_eject()

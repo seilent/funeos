@@ -115,6 +115,7 @@ public:
     uint32_t mounts() const { return sd_.mounts(); }
     bool usb_configured() const { return usb_.configured(); }
     bool usb_offered() const { return usb_.offered(); }
+    bool usb_listed() const { return usb_.listed(); }
     bool usb_dialog() const { return usb_.dialog(); }
     UsbMode usb_mode() const { return usb_.mode(); }
     UsbMode usb_row() const { return usb_.pick(); }
@@ -164,6 +165,7 @@ public:
     void usb_net_clear() { usbnet_.clear(); }
     uint32_t usb_net_clears() const { return usbnet_.clears(); }
     bool set_usb_mode(UsbMode m, bool user = true);
+    bool usb_return(UsbMode m, UsbMode pick);
     void set_usb_start(UsbMode m)
     {
         usb_start_ = m;

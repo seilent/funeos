@@ -72,9 +72,10 @@ public:
     UsbMode row() const { return row_; }
     UsbMode pick() const { return row_ == UsbMode::Storage && ask_ ? UsbMode::Prompt : row_; }
     bool charge_file() const { return charge_file_; }
-    bool set_row(UsbMode m, bool user = true, bool ask = false);
+    bool set_row(UsbMode m, bool user = true, bool ask = false, UsbMode pick = UsbMode::Charge, bool back = false);
     void preset(UsbMode m);
     bool offered() const;
+    bool listed() const;
     bool dialog() const { return dialog_; }
     std::string answer() const;
     void keep_playing();
@@ -140,6 +141,7 @@ private:
     void adb_done(int code);
     void debug_rebind();
     bool mark_waits();
+    void end_once();
     pid_t running(const char* comm) const;
     bool adb_off_running() const { return off_pending_ || (adb_pid_ > 0 && adb_off_); }
 
@@ -159,7 +161,7 @@ private:
     bool names_ = false, inquiry_noted_ = false;
     int fb_written_ = -1;
     int tries_ = 0, watch_ = 0;
-    int64_t stuck_ms_ = -1;
+    int64_t stuck_ms_ = -1, switch_at_ = -1;
     bool stuck_logged_ = false;
     bool debug_ = true, want_debug_ = true, held_ = false, off_pending_ = false, adb_off_ = false;
     bool adb_killed_ = false, off_retry_ = false, off_retried_ = false, debug_waits_ = false, mark_waits_ = false;
@@ -173,7 +175,7 @@ private:
     pid_t adb_pid_ = 0, adb_seen_ = 0;
     int64_t adb_at_ = 0;
     UsbMode tried_mode_ = UsbMode::Storage, current_ = UsbMode::Storage;
-    std::string unit_id_;
+    std::string unit_id_, once_was_;
     std::deque<UsbEvent> ev_;
 };
 

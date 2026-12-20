@@ -2846,6 +2846,8 @@ private:
     bool enter_usb_dac(int64_t now);
     void usb_dac_take(int64_t now);
     void leave_usb_dac(int64_t now);
+    void usb_dac_note_drop(int64_t now);
+    bool usb_pick_after_dac(UsbMode m, int64_t now);
     void usb_dac_edge(int64_t now);
     void usb_dac_act(UsbDacPage::Act a, int64_t now);
     void usb_dac_rows();
@@ -6576,7 +6578,8 @@ private:
     BtPage bt_page_;
     UsbDacPage usb_dac_page_;
     UsbDacState usb_dac_;
-    bool usb_dac_sent_ = false, pending_usb_dac_ = false, usb_dac_leave_ = false;
+    bool usb_dac_sent_ = false, pending_usb_dac_ = false, usb_dac_leave_ = false, usb_dac_pick_ = false;
+    UsbMode usb_dac_to_ = UsbMode::Charge;
     int64_t usb_dac_rise_ = -1;
     int usb_dac_rows_key_ = -1;
     LedPage led_page_;

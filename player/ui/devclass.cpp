@@ -282,7 +282,7 @@ uint16_t DevTree::cls_dialog(int kind, const char* item)
     case K::Power:
         if (is(item, "suspend") || is(item, "power off") || is(item, "recovery") || is(item, "reboot"))
             return kClsPower;
-        if (is(item, "usb storage"))
+        if (is(item, "usb"))
             return kClsUsb;
         return dismiss(item, "screen off");
     case K::Usb:

@@ -77,7 +77,7 @@ struct BtDevice {
     std::vector<std::string> uuids;
     int64_t connected_at = -1, paired_at = -1, avrcp_at = -1;
     bool window_paired = false, source_paired = false, checked = false;
-    bool absolute = false, by_run = false, by_call = false;
+    bool absolute = false, by_run = false, by_call = false, own_connect = false;
     std::vector<BtSep> seps;
     BtRx rx;
 };
@@ -385,6 +385,7 @@ private:
     };
     struct SrcSel {
         std::string path, device, codec;
+        bool any = false;
     };
     struct Write {
         uint32_t id = 0;
@@ -580,6 +581,7 @@ private:
     void rx_clear();
     bool connect_pending(const std::string& path) const;
     std::string src_pick(const BtPcm& c) const;
+    static std::string src_best(const BtDevice& d, const BtPcm& c, const SrcMem* mem);
     bool src_selecting(const std::string& device) const;
     void src_unbook(const std::string& device);
     int64_t src_due(const BtDevice& d) const;

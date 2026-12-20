@@ -2684,8 +2684,11 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
         std::string path = cn->second;
         bool key = !r.ok && r.message == "br-connection-key-missing";
         connects_.erase(cn);
-        if (r.ok)
+        if (r.ok) {
             key_once_.erase(path);
+            if (BtDevice* o = dev(path))
+                o->own_connect = o->connected;
+        }
         if (key)
             key_missing(path, true);
         set_connecting();
@@ -2763,11 +2766,13 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
             SrcMem* mem = d ? &src_mem(*d) : nullptr;
             if (mem && (!quiet || ++mem->fails[s.codec] >= 2) && mem->refused.insert(s.codec).second) {
                 printf("funeos: bluetooth codec %s %s refused\n", bt_masked(addr).c_str(), s.codec.c_str());
-                BtEvent e;
-                e.type = BtEvent::CodecRefused;
-                e.path = s.device;
-                e.value = lower(s.codec);
-                ev_.push_back(e);
+                if (!s.any) {
+                    BtEvent e;
+                    e.type = BtEvent::CodecRefused;
+                    e.path = s.device;
+                    e.value = lower(s.codec);
+                    ev_.push_back(e);
+                }
             }
         }
         if (BtPcm* c = pcm(s.path))
@@ -3415,8 +3420,11 @@ void BtCore::run_send()
 void BtCore::run_reply(const BtReply& r, int64_t now)
 {
     run_.call = 0;
-    if (r.ok)
+    if (r.ok) {
         key_once_.erase(run_.target);
+        if (BtDevice* o = run_.kind != Kind::Phone ? dev(run_.target) : nullptr)
+            o->own_connect = o->connected;
+    }
     bool event = run_.event;
     run_.event = false;
     bool user = run_.user || (run_.kind == Kind::Phone && run_.origin == Origin::Tap);
@@ -4521,7 +4529,7 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
                 repair_end(false, "link dropped");
         }
         d.connected_at = -1;
-        d.by_run = d.by_call = false;
+        d.by_run = d.by_call = d.own_connect = false;
         d.avrcp = false;
         d.checked = false;
         if (watch_.dev == d.path)
@@ -5457,21 +5465,41 @@ bool BtCore::connect_pending(const std::string& path) const
 
 std::string BtCore::src_pick(const BtPcm& c) const
 {
+    bool any = m_.headphones_codec == BtCodec::Auto;
     std::string want = codec_name(m_.headphones_codec);
-    if (want.empty() || lower(c.codec).rfind(lower(want), 0) == 0)
+    if (!any && (want.empty() || lower(c.codec).rfind(lower(want), 0) == 0))
         return "";
     for (const BtDevice& d : m_.devices) {
         if (d.path != c.device)
             continue;
+        auto it = src_mem_.find(d.address.empty() ? d.path : d.address);
+        const SrcMem* mem = it != src_mem_.end() ? &it->second : nullptr;
+        if (mem && mem->sent >= kBtSourceSelects)
+            return "";
+        if (any)
+            return src_best(d, c, mem);
         bool listed = false, offered = false;
         for (const BtSep& s : d.seps)
             if (s.sink) {
                 listed = true;
                 offered = offered || s.codec == want;
             }
-        auto mem = src_mem_.find(d.address.empty() ? d.path : d.address);
-        bool held = mem != src_mem_.end() && (mem->second.refused.count(want) || mem->second.sent >= kBtSourceSelects);
-        return (offered || !listed) && !held ? want : "";
+        return (offered || !listed) && !(mem && mem->refused.count(want)) ? want : "";
+    }
+    return "";
+}
+
+std::string BtCore::src_best(const BtDevice& d, const BtPcm& c, const SrcMem* mem)
+{
+    static const char* const tiers[] = {"LDAC", "aptX-HD", "aptX"};
+    for (const char* t : tiers) {
+        if (c.codec == t)
+            return "";
+        if (mem && mem->refused.count(t))
+            continue;
+        for (const BtSep& s : d.seps)
+            if (s.sink && s.codec == t)
+                return t;
     }
     return "";
 }
@@ -5499,8 +5527,10 @@ int64_t BtCore::src_due(const BtDevice& d) const
     for (auto& t : transports_)
         transport = transport || t.second == d.path;
     for (const BtPcm& c : m_.pcms)
-        if (c.transport == "A2DP-source" && c.device == d.path && !c.selected && !stray(c))
-            return transport ? settle_at(d, c) : -1;
+        if (c.transport == "A2DP-source" && c.device == d.path && !c.selected && !stray(c)) {
+            int64_t at = transport ? settle_at(d, c) : -1;
+            return at > 0 && m_.headphones_codec == BtCodec::Auto && !d.own_connect ? at + kBtSettleMs : at;
+        }
     return -1;
 }
 
@@ -5521,7 +5551,7 @@ void BtCore::src_select(BtDevice& d, int64_t now)
         if (uint32_t id = call(kBluealsa, c.path, "org.bluealsa.PCM1", "SelectCodec",
                                {BtArg::str(want), BtArg::empty_dict()})) {
             src_mem(d).sent++;
-            selects_[id] = {c.path, d.path, want};
+            selects_[id] = {c.path, d.path, want, m_.headphones_codec == BtCodec::Auto};
         } else {
             pcm_ready(c);
         }

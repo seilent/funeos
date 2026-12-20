@@ -1297,7 +1297,7 @@ Flow::Step Flow::m5_boot(const Seen& s)
     bool restore = kind_ == "m500-restore", applied = j_.get("reboot") == "apply";
     bool over = io_.clock.now_ms() + 1 - m5_.boot_at >= (applied ? kApplyBoundMs : kBootBoundMs);
     std::string seen = seen_word(s.kind);
-    if (!restore && applied && (seen == "funeos" || seen == "init"))
+    if (!restore && applied && seen == "init")
         return m5_check(s, over);
     if (!restore && !applied && seen == "init") {
         m5_.boot_at = 0;

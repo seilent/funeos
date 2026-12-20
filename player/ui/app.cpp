@@ -45637,7 +45637,7 @@ void App::over_show(Presenter& p, int64_t now, Rect clip)
     bool gpu = over_lowers() && !(nav_on() && !stack_.empty());
     FrameHooks& h = gpu ? static_cast<FrameHooks&>(lowers) : home;
     if (gpu) {
-        pid = panel_id();
+        pid = over_shown_ver_ == over_ver_ ? panel_id() : 0;
         if (pid) {
             const uint16_t ids[] = {kOvPage, pid};
             backend_.warm_layers(WarmBy::OvPage, fd::Warm::Rest, &over_src_, ids, 2);
@@ -45648,6 +45648,7 @@ void App::over_show(Presenter& p, int64_t now, Rect clip)
     HomeHooks h(*this);
 #endif
     fd::Shown shown = show(over_fr_, over_src_, p, now, h, o);
+    over_shown_ver_ = over_ver_;
     if (pid) {
         const uint16_t ids[] = {kOvPage};
         backend_.warm_layers(WarmBy::OvPage, fd::Warm::Rest, &over_src_, ids, 1);

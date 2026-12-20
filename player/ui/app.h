@@ -4906,7 +4906,7 @@ private:
     uint64_t slot_key_ = 0, slot_fail_ = 0, slot_rushed_ = 0, slot_src_gen_ = 0, slot_src_key_ = 0;
     uint32_t slot_src_track_ = kNone;
     RoomWait slot_room_, swap_room_;
-    uint32_t over_ver_ = 0, over_gen_ = 0;
+    uint32_t over_ver_ = 0, over_gen_ = 0, over_shown_ver_ = 0;
     uint64_t over_stamp_ = 0;
     DamageLog over_log_;
     Rect over_band_, over_panel_;

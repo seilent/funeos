@@ -295,6 +295,11 @@ if [ $ADB = 1 ] && [ -n "$UDC" ]; then
   echo $UDC > $G/UDC
   log "bound $UDC"
 fi
+while [ $RS = 0 ] && [ ! -e $UD/funeos/install-window ]; do
+  log "no rootfs start and no install window, recovery menu"
+  $REC run nostart
+  [ -x $UD/rootfs/start ] && RS=1
+done
 if [ $RS = 1 ]; then
   $B mkdir -p $UD/rootfs/dev $UD/rootfs/proc $UD/rootfs/sys $UD/rootfs/tmp $UD/rootfs/data/funeos
   $B mount --bind /dev $UD/rootfs/dev

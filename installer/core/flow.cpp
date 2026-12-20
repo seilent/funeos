@@ -347,9 +347,7 @@ FlowResult Flow::logs()
     if (player_board(pick_) == Board::A30)
         return a30_check("export");
     want_ = "logs";
-    return told(Outcome::Stopped, "logs_board", "Saving logs works only on the Sony NW-A series for now.",
-                state_name())
-        .res;
+    return told(Outcome::Stopped, "logs_board", kLogsBoard, state_name()).res;
 }
 
 FlowResult Flow::run()

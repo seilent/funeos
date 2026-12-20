@@ -335,7 +335,9 @@ const char* const kA30NotLayoutWrote =
               : "This player's internal storage does not match an NW-A30 or an NW-A50 series player. Writing to it "
                 "had already begun.";
 const char* const kA30SeriesUnknown =
-    "This player's NW-A series could not be read. Nothing was written to the player.";
+    "This player's series could not be read. Nothing was written to the player.";
+const char* const kLogsBoard = kA40Ships ? "Logs can be saved only from the NW-A30, NW-A40 and NW-A50 series for now."
+                                         : "Logs can be saved only from the NW-A30 and NW-A50 series for now.";
 const char* const kA30SmallContents =
     "This player's internal storage is smaller than Sony's firmware needs on a {0} GB player. Nothing was written to "
     "the player.";
@@ -345,8 +347,8 @@ const char* const kA30OtherSeries =
     "This is an {0} series player, not the {1} series you picked. {2}, and pick the {0} series.";
 const char* const kA30Cm4Note = "The firmware of this player's audio processor is a version not tested with funeOS, "
                                 "so playback with the screen off may not work.";
-const char* const kA30PickNote = "This player's NW-A series could not be read, so funeOS for the {0} series you picked "
-                                 "is on it. If the player is of another series, funeOS may not work as it should.";
+const char* const kA30PickNote = "This player's series could not be read, so funeOS for the {0} series you picked is "
+                                 "on it. If the player is of another series, funeOS may not work as it should.";
 const char* const kA30MidNote = "This player's {0} GB storage is not the size Sony recorded, so it may have been "
                                 "replaced.";
 const char* const kA30SmallNote = "This player's internal storage is smaller than Sony's firmware needs on a {0} GB "
@@ -429,8 +431,10 @@ const char* const kA30WriteStopped =
     "Writing funeOS stopped ({0}). Run the installer again to finish or to restore Sony's firmware.";
 const char* const kA30WriteStoppedFinish = "Writing funeOS stopped ({0}). Run the installer again to finish.";
 const char* const kA30WriteLayoutChanged =
-    "Writing funeOS stopped ({0}). The player's storage no longer matches an NW-A series player, so another run "
-    "stops at the start.";
+    kA40Ships ? "Writing funeOS stopped ({0}). The player's storage no longer matches an NW-A30, NW-A40 or NW-A50 "
+                "series player, so another run stops at the start."
+              : "Writing funeOS stopped ({0}). The player's storage no longer matches an NW-A30 or an NW-A50 series "
+                "player, so another run stops at the start.";
 const char* const kA30RestoreStopped = "Writing Sony's firmware stopped ({0}). {1}.";
 const char* const kA30RestoreStoppedEarlier = "Writing the player's earlier firmware back stopped ({0}). {1}.";
 const char* const kA30TriesOut = "Writing part of the player's firmware failed twice. {0}.";

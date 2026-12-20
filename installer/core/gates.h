@@ -175,6 +175,7 @@ extern const char* const kA30NoBackupHere;
 extern const char* const kA30NotModel;
 extern const char* const kA30NotLayout;
 extern const char* const kA30SeriesUnknown;
+extern const char* const kLogsBoard;
 extern const char* const kA30SmallContents;
 extern const char* const kA30OtherModel;
 extern const char* const kA30OtherSeries;

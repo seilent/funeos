@@ -3269,7 +3269,7 @@ int SdMachine::format_tail()
         begin_mount(Adopt::None, RunTrigger::FormatEnd);
         return EDQUOT;
     }
-    std::vector<std::string> argv = {kMkfs, "-F", "32", "-n", board::kMkfsLabel, part};
+    std::vector<std::string> argv;
     uint64_t size = 0;
     std::string start;
     bool gone = !read_node(p_.block, d, n, &size, &start);

@@ -167,6 +167,13 @@ while [ $I -lt 60 ]; do
   I=$((I + 1))
   $B sleep 1
 done
+nodeloop() {
+  while true; do
+    $B sleep 5
+    nodes
+  done
+}
+nodeloop < /dev/null &
 bounded_run 8 log /dev/kmsg true $RESC --held
 KEY=0
 [ -f /tmp/funeos-rescue.key ] && KEY=1
@@ -306,6 +313,5 @@ if [ $RS = 1 ]; then
   fi
 fi
 while true; do
-  nodes
-  $B sleep 5
+  $B sleep 60
 done

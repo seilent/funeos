@@ -33,17 +33,24 @@ const std::vector<RescueRow> kTable = {
      A::Fastboot},
     {"a105off", "power off", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0, {}, A::PowerOff},
 
-    {"start", "start fune", kRescueM500, P::Top, S::Always, K::Exit, 0, P::None, nullptr, {}, 0, {}, A::Row},
+    {"start", "start fune", kRescueM500 | kRescueAp80, P::Top, S::Always, K::Exit, 0, P::None, nullptr, {}, 0, {},
+     A::Row},
     {"repair", "repair storage", kRescueM500, P::Top, S::NoData, K::Write, 0, P::None, kM500Rec, {"repair"}, 300,
      {"repair storage?"}, A::Row, "checks the dap's storage and keeps its data"},
     {"install", "install m500.upt", kRescueM500, P::Top, S::Image, K::Write, 0, P::None, kM500Rec,
      {"install", "m500.upt"}, 900, {"install m500.upt?"}, A::Row, "installs the version on the card"},
+    {"install", "install ap80.upt", kRescueAp80, P::Top, S::Upt, K::Exit, 13, P::None, nullptr, {}, 0,
+     {"install ap80.upt?"}, A::Row, "installs the version on the card"},
     {"logs", "copy logs", kRescueM500, P::Top, S::CardRw, K::Write, 0, P::None, kM500Rec, {"logs"}, 120,
+     {"copy logs to the card?"}, A::Row, "into funeos-logs on the card"},
+    {"logs", "copy logs", kRescueAp80, P::Top, S::CardRw, K::Write, 0, P::None, kDatafw, {"logs", "<logs>"}, 120,
      {"copy logs to the card?"}, A::Row, "into funeos-logs on the card"},
     {"fulllogs", "copy full logs", kRescueM500, P::Top, S::CardRw, K::Write, 0, P::None, kM500Rec, {"logs", "full"},
      300, {"copy full logs?"}, A::Row, "every log on the dap, into funeos-logs", "pairings and logins stay out"},
-    {"reboot", "reboot", kRescueM500, P::Top, S::Always, K::Exit, 11, P::None, nullptr, {}, 0, {}, A::Row},
-    {"poweroff", "power off", kRescueM500, P::Top, S::Always, K::Exit, 12, P::None, nullptr, {}, 0, {}, A::Row},
+    {"reboot", "reboot", kRescueM500 | kRescueAp80, P::Top, S::Always, K::Exit, 11, P::None, nullptr, {}, 0, {},
+     A::Row},
+    {"poweroff", "power off", kRescueM500 | kRescueAp80, P::Top, S::Always, K::Exit, 12, P::None, nullptr, {}, 0, {},
+     A::Row},
 
     {"start", "start fune", kRescueVR, P::Top, S::Start, K::Exit, 0, P::None, nullptr, {}, 0, {}, A::Row},
     {"safe", "start in safe mode", kRescueVR, P::Top, S::Start, K::Exit, 10, P::None, nullptr, {}, 0, {}, A::Row},
@@ -94,8 +101,8 @@ const std::vector<RescueRow> kTable = {
      "pairings, logins, Wi-Fi keys stay out"},
     {"logsback", "back", kRescueVR, P::Logs, S::Always, K::Back, 0, P::Data, nullptr, {}, 0, {}, A::Row},
 
-    {"stopstorage", "stop usb storage", kRescueVR, P::Storage, S::Always, K::Exit, 14, P::None, nullptr, {}, 0, {},
-     A::Row},
+    {"stopstorage", "stop usb storage", kRescueVR | kRescueAp80, P::Storage, S::Always, K::Exit, 14, P::None, nullptr,
+     {}, 0, {}, A::Row},
 
     {"restorek", "put the safe version back", kRescueVR, P::Firmware, S::RestoreK, K::Write, 0, P::None, kCardfw,
      {"place", "<board>", "K"}, 300, {"put the safe version back?"}, A::Row},
@@ -199,6 +206,7 @@ uint8_t rescue_board()
            : n == "r1"   ? kRescueR1
            : n == "a105" ? kRescueA105
            : n == "m500" ? kRescueM500
+           : n == "ap80" ? kRescueAp80
                          : 0;
 }
 
@@ -247,6 +255,8 @@ bool rescue_shown(const RescueRow& r, const RescueView& v)
         return v.data && v.card_rw;
     case S::NoData:
         return !v.data;
+    case S::Upt:
+        return v.card && v.image;
     }
     return false;
 }
@@ -268,6 +278,9 @@ std::vector<RecoveryPage::Row> rescue_rows(RescuePage page, const RescueView& v)
             out.back().asks = {"install " + f + "?"};
             if (v.stock_old)
                 out.back().body = "too old to come back from";
+        } else if (strcmp(r.id, "install") == 0 && !v.upt.empty()) {
+            out.back().title = "install " + v.upt;
+            out.back().asks = {"install " + v.upt + "?"};
         } else if (strcmp(r.id, "usbdebug") == 0) {
             out.back().value = v.usb_on ? "on" : "off";
             if (v.usb_on)
@@ -289,7 +302,9 @@ std::vector<std::string> rescue_argv(const RescueRow& r, const std::vector<std::
     av.push_back(r.helper);
     for (const char* a : r.args)
         if (a)
-            av.push_back(strcmp(a, "<board>") == 0 ? board::kName : a);
+            av.push_back(strcmp(a, "<board>") == 0  ? board::kName
+                         : strcmp(a, "<logs>") == 0 ? std::string(board::kMount) + "/funeos-logs"
+                                                    : a);
     av.insert(av.end(), more.begin(), more.end());
     return av;
 }

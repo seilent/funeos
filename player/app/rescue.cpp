@@ -196,7 +196,7 @@ bool slot_live(const std::string& data, const std::string& was)
 
 std::string rescue_line(const RescueArgs& a)
 {
-    bool safe = rescue_board() != kRescueM500;
+    bool safe = (rescue_board() & kRescueVR) != 0;
     if (a.entry == "crash")
         return !a.why.empty() ? "crashed 3 times, " + a.why
                : safe         ? "crashed 3 times. try safe mode"
@@ -222,11 +222,24 @@ std::string rescue_key_hint()
                                                 : "power to pick, hold it to turn off";
 }
 
-std::string rescue_top_line(const RescueArgs& a, bool start, bool held)
+const char* rescue_focus(const std::string& entry)
+{
+    if (entry == "package")
+        return "builtin";
+    if (entry != "crash" && entry != "memory")
+        return "";
+    if (rescue_board() == kRescueAp80)
+        return entry == "memory" ? "install" : "";
+    return "safe";
+}
+
+std::string rescue_top_line(const RescueArgs& a, bool start, bool held, const std::string& state)
 {
     std::string why = rescue_line(a);
     if (why.empty() && (!start || held))
         why = kDataRepair;
+    if (why.empty())
+        why = state;
     return why.empty() ? rescue_key_hint() + "\n" + "press any key to wake the screen" : why + "\n" + rescue_key_hint();
 }
 
@@ -738,11 +751,8 @@ void Rescue::open(int64_t now)
         show(RescuePage::Storage);
     else if (hand_ || !pend_line_.empty())
         firmware(now);
-    else if (args_.entry == "package")
-        show(RescuePage::Top, row_index(RescuePage::Top, "builtin"));
     else
-        show(RescuePage::Top,
-             args_.entry == "crash" || args_.entry == "memory" ? row_index(RescuePage::Top, "safe") : 0);
+        show(RescuePage::Top, row_index(RescuePage::Top, rescue_focus(args_.entry)));
 }
 
 void Rescue::refresh()
@@ -755,7 +765,11 @@ void Rescue::refresh()
     view_.kept_two = data_.kept_two;
     view_.start = data_.start;
     view_.player = !args_.player.empty() && view_.data && exists(env_.data + "/player");
-    view_.image = regular(env_.card + "/" + board::kName + ".upt");
+    view_.upt.clear();
+    for (const char* n : board::kRecoveryNames)
+        if (view_.upt.empty() && regular(env_.card + "/" + n))
+            view_.upt = n;
+    view_.image = !view_.upt.empty();
     bool marker = !board::kAdbAtStart && (!board::kAdbToggle || first_one(path("/etc/funeos/testkey")));
     view_.usb_on =
         usb_debug_value(settings_trusted(env_.data) ? read_small(env_.data + "/settings.ini") : "", marker) == "on";
@@ -780,7 +794,8 @@ std::string Rescue::line_for(RescuePage p) const
 {
     switch (p) {
     case RescuePage::Top:
-        return rescue_top_line(args_, view_.start, data_.held);
+        return rescue_top_line(args_, view_.start, data_.held,
+                               rescue_board() != kRescueAp80 ? "" : !view_.data ? data_.why : card_line(card_));
     case RescuePage::Settings:
         return view_.data ? kSettingsLine : data_.why;
     case RescuePage::Data:
@@ -898,7 +913,8 @@ void Rescue::working(int64_t now)
     const RescueRow* r = rescue_row(verb_id_.c_str());
     bool card = verb_id_ == "restoretar" || verb_id_ == "plinstall" ||
                 (verb_id_ == "plback" && !board::kPlayerKeepData) ||
-                (r && r->helper && (strcmp(r->helper, kCardfw) == 0 || strcmp(r->helper, kM500Rec) == 0));
+                (r && r->helper && (strcmp(r->helper, kCardfw) == 0 || strcmp(r->helper, kM500Rec) == 0)) ||
+                (verb_id_ == "logs" && rescue_board() == kRescueAp80);
     std::string line = verb_id_ == "plbattery" ? "working"
                      : !run_.writing()         ? "reading the card"
                      : "working " + std::to_string(s) + " s" + (card ? ". keep the card in" : "");

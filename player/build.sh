@@ -1159,7 +1159,7 @@ compile() {
         [[ ($s == ui/app.cpp || $s == app/main.cpp) &&
             ($dir == "$host" || $hooks == 1) ]] && extra+=(-DFD_WEB_HOOKS)
         pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s"
-        [[ " ${rescue_own[*]} " == *" $s "* && ($board == v1 || $board == r1) ]] &&
+        [[ " ${rescue_own[*]} " == *" $s "* && ($board == v1 || $board == r1 || $board == ap80) ]] &&
             pool object "$dir/obj/rescue_${s//\//_}.o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -DFD_RESCUE -c "$here/$s"
         if [[ $s == ui/overlay.cpp ]]; then
             o=$dir/obj/ui1_overlay.cpp.o
@@ -1189,7 +1189,7 @@ compile() {
     for s in "${rescue_src[@]}"; do
         [[ $s == app/rescue_main.cpp ]] || robj+=("$ob/${s//\//_}.o")
     done
-    if [[ $board == v1 || $board == r1 || $board == m500 ]]; then
+    if [[ $board == v1 || $board == r1 || $board == m500 || $board == ap80 ]]; then
         for s in "${rescue_lib[@]}"; do
             [[ " ${rescue_own[*]} " == *" $s "* && $board != m500 ]] && rlib+=("$ob/rescue_${s//\//_}.o") ||
                 rlib+=("$ob/${s//\//_}.o")
@@ -1789,7 +1789,7 @@ build_dev() {
         ((lsmode)) || python3 "$here/audio/tools/rtcheck.py" "$aout/$arch/rt-probe.map" "$d/funeos.map"
     fi
     if ((lsmode == 0)); then
-        [[ $board == v1 || $board == r1 || $board == m500 ]] && rescue_guards "$bin" "$d"
+        [[ $board == v1 || $board == r1 || $board == m500 || $board == ap80 ]] && rescue_guards "$bin" "$d"
         "$bin/$tc_host-strip" "$d/funeos" "$d/funeos-gen" \
             "$d/funeos-btcheck" "$d/funeos-bipcheck" "$d/funeos-fbprobe" "$d/funeos-fbband" \
             "$d/funeos-fbmsg" "$d/funeos-fblogo" "$d/funeos-fatck" "$d/funeos-fatls" "$d/funeos-gfxbench" \

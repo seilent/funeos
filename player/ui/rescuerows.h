@@ -27,15 +27,18 @@ enum class RescueShow : uint8_t {
     Image,
     CardRw,
     NoData,
+    Upt,
 };
 
-constexpr uint8_t kRescueV1 = 1, kRescueR1 = 2, kRescueA105 = 4, kRescueM500 = 8, kRescueVR = kRescueV1 | kRescueR1;
+constexpr uint8_t kRescueV1 = 1, kRescueR1 = 2, kRescueA105 = 4, kRescueM500 = 8, kRescueAp80 = 16,
+                  kRescueVR = kRescueV1 | kRescueR1;
 constexpr const char* kCardfw = "/usr/libexec/funeos-cardfw";
 constexpr const char* kDatafw = "/usr/libexec/funeos-datafw";
 constexpr const char* kFwsig = "/usr/bin/funeos-fwsig";
 constexpr const char* kPlslot = "/usr/bin/funeos-plslot";
 constexpr const char* kM500Rec = "/usr/libexec/funeos-m500-rec";
 constexpr const char* kM500Data = "/mnt/ud";
+constexpr const char* kAp80Data = "/data";
 
 struct RescueRow {
     const char* id;
@@ -65,6 +68,7 @@ struct RescueView {
     RescueK k = RescueK::None;
     bool stock_old = false;
     std::string k_version, root_version, stock_name;
+    std::string upt;
     std::vector<std::pair<std::string, std::string>> set_values;
 };
 

@@ -582,6 +582,7 @@ int values()
         if (!strcmp(t.name, "u"))
             printf("tok %s %s\n", t.name, t.value);
     pred("ab", board::kUpdateKind == board::UpdateKind::A105Ab);
+    pred("ap80", !strcmp(board::kName, "ap80"));
     pred("bcb", board::kUpdateKind == board::UpdateKind::A105Ab || board::kUpdateKind == board::UpdateKind::NwRec ||
                 board::kUpdateKind == board::UpdateKind::RkRec);
     pred("bgal", board::kBackend == board::BackendKind::Gl && loader_bgal(board::kGlLoader));

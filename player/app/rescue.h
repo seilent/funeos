@@ -69,8 +69,6 @@ std::vector<RecoveryPage::Row> image_rows(const FwList& L, const RescueView& v, 
                                           bool k_bad, std::vector<std::string>& paths);
 void unread_rows(FwList& L);
 bool rescue_hand(const RescueArgs& a, std::string& why);
-std::vector<int> keys_down(int fd, RescueIoctl io);
-void ignore_held(Input& in, const std::vector<int>& codes, int64_t now);
 
 struct HeldEnv {
     std::string root;

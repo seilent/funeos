@@ -209,6 +209,18 @@ const char* touch_seed(PadIoctl io, int fd, int& x, int& y)
     return nullptr;
 }
 
+bool key_bits(PadIoctl io, int fd, std::vector<int>& codes)
+{
+    unsigned long bits[KEY_MAX / (8 * sizeof(unsigned long)) + 1] = {};
+    if ((io ? io : sys_ioctl)(fd, EVIOCGKEY(sizeof bits), bits) < 0)
+        return false;
+    codes.clear();
+    for (int c = 0; c <= KEY_MAX; c++)
+        if (bits[c / (8 * sizeof(unsigned long))] >> (c % (8 * sizeof(unsigned long))) & 1)
+            codes.push_back(c);
+    return true;
+}
+
 void touch_to_px(const TouchCal& c, int rx, int ry, fx& x, fx& y)
 {
     int a = c.swap ? ry : rx, b = c.swap ? rx : ry;
@@ -308,6 +320,9 @@ void Input::open_all(bool log_touch)
         fds_.push_back(fd);
     }
     closedir(dir);
+    timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    after_wake((int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000, true);
     if (*board::kInputPad && pad_ino_ < 0) {
         pad_ino_ = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
         if (pad_ino_ >= 0 && inotify_add_watch(pad_ino_, input_dir_.c_str(), IN_CREATE | IN_ATTRIB) < 0) {
@@ -506,7 +521,7 @@ bool Input::drop(int fd)
             }
             if (devs_[i].kind == DevTouch) {
                 cut = touching_ || was_touching_;
-                touching_ = was_touching_ = false;
+                touching_ = was_touching_ = touch_wake_ = false;
                 track_ = -1;
             }
             ::close(fd);
@@ -564,9 +579,11 @@ void Input::forget(int fd, int64_t ms, std::vector<Event>* out, uint8_t classes)
         power_tier_ = power_short_ = false;
         power_lost_ = true;
     }
-    wake_down_.erase(std::remove_if(wake_down_.begin(), wake_down_.end(),
-                                    [classes](int c) { return (key_class(c) & classes) != 0; }),
-                     wake_down_.end());
+    auto gone = [fd, classes](const std::pair<int, int>& w) {
+        return w.first == fd && (key_class(w.second) & classes) != 0;
+    };
+    wake_down_.erase(std::remove_if(wake_down_.begin(), wake_down_.end(), gone), wake_down_.end());
+    open_down_.erase(std::remove_if(open_down_.begin(), open_down_.end(), gone), open_down_.end());
 }
 
 void Input::power_key(int value, int64_t ms, std::vector<Event>& out)
@@ -618,7 +635,7 @@ void Input::power_key(int value, int64_t ms, std::vector<Event>& out)
     }
 }
 
-void Input::after_wake(int64_t now)
+void Input::after_wake(int64_t now, bool open)
 {
     for (int s = 0; s < 6; s++) {
         key_down_[s] = -1;
@@ -640,12 +657,25 @@ void Input::after_wake(int64_t now)
     pad_rep_ = 0;
     pad_rep_key_ = PadKey::None;
     pad_next_ = -1;
-    touching_ = was_touching_ = moved_ = held_touch_ = false;
+    touching_ = was_touching_ = moved_ = held_touch_ = touch_wake_ = false;
     track_ = -1;
     ring_open_ = false;
     wake_down_.clear();
+    open_down_.clear();
     waking_ = true;
+    wake_power_ = !open;
     wake_until_ = now + kWakeDropMs;
+    if (open)
+        for (const Dev& d : devs_) {
+            std::vector<int> codes;
+            if (d.kind == DevTouch || d.kind == DevPad || !key_bits(nullptr, d.fd, codes))
+                continue;
+            for (int c : codes)
+                if ((!d.hold || c != board::kHoldKey) && c != board::kKeyRingCw && c != board::kKeyRingCcw) {
+                    log_info("funeos: input %s '%s' key %d held at open\n", d.path.c_str(), d.name.c_str(), c);
+                    open_down_.push_back({d.fd, c});
+                }
+        }
     std::vector<Event> none;
     std::vector<int> fds = fds_;
     for (int fd : fds)
@@ -685,49 +715,71 @@ bool Input::release_all(int64_t ms, std::vector<Event>& out)
 }
 #endif
 
-bool Input::all_up() const
+bool Input::any_down() const
 {
-    if (power_down_ >= 0 || touching_ || rew_down_ || ff_down_ || !wake_down_.empty())
-        return false;
+    if (power_down_ >= 0 || rew_down_ || ff_down_)
+        return true;
     for (int s = 0; s < 6; s++)
         if (key_down_[s] >= 0)
-            return false;
+            return true;
     for (int v : {0, 1})
         if (vol_next_[v] >= 0)
-            return false;
-    return true;
+            return true;
+    return false;
 }
+
+bool Input::all_up() const { return !touching_ && wake_down_.empty() && !any_down(); }
 
 bool Input::wake_done(int64_t ms)
 {
-    if (waking_ && ms >= wake_until_ && wake_down_.empty() && !touching_)
+    if (ms < wake_until_) {
+        if (!was_touching_ && !any_down())
+            waking_ = true;
+        return false;
+    }
+    if (waking_ && wake_down_.empty() && !touching_)
         waking_ = false;
     return !waking_;
 }
 
-void Input::wake_track(int code, int value)
+bool Input::wake_held(int fd, int code) const
+{
+    return std::find(wake_down_.begin(), wake_down_.end(), std::make_pair(fd, code)) != wake_down_.end();
+}
+
+void Input::wake_track(int fd, int code, int value)
 {
     if (code == board::kKeyRingCw || code == board::kKeyRingCcw)
         return;
-    auto it = std::find(wake_down_.begin(), wake_down_.end(), code);
+    auto it = std::find(wake_down_.begin(), wake_down_.end(), std::make_pair(fd, code));
     if (value && it == wake_down_.end())
-        wake_down_.push_back(code);
+        wake_down_.push_back({fd, code});
     else if (!value && it != wake_down_.end())
         wake_down_.erase(it);
 }
 
+bool Input::open_drop(int fd, int code, int value)
+{
+    auto it = std::find(open_down_.begin(), open_down_.end(), std::make_pair(fd, code));
+    if (it == open_down_.end())
+        return false;
+    if (!value)
+        open_down_.erase(it);
+    return true;
+}
+
 void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool adc, bool avrcp)
 {
-    if (value == 2)
+    if (value == 2 || open_drop(read_fd_, code, value))
         return;
-    if (!wake_done(ms)) {
-        if (power_wake_ && !avrcp && code == board::kKeyPower) {
+    if (!wake_done(ms) || (!value && wake_held(read_fd_, code))) {
+        if (power_wake_ && wake_power_ && !avrcp && code == board::kKeyPower) {
             power_down_ = value ? ms : -1;
             power_fd_ = read_fd_;
             power_held_ = false;
             power_lost_ = false;
         }
-        wake_track(code, value);
+        wake_track(read_fd_, code, value);
         return;
     }
     if (code == board::kKeyRingCw || code == board::kKeyRingCcw) {
@@ -864,10 +916,10 @@ void Input::key(int code, int value, int64_t ms, std::vector<Event>& out, bool a
 
 void Input::remote_key(int code, int value, int64_t ms, std::vector<Event>& out)
 {
-    if (value == 2)
+    if (value == 2 || open_drop(read_fd_, code, value))
         return;
-    if (!wake_done(ms)) {
-        wake_track(code, value);
+    if (!wake_done(ms) || (!value && wake_held(read_fd_, code))) {
+        wake_track(read_fd_, code, value);
         return;
     }
     if (code == KEY_REWIND || code == KEY_FASTFORWARD) {
@@ -1017,9 +1069,10 @@ int64_t Input::deadline() const
 
 void Input::touch_frame(int64_t ms, std::vector<Event>& out)
 {
-    if (waking_) {
-        wake_done(ms);
-        was_touching_ = touching_ && !lock_touch_;
+    bool drop = waking_ || touch_wake_;
+    if (!wake_done(ms) || drop) {
+        touch_wake_ = touching_ && !waking_;
+        was_touching_ = touching_ && !lock_touch_ && waking_;
         moved_ = false;
     } else {
         touch_sync(ms, out);
@@ -1498,10 +1551,14 @@ bool Input::read(int fd, std::vector<Event>& out)
             const input_event& e = ev[i];
             stamp();
             at_ns = dev->mono ? (int64_t)e.input_event_sec * 1000000000 + (int64_t)e.input_event_usec * 1000 : read_ns;
+            at_ns = std::min(at_ns, read_ns);
             int64_t ms = at_ns / 1000000;
             if (dev->kind == DevRemote) {
-                if (e.type == EV_KEY)
+                if (e.type == EV_KEY) {
+                    read_fd_ = fd;
                     remote_key(e.code, e.value, ms, out);
+                    read_fd_ = -1;
+                }
                 continue;
             }
             if (dev->kind == DevPad) {

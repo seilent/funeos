@@ -8,7 +8,6 @@
 #include <ctime>
 #include <dirent.h>
 #include <fcntl.h>
-#include <linux/input.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -121,20 +120,6 @@ std::string untag(const std::string& l)
 bool head(const std::string& s, const char* h) { return s.compare(0, strlen(h), h) == 0; }
 
 bool first_one(const std::string& path) { return !path.empty() && read_small(path).compare(0, 1, "1") == 0; }
-
-bool key_bits(int fd, RescueIoctl io, std::vector<int>& codes)
-{
-    unsigned long bits[KEY_MAX / (8 * sizeof(unsigned long)) + 1] = {};
-    if (io(fd, EVIOCGKEY(sizeof bits), bits) < 0)
-        return false;
-    codes.clear();
-    for (int c = 0; c <= KEY_MAX; c++)
-        if (bits[c / (8 * sizeof(unsigned long))] >> (c % (8 * sizeof(unsigned long))) & 1)
-            codes.push_back(c);
-    return true;
-}
-
-int sys_ioctl(int fd, unsigned long req, void* arg) { return ::ioctl(fd, req, arg); }
 
 int open_adc(const std::string& root)
 {
@@ -626,27 +611,9 @@ bool rescue_hand(const RescueArgs& a, std::string& why)
     return why.empty();
 }
 
-std::vector<int> keys_down(int fd, RescueIoctl io)
-{
-    std::vector<int> codes;
-    key_bits(fd, io ? io : sys_ioctl, codes);
-    return codes;
-}
-
-void ignore_held(Input& in, const std::vector<int>& codes, int64_t now)
-{
-    if (codes.empty())
-        return;
-    in.after_wake(now);
-    std::vector<Event> none;
-    for (int c : codes)
-        in.key(c, 1, now, none);
-}
-
 HeldRead held_read(const HeldEnv& e)
 {
     HeldRead r;
-    RescueIoctl io = e.io ? e.io : sys_ioctl;
     int64_t t0 = e.now(), window = -1, logo_end = -1;
     int fd = -1, km = -1;
     if (e.logo)
@@ -661,7 +628,7 @@ HeldRead held_read(const HeldEnv& e)
             }
         }
         std::vector<int> codes;
-        if (fd >= 0 && !key_bits(fd, io, codes)) {
+        if (fd >= 0 && !key_bits(e.io, fd, codes)) {
             ::close(fd);
             fd = -1;
         } else if (fd >= 0 && e.key >= 0 && std::find(codes.begin(), codes.end(), e.key) != codes.end()) {

@@ -64,7 +64,7 @@ public:
     void set_power_short(bool on) { power_short_on_ = on; }
     void set_power_wake(bool on) { power_wake_ = on; }
     void set_touch_quiet(bool on) { touch_quiet_ = on; }
-    void after_wake(int64_t now);
+    void after_wake(int64_t now, bool open = false);
     void wait_key(int64_t until) { key_wait_ = until; }
     bool all_up() const;
 #if FD_DEVCTL
@@ -124,9 +124,12 @@ private:
     void power_key(int value, int64_t ms, std::vector<Event>& out);
     void forget(int fd, int64_t ms, std::vector<Event>* out, uint8_t classes = kLockKeys);
     bool wake_done(int64_t ms);
+    bool any_down() const;
     bool hold_key() const;
     bool lock_hold(int64_t ms, std::vector<Event>& out);
-    void wake_track(int code, int value);
+    bool wake_held(int fd, int code) const;
+    void wake_track(int fd, int code, int value);
+    bool open_drop(int fd, int code, int value);
 
     std::vector<Dev> devs_;
     std::vector<int> fds_;
@@ -134,7 +137,7 @@ private:
     bool log_touch_ = false, touch_quiet_ = false;
     int raw_x_ = 0, raw_y_ = 0, slot_ = 0, track_ = -1, track_id_ = -1, lift_ = 0;
     int slots_ = 1, slot_x_[kTouchSlots] = {}, slot_y_[kTouchSlots] = {};
-    bool touching_ = false, was_touching_ = false, moved_ = false, held_touch_ = false;
+    bool touching_ = false, was_touching_ = false, moved_ = false, held_touch_ = false, touch_wake_ = false;
     int64_t key_down_[6] = {-1, -1, -1, -1, -1, -1};
     int key_fd_[6] = {-1, -1, -1, -1, -1, -1};
     int key_code_[6] = {};
@@ -161,7 +164,7 @@ private:
     bool power_immediate_ = false, power_wake_ = false;
     bool remote_on_ = true, rew_down_ = false, ff_down_ = false, rew_end_ = false, ff_end_ = false;
     int64_t rew_at_ = -1, ff_at_ = -1;
-    bool waking_ = false;
+    bool waking_ = false, wake_power_ = false;
     bool lock_touch_ = false, hold_on_ = false, hold_cut_ = false;
     uint8_t lock_keys_ = 0;
     uint8_t hold_lock_ = kLockTouch, free_lock_ = 0;
@@ -180,7 +183,7 @@ private:
     bool gas_ = false, brake_ = false;
     int gas_flat_ = 0, brake_flat_ = 0;
     int64_t wake_until_ = -1, key_wait_ = -1;
-    std::vector<int> wake_down_;
+    std::vector<std::pair<int, int>> wake_down_, open_down_;
     int ring_code_ = -1;
     int64_t ring_at_ = -1;
     bool ring_open_ = false;
@@ -193,6 +196,7 @@ bool touch_name_match(const char* name);
 TouchCal touch_cal(int x0, int x1, int y0, int y1);
 const char* touch_absinfo(PadIoctl io, int fd, input_absinfo& ax, input_absinfo& ay);
 const char* touch_seed(PadIoctl io, int fd, int& x, int& y);
+bool key_bits(PadIoctl io, int fd, std::vector<int>& codes);
 void touch_to_px(const TouchCal& cal, int rx, int ry, fx& x, fx& y);
 void touch_to_u(const TouchCal& cal, int rx, int ry, fx& x, fx& y);
 

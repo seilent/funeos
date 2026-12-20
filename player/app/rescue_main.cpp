@@ -104,14 +104,9 @@ int loop(Fonts& fonts, const RescueEnv& re, const RescueArgs& a)
     watch(sfd);
     if (p.event_fd() >= 0)
         watch(p.event_fd());
-    std::vector<int> down;
-    for (int fd : in.fds()) {
+    for (int fd : in.fds())
         watch(fd);
-        for (int c : keys_down(fd, nullptr))
-            down.push_back(c);
-    }
     int64_t now = mono();
-    ignore_held(in, down, now);
     Backlight bl;
     bl.open(re.root + board::kernel().backlight + "/brightness");
     bl.percent(tok::settings_brightnessDefault >> 16);

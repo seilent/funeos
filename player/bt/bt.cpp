@@ -441,7 +441,6 @@ void Bt::publish()
     int64_t since = 0;
     if (core_.take_ready(since))
         log_info("funeos: bluetooth ready after %lld ms\n", (long long)(bt_now_ms() - since));
-    blocks_ = core_.blocks_suspend();
     playing_ = core_.playing();
     transport_ = core_.transport_active();
     int64_t cnow = bt_now_ms();

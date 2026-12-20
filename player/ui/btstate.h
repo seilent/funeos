@@ -45,7 +45,6 @@ const BtDevice* bt_audio_peer(const BtModel& m);
 bool bt_audio_sink(const BtDevice& d);
 BtPhone bt_phone(const BtModel& m, bool scope = true);
 bool bt_down(const BtModel& m, bool present, bool lost);
-bool bt_blocks_suspend(const BtModel& m);
 int bt_seconds(const BtModel& m, int64_t now);
 std::string bt_home_sub(const BtModel& m, bool present, bool lost, int64_t now, bool scope = true);
 std::string bt_address(const std::string& path);

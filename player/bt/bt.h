@@ -62,7 +62,6 @@ public:
     void post(const BtCommand& c) override;
     bool take(BtModel& m, bool* pos_only = nullptr);
     bool take(BtEvent& e);
-    bool blocks_suspend() const { return blocks_.load(); }
     bool playing() const { return playing_.load(); }
     bool transport_active() const { return transport_.load(); }
     bool con_working() const { return con_working_.load(); }
@@ -106,7 +105,7 @@ private:
     BtModel model_;
     bool fresh_ = false, pos_only_ = false, quit_ = false, keys_ = false, reopened_ = false;
     int efd_ = -1, wake_ = -1;
-    std::atomic<bool> blocks_{false}, playing_{false}, transport_{false}, down_{false};
+    std::atomic<bool> playing_{false}, transport_{false}, down_{false};
     std::atomic<bool> con_working_{false}, con_busy_{false};
 };
 

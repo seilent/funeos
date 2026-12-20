@@ -5686,6 +5686,7 @@ void BtCore::finish_suspend()
     suspend_until_ = -1;
     drop_stack();
     port_.run({"stop"}, nullptr);
+    log_info("funeos: bluetooth suspend, stack down\n");
     suspended_ = true;
     redo_at_ = -1;
     fails_ = 0;
@@ -5713,6 +5714,7 @@ void BtCore::resume(int64_t now)
         return;
     }
     connected_ = true;
+    log_info("funeos: bluetooth resume, stack up\n");
 }
 
 void BtCore::tick(int64_t now)

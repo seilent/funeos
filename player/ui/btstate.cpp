@@ -131,8 +131,6 @@ bool bt_down(const BtModel& m, bool present, bool lost)
     return !present || m.safe || m.off || (lost && !m.up && !m.switching && !m.stopped);
 }
 
-bool bt_blocks_suspend(const BtModel& m) { return bt_connected(m) != nullptr; }
-
 int bt_seconds(const BtModel& m, int64_t now)
 {
     if (m.window == BtWindow::None)

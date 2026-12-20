@@ -180,7 +180,7 @@ ui/pulldown.cpp|c.fill_aa(Rect64::of(v, Zoom{}), tok::color_tile, 256);|1
 ui/quickplay.cpp|px64((pos64)section_top(kPlayingSection)) + view, kWhite, ha);|1
 ui/quickplay.cpp|fonts_.draw(c, hs, kHeaders[s], to64(tok::qpTextX), px64((pos64)section_top(s)) + view, kWhite, ha);|1
 ui/quickplay.cpp|px64((pos64)section_top(0) + hint_base() + (fx)i * hint_step()) + view, kWhite,|1
-ui/reader.cpp|while (fa_.paint(c, l, ox + margin_, oy + margin_, kWhite, at) == FlowStep::More) {|1
+ui/reader.cpp|fa_.paint(c, l, ox + margin_, oy + margin_, kWhite);|1
 ui/reader.cpp|return fonts_.draw(c, ts, line, std64(tok::hubEdge) + ox * 64, base + oy, kWhite,|1
 ui/recoverypage.cpp|fonts_.draw(c, role::hubHeader.style(), title_.c_str(), to64(tok::hubEdge), px(tok::headerXHeightBottom), kWhite,|1
 ui/recoverypage.cpp|fonts_.draw(c, ts, ls[i].c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline) + (int)i * pitch, kWhite,|1

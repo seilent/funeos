@@ -1091,9 +1091,7 @@ bool ReaderPage::paint(Canvas& c, int s, int ox, int oy)
     if (!laid(s))
         return true;
     const FlowLaid& l = src_->laid(s);
-    uint32_t at = 0;
-    while (fa_.paint(c, l, ox + margin_, oy + margin_, kWhite, at) == FlowStep::More) {
-    }
+    fa_.paint(c, l, ox + margin_, oy + margin_, kWhite);
     return !slot_[s].chrome || chrome_lines(c, s, ox, oy);
 }
 

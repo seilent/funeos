@@ -751,14 +751,14 @@ FlowStep Flow::lay(uint32_t page, FlowLaid& out)
         out.n = 0;
         lay_out_ = &out;
         lay_page_ = page;
+        prime_ = UINT32_MAX;
     }
     int64_t until = prof::mono_ns() + kWarmPassNs;
-    for (;;) {
+    while (prime_ == UINT32_MAX) {
         Next k = next(lay_, &out);
         if (k == Next::Page || k == Next::End) {
-            lay_out_ = nullptr;
-            lay_page_ = UINT32_MAX;
-            return FlowStep::Done;
+            prime_ = 0;
+            break;
         }
         if (k == Next::Wait) {
             part_ = ReadPart::Size;
@@ -769,23 +769,28 @@ FlowStep Flow::lay(uint32_t page, FlowLaid& out)
         if (prof::mono_ns() >= until)
             return FlowStep::More;
     }
+    while (prime_ < out.n) {
+        const FlowGlyph& q = out.g[prime_++];
+        fonts_.prime_glyph(q.face, q.px, (int)q.gid, q.angle);
+        if (prime_ < out.n && prof::mono_ns() >= until)
+            return FlowStep::More;
+    }
+    lay_out_ = nullptr;
+    lay_page_ = UINT32_MAX;
+    return FlowStep::Done;
 }
 
-FlowStep Flow::paint(Canvas& c, const FlowLaid& l, int x, int y, uint32_t rgb, uint32_t& at)
+void Flow::paint(Canvas& c, const FlowLaid& l, int x, int y, uint32_t rgb)
 {
     if (give_)
         give_();
-    int64_t until = prof::mono_ns() + kWarmPassNs;
-    while (at < l.n) {
-        const FlowGlyph& q = l.g[at++];
+    for (uint32_t at = 0; at < l.n; at++) {
+        const FlowGlyph& q = l.g[at];
         int reach = 2 * q.px + 2, gx = x + q.x, gy = y + q.y;
         if (c.clip().intersect(Rect{gx - reach, gy - reach, gx + reach, gy + reach}).empty())
             continue;
         fonts_.put_glyph(c, q.face, q.px, (int)q.gid, q.angle, gx, gy, rgb);
-        if (prof::mono_ns() >= until)
-            return at < l.n ? FlowStep::More : FlowStep::Done;
     }
-    return FlowStep::Done;
 }
 
 }

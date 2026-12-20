@@ -2944,9 +2944,7 @@ int run_read_shot(Fonts& fonts, const std::string& path, const std::vector<std::
     Canvas c(page.surface());
     const Palette& pal = palette(Scheme::Black);
     c.fill(kScreen, pal.bg);
-    uint32_t done = 0;
-    while (flow.paint(c, laid, margin, margin, pal.ink, done) == FlowStep::More)
-        continue;
+    flow.paint(c, laid, margin, margin, pal.ink);
     if (!write_png(path, page.surface())) {
         fprintf(stderr, "funeos: cannot write %s\n", path.c_str());
         return 1;

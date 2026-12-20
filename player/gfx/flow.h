@@ -61,7 +61,7 @@ public:
         lay_page_ = UINT32_MAX;
         lay_out_ = nullptr;
     }
-    FlowStep paint(Canvas& c, const FlowLaid& l, int x, int y, uint32_t rgb, uint32_t& at);
+    void paint(Canvas& c, const FlowLaid& l, int x, int y, uint32_t rgb);
     uint32_t first() const { return first_; }
     uint32_t pages() const { return index_ ? (done_ ? end_ : index_->n) - first_ : 0; }
     ReadPart part() const { return part_; }
@@ -143,7 +143,7 @@ private:
     ReadVec<FlowPage>* index_ = nullptr;
     std::function<void()> give_;
     const FlowLaid* lay_out_ = nullptr;
-    uint32_t first_ = 0, end_ = 0, lay_page_ = UINT32_MAX;
+    uint32_t first_ = 0, end_ = 0, lay_page_ = UINT32_MAX, prime_ = UINT32_MAX;
     int min_px_ = 1;
     bool lead_ = false, serif_ = false, done_ = false;
     ReadPart part_ = ReadPart::None;

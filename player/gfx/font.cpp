@@ -1154,7 +1154,7 @@ GlyphRaster Fonts::direct(int fi, int px, int gid, int angle, int phase)
     return {g.w, g.h, g.xoff, g.yoff, std::move(g.rot), a != 0};
 }
 
-void Fonts::put_glyph(Canvas& c, int fi, int px, int gid, int angle, int x, int y, uint32_t rgb)
+Fonts::Glyph* Fonts::page_glyph(int fi, int px, int gid, int angle)
 {
     int b = angle ? direct_bucket(angle) : 0, a = 0;
     float sx = 0, sy = 0;
@@ -1165,9 +1165,17 @@ void Fonts::put_glyph(Canvas& c, int fi, int px, int gid, int angle, int x, int 
     Glyph* g = find(cache, key);
     if (!g)
         g = b ? insert(cache, key, turned(fi, px, gid, a, sx, sy), true) : claim(cache, key, fi, px, gid, 1.0f);
+    return g;
+}
+
+void Fonts::prime_glyph(int fi, int px, int gid, int angle) { page_glyph(fi, px, gid, angle); }
+
+void Fonts::put_glyph(Canvas& c, int fi, int px, int gid, int angle, int x, int y, uint32_t rgb)
+{
+    Glyph* g = page_glyph(fi, px, gid, angle);
     if (!g || g->w <= 0 || g->h <= 0)
         return;
-    if (b)
+    if (angle && direct_bucket(angle))
         c.spans(g->rot.data(), g->h, x + g->xoff, y + g->yoff, rgb, 256);
     else
         c.coverage(g->rot.data(), g->w, g->h, x + g->xoff, y + g->yoff, rgb, 256);

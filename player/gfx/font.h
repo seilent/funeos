@@ -330,6 +330,7 @@ public:
     enum class Fetch : uint8_t { Taken, Asked, Held };
     GlyphRaster direct(int face, int px, int gid, int angle = 0, int phase = 0);
     void put_glyph(Canvas& c, int face, int px, int gid, int angle, int x, int y, uint32_t rgb);
+    void prime_glyph(int face, int px, int gid, int angle);
     GlyphRaster ink(int face, int px, int gid);
     bool glyph_box(int face, int px, int gid, Rect& box);
     bool glyph_vbox(int face, int px, int gid, int& y0, int& y1);
@@ -530,6 +531,7 @@ private:
     bool table_box(Face& f, int gid, int* b);
     Glyph* glyph(int face, int px, int gid, int x, int y, bool& pending, bool& miss, bool asks = true);
     Glyph* find(Cache& c, uint64_t key);
+    Glyph* page_glyph(int face, int px, int gid, int angle);
     Glyph make(int face, int px, int gid, float factor, float sx = 0, float sy = 0);
     Glyph turned(int face, int px, int gid, int angle, float sx = 0, float sy = 0);
     Glyph* insert(Cache& c, uint64_t key, Glyph&& g, bool any);

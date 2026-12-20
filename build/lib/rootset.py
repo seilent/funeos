@@ -4,7 +4,8 @@ import subprocess
 import sys
 
 sys.dont_write_bytecode = True
-from shparse import SH_BUILTINS, SH_KEYWORDS, applet_table, path_norm, path_resolve, path_target, sh_command, sh_parse
+from shparse import SH_BUILTINS, SH_KEYWORDS, applet_table, path_norm, path_resolve, path_target, sh_called, \
+    sh_command, sh_owners, sh_parse
 
 rootfs, out, variant, deleted_file, manifest = sys.argv[1:6]
 orphans = sys.argv[6:] == ["--orphans"]
@@ -42,7 +43,7 @@ DX160_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "vendor/", "mnt/", "r
 DX160_MARKERS = STAGE_MARKERS | {"usr/bin/funeos-abrefill", "usr/bin/funeos-wdt"}
 R4_ROOTS = [p for p in DX160_ROOTS if "funeos-bt" not in p and p not in (
     "etc/init.d/S10_dx160_early", "usr/bin/umtprd", "usr/bin/brcm_patchram_plus", "usr/bin/dbus-daemon")] + [
-    "etc/init.d/S02_r4_dev", "etc/init.d/S20_r4_qcom", "etc/init.d/S10_r4_early", "sbin/mdev"]
+    "etc/init.d/S02_r4_dev", "etc/init.d/S10_r4_early", "etc/init.d/S20_r4_qcom", "sbin/mdev"]
 R4_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "mnt/", "run/", "vendor/firmware_mnt/", "vendor/bt_firmware/")
 A30_ROOTS = [p for p in STAGE_ROOTS if p not in ("sbin/usb_adb_enable.sh", "usr/bin/adbon")] + [
     "usr/libexec/funeos-adb", "usr/libexec/funeos-data", "sbin/tune2fs", "sbin/mdev", "sbin/insmod",
@@ -109,6 +110,7 @@ SH_PATH = ["bin", "sbin", "usr/bin", "usr/sbin"]
 INITTAB_ACTIONS = {"sysinit", "wait", "once", "respawn", "askfirst", "shutdown", "restart", "ctrlaltdel"}
 SH_NEEDS = {"mount": ("-a", "etc/fstab"), "swapon": ("-a", "etc/fstab"), "swapoff": ("-a", "etc/fstab"),
             "ifup": (None, "etc/network/interfaces"), "ifdown": (None, "etc/network/interfaces")}
+SOURCED = re.compile(r'^[ \t]*(?:\.|source)[ \t]+"?\$(?:r|\{r\})"?/([A-Za-z0-9_./-]+)', re.M)
 
 
 def trait_helpers(board):
@@ -209,6 +211,9 @@ def own_rootfs(root, board, manifest):
     scanned = set()
     todo = []
 
+    def ours(p):
+        return p.startswith("etc/init.d/") or p in own_set
+
     def script(p, by, cwd=None):
         r = require(p, by)
         if r is not None and is_script(r):
@@ -224,12 +229,21 @@ def own_rootfs(root, board, manifest):
             return None
         return script(r, by, cwd)
 
-    def fragment(text, by, cwd, path, mine, funcs=None):
+    def parse(text, funcs):
+        raw = []
+        cmds = sh_parse(text, funcs, raw)
+        return cmds, raw, sh_owners(raw)
+
+    def fragment(text, by, cwd, path, mine, funcs=None, calls=None, scope=None, parsed=None):
         funcs = set() if funcs is None else funcs
-        cmds = sh_parse(text, funcs)
+        cmds, raw, owner = parsed or parse(text, funcs)
         for d in re.findall(r"(?:^|[\s:=])PATH=([^\s;]+)", text):
             path = path + [x.lstrip("/") for x in d.strip("'\"").split(":") if x.startswith("/")]
-        for words in cmds:
+        for n, words in enumerate(cmds):
+            if scope is not None and owner[n] not in scope:
+                continue
+            if calls is not None:
+                calls.update(sh_called(words, raw[n][0], funcs))
             wraps, k = sh_command(words, funcs)
             for i in wraps:
                 tool(words[i][0], by, cwd, path)
@@ -251,10 +265,10 @@ def own_rootfs(root, board, manifest):
                 continue
             rest = words[k + 1:]
             if w == "eval" and rest and not any(d for _, d in rest):
-                fragment(" ".join(a for a, _ in rest), by, cwd, path, mine, funcs)
+                fragment(" ".join(a for a, _ in rest), by, cwd, path, mine, funcs, calls)
             if w == "trap" and len(rest) > 1 and not rest[0][1] and rest[0][0] and not rest[0][0].startswith("-") \
                     and not rest[0][0].isdigit():
-                fragment(rest[0][0], by, cwd, path, mine, funcs)
+                fragment(rest[0][0], by, cwd, path, mine, funcs, calls)
             if w in funcs or w in SH_BUILTINS or w in SH_KEYWORDS or re.search(r"[*?\[=]", w):
                 continue
             r = tool(w, by, cwd, path)
@@ -334,7 +348,34 @@ def own_rootfs(root, board, manifest):
             if len(c) == 2:
                 script(f"module_driver/{c[1]}", "etc/funeos/modules", "module_driver")
 
-    hosts = {}
+    libs = {}
+
+    def mentions(p, text):
+        srcs = {norm(m) for m in SOURCED.findall(text)}
+        for m, glob in re.findall(r'\$(?:r|\{r\})"?/([A-Za-z0-9_./-]+)([*?\[]?)', text) if ours(p) else []:
+            m = norm(m)
+            if not glob and not m.startswith(runtime) and m not in cfg["markers"]:
+                r = require(m, p)
+                if r is not None and ours(r) and is_script(r) and m not in srcs:
+                    todo.append((r, None))
+
+    def lib(r):
+        if r not in libs:
+            with open(os.path.join(root, r), "rb") as f:
+                t = f.read().decode(errors="replace")
+            own = set()
+            libs[r] = (t, own, set(), parse(t, own))
+            mentions(r, t)
+        return libs[r]
+
+    def sources(p, text):
+        srcs = [(p, text)]
+        for q, t in srcs:
+            for m in SOURCED.findall(t):
+                r = require(norm(m), q)
+                if r is not None and is_script(r) and r not in dict(srcs):
+                    srcs.append((r, lib(r)[0]))
+        return [r for r, _ in srcs[1:]]
 
     def drain():
         while todo:
@@ -343,35 +384,43 @@ def own_rootfs(root, board, manifest):
                 continue
             scanned.add(p)
             with open(os.path.join(root, p), "rb") as f:
-                body = f.read()
-            mine = p.startswith("etc/init.d/") or p in own_set
-            for m, glob in re.findall(rb'\$(?:r|\{r\})"?/([A-Za-z0-9_./-]+)([*?\[]?)', body) if mine else []:
-                m = norm(m.decode())
-                if not glob and not m.startswith(runtime) and m not in cfg["markers"]:
-                    r = require(m, p)
-                    if r is not None and (r.startswith("etc/init.d/") or r in own_set) and is_script(r):
-                        todo.append((r, None))
-            funcs = set(hosts.get(p, ()))
-            sourced = []
-            for m in re.findall(rb'^[ \t]*(?:\.|source)[ \t]+"?\$(?:r|\{r\})"?/([A-Za-z0-9_./-]+)', body, re.M):
-                r = require(norm(m.decode()), p)
-                if r is not None and is_script(r):
-                    with open(os.path.join(root, r), "rb") as f:
-                        sh_parse(f.read().decode(errors="replace"), funcs)
-                    todo.append((r, None))
-                    sourced.append(r)
-            fragment(body.decode(errors="replace"), p, cwd, SH_PATH, mine, funcs)
-            for r in sourced:
-                hosts.setdefault(r, set()).update(funcs)
+                text = f.read().decode(errors="replace")
+            mentions(p, text)
+            srcs = sources(p, text)
+            funcs, calls = set().union(*(libs[r][1] for r in srcs)), set()
+            fragment(text, p, cwd, SH_PATH, ours(p), funcs, calls)
+            done = {r: set() for r in srcs}
+            more = True
+            while more:
+                more = False
+                for r, d in done.items():
+                    scope = ({None} | calls & libs[r][1]) - d
+                    if scope:
+                        more = True
+                        d |= scope
+                        fragment(libs[r][0], f"{r} (sourced by {p})", None, SH_PATH, ours(r), funcs, calls, scope,
+                                 libs[r][3])
+            for r, d in done.items():
+                libs[r][2].update(d)
 
-    drain()
-    if "sbin/mdev" in need and real("etc/mdev.conf"):
-        require("etc/mdev.conf", "sbin/mdev")
-        for line in open(real("etc/mdev.conf")):
-            m = re.search(r"\s[@$*](.*)$", line.split("#", 1)[0])
-            if m:
-                fragment(m.group(1), "etc/mdev.conf", None, SH_PATH, False)
+    mdev, left = False, True
+    while left:
         drain()
+        if not mdev and "sbin/mdev" in need and real("etc/mdev.conf"):
+            mdev = True
+            require("etc/mdev.conf", "sbin/mdev")
+            for line in open(real("etc/mdev.conf")):
+                m = re.search(r"\s[@$*](.*)$", line.split("#", 1)[0])
+                if m:
+                    fragment(m.group(1), "etc/mdev.conf", None, SH_PATH, False)
+            continue
+        left = False
+        for r, (t, own, seen, parsed) in sorted(libs.items()):
+            if own - seen:
+                left, scope = True, own - seen
+                seen |= scope
+                funcs = own.union(*(libs[x][1] for x in sources(r, t)))
+                fragment(t, f"{r} (a function no host calls)", None, SH_PATH, ours(r), funcs, None, scope, parsed)
     nelf = ndyn = 0
     for base, dirs, files in os.walk(root):
         for n in dirs + files:

@@ -5,7 +5,8 @@ import subprocess
 import sys
 
 sys.dont_write_bytecode = True
-from shparse import SH_BUILTINS, SH_KEYWORDS, applet_table, path_resolve, sh_command, sh_parse
+from shparse import SH_BUILTINS, SH_KEYWORDS, applet_table, path_resolve, sh_bare, sh_block, sh_called, sh_command, \
+    sh_parse
 
 args = sys.argv[1:]
 stock = None
@@ -24,8 +25,6 @@ TESTS = ("-x", "-f", "-e")
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.+-]*|/[A-Za-z0-9_.+/-]+")
 COND = r"k[A-Za-z0-9_]+!?=[^\s|]*"
 WHEN = re.compile(rf"all|-|{COND}(?:\|{COND})*")
-DEFAULT = re.compile(r"\$\{[0-9]+:?-([A-Za-z_][A-Za-z0-9_]*)\}")
-ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 CASE_TOK = re.compile(r"\bcase\s+\S+\s+in\b|(?<![^\s;&|()])esac(?![^\s;&|)])")
 
 
@@ -210,32 +209,6 @@ def join(a, b, op):
     return b if not a[0] else (f"{a[0]} {op} {b[0]}", a[1] + tuple(w for w in b[1] if w not in a[1]))
 
 
-def bare(words, at):
-    a = 0
-    while a < len(words) and ASSIGN.match(at[a][1]):
-        a += 1
-    return words[a:], at[a:]
-
-
-def called(words, at, funcs):
-    words, at = bare(words, at)
-    _, k = sh_command(words, funcs, True)
-    if k >= len(words):
-        return []
-    w, dyn = words[k]
-    if dyn:
-        names = [] if ASSIGN.match(at[k][1]) else DEFAULT.findall(at[k][1])
-    elif w == "trap" and w not in funcs:
-        names = [words[k + 1][0]] if k + 1 < len(words) and not words[k + 1][1] else []
-    elif w in funcs:
-        names = [w]
-        for (x, d), (_, s) in zip(words[k + 1:], at[k + 1:]):
-            names += DEFAULT.findall(s) if d else [x]
-    else:
-        names = []
-    return [n for n in names if n in funcs]
-
-
 def states(ents, known, funcs, fctx):
     rows, calls = [], {}
     frames, ch, scope = [], chain(), 0
@@ -254,24 +227,19 @@ def states(ents, known, funcs, fctx):
         op = "||" if before == "||" else "&&"
         for x in kw:
             top = frames[-1]
-            if x == "if":
-                frames.append({"kind": "if", "guard": set(), "dead": None, "taken": None})
-            elif x == "then" and top["kind"] == "if":
+            if x == "then" and top["kind"] == "if":
                 top["guard"], top["dead"] = set(last["g"] or ()), top["taken"] or last["dead"]
                 if not top["dead"] and last["true"]:
                     top["taken"] = last["true"]
             elif x in ("elif", "else") and top["kind"] == "if":
                 top["guard"], top["dead"] = set(), top["taken"]
-            elif x in ("while", "until") or x == "do" and not (top["kind"] == "loop" and not top["body"]):
-                frames.append({"kind": "loop", "guard": set(), "dead": None, "body": x == "do"})
-            elif x == "do":
-                top["body"] = True
-            elif x == "{":
-                d, gd = fctx.get(fname, (None, set()))
-                frames.append({"kind": "{", "guard": run[1] | gd, "dead": run[0] or d, "fname": fname,
-                               "cases": len(cases)})
-            elif (x, top["kind"]) in (("fi", "if"), ("}", "{"), ("done", "loop")):
-                frames.pop()
+            else:
+                new = sh_block(frames, x, fname)
+                if new is not None and x == "{":
+                    d, gd = fctx.get(fname, (None, set()))
+                    new.update(guard=run[1] | gd, dead=run[0] or d, cases=len(cases))
+                elif new is not None:
+                    new.update(guard=set(), dead=None, taken=None)
             if x in ("if", "elif", "then", "else", "{", "while", "until", "do"):
                 ch, run, op = chain(), (None, set()), "&&"
         dead, guard = run
@@ -297,7 +265,7 @@ def states(ents, known, funcs, fctx):
         else:
             ch = {"g": None, "dead": join(ch["dead"], no, "||") if ch["dead"] and no else None,
                   "true": ch["true"] or yes, "tests": ch["tests"] and test}
-        for f in called(words, at, funcs):
+        for f in sh_called(words, at, funcs):
             calls.setdefault(f, []).append((dead, frozenset(guard)))
     return rows, calls
 
@@ -352,7 +320,7 @@ def scan(p, body, line, out, late, depth=0, host=(), fam=None):
     cmds = sh_parse(body, funcs, raw, line)
     ents = [(words, *info) for words, info in zip(cmds, raw)]
     for (words, at, kw, before, sc, fname, cases), (dead, guard) in zip(ents, contexts(ents, known, funcs)):
-        words, at = bare(words, at)
+        words, at = sh_bare(words, at)
         wraps, k = sh_command(words, funcs, True)
         if k >= len(words):
             continue

@@ -9,6 +9,8 @@ SH_BUILTINS = {".", ":", "[", "alias", "bg", "break", "cd", "chdir", "command", 
                "ulimit", "umask", "unalias", "unset", "wait"}
 SH_WRAPPERS = {"nohup", "setsid", "nice", "env", "timeout"}
 SH_XARGS_ARG = {"-n", "-s", "-I", "-P", "-E", "-L", "-d", "-a"}
+SH_DEFAULT = re.compile(r"\$\{[0-9]+:?-([A-Za-z_][A-Za-z0-9_]*)\}")
+SH_ASSIGN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
 
 
 def sh_close(text, i, pair):
@@ -325,3 +327,56 @@ def sh_command(words, funcs, more=False):
         else:
             break
     return wraps, k
+
+
+def sh_bare(words, at):
+    a = 0
+    while a < len(words) and SH_ASSIGN.match(at[a][1]):
+        a += 1
+    return words[a:], at[a:]
+
+
+def sh_called(words, at, funcs):
+    words, at = sh_bare(words, at)
+    _, k = sh_command(words, funcs, True)
+    if k >= len(words):
+        return []
+    w, dyn = words[k]
+    if dyn:
+        names = [] if SH_ASSIGN.match(at[k][1]) else SH_DEFAULT.findall(at[k][1])
+    elif w == "trap" and w not in funcs:
+        names = [words[k + 1][0]] if k + 1 < len(words) and not words[k + 1][1] else []
+    elif w in funcs:
+        names = [w]
+        for (x, d), (_, s) in zip(words[k + 1:], at[k + 1:]):
+            names += SH_DEFAULT.findall(s) if d else [x]
+    else:
+        names = []
+    return [n for n in names if n in funcs]
+
+
+def sh_block(frames, x, fname):
+    n, top = len(frames), frames[-1]
+    if x == "if":
+        frames.append({"kind": "if"})
+    elif x in ("while", "until") or x == "do" and not (top["kind"] == "loop" and not top["body"]):
+        frames.append({"kind": "loop", "body": x == "do"})
+    elif x == "do":
+        top["body"] = True
+    elif x == "{":
+        frames.append({"kind": "{", "fname": fname})
+    elif (x, top["kind"]) in (("fi", "if"), ("}", "{"), ("done", "loop")):
+        frames.pop()
+    return frames[-1] if len(frames) > n else None
+
+
+def sh_owners(raw):
+    owners, frames, scope, base = [], [], 0, None
+    for _, kw, _, sc, fname, _ in raw:
+        if sc != scope:
+            scope, frames = sc, [{"kind": "file"}]
+            base = owners[sc[1]] if sc is not None and sc[1] is not None else None
+        for x in kw:
+            sh_block(frames, x, fname)
+        owners.append(next((f["fname"] for f in reversed(frames) if f.get("fname")), base))
+    return owners

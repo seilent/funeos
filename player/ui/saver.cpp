@@ -246,11 +246,12 @@ int clusters(const std::string& s, uint32_t b, uint32_t e)
 
 std::string_view stripped(std::string_view v)
 {
+    auto wide = [&](size_t i) { return v.compare(i, 3, "\xE3\x80\x80") == 0; };
     size_t a = 0, b = v.size();
-    while (a < b && (unsigned char)v[a] <= ' ')
-        a++;
-    while (b > a && (unsigned char)v[b - 1] <= ' ')
-        b--;
+    while (a < b && ((unsigned char)v[a] <= ' ' || wide(a)))
+        a += (unsigned char)v[a] <= ' ' ? 1 : 3;
+    while (b > a && ((unsigned char)v[b - 1] <= ' ' || (b - a >= 3 && wide(b - 3))))
+        b -= (unsigned char)v[b - 1] <= ' ' ? 1 : 3;
     return v.substr(a, b - a);
 }
 
@@ -15570,7 +15571,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                         o.at = y.ms;
                         out.push_back(o);
                     }
-                end[(size_t)r] = y0 + col_len(sv) + ((unsigned char)rt.text[y.b1 - 1] <= ' ' ? rs.px / 2 : 0);
+                end[(size_t)r] = y0 + col_len(sv) + (b0 + t.size() < y.b1 ? rs.px / 2 : 0);
                 run = r;
             }
             again = false;

@@ -2115,7 +2115,10 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
         shown();
         for (const std::string& v : rule.values)
             io_.log.line(tag + "model " + v);
-        rule.set = take ? mine : may[0];
+        auto fits = std::find_if(may.begin(), may.end(), [&](const std::string& n) {
+            return std::any_of(matched.begin(), matched.end(), [&](const ModelSet* x) { return x->name == n; });
+        });
+        rule.set = take ? mine : fits != may.end() ? *fits : may[0];
         rule.from = !take ? "the first set" : reads && want_ != "logs" ? "the record" : "the pick";
         if (puts && sony_board(rule.set))
             noted.push_back({"picked", sony_board(rule.set)->label});

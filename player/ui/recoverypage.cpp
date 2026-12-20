@@ -362,7 +362,7 @@ void RecoveryPage::draw_page(Canvas& c, int64_t now, bool hide_focus)
     if (!line_.empty()) {
         TextStyle ts = role::listCount.style();
         fx right = canvas_w() - tok::hubEdge;
-        size_t nl = line_.find('\n');
+        size_t nl = line_.find_first_of("\n\v");
         int room64 = to64(right) - to64(tok::hubEdge);
         std::vector<std::string> ls;
         if (nl == std::string::npos) {
@@ -373,6 +373,11 @@ void RecoveryPage::draw_page(Canvas& c, int64_t now, bool hide_focus)
                 if (two.size() > 1 && fonts_.width64(ts, wide.c_str()) <= room64)
                     ls = two;
             }
+        } else if (line_[nl] == '\v') {
+            ls = wrap_lines(fonts_, ts, line_.substr(0, nl), room64, 2);
+            std::vector<std::string> one = wrap_lines(fonts_, ts, line_.substr(nl + 1), room64, 1);
+            if (ls.size() < 2 && !one.empty())
+                ls.push_back(one[0]);
         } else {
             for (const std::string& part : {line_.substr(0, nl), line_.substr(nl + 1)}) {
                 std::vector<std::string> one = wrap_lines(fonts_, ts, part, room64, 1);

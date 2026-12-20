@@ -240,7 +240,7 @@ std::string rescue_top_line(const RescueArgs& a, bool start, bool held, const st
         why = kDataRepair;
     if (why.empty())
         why = state;
-    return why.empty() ? rescue_key_hint() + "\n" + "press any key to wake the screen" : why + "\n" + rescue_key_hint();
+    return why.empty() ? rescue_key_hint() + "\n" + "press any key to wake the screen" : why + "\v" + rescue_key_hint();
 }
 
 std::string backup_name(const std::string& file)

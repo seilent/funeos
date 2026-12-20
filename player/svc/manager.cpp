@@ -1079,13 +1079,27 @@ bool SvcManager::canvas_buffers(Run& r, int64_t now)
         int fd;
         struct stat st = {};
         void* m = MAP_FAILED;
+        std::string why;
+        auto fail = [&](const char* step) {
+            int e = errno;
+            why = std::string("buffer ") + step + " errno " + std::to_string(e);
+        };
         if (f.ashmem) {
             char name[256] = "funeos-canvas";
             fd = ::open("/dev/ashmem", O_RDWR | O_CLOEXEC);
-            if (fd >= 0 && ioctl(fd, kAshmemSetName, name) == 0 && ioctl(fd, kAshmemSetSize, c.size) == 0 &&
-                ioctl(fd, kAshmemSetProtMask, (unsigned long)(PROT_READ | PROT_WRITE)) == 0)
-                m = mmap(nullptr, c.size, PROT_READ, MAP_SHARED, fd, 0);
-            if (m != MAP_FAILED && (size_t)ioctl(fd, kAshmemGetSize) != c.size) {
+            int got = 0;
+            if (fd < 0)
+                fail("open");
+            else if (ioctl(fd, kAshmemSetName, name) != 0)
+                fail("set name");
+            else if (ioctl(fd, kAshmemSetSize, c.size) != 0)
+                fail("set size");
+            else if (ioctl(fd, kAshmemSetProtMask, (unsigned long)(PROT_READ | PROT_WRITE)) != 0)
+                fail("set prot");
+            else if ((m = mmap(nullptr, c.size, PROT_READ, MAP_SHARED, fd, 0)) == MAP_FAILED)
+                fail("map");
+            else if ((size_t)(got = ioctl(fd, kAshmemGetSize)) != c.size) {
+                why = "buffer size " + std::to_string(got) + " of " + std::to_string(c.size);
                 munmap(m, c.size);
                 m = MAP_FAILED;
             }
@@ -1097,16 +1111,30 @@ bool SvcManager::canvas_buffers(Run& r, int64_t now)
             }
         } else {
             fd = (int)syscall(SYS_memfd_create, "funeos-canvas", MFD_CLOEXEC | MFD_ALLOW_SEALING);
-            bool ok = fd >= 0 && ftruncate(fd, (off_t)c.size) == 0 && fallocate(fd, 0, 0, (off_t)c.size) == 0 &&
-                      fcntl(fd, F_ADD_SEALS, seals) == 0 && fcntl(fd, F_GET_SEALS) == seals &&
-                      ops_->fd_size(fd) == (int64_t)c.size && fstat(fd, &st) == 0;
-            m = ok ? mmap(nullptr, c.size, PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED;
+            int got = 0;
+            int64_t sz = 0;
+            if (fd < 0)
+                fail("memfd");
+            else if (ftruncate(fd, (off_t)c.size) != 0)
+                fail("truncate");
+            else if (fallocate(fd, 0, 0, (off_t)c.size) != 0)
+                fail("fallocate");
+            else if (fcntl(fd, F_ADD_SEALS, seals) != 0)
+                fail("seal");
+            else if ((got = fcntl(fd, F_GET_SEALS)) != seals)
+                why = "buffer seals " + std::to_string(got) + " of " + std::to_string(seals);
+            else if ((sz = ops_->fd_size(fd)) != (int64_t)c.size)
+                why = "buffer fd size " + std::to_string(sz) + " of " + std::to_string(c.size);
+            else if (fstat(fd, &st) != 0)
+                fail("stat");
+            else if ((m = mmap(nullptr, c.size, PROT_READ, MAP_SHARED, fd, 0)) == MAP_FAILED)
+                fail("map");
         }
         if (m == MAP_FAILED) {
             if (fd >= 0)
                 ::close(fd);
             c.drop();
-            canvas_fault(r, "buffer", now);
+            canvas_fault(r, why.c_str(), now);
             return false;
         }
         c.fd[i] = fd;
@@ -1117,8 +1145,9 @@ bool SvcManager::canvas_buffers(Run& r, int64_t now)
     for (int i = 0; i < 2; i++) {
         int pass = fcntl(c.fd[i], F_DUPFD_CLOEXEC, 0);
         if (pass < 0) {
+            std::string why = "buffer dup errno " + std::to_string(errno);
             c.drop();
-            canvas_fault(r, "buffer", now);
+            canvas_fault(r, why.c_str(), now);
             return false;
         }
         LinkWriter w;

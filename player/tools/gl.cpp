@@ -492,6 +492,7 @@ struct Win {
     std::vector<std::vector<PendSrc>> src_free;
     std::vector<Span> spans;
     std::vector<uint32_t> pack;
+    std::vector<uint32_t> drawn;
 };
 
 Win& win()
@@ -1533,10 +1534,10 @@ void show(Gpu& g, const Pend& p)
     frame_say(g, p.seq, p.recv, p.issued, p.end);
 }
 
-void finish(Gpu& g, size_t wait)
+void finish(Gpu& g, size_t wait, size_t keep)
 {
     Win& w = win();
-    while (!w.pend.empty()) {
+    while (w.pend.size() > keep) {
         Pend& p = w.pend.front();
         EGLint r = w.ClientWaitSyncKHR(g.dpy, p.sync, 0, wait ? kForever : 0);
         if (r != kSatisfied && wait) {
@@ -1553,7 +1554,7 @@ void finish(Gpu& g, size_t wait)
     }
 }
 
-void settle(Gpu& g, const Span* s, int n)
+void settle(Gpu& g, const Span* s, int n, size_t keep)
 {
     const std::vector<Pend>& pend = win().pend;
     size_t last = 0;
@@ -1564,7 +1565,7 @@ void settle(Gpu& g, const Span* s, int n)
                     q.r.y0 < s[k].y1 && s[k].y0 < q.r.y1)
                     last = i + 1;
     if (last)
-        finish(g, last);
+        finish(g, last, keep);
 }
 
 void queue(Gpu& g, uint32_t seq, const fd::GlFrameCmd& c, double recv, double issued)
@@ -1608,9 +1609,29 @@ void queue(Gpu& g, uint32_t seq, const fd::GlFrameCmd& c, double recv, double is
     win().pend.push_back(std::move(p));
 }
 
-void upload(Gpu& g, const unsigned char* t)
+bool draws(const fd::GlFrameCmd& c, uint32_t id)
+{
+    for (uint32_t d = 0; d < c.count; d++)
+        for (int k = 0; k < fd::gl_srcs(c.draws[d].op); k++)
+            if (c.draws[d].src[k] == id)
+                return true;
+    return false;
+}
+
+void drawn_ids(const fd::GlFrameCmd& c, std::vector<uint32_t>& ids)
+{
+    ids.clear();
+    for (uint32_t d = 0; d < c.count; d++)
+        for (int k = 0; k < fd::gl_srcs(c.draws[d].op); k++)
+            ids.push_back(c.draws[d].src[k]);
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+}
+
+void upload(Gpu& g, const unsigned char* t, const std::vector<uint32_t>* ids, bool drawn)
 {
     Win& w = win();
+    size_t keep = ids && !drawn;
     uint32_t n = 0;
     memcpy(&n, t, sizeof n);
     w.spans.resize(n);
@@ -1620,17 +1641,20 @@ void upload(Gpu& g, const unsigned char* t)
         uint32_t id = w.spans[i].id, j = i;
         while (j < n && w.spans[j].id == id)
             j++;
-        settle(g, w.spans.data() + i, (int)(j - i));
-        gl_rebind(g, g.bufs[id], w.spans.data() + i, (int)(j - i));
-        finish(g, 0);
+        if (!ids || std::binary_search(ids->begin(), ids->end(), id) == drawn) {
+            settle(g, w.spans.data() + i, (int)(j - i), keep);
+            gl_rebind(g, g.bufs[id], w.spans.data() + i, (int)(j - i));
+            finish(g, 0, keep);
+        }
         i = j;
     }
+    finish(g, 0, 0);
 }
 
 void await_msg(Gpu& g)
 {
     for (;;) {
-        finish(g, 0);
+        finish(g, 0, 0);
         if (win().pend.empty())
             return;
         pollfd p = {kSock, POLLIN, 0};
@@ -1657,11 +1681,7 @@ uint64_t undrawn_bytes(const unsigned char* t, const fd::GlFrameCmd* c)
     for (uint32_t i = 0; i < n; i++) {
         gp::Span s;
         memcpy(&s, t + sizeof n + i * sizeof s, sizeof s);
-        bool drawn = false;
-        for (uint32_t d = 0; c && d < c->count && !drawn; d++)
-            for (int k = 0; k < fd::gl_srcs(c->draws[d].op); k++)
-                drawn = drawn || c->draws[d].src[k] == s.id;
-        bytes += drawn ? 0 : (uint64_t)(s.y1 - s.y0) * (uint64_t)(s.x1 - s.x0) * 4;
+        bytes += c && draws(*c, s.id) ? 0 : (uint64_t)(s.y1 - s.y0) * (uint64_t)(s.x1 - s.x0) * 4;
     }
     return bytes;
 }
@@ -1721,9 +1741,10 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         for (int k = 0; k < fd::gl_srcs(c.draws[i].op); k++)
             if (c.draws[i].dirty >> k & 1)
                 dirty.insert(c.draws[i].src[k]);
-    if constexpr (kUp)
-        upload(g, (const unsigned char*)&f + gp::frame_bytes(f.cmd.count));
-    else {
+    if constexpr (kUp) {
+        drawn_ids(c, win().drawn);
+        upload(g, (const unsigned char*)&f + gp::frame_bytes(f.cmd.count), &win().drawn, true);
+    } else {
         bool sum = g.own_log && g.sum.lines < kSumLines;
         for (uint32_t id : fresh) {
             Buf& b = g.bufs[id];
@@ -1796,6 +1817,8 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
     tail_say(g, f, n, recv, issued);
     if constexpr (!kNative) {
         queue(g, f.seq, c, recv, issued);
+        if constexpr (kUp)
+            upload(g, (const unsigned char*)&f + gp::frame_bytes(f.cmd.count), &win().drawn, false);
         return;
     }
     int fence = gl_end(g, t);
@@ -1826,7 +1849,7 @@ void on_spans(Gpu& g, const unsigned char* m, size_t n)
     };
     if (!gp::spans_ok(t, n - sizeof h, info_of) || undrawn_bytes(t, nullptr) > kSpanCap)
         bad("span message", h.type, (ssize_t)n);
-    upload(g, t);
+    upload(g, t, nullptr, false);
     queue(g, h.seq, none, 0, 0);
 }
 

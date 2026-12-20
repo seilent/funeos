@@ -22,6 +22,7 @@ struct Mp3Index {
     FileKey key;
     uint64_t frames = 0;
     bool whole = false;
+    bool rebuilt = false;
     std::vector<uint64_t> at;
 };
 

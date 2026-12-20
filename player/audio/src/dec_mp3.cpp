@@ -180,6 +180,8 @@ public:
                     x->at.clear();
                     x->frames = 0;
                     x->whole = false;
+                    x->rebuilt = true;
+                    seek_->mp3_posted = 0;
                 }
             }
         }

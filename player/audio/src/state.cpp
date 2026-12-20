@@ -693,7 +693,7 @@ bool seekidx_put(const std::string& path, const std::vector<Mp3Index>& add, cons
         if (!sane(x))
             continue;
         auto it = std::find_if(recs.begin(), recs.end(), [&](const Rec& r) { return r.idx.key.path == x.key.path; });
-        if (it != recs.end() && it->idx.key == x.key && it->idx.frames >= x.frames &&
+        if (it != recs.end() && !x.rebuilt && it->idx.key == x.key && it->idx.frames >= x.frames &&
             (x.at.empty() || (!it->idx.at.empty() && it->idx.at[0] == x.at[0]))) {
             it->stamp = ++stamp;
             changed = true;

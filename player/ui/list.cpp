@@ -273,6 +273,12 @@ void ListView::log_fling(const char* name)
 
 fx ListView::row_alpha(int row, int64_t now, fx focused, fx other) const
 {
+    for (const Row& s : slots_)
+        if (s.index == row && s.gen == gen_) {
+            s.pair_hi = focused;
+            s.pair_lo = other;
+            break;
+        }
     if (rest_)
         return row == step_row_ ? fx_lerp(other, focused, step_t_) : row == rest_row_ ? focused : other;
     if (row == row_)
@@ -280,6 +286,16 @@ fx ListView::row_alpha(int row, int64_t now, fx focused, fx other) const
     if (row == prev_row_)
         return fx_lerp(other, focused, alpha_out_.at(now));
     return other;
+}
+
+fx ListView::row_flat(int row, fx a) const
+{
+    for (const Row& s : slots_)
+        if (s.index == row && s.gen == gen_) {
+            s.pair_hi = s.pair_lo = -1;
+            break;
+        }
+    return a;
 }
 
 void ListView::set_focus(int row, int col, int64_t now, bool animate)
@@ -766,6 +782,8 @@ Row& ListView::slot(int row)
     pick->trailing.clear();
     pick->album.clear();
     pick->album_px = 0;
+    pick->pair_hi = pick->pair_lo = -1;
+    pick->listed = false;
     m_->fill(row, *pick);
     pick->hide = row == hide_title;
     fills_++;

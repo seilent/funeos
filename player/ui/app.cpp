@@ -52237,12 +52237,13 @@ bool App::list_scan(PageId id, int64_t now, const ListGeom& g, bool build)
                 continue;
             }
         }
-        if (fade && (!(pair && item) || search))
+        bool drew = row.listed && row.pair_hi >= 0;
+        if (fade && (!(item && (drew || pair)) || search))
             return false;
         if (fade) {
             bool bold = hub && row.bold;
-            fx hi = bold ? tok::type_listPlaylist_alpha : tok::type_listPrimary_alpha;
-            fx lo = bold ? tok::type_listPlaylist_alphaDim : tok::type_listPrimary_alphaDim;
+            fx hi = drew ? row.pair_hi : bold ? tok::type_listPlaylist_alpha : tok::type_listPrimary_alpha;
+            fx lo = drew ? row.pair_lo : bold ? tok::type_listPlaylist_alphaDim : tok::type_listPrimary_alphaDim;
             fx at = r == look.rest ? hi : lo, liv = v->row_alpha(r, now, hi, lo);
             if (alpha256(liv) == alpha256(at) || hi == lo)
                 continue;

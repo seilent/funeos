@@ -886,6 +886,7 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
                    PressGlow* glow, int64_t now, bool focus_shown, int left)
 {
     bool ok = true;
+    r.listed = left == 0;
     int h = px(r.collection ? tok::rowCollection : r.song ? tok::rowSong : sz().rowHeight);
     int right = px(canvas_w() - tok::hubEdge);
     Rect band{left, top, kPortraitW, top + h};

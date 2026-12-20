@@ -4272,7 +4272,7 @@ private:
     bool qp_art_moved(int64_t now);
     bool qp_ready(bool active) const { return !qp_miss(active); }
     int64_t prebuild_at() const;
-    int qp_slices(int64_t now, bool active, int64_t room, int ran = 0);
+    int qp_slices(int64_t now, bool active, int64_t room, const char* by, int ran = 0);
     uint64_t qp_run_key(bool active, const QpView& v, uint64_t art) const;
     bool qp_lv_owed() const { return qp_run_.kept && qp_run_.stage != 0; }
 #ifdef FD_GL
@@ -6388,8 +6388,9 @@ private:
     int still_ = 0, undrawn_ = 0;
     uint32_t still_pans_ = 0, still_seq_ = 0;
     uint64_t still_up_ = 0;
-    int64_t tick_ns_ = 0, sprite_wake_ = -1, frame_qp_ns_ = 0;
+    int64_t tick_ns_ = 0, sprite_wake_ = -1, frame_qp_ns_ = 0, tick_tail_ns_ = 0, slices_end_ = -1;
     int tick_ran_ = 0;
+    bool slicing_ = false;
     int peek_decays_ = 0, peek_hold_ticks_ = 0;
     pos64 peek_held_off_ = -1;
     int64_t peek_land_at_ = -1;

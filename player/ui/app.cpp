@@ -1382,7 +1382,7 @@ bool App::sprite_room(int64_t cost, int bands, bool whole) const
         return false;
     if (sprite_bands_ >= 0)
         return bands < sprite_bands_;
-    int64_t used = prof::mono_ns() - tick_ns_;
+    int64_t used = prof::mono_ns() - tick_ns_ + (slicing_ ? tick_tail_ns_ : 0);
     if (!rest_animating()) {
         if (whole)
             return (cost > 0 && cost <= period_ns_ - used) || (bands == 0 && cost == 0);
@@ -2519,7 +2519,7 @@ void App::pan_wait_tick(int64_t now)
         room = backend_.tick_budget() - hold_take_ - backend_.ahead_used();
 #endif
         reserve_off_ = true;
-        w.bands += qp_slices(now, w.front, room);
+        w.bands += qp_slices(now, w.front, room, "pan wait");
         reserve_off_ = false;
 #ifdef FD_GL
         backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Prep);
@@ -3338,10 +3338,10 @@ void App::prebuild(int64_t now)
     auto qp = [&](int ran) {
 #ifdef FD_GL
         uint64_t sent = backend_.stats().upload;
-        int n = qp_slices(now, !qp_front_, gpu_ahead_room(), ran);
+        int n = qp_slices(now, !qp_front_, gpu_ahead_room(), "prebuild", ran);
         backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Ahead);
 #else
-        int n = qp_slices(now, !qp_front_, INT64_MAX, ran);
+        int n = qp_slices(now, !qp_front_, INT64_MAX, "prebuild", ran);
 #endif
         tick_ran_ += n;
         return n > 0;
@@ -3438,7 +3438,7 @@ void App::qp_land_form(int64_t now)
 }
 #endif
 
-int App::qp_slices(int64_t now, bool active, int64_t room, int ran)
+int App::qp_slices(int64_t now, bool active, int64_t room, const char* by, int ran)
 {
 #ifdef FD_GL
     uint64_t sent = backend_.stats().upload;
@@ -3545,8 +3545,8 @@ int App::qp_slices(int64_t now, bool active, int64_t room, int ran)
         }
         fonts_.begin_frame(kGlyphCap);
         if (n > 0 && log_frames_on())
-            log_info("funeos: qp prebuild slice %d bands %.2f ms, %s\n", n, (prof::mono_ns() - t0) / 1e6,
-                     r.stage ? "owed" : "done");
+            log_info("funeos: qp prebuild slice %d bands %.2f ms, %s, by %s\n", n, (prof::mono_ns() - t0) / 1e6,
+                     r.stage ? "owed" : "done", by);
         return n;
     }
     return 0;
@@ -28815,6 +28815,7 @@ void App::tick_at(int64_t now)
     }
     tick_ns_ = prof::mono_ns();
     tick_ran_ = 0;
+    slices_end_ = -1;
     if (undrawn_ && !animating())
         undrawn_ = 0;
     if (!style_on()) {
@@ -29076,6 +29077,7 @@ void App::tick_at(int64_t now)
         leave_tick(now);
         leave_cols_tick(layer0_gen_ == g0);
         bool quiet = now - last_input_ >= kPrebuildMs && !(input_waiting_ && input_waiting_());
+        slicing_ = true;
         if (enter_wait_.on)
             enter_wait_tick(now);
         else if (pan_wait_.on)
@@ -29104,6 +29106,8 @@ void App::tick_at(int64_t now)
             icon_step();
         else if (np_touch_due() && quiet)
             np_touch();
+        slicing_ = false;
+        slices_end_ = prof::mono_ns();
         peek_swap(now, false);
     }
     fonts_.set_copy_hold(copy_hold());
@@ -47581,6 +47585,9 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
     int64_t f0 = prof::mono_ns();
     frame_begin_ns_ = f0;
     frame_qp_ns_ = 0;
+    if (slices_end_ >= 0)
+        tick_tail_ns_ = f0 - slices_end_;
+    slices_end_ = -1;
     if (!step_on_) {
         int64_t t = step_last_ < 0 ? now : step_time(now);
         step_skew_ = t - now;
@@ -47938,7 +47945,7 @@ void App::frame_at(int64_t now, Presenter& p)
         int cap = fonts_.budget(), press = fonts_.press_budget();
         uint64_t sent = backend_.stats().upload;
         int64_t q0 = prof::mono_ns();
-        qp_slices(now, false, backend_.tick_budget() - hold_take_ - backend_.ahead_used(), tick_ran_);
+        qp_slices(now, false, backend_.tick_budget() - hold_take_ - backend_.ahead_used(), "rest", tick_ran_);
         frame_qp_ns_ += prof::mono_ns() - q0;
         backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Prep);
         fonts_.set_budget(cap, press);

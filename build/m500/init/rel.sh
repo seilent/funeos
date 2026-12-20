@@ -192,23 +192,32 @@ if [ -e $UDN ]; then
     *)
       if [ "$M" != $MARK ]; then
         log "userdata not funedata and not marked for a format: ${BL:-blkid found nothing}"
-      elif ! unmark; then
-        log "userdata format mark not cleared, not formatted"
-      elif $B mke2fs -q -b 4096 -L funedata -i 65536 -m 0 $UDN; then
+      elif MKE2FS_CONFIG=/usr/share/funeos/mke2fs.conf /usr/bin/mke2fs -q -F -t ext4 -b 4096 -L funedata -i 65536 \
+        -m 0 -E lazy_itable_init=0,lazy_journal_init=0 $UDN; then
         log "userdata format"
         FRESH=1
+        unmark || log "userdata format mark not cleared after the format"
+        BL=$($B blkid $UDN)
       else
         log "userdata format fail"
       fi
       ;;
   esac
-  if $B mount -t ext4 $UDN $UD; then
-    UM=1
-    log "userdata mounted"
-  else
-    log "userdata mount fail"
-    $REC repair boot && UM=1
-  fi
+  case "$BL" in
+    *'TYPE="ext2"'*)
+      log "userdata ext2, checked before its mount"
+      $REC repair boot && UM=1
+      ;;
+    *)
+      if $B mount -t ext4 $UDN $UD; then
+        UM=1
+        log "userdata mounted"
+      else
+        log "userdata mount fail"
+        $REC repair boot && UM=1
+      fi
+      ;;
+  esac
 fi
 if [ $UM = 1 ] && [ -e $UD/funeos/recovery.want ]; then
   read REQ < $UD/funeos/recovery.want

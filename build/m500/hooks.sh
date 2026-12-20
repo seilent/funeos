@@ -83,6 +83,8 @@ usr/bin/funeos-flock $po/$arch/funeos-flock
 usr/bin/funeos-fbmsg $po/$arch/funeos-fbmsg
 usr/bin/funeos-fatck $po/$arch/funeos-fatck
 usr/bin/e2fsck $e2fs/e2fsck
+usr/bin/mke2fs $e2fs/mke2fs
+usr/share/funeos/mke2fs.conf $repo/build/m500/rootfs/etc/mke2fs.conf
 usr/libexec/funeos-datafw $repo/build/rootfs/usr/libexec/funeos-datafw
 usr/libexec/funeos-bounded.sh $repo/build/rootfs/usr/libexec/funeos-bounded.sh
 usr/libexec/funeos-logmask.sed $repo/build/rootfs/usr/libexec/funeos-logmask.sed

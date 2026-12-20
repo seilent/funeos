@@ -1,6 +1,6 @@
 set -eu
 : "${KDIR:?KDIR is the dir holding stk/ramdisk}"
-: "${BUSYBOX:?BUSYBOX is the static busybox with mke2fs, blkid, tar, gzip, reboot}"
+: "${BUSYBOX:?BUSYBOX is the static busybox with blkid, tar, gzip, reboot}"
 : "${ADBD:?ADBD is the project adbd for aarch64}"
 : "${RB:?RB is the reboot helper}"
 : "${FLASH:?FLASH is the funeos-m500-flash binary}"

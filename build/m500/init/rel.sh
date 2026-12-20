@@ -240,11 +240,19 @@ if [ $UM = 1 ]; then
   [ $FRESH = 1 ] && : > $UD/funeos/install-window && $B sync
   if [ "$REQ" != key ] && [ -e $UD/funeos/update/apply ]; then
     $B rm -f $UD/funeos/update/result
+    T0=
+    [ -e $UD/funeos/update/tries ] && read T0 < $UD/funeos/update/tries
     $FLASH apply $UD
-    read RES < $UD/funeos/update/result
-    log "apply $RES"
+    RES=
+    [ -e $UD/funeos/update/result ] && read RES < $UD/funeos/update/result
+    log "apply ${RES:-ended with no result}"
     case "$RES" in
       ok* | "fail part"*) down ;;
+      '')
+        T1=
+        [ -e $UD/funeos/update/tries ] && read T1 < $UD/funeos/update/tries
+        [ -e $UD/funeos/update/apply ] && [ -n "$T1" ] && [ "$T1" != "$T0" ] && down
+        ;;
     esac
   fi
 fi

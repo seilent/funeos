@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cerrno>
 #include <climits>
+#include <cstring>
 #include <fcntl.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -230,8 +231,18 @@ LinkSession::~LinkSession()
 {
     if (fd_ >= 0 && closer_)
         closer_(fd_);
-    if (fd_ >= 0)
+    if (fd_ >= 0) {
+        shut();
         ::close(fd_);
+    }
+}
+
+void LinkSession::shut()
+{
+    if (::shutdown(fd_, SHUT_RDWR) == 0)
+        log_info("funeos: link channel shut\n");
+    else
+        log_info("funeos: link channel shut failed: %s\n", strerror(errno));
 }
 
 void LinkSession::close(const std::string& why)
@@ -242,6 +253,7 @@ void LinkSession::close(const std::string& why)
         log_info("funeos: link pull landed %llu\n", (unsigned long long)landed_);
     if (closer_)
         closer_(fd_);
+    shut();
     ::close(fd_);
     fd_ = -1;
     why_ = why;

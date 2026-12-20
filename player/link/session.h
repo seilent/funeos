@@ -197,6 +197,7 @@ private:
     void stage(int64_t now);
     void unstage();
     void write(int64_t now);
+    void shut();
     void timers(int64_t now);
     void gate_time(int64_t now);
     void frame(LinkFrame& f, int64_t now);

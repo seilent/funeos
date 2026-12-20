@@ -250,7 +250,7 @@ helpers() {
         mapfile -t tl < "$ht/tools"
         ((${#tl[@]})) || die "no tools line in $a/build/$board/image.conf"
         for p in "${tl[@]}"; do
-            [[ " ${skip[*]} " == *" usr/bin/$p "* ]] || img+=("usr/bin/$p")
+            [[ " ${skip[*]} " == *" usr/bin/$p "* || $p == funeos-fatck ]] || img+=("usr/bin/$p")
         done
         mapfile -t all < <(cd "$ht/$gen" && find . ! -type d -printf '%y %P\n' | LC_ALL=C sort)
         for p in "${all[@]}"; do

@@ -25,11 +25,6 @@ fsck_limit() {
     kill -9 "$2"
 }
 
-zeros() {
-    [ "$(dd if="$1" bs=65536 count=16 2> /dev/null | wc -c)" = 1048576 ] &&
-        [ -z "$(dd if="$1" bs=65536 count=16 2> /dev/null | tr -d '\0' | head -c 1)" ]
-}
-
 uuid() {
     dd if="$1" bs=1 skip=1128 count=16 2> /dev/null | od -An -tx1 | tr -d ' \n'
 }
@@ -89,7 +84,7 @@ data() {
     [ $# = 1 ] || miss "$# userdata partitions"
     p=$1
     read -r w 2> /dev/null < "$r/etc/funeos/datauuid"
-    if zeros "$r/dev/$p"; then
+    if blank "$r/dev/$p"; then
         format "$p" "first 1 MiB zero" "$w"
     else
         ext4 "$r/dev/$p" || miss "/dev/$p is not ext4"

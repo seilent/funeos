@@ -79,10 +79,6 @@ answer() {
     done
 }
 
-zeros() {
-    [ -z "$(dd if="$1" bs=65536 count=16 2> /dev/null | tr -d '\0' | head -c 1)" ]
-}
-
 guid() {
     set -- $(dd if="$r/dev/mmcblk2" bs=512 skip="$1" count=1 2> /dev/null | dd bs=16 skip=1 count=1 2> /dev/null | od -An -tx1)
     [ $# = 16 ] && echo "$4$3$2$1-$6$5-$8$7-$9${10}-${11}${12}${13}${14}${15}${16}"
@@ -164,7 +160,7 @@ pick() {
         mode=error
         p=
         say "$# funeos partitions"
-    elif zeros "$r/dev/$p"; then
+    elif blank "$r/dev/$p"; then
         mode=format
     elif ! ext4 "$r/dev/$p"; then
         mode=choice

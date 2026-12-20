@@ -753,7 +753,8 @@ fi
 bt_shot() {
     [[ $1 == bt* || $1 == navbar:*:pairing* || $1 == navbar:*:pairpress* || $1 == navbar:*:bt || $1 == navbar:*:bt:* ||
         $1 == ringpress:*:npbt* || $1 == ringpress:*:pairbt* || $1 == rowpress:*:bt* || $1 == pulldown:*:bt ||
-        $1 == pulldown:*:press:bt || $1 == pulldown:*:cancel:bt || $1 == *:navbt || $1 == *:navbt:* ||
+        $1 == pulldown:*:bt:* || $1 == pulldown:*:press:bt || $1 == pulldown:*:cancel:bt || $1 == *:navbt ||
+        $1 == *:navbt:* ||
         $1 == settings:*:autobt || $1 == saver:*:phone* || $1 == lyind:*:bt ||
         $1 == abl:*:bt || $1 == apk:*:bt || $1 == *:btoff || $1 == *:btoff:* || $1 == home:*:wrapbt* ]]
 }

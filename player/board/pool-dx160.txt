@@ -34,6 +34,6 @@ class 32 540x960 alloc 544x960 bufs 2 buffer 2088960
 class 33 1082x1922 alloc 1088x1922 bufs 1 buffer 8368128
 class 34 1082x2749 alloc 1088x2749 bufs 2 buffer 11964416
 class 35 786x786 alloc 800x199 bufs 4 buffer 638976
-class 36 1622x1058 alloc 1632x1058 bufs 1 buffer 6909952
+class 36 1622x1322 alloc 1632x1322 bufs 1 buffer 8630272
 targets 3 1080x1920 buffer 8355840
-pool 371892 KiB bound 391168 KiB
+pool 373572 KiB bound 391168 KiB

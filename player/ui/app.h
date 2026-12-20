@@ -1144,7 +1144,7 @@ public:
                               kMoveArriveParts = kMoveLeaveParts + Chrome::kMaxLabels + 2,
                               kMoveHomeParts = op_ids(OpFamily::MoveHome).first;
     static constexpr int kNpLeaveBands = 9;
-    static constexpr int kSubLines = 8;
+    static constexpr int kSubLines = 10;
     static_assert(kMoveNpLeave + kNpLeaveBands <= op_ids(OpFamily::Np).end(), "the T7 leave bands fit the np op block");
     static_assert(kSubLines <= op_ids(OpFamily::MoveLeaveBands).count, "the T7 subtitle lines fit their op block");
     static constexpr uint16_t kOverPage = op_ids(OpFamily::Overlay).first, kOverBand = kOverPage + 1,

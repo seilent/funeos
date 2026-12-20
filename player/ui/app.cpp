@@ -41540,9 +41540,15 @@ void App::turn_sub_bands(int64_t at)
 void App::home_sub_lines(const std::vector<Rec>& recs, std::vector<size_t>& out)
 {
     out.clear();
-    for (size_t i = 0; i < recs.size() && i < items_.size() && out.size() < (size_t)kSubLines; i++)
-        if (items_[i].sub_w64 > 0 && !home_sub_row(recs[i], items_[i]).empty())
-            out.push_back(i);
+    size_t rows = 0;
+    for (size_t i = 0; i < recs.size() && i < items_.size(); i++) {
+        if (items_[i].sub_w64 <= 0 || home_sub_row(recs[i], items_[i]).empty())
+            continue;
+        rows += items_[i].sub_b.lines.size();
+        if (rows > (size_t)kSubLines)
+            break;
+        out.push_back(i);
+    }
 }
 
 bool App::home_sub_strip(int64_t at)
@@ -41552,14 +41558,18 @@ bool App::home_sub_strip(int64_t at)
     home_recs(at, recs);
     std::vector<size_t> lines;
     home_sub_lines(recs, lines);
+    std::vector<std::pair<size_t, size_t>> rows;
+    for (size_t i : lines)
+        for (size_t k = 0; k < items_[i].sub_b.lines.size(); k++)
+            rows.push_back({i, k});
     TextStyle ss = role::homeSubtitle.style();
     int x64 = to64(tok::homeTextX) + to64(tok::homeSubtitleX), asc = fonts_.ascent(ss.px);
     int row = asc + fonts_.descent(ss.px);
     int w = kPortraitW;
-    for (size_t i : lines)
-        w = std::max(w, (x64 + items_[i].sub_w64 + 63) / 64 + 2);
+    for (auto [i, k] : rows)
+        w = std::max(w, (x64 + items_[i].sub_b.width64[k] + 63) / 64 + 2);
     w = std::min(w, kPortraitW * 3 / 2);
-    int h = row * (int)lines.size();
+    int h = row * (int)rows.size();
     sub_homes_.clear();
     if (h <= 0) {
         sub_srcs_.clear();
@@ -41570,14 +41580,19 @@ bool App::home_sub_strip(int64_t at)
     auto mix = [&](uint64_t v) { key = (key ^ v) * 1099511628211ull; };
     for (int v : {(int)ss.weight, ss.px, ss.track64, (int)ss.tcase, w, row, x64})
         mix((uint64_t)(int64_t)v);
-    for (size_t i : lines) {
-        int drop = item_sub_drop(items_[i]), base = recs[i].base + drop;
+    std::vector<std::string> text(rows.size());
+    for (size_t r = 0; r < rows.size(); r++) {
+        auto [i, k] = rows[r];
+        const Item& it = items_[i];
+        int drop = item_sub_drop(it), base = recs[i].base + drop + (int)k * it.sub_gap;
         sub_homes_.push_back(Rect{0, base - asc, w, base - asc + row});
+        text[r].assign(it.sub + it.sub_b.lines[k].first, it.sub + it.sub_b.lines[k].second);
         mix(i);
+        mix(k);
         mix((uint64_t)(int64_t)drop);
         mix((uint64_t)(int64_t)recs[i].v);
-        for (const char* ch = items_[i].sub; *ch; ch++)
-            mix((unsigned char)*ch);
+        for (unsigned char ch : text[r])
+            mix(ch);
         mix(0x100);
     }
     if (key == subs_key_ && subs_.buf.w == w && subs_.buf.h == h)
@@ -41591,20 +41606,25 @@ bool App::home_sub_strip(int64_t at)
     int budget = fonts_.budget(), press = fonts_.press_budget();
     fonts_.begin_frame(-1);
     bool drawn = true;
-    for (size_t k = 0; k < lines.size(); k++) {
-        size_t i = lines[k];
-        Rect s{0, row * (int)k, w, row * (int)(k + 1)};
+    for (size_t r = 0; r < rows.size(); r++) {
+        auto [i, k] = rows[r];
+        const TextBlock& b = items_[i].sub_b;
+        Rect s{0, row * (int)r, w, row * (int)(r + 1)};
         c.set_bound(s);
         c.set_clip(s);
-        drawn = fonts_.draw(c, ss, items_[i].sub, x64, s.y0 + asc, kWhite, recs[i].v) && drawn;
+        int y = s.y0 + asc, a = recs[i].v;
+        drawn = (k < b.runs.size() ? fonts_.draw(c, b.runs[k], x64, y, kWhite, a)
+                                   : fonts_.draw(c, ss, text[r].c_str(), x64, y, kWhite, a)) &&
+                drawn;
     }
     fonts_.set_budget(budget, press);
     subs_owed_ = !drawn || fonts_.owed_epoch() != epoch || fonts_.deferrals() != deferred;
     sub_srcs_.clear();
-    for (size_t k = 0; k < lines.size(); k++) {
-        int y0 = row * (int)k;
-        Rect ink;
-        if (!fonts_.line_box(ss, items_[lines[k]].sub, x64, y0 + asc, ink)) {
+    for (size_t r = 0; r < rows.size(); r++) {
+        int y0 = row * (int)r;
+        Rect ink{0, y0, w, y0 + row};
+        if (rows[r].second >= items_[rows[r].first].sub_b.runs.size() &&
+            !fonts_.line_box(ss, text[r].c_str(), x64, y0 + asc, ink)) {
             subs_owed_ = true;
             ink = Rect{0, y0, w, y0 + row};
         }

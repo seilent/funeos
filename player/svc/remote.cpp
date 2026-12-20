@@ -202,10 +202,20 @@ int64_t RemoteSource::size() const
     return ring_->size >= 0 ? ring_->size : ring_->ended ? ring_->hi : -1;
 }
 
+static_assert(kRemoteCurrentChunks >= kRemoteNextChunks && kRemoteCurrentChunks >= kRemoteFadeChunks,
+              "a current ring reaches furthest");
+
 fa::Ready RemoteSource::ready_at(int64_t off, int64_t n)
 {
     std::lock_guard<std::mutex> g(ring_->mu);
-    return ring_->ready_locked(off, n);
+    const RemoteRing& r = *ring_;
+    fa::Ready s = r.ready_locked(off, n);
+    int64_t reach = r.lo + (int64_t)kRemoteCurrentChunks * kRemoteChunk;
+    if (s != fa::Ready::Wait || r.timed || off < reach)
+        return s;
+    fprintf(stderr, "funeos: svc: %s stream %u: a read at %lld is past the ring's reach %lld to %lld: failed\n",
+            hub_->id().c_str(), r.id, (long long)off, (long long)r.lo, (long long)reach);
+    return fa::Ready::Failed;
 }
 
 int64_t RemoteSource::copy_at(void* dst, int64_t n, int64_t off)

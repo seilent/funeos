@@ -28883,6 +28883,7 @@ void App::tick_at(int64_t now)
 #ifdef FD_GL
     if (!style_on()) {
         np_.set_covers_ahead(np_gpu_ahead());
+        np_.set_rest_whole(backend_.master_whole(np_rest_src_, kTailNpBdRest, np_.rest_bd_ver()));
         np_.set_keep(np_ops_gate() && phase_ == Phase::Np);
         if (keep_view_at_ >= 0 &&
             (!np_ops_gate() || phase_ != Phase::Np || !np_view_owed() || now - keep_view_at_ >= kNpVarWaitMs)) {

@@ -3521,12 +3521,13 @@ bool NowPlaying::np_retained(const Op& o, RetainedOps& out) const
     std::shared_ptr<const Image> rest = rest_bd();
     if (!rest || !bd_ || rest != bd_->plain || rest.get() != rest_bd_px_)
         return false;
+    int r = rest_ok() ? -1 : ring_of(rest);
     Op* c = out.add(OpKind::Quad);
     Op* f = c ? out.add(OpKind::Fill) : nullptr;
     if (!f)
         return false;
-    c->layer = kTailNpBdRest;
-    c->version = rest_bd_ver_;
+    c->layer = r >= 0 ? (uint16_t)(kNpBd0 + r) : kTailNpBdRest;
+    c->version = r >= 0 ? bd_ring_ver_[r] : rest_bd_ver_;
     c->src = kScreen;
     c->clip = o.clip;
     c->blend = Blend::Copy;
@@ -3877,6 +3878,17 @@ int NowPlaying::art_slots(uint16_t* layer, uint32_t* ver, int cap) const
     return n;
 }
 
+void NowPlaying::set_rest_whole(bool whole)
+{
+    rest_gated_ = true;
+    uint32_t ver = whole ? rest_bd_ver_ : rest_whole_ver_ == rest_bd_ver_ ? 0 : rest_whole_ver_;
+    if (ver == rest_whole_ver_)
+        return;
+    rest_whole_ver_ = ver;
+    if (whole)
+        mark(kSiteRestWhole);
+}
+
 bool NowPlaying::stage_layer(int i, uint16_t& layer, uint32_t& ver) const
 {
     int r = ring_of(stage_[i]);
@@ -3920,10 +3932,12 @@ void NowPlaying::step(int64_t now)
         rest_bd_ver_++;
     }
     mix_seen_ = mix_gen_;
-    if (x888_shade(b) && (b.dim != shade_k_ || bd_ver_[0] != shade_bd_ || rest_bd_ver_ != shade_rest_)) {
+    if (x888_shade(b) &&
+        (b.dim != shade_k_ || bd_ver_[0] != shade_bd_ || rest_bd_ver_ != shade_rest_ || rest_ok() != shade_ok_)) {
         shade_k_ = b.dim;
         shade_bd_ = bd_ver_[0];
         shade_rest_ = rest_bd_ver_;
+        shade_ok_ = rest_ok();
         shade_ver_++;
     }
     if (!by_ops() && !(kQuadDim && full && !looked_))
@@ -4349,7 +4363,7 @@ void NowPlaying::ops(Frame& f, OpsMode m, uint16_t first, int alpha, bool glow) 
         int c = frame(p.copy.px, ver);
         bool lone = !(p.src[0].px && p.a[0] > 0) && !(p.src[1].px && p.a[1] > 0);
         std::shared_ptr<const Image> rest = rest_bd();
-        if (c >= 0 && lone && rest && p.copy.px == rest->mem.data() && rest.get() == rest_bd_px_) {
+        if (c >= 0 && lone && rest && rest_ok() && p.copy.px == rest->mem.data() && rest.get() == rest_bd_px_) {
             c = kTailNpBdRest;
             ver = rest_bd_ver_;
         }

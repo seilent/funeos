@@ -231,6 +231,7 @@ public:
         kSitePadRing,
         kSiteLandKept,
         kSiteDropView,
+        kSiteRestWhole,
         kSites
     };
     static constexpr const char* kSiteName[] = {"invalidate", "full_redraw", "next_changed", "sync", "track_changed",
@@ -252,7 +253,8 @@ public:
                                                 "favorite_changed", "step_backdrop", "step_end_idle",
                                                 "step_end_backdrop", "step_end_press", "step_end_glow",
                                                 "step_end_slide", "content_glow", "shot_album",
-                                                "pad_plain", "pad_title", "pad_ring", "land_kept", "drop_view"};
+                                                "pad_plain", "pad_title", "pad_ring", "land_kept", "drop_view",
+                                                "rest_whole"};
     static_assert(std::size(kSiteName) == kSites);
     void invalidate(const char* site, bool full = false)
     {
@@ -273,6 +275,7 @@ public:
     void step(int64_t now);
     void cover_ahead(int64_t now);
     void set_covers_ahead(bool on) { covers_ahead_ = on; }
+    void set_rest_whole(bool whole);
     bool cover_owed() const;
     void cover_ready(const std::string& id, const std::string& ref);
     int art_slots(uint16_t* layer, uint32_t* ver, int cap) const;
@@ -1501,7 +1504,9 @@ private:
     bool drop_held_ = false;
     const Drop& drop_rec(const Shown& t) const;
     const Image* rest_bd_px_ = nullptr;
-    uint32_t rest_bd_ver_ = 0;
+    uint32_t rest_bd_ver_ = 0, rest_whole_ver_ = 0;
+    bool rest_gated_ = false, shade_ok_ = true;
+    bool rest_ok() const { return !rest_gated_ || rest_whole_ver_ == rest_bd_ver_; }
     struct MixRec {
         uint16_t layer[3] = {};
         uint32_t ver[3] = {};

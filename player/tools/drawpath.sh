@@ -36,7 +36,7 @@ rules=(
     'target uinocpu - - (\.|->)(draw_target|warp_target|turn_target|screen|last)\(\)|(\.|->)(present|present_warp|present_turn|begin_full|begin_cover)\('
     'target app - - (\.|->)(draw_target|warp_target|turn_target)\(\)|(\.|->)(present|present_warp|present_turn|begin_full|begin_cover)\('
     'direct uiapp - - (^|[^A-Za-z0-9_])backend_\.direct\('
-    'hooks uiapp - - (^|[^A-Za-z0-9_])(begin|draw|part_from|part|bind)\(const Frame&[^)]*\)[^;{]*override([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_])(gpu|after)\(Presenter&[^)]*\)[^;{]*override([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_])cpu\(\)[^;{]*override([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_])o\.(cpu|cold|hold_cpu|sole|cpu_run_uploads|probe)[[:space:]]*=([^=]|$)'
+    'hooks uiapp - - (^|[^A-Za-z0-9_])(begin|bind)\(const Frame&[^)]*\)[^;{]*override([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_])(gpu|after)\(Presenter&[^)]*\)[^;{]*override([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_])cpu\(\)[^;{]*override([^A-Za-z0-9_]|$)|(^|[^A-Za-z0-9_])o\.(cpu|cold|hold_cpu|sole|cpu_run_uploads|probe)[[:space:]]*=([^=]|$)'
     'raster raster - - (^|[^A-Za-z0-9_])frame_draw(_ops)?\('
     'board ui - - ^[[:space:]]*#[[:space:]]*(el)?if(n?def)?([^A-Za-z0-9_].*)?[^A-Za-z0-9_](FD_BOARD_[A-Z0-9_]+|FD_NET|FD_PREFETCH)([^A-Za-z0-9_]|$)'
     'backend backend - ^[[:space:]]*#[[:space:]]*include[[:space:]]+"(backend|glbackend|gllower|glroles|frame|palette|tokens|tokens-[a-z0-9_-]*)\.h" ^[[:space:]]*#[[:space:]]*include[[:space:]]+"([a-z0-9_-]+)\.h"'

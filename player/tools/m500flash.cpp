@@ -50,6 +50,7 @@ constexpr size_t kProcMax = 1u << 20;
 constexpr size_t kHeld = 96u << 20;
 constexpr uint32_t kTryMax = 3;
 constexpr size_t kBoot = 0, kInitboot = 1, kRootfs = 2;
+constexpr const char* kSlotTool = "/usr/libexec/funeos-m500slot";
 constexpr const fd::UptBoard& kPack = fd::kM500Board;
 constexpr const char* kSteps[] = {"unpack", "boot", "initboot", "swap"};
 constexpr const char* kFaults[] = {"ok",      "magic", "version", "crc",    "count", "release",
@@ -662,6 +663,32 @@ int unpack(int in, const std::string& file, const fd::UptEntry& e, const std::st
     return kOk;
 }
 
+int clear_slot(const std::string& s)
+{
+    const char* argv[] = {kSlotTool, "clear", s.c_str(), nullptr};
+    fflush(stdout);
+    fflush(stderr);
+    pid_t pid = fork();
+    if (pid == 0) {
+        if (dup2(2, 1) == 1)
+            execv(kSlotTool, (char* const*)argv);
+        _exit(127);
+    }
+    if (pid < 0)
+        return fail(kSlot, err("fork"));
+    int status = 0;
+    pid_t w = waitpid(pid, &status, 0);
+    while (w < 0 && errno == EINTR)
+        w = waitpid(pid, &status, 0);
+    if (w != pid)
+        return fail(kSlot, err("waitpid"));
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0)
+        return fail(kSlot, std::string(kSlotTool) + " clear " + s +
+                               (WIFEXITED(status) ? " exit " + std::to_string(WEXITSTATUS(status))
+                                                  : " signal " + std::to_string(WTERMSIG(status))));
+    return kOk;
+}
+
 int write_entry(int in, const std::string& file, const fd::UptEntry& e, const std::string& path, int miss)
 {
     uint8_t sha[kShaLen];
@@ -788,6 +815,8 @@ int install_fd(int in, const std::string& file, const Record* rec)
         if (!fd::write_atomic(mark, sum.data(), sum.size(), mark + ".tmp", 0644))
             return fail(kUnpack, err("write " + mark));
     }
+    if ((rc = clear_slot(slot.substr(1))) != kOk)
+        return rc;
     step(1);
     if ((rc = flash(in, file, bootimg, bt, kPartBad)) == kPartBad)
         rc = write_entry(in, file, bootimg, bt, kPartBad);

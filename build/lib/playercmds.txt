@@ -28,3 +28,4 @@ rm all player/app/main.cpp
 /usr/libexec/funeos-svc - player/svc/builtin.h
 /usr/bin/funeos-con - player/con/trust.h
 /usr/libexec/funeos-m500-rec - player/ui/rescuerows.h
+/usr/libexec/funeos-m500slot - player/tools/m500flash.cpp

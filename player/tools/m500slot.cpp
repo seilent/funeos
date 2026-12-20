@@ -28,6 +28,8 @@ constexpr uint64_t kReserved = kMaxCount * kEntry / kSector;
 constexpr size_t kAttrByte = 48 + 6;
 constexpr uint8_t kSuccessful = 0x40;
 constexpr uint8_t kUnbootable = 0x80;
+constexpr uint8_t kRetry = 0x38;
+constexpr uint8_t kRetryMax = 7;
 constexpr char kDisk[] = "/dev/mmcblk0";
 constexpr char kSysDisk[] = "/sys/class/block/mmcblk0";
 constexpr char kEmmcHost[] = "/4744000.sdhci/";
@@ -335,7 +337,7 @@ int show()
     return 0;
 }
 
-int mark(const std::string& slot)
+int mark(const std::string& slot, bool on)
 {
     Disk d;
     std::string why, state;
@@ -367,12 +369,12 @@ int mark(const std::string& slot)
             return fail("readback differs from what was written");
         printf("repaired %s\n", state.c_str());
     }
-    if (found & kSuccessful) {
-        printf("already successful\n");
+    uint8_t want = on ? found | kSuccessful : (uint8_t)((found & ~(kSuccessful | kRetry)) | kRetryMax << 3);
+    if (want == found) {
+        printf(on ? "already successful\n" : "already not successful, retry 7\n");
         close(d.fd);
         return 0;
     }
-    uint8_t want = found | kSuccessful;
     p.ent[at] = want;
     b.ent[at] = want;
     seal(p);
@@ -388,7 +390,7 @@ int mark(const std::string& slot)
         return fail("readback: " + why);
     if (p2.ent != p.ent || p2.hdr != p.hdr || b2.hdr != b.hdr || p2.ent[at] != want)
         return fail("readback differs from what was written");
-    printf("marked %s %s\n", name.c_str(), decode(want).c_str());
+    printf("%s %s %s\n", on ? "marked" : "cleared", name.c_str(), decode(want).c_str());
     close(d.fd);
     return 0;
 }
@@ -397,8 +399,11 @@ int usage()
 {
     fprintf(stderr, "usage: funeos-m500slot show\n"
                     "       funeos-m500slot mark a|b\n"
+                    "       funeos-m500slot clear a|b\n"
                     "show: boot_a and boot_b attribute bytes, after 'mark repairs ...' when a GPT copy needs a repair\n"
-                    "mark: the successful bit set in both GPT copies, after 'repaired ...' when one needed a repair\n");
+                    "mark: the successful bit set in both GPT copies, after 'repaired ...' when one needed a repair\n"
+                    "clear: the successful bit cleared and the retry count set to 7 the same way, so the next boots\n"
+                    "       spend retries until a mark\n");
     return 2;
 }
 
@@ -409,7 +414,10 @@ int main(int argc, char** argv)
     setvbuf(stdout, nullptr, _IOLBF, 0);
     if (argc == 2 && !strcmp(argv[1], "show"))
         return show();
-    if (argc == 3 && !strcmp(argv[1], "mark") && (!strcmp(argv[2], "a") || !strcmp(argv[2], "b")))
-        return mark(argv[2]);
+    bool ab = argc == 3 && (!strcmp(argv[2], "a") || !strcmp(argv[2], "b"));
+    if (ab && !strcmp(argv[1], "mark"))
+        return mark(argv[2], true);
+    if (ab && !strcmp(argv[1], "clear"))
+        return mark(argv[2], false);
     return usage();
 }

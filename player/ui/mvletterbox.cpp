@@ -47,7 +47,7 @@ constexpr MvLayout letter_chorus()
     k.size = fx_int(72);
     k.min_size = fx_int(30);
     k.rows_h = mv_fr(0.42);
-    k.kana = mv_fr(0.62);
+    k.kana = mv_fr(0.70);
     k.kana_drop = mv_fr(0.25);
     k.pitch = mv_fr(0.86);
     k.line_pitch = mv_fr(1.25);

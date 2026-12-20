@@ -51650,7 +51650,9 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
         return true;
     }
     FrameHooks hooks;
+    list_still_ = list;
     fd::Shown s = show(f, rest_src_, p, now, hooks);
+    list_still_ = false;
     rest_due_ = s != fd::Shown::Cpu && backend_.due();
     if (full && (s == fd::Shown::Cpu || s == fd::Shown::Gpu))
         page_full_ = false;
@@ -52739,7 +52741,7 @@ Painted App::list_render(Canvas& c, int oy, const RestLook& look, int step, fx m
     Scope scope(page_fit(pg), "list");
     Rect cl = c.clip();
     int dy = cl.y0 >= g.r.y0 && cl.y1 <= g.r.y1 ? 0 : g.top - cl.y0, view = oy + dy;
-    bool live = !dy && view == g.view;
+    bool live = !dy && view == g.view, still = live && list_still_;
     ListView* lv = pg == PageId::Settings ? nullptr : rest_list(pg);
     int was = lv ? lv->rest_row() : -1;
     ListView* hv = pg == PageId::Settings ? nullptr : list_view(pg);
@@ -52762,11 +52764,13 @@ Painted App::list_render(Canvas& c, int oy, const RestLook& look, int step, fx m
                 lv->set_paint(view, lo, hi);
             else
                 settings_.set_paint(view, lo, hi);
-            if (lv && dy) {
-                lv->set_rest_row(look.rest);
-                lv->set_rest_focus(look.row, look.col);
-                lv->set_rest_mix(step, mix);
-            }
+        } else if (still) {
+            fonts_.begin_frame(-1);
+        }
+        if (lv && (dy || still)) {
+            lv->set_rest_row(look.rest);
+            lv->set_rest_focus(look.row, look.col);
+            lv->set_rest_mix(step, mix);
         }
         tiles_.wait_sink(live ? nullptr : &waited);
         albcol_hide_clear();
@@ -52774,11 +52778,11 @@ Painted App::list_render(Canvas& c, int oy, const RestLook& look, int step, fx m
         tiles_.mute(true);
         with_rest_page(pg, [&](auto& q) {
             q.set_twin(true);
-            q.set_rest(dy != 0 && at < 0);
+            q.set_rest((dy != 0 || still) && at < 0);
             if constexpr (kListLit<std::decay_t<decltype(q)>>)
                 q.set_lift(at >= 0);
         });
-        with_list_page(pg, [&](auto& q) { q.list_paint(b, live ? now_ : at >= 0 ? at : rest_at_); });
+        with_list_page(pg, [&](auto& q) { q.list_paint(b, live && !still ? now_ : at >= 0 ? at : rest_at_); });
         with_rest_page(pg, [](auto& q) {
             q.set_rest(false);
             q.set_twin(false);
@@ -52800,6 +52804,13 @@ Painted App::list_render(Canvas& c, int oy, const RestLook& look, int step, fx m
                 settings_.end_paint();
             }
             fonts_.set_need(Need::Visible);
+            fonts_.set_budget(budget, press);
+        } else if (still) {
+            if (lv) {
+                lv->set_rest_row(was);
+                lv->set_rest_focus(-1, 0);
+                lv->set_rest_step(-1, false);
+            }
             fonts_.set_budget(budget, press);
         }
     }

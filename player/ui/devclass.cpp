@@ -199,6 +199,7 @@ uint16_t DevTree::cls_setting(int key)
     case K::Saver:
     case K::ScreenOff:
     case K::About:
+    case K::CardState:
     case K::Version:
     case K::Credit:
     case K::Binary:

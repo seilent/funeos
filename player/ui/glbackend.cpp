@@ -1542,7 +1542,9 @@ void GlBackend::rest_step(const RestTick& tick)
         warm_said();
     if (tick.pan || !up() || !warm_owed())
         return;
-    bool run = run_.path == GpuPath::Gpu && run_.seq != 0 && !directed_;
+    uint16_t hl = held_.t == (uint8_t)Try::Stale ? held_.stale_layer : held_.miss.layer;
+    bool own = run_.path == GpuPath::None && held_key() != 0 && in_sets(hl),
+         run = run_.seq != 0 && run_.uploads && !own;
     int gate = 0;
     if ((run || tick.press) && !tick.held && !tick.pan_wait) {
         rest_at_ = std::max(rest_at_, tick.now + kGpuAheadMs);
@@ -3625,6 +3627,7 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
         return Try::Slot;
     int64_t budget = std::max(tick_, hold_tick_) - ahead_used_, cap = tick_ - ahead_used_ - ups_.hook;
     ups_.room = on_time_room(p);
+    run_.uploads = true;
     if (o.cpu_run_uploads || run_.path != GpuPath::Cpu)
         uploads(f, src, p, budget, cap, h);
     else
@@ -4053,6 +4056,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                   "a part routed to the screen layer takes the window presenter, which draws its cpu frame there");
     id_ops_.clear();
     busy_now_ = false;
+    run.uploads = false;
     Try t = !up ? Try::Gone : o.cpu ? Try::Direct : attempt(f, src, p, h, o, stale);
     if (busy_now_)
         run.waited = true;

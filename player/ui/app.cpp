@@ -28627,7 +28627,7 @@ void App::tick_at(int64_t now)
             }
         }
         bool lag = up && gpu_lag(),
-             run = backend_.path() == GpuPath::Gpu && backend_.run_seq() != 0 && !backend_.directed(),
+             run = backend_.run_seq() != 0 && backend_.run_uploads(),
              press = moving && !presses_rest(now), held = gpu_held_slot();
         rt.moving = moving;
         rt.press = press;

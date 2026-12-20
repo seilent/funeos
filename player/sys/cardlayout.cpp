@@ -165,7 +165,7 @@ int card_layout(FatReader& r, const std::vector<CardPart>& parts, uint64_t total
             *out = CardLayout{fs, node, p.n, p.start, p.sectors};
     }
     if (!vols.empty())
-        *out = vols.size() > 1 ? vols.back() : vols[0];
+        *out = vols.back();
     for (size_t i = 0; vols.size() > 1 && i < vols.size(); i++)
         if (music(vols[i].node)) {
             *out = vols[i];

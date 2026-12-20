@@ -628,6 +628,7 @@ private:
     bool cues_equal(const TreeSum& t) const;
     void close_window(uint64_t stamp, Persist* persist);
     bool write_sum(TreeSum& t, Persist* persist);
+    void write_rules(Persist* persist);
     uint64_t card_gen() const { return o_.card_gen ? o_.card_gen() : 0; }
     bool card_busy() const { return o_.card_busy && o_.card_busy(); }
     uint64_t card_mtp() const { return o_.card_mtp ? o_.card_mtp() : 0; }
@@ -1617,6 +1618,18 @@ bool Scan::write_sum(TreeSum& t, Persist* persist)
     return true;
 }
 
+void Scan::write_rules(Persist* persist)
+{
+    if (o_.fs || o_.partial || !st_.error.empty() || !st_.not_read.empty() || (o_.cancel && o_.cancel->load()))
+        return;
+    std::string id = std::string(scan_rules()).substr(0, 16);
+    std::string path = o_.data_dir + "/" + kRulesFile;
+    if (persist)
+        persist->write(path, std::vector<uint8_t>(id.begin(), id.end()), "", board::kDataMode);
+    else if (!write_atomic(path, id.data(), id.size(), "", board::kDataMode))
+        fprintf(stderr, "funeos: scan: %s: write failed: %s\n", path.c_str(), strerror(errno));
+}
+
 bool Scan::touched(const std::string& rel) const
 {
     if (std::binary_search(parents_.begin(), parents_.end(), rel) ||
@@ -2401,10 +2414,14 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     {
         std::vector<uint8_t> sum;
         TreeSum was;
+        std::string cur = std::string(scan_rules()).substr(0, 16);
         bool got = read_file(o_.data_dir + "/" + kTreeFile, sum, kTreeCap) && tree_parse(sum, was);
-        bool moved = !got || was.rules != std::string(scan_rules()).substr(0, 16);
+        bool moved = !got || was.rules != cur;
+        std::vector<uint8_t> ran;
+        if (!o_.fs && read_file(o_.data_dir + "/" + kRulesFile, ran, 64))
+            moved = std::string(ran.begin(), ran.end()) != cur;
         rules_due_ = o_.fs && moved;
-        rules_moved_ = old_ && moved && (o_.fs || got);
+        rules_moved_ = old_ && moved;
     }
     st_.raw_fails = o_.raw_fails;
     if (o_.confirm && o_.tree_pass && !o_.fs && !o_.partial) {
@@ -2582,8 +2599,10 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     } else if (!synced) {
         fprintf(stderr, "funeos: scan: %s not synced after the library commit: %s\n", o_.data_dir.c_str(), strerror(e));
     }
-    if (landed == 2)
+    if (landed == 2) {
         snap->write_ids(o_.data_dir, board::kDataMode);
+        write_rules(persist);
+    }
     staged(stages_.splits, [&] { write_splits(persist); });
     close_window(snap->head().paths_stamp, persist);
     staged(stages_.remap, [&] {

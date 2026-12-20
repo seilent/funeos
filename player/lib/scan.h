@@ -104,6 +104,7 @@ struct ScanStats {
 
 constexpr const char* kTreeFile = "tree.sum";
 constexpr const char* kReparseFile = "scan.reparse";
+constexpr const char* kRulesFile = "scan.rules";
 constexpr const char* kEqFilesFile = "eqfiles.bin";
 
 const char* scan_rules();

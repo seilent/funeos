@@ -4353,6 +4353,7 @@ struct ShotAct {
     int at;
     std::function<void(int)> fn;
     bool wait = false;
+    bool still = false;
 };
 
 constexpr int kShotWaitMs = 2000;
@@ -7093,10 +7094,12 @@ std::string fonts_dir();
         };
         uint64_t size = (uint64_t)st.st_size;
         int64_t mtime = (int64_t)st.st_mtime;
-        acts.push_back({200, [&app, settle, book, size, mtime](int t) {
+        acts.push_back({200,
+                        [&app, settle, book, size, mtime](int t) {
                             app.read_book(book, size, mtime, t);
                             settle(t);
-                        }});
+                        },
+                        false, true});
         int at = 2000;
         fx w = canvas_w(), h = canvas_h();
         acts.push_back({at - 100, settle});
@@ -14223,13 +14226,20 @@ std::string fonts_dir();
         step = run || frames.empty() ? kStep : shot_frame_step(from, idx, fps, t, kStep);
         app.drain(t);
         while (next < acts.size() && t >= acts[next].at) {
-            if (acts[next].wait && moving()) {
+            bool held = acts[next].wait && moving();
+            const char* busy = acts[next].still && !held ? app.animating_term() : nullptr;
+            if (held || busy) {
                 if (due < 0)
                     due = acts[next].at;
                 waited += step;
-                if (waited > kShotWaitMs) {
+                if (waited > kShotWaitMs && held) {
                     fprintf(stderr, "funeos: %s: overlay still moving %d ms after a step due at %d\n", path.c_str(),
                             waited, due);
+                    return 1;
+                }
+                if (waited > kShotWaitMs) {
+                    fprintf(stderr, "funeos: %s: still animating (%s) %d ms after a step due at %d\n", path.c_str(),
+                            busy, waited, due);
                     return 1;
                 }
                 for (size_t i = next; i < acts.size(); i++)

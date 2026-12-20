@@ -396,6 +396,19 @@ bool rtl(std::string_view s) { return base_dir(s) == Dir::Rtl; }
 
 bool mv_bidi(std::string_view s) { return rtl(s) || (!mv_cjk(s) && bidi_first_rtl(s)); }
 
+bool mv_levels(std::string_view line, Dir d)
+{
+    return line.size() <= kBidiParaMax && (d == Dir::Rtl || bidi_first_rtl(line));
+}
+
+GlyphRun mv_span(Fonts& f, const TextStyle& st, const TextLayout& l, uint32_t b, uint32_t e)
+{
+    GlyphRun r = f.run(st, l, b, e);
+    for (GlyphRun::G& q : r.g)
+        q.byte -= b;
+    return r;
+}
+
 bool kana(std::string_view s)
 {
     for (const char *p = s.data(), *e = p + s.size(); p < e;) {
@@ -13153,20 +13166,25 @@ int Saver::mv_card_of(const std::shared_ptr<const MvPlan>& plan, int64_t pos, bo
 
 bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vector<MvRow>& out, bool words,
                     bool split, const std::function<int(const GlyphRun&, uint32_t)>& less, uint32_t from,
-                    std::optional<Dir> base)
+                    std::optional<Dir> base, std::string_view line)
 {
     out.clear();
     int64_t wide = (int64_t)width * 64;
     Dir d = base ? *base : base_dir(s);
+    std::string_view text = line.empty() ? s : line;
+    uint32_t off = (uint32_t)(s.data() - text.data());
+    std::shared_ptr<const TextLayout> lv = mv_levels(text, d) ? fonts_.layout(st, text, d) : nullptr;
+    auto span = [&](uint32_t b, uint32_t e) { return mv_span(fonts_, st, *lv, off + b, off + e); };
     auto holds_run = [&](const GlyphRun& r, uint32_t b) { return r.width64 - (less ? 64 * less(r, b) : 0) <= wide; };
     auto row = [&](uint32_t b0, uint32_t b1) {
         std::string_view t = s.substr(b0, b1 - b0), k = stripped(t);
-        out.push_back({b0 + (uint32_t)(k.data() - t.data()), fonts_.run(st, k, d)});
+        uint32_t b = b0 + (uint32_t)(k.data() - t.data());
+        out.push_back({b, lv ? span(b, b + (uint32_t)k.size()) : fonts_.run(st, k, d)});
         return holds_run(out.back().run, out.back().b);
     };
     bool bidi = d == Dir::Rtl || mv_bidi(s), spaced = bidi || mv_latin(s), worded = words && !split && !bidi && spaced;
     if (s.size() <= kBidiParaMax) {
-        GlyphRun all = fonts_.run(st, s, d);
+        GlyphRun all = lv ? span(0, (uint32_t)s.size()) : fonts_.run(st, s, d);
         bool whole = holds_run(all, 0), edged = true;
         uint32_t comma = 0;
         uint32_t cut = whole && !split ? 0 : mv_cut(s, words, split, from, worded ? &comma : nullptr, &edged, bidi);
@@ -13193,7 +13211,7 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
     std::vector<uint32_t> any, edge, kin, pause, inner;
     for (std::string_view piece : bidi_pieces(s)) {
         uint32_t p0 = (uint32_t)(piece.data() - s.data()), pe = p0 + (uint32_t)piece.size();
-        GlyphRun all = fonts_.run(st, piece, d);
+        GlyphRun all = lv ? span(p0, pe) : fonts_.run(st, piece, d);
         at.clear();
         for (const GlyphRun::G& q : all.g)
             at.push_back({p0 + q.byte, q.x64});
@@ -13203,6 +13221,11 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
             return it == at.end() ? all.width64 : it->second;
         };
         auto holds = [&](uint32_t b0, uint32_t b) {
+            if (lv) {
+                std::string_view t = s.substr(b0, b - b0), k = stripped(t);
+                uint32_t kb = b0 + (uint32_t)(k.data() - t.data()), ke = kb + (uint32_t)k.size();
+                return less ? holds_run(span(kb, ke), kb) : fonts_.span64(st, *lv, off + kb, off + ke) <= wide;
+            }
             if (!bidi && !less)
                 return x_at(b) - x_at(b0) <= wide;
             if (!bidi) {
@@ -15096,12 +15119,12 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                       const std::function<int(const GlyphRun&, uint32_t)>& less, uint32_t from = 0) {
         int in = indent();
         if (!in)
-            return mv_rows(st, body, wide, out, words, sp, less, from, body_dir);
+            return mv_rows(st, body, wide, out, words, sp, less, from, body_dir, main);
         std::function<int(const GlyphRun&, uint32_t)> steps = [&](const GlyphRun& r, uint32_t b) {
             int k = (int)std::count_if(out.begin(), out.end(), [&](const MvRow& o) { return o.b < b; });
             return (less ? less(r, b) : 0) - k * in;
         };
-        return mv_rows(st, body, wide, out, words, sp, steps, from, body_dir);
+        return mv_rows(st, body, wide, out, words, sp, steps, from, body_dir, main);
     };
     bool bal = false;
     uint32_t brk[3] = {};
@@ -15123,11 +15146,15 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             if (bal && tries[k].capped) {
                 rows.clear();
                 tall = (brks + 1) * row_pitch(st.px) + head_x(st.px);
+                std::shared_ptr<const TextLayout> mlay =
+                    mv_levels(main, body_dir) ? fonts_.layout(st, main, body_dir) : nullptr;
+                uint32_t body_at = (uint32_t)(body.data() - main.data());
                 for (int r = 0; r <= brks; r++) {
                     uint32_t b0 = r ? brk[r - 1] : 0, b1 = r < brks ? brk[r] : (uint32_t)body.size();
                     std::string_view t = mv_trim(body.substr(b0, b1 - b0));
-                    MvRow& o = rows.emplace_back(
-                        MvRow{(uint32_t)(t.data() - body.data()), fonts_.run(st, t, body_dir)});
+                    MvRow& o = rows.emplace_back(MvRow{(uint32_t)(t.data() - body.data()), {}});
+                    o.run = mlay ? mv_span(fonts_, st, *mlay, body_at + o.b, body_at + o.b + (uint32_t)t.size())
+                                 : fonts_.run(st, t, body_dir);
                     if ((o.run.width64 + 63) / 64 - jumbled(o.run, o.b, st.px, body, phrase) > wide - hw)
                         tall = INT32_MAX;
                 }
@@ -17760,7 +17787,12 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
                         w.nw = (int)((w.name.width64 + 63) >> 6);
                         out.push_back(std::move(w));
                     }
-                    Laid z{{}, fonts_.run(l.st, rest, text_dir), {}, l.st, l.lst, &r};
+                    uint32_t rb = (uint32_t)(rest.data() - text.data());
+                    GlyphRun last = mv_levels(text, text_dir)
+                                        ? mv_span(fonts_, l.st, *fonts_.layout(l.st, text, text_dir), rb,
+                                                  rb + (uint32_t)rest.size())
+                                        : fonts_.run(l.st, rest, text_dir);
+                    Laid z{{}, std::move(last), {}, l.st, l.lst, &r};
                     if (uint32_t k = 0; z.name.width64 > (int64_t)room * 64) {
                         z.name = mv_dots(z.st, rest, room, {}, &k, text_dir);
                         shown = (uint32_t)(rest.data() - text.data()) + k;

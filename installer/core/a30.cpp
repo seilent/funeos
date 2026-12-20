@@ -2012,8 +2012,9 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
                 hex(em.result_ids, sizeof em.result_ids).c_str(), hex(em.fw_version, sizeof em.fw_version).c_str());
     std::vector<std::pair<const NvpNode*, std::vector<uint8_t>>> nodes;
     std::string tag = want_ == "a30-check" ? "a30check " : "a30 series read ";
-    bool puts = want_ == "install", reads = want_ == "logs" || kind_ == "a30-backup";
+    bool puts = want_ == "install", reads = want_ == "logs" || kind_ == "a30-backup", said = false;
     auto shown = [&] {
+        said = true;
         for (const auto& n : nodes)
             if (std::string(n.first->name) != kNvpSer.name && std::string(n.first->name) != kNvpKas.name)
                 io_.log.line(std::string("a30 nvp ") + n.first->name + " " + hex(n.second.data(), n.second.size()));
@@ -2165,6 +2166,8 @@ bool Flow::a30_guard(Mtk& m, Step& w, bool check)
         return refuse("layout", {"small " + own->name + " contents"}, kA30NoRoom, "contents");
     }
     auto fpi = [&] {
+        if (said)
+            return;
         io_.log.line(std::string("a30 nvp ") + nodes[2].first->name + " " +
                      hex(nodes[2].second.data(), nodes[2].second.size()));
     };

@@ -555,13 +555,15 @@ void list_end()
 
 void set_text(HWND h, int id, const std::string& s) { SetDlgItemTextW(h, id, wide(s).c_str()); }
 
-void set_changed(HWND c, const std::string& s)
+void set_changed(HWND c, const std::wstring& w)
 {
-    std::wstring w = wide(s), t(GetWindowTextLengthW(c) + 1, L'\0');
+    std::wstring t(GetWindowTextLengthW(c) + 1, L'\0');
     t.resize(GetWindowTextW(c, &t[0], (int)t.size()));
     if (t != w)
         SetWindowTextW(c, w.c_str());
 }
+
+void set_changed(HWND c, const std::string& s) { set_changed(c, wide(s)); }
 
 RECT child_rect(HWND h, HWND c)
 {
@@ -656,21 +658,37 @@ int put_row(HWND h, HWND c, int top, int height, bool size, bool& moved)
     return top + height;
 }
 
+void scroll_text(HWND c, const std::string& t)
+{
+    if (SendMessageW(c, EM_GETMARGINS, 0, 0))
+        SendMessageW(c, EM_SETMARGINS, EC_LEFTMARGIN | EC_RIGHTMARGIN, 0);
+    std::wstring w;
+    for (const std::string& l : lines_of(t))
+        w += wide(l) + L"\r\n";
+    if (!w.empty())
+        w.resize(w.size() - 2);
+    set_changed(c, w);
+}
+
+int put_either(HWND h, HWND plain, HWND scroll, int top, int height, int tall, bool& moved)
+{
+    bool on = height < tall;
+    if (!on && GetFocus() == scroll)
+        PostMessageW(g->sheet, WM_NEXTDLGCTL, (WPARAM)GetNextDlgTabItem(g->sheet, scroll, FALSE), TRUE);
+    int y = put_row(h, on ? scroll : plain, top, on ? height : tall, true, moved);
+    ShowWindow(plain, on ? SW_HIDE : SW_SHOW);
+    ShowWindow(scroll, on ? SW_SHOW : SW_HIDE);
+    return y;
+}
+
 void place_rows(HWND h, HWND pic)
 {
     HWND text = GetDlgItem(h, IDC_TEXT), status = GetDlgItem(h, IDC_STATUS);
+    HWND text_all = GetDlgItem(h, IDC_TEXT_ALL), status_all = GetDlgItem(h, IDC_STATUS_ALL);
     int cy = dlu_y(h, 8);
-    if (!text || !status || cy <= 0)
+    if (!text || !status || !text_all || !status_all || cy <= 0)
         return;
     bool moved = false;
-    int y = put_row(h, text, MulDiv(child_rect(h, text).top, 8, cy), text_rows(text), true, moved);
-    HANDLE b = pic ? (HANDLE)SendMessageW(pic, STM_GETIMAGE, IMAGE_BITMAP, 0) : nullptr;
-    BITMAP bm = {};
-    if (b && GetObjectW(b, sizeof bm, &bm)) {
-        y = put_row(h, pic, y + kRelated, (bm.bmHeight * 8 + cy - 1) / cy, false, moved);
-        SetWindowPos(pic, nullptr, 0, 0, bm.bmWidth, bm.bmHeight, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
-    }
-    y = put_row(h, status, y + kUnrelated, text_rows(status), true, moved);
     struct Row {
         int ids[4], gap, height;
     } rows[] = {{{IDC_PROGRESS, 0}, kRelated, 8},
@@ -678,15 +696,44 @@ void place_rows(HWND h, HWND pic)
                 {{IDC_AWAKE, 0}, kUnrelated, 8},
                 {{IDC_RETRY, IDC_SAVE, IDC_LOAD, IDC_RELEASE}, kUnrelated, 14},
                 {{IDC_TO_RESTORE, 0}, kUnrelated, 14}};
+    auto shown = [&](int id) {
+        HWND c = id ? GetDlgItem(h, id) : nullptr;
+        return c && (GetWindowLongW(c, GWL_STYLE) & WS_VISIBLE) ? c : nullptr;
+    };
+    int below = 0;
+    for (const Row& row : rows)
+        for (int id : row.ids)
+            if (shown(id)) {
+                below += row.gap + row.height;
+                break;
+            }
+    HANDLE b = pic ? (HANDLE)SendMessageW(pic, STM_GETIMAGE, IMAGE_BITMAP, 0) : nullptr;
+    BITMAP bm = {};
+    int art = b && GetObjectW(b, sizeof bm, &bm) ? (bm.bmHeight * 8 + cy - 1) / cy : -1;
+    RECT page = {};
+    GetClientRect(h, &page);
+    HWND link = shown(IDC_REPORT);
+    int top = MulDiv(child_rect(h, text).top, 8, cy);
+    int end = MulDiv(link ? child_rect(h, link).top : page.bottom, 8, cy) - kUnrelated;
+    int room = end - below - top - kUnrelated - (art < 0 ? 0 : kRelated + art);
+    int lines = text_rows(text), tall = text_rows(status), least = std::min(tall, 24), tl = lines, sl = tall;
+    if (lines + tall > room) {
+        tl = lines + least <= room ? lines : std::max((room - least) / 8 * 8, 8);
+        sl = std::max((room - tl) / 8 * 8, 8);
+    }
+    int y = put_either(h, text, text_all, top, tl, lines, moved);
+    if (art >= 0) {
+        y = put_row(h, pic, y + kRelated, art, false, moved);
+        SetWindowPos(pic, nullptr, 0, 0, bm.bmWidth, bm.bmHeight, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    y = put_either(h, status, status_all, y + kUnrelated, sl, tall, moved);
     for (const Row& row : rows) {
         bool placed = false;
-        for (int id : row.ids) {
-            HWND c = id ? GetDlgItem(h, id) : nullptr;
-            if (c && (GetWindowLongW(c, GWL_STYLE) & WS_VISIBLE)) {
+        for (int id : row.ids)
+            if (HWND c = shown(id)) {
                 put_row(h, c, y + row.gap, row.height, true, moved);
                 placed = true;
             }
-        }
         if (placed)
             y += row.gap + row.height;
     }
@@ -709,6 +756,8 @@ void apply(Page p)
     HWND text = GetDlgItem(h, IDC_TEXT);
     if (text)
         SetWindowTextW(text, fit_paths(text, s.text, false).c_str());
+    if (HWND all = GetDlgItem(h, IDC_TEXT_ALL))
+        scroll_text(all, s.text);
     set_text(h, IDC_AWAKE, kKeepAwake);
     HWND d = GetDlgItem(h, IDC_DRIVER);
     if (d) {
@@ -747,6 +796,7 @@ void apply(Page p)
                                                                    : s.status;
         bool fit = pic && SendMessageW(pic, STM_GETIMAGE, IMAGE_BITMAP, 0);
         SetWindowTextW(status, fit_paths(status, t, fit).c_str());
+        scroll_text(GetDlgItem(h, IDC_STATUS_ALL), t);
     }
     place_rows(h, pic);
 }
@@ -1525,6 +1575,17 @@ bool shot_state(const std::string& name)
     std::string half = std::string(" ") + kA30OffCut;
     std::string copy = std::string(kShotDx160) + "\\20261208-101500\\internal";
     std::string package = "\n" + fill(kDX160Package, {"oem42.inf"}), dx_folder = std::string(kFolderLine) + kShotDx160;
+    std::string profile = "C:\\Users\\funeos-shot-long-user-name\\OneDrive - funeOS shot organization";
+    std::string long_dx = profile + "\\Documents\\Music players\\DX160 backups\\";
+    while (long_dx.size() < 244)
+        long_dx += "funeOS backup ";
+    long_dx = long_dx.substr(0, 244) + "\\0123456789abcdef";
+    std::string long_set = long_dx + "\\stock-20261208-101500", long_fresh = long_dx + "\\stock-20261219-091500";
+    std::string long_folder = std::string(kFolderLine) + long_dx;
+    std::string saved_note = " " + fill(kDX160StockSaved, {long_set, long_fresh});
+    std::string back = fill(kDX160BackInLoader, {upper_first(kRestoreIbasso)}) + saved_note;
+    std::string lost = kA30StateFuneos + package + "\nThe log did not save (";
+    std::string unsaved = "\\funeOS installer log 20261220-111500.txt did not write).";
     Choices dx, dx_all;
     dx.dx160 = dx_all.dx160 = true;
     dx.folder = dx_all.folder = kShotDx160;
@@ -1757,6 +1818,12 @@ bool shot_state(const std::string& name)
         {"dx160-restored-recoveryfrom", Page::Done, Gate::None,
          fill(kDX160Restored, {set}) + " " + kDX160AndroidStarts + " " + fill(kDX160RecoveryFrom, {fresh}),
          kDX160StateIbasso + package + "\n" + dx_folder, true},
+        {"dx160-done-writer-long", Page::Done, Gate::None, kDX160FirstWriter + saved_note,
+         kA30StateFuneos + package + "\n" + long_folder, true},
+        {"dx160-restored-long", Page::Done, Gate::None,
+         fill(kDX160Restored, {long_set}) + " " + kDX160AndroidStarts + " " + kDX160NoLogoBack + " " +
+             fill(kDX160RecoveryUnread, {long_fresh}) + " " + kDX160MiscKept,
+         kDX160StateIbasso + package + "\n" + long_folder, true},
         {"dx160-stop-setbad", Page::Stop, Gate::None,
          fill(kDX160SetBadCut, {set, "the resource.img in that folder differs from what the installer read from the "
                                      "player"}),
@@ -1785,6 +1852,8 @@ bool shot_state(const std::string& name)
         {"dx160-stop-back", Page::Stop, Gate::None,
          fill(kA30BackFailed, {"part of the player's storage read back differently", upper_first(kRestoreIbasso)}),
          kA30StateCut, true},
+        {"dx160-stop-loader-desktop", Page::Stop, Gate::None, back, lost + profile + "\\Desktop" + unsaved, true},
+        {"dx160-stop-loader-long", Page::Stop, Gate::None, back, lost + long_dx + unsaved, true},
         {"dx160-stop-boot", Page::Stop, Gate::None, fill(kDX160BootBadCut, {"1.05.162"}), kA30StateCut, true},
         {"dx160-stop-recovery", Page::Stop, Gate::None, fill(kDX160InRecovery, {upper_first(kRestoreIbasso)}),
          kA30StateFuneos, true},

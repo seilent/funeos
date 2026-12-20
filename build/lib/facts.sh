@@ -33,7 +33,7 @@ if [[ -n $lconf ]]; then
     printf '%s o @tmp/funeos-facts %s -c %s\n' "$lconf" "${cxx[*]}" "$p/tools/facts.cpp"
     exit 0
 fi
-src=("$0" "$p/tools/facts.cpp" "$p/board/boards.txt" "$p"/board/*.h)
+src=("$0" "$p/tools/facts.cpp" "$p/board/boards.txt" "$p"/board/*.h "$p/svc/uids.h")
 sum=$({ printf '%s\n' "$flag"; cat "${src[@]}"; } | md5sum | cut -c1-32)
 [[ -f $dst && -f $dst.sum && $(< "$dst.sum") == "$sum" ]] && exit 0
 t=$(mktemp -d "${TMPDIR:-/tmp}/facts.XXXXXX")

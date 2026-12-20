@@ -1,0 +1,137 @@
+--- a/fsck/fsck.c
++++ b/fsck/fsck.c
+@@ -1777,13 +1777,31 @@
+ 	return count;
+ }
+ 
++static int proc_fd(const char *name)
++{
++	static const char prefix[] = "/proc/self/fd/";
++	const char *p;
++	int n = 0;
++
++	if (strncmp(name, prefix, sizeof(prefix) - 1))
++		return -1;
++	p = name + sizeof(prefix) - 1;
++	if (*p < '1' || *p > '9')
++		return -1;
++	for (; *p >= '0' && *p <= '9' && n <= 1023; p++)
++		n = n * 10 + (*p - '0');
++	if (*p || n < 3 || n > 1023)
++		return -1;
++	return n;
++}
++
+ int main(int argc, char * const argv[])
+ {
+ 	struct fsck_user_input ui;
+ 	struct exfat_blk_dev bd;
+ 	struct pbr *bs = NULL;
+ 	struct exfat_inode *root;
+-	int c, ret, exit_code;
++	int c, ret, exit_code, dev_fd;
+ 	bool version_only = false;
+ 	clus_t used_clus_count;
+ 
+@@ -1867,7 +1885,11 @@
+ 	exfat_fsck.options = ui.options;
+ 
+ 	ui.ei.dev_name = argv[optind];
+-	ret = exfat_get_blk_dev_info(&ui.ei, &bd);
++	dev_fd = proc_fd(ui.ei.dev_name);
++	if (dev_fd >= 0)
++		ret = exfat_get_blk_dev_info_fd(&ui.ei, &bd, dev_fd);
++	else
++		ret = exfat_get_blk_dev_info(&ui.ei, &bd);
+ 	if (ret < 0) {
+ 		exfat_err("failed to open %s. %d\n", ui.ei.dev_name, ret);
+ 		return FSCK_EXIT_OPERATION_ERROR;
+--- a/include/libexfat.h
++++ b/include/libexfat.h
+@@ -157,6 +157,8 @@
+ void init_user_input(struct exfat_user_input *ui);
+ int exfat_get_blk_dev_info(struct exfat_user_input *ui,
+ 		struct exfat_blk_dev *bd);
++int exfat_get_blk_dev_info_fd(struct exfat_user_input *ui,
++		struct exfat_blk_dev *bd, int fd);
+ ssize_t exfat_read(int fd, void *buf, size_t size, off_t offset);
+ ssize_t exfat_write(int fd, void *buf, size_t size, off_t offset);
+ ssize_t exfat_write_zero(int fd, size_t size, off_t offset);
+--- a/lib/libexfat.c
++++ b/lib/libexfat.c
+@@ -140,20 +140,14 @@
+ 	ui->discard = true;
+ }
+ 
+-int exfat_get_blk_dev_info(struct exfat_user_input *ui,
+-		struct exfat_blk_dev *bd)
++static int exfat_blk_dev_setup(struct exfat_user_input *ui,
++		struct exfat_blk_dev *bd, int fd, bool sysfs)
+ {
+-	int fd, ret = -1;
++	int ret = -1;
+ 	off_t blk_dev_size;
+ 	struct stat st;
+ 	unsigned long long blk_dev_offset = 0;
+ 
+-	fd = open(ui->dev_name, ui->writeable ? O_RDWR|O_EXCL : O_RDONLY);
+-	if (fd < 0) {
+-		exfat_err("open failed : %s, %s\n", ui->dev_name,
+-			strerror(errno));
+-		return -1;
+-	}
+ 	blk_dev_size = lseek(fd, 0, SEEK_END);
+ 	if (blk_dev_size <= 0) {
+ 		exfat_err("invalid block device size(%s)\n",
+@@ -163,12 +157,13 @@
+ 		goto out;
+ 	}
+ 
+-	if (fstat(fd, &st) == 0 && S_ISBLK(st.st_mode)) {
++	if (fstat(fd, &st) == 0 && S_ISBLK(st.st_mode))
++		bd->isblk = true;
++
++	if (sysfs && bd->isblk) {
+ 		char pathname[sizeof("/sys/dev/block/4294967295:4294967295/start")];
+ 		FILE *fp;
+ 
+-		bd->isblk = true;
+-
+ 		snprintf(pathname, sizeof(pathname), "/sys/dev/block/%u:%u/start",
+ 			major(st.st_rdev), minor(st.st_rdev));
+ 		fp = fopen(pathname, "r");
+@@ -226,6 +221,34 @@
+ 	return ret;
+ }
+ 
++int exfat_get_blk_dev_info(struct exfat_user_input *ui,
++		struct exfat_blk_dev *bd)
++{
++	int fd;
++
++	fd = open(ui->dev_name, ui->writeable ? O_RDWR|O_EXCL : O_RDONLY);
++	if (fd < 0) {
++		exfat_err("open failed : %s, %s\n", ui->dev_name,
++			strerror(errno));
++		return -1;
++	}
++	return exfat_blk_dev_setup(ui, bd, fd, true);
++}
++
++int exfat_get_blk_dev_info_fd(struct exfat_user_input *ui,
++		struct exfat_blk_dev *bd, int fd)
++{
++	int mode = fcntl(fd, F_GETFL);
++
++	if (mode < 0 ||
++	    (mode & O_ACCMODE) != (ui->writeable ? O_RDWR : O_RDONLY)) {
++		exfat_err("fd %d is not open %s\n", fd,
++			ui->writeable ? "read write" : "read only");
++		return -1;
++	}
++	return exfat_blk_dev_setup(ui, bd, fd, false);
++}
++
+ ssize_t exfat_read(int fd, void *buf, size_t size, off_t offset)
+ {
+ 	return pread(fd, buf, size, offset);

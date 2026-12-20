@@ -256,7 +256,7 @@ lib link/weblink.cpp net
 lib web/host.cpp net
 lib web/cardfs.cpp net
 lib web/upload.cpp net
-lib svc/spawn.cpp net|gl|reader
+lib svc/spawn.cpp net|gl|reader|fsck
 lib svc/sweep.cpp net|reader
 lib gfx/flow.cpp reader
 lib read/blob.cpp reader

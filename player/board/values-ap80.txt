@@ -297,6 +297,7 @@ trait kFormatTable 1
 trait kRecoveryCard 0
 trait kMkfsExfat "/usr/sbin/mkfs.exfat"
 trait kFsckExfat ""
+trait kFsckId 0
 trait kUpdateKind Ap80Iso
 trait kUpdateFile "update.upt"
 trait kSignFile "ap80.upt"
@@ -348,6 +349,7 @@ pred bgal 0
 pred cpuboost 0
 pred drm_presenter 0
 pred dx160 0
+pred fsck 0
 pred gl 0
 pred gpufloor 0
 pred hosted 0

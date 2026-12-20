@@ -3194,21 +3194,31 @@ void FatAlloc::put(void* p, size_t n)
     now -= n;
 }
 
-int fat_limit(size_t need)
+int fat_limits(size_t need, uint64_t* as, uint64_t* data)
 {
-    if (!kFatRlimits)
-        return 0;
-    unsigned long size = 0, data = 0, skip;
+    unsigned long size = 0, ds = 0, skip;
     FILE* f = fopen("/proc/self/statm", "r");
     if (!f)
         return errno;
-    int n = fscanf(f, "%lu %lu %lu %lu %lu %lu", &size, &skip, &skip, &skip, &skip, &data);
+    int n = fscanf(f, "%lu %lu %lu %lu %lu %lu", &size, &skip, &skip, &skip, &skip, &ds);
     fclose(f);
     if (n != 6)
         return EINVAL;
     size_t page = (size_t)sysconf(_SC_PAGESIZE), more = need + kSlack;
-    rlimit as{(rlim_t)(size * page + more), (rlim_t)(size * page + more)};
-    rlimit ds{(rlim_t)(data * page + more), (rlim_t)(data * page + more)};
+    *as = (uint64_t)size * page + more;
+    *data = (uint64_t)ds * page + more;
+    return 0;
+}
+
+int fat_limit(size_t need)
+{
+    if (!kFatRlimits)
+        return 0;
+    uint64_t a = 0, d = 0;
+    if (int e = fat_limits(need, &a, &d))
+        return e;
+    rlimit as{(rlim_t)a, (rlim_t)a};
+    rlimit ds{(rlim_t)d, (rlim_t)d};
     if (setrlimit(RLIMIT_DATA, &ds) != 0 || setrlimit(RLIMIT_AS, &as) != 0)
         return errno;
     return 0;

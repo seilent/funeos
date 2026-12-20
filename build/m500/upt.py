@@ -139,8 +139,9 @@ def rows_of(manifest):
 
 def member(p, t, mode, src, full, epoch):
     st = os.lstat(full)
+    staged = 0o755 if t == "d" and not mode & 0o400 else mode
     if not {"d": stat.S_ISDIR, "f": stat.S_ISREG, "l": stat.S_ISLNK}[t](st.st_mode) or \
-            (t != "l" and stat.S_IMODE(st.st_mode) != mode) or (t == "l" and os.readlink(full) != src):
+            (t != "l" and stat.S_IMODE(st.st_mode) != staged) or (t == "l" and os.readlink(full) != src):
         die("%s: the stage holds another type, mode or link target than its row" % p)
     i = tarfile.TarInfo(p)
     i.type = TYPES[t]

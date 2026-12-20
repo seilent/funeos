@@ -1221,8 +1221,10 @@ compile() {
         "${fhost[@]}"
     pool binary "$dir/funeos-fblogo" "$cxx" "$@" "$ob/tools_fblogo.cpp.o" "$ob/gfx_fblogo.cpp.o" "$ob/lib_arena.cpp.o" \
         "$ob"/jpeg_*.o "$ob/jmemarena.o" -Wl,--gc-sections
+    local fspawn=()
+    [[ ${pred[fsck]} == 1 ]] && fspawn=("$ob/svc_spawn.cpp.o")
     pool binary "$dir/funeos-fatck" "$cxx" "$@" "$ob/tools_fatck.cpp.o" \
-        "$ob"/sys_{fat,fatid,fatdir,cardlayout,cardparts}.cpp.o "$ob"/{core_clock,lib_util}.cpp.o
+        "$ob"/sys_{fat,fatid,fatdir,cardlayout,cardparts}.cpp.o "$ob"/{core_clock,lib_util}.cpp.o "${fspawn[@]}"
     pool binary "$dir/funeos-fatls" "$cxx" "$@" "$ob/tools_fatls.cpp.o" "$ob"/sys_{fat,fatid,fatdir}.cpp.o \
         "$ob"/lib_util.cpp.o
     pool binary "$dir/funeos-syncfs" "$cxx" "$@" "$ob/tools_syncfs.cpp.o"

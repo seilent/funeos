@@ -298,6 +298,7 @@ trait kFormatTable 0
 trait kRecoveryCard 0
 trait kMkfsExfat ""
 trait kFsckExfat ""
+trait kFsckId 0
 trait kUpdateKind None
 trait kUpdateFile ""
 trait kSignFile ""
@@ -350,6 +351,7 @@ pred bgal 0
 pred cpuboost 0
 pred drm_presenter 1
 pred dx160 0
+pred fsck 0
 pred gl 0
 pred gpufloor 0
 pred hosted 0

@@ -89,6 +89,7 @@ constexpr bool kFatRlimits = false;
 #else
 constexpr bool kFatRlimits = true;
 #endif
+int fat_limits(size_t need, uint64_t* as, uint64_t* data);
 int fat_limit(size_t need);
 
 struct FatCheck {

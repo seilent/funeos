@@ -329,7 +329,8 @@ constexpr bool kFormatK = false;
 constexpr bool kFormatTable = false;
 constexpr bool kRecoveryCard = false;
 constexpr char kMkfsExfat[] = "/usr/sbin/mkfs.exfat";
-constexpr char kFsckExfat[] = "/usr/sbin/fsck.exfat";
+constexpr char kFsckExfat[] = "/usr/lib/funeos/fsck/fsck.exfat";
+constexpr int kFsckId = 1064;
 constexpr UpdateKind kUpdateKind = UpdateKind::NwRec;
 #if defined(FD_BOARD_A50)
 constexpr const char* kUpdateFile = "a50.upg";

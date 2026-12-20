@@ -150,6 +150,10 @@ dhcp_id() {
     "$repo/build/lib/trait.sh" "$b" kDhcpId || true
 }
 
+fsck_id() {
+    "$repo/build/lib/trait.sh" "$b" kFsckId || true
+}
+
 field() {
     awk -v n="$2" -v k="$3" '$0 == "img_name=" n {f = 1; next} f && index($0, "img_name=") == 1 {exit} f && index($0, k "=") == 1 {print substr($0, length(k) + 2); exit}' "$1"
 }
@@ -262,7 +266,7 @@ cmd_unpack() {
 player_files() {
     local o=${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} g=$dir/gen d f
     local mtp=${FUNEOS_MTP_OUT:-$repo/player/mtp/out} adbd=${FUNEOS_ADBD_OUT:-$repo/build/pkg/adbd/out}
-    local id web dhcp mtd exf x y bb ver fonts wr
+    local id web dhcp fsckid mtd exf x y bb ver fonts wr
     face_set "$o/fonts"
     local falls=("${fallnames[@]%%:*}")
     for f in "${tools[@]/#/$o/$arch/}" "$o/seq" "$o/devctl" "$o/datatable" "$o/formats" "${fonts[@]}" "$o/ca/ca.der" \
@@ -298,6 +302,17 @@ player_files() {
             die "uid $dhcp or the name dhcp is taken in the stock /etc/passwd"
         awk -F: -v id="$dhcp" '$1 == "dhcp" || $3 == id {f = 1} END {exit f}' "$u/rootfs/etc/group" ||
             die "gid $dhcp or the name dhcp is taken in the stock /etc/group"
+    fi
+    y=$("$repo/build/lib/trait.sh" "$b" kFsckExfat) || die "no kFsckExfat in the $b board facts"
+    fsckid=$(fsck_id)
+    [[ $fsckid =~ ^[0-9]+$ ]] || die "no kFsckId in the $b board facts"
+    [[ -z $y ]] || ((fsckid > 0)) || die "kFsckId $fsckid in the $b board facts, $y runs as an account with an id above 0"
+    if ((fsckid > 0)); then
+        ((fsckid != id && fsckid != web && fsckid != dhcp)) || die "kFsckId $fsckid equals kMtpId, kWebId or kDhcpId"
+        awk -F: -v id="$fsckid" '$1 == "fsck" || $3 == id {f = 1} END {exit f}' "$u/rootfs/etc/passwd" ||
+            die "uid $fsckid or the name fsck is taken in the stock /etc/passwd"
+        awk -F: -v id="$fsckid" '$1 == "fsck" || $3 == id {f = 1} END {exit f}' "$u/rootfs/etc/group" ||
+            die "gid $fsckid or the name fsck is taken in the stock /etc/group"
     fi
     rm -rf "$g"
     for f in "${tools[@]}"; do
@@ -385,21 +400,21 @@ player_files() {
         install -D -m 775 "$mtd/$f" "$g/usr/sbin/$f"
     done
     x=$("$repo/build/lib/trait.sh" "$b" kMkfsExfat) || die "no kMkfsExfat in the $b board facts"
-    y=$("$repo/build/lib/trait.sh" "$b" kFsckExfat) || die "no kFsckExfat in the $b board facts"
     exf=
     if [[ -n $x || -n $y ]]; then
         exf=$("$repo/build/pkg/exfatprogs.sh" | tail -n 1) || die "build/pkg/exfatprogs.sh failed"
     fi
     [[ -z $x ]] || install -D -m 775 "$exf/mkfs.exfat" "$g$x"
-    [[ -z $y ]] || install -D -m 775 "$exf/fsck.exfat" "$g$y"
+    [[ -z $y ]] || install -D -m 755 "$exf/fsck.exfat" "$g$y"
     bb=$(BOARD=$b FUNEOS_BUSYBOX_STOCK=$u/rootfs/bin/busybox "$repo/build/pkg/busybox.sh" "$arch") ||
         die "build/pkg/busybox.sh $arch failed"
     bb=${bb%/bin}
     install -D -m 755 "$bb/bin/busybox" "$g/bin/busybox"
     { cat "$u/rootfs/etc/passwd"; echo "mtp:x:$id:$id:mtp:/:/bin/false"; echo "web:x:$web:$web:web:/:/bin/false"
-        ((dhcp == 0)) || echo "dhcp:x:$dhcp:$dhcp:dhcp:/:/bin/false"; } > "$g/etc/passwd"
-    { cat "$u/rootfs/etc/group"; echo "mtp:x:$id:"; echo "web:x:$web:"; ((dhcp == 0)) || echo "dhcp:x:$dhcp:"; } > \
-        "$g/etc/group"
+        ((dhcp == 0)) || echo "dhcp:x:$dhcp:$dhcp:dhcp:/:/bin/false"
+        ((fsckid == 0)) || echo "fsck:x:$fsckid:$fsckid:fsck:/:/bin/false"; } > "$g/etc/passwd"
+    { cat "$u/rootfs/etc/group"; echo "mtp:x:$id:"; echo "web:x:$web:"; ((dhcp == 0)) || echo "dhcp:x:$dhcp:"
+        ((fsckid == 0)) || echo "fsck:x:$fsckid:"; } > "$g/etc/group"
     chmod 664 "$g/etc/passwd" "$g/etc/group"
     sudo -n awk -F: -v OFS=: '$2 == "" {$2 = "*"} {print}' "$u/rootfs/etc/shadow" > "$g/etc/shadow"
     chmod 600 "$g/etc/shadow"
@@ -446,7 +461,8 @@ fit() {
 }
 
 cmd_pack() {
-    local stage=$dir/stage iso=$dir/isotree p t from base src d part parts mode
+    local stage=$dir/stage iso=$dir/isotree p t from base src d part parts mode ck
+    ck=$("$repo/build/lib/trait.sh" "$b" kFsckExfat) || die "no kFsckExfat in the $b board facts"
     if [[ $unpack == scratch ]]; then
         [[ -d $u/rootfs && -f $u/xImage ]] || die "no unpacked stock in $dir, run build/$b/fw.sh unpack"
         [[ $(cat "$u/stock.md5" 2> /dev/null) == "$stock_md5" || -n $stock_given ]] ||
@@ -482,6 +498,7 @@ cmd_pack() {
             if [[ ! -d $d ]]; then
                 mode=775
                 [[ ${d#"$stage/"} == usr/libexec/funeos-svc* || ${d#"$stage/"} == usr/libexec/funeos-web ]] && mode=755
+                [[ -n $ck && /${d#"$stage/"} == "${ck%/*}" ]] && mode=111
                 sudo -n install -d -m "$mode" -o 0 -g 0 "$d"
                 echo ".${d#"$stage"} d $mode $from" >> "$dir/$b.overlay"
             fi
@@ -493,7 +510,7 @@ cmd_pack() {
             mode=$((mode == 775 ? 755 : 644))
         [[ $p == usr/bin/funeos-devctl ]] && mode=700
         [[ $p == etc/shadow ]] && mode=600
-        [[ $p == bin/busybox ]] && mode=755
+        [[ $p == bin/busybox || (-n $ck && /$p == "$ck") ]] && mode=755
         sudo -n install -m "$mode" -o 0 -g 0 "$src" "$stage/$p"
         echo "./$p f $mode $from" >> "$dir/$b.overlay"
     done < <(sources)
@@ -610,7 +627,7 @@ host_check() {
 }
 
 cmd_verify() {
-    local bad s92 p type mode from base want have got id web dhcp f mo inits bs reports rc x
+    local bad s92 p type mode from base want have got id web dhcp fsckid f mo inits bs reports rc x
     t=$dir/verify
     [[ -f $out ]] || die "no $out, run build/$b/fw.sh pack"
     hook_kernel check
@@ -778,6 +795,14 @@ EOF
         [[ $(sudo -n awk -F: -v id="$dhcp" '$3 == id' "$t/rn/etc/passwd" "$t/rn/etc/group" | wc -l) == 2 ]] ||
             die "id $dhcp is used more than once in /etc/passwd or /etc/group"
     fi
+    fsckid=$(fsck_id)
+    [[ $fsckid =~ ^[0-9]+$ ]] || die "no kFsckId in the $b board facts"
+    if ((fsckid > 0)); then
+        sudo -n grep -qx "fsck:x:$fsckid:$fsckid:fsck:/:/bin/false" "$t/rn/etc/passwd" &&
+            sudo -n grep -qx "fsck:x:$fsckid:" "$t/rn/etc/group" || die "no fsck user and group $fsckid in the image"
+        [[ $(sudo -n awk -F: -v id="$fsckid" '$3 == id' "$t/rn/etc/passwd" "$t/rn/etc/group" | wc -l) == 2 ]] ||
+            die "id $fsckid is used more than once in /etc/passwd or /etc/group"
+    fi
     [[ $(sudo -n cat "$t/rn/etc/funeos/vfat.opts") == "$("$repo/build/lib/vfatopts.sh" "$b")" ]] ||
         die "vfat.opts differs from kVfatData"
     case $("$repo/build/lib/trait.sh" "$b" kPlayerKeepData) in
@@ -832,10 +857,16 @@ EOF
     fi
     x=$("$repo/build/lib/trait.sh" "$b" kFsckExfat) || die "no kFsckExfat in the $b board facts"
     if [[ -n $x ]]; then
+        ((fsckid > 0)) || die "kFsckId $fsckid in the $b board facts, ${x#/} runs as an account with an id above 0"
         sudo -n cmp -s "$t/rn$x" "$dir/gen$x" || die "${x#/} is not the build/pkg/exfatprogs.sh one"
-        echo "fw-$b: ${x#/} exfatprogs $(sudo -n md5sum < "$t/rn$x" | cut -c1-32)"
+        [[ $(sudo -n stat -c '%u %g %a' "$t/rn${x%/*}" "$t/rn$x") == "0 0 111"$'\n'"0 0 755" ]] ||
+            die "${x%/*} is not root 0111 with ${x##*/} root 0755 in the image"
+        [[ $(sudo -n find "$t/rn${x%/*}" -mindepth 1 -printf '%P\n') == "${x##*/}" ]] ||
+            die "${x%/*} holds more than ${x##*/} in the image"
+        echo "fw-$b: ${x#/} exfatprogs $(sudo -n md5sum < "$t/rn$x" | cut -c1-32), alone in ${x%/*} root 0111, uid $fsckid"
     else
         ! sudo -n test -e "$t/rn/usr/sbin/fsck.exfat" || die "usr/sbin/fsck.exfat in the image, kFsckExfat is empty"
+        ! sudo -n test -e "$t/rn/usr/lib/funeos/fsck" || die "usr/lib/funeos/fsck in the image, kFsckExfat is empty"
     fi
     sudo -n cmp -s "$t/rn/bin/busybox" "$dir/gen/bin/busybox" || die "bin/busybox is not the build/pkg/busybox.sh one"
     ! sudo -n cmp -s "$t/rn/bin/busybox" "$u/rootfs/bin/busybox" || die "bin/busybox is the stock one"
@@ -1017,6 +1048,14 @@ ext4_pack() {
     printf 'funeos-system %s %s\n' "$u" $((size / 4096)) | dd of="$img" bs=4096 seek=$((size / 4096)) conv=notrunc status=none
 }
 
+ext4_mode() {
+    local img=$1 p=$2 m=$3 err
+    err=$(SOURCE_DATE_EPOCH="$epoch" LC_ALL=C "$e2h/debugfs" -w -R "sif $p mode $m" "$img" 2>&1 > /dev/null) ||
+        die "${img##*/}: debugfs sif $p mode $m failed"
+    err=$(grep -v '^debugfs ' <<< "$err" || true)
+    [[ -z $err ]] || die "${img##*/}: debugfs sif $p mode $m: ${err//$'\n'/ }"
+}
+
 ext4_check() {
     local w n=0
     [[ $(od -An -tx1 -j1080 -N2 "$1" | tr -d ' \n') == 53ef ]] || die "$2 has no ext4 magic 0xEF53 at byte 1080"
@@ -1139,9 +1178,16 @@ stage_inputs() {
                 [[ $web =~ ^[0-9]+$ ]] || die "no kWebId in the $b board facts"
                 (( web > 0 )) || die "kWebId $web in the $b board facts, the web account needs an id above 0"
                 ;;
-            *) die "$recipe names account $a, want mtp, gl or web" ;;
+            fsck)
+                [[ -n $ckexf ]] || die "$recipe names account fsck, kFsckExfat is empty in the $b board facts"
+                fsckid=$(fsck_id)
+                [[ $fsckid =~ ^[0-9]+$ ]] || die "no kFsckId in the $b board facts"
+                (( fsckid > 0 )) || die "kFsckId $fsckid in the $b board facts, the fsck account needs an id above 0"
+                ;;
+            *) die "$recipe names account $a, want mtp, gl, web or fsck" ;;
         esac
     done
+    [[ -z $ckexf || " ${accts[*]} " == *" fsck "* ]] || die "$recipe has no fsck account, ${ckexf#/} runs as it"
     [[ -z $(for a in "${accts[@]}"; do account "$a"; done | LC_ALL=C sort | uniq -d) ]] ||
         die "the ids of the accounts ${accts[*]} are not distinct"
 }
@@ -1183,12 +1229,13 @@ account() {
         mtp) echo "$id" ;;
         gl) echo "$gl" ;;
         web) echo "$web" ;;
-        *) die "$recipe names account $1, want mtp, gl or web" ;;
+        fsck) echo "$fsckid" ;;
+        *) die "$recipe names account $1, want mtp, gl, web or fsck" ;;
     esac
 }
 
 stage_rootfs() {
-    local p d f a m tag path files tc lics n= size ver wr wf
+    local p d f a m tag path files tc lics n= size ver wr wf jail=
     hook_kernel check
     stage_inputs
     fall_check "$o/fallback"
@@ -1242,6 +1289,9 @@ stage_rootfs() {
     fi
     if [[ -n $ckexf ]]; then
         add 755 "$exf/fsck.exfat" "${ckexf#/}" exfatprogs
+        jail=${ckexf#/}
+        jail=${jail%/*}
+        echo "./$jail d 111 exfatprogs" >> "$manifest"
     fi
     if [[ $arch == a32 ]]; then
         add 755 "$e2fs/tune2fs" sbin/tune2fs e2fsprogs
@@ -1412,10 +1462,12 @@ stage_rootfs() {
         (( size <= fsmax - 4096 )) ||
             die "system.img $size bytes for a $n byte stage plus 20 %, the system partition holds $fsmax less the 4096 byte stamp"
         ext4_pack "$stage" "$dir/system.new" "$size" no yes
+        [[ -z $jail ]] || ext4_mode "$dir/system.new" "/$jail" 040111
     else
         "${pm[@]}" image exists "$image" || "${pm[@]}" build -q -t "$image" "$repo/build/lib/container" > /dev/null
         "${pm[@]}" run --rm --network none -v "$dir:/w" "$image" mksquashfs /w/stage /w/system.new -comp "$comp" -b "$block" \
-            -noappend -no-xattrs -all-root -quiet -no-progress -all-time "$epoch" -mkfs-time "$epoch" > /dev/null
+            -noappend -no-xattrs -all-root -quiet -no-progress -all-time "$epoch" -mkfs-time "$epoch" \
+            ${jail:+-p "$jail m 111 0 0"} > /dev/null
         truncate -s %4096 "$dir/system.new"
     fi
     (( $(stat -c %s "$dir/system.new") <= fsmax )) || die "system.img $(stat -c %s "$dir/system.new") bytes, the system partition holds $fsmax"
@@ -1600,6 +1652,7 @@ for p in sorted(set(want) - seen):
     print(f"{p}: built, not in the image")
 EOF
     )
+    [[ -z $ckexf || ! -d $t/rn${ckexf%/*} ]] || chmod 755 "$t/rn${ckexf%/*}"
     [[ -z $bad ]] || { echo "$bad" | head -20 >&2; die "image differs from what BOARD=$b ${rdir#"$repo"/}/fw.sh rootfs built"; }
     [[ $fs == cpio ]] ||
         echo "fw-$b: system.img holds exactly the $(wc -l < "$dir/$b.files") built entries, owner 0:0, modes and contents as built, no setuid or setgid"
@@ -1653,9 +1706,19 @@ EOF
     fi
     if [[ -n $ckexf ]]; then
         cmp -s "$t/rn$ckexf" "$exf/fsck.exfat" || die "${ckexf#/} is not the build/pkg/exfatprogs.sh one"
-        echo "fw-$b: ${ckexf#/} exfatprogs $(md5sum < "$t/rn$ckexf" | cut -c1-32)"
+        if [[ $fs != cpio ]]; then
+            f=$(awk -v d="${ckexf%/*}" -v pre="$pre" '{p = substr($NF, length(pre) + 1)} p == d || index(p, d "/") == 1 {print $1, $2, p}' \
+                "$t/list" | LC_ALL=C sort)
+            [[ $f == "-rwxr-xr-x 0/0 $ckexf"$'\n'"d--x--x--x 0/0 ${ckexf%/*}" ]] ||
+                die "${ckexf%/*} in $lab is not root 0111 holding only ${ckexf##*/} root 0755: ${f//$'\n'/, }"
+        fi
+        [[ $(find "$t/rn${ckexf%/*}" -mindepth 1 -printf '%P\n') == "${ckexf##*/}" ]] ||
+            die "${ckexf%/*} holds more than ${ckexf##*/} in $lab"
+        echo "fw-$b: ${ckexf#/} exfatprogs $(md5sum < "$t/rn$ckexf" | cut -c1-32), alone in ${ckexf%/*} root 0111," \
+            "uid $fsckid"
     else
-        [[ ! -e $t/rn/usr/sbin/fsck.exfat ]] || die "usr/sbin/fsck.exfat in system.img, kFsckExfat is empty"
+        [[ ! -e $t/rn/usr/sbin/fsck.exfat ]] || die "usr/sbin/fsck.exfat in $lab, kFsckExfat is empty"
+        [[ ! -e $t/rn/usr/lib/funeos/fsck ]] || die "usr/lib/funeos/fsck in $lab, kFsckExfat is empty"
     fi
     echo "fw-$b: passwords locked, no mtd0 write helper or its marker, board $b, init scripts end in exit 0, init and" \
         "sourced scripts parse with sh -n, card options as the board"

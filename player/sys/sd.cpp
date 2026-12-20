@@ -4324,10 +4324,8 @@ void SdMachine::repair_claimed(SdJob& j)
                                      "--side",   p_.fix_side, "--progress", p_.fix_prog,
                                      "--bound",  std::to_string(fix_vol_.fix_scale * kRepairMs)};
     if (fix_vol_.fs == "exfat") {
-        argv.push_back("--claim");
-        argv.push_back(part_);
-        ops_.drop(fd);
-        fd = -1;
+        argv.push_back("--fs");
+        argv.push_back("exfat");
     }
     std::string line;
     for (const std::string& a : argv)
@@ -4694,8 +4692,9 @@ bool SdMachine::adopt_fix()
     size_t b = c.find(std::string("\0--bound\0", 9));
     if (b != std::string::npos)
         sscanf(c.c_str() + b + 9, "%9llu", &bound);
-    fix_ms_ = std::max<int64_t>(kRepairMs, (int64_t)bound) +
-              (c.find(std::string("\0--claim\0", 9)) != std::string::npos ? kCheckSlackMs : 0);
+    bool slack = c.find(std::string("\0--claim\0", 9)) != std::string::npos ||
+                 c.find(std::string("\0--fs\0exfat\0", 12)) != std::string::npos;
+    fix_ms_ = std::max<int64_t>(kRepairMs, (int64_t)bound) + (slack ? kCheckSlackMs : 0);
     fix_until_ = ops_.now_ms() + fix_ms_;
     int64_t prefer = -1;
     unsigned long long from = 0;

@@ -35,7 +35,8 @@ Scratch: \$FUNEOS_M500_SCRATCH (default \$FUNEOS_WORK/m500-fw). Output: \$FUNEOS
 init_boot.img, system.img, rootfs.tgz, md5.txt, build.txt, verified.txt) and \$FUNEOS_WORK/out/m500.upt.
 rootfs stages the root and packs it as system.img, ext4, for the image checks. pack copies the stock boot to boot.img
 and the init_boot image to init_boot.img, and writes rootfs.tgz, the staged root as a gzip tar: root relative names
-in sorted order, owner 0:0, every time set to the build time. upt writes m500.upt, container v2 (FNM500U1): boot.img
+in sorted order, owner 0:0, every time set to the build time, each mode its manifest row's (a dir whose row gives
+the owner no read, the fsck jail's 111, is staged 755). upt writes m500.upt, container v2 (FNM500U1): boot.img
 as boot, init_boot.img as initboot, rootfs.tgz as rootfs, and the image's etc/funeos/changes as its change block. A
 seq 0 build of class release leaves it unsigned. A seq 0 test build of class testkey (FUNEOS_SIG_TESTKEY=1) signs it
 with the test key into m500.upt.sig, checked with the host funeos-fwsig (BOARD=m500 player/build.sh host, needed by

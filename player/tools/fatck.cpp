@@ -9,7 +9,7 @@
 #include <poll.h>
 #include <string>
 #include <sys/ioctl.h>
-#include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <sys/wait.h>
@@ -22,6 +22,7 @@
 #include "../sys/cardlayout.h"
 #include "../sys/fat.h"
 #include "../sys/fatdir.h"
+#include "../svc/spawn.h"
 
 namespace {
 
@@ -34,7 +35,7 @@ int usage()
 {
     fprintf(stderr, "usage: funeos-fatck [--claim PATH] [--out FILE] [--progress FILE] [--bound MS]\n"
                     "       funeos-fatck --repair --vol SERIAL:TOTAL [--start SECTOR] --log FILE --pend FILE\n"
-                    "                    --side DIR [--claim PATH] [--out FILE] [--progress FILE] [--bound MS]\n"
+                    "                    --side DIR [--claim PATH] [--out FILE] [--progress FILE] [--bound MS] [--fs exfat]\n"
                     "       funeos-fatck --probe PATH --record FILE [--pend FILE]\n"
                     "       funeos-fatck --key PATH\n"
                     "       funeos-fatck --fmtpend FILE --dev PATH --cid CID\n"
@@ -143,47 +144,71 @@ void exfat_take(ExfatRun& x, bool out, const std::string& l, bool over)
 
 size_t exfat_need(uint32_t clusters) { return (size_t)(3 * ((uint64_t)clusters / 8 + 1) + (16u << 20)); }
 
-ExfatRun exfat_run(const char* mode, const char* dev, int keep, size_t need, int64_t bound_ms,
-                   const std::string& budget)
+pid_t fsck_spawn(const fd::SvcSpawn& s)
+{
+    if constexpr (*fd::board::kFsckExfat != 0)
+        return fd::svc_spawn(s);
+    else
+        return -1;
+}
+
+ExfatRun exfat_run(const char* mode, int claim, size_t need, int64_t bound_ms, const std::string& budget)
 {
     ExfatRun x;
-    std::vector<const char*> args = {fd::board::kFsckExfat, mode};
+    std::string exe = fd::board::kFsckExfat, jail = exe.substr(0, exe.rfind('/'));
+    fd::SvcSpawn s;
+    s.name = "fsck.exfat";
+    s.argv = {s.name, mode};
     if (!budget.empty()) {
-        args.push_back("-t");
-        args.push_back(budget.c_str());
+        s.argv.push_back("-t");
+        s.argv.push_back(budget);
     }
-    args.push_back(dev);
-    args.push_back(nullptr);
+    s.argv.push_back("/proc/self/fd/3");
+    s.uid = (uid_t)fd::board::kFsckId;
+    s.gid = (gid_t)fd::board::kFsckId;
+    s.pdeath = true;
+    s.strict = true;
+    s.nice = 0;
+    s.oom = -1000;
+    s.root = jail;
+    s.path = exe.substr(jail.size());
+    s.ctl = claim;
+    s.limits = {{RLIMIT_NOFILE, 0}, {RLIMIT_NPROC, 1}, {RLIMIT_CORE, 0}};
+    if (fd::kFatRlimits) {
+        uint64_t as = 0, data = 0;
+        if (fd::fat_limits(need, &as, &data) != 0)
+            return x;
+        s.limits.push_back({RLIMIT_DATA, data});
+        s.limits.push_back({RLIMIT_AS, as});
+    }
     int out[2], err[2];
-    if (pipe2(out, O_CLOEXEC) != 0)
+    s.exe = open(exe.c_str(), O_RDONLY | O_CLOEXEC);
+    if (s.exe < 0)
         return x;
+    if (pipe2(out, O_CLOEXEC) != 0) {
+        close(s.exe);
+        return x;
+    }
     if (pipe2(err, O_CLOEXEC) != 0) {
+        close(s.exe);
         close(out[0]);
         close(out[1]);
         return x;
     }
+    s.log = out[1];
+    s.err = err[1];
     sigset_t term, was;
     sigemptyset(&term);
     sigaddset(&term, SIGTERM);
     sigprocmask(SIG_BLOCK, &term, &was);
-    pid_t parent = getpid(), pid = fork();
-    if (pid == 0) {
-        signal(SIGTERM, SIG_DFL);
-        sigprocmask(SIG_SETMASK, &was, nullptr);
-        int n = open("/dev/null", O_RDONLY);
-        if (prctl(PR_SET_PDEATHSIG, SIGKILL) != 0 || getppid() != parent || n < 0 || dup2(n, 0) < 0 ||
-            dup2(out[1], 1) < 0 || dup2(err[1], 2) < 0 || (keep >= 0 && keep != 3 && dup2(keep, 3) < 0) ||
-            (keep == 3 && fcntl(3, F_SETFD, 0) != 0) || fd::fat_limit(need) != 0)
-            _exit(127);
-        execv(fd::board::kFsckExfat, const_cast<char* const*>(args.data()));
-        _exit(127);
-    }
+    pid_t pid = fsck_spawn(s);
     if (pid > 0)
         exfat_pid = pid;
     bool asked = exfat_term;
     sigprocmask(SIG_SETMASK, &was, nullptr);
     if (asked && pid > 0)
         kill(pid, SIGTERM);
+    close(s.exe);
     close(out[1]);
     close(err[1]);
     if (pid < 0) {
@@ -290,11 +315,10 @@ ExfatRun exfat_run(const char* mode, const char* dev, int keep, size_t need, int
     int rc = fd::fat_volume(r, size, &v);
     if (rc != fd::kFatClean)
         stop(out, rc, rc == fd::kFatIo ? "io" : "exfat");
-    exfat_end(out, v, exfat_run("-n", "/proc/self/fd/3", f, exfat_need(v.total), bound_ms, ""), false);
+    exfat_end(out, v, exfat_run("-n", f, exfat_need(v.total), bound_ms, ""), false);
 }
 
-[[noreturn]] void exfat_repair(int f, const std::string& claim, uint64_t size, const std::string& out,
-                               const fd::FatRepairOpts& o)
+[[noreturn]] void exfat_repair(int f, uint64_t size, const std::string& out, const fd::FatRepairOpts& o)
 {
     fd::FatFdReader r(f);
     fd::FatVolume v;
@@ -303,8 +327,6 @@ ExfatRun exfat_run(const char* mode, const char* dev, int keep, size_t need, int
         stop(out, rc, rc == fd::kFatIo ? "io" : "exfat");
     if (v.serial != o.serial || v.total != o.total)
         stop(out, fd::kFatNotChecked, "volume");
-    if (claim.empty())
-        stop(out, fd::kFatNotChecked, "claim");
     std::string text;
     fd::FatFileStore store;
     if (pend_text(o.pend, &text) || !store.put(o.pend, fd::fat_pend_add(text, v)))
@@ -313,12 +335,11 @@ ExfatRun exfat_run(const char* mode, const char* dev, int keep, size_t need, int
         o.progress->need(1);
         o.progress->begin("exfat", 1);
     }
-    close(f);
     struct sigaction sa {};
     sa.sa_handler = exfat_stop;
     sa.sa_flags = SA_RESTART;
     sigaction(SIGTERM, &sa, nullptr);
-    ExfatRun x = exfat_run("-f", claim.c_str(), -1, exfat_need(v.total), 0, o.bound ? std::to_string(o.bound) : "");
+    ExfatRun x = exfat_run("-f", f, exfat_need(v.total), 0, o.bound ? std::to_string(o.bound) : "");
     if (o.progress)
         o.progress->end(1);
     std::vector<uint64_t> runs;
@@ -502,7 +523,7 @@ bool read_only(int f)
 }
 
 [[noreturn]] void repair(int f, const std::string& claim, const std::string& out, const std::string& vol,
-                         const std::string& start, fd::FatRepairOpts o)
+                         const std::string& start, const std::string& fs, fd::FatRepairOpts o)
 {
     bool own = !claim.empty();
     unsigned long long total = 0;
@@ -537,8 +558,14 @@ bool read_only(int f)
     fd::FatFdReader r(f);
     if (r.read(0, s, sizeof s))
         stop(out, fd::kFatIo, "io");
-    if (*fd::board::kFsckExfat && fd::fat_fs(s) == "exfat")
-        exfat_repair(f, claim, size, out, o);
+    std::string got = fd::fat_fs(s);
+    if (!fs.empty() && got != fs) {
+        fprintf(stderr, "funeos-fatck: --fs %s, the boot sector reads %s, not repaired\n", fs.c_str(),
+                got.empty() ? "no fs" : got.c_str());
+        stop(out, fd::kFatNotChecked, "fs");
+    }
+    if (*fd::board::kFsckExfat && got == "exfat")
+        exfat_repair(f, size, out, o);
     fd::FatGeom g;
     std::string why;
     bool fits = fd::fat_geom(s, size, &g, &why) == fd::kFatClean && !fd::fat_over_cap(g);
@@ -562,7 +589,7 @@ bool read_only(int f)
 int main(int argc, char** argv)
 {
     std::string claim, out, probe_path, record, vol, start, pend, log, side, progress, key_path, fmt_path, dev, cid;
-    std::string bound, rep_path, layout_path;
+    std::string bound, rep_path, layout_path, fs;
     bool fix = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -605,6 +632,8 @@ int main(int argc, char** argv)
             rep_path = v;
         else if (a == "--layout")
             layout_path = v;
+        else if (a == "--fs" && v == "exfat")
+            fs = v;
         else if (a == "--bound" && !v.empty() && v.size() < 20 &&
                  v.find_first_not_of("0123456789") == std::string::npos)
             bound = v;
@@ -615,6 +644,8 @@ int main(int argc, char** argv)
         else
             return usage();
     }
+    if (!fs.empty() && !fix)
+        return usage();
     if (!layout_path.empty()) {
         if (fix || !rep_path.empty() || !record.empty() || !claim.empty() || !out.empty() || !probe_path.empty() ||
             !vol.empty() || !start.empty() || !pend.empty() || !log.empty() || !side.empty() || !progress.empty() ||
@@ -671,7 +702,7 @@ int main(int argc, char** argv)
         o.pend = pend;
         o.side = side;
         o.bound = bound.empty() ? 0 : strtoull(bound.c_str(), nullptr, 10);
-        repair(f, claim, out, vol, start, o);
+        repair(f, claim, out, vol, start, fs, o);
     }
     uint64_t size = 0;
     int rc = size_of(f, &size, claim.empty());

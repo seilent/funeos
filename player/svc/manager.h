@@ -32,6 +32,7 @@
 #include "store.h"
 #include "sweep.h"
 #include "tracks.h"
+#include "uids.h"
 
 namespace fd {
 
@@ -98,7 +99,7 @@ struct SvcOptions {
     std::string image;
     uint32_t image_seq = 0;
     uint8_t board = 0;
-    int uid_base = 1020, uid_count = 8, uid_base2 = 1040, uid_count2 = 20;
+    int uid_base = kSvcUidBase, uid_count = kSvcUidCount, uid_base2 = kSvcUidBase2, uid_count2 = kSvcUidCount2;
     int sample_ms = 5000, spin_ms = 60000, spin_pct = 90, stat_ms = 1000, idle_ms = 60000;
     int ask_ms = 10000, page_ms = (int)svcproto::pageTimeoutMs, link_ms = 20000, confirm_ms = 60000;
     int act_ms = (int)svcproto::requestTimeoutMs, keys_card_ms = 60000;

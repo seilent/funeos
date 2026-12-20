@@ -21,7 +21,7 @@ rm all player/app/main.cpp
 /sbin/mkdosfs kMkfs=/sbin/mkdosfs player/board/v1.h
 /bin/mkfs.fat kMkfs=/bin/mkfs.fat player/board/ap80.h
 /usr/sbin/mkfs.exfat kMkfsExfat=/usr/sbin/mkfs.exfat player/board/v1.h
-/usr/sbin/fsck.exfat kFsckExfat=/usr/sbin/fsck.exfat player/board/v1.h
+/usr/lib/funeos/fsck/fsck.exfat kFsckExfat=/usr/lib/funeos/fsck/fsck.exfat player/board/v1.h
 /etc/init.d/adb/S440adb kAdbScript=/etc/init.d/adb/S440adb player/board/v1.h
 /etc/init.d/S05adb kAdbScript=/etc/init.d/S05adb player/board/a105.h
 /usr/libexec/funeos-adb kAdbScript=/usr/libexec/funeos-adb player/board/a30.h

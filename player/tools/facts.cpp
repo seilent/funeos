@@ -5,6 +5,7 @@
 
 #include "../board/board.h"
 #include "../board/glkinds.h"
+#include "../svc/uids.h"
 
 #ifdef FD_FACTS_VALUES
 #include <array>
@@ -37,6 +38,25 @@ constexpr const char* kSignFile = "";
 #endif
 }
 using namespace absent;
+}
+
+namespace fd {
+
+constexpr long id_of(long v) { return v; }
+
+constexpr long id_of(board::absent::None) { return 0; }
+
+constexpr bool in_range(long id, long base, long count) { return id >= base && id < base + count; }
+
+static_assert(!*board::kFsckExfat || board::kFsckId > 0, "a board with fsck.exfat names its fsck uid in kFsckId");
+static_assert(board::kFsckId == 0 ||
+                  (board::kFsckId != board::kMtpId && board::kFsckId != board::kWebId &&
+                   board::kFsckId != board::kDhcpId && board::kFsckId != id_of(board::kGlId) &&
+                   board::kFsckId != id_of(board::kReadOpenId) &&
+                   !in_range(board::kFsckId, kSvcUidBase, kSvcUidCount) &&
+                   !in_range(board::kFsckId, kSvcUidBase2, kSvcUidCount2)),
+              "kFsckId is a uid no other id trait or service range takes");
+
 }
 
 using namespace fd;
@@ -540,7 +560,7 @@ int values()
     FD_TRAIT(kDataMode) FD_TRAIT(kDataUuid)
     FD_TRAIT(kMtpUsbBuffer) FD_TRAIT(kMkfs) FD_TRAIT(kMkfsLabel) FD_TRAIT(kMkfsExcl) FD_TRAIT(kMkfsAlign)
     FD_TRAIT(kFatClusterCap) FD_TRAIT(kFormatK) FD_TRAIT(kFormatTable) FD_TRAIT(kRecoveryCard) FD_TRAIT(kMkfsExfat)
-    FD_TRAIT(kFsckExfat) FD_TRAIT(kUpdateKind)
+    FD_TRAIT(kFsckExfat) FD_TRAIT(kFsckId) FD_TRAIT(kUpdateKind)
     FD_TRAIT(kUpdateFile) FD_TRAIT(kSignFile) FD_TRAIT(kUpdateOther) FD_TRAIT(kRecoveryNames) FD_TRAIT(kRecNames)
     FD_TRAIT(kNvpModel) FD_TRAIT(kRecoveryCardRw)
     FD_TRAIT(kUpdateProduct) FD_TRAIT(kDeviceName) FD_TRAIT(kPlayerPkg) FD_TRAIT(kPlayerFile) FD_TRAIT(kPlayerKeepData)
@@ -589,6 +609,7 @@ int values()
     pred("cpuboost", board::kCpuBoost);
     pred("drm_presenter", board::kDisplay != board::Display::Fbdev);
     pred("dx160", !strcmp(board::kName, "dx160"));
+    pred("fsck", *board::kFsckExfat);
     pred("gl", board::kBackend == board::BackendKind::Gl);
     pred("gpufloor", *board::kGpuFloorNode);
     pred("hosted", board::kHosted);
@@ -642,6 +663,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     text("kMkfs", board::kMkfs);
     text("kMkfsExfat", board::kMkfsExfat);
     text("kFsckExfat", board::kFsckExfat);
+    num("kFsckId", board::kFsckId);
     flag("kExfatReadOnly", board::kExfatReadOnly);
     list("kRecoveryNames", board::kRecoveryNames);
     flag("kPlayerPkg", board::kPlayerPkg);

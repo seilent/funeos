@@ -38,6 +38,18 @@ void put_num(char* b, size_t& n, size_t cap, int v)
         b[n++] = d[--k];
 }
 
+bool caps_none()
+{
+    __user_cap_header_struct h{_LINUX_CAPABILITY_VERSION_3, 0};
+    __user_cap_data_struct d[2] = {};
+    if (syscall(SYS_capget, &h, d) != 0)
+        return false;
+    for (const __user_cap_data_struct& x : d)
+        if (x.effective || x.permitted || x.inheritable)
+            return false;
+    return true;
+}
+
 [[noreturn]] void child_exit(int code, const char* step)
 {
     int e = errno;
@@ -97,24 +109,25 @@ pid_t svc_spawn(const SvcSpawn& s)
     pid_t pid = fork();
     if (pid != 0)
         return pid;
-    sigset_t none;
-    sigemptyset(&none);
-    sigprocmask(SIG_SETMASK, &none, nullptr);
     struct sigaction dfl {};
     dfl.sa_handler = SIG_DFL;
     for (int sig = 1; sig < NSIG; sig++)
         if (sig != SIGKILL && sig != SIGSTOP)
             sigaction(sig, &dfl, nullptr);
+    sigset_t none;
+    sigemptyset(&none);
+    sigprocmask(SIG_SETMASK, &none, nullptr);
     setsid();
     int exe = fcntl(s.exe, F_DUPFD_CLOEXEC, 10), ctl = s.ctl < 0 ? -1 : fcntl(s.ctl, F_DUPFD, 10);
     int data = s.data < 0 ? -1 : fcntl(s.data, F_DUPFD, 10), log = s.log < 0 ? -1 : fcntl(s.log, F_DUPFD, 10);
-    int payload = s.payload < 0 ? -1 : fcntl(s.payload, F_DUPFD, 10);
+    int payload = s.payload < 0 ? -1 : fcntl(s.payload, F_DUPFD, 10), err = s.err < 0 ? -1 : fcntl(s.err, F_DUPFD, 10);
     if (exe < 0 || (s.ctl >= 0 && ctl < 0) || (s.data >= 0 && data < 0) || (s.log >= 0 && log < 0) ||
-        (s.payload >= 0 && payload < 0))
+        (s.payload >= 0 && payload < 0) || (s.err >= 0 && err < 0))
         _exit(110);
-    int null = ::open("/dev/null", O_RDWR | O_CLOEXEC), out = log >= 0 ? log : null;
-    if (null < 0 || dup2(null, 0) != 0 || dup2(out, 1) != 1 || dup2(out, 2) != 2 || (ctl >= 0 && dup2(ctl, 3) != 3) ||
-        (data >= 0 && dup2(data, 4) != 4) || (payload >= 0 && dup2(payload, 5) != 5))
+    int null = ::open("/dev/null", O_RDWR | O_CLOEXEC), out = log >= 0 ? log : null, out2 = err >= 0 ? err : out;
+    if (null < 0 || dup2(null, 0) != 0 || dup2(out, 1) != 1 || dup2(out2, 2) != 2 ||
+        (ctl >= 0 && dup2(ctl, 3) != 3) || (data >= 0 && dup2(data, 4) != 4) ||
+        (payload >= 0 && dup2(payload, 5) != 5))
         _exit(111);
     if (ctl < 0)
         ::close(3);
@@ -137,6 +150,17 @@ pid_t svc_spawn(const SvcSpawn& s)
         child_exit(118, "chroot");
     if (!s.root.empty() && chdir("/") != 0)
         child_exit(118, "chdir root");
+    if (s.strict) {
+        errno = 0;
+        if (geteuid() != 0)
+            child_exit(109, "strict start euid");
+        if (prctl(PR_GET_SECUREBITS, 0, 0, 0, 0) != 0)
+            child_exit(109, "strict start securebits");
+        if (!uid || !gid)
+            child_exit(109, "strict start target id");
+        if (caps)
+            child_exit(109, "strict start caps asked");
+    }
     if (caps && prctl(PR_SET_KEEPCAPS, 1, 0, 0, 0) != 0)
         child_exit(124, "keepcaps");
     if (s.drop) {
@@ -152,6 +176,15 @@ pid_t svc_spawn(const SvcSpawn& s)
         if (syscall(SYS_getresuid, &r, &e, &sv) != 0 || r != uid || e != uid || sv != uid ||
             syscall(SYS_getresgid, &gr, &ge, &gs) != 0 || gr != gid || ge != gid || gs != gid)
             child_exit(116, "id check");
+    }
+    if (s.strict) {
+        errno = 0;
+        if (!s.drop)
+            child_exit(108, "strict drop not asked");
+        if (syscall(SYS_getgroups, 0, nullptr) != 0)
+            child_exit(108, "strict drop groups");
+        if (!caps_none())
+            child_exit(108, "strict drop caps");
     }
     if (caps && syscall(SYS_capset, &cap_h, cap_d) != 0)
         child_exit(125, "capset");

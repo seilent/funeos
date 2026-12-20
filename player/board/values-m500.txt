@@ -296,7 +296,8 @@ trait kFormatK 0
 trait kFormatTable 0
 trait kRecoveryCard 0
 trait kMkfsExfat "/usr/sbin/mkfs.exfat"
-trait kFsckExfat "/usr/sbin/fsck.exfat"
+trait kFsckExfat "/usr/lib/funeos/fsck/fsck.exfat"
+trait kFsckId 1064
 trait kUpdateKind InitUpt
 trait kUpdateFile "m500.upt"
 trait kSignFile "m500.upt"
@@ -349,6 +350,7 @@ pred bgal 0
 pred cpuboost 0
 pred drm_presenter 1
 pred dx160 0
+pred fsck 1
 pred gl 0
 pred gpufloor 0
 pred hosted 0

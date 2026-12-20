@@ -8,7 +8,8 @@ top=$(cd "$1" && pwd)
 repo=$(cd "$top/.." && pwd)
 list=$repo/build/lib/playercmds.txt
 [[ -f $list ]] || { echo "playercmds.sh: no $list" >&2; exit 2; }
-names='"(/usr)?/s?bin/[A-Za-z0-9_.+-]+"|"/usr/libexec/[A-Za-z0-9_.+/-]+"|"/etc/init\.d/[A-Za-z0-9_.+/-]+"'
+names='"(/usr)?/s?bin/[A-Za-z0-9_.+-]+"|"/usr/libexec/[A-Za-z0-9_.+/-]+"|"/usr/lib/funeos/[A-Za-z0-9_.+/-]+"'
+names+='|"/etc/init\.d/[A-Za-z0-9_.+/-]+"'
 calls='(^|[^A-Za-z0-9_])((system|popen)[[:space:]]*\([[:space:](]*"[^" ]+'
 calls+='|(execlp|execvp|execvpe)[[:space:]]*\([[:space:]]*"[^"]+"'
 calls+='|posix_spawnp[[:space:]]*\([^,]*,[[:space:]]*"[^"]+")'

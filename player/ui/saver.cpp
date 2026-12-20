@@ -17418,7 +17418,7 @@ bool Saver::mv_lay_credits(MvSlot& s)
     }
     for (size_t r = 0; r < roles.size(); r++) {
         if (gap + ((names[r].width64 + 63) >> 6) > wide)
-            names[r] = mv_dots(name_st[r], *text[r], wide - gap);
+            names[r] = mv_dots(name_st[r], *text[r], wide - gap, {}, nullptr, base_dir(*text[r]));
         int base = (int)r * pitch + fonts_.ascent(em);
         for (int k = 0; k < 2; k++) {
             const GlyphRun& run = k ? names[r] : roles[r];
@@ -17509,9 +17509,9 @@ bool Saver::mv_lay_header(MvSlot& s, const MvLayout& lay)
     s.cut = run.width64 > (int64_t)width * 64;
     bool both = !ar_.artist.empty() && !ar_.title.empty();
     if (s.cut && both && fonts_.run(st, "…-" + ar_.title, Dir::Auto).width64 <= (int64_t)width * 64)
-        run = mv_dots(st, ar_.artist, width, "-" + ar_.title);
+        run = mv_dots(st, ar_.artist, width, "-" + ar_.title, nullptr, base_dir(t));
     else if (s.cut)
-        run = mv_dots(st, both ? ar_.title : t, width);
+        run = mv_dots(st, both ? ar_.title : t, width, {}, nullptr, base_dir(both ? ar_.title : t));
     int x0 = -(int)((run.width64 + 127) / 128), base = fonts_.ascent(st.px);
     for (const GlyphRun::G& q : run.g) {
         Rect b;
@@ -17683,6 +17683,7 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
             text = head + join + text;
             from = (uint32_t)(head.size() + std::string_view(join).size()) + 1;
         }
+        Dir text_dir = base_dir(text);
         bool serif = r.face == MvFace::Serif || (r.face == MvFace::Lyric && kana(text));
         const MvLayout* ll = r.label_layout != kMvNone ? &mv_layout(look, r.label_layout) : nullptr;
         bool stack = r.stack && !join && !head.empty();
@@ -17696,7 +17697,7 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
                 l.st.track64 = fx_round(fx_mul(r.track, fx_int(l.st.px * 64)));
                 l.lst.track64 = fx_round(fx_mul(ll ? r.label_track : r.track, fx_int(l.lst.px * 64)));
                 l.label = join || head.empty() ? GlyphRun{} : fonts_.run(l.lst, head, Dir::Auto);
-                l.name = fonts_.run(l.st, join || r.field != MvField::Label ? text : std::string(), Dir::Auto);
+                l.name = fonts_.run(l.st, join || r.field != MvField::Label ? text : std::string(), text_dir);
                 l.lw = (int)((l.label.width64 + 63) >> 6);
                 l.nw = (int)((l.name.width64 + 63) >> 6);
             };
@@ -17744,9 +17745,9 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
                         w.nw = (int)((w.name.width64 + 63) >> 6);
                         out.push_back(std::move(w));
                     }
-                    Laid z{{}, fonts_.run(l.st, rest, Dir::Auto), {}, l.st, l.lst, &r};
+                    Laid z{{}, fonts_.run(l.st, rest, text_dir), {}, l.st, l.lst, &r};
                     if (uint32_t k = 0; z.name.width64 > (int64_t)room * 64) {
-                        z.name = mv_dots(z.st, rest, room, {}, &k);
+                        z.name = mv_dots(z.st, rest, room, {}, &k, text_dir);
                         shown = (uint32_t)(rest.data() - text.data()) + k;
                     }
                     z.nw = (int)((z.name.width64 + 63) >> 6);
@@ -17755,8 +17756,9 @@ bool Saver::mv_lay_rows(MvSlot& s, const MvLook& look, const MvTitleRow* rows, u
                 }
             }
             if (span(gap) > room && !text.empty())
-                l.name = join || r.field != MvField::Label ? mv_dots(l.st, text, std::max(1, room - cut), {}, &shown)
-                                                           : mv_dots(l.lst, head, std::max(1, room - cut), {}, &shown);
+                l.name = join || r.field != MvField::Label
+                             ? mv_dots(l.st, text, std::max(1, room - cut), {}, &shown, text_dir)
+                             : mv_dots(l.lst, head, std::max(1, room - cut), {}, &shown);
             l.nw = (int)((l.name.width64 + 63) >> 6);
             out.push_back(std::move(l));
         };
@@ -18706,7 +18708,7 @@ bool Saver::mv_lay_card(MvSlot& s)
             }
             uint32_t kept = (uint32_t)ar_.title.size();
             if (run.width64 > (int64_t)inside(t) * 64)
-                run = mv_dots(t, ar_.title, inside(t), {}, &kept);
+                run = mv_dots(t, ar_.title, inside(t), {}, &kept, base_dir(ar_.title));
             return kept;
         };
         uint32_t shown = lay_title(kOne, title, head);
@@ -18754,7 +18756,7 @@ bool Saver::mv_lay_card(MvSlot& s)
             continue;
         GlyphRun run = r ? who : head;
         if (r && run.width64 > (int64_t)wide * 64)
-            run = mv_dots(st, t, wide);
+            run = mv_dots(st, t, wide, {}, nullptr, base_dir(t));
         int x0 = -(int)((run.width64 + 127) / 128);
         if (!r)
             half = -x0;

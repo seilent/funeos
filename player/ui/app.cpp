@@ -32074,10 +32074,16 @@ bool App::back_box(fx x, fx y) const
     }
 }
 
-void App::drop_pulldown()
+void App::drop_pulldown(int64_t land)
 {
     pull_.dismiss();
     over_ = Over::None;
+#ifdef FD_GL
+    if (land >= 0 && hud_land(land))
+        return;
+#else
+    (void)land;
+#endif
     full_redraw("drop_pulldown");
 }
 
@@ -45880,7 +45886,8 @@ void App::pull_ops(Frame& f, const PullDown& pd, int64_t now)
         o->a = alpha256(fx_mul(l.alpha, tok::scrim_overlay_alpha));
     }
     if (Op* o = f.add(OpKind::Quad, kOverPanel)) {
-        o->layer = kOvLayer;
+        o->layer = panel_draws() ? kOvLayerId : kOvLayer;
+        o->version = over_ver_;
         o->src = kScreen;
         o->xf = Xform::at(0, -fx_int(px(l.dy)));
         o->a = alpha256(l.alpha);
@@ -45947,7 +45954,7 @@ App::GpuLayer* App::over_gpu(int role)
 bool App::over_lowers() const
 {
     return over_landing_ || over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Guard ||
-           over_ == Over::Keyboard || over_ == Over::Jump;
+           over_ == Over::Keyboard || over_ == Over::Jump || over_ == Over::PullDown;
 }
 
 bool App::over_page_ok() const
@@ -45975,11 +45982,15 @@ uint16_t App::panel_id() const
         (over_ == Over::Dialog && dialog_ == DialogKind::WebPair) || (nav_on() && !stack_.empty()) || move_.live() ||
         page_gen_ == kPageSaver)
         return 0;
-    return over_ == Over::Sheet ? kOvLayerId : over_ == Over::Dialog || over_ == Over::Guard ? kOvCoverId : 0;
+    if (over_ == Over::Sheet || over_ == Over::PullDown)
+        return kOvLayerId;
+    return over_ == Over::Dialog || over_ == Over::Guard ? kOvCoverId : 0;
 }
 
 Rect App::panel_rect(uint16_t id) const
 {
+    if (id == kOvLayerId && over_ == Over::PullDown)
+        return kScreen;
     int b = menu_.bottom_px();
     return (id == kOvLayerId ? Rect{0, b - menu_.panel_h(), kPortraitW, b} : layer_bounds_).intersect(kScreen);
 }
@@ -46324,6 +46335,7 @@ void App::pull_layer_prep(int64_t now)
         pd.render(lc, fonts_, glyphs_, now);
         fonts_.begin_frame(kGlyphCap);
     }
+    over_whole();
     over_preps_++;
     pull_prep_ = pd.info();
     if (fonts_.owed_epoch() == epoch)
@@ -46769,11 +46781,17 @@ void App::draw_overlay(int64_t now, Presenter& p)
         over_dirty_ = true;
     if (over_ == Over::PullDown) {
         if (!pull_.visible(now)) {
-            drop_pulldown();
+            drop_pulldown(now);
             frame_at(now, p);
             return;
         }
-        Rect d = over_dirty_ ? kScreen : pull_.dirty(now), pg;
+#ifdef FD_GL
+        bool own = !menu_master_;
+#else
+        bool own = true;
+#endif
+        bool whole = over_dirty_ || !own || layer1_gen_ != over_gen_;
+        Rect d = whole ? kScreen : pull_.dirty(now), pg;
         uint32_t pv = page_quad_ver();
         if (pv != pull_page_ && !page_log_.span(pull_page_, pv, pg))
             pg = kScreen;
@@ -46786,12 +46804,20 @@ void App::draw_overlay(int64_t now, Presenter& p)
         if (!d.empty()) {
             over_renders_++;
             fonts_.begin_frame(-1);
-            menu_scratch();
+            if (whole)
+                menu_scratch();
             Canvas lc = layer_canvas(layer_[1]);
             pull_.render(lc, fonts_, glyphs_, now, d);
             fonts_.begin_frame(kGlyphCap);
+            if (whole) {
+                over_whole();
+            } else {
+                over_log_.add(over_ver_, over_ver_ + 1, d);
+                over_ver_++;
+            }
         }
         pull_drawn_ = l;
+        over_panel_ = kScreen;
         pull_ops(over_fr_, pull_, now);
         over_show(p, now, slid ? kScreen : d.unite(pg));
         pull_page_ = pv;

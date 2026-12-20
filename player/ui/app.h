@@ -3767,7 +3767,7 @@ private:
     void vol_seek();
     bool pull_event(const Event& e, int64_t now);
     void pulldown_event(const Event& e, int64_t now);
-    void drop_pulldown();
+    void drop_pulldown(int64_t land = -1);
     void pulldown_act(int item, int64_t now);
     void pull_hold(int item, int64_t now);
     void pd_page(PageId id, int64_t now);

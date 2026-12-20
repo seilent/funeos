@@ -422,6 +422,8 @@ int writer_open(const std::string& root, std::string& want, uint64_t& size)
 
 bool upd_writer(const std::string& root)
 {
+    if constexpr (board::kUpdateKind == board::UpdateKind::RkRec)
+        return rk_writer_ok(root);
     uint64_t size = 0;
     uint8_t sha[sig::kShaLen];
     int fd = upd_writer_same(root, size, sha);
@@ -1246,7 +1248,10 @@ WriterCheck::~WriterCheck()
 
 void WriterCheck::start(const std::string& root)
 {
-    th_ = std::thread([this, root] { ok_ = upd_writer(root); });
+    th_ = std::thread([this, root] {
+        lower_priority(10, true);
+        ok_ = upd_writer(root);
+    });
 }
 
 bool WriterCheck::present()

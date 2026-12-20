@@ -282,13 +282,15 @@ std::string rk_boot_rule(const UpdEnv& env)
     return boot_rule(img.data(), img.size(), rk_sha1);
 }
 
-int rk_writer(const std::string& root, uint64_t& size, uint8_t* sha)
+namespace {
+
+bool writer_compose(const std::string& root, std::vector<uint8_t>& out, uint8_t* sha)
 {
     std::string sum = root + kWriterSum, ramdisk = root + kRkWriterRamdisk, why;
     struct stat st;
     if (lstat(sum.c_str(), &st) != 0 && errno == ENOENT)
-        return -1;
-    std::vector<uint8_t> rows, rd, boot, out;
+        return false;
+    std::vector<uint8_t> rows, rd, boot;
     if (!root_file(sum, rows, 4096))
         why = sum + " is no root file of at most 4096 bytes";
     else if (!root_file(ramdisk, rd, kBootMax))
@@ -299,19 +301,35 @@ int rk_writer(const std::string& root, uint64_t& size, uint8_t* sha)
                                rk_sha1, out, sha, why) &&
              why.empty())
         why = "the composed writer is no row of " + sum;
-    int fd = why.empty() ? (int)syscall(SYS_memfd_create, "funeos-writer", MFD_CLOEXEC) : -1;
-    if (why.empty() && (fd < 0 || !pwrite_full(fd, out.data(), out.size(), 0))) {
-        why = "the composed writer not held in memory";
+    if (why.empty())
+        return true;
+    fprintf(stderr, "funeos: %s, no image installs on this player\n", why.c_str());
+    return false;
+}
+
+}
+
+int rk_writer(const std::string& root, uint64_t& size, uint8_t* sha)
+{
+    std::vector<uint8_t> out;
+    if (!writer_compose(root, out, sha))
+        return -1;
+    int fd = (int)syscall(SYS_memfd_create, "funeos-writer", MFD_CLOEXEC);
+    if (fd < 0 || !pwrite_full(fd, out.data(), out.size(), 0)) {
+        fprintf(stderr, "funeos: the composed writer not held in memory, no image installs on this player\n");
         if (fd >= 0)
             close(fd);
-        fd = -1;
-    }
-    if (!why.empty()) {
-        fprintf(stderr, "funeos: %s, no image installs on this player\n", why.c_str());
         return -1;
     }
     size = out.size();
     return fd;
+}
+
+bool rk_writer_ok(const std::string& root)
+{
+    std::vector<uint8_t> out;
+    uint8_t sha[sig::kShaLen];
+    return writer_compose(root, out, sha);
 }
 
 const char* rk_loader_line() { return board::kLoaderLine; }

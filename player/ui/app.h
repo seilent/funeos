@@ -217,6 +217,7 @@ enum class OpFamily : uint8_t {
     MoveHome,
     Style,
     Nav,
+    MoveSubs,
     Count
 };
 
@@ -234,13 +235,14 @@ inline constexpr OpIds kOpIds[(int)OpFamily::Count] = {{1, 15},   {16, 64}, {1, 
                                                        {252 + Frame::kOps, 1}, {253 + Frame::kOps, 5},
                                                        {258 + Frame::kOps, 2 * (Chrome::kMaxLabels + 2)},
                                                        {294 + Frame::kOps, 21}, {315 + Frame::kOps, Frame::kOps},
-                                                       {315 + 2 * Frame::kOps, 2}};
+                                                       {315 + 2 * Frame::kOps, 2}, {317 + 2 * Frame::kOps, 16}};
 inline constexpr OpFamily kHomeOps[] = {OpFamily::Home, OpFamily::HomeItems, OpFamily::Overlay, OpFamily::Hud,
                                         OpFamily::Adjust};
 inline constexpr OpFamily kMoveOps[] = {OpFamily::Move,     OpFamily::MoveBands, OpFamily::MoveLeaveBands,
                                         OpFamily::Np,       OpFamily::Overlay,   OpFamily::Hud,
                                         OpFamily::MoveRows, OpFamily::Adjust,    OpFamily::NpParts,
-                                        OpFamily::MoveHead, OpFamily::MoveChrome, OpFamily::MoveHome};
+                                        OpFamily::MoveHead, OpFamily::MoveChrome, OpFamily::MoveHome,
+                                        OpFamily::MoveSubs};
 inline constexpr OpFamily kMvOps[] = {OpFamily::Np, OpFamily::Mv};
 inline constexpr OpFamily kVolMvOps[] = {OpFamily::Np, OpFamily::Mv, OpFamily::Hud};
 inline constexpr OpFamily kStyleOps[] = {OpFamily::Style};
@@ -1131,6 +1133,7 @@ public:
                               kMoveWord = 10, kMoveZoom = 11, kMoveLeaveWord = 12, kMoveFade = 13, kMoveLeaveLine = 15,
                               kMoveBand = op_ids(OpFamily::MoveBands).first,
                               kMoveLeaveBand = op_ids(OpFamily::MoveLeaveBands).first,
+                              kMoveSub = op_ids(OpFamily::MoveSubs).first,
                               kMoveTail = op_ids(OpFamily::MoveRows).first, kMoveBar = kMoveTail + 1,
                               kMoveLeaveTail = kMoveTail + 2, kMoveLeaveBar = kMoveTail + 3,
                               kMoveNpPeek = op_ids(OpFamily::Np).first, kMoveNpPane = kMoveNpPeek + 1,
@@ -1144,9 +1147,7 @@ public:
                               kMoveArriveParts = kMoveLeaveParts + Chrome::kMaxLabels + 2,
                               kMoveHomeParts = op_ids(OpFamily::MoveHome).first;
     static constexpr int kNpLeaveBands = 9;
-    static constexpr int kSubLines = 10;
     static_assert(kMoveNpLeave + kNpLeaveBands <= op_ids(OpFamily::Np).end(), "the T7 leave bands fit the np op block");
-    static_assert(kSubLines <= op_ids(OpFamily::MoveLeaveBands).count, "the T7 subtitle lines fit their op block");
     static constexpr uint16_t kOverPage = op_ids(OpFamily::Overlay).first, kOverBand = kOverPage + 1,
                               kOverBandPage = kOverPage + 2, kOverGround = kOverPage + 3, kOverScrim = kOverPage + 4,
                               kOverPanel = kOverPage + 5, kOverThumbPanel = kOverPage + 6, kOverToast = kOverPage + 7,

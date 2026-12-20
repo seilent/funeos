@@ -65,6 +65,7 @@ constexpr int64_t kWebMovedMs = 1000;
 constexpr const char* kOsName = "fune";
 constexpr const char* kHomeOrder[] = {"music",     "books",   "streaming", "bluetooth",
                                      "playlists", "history", "apps",      "settings"};
+constexpr int kSubLines = (int)(sizeof kHomeOrder / sizeof kHomeOrder[0]) * (int)(tok::nameLines >> kFxBits);
 constexpr const char* kMusicSub = "albums artists playlists songs genres";
 constexpr const char* kMusicSubNoLists = "albums artists songs genres";
 constexpr const char* kHistorySub = "recent new";
@@ -35621,6 +35622,7 @@ static_assert(op_ids(OpFamily::MoveHome).count == 5 + layer_ids(LayerBlock::Home
               "the move home ops hold the peek, the mark, the ring parts and every item layer");
 static_assert(2 * (sizeof kHomeOrder / sizeof kHomeOrder[0]) <= layer_ids(LayerBlock::HomeItems).count,
               "every Home item name has its name and subtitle layers in the Home items block");
+static_assert(kSubLines <= op_ids(OpFamily::MoveSubs).count, "every Home subtitle line has its T7 strip op id");
 
 bool np_layered(int part)
 {
@@ -44799,8 +44801,7 @@ bool App::np_ops(Frame& f, int64_t at)
                 xf.y += fx_int(off);
                 xf.eye -= off;
                 if (xf.front())
-                    quad(kMvSubs, (uint16_t)(kMoveLeaveBand + i), sub_srcs_[i], xf, v.at(Part::NpLeave, Prop::A, at),
-                         true);
+                    quad(kMvSubs, (uint16_t)(kMoveSub + i), sub_srcs_[i], xf, v.at(Part::NpLeave, Prop::A, at), true);
             }
             return;
         }

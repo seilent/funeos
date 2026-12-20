@@ -1145,7 +1145,7 @@ public:
     static_assert(kSubLines <= op_ids(OpFamily::MoveLeaveBands).count, "the T7 subtitle lines fit their op block");
     static constexpr uint16_t kOverPage = op_ids(OpFamily::Overlay).first, kOverBand = kOverPage + 1,
                               kOverBandPage = kOverPage + 2, kOverGround = kOverPage + 3, kOverScrim = kOverPage + 4,
-                              kOverPanel = kOverPage + 5, kOverToast = kOverPage + 7,
+                              kOverPanel = kOverPage + 5, kOverThumbPanel = kOverPage + 6, kOverToast = kOverPage + 7,
                               kOverDeco = kOverPage + 8, kOverThumb = kOverPage + 8 + JumpGrid::kDecos,
                               kOverGridBand = kOverThumb + 1, kOverPanelBand = kOverGridBand + 3,
                               kOverToastQuad = kOverPanelBand + 3, kOverToastGlow = kOverPanelBand + 4,
@@ -3738,7 +3738,6 @@ private:
     bool jump_extent(uint16_t id, PaintedExt& e) const;
     Painted jump_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a);
     bool jump_trails() const;
-    bool sheet_thumb(int64_t now, Rect panel);
     Rect jump_damage() const;
     void kbd_touch(int64_t now);
     void kbd_long(int64_t now);
@@ -4808,9 +4807,7 @@ private:
     int jwarm_n_ = 0, jrest_focus_ = -1;
     bool jrest_on_ = false, jahead_ = false, jheld_ = false;
     PageId jrest_page_ = PageId::Hub;
-    bool jfocus_ = false, sthumb_on_ = false, jsearch_lit_ = false;
-    std::unique_ptr<LayerBuf> sthumb_;
-    Rect sthumb_at_;
+    bool jfocus_ = false, jsearch_lit_ = false;
     PullDown::Info pull_prep_;
     uint32_t over_renders_ = 0, over_preps_ = 0;
     PanelLook kb_from_, pull_drawn_;

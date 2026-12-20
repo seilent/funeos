@@ -36585,7 +36585,7 @@ void App::copies_scan()
                       ring_.held_bytes() + mark_.held_bytes() + np_ring_.held_bytes() + np_ticks_.held_bytes() +
                       np_status_.held_bytes() + mem::block(hide_px_.capacity() * sizeof(Pix)) +
                       mem::block(hide_m_.capacity()) + kbd_.held_bytes() + kbd_prep_.held_bytes();
-        for (const LayerBuf* b : {jparts_.get(), jcell_.get(), sthumb_.get()})
+        for (const LayerBuf* b : {jparts_.get(), jcell_.get()})
             if (b)
                 held += b->held_bytes();
         for (const WordSet& w : words_)
@@ -45220,11 +45220,11 @@ Toast::Place App::toast_place(int64_t now) const
 namespace {
 
 constexpr uint16_t kOvPage = 64, kOvLayer = 65, kOvCover = 66, kOvGround = 67, kOvParts = 68, kOvLayerId = 69,
-                   kOvCoverId = 70, kOvThumb = 72, kOvGridA = 73, kOvGridB = 74, kOvFan = 75, kOvRing = 76,
-                   kOvKeys = 77, kOvSaver = 78;
+                   kOvCoverId = 70, kOvGridA = 73, kOvGridB = 74, kOvFan = 75, kOvRing = 76, kOvKeys = 77,
+                   kOvSaver = 78;
 
 static_assert(layer_in(LayerBlock::Overlay, kOvPage) && layer_in(LayerBlock::Overlay, kOvSaver) &&
-                  kOvParts < kOvLayerId && kOvCoverId < kOvThumb && kOvGridB < kOvFan && kOvFan + 1 == kOvRing &&
+                  kOvParts < kOvLayerId && kOvCoverId < kOvGridA && kOvGridB < kOvFan && kOvFan + 1 == kOvRing &&
                   kOvRing + 1 == kOvKeys,
               "the overlay layer ids sit in the Overlay block");
 
@@ -45516,18 +45516,6 @@ bool App::OverSrc::layer(uint16_t id, LayerRef& r) const
         r.secret = app->snap_secret_;
         return app->page_gen_ == kPageSaver || app->page_snapped();
     }
-    if (id == kOvThumb) {
-        if (!app->sthumb_on_ || !app->sthumb_)
-            return false;
-        LayerBuf& d = *app->sthumb_;
-        r.s = d.surface();
-        r.mask = mask_of(d);
-        r.key = tok::key_layer;
-        r.fmt = r.mask ? LayerFmt::Masked : LayerFmt::Opaque;
-        r.ox = app->sthumb_at_.x0;
-        r.oy = app->sthumb_at_.y0;
-        return true;
-    }
     if (id == kOvParts) {
         if (!app->jparts_)
             return false;
@@ -45758,12 +45746,19 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         Xform sx = Xform::at(0, fx_int(dy));
         over_panel_ = pr;
         over_need_ = vis.empty() ? 0 : vis.y1;
-        if (sheet_thumb(now, pr)) {
-            Rect hole{sthumb_at_.x0, sthumb_at_.y0 + dy, sthumb_at_.x1, sthumb_at_.y1 + dy};
-            around(kOverPanel, kOverPanelBand, sheet, pr, sx, a, hole, kScreen);
-            quad(kOverThumb, kOvThumb, sthumb_at_, sx, a);
-        } else {
+        Thumb th = menu_.track_thumb(now);
+        Rect r = th.on() ? th.r.intersect(pr).intersect(kScreen) : Rect{};
+        Rect hole{r.x0, r.y0 + dy, r.x1, r.y1 + dy};
+        if (r.empty() || a >= 256) {
             quad(kOverPanel, sheet, pr, sx, a);
+            if (!r.empty())
+                fill(kOverThumb, hole, kWhite, alpha256(fx_mul(th.a, l.alpha)));
+        } else {
+            fx ta = fx_mul(th.a, l.alpha);
+            around(kOverPanel, kOverPanelBand, sheet, pr, sx, a, hole, kScreen);
+            fill(kOverThumb, hole, kWhite, alpha256(fx_div(ta, kOne - l.alpha + ta)));
+            if (Op* o = quad(kOverThumbPanel, sheet, pr, sx, alpha256(fx_mul(l.alpha, kOne - th.a))))
+                o->clip = hole;
         }
     } else if (over_ == Over::Keyboard) {
         PanelLook l = kb_look(e);
@@ -46567,32 +46562,6 @@ Rect App::jump_damage() const
     if (jsearch_lit_ && jump_.search_row())
         d = d.unite(jsearch_at_);
     return d;
-}
-
-bool App::sheet_thumb(int64_t now, Rect panel)
-{
-    Thumb th = menu_.track_thumb(now);
-    Rect r = th.r.intersect(panel).intersect(kScreen);
-    sthumb_on_ = th.on() && !r.empty();
-    if (!sthumb_on_)
-        return false;
-    int w = r.x1 - r.x0, h = r.y1 - r.y0;
-    if (!sthumb_ || sthumb_->surface().w < w || sthumb_->surface().h < h)
-        sthumb_ = std::make_unique<LayerBuf>(w, h);
-    Surface from = layer_[1].surface(), to = sthumb_->surface();
-    const uint8_t* fm = mask_of(layer_[1]);
-    uint8_t* tm = mask_of(*sthumb_);
-    for (int y = 0; y < h; y++)
-        for (int x = 0; x < w; x++) {
-            to.at(x, y) = from.at(r.x0 + x, r.y0 + y);
-            if (fm && tm)
-                tm[to.index(x, y)] = fm[from.index(r.x0 + x, r.y0 + y)];
-        }
-    Canvas c = layer_canvas(*sthumb_);
-    c.set_clip(Rect{0, 0, w, h});
-    c.blend(Rect{0, 0, w, h}, kWhite, alpha256(th.a));
-    sthumb_at_ = r;
-    return true;
 }
 
 void App::jump_decos(JumpGrid& g, int64_t now, bool warm)

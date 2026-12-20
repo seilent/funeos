@@ -682,6 +682,21 @@ int NowPlaying::lyric_index() const
     return lyrics_->lines.empty() ? kNoLyrics : lrc_at(lyrics_->lines, player_->position_ms());
 }
 
+NowPlaying::PageMoving NowPlaying::page_moving(int64_t t) const
+{
+    PageMoving m;
+    bool lines = lyrics_shown();
+    if (!(held_view_.on && held_view_.land) || lyrics_shown())
+        for (int i = 0; i < 3; i++)
+            m.ring[i] = press_[i].moving(t);
+    m.idle = idle_moving(t);
+    m.look = press_[kMarkPress].moving(t) || press_[kBackPress].moving(t) || title_glow_.moving(t) ||
+             (backdrop_fading(t) && bd_now(t) >= bd_fade_at_) || dim_moving(t);
+    m.line = lines && lyr_moving(t);
+    m.art = !lines && art_ramping(t);
+    return m;
+}
+
 NowPlaying::PageKey NowPlaying::page_key(int64_t t) const
 {
     PageKey k;
@@ -690,6 +705,7 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t) const
     std::hash<std::string_view> h;
     auto mix = [](uint64_t a, uint64_t b) { return (a ^ b) * 1099511628211ull; };
     auto at = [t](bool moving) { return moving ? (uint64_t)t : 0; };
+    PageMoving m = page_moving(t);
     const HeldView* hv = held_view_.on && held_view_.land ? &held_view_ : nullptr;
     const Drop* d = hv ? &hv->drop : kept_.text >= 0 ? &kept_.drop : nullptr;
     bool held = slide_held(t), sliding = drag_.live || drag_.d != 0 || slide_busy();
@@ -707,7 +723,7 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t) const
     k.ring = mix(mix((uint32_t)(knob_shown(t) && !title_focus_ ? ring_ : -1), idle), (uint64_t)svc_heart());
     for (int i = 0; i < 3; i++)
         k.ring = mix(mix(k.ring, h(names[i] ? names[i] : "")),
-                     (ring_shown(i) ? 8 : 0) + (on[i] ? 4 : 0) + (text[i] ? 2 : 0) + at(press_[i].moving(t)));
+                     (ring_shown(i) ? 8 : 0) + (on[i] ? 4 : 0) + (text[i] ? 2 : 0) + at(m.ring[i]));
     if (k.view == 2)
         k.ring = mix(k.ring, phone_ && phone_->playing());
     k.status = mix((uint64_t)status_play(), idle);
@@ -733,11 +749,9 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t) const
                  (uint64_t)title_glow_.key());
     if (d)
         k.look = mix(k.look, (uint32_t)(hv ? hv->rest.art_y : px(tok::npArtTop) + art_dy()));
-    k.look = mix(k.look, at(press_[kMarkPress].moving(t) || press_[kBackPress].moving(t) || title_glow_.moving(t) ||
-                            backdrop_fading(t)));
-    k.look = mix(mix(k.look, at(dim_moving(t))), bd_gen_);
+    k.look = mix(mix(k.look, at(m.look)), bd_gen_);
     if (k.view == 1) {
-        k.line = (uint64_t)(uint32_t)lyric_index() << 32 | (lyr_moving(t) ? (uint64_t)(uint32_t)t : 0);
+        k.line = (uint64_t)(uint32_t)lyric_index() << 32 | (m.line ? (uint64_t)(uint32_t)t : 0);
         return k;
     }
     Ticks s = hv ? hv->ticks : ticks_at(t);
@@ -747,7 +761,7 @@ NowPlaying::PageKey NowPlaying::page_key(int64_t t) const
     int64_t q = fill_step(dur, std::max(1, bar.x1 - bar.x0));
     k.ticks = mix(mix(h(s.left), h(s.rem)), (uint64_t)(s.fill / q));
     k.ticks = mix(k.ticks, (uint64_t)(uint32_t)s.y * 4 + (s.on ? 2 : 0) + (s.wide ? 1 : 0));
-    k.art = mix(mix(tiles_.rev(), k.view == 2 ? art_gen_ : 0), at(art_ramping(t)));
+    k.art = mix(mix(tiles_.rev(), k.view == 2 ? art_gen_ : 0), at(m.art));
     k.art = mix(k.art, hv && hv->rest.glyph);
     k.art = mix(k.art, art_blank());
     k.slide = at(sliding);

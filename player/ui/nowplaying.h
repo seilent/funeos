@@ -381,12 +381,18 @@ public:
                    art == o.art && line == o.line && look == o.look && slide == o.slide;
         }
     };
+    struct PageMoving {
+        bool ring[3] = {};
+        bool idle = false, look = false, line = false, art = false;
+        bool any() const { return ring[0] || ring[1] || ring[2] || idle || look || line || art; }
+    };
+    PageMoving page_moving(int64_t t) const;
     PageKey page_key(int64_t t) const;
     Rect page_band(const PageKey& a, const PageKey& b) const;
     int64_t page_due(int64_t pos, int64_t seen_at, int64_t now) const
     {
         int64_t land_end = drag_.land_at + (tok::motion_npSlideLand >> kFxBits);
-        if (lyr_moving(now) || (!lyrics_shown() && drag_.land_at >= 0 && drag_.landed_at < 0 && now < land_end))
+        if (page_moving(now).any() || (!lyrics_shown() && drag_.land_at >= 0 && drag_.landed_at < 0 && now < land_end))
             return now;
         int64_t line = line_due(pos, seen_at, now), tick = ticks_due(now);
         int64_t due = line < 0 ? tick : tick < 0 ? line : std::min(line, tick), hold = -1;

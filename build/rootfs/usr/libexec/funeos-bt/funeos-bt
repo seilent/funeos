@@ -22,6 +22,7 @@ case $board in
     ap80) fam=ap80 ;;
     a30 | a40 | a50) fam=mt8590 ;;
     dx160) fam=dx160 ;;
+    m500) fam=m500 ;;
     *) fam= ;;
 esac
 dname="fune $board"
@@ -263,7 +264,10 @@ stop_body() {
     rm -f "$run/bluealsad.role"
     [ -e "$run/bus.own" ] && rm -f "$sock" "$run/bus.own"
     [ $fam = a105 ] && uart_wake disabled
-    [ $fam = mt8590 ] || { rf_off && say "rfkill 0"; }
+    case $fam in
+        mt8590 | m500) ;;
+        *) rf_off && say "rfkill 0" ;;
+    esac
     rm -f "$ok"
 }
 
@@ -470,6 +474,68 @@ chip_a105() {
     start hciattach "$r/usr/bin/btattach" -B "$r/dev/ttymxc0" -P qca
 }
 
+m500_umount() {
+    grep -q " $1 " /proc/mounts 2> /dev/null || return 0
+    umount "$1" 2> /dev/null && return 0
+    say "$1 not unmounted"
+    return 1
+}
+
+m500_off() {
+    m500_umount "$run/m500fw"
+    m500_umount "$run/m500persist"
+    return 0
+}
+
+m500_addr() {
+    local q
+    [ -e "$1/quec_bt_mac" ] || return 1
+    q=$(cat "$1/quec_bt_mac") || return 2
+    q=$(echo "$q" | tr -d '\r \t' | sed -n '/./{p;q;}' | tr 'A-F' 'a-f')
+    echo "$q" | grep -qx '[0-9a-f][0-9a-f]\(:[0-9a-f][0-9a-f]\)\{5\}' || return 1
+    case $q in
+        00:00:00:00:00:00 | ff:ff:ff:ff:ff:ff | "$2") return 1 ;;
+    esac
+    echo "$q"
+}
+
+chip_m500() {
+    local s fw=$run/fw src=$run/m500fw per=$run/m500persist stock=$run/cmnv13s.stock a d e b v p x rc
+    local args="-B $r/dev/ttyHS0 -P qca -S 115200"
+    conf "$dname"
+    s=$(sed -n 's/^androidboot.slot_suffix = "_\(.\)"$/\1/p' "$r/proc/bootconfig" 2> /dev/null)
+    [ -n "$s" ] || failed "no slot suffix in /proc/bootconfig"
+    rm -rf "${fw:?}"
+    mkdir -p "$fw/qca" "$src" "$per" || failed "$fw, $src or $per not made"
+    trap 'm500_off; unlock' EXIT
+    mount -t vfat -o ro "$r/dev/block/by-name/bluetooth_$s" "$src" || failed "bluetooth_$s not mounted"
+    cp "$src/image/cmbtfw13.tlv" "$fw/qca/cmbtfw13.tlv" && cp "$src/image/cmnv13s.bin" "$stock" ||
+        failed "firmware not copied from bluetooth_$s"
+    m500_umount "$src" || failed "bluetooth_$s not unmounted"
+    d=$("$r/usr/bin/funeos-m500bt" addr "$stock" 2>&1) || failed "$d"
+    mount -t ext4 -o ro,noload "$r/dev/block/by-name/persist" "$per" || failed "persist not mounted"
+    a=$(m500_addr "$per" "$d")
+    rc=$?
+    m500_umount "$per" || failed "persist not unmounted"
+    trap unlock EXIT
+    [ $rc = 2 ] && failed "persist quec_bt_mac not read"
+    if [ -z "$a" ]; then
+        say "no unit address on persist, the stored address is used"
+        a=$(bdaddr "$r/data/funeos/bt/bt_macaddr.txt")
+    fi
+    e=$("$r/usr/bin/funeos-m500bt" nvm "$stock" "$fw/qca/cmnv13s.bin" "$a" 2>&1) || failed "$e"
+    rm -f "$stock"
+    b=$(tr ' ' '\n' < "$r/proc/cmdline" 2> /dev/null | sed -n 's/^firmware_class\.path=//p' | tail -n 1)
+    v=${fw#"$r"}${b:+,$b}
+    [ "$(echo "$v" | tr ',' '\n' | grep -c .)" -le 10 ] || failed "firmware path of more than 10 entries"
+    echo "$v" | tr ',' '\n' | grep -q '.\{255\}' && failed "a firmware path entry over 254 bytes"
+    p=$r/sys/module/firmware_class/parameters/path
+    echo "$v" > "$p" || failed "firmware path not written"
+    start hciattach "$r/usr/bin/funeos-m500bt" attach "$r/usr/bin/btattach" $args
+    read -r p x < "$run/hciattach.pid"
+    echo "$p $args" > "$run/hciattach.pid"
+}
+
 failed() {
     say "init failed: $*"
     stop_body
@@ -493,14 +559,17 @@ cmd_init() {
     mkdir -p "$run" "$(dirname "$sock")"
     down || failed "funeos-stpbt still closing /dev/stpbt"
     rm -f "$run/bluealsad.role"
-    if [ $fam != mt8590 ]; then
-        rf_off
-        sleep "$off"
-        echo 1 > "$rfkill"
-        say "rfkill cycled"
-    fi
+    case $fam in
+        mt8590 | m500) ;;
+        *)
+            rf_off
+            sleep "$off"
+            echo 1 > "$rfkill"
+            say "rfkill cycled"
+            ;;
+    esac
     rm -f "$sock" "$r"/data/funeos/bt/lib/bluetooth/*/admin_policy_settings
-    case $fam in a105 | mt8590 | dx160 | ap80) machine_id ;; esac
+    case $fam in a105 | mt8590 | dx160 | ap80 | m500) machine_id ;; esac
     true > "$run/bus.own" || failed "$run/bus.own not written"
     start bus "$r/usr/bin/dbus-daemon" --config-file="$etc/system.conf" --nofork --nopidfile
     wait_for 2 bus_up || failed "no bus socket"
@@ -510,6 +579,7 @@ cmd_init() {
         a105) chip_a105 ;;
         mt8590) chip_mt8590 ;;
         dx160) chip_dx160 ;;
+        m500) chip_m500 ;;
         *) chip_ap80 ;;
     esac
     if [ $fam = mt8590 ]; then
@@ -533,6 +603,11 @@ cmd_init() {
         say "controller up"
         rf_unblock
         public_addr
+    fi
+    if [ $fam = m500 ]; then
+        rotate "$run/btmgmt.log"
+        controller || failed "no controller, last: $(tail -n 1 "$run/btmgmt.out" 2> /dev/null | masked)"
+        say "controller up"
     fi
     umask 077
     start bluetoothd "$bin/bluetoothd" -n -E -f "$run/main.conf" -P hostname,battery,deviceinfo,scanparam,gap,rap

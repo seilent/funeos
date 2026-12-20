@@ -97,6 +97,13 @@ nodes() {
     read MM < $D/dev
     $B mknod $T c ${MM%:*} ${MM#*:}
   done
+  for D in /sys/class/tty/ttyHS0 /sys/class/bt-dev/btpower; do
+    [ -e $D/dev ] || continue
+    T=/dev/${D##*/}
+    [ -e $T ] && continue
+    read MM < $D/dev
+    $B mknod -m 600 $T c ${MM%:*} ${MM#*:}
+  done
 }
 trusted() {
   [ ! -L $1 ] && [ -O $1 ] || return 1

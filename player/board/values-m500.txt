@@ -178,7 +178,7 @@ trait kRunAheadMs 0
 trait kJackDetectMs 0
 trait kLpaSleep 0
 trait kBtRidesSleep 0
-trait kBtUart ""
+trait kBtUart "ttyHS0"
 trait kWakeIrqRtc {}
 trait kWakeIrqBt {}
 trait kWakeIrqKey {}
@@ -259,7 +259,7 @@ trait kMoveHeadRow 0
 trait kSaverPhases 4
 trait kSaverSlotLeadMs 0
 trait kSaverDropBehind 0
-trait kBtCleared 0
+trait kBtCleared 1
 trait kReceiverPeriod 512
 trait kReceiverPeriods 4
 trait kReceiverStart 0

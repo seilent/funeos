@@ -337,8 +337,12 @@ These parts of the images are not built here.
   sha256 in `build/m500/kernel.txt`, shipped unchanged as `boot.img`, with no source offer
 - HiBy M500: the exFAT recommended up-case table in HiBy's kernel, under CC BY 4.0
 - HiBy M500: in `init_boot.img`, HiBy's own `init_boot` ramdisk kept whole under the funeOS init (its first stage init
-  as `init.real`, its kernel modules and their load lists, `build/m500/init/mkcpio6.py`), and HiBy's touch driver
-  `gt9xx.ko` (modinfo `license=GPL v2`), with no source offer
+  as `init.real`, its kernel modules and their load lists, `build/m500/init/mkcpio6.py`), HiBy's touch driver
+  `gt9xx.ko`, and its `cnss_utils.ko` and Bluetooth power driver `btpower.ko` (each modinfo `license=GPL v2`), with no
+  source offer
+- HiBy M500: the WCN3950 Bluetooth firmware (`cmbtfw13.tlv`, `cmnv13s.bin`) is not in the image. The firmware stays on
+  the unit's own `bluetooth` partition, and funeos-bt copies it to RAM at each start, with the unit's Bluetooth
+  address written into the RAM copy of `cmnv13s.bin`
 - NW-A105: the Wi-Fi and QCA Bluetooth firmware stay on the unit's own vendor partition and load from
   `/vendor/firmware`; the image holds only two links to the Bluetooth files (`rampatch_tlv_3.2.tlv`,
   `nvm_tlv_3.2.bin`) in `/lib/firmware/qca/`

@@ -684,7 +684,9 @@ std::vector<RubySyl> ruby_syls(const Saver::MvText& m, const Saver::MvText& r)
         int c0 = -1, c1 = -1;
         for (size_t c = 0; c < m.n; c++) {
             const LrcWord& b = m.words[c];
-            if ((a.ms >= b.ms - kMvPairMs && a.ms <= b.end) || (b.ms >= a.ms - kMvPairMs && b.ms <= a.end)) {
+            bool point = a.end == a.ms || b.end == b.ms;
+            if ((a.ms >= b.ms - kMvPairMs && a.ms < b.end) || (b.ms >= a.ms - kMvPairMs && b.ms < a.end) ||
+                (point && a.ms >= b.ms - kMvPairMs && b.ms >= a.ms - kMvPairMs)) {
                 c0 = c0 < 0 ? (int)c : c0;
                 c1 = (int)c;
             }

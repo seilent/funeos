@@ -499,8 +499,8 @@ DIRS = {
             "usr/lib/alsa-lib", "etc/dbus-1", "etc/bluetooth"],
     "player": ["firmware"],
 }
-BOOT = {"player": ["etc/init.d/S35_funeos_data", "etc/init.d/S36_funeos_logo"]}
-OVERLAYS = {"player": ["build/rootfs", "build/ap80/rootfs"], "adb": ["build/ap80/adb"]}
+BOOT = {"player": ["etc/init.d/S35_funeos_data", "etc/init.d/S36_funeos_logo", "etc/init.d/S12z_funeos_rescue"]}
+OVERLAYS = {"player": ["build/rootfs", "build/ap80/rootfs", "build/x1600/rootfs"], "adb": ["build/ap80/adb"]}
 REPLACED_OK = {}
 STR_SETTINGS = {f"usr/resource/str/{d}/settings.ini" for d in (
     "english", "french", "german", "italy", "japanese", "korean", "poland", "russian", "simplified_chinese", "spain",

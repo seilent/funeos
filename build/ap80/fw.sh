@@ -16,7 +16,7 @@ fi
 ovl=$work/overlay
 sources=(adb:build/ap80/adb player:build/rootfs player:build/ap80/rootfs)
 lists=(build/ap80/player.base build/ap80/player.delete)
-tools=(funeos funeos-fbmsg funeos-fatck funeos-syncfs funeos-flock funeos-fwsig funeos-wdt)
+tools=(funeos funeos-fbmsg funeos-rescue funeos-fatck funeos-syncfs funeos-flock funeos-fwsig funeos-wdt)
 
 die() {
     echo "fw: $*" >&2
@@ -78,6 +78,7 @@ player_files() {
         size_check "$o/$arch/$f"
     done
     install -D -m 775 -t "$dst/usr/bin" "${tools[@]/#/$o/$arch/}"
+    install -D -m 775 -t "$dst/etc/init.d" "$repo/build/x1600/rootfs/etc/init.d/S12z_funeos_rescue"
     install -D -m 664 -t "$dst/usr/share/funeos/fonts" "${fonts[@]}"
     install -D -m 664 -t "$dst/usr/share/doc/funeos" "$repo/LICENSE" "$repo/THIRD_PARTY.md"
     mkdir -p "$dst/etc/funeos"

@@ -283,6 +283,11 @@ cmd_verify() {
             die "etc/funeos/board of the packed rootfs is not the build/ap80/rootfs one"
         cmp -s "$tmp/rootfs/etc/funeos/datatable" "${FUNEOS_PLAYER_OUT:-$src/player/out}/datatable" ||
             die "etc/funeos/datatable of the packed rootfs is not the player build's"
+        cmp -s "$tmp/rootfs/usr/bin/funeos-rescue" "${FUNEOS_PLAYER_OUT:-$src/player/out}/mips/funeos-rescue" ||
+            die "usr/bin/funeos-rescue of the packed rootfs is not the player build's"
+        [[ -x $tmp/rootfs/usr/bin/funeos-rescue ]] || die "usr/bin/funeos-rescue of the packed rootfs is not executable"
+        cmp -s "$tmp/rootfs/etc/init.d/S12z_funeos_rescue" "$src/build/x1600/rootfs/etc/init.d/S12z_funeos_rescue" ||
+            die "etc/init.d/S12z_funeos_rescue of the packed rootfs is not the build/x1600/rootfs one"
     fi
     echo "fw: verify ok $out ($variant, $lebs LEBs, rootfs md5 $r)"
 }

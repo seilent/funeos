@@ -12,7 +12,8 @@ HERE=$(cd "$(dirname "$0")" && pwd)
 T=${TMPDIR:-/tmp}/m500rel
 rm -rf "${T:?}"
 mkdir -p $T $OUT
-bash --posix -n $HERE/rel.sh && echo syntax-ok
+bash --posix -n $HERE/rel.sh || exit 1
+echo syntax-ok
 MARK=$(sed -n 's/^MARK=//p' $HERE/rel.sh)
 [ -n "$MARK" ] && grep -qF "kFormatMark[] = \"$MARK\"" $HERE/../../../installer/core/m500.cpp ||
     { echo "rel.sh MARK and the installer's kFormatMark differ" >&2; exit 1; }
@@ -36,6 +37,8 @@ ls -la $OUT/init_boot_m500rel.img
 [ "$(stat -c %s $OUT/init_boot_m500rel.img)" -le 8388608 ] || { echo "init_boot over 8 MiB" >&2; exit 1; }
 md5sum $OUT/init_boot_m500rel.img | cut -c1-32
 unpack_bootimg --boot_img $OUT/init_boot_m500rel.img --out $T/ub > /dev/null
-lz4 -dc $T/ub/ramdisk | cpio -i --to-stdout init 2> /dev/null | cmp - $HERE/rel.sh && echo init-is-rel
+lz4 -dc $T/ub/ramdisk | cpio -i --to-stdout init 2> /dev/null | cmp -s - $HERE/rel.sh ||
+    { echo "the image's init is not rel.sh" >&2; exit 1; }
+echo init-is-rel
 [ "$(lz4 -dc $T/ub/ramdisk | cpio -t 2> /dev/null | grep -cx usr/libexec/funeos-m500-rec)" = 1 ] ||
     { echo "no usr/libexec/funeos-m500-rec in the image" >&2; exit 1; }

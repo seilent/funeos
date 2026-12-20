@@ -1404,7 +1404,7 @@ cmd_commit() {
 }
 
 cmd_dev() {
-    local o="" f bid rmd5 got zm w=() b=()
+    local o="" f bid rmd5 zm w=() b=()
     table
     [[ $(where) == funeos ]] || die "dev starts from funeOS adb"
     if (($#)); then

@@ -1872,8 +1872,6 @@ public:
             return layer == kTailToast ? toast_ver_ : toast_glow_ver_;
         return layer == kLayerTileGlow || layer == kLayerTileGlow + 1 ? tile_glow_[layer - kLayerTileGlow].ver : 0;
     }
-    bool shot_panel_put(Presenter& p, int64_t& budget) { return panel_put(p, budget); }
-    uint32_t shot_panel_key() const { return gpu_key(gl::OvPanel, gpu_panel_); }
     uint32_t shot_gpu_key(uint16_t layer) const
     {
         if (layer == kTailToast || layer == kTailToastGlow)
@@ -3698,7 +3696,6 @@ private:
     void jump_release();
     bool jump_extent(uint16_t id, PaintedExt& e) const;
     Painted jump_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a);
-    bool jump_held() const;
     bool jump_trails() const;
     bool sheet_thumb(int64_t now, Rect panel);
     Rect jump_damage() const;
@@ -3999,17 +3996,19 @@ private:
     bool panel_bind(Rect at);
     bool over_lowers() const;
     bool over_page_ok() const;
+    uint16_t panel_id() const;
+    Rect panel_rect(uint16_t id) const;
+    uint32_t panel_gen(Rect r) const;
+    bool panel_extent(uint16_t id, PaintedExt& e) const;
+    Painted panel_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a);
+    bool panel_by_id() const;
+    void panel_latch();
+    bool panel_draws();
     bool pane_diffs() const;
     bool panel_diffs() const;
     void panel_take(int64_t now);
     bool over_put(int64_t& budget);
-    bool over_held() const;
-    bool over_both(int role) const;
-    bool panel_held() const;
-    int panel_rows() const;
-    int64_t panel_short(int rows) const;
     bool kbd_hold();
-    int64_t over_owed(int role) const;
     bool over_land_post(int64_t now, Presenter& p, Rect& d);
     bool hud_land(int64_t now);
     GpuLayer* gpu_twin_key(int key);
@@ -4123,7 +4122,6 @@ private:
     void gpu_pan_bands();
     bool gpu_fill(int s, const MipView& v, int avail, int budget);
     bool gpu_put(int s, const MipView& v, const Rect* rs, int n, bool both);
-    bool panel_put(Presenter& p, int64_t& budget);
     int gpu_rest_rows() const;
     bool gpu_rest_ready(bool l0 = true) const;
     bool gpu_rest_held() const;
@@ -4157,6 +4155,9 @@ private:
     static constexpr void np_pose_take() {}
     static constexpr void np_pose_end() {}
     static constexpr void np_first_step(int64_t) {}
+    static constexpr bool panel_draws() { return false; }
+    static constexpr bool panel_extent(uint16_t, PaintedExt&) { return false; }
+    static constexpr Painted panel_content(uint16_t, uint32_t, Canvas&, int, int, int) { return Painted::Gone; }
     using MoveHooks = HomeHooks;
 #endif
     void pan_levels();
@@ -5585,6 +5586,9 @@ private:
     void up_probe(LayerBuf& b, int64_t render_ns, bool arrive);
     Twins twins_;
     GpuLayer gpu_panel_;
+    Rect panel_id_r_;
+    uint32_t panel_id_gen_ = 0, panel_id_seq_ = 0;
+    uint16_t panel_id_ = 0;
     GpuLayer gpu_mv_[(int)gl::RowTail - (int)gl::Toast];
     HudPut hud_put_[4];
     mutable uint32_t hud_used_[4] = {};

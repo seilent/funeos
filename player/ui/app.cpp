@@ -50199,6 +50199,12 @@ void App::page_rest(int64_t now)
         rest_bind(id, stack_.size(), page_key(id));
     if (list_wait_ && (!page || backend_.layer_whole(kRestPage, rest_ver_)))
         list_wait_ = false;
+    if (list_look_due_ && !list_wait_ && !list_run_) {
+        list_look_due_ = false;
+        list_log_.clear();
+        list_owe_ = false;
+        list_ver_++;
+    }
     bool lifts = page && over_ == Over::Sheet && (lift_ || lift_open_) && over_moving_ && !over_closing_;
     if (page && !list_run_) {
         auto move = [&](auto* v) {
@@ -50248,7 +50254,9 @@ void App::page_rest(int64_t now)
                     rest_prev_look_ = at;
                     rest_look_.ring = rest_ring(id);
                 }
-                if (!exact)
+                if (std::is_same_v<V, ListView> && list_wait_)
+                    list_look_due_ = list_look_due_ || rest_look_ != list_look_;
+                else if (!exact)
                     list_bump(&kScreen, 1);
                 else if (ns)
                     list_bump(spans, ns, true);
@@ -50322,12 +50330,21 @@ void App::list_settle(bool same, int64_t now)
         v->set_rest_row(rest_look_.rest);
     }
     uint32_t shown = rest_shown_;
-    rest_bump(kScreen, {}, std::exchange(list_owe_, false) || rest_look_ != at);
+    bool owe = std::exchange(list_owe_, false) || list_look_due_;
+    const RestLook& drawn = list_look_due_ ? list_look_ : at;
+    list_look_due_ = same && (owe || rest_look_ != drawn);
+    bool bump = !list_look_due_ && (owe || rest_look_ != drawn);
+    rest_bump(kScreen, {}, false);
+    if (bump) {
+        list_log_.clear();
+        list_owe_ = false;
+        list_ver_++;
+    }
     if (same && list_cpu_) {
         rest_shown_ = rest_ver_;
     } else if (same && (shown + 1 == rest_ver_ || backend_.rest_keep(kRestPage, shown))) {
         rest_prev_ = shown;
-        rest_prev_look_ = list_look_;
+        rest_prev_look_ = at;
     }
     list_wait_ = same;
 }
@@ -50342,6 +50359,7 @@ void App::rest_bind(PageId id, size_t depth, uint64_t key)
     rest_bump(kScreen, {}, false);
     list_log_.clear();
     list_ver_++;
+    list_look_due_ = false;
     rest_art_ = {};
     if (ListView* v = rest_list(id))
         rest_look_ = {v->rest_row(), v->focus_row(), v->focus_col()};
@@ -50352,6 +50370,7 @@ void App::rest_bind(PageId id, size_t depth, uint64_t key)
     else if (BtPage* b = rest_bt(id))
         rest_look_ = {b->rest_row(), b->focus_row(), 0};
     rest_look_.ring = rest_ring(id);
+    list_look_ = rest_look_;
 }
 
 void App::rest_arrive(PageId id, int64_t now)
@@ -51926,7 +51945,7 @@ bool App::lift_list(int64_t now)
     if (lift_ != s || !list_geom(id, g) || list_busy(id, now, true))
         return false;
     backend_.paint_since(rest_src_, &kPageList, 1, backend_.ahead_mark());
-    if (!backend_.layer_whole(kPageList, list_ver_))
+    if (list_look_due_ || !backend_.layer_whole(kPageList, list_ver_))
         return false;
     lift_scan(id, now, g, true);
     lift_warm(true, fd::Warm::Press);
@@ -51952,7 +51971,7 @@ pos64 pos_of_px(int y) { return (pos64)y * ((pos64)1 << 32) / ppu(); }
 
 Painted App::list_content(uint32_t v, Canvas& c, int oy)
 {
-    return v == list_ver_ ? list_render(c, oy, rest_look_, -1, 0, -1) : Painted::Gone;
+    return v == list_ver_ ? list_render(c, oy, list_look_due_ ? list_look_ : rest_look_, -1, 0, -1) : Painted::Gone;
 }
 
 Painted App::list_render(Canvas& c, int oy, const RestLook& look, int step, fx mix, int hide, int64_t at)
@@ -52427,7 +52446,8 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
     if (list_wait_ && !list_run_ && (list_cpu_ || list_due_)) {
         list_rest_ver_ = rest_ver_;
         list_run_ver_ = list_ver_;
-        list_look_ = rest_look_;
+        if (!list_look_due_)
+            list_look_ = rest_look_;
     }
     if (!list_draws(now))
         return false;
@@ -52464,7 +52484,8 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
                          : owned && backend_.layer_whole(kRestPage, rest_prev_) ? rest_prev_
                                                                                 : rest_ver_;
         list_run_ver_ = list_ver_;
-        list_look_ = rest_look_;
+        if (!list_look_due_)
+            list_look_ = rest_look_;
     }
     rest_wait_ = list_wait_ && !list_run_;
     bool moved = m.off != off || list_due_, full = page_full_, toast = rest_toast(now);

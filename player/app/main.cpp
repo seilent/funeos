@@ -17975,6 +17975,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
             int64_t a = now_ns(), w = p.wait_ns(), at = -1;
             uint32_t q = p.posted_seq();
+            bool warm_move = log_frames_on() &&
+                             (app.page_moving() || app.overlay() == Over::Jump ||
+                              (app.phase() == Phase::Page && app.top() == PageId::Hub && app.hub().pane().moving()));
             bool pf = prof::frame_begin_at(a);
             p.begin_frame(a, target);
 #ifdef FD_GL
@@ -18072,6 +18075,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             PaceFrame pace_f;
             if (board::kFbTe && st.on && p.take_pace(pace_f))
                 st.pace(ph, pace_f);
+            int64_t wp = app.take_warm_now_ns();
             if (pf) {
                 prof::Frame f;
                 prof::frame_end_at(b, f);
@@ -18133,6 +18137,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                              bd[App::BandPage], bd[App::BandHome], bd[App::BandStrips], f.nivcsw,
                              (double)f.font_ns / 1e6,
                              (double)f.fontbusy / 1e3);
+                size_t wn = app.warm_now_left();
+                if (warm_move && (wn || wp))
+                    log_info("funeos: warm %s %u: left %zu, pass %lld us\n", ph.c_str(), p.posted_seq(), wn,
+                             (long long)(wp / 1000));
                 prof::ev_open();
             }
             if (first) {

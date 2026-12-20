@@ -27915,6 +27915,8 @@ void App::warm_pass(std::deque<Warm>& q, bool idle)
     fonts_.set_arm(false);
     fonts_.set_src(Fonts::SrcOther);
     warm_pass_ns_ = std::max(warm_pass_ns_, d);
+    if (!idle)
+        warm_now_ns_ = std::max(warm_now_ns_, d);
 }
 
 bool App::text_ready(const std::vector<WarmText>& l)

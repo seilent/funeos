@@ -956,11 +956,17 @@ struct Walk {
         return app.phase() == Phase::Page && app.top() == PageId::Hub && app.hub().pivot() == kAlbumPivot;
     }
 
+    bool lettered() const
+    {
+        return app.phase() == Phase::Page && app.top() == PageId::Hub &&
+               (app.hub().pivot() == kAlbumPivot || app.hub().whole_songs());
+    }
+
     bool letter_cell(int& row, int& col)
     {
-        const SectionModel* m = albums() ? app.hub().model() : nullptr;
+        const SectionModel* m = lettered() ? app.hub().model() : nullptr;
         fx x, y;
-        for (row = 0; m && row < m->count(); row++)
+        for (row = m ? app.hub().pane().first_visible() : 0; m && row < m->count(); row++)
             for (col = 0; col < m->cells(row); col++)
                 if (m->is_letter(row, col) && app.walk_point(T::Row, row, x, y))
                     return true;
@@ -1007,8 +1013,15 @@ struct Walk {
         if (acted) {
             if (app.phase() == Phase::Page && app.top() == PageId::AlbumCol)
                 return done(now, kHoldMs);
+            bool songs = app.hub().whole_songs();
+            bool list = songs && app.overlay() == Over::None && app.phase() == Phase::Page && app.top() == PageId::Hub;
+            if (list && app.hub().focus_section() == l.n)
+                return done(now, kHoldMs);
             if (now - acted_at >= kReactMs)
-                stop(now, app.overlay() == Over::Jump ? "the letter grid is still up" : "no letter page opened");
+                stop(now, app.overlay() == Over::Jump ? "the letter grid is still up"
+                          : list                      ? "the list is not at letter " + l.name
+                          : songs                     ? "no songs list after the pick"
+                                                      : "no letter page opened");
             return;
         }
         if (app.overlay() != Over::Jump)

@@ -1355,6 +1355,8 @@ public:
     uint32_t word_builds() const { return word_builds_; }
     bool holding() const { return hold_at_ >= 0; }
     size_t warm_left() const { return warm_now_.size() + warm_idle_.size(); }
+    size_t warm_now_left() const { return warm_now_.size(); }
+    int64_t take_warm_now_ns() { return std::exchange(warm_now_ns_, 0); }
     bool warm_due() const;
     size_t icons_unpressed() const { return icon_at_ < icon_press_at_ ? icon_press_at_ - icon_at_ : 0; }
     void set_holds(bool on) { holds_off_ = !on; }
@@ -5573,7 +5575,7 @@ private:
     bool np_hold_next_ = false;
     std::string hold_artist_, hold_title_, pd_held_, warm_pd_, warm_phone_;
     size_t warm_lyr_n_ = 0;
-    int64_t np_hold_since_ = 0, hold_at_ = -1, warm_pass_ns_ = 0, warm_step_ns_ = 0;
+    int64_t np_hold_since_ = 0, hold_at_ = -1, warm_pass_ns_ = 0, warm_step_ns_ = 0, warm_now_ns_ = 0;
     uint32_t hold_shows_ = 0;
     bool holds_off_ = false, hold_posted_ = true, preloaded_ = false, faces_warmed_ = false, on_hub_ = false;
     uint32_t warm_cur_ = kNone, warm_next_ = kNone, warm_build_ = kNone, warm_rev_ = 0, warm_lyr_track_ = kNone;

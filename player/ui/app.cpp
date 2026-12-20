@@ -3467,11 +3467,13 @@ int App::qp_slices(int64_t now, bool active, int64_t room, const char* by, int r
         uint8_t* qm = mask_of(qpl_);
         int band = (kPortraitH + kSpriteBands - 1) / kSpriteBands;
         int64_t t0 = prof::mono_ns();
-        int n = 0;
+        int n = 0, cl = 0;
+        char costs[384];
+        bool cost_log = log_frames_on();
         fonts_.begin_frame(-1);
         for (; r.stage && ((r.stage == 3 && held) || sprite_fits(r.ns[r.stage - 1], n + ran)); n++) {
-            int k = r.stage - 1;
-            int64_t a = prof::mono_ns();
+            int k = r.stage - 1, row = r.row;
+            int64_t a = prof::mono_ns(), est = r.ns[k];
             if (r.stage == 1) {
                 if (r.row == 0)
                     qpb_.ok = false;
@@ -3542,11 +3544,15 @@ int App::qp_slices(int64_t now, bool active, int64_t room, const char* by, int r
                 r.kept = false;
             }
             r.ns[k] = prof::mono_ns() - a;
+            if (cost_log && k == 0 && cl < (int)sizeof costs - 24)
+                cl += snprintf(costs + cl, sizeof costs - cl, " %d %.2f/%.2f", row, r.ns[k] / 1e6, est / 1e6);
         }
         fonts_.begin_frame(kGlyphCap);
         if (n > 0 && log_frames_on())
             log_info("funeos: qp prebuild slice %d bands %.2f ms, %s, by %s\n", n, (prof::mono_ns() - t0) / 1e6,
                      r.stage ? "owed" : "done", by);
+        if (cl > 0)
+            log_info("funeos: qp stage 1 band row ms/est by %s:%s\n", by, costs);
         return n;
     }
     return 0;

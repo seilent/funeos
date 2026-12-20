@@ -1365,7 +1365,7 @@ void App::still_tick(Presenter& p)
     bool drawn = p.pans() != still_pans_ || p.posted_seq() != still_seq_, moved = fitted_ || drawn || up != still_up_;
     undrawn_ = drawn || !animating() ? 0 : undrawn_ + 1;
     if (drawn && rest_animating() && (pan_moving_ || pan_drag_ || !presses_rest(now_)))
-        move_ns_ = frame_ns_;
+        move_ns_ = frame_ns_ - frame_qp_ns_;
     fitted_ = floored_ = false;
     still_pans_ = p.pans();
     still_seq_ = p.posted_seq();
@@ -1657,7 +1657,7 @@ void App::peek_finish(int64_t now)
     log_info("funeos: sprite build peek finish dropped\n");
 }
 
-void App::menu_slices(int64_t now, bool drawn)
+int App::menu_slices(int64_t now, bool drawn)
 {
     if constexpr (board::kMipPan) {
         SpriteRun& r = menu_run_;
@@ -1704,7 +1704,9 @@ void App::menu_slices(int64_t now, bool drawn)
         if (n > 0 && log_frames_on())
             log_info("funeos: sprite build menu slice %d bands %.2f ms, %s\n", n, (prof::mono_ns() - t0) / 1e6,
                      r.stage ? "owed" : "done");
+        return n;
     }
+    return 0;
 }
 
 #ifndef FD_ALSA
@@ -3332,23 +3334,27 @@ void App::prebuild(int64_t now)
     auto qp = [&](int ran) {
 #ifdef FD_GL
         uint64_t sent = backend_.stats().upload;
-        bool moved = qp_slices(now, !qp_front_, gpu_ahead_room(), ran);
+        int n = qp_slices(now, !qp_front_, gpu_ahead_room(), ran);
         backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Ahead);
-        return moved;
 #else
-        return qp_slices(now, !qp_front_, INT64_MAX, ran);
+        int n = qp_slices(now, !qp_front_, INT64_MAX, ran);
 #endif
+        tick_ran_ += n;
+        return n > 0;
     };
     int ran = 0;
     if (menu_due()) {
-        if (qp_front_)
+        if (qp_front_) {
             prebuild_menu(now);
-        else if (!head || !qp(0))
-            menu_slices(now);
+            tick_ran_++;
+        } else if (!head || !qp(0)) {
+            tick_ran_ += menu_slices(now);
+        }
         ran = 1;
     } else if (menu_warm_due()) {
         menu_warm(now);
         ran = 1;
+        tick_ran_++;
     }
     home_glow_ = std::move(glow);
     home_back_glow_ = std::move(back);
@@ -28773,6 +28779,7 @@ void App::tick_at(int64_t now)
             np_.invalidate("drop_owed", true);
     }
     tick_ns_ = prof::mono_ns();
+    tick_ran_ = 0;
     if (undrawn_ && !animating())
         undrawn_ = 0;
     if (!style_on()) {
@@ -47300,6 +47307,7 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
     }
     int64_t f0 = prof::mono_ns();
     frame_begin_ns_ = f0;
+    frame_qp_ns_ = 0;
     if (!step_on_) {
         int64_t t = step_last_ < 0 ? now : step_time(now);
         step_skew_ = t - now;
@@ -47655,7 +47663,9 @@ void App::frame_at(int64_t now, Presenter& p)
         (qp_lv_owed() || (!qp_ready(true) && !qp_ready(false)))) {
         int cap = fonts_.budget(), press = fonts_.press_budget();
         uint64_t sent = backend_.stats().upload;
-        qp_slices(now, false, backend_.tick_budget() - hold_take_ - backend_.ahead_used());
+        int64_t q0 = prof::mono_ns();
+        qp_slices(now, false, backend_.tick_budget() - hold_take_ - backend_.ahead_used(), tick_ran_);
+        frame_qp_ns_ += prof::mono_ns() - q0;
         backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Prep);
         fonts_.set_budget(cap, press);
     }

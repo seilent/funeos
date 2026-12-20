@@ -4303,7 +4303,7 @@ private:
     void peek_finish(int64_t now);
     void peek_shown(pos64 off);
     void peek_swap(int64_t now, bool now_due);
-    void menu_slices(int64_t now, bool drawn = false);
+    int menu_slices(int64_t now, bool drawn = false);
     bool home_moving(int64_t now) const;
     bool home_entering(int64_t now) const;
     bool pan_layers(bool front, int64_t now);
@@ -6369,7 +6369,8 @@ private:
     int still_ = 0, undrawn_ = 0;
     uint32_t still_pans_ = 0, still_seq_ = 0;
     uint64_t still_up_ = 0;
-    int64_t tick_ns_ = 0, sprite_wake_ = -1;
+    int64_t tick_ns_ = 0, sprite_wake_ = -1, frame_qp_ns_ = 0;
+    int tick_ran_ = 0;
     int peek_decays_ = 0, peek_hold_ticks_ = 0;
     pos64 peek_held_off_ = -1;
     int64_t peek_land_at_ = -1;

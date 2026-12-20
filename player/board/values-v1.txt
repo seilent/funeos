@@ -262,6 +262,7 @@ trait kSaverDropBehind 0
 trait kBtCleared 1
 trait kReceiverPeriod 256
 trait kReceiverPeriods 3
+trait kReceiverStart 0
 trait kHybrid 0
 trait kPcmRateMin 32000
 trait kPcmRateMax 384000

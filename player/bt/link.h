@@ -30,7 +30,7 @@ constexpr bool rows_ascend(const fa::LivePRow* r, size_t n)
 static_assert(rows_ascend(kReceiverRows, std::size(kReceiverRows)), "kReceiverRows must ascend");
 constexpr fa::LiveParams kReceiverLive =
     fa::live_at(fa::LiveParams{90, 60, false, 120, board::kReceiverPeriod, board::kReceiverPeriods, kReceiverRows,
-                               uint32_t(std::size(kReceiverRows))},
+                               uint32_t(std::size(kReceiverRows)), board::kReceiverStart},
                 44100, board::kReceiverPeriod);
 constexpr int64_t kBtAbsHoldMs = 1000;
 constexpr int kBtAbsHoldSteps = 24;

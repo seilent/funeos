@@ -30,6 +30,7 @@ struct LiveParams {
     uint32_t periods = 0;
     const LivePRow* rows = nullptr;
     uint32_t nrows = 0;
+    uint32_t start = 0;
 };
 
 constexpr uint32_t live_period_us(uint32_t rate, uint32_t period)

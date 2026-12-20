@@ -2613,7 +2613,7 @@ void Engine::output_loop()
         bool fresh = !tok || tok != live_tok || f.rate != live_rate;
         LiveParams lp = fresh ? (gen == tok_gen ? tok_lp : LiveParams{}) : live_lp;
         bool paced = (f.pad & kLivePaced) != 0;
-        if (!dac_open(f, si, paced ? SinkRequest{} : SinkRequest{lp.period, lp.periods}))
+        if (!dac_open(f, si, paced ? SinkRequest{} : SinkRequest{lp.period, lp.periods, lp.start}))
             return false;
         live_paced = paced;
         LiveParams pick = live_at(lp, f.rate, si.period);

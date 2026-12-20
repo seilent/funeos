@@ -276,6 +276,7 @@ constexpr bool kBtCleared = true;
 constexpr bool kHybrid = false;
 constexpr uint32_t kReceiverPeriod = 512;
 constexpr uint32_t kReceiverPeriods = 4;
+constexpr uint32_t kReceiverStart = 0;
 constexpr uint32_t kPcmRateMin = 0;
 constexpr uint32_t kPcmRateMax = 384000;
 constexpr uint32_t kPcmRateGaps[] = {64000};

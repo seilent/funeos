@@ -45,6 +45,7 @@ enum class SdNote {
     FormatUnfinished
 };
 enum class DevMatch { Same, Different, Unknown };
+constexpr int kNotWritten = 0, kWriteSent = 1, kWritten = 2;
 enum class RunTrigger { Insert, BootAdopt, BootMount, ExportEnd, FormatEnd, CheckCard, Kept, KnownGood };
 enum class RunStep { Mount, Repair, Handover, Index, Scan, Scanning, KnownGood };
 enum class CardStep { Index, Scan, Scanning, Done };
@@ -104,7 +105,7 @@ public:
     virtual void drop(int fd) = 0;
     virtual int read_at(int fd, uint64_t off, void* buf, size_t n) = 0;
     virtual int write_sector(int fd, uint64_t off, const uint8_t* was, const uint8_t* want, uint8_t* got,
-                             bool* wrote) = 0;
+                             int* wrote) = 0;
     virtual int rereadpt(const std::string& disk) = 0;
     virtual int mknod(const std::string& path, unsigned major, unsigned minor) = 0;
     virtual int rdev(const std::string& path, unsigned* major, unsigned* minor) = 0;
@@ -140,7 +141,7 @@ public:
     int claim_rw(const std::string& path, int* fd) override;
     void drop(int fd) override;
     int read_at(int fd, uint64_t off, void* buf, size_t n) override;
-    int write_sector(int fd, uint64_t off, const uint8_t* was, const uint8_t* want, uint8_t* got, bool* wrote) override;
+    int write_sector(int fd, uint64_t off, const uint8_t* was, const uint8_t* want, uint8_t* got, int* wrote) override;
     int rereadpt(const std::string& disk) override;
     int mknod(const std::string& path, unsigned major, unsigned minor) override;
     int rdev(const std::string& path, unsigned* major, unsigned* minor) override;
@@ -184,7 +185,8 @@ struct SdJob {
     unsigned part_n = 0;
     int gpt_step = -1;
     const char* part_why = "";
-    bool part_old = false, part_wrote = false, part_logical = false;
+    int part_wrote = kNotWritten;
+    bool part_old = false, part_logical = false;
     bool failed = false, rec = false, cover = false;
     std::atomic<bool> done{false};
 };

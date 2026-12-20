@@ -419,11 +419,11 @@ void table_job(SysOps& ops, const std::string& node, const std::string& block, c
     int fd = -1, e = ops.claim(node, &fd);
     uint8_t s[512], w[512] = {}, got[512];
     auto clear = [&](uint64_t lba) {
-        bool wrote = false;
+        int wrote = kNotWritten;
         int c = ops.read_at(fd, lba * 512, s, sizeof s);
         if (!c && !memcmp(s, "EFI PART", 8))
             c = ops.write_sector(fd, lba * 512, s, w, got, &wrote);
-        j.part_wrote = j.part_wrote || wrote;
+        j.part_wrote = std::max(j.part_wrote, wrote);
         return c;
     };
     j.text = "claim";
@@ -448,18 +448,18 @@ void table_job(SysOps& ops, const std::string& node, const std::string& block, c
         w[510] = 0x55;
         w[511] = 0xAA;
         j.text = "write";
-        bool wrote = false;
+        int wrote = kNotWritten;
         e = ops.write_sector(fd, 0, s, w, got, &wrote);
-        j.part_wrote = j.part_wrote || wrote;
+        j.part_wrote = std::max(j.part_wrote, wrote);
     } else if (!e && wipe) {
         uint8_t z[512];
         memcpy(z, s, sizeof z);
         memset(z + 446, 0, 64);
         if (memcmp(z, s, sizeof z)) {
             j.text = "write";
-            bool wrote = false;
+            int wrote = kNotWritten;
             e = ops.write_sector(fd, 0, s, z, got, &wrote);
-            j.part_wrote = j.part_wrote || wrote;
+            j.part_wrote = std::max(j.part_wrote, wrote);
         }
     }
     ops.drop(fd);
@@ -495,7 +495,9 @@ void part_log(const SdJob& j)
         log_info("funeos: sd partition %u type set to basic data\n", j.part_n);
     else if (j.gpt_step > 0)
         fprintf(stderr, "funeos: sd partition %u type to basic data: %s %s: %s\n", j.part_n, steps[j.gpt_step],
-                j.part_wrote ? "written" : "not written", strerror(j.part_err));
+                j.part_wrote == kWritten ? "written" : j.part_wrote == kWriteSent ? "write failed, maybe written"
+                                                                                  : "not written",
+                strerror(j.part_err));
     if (!j.part_to)
         return;
     if (!j.part_err) {
@@ -508,8 +510,13 @@ void part_log(const SdJob& j)
                 j.part_was, j.part_to, j.part_got, j.part_old ? "still the old one" : "now matches neither");
         return;
     }
-    if (j.part_wrote) {
+    if (j.part_wrote == kWritten) {
         fprintf(stderr, "funeos: sd partition %u type %02x to %02x: written, read back failed: %s\n", j.part_n,
+                j.part_was, j.part_to, strerror(j.part_err));
+        return;
+    }
+    if (j.part_wrote == kWriteSent) {
+        fprintf(stderr, "funeos: sd partition %u type %02x to %02x: write failed, maybe written: %s\n", j.part_n,
                 j.part_was, j.part_to, strerror(j.part_err));
         return;
     }
@@ -863,9 +870,9 @@ int RealOps::read_at(int fd, uint64_t off, void* buf, size_t n)
     return r.read(off, buf, n);
 }
 
-int RealOps::write_sector(int fd, uint64_t off, const uint8_t* was, const uint8_t* want, uint8_t* got, bool* wrote)
+int RealOps::write_sector(int fd, uint64_t off, const uint8_t* was, const uint8_t* want, uint8_t* got, int* wrote)
 {
-    *wrote = false;
+    *wrote = kNotWritten;
     std::string path = "/proc/self/fd/" + std::to_string(fd);
     int f = ::open(path.c_str(), O_RDWR | O_DIRECT | O_DSYNC | O_CLOEXEC);
     if (f < 0)
@@ -874,12 +881,14 @@ int RealOps::write_sector(int fd, uint64_t off, const uint8_t* was, const uint8_
     int e = w.read_direct(off, got, 512);
     if (!e && memcmp(got, was, 512) != 0)
         e = ESTALE;
-    if (!e)
+    if (!e) {
+        *wrote = kWriteSent;
         e = w.write(off, want, 512);
+    }
     ::close(f);
     if (e)
         return e;
-    *wrote = true;
+    *wrote = kWritten;
     f = ::open(path.c_str(), O_RDONLY | O_DIRECT | O_CLOEXEC);
     if (f < 0)
         return errno;
@@ -3387,7 +3396,7 @@ void SdMachine::table_done(SdJob& j, const std::string& d, uint64_t start)
     }
     if (e) {
         fprintf(stderr, "funeos: sd format: %s: %s: %s, the card %s, not formatted\n", d.c_str(), j.text.c_str(),
-                strerror(e), j.part_wrote ? "written" : "as before");
+                strerror(e), j.part_wrote == kWritten ? "written" : j.part_wrote ? "maybe written" : "as before");
         format_over(false);
         hooks_.note(e == EBUSY && j.text == "claim" ? SdNote::Busy : SdNote::FormatFailed);
         begin_mount(Adopt::None, RunTrigger::FormatEnd);

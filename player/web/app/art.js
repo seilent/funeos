@@ -8,6 +8,8 @@ const KEEP = 400;
 const STEPS = [64, 96, 128, 192, 256, 384, 512];
 const NONE = 0;
 const BUSY = 1;
+const SAME = 2;
+const STALE = 3;
 
 function side(px, dpr) {
   const want = Math.ceil(px * (dpr || 1));
@@ -26,6 +28,7 @@ export class Art {
     this.ears = new Set();
     this.later = new Set();
     this.lib = undefined;
+    this.snap = undefined;
     this.watch();
     themes.onScale(() => {
       for (const fn of this.ears)
@@ -35,6 +38,8 @@ export class Art {
   }
 
   state(s) {
+    if (s.snapRev !== undefined)
+      this.snap = s.snapRev;
     if (s.libRev === this.lib)
       return;
     this.lib = s.libRev;
@@ -74,7 +79,7 @@ export class Art {
 
   peek(track, px) {
     const c = this.cache.get(this.key(track, px));
-    return c ? c.url : undefined;
+    return c && c.snap === this.snap ? c.url : undefined;
   }
 
   get(track, px) {
@@ -82,7 +87,7 @@ export class Art {
       return Promise.resolve(null);
     const k = this.key(track, px);
     const c = this.cache.get(k);
-    if (c) {
+    if (c && c.snap === this.snap) {
       this.cache.delete(k);
       this.cache.set(k, c);
       return Promise.resolve(c.url);
@@ -94,7 +99,7 @@ export class Art {
       done = resolve;
     });
     this.wait.set(k, { p, done });
-    this.queue.push({ k, track, px: this.want(px) });
+    this.queue.push({ k, track, px: this.want(px), have: c && c.url ? c.crc : undefined, snap: this.snap });
     this.pump();
     return p;
   }
@@ -128,19 +133,33 @@ export class Art {
         }
         const w = this.wait.get(j.k);
         this.wait.delete(j.k);
-        if (url || got === NONE)
-          this.keep(j.k, url);
-        else if (got === BUSY)
+        let out = url;
+        if (got === SAME) {
+          const c = this.cache.get(j.k);
+          out = c ? c.url : null;
+          if (c)
+            this.keep(j.k, c.url, c.crc);
+        } else if (url || got === NONE) {
+          this.keep(j.k, url, j.crc);
+        } else if (got === BUSY) {
           this.later.add(j.k);
+        }
         if (w)
-          w.done(url);
+          w.done(out);
+        if (got === STALE && j.snap !== this.snap)
+          for (const fn of this.ears)
+            fn();
         this.pump();
       });
     }
   }
 
-  keep(k, url) {
-    this.cache.set(k, { url });
+  keep(k, url, crc) {
+    const was = this.cache.get(k);
+    if (was && was.url && was.url !== url)
+      URL.revokeObjectURL(was.url);
+    this.cache.delete(k);
+    this.cache.set(k, { url, crc, snap: this.snap });
     while (this.cache.size > KEEP) {
       const [old, c] = this.cache.entries().next().value;
       this.cache.delete(old);
@@ -158,11 +177,13 @@ export class Art {
       const body = { track: j.track, px: j.px, offset: got };
       if (got)
         body.have = crc;
+      else if (j.have !== undefined)
+        body.have = j.have;
       let r;
       try {
         r = await this.app.request('ART_GET', body);
       } catch (e) {
-        return e.code === L.E.notFound ? NONE : e.code === L.E.busy ? BUSY : null;
+        return e.code === L.E.notFound ? NONE : e.code === L.E.busy ? BUSY : e.code === L.E.staleRev ? STALE : null;
       }
       if ((r.offset || 0) === 0 && r.crc !== undefined) {
         if (got)
@@ -173,11 +194,13 @@ export class Art {
         got = 0;
       }
       if (!r.data || !r.data.length)
-        break;
+        return !got && j.have !== undefined && crc === j.have ? SAME : null;
       parts.push(r.data);
       got += r.data.length;
-      if (got >= total)
+      if (got >= total) {
+        j.crc = crc;
         return URL.createObjectURL(new Blob([concat(...parts)], { type: 'image/jpeg' }));
+      }
     }
     return null;
   }

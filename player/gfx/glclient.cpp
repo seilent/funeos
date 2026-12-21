@@ -287,6 +287,48 @@ bool fence_kind_ok(int fd, std::string& kind)
     return kind.compare(0, 11, "anon_inode:") == 0;
 }
 
+std::string hung_tasks(pid_t pid)
+{
+    const std::string dir = "/proc/" + std::to_string((int)pid) + "/task", cut_line = "gl hung cut\n";
+    DIR* d = opendir(dir.c_str());
+    if (!d)
+        return std::string("gl hung tasks unread: ") + strerror(errno) + "\n";
+    std::string out;
+    bool cut = false;
+    auto put = [&](const std::string& l) {
+        if (cut || out.size() + l.size() + 1 + cut_line.size() > crash::kHungCap) {
+            cut = true;
+            return;
+        }
+        for (char c : l)
+            out += (unsigned char)c < 0x20 || c == 0x7f ? '_' : c;
+        out += '\n';
+    };
+    while (dirent* e = readdir(d)) {
+        if (e->d_name[0] < '1' || e->d_name[0] > '9')
+            continue;
+        std::string tid = e->d_name, t = dir + "/" + tid, s = read_small(t + "/stat");
+        size_t b = s.rfind(") ");
+        std::string w = trim(read_small(t + "/wchan"));
+        std::string st = b != std::string::npos && b + 2 < s.size() ? s.substr(b + 2, 1) : "?";
+        put("gl hung task " + tid + " " + st + " " + (w.empty() ? "?" : w));
+        std::string k = read_small(t + "/stack");
+        if (k.empty())
+            put("gl hung stack " + tid + " unread");
+        for (size_t i = 0; i < k.size();) {
+            size_t n = k.find('\n', i);
+            std::string l = trim(k.substr(i, n == std::string::npos ? std::string::npos : n - i));
+            if (!l.empty())
+                put("gl hung stack " + tid + " " + l);
+            i = n == std::string::npos ? k.size() : n + 1;
+        }
+    }
+    closedir(d);
+    if (cut)
+        out += cut_line;
+    return out;
+}
+
 }
 
 GlClient::GlClient(GlConfig c) : cfg_(std::move(c))
@@ -674,6 +716,13 @@ void GlClient::fail(GlFault f, const std::string& why)
     if (f == GlFault::Hung) {
         stats_.hung++;
         hung_written_ = true;
+        int rec = crash::record_fd();
+        if (rec >= 0 && pid_ > 0 && !reaped_) {
+            std::string s = hung_tasks(pid_);
+            crash::write_all(rec, s.data(), s.size());
+            if (rec != 2)
+                fdatasync(rec);
+        }
     } else if (f == GlFault::Exit) {
         stats_.exits++;
     } else if (f == GlFault::Bad) {

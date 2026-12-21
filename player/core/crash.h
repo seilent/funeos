@@ -41,7 +41,8 @@ constexpr size_t kChunk = 4096;
 constexpr int kMaxHits = 32;
 constexpr int kMaxImages = 8;
 constexpr size_t kHelperCopy = 4096;
-constexpr size_t kHelperCap = 4096;
+constexpr size_t kHungCap = 1024;
+constexpr size_t kHelperCap = 4096 + kHungCap;
 
 struct Image {
     uintptr_t base = 0;

@@ -36999,7 +36999,8 @@ void App::copies_scan()
                       mem::block(twin_free_m_.capacity()) + over_scr_.held_bytes() + qpl_.held_bytes() +
                       ring_.held_bytes() + mark_.held_bytes() + np_ring_.held_bytes() + np_ticks_.held_bytes() +
                       np_status_.held_bytes() + mem::block(hide_px_.capacity() * sizeof(Pix)) +
-                      mem::block(hide_m_.capacity()) + kbd_.held_bytes() + kbd_prep_.held_bytes();
+                      mem::block(hide_m_.capacity()) + kbd_.held_bytes() + kbd_prep_.held_bytes() +
+                      np_.fit_held_bytes();
         for (const LayerBuf* b : {jparts_.get(), jcell_.get()})
             if (b)
                 held += b->held_bytes();

@@ -358,6 +358,13 @@ public:
     void render_art(Canvas& c, int64_t now, int x, int y);
     const Image* art_tile(int64_t now);
     const Image* art_shown();
+    size_t fit_held_bytes() const
+    {
+        size_t n = 0;
+        for (const Image& f : fit_)
+            n += mem::block(f.mem.capacity() * sizeof(Image::T));
+        return n;
+    }
     int art_alpha() const { return art_a_; }
     void hold_art()
     {

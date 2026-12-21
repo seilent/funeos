@@ -43,7 +43,7 @@
  		write_usb(ctx->usb_ctx, EP_DESCRIPTOR_INT_IN, slot.buf, slot.size);
  		__atomic_store_n(&ev_since, 0, __ATOMIC_SEQ_CST);
  	}
-@@ -467,6 +469,7 @@
+@@ -512,6 +514,7 @@
  int fn_chan_start(mtp_ctx * ctx)
  {
  	struct sigaction sa;
@@ -51,7 +51,7 @@
  
  	if( chan_fd < 0 )
  		return 0;
-@@ -478,11 +481,19 @@
+@@ -523,11 +526,19 @@
  	if( sigaction(SIGUSR2, &sa, NULL) )
  		return -1;
  
@@ -384,7 +384,7 @@
  	// USB ZLP needed ?
  	if( (size >= ctx->max_packet_size) && !(size % ctx->max_packet_size) )
  	{
-@@ -509,7 +519,7 @@
+@@ -512,7 +522,7 @@
  
  		return 0;
  	}
@@ -395,7 +395,7 @@
  	}
 --- a/src/mtp_cfg.c
 +++ b/src/mtp_cfg.c
-@@ -462,7 +462,9 @@
+@@ -485,7 +485,9 @@
  			break;
  
  			case USBFUNCTIONFSMODE_CMD:

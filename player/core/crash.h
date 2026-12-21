@@ -403,16 +403,20 @@ inline void at_fault(void (*f)()) { g_restore.store(f); }
 
 inline std::atomic<bool> g_end{false};
 
-inline void end(const std::string& why)
+inline void note(const std::string& why)
 {
-    if (g_end.exchange(true))
-        return;
     std::string line = "funeos: " + why + "\n";
     write_all(2, line.data(), line.size());
     if (g_fd < 0 || g_fd == 2)
         return;
     write_all(g_fd, line.data() + 8, line.size() - 8);
     fdatasync(g_fd);
+}
+
+inline void end(const std::string& why)
+{
+    if (!g_end.exchange(true))
+        note(why);
 }
 
 inline bool ended() { return g_end.load(); }

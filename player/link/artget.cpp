@@ -9,6 +9,21 @@
 
 namespace fd {
 
+namespace {
+
+bool same_art(const Snapshot& was, const Snapshot& now, uint64_t id)
+{
+    uint32_t a = link_tracks(was, {id})[0], b = link_tracks(now, {id})[0];
+    if (a == kNone || b == kNone)
+        return false;
+    std::vector<ArtSource> x = art_sources(was, a, std::string()), y = art_sources(now, b, std::string());
+    return std::equal(x.begin(), x.end(), y.begin(), y.end(), [](const ArtSource& l, const ArtSource& r) {
+        return l.key == r.key && l.kind == r.kind && l.cid == r.cid;
+    });
+}
+
+}
+
 void LinkServer::art_reply(Peer& p, const LinkCommand& c, uint32_t offset, bool has_have, uint32_t have,
                            int64_t now)
 {
@@ -110,6 +125,7 @@ void LinkServer::art_get(Peer& p, LinkCommand& c, int64_t now)
     q.have = have;
     q.has_have = has_have;
     q.rev = snap_rev();
+    q.snap = j.snap;
     q.c.type = c.type;
     q.c.flags = c.flags;
     q.c.seq = c.seq;
@@ -136,7 +152,12 @@ void LinkServer::art_get_done(GetDone& d, int64_t now)
         return;
     Pending q = std::move(*it);
     pending_.erase(it);
-    if (d.code == GetCode::Ok) {
+    bool moved = false;
+    if (!q.svc && q.snap && (d.code == GetCode::Ok || d.code == GetCode::NotFound) && q.rev != snap_rev()) {
+        std::shared_ptr<const Snapshot> cur = app_.link_snapshot();
+        moved = !cur || !same_art(*q.snap, *cur, d.track);
+    }
+    if (d.code == GetCode::Ok && !moved) {
         art_cache_.ok = true;
         art_cache_.svc = q.svc;
         art_cache_.track = q.svc ? 0 : d.track;
@@ -152,7 +173,10 @@ void LinkServer::art_get_done(GetDone& d, int64_t now)
     Peer* p = peer(q.gen);
     if (!p)
         return;
-    if (d.code == GetCode::NotFound)
+    if (moved) {
+        log_info("funeos: companion ART_GET %016llx, art moved in a rescan, stale rev\n", (unsigned long long)d.track);
+        p->s->fail(q.c, proto::err::staleRev, "stale rev", now);
+    } else if (d.code == GetCode::NotFound)
         p->s->fail(q.c, proto::err::notFound, "not found", now);
     else if (d.code == GetCode::Busy)
         p->s->fail(q.c, proto::err::busy, "busy", now);

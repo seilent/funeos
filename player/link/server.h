@@ -852,6 +852,7 @@ private:
         int64_t size = 0, mtime = 0;
         LinkCommand c;
         std::vector<SkipAsk> asks;
+        std::shared_ptr<const Snapshot> snap;
     };
     struct ArtCache {
         bool ok = false, svc = false;

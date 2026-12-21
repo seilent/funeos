@@ -543,7 +543,7 @@ bool Flow::m5_asks(Adb* a, bool android, Step& w)
     if (kind_ == "m500-install" && !flow_wrote() && fw != kInstallFw &&
         j_.get("fw_note") != (fw.empty() ? std::string("none") : fw)) {
         io_.log.line("m500 HiBy firmware " + (fw.empty() ? std::string("not read") : journal_shown(fw)) +
-                     ", this release's boot is from " + kInstallFw);
+                     ", this release was made for HiBy firmware " + kInstallFw);
         if (!j_.add("fw_note", fw.empty() ? std::string("none") : fw)) {
             w = journal_failed();
             return false;

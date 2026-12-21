@@ -26,6 +26,7 @@
 #include "../web/host.h"
 #include "sd.h"
 #include "usb.h"
+#include "usbalias.h"
 
 namespace fd {
 
@@ -34,7 +35,6 @@ namespace {
 constexpr size_t kUnitIdHex = 32;
 constexpr uint64_t kAddrSalts = 64;
 constexpr const char* kMask = "255.255.255.252";
-constexpr const char* kAlias = "169.254.0.1";
 constexpr const char* kAliasMask = "255.255.255.255";
 constexpr const char* kAliasLabel = ":1";
 constexpr uint64_t kDhcpAs = 4ull << 20;
@@ -300,7 +300,7 @@ bool UsbNet::address()
     }
     if (!e) {
         step = "alias";
-        e = if_addr(if_ + kAliasLabel, SIOCSIFADDR, kAlias);
+        e = if_addr(if_ + kAliasLabel, SIOCSIFADDR, kUsbAlias);
     }
     if (!e) {
         step = "alias netmask";
@@ -329,7 +329,7 @@ bool UsbNet::dhcp()
     std::string why = reset_var(), step = "var", cp = chroot_ + "/udhcpd.conf";
     std::string conf = "interface " + if_ + "\nstart " + host_ + "\nend " + host_ + "\nmax_leases 1\nstatic_lease " +
                        usb_mac(id_, "host_addr") + " " + host_ + "\noption subnet " + kMask +
-                       "\noption staticroutes " + kAlias + "/32 0.0.0.0\noption msstaticroutes " + kAlias +
+                       "\noption staticroutes " + kUsbAlias + "/32 0.0.0.0\noption msstaticroutes " + kUsbAlias +
                        "/32 0.0.0.0\noption lease 3600\nconflict_time 10\ndecline_time 10\nlease_file /var/leases\n"
                        "pidfile /var/udhcpd.pid\nauto_time 0\n";
     if (why.empty()) {

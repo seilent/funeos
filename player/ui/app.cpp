@@ -30,6 +30,7 @@
 #include "../lib/util.h"
 #include "../svc/proto.h"
 #include "../sys/memgate.h"
+#include "../sys/usbalias.h"
 #include "../sys/wall.h"
 #include "accent.h"
 #include "busydots.h"
@@ -17323,7 +17324,7 @@ std::string App::web_address() const
         if (!sys_->usb_web_up() || sys_->usb_net_failed())
             return "failed";
         if (sys_->usb_net_up() && web_served_at(a, sys_->usb_net_ip()))
-            return a;
+            return std::string("http://") + kUsbAlias;
         return "starting";
     }
     const WifiModel& m = wifi_page_.model();

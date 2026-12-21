@@ -16,6 +16,7 @@ int main()
         fprintf(stderr, "funeos-web: no control socket on fd 3 or listen socket on fd 4\n");
         return 2;
     }
+    int alias = fcntl(5, F_GETFD) >= 0 ? 5 : -1;
     std::vector<uint8_t> text;
     std::vector<fd::web::File> files;
     std::string why;
@@ -34,6 +35,6 @@ int main()
     }
     fd::web::Limits lim;
     lim.conns = fd::board::kWebPeers * fd::web::kConnPerIp;
-    fd::web::Server s(4, 3, root, std::move(files), lim);
+    fd::web::Server s(4, 3, root, std::move(files), lim, alias);
     return s.ok() ? s.run() : 1;
 }

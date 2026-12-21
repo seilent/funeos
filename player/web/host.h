@@ -126,7 +126,7 @@ private:
     std::shared_ptr<WebOp> saved_;
     std::string ip_, dev_, address_, busy_ip_;
     uint32_t opening_ = 0, builds_ = 0;
-    int lfd_ = -1, ctl_ = -1;
+    int lfd_ = -1, afd_ = -1, ctl_ = -1;
     pid_t pid_ = 0;
     bool held_ = false, stopping_ = false, killed_ = false, running_ = false, sticky_ = false, dropping_ = false;
     bool late_ = false, radio_ = false, latched_ = false, serve_usb_ = false, served_ = false, reap_noted_ = false;

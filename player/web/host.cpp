@@ -21,6 +21,7 @@
 #include "../lib/util.h"
 #include "../link/server.h"
 #include "../link/webauth.h"
+#include "../sys/usbalias.h"
 #include "cardfs.h"
 
 namespace fd {
@@ -222,15 +223,21 @@ void WebHost::start(const std::string& ip, const std::string& dev, const std::st
 {
     serve_usb_ = !radio_;
     served_ = true;
-    int lfd = ops_->listen(ip, dev, o_.port);
+    int lfd = ops_->listen(ip, dev, o_.port), afd = -1;
+    const char* at = ip.c_str();
+    if (lfd >= 0 && !usb_host.empty() && (afd = ops_->listen(kUsbAlias, dev, o_.port)) < 0) {
+        ::close(lfd);
+        lfd = afd;
+        at = kUsbAlias;
+    }
     if (lfd < 0) {
         if (bind_from_ < 0)
             bind_from_ = now;
         bind_at_ = now + kWebBindStepMs;
         if (now - bind_from_ < kWebBindMs)
             return;
-        fprintf(stderr, "funeos: web port %d on %s %s not bound in %lld ms: %s\n", o_.port, ip.c_str(),
-                dev.c_str(), (long long)kWebBindMs, strerror(-lfd));
+        fprintf(stderr, "funeos: web port %d on %s %s not bound in %lld ms: %s\n", o_.port, at, dev.c_str(),
+                (long long)kWebBindMs, strerror(-lfd));
         address_ = lfd == -EADDRINUSE ? "port " + std::to_string(o_.port) + " busy" : "stopped";
         sticky_ = true;
         latch("port " + std::to_string(o_.port) + " " + strerror(-lfd));
@@ -258,6 +265,8 @@ void WebHost::start(const std::string& ip, const std::string& dev, const std::st
         if (exe >= 0)
             ::close(exe);
         ::close(lfd);
+        if (afd >= 0)
+            ::close(afd);
         address_ = "stopped";
         sticky_ = true;
         latch(why);
@@ -267,6 +276,7 @@ void WebHost::start(const std::string& ip, const std::string& dev, const std::st
     s.exe = exe;
     s.ctl = sv[1];
     s.data = lfd;
+    s.payload = afd;
     s.log = o_.log;
     s.uid = o_.uid;
     s.gid = o_.gid;
@@ -287,6 +297,8 @@ void WebHost::start(const std::string& ip, const std::string& dev, const std::st
         fprintf(stderr, "funeos: web helper not started: fork: %s\n", strerror(e));
         ::close(sv[0]);
         ::close(lfd);
+        if (afd >= 0)
+            ::close(afd);
         address_ = "stopped";
         sticky_ = true;
         latch(std::string("fork ") + strerror(e));
@@ -294,6 +306,7 @@ void WebHost::start(const std::string& ip, const std::string& dev, const std::st
     }
     pid_ = pid;
     lfd_ = lfd;
+    afd_ = afd;
     ctl_ = sv[0];
     ip_ = ip;
     dev_ = dev;
@@ -326,9 +339,11 @@ void WebHost::close_ctl()
 
 void WebHost::close_listen()
 {
-    if (lfd_ >= 0)
-        ::close(lfd_);
-    lfd_ = -1;
+    for (int* f : {&lfd_, &afd_})
+        if (*f >= 0) {
+            ::close(*f);
+            *f = -1;
+        }
 }
 
 void WebHost::stop(int64_t now)

@@ -22,6 +22,8 @@ namespace fd::web {
 
 namespace {
 
+constexpr uint64_t kAliasTag = ~0ull;
+
 constexpr const char kSafe[] =
     "Content-Security-Policy: default-src 'self'; connect-src 'self'; img-src 'self' blob:; media-src 'self'; "
     "base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n"
@@ -107,9 +109,9 @@ bool read_at(int fd, uint8_t* p, size_t n, uint64_t at)
 
 }
 
-Server::Server(int listen, int ctl, int root, std::vector<File> files, Limits lim)
-    : listen_(listen), ctl_(ctl), root_(root), files_(std::move(files)), warned_(files_.size()), lim_(lim),
-      scratch_(kBufMax)
+Server::Server(int listen, int ctl, int root, std::vector<File> files, Limits lim, int alias)
+    : listen_(listen), ctl_(ctl), root_(root), alias_(alias), files_(std::move(files)), warned_(files_.size()),
+      lim_(lim), scratch_(kBufMax)
 {
     sockaddr_in a {};
     socklen_t al = sizeof a;
@@ -122,11 +124,28 @@ Server::Server(int listen, int ctl, int root, std::vector<File> files, Limits li
     host_port_ = ip + ":" + std::to_string(port);
     host_ = port == 80 ? ip : host_port_;
     origin_ = "http://" + host_;
+    if (alias_ >= 0) {
+        sockaddr_in b {};
+        socklen_t bl = sizeof b;
+        if (getsockname(alias_, (sockaddr*)&b, &bl) != 0 || b.sin_family != AF_INET || !b.sin_addr.s_addr) {
+            fprintf(stderr, "funeos-web: the alias socket is not bound to an IPv4 address\n");
+            return;
+        }
+        std::string bip = ip_text(b.sin_addr.s_addr);
+        unsigned bport = ntohs(b.sin_port);
+        alias_host_port_ = bip + ":" + std::to_string(bport);
+        alias_host_ = bport == 80 ? bip : alias_host_port_;
+        moved_ = "HTTP/1.1 302 Found\r\nLocation: " + origin_ +
+                 "/\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Length: 0\r\n"
+                 "Connection: close\r\n\r\n";
+    }
     ep_ = epoll_create1(EPOLL_CLOEXEC);
     epoll_event e {};
     e.events = EPOLLIN;
     e.data.u64 = 0;
     bool on = ep_ >= 0 && nonblock(listen_) && epoll_ctl(ep_, EPOLL_CTL_ADD, listen_, &e) == 0;
+    e.data.u64 = kAliasTag;
+    on = on && (alias_ < 0 || (nonblock(alias_) && epoll_ctl(ep_, EPOLL_CTL_ADD, alias_, &e) == 0));
     e.data.u64 = 1;
     if (!on || epoll_ctl(ep_, EPOLL_CTL_ADD, ctl_, &e) != 0) {
         fprintf(stderr, "funeos-web: epoll: %s\n", strerror(errno));
@@ -159,8 +178,9 @@ bool Server::step(int timeout_ms)
     now_ = clock_ms(CLOCK_MONOTONIC);
     for (int i = 0; i < n && !stop_; i++) {
         uint64_t t = ev[i].data.u64;
-        if (t == 0) {
-            accept_all();
+        if (t == 0 || t == kAliasTag) {
+            if (!accept_off_)
+                accept_all(t ? alias_ : listen_, t != 0);
         } else if (t == 1) {
             ctl_read();
         } else if (Conn* c = find(t >> 1)) {
@@ -242,12 +262,12 @@ void Server::fault(const std::string& what)
     stop_ = true;
 }
 
-void Server::accept_all()
+void Server::accept_all(int fd, bool alias)
 {
     for (int i = 0; i < 16; i++) {
         sockaddr_in a {};
         socklen_t al = sizeof a;
-        int s = accept4(listen_, (sockaddr*)&a, &al, SOCK_NONBLOCK | SOCK_CLOEXEC);
+        int s = accept4(fd, (sockaddr*)&a, &al, SOCK_NONBLOCK | SOCK_CLOEXEC);
         int e = errno;
         if (s < 0 && (e == EINTR || e == ECONNABORTED))
             continue;
@@ -271,21 +291,25 @@ void Server::accept_all()
             ::close(s);
             continue;
         }
-        admit(s, a.sin_addr.s_addr);
+        admit(s, a.sin_addr.s_addr, alias);
     }
 }
 
 void Server::listen_on(bool on)
 {
+    int op = on ? EPOLL_CTL_ADD : EPOLL_CTL_DEL;
     epoll_event e {};
     e.events = EPOLLIN;
     e.data.u64 = 0;
-    if (epoll_ctl(ep_, on ? EPOLL_CTL_ADD : EPOLL_CTL_DEL, listen_, &e) != 0)
+    bool ok = epoll_ctl(ep_, op, listen_, &e) == 0;
+    e.data.u64 = kAliasTag;
+    ok = ok && (alias_ < 0 || epoll_ctl(ep_, op, alias_, &e) == 0);
+    if (!ok)
         fault(std::string("epoll: ") + strerror(errno));
     accept_off_ = !on;
 }
 
-void Server::admit(int s, uint32_t ip)
+void Server::admit(int s, uint32_t ip, bool alias)
 {
     int b = kSockBuf;
     if (lim_.sockopt(s, SOL_SOCKET, SO_SNDBUF, &b, sizeof b) != 0 ||
@@ -319,6 +343,7 @@ void Server::admit(int s, uint32_t ip)
     }
     auto c = std::make_unique<Conn>();
     c->refused = full;
+    c->alias = alias;
     c->id = next_++;
     c->fd = s;
     c->ip = ip;
@@ -733,9 +758,26 @@ bool Server::next_request(Conn& c)
         c.answered = true;
         c.serve_at = now_;
         c.head_at = c.rx.empty() ? 0 : now_;
-        serve(c, r);
+        if (c.alias)
+            redirect(c, r);
+        else
+            serve(c, r);
     }
     return true;
+}
+
+void Server::redirect(Conn& c, const Request& r)
+{
+    if ((r.method != "GET" && r.method != "HEAD") || r.body) {
+        respond(c, 405, true, "Allow: GET, HEAD\r\n");
+    } else if (r.host != alias_host_ && r.host != alias_host_port_) {
+        respond(c, 421, true);
+    } else if (!r.upgrade.empty()) {
+        respond(c, 400, true);
+    } else {
+        c.tx += moved_;
+        c.close = true;
+    }
 }
 
 void Server::serve(Conn& c, const Request& r)

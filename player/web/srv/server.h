@@ -42,7 +42,7 @@ struct Limits {
 
 class Server {
 public:
-    Server(int listen, int ctl, int root, std::vector<File> files, Limits lim = {});
+    Server(int listen, int ctl, int root, std::vector<File> files, Limits lim = {}, int alias = -1);
     ~Server();
     Server(const Server&) = delete;
     Server& operator=(const Server&) = delete;
@@ -66,7 +66,7 @@ private:
         uint64_t file_off = 0, file_left = 0;
         int64_t last = 0, since = 0, head_at = 0, serve_at = 0;
         bool close = false, eof = false, shut = false, link_armed = false, dead = false, shared = false;
-        bool answered = false, refused = false;
+        bool answered = false, refused = false, alias = false;
     };
 
     struct Stream {
@@ -83,9 +83,9 @@ private:
     int64_t due(const Conn& c) const;
     int wait_ms(int timeout_ms) const;
     void fault(const std::string& what);
-    void accept_all();
+    void accept_all(int fd, bool alias);
     void listen_on(bool on);
-    void admit(int s, uint32_t ip);
+    void admit(int s, uint32_t ip, bool alias);
     bool evict(uint32_t ip, bool same_ip);
     void ctl_read();
     void on_tcp(Conn& c, uint32_t ev);
@@ -93,6 +93,7 @@ private:
     void drive(Conn& c);
     bool next_request(Conn& c);
     void serve(Conn& c, const Request& r);
+    void redirect(Conn& c, const Request& r);
     void serve_stream(Conn& c, const Request& r, bool head, bool close);
     Stream* stream(const std::string& id);
     bool live(const Conn& c) const;
@@ -118,11 +119,11 @@ private:
     void arm(Conn& c);
     void expire();
 
-    int listen_, ctl_, root_, ep_ = -1;
+    int listen_, ctl_, root_, alias_, ep_ = -1;
     std::vector<File> files_;
     std::vector<bool> warned_;
     Limits lim_;
-    std::string host_, host_port_, origin_;
+    std::string host_, host_port_, origin_, alias_host_, alias_host_port_, moved_;
     std::vector<std::unique_ptr<Conn>> conns_;
     std::vector<Stream> streams_;
     std::deque<uint64_t> opens_;

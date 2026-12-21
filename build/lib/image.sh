@@ -360,6 +360,14 @@ player_files() {
             ;;
         *) die "no kPlayerKeepData in the $b board facts" ;;
     esac
+    case $("$repo/build/lib/trait.sh" "$b" kExfatReadOnly) in
+        0)
+            : > "$g/etc/funeos/exfat.rw"
+            chmod 644 "$g/etc/funeos/exfat.rw"
+            ;;
+        1) ;;
+        *) die "no kExfatReadOnly in the $b board facts" ;;
+    esac
     install -m 664 "$o/datatable" "$g/etc/funeos/datatable"
     install -m 664 "$o/formats" "$g/etc/funeos/formats"
     md5sum < "$o/$arch/funeos" | cut -c1-32 > "$g/etc/funeos/build"
@@ -809,6 +817,11 @@ EOF
         0) ! sudo -n test -e "$t/rn/etc/funeos/keepdata" || die "etc/funeos/keepdata with kPlayerKeepData 0" ;;
         1) sudo -n test -f "$t/rn/etc/funeos/keepdata" || die "kPlayerKeepData 1 with no etc/funeos/keepdata" ;;
         *) die "no kPlayerKeepData in the $b board facts" ;;
+    esac
+    case $("$repo/build/lib/trait.sh" "$b" kExfatReadOnly) in
+        0) sudo -n test -f "$t/rn/etc/funeos/exfat.rw" || die "kExfatReadOnly 0 with no etc/funeos/exfat.rw" ;;
+        1) ! sudo -n test -e "$t/rn/etc/funeos/exfat.rw" || die "etc/funeos/exfat.rw with kExfatReadOnly 1" ;;
+        *) die "no kExfatReadOnly in the $b board facts" ;;
     esac
     [[ $(sudo -n cat "$t/rn/etc/funeos/seq") == "$(cat "${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b/seq")" ]] ||
         die "/etc/funeos/seq differs from the player build"
@@ -1361,6 +1374,11 @@ stage_rootfs() {
         1) text 644 etc/funeos/keepdata < /dev/null ;;
         *) die "no kPlayerKeepData in the $b board facts" ;;
     esac
+    case $("$repo/build/lib/trait.sh" "$b" kExfatReadOnly) in
+        0) text 644 etc/funeos/exfat.rw < /dev/null ;;
+        1) ;;
+        *) die "no kExfatReadOnly in the $b board facts" ;;
+    esac
     md5sum < "$o/$arch/funeos" | cut -c1-32 | text 644 etc/funeos/build
     ver=$(version_of "$o/$arch/funeos") || exit 1
     echo "$ver" | text 644 etc/funeos/version
@@ -1680,6 +1698,12 @@ EOF
         0) [[ ! -e $t/rn/etc/funeos/keepdata ]] || die "etc/funeos/keepdata with kPlayerKeepData 0" ;;
         1) [[ -f $t/rn/etc/funeos/keepdata ]] || die "kPlayerKeepData 1 with no etc/funeos/keepdata" ;;
         *) die "no kPlayerKeepData in the $b board facts" ;;
+    esac
+    case $("$repo/build/lib/trait.sh" "$b" kExfatReadOnly) in
+        0) [[ -f $t/rn/etc/funeos/exfat.rw ]] || die "kExfatReadOnly 0 with no etc/funeos/exfat.rw" ;;
+        1) [[ ! -e $t/rn/etc/funeos/exfat.rw && ! -L $t/rn/etc/funeos/exfat.rw ]] ||
+            die "etc/funeos/exfat.rw with kExfatReadOnly 1" ;;
+        *) die "no kExfatReadOnly in the $b board facts" ;;
     esac
     [[ $(cat "$t/rn/etc/funeos/build") == "$(md5sum < "$t/rn/usr/bin/funeos" | cut -c1-32)" ]] ||
         die "etc/funeos/build is not the md5 of usr/bin/funeos"

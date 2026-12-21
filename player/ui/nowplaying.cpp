@@ -862,15 +862,15 @@ const std::string& NowPlaying::lyric_text() const
 
 void NowPlaying::draw_mark(Canvas& c, int ax, int ay, int side, fx press)
 {
-    int a = alpha256(tok::npRingAlpha) * parts_.content >> 8, ga = alpha256(tok::alpha_full) * parts_.content >> 8;
-    if (ga <= 0)
+    int a = alpha256(tok::alpha_mid) * parts_.content >> 8;
+    if (a <= 0)
         return;
     Ink ink(c, InkRole::Plane, kPartArt);
     int ring = px(tok::npRing);
     int cx = ax + side + px(tok::tileLGutter) + ring / 2, cy = ay + side - (ring + 1) / 2;
     int s = std::max(2, ring);
     draw_centered(c, glyphs_.ring(s, std::max(1, px(tok::npRingStroke)), press), cx, cy, kWhite, a);
-    draw_mic(c, glyphs_, s / 2, cx, cy, ga, press);
+    draw_mic(c, glyphs_, s / 2, cx, cy, a, press);
 }
 
 bool NowPlaying::mark_hit(fx x, fx y, int64_t now) const
@@ -1856,7 +1856,7 @@ void NowPlaying::ring_states(bool* on, const char** names, bool* text) const
     names[1] = player_ && player_->repeat() == fa::Repeat::One ? "repeatOne" : "repeat";
     names[2] = "heart";
     if (phone_shown()) {
-        on[0] = true;
+        on[0] = false;
         on[1] = phone_->shuffle != "off";
         on[2] = phone_->repeat != "off";
         names[0] = phone_->playing() ? "pause" : "play";
@@ -1885,20 +1885,19 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus, const RestL
         heart_drawn_ = svc_heart();
         ring_states(on, names, text);
     }
-    fx idle = kQuadDim ? alpha256(idle_alpha(now)) << 8 : idle_alpha(now);
     for (int i = 0; i < 3; i++) {
         const RingLook* look = rest ? &rest->ring[i] : nullptr;
         if (look ? !look->shown : !ring_shown(i))
             continue;
         Ink ink(c, InkRole::Row, i ? kPartRings : kPartShuffle);
         bool focused = look ? look->focus : !hide_focus && knob_shown(now) && !title_focus_ && ring_ == i;
-        bool lit = look ? look->lit : on[i];
+        bool lit = look ? look->lit : variant_ && !web_src_ && i == 0 ? focused : on[i];
         if (look) {
             text[i] = look->text;
             names[i] = look->name;
         }
-        fx ca = fx_mul(look ? look->ra : idle, parts_.rings << 8);
-        fx ra = fx_mul(tok::npRingAlpha, ca), ga = fx_mul(lit ? tok::alpha_full : tok::npGlyphOff, ca);
+        fx ra = fx_mul(look ? look->ra : kOne, parts_.rings << 8);
+        fx ga = fx_mul(lit ? tok::alpha_full : tok::alpha_mid, ra);
         int cx = px(kRingX[i]), stroke = px(focused ? tok::ringStrokeFocused : tok::npRingStroke);
         draw_ring_press(c, glyphs_, size, stroke, cx, cy, look ? look->look : press_[i].look(now), parts_.rings);
         bool one = !text[i] && !strcmp(names[i], "repeatOne");
@@ -1913,7 +1912,7 @@ void NowPlaying::draw_rings(Canvas& c, int64_t now, bool hide_focus, const RestL
                           cy - (int)std::lround(r * std::cos(a)), kWhite, alpha256(ga));
         }
         if (text[i])
-            draw_face(c, names[i], cx, cy, alpha256(ca));
+            draw_face(c, names[i], cx, cy, alpha256(ra));
         else
             draw_centered(c, glyphs_.glyph(one ? "repeat" : names[i], size / 2), cx, cy, kWhite, alpha256(ga));
     }
@@ -4056,7 +4055,6 @@ NowPlaying::RestLook NowPlaying::rest_look(int64_t now)
     Rect ar = art_rect();
     l.art_y = ar.y0;
     l.side = ar.x1 - ar.x0;
-    fx idle = idle_alpha(now), idle_q = kQuadDim ? alpha256(idle) << 8 : idle;
     bool on[3], text[3];
     const char* names[3];
     ring_states(on, names, text);
@@ -4065,13 +4063,13 @@ NowPlaying::RestLook NowPlaying::rest_look(int64_t now)
         RingLook& r = l.ring[i];
         r.look = press_[i].look(now);
         r.focus = knob_shown(now) && !title_focus_ && ring_ == i;
-        r.lit = on[i];
+        r.lit = variant_ && !web_src_ && i == 0 ? r.focus : on[i];
         r.one = !text[i] && !strcmp(names[i], "repeatOne");
         r.name = names[i];
         r.shown = ring_shown(i);
         r.q = quad_dim_ && r.look == 0;
-        r.ra = r.q || !r.shown ? kOne : idle_q;
-        r.qa = r.q && r.shown ? alpha256(idle) : 256;
+        r.ra = kOne;
+        r.qa = 256;
         r.text = text[i];
     }
     return l;

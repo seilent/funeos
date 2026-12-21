@@ -774,8 +774,6 @@ npNextCount 1 count
 npNextNavCount 0 count
 npRing 29.7 u
 npRingStroke 2.5 u
-npRingAlpha 0.6 alpha
-npGlyphOff 0.037 alpha
 npRepeatOne 20 u
 npRepeatOneR 15.5 u
 npRepeatOneAt 317 deg

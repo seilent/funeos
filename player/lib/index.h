@@ -125,6 +125,7 @@ public:
                                                  const Snapshot* carry = nullptr);
     static std::shared_ptr<const Snapshot> with_album_cids(const Snapshot& s, std::vector<AlbumCids> cids);
     static std::shared_ptr<const Snapshot> load(const std::string& dir, std::string* err);
+    static std::shared_ptr<const Snapshot> mapped(const Snapshot& built, const std::string& dir, std::string* err);
     bool write_ids(const std::string& dir, mode_t mode) const;
     static bool probe(const std::string& dir, std::string* err);
     static std::shared_ptr<const Snapshot> empty();
@@ -164,7 +165,8 @@ public:
 
 private:
     Snapshot();
-    static std::shared_ptr<Snapshot> make(std::vector<uint8_t> bytes, int paths_fd, std::string* err);
+    static std::shared_ptr<Snapshot> make(std::shared_ptr<Snapshot> s, int paths_fd, std::string* err);
+    const char* map(const std::string& path);
     void point();
     void music();
     void states(LibAlbum* rows, const Snapshot* carry);
@@ -174,6 +176,9 @@ private:
     uint32_t music_[3] = {};
     LibHeader head_{};
     std::vector<uint8_t> bytes_;
+    std::shared_ptr<void> map_;
+    const uint8_t* base_ = nullptr;
+    size_t size_ = 0;
     std::unique_ptr<LibParts> parts_;
     std::vector<LibTrack> wide_;
     std::vector<LibAlbum> wide_albums_;

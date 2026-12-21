@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <unordered_map>
@@ -158,13 +159,45 @@ Snapshot::~Snapshot()
 
 std::shared_ptr<const Snapshot> Snapshot::from(std::vector<uint8_t> bytes, int paths_fd, std::string* err)
 {
-    std::shared_ptr<Snapshot> s = make(std::move(bytes), paths_fd, err);
+    std::shared_ptr<Snapshot> s(new Snapshot);
+    s->bytes_ = std::move(bytes);
+    s->base_ = s->bytes_.data();
+    s->size_ = s->bytes_.size();
+    s = make(std::move(s), paths_fd, err);
     if (s && !s->wide_albums_.empty())
         s->states(s->wide_albums_.data(), nullptr);
     return s;
 }
 
-std::shared_ptr<Snapshot> Snapshot::make(std::vector<uint8_t> bytes, int paths_fd, std::string* err)
+const char* Snapshot::map(const std::string& path)
+{
+    int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return "missing";
+    struct stat st;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || (uint64_t)st.st_size > kLibCap) {
+        ::close(fd);
+        return "missing";
+    }
+    if ((size_t)st.st_size < sizeof(LibHeader)) {
+        ::close(fd);
+        return "short";
+    }
+    size_t n = (size_t)st.st_size;
+    void* p = mmap(nullptr, n, PROT_READ, MAP_PRIVATE, fd, 0);
+    int e = errno;
+    ::close(fd);
+    if (p == MAP_FAILED) {
+        fprintf(stderr, "funeos: %s not mapped: %s\n", path.c_str(), strerror(e));
+        return "map";
+    }
+    map_ = std::shared_ptr<void>(p, [n](void* q) { munmap(q, n); });
+    base_ = (const uint8_t*)p;
+    size_ = n;
+    return nullptr;
+}
+
+std::shared_ptr<Snapshot> Snapshot::make(std::shared_ptr<Snapshot> s, int paths_fd, std::string* err)
 {
     auto fail = [&](const char* why) -> std::shared_ptr<Snapshot> {
         if (err)
@@ -173,18 +206,19 @@ std::shared_ptr<Snapshot> Snapshot::make(std::vector<uint8_t> bytes, int paths_f
             ::close(paths_fd);
         return nullptr;
     };
-    if (bytes.size() < sizeof(LibHeader))
+    const uint8_t* b = s->base_;
+    size_t total = s->size_;
+    if (total < sizeof(LibHeader))
         return fail("short");
     LibHeader h;
-    memcpy(&h, bytes.data(), sizeof h);
-    if (const char* why = head_error(h, bytes.size()))
+    memcpy(&h, b, sizeof h);
+    if (const char* why = head_error(h, total))
         return fail(why);
     if (h.version < 10)
         h.n_artist_links = h.n_links;
-    size_t total = bytes.size();
     size_t stride = h.version < 8 ? kTrackV7 : sizeof(LibTrack);
     size_t astride = h.version < 11 ? kAlbumV10 : sizeof(LibAlbum);
-    if (crc32(bytes.data() + sizeof h, h.body_bytes) != h.crc)
+    if (crc32(b + sizeof h, h.body_bytes) != h.crc)
         return fail("crc");
     if (!range(h.off_pool, h.n_pool, 1, total) || !range(h.off_tracks, h.n_tracks, stride, total) ||
         !range(h.off_albums, h.n_albums, astride, total) ||
@@ -197,10 +231,8 @@ std::shared_ptr<Snapshot> Snapshot::make(std::vector<uint8_t> bytes, int paths_f
         (h.off_artists | h.off_album_tracks | h.off_artist_tracks | h.off_song_order | h.off_album_order |
          h.off_artist_order | h.off_track_artists) % 4 != 0)
         return fail("layout");
-    if (h.n_pool == 0 || bytes[h.off_pool + h.n_pool - 1] != 0)
+    if (h.n_pool == 0 || b[h.off_pool + h.n_pool - 1] != 0)
         return fail("pool");
-    std::shared_ptr<Snapshot> s(new Snapshot);
-    s->bytes_ = std::move(bytes);
     s->paths_fd_ = paths_fd;
     paths_fd = -1;
     s->head_ = h;
@@ -208,13 +240,13 @@ std::shared_ptr<Snapshot> Snapshot::make(std::vector<uint8_t> bytes, int paths_f
     if (stride != sizeof(LibTrack)) {
         s->wide_.assign(h.n_tracks, LibTrack{});
         for (uint32_t i = 0; i < h.n_tracks; i++)
-            memcpy(&s->wide_[i], s->bytes_.data() + h.off_tracks + (size_t)i * stride, stride);
+            memcpy(&s->wide_[i], b + h.off_tracks + (size_t)i * stride, stride);
         s->tracks_ = s->wide_.data();
     }
     if (astride != sizeof(LibAlbum)) {
         s->wide_albums_.assign(h.n_albums, LibAlbum{});
         for (uint32_t i = 0; i < h.n_albums; i++)
-            memcpy(&s->wide_albums_[i], s->bytes_.data() + h.off_albums + (size_t)i * astride, astride);
+            memcpy(&s->wide_albums_[i], b + h.off_albums + (size_t)i * astride, astride);
         s->albums_ = s->wide_albums_.data();
     }
     for (uint32_t i = 0; i < h.n_tracks; i++) {
@@ -265,7 +297,7 @@ void Snapshot::point()
         track_artists_ = parts_->track_artists.data();
         return;
     }
-    const uint8_t* b = bytes_.data();
+    const uint8_t* b = base_;
     pool_ = (const char*)b + h.off_pool;
     tracks_ = (const LibTrack*)(b + h.off_tracks);
     albums_ = (const LibAlbum*)(b + h.off_albums);
@@ -318,7 +350,7 @@ std::vector<Segment> Snapshot::segments() const
     std::vector<Segment> v;
     v.push_back({&head_, sizeof head_});
     if (!parts_) {
-        v.push_back({bytes_.data() + sizeof head_, bytes_.size() - sizeof head_});
+        v.push_back({base_ + sizeof head_, size_ - sizeof head_});
         return v;
     }
     size_t at = sizeof head_;
@@ -421,6 +453,28 @@ std::shared_ptr<const Snapshot> Snapshot::with_album_cids(const Snapshot& s, std
     if (fd < 0)
         return nullptr;
     const LibHeader& h = s.head();
+    if (s.map_ && h.version == kLibVersion) {
+        std::shared_ptr<Snapshot> n(new Snapshot);
+        n->map_ = s.map_;
+        n->base_ = s.base_;
+        n->size_ = s.size_;
+        n->paths_fd_ = fd;
+        n->head_ = h;
+        n->point();
+        n->wide_albums_.assign(s.albums_, s.albums_ + h.n_albums);
+        for (const AlbumCids& c : cids) {
+            if (c.album >= n->wide_albums_.size())
+                continue;
+            LibAlbum& a = n->wide_albums_[c.album];
+            a.cid_state = c.state;
+            a.art_cid = c.art;
+            a.first_cid = c.first;
+        }
+        n->albums_ = n->wide_albums_.data();
+        n->states(n->wide_albums_.data(), nullptr);
+        n->music();
+        return n;
+    }
     LibParts p;
     p.pool.assign(s.pool_, s.pool_ + h.n_pool);
     p.tracks.assign(s.tracks_, s.tracks_ + h.n_tracks);
@@ -504,19 +558,14 @@ std::shared_ptr<const Snapshot> Snapshot::empty()
 
 std::shared_ptr<const Snapshot> Snapshot::load(const std::string& dir, std::string* err)
 {
-    std::vector<uint8_t> bytes;
-    if (!read_file(dir + "/" + kLibFile, bytes, kLibCap)) {
+    std::shared_ptr<Snapshot> s(new Snapshot);
+    if (const char* why = s->map(dir + "/" + kLibFile)) {
         if (err)
-            *err = "missing";
-        return nullptr;
-    }
-    if (bytes.size() < sizeof(LibHeader)) {
-        if (err)
-            *err = "short";
+            *err = why;
         return nullptr;
     }
     LibHeader h;
-    memcpy(&h, bytes.data(), sizeof h);
+    memcpy(&h, s->base_, sizeof h);
     int fd = open_paths(dir, h.paths_stamp, err);
     if (fd < 0)
         return nullptr;
@@ -533,9 +582,31 @@ std::shared_ptr<const Snapshot> Snapshot::load(const std::string& dir, std::stri
             *err = "paths bad";
         return nullptr;
     }
-    std::shared_ptr<Snapshot> s = make(std::move(bytes), fd, err);
+    s = make(std::move(s), fd, err);
     if (s && !s->wide_albums_.empty())
         s->read_ids(dir);
+    return s;
+}
+
+std::shared_ptr<const Snapshot> Snapshot::mapped(const Snapshot& built, const std::string& dir, std::string* err)
+{
+    std::shared_ptr<Snapshot> s(new Snapshot);
+    const char* why = s->map(dir + "/" + kLibFile);
+    if (!why && memcmp(s->base_, &built.head_, sizeof(LibHeader)) != 0)
+        why = "header differs";
+    int fd = why || built.paths_fd_ < 0 ? -1 : fcntl(built.paths_fd_, F_DUPFD_CLOEXEC, 0);
+    if (!why && fd < 0)
+        why = "paths not open";
+    if (why) {
+        if (err)
+            *err = why;
+        return nullptr;
+    }
+    s = make(std::move(s), fd, err);
+    if (s && !s->wide_albums_.empty()) {
+        s->wide_albums_.assign(built.albums_, built.albums_ + built.albums());
+        s->albums_ = s->wide_albums_.data();
+    }
     return s;
 }
 

@@ -243,8 +243,8 @@ public:
     bool set_run_note(const std::string& name, const std::string& text);
     const std::string& fw_build() const { return fw_build_; }
     const std::string& fw_version() const { return fw_version_; }
-    bool writer() { return writer_.present(); }
-    bool image_arm(const std::string& file);
+    std::string card_writer();
+    bool image_arm(const std::string& file, std::function<std::string()> copy = {});
     bool image_arm_take(std::string& why) { return arm_.take(why); }
     void set_update_floor(uint32_t seq) { upt_floor_ = seq; }
 #ifdef FD_BOARD_A105
@@ -281,6 +281,7 @@ private:
     {
         if constexpr (board::card_stage(board::kUpdateKind)) {
             if (arm_.arming()) {
+                copy_cancel_ = true;
                 power_wait_ = true;
                 next_ = 0;
                 return;
@@ -299,6 +300,7 @@ private:
     void hold(HoldKind k) override
     {
         upt_.cancel();
+        copy_cancel_ = true;
         if (!fw_.off_card())
             fw_.cancel();
         if (!pl_.off_card())
@@ -310,8 +312,8 @@ private:
     }
     bool held() override
     {
-        return !upt_.running() && (!fw_.running() || fw_.off_card()) && (!pl_.running() || pl_.off_card()) &&
-               !logs_.running() && mtp_.held() && r_.held();
+        return !upt_.running() && !arm_.copying() && (!fw_.running() || fw_.off_card()) &&
+               (!pl_.running() || pl_.off_card()) && !logs_.running() && mtp_.held() && r_.held();
     }
     std::vector<SdTask> unheld() override;
     void resume(bool left) override;
@@ -388,6 +390,7 @@ private:
     UptChecker upt_;
     FwLister fw_;
     PlWorker pl_;
+    std::atomic<bool> copy_cancel_{false};
     ImageArmer arm_;
     LogCopier logs_;
     std::string fw_build_, fw_version_, data_, run_;

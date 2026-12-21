@@ -56,6 +56,7 @@ struct UptKeepIo {
     int (*space)(const std::string& dir, uint64_t& avail, uint64_t& total) = dir_space;
     int (*sync)(int fd) = ::fsync;
     int (*rename)(const char* from, const char* to) = ::rename;
+    const std::atomic<bool>* cancel = nullptr;
 };
 
 std::string upt_confirm(const UptInfo& info);
@@ -66,5 +67,6 @@ std::string upt_confirm_text(const UptInfo& info);
 std::string upt_same_title(const UptInfo& info);
 std::string upt_same_text(const UptInfo& info);
 bool upt_drop_on_ok(const std::string& word, const std::string& dir);
+bool upt_arm_final(const std::string& why);
 
 }

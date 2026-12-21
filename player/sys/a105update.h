@@ -145,6 +145,9 @@ std::string rk_heads(const UpdEnv& env, const std::string& path, UptHeader& h, c
 std::string rk_boot(const std::string& path, UptHeader& h, const std::string& text, const uint8_t* sha);
 std::string rk_running(const UpdEnv& env, const std::string& path, const UptHeader& head,
                        const std::atomic<bool>* cancel = nullptr);
+std::string nwa_running(const UpdEnv& env, const std::string& path, const UptHeader& head, uint64_t& seq,
+                        const std::atomic<bool>* cancel = nullptr);
+std::string nwa_fit(const UpdEnv& env, const UptHeader& head);
 std::string rk_logo(const UptHeader& h);
 std::string rk_misc_rest(const UpdEnv& env, uint8_t* sector = nullptr);
 std::string rk_zero_head(const UpdEnv& env);

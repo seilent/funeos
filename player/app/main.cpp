@@ -16356,7 +16356,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     lh.screen_h = (uint16_t)board::kScreenH;
     lh.backdrop_w = (uint16_t)board::kBackdropW;
     lh.backdrop_h = (uint16_t)board::kBackdropH;
-    lh.features = link_features(art_up, sys && sys->writer());
+    lh.features = link_features(art_up, sys && sys->card_writer().empty());
     lh.boot_id = link_boot_id(dirs.data + "/bootcount");
     if (sys) {
         lh.image_build = sys->fw_build();

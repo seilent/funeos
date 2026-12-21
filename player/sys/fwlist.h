@@ -48,7 +48,7 @@ struct FwList {
     int not_listed = 0, not_read = 0;
     bool capped = false, timed = false, walk_timed = false, cut = false, update = false, record = false;
     bool pkg_cut = false, recovery_row = false, recovery_hidden = false, update_ours = false, k_bad = false;
-    bool busy = false, images = true;
+    bool busy = false, images = true, image_off = false;
 };
 
 struct FwChange {

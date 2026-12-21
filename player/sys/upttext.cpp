@@ -11,6 +11,8 @@ std::string upt_arm_text(const std::string& why)
     if constexpr (board::kUpdateKind == board::UpdateKind::RkRec) {
         if (why.rfind("logo entry ", 0) == 0)
             return "this update needs the computer installer";
+    }
+    if constexpr (board::card_stage(board::kUpdateKind)) {
         if (why.rfind("heads: ", 0) == 0) {
             bool unknown = why.find(" has no boot row") != std::string::npos;
             return unknown || why == "heads: the unit's parts match no funeos row"
@@ -33,6 +35,8 @@ std::string upt_arm_text(const std::string& why)
         return f + " is older";
     if (why.rfind("model:", 0) == 0)
         return "model unknown, use a computer";
+    if (why.rfind("layout: ", 0) == 0)
+        return "installed firmware unknown, use a computer";
     if (why == "no file" || why.rfind("file not in ", 0) == 0)
         return f + " not found";
     if (why.rfind("container: ", 0) == 0 || why.rfind("statement seq ", 0) == 0 ||
@@ -40,7 +44,7 @@ std::string upt_arm_text(const std::string& why)
         return f + " failed the check";
     if (why == "the player update was not removed")
         return "player update not removed";
-    if (why.rfind("tee entry ", 0) == 0)
+    if (why.rfind("tee entry ", 0) == 0 || why == "no writer")
         return "this update needs the computer installer";
     return "it did not start";
 }
@@ -52,6 +56,10 @@ std::string upt_result_text(const std::string& word)
             return "it did not finish, use a computer";
         if (word == "heads")
             return "installed firmware unknown, use a computer";
+        if (word == "model")
+            return "model unknown, use a computer";
+        if (word == "tee")
+            return "this update needs the computer installer";
     }
     static const std::pair<const char*, const char*> words[] = {
         {"interrupted", "stopped before it began"},

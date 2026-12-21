@@ -4781,6 +4781,14 @@ launch() {
             "$r/sbin/reboot"
             exit 0
         fi
+        if [ -e "$t/funeos.recovery" ] && [ $fam = mt8590 ]; then
+            put_n 0
+            say "exit $status, update armed, power off"
+            fix_card off
+            rm -rf "$lock"
+            mt_off
+            exit 0
+        fi
         if [ -e "$t/funeos.recovery" ]; then
             put_n 0
             ul=

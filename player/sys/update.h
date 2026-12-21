@@ -1,6 +1,7 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <sys/stat.h>
 #include <thread>
@@ -170,15 +171,17 @@ private:
 class ImageArmer {
 public:
     ~ImageArmer();
-    bool start(const std::string& root, const std::string& file, uint32_t image_seq, const UpdEnv* env = nullptr);
+    bool start(const std::string& root, const std::string& file, uint32_t image_seq, const UpdEnv* env = nullptr,
+               std::function<std::string()> copy = {});
     void stop();
     bool running() const { return th_.joinable() && !done_.load(); }
     bool arming() const { return th_.joinable(); }
+    bool copying() const { return copying_.load(); }
     bool take(std::string& why);
 
 private:
     std::thread th_;
-    std::atomic<bool> done_{false};
+    std::atomic<bool> done_{false}, copying_{false};
     std::string why_;
 };
 

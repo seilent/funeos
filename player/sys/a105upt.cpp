@@ -258,14 +258,28 @@ UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel
     UptSig s;
     UptError e = upt_sig(path + ".sig", sha, (uint64_t)st.st_size, head.seq, floor, s);
     std::string why;
-    SlotMatch m;
-    if constexpr (kRk) {
+    SlotMatch m = SlotMatch::Other;
+    if constexpr (board::card_stage(board::kUpdateKind)) {
         if (e != UptError::Ok) {
             fprintf(stderr, "funeos: update check, %s\n", upt_error_name(e));
             return UptCheck::Bad;
         }
-        why = rk_running(env ? *env : upd_env(), path, head, cancel);
-        m = cancel && cancel->load() ? SlotMatch::Cancelled : why.empty() ? SlotMatch::Other : SlotMatch::Failed;
+        uint64_t seq = 0;
+        if (s.sign == UptSign::Signed || s.sign == UptSign::TestSigned) {
+            const UpdEnv& ue = env ? *env : upd_env();
+            if constexpr (kRk)
+                why = rk_running(ue, path, head, cancel);
+            else
+                why = nwa_running(ue, path, head, seq, cancel);
+            if (!why.empty())
+                why = "heads: " + why;
+            else if constexpr (!kRk)
+                why = nwa_fit(ue, head);
+            m = cancel && cancel->load()  ? SlotMatch::Cancelled
+                : !why.empty()            ? SlotMatch::Failed
+                : !kRk && seq == head.seq ? SlotMatch::Same
+                                          : SlotMatch::Other;
+        }
     } else {
         m = slot_same(head, env, cancel, why);
     }
@@ -273,7 +287,7 @@ UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel
         return UptCheck::Cancelled;
     if (m == SlotMatch::Failed) {
         fprintf(stderr, "funeos: update check, %s\n", why.c_str());
-        info->why = kRk ? upt_arm_text("heads: " + why) : "installed firmware unreadable";
+        info->why = board::card_stage(board::kUpdateKind) ? upt_arm_text(why) : "installed firmware unreadable";
         return UptCheck::Bad;
     }
     info->running = m == SlotMatch::Same;
@@ -325,6 +339,10 @@ bool copy_part(const std::string& from, const std::string& to, const UptKeepIo& 
     bool ok = out >= 0;
     std::vector<uint8_t> buf(kChunk);
     while (ok) {
+        if (io.cancel && io.cancel->load()) {
+            ok = false;
+            break;
+        }
         ssize_t n = read(in, buf.data(), buf.size());
         if (n < 0 && errno == EINTR)
             continue;
@@ -368,7 +386,7 @@ std::string upt_keep(const std::string& path, const std::string& dir, const UptK
     if (need + (board::card_stage(board::kUpdateKind) ? 0 : std::max<uint64_t>(64ull << 20, total / 20)) > have)
         return "no room";
     if (!copy_part(path, to, io) || !copy_part(path + ".sig", to + ".sig", io))
-        return "copy failed";
+        return io.cancel && io.cancel->load() ? "cancelled" : "copy failed";
     int d = ::open(dir.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
     bool ok = d >= 0 && io.sync(d) == 0;
     if (d >= 0)
@@ -414,6 +432,14 @@ bool upt_drop_on_ok(const std::string& word, const std::string& dir)
     std::string kept = dir + "/" + board::kUpdateFile;
     bool gone = unlink(kept.c_str()) == 0 || errno == ENOENT;
     return (unlink((kept + ".sig").c_str()) == 0 || errno == ENOENT) && gone;
+}
+
+bool upt_arm_final(const std::string& why)
+{
+    for (const char* p : {"tee entry ", "model: ", "layout: ", "heads: "})
+        if (why.rfind(p, 0) == 0)
+            return true;
+    return false;
 }
 
 std::string upt_result_title(const std::string& word)

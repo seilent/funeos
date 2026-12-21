@@ -12247,6 +12247,10 @@ void App::sys_event(const SysEvent& e, int64_t now)
         upd_info_ = e.upt;
         break;
     case SysEvent::UpdateCancelled:
+        if constexpr (board::card_stage(board::kUpdateKind)) {
+            if (e.upt.why == "copy cancelled")
+                upd_confirmed_ = false;
+        }
         if (upt_pushed_) {
             upt_pushed_ = false;
             upt_push_ = true;
@@ -18820,8 +18824,7 @@ void App::begin_rows(const RowItem& focus, int64_t now)
 void App::update_start(int64_t now)
 {
     constexpr bool upt = board::card_image(board::kUpdateKind);
-    bool list = !fw_recovery_ && ((board::kUpdateKind == board::UpdateKind::V1Ota && board::kRescue) || upt ||
-                                  (board::kPlayerPkg && board::no_image_install(board::kUpdateKind)));
+    bool list = !fw_recovery_ && ((board::kUpdateKind == board::UpdateKind::V1Ota && board::kRescue) || upt);
     std::string path = upt && fw_recovery_ ? fw_list_.recovery.path : "";
     fw_recovery_ = false;
     const char* guard = !sys_                   ? nullptr

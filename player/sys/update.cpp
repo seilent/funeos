@@ -1085,14 +1085,6 @@ FwList fw_list(const std::string& card, const char* board, uint32_t floor, uint3
             fw_packages(L, pl_list(w, cancel, L), left);
         return L;
     }
-    if constexpr (board::kPlayerPkg && board::no_image_install(board::kUpdateKind)) {
-        FwWalk w = fw_walk(card, board, kFwEntries, kFwWalkMs, now, false);
-        L.images = false;
-        L.capped = w.capped;
-        L.walk_timed = w.timed;
-        fw_packages(L, pl_list(w, cancel, L), left);
-        return L;
-    }
     int64_t t0 = now();
     std::string b = board, rec = card + "/" + b + ".upt.k";
     struct stat st;
@@ -1269,25 +1261,37 @@ void ImageArmer::stop()
         th_.join();
 }
 
-bool ImageArmer::start(const std::string& root, const std::string& file, uint32_t image_seq, const UpdEnv* env)
+bool ImageArmer::start(const std::string& root, const std::string& file, uint32_t image_seq, const UpdEnv* env,
+                       std::function<std::string()> copy)
 {
     if (th_.joinable() && !done_.load())
         return false;
     if (th_.joinable())
         th_.join();
     done_ = false;
-    th_ = std::thread([this, root, file, image_seq, env] {
+    copying_ = (bool)copy;
+    th_ = std::thread([this, root, file, image_seq, env, copy] {
         lower_priority(10, true);
-        why_ = "no image install on this board";
+        std::string kept = copy ? copy() : "";
+        copying_ = false;
+        why_ = kept.empty() ? "no image install on this board" : "copy " + kept;
         if constexpr (board::kUpdateKind == board::UpdateKind::NwRec ||
                       board::kUpdateKind == board::UpdateKind::RkRec) {
-            UpdWriter w;
-            UpdEnv e = env ? *env : upd_env();
-            e.image_seq = image_seq;
-            w.fd = upd_writer_same(root, w.size, w.sha);
-            why_ = w.fd < 0 ? "writer differs from its sum" : upd_arm(e, RecKind::Update, file, {}, &w);
-            if (w.fd >= 0)
-                ::close(w.fd);
+            if (kept.empty()) {
+                UpdWriter w;
+                UpdEnv e = env ? *env : upd_env();
+                e.image_seq = image_seq;
+                w.fd = upd_writer_same(root, w.size, w.sha);
+                why_ = w.fd < 0 ? "writer differs from its sum" : upd_arm(e, RecKind::Update, file, {}, &w);
+                if (w.fd >= 0)
+                    ::close(w.fd);
+            }
+        }
+        if constexpr (board::kUpdateKind == board::UpdateKind::NwRec) {
+            if (upt_arm_final(why_)) {
+                unlink(file.c_str());
+                unlink((file + ".sig").c_str());
+            }
         }
         if (!why_.empty())
             fprintf(stderr, "funeos: image arm %s, %s\n", file.c_str(), why_.c_str());

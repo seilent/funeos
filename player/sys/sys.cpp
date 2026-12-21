@@ -85,6 +85,8 @@ inline int stage_space(const std::string& dir, uint64_t& avail, uint64_t& total)
     return e;
 }
 
+constexpr uint32_t kCardImageSeq = 6001000;
+
 }
 
 static_assert(!board::kChargeCurrent[0] || board::kChargeNormal == 780,
@@ -859,6 +861,12 @@ void Sys::poll_update()
             fl = FwList{};
             fl.busy = true;
         }
+        if constexpr (board::kUpdateKind == board::UpdateKind::NwRec) {
+            if (!was && !card_writer().empty()) {
+                fl.recovery_row = false;
+                fl.image_off = true;
+            }
+        }
         SysEvent e{was ? SysEvent::FwChecked : SysEvent::FwReady};
         e.fw = fl;
         e.img = fi;
@@ -884,6 +892,15 @@ void Sys::poll_update()
                 keep_.cancel();
                 recovery_ = poweroff_ = true;
             }
+        } else if (why == "copy cancelled" && power_wait_) {
+            log_info("funeos: update copy cancelled\n");
+            SysEvent ce{SysEvent::UpdateCancelled};
+            ce.upt.why = why;
+            push(ce);
+        } else if (why.rfind("copy ", 0) == 0) {
+            UptInfo ci;
+            ci.other = upt_keep_text(why.substr(5));
+            update_note(UpdateNote::Result, ("data copy, " + why.substr(5)).c_str(), ci);
         } else if (!why.empty()) {
             UptInfo ai;
             ai.other = upt_result_text("arm " + why);
@@ -950,16 +967,35 @@ void Sys::poll_update()
     push(e);
 }
 
-bool Sys::image_arm(const std::string& file)
+std::string Sys::card_writer()
 {
+    if (board::kUpdateKind == board::UpdateKind::NwRec && fw_seq_ < kCardImageSeq)
+        return "image seq " + std::to_string(fw_seq_) + " is under the card install seq " +
+               std::to_string(kCardImageSeq);
+    return writer_.present() ? "" : "no writer";
+}
+
+bool Sys::image_arm(const std::string& file, std::function<std::string()> copy)
+{
+    if (!card_writer().empty())
+        return false;
     if constexpr (board::card_stage(board::kUpdateKind))
-        return writer_.present() && arm_.start(root_, file, fw_seq_, stage_env(sd_.paths()));
-    return writer_.present() && arm_.start(root_, file, fw_seq_, upd_env_);
+        return arm_.start(root_, file, fw_seq_, stage_env(sd_.paths()), std::move(copy));
+    return arm_.start(root_, file, fw_seq_, upd_env_, std::move(copy));
 }
 
 bool Sys::update_check(const std::string& path)
 {
     upt_ok_ = false;
+    if constexpr (board::card_stage(board::kUpdateKind)) {
+        std::string why = card_writer();
+        if (!why.empty()) {
+            UptInfo info;
+            info.other = upt_arm_text("no writer");
+            update_note(UpdateNote::Result, why.c_str(), info);
+            return true;
+        }
+    }
     std::string at = path;
     if (board::kUpdateKind == board::UpdateKind::InitUpt && at.empty())
         at = data_ + "/update/" + board::kUpdateFile;
@@ -1026,17 +1062,20 @@ bool Sys::update_run()
             update_note(UpdateNote::Result, ("data dir, " + dir + " is not the writer's " + kUpdDataDir).c_str(), info);
             return false;
         }
-        UptKeepIo io;
-        io.space = stage_space;
-        std::string why = upt_data_ ? "" : upt_keep(upt_path_, dir, io);
-        if (!why.empty()) {
-            info.other = upt_keep_text(why);
-            update_note(UpdateNote::Result, ("data copy, " + why).c_str(), info);
-            return false;
+        std::function<std::string()> copy;
+        if (!upt_data_) {
+            copy_cancel_ = false;
+            copy = [this, from = upt_path_, dir] {
+                UptKeepIo io;
+                io.space = stage_space;
+                io.cancel = &copy_cancel_;
+                return upt_keep(from, dir, io);
+            };
         }
-        if (!image_arm(dir + "/" + board::kUpdateFile)) {
-            info.other = upt_result_text("arm");
-            update_note(UpdateNote::Result, writer_.present() ? "arm busy" : "no writer", info);
+        if (!image_arm(dir + "/" + board::kUpdateFile, std::move(copy))) {
+            std::string why = card_writer();
+            info.other = why.empty() ? upt_result_text("arm") : upt_arm_text("no writer");
+            update_note(UpdateNote::Result, why.empty() ? "arm busy" : why.c_str(), info);
             return false;
         }
         return true;

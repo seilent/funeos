@@ -69,8 +69,8 @@ constexpr size_t kRecBoot = rec_index(kNw ? "bootimg" : "boot"),
 static_assert(kRecBoot < kRecEntries && kRecSystem < kRecEntries, "the record names the boot and system parts");
 static_assert(!kNw || (upt_index(board::kRecNames[kRecBoot]) < kUptBoard.entries &&
                        upt_index(board::kRecNames[kRecSystem]) < kUptBoard.entries &&
-                       upt_index("tee") < kUptBoard.entries),
-              "the container holds every record entry and the tee");
+                       upt_index("tee") < kUptBoard.entries && upt_index("heads") < kUptBoard.entries),
+              "the container holds every record entry, the tee and the heads");
 static_assert(!kRk || (kRecEntries == 2 && kRecBoot == kRecEntries - 1 && upt_index("heads") < kUptBoard.entries &&
                        upt_index("boots") < kUptBoard.entries && upt_index("system") < kUptBoard.entries &&
                        upt_index("logo") < kUptBoard.entries),
@@ -389,6 +389,27 @@ bool staged(const UpdEnv& env, const struct stat& st)
     return in;
 }
 
+}
+
+std::string nwa_running(const UpdEnv& env, const std::string& path, const UptHeader& head, uint64_t& seq,
+                        const std::atomic<bool>* cancel)
+{
+    std::string text;
+    int fd = ::open(path.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    bool read = fd >= 0 && entry_text(fd, head.e[upt_index("heads")], text);
+    if (fd >= 0)
+        close(fd);
+    return read ? nwa_heads(env, text, seq, {}, {}, cancel) : "heads entry not read";
+}
+
+std::string nwa_fit(const UpdEnv& env, const UptHeader& head)
+{
+    std::string w = nwa_layout(env);
+    if (w.empty()) {
+        std::string m = nwa_model(env);
+        w = m.empty() ? nwa_tee(env, head, {}) : "model: " + m;
+    }
+    return w;
 }
 
 std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,

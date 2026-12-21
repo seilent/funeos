@@ -26,9 +26,12 @@ constexpr bool staged_image(UpdateKind k)
 }
 constexpr bool card_image(UpdateKind k)
 {
-    return k == UpdateKind::A105Ab || k == UpdateKind::InitUpt || k == UpdateKind::RkRec;
+    return k == UpdateKind::A105Ab || k == UpdateKind::NwRec || k == UpdateKind::InitUpt || k == UpdateKind::RkRec;
 }
-constexpr bool a105_card(UpdateKind k) { return k == UpdateKind::A105Ab || k == UpdateKind::RkRec; }
+constexpr bool a105_card(UpdateKind k)
+{
+    return k == UpdateKind::A105Ab || k == UpdateKind::NwRec || k == UpdateKind::RkRec;
+}
 constexpr bool card_stage(UpdateKind k) { return staged_image(k) && card_image(k) && k != UpdateKind::InitUpt; }
 
 struct EqCost {

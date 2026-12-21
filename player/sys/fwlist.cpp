@@ -525,8 +525,7 @@ std::string fw_line(const FwList& L, const FwLineCtx& c)
         return first;
     bool only_k = L.images && std::all_of(L.rows.begin(), L.rows.end(), [](const FwImage& m) { return m.known; });
     bool none = !L.images && !L.recovery_row && L.rows.empty();
-    constexpr const char* lone =
-        board::kPlayerPkg && board::no_image_install(board::kUpdateKind) ? board::kPlayerFile : board::kUpdateFile;
+    const char* lone = L.image_off ? board::kPlayerFile : board::kUpdateFile;
     if ((only_k || none) && L.not_listed == 0 && L.not_read == 0 && !L.capped)
         return only_k ? std::string("copy a fune .upt to a card folder")
                       : "copy " + std::string(lone) + " to the card root";

@@ -2775,8 +2775,12 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
                 }
             }
         }
-        if (BtPcm* c = pcm(s.path))
+        if (BtPcm* c = pcm(s.path)) {
+            if (!r.ok && s.any && m_.headphones_codec == BtCodec::Aptx && s.codec == "aptX-HD" && d &&
+                src_mem(*d).refused.count(s.codec))
+                c->selected = false;
             pcm_ready(*c);
+        }
         return;
     }
     auto op = opens_.find(id);
@@ -5466,8 +5470,9 @@ bool BtCore::connect_pending(const std::string& path) const
 std::string BtCore::src_pick(const BtPcm& c) const
 {
     bool any = m_.headphones_codec == BtCodec::Auto;
+    bool aptx = m_.headphones_codec == BtCodec::Aptx;
     std::string want = codec_name(m_.headphones_codec);
-    if (!any && (want.empty() || lower(c.codec).rfind(lower(want), 0) == 0))
+    if (!any && (want.empty() || lower(c.codec).rfind(lower(want), 0) == 0) && !(aptx && c.codec == want))
         return "";
     for (const BtDevice& d : m_.devices) {
         if (d.path != c.device)
@@ -5478,12 +5483,17 @@ std::string BtCore::src_pick(const BtPcm& c) const
             return "";
         if (any)
             return src_best(d, c, mem);
-        bool listed = false, offered = false;
+        bool listed = false, offered = false, hd = false;
         for (const BtSep& s : d.seps)
             if (s.sink) {
                 listed = true;
                 offered = offered || s.codec == want;
+                hd = hd || s.codec == "aptX-HD";
             }
+        if (aptx && hd && !(mem && mem->refused.count("aptX-HD")))
+            return "aptX-HD";
+        if (c.codec == want)
+            return "";
         return (offered || !listed) && !(mem && mem->refused.count(want)) ? want : "";
     }
     return "";
@@ -5551,7 +5561,8 @@ void BtCore::src_select(BtDevice& d, int64_t now)
         if (uint32_t id = call(kBluealsa, c.path, "org.bluealsa.PCM1", "SelectCodec",
                                {BtArg::str(want), BtArg::empty_dict()})) {
             src_mem(d).sent++;
-            selects_[id] = {c.path, d.path, want, m_.headphones_codec == BtCodec::Auto};
+            selects_[id] = {c.path, d.path, want,
+                            m_.headphones_codec == BtCodec::Auto || want != codec_name(m_.headphones_codec)};
         } else {
             pcm_ready(c);
         }

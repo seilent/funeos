@@ -49,14 +49,17 @@ constexpr int kNpSide = px_of(tok::rail_npCover), kHeroSide = px_of(tok::rail_ho
 
 constexpr Rect np_art() { return square(px_of(tok::rail_contentX0), px_of(tok::rail_npCoverY), kNpSide); }
 constexpr Rect hero_art() { return square(px_of(tok::rail_contentX0), px_of(tok::rail_homeCoverY), kHeroSide); }
-constexpr Rect recent_art(int i)
+constexpr int kRecentAcross = 3;
+constexpr Rect recent_rect(int end, int i)
 {
-    return square(px_of(i == 0 ? tok::rail_recent0X : i == 1 ? tok::rail_recent1X : tok::rail_recent2X),
-                  px_of(tok::rail_recentTop), kRecentSide);
+    int c = i % kRecentAcross;
+    return square(px_of(c == 0 ? tok::rail_recent0X : c == 1 ? tok::rail_recent1X : tok::rail_recent2X),
+                  end + px_of(tok::rail_recentDrop) + i / kRecentAcross * px_of(tok::rail_recentPitch), kRecentSide);
 }
-constexpr int kNpCells = 3, kHeroCells = 3, kRecentCells = 3, kRowCells = 18, kRowCellsAcross = 9, kPickCells = 6;
+constexpr int kNpCells = 3, kHeroCells = 3, kRecentCells = 9, kRecentPool = 15, kRecentStrip = 6, kRecentDraws = 13,
+              kRowCells = 18, kRowCellsAcross = 9, kPickCells = 6;
 constexpr int kCellNp = 0, kCellHero = kCellNp + kNpCells, kCellAlbum = kCellHero + kHeroCells,
-              kCellRecent = kCellAlbum + 1, kCellRow = kCellRecent + kRecentCells, kCellPick = kCellRow + kRowCells,
+              kCellRecent = kCellAlbum + 1, kCellRow = kCellRecent + kRecentPool, kCellPick = kCellRow + kRowCells,
               kCells = kCellPick + kPickCells;
 
 constexpr Rect cell_rect(int i)
@@ -68,8 +71,11 @@ constexpr Rect cell_rect(int i)
                       kHeroSide);
     if (i == kCellAlbum)
         return square(2 * kNpSide + kHeroSide, kHeroSide, kHeroSide);
-    if (i < kCellRow)
-        return square(kNpSide + (i - kCellRecent) * kRecentSide, kNpSide, kRecentSide);
+    if (i < kCellRow) {
+        int k = i - kCellRecent;
+        return k < kRecentStrip ? square(kNpSide + k * kRecentSide, kNpSide, kRecentSide)
+                                : square((k - kRecentStrip) * kRecentSide, kArtH - kRecentSide, kRecentSide);
+    }
     if (i < kCellPick)
         return square(kNpSide + (i - kCellRow) % kRowCellsAcross * kRowSide,
                       kNpSide + kRecentSide + (i - kCellRow) / kRowCellsAcross * kRowSide, kRowSide);
@@ -131,7 +137,19 @@ constexpr bool all_inside(Rect (*at)(int), int n, int w, int h)
     return true;
 }
 
+constexpr bool all_apart(Rect (*at)(int), int n)
+{
+    for (int i = 0; i < n; i++)
+        for (int j = i + 1; j < n; j++) {
+            Rect a = at(i), b = at(j);
+            if (a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1)
+                return false;
+        }
+    return true;
+}
+
 static_assert(all_inside(cell_rect, kCells, kArtW, kArtH), "every cover cell sits inside the StyArt extent");
+static_assert(all_apart(cell_rect, kCells), "no two cover cells overlap");
 static_assert(all_inside(mark_rect, kMarks, kMarkW, kMarkH), "every rail glyph cell sits inside the StyMark extent");
 static_assert(all_inside(digit_rect, kDigitCells, kMarkW, kMarkH),
               "every volume digit cell sits inside the StyMark extent");
@@ -202,9 +220,19 @@ struct Status {
     bool percent = false, charging = false;
 };
 
+using Songs = std::array<uint32_t, kRecentCells>;
+
+constexpr Songs no_songs()
+{
+    Songs s{};
+    for (uint32_t& id : s)
+        id = kNone;
+    return s;
+}
+
 struct Home {
     std::string music;
-    uint32_t recent[kRecentCells] = {kNone, kNone, kNone}, songs[kRecentCells] = {kNone, kNone, kNone};
+    Songs songs = no_songs();
     bool lists = true, books = true;
 };
 constexpr int kListsRow = 1, kBooksRow = 2;
@@ -219,6 +247,7 @@ enum class Hit : uint8_t { None, Item, Hero, Recent, Row, Header };
 struct Target {
     Hit hit = Hit::None;
     int n = -1;
+    uint32_t song = kNone;
 };
 
 struct PlayAsk {
@@ -238,9 +267,14 @@ public:
     ColorScheme scheme() const { return scheme_; }
     void set_lib(const Lib& l)
     {
-        if (l.snap != lib_.snap)
+        if (l.snap != lib_.snap) {
+            lib_gen_++;
+            recent_end();
             for (Cell& c : cells_)
                 c.failed = c.bare = false;
+            for (int c = kCellRecent; c < kCellRow; c++)
+                cells_[c] = Cell{};
+        }
         lib_ = l;
     }
     void set_status(const Status& s) { status_ = s; }
@@ -330,6 +364,7 @@ public:
         key_at_.fill(-1);
         rest_at_ = press_out_ = -1;
         track_land(now);
+        recent_end();
         settle_scroll();
         form_drop();
     }
@@ -348,6 +383,7 @@ private:
         int64_t asked = -1, at = -1, end = -1;
         int from = 0, to = 0;
         Rect src, dst;
+        Hit hit = Hit::None;
         uint32_t cell = 0;
         uint16_t layer = 0;
         Rect box, count, empty;
@@ -398,6 +434,20 @@ private:
     };
     struct HomeHold {
         int slot = -1, cell = -1, veil = 0;
+    };
+    struct RecentMove {
+        int64_t asked = -1, at = -1, end = -1, frozen = -1, in = -1;
+        Songs from = no_songs(), to = no_songs();
+        uint32_t song[kRecentPool] = {};
+        int place0[kRecentPool] = {}, place1[kRecentPool] = {};
+        int n = 0, shrink = -1, rate = 1;
+        bool on = false, linked = false, fade = false, swapped = false, said = false, label = false;
+    };
+    struct RecentPart {
+        uint32_t song = kNone;
+        Rect at, src;
+        fx scale = kOne;
+        int a = 256;
     };
     struct HeroSrc {
         int slot, cell;
@@ -471,6 +521,7 @@ private:
     bool painted(uint16_t id) const { return on() && pl_of(id) >= 0; }
     bool art_list(const Side& sd) const;
     bool text_list(const Side& sd) const;
+    bool scrolls(const Side& sd) const { return sd.screen == (int)Screen::Home || art_list(sd) || text_list(sd); }
     int row_top(const Side& sd, int row) const;
     int rows_shown(const Side& sd) const;
     int first_row(const Side& sd) const;
@@ -504,6 +555,22 @@ private:
     int track_boxes(const Slot& sl, bool on_np, Rect* out, int& row, int* ink = nullptr) const;
     int page_boxes(const Side& sd, Rect* out, int* ink = nullptr) const;
     int home_rows() const;
+    int home_end() const;
+    Rect recent_art(int i) const { return recent_rect(home_end(), i); }
+    int home_fold(const Side& sd, int& h) const;
+    Rect home_drawn(const Side& sd, Rect r) const;
+    void home_page(Frame& f, uint16_t first, int side, Rect band) const;
+    void recent_cells();
+    int cell_of(uint32_t song) const;
+    static bool shape(const Songs& o, const Songs& n, int& d, int& k, bool& tail);
+    void recent_ask(int64_t now);
+    void recent_step(int64_t now);
+    void recent_end();
+    bool recent_label() const { return shown_.home.songs[0] != kNone || (rm_.on && rm_.to[0] != kNone); }
+    bool recent_ready(const Songs& s, int& cell) const;
+    bool recent_moving(int64_t now) const;
+    int recent_parts(int64_t now, RecentPart* out) const;
+    Rect part_rect(const Side& sd, const RecentPart& p) const;
     int home_at(int row) const;
     int home_lines(HomeLine* out) const;
     int home_boxes(Rect* out, int* ink) const;
@@ -526,7 +593,7 @@ private:
     Rect empty_box(const Side& sd) const;
     void label_ops(Frame& f, uint16_t first, int64_t t) const;
     void title_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live) const;
-    void push_move(Screen s, uint32_t item, int64_t now, Rect from, bool ring);
+    void push_move(Screen s, uint32_t item, int64_t now, Rect from, bool ring, Hit hit = Hit::None);
     void bump(Pl& p, Rect r);
     void bump_form(Form k);
     void form_show(Form k, int span, int64_t now);
@@ -600,7 +667,7 @@ private:
     void rise_ops(Frame& f, uint16_t first, int64_t t) const;
     HeroSrc hero_src() const;
     void home_ops(Frame& f, uint16_t first, int side, int64_t now, bool live) const;
-    void square_ops(Frame& f, uint16_t cell, uint16_t name, Rect r, int side) const;
+    void square_ops(Frame& f, uint16_t cell, uint16_t name, Rect r, int side, Rect view = kScreen) const;
     void np_ops(Frame& f, uint16_t first, int side, int64_t now, bool live) const;
     void np_cover(Frame& f, uint16_t first, int side, int64_t now) const;
     void album_cover(Frame& f, uint16_t first) const;
@@ -646,7 +713,7 @@ private:
     Pl pl_[kPls];
     Side sides_[2];
     int front_ = 0;
-    uint32_t shared_gen_ = 0;
+    uint32_t shared_gen_ = 0, lib_gen_ = 0, songs_gen_ = 0;
     PageMove move_;
     bool landed_ = false, drawn_ = false;
     Now prov_;
@@ -676,6 +743,8 @@ private:
     int form_ph_ = 0;
     int np_cell_[kNpCells] = {kCellNp, kCellNp + 1, kCellNp + 2};
     int hero_cell_[kHeroCells] = {kCellHero, kCellHero + 1, kCellHero + 2};
+    RecentMove rm_;
+    int64_t frame_now_ = 0;
     std::function<bool(uint16_t, uint32_t)> whole_;
     std::function<uint32_t(uint16_t, uint32_t)> held_;
     std::function<void(Canvas&, PageId)> page_paint_;

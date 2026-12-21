@@ -424,12 +424,13 @@ rail.homeLabel 40 px
 rail.homeLabelBaseline 70 px
 rail.homeCount 26 px
 rail.recentLabel 26 px
-rail.recentLabelBaseline 912 px
+rail.recentLabelDrop 48 px
 rail.recentCover 192 px
 rail.recent0X 40 px
 rail.recent1X 256 px
 rail.recent2X 472 px
-rail.recentTop 932 px
+rail.recentDrop 68 px
+rail.recentPitch 216 px
 rail.header 32 px
 rail.headerBaseline 136 px
 rail.headerCount 26 px

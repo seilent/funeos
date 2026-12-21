@@ -20266,21 +20266,18 @@ void App::style_feed(int64_t now)
         }
         style_.set_now(cur);
         style::Home& h = style_home_;
-        std::fill(std::begin(h.recent), std::end(h.recent), kNone);
-        std::fill(std::begin(h.songs), std::end(h.songs), kNone);
+        h.songs = style::no_songs();
         put(h.music, snap ? count_label(snap->music_albums(), "album", "albums") : kEmpty);
         h.lists = prefs().playlists;
         h.books = prefs().books;
         if (snap) {
             int n = 0;
-            for (const QpEntry& e : qp_lists(false, false).history) {
+            for (const QpEntry& e : qp_lists(false, true).history) {
                 if (n == style::kRecentCells)
                     break;
                 if (e.kind != Kind::Song || e.index >= snap->tracks() || e.index == style_.now().track ||
-                    snap->track(e.index).album >= snap->albums() ||
-                    std::find(h.songs, h.songs + n, e.index) != h.songs + n)
+                    std::find(h.songs.begin(), h.songs.begin() + n, e.index) != h.songs.begin() + n)
                     continue;
-                h.recent[n] = snap->track(e.index).album;
                 h.songs[n++] = e.index;
             }
         }

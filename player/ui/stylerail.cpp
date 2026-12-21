@@ -16,7 +16,9 @@ namespace fd::style {
 namespace {
 
 constexpr uint16_t kOpPage = 0, kOpHeroText = 1, kOpHeroCell = 2, kOpTrack = 3, kOpFill = 4, kOpHairlines = 5,
-                   kOpRecent = 9, kOpHeroName = 12, kOpSweep = 13, kOpHeroVeil = 14, kOpGrowFade = 60, kOpBands = 61,
+                   kOpHeroName = 12, kOpSweep = 13, kOpHeroVeil = 14, kOpRecent = 15,
+                   kOpHomeBody = kOpRecent + kRecentDraws, kOpHomeGround = kOpHomeBody + 1,
+                   kOpFoldGround = kOpHomeBody + 2, kOpFold = kOpHomeBody + 3, kOpGrowFade = 60, kOpBands = 61,
                    kOpRise = 65, kOpBandKeys = 66, kOpFly = 70, kOpFlyRing = 71, kOpStrip = 75, kOpStripCover = 76,
                    kOpOldLines = 77, kOpNewLines = 78, kOpStripVeil = 79, kOpRingFills = 81, kOpRail = 88;
 constexpr uint16_t kRailGround = 0, kRailIdle = 1, kRailGlyphs = 3, kRailTurn = 6, kRailFill = 7, kRailOnKey = 8,
@@ -117,7 +119,7 @@ constexpr int kTrackRowsFit = rows_fit(tok::rail_trackTop, tok::rail_trackPitch)
 constexpr Rect kHeadSlot = art_slot(kArtSlots);
 constexpr int kHeadBase = kHeadSlot.y0 - kArtSlotDy + px_of(tok::rail_artTitleBaseline);
 constexpr int kSetBoxes = std::max(kNpBoxes, kHomeLines);
-constexpr int kLineBoxes = 2 * std::max({2 * kNpBoxes + kHomeLines + 1 + kRecentCells,
+constexpr int kLineBoxes = 2 * std::max({2 * kNpBoxes + kHomeLines + 1 + kRecentDraws,
                                          kHeroBoxes + 1 + kTrackRowsFit + 1, kTextRowsFit + 1, 2 * (kArtRowsFit + 1)});
 
 static_assert(kArtRowsFit <= kArtSlots && kArtRowsFit <= kRowCells && kTextRowsFit <= kTextSlots &&
@@ -144,6 +146,15 @@ static_assert(in_slot(tok::rail_artTitleBaseline, tok::rail_artTitle, kArtSlotDy
 static_assert(kOpRows + 3 * kArtRowsFit <= kOpRing && kOpRows + 2 * kTextRowsFit < kOpGrowFade &&
                   kOpAlbumRows + 2 * kTrackRowsFit < kOpGrowFade,
               "the row ops end before the ring and the moves");
+static_assert(kOpHairlines + kHomeRows <= kOpHeroName && kRecentCells <= kRecentDraws && kOpFold < kOpFocus,
+              "Home's op ids are apart");
+static_assert(px_of(tok::rail_recent0X) == px_of(tok::rail_contentX0) &&
+                  px_of(tok::rail_recent1X) - px_of(tok::rail_recent0X) == px_of(tok::rail_recentPitch) &&
+                  px_of(tok::rail_recent2X) - px_of(tok::rail_recent1X) == px_of(tok::rail_recentPitch) &&
+                  px_of(tok::rail_recent2X) + kRecentSide == px_of(tok::rail_contentX1),
+              "the Recent covers sit on one strip at the recent pitch, its rows cut at the content edges");
+static_assert(kRecentDraws >= 4 * (kRecentCells / kRecentAcross) + 1,
+              "a Recent change draws at most four covers a row and the shrinking one");
 static_assert(2 * kArtRowsFit <= kRowCells, "both sides' art rows fit the row cells at once");
 static_assert(kBands * px_of(tok::rail_bandH) == kPortraitH, "the rail's bands cover the screen");
 static_assert(ms_of(tok::rail_veilMs) <= ms_of(tok::rail_growMs), "a grow's fade is whole when its page switches");
@@ -175,7 +186,9 @@ void Style::ops(Frame& f, uint16_t first, int64_t now, bool live) const
 void Style::side_ops(Frame& f, uint16_t first, int side, Rect band, int64_t t, bool ring, int64_t now, bool live) const
 {
     const Side& sd = sides_[side];
-    if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + kOpPage))) {
+    if (sd.screen == (int)Screen::Home)
+        home_page(f, first, side, band);
+    else if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + kOpPage))) {
         o->layer = (uint16_t)(kStyP0 + side);
         o->version = pl_[side].ver;
         o->stand = pl_[side].stand();
@@ -570,7 +583,9 @@ void Style::track_ops(Frame& f, uint16_t first, int64_t now) const
     int64_t t = std::min(now, tm_.end) - tm_.at;
     int x0 = px_of(tok::rail_contentX0), x1 = px_of(tok::rail_contentX1), tx = px_of(tok::rail_homeTextX);
     Rect art = on_np ? np_art() : hero_art();
-    int side = art.x1 - art.x0, y0 = art.y0;
+    int dy = on_np ? 0 : -px64(sides_[front_].scroll), side = art.x1 - art.x0, y0 = art.y0 + dy;
+    Rect view = dy ? Rect{kScreen.x0, px_of(tok::rail_statusH), kScreen.x1, kScreen.y1} : kScreen;
+    auto at = [&](Rect a) { return Rect{a.x0, a.y0 + dy, a.x1, a.y1 + dy}.intersect(view); };
     int strip = px_of(tok::rail_stripMs), lag = px_of(tok::rail_stripLag);
     const Slot& was = slots_[tm_.from];
     const Slot& is = slots_[tm_.to];
@@ -586,6 +601,7 @@ void Style::track_ops(Frame& f, uint16_t first, int64_t now) const
         if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpStrip))) {
             o->src = cut(wk);
             o->rgb = r.key;
+            o->clip = view;
         }
     if (!squares && wc > 0 && !cells_[cell].lost)
         if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + kOpStripCover))) {
@@ -594,7 +610,7 @@ void Style::track_ops(Frame& f, uint16_t first, int64_t now) const
             o->version = art_gen_;
             o->src = s;
             o->xf = Xform::at(fx_int(x0 - s.x0), fx_int(y0 - s.y0));
-            o->clip = cut(wc);
+            o->clip = cut(wc).intersect(view);
         }
     if (!squares && wc > 0 && is.now.valid)
         if (int a = veil(now))
@@ -602,6 +618,7 @@ void Style::track_ops(Frame& f, uint16_t first, int64_t now) const
                 o->src = cut(wc);
                 o->rgb = r.dark;
                 o->a = a;
+                o->clip = view;
             }
     int gap = px_of(tok::rail_swapGap), ms = px_of(tok::rail_swapMs);
     auto group = [&](uint16_t gid, const Slot& sl, int slot, bool out) {
@@ -615,7 +632,7 @@ void Style::track_ops(Frame& f, uint16_t first, int64_t now) const
         } else {
             py = px_of(tok::rail_homeProgressY);
             ph = px_of(tok::rail_homeProgressH);
-            sy = hero_slot(slot).y0 - y0;
+            sy = hero_slot(slot).y0 - art.y0;
             sx = tx;
         }
         const Pl& pl = pl_[pl_of(layer)];
@@ -624,27 +641,30 @@ void Style::track_ops(Frame& f, uint16_t first, int64_t now) const
         for (int i = 0; i < nb; i++) {
             fx p = curve(Curve::Soft, fx_div(fx_int((int)t - gap * i), fx_int(ms)));
             int h = b[i].y1 - b[i].y0;
-            int d = fx_round(fx_mul(fx_int(h), out ? -p : kOne - p));
+            int d = fx_round(fx_mul(fx_int(h), out ? -p : kOne - p)) + dy;
+            Rect clip = at(b[i]);
+            if (clip.empty())
+                continue;
             if (Op* o = f.add(OpKind::Quad, id++)) {
                 o->layer = layer;
                 o->version = pl.ver;
                 o->stand = pl.stand();
                 o->src = {b[i].x0 - sx, b[i].y0 + sy, b[i].x1 - sx, b[i].y1 + sy};
                 o->xf = Xform::at(fx_int(sx), fx_int(d - sy));
-                o->clip = b[i];
+                o->clip = clip;
             }
             if (i != row)
                 continue;
             if (Op* o = f.add(OpKind::Fill, id++)) {
                 o->src = {on_np ? x0 : tx, py + d, x1, py + ph + d};
                 o->rgb = r.line;
-                o->clip = b[i];
+                o->clip = clip;
             }
             if (int w = fill_px(sl.pos, sl.len, on_np ? kNpSpan : kHomeSpan))
                 if (Op* o = f.add(OpKind::Fill, id++)) {
                     o->src = {on_np ? x0 : tx, py + d, (on_np ? x0 : tx) + w, py + ph + d};
                     o->rgb = r.key;
-                    o->clip = b[i];
+                    o->clip = clip;
                 }
         }
         f.add(OpKind::End, 0);
@@ -678,7 +698,8 @@ Rect Style::focus_rect(const Side& sd, int row, int dy) const
     bool home = sd.screen == (int)Screen::Home;
     int top = home ? px_of(tok::rail_homeItemsTop) + row * pitch : top_of(sd, row);
     int bottom = home ? top + pitch : top_of(sd, row + 1);
-    return {x, top + inset + dy, x + px_of(tok::rail_focusW), bottom - inset + dy};
+    Rect r{x, top + inset + dy, x + px_of(tok::rail_focusW), bottom - inset + dy};
+    return home ? home_drawn(sd, r) : r;
 }
 
 int64_t Style::bar_time(int side, int64_t now) const
@@ -729,6 +750,8 @@ bool Style::answering(int64_t now) const
 int64_t Style::wake_at(int64_t now) const
 {
     int64_t out = tab_last_ + ms_of(tok::rail_tabHold), w = tab_in_ >= 0 && now < out ? out : -1;
+    if (recent_moving(now))
+        w = w < 0 ? rm_.end : std::min(w, rm_.end);
     if (!busy() && !held_still_ && bar_rests(now)) {
         int64_t period = 2 * ms_of(tok::rail_barMs) + ms_of(tok::rail_barRest);
         int64_t next = rest_at_ + ((now - rest_at_) / period + 1) * period;
@@ -1128,83 +1151,254 @@ Style::HeroSrc Style::hero_src() const
     return {line_slot_, tm_.to >= 0 ? tm_.hero_from : hero_cell_[0], &shown_.now, shown_.pos, shown_.len, false};
 }
 
+int Style::home_fold(const Side& sd, int& h) const
+{
+    int s = px64(sd.scroll), top = px_of(tok::rail_statusH), rows = px_of(tok::rail_homeItemsTop);
+    int pitch = px_of(tok::rail_homeItemH);
+    for (int i = 0; i < home_rows(); i++) {
+        int a = rows + i * pitch;
+        if (a - s < top && a + pitch - s > top) {
+            h = a + pitch - s - top;
+            return i;
+        }
+    }
+    h = 0;
+    return -1;
+}
+
+Rect Style::home_drawn(const Side& sd, Rect r) const
+{
+    int s = px64(sd.scroll), top = px_of(tok::rail_statusH), pitch = px_of(tok::rail_homeItemH), h = 0;
+    int i = home_fold(sd, h), a = px_of(tok::rail_homeItemsTop) + i * pitch;
+    if (i >= 0 && r.y0 >= a && r.y1 <= a + pitch) {
+        if (256 * h / pitch == 0)
+            return {};
+        return Rect{r.x0, top + (r.y0 - a) * h / pitch, r.x1, top + (r.y1 - a) * h / pitch}.intersect(kScreen);
+    }
+    return Rect{r.x0, r.y0 - s, r.x1, r.y1 - s}.intersect({kScreen.x0, s ? top : kScreen.y0, kScreen.x1, kScreen.y1});
+}
+
+int Style::recent_parts(int64_t now, RecentPart* out) const
+{
+    int n = 0;
+    auto rest = [&](const Songs& s, int a) {
+        for (int i = 0; i < kRecentCells && n < kRecentDraws; i++)
+            if (int c = cell_of(s[i]); c >= 0 && a > 0)
+                out[n++] = {s[i], recent_art(i), cell_rect(c), kOne, a};
+    };
+    if (!rm_.on || rm_.at < 0) {
+        rest(shown_.home.songs, 256);
+        return n;
+    }
+    int64_t t = rm_.frozen >= 0 ? rm_.frozen : now;
+    int strip = ms_of(tok::rail_stripMs), fade = ms_of(tok::rail_markFade);
+    if (rm_.fade) {
+        if (!rm_.swapped)
+            rest(rm_.from, 256 - fx_round(fx_mul(fx_int(256), soft(std::clamp<int64_t>(t - rm_.at, 0, fade), fade))));
+        else if (rm_.in >= 0)
+            rest(rm_.to, fx_round(fx_mul(fx_int(256), soft(std::clamp<int64_t>(t - rm_.in, 0, fade), fade))));
+        return n;
+    }
+    fx p = soft(std::clamp<int64_t>(t - rm_.at, 0, strip), strip);
+    int pitch = px_of(tok::rail_recentPitch), span = px_of(tok::rail_contentX1) - px_of(tok::rail_contentX0);
+    int row = kRecentAcross * pitch;
+    for (int j = 0; j < rm_.n; j++) {
+        int c = cell_of(rm_.song[j]);
+        if (c < 0)
+            continue;
+        Rect cr = cell_rect(c);
+        if (j == rm_.shrink) {
+            fx sc = kOne - std::min(kOne, rm_.rate * p);
+            if (sc > 0 && n < kRecentDraws)
+                out[n++] = {rm_.song[j], recent_art(rm_.place0[j]), cr, sc, 256};
+            continue;
+        }
+        int u = fx_round(fx_lerp(fx_int(rm_.place0[j] * pitch), fx_int(rm_.place1[j] * pitch), p));
+        for (int r = 0; r < kRecentCells / kRecentAcross && n < kRecentDraws; r++) {
+            int r0 = r * row, lo = std::max(u, r0), hi = std::min(u + kRecentSide, r0 + span);
+            if (lo >= hi)
+                continue;
+            Rect a = recent_art(r * kRecentAcross);
+            out[n++] = {rm_.song[j],
+                        {a.x0 + lo - r0, a.y0, a.x0 + hi - r0, a.y1},
+                        {cr.x0 + lo - u, cr.y0, cr.x0 + hi - u, cr.y1},
+                        kOne,
+                        256};
+        }
+    }
+    return n;
+}
+
+Rect Style::part_rect(const Side& sd, const RecentPart& p) const
+{
+    if (p.scale == kOne)
+        return home_drawn(sd, p.at);
+    int w = fx_round(fx_mul(fx_int(kRecentSide), p.scale)), cx = (p.at.x0 + p.at.x1) / 2, cy = (p.at.y0 + p.at.y1) / 2;
+    return home_drawn(sd, {cx - w / 2, cy - w / 2, cx - w / 2 + w, cy - w / 2 + w});
+}
+
+void Style::home_page(Frame& f, uint16_t first, int side, Rect band) const
+{
+    const Side& sd = sides_[side];
+    int s = px64(sd.scroll), top = px_of(tok::rail_statusH), pitch = px_of(tok::rail_homeItemH), h = 0;
+    auto page = [&](uint16_t id, Rect at, int dy) {
+        if (Op* o = at.empty() ? nullptr : f.add(OpKind::Quad, (uint16_t)(first + id))) {
+            o->layer = (uint16_t)(kStyP0 + side);
+            o->version = pl_[side].ver;
+            o->stand = pl_[side].stand();
+            o->src = {at.x0, at.y0 - dy, at.x1, at.y1 - dy};
+            o->blend = Blend::Ground;
+            if (dy) {
+                o->xf = Xform::at(0, fx_int(dy));
+                o->clip = at;
+            }
+        }
+    };
+    auto ground = [&](uint16_t id, Rect at) {
+        if (Op* o = at.empty() ? nullptr : f.add(OpKind::Fill, (uint16_t)(first + id))) {
+            o->src = at;
+            o->rgb = roles_->dark;
+        }
+    };
+    if (!s) {
+        page(kOpPage, band, 0);
+        return;
+    }
+    int i = home_fold(sd, h), a = px_of(tok::rail_homeItemsTop) + i * pitch;
+    int body = i >= 0 ? a + pitch - s : std::max(top, top - s);
+    page(kOpPage, band.intersect({kScreen.x0, kScreen.y0, kScreen.x1, top}), 0);
+    page(kOpHomeBody, band.intersect({kScreen.x0, body, kScreen.x1, kScreen.y1 - s}), -s);
+    ground(kOpHomeGround, band.intersect({kScreen.x0, std::max(body, kScreen.y1 - s), kScreen.x1, kScreen.y1}));
+    if (s < 0)
+        ground(kOpFoldGround, band.intersect({kScreen.x0, top, kScreen.x1, body}));
+    if (i < 0)
+        return;
+    Rect fold = band.intersect({kScreen.x0, top, kScreen.x1, body});
+    ground(kOpFoldGround, fold);
+    if (Op* o = fold.empty() ? nullptr : f.add(OpKind::Quad, (uint16_t)(first + kOpFold))) {
+        o->layer = (uint16_t)(kStyP0 + side);
+        o->version = pl_[side].ver;
+        o->stand = pl_[side].stand();
+        o->src = {kScreen.x0, a, kScreen.x1, a + pitch};
+        o->xf = Xform::at(0, fx_int(-s));
+        o->clip = fold;
+        o->a = 256 * h / pitch;
+        double k = (double)h / pitch;
+        const double m[9] = {1, 0, 0, 0, k, top - a * k, 0, 0, 1};
+        if (const Hom* hm = f.homography(m)) {
+            o->xf = Xform::homography(hm);
+            o->sample = Sample::Linear;
+        }
+    }
+}
+
 void Style::home_ops(Frame& f, uint16_t first, int side, int64_t now, bool live) const
 {
     const Roles& r = *roles_;
+    const Side& sd = sides_[side];
     int x0 = px_of(tok::rail_contentX0), x1 = px_of(tok::rail_contentX1), tx = px_of(tok::rail_homeTextX);
-    int top = px_of(tok::rail_homeCoverY);
+    int dy = -px64(sd.scroll), top = px_of(tok::rail_homeCoverY) + dy;
+    Rect view = dy ? Rect{kScreen.x0, px_of(tok::rail_statusH), kScreen.x1, kScreen.y1} : kScreen;
+    auto at = [&](Rect a) { return Rect{a.x0, a.y0 + dy, a.x1, a.y1 + dy}; };
     HeroSrc hs = hero_src();
-    if (Op* o = tm_.at < 0 ? f.add(OpKind::Quad, (uint16_t)(first + kOpHeroText)) : nullptr) {
-        Rect s = hero_slot(hs.slot);
+    Rect slot = hero_slot(hs.slot);
+    Rect text = Rect{tx, top, tx + slot.x1 - slot.x0, top + slot.y1 - slot.y0}.intersect(view);
+    if (Op* o = tm_.at < 0 && !text.empty() ? f.add(OpKind::Quad, (uint16_t)(first + kOpHeroText)) : nullptr) {
         o->layer = kStyText2;
         o->version = pl_[pl_of(kStyText2)].ver;
         o->stand = pl_[pl_of(kStyText2)].stand();
-        o->src = s;
-        o->xf = Xform::at(fx_int(tx - s.x0), fx_int(top - s.y0));
-        o->clip = {tx, top, tx + s.x1 - s.x0, top + s.y1 - s.y0};
+        o->src = slot;
+        o->xf = Xform::at(fx_int(tx - slot.x0), fx_int(top - slot.y0));
+        o->clip = text;
     }
-    Rect art = hero_art();
+    Rect art = at(hero_art());
     if (hs.now->phone && !hs.now->phone_key)
-        square_ops(f, (uint16_t)(first + kOpHeroCell), (uint16_t)(first + kOpHeroName), art, side);
-    else if (!cells_[hs.cell].lost)
+        square_ops(f, (uint16_t)(first + kOpHeroCell), (uint16_t)(first + kOpHeroName), art, side, view);
+    else if (!cells_[hs.cell].lost && !art.intersect(view).empty())
         if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + kOpHeroCell))) {
             Rect s = cell_rect(hs.cell);
             o->layer = kStyArt;
             o->version = art_gen_;
             o->src = s;
             o->xf = Xform::at(fx_int(art.x0 - s.x0), fx_int(art.y0 - s.y0));
+            o->clip = view;
         }
-    if (int a = hs.held ? home_hold_.veil : veil(now))
+    if (int a = art.intersect(view).empty() ? 0 : hs.held ? home_hold_.veil : veil(now))
         if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpHeroVeil))) {
             o->src = art;
             o->rgb = r.dark;
             o->a = a;
+            o->clip = view;
         }
-    int y = px_of(tok::rail_homeProgressY), h = px_of(tok::rail_homeProgressH);
-    if (Op* o = tm_.at < 0 ? f.add(OpKind::Fill, (uint16_t)(first + kOpTrack)) : nullptr) {
-        o->src = {tx, y, x1, y + h};
+    int y = px_of(tok::rail_homeProgressY) + dy, h = px_of(tok::rail_homeProgressH);
+    Rect track{tx, y, x1, y + h};
+    bool seen = !track.intersect(view).empty();
+    if (Op* o = tm_.at < 0 && seen ? f.add(OpKind::Fill, (uint16_t)(first + kOpTrack)) : nullptr) {
+        o->src = track;
         o->rgb = r.line;
+        o->clip = view;
     }
-    if (tm_.at < 0 && fill_px(hs.pos, hs.len, kHomeSpan) > 0)
+    if (tm_.at < 0 && seen && fill_px(hs.pos, hs.len, kHomeSpan) > 0)
         if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpFill))) {
             o->src = {tx, y, tx + fill_px(hs.pos, hs.len, kHomeSpan), y + h};
             o->rgb = r.key;
+            o->clip = view;
         }
-    Rect track{tx, y, x1, y + h};
-    if (!hs.now->valid)
-        bar_ops(f, (uint16_t)(first + kOpFill), track, track, live ? bar_time(side, now) : -1);
-    int rows = px_of(tok::rail_homeItemsTop), pitch = px_of(tok::rail_homeItemH), line = px_of(tok::rail_hairline);
+    if (!hs.now->valid && seen)
+        bar_ops(f, (uint16_t)(first + kOpFill), track, track.intersect(view), live ? bar_time(side, now) : -1);
+    int rows = px_of(tok::rail_homeItemsTop) + dy, pitch = px_of(tok::rail_homeItemH);
+    int line = px_of(tok::rail_hairline);
     for (int i = 0; i < home_rows(); i++)
-        if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpHairlines + i))) {
+        if (Op* o = Rect{x0, rows + i * pitch, x1, rows + i * pitch + line}.intersect(view).empty()
+                        ? nullptr
+                        : f.add(OpKind::Fill, (uint16_t)(first + kOpHairlines + i))) {
             o->src = {x0, rows + i * pitch, x1, rows + i * pitch + line};
             o->rgb = r.line;
+            o->clip = view;
         }
     int fa = focus_a(now);
-    if (side == front_ && press_row_ >= 0 && press_row_ < home_rows() && fa > 0)
-        if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpFocus))) {
-            o->src = focus_rect(sides_[side], press_row_, 0);
-            o->rgb = r.key;
-            o->a = fa;
-        }
-    for (int i = 0; i < kRecentCells; i++)
-        if (shown_.home.recent[i] != kNone)
-            if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + kOpRecent + i))) {
-                Rect s = cell_rect(kCellRecent + i), a = recent_art(i);
-                o->layer = kStyArt;
-                o->version = art_gen_;
-                o->src = s;
-                o->xf = Xform::at(fx_int(a.x0 - s.x0), fx_int(a.y0 - s.y0));
+    Rect bar = side == front_ && press_row_ >= 0 && press_row_ < home_rows() && fa > 0
+                   ? focus_rect(sd, press_row_, 0)
+                   : Rect{};
+    if (Op* o = bar.empty() ? nullptr : f.add(OpKind::Fill, (uint16_t)(first + kOpFocus))) {
+        o->src = bar;
+        o->rgb = r.key;
+        o->a = fa;
+    }
+    RecentPart parts[kRecentDraws];
+    for (int i = 0, n = recent_parts(now, parts); i < n; i++) {
+        const RecentPart& p = parts[i];
+        Rect a = at(p.at), s = p.src;
+        if (a.intersect(view).empty())
+            continue;
+        if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + kOpRecent + i))) {
+            o->layer = kStyArt;
+            o->version = art_gen_;
+            o->src = s;
+            o->xf = Xform::at(fx_int(a.x0 - s.x0), fx_int(a.y0 - s.y0));
+            o->a = p.a;
+            o->clip = view;
+            if (p.scale != kOne) {
+                fx half = fx_mul(fx_int(kRecentSide / 2), p.scale);
+                fx x = fx_int((a.x0 + a.x1) / 2) - half, y = fx_int((a.y0 + a.y1) / 2) - half;
+                o->xf = Xform::at(x - fx_mul(p.scale, fx_int(s.x0)), y - fx_mul(p.scale, fx_int(s.y0)));
+                o->xf.scale = p.scale;
+                o->sample = Sample::Linear;
             }
-    if (!live || held_still_ || busy() || rest_at_ < 0 || side != front_)
+        }
+    }
+    if (!live || held_still_ || busy() || rm_.on || rest_at_ < 0 || side != front_)
         return;
     int64_t t = now - rest_at_ - ms_of(tok::rail_sweepFirst);
     int every = ms_of(tok::rail_sweepEvery), sms = ms_of(tok::rail_sweepMs), shown[kRecentCells] = {}, count = 0;
-    for (int i = 0; i < kRecentCells; i++)
-        if (shown_.home.recent[i] != kNone)
+    for (int i = 0; i < kRecentCells; i++) {
+        Rect a = at(recent_art(i));
+        if (shown_.home.songs[i] != kNone && same_rect(a.intersect(view), a))
             shown[count++] = i;
+    }
     if (t < 0 || count == 0 || t % every >= sms)
         return;
-    Rect a = recent_art(shown[(int)(t / every % count)]);
+    Rect a = at(recent_art(shown[(int)(t / every % count)]));
     fx q = curve(Curve::Level, fx_div(fx_int((int)(t % every)), fx_int(sms)));
     int sy = a.y0 + kRecentSide - fx_round(fx_mul(fx_int(2 * kRecentSide), q));
     if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpSweep))) {
@@ -1215,24 +1409,27 @@ void Style::home_ops(Frame& f, uint16_t first, int side, int64_t now, bool live)
     }
 }
 
-void Style::square_ops(Frame& f, uint16_t cell, uint16_t name, Rect r, int side) const
+void Style::square_ops(Frame& f, uint16_t cell, uint16_t name, Rect r, int side, Rect view) const
 {
     if (Op* o = f.add(OpKind::Fill, cell)) {
         o->src = r;
         o->rgb = roles_->card;
+        o->clip = view;
     }
-    if (Op* o = f.add(OpKind::Quad, name)) {
+    if (Op* o = r.intersect(view).empty() ? nullptr : f.add(OpKind::Quad, name)) {
         Rect s = text_slot(0);
         o->layer = (uint16_t)(kStyL0 + side);
         o->version = pl_[pl_of(o->layer)].ver;
         o->stand = pl_[pl_of(o->layer)].stand();
         o->src = s;
         o->xf = Xform::at(fx_int(-s.x0), fx_int((r.y0 + r.y1) / 2 - kTextSlotH / 2 - s.y0));
-        o->clip = r;
+        o->clip = r.intersect(view);
     }
 }
 
 int Style::home_rows() const { return kHomeRows - (shown_.home.lists ? 0 : 1) - (shown_.home.books ? 0 : 1); }
+
+int Style::home_end() const { return px_of(tok::rail_homeItemsTop) + home_rows() * px_of(tok::rail_homeItemH); }
 
 int Style::home_at(int row) const
 {
@@ -1251,8 +1448,8 @@ int Style::home_lines(HomeLine* out) const
     for (int i = 0; i < home_rows(); i++)
         out[n++] = {kHomeItems[home_at(i)], kHomeLabel, x0, rows + i * pitch + base, false, false};
     out[n++] = {shown_.home.music.c_str(), kHomeCount, x1, rows + base, true, true};
-    if (shown_.home.recent[0] != kNone)
-        out[n++] = {kRecent, kRecentLabel, x0, px_of(tok::rail_recentLabelBaseline), false, true};
+    if (recent_label())
+        out[n++] = {kRecent, kRecentLabel, x0, home_end() + px_of(tok::rail_recentLabelDrop), false, true};
     return n;
 }
 
@@ -1279,8 +1476,11 @@ bool Style::label_at(int side, int row, Rect& box, Rect& at) const
         if (row < 0 || row >= std::min(home_lines(ls), home_rows() - 1))
             return false;
         const HomeLine& l = ls[row];
-        box = at = line_box(l.x, l.x + (fonts_.width64(l.st, l.text) + 63) / 64, l.base, l.st.px, 0);
-        return true;
+        int h = 0, s = px64(sd.scroll);
+        box = line_box(l.x, l.x + (fonts_.width64(l.st, l.text) + 63) / 64, l.base, l.st.px, 0);
+        at = {box.x0, box.y0 - s, box.x1, box.y1 - s};
+        return home_fold(sd, h) != row && at.y0 >= (s ? px_of(tok::rail_statusH) : kScreen.y0) &&
+               at.y1 <= kScreen.y1;
     }
     bool art = art_list(sd);
     Item it;
@@ -1487,6 +1687,7 @@ int Style::line_left(const board::KeySpan& s, bool both) const
         };
         bool np = sd.screen == (int)Screen::Np, home = sd.screen == (int)Screen::Home;
         bool page = sd.screen == (int)Screen::Album || sd.screen == (int)Screen::Playlist;
+        int start = n;
         if (np || home) {
             add(track_boxes(slots_[home ? hero_src().slot : line_slot_], np, t, row, e));
             if (tm_.at >= 0)
@@ -1495,9 +1696,11 @@ int Style::line_left(const board::KeySpan& s, bool both) const
         }
         if (home) {
             add(home_boxes(t, e));
-            for (int i = 0; i < kRecentCells; i++)
-                if (shown_.home.recent[i] != kNone)
-                    art(recent_art(i));
+            for (int k = start; k < n; k++)
+                b[k] = home_drawn(sd, b[k]);
+            RecentPart parts[kRecentDraws];
+            for (int i = 0, count = recent_parts(frame_now_, parts); i < count; i++)
+                art(part_rect(sd, parts[i]));
         }
         if (page) {
             add(page_boxes(sd, t, e));
@@ -2024,13 +2227,13 @@ Rect Style::target_rect(const Side& sd, Target t) const
     Screen s = (Screen)sd.screen;
     switch (t.hit) {
     case Hit::Hero:
-        return {kScreen.x0, px_of(tok::rail_homeCoverY), rail, px_of(tok::rail_homeItemsTop)};
+        return home_drawn(sd, {kScreen.x0, px_of(tok::rail_homeCoverY), rail, px_of(tok::rail_homeItemsTop)});
     case Hit::Item: {
         int top = px_of(tok::rail_homeItemsTop) + t.n * px_of(tok::rail_homeItemH);
-        return {kScreen.x0, top, rail, top + px_of(tok::rail_homeItemH)};
+        return home_drawn(sd, {kScreen.x0, top, rail, top + px_of(tok::rail_homeItemH)});
     }
     case Hit::Recent:
-        return t.n >= 0 && t.n < kRecentCells ? recent_art(t.n) : Rect{};
+        return t.n >= 0 && t.n < kRecentCells ? home_drawn(sd, recent_art(t.n)) : Rect{};
     case Hit::Row:
         return Rect{kScreen.x0, top_of(sd, t.n), rail, top_of(sd, t.n + 1)}.intersect(
             {kScreen.x0, list_top(sd), rail, kScreen.y1});
@@ -2058,9 +2261,13 @@ Target Style::hit(const Side& sd, int x, int y) const
         for (int i = 0; i < home_rows(); i++)
             if (in({Hit::Item, i}))
                 return {Hit::Item, i};
-        for (int i = 0; i < kRecentCells; i++)
-            if (shown_.home.recent[i] != kNone && in({Hit::Recent, i}))
-                return {Hit::Recent, i};
+        RecentPart parts[kRecentDraws];
+        for (int i = 0, n = recent_parts(frame_now_, parts); i < n; i++) {
+            Rect r = part_rect(sd, parts[i]);
+            const Songs& s = shown_.home.songs;
+            if (x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1)
+                return {Hit::Recent, (int)(std::find(s.begin(), s.end(), parts[i].song) - s.begin()), parts[i].song};
+        }
         return {};
     }
     if (!art_list(sd) && !text_list(sd))

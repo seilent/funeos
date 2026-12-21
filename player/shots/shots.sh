@@ -678,6 +678,32 @@ done
 ask_list+=(kb:500:text:switchui:restlog)
 stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:1000:0:moves:nav:still:teal
     homenp=style:home:1000:1:play:moves:homenp:still:teal
+    homescroll=style:home:1000:1:play:moves:homescroll:still:accentoff:teal
+    homenext=style:home:1000:1:play:moves:homenext:still:accentoff:teal
+    homeend=style:home:1000:1:play:moves:homeend:accentoff:teal
+    homeprev=style:home:1000:1:play:moves:homeprev:still:accentoff:teal
+    homeone=style:home:1000:1:play:recent1:moves:homenext:still:accentoff:teal
+    homefirst=style:home:1000:1:play:empty:moves:homenext:still:accentoff:teal
+    homeplace4=style:home:1000:1:play:mix:recent9:ahead4:moves:homenextmix:still:accentoff:teal
+    homelast3=style:home:1000:1:play:mix:recent3:ahead2:moves:homenextmix:still:accentoff:teal
+    homebatch=style:home:1000:1:play:mix:recent9:moves:homebatch:still:accentoff:teal
+    hometwo=style:home:1000:1:play:moves:hometwo:still:accentoff:teal
+    homeclear=style:home:1000:1:play:moves:homeclear:still:accentoff:teal
+    homeclearlimit=style:home:1000:1:play:moves:homeclearlimit:still:accentoff:teal
+    hometapmove=style:home:1000:1:play:moves:hometapmove:still:accentoff:teal
+    hometaparrive=style:home:1000:1:play:moves:hometaparrive:still:accentoff:teal
+    hometapsplit=style:home:1000:1:play:moves:hometapsplit:still:accentoff:teal
+    homemovemid=style:home:1000:1:play:moves:homemovemid:still:accentoff:teal
+    homeswitch=style:home:1000:1:play:moves:homeswitch:still:accentoff:teal
+    homerescan=style:home:1000:1:play:moves:homerescan:still:accentoff:teal
+    homelimitnext=style:home:1000:1:play:moves:homelimitnext:still:accentoff:teal
+    homegrowlimit=style:home:1000:1:play:moves:homegrowlimit:still:accentoff:teal
+    homeheroscroll=style:home:1000:1:moves:homeheroscroll:still:accentoff:teal
+    homeherosmall=style:home:1000:1:moves:homeherosmall:still:accentoff:teal
+    homebands=style:home:1000:1:play:moves:homebands:still:accentoff:teal
+    homekeyscroll=style:home:1000:1:play:moves:homekeyscroll:still:accentoff:teal
+    hometwoback=style:home:1000:1:play:moves:hometwoback:still:accentoff:teal
+    homepull=style:home:1000:1:play:moves:homepull:still:accentoff:teal
     album=style:albums:1000:0:moves:album:still:teal keys=style:albums:1000:1:mix:moves:keys:still:teal
     rapid=style:np:1000:1:mix:moves:rapid:still:teal volume=style:np:1000:0:onalbums:moves:volume:still:teal
     homerapid=style:home:1000:1:mix:moves:homerapid:still:teal

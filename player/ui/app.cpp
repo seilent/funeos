@@ -20499,8 +20499,7 @@ void App::style_touch(const Event& e, int64_t now)
             if (style_.page_rest()) {
                 shared_event(style_.page_top(), e, now, false, false);
                 style_.bump_page();
-            }
-            else if (e.kind == Ev::TouchUp)
+            } else if (e.kind == Ev::TouchUp)
                 take_touch();
             shared_touch_ = e.kind != Ev::TouchUp;
             return;

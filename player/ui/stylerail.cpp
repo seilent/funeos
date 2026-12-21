@@ -15,12 +15,12 @@ namespace fd::style {
 
 namespace {
 
-constexpr uint16_t kOpPage = 0, kOpHeroText = 1, kOpHeroCell = 2, kOpTrack = 3, kOpFill = 4, kOpHairlines = 5,
-                   kOpHeroName = 12, kOpSweep = 13, kOpHeroVeil = 14, kOpRecent = 15,
-                   kOpHomeBody = kOpRecent + kRecentDraws, kOpHomeGround = kOpHomeBody + 1,
-                   kOpFoldGround = kOpHomeBody + 2, kOpFold = kOpHomeBody + 3, kOpGrowFade = 60, kOpBands = 61,
-                   kOpRise = 65, kOpBandKeys = 66, kOpFly = 70, kOpFlyRing = 71, kOpStrip = 75, kOpStripCover = 76,
-                   kOpOldLines = 77, kOpNewLines = 78, kOpStripVeil = 79, kOpRingFills = 81, kOpRail = 88;
+constexpr uint16_t kOpPage = 0, kOpHeroText = 1, kOpHeroCell = 2, kOpTrack = 3, kOpFill = 4, kOpHeroName = 12,
+                   kOpSweep = 13, kOpHeroVeil = 14, kOpRecent = 15, kOpHomeBody = kOpRecent + kRecentDraws,
+                   kOpHomeGround = kOpHomeBody + 1, kOpFoldGround = kOpHomeBody + 2, kOpFold = kOpHomeBody + 3,
+                   kOpGrowFade = 60, kOpBands = 61, kOpRise = 65, kOpBandKeys = 66, kOpFly = 70, kOpFlyRing = 71,
+                   kOpStrip = 75, kOpStripCover = 76, kOpOldLines = 77, kOpNewLines = 78, kOpStripVeil = 79,
+                   kOpRingFills = 81, kOpRail = 88;
 constexpr uint16_t kRailGround = 0, kRailIdle = 1, kRailGlyphs = 5, kRailTurn = 8, kRailFill = 9, kRailOnKey = 10,
                    kRailSpans = 13, kRailOnAccent = 16, kRailTicks = 19, kRailTurnOnKey = 21, kRailTurnOnAccent = 22;
 static_assert(kRailIdle + kIdleBands == kRailGlyphs, "each idle band has its own rail id");
@@ -161,7 +161,7 @@ static_assert(in_slot(tok::rail_artTitleBaseline, tok::rail_artTitle, kArtSlotDy
 static_assert(kOpRows + 3 * kArtRowsFit <= kOpRing && kOpRows + 2 * kTextRowsFit < kOpGrowFade &&
                   kOpAlbumRows + 2 * kTrackRowsFit < kOpGrowFade,
               "the row ops end before the ring and the moves");
-static_assert(kOpHairlines + kHomeRows <= kOpHeroName && kRecentCells <= kRecentDraws && kOpFold < kOpFocus,
+static_assert(kRecentCells <= kRecentDraws && kOpFold < kOpFocus,
               "Home's op ids are apart");
 static_assert(px_of(tok::rail_recent0X) == px_of(tok::rail_contentX0) &&
                   px_of(tok::rail_recent1X) - px_of(tok::rail_recent0X) == px_of(tok::rail_recentPitch) &&
@@ -1363,7 +1363,7 @@ void Style::home_ops(Frame& f, uint16_t first, int side, int64_t now, bool live)
 {
     const Roles& r = *roles_;
     const Side& sd = sides_[side];
-    int x0 = px_of(tok::rail_contentX0), x1 = px_of(tok::rail_contentX1), tx = px_of(tok::rail_homeTextX);
+    int x1 = px_of(tok::rail_contentX1), tx = px_of(tok::rail_homeTextX);
     int dy = -px64(sd.scroll), top = px_of(tok::rail_homeCoverY) + dy;
     Rect view = dy ? Rect{kScreen.x0, px_of(tok::rail_statusH), kScreen.x1, kScreen.y1} : kScreen;
     auto at = [&](Rect a) { return Rect{a.x0, a.y0 + dy, a.x1, a.y1 + dy}; };
@@ -1413,16 +1413,6 @@ void Style::home_ops(Frame& f, uint16_t first, int side, int64_t now, bool live)
         }
     if (!hs.now->valid && seen)
         bar_ops(f, (uint16_t)(first + kOpFill), track, track.intersect(view), live ? bar_time(side, now) : -1);
-    int rows = px_of(tok::rail_homeItemsTop) + dy, pitch = px_of(tok::rail_homeItemH);
-    int line = px_of(tok::rail_hairline);
-    for (int i = 0; i < home_rows(); i++)
-        if (Op* o = Rect{x0, rows + i * pitch, x1, rows + i * pitch + line}.intersect(view).empty()
-                        ? nullptr
-                        : f.add(OpKind::Fill, (uint16_t)(first + kOpHairlines + i))) {
-            o->src = {x0, rows + i * pitch, x1, rows + i * pitch + line};
-            o->rgb = r.line;
-            o->clip = view;
-        }
     int fa = focus_a(now);
     Rect bar = side == front_ && press_row_ >= 0 && press_row_ < home_rows() && fa > 0
                    ? focus_rect(sd, press_row_, 0)

@@ -162,6 +162,7 @@ uint16_t DevTree::cls_setting(int key)
     case K::Gain:
     case K::VolumeStep:
     case K::JackOutput:
+    case K::JackDetect:
     case K::OutputPriority:
     case K::DsdOutput:
     case K::Eq:

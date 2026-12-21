@@ -28,6 +28,7 @@ enum class CardWhy : uint8_t { None, Out, Unfinished, Error };
 struct SettingsInfo {
     bool usb_offered = false, charge_file = false, card_out = false, updating = false, sys = false;
     bool jack_detect = board::kJackKind != board::JackKind::None;
+    bool jack_reads = board::kJackKind != board::JackKind::None;
     bool formattable = false, kbd_test = false, card_checkable = false, card_checking = false, usb_dac = false;
     bool scan_failed = false;
     int songs = 0, not_read = 0, wifi_saved = -1;
@@ -62,7 +63,7 @@ struct SettingsInfo {
     bool operator==(const SettingsInfo& o) const
     {
         return usb_offered == o.usb_offered && charge_file == o.charge_file && card_out == o.card_out &&
-               jack_detect == o.jack_detect && updating == o.updating && sys == o.sys &&
+               jack_detect == o.jack_detect && jack_reads == o.jack_reads && updating == o.updating && sys == o.sys &&
                formattable == o.formattable &&
                card_checkable == o.card_checkable && card_checking == o.card_checking && usb_dac == o.usb_dac &&
                kbd_test == o.kbd_test && songs == o.songs && not_read == o.not_read && wifi_saved == o.wifi_saved &&
@@ -264,6 +265,7 @@ public:
         History,
         Apps,
         CardState,
+        JackDetect,
         Count
     };
     enum class Pivot : uint8_t { General, Output, Effects, Library, Display, Screens, Power, Connect, System, Count };

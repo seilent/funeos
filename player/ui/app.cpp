@@ -16028,6 +16028,7 @@ void App::draw_lock(int64_t now, Presenter& p)
 void App::set_prefs(PrefStore* p)
 {
     prefs_ = p;
+    jack_detect_ = jack_reads_ && prefs().jack_detect;
     if (upd_art_)
         upd_art_->set_minor(prefs().minor_updates);
     boot_started_ = false;
@@ -16280,6 +16281,14 @@ void App::prefs_applied(const Prefs& old, const Prefs& p, int64_t now)
     bool lists = old.playlists, books = old.books;
     if (radio && !p.bt_radio)
         bt_radio_down(now);
+    if (p.jack_detect != old.jack_detect) {
+        jack_detect_ = jack_reads_ && p.jack_detect;
+        log_info("funeos: settings jackDetect %s\n", p.jack_detect ? "on" : "off");
+        if (jack_send_)
+            jack_send_();
+        if (jack_detect_ && jack_ == JackState::Out)
+            jack_pause();
+    }
     if (p.bt_pick && (p.output_priority != OutputPriority::Headphones || !p.bt_audio))
         pick_to(false, now);
     if (p.companion != was) {
@@ -16534,7 +16543,7 @@ bool App::route_wired() const
     bool pick = pick_stands(prefs(), jack_detect_) || (!pick_path_.empty() && (!pick_gone_ || bt_sending_ || bt_holding_));
     if (jack_first(in, pick))
         return true;
-    return prefs().output_priority == OutputPriority::Newest && in && newest_jack_;
+    return priority_used(prefs().output_priority, jack_detect_) == OutputPriority::Newest && in && newest_jack_;
 }
 
 bool App::jack_first(bool in, bool pick) const
@@ -18120,6 +18129,7 @@ SettingsInfo App::settings_info() const
     i.usb_failed = sys_ && (sys_->usb_switch_failed() || (web_usb_on() && web_m_.latched));
     i.usb_web = web_usb_on();
     i.jack_detect = jack_detect_;
+    i.jack_reads = jack_reads_;
     i.sleep = sleep_facts_.flag;
     i.sleep_lost = sleep_facts_.lost;
     i.suspend = suspend_offered();
@@ -48701,8 +48711,12 @@ void App::jack_edge(JackState s, int64_t now)
         newest_jack_ = true;
     if (kJackOutputRow && was == JackState::Out && s == JackState::In && player_)
         player_->line_plug();
-    if (was != JackState::In || s != JackState::Out)
-        return;
+    if (jack_detect_ && was == JackState::In && s == JackState::Out)
+        jack_pause();
+}
+
+void App::jack_pause()
+{
     if (phone_.active)
         bt_post(BtCommand::Player, "", "Pause");
     else if (player_ && !bt_sending_ && !bt_holding_)

@@ -4690,6 +4690,8 @@ std::string fonts_dir();
                 pr.bt_radio = false;
             if (w == "wifioff")
                 pr.wifi_radio = false;
+            if (w == "jackoff")
+                pr.jack_detect = false;
             for (const auto& b : buttons)
                 if (w == b.first)
                     pr.nav_button = b.second;
@@ -15462,19 +15464,23 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             watch(jack_fd);
     };
     jack_watch();
+    auto jack_used = [&] { return jack.detects() && prefs.get().jack_detect; };
     int jack_sent = -1;
     auto jack_to_engine = [&]() {
         if (!board::kPcmNeedsJack || !engine || null_sink)
             return;
-        JackState s = jack.state();
-        if (int(s) != jack_sent)
-            log_info("funeos: jack %s\n", s == JackState::In ? "in" : s == JackState::Out ? "out" : "unknown");
-        jack_sent = int(s);
+        bool used = jack_used();
+        JackState s = used ? jack.state() : JackState::In;
+        int sent = used ? int(s) : -2;
+        if (sent != jack_sent)
+            log_info("funeos: jack %s%s\n", s == JackState::In ? "in" : s == JackState::Out ? "out" : "unknown",
+                     used ? "" : " (detect off)");
+        jack_sent = sent;
         fd::jack_to_engine(*engine, s);
     };
     jack_to_engine();
-    player.start_volume(jack.keeps_volume(), prefs.get().power_on_volume, prefs.get().max_volume,
-                        (int)prefs.get().output_gain);
+    player.start_volume(!jack_used() || jack.state() == JackState::In, prefs.get().power_on_volume,
+                        prefs.get().max_volume, (int)prefs.get().output_gain);
     player.set_dsd_output(prefs.get().dsd_output);
     player.set_jack_output(prefs.get().jack_output);
     if (!null_sink)
@@ -15501,7 +15507,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         bo.settings.last_phone = bt_path(pp.bt_last_phone);
         bo.settings.last_phone_name = pp.bt_last_phone_name;
         bo.settings.live = bt_scope;
-        bo.settings.output_bt = boot_output_bt(pp, !jack.detects() || jack.state() == JackState::In, jack.detects());
+        bo.settings.output_bt = boot_output_bt(pp, !jack_used() || jack.state() == JackState::In, jack_used());
         bo.settings.last_headset = bt_path(pp.bt_last_headset);
         bo.settings.last_headset_adapter = pp.bt_last_headset_adapter;
         bo.settings.companion = pp.companion;
@@ -15790,6 +15796,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     if (rd.holding)
         app.eq_store().hold(true);
     app.set_jack_detect(jack.detects());
+    app.set_jack_send([&] { jack_to_engine(); });
     app.set_style_faces(style_faces);
     app.set_artists_by([&library](bool on) { library.set_artists(on); });
     app.set_books_by([&library](bool on) { library.set_books(on); });

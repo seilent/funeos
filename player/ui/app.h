@@ -1738,7 +1738,12 @@ public:
     void set_led(bool writable) { led_ok_ = writable; }
     void set_charge(bool available) { charge_ok_ = available; }
     void set_speed_ok(bool available) { speed_ok_ = available; }
-    void set_jack_detect(bool on) { jack_detect_ = on; }
+    void set_jack_detect(bool reads)
+    {
+        jack_reads_ = reads;
+        jack_detect_ = reads && prefs().jack_detect;
+    }
+    void set_jack_send(std::function<void()> f) { jack_send_ = std::move(f); }
     void set_style_faces(bool on) { style_faces_ = on; }
     void cancel_touch();
     void touch_cut(int64_t now);
@@ -4605,6 +4610,7 @@ private:
     bool phone_prefs(Prefs& p, int64_t now);
     bool jack_first(bool in, bool pick) const;
     void settle_jack();
+    void jack_pause();
     void headset_tap(const BtCommand& c);
     void headset_edges(const BtModel& m);
     void pick_to(bool on, int64_t now);
@@ -6466,6 +6472,8 @@ private:
     int64_t jack_at_ = -1;
     bool newest_jack_ = false, pick_up_ = false, pick_gone_ = false;
     bool jack_detect_ = board::kJackKind != board::JackKind::None;
+    bool jack_reads_ = board::kJackKind != board::JackKind::None;
+    std::function<void()> jack_send_;
     bool style_faces_ = false;
     std::string pick_path_;
     bool rescue_ = false;

@@ -272,6 +272,11 @@ RowDesc desc(K k, BtRole role)
     }
     case K::Quickplay:
         return words("quickplay", kind::toggle, true, toggle, toggle_words);
+    case K::JackDetect: {
+        RowDesc d;
+        d.words = toggle_words;
+        return d;
+    }
     case K::ScreenLock:
         return words("screenLock", kind::toggle, true, toggle, toggle_words);
     case K::SaverLyricsScene:

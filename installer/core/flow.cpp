@@ -2335,8 +2335,8 @@ Flow::Step Flow::preflight(Adb& a, const StockProps& p, const Orientation& run)
 
 Flow::Step Flow::card_step(Adb& a, bool funeos)
 {
-    bool ready = true, stuck = false;
-    std::string type, dir = card_dir(a, funeos, ready, stuck, type);
+    bool ready = true, stuck = false, exrw = false;
+    std::string type, dir = card_dir(a, funeos, ready, stuck, type, exrw);
     if (lost())
         return reconnect();
     if (stuck)
@@ -2364,17 +2364,20 @@ Flow::Step Flow::card_step(Adb& a, bool funeos)
         return j_.add("card", "ok " + dir) ? now() : journal_failed();
     }
     io_.log.line("the card: " + why);
-    if (type == "exfat")
+    if (type == "exfat" && !exrw)
         return stop("card_exfat", fill(kCardExfat, {dir_of(rel_->upt), rerun_word()}));
+    if (type == "exfat")
+        io_.log.line("the card: exfat, and funeOS on the player writes exfat (/etc/funeos/exfat.rw)");
     if (j_.get("card_pushed") == rel_->sha_hex)
         return stop("card_copy", fill(kCardNotCopied, {why, io_.ui.retry(true)}));
     return card_push(a, dir);
 }
 
-std::string Flow::card_dir(Adb& a, bool funeos, bool& ready, bool& stuck, std::string& type)
+std::string Flow::card_dir(Adb& a, bool funeos, bool& ready, bool& stuck, std::string& type, bool& exrw)
 {
     ready = true;
     stuck = false;
+    exrw = false;
     type.clear();
     if (funeos) {
         std::string out, files;
@@ -2384,23 +2387,27 @@ std::string Flow::card_dir(Adb& a, bool funeos, bool& ready, bool& stuck, std::s
         std::string cmd = "for b in /sys/block/mmcblk*; do case $(readlink $b) in */" + std::string(kCardHost) +
                           "/*) echo dev ;; esac; done; grep -q ' " + kFuneosCard + " [^ ]* rw,' /proc/mounts" +
                           " && echo rw; sed -n 's|^[^ ]* " + kFuneosCard + " \\([^ ]*\\) .*|type \\1|p' /proc/mounts" +
-                          "; ls" + files + " 2> /dev/null | grep -q . && echo job; true";
+                          "; test -f /etc/funeos/exfat.rw && echo exrw; ls" + files +
+                          " 2> /dev/null | grep -q . && echo job; true";
         bool ran = sh(a, cmd, out, rc);
         if (!ran || rc != 0) {
             io_.log.line("the card: " + (ran ? "exit " + std::to_string(rc) : a.error()));
             return "";
         }
-        bool dev = false, rw = false, job = false;
+        bool dev = false, rw = false, job = false, marker = false;
         for (const std::string& l : lines_of(out)) {
             std::string t = trimmed(l);
             dev = dev || t == "dev";
             rw = rw || t == "rw";
             job = job || t == "job";
+            marker = marker || t == "exrw";
             if (t.rfind("type ", 0) == 0)
                 type = t.substr(5);
         }
-        ready = (rw || type == "exfat") && !job;
-        stuck = dev && !rw && type != "exfat" && !job;
+        bool held_ro = type == "exfat" && !marker;
+        ready = (rw || held_ro) && !job;
+        stuck = dev && !rw && !held_ro && !job;
+        exrw = marker;
         return dev ? kFuneosCard : "";
     }
     std::vector<SyncEnt> ents;
@@ -4257,9 +4264,19 @@ Flow::Step Flow::rec_card(Adb& a, const Orientation& o)
         }
         return fail("The player's microSD card did not unmount (" + left + ").");
     };
+    bool exfat = false;
     auto checked = [&](const std::string& cause) {
         io_.log.line("card check: " + cause);
-        return unmounted(stop("card_check", fill(kCardCheckFirst, {dir_of(rel_->upt), rerun_word()})));
+#ifdef _WIN32
+        const char* words = kCardCheckFirst;
+#else
+        const char* words = exfat ? kCardCheckFirstExfat : kCardCheckFirst;
+#endif
+        return unmounted(stop("card_check", fill(words, {dir_of(rel_->upt), rerun_word()})));
+    };
+    auto by_hand = [&](const std::string& cause) {
+        io_.log.line("the card: exfat, " + cause);
+        return unmounted(stop("card_exfat", fill(kCardExfat, {dir_of(rel_->upt), rerun_word()})));
     };
     Step w = unmounted(now());
     if (w.kind == 2)
@@ -4301,6 +4318,7 @@ Flow::Step Flow::rec_card(Adb& a, const Orientation& o)
     const std::string type = fd::card_mount_type(lay.fs), dev = "/dev/" + lay.node;
     if (type.empty() || lay.node.empty())
         return stop("card_volume", fill(kCardNoVolume, {rerun_word()}));
+    exfat = type == "exfat";
     if (!sh(a, "mkdir -p -m 700 " + card + " && mount -t " + type + " -o ro,nodev,nosuid,noexec " + dev + " " + card,
             out, rc) ||
         rc != 0) {
@@ -4320,19 +4338,35 @@ Flow::Step Flow::rec_card(Adb& a, const Orientation& o)
     if (why.empty())
         return j_.add("card", "ok " + card) ? now() : journal_failed();
     io_.log.line("the card: " + why);
-    if (type == "exfat")
-        return stop("card_exfat", fill(kCardExfat, {dir_of(rel_->upt), rerun_word()}));
     if (j_.get("card_pushed") == rel_->sha_hex)
         return stop("card_copy", fill(kCardNotCopied, {why, retry}));
     std::string part = o.f_part("system"),
                 name = sh_text(a, "for u in /sys/class/block/mmcblk2p*/uevent; do grep -qx PARTNAME=" + part +
                                       " \"$u\" && sed -n 's/^DEVNAME=//p' \"$u\"; done");
-    if (name.empty() || name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789") != std::string::npos)
-        return lost() ? reconnect() : checked("no single " + part + " partition (" + journal_shown(name) + ")");
+    if (name.empty() || name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789") != std::string::npos) {
+        if (lost())
+            return reconnect();
+        std::string cause = "no single " + part + " partition (" + journal_shown(name) + ")";
+        return exfat ? by_hand(cause) : checked(cause);
+    }
     std::string mount_sys =
         "mkdir -p -m 700 " + sys + " && mount -t squashfs -o ro,nodev,nosuid /dev/" + name + " " + sys;
-    if (!sh(a, mount_sys, out, rc) || rc != 0)
-        return lost() ? reconnect() : checked("/dev/" + name + " (" + part + ") did not mount (" + said() + ")");
+    if (!sh(a, mount_sys, out, rc) || rc != 0) {
+        if (lost())
+            return reconnect();
+        std::string cause = "/dev/" + name + " (" + part + ") did not mount (" + said() + ")";
+        return exfat ? by_hand(cause) : checked(cause);
+    }
+    if (exfat) {
+        std::string marker = sh_text(a, "if test -f " + sys + "/etc/funeos/exfat.rw; then echo yes; else echo no; fi");
+        if (lost())
+            return reconnect();
+        if (marker != "yes")
+            return by_hand(marker == "no"
+                               ? "the installed funeOS does not write exfat"
+                               : part + " /etc/funeos/exfat.rw did not read (" + journal_shown(marker) + ")");
+        io_.log.line("the card: exfat, and the installed funeOS writes exfat (" + part + " /etc/funeos/exfat.rw)");
+    }
     bool ran = sh(a, sys + "/usr/bin/funeos-fatck --probe " + dev + " --record " + run_file("inst-fat.none"), out, rc);
     if (lost())
         return reconnect();
@@ -4364,12 +4398,22 @@ Flow::Step Flow::rec_card(Adb& a, const Orientation& o)
         if (held_fix != "none")
             return checked("/data/funeos/fatfix.pend " + (held_fix == "pend" ? std::string("holds a pending repair")
                                                                             : "did not read (" + held_fix + ")"));
+        const std::string fmt = data + "/funeos/format.pend";
+        bool fran = sh(a,
+                       "if [ -e " + fmt + " ] && c=$(cat /sys/block/" + disk + "/device/cid) && [ -n \"$c\" ]; then " +
+                           sys + "/usr/bin/funeos-fatck --fmtpend " + fmt + " --dev " + dev + " --cid \"$c\"; fi",
+                       out, rc);
+        if (lost())
+            return reconnect();
+        if (!fran || rc != 0)
+            return checked("/data/funeos/format.pend " +
+                           (fran ? "funeos-fatck --fmtpend exit " + std::to_string(rc) : a.error()));
     }
-    std::string opts;
-    sh_cat(a, sys + "/etc/funeos/vfat.opts", opts);
+    std::string opts, optf = sys + (type == "exfat" ? "/etc/funeos/card.opts" : "/etc/funeos/vfat.opts");
+    sh_cat(a, optf, opts);
     opts = first_line(opts);
     if (opts.empty() || opts.find_first_of(" '\"\\;&|$`") != std::string::npos)
-        return lost() ? reconnect() : checked(sys + "/etc/funeos/vfat.opts reads " + journal_shown(opts));
+        return lost() ? reconnect() : checked(optf + " reads " + journal_shown(opts));
     if (sh_ok(a, held)) {
         w = unmounted(now());
         if (w.kind == 2)
@@ -4377,8 +4421,8 @@ Flow::Step Flow::rec_card(Adb& a, const Orientation& o)
         wait_line(kCardCheck);
         return again(kSlowMs);
     }
-    std::string mount_rw =
-        "mount -t vfat -o " + opts + " " + dev + " " + card + " && grep -q ' " + card + " vfat rw,' /proc/mounts";
+    std::string mount_rw = "mount -t " + type + " -o " + opts + " " + dev + " " + card + " && grep -q ' " + card + " " +
+                           type + " rw,' /proc/mounts";
     if (!sh(a, mount_rw, out, rc) || rc != 0) {
         if (lost())
             return reconnect();

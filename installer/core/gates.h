@@ -74,6 +74,7 @@ extern const char* const kCardExfat;
 extern const char* const kCardSmall;
 extern const char* const kCardUnmounted;
 extern const char* const kCardCheckFirst;
+extern const char* const kCardCheckFirstExfat;
 extern const char* const kPinKept;
 extern const char* const kPinRefused;
 extern const char* const kPinMissing;

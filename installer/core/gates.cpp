@@ -149,6 +149,12 @@ const char* const kCardCheckFirst =
     "/dev/<card partition>. Only then run sudo fsck.vfat -a /dev/<card partition> to check and repair the card. Then "
     "mount the card, copy a105.upt and a105.upt.sig from {0} to its top folder, put the card back in the player and "
     "{1}.";
+const char* const kCardCheckFirstExfat =
+    "funeOS was not copied to the player's microSD card because the card needs a check first. Put the card in a card "
+    "reader on this computer. Find the card's partition with lsblk, by the card's size. Unmount it with sudo umount "
+    "/dev/<card partition>. Only then run sudo fsck.exfat -p /dev/<card partition> to check and repair the card. Then "
+    "mount the card, copy a105.upt and a105.upt.sig from {0} to its top folder, put the card back in the player and "
+    "{1}.";
 #endif
 const char* const kPinKept = "This install goes on with funeOS {0}, the version it started with.";
 const char* const kPinRefused =

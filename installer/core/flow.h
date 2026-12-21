@@ -357,7 +357,7 @@ private:
     Step stock_step(const Seen& s);
     Step preflight(Adb& a, const StockProps& p, const Orientation& run);
     Step card_step(Adb& a, bool funeos);
-    std::string card_dir(Adb& a, bool funeos, bool& ready, bool& stuck, std::string& type);
+    std::string card_dir(Adb& a, bool funeos, bool& ready, bool& stuck, std::string& type, bool& exrw);
     Step card_push(Adb& a, const std::string& dir);
     std::string card_files(Adb& a, const std::string& dir);
     std::string send_files(Adb& a, const std::string* dest, const std::string* src, int n, uint32_t mode, size_t chunk,

@@ -3187,13 +3187,21 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
         show_update(page, {"writing 1 of 4", UpdKey::Nothing, true}, "installing");
     } else if (how == "chargewait" && sub == "unread") {
         show_charge_wait(page, -1, update_battery_min());
+#ifndef FD_ALSA
+    } else if (how == "longline") {
+        page.menu("this unit starts android from slot a, the other slot failed to start 3 times and holds "
+                  "the last fune update",
+                  "bootandroid", false, "");
+    } else if (how == "longrow") {
+        page.set_row(0, "slot a, funeos 0.6.0.3 from the card, slot b, funeos 0.6.0.2", page.rows()[0].asks);
+#endif
     } else {
         fprintf(stderr, "funeos: recovery shot %s, want menu[:N], confirm[:select], installconfirm, logsconfirm, "
                         "installfailed[:WORD], logsdone, logsfailed[:WORD], crash, slotreset, restarting, checking, "
                         "writing, battery, batterywriting, finished, failed, slotb[:N], slotbconfirm[:select], menub, "
                         "hold[:copy|:confirm], install[:confirm|:failed|:lowbattery|:card:N], installing, "
-                        "chargewait:unread, builtin, builtinconfirm[:select], builtinwork, builtindone, builtinfail or "
-                        "package\n",
+                        "chargewait:unread, builtin, builtinconfirm[:select], builtinwork, builtindone, builtinfail, "
+                        "longline, longrow or package\n",
                 how.c_str());
         return 2;
     }
@@ -4184,6 +4192,10 @@ int run_setup_shot(Fonts& fonts, const std::string& path, const std::string& scr
         page.working("restoring android storage");
     } else if (how == "restarting") {
         page.working("restarting");
+#ifndef FD_ALSA
+    } else if (how == "longline") {
+        page.working("setting up storage, the card stays in, the battery stays over half and the power key stays up");
+#endif
     } else if (how == "choice") {
         page.choice(0);
     } else if (how == "android") {
@@ -4201,7 +4213,7 @@ int run_setup_shot(Fonts& fonts, const std::string& path, const std::string& scr
         page.error(why, 0);
     } else {
         fprintf(stderr, "funeos: setup shot %s, want offer, sheet, confirm, battery, writing, formatting, restoring, "
-                        "restarting, choice, android, error:N, flow[:N], flowturn or flowturnend\n",
+                        "restarting, longline, choice, android, error:N, flow[:N], flowturn or flowturnend\n",
                 how.c_str());
         return 2;
     }
@@ -7331,6 +7343,16 @@ std::string fonts_dir();
                 key(at + 600, Ev::PowerHold);
                 at += 600;
             }
+#ifndef FD_ALSA
+            if (which == "balance" && f.size() > 4 && f[4] == "wrap") {
+                acts.push_back({at + 600, [&app](int) {
+                                    app.shot_adjust_lines("correction eq bluetooth and the jack line out on the dock",
+                                                          "peak gain +12.0 db on the loudest band of the correction "
+                                                          "profile for these open back headphones");
+                                }});
+                at += 600;
+            }
+#endif
         } else if (how == "bgpick") {
             open(at, K::Background);
             key(at + 500, Ev::KnobCw);
@@ -7508,10 +7530,14 @@ std::string fonts_dir();
             K fk = it == keys.end() ? K::None : it->second;
             if (fk == K::Format)
                 app.set_sys(&shot_sys);
-            bool split = std::find(f.begin(), f.end(), "earsplit") != f.end();
-            if (split || std::find(f.begin(), f.end(), "earlong") != f.end()) {
-                std::string path =
-                    dirs.data + (split ? "/eq/HD 800 S Oratory.txt" : "/eq/Sennheiser HD 800 S Oratory1990.txt");
+            bool split = std::find(f.begin(), f.end(), "earsplit") != f.end(), three = false;
+#ifndef FD_ALSA
+            three = std::find(f.begin(), f.end(), "earthree") != f.end();
+#endif
+            if (split || three || std::find(f.begin(), f.end(), "earlong") != f.end()) {
+                std::string path = dirs.data + (split   ? "/eq/HD 800 S Oratory.txt"
+                                                : three ? "/eq/Sennheiser HD 800 S Oratory1990 Harman 2018.txt"
+                                                        : "/eq/Sennheiser HD 800 S Oratory1990.txt");
                 const std::string text = "Preamp: -3.0 dB\nFilter 1: ON PK Fc 2400 Hz Gain -3.0 dB Q 1.41\n";
                 write_atomic(path, text.data(), text.size());
                 acts.push_back({at - 300, [&app, path](int t) {
@@ -14073,7 +14099,7 @@ std::string fonts_dir();
     } else {
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED[:wrapbt|wrapbtpast]], bookhome[:SEED[:off]], qp:MS[:SEED[:N[:play[:homeknob:K]]]], qpx:MS[:SEED[:N[:play[:homeknob:K]]]], qpswipe:MS[:low|band], heldask:MS:pair|pairmove|usb, hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
                         "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS[:hub][:play][:cancel][:unplug], storage:MS[:leave|poweroff|hold[:mount|:close]|working[:card][:hold]], rescan:MS[:N|end|fail|nocard|rebuild|hold[:close]], mount:MS[:wait|repair|scannew|checkcard[+hold][+vol][:N]|bootknown|bootapply|bootnew], poweroff:MS:update|wait|abandon|holdfmt, note:MS:N, lowbatt:MS, powerusb:MS, "
-                        "settings:MS[:N|edit[:N]|npback|editkey:ROW[:N|parked|hold]|bgpick|led[:N[:sheet|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv][:usbmodeweb][:webfailed]|pivot:N|update|updated|updatefail:N|fwpick|fwkeep|format[:confirm|unread|screen|done|fail]|recovery|powermenu|suspend[:jackin]|reboot], "
+                        "settings:MS[:N|edit[:N]|npback|editkey:ROW[:N|parked|hold|wrap]|focus:ROW[:earlong|earsplit|earthree]|bgpick|led[:N[:sheet|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv][:usbmodeweb][:webfailed]|pivot:N|update|updated|updatefail:N|fwpick|fwkeep|format[:confirm|unread|screen|done|fail]|recovery|powermenu|suspend[:jackin]|reboot], "
                         "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty|@TITLE (no play)], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]|th], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum|th][:nextMS][:volMS][:voltouchMS][:hideMS], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo[:light]]][:nextMS][:volMS][:voltouchMS][:hideMS][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "

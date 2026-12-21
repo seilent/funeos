@@ -515,7 +515,7 @@ private:
         std::string title, value;
         bool read_only = false;
         bool swatch = false;
-        std::vector<std::string> words, lines, sub_lines;
+        std::vector<std::string> words, lines, sub_lines, value_lines;
         std::string svc;
         const char* sub = nullptr;
         int pad = 0, band = 0, sub_y = 0;

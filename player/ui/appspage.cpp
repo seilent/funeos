@@ -285,8 +285,11 @@ std::vector<std::string> AppsPage::empty_lines() const
     if (board::kHosted)
         return out;
     int w64 = px(canvas_w() - 2 * tok::hubEdge) * 64;
-    for (const std::string& l : wrap_lines(fonts_, role::quickplayHint.style(), "put apps in the apps folder", w64, 2))
-        out.push_back(l);
+    const std::string hint = "put apps in the apps folder";
+    TextBlock b;
+    wrap_block(fonts_, role::quickplayHint.style(), hint, w64, {1, (size_t)(tok::textLines >> kFxBits)}, b);
+    for (const std::pair<size_t, size_t>& r : b.lines)
+        out.push_back(hint.substr(r.first, r.second - r.first));
     return out;
 }
 

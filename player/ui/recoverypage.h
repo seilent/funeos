@@ -11,6 +11,7 @@
 #include "hud.h"
 #include "menuframe.h"
 #include "overlay.h"
+#include "rows.h"
 
 namespace fd {
 
@@ -80,7 +81,9 @@ public:
     const std::vector<Row>& rows() const { return rows_; }
     const std::string& title() const { return title_; }
     const std::string& line() const { return line_; }
-    void split_line(bool on) { split_ = on; }
+    void split_line(bool on);
+    int row_h(const Row& r) const;
+    int line_room(const std::string& line, bool split) const;
     const std::vector<std::pair<std::string, std::string>>& info() const { return info_; }
     const Menu& dialog() const { return menu_; }
     void frame(int64_t now, Presenter& p);
@@ -100,6 +103,9 @@ private:
     Act activate(int row, int64_t now);
     void move_row(int to, int64_t now);
     int row_hit(fx x, fx y) const;
+    int row_top(size_t i) const;
+    int lay_line(const std::string& line, bool split, TextBlock* b) const;
+    void lay();
     void draw_page(Canvas& c, int64_t now, bool hide_focus);
     void ops(int64_t now, Frame& f);
 
@@ -112,6 +118,12 @@ private:
     std::vector<std::pair<std::string, std::string>> info_;
     std::vector<std::string> items_;
     std::vector<Row> rows_;
+    std::vector<fx> tops_ = {0};
+    std::vector<int> heights_;
+    std::vector<SettingsLines> row_lines_;
+    TextBlock line_b_[2];
+    fx extra_ = 0;
+    bool laid_ready_ = false;
     int focus_ = 0, prev_focus_ = -1, confirm_row_ = 1, ask_row_ = 0, ask_at_ = 0, ask_lead_ = 0, picked_ = -1;
     Over over_kind_ = Over::Ask;
     bool list_next_ = false;

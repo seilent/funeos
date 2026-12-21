@@ -791,8 +791,29 @@ int BtPage::settings_hit(fx x, fx y) const
 {
     if (x >= canvas_w() - tok::hubEdge || y < tok::page_contentTop)
         return -1;
-    int i = (int)((y - tok::page_contentTop) / sz().settingsPitch);
-    return i < settings_rows() ? i : -1;
+    lay();
+    fx t = y - tok::page_contentTop;
+    for (int i = 0; i < settings_rows() && i + 1 < (int)tops_.size(); i++)
+        if (t < tops_[(size_t)i + 1])
+            return i;
+    return -1;
+}
+
+void BtPage::lay() const
+{
+    int n = settings_rows();
+    uint64_t key = stamp_mix({hash64(codec_), (uint64_t)audio_, (uint64_t)n, (uint64_t)fonts_.faces_ready(),
+                              (uint64_t)(uint32_t)ppu()});
+    if (laid_ && key == laid_key_)
+        return;
+    laid_ = true;
+    laid_key_ = key;
+    heights_.assign((size_t)n, 0);
+    row_lines_.assign((size_t)n, SettingsLines{});
+    for (int i = 0; i < n; i++)
+        heights_[(size_t)i] = settings_row_h(fonts_, role::pageRowTitle, settings_title(i), settings_value(i), {},
+                                             false, (size_t)(tok::textLines >> kFxBits), &row_lines_[(size_t)i]);
+    settings_tops(heights_, tops_);
 }
 
 BtPage::Act BtPage::settings_act(int row) const { return row == settings_rows() - 1 ? Act::Codec : Act::Bluetooth; }
@@ -804,8 +825,10 @@ void BtPage::draw_settings(Canvas& c, int64_t now)
         if (rest_ && i == hide_whole_)
             continue;
         PressGlow* g = rest_ ? nullptr : glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr;
-        if (!draw_settings_row(c, fonts_, role::pageRowTitle, settings_title(i), settings_value(i), row_px(i),
-                               settings_mix(i, now), {}, false, g, now))
+        int top = row_px(i);
+        if (!draw_settings_row(c, fonts_, role::pageRowTitle, settings_title(i), settings_value(i), top,
+                               settings_mix(i, now), {}, false, g, now, false, false, heights_[(size_t)i],
+                               (size_t)(tok::textLines >> kFxBits), &row_lines_[(size_t)i]))
             retry_ = true;
     }
 }
@@ -818,7 +841,11 @@ fx BtPage::settings_mix(int row, int64_t now) const
     return row == settings_focus() ? m : row == settings_prev_ ? kOne - m : 0;
 }
 
-int BtPage::row_px(int i) const { return px(tok::page_contentTop + i * sz().settingsPitch); }
+int BtPage::row_px(int i) const
+{
+    lay();
+    return px(tok::page_contentTop + tops_[(size_t)std::clamp(i, 0, (int)tops_.size() - 1)]);
+}
 
 Rect BtPage::row_rect(int i, int pad) const
 {
@@ -831,8 +858,10 @@ uint64_t BtPage::row_stamp(int i) const { return stamp_mix({hash64(settings_titl
 
 void BtPage::row_parts(int i, int top, SettingsParts& p, const LineBox& box) const
 {
-    p = settings_row_parts(fonts_, role::pageRowTitle, settings_title(i), settings_value(i), top, row_px(i + 1), {},
-                           false, false, box);
+    int h = row_px(i + 1) - row_px(i);
+    size_t k = (size_t)std::clamp(i, 0, (int)heights_.size() - 1);
+    p = settings_row_parts(fonts_, role::pageRowTitle, settings_title(i), settings_value(i), top, top + h, {},
+                           false, false, box, heights_[k], (size_t)(tok::textLines >> kFxBits), &row_lines_[k]);
 }
 
 bool BtPage::press_served(int64_t now) const

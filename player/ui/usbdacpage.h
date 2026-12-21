@@ -189,6 +189,7 @@ private:
     Act eq_event(const Event& e, int64_t now);
     void move_row(int to, int64_t now);
     int row_hit(fx x, fx y) const;
+    void lay() const;
     void draw_content(Canvas& c, int64_t now, bool hide_focus);
     void draw_host(Canvas& c, int64_t now);
     void draw_settings(Canvas& c, int64_t now);
@@ -210,6 +211,11 @@ private:
     bool shown_unavailable_ = false;
     std::string name_, state_;
     std::vector<SRow> rows_;
+    mutable std::vector<fx> tops_ = {0};
+    mutable std::vector<int> heights_;
+    mutable std::vector<SettingsLines> row_lines_;
+    mutable uint64_t laid_key_ = 0;
+    mutable bool laid_ = false;
     int focus_ = 0, prev_focus_ = -1;
     int was_focus_ = -1, was_prev_ = -1;
     Tween mix_;

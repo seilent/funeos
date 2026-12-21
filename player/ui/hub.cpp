@@ -1028,6 +1028,22 @@ void Hub::draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x6
         retry_ = true;
 }
 
+void Hub::draw_hint(Canvas& c, const std::string& s, int base, Rect clip)
+{
+    TextStyle st = role::quickplayHint.style();
+    bool ready = fonts_.faces_ready();
+    if (s != hint_s_ || ready != hint_ready_ || st.px != hint_px_) {
+        wrap_block(fonts_, st, s, to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge),
+                   {1, (size_t)(tok::textLines >> kFxBits)}, hint_b_);
+        hint_s_ = s;
+        hint_ready_ = ready;
+        hint_px_ = st.px;
+    }
+    if (!draw_block(c, fonts_, st, s, hint_b_, to64(tok::hubEdge), base, px(tok::qpHintPitch), clip, false, kWhite,
+                    alpha256(role::quickplayHint.alpha)))
+        retry_ = true;
+}
+
 template <class F> void Hub::each_row_thumb(const Row& r, F&& f)
 {
     int side = std_px(tok::rowThumb), gap = std_px(tok::rowThumbGap), right = px(canvas_w() - tok::edge);
@@ -1279,17 +1295,13 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
     page_ground(c, edge, ui_scheme());
     c.set_clip(area.intersect(keep));
     if (hub_status_shown()) {
-        draw_text(c, role::quickplayHint.style(), status_, to64(tok::hubEdge),
-                  px64((pos64)tok::page_contentTop + tok::qpHintDrop), alpha256(role::quickplayHint.alpha), area, {},
-                  kWhite);
+        draw_hint(c, status_, px64((pos64)tok::page_contentTop + tok::qpHintDrop), area);
         c.set_clip(keep);
         return;
     }
     const std::string& text = line(pivot_);
     if (!text.empty()) {
-        draw_text(c, role::quickplayHint.style(), text, to64(tok::hubEdge),
-                  px64((pos64)tok::page_contentTop + tok::qpHintDrop), alpha256(role::quickplayHint.alpha), area, {},
-                  kWhite);
+        draw_hint(c, text, px64((pos64)tok::page_contentTop + tok::qpHintDrop), area);
         if (scan_shown() && !twin_) {
             found_drawn_ = found_;
             scan_at_ = now;
@@ -1345,10 +1357,10 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
     }
     if (set_ == HubSet::Search && hits_ && pane.model() && !scan_shown() && !hit_rows(pivot_)) {
         std::string word = std::string("no ") + chrome_.name(pivot_) + " found";
-        draw_text(c, role::quickplayHint.style(), word, to64(tok::hubEdge),
+        draw_hint(c, word,
                   boxed() ? px64((pos64)pane.pitch() + tok::qpHintDrop) + pane.view_px()
                           : px64((pos64)tok::page_contentTop + tok::qpHintDrop),
-                  alpha256(role::quickplayHint.alpha), area, {}, kWhite);
+                  area);
     }
     c.set_clip(keep);
 }

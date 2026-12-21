@@ -308,6 +308,7 @@ private:
     int settings_rows() const { return m_.role == BtRole::Headphones ? 2 : 1; }
     std::string settings_title(int i) const { return i == settings_rows() - 1 ? "codec" : "bluetooth"; }
     std::string settings_value(int i) const { return i == settings_rows() - 1 ? codec_ : audio_ ? "on" : "off"; }
+    void lay() const;
     fx settings_mix(int row, int64_t now) const;
     void settings_touch(HeldRows& out, int64_t now) const;
     void phone_touch(HeldRows& out, int64_t now) const;
@@ -337,6 +338,11 @@ private:
     int phone_focus_ = 0, settings_focus_ = 0, settings_prev_ = -1;
     int was_phone_ = -1;
     bool audio_ = true;
+    mutable std::vector<fx> tops_ = {0};
+    mutable std::vector<int> heights_;
+    mutable std::vector<SettingsLines> row_lines_;
+    mutable uint64_t laid_key_ = 0;
+    mutable bool laid_ = false;
     Tween settings_mix_;
     Rows rows_, phones_;
     ListView list_, phones_list_;

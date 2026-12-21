@@ -163,8 +163,27 @@ int UsbDacPage::row_hit(fx x, fx y) const
 {
     if (x >= canvas_w() - tok::hubEdge || y < tok::page_contentTop)
         return -1;
-    int r = (int)((y - tok::page_contentTop) / sz().settingsPitch);
-    return r < (int)rows_.size() ? r : -1;
+    lay();
+    fx t = y - tok::page_contentTop;
+    for (size_t i = 0; i < rows_.size() && i + 1 < tops_.size(); i++)
+        if (t < tops_[i + 1])
+            return (int)i;
+    return -1;
+}
+
+void UsbDacPage::lay() const
+{
+    uint64_t key = stamp_mix({(uint64_t)rev_, (uint64_t)fonts_.faces_ready(), (uint64_t)(uint32_t)ppu()});
+    if (laid_ && key == laid_key_)
+        return;
+    laid_ = true;
+    laid_key_ = key;
+    heights_.assign(rows_.size(), 0);
+    row_lines_.assign(rows_.size(), SettingsLines{});
+    for (size_t i = 0; i < rows_.size(); i++)
+        heights_[i] = settings_row_h(fonts_, role::pageRowTitle, rows_[i].title, rows_[i].value, rows_[i].words, false,
+                                     (size_t)(tok::textLines >> kFxBits), &row_lines_[i]);
+    settings_tops(heights_, tops_);
 }
 
 void UsbDacPage::land()
@@ -316,7 +335,9 @@ void UsbDacPage::draw_settings(Canvas& c, int64_t now)
         if (!rest_ && back_glow_.key() == i && !back_glow_.live(now))
             back_glow_.clear();
         PressGlow* g = rest_ ? nullptr : glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr;
-        if (!draw_settings_row(c, fonts_, role::pageRowTitle, r.title, r.value, top, f, r.words, lit, g, now))
+        if (!draw_settings_row(c, fonts_, role::pageRowTitle, r.title, r.value, top, f, r.words, lit, g, now, false,
+                               false, heights_[(size_t)i], (size_t)(tok::textLines >> kFxBits),
+                               &row_lines_[(size_t)i]))
             retry_ = true;
     }
 }
@@ -484,7 +505,11 @@ fx UsbDacPage::focus_mix(int row, int64_t now) const
     return row == focus_ ? m : row == prev_focus_ ? kOne - m : 0;
 }
 
-int UsbDacPage::row_px(int i) const { return px(tok::page_contentTop + fx_mul(sz().settingsPitch, fx_int(i))); }
+int UsbDacPage::row_px(int i) const
+{
+    lay();
+    return px(tok::page_contentTop + tops_[(size_t)std::clamp(i, 0, (int)tops_.size() - 1)]);
+}
 
 Rect UsbDacPage::row_rect(int i, int pad) const
 {
@@ -505,8 +530,9 @@ uint64_t UsbDacPage::row_stamp(int i) const
 void UsbDacPage::row_parts(int i, int top, SettingsParts& p, const LineBox& box) const
 {
     const SRow& r = rows_[(size_t)i];
-    p = settings_row_parts(fonts_, role::pageRowTitle, r.title, r.value, top, row_px(i + 1), r.words, false, false,
-                           box);
+    int h = row_px(i + 1) - row_px(i);
+    p = settings_row_parts(fonts_, role::pageRowTitle, r.title, r.value, top, top + h, r.words, false, false,
+                           box, heights_[(size_t)i], (size_t)(tok::textLines >> kFxBits), &row_lines_[(size_t)i]);
 }
 
 void UsbDacPage::touch_rows(HeldRows& out, int64_t now) const

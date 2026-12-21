@@ -1618,6 +1618,11 @@ public:
     {
         toast_.show(now, artist, title, true);
     }
+    void shot_adjust_lines(const std::string& line1, const std::string& line2)
+    {
+        adj_hud_.open(over_start_, adj_hud_.cols(), line1, line2);
+        over_dirty_ = true;
+    }
     void shot_delete_ro(int64_t now) { delete_refused("album not deleted", "", DelWhy::ReadOnly, now); }
     NowPlaying& shot_now_playing() { return np_; }
     void shot_saver_scene(int scene, int64_t now)
@@ -2601,6 +2606,8 @@ private:
     std::string sys_line() const;
     bool storage_settled() const;
     Rect sys_head_box() const;
+    const TextBlock& sys_block(std::string_view line) const;
+    fx sys_top() const;
     Rect sys_line_box() const;
     bool sys_row_on() const;
     Rect sys_row_box() const;
@@ -2851,8 +2858,6 @@ private:
     void led_act(LedPage::Act a, int64_t now);
     void web_rows();
     std::string web_address() const;
-    std::string web_fit(const std::string& title, const std::string& value, std::vector<std::string>& words,
-                        const std::string& tail = "", bool mixed = false);
     void web_toast(int64_t now);
     void web_act(LedPage::Act a, int64_t now);
     void web_opening(int64_t now, bool asked);
@@ -2872,7 +2877,7 @@ private:
     bool web_card() const;
     void web_trash_tick(int64_t now);
     void open_web_pair(int64_t now);
-    std::string web_card_value(std::string& head, bool erasing) const;
+    std::string web_card_value(std::string& head) const;
     void play_edge();
     enum class GuardGo : uint8_t {
         Leave, Home, NowPlaying, Bluetooth, Settings, Gain, Brightness, Search, Wifi, UsbDac, UsbAnswer, BtOff
@@ -5849,6 +5854,10 @@ private:
     };
     SysSrc sys_src_;
     std::string sys_head_key_, sys_line_key_, sys_row_key_;
+    mutable TextBlock sys_block_;
+    mutable std::string sys_block_s_;
+    mutable int sys_block_px_ = 0;
+    mutable bool sys_block_ready_ = false;
     uint64_t sys_look_ = 0;
     uint32_t sys_head_ver_ = 0, sys_line_ver_ = 0, sys_row_ver_ = 0, sys_ground_ver_ = 0, boot_ver_ = 0,
              boot_ready_ver_ = 0, boot_seq_ = 0;

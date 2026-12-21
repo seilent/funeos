@@ -12,6 +12,7 @@
 #include "hud.h"
 #include "menuframe.h"
 #include "overlay.h"
+#include "rows.h"
 
 namespace fd {
 
@@ -52,6 +53,8 @@ private:
     void move_row(int to, int64_t now);
     bool rows() const { return form_ == Form::Choose; }
     int row_hit(fx x, fx y) const;
+    int row_top(int i) const;
+    void lay();
     void draw_page(Canvas& c, int64_t now);
     void ops(int64_t now, Frame& f);
 
@@ -69,7 +72,12 @@ private:
     Toast toast_;
     MenuFrame mf_;
     std::string why_;
-    bool page_dirty_ = true, panel_dirty_ = true, faded_ = false;
+    std::vector<fx> tops_ = {0};
+    std::vector<int> heights_;
+    std::vector<SettingsLines> row_lines_;
+    TextBlock line_b_;
+    fx extra_ = 0;
+    bool page_dirty_ = true, panel_dirty_ = true, faded_ = false, laid_ready_ = false;
 };
 
 }

@@ -276,7 +276,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
     size_t plus = name.find('+');
     std::string stem = name.substr(0, plus);
     const char* unread = nullptr;
-    bool dev_name = false, pick = false, tinted = false;
+    bool dev_name = false, pick = false, tinted = false, long_line = false;
     for (size_t at = plus; at != std::string::npos;) {
         size_t next = name.find('+', at + 1);
         std::string state = name.substr(at + 1, next == std::string::npos ? next : next - at - 1);
@@ -284,6 +284,8 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
             unread = state == "noseq" ? kSeqUnread : kBuildUnread;
         } else if (state == "devname") {
             dev_name = true;
+        } else if (state == "longline") {
+            long_line = true;
         } else if (state == "select") {
             pick = true;
         } else if (state == "hue") {
@@ -425,26 +427,27 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                          : !fwcase.empty()                           ? "imageyes"
                                                                      : "";
     if (at == RescuePage::Firmware || at == RescuePage::Backups) {
-        std::vector<RecoveryPage::Row> items;
+        std::vector<RecoveryPage::Row> items, back;
         std::vector<std::string> paths;
         int list_at = 0;
+        FwLineCtx c;
+        std::function<std::string(const std::string&)> line_of = [](const std::string& paged) { return paged; };
         if (at == RescuePage::Firmware) {
             bool kbad = fwcase.empty() && tail == "damaged";
             items = image_rows(fw, v, asked.path.empty() ? nullptr : &asked, kbad, paths);
-            for (int i = 0; i < (int)items.size(); i++)
-                if (!items[(size_t)i].asks.empty() && target == items[(size_t)i].id) {
-                    list_at = i / rescue_per_list();
-                    break;
-                }
-            FwLineCtx c;
             c.card = v.card_rw                ? ""
                      : tail == "cardunknown" ? card_line({"none", kCardUnknown})
                                              : card_line({"ro", "card has errors, fix on a computer"});
+            if (long_line)
+                c.card = "card has errors and is read only, check it on a computer, then copy the update files again";
             c.image = unread ? unread : "";
             c.running = "v0.5.0";
             c.k_damaged = kbad;
-            c.paged = rescue_list_line((int)items.size(), list_at);
-            line = fw_line(fw, c);
+            line_of = [&fw, &c](const std::string& paged) {
+                FwLineCtx p = c;
+                p.paged = paged;
+                return fw_line(fw, p);
+            };
         } else {
             std::vector<const char*> names = {"v1-20261114-101500.tar", "v1-20261101-213000.tar"};
             if (tail == "scripts")
@@ -457,17 +460,25 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                 items.push_back(r);
             }
         }
-        rows = rescue_list(items, list_at);
         for (const RecoveryPage::Row& r : rescue_rows(at, v)) {
             const RescueRow* t = rescue_row(r.id);
             if (t && t->kind == RescueKind::Back)
-                rows.push_back(r);
+                back.push_back(r);
         }
+        bool split = at == RescuePage::Firmware;
+        for (int i = 0; split && i < (int)items.size(); i++)
+            if (!items[(size_t)i].asks.empty() && target == items[(size_t)i].id) {
+                list_at = rescue_list_at(page, items, back, i, split, line_of);
+                break;
+            }
+        RescueList l = rescue_list(page, items, back, list_at, split, line_of);
+        rows = l.rows;
+        rows.insert(rows.end(), back.begin(), back.end());
+        line = l.line;
     } else {
         rows = rescue_rows(at, v);
         bool ap80 = rescue_board() == kRescueAp80;
         if (at == RescuePage::Top) {
-            rows = rescue_top(rows, more ? 1 : 0);
             std::string state;
             if (ap80)
                 state = !v.data                 ? "internal storage unreadable"
@@ -489,6 +500,8 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
             line = card_line({"none", kCardUnknown});
         if (tail == "nodata" && !ap80)
             line = "internal storage unreadable";
+        rows = at == RescuePage::Top ? rescue_top(page, rows, more ? 1 : 0, line).rows
+                                     : rescue_fit_rows(page, rows, 0, line).rows;
     }
     int focus = 0;
     bool copied = head == "toast" && (tail == "logs" || tail == "logsro" || tail == "logsbusy");

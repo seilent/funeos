@@ -1,6 +1,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -82,12 +83,23 @@ RecoveryPage::Row rescue_page_row(const RescueRow& r);
 bool rescue_shown(const RescueRow& r, const RescueView& v);
 std::vector<RecoveryPage::Row> rescue_rows(RescuePage page, const RescueView& v);
 std::vector<std::string> rescue_argv(const RescueRow& r, const std::vector<std::string>& more = {});
-int rescue_fit();
-int rescue_per_list();
-int rescue_list_pages(int items);
-std::string rescue_list_line(int items, int at);
-std::vector<RecoveryPage::Row> rescue_list(const std::vector<RecoveryPage::Row>& items, int at);
-std::vector<RecoveryPage::Row> rescue_top(const std::vector<RecoveryPage::Row>& rows, int at);
+struct RescueList {
+    std::vector<RecoveryPage::Row> rows;
+    std::string line;
+    int from = 0, to = 0, pages = 1;
+};
+RescueList rescue_list(const RecoveryPage& page, const std::vector<RecoveryPage::Row>& items,
+                       const std::vector<RecoveryPage::Row>& back, int at, bool split,
+                       const std::function<std::string(const std::string&)>& line_of);
+#ifndef FD_ALSA
+int rescue_list_at(const RecoveryPage& page, const std::vector<RecoveryPage::Row>& items,
+                   const std::vector<RecoveryPage::Row>& back, int item, bool split,
+                   const std::function<std::string(const std::string&)>& line_of);
+#endif
+RescueList rescue_top(const RecoveryPage& page, const std::vector<RecoveryPage::Row>& rows, int at,
+                      const std::string& line);
+RescueList rescue_fit_rows(const RecoveryPage& page, const std::vector<RecoveryPage::Row>& rows, int at,
+                           const std::string& line);
 std::vector<RecoveryPage::Row> recovery_rows(const std::string& confirm, bool player);
 
 }

@@ -17059,14 +17059,14 @@ std::string App::web_trash_value() const
     return joined(parts);
 }
 
-std::string App::web_card_value(std::string& head, bool erasing) const
+std::string App::web_card_value(std::string& head) const
 {
     const std::vector<WebChange>& c = web_m_.changes;
     head = c.size() > 1    ? count_label((uint32_t)c.size(), "browser", "browsers")
            : c.size() == 1 ? (c[0].label.empty() ? "in browser" : c[0].label)
                            : std::string();
     std::vector<std::string> parts = {head};
-    if (erasing && web_m_.trash.gone && web_card())
+    if (web_m_.trash.gone && web_card())
         parts.push_back(erasing_count(web_m_.trash.gone));
     if (web_m_.data_low)
         parts.push_back("internal storage low");
@@ -17260,55 +17260,6 @@ std::string App::web_address() const
     return "not connected";
 }
 
-namespace {
-
-template <class F> std::string web_cut(const std::string& value, const std::string& tail, F fits)
-{
-    if (fits(value + tail))
-        return value + tail;
-    std::string v = value, rest = !tail.empty() && tail[0] == ',' ? tail.substr(1) : tail;
-    while (!v.empty() && !fits(v + "..." + rest)) {
-        while (!v.empty() && ((uint8_t)v.back() & 0xc0) == 0x80)
-            v.pop_back();
-        if (!v.empty())
-            v.pop_back();
-    }
-    return v + "..." + rest;
-}
-
-}
-
-std::string App::web_fit(const std::string& title, const std::string& value, std::vector<std::string>& words,
-                         const std::string& tail, bool mixed)
-{
-    const Role& role = role::pageRowTitle;
-    TextStyle ts = role.style(), vs = sz().settingsValue.style();
-    if (mixed)
-        vs.tcase = Case::Mixed;
-    int room64 = to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge) - (px(tok::gutter) << 6);
-    auto cut = [&](const std::string& line, const std::string& v, const std::string& t, bool editable) {
-        TextStyle es = vs;
-        if (editable)
-            accent_bold(es);
-        int left64 = room64 - fonts_.width64(ts, line.c_str());
-        auto fits = [&](const std::string& x) {
-            for (const std::string& l : settings_value_lines(fonts_, role, line, x, editable, mixed))
-                if (fonts_.width64(es, l.c_str()) > left64)
-                    return false;
-            return true;
-        };
-        return web_cut(v, t, fits);
-    };
-    std::vector<std::string> split = settings_title_split(fonts_, role, title);
-    const std::string& narrow = settings_wide_line(fonts_, role, split);
-    for (std::string& w : words)
-        w = cut(narrow, w, "", true);
-    std::vector<std::string> cands = words;
-    cands.push_back(cut(narrow, value, tail, true));
-    std::vector<std::string> lines = settings_title_lines(fonts_, role, title, cands, true, mixed);
-    return cut(settings_wide_line(fonts_, role, lines), value, tail, false);
-}
-
 void App::web_toast(int64_t now) { toast_.show(now, "web ui", web_address()); }
 
 void App::web_changing(const std::string& label, int64_t now)
@@ -17354,7 +17305,7 @@ void App::web_rows()
         !web_m_.ready ? "not ready" : n ? std::to_string(n) + " remembered" : "none",
         (c ? std::to_string(c) + (c == 1 ? " browser" : " browsers") : "none") +
             (web_m_.browsing ? ", playing" : ""),
-        web_card_value(head, true),
+        web_card_value(head),
         web_trash_value()};
     if (values == web_values_)
         return;
@@ -17364,7 +17315,7 @@ void App::web_rows()
         if (mixed)
             for (std::string& w : words)
                 w = row_upper(w);
-        r.push_back({k, title, web_fit(title, value, words, tail, mixed), words, mixed});
+        r.push_back({k, title, value + tail, words, mixed});
     };
     row(K::WebAddress, "address", values[0], address, "", values[0].compare(0, 7, "http://") == 0);
     row(K::WebPair, "pair browser", values[1], pair);
@@ -17378,17 +17329,10 @@ void App::web_rows()
                                         std::string((size_t)proto::webLabelMaxBytes, 'w') + ", " + count +
                                             ", internal storage low"};
     std::string label = web_m_.changes.size() == 1 ? web_m_.changes[0].label : "";
-    auto card_row = [&](const std::string& v) {
-        std::string tail = v.substr(head.size());
-        if (!label.empty())
-            tail = row_upper(tail);
-        row(K::WebChanges, "card changes", head, changes, tail, !label.empty());
-        return r.back().value == head + tail;
-    };
-    if (!card_row(values[5])) {
-        r.pop_back();
-        card_row(web_card_value(head, false));
-    }
+    std::string tail = values[5].substr(head.size());
+    if (!label.empty())
+        tail = row_upper(tail);
+    row(K::WebChanges, "card changes", head, changes, tail, !label.empty());
     WebTrash folders, files;
     folders.entries = kWebFitCount;
     files.files = kWebFitCount;
@@ -19732,8 +19676,11 @@ bool App::form_head(Canvas& c, const char* header, int ox, int oy, int a)
 
 bool App::form_line(Canvas& c, const char* line, int ox, int oy, int a)
 {
-    return fonts_.draw(c, role::listCount.style(), line, to64(tok::hubEdge) + ox * 64, px(tok::queueCountBaseline) + oy,
-                       kWhite, alpha256(role::listCount.alpha) * a / 256);
+    TextStyle ls = role::listCount.style();
+    Rect clip = c.clip().intersect(Rect{0, 0, px(canvas_w() - tok::hubEdge) + ox, kPortraitH + oy});
+    return draw_block(c, fonts_, ls, line, sys_block(line), to64(tok::hubEdge) + ox * 64,
+                      px(tok::queueCountBaseline) + oy, fonts_.ascent(ls.px) + fonts_.descent(ls.px), clip, false,
+                      kWhite, alpha256(role::listCount.alpha) * a / 256);
 }
 
 const char* App::sys_header() const
@@ -19764,11 +19711,33 @@ bool App::storage_settled() const
 
 Rect App::sys_head_box() const { return {0, 0, kPortraitW, std_px(tok::headerBand)}; }
 
+const TextBlock& App::sys_block(std::string_view line) const
+{
+    TextStyle ls = role::listCount.style();
+    bool ready = fonts_.faces_ready();
+    if (sys_block_s_ != line || ready != sys_block_ready_ || ls.px != sys_block_px_) {
+        wrap_block(fonts_, ls, line, to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge),
+                   {1, (size_t)(tok::textLines >> kFxBits)}, sys_block_);
+        sys_block_s_.assign(line.data(), line.size());
+        sys_block_ready_ = ready;
+        sys_block_px_ = ls.px;
+    }
+    return sys_block_;
+}
+
+fx App::sys_top() const
+{
+    TextStyle ls = role::listCount.style();
+    int n = (int)sys_block_.lines.size(), box = fonts_.ascent(ls.px) + fonts_.descent(ls.px);
+    return tok::contentTop + (n > 2 ? fx_div(fx_int((n - 2) * box), ppu()) : 0);
+}
+
 Rect App::sys_line_box() const
 {
     TextStyle ls = role::listCount.style();
-    int base = px(tok::queueCountBaseline);
-    return {0, base - fonts_.ink_ascent(ls.px) - 1, kPortraitW, base + fonts_.ink_descent(ls.px) + 1};
+    int base = px(tok::queueCountBaseline), n = std::max(1, (int)sys_block_.lines.size());
+    int last = base + (n - 1) * (fonts_.ascent(ls.px) + fonts_.descent(ls.px));
+    return {0, base - fonts_.ink_ascent(ls.px) - 1, kPortraitW, last + fonts_.ink_descent(ls.px) + 1};
 }
 
 void App::render_power(Canvas& c) { render_form(c, sys_header(), sys_line().c_str()); }
@@ -19789,7 +19758,7 @@ void App::render_storage(Canvas& c)
 int App::storage_item_base() const
 {
     TextStyle is = sz().settingsItem.style();
-    int top = px(tok::contentTop), pitch = px(sz().settingsPitch);
+    int top = px(sys_top()), pitch = px(sz().settingsPitch);
     return top + (pitch - fonts_.ascent(is.px) - fonts_.descent(is.px)) / 2 + fonts_.ascent(is.px);
 }
 
@@ -19808,9 +19777,9 @@ bool App::sys_row_on() const
 Rect App::sys_row_box() const
 {
     if (storage_form_ == StoreForm::Mounting)
-        return mount_text_box(tok::contentTop);
+        return mount_text_box(sys_top());
     TextStyle is = sz().settingsItem.style();
-    int top = px(tok::contentTop), pitch = px(sz().settingsPitch), base = storage_item_base();
+    int top = px(sys_top()), pitch = px(sz().settingsPitch), base = storage_item_base();
     return {0, std::min(top, base - fonts_.ink_ascent(is.px) - 1), kPortraitW,
             std::max(top + pitch, base + fonts_.ink_descent(is.px) + 1)};
 }
@@ -19837,7 +19806,7 @@ int App::mount_fill() const
     SdRun r = sys_ ? sys_->card_run_record() : SdRun{};
     if (r.step != RunStep::Repair || !r.known || !r.total)
         return -1;
-    Rect b = mount_bar(tok::contentTop);
+    Rect b = mount_bar(sys_top());
     uint64_t w = (uint64_t)(b.x1 - b.x0);
     return (int)std::min(w * std::min(r.done, r.total) / r.total, w * 99 / 100);
 }
@@ -19975,7 +19944,7 @@ bool App::band_text_due(const BusyBand& b, int64_t now, const BandStep& s)
 
 Rect App::draw_mount_band(Canvas& c, int64_t now, bool whole)
 {
-    return draw_band(mount_band_, c, now, mount_fill(), mount_step(), tok::contentTop, whole);
+    return draw_band(mount_band_, c, now, mount_fill(), mount_step(), sys_top(), whole);
 }
 
 bool App::mount_due(int64_t now, bool pan) const
@@ -20049,7 +20018,7 @@ Painted App::SysSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy,
         done = app->form_line(c, app->sys_line().c_str(), ox, oy, a);
     else if (id == kSysRow && v == app->sys_row_ver_ && app->sys_row_on())
         done = app->storage_form_ == StoreForm::Mounting
-                   ? app->band_text(c, app->mount_band_, tok::contentTop, ox, oy, a)
+                   ? app->band_text(c, app->mount_band_, app->sys_top(), ox, oy, a)
                    : app->storage_item(c, ox, oy, a);
     else
         return Painted::Gone;
@@ -20059,7 +20028,9 @@ Painted App::SysSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy,
 void App::sys_step(int64_t now)
 {
     std::string head = sys_header(), line = sys_line();
-    uint64_t look = stamp_mix({(uint64_t)accent(ui_scheme()), (uint64_t)accent_off(), (uint64_t)scheme_gen()});
+    sys_block(line);
+    uint64_t look = stamp_mix({(uint64_t)accent(ui_scheme()), (uint64_t)accent_off(), (uint64_t)scheme_gen(),
+                               (uint64_t)fonts_.faces_ready()});
     bool fresh = look != sys_look_;
     sys_look_ = look;
     if (fresh || head != sys_head_key_) {
@@ -20129,7 +20100,7 @@ void App::sys_ops(Frame& f, int64_t now)
     if (po_)
         return;
     if (mount_shown() && !storage_settled())
-        band_ops(f, mount_band_, now, mount_fill(), tok::contentTop);
+        band_ops(f, mount_band_, now, mount_fill(), sys_top());
     if (sys_row_on())
         if (Op* o = f.add(OpKind::Quad, kSysOpRow)) {
             o->layer = kSysRow;
@@ -21640,7 +21611,7 @@ void App::card_run_tick()
     sys_->set_card_step(r.id, s);
 }
 
-std::pair<fx, fx> App::storage_row() const { return {tok::contentTop, tok::contentTop + sz().settingsPitch}; }
+std::pair<fx, fx> App::storage_row() const { return {sys_top(), sys_top() + sz().settingsPitch}; }
 
 void App::storage_event(const Event& e, int64_t now)
 {

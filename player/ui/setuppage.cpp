@@ -40,6 +40,7 @@ void SetupPage::choose(std::vector<std::string> values, std::vector<std::string>
     mix_.set(kOne);
     over_ = Over::None;
     dirty_ = page_dirty_ = true;
+    lay();
 }
 
 void SetupPage::working(const std::string& line)
@@ -49,6 +50,7 @@ void SetupPage::working(const std::string& line)
     over_ = next_ = Over::None;
     toast_.hide();
     dirty_ = page_dirty_ = true;
+    lay();
 }
 
 void SetupPage::error(const std::string& why, int64_t now)
@@ -56,6 +58,7 @@ void SetupPage::error(const std::string& why, int64_t now)
     form_ = Form::Blank;
     line_.clear();
     page_dirty_ = true;
+    lay();
     if constexpr (board::kSetupForm == board::SetupForm::Format) {
         why_ = why;
         open(Over::Error, "storage check failed", {why, "format", "power off"}, 1, 1, now);
@@ -69,6 +72,7 @@ void SetupPage::choice(int64_t now)
     form_ = Form::Blank;
     line_.clear();
     page_dirty_ = true;
+    lay();
     open(Over::Choice, "erase fune data?", {"erase and format", "boot android", "reboot to fastboot", "power off"},
          3, 0, now);
 }
@@ -161,6 +165,7 @@ SetupPage::Act SetupPage::accept(int item, int64_t now)
         if (item >= 0 && item < (int)values_.size()) {
             pick_ = item;
             page_dirty_ = true;
+            lay();
         }
         close(now);
         return Act::None;
@@ -217,10 +222,37 @@ void SetupPage::move_row(int to, int64_t now)
 
 int SetupPage::row_hit(fx x, fx y) const
 {
-    if (x >= canvas_w() - tok::hubEdge || y < tok::contentTop)
+    fx t = y - tok::contentTop - extra_;
+    if (x >= canvas_w() - tok::hubEdge || t < 0)
         return -1;
-    int r = (int)((y - tok::contentTop) / sz().settingsPitch);
-    return r < kRowCount ? r : -1;
+    for (int i = 0; i < kRowCount && i + 1 < (int)tops_.size(); i++)
+        if (t < tops_[(size_t)i + 1])
+            return i;
+    return -1;
+}
+
+int SetupPage::row_top(int i) const
+{
+    return px(tok::contentTop + extra_ + tops_[(size_t)std::clamp(i, 0, (int)tops_.size() - 1)]);
+}
+
+void SetupPage::lay()
+{
+    laid_ready_ = fonts_.faces_ready();
+    TextStyle ts = role::listCount.style();
+    int room64 = to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge);
+    wrap_block(fonts_, ts, line_, room64, {1, (size_t)(tok::textLines >> kFxBits)}, line_b_);
+    int n = (int)line_b_.lines.size(), box = fonts_.ascent(ts.px) + fonts_.descent(ts.px);
+    extra_ = n > 2 ? fx_div(fx_int((n - 2) * box), ppu()) : 0;
+    heights_.assign(kRowCount, 0);
+    row_lines_.assign(kRowCount, SettingsLines{});
+    for (int i = 0; i < kRowCount; i++) {
+        std::vector<std::string> words = i != 0 ? std::vector<std::string>{} : values_;
+        std::string v = i != 0 ? "" : pick_ < (int)values_.size() ? values_[(size_t)pick_] : "";
+        heights_[(size_t)i] = settings_row_h(fonts_, sz().settingsItem, kRows[i], v, words, false,
+                                             (size_t)(tok::textLines >> kFxBits), &row_lines_[(size_t)i]);
+    }
+    settings_tops(heights_, tops_);
 }
 
 SetupPage::Act SetupPage::event(const Event& e, int64_t now)
@@ -307,18 +339,22 @@ void SetupPage::draw_page(Canvas& c, int64_t now)
     fonts_.draw(c, role::hubHeader.style(), "setup", to64(tok::hubEdge), px(tok::headerXHeightBottom), kWhite,
                 alpha256(role::hubHeader.alpha));
     c.set_clip(kScreen);
-    if (!line_.empty())
-        fonts_.draw(c, role::listCount.style(), line_.c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline), kWhite,
-                    alpha256(role::listCount.alpha));
+    if (!line_.empty()) {
+        TextStyle ts = role::listCount.style();
+        Rect clip{0, 0, px(canvas_w() - tok::hubEdge), kPortraitH};
+        draw_block(c, fonts_, ts, line_, line_b_, to64(tok::hubEdge), px(tok::queueCountBaseline),
+                   fonts_.ascent(ts.px) + fonts_.descent(ts.px), clip, false, kWhite,
+                   alpha256(role::listCount.alpha));
+    }
     if (!rows())
         return;
     fx m = mix_.at(now);
-    for (int i = 0; i < kRowCount; i++) {
+    for (int i = 0; i < kRowCount && i < (int)heights_.size(); i++) {
         fx f = i == focus_ ? m : i == prev_focus_ ? kOne - m : 0;
-        int top = px(tok::contentTop + fx_mul(sz().settingsPitch, fx_int(i)));
         std::string v = i != 0 ? "" : pick_ < (int)values_.size() ? values_[(size_t)pick_] : "";
         std::vector<std::string> words = i != 0 ? std::vector<std::string>{} : values_;
-        draw_settings_row(c, fonts_, sz().settingsItem, kRows[i], v, top, f, words);
+        draw_settings_row(c, fonts_, sz().settingsItem, kRows[i], v, row_top(i), f, words, false, nullptr, 0, false,
+                          false, heights_[(size_t)i], (size_t)(tok::textLines >> kFxBits), &row_lines_[(size_t)i]);
     }
 }
 
@@ -360,6 +396,10 @@ void SetupPage::ops(int64_t now, Frame& f)
 Shown SetupPage::frame(int64_t now, Frame& f, Backend& b, Presenter& p, FrameHooks& h, uint64_t seq)
 {
     fonts_.begin_frame(-1);
+    if (fonts_.faces_ready() != laid_ready_) {
+        lay();
+        dirty_ = page_dirty_ = true;
+    }
     if (over_ != Over::None && closing_ && !moving(now))
         over_ = Over::None;
     if (over_ == Over::None && next_ != Over::None)

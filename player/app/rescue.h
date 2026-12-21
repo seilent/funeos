@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <sys/types.h>
 #include <vector>
@@ -143,7 +144,8 @@ private:
     void done_verb(const VerbDone& d, int64_t now);
     void firmware(int64_t now);
     void power_hold(int64_t now);
-    int row_index(RescuePage p, const std::string& id) const;
+    void show_row(RescuePage p, const std::function<bool(const RecoveryPage::Row&)>& want);
+    void show_row(RescuePage p, const std::string& id);
     void firmware_shown(int64_t now);
     void list_start(int64_t now);
     void list_read(const VerbDone& d);
@@ -184,7 +186,7 @@ private:
     std::vector<std::string> backups_, paths_;
     bool dark_ = false, card_was_ = false, card_new_ = false, k_bad_ = false, upt_bad_ = false, hand_ = false,
          asking_ = false;
-    int exit_ = -1, list_at_ = 0, verb_focus_ = 0;
+    int exit_ = -1, list_at_ = 0, verb_focus_ = 0, pages_ = 1;
     int64_t beat_at_ = -1, input_at_ = 0, poll_at_ = 0, shown_at_ = -1, toast_at_ = -1, list_t0_ = 0;
 };
 

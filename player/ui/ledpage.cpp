@@ -118,7 +118,7 @@ bool LedPage::draw_content(Canvas& c, int64_t now)
             back_glow_.clear();
         PressGlow* g = bare ? nullptr : glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr;
         ok = draw_settings_row(c, fonts_, role::pageRowTitle, r.title, r.value, top, list_.row_alpha(i, now, kOne, 0),
-                               r.words, lit, g, now, r.key == edit_, r.mixed) &&
+                               r.words, lit, g, now, r.key == edit_, r.mixed, -1, 2) &&
              ok;
     }
     return ok;
@@ -206,7 +206,7 @@ void LedPage::row_parts(int i, int top, SettingsParts& p, const LineBox& box) co
 {
     const LRow& r = rows_.v[(size_t)i];
     p = settings_row_parts(fonts_, role::pageRowTitle, r.title, r.value, top, list_.row_px(i + 1), r.words, false,
-                           r.mixed, box);
+                           r.mixed, box, -1, 2);
 }
 
 void LedPage::touch_rows(HeldRows& out, int64_t now) const

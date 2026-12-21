@@ -96,6 +96,7 @@ void RecoveryPage::menu(const std::string& line, const std::vector<Row>& rows, i
     over_ = false;
     ask_next_ = list_next_ = false;
     dirty_ = true;
+    lay();
 }
 
 void RecoveryPage::set_row(int row, const std::string& value, std::vector<std::string> asks)
@@ -105,6 +106,7 @@ void RecoveryPage::set_row(int row, const std::string& value, std::vector<std::s
     rows_[(size_t)row].value = value;
     rows_[(size_t)row].asks = std::move(asks);
     dirty_ = true;
+    lay();
 }
 
 void RecoveryPage::working(const std::string& line)
@@ -117,6 +119,7 @@ void RecoveryPage::working(const std::string& line)
     over_ = list_next_ = false;
     toast_.hide();
     dirty_ = true;
+    lay();
 }
 
 void RecoveryPage::status_page(const std::string& title, const std::string& line,
@@ -125,6 +128,79 @@ void RecoveryPage::status_page(const std::string& title, const std::string& line
     working(line);
     title_ = title;
     info_ = rows;
+    lay();
+}
+
+void RecoveryPage::split_line(bool on)
+{
+    if (on == split_)
+        return;
+    split_ = on;
+    dirty_ = true;
+    lay();
+}
+
+int RecoveryPage::row_h(const Row& r) const
+{
+    return settings_row_h(fonts_, sz().settingsItem, r.title, r.value, r.words);
+}
+
+int RecoveryPage::lay_line(const std::string& line, bool split, TextBlock* b) const
+{
+    TextStyle ts = role::listCount.style();
+    int room64 = to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge), n = 0;
+    size_t most = (size_t)(tok::textLines >> kFxBits), nl = line.find_first_of("\n\v");
+    bool hint = nl != std::string::npos && line[nl] == '\v';
+    std::string_view s = line;
+    for (int k = 0; k < 2; k++) {
+        b[k].lines.clear();
+        b[k].width64.clear();
+        b[k].runs.clear();
+        b[k].complete = true;
+        if (line.empty() || (k && nl == std::string::npos) || (k && hint && b[0].lines.size() > 1))
+            continue;
+        std::string_view part = nl == std::string::npos ? s : k ? s.substr(nl + 1) : s.substr(0, nl);
+        WrapSpec w{1, hint ? (k ? (size_t)1 : (size_t)2) : most};
+        if (split && nl == std::string::npos)
+            w = WrapSpec{1, most, Break::Even, room64, false, true, false, true, false};
+        wrap_block(fonts_, ts, part, room64, w, b[k]);
+        n += (int)b[k].lines.size();
+    }
+    return n;
+}
+
+int RecoveryPage::line_room(const std::string& line, bool split) const
+{
+    TextBlock b[2];
+    int n = lay_line(line, split, b);
+    TextStyle ts = role::listCount.style();
+    int box = fonts_.ascent(ts.px) + fonts_.descent(ts.px);
+    return px(canvas_h() - tok::contentTop) - std::max(0, n - 2) * box;
+}
+
+void RecoveryPage::lay()
+{
+    laid_ready_ = fonts_.faces_ready();
+    int n = lay_line(line_, split_, line_b_);
+    TextStyle ts = role::listCount.style();
+    int box = fonts_.ascent(ts.px) + fonts_.descent(ts.px);
+    extra_ = n > 2 ? fx_div(fx_int((n - 2) * box), ppu()) : 0;
+    bool menu = form_ == Form::Menu;
+    size_t count = menu ? rows_.size() : info_.size();
+    heights_.assign(count, 0);
+    row_lines_.assign(count, SettingsLines{});
+    size_t most = (size_t)(tok::textLines >> kFxBits);
+    for (size_t i = 0; i < count; i++)
+        heights_[i] = menu ? settings_row_h(fonts_, sz().settingsItem, rows_[i].title, rows_[i].value, rows_[i].words,
+                                            false, most, &row_lines_[i])
+                           : settings_row_h(fonts_, sz().settingsItem, info_[i].first, info_[i].second, {}, false,
+                                            most, &row_lines_[i]);
+    settings_tops(heights_, tops_);
+}
+
+int RecoveryPage::row_top(size_t i) const
+{
+    return px(tok::contentTop + extra_ + tops_[std::min(i, tops_.size() - 1)]);
 }
 
 void RecoveryPage::open_confirm(int64_t now)
@@ -229,10 +305,13 @@ void RecoveryPage::move_row(int to, int64_t now)
 
 int RecoveryPage::row_hit(fx x, fx y) const
 {
-    if (x >= canvas_w() - tok::hubEdge || y < tok::contentTop)
+    fx t = y - tok::contentTop - extra_;
+    if (x >= canvas_w() - tok::hubEdge || t < 0)
         return -1;
-    int r = (int)((y - tok::contentTop) / sz().settingsPitch);
-    return r < (int)rows_.size() ? r : -1;
+    for (size_t i = 0; i < rows_.size() && i + 1 < tops_.size(); i++)
+        if (t < tops_[i + 1])
+            return (int)i;
+    return -1;
 }
 
 RecoveryPage::Act RecoveryPage::event(const Event& e, int64_t now)
@@ -335,7 +414,10 @@ bool RecoveryPage::hits(fx x, fx y) const
 
 RecoveryPage::Act RecoveryPage::tap_row(int row, int64_t now)
 {
-    fx x = canvas_w() / 2, y = tok::contentTop + fx_mul(sz().settingsPitch, fx_int(row)) + sz().settingsPitch / 2;
+    fx mid = row >= 0 && row + 1 < (int)tops_.size()
+                 ? (tops_[(size_t)row] + tops_[(size_t)row + 1]) / 2
+                 : fx_mul(sz().settingsPitch, fx_int(row)) + sz().settingsPitch / 2;
+    fx x = canvas_w() / 2, y = tok::contentTop + extra_ + mid;
     event({Ev::TouchDown, now, x, y}, now);
     return event({Ev::TouchUp, now, x, y}, now);
 }
@@ -361,48 +443,30 @@ void RecoveryPage::draw_page(Canvas& c, int64_t now, bool hide_focus)
     c.set_clip(kScreen);
     if (!line_.empty()) {
         TextStyle ts = role::listCount.style();
-        fx right = canvas_w() - tok::hubEdge;
         size_t nl = line_.find_first_of("\n\v");
-        int room64 = to64(right) - to64(tok::hubEdge);
-        std::vector<std::string> ls;
-        if (nl == std::string::npos) {
-            ls = wrap_lines(fonts_, ts, line_, room64, 2);
-            if (split_ && ls.size() > 1) {
-                std::vector<std::string> two = settings_title_split(fonts_, role::listCount, line_, room64);
-                const std::string& wide = settings_wide_line(fonts_, role::listCount, two);
-                if (two.size() > 1 && fonts_.width64(ts, wide.c_str()) <= room64)
-                    ls = two;
-            }
-        } else if (line_[nl] == '\v') {
-            ls = wrap_lines(fonts_, ts, line_.substr(0, nl), room64, 2);
-            std::vector<std::string> one = wrap_lines(fonts_, ts, line_.substr(nl + 1), room64, 1);
-            if (ls.size() < 2 && !one.empty())
-                ls.push_back(one[0]);
-        } else {
-            for (const std::string& part : {line_.substr(0, nl), line_.substr(nl + 1)}) {
-                std::vector<std::string> one = wrap_lines(fonts_, ts, part, room64, 1);
-                if (!one.empty())
-                    ls.push_back(one[0]);
-            }
+        int pitch = fonts_.ascent(ts.px) + fonts_.descent(ts.px), base = px(tok::queueCountBaseline), at = 0;
+        std::string_view s = line_;
+        Rect clip{0, 0, px(canvas_w() - tok::hubEdge), kPortraitH};
+        for (int k = 0; k < 2; k++) {
+            std::string_view part = nl == std::string::npos ? s : k ? s.substr(nl + 1) : s.substr(0, nl);
+            draw_block(c, fonts_, ts, part, line_b_[k], to64(tok::hubEdge), base + at * pitch, pitch, clip, false,
+                       kWhite, alpha256(role::listCount.alpha));
+            at += (int)line_b_[k].lines.size();
         }
-        int pitch = fonts_.ascent(ts.px) + fonts_.descent(ts.px);
-        c.set_clip({0, 0, px(right), kPortraitH});
-        for (size_t i = 0; i < ls.size(); i++)
-            fonts_.draw(c, ts, ls[i].c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline) + (int)i * pitch, kWhite,
-                        alpha256(role::listCount.alpha));
-        c.set_clip(kScreen);
     }
     if (form_ != Form::Menu) {
-        for (size_t i = 0; i < info_.size(); i++)
-            draw_settings_row(c, fonts_, sz().settingsItem, info_[i].first, info_[i].second,
-                              px(tok::contentTop + fx_mul(sz().settingsPitch, fx_int((int)i))), 0, {});
+        for (size_t i = 0; i < info_.size() && i < heights_.size(); i++)
+            draw_settings_row(c, fonts_, sz().settingsItem, info_[i].first, info_[i].second, row_top(i), 0, {}, false,
+                              nullptr, 0, false, false, heights_[i], (size_t)(tok::textLines >> kFxBits),
+                              &row_lines_[i]);
         return;
     }
     fx m = mix_.at(now);
-    for (int i = 0; i < (int)rows_.size(); i++) {
+    for (int i = 0; i < (int)rows_.size() && i < (int)heights_.size(); i++) {
         fx f = hide_focus ? kOne : i == focus_ ? m : i == prev_focus_ ? kOne - m : 0;
-        int top = px(tok::contentTop + fx_mul(sz().settingsPitch, fx_int(i)));
-        draw_settings_row(c, fonts_, sz().settingsItem, rows_[i].title, rows_[i].value, top, f, rows_[i].words);
+        draw_settings_row(c, fonts_, sz().settingsItem, rows_[i].title, rows_[i].value, row_top((size_t)i), f,
+                          rows_[i].words, false, nullptr, 0, false, false, heights_[(size_t)i],
+                          (size_t)(tok::textLines >> kFxBits), &row_lines_[(size_t)i]);
     }
 }
 
@@ -445,6 +509,10 @@ void RecoveryPage::ops(int64_t now, Frame& f)
 void RecoveryPage::frame(int64_t now, Presenter& p)
 {
     fonts_.begin_frame(-1);
+    if (fonts_.faces_ready() != laid_ready_) {
+        lay();
+        dirty_ = true;
+    }
     settle(now);
     bool fade = !mix_.done(now);
     if (dirty_ || fade || faded_ || over_ != hidden_) {

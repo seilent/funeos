@@ -311,53 +311,161 @@ std::vector<std::string> rescue_argv(const RescueRow& r, const std::vector<std::
     return av;
 }
 
-int rescue_fit() { return (int)((canvas_h() - tok::contentTop) / sz().settingsPitch); }
+namespace {
 
-int rescue_per_list() { return std::max(1, rescue_fit() - 2); }
-
-int rescue_list_pages(int items)
+std::vector<int> rows_hs(const RecoveryPage& page, const std::vector<RecoveryPage::Row>& rows)
 {
-    int per = rescue_per_list();
-    return items <= per + 1 ? 1 : (items + per - 1) / per;
+    std::vector<int> h(rows.size());
+    for (size_t i = 0; i < rows.size(); i++)
+        h[i] = page.row_h(rows[i]);
+    return h;
 }
 
-std::string rescue_list_line(int items, int at)
+int sum_h(const std::vector<int>& h, size_t from, size_t to)
 {
-    int pages = rescue_list_pages(items), per = rescue_per_list();
-    if (pages == 1)
-        return "";
-    int from = (at % pages) * per;
-    return std::to_string(from + 1) + " to " + std::to_string(std::min(items, from + per)) + " of " +
-           std::to_string(items);
+    int s = 0;
+    for (size_t i = from; i < to && i < h.size(); i++)
+        s += h[i];
+    return s;
 }
 
-std::vector<RecoveryPage::Row> rescue_list(const std::vector<RecoveryPage::Row>& items, int at)
+int page_row_h(const RecoveryPage& page, const char* id)
 {
-    int per = rescue_per_list(), pages = rescue_list_pages((int)items.size());
-    std::vector<RecoveryPage::Row> out;
-    if (pages == 1) {
-        out = items;
-    } else {
-        int from = (at % pages) * per;
-        for (int i = from; i < from + per && i < (int)items.size(); i++)
-            out.push_back(items[(size_t)i]);
-        if (const RescueRow* m = rescue_row("more"))
-            out.push_back(rescue_page_row(*m));
+    const RescueRow* m = rescue_row(id);
+    return m ? page.row_h(rescue_page_row(*m)) : 0;
+}
+
+std::vector<int> list_starts(const std::vector<int>& h, int tail, int more, int room)
+{
+    if (h.empty() || sum_h(h, 0, h.size()) + tail <= room)
+        return {0};
+    std::vector<int> from;
+    for (size_t i = 0; i < h.size();) {
+        from.push_back((int)i);
+        int used = more + tail;
+        size_t k = i;
+        while (k < h.size() && used + h[k] <= room)
+            used += h[k++];
+        i = std::max(k, i + 1);
     }
+    return from;
+}
+
+std::string list_line(const RescueList& l, size_t items)
+{
+    if (l.pages == 1)
+        return "";
+    return std::to_string(l.from + 1) + " to " + std::to_string(l.to) + " of " + std::to_string(items);
+}
+
+}
+
+RescueList rescue_list(const RecoveryPage& page, const std::vector<RecoveryPage::Row>& items,
+                       const std::vector<RecoveryPage::Row>& back, int at, bool split,
+                       const std::function<std::string(const std::string&)>& line_of)
+{
+    std::vector<int> h = rows_hs(page, items), bh = rows_hs(page, back);
+    int tail = sum_h(bh, 0, bh.size()), more = page_row_h(page, "more");
+    auto range = [&](const std::string& line) {
+        RescueList l;
+        l.line = line;
+        std::vector<int> from = list_starts(h, tail, more, page.line_room(line, split));
+        l.pages = (int)from.size();
+        int p = std::max(0, at) % l.pages;
+        l.from = from[(size_t)p];
+        l.to = p + 1 < l.pages ? from[(size_t)p + 1] : (int)items.size();
+        return l;
+    };
+    auto fits = [&](const RescueList& l) {
+        return sum_h(h, (size_t)l.from, (size_t)l.to) + (l.pages > 1 ? more : 0) + tail <=
+               page.line_room(line_of(list_line(l, items.size())), split);
+    };
+    std::vector<RescueList> tried;
+    std::string paged;
+    bool settled = false;
+    for (int pass = 0; pass < 3 && !settled; pass++) {
+        RescueList l = range(line_of(paged));
+        bool seen = false;
+        for (const RescueList& t : tried)
+            seen = seen || (t.from == l.from && t.to == l.to && t.pages == l.pages);
+        tried.push_back(l);
+        paged = list_line(l, items.size());
+        settled = line_of(paged) == l.line;
+        if (seen)
+            break;
+    }
+    RescueList out = tried.back();
+    if (!settled) {
+        int best = -1;
+        for (const RescueList& t : tried)
+            if (t.to - t.from > best && fits(t)) {
+                out = t;
+                best = t.to - t.from;
+            }
+        for (const RescueList& t : tried)
+            if (best < 0 && t.to - t.from < out.to - out.from)
+                out = t;
+    }
+    out.line = line_of(list_line(out, items.size()));
+    out.rows.assign(items.begin() + out.from, items.begin() + out.to);
+    if (out.pages > 1)
+        if (const RescueRow* m = rescue_row("more"))
+            out.rows.push_back(rescue_page_row(*m));
     return out;
 }
 
-std::vector<RecoveryPage::Row> rescue_top(const std::vector<RecoveryPage::Row>& rows, int at)
+#ifndef FD_ALSA
+int rescue_list_at(const RecoveryPage& page, const std::vector<RecoveryPage::Row>& items,
+                   const std::vector<RecoveryPage::Row>& back, int item, bool split,
+                   const std::function<std::string(const std::string&)>& line_of)
 {
-    size_t per = (size_t)std::max(1, rescue_fit() - 1);
-    if (rows.size() <= per + 1)
-        return rows;
-    bool first = at % 2 == 0;
-    auto cut = rows.begin() + (std::ptrdiff_t)per;
-    std::vector<RecoveryPage::Row> out(first ? rows.begin() : cut, first ? cut : rows.end());
-    if (const RescueRow* m = rescue_row(first ? "more" : "topback"))
-        out.push_back(rescue_page_row(*m));
+    for (int at = 0; at < (int)items.size(); at++) {
+        RescueList l = rescue_list(page, items, back, at, split, line_of);
+        if (item >= l.from && item < l.to)
+            return at;
+        if (l.pages == 1)
+            break;
+    }
+    return 0;
+}
+#endif
+
+RescueList rescue_top(const RecoveryPage& page, const std::vector<RecoveryPage::Row>& rows, int at,
+                      const std::string& line)
+{
+    RescueList out;
+    out.line = line;
+    std::vector<int> from = list_starts(rows_hs(page, rows), 0, page_row_h(page, "more"), page.line_room(line, false));
+    out.pages = (int)from.size();
+    int p = std::max(0, at) % out.pages;
+    out.from = from[(size_t)p];
+    out.to = p + 1 < out.pages ? from[(size_t)p + 1] : (int)rows.size();
+    out.rows.assign(rows.begin() + out.from, rows.begin() + out.to);
+    if (out.pages > 1)
+        if (const RescueRow* m = rescue_row(p + 1 < out.pages ? "more" : "topback"))
+            out.rows.push_back(rescue_page_row(*m));
     return out;
+}
+
+RescueList rescue_fit_rows(const RecoveryPage& page, const std::vector<RecoveryPage::Row>& rows, int at,
+                           const std::string& line)
+{
+    std::vector<int> h = rows_hs(page, rows);
+    if (sum_h(h, 0, h.size()) <= page.line_room(line, false)) {
+        RescueList out;
+        out.rows = rows;
+        out.line = line;
+        out.to = (int)rows.size();
+        return out;
+    }
+    std::vector<RecoveryPage::Row> items, back;
+    for (const RecoveryPage::Row& r : rows) {
+        const RescueRow* t = rescue_row(r.id);
+        (t && t->kind == K::Back ? back : items).push_back(r);
+    }
+    RescueList l = rescue_list(page, items, back, at, false, [&line](const std::string&) { return line; });
+    l.rows.insert(l.rows.end(), back.begin(), back.end());
+    return l;
 }
 
 std::vector<RecoveryPage::Row> recovery_rows(const std::string& confirm, bool player)

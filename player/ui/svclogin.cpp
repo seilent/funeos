@@ -218,27 +218,7 @@ Rect SvcLoginPage::content_rect() const { return {0, px(tok::page_contentTop), k
 
 std::vector<std::string> SvcLoginPage::hint_lines(const std::string& h) const
 {
-    TextStyle st = role::listCount.style();
-    int limit = to64(canvas_w() - 2 * tok::hubEdge);
-    std::vector<std::string> out;
-    std::string line, word;
-    for (size_t i = 0; i <= h.size(); i++) {
-        if (i < h.size() && h[i] != ' ') {
-            word += h[i];
-            continue;
-        }
-        std::string next = line.empty() ? word : line + " " + word;
-        if (!line.empty() && fonts_.width64(st, next.c_str()) > limit) {
-            out.push_back(line);
-            line = word;
-        } else {
-            line = next;
-        }
-        word.clear();
-    }
-    if (!line.empty())
-        out.push_back(line);
-    return out;
+    return pair_hint_lines(fonts_, role::listCount.style(), h);
 }
 
 fx SvcLoginPage::url_base(size_t hints) const
@@ -276,7 +256,8 @@ void SvcLoginPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
     fx first = url_base(hints.size()) + tok::qpHintPitch;
     for (size_t i = 0; i < hints.size(); i++) {
         int w = fonts_.width64(hs, hints[i].c_str());
-        text(hs, hints[i], center64 - w / 2, px(first + (fx)i * tok::qpHintPitch), alpha256(role::listCount.alpha));
+        text(hs, hints[i], std::max(to64(tok::hubEdge), center64 - w / 2), px(first + (fx)i * tok::qpHintPitch),
+             alpha256(role::listCount.alpha));
     }
     if (shown(now) != SvcLoginShown::Pending || phone_)
         return;

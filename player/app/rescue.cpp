@@ -764,8 +764,10 @@ void Rescue::open(int64_t now)
         show(RescuePage::Storage);
     else if (hand_ || !pend_line_.empty())
         firmware(now);
+    else if (const char* f = rescue_focus(args_, view_.start, data_.held); *f)
+        show_row(RescuePage::Top, f);
     else
-        show(RescuePage::Top, row_index(RescuePage::Top, rescue_focus(args_, view_.start, data_.held)));
+        show(RescuePage::Top);
 }
 
 void Rescue::refresh()
@@ -824,8 +826,6 @@ std::string Rescue::line_for(RescuePage p) const
         return view_.data ? card_line(card_) : data_.why;
     case RescuePage::Storage:
         return "usb storage on. eject the card on the computer, then stop usb storage";
-    case RescuePage::Backups:
-        return rescue_list_line(view_.backups, list_at_);
     default:
         return "";
     }
@@ -838,8 +838,18 @@ void Rescue::show(RescuePage p, int focus)
     std::vector<std::string> paths, all;
     std::string line;
     if (p == RescuePage::Firmware || p == RescuePage::Backups) {
+        std::function<std::string(const std::string&)> line_of = [](const std::string& paged) { return paged; };
         if (p == RescuePage::Firmware) {
             items = image_rows(fw_, view_, asking_ ? &pick_ : nullptr, k_bad_, all);
+            line_of = [this](const std::string& paged) {
+                FwLineCtx c;
+                c.card = !view_.card_rw ? card_line(card_) : k_why_;
+                c.image = image_why_;
+                c.k_damaged = k_bad_;
+                c.running = version_;
+                c.paged = paged;
+                return fw_line(fw_, c);
+            };
         } else {
             const RescueRow* t = rescue_row("restoretar");
             for (const std::string& b : backups_) {
@@ -855,35 +865,28 @@ void Rescue::show(RescuePage p, int focus)
             }
             all = backups_;
         }
-        int pages = rescue_list_pages((int)items.size()), per = rescue_per_list();
-        int from = pages == 1 ? 0 : (list_at_ % pages) * per;
-        rows = rescue_list(items, list_at_);
-        for (size_t i = 0; i < rows.size(); i++)
-            paths.push_back(strcmp(rows[i].id, "more") == 0 ? "" : all[(size_t)from + i]);
+        std::vector<RecoveryPage::Row> back;
         for (const RecoveryPage::Row& r : rescue_rows(p, view_)) {
             const RescueRow* t = rescue_row(r.id);
-            if (t && t->kind == RescueKind::Back) {
-                rows.push_back(r);
-                paths.push_back("");
-            }
+            if (t && t->kind == RescueKind::Back)
+                back.push_back(r);
         }
-        if (p == RescuePage::Firmware) {
-            FwLineCtx c;
-            c.card = !view_.card_rw ? card_line(card_) : k_why_;
-            c.image = image_why_;
-            c.k_damaged = k_bad_;
-            c.running = version_;
-            c.paged = rescue_list_line((int)items.size(), list_at_);
-            line = fw_line(fw_, c);
-        } else {
-            line = line_for(p);
-        }
+        RescueList l = rescue_list(page_, items, back, list_at_, p == RescuePage::Firmware, line_of);
+        rows = l.rows;
+        for (size_t i = 0; i < rows.size(); i++)
+            paths.push_back(strcmp(rows[i].id, "more") == 0 ? "" : all[(size_t)l.from + i]);
+        rows.insert(rows.end(), back.begin(), back.end());
+        paths.resize(rows.size(), "");
+        line = l.line;
+        pages_ = l.pages;
     } else {
         rows = rescue_rows(p, view_);
-        if (p == RescuePage::Top)
-            rows = rescue_top(rows, list_at_);
-        paths.assign(rows.size(), "");
         line = line_for(p);
+        RescueList l = p == RescuePage::Top ? rescue_top(page_, rows, list_at_, line)
+                                            : rescue_fit_rows(page_, rows, list_at_, line);
+        rows = l.rows;
+        pages_ = l.pages;
+        paths.assign(rows.size(), "");
     }
     paths_ = paths;
     page_.menu(rescue_page_header(p), line, rows, focus);
@@ -1423,7 +1426,7 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
             }
             const SetSpec* sp = rescueset_spec(key);
             title = sp ? sp->title : "settings";
-            show(RescuePage::Settings, row_index(RescuePage::Settings, key));
+            show_row(RescuePage::Settings, key);
             rescue_toast("set", title, d, line, sub);
             if ((d.known ? d.rc == 0 : set) && sp) {
                 line = title + " " + rescueset_word(*sp, atoi(value.c_str()));
@@ -1433,9 +1436,11 @@ void Rescue::done_verb(const VerbDone& d, int64_t now)
             RescuePage at = at_ == RescuePage::Backups && view_.backups == 0 ? RescuePage::Data : at_;
             if (home) {
                 list_at_ = 0;
-                show(RescuePage::Top, row_index(RescuePage::Top, "start"));
+                show_row(RescuePage::Top, "start");
+            } else if (at == RescuePage::Backups) {
+                show(at, verb_focus_);
             } else {
-                show(at, at == RescuePage::Backups ? verb_focus_ : row_index(at, id));
+                show_row(at, id);
             }
             if (!rescue_toast(id, title, d, line, sub)) {
                 line = title + (d.rc == 0 && d.known ? " done" : d.known ? " not done" : " ended");
@@ -1528,19 +1533,11 @@ void Rescue::pick(const std::string& id, int64_t now)
         RescuePage from = at_;
         bool more = from == r->to;
         refresh();
-        for (list_at_ = 0; list_at_ < 2; list_at_++) {
-            show(r->to);
-            const std::vector<RecoveryPage::Row>& rows = page_.rows();
-            for (size_t i = 0; i < rows.size(); i++) {
-                const RescueRow* t = rescue_row(rows[i].id);
-                if (t && (more ? t->kind == RescueKind::More : t->kind == RescueKind::Page && t->to == from)) {
-                    show(r->to, (int)i);
-                    return;
-                }
-            }
-        }
         list_at_ = 0;
-        show(r->to);
+        show_row(r->to, [more, from](const RecoveryPage::Row& row) {
+            const RescueRow* t = rescue_row(row.id);
+            return t && (more ? t->kind == RescueKind::More : t->kind == RescueKind::Page && t->to == from);
+        });
         return;
     }
     case RescueKind::More:
@@ -1656,15 +1653,28 @@ void Rescue::power_hold(int64_t now)
     page_.open_list("power", {"screen off", "power off", "reboot"}, 0, now);
 }
 
-int Rescue::row_index(RescuePage p, const std::string& id) const
+void Rescue::show_row(RescuePage p, const std::function<bool(const RecoveryPage::Row&)>& want)
 {
-    std::vector<RecoveryPage::Row> rows = rescue_rows(p, view_);
-    if (p == RescuePage::Backups)
-        return 0;
-    for (size_t i = 0; i < rows.size(); i++)
-        if (id == rows[i].id)
-            return (int)i;
-    return 0;
+    show(p);
+    int pages = std::max(1, pages_), start = std::max(0, list_at_) % pages;
+    for (int k = 0; k < pages; k++) {
+        list_at_ = (start + k) % pages;
+        if (k)
+            show(p);
+        const std::vector<RecoveryPage::Row>& rows = page_.rows();
+        for (size_t i = 0; i < rows.size(); i++)
+            if (want(rows[i])) {
+                show(p, (int)i);
+                return;
+            }
+    }
+    list_at_ = start;
+    show(p);
+}
+
+void Rescue::show_row(RescuePage p, const std::string& id)
+{
+    show_row(p, [&id](const RecoveryPage::Row& r) { return id == r.id; });
 }
 
 bool Rescue::charger() const
@@ -1702,7 +1712,7 @@ void Rescue::tick(int64_t now)
                 const auto& rows = page_.rows();
                 std::string id = page_.focus() < (int)rows.size() ? rows[(size_t)page_.focus()].id : "start";
                 refresh();
-                show(at_, row_index(at_, id));
+                show_row(at_, id);
             }
         }
     }

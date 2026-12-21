@@ -42,6 +42,7 @@ shot_list=(home home:full home:full:off home:full:wrapbt home:full:wrapbtpast qp
     settings:500:playthrough:nocard
     settings:500:playthrough:row settings:500:playthrough:rowlib settings:500:editkey:maxvolume settings:500:editkey:poweron:1
     settings:500:editkey:balance settings:500:editkey:balance:7 settings:500:editkey:balance:20
+    settings:500:editkey:balance:wrap
     settings:500:editkey:filter:1 settings:500:editkey:filter:2 settings:500:editkey:filter:3
     settings:500:editkey:filter:4 settings:500:editkey:filter:5 settings:500:editkey:filter:6
     settings:500:editkey:filter:7 settings:500:editkey:replaygain settings:500:editkey:replaygain:1
@@ -329,7 +330,7 @@ sub_list=(settings:500:focus:priority settings:500:focus:gain settings:500:focus
     settings:500:focus:quickplay settings:500:focus:artistphoto settings:500:focus:npwhenidle settings:500:focus:kanakeys settings:500:focus:samplerate:nooutput
     settings:500:focus:lockknob settings:500:focus:offkeys settings:500:focus:usbmode settings:500:focus:phoneapp
     settings:500:focus:scrobble settings:500:focus:format settings:500:focus:eareq:earlong
-    settings:500:focus:eareq:earsplit)
+    settings:500:focus:eareq:earsplit settings:500:focus:eareq:earthree)
 shot_list+=("${sub_list[@]}")
 lock_list=(lock:500 lock:500:drag:120 lock:500:commit:250 lock:500:spring:250 lock:500:wrap lock:500:wrappast)
 shot_list+=("${lock_list[@]}")
@@ -407,7 +408,8 @@ if [[ $board == a105 ]]; then
 fi
 setup_list=(setup:500:offer setup:500:offer:0 setup:500:sheet setup:500:confirm setup:500:battery
     setup:500:writing setup:500:formatting setup:500:restoring setup:1500:flow setup:2500:flow:2 setup:3000:flowturn
-    setup:3000:flowturnend setup:500:restarting setup:500:choice setup:500:android settings:500:restore
+    setup:3000:flowturnend setup:500:restarting setup:500:longline setup:500:choice setup:500:android
+    settings:500:restore
     settings:500:focus:restore
     settings:500:restore:confirm settings:500:restore:cancel settings:1200:pivot:power:sleepflag
     settings:1200:pivot:power:sleeplost settings:1200:pivot:power:sleepflag:sleeplost
@@ -426,7 +428,8 @@ for e in {0..18}; do setup_list+=("setup:500:error:$e"); done
     recovery:500:builtin recovery:500:builtinconfirm recovery:500:builtinwork
     recovery:500:builtindone recovery:500:builtinfail recovery:500:package
     recovery:500:installconfirm recovery:500:logsconfirm recovery:500:installfailed recovery:500:logsdone recovery:500:logsfailed
-    recovery:1500:confirm:select recovery:1500:slotbconfirm:select recovery:1500:builtinconfirm:select)
+    recovery:1500:confirm:select recovery:1500:slotbconfirm:select recovery:1500:builtinconfirm:select
+    recovery:500:longline recovery:500:longrow)
 [[ $board == a105 ]] && for e in {4..17}; do shot_list+=("settings:500:updatefail:$e"); done
 
 rate_list=(settings:500:rate:44100:pcm settings:500:rate:352800:dop settings:500:rate:705600:dop settings:500:rate:384000:pcm

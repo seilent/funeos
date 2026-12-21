@@ -8,6 +8,7 @@
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
 #include "../gfx/shape.h"
+#include "../gfx/wrap.h"
 #include "../lib/folders.h"
 #include "../lib/index.h"
 #include "../lib/playlists.h"
@@ -396,6 +397,7 @@ private:
     const std::string& label_text(const std::string& path);
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip,
                    const Zoom& z, uint32_t color);
+    void draw_hint(Canvas& c, const std::string& s, int base, Rect clip);
 
     Fonts& fonts_;
     TileCache& tiles_;
@@ -458,6 +460,10 @@ private:
     std::vector<int> lift_ys_;
     std::string label_;
     mutable std::string line_;
+    std::string hint_s_;
+    TextBlock hint_b_;
+    int hint_px_ = 0;
+    bool hint_ready_ = false;
 };
 
 }

@@ -319,6 +319,9 @@ bool list_row_word(Fonts& f, ListView& v, int row, std::string& text, TextStyle&
 void warm_list_row(const Row& r, std::vector<WarmText>& out);
 std::vector<std::string> settings_value_lines(Fonts& f, const Role& role, const std::string& title,
                                               const std::string& value, bool editable = true, bool mixed = false);
+std::vector<std::string> settings_value_shown(Fonts& f, const Role& role, const std::string& title,
+                                              const std::string& value, bool editable, bool mixed, size_t most,
+                                              bool split = false);
 std::vector<std::string> settings_title_split(Fonts& f, const Role& role, const std::string& title, int comma64 = 0);
 std::vector<std::string> settings_title_lines(Fonts& f, const Role& role, const std::string& title,
                                               const std::vector<std::string>& values, bool editable = true,
@@ -329,25 +332,40 @@ struct SettingsParts {
     std::vector<GlowText> glow;
 };
 using LineBox = std::function<Rect(const GlowText&)>;
+struct SettingsLines {
+    std::vector<std::string> title, value;
+};
 int settings_value_text(Fonts& f, const Role& role, const std::string& title, const std::string& value, int top,
                         std::vector<GlowText>& t, bool split = true, int h = -1, bool edit = false,
-                        bool editable = true, int title_lines = 1, bool mixed = false);
+                        bool editable = true, int title_lines = 1, bool mixed = false,
+                        size_t most = (size_t)(tok::textLines >> kFxBits),
+                        const std::vector<std::string>* shown = nullptr);
+int settings_rows_h(Fonts& f, size_t lines);
+void settings_tops(const std::vector<int>& heights, std::vector<fx>& tops);
+int settings_row_h(Fonts& f, const Role& role, const std::string& title, const std::string& value,
+                   const std::vector<std::string>& words = {}, bool mixed = false,
+                   size_t most = (size_t)(tok::textLines >> kFxBits), SettingsLines* laid = nullptr);
 Rect settings_title_at(Fonts& f, const Role& role, size_t lines, int top, int clip_x, int h, int& base, int& pitch);
 void settings_glow_text(Fonts& f, const Role& role, const std::vector<std::string>& lines, int top, int clip_x, int h,
                         int x64, std::vector<GlowText>& t, Rect& clip);
 Rect settings_text_box(Fonts& f, const std::vector<GlowText>& t, Rect clip, const LineBox& box = {});
+Rect settings_value_box(Fonts& f, const std::vector<GlowText>& t, Rect band, const LineBox& box = {});
 SettingsParts settings_row_parts(Fonts& f, const Role& role, const std::string& title, const std::string& value,
                                  int top, int bottom,
                                  const std::vector<std::string>& words = {}, bool edit = false, bool mixed = false,
-                                 const LineBox& box = {});
+                                 const LineBox& box = {}, int h = -1, size_t most = (size_t)(tok::textLines >> kFxBits),
+                                 const SettingsLines* laid = nullptr);
 bool draw_settings_value(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value,
                          int top, uint32_t rgb, int a256, int& clip_x, bool split = true, int h = -1,
-                         bool edit = false, bool editable = true, int title_lines = 1, bool mixed = false);
+                         bool edit = false, bool editable = true, int title_lines = 1, bool mixed = false,
+                         size_t most = (size_t)(tok::textLines >> kFxBits),
+                         const std::vector<std::string>* shown = nullptr);
 bool draw_settings_title(Canvas& c, Fonts& f, const Role& role, const std::vector<std::string>& lines, int top, int a256,
                          int clip_x, int h = -1, PressGlow* glow = nullptr, int64_t now = 0);
 bool draw_settings_row(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value, int top,
                        fx focus, const std::vector<std::string>& words = {}, bool lit = false, PressGlow* glow = nullptr,
-                       int64_t now = 0, bool edit = false, bool mixed = false);
+                       int64_t now = 0, bool edit = false, bool mixed = false, int h = -1,
+                       size_t most = (size_t)(tok::textLines >> kFxBits), const SettingsLines* laid = nullptr);
 Zoom tile_zoom(Rect t, fx press);
 void draw_art_tile(Canvas& c, const Image* img, Rect t, int border, const Zoom& z);
 bool draw_art_tile(Canvas& c, Fonts& f, const Image* img, bool box, const std::string& name, Rect t, int border,

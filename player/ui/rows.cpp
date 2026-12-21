@@ -1125,6 +1125,34 @@ std::vector<std::string> settings_value_lines(Fonts& f, const Role& role, const 
     return block_strings(value, b);
 }
 
+std::vector<std::string> settings_value_shown(Fonts& f, const Role& role, const std::string& title,
+                                              const std::string& value, bool editable, bool mixed, size_t most,
+                                              bool split)
+{
+    TextStyle ts = role.style(), vs = sz().settingsValue.style();
+    if (editable)
+        accent_bold(vs);
+    if (mixed)
+        vs.tcase = Case::Mixed;
+    int full64 = to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge) - (px(tok::gutter) << 6);
+    int room64 = full64 - f.width64(ts, title.c_str());
+    thread_local TextBlock b;
+    wrap_block(f, vs, value, room64, {1, most, Break::Even, room64, false, false, true, true}, b);
+    bool one = b.lines.size() == 1 && !b.width64.empty();
+    if (split && one && b.width64[0] > room64 && b.width64[0] <= full64) {
+        thread_local TextBlock in;
+        wrap_block(f, vs, value, room64, {1, most, Break::Even, room64, false, false, false, true}, in);
+        bool fits = !in.lines.empty() && in.lines.size() <= most;
+        for (int w : in.width64)
+            fits = fits && w <= room64;
+        if (fits)
+            return block_strings(value, in);
+    }
+    if (one && b.width64[0] > full64)
+        wrap_block(f, vs, value, full64, {1, most, Break::Even, full64, false, false, false, true}, b);
+    return block_strings(value, b);
+}
+
 std::vector<std::string> settings_title_split(Fonts& f, const Role& role, const std::string& title, int comma64)
 {
     thread_local TextBlock b;
@@ -1146,17 +1174,7 @@ std::vector<std::string> settings_title_lines(Fonts& f, const Role& role, const 
     bool need = false;
     for (const std::string& v : values)
         need = need || (!fits(whole, v) && settings_value_lines(f, role, title, v, editable, mixed).size() < 2);
-    if (!need)
-        return {title};
-    std::vector<std::string> best = settings_title_split(f, role, title);
-    if (best.size() < 2)
-        return best;
-    const std::string& wide = settings_wide_line(f, role, best);
-    int narrow = f.width64(ts, wide.c_str());
-    for (const std::string& v : values)
-        if (!fits(narrow, v) && settings_value_lines(f, role, wide, v, editable, mixed).size() < 2)
-            return {title};
-    return best;
+    return need ? settings_title_split(f, role, title) : std::vector<std::string>{title};
 }
 
 const std::string& settings_wide_line(Fonts& f, const Role& role, const std::vector<std::string>& lines)
@@ -1165,9 +1183,42 @@ const std::string& settings_wide_line(Fonts& f, const Role& role, const std::vec
     return lines.size() > 1 && f.width64(ts, lines[1].c_str()) > f.width64(ts, lines[0].c_str()) ? lines[1] : lines[0];
 }
 
+int settings_row_h(Fonts& f, const Role& role, const std::string& title, const std::string& value,
+                   const std::vector<std::string>& words, bool mixed, size_t most, SettingsLines* laid)
+{
+    std::vector<std::string> lines = settings_row_lines(f, role, title, value, words, mixed);
+    const std::string& wide = settings_wide_line(f, role, lines);
+    bool split = lines.size() > 1;
+    std::vector<std::string> shown = settings_value_shown(f, role, wide, value, true, mixed, most, split);
+    size_t n = shown.size();
+    for (const std::string& w : words)
+        n = std::max(n, settings_value_shown(f, role, wide, w, true, mixed, most, split).size());
+    if (laid) {
+        laid->title = std::move(lines);
+        laid->value = std::move(shown);
+    }
+    return settings_rows_h(f, n);
+}
+
+int settings_rows_h(Fonts& f, size_t lines)
+{
+    int pitch = px(sz().settingsPitch), vpx = sz().settingsValue.style().px;
+    int box = f.ascent(vpx) + f.descent(vpx);
+    return std::max(pitch, (int)lines * box + std::max(0, pitch - 2 * box));
+}
+
+void settings_tops(const std::vector<int>& heights, std::vector<fx>& tops)
+{
+    int pitch = px(sz().settingsPitch);
+    tops.assign(heights.size() + 1, 0);
+    for (size_t i = 0; i < heights.size(); i++)
+        tops[i + 1] = tops[i] + (heights[i] == pitch ? sz().settingsPitch : fx_div(fx_int(heights[i]), ppu()));
+}
+
 template <class L>
 static int settings_value_run(Fonts& f, const Role& role, const std::string& title, const std::string& value, int top,
-                              bool split, int h, bool edit, bool editable, int title_lines, bool mixed, L&& line)
+                              bool split, int h, bool edit, bool editable, int title_lines, bool mixed, size_t most,
+                              const std::vector<std::string>* shown, L&& line)
 {
     if (h < 0)
         h = px(sz().settingsPitch);
@@ -1177,16 +1228,19 @@ static int settings_value_run(Fonts& f, const Role& role, const std::string& tit
     if (mixed)
         vs.tcase = Case::Mixed;
     int right64 = to64(canvas_w() - tok::hubEdge);
-    std::vector<std::string> lines =
-        split ? settings_value_lines(f, role, title, value, editable, mixed) : std::vector<std::string>{value};
+    std::vector<std::string> own;
+    if (!shown)
+        own = split ? settings_value_shown(f, role, title, value, editable, mixed, most, title_lines > 1)
+                    : std::vector<std::string>{value};
+    const std::vector<std::string>& lines = shown ? *shown : own;
     int vasc = f.ascent(vs.px), vdesc = f.descent(vs.px);
-    int pitch = lines.size() < 2 ? 0 : vasc + vdesc;
+    int pitch = lines.size() < 2 ? 0 : vasc + vdesc, span = lines.size() < 2 ? 0 : (int)(lines.size() - 1) * pitch;
     int asc = lines.size() < 2 ? f.ascent(ts.px) : vasc, desc = lines.size() < 2 ? f.descent(ts.px) : vdesc;
     int lead = lines.size() < 2 && title_lines > 1 ? px(sz().settingsTitlePitch) : 0;
-    int base = top + (h - asc - pitch - lead - desc) / 2 + asc;
-    int left64 = right64;
+    int base = top + (h - asc - span - lead - desc) / 2 + asc;
+    int left64 = right64, edge64 = to64(tok::hubEdge);
     for (size_t l = 0; l < lines.size(); l++) {
-        int vx64 = right64 - f.width64(vs, lines[l].c_str());
+        int vx64 = std::max(edge64, right64 - f.width64(vs, lines[l].c_str()));
         left64 = std::min(left64, vx64);
         line(vs, lines[l], vx64, base + (int)l * pitch);
     }
@@ -1195,23 +1249,27 @@ static int settings_value_run(Fonts& f, const Role& role, const std::string& tit
 
 int settings_value_text(Fonts& f, const Role& role, const std::string& title, const std::string& value, int top,
                         std::vector<GlowText>& t, bool split, int h, bool edit, bool editable, int title_lines,
-                        bool mixed)
+                        bool mixed, size_t most, const std::vector<std::string>* shown)
 {
     t.clear();
-    return settings_value_run(f, role, title, value, top, split, h, edit, editable, title_lines, mixed,
-                              [&](const TextStyle& vs, std::string& s, int x64, int base) {
-                                  t.push_back({vs, std::move(s), x64, base});
+    return settings_value_run(f, role, title, value, top, split, h, edit, editable, title_lines, mixed, most, shown,
+                              [&](const TextStyle& vs, const std::string& s, int x64, int base) {
+                                  t.push_back({vs, s, x64, base});
                               });
 }
 
 bool draw_settings_value(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value,
                          int top, uint32_t rgb, int a256, int& clip_x, bool split, int h, bool edit, bool editable,
-                         int title_lines, bool mixed)
+                         int title_lines, bool mixed, size_t most, const std::vector<std::string>* shown)
 {
     bool ok = true;
-    clip_x = settings_value_run(f, role, title, value, top, split, h, edit, editable, title_lines, mixed,
-                                [&](const TextStyle& vs, std::string& s, int x64, int base) {
-                                    ok = f.draw(c, vs, s.c_str(), x64, base, rgb, a256) && ok;
+    int edge64 = to64(tok::hubEdge), right = to64(canvas_w() - tok::hubEdge) >> 6;
+    clip_x = settings_value_run(f, role, title, value, top, split, h, edit, editable, title_lines, mixed, most, shown,
+                                [&](const TextStyle& vs, const std::string& s, int x64, int base) {
+                                    ok = (x64 > edge64 ? f.draw(c, vs, s.c_str(), x64, base, rgb, a256)
+                                                       : draw_clipped(c, f, vs, s, x64, base, a256,
+                                                                      Rect{0, 0, right, kPortraitH}, {}, rgb)) &&
+                                         ok;
                                 });
     return ok;
 }
@@ -1264,34 +1322,49 @@ Rect settings_text_box(Fonts& f, const std::vector<GlowText>& t, Rect clip, cons
     return u.intersect(clip);
 }
 
+Rect settings_value_box(Fonts& f, const std::vector<GlowText>& t, Rect band, const LineBox& box)
+{
+    int edge64 = to64(tok::hubEdge);
+    for (const GlowText& l : t)
+        if (l.x64 <= edge64)
+            band.x1 = std::min(band.x1, to64(canvas_w() - tok::hubEdge) >> 6);
+    return settings_text_box(f, t, band, box);
+}
+
 SettingsParts settings_row_parts(Fonts& f, const Role& role, const std::string& title, const std::string& value,
                                  int top, int bottom, const std::vector<std::string>& words, bool edit, bool mixed,
-                                 const LineBox& box)
+                                 const LineBox& box, int h, size_t most, const SettingsLines* laid)
 {
-    std::vector<std::string> lines = settings_row_lines(f, role, title, value, words, mixed);
+    std::vector<std::string> own;
+    if (!laid)
+        own = settings_row_lines(f, role, title, value, words, mixed);
+    const std::vector<std::string>& lines = laid ? laid->title : own;
     std::vector<GlowText> vt;
     SettingsParts p;
-    int clip_x = settings_value_text(f, role, settings_wide_line(f, role, lines), value, top, vt, true, -1, edit, true,
-                                     (int)lines.size(), mixed);
+    int clip_x = settings_value_text(f, role, settings_wide_line(f, role, lines), value, top, vt, true, h, edit, true,
+                                     (int)lines.size(), mixed, most, laid ? &laid->value : nullptr);
     p.band = Rect{0, top, kPortraitW, bottom};
-    p.value = settings_text_box(f, vt, p.band, box);
-    settings_glow_text(f, role, lines, top, clip_x, -1, to64(tok::hubEdge), p.glow, p.glow_clip);
+    p.value = settings_value_box(f, vt, p.band, box);
+    settings_glow_text(f, role, lines, top, clip_x, h, to64(tok::hubEdge), p.glow, p.glow_clip);
     p.title = settings_text_box(f, p.glow, p.glow_clip, box);
     return p;
 }
 
 bool draw_settings_row(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value, int top,
                        fx focus, const std::vector<std::string>& words, bool lit, PressGlow* glow, int64_t now,
-                       bool edit, bool mixed)
+                       bool edit, bool mixed, int h, size_t most, const SettingsLines* laid)
 {
     fx ta = lit ? tok::alpha_full : fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, focus);
     fx va = fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, focus);
-    std::vector<std::string> lines = settings_row_lines(f, role, title, value, words, mixed);
+    std::vector<std::string> own;
+    if (!laid)
+        own = settings_row_lines(f, role, title, value, words, mixed);
+    const std::vector<std::string>& lines = laid ? laid->title : own;
     int clip_x = 0;
     bool ok = draw_settings_value(c, f, role, settings_wide_line(f, role, lines), value, top,
-                                  edit ? accent(ui_scheme()) : kWhite, alpha256(edit ? kOne : va), clip_x, true, -1, edit,
-                                  true, (int)lines.size(), mixed);
-    return draw_settings_title(c, f, role, lines, top, alpha256(ta), clip_x, -1, glow, now) && ok;
+                                  edit ? accent(ui_scheme()) : kWhite, alpha256(edit ? kOne : va), clip_x, true, h, edit,
+                                  true, (int)lines.size(), mixed, most, laid ? &laid->value : nullptr);
+    return draw_settings_title(c, f, role, lines, top, alpha256(ta), clip_x, h, glow, now) && ok;
 }
 
 Zoom tile_zoom(Rect t, fx press) { return {press, (t.x0 + t.x1) * 32, (t.y0 + t.y1) * 32}; }

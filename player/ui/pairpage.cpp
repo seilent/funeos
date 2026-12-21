@@ -1,6 +1,7 @@
 #include "pairpage.h"
 
 #include "../board/board.h"
+#include "../gfx/wrap.h"
 #include "accent.h"
 #include "btstate.h"
 #include "roles.h"
@@ -137,7 +138,8 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
     int center64 = to64(canvas_w() / 2);
     for (size_t i = 0; i < hint_lines_.size(); i++) {
         int w = fonts.width64(st, hint_lines_[i].c_str());
-        ok = text(st, hint_lines_[i], center64 - w / 2, line_base(i) - lift_, alpha256(role::listCount.alpha)) && ok;
+        int x64 = std::max(to64(tok::hubEdge), center64 - w / 2);
+        ok = text(st, hint_lines_[i], x64, line_base(i) - lift_, alpha256(role::listCount.alpha)) && ok;
     }
     return ok;
 }
@@ -145,24 +147,10 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
 std::vector<std::string> pair_hint_lines(Fonts& fonts, const TextStyle& st, const std::string& h)
 {
     std::vector<std::string> lines;
-    int limit = to64(canvas_w() - 2 * tok::hubEdge);
-    std::string line, word;
-    for (size_t i = 0; i <= h.size(); i++) {
-        if (i < h.size() && h[i] != ' ') {
-            word += h[i];
-            continue;
-        }
-        std::string next = line.empty() ? word : line + " " + word;
-        if (!line.empty() && fonts.width64(st, next.c_str()) > limit) {
-            lines.push_back(line);
-            line = word;
-        } else {
-            line = next;
-        }
-        word.clear();
-    }
-    if (!line.empty())
-        lines.push_back(line);
+    TextBlock b;
+    wrap_block(fonts, st, h, to64(canvas_w() - 2 * tok::hubEdge), {1, (size_t)(tok::textLines >> kFxBits)}, b);
+    for (const std::pair<size_t, size_t>& r : b.lines)
+        lines.push_back(h.substr(r.first, r.second - r.first));
     return lines;
 }
 

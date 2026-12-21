@@ -1213,7 +1213,8 @@ void HubPage::draw_content(Canvas& c, Pivot p, int64_t now, int hide, int only)
         const Item& it = items_[(size_t)i];
         const std::string& title = i == hide ? std::string() : it.title;
         row_draws_++;
-        if (!draw_settings_row(c, fonts_, sz().settingsItem, title, it.value, top, f, {}, g && lit(now), g, now))
+        if (!draw_settings_row(c, fonts_, sz().settingsItem, title, it.value, top, f, {}, g && lit(now), g, now, false,
+                               false, -1, 2))
             dirty_ = true;
     }
     c.set_clip(keep);
@@ -1235,7 +1236,7 @@ void HubPage::draw_sub(Canvas& c, int64_t now, int only)
         const Item& it = sub_.rows[k];
         row_draws_++;
         if (!draw_settings_row(c, fonts_, sz().settingsItem, shown_name(it.title), it.value, top, f, {},
-                               g && lit(now), g, now))
+                               g && lit(now), g, now, false, false, -1, 2))
             dirty_ = true;
     }
     c.set_clip(keep);

@@ -96,12 +96,11 @@ ui/eqpane.cpp|edit ? accent(ui_scheme()) : kWhite, alpha256(a)) &&|1
 ui/fill.h|fonts.draw(c, st, text.c_str(), 0, 200, kWhite, 256);|1
 ui/fill.h|fonts.draw(c, st, text.c_str(), 0, 200, kWhite, 256, z);|1
 ui/glbackend.cpp|mip_build(r.s, nullptr, r.s.rect(), tok::key_layer, m.half);|1
+ui/hub.cpp|if (!draw_block(c, fonts_, st, s, hint_b_, to64(tok::hubEdge), base, px(tok::qpHintPitch), clip, false, kWhite,|1
 ui/hub.cpp|alpha256(letter_role().alpha), t, {}, kWhite);|1
 ui/hub.cpp|draw_text(c, ts, cell.title, x * 64, lift_ys_[0], ta, cap, {}, cell.accent ? accent(ui_scheme()) : kWhite);|1
 ui/hub.cpp|draw_text(c, cs, cell.sub, x * 64, lift_ys_[1], alpha256(caption_role().alpha), cap, {}, kWhite);|1
-ui/hub.cpp|kWhite);|2
 ui/hub.cpp|{}, kWhite);|1
-ui/hub.cpp|alpha256(role::quickplayHint.alpha), area, {}, kWhite);|1
 ui/hud.cpp|false, kWhite, mul_a(a, r.alpha));|1
 ui/hud.cpp|ok = f.draw(c, st, line.c_str(), x64, base + (int)k * line_gap(f, st.px), kWhite, 256) && ok;|1
 ui/hud.cpp|build_part(i, r, [&](Canvas& c) { draw_centered(c, cv, cx - r.x0, cy - r.y0, kWhite, 256); });|1
@@ -184,7 +183,7 @@ ui/quickplay.cpp|px64((pos64)section_top(0) + hint_base() + (fx)i * hint_step())
 ui/reader.cpp|fa_.paint(c, l, ox + margin_, oy + margin_, kWhite);|1
 ui/reader.cpp|return fonts_.draw(c, ts, line, std64(tok::hubEdge) + ox * 64, base + oy, kWhite,|1
 ui/recoverypage.cpp|fonts_.draw(c, role::hubHeader.style(), title_.c_str(), to64(tok::hubEdge), px(tok::headerXHeightBottom), kWhite,|1
-ui/recoverypage.cpp|fonts_.draw(c, ts, ls[i].c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline) + (int)i * pitch, kWhite,|1
+ui/recoverypage.cpp|kWhite, alpha256(role::listCount.alpha));|1
 ui/recoverypage.cpp|look.scrim_rgb = tok::color_bg;|1
 ui/recoverypage.cpp|sc.fill(kScreen, tok::color_black);|1
 ui/roles.h|constexpr uint32_t kWhite = 0xFFFFFF;|1
@@ -210,7 +209,7 @@ ui/rows.cpp|return draw_clipped(c, f, t.st, t.s, t.x64, t.base, alpha256(alpha),
 ui/rows.cpp|draw_centered(c, g.glyph(kWifiParts[i], size), cx, cy, kWhite,|1
 ui/rows.cpp|draw_centered(c, g.glyph(n, size, scale), cx, cy, kWhite, a);|1
 ui/rows.cpp|ok = draw_clipped(c, f, ts, lines[l], to64(tok::hubEdge), base + (int)l * pitch, a256, clip, {}, kWhite) && ok;|1
-ui/rows.cpp|edit ? accent(ui_scheme()) : kWhite, alpha256(edit ? kOne : va), clip_x, true, -1, edit,|1
+ui/rows.cpp|edit ? accent(ui_scheme()) : kWhite, alpha256(edit ? kOne : va), clip_x, true, h, edit,|1
 ui/rows.cpp|c.fill(t, tok::color_tile);|2
 ui/rows.cpp|c.fill_aa(Rect64::of(t.grow(b), z), kWhite, 256);|1
 ui/rows.cpp|c.fill_aa(r, tok::color_tile, 256);|1
@@ -245,7 +244,7 @@ ui/scrollbar.cpp|c.blend(t.r, kWhite, alpha256(t.a));|1
 ui/settings.cpp|ok = draw_settings_value(c, fonts_, role::pageRowTitle, wide, v, y, edit ? accent(ui_scheme()) : kWhite,|1
 ui/settings.cpp|{}, kWhite) &&|1
 ui/setuppage.cpp|fonts_.draw(c, role::hubHeader.style(), "setup", to64(tok::hubEdge), px(tok::headerXHeightBottom), kWhite,|1
-ui/setuppage.cpp|fonts_.draw(c, role::listCount.style(), line_.c_str(), to64(tok::hubEdge), px(tok::queueCountBaseline), kWhite,|1
+ui/setuppage.cpp|fonts_.ascent(ts.px) + fonts_.descent(ts.px), clip, false, kWhite,|1
 ui/menuframe.cpp|if (Op* o = fill(kSetupOpToastScrim, t.strip, tok::color_black, t.scrim))|1
 ui/menuframe.cpp|o->rgb = kWhite;|1
 ui/menuframe.cpp|q->rgb = kWhite;|1

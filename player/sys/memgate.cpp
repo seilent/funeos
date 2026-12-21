@@ -6,6 +6,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+#include "../core/crash.h"
 #include "../core/memledger.h"
 #include "../lib/util.h"
 #include "sd.h"
@@ -38,11 +39,14 @@ void ledger_read(const std::string& run, long anon, long swap)
     }
 }
 
-void exit_line(long anon, long swap, long use, long limit, bool net)
+std::string exit_line(long anon, long swap, long use, long limit, bool net)
 {
-    if constexpr (board::kMem.ledger)
-        fprintf(stderr, "funeos: mem net %ld kB, charge %zu kB at the exit, the %s gate %ld kB over %ld kB\n",
-                mem::net_kb(anon, swap), mem::charge() / 1024, net ? "net" : "total", use, limit);
+    if constexpr (!board::kMem.ledger)
+        return "";
+    else
+        return "; mem net " + std::to_string(mem::net_kb(anon, swap)) + " kB, charge " +
+               std::to_string(mem::charge() / 1024) + " kB at the exit, the " + (net ? "net" : "total") + " gate " +
+               std::to_string(use) + " kB over " + std::to_string(limit) + " kB";
 }
 
 }
@@ -109,9 +113,9 @@ bool MemGate::tick(int64_t ms, bool healthy)
     }
     if (++over_ < kOverReads)
         return false;
-    fprintf(stderr, "funeos: anon %ld kB swap %ld kB over %ld kB, exit\n", anon, swap,
-            board::kMem.ledger ? limit : gate_kb_);
-    exit_line(anon, swap, use, limit, limit != gate_kb_);
+    crash::note("anon " + std::to_string(anon) + " kB swap " + std::to_string(swap) + " kB over " +
+                std::to_string(board::kMem.ledger ? limit : gate_kb_) + " kB, exit" +
+                exit_line(anon, swap, use, limit, limit != gate_kb_));
     write_atomic(p_.run_dir + "/funeos.memgate.exit", "", 0);
 #if FD_DEVCTL
     if (dev_)

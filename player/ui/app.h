@@ -1699,6 +1699,7 @@ public:
     void set_background(bool on, int64_t now);
     bool background() const { return background_; }
     bool frames_hidden() const { return board::kHosted && background_ && !mini_; }
+    bool slices_owed() const { return peek_run_.stage || menu_run_.stage || qp_run_.stage; }
     void keep_prompt(const std::string& target, bool playing, int64_t now);
     int take_keep()
     {

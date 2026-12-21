@@ -1386,14 +1386,15 @@ bool App::sprite_room(int64_t cost, int bands, bool whole) const
     if (!rest_animating()) {
         if (whole)
             return (cost > 0 && cost <= period_ns_ - used) || (bands == 0 && cost == 0);
-        return bands == 0 || cost <= period_ns_ - (reserve_off_ ? 0 : std::min(move_ns_, period_ns_ / 2)) - used;
+        return bands == 0 ||
+               (cost > 0 && cost <= period_ns_ - (reserve_off_ ? 0 : std::min(move_ns_, period_ns_ / 2)) - used);
     }
     int64_t left = period_ns_ - frame_ns_ - used;
     if (whole)
         return cost > 0 ? cost <= left
                         : bands == 0 && left > 0 && !page_moving() && !panning() && !pan_drag_ && !np_moving() &&
                               !overlay_moving() && presses_rest(now_);
-    return cost > 0 ? cost <= left : left > 0;
+    return cost > 0 ? cost <= left : bands == 0 && left > 0;
 }
 
 [[gnu::section(".saverstart.peek_home_next")]]

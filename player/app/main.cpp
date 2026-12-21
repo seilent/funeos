@@ -18009,6 +18009,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 rt.decide(ri);
             }
         bool anim = app.animating();
+        library.boot_nice(anim || app.slices_owed() ? 5 : 0);
 #ifdef FD_SCREEN_OFF_IDLE
         bool still = !anim || app.frame_held(nms) || app.frames_hidden() || (low && low->hold());
         bool wake = app.screen_on() && !lit && !app.frame_held(now_ns() / 1000000) && !(low && low->hold());

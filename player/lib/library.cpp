@@ -597,10 +597,21 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
 
 void Library::boot_done()
 {
+    std::lock_guard<std::mutex> l(boot_mu_);
     if (!boot_)
         return;
     boot_ = false;
     lower_priority(19, true);
+}
+
+void Library::boot_nice(int nice)
+{
+    std::lock_guard<std::mutex> l(boot_mu_);
+    pid_t t = tid_.load();
+    if (!boot_ || !t || nice == boot_nice_)
+        return;
+    boot_nice_ = nice;
+    plat::set_nice(t, nice);
 }
 
 std::shared_ptr<const Snapshot> Library::switch_to(const CardReq& r, uint32_t gen)
@@ -670,8 +681,12 @@ void Library::mount_card(const std::string& names, uint32_t gen, std::shared_ptr
 void Library::run()
 {
     plat::enter_thread("fd-library", plat::Role::Library);
-    tid_ = self_tid();
-    boot_ = true;
+    {
+        std::lock_guard<std::mutex> l(boot_mu_);
+        tid_ = self_tid();
+        boot_ = true;
+        boot_nice_ = 0;
+    }
     std::string err;
     std::shared_ptr<const Snapshot> cur;
     bool marked = false;

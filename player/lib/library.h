@@ -142,6 +142,7 @@ public:
     const std::string& card_data_dir() const { return dir_; }
     bool held() const { return holding_.load() && ack_.load() == gen_.load(); }
     pid_t tid() const { return tid_.load(); }
+    void boot_nice(int nice);
     int event_fd() const { return plat::wake_fd(efd_); }
     std::shared_ptr<const Snapshot> take(std::vector<uint32_t>* newest = nullptr,
                                          std::shared_ptr<const Folders>* folders = nullptr,
@@ -235,7 +236,9 @@ private:
     std::atomic<bool> holding_{false};
     std::atomic<uint32_t> gen_{0}, ack_{0};
     std::atomic<pid_t> tid_{0};
+    std::mutex boot_mu_;
     bool boot_ = true;
+    int boot_nice_ = 0;
     plat::WakeFd efd_ = plat::kNoWake;
 };
 

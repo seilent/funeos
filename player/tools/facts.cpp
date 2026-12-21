@@ -483,8 +483,8 @@ int values()
     printf("board %s\n", board::kName);
     FD_TRAIT(kName) FD_TRAIT(kSvcBoard) FD_TRAIT(kScreenW) FD_TRAIT(kScreenH) FD_TRAIT(kBackdropW) FD_TRAIT(kBackdropH)
     FD_TRAIT(kFbBpp) FD_TRAIT(kFbRed) FD_TRAIT(kFbGreen) FD_TRAIT(kFbBlue) FD_TRAIT(kFbRotated) FD_TRAIT(kFbFlip)
-    FD_TRAIT(kFbTe) FD_TRAIT(kFrameBudgetUs) FD_TRAIT(kDisplay) FD_TRAIT(kOutputW) FD_TRAIT(kOutputH) FD_TRAIT(kHosted)
-    FD_TRAIT(kInputTouch) FD_TRAIT(kFbPeriodNs) FD_TRAIT(kFbLatchNs)
+    FD_TRAIT(kFbTe) FD_TRAIT(kFbNode) FD_TRAIT(kFrameBudgetUs) FD_TRAIT(kDisplay) FD_TRAIT(kOutputW) FD_TRAIT(kOutputH)
+    FD_TRAIT(kHosted) FD_TRAIT(kInputTouch) FD_TRAIT(kFbPeriodNs) FD_TRAIT(kFbLatchNs)
     FD_TRAIT(kInputKeys) FD_TRAIT(kInputKeyDevs) FD_TRAIT(kInputAdcKeys) FD_TRAIT(kInputRing) FD_TRAIT(kInputRemote)
     FD_TRAIT(kJackSwitch) FD_TRAIT(kRemoteSw) FD_TRAIT(kInputPad) FD_TRAIT(kPadBus)
     FD_TRAIT(kPadVendor) FD_TRAIT(kPadProduct) FD_TRAIT(kPadPhys) FD_TRAIT(kPadLink) FD_TRAIT(kJackKind)
@@ -514,8 +514,8 @@ int values()
     FD_TRAIT(kQwerty) FD_TRAIT(kBackgroundRow)
     FD_TRAIT(kRtGrant)
     FD_TRAIT(kBootLogo) FD_TRAIT(kStyleUi) FD_TRAIT(kStyleListed) FD_TRAIT(kStyleTail) FD_TRAIT(kStyleScheme)
-    FD_TRAIT(kRescue) FD_TRAIT(kRescueKey) FD_TRAIT(kRescueKeyDev) FD_TRAIT(kLogCopy) FD_TRAIT(kMsgDrm)
-    FD_TRAIT(kHasWifi)
+    FD_TRAIT(kRescue) FD_TRAIT(kRescueMenu) FD_TRAIT(kRescueKey) FD_TRAIT(kRescueKeyDev) FD_TRAIT(kLogCopy)
+    FD_TRAIT(kMsgDrm) FD_TRAIT(kHasWifi)
     FD_TRAIT(kWifi24Only) FD_TRAIT(kWifiHelperMs) FD_TRAIT(kAicWifiHelperMs) FD_TRAIT(kWebPeers) FD_TRAIT(kSleep)
     FD_TRAIT(kScreenOffIdle) FD_TRAIT(kIdleNodes)
     FD_TRAIT(kLateStage) FD_TRAIT(kLdacSink) FD_TRAIT(kNumidMute) FD_TRAIT(kNumidPort) FD_TRAIT(kNumidFilter)
@@ -619,7 +619,7 @@ int values()
     pred("panelgamma", *board::kPanelGamma);
     pred("pkg", board::kPlayerPkg);
     pred("reader", board::kReader);
-    pred("rescue", board::kRescue);
+    pred("rescue", board::kRescue || board::kRescueMenu);
     pred("rk", board::kUpdateKind == board::UpdateKind::RkRec);
     pred("screenoffidle", board::kScreenOffIdle);
     pred("setup", board::kSetupForm != board::SetupForm::None);
@@ -687,6 +687,7 @@ int main(int argc, [[maybe_unused]] char** argv)
     num("kSvcBoard", board::kSvcBoard);
     flag("kPcmNeedsJack", board::kPcmNeedsJack);
     flag("kRescue", board::kRescue);
+    flag("kRescueMenu", board::kRescueMenu);
     text("kLogCopy", name(board::kLogCopy));
     text("kSetupForm", name(board::kSetupForm));
     flag("kBtCleared", board::kBtCleared);

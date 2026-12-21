@@ -16,6 +16,7 @@
 #include "../lib/util.h"
 #include "../sig/sig.h"
 #include "../sys/backlight.h"
+#include "../sys/battery.h"
 #include "../sys/upttext.h"
 #include "../ui/accent.h"
 #include "../ui/tokens.h"
@@ -43,6 +44,30 @@ bool exists(const std::string& p)
     return lstat(p.c_str(), &st) == 0;
 }
 
+std::string card_disk(const RescueEnv& e)
+{
+    if constexpr (!*board::kCardHost)
+        return "mmcblk0";
+    std::string dir = e.root + "/sys/block", host = std::string("/") + board::kCardHost + "/", out;
+    DIR* d = opendir(dir.c_str());
+    if (!d)
+        return out;
+    while (dirent* x = readdir(d)) {
+        std::string n = x->d_name;
+        bool part = n.find("boot") != std::string::npos || n.find("rpmb") != std::string::npos;
+        if (n.compare(0, 6, "mmcblk") != 0 || part)
+            continue;
+        char b[512];
+        ssize_t k = readlink((dir + "/" + n).c_str(), b, sizeof b - 1);
+        if (k > 0 && std::string(b, (size_t)k).find(host) != std::string::npos) {
+            out = n;
+            break;
+        }
+    }
+    closedir(d);
+    return out;
+}
+
 bool card_in(const RescueEnv& e)
 {
     if (rescue_board() == kRescueM500) {
@@ -50,8 +75,9 @@ bool card_in(const RescueEnv& e)
         return s == "rw" || s == "ro";
     }
     const char* present = board::kernel().card_present;
-    return (!*present || trim(read_small(e.root + present)) == "Y") && exists(e.root + "/sys/block/mmcblk0") &&
-           exists(e.root + "/dev/mmcblk0");
+    std::string disk = card_disk(e);
+    return !disk.empty() && (!*present || trim(read_small(e.root + present)) == "Y") &&
+           exists(e.root + "/sys/block/" + disk) && exists(e.root + board::kBlockDir + "/" + disk);
 }
 
 bool real_dir(const std::string& p)
@@ -197,7 +223,7 @@ bool slot_live(const std::string& data, const std::string& was)
 
 std::string rescue_line(const RescueArgs& a)
 {
-    bool safe = (rescue_board() & kRescueVR) != 0;
+    bool safe = (rescue_board() & (kRescueVR | kRescueNw)) != 0;
     if (a.entry == "crash")
         return !a.why.empty() ? "crashed 3 times, " + a.why
                : safe         ? "crashed 3 times. try safe mode"
@@ -207,7 +233,7 @@ std::string rescue_line(const RescueArgs& a)
                : safe         ? "out of memory 3 times. try safe mode"
                               : "out of memory 3 times";
     if (a.entry == "journal")
-        return kDataRepair;
+        return rescue_repair_line();
     if (a.entry == "data" || a.entry == "package")
         return a.why;
     if (a.entry == "nostart")
@@ -217,22 +243,35 @@ std::string rescue_line(const RescueArgs& a)
     return "";
 }
 
+bool rescue_play_picks() { return board::kKeyMap == board::KeyMap::Nav || rescue_board() == kRescueNw; }
+
 std::string rescue_key_hint()
 {
+    if (rescue_board() == kRescueNw)
+        return "play to pick";
     return board::kKeyMap == board::KeyMap::Nav ? "play to pick, hold power to turn off"
                                                 : "power to pick, hold it to turn off";
 }
 
+std::vector<std::string> rescue_power_items()
+{
+    if (rescue_board() == kRescueNw)
+        return {"screen off", "power off"};
+    return {"screen off", "power off", "reboot"};
+}
+
+const char* rescue_repair_line() { return rescue_board() == kRescueNw ? kDataRepairOff : kDataRepair; }
+
 bool rescue_asks_reboot(const RescueArgs& a, bool start, bool held)
 {
     std::string why = rescue_line(a);
-    return why == kDataRepair || (why.empty() && (!start || held));
+    return why == rescue_repair_line() || (why.empty() && (!start || held));
 }
 
 const char* rescue_focus(const RescueArgs& a, bool start, bool held)
 {
     if (rescue_asks_reboot(a, start, held))
-        return "reboot";
+        return rescue_board() == kRescueNw ? "poweroff" : "reboot";
     const std::string& entry = a.entry;
     if (entry == "package")
         return "builtin";
@@ -247,7 +286,7 @@ std::string rescue_top_line(const RescueArgs& a, bool start, bool held, const st
 {
     std::string why = rescue_line(a);
     if (why.empty() && (!start || held))
-        why = kDataRepair;
+        why = rescue_repair_line();
     if (why.empty())
         why = state;
     return why.empty() ? rescue_key_hint() + "\n" + "press any key to wake the screen" : why + "\v" + rescue_key_hint();
@@ -528,7 +567,7 @@ DataState read_data(const RescueEnv& e, pid_t own_group)
     bool stage = exists(e.data + ".new"), old = exists(e.data + ".old");
     s.kept_two = real && !done && old;
     s.start = here || (!stage && !old);
-    s.why = !s.mounted ? "internal storage unreadable" : s.held ? kDataRepair : "";
+    s.why = !s.mounted ? "internal storage unreadable" : s.held ? rescue_repair_line() : "";
     return s;
 }
 
@@ -811,7 +850,9 @@ std::string Rescue::line_for(RescuePage p) const
     switch (p) {
     case RescuePage::Top:
         return rescue_top_line(args_, view_.start, data_.held,
-                               rescue_board() != kRescueAp80 ? "" : !view_.data ? data_.why : card_line(card_));
+                               !(rescue_board() & (kRescueAp80 | kRescueNw)) ? ""
+                               : !view_.data                                 ? data_.why
+                                                                             : card_line(card_));
     case RescuePage::Settings:
         return view_.data ? kSettingsLine : data_.why;
     case RescuePage::Data:
@@ -931,7 +972,7 @@ void Rescue::working(int64_t now)
     bool card = verb_id_ == "restoretar" || verb_id_ == "plinstall" ||
                 (verb_id_ == "plback" && !board::kPlayerKeepData) ||
                 (r && r->helper && (strcmp(r->helper, kCardfw) == 0 || strcmp(r->helper, kM500Rec) == 0)) ||
-                (verb_id_ == "logs" && rescue_board() == kRescueAp80);
+                ((verb_id_ == "logs" || verb_id_ == "fulllogs") && (rescue_board() & (kRescueAp80 | kRescueNw)));
     std::string line = verb_id_ == "plbattery" ? "working"
                      : !run_.writing()         ? "reading the card"
                      : "working " + std::to_string(s) + " s" + (card ? ". keep the card in" : "");
@@ -1560,9 +1601,39 @@ void Rescue::pick(const std::string& id, int64_t now)
     }
 }
 
+bool Rescue::chord_key(const Event& e) const
+{
+    if (rescue_board() != kRescueNw || pv_at_ < 0 || e.pressed() > pv_at_)
+        return false;
+    switch (e.kind) {
+    case Ev::Play:
+    case Ev::PlayDouble:
+    case Ev::PlayHold:
+    case Ev::PlayHoldLong:
+    case Ev::VolDown:
+    case Ev::VolDownHold:
+        return true;
+    default:
+        return false;
+    }
+}
+
+void Rescue::keys(bool play, bool vol_down, int64_t now)
+{
+    if (!play || !vol_down) {
+        chord_at_ = -1;
+        return;
+    }
+    pv_at_ = now;
+    if (chord_at_ < 0)
+        chord_at_ = now;
+}
+
 void Rescue::event(const Event& e, int64_t now)
 {
     input_at_ = now;
+    if (chord_key(e))
+        return;
     if (dark_) {
         dark_ = false;
         if (job_ != Job::None)
@@ -1578,7 +1649,7 @@ void Rescue::event(const Event& e, int64_t now)
     if (job_ != Job::None || done())
         return;
     Event m = e;
-    bool nav = board::kKeyMap == board::KeyMap::Nav;
+    bool nav = rescue_play_picks();
     if (nav && m.kind == Ev::PowerTap) {
         if (!page_.sheet_open() && !page_.list_open() && !page_.confirming())
             dark_ = true;
@@ -1650,7 +1721,7 @@ void Rescue::power_hold(int64_t now)
     if (page_.sheet_open() || page_.list_open() || page_.confirming())
         page_.dismiss(now);
     power_open_ = true;
-    page_.open_list("power", {"screen off", "power off", "reboot"}, 0, now);
+    page_.open_list("power", rescue_power_items(), 0, now);
 }
 
 void Rescue::show_row(RescuePage p, const std::function<bool(const RecoveryPage::Row&)>& want)
@@ -1679,8 +1750,9 @@ void Rescue::show_row(RescuePage p, const std::string& id)
 
 bool Rescue::charger() const
 {
-    return (*board::kAcOnline && first_one(path(board::kAcOnline))) ||
-           (*board::kUsbOnline && first_one(path(board::kUsbOnline)));
+    bool ac = *board::kAcOnline && first_one(path(board::kAcOnline));
+    bool usb = *board::kUsbOnline && first_one(path(board::kUsbOnline));
+    return ext_power(ac, usb, false, trim(read_small(path(std::string(board::kBatterySupply) + "/status"))));
 }
 
 void Rescue::tick(int64_t now)
@@ -1718,6 +1790,8 @@ void Rescue::tick(int64_t now)
     }
     if (card_new_ && rescue_board() != kRescueM500 && !run_.live() && job_ == Job::None && !done())
         exit_ = kRescueCard;
+    if (chord_at_ >= 0 && now - chord_at_ >= kChordMs && !run_.live() && !done())
+        exit_ = kRescueDownload;
     if (!asking_ && job_ == Job::None && at_ == RescuePage::Firmware && !page_.confirming() && page_.settled(now)) {
         const std::vector<RecoveryPage::Row>& rows = page_.rows();
         auto yes = [](const RecoveryPage::Row& r) { return strcmp(r.id, "imageyes") == 0; };
@@ -1739,6 +1813,8 @@ int64_t Rescue::wake_at(int64_t now) const
     int64_t at = std::min({beat_at_ + 1000, poll_at_ + kCardPollMs, dark_ ? input_at_ + idle : input_at_ + off});
     if (run_.live())
         at = std::min(at, now + 100);
+    else if (chord_at_ >= 0)
+        at = std::min(at, chord_at_ + kChordMs);
     int64_t w = page_.wake_at(now);
     if (w >= 0)
         at = std::min(at, w);

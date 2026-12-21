@@ -12,6 +12,7 @@ trait kFbBlue 0
 trait kFbRotated 0
 trait kFbFlip 0
 trait kFbTe 0
+trait kFbNode "/dev/fb0"
 trait kFrameBudgetUs 0
 trait kDisplay Drm
 trait kOutputW 720
@@ -133,6 +134,7 @@ trait kStyleListed 1
 trait kStyleTail 1
 trait kStyleScheme Teal
 trait kRescue 0
+trait kRescueMenu 0
 trait kRescueKey 164
 trait kRescueKeyDev "gpio-keys-hiby"
 trait kLogCopy Datafw

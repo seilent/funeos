@@ -128,6 +128,7 @@ constexpr bool kStyleListed = false;
 constexpr bool kStyleTail = false;
 constexpr ColorScheme kStyleScheme = ColorScheme::Teal;
 constexpr bool kRescue = true;
+constexpr bool kRescueMenu = true;
 constexpr int kRescueKey = KEY_PLAYPAUSE;
 constexpr LogCopy kLogCopy = LogCopy::Cardfw;
 constexpr bool kHasWifi = true;

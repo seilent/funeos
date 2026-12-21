@@ -11390,7 +11390,11 @@ void App::open_power_menu(int64_t now)
 
 bool App::suspend_offered() const { return board::kSleep && sleep_facts_.flag; }
 
-bool App::rescue_offered() const { return board::kRescue && !(sys_ && (sys_->exported() || sys_->formatting())); }
+bool App::rescue_offered() const
+{
+    static const bool bin = board::kRescue || ::access("/usr/bin/funeos-rescue", X_OK) == 0;
+    return board::kRescueMenu && bin && !(sys_ && (sys_->exported() || sys_->formatting()));
+}
 
 #ifdef FD_BOARD_A105
 bool App::reboot_offered() const { return boot_target_ && !(sys_ && (sys_->exported() || sys_->formatting())); }
@@ -12112,7 +12116,7 @@ void App::dialog_accept(int64_t now)
         power_suspend(now);
     } else if (item == "power off") {
         power_off_item(now);
-    } else if (item == "recovery" && dialog_ == DialogKind::Power && board::kRescue) {
+    } else if (item == "recovery" && dialog_ == DialogKind::Power && board::kRescueMenu) {
         power_recovery();
 #ifdef FD_BOARD_A105
     } else if (item == "reboot" && dialog_ == DialogKind::Power) {

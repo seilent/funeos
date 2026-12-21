@@ -12,6 +12,7 @@ trait kFbBlue 0
 trait kFbRotated 0
 trait kFbFlip 0
 trait kFbTe 0
+trait kFbNode "/dev/graphics/fb0"
 trait kFrameBudgetUs 0
 trait kDisplay Fbdev
 trait kOutputW 480
@@ -135,6 +136,7 @@ trait kStyleListed 0
 trait kStyleTail 0
 trait kStyleScheme Teal
 trait kRescue 0
+trait kRescueMenu 1
 trait kRescueKey -1
 trait kRescueKeyDev ""
 trait kLogCopy Datafw
@@ -399,7 +401,7 @@ pred net 1
 pred panelgamma 1
 pred pkg 1
 pred reader 0
-pred rescue 0
+pred rescue 1
 pred rk 0
 pred screenoffidle 1
 pred setup 1

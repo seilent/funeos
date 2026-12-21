@@ -179,6 +179,16 @@ int loop(Fonts& fonts, const RescueEnv& re, const RescueArgs& a)
             }
         }
         in.tick(now, evs);
+        if (rescue_board() == kRescueNw) {
+            bool play = false, vol = false;
+            std::vector<int> codes;
+            for (int fd : in.fds())
+                if (key_bits(nullptr, fd, codes)) {
+                    play = play || std::find(codes.begin(), codes.end(), board::kKeyPlay) != codes.end();
+                    vol = vol || std::find(codes.begin(), codes.end(), board::kKeyVolDown) != codes.end();
+                }
+            r.keys(play, vol, now);
+        }
         for (const Event& e : evs)
             r.event(e, now);
         r.tick(now);
@@ -347,7 +357,10 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                                                   : "top";
     if (sheet)
         head = "settings";
-    RescuePage at = head == "settings"   ? RescuePage::Settings
+    bool full = head == "toast" && (tail == "fulllogs" || tail == "fulllogsfull");
+    bool copied = head == "toast" && (tail == "logs" || tail == "logsro" || tail == "logsbusy");
+    RescuePage at = (copied || full) && rescue_board() == kRescueNw ? RescuePage::Logs
+                    : head == "settings" ? RescuePage::Settings
                     : head == "data"     ? RescuePage::Data
                     : head == "reset"    ? RescuePage::Reset
                     : head == "usb"      ? RescuePage::Usb
@@ -499,13 +512,15 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         line = l.line;
     } else {
         rows = rescue_rows(at, v);
-        bool ap80 = rescue_board() == kRescueAp80;
+        bool own_state = (rescue_board() & (kRescueAp80 | kRescueNw)) != 0;
         if (at == RescuePage::Top) {
             std::string state;
-            if (ap80)
+            if (own_state)
                 state = !v.data                 ? "internal storage unreadable"
                         : tail == "nocard"      ? card_line({"none", ""})
-                        : tail == "carderrors"  ? card_line({"ro", "card has errors, START FUNE to fix"})
+                        : tail == "carderrors"  ? card_line({"ro", rescue_board() == kRescueNw
+                                                                       ? "card has errors, fix on a computer"
+                                                                       : "card has errors, START FUNE to fix"})
                         : tail == "cardunknown" ? card_line({"none", kCardUnknown})
                                                 : "";
             line = rescue_top_line(a, v.start, false, state);
@@ -516,20 +531,22 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
             line = kSettingsLine;
         if (at == RescuePage::Data && v.kept_two)
             line = "a restore or reset stopped. use the older copy to undo it";
-        if (tail == "nocard" && !ap80)
+        if (tail == "nocard" && !own_state)
             line = card_line({"ro", "card has errors, START FUNE to fix"});
-        if (tail == "cardunknown" && !ap80)
+        if (tail == "cardunknown" && !own_state)
             line = card_line({"none", kCardUnknown});
-        if (tail == "nodata" && !ap80)
+        if (tail == "nodata" && !own_state)
             line = "internal storage unreadable";
         rows = at == RescuePage::Top ? rescue_top(page, rows, more ? 1 : 0, line).rows
                                      : rescue_fit_rows(page, rows, 0, line).rows;
     }
     int focus = 0;
-    bool copied = head == "toast" && (tail == "logs" || tail == "logsro" || tail == "logsbusy");
-    if (at == RescuePage::Top)
+    const char* want = at == RescuePage::Logs ? (full ? "fulllogs" : "logs")
+                       : copied               ? "logs"
+                                              : rescue_focus(a, v.start, false);
+    if (at == RescuePage::Top || at == RescuePage::Logs)
         for (int i = 0; i < (int)rows.size(); i++)
-            if (strcmp(rows[(size_t)i].id, copied ? "logs" : rescue_focus(a, v.start, false)) == 0)
+            if (strcmp(rows[(size_t)i].id, want) == 0)
                 focus = i;
     page.menu(rescue_page_header(at), line, rows, focus);
     page.split_line(at == RescuePage::Firmware);
@@ -559,15 +576,16 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         d.rc = tail == "fail" || tail == "flash" || kk || tail == "fulllogsfull" || pl || tail == "builtinfail" ? 1 : 0;
         if (tail == "logsro" || tail == "logsbusy")
             d.rc = 1;
+        std::string bn = board::kName;
         d.out = tail == "fail"           ? "datafw: data dir busy\n"
                 : tail == "flash"        ? "cardfw: v0.6.0 not installed: card full, needs 60 MB\n"
                 : kk                     ? "cardfw: v0.5.3.1-12-g1a2b3c4 not kept: card full, needs 60 MB\n"
                 : pl                     ? "space\n"
                 : tail == "builtin"      ? "removed\n"
                 : tail == "builtinfail"  ? "busy\n"
-                : tail == "fulllogs"     ? "datafw: logs v1-full-20261124-101500, 41 files\n"
+                : tail == "fulllogs"     ? "datafw: logs " + bn + "-full-20261124-101500, 41 files\n"
                 : tail == "fulllogsfull" ? "datafw: card free 900 KB, the logs need 24576 KB\n"
-                : tail == "logs"         ? "datafw: logs ap80-20261220-101500, 12 files\n"
+                : tail == "logs"         ? "datafw: logs " + bn + "-20261220-101500, 12 files\n"
                 : tail == "logsro"       ? "datafw: card /mnt/sd_0 not mounted rw\n"
                 : tail == "logsbusy"     ? "datafw: data dir busy\n"
                                          : "datafw: backup v1-20261114-101500.tar, md5 0f3c9a71, 18 files\n";
@@ -589,7 +607,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                      d, l, sub);
         page.toast(l, sub, 0);
     } else if (head == "powerdialog") {
-        std::vector<std::string> items = {"screen off", "power off", "reboot"};
+        std::vector<std::string> items = rescue_power_items();
         for (int i = 4; tail == "many" && i <= 9; i++)
             items.push_back("row " + std::to_string(i));
         page.open_list("power", items, 0, 0);
@@ -691,8 +709,9 @@ int main(int argc, char** argv)
     re.run = env("FUNEOS_RUN_DIR", "/tmp/funeos");
     re.data = env("FUNEOS_DATA_DIR", "/data/funeos");
     re.card = env("FUNEOS_LIBRARY_ROOT", board::kMount);
-    re.data_mount = env("FUNEOS_DATA_MOUNT", rescue_board() == kRescueM500   ? kM500Data
-                                             : rescue_board() == kRescueAp80 ? kAp80Data
-                                                                             : re.data_mount);
+    bool root_data = (rescue_board() & (kRescueAp80 | kRescueNw)) != 0;
+    re.data_mount = env("FUNEOS_DATA_MOUNT", rescue_board() == kRescueM500 ? kM500Data
+                                             : root_data                   ? kRootData
+                                                                           : re.data_mount);
     return loop(fonts, re, a);
 }

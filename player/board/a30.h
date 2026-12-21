@@ -26,6 +26,7 @@ constexpr int kFbRed = 16, kFbGreen = 8, kFbBlue = 0;
 constexpr bool kFbRotated = false;
 constexpr bool kFbFlip = false;
 constexpr bool kFbTe = false;
+constexpr const char* kFbNode = "/dev/graphics/fb0";
 constexpr uint32_t kFrameBudgetUs = 0;
 constexpr int64_t kFbPeriodNs = 16442000;
 constexpr int64_t kFbLatchNs = 13420000;
@@ -119,7 +120,11 @@ constexpr bool kWarpRowWalk = false;
 constexpr bool kMvSmooth = true;
 constexpr int kMvGroundMax = kScreenH;
 constexpr int kNpStartMs = 170;
+#ifdef FD_RESCUE
+constexpr BackendKind kBackend = BackendKind::Cpu;
+#else
 constexpr BackendKind kBackend = BackendKind::Gl;
+#endif
 constexpr bool kRowsOut = false;
 constexpr bool kGlyphsAhead = true;
 constexpr bool kFontCopyLock = true;
@@ -154,6 +159,7 @@ constexpr bool kStyleListed = false;
 constexpr bool kStyleTail = false;
 constexpr ColorScheme kStyleScheme = ColorScheme::Teal;
 constexpr bool kRescue = false;
+constexpr bool kRescueMenu = true;
 constexpr int kRescueKey = -1;
 constexpr LogCopy kLogCopy = LogCopy::Datafw;
 constexpr bool kHasWifi = true;

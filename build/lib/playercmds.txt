@@ -3,6 +3,7 @@
 /usr/bin/funeos all player/sys/fwlist.cpp
 /usr/bin/funeos-fatck all player/sys/sd.cpp
 /usr/bin/funeos-fbmsg all player/app/rescue.cpp
+/usr/bin/funeos-rescue kRescueMenu=1 player/ui/app.cpp
 /usr/bin/funeos-fwsig all player/ui/rescuerows.h
 /usr/libexec/funeos-datafw all player/sys/update.cpp
 /usr/libexec/funeos-writer/recovery.img kUpdateKind=NwRec player/sys/update.h

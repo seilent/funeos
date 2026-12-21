@@ -669,7 +669,8 @@ hold_say() {
 
 mt_off() {
     lp_undo
-    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "$@" "hold power for 10 s to turn on"
+    bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "$@" \
+        "hold power until the WALKMAN logo appears"
     mt_down
 }
 
@@ -1494,6 +1495,7 @@ plslot() {
 plfail() {
     if rescue_ok; then
         resc=package rwhy=$1
+        [ $fam != mt8590 ] || rwhy=$2
         say "$1, rescue"
         return 0
     fi
@@ -1945,6 +1947,11 @@ crashnet() {
             plfail "$w, crash net, player update" "player update $l"
             return 0
         fi
+        if rescue_ok; then
+            resc=$e
+            say "$w, crash net, rescue"
+            return 0
+        fi
         dlm=
         [ $e = crash ] && [ $1 -ge 3 ] && dlm=1
         say "$w, crash net, no recovery"
@@ -2010,7 +2017,12 @@ EOF
 }
 
 dead_logs() {
-    local f x m y c=$asd o=$asd/funeos-logs w= ty= k=0 mk=$r/usr/libexec/funeos-logmask.sed
+    local f x m y c=$asd o w= ty= k=0 mk=$r/usr/libexec/funeos-logmask.sed own=
+    if [ $fam = mt8590 ] && ! lun_set && ! sd_rw "$c" && mt_card dead; then
+        c=$cmnt
+        [ "$c" = "$asd" ] || own=1
+    fi
+    o=$c/funeos-logs
     while read -r x m y x; do
         [ "$m" = "$c" ] && ty=$y
     done < "$r/proc/mounts"
@@ -2046,6 +2058,9 @@ dead_logs() {
         fi
     done
     [ -n "$w" ] || [ $k -gt 0 ] || w="no crash.log or hang.log"
+    if [ -n "$own" ]; then
+        bounded "$r/bin/umount" "$c" || say "dead end card $c not unmounted"
+    fi
     if [ -n "$w" ]; then
         say "dead end logs not copied, $w"
         return 1
@@ -3072,7 +3087,7 @@ data_up() {
     dwhy=
     p=$(readlink -f "$r/data")
     while read -r x m y o x; do
-        [ "$m" = "$p" ] && [ "$y" = ubifs ] && z=$o
+        [ "$m" = "$p" ] && { [ "$y" = ubifs ] || [ $fam = mt8590 ]; } && z=$o
     done < "$r/proc/mounts"
     case ,$z, in
         *,rw,*) return 0 ;;
@@ -3228,7 +3243,7 @@ settle() {
     local rc=0
     jrun || rc=$?
     [ $rc = 0 ] && return 0
-    if rescue_ok && { [ $rc != 2 ] || [ $fam != ap80 ]; }; then
+    if rescue_ok && [ $fam != mt8590 ] && { [ $rc != 2 ] || [ $fam != ap80 ]; }; then
         [ -n "$resc" ] || resc=journal
         say "data dir not settled, journal rc $rc, rescue"
         return 1
@@ -3314,8 +3329,8 @@ rescue_ok() {
     local u
     u=$(id -u)
     [ $fam != ap80 ] || u=1001
-    { [ $fam = x1600 ] || [ $fam = ap80 ]; } && [ -f "$rbin" ] && [ ! -L "$rbin" ] && [ -x "$rbin" ] &&
-        [ "$(find "$rbin" -maxdepth 0 -type f -user "$u" 2> /dev/null)" = "$rbin" ]
+    { [ $fam = x1600 ] || [ $fam = ap80 ] || [ $fam = mt8590 ]; } && [ -f "$rbin" ] && [ ! -L "$rbin" ] &&
+        [ -x "$rbin" ] && [ "$(find "$rbin" -maxdepth 0 -type f -user "$u" 2> /dev/null)" = "$rbin" ]
 }
 
 rdone() {
@@ -3801,6 +3816,184 @@ rcard() {
     fi
 }
 
+mt_rec() {
+    if [ "$m" = menu ]; then
+        rrec "$@"
+    else
+        say "dead end card: $*"
+    fi
+}
+
+mt_card() {
+    local m=$1 sd=$asd disk dev f p i=0 u x y rc key= sc= kr=0 cls= ro= lty lnode lrec
+    cmnt=
+    if [ "$m" = menu ]; then
+        lun_clear
+        if lun_set; then
+            rrec exported
+            return 1
+        fi
+        while fixing && [ $i -lt 650 ]; do
+            sleep 0.2
+            i=$((i + 1))
+        done
+    elif lun_set; then
+        mt_rec busy the card is in use by USB
+        return 1
+    fi
+    if fixing; then
+        mt_rec busy card repair running
+        return 1
+    fi
+    if [ -e "$t/funeos.mkfs" ]; then
+        mt_rec none card being formatted
+        return 1
+    fi
+    if sd_on; then
+        if sd_rw; then
+            cmnt=$sd
+            mt_rec rw
+            return 0
+        fi
+        if ! runmount; then
+            mt_rec busy card still mounted
+            return 1
+        fi
+    fi
+    for f in "$t/funeos.fatck" "$t/funeos.fatfix"; do
+        [ -e "$f" ] || continue
+        p=
+        read -r p x 2> /dev/null < "$f"
+        if named "$p" funeos-fatck; then
+            mt_rec busy card check running
+            return 1
+        fi
+        rm -f "$f"
+        say "stale ${f##*/} of ${p:-no pid} removed"
+    done
+    if ! disk=$(card_disk) || [ ! -e "$r$blk/$disk" ]; then
+        mt_rec none no card
+        return 1
+    fi
+    if [ $hung != 0 ]; then
+        mt_rec none card not responding
+        return 1
+    fi
+    rc=0
+    card_layout "$disk" 3 || rc=$?
+    if [ $hung != 0 ]; then
+        mt_rec none card not responding
+        return 1
+    elif [ $rc != 0 ]; then
+        mt_rec none card not read
+        return 1
+    elif [ "$lnode" = - ] || [ ! -e "$r$blk/$lnode" ]; then
+        mt_rec none no card
+        return 1
+    fi
+    dev=$r$blk/$lnode
+    [ "$m" != menu ] || sd_strays
+    rc=0
+    fmtpend "$disk" "$lnode" || rc=$?
+    if [ $hung != 0 ]; then
+        mt_rec none card not responding
+        return 1
+    elif [ $rc = 9 ]; then
+        mt_rec none format not finished
+        return 1
+    elif [ $rc != 0 ]; then
+        mt_rec none card does not mount
+        return 1
+    fi
+    x=
+    read -r x 2> /dev/null < "$r/sys/block/$disk/ro"
+    if [ -n "$lty" ] && [ "$x" != 1 ]; then
+        rc=0
+        bounded "$r/usr/bin/funeos-fatck" --probe "$dev" --record "$d/fatcheck.vol" --pend "$d/fatfix.pend" || rc=$?
+        if [ -n "$bleft" ]; then
+            mt_rec none card check still running
+            return 1
+        fi
+        if [ $rc = 5 ]; then
+            rm -f "$t/funeos-rescue.vol"
+            bounded sh -c '"$1" --key "$2" > "$3"' sh "$r/usr/bin/funeos-fatck" "$dev" "$t/funeos-rescue.vol" || kr=$?
+            if [ -n "$bleft" ]; then
+                mt_rec none card check still running
+                return 1
+            fi
+            read -r key sc x 2> /dev/null < "$t/funeos-rescue.vol"
+            rm -f "$t/funeos-rescue.vol"
+            case $key in *[!0-9A-Za-z:-]*) key= ;; esac
+            case $sc in *[!0-9]*) sc= ;; esac
+            if [ "$m" = menu ] && [ -n "$key" ] && [ -f "$t/funeos-rescue.checked" ]; then
+                while read -r u x y; do
+                    [ "$u" = "$key" ] && cls=$x
+                done < "$t/funeos-rescue.checked"
+            fi
+            if [ "$m" != menu ]; then
+                :
+            elif [ -z "$cls" ] && [ -n "$sc" ]; then
+                say "card check skipped, scale $sc"
+            elif [ -z "$cls" ]; then
+                echo $blv 2> /dev/null > "$bl"
+                bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" \
+                    "checking the card, keep it in"
+                rm -f "$t/funeos-rescue.fatck"
+                rc=0
+                bounded_for 310 "$r/usr/bin/funeos-fatck" --claim "$dev" --out "$t/funeos-rescue.fatck" \
+                    --bound 300000 || rc=$?
+                if [ -n "$bleft" ]; then
+                    mt_rec none card check still running
+                    return 1
+                fi
+                read -r cls x 2> /dev/null < "$t/funeos-rescue.fatck"
+                case $cls in '' | *[!0-9]*) cls=none ;; esac
+                [ -z "$key" ] || echo "$key $cls 0" >> "$t/funeos-rescue.checked"
+                say "card check class $cls, exit $rc"
+            fi
+            case $cls in
+                2 | 8) ro="card has errors, fix on a computer" ;;
+                *)
+                    if [ -s "$d/fatfix.pend" ]; then
+                        if [ -n "$sc" ]; then
+                            ro="repair pending"
+                        elif [ -z "$key" ]; then
+                            say "no card key, funeos-fatck --key exit $kr, kept as a pending repair"
+                            ro="repair pending"
+                        elif ! x=$(cat "$d/fatfix.pend" 2> /dev/null); then
+                            say "fatfix.pend not read, kept as a pending repair"
+                            ro="repair pending"
+                        elif printf '%s\n' "$x" | awk -v k="$key" '$1 == k {f = 1} END {exit !f}'; then
+                            ro="repair pending"
+                        fi
+                    fi
+                    ;;
+            esac
+        fi
+    fi
+    if [ "$m" != menu ]; then
+        if [ -n "$ro" ]; then
+            mt_rec ro "$ro"
+            return 1
+        fi
+        sd=$t/mnt-logs
+    fi
+    rc=0
+    card_mount "$dev" "$lty" ${ro:+ro} || rc=$?
+    if [ $rc = 2 ]; then
+        mt_rec none card mount point not empty
+    elif [ $rc != 0 ]; then
+        mt_rec none card does not mount
+    elif [ -n "$ro" ]; then
+        mt_rec ro "$ro"
+    else
+        cmnt=$sd
+        mt_rec rw
+        return 0
+    fi
+    return 1
+}
+
 rexport() {
     runmount
     if sd_on || fixing || cardfw_live || [ ! -e "$r/dev/mmcblk0" ]; then
@@ -3892,9 +4085,21 @@ rleave() {
     data_stop && settle && data_dir
 }
 
+rdead() {
+    if [ $fam = mt8590 ]; then
+        dlm=1 cnm=
+        if boot_mark "$cnb"; then
+            cnm=1
+        else
+            say "$1, crash net boot mark not written to $cnb, a power cycle keeps n"
+        fi
+    fi
+    crash_dead "$@"
+}
+
 slot_reset() {
     if [ -n "$pst" ] && [ "$(slot_id)" != "$pst" ]; then
-        put_n 0 || crash_dead "runs not written" "start count not saved"
+        put_n 0 || rdead "runs not written" "start count not saved"
         put "$crashes" 0
         put "$memx" 0
     fi
@@ -3916,6 +4121,7 @@ rexit() {
             0 | 10)
                 lun_clear
                 [ -z "$rq" ] || vwait
+                [ $fam != mt8590 ] || runmount
                 [ "$e" != data ] || data_stop || return 0
                 jrun || rc=$?
                 if [ $rc = 1 ]; then
@@ -3926,11 +4132,19 @@ rexit() {
                 [ $rc = 0 ] || say "data dir: two copies kept, funeos starts on funeos"
                 case $e in
                     crash)
-                        put_n 0 || crash_dead "runs not written" "start count not saved"
+                        put_n 0 || rdead "runs not written" "start count not saved"
                         put "$crashes" 0
                         ;;
                     memory)
                         put "$memx" 0 || say "rescue exit $status, m not reset"
+                        ;;
+                    package)
+                        if [ $fam = mt8590 ]; then
+                            put_n 0 || say "rescue exit $status, n not reset"
+                            put "$crashes" 0
+                            put "$memx" 0
+                            rm -f "$gls" "$glb"
+                        fi
                         ;;
                 esac
                 slot_reset
@@ -3962,6 +4176,7 @@ rexit() {
                 fix_card off
                 rm -rf "$lock"
                 wdt_stop
+                [ $fam != mt8590 ] || { mt_down; exit 0; }
                 "$r/sbin/poweroff"
                 exit 0
                 ;;
@@ -4005,6 +4220,17 @@ rexit() {
                 fi
                 return 0
                 ;;
+            16)
+                if [ $fam = mt8590 ]; then
+                    say "rescue exit 16, download mode keys held"
+                    vwait
+                    lun_clear
+                    runmount
+                    rm -rf "$lock"
+                    mt_down
+                    exit 0
+                fi
+                ;;
         esac
     fi
     crash_take "$status" "$n" "$c"
@@ -4031,7 +4257,7 @@ rexit() {
     fi
     say "rescue exit $status, rescue crash $rcrash, dead end: the recovery menu crashed 3 times"
     vwait
-    crash_dead "rescue crashed" "recovery menu crashed 3 times" "stopped"
+    rdead "rescue crashed" "recovery menu crashed 3 times" "stopped"
 }
 
 data_dir() {
@@ -4041,11 +4267,15 @@ data_dir() {
 
 rpass() {
     local e=$resc sd=$sd
-    [ $fam != ap80 ] || sd=$asd
+    { [ $fam != ap80 ] && [ $fam != mt8590 ]; } || sd=$asd
     rmode=1
     gadget
     if [ $rums = 0 ]; then
-        rcard
+        if [ $fam = mt8590 ]; then
+            mt_card menu
+        else
+            rcard
+        fi
         lun_set && rums=1
         if [ -n "$rbusy" ]; then
             rrec busy "$rbusy"

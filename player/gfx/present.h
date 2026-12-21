@@ -785,7 +785,7 @@ constexpr bool kScanSet =
 #ifdef FD_DRM
 class HostPresenter;
 using Presenter = std::conditional_t<board::kDisplay == board::Display::Drm, DrmPresenter, HostPresenter>;
-#elif defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
+#elif (defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)) && defined(FD_GL)
 class FbGlPresenter;
 using Presenter = FbGlPresenter;
 #elif !defined(FD_BOARD_HEADER)
@@ -796,8 +796,10 @@ static_assert(board::kDisplay == board::Display::Fbdev && board::kFbRotated,
 static_assert(!(board::kDisplay == board::Display::Fbdev && board::kFbRotated),
               "a rotated fbdev board sets FD_FB_ROTATED");
 #endif
-using Presenter = std::conditional_t<board::kDisplay == board::Display::Fbdev && board::kFbRotated, RotPresenter,
-                                     PresenterT<LiveF, LiveL>>;
+class FbCopyPresenter;
+using Presenter = std::conditional_t<
+    board::kDisplay == board::Display::Fbdev && board::kFbRotated, RotPresenter,
+    std::conditional_t<std::is_same_v<LiveF, X888>, FbCopyPresenter, PresenterT<LiveF, LiveL>>>;
 #endif
 
 }
@@ -805,8 +807,10 @@ using Presenter = std::conditional_t<board::kDisplay == board::Display::Fbdev &&
 #ifdef FD_BOARD_PB
 #include "hostpresent.h"
 #endif
-#if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
+#if (defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)) && defined(FD_GL)
 #include "fbgl.h"
+#elif !defined(FD_DRM) && !defined(FD_GL) && !defined(FD_BOARD_HEADER) && !defined(FD_PIX16) && !defined(FD_FB_ROTATED)
+#include "fbcopy.h"
 #endif
 #ifdef FD_GL
 namespace fd {

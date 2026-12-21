@@ -34,7 +34,9 @@
 #define FD_DRM 1
 #elif defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
 #include "a30.h"
+#ifndef FD_RESCUE
 #define FD_GL 1
+#endif
 #else
 #include "ap80.h"
 #define FD_FB_ROTATED 1
@@ -70,6 +72,8 @@ constexpr int kFsckId = 0;
 constexpr bool kMsgDrm = false;
 constexpr const char* kHoldSwDev = "";
 constexpr const char* kRescueKeyDev = kInputAdcKeys;
+constexpr bool kRescueMenu = false;
+constexpr const char* kFbNode = "/dev/fb0";
 constexpr int kHoldSwCode = -1;
 constexpr int kHoldSwOn = 1;
 constexpr bool kDrmDisableFirst = false;

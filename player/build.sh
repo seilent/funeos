@@ -872,6 +872,13 @@ src_set rescue_lib
 rescue_lib=("${took[@]}")
 rescue_cap=1933046
 rescue_own=(ui/frame.cpp)
+rescue_bin=0
+case $board in v1 | r1 | m500 | ap80 | a30 | a40 | a50) rescue_bin=1 ;; esac
+case $board in a30 | a40 | a50) rescue_own=("${rescue_src[@]}" "${rescue_lib[@]}") ;; esac
+rescue_only=()
+for rs in "${rescue_src[@]}"; do
+    [[ " ${lib[*]} " == *" $rs "* ]] || rescue_only+=("$rs")
+done
 if [[ $board == a105 ]] && ((lsmode == 0)); then
     mkdir -p "$out/gen"
     awk '$2 == "part" { printf "    {\"%s\", \"%s\", %s, %s},\n", $1, $3, $4, $5 }' "$repo/build/a105/stock.txt" \
@@ -1133,7 +1140,7 @@ compile() {
         "$@" -c "$here/sig/sig.cpp"
     local sobj0=("$dir/obj/sig0_sig.cpp.o")
     nobj+=("${sobj0[@]}" "${mobj0[@]}")
-    for s in "${lib[@]}" "${con_helper[@]}" "${web_srv[@]}" gfx/stb.cpp app/main.cpp "${tools[@]}" "${rescue_src[@]}"; do
+    for s in "${lib[@]}" "${con_helper[@]}" "${web_srv[@]}" gfx/stb.cpp app/main.cpp "${tools[@]}" "${rescue_only[@]}"; do
         local o=$dir/obj/${s//\//_}.o
         local extra=()
         [[ $s == gfx/stb.cpp ]] && extra=(-w)
@@ -1159,14 +1166,14 @@ compile() {
         [[ ($s == ui/app.cpp || $s == app/main.cpp) &&
             ($dir == "$host" || $hooks == 1) ]] && extra+=(-DFD_WEB_HOOKS)
         pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -c "$here/$s"
-        [[ " ${rescue_own[*]} " == *" $s "* && ($board == v1 || $board == r1 || $board == ap80) ]] &&
+        [[ " ${rescue_own[*]} " == *" $s "* && $rescue_bin == 1 && $board != m500 ]] &&
             pool object "$dir/obj/rescue_${s//\//_}.o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -DFD_RESCUE -c "$here/$s"
         if [[ $s == ui/overlay.cpp ]]; then
             o=$dir/obj/ui1_overlay.cpp.o
             pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -DFD_PATH_WRAP -c "$here/$s"
         fi
         [[ $s == tools/* || $s == svc/demo/* || $s == svc/canvastest/* || $s == gfx/fblogo.cpp || $s == gfx/bgal.cpp || $s == gfx/bgalsyms-a105.cpp || $s == gfx/bgalsyms-dx160.cpp || $s == con/exec.cpp || $s == con/helper.cpp || $s == web/srv/* ]] ||
-            [[ " ${rescue_src[*]} " == *" $s "* ]] || objs+=("$o")
+            [[ " ${rescue_only[*]} " == *" $s "* ]] || objs+=("$o")
     done
     ((con)) && pool object "$dir/obj/con_main.cpp.o" "$cxx" "${flags[@]}" -DFD_CON "$@" -c "$here/con/main.cpp"
     drain
@@ -1185,11 +1192,20 @@ compile() {
     local ld=(-Wl,--gc-sections -L"$dbus_lib" -ldbus-1 "${wld[@]}" -lpthread)
     [[ $board == pb && $dir != "$host" ]] && ld+=(-lasound)
     pool binary "$dir/funeos" "$cxx" "$@" "${objs[@]}" "${nobj[@]}" "${xobj[@]}" "${aobjs[@]}" "${ld[@]}" $link
-    local robj=() rlib=() rhost=() rmap=()
+    local robj=() rlib=() rhost=() rmap=() rmain=$ob/app_rescue_main.cpp.o
     for s in "${rescue_src[@]}"; do
-        [[ $s == app/rescue_main.cpp ]] || robj+=("$ob/${s//\//_}.o")
+        if [[ " ${rescue_own[*]} " == *" $s "* && $board != m500 ]]; then
+            o=$ob/rescue_${s//\//_}.o
+        else
+            o=$ob/${s//\//_}.o
+        fi
+        if [[ $s == app/rescue_main.cpp ]]; then
+            rmain=$o
+        else
+            robj+=("$o")
+        fi
     done
-    if [[ $board == v1 || $board == r1 || $board == m500 || $board == ap80 ]]; then
+    if ((rescue_bin)); then
         for s in "${rescue_lib[@]}"; do
             [[ " ${rescue_own[*]} " == *" $s "* && $board != m500 ]] && rlib+=("$ob/rescue_${s//\//_}.o") ||
                 rlib+=("$ob/${s//\//_}.o")
@@ -1197,7 +1213,7 @@ compile() {
         [[ $board == m500 ]] && rlib+=("$ob/gfx_drm.cpp.o")
         [[ $dir == "$host" ]] && rhost=("$ob/gfx_png.cpp.o" "$ob/spng.o" "$ob"/zlib_*.o)
         [[ $dir == "$host" ]] || rmap=(-Wl,-Map,"$dir/funeos-rescue.map")
-        pool binary "$dir/funeos-rescue" "$cxx" "$@" "${robj[@]}" "$ob/app_rescue_main.cpp.o" "${rlib[@]}" "${xobj[@]}" \
+        pool binary "$dir/funeos-rescue" "$cxx" "$@" "${robj[@]}" "$rmain" "${rlib[@]}" "${xobj[@]}" \
             "${rhost[@]}" -Wl,--gc-sections -lpthread "${rmap[@]}"
     fi
     pool binary "$dir/funeos-gen" "$cxx" "$@" "$ob/tools_gen.cpp.o" "$ob/lib_util.cpp.o" "$ob/lib_section.cpp.o"
@@ -1792,7 +1808,7 @@ build_dev() {
         ((lsmode)) || python3 "$here/audio/tools/rtcheck.py" "$aout/$arch/rt-probe.map" "$d/funeos.map"
     fi
     if ((lsmode == 0)); then
-        [[ $board == v1 || $board == r1 || $board == m500 || $board == ap80 ]] && rescue_guards "$bin" "$d"
+        ((rescue_bin)) && rescue_guards "$bin" "$d"
         "$bin/$tc_host-strip" "$d/funeos" "$d/funeos-gen" \
             "$d/funeos-btcheck" "$d/funeos-bipcheck" "$d/funeos-fbprobe" "$d/funeos-fbband" \
             "$d/funeos-fbmsg" "$d/funeos-fblogo" "$d/funeos-fatck" "$d/funeos-fatls" "$d/funeos-gfxbench" \

@@ -18,9 +18,10 @@
 namespace fd {
 
 constexpr int kRescueStart = 0, kRescueSafe = 10, kRescueReboot = 11, kRescuePowerOff = 12, kRescueFlash = 13,
-              kRescueCard = 14, kRescueStorage = 15;
-constexpr int64_t kCardPollMs = 2000;
+              kRescueCard = 14, kRescueStorage = 15, kRescueDownload = 16;
+constexpr int64_t kCardPollMs = 2000, kChordMs = 2000;
 constexpr const char* kDataRepair = "data being repaired, reboot to finish";
+constexpr const char* kDataRepairOff = "data being repaired, power off to finish";
 constexpr const char* kSettingsLine = "changes apply at the next start\nmax volume can only go down here";
 constexpr const char* kCardUnknown = "card state unknown";
 constexpr const char* kSeqUnread = "running version unreadable";
@@ -53,7 +54,10 @@ struct DataState {
 };
 
 std::string rescue_line(const RescueArgs& a);
+bool rescue_play_picks();
 std::string rescue_key_hint();
+std::vector<std::string> rescue_power_items();
+const char* rescue_repair_line();
 bool rescue_asks_reboot(const RescueArgs& a, bool start, bool held);
 const char* rescue_focus(const RescueArgs& a, bool start, bool held);
 std::string rescue_top_line(const RescueArgs& a, bool start, bool held, const std::string& state);
@@ -96,6 +100,7 @@ public:
     Rescue(Fonts& f, RescueEnv env, RescueArgs a, RescueClock clock);
     void open(int64_t now);
     void event(const Event& e, int64_t now);
+    void keys(bool play, bool vol_down, int64_t now);
     void tick(int64_t now);
     int64_t wake_at(int64_t now) const;
     bool done() const { return exit_ >= 0; }
@@ -160,6 +165,7 @@ private:
     void toast(const std::string& line, const std::string& sub, int64_t now);
     std::string path(const std::string& p) const { return env_.root + p; }
     bool charger() const;
+    bool chord_key(const Event& e) const;
 
     Fonts& fonts_;
     RescueEnv env_;
@@ -187,7 +193,8 @@ private:
     bool dark_ = false, card_was_ = false, card_new_ = false, k_bad_ = false, upt_bad_ = false, hand_ = false,
          asking_ = false;
     int exit_ = -1, list_at_ = 0, verb_focus_ = 0, pages_ = 1;
-    int64_t beat_at_ = -1, input_at_ = 0, poll_at_ = 0, shown_at_ = -1, toast_at_ = -1, list_t0_ = 0;
+    int64_t beat_at_ = -1, input_at_ = 0, poll_at_ = 0, shown_at_ = -1, toast_at_ = -1, list_t0_ = 0, chord_at_ = -1,
+            pv_at_ = -1;
 };
 
 bool rescue_frame(Rescue& r, Presenter& p, int64_t now);

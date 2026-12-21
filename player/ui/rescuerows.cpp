@@ -52,10 +52,13 @@ const std::vector<RescueRow> kTable = {
     {"poweroff", "power off", kRescueM500 | kRescueAp80, P::Top, S::Always, K::Exit, 12, P::None, nullptr, {}, 0, {},
      A::Row},
 
-    {"start", "start fune", kRescueVR, P::Top, S::Start, K::Exit, 0, P::None, nullptr, {}, 0, {}, A::Row},
-    {"safe", "start in safe mode", kRescueVR, P::Top, S::Start, K::Exit, 10, P::None, nullptr, {}, 0, {}, A::Row},
-    {"builtin", "built in player", kRescueVR, P::Top, S::Player, K::Write, 0, P::None, kPlslot,
+    {"start", "start fune", kRescueVR | kRescueNw, P::Top, S::Start, K::Exit, 0, P::None, nullptr, {}, 0, {}, A::Row},
+    {"safe", "start in safe mode", kRescueVR | kRescueNw, P::Top, S::Start, K::Exit, 10, P::None, nullptr, {}, 0, {},
+     A::Row},
+    {"builtin", "built in player", kRescueVR | kRescueNw, P::Top, S::Player, K::Write, 0, P::None, kPlslot,
      {"remove", "rescue"}, 30, {"use the built in player?"}, A::Row, "this removes the player update"},
+    {"logspage", "logs", kRescueNw, P::Top, S::DataCard, K::Page, 0, P::Logs, nullptr, {}, 0, {}, A::Row},
+    {"poweroff", "power off", kRescueNw, P::Top, S::Always, K::Exit, 12, P::None, nullptr, {}, 0, {}, A::Row},
     {"reboot", "reboot", kRescueVR, P::Top, S::Reboot, K::Exit, 11, P::None, nullptr, {}, 0, {}, A::Row},
     {"settings", "settings", kRescueVR, P::Top, S::Always, K::Page, 0, P::Settings, nullptr, {}, 0, {}, A::Row},
     {"data", "data", kRescueVR, P::Top, S::Always, K::Page, 0, P::Data, nullptr, {}, 0, {}, A::Row},
@@ -101,8 +104,15 @@ const std::vector<RescueRow> kTable = {
      "pairings, logins, Wi-Fi keys stay out"},
     {"logsback", "back", kRescueVR, P::Logs, S::Always, K::Back, 0, P::Data, nullptr, {}, 0, {}, A::Row},
 
-    {"stopstorage", "stop usb storage", kRescueVR | kRescueAp80, P::Storage, S::Always, K::Exit, 14, P::None, nullptr,
-     {}, 0, {}, A::Row},
+    {"logs", "copy logs", kRescueNw, P::Logs, S::DataCard, K::Write, 0, P::None, kDatafw, {"logs", "<logs>"}, 120,
+     {"copy logs to the card?"}, A::Row, "into funeos-logs"},
+    {"fulllogs", "copy full logs", kRescueNw, P::Logs, S::DataCard, K::Write, 0, P::None, kDatafw,
+     {"logs", "<logs>", "full"}, 180, {"copy full logs?"}, A::Row, "every log on the dap, into funeos-logs",
+     "pairings, logins, Wi-Fi keys stay out"},
+    {"logsback", "back", kRescueNw, P::Logs, S::Always, K::Back, 0, P::Top, nullptr, {}, 0, {}, A::Row},
+
+    {"stopstorage", "stop usb storage", kRescueVR | kRescueAp80 | kRescueNw, P::Storage, S::Always, K::Exit, 14,
+     P::None, nullptr, {}, 0, {}, A::Row},
 
     {"restorek", "put the safe version back", kRescueVR, P::Firmware, S::RestoreK, K::Write, 0, P::None, kCardfw,
      {"place", "<board>", "K"}, 300, {"put the safe version back?"}, A::Row},
@@ -139,9 +149,9 @@ const std::vector<RescueRow> kTable = {
      {"restore this backup?"}, A::Row, nullptr, "EQ, balance and volume limits stay"},
     {"backupsback", "back", kRescueVR, P::Backups, S::Always, K::Back, 0, P::Data, nullptr, {}, 0, {}, A::Row},
 
-    {"more", "more", kRescueVR | kRescueA105, P::None, S::Always, K::More, 0, P::None, nullptr, {}, 0, {},
+    {"more", "more", kRescueVR | kRescueA105 | kRescueNw, P::None, S::Always, K::More, 0, P::None, nullptr, {}, 0, {},
      A::Row},
-    {"topback", "back", kRescueVR, P::None, S::Always, K::Back, 0, P::Top, nullptr, {}, 0, {}, A::Row},
+    {"topback", "back", kRescueVR | kRescueNw, P::None, S::Always, K::Back, 0, P::Top, nullptr, {}, 0, {}, A::Row},
 };
 
 }
@@ -202,6 +212,8 @@ const char* rescue_page_header(RescuePage p)
 uint8_t rescue_board()
 {
     constexpr std::string_view n = board::kName;
+    if (n == "a30" || n == "a40" || n == "a50")
+        return kRescueNw;
     return n == "v1"     ? kRescueV1
            : n == "r1"   ? kRescueR1
            : n == "a105" ? kRescueA105

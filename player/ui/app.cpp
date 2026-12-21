@@ -4369,6 +4369,13 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsStrip1] = {3, gl::kScreenSlotH};
     s[kClsRowTail] = {gl::kScreenSlotW, gl::kTailRows + 2};
     s[kClsMvSubs] = {kPortraitW * 3 / 2 + 2, kSubLines * (item_layer_h(role::homeSubtitle) + 2) + 2};
+    auto lit = [](PullDown::LitFit f) {
+        Rect r = PullDown::lit_reach(f);
+        return GpuSlotSize{r.x1 + 2, r.y1 + 2};
+    };
+    s[kClsLitOne] = lit(PullDown::LitOne);
+    s[kClsLitTwo] = lit(PullDown::LitTwo);
+    s[kClsPress] = lit(PullDown::LitAll);
     for (int k = 0; k < 4; k++)
         s[(size_t)kClsHudStatic + k] = {hud_layout(k >= 2).atlas[k & 1].w, hud_layout(k >= 2).atlas[k & 1].h};
     int art = std_px(tok::npArt) + 2;
@@ -46324,6 +46331,7 @@ bool App::OverSrc::extent(uint16_t id, PaintedExt& e) const
         e.r = app->pull_lit_r_;
         e.version = app->pull_lit_ver_;
         e.bind = PaintedBind::Twin;
+        e.tight = true;
         return !e.r.empty();
     }
     if (id == kOvLayerId || id == kOvCoverId)

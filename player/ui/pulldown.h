@@ -23,6 +23,7 @@ int panel_close_ms();
 class PullDown {
 public:
     enum Item { Bluetooth, Wifi, Gain, Sleep, Dimmer, Brighter, Brightness, Prev, Play, Next, Track, kItems };
+    enum LitFit { LitAll, LitOne, LitTwo };
 
     struct Info {
         bool bt_on = true, wifi_on = true;
@@ -73,6 +74,7 @@ public:
     Rect damage(int64_t now) const;
     Rect dirty(int64_t now) const;
     Rect lit_box(int64_t now) const;
+    static Rect lit_reach(LitFit fit);
     Rect lit_dirty(int64_t now) const;
     void lit_mark(int64_t now);
     int64_t next_change(int64_t now) const;

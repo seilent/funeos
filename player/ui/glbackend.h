@@ -80,6 +80,9 @@ enum GpuClass : int {
     kClsHomeGlow,
     kClsHomeItem,
     kClsHomeSub,
+    kClsLitOne,
+    kClsLitTwo,
+    kClsPress,
     kGpuClasses
 };
 
@@ -122,7 +125,7 @@ struct GpuKeyDef {
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
 constexpr int kGpuPageBand = 160;
 
-inline constexpr std::array<GpuKeyDef, 78> kGpuBaseDefs{{
+inline constexpr std::array<GpuKeyDef, 79> kGpuBaseDefs{{
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsPeek, 1, false, GpuKind::Scratch},     {kClsHomeSub, 2, false, GpuKind::Painted},
@@ -165,7 +168,7 @@ inline constexpr std::array<GpuKeyDef, 78> kGpuBaseDefs{{
     {kClsQph, 1, false, GpuKind::Master, 0, false, false, true},
     {kClsScreen, 2, false, GpuKind::Painted},   {kClsScreen, 2, false, GpuKind::Painted},
     {kClsStrip1, 1, false, GpuKind::Strip},     {kClsStrip0, 1, false, GpuKind::Strip},
-    {kClsStrip0, 1, false, GpuKind::Strip},
+    {kClsStrip0, 1, false, GpuKind::Strip},     {kClsPress, 2, false, GpuKind::Painted},
 }};
 inline constexpr std::array<GpuKeyDef, 3> kGpuStyleDefs{{
     {kClsStyArt, 2, false, GpuKind::Master},
@@ -177,17 +180,24 @@ inline constexpr std::array<GpuKeyDef, 3> kGpuReadDefs{{
     {kClsScreen, 2, false, GpuKind::Painted},
     {kClsScreen, 2, false, GpuKind::Painted},
 }};
+inline constexpr std::array<GpuKeyDef, 2> kGpuLitDefs{{
+    {kClsLitOne, 2, false, GpuKind::Painted},
+    {kClsLitTwo, 2, false, GpuKind::Painted},
+}};
 constexpr size_t kGpuStyleRows = board::kStyleTail ? kGpuStyleDefs.size() : 0;
 constexpr size_t kGpuReadRows = board::kReader ? kGpuReadDefs.size() : 0;
-constexpr size_t kGpuIdRows = kGpuBaseDefs.size() + kGpuStyleRows + kGpuReadRows;
+constexpr size_t kGpuLitRows = board::kGlOwnCopy ? kGpuLitDefs.size() : 0;
+constexpr size_t kGpuIdRows = kGpuBaseDefs.size() + kGpuStyleRows + kGpuReadRows + kGpuLitRows;
 
 constexpr std::array<GpuKeyDef, kGpuIdRows> gpu_id_defs()
 {
     std::array<GpuKeyDef, kGpuIdRows> d{};
+    constexpr size_t style = kGpuBaseDefs.size(), read = style + kGpuStyleRows, lit = read + kGpuReadRows;
     for (size_t i = 0; i < kGpuIdRows; i++)
-        d[i] = i < kGpuBaseDefs.size()                   ? kGpuBaseDefs[i]
-               : i < kGpuBaseDefs.size() + kGpuStyleRows ? kGpuStyleDefs[i - kGpuBaseDefs.size()]
-                                                         : kGpuReadDefs[i - kGpuBaseDefs.size() - kGpuStyleRows];
+        d[i] = i < style ? kGpuBaseDefs[i]
+               : i < read ? kGpuStyleDefs[i - style]
+               : i < lit  ? kGpuReadDefs[i - read]
+                          : kGpuLitDefs[i - lit];
     return d;
 }
 
@@ -356,17 +366,23 @@ constexpr int gpu_class_need(int cls)
     return n;
 }
 
+constexpr int gpu_press_count(int c)
+{
+    return board::kGlOwnCopy || c == kClsPress ? board::kGpuCountsPress[c - kClsLitOne] : 0;
+}
+
 constexpr std::array<int, kGpuClassesAll> gpu_class_counts()
 {
     std::array<int, kGpuClassesAll> n{};
     for (int c = 0, i = 0; c < kGpuClassesAll; c++)
-        n[(size_t)c] = c == kClsCopy       ? 1
-                       : c >= kClsStyArt   ? board::kGpuCountsStyle[c - kClsStyArt]
-                       : c == kClsTileGlow ? board::kGpuCountsTileGlow
-                       : c == kClsHomeGlow ? board::kGpuCountsHomeGlow
-                       : c == kClsHomeItem ? board::kGpuCountsHomeItem
-                       : c == kClsHomeSub  ? board::kGpuCountsHomeSub
-                                           : board::kGpuCounts[i++];
+        n[(size_t)c] = c == kClsCopy                       ? 1
+                       : c >= kClsStyArt                   ? board::kGpuCountsStyle[c - kClsStyArt]
+                       : c == kClsTileGlow                 ? board::kGpuCountsTileGlow
+                       : c == kClsHomeGlow                 ? board::kGpuCountsHomeGlow
+                       : c == kClsHomeItem                 ? board::kGpuCountsHomeItem
+                       : c == kClsHomeSub                  ? board::kGpuCountsHomeSub
+                       : c >= kClsLitOne && c <= kClsPress ? gpu_press_count(c)
+                                                           : board::kGpuCounts[i++];
     return n;
 }
 
@@ -392,11 +408,15 @@ constexpr int gpu_pool_bufs()
 
 constexpr int kGlFdBase = 5, kGlFdPerImage = 0;
 
-static_assert(sizeof board::kGpuCounts / sizeof board::kGpuCounts[0] + 4 + kStyleClasses + kCopyClasses ==
+constexpr int kGpuPressClasses = kClsPress - kClsLitOne + 1;
+static_assert(sizeof board::kGpuCountsPress / sizeof board::kGpuCountsPress[0] == kGpuPressClasses,
+              "a count per press box class, one box, two side by side and every box");
+static_assert(sizeof board::kGpuCounts / sizeof board::kGpuCounts[0] + 4 + kGpuPressClasses + kStyleClasses +
+                      kCopyClasses ==
                   kGpuClassesAll,
               "a count per pool class, the tile glow's in kGpuCountsTileGlow, the home glow's in kGpuCountsHomeGlow, "
-              "the home items' in kGpuCountsHomeItem and kGpuCountsHomeSub, the style tail's in kGpuCountsStyle and "
-              "the rest copy target's one");
+              "the home items' in kGpuCountsHomeItem and kGpuCountsHomeSub, the press boxes' in kGpuCountsPress, "
+              "the style tail's in kGpuCountsStyle and the rest copy target's one");
 static_assert(gpu_counts_hold(), "every class holds the buffers of its resident keys");
 
 constexpr int gpu_piece_rows(int cls)
@@ -1030,7 +1050,7 @@ private:
     int id_key(uint16_t layer) const;
     bool id_maps(uint16_t layer, const FrameSources& src, PaintedExt& e, LayerRef& r, GpuKind& kind) const;
     int id_ask(uint16_t layer, const FrameSources& src);
-    int id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, bool cover, bool pieces);
+    int id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, bool cover, bool pieces, bool tight = false);
     int piece_keys(uint16_t layer, int* keys) const;
     int piece_make(uint16_t layer, GpuKind kind, int w);
     bool piece_ext(int key, const PaintedExt& e, Rect view);

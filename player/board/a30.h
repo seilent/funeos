@@ -418,6 +418,7 @@ constexpr int kGpuCountsTileGlow = 4;
 constexpr int kGpuCountsHomeGlow = 4;
 constexpr int kGpuCountsHomeItem = 16;
 constexpr int kGpuCountsHomeSub = 16;
+constexpr int kGpuCountsPress[] = {2, 2, 2};
 constexpr int kGpuCountsStyle[] = {0, 0, 0};
 constexpr long kGpuPoolKb = 192516;
 constexpr long kGlBufKb = kGpuPoolKb + 1024;

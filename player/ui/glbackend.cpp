@@ -1057,13 +1057,15 @@ int GlBackend::id_ask(uint16_t layer, const FrameSources& src)
         k = id_make(layer, kind, t.w, t.h, r.bind == LayerBind::Live ? 2 : 1, mv && layer == kLayerPanRing,
                     r.pieces);
     } else {
+        const PaintRec& was = paint_[(size_t)id_key(layer)];
+        bool fresh = !was.known || was.e.version != e.version;
         k = id_make(layer, kind, e.r.x1 - e.r.x0 + 2, e.r.y1 - e.r.y0 + 2, e.bind == PaintedBind::Twin ? 2 : 0,
-                    e.fmt == PaintedFmt::Cover, e.pieces);
+                    e.fmt == PaintedFmt::Cover, e.pieces, e.tight && fresh);
     }
     return k ? k : -1;
 }
 
-int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, bool cover, bool pieces)
+int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, bool cover, bool pieces, bool tight)
 {
     auto fits = [&](int k) {
         GpuSlotSize s = shape(k);
@@ -1116,9 +1118,10 @@ int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, boo
     auto spare = [&](int k) { return !keep(k) && !(table_.bound(k) && table_.sampled(k, done)); };
     gone_.erase(std::remove(gone_.begin(), gone_.end(), layer), gone_.end());
     int have = id_key(layer);
-    if (have && fits(have))
+    bool kept = have && fits(have);
+    if (kept && !tight)
         return have;
-    if (have)
+    if (have && !kept)
         id_layers_[(size_t)(have - kGpuIdKey0)] = 0;
     int best = 0;
     int64_t best_area = 0;
@@ -1126,7 +1129,7 @@ int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, boo
     for (int k = kGpuIdKey0; k <= kGpuKeys; k++) {
         uint16_t was = id_layers_[(size_t)(k - kGpuIdKey0)];
         bool vacant = !was;
-        if (!fits(k) || (!vacant && in_sets(was)) || ((!vacant || table_.bound(k)) && !spare(k)))
+        if (k == have || !fits(k) || (!vacant && in_sets(was)) || ((!vacant || table_.bound(k)) && !spare(k)))
             continue;
         int64_t area = (int64_t)shape(k).w * shape(k).h;
         bool older = best && (int32_t)(recs_[(size_t)k].used - recs_[(size_t)best].used) < 0;
@@ -1137,6 +1140,10 @@ int GlBackend::id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, boo
             best_vacant = vacant;
         }
     }
+    if (kept && (!best || best_area >= (int64_t)shape(have).w * shape(have).h))
+        return have;
+    if (kept)
+        id_layers_[(size_t)(have - kGpuIdKey0)] = 0;
     if (!best) {
         bool any = false;
         for (int k = kGpuIdKey0; k <= kGpuKeys && !any; k++)

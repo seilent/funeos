@@ -152,6 +152,35 @@ Rect PullDown::lit_box(int64_t now) const
     return r.intersect(kScreen);
 }
 
+Rect PullDown::lit_reach(LitFit fit)
+{
+    Scope scope(Fit::Kept, "pull");
+    PullDown p;
+    int w = 0, h = 0;
+    auto put = [&](Rect b) {
+        b = b.intersect(kScreen);
+        w = std::max(w, b.x1 - b.x0);
+        h = std::max(h, b.y1 - b.y0);
+    };
+    fx top = p.grid_top(), row2 = top + tok::kb_keyW + tok::qpGutter;
+    if (fit == LitAll || fit == LitOne) {
+        for (int c = 0; c < kCols; c++)
+            for (fx y : {top, row2})
+                put(box(col_x(c), y, col_x(c) + tok::kb_keyW, y + tok::kb_keyW));
+        for (int i : {Prev, Play, Next})
+            put(p.box_of(i));
+    }
+    if (fit == LitAll || fit == LitTwo) {
+        put(p.box_of(Brightness));
+        for (int c = 0; c + 1 < kCols; c++)
+            for (fx y : {top, row2})
+                put(box(col_x(c), y, col_x(c + 1) + tok::kb_keyW, y + tok::kb_keyW));
+    }
+    if (fit == LitAll)
+        put(p.box_of(Track));
+    return {0, 0, w, h};
+}
+
 Rect PullDown::lit_dirty(int64_t now) const
 {
     Scope scope(Fit::Kept, "pull");

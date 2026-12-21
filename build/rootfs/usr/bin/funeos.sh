@@ -2216,32 +2216,33 @@ fix_card() {
             ;;
     esac
     [ -n "$p" ] || return 0
-    fix_cut "$1" "$p" "$part" "$vol"
+    fix_cut "$p" "$part" "$vol"
 }
 
 rfix_term() {
     local p=$rfix
     rfix=
     [ -n "$p" ] && [ ! -e "$t/funeos.fatfix.want" ] && named "$p" funeos-fatck || return 0
-    fix_cut off "$p" "$rfixd" "$rfixv"
+    fix_cut "$p" "$rfixd" "$rfixv"
 }
 
 fix_cut() {
-    local m=$1 p=$2 part=$3 vol=$4 i a b st x rc w
+    local p=$1 part=$2 vol=$3 i a b st x rc w
     put "$d/fatfix.cut" "$vol" || say "card repair $part cut record not written"
     say "card repair $part cut after its 100 s bound"
-    [ "$m" = off ] || return 0
     st=Z
     read -r a b st x 2>/dev/null < "/proc/$p/stat"
     w="ended at its bound"
     if [ "$st" != Z ]; then
         w="stopped by TERM"
         kill -TERM "$p" 2> /dev/null
+        bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "checking the card, keep it in"
+        echo $blv 2> /dev/null > "$bl"
     fi
     i=0
     while read -r a b st x 2>/dev/null < "/proc/$p/stat" && [ "$st" != Z ]; do
-        if [ $i -ge 50 ]; then
-            say "card repair $part still running 10 s after TERM"
+        if [ $i -ge 600 ]; then
+            say "card repair $part still running 120 s after TERM"
             i=
             break
         fi

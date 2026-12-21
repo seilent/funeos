@@ -35,7 +35,6 @@ bl=$r/sys/class/backlight/backlight_pwm0/brightness
 blv=35
 bcd=
 kick=1
-comp=
 lun=
 as=$r/etc/init.d/adb/S440adb
 inq=$k/functions/mass_storage.0/inquiry_string
@@ -49,7 +48,7 @@ case $board in
         bl=$r/sys/class/backlight/backlight/brightness blv=89
         ;;
     dx160)
-        fam=dx160 kick=0 k=$r/sys/kernel/config/usb_gadget/funeos comp=$g/state
+        fam=dx160 kick=0 k=$r/sys/kernel/config/usb_gadget/funeos
         as=$r/etc/init.d/S05adb inq=$k/functions/mass_storage.0/lun.0/inquiry_string
         lun=$k/functions/mass_storage.0/lun.0/file
         bl=$r/sys/class/backlight/backlight/brightness blv=50
@@ -2683,13 +2682,7 @@ bound() {
 hostcfg() {
     local s=
     read -r s 2> /dev/null < "$r/sys/class/udc/$1/state"
-    if [ -n "$comp" ] && { [ "$s" = configured ] || [ "$s" = suspended ]; }; then
-        s=
-        read -r s 2> /dev/null < "$comp"
-        [ "$s" = CONFIGURED ]
-    else
-        [ "$s" = configured ] || [ "$s" = suspended ]
-    fi
+    [ "$s" = configured ] || [ "$s" = suspended ]
 }
 
 udc_up() {

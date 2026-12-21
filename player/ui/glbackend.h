@@ -1101,7 +1101,7 @@ private:
     std::vector<GpuSlotSize> classes_;
     GpuClassMask evict_ = 0;
     bool open_ = false, pool_fail_ = false, nostale_held_ = false, directed_ = false;
-    bool up_probe_ = false, first_up_ = true;
+    bool up_probe_ = false, first_up_ = true, unshown_ = true;
     int nostale_key_ = 0;
     uint32_t nostale_ver_ = 0, directs_ = 0;
     SlotTable table_;

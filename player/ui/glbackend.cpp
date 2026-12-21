@@ -3784,7 +3784,8 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
         this->warm(Warm::Move, keys, nk);
     ups_.budget = budget;
     uint64_t pu = table_.upload();
-    int64_t left = paint(f, src, warm, nw, budget, -1, false, ups_.room, h.live_later());
+    int64_t left = paint(f, src, warm, nw, budget, unshown_ ? (int64_t)board::kGpuPoolKb * 1024 : -1, false, ups_.room,
+                         h.live_later());
     ups_.paint = (int64_t)(table_.upload() - pu);
     masters(f, src, budget);
     strips(f, src, budget);
@@ -4384,7 +4385,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
     }
 #endif
     if (!up) {
-        first_up_ = true;
+        first_up_ = unshown_ = true;
         tally(bad && p.gpu_up() ? Cls::Failed : Cls::Down, kFailTwins);
     }
     if (bad && p.gpu_up())
@@ -4743,6 +4744,7 @@ Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t n
             }
         }
     }
+    unshown_ = unshown_ && (s == Shown::Held || s == Shown::None);
     if (bool hold = s == Shown::Held && run_.in_hold; said && hold != was && s != Shown::None) {
         log_info("funeos: gl hold %s %s at %lld: miss op %d id %u layer %u why %u\n", hold ? "start" : "end",
                  run_.label, (long long)now, miss_.op, (unsigned)miss_.id, (unsigned)miss_.layer, (unsigned)miss_.why);

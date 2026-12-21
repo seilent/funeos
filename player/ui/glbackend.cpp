@@ -2308,7 +2308,7 @@ void GlBackend::fit(GpuLayer& l, int key)
         l.gx = l.t.x0;
         l.gy = l.t.y0;
     }
-    if (l.over && !l.said) {
+    if (l.over && !l.said && !classes_.empty()) {
         l.said = true;
         fprintf(stderr, "funeos: gl slot overflow, key %d is %dx%d, its class %dx%d\n", key, l.t.w, l.t.h, want.w,
                 want.h);

@@ -3932,6 +3932,9 @@ private:
     void ensure_sprites(int64_t now);
     void render_menu_layer(int64_t now, int watermark_a, int64_t press_at);
     void menu_layer_done(std::vector<Rec> recs, int watermark_a, int64_t press_at);
+    const char* menu_refusal() const;
+    bool menu_hold_due() const;
+    void menu_hold_render(int64_t now);
     bool menu_held(int64_t now, int watermark_a);
     void draw_home_ring(Canvas& c, int a, fx lit, int ox, int oy);
     void draw_home_ring_part(Canvas& c, uint16_t id, int a, int ox, int oy);
@@ -5254,6 +5257,7 @@ private:
         int ticks = 0, bands = 0;
         uint64_t sent = 0;
         size_t held = 0;
+        bool menu = false;
     } pan_wait_;
     struct EnterWait {
         bool on = false;

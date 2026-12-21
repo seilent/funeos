@@ -152,8 +152,9 @@ public:
     void carry(int slot, uint32_t layer, uint32_t version, bool whole, int first, int rows);
     bool resolve(GlFrameCmd& c);
     void commit(uint32_t seq, GlFrameCmd& c);
-    bool rest_copy(uint32_t seq, GlDraw& d);
+    bool rest_copy(uint32_t seq, GlDraw& d, int slot = 0, uint32_t layer = 0, uint32_t version = 0);
     bool rest_owed() const;
+    bool copy_owed(int slot, uint32_t layer, uint32_t version) const { return copy_at(slot, layer, version) >= 0; }
     void redirty(const uint32_t* ids, size_t n);
     void spans(int slot, Rect dirty, const Rect* paid, int fold);
     void respan(const glproto::Span* s, size_t n);
@@ -206,7 +207,9 @@ private:
     void span_ring(int slot, int j);
     int wipe_take(int room, int64_t& left);
     void copy_say(const char* how, uint32_t seq, const Rec& b, int y0, int y1);
+    static bool rest_ok(const Slot& sl, int j);
     template <class Slots> static auto rest_pick(Slots& slots, int pass) -> decltype(&slots.front().b[0]);
+    int copy_at(int slot, uint32_t layer, uint32_t version) const;
     int owed_pick() const;
 
     std::vector<Slot> slots_;

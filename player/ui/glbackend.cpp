@@ -1684,15 +1684,9 @@ void GlBackend::rest_step(const RestTick& tick)
     }
     if (log_info_on())
         warm_said();
-    if constexpr (kCopyClasses > 0)
-        if (!tick.pan && !tick.drawing && !tick.press && !tick.pan_wait && !tick.down && !tick.input && !tick.finger &&
-            p_ && open_ && !p_->gpu_off() && (!posted_seq_ || (int32_t)(p_->gpu_done_seq() - posted_seq_) >= 0) &&
-            !run_.in_hold && p_->gpu_flats_idle())
-            for (size_t i = 0; i < pool_.size(); i++)
-                if (pool_cls_[i] == kClsCopy) {
-                    p_->gpu_rest_copy(pool_[i].id);
-                    break;
-                }
+    if (!tick.pan && !tick.drawing && !tick.press && !tick.pan_wait && !tick.down && !tick.input && !tick.finger &&
+        !run_.in_hold)
+        rest_post(0, 0, 0);
     if (owed_from_ >= 0 && !warm_owed()) {
         int64_t now = prof::mono_ns();
         log_info("funeos: gl warm owed done at %lld ms, %lld ms after the first frame, own copies %d at rest and %d "
@@ -3052,6 +3046,54 @@ bool GlBackend::master_whole(const FrameSources& src, uint16_t layer, uint32_t v
         if (key == gl::NpMix && mix_flat_holds(version))
             return true;
     return held(key, gpu_key((uint16_t)key, master_[(size_t)key].l), version);
+}
+
+bool GlBackend::rest_post(int slot, uint32_t layer, uint32_t version)
+{
+    if constexpr (kCopyClasses > 0) {
+        if (!p_ || !open_ || p_->gpu_off() || (posted_seq_ && (int32_t)(p_->gpu_done_seq() - posted_seq_) < 0) ||
+            !p_->gpu_flats_idle())
+            return false;
+        for (size_t i = 0; i < pool_.size(); i++)
+            if (pool_cls_[i] == kClsCopy)
+                return p_->gpu_rest_copy(pool_[i].id, slot, layer, version);
+    } else {
+        (void)slot;
+        (void)layer;
+        (void)version;
+    }
+    return false;
+}
+
+int GlBackend::master_copy_slot(const FrameSources& src, uint16_t layer, uint32_t version, uint32_t& id) const
+{
+    int key = master_key(layer);
+    LayerRef r;
+    if (!open_ || !key || key >= (int)master_.size() || !src.layer(layer, r) || !layer_px(r))
+        return 0;
+    id = gpu_key((uint16_t)key, master_[(size_t)key].l);
+    for (int k : {key, snap_twin(key)})
+        if (table_.copy_owed(k, id, version))
+            return k;
+    return 0;
+}
+
+bool GlBackend::master_owed(const FrameSources& src, uint16_t layer, uint32_t version) const
+{
+    int key = master_key(layer);
+    LayerRef r;
+    if (!open_ || !p_ || !p_->gpu_up() || p_->gpu_off() || !key || key >= (int)master_.size() ||
+        !src.layer(layer, r) || !layer_px(r) || unbound(key, r))
+        return false;
+    uint32_t id = 0;
+    return !master_whole(src, layer, version) || master_copy_slot(src, layer, version, id) != 0;
+}
+
+void GlBackend::master_copy(const FrameSources& src, uint16_t layer, uint32_t version)
+{
+    uint32_t id = 0;
+    if (int k = master_copy_slot(src, layer, version, id))
+        rest_post(k, id, version);
 }
 
 void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left,

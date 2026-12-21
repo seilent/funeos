@@ -678,7 +678,7 @@ GpuPost GpuDevice::gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint32_
     return GpuPost::Posted;
 }
 
-bool GpuDevice::gpu_rest_copy(uint32_t target)
+bool GpuDevice::gpu_rest_copy(uint32_t target, int slot, uint32_t layer, uint32_t version)
 {
     Presenter& s = static_cast<Presenter&>(*this);
     auto lk = s.scan_lock();
@@ -692,7 +692,7 @@ bool GpuDevice::gpu_rest_copy(uint32_t target)
     c.flags = kGlCmdNoClear;
     c.damage = GlRect{0, 0, 1, 1};
     uint32_t seq = s.scan_seq() + 1;
-    if (!table_->rest_copy(seq, c.draws[0]))
+    if (!table_->rest_copy(seq, c.draws[0], slot, layer, version))
         return false;
     s.scan_next_seq();
     c.count = 1;

@@ -715,6 +715,8 @@ public:
     bool pinned(int key) const { return std::find(pins_.begin(), pins_.end(), (uint16_t)key) != pins_.end(); }
     bool masters_owed(const FrameSources& src) const;
     bool master_whole(const FrameSources& src, uint16_t layer, uint32_t version) const;
+    bool master_owed(const FrameSources& src, uint16_t layer, uint32_t version) const;
+    void master_copy(const FrameSources& src, uint16_t layer, uint32_t version);
     int rows(int key, uint32_t layer, uint32_t version, int* first = nullptr) const;
     bool bound(int key) const { return open_ && table_.bound(key); }
     int buf_key(uint32_t id) const;
@@ -1023,6 +1025,8 @@ private:
     int64_t piece_owed(int key, uint32_t version) const;
     int64_t id_owed() const;
     int master_key(uint16_t layer) const;
+    int master_copy_slot(const FrameSources& src, uint16_t layer, uint32_t version, uint32_t& id) const;
+    bool rest_post(int slot, uint32_t layer, uint32_t version);
     uint16_t layer_of(int key) const;
     int set_key(uint16_t layer) const;
     bool in_sets(uint16_t layer) const;

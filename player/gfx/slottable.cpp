@@ -657,17 +657,31 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
             }
 }
 
+bool SlotTable::rest_ok(const Slot& sl, int j)
+{
+    const Rec& b = sl.b[j];
+    return sl.on && (sl.kind & kSlotRest) && b.dirty && b.whole && !b.packed && j != sl.writing && j != sl.band &&
+           b.h >= kGpuCopyRows;
+}
+
 template <class Slots> auto SlotTable::rest_pick(Slots& slots, int pass) -> decltype(&slots.front().b[0])
 {
     for (auto& sl : slots)
-        for (int j = 0; sl.on && (sl.kind & kSlotRest) && j < sl.n; j++) {
-            auto& b = sl.b[j];
-            if ((pass == 0 && j != sl.pend) || (pass == 2 && !(sl.kind & kSlotAhead)) || !b.dirty || !b.whole ||
-                b.packed || j == sl.writing || j == sl.band || b.h < kGpuCopyRows)
-                continue;
-            return &b;
-        }
+        for (int j = 0; j < sl.n; j++)
+            if ((pass != 0 || j == sl.pend) && (pass != 2 || (sl.kind & kSlotAhead)) && rest_ok(sl, j))
+                return &sl.b[j];
     return nullptr;
+}
+
+int SlotTable::copy_at(int slot, uint32_t layer, uint32_t version) const
+{
+    if (!layer || !bound(slot))
+        return -1;
+    const Slot& sl = slots_[(size_t)slot - 1];
+    for (int j = 0; j < sl.n; j++)
+        if (rest_ok(sl, j) && sl.b[j].layer == layer && sl.b[j].version == version)
+            return j;
+    return -1;
 }
 
 int SlotTable::owed_pick() const
@@ -692,15 +706,22 @@ bool SlotTable::rest_owed() const
     return rest_pick(slots_, 0) != nullptr || (owed_go_ && !owed_.empty()) || rest_pick(slots_, 1) != nullptr;
 }
 
-bool SlotTable::rest_copy(uint32_t seq, GlDraw& d)
+bool SlotTable::rest_copy(uint32_t seq, GlDraw& d, int slot, uint32_t layer, uint32_t version)
 {
-    int owe = owed_pick();
-    Rec* pick = rest_pick(slots_, 0);
-    pick = pick ? pick : rest_pick(slots_, 2);
-    if (!pick && (owe < 0 || owed_skips_ < kOwedEvery - 1))
-        pick = rest_pick(slots_, 1);
-    int at = pick ? -1 : owe;
-    owed_skips_ = at >= 0 ? 0 : owed_skips_ + (pick && owe >= 0);
+    int hj = slot > 0 ? copy_at(slot, layer, version) : -1;
+    if (slot > 0 && hj < 0)
+        return false;
+    Rec* pick = hj >= 0 ? &slots_[(size_t)slot - 1].b[hj] : nullptr;
+    int at = -1;
+    if (!pick) {
+        int owe = owed_pick();
+        pick = rest_pick(slots_, 0);
+        pick = pick ? pick : rest_pick(slots_, 2);
+        if (!pick && (owe < 0 || owed_skips_ < kOwedEvery - 1))
+            pick = rest_pick(slots_, 1);
+        at = pick ? -1 : owe;
+        owed_skips_ = at >= 0 ? 0 : owed_skips_ + (pick && owe >= 0);
+    }
     uint32_t id = at >= 0 ? owed_[(size_t)at] : 0;
     if (!pick && !id)
         return false;
@@ -733,7 +754,7 @@ bool SlotTable::rest_copy(uint32_t seq, GlDraw& d)
     pick->dirty = false;
     pick->last = seq;
     pick->ahead = pick->rows;
-    copy_say("rest", seq, *pick, 0, pick->h);
+    copy_say(hj >= 0 ? "hold" : "rest", seq, *pick, 0, pick->h);
     return true;
 }
 

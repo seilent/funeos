@@ -1080,19 +1080,49 @@ void App::menu_layer_done(std::vector<Rec> recs, int watermark_a, int64_t press_
     menu_recs_ = std::move(recs);
 }
 
-bool App::menu_held(int64_t now, int watermark_a)
+const char* App::menu_refusal() const
 {
-    Scope scope(Fit::Std, "home");
     bool stale = menu_stale_;
 #ifdef FD_GL
     stale = stale && !menu_l0_now();
 #endif
-    menu_refused_ = !board::kMipPan || !menu_reuse_ ? "reuse"
-                    : !menu_plain_                  ? "plain"
-                    : menu_owed_                    ? "owed"
-                    : stale                         ? "stale"
-                    : menu_gen_ != layer1_gen_      ? "gen"
-                                                    : "";
+    return !board::kMipPan || !menu_reuse_ ? "reuse"
+           : !menu_plain_                  ? "plain"
+           : menu_owed_                    ? "owed"
+           : stale                         ? "stale"
+           : menu_gen_ != layer1_gen_      ? "gen"
+                                           : "";
+}
+
+bool App::menu_hold_due() const
+{
+    if (home_glow_.key() >= 0 || home_back_glow_.key() >= 0 || home_drag_ || press_mask_ ||
+        home_scroll_.pos() != home_scroll_.target())
+        return false;
+    const char* why = menu_refusal();
+    return !std::strcmp(why, "plain") || !std::strcmp(why, "stale") || !std::strcmp(why, "gen");
+}
+
+void App::menu_hold_render(int64_t now)
+{
+    int64_t a = prof::mono_ns();
+    const char* was = menu_refusal();
+    fonts_.begin_frame(-1);
+    render_menu_layer(now, 0, -1);
+    menu_level();
+    menu_sig_ = menu_owed_ ? 0 : menu_sig(now);
+    menu_builds_++;
+    menu_stale_ = false;
+    menu_run_.stage = menu_run_.rows = 0;
+    fonts_.begin_frame(kGlyphCap);
+    log_info("funeos: pan hold menu layer1 %.2f ms, was %s, owed %d\n", (prof::mono_ns() - a) / 1e6, was,
+             (int)menu_owed_);
+}
+
+bool App::menu_held(int64_t now, int watermark_a)
+{
+    Scope scope(Fit::Std, "home");
+    menu_refused_ = menu_refusal();
     if (*menu_refused_)
         return false;
     std::vector<Rec>& recs = recs_;
@@ -2468,6 +2498,8 @@ const char* App::pan_wait_why(bool front, int64_t now, bool art)
 #ifdef FD_GL
     if (!why && qpb_.l0)
         why = "level";
+    if (!why && pan_wait_.menu && !*menu_refusal() && backend_.master_owed(home_src_, kLayerMenu, layer1_gen_))
+        why = "menu";
 #endif
     return why;
 }
@@ -2527,6 +2559,10 @@ void App::pan_wait_tick(int64_t now)
     }
     w.ticks++;
     pan_wait_view(w.front, now);
+    if (!w.menu && menu_hold_due()) {
+        menu_hold_render(now);
+        w.menu = true;
+    }
     const char* why = pan_wait_why(w.front, now, false);
     if (why) {
         int64_t room = INT64_MAX;
@@ -2538,6 +2574,11 @@ void App::pan_wait_tick(int64_t now)
         w.bands += qp_slices(now, w.front, room, "pan wait");
         reserve_off_ = false;
 #ifdef FD_GL
+        if (w.menu && !*menu_refusal()) {
+            int64_t left = room - (int64_t)(backend_.stats().upload - sent);
+            backend_.master_warm(home_src_, kLayerMenu, layer1_gen_, left);
+            backend_.master_copy(home_src_, kLayerMenu, layer1_gen_);
+        }
         backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Prep);
 #endif
         why = pan_wait_why(w.front, now, false);

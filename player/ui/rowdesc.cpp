@@ -154,8 +154,13 @@ RowDesc desc(K k, BtRole role)
         return d;
     }
     case K::JackOutput: {
-        RowDesc d = words("jackOutput", kind::choice, true, {"headphones", "line", "coax"},
-                          {"HEADPHONES", "LINE OUT", "COAX"});
+        std::vector<std::string> v, w;
+        for (JackOutput o : {JackOutput::Headphones, JackOutput::Line, JackOutput::Coax})
+            if (jack_output_listed(o)) {
+                v.push_back(jack_output_word(o));
+                w.push_back(row_upper(jack_output_shown(o)));
+            }
+        RowDesc d = words("jackOutput", kind::choice, true, v, w);
         d.flags = {flag::boardOnly};
         return d;
     }

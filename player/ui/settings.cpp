@@ -49,7 +49,8 @@ const char* key_sub(SettingsPage::Key k)
         return board::kPcmNeedsJack ? "play only with headphones in" : "pause when headphones are unplugged";
     case K::Gain: return "jack level: high 2 V, mid 1 V, low 0.5 V";
     case K::DsdOutput: return "EQ, crossfeed, tube and width are off with DoP";
-    case K::JackOutput: return "line out for an amp, coax for a digital input";
+    case K::JackOutput:
+        return board::kOutputPortCoax >= 0 ? "line out for an amp, coax for a digital input" : "line out for an amp";
     case K::EarEq: return "headphone correction before EQ";
     case K::Crossfeed: return "blend left and right on the jack";
     case K::Tube: return "add tube harmonics on the jack";

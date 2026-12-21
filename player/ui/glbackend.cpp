@@ -3167,14 +3167,15 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
         if (n < 1)
             return;
         int y0 = done > 0 ? done - 1 : 0, y1 = std::min(y0 + n, h);
-        bool full = y1 == h, owe = piece && !r.left.empty();
+        bool full = y1 == h, owe = piece && !r.left.empty(), moved = false;
         if (owe) {
             y0 = r.left.r[0].y0;
             y1 = std::min(y0 + n, r.left.r[0].y1);
             full = false;
         } else if (piece) {
             int c0 = first > 0 ? first - 1 : 0, c1 = done > h ? h : done - 1;
-            if (done < 0 || c1 < lo || c0 > hi)
+            moved = done >= 0 && (c1 < lo || c0 > hi);
+            if (done < 0 || moved)
                 c0 = c1 = at;
             if (c1 < hi) {
                 y0 = c1;
@@ -3211,7 +3212,7 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
                      key, (int)e.gen - 1, (unsigned)layer, e.version, had ? was_ver : 0u, had ? was_id >> 16 : 0u,
                      why, (int)kept, (int)e.stamp_move, (int)sets);
         }
-        if (!takes(key, id, e.version, piece ? done >= 0 : done > 0))
+        if (!takes(key, id, e.version, piece ? done >= 0 && !moved : done > 0))
             return;
         int64_t t0 = prof::mono_ns(), t1 = t0;
         if (!master) {
@@ -3240,7 +3241,7 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
                 return;
         }
         GpuWrite wr;
-        if (!write(key, id, e.version, false, wr, piece ? done >= 0 : done > 0))
+        if (!write(key, id, e.version, false, wr, piece ? done >= 0 && !moved : done > 0))
             return;
         MipView pv;
         if (!master) {

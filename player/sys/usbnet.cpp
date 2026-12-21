@@ -34,6 +34,9 @@ namespace {
 constexpr size_t kUnitIdHex = 32;
 constexpr uint64_t kAddrSalts = 64;
 constexpr const char* kMask = "255.255.255.252";
+constexpr const char* kAlias = "169.254.0.1";
+constexpr const char* kAliasMask = "255.255.255.255";
+constexpr const char* kAliasLabel = ":1";
 constexpr uint64_t kDhcpAs = 4ull << 20;
 constexpr uint64_t kDhcpFiles = 16;
 constexpr uint64_t kDhcpFsize = 64 << 10;
@@ -242,8 +245,10 @@ bool UsbNet::bring_up()
     if (dap_.empty())
         return fail("id", "no address");
     std::string n = trim(read_small(root_ + board::kernel().gadget_path + "/functions/ncm.usb0/ifname"));
-    if (n.empty() || n.size() >= IFNAMSIZ || n.find_first_of("/%") != std::string::npos)
+    if (n.empty() || n.size() >= IFNAMSIZ || n.find_first_of("/%:") != std::string::npos)
         return fail("ifname", n.empty() ? "not read" : "not a name");
+    if (n.size() + strlen(kAliasLabel) >= IFNAMSIZ)
+        return fail("ifname", "no room for the alias label");
     if_ = n;
     if (!sysctls() || !address() || !dhcp())
         return false;
@@ -294,6 +299,14 @@ bool UsbNet::address()
         e = if_addr(if_, SIOCSIFNETMASK, kMask);
     }
     if (!e) {
+        step = "alias";
+        e = if_addr(if_ + kAliasLabel, SIOCSIFADDR, kAlias);
+    }
+    if (!e) {
+        step = "alias netmask";
+        e = if_addr(if_ + kAliasLabel, SIOCSIFNETMASK, kAliasMask);
+    }
+    if (!e) {
         step = "up";
         e = if_up(if_, true);
     }
@@ -316,7 +329,8 @@ bool UsbNet::dhcp()
     std::string why = reset_var(), step = "var", cp = chroot_ + "/udhcpd.conf";
     std::string conf = "interface " + if_ + "\nstart " + host_ + "\nend " + host_ + "\nmax_leases 1\nstatic_lease " +
                        usb_mac(id_, "host_addr") + " " + host_ + "\noption subnet " + kMask +
-                       "\noption lease 3600\nconflict_time 10\ndecline_time 10\nlease_file /var/leases\n"
+                       "\noption staticroutes " + kAlias + "/32 0.0.0.0\noption msstaticroutes " + kAlias +
+                       "/32 0.0.0.0\noption lease 3600\nconflict_time 10\ndecline_time 10\nlease_file /var/leases\n"
                        "pidfile /var/udhcpd.pid\nauto_time 0\n";
     if (why.empty()) {
         step = "conf";
@@ -424,7 +438,9 @@ void UsbNet::stop()
     if (addr_) {
         addr_ = false;
         int e = if_up(if_, false);
+        int a = e ? 0 : if_addr(if_ + kAliasLabel, SIOCSIFADDR, "0.0.0.0");
         e = e ? e : if_addr(if_, SIOCSIFADDR, "0.0.0.0");
+        e = e ? e : a;
         if (e)
             fail("ioctl clear", strerror(e));
     }

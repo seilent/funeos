@@ -2985,7 +2985,8 @@ void BtCore::switch_done(int64_t now)
     }
     if (!s.target.empty() && s.role == BtRole::Headphones) {
         allowed_headset_ = s.target;
-        connects_[call(kBluez, s.target, "org.bluez.Device1", "Connect")] = s.target;
+        if (uint32_t id = call(kBluez, s.target, "org.bluez.Device1", "Connect"))
+            connects_[id] = s.target;
         set_connecting();
         BtDevice* d = dev(s.target);
         if (d && d->connected) {

@@ -33120,6 +33120,9 @@ const char* App::animating_term(bool pan) const
         return "phase_ == Phase::Page && (top() == PageId::Hub || top() == PageId::...";
     if (rest_shown_ != rest_ver_ && page_gate() && !list_wait_ && backend_.layer_whole(kRestPage, rest_ver_))
         return "rest_shown_ != rest_ver_ && page_gate() && !list_wait_ && backend_....";
+    if (list_shown_ != list_ver_ && !list_rows_.empty() && page_gate() && !list_wait_ &&
+        backend_.layer_whole(kPageList, list_ver_, list_rows_))
+        return "list_shown_ != list_ver_ && !list_rows_.empty() && page_gate() && !...";
     if (phase_ == Phase::Page || phase_ == Phase::Np)
         return (page_full_ || (phase_ == Phase::Page && press_stale()) || page_animating(top(), now_, pan))
                    ? "phase_ == Phase::Page || phase_ == Phase::Np: page_full_ || (phase_..."
@@ -50655,6 +50658,7 @@ void App::list_bump(const Rect* parts, int n, bool exact)
     ListGeom g;
     if (!rest_bound() || !list_geom(rest_id_, g))
         return;
+    list_rows_ = Rect{g.r.x0, g.r.y0 - g.view, g.r.x1, g.r.y1 - g.view};
     Rect in = exact ? Rect{g.r.x0, g.r.y0 - g.lead, g.r.x1, g.r.y1 + g.lead} : g.r;
     bool hit = false;
     for (int i = 0; i < n; i++) {
@@ -51092,6 +51096,7 @@ void App::rest_bind(PageId id, size_t depth, uint64_t key)
     rest_bump(kScreen, {}, false);
     list_log_.clear();
     list_ver_++;
+    list_rows_ = {};
     list_look_due_ = list_look_owe_ = false;
     rest_art_ = {};
     list_owed_n_ = 0;
@@ -51559,6 +51564,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
         rest_bump(rest_take(id, now));
     ListGeom g;
     bool list = list_geom(id, g);
+    list_rows_ = list ? Rect{g.r.x0, g.r.y0 - g.view, g.r.x1, g.r.y1 - g.view} : Rect{};
     if (rest_cut_stale(list, g.r))
         rest_bump(kScreen, {}, false);
     bool moved = list && list_shown_ != list_ver_;
@@ -51573,8 +51579,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
                                                                          : 0;
     if (!press_parts(id, now, qv ? qv : rest_ver_))
         return refuse();
-    if (!qv || (list && !backend_.layer_whole(kPageList, list_ver_,
-                                              Rect{g.r.x0, g.r.y0 - g.view, g.r.x1, g.r.y1 - g.view}))) {
+    if (!qv || (list && !backend_.layer_whole(kPageList, list_ver_, list_rows_))) {
         rest_wait_ = true;
         return true;
     }
@@ -52775,7 +52780,7 @@ Painted App::list_render(Canvas& c, int oy, const RestLook& look, int step, fx m
         tiles_.wait_sink(live ? nullptr : &waited);
         albcol_hide_clear();
         hide_row_word(pg, hide);
-        tiles_.mute(true);
+        tiles_.mute(!still);
         with_rest_page(pg, [&](auto& q) {
             q.set_twin(true);
             q.set_rest((dy != 0 || still) && at < 0);

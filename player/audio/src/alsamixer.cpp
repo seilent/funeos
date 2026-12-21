@@ -2,6 +2,7 @@
 #include "engine.h"
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 #include <tinyalsa/asoundlib.h>
 #include "codectab.h"
 
@@ -55,13 +56,24 @@ bool AlsaMixer::open()
             return false;
         }
     }
-    for (const fd::board::CodecTable& t : fd::board::kCodecTables)
-        if (!tables_written && *t.file &&
-            !load_codec_table((table_root_ + t.file).c_str(), (table_root_ + t.port).c_str(), t.bytes, pinned)) {
+    for (const fd::board::CodecTable& t : fd::board::kCodecTables) {
+        if (tables_written || !*t.file)
+            continue;
+        const char* name = strrchr(t.port, '/');
+        std::string mark = table_root_ + "/run/funeos-table-" + (name ? name + 1 : t.port);
+        TableLoad l = load_codec_table((table_root_ + t.file).c_str(), (table_root_ + t.port).c_str(), t.bytes, pinned,
+                                       mark.c_str());
+        if (l == TableLoad::Failed) {
             fprintf(stderr, "funeos: codec table %s%s not loaded, codec left closed\n", table_root_.c_str(), t.file);
             closed_ = true;
             return false;
         }
+        if (l == TableLoad::Kept)
+            fprintf(stderr, "funeos: codec table %s%s kept from this boot\n", table_root_.c_str(), t.file);
+        else if (l == TableLoad::Unmarked)
+            fprintf(stderr, "funeos: codec table %s%s written, its mark %s not written\n", table_root_.c_str(), t.file,
+                    mark.c_str());
+    }
     tables_written = true;
     if (*fd::board::kInternalCardId) {
         int c = find_card(kSoundDir, fd::board::kInternalCardId);

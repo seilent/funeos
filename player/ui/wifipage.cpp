@@ -556,7 +556,7 @@ void WifiPage::sheet_verb(const std::string& verb)
         c.type = WifiCommand::Forget;
         c.n = target_.saved;
         if (typed_for_ == target_.ssid)
-            typed_for_.clear();
+            drop_typed();
     } else {
         return;
     }

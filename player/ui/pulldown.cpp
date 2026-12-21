@@ -181,6 +181,40 @@ Rect PullDown::lit_reach(LitFit fit)
     return {0, 0, w, h};
 }
 
+int PullDown::item_rects(Fonts& f, Rect* out) const
+{
+    Scope scope(Fit::Kept, "pull");
+    int n = 0, ex = 0, eb = 0;
+    auto put = [&](Rect r) {
+        r = r.intersect(kScreen);
+        if (!r.empty())
+            out[n++] = r;
+    };
+    put(exit_box(f, ex, eb));
+    for (int i = Bluetooth; i <= Brightness; i++)
+        if (has(i))
+            put(box_of(i));
+    put(box_of(Prev).unite(cell(Play).grow(1)).unite(box_of(Next)));
+    int firsts[2] = {};
+    Rect text;
+    track_firsts(f, firsts[0], firsts[1], text);
+    const TextStyle st[2] = {track_title().style(), track_artist().style()};
+    Rect u;
+    int above = 0, below = 0;
+    for (int i : {1, 0})
+        for (size_t k = 0; k < track_b_[i].lines.size(); k++) {
+            if (track_b_[i].lines[k].first >= track_b_[i].lines[k].second)
+                continue;
+            int b = firsts[i] + (int)k * track_box_[i];
+            above = u.empty() ? track_box_[i] : above;
+            below = track_box_[i];
+            u = u.unite(Rect{text.x0, b - f.ascent(st[i].px), text.x1, b + f.descent(st[i].px)});
+        }
+    if (!u.empty())
+        put(Rect{u.x0, u.y0 - above, u.x1, u.y1 + below}.intersect(text));
+    return n;
+}
+
 Rect PullDown::lit_dirty(int64_t now) const
 {
     Scope scope(Fit::Kept, "pull");
@@ -291,6 +325,24 @@ void PullDown::lay_track(Fonts& f) const
     track_ready_ = ready;
     track_ok_ = ok;
     track_set_ = true;
+}
+
+Rect PullDown::exit_box(Fonts& f, int& x64, int& base) const
+{
+    TextStyle ls = role::overlayLabel.style();
+    x64 = to64(tok::edge);
+    base = px(tok::edge) + f.ascent(ls.px);
+    Rect label{x64 >> 6, base - f.ascent(ls.px), (x64 + f.width64(ls, "exit") + 63) >> 6, base + f.descent(ls.px)};
+    return label.grow(2);
+}
+
+void PullDown::track_firsts(Fonts& f, int& tfirst, int& afirst, Rect& text) const
+{
+    lay_track(f);
+    int tb = px(ring_y() - tok::overlayRing / 2 - tok::gutter) - f.descent(track_title().style().px);
+    tfirst = tb - (track_lines_[0] - 1) * track_box_[0];
+    afirst = tfirst - px(tok::overlayTextPitch) - (track_lines_[1] - 1) * track_box_[1];
+    text = Rect{px(tok::edge), px(track_top()), px(canvas_w() - tok::edge), kPortraitH};
 }
 
 Rect PullDown::cell(int item) const
@@ -449,11 +501,9 @@ void PullDown::draw_player(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect
     if (!clip(c, box_of(Track), d))
         return;
     TextStyle ts = track_title().style(), as = track_artist().style();
-    lay_track(f);
-    int tb = px(ring_y() - tok::overlayRing / 2 - tok::gutter) - f.descent(ts.px);
-    int tfirst = tb - (track_lines_[0] - 1) * track_box_[0];
-    int afirst = tfirst - px(tok::overlayTextPitch) - (track_lines_[1] - 1) * track_box_[1];
-    Rect text{px(tok::edge), px(track_top()), px(canvas_w() - tok::edge), kPortraitH};
+    int tfirst = 0, afirst = 0;
+    Rect text;
+    track_firsts(f, tfirst, afirst, text);
     fx tl = press ? press_.look(Track, now) : 0;
     PressGlow* tg = press ? glow_of(Track, tl, now) : nullptr;
     if (tg) {
@@ -530,9 +580,8 @@ void PullDown::render(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d, b
     if (!press)
         mark_drawn();
     TextStyle ls = role::overlayLabel.style();
-    int ex = to64(tok::edge), eb = px(tok::edge) + f.ascent(ls.px);
-    Rect label{ex >> 6, eb - f.ascent(ls.px), (ex + f.width64(ls, "exit") + 63) >> 6, eb + f.descent(ls.px)};
-    if (clip(c, label.grow(2), d))
+    int ex = 0, eb = 0;
+    if (clip(c, exit_box(f, ex, eb), d))
         f.draw(c, ls, "exit", ex, eb, kWhite, alpha256(tok::overlayDim));
     for (int i = Bluetooth; i <= Brighter; i++)
         if (has(i) && clip(c, box_of(i), d))

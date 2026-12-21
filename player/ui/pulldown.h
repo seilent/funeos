@@ -24,6 +24,7 @@ class PullDown {
 public:
     enum Item { Bluetooth, Wifi, Gain, Sleep, Dimmer, Brighter, Brightness, Prev, Play, Next, Track, kItems };
     enum LitFit { LitAll, LitOne, LitTwo };
+    static constexpr int kRects = kItems + 2 * (tok::nameLines >> kFxBits);
 
     struct Info {
         bool bt_on = true, wifi_on = true;
@@ -75,6 +76,7 @@ public:
     Rect dirty(int64_t now) const;
     Rect lit_box(int64_t now) const;
     static Rect lit_reach(LitFit fit);
+    int item_rects(Fonts& f, Rect* out) const;
     Rect lit_dirty(int64_t now) const;
     void lit_mark(int64_t now);
     int64_t next_change(int64_t now) const;
@@ -99,6 +101,8 @@ private:
     fx ring_y() const;
     fx track_top() const;
     void lay_track(Fonts& f) const;
+    Rect exit_box(Fonts& f, int& x64, int& base) const;
+    void track_firsts(Fonts& f, int& tfirst, int& afirst, Rect& text) const;
     PressGlow* glow_of(int item, fx lit, int64_t now);
     void draw_tile(Canvas& c, Fonts& f, GlyphCache& g, int item, int64_t now, bool press);
     void draw_player(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d, bool press);

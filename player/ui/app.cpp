@@ -29886,8 +29886,10 @@ void App::tick_at(int64_t now)
                 pd_hold_.on = false;
                 hold_posted_ = false;
             }
-            if (!(i == pull_.info()))
+            if (!(i == pull_.info())) {
                 pull_.set(i, fonts_);
+                pull_rest_take(pull_.info(), now);
+            }
         }
         if (pd_value_ == SettingsPage::Key::Sleep &&
             (over_ != Over::None || phase_ != pd_phase_ || turns_ != pd_turns_))
@@ -32673,6 +32675,19 @@ void App::pd_reference(const Surface& dst, int64_t now, int inset)
     src.panel = panel.get();
     Frame f;
     pull_ops(f, ref, now);
+    uint16_t layer = 0;
+    int n = 0;
+    for (int i = 0; i < f.n; i++) {
+        Op& o = f.ops[i];
+        if (o.id == kOverPanel) {
+            layer = o.layer;
+            o.src = kScreen;
+        } else if (layer && o.layer == layer) {
+            continue;
+        }
+        f.ops[n++] = o;
+    }
+    f.n = n;
     FrameScratch sc;
     Canvas c(dst);
     frame_draw(f, c, src, sc);
@@ -46273,6 +46288,46 @@ int fan_sheet(uint16_t id) { return id == kOvFan || id == kOvRing ? id - kOvFan 
 
 bool ov_panel(uint16_t id) { return id == kOvLayer || id == kOvCover || id == kOvLayerId || id == kOvCoverId; }
 
+constexpr int kCutRoom = 16;
+
+int rect_cut(Rect r, Rect hole, Rect* out)
+{
+    Rect h = hole.intersect(r);
+    if (h.empty()) {
+        out[0] = r;
+        return r.empty() ? 0 : 1;
+    }
+    const Rect parts[4] = {{r.x0, r.y0, r.x1, h.y0},
+                           {r.x0, h.y1, r.x1, r.y1},
+                           {r.x0, h.y0, h.x0, h.y1},
+                           {h.x1, h.y0, r.x1, h.y1}};
+    int n = 0;
+    for (const Rect& p : parts)
+        if (!p.empty())
+            out[n++] = p;
+    return n;
+}
+
+int cut_onto(Rect* out, int n, int cap, Rect r, Rect hole)
+{
+    Rect w[kCutRoom], t[kCutRoom];
+    int k = rect_cut(r, hole, w);
+    for (int e = 0; e < n && k > 0; e++) {
+        int j = 0;
+        for (int i = 0; i < k; i++) {
+            if (j + 4 > kCutRoom)
+                return -1;
+            j += rect_cut(w[i], out[e], t + j);
+        }
+        std::copy(t, t + j, w);
+        k = j;
+    }
+    if (n + k > cap)
+        return -1;
+    std::copy(w, w + k, out + n);
+    return n + k;
+}
+
 uint32_t nav_band_ver(const Frame& f)
 {
     for (int i = 0; i < f.n; i++)
@@ -47138,14 +47193,20 @@ void App::pull_ops(Frame& f, const PullDown& pd, int64_t now, Rect lit)
     Xform xf = Xform::at(0, -fx_int(dy));
     int a = alpha256(l.alpha);
     bool by_id = panel_draws();
-    if (Op* o = f.add(OpKind::Quad, kOverPanel)) {
-        o->layer = by_id ? kOvLayerId : kOvLayer;
-        o->version = pull_panel_ver(by_id);
-        o->src = kScreen;
-        o->xf = xf;
-        o->a = a;
-    }
-    Rect hole = Rect{lit.x0, lit.y0 - dy, lit.x1, lit.y1 - dy}.intersect(kScreen);
+    uint32_t v = pull_panel_ver(by_id);
+    Rect items[PullDown::kRects], parts[kPullParts];
+    int m = pd.item_rects(fonts_, items), n = pull_same_shape(by_id, v) ? 0 : -1;
+    for (int i = 0; i < m && n >= 0; i++)
+        n = cut_onto(parts, n, kPullParts, items[i], lit);
+    for (int i = 0; i < (n < 0 ? 1 : n); i++)
+        if (Op* o = f.add(OpKind::Quad, i ? (uint16_t)(kOverDeco + i - 1) : kOverPanel)) {
+            o->layer = by_id ? kOvLayerId : kOvLayer;
+            o->version = v;
+            o->src = n < 0 ? kScreen : parts[i];
+            o->xf = xf;
+            o->a = a;
+        }
+    Rect hole = n < 0 ? Rect{lit.x0, lit.y0 - dy, lit.x1, lit.y1 - dy}.intersect(kScreen) : Rect{};
     if (Op* o = hole.empty() ? nullptr : f.add(OpKind::Quad, kOverBandPage)) {
         o->layer = kOvPage;
         o->version = page_quad_ver();
@@ -47406,6 +47467,8 @@ void App::pull_rest_take(const PullDown::Info& i, int64_t now)
     pull_gen_ += fresh;
     pull_log_.add(pull_ver_, pull_ver_ + 1, d);
     pull_ver_++;
+    if (same_rect(d, kScreen))
+        pull_shape_ = pull_ver_;
 }
 
 Painted App::pull_paint(Canvas& o, Rect r)
@@ -47433,6 +47496,8 @@ uint32_t App::pull_panel_ver(bool by_id)
     pull_named_ = by_id ? pull_version() : 0;
     return by_id ? pull_named_ : over_ver_;
 }
+
+bool App::pull_same_shape(bool by_id, uint32_t v) const { return !by_id || (int32_t)(v - pull_shape_) >= 0; }
 
 Rect App::pull_panel_moved()
 {

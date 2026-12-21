@@ -1423,6 +1423,8 @@ bool gl_import(Gpu& g, Buf& b, const gp::Import& m, int fd)
 
 void on_import(Gpu& g, const gp::Import& m, int fd)
 {
+    if constexpr (kBgal)
+        bgal::set_at("import", m.id);
     bool dump = gp::kReadback && m.role == gp::Role::Dump;
     if ((kUp ? (fd >= 0) != (m.role == gp::Role::Layer || dump) : fd < 0) || m.id == 0 || g.bufs.count(m.id) ||
         (m.role != gp::Role::Target && m.role != gp::Role::Layer && m.role != gp::Role::Group && !dump) || !m.w ||
@@ -1458,6 +1460,8 @@ void on_import(Gpu& g, const gp::Import& m, int fd)
 
 void on_forget(Gpu& g, const gp::Forget& m)
 {
+    if constexpr (kBgal)
+        bgal::set_at("forget", m.id);
     auto it = g.bufs.find(m.id);
     if (it == g.bufs.end())
         bad("forget of an unknown id", m.type, sizeof m);
@@ -1772,6 +1776,8 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
     };
     if (!gp::frame_ok(f, kUp ? frame_head(f, n) : n, info_of))
         bad("frame", f.type, (ssize_t)n);
+    if constexpr (kBgal)
+        bgal::set_at("frame", f.seq);
     if constexpr (kUp)
         frame_tail(f, n, info_of);
     const fd::GlFrameCmd& c = f.cmd;

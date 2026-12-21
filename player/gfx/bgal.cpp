@@ -42,6 +42,8 @@ char g_err[256];
 
 bool g_dbg = false;
 void (*g_log)(const char* line, size_t n) = nullptr;
+std::atomic<const char*> g_at{"up"};
+std::atomic<uint32_t> g_at_id{0};
 
 int vemit(const char* pre, const char* fmt, va_list ap)
 {
@@ -535,6 +537,12 @@ const char* last_error() { return g_err; }
 
 void log_to(void (*put)(const char* line, size_t n)) { g_log = put; }
 
+void set_at(const char* what, uint32_t id)
+{
+    g_at_id.store(id, std::memory_order_relaxed);
+    g_at.store(what, std::memory_order_relaxed);
+}
+
 namespace {
 
 __thread uint64_t g_tls_pad[16] __attribute__((section(".tdata")));
@@ -710,7 +718,8 @@ void* sh_dlopen(const char* name, int)
     if (!name)
         return &g_global_handle;
     Image* im = find_image(name);
-    dbg("dlopen %s %s", name, im ? "loaded" : "absent");
+    dbg("dlopen %s %s at %s %u", name, im ? "loaded" : "absent", g_at.load(std::memory_order_relaxed),
+        g_at_id.load(std::memory_order_relaxed));
     return im;
 }
 void* sh_dlsym(void* h, const char* name)

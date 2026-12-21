@@ -39,6 +39,8 @@ constexpr size_t kLineMax = 4096;
 
 void log_to(void (*put)(const char* line, size_t n));
 
+void set_at(const char* what, uint32_t id);
+
 const char* trace();
 
 bool tls_guard_ok(long* offset = nullptr);

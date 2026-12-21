@@ -87,9 +87,11 @@ private:
     void end_live(bool pause_phone, const char* why, int64_t now, bool reopen = false, bool loud = false);
     int reopens_in(const std::string& path, int64_t now);
     void engine_ended(int64_t now, const char* trigger);
+    void stream_stopped(int64_t now);
     std::string phone_of(const std::string& path) const;
     std::string status_of(const std::string& phone) const;
     bool pcm_running(const std::string& path) const;
+    bool src_pcm(const std::string& path) const;
     bool headset_absolute() const;
     int32_t gain(int64_t now) const;
     void update_audio(int64_t now);
@@ -112,7 +114,7 @@ private:
     Input* in_;
     BtModel m_;
     std::set<std::string> connected_;
-    std::string live_path_, src_path_, reattach_path_, skipped_path_, reopen_path_, src_device_;
+    std::string live_path_, src_path_, reattach_path_, skipped_path_, reopen_path_, src_device_, stopped_path_;
     struct PhoneNote {
         std::string phone, status;
         bool played = false;

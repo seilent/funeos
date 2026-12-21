@@ -1542,8 +1542,12 @@ uint32_t BtCore::call(const std::string& dest, const std::string& path, const st
         return 0;
     }
     bool dev1 = iface == "org.bluez.Device1";
-    if (dev1 && (method == "Connect" || method == "ConnectProfile"))
+    if (dev1 && (method == "Connect" || method == "ConnectProfile")) {
         cut_.erase(path);
+        for (BtPcm& p : m_.pcms)
+            if (p.device == path)
+                p.cut = false;
+    }
     BtCall c;
     c.dest = dest;
     c.path = path;
@@ -1551,8 +1555,12 @@ uint32_t BtCore::call(const std::string& dest, const std::string& path, const st
     c.method = method;
     c.args = std::move(args);
     uint32_t id = port_.call(c);
-    if (id && dev1 && method == "Disconnect")
+    if (id && dev1 && method == "Disconnect") {
         cut_.insert(path);
+        for (BtPcm& p : m_.pcms)
+            if (p.device == path)
+                p.cut = true;
+    }
     return id;
 }
 
@@ -2463,6 +2471,8 @@ void BtCore::on_changed(const std::string& path, const std::string& iface, const
                 ev_.push_back(e);
             }
         }
+        if (c->transport == "A2DP-source" && was != c->running)
+            c->stop_at = was && c->opened ? now + kBtSettleMs : -1;
         if (BtPcm* again = pcm(path))
             pcm_ready(*again);
         sink_again();
@@ -5722,6 +5732,21 @@ void BtCore::tick(int64_t now)
     if (suspended_)
         return;
     held_tick(now);
+    for (BtPcm& c : m_.pcms) {
+        if (c.stop_at < 0 || now < c.stop_at)
+            continue;
+        c.stop_at = -1;
+        const BtDevice* d = dev(c.device);
+        if (!c.opened || c.running || c.cut || !m_.up || m_.switching || src_selecting(c.device) || !d ||
+            !d->connected)
+            continue;
+        BtEvent e;
+        e.type = BtEvent::Closed;
+        e.path = c.path;
+        e.value = "pcm stopped";
+        ev_.push_back(e);
+        dirty_ = true;
+    }
     if (pairable_retry_ >= 0 && now >= pairable_retry_) {
         pairable_retry_ = -1;
         pairable_again_ = true;
@@ -5943,6 +5968,7 @@ int64_t BtCore::next_at() const
             min(d.connected_at + kBtResolveMs);
     }
     for (auto& c : m_.pcms) {
+        min(c.stop_at);
         auto it = writes_.find(c.path);
         if (it != writes_.end() && it->second.pending >= 0 && it->second.id == 0 && volume_channels(c))
             min(it->second.at + it->second.gap);

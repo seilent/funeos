@@ -98,9 +98,9 @@ struct BtPcm {
     bool running = false;
     uint32_t format = 0, rate = 0, channels = 0;
     bool supported = false;
-    int64_t appeared_at = 0;
+    int64_t appeared_at = 0, stop_at = -1;
     uint32_t seq = 0;
-    bool selected = false, opened = false, released = false, spent = false, stray = false;
+    bool selected = false, opened = false, released = false, spent = false, stray = false, cut = false;
     uint32_t ready_format = 0, ready_rate = 0, delay = 0;
     bool volume_ready = false;
 };

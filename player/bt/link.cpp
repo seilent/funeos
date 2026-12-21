@@ -256,6 +256,14 @@ bool BtLink::pcm_running(const std::string& path) const
     return false;
 }
 
+bool BtLink::src_pcm(const std::string& path) const
+{
+    for (auto& c : m_.pcms)
+        if (c.path == path)
+            return c.transport == "A2DP-source";
+    return false;
+}
+
 int BtLink::reopens_in(const std::string& path, int64_t now)
 {
     int n = 0;
@@ -318,6 +326,27 @@ void BtLink::engine_ended(int64_t now, const char* trigger)
     snprintf(why, sizeof why, "engine ended the stream, reopen, %s, pcm running %d, phone playing %d", trigger, running,
              playing);
     end_live(false, why, now, true, true);
+}
+
+void BtLink::stream_stopped(int64_t now)
+{
+    stopped_path_.clear();
+    int n = reopens_in(src_path_, now);
+    BtCommand c;
+    c.type = BtCommand::Release;
+    c.path = src_path_;
+    c.reopen = n < kBtReopens;
+    c.spent = !c.reopen;
+    printf("funeos: bluetooth headset stream stopped at %lld ms, %s, %s\n", (long long)now, bt_masked(c.path).c_str(),
+           c.reopen ? "reopen" : "reopen limit");
+    hold_output(now, "headset stream stopped");
+    if (c.reopen) {
+        reopens_.emplace_back(c.path, now);
+        reopen_path_ = c.path;
+        retries_ = 0;
+        retry_at_ = -1;
+    }
+    bt_->post(c);
 }
 
 void BtLink::on_model(const BtModel& m, int64_t now)
@@ -457,6 +486,10 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                      e.format, e.rate, (long long)now);
             break;
         }
+        if (!e.sink && e.path == reopen_path_) {
+            reopen_path_.clear();
+            retry_at_ = -1;
+        }
         if (!e.sink && wired_) {
             c.type = BtCommand::Release;
             c.path = e.path;
@@ -534,11 +567,13 @@ void BtLink::on_event(BtEvent& e, int64_t now)
         if (e.path == reopen_path_) {
             reopen_path_.clear();
             retry_at_ = -1;
-            c.type = BtCommand::Player;
-            c.value = "Pause";
-            bt_->post(c);
-            paused_at_ = now;
-            c = BtCommand();
+            if (!src_pcm(e.path)) {
+                c.type = BtCommand::Player;
+                c.value = "Pause";
+                bt_->post(c);
+                paused_at_ = now;
+                c = BtCommand();
+            }
             c.type = BtCommand::Release;
             c.path = e.path;
             bt_->post(c);
@@ -552,6 +587,14 @@ void BtLink::on_event(BtEvent& e, int64_t now)
         } else if (!m_.up && !m_.switching && (e.path == src_path_ || e.path == reattach_path_)) {
             src_path_ = e.path;
             route_back(now, e.value.empty() ? "pcm closed" : e.value.c_str());
+        } else if (e.path == src_path_ && e.value == "pcm stopped") {
+            if (player_ && player_->playing()) {
+                stream_stopped(now);
+            } else {
+                stopped_path_ = e.path;
+                log_info("funeos: bluetooth headset stream stopped at %lld ms, %s, paused, reopen at play\n",
+                         (long long)now, bt_masked(e.path).c_str());
+            }
         } else if (e.path == src_path_) {
             hold_output(now, e.value.empty() ? "pcm closed" : e.value.c_str());
         }
@@ -844,9 +887,13 @@ void BtLink::poll(int64_t now)
         else if (live_seen_ || owner || ended)
             engine_ended(now, ended ? "ended" : owner ? "owner" : "dropped");
     }
+    if (!stopped_path_.empty() && (stopped_path_ != src_path_ || pcm_running(stopped_path_)))
+        stopped_path_.clear();
+    if (!stopped_path_.empty() && player_ && player_->playing())
+        stream_stopped(now);
     if (retry_at_ >= 0 && now >= retry_at_) {
         retry_at_ = -1;
-        if (m_.live && pcm_running(reopen_path_)) {
+        if ((m_.live && pcm_running(reopen_path_)) || src_pcm(reopen_path_)) {
             BtCommand c;
             c.type = BtCommand::Open;
             c.path = reopen_path_;

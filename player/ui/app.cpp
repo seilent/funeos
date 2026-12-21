@@ -33761,6 +33761,7 @@ bool App::HomeSrc::layer(uint16_t id, LayerRef& r) const
     r.gen = id == kLayerMenu1 ? app->menu1_gen_ : app->layer1_gen_;
     r.bind = app->menu_view(id == kLayerMenu1) ? LayerBind::Live : LayerBind::None;
     r.copy = true;
+    r.stale_ok = app->menu_plain_;
     return true;
 }
 

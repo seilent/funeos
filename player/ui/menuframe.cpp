@@ -105,6 +105,7 @@ bool MenuFrame::Src::layer(uint16_t id, LayerRef& r) const
         r.s = frame->page_.surface();
         r.ox = r.oy = 0;
         r.fmt = LayerFmt::Opaque;
+        r.stale_ok = true;
         return true;
     }
     r.s = frame->layer_.surface().view(frame->panel_rect_);

@@ -2619,7 +2619,9 @@ bool GlBackend::master_source(int key, const Op& o, GlSrc& s) const
     if constexpr (board::kGlUpSpans > 0)
         if (mix_flat_src(key, m, o, s))
             return true;
-    if (!m.known || m.l.over || !held(key, gpu_key((uint16_t)key, m.l), o.version)) {
+    bool fits = m.known && !m.l.over, cur = fits && held(key, gpu_key((uint16_t)key, m.l), o.version);
+    bool stale = !cur && fits && m.stale_ok && whole(key, gpu_key((uint16_t)key, m.l));
+    if (!cur && !stale) {
         s = GlSrc{(uint32_t)key};
         s.hold = true;
         return true;
@@ -2634,7 +2636,8 @@ bool GlBackend::master_source(int key, const Op& o, GlSrc& s) const
         s = GlSrc{(uint32_t)key, 0, 0, l.t.w, l.t.h, (double)(l.t.x0 + l.ox), (double)(l.t.y0 + l.oy),
                   l.t.w > 0 ? l.t.sw / l.t.w : 1, f};
     }
-    if (!l.opaque)
+    s.stale = stale;
+    if (!l.opaque && !stale)
         s.ink = ink(key, s.bins);
     return true;
 }
@@ -2779,6 +2782,7 @@ void GlBackend::master_sync(int key, const LayerRef& r, uint32_t version)
     m.l.ox = r.ox;
     m.l.oy = r.oy;
     m.cover = maskless_cover(r);
+    m.stale_ok = r.stale_ok;
 }
 
 bool GlBackend::master_owes(int key, const FrameSources& src, bool follow) const

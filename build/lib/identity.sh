@@ -66,7 +66,7 @@ devctl_check() {
         [[ $3 == 0 || $rc == 0 || $s == FUNEOS_FILLCAPS || $s == 'funeos: mem fill' ]] ||
             die "$2 lacks the dev control or a dev seam ($s)"
     done
-    [[ $3 == 0 ]] || return 0
+    [[ $3 == 0 && ${4:-1} == 1 ]] || return 0
     l=(FUNEOS_TEXT_RUNS FUNEOS_LOG_INFO FUNEOS_SYS_ROOT FUNEOS_SETUP_DISK FUNEOS_REQUIRE_MOUNT FUNEOS_NO_SCAN
         FUNEOS_NO_AUDIO FUNEOS_JACK FUNEOS_PLAY FUNEOS_SECS FUNEOS_STATS FUNEOS_BT FUNEOS_TOUCHLOG FUNEOS_TOUCHCAL
         FUNEOS_BACKLIGHT FUNEOS_LED FUNEOS_REMOTE_SW FUNEOS_WIFI_TOOL FUNEOS_WIFI_TXT FUNEOS_DISPLAY FD_PRESENT_SYNC

@@ -80,11 +80,10 @@ constexpr int span_at(int key)
     return -1;
 }
 
-constexpr int key_mid(const board::KeySpan& s) { return (s.top + s.bottom) / 2; }
+constexpr int key_mid(const board::Span& s) { return (s.top + s.bottom) / 2; }
 
-Rect toast_box(int span)
+constexpr Rect toast_box(const board::Span& s)
 {
-    const board::KeySpan& s = board::kKeySpans[(size_t)span];
     int x1 = px_of(tok::rail_contentX1), h = std::max(s.bottom - s.top, px_of(tok::rail_toastMinH));
     int y0 = key_mid(s) - h / 2;
     return {x1 - px_of(tok::rail_toastW), y0, x1, y0 + h};
@@ -112,6 +111,12 @@ constexpr bool spans_listed()
 }
 
 static_assert(spans_listed(), "the board's key span table holds every key the rail marks");
+static_assert(board::kHoldSpan.top >= 0 && board::kHoldSpan.bottom > board::kHoldSpan.top &&
+                  board::kHoldSpan.bottom <= kPortraitH,
+              "the board's hold span lies on the screen and is not empty");
+static_assert(toast_box(board::kHoldSpan).y0 >= px_of(tok::rail_statusH) &&
+                  toast_box(board::kHoldSpan).y1 <= kPortraitH,
+              "the board's hold card lies on the screen below the status line");
 
 constexpr bool in_slot(fx base, fx size, int dy) { return px_of(base) - px_of(size) >= dy; }
 
@@ -897,7 +902,8 @@ bool Style::toast(const std::string& title, const std::string& artist, int key, 
         toast_title_ = title;
         toast_artist_ = artist;
     }
-    form_show(Form::Card, n, now);
+    const board::KeySpan& s = board::kKeySpans[(size_t)n];
+    form_show(Form::Card, {s.top, s.bottom}, now);
     return true;
 }
 
@@ -905,12 +911,21 @@ void Style::notice(const std::string& line, int64_t now)
 {
     if (drawn_)
         notice_line_ = line;
-    form_show(Form::Notice, -1, now);
+    form_show(Form::Notice, {}, now);
+}
+
+void Style::hold(const std::string& title, const std::string& artist, int64_t now)
+{
+    if (drawn_) {
+        hold_title_ = title;
+        hold_artist_ = artist;
+    }
+    form_show(Form::Hold, board::kHoldSpan, now);
 }
 
 void Style::form_pose(const FormRun& r, int64_t now, int& a, int& b) const
 {
-    bool card = r.kind == Form::Card;
+    bool card = from_rail(r.kind);
     int away = card ? px_of(tok::rail_toastShift) : px_of(tok::rail_noticeY0) - px_of(tok::rail_noticeY1);
     int lag = card ? ms_of(tok::rail_toastLead) : 0;
     auto at = [&](int from, int to, int64_t t, int ms) {
@@ -956,7 +971,7 @@ void Style::form_ops(Frame& f, uint16_t first, int64_t now) const
     int a = 0, b = 0;
     form_pose(form_, now, a, b);
     if (form_.kind == Form::Notice) {
-        Rect bar = kNoticeBar, s = form_slot(1);
+        Rect bar = kNoticeBar, s = form_slot(form_slot_of(Form::Notice));
         int x0 = px_of(tok::rail_contentX0), lh = fonts_.ascent(kNoticeLine.px) + fonts_.descent(kNoticeLine.px);
         int top = bar.y0 + (bar.y1 - bar.y0 - lh) / 2 + a;
         if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpFormGround))) {
@@ -979,7 +994,7 @@ void Style::form_ops(Frame& f, uint16_t first, int64_t now) const
         }
         return;
     }
-    Rect c = toast_box(form_.span), s = form_slot(0);
+    Rect c = toast_box(form_.span), s = form_slot(form_slot_of(form_.kind));
     int th = fonts_.ascent(kToastTitle.px) + fonts_.descent(kToastTitle.px);
     int ah = fonts_.ascent(kToastArtist.px) + fonts_.descent(kToastArtist.px);
     int top = c.y0 + (c.y1 - c.y0 - th - ah) / 2;
@@ -1719,7 +1734,7 @@ int Style::line_left(const board::KeySpan& s, bool both) const
     boxes(front_);
     if (both && running())
         boxes(1 - front_);
-    int left = x0, g = px_of(tok::rail_x0) - px_of(tok::rail_contentX1), y0 = key_mid(s) - h / 2;
+    int left = x0, g = px_of(tok::rail_x0) - px_of(tok::rail_contentX1), y0 = key_mid({s.top, s.bottom}) - h / 2;
     bool text = false;
     for (int i = 0; i < n; i++)
         if (y0 + h > b[i].y0 && y0 < b[i].y1) {
@@ -1749,7 +1764,7 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
     if (line_span_ >= 0 && runs(line_at_, now, lms + lfade)) {
         const board::KeySpan& s = board::kKeySpans[(size_t)line_span_];
         int64_t t = now - line_at_;
-        int left = 0, c = key_mid(s), h = px_of(tok::rail_lineH), fade = 256;
+        int left = 0, c = key_mid({s.top, s.bottom}), h = px_of(tok::rail_lineH), fade = 256;
         if (line_fade_ < 0) {
             left = line_left(s, true);
         } else {
@@ -1891,7 +1906,7 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
         const board::KeySpan& s = board::kKeySpans[(size_t)span_at(kGlyphKeys[i])];
         bool old = turn && i == 1;
         const Pose& w = turn_from_;
-        ys[i] = key_mid(s) - kMarkSide / 2;
+        ys[i] = key_mid({s.top, s.bottom}) - kMarkSide / 2;
         degs[i] = old ? w.deg + (-deg - w.deg) * p : 0;
         scales[i] = old ? w.scale + (out - w.scale) * p : 1;
         as[i] = old ? (int)std::lround(w.a * (1 - p)) : 256;
@@ -2144,13 +2159,17 @@ void Style::paint_form(Canvas& c) const
         if (!lines.empty())
             draw_line(c, st, lines[0], slot.x0, base, rgb, false);
     };
-    Rect t = form_slot(0), n = form_slot(1);
-    if (!c.clip().intersect(t).empty()) {
+    auto card = [&](Rect t, const std::string& title, const std::string& artist) {
+        if (c.clip().intersect(t).empty())
+            return;
         int base = t.y0 + fonts_.ascent(kToastTitle.px);
-        line(kToastTitle, toast_title_, t, base, r.light);
+        line(kToastTitle, title, t, base, r.light);
         base += fonts_.descent(kToastTitle.px) + fonts_.ascent(kToastArtist.px);
-        line(kToastArtist, toast_artist_, t, base, r.text2);
-    }
+        line(kToastArtist, artist, t, base, r.text2);
+    };
+    card(form_slot(form_slot_of(Form::Card)), toast_title_, toast_artist_);
+    card(form_slot(form_slot_of(Form::Hold)), hold_title_, hold_artist_);
+    Rect n = form_slot(form_slot_of(Form::Notice));
     if (!c.clip().intersect(n).empty())
         line(kNoticeLine, notice_line_, n, n.y0 + fonts_.ascent(kNoticeLine.px), r.light);
 }

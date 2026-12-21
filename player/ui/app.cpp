@@ -941,6 +941,8 @@ const char* guard_hint(const Prefs& p)
 constexpr const char* kHoldLine = "hold";
 constexpr const char* kHoldHint = "slide the switch to unlock";
 
+bool hold_words(const Toast& t) { return !t.track() && t.artist() == kHoldLine && t.title() == kHoldHint; }
+
 void copy_surface(const Surface& src, const Surface& dst)
 {
     for (int r = 0; r < dst.h; r++)
@@ -20325,7 +20327,10 @@ void App::style_feed(int64_t now)
             style_raw_ = !off_ && !style_parts_shown();
             style_form_on_ = false;
             if (!style_raw_) {
-                if (toast_.visible(now) && !toast_.track()) {
+                if (toast_.visible(now) && hold_words(toast_)) {
+                    style_.hold(toast_.title(), toast_.artist(), now);
+                    style_form_on_ = true;
+                } else if (toast_.visible(now) && !toast_.track()) {
                     style_.notice(toast_.artist(), now);
                     style_form_on_ = true;
                 } else if (toast_.visible(now) && style_mark_key_ >= 0 && shows == style_mark_shows_) {
@@ -26402,7 +26407,7 @@ void App::hold_locked(int64_t now)
 {
     if (po_ || off_ || over_ == Over::Volume || over_ == Over::Jump || over_ == Over::PullDown)
         return;
-    bool words = toast_.artist() == kHoldLine && toast_.title() == kHoldHint;
+    bool words = hold_words(toast_);
     if (words && toast_holding(now))
         return;
     if ((over_ == Over::Dialog || over_ == Over::Guard) && !words && toast_up(now))
@@ -26410,10 +26415,7 @@ void App::hold_locked(int64_t now)
     toast_.show(now, kHoldLine, kHoldHint);
 }
 
-bool App::hold_toast_up(int64_t now) const
-{
-    return toast_up(now) && toast_.artist() == kHoldLine && toast_.title() == kHoldHint;
-}
+bool App::hold_toast_up(int64_t now) const { return toast_up(now) && hold_words(toast_); }
 
 bool App::player_key(const Event& e) const
 {

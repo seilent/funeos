@@ -722,6 +722,10 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     homeupshared=style:home:1000:0:moves:homeupshared:still:accentoff:teal
     homeupguard=style:home:1000:0:phone:moves:homeupguard:still:accentoff:teal
     corner=style:albums:1000:0:moves:corner:still:accentoff:teal
+    hold=style:albums:1000:0:moves:hold:still:accentoff:teal
+    holdhome=style:home:1000:1:play:moves:holdhome:still:accentoff:teal
+    holdskip=style:albums:1000:1:play:moves:holdskip:still:accentoff:teal
+    holdtap=style:albums:1000:0:moves:holdtap:still:accentoff:teal
     album=style:albums:1000:0:moves:album:still:teal keys=style:albums:1000:1:mix:moves:keys:still:teal
     rapid=style:np:1000:1:mix:moves:rapid:still:teal volume=style:np:1000:0:onalbums:moves:volume:still:teal
     homerapid=style:home:1000:1:mix:moves:homerapid:still:teal

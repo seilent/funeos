@@ -177,6 +177,8 @@ void Style::choose(UiStyle s, ColorScheme c)
     toast_title_.clear();
     toast_artist_.clear();
     notice_line_.clear();
+    hold_title_.clear();
+    hold_artist_.clear();
     form_down_ = Form::None;
     form_ph_ = 0;
     down_ = false;
@@ -672,7 +674,7 @@ void Style::bump(Pl& p, Rect r)
 void Style::bump_form(Form k)
 {
     Pl& p = pl_[kPlText2];
-    p.log.add(p.ver, p.ver + 1, form_slot(k == Form::Card ? 0 : 1));
+    p.log.add(p.ver, p.ver + 1, form_slot(form_slot_of(k)));
     p.ver++;
     seq_++;
 }
@@ -682,6 +684,9 @@ void Style::form_clear(Form k)
     if (k == Form::Card) {
         toast_title_.clear();
         toast_artist_.clear();
+    } else if (k == Form::Hold) {
+        hold_title_.clear();
+        hold_artist_.clear();
     } else {
         notice_line_.clear();
     }
@@ -697,7 +702,7 @@ void Style::form_drop()
     form_ = form_next_ = FormRun{};
 }
 
-void Style::form_show(Form k, int span, int64_t now)
+void Style::form_show(Form k, board::Span span, int64_t now)
 {
     if (!drawn_) {
         form_drop();
@@ -766,13 +771,13 @@ void Style::form_step(int64_t now)
         if (form_.kind == Form::Card && form_.drawn && form_next_.kind == Form::None)
             form_out(now);
     }
-    const char* name = form_.kind == Form::Card ? "toast" : "notice";
+    const char* name = form_.kind == Form::Card ? "toast" : form_.kind == Form::Hold ? "hold" : "notice";
     uint32_t v = pl_[kPlText2].ver;
     if (form_.kind != Form::None && form_.drawn && form_.in_at < 0) {
         if (whole_(kStyText2, v)) {
             form_.in_at = now;
-            form_.a0 = form_.b0 = form_.kind == Form::Card ? px_of(tok::rail_toastShift)
-                                                           : px_of(tok::rail_noticeY0) - px_of(tok::rail_noticeY1);
+            form_.a0 = form_.b0 = from_rail(form_.kind) ? px_of(tok::rail_toastShift)
+                                                        : px_of(tok::rail_noticeY0) - px_of(tok::rail_noticeY1);
             log_info("funeos: style move %s asked %lld at %lld end %lld\n", name, (long long)form_.asked,
                      (long long)now, (long long)form_end(form_));
         } else if (!form_.said && now - form_.asked > kMoveWaitMs) {
@@ -823,7 +828,7 @@ void Style::form_out(int64_t now)
 
 int64_t Style::form_land(const FormRun& r) const
 {
-    bool card = r.kind == Form::Card;
+    bool card = from_rail(r.kind);
     return r.in_at + (card ? ms_of(tok::rail_toastLead) + ms_of(tok::rail_toastIn) : ms_of(tok::rail_noticeIn));
 }
 
@@ -831,13 +836,13 @@ int64_t Style::form_out_at(const FormRun& r) const
 {
     if (r.out_at >= 0)
         return r.out_at;
-    bool card = r.kind == Form::Card;
+    bool card = from_rail(r.kind);
     return std::max(form_land(r), r.hold_from) + (card ? ms_of(tok::rail_toastHold) : ms_of(tok::rail_noticeHold));
 }
 
 int64_t Style::form_end(const FormRun& r) const
 {
-    bool card = r.kind == Form::Card;
+    bool card = from_rail(r.kind);
     int out = card ? ms_of(tok::rail_toastLead) + ms_of(tok::rail_toastOut) : ms_of(tok::rail_noticeOut);
     return form_out_at(r) + out;
 }

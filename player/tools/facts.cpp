@@ -21,7 +21,8 @@ namespace absent {
 struct None {
 };
 constexpr None kColumnW{}, kCtlRouteKept{}, kExfatTreePass{}, kExfatUtf8Charset{}, kGlId{}, kGpuCounts{},
-    kGpuCountsStyle{}, kGpuCountsTileGlow{}, kJackWakeCount{}, kPcmCard{}, kPcmDevice{}, kRecBusybox{}, kSetupDisk{};
+    kGpuCountsStyle{}, kGpuCountsTileGlow{}, kHoldSpan{}, kJackWakeCount{}, kPcmCard{}, kPcmDevice{}, kRecBusybox{},
+    kSetupDisk{};
 constexpr None kGlLibDir{}, kGlLibs{}, kGlVersion{}, kGlOom{}, kGlAsBaseKb{}, kGlAsFloorKb{}, kGlNofile{}, kGlLateNs{},
     kGlHungNs{}, kGlReapNs{}, kGlHelperNodes{}, kGlPlayerRefuse{}, kGpuUpRate{}, kGpuFrameUs{}, kGpuDelta0KiB{},
     kGpuRestMs{}, kGpuUpTick{}, kGpuPaintRate{}, kGpuPaintTick{}, kGpuBeginMs{}, kGpuHolds{}, kGpuPoolKb{},
@@ -493,6 +494,7 @@ int values()
     FD_TRAIT(kTouchRawH) FD_TRAIT(kTouchBlankFb) FD_TRAIT(kKeyRingCw) FD_TRAIT(kKeyRingCcw) FD_TRAIT(kRingPairMs)
     FD_TRAIT(kKeyPrev) FD_TRAIT(kKeyPlay) FD_TRAIT(kKeyNext) FD_TRAIT(kKeyPower) FD_TRAIT(kKeyVolUp)
     FD_TRAIT(kKeyVolDown) FD_TRAIT(kKeyMap) FD_TRAIT(kNextKeyAbove) FD_TRAIT(kKeySpans) FD_TRAIT(kKnobSpan)
+    FD_TRAIT(kHoldSpan)
     FD_TRAIT(kPrevNextVol) FD_TRAIT(kCwLouder) FD_TRAIT(kAdcHoldMs) FD_TRAIT(kPcmCard) FD_TRAIT(kPcmDevice)
     FD_TRAIT(kPcmName) FD_TRAIT(kCtlLeft) FD_TRAIT(kCtlRight) FD_TRAIT(kCtlBalanceL) FD_TRAIT(kCtlBalanceR)
     FD_TRAIT(kCodecSys) FD_TRAIT(kCodecPower) FD_TRAIT(kCodecGain) FD_TRAIT(kCodecHardMute) FD_TRAIT(kCodecLoader)

@@ -56,6 +56,7 @@ constexpr bool kNextKeyAbove = true;
 constexpr std::array<KeySpan, 5> kKeySpans{
     {{kKeyVolUp, 202, 307}, {kKeyVolDown, 353, 455}, {kKeyNext, 547, 608}, {kKeyPlay, 686, 745}, {kKeyPrev, 826, 887}}};
 constexpr std::array<Span, 0> kKnobSpan{};
+constexpr Span kHoldSpan{1017, 1128};
 constexpr bool kPrevNextVol = false;
 constexpr bool kCwLouder = false;
 constexpr int kAdcHoldMs = 500;

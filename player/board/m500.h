@@ -59,6 +59,7 @@ constexpr KeyMap kKeyMap = KeyMap::Icons;
 constexpr bool kNextKeyAbove = false;
 constexpr std::array<KeySpan, 3> kKeySpans{{{kKeyPrev, 495, 632}, {kKeyPlay, 637, 771}, {kKeyNext, 776, 911}}};
 constexpr std::array<Span, 1> kKnobSpan{{{116, 232}}};
+constexpr Span kHoldSpan{1001, 1115};
 constexpr bool kPrevNextVol = false;
 constexpr bool kCwLouder = false;
 constexpr int kAdcHoldMs = 500;

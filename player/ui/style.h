@@ -102,8 +102,10 @@ constexpr int kFormSlotH = 96,
 constexpr Rect form_slot(int i)
 {
     int y = kHeroSlots * kHeroSlotH + i * kFormSlotH;
-    return {0, y, i ? kText2W : kToastSlotW, y + kFormSlotH};
+    return {0, y, i == 1 ? kText2W : kToastSlotW, y + kFormSlotH};
 }
+
+constexpr int kFormSlots = 3;
 
 constexpr int kArtSlots = 15, kArtSlotH = 80, kArtSlotDy = 36, kTextSlots = 25, kTextSlotH = 48, kTextSlotDy = 24;
 constexpr int kArtAbove = 3, kTextAbove = 6;
@@ -155,9 +157,10 @@ static_assert(all_inside(digit_rect, kDigitCells, kMarkW, kMarkH),
               "every volume digit cell sits inside the StyMark extent");
 static_assert(kDigitX >= kMarks * kMarkPitch, "the volume digits sit after the rail glyph cells");
 static_assert(all_inside(hero_slot, kHeroSlots, kText2W, kText2H), "every hero slot sits inside the StyText2 extent");
-static_assert(all_inside(form_slot, 2, kText2W, kText2H), "the toast and notice slots sit inside the StyText2 extent");
-static_assert(form_slot(0).y0 >= hero_slot(kHeroSlots - 1).y1 && form_slot(1).y0 >= form_slot(0).y1,
-              "the toast and notice slots sit below the hero slots and apart");
+static_assert(all_inside(form_slot, kFormSlots, kText2W, kText2H),
+              "the toast, notice and hold slots sit inside the StyText2 extent");
+static_assert(all_apart(form_slot, kFormSlots) && form_slot(0).y0 >= hero_slot(kHeroSlots - 1).y1,
+              "the toast, notice and hold slots sit below the hero slots and apart");
 static_assert(all_inside(np_slot, kNpSlots, kPortraitW, kNpSlots * kNpSlotH),
               "every Now Playing slot sits inside the StyT extent");
 static_assert(px_of(tok::rail_glyphX1) - px_of(tok::rail_glyphX0) == kMarkSide, "a rail glyph cell is square");
@@ -306,6 +309,7 @@ public:
     void volume(int dir, int pct, int64_t now);
     bool toast(const std::string& title, const std::string& artist, int key, int64_t now);
     void notice(const std::string& line, int64_t now);
+    void hold(const std::string& title, const std::string& artist, int64_t now);
     void form_out(int64_t now);
     bool form_up(int64_t now) const;
     bool form_showing(int64_t now) const;
@@ -459,10 +463,12 @@ private:
         int64_t pos, len;
         bool held;
     };
-    enum class Form : uint8_t { None, Card, Notice };
+    enum class Form : uint8_t { None, Card, Notice, Hold };
+    static constexpr bool from_rail(Form k) { return k == Form::Card || k == Form::Hold; }
+    static constexpr int form_slot_of(Form k) { return k == Form::Notice ? 1 : k == Form::Hold ? 2 : 0; }
     struct FormRun {
         Form kind = Form::None;
-        int span = -1;
+        board::Span span{};
         int64_t asked = -1, in_at = -1, out_at = -1, hold_from = -1;
         int a0 = 0, b0 = 0;
         bool drawn = true, swap = false, said = false;
@@ -600,7 +606,7 @@ private:
     void push_move(Screen s, uint32_t item, int64_t now, Rect from, bool ring, Hit hit = Hit::None);
     void bump(Pl& p, Rect r);
     void bump_form(Form k);
-    void form_show(Form k, int span, int64_t now);
+    void form_show(Form k, board::Span span, int64_t now);
     void form_step(int64_t now);
     void form_drop();
     void form_clear(Form k);
@@ -742,7 +748,7 @@ private:
     TrackMove tm_;
     HomeHold home_hold_;
     FormRun form_, form_next_;
-    std::string toast_title_, toast_artist_, notice_line_;
+    std::string toast_title_, toast_artist_, notice_line_, hold_title_, hold_artist_;
     Form form_down_ = Form::None;
     int form_ph_ = 0;
     int np_cell_[kNpCells] = {kCellNp, kCellNp + 1, kCellNp + 2};
@@ -796,6 +802,7 @@ struct NoStyle {
     void volume(int dir, int pct, int64_t now);
     bool toast(const std::string& title, const std::string& artist, int key, int64_t now);
     void notice(const std::string& line, int64_t now);
+    void hold(const std::string& title, const std::string& artist, int64_t now);
     void form_out(int64_t now);
     bool form_up(int64_t now) const;
     bool form_showing(int64_t now) const;

@@ -460,7 +460,7 @@ struct FrameScratch {
     const void* scrim_store = nullptr;
     std::vector<uint8_t> scrim_rows;
     uint32_t scrim_ver = 0, scrim_gen = 0, scrim_seen_ver = 0, scrim_seen_gen = 0;
-    bool scrim_used = false, pan_said = false;
+    bool scrim_used = false, pan_said = false, depth_said = false;
     uint32_t row_builds = 0, turn_builds = 0, map_builds = 0, scrim_builds = 0, scrim_hits = 0, flat_builds = 0;
     uint32_t copy_direct = 0, inplace = 0;
     uint32_t mip_inplace = 0, mip_builds = 0, mip_redraws = 0, mip_hits = 0;

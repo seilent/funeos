@@ -4606,10 +4606,23 @@ void lend_check(const Frame& f, const FrameSources& src, FrameScratch& sc)
             sc.windows_yield(p);
 }
 
+bool too_deep(const Frame& f, FrameScratch& sc)
+{
+    if (!f.over_depth)
+        return false;
+    if (!sc.depth_said) {
+        sc.depth_said = true;
+        fprintf(stderr, "funeos: frame %s nests groups past depth %d, not drawn\n", f.label, kFrameDepth);
+    }
+    return true;
+}
+
 }
 
 bool frame_draw_ops(const Frame& f, int i0, int i1, Canvas& c, const FrameSources& src, FrameScratch& sc)
 {
+    if (too_deep(f, sc))
+        return false;
     Tgt t{c.surface(), c.mask(), c.clip()};
     bool ok = true;
     draw_range(f, i0, std::min(i1, f.n), t, 0, 0, kScreen, src, sc, 0, 0, -1, ok, nullptr);
@@ -4749,7 +4762,10 @@ bool frame_draw(const Frame& f, Canvas& c, const FrameSources& src, FrameScratch
     bool ok = true;
     sc.scrim_used = false;
     sc.mv_used = false;
-    if (pl.pan.bad >= 0) {
+    if (too_deep(f, sc)) {
+        c.ground(c.clip(), f.ground);
+        ok = false;
+    } else if (pl.pan.bad >= 0) {
         c.ground(c.clip(), f.ground);
         ok = false;
         if (!sc.pan_said) {

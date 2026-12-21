@@ -1580,8 +1580,8 @@ UpdEnd Engine::run()
     return finish();
 }
 
-bool mount_ro(const UpdEnv& env, const std::string& dev, const std::string& at, const char* type,
-              const char* data = "", bool ro = true)
+bool mount_part(const UpdEnv& env, const std::string& dev, const std::string& at, const char* type, const char* data,
+                bool ro)
 {
     mkdirs(at);
     return env.mount(dev.c_str(), at.c_str(), type, (ro ? MS_RDONLY : 0) | MS_NODEV | MS_NOSUID | MS_NOEXEC,
@@ -1680,7 +1680,7 @@ bool card_mount(const UpdEnv& env, const std::string& at, std::string* again = n
         return false;
     }
     const char* type = card_mount_type(l.fs);
-    return *type && mount_ro(env, env.dev_dir + "/" + l.node, at, type, "", ro);
+    return *type && mount_part(env, env.dev_dir + "/" + l.node, at, type, "", ro);
 }
 
 std::string file_stamp(const std::string& path)
@@ -1984,7 +1984,7 @@ bool upd_mount_data(const UpdEnv& env, const std::string& at, const std::functio
     std::string dev = emmc_part("funeos", env.sys_block, env.dev_dir), guid;
     if (feed)
         feed();
-    if (dev.empty() || !part_guid(env, dev, guid) || !mount_ro(env, dev, at, "ext4", noload ? "noload" : ""))
+    if (dev.empty() || !part_guid(env, dev, guid) || !mount_part(env, dev, at, "ext4", noload ? "noload" : "", true))
         return false;
     std::string mark = read_text(at + "/.funeos-data");
     if (mark.substr(0, mark.find('\n')) == guid)

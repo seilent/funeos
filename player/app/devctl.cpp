@@ -519,7 +519,7 @@ void DevCtl::pass(int64_t now, uint32_t frame, bool blind)
     }
     rest_now_ = !blind && !s.hold && app_.held_inputs() == 0 && !app_.np_waiting() &&
                 DevTree::still(app_, scope, now) && (!app_.walk_calm() || app_.walk_settled(now));
-    if (rest_now_ && !rest_said_)
+    if (rest_now_ && (!rest_said_ || strcmp(ring_[seq_ % kDevRing].id, scope)))
         put(DevRk::Rest, now, 0, 0, 0, nullptr, scope);
 }
 

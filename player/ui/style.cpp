@@ -484,7 +484,9 @@ void Style::prepare(int64_t now)
     } else if (rest_at_ < 0) {
         rest_at_ = now;
         bar_t_ = -1;
+        idle_start(now);
     }
+    idle_step(now);
     Screen top = stack_.back().screen;
     if (tm_.to >= 0 && tm_.at < 0 && !busy() && (!drawn_ || (top != Screen::Home && top != Screen::Np)))
         track_land(now);
@@ -1296,6 +1298,38 @@ bool Style::idles() const
 {
     Screen top = stack_.back().screen;
     return !held_still_ && (top == Screen::Home || (top == Screen::Np && !shown_.now.valid));
+}
+
+void Style::idle_start(int64_t now)
+{
+    idle_rng_.seed(++idle_rest_);
+    idle_.fill(IdleBand{});
+    idle_next_ = now;
+}
+
+void Style::idle_step(int64_t now)
+{
+    if (rest_at_ < 0 || idle_next_ < 0)
+        return;
+    const int hs[] = {px_of(tok::rail_idleBand0), px_of(tok::rail_idleBand1), px_of(tok::rail_idleBand2),
+                      px_of(tok::rail_idleBand3)};
+    std::uniform_int_distribution<int> pick(0, (int)std::size(hs) - 1);
+    std::uniform_int_distribution<int> rise(ms_of(tok::rail_idleRiseMin), ms_of(tok::rail_idleRiseMax));
+    std::uniform_int_distribution<int> gap(ms_of(tok::rail_idleGapMin), ms_of(tok::rail_idleGapMax));
+    while (idle_next_ <= now) {
+        IdleBand* slot = &idle_[0];
+        for (IdleBand& b : idle_)
+            if (b.at < 0 || b.at + b.rise <= idle_next_) {
+                slot = &b;
+                break;
+            } else if (b.at < slot->at) {
+                slot = &b;
+            }
+        slot->h = hs[pick(idle_rng_)];
+        slot->rise = rise(idle_rng_);
+        slot->at = idle_next_;
+        idle_next_ += gap(idle_rng_);
+    }
 }
 
 void Style::settle()

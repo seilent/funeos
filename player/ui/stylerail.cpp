@@ -21,8 +21,14 @@ constexpr uint16_t kOpPage = 0, kOpHeroText = 1, kOpHeroCell = 2, kOpTrack = 3, 
                    kOpFoldGround = kOpHomeBody + 2, kOpFold = kOpHomeBody + 3, kOpGrowFade = 60, kOpBands = 61,
                    kOpRise = 65, kOpBandKeys = 66, kOpFly = 70, kOpFlyRing = 71, kOpStrip = 75, kOpStripCover = 76,
                    kOpOldLines = 77, kOpNewLines = 78, kOpStripVeil = 79, kOpRingFills = 81, kOpRail = 88;
-constexpr uint16_t kRailGround = 0, kRailIdle = 1, kRailGlyphs = 3, kRailTurn = 6, kRailFill = 7, kRailOnKey = 8,
-                   kRailSpans = 11, kRailOnAccent = 14, kRailTicks = 17, kRailTurnOnKey = 19, kRailTurnOnAccent = 20;
+constexpr uint16_t kRailGround = 0, kRailIdle = 1, kRailGlyphs = 5, kRailTurn = 8, kRailFill = 9, kRailOnKey = 10,
+                   kRailSpans = 13, kRailOnAccent = 16, kRailTicks = 19, kRailTurnOnKey = 21, kRailTurnOnAccent = 22;
+static_assert(kRailIdle + kIdleBands == kRailGlyphs, "each idle band has its own rail id");
+static_assert((tok::rail_idleRiseMax + tok::rail_idleGapMin - 1) / tok::rail_idleGapMin <= kIdleBands,
+              "the idle ring holds every band in flight");
+static_assert(tok::rail_idleBand3 >= tok::rail_idleBand0 && tok::rail_idleBand3 >= tok::rail_idleBand1 &&
+                  tok::rail_idleBand3 >= tok::rail_idleBand2,
+              "the idle travel clears the tallest band");
 constexpr uint16_t kOpRows = 1, kOpAlbumCell = 1, kOpAlbumRows = 2, kOpRing = 30;
 constexpr uint16_t kOpNpLines = 1, kOpNpCell = 2, kOpNpTrack = 3, kOpNpFill = 4, kOpNpName = 5, kOpNpVeil = 6;
 constexpr uint16_t kOpFocus = 58, kOpKeyLine = 80, kOpFlyVeil = 85, kOpTab = 86, kOpLabel = 89, kOpHide = 90,
@@ -1881,16 +1887,16 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
         o->rgb = r.rail;
     }
     if (live && !held_still_ && rest_at_ >= 0 && !busy() && stack_.back().screen == Screen::Home) {
-        int64_t t = now - rest_at_;
-        int ims = ms_of(tok::rail_idleMs), ia = fx_round(fx_mul(fx_int(256), tok::rail_idleA));
-        const int hs[] = {px_of(tok::rail_idleBand0), px_of(tok::rail_idleBand1)};
-        for (int j = 0; j < 2; j++) {
-            int64_t s = t - (int64_t)ms_of(tok::rail_idleGap) * j;
-            if (s < 0)
+        int ia = fx_round(fx_mul(fx_int(256), tok::rail_idleA));
+        int64_t travel = kScreen.y1 + px_of(tok::rail_idleBand3);
+        for (int j = 0; j < kIdleBands; j++) {
+            const IdleBand& b = idle_[j];
+            int64_t age = now - b.at;
+            if (b.at < 0 || age < 0 || age >= b.rise)
                 continue;
-            int travel = kScreen.y1 + hs[1], y = kScreen.y1 - (int)(travel * (s % ims) / ims);
+            int y = kScreen.y1 - (int)(travel * age / b.rise);
             if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kRailIdle + j))) {
-                o->src = {rx0, y, rx1, y + hs[j]};
+                o->src = {rx0, y, rx1, y + b.h};
                 o->rgb = r.key;
                 o->a = ia;
             }

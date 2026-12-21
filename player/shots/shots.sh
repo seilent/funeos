@@ -732,7 +732,7 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     rapid=style:np:1000:1:mix:moves:rapid:still:teal volume=style:np:1000:0:onalbums:moves:volume:still:teal
     homerapid=style:home:1000:1:mix:moves:homerapid:still:teal
     homekey=style:home:1000:1:moves:homekey:still:teal
-    idle=style:home:1000:0:moves:idle:teal barnp=style:home:1000:0:none:moves:barnp:teal
+    idle=style:home:1000:1:play:moves:idle:teal barnp=style:home:1000:0:none:moves:barnp:teal
     fling=style:albums:1000:0:moves:fling:teal flingbig=stylebig:style:albums:1000:0:moves:fling:teal
     plnp=style:playlist:1000:0:moves:plnp:still:teal songsnp=style:songs:1000:0:moves:songsnp:still:teal
     songsoff=style:songs:1000:0:moves:songsoff:still:teal ringnp=style:albums:1000:1:play:moves:ringnp:still:teal

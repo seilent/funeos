@@ -4,6 +4,7 @@
 #include <functional>
 #include <memory>
 #include <array>
+#include <random>
 #include <string>
 #include <utility>
 #include <vector>
@@ -128,6 +129,7 @@ constexpr int kTextRowsFit = rows_fit(tok::rail_textTop, tok::rail_textPitch);
 constexpr int kNpSlots = 3, kNpSlotH = 416;
 constexpr int kNpLinesTop = px_of(tok::rail_npTitleBaseline) - px_of(tok::rail_npTitleLine);
 constexpr int kNpBoxes = 6;
+constexpr int kIdleBands = 4;
 
 constexpr Rect np_slot(int i) { return {0, i * kNpSlotH, kPortraitW, (i + 1) * kNpSlotH}; }
 
@@ -646,6 +648,8 @@ private:
     int veil(int64_t now) const;
     bool answering(int64_t now) const;
     bool idles() const;
+    void idle_start(int64_t now);
+    void idle_step(int64_t now);
     bool bar_rests(int64_t now) const;
     void tab_pose(int64_t now, int& dx, int& fade) const;
     void tab_rect(int64_t now, int& top, int& bottom) const;
@@ -771,6 +775,14 @@ private:
     std::array<uint8_t, kSectionCount> scrub_sec_{};
     std::array<int, kSectionCount> scrub_row_{};
     int64_t rest_at_ = -1, bar_t_ = -1;
+    struct IdleBand {
+        int64_t at = -1;
+        int rise = 0, h = 0;
+    };
+    std::array<IdleBand, kIdleBands> idle_{};
+    int64_t idle_next_ = -1;
+    uint32_t idle_rest_ = 0;
+    std::mt19937 idle_rng_;
     Slot slots_[kNpSlots];
     int line_slot_ = 0, line_left_ = 0;
     TrackMove tm_;

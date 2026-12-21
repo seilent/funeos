@@ -2255,7 +2255,7 @@ int NowPlaying::drop_of(const Shown& t, Drop& d) const
     Rect clip{px(kLay.text_x), 0, px(kLay.text_right), kPortraitH};
     int x64 = to64(tok::npTextX), fx64 = to64(kLay.text_x), clear = fx_round(tok::markClearPx), drop = 0, got = 0;
     bool lyr = lyrics_shown();
-    size_t most = lyr ? 1 : (size_t)(tok::nameLines >> kFxBits);
+    size_t most = 1;
     TextStyle fs = from_role().style(), as = artist_role().style(), ls = album_role().style(),
               ts = title_role().style(), ns = next_role(variant_).style();
     auto wrap = [&](const TextStyle& st, const std::string& s, int at64, size_t n, TextBlock& b) {
@@ -2283,11 +2283,6 @@ int NowPlaying::drop_of(const Shown& t, Drop& d) const
     int ty = px(tok::npTitleY), nl = next_lines();
     int floor = nl > 0 ? std::max(ty, px(next_base(nl - 1))) : ty;
     auto owed = [&] { return std::max(0, ty + add[0] + add[1] + add[2] + add[3] - floor); };
-    for (int i : {3, 2})
-        while (owed() > give && d.head[i].lines.size() > 1) {
-            wrap(*styles[i], *texts[i], x64, d.head[i].lines.size() - 1, d.head[i]);
-            add[i] = more(d.head[i]) * d.gap[i];
-        }
     int push = add[0] + add[1] + add[2], cut = std::min(owed(), give);
     d.side = side - cut;
     d.title_dy = push - cut;
@@ -2300,8 +2295,6 @@ int NowPlaying::drop_of(const Shown& t, Drop& d) const
         const std::string& nt = k ? t.later[(size_t)k - 1] : t.next;
         int nx64 = to64(tok::npTextX + tok::npNextIndent), first = px(next_base(k)) + d.title_dy + add[3] + extra;
         wrap(ns, nt, nx64, most, b);
-        if (first + more(b) * d.next_gap > floor && b.lines.size() > 1)
-            wrap(ns, nt, nx64, 1, b);
         whole = whole && b.complete;
         if (first + more(b) * d.next_gap > floor)
             break;

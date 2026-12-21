@@ -25,8 +25,8 @@ constexpr int64_t kGpuBeginBytes = ((kGpuBeginMs * 1000000 + kFrameNs - 1) / kFr
 constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Jump", "Press",      "NpUnder", "NpAhead",
                                        "QpPages",  "Fan",      "BootLogo",   "Lock", "PageArrive", "PageDrag",
                                        "OvPage",   "StyleRest", "StyleMove", "Read", "JumpAhead", "Nav", "Lift",
-                                       "HomeSubs", "MovePrep",  "WordRest",  "MoveWords", "AlbumArt"};
-static_assert(std::size(kWarmByName) == (size_t)WarmBy::AlbumArt + 1, "a log name for every warm set tag");
+                                       "HomeSubs", "MovePrep",  "WordRest",  "MoveWords", "AlbumArt", "Pull"};
+static_assert(std::size(kWarmByName) == (size_t)WarmBy::Pull + 1, "a log name for every warm set tag");
 constexpr const char* kRestGates[] = {"none", "run", "press", "down", "wait"};
 constexpr const char* kDrawNames[] = {"pinned", "whole", "stand", "stale", "hold"};
 constexpr int kSaidGpuRun = 60;
@@ -1750,7 +1750,7 @@ void GlBackend::rest_step(const RestTick& tick)
                  table_.owed_forced(), table_.owed_left());
         owed_from_ = -1;
     }
-    if (tick.pan || !p_ || p_->gpu_off() || !open() || !warm_owed())
+    if (tick.pan || !p_ || p_->gpu_off() || !open() || (!warm_owed() && !refill_owed()))
         return;
     uint16_t hl = held_.t == (uint8_t)Try::Stale ? held_.stale_layer : held_.miss.layer;
     bool own = run_.path == GpuPath::None && held_key() != 0 && in_sets(hl),
@@ -1796,6 +1796,8 @@ void GlBackend::warm_rest(const RestTick& tick)
     }
     rest_up_ += up;
     spend(up, Spend::Ahead);
+    if (refill_owed())
+        refill();
     if (!sets_owed(false))
         stand_reset();
     warm_spans();
@@ -1807,6 +1809,36 @@ void GlBackend::warm_rest(const RestTick& tick)
         log_info("funeos: gl rest: spent %lld of %lld, owed %d, stood down %s\n", (long long)up, (long long)cap,
                  sets_owed(), kRestGates[0]);
     rest_gate_ = 0;
+}
+
+bool GlBackend::refill_owed() const
+{
+    if constexpr (!board::kGlOwnCopy)
+        return false;
+    int key = refill_ ? painted_key(refill_) : 0;
+    if (!key || key >= (int)paint_.size() || !paint_[(size_t)key].known)
+        return false;
+    const PaintRec& r = paint_[(size_t)key];
+    return held(key, gpu_painted_id(key, r.e.gen), r.e.version) && table_.dirty(key);
+}
+
+void GlBackend::refill()
+{
+    uint32_t done = p_->gpu_done_seq(), seq = 0;
+    if (!bind(kGpuPageSnapKey, 2) || table_.buf_sampled(kGpuPageSnapKey, 0, done))
+        return;
+    GlFrameCmd c;
+    c.flags = kGlCmdNoClear;
+    c.damage = GlRect{gl::kScreenSlotW - 1, gl::kScreenSlotH - 1, gl::kScreenSlotW, gl::kScreenSlotH};
+    c.count = 1;
+    GlDraw& d = c.draws[0];
+    d.op = GlOp::Quad;
+    d.src[0] = (uint32_t)painted_key(refill_);
+    d.sub[0] = GlRect{0, 0, 1, 1};
+    d.clip = c.damage;
+    gl_rect(d.m, gl::kScreenSlotW - 1, gl::kScreenSlotH - 1, 1, 1, gl::kScreenSlotW, gl::kScreenSlotH);
+    if (p_->gpu_flatten(c, kGpuPageSnapKey, 0, seq) == GpuPost::Posted)
+        table_.flat(kGpuPageSnapKey, 0, seq);
 }
 
 void GlBackend::warm_said()

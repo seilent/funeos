@@ -747,6 +747,7 @@ public:
     bool snap_carry(int key, uint32_t layer, uint32_t version);
     void snap_drop(int key);
     void snap_gone();
+    void own_refill(uint16_t layer) { refill_ = layer; }
     bool sampled(int key) const;
     bool pinned(int key) const { return std::find(pins_.begin(), pins_.end(), (uint16_t)key) != pins_.end(); }
     bool masters_owed(const FrameSources& src) const;
@@ -1080,6 +1081,8 @@ private:
     int64_t warm_up(int64_t& budget, int64_t left, bool frame, int64_t end = -1);
     bool warm_late(int64_t& budget, int64_t paint, int64_t copy) const;
     void warm_rest(const RestTick& tick);
+    bool refill_owed() const;
+    void refill();
     void warm_said();
     int sets_owed(bool landing = true) const;
     void warm_spans();
@@ -1193,6 +1196,7 @@ private:
     std::vector<uint16_t> cur_, posted_, warm_[kWarmOwners], id_layers_;
     std::vector<WarmSet> sets_;
     std::vector<uint16_t> gone_;
+    uint16_t refill_ = 0;
     uint32_t posted_seq_ = 0, frame_ = 0, pool_gen_ = 0, stamp_ = 0;
     int64_t rest_up_ = 0, rest_at_ = -1;
     int rest_gate_ = 0;

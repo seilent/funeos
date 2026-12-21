@@ -117,6 +117,7 @@ public:
     int bufs(int slot) const { return slot < 1 || slot > (int)slots_.size() ? 0 : slots_[slot - 1].n; }
     bool bound(int slot) const { return slot >= 1 && slot <= (int)slots_.size() && slots_[slot - 1].on; }
     int cur(int slot) const { return bound(slot) ? slots_[slot - 1].cur : -1; }
+    bool dirty(int slot) const { return cur(slot) >= 0 && slots_[slot - 1].b[cur(slot)].dirty; }
     bool sampled(int slot, uint32_t done) const;
     bool id_busy(uint32_t id, uint32_t done) const;
     bool write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band, uint32_t done,

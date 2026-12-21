@@ -4151,6 +4151,14 @@ private:
     bool panel_by_id() const;
     void panel_latch();
     bool panel_draws();
+    const DamageLog& panel_log(uint16_t id) const;
+    bool pull_owns() const;
+    void pull_warm(int64_t now);
+    void pull_rest_take(const PullDown::Info& i, int64_t now);
+    Painted pull_paint(Canvas& o, Rect r);
+    uint32_t pull_version() const;
+    uint32_t pull_panel_ver(bool by_id);
+    Rect pull_panel_moved();
     bool pane_diffs() const;
     bool panel_diffs() const;
     void panel_take(int64_t now);
@@ -4308,6 +4316,9 @@ private:
     static constexpr void np_pose_end() {}
     static constexpr void np_first_step(int64_t) {}
     static constexpr bool panel_draws() { return false; }
+    const DamageLog& panel_log(uint16_t) const { return over_log_; }
+    uint32_t pull_panel_ver(bool) const { return over_ver_; }
+    static Rect pull_panel_moved() { return {}; }
     static constexpr bool panel_extent(uint16_t, PaintedExt&) { return false; }
     static constexpr Painted panel_content(uint16_t, uint32_t, Canvas&, int, int, int) { return Painted::Gone; }
     static constexpr bool qp_art_latch() { return false; }
@@ -5815,6 +5826,11 @@ private:
     Rect panel_id_r_;
     uint32_t panel_id_gen_ = 0, panel_id_seq_ = 0;
     uint16_t panel_id_ = 0;
+    static constexpr uint32_t kPullVer0 = 1u << 31;
+    PullDown pull_rest_;
+    DamageLog pull_log_;
+    uint32_t pull_ver_ = kPullVer0, pull_gen_ = 0, pull_named_ = 0, pull_panel_ = 0;
+    bool pull_ready_ = false, pull_said_ = false;
     GpuLayer gpu_mv_[(int)gl::RowTail - (int)gl::Toast];
     HudPut hud_put_[4];
     mutable uint32_t hud_used_[4] = {};

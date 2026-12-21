@@ -5346,12 +5346,23 @@ void App::record_play()
         id = lib->track(t).id;
     else
         return;
+    if (id != tick_id_) {
+        tick_id_ = id;
+        if (v && v->kind == RemoteKind::Phone && phone_tracks_)
+            phone_tracks_->played(v->path);
+    }
+    int64_t after = (int64_t)(tok::history_after >> kFxBits) * 1000, dur = player_->duration_ms();
+    if (dur > 0)
+        after = std::min<int64_t>(after, dur - ms(tok::history_tail));
+    record_due_ = -1;
     if (id == last_played_)
         return;
+    if (int64_t pos = player_->position_ms(); pos < after) {
+        record_due_ = now_ + std::max<int64_t>(ms(tok::motion_progress), after - pos);
+        return;
+    }
     last_played_ = id;
     marks_->played(id);
-    if (v && v->kind == RemoteKind::Phone && phone_tracks_)
-        phone_tracks_->played(v->path);
 }
 
 void App::plays_tick()
@@ -30108,6 +30119,8 @@ int64_t App::wake_step() const
         take(now_ + ms(tok::motion_progress));
     if (player_)
         take(player_->due());
+    if (player_ && player_->playing())
+        take(record_due_);
     if (player_ && !off_ && np_phone_at_ >= 0 && phone_row(player_->track()))
         take(np_phone_at_ + kNpPhonePollMs);
     if (player_ && player_->postponed() && (!postpone_ || !move_.live() || phase_ != Phase::NpEnter))

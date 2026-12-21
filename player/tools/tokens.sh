@@ -39,6 +39,11 @@ NF != 3 { printf "tokens.sh: bad line %s\n", $0 > "/dev/stderr"; bad = 1; exit 1
     if ($2 ~ /^-?[0-9]+(\.[0-9]+)?$/) {
         v = $2 * 65536
         num[n] = v < 0 ? int(v - 0.5) : int(v + 0.5)
+        if (num[n] > 2147483647 || num[n] < -2147483648) {
+            printf "tokens.sh: %s:%d: %s %s %s leaves int32 as Q16\n", FILENAME, FNR, $1, $2, $3 > "/dev/stderr"
+            bad = 1
+            exit 1
+        }
         kind[n] = "num"
     } else if ($2 ~ /^#[0-9A-Fa-f]{6}$/) {
         num[n] = sprintf("0x%s", toupper(substr($2, 2)))

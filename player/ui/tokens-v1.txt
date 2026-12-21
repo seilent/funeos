@@ -2063,6 +2063,8 @@ input.saverWakeEatMs 66 ms
 power.screenOffDefaultS 300 s
 history.rows 100 count
 history.tableCap 2000 count
+history.after 60 s
+history.tail 1000 ms
 quickplay.tiles 8 count
 bt.pairingS 120 s
 bt.discoverS 120 s

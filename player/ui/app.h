@@ -5215,7 +5215,8 @@ private:
     bool present_ok_ = false;
     int albcol_pending_ = -1;
     bool albcol_due_ = false;
-    uint64_t last_played_ = 0;
+    uint64_t last_played_ = 0, tick_id_ = 0;
+    int64_t record_due_ = -1;
     bool qp_front_ = false, pan_moving_ = false, pan_drag_ = false, pan_finishing_ = false;
     bool front_dirty_ = true;
     int64_t pan_from_ = -1, pan_until_ = -1;

@@ -108,6 +108,7 @@ public:
     static std::shared_ptr<const Snapshot> from(std::vector<uint8_t> bytes, int paths_fd, std::string* err);
     static std::shared_ptr<const Snapshot> build(LibParts parts, uint64_t paths_stamp, int paths_fd);
     static std::shared_ptr<const Snapshot> load(const std::string& dir, std::string* err);
+    static std::shared_ptr<const Snapshot> mapped(const Snapshot& built, const std::string& dir, std::string* err);
     static bool probe(const std::string& dir, std::string* err);
     static std::shared_ptr<const Snapshot> empty();
     static uint32_t paths_reads();
@@ -146,6 +147,8 @@ public:
 
 private:
     Snapshot();
+    static std::shared_ptr<const Snapshot> check(std::shared_ptr<Snapshot> s, int paths_fd, std::string* err);
+    const char* map(const std::string& path);
     void point();
     void music();
 
@@ -154,6 +157,9 @@ private:
     bool books_ = false;
     LibHeader head_{};
     std::vector<uint8_t> bytes_;
+    std::shared_ptr<void> map_;
+    const uint8_t* base_ = nullptr;
+    size_t size_ = 0;
     std::unique_ptr<LibParts> parts_;
     std::vector<LibTrack> wide_;
     int paths_fd_ = -1;

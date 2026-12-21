@@ -2508,6 +2508,13 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     } else if (!synced) {
         fprintf(stderr, "funeos: scan: %s not synced after the library commit: %s\n", o_.data_dir.c_str(), strerror(e));
     }
+    if (landed == 2) {
+        std::string why;
+        std::shared_ptr<const Snapshot> mapped = Snapshot::mapped(*snap, o_.data_dir, &why);
+        if (!mapped)
+            return unsaved(lib_path + ": not mapped after the commit: " + why);
+        snap = std::move(mapped);
+    }
     staged(stages_.splits, [&] { write_splits(persist); });
     close_window(snap->head().paths_stamp, persist);
     staged(stages_.remap, [&] {

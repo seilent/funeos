@@ -38368,8 +38368,9 @@ int App::home_word(const char* word) const
     return -1;
 }
 
-int App::word_find(const std::string& text, const TextStyle& st, const WordPath& path) const
+int App::word_find(const std::string& text, const TextStyle& in, const WordPath& path) const
 {
+    const TextStyle st = in.ink_cap ? fonts_.capped(in, text) : in;
     int found = -1;
     for (size_t i = 0; i < words_.size(); i++) {
         const WordSet& w = words_[i];
@@ -38395,7 +38396,7 @@ size_t App::fade_sets() const
     size_t n = 0;
     for (const WordSet& w : words_)
         for (const MoveCtx::Fade& f : mv_.fade)
-            n += !w.resident && !f.text.empty() && w.text == f.text && w.st.px == f.st.px;
+            n += !w.resident && !f.text.empty() && w.text == f.text && w.st.px == fonts_.cap_px(f.st, f.text);
     return n;
 }
 
@@ -38425,10 +38426,11 @@ size_t App::word_area(const std::string& text) const
     return a;
 }
 
-int App::word_want(const std::string& text, const TextStyle& st, uint32_t move, bool resident, const WordPath& path)
+int App::word_want(const std::string& text, const TextStyle& in, uint32_t move, bool resident, const WordPath& path)
 {
     if (text.empty() || !forms_.word_morph)
         return -1;
+    const TextStyle st = in.ink_cap ? fonts_.capped(in, text) : in;
     bool clip = path.on;
     int i = word_find(text, st, path);
     if (i >= 0) {
@@ -40774,6 +40776,9 @@ bool App::morph_pair(PageId from, PageId to, bool push, MorphSide& a, MorphSide&
         if (!leave_side(from, push, a) || !morph_side(to, !push, b) || (a.text == b.text && a.kind == b.kind))
             return false;
     }
+    for (MorphSide* m : {&a, &b})
+        if (m->st.ink_cap)
+            m->st = fonts_.capped(m->st, m->text);
     int hpx = std::max(a.kind == MorphSide::Kind::Header ? a.st.px : 0, b.kind == MorphSide::Kind::Header ? b.st.px : 0);
     if (hpx <= 0)
         return false;
@@ -40945,7 +40950,8 @@ bool App::word_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
             ix = to_px(kHome.text_x);
             iy = fx_int(px(item_baseline(item)) + home_view_px());
         }
-        fx sm = fx_div(fx_int(ip), fx_int(std::max(1, hs.px)));
+        int hpx = item >= 0 ? fonts_.cap_px(hs, items_[(size_t)item].name) : hs.px;
+        fx sm = fx_div(fx_int(ip), fx_int(std::max(1, hpx)));
         e.word = item >= 0;
         e.word_s0 = k == MoveKind::T2 ? sm : kOne;
         e.word_s1 = k == MoveKind::T2 ? kOne : sm;
@@ -52142,7 +52148,8 @@ Rect App::press_ink_box(const GlowText& t)
 {
     uint64_t key = stamp_mix({hash64(t.s), (uint64_t)t.st.weight, (uint64_t)t.st.px, (uint64_t)(uint32_t)t.st.track64,
                               (uint64_t)t.st.tcase, (uint64_t)t.st.saver, (uint64_t)t.st.serif,
-                              (uint64_t)(uint32_t)t.x64, (uint64_t)(uint32_t)t.base});
+                              (uint64_t)(uint32_t)t.st.ink_cap, (uint64_t)(uint32_t)t.st.ink_x64,
+                              (uint64_t)(uint32_t)t.st.ink_room, (uint64_t)(uint32_t)t.x64, (uint64_t)(uint32_t)t.base});
     for (const InkBox& b : ink_boxes_)
         if (b.key == key && b.kept)
             return b.box;

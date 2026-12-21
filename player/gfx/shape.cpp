@@ -840,12 +840,16 @@ int Fonts::place(const TextStyle& st, const TextLayout& l, const std::vector<int
 
 int Fonts::span64(const TextStyle& st, const TextLayout& l, size_t b, size_t e)
 {
+    if (st.ink_cap)
+        return span64(capped(st, l.text), l, b, e);
     visual_order(l, b, e);
     return place(st, l, order_, at_);
 }
 
 bool Fonts::prefix64(const TextStyle& st, const TextLayout& l, TextPrefix& p)
 {
+    if (st.ink_cap)
+        return prefix64(capped(st, l.text), l, p);
     p.g.clear();
     if (l.g.empty())
         return false;
@@ -883,6 +887,8 @@ bool TextPrefix::span64(const TextLayout& l, size_t b, size_t e, int& w) const
 
 void Fonts::run_into(GlyphRun& r, const TextStyle& st, const TextLayout& l, size_t b, size_t e)
 {
+    if (st.ink_cap)
+        return run_into(r, capped(st, l.text), l, b, e);
     r.st = st;
     r.plain.clear();
     r.is_plain = false;
@@ -924,6 +930,8 @@ GlyphRun Fonts::run(const TextStyle& st, const TextLayout& l, size_t b, size_t e
 
 void Fonts::run_into(GlyphRun& r, const TextStyle& st, std::string_view s, Dir d)
 {
+    if (st.ink_cap)
+        return run_into(r, capped(st, s), s, d);
     std::shared_ptr<const TextLayout> l = find_layout(st, s, d, band_, 1);
     run_into(r, st, *l, 0, l->text.size());
 }
@@ -1016,6 +1024,8 @@ bool Fonts::ho_band(const TextStyle& st, int& top, int& bottom)
 void Fonts::vertical_units(const TextStyle& st, std::string_view s, VertTurn turn, VerticalLine& v,
                            std::vector<VerticalUnit>& units)
 {
+    if (st.ink_cap)
+        return vertical_units(capped(st, s), s, turn, v, units);
     bool all = turn == VertTurn::All;
     v.g.clear();
     v.complete = true;
@@ -1223,6 +1233,8 @@ void Fonts::vertical_units(const TextStyle& st, std::string_view s, VertTurn tur
 
 VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64, int pitch64)
 {
+    if (st.ink_cap)
+        return vertical(capped(st, s), s, max64, pitch64);
     VerticalLine v;
     std::vector<VerticalUnit> units;
     vertical_units(st, s, VertTurn::None, v, units);
@@ -1491,6 +1503,8 @@ bool Fonts::draw_run(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32
 
 bool Fonts::warm(const TextStyle& st, std::string_view s, Dir d, Need n, int bucket)
 {
+    if (st.ink_cap)
+        return warm(capped(st, s), s, d, n, bucket);
     if (!th_.joinable())
         return false;
     std::shared_ptr<const TextLayout> l = find_layout(st, s, d, true, 2);
@@ -1506,6 +1520,8 @@ bool Fonts::warm(const TextStyle& st, std::string_view s, Dir d, Need n, int buc
 
 bool Fonts::cached(const TextStyle& st, std::string_view s, Dir d, int bucket)
 {
+    if (st.ink_cap)
+        return cached(capped(st, s), s, d, bucket);
     if (!th_.joinable())
         return true;
     std::shared_ptr<const TextLayout> l = find_layout(st, s, d, true, 1);

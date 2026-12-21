@@ -76,6 +76,31 @@ const std::pair<uint32_t, uint32_t> kHalfKanaRanges[] = {{0xFF61, 0xFF9F}};
 
 const std::pair<uint32_t, uint32_t> kHangulRanges[] = {{0x1100, 0x11FF}, {0xAC00, 0xD7AF}};
 
+constexpr std::pair<uint32_t, uint32_t> kNoLetters[] = {{0x05BE, 0x05BE}, {0x05C0, 0x05C0}, {0x05C3, 0x05C3},
+                                                        {0x05C6, 0x05C6}, {0x05F3, 0x05F4}, {0x0600, 0x060F},
+                                                        {0x061B, 0x061F}, {0x0660, 0x066D}, {0x06D4, 0x06D4},
+                                                        {0x06DD, 0x06DE}, {0x06E9, 0x06E9}, {0x06F0, 0x06F9},
+                                                        {0x06FD, 0x06FE}, {0x0888, 0x0888}, {0x0890, 0x0891},
+                                                        {0x08E2, 0x08E2}, {0x0964, 0x0970}, {0x0E3F, 0x0E3F},
+                                                        {0x0E4F, 0x0E5B}, {0x2000, 0x2BFF}, {0x2E00, 0x2FFF},
+                                                        {0x3000, 0x303F}, {0x309B, 0x309C}, {0x30A0, 0x30A0},
+                                                        {0x30FB, 0x30FB}, {0x3190, 0x319F}, {0x31C0, 0x31EF},
+                                                        {0x3200, 0x33FF}, {0x4DC0, 0x4DFF}, {0xE000, 0xF8FF},
+                                                        {0xFB29, 0xFB29}, {0xFBB2, 0xFBC2}, {0xFD3E, 0xFD4F},
+                                                        {0xFDCF, 0xFDCF}, {0xFDFC, 0xFDFF}, {0xFE00, 0xFE6F},
+                                                        {0xFEFF, 0xFEFF}, {0xFF00, 0xFF65}, {0xFFE0, 0xFFEE},
+                                                        {0xFFFD, 0xFFFD}};
+
+bool caseless_letter(uint32_t c)
+{
+    if (c < 0x0590 || (c > 0xFFFF && !cjk_cp(c)))
+        return false;
+    for (const std::pair<uint32_t, uint32_t>& r : kNoLetters)
+        if (c >= r.first && c <= r.second)
+            return false;
+    return true;
+}
+
 enum SaverSet { kSaverHan, kSaverOther, kSaverHalf, kSaverHangul };
 
 struct SaverFace {
@@ -1714,6 +1739,8 @@ Fonts::Glyph* Fonts::scaled(int fi, int px, int gid, int b, int x, int y, bool& 
 
 int Fonts::width64(const TextStyle& st, const char* s)
 {
+    if (st.ink_cap)
+        return width64(capped(st, s), s);
     if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto)) {
         std::shared_ptr<const TextLayout> l = find_layout(st, s, Dir::Auto, band_, 0);
         return span64(st, *l, 0, l->text.size());
@@ -1749,6 +1776,8 @@ int Fonts::width64(const TextStyle& st, const char* s)
 
 void Fonts::ink64(const TextStyle& st, const char* s, int& left64, int& right64)
 {
+    if (st.ink_cap)
+        return ink64(capped(st, s), s, left64, right64);
     left64 = right64 = 0;
     if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto)) {
         right64 = width64(st, s);
@@ -1796,6 +1825,8 @@ void Fonts::ink64(const TextStyle& st, const char* s, int& left64, int& right64)
 
 bool Fonts::raster_box(const TextStyle& st, const char* s, int x64, int baseline, int from, Rect& box)
 {
+    if (st.ink_cap)
+        return raster_box(capped(st, s), s, x64, baseline, from, box);
     box = {};
     if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto))
         return false;
@@ -1840,6 +1871,8 @@ bool Fonts::raster_box(const TextStyle& st, const char* s, int x64, int baseline
 
 bool Fonts::line_box(const TextStyle& st, const char* s, int x64, int baseline, Rect& box)
 {
+    if (st.ink_cap)
+        return line_box(capped(st, s), s, x64, baseline, box);
     if (!runs_ || printable(s) || bidi_plain(s, Dir::Auto))
         return raster_box(st, s, x64, baseline, 0, box);
     run_into(*text_run_, st, s, Dir::Auto);
@@ -1861,6 +1894,8 @@ bool Fonts::line_box(const TextStyle& st, const char* s, int x64, int baseline, 
 
 void Fonts::ink_rows(const TextStyle& st, const char* s, int& top, int& bottom)
 {
+    if (st.ink_cap)
+        return ink_rows(capped(st, s), s, top, bottom);
     top = -ascent(st.px);
     bottom = descent(st.px);
     if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto))
@@ -1889,8 +1924,120 @@ void Fonts::ink_rows(const TextStyle& st, const char* s, int& top, int& bottom)
     bottom = b;
 }
 
+bool Fonts::ink_top64(const TextStyle& st, std::string_view s, int px, int& top64)
+{
+    top64 = 0;
+    TextStyle q = st;
+    q.ink_cap = 0;
+    q.px = px;
+    q.track64 = (int)((int64_t)st.track64 * px / st.px);
+    int x64 = cap_x64(st.ink_x64, px, st.px), room64 = st.ink_room * 64, bx[4];
+    auto box = [&](Face& f, int gid) {
+        return table_box(f, gid, bx) || stbtt_GetGlyphBox(f.info, gid, &bx[0], &bx[1], &bx[2], &bx[3]);
+    };
+    auto shown = [&](int gx, int u) {
+        return gx + scale64(bx[2], px, u) > 0 && gx + scale64(bx[0], px, u) < room64;
+    };
+    bool ascii = true;
+    for (char ch : s)
+        ascii = ascii && (unsigned char)ch >= 0x20 && (unsigned char)ch <= 0x7E;
+    if (runs_ && !ascii && !bidi_plain(s, Dir::Auto)) {
+        std::shared_ptr<const TextLayout> l = find_layout(q, s, Dir::Auto, band_, 0);
+        visual_order(*l, 0, l->text.size());
+        place(q, *l, order_, at_);
+        for (size_t k = 0; k < order_.size(); k++) {
+            const TextLayout::G& g = l->g[(size_t)order_[k]];
+            Face& f = face(g.face);
+            int u = upem_at(f, px), dx = f.ranged ? rpx64(g.dx, px, u) : 0, dy = f.ranged ? rpx64(g.dy, px, u) : 0;
+            if (box(f, (int)g.gid) && shown(x64 + at_[k].first + dx, u))
+                top64 = std::max(top64, scale64(bx[3], px, u) + dy + rise_at(f, px));
+        }
+        return l->complete;
+    }
+    bool ok = true;
+    int pen = 0, prev_face = -1, prev_gid = 0;
+    uint32_t prev_cp = 0;
+    for (const char *p = s.data(), *e = p + s.size(); p < e;) {
+        uint32_t cp = apply_case(utf8_next(p, e), st.tcase);
+        if (bidi_ignorable(cp))
+            continue;
+        int fi, gid;
+        resolve(st.weight, cp, fi, gid, false, st.saver, st.serif);
+        if (fi < 0) {
+            ok = false;
+            continue;
+        }
+        bool over = (cp == 0x3099 || cp == 0x309A || e - p >= 3) && voiced(fi, prev_face, prev_cp, cp, p, gid);
+        prev_cp = cp;
+        Face& f = face(fi);
+        int u = upem_at(f, px), adv, lsb;
+        stbtt_GetGlyphHMetrics(f.info, gid, &adv, &lsb);
+        int step = (u != f.upem_raw ? rpx64(adv, px, u) : scale64(adv, px, u)) + q.track64;
+        if (over)
+            pen -= step;
+        else if (owner_of(fi) == owner_of(prev_face))
+            pen += scale64(stbtt_GetGlyphKernAdvance(f.info, prev_gid, gid), px, u);
+        if (!over && u != f.upem_raw)
+            pen = round64(pen);
+        if (box(f, gid) && shown(x64 + pen, u))
+            top64 = std::max(top64, scale64(bx[3], px, u) + rise_at(f, px));
+        pen += step;
+        prev_face = fi;
+        if (!over)
+            prev_gid = gid;
+    }
+    return ok;
+}
+
+TextStyle Fonts::capped(const TextStyle& st, std::string_view s)
+{
+    TextStyle o = st;
+    o.ink_cap = o.ink_x64 = o.ink_room = 0;
+    bool letter = false;
+    for (const char *p = s.data(), *e = p + s.size(); p < e;) {
+        uint32_t c = utf8_next(p, e);
+        if (apply_case(c, Case::Upper) != c || apply_case(c, Case::Lower) != c)
+            return o;
+        letter = letter || caseless_letter(c);
+    }
+    if (!letter)
+        return o;
+    uint64_t salt = ((uint64_t)st.px << 40) ^ ((uint64_t)(uint32_t)st.ink_cap << 20) ^ ((uint64_t)st.weight << 12) ^
+                    ((uint64_t)st.tcase << 8) ^ ((uint64_t)st.tabular << 2) ^ ((uint64_t)st.saver << 1) ^
+                    (uint64_t)st.serif;
+    uint64_t room[2] = {((uint64_t)(uint32_t)st.ink_x64 << 32) | (uint32_t)st.ink_room, (uint32_t)st.track64};
+    uint64_t key = hash64(s, hash64({(const char*)room, sizeof room}, salt)) | 1;
+    CapFit& at = cap_fits_[(size_t)(key % kCapFits)];
+    if (at.key == key) {
+        o.px = at.px;
+        o.track64 = (int)((int64_t)st.track64 * at.px / st.px);
+        return o;
+    }
+    int cap64 = st.ink_cap * 64, top64 = 0;
+    bool ok = ink_top64(st, s, st.px, top64);
+    int p = st.px;
+    if (top64 > cap64) {
+        p = std::max(1, (int)((int64_t)st.px * cap64 / top64));
+        ok = ink_top64(st, s, p, top64) && ok;
+        while (p > 1 && top64 > cap64) {
+            p--;
+            ok = ink_top64(st, s, p, top64) && ok;
+        }
+        int up = 0;
+        while (p < st.px && ink_top64(st, s, p + 1, up) && up <= cap64)
+            p++;
+    }
+    o.px = p;
+    o.track64 = (int)((int64_t)st.track64 * p / st.px);
+    if (ok)
+        at = {key, p};
+    return o;
+}
+
 bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int baseline, uint32_t rgb, int a)
 {
+    if (st.ink_cap)
+        return draw(c, capped(st, s), s, x64, baseline, rgb, a);
 #ifndef FD_ALSA
     if (draws_)
         draws_->push_back({x64, baseline, width64(st, s), st.px, c.clip()});
@@ -1960,6 +2107,8 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
 
 bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int baseline, uint32_t rgb, int a, const Zoom& z)
 {
+    if (st.ink_cap)
+        return draw(c, capped(st, s), s, x64, baseline, rgb, a, z);
     if (!z.on())
         return draw(c, st, s, x64, baseline, rgb, a);
 #ifndef FD_ALSA
@@ -2342,6 +2491,8 @@ void Fonts::shown(bool full)
 
 bool Fonts::warm(const TextStyle& st, const char* s, Need n, int bucket)
 {
+    if (st.ink_cap)
+        return warm(capped(st, s), s, n, bucket);
     if (!th_.joinable())
         return false;
     if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto))
@@ -2370,6 +2521,8 @@ bool Fonts::warm(const TextStyle& st, const char* s, Need n, int bucket)
 
 bool Fonts::cached(const TextStyle& st, const char* s, int bucket)
 {
+    if (st.ink_cap)
+        return cached(capped(st, s), s, bucket);
     if (!th_.joinable())
         return true;
     if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto))

@@ -151,7 +151,7 @@ private:
     int header_x64(int std_row) const;
 
     static_assert((int)Case::Mixed == 2, "one header width per case");
-    int header_w64_[3] = {};
+    int header_w64_[3] = {}, header_px_[3] = {}, header_std_px_ = 0;
     Case case_ = role::pageHeader.tcase;
     Weight weight_ = role::pageHeader.weight;
     fx header_x_ = tok::page_headerX, header_alpha_ = role::pageHeader.alpha;

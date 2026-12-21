@@ -23,16 +23,30 @@ struct Role {
     Case tcase;
     fx alpha;
     fx tracking;
+    fx ink_cap = 0;
+    fx ink_x = 0;
 
     TextStyle style() const
     {
         int p = text_px(size);
-        return {stem_weight(weight, p), p, fx_round(to_px(tracking) * 64), tcase};
+        TextStyle s{stem_weight(weight, p), p, fx_round(to_px(tracking) * 64), tcase};
+        if (ink_cap) {
+            s.ink_cap = px(ink_cap);
+            s.ink_x64 = (to_px(ink_x) + 512) >> 10;
+            s.ink_room = px(tok::canvasW);
+        }
+        return s;
     }
     TextStyle std_style() const
     {
         int p = std_text_px(size);
-        return {stem_weight(weight, p), p, fx_round(std_to_px(tracking) * 64), tcase};
+        TextStyle s{stem_weight(weight, p), p, fx_round(std_to_px(tracking) * 64), tcase};
+        if (ink_cap) {
+            s.ink_cap = std_px(ink_cap);
+            s.ink_x64 = std64(ink_x);
+            s.ink_room = std_px(tok::canvasW);
+        }
+        return s;
     }
 };
 
@@ -48,12 +62,19 @@ constexpr Case case_of(const char* s) { return s[0] == 'l' ? Case::Lower : s[0] 
 
 #define FD_ROLE(n, track) \
     Role { tok::type_##n##_size, weight_of(tok::type_##n##_style), case_of(tok::type_##n##_case), tok::type_##n##_alpha, track }
+#define FD_HEAD_ROLE(n, track, x)                                                                                       \
+    Role                                                                                                               \
+    {                                                                                                                  \
+        tok::type_##n##_size, weight_of(tok::type_##n##_style), case_of(tok::type_##n##_case), tok::type_##n##_alpha, \
+            track, tok::page_headerBaseline, x                                                                         \
+    }
 
 namespace role {
 inline constexpr Role hubHeader = FD_ROLE(hubHeader, tok::trackingHeader);
-inline constexpr Role pageHeader = FD_ROLE(pageHeader, tok::trackingHeader);
+inline constexpr Role pageHeader = FD_HEAD_ROLE(pageHeader, tok::trackingHeader, tok::page_headerX);
 inline constexpr Role albumHeader =
-    FD_ROLE(albumHeader, (fx)((int64_t)tok::tracking * tok::type_albumHeader_size / tok::type_pivotActive_size));
+    FD_HEAD_ROLE(albumHeader, (fx)((int64_t)tok::tracking * tok::type_albumHeader_size / tok::type_pivotActive_size),
+                 tok::page_albumHeaderX);
 inline constexpr Role homeItem = FD_ROLE(homeItem, tok::tracking);
 inline constexpr Role homeSubtitle = FD_ROLE(homeSubtitle, tok::tracking);
 inline constexpr Role pivotActive = FD_ROLE(pivotActive, tok::tracking);

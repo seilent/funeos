@@ -4778,12 +4778,13 @@ std::string fonts_dir();
             write_atomic(b + "/backup.ini", head.data(), head.size());
             write_atomic(b + "/settings.ini", set.data(), set.size());
         }
-    if (writes) {
+    bool pl_rename = sf.size() > 2 && sf[0] == "plview" && sf[2] == "head";
+    if (writes || pl_rename)
         shot_persist.start();
+    if (writes)
         app.set_persist(&shot_persist);
-    }
     app.eq_store().attach(writes ? &shot_persist : nullptr, dirs.data, dirs.root);
-    app.playlist_edits().attach(nullptr, dirs.root, dirs.data);
+    app.playlist_edits().attach(pl_rename ? &shot_persist : nullptr, dirs.root, dirs.data);
     {
         static const std::pair<const char*, NavButton> buttons[] = {
             {"navnp", NavButton::NowPlaying}, {"navbt", NavButton::Bluetooth},   {"navnext", NavButton::Next},
@@ -9008,6 +9009,34 @@ std::string fonts_dir();
                                 }});
                 at += 600;
             }
+#ifndef FD_ALSA
+            if (kind == "plview" && how == "head") {
+                static const std::pair<const char*, const char*> kHeads[] = {
+                    {"ja", "夜明けの空"}, {"ar", "صقيع على المرج"}, {"th", "ร้องเพลงอีกครั้ง"}, {"en", "rain songs"}};
+                std::string lang = f.size() > 3 ? f[3] : "";
+                const char* word = nullptr;
+                for (const auto& h : kHeads)
+                    if (lang == h.first)
+                        word = h.second;
+                if (!word) {
+                    fprintf(stderr, "funeos: shot plview: head takes ja, ar, th or en\n");
+                    broken = true;
+                } else {
+                    acts.push_back({at, [&app, &broken, word](int t) {
+                                        std::string to;
+                                        bool moving = false;
+                                        LinkResult r = app.link_list_rename(app.list_page().source(), word, to, moving,
+                                                                            t, LogBy::Unit);
+                                        if (r.code) {
+                                            fprintf(stderr, "funeos: shot plview: the head rename was refused: %s\n",
+                                                    r.text ? r.text : "no reason");
+                                            broken = true;
+                                        }
+                                    }});
+                    at += 600;
+                }
+            }
+#endif
             if (kind == "plview" && how == "sheet") {
                 at = knob(at, 1) + 300;
                 acts.push_back({at, [&](int t) { app.open_sheet(t); }});
@@ -14104,7 +14133,7 @@ std::string fonts_dir();
         fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED[:wrapbt|wrapbtpast]], bookhome[:SEED[:off]], qp:MS[:SEED[:N[:play[:homeknob:K]]]], qpx:MS[:SEED[:N[:play[:homeknob:K]]]], qpswipe:MS[:low|band], heldask:MS:pair|pairmove|usb, hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
                         "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS[:hub][:play][:cancel][:unplug], storage:MS[:leave|poweroff|hold[:mount|:close]|working[:card][:hold]], rescan:MS[:N|end|fail|nocard|rebuild|hold[:close]], mount:MS[:wait|repair|scannew|checkcard[+hold][+vol][:N]|bootknown|bootapply|bootnew], poweroff:MS:update|wait|abandon|holdfmt, note:MS:N, lowbatt:MS, powerusb:MS, "
                         "settings:MS[:N|edit[:N]|npback|editkey:ROW[:N|parked|hold|wrap]|focus:ROW[:earlong|earsplit|earthree]|bgpick|led[:N[:sheet|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv][:usbmodeweb][:webfailed]|pivot:N|update|updated|updatefail:N|fwpick|fwkeep|format[:confirm|unread|screen|done|fail]|recovery|powermenu|suspend[:jackin]|reboot], "
-                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty|@TITLE (no play)], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]|th], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum|th][:nextMS][:volMS][:voltouchMS][:hideMS], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo[:light]]][:nextMS][:volMS][:voltouchMS][:hideMS][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
+                        "playlists:MS[:N|sheet|none|play], pledit:MS:pick|many|new|sheet|delete, plview:MS[:sheet|fav|play|fav:play|empty|head:ja|ar|th|en|@TITLE (no play)], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]|th], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum|th][:nextMS][:volMS][:voltouchMS][:hideMS], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo[:light]]][:nextMS][:volMS][:voltouchMS][:hideMS][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
                         "queue:MS[:N|empty], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "t5:MS[:PIVOT[:FROM[:N|@ROW|tap]]], t5artist:MS, gswipe:MS[:hub|cancel|clip[:right]|clipback[:right]|clipstop[:right]|edge|edger|np|nppair:@TITLE:@TITLE|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|closedrag[:play]|closeback[:play]|closescrolled[:play]|turn[:play]|openscrolled[:play]|artist|artiststop|hubwrap|hubwrapback|settingswrap|settingswrapback|artistwrap|searchwrap|edgeturn], scan:N[:PIVOT], "

@@ -175,6 +175,8 @@ void Chrome::measure(Fonts& f, const char* word, std::vector<const char*> pivots
         s.tcase = c;
         s.weight = weight_;
         header_w64_[(int)c] = f.width64(s, word);
+        header_px_[(int)c] = f.cap_px(s, word);
+        header_std_px_ = s.px;
     }
     for (int k = 0; k < 2; k++) {
         w64_[k].clear();
@@ -282,7 +284,8 @@ int Chrome::std_row64(int64_t now) const
 int Chrome::header_x64(int std_row) const
 {
     int edge = std64(tok::hubEdge);
-    return std64(header_x_) + (int)(((int64_t)(std_row - edge) * tok::motion_pivotHeaderParallax) >> kFxBits);
+    return Fonts::cap_x64(std64(header_x_), header_px_[(int)case_], header_std_px_) +
+           (int)(((int64_t)(std_row - edge) * tok::motion_pivotHeaderParallax) >> kFxBits);
 }
 
 void Chrome::switch_to(int i, int64_t now, int dir)
@@ -870,7 +873,8 @@ bool list_glow_text(Fonts& f, const Row& r, int top, bool ring, int left, GlowTe
 
 Rect line_ink_box(Fonts& f, const TextStyle& st, const std::string& s, int x64, int base, bool* whole)
 {
-    Rect box{x64 >> 6, base - f.ascent(st.px), (x64 + f.width64(st, s.c_str()) + 63) >> 6, base + f.descent(st.px)};
+    int p = f.cap_px(st, s);
+    Rect box{x64 >> 6, base - f.ascent(p), (x64 + f.width64(st, s.c_str()) + 63) >> 6, base + f.descent(p)};
     Rect ink;
     bool inked = f.line_box(st, s.c_str(), x64, base, ink);
     if (inked)

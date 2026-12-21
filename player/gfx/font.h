@@ -61,6 +61,9 @@ struct TextStyle {
     bool saver = false;
     bool serif = false;
     bool tabular = false;
+    int ink_cap = 0;
+    int ink_x64 = 0;
+    int ink_room = 0;
 };
 
 inline constexpr std::pair<uint32_t, uint32_t> kCjkRanges[] = {{0x1100, 0x11FF}, {0x2E80, 0x9FFF}, {0xAC00, 0xD7AF},
@@ -271,6 +274,9 @@ public:
     void clear_band_faces() { band_faces_.clear(); }
     bool face_settled(int fi) const;
     bool owes() const;
+    TextStyle capped(const TextStyle& st, std::string_view s);
+    int cap_px(const TextStyle& st, std::string_view s) { return st.ink_cap ? capped(st, s).px : st.px; }
+    static int cap_x64(int x64, int p, int px) { return p < px ? (int)((int64_t)x64 * p / px) : x64; }
     int width64(const TextStyle& st, const char* utf8);
     void ink64(const TextStyle& st, const char* utf8, int& left64, int& right64);
     bool raster_box(const TextStyle& st, const char* utf8, int x64, int baseline, int from, Rect& box);
@@ -646,6 +652,13 @@ private:
     InkRow ink_rows_[kInkRows];
     InkRow ho_rows_[kHoRows];
     bool ink_row(int face, int px, int gid, InkRow& out);
+    struct CapFit {
+        uint64_t key = 0;
+        int px = 0;
+    };
+    static constexpr size_t kCapFits = 64;
+    CapFit cap_fits_[kCapFits];
+    bool ink_top64(const TextStyle& st, std::string_view s, int px, int& top64);
     size_t lru_bytes_ = 0, lru_high_ = 0;
     std::vector<Put> run_puts_;
     std::vector<const Glyph*> run_glyphs_;

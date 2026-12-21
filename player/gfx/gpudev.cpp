@@ -256,6 +256,8 @@ void GpuDevice::gpu_service()
             sent = sent && g.import(b.id, b.fd, (uint32_t)b.w, (uint32_t)b.h, b.pitch,
                                     b.opaque ? DRM_FORMAT_XRGB8888 : DRM_FORMAT_ARGB8888,
                                     b.group ? glproto::Role::Group : glproto::Role::Layer);
+        log_info("funeos: gl imports sent at %lld ms, %d targets and %zu pool buffers\n",
+                 (long long)(now_ns() / 1000000), ntgt(), pool_.size());
     }
     std::vector<size_t> lost;
     flat_bad_.clear();
@@ -283,7 +285,7 @@ void GpuDevice::gpu_service()
                 flat_bad_.push_back(c.target);
         }
     }
-    bool wake = false;
+    bool wake = false, came_up = false;
     {
         auto lk = s.scan_lock();
         flat_lost_.insert(flat_lost_.end(), flat_bad_.begin(), flat_bad_.end());
@@ -302,6 +304,7 @@ void GpuDevice::gpu_service()
             for (const PoolBuf& b : pool_)
                 all = all && g.imported(b.id);
             gpu_up_ = all;
+            came_up = all;
             wake = wake || all;
         }
         bool screen = false;
@@ -366,6 +369,9 @@ void GpuDevice::gpu_service()
             wake = true;
         s.scan_notify();
     }
+    if (came_up)
+        log_info("funeos: gl gpu up at %lld ms, %zu imports acked\n", (long long)(now_ns() / 1000000),
+                 (size_t)ntgt() + pool_.size());
     if (wake)
         s.scan_event();
 }

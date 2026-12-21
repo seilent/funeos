@@ -2478,6 +2478,7 @@ void Fonts::drop_warm()
 void Fonts::drop_px(int px)
 {
     auto at = [px](uint64_t k) { return key_bucket(k) == 0 && key_px(k) == px; };
+    size_t was = plain_.bytes;
     for (auto it = plain_.lru.begin(); it != plain_.lru.end();) {
         if (!at(*it)) {
             ++it;
@@ -2492,6 +2493,8 @@ void Fonts::drop_px(int px)
         it = plain_.lru.erase(it);
         plain_.rev++;
     }
+    if constexpr (board::kMem.ledger)
+        mem::shift(&plain_, was, plain_.bytes);
     if (!th_.joinable())
         return;
     std::lock_guard<std::mutex> lk(mu_);

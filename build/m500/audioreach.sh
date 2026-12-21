@@ -122,6 +122,10 @@ find "$src/graphservices" "$src/graphmgr" -name Makefile.am -print0 |
     "$src/graphservices" "$src/graphmgr" || { echo "$me: a -shared or -D__unused= is left in a Makefile.am" >&2; exit 1; }
 grep -rqF --include=Makefile.am -e '-include m500unused.h' "$src/graphservices" ||
     { echo "$me: no Makefile.am of graphservices takes m500unused.h" >&2; exit 1; }
+osh=$src/graphservices/ar_osal/src/linux/qcom/ar_osal_shmem_db.c
+sed -i 's/^    bool use_uncached_heap = false;$/    bool use_uncached_heap = true;/' "$osh"
+[[ $(grep -cxF '    bool use_uncached_heap = true;' "$osh") == 1 ]] ||
+    { echo "$me: ar_osal_shmem_db.c does not take the uncached dma heap" >&2; exit 1; }
 autobuild graphservices --with-qcom --with-sanitized-headers="$st/usr/include" --without-cutils \
     --with-ats_transport_tcp_ip=no --with-ats_data_logging=no --with-syslog --with-audio_dma_support \
     CXXFLAGS="$CXXFLAGS -include sys/time.h"

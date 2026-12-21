@@ -97,10 +97,14 @@ nodes() {
     read MM < $D/dev
     $B mknod $T c ${MM%:*} ${MM#*:}
   done
-  for D in /sys/class/tty/ttyHS0 /sys/class/bt-dev/btpower; do
+  for D in /sys/class/tty/ttyHS0 /sys/class/bt-dev/btpower /sys/class/dma_heap/qcom,system-uncached; do
     [ -e $D/dev ] || continue
-    T=/dev/${D##*/}
+    case "$D" in
+      */dma_heap/*) T=/dev/dma_heap/${D##*/} ;;
+      *) T=/dev/${D##*/} ;;
+    esac
     [ -e $T ] && continue
+    $B mkdir -p ${T%/*}
     read MM < $D/dev
     $B mknod -m 600 $T c ${MM%:*} ${MM#*:}
   done

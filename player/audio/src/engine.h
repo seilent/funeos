@@ -140,9 +140,6 @@ constexpr uint32_t kLpaPeriodTop = fd::board::kLpaPeriodBytes / kLpaFrameBytes /
 
 inline SinkRequest lpa_geometry(uint32_t rate)
 {
-#ifdef FD_LPA_FALLS
-    return lpa_request(rate, kLpaBlock, fd::board::kLpaBufferMs, fd::board::kLpaPeriodMs);
-#else
     SinkRequest r = lpa_request(rate, kLpaBlock, fd::board::kLpaBufferMs, fd::board::kLpaPeriodMs);
     if constexpr (kLpaPeriodTop > 0) {
         if (r.period > kLpaPeriodTop) {
@@ -154,18 +151,13 @@ inline SinkRequest lpa_geometry(uint32_t rate)
     if constexpr (fd::board::kLpaRingBytes > 0)
         r.count = std::min(r.count, fd::board::kLpaRingBytes / (r.period * kLpaFrameBytes));
     return r;
-#endif
 }
 
 inline uint32_t lpa_shallow(uint32_t rate, uint32_t period, uint32_t buffer, const SinkRequest& plain)
 {
     SinkGeometry g = sink_geometry(rate, plain, 0, 0, 0, 0);
-#ifdef FD_LPA_FALLS
-    return std::min(buffer, std::max(3 * period, g.period * g.count));
-#else
     constexpr uint32_t floor_frames = fd::board::kLpaShallowBytes / kLpaFrameBytes;
     return std::min(buffer, std::max({3 * period, g.period * g.count, floor_frames}));
-#endif
 }
 
 inline int64_t lpa_refill_wait_ns(int64_t now, int64_t step_at, int64_t period)
@@ -492,9 +484,7 @@ public:
     bool long_buffer() const { return lpa_on_.load(); }
     bool lpa_sample(LpaSample& s) const;
     bool lpa_ready() const;
-#ifndef FD_LPA_FALLS
     bool lpa_idle(bool& idle, bool& deep) const;
-#endif
     static void set_boot_clock(int64_t (*fn)(clockid_t)) { clock_fn_ = fn; }
     static int64_t clock_ns(clockid_t id);
     void hold();
@@ -755,10 +745,8 @@ private:
     std::atomic<bool> long_want_{false};
     std::atomic<bool> lpa_on_{false};
     SeqWords<16> lpa_words_;
-#ifndef FD_LPA_FALLS
     bool lpa_idle_ = false;
     void lpa_idle_set(bool on);
-#endif
     SeqWords<5> rb_words_;
     SeqWords<4> fade_words_;
     uint32_t rb_done_ = 0;

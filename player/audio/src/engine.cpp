@@ -994,7 +994,6 @@ bool Engine::lpa_ready() const
     return off - s.off_ns <= kLpaWakeJumpNs;
 }
 
-#ifndef FD_LPA_FALLS
 bool Engine::lpa_idle(bool& idle, bool& deep) const
 {
     idle = deep = false;
@@ -1006,7 +1005,6 @@ bool Engine::lpa_idle(bool& idle, bool& deep) const
     return true;
 }
 
-#endif
 void Engine::set_eq(EqSet* set, EqOut out)
 {
     free_retired();

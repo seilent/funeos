@@ -88,10 +88,8 @@ void usage()
     fprintf(stderr, "usage: funeos-play FILE... [--vol N] [--eq FILE] [--correction FILE] [--seconds S] [--silent] [--tap] [--dop] [--batch] [--params]\n"
                     "       [--shuffle] [--repeat off|all|one] [--seed N] [--state DIR] [--jack PATH] [--crossfade MS]\n"
                     "       [--period N] [--periods C] [--at PCT] [--skip S] [--speed PCT] [--exact]\n");
-#ifndef FD_LPA_FALLS
     if constexpr (fd::board::kLpaIdleWake)
         fprintf(stderr, "       [--deep]\n");
-#endif
 }
 
 }
@@ -116,9 +114,7 @@ int main(int argc, char** argv)
     bool dop = false;
     bool batch = false;
     bool exact = false;
-#ifndef FD_LPA_FALLS
     bool deep = false;
-#endif
     bool shuffle = false;
     Repeat repeat = Repeat::Off;
     uint32_t seed = uint32_t(time(nullptr));
@@ -170,10 +166,8 @@ int main(int argc, char** argv)
             batch = true;
         else if (!strcmp(argv[i], "--exact"))
             exact = true;
-#ifndef FD_LPA_FALLS
         else if (fd::board::kLpaIdleWake && !strcmp(argv[i], "--deep"))
             deep = true;
-#endif
         else if (argv[i][0] == '-') {
             usage();
             return 2;
@@ -288,10 +282,8 @@ int main(int argc, char** argv)
         fprintf(stderr, "engine start failed\n");
         return 1;
     }
-#ifndef FD_LPA_FALLS
     if (deep)
         eng.set_long_buffer(true);
-#endif
     printf("output thread %s, locked %zu KiB, rt section %zu KiB\n", eng.rt() ? "SCHED_FIFO 10" : "SCHED_OTHER (no rt permission)",
            eng.locked_bytes() >> 10, eng.rt_bytes() >> 10);
     TaskStat p0;
@@ -407,12 +399,10 @@ int main(int argc, char** argv)
                 printf("read failed: %s\n", path_of(ev.track).c_str());
                 break;
             case EngineEvent::LpaWake:
-#ifndef FD_LPA_FALLS
                 if (ev.fresh) {
                     printf("lpa idle wait overslept %u ms, %u queued\n", ev.token, ev.track);
                     break;
                 }
-#endif
                 printf("lpa wake after %u ms asleep, first step %u ms later, hw +%llu, %u queued\n", ev.token, ev.delay,
                        (unsigned long long)ev.frame, ev.track);
                 break;

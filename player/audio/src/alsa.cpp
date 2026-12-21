@@ -175,7 +175,6 @@ bool AlsaSink::open_at(const PcmFormat& in, uint32_t channels, uint32_t rate, co
     OutFormat cands[3];
     int ncand = out_candidates(in, cands);
     SinkGeometry g = sink_geometry(rate, req, pmin, pmax, cmin, cmax);
-#ifndef FD_LPA_FALLS
     if constexpr (fd::board::kLpaPeriodBytes > 0 || fd::board::kLpaRingMinBytes > 0) {
         if (!req.exact && lpa()) {
             constexpr uint32_t top = fd::board::kLpaPeriodBytes / kLpaFrameBytes / 32 * 32;
@@ -186,7 +185,6 @@ bool AlsaSink::open_at(const PcmFormat& in, uint32_t channels, uint32_t rate, co
                 g.count = within(std::max(g.count, (floor_frames + g.period - 1) / g.period), cmin, cmax);
         }
     }
-#endif
     for (int i = 0; i < ncand && !pcm_ && !open_err_ && !open_waits_; i++) {
         enum pcm_format pf = pcm_formats[int(cands[i])];
         if (pp && !pcm_params_format_test(pp, pf))
@@ -587,7 +585,6 @@ void AlsaSink::drain()
     timespec ts{};
     if (position(delay, ts) && delay > 0)
         pcm_start(pcm_);
-#ifndef FD_LPA_FALLS
     if constexpr (fd::board::kPcmDrainState) {
         int fd = pcm_get_file_descriptor(pcm_);
         int fl = fcntl(fd, F_GETFL);
@@ -598,7 +595,6 @@ void AlsaSink::drain()
         if (r != 0 && e != EAGAIN)
             fprintf(stderr, "funeos: pcm drain failed: errno %d\n", e);
     }
-#endif
     long period_us = long(1000000.0 * pcm_info_.period / pcm_rate_);
     long limit_us = long(2000000.0 * pcm_info_.buffer / pcm_rate_) + 200000;
     for (long waited = 0; waited < limit_us; waited += period_us / 2 + 1) {
@@ -608,10 +604,8 @@ void AlsaSink::drain()
         nanosleep(&s, nullptr);
     }
     pcm_stop(pcm_);
-#ifndef FD_LPA_FALLS
     if constexpr (fd::board::kPcmDrainState)
         stopped_ = true;
-#endif
 }
 
 bool AlsaSink::retune(const PcmFormat& in, SinkInfo& info)

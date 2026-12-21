@@ -163,7 +163,7 @@ trait kEqCost {band=0.0096,pcm=0.0317,dsd={21.93,28.62,42.46,60.83},out={2.6,4.3
 trait kWvCost {base=-0.0014,term=0.0047,dsd={1.49,7.85,29.4},dop=3.19,line=58}
 trait kPcmCleared 1
 trait kUsbCleared 1
-trait kAdbdKick 1
+trait kAdbdKick 0
 trait kUsbDac 1
 trait kOutputPortPcm 2
 trait kOutputPortDop 2

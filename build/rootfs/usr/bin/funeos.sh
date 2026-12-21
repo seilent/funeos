@@ -40,16 +40,16 @@ lun=
 as=$r/etc/init.d/adb/S440adb
 inq=$k/functions/mass_storage.0/inquiry_string
 case $board in
-    v1) fam=x1600 lun=$k/functions/mass_storage.0/lun.0/file ;;
+    v1) fam=x1600 kick=0 lun=$k/functions/mass_storage.0/lun.0/file ;;
     r1) fam=x1600 kick=0 lun=$k/functions/mass_storage.0/lun.0/file ;;
     a105)
-        fam=a105 k=$r/sys/kernel/config/usb_gadget/funeos
+        fam=a105 kick=0 k=$r/sys/kernel/config/usb_gadget/funeos
         as=$r/etc/init.d/S05adb inq=$k/functions/mass_storage.0/lun.0/inquiry_string
         lun=$k/functions/mass_storage.0/lun.0/file
         bl=$r/sys/class/backlight/backlight/brightness blv=89
         ;;
     dx160)
-        fam=dx160 k=$r/sys/kernel/config/usb_gadget/funeos comp=$g/state
+        fam=dx160 kick=0 k=$r/sys/kernel/config/usb_gadget/funeos comp=$g/state
         as=$r/etc/init.d/S05adb inq=$k/functions/mass_storage.0/lun.0/inquiry_string
         lun=$k/functions/mass_storage.0/lun.0/file
         bl=$r/sys/class/backlight/backlight/brightness blv=50

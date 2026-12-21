@@ -169,7 +169,7 @@ constexpr EqCost kEqCost{0.0096, 0.0317, {21.93, 28.62, 42.46, 60.83}, {2.6, 4.3
 constexpr WvCost kWvCost{0, 0, {0, 0, 0}, 0, 0};
 constexpr bool kPcmCleared = true;
 constexpr bool kUsbCleared = true;
-constexpr bool kAdbdKick = true;
+constexpr bool kAdbdKick = false;
 constexpr bool kUsbDac = false;
 constexpr int kOutputPortPcm = 1;
 constexpr int kOutputPortDop = 1;

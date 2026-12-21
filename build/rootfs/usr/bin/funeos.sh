@@ -277,7 +277,7 @@ gl_stuck() {
 }
 
 gl_restart() {
-    local k w="graphics stopped" s= h=$hung
+    local k w="graphics stopped" s= h=$hung y=${1:-gl helper stuck}
     case $fam in
         mt8590)
             k=$(num "$gls")
@@ -288,8 +288,8 @@ gl_restart() {
                 fi
                 w="graphics stopped twice" s=" $k times"
             fi
-            [ -e "$lock/stop" ] && quit "exit $status, gl helper stuck$s, stopped"
-            say "exit $status, gl helper stuck$s, power off"
+            [ -e "$lock/stop" ] && quit "exit $status, $y$s, stopped"
+            say "exit $status, $y$s, power off"
             rm -rf "$lock"
             mt_off "$w"
             exit 0
@@ -4430,6 +4430,10 @@ launch() {
         [ $fam != ap80 ] && { [ $fam != mt8590 ] || [ -f "$r/usr/libexec/funeos-web/funeos-web" ]; } && svc_strays
         [ -e "$lock/stop" ] && quit "exit $status, stopped"
         gl_stuck && gl_restart
+        if [ $fam = mt8590 ] && [ -e "$t/gpuhung" ]; then
+            [ -n "${dlogs:-}" ] || { dead_logs && dlogs=1; }
+            gl_restart "the gpu hung, $t/gpuhung set"
+        fi
         if [ -e "$t/funeos.rescue" ]; then
             hand=
             [ "$(find "$t/funeos.rescue" -maxdepth 0 -type f -user "$(id -u)" 2> /dev/null)" = "$t/funeos.rescue" ] &&

@@ -13178,7 +13178,9 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
     uint32_t off = (uint32_t)(s.data() - text.data());
     std::shared_ptr<const TextLayout> lv = mv_levels(text, d) ? fonts_.layout(st, text, d) : nullptr;
     auto span = [&](uint32_t b, uint32_t e) { return mv_span(fonts_, st, *lv, off + b, off + e); };
-    auto holds_run = [&](const GlyphRun& r, uint32_t b) { return r.width64 - (less ? 64 * less(r, b) : 0) <= wide; };
+    auto holds_run = [&](const GlyphRun& r, uint32_t b, int pad = 0) {
+        return r.width64 + pad - (less ? 64 * less(r, b) : 0) <= wide;
+    };
     auto row = [&](uint32_t b0, uint32_t b1) {
         std::string_view t = s.substr(b0, b1 - b0), k = stripped(t);
         uint32_t b = b0 + (uint32_t)(k.data() - t.data());
@@ -13224,27 +13226,28 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
             return it == at.end() ? all.width64 : it->second;
         };
         auto holds = [&](uint32_t b0, uint32_t b) {
-            if (lv) {
-                std::string_view t = s.substr(b0, b - b0), k = stripped(t);
-                uint32_t kb = b0 + (uint32_t)(k.data() - t.data()), ke = d == Dir::Rtl ? kb + (uint32_t)k.size() : b;
-                return less ? holds_run(span(kb, ke), kb) : fonts_.span64(st, *lv, off + kb, off + ke) <= wide;
-            }
+            std::string_view t = s.substr(b0, b - b0), k = stripped(t);
+            uint32_t kb = b0 + (uint32_t)(k.data() - t.data()), kz = kb + (uint32_t)k.size();
+            bool fw = d != Dir::Rtl && kz + 3 <= b && s.compare(b - 3, 3, "\xE3\x80\x80") == 0;
+            uint32_t e = d == Dir::Rtl || fw ? kz : b;
+            int pad = fw ? fonts_.width64(st, " ") : 0;
+            if (lv)
+                return less ? holds_run(span(kb, e), kb, pad) : fonts_.span64(st, *lv, off + kb, off + e) + pad <= wide;
             if (!bidi && !less)
-                return x_at(b) - x_at(b0) <= wide;
+                return x_at(e) - x_at(b0) + pad <= wide;
             if (!bidi) {
                 int x0 = x_at(b0);
                 GlyphRun part;
-                part.width64 = x_at(b) - x0;
+                part.width64 = x_at(e) - x0;
                 for (const GlyphRun::G& q : all.g)
-                    if (p0 + q.byte >= b0 && p0 + q.byte < b) {
+                    if (p0 + q.byte >= b0 && p0 + q.byte < e) {
                         part.g.push_back(q);
                         part.g.back().byte = p0 + q.byte - b0;
                         part.g.back().x64 -= x0;
                     }
-                return holds_run(part, b0);
+                return holds_run(part, b0, pad);
             }
-            std::string_view t = s.substr(b0, b - b0), k = stripped(t);
-            return fonts_.run(st, d == Dir::Rtl ? k : t.substr((size_t)(k.data() - t.data())), d).width64 <= wide;
+            return fonts_.run(st, s.substr(kb, e - kb), d).width64 + pad <= wide;
         };
         for (uint32_t b0 = p0; b0 < pe;) {
             any.clear();

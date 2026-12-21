@@ -300,6 +300,7 @@ trait kMkfs "/sbin/mkdosfs"
 trait kMkfsLabel "FUNEV1"
 trait kMkfsExcl 0
 trait kMkfsAlign 1
+trait kUserArea ""
 trait kFatClusterCap 33554432
 trait kFormatK 1
 trait kFormatTable 0

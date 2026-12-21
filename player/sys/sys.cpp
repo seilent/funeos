@@ -226,6 +226,8 @@ void Sys::start(int64_t now)
         ::unlink(mark.c_str());
         ::unlink((run_ + "/funeos.screen").c_str());
     }
+    if (board::kMtp && *board::kUserArea)
+        mtp_.make_area();
     if (board::kernel().gadget == board::Gadget::Configfs && usb_start_set_)
         usb_.preset(usb_start_);
     tick(now);

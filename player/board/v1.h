@@ -292,6 +292,7 @@ constexpr bool kUsbWeb = true;
 constexpr bool kMtp = true;
 constexpr int kMtpId = 1010;
 constexpr int kMtpUsbBuffer = 0x10000;
+constexpr const char* kUserArea = "";
 constexpr int kWebId = 1061;
 constexpr const char* kWebRoot = "/usr/share/funeos";
 constexpr int kDhcpId = 1062;

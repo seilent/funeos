@@ -20,6 +20,7 @@
 #include "../core/log.h"
 #include "../core/logevent.h"
 #include "../core/memledger.h"
+#include "../lib/cards.h"
 #include "../lib/util.h"
 
 namespace fd {
@@ -67,6 +68,7 @@ MtpPaths MtpPaths::at(const std::string& root, const std::string& run_dir)
     p.meminfo = root + "/proc/meminfo";
     p.proc = root + "/proc";
     p.mount = root + board::kMount;
+    p.area = *board::kUserArea ? root + board::kUserArea : "";
     p.node = root + "/dev/mtp_usb";
     p.node_sys = root + "/sys/class/misc/mtp_usb/dev";
     return p;
@@ -145,6 +147,84 @@ void Mtp::sweep(const std::string& card_dir) const
             log_event("funeos: mtp part file %s removed\n", n.c_str());
 }
 
+void Mtp::sweep_at(int dfd) const
+{
+    int fd = ::dup(dfd);
+    DIR* d = fd >= 0 ? fdopendir(fd) : nullptr;
+    if (!d) {
+        if (fd >= 0)
+            ::close(fd);
+        return;
+    }
+    std::vector<std::string> names;
+    while (dirent* e = readdir(d))
+        if (e->d_name[0] != '.' && e->d_type != DT_DIR)
+            names.push_back(e->d_name);
+    closedir(d);
+    for (const std::string& n : names)
+        if (::unlinkat(dfd, n.c_str(), 0) == 0)
+            log_event("funeos: mtp user area part file %s removed\n", n.c_str());
+}
+
+int Mtp::area_dir(int at, const std::string& path, dev_t dev) const
+{
+    std::string name = base_of(path);
+    if (::mkdirat(at, name.c_str(), 02775) != 0 && errno != EEXIST) {
+        fprintf(stderr, "funeos: user area %s not made: %s\n", path.c_str(), strerror(errno));
+        return -1;
+    }
+    int fd = ::openat(at, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        fprintf(stderr, "funeos: user area %s refused: %s\n", path.c_str(), strerror(errno));
+        return -1;
+    }
+    struct stat st;
+    gid_t gid = (gid_t)board::kMtpId;
+    bool ok = fstat(fd, &st) == 0 && st.st_dev == dev;
+    if (!ok)
+        fprintf(stderr, "funeos: user area %s is not on the data fs, refused\n", path.c_str());
+    bool own = ok && (st.st_uid != 0 || st.st_gid != gid);
+    if (own && fchown(fd, 0, gid) != 0) {
+        fprintf(stderr, "funeos: user area %s owner not set: %s\n", path.c_str(), strerror(errno));
+        ok = false;
+    }
+    if (ok && (own || (st.st_mode & 07777) != 02775) && fchmod(fd, 02775) != 0) {
+        fprintf(stderr, "funeos: user area %s mode not set: %s\n", path.c_str(), strerror(errno));
+        ok = false;
+    }
+    if (!ok) {
+        ::close(fd);
+        return -1;
+    }
+    return fd;
+}
+
+bool Mtp::make_area()
+{
+    area_ok_ = false;
+    if (p_.area.empty() || board::kMtpId <= 0)
+        return false;
+    std::string top = dir_of(p_.area), card = p_.area + "/" + kCardDir, part = card + "/mtp";
+    int t = ::open(top.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    struct stat st;
+    if (t < 0 || fstat(t, &st) != 0) {
+        fprintf(stderr, "funeos: user area %s not read: %s\n", top.c_str(), strerror(errno));
+        if (t >= 0)
+            ::close(t);
+        return false;
+    }
+    int a = area_dir(t, p_.area, st.st_dev);
+    int c = a >= 0 ? area_dir(a, card, st.st_dev) : -1;
+    int m = c >= 0 ? area_dir(c, part, st.st_dev) : -1;
+    area_ok_ = m >= 0;
+    if (area_ok_ && pid_ <= 0 && uid_pids().empty())
+        sweep_at(m);
+    for (int fd : {m, c, a, t})
+        if (fd >= 0)
+            ::close(fd);
+    return area_ok_;
+}
+
 int Mtp::start(int64_t now, const std::string& serial, const std::string& card_dir)
 {
     if (pid_ > 0)
@@ -187,11 +267,15 @@ int Mtp::start(int64_t now, const std::string& serial, const std::string& card_d
         return EPERM;
     }
     kill_strays();
+    make_area();
     card_dir_ = card_dir;
     part_sent_ = card_dir;
-    if (card_mounted_ && !card_ro_)
+    if (card_mounted_ && !card_ro_ && !holding_)
         sweep(card_dir);
-    std::string mnt = board::kMount;
+    std::string mnt = board::kMount, area;
+    if (area_ok_)
+        area = "storage \"" + std::string(board::kUserArea) + "\" \"Internal storage\" \"rw,part=" +
+               board::kUserArea + "/" + kCardDir + "/mtp\"\n";
     char usbbuf[16];
     snprintf(usbbuf, sizeof usbbuf, "0x%x", board::kMtpUsbBuffer);
     std::string usb = node_mode() ? "usb_functionfs_mode 0x2\n"
@@ -201,7 +285,7 @@ int Mtp::start(int64_t now, const std::string& serial, const std::string& card_d
                                     "usb_epin_path \"/dev/ffs-mtp/ep1\"\n"
                                     "usb_epout_path \"/dev/ffs-mtp/ep2\"\n"
                                     "usb_epint_path \"/dev/ffs-mtp/ep3\"\n";
-    std::string conf = "storage \"" + mnt + "\" \"SD card\" \"rw,removable,notmounted\"\n" + usb +
+    std::string conf = "storage \"" + mnt + "\" \"SD card\" \"rw,removable,notmounted\"\n" + area + usb +
                        "usb_max_packet_size 0x200\n"
                        "usb_max_rd_buffer_size " + std::string(usbbuf) + "\n"
                        "usb_max_wr_buffer_size " + usbbuf + "\n"
@@ -240,6 +324,7 @@ int Mtp::start(int64_t now, const std::string& serial, const std::string& card_d
         fprintf(stderr, "funeos: mtp pid file %s not written\n", p_.pidfile.c_str());
     pid_ = pid;
     fd_ = sv[0];
+    area_on_ = area_ok_;
     buf_.clear();
     ready_ = stopping_ = failed_ = exited_ = false;
     store_on_ = unmounted_ = false;
@@ -505,7 +590,7 @@ void Mtp::poll(int64_t now)
         failed_ = true;
         stop(now, 0);
     }
-    if (holding_ && hold_close_at_ >= 0) {
+    if (hold_close_at_ >= 0) {
         if (held()) {
             hold_close_at_ = hold_kill_at_ = -1;
         } else if (now >= hold_kill_at_) {
@@ -574,12 +659,21 @@ void Mtp::hold(HoldKind k, int64_t now)
     } else if (!store_on_) {
         unmounted_ = true;
     }
-    if (k == HoldKind::Gone) {
+    if (k == HoldKind::Gone && !area_on_) {
         stop(now, kGoneKillMs);
         return;
     }
     hold_close_at_ = now + kHoldCloseMs;
     hold_kill_at_ = now + kHoldKillMs;
+}
+
+void Mtp::card_out()
+{
+    if (!area_ok_)
+        return;
+    holding_ = false;
+    card_mounted_ = card_ro_ = false;
+    sync_store();
 }
 
 bool Mtp::held() const
@@ -750,7 +844,7 @@ int64_t Mtp::next_at(int64_t now) const
     int64_t t = now + 1000;
     if (!ready_)
         t = std::min(t, now + 100);
-    if (gate_.want() || holding_ || stopping_)
+    if (gate_.want() || holding_ || hold_close_at_ >= 0 || stopping_)
         t = std::min(t, now + 50);
     if (pending())
         t = std::min(t, std::min(batch_last_ + kBatchQuietMs, batch_first_ + kBatchCapMs));

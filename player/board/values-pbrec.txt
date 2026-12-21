@@ -296,6 +296,7 @@ trait kMkfs "/sbin/mkdosfs"
 trait kMkfsLabel "FUNEPB"
 trait kMkfsExcl 0
 trait kMkfsAlign 0
+trait kUserArea ""
 trait kFatClusterCap 33554432
 trait kFormatK 0
 trait kFormatTable 0

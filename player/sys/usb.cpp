@@ -706,7 +706,8 @@ void Usb::mtp_step()
     }
     SdState s = sd_.state();
     if (!mtp_->running()) {
-        if (mtp_->holding() || s == SdState::Exported || s == SdState::Formatting || sd_.card_run() || !gadget_ready())
+        if ((mtp_->holding() && !mtp_->area()) || s == SdState::Exported || s == SdState::Formatting ||
+            sd_.card_run() || !gadget_ready())
             return;
         if (droid && (adb_pid_ > 0 || mtp_left()))
             return;

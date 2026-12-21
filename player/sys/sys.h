@@ -355,7 +355,11 @@ private:
     void card_formatted(const FatVolume& v, const std::string& cid) override { r_.card_formatted(v, cid); }
     void format_end(bool spawned, bool ok) override;
     void card_made(const FatVolume& v, const std::string& cid) override;
-    void card_out() override { r_.card_out(); }
+    void card_out() override
+    {
+        mtp_.card_out();
+        r_.card_out();
+    }
     void card_formatting() override { r_.card_formatting(); }
     void card_error() override { r_.card_error(); }
     void keep_tick();

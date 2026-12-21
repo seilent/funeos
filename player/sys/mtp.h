@@ -16,7 +16,7 @@ constexpr int kBatchQuietMs = 2000;
 constexpr size_t kBatchMax = 4096;
 
 struct MtpPaths {
-    std::string root, gadget, ffs, ffs_mount, mounts, dir, conf, pidfile, bin, meminfo, proc, mount, node, node_sys;
+    std::string root, gadget, ffs, ffs_mount, mounts, dir, conf, pidfile, bin, meminfo, proc, mount, area, node, node_sys;
     static MtpPaths at(const std::string& root, const std::string& run_dir);
 };
 
@@ -65,6 +65,9 @@ public:
     bool held() const;
     void resume();
     bool holding() const { return holding_; }
+    void card_out();
+    bool area() const { return area_ok_; }
+    bool make_area();
     void sweep(const std::string& card_dir) const;
     bool take_batch(int64_t now, std::vector<std::string>& paths, bool& all);
     bool take_end(MtpEnd& e);
@@ -88,6 +91,8 @@ private:
     void kill_strays();
     int own_node() const;
     bool pending() const { return !batch_.empty() || batch_all_; }
+    int area_dir(int at, const std::string& path, dev_t dev) const;
+    void sweep_at(int dfd) const;
 
     MtpPaths p_;
     SysOps& ops_;
@@ -97,6 +102,7 @@ private:
     int fd_ = -1;
     std::string buf_, sent_, card_dir_, part_sent_;
     bool ready_ = false, stopping_ = false, failed_ = false, holding_ = false;
+    bool area_ok_ = false, area_on_ = false;
     std::string why_;
     bool card_mounted_ = false, card_ro_ = false;
     bool store_on_ = false, unmounted_ = false;

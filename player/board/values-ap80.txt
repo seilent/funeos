@@ -300,6 +300,7 @@ trait kMkfs "/bin/mkfs.fat"
 trait kMkfsLabel "FUNEAP80"
 trait kMkfsExcl 1
 trait kMkfsAlign 0
+trait kUserArea ""
 trait kFatClusterCap 33554432
 trait kFormatK 0
 trait kFormatTable 1

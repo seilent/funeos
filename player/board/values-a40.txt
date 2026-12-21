@@ -302,6 +302,7 @@ trait kMkfs "/sbin/mkdosfs"
 trait kMkfsLabel "FUNEA40"
 trait kMkfsExcl 0
 trait kMkfsAlign 1
+trait kUserArea "/data/media"
 trait kFatClusterCap 268435446
 trait kFormatK 0
 trait kFormatTable 0

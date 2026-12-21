@@ -321,6 +321,7 @@ constexpr bool kUsbWeb = false;
 constexpr bool kMtp = true;
 constexpr int kMtpId = 1010;
 constexpr int kMtpUsbBuffer = 0x4000;
+constexpr const char* kUserArea = "/data/media";
 constexpr int kGlId = 1030;
 constexpr int kWebId = 1061;
 constexpr const char* kWebRoot = "/usr/libexec/funeos-web";

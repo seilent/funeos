@@ -1494,7 +1494,7 @@ void GlBackend::drop_gone()
 
 bool GlBackend::warm_owed() const
 {
-    if (!open_ || !p_->gpu_up())
+    if (!open_ || p_->gpu_off())
         return false;
     for (const WarmSet& w : sets_)
         if (set_owed(w))
@@ -1506,7 +1506,7 @@ bool GlBackend::warm_owed() const
 
 bool GlBackend::warm_owed(WarmBy by) const
 {
-    if (!open_ || !p_->gpu_up())
+    if (!open_ || p_->gpu_off())
         return false;
     for (const WarmSet& w : sets_)
         if (w.by == by)
@@ -1656,7 +1656,7 @@ void GlBackend::rest_step(const RestTick& tick)
     }
     if (log_info_on())
         warm_said();
-    if (tick.pan || !up() || !warm_owed())
+    if (tick.pan || !p_ || p_->gpu_off() || !open() || !warm_owed())
         return;
     uint16_t hl = held_.t == (uint8_t)Try::Stale ? held_.stale_layer : held_.miss.layer;
     bool own = run_.path == GpuPath::None && held_key() != 0 && in_sets(hl),
@@ -4383,12 +4383,18 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         return held();
     }
 #endif
-    if (!up)
+    if (!up) {
+        first_up_ = true;
         tally(bad && p.gpu_up() ? Cls::Failed : Cls::Down, kFailTwins);
+    }
     if (bad && p.gpu_up())
         return end(kGpuFailName[kFailTwins]);
     if (crash::ended() || (!up && (gl_route(board::GlKey::NotUp) != board::GlRoute::CpuSession || !p.gpu_off())))
         return held();
+    if (up && std::exchange(first_up_, false)) {
+        run.rest = true;
+        stall_clock() = StallClock{own_up(), now, own_up(), now};
+    }
     scheme_hold_ = scheme_hold_ && up && run.path != GpuPath::Cpu;
     scheme_held_ = scheme_hold_ && (t == Try::Hold || t == Try::Stale);
     if (scheme_held_ && ++scheme_ticks_ > 15) {

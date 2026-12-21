@@ -7303,7 +7303,7 @@ std::string fonts_dir();
                 {"background", K::Background},
                 {"swapkeys", K::SwapKeys},       {"fourthkey", K::FourthKey},
                 {"lyricsstyle", K::LyricsStyle}, {"nosynced", K::NoSynced},   {"mvstyle", K::MvStyle},
-                {"artists", K::Artists},
+                {"artists", K::Artists},         {"onlinelyrics", K::OnlineLyrics}, {"onlinephotos", K::OnlinePhotos},
             };
             K k = K::None;
             for (const auto& e : keys)

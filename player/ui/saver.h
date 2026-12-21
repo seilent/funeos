@@ -1230,7 +1230,8 @@ private:
         fx prof = kOne, mate_g = kOne;
         bool block = false;
         int bdx = 0, bdy = 0;
-        uint32_t drawn = 0;
+        int64_t cover_off = -1;
+        uint32_t drawn = 0, covers = 0, cover_by = 0;
         MvReach reach;
     };
     struct MvRules {
@@ -1316,6 +1317,8 @@ private:
     void mv_late_line();
     void mv_drop_ground();
     void mv_unlay(int64_t pos);
+    void mv_uncover(MvSlot& m, int64_t pos);
+    void mv_end_covered(const MvSlot& m, int64_t pos, uint32_t mask);
     void mv_text_drop();
     void mv_leave(int64_t now);
     const MvSlot* mv_find(int phrase) const;

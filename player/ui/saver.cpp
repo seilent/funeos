@@ -12244,10 +12244,9 @@ void Saver::mv_leave(int64_t now)
             continue;
         bool shown = false;
         if (s.plan && s.phrase >= 0 && s.job && pos >= 0) {
-            const MvLine& l = s.plan->lines[(size_t)s.phrase];
-            shown = s.job->done.load(std::memory_order_acquire) && pos >= l.show + s.lag &&
-                    pos < mv_off_in(s.plan, s.phrase, s.lag) + mv_out_in(s.plan, s.phrase, s.lag);
-            s.cut_e = pos - l.show - s.lag;
+            MvTime t = mv_time(s);
+            shown = s.job->done.load(std::memory_order_acquire) && pos >= t.show + s.lag && pos < t.off + t.out;
+            s.cut_e = pos - t.show - s.lag;
             s.leave = now;
         }
         if (!shown)
@@ -12472,12 +12471,41 @@ void Saver::mv_ground(std::shared_ptr<const Image> g, uint64_t key, const std::v
     full_ = true;
 }
 
+void Saver::mv_end_covered(const MvSlot& m, int64_t pos, uint32_t mask)
+{
+    int64_t at = mv_time(m).from;
+    for (int x = 0; x < kMvSlots; x++)
+        if (MvSlot& o = mv_slot_[x]; (m.covers & mask) >> x & 1 && o.phrase >= 0 && o.gen < m.gen) {
+            MvTime t = mv_time(o);
+            int64_t end = std::max({at - mv_out(*o.plan, o.phrase), pos, t.show + o.lag + o.wait + o.reveal});
+            if (t.off + t.out > at && end < t.off) {
+                o.cover_off = end;
+                o.cover_by = m.gen;
+            }
+        }
+}
+
+void Saver::mv_uncover(MvSlot& m, int64_t pos)
+{
+    uint32_t bare = 0;
+    for (int x = 0; x < kMvSlots; x++)
+        if (MvSlot& o = mv_slot_[x]; m.gen && o.cover_by == m.gen && pos < o.cover_off) {
+            o.cover_off = -1;
+            o.cover_by = 0;
+            bare |= 1u << x;
+        }
+    m = MvSlot{};
+    for (const MvSlot& q : mv_slot_)
+        if (q.covers & bare)
+            mv_end_covered(q, pos, bare);
+}
+
 void Saver::mv_unlay(int64_t pos)
 {
-    mv_ahead_ = MvSlot{};
+    mv_uncover(mv_ahead_, pos);
     for (MvSlot& s : mv_slot_)
         if (s.plan && s.plan == mv_plan_ && s.leave < 0 && s.phrase >= 0 && pos < mv_time(s).from)
-            s = MvSlot{};
+            mv_uncover(s, pos);
 }
 
 int Saver::mv_card_in(int64_t now) const
@@ -12912,7 +12940,7 @@ void Saver::mv_step(int64_t now)
             bool begun = s.leave >= 0 || (push && s.plan && s.phrase >= 0 && s.job && pos >= 0 &&
                                           pos >= s.plan->lines[(size_t)s.phrase].show + s.lag);
             if (!begun)
-                s = MvSlot{};
+                mv_uncover(s, pos);
         }
         mv_push_from_ = push ? pos : -1;
         mv_late_line();
@@ -13078,6 +13106,10 @@ Saver::MvTime Saver::mv_time(const MvSlot& s) const
     t.off = mv_off_in(s.plan, s.phrase, s.lag);
     t.out = s.leave >= 0 ? mv_out(*s.plan, s.phrase) : mv_out_in(s.plan, s.phrase, s.lag);
     t.from = (l.pair >= 0 && l.pair < s.phrase ? s.plan->lines[(size_t)l.pair].ms : l.show) + s.lag;
+    if (s.cover_off >= 0 && s.cover_off < t.off) {
+        t.off = s.cover_off;
+        t.out = mv_out(*s.plan, s.phrase);
+    }
     return t;
 }
 
@@ -14404,14 +14436,20 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
             o = mv_find(--x);
         return o;
     };
-    auto part_ink = [&](int part) {
-        Rect u;
+    auto part_each = [&](int part, auto&& each) {
         int x = part_line(part), e = x;
         while (x > 0 && mv_plan_->lines[(size_t)x].piece)
             x--;
         for (; x >= 0 && x <= e; x++)
-            if (const MvSlot* o = mv_find(x); o && (x == e || mv_off(x) + mv_out(*mv_plan_, x) > l.show))
-                u = u.unite(o->ink);
+            if (const MvSlot* o = mv_find(x))
+                each(x, x == e, *o);
+    };
+    auto part_ink = [&](int part) {
+        Rect u;
+        part_each(part, [&](int x, bool last, const MvSlot& o) {
+            if (last || mv_off(x) + mv_out(*mv_plan_, x) > l.show)
+                u = u.unite(o.ink);
+        });
         return u;
     };
     auto spread = [&](const MvLayout& ly, int p, int& k, int& n) {
@@ -16668,6 +16706,17 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
         if (part.place == MvPlace::Edge && (part.ay == 0 || part.ay == kOne))
             s.y = spots[0].second;
         clear_of(s.x, s.y, mv_card_.ink, kPortraitW, kPortraitH, lz);
+        if (int bk = 0, bn = 1; home && !alone && chain(*lay, bk, bn) && bk > 0) {
+            Rect self{ink.x0 + s.x, ink.y0 + s.y, ink.x1 + s.x, ink.y1 + s.y};
+            for (int j = bk; j > 0; j--)
+                part_each(l.part - j * stride, [&](int, bool, const MvSlot& o) {
+                    if (!self.intersect(o.ink).empty())
+                        s.covers |= 1u << (&o - mv_slot_);
+                });
+            for (const MvSlot& o : mv_slot_)
+                if (o.plan && o.plan != mv_plan_ && o.leave < 0 && o.phrase >= 0 && !self.intersect(o.ink).empty())
+                    s.covers |= 1u << (&o - mv_slot_);
+        }
     }
     Rect us;
     if constexpr (kMvCapped) {
@@ -19078,6 +19127,7 @@ void Saver::mv_want(int64_t now)
                 said(*s);
                 *s = std::move(mv_ahead_);
                 mv_ahead_ = MvSlot{};
+                mv_end_covered(*s, pos, UINT32_MAX);
             } else if (!ahead) {
                 if (laid || (!s && mv_ahead_.phrase >= 0))
                     continue;
@@ -19088,6 +19138,8 @@ void Saver::mv_want(int64_t now)
                 if (!mv_lay(*s, k, lag))
                     continue;
                 s->lag = lag;
+                if (s != &mv_ahead_)
+                    mv_end_covered(*s, pos, UINT32_MAX);
             } else {
                 s = &mv_ahead_;
             }

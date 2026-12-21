@@ -177,7 +177,7 @@ trait kDhcpId 0
 trait kUnitIdFile ""
 trait kPcmNeedsJack 1
 trait kRunAheadMs 0
-trait kJackDetectMs 0
+trait kJackDetectMs 2500
 trait kLpaSleep 0
 trait kBtRidesSleep 0
 trait kBtUart ""

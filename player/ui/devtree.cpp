@@ -173,6 +173,7 @@ struct DevTree::Surf {
         SNone,
         SLock,
         SSaver,
+        SStorage,
         SNav,
         SRow,
         SLead,
@@ -226,6 +227,7 @@ struct DevTree::Surf {
     void all();
     void lock();
     void saver();
+    void storage();
     void nav();
     void overlay();
     void menu();
@@ -396,6 +398,9 @@ void DevTree::Surf::all()
             nav();
         overlay();
         break;
+    case Route::Storage:
+        storage();
+        break;
     case Route::Home:
     case Route::Qp:
     case Route::Np:
@@ -463,6 +468,12 @@ DevTree::Surf::Hit DevTree::Surf::resolve(App& a, int64_t now, fx x, fx y)
     case Route::Over: {
         Hit h = a.bar_over() ? nav_hit(a, now, e, took) : Hit{};
         return took ? h : over_hit(a, now, e);
+    }
+    case Route::Storage: {
+        std::pair<fx, fx> row = a.storage_row();
+        if (a.storage_form_ == StoreForm::Usb && e.y >= row.first && e.y < row.second)
+            return {SStorage};
+        return {};
     }
     case Route::Home:
     case Route::Qp:
@@ -924,6 +935,18 @@ void DevTree::Surf::saver()
     Id id("saver");
     id.part("screen");
     emit(id, kScreen, 0, 0, {SSaver});
+}
+
+void DevTree::Surf::storage()
+{
+    App& a = app;
+    if (!wants("storage") || a.storage_form_ != StoreForm::Usb)
+        return;
+    std::pair<fx, fx> row = a.storage_row();
+    Id id("storage");
+    id.part("leave");
+    if (DevEl* e = emit(id, unit_rect(0, row.first, canvas_w(), row.second), kClsUsb, 0, {SStorage}))
+        set_text(*e, "leave usb storage");
 }
 
 void DevTree::Surf::nav()
@@ -1696,6 +1719,12 @@ bool DevTree::Surf::press(App& a, Id& id)
         id.add("saver");
         id.part("screen");
         return true;
+    case Route::Storage:
+        if (!a.storage_down_)
+            return false;
+        id.add("storage");
+        id.part("leave");
+        return true;
     case Route::Over:
     case Route::Home:
     case Route::Qp:
@@ -2017,7 +2046,7 @@ bool DevTree::still(App& app, const char* scope, int64_t now)
     if (is("saver"))
         return a.saver_.shown() && now >= a.saver_.first_at();
     if (is("storage"))
-        return a.storage_ && a.storage_settled();
+        return a.storage_ && a.over_ == Over::None && !a.mount_due(now);
     if (is("guard"))
         return a.over_ == Over::Guard && !a.over_moving_;
     return false;

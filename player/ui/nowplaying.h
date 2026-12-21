@@ -299,9 +299,7 @@ public:
     uint32_t rest_bd_ver() const { return rest_bd_ver_; }
     bool np_retained(const Op& o, RetainedOps& out) const;
     int np_refused(const Op& o) const;
-    Rect text_box() const;
     Rect glow_box() const;
-    Rect text_ink_box() const;
     Rect glow_ink_box() const;
     static constexpr int kTextBoxH = std::max(902, std_px(fx_div(fx_int(902), fx_int(3))));
     static constexpr int kGlowBoxH =
@@ -1012,6 +1010,8 @@ public:
                    book == o.book && stretch == o.stretch;
         }
     };
+    Rect text_box(const Shown& s) const;
+    Rect text_ink_box(const Shown& s) const;
 
 private:
     void mark(Site s)

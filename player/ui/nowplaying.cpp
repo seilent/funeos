@@ -3539,14 +3539,14 @@ bool NowPlaying::np_retained(const Op& o, RetainedOps& out) const
     return true;
 }
 
-Rect NowPlaying::text_box() const
+Rect NowPlaying::text_box(const Shown& s) const
 {
-    Rect r = text_ink_box();
+    Rect r = text_ink_box(s);
     r.y1 = std::min(r.y1, r.y0 + kTextBoxH);
     return r;
 }
 
-Rect NowPlaying::text_ink_box() const
+Rect NowPlaying::text_ink_box(const Shown& s) const
 {
     int y0 = kPortraitH, y1 = 0;
     auto line = [&](const Role& r, int base) {
@@ -3558,19 +3558,14 @@ Rect NowPlaying::text_ink_box() const
         line(r, base);
         line(r, base + std::max(0, (int)b.lines.size() - 1) * gap);
     };
-    auto text = [&](const Shown& s) {
-        const Drop& d = drop_ref(s);
-        if (!s.from.empty())
-            lines(from_role(), d.base[0], d.head[0], d.gap[0]);
-        lines(artist_role(), d.base[1], d.head[1], d.gap[1]);
-        lines(album_role(), d.base[2], d.head[2], d.gap[2]);
-        lines(title_role(), d.base[3], d.head[3], d.gap[3]);
-        for (int i = 0; i < d.next_n; i++)
-            lines(next_role(variant_), d.next_y[i], d.next_b[i], d.next_gap);
-    };
-    text(shown_);
-    if (text_held_)
-        text(held_);
+    const Drop& d = drop_ref(s);
+    if (!s.from.empty())
+        lines(from_role(), d.base[0], d.head[0], d.gap[0]);
+    lines(artist_role(), d.base[1], d.head[1], d.gap[1]);
+    lines(album_role(), d.base[2], d.head[2], d.gap[2]);
+    lines(title_role(), d.base[3], d.head[3], d.gap[3]);
+    for (int i = 0; i < d.next_n; i++)
+        lines(next_role(variant_), d.next_y[i], d.next_b[i], d.next_gap);
     y0 = std::clamp(y0, 0, kPortraitH);
     return Rect{0, y0, kPortraitW, std::clamp(std::max(y1, y0 + 1), y0, kPortraitH)};
 }
@@ -3991,7 +3986,7 @@ void NowPlaying::step(int64_t now)
         slot_text_ = text_held_ ? held_ : shown_;
         slot_drop_ = drop_rec(text_held_ ? held_ : shown_);
     }
-    slot_box_ = text_box();
+    slot_box_ = text_box(text_held_ ? held_ : shown_);
     ahead_ = false;
     if (text_held_ && !held_view_.on && kept_.text < 0) {
         std::string in = shown_key();
@@ -4431,7 +4426,7 @@ void NowPlaying::ops(Frame& f, OpsMode m, uint16_t first, int alpha, bool glow) 
         return nullptr;
     };
     Rect cols{px(tok::npTextX), 0, px(tok::npTextRight), kPortraitH};
-    Rect tb = (kept_.text >= 0 ? kept_.box : text_box()).intersect(cols);
+    Rect tb = (kept_.text >= 0 ? kept_.box : text_box(text_held_ ? held_ : shown_)).intersect(cols);
     Rect text_up = Rect{0, 0, kPortraitW, ar.y1}.intersect(tb),
          text_down = Rect{0, ar.y1, kPortraitW, kPortraitH}.intersect(tb);
     Rect top{0, 0, kPortraitW, ar.y0}, st = status_box().intersect(top), back = cover(top);
@@ -4571,7 +4566,8 @@ bool NowPlaying::np_extent(uint16_t id, PaintedExt& e) const
     case kNpText0 + 1:
         if (id != kNpText0 + text_slot_ && id - kNpText0 != kept_.text && !ahead_)
             return false;
-        e.r = id - kNpText0 == kept_.text ? kept_.box : text_box();
+        e.r = id - kNpText0 == kept_.text ? kept_.box
+                                          : text_box(text_held_ && id == kNpText0 + text_slot_ ? held_ : shown_);
         e.version = text_ver_[id - kNpText0];
         break;
     default:

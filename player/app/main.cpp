@@ -3101,7 +3101,7 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
                                : boot_slot_line("other=stock\n", "androidboot.slot_suffix=_a", ab);
     bool player = how == "builtin" || how == "builtinconfirm" || how == "builtindone" || how == "builtinfail" ||
                   how == "package" || how == "crash";
-    page.menu(line, slot_b ? "bootfuneos" : "bootandroid", player, how == "package" ? "a105builtin" : "");
+    page.menu(line, slot_b ? "bootfuneos" : "bootandroid", player, !slot_b, how == "package" ? "a105builtin" : "");
     bool hold = how == "hold" && (sub.empty() || sub == "copy" || sub == "confirm");
     bool install = how == "install" && (sub.empty() || sub == "confirm" || sub == "failed" || sub == "lowbattery" ||
                                         (sub == "card" && n >= 0 && n <= (int)UpdCard::Unreadable));
@@ -3122,13 +3122,13 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
     } else if (how == "logsconfirm") {
         page.tap_row(2, 0);
     } else if (how == "installfailed") {
-        page.menu(line, "", false, "installcard");
+        page.menu(line, "", false, !slot_b, "installcard");
         page.toast("install failed", sub.empty() ? "no a105.upt" : sub, 0);
     } else if (how == "logsdone") {
-        page.menu(line, "", false, "copylogs");
+        page.menu(line, "", false, !slot_b, "copylogs");
         page.toast("logs copied", "funeos-logs on the card", 0);
     } else if (how == "logsfailed") {
-        page.menu(line, "", false, "copylogs");
+        page.menu(line, "", false, !slot_b, "copylogs");
         page.toast("copy failed", sub.empty() ? "no card" : sub, 0);
     } else if (how == "crash") {
         crash_toast(page, 0);
@@ -3191,7 +3191,7 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
     } else if (how == "longline") {
         page.menu("this unit starts android from slot a, the other slot failed to start 3 times and holds "
                   "the last fune update",
-                  "bootandroid", false, "");
+                  "bootandroid", false, !slot_b, "");
     } else if (how == "longrow") {
         page.set_row(0, "slot a, funeos 0.6.0.3 from the card, slot b, funeos 0.6.0.2", page.rows()[0].asks);
 #endif
@@ -3668,13 +3668,15 @@ int run_recovery(Fonts& fonts)
                           : boot_switches(BootTarget::Android) ? "bootandroid"
                                                                : "";
     std::string slot = boot_slot_line();
-    bool player = false;
+    AbConfig cfg;
+    int fs = ab_config(e.ab_conf, e.cmdline, cfg) ? funeos_slot(cfg) : -1;
+    bool player = false, own_slot = fs >= 0 && fs == cfg.own;
     if (!ir) {
         player = upd_data_slot(e, run + "/mnt-data", recovery_hooks(e, run, dog, fed).feed);
         uint8_t s[kMiscSector];
         std::string w = !e.misc.empty() && sector_read(e.misc, s, e.io) == AbError::Ok ? rec_entry(s) : "";
         bool pkg = w == "package" || w == "packageadb";
-        page.menu(slot, confirm, player, pkg ? "a105builtin" : "");
+        page.menu(slot, confirm, player, own_slot, pkg ? "a105builtin" : "");
         if (w == "crash" || w == "crashadb" || pkg)
             printf("funeos: recovery %s entry\n", w.c_str());
         if (w == "crash" || w == "crashadb")

@@ -23,9 +23,10 @@ fx progress(int64_t e, int dur) { return (fx)std::clamp<int64_t>(dur > 0 ? e * k
 
 }
 
-void RecoveryPage::menu(const std::string& line, const std::string& confirm, bool player, const std::string& focus)
+void RecoveryPage::menu(const std::string& line, const std::string& confirm, bool player, bool own,
+                        const std::string& focus)
 {
-    std::vector<Row> rows = recovery_rows(confirm, player);
+    std::vector<Row> rows = recovery_rows(confirm, player, own);
     int at = 0, ask = -1;
     for (int i = 0; i < (int)rows.size(); i++) {
         at = focus == rows[(size_t)i].id ? i : at;

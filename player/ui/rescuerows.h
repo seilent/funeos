@@ -30,6 +30,7 @@ enum class RescueShow : uint8_t {
     CardRw,
     NoData,
     Upt,
+    Own,
 };
 
 constexpr uint8_t kRescueV1 = 1, kRescueR1 = 2, kRescueA105 = 4, kRescueM500 = 8, kRescueAp80 = 16,
@@ -65,7 +66,7 @@ enum class RescueK : uint8_t { None, Flash, Restore, Stock };
 struct RescueView {
     bool start = true, reboot = false;
     bool card = false, card_rw = false;
-    bool data = false, kept_two = false, usb_on = false, player = false, image = false;
+    bool data = false, kept_two = false, usb_on = false, player = false, image = false, own = true;
     int backups = 0;
     RescueK k = RescueK::None;
     bool stock_old = false;
@@ -100,6 +101,6 @@ RescueList rescue_top(const RecoveryPage& page, const std::vector<RecoveryPage::
                       const std::string& line);
 RescueList rescue_fit_rows(const RecoveryPage& page, const std::vector<RecoveryPage::Row>& rows, int at,
                            const std::string& line);
-std::vector<RecoveryPage::Row> recovery_rows(const std::string& confirm, bool player);
+std::vector<RecoveryPage::Row> recovery_rows(const std::string& confirm, bool player, bool own);
 
 }

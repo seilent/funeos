@@ -46,8 +46,7 @@ public:
     explicit RecoveryPage(Fonts& f) : fonts_(f), mf_(f, toast_) { b_.shows_own(true); }
     RecoveryPage(const RecoveryPage&) = delete;
     RecoveryPage& operator=(const RecoveryPage&) = delete;
-    void menu(const std::string& line, const std::string& confirm = "bootandroid", bool player = false,
-              const std::string& focus = "");
+    void menu(const std::string& line, const std::string& confirm, bool player, bool own, const std::string& focus);
     void menu(const std::string& line, const std::vector<Row>& rows, int focus);
     void set_row(int row, const std::string& value, std::vector<std::string> asks);
     void redraw()

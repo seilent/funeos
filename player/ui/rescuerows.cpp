@@ -23,7 +23,7 @@ const std::vector<RescueRow> kTable = {
      A::Funeos},
     {"a105builtin", "built in player", kRescueA105, P::Top, S::Player, K::Boot, 0, P::None, nullptr, {}, 0,
      {"use the built in player?"}, A::BuiltIn, "this removes the player update"},
-    {"installcard", "install a105.upt", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0,
+    {"installcard", "install a105.upt", kRescueA105, P::Top, S::Own, K::Boot, 0, P::None, nullptr, {}, 0,
      {"install a105.upt?"}, A::Install},
     {"copylogs", "copy logs", kRescueA105, P::Top, S::Always, K::Boot, 0, P::None, nullptr, {}, 0,
      {"copy logs to the card?"}, A::Logs, "into funeos-logs"},
@@ -259,6 +259,8 @@ bool rescue_shown(const RescueRow& r, const RescueView& v)
         return !v.data;
     case S::Upt:
         return v.card && v.image;
+    case S::Own:
+        return v.own;
     }
     return false;
 }
@@ -468,11 +470,14 @@ RescueList rescue_fit_rows(const RecoveryPage& page, const std::vector<RecoveryP
     return l;
 }
 
-std::vector<RecoveryPage::Row> recovery_rows(const std::string& confirm, bool player)
+std::vector<RecoveryPage::Row> recovery_rows(const std::string& confirm, bool player, bool own)
 {
+    RescueView v;
+    v.player = player;
+    v.own = own;
     std::vector<RecoveryPage::Row> out;
     for (const RescueRow& r : kTable) {
-        if (r.kind != K::Boot || (r.show == S::Player && !player))
+        if (r.kind != K::Boot || !rescue_shown(r, v))
             continue;
         out.push_back(rescue_page_row(r));
         if (r.act != A::BuiltIn && r.act != A::Install && r.act != A::Logs && confirm != r.id)

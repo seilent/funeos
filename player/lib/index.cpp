@@ -25,6 +25,36 @@ static_assert(sizeof(LibAlbum) == 80, "LibAlbum layout");
 static_assert(offsetof(LibAlbum, art_cid) == 56, "LibAlbum v10 prefix");
 static_assert(sizeof(LibArtist) == 20, "LibArtist layout");
 static_assert(sizeof(LibHeader) == 96, "LibHeader layout");
+static_assert(std::char_traits<char>::length(kAreaPrefix) == kAreaPrefixLen, "area prefix length");
+
+bool area_rel(std::string_view rel) { return rel.compare(0, kAreaPrefixLen, kAreaPrefix) == 0; }
+
+bool in_dir(const std::string& dir, const std::string& path)
+{
+    return path.size() > dir.size() + 1 && !path.compare(0, dir.size(), dir) && path[dir.size()] == '/';
+}
+
+std::string media_path(const std::string& root, const std::string& area, std::string_view rel)
+{
+    std::string out;
+    if (!area.empty() && area_rel(rel))
+        out.append(area).append(1, '/').append(rel.substr(kAreaPrefixLen));
+    else
+        out.append(root).append(1, '/').append(rel);
+    return out;
+}
+
+bool media_rel(const std::string& root, const std::string& area, const std::string& path, std::string& rel)
+{
+    if (!area.empty() && in_dir(area, path)) {
+        rel.assign(kAreaPrefix).append(path, area.size() + 1, std::string::npos);
+        return true;
+    }
+    if (!in_dir(root, path))
+        return false;
+    rel.assign(path, root.size() + 1, std::string::npos);
+    return true;
+}
 
 namespace {
 
@@ -778,9 +808,10 @@ std::atomic<uint32_t> paths_calls{0};
 uint32_t Snapshot::paths_reads() { return paths_calls.load(); }
 
 bool Snapshot::paths(const std::vector<uint32_t>& tracks, std::vector<std::string>& out, std::vector<uint8_t>& ok,
-                     const std::atomic<bool>* cancel, const std::string& prefix) const
+                     const std::atomic<bool>* cancel, const std::string& prefix, const std::string& area) const
 {
     paths_calls++;
+    bool all_area = !area.empty() && area_rel(prefix_), some_area = !area.empty() && prefix_.empty();
     constexpr uint64_t kWindow = 64 * 1024, kSlack = 1024;
     out.assign(tracks.size(), std::string());
     ok.assign(tracks.size(), 0);
@@ -842,7 +873,13 @@ bool Snapshot::paths(const std::vector<uint32_t>& tracks, std::vector<std::strin
                 ok[i] = 1;
                 continue;
             }
-            out[i].append(prefix).append(prefix_).append((const char*)buf.data() + (off - base) + kRecHead, len);
+            const char* s = (const char*)buf.data() + (off - base) + kRecHead;
+            if (all_area)
+                out[i].append(area).append(1, '/').append(prefix_, kAreaPrefixLen, std::string::npos).append(s, len);
+            else if (some_area && area_rel(std::string_view(s, len)))
+                out[i].append(area).append(1, '/').append(s + kAreaPrefixLen, len - kAreaPrefixLen);
+            else
+                out[i].append(prefix).append(prefix_).append(s, len);
             ok[i] = 1;
         }
         return true;
@@ -851,7 +888,7 @@ bool Snapshot::paths(const std::vector<uint32_t>& tracks, std::vector<std::strin
         return false;
     for (size_t i = 0; i < tracks.size(); i++)
         if (ok[i])
-            out[i].reserve(prefix.size() + prefix_.size() + lens[i]);
+            out[i].reserve(std::max(prefix.size(), area.size() + 1) + prefix_.size() + lens[i]);
     std::fill(ok.begin(), ok.end(), 0);
     return walk(true);
 }

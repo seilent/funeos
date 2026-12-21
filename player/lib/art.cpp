@@ -4122,7 +4122,7 @@ std::vector<ArtSource> ArtService::track_sources(const Snapshot* s, uint32_t tra
     const LibTrack& t = s->track(track);
     if (id)
         *id = t.id;
-    srcs = art_sources(*s, track, card_root_);
+    srcs = art_sources(*s, track, card_root_, board::kUserArea);
     if (t.album < s->albums()) {
         const LibAlbum& al = s->album(t.album);
         uint64_t key = store && !al.art_kind ? album_key(*s, t.album) : 0;
@@ -4291,7 +4291,7 @@ LyricsFound ArtService::lyrics_for(const Snapshot& s, uint32_t t, const std::str
         return found;
     if (t >= s.tracks() || !s.path(t, pr))
         return found;
-    std::string audio = card_root_ + "/" + pr.path;
+    std::string audio = media_path(card_root_, board::kUserArea, pr.path);
     int fd = ::open(audio.c_str(), O_RDONLY | O_CLOEXEC);
     struct stat st;
     std::vector<std::string> values;
@@ -4515,7 +4515,7 @@ void ArtService::lrc_job(LrcJob& j)
             return f.span ? lyrics_span(l, tr.begin_ms, tr.end_ms) : l;
         };
         if (j.kind == LrcJob::Del && j.check) {
-            f = lyrics_for(*s, t, lrc_path(card_root_ + "/" + pr.path));
+            f = lyrics_for(*s, t, lrc_path(media_path(card_root_, board::kUserArea, pr.path)));
             if (f.source == LrcSource::Beside || f.source == LrcSource::Tag)
                 d.code = LrcCode::Own;
             else if (f.source == LrcSource::Store && lyrics_crc(cut(off), f.plain) != j.crc)
@@ -4552,7 +4552,7 @@ void ArtService::lrc_job(LrcJob& j)
         }
         if (write && d.code != LrcCode::Ok)
             continue;
-        f = lyrics_for(*s, t, lrc_path(card_root_ + "/" + pr.path));
+        f = lyrics_for(*s, t, lrc_path(media_path(card_root_, board::kUserArea, pr.path)));
         std::vector<LrcLine> base = cut(0);
         LrcHave have = lrc_have(base, f.plain);
         FetchRec row;
@@ -4713,7 +4713,7 @@ LrcCode ArtService::unit_put(const LrcJob& j, const Snapshot& s, uint32_t t, con
             tabs_.reqs.put({key, j.req, lk, (uint8_t)j.src, kReqRejected, 0, (uint16_t)today_}, today_);
         return LrcCode::TooBig;
     }
-    LyricsFound f = lyrics_for(s, t, lrc_path(card_root_ + "/" + pr.path));
+    LyricsFound f = lyrics_for(s, t, lrc_path(media_path(card_root_, board::kUserArea, pr.path)));
     LrcHave have = lrc_have(f.lines, f.plain);
     FetchRec row;
     bool mine = f.source == LrcSource::Store && tabs_.kept.get(lk, key, 0, row);
@@ -6060,7 +6060,9 @@ void ArtService::tag_one(size_t i, LrcDone& d)
             PathRec pr;
             if (stat(lrc_ix_.path(keys[k]).c_str(), &st) == 0 && !hand_copy(lrc_ix_.path(keys[k]))) {
                 if (!had && tag_snap_->path(m.track, pr)) {
-                    LrcSource src = lyrics_for(*tag_snap_, m.track, lrc_path(card_root_ + "/" + pr.path)).source;
+                    LrcSource src =
+                        lyrics_for(*tag_snap_, m.track, lrc_path(media_path(card_root_, board::kUserArea, pr.path)))
+                            .source;
                     shown = src != LrcSource::Beside && src != LrcSource::Tag;
                 }
                 had = true;

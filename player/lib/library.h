@@ -24,8 +24,6 @@
 
 namespace fd {
 
-constexpr const char* kAreaPrefix = ":internal/";
-constexpr const char* kAreaDir = "internal/media";
 constexpr const char* kJoinDir = "internal/join";
 constexpr uint32_t kJoinMax = 40000;
 

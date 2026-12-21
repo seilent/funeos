@@ -201,7 +201,7 @@ const ArtSource* TileCache::source(uint32_t album)
                 size_t k = rel.rfind('/');
                 rel = (k == std::string::npos ? "" : rel.substr(0, k + 1)) + snap_->str(a.art_name);
             }
-            s.path = root_ + "/" + rel;
+            s.path = media_path(root_, board::kUserArea, rel);
             s.off = a.art_off;
             s.len = a.art_len;
             s.kind = (ArtKind)a.art_kind;
@@ -543,7 +543,7 @@ const TileCache::TrackArt* TileCache::track_art(uint32_t track)
         TrackArt a;
         PathRec pr;
         if (snap_->path(track, pr)) {
-            a.src.path = root_ + "/" + pr.path;
+            a.src.path = media_path(root_, board::kUserArea, pr.path);
             a.src.off = t.art_off;
             a.src.len = t.art_len;
             a.src.kind = (ArtKind)t.art_kind;

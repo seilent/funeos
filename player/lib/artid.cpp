@@ -18,11 +18,11 @@ namespace {
 
 constexpr size_t kIdBlock = 64u << 10;
 
-ArtSource source(const std::string& root, const std::string& rel, uint32_t off, uint32_t len, ArtKind kind,
-                 int64_t mtime, int64_t size)
+ArtSource source(const std::string& root, const std::string& area, const std::string& rel, uint32_t off, uint32_t len,
+                 ArtKind kind, int64_t mtime, int64_t size)
 {
     ArtSource a;
-    a.path = root + "/" + rel;
+    a.path = media_path(root, area, rel);
     a.off = off;
     a.len = len;
     a.kind = kind;
@@ -32,13 +32,13 @@ ArtSource source(const std::string& root, const std::string& rel, uint32_t off, 
     return a;
 }
 
-bool own_source(const Snapshot& s, uint32_t track, const std::string& root, ArtSource& out)
+bool own_source(const Snapshot& s, uint32_t track, const std::string& root, const std::string& area, ArtSource& out)
 {
     const LibTrack& t = s.track(track);
     PathRec pr;
     if (!t.art_kind || !s.path(track, pr))
         return false;
-    out = source(root, pr.path, t.art_off, t.art_len, (ArtKind)t.art_kind, pr.mtime, pr.size);
+    out = source(root, area, pr.path, t.art_off, t.art_len, (ArtKind)t.art_kind, pr.mtime, pr.size);
     return true;
 }
 
@@ -72,7 +72,7 @@ std::string art_key(const std::string& rel, uint32_t off, uint32_t len, int64_t 
            std::to_string(size);
 }
 
-bool album_source(const Snapshot& s, uint32_t album, const std::string& root, ArtSource& out)
+bool album_source(const Snapshot& s, uint32_t album, const std::string& root, ArtSource& out, const std::string& area)
 {
     if (album >= s.albums())
         return false;
@@ -85,20 +85,20 @@ bool album_source(const Snapshot& s, uint32_t album, const std::string& root, Ar
         size_t k = rel.rfind('/');
         rel = (k == std::string::npos ? "" : rel.substr(0, k + 1)) + s.str(al.art_name);
     }
-    out = source(root, rel, al.art_off, al.art_len, (ArtKind)al.art_kind, al.art_mtime, al.art_size);
+    out = source(root, area, rel, al.art_off, al.art_len, (ArtKind)al.art_kind, al.art_mtime, al.art_size);
     out.cid = cid_art(al) == Cid::Computed ? al.art_cid : 0;
     return true;
 }
 
-std::vector<ArtSource> art_sources(const Snapshot& s, uint32_t track, const std::string& root)
+std::vector<ArtSource> art_sources(const Snapshot& s, uint32_t track, const std::string& root, const std::string& area)
 {
     std::vector<ArtSource> v;
     if (track >= s.tracks())
         return v;
     const LibTrack& t = s.track(track);
     ArtSource o, b;
-    bool has_b = album_source(s, t.album, root, b);
-    if (own_source(s, track, root, o)) {
+    bool has_b = album_source(s, t.album, root, b, area);
+    if (own_source(s, track, root, area, o)) {
         if (has_b && o.key == b.key) {
             o.cid = b.cid;
         } else if (t.album < s.albums()) {
@@ -120,7 +120,7 @@ AlbumKeys album_keys(const Snapshot& s, uint32_t album)
     uint32_t f = al.count ? s.album_track(al.first) : kNone;
     ArtSource b, o;
     bool has_b = album_source(s, album, "", b);
-    bool has_o = f != kNone && own_source(s, f, "", o);
+    bool has_o = f != kNone && own_source(s, f, "", "", o);
     if (has_b)
         k.art = b.key;
     if (has_o && has_b && o.key == b.key) {

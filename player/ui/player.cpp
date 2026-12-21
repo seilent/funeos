@@ -95,7 +95,7 @@ bool fill_paths(const Snapshot& snap, const std::string& root, const std::vector
                 const std::atomic<bool>* cancel = nullptr)
 {
     std::vector<uint8_t> ok;
-    if (!snap.paths(tracks, paths, ok, cancel, root + "/"))
+    if (!snap.paths(tracks, paths, ok, cancel, root + "/", board::kUserArea))
         return false;
     spans.reserve(tracks.size());
     for (size_t i = 0; i < tracks.size(); i++) {
@@ -1094,7 +1094,7 @@ void Player::attach_card(const std::string& dir, bool adopted)
             else
                 shown_ = fa::Session::Status::Stopped;
         }
-        if (!idx_new_.empty() && persist_ && !card_.empty())
+        if (!idx_new_.empty() && persist_ && (!card_.empty() || *board::kUserArea))
             write_indexes(card_);
         idx_.clear();
         idx_new_.clear();
@@ -1738,7 +1738,7 @@ void Player::build_skeleton(Build& b)
         if (!b.q.path(r).empty() || b.rows[r] == kNone)
             continue;
         bool ok = snap.path(b.rows[r], pr);
-        b.q.fill_row(r, ok ? b.root + "/" + pr.path : std::string(), ok);
+        b.q.fill_row(r, ok ? media_path(b.root, board::kUserArea, pr.path) : std::string(), ok);
         if (!ok)
             b.rows[r] = kNone;
         b.window++;
@@ -1765,7 +1765,7 @@ void Player::run_paths(PathsJob& j)
 {
     const PathsIn& in = *j.in;
     int64_t c0 = thread_ns();
-    if (!in.snap->paths(in.tracks, j.paths, j.ok, &j.cancel, in.root + "/"))
+    if (!in.snap->paths(in.tracks, j.paths, j.ok, &j.cancel, in.root + "/", board::kUserArea))
         return;
     int64_t c1 = thread_ns();
     j.paths_ns = c1 - c0;
@@ -2410,14 +2410,14 @@ void Player::count_fail(uint32_t row)
         return;
     fail_keys_.push_back(key);
     const std::string& p = q_.path(row);
-    bool card = in_root(p);
+    bool local = in_root(p), card = local && !(*board::kUserArea && in_dir(board::kUserArea, p));
     uint32_t t = track_of_row(row);
     TrackView v = t == kNone ? TrackView() : info(t);
     std::string name = p.substr(p.rfind('/') + 1);
     size_t dot = name.rfind('.');
     if (dot != std::string::npos && dot > 0)
         name.resize(dot);
-    fails_.title = v.valid ? v.title : card ? name : "";
+    fails_.title = v.valid ? v.title : local ? name : "";
     fails_.card = card;
     fails_.seq++;
     fails_.card_seq += card;
@@ -4184,7 +4184,8 @@ uint32_t Player::resolve(uint32_t row) const
     }
     if (!snap_)
         return kNone;
-    std::string rel = p.substr(root_.size() + 1);
+    std::string rel;
+    media_rel(root_, board::kUserArea, p, rel);
     resolves_++;
     if (by_id_.size() != snap_->tracks()) {
         by_id_.resize(snap_->tracks());
@@ -4379,9 +4380,12 @@ std::vector<std::string> Player::remote_paths() const
 std::shared_ptr<const fa::Mp3Index> Player::seek_index(uint32_t row)
 {
     const std::string& p = q_.path(row);
-    const std::string& qd = cards_ ? card_ : dir_;
+    std::string rp;
+    if (!media_rel(root_, board::kUserArea, p, rp))
+        return nullptr;
+    std::string qd = area_rel(rp) ? dir_ + "/" + kAreaDir : cards_ ? card_ : dir_;
     fa::FileKey k;
-    if (qd.empty() || !in_root(p) || format_of(p.c_str()) != Format::Mp3 || !fa::file_key(p, k))
+    if (qd.empty() || format_of(p.c_str()) != Format::Mp3 || !fa::file_key(p, k))
         return nullptr;
     for (size_t i = 0; i < idx_.size(); i++)
         if (idx_[i]->key == k) {
@@ -4393,7 +4397,7 @@ std::shared_ptr<const fa::Mp3Index> Player::seek_index(uint32_t row)
     if (std::find(idx_miss_.begin(), idx_miss_.end(), k) != idx_miss_.end())
         return nullptr;
     fa::FileKey rel = k;
-    rel.path = p.substr(root_.size() + 1);
+    rel.path = std::move(rp);
     fa::Mp3Index got;
     if (!fa::seekidx_get(qd + "/" + fa::kSeekIdxFile, rel, got)) {
         idx_miss_.push_back(k);
@@ -4417,9 +4421,18 @@ void Player::keep_index(std::shared_ptr<const fa::Mp3Index> x)
 
 void Player::write_indexes(const std::string& qd)
 {
-    idx_job_ = persist_->call([path = qd + "/" + fa::kSeekIdxFile, add = std::move(idx_new_),
-                               used = std::move(idx_used_)] {
-        fa::seekidx_put(path, add, used, fa::kSeekIdxMax, board::kDataMode);
+    std::array<std::vector<fa::Mp3Index>, 2> add;
+    std::array<std::vector<fa::FileKey>, 2> used;
+    for (fa::Mp3Index& x : idx_new_)
+        add[area_rel(x.key.path) ? 1 : 0].push_back(std::move(x));
+    for (fa::FileKey& k : idx_used_)
+        used[area_rel(k.path) ? 1 : 0].push_back(std::move(k));
+    std::array<std::string, 2> path{qd.empty() ? std::string() : qd + "/" + fa::kSeekIdxFile,
+                                    *board::kUserArea ? dir_ + "/" + kAreaDir + "/" + fa::kSeekIdxFile : std::string()};
+    idx_job_ = persist_->call([path = std::move(path), add = std::move(add), used = std::move(used)] {
+        for (size_t i = 0; i < path.size(); i++)
+            if (!path[i].empty() && (!add[i].empty() || !used[i].empty()))
+                fa::seekidx_put(path[i], add[i], used[i], fa::kSeekIdxMax, board::kDataMode);
     });
     idx_new_.clear();
     idx_used_.clear();
@@ -4430,9 +4443,10 @@ void Player::take_indexes()
     while (fa::Mp3Index* raw = eng_->take_index()) {
         std::unique_ptr<fa::Mp3Index> x(raw);
         idx_miss_.erase(std::remove(idx_miss_.begin(), idx_miss_.end(), x->key), idx_miss_.end());
-        if (in_root(x->key.path)) {
+        std::string rp;
+        if (media_rel(root_, board::kUserArea, x->key.path, rp)) {
             fa::Mp3Index rel = *x;
-            rel.key.path = x->key.path.substr(root_.size() + 1);
+            rel.key.path = std::move(rp);
             idx_new_.push_back(std::move(rel));
         }
         keep_index(std::make_shared<const fa::Mp3Index>(std::move(*x)));
@@ -4440,7 +4454,7 @@ void Player::take_indexes()
     if (idx_job_ && persist_ && persist_->done_below() > idx_job_)
         idx_job_ = 0;
     const std::string& qd = cards_ ? card_ : dir_;
-    if (!idx_job_ && !idx_new_.empty() && persist_ && !qd.empty())
+    if (!idx_job_ && !idx_new_.empty() && persist_ && (!qd.empty() || *board::kUserArea))
         write_indexes(qd);
 }
 
@@ -4469,7 +4483,7 @@ void Player::take_words(uint32_t loss, uint32_t first)
 
 bool Player::in_root(const std::string& p) const
 {
-    return p.size() > root_.size() + 1 && !p.compare(0, root_.size(), root_) && p[root_.size()] == '/';
+    return in_dir(root_, p) || (*board::kUserArea && in_dir(board::kUserArea, p));
 }
 
 uint32_t Player::track_of_row(uint32_t row) const
@@ -4489,7 +4503,7 @@ void Player::resolve_owed(uint32_t row)
     uint32_t t = in.tracks[q_.key(row) - in.k0];
     PathRec pr;
     bool ok = t < in.snap->tracks() && in.snap->path(t, pr);
-    q_.fill_row(row, ok ? in.root + "/" + pr.path : std::string(), ok);
+    q_.fill_row(row, ok ? media_path(in.root, board::kUserArea, pr.path) : std::string(), ok);
     if (!ok && row < rows_.size())
         rows_[row] = kNone;
 }
@@ -4506,7 +4520,8 @@ std::string Player::path() const
     const PathsIn& in = *paths_->in;
     uint32_t t = in.tracks[q_.key(row) - in.k0];
     PathRec pr;
-    return t < in.snap->tracks() && in.snap->path(t, pr) ? in.root + "/" + pr.path : std::string();
+    return t < in.snap->tracks() && in.snap->path(t, pr) ? media_path(in.root, board::kUserArea, pr.path)
+                                                         : std::string();
 }
 
 uint32_t Player::next_track() const

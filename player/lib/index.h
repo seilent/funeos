@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "../core/ifaces.h"
@@ -24,6 +25,15 @@ constexpr uint8_t kStik2 = 4;
 constexpr uint8_t kChaptered = 8;
 constexpr uint8_t kChapterSplit = 16;
 constexpr uint8_t kNoAlbumTag = 32;
+
+constexpr const char* kAreaPrefix = ":internal/";
+constexpr size_t kAreaPrefixLen = 10;
+constexpr const char* kAreaDir = "internal/media";
+
+bool area_rel(std::string_view rel);
+bool in_dir(const std::string& dir, const std::string& path);
+std::string media_path(const std::string& root, const std::string& area, std::string_view rel);
+bool media_rel(const std::string& root, const std::string& area, const std::string& path, std::string& rel);
 
 enum class Cid : uint8_t { Pending, Computed, Failed, None };
 
@@ -162,7 +172,8 @@ public:
     bool rel(uint32_t track, PathRec& out) const;
     const std::string& prefix() const { return prefix_; }
     bool paths(const std::vector<uint32_t>& tracks, std::vector<std::string>& out, std::vector<uint8_t>& ok,
-               const std::atomic<bool>* cancel = nullptr, const std::string& prefix = {}) const;
+               const std::atomic<bool>* cancel = nullptr, const std::string& prefix = {},
+               const std::string& area = {}) const;
     int paths_fd() const { return paths_fd_; }
     uint32_t gen() const { return gen_; }
 

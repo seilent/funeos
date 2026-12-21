@@ -39,8 +39,10 @@ struct IdsPass {
 
 std::string art_rel(const std::string& rel);
 std::string art_key(const std::string& rel, uint32_t off, uint32_t len, int64_t mtime, int64_t size);
-bool album_source(const Snapshot& s, uint32_t album, const std::string& root, ArtSource& out);
-std::vector<ArtSource> art_sources(const Snapshot& s, uint32_t track, const std::string& root);
+bool album_source(const Snapshot& s, uint32_t album, const std::string& root, ArtSource& out,
+                  const std::string& area = {});
+std::vector<ArtSource> art_sources(const Snapshot& s, uint32_t track, const std::string& root,
+                                   const std::string& area = {});
 AlbumKeys album_keys(const Snapshot& s, uint32_t album);
 Cid art_cid(const ArtSource& a, std::vector<uint8_t>& buf, const std::atomic<bool>* stop, uint64_t& id,
             uint64_t& bytes, int& err);

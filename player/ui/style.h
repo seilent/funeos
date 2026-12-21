@@ -596,7 +596,7 @@ private:
     void side_ops(Frame& f, uint16_t first, int side, Rect band, int64_t t, bool ring, int64_t now, bool live) const;
     void band_ops(Frame& f, uint16_t first, int64_t now, bool live) const;
     void grow_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live) const;
-    void fall_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live) const;
+    void fade_ops(Frame& f, uint16_t id, int64_t t) const;
     void rise_ops(Frame& f, uint16_t first, int64_t t) const;
     HeroSrc hero_src() const;
     void home_ops(Frame& f, uint16_t first, int side, int64_t now, bool live) const;

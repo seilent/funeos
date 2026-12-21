@@ -550,9 +550,7 @@ rail.rowsMs 360 ms
 rail.rowsGap 40 ms
 rail.growMs 420 ms
 rail.ringFade 160 ms
-rail.fallMs 240 ms
-rail.fallGap 30 ms
-rail.riseFrom 300 ms
+rail.riseFrom 240 ms
 rail.riseMs 320 ms
 rail.riseGap 60 ms
 rail.rowRiseGap 30 ms

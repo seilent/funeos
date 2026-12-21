@@ -16,7 +16,7 @@ namespace fd::style {
 namespace {
 
 constexpr uint16_t kOpPage = 0, kOpHeroText = 1, kOpHeroCell = 2, kOpTrack = 3, kOpFill = 4, kOpHairlines = 5,
-                   kOpRecent = 9, kOpHeroName = 12, kOpSweep = 13, kOpHeroVeil = 14, kOpFall = 60, kOpBands = 61,
+                   kOpRecent = 9, kOpHeroName = 12, kOpSweep = 13, kOpHeroVeil = 14, kOpGrowFade = 60, kOpBands = 61,
                    kOpRise = 65, kOpBandKeys = 66, kOpFly = 70, kOpFlyRing = 71, kOpStrip = 75, kOpStripCover = 76,
                    kOpOldLines = 77, kOpNewLines = 78, kOpStripVeil = 79, kOpRingFills = 81, kOpRail = 88;
 constexpr uint16_t kRailGround = 0, kRailIdle = 1, kRailGlyphs = 3, kRailTurn = 6, kRailFill = 7, kRailOnKey = 8,
@@ -141,12 +141,12 @@ static_assert(in_slot(tok::rail_artTitleBaseline, tok::rail_artTitle, kArtSlotDy
                   in_slot(tok::rail_textBaseline, tok::rail_trackTitle, kTextSlotDy) &&
                   in_slot(tok::rail_textBaseline, tok::rail_trackTime, kTextSlotDy),
               "every row slot starts above its first line's glyph top");
-static_assert(kOpRows + 3 * kArtRowsFit <= kOpRing && kOpRows + 2 * kTextRowsFit < kOpFall &&
-                  kOpAlbumRows + 2 * kTrackRowsFit < kOpFall,
+static_assert(kOpRows + 3 * kArtRowsFit <= kOpRing && kOpRows + 2 * kTextRowsFit < kOpGrowFade &&
+                  kOpAlbumRows + 2 * kTrackRowsFit < kOpGrowFade,
               "the row ops end before the ring and the moves");
 static_assert(2 * kArtRowsFit <= kRowCells, "both sides' art rows fit the row cells at once");
 static_assert(kBands * px_of(tok::rail_bandH) == kPortraitH, "the rail's bands cover the screen");
-static_assert(ms_of(tok::rail_fallMs) <= ms_of(tok::rail_growMs), "a grow's last block is down when its page switches");
+static_assert(ms_of(tok::rail_veilMs) <= ms_of(tok::rail_growMs), "a grow's fade is whole when its page switches");
 static_assert(kNpLinesTop + kNpSlotH <= kPortraitH && px_of(tok::rail_npNext1Baseline) < kNpLinesTop + kNpSlotH,
               "the Now Playing lines fit one StyT slot on the screen");
 
@@ -372,23 +372,26 @@ int Style::page_boxes(const Side& sd, Rect* out, int* ink) const
 void Style::grow_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live) const
 {
     int ms = px_of(tok::rail_growMs);
-    int side = t < ms ? grow_from() : grow_to();
-    if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + kOpPage))) {
-        o->layer = (uint16_t)(kStyP0 + side);
-        o->version = pl_[side].ver;
-        o->stand = pl_[side].stand();
-        o->src = kScreen;
-        o->blend = Blend::Ground;
+    if (t < ms) {
+        side_ops(f, first, grow_from(), kScreen, -1, move_.kind == Kind::Shrink, now, live);
+        fade_ops(f, (uint16_t)(first + kOpGrowFade), t);
+    } else {
+        int side = grow_to();
+        if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + kOpPage))) {
+            o->layer = (uint16_t)(kStyP0 + side);
+            o->version = pl_[side].ver;
+            o->stand = pl_[side].stand();
+            o->src = kScreen;
+            o->blend = Blend::Ground;
+        }
+        if (sides_[side].screen == (int)Screen::Np)
+            np_cover(f, first, side, now);
+        else
+            album_cover(f, first);
     }
-    if (t < ms)
-        fall_ops(f, first, t, now, live);
-    else if (sides_[grow_to()].screen == (int)Screen::Np)
-        np_cover(f, first, grow_to(), now);
-    else
-        album_cover(f, first);
     if (t >= px_of(tok::rail_riseFrom))
         rise_ops(f, first, t);
-    fx p = t < ms ? curve(Curve::Sweep, fx_div(fx_int((int)t), fx_int(ms))) : kOne;
+    fx p = t < ms ? curve(Curve::Lift, fx_div(fx_int((int)t), fx_int(ms))) : kOne;
     Rect s = move_.src, d = move_.dst, c = cell_rect(move_.cell == kCellNp ? np_cell_[0] : (int)move_.cell);
     fx x = fx_lerp(fx_int(s.x0), fx_int(d.x0), p), y = fx_lerp(fx_int(s.y0), fx_int(d.y0), p);
     fx w = fx_lerp(fx_int(s.x1 - s.x0), fx_int(d.x1 - d.x0), p), scale = fx_div(w, fx_int(c.x1 - c.x0));
@@ -424,144 +427,16 @@ void Style::grow_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live
         }
 }
 
-void Style::fall_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool live) const
+void Style::fade_ops(Frame& f, uint16_t id, int64_t t) const
 {
-    const Roles& r = *roles_;
-    const Side& sd = sides_[grow_from()];
-    int x0 = px_of(tok::rail_contentX0), x1 = px_of(tok::rail_contentX1), rail = px_of(tok::rail_x0);
-    int tx = px_of(tok::rail_homeTextX), line = px_of(tok::rail_hairline), k = 0;
-    int from = grow_from();
-    uint16_t id = first, page = (uint16_t)(kStyP0 + from), rows = (uint16_t)(kStyL0 + from);
-    int gap = px_of(tok::rail_fallGap), ms = px_of(tok::rail_fallMs), cap = px_of(tok::rail_growMs) - ms, step = gap;
-    auto spread = [&](int blocks) { step = blocks > 1 ? std::min(gap, cap / (blocks - 1)) : gap; };
-    auto drop = [&](int h) {
-        fx p = curve(Curve::Lift, fx_div(fx_int((int)t - step * k++), fx_int(ms)));
-        return fx_round(fx_mul(fx_int(h), p));
-    };
-    auto quad = [&](uint16_t layer, uint32_t ver, uint32_t stand, Rect src, int x, int y, Rect clip) {
-        if (Op* o = f.add(OpKind::Quad, id++)) {
-            o->layer = layer;
-            o->version = ver;
-            o->stand = stand;
-            o->src = src;
-            o->xf = Xform::at(fx_int(x - src.x0), fx_int(y - src.y0));
-            o->clip = clip;
+    int fade = ms_of(tok::rail_veilMs);
+    fx p = curve(Curve::Soft, fx_div(fx_int((int)std::min<int64_t>(t, fade)), fx_int(fade)));
+    if (int a = fx_round(fx_mul(fx_int(256), p)))
+        if (Op* o = f.add(OpKind::Fill, id)) {
+            o->src = {kScreen.x0, px_of(tok::rail_statusH), px_of(tok::rail_x0), kScreen.y1};
+            o->rgb = roles_->dark;
+            o->a = a;
         }
-    };
-    auto fill = [&](Rect src, uint32_t rgb, Rect clip) {
-        if (Op* o = f.add(OpKind::Fill, id++)) {
-            o->src = src;
-            o->rgb = rgb;
-            o->clip = clip;
-        }
-    };
-    auto sheet = [&](Rect box) {
-        int dy = drop(box.y1 - box.y0);
-        fill(box, r.dark, box);
-        quad(page, pl_[from].ver, pl_[from].stand(), box, box.x0, box.y0 + dy, box);
-        return dy;
-    };
-    f.add(OpKind::Group, (uint16_t)(first + kOpFall));
-    if (sd.screen == (int)Screen::Home) {
-        HeroSrc src = hero_src();
-        const Now& hn = *src.now;
-        int top = px_of(tok::rail_homeCoverY), sy = hero_slot(src.slot).y0 - top;
-        Rect hc = hero_art();
-        bool keyless = hn.phone && !hn.phone_key, recent = shown_.home.recent[0] != kNone;
-        bool cover = !keyless && !cells_[src.cell].lost && !same_rect(hc, move_.src);
-        Rect b[kNpBoxes];
-        int nb = -1;
-        track_boxes(slots_[src.slot], false, b, nb);
-        spread(cover + keyless + nb + 1 + home_rows() + recent + 1);
-        if (cover) {
-            int d = drop(kHeroSide);
-            quad(kStyArt, art_gen_, 0, cell_rect(src.cell), hc.x0, hc.y0 + d, hc);
-            if (int a = src.held ? home_hold_.veil : veil(now))
-                if (Op* o = f.add(OpKind::Fill, id++)) {
-                    o->src = {hc.x0, hc.y0 + d, hc.x1, hc.y1 + d};
-                    o->rgb = r.dark;
-                    o->clip = hc;
-                    o->a = a;
-                }
-        }
-        if (keyless) {
-            Rect sq = hero_art(), s = text_slot(0);
-            int d = drop(kHeroSide), ny = (sq.y0 + sq.y1) / 2 - kTextSlotH / 2;
-            fill({sq.x0, sq.y0 + d, sq.x1, sq.y1 + d}, r.card, sq);
-            quad(rows, pl_[pl_of(rows)].ver, pl_[pl_of(rows)].stand(), s, 0, ny + d, sq);
-        }
-        const Pl& hp = pl_[pl_of(kStyText2)];
-        for (int i = 0; i < nb; i++) {
-            Rect s = b[i];
-            quad(kStyText2, hp.ver, hp.stand(), {s.x0 - tx, s.y0 + sy, s.x1 - tx, s.y1 + sy}, s.x0,
-                 s.y0 + drop(s.y1 - s.y0), s);
-        }
-        int py = px_of(tok::rail_homeProgressY), ph = px_of(tok::rail_homeProgressH);
-        Rect pr = b[nb];
-        int dy = drop(pr.y1 - pr.y0);
-        quad(kStyText2, hp.ver, hp.stand(), {0, py + sy, x1 - tx, pr.y1 + sy}, tx, py + dy, pr);
-        fill({tx, py + dy, x1, py + ph + dy}, r.line, pr);
-        if (int w = fill_px(src.pos, src.len, kHomeSpan))
-            fill({tx, py + dy, tx + w, py + ph + dy}, r.key, pr);
-        Rect track{tx, py + dy, x1, py + ph + dy};
-        if (!hn.valid && live && !held_still_)
-            bar_ops(f, id++, track, track.intersect(pr), bar_time(from, now));
-        int items = px_of(tok::rail_homeItemsTop), pitch = px_of(tok::rail_homeItemH);
-        for (int i = 0; i < home_rows(); i++) {
-            Rect box{kScreen.x0, items + i * pitch, rail, items + (i + 1) * pitch};
-            int d = sheet(box);
-            fill({x0, box.y0 + d, x1, box.y0 + line + d}, r.line, box);
-        }
-        if (recent)
-            sheet({kScreen.x0, items + home_rows() * pitch, rail, px_of(tok::rail_recentTop)});
-        int dr = drop(kRecentSide);
-        for (int i = 0; i < kRecentCells; i++) {
-            Rect at = recent_art(i);
-            if (shown_.home.recent[i] != kNone && !same_rect(at, move_.src))
-                quad(kStyArt, art_gen_, 0, cell_rect(kCellRecent + i), at.x0, at.y0 + dr, at);
-        }
-        f.add(OpKind::End, 0);
-        return;
-    }
-    Screen sc = (Screen)sd.screen;
-    bool album = sc == Screen::Album || sc == Screen::Playlist, art_rows = art_list(sd);
-    int n = rows_shown(sd), end = top_of(sd, n);
-    spread(1 + std::max(n - first_row(sd), 0));
-    if (album)
-        sheet({tx, px_of(tok::rail_statusH), x1, info_base(sd) + px_of(tok::rail_titleBlockPad)});
-    else
-        sheet({kScreen.x0, px_of(tok::rail_statusH), rail, row_top(sd, 0)});
-    const Pl& lp = pl_[pl_of(rows)];
-    bool last = !art_rows && n && n == list_size(sd) && end < kScreen.y1;
-    for (int i = first_row(sd); i < n; i++) {
-        int top = top_of(sd, i), bottom = top_of(sd, i + 1), d = drop(bottom - top);
-        Rect box = Rect{kScreen.x0, top, kScreen.x1, bottom + (last && i == n - 1 ? line : 0)}.intersect(
-            {kScreen.x0, list_top(sd), kScreen.x1, kScreen.y1});
-        Rect s = art_rows ? art_slot(i % kArtSlots) : text_slot(i % kTextSlots);
-        quad(rows, lp.ver, lp.stand(), s, kScreen.x0, row_band(sd, i).y0 + d, box);
-        if (!art_rows || i)
-            fill({x0, top + d, x1, top + line + d}, r.line, box);
-        if (last && i == n - 1)
-            fill({x0, end + d, x1, end + line + d}, r.line, box);
-        int fa = i == press_row_ ? focus_a(now) : 0;
-        if (fa > 0)
-            if (Op* o = f.add(OpKind::Fill, id++)) {
-                o->src = focus_rect(sd, i, d);
-                o->rgb = r.key;
-                o->clip = box;
-                o->a = fa;
-            }
-        if (!art_rows)
-            continue;
-        Rect cover = row_art(sd, i);
-        if (same_rect(cover, move_.src))
-            continue;
-        quad(kStyArt, art_gen_, 0, cell_rect(sd.cell[i % kArtSlots]), cover.x0, cover.y0 + d, box);
-        if (sd.rings && sd.ring_row == i)
-            for (const Rect& g : sd.ring)
-                fill({g.x0, g.y0 + d, g.x1, g.y1 + d}, r.accent, box);
-    }
-    f.add(OpKind::End, 0);
 }
 
 void Style::rise_ops(Frame& f, uint16_t first, int64_t t) const
@@ -1474,14 +1349,7 @@ void Style::title_ops(Frame& f, uint16_t first, int64_t t, int64_t now, bool liv
     int ms = ms_of(tok::rail_growMs);
     if (t < ms) {
         side_ops(f, first, grow_from(), kScreen, -1, move_.kind == Kind::Fall, now, live);
-        int fade = ms_of(tok::rail_veilMs);
-        fx p = curve(Curve::Soft, fx_div(fx_int((int)std::min<int64_t>(t, fade)), fx_int(fade)));
-        if (int a = fx_round(fx_mul(fx_int(256), p)))
-            if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kOpPageFade))) {
-                o->src = {kScreen.x0, px_of(tok::rail_statusH), px_of(tok::rail_x0), kScreen.y1};
-                o->rgb = roles_->dark;
-                o->a = a;
-            }
+        fade_ops(f, (uint16_t)(first + kOpPageFade), t);
         label_ops(f, first, t);
         return;
     }

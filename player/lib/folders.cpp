@@ -64,6 +64,8 @@ std::shared_ptr<const Folders> Folders::build(const Snapshot& s, const std::stri
             auto it = std::lower_bound(at.begin(), at.end(), std::make_pair(off, 0u));
             if (it == at.end() || it->first != off || s.track(it->second).id != rec.id)
                 continue;
+            if (!s.prefix().empty())
+                rec.path.insert(0, s.prefix());
             size_t slash = rec.path.rfind('/');
             uint32_t d = 0;
             if (slash != std::string::npos) {

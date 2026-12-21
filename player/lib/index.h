@@ -122,9 +122,10 @@ public:
 
     static std::shared_ptr<const Snapshot> from(std::vector<uint8_t> bytes, int paths_fd, std::string* err);
     static std::shared_ptr<const Snapshot> build(LibParts parts, uint64_t paths_stamp, int paths_fd,
-                                                 const Snapshot* carry = nullptr);
+                                                 const Snapshot* carry = nullptr, const std::string& prefix = {});
     static std::shared_ptr<const Snapshot> with_album_cids(const Snapshot& s, std::vector<AlbumCids> cids);
-    static std::shared_ptr<const Snapshot> load(const std::string& dir, std::string* err);
+    static std::shared_ptr<const Snapshot> load(const std::string& dir, std::string* err,
+                                                const std::string& prefix = {});
     static std::shared_ptr<const Snapshot> mapped(const Snapshot& built, const std::string& dir, std::string* err);
     bool write_ids(const std::string& dir, mode_t mode) const;
     static bool probe(const std::string& dir, std::string* err);
@@ -158,6 +159,8 @@ public:
     std::vector<uint8_t> serialize() const;
 
     bool path(uint32_t track, PathRec& out) const;
+    bool rel(uint32_t track, PathRec& out) const;
+    const std::string& prefix() const { return prefix_; }
     bool paths(const std::vector<uint32_t>& tracks, std::vector<std::string>& out, std::vector<uint8_t>& ok,
                const std::atomic<bool>* cancel = nullptr, const std::string& prefix = {}) const;
     int paths_fd() const { return paths_fd_; }
@@ -184,6 +187,7 @@ private:
     std::vector<LibAlbum> wide_albums_;
     std::vector<uint8_t> packed_albums_;
     int paths_fd_ = -1;
+    std::string prefix_;
     const char* pool_ = nullptr;
     const LibTrack* tracks_ = nullptr;
     const LibAlbum* albums_ = nullptr;

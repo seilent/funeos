@@ -76,6 +76,8 @@ const char* note_name(SdNote n)
         return "usb storage waiting, card busy";
     case SdNote::Ejected:
         return "card ejected";
+    case SdNote::JoinOver:
+        return "internal storage not joined, over the joined tracks bound";
     }
     return "?";
 }

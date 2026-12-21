@@ -44,7 +44,8 @@ enum class SdNote {
     FormatCapped,
     FormatUnfinished,
     StorageWaits,
-    Ejected
+    Ejected,
+    JoinOver
 };
 enum class DevMatch { Same, Different, Unknown };
 constexpr int kNotWritten = 0, kWriteSent = 1, kWritten = 2;

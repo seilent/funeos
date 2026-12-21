@@ -15781,6 +15781,13 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     if constexpr (board::kRescue)
         library.on_scanned = [&mk] { mk.scanned(); };
     library.boot_hold(true);
+    if (sys_on && *board::kUserArea && scan_now) {
+        ScanOptions ao{board::kUserArea, dirs.data + "/" + kAreaDir, dirs.run, false, ~0ull};
+        ao.pkg = so.pkg;
+        ao.books = so.books;
+        ao.rel_prefix = kAreaPrefix;
+        library.set_area(ao);
+    }
     if (library.start(so, &persist, scan_now, sys_on))
         watch(library.event_fd());
     auto mount_poll = [&] { mount_watch.poll(); };
@@ -18120,6 +18127,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         app.set_scan(library.scanning(), library.found(), library.requested(), library.scan_done(), library.scan_status(),
                      library.scan_ok(), library.scan_not_read(), library.scan_fails(), raw_faults,
                      raw_faults ? library.scan_card() : std::string());
+        app.set_join_over(library.join_over());
         if constexpr (board::kPlayerPkg)
             app.set_unit_low(library.store().unit_low(), nms);
         if (sys) {

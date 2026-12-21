@@ -385,7 +385,8 @@ std::vector<uint8_t> Snapshot::serialize() const
     return out;
 }
 
-std::shared_ptr<const Snapshot> Snapshot::build(LibParts parts, uint64_t stamp, int paths_fd, const Snapshot* carry)
+std::shared_ptr<const Snapshot> Snapshot::build(LibParts parts, uint64_t stamp, int paths_fd, const Snapshot* carry,
+                                                const std::string& prefix)
 {
     if (parts.artist_tracks.size() < parts.track_artists.size()) {
         if (paths_fd >= 0)
@@ -395,6 +396,7 @@ std::shared_ptr<const Snapshot> Snapshot::build(LibParts parts, uint64_t stamp, 
     std::shared_ptr<Snapshot> s(new Snapshot);
     s->parts_ = std::make_unique<LibParts>(std::move(parts));
     s->paths_fd_ = paths_fd;
+    s->prefix_ = prefix;
     const LibParts& q = *s->parts_;
     LibHeader& h = s->head_;
     memcpy(h.magic, kLibMagic, 8);
@@ -459,6 +461,7 @@ std::shared_ptr<const Snapshot> Snapshot::with_album_cids(const Snapshot& s, std
         n->base_ = s.base_;
         n->size_ = s.size_;
         n->paths_fd_ = fd;
+        n->prefix_ = s.prefix_;
         n->head_ = h;
         n->point();
         n->wide_albums_.assign(s.albums_, s.albums_ + h.n_albums);
@@ -494,7 +497,7 @@ std::shared_ptr<const Snapshot> Snapshot::with_album_cids(const Snapshot& s, std
         a.art_cid = c.art;
         a.first_cid = c.first;
     }
-    return build(std::move(p), h.paths_stamp, fd);
+    return build(std::move(p), h.paths_stamp, fd, nullptr, s.prefix_);
 }
 
 void Snapshot::states(LibAlbum* rows, const Snapshot* carry)
@@ -556,7 +559,7 @@ std::shared_ptr<const Snapshot> Snapshot::empty()
     return from(std::move(b), -1, nullptr);
 }
 
-std::shared_ptr<const Snapshot> Snapshot::load(const std::string& dir, std::string* err)
+std::shared_ptr<const Snapshot> Snapshot::load(const std::string& dir, std::string* err, const std::string& prefix)
 {
     std::shared_ptr<Snapshot> s(new Snapshot);
     if (const char* why = s->map(dir + "/" + kLibFile)) {
@@ -583,6 +586,8 @@ std::shared_ptr<const Snapshot> Snapshot::load(const std::string& dir, std::stri
         return nullptr;
     }
     s = make(std::move(s), fd, err);
+    if (s)
+        s->prefix_ = prefix;
     if (s && !s->wide_albums_.empty())
         s->read_ids(dir);
     return s;
@@ -603,6 +608,8 @@ std::shared_ptr<const Snapshot> Snapshot::mapped(const Snapshot& built, const st
         return nullptr;
     }
     s = make(std::move(s), fd, err);
+    if (s)
+        s->prefix_ = built.prefix_;
     if (s && !s->wide_albums_.empty()) {
         s->wide_albums_.assign(built.albums_, built.albums_ + built.albums());
         s->albums_ = s->wide_albums_.data();
@@ -745,6 +752,15 @@ bool read_path_rec(int fd, uint32_t off, PathRec& out)
 
 bool Snapshot::path(uint32_t i, PathRec& out) const
 {
+    if (!rel(i, out))
+        return false;
+    if (!prefix_.empty())
+        out.path.insert(0, prefix_);
+    return true;
+}
+
+bool Snapshot::rel(uint32_t i, PathRec& out) const
+{
     if (i >= tracks() || !read_path_rec(paths_fd_, tracks_[i].path, out))
         return false;
     uint32_t first = i;
@@ -826,7 +842,7 @@ bool Snapshot::paths(const std::vector<uint32_t>& tracks, std::vector<std::strin
                 ok[i] = 1;
                 continue;
             }
-            out[i].append(prefix).append((const char*)buf.data() + (off - base) + kRecHead, len);
+            out[i].append(prefix).append(prefix_).append((const char*)buf.data() + (off - base) + kRecHead, len);
             ok[i] = 1;
         }
         return true;
@@ -835,7 +851,7 @@ bool Snapshot::paths(const std::vector<uint32_t>& tracks, std::vector<std::strin
         return false;
     for (size_t i = 0; i < tracks.size(); i++)
         if (ok[i])
-            out[i].reserve(prefix.size() + lens[i]);
+            out[i].reserve(prefix.size() + prefix_.size() + lens[i]);
     std::fill(ok.begin(), ok.end(), 0);
     return walk(true);
 }

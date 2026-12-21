@@ -12081,6 +12081,10 @@ void App::show_note(SdNote n, int64_t now)
             return;
         }
     }
+    if (n == SdNote::JoinOver) {
+        toast_.show(now, "internal storage not shown", "over " + std::to_string(kJoinMax) + " songs with the card");
+        return;
+    }
     int k = (int)n;
     toast_.show(now, kNote[k][0], kNote[k][1]);
 }

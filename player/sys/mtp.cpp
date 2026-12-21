@@ -433,8 +433,11 @@ void Mtp::send(const std::string& l)
 void Mtp::change(const std::string& path)
 {
     std::string mnt = board::kMount;
-    if (!under(path, mnt))
+    if (!under(path, mnt)) {
+        if (area_on_ && under(path, board::kUserArea))
+            batch(path);
         return;
+    }
     std::string rel = path.substr(mnt.size());
     if (under(rel, "/EQ") || strcasecmp(rel.c_str(), "/EQ") == 0 || under(rel, "/Backup") ||
         strcasecmp(rel.c_str(), "/Backup") == 0)
@@ -447,6 +450,11 @@ void Mtp::change(const std::string& path)
                 touched_art_ = true;
             }
         }
+    batch(path);
+}
+
+void Mtp::batch(const std::string& path)
+{
     if (batch_all_)
         return;
     if (batch_.size() >= kBatchMax) {

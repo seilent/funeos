@@ -1703,6 +1703,12 @@ public:
             sys_event({SysEvent::Toast, SdNote::CheckErrors}, now_);
         }
     }
+    void set_join_over(bool on)
+    {
+        if (on && !join_over_)
+            sys_event({SysEvent::Toast, SdNote::JoinOver}, now_);
+        join_over_ = on;
+    }
     void set_sys(SysLink* s) { sys_ = s; }
     bool usb_debug_to(bool on, int64_t now);
     void set_bt_radio(bool on, int64_t now);
@@ -6677,6 +6683,7 @@ private:
     bool rebuild_ended_ = false;
     std::string rebuild_card_;
     bool scan_good_ = true, rescan_touch_ = false, rescan_drawn_ = false, scan_failed_ = false, scan_fail_owed_ = false;
+    bool join_over_ = false;
     mutable std::weak_ptr<const Snapshot> link_dir_snap_;
     mutable uint32_t link_dir_track_ = kNone;
     mutable std::string link_dir_;

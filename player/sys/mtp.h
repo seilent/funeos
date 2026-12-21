@@ -84,6 +84,7 @@ private:
     void line(const std::string& l, int64_t now);
     void send(const std::string& l);
     void change(const std::string& path);
+    void batch(const std::string& path);
     void close_fd();
     void sync_store();
     std::vector<pid_t> uid_pids() const;

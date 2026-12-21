@@ -24,6 +24,11 @@
 
 namespace fd {
 
+constexpr const char* kAreaPrefix = ":internal/";
+constexpr const char* kAreaDir = "internal/media";
+constexpr const char* kJoinDir = "internal/join";
+constexpr uint32_t kJoinMax = 40000;
+
 uint64_t album_key(const Snapshot& s, uint32_t album);
 std::vector<uint32_t> newest_albums(const Snapshot& s, const std::string& dir, size_t n);
 std::vector<std::string> old_track_artists(const Snapshot& s, uint32_t track);
@@ -120,6 +125,7 @@ class Library {
 public:
     ~Library();
     bool start(const ScanOptions& o, Persist* persist, bool scan_now, bool cards = false);
+    void set_area(const ScanOptions& a);
     void stop();
     uint32_t rescan(bool confirm = false);
     uint32_t rescan_sourceless();
@@ -160,7 +166,8 @@ public:
     std::shared_ptr<const PlaylistSet> take_playlists();
     std::shared_ptr<const std::vector<std::string>> take_eq_files();
     bool take_done(ArtistKeys& out);
-    bool scanning() const { return scanning_.load() || hashing_.load(); }
+    bool scanning() const { return scanning_.load() || hashing_.load() || area_scanning_.load(); }
+    bool join_over() const { return join_over_.load(); }
     int found() const { return found_.load(); }
     ScanStats last() const;
     std::function<CardPin(const std::string&, const CardId&, std::function<void(const CardPin&)>)> card_pin;
@@ -173,7 +180,11 @@ private:
     std::shared_ptr<const Snapshot> switch_to(const CardReq& r, uint32_t gen);
     void mount_card(const std::string& names, uint32_t gen, std::shared_ptr<const Snapshot>& cur);
     bool publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bool adopted, bool indexed);
-    void publish_lists(PlaylistSet set, uint32_t gen);
+    std::shared_ptr<const Snapshot> view_of(const std::shared_ptr<const Snapshot>& card);
+    const std::string& view_dir(const std::shared_ptr<const Snapshot>& s) const;
+    void area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t gen, ScanOptions so);
+    void join_job(const std::shared_ptr<const Snapshot>& card, uint32_t gen);
+    void publish_lists(PlaylistSet set, uint32_t gen, const std::string& dir = {}, bool show = true);
     void publish_eq(std::vector<std::string> files, uint32_t gen);
     void publish_index(const std::shared_ptr<const Snapshot>& s);
     void art_ids(std::shared_ptr<const Snapshot>& cur, uint32_t gen);
@@ -233,6 +244,16 @@ private:
     CardStore store_;
     std::string dir_;
     CardId id_;
+    ScanOptions area_o_;
+    std::shared_ptr<const Snapshot> area_, join_;
+    std::string join_root_, join_dir_, join_src_;
+    uint64_t join_card_stamp_ = 0;
+    std::atomic<bool> join_due_{false};
+    std::atomic<bool> join_over_{false};
+    bool area_on_ = false, area_want_ = false, area_full_ = false;
+    std::vector<std::string> area_touched_;
+    std::atomic<bool> area_cancel_{false};
+    std::atomic<bool> area_scanning_{false};
     std::atomic<bool> cancel_{false};
     std::atomic<bool> scanning_{false};
     std::atomic<bool> hashing_{false};

@@ -116,6 +116,17 @@ bool Library::start(const ScanOptions& o, Persist* persist, bool scan_now, bool 
     return true;
 }
 
+void Library::set_area(const ScanOptions& a)
+{
+    area_o_ = a;
+    area_o_.cancel = &area_cancel_;
+    area_on_ = !a.root.empty() && !a.data_dir.empty();
+    join_root_ = dir_of(a.data_dir) + "/join";
+    if (area_on_ && !mkdirs(a.data_dir, dir_mode(board::kDataMode)))
+        fprintf(stderr, "funeos: library %s not made: %s\n", a.data_dir.c_str(), strerror(errno));
+    area_want_ = area_full_ = area_on_;
+}
+
 void Library::stop()
 {
     {
@@ -205,6 +216,8 @@ uint32_t Library::rescan(bool confirm)
         full_ = true;
         touched_.clear();
         n = ask();
+        area_want_ = area_full_ = area_on_;
+        area_touched_.clear();
     }
     cv_.notify_all();
     return n;
@@ -221,6 +234,8 @@ uint32_t Library::rescan_sourceless()
         full_ = true;
         touched_.clear();
         n = ask();
+        area_want_ = area_full_ = area_on_;
+        area_touched_.clear();
     }
     cv_.notify_all();
     return n;
@@ -299,7 +314,26 @@ void Library::rescan_paths(const std::vector<std::string>& paths, const std::vec
             touched_by_.clear();
             sourceless_ = true;
         }
-        bool keep = !sourceless_;
+        bool keep = !sourceless_, area = false;
+        const std::string& ar = area_o_.root;
+        for (const std::string& p : paths) {
+            if (!area_on_ || p.size() <= ar.size() || p.compare(0, ar.size(), ar) != 0 || p[ar.size()] != '/')
+                continue;
+            std::string rel = p.substr(ar.size() + 1);
+            if (rel.empty() || rel[0] == '.' || rel.find("/.") != std::string::npos)
+                continue;
+            area = true;
+            if (!area_full_)
+                area_touched_.push_back(rel);
+        }
+        if (area) {
+            area_want_ = true;
+            if (area_touched_.size() > kTouchedMax) {
+                area_full_ = true;
+                area_touched_.clear();
+            }
+            cv_.notify_all();
+        }
         for (size_t i = 0; i < paths.size() && (!full_ || (keep && i < by.size())); i++) {
             const std::string& p = paths[i];
             if (p.size() <= o_.root.size() || p.compare(0, o_.root.size(), o_.root) != 0 || p[o_.root.size()] != '/')
@@ -537,16 +571,16 @@ void Library::publish_eq(std::vector<std::string> files, uint32_t gen)
     eq_gen_ = gen;
 }
 
-void Library::publish_lists(PlaylistSet set, uint32_t gen)
+void Library::publish_lists(PlaylistSet set, uint32_t gen, const std::string& dir, bool show)
 {
     std::vector<uint8_t> b = playlists_bytes(set);
-    std::string path = o_.data_dir + "/" + kPlaylistsFile;
+    std::string path = (dir.empty() ? o_.data_dir : dir) + "/" + kPlaylistsFile;
     if (persist_)
         persist_->write(path, std::move(b), "", board::kDataMode);
     else
         write_atomic(path, b.data(), b.size(), "", board::kDataMode);
     std::lock_guard<std::mutex> l(mu_);
-    if (gen != card_gen_)
+    if (!show || gen != card_gen_)
         return;
     lists_ = std::make_shared<const PlaylistSet>(std::move(set));
     lists_gen_ = gen;
@@ -568,14 +602,16 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
     PlaylistSet set;
     bool lists = false;
     std::vector<std::string> eq;
+    const std::string& d = view_dir(s);
     if (!dir_.empty())
         load_eq_files(dir_, eq);
-    if (s->tracks() && !dir_.empty()) {
-        nw = newest_albums(*s, dir_, kNewest);
+    if (s->tracks() && !d.empty()) {
+        nw = newest_albums(*s, d, kNewest);
         boot_gate("newest");
-        fs = Folders::build(*s, dir_ + "/" + kPathsFile);
+        fs = Folders::build(*s, d + "/" + kPathsFile);
         boot_gate("folders");
-        lists = load_playlists(dir_, s->head().paths_stamp, set);
+        bool joined = s == join_;
+        lists = load_playlists(joined ? dir_ : d, joined ? join_card_stamp_ : s->head().paths_stamp, set);
         boot_gate("lists");
     }
     std::shared_ptr<const AlbumArtistList> al = s->tracks() ? artists_for(s) : nullptr;
@@ -700,9 +736,112 @@ std::shared_ptr<const Snapshot> Library::switch_to(const CardReq& r, uint32_t ge
         log_event("funeos: library %u tracks from %s\n", s->tracks(), dir_.c_str());
     else if (!dir_.empty())
         log_event("funeos: library none in %s, %s\n", dir_.c_str(), id_.fs.empty() ? "no card id" : err.c_str());
-    if (!publish(s ? s : Snapshot::empty(), gen, false, s != nullptr))
+    std::shared_ptr<const Snapshot> v = view_of(s);
+    if (!publish(v ? v : Snapshot::empty(), gen, false, s != nullptr))
         return nullptr;
     return s;
+}
+
+std::shared_ptr<const Snapshot> Library::view_of(const std::shared_ptr<const Snapshot>& card)
+{
+    bool over = area_ && area_->tracks() && card && card->tracks() && !dir_.empty() &&
+                (uint64_t)card->tracks() + area_->tracks() > kJoinMax;
+    if (over != join_over_.load()) {
+        join_over_ = over;
+        if (over)
+            log_event("funeos: library %u card and %u internal tracks, over the %u joined tracks bound: card only\n",
+                      card->tracks(), area_->tracks(), kJoinMax);
+    }
+    if (!area_ || !area_->tracks())
+        return card;
+    if (!card || !card->tracks() || dir_.empty())
+        return area_;
+    if (over)
+        return card;
+    std::string jd = join_root_ + "/" + base_of(dir_);
+    if (join_dir_ != jd) {
+        std::string err;
+        join_dir_ = jd;
+        finish_pair(jd);
+        join_ = Snapshot::load(jd, &err);
+        join_src_ = join_ ? read_small(jd + "/" + kJoinSrcFile) : "";
+        join_card_stamp_ = card->head().paths_stamp;
+        if (join_)
+            log_event("funeos: library %u joined tracks from %s\n", join_->tracks(), jd.c_str());
+    }
+    if (join_ && join_src_ == join_sources(*card, *area_))
+        return join_;
+    join_due_ = true;
+    return join_ ? join_ : card;
+}
+
+const std::string& Library::view_dir(const std::shared_ptr<const Snapshot>& s) const
+{
+    return s && s == area_ ? area_o_.data_dir : s && s == join_ ? join_dir_ : dir_;
+}
+
+void Library::join_job(const std::shared_ptr<const Snapshot>& card, uint32_t gen)
+{
+    if (!card || !card->tracks() || !area_ || !area_->tracks() || dir_.empty() ||
+        (uint64_t)card->tracks() + area_->tracks() > kJoinMax)
+        return;
+    std::string jd = join_root_ + "/" + base_of(dir_), src = join_sources(*card, *area_);
+    if (join_ && join_dir_ == jd && join_src_ == src)
+        return;
+    JoinStats st;
+    std::shared_ptr<const Snapshot> j = join_library(*card, *area_, jd, &cancel_, st);
+    log_event("funeos: library join %s: %u tracks, %u albums, %u artists of %u card and %u internal tracks in %lld ms, "
+              "peak anon %ld kB%s%s\n",
+              j ? "done" : st.error == "cancelled" ? "cancelled" : "failed", st.tracks, st.albums, st.artists,
+              card->tracks(), area_->tracks(), (long long)st.ms, st.peak_anon_kb, st.error.empty() ? "" : ", ",
+              st.error.c_str());
+    area_scanning_ = false;
+    if (!j) {
+        if (st.error == "cancelled")
+            join_due_ = true;
+        return;
+    }
+    join_ = j;
+    join_dir_ = jd;
+    join_src_ = src;
+    join_card_stamp_ = card->head().paths_stamp;
+    publish(j, gen, false, true);
+}
+
+void Library::area_scan(const std::shared_ptr<const Snapshot>& card, uint32_t gen, ScanOptions so)
+{
+    found_ = 0;
+    ScanStats st;
+    std::shared_ptr<const Snapshot> next = scan_library(so, area_, persist_, &found_, st);
+    std::string of = so.partial ? " of " + std::to_string(so.touched.size()) + " paths" : "";
+    log_info("funeos: scan internal%s %s: %u tracks, %u parsed, %u reused, %u removed, %u not read in %lld ms, peak "
+             "anon %ld kB%s%s\n",
+             of.c_str(), st.status != ScanStatus::Done ? "failed" : st.unchanged ? "unchanged" : "done", st.tracks,
+             st.parsed, st.reused, st.removed, not_read_count(st.not_read, st.not_read_held), (long long)st.ms,
+             st.peak_anon_kb, st.error.empty() ? "" : ", ", st.error.c_str());
+    bool done = next && st.status == ScanStatus::Done;
+    std::shared_ptr<const Snapshot> was = view_of(card);
+    bool fresh = next && next != area_;
+    if (fresh)
+        area_ = next;
+    std::shared_ptr<const Snapshot> view = view_of(card);
+    if (done)
+        publish_lists(build_playlists(*next, so.data_dir, so.root, st.playlists, so.fs, st.not_read), gen, so.data_dir,
+                      view == area_);
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        area_scanning_ = false;
+        if (st.error == "cancelled") {
+            area_want_ = true;
+            if (so.partial && !area_full_)
+                area_touched_.insert(area_touched_.end(), so.touched.begin(), so.touched.end());
+            else if (!so.partial)
+                area_full_ = true;
+        }
+    }
+    cv_.notify_all();
+    if (view != was || (fresh && view == area_))
+        publish(view ? view : Snapshot::empty(), gen, false, card != nullptr);
 }
 
 void Library::mount_card(const std::string& names, uint32_t gen, std::shared_ptr<const Snapshot>& cur)
@@ -733,7 +872,8 @@ void Library::mount_card(const std::string& names, uint32_t gen, std::shared_ptr
     if (adopted) {
         std::string err;
         std::shared_ptr<const Snapshot> s = Snapshot::load(dir_, &err);
-        if (publish(s ? s : Snapshot::empty(), gen, true, s != nullptr))
+        std::shared_ptr<const Snapshot> v = view_of(s);
+        if (publish(v ? v : Snapshot::empty(), gen, true, s != nullptr))
             cur = s;
     }
     std::lock_guard<std::mutex> l(mu_);
@@ -765,8 +905,15 @@ void Library::run()
             fprintf(stderr, "funeos: library.bin %s, scanning from scratch\n", err.c_str());
         }
     }
+    if (area_on_) {
+        area_ = Snapshot::load(area_o_.data_dir, &err, area_o_.rel_prefix);
+        if (area_)
+            log_event("funeos: library %u internal tracks from %s\n", area_->tracks(), area_o_.data_dir.c_str());
+        else
+            log_event("funeos: library no internal index in %s, %s\n", area_o_.data_dir.c_str(), err.c_str());
+    }
     for (;;) {
-        enum class Job { Card, Formatted, Artists, Mount, Scan } job;
+        enum class Job { Card, Formatted, Artists, Mount, Scan, Area, Join } job;
         ScanOptions so;
         LogHint sources;
         CardReq req;
@@ -779,7 +926,7 @@ void Library::run()
             std::unique_lock<std::mutex> l(mu_);
             cv_.wait(l, [this] {
                 return quit_ || card_want_ || !formatted_.empty() || artists_want_ || (mount_want_ && !held_) ||
-                       (want_ && !held_ && scan_ok_);
+                       (want_ && !held_ && scan_ok_) || area_want_ || join_due_.load();
             });
             if (quit_)
                 return;
@@ -794,12 +941,32 @@ void Library::run()
             } else if (artists_want_) {
                 job = Job::Artists;
                 artists_want_ = false;
-            } else if (mount_want_) {
+            } else if (mount_want_ && !held_) {
                 job = Job::Mount;
                 names = names_;
                 mount_want_ = false;
                 want = mseq_.want;
                 touching_ = true;
+            } else if (!(want_ && !held_ && scan_ok_) && !area_want_) {
+                job = Job::Join;
+                join_due_ = false;
+                cancel_ = false;
+                area_scanning_ = true;
+            } else if (!(want_ && !held_ && scan_ok_)) {
+                job = Job::Area;
+                area_want_ = false;
+                area_cancel_ = false;
+                area_scanning_ = true;
+                so = area_o_;
+                so.books = o_.books;
+                so.partial = !area_full_ && !area_touched_.empty();
+                if (so.partial) {
+                    so.touched.swap(area_touched_);
+                    std::sort(so.touched.begin(), so.touched.end());
+                    so.touched.erase(std::unique(so.touched.begin(), so.touched.end()), so.touched.end());
+                }
+                area_touched_.clear();
+                area_full_ = false;
             } else {
                 job = Job::Scan;
                 asked = asked_;
@@ -839,8 +1006,9 @@ void Library::run()
             continue;
         }
         if (job == Job::Artists) {
-            if (cur && cur->tracks())
-                publish_artists(cur);
+            std::shared_ptr<const Snapshot> v = view_of(cur);
+            if (v && v->tracks())
+                publish_artists(v);
             continue;
         }
         if (job == Job::Mount) {
@@ -859,6 +1027,14 @@ void Library::run()
             continue;
         }
         boot_done();
+        if (job == Job::Area) {
+            area_scan(cur, gen, std::move(so));
+            continue;
+        }
+        if (job == Job::Join) {
+            join_job(cur, gen);
+            continue;
+        }
         if (cards_) {
             store_.prune(dir_);
             so.drop_seq = store_.drop_seq();
@@ -867,11 +1043,14 @@ void Library::run()
         so.on_file = [this, &cur](const std::atomic<bool>& cancel) {
             if (cancel.load())
                 return;
-            std::unique_lock<std::mutex> l(mu_);
-            if (!artists_want_ || !cur || !cur->tracks())
-                return;
-            l.unlock();
-            publish_artists(cur);
+            {
+                std::lock_guard<std::mutex> l(mu_);
+                if (!artists_want_)
+                    return;
+            }
+            std::shared_ptr<const Snapshot> v = view_of(cur);
+            if (v && v->tracks())
+                publish_artists(v);
         };
         ScanStats st;
         std::shared_ptr<const Snapshot> next = scan_library(so, cur, persist_, &found_, st);
@@ -917,15 +1096,17 @@ void Library::run()
                  st.sum_why.c_str(), raw.c_str(), st.unplayable ? ", unplayable first " : "",
                  st.unplayable_first.c_str(), st.error.empty() ? "" : ", ", st.error.c_str());
         bool fresh = next && next != cur;
+        std::shared_ptr<const Snapshot> view = next ? view_of(next) : nullptr;
         std::vector<uint32_t> nw;
         std::shared_ptr<const Folders> fs;
         std::shared_ptr<const KeyTable> ks;
         std::shared_ptr<const AlbumArtistList> al;
         if (fresh) {
-            nw = newest_albums(*next, o_.data_dir, kNewest);
-            fs = Folders::build(*next, o_.data_dir + "/" + kPathsFile);
-            ks = key_table(next);
-            al = artists_for(next);
+            const std::string& vd = view == next ? o_.data_dir : view_dir(view);
+            nw = newest_albums(*view, vd, kNewest);
+            fs = Folders::build(*view, vd + "/" + kPathsFile);
+            ks = key_table(view);
+            al = artists_for(view);
         }
         ArtistKeys keys;
         std::vector<uint64_t> base;
@@ -934,7 +1115,8 @@ void Library::run()
             drop_mark(so.writer_mark, mark0);
         long long keys_ms = 0;
         if (done) {
-            publish_lists(build_playlists(*next, o_.data_dir, o_.root, st.playlists, o_.fs, st.not_read), gen);
+            publish_lists(build_playlists(*next, o_.data_dir, o_.root, st.playlists, o_.fs, st.not_read), gen, {},
+                          view == next);
             publish_eq(st.eq_files, gen);
             auto t0 = std::chrono::steady_clock::now();
             keys = artist_keys(*next);
@@ -984,7 +1166,7 @@ void Library::run()
                 }
             }
             if (fresh) {
-                ready_ = next;
+                ready_ = view;
                 ready_card_ = CardView{gen, gen, dir_, true, false, true};
                 newest_.swap(nw);
                 folders_ = std::move(fs);
@@ -1058,7 +1240,7 @@ void Library::run()
         if (fresh || (done && now_card))
             signal_fd(efd_);
         if (fresh)
-            publish_index(next);
+            publish_index(view);
         if (hash)
             art_ids(cur, gen);
     }
@@ -1152,6 +1334,14 @@ void Library::art_ids(std::shared_ptr<const Snapshot>& cur, uint32_t gen)
 
 bool Library::publish_ids(const std::shared_ptr<const Snapshot>& ids, uint32_t gen)
 {
+    std::shared_ptr<const Snapshot> v = view_of(ids);
+    if (v != ids) {
+        if (v && v == join_) {
+            join_src_.clear();
+            join_due_ = true;
+        }
+        return true;
+    }
     std::vector<uint32_t> nw = newest_albums(*ids, o_.data_dir, kNewest);
     std::shared_ptr<const Folders> fs = Folders::build(*ids, o_.data_dir + "/" + kPathsFile);
     std::shared_ptr<const KeyTable> ks = key_table(ids);

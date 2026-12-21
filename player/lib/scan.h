@@ -37,6 +37,7 @@ struct ScanOptions {
     uint32_t raw_fails = 0;
     std::string writer_mark;
     std::string mount_root;
+    std::string rel_prefix;
     const TreeFs* fs = nullptr;
     size_t eq_param_max = kEqFilesMax, eq_graphic_max = kEqFilesMax;
     bool pkg = false;
@@ -116,5 +117,18 @@ uint32_t not_read_count(const std::vector<std::string>& set, const std::vector<u
 
 std::shared_ptr<const Snapshot> scan_library(const ScanOptions& o, const std::shared_ptr<const Snapshot>& old,
                                              Persist* persist, std::atomic<int>* found, ScanStats& st);
+
+constexpr const char* kJoinSrcFile = "join.src";
+
+struct JoinStats {
+    uint32_t tracks = 0, albums = 0, artists = 0;
+    int64_t ms = 0;
+    long peak_anon_kb = 0;
+    std::string error;
+};
+
+std::string join_sources(const Snapshot& card, const Snapshot& area);
+std::shared_ptr<const Snapshot> join_library(const Snapshot& card, const Snapshot& area, const std::string& dir,
+                                             const std::atomic<bool>* cancel, JoinStats& st);
 
 }

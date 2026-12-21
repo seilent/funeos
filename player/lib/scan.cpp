@@ -957,7 +957,7 @@ bool Scan::add(Put& p, LibTrack& t, uint32_t old_track, bool reuse, uint32_t alb
             for (uint32_t i = 0; old_ && old_table_ && i < old_->tracks(); i++)
                 ids_.insert(old_->track(i).id & o_.id_mask);
         }
-        std::string name_key = track_key(p.rel, track_sub(t));
+        std::string name_key = track_key(o_.rel_prefix + p.rel, track_sub(t));
         for (uint64_t salt = 0;; salt++) {
             t.id = hash64(name_key, salt) & o_.id_mask;
             if (t.id == 0)
@@ -1263,7 +1263,7 @@ void Scan::group()
                 const std::string& rel = dirs_[dirs_[pend_[i].dir].scope].rel;
                 if (!rel.empty() && (tracks_[i].flags & kNoAlbumTag))
                     pend_[i].title = pool_.add(rel.substr(rel.rfind('/') + 1));
-                pend_[i].scope = pool_.add("/" + rel);
+                pend_[i].scope = pool_.add("/" + o_.rel_prefix + rel);
             }
             if (ft == unknown)
                 continue;
@@ -1303,7 +1303,8 @@ void Scan::group()
             if (lead(i) == i)
                 (tracks_[i].flags & kAlbumFixed ? fixed : members).push_back(i);
         }
-        uint32_t folder = book ? pool_.add("/" + dirs_[dirs_[pend_[order[start[g]]].dir].scope].rel) : 0;
+        uint32_t folder =
+            book ? pool_.add("/" + o_.rel_prefix + dirs_[dirs_[pend_[order[start[g]]].dir].scope].rel) : 0;
         auto spread = [&] {
             for (uint32_t k = start[g]; k < start[g + 1]; k++) {
                 tracks_[order[k]].kind = 1;
@@ -2147,7 +2148,7 @@ void Scan::move_rule(const Snapshot& next, std::vector<uint32_t>& new_of)
         std::unordered_map<std::string, size_t> at;
         PathRec pr;
         for (uint32_t t : tracks) {
-            if (!s.path(t, pr) || pr.size <= 0)
+            if (!s.rel(t, pr) || pr.size <= 0)
                 continue;
             auto it = at.find(pr.path);
             if (it == at.end()) {
@@ -2256,8 +2257,8 @@ void Scan::tag_moves(const Snapshot& next, const std::vector<uint32_t>& new_of)
     PathRec op, np;
     for (uint32_t j = 0; j < new_of.size(); j++) {
         uint32_t i = new_of[j] & ~kReparsed;
-        if (new_of[j] == kNone || !(new_of[j] & kReparsed) || i >= next.tracks() || !old_->path(j, op) ||
-            !next.path(i, np) || (stamp(op) == stamp(np) && (uint32_t)op.size == (uint32_t)np.size))
+        if (new_of[j] == kNone || !(new_of[j] & kReparsed) || i >= next.tracks() || !old_->rel(j, op) ||
+            !next.rel(i, np) || (stamp(op) == stamp(np) && (uint32_t)op.size == (uint32_t)np.size))
             continue;
         const LibTrack& ot = old_->track(j);
         const LibTrack& nt = next.track(i);
@@ -2567,7 +2568,7 @@ std::shared_ptr<const Snapshot> Scan::run(Persist* persist, std::atomic<int>* fo
     if (fd < 0)
         return unsaved(paths_path_ + ".tmp: cannot open: " + strerror(errno));
     std::shared_ptr<const Snapshot> snap =
-        Snapshot::build(std::move(parts), stamp_, fd, o_.reparse ? nullptr : old_.get());
+        Snapshot::build(std::move(parts), stamp_, fd, o_.reparse ? nullptr : old_.get(), o_.rel_prefix);
     if (!snap)
         return unsaved(lib_path + ": inconsistent artist lists");
     uint64_t need = (uint64_t)snap->head().body_bytes + sizeof(LibHeader);
@@ -2721,7 +2722,7 @@ bool not_read_tracks(const Snapshot& s, const std::vector<uint32_t>& tracks, con
         if (t >= s.tracks() || s.track(t).path == last)
             continue;
         last = s.track(t).path;
-        if (!s.path(t, pr)) {
+        if (!s.rel(t, pr)) {
             fprintf(stderr, "funeos: library: track %u has no path record, its marks are kept\n", t);
             return true;
         }
@@ -2781,6 +2782,275 @@ std::shared_ptr<const Snapshot> scan_library(const ScanOptions& o, const std::sh
     st = ScanStats{};
     Scan s(o, old, st);
     return s.run(persist, found);
+}
+
+std::string join_sources(const Snapshot& card, const Snapshot& area)
+{
+    char b[96];
+    snprintf(b, sizeof b, "card %016llx %08x\narea %016llx %08x\n", (unsigned long long)card.head().paths_stamp,
+             card.head().crc, (unsigned long long)area.head().paths_stamp, area.head().crc);
+    return b;
+}
+
+std::shared_ptr<const Snapshot> join_library(const Snapshot& card, const Snapshot& area, const std::string& dir,
+                                             const std::atomic<bool>* cancel, JoinStats& st)
+{
+    st = JoinStats{};
+    timespec t0;
+    clock_gettime(CLOCK_MONOTONIC, &t0);
+    PathsWriter pw;
+    std::string paths = dir + "/" + kPathsFile, lib = dir + "/" + kLibFile, lib_tmp = lib + ".tmp";
+    bool lib_staged = false;
+    auto peak = [&st] {
+        long a = anon_kb();
+        if (a > st.peak_anon_kb)
+            st.peak_anon_kb = a;
+    };
+    auto fail = [&](std::string why) -> std::shared_ptr<const Snapshot> {
+        st.error = std::move(why);
+        pw.abort();
+        if (lib_staged)
+            unlink(lib_tmp.c_str());
+        if (st.error != "cancelled")
+            fprintf(stderr, "funeos: library join: %s\n", st.error.c_str());
+        return nullptr;
+    };
+    const Snapshot* in[2] = {&card, &area};
+    uint64_t sum = (uint64_t)card.tracks() + area.tracks();
+    if (sum >= kNone)
+        return fail("too many tracks");
+    uint32_t nt = (uint32_t)sum, base[2] = {0, card.tracks()};
+    uint64_t stamp;
+    if (!new_stamp(stamp))
+        return fail("no paths stamp");
+    if (!mkdirs(dir, dir_mode(board::kDataMode)))
+        return fail(dir + ": not made: " + strerror(errno));
+    if (!pw.open(paths, stamp, board::kDataMode))
+        return fail(paths + ": cannot write");
+    Pool pool;
+    std::vector<LibTrack> tracks;
+    tracks.reserve(nt);
+    std::vector<LibAlbum> albums;
+    std::vector<uint32_t> names, links, amap[2], rmap[2];
+    std::unordered_map<std::string, uint32_t> akeys, rkeys;
+    PathRec rec;
+    for (int s = 0; s < 2; s++) {
+        const Snapshot& x = *in[s];
+        amap[s].resize(x.albums());
+        for (uint32_t j = 0; j < x.albums(); j++) {
+            const LibAlbum& a = x.album(j);
+            std::string key = std::string(x.str(a.title)) + '\n' + x.str(a.artist) + '\n' + x.str(a.scope);
+            auto it = akeys.find(key);
+            bool fresh = it == akeys.end();
+            if (fresh) {
+                it = akeys.emplace(std::move(key), (uint32_t)albums.size()).first;
+                LibAlbum r = a;
+                r.title = pool.add(x.str(a.title));
+                r.artist = pool.add(x.str(a.artist));
+                r.scope = pool.add(x.str(a.scope));
+                r.first = r.count = 0;
+                albums.push_back(r);
+            }
+            LibAlbum& r = albums[it->second];
+            bool art = a.art_track != kNone || a.art_name != kNone;
+            if (fresh || (art && r.art_track == kNone && r.art_name == kNone)) {
+                r.art_track = a.art_track == kNone ? kNone : base[s] + a.art_track;
+                r.art_name = a.art_name == kNone ? kNone : pool.add(x.str(a.art_name));
+                r.art_off = a.art_off;
+                r.art_len = a.art_len;
+                r.art_mtime = a.art_mtime;
+                r.art_size = a.art_size;
+                r.art_kind = a.art_kind;
+                r.art_cid = a.art_cid;
+                r.first_cid = a.first_cid;
+                r.cid_state = a.cid_state;
+            }
+            amap[s][j] = it->second;
+        }
+        rmap[s].resize(x.artists());
+        for (uint32_t k = 0; k < x.artists(); k++) {
+            const char* name = x.str(x.artist(k).name);
+            auto it = rkeys.emplace(fold_lower(trim(name)), (uint32_t)names.size()).first;
+            if (it->second == names.size())
+                names.push_back(pool.add(name));
+            rmap[s][k] = it->second;
+        }
+        for (uint32_t i = 0; i < x.tracks(); i++) {
+            if (cancel && !(i & 255) && cancel->load(std::memory_order_relaxed))
+                return fail("cancelled");
+            const LibTrack& o = x.track(i);
+            LibTrack t = o;
+            t.title = pool.append(x.str(o.title));
+            t.artist = pool.add(x.str(o.artist));
+            t.genre = pool.add(x.str(o.genre));
+            t.mbid = pool.add(x.str(o.mbid));
+            t.album = amap[s][o.album];
+            if (i && o.path == x.track(i - 1).path) {
+                t.path = tracks.back().path;
+            } else if (!x.path(i, rec)) {
+                return fail("track " + std::to_string(i) + (s ? " of the internal index" : " of the card index") +
+                            ": no path record");
+            } else if (!pw.add(rec, t.path)) {
+                return fail(paths + ": write failed");
+            }
+            t.artist_first = (uint32_t)links.size();
+            for (uint32_t k = o.artist_first; k < x.track_artists_end(i); k++)
+                links.push_back(rmap[s][x.track_artist(k)]);
+            tracks.push_back(t);
+        }
+        peak();
+    }
+    uint32_t na = (uint32_t)albums.size(), nr = (uint32_t)names.size();
+    std::vector<uint32_t> album_tracks(nt);
+    for (uint32_t i = 0; i < nt; i++)
+        album_tracks[i] = i;
+    std::sort(album_tracks.begin(), album_tracks.end(), [&](uint32_t a, uint32_t b) {
+        const LibTrack& x = tracks[a];
+        const LibTrack& y = tracks[b];
+        if (x.album != y.album)
+            return x.album < y.album;
+        if (x.disc_no != y.disc_no)
+            return x.disc_no < y.disc_no;
+        if (x.track_no != y.track_no)
+            return x.track_no < y.track_no;
+        return a < b;
+    });
+    for (uint32_t i = 0; i < nt; i++) {
+        LibAlbum& a = albums[tracks[album_tracks[i]].album];
+        if (a.count == 0)
+            a.first = i;
+        a.count++;
+    }
+    std::vector<std::pair<uint32_t, uint32_t>> pairs;
+    pairs.reserve((size_t)card.head().n_artist_links + area.head().n_artist_links);
+    for (int s = 0; s < 2; s++) {
+        const Snapshot& x = *in[s];
+        for (uint32_t k = 0; k < x.artists(); k++) {
+            const LibArtist& r = x.artist(k);
+            for (uint32_t j = r.first; j < r.first + r.count; j++)
+                pairs.push_back({rmap[s][k], base[s] + x.artist_track(j)});
+        }
+    }
+    std::sort(pairs.begin(), pairs.end(), [&](const auto& p, const auto& q) {
+        if (p.first != q.first)
+            return p.first < q.first;
+        const LibTrack& x = tracks[p.second];
+        const LibTrack& y = tracks[q.second];
+        if (x.kind != y.kind)
+            return x.kind < y.kind;
+        uint16_t xy = albums[x.album].year, yy = albums[y.album].year;
+        if (xy != yy)
+            return xy < yy;
+        if (x.album != y.album)
+            return x.album < y.album;
+        if (x.disc_no != y.disc_no)
+            return x.disc_no < y.disc_no;
+        if (x.track_no != y.track_no)
+            return x.track_no < y.track_no;
+        return p.second < q.second;
+    });
+    std::vector<LibArtist> artists(nr);
+    std::vector<uint32_t> artist_tracks(pairs.size());
+    for (uint32_t i = 0; i < pairs.size(); i++) {
+        LibArtist& a = artists[pairs[i].first];
+        if (a.count == 0)
+            a.first = i;
+        else if (tracks[pairs[i].second].album != tracks[pairs[i - 1].second].album)
+            a.albums++;
+        if (a.count == 0)
+            a.albums = 1;
+        a.count++;
+        artist_tracks[i] = pairs[i].second;
+    }
+    std::vector<std::pair<uint32_t, uint32_t>>().swap(pairs);
+    peak();
+    std::vector<uint32_t> songs, album_ord, artist_ord;
+    bool books = books_on();
+    {
+        Keys k;
+        k.off.reserve(nt);
+        for (LibTrack& t : tracks)
+            t.section = k.add(pool.at(t.title), false);
+        songs = k.order();
+        if (books)
+            std::stable_partition(songs.begin(), songs.end(), [&](uint32_t t) { return !tracks[t].kind; });
+    }
+    {
+        Keys k;
+        for (uint32_t i = 0; i < na; i++)
+            albums[i].section = k.add(pool.at(albums[i].title), false);
+        album_ord = k.order();
+        if (books)
+            std::stable_partition(album_ord.begin(), album_ord.end(), [&](uint32_t a) {
+                return !albums[a].count || !tracks[album_tracks[albums[a].first]].kind;
+            });
+    }
+    {
+        Keys k;
+        for (uint32_t i = 0; i < nr; i++) {
+            artists[i].name = names[i];
+            artists[i].section = k.add(pool.at(names[i]), true);
+        }
+        artist_ord = k.order();
+        if (books)
+            std::stable_partition(artist_ord.begin(), artist_ord.end(), [&](uint32_t a) {
+                return !artists[a].count || !tracks[artist_tracks[artists[a].first]].kind;
+            });
+    }
+    peak();
+    LibParts q;
+    q.pool.swap(pool.data);
+    q.tracks.swap(tracks);
+    q.albums.swap(albums);
+    q.artists.swap(artists);
+    q.album_tracks.swap(album_tracks);
+    q.artist_tracks.swap(artist_tracks);
+    q.songs.swap(songs);
+    q.album_order.swap(album_ord);
+    q.artist_order.swap(artist_ord);
+    q.track_artists.swap(links);
+    if (!pw.seal())
+        return fail(paths + ": write failed");
+    int fd = ::open((paths + ".tmp").c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return fail(paths + ".tmp: cannot open: " + strerror(errno));
+    std::shared_ptr<const Snapshot> snap = Snapshot::build(std::move(q), stamp, fd);
+    if (!snap)
+        return fail(lib + ": inconsistent artist lists");
+    peak();
+    uint64_t need = (uint64_t)snap->head().body_bytes + sizeof(LibHeader);
+    if (need > kLibCap)
+        return fail(lib + ": " + std::to_string(need >> 10) + " kB, over the " + std::to_string(kLibCap >> 20) +
+                    " MiB cap");
+    std::string room = lib_room(dir, need);
+    if (!room.empty())
+        return fail(room);
+    if (!write_staged(lib_tmp, snap->segments(), board::kDataMode))
+        return fail(lib + ": write failed: " + strerror(errno));
+    lib_staged = true;
+    bool synced = true;
+    size_t landed =
+        rename_in(dir, {{std::string(kPathsFile) + ".tmp", kPathsFile}, {std::string(kLibFile) + ".tmp", kLibFile}},
+                  synced);
+    int e = errno;
+    if (landed != 2)
+        return fail((landed ? lib : paths) + ": rename failed: " + strerror(e));
+    pw.landed();
+    lib_staged = false;
+    snap->write_ids(dir, board::kDataMode);
+    std::string src = join_sources(card, area), why;
+    if (!write_atomic(dir + "/" + kJoinSrcFile, src.data(), src.size(), "", board::kDataMode))
+        return fail(dir + "/" + kJoinSrcFile + ": write failed: " + strerror(errno));
+    std::shared_ptr<const Snapshot> mapped = Snapshot::mapped(*snap, dir, &why);
+    if (!mapped)
+        return fail(lib + ": not mapped after the commit: " + why);
+    timespec t1;
+    clock_gettime(CLOCK_MONOTONIC, &t1);
+    st.ms = (t1.tv_sec - t0.tv_sec) * 1000 + (t1.tv_nsec - t0.tv_nsec) / 1000000;
+    st.tracks = mapped->tracks();
+    st.albums = mapped->albums();
+    st.artists = mapped->artists();
+    return mapped;
 }
 
 }

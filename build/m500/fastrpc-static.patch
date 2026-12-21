@@ -1,0 +1,59 @@
+--- a/src/Makefile.am
++++ b/src/Makefile.am
+@@ -90,7 +90,7 @@
+ lib_LTLIBRARIES += libadsp_default_listener.la
+ libadsp_default_listener_la_SOURCES = $(LIBDEFAULT_LISTENER_SOURCES)
+ libadsp_default_listener_la_DEPENDENCIES = libadsprpc.la
+-libadsp_default_listener_la_LDFLAGS = libadsprpc.la -shared -module $(USE_LOG) -version-number @LT_VERSION_NUMBER@ $(LIBDSPRPC_LDFLAGS)
++libadsp_default_listener_la_LDFLAGS = libadsprpc.la $(USE_LOG) -version-number @LT_VERSION_NUMBER@ $(LIBDSPRPC_LDFLAGS)
+ libadsp_default_listener_la_CFLAGS = $(ADSP_CFLAGS) -DUSE_SYSLOG
+ 
+ CDSP_CFLAGS = $(LIBDSPRPC_CFLAGS) -DDEFAULT_DOMAIN_ID=3
+@@ -103,7 +103,7 @@
+ lib_LTLIBRARIES += libcdsp_default_listener.la
+ libcdsp_default_listener_la_SOURCES = $(LIBDEFAULT_LISTENER_SOURCES)
+ libcdsp_default_listener_la_DEPENDENCIES = libcdsprpc.la
+-libcdsp_default_listener_la_LDFLAGS = libcdsprpc.la -shared -module $(USE_LOG) -version-number @LT_VERSION_NUMBER@ $(LIBDSPRPC_LDFLAGS)
++libcdsp_default_listener_la_LDFLAGS = libcdsprpc.la $(USE_LOG) -version-number @LT_VERSION_NUMBER@ $(LIBDSPRPC_LDFLAGS)
+ libcdsp_default_listener_la_CFLAGS = $(CDSP_CFLAGS) -DUSE_SYSLOG
+ 
+ SDSP_CFLAGS = $(LIBDSPRPC_CFLAGS) -DDEFAULT_DOMAIN_ID=2
+@@ -116,7 +116,7 @@
+ lib_LTLIBRARIES += libsdsp_default_listener.la
+ libsdsp_default_listener_la_SOURCES = $(LIBDEFAULT_LISTENER_SOURCES)
+ libsdsp_default_listener_la_DEPENDENCIES = libsdsprpc.la
+-libsdsp_default_listener_la_LDFLAGS = libsdsprpc.la -shared -module $(USE_LOG) -version-number @LT_VERSION_NUMBER@ $(LIBDSPRPC_LDFLAGS)
++libsdsp_default_listener_la_LDFLAGS = libsdsprpc.la $(USE_LOG) -version-number @LT_VERSION_NUMBER@ $(LIBDSPRPC_LDFLAGS)
+ libsdsp_default_listener_la_CFLAGS = $(SDSP_CFLAGS) -DUSE_SYSLOG
+ 
+ sbin_PROGRAMS = adsprpcd cdsprpcd sdsprpcd gdsprpcd
+--- a/src/dsprpcd.c
++++ b/src/dsprpcd.c
+@@ -35,6 +35,9 @@
+ #endif
+ 
+ typedef int (*dsp_default_listener_start_t)(int argc, char *argv[]);
++#ifdef DSPRPCD_STATIC
++int adsp_default_listener_start(int argc, char *argv[]);
++#endif
+ 
+ /**
+  * Prints help information about the daemon.
+@@ -176,6 +179,9 @@
+   VERIFY_EPRINTF("%s daemon starting", dsp_name);
+   
+   while (1) {
++#ifdef DSPRPCD_STATIC
++        nErr = adsp_default_listener_start(argc, argv);
++#else
+         dlres = try_dlopen(lib_versioned, lib_unversioned);
+         if (NULL != dlres.handle) {
+             if (NULL != (listener_start = (dsp_default_listener_start_t)dlsym(
+@@ -189,6 +195,7 @@
+         } else {
+             VERIFY_EPRINTF("%s daemon error %s", dsp_name, dlerror());
+         }
++#endif
+ 
+         if (nErr == AEE_ECONNREFUSED) {
+             VERIFY_EPRINTF("fastRPC device is not accessible, daemon exiting...");

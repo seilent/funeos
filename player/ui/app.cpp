@@ -23215,8 +23215,11 @@ void App::open_keyboard(KbRequest r, int64_t now, const std::string& word)
                 prep1_.key == kb_key(r, toast_.visible(now), surface_bottom()) + '\x1f' + word;
     if (prep)
         prep1_ = {};
-    if (!page_settled() || over_ != Over::None || storage_)
+    if (!page_settled() || over_ != Over::None || storage_) {
+        if (Keyboard::secret_request(r))
+            wipe_text(r.initial);
         return;
+    }
     land_saver();
     saver_touch_ = false;
     begin_overlay(Over::Keyboard, now);

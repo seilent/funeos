@@ -2569,7 +2569,7 @@ bool GlBackend::painted_source(int key, const Op& o, GlSrc& s) const
     const PaintedExt& e = h ? h->e : r.e;
     Rect v = e.r;
     s = GlSrc{(uint32_t)key, 0, 0, v.x1 - v.x0 + 2, v.y1 - v.y0 + 2, (double)v.x0 - 1, (double)v.y0 - 1, 1,
-              e.fmt == PaintedFmt::Cover ? GlFmt::Cover : GlFmt::Premul};
+              e.fmt == PaintedFmt::Cover ? GlFmt::Cover : e.opaque ? GlFmt::Opaque : GlFmt::Premul};
     uint32_t id = gpu_painted_id(key, e.gen);
     Draw d = draw_of(key, o.version, o.stand);
     static_assert(std::size(kDrawNames) == (size_t)Draw::Hold + 1, "a log name for every draw kind");

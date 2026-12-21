@@ -180,6 +180,7 @@ bool gl_solid_covers(const GlFrameCmd& c, Rect area, float tw, float th)
         const GlDraw& g = c.draws[i];
         bool solid = g.alpha == kGlAlphaOne && ((g.op == GlOp::Mix && g.fmt == GlFmt::Opaque) ||
                                                 (g.op == GlOp::Quad && g.fmt == GlFmt::Opaque) ||
+                                                (g.op == GlOp::ScrimMix && g.fmt == GlFmt::Opaque) ||
                                                 (g.op == GlOp::Fill && (g.color >> 24) == 255));
         Rect r;
         if (solid && screen_rect(g.m, tw, th, r))

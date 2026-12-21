@@ -404,8 +404,6 @@ std::vector<Step> auto_script(int cycles, bool albums)
     }
     return s;
 }
-
-constexpr int kR1CycleMs = 45000;
 #endif
 constexpr int64_t kPanelNs = 16300000;
 constexpr int kTapLift = 50;
@@ -684,65 +682,7 @@ void motion_inputs(const MotionStep& st, int at, Tap tap, Touch touch, Key key)
 #endif
 
 #if FD_DEVCTL
-std::vector<Step> auto_r1_script(int cycles)
-{
-    std::vector<Step> s;
-    auto drag = [&](int at, int x0, int y0, int dx, int dy, int n, int step_ms) {
-        s.push_back({at, RDown, y0, x0});
-        for (int i = 1; i <= n; i++)
-            s.push_back({at + i * step_ms, RMove, y0 + dy * i, x0 + dx * i});
-        s.push_back({at + n * step_ms + step_ms, RUp, y0 + dy * n, x0 + dx * n});
-    };
-    auto select = [&](int at) {
-        s.push_back({at, SPress, 0});
-        s.push_back({at + 80, SRelease, 0});
-    };
-    auto open_row = [&](int at) {
-        s.push_back({at - 300, SCw, 0});
-        select(at);
-    };
-    for (int k = 0; k < cycles; k++) {
-        int b = 1500 + k * kR1CycleMs;
-        drag(b, 250, 550, 40, 0, 12, 16);
-        drag(b + 2000, 950, 550, -40, 0, 12, 16);
-        s.push_back({b + 4000, RQp, 1});
-        s.push_back({b + 5500, RQp, 0});
-        select(b + 5950);
-        s.push_back({b + 7500, SPivot, kArtistPivot});
-        s.push_back({b + 8000, SJump, 0});
-        drag(b + 9000, 500, 650, 0, -20, 10, 30);
-        drag(b + 10000, 500, 750, 0, -100, 5, 12);
-        s.push_back({b + 11500, RDown, 300, 300});
-        s.push_back({b + 11650, RUp, 300, 300});
-        s.push_back({b + 12500, RClose, 0});
-        open_row(b + 13500);
-        s.push_back({b + 15500, SBack, 0});
-        s.push_back({b + 16500, SPivot, kAlbumPivot});
-        open_row(b + 17000);
-        s.push_back({b + 19000, SBack, 0});
-        s.push_back({b + 20000, SPivot, kSongPivot});
-        open_row(b + 20500);
-        s.push_back({b + 21500, RNp, 0});
-        s.push_back({b + 28000, SBack, 0});
-        s.push_back({b + 29500, RPhoto, 0});
-        s.push_back({b + 30000, RNp, 0});
-        s.push_back({b + 32500, SBack, 0});
-        s.push_back({b + 33000, RPhoto, 1});
-        s.push_back({b + 34000, RPull, 0});
-        s.push_back({b + 35500, RKey, (int)Ev::KnobDouble});
-        for (int i = 0; i < 8; i++)
-            s.push_back({b + 37000 + i * 120, SCw, 0});
-        drag(b + 38200, 500, 750, 0, -50, 8, 10);
-        s.push_back({b + 39500, SSheet, 0});
-        s.push_back({b + 40300, RClose, 0});
-        s.push_back({b + 41000, SPower, 0});
-        s.push_back({b + 41800, RClose, 0});
-        s.push_back({b + 42800, SBack, 0});
-    }
-    return s;
-}
-
-void apply_step(const Step& st, int64_t ms, App& app, PrefStore& prefs, std::vector<Event>& out)
+void apply_step(const Step& st, int64_t ms, App& app, std::vector<Event>& out)
 {
     fx x = fx_int(120), y = fx_int(st.arg);
     fx rx = canvas_at(canvas_w(), st.x), ry = canvas_at(canvas_h(), st.arg);
@@ -750,35 +690,12 @@ void apply_step(const Step& st, int64_t ms, App& app, PrefStore& prefs, std::vec
     case RDown:
         out.push_back({Ev::TouchDown, ms, rx, ry});
         break;
-    case RMove:
-        out.push_back({Ev::TouchMove, ms, rx, ry});
-        break;
     case RUp:
         out.push_back({Ev::TouchUp, ms, rx, ry});
         break;
     case RKey:
         out.push_back({(Ev)st.arg, ms});
         break;
-    case RQp:
-        if (app.overlay() == Over::None && app.phase() == Phase::Home)
-            app.show_quickplay(st.arg != 0, ms);
-        break;
-    case RNp:
-        if (app.phase() != Phase::Np && app.phase() != Phase::NpEnter)
-            app.open_now_playing(ms);
-        break;
-    case RPull:
-        app.open_pulldown(ms);
-        break;
-    case RClose:
-        app.close_overlay(ms);
-        break;
-    case RPhoto: {
-        Prefs p = prefs.get();
-        p.artist_photo = st.arg != 0;
-        prefs.set(p, ms);
-        break;
-    }
     case SCw:
         out.push_back({Ev::KnobCw, ms});
         break;
@@ -15427,11 +15344,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     Stats st;
 #if FD_DEVCTL
     int cycles = atoi(env("FUNEOS_AUTO", "0").c_str());
-    int r1_cycles = atoi(env("FUNEOS_AUTO_R1", "0").c_str());
-    std::vector<Step> script =
-        r1_cycles > 0 ? auto_r1_script(r1_cycles) : auto_script(cycles, env("FUNEOS_AUTO_ALBUMS", "0") == "1");
-    if (r1_cycles > 0)
-        cycles = r1_cycles;
+    std::vector<Step> script = auto_script(cycles, env("FUNEOS_AUTO_ALBUMS", "0") == "1");
     size_t next_step = 0;
     st.on = cycles > 0 || getenv("FUNEOS_STATS");
 #else
@@ -17916,7 +17829,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             walk.film_drop(evs, ticked);
         while (next_step < script.size() && nms >= start_ms + script[next_step].at) {
             size_t at = evs.size();
-            apply_step(script[next_step], nms, app, prefs, evs);
+            apply_step(script[next_step], nms, app, evs);
             if (walk.live && (script[next_step].what == RDown || script[next_step].what == RUp))
                 walk.down = script[next_step].what == RDown;
             for (; at < evs.size(); at++)

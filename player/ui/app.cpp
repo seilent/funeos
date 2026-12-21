@@ -5280,6 +5280,7 @@ bool App::quickplay_touch(const Event& in, int64_t now)
     case Ev::TouchMove:
         if (!touch_menu_) {
             qp_.event(e, now);
+            input_quiet_ = qp_.slop_quiet();
             if (!qp_.pressed_tile())
                 qp_veto();
         }
@@ -26148,6 +26149,7 @@ void App::mode_leave(int64_t now)
 
 void App::event(const Event& in, int64_t now)
 {
+    input_quiet_ = false;
     if (!held_replay_) {
         if (in.kind == Ev::Pad && (in.pad == PadKey::L2 || in.pad == PadKey::R2))
             pad_trig_ = in.pad;

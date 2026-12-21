@@ -143,6 +143,7 @@ public:
     bool tile_moving(int64_t now) const;
     bool pressed() const { return down_; }
     bool pressed_tile() const { return down_ && !drag_ && down_tile_ >= 0; }
+    bool slop_quiet() const { return slop_quiet_; }
 #if FD_DEVCTL
     int down_tile() const { return pressed_tile() ? down_tile_ : -1; }
 #endif
@@ -298,7 +299,7 @@ private:
     int focus_ = 0, unmark_ = -1;
     Scroll scroll_{ScrollKind::Quickplay};
     Velocity vel_;
-    bool down_ = false, drag_ = false;
+    bool down_ = false, drag_ = false, slop_quiet_ = false;
     fx down_x_ = 0, down_y_ = 0;
     int down_tile_ = -1;
     bool retry_ = false;

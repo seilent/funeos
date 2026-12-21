@@ -17630,15 +17630,19 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
         for (const Event& e : evs) {
             int64_t t = e.ns >= 0 ? e.ns : e.ms * 1000000;
-            input_ns = input_ns < 0 ? t : std::min(input_ns, t);
 #if FD_DEVCTL
             if (e.kind == Ev::TouchUp)
                 devctl.hit(false, nms, frames_drawn);
 #endif
-            if (e.kind == Ev::MediaPlay || e.kind == Ev::MediaPause)
+            bool quiet = false;
+            if (e.kind == Ev::MediaPlay || e.kind == Ev::MediaPause) {
                 app.media_key(e, nms);
-            else
+            } else {
                 app.event(e, nms);
+                quiet = app.input_quiet();
+            }
+            if (!quiet)
+                input_ns = input_ns < 0 ? t : std::min(input_ns, t);
 #if FD_DEVCTL
             if (e.kind == Ev::TouchDown)
                 devctl.hit(true, nms, frames_drawn);

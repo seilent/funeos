@@ -1061,6 +1061,7 @@ Quickplay::Act Quickplay::event(const Event& in, int64_t now)
 {
     Scope scope(Fit::Kept, "qp");
     Event e = scoped(in);
+    slop_quiet_ = false;
     switch (e.kind) {
     case Ev::KnobCw:
     case Ev::KnobCcw:
@@ -1096,8 +1097,10 @@ Quickplay::Act Quickplay::event(const Event& in, int64_t now)
         }
         int64_t dx = (int64_t)e.x - down_x_, dy = (int64_t)e.y - down_y_;
         int64_t slop = std_u(tok::touchSlop);
-        if (dx * dx + dy * dy <= slop * slop)
+        if (dx * dx + dy * dy <= slop * slop) {
+            slop_quiet_ = down_tile_ >= 0;
             return Act::None;
+        }
         press_.slop_cancel(now);
         if (axis_of(dx, dy) == Axis::Horizontal) {
             down_ = false;

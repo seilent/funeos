@@ -438,6 +438,7 @@ public:
     void start(int64_t now);
     void start_icons();
     void event(const Event& e, int64_t now);
+    bool input_quiet() const { return input_quiet_; }
     void drain(int64_t now);
     void frame(int64_t now, Presenter& p, int64_t motion = -1);
     void set_presenter(Presenter* p)
@@ -6392,7 +6393,7 @@ private:
     int64_t tick_ns_ = 0, sprite_wake_ = -1, frame_qp_ns_ = 0, tick_tail_ns_ = 0, slices_end_ = -1, wake_ns_ = 0,
             tick_from_ = 0;
     int tick_ran_ = 0;
-    bool slicing_ = false;
+    bool slicing_ = false, input_quiet_ = false;
     int peek_decays_ = 0, peek_hold_ticks_ = 0;
     pos64 peek_held_off_ = -1;
     int64_t peek_land_at_ = -1;

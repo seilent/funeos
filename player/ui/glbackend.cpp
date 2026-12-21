@@ -3940,6 +3940,11 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
     nk += h.land(keys + nk, kLandKeys - nk);
     if (nk || !warm_[(int)Warm::Move].empty())
         this->warm(Warm::Move, keys, nk);
+    int64_t own = std::max<int64_t>(std::max(tick_, hold_tick_) - (ahead_used_ - spent_[(int)Spend::Press]), 0);
+    own = std::min(own, tick_ - ups_.hook);
+    int64_t was = own;
+    h.first(p, own);
+    budget -= was - own;
     ups_.budget = budget;
     uint64_t pu = table_.upload();
     int64_t left = paint(f, src, warm, nw, budget, unshown_ ? (int64_t)board::kGpuPoolKb * 1024 : -1, false, ups_.room,
@@ -4019,7 +4024,7 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
     stand_on_ = stand_on_ && stand_idle_ < kStandTicks;
     stale.reset();
     miss_ = GlMiss{};
-    ups_ = GlUps{ahead_used_, spent_[(int)Spend::Ahead], spent_[(int)Spend::Prep]};
+    ups_ = GlUps{ahead_used_, spent_[(int)Spend::Ahead], spent_[(int)Spend::Prep] + spent_[(int)Spend::Press]};
     collect(f, src);
     uint64_t sent = table_.upload();
     int g = h.gpu(p);
@@ -4327,7 +4332,7 @@ void GlBackend::tick(bool animating)
         run_.seq = 0;
     if (!animating || !framed_) {
         ahead_used_ = 0;
-        std::fill_n(spent_, 3, 0);
+        std::fill_n(spent_, 4, 0);
     } else {
         ahead_used_ -= spent_[(int)Spend::Ahead];
         spent_[(int)Spend::Ahead] = 0;
@@ -4476,7 +4481,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
     else if (std::exchange(run.waited, false))
         run.at = now;
     ahead_used_ = rest_up_ = 0;
-    std::fill_n(spent_, 3, 0);
+    std::fill_n(spent_, 4, 0);
     framed_ = true;
     static_assert(gl_route(board::GlKey::Stale) == board::GlRoute::LastWhole,
                   "a stale post has the last whole version arm only");

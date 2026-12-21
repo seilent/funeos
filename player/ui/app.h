@@ -4124,9 +4124,11 @@ private:
     };
     struct OverHooks : FrameHooks {
         App& a;
+        bool led = false, up = false, paid = false;
         explicit OverHooks(App& app) : a(app) {}
         void bind(const Frame& f, Presenter&) override { a.over_bind(f); }
-        void after(Presenter&, int64_t& budget) override { a.over_put(budget); }
+        void first(Presenter&, int64_t& budget) override;
+        void after(Presenter&, int64_t& budget) override { a.over_put(budget, *this); }
     };
     static int over_role(uint16_t layer);
     GpuLayer* over_gpu(int role);
@@ -4146,7 +4148,8 @@ private:
     bool pane_diffs() const;
     bool panel_diffs() const;
     void panel_take(int64_t now);
-    bool over_put(int64_t& budget);
+    bool over_pass(bool both, int64_t& cap);
+    void over_put(int64_t& budget, const OverHooks& h);
     bool kbd_hold();
     bool over_land_post(int64_t now, Presenter& p, Rect& d);
     bool hud_land(int64_t now);

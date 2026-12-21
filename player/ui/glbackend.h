@@ -769,7 +769,7 @@ public:
     bool pan_bad() const { return pan_bad_; }
     int64_t pan_part_put() const { return part_put_; }
     void pan_part_put_reset() { part_put_ = 0; }
-    enum class Spend { Other, Ahead, Prep };
+    enum class Spend { Other, Ahead, Prep, Press };
     void set_tick_budget(int64_t bytes) { tick_ = bytes; }
     void hold_tick(int64_t bytes) { hold_tick_ = bytes; }
     int64_t twins_owed() const { return twins_owed_; }
@@ -1196,7 +1196,7 @@ private:
     GlFrameCmd cmd_;
     int64_t cmd_at_ = -1;
     fx cmd_t_ = 0;
-    int64_t tick_ = kGpuUpTick, ahead_used_ = 0, spent_[3] = {}, hold_tick_ = 0, twins_owed_ = 0;
+    int64_t tick_ = kGpuUpTick, ahead_used_ = 0, spent_[4] = {}, hold_tick_ = 0, twins_owed_ = 0;
     GlUps ups_;
     GpuUps ups_ring_[8];
     uint32_t ups_at_ = 0;

@@ -59,6 +59,7 @@ struct FrameHooks {
     virtual int warm(uint16_t*, int) { return 0; }
     virtual int land(uint16_t*, int) { return 0; }
     virtual bool live_later() const { return false; }
+    virtual void first(Presenter&, int64_t&) {}
     virtual void after(Presenter&, int64_t&) {}
     virtual void posted(uint32_t) {}
 };

@@ -38794,7 +38794,7 @@ void App::gpu_prep_up(Presenter& p, int64_t budget)
     word_warm(WarmBy::MovePrep, fd::Warm::Press, prep_words_, ids, m);
     if (sets == 2)
         word_warm(WarmBy::WordRest, fd::Warm::Rest, rest_words_, nullptr, 0);
-    backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Prep);
+    backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Press);
 }
 #endif
 
@@ -47118,26 +47118,34 @@ bool App::panel_bind(Rect at)
     return !l.over;
 }
 
-bool App::over_put(int64_t& budget)
+bool App::over_pass(bool both, int64_t& cap)
+{
+    GpuLayer& l = gpu_panel_;
+    if (!l.painted || l.over || over_ == Over::None || !over_lowers() || over_panel_.empty())
+        return false;
+    GpuSpan sp{&over_log_, l.at, Rect{0, 0, l.t.w, l.t.h}};
+    SlotDamage d = sp.damage();
+    return backend_.upload(gl::OvPanel, l, cap, both, &d);
+}
+
+void App::over_put(int64_t& budget, const OverHooks& h)
 {
     int64_t cap = std::min(budget, kGpuUpTick), was = cap;
-    bool held = true, first = false, second = false;
-    GpuLayer& l = gpu_panel_;
-    for (int pass = 0; pass < 2 && held && (pass == 0 || cap == was); pass++) {
-        if (!l.painted || l.over || over_ == Over::None || !over_lowers() || over_panel_.empty())
-            continue;
-        GpuSpan sp{&over_log_, l.at, Rect{0, 0, l.t.w, l.t.h}};
-        SlotDamage d = sp.damage();
-        bool up = backend_.upload(gl::OvPanel, l, cap, pass == 1, &d);
-        held = held && (pass == 1 || up);
-        if (pass == 0)
-            first = up;
-        else
-            second = up;
-    }
+    bool first = h.led ? h.up : over_pass(false, cap);
+    bool second = first && (h.led ? !h.paid : cap == was) && over_pass(true, cap);
     over_owed_ = over_ == Over::PullDown && first && !second;
     budget -= was - cap;
-    return held;
+}
+
+void App::OverHooks::first(Presenter&, int64_t& budget)
+{
+    if (a.over_ != Over::PullDown)
+        return;
+    int64_t cap = std::min(budget, kGpuUpTick), was = cap;
+    led = true;
+    up = a.over_pass(false, cap);
+    paid = cap != was;
+    budget -= was - cap;
 }
 
 bool App::kbd_hold()

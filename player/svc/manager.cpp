@@ -24,6 +24,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "../board/board.h"
 #include "../core/clock.h"
 #include "../core/jpeg.h"
 #include "../core/log.h"
@@ -44,6 +45,8 @@ constexpr int64_t kHupGraceMs = 300;
 constexpr int64_t kLowMemStepMs = 1000;
 constexpr int kCanvasUi = 1, kCanvasHold = 2;
 static_assert(kSvcBundleMax <= UINT32_MAX, "install progress counts a package in 32 bits");
+static_assert(kSvcArtMaxBytes <= board::kMem.art_source && kSvcArtMaxBytes <= sp::artMaxBytes,
+              "svc art stays under the art source cap and the protocol cap");
 constexpr int64_t kSlotWaitMs = 100;
 constexpr int kClassKeep = 0, kClassUser = 1, kClassWork = 2;
 constexpr uint64_t kTmpFloor = 8ull << 20;

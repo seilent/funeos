@@ -105,18 +105,17 @@ volnode() {
 }
 
 layout() {
-    local f= e= x=
+    local f= e=
     lnode=
     lfs=
     rm -f "${ly:?}"
-    if bound "funeos-fatck --layout on $r/dev/mmcblk0" sh -c 'o=$1; shift; "$@" > "$o" 2>&1' sh "$ly" \
-        "$r/usr/bin/funeos-fatck" --layout "$r/dev/mmcblk0"; then
-        read -r f lnode x 2> /dev/null < "$ly"
+    if layout_run "$r/dev/mmcblk0" "$r/data/funeos" bound "funeos-fatck --layout on $r/dev/mmcblk0" \
+        sh -c 'o=$1; shift; "$@" > "$o" 2>&1' sh "$ly" "$r/usr/bin/funeos-fatck"; then
+        layout_line "$ly" mmcblk0 && f=$lfs
     else
         read -r e 2> /dev/null < "$ly"
     fi
     rm -f "${ly:?}"
-    case $lnode in - | mmcblk0 | mmcblk0p[1-9] | mmcblk0p[1-9][0-9]) ;; *) f= ;; esac
     case $f in
         fat12 | fat16 | fat32) lfs=vfat ;;
         exfat) lfs=exfat ;;

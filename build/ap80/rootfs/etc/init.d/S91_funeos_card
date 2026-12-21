@@ -55,20 +55,21 @@ fmtpend() {
 }
 
 layout() {
-    local n=3 cid= e= f= x=
-    [ ! -e "$r/data/funeos/format.pend" ] || read -r cid 2> /dev/null < "$r/sys/block/mmcblk0/device/cid"
+    local n=3 e= f=
+    lnode=
+    lty=
+    [ -f "$r/usr/libexec/funeos-bounded.sh" ] ||
+        { say "card mmcblk0 layout not read, no funeos-bounded.sh, not mounted, left to funeos"; return 1; }
+    . "$r/usr/libexec/funeos-bounded.sh"
     while :; do
         lnode=
-        lty=
         e=
         f=
-        set -- "$r/dev/mmcblk0"
-        [ -z "$cid" ] || set -- "$@" --fmtpend "$r/data/funeos/format.pend" --cid "$cid"
         rm -f "$lay"
-        bound "funeos-fatck --layout on $r/dev/mmcblk0" sh -c 'o=$1; shift; "$@" > "$o" 2>&1' sh "$lay" \
-            "$r/usr/bin/funeos-fatck" --layout "$@" || { rm -f "$lay"; return 1; }
+        layout_run "$r/dev/mmcblk0" "$r/data/funeos" bound "funeos-fatck --layout on $r/dev/mmcblk0" \
+            sh -c 'o=$1; shift; "$@" > "$o" 2>&1' sh "$lay" "$r/usr/bin/funeos-fatck" || { rm -f "$lay"; return 1; }
         if [ "$brc" = 0 ]; then
-            read -r f lnode x 2> /dev/null < "$lay"
+            layout_line "$lay" mmcblk0 && f=$lfs
         else
             read -r e 2> /dev/null < "$lay"
         fi
@@ -81,7 +82,6 @@ layout() {
         say "card mmcblk0 layout not read, $e, read again in 1 s"
         sleep 1
     done
-    case $lnode in - | mmcblk0 | mmcblk0p[1-9] | mmcblk0p[1-9][0-9]) ;; *) f= ;; esac
     case $f in
         fat12 | fat16 | fat32) lty=vfat ;;
         exfat) lty=exfat ;;

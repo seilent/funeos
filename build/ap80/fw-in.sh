@@ -16,6 +16,7 @@ die() {
 }
 
 . "$src/build/lib/identity.sh"
+. "$src/build/lib/cardhost.sh"
 
 kernel_for() {
     if [[ -n ${FUNEOS_AP80_KERNEL:-} && $2 == player ]]; then
@@ -279,6 +280,7 @@ cmd_verify() {
             cmp -s "$tmp/rootfs/$n" "$src/build/rootfs/$n" ||
                 die "$n of the packed rootfs is not the build/rootfs one"
         done
+        host_check "$tmp/rootfs"
         cmp -s "$tmp/rootfs/etc/funeos/board" "$src/build/ap80/rootfs/etc/funeos/board" ||
             die "etc/funeos/board of the packed rootfs is not the build/ap80/rootfs one"
         cmp -s "$tmp/rootfs/etc/funeos/datatable" "${FUNEOS_PLAYER_OUT:-$src/player/out}/datatable" ||

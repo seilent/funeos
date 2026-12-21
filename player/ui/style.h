@@ -686,7 +686,7 @@ private:
     std::vector<PageId> drop_from(size_t at);
     uint64_t key_of(Screen s, uint32_t item) const;
     uint32_t item_of(Screen s, uint64_t key) const;
-    void refind();
+    void refind(int64_t now);
     void want(int cell, uint32_t id, bool track, uint64_t key = 0);
     void want_card(int cell);
     void write_cells();

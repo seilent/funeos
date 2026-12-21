@@ -259,7 +259,7 @@ void Style::prepare(int64_t now)
         land(now);
         cover(front_);
         found_ = lib_;
-        refind();
+        refind(now);
     }
     int ks = busy() ? move_.to : front_;
     const Side& f = sides_[front_];
@@ -1812,7 +1812,7 @@ uint32_t Style::item_of(Screen s, uint64_t key) const
     }
 }
 
-void Style::refind()
+void Style::refind(int64_t now)
 {
     for (size_t i = 1; i < stack_.size();) {
         Entry& e = stack_[i];
@@ -1825,6 +1825,12 @@ void Style::refind()
             continue;
         }
         uint32_t at = item_of(e.screen, e.key);
+        if (at == kNone && i + 1 == stack_.size() && drawn_ && primed_) {
+            e.move = Move::Leaving;
+            ask(Kind::Back, now);
+            log_info("funeos: style refind leaves %d at %lld\n", (int)e.screen, (long long)now);
+            break;
+        }
         if (at == kNone) {
             stack_.erase(stack_.begin() + (long)i);
             continue;

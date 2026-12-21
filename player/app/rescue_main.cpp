@@ -439,7 +439,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
             FwLineCtx c;
             c.card = v.card_rw                ? ""
                      : tail == "cardunknown" ? card_line({"none", kCardUnknown})
-                                             : card_line({"ro", "card has errors, check it on a computer"});
+                                             : card_line({"ro", "card has errors, fix on a computer"});
             c.image = unread ? unread : "";
             c.running = "v0.5.0";
             c.k_damaged = kbad;
@@ -472,7 +472,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
             if (ap80)
                 state = !v.data                 ? "internal storage unreadable"
                         : tail == "nocard"      ? card_line({"none", ""})
-                        : tail == "carderrors"  ? card_line({"ro", "card has errors, START FUNE repairs"})
+                        : tail == "carderrors"  ? card_line({"ro", "card has errors, START FUNE to fix"})
                         : tail == "cardunknown" ? card_line({"none", kCardUnknown})
                                                 : "";
             line = rescue_top_line(a, v.start, false, state);
@@ -484,7 +484,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
         if (at == RescuePage::Data && v.kept_two)
             line = "a restore or reset stopped. use the older copy to undo it";
         if (tail == "nocard" && !ap80)
-            line = card_line({"ro", "card has errors, START FUNE repairs"});
+            line = card_line({"ro", "card has errors, START FUNE to fix"});
         if (tail == "cardunknown" && !ap80)
             line = card_line({"none", kCardUnknown});
         if (tail == "nodata" && !ap80)

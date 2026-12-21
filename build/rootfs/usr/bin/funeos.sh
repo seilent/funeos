@@ -3765,10 +3765,10 @@ rcard() {
             fi
             case $cls in
                 2)
-                    ro="card has errors, check it on a computer"
-                    [ "$rep" != 1 ] || ro="card has errors, START FUNE repairs"
+                    ro="card has errors, fix on a computer"
+                    [ "$rep" != 1 ] || ro="card has errors, START FUNE to fix"
                     ;;
-                8) ro="card has errors, check it on a computer" ;;
+                8) ro="card has errors, fix on a computer" ;;
                 *)
                     if [ -s "$d/fatfix.pend" ]; then
                         if [ -n "$sc" ]; then

@@ -2121,12 +2121,19 @@ sd_rw() {
     return 1
 }
 
+umtprd_is() {
+    tr '\0' '\n' 2> /dev/null < "$pr/$1/cmdline" | {
+        IFS= read -r a
+        [ "$a" = "$r/usr/bin/umtprd" ]
+    }
+}
+
 umtprd_on() {
     local p x
     p=
     [ -r "$t/funeos-mtp/umtprd.pid" ] && read -r p x < "$t/funeos-mtp/umtprd.pid"
     case $p in '' | *[!0-9]*) return 1 ;; esac
-    tr '\0' ' ' 2> /dev/null < "$pr/$p/cmdline" | grep -q umtprd
+    umtprd_is "$p"
 }
 
 cardfw_mark() {
@@ -2502,7 +2509,33 @@ run_dir() {
     [ -z "$m" ] || say "run dir $t was not a private directory, moved to $t.bad.$$"
 }
 
-mtp_strays() {
+mtp_left() {
+    local id s n u x i=0 p
+    id=$(awk -F: '$1 == "mtp" {print $3; exit}' "$r/etc/passwd" 2> /dev/null)
+    case $id in ''|0|*[!0-9]*) return 1 ;; esac
+    while :; do
+        p=
+        for s in "$pr"/[0-9]*/status; do
+            u=
+            while read -r n u x; do
+                [ "$n" = Uid: ] && break
+                u=
+            done 2> /dev/null < "$s"
+            [ "$u" = "$id" ] || continue
+            n=${s%/status}
+            p=${n##*/}
+            break
+        done
+        [ -n "$p" ] || return 1
+        [ $i -lt 10 ] || break
+        sleep 0.2
+        i=$((i + 1))
+    done
+    mtp_pid=$p
+    return 0
+}
+
+mtp_kill9() {
     local id s n u x i=0 k=1
     id=$(awk -F: '$1 == "mtp" {print $3; exit}' "$r/etc/passwd" 2> /dev/null)
     case $id in ''|0|*[!0-9]*) return 0 ;; esac
@@ -2518,9 +2551,31 @@ mtp_strays() {
             [ "$u" = "$id" ] || continue
             n=${s%/status}
             n=${n##*/}
+            [ "$n" = "$1" ] && continue
             kill -9 "$n" 2> /dev/null && k=1 && say "mtp uid process $n killed"
         done
     done
+    return 0
+}
+
+mtp_strays() {
+    local p x
+    if [ $fam = mt8590 ]; then
+        p=
+        [ -r "$t/funeos-mtp/umtprd.pid" ] && read -r p x < "$t/funeos-mtp/umtprd.pid"
+        case $p in ''|*[!0-9]*) p= ;; esac
+        if [ -n "$p" ] && umtprd_is "$p"; then
+            kill "$p" 2> /dev/null && say "umtprd $p sent TERM"
+        else
+            p=
+        fi
+        mtp_kill9 "$p"
+        mtp_left || return 0
+        [ -z "$p" ] || ! kill -9 "$p" 2> /dev/null || say "umtprd $p still runs 2 s after the TERM, killed"
+        ! mtp_left || say "mtp uid process $mtp_pid still runs after its kill, the card path goes on beside it"
+        return 0
+    fi
+    mtp_kill9 ""
 }
 
 svc_live() {
@@ -2595,7 +2650,7 @@ mtp_down() {
     case $p in
         ''|*[!0-9]*) p= ;;
     esac
-    if [ -n "$p" ] && tr '\0' ' ' 2> /dev/null < "$pr/$p/cmdline" | grep -q umtprd; then
+    if [ -n "$p" ] && umtprd_is "$p"; then
         kill "$p" 2> /dev/null
         while [ -d "$pr/$p" ] && [ $i -lt 10 ]; do
             sleep 0.2
@@ -2949,7 +3004,12 @@ gadget() {
     local fn=mass_storage,adb a=on
     if [ $fam = mt8590 ]; then
         rm -f "$t/start.ok"
-        gadget_mt && { true > "$t/start.ok" || say "gadget restored, start mark not written"; }
+        if mtp_left; then
+            say "gadget left as it is while mtp uid process $mtp_pid runs, the player switches it"
+            true > "$t/start.ok" || say "start mark not written"
+        else
+            gadget_mt && { true > "$t/start.ok" || say "gadget restored, start mark not written"; }
+        fi
         return 0
     fi
     [ $fam != ap80 ] && { gadget_v1; return 0; }
@@ -3643,6 +3703,11 @@ rrec() {
 
 mtp_stop() {
     umtprd_on || return 0
+    if [ $fam = mt8590 ]; then
+        mtp_strays
+        gadget
+        return 0
+    fi
     gadget_v1
     ! umtprd_on || mtp_cut
 }
@@ -4425,7 +4490,14 @@ launch() {
         rm -f "$t/funeos.cardro"
     fi
     dlm_stop
-    [ $fam = mt8590 ] && [ -z "$r" ] && { gadget_mt; data_mt; }
+    if [ $fam = mt8590 ] && [ -z "$r" ]; then
+        if mtp_left; then
+            say "gadget left as it is while mtp uid process $mtp_pid runs, the player switches it"
+        else
+            gadget_mt
+        fi
+        data_mt
+    fi
     data_here
     card_told
     { [ -e "$t/funeos.touchoff" ] || [ $orphan = 1 ]; } && touch_pair

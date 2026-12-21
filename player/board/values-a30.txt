@@ -294,7 +294,7 @@ trait kMountRoot ""
 trait kVfatData "codepage=437,iocharset=utf8,shortname=mixed,errors=remount-ro,noatime,gid=1010,fmask=0007,dmask=0007"
 trait kCardGroup "noatime,gid=1010,fmask=0007,dmask=0007"
 trait kCardMask "noatime,gid=1010,fmask=0007,dmask=0007"
-trait kMtp 0
+trait kMtp 1
 trait kMtpId 1010
 trait kDataMode 416
 trait kMtpUsbBuffer 16384

@@ -32,14 +32,15 @@ bool root_file(const std::string& p)
 
 const char* functions_of(UsbMode m, bool adb = true)
 {
+    bool droid = board::kernel().gadget == board::Gadget::AndroidUsb;
     if (!adb)
         return m == UsbMode::Audio ? "uac_sa"
-               : m == UsbMode::Mtp ? "ffs.mtp"
+               : m == UsbMode::Mtp ? (droid ? "mtp" : "ffs.mtp")
                : m == UsbMode::Web ? "ncm"
                                    : "mass_storage";
     return m == UsbMode::Audio ? "uac_sa,adb"
            : m == UsbMode::Charge ? "adb"
-           : m == UsbMode::Mtp    ? "ffs.mtp,adb"
+           : m == UsbMode::Mtp    ? (droid ? "mtp,adb" : "ffs.mtp,adb")
            : m == UsbMode::Web    ? "ncm,adb"
                                   : "mass_storage,adb";
 }
@@ -67,6 +68,14 @@ const std::vector<std::pair<const char*, const char*>> kWebIds = {
 const std::vector<std::pair<const char*, const char*>>& ids_of(UsbMode m)
 {
     return m == UsbMode::Audio ? kAudioIds : m == UsbMode::Mtp ? kMtpIds : m == UsbMode::Web ? kWebIds : kBaseIds;
+}
+
+const char* id_of(UsbMode m, const char* key)
+{
+    for (const auto& a : ids_of(m))
+        if (strcmp(a.first, key) == 0)
+            return a.second;
+    return "";
 }
 
 const char* fn_of(UsbMode m, bool adb)
@@ -169,6 +178,15 @@ bool Usb::cable_waits() const
     return board::kernel().gadget == board::Gadget::Configfs && switch_failed_ && trim(read_small(p_.online)) != "1";
 }
 
+bool Usb::mtp_left()
+{
+    bool left = board::kMtp && board::kernel().gadget == board::Gadget::AndroidUsb && mtp_ && mtp_->left();
+    if (left && !left_noted_)
+        fprintf(stderr, "funeos: usb functions wait, an mtp uid process still runs\n");
+    left_noted_ = left;
+    return left;
+}
+
 void Usb::sink(bool at_resume)
 {
     if (!*board::kUsbRole || !exists(p_.role))
@@ -190,7 +208,7 @@ void Usb::sink(bool at_resume)
 
 void Usb::watchdog()
 {
-    if (adb_off_running() || !watch_ || --watch_ > 0 || bound())
+    if (board::kernel().gadget != board::Gadget::Configfs || adb_off_running() || !watch_ || --watch_ > 0 || bound())
         return;
     tries_ = 2;
     fprintf(stderr, "funeos: usb udc unbound after the switch, %s\n", functions_of(target(), debug_));
@@ -431,7 +449,8 @@ UsbMode Usb::current() const
                                               : UsbMode::Charge;
     }
     std::string f = trim(read_small(p_.gadget + "/functions"));
-    return f.find("uac_sa") != std::string::npos         ? UsbMode::Audio
+    return f.find("mtp") != std::string::npos            ? UsbMode::Mtp
+           : f.find("uac_sa") != std::string::npos       ? UsbMode::Audio
            : f.find("mass_storage") != std::string::npos ? UsbMode::Storage
                                                          : UsbMode::Charge;
 }
@@ -575,7 +594,12 @@ UsbMode Usb::target() const
     return e == UsbMode::Mtp && mtp_blocked_ ? fallback() : e;
 }
 
-std::string Usb::serial() const { return trim(read_small(p_.gadget + "/strings/0x409/serialnumber")); }
+std::string Usb::serial() const
+{
+    if (board::kernel().gadget == board::Gadget::AndroidUsb)
+        return trim(read_small(p_.gadget + "/iSerial"));
+    return trim(read_small(p_.gadget + "/strings/0x409/serialnumber"));
+}
 
 void Usb::mtp_failed(const std::string& why)
 {
@@ -620,7 +644,7 @@ void Usb::mtp_poll()
         return;
     mtp_->unmount();
     bool recorded = false;
-    if (exists(c + "ffs.mtp") || !bound()) {
+    if ((exists(c + "ffs.mtp") || !bound()) && !mtp_left()) {
         UsbMode t = target(), to = t == UsbMode::Mtp ? fallback() : t;
         if (int e = bind_set(to, kick ? Owner::Hook : Owner::Writer)) {
             bool up = bound();
@@ -651,6 +675,7 @@ void Usb::mtp_step()
         return;
     bool waited = mtp_wait_;
     mtp_wait_ = false;
+    bool droid = board::kernel().gadget == board::Gadget::AndroidUsb;
     int64_t now = ops_.now_ms();
     if (target() != UsbMode::Mtp) {
         if (target() == UsbMode::Web && web_refusal() && mtp_->running()) {
@@ -658,13 +683,32 @@ void Usb::mtp_step()
                 gadget(UsbMode::Web, false);
             return;
         }
-        if (mtp_->running() && !mtp_->stopping())
+        if (mtp_->running() && !mtp_->stopping()) {
             mtp_->stop(now, 2000);
+        } else if (droid && !mtp_->running() && gadget_ready() && current() == UsbMode::Mtp) {
+            UsbMode to = target();
+            if (tried_mode_ != to)
+                tries_ = 0;
+            if (tries_ < 2 && !mtp_left()) {
+                tries_++;
+                tried_mode_ = to;
+                if (int e = bind_set(to, Owner::Writer)) {
+                    switch_record("switch " + std::string(functions_of(to, debug_)) + " " + std::to_string(e) +
+                                  " after mtp left");
+                    switch_state(to, "switch failed after mtp", false);
+                } else {
+                    log_event("funeos: usb mtp functions left after umtprd's exit\n");
+                }
+                current_ = current();
+            }
+        }
         return;
     }
     SdState s = sd_.state();
     if (!mtp_->running()) {
         if (mtp_->holding() || s == SdState::Exported || s == SdState::Formatting || sd_.card_run() || !gadget_ready())
+            return;
+        if (droid && (adb_pid_ > 0 || mtp_left()))
             return;
         if (mtp_hook_ && !mtp_hook_()) {
             if (!waited)
@@ -678,6 +722,18 @@ void Usb::mtp_step()
             mtp_failed("hook " + std::to_string(now - mtp_ask_at_));
             return;
         }
+        if (droid) {
+            watch_ = 3;
+            switch_recorded_ = false;
+            int e = bind_mtp();
+            current_ = current();
+            if (e) {
+                fprintf(stderr, "funeos: usb mtp switch failed, %s\n", strerror(e));
+                switch_recorded_ = true;
+                mtp_failed("switch " + std::string(strerror(e)));
+                return;
+            }
+        }
         log_event("funeos: usb mtp start\n");
         if (int e = mtp_->start(now, serial(), kCardDir)) {
             fprintf(stderr, "funeos: usb mtp unavailable\n");
@@ -685,7 +741,7 @@ void Usb::mtp_step()
         }
         return;
     }
-    if (current() == UsbMode::Mtp || !mtp_->ready() || mtp_->stopping())
+    if (droid || current() == UsbMode::Mtp || !mtp_->ready() || mtp_->stopping())
         return;
     watch_ = 3;
     switch_recorded_ = false;
@@ -712,8 +768,9 @@ void Usb::mtp_quit(int64_t bound_ms)
     mtp_->unmount();
     if (exists(c + "ffs.mtp") || !bound()) {
         UsbMode t = target();
-        bind_set(t == UsbMode::Mtp || t == UsbMode::Web ? fallback() : t, kick ? Owner::Hook : Owner::Writer);
-        log_event("funeos: usb mtp left for the exit\n");
+        int e = bind_set(t == UsbMode::Mtp || t == UsbMode::Web ? fallback() : t, kick ? Owner::Hook : Owner::Writer);
+        if (!e || board::kernel().gadget == board::Gadget::Configfs)
+            log_event("funeos: usb mtp left for the exit\n");
     }
     mtp_->remove();
 }
@@ -753,6 +810,8 @@ void Usb::web_quit()
 
 int Usb::bind_mtp()
 {
+    if (board::kernel().gadget == board::Gadget::AndroidUsb)
+        return write_set(UsbMode::Mtp, !board::kAdbToggle || debug_, true);
     sink();
     std::string g = p_.gadget, c = g + "/configs/c.1/", udc = udc_name();
     bool up = bound(), kick = kick_now();
@@ -988,11 +1047,21 @@ bool Usb::names_done()
     return names_;
 }
 
-int Usb::write_set(const char* functions, bool cls, bool audio)
+int Usb::write_set(UsbMode to, bool adb, bool cls)
 {
+    if (mtp_left())
+        return EBUSY;
+    const char* functions = functions_of(to, adb);
+    bool audio = to == UsbMode::Audio;
     names_ = true;
     switch_at_ = ops_.now_ms();
     int e = ops_.put(p_.gadget + "/enable", "0");
+    if (board::kMtp) {
+        for (const char* k : {"idVendor", "idProduct"}) {
+            const char* v = id_of(to, k);
+            e = e ? e : ops_.put(p_.gadget + "/" + k, strncmp(v, "0x", 2) == 0 ? v + 2 : v);
+        }
+    }
     e = e ? e : ops_.put(p_.gadget + "/functions", functions);
     if (!e && cls) {
         e = ops_.put(p_.gadget + "/bDeviceClass", audio ? "239" : "0");
@@ -1090,6 +1159,8 @@ int Usb::bind_set(UsbMode to, Owner own)
 {
     if (to == UsbMode::Mtp)
         return bind_mtp();
+    if (board::kernel().gadget == board::Gadget::AndroidUsb)
+        return write_set(to, !board::kAdbToggle || debug_, true);
     if (int r = to == UsbMode::Web ? web_refusal() : 0)
         return r;
     sink();
@@ -1132,7 +1203,7 @@ void Usb::gadget(UsbMode to, bool cls)
 {
     tried_mode_ = to;
     if (board::kernel().gadget != board::Gadget::Configfs) {
-        if (write_set(functions_of(to, !board::kAdbToggle || debug_), cls, to == UsbMode::Audio)) {
+        if (write_set(to, !board::kAdbToggle || debug_, cls)) {
             fprintf(stderr, "funeos: usb switch to %s failed\n", functions_of(to, !board::kAdbToggle || debug_));
             failed_ = failed_ || to == UsbMode::Audio;
             storage_failed_ = storage_failed_ || to == UsbMode::Storage;
@@ -1241,9 +1312,7 @@ void Usb::names()
     if (names_done() || current_ == UsbMode::Audio || !sd_.lun_empty())
         return;
     log_event("funeos: usb names %s\n", board::kDeviceName);
-    write_set(functions_of(current_,
-                           board::kernel().gadget != board::Gadget::AndroidUsb || !board::kAdbToggle || debug_),
-              false, false);
+    write_set(current_, board::kernel().gadget != board::Gadget::AndroidUsb || !board::kAdbToggle || debug_, false);
 }
 
 bool Usb::take(UsbEvent& e)

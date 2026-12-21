@@ -12,6 +12,7 @@
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 
 #include "../board/board.h"
@@ -29,10 +30,13 @@ constexpr int kReadyMs = 3000;
 constexpr int kHoldCloseMs = 5000;
 constexpr int kHoldKillMs = 7000;
 constexpr int kGoneKillMs = 2000;
+constexpr int kTermKillMs = 2000;
 constexpr int kBatchCapMs = 30000;
 constexpr long kFloorKb = 8192;
 constexpr size_t kReadBytes = 65536;
 constexpr int kReadLines = 512;
+
+bool node_mode() { return board::kMtp && board::kernel().gadget == board::Gadget::AndroidUsb; }
 
 bool private_dir(const std::string& dir)
 {
@@ -63,6 +67,8 @@ MtpPaths MtpPaths::at(const std::string& root, const std::string& run_dir)
     p.meminfo = root + "/proc/meminfo";
     p.proc = root + "/proc";
     p.mount = root + board::kMount;
+    p.node = root + "/dev/mtp_usb";
+    p.node_sys = root + "/sys/class/misc/mtp_usb/dev";
     return p;
 }
 
@@ -149,9 +155,16 @@ int Mtp::start(int64_t now, const std::string& serial, const std::string& card_d
         return ENOMEM;
     }
     int e = 0;
-    if (access(p_.ffs.c_str(), F_OK) != 0)
+    if (node_mode()) {
+        if (left()) {
+            fprintf(stderr, "funeos: mtp umtprd not started, an mtp uid process still runs\n");
+            return EBUSY;
+        }
+        e = own_node();
+    } else if (board::kernel().gadget == board::Gadget::Configfs && access(p_.ffs.c_str(), F_OK) != 0) {
         e = ops_.mkdir(p_.ffs);
-    if (!e && !find_mount(read_small(p_.mounts), p_.ffs_mount.substr(p_.root.size()), nullptr)) {
+    }
+    if (!e && !node_mode() && !find_mount(read_small(p_.mounts), p_.ffs_mount.substr(p_.root.size()), nullptr)) {
         if (access(p_.ffs_mount.c_str(), F_OK) != 0)
             e = ops_.mkdir(p_.ffs_mount);
         std::string id = std::to_string(board::kMtpId);
@@ -159,7 +172,7 @@ int Mtp::start(int64_t now, const std::string& serial, const std::string& card_d
               : ops_.mount("mtp", p_.ffs_mount, "functionfs", 0, "uid=" + id + ",gid=" + id + ",rmode=0550,fmode=0660");
     }
     if (e) {
-        fprintf(stderr, "funeos: mtp functionfs setup failed: %s\n", strerror(e));
+        fprintf(stderr, "funeos: mtp %s setup failed: %s\n", node_mode() ? "mtp_usb" : "functionfs", strerror(e));
         return e;
     }
     std::string run = dir_of(p_.dir);
@@ -181,13 +194,14 @@ int Mtp::start(int64_t now, const std::string& serial, const std::string& card_d
     std::string mnt = board::kMount;
     char usbbuf[16];
     snprintf(usbbuf, sizeof usbbuf, "0x%x", board::kMtpUsbBuffer);
-    std::string conf = "storage \"" + mnt +
-                       "\" \"SD card\" \"rw,removable,notmounted\"\n"
-                       "usb_functionfs_mode 0x1\n"
-                       "usb_dev_path \"/dev/ffs-mtp/ep0\"\n"
-                       "usb_epin_path \"/dev/ffs-mtp/ep1\"\n"
-                       "usb_epout_path \"/dev/ffs-mtp/ep2\"\n"
-                       "usb_epint_path \"/dev/ffs-mtp/ep3\"\n"
+    std::string usb = node_mode() ? "usb_functionfs_mode 0x2\n"
+                                    "usb_dev_path \"/dev/mtp_usb\"\n"
+                                  : "usb_functionfs_mode 0x1\n"
+                                    "usb_dev_path \"/dev/ffs-mtp/ep0\"\n"
+                                    "usb_epin_path \"/dev/ffs-mtp/ep1\"\n"
+                                    "usb_epout_path \"/dev/ffs-mtp/ep2\"\n"
+                                    "usb_epint_path \"/dev/ffs-mtp/ep3\"\n";
+    std::string conf = "storage \"" + mnt + "\" \"SD card\" \"rw,removable,notmounted\"\n" + usb +
                        "usb_max_packet_size 0x200\n"
                        "usb_max_rd_buffer_size " + std::string(usbbuf) + "\n"
                        "usb_max_wr_buffer_size " + usbbuf + "\n"
@@ -244,10 +258,19 @@ void Mtp::stop(int64_t now, int kill_ms)
 {
     if (pid_ <= 0)
         return;
-    if (!stopping_)
+    bool first = !stopping_;
+    if (first)
         log_event("funeos: mtp umtprd stop\n");
     stopping_ = true;
     close_fd();
+    if (node_mode()) {
+        if (first) {
+            ops_.term(pid_);
+            log_event("funeos: mtp umtprd %d sent TERM\n", (int)pid_);
+        }
+        if (kill_ms <= 0)
+            kill_ms = kTermKillMs;
+    }
     int64_t at = now + kill_ms;
     if (kill_at_ < 0 || at < kill_at_)
         kill_at_ = at;
@@ -269,11 +292,19 @@ void Mtp::off(int64_t bound_ms)
         usleep(20000);
     if (!reaped) {
         ops_.stop(pid_);
-        for (int i = 0; i < 50 && !ops_.reap(pid_, &code); i++)
+        if (node_mode())
+            fprintf(stderr, "funeos: mtp umtprd %d still running at the exit bound, killed\n", (int)pid_);
+        for (int i = 0; i < 50 && !(reaped = ops_.reap(pid_, &code)); i++)
             usleep(20000);
     }
-    log_event("funeos: mtp umtprd stopped\n");
-    ::unlink(p_.pidfile.c_str());
+    if (!reaped && node_mode()) {
+        fprintf(stderr, "funeos: mtp umtprd still running at the exit, the usb functions stay as they are\n");
+        killed_.push_back(pid_);
+    } else {
+        log_event("funeos: mtp umtprd stopped\n");
+    }
+    if (reaped || !node_mode())
+        ::unlink(p_.pidfile.c_str());
     pid_ = 0;
     kill_strays();
     ready_ = stopping_ = false;
@@ -291,6 +322,8 @@ void Mtp::unmount()
 
 void Mtp::remove()
 {
+    if (board::kernel().gadget != board::Gadget::Configfs)
+        return;
     std::string m = read_small(p_.mounts);
     if (access(p_.ffs.c_str(), F_OK) != 0 || access((p_.gadget + "/configs/c.1/ffs.mtp").c_str(), F_OK) == 0 ||
         m.empty() || find_mount(m, p_.ffs_mount.substr(p_.root.size()), nullptr))
@@ -476,7 +509,8 @@ void Mtp::poll(int64_t now)
         if (held()) {
             hold_close_at_ = hold_kill_at_ = -1;
         } else if (now >= hold_kill_at_) {
-            fprintf(stderr, "funeos: mtp umtprd still on the card at the release deadline, killed\n");
+            fprintf(stderr, "funeos: mtp umtprd still on the card at the release deadline, %s\n",
+                    node_mode() ? "TERM sent" : "killed");
             hold_close_at_ = hold_kill_at_ = -1;
             stop(now, 0);
         } else if (now >= hold_close_at_ && fd_ >= 0) {
@@ -485,6 +519,10 @@ void Mtp::poll(int64_t now)
         }
     }
     if (kill_at_ >= 0 && now >= kill_at_) {
+        if (node_mode())
+            fprintf(stderr, "funeos: mtp umtprd %d still running at the stop bound, killed; the usb switch waits "
+                            "for its exit, after a send to the computer ends\n",
+                    (int)pid_);
         ops_.stop(pid_);
         kill_at_ = -1;
     }
@@ -605,8 +643,54 @@ std::vector<pid_t> Mtp::uid_pids() const
     return out;
 }
 
+int Mtp::own_node() const
+{
+    unsigned ma = 0, mi = 0;
+    if (sscanf(read_small(p_.node_sys).c_str(), "%u:%u", &ma, &mi) != 2) {
+        fprintf(stderr, "funeos: mtp %s names no device\n", p_.node_sys.c_str());
+        return ENODEV;
+    }
+    int fd = ::open(p_.node.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0)
+        return errno;
+    struct stat st;
+    int e = 0;
+    if (fstat(fd, &st) != 0) {
+        e = errno;
+    } else if (!S_ISCHR(st.st_mode) || major(st.st_rdev) != ma || minor(st.st_rdev) != mi) {
+        fprintf(stderr, "funeos: mtp %s is not the device %u:%u\n", p_.node.c_str(), ma, mi);
+        e = ENODEV;
+    } else if (fchownat(fd, "", 0, (gid_t)board::kMtpId, AT_EMPTY_PATH) != 0 ||
+               chmod(("/proc/self/fd/" + std::to_string(fd)).c_str(), 0660) != 0) {
+        e = errno;
+    }
+    ::close(fd);
+    return e;
+}
+
+bool Mtp::left()
+{
+    if (node_mode())
+        kill_strays();
+    return !uid_pids().empty();
+}
+
 void Mtp::kill_strays()
 {
+    if (node_mode()) {
+        std::vector<pid_t> seen;
+        for (pid_t p : uid_pids()) {
+            if (p == pid_)
+                continue;
+            seen.push_back(p);
+            if (std::find(killed_.begin(), killed_.end(), p) != killed_.end())
+                continue;
+            fprintf(stderr, "funeos: mtp uid process %d killed\n", (int)p);
+            ops_.stop(p);
+        }
+        killed_ = seen;
+        return;
+    }
     bool any = false;
     for (pid_t p : uid_pids()) {
         if (p == pid_)

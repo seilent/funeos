@@ -1,0 +1,756 @@
+--- a/inc/default_cfg.h
++++ b/inc/default_cfg.h
+@@ -42,6 +42,7 @@
+ #define USB_DEV_VERSION     0x3008
+ 
+ #define USB_FFS_MODE 1
++#define USB_MTPDEV_MODE 2
+ 
+ #define USB_DEV     "/dev/ffs-mtp/ep0"
+ 
+--- /dev/null
++++ b/inc/funeos_mtpdev.h
+@@ -0,0 +1,12 @@
++#ifndef _INC_FUNEOS_MTPDEV_H_
++#define _INC_FUNEOS_MTPDEV_H_
++
++int fn_mtpdev_on(mtp_ctx * ctx);
++int fn_mtpdev_init(mtp_ctx * ctx);
++int fn_mtpdev_read(int fd, unsigned char * buffer, int maxsize);
++int fn_mtpdev_write(int fd, unsigned char * buffer, int size);
++int fn_mtpdev_event(int fd, unsigned char * buffer, int size);
++int fn_mtpdev_send_file(mtp_ctx * ctx, int file, mtp_offset offset, mtp_size length);
++void fn_mtpdev_loop(mtp_ctx * ctx);
++
++#endif
+--- a/src/funeos_chan.c
++++ b/src/funeos_chan.c
+@@ -24,6 +24,7 @@
+ #include "usb_gadget_fct.h"
+ #include "funeos_chan.h"
+ #include "funeos_ops.h"
++#include "funeos_mtpdev.h"
+ #include "logs_out.h"
+ 
+ #define EV_SLOTS 64
+@@ -262,7 +263,8 @@
+ 		if( !ctx->usb_ctx )
+ 			continue;
+ 
+-		__atomic_store_n(&ev_since, (uint32_t)now_ms() | 1, __ATOMIC_SEQ_CST);
++		if( !fn_mtpdev_on(ctx) )
++			__atomic_store_n(&ev_since, (uint32_t)now_ms() | 1, __ATOMIC_SEQ_CST);
+ 		write_usb(ctx->usb_ctx, EP_DESCRIPTOR_INT_IN, slot.buf, slot.size);
+ 		__atomic_store_n(&ev_since, 0, __ATOMIC_SEQ_CST);
+ 	}
+@@ -467,6 +469,7 @@
+ int fn_chan_start(mtp_ctx * ctx)
+ {
+ 	struct sigaction sa;
++	int rc;
+ 
+ 	if( chan_fd < 0 )
+ 		return 0;
+@@ -478,11 +481,19 @@
+ 	if( sigaction(SIGUSR2, &sa, NULL) )
+ 		return -1;
+ 
+-	if( pthread_create(&ev_thread, NULL, ev_main, ctx) )
++	rc = pthread_create(&ev_thread, NULL, ev_main, ctx);
++	if( rc )
++	{
++		fn_log("event thread start failed: %s", strerror(rc));
+ 		return -1;
++	}
+ 
+-	if( pthread_create(&chan_thread, NULL, chan_main, ctx) )
++	rc = pthread_create(&chan_thread, NULL, chan_main, ctx);
++	if( rc )
++	{
++		fn_log("channel thread start failed: %s", strerror(rc));
+ 		return -1;
++	}
+ 
+ 	return 0;
+ }
+--- /dev/null
++++ b/src/funeos_mtpdev.c
+@@ -0,0 +1,256 @@
++#include "buildconf.h"
++
++#include <errno.h>
++#include <inttypes.h>
++#include <limits.h>
++#include <pthread.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++#include <sys/ioctl.h>
++#include <unistd.h>
++
++#include "mtp.h"
++#include "mtp_helpers.h"
++#include "default_cfg.h"
++#include "usb_gadget.h"
++#include "usb_gadget_fct.h"
++#include "funeos_mtpdev.h"
++#include "logs_out.h"
++
++#define FN_MTPDEV_MAX_READ 16384
++#define FN_MTPDEV_EVENT_MAX 28
++#define FN_MTPDEV_RETRY_US (100 * 1000)
++
++struct fn_mtp_file_range {
++	int fd;
++	int64_t offset;
++	int64_t length;
++	uint16_t command;
++	uint32_t transaction_id;
++};
++
++struct fn_mtp_event {
++	size_t length;
++	void * data;
++};
++
++_Static_assert(sizeof(struct fn_mtp_file_range) == 32, "the kernel's mtp_file_range is 32 bytes");
++
++#define FN_MTP_SEND_EVENT _IOW('M', 3, struct fn_mtp_event)
++#define FN_MTP_SEND_FILE_WITH_HEADER _IOW('M', 4, struct fn_mtp_file_range)
++
++extern mtp_ctx * mtp_context;
++
++static pthread_mutex_t ioctl_lock = PTHREAD_MUTEX_INITIALIZER;
++static int io_err;
++static int io_lost;
++static int cancel_told;
++static int cancel_idle;
++static int ev_drops;
++
++static int io_done(int ret)
++{
++	if( cancel_idle > 1 )
++		PRINT_ERROR("mtp_usb canceled by the computer %d times outside a transfer", cancel_idle);
++
++	cancel_idle = 0;
++	io_err = 0;
++	return ret;
++}
++
++static int io_fail(const char * op, int err)
++{
++	if( err == ECANCELED )
++	{
++		if( mtp_context->transferring_file_data )
++		{
++			mtp_context->cancel_req = 1;
++			cancel_told = 1;
++			PRINT_ERROR("mtp_usb %s canceled by the computer", op);
++		}
++		else if( !cancel_told )
++		{
++			if( !cancel_idle )
++				PRINT_ERROR("mtp_usb %s canceled by the computer", op);
++
++			if( cancel_idle < INT_MAX )
++				cancel_idle++;
++		}
++		else
++		{
++			cancel_told = 0;
++		}
++
++		io_err = 0;
++	}
++	else
++	{
++		if( err != io_err )
++			PRINT_ERROR("mtp_usb %s failed: %s", op, strerror(err));
++
++		io_err = err;
++		if( err == EIO || err == ENODEV )
++			io_lost = 1;
++	}
++
++	errno = err;
++	return -1;
++}
++
++int fn_mtpdev_on(mtp_ctx * ctx)
++{
++	return ctx && ctx->usb_cfg.usb_functionfs_mode == USB_MTPDEV_MODE;
++}
++
++int fn_mtpdev_init(mtp_ctx * ctx)
++{
++	if( ctx->usb_rd_buffer_max_size > FN_MTPDEV_MAX_READ )
++	{
++		PRINT_ERROR("mtp_usb refused: reads of %d bytes, the kernel takes %d at most", ctx->usb_rd_buffer_max_size,
++			FN_MTPDEV_MAX_READ);
++		return -1;
++	}
++
++	PRINT_ERROR("mtp_usb open, reads of %d bytes", ctx->usb_rd_buffer_max_size);
++	return 0;
++}
++
++int fn_mtpdev_read(int fd, unsigned char * buffer, int maxsize)
++{
++	ssize_t n;
++
++	n = read(fd, buffer, maxsize);
++	if( n < 0 )
++		return io_fail("read", errno);
++
++	return io_done((int)n);
++}
++
++int fn_mtpdev_write(int fd, unsigned char * buffer, int size)
++{
++	ssize_t n;
++
++	n = write(fd, buffer, size);
++	if( n < 0 )
++		return io_fail("write", errno);
++
++	if( n < size )
++	{
++		if( !io_lost )
++			PRINT_ERROR("mtp_usb write of %d bytes cut at %d", size, (int)n);
++
++		io_lost = 1;
++		return (int)n;
++	}
++
++	return io_done((int)n);
++}
++
++int fn_mtpdev_event(int fd, unsigned char * buffer, int size)
++{
++	struct fn_mtp_event ev;
++	int ret;
++	int err;
++
++	if( size <= 0 || size > FN_MTPDEV_EVENT_MAX )
++	{
++		PRINT_ERROR("mtp_usb event of %d bytes refused, the kernel takes %d at most", size, FN_MTPDEV_EVENT_MAX);
++		return -1;
++	}
++
++	ev.length = (size_t)size;
++	ev.data = buffer;
++
++	pthread_mutex_lock(&ioctl_lock);
++	ret = ioctl(fd, FN_MTP_SEND_EVENT, &ev);
++	err = errno;
++	if( ret >= 0 )
++	{
++		if( ev_drops )
++			PRINT_ERROR("mtp_usb events go out again after %d dropped", ev_drops);
++
++		ev_drops = 0;
++	}
++	else if( !ev_drops++ )
++	{
++		PRINT_ERROR("mtp_usb event dropped: %s", strerror(err));
++	}
++	pthread_mutex_unlock(&ioctl_lock);
++
++	if( ret >= 0 )
++		return size;
++
++	errno = err;
++	return -1;
++}
++
++int fn_mtpdev_send_file(mtp_ctx * ctx, int file, mtp_offset offset, mtp_size length)
++{
++	struct fn_mtp_file_range r;
++	MTP_PACKET_HEADER * hdr;
++	int ret;
++	int err;
++
++	hdr = (MTP_PACKET_HEADER *)ctx->wrbuffer;
++
++	memset(&r, 0, sizeof(r));
++	r.fd = file;
++	r.offset = offset;
++	r.length = length;
++	r.command = hdr->code;
++	r.transaction_id = hdr->tx_id;
++
++	pthread_mutex_lock(&ioctl_lock);
++	ret = ioctl(((usb_gadget *)ctx->usb_ctx)->usb_device, FN_MTP_SEND_FILE_WITH_HEADER, &r);
++	err = errno;
++	pthread_mutex_unlock(&ioctl_lock);
++
++	if( ret < 0 )
++		return io_fail("file send", err);
++
++	return io_done(0);
++}
++
++void fn_mtpdev_loop(mtp_ctx * ctx)
++{
++	usb_gadget * usbctx;
++	int down;
++	int ret;
++	int err;
++
++	usbctx = (usb_gadget *)ctx->usb_ctx;
++	down = 0;
++
++	while( is_usb_up(usbctx) )
++	{
++		ret = mtp_incoming_packet(ctx);
++		err = errno;
++
++		if( io_lost )
++		{
++			io_lost = 0;
++			if( !down && SESSION_IS_OPEN(ctx) )
++			{
++				PRINT_ERROR("mtp_usb session dropped: the computer went away");
++				ffs_drop_session();
++			}
++
++			down = 1;
++		}
++
++		if( ret >= 0 )
++		{
++			if( io_err == 0 )
++				down = 0;
++
++			continue;
++		}
++
++		if( err == ECANCELED || err == EINTR )
++			continue;
++
++		down = 1;
++		usleep(FN_MTPDEV_RETRY_US);
++	}
++}
+--- a/src/inotify.c
++++ b/src/inotify.c
+@@ -261,13 +261,17 @@
+ 
+ int inotify_handler_init( mtp_ctx * ctx )
+ {
++	int rc;
++
+ 	if( ctx )
+ 	{
+ 		ctx->inotify_fd = inotify_init1(0x00);
+ 
+ 		PRINT_DEBUG("init_inotify_handler : inotify_fd = %d", ctx->inotify_fd);
+ 
+-		pthread_create(&ctx->inotify_thread, NULL, inotify_thread, ctx);
++		rc = pthread_create(&ctx->inotify_thread, NULL, inotify_thread, ctx);
++		if( rc )
++			PRINT_ERROR("inotify thread start failed: %s", strerror(rc));
+ 
+ 		return 1;
+ 	}
+--- a/src/mtp.c
++++ b/src/mtp.c
+@@ -52,6 +52,7 @@
+ #include "msgqueue.h"
+ #include "funeos_ops.h"
+ #include "funeos_chan.h"
++#include "funeos_mtpdev.h"
+ 
+ #include "logs_out.h"
+ 
+@@ -243,11 +244,20 @@
+ 	if( objectformat == MTP_FORMAT_ASSOCIATION )
+ 		return fn_make_dir(ctx, storage_id, parent_handle, tmp_str, newhandle);
+ 
++	if( objectsize == 0xFFFFFFFF && fn_mtpdev_on(ctx) )
++	{
++		PRINT_ERROR("mtp_usb send of 4 GiB or more refused");
++		return MTP_RESPONSE_OBJECT_TOO_LARGE;
++	}
++
+ 	return fn_send_info(ctx, storage_id, parent_handle, tmp_str, objectsize, newhandle);
+ }
+ 
+ int check_and_send_USB_ZLP(mtp_ctx * ctx , int size)
+ {
++	if( fn_mtpdev_on(ctx) )
++		return 0;
++
+ 	// USB ZLP needed ?
+ 	if( (size >= ctx->max_packet_size) && !(size % ctx->max_packet_size) )
+ 	{
+@@ -509,7 +519,7 @@
+ 
+ 		return 0;
+ 	}
+-	else
++	else if( !fn_mtpdev_on(ctx) )
+ 	{
+ 		PRINT_ERROR("incoming_packet : Read Error (%d)!",size);
+ 	}
+--- a/src/mtp_cfg.c
++++ b/src/mtp_cfg.c
+@@ -462,7 +462,9 @@
+ 			break;
+ 
+ 			case USBFUNCTIONFSMODE_CMD:
+-				if( param_value )
++				if( param_value == USB_MTPDEV_MODE )
++					context->usb_cfg.usb_functionfs_mode = USB_MTPDEV_MODE;
++				else if( param_value )
+ 					context->usb_cfg.usb_functionfs_mode = USB_FFS_MODE;
+ 				else
+ 					context->usb_cfg.usb_functionfs_mode = 0;
+--- a/src/mtp_operations/mtp_op_getobject.c
++++ b/src/mtp_operations/mtp_op_getobject.c
+@@ -75,6 +75,8 @@
+ 		{
+ 			if(actualsize == -2)
+ 				response_code = MTP_RESPONSE_NO_RESPONSE;
++			else if(actualsize == -3)
++				response_code = MTP_RESPONSE_GENERAL_ERROR;
+ 			else
+ 				response_code = MTP_RESPONSE_INCOMPLETE_TRANSFER;
+ 		}
+--- a/src/mtp_operations/mtp_op_getobjecthandles.c
++++ b/src/mtp_operations/mtp_op_getobjecthandles.c
+@@ -28,6 +28,8 @@
+ #include <inttypes.h>
+ #include <pthread.h>
+ #include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
+ 
+ #include "mtp.h"
+ #include "mtp_helpers.h"
+@@ -35,6 +37,7 @@
+ #include "mtp_operations.h"
+ #include "usb_gadget_fct.h"
+ #include "inotify.h"
++#include "funeos_mtpdev.h"
+ 
+ #include "logs_out.h"
+ 
+@@ -49,6 +52,8 @@
+ 	char * full_path;
+ 	char * tmp_str;
+ 	int sz,ret;
++	unsigned char * buf;
++	int cap, limit, total;
+ 
+ 	if(!SESSION_IS_OPEN(ctx))
+ 		return MTP_RESPONSE_SESSION_NOT_OPEN;
+@@ -150,13 +155,30 @@
+ 			free(tmp_str);
+ 	}
+ 
+-	// Update packet size
+-	poke32(ctx->wrbuffer, 0, ctx->usb_wr_buffer_max_size, sizeof(MTP_PACKET_HEADER) + ((1+nb_of_handles)*4) );
++	total = sizeof(MTP_PACKET_HEADER) + ((1+nb_of_handles)*4);
++	buf = ctx->wrbuffer;
++	cap = ctx->usb_wr_buffer_max_size;
++	limit = ctx->max_packet_size;
++
++	if( fn_mtpdev_on(ctx) )
++	{
++		limit = total;
++		if( total >= cap )
++		{
++			buf = malloc(total + 4);
++			if(!buf)
++				goto error;
++
++			memcpy(buf, ctx->wrbuffer, sizeof(MTP_PACKET_HEADER));
++			cap = total + 4;
++		}
++	}
++
++	poke32(buf, 0, cap, total);
+ 
+-	// Build and send the handles array
+ 	ofs = sizeof(MTP_PACKET_HEADER);
+ 
+-	ofs = poke32(ctx->wrbuffer, ofs, ctx->usb_wr_buffer_max_size, nb_of_handles);
++	ofs = poke32(buf, ofs, cap, nb_of_handles);
+ 
+ 	PRINT_DEBUG("MTP_OPERATION_GET_OBJECT_HANDLES response :");
+ 
+@@ -169,25 +191,29 @@
+ 			if(entry)
+ 			{
+ 				PRINT_DEBUG("File : %s Handle:%.8x",entry->name,entry->handle);
+-				ofs = poke32(ctx->wrbuffer, ofs, ctx->usb_wr_buffer_max_size, entry->handle);
++				ofs = poke32(buf, ofs, cap, entry->handle);
+ 
+ 				handle_index++;
+ 			}
+-		}while( ofs >= 0 && ofs < ctx->max_packet_size && handle_index < nb_of_handles);
++		}while( ofs >= 0 && ofs < limit && handle_index < nb_of_handles);
+ 
+ 		if(ofs < 0)
+-			goto error;
++			break;
+ 
+-		PRINT_DEBUG_BUF(ctx->wrbuffer, ofs);
++		PRINT_DEBUG_BUF(buf, ofs);
+ 
+-		// Current usb packet full, need to send it.
+-		write_usb(ctx->usb_ctx,EP_DESCRIPTOR_IN,ctx->wrbuffer,ofs);
++		write_usb(ctx->usb_ctx,EP_DESCRIPTOR_IN,buf,ofs);
+ 
+ 		ofs = 0;
+ 
+ 	}while( handle_index < nb_of_handles);
+ 
+-	// Total size = Header size + nb of handles field (uint32_t) + all handles
++	if( buf != ctx->wrbuffer )
++		free(buf);
++
++	if(ofs < 0)
++		goto error;
++
+ 	check_and_send_USB_ZLP(ctx , sizeof(MTP_PACKET_HEADER) + sizeof(uint32_t) + (nb_of_handles * sizeof(uint32_t)) );
+ 
+ 	pthread_mutex_unlock( &ctx->inotify_mutex );
+--- a/src/mtp_operations/mtp_op_getpartialobject.c
++++ b/src/mtp_operations/mtp_op_getpartialobject.c
+@@ -106,6 +106,12 @@
+ 				pthread_mutex_unlock( &ctx->inotify_mutex );
+ 				return MTP_RESPONSE_NO_RESPONSE;
+ 			}
++
++			if(actualsize == -3)
++			{
++				pthread_mutex_unlock( &ctx->inotify_mutex );
++				return MTP_RESPONSE_GENERAL_ERROR;
++			}
+ 		}
+ 
+ 		*size = sz;
+--- a/src/mtp_operations/mtp_op_sendobject.c
++++ b/src/mtp_operations/mtp_op_sendobject.c
+@@ -45,6 +45,7 @@
+ #include "usb_gadget_fct.h"
+ #include "funeos_name.h"
+ #include "funeos_ops.h"
++#include "funeos_mtpdev.h"
+ 
+ static int write_all(int fd, unsigned char * p, int n)
+ {
+@@ -78,7 +79,10 @@
+ 	int cancelled;
+ 	int over;
+ 	int sz;
++	int mtpdev;
+ 	mtp_size written;
++	mtp_size want;
++	mtp_size got;
+ 
+ 	if(!SESSION_IS_OPEN(ctx))
+ 		return MTP_RESPONSE_SESSION_NOT_OPEN;
+@@ -129,15 +133,21 @@
+ 				written += sz;
+ 			}
+ 
++			mtpdev = fn_mtpdev_on(ctx);
++			want = mtp_packet_hdr->length > sizeof(MTP_PACKET_HEADER) ? mtp_packet_hdr->length - sizeof(MTP_PACKET_HEADER) : 0;
++			got = sz > 0 ? sz : 0;
++
+ 			tmp_ptr = ctx->rdbuffer2;
+ 			if( sz == ( ctx->usb_rd_buffer_max_size - sizeof(MTP_PACKET_HEADER) ) )
+ 			{
+ 				sz = ctx->usb_rd_buffer_max_size;
+ 			}
+ 
+-			while( ( sz == ctx->usb_rd_buffer_max_size ) && ( !ctx->cancel_req ) && ( sz >= 0 ) )
++			while( ( sz == ctx->usb_rd_buffer_max_size ) && ( !ctx->cancel_req ) && ( sz >= 0 ) && ( !mtpdev || got < want ) )
+ 			{
+ 				sz = read_usb(ctx->usb_ctx, ctx->rdbuffer2, ctx->usb_rd_buffer_max_size);
++				if( sz > 0 )
++					got += sz;
+ 
+ 				if( sz > 0 && file >= 0 && !err && !over )
+ 				{
+--- a/src/mtp_operations/mtp_ops_helpers.c
++++ b/src/mtp_operations/mtp_ops_helpers.c
+@@ -31,6 +31,7 @@
+ #include <stdlib.h>
+ #include <stdio.h>
+ #include <string.h>
++#include <sys/stat.h>
+ 
+ #include "mtp.h"
+ #include "mtp_helpers.h"
+@@ -40,9 +41,57 @@
+ #include "inotify.h"
+ #include "funeos_ops.h"
+ #include "funeos_chan.h"
++#include "funeos_mtpdev.h"
+ 
+ #include "logs_out.h"
+ 
++static mtp_size send_file_mtpdev( mtp_ctx * ctx, fs_entry * entry, mtp_offset offset, mtp_size actualsize, mtp_size container )
++{
++	struct stat st;
++	int file;
++	int ret;
++
++	if( container == 0xFFFFFFFF )
++	{
++		PRINT_ERROR("mtp_usb copy to the computer of 4 GiB or more refused");
++		return -3;
++	}
++
++	file = entry_open(ctx->fs_db, entry, O_RDONLY | O_LARGEFILE, 0);
++	if( file == -1 )
++		return -1;
++
++	if( fstat(file, &st) || st.st_size < offset + actualsize )
++	{
++		PRINT_ERROR("mtp_usb copy to the computer refused: the file is shorter than its object size");
++		entry_close( ctx->fs_db, entry );
++		return -1;
++	}
++
++	ctx->transferring_file_data = 1;
++	ret = fn_mtpdev_send_file(ctx, file, offset, actualsize);
++	ctx->transferring_file_data = 0;
++
++	entry_close( ctx->fs_db, entry );
++
++	if( pthread_mutex_lock( &ctx->cancel_mutex ) )
++		return -1;
++
++	if( ctx->cancel_req )
++	{
++		actualsize = -2;
++		ctx->cancel_req = 0;
++	}
++	else if( ret < 0 )
++	{
++		actualsize = -1;
++	}
++
++	pthread_mutex_unlock( &ctx->cancel_mutex );
++
++	return actualsize;
++}
++
+ mtp_size send_file_data( mtp_ctx * ctx, fs_entry * entry,mtp_offset offset, mtp_size maxsize )
+ {
+ 	mtp_size actualsize;
+@@ -88,6 +137,9 @@
+ 
+ 	poke32(ctx->wrbuffer, 0, ctx->usb_wr_buffer_max_size, ContainerLength);
+ 
++	if( fn_mtpdev_on(ctx) )
++		return send_file_mtpdev(ctx, entry, offset, actualsize, ContainerLength);
++
+ 	ofs = sizeof(MTP_PACKET_HEADER);
+ 
+ 	PRINT_DEBUG("send_file_data : Offset 0x%"SIZEHEX" - Maxsize 0x%"SIZEHEX" - Size 0x%"SIZEHEX" - ActualSize 0x%"SIZEHEX, offset,maxsize,entry->size,actualsize);
+--- a/src/umtprd.c
++++ b/src/umtprd.c
+@@ -54,6 +54,7 @@
+ #include "default_cfg.h"
+ 
+ #include "funeos_chan.h"
++#include "funeos_mtpdev.h"
+ 
+ mtp_ctx * mtp_context;
+ 
+@@ -143,7 +144,11 @@
+ 			sd_notify(0, "READY=1");
+ #endif
+ 
+-			if( mtp_context->usb_cfg.usb_functionfs_mode )
++			if( fn_mtpdev_on(mtp_context) )
++			{
++				fn_mtpdev_loop(mtp_context);
++			}
++			else if( mtp_context->usb_cfg.usb_functionfs_mode )
+ 			{
+ 				PRINT_DEBUG("uMTP Responder : FunctionFS Mode - entering handle_ffs_ep0");
+ 				handle_ffs_ep0(usb_ctx);
+--- a/src/usb_gadget.c
++++ b/src/usb_gadget.c
+@@ -59,6 +59,7 @@
+ #include "usb_gadget_fct.h"
+ 
+ #include "funeos_ops.h"
++#include "funeos_mtpdev.h"
+ 
+ #include "logs_out.h"
+ 
+@@ -81,6 +82,9 @@
+ {
+ 	int ret;
+ 
++	if( fn_mtpdev_on(mtp_context) )
++		return maxsize && buffer ? fn_mtpdev_read(ctx->usb_device, buffer, maxsize) : -1;
++
+ 	ret = -1;
+ 	if(ctx->ep_handles[EP_DESCRIPTOR_OUT] >= 0 && maxsize && buffer)
+ 	{
+@@ -97,6 +101,17 @@
+ 	struct pollfd pfd;
+ #endif
+ 
++	if( fn_mtpdev_on(mtp_context) )
++	{
++		if( channel >= EP_NB_OF_DESCRIPTORS || !buffer || mtp_context->cancel_req )
++			return -1;
++
++		if( channel == EP_DESCRIPTOR_INT_IN )
++			return fn_mtpdev_event(ctx->usb_device, buffer, size);
++
++		return fn_mtpdev_write(ctx->usb_device, buffer, size);
++	}
++
+ 	ret = -1;
+ 	if ( channel < EP_NB_OF_DESCRIPTORS )
+ 	{
+@@ -463,7 +478,11 @@
+ 					{
+ 						ctx->stop = 0;
+ 						if( ctx->thread_not_started )
++						{
+ 							ctx->thread_not_started = pthread_create(&ctx->thread, NULL, io_thread, ctx);
++							if( ctx->thread_not_started )
++								PRINT_ERROR("io thread start failed: %s", strerror(ctx->thread_not_started));
++						}
+ 					}
+ 					break;
+ 				case 0:
+@@ -814,7 +833,11 @@
+ 					__atomic_add_fetch(&ctx->enable_seq, 1, __ATOMIC_SEQ_CST);
+ 					ctx->stop = 0;
+ 					if( ctx->thread_not_started )
++					{
+ 						ctx->thread_not_started = pthread_create(&ctx->thread, NULL, io_thread, ctx);
++						if( ctx->thread_not_started )
++							PRINT_ERROR("io thread start failed: %s", strerror(ctx->thread_not_started));
++					}
+ 				}
+ 
+ 				break;
+@@ -987,6 +1010,14 @@
+ 			goto init_error;
+ 		}
+ 
++		if( fn_mtpdev_on(ctx) )
++		{
++			if( fn_mtpdev_init(ctx) )
++				goto init_error;
++
++			return usbctx;
++		}
++
+ 		cfg_size = sizeof(struct usb_interface_descriptor) + (sizeof(struct usb_endpoint_descriptor_no_audio) * 3);
+ 
+ 		if( ctx->usb_cfg.usb_functionfs_mode )

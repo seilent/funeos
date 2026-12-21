@@ -16,7 +16,7 @@ constexpr int kBatchQuietMs = 2000;
 constexpr size_t kBatchMax = 4096;
 
 struct MtpPaths {
-    std::string root, gadget, ffs, ffs_mount, mounts, dir, conf, pidfile, bin, meminfo, proc, mount;
+    std::string root, gadget, ffs, ffs_mount, mounts, dir, conf, pidfile, bin, meminfo, proc, mount, node, node_sys;
     static MtpPaths at(const std::string& root, const std::string& run_dir);
 };
 
@@ -75,6 +75,7 @@ public:
     void remove();
     CardGate& gate() { return gate_; }
     const std::string& last_sent() const { return sent_; }
+    bool left();
 
 private:
     void line(const std::string& l, int64_t now);
@@ -85,12 +86,14 @@ private:
     std::vector<pid_t> uid_pids() const;
     bool on_card(pid_t pid) const;
     void kill_strays();
+    int own_node() const;
     bool pending() const { return !batch_.empty() || batch_all_; }
 
     MtpPaths p_;
     SysOps& ops_;
     CardGate gate_;
     pid_t pid_ = 0;
+    std::vector<pid_t> killed_;
     int fd_ = -1;
     std::string buf_, sent_, card_dir_, part_sent_;
     bool ready_ = false, stopping_ = false, failed_ = false, holding_ = false;

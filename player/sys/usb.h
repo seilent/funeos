@@ -108,7 +108,7 @@ private:
     std::string udc_name() const;
     UsbMode current() const;
     void gadget(UsbMode to, bool cls);
-    int write_set(const char* functions, bool cls, bool audio);
+    int write_set(UsbMode to, bool adb, bool cls);
     enum class Owner { Read, Hook, Writer };
     int bind_set(UsbMode to, Owner own = Owner::Read);
     int web_refusal() const;
@@ -123,6 +123,7 @@ private:
     void names();
     bool bound() const;
     bool cable_waits() const;
+    bool mtp_left();
     void sink(bool at_resume = false);
     void watchdog();
     void feedback();
@@ -156,7 +157,7 @@ private:
     bool dialog_ = false, charge_file_ = false, unplug_error_ = false, failed_ = false, row_set_ = false;
     bool fb_want_ = true, fb_failed_ = false;
     bool plugged_ = false, mtp_blocked_ = false, mtp_noted_ = false, switch_noted_ = false, switch_failed_ = false;
-    bool switch_recorded_ = false;
+    bool switch_recorded_ = false, left_noted_ = false;
     bool answer_owed_ = false;
     bool names_ = false, inquiry_noted_ = false;
     int fb_written_ = -1;

@@ -9,10 +9,29 @@ say() {
 
 running() { [ -n "$(pidof adbd)" ]; }
 
+mtp_runs() {
+    local id s n u x
+    id=$(awk -F: '$1 == "mtp" {print $3; exit}' "$r/etc/passwd" 2> /dev/null)
+    case $id in ''|0|*[!0-9]*) return 1 ;; esac
+    for s in "$r"/proc/[0-9]*/status; do
+        u=
+        while read -r n u x; do
+            [ "$n" = Uid: ] && break
+            u=
+        done 2> /dev/null < "$s"
+        [ "$u" = "$id" ] && return 0
+    done
+    return 1
+}
+
 functions() {
     local f= l=
     read -r f 2> /dev/null < "$g/functions"
     [ "$f" = "$1" ] && return 0
+    if mtp_runs; then
+        say "functions $f kept, an mtp uid process runs"
+        return 1
+    fi
     read -r l 2> /dev/null < "$g/f_mass_storage/lun/file"
     if [ -n "$l" ]; then
         say "functions $f kept, usb storage exported"

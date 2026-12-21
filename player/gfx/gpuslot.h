@@ -124,7 +124,7 @@ public:
     int target(int slot, uint32_t layer, uint32_t version, bool band, uint32_t done) const;
     void skip(int slot) { skips_ += writable(slot); }
     void wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid, GpuDefer defer, int gx = 0,
-               uint32_t gnd = 0);
+               uint32_t gnd = 0, const Rect* owe = nullptr);
     void ground_of(int slot, uint32_t src, int& gx, uint32_t& gnd) const;
     void land();
     bool writes(int slot, uint32_t& layer, uint32_t& version) const;

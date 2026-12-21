@@ -1816,7 +1816,8 @@ bool GlBackend::takes(int key, uint32_t layer, uint32_t version, bool band)
     return false;
 }
 
-void GlBackend::wrote(int key, Rect dirty, bool whole, int64_t bytes, const Rect* paid, int gx, uint32_t gnd)
+void GlBackend::wrote(int key, Rect dirty, bool whole, int64_t bytes, const Rect* paid, int gx, uint32_t gnd,
+                      const Rect* owe)
 {
     if (!open_)
         return;
@@ -1832,7 +1833,7 @@ void GlBackend::wrote(int key, Rect dirty, bool whole, int64_t bytes, const Rect
         if (!in_run_ || op == id_ops_.end() || op->second != wv)
             defer = GpuDefer::Named;
     }
-    table_.wrote(key, dirty, whole, bytes, paid, defer, gx, gnd);
+    table_.wrote(key, dirty, whole, bytes, paid, defer, gx, gnd, owe);
     ink_owe(key, dirty);
 }
 
@@ -2339,7 +2340,8 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
             Rect rows{x0, l.v.r.y0 - 1 + sr.y0[i], x1, l.v.r.y0 - 1 + sr.y0[i] + sr.rows[i]};
             up += gl_pan_write_rect(l.v, !l.opaque, rows, w.px, w.n, w.stride, w.fold, palette(ui_scheme()).bg);
         }
-        wrote(key, sr.dirty(l.t.w), sr.done, up, &sr.paid);
+        Rect none;
+        wrote(key, sr.dirty(l.t.w), sr.done, up, &sr.paid, 0, 0, cur ? &none : nullptr);
         budget -= std::max<int64_t>(up, row);
         return sr.done;
     }

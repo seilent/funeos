@@ -203,7 +203,7 @@ bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, Gpu
 }
 
 void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid, GpuDefer defer, int gx,
-                      uint32_t gnd)
+                      uint32_t gnd, const Rect* owe)
 {
     if (slot < 1 || slot > (int)slots_.size() || slots_[slot - 1].writing < 0)
         return;
@@ -261,7 +261,7 @@ void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rec
             b.gnd = gnd;
             b.dirty = true;
         } else if (b.layer == sl.wlayer && b.version == sl.wversion) {
-            b.owed = b.owed.unite(dirty);
+            b.owed = b.owed.unite(owe ? *owe : dirty);
         }
     }
     sl.band = whole || sl.both ? -1 : sl.writing;

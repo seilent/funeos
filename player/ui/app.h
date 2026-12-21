@@ -5332,6 +5332,7 @@ private:
     uint32_t edge_rows_ = 0, pop_rows_ = 0;
     HeldRows edge_held_, edge_skip_;
     int64_t frame_ns_ = 0, move_ns_ = 0, period_ns_ = 16666667, press_row_ns_ = 0, prep_row_ns_ = 0, word_ns_ = 0;
+    int64_t press_row_top_ = 0, press_row_was_ = 0, prep_row_top_ = 0, prep_row_was_ = 0;
     bool reserve_off_ = false;
     int press_zoom_ = -1;
     int press_home_ = 0, press_home_item_ = -1;

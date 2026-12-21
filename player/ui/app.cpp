@@ -1669,12 +1669,19 @@ int App::menu_slices(int64_t now, bool drawn)
         uint64_t sig = menu_sig(now, false);
         if (r.stage && (layer1_gen_ != r.gen || sig != r.sig))
             r.stage = 0;
+        if (!r.stage)
+            for (int i = 0; i < 4; i++) {
+                if (r.top[i])
+                    r.was[i] = r.top[i];
+                r.top[i] = 0;
+            }
+        auto admit = [&r](int k) { return r.top[k] ? r.ns[k] : std::max(r.ns[k], r.was[k]); };
         Surface ms = layer_[1].surface();
         uint8_t* mm = mask_of(layer_[1]);
         int64_t t0 = prof::mono_ns();
         int n = 0;
         fonts_.begin_frame(-1);
-        if (!r.stage && (drawn || sprite_fits(r.ns[0], n))) {
+        if (!r.stage && (drawn || sprite_fits(admit(0), n))) {
             int64_t a = prof::mono_ns();
             if (!drawn)
                 render_menu_layer(now, 0, -1);
@@ -1687,11 +1694,13 @@ int App::menu_slices(int64_t now, bool drawn)
             menu_l0_ = stale_seq_;
 #endif
             r.stage = 2;
-            if (!drawn)
+            if (!drawn) {
                 r.ns[0] = prof::mono_ns() - a;
+                r.top[0] = std::max(r.top[0], r.ns[0]);
+            }
             n++;
         }
-        for (; r.stage && sprite_fits(r.ns[r.stage - 1], n); n++) {
+        for (; r.stage && sprite_fits(admit(r.stage - 1), n); n++) {
             int k = r.stage - 1;
             int64_t a = prof::mono_ns();
             if (level_bands(menu1_, menu_band_, ms, mm, menu_key(mm), &menu0_, false)) {
@@ -1704,6 +1713,7 @@ int App::menu_slices(int64_t now, bool drawn)
                 r.stage = r.rows = 0;
             }
             r.ns[k] = prof::mono_ns() - a;
+            r.top[k] = std::max(r.top[k], r.ns[k]);
         }
         fonts_.begin_frame(kGlyphCap);
         if (n > 0 && log_frames_on())
@@ -40008,7 +40018,13 @@ void App::prep_tick(int64_t budget, bool after, bool force)
             press_.band = 0;
             press_.painted = false;
         }
-        int n = press_.band >= 0 ? rows(press_row_ns_, kPortraitH - press_.band) : 0;
+        if (press_.band == 0) {
+            if (press_row_top_)
+                press_row_was_ = press_row_top_;
+            press_row_top_ = 0;
+        }
+        int64_t est = press_row_top_ ? press_row_ns_ : std::max(press_row_ns_, press_row_was_);
+        int n = press_.band >= 0 ? rows(est, kPortraitH - press_.band) : 0;
         if (n > 0) {
             if (press_.band == 0)
                 press_.owed = false;
@@ -40023,8 +40039,10 @@ void App::prep_tick(int64_t budget, bool after, bool force)
                 np_src_ = 0;
             move_tables();
             line.rows += n;
-            if (clock)
+            if (clock) {
                 press_row_ns_ = (prof::mono_ns() - r0) / n;
+                press_row_top_ = std::max(press_row_top_, press_row_ns_);
+            }
             press_.stamp = prep_stamp(press_.to);
             press_.stamp.gen = 0;
             press_.painted = y1 >= kPortraitH;
@@ -40086,7 +40104,13 @@ void App::prep_tick(int64_t budget, bool after, bool force)
         return;
     }
 #endif
-    int n = prep_band_ >= 0 ? rows(prep_row_ns_, kPortraitH - prep_band_) : 0;
+    if (prep_band_ == 0) {
+        if (prep_row_top_)
+            prep_row_was_ = prep_row_top_;
+        prep_row_top_ = 0;
+    }
+    int64_t est = prep_row_top_ ? prep_row_ns_ : std::max(prep_row_ns_, prep_row_was_);
+    int n = prep_band_ >= 0 ? rows(est, kPortraitH - prep_band_) : 0;
     if (n <= 0)
         return;
     if (prep_band_ == 0)
@@ -40127,8 +40151,10 @@ void App::prep_tick(int64_t budget, bool after, bool force)
         edge_fade_moved_ = y0 > 0 && (edge_fade_moved_ || key != edge_fade_);
         edge_fade_ = key;
     }
-    if (clock && drawn > 0)
+    if (clock && drawn > 0) {
         prep_row_ns_ = (prof::mono_ns() - r0) / drawn;
+        prep_row_top_ = std::max(prep_row_top_, prep_row_ns_);
+    }
     prep_ = prep_stamp(id);
     prep_band_ = y1;
     if (y1 < kPortraitH)

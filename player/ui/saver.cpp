@@ -13169,7 +13169,7 @@ int Saver::mv_card_of(const std::shared_ptr<const MvPlan>& plan, int64_t pos, bo
 
 bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vector<MvRow>& out, bool words,
                     bool split, const std::function<int(const GlyphRun&, uint32_t)>& less, uint32_t from,
-                    std::optional<Dir> base, std::string_view line)
+                    std::optional<Dir> base, std::string_view line, bool keep)
 {
     out.clear();
     int64_t wide = (int64_t)width * 64;
@@ -13187,7 +13187,8 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
         out.push_back({b, lv ? span(b, b + (uint32_t)k.size()) : fonts_.run(st, k, d)});
         return holds_run(out.back().run, out.back().b);
     };
-    bool bidi = d == Dir::Rtl || mv_bidi(s), spaced = bidi || mv_latin(s), worded = words && !split && !bidi && spaced;
+    bool bidi = d == Dir::Rtl || (keep && mv_bidi(s)), spaced = bidi || mv_latin(s),
+         worded = words && !split && !bidi && spaced;
     if (s.size() <= kBidiParaMax) {
         GlyphRun all = lv ? span(0, (uint32_t)s.size()) : fonts_.run(st, s, d);
         bool whole = holds_run(all, 0), edged = true;
@@ -14631,7 +14632,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                     }
                 }
                 if (!kept) {
-                    fits = mv_rows(t, ot, wide, orows, look.engine, ly.split) && fits;
+                    fits = mv_rows(t, ot, wide, orows, look.engine, ly.split, {}, 0, std::nullopt, {}, false) && fits;
                     w1 = both ? w1 : 0;
                     for (const MvRow& r : orows)
                         w1 = std::max(w1, (int)((r.run.width64 + 63) >> 6));
@@ -14642,7 +14643,7 @@ bool Saver::mv_lay_at(MvSlot& s, int phrase, int64_t lag, const MvAsk& a, MvFit&
                 for (int y = x + 1; y < (int)mv_plan_->lines.size() && mv_plan_->lines[(size_t)y].piece; y++) {
                     std::string_view pt = w.line(mv_plan_->lines[(size_t)y].main);
                     size_t was = on;
-                    fits = mv_rows(t, pt, wide, orows, look.engine, ly.split) && fits;
+                    fits = mv_rows(t, pt, wide, orows, look.engine, ly.split, {}, 0, std::nullopt, {}, false) && fits;
                     for (const MvRow& r : orows)
                         w1 = std::max(w1, (int)((r.run.width64 + 63) >> 6));
                     on = orows.size();

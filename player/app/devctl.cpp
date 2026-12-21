@@ -342,7 +342,7 @@ void DevCtl::arm()
         w = Wait{};
     seen_ = look();
     lease_ = Lease{};
-    rest_said_ = cut_touch_ = false;
+    rest_said_ = cut_touch_ = foreign_ = false;
     cut_press_ = -1;
     scroll_scope_[0] = 0;
     scroll_at_ = INT64_MIN;
@@ -695,12 +695,27 @@ const char* DevCtl::shown(const char* id) const
 
 bool DevCtl::lease_ev(const Event& e) const { return e.src == Src::Board && key_of(e.kind) == lease_.tap; }
 
+bool DevCtl::foreign_ev(const Event& e) const
+{
+    if (e.src != Src::Board || e.pressed() < lease_.at)
+        return false;
+    return touch_ev(e.kind) == key_lease(lease_.kind);
+}
+
 void DevCtl::lease_dead(const char* why)
 {
     if (lease_.kind == DevLk::None || lease_.dead)
         return;
     lease_.dead = true;
     lease_.why = why;
+}
+
+void DevCtl::lease_foreign()
+{
+    if (lease_.kind == DevLk::None || lease_.dead)
+        return;
+    foreign_ = true;
+    lease_dead("foreign");
 }
 
 void DevCtl::watch_key(int64_t now, bool& down, bool& pending)
@@ -765,7 +780,7 @@ void DevCtl::serve(int fd, char* line, int64_t now)
             return say(fd, "ok");
         }
         if (!strcmp(w[0], "foreign") && c == 1)
-            return lease_dead("foreign");
+            return lease_foreign();
         return say(fd, "err lease", true);
     }
     if (!strcmp(w[0], "release") && c == 1) {
@@ -1023,6 +1038,8 @@ void DevCtl::lease_ask(int fd, const char* const* w, size_t c, int64_t now)
 {
     if (lease_.kind != DevLk::None)
         return say(fd, "err busy");
+    if (foreign_)
+        return say(fd, "refused foreign");
     if (c < 5)
         return say(fd, "err usage");
     static const char* const kKinds[] = {"tap", "longpress", "swipe", "fling", "key", "knob"};
@@ -1177,6 +1194,8 @@ void DevCtl::gate(std::vector<Event>& evs, int64_t now)
     for (size_t i = 0; i < evs.size(); i++) {
         const Event& e = evs[i];
         bool drop = false;
+        if (live && foreign_ev(e))
+            lease_foreign();
         if (touch_ev(e.kind)) {
             if (e.kind == Ev::TouchDown)
                 cut_touch_ = cut_on_;

@@ -122,7 +122,9 @@ private:
     int mine(const char* id, bool scope) const;
     const char* shown(const char* id) const;
     bool lease_ev(const Event& e) const;
+    bool foreign_ev(const Event& e) const;
     void lease_dead(const char* why);
+    void lease_foreign();
     void watch_key(int64_t now, bool& down, bool& pending);
     void refuse(int64_t now, const char* why, const char* id);
     void lease_file(bool on);
@@ -141,7 +143,7 @@ private:
     Wait waits_[kDevSlots];
     Seen seen_;
     Lease lease_;
-    bool rest_said_ = false, cut_touch_ = false, rest_now_ = false, cut_on_ = false;
+    bool rest_said_ = false, cut_touch_ = false, rest_now_ = false, cut_on_ = false, foreign_ = false;
     int64_t last_now_ = 0;
     int64_t cut_press_ = -1;
     int cut_fd_ = -1;

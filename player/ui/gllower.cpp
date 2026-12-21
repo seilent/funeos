@@ -592,11 +592,10 @@ struct Lower {
         return used;
     }
 
-    bool solid_op(const Op& o) const
+    bool solid_op(const Op& o, GlSrc& q) const
     {
         if (o.kind == OpKind::Fill)
             return o.a >= 256 && !o.layer;
-        GlSrc q;
         return o.kind == OpKind::Quad && o.blend == Blend::Copy && o.a >= 256 && o.xf.plain() && o.xf.still() &&
                o.gain == 256 && !o.lift && !o.post_a && s.source(o, q) && q.fmt == GlFmt::Opaque;
     }
@@ -609,9 +608,15 @@ struct Lower {
                 at = frame_group_end(f, at, i1);
                 continue;
             }
-            if (o.kind == OpKind::End || !solid_op(o))
+            GlSrc q;
+            if (o.kind == OpKind::End || !solid_op(o, q))
                 continue;
-            Rect hole = shifted(o.src, dx, dy).intersect(shifted(o.clip, dx, dy)).intersect(area);
+            Rect drawn = o.src;
+            if (o.kind == OpKind::Quad)
+                drawn = drawn.intersect(Rect{(int)std::ceil(q.x0 - 1e-9), (int)std::ceil(q.y0 - 1e-9),
+                                             (int)std::floor(q.x0 + q.w * q.step + 1e-9),
+                                             (int)std::floor(q.y0 + q.h * q.step + 1e-9)});
+            Rect hole = shifted(drawn, dx, dy).intersect(shifted(o.clip, dx, dy)).intersect(area);
             if (!hole.empty())
                 return hole;
         }
@@ -698,8 +703,9 @@ struct Lower {
             if (o.kind == OpKind::Quad)
                 while (i + 1 < i1 && joins(f.ops[i + 1], o))
                     o.src = o.src.unite(f.ops[++i].src);
+            GlSrc ls;
             bool lone = (cuts & kGlCutMix) && gm == kId && ga == (int)kGlAlphaOne && o.kind == OpKind::Quad &&
-                        solid_op(o);
+                        solid_op(o, ls);
             if (lone && !fuses(i + 1, i1, o)) {
                 Rect area = shifted(o.src, dx, dy).intersect(shifted(o.clip, dx, dy)).intersect(clip);
                 if (Rect hole = solid_hole(i + 1, i1, dx, dy, area); !hole.empty()) {

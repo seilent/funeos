@@ -85,7 +85,10 @@ constexpr int kNpFlatClasses = board::kGlUpSpans > 0 ? 2 : 0;
 constexpr int kClsStyArt = kGpuClasses + kNpFlatClasses, kClsStyMark = kClsStyArt + 1, kClsStyText = kClsStyArt + 2;
 constexpr int kStyleClasses = board::kStyleTail ? 3 : 0;
 static_assert(!board::kStyleListed || board::kStyleTail, "a board that lists the style has its tail classes");
-constexpr int kGpuClassesAll = kGpuClasses + kNpFlatClasses + kStyleClasses;
+constexpr int kClsCopy = kGpuClasses + kNpFlatClasses + kStyleClasses;
+constexpr int kCopyClasses = board::kGlOwnAhead > 0 ? 1 : 0;
+constexpr int kGpuCopySide = 64;
+constexpr int kGpuClassesAll = kGpuClasses + kNpFlatClasses + kStyleClasses + kCopyClasses;
 
 using GpuClassMask = uint64_t;
 
@@ -291,6 +294,14 @@ constexpr GpuKeyDef gpu_key_def(int key)
 
 constexpr int snap_twin(int key) { return board::kGlUpSpans > 0 && key == gl::Np ? kGpuNpFlatKey : key; }
 
+inline void gpu_copy_class(std::vector<GpuSlotSize>& s)
+{
+    if constexpr (kCopyClasses > 0) {
+        s[(size_t)kClsCopy] = {kGpuCopySide, kGpuCopySide, true};
+        s[(size_t)kClsCopy].group = true;
+    }
+}
+
 inline void gpu_twin_classes(std::vector<GpuSlotSize>& s)
 {
     if constexpr (board::kGlUpSpans > 0)
@@ -346,7 +357,8 @@ constexpr std::array<int, kGpuClassesAll> gpu_class_counts()
 {
     std::array<int, kGpuClassesAll> n{};
     for (int c = 0, i = 0; c < kGpuClassesAll; c++)
-        n[(size_t)c] = c >= kClsStyArt     ? board::kGpuCountsStyle[c - kClsStyArt]
+        n[(size_t)c] = c == kClsCopy       ? 1
+                       : c >= kClsStyArt   ? board::kGpuCountsStyle[c - kClsStyArt]
                        : c == kClsTileGlow ? board::kGpuCountsTileGlow
                                            : board::kGpuCounts[i++];
     return n;
@@ -374,8 +386,10 @@ constexpr int gpu_pool_bufs()
 
 constexpr int kGlFdBase = 5, kGlFdPerImage = 0;
 
-static_assert(sizeof board::kGpuCounts / sizeof board::kGpuCounts[0] + 1 + kStyleClasses == kGpuClassesAll,
-              "a count per pool class, the tile glow's in kGpuCountsTileGlow and the style tail's in kGpuCountsStyle");
+static_assert(sizeof board::kGpuCounts / sizeof board::kGpuCounts[0] + 1 + kStyleClasses + kCopyClasses ==
+                  kGpuClassesAll,
+              "a count per pool class, the tile glow's in kGpuCountsTileGlow, the style tail's in kGpuCountsStyle and "
+              "the rest copy target's one");
 static_assert(gpu_counts_hold(), "every class holds the buffers of its resident keys");
 
 constexpr int gpu_piece_rows(int cls)

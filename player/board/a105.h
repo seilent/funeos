@@ -366,6 +366,7 @@ constexpr const char* kGlExts[] = {"EGL_EXT_image_dma_buf_import", "EGL_KHR_surf
 constexpr bool kGlFragHigh = true;
 constexpr bool kGlOwnCopy = true;
 constexpr uint64_t kGlOwnCopyPermille = 1000;
+constexpr int kGlOwnAhead = 380;
 constexpr uint32_t kGlBoard = kGlBoardA105;
 constexpr bool kGlProcAddr = false;
 

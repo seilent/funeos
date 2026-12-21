@@ -50,6 +50,8 @@ constexpr bool kWin = !(fd::board::kGlNeed & gp::kCapSurfaceless);
 constexpr bool kUp = fd::board::kGlUpSpans > 0;
 constexpr uint64_t kSpanCap = 2 * (uint64_t)fd::board::kGpuUpTick;
 static_assert(!kUp || !kNative, "an upload span board acks its span messages through the frame queue");
+static_assert(fd::board::kGlOwnAhead == 0 || (fd::board::kGlOwnCopy && !kUp && kNative),
+              "ahead copies go into owned textures, on a native board with no upload spans");
 constexpr EGLint kWindowBit = 0x0004;
 constexpr unsigned kSyncFence = 0x30F9;
 constexpr EGLint kSyncFlush = 0x0001;
@@ -453,8 +455,8 @@ struct Span : gp::Span {
 
 struct OwnSum {
     double at = -1;
-    uint32_t frames = 0, rebinds = 0, copied = 0, lines = 0;
-    uint64_t bytes = 0;
+    uint32_t frames = 0, rebinds = 0, copied = 0, lines = 0, ahead = 0;
+    uint64_t bytes = 0, ahead_bytes = 0;
     std::map<uint32_t, uint32_t> ids;
 };
 
@@ -702,7 +704,7 @@ bool aligned(const float* m)
     return m[1] == 0 && m[4] == 0 && m[3] == 0 && m[7] == 0 && m[15] == 1 && m[0] != 0 && m[5] != 0;
 }
 
-bool own_copy(Gpu& g, Buf& b)
+bool own_copy(Gpu& g, Buf& b, const fd::GlRect* rect = nullptr)
 {
     if (!b.own) {
         if (GLenum e = drain(g.gl))
@@ -732,22 +734,22 @@ bool own_copy(Gpu& g, Buf& b)
             return false;
         }
     }
+    fd::GlRect r = rect ? *rect : fd::GlRect{0, 0, (int32_t)b.w, (int32_t)b.h};
     g.gl.BindFramebuffer(GL_FRAMEBUFFER, b.own_fbo);
     g.gl.Viewport(0, 0, (GLsizei)b.w, (GLsizei)b.h);
     g.vw = (float)b.w;
     g.vh = (float)b.h;
-    scissor(g, fd::GlRect{0, 0, (int32_t)b.w, (int32_t)b.h});
+    scissor(g, r);
     const Prog& p = g.tex;
     use(g, p);
     bind_unit(g, 0, b, GL_NEAREST, false);
     float m[16];
-    fd::gl_rect(m, 0, 0, (float)b.w, (float)b.h, (float)b.w, (float)b.h);
+    fd::gl_rect(m, (float)r.x0, (float)r.y0, (float)(r.x1 - r.x0), (float)(r.y1 - r.y0), (float)b.w, (float)b.h);
     g.gl.UniformMatrix4fv(p.m, 1, 0, m);
     g.gl.Uniform1f(p.k, 1);
     g.gl.Uniform1f(p.a, 1);
-    fd::GlRect all{0, 0, (int32_t)b.w, (int32_t)b.h};
-    sub_rect(g, p.st0, b, all);
-    tap_rect(g, p.c0, b, all, false);
+    sub_rect(g, p.st0, b, r);
+    tap_rect(g, p.c0, b, r, false);
     blend(g, false);
     g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     return true;
@@ -1003,8 +1005,9 @@ void own_sum(Gpu& g, uint32_t seq)
     std::string ids;
     for (size_t i = 0; i < top.size() && i < 8; i++)
         ids += " " + std::to_string(top[i].first) + ":" + std::to_string(top[i].second);
-    say("own sum seq %u frames %u rebinds %u copied %u kB %llu ids%s", seq, s.frames, s.rebinds, s.copied,
-        (unsigned long long)(s.bytes / 1024), ids.c_str());
+    say("own sum seq %u frames %u rebinds %u copied %u kB %llu ahead %u kB %llu ids%s", seq, s.frames, s.rebinds,
+        s.copied, (unsigned long long)(s.bytes / 1024), s.ahead, (unsigned long long)(s.ahead_bytes / 1024),
+        ids.c_str());
     uint32_t lines = s.lines + 1;
     s = OwnSum{};
     s.at = now;
@@ -1791,6 +1794,22 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         upload(g, (const unsigned char*)&f + gp::frame_bytes(f.cmd.count), &win().drawn, true);
     } else {
         bool sum = g.own_log && g.sum.lines < kSumLines;
+        if constexpr (fd::board::kGlOwnAhead > 0)
+            for (uint32_t i = 0; i < c.count; i++) {
+                const GlDraw& d = c.draws[i];
+                if (d.op != GlOp::Own || !g.bufs[d.src[0]].owned)
+                    continue;
+                Buf& b = g.bufs[d.src[0]];
+                gl_rebind(g, b, nullptr, 0, false);
+                own_copy(g, b, &d.sub[0]);
+                if (g.own_log && g.own_lines < kFrameLines && ++g.own_lines)
+                    say("own ahead seq %u id %u rect %d %d %d %d", f.seq, d.src[0], d.sub[0].x0, d.sub[0].y0,
+                        d.sub[0].x1, d.sub[0].y1);
+                if (sum) {
+                    g.sum.ahead++;
+                    g.sum.ahead_bytes += (uint64_t)(d.sub[0].x1 - d.sub[0].x0) * (d.sub[0].y1 - d.sub[0].y0) * 4;
+                }
+            }
         for (uint32_t id : fresh) {
             Buf& b = g.bufs[id];
             gl_rebind(g, b, nullptr, 0, dirty);

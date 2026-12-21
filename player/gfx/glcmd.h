@@ -6,7 +6,7 @@
 
 namespace fd {
 
-enum class GlOp : uint32_t { Fill = 1, Quad = 2, Strip = 3, ScrimMix = 4, StripMix = 5, Mix = 7, Box = 8 };
+enum class GlOp : uint32_t { Fill = 1, Quad = 2, Strip = 3, ScrimMix = 4, StripMix = 5, Mix = 7, Box = 8, Own = 9 };
 
 enum class GlFilter : uint32_t { Nearest = 0, Linear = 1 };
 

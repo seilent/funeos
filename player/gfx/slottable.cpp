@@ -2,13 +2,17 @@
 
 #include <algorithm>
 
+#include "../core/log.h"
+
 namespace fd {
 
-void SlotTable::open(const std::vector<int>& slot_bufs)
+void SlotTable::open(const std::vector<int>& slot_bufs, const std::vector<uint8_t>& kinds)
 {
     slots_.assign(slot_bufs.size(), Slot{});
-    for (size_t i = 0; i < slot_bufs.size(); i++)
+    for (size_t i = 0; i < slot_bufs.size(); i++) {
         slots_[i].n = slots_[i].n0 = std::clamp(slot_bufs[i], 1, 2);
+        slots_[i].kind = i < kinds.size() ? kinds[i] : 0;
+    }
 }
 
 void SlotTable::assign(int slot, const SlotBuf* b, int n)
@@ -17,13 +21,17 @@ void SlotTable::assign(int slot, const SlotBuf* b, int n)
         return;
     Slot& sl = slots_[slot - 1];
     int n0 = sl.n0;
+    uint8_t kind = sl.kind;
     sl = Slot{};
     sl.n = n;
     sl.n0 = n0;
+    sl.kind = kind;
     for (int j = 0; j < n; j++) {
         static_cast<SlotBuf&>(sl.b[j]) = b[j];
         sl.b[j].dirty = true;
         sl.b[j].last = b[j].id < last_.size() ? last_[b[j].id] : 0;
+        sl.b[j].kind = kind;
+        sl.b[j].slot = slot;
     }
     sl.on = true;
 }
@@ -39,8 +47,10 @@ void SlotTable::release(int slot)
         last_[sl.b[j].id] = sl.b[j].last;
     }
     int n0 = sl.n0;
+    uint8_t kind = sl.kind;
     sl = Slot{};
     sl.n = sl.n0 = n0;
+    sl.kind = kind;
 }
 
 bool SlotTable::grow(int slot, const SlotBuf& b)
@@ -52,6 +62,8 @@ bool SlotTable::grow(int slot, const SlotBuf& b)
     static_cast<SlotBuf&>(sl.b[1]) = b;
     sl.b[1].dirty = true;
     sl.b[1].last = b.id < last_.size() ? last_[b.id] : 0;
+    sl.b[1].kind = sl.kind;
+    sl.b[1].slot = slot;
     sl.n = 2;
     return true;
 }
@@ -223,6 +235,10 @@ void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rec
             bool same = b.layer == sl.wlayer && b.version == sl.wversion;
             Rect left = minus(sl.wbase[j], paid ? *paid : dirty), wait = minus(sl.wwait[j], dirty);
             bool joined = same && dirty.y0 <= b.rows && dirty.y1 >= b.first;
+            bool prefix = !sl.wrange && wait.empty() && (same ? b.prefix && dirty.y0 <= b.rows : dirty.y0 <= 0);
+            b.ahead = !prefix || !same || dirty.x1 > b.cols ? 0 : std::min(b.ahead, dirty.y0);
+            b.cols = same ? std::max(b.cols, dirty.x1) : dirty.x1;
+            b.prefix = prefix;
             b.first = whole || !sl.wrange ? 0 : joined ? std::min(b.first, dirty.y0) : dirty.y0;
             if (whole)
                 b.rows = b.h;
@@ -455,6 +471,8 @@ void SlotTable::drop(int slot, int j)
     b.rows = b.first = 0;
     b.gx = 0;
     b.gnd = 0;
+    b.ahead = b.cols = 0;
+    b.prefix = false;
     sl.band = sl.band == j ? -1 : sl.band;
     sl.pin = sl.pin == j ? -1 : sl.pin;
     if (sl.pend == j) {
@@ -570,17 +588,110 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
 {
     if constexpr (board::kGlUpSpans > 0)
         span_emit(c, seq);
+    Rec* own = nullptr;
+    int y0 = 0, y1 = 0;
+    bool room = c.count < kGlMaxDraws && !(c.flags & kGlCmdSlotRead);
     for (uint32_t d = 0; d < c.count; d++) {
         c.draws[d].dirty = 0;
         for (int k = 0; k < gl_srcs(c.draws[d].op); k++) {
-            used_[d][k]->last = seq;
-            if (used_[d][k]->dirty)
-                c.draws[d].dirty |= 1u << k;
+            Rec* u = used_[d][k];
+            u->last = seq;
+            if (!u->dirty)
+                continue;
+            if constexpr (board::kGlOwnAhead > 0)
+                if ((u->kind & kSlotAhead) && !u->packed && u->prefix) {
+                    if (u == own || u->ahead >= u->rows)
+                        continue;
+                    if (!own && room && u->cols > 0 && u->rows - u->ahead <= board::kGlOwnAhead) {
+                        own = u;
+                        y0 = u->ahead;
+                        y1 = u->ahead = u->rows;
+                        copy_say("land", seq, *u, y0, y1);
+                        continue;
+                    }
+                    u->ahead = u->h;
+                }
+            c.draws[d].dirty |= 1u << k;
         }
     }
     for (uint32_t d = 0; d < c.count; d++)
-        for (int k = 0; k < gl_srcs(c.draws[d].op); k++)
-            used_[d][k]->dirty = false;
+        for (int k = 0; k < gl_srcs(c.draws[d].op); k++) {
+            Rec* u = used_[d][k];
+            if constexpr (board::kGlOwnAhead > 0)
+                if (u->dirty && u != own && (u->kind & kSlotRest) && u->h >= kGpuCopyRows &&
+                    (c.draws[d].dirty >> k & 1))
+                    copy_say("whole", seq, *u, 0, u->h);
+            u->dirty = false;
+        }
+    if constexpr (board::kGlOwnAhead > 0) {
+        for (size_t s = 0; !own && room && s < slots_.size(); s++) {
+            Slot& sl = slots_[s];
+            if (!sl.on || !(sl.kind & kSlotAhead))
+                continue;
+            for (int j : {sl.band, sl.pend, sl.cur}) {
+                Rec* b = j >= 0 && !own ? &sl.b[j] : nullptr;
+                if (!b || b->packed || !b->prefix || b->last == seq || b->cols <= 0 || b->ahead >= b->rows ||
+                    (j == sl.cur && !b->dirty))
+                    continue;
+                own = b;
+                y0 = b->ahead;
+                y1 = b->ahead = std::min(b->rows, b->ahead + board::kGlOwnAhead);
+                b->last = seq;
+                copy_say("ahead", seq, *b, y0, y1);
+            }
+        }
+        if (own) {
+            GlDraw& o = c.draws[c.count++];
+            o = GlDraw{};
+            o.op = GlOp::Own;
+            o.src[0] = own->id;
+            o.sub[0] = GlRect{0, y0, std::min(own->cols, own->w), std::min(y1, own->h)};
+        }
+    }
+}
+
+template <class Slots> auto SlotTable::rest_pick(Slots& slots) -> decltype(&slots.front().b[0])
+{
+    for (int pass = 0; pass < 2; pass++)
+        for (auto& sl : slots)
+            for (int j = 0; sl.on && (sl.kind & kSlotRest) && j < sl.n; j++) {
+                auto& b = sl.b[j];
+                if ((pass == 0 && j != sl.pend) || !b.dirty || !b.whole || b.packed || j == sl.writing ||
+                    j == sl.band || b.h < kGpuCopyRows)
+                    continue;
+                return &b;
+            }
+    return nullptr;
+}
+
+bool SlotTable::rest_owed() const { return rest_pick(slots_) != nullptr; }
+
+bool SlotTable::rest_copy(uint32_t seq, GlDraw& d)
+{
+    Rec* pick = rest_pick(slots_);
+    if (!pick)
+        return false;
+    d = GlDraw{};
+    d.op = GlOp::Quad;
+    d.src[0] = pick->id;
+    d.sub[0] = GlRect{0, 0, 1, 1};
+    d.dirty = 1;
+    pick->dirty = false;
+    pick->last = seq;
+    pick->ahead = pick->rows;
+    copy_say("rest", seq, *pick, 0, pick->h);
+    return true;
+}
+
+void SlotTable::copy_say(const char* how, uint32_t seq, const Rec& b, int y0, int y1)
+{
+    constexpr int kCopyLines = 512;
+    if (!log_info_on() || copy_lines_ >= kCopyLines)
+        return;
+    log_info("funeos: gl own copy seq %u key %d layer %u ver %u id %u rows %d %d how %s\n", seq, b.slot, b.layer,
+             b.version, b.id, y0, y1, how);
+    if (++copy_lines_ == kCopyLines)
+        log_info("funeos: gl own copy: %d lines logged, no more\n", kCopyLines);
 }
 
 void SlotTable::redirty(const uint32_t* ids, size_t n)
@@ -588,8 +699,10 @@ void SlotTable::redirty(const uint32_t* ids, size_t n)
     for (size_t i = 0; i < n; i++)
         for (Slot& sl : slots_)
             for (int j = 0; j < sl.n; j++)
-                if (sl.b[j].id == ids[i])
+                if (sl.b[j].id == ids[i]) {
                     sl.b[j].dirty = true;
+                    sl.b[j].ahead = 0;
+                }
 }
 
 #ifndef FD_ALSA

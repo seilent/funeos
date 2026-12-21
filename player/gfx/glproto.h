@@ -10,7 +10,7 @@
 
 namespace fd::glproto {
 
-constexpr uint32_t kProtoRaised = 17;
+constexpr uint32_t kProtoRaised = 18;
 constexpr uint32_t kProto = board::kFrameOps == 96 ? 15 : kProtoRaised;
 
 constexpr uint32_t kCapFence = 1;
@@ -157,7 +157,8 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
     for (uint32_t i = 0; i < c.count; i++) {
         const GlDraw& d = c.draws[i];
         if ((uint32_t)d.op < (uint32_t)GlOp::Fill ||
-            ((uint32_t)d.op > (uint32_t)GlOp::StripMix && d.op != GlOp::Mix && d.op != GlOp::Box) ||
+            ((uint32_t)d.op > (uint32_t)GlOp::StripMix && d.op != GlOp::Mix && d.op != GlOp::Box &&
+             (d.op != GlOp::Own || board::kGlOwnAhead == 0)) ||
             d.alpha > kGlAlphaOne || (d.filter != GlFilter::Nearest && d.filter != GlFilter::Linear) ||
             (d.blend != GlBlend::Copy && d.blend != GlBlend::Over) || (uint32_t)d.fmt > (uint32_t)GlFmt::Reground ||
             !rect_in(d.clip, t.w, t.h, true))
@@ -172,6 +173,9 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
             return false;
         if (d.op == GlOp::Box && (t.role != Role::Group || d.fmt != GlFmt::Premul || d.filter != GlFilter::Nearest ||
                                   d.blend != GlBlend::Copy || d.alpha != kGlAlphaOne))
+            return false;
+        if (d.op == GlOp::Own && (d.dirty || d.clip.x0 || d.clip.y0 || d.clip.x1 || d.clip.y1 ||
+                                  info_of(d.src[0]).role != Role::Layer))
             return false;
         if (d.op == GlOp::Mix) {
             if ((d.fmt != GlFmt::Opaque && d.fmt != GlFmt::Premul) || d.scrim_k > kGlAlphaOne ||
@@ -239,7 +243,7 @@ template <class Out> bool rebinds(const GlFrameCmd& c, Out out)
     uint32_t first = 0;
     bool any = false;
     for (uint32_t i = 0; i < c.count && i < kGlMaxDraws; i++)
-        for (int k = 0; k < gl_srcs(c.draws[i].op); k++) {
+        for (int k = 0; c.draws[i].op != GlOp::Own && k < gl_srcs(c.draws[i].op); k++) {
             if (!first)
                 first = c.draws[i].src[k];
             if (c.draws[i].dirty >> k & 1) {

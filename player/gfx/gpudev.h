@@ -87,6 +87,7 @@ public:
     void gpu_files();
     GpuPost gpu_present(const GlFrameCmd& cmd, GlPostParts& parts, uint32_t& seq);
     GpuPost gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint32_t& seq);
+    bool gpu_rest_copy(uint32_t target);
     GpuPost gpu_spans_only(uint32_t& seq);
     void gpu_part(const Rect* parts, const Rect* painted, int n);
     void gpu_part_end();

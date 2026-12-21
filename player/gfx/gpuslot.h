@@ -84,9 +84,12 @@ template <> struct SlotTail<0> {
 
 enum class GpuDefer : uint8_t { None, Run, Named };
 
+constexpr uint8_t kSlotRest = 1, kSlotAhead = 2;
+constexpr int kGpuCopyRows = 320;
+
 class SlotTable : SlotTail<board::kGlUpSpans> {
 public:
-    void open(const std::vector<int>& slot_bufs);
+    void open(const std::vector<int>& slot_bufs, const std::vector<uint8_t>& kinds = {});
     void assign(int slot, const SlotBuf* b, int n);
     void release(int slot);
     bool grow(int slot, const SlotBuf& b);
@@ -135,6 +138,8 @@ public:
     void carry(int slot, uint32_t layer, uint32_t version, bool whole, int first, int rows);
     bool resolve(GlFrameCmd& c);
     void commit(uint32_t seq, GlFrameCmd& c);
+    bool rest_copy(uint32_t seq, GlDraw& d);
+    bool rest_owed() const;
     void redirty(const uint32_t* ids, size_t n);
     void spans(int slot, Rect dirty, const Rect* paid, int fold);
     void respan(const glproto::Span* s, size_t n);
@@ -160,9 +165,13 @@ private:
         int rows = 0, first = 0, gx = 0;
         uint32_t gnd = 0;
         Rect owed, wait;
+        int ahead = 0, cols = 0, slot = 0;
+        bool prefix = false;
+        uint8_t kind = 0;
     };
     struct Slot {
         Rec b[2];
+        uint8_t kind = 0;
         int n = 2, n0 = 2, cur = -1, writing = -1, band = -1, pend = -1, pin = -1;
         bool both = false, on = false, named = false, wrange = false;
         uint32_t wlayer = 0, wversion = 0;
@@ -182,12 +191,15 @@ private:
     void span_undrawn(Rec* const* drawn, int nd, int64_t left, int room, uint32_t seq);
     void span_ring(int slot, int j);
     int wipe_take(int room, int64_t& left);
+    void copy_say(const char* how, uint32_t seq, const Rec& b, int y0, int y1);
+    template <class Slots> static auto rest_pick(Slots& slots) -> decltype(&slots.front().b[0]);
 
     std::vector<Slot> slots_;
     std::vector<uint32_t> last_;
     Rec* used_[kGlMaxDraws][kGlSrcs] = {};
     uint32_t skips_ = 0, guard_ = 0;
     uint64_t upload_ = 0;
+    int copy_lines_ = 0;
 };
 
 enum class GpuLand { Wait, Shown, Gone };

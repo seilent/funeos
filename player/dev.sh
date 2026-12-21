@@ -106,6 +106,10 @@ if [[ -f $out/devctl && $(cat "$out/devctl") == 1 ]]; then
     [[ -f $out/$arch/funeos-devctl ]] || { echo "dev.sh: no $out/$arch/funeos-devctl, $out/devctl reads 1" >&2; exit 1; }
     cwant=$(md5sum < "$out/$arch/funeos-devctl" | cut -c1-32)
 fi
+gwant=
+if [[ -f $out/$arch/funeos-gl ]]; then
+    gwant=$(md5sum < "$out/$arch/funeos-gl" | cut -c1-32)
+fi
 a shell "umask 077; mkdir -p $dev"
 a push "$out/$arch/funeos" "$dev/funeos.tmp"
 have=$(a shell "md5sum $dev/funeos.tmp" | cut -c1-32)
@@ -119,12 +123,22 @@ if [[ -n $cwant ]]; then
 else
     ctl="rm -f $dev/funeos-devctl 2>&1"
 fi
+if [[ -n $gwant ]]; then
+    a push "$out/$arch/funeos-gl" "$dev/funeos-gl.tmp"
+    have=$(a shell "md5sum $dev/funeos-gl.tmp" | cut -c1-32)
+    [[ $have == "$gwant" ]] || { echo "dev.sh: pushed funeos-gl md5 $have, local $gwant" >&2; exit 1; }
+    ctl+=" && chmod 755 $dev/funeos-gl.tmp && chown 0:0 $dev/funeos-gl.tmp"
+    ctl+=" && mv $dev/funeos-gl.tmp $dev/funeos-gl 2>&1"
+else
+    ctl+=" && rm -f $dev/funeos-gl 2>&1"
+fi
 [[ -z $mixed ]] || echo "$mixed"
 if [[ $board != ap80 ]]; then
     res=$(a shell "umask 077; $ctl && chmod 755 $dev/funeos.tmp && mv $dev/funeos.tmp $dev/funeos 2>&1")
     res=${res//$'\r'/}
     [[ -z $res ]] || { echo "dev.sh: $res" >&2; exit 1; }
-    echo "dev.sh: $dev/funeos md5 $want${cwant:+, $dev/funeos-devctl md5 $cwant}, runs at the next boot"
+    echo "dev.sh: $dev/funeos md5 $want${cwant:+, $dev/funeos-devctl md5 $cwant}${gwant:+, $dev/funeos-gl md5 $gwant}," \
+        "runs at the next boot"
     exit 0
 fi
 res=$(a shell "umask 077; $ctl && chmod 755 $dev/funeos.tmp && mv $dev/funeos.tmp $dev/funeos && /usr/bin/funeos.sh restart 2>&1")

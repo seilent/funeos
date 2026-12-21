@@ -4303,6 +4303,7 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
         s[kClsStyMark] = {style::kMarkW + 2, style::kMarkH + 2};
         s[kClsStyText] = {style::kText2W + 2, style::kText2H + 2};
     }
+    gpu_copy_class(s);
     for (int c = 0; c < kGpuClassesAll; c++)
         s[(size_t)c].bufs = counts[c] + (probe && c == kClsScreen ? kGpuProbeBufs : 0);
     gpu_twin_classes(s);
@@ -29227,6 +29228,7 @@ void App::tick_at(int64_t now)
              run = backend_.run_seq() != 0 && backend_.run_uploads(),
              press = moving && !presses_rest(now), held = gpu_held_slot();
         rt.moving = moving;
+        rt.drawing = finger_ || motion_term() != nullptr || (moving && undrawn_ < 2);
         rt.press = press;
         rt.pan_wait = pan_wait_.on;
         rt.home_hold = !style_on() && (phase_ == Phase::Home || phase_ == Phase::HomeEnter) && undrawn_ >= 2;

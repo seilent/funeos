@@ -678,6 +678,32 @@ GpuPost GpuDevice::gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint32_
     return GpuPost::Posted;
 }
 
+bool GpuDevice::gpu_rest_copy(uint32_t target)
+{
+    Presenter& s = static_cast<Presenter&>(*this);
+    auto lk = s.scan_lock();
+    if (!table_ || !gpu_up_ || !target || s.scan_held() || gscope_ || gpu_in_flight() + 2 > (int)kGlInFlight ||
+        !gl_->pend_ready())
+        return false;
+    table_->redirty(dropped_.data(), dropped_.size());
+    dropped_.clear();
+    GlFrameCmd c;
+    c.target = target;
+    c.flags = kGlCmdNoClear;
+    c.damage = GlRect{0, 0, 1, 1};
+    uint32_t seq = s.scan_seq() + 1;
+    if (!table_->rest_copy(seq, c.draws[0]))
+        return false;
+    s.scan_next_seq();
+    c.count = 1;
+    flat_.push_back(seq);
+    gpu_done_store();
+    mail_.push_back({seq, c});
+    gstats_.flats++;
+    s.scan_wake();
+    return true;
+}
+
 GpuPost GpuDevice::gpu_spans_only(uint32_t& seq)
 {
     seq = 0;

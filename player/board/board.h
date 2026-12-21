@@ -56,6 +56,7 @@ constexpr bool kFourthKey = kKeyPrev < 0 && kKeyPlay >= 0 && kKeyNext >= 0 && kK
 constexpr bool kFilterRow = *kCtlFilter || kNumidFilter > 0;
 namespace dflt {
 constexpr int kGlUpSpans = 0;
+constexpr int kGlOwnAhead = 0;
 constexpr int kFrameOps = 96;
 constexpr long kGlBufKb = 0;
 constexpr SetupForm kSetupForm = SetupForm::None;

@@ -393,9 +393,16 @@ bool GlBackend::open()
     pool_cls_ = std::move(cls);
     owner_.assign(pool_.size(), 0);
     std::vector<int> live((size_t)kGpuKeys);
-    for (int k = 1; k <= kGpuKeys; k++)
-        live[(size_t)k - 1] = std::max(1, gpu_key_def(k).bufs);
-    table_.open(live);
+    std::vector<uint8_t> kinds((size_t)(kCopyClasses > 0 ? kGpuKeys : 0));
+    for (int k = 1; k <= kGpuKeys; k++) {
+        GpuKeyDef d = gpu_key_def(k);
+        live[(size_t)k - 1] = std::max(1, d.bufs);
+        if (kinds.empty() || d.cls < 0 || d.cls >= (int)classes_.size() || classes_[(size_t)d.cls].group ||
+            d.kind == GpuKind::Group || d.packed)
+            continue;
+        kinds[(size_t)k - 1] = (uint8_t)(kSlotRest | (d.kind == GpuKind::Band && !d.piece ? kSlotAhead : 0));
+    }
+    table_.open(live, kinds);
     for (KeyRec& r : recs_)
         r = KeyRec{};
     open_ = true;
@@ -1511,6 +1518,8 @@ bool GlBackend::warm_owed() const
             return true;
     if constexpr (board::kGlUpSpans > 0)
         return table_.ahead_owed();
+    if constexpr (kCopyClasses > 0)
+        return table_.rest_owed();
     return false;
 }
 
@@ -1666,6 +1675,15 @@ void GlBackend::rest_step(const RestTick& tick)
     }
     if (log_info_on())
         warm_said();
+    if constexpr (kCopyClasses > 0)
+        if (!tick.pan && !tick.drawing && !tick.press && !tick.pan_wait && !tick.down && !tick.input && !tick.finger &&
+            p_ && open_ && !p_->gpu_off() && (!posted_seq_ || (int32_t)(p_->gpu_done_seq() - posted_seq_) >= 0) &&
+            !run_.in_hold && p_->gpu_flats_idle())
+            for (size_t i = 0; i < pool_.size(); i++)
+                if (pool_cls_[i] == kClsCopy) {
+                    p_->gpu_rest_copy(pool_[i].id);
+                    break;
+                }
     if (tick.pan || !p_ || p_->gpu_off() || !open() || !warm_owed())
         return;
     uint16_t hl = held_.t == (uint8_t)Try::Stale ? held_.stale_layer : held_.miss.layer;

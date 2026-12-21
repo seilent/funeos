@@ -397,6 +397,9 @@ RowDesc desc(K k, BtRole role)
     }
     case K::Scrobble:
         return words("scrobble", kind::toggle, true, toggle, toggle_words);
+    case K::OnlineLyrics:
+    case K::OnlinePhotos:
+        return words(nullptr, kind::toggle, true, toggle, toggle_words);
     case K::MinorUpdates: {
         RowDesc d = words("minorUpdates", kind::toggle, true, toggle, toggle_words);
         d.flags = {flag::boardOnly};

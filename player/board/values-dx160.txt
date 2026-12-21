@@ -168,6 +168,7 @@ trait kOutputPortDop 1
 trait kOutputPortOff -1
 trait kOutputPortLine 2
 trait kOutputPortCoax 3
+trait kOutputPortUsb -1
 trait kCoaxCard 1
 trait kCoaxDevice 0
 trait kUsbWeb 0

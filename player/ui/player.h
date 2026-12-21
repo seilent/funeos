@@ -275,7 +275,10 @@ public:
     bool set_dop(bool on);
     bool set_dsd_output(DsdOutput o);
     void set_jack_output(JackOutput o);
-    bool volume_fixed() const { return kJackOutputRow && fixed_ && (!eng_ || eng_->next_dac()); }
+    void set_usb_out(bool in);
+    bool usb_out() const { return usb_; }
+    bool usb_wired() const { return usb_ && eng_ && eng_->next_dac(); }
+    bool volume_fixed() const { return kJackOutputRow && fixed_ && !usb_ && (!eng_ || eng_->next_dac()); }
     int shown_percent() const { return volume_fixed() ? 100 : percent(); }
     bool line_asked() const { return line_ask_ && line_jack() && !playing() && (line_play_ || line_muted_); }
     bool take_line_ask() { return std::exchange(line_ask_, false); }
@@ -583,7 +586,7 @@ private:
     Commit finish();
     void insert(const Held& a);
     bool apply_dop();
-    bool line_jack() const { return kJackOutputRow && line_ && (!eng_ || eng_->next_dac()); }
+    bool line_jack() const { return kJackOutputRow && line_ && !usb_ && (!eng_ || eng_->next_dac()); }
     bool line_hold();
     bool line_stopped(bool next);
     bool headset() const { return full_ || keep_; }
@@ -729,7 +732,8 @@ private:
     bool out_dop_ = false;
     bool dop_ = false, dop_route_ = false;
     DsdOutput dsd_output_ = DsdOutput::Dop;
-    int port_sent_ = -1;
+    int port_sent_ = -1, jack_port_ = board::kOutputPortPcm;
+    bool usb_ = false;
     bool fixed_ = false, line_ = false, line_ask_ = false, line_pass_ = false, line_muted_ = false,
          line_live_ask_ = false, line_play_ = false, line_plug_ = false;
     uint32_t rng_ = 1;

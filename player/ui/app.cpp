@@ -12302,6 +12302,19 @@ void App::sys_event(const SysEvent& e, int64_t now)
     case SysEvent::LogsCopied:
         logs_done(e.logs, now);
         break;
+    case SysEvent::UsbAudioIn:
+        newest_jack_ = true;
+        if (player_)
+            player_->set_usb_out(true);
+        post_output();
+        break;
+    case SysEvent::UsbAudioOut:
+        if (player_ && player_->usb_wired())
+            jack_pause();
+        if (player_)
+            player_->set_usb_out(false);
+        post_output();
+        break;
     case SysEvent::PlEnded:
         pl_ends_.push_back(e.quiet);
         pl_start_ = true;
@@ -16559,7 +16572,7 @@ bool App::route_wired() const
         return true;
     if (usb_dac_on() || usb_dac_.feeding)
         return prefs().usb_output != UsbOutput::Bluetooth;
-    bool in = route_in(jack_) || route_in(jack_settled_);
+    bool in = route_in(jack_) || route_in(jack_settled_) || (player_ && player_->usb_out());
     bool pick = pick_stands(prefs(), jack_detect_) || (!pick_path_.empty() && (!pick_gone_ || bt_sending_ || bt_holding_));
     if (jack_first(in, pick))
         return true;
@@ -16671,7 +16684,7 @@ bool App::output_effective() const
     if (audio_off())
         return true;
     bool pick = pick_stands(prefs(), jack_detect_) || (!pick_path_.empty() && !pick_gone_);
-    return jack_first(route_in(jack_settled_), pick);
+    return jack_first(route_in(jack_settled_) || (player_ && player_->usb_out()), pick);
 }
 
 void App::media_key(const Event& e, int64_t now)
@@ -29260,7 +29273,7 @@ void App::tick_at(int64_t now)
         pick_up_ = pick_gone_ = false;
     post_output();
     if (!style_on() || held(PageId::Bt)) {
-        bt_page_.set_jack_first(!audio_off() && jack_detect_ && output_effective(), now);
+        bt_page_.set_jack_first(!audio_off() && jack_detect_ && output_effective(), player_ && player_->usb_out(), now);
         bt_page_.set_no_output(player_ && player_->no_output(), now);
     }
     if (eq_waiting_ && eq_wait_at_ < 0) {
@@ -48469,7 +48482,7 @@ void App::bt_want(bool page)
             return;
         const BtDevice* d = bt_audio_peer(bt_);
         bool pick = pick_stands(prefs(), jack_detect_) || (!pick_path_.empty() && !pick_gone_);
-        if (output_effective() || jack_first(route_in(jack_), pick) ||
+        if (output_effective() || jack_first(route_in(jack_) || (player_ && player_->usb_out()), pick) ||
             phone_.active || (d && bt_.role == BtRole::Headphones))
             return;
     }
@@ -48692,7 +48705,8 @@ void App::post_output()
     if (!on && !audio_off() && !phone_jack() && jack_detect_ && bt_.role == BtRole::Headphones)
         for (const BtDevice& d : bt_.devices)
             if (d.connected && bt_sink(d)) {
-                toast_.show(now_, d.alias.empty() ? d.address : d.alias, "jack in use");
+                toast_.show(now_, d.alias.empty() ? d.address : d.alias,
+                            player_ && player_->usb_out() ? "usb dac in use" : "jack in use");
                 break;
             }
     BtCommand c;
@@ -48857,7 +48871,7 @@ void App::jack_edge(JackState s, int64_t now)
         newest_jack_ = true;
     if (kJackOutputRow && was == JackState::Out && s == JackState::In && player_)
         player_->line_plug();
-    if (jack_detect_ && was == JackState::In && s == JackState::Out)
+    if (jack_detect_ && was == JackState::In && s == JackState::Out && !(player_ && player_->usb_wired()))
         jack_pause();
 }
 

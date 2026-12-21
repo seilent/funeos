@@ -731,19 +731,36 @@ void Player::set_jack_output(JackOutput o)
     bool to_line = line && !line_;
     fixed_ = coax || line;
     line_ = line;
-    int port = coax ? board::kOutputPortCoax : line ? board::kOutputPortLine : board::kOutputPortPcm;
-    if (!eng_ || port == port_sent_)
+    jack_port_ = coax ? board::kOutputPortCoax : line ? board::kOutputPortLine : board::kOutputPortPcm;
+    int port = usb_ ? board::kOutputPortUsb : jack_port_;
+    if (!eng_)
         return;
-    if (to_line)
-        line_pause();
-    port_sent_ = port;
-    eng_->set_port(port);
+    if (port != port_sent_) {
+        if (to_line)
+            line_pause();
+        port_sent_ = port;
+        eng_->set_port(port);
+    }
     if (line)
         return;
     bool muted = line_muted_ || line_plug_;
     line_ask_ = line_live_ask_ = line_play_ = line_pass_ = line_muted_ = line_plug_ = false;
     if (muted)
         eng_->mute_line(false);
+}
+
+void Player::set_usb_out(bool in)
+{
+    if (board::kOutputPortUsb < 0 || usb_ == in)
+        return;
+    usb_ = in;
+    int port = in ? board::kOutputPortUsb : jack_port_;
+    if (!eng_ || port == port_sent_)
+        return;
+    port_sent_ = port;
+    eng_->set_port(port);
+    if (!in && line_)
+        line_pause();
 }
 
 bool Player::line_hold()

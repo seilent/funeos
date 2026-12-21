@@ -14,6 +14,7 @@ struct mixer_ctl;
 namespace fa {
 
 constexpr const char* kSoundDir = "/sys/class/sound";
+constexpr unsigned kUsbCard = ~0u;
 
 int find_card(const char* sound_dir, const char* id);
 
@@ -21,7 +22,7 @@ class AlsaSink : public Sink {
 public:
     AlsaSink(unsigned card, unsigned device)
         : card_(card), device_(device), slot_(card == fd::board::kPcmCard && device == fd::board::kPcmDevice),
-          internal_(slot_ ? -1 : 0)
+          usb_(card == kUsbCard), internal_(slot_ ? -1 : 0)
     {
     }
     ~AlsaSink() override { close(); }
@@ -86,6 +87,7 @@ public:
 
 private:
     bool internal_card();
+    bool usb_card();
     bool holder() const;
     bool held();
     uint32_t down_rate(const PcmFormat& in, uint32_t channels, uint32_t top) const;
@@ -101,7 +103,7 @@ private:
     static bool put(void* ctx, const uint8_t* bytes, uint32_t frames);
 
     unsigned card_, device_;
-    bool slot_;
+    bool slot_, usb_;
     struct pcm* pcm_ = nullptr;
     SinkInfo info_, pcm_info_;
     PcmFormat in_{};

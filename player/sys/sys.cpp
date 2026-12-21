@@ -16,6 +16,7 @@
 #include "a105update.h"
 #include "a105upt.h"
 #include "initupt.h"
+#include "soundcard.h"
 
 namespace fd {
 
@@ -132,6 +133,8 @@ void Sys::start(int64_t now)
     if (*board::kChargeCurrent)
         speed_.start();
     read_hold();
+    if constexpr (board::kOutputPortUsb >= 0)
+        usb_dac_scan();
     if constexpr (board::kFormatK)
         kseed_prune(kdir_, fw_build_, kSeedsMax);
     std::string rel = trim(read_small(sd_.paths().release));
@@ -525,6 +528,8 @@ void Sys::dispatch(const Uevent& e)
             charge_cable();
     } else if (e.subsystem == "platform" && !e.hold.empty()) {
         read_hold();
+    } else if (board::kOutputPortUsb >= 0 && e.subsystem == "sound") {
+        usb_dac_scan();
     }
 }
 
@@ -532,6 +537,22 @@ void Sys::read_hold()
 {
     if (!hold_path_.empty())
         hold_ = trim(read_small(hold_path_)) == "1";
+}
+
+void Sys::usb_dac_scan()
+{
+    int c = usb_sound_card((root_ + "/sys/class/sound").c_str());
+    if (c == usb_card_)
+        return;
+    if (usb_card_ >= 0) {
+        log_info("funeos: usb audio card %d out\n", usb_card_);
+        push({SysEvent::UsbAudioOut});
+    }
+    usb_card_ = c;
+    if (c >= 0) {
+        log_info("funeos: usb audio card %d in\n", c);
+        push({SysEvent::UsbAudioIn});
+    }
 }
 
 void Sys::leave()

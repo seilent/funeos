@@ -34,6 +34,7 @@ constexpr bool kMixerReadback = false;
 constexpr bool kMixerStrict = false;
 constexpr int kNosFilter = -1;
 constexpr int kOutputPortCoax = -1;
+constexpr int kOutputPortUsb = -1;
 constexpr int kOutputPortDop = 0;
 constexpr int kOutputPortLine = -1;
 constexpr int kOutputPortOff = -1;

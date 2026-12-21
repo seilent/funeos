@@ -135,11 +135,12 @@ void BtPage::set_model(const BtModel& m, bool present, bool lost, int64_t now)
     shown_name_ = name_;
 }
 
-void BtPage::set_jack_first(bool on, int64_t now)
+void BtPage::set_jack_first(bool on, bool usb, int64_t now)
 {
-    if (on == jack_first_)
+    if (on == jack_first_ && usb == usb_first_)
         return;
     jack_first_ = on;
+    usb_first_ = usb;
     build(now);
 }
 
@@ -234,7 +235,7 @@ void BtPage::build(int64_t now)
         else if (h.connected && a2dp)
             h.state = "connected";
         else if (jack_first_)
-            h.state = "jack in use";
+            h.state = usb_first_ ? "usb dac in use" : "jack in use";
         else if (tx && d.path == m_.connect_failed)
             h.state = "could not connect";
         else if (h.connected)

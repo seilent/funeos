@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -25,6 +26,15 @@ constexpr int kPortHoldMs = 1000;
 constexpr uint32_t kKeepStepMs = 100, kKeepStepMaxMs = 1000;
 constexpr uint32_t kNosMaxRate = 352800;
 constexpr int kVolTickMs = 20;
+constexpr std::array<int32_t, kMaxVolume + 1> kUsbGain = [] {
+    std::array<int32_t, kMaxVolume + 1> t{};
+    double g = double(kUnityGain);
+    for (int v = kMaxVolume; v >= 0; v--) {
+        t[size_t(v)] = int32_t(g + 0.5);
+        g *= 0.9440608762859234;
+    }
+    return t;
+}();
 
 __attribute__((noinline)) int thread_setup(std::atomic<int>& tid)
 {
@@ -731,6 +741,8 @@ void Engine::output_loop()
     int vol_target = -1, vol_set = -1;
     int vol_cur = -1;
     int vol_step = 1;
+    bool usb_on = false;
+    int32_t usb_g[2] = {-1, -1}, usb_hist[2] = {kUnityGain, kUnityGain};
     uint64_t fade_at = 0, fade_sent = 0;
     uint32_t start_frames = 0;
     int64_t started_ns = 0;
@@ -2034,6 +2046,36 @@ void Engine::output_loop()
                 joined ? "joined" : "closed");
     };
 
+    auto usb_target = [&](uint32_t ch, int32_t (&t)[2]) {
+        auto at = [](int v) { return v <= 0 ? 0 : kUsbGain[size_t(std::min(v, kMaxVolume))]; };
+        int b = ch == 2 ? balance_want_.load(std::memory_order_relaxed) : 0;
+        t[0] = at(vol_cur - std::max(0, b));
+        t[1] = at(vol_cur - std::max(0, -b));
+    };
+
+    auto usb_cut = [&]() {
+        if (!usb_on || dop)
+            return false;
+        int32_t t[2];
+        usb_target(info.channels, t);
+        return t[0] != kUnityGain || t[1] != kUnityGain ||
+               (usb_g[0] >= 0 && (usb_g[0] != kUnityGain || usb_g[1] != kUnityGain));
+    };
+
+    auto usb_gain = [&](int32_t* w, uint32_t frames, uint32_t ch) {
+        int32_t to[2];
+        usb_target(ch, to);
+        const int32_t from[2] = {usb_g[0] < 0 ? to[0] : usb_g[0], usb_g[1] < 0 ? to[1] : usb_g[1]};
+        usb_g[0] = to[0];
+        usb_g[1] = to[1];
+        if (ch == 2 && (from[0] != from[1] || to[0] != to[1]))
+            gain_ramp(from, to, w, frames);
+        else if (from[0] != to[0])
+            gain_ramp(from[0], to[0], w, frames, ch);
+        else if (to[0] != kUnityGain)
+            gain_run(to[0], w, frames * ch);
+    };
+
     auto write_block = [&](uint32_t frames, bool bypass) -> uint32_t {
         if (!frames || stuck)
             return 0;
@@ -2085,6 +2127,8 @@ void Engine::output_loop()
                 }
                 cur_stat.dsp_frames += frames;
             }
+            if (usb_on && !dop)
+                usb_gain(w, frames, ch);
             if (info.format == OutFormat::S16) {
                 int16_t* o = reinterpret_cast<int16_t*>(outbuf_);
                 for (uint32_t i = 0; i < samples; i++)
@@ -2098,6 +2142,8 @@ void Engine::output_loop()
                 for (uint32_t i = 0; i < samples; i++)
                     o[i] = int32_t(uint32_t(sat(w[i], -(1 << 27), (1 << 27) - 1)) << 4);
             }
+        } else if (usb_on && !dop) {
+            usb_g[0] = usb_g[1] = kUnityGain;
         }
         if (quiet && quiet_left && !mixed) {
             for (uint32_t i = 0; i < frames; i++) {
@@ -2140,6 +2186,8 @@ void Engine::output_loop()
             reopen_from = 0;
         }
         keep_history(outbuf_, frames);
+        usb_hist[0] = usb_on && !bypass && !dop ? usb_g[0] : kUnityGain;
+        usb_hist[1] = usb_on && !bypass && !dop ? usb_g[1] : kUnityGain;
         if constexpr (fd::board::kHybrid)
             if (mixed)
                 mx_.clean_at = written + mixed + kHistFrames;
@@ -2293,13 +2341,14 @@ void Engine::output_loop()
             sleep_us(long(kPortHoldMs) * 1000);
         }
         bool coax = fd::board::kOutputPortCoax >= 0 && port_cur == fd::board::kOutputPortCoax;
-        if (out_power_ && sink_->next_dac() && !coax && !codec_power()) {
+        bool usb = fd::board::kOutputPortUsb >= 0 && port_cur == fd::board::kOutputPortUsb;
+        if (out_power_ && sink_->next_dac() && !coax && !usb && !codec_power()) {
             mix_refused = true;
             return false;
         }
         mix_sync(MixMute, 1);
         dop = (f.pad & kDopFlag) != 0;
-        if (dop && !sink_->next_dac()) {
+        if (dop && (!sink_->next_dac() || usb)) {
             refused = true;
             return false;
         }
@@ -2331,6 +2380,8 @@ void Engine::output_loop()
         start_frames = req.start_one ? si.period : req.start ? req.start : si.buffer / 2;
         rs_xr = sink_->xruns();
         bool on_dac = sink_->dac();
+        usb_on = usb && on_dac;
+        usb_g[0] = usb_g[1] = -1;
         one_start = start_two = req.start_one && on_dac;
         if (dac_route_.exchange(on_dac) != on_dac)
             dec_w_.wake(WakeCmd);
@@ -3276,7 +3327,11 @@ void Engine::output_loop()
             bool mixed = false;
             if constexpr (fd::board::kHybrid)
                 mixed = mx_.hist;
-            if (!dop && (sink_->dac() != replay_dac || mixed))
+            int32_t hist_want[2] = {kUnityGain, kUnityGain};
+            if (usb_on && !dop)
+                usb_target(info.channels, hist_want);
+            bool usb_moved = hist_want[0] != usb_hist[0] || hist_want[1] != usb_hist[1];
+            if (!dop && (sink_->dac() != replay_dac || mixed || usb_moved))
                 rerender(n);
             else
                 rewrite(n);
@@ -4563,8 +4618,9 @@ void Engine::output_loop()
             lpa_on_.store(open && lng, std::memory_order_relaxed);
         if (stuck && open) {
             bool gone = jack_gone();
-            if (jack_out_.load(std::memory_order_acquire) || (gone && sink_->dac())) {
-                sink_lost(jack_why());
+            bool usb_gone = usb_on && sink_->last_errno() == ENODEV;
+            if (jack_out_.load(std::memory_order_acquire) || (gone && sink_->dac()) || usb_gone) {
+                sink_lost(usb_gone ? LostJackOut : jack_why());
                 continue;
             }
             if (jack_grace_.load(std::memory_order_acquire) && Engine::clock_ns(CLOCK_MONOTONIC) < grace_end) {
@@ -4652,6 +4708,8 @@ void Engine::output_loop()
                     port_cur = oc.value;
                     if (coax_route_)
                         coax_route_->use_alt(fd::board::kOutputPortCoax >= 0 && port_cur == fd::board::kOutputPortCoax);
+                    if (usb_route_)
+                        usb_route_->use_alt(fd::board::kOutputPortUsb >= 0 && port_cur == fd::board::kOutputPortUsb);
                     if constexpr (fd::board::kHybrid)
                         mx_route();
                     if (open && sink_->dac())
@@ -5332,7 +5390,7 @@ void Engine::output_loop()
         }
         out_w_.worked();
         bool want_bypass = dop || (ratio == 1 && row == nullptr && pre_cur < 0 && r->gain_q == kUnityGain &&
-                                   !xf_needed() && !wd_needed() && !tb_needed());
+                                   !xf_needed() && !wd_needed() && !tb_needed() && !usb_cut());
         if constexpr (fd::board::kHybrid)
             if (!dop && (mx_.joined || mx_.have || mx_.lim != kUnityGain || mx_.l_ramp_in))
                 want_bypass = false;

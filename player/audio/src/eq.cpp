@@ -931,4 +931,21 @@ void gain_ramp(int32_t from_q, int32_t to_q, int32_t* buf, uint32_t frames, uint
     }
 }
 
+void gain_ramp(const int32_t (&from_q)[2], const int32_t (&to_q)[2], int32_t* buf, uint32_t frames)
+{
+    if (!frames)
+        return;
+    int64_t step[2], acc[2];
+    for (int c = 0; c < 2; c++) {
+        step[c] = ((int64_t(to_q[c]) - from_q[c]) * 65536) / int64_t(frames);
+        acc[c] = int64_t(from_q[c]) * 65536;
+    }
+    for (uint32_t f = 0; f < frames; f++)
+        for (int c = 0; c < 2; c++, buf++) {
+            acc[c] += step[c];
+            int64_t g = f + 1 == frames ? to_q[c] : acc[c] >> 16;
+            *buf = clamp_sig((int64_t(*buf) * g) >> kCoefFrac);
+        }
+}
+
 }

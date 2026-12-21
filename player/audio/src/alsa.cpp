@@ -1,4 +1,5 @@
 #include "alsa.h"
+#include "../../sys/soundcard.h"
 #include "engine.h"
 #include <algorithm>
 #include <cerrno>
@@ -28,25 +29,20 @@ void AlsaSink::set_error(const char* e)
 
 int find_card(const char* sound_dir, const char* want)
 {
-    constexpr unsigned kCards = 32;
-    for (unsigned c = 0; c < kCards; c++) {
-        char path[160];
-        snprintf(path, sizeof path, "%s/card%u/id", sound_dir, c);
-        int fd = ::open(path, O_RDONLY | O_CLOEXEC);
-        if (fd < 0)
-            continue;
+    return fd::sound_card([sound_dir, want](unsigned c) {
+        int h = fd::sound_open(sound_dir, c, "id", O_RDONLY);
+        if (h < 0)
+            return false;
         char id[64];
-        ssize_t n = ::read(fd, id, sizeof id - 1);
-        ::close(fd);
+        ssize_t n = ::read(h, id, sizeof id - 1);
+        ::close(h);
         if (n <= 0)
-            continue;
+            return false;
         while (n > 0 && (id[n - 1] == '\n' || id[n - 1] == ' '))
             n--;
         id[n] = 0;
-        if (strcmp(id, want) == 0)
-            return int(c);
-    }
-    return -1;
+        return strcmp(id, want) == 0;
+    });
 }
 
 bool AlsaSink::internal_card()
@@ -55,6 +51,14 @@ bool AlsaSink::internal_card()
         return false;
     int c = find_card(sound_dir_.c_str(), fd::board::kInternalCardId);
     internal_ = c >= 0;
+    if (c >= 0)
+        card_ = unsigned(c);
+    return c >= 0;
+}
+
+bool AlsaSink::usb_card()
+{
+    int c = fd::usb_sound_card(sound_dir_.c_str());
     if (c >= 0)
         card_ = unsigned(c);
     return c >= 0;
@@ -266,6 +270,13 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
         fprintf(stderr, "funeos: pcm open failed: no card %s\n", fd::board::kInternalCardId);
         return false;
     }
+    if (usb_ && !usb_card()) {
+        set_error("no usb audio card");
+        open_err_ = ENODEV;
+        last_err_ = open_err_;
+        fprintf(stderr, "funeos: pcm open failed: no usb audio card\n");
+        return false;
+    }
     struct pcm_params* pp = pcm_params_get(card_, device_, PCM_OUT | PCM_NONBLOCK);
     if (!pp && held())
         return false;
@@ -288,7 +299,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
     }
     bool internal = internal_ > 0;
     uint32_t floor = internal ? fd::board::kPcmRateMin : 0;
-    ceil_ = internal ? fd::board::kPcmRateMax : 0;
+    ceil_ = internal ? fd::board::kPcmRateMax : usb_ ? rmax : 0;
     gaps_ = internal;
     lo_ = std::max(rmin, floor);
     hi_ = ceil_ && (!rmax || rmax > ceil_) ? ceil_ : rmax;
@@ -303,7 +314,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
     }
     bool gapped = gaps_ && gap_rate(in.rate);
     bool direct = in.rate >= lo_ && !down && !gapped;
-    uint32_t tries[1 + kStdRateCount];
+    uint32_t tries[2 + kStdRateCount];
     uint32_t n = direct ? 1 : 0;
     tries[0] = in.rate;
     if (req.exact) {
@@ -311,8 +322,14 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
             set_error("exact geometry needs the input rate");
     } else if (down) {
         tries[n++] = down;
+        uint32_t quarter = usb_ ? down_rate(in, channels, down - 1) : 0;
+        if (quarter && quarter >= lo_)
+            tries[n++] = quarter;
     } else {
         n += up_rates(in, channels, tries + n);
+        uint32_t half = usb_ && direct ? down_rate(in, channels, in.rate - 1) : 0;
+        if (half && half >= lo_)
+            tries[n++] = half;
     }
     if (gapped && !n) {
         if (pp)
@@ -324,7 +341,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
     bool refined = false;
     for (uint32_t k = 0; k < n && !pcm_ && !open_waits_; k++) {
         uint32_t t = tries[k];
-        if (direct && k && !refined)
+        if (direct && k && !refined && !usb_)
             break;
         if (t == in.rate) {
             stage_.off();
@@ -631,10 +648,11 @@ std::string AlsaSink::params() const
         return "no pcm on this board before its silent checks";
     if (!loader_)
         return "codec loader missing";
-    int card = slot_ && *fd::board::kInternalCardId ? find_card(sound_dir_.c_str(), fd::board::kInternalCardId)
-                                                    : int(card_);
+    int card = usb_                                     ? fd::usb_sound_card(sound_dir_.c_str())
+               : slot_ && *fd::board::kInternalCardId ? find_card(sound_dir_.c_str(), fd::board::kInternalCardId)
+                                                      : int(card_);
     if (card < 0)
-        return "no internal card";
+        return usb_ ? "no usb audio card" : "no internal card";
     struct pcm_params* pp = pcm_params_get(unsigned(card), device_, PCM_OUT);
     if (!pp)
         return "pcm_params_get failed";

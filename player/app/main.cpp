@@ -15582,6 +15582,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     std::unique_ptr<fa::AlsaSink> sink;
     std::unique_ptr<fa::AlsaSink> coax;
     std::unique_ptr<fa::RouteSink> wired;
+    std::unique_ptr<fa::AlsaSink> usb_dac;
+    std::unique_ptr<fa::RouteSink> usb_route;
     std::unique_ptr<fa::BoardMixer> mixer;
 #endif
     fa::PipeSink bt_pipe;
@@ -15602,11 +15604,17 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             wired = std::make_unique<fa::RouteSink>(sink.get(), coax.get());
             dac = wired.get();
         }
+        if constexpr (board::kOutputPortUsb >= 0) {
+            usb_dac = std::make_unique<fa::AlsaSink>(fa::kUsbCard, 0);
+            usb_route = std::make_unique<fa::RouteSink>(dac, usb_dac.get());
+            dac = usb_route.get();
+        }
         route = std::make_unique<fa::RouteSink>(dac, &bt_pipe);
         mixer = std::make_unique<fa::BoardMixer>(board::kPcmCard);
         engine = fa::board_engine(route.get(), mixer.get());
         if (engine) {
             engine->set_coax_route(wired.get());
+            engine->set_usb_route(usb_route.get());
             engine->set_codec_ramp(board::kCodecSzcParam, board::kCodecPcmMuteMs, board::kCodecRampMuteMs);
             engine->defer_start();
             engine->set_rt_required(board::kRtGrant);

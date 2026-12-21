@@ -162,5 +162,6 @@ void eq_run(const EqRateRow& row, EqState& st, int32_t* buf, uint32_t frames, ui
             int32_t pre = kUnityGain);
 void gain_run(int32_t gain_q, int32_t* buf, uint32_t samples);
 void gain_ramp(int32_t from_q, int32_t to_q, int32_t* buf, uint32_t frames, uint32_t channels);
+void gain_ramp(const int32_t (&from_q)[2], const int32_t (&to_q)[2], int32_t* buf, uint32_t frames);
 
 }

@@ -64,7 +64,8 @@ enum class UpdateNote { Missing, Bad, Battery, Other, Result };
 
 struct SysEvent {
     enum Type { Toast, LowBattery, UsbDialog, UsbDialogClose, ConfirmClose, UpdateReady, UpdateFailed, FwReady,
-                FwChecked, VendorFailed, PlFinished, PlEnded, UpdateCancelled, LogsCopied } type;
+                FwChecked, VendorFailed, PlFinished, PlEnded, UpdateCancelled, LogsCopied, UsbAudioIn,
+                UsbAudioOut } type;
     SdNote note = SdNote::CardError;
     int capacity = 0;
     UpdateNote update = UpdateNote::Missing;
@@ -356,6 +357,7 @@ private:
     void mtp_card();
     void mtp_events(int64_t now);
     void read_hold();
+    void usb_dac_scan();
 
     SysReaders& r_;
     SysOps& ops_;
@@ -380,6 +382,7 @@ private:
     bool usb_start_set_ = false;
     std::string upt_root_, upt_path_, upt_want_, hold_path_;
     bool hold_ = false;
+    int usb_card_ = -1;
     UptChecker upt_;
     FwLister fw_;
     PlWorker pl_;

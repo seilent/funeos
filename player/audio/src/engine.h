@@ -475,6 +475,7 @@ public:
     void set_port(int value);
     void mute_line(bool on);
     void set_coax_route(RouteSink* r) { coax_route_ = r; }
+    void set_usb_route(RouteSink* r) { usb_route_ = r; }
     bool has_full_scale() const { return waits() ? fd::board::kHasFullScale : mixer_full_scale(); }
     bool has_dre() const { return waits() ? fd::board::kHasDre : mixer_dre(); }
     bool has_nos() const { return fd::board::kNosFilter >= 0 && (waits() || (mixer_ && mixer_->has_nos())); }
@@ -880,6 +881,7 @@ private:
     bool out_dre_ = false, out_fs_ = false, out_power_ = false;
     int port_found_ = -1;
     RouteSink* coax_route_ = nullptr;
+    RouteSink* usb_route_ = nullptr;
     bool mix_held_ = false;
     std::vector<DecodeCmd> pre_dec_;
     std::vector<OutputCmd> pre_out_;

@@ -5,7 +5,6 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
-#include <sstream>
 #include <string>
 #include <system_error>
 #include <vector>
@@ -121,10 +120,9 @@ inline std::string heads_rows(const std::string& text, std::vector<HeadRow>& out
 {
     if (!text.empty() && text.back() != '\n')
         return "the last heads line has no newline";
-    std::istringstream in(text);
-    std::string line;
-    while (std::getline(in, line)) {
-        std::vector<std::string> w = spaced(line);
+    for (size_t at = 0, nl; at < text.size(); at = nl + 1) {
+        nl = text.find('\n', at);
+        std::vector<std::string> w = spaced(text.substr(at, nl - at));
         HeadRow h;
         bool seq_form = w.size() == 6 && (w[2] == "0" || (w[2].size() <= 10 && w[2][0] >= '1' && w[2][0] <= '9'));
         bool len_form = w.size() == 6 && !w[4].empty() && w[4][0] >= '1' && w[4][0] <= '9';

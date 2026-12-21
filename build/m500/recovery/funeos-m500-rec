@@ -3,7 +3,6 @@
 r=${FUNEOS_ROOT:-}
 t=$r/tmp/funeos
 card=${FUNEOS_LIBRARY_ROOT:-$r/mnt/sd_0}
-chost=${FUNEOS_CARD_HOST:-4784000.sdhci}
 ud=${FUNEOS_UD:-$r/mnt/ud}
 data=${FUNEOS_DATA_DIR:-$ud/funeos}
 flasher=${FUNEOS_M500_FLASH:-$r/usr/libexec/funeos-m500-flash}
@@ -13,6 +12,7 @@ do_poweroff=${FUNEOS_POWEROFF:-poweroff -f}
 hold_s=${FUNEOS_HOLD_S:-600}
 export PATH=$r/sbin:$r/usr/sbin:$r/bin:$r/usr/bin:$PATH
 . "$r/usr/libexec/funeos-bounded.sh"
+card_host m500
 watcher=
 failed=
 
@@ -45,8 +45,9 @@ card_disk() {
 
 card_layout() {
     : > "$t/layout.log"
-    bounded_run 10 say "$t/layout.log" true "$r/usr/bin/funeos-fatck" --layout "$r/dev/$1" || return 1
-    read -r lfs lnode x < "$t/layout.log"
+    layout_run "$r/dev/$1" "$data" bounded_run 10 say "$t/layout.log" true "$r/usr/bin/funeos-fatck" || return 1
+    lshape=0
+    layout_line "$t/layout.log" "$1" || lshape=1
 }
 
 mount_card() {
@@ -71,14 +72,11 @@ mount_card() {
             return 1
             ;;
     esac
-    case $lnode in
-        "$disk" | "$disk"p[1-9] | "$disk"p[1-9][0-9]) ;;
-        *)
-            state "none card not read"
-            say "card $disk layout names node $lnode"
-            return 1
-            ;;
-    esac
+    if [ "$lshape" = 1 ]; then
+        state "none card not read"
+        say "card $disk layout names node $lnode"
+        return 1
+    fi
     [ -b "$r/dev/$lnode" ] || return 2
     ro=$(card_ro "$disk") || return 1
     mkdir -p "$card"

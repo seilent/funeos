@@ -938,7 +938,7 @@ private:
         uint32_t ram = 0, want = 0, gen = 0, calls = 0, wait_ver = 0, nogrow = 0, nogrow_ver = 0, pgen = 0, lgen = 0;
         int flat = -1, band = -1;
         Rect reach, view;
-        uint32_t wait_land = 0;
+        uint32_t wait_land = 0, left_ver = 0;
         bool waits = false, gone = false, keep_all = false;
         bool waits_at(uint32_t v, uint32_t land) const { return waits && wait_ver == v && (gone || wait_land == land); }
         Rect keep;

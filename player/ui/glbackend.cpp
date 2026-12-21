@@ -1250,6 +1250,16 @@ int64_t GlBackend::piece_owed(int key, uint32_t version) const
         bool mine = r.known && r.band == b;
         if (mine && held(key, id, version))
             return 0;
+        if (mine && !r.left.empty() && r.left_ver == version && r.e.version == version &&
+            (held(key, id, r.ram) || rows(key, id, r.ram) >= 0)) {
+            int y = r.e.r.y0, h = r.e.r.y1 - y;
+            int k0 = std::max(lo, y + (r.keep.y0 > 0 ? r.keep.y0 - 1 : 0));
+            int k1 = std::min(hi, y + (r.keep.y1 > h ? h : r.keep.y1 - 1));
+            int owe = hi - lo - std::max(0, k1 - k0);
+            for (int i = 0; i < r.left.n; i++)
+                owe += std::max(0, std::min(hi, y + r.left.r[i].y1) - std::max(lo, y + r.left.r[i].y0));
+            return (int64_t)owe * (r.reach.x1 - r.reach.x0 + 2) * (int64_t)sizeof(uint32_t);
+        }
         int done = mine ? rows(key, id, version, &first) : -1;
         int c0 = b * hp + (first > 0 ? first - 1 : 0), c1 = b * hp + (done > hp ? hp : done - 1);
         int got = done < 0 ? 0 : std::max(0, std::min(hi, c1) - std::max(lo, c0));
@@ -3152,6 +3162,7 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
         r.left.clear();
         r.keep = Rect{0, f, w + 2, d};
         r.keep_all = all;
+        r.left_ver = e.version;
         for (int i = 0; i < n; i++)
             r.left.add(Rect{0, std::clamp(parts[i].y0 - e.r.y0 - 1, c0, c1), w,
                             std::clamp(parts[i].y1 - e.r.y0 + 1, c0, c1)});

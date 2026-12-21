@@ -7,8 +7,12 @@ namespace fd {
 
 bool HostPresenter::use_wayland(bool screen)
 {
+#if FD_DEVCTL
     const char* d = getenv("FUNEOS_DISPLAY");
     return screen && !(d && strcmp(d, "drm") == 0);
+#else
+    return screen;
+#endif
 }
 
 bool HostPresenter::open(const std::string& spec, bool screen)

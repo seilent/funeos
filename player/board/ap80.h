@@ -228,8 +228,12 @@ constexpr Kernel kKernels[] = {{Gadget::AndroidUsb, "/sys/class/android_usb/andr
 inline const Kernel& kernel()
 {
     static const bool k44 = [] {
+#if FD_DEVCTL
         const char* r = std::getenv("FUNEOS_SYS_ROOT");
         return ::access((std::string(r ? r : "") + kKernels[1].card_present).c_str(), F_OK) == 0;
+#else
+        return ::access(kKernels[1].card_present, F_OK) == 0;
+#endif
     }();
     return kKernels[k44 ? 1 : 0];
 }

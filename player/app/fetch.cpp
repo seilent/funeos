@@ -623,6 +623,7 @@ FetchItem Fetch::item(const Want& w) const
 
 void Fetch::read_list()
 {
+#if FD_DEVCTL
     std::string path = o_.dev + "/fetchonly";
     only_on_ = access(path.c_str(), F_OK) == 0;
     std::vector<uint8_t> b;
@@ -634,6 +635,10 @@ void Fetch::read_list()
     std::string sent = o_.dev + "/fetchonly.sent";
     only_held_ = (!whole || only_max_ < 0) &&
                  (access(sent.c_str(), F_OK) == 0 || (errno != ENOENT && errno != ENOTDIR));
+#else
+    only_on_ = false;
+    only_held_ = false;
+#endif
     say_bound();
 }
 
@@ -679,10 +684,11 @@ void Fetch::read_text(const std::string& t)
 
 void Fetch::sent_load()
 {
-    std::string id = std::to_string(crc32(only_text_.data(), only_text_.size()));
-    std::vector<uint8_t> b;
     only_sent_ = 0;
     only_bad_ = false;
+#if FD_DEVCTL
+    std::string id = std::to_string(crc32(only_text_.data(), only_text_.size()));
+    std::vector<uint8_t> b;
     errno = 0;
     if (!read_file(o_.dev + "/fetchonly.sent", b, kFetchOnlyBytes)) {
         only_bad_ = errno != ENOENT || !sent_save();
@@ -696,13 +702,18 @@ void Fetch::sent_load()
         return;
     }
     only_sent_ = strtoull(n.c_str(), nullptr, 10);
+#endif
 }
 
 bool Fetch::sent_save()
 {
+#if FD_DEVCTL
     std::string t = std::to_string(crc32(only_text_.data(), only_text_.size()));
     t += " " + std::to_string(only_sent_) + "\n";
     return write_atomic(o_.dev + "/fetchonly.sent", t.data(), t.size(), "", 0600);
+#else
+    return true;
+#endif
 }
 
 uint8_t Fetch::bound_state() const

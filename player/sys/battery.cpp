@@ -33,9 +33,13 @@ BatteryPaths BatteryPaths::at(const std::string& root, const std::string& dev_di
     if (*board::kAcOnline)
         p.ac = root + board::kAcOnline;
     p.usb = root + board::kUsbOnline;
+#if FD_DEVCTL
     p.dev_capacity = dev_dir + "/capacity";
     p.dev_onbatt = dev_dir + "/onbatt";
     p.dev_lowbatt = dev_dir + "/lowbatt";
+#else
+    (void)dev_dir;
+#endif
     return p;
 }
 

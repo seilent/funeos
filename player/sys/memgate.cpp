@@ -54,11 +54,13 @@ void MemGate::start(const MemGatePaths& p, long gate_kb)
     std::string adj = trim(read_small(p_.proc + "/oom_score_adj"));
     if (!adj.empty() && adj != "0")
         fprintf(stderr, "funeos: oom_score_adj %s, not 0\n", adj.c_str());
+#if FD_DEVCTL
     long dev = atol(trim(read_small(p_.dev_dir + "/anongate")).c_str());
     if (dev > 0) {
         gate_kb_ = dev;
         dev_ = true;
     }
+#endif
 }
 
 int PageIn::run(int cap)
@@ -111,8 +113,10 @@ bool MemGate::tick(int64_t ms, bool healthy)
             board::kMem.ledger ? limit : gate_kb_);
     exit_line(anon, swap, use, limit, limit != gate_kb_);
     write_atomic(p_.run_dir + "/funeos.memgate.exit", "", 0);
+#if FD_DEVCTL
     if (dev_)
         unlink((p_.dev_dir + "/anongate").c_str());
+#endif
     off_ = true;
     return true;
 }

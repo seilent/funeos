@@ -220,6 +220,7 @@ UiRtPresent present_rt(P& p)
 
 template <class P> bool present_pages(P& p, const std::string& dev)
 {
+#if FD_DEVCTL
     if constexpr (std::is_same_v<P, RotPresenter>) {
         if (!*board::kernel().flip_marker || access((dev + "/noflip").c_str(), F_OK) != 0)
             return false;
@@ -231,6 +232,11 @@ template <class P> bool present_pages(P& p, const std::string& dev)
         (void)dev;
         return false;
     }
+#else
+    (void)p;
+    (void)dev;
+    return false;
+#endif
 }
 
 std::string env(const char* k, const char* def)
@@ -238,6 +244,38 @@ std::string env(const char* k, const char* def)
     const char* v = getenv(k);
     return v && *v ? v : def;
 }
+
+std::string present_spec(const char* def)
+{
+#if FD_DEVCTL
+    return env("FD_PRESENT", def);
+#else
+    return def;
+#endif
+}
+
+bool fb_screen()
+{
+#if FD_DEVCTL
+    return env("FD_FB", "") != "mem";
+#else
+    return true;
+#endif
+}
+
+#if FD_DEVCTL
+#define FD_DEV_ENV(k, def) env(k, def)
+#define FD_DEV_SET(k) (getenv(k) != nullptr)
+#define FD_DEV_FLAG(dir, name) (access(((dir) + "/" name).c_str(), F_OK) == 0)
+#define FD_DEV_READ(dir, name) read_small((dir) + "/" name)
+#define FD_DEV_PATH(dir, name) ((dir) + "/" name)
+#else
+#define FD_DEV_ENV(k, def) std::string(def)
+#define FD_DEV_SET(k) false
+#define FD_DEV_FLAG(dir, name) false
+#define FD_DEV_READ(dir, name) std::string()
+#define FD_DEV_PATH(dir, name) std::string()
+#endif
 
 std::string changes_read(const std::string& path)
 {
@@ -2345,7 +2383,7 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
     std::vector<uint32_t> order;
     std::shared_ptr<const Snapshot> snap = rev_library(paths().root + "/flac/cjk.flac", base, 40, order);
     Presenter p;
-    if (!snap || order.size() < 8 || !mkdirs(out) || !p.open(env("FD_PRESENT", "warp+kick"), false)) {
+    if (!snap || order.size() < 8 || !mkdirs(out) || !p.open(present_spec("warp+kick"), false)) {
         fprintf(stderr, "funeos: ffrev library or frames dir %s not ready\n", out.c_str());
         return 1;
     }
@@ -2762,7 +2800,7 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
                   (snap->track(0).art_kind ||
                    (snap->track(0).album < snap->albums() && snap->album(snap->track(0).album).art_kind));
     Presenter p;
-    if (!art_on || !mkdirs(out) || !p.open(env("FD_PRESENT", "warp+kick"), false)) {
+    if (!art_on || !mkdirs(out) || !p.open(present_spec("warp+kick"), false)) {
         fprintf(stderr, "funeos: mvclip library with the cover %s or frames dir %s not ready\n", cover.c_str(),
                 out.c_str());
         return 1;
@@ -3062,8 +3100,12 @@ int run_read_shot(Fonts& fonts, const std::string& path, const std::vector<std::
 
 void log_flags_refresh()
 {
+#if FD_DEVCTL
     log_info_set(env("FUNEOS_LOG_INFO", "0") == "1" || access((paths().dev + "/log").c_str(), F_OK) == 0);
     log_frames_set(log_info_on() && access((paths().dev + "/frames").c_str(), F_OK) == 0);
+#else
+    log_info_set(access((paths().dev + "/log").c_str(), F_OK) == 0);
+#endif
 }
 
 #ifdef FD_BOARD_A105
@@ -3082,7 +3124,7 @@ InstallRun::Io shot_io(const std::string& card, const std::string& backup, int c
 int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& screen)
 {
     Presenter p;
-    if (!p.open(env("FD_PRESENT", "warp+kick"), false))
+    if (!p.open(present_spec("warp+kick"), false))
         return 1;
     std::vector<std::string> f = split(screen);
     int end = f.size() > 1 ? atoi(f[1].c_str()) : 500;
@@ -3281,7 +3323,7 @@ private:
             return;
         scratch.bind();
         Presenter p;
-        if (!p.open(env("FD_PRESENT", "warp+kick"), env("FD_FB", "") != "mem")) {
+        if (!p.open(present_spec("warp+kick"), fb_screen())) {
             fprintf(stderr, "funeos: update page: no presenter\n");
             return;
         }
@@ -3633,7 +3675,7 @@ int run_recovery(Fonts& fonts)
         set_accent_off(off);
     }
     Presenter p;
-    if (!p.open(env("FD_PRESENT", "warp+kick"), env("FD_FB", "") != "mem"))
+    if (!p.open(present_spec("warp+kick"), fb_screen()))
         return 1;
     Input in(KeyUse::Menu);
     in.open_all(false);
@@ -3839,7 +3881,7 @@ int run_chargewait(Fonts& fonts)
         return 1;
     }
     Presenter p;
-    if (!p.open(env("FD_PRESENT", "warp+kick"), env("FD_FB", "") != "mem"))
+    if (!p.open(present_spec("warp+kick"), fb_screen()))
         return 1;
     p.sleep(true);
     Input in(KeyUse::Menu);
@@ -3975,7 +4017,7 @@ template <class P> struct PageLoop {
         sfd = signalfd(-1, &mask, SFD_CLOEXEC);
         set_ui_scheme(App::pref_scheme(Prefs{}));
         in.open_all(false);
-        mk.start(run, paths().dev + "/healthy_s", data + "/clean");
+        mk.start(run, FD_DEV_PATH(paths().dev, "healthy_s"), data + "/clean");
         ep = epoll_create1(EPOLL_CLOEXEC);
         hfd = timerfd_create(CLOCK_MONOTONIC, TFD_CLOEXEC | TFD_NONBLOCK);
         if (sfd < 0 || ep < 0 || hfd < 0) {
@@ -4169,7 +4211,7 @@ int run_setup_shot(Fonts& fonts, const std::string& path, const std::string& scr
 {
     set_ui_scheme(App::pref_scheme(Prefs{}));
     Presenter p;
-    if (!p.open(env("FD_PRESENT", "warp+kick"), false))
+    if (!p.open(present_spec("warp+kick"), false))
         return 1;
     std::vector<std::string> f = split(screen);
     int end = f.size() > 1 ? atoi(f[1].c_str()) : 500;
@@ -4281,7 +4323,7 @@ int run_setup(Fonts& fonts, Presenter& p, bool up_probe, bool& restorable, std::
                                         read_text("/proc/sys/kernel/random/boot_id"), (int64_t)time(nullptr));
     if (restore)
         unlink(restore_end.c_str());
-    EmmcDev disk(env("FUNEOS_SETUP_DISK", board::kSetupDisk));
+    EmmcDev disk(FD_DEV_ENV("FUNEOS_SETUP_DISK", board::kSetupDisk));
     DiskCheck k;
     if (disk.ok())
         k = setup_check(disk, mode != "normal");
@@ -4701,7 +4743,7 @@ std::string fonts_dir();
         return run_recovery_shot(fonts, path, screen);
 #endif
     Presenter p;
-    if (!p.open(env("FD_PRESENT", "warp+kick"), false))
+    if (!p.open(present_spec("warp+kick"), false))
         return 1;
     Paths dirs = paths();
     PrefStore shot_prefs;
@@ -14745,7 +14787,7 @@ long file_kb(const std::string& p)
 #if FD_NET
 bool image_seq_read(uint32_t& out)
 {
-    std::string s = read_small(env("FUNEOS_SYS_ROOT", "") + "/etc/funeos/seq");
+    std::string s = read_small(FD_DEV_ENV("FUNEOS_SYS_ROOT", "") + "/etc/funeos/seq");
     s = trim(s.substr(0, s.find('\n')));
     if (s.empty() || s.size() > 10 || s.find_first_not_of("0123456789") != std::string::npos ||
         strtoull(s.c_str(), nullptr, 10) > 0xffffffffull)
@@ -14992,7 +15034,7 @@ bool fonts_open(Fonts& fonts, const std::string& font_dir)
     std::string fall = paths().fall;
     if (!fonts.open(font_dir, {fall + "/default.otf", fall + "/Korean.ttf"}, ranged_faces(font_dir)))
         return false;
-    fonts.set_text_runs(env("FUNEOS_TEXT_RUNS", "1") == "1");
+    fonts.set_text_runs(FD_DEV_ENV("FUNEOS_TEXT_RUNS", "1") == "1");
     return true;
 }
 
@@ -15046,6 +15088,7 @@ int run_pool()
     return 1;
 }
 
+#if FD_DEVCTL
 void gl_env(const std::string& dev, std::vector<std::string>& env)
 {
     int dfd = ::open(dev.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
@@ -15107,6 +15150,7 @@ void gl_env(const std::string& dev, std::vector<std::string>& env)
                 "FUNEOS_GL_FRAMETIME=1 to 1000 and %s\n",
                 ignored, olog.c_str());
 }
+#endif
 #endif
 
 #if FD_DEVCTL
@@ -15211,7 +15255,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     Presenter p;
     p.set_touch_mark(paths().run + "/funeos.touchoff");
     bool one_page = present_pages(p, paths().dev);
-    if (early && !p.open(env("FD_PRESENT", "warp+kick"), env("FD_FB", "") != "mem"))
+    if (early && !p.open(present_spec("warp+kick"), fb_screen()))
         return 1;
     int64_t at_open = clock_ms(CLOCK_BOOTTIME);
     std::string font_dir = fonts_dir();
@@ -15258,19 +15302,19 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     setrlimit(RLIMIT_CORE, &no_core);
 #endif
 
-    bool pace = board::kFbTe && !one_page && access((paths().dev + "/nopace").c_str(), F_OK) != 0;
-    if (!early && !p.open(env("FD_PRESENT", pace ? "warp+te" : "warp+kick"), env("FD_FB", "") != "mem"))
+    bool pace = board::kFbTe && !one_page && !FD_DEV_FLAG(paths().dev, "nopace");
+    if (!early && !p.open(present_spec(pace ? "warp+te" : "warp+kick"), fb_screen()))
         return 1;
     int64_t at_fb = early ? at_open : clock_ms(CLOCK_BOOTTIME);
     bool up_probe = false;
 #ifdef FD_GL
     bool gpu_depth2 = false, gpu_mem = false;
     if constexpr (board::kGlLoss == board::GlLoss::End)
-        gpu_mem = env("FD_FB", "") == "mem";
+        gpu_mem = !fb_screen();
     if (!gpu_mem) {
         std::string dev = paths().dev;
-        gpu_depth2 = access((dev + "/depth2").c_str(), F_OK) == 0;
-        up_probe = access((dev + "/upprobe").c_str(), F_OK) == 0;
+        gpu_depth2 = FD_DEV_FLAG(dev, "depth2");
+        up_probe = FD_DEV_FLAG(dev, "upprobe");
         bool third = gpu_depth2 || gl::depth2_any();
         GlConfig gc;
         gc.exe = access((dev + "/funeos-gl").c_str(), F_OK) == 0 ? dev + "/funeos-gl" : "/usr/bin/funeos-gl";
@@ -15293,10 +15337,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         gc.data_dir = paths().data;
         gc.run_dir = paths().run;
         gc.debug = access((dev + "/log").c_str(), F_OK) == 0;
-        gc.slot_read = board::kDisplay == board::Display::Fbdev && access((dev + "/slotdump").c_str(), F_OK) == 0;
+        gc.slot_read = board::kDisplay == board::Display::Fbdev && FD_DEV_FLAG(dev, "slotdump");
         gc.version = FUNEOS_VERSION;
         gc.writer = true;
-        gc.nogpu = dev + "/nogpu";
+        gc.nogpu = FD_DEV_PATH(dev, "nogpu");
+#if FD_DEVCTL
         if (access((dev + "/gpusim").c_str(), F_OK) == 0) {
             std::string sim = trim(read_small(dev + "/gpusim"));
             int n = atoi(sim.c_str());
@@ -15305,7 +15350,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 gc.env.push_back("FUNEOS_GL_SIM_FENCE=1");
         }
         gl_env(dev, gc.env);
-        p.gpu_open(gc, App::gpu_classes(up_probe), access((dev + "/nogpu").c_str(), F_OK) == 0, third);
+#endif
+        p.gpu_open(gc, App::gpu_classes(up_probe), FD_DEV_FLAG(dev, "nogpu"), third);
         if constexpr (board::kGlLoss == board::GlLoss::End || board::kPlayerPkg)
             if (crash::ended())
                 return 1;
@@ -15327,10 +15373,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #ifdef FD_BOARD_PB
     in.set_host_touch(HostPresenter::use_wayland(true));
 #endif
-    in.open_all(getenv("FUNEOS_TOUCHLOG") != nullptr);
+    in.open_all(FD_DEV_SET("FUNEOS_TOUCHLOG"));
     int64_t at_input = clock_ms(CLOCK_BOOTTIME);
     Markers mk;
-    mk.start(paths().run, paths().dev + "/healthy_s", paths().data + "/clean");
+    mk.start(paths().run, FD_DEV_PATH(paths().dev, "healthy_s"), paths().data + "/clean");
     mk.stamp("main", at_main);
     mk.stamp("fonts", at_fonts);
     mk.stamp("fb", at_fb);
@@ -15350,8 +15396,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                  "SReclaimable and the zone low marks is used\n");
     bool gate_exit = false, present_lost = false;
 
-    bool bt_scope = env("FUNEOS_BT_SCOPE", "0") == "1";
-    int secs = atoi(env("FUNEOS_SECS", "0").c_str());
+    bool bt_scope = FD_DEV_ENV("FUNEOS_BT_SCOPE", "0") == "1";
+    int secs = atoi(FD_DEV_ENV("FUNEOS_SECS", "0").c_str());
     Stats st;
 #if FD_DEVCTL
     int cycles = atoi(env("FUNEOS_AUTO", "0").c_str());
@@ -15363,7 +15409,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     size_t next_step = 0;
     st.on = cycles > 0 || getenv("FUNEOS_STATS");
 #else
-    st.on = getenv("FUNEOS_STATS") != nullptr;
+    st.on = false;
 #endif
 
     int ep = epoll_create1(EPOLL_CLOEXEC);
@@ -15417,7 +15463,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     ArtService art;
     TileCache tiles;
     std::string dev_dir = paths().dev;
-    if (access((dev_dir + "/nofontwork").c_str(), F_OK) != 0) {
+    if (!FD_DEV_FLAG(dev_dir, "nofontwork")) {
         if (!fonts.start_worker())
             return 1;
         watch(fonts.event_fd());
@@ -15443,7 +15489,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     rd.chglog = &ident.log();
     rd.mk = &mk;
     rd.prefix = dirs.root + "/";
-    rd.pause_file = dev_dir + "/sd_pause";
+    rd.pause_file = FD_DEV_PATH(dev_dir, "sd_pause");
     rd.safe = safe;
     static RealOps ops;
     std::unique_ptr<Sys> sys;
@@ -15458,7 +15504,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                     ::close(g);
             ::close(cardfw_run);
         }
-        sys = std::make_unique<Sys>(env("FUNEOS_SYS_ROOT", ""), dirs.run, dev_dir, dirs.data, ops, rd);
+        sys = std::make_unique<Sys>(FD_DEV_ENV("FUNEOS_SYS_ROOT", ""), dirs.run, dev_dir, dirs.data, ops, rd);
         if (!sys->sd().io().ok()) {
             fprintf(stderr, "funeos: sd io thread not started: %s\n", sys->sd().io().error().c_str());
             return 1;
@@ -15481,7 +15527,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     PrefStore prefs;
     prefs.attach(&persist, dirs.data);
     prefs.load();
-    ScanOptions so{dirs.root, dirs.data, dirs.run, env("FUNEOS_REQUIRE_MOUNT", "1") != "0", ~0ull};
+    ScanOptions so{dirs.root, dirs.data, dirs.run, FD_DEV_ENV("FUNEOS_REQUIRE_MOUNT", "1") != "0", ~0ull};
     so.pkg = board::kPlayerPkg;
     so.books = prefs.get().books;
     so.art_ids = board::kCompanionCleared;
@@ -15541,7 +15587,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         art.set_tree_pass(store_pass, so.writer_mark, dirs.dev);
         art.set_card_flush([root = dirs.root](ArtFlush& out) { return card_flush(root, out); });
     }
-    bool scan_now = env("FUNEOS_NO_SCAN", "0") == "0";
+    bool scan_now = FD_DEV_ENV("FUNEOS_NO_SCAN", "0") == "0";
     card_up = sys && sys->sd_state() == SdState::Mounted;
     if constexpr (board::kHosted)
         if (!mount_watch.out())
@@ -15596,7 +15642,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     std::unique_ptr<fa::Engine> engine;
     std::unique_ptr<fa::NullSink> null_sink;
 #if defined(FD_ALSA) && !defined(FD_BOARD_PB)
-    if (env("FUNEOS_NO_AUDIO", "0") == "0" && access((paths().dev + "/noaudio").c_str(), F_OK) != 0) {
+    if (FD_DEV_ENV("FUNEOS_NO_AUDIO", "0") == "0" && access((paths().dev + "/noaudio").c_str(), F_OK) != 0) {
         sink = std::make_unique<fa::AlsaSink>(board::kPcmCard, board::kPcmDevice);
         fa::Sink* dac = sink.get();
         if constexpr (board::kOutputPortCoax >= 0) {
@@ -15624,7 +15670,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     }
 #endif
 #if defined(FD_ALSA) && defined(FD_BOARD_PB)
-    if (env("FUNEOS_NO_AUDIO", "0") == "0" && access((paths().dev + "/noaudio").c_str(), F_OK) != 0) {
+    if (FD_DEV_ENV("FUNEOS_NO_AUDIO", "0") == "0" && access((paths().dev + "/noaudio").c_str(), F_OK) != 0) {
         named = std::make_unique<fa::NamedSink>(board::kPcmName, &fa::kAlsaLibPcm);
         engine = fa::board_engine(named.get(), nullptr);
         if (engine)
@@ -15650,14 +15696,14 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     }
     if (engine)
         engine->set_out_pace(board::kOutPace);
-    if (engine && access((dev_dir + "/nostart").c_str(), F_OK) == 0) {
+    if (engine && FD_DEV_FLAG(dev_dir, "nostart")) {
         engine->set_start_pace(false);
         log_info("funeos: decode start pacing off (dev/nostart)\n");
     }
     auto rate_drop = [&] {
         if (!engine || !board::kCodecRampMuteMs)
             return;
-        bool on = access((dev_dir + "/ratedrop").c_str(), F_OK) == 0;
+        bool on = FD_DEV_FLAG(dev_dir, "ratedrop");
         if (on)
             log_info("funeos: rate change drop on (dev/ratedrop), mute wait %d ms, %d ms at pcm_szc 2, an unread one "
                      "drains, DoP keeps the drain (DSD mute %d ms)\n",
@@ -15668,7 +15714,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     auto full_gen = [&] {
         if (!engine)
             return;
-        bool on = access((dev_dir + "/nofullgen").c_str(), F_OK) != 0;
+        bool on = !FD_DEV_FLAG(dev_dir, "nofullgen");
         if (!on)
             log_info("funeos: decode fullgen check off (dev/nofullgen)\n");
         engine->set_full_gen(on);
@@ -15677,7 +15723,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     auto prep_cut = [&] {
         if (!engine)
             return;
-        bool on = access((dev_dir + "/noprepcut").c_str(), F_OK) != 0;
+        bool on = !FD_DEV_FLAG(dev_dir, "noprepcut");
         if (!on)
             log_info("funeos: output prep cut off (dev/noprepcut)\n");
         engine->set_prep_cut(on);
@@ -15742,7 +15788,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     swstore.attach(dirs.data);
     swstore.load();
     JackWatch jack;
-    jack.open(env("FUNEOS_JACK", kJackSource));
+    jack.open(FD_DEV_ENV("FUNEOS_JACK", kJackSource));
     bool style_faces = board::kStyleListed && Fonts::style_present(font_dir);
     {
         Prefs fit = prefs.get();
@@ -15790,7 +15836,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     player.set_jack_output(prefs.get().jack_output);
     if (!null_sink)
         player.set_dop(true);
-    std::string dev_play = engine ? env("FUNEOS_PLAY", "") : std::string();
+    std::string dev_play = engine ? FD_DEV_ENV("FUNEOS_PLAY", "") : std::string();
     if (!dev_play.empty()) {
         if (!player.hosted_volume())
             player.set_volume(std::min(player.volume(), 60), 0);
@@ -15800,7 +15846,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     }
     std::unique_ptr<Bt> bt;
     BtOptions bo;
-    bool bt_hosted = board::kHosted && board::kBtCleared && env("FUNEOS_BT", "1") == "1";
+    bool bt_hosted = board::kHosted && board::kBtCleared && FD_DEV_ENV("FUNEOS_BT", "1") == "1";
     if (((board::kBtCleared || board::kCompanionCleared) && sys_on) || bt_hosted) {
         bo.safe = safe;
         bo.con_seq = sig::running_seq();
@@ -15821,10 +15867,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         bo.settings.volume = pp.bt_role == BtRole::Headphones ? player.headset_start() : player.volume();
         bo.settings.volume_cap = player.volume_cap();
         bo.settings.number = player.percent();
-        bo.settings.ldac_sink = board::kLdacSink && access((dev_dir + "/noldac").c_str(), F_OK) != 0;
-        bo.settings.fast = access((dev_dir + "/nofastconn").c_str(), F_OK) != 0;
-        bo.settings.report_ready = access((dev_dir + "/btreport").c_str(), F_OK) == 0;
-        bo.settings.rx_a2dp = access((dev_dir + "/rxa2dp").c_str(), F_OK) == 0;
+        bo.settings.ldac_sink = board::kLdacSink && !FD_DEV_FLAG(dev_dir, "noldac");
+        bo.settings.fast = !FD_DEV_FLAG(dev_dir, "nofastconn");
+        bo.settings.report_ready = FD_DEV_FLAG(dev_dir, "btreport");
+        bo.settings.rx_a2dp = FD_DEV_FLAG(dev_dir, "rxa2dp");
         for (const std::string& a : pp.bt_phones_a2dp)
             bo.settings.phones_a2dp.push_back(bt_path(a));
         if (bo.companion_only) {
@@ -15857,15 +15903,15 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     wo.blocked = !boot_prefs.wifi_radio;
     char* real_dev = realpath(dev_dir.c_str(), nullptr);
     if (real_dev && exe_path().rfind(std::string(real_dev) + "/", 0) == 0) {
-        wo.tool = env("FUNEOS_WIFI_TOOL", wo.tool.c_str());
-        wo.txt = env("FUNEOS_WIFI_TXT", wo.txt.c_str());
+        wo.tool = FD_DEV_ENV("FUNEOS_WIFI_TOOL", wo.tool.c_str());
+        wo.txt = FD_DEV_ENV("FUNEOS_WIFI_TXT", wo.txt.c_str());
     }
     free(real_dev);
     net_clock.set_zone(playlog.has_zone(), playlog.zone_s());
 #if FD_NET
     NetOptions no;
     no.clock = &net_clock;
-    no.netoff = dev_dir + "/netoff";
+    no.netoff = FD_DEV_PATH(dev_dir, "netoff");
     no.nice = kScrobNetNice;
     if (sys_on)
         net = std::make_unique<NetService>(no);
@@ -15966,7 +16012,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     }
     bool bt_up = false, bt_off = false;
     BtLink bt_link(bt.get(), engine.get(), &player, route.get(), &bt_pipe, &in);
-    std::string uac_path = env("FUNEOS_SYS_ROOT", "") + "/dev/uac_sa";
+    std::string uac_path = FD_DEV_ENV("FUNEOS_SYS_ROOT", "") + "/dev/uac_sa";
     RealUacDev uac_dev(uac_path);
     UacRelay relay(uac_dev);
     UacLink uac(relay, engine.get(), &player);
@@ -15975,20 +16021,20 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     uint32_t relay_frames = 0, null_frames = 0;
     Backlight light;
     if constexpr (!board::kHosted)
-        light.open(env("FUNEOS_BACKLIGHT", (std::string(board::kernel().backlight) + "/brightness").c_str()));
+        light.open(FD_DEV_ENV("FUNEOS_BACKLIGHT", (std::string(board::kernel().backlight) + "/brightness").c_str()));
     Led led;
     auto led_open = [&] {
         if constexpr (board::kLedKind == board::LedKind::Pwm2)
-            led.open(env("FUNEOS_LED", board::kLed), board::kLedRed, board::kLedBlue, board::kLedPwm.data(),
+            led.open(FD_DEV_ENV("FUNEOS_LED", board::kLed), board::kLedRed, board::kLedBlue, board::kLedPwm.data(),
                      board::kLedPwm.size());
         else
-            led.open(env("FUNEOS_LED", board::kLed));
+            led.open(FD_DEV_ENV("FUNEOS_LED", board::kLed));
     };
     if (!board::kLateStage && !board::kHosted)
         led_open();
     RemoteSw remote_sw;
     if constexpr (!board::kHosted)
-        remote_sw.open(env("FUNEOS_REMOTE_SW", board::kRemoteSw));
+        remote_sw.open(FD_DEV_ENV("FUNEOS_REMOTE_SW", board::kRemoteSw));
     light.percent(boot_prefs.brightness);
     std::string battery = env("FUNEOS_BATTERY", (std::string(board::kBatterySupply) + "/capacity").c_str());
     bool dark = sys && sys->pl_dark();
@@ -16070,11 +16116,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         fprintf(stderr, "funeos: read: book eventfds not made, no book opens this run\n");
     }
 #endif
-    if (access((dev_dir + "/noahead").c_str(), F_OK) == 0) {
+    if (FD_DEV_FLAG(dev_dir, "noahead")) {
         app.set_ahead(false);
         log_info("funeos: art ahead off (dev/noahead)\n");
     }
-    if (access((dev_dir + "/norowreq").c_str(), F_OK) == 0) {
+    if (FD_DEV_FLAG(dev_dir, "norowreq")) {
         app.set_row_request(false);
         log_info("funeos: row press request off (dev/norowreq)\n");
     }
@@ -16122,25 +16168,25 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     }
 #endif
     app.set_about(FUNEOS_VERSION, exe_path(), dirs.root);
-    app.set_news(news_read(env("FUNEOS_SYS_ROOT", ""), pkg ? dirs.data : ""));
+    app.set_news(news_read(FD_DEV_ENV("FUNEOS_SYS_ROOT", ""), pkg ? dirs.data : ""));
     if (dark)
         app.start_dark(start_ms);
-    app.set_dev_keyboard(access((dev_dir + "/kbd").c_str(), F_OK) == 0);
-    app.set_step_flag(access((dev_dir + "/stepclock").c_str(), F_OK) == 0);
-    app.set_movecheck(access((dev_dir + "/movecheck").c_str(), F_OK) == 0);
-    app.set_npartheld(access((dev_dir + "/npartheld").c_str(), F_OK) == 0);
-    app.set_warptally(access((dev_dir + "/warptally").c_str(), F_OK) == 0);
-    st.all.set(access((dev_dir + "/profall").c_str(), F_OK) == 0);
-    st.all.set_labels(log_info_on() ? read_small(dev_dir + "/proflabels") : std::string());
-    app.set_leave_warm(access((dev_dir + "/noleavewarm").c_str(), F_OK) != 0);
+    app.set_dev_keyboard(FD_DEV_FLAG(dev_dir, "kbd"));
+    app.set_step_flag(FD_DEV_FLAG(dev_dir, "stepclock"));
+    app.set_movecheck(FD_DEV_FLAG(dev_dir, "movecheck"));
+    app.set_npartheld(FD_DEV_FLAG(dev_dir, "npartheld"));
+    app.set_warptally(FD_DEV_FLAG(dev_dir, "warptally"));
+    st.all.set(FD_DEV_FLAG(dev_dir, "profall"));
+    st.all.set_labels(log_info_on() ? FD_DEV_READ(dev_dir, "proflabels") : std::string());
+    app.set_leave_warm(!FD_DEV_FLAG(dev_dir, "noleavewarm"));
     if constexpr (board::kStartPostpone) {
-        app.set_postpone(access((dev_dir + "/nopostpone").c_str(), F_OK) != 0);
+        app.set_postpone(!FD_DEV_FLAG(dev_dir, "nopostpone"));
         log_info("funeos: nopostpone %d\n", !app.postpone());
     }
-    player.set_head(access((dev_dir + "/nohead").c_str(), F_OK) != 0);
+    player.set_head(!FD_DEV_FLAG(dev_dir, "nohead"));
     log_info("funeos: nohead %d\n", !player.head());
     MemRes memres;
-    memres.set_on(log_info_on() && access((dev_dir + "/memres").c_str(), F_OK) == 0);
+    memres.set_on(log_info_on() && FD_DEV_FLAG(dev_dir, "memres"));
     if constexpr (board::kStyleUi)
         app.set_key_down([&in](bool on) { in.want_key_down(on); });
     app.set_input_waiting([&in] {
@@ -16155,8 +16201,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         return false;
     });
     app.set_mem_probe([] { return anon_swap_kb(); });
-    app.saver_walk(access((dev_dir + "/saverorder").c_str(), F_OK) == 0);
-    app.saver_collide(access((dev_dir + "/savercollide").c_str(), F_OK) == 0);
+    app.saver_walk(FD_DEV_FLAG(dev_dir, "saverorder"));
+    app.saver_collide(FD_DEV_FLAG(dev_dir, "savercollide"));
 #if FD_DEVCTL
     DragFeed drag;
     std::string drag_path = dev_dir + "/drag";
@@ -16314,9 +16360,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                    fa::Engine::clock_ns(CLOCK_BOOTTIME) - fa::Engine::clock_ns(CLOCK_MONOTONIC) - s.off_ns <=
                        fa::kLpaWakeJumpNs;
         });
-    companion.set_pull(dev_dir + "/pull");
+    companion.set_pull(FD_DEV_PATH(dev_dir, "pull"));
     companion.set_phone_flag(dev_dir + "/phone");
-    companion.set_nophonecard(dev_dir + "/nophonecard");
+    companion.set_nophonecard(FD_DEV_PATH(dev_dir, "nophonecard"));
     companion.set_stream_owner([&app] { return app.phone_owner(); });
     app.set_phone_push([&companion](std::vector<std::string> paths) { companion.phone_queue(std::move(paths)); });
     std::shared_ptr<PhoneHub> phone_hub = phone_hub_start(stream_pool);
@@ -16329,7 +16375,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             [&companion](const std::string& path, bool current) { companion.phone_tags(path, current); });
         if constexpr (board::kLpaSleep) {
             phone_hub->set_engine(engine.get());
-            phone_hub->set_base_flag(dev_dir + "/phonebase");
+            phone_hub->set_base_flag(FD_DEV_PATH(dev_dir, "phonebase"));
         }
     }
     player.set_queue_hook([&phone_tracks, &companion](const std::string& card, const std::vector<std::string>& paths) {
@@ -16440,12 +16486,12 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (!scrob)
             return;
         bool quiet = access((dev_dir + "/noscrob").c_str(), F_OK) == 0;
-        bool only = access((dev_dir + "/fetchonly").c_str(), F_OK) == 0;
-        bool form = quiet && access((dev_dir + "/fetchwake").c_str(), F_OK) == 0;
+        bool only = FD_DEV_FLAG(dev_dir, "fetchonly");
+        bool form = quiet && FD_DEV_FLAG(dev_dir, "fetchwake");
         scrob->set_quiet(quiet || only);
         scrob->set_form(form);
-        scrob->set_probe(access((dev_dir + "/scrobprobe").c_str(), F_OK) == 0);
-        scrob->set_hour(atoll(trim(read_small(dev_dir + "/scrobhour")).c_str()));
+        scrob->set_probe(FD_DEV_FLAG(dev_dir, "scrobprobe"));
+        scrob->set_hour(atoll(trim(FD_DEV_READ(dev_dir, "scrobhour")).c_str()));
         if (fetch)
             fetch->set_dev(quiet, form);
     };
@@ -16454,7 +16500,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     int64_t scrob_next = 0, fetch_next = 0;
 #endif
     int link_dev = -1;
-    if (access((dev_dir + "/linksock").c_str(), F_OK) == 0) {
+    if (FD_DEV_FLAG(dev_dir, "linksock")) {
         std::string sp = dirs.run + "/funeos-link.sock";
         link_dev = link_listen(sp);
         if (link_dev >= 0) {
@@ -16491,7 +16537,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             jack_watch();
             return changed;
         };
-        sleeper = std::make_unique<Sleeper>(SleepPaths::at(env("FUNEOS_SYS_ROOT", ""), dirs.data), sleep_io);
+        sleeper = std::make_unique<Sleeper>(SleepPaths::at(FD_DEV_ENV("FUNEOS_SYS_ROOT", ""), dirs.data), sleep_io);
         sleep_run = std::make_unique<SleepRun>(*sleeper, ports);
         sleep_loop = std::make_unique<SleepLoop>(
             app, *sleep_run, *sleeper, in, &companion, [] { return (int64_t)(now_ns() / 1000000); },
@@ -16502,7 +16548,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #ifdef FD_SCREEN_OFF_IDLE
     std::unique_ptr<LowPower> low;
     if (sys) {
-        std::string root = env("FUNEOS_SYS_ROOT", "");
+        std::string root = FD_DEV_ENV("FUNEOS_SYS_ROOT", "");
         low = std::make_unique<LowPower>(SleepPaths::at(root, dirs.data), sleep_io, root, dirs.run);
         if (low->event_fd() >= 0)
             watch(low->event_fd());
@@ -16665,7 +16711,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             bt->post({BtCommand::Background});
     };
     if (p.wayland())
-        p.wl().set_layer_focus(access((dirs.dev + "/layerfocus").c_str(), F_OK) == 0);
+        p.wl().set_layer_focus(FD_DEV_FLAG(dirs.dev, "layerfocus"));
     p.set_layer_k_source([&] { return app.layer_k(); });
     HostHooks hooks;
     hooks.in_front = [&] { return p.activated() && !p.background(); };
@@ -16763,7 +16809,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #ifdef FD_GL
     constexpr int kMotionDumpMax = 40, kMotions = (int)App::MotionId::Count;
     constexpr int64_t kMotionLateMs = 100;
-    std::string md_flag = dev_dir + "/motiondump", md_dir, md_name;
+    std::string md_flag = FD_DEV_PATH(dev_dir, "motiondump"), md_dir, md_name;
     std::vector<uint32_t> md_px;
     std::vector<int64_t> md_t;
     int64_t md_t0 = 0;
@@ -16922,7 +16968,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #ifdef FD_ALSA
     panel_gamma.open(board::kPanelGamma, dirs.run + "/funeos.gamma");
 #endif
+#if FD_DEVCTL
     panel_gamma.dev(dev_dir + "/panelgain");
+#endif
     panel_gamma.user(wb_gains(prefs.get().wb));
     UiSched rt;
     bool radios_up = false, restore_up = false;
@@ -16932,7 +16980,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         ro.run = dirs.run;
         if (safe)
             ro.off = "safe";
-        else if (access((dev_dir + "/nouirt").c_str(), F_OK) == 0)
+        else if (FD_DEV_FLAG(dev_dir, "nouirt"))
             ro.off = "dev/nouirt";
         ro.present = present_rt(p);
         ro.phase = [&app] { return stats_label(app, now_ns() / 1000000); };
@@ -16942,7 +16990,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     }
 #endif
     CfsCanary canary;
-    if (access((dev_dir + "/cfscanary").c_str(), F_OK) == 0 && canary.start()) {
+    if (FD_DEV_FLAG(dev_dir, "cfscanary") && canary.start()) {
         st.ring.win = CfsCanary::window;
         st.ring.win_ctx = &canary;
     }
@@ -16979,7 +17027,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     int volume_seen = -1;
     auto prof_on = [&] {
         prof::set(log_info_on());
-        prof::g_faults = prof::g_on && access((dev_dir + "/proffault").c_str(), F_OK) == 0;
+        prof::g_faults = prof::g_on && FD_DEV_FLAG(dev_dir, "proffault");
         if (!prof::g_on) {
             st.vm.close_freq();
             return;
@@ -17246,7 +17294,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                                              trail ? " blacked" : "", (long long)((now_ns() - t0) / 1000000));
                                 }
                             }
-                        if (log_info_on() && access((dev_dir + "/slotdump").c_str(), F_OK) == 0)
+                        if (log_info_on() && FD_DEV_FLAG(dev_dir, "slotdump"))
                             app.slot_dump(dirs.run);
 #endif
                     } else if (si.ssi_signo == SIGHUP) {
@@ -17266,10 +17314,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                         printf("funeos: debug log %s\n", log_info_on() ? "on" : "off");
                         prof_on();
                         if constexpr (board::kUiRt)
-                            rt.hup(access((dev_dir + "/rtspin").c_str(), F_OK) == 0);
+                            rt.hup(FD_DEV_FLAG(dev_dir, "rtspin"));
                         rate_drop();
                         full_gen();
                         prep_cut();
+#if FD_DEVCTL
                         panel_gamma.dev(dev_dir + "/panelgain");
                         bool step = access((dev_dir + "/stepclock").c_str(), F_OK) == 0;
                         if (step != app.step_flag()) {
@@ -17308,8 +17357,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                                 ls += (ls.empty() ? "" : " ") + w;
                             log_info("funeos: prof labels %s\n", ls.empty() ? "off" : ls.c_str());
                         }
+#endif
                         if (!flushed && st.all.active())
                             log_info("funeos: prof-all flushed 0\n");
+#if FD_DEVCTL
                         bool warm = access((dev_dir + "/noleavewarm").c_str(), F_OK) != 0;
                         if (warm != app.leave_warm()) {
                             app.set_leave_warm(warm);
@@ -17332,6 +17383,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                             memres.set_on(res);
                             log_info("funeos: memres %s\n", res ? "on" : "off");
                         }
+#endif
 #if FD_DEVCTL
                         bool want_drag = access(drag_path.c_str(), F_OK) == 0;
                         if (want_drag && drag.fd < 0 && drag.open_fifo(drag_path)) {

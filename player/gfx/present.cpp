@@ -36,8 +36,12 @@ int64_t mono_ns()
 
 bool env_threaded()
 {
+#if FD_DEVCTL
     const char* s = getenv("FD_PRESENT_SYNC");
     return !s || strcmp(s, "1") != 0;
+#else
+    return true;
+#endif
 }
 
 constexpr size_t kDoneCap = 256;
@@ -1019,10 +1023,14 @@ void RotPresenter::sleep(bool on)
 
 namespace {
 
-bool env_on(const char* name)
+bool rampage_on()
 {
-    const char* s = getenv(name);
+#if FD_DEVCTL
+    const char* s = getenv("FD_RAMPAGE");
     return s && strcmp(s, "1") == 0;
+#else
+    return false;
+#endif
 }
 
 }
@@ -1046,8 +1054,12 @@ bool PresenterT<R565, Rows>::mode_from(const std::string& spec)
 {
     if (!present_mode(spec, mode_, kick_))
         return false;
+#if FD_DEVCTL
     const char* d = getenv("FD_PAGE_FREE_US");
     free_delay_ns_ = d ? std::max(0L, atol(d)) * 1000 : 0;
+#else
+    free_delay_ns_ = 0;
+#endif
     return true;
 }
 
@@ -1071,7 +1083,7 @@ bool PresenterT<R565, Rows>::open(const std::string& spec, bool screen)
         page_[0] = ram_.data();
         page_[1] = ram_.data() + page;
         check_ = true;
-        rampage_ = env_on("FD_RAMPAGE");
+        rampage_ = rampage_on();
         if (rampage_)
             rambuf_.assign(page, 0);
     } else
@@ -1136,7 +1148,7 @@ bool PresenterT<R565, Rows>::attach(int fd, FbIoctl io, void* map, bool threaded
     publish_period();
     if (two_) {
         shown_ = var_.yoffset >= var_.yres ? 1 : 0;
-        rampage_ = env_on("FD_RAMPAGE");
+        rampage_ = rampage_on();
         if (rampage_)
             rambuf_.assign((size_t)kPortraitW * kPortraitH, 0);
     } else {

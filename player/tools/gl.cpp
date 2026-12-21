@@ -1240,6 +1240,7 @@ void up(Gpu& g)
             (n == 2 && (g.mixn[n].st2 < 0 || g.mixn[n].c2 < 0 || g.mixn[n].s2 < 0)))
             init_fail(gp::kErrGl, "program locations");
     }
+#if FD_DEVCTL
     g.snap_on = !(getenv("FUNEOS_GL_SNAP") && !strcmp(getenv("FUNEOS_GL_SNAP"), "0"));
     if (!g.snap_on)
         say("FUNEOS_GL_SNAP=0 set, quads draw at their own edges with no texel correction");
@@ -1275,6 +1276,7 @@ void up(Gpu& g)
     g.strip_on = !getenv("FUNEOS_GL_STRIPCLAMP");
     if (!g.strip_on)
         say("FUNEOS_GL_STRIPCLAMP set, strips draw through the clamped texture program");
+#endif
     for (const Prog* p : {&g.tex, &g.expo, &g.strip, &g.cover, &g.ground, &g.reground, &g.scrim, &g.mix})
         if (p->a < 0 || p->s0 < 0 || p->st0 < 0)
             init_fail(gp::kErrGl, "program locations");
@@ -1743,8 +1745,13 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
 {
     double recv = g.frame_time ? mono_us() : 0;
     static uint64_t frames = 0;
+#if FD_DEVCTL
     static const uint64_t sim = getenv("FUNEOS_GL_SIM") ? strtoull(getenv("FUNEOS_GL_SIM"), nullptr, 10) : 0;
     static const bool sim_fence = getenv("FUNEOS_GL_SIM_FENCE") != nullptr;
+#else
+    constexpr uint64_t sim = 0;
+    constexpr bool sim_fence = false;
+#endif
     if (sim && ++frames == sim) {
         if (sim_fence) {
             gp::Done d;
@@ -1905,7 +1912,11 @@ int main()
     rlimit fl{};
     if (getrlimit(RLIMIT_FSIZE, &fl) == 0 && fl.rlim_cur != RLIM_INFINITY)
         g_log_cap = fl.rlim_cur;
+#if FD_DEVCTL
     g_bulk_keep = getenv("FUNEOS_GL_FRAMETIME") ? kOwnRoom : kSayRoom;
+#else
+    g_bulk_keep = kSayRoom;
+#endif
     if constexpr (kBgal)
         bgal::log_to(log_bulk);
     fd::crash::install("funeos-gl", 2, getenv("FUNEOS_GL_VERSION"));

@@ -292,11 +292,13 @@ void Input::open_all(bool log_touch)
             }
             log_info("funeos: touch raw mt x %d..%d y %d..%d\n", ax.minimum, ax.maximum, ay.minimum, ay.maximum);
             cal_ = touch_cal(ax.minimum, ax.maximum, ay.minimum, ay.maximum);
+#if FD_DEVCTL
             if (const char* c = getenv("FUNEOS_TOUCHCAL")) {
                 int s = 0;
                 if (sscanf(c, "%d,%d,%d,%d,%d", &cal_.rx0, &cal_.rx1, &cal_.ry0, &cal_.ry1, &s) >= 4)
                     cal_.swap = s != 0;
             }
+#endif
             log_info("funeos: touch cal x %d..%d y %d..%d swap %d\n", cal_.rx0, cal_.rx1, cal_.ry0, cal_.ry1,
                     cal_.swap);
             raw_x_ = sx;

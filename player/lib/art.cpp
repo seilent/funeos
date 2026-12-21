@@ -8528,8 +8528,10 @@ bool ArtService::pass_a()
     log_info("funeos: art index confirmed: %zu images, %zu sources, %zu dirs, raw %lld ms, sync %lld ms\n",
              store_.entries().size(), store_.sources().size(), a.dirs.size(), (long long)raw_ms_,
              (long long)sync_ms_);
+#if FD_DEVCTL
     if (!dev_.empty() && access((dev_ + "/artmtime").c_str(), F_OK) == 0)
         store_.refresh_mtimes();
+#endif
     {
         std::lock_guard<std::mutex> l(mu_);
         walk_rush_ = false;
@@ -9012,8 +9014,10 @@ void ArtService::run()
                         pass_why_ = "no card id";
                     else if (!writer_.empty() && access(writer_.c_str(), F_OK) == 0)
                         pass_why_ = "writer";
+#if FD_DEVCTL
                     else if (!dev_.empty() && access((dev_ + "/artwalk").c_str(), F_OK) == 0)
                         pass_why_ = "dev/artwalk";
+#endif
                     else
                         pass_due_ = true;
                 }

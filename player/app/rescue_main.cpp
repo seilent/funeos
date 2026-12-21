@@ -32,6 +32,24 @@ std::string env(const char* k, const std::string& d)
     return v && *v ? v : d;
 }
 
+std::string present_spec()
+{
+#if FD_DEVCTL
+    return env("FD_PRESENT", "warp+kick");
+#else
+    return "warp+kick";
+#endif
+}
+
+bool fb_screen()
+{
+#if FD_DEVCTL
+    return env("FD_FB", "") != "mem";
+#else
+    return true;
+#endif
+}
+
 int64_t mono() { return clock_ms(CLOCK_MONOTONIC); }
 
 void sleep_ms(int ms) { usleep((useconds_t)ms * 1000); }
@@ -42,7 +60,11 @@ bool open_fonts(Fonts& fonts)
     std::string fall = env("FUNEOS_FALLBACK_DIR", "/usr/resource/fonts");
     if (!fonts.open(dir, {fall + "/default.otf", fall + "/Korean.ttf"}, ranged_faces(dir)))
         return false;
+#if FD_DEVCTL
     fonts.set_text_runs(env("FUNEOS_TEXT_RUNS", "1") == "1");
+#else
+    fonts.set_text_runs(true);
+#endif
     return true;
 }
 
@@ -92,7 +114,7 @@ int loop(Fonts& fonts, const RescueEnv& re, const RescueArgs& a)
         return 1;
     }
     Presenter p;
-    if (!p.open(env("FD_PRESENT", "warp+kick"), env("FD_FB", "") != "mem"))
+    if (!p.open(present_spec(), fb_screen()))
         return 1;
     Input in(KeyUse::Menu);
     in.open_all(false);
@@ -262,7 +284,7 @@ FwList shot_list(const std::string& tail, RescueView& v, FwRecord& k, bool dev_n
 int shot(Fonts& fonts, const std::string& path, const std::string& name)
 {
     Presenter p;
-    if (!p.open(env("FD_PRESENT", "warp+kick"), false))
+    if (!p.open(present_spec(), false))
         return 1;
     RecoveryPage page(fonts);
     RescueView v;

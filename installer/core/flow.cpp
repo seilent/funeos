@@ -54,6 +54,38 @@ std::string lowered(std::string s)
     return s;
 }
 
+std::string a345_series(UnitKind k)
+{
+    if (k == UnitKind::A30Download || unit_board(k) != Board::A30)
+        return "";
+    std::string n = unit_kind_name(k);
+    return n.substr(0, n.find('-'));
+}
+
+UnitPick a345_pick(const std::vector<UsbDevice>& bus, const UnitPick& two, const std::string& series,
+                   const std::string& data, const std::string& bound, bool loader)
+{
+    std::vector<UsbDevice> load, own;
+    int a345 = 0;
+    for (const UsbDevice& d : bus) {
+        UnitKind k = unit_kind(d);
+        if (unit_board(k) != Board::A30)
+            continue;
+        a345++;
+        if (k == UnitKind::A30Download)
+            load.push_back(d);
+        else if (a345_series(k) == series)
+            own.push_back(d);
+    }
+    if (series.empty() || load.size() + own.size() != 1)
+        return two;
+    UnitPick p = unit_pick(load.empty() ? own : load, data, bound, loader, Board::A30, true);
+    if (p.state == "two-units")
+        return two;
+    p.others = two.others + a345 - 1;
+    return p;
+}
+
 std::string first_line(const std::string& s) { return trimmed(s.substr(0, s.find('\n'))); }
 
 std::string tool_line(const std::string& out)
@@ -867,7 +899,10 @@ Seen Flow::look()
     Seen s;
     bool loader = bound_ && (journal_unlock_running(j_) || journal_lock_running(j_));
     Board run = run_board();
-    UnitPick p = unit_pick(bus_list(), io_.data, serial_, loader, run, run == Board::A30);
+    std::vector<UsbDevice> bus = bus_list();
+    UnitPick p = unit_pick(bus, io_.data, serial_, loader, run, run == Board::A30);
+    if (p.state == "two-units" && run == Board::A30)
+        p = a345_pick(bus, p, want_ == "install" ? pick_ : "", io_.data, serial_, loader);
     if (!p.state.empty()) {
         s.state = p.state;
         s.why = p.why;

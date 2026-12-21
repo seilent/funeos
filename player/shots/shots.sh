@@ -504,6 +504,7 @@ rtl_list=(lymode:1000:he lymode:1000:hepoint lymode:1000:ar lymode:1000:armix ly
     lyslide:25:arride lyoff:1000:sheet:ar)
 [[ $board == v1 || $board == r1 ]] && shot_list+=("${rtl_list[@]}")
 shot_list+=(lymode:1000:th vol:300:lines:th history:500:th saver:4000:th)
+[[ $board == a105 || $board == a30 || $board == a40 || $board == a50 ]] && shot_list+=(jackout:1200 jackout:3000)
 lyind_list=(lyind:1000:short lyind:1000:longtitle lyind:1000:longnext lyind:1000:nonext lyind:1000:pending
     lyind:1000:plain lyind:1000:none lyind:1000:idle:saveroff lyind:1000:mode lyind:1000:bt lyind:1000:white
     lyind:1000:fullstatus lyind:1000:fullstatus:nopct lyind:1000:fullstatus:vol

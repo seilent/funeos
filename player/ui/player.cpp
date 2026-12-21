@@ -3484,9 +3484,11 @@ bool Player::tick(int64_t now)
             bool pressed = w == press_word_;
             bool stale = pressed || fa::seq_after(eng_->reopen_word(), w >> 8);
             bool pauses = (w & 0xff) != fa::LostPipe && (w & 0xff) != fa::LostWait;
-            if (pauses && playing() && !stale)
-                lost_pause(fa::lost_why_name(w & 0xff));
-            else if (pauses && pressed && playing() && eng_->paused() && !want_) {
+            if (pauses && playing() && !stale) {
+                uint32_t why = w & 0xff;
+                jack_out_ = jack_out_ || (board::kPcmNeedsJack && (why == fa::LostJackOut || why == fa::LostJackUnknown));
+                lost_pause(fa::lost_why_name(why));
+            } else if (pauses && pressed && playing() && eng_->paused() && !want_) {
                 if (lost_hook_)
                     lost_hook_();
                 if (eng_->loss_word() == w)

@@ -28791,6 +28791,8 @@ void App::poll_player(int64_t now)
         play_end(play_gen_, player_->outcome(play_gen_));
     if (player_->take_refused())
         play_refused(now);
+    if (player_->take_jack_out() && !(toast_.visible(now) && toast_.artist() == "no headphones"))
+        toast_.show(now, "no headphones", "plug them in to play");
     bool playing = player_->playing();
     if (playing && !was_playing_) {
         bt_want(false);

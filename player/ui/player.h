@@ -202,6 +202,7 @@ public:
     Commit start_release(const char* why);
     void start_drop(const char* why, bool stop = false);
     bool take_refused() { return std::exchange(post_refused_, false); }
+    bool take_jack_out() { return std::exchange(jack_out_, false); }
     bool loss_clear() const { return !eng_ || session_.loss_clear(); }
     const char* start_why() const { return post_why_; }
 #ifndef FD_ALSA
@@ -342,6 +343,7 @@ public:
     void shot_no_output(bool on) { no_output_ = on; }
     void shot_words(uint32_t loss, uint32_t first) { take_words(loss, first); }
     void shot_held(bool on) { held_shot_ = on; }
+    void shot_jack_out() { jack_out_ = true; }
     void shot_edge(PlayEdge::Kind k, bool fresh) { edge(k, current_key(), position_ms(), 0, fresh); }
     void shot_fail(uint32_t slot) { count_fail(q_.row_at(slot)); }
     void shot_eq_cap(uint32_t cap) { shot_eq_cap_ = cap; }
@@ -768,7 +770,7 @@ private:
     std::vector<fa::EngineEvent> held_fails_;
     int64_t start_bind_us_ = -1, post_up_us_ = -1, post_bind_us_ = -1, post_cap_ = -1;
     BindStamp start_stamp_, post_stamp_;
-    bool start_post_ = false, post_due_ = false, post_refused_ = false;
+    bool start_post_ = false, post_due_ = false, post_refused_ = false, jack_out_ = false;
     uint32_t guards_seen_ = 0;
     const char* post_why_ = "";
     int start_ms_[8] = {}, start_n_ = 0;

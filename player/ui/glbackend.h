@@ -125,7 +125,7 @@ struct GpuKeyDef {
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
 constexpr int kGpuPageBand = 160;
 
-inline constexpr std::array<GpuKeyDef, 79> kGpuBaseDefs{{
+inline constexpr std::array<GpuKeyDef, 80> kGpuBaseDefs{{
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsPeek, 1, false, GpuKind::Scratch},     {kClsHomeSub, 2, false, GpuKind::Painted},
@@ -169,6 +169,7 @@ inline constexpr std::array<GpuKeyDef, 79> kGpuBaseDefs{{
     {kClsScreen, 2, false, GpuKind::Painted},   {kClsScreen, 2, false, GpuKind::Painted},
     {kClsStrip1, 1, false, GpuKind::Strip},     {kClsStrip0, 1, false, GpuKind::Strip},
     {kClsStrip0, 1, false, GpuKind::Strip},     {kClsPress, 2, false, GpuKind::Painted},
+    {board::kGlUpSpans > 0 ? kClsNpFlat : kClsNpSnap, 1, false, GpuKind::Group},
 }};
 inline constexpr std::array<GpuKeyDef, 3> kGpuStyleDefs{{
     {kClsStyArt, 2, false, GpuKind::Master},
@@ -203,6 +204,7 @@ constexpr std::array<GpuKeyDef, kGpuIdRows> gpu_id_defs()
 
 inline constexpr std::array<GpuKeyDef, kGpuIdRows> kGpuIdDefs = gpu_id_defs();
 constexpr int kGpuIdKey0 = kGpuLastKey + 1, kGpuKeys = kGpuLastKey + (int)kGpuIdDefs.size();
+constexpr int kGpuPageSnapKey = kGpuIdKey0 + (int)kGpuBaseDefs.size() - 1;
 
 constexpr GpuKeyDef gpu_key_def(int key)
 {
@@ -233,7 +235,7 @@ constexpr GpuKeyDef gpu_key_def(int key)
     case kGpuProbeKey:
         return {kClsScreen, 2};
     case gl::Np:
-        return {kClsNpSnap, board::kGlUpSpans > 0 ? 2 : 1};
+        return {kClsNpSnap, board::kGlUpSpans > 0 ? 2 : 1, board::kGlUpSpans > 0};
     case gl::Toast:
         return {kClsToast, 2, true, GpuKind::Scratch, kTailToast};
     case gl::ToastGlow:
@@ -576,6 +578,7 @@ struct GlTwins {
     virtual bool mix_recipe(uint32_t, GpuMix&) const { return false; }
     virtual int refused(const Op&) const { return 0; }
     virtual bool unready(const Op&) const { return false; }
+    virtual uint32_t page_snap(const Op&, int&, uint32_t&) const { return 0; }
 };
 
 struct GlNoTwins final : GlTwins {
@@ -739,6 +742,11 @@ public:
     void pack_near(int key) { pack_hint_ = key; }
     bool snapshot(const Frame& f, const FrameSources& src, int key, uint32_t layer, uint32_t version, Rect damage,
                   bool ring);
+    bool snap_held(int key, uint32_t layer, uint32_t version);
+    bool snap_ready(int key, uint32_t layer, uint32_t version, uint32_t seq);
+    bool snap_carry(int key, uint32_t layer, uint32_t version);
+    void snap_drop(int key);
+    void snap_gone();
     bool sampled(int key) const;
     bool pinned(int key) const { return std::find(pins_.begin(), pins_.end(), (uint16_t)key) != pins_.end(); }
     bool masters_owed(const FrameSources& src) const;
@@ -821,6 +829,8 @@ public:
     bool land_skip(Presenter& p, Land& land);
     void cmd_t(fx t) { cmd_t_ = t; }
     int snap_step() const { return snap_.step; }
+    GpuPost snap_post() const { return snap_.post; }
+    uint32_t snap_seq() const { return snap_.seq; }
     std::string snap_why() const
     {
         char b[200];
@@ -1240,6 +1250,7 @@ private:
         GlMiss miss;
         bool pool = false;
         GpuPost post = GpuPost::Posted;
+        uint32_t seq = 0;
     } snap_;
     uint32_t serial_misses_ = 0, evictions_ = 0, resampled_ = 0;
 #ifndef FD_ALSA

@@ -3724,6 +3724,7 @@ private:
     void page_form(bool hide_focus, bool covered, bool chrome, bool count, Rect site);
     Rect lift_rect();
     uint32_t page_screen() const;
+    bool page_whole(uint32_t v) const;
     uint32_t page_version() const;
     uint32_t page_quad_ver();
     Painted page_content(uint32_t v, Canvas& c, int ox, int oy, int a);
@@ -4117,6 +4118,7 @@ private:
         bool mix_recipe(uint32_t ver, GpuMix& out) const override;
         int refused(const Op& o) const override;
         bool unready(const Op& o) const override;
+        uint32_t page_snap(const Op& o, int& key, uint32_t& label) const override;
     };
     struct MoveHooks : FrameHooks {
         App& a;
@@ -4191,6 +4193,11 @@ private:
     bool np_snap_current(bool bare = false) const;
     bool np_snap_now(bool bare = false);
     bool np_snap_step(bool leaving = false, bool bare = false);
+    bool pull_snap_gate(const Frame* f) const;
+    void pull_snap_shown(const Frame& f, const FrameSources& src, int64_t now, bool gpu);
+    void pull_snap_post();
+    void pull_snap_take(const char* owed);
+    void pull_snap_drop();
     bool np_rest_lag() const;
     bool home_check_live() const;
     bool np_ops_owed() const;
@@ -4949,6 +4956,7 @@ private:
     Keyboard kbd_, kbd_prep_;
     uint32_t keys_named_ = 0, page_ver_ = 1, page_named_ = 0, page_gen_ = 0, page_snap_ = 0, page_stale_ = 0;
     bool page_hide_ = false, page_covered_ = false, page_chrome_ = true, page_pure_ = false, page_late_ = false;
+    bool page_form_only_ = false;
     DamageLog page_log_;
     NowPlaying::PageKey page_np_;
     int64_t page_t_ = -1, page_np_at_ = -1;
@@ -5823,6 +5831,16 @@ private:
     mutable int64_t np_ops_at_ = -1;
     mutable uint32_t np_ops_gen_ = 0, np_ops_ver_ = 0;
     bool np_snap_ok_ = false, shot_np_nosnap_ = false;
+    uint32_t np_snap_directs_ = 0, np_snap_seq_ = 0, np_snap_id_ = 0, np_snap_ver_ = 0;
+    struct PullSnap {
+        std::unique_ptr<Frame> fr, next, cmp;
+        const FrameSources* src = nullptr;
+        const FrameSources* fsrc = nullptr;
+        int64_t t = -1, at = -1;
+        uint32_t id = 0, ver = 0, seq = 0, lost = 0, named = 0, label = 0, under = 0, directs = 0, at_directs = 0;
+        int key = 0;
+        bool ok = false, due = false;
+    } pull_snap_;
     uint64_t warmed_key_ = 0, np_t8_key_ = 0;
     uint32_t np_leave_serial_ = 0;
     bool np_leave_twin_ = false;

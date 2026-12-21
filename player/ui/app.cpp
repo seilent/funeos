@@ -29568,6 +29568,7 @@ void App::tick_at(int64_t now)
         }
     }
     page_warm_set();
+    pull_snap_post();
     np_stage_tick();
 #endif
     if (!style_on()) {
@@ -32767,6 +32768,9 @@ void App::open_pulldown(int64_t now)
     if ((over_ != Over::None && !(over_ == Over::PullDown && pull_.closing())) || storage_ || !page_settled())
         return;
     now_ = now;
+#ifdef FD_GL
+    const char* owed = animating_term(false);
+#endif
     land_np_fade();
     strip_.drop();
     cancel_touch();
@@ -32777,6 +32781,9 @@ void App::open_pulldown(int64_t now)
     over_start_ = now;
     fbands_.band = 0;
     page_state(now, false, false);
+#ifdef FD_GL
+    pull_snap_take(owed);
+#endif
     if (leave_.on && leave_here()) {
         leave_restart();
         leave_.pd = true;
@@ -35369,6 +35376,8 @@ fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now
         frames_page_ = (int)top();
 #ifdef FD_GL
     gpu_show_src_ = nullptr;
+    if (s == fd::Shown::Gpu || s == fd::Shown::Cpu)
+        pull_snap_shown(f, ops, now, s == fd::Shown::Gpu);
     auto say_held = [&](const char* label, const GlHeld& hd, int ticks) {
         const GlUps& u = hd.up;
         log_info("funeos: gl held %s, hold %u: why %u try %u, stale op %d layer %u, miss op %d why %u, budget %lld "
@@ -37015,6 +37024,10 @@ bool App::np_snap_step(bool leaving, bool bare)
         np_snap_fr_ = std::make_unique<Frame>();
     *np_snap_fr_ = f;
     np_snap_ok_ = true;
+    np_snap_directs_ = backend_.drawn_directs();
+    np_snap_seq_ = backend_.snap_seq();
+    np_snap_id_ = gpu_key((uint16_t)gl::Np, l);
+    np_snap_ver_ = l.ver;
     np_rows_owed_.clear();
     if (!base)
         np_band_owed_.clear();
@@ -37654,6 +37667,7 @@ Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, 
 {
     n = 1;
     parts[0] = kScreen;
+    page_form_only_ = false;
     Rect bands = std::exchange(page_twin_owe_, Rect{});
     uint32_t moves = std::exchange(page_twin_moves_, 0);
     if (gen < 8 || stack_.empty() || top() == PageId::Np) {
@@ -37713,6 +37727,7 @@ Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, 
         for (int i = 0; i < k; i++)
             put(accents[i]);
     }
+    page_form_only_ = !scrolled && site.empty() && !twin && !thumbed && was_n == 0 && timed_n_ == 0;
     return r;
 }
 
@@ -46419,6 +46434,10 @@ void App::kbd_warm()
         page_wipe_ = true;
         page_form(page_hide_, page_covered_, page_chrome_, true, kScreen);
     }
+#ifdef FD_GL
+    if (page_sec && !page_secret_)
+        pull_snap_drop();
+#endif
     page_secret_ = page_sec;
     if (page_wipe_ && !page_secret_ && backend_.layer_whole(kOvPage, page_ver_)) {
         page_wipe_ = false;
@@ -46488,12 +46507,21 @@ uint32_t App::keys_version() const
     return older ? keys_named_ : v;
 }
 
+bool App::page_whole(uint32_t v) const
+{
+#ifdef FD_GL
+    const PullSnap& s = pull_snap_;
+    if (over_ == Over::PullDown && s.named && v == s.under && backend_.held(s.key, s.named, s.label))
+        return true;
+#endif
+    return backend_.layer_whole(kOvPage, v);
+}
+
 uint32_t App::page_version() const
 {
     uint32_t v = page_ver_;
     bool gpu = backend_.gpu_on() && !backend_.cpu_run();
-    bool older = gpu && page_named_ && page_named_ != v && !backend_.layer_whole(kOvPage, v) &&
-                 backend_.layer_whole(kOvPage, page_named_);
+    bool older = gpu && page_named_ && page_named_ != v && !page_whole(v) && page_whole(page_named_);
     return older ? page_named_ : v;
 }
 
@@ -46503,6 +46531,178 @@ uint32_t App::page_quad_ver()
     page_late_ = page_named_ != page_ver_;
     return page_named_;
 }
+
+#ifdef FD_GL
+namespace {
+
+void ground_first(Frame& to, const Frame& f)
+{
+    to = f;
+    if (to.n >= Frame::kOps) {
+        to.over_cap = true;
+        return;
+    }
+    std::copy_backward(to.ops, to.ops + to.n, to.ops + to.n + 1);
+    to.n++;
+    to.ops[0] = Op{};
+    to.ops[0].src = kScreen;
+    to.ops[0].rgb = f.ground & 0xFFFFFF;
+}
+
+}
+
+uint32_t App::Twins::page_snap(const Op& o, int& key, uint32_t& label) const
+{
+    const PullSnap& s = app->pull_snap_;
+    if (o.kind != OpKind::Quad || o.layer != kOvPage || (o.id != kOverPage && o.id != kOverBandPage) ||
+        app->over_ != Over::PullDown || o.version != s.under)
+        return 0;
+    key = s.key;
+    label = s.label;
+    return s.named;
+}
+
+bool App::pull_snap_gate(const Frame* f) const
+{
+    const ThumbFade* fade = phase_ == Phase::Page && !stack_.empty() ? page_fade(top()) : nullptr;
+    PaintedExt e;
+    if ((phase_ != Phase::Home && phase_ != Phase::Page) || !page_settled() || over_ != Over::None ||
+        toast_.visible(now_) || lock_shown_ || saver_.shown() || saver_.visible(now_) || kbd_.active() || storage_ ||
+        animating(false) || (fade && fade->fading(now_)) || !over_src_.extent(kOvPage, e) || e.secret ||
+        e.nowindow || e.wiped)
+        return false;
+    for (int i = 0; f && i < f->n; i++)
+        if (f->ops[i].layer == kOvPage)
+            return false;
+    return true;
+}
+
+void App::pull_snap_shown(const Frame& f, const FrameSources& src, int64_t now, bool gpu)
+{
+    PullSnap& s = pull_snap_;
+    if (!s.next)
+        s.next = std::make_unique<Frame>();
+    ground_first(*s.next, f);
+    s.due = gpu && pull_snap_gate(&f);
+    if (!s.due)
+        return;
+    s.src = &src;
+    s.at = now;
+    s.at_directs = backend_.directs();
+}
+
+void App::pull_snap_post()
+{
+    PullSnap& s = pull_snap_;
+    if (!s.due || !gpu_p_ || !pull_snap_gate(nullptr)) {
+        s.due = false;
+        return;
+    }
+    AppSrc src(*this, *s.src);
+    uint32_t id = gpu_painted_id(kGpuPageSnapKey, page_screen());
+    bool base = s.ok && s.fr && s.id == id && backend_.snap_held(kGpuPageSnapKey, s.id, s.ver);
+    Rect d = base ? frame_damage(*s.fr, *s.next, src) : Rect{};
+    if (base && d.empty()) {
+        s.due = false;
+        return;
+    }
+    uint32_t lost = gpu_p_->gpu_lost_gen();
+    if (!backend_.snapshot(*s.next, src, kGpuPageSnapKey, id, page_ver_, d, !base)) {
+        int step = backend_.snap_step();
+        if (step == 4 && backend_.snap_post() == GpuPost::Gone)
+            backend_.snap_gone();
+        s.due = step == 2 || step == 4;
+        return;
+    }
+    if (!s.fr)
+        s.fr = std::make_unique<Frame>();
+    *s.fr = *s.next;
+    s.fsrc = s.src;
+    s.directs = s.at_directs;
+    s.t = s.at;
+    s.id = id;
+    s.ver = page_ver_;
+    s.seq = backend_.snap_seq();
+    s.lost = lost;
+    s.ok = true;
+    s.due = false;
+}
+
+void App::pull_snap_take(const char* owed)
+{
+    PullSnap& s = pull_snap_;
+    s.named = 0;
+    s.due = false;
+    PaintedExt e;
+    std::string why;
+    bool np = phase_ == Phase::Np;
+    if (np) {
+        if (!np_snap_current(false)) {
+            why += " snap";
+        } else {
+            if (backend_.drawn_directs() != np_snap_directs_)
+                why += " direct";
+            if (!backend_.snap_ready(gl::Np, np_snap_id_, np_snap_ver_, np_snap_seq_))
+                why += " lost";
+        }
+    } else if (!s.ok || !s.fr || !s.next || !s.fsrc || !gpu_p_) {
+        why += " snap";
+    } else {
+        bool kept = backend_.snap_held(kGpuPageSnapKey, s.id, s.ver) && gpu_p_->gpu_lost_gen() == s.lost;
+        if (!frame_damage(*s.fr, *s.next, AppSrc(*this, *s.fsrc)).empty())
+            why += " frame";
+        if (backend_.directs() != s.directs)
+            why += " direct";
+        if (!kept)
+            why += " lost";
+        if (s.id != gpu_painted_id(kGpuPageSnapKey, page_gen_))
+            why += " gen";
+        if (kept && backend_.pinned(kGpuPageSnapKey))
+            why += " pinned";
+        if (kept && (int32_t)(s.seq - gpu_p_->gpu_done_seq()) > 0)
+            why += " written";
+        else if (kept && backend_.sampled(kGpuPageSnapKey))
+            why += " sampled";
+    }
+    if (phase_ == Phase::Page && !page_form_only_)
+        why += " content";
+    if (page_hide_ || page_covered_ || !page_chrome_)
+        why += " form";
+    if (!over_src_.extent(kOvPage, e) || e.secret || e.wiped)
+        why += " secret";
+    if (owed)
+        log_info("funeos: pull snap absent owed %s\n", owed);
+    if (why.empty() && !owed && !np && !backend_.snap_carry(kGpuPageSnapKey, s.id, page_ver_))
+        why += " pinned";
+    if (!why.empty())
+        log_info("funeos: pull snap absent%s\n", why.c_str());
+    if (owed || !why.empty())
+        return;
+    s.under = page_ver_;
+    if (np) {
+        log_info("funeos: pull snap used np seq %u v %u at %u\n", np_snap_seq_, np_snap_ver_, page_ver_);
+        s.key = gl::Np;
+        s.label = np_snap_ver_;
+        s.named = np_snap_id_;
+        page_t_ = now_;
+        page_np_ = np_.page_key(now_);
+        return;
+    }
+    log_info("funeos: pull snap used seq %u v %u to %u\n", s.seq, s.ver, page_ver_);
+    s.ver = page_ver_;
+    s.key = kGpuPageSnapKey;
+    s.label = s.ver;
+    s.named = s.id;
+    page_t_ = s.t;
+}
+
+void App::pull_snap_drop()
+{
+    backend_.snap_drop(kGpuPageSnapKey);
+    pull_snap_.ok = pull_snap_.due = false;
+    pull_snap_.named = 0;
+}
+#endif
 
 void App::hud_page(Frame& f, const char* label, uint16_t first)
 {

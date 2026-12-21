@@ -31,6 +31,11 @@ constexpr const char* kRestGates[] = {"none", "run", "press", "down", "wait"};
 constexpr const char* kDrawNames[] = {"pinned", "whole", "stand", "stale", "hold"};
 constexpr int kSaidGpuRun = 60;
 
+constexpr GpuFail flat_fail_of(GpuWhy fw)
+{
+    return fw == GpuWhy::FlatCap ? kFailFlatCap : fw == GpuWhy::SelfSample ? kFailSelf : kFailFlat;
+}
+
 void class_census(int cls, const std::vector<int>& of, const std::vector<int>& owner)
 {
     static int high[kGpuClassesAll] = {};
@@ -841,12 +846,52 @@ bool GlBackend::snapshot(const Frame& f, const FrameSources& src, int key, uint3
     if (snap_.post != GpuPost::Posted)
         return false;
     snap_.step = 5;
+    snap_.seq = seq;
     table_.flat(key, j, seq, layer, version);
 #ifndef FD_ALSA
     if (shot_snap_fn)
         shot_snap_fn(shot_snap_ctx, cmd, key);
 #endif
     return true;
+}
+
+bool GlBackend::snap_held(int key, uint32_t layer, uint32_t version)
+{
+    if (open_)
+        flats_lost();
+    return held(key, layer, version);
+}
+
+bool GlBackend::snap_ready(int key, uint32_t layer, uint32_t version, uint32_t seq)
+{
+    return snap_held(key, layer, version) && p_ && (int32_t)(seq - p_->gpu_done_seq()) <= 0;
+}
+
+bool GlBackend::snap_carry(int key, uint32_t layer, uint32_t version)
+{
+    if (!open_ || pinned(key))
+        return false;
+    table_.carry(key, layer, version, true, 0, 0);
+    return held(key, layer, version);
+}
+
+void GlBackend::snap_drop(int key)
+{
+    for (int j = 0; j < table_.bufs(key); j++)
+        table_.drop(key, j);
+}
+
+void GlBackend::snap_gone()
+{
+    GpuWhy fw = p_->gpu_why();
+    GpuFail why = flat_fail_of(fw);
+    paths_.failed[why]++;
+    if constexpr (board::kGlLoss == board::GlLoss::End)
+        if (fw != GpuWhy::Down) {
+            char b[64];
+            std::snprintf(b, sizeof b, "gl end page snap: %s", kGpuFailName[why]);
+            crash::end(b);
+        }
 }
 
 bool GlBackend::sampled(int key) const
@@ -2207,6 +2252,14 @@ void GlBackend::group_posted(uint32_t seq)
 
 bool GlBackend::Src::source(const Op& o, GlSrc& s) const
 {
+    int snap = 0;
+    uint32_t label = 0;
+    if (uint32_t id = twins->page_snap(o, snap, label); id && gl->held(snap, id, label)) {
+        if (!gl->table_.held(snap, id, label))
+            snap = snap_twin(snap);
+        s = GlSrc{(uint32_t)snap, 0, 0, gl::kScreenSlotW, gl::kScreenSlotH, -1, -1, 1, GlFmt::Opaque};
+        return true;
+    }
     int pk = gl->painted_key(o.layer), mk = pk ? 0 : gpu_master_key(o.layer);
     if (mk ? !gl->master_source(mk, o, s) : pk ? !gl->painted_source(pk, o, s) : !twins->source(o, s)) {
         int ik = pk || mk ? 0 : gl->id_key(o.layer);
@@ -4678,7 +4731,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
     auto flat_fail = [&](GpuPost fr) {
         ahead_back();
         GpuWhy fw = fr == GpuPost::Gone ? p.gpu_why() : GpuWhy::None;
-        GpuFail why = fw == GpuWhy::FlatCap ? kFailFlatCap : fw == GpuWhy::SelfSample ? kFailSelf : kFailFlat;
+        GpuFail why = flat_fail_of(fw);
         paths_.failed[why]++;
         if constexpr (board::kGlLoss == board::GlLoss::End) {
             if (fr == GpuPost::Gone && fw != GpuWhy::Down)

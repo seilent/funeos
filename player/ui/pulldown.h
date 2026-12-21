@@ -72,9 +72,12 @@ public:
     int64_t press_due(int64_t now) const { return press_.due(now); }
     Rect damage(int64_t now) const;
     Rect dirty(int64_t now) const;
+    Rect lit_box(int64_t now) const;
+    Rect lit_dirty(int64_t now) const;
+    void lit_mark(int64_t now);
     int64_t next_change(int64_t now) const;
-    void render(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d = kScreen);
-    void mark_drawn(int64_t now);
+    void render(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d = kScreen, bool press = false);
+    void mark_drawn();
     static void icons(std::vector<Icon>& out);
     static void press_icons(std::vector<Icon>& out);
     static void warm_track(const std::string& artist, const std::string& title, bool buckets, std::vector<WarmText>& out);
@@ -94,8 +97,9 @@ private:
     fx ring_y() const;
     fx track_top() const;
     void lay_track(Fonts& f) const;
-    void draw_tile(Canvas& c, Fonts& f, GlyphCache& g, int item, int64_t now);
-    void draw_player(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d);
+    PressGlow* glow_of(int item, fx lit, int64_t now);
+    void draw_tile(Canvas& c, Fonts& f, GlyphCache& g, int item, int64_t now, bool press);
+    void draw_player(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d, bool press);
 
     Info info_, drawn_;
     bool shown_ = false;

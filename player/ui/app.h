@@ -1182,8 +1182,9 @@ public:
                               kOverSearch = kOverToastGlow + 1, kOverGridB = kOverSearch + 1,
                               kOverGridBBand = kOverGridB + 1, kOverFan = kOverGridBBand + 3,
                               kOverLiftBand = kOverFan + Keyboard::kFanOps, kOverLiftGround = kOverLiftBand + 3,
-                              kOverLift = kOverLiftGround + 1, kOverLiftThumb = kOverLift + 1;
-    static_assert(op_ids(OpFamily::Overlay).has(kOverLiftThumb), "the overlay ops fit the overlay op block");
+                              kOverLift = kOverLiftGround + 1, kOverLiftThumb = kOverLift + 1,
+                              kOverPress = kOverLiftThumb + 1;
+    static_assert(op_ids(OpFamily::Overlay).has(kOverPress), "the overlay ops fit the overlay op block");
     static_assert(op_ids(OpFamily::Overlay).apart(op_ids(OpFamily::Np)) &&
                       op_ids(OpFamily::Overlay).apart(op_ids(OpFamily::Move)) &&
                       op_ids(OpFamily::Overlay).apart(op_ids(OpFamily::MoveBands)) &&
@@ -3786,7 +3787,9 @@ private:
                                            kbd_.fan_owed() || kbd_.fan_behind() ||
                                            (!kbd_fan_ && keys_version() != keys_named_));
     }
-    void pull_ops(Frame& f, const PullDown& pd, int64_t now);
+    void pull_ops(Frame& f, const PullDown& pd, int64_t now, Rect lit = {});
+    void pull_lit_draw(Rect at, int64_t now);
+    Painted pull_lit_content(uint32_t v, Canvas& c, int ox, int oy, int a);
     void over_tail_ops(Frame& f, bool toast, int64_t now);
     void over_show(Presenter& p, int64_t now, Rect clip = kScreen);
     std::string kb_key(const KbRequest& r, bool toast, fx bottom) const;
@@ -3846,6 +3849,7 @@ private:
     void vol_seek();
     bool pull_event(const Event& e, int64_t now);
     void pulldown_event(const Event& e, int64_t now);
+    void pull_dismiss();
     void drop_pulldown(int64_t land = -1);
     void pulldown_act(int item, int64_t now);
     void pull_hold(int item, int64_t now);
@@ -4931,7 +4935,9 @@ private:
     PullDown::Info pull_prep_;
     uint32_t over_renders_ = 0, over_preps_ = 0;
     PanelLook kb_from_, pull_drawn_;
-    uint32_t pull_page_ = 0;
+    uint32_t pull_page_ = 0, pull_lit_ver_ = 0;
+    LayerBuf pull_lit_{0, 0};
+    Rect pull_lit_r_;
     SheetLook sheet_from_;
     bool lift_open_ = false, lifting_ = false, lift_owed_ = false, lift_ops_ = false;
     Rect lift_band_{};

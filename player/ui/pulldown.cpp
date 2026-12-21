@@ -124,7 +124,7 @@ Rect PullDown::damage(int64_t now) const
 {
     if (shown_ && (now < in_at_ + panel_open_ms() || fade_at_ >= 0))
         return kScreen;
-    return dirty(now);
+    return dirty(now).unite(lit_dirty(now));
 }
 
 Rect PullDown::dirty(int64_t now) const
@@ -137,9 +137,38 @@ Rect PullDown::dirty(int64_t now) const
         return kScreen;
     Rect d;
     for (int i = 0; i < kItems; i++)
-        if (has(i) && (press_.lit(i, now) != drawn_lit_[i] || press_.stale(i, now) || value_changed(i)))
+        if (has(i) && value_changed(i))
             d = d.unite(box_of(i));
     return d;
+}
+
+Rect PullDown::lit_box(int64_t now) const
+{
+    Scope scope(Fit::Kept, "pull");
+    Rect r;
+    for (int i : {press_.on.item, press_.back.item})
+        if (shown_ && has(i) && press_.lit(i, now) > 0)
+            r = r.unite(box_of(i));
+    return r.intersect(kScreen);
+}
+
+Rect PullDown::lit_dirty(int64_t now) const
+{
+    Scope scope(Fit::Kept, "pull");
+    Rect d;
+    for (int i = 0; shown_ && i < kItems; i++)
+        if (has(i) && press_.lit(i, now) != drawn_lit_[i])
+            d = d.unite(box_of(i));
+    return d;
+}
+
+void PullDown::lit_mark(int64_t now)
+{
+    for (int i = 0; i < kItems; i++)
+        drawn_lit_[i] = press_.lit(i, now);
+    for (int i : {press_.on.item, press_.back.item})
+        if (i >= 0)
+            glow_of(i, press_.look(i, now), now);
 }
 
 int64_t PullDown::next_change(int64_t now) const
@@ -324,15 +353,20 @@ bool PullDown::center(int item, fx& x, fx& y) const
     return true;
 }
 
-void PullDown::draw_tile(Canvas& c, Fonts& f, GlyphCache& g, int item, int64_t now)
+PressGlow* PullDown::glow_of(int item, fx lit, int64_t now)
+{
+    if (item == press_.on.item)
+        return glow_.follow(item, lit, press_.framed(item, now));
+    return item == press_.back.item ? back_glow_.follow(item, lit, press_.framed(item, now)) : nullptr;
+}
+
+void PullDown::draw_tile(Canvas& c, Fonts& f, GlyphCache& g, int item, int64_t now, bool press)
 {
     Rect t = cell(item);
-    fx lit = press_.look(item, now);
+    fx lit = press ? press_.look(item, now) : 0;
     c.fill_aa(Rect64::of(t, Zoom{}), tok::color_tile, 256);
     int gpx = px(tok::overlayGlyph), cx = (t.x0 + t.x1) / 2, cy = (t.y0 + t.y1) / 2;
-    PressGlow* glow = item == press_.on.item     ? glow_.follow(item, lit, press_.framed(item, now))
-                      : item == press_.back.item ? back_glow_.follow(item, lit, press_.framed(item, now))
-                                                 : nullptr;
+    PressGlow* glow = press ? glow_of(item, lit, now) : nullptr;
     switch (item) {
     case Bluetooth:
         draw_glyph_press(c, g, "bluetooth", gpx, cx, cy, lit, 256);
@@ -366,7 +400,7 @@ void PullDown::draw_tile(Canvas& c, Fonts& f, GlyphCache& g, int item, int64_t n
     }
 }
 
-void PullDown::draw_player(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d)
+void PullDown::draw_player(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d, bool press)
 {
     int cx = kPortraitW / 2, ry = px(ring_y()), gpx = px(tok::overlayGlyph);
     for (int i : {Prev, Next}) {
@@ -374,12 +408,12 @@ void PullDown::draw_player(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect
             continue;
         const char* n = i == Prev ? "previous" : "next";
         int gx = cx + (i - Play) * px(tok::overlayGlyphOffset);
-        draw_glyph_press(c, g, n, gpx, gx, ry, press_.look(i, now), 256);
+        draw_glyph_press(c, g, n, gpx, gx, ry, press ? press_.look(i, now) : 0, 256);
         draw_centered(c, g.glyph(n, gpx), gx, ry, kWhite, 256);
     }
     if (clip(c, box_of(Play), d)) {
         int ring = px(tok::overlayRing), stroke = px(tok::ringStrokeFocused);
-        draw_ring_press(c, g, ring, stroke, cx, ry, press_.look(Play, now), 256);
+        draw_ring_press(c, g, ring, stroke, cx, ry, press ? press_.look(Play, now) : 0, 256);
         draw_centered(c, g.ring(ring, stroke), cx, ry, kWhite, 256);
         draw_centered(c, g.glyph(info_.playing ? "pause" : "play", ring / 2), cx, ry, kWhite, 256);
     }
@@ -391,10 +425,8 @@ void PullDown::draw_player(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect
     int tfirst = tb - (track_lines_[0] - 1) * track_box_[0];
     int afirst = tfirst - px(tok::overlayTextPitch) - (track_lines_[1] - 1) * track_box_[1];
     Rect text{px(tok::edge), px(track_top()), px(canvas_w() - tok::edge), kPortraitH};
-    fx tl = press_.look(Track, now);
-    PressGlow* tg = Track == press_.on.item     ? glow_.follow(Track, tl, press_.framed(Track, now))
-                    : Track == press_.back.item ? back_glow_.follow(Track, tl, press_.framed(Track, now))
-                                                : nullptr;
+    fx tl = press ? press_.look(Track, now) : 0;
+    PressGlow* tg = press ? glow_of(Track, tl, now) : nullptr;
     if (tg) {
         const TextStyle* sts[2] = {&ts, &as};
         const std::string* ss[2] = {&info_.title, &info_.artist};
@@ -454,21 +486,20 @@ void PullDown::press_icons(std::vector<Icon>& out)
         out.push_back({nullptr, in, in / 2});
 }
 
-void PullDown::mark_drawn(int64_t now)
+void PullDown::mark_drawn()
 {
     drawn_ok_ = true;
     drawn_ = info_;
-    for (int i = 0; i < kItems; i++)
-        drawn_lit_[i] = press_.lit(i, now);
 }
 
-void PullDown::render(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d)
+void PullDown::render(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d, bool press)
 {
     Scope scope(Fit::Kept, "pull");
     d = d.intersect(kScreen);
     c.set_clip(d);
     c.ground(d, tok::key_layer);
-    mark_drawn(now);
+    if (!press)
+        mark_drawn();
     TextStyle ls = role::overlayLabel.style();
     int ex = to64(tok::edge), eb = px(tok::edge) + f.ascent(ls.px);
     Rect label{ex >> 6, eb - f.ascent(ls.px), (ex + f.width64(ls, "exit") + 63) >> 6, eb + f.descent(ls.px)};
@@ -476,20 +507,17 @@ void PullDown::render(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d)
         f.draw(c, ls, "exit", ex, eb, kWhite, alpha256(tok::overlayDim));
     for (int i = Bluetooth; i <= Brighter; i++)
         if (has(i) && clip(c, box_of(i), d))
-            draw_tile(c, f, g, i, now);
+            draw_tile(c, f, g, i, now, press);
     Rect v = value_box();
     if (has(Brightness) && clip(c, v, d)) {
         c.fill_aa(Rect64::of(v, Zoom{}), tok::color_tile, 256);
-        fx lit = press_.look(Brightness, now);
-        PressGlow* glow = Brightness == press_.on.item ? glow_.follow(Brightness, lit, press_.framed(Brightness, now))
-                          : Brightness == press_.back.item
-                              ? back_glow_.follow(Brightness, lit, press_.framed(Brightness, now))
-                              : nullptr;
+        fx lit = press ? press_.look(Brightness, now) : 0;
+        PressGlow* glow = press ? glow_of(Brightness, lit, now) : nullptr;
         std::string pct = std::to_string(info_.brightness) + "%";
         centered(c, f, pct.c_str(), v, alpha256(role::listPrimary.alpha), glow);
         corner(c, f, "brightness", v, 256);
     }
-    draw_player(c, f, g, now, d);
+    draw_player(c, f, g, now, d, press);
 }
 
 }

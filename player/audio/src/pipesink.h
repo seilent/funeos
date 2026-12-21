@@ -151,6 +151,7 @@ public:
         return e ? e : f;
     }
     bool dac() const override { return cur_->dac(); }
+    bool eq_dac() const override { return cur_->eq_dac(); }
     uint32_t dropped() const override { return cur_->dropped(); }
     bool codec_paths() const override { return cur_->codec_paths(); }
     void bind_recover(void (*fn)(void*, uint32_t), void* ctx) override

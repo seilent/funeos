@@ -192,6 +192,7 @@ public:
     virtual bool dac() const { return true; }
     virtual bool next_dac() const { return dac(); }
     virtual bool own_dac() const { return false; }
+    virtual bool eq_dac() const { return dac(); }
     virtual bool lpa() const { return false; }
     virtual bool codec_paths() const { return false; }
     virtual bool native_rate(const PcmFormat&) const { return true; }

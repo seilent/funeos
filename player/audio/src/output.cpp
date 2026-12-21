@@ -944,7 +944,7 @@ void Engine::output_loop()
             mix_w_.wake(WakePrefs);
     };
     auto select_row = [&]() {
-        int out = int(open && !sink_->dac() ? EqOut::Pipe : EqOut::Dac);
+        int out = int(open && !sink_->eq_dac() ? EqOut::Pipe : EqOut::Dac);
         row_codec = pipe_codec_.load(std::memory_order_relaxed);
         eq = eqs[out];
         uint32_t cap = 0;
@@ -965,7 +965,7 @@ void Engine::output_loop()
     };
 
     auto xf_slot = [&]() {
-        if (!open || dop || fmt.channels != 2 || info.channels != 2 || !sink_->dac())
+        if (!open || dop || fmt.channels != 2 || info.channels != 2 || !sink_->eq_dac())
             return -1;
         for (int i = 0; i < kEqRates; i++)
             if (kEqRateList[i] == orate)
@@ -1010,7 +1010,7 @@ void Engine::output_loop()
     };
 
     auto tb_slot = [&]() {
-        if (!open || dop || info.channels != 2 || !sink_->dac())
+        if (!open || dop || info.channels != 2 || !sink_->eq_dac())
             return -1;
         for (int i = 0; i < kEqRates; i++)
             if (kEqRateList[i] == orate)
@@ -1067,7 +1067,7 @@ void Engine::output_loop()
             tb_cur = 0;
     };
 
-    auto wd_ok = [&]() { return open && !dop && fmt.channels == 2 && info.channels == 2 && sink_->dac(); };
+    auto wd_ok = [&]() { return open && !dop && fmt.channels == 2 && info.channels == 2 && sink_->eq_dac(); };
 
     auto wd_restart = [&]() {
         wd_cur = wd_ok() ? width_want_.load(std::memory_order_relaxed) : kWidthOff;
@@ -3109,7 +3109,7 @@ void Engine::output_loop()
             fill = 0;
             hist_head = hist_count = 0;
         }
-        replay_dac = sink_->dac();
+        replay_dac = sink_->eq_dac();
         mix_sync(MixMute, 1);
         written -= replay;
         owed = 0;
@@ -3331,7 +3331,7 @@ void Engine::output_loop()
             if (usb_on && !dop)
                 usb_target(info.channels, hist_want);
             bool usb_moved = hist_want[0] != usb_hist[0] || hist_want[1] != usb_hist[1];
-            if (!dop && (sink_->dac() != replay_dac || mixed || usb_moved))
+            if (!dop && (sink_->eq_dac() != replay_dac || mixed || usb_moved))
                 rerender(n);
             else
                 rewrite(n);

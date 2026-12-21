@@ -1166,7 +1166,8 @@ private:
     std::vector<uint32_t> flats_, strip_col_;
     int64_t part_put_ = 0, put_owed_ = 0;
     int64_t scratch_paint_ns_ = 0, scratch_copy_ns_ = 0, band_ns_ = 0, band_b_ = 0, copy_ns_ = 0, copy_b_ = 0;
-    int64_t warm_end_ = -1, show_tick_ = -1;
+    int64_t warm_end_ = -1, show_tick_ = -1, owed_from_ = -1;
+    bool owed_armed_ = false;
     Src src_;
     Run run_;
     GpuPaths paths_;

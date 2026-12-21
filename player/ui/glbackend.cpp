@@ -403,6 +403,15 @@ bool GlBackend::open()
         kinds[(size_t)k - 1] = (uint8_t)(kSlotRest | (d.kind == GpuKind::Band && !d.piece ? kSlotAhead : 0));
     }
     table_.open(live, kinds);
+    if constexpr (board::kGlOwnCopy && board::kGlUpSpans == 0) {
+        std::vector<uint32_t> owed;
+        for (size_t i = 0; i < pool_.size(); i++)
+            if (pool_cls_[i] >= 0 && pool_cls_[i] < (int)classes_.size() && !classes_[(size_t)pool_cls_[i]].group)
+                owed.push_back(pool_[i].id);
+        table_.own_owe(std::move(owed));
+    }
+    owed_from_ = -1;
+    owed_armed_ = false;
     for (KeyRec& r : recs_)
         r = KeyRec{};
     open_ = true;
@@ -1684,6 +1693,14 @@ void GlBackend::rest_step(const RestTick& tick)
                     p_->gpu_rest_copy(pool_[i].id);
                     break;
                 }
+    if (owed_from_ >= 0 && !warm_owed()) {
+        int64_t now = prof::mono_ns();
+        log_info("funeos: gl warm owed done at %lld ms, %lld ms after the first frame, own copies %d at rest and %d "
+                 "forced, %d left\n",
+                 (long long)(now / 1000000), (long long)((now - owed_from_) / 1000000), table_.owed_rest(),
+                 table_.owed_forced(), table_.owed_left());
+        owed_from_ = -1;
+    }
     if (tick.pan || !p_ || p_->gpu_off() || !open() || !warm_owed())
         return;
     uint16_t hl = held_.t == (uint8_t)Try::Stale ? held_.stale_layer : held_.miss.layer;
@@ -4639,6 +4656,9 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
             if (seq) {
                 posted_seq_ = seq;
                 posted_ = cur_;
+                if (!std::exchange(owed_armed_, true))
+                    owed_from_ = prof::mono_ns();
+                table_.own_go();
             }
             h.posted(seq);
             if (warm_owed()) {

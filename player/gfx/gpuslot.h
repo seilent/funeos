@@ -86,6 +86,7 @@ enum class GpuDefer : uint8_t { None, Run, Named };
 
 constexpr uint8_t kSlotRest = 1, kSlotAhead = 2;
 constexpr int kGpuCopyRows = 320;
+constexpr int kOwedEvery = 4;
 
 class SlotTable : SlotTail<board::kGlUpSpans> {
 public:
@@ -97,8 +98,21 @@ public:
     void clear()
     {
         slots_.clear();
+        owed_.clear();
+        owed_go_ = false;
+        owed_rest_ = owed_forced_ = owed_skips_ = 0;
         wipe_clear();
     }
+    void own_owe(std::vector<uint32_t> ids)
+    {
+        owed_ = std::move(ids);
+        owed_go_ = false;
+        owed_rest_ = owed_forced_ = owed_skips_ = 0;
+    }
+    void own_go() { owed_go_ = true; }
+    int owed_left() const { return (int)owed_.size(); }
+    int owed_rest() const { return owed_rest_; }
+    int owed_forced() const { return owed_forced_; }
     int slots() const { return (int)slots_.size(); }
     int bufs(int slot) const { return slot < 1 || slot > (int)slots_.size() ? 0 : slots_[slot - 1].n; }
     bool bound(int slot) const { return slot >= 1 && slot <= (int)slots_.size() && slots_[slot - 1].on; }
@@ -192,10 +206,13 @@ private:
     void span_ring(int slot, int j);
     int wipe_take(int room, int64_t& left);
     void copy_say(const char* how, uint32_t seq, const Rec& b, int y0, int y1);
-    template <class Slots> static auto rest_pick(Slots& slots) -> decltype(&slots.front().b[0]);
+    template <class Slots> static auto rest_pick(Slots& slots, int pass) -> decltype(&slots.front().b[0]);
+    int owed_pick() const;
 
     std::vector<Slot> slots_;
-    std::vector<uint32_t> last_;
+    std::vector<uint32_t> last_, owed_;
+    bool owed_go_ = false;
+    int owed_rest_ = 0, owed_forced_ = 0, owed_skips_ = 0;
     Rec* used_[kGlMaxDraws][kGlSrcs] = {};
     uint32_t skips_ = 0, guard_ = 0;
     uint64_t upload_ = 0;

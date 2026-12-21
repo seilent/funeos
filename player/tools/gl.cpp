@@ -467,7 +467,7 @@ struct Gpu {
     EGLContext ctx = nullptr;
     Prog fill, tex, expo, strip, cover, ground, reground, box, scrim, mix, mixn[3];
     bool strip_on = true, snap_on = true, own_log = false, no_clear = false, slot_read = false;
-    int draw_time = 0, timed = 0, frame_time = 0, frame_lines = 0, tail_lines = 0, own_lines = 0, own_imports = 0;
+    int draw_time = 0, timed = 0, frame_time = 0, frame_lines = 0, tail_lines = 0, own_lines = 0, own_made = 0;
     GLint max_tex = 0;
     std::vector<double> draw_us;
     Buf mixh;
@@ -1274,8 +1274,8 @@ void up(Gpu& g)
     g.own_log = fd::board::kGlOwnCopy && getenv("FUNEOS_GL_OWNLOG") != nullptr;
     g.no_clear = getenv("FUNEOS_GL_NOCLEAR") != nullptr;
     if (g.own_log)
-        say("FUNEOS_GL_OWNLOG set: own rebind lines, each frame's rebind set, and own copy lines, each import, at "
-            "most %d of each; own sum lines, a window of 1 s or more each, at most %u",
+        say("FUNEOS_GL_OWNLOG set: own rebind lines, each frame's rebind set, and own made lines, each layer's first "
+            "use, at most %d of each; own sum lines, a window of 1 s or more each, at most %u",
             kFrameLines, kSumLines);
     if (g.no_clear)
         say("FUNEOS_GL_NOCLEAR set, frames draw without the ground clear");
@@ -1443,12 +1443,8 @@ void on_import(Gpu& g, const gp::Import& m, int fd)
     if (!ok)
         say("import %u %ux%u pitch %u fourcc 0x%x failed egl 0x%x", m.id, m.w, m.h, m.pitch, m.fourcc,
             g.egl.GetError());
-    if (ok && fd::board::kGlOwnCopy && !kUp && b.role == gp::Role::Layer) {
+    if (ok && fd::board::kGlOwnCopy && !kUp && b.role == gp::Role::Layer)
         b.owned = true;
-        ok = own_copy(g, b);
-        if (ok && g.own_log && g.own_imports < kFrameLines && ++g.own_imports)
-            say("own copy id %u %ux%u texture %u fbo %u", m.id, b.w, b.h, b.own, b.own_fbo);
-    }
     if (ok)
         g.bufs[m.id] = b;
     else
@@ -1794,6 +1790,22 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         upload(g, (const unsigned char*)&f + gp::frame_bytes(f.cmd.count), &win().drawn, true);
     } else {
         bool sum = g.own_log && g.sum.lines < kSumLines;
+        std::set<uint32_t> made;
+        for (uint32_t i = 0; i < c.count; i++)
+            for (int k = 0; k < fd::gl_srcs(c.draws[i].op); k++) {
+                uint32_t id = c.draws[i].src[k];
+                Buf& b = g.bufs[id];
+                if (!b.owned || b.own)
+                    continue;
+                gl_rebind(g, b, nullptr, 0, false);
+                if (!own_copy(g, b)) {
+                    say("own copy of layer %u at frame %u failed, the helper ends", id, f.seq);
+                    _exit(6);
+                }
+                made.insert(id);
+                if (g.own_log && g.own_made < kFrameLines && ++g.own_made)
+                    say("own made seq %u id %u %ux%u texture %u fbo %u", f.seq, id, b.w, b.h, b.own, b.own_fbo);
+            }
         if constexpr (fd::board::kGlOwnAhead > 0)
             for (uint32_t i = 0; i < c.count; i++) {
                 const GlDraw& d = c.draws[i];
@@ -1812,13 +1824,14 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
             }
         for (uint32_t id : fresh) {
             Buf& b = g.bufs[id];
-            gl_rebind(g, b, nullptr, 0, dirty);
+            bool copy = dirty && !made.count(id);
+            gl_rebind(g, b, nullptr, 0, copy);
             if (g.own_log && g.own_lines < kFrameLines && ++g.own_lines)
                 say("own rebind seq %u id %u %s %s", f.seq, id, dirty ? "dirty" : "first",
-                    b.owned && dirty ? "copied" : "kept");
+                    b.owned && copy ? "copied" : made.count(id) ? "made" : "kept");
             if (sum) {
                 g.sum.rebinds++;
-                if (b.owned && dirty) {
+                if (b.owned && (copy || made.count(id))) {
                     g.sum.copied++;
                     g.sum.bytes += (uint64_t)b.w * b.h * 4;
                     g.sum.ids[id]++;

@@ -13226,7 +13226,7 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
         auto holds = [&](uint32_t b0, uint32_t b) {
             if (lv) {
                 std::string_view t = s.substr(b0, b - b0), k = stripped(t);
-                uint32_t kb = b0 + (uint32_t)(k.data() - t.data()), ke = kb + (uint32_t)k.size();
+                uint32_t kb = b0 + (uint32_t)(k.data() - t.data()), ke = d == Dir::Rtl ? kb + (uint32_t)k.size() : b;
                 return less ? holds_run(span(kb, ke), kb) : fonts_.span64(st, *lv, off + kb, off + ke) <= wide;
             }
             if (!bidi && !less)
@@ -13243,8 +13243,8 @@ bool Saver::mv_rows(const TextStyle& st, std::string_view s, int width, std::vec
                     }
                 return holds_run(part, b0);
             }
-            std::string_view t = s.substr(b0, b - b0);
-            return fonts_.run(st, stripped(t), d).width64 <= wide;
+            std::string_view t = s.substr(b0, b - b0), k = stripped(t);
+            return fonts_.run(st, d == Dir::Rtl ? k : t.substr((size_t)(k.data() - t.data())), d).width64 <= wide;
         };
         for (uint32_t b0 = p0; b0 < pe;) {
             any.clear();

@@ -4315,6 +4315,8 @@ private:
     bool sprite_may(int64_t cost, int bands, bool whole = false) const;
     bool sprite_floor(int bands, bool whole) const;
     bool sprite_room(int64_t cost, int bands, bool whole) const;
+    int64_t sprite_tail() const;
+    int64_t sprite_left(bool whole) const;
     void still_tick(Presenter& p);
     bool peek_home_next() const;
     bool peek_t8() const;
@@ -6363,7 +6365,9 @@ private:
         uint64_t sig = 0;
         uint32_t gen = 0;
         bool retry = false, owed = false, kept = false;
-        int64_t ns[4] = {}, top[4] = {}, was[4] = {};
+        int64_t ns[4] = {}, top[4] = {}, was[4] = {}, was2[2] = {};
+        pos64 at = 0;
+        int dir = 0;
     } peek_run_, menu_run_, qp_run_;
     struct WarmBands {
         int band = 0, wa = 0, done = 0, throws = 0, thrown = 0, restarts = 0;
@@ -6399,7 +6403,7 @@ private:
     uint32_t still_pans_ = 0, still_seq_ = 0;
     uint64_t still_up_ = 0;
     int64_t tick_ns_ = 0, sprite_wake_ = -1, frame_qp_ns_ = 0, tick_tail_ns_ = 0, slices_end_ = -1, wake_ns_ = 0,
-            tick_from_ = 0;
+            tick_from_ = 0, tail_top_ = 0, tail_was_ = 0;
     int tick_ran_ = 0;
     bool slicing_ = false, input_quiet_ = false;
     int peek_decays_ = 0, peek_hold_ticks_ = 0;

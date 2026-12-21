@@ -1376,20 +1376,28 @@ void App::still_tick(Presenter& p)
     still_ = moved || !animating() ? 0 : still_ + 1;
 }
 
+int64_t App::sprite_tail() const { return slicing_ ? std::max({tick_tail_ns_, tail_top_, tail_was_}) : 0; }
+
+int64_t App::sprite_left(bool whole) const
+{
+    int64_t used = prof::mono_ns() - tick_from_ + sprite_tail();
+    if (!rest_animating())
+        return period_ns_ - (whole || reserve_off_ ? 0 : std::min(move_ns_, period_ns_ / 2)) - used;
+    return period_ns_ - frame_ns_ - used;
+}
+
 bool App::sprite_room(int64_t cost, int bands, bool whole) const
 {
     if (input_waiting_ && input_waiting_())
         return false;
     if (sprite_bands_ >= 0)
         return bands < sprite_bands_;
-    int64_t used = prof::mono_ns() - tick_from_ + (slicing_ ? tick_tail_ns_ : 0);
+    int64_t left = sprite_left(whole);
     if (!rest_animating()) {
         if (whole)
-            return (cost > 0 && cost <= period_ns_ - used) || (bands == 0 && cost == 0);
-        return bands == 0 ||
-               (cost > 0 && cost <= period_ns_ - (reserve_off_ ? 0 : std::min(move_ns_, period_ns_ / 2)) - used);
+            return (cost > 0 && cost <= left) || (bands == 0 && cost == 0);
+        return bands == 0 || (cost > 0 && cost <= left);
     }
-    int64_t left = period_ns_ - frame_ns_ - used;
     if (whole)
         return cost > 0 ? cost <= left
                         : bands == 0 && left > 0 && !page_moving() && !panning() && !pan_drag_ && !np_moving() &&
@@ -3472,18 +3480,22 @@ int App::qp_slices(int64_t now, bool active, int64_t room, const char* by, int r
             r.sig = key;
             r.owed = false;
             r.kept = false;
+            if (r.top[1])
+                r.was2[r.dir] = r.top[1];
             for (int i = 0; i < 4; i++) {
                 if (r.top[i])
                     r.was[i] = r.top[i];
                 r.top[i] = 0;
             }
+            r.dir = v.pos > r.at ? 0 : v.pos < r.at ? 1 : r.dir;
+            r.at = v.pos;
         }
-        auto admit = [&r](int k) { return r.top[k] ? r.ns[k] : std::max(r.ns[k], r.was[k]); };
+        auto admit = [&r](int k) { return r.top[k] ? r.ns[k] : std::max(r.ns[k], k == 1 ? r.was2[r.dir] : r.was[k]); };
         Rect panel = pan_qp();
         Surface qs = qpl_.surface();
         uint8_t* qm = mask_of(qpl_);
         int band = (kPortraitH + kSpriteBands - 1) / kSpriteBands;
-        int64_t t0 = prof::mono_ns();
+        int64_t t0 = prof::mono_ns(), tl = sprite_tail(), rl = sprite_left(false), ul = t0 - tick_from_ + tl;
         int n = 0, cl = 0;
         char costs[512];
         bool cost_log = log_frames_on();
@@ -3567,8 +3579,8 @@ int App::qp_slices(int64_t now, bool active, int64_t room, const char* by, int r
         }
         fonts_.begin_frame(kGlyphCap);
         if (n > 0 && log_frames_on())
-            log_info("funeos: qp prebuild slice %d bands %.2f ms, %s, by %s\n", n, (prof::mono_ns() - t0) / 1e6,
-                     r.stage ? "owed" : "done", by);
+            log_info("funeos: qp prebuild slice %d bands %.2f ms, %s, by %s, room %.2f used %.2f tail %.2f ms\n", n,
+                     (prof::mono_ns() - t0) / 1e6, r.stage ? "owed" : "done", by, rl / 1e6, ul / 1e6, tl / 1e6);
         if (cl > 0)
             log_info("funeos: qp band stage:row ms/est by %s:%s\n", by, costs);
         return n;
@@ -47641,8 +47653,15 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
     int64_t f0 = prof::mono_ns();
     frame_begin_ns_ = f0;
     frame_qp_ns_ = 0;
-    if (slices_end_ >= 0)
+    if (slices_end_ >= 0) {
         tick_tail_ns_ = f0 - slices_end_;
+        if (fitted_) {
+            tail_top_ = std::max(tail_top_, tick_tail_ns_);
+        } else if (tail_top_) {
+            tail_was_ = tail_top_;
+            tail_top_ = 0;
+        }
+    }
     slices_end_ = -1;
     if (!step_on_) {
         int64_t t = step_last_ < 0 ? now : step_time(now);

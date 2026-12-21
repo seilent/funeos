@@ -501,7 +501,7 @@ void Style::prepare(int64_t now)
     if (shows(Screen::Np))
         cell_roles(kCellNp, np_cell_, ids, cn.phone, cn.phone_key, card, tm_.to >= 0 ? tm_.np_from : -1);
     for (int i = 0; i < kRecentCells; i++)
-        want(kCellRecent + i, shown_.home.recent[i], false);
+        want(kCellRecent + i, shown_.home.songs[i], true);
     const Side& al = sides_[to].screen == (int)Screen::Album || sides_[to].screen == (int)Screen::Playlist
                          ? sides_[to]
                          : sides_[front_];

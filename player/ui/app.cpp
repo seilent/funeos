@@ -12142,6 +12142,8 @@ void App::dialog_accept(int64_t now)
                 sys_->usb_audio_answer();
         } else if (over_ == Over::Guard && guard_go_ == GuardGo::UsbDac) {
             guard_go_ = GuardGo::UsbAnswer;
+        } else if (guard_note_up(now) && guard_note_go_ == GuardGo::UsbDac) {
+            guard_note_go_ = GuardGo::UsbAnswer;
         }
     } else if (item == "cancel" && dialog_ == DialogKind::Usb) {
         if (sys_)
@@ -12226,6 +12228,8 @@ void App::sys_event(const SysEvent& e, int64_t now)
             close_overlay(now);
         if (guard_go_ == GuardGo::UsbAnswer)
             guard_go_ = GuardGo::UsbDac;
+        if (guard_note_go_ == GuardGo::UsbAnswer)
+            guard_note_go_ = GuardGo::UsbDac;
         break;
     case SysEvent::ConfirmClose:
         if (confirm_open())
@@ -25961,6 +25965,14 @@ void App::guard_leave(PageId mode, GuardGo go, int64_t now)
         return;
     }
     guard_toast(mode, now);
+    guard_note_page_ = mode;
+    guard_note_go_ = go;
+    guard_note_shows_ = toast_.shows();
+}
+
+bool App::guard_note_up(int64_t now) const
+{
+    return guard_note_shows_ && toast_.shows() == guard_note_shows_ && toast_up(now);
 }
 
 void App::guard_event(const Event& e, int64_t now)
@@ -26081,8 +26093,32 @@ void App::leave_held(int64_t now)
     }
     PageId mode = guard_page_;
     GuardGo go = guard_go_;
-    uint32_t turns = turns_;
     close_guard(now, false);
+    guard_go(mode, go, now);
+}
+
+void App::note_held(int64_t now)
+{
+    if (guard_note_go_ == GuardGo::Leave) {
+        mode_leave(now);
+        return;
+    }
+    if (over_ == Over::Volume) {
+        vol_.dismiss();
+        over_ = Over::None;
+        over_moving_ = over_closing_ = false;
+        full_redraw("note_held");
+    }
+    toast_drop(now);
+    guard_go(guard_note_page_, guard_note_go_, now);
+}
+
+void App::guard_go(PageId mode, GuardGo go, int64_t now)
+{
+    uint32_t turns = turns_;
+    int depth = 0;
+    if constexpr (board::kStyleUi)
+        depth = style_on() ? style_.depth() : 0;
     guard_pass_ = mode;
     switch (go) {
     case GuardGo::Leave:
@@ -26125,7 +26161,10 @@ void App::leave_held(int64_t now)
         break;
     }
     guard_pass_ = PageId::Hub;
-    if (turns_ != turns && held(mode) && !leaving(mode))
+    bool moved = turns_ != turns;
+    if constexpr (board::kStyleUi)
+        moved = moved || (style_on() && style_.depth() != depth);
+    if (moved && held(mode) && !leaving(mode))
         leave_mode_page(mode);
 }
 
@@ -26958,8 +26997,9 @@ void App::run_event(const Event& e, int64_t now)
     Shown pressed_on = shown_at(e.pressed());
     bool on_bl1 = pressed_on.over == Over::Guard && (pressed_on.phase == Phase::Page || pressed_on.phase == Phase::Np);
     bool on_mode = (pressed_on.phase == Phase::Page || pressed_on.phase == Phase::PageEnter) && guarded(top());
+    bool on_note = guard_note_up(now);
     bool arm = e.kind == Ev::PlayHold && e.src == Src::Board && !continuation(e) &&
-               (on_bl1 || (on_mode && !lock_shown_)) && (exit_ready() || page_moving()) &&
+               (on_bl1 || on_note || (on_mode && !lock_shown_)) && (exit_ready() || page_moving() || on_note) &&
                (over_ == Over::None || over_ == Over::Volume || (over_ == Over::Guard && !over_closing_));
     bool tap = e.src == Src::Board && e.tap_at >= 0;
     if ((e.kind != Ev::PlayHoldLong || e.src != Src::Board) && !(tap && e.tap_at < exit_at_))
@@ -26972,7 +27012,9 @@ void App::run_event(const Event& e, int64_t now)
         swipe_seen_ = swipe_watched_ = false;
     if (e.kind == Ev::TouchUp)
         swipe_lift(e, now);
+    note_arm_ = arm && on_note;
     handle(e, now);
+    note_arm_ = false;
     if (e.kind == Ev::TouchDown) {
         kbd_down_x_ = e.x;
         kbd_down_y_ = e.y;
@@ -26983,8 +27025,9 @@ void App::run_event(const Event& e, int64_t now)
     }
     if (e.kind == Ev::TouchUp)
         press_up(now);
-    if (arm && exit_ready()) {
+    if (arm && (exit_ready() || on_note)) {
         exit_hold_ = true;
+        exit_note_ = on_note;
         exit_over_ = over_;
         exit_at_ = e.ms;
     }
@@ -27231,9 +27274,14 @@ void App::handle(Event e, int64_t now)
     if ((off_ && !off_key(e.kind)) || (hold_end && !(holds_ & hb)))
         return;
     if (e.kind == Ev::PlayHoldLong) {
-        if (exit_hold_ && e.src == Src::Board && exit_ready() &&
-            (over_ == exit_over_ || (exit_over_ == Over::Volume && over_ == Over::None)))
-            leave_held(now);
+        bool note = std::exchange(exit_note_, false);
+        if (exit_hold_ && e.src == Src::Board && (exit_ready() || note) &&
+            (over_ == exit_over_ || (exit_over_ == Over::Volume && over_ == Over::None))) {
+            if (note)
+                note_held(now);
+            else
+                leave_held(now);
+        }
         exit_hold_ = false;
         return;
     }
@@ -27266,6 +27314,8 @@ void App::handle(Event e, int64_t now)
             log_info("funeos: qp prebuild drop, input\n");
         }
     }
+    if (std::exchange(note_arm_, false))
+        return;
     if (touch && vol_drop(e))
         return;
     if (e.kind == Ev::PowerHold && !board::kHosted &&

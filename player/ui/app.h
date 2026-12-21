@@ -2870,10 +2870,13 @@ private:
     void open_guard(PageId mode, GuardGo go, int64_t now);
     void close_guard(int64_t now, bool motion);
     void guard_leave(PageId mode, GuardGo go, int64_t now);
+    bool guard_note_up(int64_t now) const;
     void guard_event(const Event& e, int64_t now);
     bool guard_player_key(const Event& e, int64_t now);
     void refuse_usb_dac(int64_t now);
     void leave_held(int64_t now);
+    void note_held(int64_t now);
+    void guard_go(PageId mode, GuardGo go, int64_t now);
     void leave_mode_page(PageId id);
     void mode_pause(PageId id);
     void apply_lists(int64_t now);
@@ -6901,7 +6904,7 @@ private:
     int input_depth_ = 0, system_depth_ = 0;
     int held_seg_ = -1;
     Event held_down_;
-    bool exit_hold_ = false;
+    bool exit_hold_ = false, exit_note_ = false, note_arm_ = false;
     Over exit_over_ = Over::None;
     int64_t exit_at_ = -1;
     int64_t hdr_hold_at_ = -1;
@@ -6917,7 +6920,9 @@ private:
     int64_t guard_down_at_ = -1;
     fx guard_x_ = 0, guard_y_ = 0;
     PageId guard_page_ = PageId::Bt;
-    GuardGo guard_go_ = GuardGo::Leave;
+    GuardGo guard_go_ = GuardGo::Leave, guard_note_go_ = GuardGo::Leave;
+    PageId guard_note_page_ = PageId::Bt;
+    uint32_t guard_note_shows_ = 0;
     PageId guard_pass_ = PageId::Hub;
     enum class SeekEdge : uint8_t { None, Landed, End };
     SeekRamp ramp_;

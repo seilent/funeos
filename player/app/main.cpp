@@ -4207,8 +4207,9 @@ template <class P> struct PageLoop {
 #ifdef FD_BOARD_A105
 const char* const kSetupWhys[] = {"protective mbr", "primary header crc", "backup entry crc", "primary entry 5 renamed",
     "primary entry 29 present", "primary entry 13 overlaps", "primary userdata not last", "backup sector count",
-    "tail not zero", "storage is unsafe to write", "internal storage unreadable", "record mismatch",
-    "state old/bad/none", "no room for fune", "internal storage unreadable", "formatting failed", "backup write",
+    "the end of storage is not empty", "storage is unsafe to write", "internal storage unreadable",
+    "partitions differ from fune's setup", "state old/bad/none", "no room for fune", "internal storage unreadable",
+    "formatting failed", "internal storage could not be written",
     "could not switch to android", "stock copy running"};
 
 void setup_words(const std::vector<SizeChoice>& sizes, std::vector<std::string>& values, std::vector<std::string>& items)

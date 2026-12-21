@@ -409,7 +409,7 @@ std::string upt_confirm_text(const UptInfo& info)
     if (info.sign == UptSign::Older)
         return upt_result_text("seq");
     if (info.why == "statement key")
-        return std::string(board::kUpdateFile) + " has an unknown key";
+        return std::string(board::kUpdateFile) + " is signed with an unknown key";
     if (info.why == upt_error_name(UptError::Seq))
         return std::string(board::kUpdateFile) + " failed the check";
     return upt_result_text("badsig");

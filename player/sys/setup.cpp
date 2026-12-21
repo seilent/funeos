@@ -26,6 +26,7 @@ constexpr uint32_t kSendExtCsd = 8, kR1Adtc = 0xb5;
 constexpr size_t kAlignBytes = 4096;
 constexpr uint32_t kZeroHead = 8, kTailChunk = 2048;
 constexpr uint64_t kGiB = 2097152;
+constexpr const char* kNotWritten = "internal storage could not be written";
 
 const char* shape_name(const GptCopy& c)
 {
@@ -179,7 +180,7 @@ std::string tail_check(BlockDev& d, const DiskCheck& k)
                 continue;
             const uint8_t* s = buf.data() + (size_t)i * kSector;
             if (std::any_of(s, s + kSector, [](uint8_t v) { return v != 0; }))
-                return "tail not zero";
+                return "the end of storage is not empty";
         }
         at += m;
     }
@@ -324,7 +325,7 @@ DiskCheck setup_check(BlockDev& d, bool full)
     bool again = shape_of(k.primary) == GptShape::Old && rs == SetupState::SplitStarted;
     for (const GptCopy* c : {&k.primary, &k.backup})
         if (tracked && !again && shape_of(*c) == GptShape::New && !(gpt_split_of(*c) == k.rec.split)) {
-            fail(k, "record mismatch");
+            fail(k, "partitions differ from fune's setup");
             return k;
         }
     using S = GptShape;
@@ -439,18 +440,18 @@ std::string setup_split(BlockDev& d, const DiskCheck& k, const Split& s)
     if (!gpt_split(op, s, n, r.new_primary, r.new_backup))
         return "split out of range";
     if (!zero_sectors(d, op.parts[kStockParts - 1].first, kZeroHead) || !zero_sectors(d, s.funeos_first, kGptAlign))
-        return "zero write";
+        return failed("zero write", kNotWritten);
     r.state = SetupState::SplitStarted;
     r.split = s;
     if (!record_write(d, r, true))
-        return "record write";
+        return failed("record write", kNotWritten);
     if (!write_copy(d, r.new_backup, false))
-        return "backup write";
+        return failed("backup write", kNotWritten);
     if (!write_copy(d, r.new_primary, true))
-        return "primary write";
+        return failed("primary write", kNotWritten);
     r.state = SetupState::FormatPending;
     if (!record_write(d, r, false))
-        return "record write";
+        return failed("record write", kNotWritten);
     return "";
 }
 
@@ -458,13 +459,13 @@ std::string setup_repair(BlockDev& d, DiskCheck& k)
 {
     uint64_t n = d.sectors();
     if (k.repair_primary && !write_copy(d, gpt_mirror(k.backup, n), true))
-        return "primary repair";
+        return failed("primary repair", kNotWritten);
     if (k.repair_backup && !write_copy(d, gpt_mirror(k.primary, n), false))
-        return "backup repair";
+        return failed("backup repair", kNotWritten);
     if (k.pending) {
         k.rec.state = SetupState::FormatPending;
         if (!record_write(d, k.rec, false))
-            return "record write";
+            return failed("record write", kNotWritten);
     }
     if (k.repair_primary)
         k.primary = gpt_read(d, true);
@@ -479,7 +480,7 @@ std::string setup_done(BlockDev& d, DiskCheck& k)
     if (!k.rec.valid || k.rec.state == SetupState::Done)
         return "";
     k.rec.state = SetupState::Done;
-    return record_write(d, k.rec, false) ? "" : "record write";
+    return record_write(d, k.rec, false) ? "" : failed("record write", kNotWritten);
 }
 
 std::vector<std::string> mke2fs_args(const FormatIo& io, uint64_t first, uint64_t last)
@@ -534,7 +535,7 @@ std::string setup_restore(BlockDev& d, const DiskCheck& k, const RestoreIo& io)
             return "no original table";
         GptCopy o = gpt_parse(op, true, n);
         if (!zero_sectors(d, o.parts[kStockParts - 1].first, kZeroHead))
-            return "zero write";
+            return failed("zero write", kNotWritten);
         if (r.state != SetupState::RestoreStarted) {
             const GptCopy& c = shape_of(k.primary) == GptShape::New ? k.primary : k.backup;
             bool payload = !r.payload;
@@ -547,18 +548,18 @@ std::string setup_restore(BlockDev& d, const DiskCheck& k, const RestoreIo& io)
             }
             r.state = SetupState::RestoreStarted;
             if (!record_write(d, r, payload))
-                return "record write";
+                return failed("record write", kNotWritten);
         }
         if (!write_copy(d, ob, false))
-            return "backup write";
+            return failed("backup write", kNotWritten);
         if (!write_copy(d, op, true))
-            return "primary write";
+            return failed("primary write", kNotWritten);
     }
     if (!io.stock_slot || !io.stock_slot())
         return "could not switch to android";
     r.state = SetupState::Restored;
     if (!record_write(d, r, false))
-        return "record write";
+        return failed("record write", kNotWritten);
     if (io.fastboot && !io.fastboot())
         fprintf(stderr, "funeos: setup way back: bootonce-bootloader not written\n");
     return "";

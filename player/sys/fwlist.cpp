@@ -356,7 +356,7 @@ std::string fw_title(const FwImage& m)
     if (m.known && !signed_row(m))
         return "install the safe version?";
     if (m.cls == FwClass::UnknownKey)
-        return "unknown key firmware?";
+        return "install firmware with an unknown key?";
     if (!signed_row(m))
         return "install unsigned firmware?";
     std::string v = bare_title(m.title.empty() ? fw_shown(m.version, m.build, m.name) : m.title);
@@ -375,7 +375,7 @@ std::pair<std::string, std::string> fw_body(const FwImage& m, const std::string&
                                : "to go back: settings > system > about > go back"};
     std::string v = bare_title(m.title.empty() ? fw_shown(m.version, m.build, m.name) : m.title), kv = bare_title(k);
     bool sg = signed_row(m);
-    std::string two = !sg || m.older || m.test || !m.id ? kSettingsBack : !m.rescue ? "to come back, hold volume up at power on" : "";
+    std::string two = !sg || m.older || m.test || !m.id ? kSettingsBack : !m.rescue ? "to go back: hold volume up at power on" : "";
     if (m.known)
         return {"this restarts the dap to install it", ""};
     if (m.damaged)
@@ -391,7 +391,7 @@ std::pair<std::string, std::string> fw_body(const FwImage& m, const std::string&
                 kSettingsBack};
     if (!m.id)
         return {kImageTest, kSettingsBack};
-    return {k.empty() ? std::string("restarts to install. K stays as the safe version")
+    return {k.empty() ? std::string("this restarts the dap to install it. the safe version stays")
                       : "this restarts the dap to install it. " + kv + " stays as the safe version",
             two};
 }
@@ -530,7 +530,7 @@ std::string fw_line(const FwList& L, const FwLineCtx& c)
         return only_k ? std::string("copy a fune .upt to a card folder")
                       : "copy " + std::string(lone) + " to the card root";
     if (L.not_listed > 0)
-        return std::to_string(L.not_listed) + " not listed: old, unsigned, other unit";
+        return std::to_string(L.not_listed) + " not listed: old, unsigned or for another model";
     if (L.not_read > 0)
         return std::string(L.timed              ? "stopped after 5 s, "
                            : L.cut && L.pkg_cut ? "32 of each listed, "
@@ -539,8 +539,8 @@ std::string fw_line(const FwList& L, const FwLineCtx& c)
                                                 : "") +
                std::to_string(L.not_read) + " unreadable";
     if (L.capped)
-        return L.walk_timed ? "stopped after 3 s, put images near the root"
-                            : "stopped at 4096 files, put images higher up";
+        return L.walk_timed ? "stopped after 3 s, put update files near the card root"
+                            : "stopped at 4096 files, put update files near the card root";
     if (!c.paged.empty())
         return c.paged;
     return c.running.empty() ? "" : (c.package ? "firmware " : "running ") + c.running;

@@ -24,7 +24,7 @@ std::string upt_arm_text(const std::string& why)
     if (why.find(" boot tries left, want ") != std::string::npos)
         return "too few boot tries are left";
     if (why == "unsigned, statement key")
-        return f + " has an unknown key";
+        return f + " is signed with an unknown key";
     if (why == "unsigned, statement board")
         return f + " is not for this model";
     if (why == "unsigned, statement size")

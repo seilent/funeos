@@ -341,9 +341,18 @@ These parts of the images are not built here.
 - R1: the AIC8800D80 firmware from the AICSemi archive, with no license text
 - AP80: HiBy's stock 3.10 kernel and rootfs
 - HiBy M500: in `init_boot.img`, HiBy's own `init_boot` ramdisk kept whole under the funeOS init (its first stage init
-  as `init.real`, its kernel modules and their load lists, `build/m500/init/mkcpio6.py`), HiBy's touch driver
-  `gt9xx.ko`, and its `cnss_utils.ko`, Bluetooth power driver `btpower.ko` and Bluetooth SLIMbus driver `bt_fm_slim.ko`
-  (each modinfo `license=GPL v2`), with no source offer
+  as `init.real`, its kernel modules and their load lists, `build/m500/init/mkcpio6.py`), and these HiBy kernel modules
+  the funeOS init loads, each pinned by sha256 in `build/m500/init/mods.sha256`, with no source offer:
+  - the touch driver `gt9xx.ko`, `cnss_utils.ko`, the Bluetooth power driver `btpower.ko` and the Bluetooth SLIMbus
+    driver `bt_fm_slim.ko` (each modinfo `license=GPL v2`)
+  - the audio drivers `q6_pdr_dlkm.ko`, `q6_notifier_dlkm.ko`, `snd_event_dlkm.ko`, `gpr_dlkm.ko`, `spf_core_dlkm.ko`,
+    `audpkt_ion_dlkm.ko`, `audio_pkt_dlkm.ko`, `q6_dlkm.ko`, `adsp_loader_dlkm.ko`, `audio_prm_dlkm.ko`,
+    `pinctrl_lpi_dlkm.ko`, `swr_dlkm.ko`, `swr_ctrl_dlkm.ko`, `wcd_core_dlkm.ko`, `mbhc_dlkm.ko`, `wcd9xxx_dlkm.ko`,
+    `stub_dlkm.ko`, `pm2250_spmi_dlkm.ko`, `rouleur_dlkm.ko`, `wcd937x_dlkm.ko`, `aw883xx_dlkm.ko`,
+    `bolero_cdc_dlkm.ko`, `machine_dlkm.ko`, `rouleur_slave_dlkm.ko`, `va_macro_dlkm.ko`, `tx_macro_dlkm.ko`,
+    `rx_macro_dlkm.ko`, `wsa881x_analog_dlkm.ko` and `wcd937x_slave_dlkm.ko` (each modinfo `license=GPL v2`)
+  - the audio drivers `sa_sound_settings_dlkm.ko`, `cs43198_dlkm.ko` and `hiby_m500_plat_dlkm.ko` (each modinfo
+    `license=GPL`)
 - HiBy M500: the WCN3950 Bluetooth firmware (`cmbtfw13.tlv`, `cmnv13s.bin`) is not in the image. The firmware stays on
   the unit's own `bluetooth` partition, and funeos-bt copies it to RAM at each start, with the unit's Bluetooth
   address written into the RAM copy of `cmnv13s.bin`

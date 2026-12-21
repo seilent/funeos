@@ -1,0 +1,2 @@
+modem /vendor/firmware_mnt vfat ro,nodev,nosuid,noexec
+dsp /vendor/dsp ext4 ro,noload,nodev,nosuid,noexec

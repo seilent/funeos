@@ -5,7 +5,7 @@ set -eu
 : "${RB:?RB is the reboot helper}"
 : "${FLASH:?FLASH is the funeos-m500-flash binary}"
 : "${SLOT:?SLOT is the funeos-m500slot binary}"
-: "${MODDIR:?MODDIR holds the .ko files named in modules.list}"
+: "${MODDIR:?MODDIR holds the .ko files named in modules.list and audio.list}"
 : "${OUT:?OUT is the image output dir}"
 : "${EXTRA:?EXTRA is the recovery list build/m500/recovery/extra.sh writes}"
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -17,11 +17,20 @@ echo syntax-ok
 MARK=$(sed -n 's/^MARK=//p' $HERE/rel.sh)
 [ -n "$MARK" ] && grep -qF "kFormatMark[] = \"$MARK\"" $HERE/../../../installer/core/m500.cpp ||
     { echo "rel.sh MARK and the installer's kFormatMark differ" >&2; exit 1; }
+PINS=$HERE/mods.sha256
+N=0
 set --
-while read -r M A; do
-    [ -n "$M" ] || continue
-    set -- "$@" "755:m500w/mods/$M=$MODDIR/$M"
-done < $HERE/modules.list
+for L in modules.list audio.list; do
+    while read -r M A; do
+        [ -n "$M" ] || continue
+        [ "$(cut -c67- $PINS | grep -c -x -F "$M")" = 1 ] || { echo "$M has no single pin in mods.sha256" >&2; exit 1; }
+        N=$((N + 1))
+        set -- "$@" "755:m500w/mods/$M=$MODDIR/$M"
+    done < $HERE/$L
+done
+[ "$(grep -c . $PINS)" = "$N" ] || { echo "mods.sha256 pins a module no list names" >&2; exit 1; }
+(cd "$MODDIR" && sha256sum --quiet -c "$PINS") || { echo "a module in $MODDIR differs from mods.sha256" >&2; exit 1; }
+echo "modules pinned: $N"
 while read -r L; do
     [ -n "$L" ] || continue
     set -- "$@" "$L"
@@ -30,7 +39,8 @@ lz4 -dc $KDIR/stk/ramdisk > $T/stock.cpio
 python3 -I $HERE/mkcpio6.py $T/stock.cpio $T/rel.cpio $HERE/rel.sh \
     755:m500w/busybox=$BUSYBOX 755:m500w/adbd=$ADBD 755:m500w/rb=$RB \
     755:usr/libexec/funeos-m500-flash=$FLASH 755:usr/libexec/funeos-m500slot=$SLOT \
-    644:m500w/modules.list=$HERE/modules.list 644:m500w/mounts.list=$HERE/mounts.list "$@" | tail -n 40
+    644:m500w/modules.list=$HERE/modules.list 644:m500w/audio.list=$HERE/audio.list \
+    644:m500w/mounts.list=$HERE/mounts.list "$@" | tail -n 40
 lz4 -l -9 -c $T/rel.cpio > $T/rel.cpio.lz4
 mkbootimg --header_version 4 --ramdisk $T/rel.cpio.lz4 --os_version 13.0.0 --os_patch_level 2024-12 -o $OUT/init_boot_m500rel.img
 ls -la $OUT/init_boot_m500rel.img

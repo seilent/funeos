@@ -122,6 +122,15 @@ usbdebug() {
   V=$($B sed -n 's/^[[:space:]]*usbDebug[[:space:]]*=[[:space:]]*//p' $F | $B tail -n 1 | $B tr -d '\r ')
   [ "$V" = on ]
 }
+mods() {
+  while read M A; do
+    [ -n "$M" ] || continue
+    if ! $B insmod /m500w/mods/$M $A 2> /m500.err; then
+      read ER < /m500.err
+      log "mod fail $M $ER"
+    fi
+  done < $1
+}
 down() {
   $B sync
   $B reboot -f
@@ -153,13 +162,7 @@ while read M; do
   [ -e /m500.ld/$M ] || NF=$((NF + 1))
 done < /lib/modules/modules.load.recovery
 log "modules done fails=$NF"
-while read M A; do
-  [ -n "$M" ] || continue
-  if ! $B insmod /m500w/mods/$M $A 2> /m500.err; then
-    read ER < /m500.err
-    log "mod fail $M $ER"
-  fi
-done < /m500w/modules.list
+mods /m500w/modules.list
 I=0
 while [ $I -lt 60 ]; do
   nodes
@@ -178,11 +181,6 @@ bounded_run 8 log /dev/kmsg true $RESC --held
 KEY=0
 [ -f /tmp/funeos-rescue.key ] && KEY=1
 $B rm -f /tmp/funeos-rescue.key /tmp/funeos-rescue.done
-while read S D T O; do
-  [ -n "$S" ] || continue
-  $B mkdir -p $D
-  $B mount -t $T -o ${O:-ro} /dev/block/by-name/$S $D || log "mount fail $S"
-done < /m500w/mounts.list
 UM=0
 FRESH=0
 REQ=
@@ -308,6 +306,27 @@ while [ $RS = 0 ] && [ ! -e $UD/funeos/install-window ]; do
   $REC run nostart
   [ -x $UD/rootfs/start ] && RS=1
 done
+SUF=$($B sed -n 's/^androidboot.slot_suffix = "_\(.\)"$/\1/p' /proc/bootconfig)
+if [ -e /sys/module/msm_poweroff/parameters/download_mode ]; then
+  echo 0 > /sys/module/msm_poweroff/parameters/download_mode || log "download mode off fail"
+else
+  log "download mode switch missing"
+fi
+mods /m500w/audio.list
+while read S D T O; do
+  [ -n "$S" ] || continue
+  $B mkdir -p $D
+  $B mount -t $T -o ${O:-ro} /dev/block/by-name/${S}_$SUF $D || log "mount fail ${S}_$SUF"
+done < /m500w/mounts.list
+$B mkdir -p /lib/firmware
+for F in /vendor/firmware_mnt/image/*; do
+  [ -e "$F" ] && $B ln -s "$F" "/lib/firmware/${F##*/}"
+done
+if [ -e /sys/kernel/boot_adsp/boot ]; then
+  echo 1 > /sys/kernel/boot_adsp/boot || log "adsp boot fail"
+else
+  log "adsp loader missing"
+fi
 if [ $RS = 1 ]; then
   $B mkdir -p $UD/rootfs/dev $UD/rootfs/proc $UD/rootfs/sys $UD/rootfs/tmp $UD/rootfs/data/funeos
   $B mount --bind /dev $UD/rootfs/dev
@@ -318,7 +337,6 @@ if [ $RS = 1 ]; then
   $B chroot $UD/rootfs /start < /dev/null > $UD/rootfs.log 2>&1 &
   SP=$!
   log "rootfs start $SP"
-  SUF=$($B sed -n 's/^androidboot.slot_suffix = "_\(.\)"$/\1/p' /proc/bootconfig)
   if [ -n "$SUF" ]; then
     slotmark $SP $SUF &
   else

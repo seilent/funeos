@@ -47449,8 +47449,14 @@ bool App::library_due(int64_t now) const
         return false;
     if (off_ || storage_ || style_on() || (waits && over_ != Over::None))
         return true;
-    return (phase_ == Phase::Home && !pan_moving_ && !pan_drag_) || phase_ == Phase::Np ||
-           (phase_ == Phase::Page && page_idle(top(), now));
+    if (phase_ == Phase::Home) {
+        if (move_.live() || pan_moving_ || pan_drag_)
+            return false;
+        if (qp_front_)
+            return !qp_.scrolling() && !qp_.tile_moving(now);
+        return !home_scroll_.moving() && !home_drag_ && !home_moving(now);
+    }
+    return phase_ == Phase::Np || (phase_ == Phase::Page && page_idle(top(), now));
 }
 
 void App::close_card_overlays(int64_t now)

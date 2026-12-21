@@ -50,7 +50,7 @@ struct LinkHello {
     std::string bind_token;
     uint64_t boot_id = 0;
     std::string web_nonce, web_id;
-    bool web_account = false, playlists_off = false;
+    bool web_account = false, web_usb_setup = false, playlists_off = false;
     std::vector<LinkAboutLine> about;
 };
 

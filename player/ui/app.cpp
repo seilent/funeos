@@ -17139,9 +17139,14 @@ WebWant App::web_want() const
     w.run = w.hold && !(sys_ && sys_->formatting());
     w.radio = w.hold && !usb;
     w.opening = web_opens_;
+    if (sys_) {
+        w.usb_ip = sys_->usb_net_ip();
+        w.usb_dev = sys_->usb_net_dev();
+        w.usb_host = sys_->usb_net_host();
+    }
     if (up) {
-        w.ip = sys_->usb_net_ip();
-        w.dev = sys_->usb_net_dev();
+        w.ip = w.usb_ip;
+        w.dev = w.usb_dev;
         return w;
     }
     const WifiModel& m = wifi_page_.model();
@@ -17160,6 +17165,12 @@ void App::set_web_model(const WebModel& m, int64_t now)
     if (((m.sessions > 0 && web_m_.sessions == 0) || (web_m_.armed && !m.armed)) && phase_ == Phase::Page &&
         top() == PageId::Web)
         np_free_at_ = std::max(np_free_at_, now);
+    if (m.usb_made && !web_m_.usb_made) {
+        if (off_)
+            wake(now);
+        toast_.show(now, "web ui",
+                    m.usb_label.empty() ? "account set up over usb" : m.usb_label + " set up the account over usb");
+    }
     if (m != web_m_)
         web_m_ = m;
     if (!(m.now == web_now_))
@@ -17346,7 +17357,8 @@ void App::web_rows()
     const std::vector<std::string> browsers = {"none", "not ready", "8 remembered"};
     std::string user = !web_m_.ready ? "not ready" : web_m_.user.empty() ? "no account" : web_m_.user;
     std::string suffix = std::string(web_m_.ready && web_m_.slowed ? ", too many tries" : "") +
-                         (web_m_.ready && web_m_.unsaved ? ", not saved" : "");
+                         (web_m_.ready && web_m_.unsaved ? ", not saved" : "") +
+                         (web_m_.ready && web_m_.usb_made && !web_m_.user.empty() ? ", set up over usb" : "");
     std::string where = web_address(), head;
     bool shared = where == "starting" || where == "no network";
     std::vector<std::string> values = {

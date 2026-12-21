@@ -341,6 +341,14 @@ public:
     void web_arm() { web_arm_ = true; }
     void web_disarm() { web_arm_ = false; }
     bool web_armed() const { return web_arm_; }
+    void web_usb(const std::string& host) { web_usb_host_ = host; }
+    bool web_usb_made() const { return web_usb_made_; }
+    const std::string& web_usb_label() const { return web_usb_label_; }
+    void web_usb_seen()
+    {
+        web_usb_made_ = false;
+        web_usb_label_.clear();
+    }
     const WebAsk* web_ask() const { return web_ask_.gen ? &web_ask_ : nullptr; }
     void web_answer(bool ok, int64_t now);
     void web_forget(uint32_t id, int64_t now);
@@ -413,7 +421,7 @@ private:
         Step step = idle;
         uint32_t token = 0;
         int64_t used = 0;
-        bool known = false, reset = false, confirm = false;
+        bool known = false, reset = false, confirm = false, usb = false;
         WebKey commit{}, next{}, key{};
         WebToken evicted;
         std::string label;
@@ -492,6 +500,8 @@ private:
     void web_hello(Peer& p, LinkHello& reply);
     bool web_command(Peer& p, LinkCommand& c, int64_t now);
     bool web_pairing(const Peer& p) const;
+    bool web_usb_open(const Peer& p) const;
+    void web_paired(Peer& p, int64_t now);
     void web_signin();
     void web_pair_begin(Peer& p, LinkCommand& c, int64_t now);
     void web_pair_end(Peer& p, LinkCommand& c, int64_t now);
@@ -1027,7 +1037,8 @@ private:
     WebAuth* web_ = nullptr;
     WebAsk web_ask_;
     std::shared_ptr<WebOp> web_login_;
-    bool web_arm_ = false;
+    bool web_arm_ = false, web_usb_made_ = false;
+    std::string web_usb_host_, web_usb_label_;
     int64_t web_signed_ = 0;
     std::set<std::string> web_waived_;
     uint32_t web_n_ = 0;

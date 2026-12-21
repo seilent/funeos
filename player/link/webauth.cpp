@@ -404,18 +404,20 @@ void WebAuth::load()
         pool("gave no secret");
     wipe(v);
     g = read_store(dir_ + "/login", v, 1024, why);
+    bool no_login = g == Read::absent;
     if (g == Read::ok) {
         Reader r{v};
         char magic[4];
         WebAccount a;
-        if (r.take(magic, 4) && !memcmp(magic, kWebLoginMagic, 4)) {
+        bool ours = r.take(magic, 4) && !memcmp(magic, kWebLoginMagic, 4);
+        if (ours) {
             a.user = r.str();
             r.take(&a.iterations, sizeof a.iterations);
             r.take(a.salt.data(), a.salt.size());
             r.take(a.w0.data(), a.w0.size());
             r.take(a.L.data(), a.L.size());
         }
-        if (r.ok && r.at == v.size())
+        if (ours && r.ok && r.at == v.size())
             account_ = a;
         else
             bad("login", "form");
@@ -424,6 +426,7 @@ void WebAuth::load()
         bad("login", why);
     }
     g = read_store(dir_ + "/tokens", v, 4096, why);
+    lost_ = no_login && g != Read::absent;
     if (g == Read::ok) {
         Reader r{v};
         char magic[4];
@@ -513,6 +516,7 @@ void WebAuth::set_account(const WebAccount& a)
 {
     account_ = a;
     dirty_login_ = true;
+    lost_ = false;
     refake();
 }
 
@@ -520,6 +524,7 @@ void WebAuth::drop_account()
 {
     account_ = WebAccount();
     dirty_login_ = true;
+    lost_ = false;
     epoch_++;
     refake();
 }
@@ -528,6 +533,7 @@ void WebAuth::keep()
 {
     kept_account_ = account_;
     kept_tokens_ = tokens_;
+    kept_lost_ = lost_;
     for (const Admit& a : admits_)
         if (a.evicted.id && a.epoch == epoch_)
             kept_tokens_.push_back(a.evicted);
@@ -594,6 +600,7 @@ void WebAuth::poll()
             account_ = kept_account_;
             refake();
         }
+        lost_ = kept_lost_;
         if (epoch_ == kept_epoch_)
             tokens_ = kept_tokens_;
         else

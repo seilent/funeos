@@ -47,6 +47,7 @@ public:
     virtual bool usb_net_failed() const { return false; }
     virtual bool usb_net_off() const { return false; }
     virtual std::string usb_net_ip() const { return ""; }
+    virtual std::string usb_net_host() const { return ""; }
     virtual std::string usb_net_dev() const { return ""; }
     virtual void usb_net_clear() {}
     virtual uint32_t usb_net_clears() const { return 0; }
@@ -219,6 +220,7 @@ public:
     bool usb_net_failed() const override { return s_.usb_net_failed(); }
     bool usb_net_off() const override { return s_.usb_net_off(); }
     std::string usb_net_ip() const override { return s_.usb_net_ip(); }
+    std::string usb_net_host() const override { return s_.usb_net_host(); }
     std::string usb_net_dev() const override { return s_.usb_net_dev(); }
     void usb_net_clear() override { s_.usb_net_clear(); }
     uint32_t usb_net_clears() const override { return s_.usb_net_clears(); }

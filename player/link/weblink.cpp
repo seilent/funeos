@@ -127,6 +127,7 @@ void LinkServer::web_hello(Peer& p, LinkHello& reply)
     reply.web_nonce = bytes_of(p.web->nonce.data(), p.web->nonce.size());
     reply.web_id = bytes_of(web_->id().data(), web_->id().size());
     reply.web_account = web_->account() != nullptr;
+    reply.web_usb_setup = web_usb_open(p);
 }
 
 bool LinkServer::web_command(Peer& p, LinkCommand& c, int64_t now)
@@ -1358,6 +1359,12 @@ bool LinkServer::web_pairing(const Peer& p) const
     return false;
 }
 
+bool LinkServer::web_usb_open(const Peer& p) const
+{
+    return board::kUsbWeb && p.web && web_ && !web_usb_host_.empty() && p.web->ip == web_usb_host_ &&
+           web_->ready() && web_->loaded() && !web_->lost() && !web_->account();
+}
+
 void LinkServer::web_pair_begin(Peer& p, LinkCommand& c, int64_t now)
 {
     WebPeer& w = *p.web;
@@ -1374,12 +1381,13 @@ void LinkServer::web_pair_begin(Peer& p, LinkCommand& c, int64_t now)
         p.s->fail(c, proto::err::busy, "wait", now);
         return;
     }
-    if (!web_armed() && web_signed_ && t - web_signed_ < kWebPairCoolMs && web_waived_.size() < kWebIpsMax &&
+    bool usb = web_usb_open(p);
+    if (!usb && !web_armed() && web_signed_ && t - web_signed_ < kWebPairCoolMs && web_waived_.size() < kWebIpsMax &&
         web_waived_.insert(w.ip).second) {
         p.s->fail(c, proto::err::refused, "refused", now);
         return;
     }
-    if (!web_armed()) {
+    if (!usb && !web_armed()) {
         int64_t until = web_->pair_cool.fail(w.ip, t);
         fprintf(stderr, "funeos: web pairing from %s refused, not armed, wait %lld s\n", w.ip.c_str(),
                 (long long)(until > t ? until - t : 0) / 1000);
@@ -1390,7 +1398,9 @@ void LinkServer::web_pair_begin(Peer& p, LinkCommand& c, int64_t now)
         p.s->fail(c, proto::err::badValue, "refused", now);
         return;
     }
-    web_arm_ = false;
+    if (!usb)
+        web_arm_ = false;
+    w.usb = usb;
     web_defer(p, c, WebPeer::begin, web_->run([](WebOp& o) {
         WebRandom r;
         return r.fill(o.sk.data(), o.sk.size()) && r.fill(o.nd.data(), o.nd.size()) &&
@@ -1468,19 +1478,24 @@ void LinkServer::web_answer(bool ok, int64_t now)
         p->s->fail(p->web->c, proto::err::refused, "refused", now);
         return;
     }
-    WebPeer& w = *p->web;
-    web_->pair_cool.clear(ip);
+    web_paired(*p, now);
+}
+
+void LinkServer::web_paired(Peer& p, int64_t now)
+{
+    WebPeer& w = *p.web;
+    web_->pair_cool.clear(w.ip);
     w.token = web_->new_id();
     if (!w.token)
-        return p->s->close("random");
+        return p.s->close("random");
     w.step = WebPeer::paired;
     auto seal = std::make_unique<WebSeal>(w.op->key, false);
     w.seal = seal.get();
-    p->s->web_seal(std::move(seal));
-    p->s->web_left(proto::webAccountMs, now);
+    p.s->web_seal(std::move(seal));
+    p.s->web_left(proto::webAccountMs, now);
     LinkWriter r;
     r.u32(proto::tag::WEB_PAIR_END_reply::tokenId, w.token);
-    p->s->reply(w.c, r, now);
+    p.s->reply(w.c, r, now);
 }
 
 void LinkServer::web_account(Peer& p, LinkCommand& c, int64_t now)
@@ -1492,6 +1507,13 @@ void LinkServer::web_account(Peer& p, LinkCommand& c, int64_t now)
     };
     if (!c.sealed || w.step != WebPeer::paired) {
         wipe_body();
+        p.s->fail(c, proto::err::refused, "refused", now);
+        return;
+    }
+    if (w.usb && !web_->committing() && !web_usb_open(p)) {
+        wipe_body();
+        w.step = WebPeer::done;
+        link_wipe(w.op->pad.data(), w.op->pad.size());
         p.s->fail(c, proto::err::refused, "refused", now);
         return;
     }
@@ -1885,6 +1907,7 @@ void LinkServer::web_end(int64_t now)
 {
     web_ask_ = WebAsk();
     web_arm_ = false;
+    web_usb_host_.clear();
     web_bye([](const Peer&) { return true; }, proto::val::BYE_REASON::refused, now);
 }
 
@@ -1949,6 +1972,7 @@ void LinkServer::web_drop_account(int64_t now)
         return;
     web_->drop_account();
     web_->drop_tokens();
+    web_usb_seen();
     web_bye([](const Peer&) { return true; }, proto::val::BYE_REASON::refused, now);
     web_->save();
 }
@@ -1986,6 +2010,16 @@ void LinkServer::web_done(Peer& p, int64_t now)
         p.s->web_left(proto::webPairEndMs, now);
         return;
     case WebPeer::sas: {
+        if (w.usb && !web_usb_open(p)) {
+            w.step = WebPeer::done;
+            link_wipe(o.pad.data(), o.pad.size());
+            p.s->fail(w.c, proto::err::refused, "refused", now);
+            return;
+        }
+        if (w.usb) {
+            web_paired(p, now);
+            return;
+        }
         if (web_ask_.gen) {
             w.step = WebPeer::done;
             p.s->fail(w.c, proto::err::busy, "busy", now);
@@ -2005,6 +2039,10 @@ void LinkServer::web_done(Peer& p, int64_t now)
     case WebPeer::account:
         w.step = WebPeer::authed;
         p.s->web_authed();
+        if (w.usb) {
+            web_usb_made_ = true;
+            web_usb_label_ = w.label;
+        }
         if (w.reset)
             web_bye([&](const Peer& x) { return &x != &p; }, proto::val::BYE_REASON::refused, now);
         web_evicted(w, now);

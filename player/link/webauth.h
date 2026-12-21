@@ -186,6 +186,7 @@ public:
 
     bool ready() const { return ready_; }
     bool loaded() const { return loaded_; }
+    bool lost() const { return lost_; }
     bool remake();
     const std::array<uint8_t, proto::webIdBytes>& id() const { return id_; }
     const WebAccount* account() const { return account_.user.empty() ? nullptr : &account_; }
@@ -250,7 +251,7 @@ private:
     uint32_t epoch_ = 0, kept_epoch_ = 0, kept_own_ = 0;
     uint8_t failed_ = 0;
     bool ready_ = true, loaded_ = false, faked_ = false, dirty_ids_ = false, dirty_login_ = false,
-         dirty_tokens_ = false;
+         dirty_tokens_ = false, lost_ = false, kept_lost_ = false;
 };
 
 std::string web_clean(const std::string& s);

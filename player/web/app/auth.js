@@ -156,8 +156,16 @@ export async function remembered(app, first) {
   return null;
 }
 
-export async function pairBegin(app) {
+export function firstPage(hello) {
+  return !hello ? 'first' : hello.webAccount ? 'login' : hello.webUsbSetup ? 'usb' : 'first';
+}
+
+export async function pairBegin(app, usb = false) {
   const { s, hello } = await app.session();
+  if (usb && !hello.webUsbSetup) {
+    s.close('usb setup closed');
+    return { gone: hello };
+  }
   const sk = random(32);
   const pb = x25519(sk, BASE);
   const nb = random(L.C.webPairNonceBytes);
@@ -208,6 +216,13 @@ export async function pairEnd(p, name) {
   p.s.sealer = sealer(k.key);
   wipe(k.key);
   return Object.assign(p, { pad: k.pad, token: k.token, tokenId: r.tokenId, label: name });
+}
+
+export function pairLeave(p) {
+  if (p.sk)
+    wipe(p.sk);
+  if (p.s)
+    p.s.close('pairing left');
 }
 
 export function pairDrop(p) {

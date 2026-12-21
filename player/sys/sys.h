@@ -161,6 +161,7 @@ public:
     bool usb_net_up() const { return usbnet_.up(); }
     bool usb_net_failed() const { return usbnet_.failed(); }
     const std::string& usb_net_ip() const { return usbnet_.ip(); }
+    const std::string& usb_net_host() const { return usbnet_.host(); }
     const std::string& usb_net_dev() const { return usbnet_.dev(); }
     void usb_net_clear() { usbnet_.clear(); }
     uint32_t usb_net_clears() const { return usbnet_.clears(); }

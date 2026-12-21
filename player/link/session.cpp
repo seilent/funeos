@@ -862,10 +862,13 @@ void LinkSession::hello(LinkCommand& c, int64_t now)
     }
     if (((hello_.features >> proto::feature::libDelete) & 1) && app_bit(proto::feature::libDelete) && hello_.boot_id)
         w.u64(t::bootId, hello_.boot_id);
-    if (!hello_.web_nonce.empty())
+    if (!hello_.web_nonce.empty()) {
         w.bytes(t::webNonce, hello_.web_nonce.data(), hello_.web_nonce.size())
             .bytes(t::webId, hello_.web_id.data(), hello_.web_id.size())
             .flag(t::webAccount, hello_.web_account);
+        if (hello_.web_usb_setup)
+            w.flag(t::webUsbSetup, true);
+    }
     if (((hello_.features >> proto::feature::about) & 1) && app_bit(proto::feature::about))
         for (const LinkAboutLine& a : hello_.about)
             w.rec(t::aboutLine, link_about_rec(a));

@@ -107,7 +107,7 @@ public:
 private:
     void opened();
     bool ready() const;
-    void start(const std::string& ip, const std::string& dev, int64_t now);
+    void start(const std::string& ip, const std::string& dev, const std::string& usb_host, int64_t now);
     void stop(int64_t now);
     void reap(int64_t now);
     void exited(int st, int64_t now);

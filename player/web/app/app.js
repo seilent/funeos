@@ -325,7 +325,7 @@ export class App {
       return;
     }
     first.s.close('no token');
-    this.login.show(first.hello.webAccount ? 'login' : 'first');
+    this.login.show(auth.firstPage(first.hello));
   }
 
   retry(why) {
@@ -406,8 +406,7 @@ export class App {
       this.retry();
       return;
     }
-    this.login.show(this.hello && this.hello.webAccount ? 'login' : 'first',
-      BYE[why] || 'disconnected from the device');
+    this.login.show(auth.firstPage(this.hello), BYE[why] || 'disconnected from the device');
   }
 
   signOut() {

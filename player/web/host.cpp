@@ -215,10 +215,10 @@ void WebHost::tick(const WebWant& w, int64_t now)
     if (!running_ && !sticky_ && auth_ && auth_->ready())
         address_.clear();
     if (!running_ && want && !auth_->faking() && pid_ <= 0 && (bind_at_ < 0 || now >= bind_at_))
-        start(w.ip, w.dev, now);
+        start(w.ip, w.dev, w.ip == w.usb_ip && w.dev == w.usb_dev ? w.usb_host : std::string(), now);
 }
 
-void WebHost::start(const std::string& ip, const std::string& dev, int64_t now)
+void WebHost::start(const std::string& ip, const std::string& dev, const std::string& usb_host, int64_t now)
 {
     serve_usb_ = !radio_;
     served_ = true;
@@ -298,6 +298,7 @@ void WebHost::start(const std::string& ip, const std::string& dev, int64_t now)
     ip_ = ip;
     dev_ = dev;
     running_ = true;
+    link_.web_usb(serve_usb_ ? usb_host : std::string());
     stopping_ = killed_ = reap_noted_ = false;
     address_ = "http://" + ip;
     epoll_event ev{};
@@ -572,6 +573,8 @@ WebModel WebHost::model()
     m.now = link_.web_now();
     m.trash = web_trash_of(link_.web_trash_head());
     m.trashed = link_.web_trashed();
+    m.usb_made = link_.web_usb_made();
+    m.usb_label = link_.web_usb_label();
     if (const WebAsk* k = link_.web_ask())
         m.ask = {k->gen, k->label, k->ip, k->sas, k->reset};
     return m;
@@ -585,10 +588,12 @@ void WebHost::arm()
 
 void WebHost::page(bool open)
 {
-    if (!open)
+    if (!open) {
         link_.web_disarm();
-    else if (auth_)
+        link_.web_usb_seen();
+    } else if (auth_) {
         auth_->pair_cool.clear();
+    }
 }
 
 void WebHost::answer(uint32_t gen, bool ok, int64_t now)

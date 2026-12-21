@@ -22,6 +22,7 @@ public:
     bool up() const { return up_; }
     bool failed() const { return failed_; }
     const std::string& ip() const { return dap_; }
+    const std::string& host() const { return host_; }
     const std::string& dev() const { return if_; }
 
 private:

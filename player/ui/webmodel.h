@@ -38,7 +38,7 @@ void web_dev_spawn(const std::string& dev, std::string& exe, std::string& root);
 struct WebWant {
     bool hold = false, run = false, radio = false;
     uint32_t opening = 0;
-    std::string ip, dev;
+    std::string ip, dev, usb_ip, usb_dev, usb_host;
 };
 
 struct WebBrowser {
@@ -119,9 +119,9 @@ struct WebAnswer {
 };
 
 struct WebModel {
-    std::string address, user, browser;
+    std::string address, user, browser, usb_label;
     bool ready = false, running = false, latched = false, armed = false, slowed = false, unsaved = false,
-         browsing = false;
+         browsing = false, usb_made = false;
     int sessions = 0, tries = 0;
     int64_t wait = 0;
     std::vector<std::string> ips;
@@ -135,6 +135,7 @@ struct WebModel {
     bool operator==(const WebModel& o) const
     {
         return address == o.address && user == o.user && browser == o.browser && browsing == o.browsing &&
+               usb_made == o.usb_made && usb_label == o.usb_label &&
                ready == o.ready && running == o.running && latched == o.latched && armed == o.armed &&
                slowed == o.slowed && unsaved == o.unsaved && sessions == o.sessions && tries == o.tries &&
                wait == o.wait && ips == o.ips &&

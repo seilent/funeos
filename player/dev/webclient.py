@@ -690,6 +690,7 @@ class Link:
         if not nonce or len(nonce) != p.num('webNonceBytes') or not web_id or len(web_id) != p.num('webIdBytes'):
             raise LinkError('HELLO reply has no web nonce or web id')
         self.hello = {'nonce': nonce, 'id': web_id, 'boot': get(r, 'bootId', 0), 'account': get(r, 'webAccount', 0),
+                      'usb_setup': get(r, 'webUsbSetup', 0),
                       'board': (get(r, 'board') or b'').decode(), 'version': (get(r, 'version') or b'').decode(),
                       'snap': get(r, 'snapRev', 0)}
         return self.hello

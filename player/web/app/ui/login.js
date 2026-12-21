@@ -100,6 +100,8 @@ export class Login {
       this.tab();
     else if (kind === 'first')
       this.arm(false, note);
+    else if (kind === 'usb')
+      this.account(false, null, note);
     else
       this.form(note, info);
   }
@@ -179,8 +181,7 @@ export class Login {
       return;
     }
     if (run !== this.run) {
-      if (p.s)
-        p.s.close('pairing left');
+      auth.pairLeave(p);
       return;
     }
     if (p.busy) {
@@ -252,14 +253,14 @@ export class Login {
       document.activeElement.blur();
   }
 
-  account(reset, p) {
-    const w = this.page(3);
+  account(reset, p, note) {
+    const w = this.page(p ? 3 : 0);
     const user = field('username', 'text', L.C.webLabelMaxBytes);
     const pass = field('password', 'password', L.C.webPassMaxBytes);
     const again = field('confirm password', 'password', L.C.webPassMaxBytes);
     pass.input.autocomplete = 'new-password';
     again.input.autocomplete = 'new-password';
-    const err = el('div', 'err f-sb10');
+    const err = el('div', 'err f-sb10', note || '');
     const go = button('done', () => this.setup(reset, p, user.input.value, pass.input, again.input, err, go));
     add(w, el('div', 'head f-caps30', reset ? 'reset the password' : 'set up the account'), user.f, pass.f, again.f,
       el('div', 'note f-z9', 'use a password only for this device'), err, add(el('div', 'btns'), go));
@@ -273,7 +274,7 @@ export class Login {
       err.textContent = bad;
       return;
     }
-    if (p.s.closed) {
+    if (p && p.s.closed) {
       auth.pairDrop(p);
       this.pairing = null;
       this.arm(reset, 'the pairing timed out: pair again');
@@ -283,11 +284,19 @@ export class Login {
     const password = passInput.value;
     passInput.value = '';
     againInput.value = '';
+    if (!p) {
+      err.textContent = 'setting up';
+      p = await this.usbPair(run);
+      if (!p)
+        return;
+    }
     try {
       const r = await auth.account(p, user, password, (f) => {
         err.textContent = 'setting up ' + Math.round(f * 100) + ' %';
       }, this.iterations);
       p.done = true;
+      r.hello.webAccount = true;
+      r.hello.webUsbSetup = false;
       if (run === this.run)
         this.app.adopt(r);
       else
@@ -296,8 +305,73 @@ export class Login {
       auth.pairDrop(p);
       if (run === this.run && this.pairing === p) {
         this.pairing = null;
-        this.arm(reset, 'the device did not take the account: pair again');
+        if (p.usb)
+          this.show(auth.firstPage(this.app.hello), 'the device did not take the account: try again');
+        else
+          this.arm(reset, 'the device did not take the account: pair again');
       }
     }
+  }
+
+  async usbPair(run) {
+    let p;
+    try {
+      p = await auth.pairBegin(this.app, true);
+    } catch (e) {
+      if (run === this.run)
+        this.show(auth.firstPage(this.app.hello), why(e));
+      return null;
+    }
+    if (run !== this.run) {
+      auth.pairLeave(p);
+      return null;
+    }
+    if (p.gone) {
+      this.show(auth.firstPage(p.gone), p.gone.webAccount ? 'an account is set up: sign in' : '');
+      return null;
+    }
+    if (p.unarmed) {
+      await this.freshPage(run);
+      return null;
+    }
+    if (p.busy || p.slowed) {
+      this.show('usb', p.busy ? 'the device is busy: try again' : 'too many tries: try again later');
+      return null;
+    }
+    p.usb = true;
+    this.pairing = p;
+    let r;
+    try {
+      r = await auth.pairEnd(p, this.app.name);
+    } catch (e) {
+      if (run === this.run && this.pairing === p) {
+        this.pairing = null;
+        this.show(auth.firstPage(this.app.hello), why(e));
+      }
+      return null;
+    }
+    if (run !== this.run || this.pairing !== p)
+      return null;
+    if (r.declined) {
+      this.pairing = null;
+      await this.freshPage(run);
+      return null;
+    }
+    return r;
+  }
+
+  async freshPage(run) {
+    let hello = null, note = '';
+    try {
+      const f = await this.app.session();
+      f.s.close('page pick');
+      hello = f.hello;
+    } catch (e) {
+      note = why(e);
+    }
+    if (run !== this.run)
+      return;
+    this.show(auth.firstPage(hello || this.app.hello),
+      note || (hello && hello.webAccount ? 'an account is set up: sign in' : ''));
   }
 }

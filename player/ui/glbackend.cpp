@@ -1786,11 +1786,11 @@ void GlBackend::warm_spans()
 }
 
 bool GlBackend::write(int key, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band,
-                      const SlotDamage* d, bool cells)
+                      const SlotDamage* d, bool cells, bool copy)
 {
     uint32_t done;
     if (!slot_ready(key, done) ||
-        !table_.write(key, layer, version, both, w, band, done, d, cells, gpu_key_def(key).piece))
+        !table_.write(key, layer, version, both, w, band, done, d, cells, gpu_key_def(key).piece, copy))
         return false;
     w.fold = gpu_fold_rows(shape(key));
     return true;
@@ -2332,7 +2332,7 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
             return true;
         int64_t row = (int64_t)l.t.w * (int64_t)sizeof(uint32_t) * (both && !cur ? 2 : 1);
         GpuWrite w;
-        if (budget < row || !write(key, id, l.ver, both && !cur, w, true, d))
+        if (budget < row || !write(key, id, l.ver, both && !cur, w, true, d, false, both && cur))
             return false;
         bool cols = gpu_key_def(key).kind == GpuKind::Master;
         SpanRows sr = span_rows(w, l.t.w, l.t.h, shape(key), budget, row, cols);

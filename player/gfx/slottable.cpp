@@ -144,7 +144,7 @@ int SlotTable::target(int slot, uint32_t layer, uint32_t version, bool band, uin
 }
 
 bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band, uint32_t done,
-                      const SlotDamage* d, bool cells, bool range)
+                      const SlotDamage* d, bool cells, bool range, bool copy)
 {
     if (!writable(slot))
         return false;
@@ -208,6 +208,7 @@ bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, Gpu
     sl.cur = sl.n == 1 ? -1 : sl.cur;
     sl.both = both;
     sl.wrange = range;
+    sl.wcopy = copy;
     sl.wlayer = layer;
     sl.wversion = version;
     return true;
@@ -280,7 +281,7 @@ void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rec
                          slot, b.layer, b.version, dirty.y0, dirty.y1, b.rows, b.h, (int)prefix, (int)whole, commits_,
                          (long long)ts.tv_sec * 1000000 + ts.tv_nsec / 1000);
             }
-        } else if (b.layer == sl.wlayer && b.version == sl.wversion) {
+        } else if (!sl.wcopy && b.layer == sl.wlayer && b.version == sl.wversion) {
             b.owed = b.owed.unite(owe ? *owe : dirty);
         }
     }
@@ -293,7 +294,7 @@ void SlotTable::wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rec
     else if (sl.both)
         sl.cur = -1;
     sl.writing = -1;
-    sl.both = sl.wrange = false;
+    sl.both = sl.wrange = sl.wcopy = false;
 }
 
 void SlotTable::land()

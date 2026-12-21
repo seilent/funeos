@@ -291,6 +291,7 @@ tools tools/early.cpp
 tools tools/socid.cpp
 tools tools/m500slot.cpp m500
 tools tools/m500bt.cpp m500
+tools tools/m500vendor.cpp m500
 tools tools/flock.cpp
 tools tools/gfxbench.cpp
 tools tools/mipbench.cpp

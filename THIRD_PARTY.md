@@ -342,8 +342,8 @@ These parts of the images are not built here.
 - AP80: HiBy's stock 3.10 kernel and rootfs
 - HiBy M500: in `init_boot.img`, HiBy's own `init_boot` ramdisk kept whole under the funeOS init (its first stage init
   as `init.real`, its kernel modules and their load lists, `build/m500/init/mkcpio6.py`), HiBy's touch driver
-  `gt9xx.ko`, and its `cnss_utils.ko` and Bluetooth power driver `btpower.ko` (each modinfo `license=GPL v2`), with no
-  source offer
+  `gt9xx.ko`, and its `cnss_utils.ko`, Bluetooth power driver `btpower.ko` and Bluetooth SLIMbus driver `bt_fm_slim.ko`
+  (each modinfo `license=GPL v2`), with no source offer
 - HiBy M500: the WCN3950 Bluetooth firmware (`cmbtfw13.tlv`, `cmnv13s.bin`) is not in the image. The firmware stays on
   the unit's own `bluetooth` partition, and funeos-bt copies it to RAM at each start, with the unit's Bluetooth
   address written into the RAM copy of `cmnv13s.bin`

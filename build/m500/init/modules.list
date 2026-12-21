@@ -1,3 +1,4 @@
 gt9xx.ko
 cnss_utils.ko
 btpower.ko
+bt_fm_slim.ko

@@ -40,6 +40,8 @@ const char* key_sub(SettingsPage::Key k)
     using K = SettingsPage::Key;
     switch (k) {
     case K::OutputPriority: return "jack or Bluetooth when both are connected";
+    case K::JackDetect:
+        return board::kPcmNeedsJack ? "play only with headphones in" : "pause when headphones are unplugged";
     case K::Gain: return "jack level: high 2 V, mid 1 V, low 0.5 V";
     case K::DsdOutput: return "EQ, crossfeed, tube and width are off with DoP";
     case K::JackOutput: return "line out for an amp, coax for a digital input";
@@ -285,6 +287,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::NoSynced:
     case Key::MvStyle:
     case Key::Quickplay:
+    case Key::JackDetect:
     case Key::ArtistPhoto:
     case Key::NavBar:
     case Key::NavOrder:
@@ -358,7 +361,10 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows() const
 
     constexpr bool host = board::kHosted;
     if (!host)
-        row(Key::OutputPriority, "priority", priority_shown(prefs_.output_priority), false);
+        row(Key::OutputPriority, "priority", priority_shown(priority_used(prefs_.output_priority, info_.jack_detect)),
+            false);
+    if (!host && info_.jack_reads)
+        row(Key::JackDetect, "headphone detect", prefs_.jack_detect ? "on" : "off", false);
     row(Key::VolumeStep, "volume step", std::to_string(prefs_.volume_step) + "%", false);
     row(Key::MaxVolume, "max volume", std::to_string(prefs_.max_volume), false);
     if (!host) {
@@ -1004,6 +1010,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::MvStyle:
     case Key::BatteryPercent:
     case Key::Quickplay:
+    case Key::JackDetect:
     case Key::ArtistPhoto:
     case Key::NavBar:
     case Key::NavOrder:
@@ -1143,6 +1150,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::Artists:
     case Key::BatteryPercent:
     case Key::Quickplay:
+    case Key::JackDetect:
     case Key::ArtistPhoto:
     case Key::NavBar:
     case Key::NavOrder:
@@ -1281,7 +1289,7 @@ int SettingsPage::get(Key k, const Prefs& p) const
     case Key::UsbOutput:
         return (int)p.usb_output;
     case Key::OutputPriority:
-        return (int)p.output_priority;
+        return (int)priority_used(p.output_priority, info_.jack_detect);
     case Key::Scrobble:
         return (int)p.scrobble;
     case Key::BtAudio:
@@ -1304,6 +1312,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.status_volume;
     case Key::Quickplay:
         return p.quickplay;
+    case Key::JackDetect:
+        return p.jack_detect;
     case Key::ArtistPhoto:
         return p.artist_photo;
     case Key::NavBar:
@@ -1473,6 +1483,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::Quickplay:
         p.quickplay = v != 0;
+        break;
+    case Key::JackDetect:
+        p.jack_detect = v != 0;
         break;
     case Key::ArtistPhoto:
         p.artist_photo = v != 0;

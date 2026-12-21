@@ -20,7 +20,6 @@ public:
         return present_;
     }
     bool detects() const { return detects_; }
-    bool keeps_volume() const { return !detects_ || state() == JackState::In; }
     int fd() const { return hs_.fd(); }
     JackState state() const
     {

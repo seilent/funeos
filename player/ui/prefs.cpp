@@ -380,6 +380,7 @@ std::string prefs_text(const Prefs& p)
             o += std::string(k) + "=" + v + "\n";
     };
     kv("outputPriority", priority_word(p.output_priority));
+    kv("jackDetect", p.jack_detect ? "on" : "off");
     kv("volumeStep", std::to_string(p.volume_step));
     kv("background", kBackgrounds[(int)p.background]);
     if (board::kBackgroundRow)
@@ -739,6 +740,9 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "batteryPercent" || k == "quickplay") {
             if (v == "on" || v == "off")
                 (k == "quickplay" ? p.quickplay : p.battery_percent) = v == "on";
+        } else if (k == "jackDetect") {
+            if (v == "on" || v == "off")
+                p.jack_detect = v == "on";
         } else if (k == "statusVolume") {
             if (v == "on" || v == "off")
                 p.status_volume = v == "on";

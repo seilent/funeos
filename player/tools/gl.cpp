@@ -1067,6 +1067,9 @@ void warm(Gpu& g)
     scissor(g, fd::GlRect{0, 0, n, n});
     g.gl.ClearColor(0, 0, 0, 0);
     g.gl.Clear(GL_COLOR_BUFFER_BIT);
+    scissor(g, fd::GlRect{1, 1, n - 1, n - 3});
+    g.gl.Clear(GL_COLOR_BUFFER_BIT);
+    scissor(g, fd::GlRect{0, 0, n, n});
     Buf b;
     b.tex = src;
     b.w = b.h = n;

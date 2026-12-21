@@ -28590,7 +28590,14 @@ void App::style_mark(int key, uint32_t shows)
 
 void App::fonts_ready()
 {
-    art_ready(true);
+    art_ready();
+    qp_dirty();
+    for (int p = 0; p < (int)qp_owed_.size() && fonts_.faces_ready(); p++) {
+        if (!qp_owed_[(size_t)p] || qp_.page_owes(p * kPortraitH, qp_page_rows(p)))
+            continue;
+        qp_page_redo(p);
+        log_info("funeos: qp page %d paints again at a glyph landing, redo %u\n", p, qp_redo_[(size_t)p]);
+    }
     if (subs_owed_)
         subs_key_ = 0;
     for (InkBox& b : ink_boxes_)

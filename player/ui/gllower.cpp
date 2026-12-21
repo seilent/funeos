@@ -146,6 +146,55 @@ void fuse(GlFrameCmd& c, float tw, float th, int skip)
     c.count--;
 }
 
+void fuse_over(GlFrameCmd& c, float tw, float th, int skip)
+{
+    if (c.count < 2 || (int)c.count - 2 == skip)
+        return;
+    GlDraw& a = c.draws[c.count - 2];
+    GlDraw& b = c.draws[c.count - 1];
+    if (a.op != GlOp::ScrimMix || a.fmt != GlFmt::Opaque || a.alpha != kGlAlphaOne || a.filter != GlFilter::Nearest ||
+        a.sub[1].x0 < a.sub[1].x1)
+        return;
+    if (b.op != GlOp::Quad || (b.fmt != GlFmt::Premul && b.fmt != GlFmt::Opaque) || b.blend != GlBlend::Over ||
+        b.filter != GlFilter::Nearest || b.gain != kGlAlphaOne || b.lift || b.src[0] == 0 || b.sub[1].x0 < b.sub[1].x1)
+        return;
+    Rect ra, rb;
+    if (!screen_rect(a.m, tw, th, ra) || !screen_rect(b.m, tw, th, rb) || ra.x0 != rb.x0 || ra.x1 != rb.x1)
+        return;
+    const GlRect sa = a.sub[0], sb = b.sub[0];
+    if (sa.x1 - sa.x0 != ra.x1 - ra.x0 || sa.y1 - sa.y0 != ra.y1 - ra.y0 || sb.x1 - sb.x0 != rb.x1 - rb.x0 ||
+        sb.y1 - sb.y0 != rb.y1 - rb.y0)
+        return;
+    Rect ov = ra.intersect(rb), ca = rect_of(a.clip);
+    if (ov.empty() || !same(ca.intersect(ov), rect_of(b.clip).intersect(ov)) || (rb.y0 > ra.y0 && rb.y1 < ra.y1))
+        return;
+    GlDraw page = a;
+    float h = (float)(ra.y1 - ra.y0), sy = (float)(ov.y1 - ov.y0) / h, oy = (float)(ov.y0 - ra.y0) / h;
+    for (int i = 0; i < 4; i++) {
+        a.m[12 + i] += a.m[4 + i] * oy;
+        a.m[4 + i] *= sy;
+    }
+    Rect got;
+    if (!screen_rect(a.m, tw, th, got) || !same(got, ov)) {
+        a = page;
+        return;
+    }
+    a.op = GlOp::ScrimOver;
+    a.sub[0] = GlRect{sa.x0, sa.y0 + (ov.y0 - ra.y0), sa.x1, sa.y0 + (ov.y1 - ra.y0)};
+    a.src[1] = b.src[0];
+    a.sub[1] = GlRect{sb.x0, sb.y0 + (ov.y0 - rb.y0), sb.x1, sb.y0 + (ov.y1 - rb.y0)};
+    a.sa[1] = b.alpha;
+    a.clip = gl_of(ca.intersect(ov));
+    Rect rest = rb.y0 > ra.y0 ? Rect{ra.x0, ra.y0, ra.x1, ov.y0} : Rect{ra.x0, ov.y1, ra.x1, ra.y1};
+    Rect cr = ca.intersect(rest);
+    if (cr.empty()) {
+        c.count--;
+        return;
+    }
+    b = page;
+    b.clip = gl_of(cr);
+}
+
 bool covered(Rect d, const std::vector<Rect>& rs)
 {
     std::vector<int> xs{d.x0, d.x1}, ys{d.y0, d.y1};
@@ -180,7 +229,8 @@ bool gl_solid_covers(const GlFrameCmd& c, Rect area, float tw, float th)
         const GlDraw& g = c.draws[i];
         bool solid = g.alpha == kGlAlphaOne && ((g.op == GlOp::Mix && g.fmt == GlFmt::Opaque) ||
                                                 (g.op == GlOp::Quad && g.fmt == GlFmt::Opaque) ||
-                                                (g.op == GlOp::ScrimMix && g.fmt == GlFmt::Opaque) ||
+                                                ((g.op == GlOp::ScrimMix || g.op == GlOp::ScrimOver) &&
+                                                 g.fmt == GlFmt::Opaque) ||
                                                 (g.op == GlOp::Fill && (g.color >> 24) == 255));
         Rect r;
         if (solid && screen_rect(g.m, tw, th, r))
@@ -943,6 +993,7 @@ struct Lower {
             }
             if (folds == 1) {
                 pane(src, sub);
+                fuse_over(c, tw, th, composed_at);
                 continue;
             }
             int dy = 1 - k * src.fold;

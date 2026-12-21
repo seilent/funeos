@@ -6,7 +6,17 @@
 
 namespace fd {
 
-enum class GlOp : uint32_t { Fill = 1, Quad = 2, Strip = 3, ScrimMix = 4, StripMix = 5, Mix = 7, Box = 8, Own = 9 };
+enum class GlOp : uint32_t {
+    Fill = 1,
+    Quad = 2,
+    Strip = 3,
+    ScrimMix = 4,
+    StripMix = 5,
+    ScrimOver = 6,
+    Mix = 7,
+    Box = 8,
+    Own = 9
+};
 
 enum class GlFilter : uint32_t { Nearest = 0, Linear = 1 };
 
@@ -91,7 +101,7 @@ struct GlPostParts {
 
 constexpr int gl_srcs(GlOp op)
 {
-    return op == GlOp::Fill ? 0 : op == GlOp::Mix ? 3 : op == GlOp::StripMix ? 2 : 1;
+    return op == GlOp::Fill ? 0 : op == GlOp::Mix ? 3 : op == GlOp::StripMix || op == GlOp::ScrimOver ? 2 : 1;
 }
 
 inline const GlRect& gl_tap(const GlDraw& d, int k)

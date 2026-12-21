@@ -10,8 +10,8 @@
 
 namespace fd::glproto {
 
-constexpr uint32_t kProtoRaised = 18;
-constexpr uint32_t kProto = board::kFrameOps == 96 ? 15 : kProtoRaised;
+constexpr uint32_t kProtoRaised = 19;
+constexpr uint32_t kProto = board::kFrameOps == 96 ? 16 : kProtoRaised;
 
 constexpr uint32_t kCapFence = 1;
 constexpr uint32_t kCapSurfaceless = 2;
@@ -157,7 +157,7 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
     for (uint32_t i = 0; i < c.count; i++) {
         const GlDraw& d = c.draws[i];
         if ((uint32_t)d.op < (uint32_t)GlOp::Fill ||
-            ((uint32_t)d.op > (uint32_t)GlOp::StripMix && d.op != GlOp::Mix && d.op != GlOp::Box &&
+            ((uint32_t)d.op > (uint32_t)GlOp::ScrimOver && d.op != GlOp::Mix && d.op != GlOp::Box &&
              (d.op != GlOp::Own || board::kGlOwnAhead == 0)) ||
             d.alpha > kGlAlphaOne || (d.filter != GlFilter::Nearest && d.filter != GlFilter::Linear) ||
             (d.blend != GlBlend::Copy && d.blend != GlBlend::Over) || (uint32_t)d.fmt > (uint32_t)GlFmt::Reground ||
@@ -186,8 +186,12 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
                     return false;
         } else {
             for (int k = 0; k < kGlSrcs; k++)
-                if (d.sa[k] || d.sf[k] != GlFmt::Opaque)
+                if ((d.op == GlOp::ScrimOver && k == 1 ? d.sa[k] > kGlAlphaOne : d.sa[k] != 0) ||
+                    d.sf[k] != GlFmt::Opaque)
                     return false;
+            if (d.op == GlOp::ScrimOver &&
+                (d.fmt != GlFmt::Opaque || d.filter != GlFilter::Nearest || d.blend != GlBlend::Over))
+                return false;
             if (d.scrim || d.scrim_k || d.mode || (d.fmt == GlFmt::Reground ? d.rec >> 24 : d.rec))
                 return false;
         }
@@ -256,7 +260,7 @@ template <class Out> bool rebinds(const GlFrameCmd& c, Out out)
     return any;
 }
 
-static_assert(kProto == (kGlMaxDraws == 96 ? 15 : kProtoRaised) && kGlMaxDraws == board::kFrameOps &&
+static_assert(kProto == (kGlMaxDraws == 96 ? 16 : kProtoRaised) && kGlMaxDraws == board::kFrameOps &&
                   sizeof(GlDraw) == 216 && offsetof(Hello, proto) == 4 && sizeof(Hello) == 84 &&
                   sizeof(Import) == 28 && sizeof(Ack) == 12 && sizeof(Forget) == 8 && sizeof(Done) == 16 &&
                   sizeof(Quit) == 4 && kFrameHead == 40 &&

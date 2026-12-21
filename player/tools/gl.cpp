@@ -271,6 +271,38 @@ const char* kFsStripMixX = "precision mediump float;\n"
                            "  vec4 u = texture2D(s1, clamp(v1, c1.xy, c1.zw)); u.a = max(u.a, opq.y);\n"
                            "  vec4 c = (u + t * (1.0 - u.a)) * a; gl_FragColor = vec4(c.rgb, c.a * k); }\n";
 
+const char* kFsScrimOver = FRAG("uniform sampler2D s0;\n"
+                                "uniform sampler2D s1;\n"
+                                "uniform vec4 col;\n"
+                                "uniform vec4 wt;\n"
+                                "uniform float a;\n"
+                                "uniform float k;\n"
+                                "uniform vec4 c0;\n"
+                                "uniform vec4 c1;\n"
+                                "varying highp vec2 v0;\n"
+                                "varying highp vec2 v1;\n"
+                                "void main() { vec4 t = texture2D(s0, clamp(v0, c0.xy, c0.zw));\n"
+                                "  vec4 u = texture2D(s1, clamp(v1, c1.xy, c1.zw)) * wt.x;\n"
+                                "  vec4 p = vec4(t.rgb * (1.0 - col.a) + col.rgb * col.a * t.a, t.a);\n"
+                                "  vec4 c = (u + p * (1.0 - u.a)) * a; gl_FragColor = vec4(c.rgb, c.a * k); }\n");
+
+const char* kFsScrimOverX = "precision mediump float;\n"
+                            "uniform sampler2D s0;\n"
+                            "uniform sampler2D s1;\n"
+                            "uniform vec4 col;\n"
+                            "uniform vec4 wt;\n"
+                            "uniform float a;\n"
+                            "uniform float k;\n"
+                            "uniform vec4 c0;\n"
+                            "uniform vec4 c1;\n"
+                            "uniform vec4 opq;\n"
+                            "varying mediump vec2 v0;\n"
+                            "varying mediump vec2 v1;\n"
+                            "void main() { vec4 t = texture2D(s0, clamp(v0, c0.xy, c0.zw)); t.a = max(t.a, opq.x);\n"
+                            "  vec4 u = texture2D(s1, clamp(v1, c1.xy, c1.zw)); u.a = max(u.a, opq.y); u *= wt.x;\n"
+                            "  vec4 p = vec4(t.rgb * (1.0 - col.a) + col.rgb * col.a * t.a, t.a);\n"
+                            "  vec4 c = (u + p * (1.0 - u.a)) * a; gl_FragColor = vec4(c.rgb, c.a * k); }\n";
+
 const float kQuad[] = {0, 0, 1, 0, 0, 1, 1, 1};
 
 constexpr size_t kOwnRoom = 28672;
@@ -465,7 +497,7 @@ struct Gpu {
     Gl gl{};
     EGLDisplay dpy = nullptr;
     EGLContext ctx = nullptr;
-    Prog fill, tex, expo, strip, cover, ground, reground, box, scrim, mix, mixn[3];
+    Prog fill, tex, expo, strip, cover, ground, reground, box, scrim, over, mix, mixn[3];
     std::vector<Prog> linked;
     bool strip_on = true, snap_on = true, own_log = false, no_clear = false, slot_read = false;
     int draw_time = 0, timed = 0, frame_time = 0, frame_lines = 0, tail_lines = 0, own_lines = 0, own_made = 0;
@@ -681,6 +713,8 @@ const Prog& prog_of(Gpu& g, const GlDraw& d)
         return g.scrim;
     case GlOp::StripMix:
         return g.mix;
+    case GlOp::ScrimOver:
+        return g.over;
     case GlOp::Strip:
         if (g.strip_on && d.filter == GlFilter::Nearest && d.fmt == fd::GlFmt::Opaque)
             return g.strip;
@@ -837,6 +871,8 @@ void draw(Gpu& g, const GlDraw& d)
         }
         if (q.ex >= 0)
             g.gl.Uniform4f(q.ex, d.gain / (float)fd::kGlAlphaOne, (float)d.lift, 0, 0);
+        if (d.op == GlOp::ScrimOver)
+            g.gl.Uniform4f(q.wt, d.sa[1] / (float)fd::kGlAlphaOne, 0, 0, 0);
         if constexpr (!fd::board::kGlFragHigh)
             if (q.opq >= 0) {
                 float o[2] = {};
@@ -1132,6 +1168,11 @@ void warm(Gpu& g)
             d.fmt = fmt;
             draw(g, d);
         }
+    d.op = GlOp::ScrimOver;
+    d.fmt = fd::GlFmt::Opaque;
+    d.sa[1] = 128;
+    draw(g, d);
+    d.sa[1] = 0;
     d.op = GlOp::Quad;
     for (fd::GlFmt fmt : {fd::GlFmt::CoverR, fd::GlFmt::CoverG, fd::GlFmt::CoverB}) {
         d.fmt = fmt;
@@ -1315,6 +1356,7 @@ void up(Gpu& g)
     g.box = make_prog(g, kFsBox, kVsBox);
     g.scrim = make_prog(g, fd::board::kGlFragHigh ? kFsScrim : kFsScrimX);
     g.mix = make_prog(g, fd::board::kGlFragHigh ? kFsStripMix : kFsStripMixX);
+    g.over = make_prog(g, fd::board::kGlFragHigh ? kFsScrimOver : kFsScrimOverX);
     if constexpr (kWin) {
         win().copy = make_prog(g, kFsCopy);
         win().pack.reserve(kPackMax);

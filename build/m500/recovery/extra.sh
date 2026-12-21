@@ -8,7 +8,7 @@ die() {
     exit 1
 }
 . "$repo/build/lib/identity.sh"
-po=$repo/player/out/m500
+po=${FUNEOS_PLAYER_OUT:-$repo/player/out}/m500
 e2=$("$repo/build/pkg/e2fsprogs.sh" a64) || die "build/pkg/e2fsprogs.sh a64 failed"
 mkdir -p "$OUT"
 {

@@ -9722,8 +9722,8 @@ bool Saver::mv_glitch(const MvPlan& p, int i)
 }
 
 Saver::MvPlan Saver::mv_plan(const Words& w, std::vector<int32_t>& wide64, const std::vector<int32_t>& wide0,
-                             std::vector<int>& rows, const std::vector<std::vector<MvPhrase>>& phrases,
-                             const std::vector<int>& pitch, const MvLook& look)
+                             const std::vector<std::vector<MvPhrase>>& phrases, const std::vector<int>& pitch,
+                             const MvLook& look)
 {
     MvPlan p;
     p.look = &look;
@@ -9896,7 +9896,7 @@ Saver::MvPlan Saver::mv_plan(const Words& w, std::vector<int32_t>& wide64, const
     p.kana = mv_kana(w, p.lines);
     MvPlan t = p;
     mv_deal(t, w, wide0);
-    if (!mv_split(p, t, w, wide64, wide0, rows, phrases, pitch))
+    if (!mv_split(p, t, w, wide64, wide0, phrases, pitch))
         return t;
     mv_deal(p, *p.words, wide0);
     return p;
@@ -10211,8 +10211,8 @@ void Saver::mv_deal(MvPlan& p, const Words& w, const std::vector<int32_t>& wide6
 }
 
 bool Saver::mv_split(MvPlan& p, const MvPlan& t, const Words& w, std::vector<int32_t>& wide64,
-                     const std::vector<int32_t>& wide0, std::vector<int>& rows,
-                     const std::vector<std::vector<MvPhrase>>& phrases, const std::vector<int>& pitch)
+                     const std::vector<int32_t>& wide0, const std::vector<std::vector<MvPhrase>>& phrases,
+                     const std::vector<int>& pitch)
 {
     const MvLook& look = *p.look;
     for (const MvLine& l : p.lines) {
@@ -10222,7 +10222,6 @@ bool Saver::mv_split(MvPlan& p, const MvPlan& t, const Words& w, std::vector<int
         if (mv_cjk(s) || mv_cjk(u) || mv_cjk(mv_role_text(w, l.ruby).text) || bidi_first_rtl(s) || bidi_first_rtl(u))
             return false;
     }
-    int width = mv_fit(kPortraitW - 2 * px(tok::saverBottomMargin));
     std::vector<std::pair<size_t, MvTry>> due;
     size_t bytes = 0, most = 0, cuts = 1, timed = 0, held = 0;
     for (size_t i = 0; i < p.lines.size(); i++) {
@@ -10234,7 +10233,7 @@ bool Saver::mv_split(MvPlan& p, const MvPlan& t, const Words& w, std::vector<int
         MvTry floor{mv_least(lay, true), kOne, !look.engine || d.kind == MvKind::Big || lay.lines > 1, true};
         MvHome f;
         int low = 0;
-        if (mv_tall(look, d, w, wide64[(size_t)l.main], 0, pitch, &low, &f, &floor, true))
+        if (mv_tall(look, d, w, wide64[(size_t)l.main], pitch, &low, &f, &floor, true))
             continue;
         size_t n = mv_text(w, l.main).n;
         due.push_back({i, floor});
@@ -10300,7 +10299,7 @@ bool Saver::mv_split(MvPlan& p, const MvPlan& t, const Words& w, std::vector<int
         auto fits = [&](size_t a, size_t b) {
             MvLine o = d;
             o.main = put(a, b, l.ms, -1);
-            bool ok = mv_tall(look, o, *x, ph[b].x1 - ph[a].x0, 0, pitch, &low, &f, &floor, true) > 0;
+            bool ok = mv_tall(look, o, *x, ph[b].x1 - ph[a].x0, pitch, &low, &f, &floor, true) > 0;
             x->at.pop_back();
             x->text.resize(x->at.back());
             x->ms.pop_back();
@@ -10343,10 +10342,8 @@ bool Saver::mv_split(MvPlan& p, const MvPlan& t, const Words& w, std::vector<int
             if (r)
                 o.cut = o.entry = o.half = false;
             int32_t w64 = ph[b].x1 - ph[a].x0;
-            int own = w64 <= width * 64 ? 1 : fits(a, b) ? f.rows : -1;
             o.main = put(a, b, starts[r], (int32_t)o.hold);
             wide64.push_back(w64);
-            rows.push_back(own);
             made[i].push_back(o);
         }
     }
@@ -12880,20 +12877,14 @@ void Saver::mv_step(int64_t now)
         int n = j->w ? j->w->lines() : 0;
         TextStyle st{Weight::Light, mv_px(tok::mvLyric, kMvF), 0, Case::Mixed, false, j->kana},
             s0{Weight::Light, mv_px(tok::mvLyric, kOne), 0, Case::Mixed, false, j->kana};
-        int width = mv_fit(kPortraitW - 2 * px(tok::saverBottomMargin));
         if (!std::exchange(mv_wide_ran_, true))
             for (int64_t t0 = prof::mono_ns(); (int)j->wide64.size() < n && prof::mono_ns() - t0 < kMvWideNs;) {
                 std::string_view t = j->w->line((int)j->wide64.size());
-                std::vector<MvRow> rows;
                 GlyphRun all = fonts_.run(st, t, base_dir(t));
                 int32_t w64 = all.width64;
                 j->phrases.push_back(mv_phrases(t, all));
                 j->wide64.push_back(w64);
                 j->wide0.push_back(fonts_.run(s0, t, Dir::Auto).width64);
-                bool over = w64 > width * 64 && !mv_rows(st, t, width, rows) &&
-                            std::any_of(rows.begin(), rows.end(),
-                                        [&](const MvRow& r) { return r.run.width64 > width * 64; });
-                j->rows.push_back(w64 <= width * 64 ? 1 : over ? -1 : (int)rows.size());
             }
         if ((int)j->wide64.size() == n) {
             int most = 0;
@@ -12914,16 +12905,15 @@ void Saver::mv_step(int64_t now)
                 [j] {
                     j->plan.look = j->look;
                     if (j->w) {
-                        j->plan = mv_plan(*j->w, j->wide64, j->wide0, j->rows, j->phrases, j->pitch, *j->look);
+                        j->plan = mv_plan(*j->w, j->wide64, j->wide0, j->phrases, j->pitch, *j->look);
                         if (!j->plan.words)
                             j->plan.words = j->w;
                         const Words& v = *j->plan.words;
                         for (MvLine& l : j->plan.lines)
                             if (l.main >= 0 && (size_t)l.main < j->wide64.size())
-                                mv_home(*j->look, l, v, j->wide64[(size_t)l.main], j->rows[(size_t)l.main],
-                                        j->pitch);
+                                mv_home(*j->look, l, v, j->wide64[(size_t)l.main], j->pitch);
                         if (mv_holds(*j->look))
-                            mv_blocks(*j->look, j->plan.lines, v, j->wide64, j->rows, j->pitch);
+                            mv_blocks(*j->look, j->plan.lines, v, j->wide64, j->pitch);
                         j->shots = mv_shots(j->plan, j->walk, ms(tok::motion_mvOpen), j->pins);
                     }
                     j->done.store(true, std::memory_order_release);
@@ -13530,8 +13520,8 @@ Saver::MvReach Saver::mv_travel(const MvLayout& lay, int p, int w, int h, int64_
     return r;
 }
 
-int Saver::mv_tall(const MvLook& look, const MvLine& l, const Words& w, int32_t wide64, int shaped,
-                   const std::vector<int>& pitch, int* low, MvHome* f, const MvTry* at, bool r0_walk)
+int Saver::mv_tall(const MvLook& look, const MvLine& l, const Words& w, int32_t wide64, const std::vector<int>& pitch,
+                   int* low, MvHome* f, const MvTry* at, bool r0_walk)
 {
     *low = 0;
     if (l.blank || l.main < 0 || l.kind == MvKind::Vert)
@@ -13660,7 +13650,7 @@ int Saver::mv_tall(const MvLook& look, const MvLine& l, const Words& w, int32_t 
     if (kind == MvKind::Small && c.rows > 2 && across < width)
         c = walk(up, width, true);
     int tall = c.at >= 0 ? c.tall : e.tall;
-    *low = shaped >= 0 ? tall : kPortraitH - 2 * m + 1;
+    *low = tall;
     if (f) {
         const Est& u = c.at >= 0 ? c : e;
         f->at = u.t;
@@ -13673,7 +13663,7 @@ int Saver::mv_tall(const MvLook& look, const MvLine& l, const Words& w, int32_t 
     return tall;
 }
 
-bool Saver::mv_home_fit(const MvLook& look, const MvLine& l, const Words& w, int32_t wide64, int shaped,
+bool Saver::mv_home_fit(const MvLook& look, const MvLine& l, const Words& w, int32_t wide64,
                         const std::vector<int>& pitch, const MvTry* at, MvHome& f, bool r0_walk)
 {
     f = MvHome{};
@@ -13790,7 +13780,7 @@ bool Saver::mv_home_fit(const MvLook& look, const MvLine& l, const Words& w, int
     }
     if (o.kind != MvKind::Vert) {
         int low = 0;
-        if (!mv_tall(look, o, w, wide64, shaped, pitch, &low, &f, at, r0_walk) && at)
+        if (!mv_tall(look, o, w, wide64, pitch, &low, &f, at, r0_walk) && at)
             return false;
     }
     if (f.w <= 0 || f.h <= 0 || lay->part[0].place < MvPlace::Home)
@@ -13857,14 +13847,14 @@ bool Saver::mv_home_fit(const MvLook& look, const MvLine& l, const Words& w, int
     MvHome g;
     bool past = false;
     for (const MvTry& c : up) {
-        if (past && mv_home_fit(look, o, w, wide64, shaped, pitch, &c, g) && g.d <= kMvFitW) {
+        if (past && mv_home_fit(look, o, w, wide64, pitch, &c, g) && g.d <= kMvFitW) {
             f = g;
             f.r0 = r0;
             return true;
         }
         past = past || (c.z == f.at.z && c.g == f.at.g && c.capped == f.at.capped);
     }
-    if (mv_home_fit(look, o, w, wide64, shaped, pitch, &r0, g, true))
+    if (mv_home_fit(look, o, w, wide64, pitch, &r0, g, true))
         f = g;
     return true;
 }
@@ -14039,14 +14029,13 @@ double Saver::mv_pair(const MvLayout& lay, const MvDisc& d1, const MvDisc& d2, i
     return least;
 }
 
-void Saver::mv_home(const MvLook& look, MvLine& l, const Words& w, int32_t wide64, int shaped,
-                    const std::vector<int>& pitch)
+void Saver::mv_home(const MvLook& look, MvLine& l, const Words& w, int32_t wide64, const std::vector<int>& pitch)
 {
-    l.tall = mv_tall(look, l, w, wide64, shaped, pitch, &l.low, nullptr, nullptr);
+    l.tall = mv_tall(look, l, w, wide64, pitch, &l.low, nullptr, nullptr);
     if (!mv_holds(look))
         return;
     MvHome f;
-    if (!mv_home_fit(look, l, w, wide64, shaped, pitch, nullptr, f))
+    if (!mv_home_fit(look, l, w, wide64, pitch, nullptr, f))
         return;
     const MvLayout& lay = mv_layout(look, f.layout);
     int stride = lay.stack ? lay.parts : 1, k = lay.stack ? l.part / stride : lay.parts > 1 ? 0 : l.part,
@@ -14061,7 +14050,7 @@ void Saver::mv_home(const MvLook& look, MvLine& l, const Words& w, int32_t wide6
 }
 
 void Saver::mv_blocks(const MvLook& look, std::vector<MvLine>& lines, const Words& w,
-                      const std::vector<int32_t>& wide64, const std::vector<int>& rows, const std::vector<int>& pitch)
+                      const std::vector<int32_t>& wide64, const std::vector<int>& pitch)
 {
     int m = px(tok::saverBottomMargin), width = mv_fit(kPortraitW - 2 * m), span = mv_fit(kPortraitH - 2 * m);
     auto mul = [](fx v, int q) { return fx_round(fx_mul(v, fx_int(q))); };
@@ -14072,7 +14061,7 @@ void Saver::mv_blocks(const MvLook& look, std::vector<MvLine>& lines, const Word
     };
     auto fit_at = [&](const MvLine& l, const MvTry* at, MvHome& f) {
         return l.main >= 0 && (size_t)l.main < wide64.size() &&
-               mv_home_fit(look, l, w, wide64[(size_t)l.main], rows[(size_t)l.main], pitch, at, f);
+               mv_home_fit(look, l, w, wide64[(size_t)l.main], pitch, at, f);
     };
     auto measure = [&](const MvLine& l, size_t x, const MvTry* at, MvHome& f) {
         if (!fit_at(l, at, f))

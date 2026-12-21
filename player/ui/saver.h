@@ -338,12 +338,12 @@ public:
         int32_t x0 = 0, x1 = 0;
     };
     static MvPlan mv_plan(const Words& w, std::vector<int32_t>& wide64, const std::vector<int32_t>& wide0,
-                          std::vector<int>& rows, const std::vector<std::vector<MvPhrase>>& phrases,
-                          const std::vector<int>& pitch, const MvLook& look);
+                          const std::vector<std::vector<MvPhrase>>& phrases, const std::vector<int>& pitch,
+                          const MvLook& look);
     static void mv_deal(MvPlan& p, const Words& w, const std::vector<int32_t>& wide64);
     static bool mv_split(MvPlan& p, const MvPlan& t, const Words& w, std::vector<int32_t>& wide64,
-                         const std::vector<int32_t>& wide0, std::vector<int>& rows,
-                         const std::vector<std::vector<MvPhrase>>& phrases, const std::vector<int>& pitch);
+                         const std::vector<int32_t>& wide0, const std::vector<std::vector<MvPhrase>>& phrases,
+                         const std::vector<int>& pitch);
     struct MvText {
         std::string_view text;
         const LrcWord* words = nullptr;
@@ -404,9 +404,9 @@ public:
         int w = 0, h = 0, em = 0, ex = 0, pitch = 0, rows = 0, ox = 0, oy = 0, d = 0;
         uint8_t layout = 0;
     };
-    static int mv_tall(const MvLook& look, const MvLine& l, const Words& w, int32_t wide64, int shaped,
+    static int mv_tall(const MvLook& look, const MvLine& l, const Words& w, int32_t wide64,
                        const std::vector<int>& pitch, int* low, MvHome* f, const MvTry* at, bool r0_walk = false);
-    static bool mv_home_fit(const MvLook& look, const MvLine& l, const Words& w, int32_t wide64, int shaped,
+    static bool mv_home_fit(const MvLook& look, const MvLine& l, const Words& w, int32_t wide64,
                             const std::vector<int>& pitch, const MvTry* at, MvHome& f, bool r0_walk = false);
     static void mv_range(const MvReach& r, const Rect& took, const Rect& lim, int* lo, int* hi);
     static void mv_side_rank(int64_t miss, int64_t face, int64_t over, int64_t* rank);
@@ -415,11 +415,9 @@ public:
     static bool mv_apart(const std::vector<int>& subj, int x0, int x1);
     static void mv_spot(const MvLook& look, const MvLine& l, const MvHome& f, bool mirror, int k, int n, int* at,
                         int* lo, int* hi);
-    static void mv_home(const MvLook& look, MvLine& l, const Words& w, int32_t wide64, int shaped,
-                        const std::vector<int>& pitch);
+    static void mv_home(const MvLook& look, MvLine& l, const Words& w, int32_t wide64, const std::vector<int>& pitch);
     static void mv_blocks(const MvLook& look, std::vector<MvLine>& lines, const Words& w,
-                          const std::vector<int32_t>& wide64, const std::vector<int>& rows,
-                          const std::vector<int>& pitch);
+                          const std::vector<int32_t>& wide64, const std::vector<int>& pitch);
     static std::vector<uint32_t> mv_score(const std::vector<uint32_t>& map);
     static MvWalk mv_walk(const std::vector<uint32_t>& map, fx cg);
     static std::vector<uint32_t> mv_view(const std::vector<uint32_t>& map, const MvPose& ps);
@@ -1258,7 +1256,7 @@ private:
         std::shared_ptr<const Words> w;
         const MvLook* look = nullptr;
         std::vector<int32_t> wide64, wide0;
-        std::vector<int> rows, pitch;
+        std::vector<int> pitch;
         std::vector<std::vector<MvPhrase>> phrases;
         bool kana = false;
         MvPlan plan;

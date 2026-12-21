@@ -9771,6 +9771,13 @@ std::string fonts_dir();
                 end = at + num(1, 500);
             } else {
                 int up = at;
+                acts.push_back({at, [&](int) {
+                                    for (int i = 0; i < 500 && tiles.pending(); i++) {
+                                        usleep(10000);
+                                        if (tiles.pump())
+                                            app.art_ready();
+                                    }
+                                }});
                 flick(at, Keyboard::Done, KbDir::Tap, true);
                 at = up + 1600;
                 fx hx = fx_int(120), hy = tok::headerBand / 2;

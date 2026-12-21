@@ -1,0 +1,11 @@
+--- a/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/gl_kal.c
++++ b/drivers/net/wireless/mt_soc/conn_soc/mt_wifi/wlan/os/linux/gl_kal.c
+@@ -3020,7 +3020,7 @@
+ #endif
+ 
+         ret = wait_event_interruptible(prGlueInfo->waitq,
+-                (prGlueInfo->u4Flag != 0));
++                ((prGlueInfo->u4Flag & ~GLUE_FLAG_IPI_EXIT) != 0));
+ 
+ #if CFG_SUPPORT_WOW_IN_WARMSTATE
+ 		if (!prGlueInfo->u4SuspendFlag){

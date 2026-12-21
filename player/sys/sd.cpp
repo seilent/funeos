@@ -630,7 +630,9 @@ SdPaths SdPaths::at(const std::string& root, const std::string& run_dir, const s
     p.fix_pend = data_dir + "/fatfix.pend";
     p.fix_cut = data_dir + "/fatfix.cut";
     p.fix_side = data_dir;
+#if FD_DEVCTL
     p.run_off = data_dir + "/dev/nomountscreen";
+#endif
     p.writer = data_dir + "/sd.writer";
     p.fmt_pend = data_dir + "/format.pend";
     p.fmt_out = run_dir + "/funeos.fmtpend.out";
@@ -4781,8 +4783,10 @@ RunTrigger SdMachine::then_trigger() const
 void SdMachine::run_begin(RunTrigger t)
 {
     run_end("replaced");
+#if FD_DEVCTL
     if (exists(p_.run_off))
         return;
+#endif
     run_ = SdRun{};
     run_.id = ++run_ids_;
     run_.live = true;

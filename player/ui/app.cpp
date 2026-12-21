@@ -46562,7 +46562,7 @@ uint32_t App::Twins::page_snap(const Op& o, int& key, uint32_t& label) const
     return s.named;
 }
 
-bool App::pull_snap_gate(const Frame* f) const
+bool App::pull_snap_gate() const
 {
     const ThumbFade* fade = phase_ == Phase::Page && !stack_.empty() ? page_fade(top()) : nullptr;
     PaintedExt e;
@@ -46571,10 +46571,15 @@ bool App::pull_snap_gate(const Frame* f) const
         animating(false) || (fade && fade->fading(now_)) || !over_src_.extent(kOvPage, e) || e.secret ||
         e.nowindow || e.wiped)
         return false;
-    for (int i = 0; f && i < f->n; i++)
-        if (f->ops[i].layer == kOvPage)
-            return false;
     return true;
+}
+
+static bool draws_page(const Frame& f)
+{
+    for (int i = 0; i < f.n; i++)
+        if (f.ops[i].layer == kOvPage)
+            return true;
+    return false;
 }
 
 void App::pull_snap_shown(const Frame& f, const FrameSources& src, int64_t now, bool gpu)
@@ -46583,7 +46588,7 @@ void App::pull_snap_shown(const Frame& f, const FrameSources& src, int64_t now, 
     if (!s.next)
         s.next = std::make_unique<Frame>();
     ground_first(*s.next, f);
-    s.due = gpu && pull_snap_gate(&f);
+    s.due = gpu && !draws_page(f);
     if (!s.due)
         return;
     s.src = &src;
@@ -46594,10 +46599,12 @@ void App::pull_snap_shown(const Frame& f, const FrameSources& src, int64_t now, 
 void App::pull_snap_post()
 {
     PullSnap& s = pull_snap_;
-    if (!s.due || !gpu_p_ || !pull_snap_gate(nullptr)) {
+    if (!s.due || !gpu_p_) {
         s.due = false;
         return;
     }
+    if (!pull_snap_gate())
+        return;
     AppSrc src(*this, *s.src);
     uint32_t id = gpu_painted_id(kGpuPageSnapKey, page_screen());
     bool base = s.ok && s.fr && s.id == id && backend_.snap_held(kGpuPageSnapKey, s.id, s.ver);

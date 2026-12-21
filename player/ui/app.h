@@ -4193,7 +4193,7 @@ private:
     bool np_snap_current(bool bare = false) const;
     bool np_snap_now(bool bare = false);
     bool np_snap_step(bool leaving = false, bool bare = false);
-    bool pull_snap_gate(const Frame* f) const;
+    bool pull_snap_gate() const;
     void pull_snap_shown(const Frame& f, const FrameSources& src, int64_t now, bool gpu);
     void pull_snap_post();
     void pull_snap_take(const char* owed);

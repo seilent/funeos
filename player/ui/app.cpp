@@ -3461,7 +3461,13 @@ int App::qp_slices(int64_t now, bool active, int64_t room, const char* by, int r
             r.sig = key;
             r.owed = false;
             r.kept = false;
+            for (int i = 0; i < 4; i++) {
+                if (r.top[i])
+                    r.was[i] = r.top[i];
+                r.top[i] = 0;
+            }
         }
+        auto admit = [&r](int k) { return r.top[k] ? r.ns[k] : std::max(r.ns[k], r.was[k]); };
         Rect panel = pan_qp();
         Surface qs = qpl_.surface();
         uint8_t* qm = mask_of(qpl_);
@@ -3471,9 +3477,9 @@ int App::qp_slices(int64_t now, bool active, int64_t room, const char* by, int r
         char costs[512];
         bool cost_log = log_frames_on();
         fonts_.begin_frame(-1);
-        for (; r.stage && ((r.stage == 3 && held) || sprite_fits(r.ns[r.stage - 1], n + ran)); n++) {
+        for (; r.stage && ((r.stage == 3 && held) || sprite_fits(admit(r.stage - 1), n + ran)); n++) {
             int k = r.stage - 1, row = r.row;
-            int64_t a = prof::mono_ns(), est = r.ns[k];
+            int64_t a = prof::mono_ns(), est = admit(k);
             if (r.stage == 1) {
                 if (r.row == 0)
                     qpb_.ok = false;
@@ -3544,6 +3550,7 @@ int App::qp_slices(int64_t now, bool active, int64_t room, const char* by, int r
                 r.kept = false;
             }
             r.ns[k] = prof::mono_ns() - a;
+            r.top[k] = std::max(r.top[k], r.ns[k]);
             if (cost_log && cl < (int)sizeof costs - 32)
                 cl += snprintf(costs + cl, sizeof costs - cl, " %d:%d %.2f/%.2f", k + 1, row, r.ns[k] / 1e6, est / 1e6);
         }

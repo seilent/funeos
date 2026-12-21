@@ -6355,7 +6355,7 @@ private:
         uint64_t sig = 0;
         uint32_t gen = 0;
         bool retry = false, owed = false, kept = false;
-        int64_t ns[4] = {};
+        int64_t ns[4] = {}, top[4] = {}, was[4] = {};
     } peek_run_, menu_run_, qp_run_;
     struct WarmBands {
         int band = 0, wa = 0, done = 0, throws = 0, thrown = 0, restarts = 0;

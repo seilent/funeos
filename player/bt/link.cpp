@@ -588,7 +588,7 @@ void BtLink::on_event(BtEvent& e, int64_t now)
             src_path_ = e.path;
             route_back(now, e.value.empty() ? "pcm closed" : e.value.c_str());
         } else if (e.path == src_path_ && e.value == "pcm stopped") {
-            if (player_ && player_->playing()) {
+            if ((player_ && player_->playing()) || (engine_ && engine_->live_owner())) {
                 stream_stopped(now);
             } else {
                 stopped_path_ = e.path;
@@ -889,7 +889,7 @@ void BtLink::poll(int64_t now)
     }
     if (!stopped_path_.empty() && (stopped_path_ != src_path_ || pcm_running(stopped_path_)))
         stopped_path_.clear();
-    if (!stopped_path_.empty() && player_ && player_->playing())
+    if (!stopped_path_.empty() && ((player_ && player_->playing()) || (engine_ && engine_->live_owner())))
         stream_stopped(now);
     if (retry_at_ >= 0 && now >= retry_at_) {
         retry_at_ = -1;

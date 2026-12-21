@@ -191,7 +191,7 @@ constexpr int kOutputPortCoax = -1;
 constexpr unsigned kCoaxCard = 0, kCoaxDevice = 0;
 constexpr bool kPcmNeedsJack = true;
 constexpr int kRunAheadMs = 0;
-constexpr int kJackDetectMs = 0;
+constexpr int kJackDetectMs = 2500;
 constexpr bool kLpaSleep = false;
 constexpr bool kLpaLong = true;
 constexpr bool kLpaIdleWake = true;

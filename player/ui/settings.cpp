@@ -63,7 +63,11 @@ const char* key_sub(SettingsPage::Key k)
     case K::Saver: return "CHARGE: only while plugged in";
     case K::SaverLyricsScene: return "show lyrics on the saver";
     case K::SaverBlur: return "blur the photo behind the saver";
-    case K::NpWhenIdle: return "open it 20 s after the last touch or key";
+    case K::NpWhenIdle: {
+        static const std::string note =
+            "open it " + std::to_string(tok::settings_npReturn >> kFxBits) + " s after the last touch or key";
+        return note.c_str();
+    }
     case K::LyricsStyle: return "how lyrics show on now playing";
     case K::NoSynced: return "for songs without synced lyrics";
     case K::MvStyle: return "the look of static mv";

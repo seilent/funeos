@@ -1028,7 +1028,7 @@ void draw_times_say(Gpu& g, const fd::GlFrameCmd& c)
     g.timed = 0;
 }
 
-constexpr int kFrameLines = 256;
+constexpr int kFrameLines = 256, kOwnLines = 4096;
 constexpr uint32_t kSumLines = 4096;
 
 void own_sum(Gpu& g, uint32_t seq)
@@ -1399,9 +1399,9 @@ void up(Gpu& g)
     g.own_log = fd::board::kGlOwnCopy && getenv("FUNEOS_GL_OWNLOG") != nullptr;
     g.no_clear = getenv("FUNEOS_GL_NOCLEAR") != nullptr;
     if (g.own_log)
-        say("FUNEOS_GL_OWNLOG set: own rebind lines, each frame's rebind set, and own made lines, each layer's first "
-            "use, at most %d of each; own sum lines, a window of 1 s or more each, at most %u",
-            kFrameLines, kSumLines);
+        say("FUNEOS_GL_OWNLOG set: own rebind lines, each frame's rebind set, at most %d; own made lines, each "
+            "layer's first use, at most %d; own sum lines, a window of 1 s or more each, at most %u",
+            kOwnLines, kFrameLines, kSumLines);
     if (g.no_clear)
         say("FUNEOS_GL_NOCLEAR set, frames draw without the ground clear");
     g.strip_on = !getenv("FUNEOS_GL_STRIPCLAMP");
@@ -1955,7 +1955,7 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
             Buf& b = g.bufs[id];
             bool copy = dirty && !made.count(id);
             gl_rebind(g, b, nullptr, 0, copy);
-            if (g.own_log && g.own_lines < kFrameLines && ++g.own_lines)
+            if (g.own_log && g.own_lines < kOwnLines && ++g.own_lines)
                 say("own rebind seq %u id %u %s %s", f.seq, id, dirty ? "dirty" : "first",
                     b.owned && copy ? "copied" : made.count(id) ? "made" : "kept");
             if (sum) {

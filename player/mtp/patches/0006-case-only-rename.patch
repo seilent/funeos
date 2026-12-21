@@ -1,0 +1,128 @@
+--- a/inc/funeos_ops.h
++++ b/inc/funeos_ops.h
+@@ -5,6 +5,8 @@
+ char * fn_entry_path(mtp_ctx * ctx, fs_entry * entry);
+ void fn_part_drop(mtp_ctx * ctx);
+ int fn_rename_new(const char * from, const char * to);
++int fn_case_twin(const char * a, const char * b);
++int fn_rename_case(const char * from, const char * to);
+ void fn_rehash(fs_handles_db * db, fs_entry * entry, const char * oldname);
+ uint32_t fn_dataset_name(mtp_ctx * ctx, unsigned char * dataset, int size, char * out, int outsize);
+ uint32_t fn_send_info(mtp_ctx * ctx, uint32_t storage_id, uint32_t parent_handle, const char * name, uint32_t size, uint32_t * newhandle);
+--- a/src/funeos_ops.c
++++ b/src/funeos_ops.c
+@@ -71,6 +71,86 @@
+ 	return rename(from, to);
+ }
+ 
++static unsigned char case_fold(unsigned char c, unsigned char prev)
++{
++	if( c >= 'A' && c <= 'Z' )
++		return c - 'A' + 'a';
++
++	if( prev == 0xC3 && c >= 0x80 && c <= 0x9E && c != 0x97 )
++		return c + 0x20;
++
++	return c;
++}
++
++int fn_case_twin(const char * a, const char * b)
++{
++	unsigned char x, y, prev;
++
++	if( !strcmp(a, b) )
++		return 0;
++
++	prev = 0;
++	do
++	{
++		x = case_fold((unsigned char)*a++, prev);
++		y = case_fold((unsigned char)*b++, prev);
++
++		if( x != y )
++			return 0;
++
++		prev = (unsigned char)a[-1];
++	} while( x );
++
++	return 1;
++}
++
++int fn_rename_case(const char * from, const char * to)
++{
++	char tmp[PATH_MAX];
++	const char * base;
++	uint16_t u[2];
++	uint32_t cp;
++	int at, n, units, err;
++
++	base = strrchr(to, '/');
++	base = base ? base + 1 : to;
++
++	at = 0;
++	units = 0;
++	while( base[at] )
++	{
++		n = fn_utf8_next((const unsigned char *)base + at, &cp);
++		if( n <= 0 || units + fn_utf16_units(cp, u) + 4 > 255 || at + n + 4 > 255 )
++			break;
++
++		units += fn_utf16_units(cp, u);
++		at += n;
++	}
++
++	n = snprintf(tmp, sizeof(tmp), "%.*s%.*s.tmp", (int)(base - to), to, at, base);
++	if( n < 0 || n >= (int)sizeof(tmp) )
++	{
++		errno = ENAMETOOLONG;
++		return -1;
++	}
++
++	if( fn_rename_new(from, tmp) )
++		return -1;
++
++	if( !fn_rename_new(tmp, to) )
++		return 0;
++
++	err = errno;
++	if( fn_rename_new(tmp, from) )
++	{
++		PRINT_ERROR("rename : %s left at %s", from, tmp);
++		fn_event_move(from, tmp);
++	}
++
++	errno = err;
++	return -1;
++}
++
+ void fn_part_drop(mtp_ctx * ctx)
+ {
+ 	char part[PATH_MAX];
+--- a/src/mtp_properties.c
++++ b/src/mtp_properties.c
+@@ -464,6 +464,7 @@
+ 	unsigned int stringlen;
+ 	uint32_t response_code;
+ 	int ret;
++	int old_ok;
+ 
+ 	PRINT_DEBUG("setObjectPropValue : (Handle : 0x%.8X - Prop code : 0x%.4X )", handle, prop_code);
+ 
+@@ -511,14 +512,15 @@
+ 
+ 				ret = -1;
+ 				response_code = MTP_RESPONSE_GENERAL_ERROR;
++				old_ok = !lstat64(path, &st_old);
+ 
+-				if( path2 && !lstat64(path2, &st_new) && !(!lstat64(path, &st_old) && st_old.st_ino == st_new.st_ino && st_old.st_dev == st_new.st_dev) )
++				if( path2 && !lstat64(path2, &st_new) && !(old_ok && st_old.st_ino == st_new.st_ino && st_old.st_dev == st_new.st_dev) )
+ 				{
+ 					PRINT_WARN("setObjectPropValue : %s exists", path2);
+ 				}
+ 				else if( path2 && !set_storage_giduid(ctx, entry->storage_id) )
+ 				{
+-					ret = (!lstat64(path2, &st_new) ? rename(path, path2) : fn_rename_new(path, path2));
++					ret = !strcmp(path, path2) ? 0 : (!lstat64(path2, &st_new) || fn_case_twin(path, path2)) ? fn_rename_case(path, path2) : fn_rename_new(path, path2);
+ 					if( ret )
+ 						response_code = fn_write_error(errno);
+ 				}

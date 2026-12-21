@@ -108,9 +108,9 @@ template <class B> void boost_keys(B& boost, const std::vector<Event>& evs, int6
         boost_input(boost, evs, now_ms);
 }
 
-template <class B> void boost_frame(B& boost, int64_t now_ms, bool starting, bool drawn, bool move, bool motion)
+template <class B> void boost_frame(B& boost, int64_t now_ms, bool held, bool drawn, bool move, bool motion)
 {
-    boost.hold(now_ms, starting && !board::kBoostMotionOnly);
+    boost.hold(now_ms, held && !board::kBoostMotionOnly);
     boost.tick(now_ms, board::kBoostMotionOnly ? motion : drawn && (!board::kBoostMovesOnly || move));
 }
 

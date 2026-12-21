@@ -18244,7 +18244,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 }
                 rt.decide(ri);
             }
-        bool anim = app.animating();
+        bool anim = app.animating(), sliced = app.take_sliced();
         library.boot_nice(anim || app.slices_owed() ? 5 : 0);
 #ifdef FD_SCREEN_OFF_IDLE
         bool still = !anim || app.frame_held(nms) || app.frames_hidden() || (low && low->hold());
@@ -18257,11 +18257,12 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         const char* term = (board::kBoostMotionOnly && anim) || (kGpuFloorOn && drawn) ? app.motion_term() : nullptr;
 #ifdef FD_SCREEN_OFF_IDLE
         if constexpr (board::kCpuBoost)
-            boost_frame(boost, now_ns() / 1000000, player.starting(), drawn, app.move_boost(),
+            boost_frame(boost, now_ns() / 1000000, player.starting() || sliced, drawn, app.move_boost(),
                         term != nullptr && !(low && low->hold()));
 #else
         if constexpr (board::kCpuBoost)
-            boost_frame(boost, now_ns() / 1000000, player.starting(), drawn, app.move_boost(), term != nullptr);
+            boost_frame(boost, now_ns() / 1000000, player.starting() || sliced, drawn, app.move_boost(),
+                        term != nullptr);
 #endif
         if constexpr (kGpuFloorOn)
             gpu_floor.tick(now_ns() / 1000000, drawn && !app.frames_cpu() ? term : nullptr);

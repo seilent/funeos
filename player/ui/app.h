@@ -1700,6 +1700,12 @@ public:
     bool background() const { return background_; }
     bool frames_hidden() const { return board::kHosted && background_ && !mini_; }
     bool slices_owed() const { return peek_run_.stage || menu_run_.stage || qp_run_.stage; }
+    bool take_sliced()
+    {
+        bool s = sliced_;
+        sliced_ = false;
+        return s;
+    }
     void keep_prompt(const std::string& target, bool playing, int64_t now);
     int take_keep()
     {
@@ -6408,7 +6414,7 @@ private:
     uint32_t peek_runs_ = 0, menu_runs_ = 0, qp_runs_ = 0;
     uint64_t peek_tried_ = 0;
     int sprite_bands_ = -1;
-    bool fitted_ = false, floored_ = false, still_said_ = false;
+    bool fitted_ = false, floored_ = false, still_said_ = false, sliced_ = false;
     int still_ = 0, undrawn_ = 0;
     uint32_t still_pans_ = 0, still_seq_ = 0;
     uint64_t still_up_ = 0;

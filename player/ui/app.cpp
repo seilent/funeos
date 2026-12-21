@@ -1327,12 +1327,12 @@ void App::peek_live(int64_t now)
 bool App::sprite_fits(int64_t cost, int bands, bool whole)
 {
     if (sprite_room(cost, bands, whole)) {
-        fitted_ = true;
+        fitted_ = sliced_ = true;
         return true;
     }
     if (!sprite_floor(bands, whole))
         return false;
-    fitted_ = floored_ = true;
+    fitted_ = floored_ = sliced_ = true;
     if (!still_said_) {
         still_said_ = true;
         fprintf(stderr, "funeos: sprite band forced after %d still ticks: cost %lld us, room %lld us\n", still_,

@@ -12393,11 +12393,17 @@ const char* App::home_sub(const char* name) const
 void App::lists_sub()
 {
     Scope scope(Fit::Std, "home");
+    const char* sub = idx_wait_ ? "" : lists_sub_.c_str();
+    bool same = lists_shown_ == sub;
     for (Item& it : items_)
         if (strcmp(it.name, "playlists") == 0) {
-            it.sub = idx_wait_ ? "" : lists_sub_.c_str();
-            item_measure(it);
+            it.sub = sub;
+            if (!same)
+                item_measure(it);
         }
+    if (same)
+        return;
+    lists_shown_ = sub;
     if (faces_warmed_)
         warm_home();
     menu_stale_ = pan_stale_ = staled("lists_sub");

@@ -5079,6 +5079,7 @@ private:
 #endif
     std::shared_ptr<const PlaylistSet> lists_, pending_lists_;
     std::string lists_sub_ = kListsNone;
+    std::string lists_shown_ = kListsNone;
     bool idx_wait_ = false;
     SheetTarget sheet_;
     std::vector<std::string> sheet_verbs_;

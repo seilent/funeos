@@ -360,8 +360,10 @@ void DevCtl::disarm()
     if (lease_.kind != DevLk::None) {
         if (lease_.node >= 0)
             in_.lease_cut(lease_.node, last_now_, nullptr);
-        if (!key_lease(lease_.kind) && lease_.down)
+        if (!key_lease(lease_.kind) && lease_.down) {
             app_.touch_lost(last_now_);
+            DevTree::touch_cut(app_, lease_.at);
+        }
         ups(lease_.path, lease_.code, key_lease(lease_.kind) ? -1 : lease_.slot, lease_.keyh);
         lease_file(false);
         lease_ = Lease{};
@@ -440,7 +442,7 @@ void DevCtl::hit(bool down, int64_t now, uint32_t frame)
     char id[kDevIdMax];
     if (!DevTree::pressed(app_, id, sizeof id))
         snprintf(id, sizeof id, "none");
-    put(DevRk::Hit, now, down ? 1 : 0, mine(id, false), 0, nullptr, id);
+    put(DevRk::Hit, now, down ? 1 : 0, mine(id, false), 0, nullptr, shown(id));
 }
 
 void DevCtl::blind(int64_t now)
@@ -499,7 +501,7 @@ void DevCtl::pass(int64_t now, uint32_t frame, bool blind)
             put(DevRk::Scroll, now, 0, mine(scope, true), (uint64_t)d, nullptr, scope);
         }
     }
-    if (lease_.kind == DevLk::Key && !lease_.dead) {
+    if ((lease_.kind == DevLk::Key || (lease_.kind == DevLk::Knob && now > lease_.until)) && !lease_.dead) {
         bool down = false, pending = false;
         watch_key(now, down, pending);
         if (lease_.post >= 0 && now > lease_.post) {
@@ -1081,8 +1083,8 @@ void DevCtl::lease_ask(int fd, const char* const* w, size_t c, int64_t now)
         if (l.node < 0 || !path)
             return say(fd, "err nonode");
         bool down = false, pending = false;
-        in_.lease_keys(l.node, k->code, now, down, pending);
-        if (down)
+        in_.lease_keys(l.node, k->code, INT64_MIN, down, pending);
+        if (down || pending)
             return say(fd, "err input-busy");
         if (k->code == board::kKeyPower && ms > hold_ms - 150)
             need |= kClsPower;
@@ -1257,9 +1259,14 @@ void DevCtl::cut(int64_t now, std::vector<Event>& evs)
         refuse(now, "style", lease_.id);
         due = true;
     }
+    if (!due && seams && seams()) {
+        lease_dead("refused");
+        refuse(now, "seam", lease_.id);
+        due = true;
+    }
     if (!due && now > lease_.until) {
         bool down = true, pending = false;
-        if (lease_.kind == DevLk::Key) {
+        if (key_lease(lease_.kind)) {
             for (const Event& e : evs)
                 lease_.seen = lease_.seen || (lease_ev(e) && e.pressed() >= lease_.at && e.pressed() <= lease_.until);
             watch_key(now, down, pending);
@@ -1285,8 +1292,10 @@ void DevCtl::cut(int64_t now, std::vector<Event>& evs)
             evs[k++] = evs[i];
     evs.resize(k);
     if (!keys) {
-        if (lease_.down)
+        if (lease_.down) {
             app_.touch_lost(now);
+            DevTree::touch_cut(app_, lease_.at);
+        }
         cut_touch_ = true;
     }
     ups(lease_.path, keys ? lease_.code : -1, keys ? -1 : lease_.slot, lease_.keyh);
@@ -1324,6 +1333,8 @@ void DevCtl::ups(const char* path, int code, int slot, int keyh)
     };
     uint8_t bits[KEY_MAX / 8 + 1] = {};
     bool got = ioctl(f, EVIOCGKEY(sizeof bits), bits) >= 0;
+    if (!got)
+        fprintf(stderr, "funeos: devctl: %s key state for the lease cut: %s\n", path, strerror(errno));
     auto down = [&](int c) { return got && c >= 0 && c <= KEY_MAX && ((bits[c / 8] >> (c % 8)) & 1); };
     if (code >= 0) {
         if (down(code))
@@ -1336,7 +1347,9 @@ void DevCtl::ups(const char* path, int code, int slot, int keyh)
         r.code = ABS_MT_TRACKING_ID;
         for (int32_t& v : r.v)
             v = -1;
-        if (ioctl(f, EVIOCGMTSLOTS(sizeof r), &r) == 0 && slot < kTouchSlots) {
+        if (ioctl(f, EVIOCGMTSLOTS(sizeof r), &r) != 0) {
+            fprintf(stderr, "funeos: devctl: %s slots for the lease cut: %s\n", path, strerror(errno));
+        } else if (slot < kTouchSlots) {
             bool other = false;
             for (int s = 0; s < kTouchSlots; s++)
                 other = other || (s != slot && r.v[s] != -1);

@@ -1011,8 +1011,11 @@ int press(const char* kind, const std::string& name, long ms, long n, const Opts
         k = g.open(g.path);
     if (!k)
         k = g.busy();
-    if (k)
+    if (k) {
+        if (g.lease >= 0)
+            send(g.lease, "end", 3, MSG_NOSIGNAL);
         return k;
+    }
     std::vector<input_event> dn, up;
     add(dn, EV_KEY, g.code, 1);
     add(dn, EV_SYN, SYN_REPORT, 0);
@@ -1070,6 +1073,13 @@ int timing(const char* name, long& v)
     return failed(r);
 }
 
+bool hit_is(const Hit& h, const std::string& id)
+{
+    if (h.quiet)
+        return h.mine;
+    return h.id == id || (h.id == "kbd.key" && pre(id, "kbd.key."));
+}
+
 int confirm_tap(const std::string& mark, const std::string& id)
 {
     int st = 0;
@@ -1081,7 +1091,7 @@ int confirm_tap(const std::string& mark, const std::string& id)
                               if (!hit_of(w, h))
                                   return 0;
                               show(l);
-                              if (h.a != (st ? 0 : 1) || !(h.quiet ? h.mine : h.id == id))
+                              if (h.a != (st ? 0 : 1) || !hit_is(h, id))
                                   return -1;
                               return st++ ? 1 : 0;
                           }),
@@ -1103,7 +1113,7 @@ int confirm_long(const std::string& mark, const std::string& id)
                               if (!hit_of(w, h) || (st && h.a == 0))
                                   return 0;
                               show(l);
-                              if (st || h.a != 1 || !(h.quiet ? h.mine : h.id == id))
+                              if (st || h.a != 1 || !hit_is(h, id))
                                   return -1;
                               st = 1;
                               return 0;

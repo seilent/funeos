@@ -17967,6 +17967,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             }, [&gpt_again] { gpt_again = true; });
         }
 #endif
+#if FD_DEVCTL
+        devctl.gate(evs, nms);
+#endif
 #if defined(FD_DRM) || defined(FD_GL)
         if (!evs.empty() && blind_now(nms)) {
             for (const Event& e : evs)
@@ -17981,9 +17984,6 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 devctl.blind(nms);
 #endif
         }
-#endif
-#if FD_DEVCTL
-        devctl.gate(evs, nms);
 #endif
         boost_keys(boost, evs, nms);
         bool input_pass = board::kBoostMotionOnly && !evs.empty();

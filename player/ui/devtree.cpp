@@ -349,7 +349,11 @@ bool DevTree::Surf::pan_hit(App& a, int kind, fx x, fx y)
         Scope scope(np_phase(a.phase_) ? Fit::Std : Fit::Page, "devtree.bar");
         return !(a.bar_over() && scoped(e).y >= NavBar::top());
     }
-    if (r != Route::Page || !a.page_settled() || !a.pivot_page(a.top()) || !a.swipe_ok() || pull_band(a, e))
+    if (r != Route::Page || !a.page_settled() || pull_band(a, e))
+        return false;
+    PageId pg = a.top();
+    bool scrolls = (pg == PageId::Settings && !a.settings_.editing()) || (!page_blocked(a, pg) && page_list(a, pg));
+    if (!scrolls && !(a.pivot_page(pg) && a.swipe_ok()))
         return false;
     Scope scope(Fit::Page, "devtree.swipe");
     return !(a.nav_here() && scoped(e).y >= NavBar::top());
@@ -1575,8 +1579,7 @@ bool DevTree::Surf::over_press(App& a, Id& id)
             return false;
         id.add("kbd");
         id.part("key");
-        if (!secret(a))
-            id.hex('k', (uint64_t)c);
+        id.hex('k', (uint64_t)c);
         return true;
     }
     case Over::Volume: {
@@ -2092,6 +2095,33 @@ uint16_t DevTree::key_cls(App& app, int ev_kind)
 }
 
 bool DevTree::secret(App& app) { return app.kbd_.secret_text() || app.pair_code_open(); }
+
+void DevTree::touch_cut(App& app, int64_t since)
+{
+    App& a = app;
+    a.adj_down_ = false;
+    a.adj_hit_ = -1;
+    a.adj_lp_at_ = -1;
+    int seg = a.held_seg_, before = 0;
+    size_t wait = 0, k = 0;
+    for (size_t i = 0; i < a.held_.size(); i++) {
+        const Event& e = a.held_[i].e;
+        bool touch = e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp;
+        if (touch && e.ms >= since) {
+            if ((int)i < a.held_seg_)
+                before++;
+            else if ((int)i == a.held_seg_)
+                seg = -1;
+            if (i < a.pan_wait_.held)
+                wait++;
+            continue;
+        }
+        a.held_[k++] = a.held_[i];
+    }
+    a.held_.erase(a.held_.begin() + (long)k, a.held_.end());
+    a.held_seg_ = seg < 0 ? -1 : seg - before;
+    a.pan_wait_.held -= wait;
+}
 
 const char* DevTree::ask(App& app)
 {

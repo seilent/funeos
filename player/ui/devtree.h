@@ -57,6 +57,7 @@ struct DevTree {
     static uint16_t key_cls(App& app, int ev_kind);
     static bool secret(App& app);
     static const char* ask(App& app);
+    static void touch_cut(App& app, int64_t since);
 
     static uint16_t cls_setting(int key);
     static uint16_t cls_dialog(int kind, const char* item);

@@ -31,6 +31,7 @@ hplslot_md5=${FUNEOS_FLASH_PLSLOT_MD5:-$flash_plslot_md5}
 hfatck=${FUNEOS_FLASH_FATCK:-$flash_fatck}
 hfatck_md5=${FUNEOS_FLASH_FATCK_MD5:-$flash_fatck_md5}
 src=$repo/build/x1600/rootfs/usr/libexec/funeos-cardfw
+bsrc=$repo/build/rootfs/usr/libexec/funeos-bounded.sh
 R='${FUNEOS_ROOT:-}'
 lite='systemd-run --user --scope -q -p MemoryMax=2G -p CPUWeight=50'
 card=/usr/data/mnt/sd_0
@@ -57,7 +58,8 @@ flash_plslot and flash_fatck name a funeos-flock, a funeos-plslot and a funeos-f
 path, each pinned by its md5 in flash_flock_md5, flash_plslot_md5 and flash_fatck_md5. One is pushed, with the unit on
 the build host's adb, only to a unit whose image lacks it (for funeos-plslot, one that removes every go back record;
 for funeos-fatck, one that reads the card layout) and only when this tree's player/out (or FUNEOS_PLAYER_OUT) holds no
-build of it.
+build of it. A unit whose funeos-cardfw differs from this tree's gets this tree's funeos-cardfw and funeos-bounded.sh
+pushed together.
 EOF
     exit 2
 }
@@ -267,10 +269,15 @@ helper() {
     have=$(D "chmod 600 $R$rd/funeos-cardfw && md5sum < $R$rd/funeos-cardfw; true" | cut -c1-32)
     [[ $have == "$want" ]] || die "pushed funeos-cardfw md5 ${have:-none}, the tree has $want"
     H=$R$rd/funeos-cardfw
+    want=$(md5sum < "$bsrc" | cut -c1-32)
+    put_file "$bsrc" $rd/funeos-bounded.sh
+    have=$(D "chmod 600 $R$rd/funeos-bounded.sh && md5sum < $R$rd/funeos-bounded.sh; true" | cut -c1-32)
+    [[ $have == "$want" ]] || die "pushed funeos-bounded.sh md5 ${have:-none}, the tree has $want"
+    HE="FUNEOS_BOUNDED=$R$rd/funeos-bounded.sh "
     have=$(D "[ -x $R/usr/bin/funeos-flock ] && echo yes; true") || die "the unit's funeos-flock not looked for over adb"
     if [[ $have != yes ]]; then
         tool_put funeos-flock $rd/funeos-flock "no funeos-flock on the unit for the pushed funeos-cardfw"
-        HE="FUNEOS_FLOCK=$R$rd/funeos-flock "
+        HE="${HE}FUNEOS_FLOCK=$R$rd/funeos-flock "
     fi
     have=$(D "tr '\000' '\n' < $R/usr/bin/funeos-fatck | grep -q -F -e 'funeos-fatck --layout DISK' && echo yes; true") ||
         die "the unit's funeos-fatck not read over adb"

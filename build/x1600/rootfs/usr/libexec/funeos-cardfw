@@ -321,10 +321,18 @@ writable() {
     return 1
 }
 
+bounded_lib() {
+    if [ "${FUNEOS_BOUNDED:-}" = "$r/data/funeos-flash/funeos-bounded.sh" ]; then
+        . "$FUNEOS_BOUNDED"
+    else
+        . "$r/usr/libexec/funeos-bounded.sh"
+    fi
+}
+
 layout_read() {
     local o=$t/cardfw.layout.$$ rc=0 fk=$r/usr/bin/funeos-fatck lrec
     [ "${FUNEOS_FATCK:-}" != "$r/data/funeos-flash/funeos-fatck" ] || fk=$FUNEOS_FATCK
-    . "$r/usr/libexec/funeos-bounded.sh"
+    bounded_lib
     rundir || { say "card layout not read: run dir $t is not a root owned 755 directory"; return 1; }
     true > "$o"
     layout_run "$r/dev/mmcblk0" "$d" bounded_run 10 say "$o" true "$fk" || rc=$?
@@ -1825,7 +1833,7 @@ cmd_close() {
     mount_opts "$c" > /dev/null || { say "card $c unmounted"; return 0; }
     "$r/bin/mount" -o remount,ro "$c" 2> /dev/null
     case ,$(mount_opts "$c"), in *,ro,*) say "card $c read only, umount refused"; return 10 ;; esac
-    . "$r/usr/libexec/funeos-bounded.sh"
+    bounded_lib
     while read -r p s n; do
         [ -z "$p" ] || h="$h${h:+ }$p:$n"
     done << EOF
@@ -1922,7 +1930,7 @@ zeroed_start() {
 start_as() {
     if [ "$1" != run ]; then
         echo "left stopped, as found"
-    elif (unset FUNEOS_FLOCK; "$r/usr/bin/funeos.sh" restart < /dev/null > /dev/null 2>&1); then
+    elif (unset FUNEOS_FLOCK FUNEOS_FATCK FUNEOS_BOUNDED; "$r/usr/bin/funeos.sh" restart < /dev/null > /dev/null 2>&1); then
         echo restarted
     else
         echo "restart failed, exit $?"

@@ -30,7 +30,7 @@ zero() {
 }
 
 start_as() {
-    if (unset FUNEOS_FLOCK; "$r/usr/bin/funeos.sh" restart < /dev/null > /dev/null 2>&1); then
+    if (unset FUNEOS_FLOCK FUNEOS_FATCK FUNEOS_BOUNDED; "$r/usr/bin/funeos.sh" restart < /dev/null > /dev/null 2>&1); then
         echo restarted
     else
         echo "restart failed, exit $?"

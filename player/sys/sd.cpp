@@ -4068,7 +4068,7 @@ void SdMachine::check_end(char stopped)
         return;
     case kFatNotChecked: {
         fprintf(stderr, "funeos: sd check not done: %s%s%s\n", why.c_str(), found.empty() ? "" : ", ", found.c_str());
-        bool budget = why == "budget" || why == "time";
+        bool budget = why == "budget" || why == "time" || why == "memory";
         auto kept = [this, budget] {
             if (have_vol_)
                 rec(vol_, [budget](FatRecord& r) {

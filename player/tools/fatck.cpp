@@ -292,6 +292,7 @@ ExfatRun exfat_run(const char* mode, int claim, size_t need, int64_t bound_ms, c
     c.why = x.late || cut                ? "time"
             : x.code == 0 || x.code == 1 ? ""
             : x.code == 4 || x.code == 8 ? "exfat"
+            : x.code == 64               ? "memory"
             : x.code < 0                 ? "exfat signal"
                                          : "exfat " + std::to_string(x.code);
     c.dirty_state = v.dirty;

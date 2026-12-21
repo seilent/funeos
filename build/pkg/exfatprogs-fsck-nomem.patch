@@ -1,0 +1,309 @@
+--- a/fsck/fsck.c
++++ b/fsck/fsck.c
+@@ -37,6 +37,7 @@ struct fsck_user_input {
+ #define FSCK_EXIT_OPERATION_ERROR	0x08
+ #define FSCK_EXIT_SYNTAX_ERROR		0x10
+ #define FSCK_EXIT_USER_CANCEL		0x20
++#define FSCK_EXIT_NO_MEMORY		0x40
+ #define FSCK_EXIT_LIBRARY_ERROR		0x80
+ 
+ struct exfat_stat {
+@@ -67,6 +68,15 @@ static long long fsck_now_ms(void)
+ 	return (long long)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+ }
+ 
++static const char *nomem_site;
++
++static int nomem(const char *site)
++{
++	if (!nomem_site)
++		nomem_site = site;
++	return -ENOMEM;
++}
++
+ static struct option opts[] = {
+ 	{"repair",	no_argument,	NULL,	'r' },
+ 	{"repair-yes",	no_argument,	NULL,	'y' },
+@@ -682,7 +692,7 @@ static int handle_duplicated_filename(struct exfat_de_iter *iter,
+ 	ret = exfat_lookup_file_by_utf16name(iter->exfat, iter->parent,
+ 			inode->name, &filter);
+ 	if (ret)
+-		return ret;
++		return ret == -ENOMEM ? nomem("name lookup") : ret;
+ 
+ 	free(filter.out.dentry_set);
+ 
+@@ -812,7 +822,7 @@ static int read_file_dentry_set(struct exfat_de_iter *iter,
+ 	*new_node = NULL;
+ 	node = exfat_alloc_inode(le16_to_cpu(file_de->file_attr));
+ 	if (!node)
+-		return -ENOMEM;
++		return nomem("inode");
+ 
+ 	name_de_count = DIV_ROUND_UP(stream_de->stream_name_len, ENTRY_NAME_MAX);
+ 	for (i = 2; i <= MIN(name_de_count + 1, file_de->file_num_ext); i++) {
+@@ -838,7 +848,10 @@ static int read_file_dentry_set(struct exfat_de_iter *iter,
+ 	}
+ 
+ 	ret = check_name_dentry_set(iter, node);
+-	if (ret < 0) {
++	if (ret == -ENOMEM) {
++		exfat_free_inode(node);
++		return nomem("rename");
++	} else if (ret < 0) {
+ 		*skip_dentries = file_de->file_num_ext + 1;
+ 		goto skip_dset;
+ 	} else if (ret) {
+@@ -851,7 +864,10 @@ static int read_file_dentry_set(struct exfat_de_iter *iter,
+ 	if (file_de->file_num_ext == 2 && stream_de->stream_name_len <= 2) {
+ 		ret = handle_dot_dotdot_filename(iter, node->name,
+ 				stream_de->stream_name_len);
+-		if (ret < 0) {
++		if (ret == -ENOMEM) {
++			exfat_free_inode(node);
++			return nomem("rename");
++		} else if (ret < 0) {
+ 			*skip_dentries = file_de->file_num_ext + 1;
+ 			goto skip_dset;
+ 		}
+@@ -876,8 +892,8 @@ static int read_file_dentry_set(struct exfat_de_iter *iter,
+ 				/* verify cluster chain */
+ 				vendor_node = exfat_alloc_inode(0);
+ 				if (!vendor_node) {
+-					*skip_dentries = i + i;
+-					goto skip_dset;
++					exfat_free_inode(node);
++					return nomem("vendor inode");
+ 				}
+ 				vendor_node->first_clus =
+ 					le32_to_cpu(dentry->dentry.vendor_alloc.start_clu);
+@@ -1092,17 +1108,17 @@ static int decompress_upcase_table(const __le16 *in_table, size_t in_len,
+ 	return 0;
+ }
+ 
+-static bool exfat_has_default_upcase_table(struct exfat *exfat, clus_t *clu)
++static int exfat_has_default_upcase_table(struct exfat *exfat, clus_t *clu)
+ {
+ 	char *upcase;
+-	bool ret = false;
++	int ret = 0;
+ 	int size;
+ 	clus_t def_clu = DIV_ROUND_UP(EXFAT_BITMAP_SIZE(exfat->clus_count),
+ 			exfat->clus_size) + EXFAT_FIRST_CLUSTER;
+ 
+ 	upcase = malloc(sizeof(default_upcase_table));
+ 	if (!upcase)
+-		return false;
++		return nomem("upcase check");
+ 
+ 	if (!exfat_heap_clus(exfat, *clu))
+ 		*clu = def_clu;
+@@ -1113,7 +1129,7 @@ again:
+ 			exfat_c2o(exfat, *clu));
+ 	if (size == sizeof(default_upcase_table)) {
+ 		if (!memcmp(upcase, default_upcase_table, size)) {
+-			ret = true;
++			ret = 1;
+ 			goto out;
+ 		}
+ 
+@@ -1161,7 +1177,10 @@ static int exfat_repair_upcase_table(struct exfat *exfat,
+ 	 * Write default upcase table if the upcase table entry is corrupted
+ 	 * or not found the default upcase table
+ 	 */
+-	if (!exfat_has_default_upcase_table(exfat, &clu)) {
++	ret = exfat_has_default_upcase_table(exfat, &clu);
++	if (ret < 0)
++		return ret;
++	if (!ret) {
+ 		if (exfat_find_free_cluster(exfat, clu_count, &clu)) {
+ 			exfat_err("No space to store upcase_table\n");
+ 			return -ENOSPC;
+@@ -1298,6 +1317,8 @@ static int read_upcase_table(struct exfat_fsck *fsck)
+ repair_upcase:
+ 	if (valid_upcase != upcase)
+ 		retval = exfat_repair_upcase_table(exfat, dentry, dentry_off);
++	if (retval == -ENOMEM)
++		goto out;
+ 
+ use_default:
+ 	if (valid_upcase != upcase) {
+@@ -1308,7 +1329,7 @@ use_default:
+ 
+ 	exfat->upcase_table = calloc(EXFAT_UPCASE_TABLE_CHARS, sizeof(uint16_t));
+ 	if (!exfat->upcase_table) {
+-		retval = -EIO;
++		retval = -ENOMEM;
+ 		goto out;
+ 	}
+ 
+@@ -1408,7 +1429,9 @@ static int read_children(struct exfat_fsck *fsck, struct exfat_inode *dir)
+ 		switch (dentry->type) {
+ 		case EXFAT_FILE:
+ 			ret = read_file(de_iter, &node, &dentry_count);
+-			if (ret < 0) {
++			if (ret == -ENOMEM) {
++				goto err;
++			} else if (ret < 0) {
+ 				exfat_stat.error_count++;
+ 				break;
+ 			} else if (ret) {
+@@ -1533,7 +1556,7 @@ static int exfat_filesystem_check(struct exfat_fsck *fsck)
+ 	fsck->name_hash_bitmap = malloc(EXFAT_BITMAP_SIZE(EXFAT_MAX_HASH_COUNT));
+ 	if (!fsck->name_hash_bitmap) {
+ 		exfat_err("failed to allocate name hash bitmap\n");
+-		return -ENOMEM;
++		return nomem("name hash");
+ 	}
+ 
+ 	list_add(&exfat->root->list, &exfat->dir_list);
+@@ -1558,6 +1581,10 @@ static int exfat_filesystem_check(struct exfat_fsck *fsck)
+ 		}
+ 
+ 		dir_errors = read_children(fsck, dir);
++		if (dir_errors == -ENOMEM) {
++			ret = dir_errors;
++			goto out;
++		}
+ 		if (dir_errors) {
+ 			exfat_resolve_path(&path_resolve_ctx, dir);
+ 			exfat_debug("failed to check dentries: %s\n",
+@@ -1598,13 +1625,17 @@ static int exfat_root_dir_check(struct exfat_fsck *fsck)
+ 		exfat_err("failed to read volume label\n");
+ 
+ 	err = read_bitmap(exfat);
++	if (err == -ENOMEM)
++		return nomem("bitmap");
+ 	if (err) {
+ 		exfat_err("failed to read bitmap\n");
+ 		return -EINVAL;
+ 	}
+ 
+ 	err = read_upcase_table(fsck);
+-	if (err == -EINVAL)
++	if (err == -ENOMEM)
++		return nomem("upcase table");
++	else if (err == -EINVAL)
+ 		exfat_err("upcase table is invalid, use default\n");
+ 	else if (err) {
+ 		exfat_err("failed to read upcase table\n");
+@@ -1612,8 +1643,9 @@ static int exfat_root_dir_check(struct exfat_fsck *fsck)
+ 	}
+ 
+ 	root->dev_offset = 0;
+-	return exfat_build_file_dentry_set(exfat, " ", ATTR_SUBDIR,
++	err = exfat_build_file_dentry_set(exfat, " ", ATTR_SUBDIR,
+ 					  &root->dentry_set, &root->dentry_count);
++	return err == -ENOMEM ? nomem("root entries") : err;
+ }
+ 
+ static int read_lostfound(struct exfat *exfat, struct exfat_inode **lostfound)
+@@ -1831,6 +1863,7 @@ int main(int argc, char * const argv[])
+ 	struct exfat_inode *root;
+ 	int c, ret, exit_code, dev_fd;
+ 	bool version_only = false;
++	bool found_dirty = false;
+ 	clus_t used_clus_count;
+ 
+ 	memset(&ui, 0, sizeof(ui));
+@@ -1943,27 +1976,30 @@ int main(int argc, char * const argv[])
+ 	ret = exfat_boot_region_check(&bd, &bs,
+ 				      ui.options & FSCK_OPTS_IGNORE_BAD_FS_NAME ?
+ 				      true : false);
++	if (ret == -ENOMEM)
++		ret = nomem("boot region");
+ 	if (ret)
+ 		goto err;
+ 
+ 	root = exfat_alloc_inode(ATTR_SUBDIR);
+ 	if (!root) {
+-		ret = -ENOMEM;
++		ret = nomem("root");
+ 		goto err;
+ 	}
+ 
+ 	exfat_fsck.exfat = exfat_alloc_exfat(&bd, bs, root);
+ 	if (!exfat_fsck.exfat) {
+-		ret = -ENOMEM;
++		ret = nomem("volume");
+ 		goto err;
+ 	}
+ 
+ 	exfat_fsck.buffer_desc = exfat_alloc_buffer(exfat_fsck.exfat);
+ 	if (!exfat_fsck.buffer_desc) {
+-		ret = -ENOMEM;
++		ret = nomem("buffers");
+ 		goto err;
+ 	}
+ 
++	found_dirty = le16_to_cpu(exfat_fsck.exfat->bs->bsx.vol_flags) & 0x02;
+ 	if ((exfat_fsck.options & FSCK_OPTS_REPAIR_WRITE) &&
+ 	    exfat_mark_volume_dirty(exfat_fsck.exfat, true)) {
+ 		ret = -EIO;
+@@ -2016,9 +2052,18 @@ int main(int argc, char * const argv[])
+ 		exfat_mark_volume_dirty(exfat_fsck.exfat, false);
+ 
+ out:
+-	exfat_show_info(&exfat_fsck, ui.ei.dev_name);
++	if (ret == -ENOMEM) {
++		if (exfat_fsck.options & FSCK_OPTS_REPAIR_WRITE && !found_dirty &&
++		    !exfat_fsck.dirty && exfat_stat.fixed_count == 0)
++			exfat_mark_volume_dirty(exfat_fsck.exfat, false);
++	} else
++		exfat_show_info(&exfat_fsck, ui.ei.dev_name);
+ err:
+-	if (repair_late)
++	if (ret == -ENOMEM) {
++		exfat_err("not enough memory: %s\n", nomem_site);
++		printf("%s: not enough memory, not checked\n", ui.ei.dev_name);
++		exit_code = FSCK_EXIT_NO_MEMORY;
++	} else if (repair_late)
+ 		exit_code = FSCK_EXIT_USER_CANCEL;
+ 	else if (ret && ret != -EINVAL)
+ 		exit_code = FSCK_EXIT_OPERATION_ERROR;
+--- a/fsck/repair.c
++++ b/fsck/repair.c
+@@ -210,6 +210,8 @@ retry:
+ 			printf("file(%s) already exists, retry to insert name\n", rename);
+ 			goto retry;
+ 		}
++		if (err == -ENOMEM)
++			len = err;
+ 	}
+ 
+ out:
+@@ -240,6 +242,10 @@ static int generate_rename(struct exfat_de_iter *iter, __le16 *utf16_name,
+ 					&filter);
+ 		if (!err)
+ 			continue;
++		if (err == -ENOMEM) {
++			free(rename);
++			return err;
++		}
+ 		break;
+ 	}
+ 
+@@ -254,9 +260,13 @@ int exfat_repair_rename_ask(struct exfat_fsck *fsck, struct exfat_de_iter *iter,
+ 		__le16 *uname, er_problem_code_t prcode, char *error_msg)
+ {
+ 	int num;
++	ssize_t len;
+ 	char old_name[PATH_MAX + 1] = {0};
+ 
+-	if (exfat_utf16_dec(uname, NAME_BUFFER_SIZE, old_name, PATH_MAX) <= 0) {
++	len = exfat_utf16_dec(uname, NAME_BUFFER_SIZE, old_name, PATH_MAX);
++	if (len == -ENOMEM)
++		return -ENOMEM;
++	if (len <= 0) {
+ 		exfat_err("failed to decode filename\n");
+ 		return -EINVAL;
+ 	}
+@@ -290,7 +300,7 @@ ask_again:
+ 		}
+ 
+ 		if (ret < 0)
+-			return -EINVAL;
++			return ret == -ENOMEM ? -ENOMEM : -EINVAL;
+ 
+ 		exfat_de_iter_get_dirty(iter, 2, &dentry);
+ 

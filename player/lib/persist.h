@@ -58,7 +58,7 @@ public:
     void set_batch_hook(std::function<void(const char*, const std::string&)> f) { batch_hook_ = std::move(f); }
     uint64_t call(std::function<void()> fn);
     uint64_t call(const std::string& path, std::function<void()> fn, std::function<void()> failed,
-                  bool gated = true);
+                  bool gated = true, bool card = false);
     uint64_t write_new(const std::string& dir, const std::string& base, const std::string& ext, std::vector<uint8_t> data);
     uint64_t write_dir(const std::string& dir, const std::string& base, PersistFiles files);
     std::vector<PersistMade> take_made(const std::vector<uint64_t>& seqs);
@@ -81,7 +81,7 @@ public:
 private:
     struct Job {
         std::string path, tmp, keep, dir, base, ext;
-        bool unlink = false, made = false, tree = false, ungated = false;
+        bool unlink = false, made = false, tree = false, ungated = false, card = false;
         mode_t mode = 0644;
         WriteForm form = WriteForm::Replace;
         std::function<void()> fn, failed;
@@ -98,6 +98,7 @@ private:
     void run();
     bool under(const std::string& path) const;
     bool card_job(const Job& j) const;
+    bool card_path(const std::string& path) const;
     bool stop_at(const std::string& path, const std::function<bool()>& card);
     void run_batch(const std::string& root, const std::vector<std::string>& paths,
                    const std::vector<std::string>& dirs, const std::function<bool()>& card, PersistBatch& b);

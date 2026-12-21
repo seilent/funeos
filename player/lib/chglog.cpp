@@ -1716,12 +1716,12 @@ void ChgLog::open(const ScopeRef& s)
     if (s->gone || !persist_ || (!s->unit && hold_))
         return;
     if (s->reopen.exchange(false)) {
-        persist_->call(s->files + "head", [this, s] { reopen_job(s); }, [s] { s->reopen = true; });
+        job(s, s->files + "head", [this, s] { reopen_job(s); }, [s] { s->reopen = true; });
         return;
     }
     if (!ident_.unit() || !s->want.exchange(false))
         return;
-    persist_->call(s->files + "head", [this, s] { open_job(s); }, [s] { s->want = true; });
+    job(s, s->files + "head", [this, s] { open_job(s); }, [s] { s->want = true; });
 }
 
 void ChgLog::retry(const ScopeRef& s)
@@ -2090,7 +2090,12 @@ void ChgLog::schedule(const ScopeRef& s)
 {
     if (!persist_ || s->queued.exchange(true))
         return;
-    persist_->call(s->ro ? s->pend_path() : s->files + "tail", [this, s] { flush(s); }, [s] { s->queued = false; });
+    job(s, s->ro ? s->pend_path() : s->files + "tail", [this, s] { flush(s); }, [s] { s->queued = false; });
+}
+
+void ChgLog::job(const ScopeRef& s, const std::string& path, std::function<void()> fn, std::function<void()> failed)
+{
+    persist_->call(path, std::move(fn), std::move(failed), true, !s->unit);
 }
 
 bool ChgLog::flush(const ScopeRef& s)
@@ -2577,7 +2582,7 @@ void ChgLog::walked(LogKind kind)
     h.inherit = (uint16_t)(h.inherit & ~b);
     if (!h.inherit)
         h.inherit_pos = 0;
-    persist_->call(s->files + "head", [this, s] { head_job(s); }, [s] { s->head_due = true; });
+    job(s, s->files + "head", [this, s] { head_job(s); }, [s] { s->head_due = true; });
 }
 
 bool ChgLog::info(uint64_t card, LogInfo& out)
@@ -2703,8 +2708,7 @@ void ChgLog::renewed(uint64_t old_id, uint64_t new_id)
     std::lock_guard<std::mutex> l(mu_);
     for (const ScopeRef& s : {card_, unit_})
         if (s && !s->gone && persist_)
-            persist_->call(
-                s->ro ? s->pend_path() : s->files + "tail",
+            job(s, s->ro ? s->pend_path() : s->files + "tail",
                 [this, s, old_id, new_id, low] { reorigin(s, old_id, new_id, low); }, {});
 }
 
@@ -2756,7 +2760,7 @@ void ChgLog::reorigin(const ScopeRef& s, uint64_t old_id, uint64_t new_id, uint6
             n++;
     }
     if (s->compact_due && !s->gone && persist_) {
-        persist_->call(s->files + "head", [this, s] { head_job(s); }, [s] { s->head_due = true; });
+        job(s, s->files + "head", [this, s] { head_job(s); }, [s] { s->head_due = true; });
         schedule(s);
     }
     if (n)
@@ -3184,7 +3188,7 @@ void ChgLog::kick()
         return;
     recon_queued_ = true;
     std::shared_ptr<Recon> r = recon_;
-    persist_->call(r->s->files + "tail", [this, r] { recon_job(r); }, [this] { recon_queued_ = false; });
+    job(r->s, r->s->files + "tail", [this, r] { recon_job(r); }, [this] { recon_queued_ = false; });
 }
 
 bool ChgLog::inherits(LogKind kind)

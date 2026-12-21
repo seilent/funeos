@@ -309,6 +309,12 @@ bool Persist::card_job(const Job& j) const
     return false;
 }
 
+bool Persist::card_path(const std::string& path) const
+{
+    const std::string& r = card_root_;
+    return r.empty() || (path.size() > r.size() && path.compare(0, r.size(), r) == 0 && path[r.size()] == '/');
+}
+
 uint64_t Persist::push(Job j)
 {
     uint64_t seq;
@@ -696,13 +702,15 @@ uint64_t Persist::call(std::function<void()> fn)
     return push(std::move(j));
 }
 
-uint64_t Persist::call(const std::string& path, std::function<void()> fn, std::function<void()> failed, bool gated)
+uint64_t Persist::call(const std::string& path, std::function<void()> fn, std::function<void()> failed, bool gated,
+                       bool card)
 {
     Job j;
     j.path = path;
     j.fn = std::move(fn);
     j.failed = std::move(failed);
     j.ungated = !gated;
+    j.card = card;
     return push(std::move(j));
 }
 
@@ -727,7 +735,7 @@ void Persist::run()
         bool ok = true;
         PersistMade made{j.seq, "", 0};
         if (j.fn && !j.path.empty()) {
-            bool gated = card_begin_ && !j.ungated;
+            bool gated = card_begin_ && !j.ungated && (j.card || card_path(j.path));
             if (gated && !card_begin_()) {
                 ok = gated = false;
                 fprintf(stderr, "funeos: persist %s waited for the computer's card writes\n",

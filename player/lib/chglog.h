@@ -122,6 +122,7 @@ private:
     void retry(const ScopeRef& s);
     void refuse(const ScopeRef& s, const std::string& what, int err, bool head);
     void schedule(const ScopeRef& s);
+    void job(const ScopeRef& s, const std::string& path, std::function<void()> fn, std::function<void()> failed);
     bool flush(const ScopeRef& s);
     bool compact(const ScopeRef& s);
     void failed(const ScopeRef& s, int err);

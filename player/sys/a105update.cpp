@@ -2117,13 +2117,10 @@ std::string upd_recovery_install(const UpdEnv& env, const std::string& at)
     std::string file = at + "/" + board::kUpdateFile, why;
     AbConfig cfg;
     int fs = ab_config(env.ab_conf, env.cmdline, cfg) ? funeos_slot(cfg) : -1;
-    if (access(file.c_str(), F_OK) != 0)
-        why = "no file";
-    else
-        why = upd_arm(e, RecKind::Update, file, [&] {
-            AbError r = fs < 0 ? AbError::Slot : ab_write(env.misc, fs, AbEdit::Reset, env.io);
-            return r == AbError::Ok ? std::string() : std::string("boot setting not saved");
-        });
+    why = upd_arm(e, RecKind::Update, file, [&] {
+        AbError r = fs < 0 ? AbError::Slot : ab_write(env.misc, fs, AbEdit::Reset, env.io);
+        return r == AbError::Ok ? std::string() : std::string("boot setting not saved");
+    });
     if (umount(at.c_str()) != 0)
         fprintf(stderr, "funeos-update: card not unmounted, %s\n", strerror(errno));
     if (why.empty())

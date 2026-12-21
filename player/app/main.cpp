@@ -18577,11 +18577,12 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
         if (late.audio(now_ns() / 1000000))
             start_audio();
-        if (!first && !home_done) {
+        bool entered = !first && (app.phase() != Phase::HomeEnter || !app.screen_on());
+        if (entered && !home_done) {
             home_done = true;
             after_home(now_ns() / 1000000);
         }
-        if (late.radios(now_ns() / 1000000)) {
+        if (entered && late.radios(now_ns() / 1000000)) {
             start_radios();
             radios_up = true;
         }

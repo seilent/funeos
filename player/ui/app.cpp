@@ -36641,12 +36641,29 @@ void App::np_home_step(Presenter&)
         return;
     GpuLayer& l = gpu_mv_[gl::MvB0 - gl::MvB0];
     if (np_warm_stale()) {
+        bool leave = leave_.on && np_target();
+        if (leave && !(leave_kept() && leave_.whole && leave_.owed.empty() && leave_.glyph_r.empty()))
+            return;
         uint64_t key = np_home_key(now_);
-        np_home_layer(now_, leave_twin_);
+        if (leave) {
+            layer_copy(leave_twin_, layer_[0]);
+            if (size_t n = mask_size(layer_[0]))
+                std::copy_n(mask_of(layer_[0]), n, mask_of(leave_twin_));
+            leave_twin_ground_ = buf_ground(layer_[0]);
+            leave_gen_++;
+            twin_on_ = false;
+            leave_owed_.clear();
+        } else {
+            np_home_layer(now_, leave_twin_);
+        }
         warmed_key_ = key;
         warmed_gen_ = leave_gen_;
         warmed_on_ = true;
         home_owed_.clear();
+        if (leave) {
+            home_check_ = HomeCheck{layer0_gen_, leave_gen_, move_serial()};
+            home_check_.y = kPortraitH;
+        }
     }
     l.v = mip_view(leave_twin_.surface(), mask_of(leave_twin_), kScreen, buf_key(leave_twin_, mask_of(leave_twin_)));
     l.avail = 1 << 30;

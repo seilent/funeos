@@ -2,6 +2,7 @@
 #include <vector>
 
 #include "../core/fx.h"
+#include "../core/gesture.h"
 #include "../gfx/canvas.h"
 #include "roles.h"
 
@@ -21,6 +22,8 @@ struct SizeTable {
 const SizeTable& sz();
 fx canvas_w();
 fx canvas_h();
+Gesture::Edge edge_band(fx x);
+bool low_band(fx y);
 fx u_from(fx v, fx at);
 fx content_bottom();
 void set_content_bottom(fx bottom);

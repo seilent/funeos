@@ -229,13 +229,6 @@ bool np_phase(Phase p) { return p == Phase::Np || p == Phase::NpEnter || p == Ph
 
 Fit page_fit(PageId id) { return id == PageId::Np ? Fit::Std : Fit::Page; }
 
-Gesture::Edge edge_band(fx x)
-{
-    return x < std_u(tok::gesture_edge)                        ? Gesture::Edge::Left
-           : x >= canvas_w() - std_u(tok::gesture_edgeRight) ? Gesture::Edge::Right
-                                                             : Gesture::Edge::None;
-}
-
 std::string lower(std::string s)
 {
     for (char& ch : s)
@@ -20431,8 +20424,9 @@ bool App::shot_page_point(const std::string& part, const std::string& arg, fx& x
         y = (tok::pivotTop + tok::pivotBottom) / 2;
         return on_screen() && ch.pivot_hit(x, y) == at;
     }
-    if (part == "row" && (arg == "style" || arg == "wifi")) {
-        int i = settings_.row_of(arg == "wifi" ? SettingsPage::Key::Wifi : SettingsPage::Key::UiStyle);
+    if (part == "row" && (arg == "style" || arg == "wifi" || arg == "first")) {
+        int i = arg == "first" ? 0
+                               : settings_.row_of(arg == "wifi" ? SettingsPage::Key::Wifi : SettingsPage::Key::UiStyle);
         log_info("funeos: shot page row %s at %d on pivot %s, style faces %d\n", arg.c_str(), i,
                  ch.active() >= 0 && ch.active() < ch.pivots() ? ch.name(ch.active()) : "none", (int)style_faces_);
         if (i < 0)
@@ -20535,8 +20529,13 @@ void App::style_touch(const Event& e, int64_t now)
             touch_down_ = false;
             style_.prepare(now);
         }
-        if (e.kind == Ev::TouchDown)
-            shared_touch_ = style_.page_rest() && !style_.edge_down(e) && !style_.form_at(e, now);
+        if (e.kind == Ev::TouchDown) {
+            style_.set_bands(edge_terms());
+            bool rest = style_.page_rest(), band = style_.edge_down(e), form = style_.form_at(e, now);
+            band_held_.clear();
+            band_touch_ = rest && band && !form;
+            shared_touch_ = rest && !band && !form;
+        }
         if (shared_touch_) {
             if (style_.page_rest()) {
                 shared_event(style_.page_top(), e, now, false, false);
@@ -20546,7 +20545,17 @@ void App::style_touch(const Event& e, int64_t now)
             shared_touch_ = e.kind != Ev::TouchUp;
             return;
         }
-        style::Act a = style_.event(e, now);
+        if (band_touch_) {
+            band_event(e, now);
+            return;
+        }
+        style_act(style_.event(e, now), now);
+    }
+}
+
+void App::style_act(style::Act a, int64_t now)
+{
+    if constexpr (board::kStyleUi) {
         if (a == style::Act::Play)
             style_play(now);
         else if (a == style::Act::Left)
@@ -20554,8 +20563,59 @@ void App::style_touch(const Event& e, int64_t now)
         else if (a == style::Act::Settings) {
             item_open(PageId::Settings, now);
             leave_home(PageId::Settings, now);
+        } else if (a == style::Act::Home && !go_home_guard(now))
+            style_left(style_.up_home(now), now);
+    }
+}
+
+void App::band_event(const Event& e, int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        style::Band was = style_.band();
+        band_held_.push_back(e);
+        style::Act a = style_.event(e, now);
+        if (a == style::Act::Left || a == style::Act::Home) {
+            band_drop();
+            style_act(a, now);
+        } else if (e.kind == Ev::TouchUp) {
+            if (was == style::Band::Pending)
+                band_replay(now);
+            else
+                band_drop();
+        } else if (style_.band() == style::Band::Page) {
+            band_replay(now);
         }
     }
+}
+
+void App::band_replay(int64_t now)
+{
+    if constexpr (board::kStyleUi) {
+        std::vector<Event> q = std::exchange(band_held_, {});
+        band_touch_ = false;
+        style_.cancel_touch();
+        if (q.empty() || !style_.page_rest())
+            return;
+        for (const Event& h : q) {
+            shared_event(style_.page_top(), h, now, false, false);
+            style_.bump_page();
+        }
+        shared_touch_ = q.back().kind != Ev::TouchUp;
+    }
+}
+
+bool App::band_hold_due(int64_t now) const
+{
+    if constexpr (board::kStyleUi)
+        return band_touch_ && !band_held_.empty() && style_.band() == style::Band::Pending &&
+               now - band_held_.front().ms >= ms(tok::input_keyHoldMs);
+    return false;
+}
+
+void App::band_drop()
+{
+    band_held_.clear();
+    band_touch_ = false;
 }
 
 bool App::shared_event(PageId id, const Event& e, int64_t now, bool by_key, bool prep)
@@ -22303,6 +22363,7 @@ void App::cancel_touch()
     swipe_.cancel();
     pan_end(false, now_);
     shared_touch_ = false;
+    band_drop();
     if constexpr (board::kStyleUi)
         if (style_on())
             style_.cancel_touch();
@@ -27374,6 +27435,7 @@ void App::handle(Event e, int64_t now)
     if constexpr (board::kStyleUi)
         if (style_on() && (e.kind == Ev::TouchDown || e.kind == Ev::TouchMove || e.kind == Ev::TouchUp)) {
             style_.cancel_touch();
+            band_drop();
             if (std::exchange(shared_touch_, false))
                 take_touch();
         }
@@ -29810,6 +29872,9 @@ void App::tick_at(int64_t now)
     if constexpr (board::kReader)
         read_tick(now);
     row_tick(now);
+    if constexpr (board::kStyleUi)
+        if (style_on() && band_hold_due(now))
+            band_replay(now);
     if (!style_on()) {
         kbd_long(now);
         input_depth_++;
@@ -30233,6 +30298,9 @@ int64_t App::wake_step() const
         take(svc_login_.wake_at(now_));
     if (lp_armed_)
         take(lp_at_ + ms(tok::input_keyHoldMs));
+    if constexpr (board::kStyleUi)
+        if (band_touch_ && !band_held_.empty() && style_.band() == style::Band::Pending)
+            take(band_held_.front().ms + ms(tok::input_keyHoldMs));
     if (pull_lp_at_ >= 0)
         take(pull_lp_at_ + ms(tok::input_keyHoldMs));
     if (hdr_hold_at_ >= 0)
@@ -32691,8 +32759,10 @@ void App::screen_off(int64_t now)
     if (!off_ && turning())
         turn_land(now);
     if constexpr (board::kStyleUi)
-        if (!off_ && style_on())
+        if (!off_ && style_on()) {
             style_.screen_off(now);
+            band_drop();
+        }
     if (off_ || !page_settled())
         return;
     end_np_fade();
@@ -53473,14 +53543,15 @@ bool App::swipe_ok()
     return top() != PageId::Wifi || !wifi_page_.starting();
 }
 
-bool App::edge_ok()
+bool App::edge_terms()
 {
-    if (!gestures_on() || phase_ != Phase::Page || (top() == PageId::Settings && settings_.editing()) ||
-        (top() == PageId::Wb && wb_touch_))
+    if ((at_top(PageId::Settings) && settings_.editing()) || (at_top(PageId::Wb) && wb_touch_))
         return false;
     EqPane* q = eq_pane();
     return !q || !q->editing();
 }
+
+bool App::edge_ok() { return gestures_on() && phase_ == Phase::Page && edge_terms(); }
 
 void App::swipe_watch(const Event& in, int64_t now)
 {
@@ -53515,7 +53586,7 @@ void App::swipe_watch(const Event& in, int64_t now)
         if (!swipe_seen_ || pd_arm_ || !page_settled() || !(swipe_ok() || edge != Gesture::Edge::None) ||
             (phase_ == Phase::Np && np_.seek_band_hit(e)) || (swipe_bar_ && edge == Gesture::Edge::None))
             return;
-        bool band = phase_ == Phase::Np && e.y >= canvas_h() - std_u(tok::gesture_bottom);
+        bool band = phase_ == Phase::Np && low_band(e.y);
         swipe_strip_ = phase_ == Phase::Np && strip_hit(e, now);
         bool turn = phase_ == Phase::Home || (phase_ == Phase::Page && pivot_page(top()));
         if (nav_on() && (band || swipe_strip_))

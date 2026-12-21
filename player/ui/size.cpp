@@ -61,6 +61,15 @@ fx canvas_w() { return tl_ppu == tok::u ? tok::canvasW : fx_div(fx_int(kPortrait
 
 fx canvas_h() { return tl_ppu == tok::u ? tok::canvasH : fx_div(fx_int(kPortraitH), tl_ppu); }
 
+Gesture::Edge edge_band(fx x)
+{
+    return x < std_u(tok::gesture_edge)                        ? Gesture::Edge::Left
+           : x >= canvas_w() - std_u(tok::gesture_edgeRight) ? Gesture::Edge::Right
+                                                             : Gesture::Edge::None;
+}
+
+bool low_band(fx y) { return y >= canvas_h() - std_u(tok::gesture_bottom); }
+
 fx u_from(fx v, fx at)
 {
     if (at == tl_ppu)

@@ -1634,6 +1634,24 @@ std::vector<PageId> Style::home()
     return out;
 }
 
+std::vector<PageId> Style::up_home(int64_t now)
+{
+    if (busy() && stack_.back().move == Move::Leaving)
+        return {};
+    land(now);
+    if (stack_.size() < 2)
+        return {};
+    log_info("funeos: style up home from depth %d at %lld\n", depth(), (long long)now);
+    std::vector<PageId> out;
+    for (size_t i = 1; i + 1 < stack_.size(); i++)
+        if (stack_[i].shared)
+            out.push_back(stack_[i].page);
+    stack_.erase(stack_.begin() + 1, stack_.end() - 1);
+    std::vector<PageId> top = leave(now);
+    out.insert(out.end(), top.begin(), top.end());
+    return out;
+}
+
 std::vector<PageId> Style::erase_from(PageId id)
 {
     if (!holds(id))
@@ -2051,22 +2069,50 @@ void Style::ring_find(Side& sd)
     }
 }
 
+bool Style::edge_down(const Event& e) const
+{
+    if (stack_.size() < 2 || (stack_.back().shared && !bands_))
+        return false;
+    return edge_band(e.x) != Gesture::Edge::None || low_band(e.y);
+}
+
+Band Style::band() const
+{
+    switch (edge_.state()) {
+    case Gesture::State::Idle:
+        return Band::None;
+    case Gesture::State::Pending:
+        return Band::Pending;
+    case Gesture::State::Horizontal:
+        return edge_.edge() != Gesture::Edge::None ? Band::Swipe : Band::Page;
+    case Gesture::State::Vertical:
+        return band_low_ && band_y_ < down_y_ ? Band::Swipe : Band::Page;
+    case Gesture::State::NoCommit:
+        break;
+    }
+    return Band::Page;
+}
+
 Act Style::event(const Event& e, int64_t now)
 {
     if (e.kind == Ev::TouchDown) {
         down_ = true;
         down_x_ = e.x;
-        down_y_ = e.y;
+        down_y_ = band_y_ = e.y;
         edge_.reset();
         drag_.reset();
         press_row_ = -1;
         tap_ok_ = true;
+        band_low_ = false;
         form_down_ = form_at(e, now) ? form_.kind : Form::None;
-        if (edge_down(e))
-            edge_.arm(e.x, e.y, Gesture::Edge::Left, false, false, e.ms);
+        if (edge_down(e)) {
+            band_low_ = low_band(e.y);
+            edge_.arm(e.x, e.y, edge_band(e.x), band_low_, false, e.ms);
+        }
         const Side& sd = sides_[front_];
         if (!busy() && scrolls(sd)) {
-            drag_.arm(e.x, e.y, Gesture::Edge::None, false, false, e.ms);
+            if (!band_low_)
+                drag_.arm(e.x, e.y, Gesture::Edge::None, false, false, e.ms);
             vel_.clear();
             tap_ok_ = !scroll_.grab(e.ms);
             Event p = std_event(e);
@@ -2079,8 +2125,14 @@ Act Style::event(const Event& e, int64_t now)
         }
         return Act::None;
     }
-    if (e.kind == Ev::TouchMove && edge_.state() != Gesture::State::Idle)
+    if (e.kind == Ev::TouchMove && edge_.state() != Gesture::State::Idle) {
         edge_.move(e.x, e.y, e.ms);
+        band_y_ = e.y;
+        if (band_low_ && edge_.state() != Gesture::State::Pending && press_row_ >= 0 && press_out_ < 0) {
+            press_row_ = -1;
+            seq_++;
+        }
+    }
     if (e.kind == Ev::TouchMove && drag_.state() != Gesture::State::Idle) {
         bool was = drag_.state() == Gesture::State::Vertical;
         drag_.move(e.x, e.y, e.ms);
@@ -2106,14 +2158,20 @@ Act Style::event(const Event& e, int64_t now)
         scroll_.release(now, vel_);
     if (press_row_ >= 0 && press_out_ < 0)
         press_out_ = now;
-    bool back = edge_.state() != Gesture::State::Idle && edge_.up(e.x, e.y, e.ms, e.bare_lift) == Swipe::Right;
+    Gesture::Edge armed = edge_.edge();
+    Swipe sw = edge_.state() != Gesture::State::Idle ? edge_.up(e.x, e.y, e.ms, e.bare_lift) : Swipe::None;
+    bool low = std::exchange(band_low_, false);
     edge_.reset();
+    bool back =
+        (armed == Gesture::Edge::Left && sw == Swipe::Right) || (armed == Gesture::Edge::Right && sw == Swipe::Left);
     bool tap = down_ && tap_ok_ && !dragged && touch_tap(down_x_, down_y_, e.x, e.y);
     down_ = false;
     if (back) {
         left_ = leave(now);
         return Act::Left;
     }
+    if (low && sw == Swipe::Up)
+        return Act::Home;
     if (!tap)
         return Act::None;
     if (form_down_ != Form::None) {

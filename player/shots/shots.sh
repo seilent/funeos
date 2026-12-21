@@ -704,6 +704,20 @@ stylemotion_list=(rest=style:home:1000:0:moves:rest:still:teal nav=style:home:10
     homekeyscroll=style:home:1000:1:play:moves:homekeyscroll:still:accentoff:teal
     hometwoback=style:home:1000:1:play:moves:hometwoback:still:accentoff:teal
     homepull=style:home:1000:1:play:moves:homepull:still:accentoff:teal
+    edgeright=style:home:1000:0:moves:edgeright:still:accentoff:teal
+    homeup=style:albums:1000:0:moves:homeup:still:accentoff:teal
+    homeupmusic=style:home:1000:0:moves:homeupmusic:still:accentoff:teal
+    homeupnp=style:home:1000:1:play:moves:homeupnp:still:accentoff:teal
+    homeupdeep=style:music:1000:1:play:moves:homeupdeep:still:accentoff:teal
+    homeupdeepphone=style:music:1000:1:play:phone:moves:homeupdeepphone:still:accentoff:teal
+    bandtap=style:albums:1000:0:moves:bandtap:still:accentoff:teal
+    banddrag=style:albums:1000:0:moves:banddrag:still:accentoff:teal
+    homeband=style:home:1000:1:play:moves:homeband:still:accentoff:teal
+    bandfling=style:albums:1000:0:moves:bandfling:still:accentoff:teal
+    sharedband=style:home:1000:0:moves:sharedband:still:accentoff:teal
+    homeupshared=style:home:1000:0:moves:homeupshared:still:accentoff:teal
+    homeupguard=style:home:1000:0:phone:moves:homeupguard:still:accentoff:teal
+    corner=style:albums:1000:0:moves:corner:still:accentoff:teal
     album=style:albums:1000:0:moves:album:still:teal keys=style:albums:1000:1:mix:moves:keys:still:teal
     rapid=style:np:1000:1:mix:moves:rapid:still:teal volume=style:np:1000:0:onalbums:moves:volume:still:teal
     homerapid=style:home:1000:1:mix:moves:homerapid:still:teal

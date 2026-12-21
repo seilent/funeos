@@ -241,7 +241,8 @@ struct Card {
     std::string picture, text, subtext;
 };
 
-enum class Act : uint8_t { None, Play, Left, Settings };
+enum class Act : uint8_t { None, Play, Left, Settings, Home };
+enum class Band : uint8_t { None, Pending, Swipe, Page };
 enum class Hit : uint8_t { None, Item, Hero, Recent, Row, Header };
 
 struct Target {
@@ -330,6 +331,7 @@ public:
     Target hit(int x, int y) const;
     Rect target_rect(Target t) const;
     std::vector<PageId> home();
+    std::vector<PageId> up_home(int64_t now);
     std::vector<PageId> erase_from(PageId id);
     std::vector<PageId> remove(PageId id);
     void push_shared(PageId id, int64_t now = -1);
@@ -338,7 +340,9 @@ public:
     bool tops(PageId id) const { return stack_.back().shared && stack_.back().page == id; }
     PageId page_top() const { return stack_.back().page; }
     bool page_rest() const { return stack_.back().shared && top_rest(); }
-    bool edge_down(const Event& e) const { return stack_.size() > 1 && e.x < std_u(tok::gesture_edge); }
+    void set_bands(bool on) { bands_ = on; }
+    bool edge_down(const Event& e) const;
+    Band band() const;
     int depth() const { return (int)stack_.size(); }
     int depth_of(PageId id) const;
     Screen page() const { return stack_.back().screen; }
@@ -370,7 +374,7 @@ public:
     }
     void cancel_touch()
     {
-        down_ = false;
+        down_ = band_low_ = false;
         form_down_ = Form::None;
         edge_.reset();
         settle_scroll();
@@ -700,8 +704,8 @@ private:
     Card card_;
     Lib found_;
     std::vector<Entry> stack_{Entry{}};
-    fx down_x_ = 0, down_y_ = 0;
-    bool down_ = false;
+    fx down_x_ = 0, down_y_ = 0, band_y_ = 0;
+    bool down_ = false, bands_ = true, band_low_ = false;
     Gesture edge_, drag_;
     Scroll scroll_{ScrollKind::List};
     Velocity vel_;
@@ -808,6 +812,7 @@ struct NoStyle {
     Target hit(int x, int y) const;
     Rect target_rect(Target t) const;
     std::vector<PageId> home();
+    std::vector<PageId> up_home(int64_t now);
     std::vector<PageId> erase_from(PageId id);
     std::vector<PageId> remove(PageId id);
     void push_shared(PageId id, int64_t now = -1);
@@ -816,7 +821,9 @@ struct NoStyle {
     bool tops(PageId id) const;
     PageId page_top() const;
     bool page_rest() const;
+    void set_bands(bool on);
     bool edge_down(const Event& e) const;
+    Band band() const;
     int depth() const;
     int depth_of(PageId id) const;
     Screen page() const;

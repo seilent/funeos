@@ -2625,6 +2625,11 @@ private:
     void style_warm_drop();
     void style_key(const Event& e, int64_t now);
     void style_touch(const Event& e, int64_t now);
+    void style_act(style::Act a, int64_t now);
+    void band_event(const Event& e, int64_t now);
+    void band_replay(int64_t now);
+    bool band_hold_due(int64_t now) const;
+    void band_drop();
     bool shared_event(PageId id, const Event& e, int64_t now, bool by_key, bool prep);
     void shared_paint(Canvas& c, PageId id);
     void style_play(int64_t now);
@@ -4587,6 +4592,7 @@ private:
     void key_pan(bool front, int64_t now);
     void np_skip(const Event& e, int64_t now);
     bool swipe_ok();
+    bool edge_terms();
     bool edge_ok();
     void page_back(int64_t now);
     void swipe_watch(const Event& e, int64_t now);
@@ -4771,7 +4777,8 @@ private:
     pos64 home_drawn_off_ = 0;
     fx touch_x_ = 0, touch_y_ = 0;
     int64_t touch_at_ = -1;
-    bool touch_down_ = false, shared_touch_ = false;
+    bool touch_down_ = false, shared_touch_ = false, band_touch_ = false;
+    std::vector<Event> band_held_;
     bool retry_ = false;
     bool framing_ = false, snap_owed_ = false, snap_hide_ = false, snap_covered_ = false, snap_chrome_ = true;
     bool menu_owed_ = false;

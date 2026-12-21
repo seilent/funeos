@@ -27,7 +27,11 @@ constexpr uint16_t kOpRows = 1, kOpAlbumCell = 1, kOpAlbumRows = 2, kOpRing = 30
 constexpr uint16_t kOpNpLines = 1, kOpNpCell = 2, kOpNpTrack = 3, kOpNpFill = 4, kOpNpName = 5, kOpNpVeil = 6;
 constexpr uint16_t kOpFocus = 58, kOpKeyLine = 80, kOpFlyVeil = 85, kOpTab = 86, kOpLabel = 89, kOpHide = 90,
                    kOpHeader = 91, kOpPageFade = kOpFly, kOpHeadFade = kOpFlyRing;
-constexpr uint16_t kOpFormLead = 87, kOpFormGround = 92, kOpNoticeBar = 93, kOpFormText = 94;
+constexpr uint16_t kOpFormLead = 87, kOpFormGround = 92, kOpNoticeBar = 93, kOpFormText = 94, kOpScrub = 95;
+static_assert(kOpScrub < board::kFrameOps && kSectionCount + 1 < board::kFrameOps,
+              "the scrub's group id and its letters' ids fit the style's op ids");
+static_assert(kSectionCount * kLetterSide <= kScreen.y1 - px_of(tok::rail_statusH),
+              "every present letter gets a whole cell between the status line and the screen's bottom");
 constexpr const char* kHomeItems[] = {"Music", "Playlists", "Audiobooks", "Settings"};
 constexpr int kHomeRows = (int)std::size(kHomeItems), kHomeLines = kHomeRows + 2, kHeroBoxes = 4;
 static_assert(std::string_view(kHomeItems[kListsRow]) == "Playlists" &&
@@ -186,6 +190,46 @@ void Style::ops(Frame& f, uint16_t first, int64_t now, bool live) const
         band_ops(f, first, now, live);
     }
     rail_ops(f, first, now, live);
+    scrub_ops(f, first, now);
+}
+
+void Style::scrub_ops(Frame& f, uint16_t first, int64_t now) const
+{
+    int fade = ms_of(tok::rail_markFade), a = 256;
+    if (!scrub_on_) {
+        if (scrub_out_ < 0 || now >= scrub_out_ + fade)
+            return;
+        a = 256 - (int)((now - scrub_out_) * 256 / fade);
+    }
+    int h = kScreen.y1 - scrub_top_;
+    if (scrub_n_ <= 0 || h <= 0 || !letters_)
+        return;
+    const Roles& r = *roles_;
+    int cx = (px_of(tok::rail_x0) + px_of(tok::rail_x1)) / 2, half = kLetterSide / 2;
+    Rect column{px_of(tok::rail_x0), scrub_top_, px_of(tok::rail_x1), kScreen.y1};
+    if (Op* o = f.add(OpKind::Group, (uint16_t)(first + kOpScrub)))
+        o->clip = column;
+    for (int k = 0; k < scrub_n_; k++) {
+        int cy = scrub_top_ + (2 * k + 1) * h / (2 * scrub_n_);
+        Rect cell{cx - half, cy - half, cx + half, cy + half};
+        bool on = k == scrub_at_;
+        if (on)
+            if (Op* o = f.add(OpKind::Fill, (uint16_t)(first + kSectionCount))) {
+                o->src = cell;
+                o->rgb = r.key;
+                o->a = a;
+            }
+        if (Op* o = f.add(OpKind::Quad, (uint16_t)(first + k))) {
+            Rect m = letter_rect(scrub_sec_[(size_t)k]);
+            o->layer = kStyMark;
+            o->version = mark_gen_;
+            o->src = m;
+            o->xf = Xform::at(fx_int(cell.x0 - m.x0), fx_int(cell.y0 - m.y0));
+            o->rgb = on ? r.on_key : r.text2;
+            o->a = a;
+        }
+    }
+    f.add(OpKind::End, 0);
 }
 
 void Style::side_ops(Frame& f, uint16_t first, int side, Rect band, int64_t t, bool ring, int64_t now, bool live) const
@@ -741,7 +785,9 @@ bool Style::answering(int64_t now) const
     for (int64_t at : key_at_)
         if (runs(at, now, kms))
             return true;
-    if (runs(line_at_, now, ms_of(tok::rail_lineMs) + ms_of(tok::rail_lineFade)))
+    if (runs(line_at_, now, ms_of(tok::rail_lineMs) + ms_of(tok::rail_lineFade)) ||
+        runs(scrub_out_, now, ms_of(tok::rail_markFade)) ||
+        (scrub_on_ && runs(scrub_in_, now, ms_of(tok::rail_markFade))))
         return true;
     if (tab_in_ < 0)
         return false;
@@ -1854,6 +1900,12 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
     bool turn = runs(turn_at_, now, ms);
     double p = turn ? curve(Curve::Soft, fx_div(fx_int((int)(now - turn_at_)), fx_int(ms))) / 65536.0 : 1;
     double deg = tok::rail_turnDeg / 65536.0, out = tok::rail_turnOut / 65536.0, in = tok::rail_turnIn / 65536.0;
+    int64_t mfade = ms_of(tok::rail_markFade);
+    int under = 256;
+    if (scrub_on_ && letters_)
+        under = 256 - (int)(std::clamp<int64_t>(now - scrub_in_, 0, mfade) * 256 / mfade);
+    else if (letters_ && scrub_out_ >= 0 && now < scrub_out_ + mfade)
+        under = (int)(std::clamp<int64_t>(now - scrub_out_, 0, mfade) * 256 / mfade);
     auto glyph = [&](uint16_t id, int mark, int y, double turn_deg, double scale, int a, uint32_t rgb, Rect clip) {
         Op* o = f.add(OpKind::Quad, (uint16_t)(first + id));
         if (!o)
@@ -1865,7 +1917,7 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
         o->xf = Xform::at(fx_int(gx - m.x0), fx_int(y - m.y0));
         o->rgb = rgb;
         o->sample = Sample::Nearest;
-        o->a = a;
+        o->a = a * under / 256;
         o->clip = clip;
         if (turn_deg == 0 && scale == 1)
             return;
@@ -1951,6 +2003,7 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
             const board::Span& s = board::kKnobSpan[0];
             o->src = {px_of(tok::rail_tickX0), s.top, px_of(tok::rail_tickX1), s.bottom};
             o->rgb = r.key;
+            o->a = under;
         }
     } else {
         for (size_t i = 0; i < std::size(kTickKeys); i++)
@@ -1958,6 +2011,7 @@ void Style::rail_ops(Frame& f, uint16_t first, int64_t now, bool live) const
                 const board::KeySpan& s = board::kKeySpans[(size_t)span_at(kTickKeys[i])];
                 o->src = {px_of(tok::rail_tickX0), s.top, px_of(tok::rail_tickX1), s.bottom};
                 o->rgb = r.key;
+                o->a = under;
             }
     }
     f.add(OpKind::End, 0);

@@ -201,7 +201,7 @@ void Style::choose(UiStyle s, ColorScheme c)
         mark_ = Buffer(kMarkW, kMarkH);
         art_gen_++;
         write_marks();
-        digits_ = digits_failed_ = digits_said_ = false;
+        digits_ = digits_failed_ = digits_said_ = letters_ = letters_failed_ = letters_said_ = false;
         if constexpr (board::kMem.ledger) {
             size_t n = (art_.pix.size() + mark_.pix.size()) * sizeof(Pix);
             mem::set(this, mem::Class::Style, n, n);
@@ -229,6 +229,8 @@ void Style::prepare(int64_t now)
     frame_now_ = now;
     if (!digits_ && (!digits_failed_ || fonts_.plain_rev() != digits_rev_) && !fonts_.owes())
         write_digits();
+    if (!letters_ && (!letters_failed_ || fonts_.plain_rev() != letters_rev_) && !fonts_.owes())
+        write_letters();
     if (pl_owed_ && !fonts_.owes()) {
         uint32_t owed = std::exchange(pl_owed_, 0u);
         for (int i = 0; i < kPls; i++)
@@ -1238,6 +1240,9 @@ int Style::length(Kind k) const
 
 void Style::ask(Kind k, int64_t now)
 {
+    if (scrub_on_)
+        drag_.reset();
+    scrub_end(now);
     move_ = PageMove{};
     move_.kind = k;
     move_.asked = now;
@@ -1303,6 +1308,9 @@ void Style::settle()
 
 void Style::cut()
 {
+    scrub_arm_ = scrub_on_ = false;
+    scrub_out_ = -1;
+    scrub_snap_.reset();
     if (sides_[front_].screen < 0) {
         settle();
         move_ = PageMove{};
@@ -2115,6 +2123,8 @@ Act Style::event(const Event& e, int64_t now)
             edge_.arm(e.x, e.y, edge_band(e.x), band_low_, false, e.ms);
         }
         const Side& sd = sides_[front_];
+        scrub_on_ = false;
+        scrub_arm_ = !busy() && edge_band(e.x) == Gesture::Edge::Right && scrub_list(sd);
         if (!busy() && scrolls(sd)) {
             if (!band_low_)
                 drag_.arm(e.x, e.y, Gesture::Edge::None, false, false, e.ms);
@@ -2146,7 +2156,11 @@ Act Style::event(const Event& e, int64_t now)
             press_row_ = -1;
             seq_++;
         }
-        if (st == Gesture::State::Vertical && scrolls(sides_[front_])) {
+        if (st == Gesture::State::Vertical && scrub_arm_ && !scrub_on_ && !busy())
+            scrub_start(sides_[front_], now);
+        if (st == Gesture::State::Vertical && scrub_on_ && !busy()) {
+            scrub_move(e.y, now);
+        } else if (st == Gesture::State::Vertical && scrolls(sides_[front_])) {
             if (!was)
                 scroll_.begin(e.y);
             tap_ok_ = false;
@@ -2157,9 +2171,10 @@ Act Style::event(const Event& e, int64_t now)
     }
     if (e.kind != Ev::TouchUp)
         return Act::None;
-    bool dragged = drag_.state() == Gesture::State::Vertical;
+    bool dragged = drag_.state() == Gesture::State::Vertical, scrubbed = scrub_on_;
     drag_.reset();
-    if (dragged && scrolls(sides_[front_]))
+    scrub_end(now);
+    if (dragged && !scrubbed && scrolls(sides_[front_]))
         scroll_.release(now, vel_);
     if (press_row_ >= 0 && press_out_ < 0)
         press_out_ = now;
@@ -2307,6 +2322,113 @@ void Style::write_digits()
     mark_gen_++;
     seq_++;
     log_info("funeos: style marks digits written\n");
+}
+
+void Style::write_letters()
+{
+    TextStyle st{Weight::StyleMedium, px_of(tok::rail_statusText)};
+    int base = (kLetterSide + fonts_.ascent(st.px) - fonts_.descent(st.px)) / 2;
+    uint32_t epoch = fonts_.owed_epoch(), deferred = fonts_.deferrals();
+    bool ok = true;
+    Buffer scratch(kLetterSide, kLetterSide);
+    Surface m = mark_.surface();
+    for (int i = 0; i < kSectionCount; i++) {
+        Canvas c(scratch.surface());
+        c.fill({0, 0, kLetterSide, kLetterSide}, 0);
+        std::string t = section_letter(i);
+        if (t.size() == 1 && t[0] >= 'a' && t[0] <= 'z')
+            t[0] = (char)(t[0] - 'a' + 'A');
+        int w64 = fonts_.width64(st, t.c_str());
+        ok = fonts_.draw(c, st, t.c_str(), (kLetterSide * 64 - w64) / 2, base, 0xffffff, 256) && ok;
+        Surface s = scratch.surface();
+        Rect r = letter_rect(i);
+        for (int y = 0; y < kLetterSide; y++)
+            for (int x = 0; x < kLetterSide; x++)
+                m.at(r.x0 + x, r.y0 + y) = LiveF::pack((LiveF::unpack(s.at(x, y)) >> 8 & 255) << 8);
+    }
+    letters_ = ok && fonts_.owed_epoch() == epoch;
+    if (!letters_) {
+        letters_failed_ = !fonts_.owes() && fonts_.deferrals() == deferred;
+        letters_rev_ = fonts_.plain_rev();
+        if (letters_failed_ && !std::exchange(letters_said_, true))
+            fprintf(stderr, "funeos: style scrub letters not drawn, no glyph owed\n");
+        return;
+    }
+    mark_gen_++;
+    seq_++;
+    log_info("funeos: style marks letters written\n");
+}
+
+bool Style::scrub_list(const Side& sd) const
+{
+    Screen s = (Screen)sd.screen;
+    return (s == Screen::Songs || s == Screen::Albums) && sd.lib.snap && limit_of(sd) > 0;
+}
+
+void Style::scrub_start(const Side& sd, int64_t now)
+{
+    const Snapshot* s = sd.lib.snap.get();
+    int rows = list_size(sd), n = 0;
+    bool songs = (Screen)sd.screen == Screen::Songs;
+    for (int i = 0; i < rows && n < kSectionCount; i++) {
+        uint32_t at = (uint32_t)i;
+        uint8_t k = songs ? s->track(s->song_order(at)).section : s->album(s->album_order(at)).section;
+        if (k >= kSectionCount || (n > 0 && scrub_sec_[(size_t)n - 1] == k))
+            continue;
+        scrub_sec_[(size_t)n] = k;
+        scrub_row_[(size_t)n] = i;
+        n++;
+    }
+    scrub_n_ = n;
+    scrub_at_ = -1;
+    scrub_side_ = front_;
+    scrub_screen_ = sd.screen;
+    int lo = px_of(tok::rail_statusH), half = std::max(kScreen.y1 / 2, lo);
+    int down = (int)(fx_mul(down_y_, tok::u) >> kFxBits);
+    scrub_top_ = std::max(lo, std::min({half, down, kScreen.y1 - n * kLetterSide}));
+    scrub_snap_ = sd.lib.snap;
+    scrub_on_ = n > 1;
+    scrub_arm_ = scrub_on_;
+    scrub_in_ = now;
+    scrub_out_ = -1;
+    if (!scrub_on_)
+        return;
+    scroll_.stop();
+    press_row_ = -1;
+    tap_ok_ = false;
+    seq_++;
+}
+
+void Style::scrub_move(fx y, int64_t now)
+{
+    const Side& sd = sides_[front_];
+    int py = (int)(fx_mul(y, tok::u) >> kFxBits), h = kScreen.y1 - scrub_top_;
+    if (!scrub_on_ || scrub_n_ <= 0 || h <= 0 || front_ != scrub_side_ || sd.screen != scrub_screen_)
+        return;
+    if (sd.lib.snap != scrub_snap_) {
+        drag_.reset();
+        scrub_end(now);
+        return;
+    }
+    int i = std::clamp((py - scrub_top_) * scrub_n_ / h, 0, scrub_n_ - 1);
+    if (i == scrub_at_)
+        return;
+    scrub_at_ = i;
+    int px = row_top(sd, scrub_row_[(size_t)i]) - list_top(sd);
+    scroll_.stop();
+    scroll_.set(std::clamp<pos64>(((pos64)px << kFxBits) * kOne / ppu(), 0, scroll_.limit()));
+    seq_++;
+    log_info("funeos: style scrub %s row %d\n", section_letter(scrub_sec_[(size_t)i]), scrub_row_[(size_t)i]);
+}
+
+void Style::scrub_end(int64_t now)
+{
+    scrub_arm_ = false;
+    scrub_snap_.reset();
+    if (!std::exchange(scrub_on_, false))
+        return;
+    scrub_out_ = now;
+    seq_++;
 }
 
 void Style::want(int cell, uint32_t id, bool track, uint64_t key)

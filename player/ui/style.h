@@ -15,6 +15,7 @@
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../lib/index.h"
+#include "../lib/section.h"
 #include "frame.h"
 #include "pageid.h"
 #include "palette.h"
@@ -92,6 +93,13 @@ constexpr int kDigitX = 96, kDigitW = 54, kDigitCells = 10;
 
 constexpr Rect digit_rect(int d) { return {kDigitX + d * kDigitW, 0, kDigitX + (d + 1) * kDigitW, kMarkH}; }
 
+constexpr int kLetterX = 640, kLetterSide = 32, kLetterRow = 19;
+
+constexpr Rect letter_rect(int i)
+{
+    return square(kLetterX + (i % kLetterRow) * kLetterSide, (i / kLetterRow) * kLetterSide, kLetterSide);
+}
+
 constexpr int kHeroSlots = 3, kHeroSlotW = px_of(tok::rail_contentX1) - px_of(tok::rail_homeTextX), kHeroSlotH = 300;
 
 constexpr Rect hero_slot(int i) { return {0, i * kHeroSlotH, kHeroSlotW, (i + 1) * kHeroSlotH}; }
@@ -156,6 +164,9 @@ static_assert(all_inside(mark_rect, kMarks, kMarkW, kMarkH), "every rail glyph c
 static_assert(all_inside(digit_rect, kDigitCells, kMarkW, kMarkH),
               "every volume digit cell sits inside the StyMark extent");
 static_assert(kDigitX >= kMarks * kMarkPitch, "the volume digits sit after the rail glyph cells");
+static_assert(all_inside(letter_rect, kSectionCount, kMarkW, kMarkH) &&
+                  letter_rect(0).x0 >= digit_rect(kDigitCells - 1).x1,
+              "every scrub letter cell sits inside the StyMark extent, after the volume digits");
 static_assert(all_inside(hero_slot, kHeroSlots, kText2W, kText2H), "every hero slot sits inside the StyText2 extent");
 static_assert(all_inside(form_slot, kFormSlots, kText2W, kText2H),
               "the toast, notice and hold slots sit inside the StyText2 extent");
@@ -370,7 +381,9 @@ public:
         land(now);
         turn_at_ = veil_at_ = mark_at_ = line_at_ = line_fade_ = tab_in_ = tab_move_ = roll_at_ = level_at_ = -1;
         key_at_.fill(-1);
-        rest_at_ = press_out_ = -1;
+        rest_at_ = press_out_ = scrub_out_ = -1;
+        scrub_arm_ = scrub_on_ = false;
+        scrub_snap_.reset();
         track_land(now);
         recent_end();
         settle_scroll();
@@ -378,7 +391,10 @@ public:
     }
     void cancel_touch()
     {
-        down_ = band_low_ = false;
+        down_ = band_low_ = scrub_arm_ = false;
+        scrub_snap_.reset();
+        if (std::exchange(scrub_on_, false))
+            scrub_out_ = frame_now_;
         form_down_ = Form::None;
         edge_.reset();
         settle_scroll();
@@ -657,6 +673,12 @@ private:
     void land(int64_t now);
     void write_marks();
     void write_digits();
+    void write_letters();
+    bool scrub_list(const Side& sd) const;
+    void scrub_start(const Side& sd, int64_t now);
+    void scrub_move(fx y, int64_t now);
+    void scrub_end(int64_t now);
+    void scrub_ops(Frame& f, uint16_t first, int64_t now) const;
     std::vector<PageId> drop_from(size_t at);
     uint64_t key_of(Screen s, uint32_t item) const;
     uint32_t item_of(Screen s, uint64_t key) const;
@@ -740,8 +762,14 @@ private:
     int64_t line_at_ = -1, tab_in_ = -1, tab_last_ = -1, tab_move_ = -1, roll_at_ = -1, level_at_ = -1, line_fade_ = -1;
     int tab_dx0_ = 0, tab_fade0_ = 0, tab_top0_ = 0, tab_bottom0_ = 0;
     bool swap_ = false, digits_ = false, digits_failed_ = false, digits_said_ = false, held_still_ = false,
-         answered_ = false, line_own_ = false;
-    uint32_t digits_rev_ = 0;
+         answered_ = false, line_own_ = false, letters_ = false, letters_failed_ = false, letters_said_ = false;
+    uint32_t digits_rev_ = 0, letters_rev_ = 0;
+    bool scrub_arm_ = false, scrub_on_ = false;
+    int scrub_n_ = 0, scrub_at_ = -1, scrub_top_ = 0, scrub_side_ = -1, scrub_screen_ = -1;
+    int64_t scrub_in_ = -1, scrub_out_ = -1;
+    std::shared_ptr<const Snapshot> scrub_snap_;
+    std::array<uint8_t, kSectionCount> scrub_sec_{};
+    std::array<int, kSectionCount> scrub_row_{};
     int64_t rest_at_ = -1, bar_t_ = -1;
     Slot slots_[kNpSlots];
     int line_slot_ = 0, line_left_ = 0;

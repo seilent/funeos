@@ -15590,6 +15590,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     ident.log().log_ready = [&art] { art.wake_finds(); };
     if constexpr (board::kRescue)
         library.on_scanned = [&mk] { mk.scanned(); };
+    library.boot_hold(true);
     if (library.start(so, &persist, scan_now, sys_on))
         watch(library.event_fd());
     auto mount_poll = [&] { mount_watch.poll(); };

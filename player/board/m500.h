@@ -66,8 +66,8 @@ constexpr int kAdcHoldMs = 500;
 
 constexpr unsigned kPcmCard = 0, kPcmDevice = 0;
 constexpr const char* kPcmName = "";
-constexpr const char* kCtlLeft = "";
-constexpr const char* kCtlRight = "";
+constexpr const char* kCtlLeft = "Plat Left Playback Volume";
+constexpr const char* kCtlRight = "Plat Right Playback Volume";
 constexpr const char* kCtlBalanceL = "";
 constexpr const char* kCtlBalanceR = "";
 constexpr const char* kCtlMute = "";
@@ -154,10 +154,15 @@ constexpr unsigned kNumidMute = 0, kNumidPort = 0, kNumidFilter = 0;
 constexpr bool kMixerStrict = false;
 constexpr bool kMixerReadback = false;
 constexpr bool kMuteByVolume = false;
-constexpr VolumeLaw kVolumeLaw = VolumeLaw::Attenuation;
-constexpr int kVolumeIndexDb2[] = {-255};
+constexpr VolumeLaw kVolumeLaw = VolumeLaw::Index;
+constexpr int kVolumeIndexDb2[] = {
+    -255, -176, -166, -156, -146, -142, -138, -134, -130, -126, -124, -122, -120, -118, -116, -114, -112, -110, -108,
+    -106, -104, -102, -100, -98, -96, -94, -92, -90, -88, -86, -84, -82, -80, -78, -76, -74, -72, -70, -68, -66, -64,
+    -62, -60, -58, -56, -55, -54, -53, -52, -51, -50, -49, -48, -47, -46, -45, -44, -43, -42, -41, -40, -39, -38, -37,
+    -36, -35, -34, -33, -32, -31, -30, -29, -28, -27, -26, -25, -24, -23, -22, -21, -20, -19, -18, -17, -16, -15, -14,
+    -13, -12, -11, -10, -9, -8, -7, -6, -5, -4, -3, -2, -1, 0};
 constexpr bool kVolumeCurve = true;
-constexpr int kVolumeFloorDb2 = -141;
+constexpr int kVolumeFloorDb2 = -132;
 constexpr EqCost kEqCost{0.0096, 0.0317, {21.93, 28.62, 42.46, 60.83}, {2.6, 4.3, 7.4, 9.7, 10.6}, {2.76, 4.82, 10.00, 15.69, 19.96},
                           {10.4, 10.4, 10.4, 10.4, 10.4}, 60, 6.4};
 constexpr WvCost kWvCost{0, 0, {0, 0, 0}, 0, 0};

@@ -114,7 +114,9 @@ bool AlsaMixer::open()
         mixer_close(mixer_);
         mixer_ = nullptr;
     } else if (fd::board::kVolumeLaw == fd::board::VolumeLaw::Index && left_) {
-        set_once(left_, 0, index_set_);
+        set_once(left_, 0, index_set_[0]);
+        if (*fd::board::kCtlRight && right_)
+            set_once(right_, 0, index_set_[1]);
     }
     return mixer_ != nullptr;
 }
@@ -155,7 +157,10 @@ bool AlsaMixer::write_volume(int value)
         balance_raw(0, balance_, l, r);
         bool a = !bal_l_ || set_once(bal_l_, std::min(l, mixer_ctl_get_range_max(bal_l_)), bal_set_[0]);
         bool b = !bal_r_ || set_once(bal_r_, std::min(r, mixer_ctl_get_range_max(bal_r_)), bal_set_[1]);
-        return set_once(left_, volume_index(value), index_set_) && a && b;
+        int i = volume_index(value);
+        bool c = set_once(left_, i, index_set_[0]);
+        bool d = !*fd::board::kCtlRight || set_once(right_, i, index_set_[1]);
+        return c && d && a && b;
     }
     int raw = kMaxVolume - std::clamp(value, 0, kMaxVolume);
     int l = 0, r = 0;

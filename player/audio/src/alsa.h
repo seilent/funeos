@@ -174,7 +174,7 @@ private:
     struct mixer_ctl* bal_l_ = nullptr;
     struct mixer_ctl* bal_r_ = nullptr;
     int bal_set_[2] = {-1, -1};
-    int index_set_ = -1;
+    int index_set_[2] = {-1, -1};
     int balance_ = 0;
     int volume_ = 0;
     bool muted_ = false;

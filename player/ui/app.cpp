@@ -32790,6 +32790,7 @@ void App::open_pulldown(int64_t now)
     strip_.drop();
     cancel_touch();
     reset_presses();
+    owed = pull_snap_open(owed);
     toast_drawn_ = false;
     over_ = Over::PullDown;
     over_closing_ = over_moving_ = false;
@@ -33407,6 +33408,13 @@ const char* App::style_term(bool pan) const
     }
 }
 
+namespace {
+
+constexpr const char kTermPress[] = "phase_ == Phase::Page || phase_ == Phase::Np: press_stale()";
+constexpr const char kTermPageMoving[] = "phase_ == Phase::Page || phase_ == Phase::Np: page_animating()";
+
+}
+
 const char* App::animating_term(bool pan) const
 {
     if (backend_.due())
@@ -33554,9 +33562,8 @@ const char* App::animating_term(bool pan) const
         if (page_full_)
             return "phase_ == Phase::Page || phase_ == Phase::Np: page_full_";
         if (phase_ == Phase::Page && press_stale())
-            return "phase_ == Phase::Page || phase_ == Phase::Np: press_stale()";
-        return page_animating(top(), now_, pan) ? "phase_ == Phase::Page || phase_ == Phase::Np: page_animating()"
-                                                : nullptr;
+            return kTermPress;
+        return page_animating(top(), now_, pan) ? kTermPageMoving : nullptr;
     }
     if (phase_ != Phase::Home)
         return "phase_ != Phase::Home";
@@ -46652,7 +46659,8 @@ void App::pull_snap_shown(const Frame& f, const FrameSources& src, int64_t now, 
     if (!s.next)
         s.next = std::make_unique<Frame>();
     ground_first(*s.next, f);
-    s.due = gpu && !draws_page(f);
+    int part = press_chrome_ ? press_chrome_->pressed() : Chrome::kNoPress;
+    s.due = gpu && !draws_page(f) && (part == Chrome::kNoPress || !press_chrome_->lit(part, now));
     if (!s.due)
         return;
     s.src = &src;
@@ -46765,6 +46773,21 @@ void App::pull_snap_take(const char* owed)
     s.label = s.ver;
     s.named = s.id;
     page_t_ = s.t;
+}
+
+const char* App::pull_snap_open(const char* owed)
+{
+    PullSnap& s = pull_snap_;
+    if (owed != kTermPress || phase_ != Phase::Page || !s.ok || !s.fr || !s.next || !s.fsrc)
+        return owed;
+    if (!s.cmp)
+        s.cmp = std::make_unique<Frame>();
+    PageId id = top();
+    rest_frame_ops(*s.cmp, id, now_, rest_shown_);
+    ground_first(*s.next, *s.cmp);
+    if (!frame_damage(*s.fr, *s.next, AppSrc(*this, rest_src_)).empty())
+        return owed;
+    return page_animating(id, now_, false) ? kTermPageMoving : nullptr;
 }
 
 void App::pull_snap_drop()
@@ -52505,6 +52528,14 @@ Thumb App::rest_thumb(PageId id, int64_t now)
     return t;
 }
 
+Thumb App::rest_frame_ops(Frame& f, PageId id, int64_t now, uint32_t qv)
+{
+    ListGeom g;
+    bool list = list_geom(id, g);
+    Scope scope(page_fit(id), "rest_ops");
+    return rest_ops(f, id, now, qv, list ? &g : nullptr, true, false);
+}
+
 Thumb App::rest_ops(Frame& f, PageId id, int64_t now, uint32_t qv, const ListGeom* list, bool still, bool steps)
 {
     uint32_t bg = palette(ui_scheme()).bg;
@@ -52642,11 +52673,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     page_mark(id, m, false);
     page_owe_.clear();
     Frame& f = backend_.next();
-    Thumb t;
-    {
-        Scope scope(page_fit(id), "rest_ops");
-        t = rest_ops(f, id, now, qv, list ? &g : nullptr, true, false);
-    }
+    Thumb t = rest_frame_ops(f, id, now, qv);
     uint32_t nv = nav_band_ver(f);
     bool full = page_full_;
     if (full)

@@ -1,0 +1,95 @@
+--- a/inc/funeos_ops.h
++++ b/inc/funeos_ops.h
+@@ -10,6 +10,7 @@
+ uint32_t fn_op_storage(mtp_ctx * ctx, MTP_PACKET_HEADER * hdr);
+ void fn_part_drop(mtp_ctx * ctx);
+ int fn_rename_new(const char * from, const char * to);
++void fn_sync_moved(const char * from, const char * to);
+ int fn_case_twin(const char * a, const char * b);
+ int fn_rename_case(const char * from, const char * to);
+ void fn_rehash(fs_handles_db * db, fs_entry * entry, const char * oldname);
+--- a/src/funeos_ops.c
++++ b/src/funeos_ops.c
+@@ -10,7 +10,9 @@
+ #include <sys/stat.h>
+ #include <sys/statvfs.h>
+ #include <sys/syscall.h>
++#include <sys/vfs.h>
+ #include <linux/fs.h>
++#include <linux/magic.h>
+ #include <limits.h>
+ #include <unistd.h>
+ 
+@@ -71,6 +73,51 @@
+ 	return rename(from, to);
+ }
+ 
++#define FN_EXFAT_MAGIC 0x2011BAB0
++
++static int fn_on_card(const char * path)
++{
++	struct statfs s;
++
++	return !statfs(path, &s) && ((long)s.f_type == MSDOS_SUPER_MAGIC || (long)s.f_type == FN_EXFAT_MAGIC);
++}
++
++static void fn_sync_one(const char * path, int flags)
++{
++	int fd = open(path, O_RDONLY | O_CLOEXEC | flags);
++
++	if( fd < 0 || (fsync(fd) && errno != EINVAL) )
++		PRINT_WARN("fsync %s: %s", path, strerror(errno));
++
++	if( fd >= 0 )
++		close(fd);
++}
++
++static void fn_dir_of(char * out, size_t size, const char * path)
++{
++	const char * s = strrchr(path, '/');
++
++	if( !s )
++		snprintf(out, size, ".");
++	else
++		snprintf(out, size, "%.*s", s == path ? 1 : (int)(s - path), path);
++}
++
++void fn_sync_moved(const char * from, const char * to)
++{
++	char a[PATH_MAX], b[PATH_MAX];
++
++	if( !fn_on_card(to) )
++		return;
++
++	fn_sync_one(to, O_NOFOLLOW | O_NONBLOCK);
++	fn_dir_of(a, sizeof(a), to);
++	fn_dir_of(b, sizeof(b), from);
++	fn_sync_one(a, O_DIRECTORY);
++	if( strcmp(a, b) )
++		fn_sync_one(b, O_DIRECTORY);
++}
++
+ static unsigned char case_fold(unsigned char c, unsigned char prev)
+ {
+ 	if( c >= 'A' && c <= 'Z' )
+@@ -502,6 +549,9 @@
+ 		return rc;
+ 	}
+ 
++	if( ctx->sync_when_close )
++		fn_sync_moved(part, path);
++
+ 	if( !stat64(path, &st) )
+ 		entry->size = st.st_size;
+ 
+--- a/src/mtp_properties.c
++++ b/src/mtp_properties.c
+@@ -523,6 +523,8 @@
+ 					ret = !strcmp(path, path2) ? 0 : (!lstat64(path2, &st_new) || fn_case_twin(path, path2)) ? fn_rename_case(path, path2) : fn_rename_new(path, path2);
+ 					if( ret )
+ 						response_code = fn_write_error(errno);
++					else if( strcmp(path, path2) && ctx->sync_when_close )
++						fn_sync_moved(path, path2);
+ 				}
+ 				restore_giduid(ctx);
+ 

@@ -278,6 +278,7 @@ struct DevTree::Surf {
     static void jump_id(int i, Id& id);
     static void settings_id(App& a, const char* sc, int i, Id& id);
     static void tile_id(const Quickplay& q, int i, Id& id);
+    static uint16_t tile_cls(App& a, const QpTile* t);
     static const char* ring_name(const NowPlaying& p, int i);
     static bool press(App& a, Id& id);
     static bool over_press(App& a, Id& id);
@@ -1478,6 +1479,14 @@ void DevTree::Surf::tile_id(const Quickplay& q, int i, Id& id)
     id.num(".s", t->section);
 }
 
+uint16_t DevTree::Surf::tile_cls(App& a, const QpTile* t)
+{
+    if (!t || !t->svc)
+        return 0;
+    const TrackView* v = a.svc_hist_ ? a.svc_hist_->view(t->svc) : nullptr;
+    return v && a.svc_recent(v->service) ? kClsNet : kClsBt;
+}
+
 void DevTree::Surf::qp()
 {
     App& a = app;
@@ -1499,7 +1508,7 @@ void DevTree::Surf::qp()
             continue;
         Id id("qp");
         tile_id(q, i, id);
-        if (DevEl* e = emit(id, r, 0, q.key_focus() && q.focus() == i ? kElFocus : 0, {STile, i}))
+        if (DevEl* e = emit(id, r, tile_cls(a, q.tile(i)), q.key_focus() && q.focus() == i ? kElFocus : 0, {STile, i}))
             set_text(*e, q.tile(i)->title);
     }
 }
@@ -1898,6 +1907,8 @@ uint16_t DevTree::Surf::focus_cls(App& a)
         if (a.top() == PageId::History)
             return list_cls(a, PageId::History, a.history_.pane().focus_row(), row_cls(PageId::History));
         return row_cls(a.top());
+    case Route::Qp:
+        return a.qp_.key_focus() ? tile_cls(a, a.qp_.tile(a.qp_.focus())) : 0;
     default:
         return 0;
     }

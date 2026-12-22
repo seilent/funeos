@@ -5,6 +5,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <sys/types.h>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -142,6 +143,7 @@ public:
     const std::string& card_data_dir() const { return dir_; }
     bool held() const { return holding_.load() && ack_.load() == gen_.load(); }
     pid_t tid() const { return tid_.load(); }
+    bool cpu_clock(clockid_t& id);
     void boot_nice(int nice);
     int event_fd() const { return plat::wake_fd(efd_); }
     std::shared_ptr<const Snapshot> take(std::vector<uint32_t>* newest = nullptr,

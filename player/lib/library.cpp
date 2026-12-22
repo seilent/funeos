@@ -604,6 +604,11 @@ void Library::boot_done()
     lower_priority(19, true);
 }
 
+bool Library::cpu_clock(clockid_t& id)
+{
+    return th_.joinable() && pthread_getcpuclockid(th_.native_handle(), &id) == 0;
+}
+
 void Library::boot_nice(int nice)
 {
     std::lock_guard<std::mutex> l(boot_mu_);

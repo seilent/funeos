@@ -187,7 +187,7 @@ struct Use {
     bool ok = true;
 };
 
-constexpr int kThreads = 8;
+constexpr int kThreads = 9;
 
 template <class T, size_t N> constexpr std::array<T, N> filled(T v)
 {
@@ -207,7 +207,7 @@ struct Frame {
     int64_t vmread_ns = -1, stime_ns = -1, ev_stime_ns = -1;
     int pan_t = -1, cpu = -1;
     int64_t dec_ns = -1, out_ns = -1, mix_ns = -1, font_ns = -1, art_ns = -1, queue_ns = -1, persist_ns = -1;
-    int64_t kswapd_ns = -1, thr_span_ns = -1;
+    int64_t kswapd_ns = -1, library_ns = -1, thr_span_ns = -1;
     int dec_nice = INT32_MIN;
     std::array<long, kThreads> thr_ut = filled<long, kThreads>(-1), thr_st = filled<long, kThreads>(-1);
     long clk_tck = -1;

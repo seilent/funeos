@@ -18467,8 +18467,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 thr_up[5] = player.build_clock(thr_ck[5]);
                 thr_up[6] = persist.cpu_clock(thr_ck[6]);
                 thr_up[7] = st.vm.kswapd_clock(thr_ck[7]);
+                thr_up[8] = library.cpu_clock(thr_ck[8]);
                 const int thr_tid[] = {engine ? engine->decode_tid() : 0, engine ? engine->output_tid() : 0,
-                                       engine ? engine->mixer_tid() : 0, fonts.tid(), art.tid(), 0, 0, 0};
+                                       engine ? engine->mixer_tid() : 0, fonts.tid(), art.tid(), 0, 0, 0,
+                                       library.tid()};
                 static_assert(std::size(thr_tid) == prof::kThreads);
                 st.vm.threads(f, thr_ck, thr_up, thr_tid, b);
                 if (int dn; engine && engine->decode_nice(dn))

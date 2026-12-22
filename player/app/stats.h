@@ -1528,9 +1528,9 @@ struct Stats {
         if (f.pan_t >= 0)
             l += " pan_t " + std::to_string(f.pan_t);
         const int64_t thr_ns[] = {f.dec_ns, f.out_ns, f.mix_ns, f.font_ns, f.art_ns, f.queue_ns, f.persist_ns,
-                                  f.kswapd_ns};
+                                  f.kswapd_ns, f.library_ns};
         const char* const thr[] = {" thr.dec", " thr.out", " thr.mix", " thr.font", " thr.art", " thr.queue",
-                                   " thr.persist", " thr.kswapd"};
+                                   " thr.persist", " thr.kswapd", " thr.library"};
         static_assert(std::size(thr_ns) == prof::kThreads && std::size(thr) == prof::kThreads);
         for (int k = 0; k < prof::kThreads; k++) {
             std::string n = thr[k];
@@ -1735,7 +1735,7 @@ struct Stats {
         {
             int64_t t0 = prof::mono_ns();
             int64_t* out[] = {&f.dec_ns, &f.out_ns, &f.mix_ns, &f.font_ns, &f.art_ns, &f.queue_ns, &f.persist_ns,
-                              &f.kswapd_ns};
+                              &f.kswapd_ns, &f.library_ns};
             static_assert(std::size(out) == kThreads);
             bool any = false;
             for (int k = 0; k < kThreads; k++) {

@@ -643,6 +643,7 @@ public:
         np_.set_web(&web_np_, s);
     }
     void set_web_model(const WebModel& m, int64_t now);
+    void np_from_line();
     const WebModel& web_model() const { return web_m_; }
     WebWant web_want() const;
     void web_open_page(int64_t now, bool asked = true);
@@ -6677,7 +6678,7 @@ private:
     WebModel web_m_;
     WebNow web_now_, web_np_;
     int web_vol_want_ = -1, web_vol_from_ = 0;
-    std::string np_browser_, np_phone_from_;
+    std::string np_browser_, np_phone_from_, web_line_;
     uint32_t np_phone_key_ = 0, np_phone_puts_ = 0;
     int64_t np_phone_at_ = -1;
     bool np_phone_cover_ = false;

@@ -17375,12 +17375,23 @@ void App::set_web_model(const WebModel& m, int64_t now)
     if (!(m.now == web_now_))
         web_view(m.now, now);
     np_.set_web_track(web_track());
-    std::string line = !m.browsing        ? std::string()
-                       : m.browser.empty() ? "playing in browser"
-                                           : "playing in browser " + m.browser;
-    if (line == np_browser_)
+    web_line_ = !m.browsing        ? std::string()
+                : m.browser.empty() ? "playing in browser"
+                                    : "playing in browser " + m.browser;
+    np_from_line();
+}
+
+void App::np_from_line()
+{
+    bool phone = hybrid_on() && receiver_link() && phone_.active && !phone_.name.empty() && player_ &&
+                 player_->playing();
+    std::string_view head = phone ? "playing with " : "", tail = phone ? phone_.name : web_line_;
+    std::string_view cur = np_browser_;
+    if (cur.size() == head.size() + tail.size() && cur.substr(0, head.size()) == head &&
+        cur.substr(head.size()) == tail)
         return;
-    np_browser_ = line;
+    np_browser_.assign(head);
+    np_browser_.append(tail);
     if (np_frozen())
         np_owed_ = true;
     else
@@ -48936,6 +48947,8 @@ void App::bt_scope_edge(int64_t now)
     rx_hold_seen_ = rx;
     if (player_)
         player_->set_mix_scope(hybrid_on() && receiver_link());
+    if constexpr (board::kHybrid)
+        np_from_line();
     int s = bt_scope() ? 1 : link_scope() ? 2 : 0;
     if (s == scope_sent_ || !bt_present_)
         return;
@@ -55025,6 +55038,7 @@ void App::take_bt(const BtModel& m, int64_t now, bool pos_only)
         saver_start(now, false);
     }
     np_.set_phone_track(phone_track_ || rx_leave_);
+    np_from_line();
     bt_stall(now);
     bt_glyph_ = bt_connected(bt_, link_scope()) != nullptr;
     if (over_ == Over::Guard && !guard_gated())

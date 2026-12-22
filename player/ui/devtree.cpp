@@ -2021,6 +2021,12 @@ const char* DevTree::scope_of(App& app)
 bool DevTree::still(App& app, const char* scope, int64_t now)
 {
     App& a = app;
+    if (scope && !strcmp(scope, "style")) {
+        if constexpr (board::kStyleUi)
+            return a.style_on() && a.style_.settled(now);
+        else
+            return false;
+    }
     if (!scope || a.move_.live() || a.pan_moving_ || a.pan_drag_)
         return false;
     auto is = [scope](const char* s) { return !strcmp(scope, s); };
@@ -2090,6 +2096,10 @@ int64_t DevTree::scroll(App& app, const char* scope)
 
 uint16_t DevTree::key_cls(App& app, int ev_kind)
 {
+    Ev k = (Ev)ev_kind;
+    bool select = k == Ev::KnobSelect || k == Ev::SelectDown || k == Ev::SelectUp;
+    if (style_on(app))
+        return select ? kClsUnclassed : 0;
     if (app.over_ == Over::Adjust && !app.adj_hud_.closing())
         return Surf::adj_cls(app);
     if (app.settings_.editing())
@@ -2097,10 +2107,7 @@ uint16_t DevTree::key_cls(App& app, int ev_kind)
     EqPane* q = app.phase_ == Phase::Page ? app.eq_pane() : nullptr;
     if (q && q->editing())
         return app.top() == PageId::Bt ? kClsVol | kClsBt : kClsVol;
-    Ev k = (Ev)ev_kind;
-    if (k != Ev::KnobSelect && k != Ev::SelectDown && k != Ev::SelectUp)
-        return 0;
-    return Surf::focus_cls(app);
+    return select ? Surf::focus_cls(app) : 0;
 }
 
 bool DevTree::secret(App& app) { return app.kbd_.secret_text() || app.pair_code_open(); }

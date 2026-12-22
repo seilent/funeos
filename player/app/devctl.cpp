@@ -1073,8 +1073,6 @@ void DevCtl::lease_ask(int fd, const char* const* w, size_t c, int64_t now)
     }
     if (hold && hold())
         return say(fd, "err hold");
-    if (DevTree::style_on(app_))
-        return say(fd, "err style");
     if (in_.waking() || cut_on_)
         return say(fd, "err input-busy");
     if (seams && seams())
@@ -1122,6 +1120,8 @@ void DevCtl::lease_ask(int fd, const char* const* w, size_t c, int64_t now)
                 ::close(f);
         }
     } else {
+        if (DevTree::style_on(app_))
+            return say(fd, "err style");
         DevEl e{};
         DevOff off;
         int r = DevTree::find(app_, l.id, e, off);
@@ -1273,7 +1273,7 @@ void DevCtl::cut(int64_t now, std::vector<Event>& evs)
     if (!armed_ || lease_.kind == DevLk::None)
         return;
     bool due = lease_.dead;
-    if (!due && DevTree::style_on(app_)) {
+    if (!due && !key_lease(lease_.kind) && DevTree::style_on(app_)) {
         lease_dead("refused");
         refuse(now, "style", lease_.id);
         due = true;

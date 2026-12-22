@@ -200,7 +200,7 @@ struct Slot {
     uint8_t e[32];
 };
 
-enum : uint8_t { kAtOther, kAtCard, kAtSvc, kAtArt };
+enum : uint8_t { kAtOther, kAtCard, kAtSvc, kAtArt, kAtOwn };
 
 struct List {
     Buf<uint32_t> b;
@@ -244,7 +244,7 @@ struct Scan {
     Trim trims[kFatFixHeads];
     uint32_t ntrims = 0, twins = 0;
     Revive revives[kFatFixHeads];
-    uint32_t nrevives = 0;
+    uint32_t nrevives = 0, deads = 0;
     bool entry1 = false, lostdir = false, cycle = false, knot = false;
     const char* veto = nullptr;
     bool make(FatAlloc& a)
@@ -420,7 +420,7 @@ private:
     size_t range_bytes_ = 0;
     int top_ = 0, held_ = -1;
     uint8_t s0_[512], fsinfo_[512];
-    uint8_t hit_[2][kUnit / 32 / 8], art_hit_[kUnit / 32 / 8];
+    uint8_t hit_[2][kUnit / 32 / 8], art_hit_[kUnit / 32 / 8], own_hit_[kUnit / 32 / 8];
 };
 
 void Checker::boot_sectors()
@@ -994,8 +994,27 @@ void Checker::revive(const Level& l, uint32_t i, uint32_t n, const uint8_t* e)
         r.start[r.n] = start;
         r.size[r.n++] = size;
     }
-    if (!r.n)
+    if (!r.n) {
+        uint32_t v = 0;
+        bool ours = l.place == kAtCard || l.place == kAtSvc || l.place == kAtArt || l.place == kAtOwn;
+        bool one = l.first && fat(l.cluster, &v) && v > bad_value(g_.bits);
+        if (!ours || !one || i == 0 || !(la || unit_.p[(size_t)(i - 1) * 32 + 11] != 0x0F)) {
+            c_.dead_user++;
+            note(ours ? "dead" : "user", i);
+            return;
+        }
+        c_.dead_ours++;
+        note("drop", i);
+        if (!scan_ || scan_->dels + ra + 1 > kFatFixHeads * (kLfnMax + 1))
+            return;
+        for (uint32_t m = 0; m <= ra; m++) {
+            Slot& s = scan_->del[scan_->dels++];
+            s.off = unit_off(l) + (uint64_t)(i - m) * 32;
+            memcpy(s.e, unit_.p + (size_t)(i - m) * 32, 32);
+        }
+        scan_->deads++;
         return;
+    }
     c_.twin_dead++;
     note("revive", i);
     if (!scan_ || scan_->nrevives >= kFatFixHeads)
@@ -1029,7 +1048,7 @@ int named(Level& l, const uint8_t* e, const char* const* want, int n)
 
 bool Checker::scan(Level& l, uint32_t n)
 {
-    static const char* const kCards[] = {kCardDir};
+    static const char* const kRoots[] = {kCardDir, "funeos-backup", "funeos-logs"};
     static const char* const kTiers[] = {"svc", "art"};
     bool look = top_ == 0 || l.place == kAtCard;
     memset(l.subs, 0, sizeof l.subs);
@@ -1037,6 +1056,8 @@ bool Checker::scan(Level& l, uint32_t n)
         memset(hit_[top_], 0, sizeof hit_[0]);
     if (top_ == 1)
         memset(art_hit_, 0, sizeof art_hit_);
+    if (top_ == 0)
+        memset(own_hit_, 0, sizeof own_hit_);
     bool live = false, wiped = false;
     for (uint32_t i = 0; i < n && !stop_; i++) {
         const uint8_t* e = unit_.p + (size_t)i * 32;
@@ -1044,7 +1065,7 @@ bool Checker::scan(Level& l, uint32_t n)
             live = true;
             wiped = wiped || e[11] == 0xFF;
         }
-        int k = !look ? 0 : top_ == 0 ? named(l, e, kCards, 1) : named(l, e, kTiers, 2);
+        int k = !look ? 0 : top_ == 0 ? named(l, e, kRoots, 3) : named(l, e, kTiers, 2);
         bool hit = k && !(l.seen >> (k - 1) & 1);
         if (k)
             l.seen |= (uint8_t)(1 << (k - 1));
@@ -1053,7 +1074,7 @@ bool Checker::scan(Level& l, uint32_t n)
         if (e[11] & 0x10) {
             l.subs[i >> 3] |= (uint8_t)(1 << (i & 7));
             if (hit)
-                (k == 2 ? art_hit_ : hit_[top_])[i >> 3] |= (uint8_t)(1 << (i & 7));
+                (top_ == 0 && k > 1 ? own_hit_ : k == 2 ? art_hit_ : hit_[top_])[i >> 3] |= (uint8_t)(1 << (i & 7));
         } else {
             int r = file(entry_start(e, g_.bits), le32(e + 28), l.place, unit_off(l) + (uint64_t)i * 32, e);
             if (r == 1 && !pass_ && l.cluster)
@@ -1180,11 +1201,15 @@ void Checker::phase_d()
                     return;
                 e = one;
             }
-            uint8_t place = l.place == kAtSvc || l.place == kAtArt ? l.place : kAtOther;
+            uint8_t place = l.place == kAtSvc || l.place == kAtArt              ? l.place
+                            : l.place == kAtCard || l.place == kAtOwn ? kAtOwn
+                                                                      : kAtOther;
             if (top_ < 2 && (hit_[top_][i >> 3] >> (i & 7) & 1))
                 place = top_ == 0 ? kAtCard : kAtSvc;
             else if (top_ == 1 && (art_hit_[i >> 3] >> (i & 7) & 1))
                 place = kAtArt;
+            else if (top_ == 0 && (own_hit_[i >> 3] >> (i & 7) & 1))
+                place = kAtOwn;
             uint32_t s = entry_start(e, g_.bits), v = 1;
             if (place == kAtArt && top_ >= 2 && s >= 2 && s < g_.max_cluster && !seen(s) && !fat(s, &v))
                 return;
@@ -2967,8 +2992,9 @@ void Repair::repair(Checker& ck, Scan& scan)
                c_.why.empty() && !c_.long_chain && !c_.long_svc && !c_.size0_start && !c_.erased && !c_.backup_boot &&
                !c_.fsinfo_sig;
     bool fixes = !second_ && !art && !c_.partial && c_.exit == kFatBlocking && c_.why.empty() &&
-                 (scan.ntrims || scan.twins || scan.nrevives) && c_.short_chain == c_.cut_short &&
-                 c_.into_free == c_.cut_free + c_.twin_dead && scan.nrevives == c_.twin_dead &&
+                 (scan.ntrims || scan.twins || scan.nrevives || scan.deads) && c_.short_chain == c_.cut_short &&
+                 c_.into_free == c_.cut_free + c_.twin_dead + c_.dead_ours && scan.nrevives == c_.twin_dead &&
+                 scan.deads == c_.dead_ours && !c_.dead_user &&
                  scan.ntrims == c_.cut_short + c_.cut_free && c_.revisit == c_.twin_temp &&
                  scan.twins == c_.twin_temp && !c_.through_bad && !c_.start_range && !c_.start0_size &&
                  !c_.range_reached && !c_.depth && !c_.bad_bpb && !c_.art_drop && !c_.art_cut && !c_.long_svc &&
@@ -3317,6 +3343,7 @@ void Repair::repair(Checker& ck, Scan& scan)
     c_.fix_trim = fixes ? scan.ntrims : 0;
     c_.fix_twin = fixes ? scan.twins : 0;
     c_.fix_revive = fixes ? scan.nrevives : 0;
+    c_.fix_dead = fixes ? scan.deads : 0;
     c_.fix_dirty_state = !art && c_.dirty_state;
     c_.fix_dirty_fat1 = entry1_ && c_.dirty_fat1;
     if (info && fsinfo) {
@@ -3756,6 +3783,8 @@ std::string fat_results(const FatCheck& c)
     n("cut_free", c.cut_free);
     n("twin_temp", c.twin_temp);
     n("twin_dead", c.twin_dead);
+    n("dead_ours", c.dead_ours);
+    n("dead_user", c.dead_user);
     n("erased", c.erased);
     n("erased_art", c.erased_art);
     n("fat2_sectors", c.fat2_sectors);
@@ -3791,6 +3820,7 @@ std::string fat_results(const FatCheck& c)
     n("fix_trim", c.fix_trim);
     n("fix_twin", c.fix_twin);
     n("fix_revive", c.fix_revive);
+    n("fix_dead", c.fix_dead);
     n("fix_dirty_state", c.fix_dirty_state);
     n("fix_dirty_fat1", c.fix_dirty_fat1);
     n("fix_fsinfo_free", c.fix_fsinfo_free);
@@ -4293,7 +4323,7 @@ bool fat_repairable(const std::string& results, bool* few)
         return false;
     bool trig = false, art = false, two = false;
     uint64_t drops = 0, cuts = 0, lost = 0, chains = 0, shorts = 0, frees = 0, cut_shorts = 0, cut_frees = 0;
-    uint64_t visits = 0, twins = 0, deads = 0;
+    uint64_t visits = 0, twins = 0, deads = 0, ours = 0;
     static const char* const kNo[] = {"why",         "bad_bpb",     "media_both", "media_fat1", "long_chain",
                                       "size0_start", "backup_boot", "fsinfo_sig", "partial"};
     static const char* const kOut[] = {"through_bad", "start_range", "start0_size", "range_reached",
@@ -4334,11 +4364,13 @@ bool fat_repairable(const std::string& results, bool* few)
             twins = v;
         else if (w[0] == "twin_dead")
             deads = v;
+        else if (w[0] == "dead_ours")
+            ours = v;
     }
     bool found = shorts || frees || visits;
-    bool fixes = cls == kFatBlocking && !art && found && shorts == cut_shorts && frees == cut_frees + deads &&
-                 shorts + cut_frees <= kFatFixHeads && deads <= kFatFixHeads && visits == twins &&
-                 twins <= kFatFixHeads;
+    bool fixes = cls == kFatBlocking && !art && found && shorts == cut_shorts && frees == cut_frees + deads + ours &&
+                 shorts + cut_frees <= kFatFixHeads && deads <= kFatFixHeads && ours <= kFatFixHeads &&
+                 visits == twins && twins <= kFatFixHeads;
     if (cls == kFatBlocking && found && !fixes)
         return false;
     art = art && drops <= kFatFixHeads && cuts <= kFatFixHeads;

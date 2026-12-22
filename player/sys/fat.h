@@ -103,7 +103,7 @@ struct FatCheck {
     uint32_t range_reached = 0, depth = 0, art_drop = 0, art_cut = 0, erased = 0, erased_art = 0;
     bool bad_bpb = false, media_both = false, media_fat1 = false, partial = false;
     uint32_t lost = 0, lost_chains = 0, range_lost = 0, long_chain = 0, long_svc = 0, long_art = 0, size0_start = 0;
-    uint32_t cut_short = 0, cut_free = 0, twin_temp = 0, twin_dead = 0;
+    uint32_t cut_short = 0, cut_free = 0, twin_temp = 0, twin_dead = 0, dead_ours = 0, dead_user = 0;
     uint32_t range[64] = {};
     uint32_t range_n = 0;
     uint64_t walk_bytes = 0, walk_reads = 0, budget = 0, files = 0, dirs = 0;
@@ -112,7 +112,7 @@ struct FatCheck {
     bool has_crc = false;
     uint32_t fat_crc = 0;
     uint32_t fix_lost = 0, fix_mirror = 0, fix_long = 0, fix_drop = 0, fix_cut = 0;
-    uint32_t fix_trim = 0, fix_twin = 0, fix_revive = 0;
+    uint32_t fix_trim = 0, fix_twin = 0, fix_revive = 0, fix_dead = 0;
     uint32_t redo = 0, restored = 0, writes = 0, guard = 0;
     bool fix_dirty_state = false, fix_dirty_fat1 = false, fix_fsinfo_free = false, fix_fsinfo_next = false;
     std::string redo_drop, fp, vol;

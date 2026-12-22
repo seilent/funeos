@@ -3908,7 +3908,7 @@ void SdMachine::check_end(char stopped)
                                          "depth",      "art_drop",   "art_cut",       "lost",        "lost_chains",
                                          "range_lost", "long_chain", "long_svc",      "long_art",    "size0_start",
                                          "erased",     "erased_art", "exfat_fix",     "exfat_cut",   "exfat_drop",
-                                         "exfat_name", "exfat_keep"};
+                                         "exfat_name", "exfat_keep", "dead_user"};
     for (size_t a = res.find('\n'); a != std::string::npos && a + 1 < res.size();) {
         size_t b = res.find('\n', a + 1);
         std::string line = res.substr(a + 1, (b == std::string::npos ? res.size() : b) - a - 1);

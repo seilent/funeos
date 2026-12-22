@@ -19,6 +19,7 @@
 #include <unistd.h>
 
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../core/rand.h"
 #include "../lib/util.h"
 #include "dns.h"
@@ -193,7 +194,7 @@ void NetService::line(const char* fmt, ...)
     if (o_.log)
         o_.log(b);
     else
-        log_info("funeos: net %s\n", b);
+        log_event("funeos: net %s\n", b);
 }
 
 bool NetService::start(std::string& err)

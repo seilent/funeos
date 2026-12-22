@@ -14,6 +14,7 @@
 #include "../core/clock.h"
 #include "../core/gesture.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../lib/util.h"
 #include "../read/text.h"
 #include "palette.h"
@@ -343,8 +344,8 @@ bool BookReader::opened(const ReadResult& r)
     mark_ = a.used();
     depth_ = 0;
     open_ = true;
-    log_info("funeos: read open: %u spine items, %u toc entries, title %016llx\n", model_.spines, model_.tocs,
-             (unsigned long long)hash64(title));
+    log_event("funeos: read open: %u spine items, %u toc entries, title %016llx\n", model_.spines, model_.tocs,
+              (unsigned long long)hash64(title));
     helper_note();
     return true;
 }
@@ -418,7 +419,7 @@ void BookReader::fail(ReadClass cls, const char* part, const char* why, bool lar
     if (cls == ReadClass::Book)
         fprintf(stderr, "funeos: book %016llx: %s %s\n", (unsigned long long)key_, part, why);
     else
-        log_info("funeos: book %016llx: busy, %s, %s %s\n", (unsigned long long)key_, read_class_name(cls), part, why);
+        log_event("funeos: book %016llx: busy, %s, %s %s\n", (unsigned long long)key_, read_class_name(cls), part, why);
     owner_.end();
     BookNews n;
     n.gen = gen_;
@@ -1139,8 +1140,8 @@ void ReaderPage::refuse(const char* part, const char* why, bool run)
     if (failed_)
         return;
     if (run)
-        log_info("funeos: book %016llx: busy, %s, %s %s\n", (unsigned long long)src_->key(),
-                 read_class_name(ReadClass::Run), part, why);
+        log_event("funeos: book %016llx: busy, %s, %s %s\n", (unsigned long long)src_->key(),
+                  read_class_name(ReadClass::Run), part, why);
     else
         fprintf(stderr, "funeos: book %016llx: %s %s\n", (unsigned long long)src_->key(), part, why);
     failed_ = true;

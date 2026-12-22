@@ -5,6 +5,7 @@
 #include <unordered_map>
 
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../core/prof.h"
 #include "../gfx/compose.h"
 #include "qppan.h"
@@ -873,7 +874,7 @@ size_t Quickplay::drop_stale_art()
 void Quickplay::free_art(const char* why)
 {
     if (art_keep_.key || art_keep_.pend)
-        log_info("funeos: qp art free %s\n", why);
+        log_event("funeos: qp art free %s\n", why);
     art_keep_ = ArtKeep<Canvas::T>();
 }
 

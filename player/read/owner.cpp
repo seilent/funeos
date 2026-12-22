@@ -22,6 +22,7 @@
 
 #include "../board/board.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../lib/util.h"
 #include "../svc/spawn.h"
 #include "../svc/sweep.h"
@@ -217,8 +218,8 @@ bool ReadRoom::take(long player_kb, long helper_kb, long resident_kb, const char
     bool ok = mem_ && mem_(anon, avail) && anon >= 0 && avail >= 0 &&
               anon + player_kb <= gate_ - board::kAheadMarginKb &&
               avail - player_kb - helper_kb - held >= board::kAheadFloorKb;
-    log_info("funeos: read %s %s, avail %ld kB anon %ld kB need %ld + %ld kB held %ld kB\n", what,
-             ok ? "admitted" : "held", avail, anon, player_kb, helper_kb, held);
+    log_event("funeos: read %s %s, avail %ld kB anon %ld kB need %ld + %ld kB held %ld kB\n", what,
+              ok ? "admitted" : "held", avail, anon, player_kb, helper_kb, held);
     if (ok)
         held_ += player_kb + helper_kb;
     return ok;
@@ -474,7 +475,7 @@ ReadClass ReadOwner::spawn(const ReadBook& b, ReadSpace* space, int64_t now)
     cpu_ask_ = hard_s_ = 0;
     ready_seen_ = pending_ = killed_ = wall_slept_ = false;
     ready_by_ = now + kReadReadyMs;
-    log_info("funeos: read %s helper %d started, need %ld kB\n", role_name(role_), (int)pid, need);
+    log_event("funeos: read %s helper %d started, need %ld kB\n", role_name(role_), (int)pid, need);
     return ReadClass::None;
 }
 
@@ -739,7 +740,7 @@ void ReadOwner::reap_now()
     } else if (r == pid_ && WIFEXITED(st) && WEXITSTATUS(st) == kReadAskExit) {
         fprintf(stderr, "funeos: read %s helper %d refused an ask\n", role_name(role_), (int)pid_);
     }
-    log_info("funeos: read %s helper %d ended, %s\n", role_name(role_), (int)pid_, read_class_name(cls));
+    log_event("funeos: read %s helper %d ended, %s\n", role_name(role_), (int)pid_, read_class_name(cls));
     gone();
 }
 

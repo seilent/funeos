@@ -13,6 +13,7 @@
 #include "../board/board.h"
 #include "../core/clock.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../lib/util.h"
 #include "sd.h"
 
@@ -252,8 +253,8 @@ WakeIrq Sleeper::wake_irq()
     if (in(irq_rtc_) || in(irq_bt_) || in(irq_key_) || !in(irq_nest_) || before < 0 || rtc_n_ <= before ||
         rtc_cols_ != cols)
         return in(irq_rtc_) ? WakeIrq::Rtc : in(irq_bt_) ? WakeIrq::Bt : in(irq_key_) ? WakeIrq::Key : WakeIrq::Other;
-    log_info("funeos: sleep wake irq %lld, rtc by count %lld to %lld\n", (long long)n, (long long)before,
-             (long long)rtc_n_);
+    log_event("funeos: sleep wake irq %lld, rtc by count %lld to %lld\n", (long long)n, (long long)before,
+              (long long)rtc_n_);
     return WakeIrq::Rtc;
 }
 

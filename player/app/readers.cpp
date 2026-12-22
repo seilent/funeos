@@ -6,6 +6,7 @@
 #include "../audio/src/engine.h"
 #include "../core/clock.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../core/markers.h"
 #include "../lib/art.h"
 #include "../lib/chglog.h"
@@ -51,7 +52,7 @@ void Readers::hold(HoldKind k)
         chglog->hold(k == HoldKind::Gone);
     if (engine)
         engine->hold();
-    log_info("funeos: sd readers hold%s\n", k == HoldKind::Gone ? ", card gone" : "");
+    log_event("funeos: sd readers hold%s\n", k == HoldKind::Gone ? ", card gone" : "");
 }
 
 void Readers::hold_engine()
@@ -181,7 +182,7 @@ void Readers::resume(bool left)
         late += (late.empty() ? "" : ", ") + std::string(kNames[r]);
     }
     if (late.empty())
-        log_info("funeos: sd readers resumed\n");
+        log_event("funeos: sd readers resumed\n");
     else
         fprintf(stderr, "funeos: sd readers resumed, %s later\n", late.c_str());
 }
@@ -323,8 +324,8 @@ void Readers::mtp_end(const MtpEnd& e, bool mounted)
     mtp_events++;
     if (stopped)
         return;
-    log_info("funeos: mtp session end%s%s%s\n", e.unexpected ? ", unexpected" : "", e.eq ? ", eq relist" : "",
-             e.art ? ", artist walk" : "");
+    log_event("funeos: mtp session end%s%s%s\n", e.unexpected ? ", unexpected" : "", e.eq ? ", eq relist" : "",
+              e.art ? ", artist walk" : "");
     if (e.unexpected && !safe)
         library->rescan_sourceless();
     if (e.eq && eq)

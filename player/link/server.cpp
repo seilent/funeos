@@ -17,6 +17,7 @@
 #include "../board/board.h"
 #include "../core/clock.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../core/rand.h"
 #include "../lib/art.h"
 #include "../lib/index.h"
@@ -171,7 +172,7 @@ void LinkServer::open_peer(int fd, const std::string& device, const std::string&
         web_open(*p);
 #endif
     }
-    log_info("funeos: companion session %u from %s%s\n", p->gen, bt_masked(device).c_str(), refused ? ", refused" : "");
+    log_event("funeos: companion session %u from %s%s\n", p->gen, bt_masked(device).c_str(), refused ? ", refused" : "");
     if (refused)
         p->s->bye(proto::val::BYE_REASON::refused, now);
     peers_.push_back(std::move(p));
@@ -922,7 +923,7 @@ void LinkServer::poll(int64_t now)
     pull_poll(now);
     for (auto it = peers_.begin(); it != peers_.end();) {
         if ((*it)->s->closed()) {
-            log_info("funeos: companion session %u closed: %s\n", (*it)->gen, (*it)->s->why().c_str());
+            log_event("funeos: companion session %u closed: %s\n", (*it)->gen, (*it)->s->why().c_str());
             if (phone_ && (*it)->port)
                 phone_->detach((*it)->port.get(), now);
             bool was = comp(**it);
@@ -1303,7 +1304,7 @@ void LinkServer::hello_peer(Peer& p, const LinkCommand& c, int64_t now)
     p.hello = true;
     p.hello_at = now;
     p.sent_at = -1;
-    log_info("funeos: companion session %u hello, app %s\n", p.gen, c.body.str("appVersion").c_str());
+    log_event("funeos: companion session %u hello, app %s\n", p.gen, c.body.str("appVersion").c_str());
     bool dev = p.cls == LinkClass::dev;
     if (!p.refused && comp(p) && (dev ? app_.prefs().companion : !app_.link_hello_ok(p.device))) {
         p.refused = true;

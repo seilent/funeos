@@ -4,6 +4,7 @@
 #include <cstdio>
 
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../lib/util.h"
 
 namespace fd {
@@ -263,7 +264,7 @@ void LinkPull::finish(LinkSession* s, const char* why, int64_t now)
            why, (unsigned long long)got_, (unsigned long long)item_.size, (long long)ms,
            (unsigned long long)(got_ * 1000 / (uint64_t)ms / 1000));
     if (s && !cut)
-        log_info("funeos: link pull landed %llu\n", (unsigned long long)s->landed());
+        log_event("funeos: link pull landed %llu\n", (unsigned long long)s->landed());
     on_ = false;
     done_ = std::string(why) == "done";
 }

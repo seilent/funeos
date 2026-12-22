@@ -7,6 +7,7 @@
 
 #include "../board/board.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "sd.h"
 
 namespace fd {
@@ -116,8 +117,8 @@ bool SleepRun::start(int64_t now, int64_t alarm_at, bool flag, SleepMode mode, b
     posted_ = !ride && !bt_held_ && p_.bt();
     if (posted_)
         p_.bt_post(true);
-    log_info("funeos: sleep winding%s%s, alarm in %lld ms\n", mode_ == SleepMode::Play ? " while playing" : "",
-             ride ? ", bluetooth up" : "", (long long)(alarm_at < 0 ? -1 : alarm_at - now));
+    log_event("funeos: sleep winding%s%s, alarm in %lld ms\n", mode_ == SleepMode::Play ? " while playing" : "",
+              ride ? ", bluetooth up" : "", (long long)(alarm_at < 0 ? -1 : alarm_at - now));
     return true;
 }
 
@@ -147,7 +148,7 @@ SleepWake SleepRun::abort(const char* stage, int err, bool fail)
         job_->abort = true;
     s_.disarm();
     s_.log(std::string("abort ") + stage + " " + std::to_string(err));
-    log_info("funeos: sleep abort %s %d\n", stage, err);
+    log_event("funeos: sleep abort %s %d\n", stage, err);
     p_.woke();
     finish();
     std::string st(stage);
@@ -246,7 +247,7 @@ SleepWake SleepRun::enter(int64_t now, const std::string& count)
     const char* cls = kEndNames[int(end)];
     s_.disarm();
     s_.log("wake slept " + std::to_string(slept) + " cause " + cls);
-    log_info("funeos: sleep %lld ms, wake %s\n", (long long)slept, cls);
+    log_event("funeos: sleep %lld ms, wake %s\n", (long long)slept, cls);
     s_.returned();
     fails_ = bt_n_ = 0;
     retry_at_ = 0;
@@ -328,7 +329,7 @@ SleepWake SleepRun::enter_play(const std::string& count)
     std::string note = p_.lpa_note();
     s_.log("wake play slept " + std::to_string(slept) + " cause " + cls + " window " + std::to_string(window) +
            (note.empty() ? "" : " " + note) + " rtc " + std::to_string(at));
-    log_info("funeos: sleep %lld ms while playing, wake %s, window %lld ms\n", (long long)slept, cls, (long long)window);
+    log_event("funeos: sleep %lld ms while playing, wake %s, window %lld ms\n", (long long)slept, cls, (long long)window);
     s_.returned();
     fails_ = stage_n_ = bt_n_ = 0;
     retry_at_ = 0;
@@ -375,7 +376,7 @@ bool SleepRun::wait_prefetch(int64_t now)
     if (p_.prefetching() && now - pf_from_ < kSleepPrefetchMs)
         return true;
     s_.log("wait prefetch " + std::to_string(now - pf_from_));
-    log_info("funeos: sleep wait prefetch %lld ms\n", (long long)(now - pf_from_));
+    log_event("funeos: sleep wait prefetch %lld ms\n", (long long)(now - pf_from_));
     at_ = now;
     pf_done_ = true;
     return false;

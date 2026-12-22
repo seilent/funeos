@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../lib/arena.h"
 #include "../lib/art.h"
 #include "../lib/util.h"
@@ -255,7 +256,7 @@ struct BtArt::State {
             return;
         int64_t t0 = now_ms();
         close_port(quitting() ? o.stop_ms : o.close_ms);
-        log_info("funeos: btart close serial %u in %lld ms\n", serial, (long long)(now_ms() - t0));
+        log_event("funeos: btart close serial %u in %lld ms\n", serial, (long long)(now_ms() - t0));
     }
 
     void end_session(bool orderly, const char* why)
@@ -265,7 +266,7 @@ struct BtArt::State {
                 bip->abort();
             bip->disconnect();
         }
-        log_info("funeos: btart end serial %u %s\n", serial, why);
+        log_event("funeos: btart end serial %u %s\n", serial, why);
         bip.reset();
         close_fd();
         cache.clear();
@@ -302,7 +303,7 @@ struct BtArt::State {
     {
         if (tries < 3) {
             retry_at = now_ms() + o.retry_ms[tries];
-            log_info("funeos: btart retry %d in %d ms\n", tries + 1, o.retry_ms[tries]);
+            log_event("funeos: btart retry %d in %d ms\n", tries + 1, o.retry_ms[tries]);
         } else {
             retry_at = -1;
             report("funeos: btart gave up\n");
@@ -334,13 +335,13 @@ struct BtArt::State {
         std::string why;
         uint16_t got = o.port->obex_psm(t.address, why, stop);
         if (!got)
-            log_info("funeos: btart sdp failed: %s, ObexPort 0x%04x\n", why.c_str(), t.psm);
+            log_event("funeos: btart sdp failed: %s, ObexPort 0x%04x\n", why.c_str(), t.psm);
         if (got || live == failed)
             live = got;
         queried = true;
         live_addr = t.address;
         if (live && live != t.psm)
-            log_info("funeos: btart live psm 0x%04x (ObexPort 0x%04x)\n", live, t.psm);
+            log_event("funeos: btart live psm 0x%04x (ObexPort 0x%04x)\n", live, t.psm);
         return live ? live : t.psm;
     }
 
@@ -378,8 +379,8 @@ struct BtArt::State {
         rearmed = false;
         cur = t;
         cur.handle.clear();
-        log_info("funeos: btart open serial %u psm 0x%04x imtu %u omtu %u max %u in %lld ms\n", serial, psm, li.imtu,
-               li.omtu, bip->peer_max(), (long long)(now_ms() - t0));
+        log_event("funeos: btart open serial %u psm 0x%04x imtu %u omtu %u max %u in %lld ms\n", serial, psm, li.imtu,
+                li.omtu, bip->peer_max(), (long long)(now_ms() - t0));
         post_simple(BtArtEvent::Opened);
         return Up;
     }
@@ -504,7 +505,7 @@ struct BtArt::State {
             if (st == BipSession::More) {
                 if (stale) {
                     bool ok = bip->abort();
-                    log_info("funeos: btart get %s aborted after %lld ms\n", h.c_str(), (long long)(now_ms() - t0));
+                    log_event("funeos: btart get %s aborted after %lld ms\n", h.c_str(), (long long)(now_ms() - t0));
                     if (!ok)
                         failed("abort");
                     return true;
@@ -517,8 +518,8 @@ struct BtArt::State {
             }
             break;
         }
-        log_info("funeos: btart get %s code 0x%02x %zu bytes in %lld ms%s\n", h.c_str(), bip->code(),
-               bip->body().size(), (long long)(now_ms() - t0), bip->oversize() ? " oversize" : "");
+        log_event("funeos: btart get %s code 0x%02x %zu bytes in %lld ms%s\n", h.c_str(), bip->code(),
+                bip->body().size(), (long long)(now_ms() - t0), bip->oversize() ? " oversize" : "");
         if (bip->code() == kObexOk && !bip->oversize() && !bip->body().empty()) {
             decoded(h);
         } else {
@@ -563,7 +564,7 @@ struct BtArt::State {
                     retry_at = 0;
                     rearmed = true;
                     forget();
-                    log_info("funeos: btart new track after the give up, one more try\n");
+                    log_event("funeos: btart new track after the give up, one more try\n");
                 }
             }
             if (bip && (t.empty() || t.address != cur.address || t.psm != cur.psm))

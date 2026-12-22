@@ -17,6 +17,7 @@
 #include "../gfx/canvas.h"
 #include "../gfx/wayland.h"
 #include "log.h"
+#include "logevent.h"
 
 namespace fd {
 
@@ -1212,7 +1213,7 @@ int Input::pad_rescan(int64_t now)
         }
         int clk = CLOCK_MONOTONIC;
         bool mono = ioctl(fd, EVIOCSCLOCKID, &clk) == 0;
-        log_info("funeos: pad %s '%s' back\n", p.c_str(), name);
+        log_event("funeos: pad %s '%s' back\n", p.c_str(), name);
         pad_fd_ = fd;
         devs_.push_back({fd, DevPad, mono, false, false, name, p});
         fds_.push_back(fd);

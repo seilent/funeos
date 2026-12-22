@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../lib/util.h"
 
 namespace fd {
@@ -208,7 +209,7 @@ void PanelGamma::run(std::shared_ptr<Shared> s)
         long long ms =
             std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
         if (err.empty())
-            log_info("funeos: panel gamma %d %d %d written in %lld ms\n", g.red, g.green, g.blue, ms);
+            log_event("funeos: panel gamma %d %d %d written in %lld ms\n", g.red, g.green, g.blue, ms);
         else if (err != logged)
             fprintf(stderr, "funeos: panel gamma: %s\n", err.c_str());
         logged = err;

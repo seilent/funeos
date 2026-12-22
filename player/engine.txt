@@ -74,6 +74,7 @@ core/jpeg.cpp
 core/jpeg.h
 core/log.cpp
 core/log.h
+core/logevent.h
 core/memledger.h
 core/plat.h
 core/plat_linux.h

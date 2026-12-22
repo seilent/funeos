@@ -10,6 +10,7 @@
 
 #include "../audio/src/engine.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../lib/util.h"
 #include "../ui/btstate.h"
 #include "server.h"
@@ -1256,7 +1257,7 @@ void PhoneHub::holds()
     if (on != img_hold_) {
         img_hold_ = on;
         img_flips_++;
-        log_info("funeos: phone imgHold %s\n", on ? "on" : "off");
+        log_event("funeos: phone imgHold %s\n", on ? "on" : "off");
     }
 }
 

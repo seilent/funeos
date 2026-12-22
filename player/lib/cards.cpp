@@ -16,6 +16,7 @@
 #include "../board/board.h"
 #include "../core/ifaces.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "index.h"
 #include "persist.h"
 #include "scan.h"
@@ -715,7 +716,7 @@ void CardStore::finish_tmp()
         CardId id;
         if (read(t, id) && !exists(to) && ::rename(t.c_str(), to.c_str()) == 0) {
             fsync_dir(root_);
-            log_info("funeos: cards: %s finished\n", to.c_str());
+            log_event("funeos: cards: %s finished\n", to.c_str());
             continue;
         }
         if (read(t, id) && exists(to)) {
@@ -762,7 +763,7 @@ bool CardStore::adopt(const std::string& dir, const CardId& c, const std::string
                     data_.c_str());
         } else if (m == 1) {
             got = into(data_, true);
-            log_info("funeos: cards: library files in %s adopted by %s\n", data_.c_str(), dir.c_str());
+            log_event("funeos: cards: library files in %s adopted by %s\n", data_.c_str(), dir.c_str());
         } else {
             std::string o = orphan_name(), t = o + ".tmp";
             if (mkdirs(t, dir_mode(board::kDataMode))) {
@@ -781,7 +782,7 @@ bool CardStore::adopt(const std::string& dir, const CardId& c, const std::string
             continue;
         got = into(o, false) || got;
         rm_flat(o);
-        log_info("funeos: cards: %s adopted by %s\n", o.c_str(), dir.c_str());
+        log_event("funeos: cards: %s adopted by %s\n", o.c_str(), dir.c_str());
     }
     return got;
 }
@@ -855,9 +856,9 @@ void CardStore::prune(const std::string& keep)
                 (unsigned long long)(need >> 10), counted.c_str());
     }
     if (dev && free - dev < need)
-        log_info("funeos: cards: %s %llu kB counted as free, %llu kB short of %llu kB wanted\n", dev_bin.c_str(),
-                 (unsigned long long)(dev >> 10), (unsigned long long)((need - (free - dev)) >> 10),
-                 (unsigned long long)(need >> 10));
+        log_event("funeos: cards: %s %llu kB counted as free, %llu kB short of %llu kB wanted\n", dev_bin.c_str(),
+                  (unsigned long long)(dev >> 10), (unsigned long long)((need - (free - dev)) >> 10),
+                  (unsigned long long)(need >> 10));
 }
 
 void CardStore::drop(const CardId& c)
@@ -867,7 +868,7 @@ void CardStore::drop(const CardId& c)
     if (!exists(d) || (!c.fs.empty() && !(read(d, have) && card_same(have, c))))
         return;
     remove(d);
-    log_info("funeos: cards: %s dropped, the card was formatted\n", d.c_str());
+    log_event("funeos: cards: %s dropped, the card was formatted\n", d.c_str());
 }
 
 void CardStore::tidy()

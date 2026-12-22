@@ -20,6 +20,7 @@
 #include "../core/clock.h"
 #include "../core/fx.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../lib/cards.h"
 #include "../lib/m3u.h"
 #include "../lib/persist.h"
@@ -556,9 +557,9 @@ void Player::start_volume(bool headphones, int power_on, int max_pct, int gain)
     }
     const char* from = fixed ? "fixed" : saved ? "saved" : "stock";
     if (known)
-        log_info("funeos: volume %d (%s, max %d)\n", vol_, from, max_);
+        log_event("funeos: volume %d (%s, max %d)\n", vol_, from, max_);
     else
-        log_info("funeos: volume %d (%s, clamped to %d, max %d)\n", vol_, from, snap(fa::kSafeVolume), max_);
+        log_event("funeos: volume %d (%s, clamped to %d, max %d)\n", vol_, from, snap(fa::kSafeVolume), max_);
 }
 
 void Player::audio_up()
@@ -1023,8 +1024,8 @@ bool Player::restore(Resume mode)
     frozen_.rev = q_.rev();
     last_key_ = current_key();
     idle_key_ = books_on() && spot_ahead() ? current_key() : 0;
-    log_info("funeos: restored %u tracks at %u, %llu frames, paused\n", q_.count(), q_.current_row(),
-           (unsigned long long)frozen_.position);
+    log_event("funeos: restored %u tracks at %u, %llu frames, paused\n", q_.count(), q_.current_row(),
+            (unsigned long long)frozen_.position);
     art_restore(false);
     return true;
 }
@@ -1156,8 +1157,8 @@ void Player::restore_spot(fa::PlayState st)
     last_key_ = current_key();
     idle_key_ = books_on() && spot_ahead() ? current_key() : 0;
     restores_++;
-    log_info("funeos: restored %u tracks at %u, %llu frames, paused, %s\n", q_.count(), q_.current_row(),
-             (unsigned long long)frozen_.position, card_.c_str());
+    log_event("funeos: restored %u tracks at %u, %llu frames, paused, %s\n", q_.count(), q_.current_row(),
+              (unsigned long long)frozen_.position, card_.c_str());
     restore_open_ = false;
     art_restore(false);
 }
@@ -1382,7 +1383,7 @@ void Player::through_add(Append& a)
     std::vector<uint32_t>().swap(a.rows);
     std::vector<uint32_t>().swap(a.tracks);
     std::unordered_map<uint32_t, TrackView>().swap(a.remote);
-    log_info("funeos: play through adds %zu tracks\n", n);
+    log_event("funeos: play through adds %zu tracks\n", n);
     if (eng_ && session_.status() != fa::Session::Status::Stopped) {
         requeue();
     } else if (eng_ && session_.ended() && session_.current_key() == a.tail) {
@@ -3406,9 +3407,9 @@ void Player::drain()
             rate_key_ = ev.track;
             out_format_ = ev.sink.format;
             out_dop_ = (ev.fmt.pad & fa::kDopFlag) != 0;
-            log_info("funeos: engine started %u at %u Hz, out %d bit %u ch%s\n", ev.track, ev.fmt.rate,
-                     ev.sink.format == fa::OutFormat::S16 ? 16 : ev.sink.format == fa::OutFormat::S24 ? 24 : 32,
-                     ev.sink.channels, out_dop_ ? " dop" : "");
+            log_event("funeos: engine started %u at %u Hz, out %d bit %u ch%s\n", ev.track, ev.fmt.rate,
+                      ev.sink.format == fa::OutFormat::S16 ? 16 : ev.sink.format == fa::OutFormat::S24 ? 24 : 32,
+                      ev.sink.channels, out_dop_ ? " dop" : "");
             if (start_push_us_ >= 0 && ev.fresh && ev.at_us >= start_push_us_ && ev.track == start_key_) {
                 int open = start_open_us_ >= 0 ? (int)((start_open_us_ - start_push_us_) / 1000) : -1;
                 int sample = (int)((ev.at_us - start_push_us_) / 1000);
@@ -3438,9 +3439,9 @@ void Player::drain()
                 }
             }
         } else if (ev.type == fa::EngineEvent::SinkLost) {
-            log_info("funeos: engine sink lost, %s\n", fa::lost_why_name(ev.token));
+            log_event("funeos: engine sink lost, %s\n", fa::lost_why_name(ev.token));
         } else if (char line[64]; fa::output_line(ev, line, sizeof line)) {
-            log_info("%s\n", line);
+            log_event("%s\n", line);
         } else if (char trace[320]; fa::lpa_trace_line(ev, trace, sizeof trace)) {
             if (fa::lpa_trace_error(ev))
                 fprintf(stderr, "%s\n", trace);
@@ -3554,7 +3555,7 @@ bool Player::tick(int64_t now)
                 session_.unhold();
             } else if (now - hold_at_ >= kPhoneTagWaitMs) {
                 hold_gone_ = hold_key_;
-                log_info("funeos: phone %s fed without tags, no stream gain\n", bt_masked(v->path).c_str());
+                log_event("funeos: phone %s fed without tags, no stream gain\n", bt_masked(v->path).c_str());
                 session_.unhold();
             } else if (tag_ask_) {
                 tag_ask_(v->path, true);
@@ -3621,19 +3622,19 @@ bool Player::tick(int64_t now)
         int out = eng_->sink_open() | eng_->dac_route() << 1 | eng_->paused() << 2 | eng_->output_held() << 3;
         if (out != out_seen_) {
             out_seen_ = out;
-            log_info("funeos: engine sink %s on the %s (eq %s), engine %s, output %s\n", out & 1 ? "open" : "closed",
-                     out & 2 ? "dac" : "pipe", out & 2 ? "headphones" : "bluetooth", out & 4 ? "paused" : "running",
-                     out & 8 ? "held" : "free");
+            log_event("funeos: engine sink %s on the %s (eq %s), engine %s, output %s\n", out & 1 ? "open" : "closed",
+                      out & 2 ? "dac" : "pipe", out & 2 ? "headphones" : "bluetooth", out & 4 ? "paused" : "running",
+                      out & 8 ? "held" : "free");
         }
         uint32_t rr = eng_->rerenders();
         if (rr != rerenders_seen_) {
             rerenders_seen_ = rr;
-            log_info("funeos: engine resume on the other output rendered %u frames again\n", eng_->rerendered());
+            log_event("funeos: engine resume on the other output rendered %u frames again\n", eng_->rerendered());
         }
         bool fading = eng_->fading();
         if (fading && !fading_seen_) {
             fades_++;
-            log_info("funeos: crossfade %u started\n", fades_);
+            log_event("funeos: crossfade %u started\n", fades_);
         }
         fading_seen_ = fading;
         fa::FadeProbe fp;
@@ -3649,9 +3650,9 @@ bool Player::tick(int64_t now)
     }
     fa::Session::Status st = eng_ ? session_.status() : shown_;
     if (changed && !q_.empty())
-        log_info("funeos: track %u of %u: %s\n", q_.current_slot() + 1, q_.count(), bt_masked(path()).c_str());
+        log_event("funeos: track %u of %u: %s\n", q_.current_slot() + 1, q_.count(), bt_masked(path()).c_str());
     if (st != last_status_)
-        log_info("funeos: %s\n", st == fa::Session::Status::Playing ? "playing" : st == fa::Session::Status::Paused ? "paused" : "stopped");
+        log_event("funeos: %s\n", st == fa::Session::Status::Playing ? "playing" : st == fa::Session::Status::Paused ? "paused" : "stopped");
     bool hit = eng_ && !restored && st == fa::Session::Status::Stopped &&
                last_status_ == fa::Session::Status::Playing && !session_.ended() && session_.stop_hit();
     if (!restored && (st == fa::Session::Status::Playing || moved))

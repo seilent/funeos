@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "../core/log.h"
+#include "../core/logevent.h"
 
 namespace fd {
 
@@ -274,10 +275,10 @@ bool LibWatch::take(std::vector<std::string>& paths, bool& all, int64_t now)
         if (fd_ >= 0) {
             auto t0 = std::chrono::steady_clock::now();
             watch_tree(root_, false, now);
-            log_info("funeos: library watch rewalk of %zu dirs in %lld ms\n", dirs_.size(),
-                     (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
-                         std::chrono::steady_clock::now() - t0)
-                         .count());
+            log_event("funeos: library watch rewalk of %zu dirs in %lld ms\n", dirs_.size(),
+                      (long long)std::chrono::duration_cast<std::chrono::milliseconds>(
+                          std::chrono::steady_clock::now() - t0)
+                          .count());
         }
         return true;
     }

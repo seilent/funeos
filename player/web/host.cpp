@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../lib/util.h"
 #include "../link/server.h"
 #include "../link/webauth.h"
@@ -324,7 +325,7 @@ void WebHost::start(const std::string& ip, const std::string& dev, const std::st
         fault("epoll: " + e, now);
         return;
     }
-    log_info("funeos: web helper %d on %s:%d %s\n", (int)pid_, ip.c_str(), o_.port, dev.c_str());
+    log_event("funeos: web helper %d on %s:%d %s\n", (int)pid_, ip.c_str(), o_.port, dev.c_str());
 }
 
 void WebHost::close_ctl()
@@ -521,7 +522,7 @@ void WebHost::ctl_read(int64_t now)
                 continue;
             dropping_ = false;
             drop_at_ = -1;
-            log_info("funeos: web helper dropped its streams\n");
+            log_event("funeos: web helper dropped its streams\n");
             continue;
         }
         if (whole && served_line(msg, id, bytes)) {

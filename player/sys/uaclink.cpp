@@ -5,6 +5,7 @@
 
 #include "../audio/src/engine.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../ui/player.h"
 
 namespace fd {
@@ -28,13 +29,13 @@ void UacLink::tick(bool audio, bool configured, int64_t now)
     relay_.set_host(configured);
     if (audio && eng_ && !relay_.running()) {
         if (relay_.start())
-            log_info("funeos: usb audio relay on\n");
+            log_event("funeos: usb audio relay on\n");
     } else if (!audio && relay_.running()) {
         relay_.stop();
         if (live_)
             eng_->live_end(token_);
         live_ = false;
-        log_info("funeos: usb audio relay off\n");
+        log_event("funeos: usb audio relay off\n");
     }
     if (!live_)
         return;
@@ -58,7 +59,7 @@ void UacLink::on_event(int64_t now)
         bool other = owner && owner != token_;
         if (!relay_.running() || !eng_ || other) {
             if (other)
-                log_info("funeos: usb audio stream deferred, another live stream plays\n");
+                log_event("funeos: usb audio stream deferred, another live stream plays\n");
             ::close(u.fd);
             continue;
         }
@@ -73,7 +74,7 @@ void UacLink::on_event(int64_t now)
         token_ = eng_->live(u.fd, fa::PcmFormat{u.rate, 2, 4, 32, 0}, fa::LiveParams{100, 30, true, 60});
         live_ = true;
         rate_ = u.rate;
-        log_info("funeos: usb audio live %u Hz\n", u.rate);
+        log_event("funeos: usb audio live %u Hz\n", u.rate);
     }
 }
 

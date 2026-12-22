@@ -8,6 +8,7 @@
 #include "../board/board.h"
 #include "../core/ifaces.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
 #include "../sys/wall.h"
@@ -509,8 +510,8 @@ void App::apply_backup(const EqBackupRead& b, int64_t now)
     std::vector<std::string> kept, refused;
     std::string plan = render(true);
     uint8_t r = plan.empty() ? 0 : merge_prefs(plan, kImportKeys, kept, refused, now, false, true);
-    log_info("funeos: settings import %s: %zu kept, %zu refused, %d unknown, rc %d\n", b.name.c_str(), kept.size(),
-             refused.size(), unknown, (int)r);
+    log_event("funeos: settings import %s: %zu kept, %zu refused, %d unknown, rc %d\n", b.name.c_str(), kept.size(),
+              refused.size(), unknown, (int)r);
     if (r) {
         toast_.show(now, "import failed", "backup unreadable");
         return;

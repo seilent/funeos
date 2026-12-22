@@ -18,6 +18,7 @@
 #include "../board/board.h"
 #include "../core/clock.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../link/library.h"
 #include "../net/clock.h"
 #include "ident.h"
@@ -801,7 +802,7 @@ bool idx_make(const std::string& path, const Base& b, int bfd, mode_t mode, FdRe
     Rows rows;
     if (!idx_rows(b, bfd, rows) || !idx_put(path, rows, b.epoch, b.pos, mode))
         return false;
-    log_info("funeos: chglog: %s written again from its base\n", path.c_str());
+    log_event("funeos: chglog: %s written again from its base\n", path.c_str());
     return idx_ok(path, b, bfd, out);
 }
 
@@ -1877,7 +1878,7 @@ void ChgLog::open_io(const ScopeRef& s)
         }
         if (clashed)
             ident_.clash();
-        log_info("funeos: chglog: %s read only, its entries kept in %s\n", s->root.c_str(), s->pend_path().c_str());
+        log_event("funeos: chglog: %s read only, its entries kept in %s\n", s->root.c_str(), s->pend_path().c_str());
         seen(s);
         return;
     }
@@ -1905,16 +1906,16 @@ void ChgLog::open_io(const ScopeRef& s)
         }
         wrote = log_create(*s, *lg, ep);
         if (wrote)
-            log_info("funeos: chglog: a new log in %s\n", s->files.c_str());
+            log_event("funeos: chglog: a new log in %s\n", s->files.c_str());
     } else {
         if (rehead) {
-            log_info("funeos: chglog: %s named card %016llx, now %016llx, a new epoch\n", s->files.c_str(),
-                     (unsigned long long)lg->h.card, (unsigned long long)s->id);
+            log_event("funeos: chglog: %s named card %016llx, now %016llx, a new epoch\n", s->files.c_str(),
+                      (unsigned long long)lg->h.card, (unsigned long long)s->id);
             lg->h.card = s->id;
             lg->h.inherit = kCardKinds;
             lg->h.inherit_pos = lg->h.pos;
         } else if (roll) {
-            log_info("funeos: chglog: %s is behind this unit's last read, a new epoch\n", s->files.c_str());
+            log_event("funeos: chglog: %s is behind this unit's last read, a new epoch\n", s->files.c_str());
         }
         if (renew) {
             std::string kept = t == Got::Bad ? aside(s->files, "tail", ep) : "";
@@ -2030,8 +2031,8 @@ void ChgLog::open_io(const ScopeRef& s)
             fprintf(stderr, "funeos: chglog: %s not written: %s\n", s->pend_path().c_str(),
                     strerror(errno ? errno : EIO));
     }
-    log_info("funeos: chglog: %zu of %zu pending entries went into %s, %zu stay pending\n", merged, pd.recs.size(),
-             s->files.c_str(), left.recs.size());
+    log_event("funeos: chglog: %zu of %zu pending entries went into %s, %zu stay pending\n", merged, pd.recs.size(),
+              s->files.c_str(), left.recs.size());
 }
 
 void ChgLog::reopen_job(const ScopeRef& s)
@@ -2759,8 +2760,8 @@ void ChgLog::reorigin(const ScopeRef& s, uint64_t old_id, uint64_t new_id, uint6
         schedule(s);
     }
     if (n)
-        log_info("funeos: chglog: %zu entries of %016llx now carry %016llx\n", n, (unsigned long long)old_id,
-                 (unsigned long long)new_id);
+        log_event("funeos: chglog: %zu entries of %016llx now carry %016llx\n", n, (unsigned long long)old_id,
+                  (unsigned long long)new_id);
 }
 
 namespace {

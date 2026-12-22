@@ -13,6 +13,7 @@
 #include <unistd.h>
 
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "spawn.h"
 
 namespace fd {
@@ -581,7 +582,7 @@ void Bt::publish()
     }
     int64_t since = 0;
     if (core_.take_ready(since))
-        log_info("funeos: bluetooth ready after %lld ms\n", (long long)(bt_now_ms() - since));
+        log_event("funeos: bluetooth ready after %lld ms\n", (long long)(bt_now_ms() - since));
     playing_ = core_.playing();
     transport_ = core_.transport_active();
     int64_t cnow = bt_now_ms();
@@ -663,7 +664,7 @@ void Bt::loop()
         if (core_.stop_due()) {
             int64_t t0 = bt_now_ms();
             core_.finish_exit();
-            log_info("funeos: bluetooth stopped in %lld ms\n", (long long)(bt_now_ms() - t0));
+            log_event("funeos: bluetooth stopped in %lld ms\n", (long long)(bt_now_ms() - t0));
             core_.converge(bt_now_ms());
             publish();
         }

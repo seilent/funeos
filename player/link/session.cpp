@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include "../core/log.h"
+#include "../core/logevent.h"
 
 namespace fd {
 
@@ -240,9 +241,9 @@ LinkSession::~LinkSession()
 void LinkSession::shut()
 {
     if (::shutdown(fd_, SHUT_RDWR) == 0)
-        log_info("funeos: link channel shut\n");
+        log_event("funeos: link channel shut\n");
     else
-        log_info("funeos: link channel shut failed: %s\n", strerror(errno));
+        log_event("funeos: link channel shut failed: %s\n", strerror(errno));
 }
 
 void LinkSession::close(const std::string& why)
@@ -250,7 +251,7 @@ void LinkSession::close(const std::string& why)
     if (fd_ < 0)
         return;
     if (has(proto::msg::STREAM_READ) && app_has(proto::msg::STREAM_READ))
-        log_info("funeos: link pull landed %llu\n", (unsigned long long)landed_);
+        log_event("funeos: link pull landed %llu\n", (unsigned long long)landed_);
     if (closer_)
         closer_(fd_);
     shut();
@@ -411,7 +412,7 @@ bool LinkSession::cancel(const std::vector<uint16_t>& seqs, int64_t now)
     if (!w.size())
         return false;
     send(proto::msg::STREAM_CANCEL, 0, next_seq(), w.data(), now);
-    log_info("funeos: link pull landed %llu\n", (unsigned long long)landed_);
+    log_event("funeos: link pull landed %llu\n", (unsigned long long)landed_);
     return true;
 }
 

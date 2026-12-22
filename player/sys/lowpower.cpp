@@ -11,6 +11,7 @@
 
 #include "../board/board.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../core/plat.h"
 #include "../lib/util.h"
 
@@ -164,7 +165,7 @@ void LowPower::idle(const IdleFacts& f, int64_t now)
     int l = f.on && f.deep ? 1 : found_;
     if (found_ && l != limit_ && put(cpulimit_, std::to_string(l), kSaidLimit, "cpu_num_limit")) {
         limit_ = l;
-        log_info("funeos: screen off idle cpu_num_limit %d\n", l);
+        log_event("funeos: screen off idle cpu_num_limit %d\n", l);
         save();
     }
 }
@@ -179,7 +180,7 @@ void LowPower::set_mode(int m, const IdleFacts& f, int64_t now)
     writes_++;
     if (!m)
         due_ = -1;
-    log_info("funeos: screen off idle mode %d, %u writes\n", m, writes_);
+    log_event("funeos: screen off idle mode %d, %u writes\n", m, writes_);
     save();
 }
 
@@ -260,7 +261,7 @@ void LowPower::engage(int64_t now)
         return;
     }
     engaged_ = hold_ = true;
-    log_info("funeos: screen off idle engaged at %lld ms\n", (long long)now);
+    log_event("funeos: screen off idle engaged at %lld ms\n", (long long)now);
     save();
 }
 
@@ -301,7 +302,7 @@ void LowPower::release(int64_t now)
         plat::wake_signal(sh->wake);
     });
     plat::name_thread(on_.native_handle(), "fd-lpon");
-    log_info("funeos: screen off idle released, %u mode writes, %u trips\n", writes_, trips_);
+    log_event("funeos: screen off idle released, %u mode writes, %u trips\n", writes_, trips_);
     save();
 }
 
@@ -319,10 +320,10 @@ void LowPower::reap(int64_t now)
     }
     if (u && once(kSaidUnlock))
         fprintf(stderr, "funeos: screen off idle: wake_unlock %s not written: %s\n", kIdleLock, strerror(u));
-    log_info("funeos: screen off idle on returned %lld ms after the screen on\n", (long long)(now - on_at_));
+    log_event("funeos: screen off idle on returned %lld ms after the screen on\n", (long long)(now - on_at_));
     if (hold_ && sh_->sleeps.load() == sleeps0_) {
         hold_ = false;
-        log_info("funeos: screen off idle: the early suspend did not run, panel back with on\n");
+        log_event("funeos: screen off idle: the early suspend did not run, panel back with on\n");
     }
 }
 
@@ -331,7 +332,7 @@ void LowPower::drain(int64_t now)
     plat::wake_drain(event_fd());
     if (hold_ && sh_->wakes.load() != wakes0_) {
         hold_ = false;
-        log_info("funeos: screen off idle panel back %lld ms after the screen on\n", (long long)(now - on_at_));
+        log_event("funeos: screen off idle panel back %lld ms after the screen on\n", (long long)(now - on_at_));
     }
     if (sh_->fb_end.load() && once(kSaidFb))
         fprintf(stderr, "funeos: screen off idle: %s or %s not read, the form stays off\n", fb_sleep_.c_str(),
@@ -339,7 +340,7 @@ void LowPower::drain(int64_t now)
     reap(now);
     if (hold_ && sh_->fb_end.load() && !engaged_ && !on_.joinable() && !broken_) {
         hold_ = false;
-        log_info("funeos: screen off idle: no fb wake read, panel back with on\n");
+        log_event("funeos: screen off idle: no fb wake read, panel back with on\n");
     }
 }
 

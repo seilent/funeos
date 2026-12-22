@@ -17,6 +17,7 @@
 
 #include "../core/clock.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../core/prof.h"
 #include "../core/rand.h"
 #include "../gfx/png.h"
@@ -4997,7 +4998,7 @@ void App::play_tile(int64_t now, bool knob)
             local_play([this, row, origin](int64_t at2) {
                 np_none_ = !player_->play({row}, 0, false, origin);
                 if (np_none_)
-                    log_info("funeos: nothing to play\n");
+                    log_event("funeos: nothing to play\n");
                 poll_player(at2);
                 front_dirty_ = true;
             }, at);
@@ -5009,7 +5010,7 @@ void App::play_tile(int64_t now, bool knob)
             player_->start_from(np_up_us_, postpone_now());
             local_commit(req, [this](bool ok, int64_t at2) {
                 if (!ok)
-                    log_info("funeos: nothing to play\n");
+                    log_event("funeos: nothing to play\n");
                 poll_player(at2);
                 front_dirty_ = true;
             }, at);
@@ -5593,7 +5594,7 @@ void App::track_play()
                 svc ? svc_track_path(e.service, e.service_key) : phone_path(e.phone_address, e.phone_file);
             const TrackView* at = rr.get(rr.find(hash64(row)));
             if (!at) {
-                log_info("funeos: play past the rule with its %s row gone, not logged\n", svc ? "service" : "phone");
+                log_event("funeos: play past the rule with its %s row gone, not logged\n", svc ? "service" : "phone");
                 continue;
             }
             if (!link_play_text(*at, e))
@@ -5602,7 +5603,7 @@ void App::track_play()
                 e.mbids.assign(at->mbids.begin(), at->mbids.begin() + (ptrdiff_t)std::min(at->mbids.size(), kMbidCap));
         }
         if (!e.track) {
-            log_info("funeos: play past the rule with no artist tag, not logged\n");
+            log_event("funeos: play past the rule with no artist tag, not logged\n");
             continue;
         }
         write_play(e, s.boot_ms, false);
@@ -5610,10 +5611,10 @@ void App::track_play()
     for (RxPlay& p : rx_plays_.take()) {
         switch (bt_app(p.name)) {
         case BtApp::Skipped:
-            log_info("funeos: received play past the rule from %s, not logged\n", p.name.c_str());
+            log_event("funeos: received play past the rule from %s, not logged\n", p.name.c_str());
             continue;
         case BtApp::Unnamed:
-            log_info("funeos: received play past the rule from an unnamed player, not logged\n");
+            log_event("funeos: received play past the rule from an unnamed player, not logged\n");
             continue;
         case BtApp::Named:
             break;
@@ -5626,7 +5627,7 @@ void App::write_play(PlayEntry& e, int64_t boot, bool rx)
 {
     const char* from = e.web ? "browser " : rx ? "received " : "";
     if (prefs().scrobble == Scrobble::Off) {
-        log_info("funeos: %splay past the rule, scrobble off\n", from);
+        log_event("funeos: %splay past the rule, scrobble off\n", from);
         return;
     }
     uint8_t comp = cardlog_ ? cardlog_->comp() : 0;
@@ -5634,11 +5635,11 @@ void App::write_play(PlayEntry& e, int64_t boot, bool rx)
                 !(comp == 1 || (!comp && !prefs().companion_phone.empty()));
     PlayLog* log = !card ? playlog_ : cardlog_ ? &cardlog_->store() : nullptr;
     if (!log) {
-        log_info("funeos: %splay past the rule, no play log attached\n", from);
+        log_event("funeos: %splay past the rule, no play log attached\n", from);
         return;
     }
     if (card && e.live_seen) {
-        log_info("funeos: play past the rule seen live by the phone app, not queued for the card\n");
+        log_event("funeos: play past the rule seen live by the phone app, not queued for the card\n");
         return;
     }
     e.this_boot = true;
@@ -5661,11 +5662,11 @@ void App::write_play(PlayEntry& e, int64_t boot, bool rx)
     }
     uint32_t seq = log->append(e);
     if (!seq) {
-        log_info("funeos: %splay past the rule, %s off, not logged\n", from, card ? "card log" : "play log");
+        log_event("funeos: %splay past the rule, %s off, not logged\n", from, card ? "card log" : "play log");
         return;
     }
-    log_info("funeos: %s%s %u: %s, %u of %u ms%s%s\n", from, card ? "card log" : "play log", seq, e.title.c_str(),
-             e.played_ms, e.dur_ms, e.timed ? "" : ", no clock", e.live_seen ? ", live seen" : "");
+    log_event("funeos: %s%s %u: %s, %u of %u ms%s%s\n", from, card ? "card log" : "play log", seq, e.title.c_str(),
+              e.played_ms, e.dur_ms, e.timed ? "" : ", no clock", e.live_seen ? ", live seen" : "");
 }
 
 void App::card_log_tick(int64_t now)
@@ -6095,7 +6096,7 @@ void App::apps_open(const AppsRow& r, int64_t now)
         svc_open(r.id, now);
         return;
     }
-    log_info("funeos: apps: %s is a canvas app, nothing opens it yet\n", r.id.c_str());
+    log_event("funeos: apps: %s is a canvas app, nothing opens it yet\n", r.id.c_str());
 }
 
 void App::apps_home(int64_t now)
@@ -6138,11 +6139,11 @@ void App::apps_tick(int64_t now)
         for (const AppsAsk& a : apps_m_.asks)
             held = held || (a.id == apps_ask_id_ && a.sha == apps_sha_);
         if (!open || !held || now >= apps_ask_by_) {
-            log_info("funeos: apps: ask %s closed, %s\n", apps_ask_id_.c_str(),
-                     !held ? "gone" : now >= apps_ask_by_ ? "deadline" : "dismissed");
+            log_event("funeos: apps: ask %s closed, %s\n", apps_ask_id_.c_str(),
+                      !held ? "gone" : now >= apps_ask_by_ ? "deadline" : "dismissed");
             if (apps_send_ && held) {
                 apps_send_->confirm(apps_ask_id_, apps_sha_, false);
-                log_info("funeos: apps: ask %s answered no\n", apps_ask_id_.c_str());
+                log_event("funeos: apps: ask %s answered no\n", apps_ask_id_.c_str());
             }
             apps_ask_id_.clear();
             apps_ask_by_ = -1;
@@ -6170,8 +6171,8 @@ void App::apps_tick(int64_t now)
     apps_asked_ = a.id;
     apps_asked_sha_ = a.sha;
     apps_ask_by_ = a.until > 0 ? a.until : now + kSvcAskMs;
-    log_info("funeos: apps: ask %s version %u opened, until %lld\n", a.id.c_str(), a.version,
-             (long long)apps_ask_by_);
+    log_event("funeos: apps: ask %s version %u opened, until %lld\n", a.id.c_str(), a.version,
+              (long long)apps_ask_by_);
     apps_ask(update ? "update app?" : "install app?",
              {a.name, apps_version_word(a.version) + ", " + size_mb_word(a.size)},
              kYes, kNo, DialogKind::AppAsk, false, now);
@@ -6804,7 +6805,7 @@ void App::svc_play(SvcPage& pg, DetailPage::Act a, int64_t now, bool knob)
     play_open([this, q, start, shuffle, origin](int64_t at) {
         bool ok = shuffle ? player_->play_source(q, true, origin) : player_->play(q, start, false, origin);
         if (!ok)
-            log_info("funeos: nothing to play\n");
+            log_event("funeos: nothing to play\n");
         poll_player(at);
         return ok;
     }, now, !shuffle && start < q.size() ? player_->info(q[start]) : TrackView(), knob);
@@ -6877,7 +6878,7 @@ void App::svc_row_play(const std::string& id, const std::vector<SvcRow>& rows, u
     auto play = [this, q, start, shuffle, origin](int64_t at) {
         bool ok = shuffle ? player_->play_source(q, true, origin) : player_->play(q, start, false, origin);
         if (!ok)
-            log_info("funeos: nothing to play\n");
+            log_event("funeos: nothing to play\n");
         poll_player(at);
         return ok;
     };
@@ -7563,7 +7564,7 @@ void App::select(int64_t now)
         return;
     PageId id = PageId::Hub;
     if (!item_page(focus_, id)) {
-        log_info("funeos: %s has no page yet\n", items_[focus_].name);
+        log_event("funeos: %s has no page yet\n", items_[focus_].name);
         return;
     }
     if (!press_take(id, focus_)) {
@@ -9931,12 +9932,12 @@ void App::link_update_ready(int64_t now, bool package, const std::string& name, 
         sys_->set_pl_went("");
     if (go) {
         if (seq <= sig::running_seq()) {
-            log_info("funeos: %s runs already, no install\n", name.c_str());
+            log_event("funeos: %s runs already, no install\n", name.c_str());
             return;
         }
         uint32_t min = link_pkg_go_min();
         if (seq < min) {
-            log_info("funeos: %s not armed, seq %u under %u\n", name.c_str(), seq, min);
+            log_event("funeos: %s not armed, seq %u under %u\n", name.c_str(), seq, min);
             pl_note(off_, "fune " + version + " not installed", fw_pl_why("older", ""), now);
             go_drop(name);
             return;
@@ -9955,7 +9956,7 @@ void App::link_update_ready(int64_t now, bool package, const std::string& name, 
     }
     if (prefs().minor_updates) {
         if (seq < link_pkg_min_seq()) {
-            log_info("funeos: %s not armed, seq %u under %u\n", name.c_str(), seq, link_pkg_min_seq());
+            log_event("funeos: %s not armed, seq %u under %u\n", name.c_str(), seq, link_pkg_min_seq());
             toast_.show(now, "fune " + version + " not installed", fw_pl_why("older", ""));
             return;
         }
@@ -9983,7 +9984,7 @@ void App::start_dark(int64_t now)
     black_held_ = black_posted_ = false;
     if (player_)
         player_->set_screen_off(true);
-    log_info("funeos: screen off at start after a quiet install\n");
+    log_event("funeos: screen off at start after a quiet install\n");
 }
 
 void App::pl_toast(const std::string& title, const std::string& sub, int64_t now)
@@ -10011,7 +10012,7 @@ void App::auto_notice(int64_t now)
         return;
     Prefs p = prefs();
     p.auto_notice = true;
-    log_info("funeos: settings autoUpdateNotice on\n");
+    log_event("funeos: settings autoUpdateNotice on\n");
     store_prefs(p, now);
     settings_.set_prefs(p, now);
     if (p.minor_updates)
@@ -10100,7 +10101,7 @@ bool App::pl_went(const std::string& version, uint32_t seq, std::string w)
     if (!sys_ || version.empty() || !seq)
         return true;
     if (!pkg_why(w, v)) {
-        log_info("funeos: player went %s, read as other\n", w.c_str());
+        log_event("funeos: player went %s, read as other\n", w.c_str());
         w = "other";
     }
     return sys_->set_pl_went(sig::went_text({sys_->fw_build(), version, w, seq}));
@@ -10183,7 +10184,7 @@ void App::pl_end(FwQuiet q, const std::string& name, const std::string& pin, int
     std::string t = "fune " + q.version;
     bool own = !name.empty() && !go;
     auto note = [&](const std::string& title, const std::string& sub) { pl_note(!go || pl_dark_, title, sub, now); };
-    log_info("funeos: quiet end %s %s %u\n", w.empty() ? "with no result" : w.c_str(), q.version.c_str(), q.seq);
+    log_event("funeos: quiet end %s %s %u\n", w.empty() ? "with no result" : w.c_str(), q.version.c_str(), q.seq);
     if (w == "ok") {
         note(t + " installed", q.keep.empty() ? "about > what's new" : kNoWayBack);
         pl_ok_ = pl_start_ = true;
@@ -10237,7 +10238,7 @@ void App::pl_done(const PlDone& d, int64_t now)
 {
     const FwImage& m = d.img;
     if (d.cancelled) {
-        log_info("funeos: player job %d cancelled\n", (int)d.kind);
+        log_event("funeos: player job %d cancelled\n", (int)d.kind);
         if (d.kind == PlJob::Prev && !board::kPlayerKeepData)
             go_reading_ = false;
         else if (d.kind != PlJob::Quiet)
@@ -10250,7 +10251,7 @@ void App::pl_done(const PlDone& d, int64_t now)
             pl_prompt_ = m;
             pl_prompt_due_ = true;
         } else if (m.word == "running") {
-            log_info("funeos: %s runs already, no prompt\n", m.name.c_str());
+            log_event("funeos: %s runs already, no prompt\n", m.name.c_str());
         } else {
             std::string t = m.version.empty() ? std::string("player update") : "fune " + m.version;
             toast_.show(now, t + " not installed", fw_pl_why(m.word, "for fune " + m.pin_version));
@@ -10299,7 +10300,7 @@ void App::pl_done(const PlDone& d, int64_t now)
                 go_ = PlArm{};
                 break;
             }
-            log_info("funeos: go handoff %s\n", line.c_str());
+            log_event("funeos: go handoff %s\n", line.c_str());
             sys_->set_run_note("funeos.go", go_.name + " " + go_.sha);
             sys_->set_run_note("funeos.nokeep", m.nokeep);
             sys_->set_run_note("funeos.screen", off_ ? "dark" : "lit");
@@ -10328,7 +10329,7 @@ void App::pl_done(const PlDone& d, int64_t now)
             pl_end({sys_->battery_ok() ? "changed" : "battery", m.version, m.seq, false}, m.name, m.pin_version, now);
             break;
         }
-        log_info("funeos: quiet handoff %s\n", line.c_str());
+        log_event("funeos: quiet handoff %s\n", line.c_str());
         sys_->set_run_note("funeos.handed", m.version + " " + std::to_string(m.seq));
         sys_->set_run_note("funeos.nokeep", m.nokeep);
         kbd_.close();
@@ -10423,7 +10424,7 @@ void App::pl_done(const PlDone& d, int64_t now)
     case PlJob::Prune:
         if (sys_)
             sys_->set_run_note("funeos.prune", "");
-        log_info("funeos: player store pass, %d copies removed\n", d.removed);
+        log_event("funeos: player store pass, %d copies removed\n", d.removed);
         break;
     case PlJob::Prev:
         go_reading_ = false;
@@ -10791,7 +10792,7 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now, bool knob)
             play_open([this, row, origin](int64_t at) {
                 bool ok = player_->play({row}, 0, false, origin);
                 if (!ok)
-                    log_info("funeos: nothing to play\n");
+                    log_event("funeos: nothing to play\n");
                 poll_player(at);
                 return ok;
             }, now, player_->info(row), knob);
@@ -10822,7 +10823,7 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now, bool knob)
         }
         play_open(detail_req(pg, std::move(tracks), start), [this](bool ok, int64_t at) {
             if (!ok)
-                log_info("funeos: nothing to play\n");
+                log_event("funeos: nothing to play\n");
             poll_player(at);
         }, now, knob);
         return;
@@ -10851,7 +10852,7 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now, bool knob)
         std::string origin = book ? book_origin(album_key(*lib, pg.target())) : std::string();
         play_open({std::move(t.tracks), 0, false, !book, origin}, [this](bool ok, int64_t at) {
             if (!ok)
-                log_info("funeos: nothing to play\n");
+                log_event("funeos: nothing to play\n");
             poll_player(at);
         }, now, knob);
         return;
@@ -12190,8 +12191,8 @@ void App::dialog_accept(int64_t now)
         bool yes = item == kYes && prefs().apps;
         if (apps_send_ && !apps_ask_id_.empty()) {
             apps_send_->confirm(apps_ask_id_, apps_sha_, yes);
-            log_info("funeos: apps: ask %s answered %s\n", apps_ask_id_.c_str(), yes ? "yes" : "no");
-            log_info("funeos: apps: ask %s closed, answer\n", apps_ask_id_.c_str());
+            log_event("funeos: apps: ask %s answered %s\n", apps_ask_id_.c_str(), yes ? "yes" : "no");
+            log_event("funeos: apps: ask %s closed, answer\n", apps_ask_id_.c_str());
         }
         apps_ask_id_.clear();
         apps_ask_by_ = -1;
@@ -13028,7 +13029,7 @@ void App::saver_text()
         saver_start(now_, false);
     if (saver_.shown() && saver_.scene_at() != saver_logged_at_) {
         saver_logged_at_ = saver_.scene_at();
-        log_info("funeos: saver scene %s at %lld\n", Saver::name(saver_.scene()), (long long)saver_logged_at_);
+        log_event("funeos: saver scene %s at %lld\n", Saver::name(saver_.scene()), (long long)saver_logged_at_);
         saver_run_line(now_);
     }
 }
@@ -14530,7 +14531,7 @@ void App::layer0_drop()
     layer0_gen_++;
     layer0_out_ = true;
     layer0_out_gen_ = layer0_gen_;
-    log_info("funeos: layer0 released %zu B behind the saver, frame %llu\n", n, (unsigned long long)frame_seq_);
+    log_event("funeos: layer0 released %zu B behind the saver, frame %llu\n", n, (unsigned long long)frame_seq_);
 }
 
 void App::home_drop(int64_t now)
@@ -14550,9 +14551,9 @@ void App::home_drop(int64_t now)
         peek_ver_++;
     }
     if (qp || peek || art)
-        log_info("funeos: home caches released behind the saver: qp level %zu B, peek %zu B, art keep %zu B, frame "
-                 "%llu\n",
-                 qp, peek, art, (unsigned long long)frame_seq_);
+        log_event("funeos: home caches released behind the saver: qp level %zu B, peek %zu B, art keep %zu B, frame "
+                  "%llu\n",
+                  qp, peek, art, (unsigned long long)frame_seq_);
 }
 
 void App::layer0_back(const char* who)
@@ -14560,7 +14561,7 @@ void App::layer0_back(const char* who)
     if (!layer0_out_)
         return;
     layer0_out_ = false;
-    log_info("funeos: layer0 written again by %s, frame %llu\n", who, (unsigned long long)frame_seq_);
+    log_event("funeos: layer0 written again by %s, frame %llu\n", who, (unsigned long long)frame_seq_);
 }
 
 void App::draw_t16(int64_t now, Presenter& p)
@@ -14719,11 +14720,11 @@ void App::hide_saver(int64_t now, Hide h)
                         : w.stage == Saver::Stage::Hold ? "hold"
                         : w.stage == Saver::Stage::Out  ? "out"
                                                         : "none";
-    log_info("funeos: saver hide icons %zu of %zu, warm idle %zu, warm queued %d, font copy %d, stage %s, outcome %s, "
-             "np src %d of %d\n",
-             icon_at_, icons_.size(), warm_idle_.size(), fonts_.warm_queued(), fonts_.copying(), stage,
-             h == Hide::Wake ? "wake" : h == Hide::Land ? "land" : "fade", src,
-             std::max(1, tok::motion_npSlices >> kFxBits));
+    log_event("funeos: saver hide icons %zu of %zu, warm idle %zu, warm queued %d, font copy %d, stage %s, outcome %s, "
+              "np src %d of %d\n",
+              icon_at_, icons_.size(), warm_idle_.size(), fonts_.warm_queued(), fonts_.copying(), stage,
+              h == Hide::Wake ? "wake" : h == Hide::Land ? "land" : "fade", src,
+              std::max(1, tok::motion_npSlices >> kFxBits));
     if (pair_due_)
         pair_lit_ = now;
     if (h == Hide::Fade)
@@ -16512,7 +16513,7 @@ void App::prefs_applied(const Prefs& old, const Prefs& p, int64_t now)
         hybrid_off();
     if (p.jack_detect != old.jack_detect) {
         jack_detect_ = jack_reads_ && p.jack_detect;
-        log_info("funeos: settings jackDetect %s\n", p.jack_detect ? "on" : "off");
+        log_event("funeos: settings jackDetect %s\n", p.jack_detect ? "on" : "off");
         if (jack_send_)
             jack_send_();
         if (jack_detect_ && jack_ == JackState::Out)
@@ -16617,7 +16618,7 @@ void App::pick_to(bool on, int64_t now)
         return;
     Prefs p = prefs();
     p.bt_pick = on;
-    log_info("funeos: settings btPick %s\n", on ? "on" : "off");
+    log_event("funeos: settings btPick %s\n", on ? "on" : "off");
     store_prefs(p, now);
     settings_.set_prefs(p, now);
     post_output();
@@ -16661,11 +16662,11 @@ bool App::usb_debug_to(bool on, int64_t now)
     if (on == p.usb_debug)
         return true;
     if (sys_ && !sys_->usb_debug_ok()) {
-        log_info("funeos: settings usbDebug %s refused while the card is exported\n", on ? "on" : "off");
+        log_event("funeos: settings usbDebug %s refused while the card is exported\n", on ? "on" : "off");
         settings_.set_prefs(p, now);
         return false;
     }
-    log_info("funeos: settings usbDebug %s\n", on ? "on" : "off");
+    log_event("funeos: settings usbDebug %s\n", on ? "on" : "off");
     p.usb_debug = on;
     apply_prefs(p, now);
     settings_.set_prefs(p, now);
@@ -16676,7 +16677,7 @@ void App::set_bt_radio(bool on, int64_t now)
 {
     if (on == prefs().bt_radio || ov_.has(PKey::BtRadio))
         return;
-    log_info("funeos: settings btRadio %s\n", on ? "on" : "off");
+    log_event("funeos: settings btRadio %s\n", on ? "on" : "off");
     Prefs p = prefs();
     p.bt_radio = on;
     apply_prefs(p, now);
@@ -16700,7 +16701,7 @@ void App::set_wifi_radio(bool on, int64_t now)
     Prefs p = prefs();
     if (on == p.wifi_radio || ov_.has(PKey::WifiRadio))
         return;
-    log_info("funeos: settings wifiRadio %s\n", on ? "on" : "off");
+    log_event("funeos: settings wifiRadio %s\n", on ? "on" : "off");
     p.wifi_radio = on;
     apply_prefs(p, now);
     settings_.set_prefs(p, now);
@@ -17025,7 +17026,7 @@ void App::usb_dac_edge(int64_t now)
     if (s)
         mode_pause(PageId::UsbDac);
     prefs_rev_++;
-    log_info("funeos: usb dac scope %s\n", s ? "in" : "out");
+    log_event("funeos: usb dac scope %s\n", s ? "in" : "out");
     bool pick = !s && std::exchange(usb_dac_pick_, false);
     if (sys_ && !s)
         sys_->usb_return(prefs().usb_mode, pick ? usb_dac_to_ : UsbMode::Charge);
@@ -17166,7 +17167,7 @@ void App::link_dev_name(const std::string& name, int64_t now)
     Prefs p = prefs();
     p.dev_name = name == board::kDeviceName ? std::string() : name;
     if (p != prefs())
-        log_info("funeos: settings devName %s\n", name.c_str());
+        log_event("funeos: settings devName %s\n", name.c_str());
     apply_prefs(p, now);
 }
 
@@ -17199,7 +17200,7 @@ LinkResult App::web_card_work(bool run_open)
     play_owed_ = 0;
     player_->pause();
     web_mode_starts_ = mode_starts_;
-    log_info("funeos: web card work paused the card player\n");
+    log_event("funeos: web card work paused the card player\n");
     return LinkResult();
 }
 
@@ -17224,7 +17225,7 @@ void App::web_play_resume(const char* why)
     if (!player_ || player_->will_play() || link_play_busy() || phone_.active || dac_held() ||
         (receiver_hold() && !hybrid_on() && web_mode_starts_ != mode_starts_))
         return;
-    log_info("funeos: %s, the card player resumes\n", why);
+    log_event("funeos: %s, the card player resumes\n", why);
     player_->resume();
 }
 
@@ -18063,7 +18064,7 @@ void App::web_tick(int64_t now)
     web_rows();
     if (low || now - std::max({last_input_, web_opened_at_, web_m_.used}) >= kWebIdleMs) {
         if (web_leave(now)) {
-            log_info("funeos: web ui page closed, %s\n", low ? "battery low" : "idle");
+            log_event("funeos: web ui page closed, %s\n", low ? "battery low" : "idle");
             if (low && !off_ && !web_usb_)
                 toast_.show(now, "web ui off", "");
         }
@@ -19248,7 +19249,7 @@ void App::go_yes(int64_t now)
         toast_.show(now, t, fw_pl_why("busy", ""));
         return;
     }
-    log_info("funeos: go back handoff %s\n", line.c_str());
+    log_event("funeos: go back handoff %s\n", line.c_str());
     kbd_.close();
     rescue_line_ = line;
     rescue_ = true;
@@ -21096,7 +21097,7 @@ void App::style_play(int64_t now)
         uint32_t id = ++style_play_id_;
         std::function<void(bool, int64_t)> then = [this, id](bool ok, int64_t at) {
             if (!ok) {
-                log_info("funeos: nothing to play\n");
+                log_event("funeos: nothing to play\n");
                 style_.play_failed(id);
             }
             poll_player(at);
@@ -21849,8 +21850,8 @@ bool App::frame_held(int64_t now)
     if (first_draw_ < 0) {
         first_draw_ = now;
         if (sys_ && sys_->card_run())
-            log_info("funeos: first drawable frame at %lld ms, run %u from %lld ms\n", (long long)now,
-                     sys_->card_run_record().id, (long long)sys_->card_run_record().start);
+            log_event("funeos: first drawable frame at %lld ms, run %u from %lld ms\n", (long long)now,
+                      sys_->card_run_record().id, (long long)sys_->card_run_record().start);
     }
     if ((enter_wait_.on && !style_on()) || turn_.at >= 0)
         return true;
@@ -21866,8 +21867,8 @@ bool App::frame_held(int64_t now)
     if (a == CardAnswer::Pending && r.step != RunStep::Repair)
         fprintf(stderr, "funeos: boot answer late after %lld ms\n", (long long)(now - first_draw_));
     else
-        log_info("funeos: boot frame at %lld ms, answer %s, step %s\n", (long long)now,
-                 a == CardAnswer::Yes ? "yes" : a == CardAnswer::No ? "no" : "pending", run_step_name(r.step));
+        log_event("funeos: boot frame at %lld ms, answer %s, step %s\n", (long long)now,
+                  a == CardAnswer::Yes ? "yes" : a == CardAnswer::No ? "no" : "pending", run_step_name(r.step));
     return false;
 }
 
@@ -23207,8 +23208,8 @@ void App::seek_end(bool final, int64_t now)
         seek_follows_++;
     }
     seek_web_ = false;
-    log_info("funeos: seek hold %d steps %d follows %d landed %lld runin %d open %lld\n", ramp_.dir(), ramp_.steps(),
-             seek_follows_, (long long)seek_landed_ms_, seek_runins_, (long long)seek_open_ms_);
+    log_event("funeos: seek hold %d steps %d follows %d landed %lld runin %d open %lld\n", ramp_.dir(), ramp_.steps(),
+              seek_follows_, (long long)seek_landed_ms_, seek_runins_, (long long)seek_open_ms_);
     ramp_.stop();
     key_seek_ = KeySeek();
     seek_edge_ = SeekEdge::None;
@@ -25422,7 +25423,7 @@ void App::power_tick(int64_t now)
     }
     if (player_ && !np_commit_ && !play_asked_ && !held_play_ && !row_req_ && !qp_.pressed_tile() &&
         player_->take_end()) {
-        log_info("funeos: sleep timer end of track\n");
+        log_event("funeos: sleep timer end of track\n");
         if (!board::kHosted)
             sleep_off_at_ = now + kSleepFadeMs;
         end_off_ = true;
@@ -25617,7 +25618,7 @@ void App::auto_power_off(const char* why)
     kbd_.close(over_ == Over::Keyboard);
     if (over_ == Over::Keyboard)
         close_overlay(now_);
-    log_info("funeos: %s, power off\n", why);
+    log_event("funeos: %s, power off\n", why);
     if (sys_)
         sys_->power_off_now();
     else
@@ -25647,7 +25648,7 @@ void App::hub_play(int64_t now, bool knob)
         return;
     play_open(std::move(r), [this](bool ok, int64_t at) {
         if (!ok)
-            log_info("funeos: nothing to play\n");
+            log_event("funeos: nothing to play\n");
         poll_player(at);
     }, now, knob);
 }
@@ -26552,7 +26553,7 @@ void App::mode_pause(PageId id)
     if (!player_->will_play())
         return;
     player_->pause();
-    log_info("funeos: %s entry paused the card player\n", guard_title(id));
+    log_event("funeos: %s entry paused the card player\n", guard_title(id));
 }
 
 void App::user_back(int64_t now)
@@ -31173,14 +31174,14 @@ bool App::cover_room(int64_t now, const char* what, uint64_t id, long need, cons
         if (freed) {
             room_freed();
             read();
-            log_info("funeos: %s %016llx tiles yield %zu kB of %ld kB short, anon %ld kB after\n", what,
-                     (unsigned long long)id, freed >> 10, want, cover_anon_);
+            log_event("funeos: %s %016llx tiles yield %zu kB of %ld kB short, anon %ld kB after\n", what,
+                      (unsigned long long)id, freed >> 10, want, cover_anon_);
         }
     }
     bool ok = floor_ok() && anon_ok();
     if (!ok && log)
-        log_info("funeos: %s %016llx held at the ask, avail %ld kB anon %ld kB copy %ld kB need %ld kB\n", what,
-                 (unsigned long long)id, cover_avail_, cover_anon_, copy, need);
+        log_event("funeos: %s %016llx held at the ask, avail %ld kB anon %ld kB copy %ld kB need %ld kB\n", what,
+                  (unsigned long long)id, cover_avail_, cover_anon_, copy, need);
     return ok;
 }
 
@@ -31440,9 +31441,9 @@ bool App::ahead_admit(size_t bytes)
               avail - item - (long)(kArtArena >> 10) >= board::kAheadFloorKb;
     if (ok || ahead_log_ok_ || std::abs(anon - ahead_log_anon_) >= kAheadLogStepKb ||
         std::abs(avail - ahead_log_avail_) >= kAheadLogStepKb) {
-        log_info("funeos: art ahead gate anon %ld kB avail %ld kB item %ld kB reserve %ld kB tiles %zu kB read %lld "
-                 "ms: %s\n",
-                 anon, avail, item, reserve, tiles_.bytes() >> 10, (long long)now_, ok ? "send" : "hold");
+        log_event("funeos: art ahead gate anon %ld kB avail %ld kB item %ld kB reserve %ld kB tiles %zu kB read %lld "
+                  "ms: %s\n",
+                  anon, avail, item, reserve, tiles_.bytes() >> 10, (long long)now_, ok ? "send" : "hold");
         ahead_log_ok_ = ok;
         ahead_log_anon_ = anon;
         ahead_log_avail_ = avail;
@@ -33196,8 +33197,8 @@ void App::screen_off(int64_t now)
     }
     size_t held = backend_.scratch().bytes();
     scratch_caps_ = backend_.scratch().shed();
-    log_info("funeos: screen off at %lld\n", (long long)now);
-    log_info("funeos: frame scratch %zu KiB released\n", held >> 10);
+    log_event("funeos: screen off at %lld\n", (long long)now);
+    log_event("funeos: frame scratch %zu KiB released\n", held >> 10);
 }
 
 void App::wake(int64_t now)
@@ -33227,8 +33228,8 @@ void App::wake(int64_t now)
         scratch_caps_.clear();
     backend_.scratch().take_back(scratch_caps_);
     scratch_caps_.clear();
-    log_info("funeos: frame scratch %zu KiB taken back in %lld us\n", backend_.scratch().bytes() >> 10,
-             (long long)((prof::mono_ns() - t0) / 1000));
+    log_event("funeos: frame scratch %zu KiB taken back in %lld us\n", backend_.scratch().bytes() >> 10,
+              (long long)((prof::mono_ns() - t0) / 1000));
     lock_warm_due_ = false;
     bool keep = lock_keep(), same = keep && lock_gen() == lock_gen_;
     lock_warm_ = false;
@@ -33241,7 +33242,7 @@ void App::wake(int64_t now)
         if (lock_shown_)
             page_count(now, false, false);
     }
-    log_info("funeos: screen on at %lld\n", (long long)now);
+    log_event("funeos: screen on at %lld\n", (long long)now);
 }
 
 bool App::link_at_rest() const
@@ -48953,7 +48954,7 @@ void App::bt_scope_edge(int64_t now)
     if (s == scope_sent_ || !bt_present_)
         return;
     scope_sent_ = s;
-    log_info("funeos: bluetooth scope %s posted\n", s == 1 ? "in" : s == 2 ? "link" : "out");
+    log_event("funeos: bluetooth scope %s posted\n", s == 1 ? "in" : s == 2 ? "link" : "out");
     BtCommand c;
     c.type = BtCommand::Scope;
     c.n = s;
@@ -49107,7 +49108,7 @@ void App::rx_ask_take(int64_t now)
     LinkResult r;
     RxDo d = rx_ask_rows(true, r);
     if (d == RxDo::Switch) {
-        log_info("funeos: bluetooth receiver role posted for the phone app\n");
+        log_event("funeos: bluetooth receiver role posted for the phone app\n");
         rx_held_ = rx_ask_.switched = true;
         bt_post(BtCommand::PhoneSelect, rx_ask_.device);
         rx_posted_ = role_asks_;
@@ -49202,7 +49203,7 @@ void App::rx_role_back()
     rx_held_ = false;
     if (bt_.role == BtRole::Headphones)
         return;
-    log_info("funeos: bluetooth role back posted\n");
+    log_event("funeos: bluetooth role back posted\n");
     BtCommand c;
     c.type = BtCommand::Role;
     c.role = BtRole::Headphones;
@@ -49272,14 +49273,14 @@ void App::headset_tap(const BtCommand& c)
     if (!prefs().bt_audio) {
         Prefs p = prefs();
         p.bt_audio = true;
-        log_info("funeos: bluetooth headset tap, bluetooth on\n");
+        log_event("funeos: bluetooth headset tap, bluetooth on\n");
         apply_prefs(p, now_);
         settings_.set_prefs(p, now_);
         post_output();
     }
     if (!jack_first(route_in(jack_) || route_in(jack_settled_), false))
         return;
-    log_info("funeos: bluetooth headset picked with the jack in\n");
+    log_event("funeos: bluetooth headset picked with the jack in\n");
     if (!jack_detect_) {
         pick_to(true, now_);
         return;
@@ -55176,7 +55177,7 @@ void App::bt_stall(int64_t now)
     stall_play_ = now + kBtStallPlayMs;
     stall_echo_ = true;
     stall_echo_end_ = -1;
-    log_info("funeos: bluetooth phone playing without a stream, pause and play\n");
+    log_event("funeos: bluetooth phone playing without a stream, pause and play\n");
     send("Pause");
 }
 
@@ -55197,7 +55198,7 @@ void App::nudge(int64_t now)
     } else if (nudge_ == Nudge::Back && home && phone_.img != nudge_img_) {
         nudge_ = Nudge::Settle;
         nudge_at_ = now;
-        log_info("funeos: btart back on the paused track, handle [%s]\n", phone_.img.c_str());
+        log_event("funeos: btart back on the paused track, handle [%s]\n", phone_.img.c_str());
     }
     if (nudge_ == Nudge::Settle && phone_.playing()) {
         nudge_ = Nudge::Idle;
@@ -55205,7 +55206,7 @@ void App::nudge(int64_t now)
     } else if (nudge_ == Nudge::Settle && now - nudge_at_ > 2000) {
         nudge_ = Nudge::Idle;
     } else if (nudge_ != Nudge::Idle && nudge_ != Nudge::Settle && now - nudge_at_ > 3000) {
-        log_info("funeos: btart next and back gave up on [%s]\n", phone_.title.c_str());
+        log_event("funeos: btart next and back gave up on [%s]\n", phone_.title.c_str());
         nudge_ = Nudge::Idle;
         if (phone_.playing())
             bt_post(BtCommand::Player, phone_.path, "Pause");
@@ -55231,7 +55232,7 @@ void App::phone_art(BtArtEvent e)
             nudge_track_ = phone_.track;
             nudge_img_.clear();
             nudge_at_ = now_;
-            log_info("funeos: btart next and back for the paused track's art\n");
+            log_event("funeos: btart next and back for the paused track's art\n");
             bt_post(BtCommand::Player, phone_.path, "Next");
         }
     } else if (e.type == BtArtEvent::GaveUp) {
@@ -55697,7 +55698,7 @@ void App::pair_leave(int64_t now)
             home_under(now);
         if (!in_stack(PageId::Hub))
             hub_.folder_root(now);
-        log_info("funeos: pair phone app leaves to %s, under a page\n", page_name());
+        log_event("funeos: pair phone app leaves to %s, under a page\n", page_name());
         return;
     }
     if (pair_page_.window_open()) {
@@ -55720,7 +55721,7 @@ void App::pair_leave(int64_t now)
     } else {
         go_home(now);
     }
-    log_info("funeos: pair phone app leaves to %s, %s\n", to, cause);
+    log_event("funeos: pair phone app leaves to %s, %s\n", to, cause);
 }
 
 std::shared_ptr<const Snapshot> App::link_library() const { return player_ ? player_->library() : nullptr; }

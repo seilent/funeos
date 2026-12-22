@@ -6,6 +6,7 @@
 
 #include "../board/board.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../ui/app.h"
 #include "../lib/playlists.h"
 #include "../lib/tags.h"
@@ -1801,10 +1802,10 @@ bool LinkServer::web_seat(Peer& p, int64_t now)
     if (n < (size_t)board::kWebPeers)
         return true;
     if (!idle) {
-        log_info("funeos: web session %u refused, %d at the cap, none idle\n", p.gen, board::kWebPeers);
+        log_event("funeos: web session %u refused, %d at the cap, none idle\n", p.gen, board::kWebPeers);
         return false;
     }
-    log_info("funeos: web session %u closed for session %u, %d at the cap\n", idle->gen, p.gen, board::kWebPeers);
+    log_event("funeos: web session %u closed for session %u, %d at the cap\n", idle->gen, p.gen, board::kWebPeers);
     idle->s->bye(proto::val::BYE_REASON::refused, now);
     return n <= (size_t)board::kWebPeers;
 }
@@ -1898,7 +1899,7 @@ bool LinkServer::web_admit(const std::string& ip, int64_t now)
         return true;
     if (!old)
         return false;
-    log_info("funeos: web session %u closed for a new open from %s, %zu pending\n", old->gen, ip.c_str(), pending);
+    log_event("funeos: web session %u closed for a new open from %s, %zu pending\n", old->gen, ip.c_str(), pending);
     old->s->close("pending");
     return true;
 }
@@ -2115,7 +2116,7 @@ void LinkServer::web_poll(int64_t now)
             continue;
         WebPeer& w = *p->web;
         if (!p->s->ending() && !p->s->web_pending() && now - w.used >= kWebIdleMs) {
-            log_info("funeos: web session %u idle %lld min, closed\n", p->gen, (long long)(kWebIdleMs / 60000));
+            log_event("funeos: web session %u idle %lld min, closed\n", p->gen, (long long)(kWebIdleMs / 60000));
             p->s->bye(proto::val::BYE_REASON::refused, now);
             continue;
         }

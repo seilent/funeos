@@ -10,6 +10,7 @@
 
 #include "../board/board.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../lib/util.h"
 #include "sd.h"
 
@@ -180,7 +181,7 @@ void Charge::start(bool cable)
 {
     started_ = true;
     if (!ops_.exists()) {
-        log_info("funeos: charge limit unavailable, no axp_reg\n");
+        log_event("funeos: charge limit unavailable, no axp_reg\n");
         return;
     }
     stock_ = charge_param_code(ops_.param());
@@ -630,7 +631,7 @@ bool Charge::write(int code)
     const char* s = charge_code_string(code);
     if (!s)
         return false;
-    log_info("funeos: charge %.4s side %s cell %d\n", s, kSides[(int)side_], cell_);
+    log_event("funeos: charge %.4s side %s cell %d\n", s, kSides[(int)side_], cell_);
     const char* why = nullptr;
     if (!ops_.put(s)) {
         why = "short write";
@@ -654,7 +655,7 @@ bool Charge::write(int code)
 int Charge::w18(bool on)
 {
     const char* s = on ? "180a\n" : "1808\n";
-    log_info("funeos: charge %.4s side %s cell %d\n", s, kSides[(int)side_], cell_);
+    log_event("funeos: charge %.4s side %s cell %d\n", s, kSides[(int)side_], cell_);
     const char* why = nullptr;
     int r = -1;
     if (!ops_.put(s))
@@ -724,7 +725,7 @@ void ChargeSpeed::start()
 {
     started_ = true;
     if (!ops_.exists()) {
-        log_info("funeos: charge speed unavailable, no constant_charge_current_max\n");
+        log_event("funeos: charge speed unavailable, no constant_charge_current_max\n");
         return;
     }
     int r = ops_.read();
@@ -752,7 +753,7 @@ void ChargeSpeed::write(int ma)
     const char* s = speed_string(ma);
     if (!s)
         return;
-    log_info("funeos: charge speed write %d\n", ma);
+    log_event("funeos: charge speed write %d\n", ma);
     const char* why = nullptr;
     if (!ops_.put(s)) {
         why = "short write";

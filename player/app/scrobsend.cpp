@@ -11,6 +11,7 @@
 
 #include "../core/ifaces.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../lib/cardlog.h"
 #include "../lib/persist.h"
 #include "../lib/playlog.h"
@@ -440,7 +441,7 @@ void ScrobSend::load_done(int64_t now, const ScrobFacts& f)
         save_state();
     edge_at_ = now;
     dirty_ = true;
-    log_info("funeos: scrobble login %s, %zu logs\n", set_.rev ? "held" : "none", st_.logs.size());
+    log_event("funeos: scrobble login %s, %zu logs\n", set_.rev ? "held" : "none", st_.logs.size());
 }
 
 void ScrobSend::poll_jobs()
@@ -874,7 +875,7 @@ bool ScrobSend::open_window(int64_t now, const ScrobFacts& f)
     o_.log->window(f.key, seqs);
     marks(win_.log);
     first_rise_ = false;
-    log_info("funeos: scrobble window %zu plays, %u to %u\n", win_.e.size(), seqs.front(), seqs.back());
+    log_event("funeos: scrobble window %zu plays, %u to %u\n", win_.e.size(), seqs.front(), seqs.back());
     return true;
 }
 
@@ -884,7 +885,7 @@ void ScrobSend::close_window(int64_t now, bool acked)
         return;
     if (o_.log)
         o_.log->window(win_.key, {});
-    log_info("funeos: scrobble window closed%s\n", acked ? ", acked" : "");
+    log_event("funeos: scrobble window closed%s\n", acked ? ", acked" : "");
     win_ = Win();
     dirty_ = true;
     if (bring_.on)
@@ -926,7 +927,7 @@ void ScrobSend::ack_window(int64_t now, const ScrobFacts& f)
     for (int s = 0; s < kScrobSvcs; s++)
         m.unsure[s].erase(std::remove_if(m.unsure[s].begin(), m.unsure[s].end(), [&](uint32_t q) { return q <= last; }),
                           m.unsure[s].end());
-    log_info("funeos: scrobble window acked up to %u, %zu done items\n", last, items.size());
+    log_event("funeos: scrobble window acked up to %u, %zu done items\n", last, items.size());
     close_window(now, true);
     save_state();
 }
@@ -1094,7 +1095,7 @@ void ScrobSend::bringup_start(int64_t now, const ScrobFacts& f)
     bring_.on = true;
     bring_.at = now;
     probe_sent_ = false;
-    log_info("funeos: scrobble bring-up%s\n", probe_ ? ", probe" : "");
+    log_event("funeos: scrobble bring-up%s\n", probe_ ? ", probe" : "");
     if (o_.woke)
         o_.woke(now);
 }
@@ -1108,8 +1109,8 @@ void ScrobSend::bringup_end(int64_t now, bool linked)
     if (o_.raise)
         o_.raise(0);
     held_ = false;
-    log_info("funeos: scrobble bring-up ends after %lld ms%s\n", (long long)(now - bring_.at),
-             linked ? "" : ", no link");
+    log_event("funeos: scrobble bring-up ends after %lld ms%s\n", (long long)(now - bring_.at),
+              linked ? "" : ", no link");
     if (!linked && !probe_) {
         st_.fails++;
         save_state();
@@ -1171,7 +1172,7 @@ void ScrobSend::begin_check(int64_t now, const ScrobFacts& f)
     }
     if (in.e.empty() || check_off_[s]) {
         if (!in.e.empty())
-            log_info("funeos: scrobble %s %zu plays unchecked\n", kSvcName[s], in.e.size());
+            log_event("funeos: scrobble %s %zu plays unchecked\n", kSvcName[s], in.e.size());
         after_check(now, f, ScrobRead::Ok, true);
         return;
     }
@@ -1236,8 +1237,8 @@ void ScrobSend::after_check(int64_t now, const ScrobFacts& f, ScrobRead how, boo
         if (n_unchecked)
             fprintf(stderr, "funeos: scrobble %s check %zu unchecked after 3 windows\n", kSvcName[s], n_unchecked);
         if (n_matched)
-            log_info("funeos: scrobble %s check %zu of %zu on the account\n", kSvcName[s], n_matched,
-                     win_.check_idx.size());
+            log_event("funeos: scrobble %s check %zu of %zu on the account\n", kSvcName[s], n_matched,
+                      win_.check_idx.size());
         size_t mi = 0;
         for (size_t k = 0; k < v.size() && k < win_.check_idx.size(); k++)
             if (v[k] == ScrobVerdict::Matched && mi < matched.size()) {
@@ -1401,7 +1402,7 @@ void ScrobSend::got_post(int64_t now, const ScrobFacts& f, const NetDone& d, con
                 codes += (codes.empty() ? "" : " ") + c;
             fprintf(stderr, "funeos: scrobble lastfm %zu ignored, codes %s\n", out.ignored.size(), codes.c_str());
         }
-        log_info("funeos: scrobble %s %zu sent, up to %u\n", kSvcName[s], req_.seqs.size(), req_.last);
+        log_event("funeos: scrobble %s %zu sent, up to %u\n", kSvcName[s], req_.seqs.size(), req_.last);
         save_state();
         return;
     case ScrobSent::Skip:
@@ -1422,7 +1423,7 @@ void ScrobSend::got_post(int64_t now, const ScrobFacts& f, const NetDone& d, con
         save_state();
         return;
     case ScrobSent::NotSent:
-        log_info("funeos: scrobble %s not sent\n", kSvcName[s]);
+        log_event("funeos: scrobble %s not sent\n", kSvcName[s]);
         again_at_ = now + kScrobBackoffS * 1000;
         first_rise_ = true;
         break;
@@ -1467,7 +1468,7 @@ void ScrobSend::got(int64_t now, const ScrobFacts& f, NetDone& d, std::shared_pt
     else if (k == Kind::Read)
         got_read(now, f, d, sink);
     else if (k == Kind::Probe)
-        log_info("funeos: scrobble probe %s, http %d\n", net_result_name(d.result), d.resp.status);
+        log_event("funeos: scrobble probe %s, http %d\n", net_result_name(d.result), d.resp.status);
     req_ = Req();
     if (k == Kind::Probe)
         bringup_end(now, true);

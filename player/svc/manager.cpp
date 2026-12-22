@@ -28,6 +28,7 @@
 #include "../core/clock.h"
 #include "../core/jpeg.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../core/memledger.h"
 #include "../lib/util.h"
 #include "admit.h"
@@ -891,7 +892,7 @@ void SvcManager::refuse_user(const std::string& id, Slot& s, SvcAppEventKind k, 
     push_event(std::move(e));
     bool mem = k == SvcAppEventKind::RefusedMemory;
     drop_user(id, s, mem ? "memory" : "busy", now);
-    log_info("funeos: svc: %s not started, %s\n", id.c_str(), mem ? "not enough memory" : "apps busy");
+    log_event("funeos: svc: %s not started, %s\n", id.c_str(), mem ? "not enough memory" : "apps busy");
 }
 
 void SvcManager::drop_user(const std::string& id, Slot& s, const char* why, int64_t now)
@@ -1205,7 +1206,7 @@ void SvcManager::canvas_frame_in(Run& r, const LinkBody& b, bool dropped, int64_
     if (r.phase == SvcPhase::Ready && c.paused && !c.sigstopped && now - c.paused_at >= kSvcCanvasStopMs) {
         ops_->stop(r.pid);
         c.sigstopped = true;
-        log_info("funeos: svc: %s stopped, frames while paused\n", r.id.c_str());
+        log_event("funeos: svc: %s stopped, frames while paused\n", r.id.c_str());
     }
     c.held = (int)i;
     c.last = (int)i;
@@ -1566,7 +1567,7 @@ void SvcManager::set_enabled(bool on, int64_t now)
     rev_++;
     for (auto& r : runs_)
         stop(*r, "off", sp::val::QUIT_REASON::user, false, now);
-    log_info("funeos: svc: streaming off\n");
+    log_event("funeos: svc: streaming off\n");
 }
 
 void SvcManager::set_apps(bool on)
@@ -2440,7 +2441,7 @@ void SvcManager::launch(const std::string& id, Slot& s, Done& d, int64_t now)
     if (s.why == "tmp" || s.why == "memory")
         s.why.clear();
     app_event(r, SvcAppEventKind::Admitted);
-    log_info("funeos: svc: %s started, pid %d uid %d\n", id.c_str(), (int)pid, uid);
+    log_event("funeos: svc: %s started, pid %d uid %d\n", id.c_str(), (int)pid, uid);
 }
 
 void SvcManager::send(Run& r, uint8_t type, uint8_t flags, uint16_t seq, const LinkWriter& w, int fd)
@@ -2486,7 +2487,7 @@ void SvcManager::stop(Run& r, const char* why, uint8_t reason, bool counted, int
     send(r, sp::msg::QUIT, 0, 0, w);
     if (r.phase == SvcPhase::Kill)
         return;
-    log_info("funeos: svc: %s quit, %s\n", r.id.c_str(), why);
+    log_event("funeos: svc: %s quit, %s\n", r.id.c_str(), why);
 }
 
 void SvcManager::kill_run(Run& r, const char* why, bool counted, int64_t now)
@@ -2766,7 +2767,7 @@ void SvcManager::handle(Run& r, SvcMessage& m, int64_t now)
             return;
         attach_streams(r);
         push_wants(r);
-        log_info("funeos: svc: %s hello, version %u\n", r.id.c_str(), hi.version);
+        log_event("funeos: svc: %s hello, version %u\n", r.id.c_str(), hi.version);
         if (r.m.kind == sp::val::KIND::canvas && r.phase == SvcPhase::Ready && (slot(r.id).needs & kNeedCanvas))
             canvas_buffers(r, now);
         return;

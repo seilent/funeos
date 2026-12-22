@@ -26,6 +26,7 @@ core/json.cpp
 core/json.h
 core/log.cpp
 core/log.h
+core/logevent.h
 core/plat.h
 core/plat_linux.h
 core/rand.h

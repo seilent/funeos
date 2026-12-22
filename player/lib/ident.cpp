@@ -11,6 +11,7 @@
 #include <unistd.h>
 
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../core/rand.h"
 #include "../net/clock.h"
 #include "../sig/sig.h"
@@ -246,7 +247,7 @@ void Ident::run(bool had)
                 said_ = false;
                 renew_ = false;
                 raise(hi_);
-                log_info("funeos: ident: a new unit id in %s\n", path_.c_str());
+                log_event("funeos: ident: a new unit id in %s\n", path_.c_str());
             } else {
                 epochs_.push_back(v);
             }
@@ -318,7 +319,7 @@ bool Ident::make()
     said_ = false;
     hi_ = (uint64_t)build_utc() * 1000 << 16;
     raise(hi_);
-    log_info("funeos: ident: a new unit id in %s\n", path_.c_str());
+    log_event("funeos: ident: a new unit id in %s\n", path_.c_str());
     return true;
 }
 

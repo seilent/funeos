@@ -17,6 +17,7 @@
 #include "../bt/spawn.h"
 #include "../core/clock.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../lib/cards.h"
 #include "../lib/md5.h"
 #include "../lib/util.h"
@@ -446,7 +447,7 @@ bool file_seed(const KJob& j, const std::string node[2], const std::string& path
         return false;
     if (side_ok)
         c.sig = sidecar(sp);
-    log_info("funeos: format K: %s, the running firmware, becomes K as %s\n", path.c_str(), c.twin.c_str());
+    log_event("funeos: format K: %s, the running firmware, becomes K as %s\n", path.c_str(), c.twin.c_str());
     s = std::move(c);
     return true;
 }
@@ -506,7 +507,7 @@ KDone prep(const KJob& j, const std::atomic<bool>* cancel)
             d.why = "the flash does not read, the seed of this card kept";
             return d;
         }
-        log_info("funeos: format K: the seed of this card does not match the flash, dropped\n");
+        log_event("funeos: format K: the seed of this card does not match the flash, dropped\n");
         kseed_drop(j.dir, j.cid);
     }
     if (!j.mounted)
@@ -515,7 +516,7 @@ KDone prep(const KJob& j, const std::atomic<bool>* cancel)
     std::string rec = j.card + "/" + b + ".upt.k";
     struct stat ls;
     if (lstat((j.card + "/" + other + ".upt.k").c_str(), &ls) == 0)
-        log_info("funeos: format K: the %s K on the card goes with the format\n", other.c_str());
+        log_event("funeos: format K: the %s K on the card goes with the format\n", other.c_str());
     FwRecord k;
     if (lstat(rec.c_str(), &ls) != 0)
         return d;
@@ -621,7 +622,7 @@ int cardfw(const std::vector<std::string>& args, const std::atomic<bool>* cancel
         if (l.empty())
             continue;
         if (rc == 0 && !bound)
-            log_info("funeos: format K: %s\n", l.c_str());
+            log_event("funeos: format K: %s\n", l.c_str());
         else
             fprintf(stderr, "funeos: format K: %s\n", l.c_str());
     }
@@ -892,7 +893,7 @@ void kseed_prune(const std::string& dir, const std::string& run, size_t keep, co
         if (cid == own)
             continue;
         if (!seed_read(dir, cid, s) || s.run != run || lstat(seed_path(dir, cid).c_str(), &st) != 0) {
-            log_info("funeos: format K: seed %s not of the running firmware, dropped\n", cid.c_str());
+            log_event("funeos: format K: seed %s not of the running firmware, dropped\n", cid.c_str());
             kseed_drop(dir, cid);
             continue;
         }
@@ -900,7 +901,7 @@ void kseed_prune(const std::string& dir, const std::string& run, size_t keep, co
     }
     std::sort(seeds.begin(), seeds.end());
     for (size_t i = 0; i + keep < seeds.size(); i++) {
-        log_info("funeos: format K: seed %s dropped, %zu seeds kept\n", seeds[i].second.c_str(), keep);
+        log_event("funeos: format K: seed %s dropped, %zu seeds kept\n", seeds[i].second.c_str(), keep);
         kseed_drop(dir, seeds[i].second);
     }
 }

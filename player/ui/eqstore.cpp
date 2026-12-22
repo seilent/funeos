@@ -16,6 +16,7 @@
 
 #include "../board/board.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../lib/chglog.h"
 #include "../lib/persist.h"
 #include "../lib/scan.h"
@@ -1598,10 +1599,10 @@ void EqStore::fit(std::unique_lock<std::mutex>& l)
     fa::EqFitEnd end = parsed ? fa::EqFitEnd::Done : read ? fa::fit_graphiceq(fq, gn, p, opt, &st) : fa::EqFitEnd::Cancelled;
     long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
     for (const std::string& m : log)
-        log_info("funeos: eq import %s: %s\n", path.c_str(), m.c_str());
+        log_event("funeos: eq import %s: %s\n", path.c_str(), m.c_str());
     if (read && !parsed)
-        log_info("funeos: eq import %s: %d iterations, %d trials, %lld ms, %.2f db rms, end %d\n", path.c_str(),
-                 st.iterations, st.trials, ms, st.rms, (int)end);
+        log_event("funeos: eq import %s: %d iterations, %d trials, %lld ms, %.2f db rms, end %d\n", path.c_str(),
+                  st.iterations, st.trials, ms, st.rms, (int)end);
     l.lock();
     busy_ = false;
     fit_done_ = true;
@@ -1844,7 +1845,7 @@ void EqStore::migrate()
             if (keys_[p] == key)
                 keys_[p] = to;
         repath(key, to, false);
-        log_info("funeos: eq %s imported as %s\n", key.c_str(), to.c_str());
+        log_event("funeos: eq %s imported as %s\n", key.c_str(), to.c_str());
         rev_++;
     }
 }

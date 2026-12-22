@@ -22,6 +22,7 @@
 
 #include "../bt/spawn.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../lib/util.h"
 
 namespace fd {
@@ -204,7 +205,7 @@ void Wifi::line(const char* fmt, ...)
     if (o_.log)
         o_.log(buf);
     else
-        log_info("funeos: wifi %s\n", buf);
+        log_event("funeos: wifi %s\n", buf);
 }
 
 bool Wifi::open_sock(Sock& s)

@@ -17,6 +17,7 @@
 #include "../board/board.h"
 #include "../core/clock.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../core/memledger.h"
 #include "../lib/util.h"
 
@@ -135,7 +136,7 @@ void Mtp::sweep(const std::string& card_dir) const
     closedir(d);
     for (const std::string& n : names)
         if (ops_.unlink(dir + "/" + n) == 0)
-            log_info("funeos: mtp part file %s removed\n", n.c_str());
+            log_event("funeos: mtp part file %s removed\n", n.c_str());
 }
 
 int Mtp::start(int64_t now, const std::string& serial, const std::string& card_dir)
@@ -235,7 +236,7 @@ int Mtp::start(int64_t now, const std::string& serial, const std::string& card_d
     kill_at_ = hold_close_at_ = hold_kill_at_ = -1;
     touched_eq_ = touched_art_ = art_new_ = false;
     gate_.live(true);
-    log_info("funeos: mtp umtprd started, pid %d\n", (int)pid);
+    log_event("funeos: mtp umtprd started, pid %d\n", (int)pid);
     return 0;
 }
 
@@ -244,7 +245,7 @@ void Mtp::stop(int64_t now, int kill_ms)
     if (pid_ <= 0)
         return;
     if (!stopping_)
-        log_info("funeos: mtp umtprd stop\n");
+        log_event("funeos: mtp umtprd stop\n");
     stopping_ = true;
     close_fd();
     int64_t at = now + kill_ms;
@@ -271,7 +272,7 @@ void Mtp::off(int64_t bound_ms)
         for (int i = 0; i < 50 && !ops_.reap(pid_, &code); i++)
             usleep(20000);
     }
-    log_info("funeos: mtp umtprd stopped\n");
+    log_event("funeos: mtp umtprd stopped\n");
     ::unlink(p_.pidfile.c_str());
     pid_ = 0;
     kill_strays();
@@ -297,7 +298,7 @@ void Mtp::remove()
     if (int e = ops_.rmdir(p_.ffs))
         fprintf(stderr, "funeos: mtp function not removed: %s\n", strerror(e));
     else
-        log_info("funeos: mtp function removed\n");
+        log_event("funeos: mtp function removed\n");
 }
 
 void Mtp::send(const std::string& l)
@@ -343,17 +344,17 @@ void Mtp::line(const std::string& l, int64_t now)
 {
     if (l == "ready") {
         if (!ready_)
-            log_info("funeos: mtp umtprd ready\n");
+            log_event("funeos: mtp umtprd ready\n");
         ready_ = true;
         return;
     }
     if (l == "mounted" || l == "unmounted") {
         unmounted_ = l == "unmounted";
-        log_info("funeos: mtp store %s\n", l.c_str());
+        log_event("funeos: mtp store %s\n", l.c_str());
         return;
     }
     if (l == "part") {
-        log_info("funeos: mtp part dir moved\n");
+        log_event("funeos: mtp part dir moved\n");
         return;
     }
     if (l == "ro on" || l == "ro off") {
@@ -458,7 +459,7 @@ void Mtp::poll(int64_t now)
         }
         if (n < 0 && (errno == EAGAIN || errno == EINTR))
             break;
-        log_info("funeos: mtp channel closed by umtprd\n");
+        log_event("funeos: mtp channel closed by umtprd\n");
         close_fd();
     }
     if (!ready_ && !stopping_ && now - start_at_ >= kReadyMs) {
@@ -489,7 +490,7 @@ void Mtp::poll(int64_t now)
     }
     int code = 0;
     if (ops_.reap(pid_, &code)) {
-        log_info("funeos: mtp umtprd exited %d%s\n", code, stopping_ && !failed_ ? "" : ", unexpected");
+        log_event("funeos: mtp umtprd exited %d%s\n", code, stopping_ && !failed_ ? "" : ", unexpected");
         exit_.expected = stopping_ && !failed_;
         exit_.ready = ready_;
         exit_.why = !why_.empty() ? why_ : (ready_ ? "exited " : "exited before ready ") + std::to_string(code);

@@ -15,6 +15,7 @@
 #include "../board/board.h"
 #include "../con/proto.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../lib/util.h"
 #include "../link/proto.h"
 #include "../ui/player.h"
@@ -220,7 +221,7 @@ void BtCore::set_output(bool on, int64_t now)
         return;
     m_.output_bt = on;
     dirty_ = true;
-    log_info("funeos: bluetooth output %s\n", on ? "bluetooth" : "headphones");
+    log_event("funeos: bluetooth output %s\n", on ? "bluetooth" : "headphones");
     if (!on && m_.role == BtRole::Headphones) {
         run_clear();
         search_resume_.clear();
@@ -236,7 +237,7 @@ void BtCore::set_radio(bool on)
         return;
     m_.radio = on;
     dirty_ = true;
-    log_info("funeos: bluetooth radio %s\n", on ? "on" : "off");
+    log_event("funeos: bluetooth radio %s\n", on ? "on" : "off");
 }
 
 bool BtCore::source_busy() const
@@ -259,8 +260,8 @@ bool BtCore::keep(Kept k, const std::string& path)
     kept_ = k;
     kept_path_ = path;
     dirty_ = true;
-    log_info("funeos: bluetooth %s kept until the stack is ready\n",
-             k == Kept::Connect ? "connect" : k == Kept::Search ? "search" : "pair");
+    log_event("funeos: bluetooth %s kept until the stack is ready\n",
+              k == Kept::Connect ? "connect" : k == Kept::Search ? "search" : "pair");
     return true;
 }
 
@@ -382,8 +383,8 @@ void BtCore::trust_reply(uint32_t id, const BtReply& r, int64_t now)
         } else {
             port_.agent_reply(repair_.token, true, "");
             repair_.token = repair_.call = 0;
-            log_info("funeos: bluetooth pairing request from %s accepted, asked after the key\n",
-                     bt_masked(d && !d->address.empty() ? d->address.c_str() : w.first.c_str()).c_str());
+            log_event("funeos: bluetooth pairing request from %s accepted, asked after the key\n",
+                      bt_masked(d && !d->address.empty() ? d->address.c_str() : w.first.c_str()).c_str());
         }
     }
     if (trust_ready())
@@ -428,7 +429,7 @@ void BtCore::policy(bool boot, int64_t now)
     pol_.deadline = now + kBtAdapterMs;
     if (!admin_) {
         pol_.phase = 1;
-        log_info("funeos: bluetooth waiting for AdminPolicySet1\n");
+        log_event("funeos: bluetooth waiting for AdminPolicySet1\n");
         return;
     }
     send_policy(now);
@@ -509,7 +510,7 @@ void BtCore::policy_reply(uint32_t id, const BtReply& r, int64_t now)
                 }
             }
         }
-        log_info("funeos: bluetooth allow list %zu uuids, %zu trust writes\n", m_.allow.size(), pol_.trusts.size());
+        log_event("funeos: bluetooth allow list %zu uuids, %zu trust writes\n", m_.allow.size(), pol_.trusts.size());
         if (pol_.trusts.empty())
             policy_done(now);
         else
@@ -577,8 +578,8 @@ void BtCore::retarget(int64_t now)
 {
     close_companion("");
     if (none_role() && !none_) {
-        log_info(m_.role == BtRole::Receiver ? "funeos: bluetooth page exit, companion kept\n"
-                                             : "funeos: bluetooth headset output off\n");
+        log_event(m_.role == BtRole::Receiver ? "funeos: bluetooth page exit, companion kept\n"
+                                              : "funeos: bluetooth headset output off\n");
         if (m_.window != BtWindow::None)
             close_window();
         end_bonding();
@@ -667,7 +668,7 @@ void BtCore::go_none(int64_t now)
     m_.switching = m_.role_switch = false;
     fails_ = 0;
     dirty_ = true;
-    log_info("funeos: bluetooth role none, companion only\n");
+    log_event("funeos: bluetooth role none, companion only\n");
     ready();
     stack_ready(now);
     if (m_.pending == BtWindow::Companion) {
@@ -683,7 +684,7 @@ void BtCore::companion_pairing(bool open, int64_t now)
         return;
     }
     if (!m_.companion) {
-        log_info("funeos: bluetooth companion window dropped, PHONE APP off\n");
+        log_event("funeos: bluetooth companion window dropped, PHONE APP off\n");
         return;
     }
     if (m_.window == BtWindow::Receiver || m_.window == BtWindow::Source || m_.pending == BtWindow::Receiver ||
@@ -717,7 +718,7 @@ void BtCore::companion_open(int64_t now)
         open_companion(now);
         return;
     }
-    log_info("funeos: bluetooth companion window, sink record first\n");
+    log_event("funeos: bluetooth companion window, sink record first\n");
     m_.pending = BtWindow::Companion;
     begin_switch(m_.role, "", false, now, true);
 }
@@ -746,7 +747,7 @@ void BtCore::open_companion(int64_t now)
     agent_sync();
     pairable_sync();
     adapter_set("Discoverable", true);
-    log_info("funeos: bluetooth companion window open\n");
+    log_event("funeos: bluetooth companion window open\n");
     dirty_ = true;
 }
 
@@ -771,7 +772,7 @@ void BtCore::close_companion(const std::string& keep, bool live)
         return;
     m_.window = BtWindow::None;
     dirty_ = true;
-    log_info("funeos: bluetooth companion window closed\n");
+    log_event("funeos: bluetooth companion window closed\n");
     if (!live)
         return;
     agent_sync();
@@ -994,7 +995,7 @@ bool BtCore::companion_bond(BtDevice& d, int64_t now)
         drop_hold();
         m_.companion_phone = d.path;
         close_companion(previous);
-        log_info("funeos: bluetooth companion bound by a bond\n");
+        log_event("funeos: bluetooth companion bound by a bond\n");
         bind_events(d.path, previous);
         return false;
     }
@@ -1003,7 +1004,7 @@ bool BtCore::companion_bond(BtDevice& d, int64_t now)
     sink_check_ = d.path;
     sink_prev_ = previous;
     close_companion(previous);
-    log_info("funeos: bluetooth companion bound by a bond, held until its services resolve\n");
+    log_event("funeos: bluetooth companion bound by a bond, held until its services resolve\n");
     dirty_ = true;
     return false;
 }
@@ -1062,8 +1063,8 @@ void BtCore::pair_confirm(uint32_t token, bool yes, int64_t now, bool hand)
     if (held_win_ == BtWindow::Source) {
         bool ok = yes && held_ask_ == BtAsk::Code;
         port_.agent_reply(token, ok, "");
-        log_info("funeos: bluetooth search %s %s\n", held_ask_ == BtAsk::Pin ? "pin" : "confirm",
-                 ok ? "accepted" : "rejected");
+        log_event("funeos: bluetooth search %s %s\n", held_ask_ == BtAsk::Pin ? "pin" : "confirm",
+                  ok ? "accepted" : "rejected");
         held_reset();
         source_end(now);
         dirty_ = true;
@@ -1109,7 +1110,7 @@ void BtCore::pair_confirm(uint32_t token, bool yes, int64_t now, bool hand)
         approved_at_ = now;
         adapter_set("Discoverable", false);
     }
-    log_info("funeos: bluetooth %s confirm %s\n", receiver ? "pairing" : "companion", yes ? "accepted" : "rejected");
+    log_event("funeos: bluetooth %s confirm %s\n", receiver ? "pairing" : "companion", yes ? "accepted" : "rejected");
     held_reset();
     if (refused)
         end_bonding();
@@ -1131,7 +1132,7 @@ void BtCore::pair_pin(uint32_t token, const std::string& pin, int64_t now)
     const BtDevice* d = dev(held_dev_);
     const char* at = d && !d->address.empty() ? d->address.c_str() : held_dev_.c_str();
     if (ok)
-        log_info("funeos: bluetooth pin answered for %s\n", bt_masked(at).c_str());
+        log_event("funeos: bluetooth pin answered for %s\n", bt_masked(at).c_str());
     else
         printf("funeos: bluetooth pin for %s refused, not 1 to 16 digits\n", bt_masked(at).c_str());
     held_reset();
@@ -1143,7 +1144,7 @@ void BtCore::show_cancel(const std::string& path)
 {
     if (shown_.empty() || path != shown_)
         return;
-    log_info("funeos: bluetooth shown code cancelled\n");
+    log_event("funeos: bluetooth shown code cancelled\n");
     call(kBluez, shown_, "org.bluez.Device1", "CancelPairing");
 }
 
@@ -1177,7 +1178,7 @@ void BtCore::agent_sync()
     agent_call_ = call(kBluez, "/org/bluez", "org.bluez.AgentManager1", "RegisterAgent",
                        {BtArg::path(kAgent), BtArg::str(cap)});
     call(kBluez, "/org/bluez", "org.bluez.AgentManager1", "RequestDefaultAgent", {BtArg::path(kAgent)});
-    log_info("funeos: bluetooth agent %s\n", cap);
+    log_event("funeos: bluetooth agent %s\n", cap);
 }
 
 bool BtCore::key_sync()
@@ -1246,8 +1247,8 @@ void BtCore::ask_raise(BtDevice& d, bool replaces, bool stored)
     e.window = BtWindow::Receiver;
     e.replaces = replaces;
     ev_.push_back(e);
-    log_info("funeos: bluetooth pairing from %s waits for the answer\n",
-             bt_masked(d.address.empty() ? d.path.c_str() : d.address.c_str()).c_str());
+    log_event("funeos: bluetooth pairing from %s waits for the answer\n",
+              bt_masked(d.address.empty() ? d.path.c_str() : d.address.c_str()).c_str());
     dirty_ = true;
 }
 
@@ -1259,9 +1260,9 @@ void BtCore::bond_answer(bool yes, int64_t now)
     held_reset();
     ask_quiet_.erase(path);
     BtDevice* d = dev(path);
-    log_info("funeos: bluetooth pairing from %s %s\n",
-             bt_masked(d && !d->address.empty() ? d->address.c_str() : path.c_str()).c_str(),
-             yes ? "accepted" : "refused");
+    log_event("funeos: bluetooth pairing from %s %s\n",
+              bt_masked(d && !d->address.empty() ? d->address.c_str() : path.c_str()).c_str(),
+              yes ? "accepted" : "refused");
     if (!yes) {
         if (auth)
             port_.agent_reply(auth, false, "");
@@ -1542,7 +1543,7 @@ void BtCore::on_profile(uint32_t token, const std::string& method, const std::st
         std::string previous = m_.companion_phone;
         m_.companion_phone = device;
         close_companion(previous);
-        log_info("funeos: bluetooth companion bound by a connect\n");
+        log_event("funeos: bluetooth companion bound by a connect\n");
     }
     port_.profile_reply(token, ok);
     if (!ok) {
@@ -1820,7 +1821,7 @@ void BtCore::start(bool safe, int64_t now)
     if (!enabled()) {
         m_.stopped = true;
         port_.run({"stop"}, nullptr);
-        log_info("funeos: bluetooth stopped at start, %s\n", m_.radio ? "receiver out of scope" : "radio off");
+        log_event("funeos: bluetooth stopped at start, %s\n", m_.radio ? "receiver out of scope" : "radio off");
         return;
     }
     if (!port_.marked() && port_.run({"init"}, nullptr) != 0) {
@@ -1878,8 +1879,8 @@ void BtCore::drop_stack(bool lost, const char* end)
     drops_.clear();
     strays_.clear();
     if (const BtDevice* h = held_bind_.empty() ? nullptr : dev(held_bind_))
-        log_info("funeos: bluetooth held bond %s dropped with the stack\n",
-                 bt_masked(h->address.empty() ? h->path.c_str() : h->address.c_str()).c_str());
+        log_event("funeos: bluetooth held bond %s dropped with the stack\n",
+                  bt_masked(h->address.empty() ? h->path.c_str() : h->address.c_str()).c_str());
     drop_hold();
     sink_check_.clear();
     sink_prev_.clear();
@@ -2024,7 +2025,7 @@ bool BtCore::refused(const char* what, BtRole want) const
         return false;
     if (want == BtRole::Headphones && ready_ && !starting_ && !exiting_ && !m_.safe)
         return false;
-    log_info("funeos: bluetooth %s dropped, receiver not up\n", what);
+    log_event("funeos: bluetooth %s dropped, receiver not up\n", what);
     return true;
 }
 
@@ -2043,7 +2044,7 @@ void BtCore::scope(int n)
             phone_held_.clear();
         entry_ = live && !link && m_.role == BtRole::Receiver;
     }
-    log_info("funeos: bluetooth scope %d\n", n);
+    log_event("funeos: bluetooth scope %d\n", n);
 }
 
 bool BtCore::wanted(int64_t now)
@@ -2093,7 +2094,7 @@ void BtCore::start_stack(int64_t now)
     starting_ = true;
     start_at_ = now;
     dirty_ = true;
-    log_info("funeos: bluetooth start\n");
+    log_event("funeos: bluetooth start\n");
     if (port_.run({"init"}, nullptr) != 0) {
         fail(BtRow::Init, now);
         return;
@@ -2116,7 +2117,7 @@ void BtCore::begin_exit(int64_t now)
     exit_at_ = now;
     kept_ = Kept::None;
     kept_path_.clear();
-    log_info("funeos: bluetooth exit\n");
+    log_event("funeos: bluetooth exit\n");
     close_companion("");
     m_.up = m_.switching = m_.role_switch = false;
     if (held_win_ == BtWindow::Source)
@@ -2588,7 +2589,7 @@ void BtCore::on_changed(const std::string& path, const std::string& iface, const
         bool was = c->running;
         apply_pcm(*c, p, now);
         if (was != c->running && c->transport == "A2DP-sink") {
-            log_info("funeos: bluetooth sink pcm %s at %lld ms\n", c->running ? "running" : "stopped", (long long)now);
+            log_event("funeos: bluetooth sink pcm %s at %lld ms\n", c->running ? "running" : "stopped", (long long)now);
             if (BtDevice* d = dev(c->device))
                 d->rx.idle_at = c->running ? -1 : now;
             if (c->running)
@@ -2708,7 +2709,7 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
     if (id && id == pairable_call_) {
         pairable_call_ = 0;
         if (!r.ok && r.error == "org.bluez.Error.Busy")
-            log_info("funeos: bluetooth Pairable write busy\n");
+            log_event("funeos: bluetooth Pairable write busy\n");
         else if (!r.ok)
             printf("funeos: bluetooth Pairable write refused: %s\n", r.error.c_str());
         if (!r.ok && !pairable_again_)
@@ -2862,7 +2863,7 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
         bool state = r.error == "org.bluez.Error.InProgress" || r.error == "org.bluez.Error.AlreadyExists" ||
                      r.error == "org.bluez.Error.AlreadyConnected" || !dev(path);
         if (hosted_ && !r.ok && state) {
-            log_info("funeos: bluetooth pair %s: %s\n", bt_masked(path).c_str(), r.error.c_str());
+            log_event("funeos: bluetooth pair %s: %s\n", bt_masked(path).c_str(), r.error.c_str());
             return;
         }
         if (!r.ok) {
@@ -2870,8 +2871,8 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
                 m_.pin_needed.insert(path);
                 m_.window_end = std::max(m_.window_end, now + kBtWindowMs);
                 const BtDevice* d = dev(path);
-                log_info("funeos: bluetooth pair %s needs a pin\n",
-                         bt_masked(d && !d->address.empty() ? d->address.c_str() : path.c_str()).c_str());
+                log_event("funeos: bluetooth pair %s needs a pin\n",
+                          bt_masked(d && !d->address.empty() ? d->address.c_str() : path.c_str()).c_str());
             }
             if (m_.pair_target == path)
                 m_.pair_target.clear();
@@ -2935,7 +2936,7 @@ void BtCore::on_reply(uint32_t id, const BtReply& r, int64_t now)
         if (stale) {
             for (int f : r.fds)
                 ::close(f);
-            log_info("funeos: bluetooth open reply for a removed pcm %s dropped\n", bt_masked(e.path).c_str());
+            log_event("funeos: bluetooth open reply for a removed pcm %s dropped\n", bt_masked(e.path).c_str());
             return;
         }
         bool shut = c && c->transport == "A2DP-sink" && sink_gated();
@@ -3153,8 +3154,8 @@ void BtCore::run_boot(int64_t now)
         m_.last_headset_adapter == m_.address && (!d || (!d->paired && !d->bonded && !d->connected)) &&
         m_.window == BtWindow::None && m_.pending == BtWindow::None && m_.bonding.empty() && pairs_.empty() &&
         kept_ == Kept::None) {
-        log_info("funeos: bluetooth saved headset %s has no bond for this adapter, cleared\n",
-                 bt_masked(d && !d->address.empty() ? d->address.c_str() : m_.last_headset.c_str()).c_str());
+        log_event("funeos: bluetooth saved headset %s has no bond for this adapter, cleared\n",
+                  bt_masked(d && !d->address.empty() ? d->address.c_str() : m_.last_headset.c_str()).c_str());
         m_.last_headset.clear();
         m_.last_headset_adapter.clear();
         dirty_ = true;
@@ -3223,8 +3224,8 @@ void BtCore::set_connecting()
 void BtCore::on_gone(const std::string& path, const std::string& reason, int64_t now)
 {
     const BtDevice* d = dev(path);
-    log_info("funeos: bluetooth %s disconnected, %s\n",
-             bt_masked(d && !d->address.empty() ? d->address.c_str() : path.c_str()).c_str(), reason.c_str());
+    log_event("funeos: bluetooth %s disconnected, %s\n",
+              bt_masked(d && !d->address.empty() ? d->address.c_str() : path.c_str()).c_str(), reason.c_str());
     if (BtDevice* g = dev(path))
         rx_lost(*g, now);
     if (reason != "org.bluez.Reason.Timeout" && reason != "org.bluez.Reason.Unknown")
@@ -3315,9 +3316,9 @@ void BtCore::audio_soon(const BtDevice& d, int64_t now)
         return;
     if (waiting && run_.at >= 0 && run_.at < at)
         at = run_.at;
-    log_info("funeos: bluetooth %s connected with no audio at %lld ms, connecting audio in %lld ms\n",
-             bt_masked(d.address.empty() ? d.path.c_str() : d.address.c_str()).c_str(), (long long)now,
-             (long long)(at - now));
+    log_event("funeos: bluetooth %s connected with no audio at %lld ms, connecting audio in %lld ms\n",
+              bt_masked(d.address.empty() ? d.path.c_str() : d.address.c_str()).c_str(), (long long)now,
+              (long long)(at - now));
     if (waiting) {
         run_.at = at;
         return;
@@ -3458,8 +3459,8 @@ void BtCore::phone_select(const std::string& path, int64_t now)
         handoff_.target = p;
         handoff_.stage = 1;
         handoff_.until = now + kBtHandoffMs;
-        log_info("funeos: bluetooth phone handoff from %s\n",
-                 bt_masked(o && !o->address.empty() ? o->address.c_str() : old.c_str()).c_str());
+        log_event("funeos: bluetooth phone handoff from %s\n",
+                  bt_masked(o && !o->address.empty() ? o->address.c_str() : old.c_str()).c_str());
         if (o && candidate(*o))
             handoff_.call = call(kBluez, old, "org.bluez.Device1", "DisconnectProfile", {BtArg::str(kBtSourceUuid)});
         else
@@ -3701,15 +3702,15 @@ void BtCore::run_quiet(int64_t now, bool clash)
         run_.yield_at = now;
         run_.tried = false;
         run_.audio_by = now + kRunYield;
-        log_info("funeos: bluetooth reconnect %s a2dp failed with the link up, waiting %lld ms for the phone\n",
-                 bt_masked(addr).c_str(), (long long)kRunYield);
+        log_event("funeos: bluetooth reconnect %s a2dp failed with the link up, waiting %lld ms for the phone\n",
+                  bt_masked(addr).c_str(), (long long)kRunYield);
         set_connecting();
         return;
     }
     bool off = run_.yield_at >= 0 && (!d || !d->connected);
     if (!off && !run_.a2dp && !run_.tried && d && !audio_up("") && !learned(run_.target)) {
-        log_info("funeos: bluetooth reconnect %s no a2dp from the phone in %lld ms, connecting a2dp\n",
-                 bt_masked(addr).c_str(), (long long)kBtAudioWaitMs);
+        log_event("funeos: bluetooth reconnect %s no a2dp from the phone in %lld ms, connecting a2dp\n",
+                  bt_masked(addr).c_str(), (long long)kBtAudioWaitMs);
         run_.a2dp = run_.tried = true;
         run_send();
         return;
@@ -3728,7 +3729,7 @@ void BtCore::run_done()
 {
     const BtDevice* d = dev(run_.target);
     const char* addr = d && !d->address.empty() ? d->address.c_str() : run_.target.c_str();
-    log_info("funeos: bluetooth reconnect %s done at %c%d\n", bt_masked(addr).c_str(), run_.phase, run_.step + 1);
+    log_event("funeos: bluetooth reconnect %s done at %c%d\n", bt_masked(addr).c_str(), run_.phase, run_.step + 1);
     unknown_acl_ = 0;
     key_once_.erase(run_.target);
     run_clear();
@@ -3826,7 +3827,7 @@ void BtCore::watch_stop(const std::string& path, int64_t now)
         return;
     int64_t ran = now - watch_.started;
     if (ran >= kBtRxSuspendMs) {
-        log_info("funeos: bluetooth phone stream held %lld ms, watch off\n", (long long)ran);
+        log_event("funeos: bluetooth phone stream held %lld ms, watch off\n", (long long)ran);
         watch_ = Watch();
         return;
     }
@@ -3966,7 +3967,7 @@ void BtCore::set_role(BtRole r, const std::string& target, int64_t now)
 void BtCore::connect(const std::string& path, int64_t now)
 {
     if (handoff_.gone && path == handoff_.target) {
-        log_info("funeos: bluetooth connect dropped, handoff hold\n");
+        log_event("funeos: bluetooth connect dropped, handoff hold\n");
         return;
     }
     BtDevice* d = dev(path);
@@ -3991,7 +3992,7 @@ void BtCore::connect(const std::string& path, int64_t now)
         kept_ = Kept::Connect;
         kept_path_ = path;
         dirty_ = true;
-        log_info("funeos: bluetooth connect kept until the phone app window closes\n");
+        log_event("funeos: bluetooth connect kept until the phone app window closes\n");
         return;
     }
     if (want != m_.role || !ready_) {
@@ -4347,8 +4348,8 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
         if (why)
             printf("funeos: bluetooth pairing request from %s refused, %s\n", bt_masked(at).c_str(), why);
         else
-            log_info("funeos: bluetooth pairing request from %s accepted, %s\n", bt_masked(at).c_str(),
-                     device == m_.bonding ? "confirmed on the panel" : "asked after the bond");
+            log_event("funeos: bluetooth pairing request from %s accepted, %s\n", bt_masked(at).c_str(),
+                      device == m_.bonding ? "confirmed on the panel" : "asked after the bond");
         if (moved && !held_ && !repair_.token && !removing_.count(device)) {
             post(BtEvent::PairFailed, m_.bonding);
             end_bonding();
@@ -4383,8 +4384,8 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
         e.code = method == "RequestConfirmation";
         e.window = receiver ? BtWindow::Receiver : m_.window;
         ev_.push_back(e);
-        log_info("funeos: bluetooth %s confirm %06u from %s\n", receiver ? "pairing" : "companion", passkey,
-                 bt_masked(d && !d->address.empty() ? d->address.c_str() : device.c_str()).c_str());
+        log_event("funeos: bluetooth %s confirm %06u from %s\n", receiver ? "pairing" : "companion", passkey,
+                  bt_masked(d && !d->address.empty() ? d->address.c_str() : device.c_str()).c_str());
         dirty_ = true;
         return;
     }
@@ -4420,9 +4421,9 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
         e.window = BtWindow::Source;
         ev_.push_back(e);
         if (pin)
-            log_info("funeos: bluetooth search pin request from %s\n", bt_masked(at).c_str());
+            log_event("funeos: bluetooth search pin request from %s\n", bt_masked(at).c_str());
         else
-            log_info("funeos: bluetooth search confirm %06u from %s\n", passkey, bt_masked(at).c_str());
+            log_event("funeos: bluetooth search confirm %06u from %s\n", passkey, bt_masked(at).c_str());
         dirty_ = true;
         return;
     }
@@ -4443,7 +4444,7 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
         e.ask = BtAsk::Show;
         e.window = BtWindow::Source;
         ev_.push_back(e);
-        log_info("funeos: bluetooth search code shown for %s\n", bt_masked(at).c_str());
+        log_event("funeos: bluetooth search code shown for %s\n", bt_masked(at).c_str());
         dirty_ = true;
         return;
     }
@@ -4470,8 +4471,8 @@ void BtCore::on_key(const std::string& address, bool stored, int64_t now)
             continue;
         listed = true;
         if (!bondable) {
-            log_info("funeos: bluetooth key for listed %s outside the pairing states, %s\n", bt_masked(address).c_str(),
-                     stored ? "stored" : "not stored");
+            log_event("funeos: bluetooth key for listed %s outside the pairing states, %s\n", bt_masked(address).c_str(),
+                      stored ? "stored" : "not stored");
             if (!stored)
                 key_unkept(d);
             return;
@@ -4482,7 +4483,7 @@ void BtCore::on_key(const std::string& address, bool stored, int64_t now)
             return;
         }
         if (!d.paired && bonding) {
-            log_info("funeos: bluetooth new key for unpaired %s while bonding\n", bt_masked(address).c_str());
+            log_event("funeos: bluetooth new key for unpaired %s while bonding\n", bt_masked(address).c_str());
             end_bonding();
             if (!stored)
                 key_unkept(d);
@@ -4516,8 +4517,8 @@ void BtCore::on_key(const std::string& address, bool stored, int64_t now)
         }
         if (d.window_paired && !bonding)
             continue;
-        log_info("funeos: bluetooth new key for paired %s %s\n", bt_masked(address).c_str(),
-                 bonding ? "while bonding" : "in the pairing window");
+        log_event("funeos: bluetooth new key for paired %s %s\n", bt_masked(address).c_str(),
+                  bonding ? "while bonding" : "in the pairing window");
         if (!stored) {
             key_unkept(d);
             return;
@@ -4546,7 +4547,7 @@ void BtCore::on_key(const std::string& address, bool stored, int64_t now)
         return;
     keyed_.insert(address);
     if (pend_addr(address, true))
-        log_info("funeos: bluetooth key for unlisted %s recorded\n", bt_masked(address).c_str());
+        log_event("funeos: bluetooth key for unlisted %s recorded\n", bt_masked(address).c_str());
 }
 
 void BtCore::on_auth_failed(const std::string& address)
@@ -4555,7 +4556,7 @@ void BtCore::on_auth_failed(const std::string& address)
     if (!key_owed_ || !d || d->address != address)
         return;
     key_owed_ = false;
-    log_info("funeos: bluetooth pairing of %s failed before its key\n", bt_masked(address).c_str());
+    log_event("funeos: bluetooth pairing of %s failed before its key\n", bt_masked(address).c_str());
 }
 
 void BtCore::on_link_down(const std::string& address)
@@ -4567,7 +4568,7 @@ void BtCore::on_link_down(const std::string& address)
     if (bond_link_ < 0 || !d || d->address != address)
         return;
     bond_link_ = -1;
-    log_info("funeos: bluetooth link of bonding %s down\n", bt_masked(address).c_str());
+    log_event("funeos: bluetooth link of bonding %s down\n", bt_masked(address).c_str());
     if (d->paired)
         return;
     post(BtEvent::PairFailed, m_.bonding);
@@ -4883,8 +4884,8 @@ void BtCore::headset_bond(BtDevice& d)
     e.path = d.path;
     e.headset = true;
     ev_.push_back(e);
-    log_info("funeos: bluetooth headphones %s bonded in the pairing window\n",
-             bt_masked(d.address.empty() ? d.path.c_str() : d.address.c_str()).c_str());
+    log_event("funeos: bluetooth headphones %s bonded in the pairing window\n",
+              bt_masked(d.address.empty() ? d.path.c_str() : d.address.c_str()).c_str());
 }
 
 void BtCore::pick_bond(const BtDevice& d, int64_t now)
@@ -4904,7 +4905,7 @@ void BtCore::select_phone(const BtDevice& d)
     if (!change)
         return;
     const char* addr = d.address.empty() ? d.path.c_str() : d.address.c_str();
-    log_info("funeos: bluetooth phone %s selected\n", bt_masked(addr).c_str());
+    log_event("funeos: bluetooth phone %s selected\n", bt_masked(addr).c_str());
     trust_.fails.clear();
     trust_.given.clear();
     trust_.due.clear();
@@ -4929,8 +4930,8 @@ void BtCore::transport_state(const std::string& path, const BtProps& p, int64_t 
     if (!str(p, "State", s) || states_[path] == s)
         return;
     states_[path] = s;
-    log_info("funeos: bluetooth transport %s %s at %lld ms\n", path.substr(path.rfind('/') + 1).c_str(), s.c_str(),
-           (long long)now);
+    log_event("funeos: bluetooth transport %s %s at %lld ms\n", path.substr(path.rfind('/') + 1).c_str(), s.c_str(),
+            (long long)now);
     auto t = transports_.find(path);
     if (BtDevice* d = s == "idle" && t != transports_.end() ? dev(t->second) : nullptr)
         if (d->rx.started || m_.role == BtRole::Headphones)
@@ -4965,7 +4966,7 @@ void BtCore::apply_player(BtPlayer& pl, const BtProps& p, int64_t now)
     num(p, "Track.NumberOfTracks", pl.tracks);
     num(p, "Track.Duration", pl.duration);
     if (str(p, "Status", pl.status) && pl.status != was)
-        log_info("funeos: bluetooth player %s at %lld ms\n", pl.status.c_str(), (long long)now);
+        log_event("funeos: bluetooth player %s at %lld ms\n", pl.status.c_str(), (long long)now);
     str(p, "Shuffle", pl.shuffle);
     str(p, "Repeat", pl.repeat);
     if (num(p, "Position", pl.position))
@@ -5142,7 +5143,7 @@ void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
     bool near = w.settle && inside && std::abs(peak - level(w.last)) <= kBtSettleV;
     bool echo = w.armed && inside && w.written >= 0 && std::abs(peak - w.written) <= kBtSettleV;
     if (echo && !c.volume_ready && c.transport == "A2DP-source") {
-        log_info("funeos: bluetooth volume report matches the write%s\n", report_ready_ ? ", ready" : "");
+        log_event("funeos: bluetooth volume report matches the write%s\n", report_ready_ ? ", ready" : "");
         if (report_ready_) {
             c.volume_ready = true;
             dirty_ = true;
@@ -5495,7 +5496,7 @@ void BtCore::rx_decide(BtDevice& d, int64_t now)
     while (!mem.sent.empty() && now - mem.sent.front() >= 60000)
         mem.sent.pop_front();
     if (mem.sent.size() >= 2) {
-        log_info("funeos: bluetooth codec %s %s capped\n", bt_masked(addr).c_str(), tiers[pick].c_str());
+        log_event("funeos: bluetooth codec %s %s capped\n", bt_masked(addr).c_str(), tiers[pick].c_str());
         return;
     }
     mem.sent.push_back(now);
@@ -5506,8 +5507,8 @@ void BtCore::rx_decide(BtDevice& d, int64_t now)
     d.rx.sent_at = now;
     if (watch_.dev == d.path)
         watch_ = Watch();
-    log_info("funeos: bluetooth codec %s %s to %s (tier %zu, %s)\n", bt_masked(addr).c_str(), d.rx.from.c_str(),
-             d.rx.to.c_str(), pick + 1, apple ? "apple" : "other");
+    log_event("funeos: bluetooth codec %s %s to %s (tier %zu, %s)\n", bt_masked(addr).c_str(), d.rx.from.c_str(),
+              d.rx.to.c_str(), pick + 1, apple ? "apple" : "other");
     d.rx.call = call(kBluealsa, c->path, "org.bluealsa.PCM1", "SelectCodec",
                      {BtArg::str(d.rx.to), BtArg::empty_dict()});
 }
@@ -5706,9 +5707,9 @@ void BtCore::src_select(BtDevice& d, int64_t now)
             pcm_ready(c);
             return;
         }
-        log_info("funeos: bluetooth codec %s %s to %s at %lld ms\n",
-                 bt_masked(d.address.empty() ? d.path.c_str() : d.address.c_str()).c_str(),
-                 c.codec.empty() ? "?" : c.codec.c_str(), want.c_str(), (long long)now);
+        log_event("funeos: bluetooth codec %s %s to %s at %lld ms\n",
+                  bt_masked(d.address.empty() ? d.path.c_str() : d.address.c_str()).c_str(),
+                  c.codec.empty() ? "?" : c.codec.c_str(), want.c_str(), (long long)now);
         if (uint32_t id = call(kBluealsa, c.path, "org.bluealsa.PCM1", "SelectCodec",
                                {BtArg::str(want), BtArg::empty_dict()})) {
             src_mem(d).sent++;
@@ -5827,7 +5828,7 @@ void BtCore::on_remote(const std::string& method)
         return;
     if (m_.role == BtRole::Receiver &&
         (method == "Play" || method == "PlayPause" || method == "Next" || method == "Previous")) {
-        log_info("funeos: bluetooth remote %s dropped, receiver\n", method.c_str());
+        log_event("funeos: bluetooth remote %s dropped, receiver\n", method.c_str());
         return;
     }
     BtEvent e;
@@ -5876,7 +5877,7 @@ bool BtCore::suspend(int64_t now)
                 call(kBluez, d.path, "org.bluez.Device1", "Disconnect");
             }
         suspend_until_ = now + kBtDisconnectMs;
-        log_info("funeos: bluetooth suspend, headset disconnect\n");
+        log_event("funeos: bluetooth suspend, headset disconnect\n");
         return true;
     }
     finish_suspend();
@@ -5888,7 +5889,7 @@ void BtCore::finish_suspend()
     suspend_until_ = -1;
     drop_stack();
     port_.run({"stop"}, nullptr);
-    log_info("funeos: bluetooth suspend, stack down\n");
+    log_event("funeos: bluetooth suspend, stack down\n");
     suspended_ = true;
     redo_at_ = -1;
     fails_ = 0;
@@ -5898,7 +5899,7 @@ void BtCore::resume(int64_t now)
 {
     if (suspending()) {
         suspend_until_ = -1;
-        log_info("funeos: bluetooth suspend cancelled\n");
+        log_event("funeos: bluetooth suspend cancelled\n");
         run_boot(now);
         return;
     }
@@ -5916,7 +5917,7 @@ void BtCore::resume(int64_t now)
         return;
     }
     connected_ = true;
-    log_info("funeos: bluetooth resume, stack up\n");
+    log_event("funeos: bluetooth resume, stack up\n");
 }
 
 void BtCore::tick(int64_t now)
@@ -5972,7 +5973,7 @@ void BtCore::tick(int64_t now)
         if (any_connected())
             printf("funeos: bluetooth disconnect wait timed out after %lld ms\n", (long long)(now - exit_at_));
         else
-            log_info("funeos: bluetooth disconnect wait done after %lld ms\n", (long long)(now - exit_at_));
+            log_event("funeos: bluetooth disconnect wait done after %lld ms\n", (long long)(now - exit_at_));
         teardown();
         return;
     }

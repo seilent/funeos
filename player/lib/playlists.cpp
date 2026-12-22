@@ -9,6 +9,7 @@
 
 #include "../core/ifaces.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "scan.h"
 #include "section.h"
 #include "treefs.h"
@@ -325,9 +326,9 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
                 pl.skipped++;
         }
         if (paths && pl.tracks.empty() && !own_list(pl.source))
-            log_info("funeos: playlist %s: hidden, %u entries not in the library\n", pl.name.c_str(), pl.skipped);
+            log_event("funeos: playlist %s: hidden, %u entries not in the library\n", pl.name.c_str(), pl.skipped);
         else if (pl.skipped)
-            log_info("funeos: playlist %s: %u entries not in the library\n", pl.name.c_str(), pl.skipped);
+            log_event("funeos: playlist %s: %u entries not in the library\n", pl.name.c_str(), pl.skipped);
     }
     if (paths)
         set.lists.erase(std::remove_if(set.lists.begin(), set.lists.end(),

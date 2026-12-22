@@ -9,6 +9,7 @@
 
 #include "../core/input.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../lib/util.h"
 #include "../ui/player.h"
 #include "bt.h"
@@ -107,7 +108,7 @@ void BtLink::full_range()
 
 void BtLink::hold_output(int64_t now, const char* why)
 {
-    log_info("funeos: bluetooth hold at %lld ms, %s, N %d\n", (long long)now, why, player_ ? player_->volume() : -1);
+    log_event("funeos: bluetooth hold at %lld ms, %s, N %d\n", (long long)now, why, player_ ? player_->volume() : -1);
     reattach_path_ = src_path_;
     src_path_.clear();
     route_wait_ = -1;
@@ -129,9 +130,9 @@ void BtLink::route(bool alt, int64_t now, const char* why)
     if (!alt && player_)
         player_->set_volume(std::min({player_->volume(), player_->volume_cap(), jack_n_ < 0 ? fa::kSafeVolume : jack_n_}),
                             now, true);
-    log_info("funeos: bluetooth route %s at %lld ms, %s, N %d to %d, jack %d, cap %d, %s\n", alt ? "headset" : "jack",
-             (long long)now, why, was, player_ ? player_->volume() : -1, jack_n_, player_ ? player_->volume_cap() : -1,
-             player_ && player_->playing() ? "playing" : "paused");
+    log_event("funeos: bluetooth route %s at %lld ms, %s, N %d to %d, jack %d, cap %d, %s\n", alt ? "headset" : "jack",
+              (long long)now, why, was, player_ ? player_->volume() : -1, jack_n_, player_ ? player_->volume_cap() : -1,
+              player_ && player_->playing() ? "playing" : "paused");
     route_->use_alt(alt);
     if (!alt && player_)
         player_->line_pause();
@@ -227,7 +228,7 @@ void BtLink::end_live(bool pause_phone, const char* why, int64_t now, bool reope
     if (loud)
         printf("funeos: bluetooth receive end at %lld ms, %s\n", (long long)now, why);
     else
-        log_info("funeos: bluetooth receive end at %lld ms, %s\n", (long long)now, why);
+        log_event("funeos: bluetooth receive end at %lld ms, %s\n", (long long)now, why);
     BtCommand c;
     if (pause_phone) {
         c.type = BtCommand::Player;
@@ -406,8 +407,8 @@ void BtLink::on_model(const BtModel& m, int64_t now)
     for (auto& c : m_.pcms)
         if (c.path == src_path_ && engine_ && pipe_codec_of(c.codec) != engine_->pipe_codec()) {
             engine_->set_pipe_codec(pipe_codec_of(c.codec));
-            log_info("funeos: bluetooth codec %s at %lld ms\n", c.codec.empty() ? "unknown" : c.codec.c_str(),
-                     (long long)now);
+            log_event("funeos: bluetooth codec %s at %lld ms\n", c.codec.empty() ? "unknown" : c.codec.c_str(),
+                      (long long)now);
         }
     if (hold_.phone.empty() && !refused_.empty()) {
         std::string phone = phone_of(refused_);
@@ -415,8 +416,8 @@ void BtLink::on_model(const BtModel& m, int64_t now)
             refused_.clear();
         } else if (status_of(phone) == "playing") {
             if (live_path_.empty()) {
-                log_info("funeos: bluetooth receive replay at %lld ms, %s\n", (long long)now,
-                         bt_masked(refused_).c_str());
+                log_event("funeos: bluetooth receive replay at %lld ms, %s\n", (long long)now,
+                          bt_masked(refused_).c_str());
                 BtCommand c;
                 c.type = BtCommand::Ready;
                 c.path = refused_;
@@ -435,8 +436,8 @@ void BtLink::on_event(BtEvent& e, int64_t now)
         if (!engine_)
             break;
         if (e.sink && !hold_.phone.empty() && phone_of(e.path) == hold_.phone) {
-            log_info("funeos: bluetooth receive refused at %lld ms, %s, output held\n", (long long)now,
-                     bt_masked(e.path).c_str());
+            log_event("funeos: bluetooth receive refused at %lld ms, %s, output held\n", (long long)now,
+                      bt_masked(e.path).c_str());
             refused_ = e.path;
             break;
         }
@@ -483,8 +484,8 @@ void BtLink::on_event(BtEvent& e, int64_t now)
             live_token_ = engine_->live(e.pcm_fd, pcm_format(e.format, e.rate, e.channels), lp,
                                         player_ && player_->mix_scope());
             last_volume_ = last_sent_ = -1;
-            log_info("funeos: bluetooth receive %s, format 0x%04x, %u Hz at %lld ms\n", bt_masked(e.path).c_str(),
-                     e.format, e.rate, (long long)now);
+            log_event("funeos: bluetooth receive %s, format 0x%04x, %u Hz at %lld ms\n", bt_masked(e.path).c_str(),
+                      e.format, e.rate, (long long)now);
             break;
         }
         if (!e.sink && e.path == reopen_path_) {
@@ -508,8 +509,8 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                 std::string old = src_path_.empty() ? reattach_path_ : src_path_;
                 bool swap = !old.empty() && old != e.path;
                 if (swap) {
-                    log_info("funeos: bluetooth send %s released at %lld ms, %s opened\n", bt_masked(old).c_str(),
-                             (long long)now, bt_masked(e.path).c_str());
+                    log_event("funeos: bluetooth send %s released at %lld ms, %s opened\n", bt_masked(old).c_str(),
+                              (long long)now, bt_masked(e.path).c_str());
                     c.type = BtCommand::Release;
                     c.path = old;
                     bt_->post(c);
@@ -546,9 +547,9 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                 else
                     attach_route(now, nullptr);
                 last_volume_ = last_sent_ = -1;
-                log_info("funeos: bluetooth send %s, %s format 0x%04x, %u Hz%s\n", bt_masked(e.path).c_str(),
-                         codec.empty() ? "unknown codec" : codec.c_str(), e.format, e.rate,
-                         again ? ", reattached" : "");
+                log_event("funeos: bluetooth send %s, %s format 0x%04x, %u Hz%s\n", bt_masked(e.path).c_str(),
+                          codec.empty() ? "unknown codec" : codec.c_str(), e.format, e.rate,
+                          again ? ", reattached" : "");
                 break;
             }
         }
@@ -559,8 +560,8 @@ void BtLink::on_event(BtEvent& e, int64_t now)
         if (e.path == reopen_path_ && e.value == "org.freedesktop.DBus.Error.LimitsExceeded" &&
             retries_ < int(std::size(kBtBusyRetryMs))) {
             retry_at_ = now + kBtBusyRetryMs[retries_++];
-            log_info("funeos: bluetooth open busy at %lld ms, %s, retry at %lld ms\n", (long long)now,
-                     bt_masked(e.path).c_str(), (long long)retry_at_);
+            log_event("funeos: bluetooth open busy at %lld ms, %s, retry at %lld ms\n", (long long)now,
+                      bt_masked(e.path).c_str(), (long long)retry_at_);
             break;
         }
         printf("funeos: bluetooth open failed at %lld ms, %s: %s\n", (long long)now, bt_masked(e.path).c_str(),
@@ -593,8 +594,8 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                 stream_stopped(now);
             } else {
                 stopped_path_ = e.path;
-                log_info("funeos: bluetooth headset stream stopped at %lld ms, %s, paused, reopen at play\n",
-                         (long long)now, bt_masked(e.path).c_str());
+                log_event("funeos: bluetooth headset stream stopped at %lld ms, %s, paused, reopen at play\n",
+                          (long long)now, bt_masked(e.path).c_str());
             }
         } else if (e.path == src_path_) {
             hold_output(now, e.value.empty() ? "pcm closed" : e.value.c_str());
@@ -627,7 +628,7 @@ void BtLink::on_event(BtEvent& e, int64_t now)
         if (!player_)
             break;
         if (blocked_) {
-            log_info("funeos: bluetooth remote %s dropped, usb dac\n", e.value.c_str());
+            log_event("funeos: bluetooth remote %s dropped, usb dac\n", e.value.c_str());
             break;
         }
         if ((e.value == "Play" || e.value == "PlayPause") && phone_active() &&
@@ -824,7 +825,7 @@ void BtLink::poll(int64_t now)
         jack_park_ = -1;
     if (jack_park_ >= 0 && engine_->jack_in() && !(player_ && player_->live_taken(live_token_))) {
         jack_park_ = -1;
-        log_info("funeos: bluetooth receive resumed at %lld ms, jack in\n", (long long)now);
+        log_event("funeos: bluetooth receive resumed at %lld ms, jack in\n", (long long)now);
         engine_->resume();
     } else if (jack_park_ >= 0 && now - jack_park_ >= kBtJackParkMs) {
         end_live(true, "output parked with no jack", now, false, true);
@@ -876,8 +877,8 @@ void BtLink::poll(int64_t now)
     }
     if (gap_at_ >= 0 && now >= gap_at_) {
         if (gaps_)
-            log_info("funeos: bluetooth receive gaps %u in %lld s, %u ms total, max %u ms, %s format 0x%04x, %u Hz\n",
-                     gaps_, (long long)(kBtGapWindowMs / 1000), gap_ms_, gap_max_, codec(), live_format_, live_rate_);
+            log_event("funeos: bluetooth receive gaps %u in %lld s, %u ms total, max %u ms, %s format 0x%04x, %u Hz\n",
+                      gaps_, (long long)(kBtGapWindowMs / 1000), gap_ms_, gap_max_, codec(), live_format_, live_rate_);
         gaps_ = gap_ms_ = gap_max_ = 0;
         gap_at_ = now + kBtGapWindowMs;
     }
@@ -1053,7 +1054,7 @@ void BtLink::set_wired(bool wired, int64_t now)
         route_back(now, "wired in the hold", true);
         if (engine_ && player_ && player_->playing() && player_->loss_clear())
             engine_->resume();
-        log_info("funeos: bluetooth hold ended, output headphones\n");
+        log_event("funeos: bluetooth hold ended, output headphones\n");
         return;
     }
     if (wired && !src_path_.empty()) {
@@ -1070,7 +1071,7 @@ void BtLink::set_wired(bool wired, int64_t now)
             drop_wait();
         if (pipe_)
             pipe_->detach();
-        log_info("funeos: bluetooth send off, output headphones\n");
+        log_event("funeos: bluetooth send off, output headphones\n");
         return;
     }
     if (wired || skipped_path_.empty())

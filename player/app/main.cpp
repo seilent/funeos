@@ -43,6 +43,7 @@
 #include "../core/input.h"
 #include "../core/late.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../core/markers.h"
 #include "../core/memledger.h"
 #include "../gfx/font.h"
@@ -3842,7 +3843,7 @@ int run_chargewait(Fonts& fonts)
     int64_t read_at = now_ns() / 1000000 - ChargeWait::kReadMs;
     bool lit = false, quit = false;
     auto status = [&] { show_charge_wait(page, w.capacity(), update_battery_min()); };
-    log_info("funeos: charge wait %s\n", FUNEOS_VERSION);
+    log_event("funeos: charge wait %s\n", FUNEOS_VERSION);
     std::vector<Event> evs;
     while (end == ChargeWait::End::None && !quit) {
         int64_t nms = now_ns() / 1000000;
@@ -3904,9 +3905,9 @@ int run_chargewait(Fonts& fonts)
     }
     if (lit && !quit && end == ChargeWait::End::PowerOff)
         p.sleep(true);
-    log_info("funeos: charge wait ends, %s\n", quit                                 ? "stopped"
-                                                : end == ChargeWait::End::Reboot ? "reboot"
-                                                                                 : "power off");
+    log_event("funeos: charge wait ends, %s\n", quit                                 ? "stopped"
+                                                 : end == ChargeWait::End::Reboot ? "reboot"
+                                                                                  : "power off");
     if (!quit && !write_atomic(run + (end == ChargeWait::End::Reboot ? "/funeos.reboot" : "/funeos.poweroff"),
                                "chargewait", 10))
         fprintf(stderr, "funeos: charge wait mark not written\n");
@@ -15496,8 +15497,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             return;
         if (lib_watch.fd() >= 0)
             watch(lib_watch.fd());
-        log_info("funeos: library watch on %zu dirs in %lld ms%s\n", lib_watch.watches(),
-                 (long long)(clock_ms(CLOCK_MONOTONIC) - t), lib_watch.out_of_watches() ? ", out of watches" : "");
+        log_event("funeos: library watch on %zu dirs in %lld ms%s\n", lib_watch.watches(),
+                  (long long)(clock_ms(CLOCK_MONOTONIC) - t), lib_watch.out_of_watches() ? ", out of watches" : "");
     };
     MountWatch mount_watch;
     if constexpr (board::kHosted) {
@@ -15787,8 +15788,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         JackState s = used ? jack.state() : JackState::In;
         int sent = used ? int(s) : -2;
         if (sent != jack_sent)
-            log_info("funeos: jack %s%s\n", s == JackState::In ? "in" : s == JackState::Out ? "out" : "unknown",
-                     used ? "" : " (detect off)");
+            log_event("funeos: jack %s%s\n", s == JackState::In ? "in" : s == JackState::Out ? "out" : "unknown",
+                      used ? "" : " (detect off)");
         jack_sent = sent;
         fd::jack_to_engine(*engine, s);
     };
@@ -16545,10 +16546,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
         engine->set_run_ahead_ms(board::kRunAheadMs);
         player.audio_up();
-        log_info("funeos: audio output %s, locked %zu KiB, rt %zu KiB, mixer %s, mute %s, nos %s, route kept %s\n",
-                 engine->rt() ? "SCHED_FIFO 10" : "SCHED_OTHER", engine->locked_bytes() >> 10, engine->rt_bytes() >> 10,
-                 mixer->ok() ? "yes" : "no", mixer->hard_mute() ? "codec" : "volume", mixer->has_nos() ? "yes" : "no",
-                 engine->route_kept() ? "yes" : "no");
+        log_event("funeos: audio output %s, locked %zu KiB, rt %zu KiB, mixer %s, mute %s, nos %s, route kept %s\n",
+                  engine->rt() ? "SCHED_FIFO 10" : "SCHED_OTHER", engine->locked_bytes() >> 10, engine->rt_bytes() >> 10,
+                  mixer->ok() ? "yes" : "no", mixer->hard_mute() ? "codec" : "volume", mixer->has_nos() ? "yes" : "no",
+                  engine->route_kept() ? "yes" : "no");
 #elif defined(FD_ALSA)
         if (!engine || !engine->waits())
             return;
@@ -16558,9 +16559,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             return;
         }
         player.audio_up();
-        log_info("funeos: audio output %s through %s, locked %zu KiB, rt %zu KiB\n",
-                 engine->rt() ? "SCHED_FIFO 10" : "SCHED_OTHER", board::kPcmName, engine->locked_bytes() >> 10,
-                 engine->rt_bytes() >> 10);
+        log_event("funeos: audio output %s through %s, locked %zu KiB, rt %zu KiB\n",
+                  engine->rt() ? "SCHED_FIFO 10" : "SCHED_OTHER", board::kPcmName, engine->locked_bytes() >> 10,
+                  engine->rt_bytes() >> 10);
 #endif
     };
     std::string bt_want_id, bt_want_ref;
@@ -17556,7 +17557,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 }
                 if (player.volume() != volume_seen) {
                     volume_seen = player.volume();
-                    log_info("funeos: volume %d\n", volume_seen);
+                    log_event("funeos: volume %d\n", volume_seen);
                 }
             } else if (fd == jack.fd()) {
                 if (jack.handle()) {
@@ -17578,14 +17579,14 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 std::shared_ptr<const Snapshot> snap =
                     library.take(&newest, &folders, &moves, &search, &cv, &ids, &not_read, &ktab, &artists);
                 if (snap && cv.gen == cv.latest) {
-                    log_info("funeos: library snapshot %u tracks %u albums %u artists%s%s at %lld ms\n", snap->tracks(),
-                             snap->albums(), snap->artists(), cv.dir.empty() ? "" : ", ", cv.dir.c_str(),
-                             (long long)nms);
+                    log_event("funeos: library snapshot %u tracks %u albums %u artists%s%s at %lld ms\n", snap->tracks(),
+                              snap->albums(), snap->artists(), cv.dir.empty() ? "" : ", ", cv.dir.c_str(),
+                              (long long)nms);
                     fonts.set_copy_card(cv.dir);
                     app.set_library(snap, std::move(newest), std::move(folders), moves, std::move(search), cv, ids,
                                     std::move(not_read), std::move(ktab));
                 } else if (snap) {
-                    log_info("funeos: library snapshot of card %u dropped, card %u requested\n", cv.gen, cv.latest);
+                    log_event("funeos: library snapshot of card %u dropped, card %u requested\n", cv.gen, cv.latest);
                 } else if (search) {
                     app.set_search_index(std::move(search));
                 }
@@ -17595,7 +17596,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 if (library.take_done(keys))
                     art.prune(std::move(keys));
                 if (std::shared_ptr<const PlaylistSet> pl = library.take_playlists()) {
-                    log_info("funeos: %zu playlists\n", pl->lists.size());
+                    log_event("funeos: %zu playlists\n", pl->lists.size());
                     app.set_playlists(pl);
                 }
                 if (std::shared_ptr<const std::vector<std::string>> eq = library.take_eq_files())
@@ -17667,8 +17668,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                     if (m.up != bt_up || m.off != bt_off) {
                         bt_up = m.up;
                         bt_off = m.off;
-                        log_info("funeos: bluetooth %s, role %s\n", m.off ? "off" : m.up ? "up" : "down",
-                               m.role == BtRole::Receiver ? "receiver" : "headphones");
+                        log_event("funeos: bluetooth %s, role %s\n", m.off ? "off" : m.up ? "up" : "down",
+                                m.role == BtRole::Receiver ? "receiver" : "headphones");
                     }
                 }
                 BtEvent be;

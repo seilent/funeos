@@ -7,6 +7,7 @@
 
 #include "../core/clock.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../lib/library.h"
 #include "../lib/util.h"
 
@@ -1144,12 +1145,12 @@ size_t TileCache::make_room(bool preloaded)
         room_mark_ = mark_;
         room_rev_ = rev_;
         room_charge_ = c;
-        log_info("funeos: tiles room charge %zu, bytes %zu of %zu, none yields at %lld\n", c, was, room(),
-                 (long long)clock_ms(CLOCK_MONOTONIC));
+        log_event("funeos: tiles room charge %zu, bytes %zu of %zu, none yields at %lld\n", c, was, room(),
+                  (long long)clock_ms(CLOCK_MONOTONIC));
         return 0;
     }
-    log_info("funeos: tiles room charge %zu, bytes %zu of %zu, yielded %zu in %zu entries at %lld\n", c, was, room(),
-             freed, n - map_.size(), (long long)clock_ms(CLOCK_MONOTONIC));
+    log_event("funeos: tiles room charge %zu, bytes %zu of %zu, yielded %zu in %zu entries at %lld\n", c, was, room(),
+              freed, n - map_.size(), (long long)clock_ms(CLOCK_MONOTONIC));
     return freed;
 }
 

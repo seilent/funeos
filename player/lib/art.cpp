@@ -27,6 +27,7 @@
 #include "../core/ifaces.h"
 #include "../core/jpeg.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../core/memledger.h"
 #include "../sys/abdata.h"
 #include "../sys/fwid.h"
@@ -2910,7 +2911,7 @@ void ArtService::sent_clean()
     if (lock)
         card_unlock();
     if (done)
-        log_info("funeos: funeos-firmware/%s %s, its record removed\n", name.c_str(), have ? "runs, removed" : "gone");
+        log_event("funeos: funeos-firmware/%s %s, its record removed\n", name.c_str(), have ? "runs, removed" : "gone");
     else if (same)
         fprintf(stderr, "funeos: funeos-firmware/%s not removed: %s\n", name.c_str(), strerror(err));
 }
@@ -3082,7 +3083,7 @@ bool ArtService::copy_start(Upd& u, const std::string& want, const std::string& 
     copy_.h = std::make_unique<sig::Sha256>();
     copy_.from = mono_ns();
     copy_stamp(copy_.from);
-    log_info("funeos: %s copying %u bytes\n", part.c_str(), copy_.len);
+    log_event("funeos: %s copying %u bytes\n", part.c_str(), copy_.len);
     return true;
 }
 
@@ -3157,7 +3158,7 @@ void ArtService::copy_step()
     u.ck = true;
     u.h = std::move(c.h);
     upd_ck(u, -1);
-    log_info("funeos: %s copied %u bytes in %.1f ms\n", part.c_str(), c.len, ms(mono_ns() - c.from));
+    log_event("funeos: %s copied %u bytes in %.1f ms\n", part.c_str(), c.len, ms(mono_ns() - c.from));
 }
 
 void ArtService::copy_end(bool held, int err)
@@ -3274,7 +3275,7 @@ UpdCode ArtService::upd_begin(const UpdJob& j, UpdDone& d)
         return errno == EROFS ? UpdCode::ReadOnly : errno == ENOSPC ? UpdCode::NoSpace : UpdCode::WriteError;
     }
     if (here && !write_atomic(inf, want.data(), want.size()))
-        log_info("funeos: %s not written\n", inf.c_str());
+        log_event("funeos: %s not written\n", inf.c_str());
     uint64_t reserve = 0;
     uint64_t free_b = upd_room(upd_, reserve);
     if ((uint64_t)(j.size - len) + reserve > free_b) {
@@ -3499,7 +3500,7 @@ void ArtService::upd_recover()
         return;
     }
     if (upd_store(sig, md5, dst) == UpdCode::Ok)
-        log_info("funeos: update part at full length checked and stored\n");
+        log_event("funeos: update part at full length checked and stored\n");
 }
 
 static_assert(kPlslotIface == 4);
@@ -3632,7 +3633,7 @@ UpdCode ArtService::pkg_begin(const UpdJob& j, UpdDone& d)
         return errno == EROFS ? UpdCode::ReadOnly : errno == ENOSPC ? UpdCode::NoSpace : UpdCode::WriteError;
     }
     if (here && !write_atomic(inf, want.data(), want.size()))
-        log_info("funeos: %s not written\n", inf.c_str());
+        log_event("funeos: %s not written\n", inf.c_str());
     uint64_t reserve = 0;
     uint64_t free_b = card_room(reserve);
     if ((uint64_t)(j.size - len) + reserve > free_b) {
@@ -3751,13 +3752,13 @@ UpdCode ArtService::pkg_mark(UpdDone& d, const std::string& name, uint32_t min_s
     if (!d.go && !minor_.load())
         return UpdCode::Ok;
     if (d.seq < min_seq) {
-        log_info("funeos: %s not armed, seq %u under %u\n", d.name.c_str(), d.seq, min_seq);
+        log_event("funeos: %s not armed, seq %u under %u\n", d.name.c_str(), d.seq, min_seq);
         if (d.go)
             d.word = "older";
         return d.go ? UpdCode::Older : UpdCode::Ok;
     }
     if (!write_atomic(path, rec.data(), rec.size(), "", 0600)) {
-        log_info("funeos: %s not written\n", path.c_str());
+        log_event("funeos: %s not written\n", path.c_str());
         return d.go ? UpdCode::WriteError : UpdCode::Ok;
     }
     if (d.go)
@@ -3860,7 +3861,7 @@ void ArtService::upd_job(UpdJob& j)
             d.word = "signature";
             upd_spoil(pkg_);
         } else if (!pkg_.stored.empty()) {
-            log_info("funeos: %s already stored, confirmed\n", pkg_.stored.c_str());
+            log_event("funeos: %s already stored, confirmed\n", pkg_.stored.c_str());
             d.code = pkg_mark(d, pkg_.stored.substr(card_root_.size() + 1), j.min_seq);
         } else {
             d.code = pkg_store(d, j.min_seq);
@@ -3889,7 +3890,7 @@ void ArtService::upd_job(UpdJob& j)
             d.code = UpdCode::Signature;
             upd_spoil(upd_);
         } else if (!upd_.stored.empty()) {
-            log_info("funeos: %s already stored, confirmed\n", upd_.stored.c_str());
+            log_event("funeos: %s already stored, confirmed\n", upd_.stored.c_str());
             d.name = upd_name(upd_.stored);
         } else {
             std::string dst = upd_dst(upd_.st.version, "");
@@ -4094,8 +4095,8 @@ void ArtService::boot_job(BootJob& j)
             else
                 d.code = arena_.cap() ? CoverCode::Bad : CoverCode::Memory;
         }
-        log_info("funeos: boot logo %s: %s%s%s\n", j.path.c_str(), d.code == CoverCode::Ok ? "converted" : "refused",
-                 d.why.empty() ? "" : ", ", d.why.c_str());
+        log_event("funeos: boot logo %s: %s%s%s\n", j.path.c_str(), d.code == CoverCode::Ok ? "converted" : "refused",
+                  d.why.empty() ? "" : ", ", d.why.c_str());
     }
     std::lock_guard<std::mutex> l(mu_);
     boot_done_.push_back(std::move(d));
@@ -5380,7 +5381,7 @@ void ArtService::prune_job(ArtistKeys k)
     std::vector<uint64_t> gone;
     uint32_t n = store_.prune(std::move(k.keep), k.old, k.left, bytes, &gone);
     log_away(gone);
-    log_info("funeos: art prune %u of %zu images, %llu kB, %zu left\n", n, m, (unsigned long long)(bytes / 1024), left);
+    log_event("funeos: art prune %u of %zu images, %llu kB, %zu left\n", n, m, (unsigned long long)(bytes / 1024), left);
     if (!n)
         return;
     art_rev_++;
@@ -5626,7 +5627,7 @@ PushCode ArtService::import_job(PushJob& j)
                                    out, nullptr, &why);
     std::vector<uint8_t>().swap(j.bytes);
     if (r != Render::Ok) {
-        log_info("funeos: art import %s: %s\n", j.head.name.c_str(), why.c_str());
+        log_event("funeos: art import %s: %s\n", j.head.name.c_str(), why.c_str());
         return PushCode::BadValue;
     }
     ImgHead head;
@@ -6994,8 +6995,8 @@ bool ArtService::cover_room(const char* what, uint64_t id, long need, long* seen
               anon + need <= gate - board::kAheadMarginKb;
     if (seen)
         *seen = avail;
-    log_info("funeos: %s %016llx %s, avail %ld kB anon %ld kB need %ld kB\n", what, (unsigned long long)id,
-             ok ? "admitted" : "held", avail, anon, need);
+    log_event("funeos: %s %016llx %s, avail %ld kB anon %ld kB need %ld kB\n", what, (unsigned long long)id,
+              ok ? "admitted" : "held", avail, anon, need);
     return ok;
 }
 
@@ -8555,12 +8556,12 @@ void ArtService::log_timing(int64_t now, bool all)
 
 void ArtService::walk_line(bool done, size_t walked, size_t dirs, bool sum, bool failed)
 {
-    log_info("funeos: art walk %s: %zu images, %zu sources, %zu of %zu buckets in %lld ms, raw %lld ms, sync %lld ms, "
-             "index %s%s%s%s\n",
-             done ? "done" : "cut", store_.entries().size(), store_.sources().size(), walked, dirs,
-             (long long)((mono_ns() - walk_t0_) / 1000000), (long long)raw_ms_, (long long)sync_ms_,
-             !done || store_.walk_kept() ? "kept" : failed ? "write failed" : "written", sum ? ", sum written" : "",
-             pass_why_.empty() ? "" : ", no raw pass: ", pass_why_.c_str());
+    log_event("funeos: art walk %s: %zu images, %zu sources, %zu of %zu buckets in %lld ms, raw %lld ms, sync %lld ms, "
+              "index %s%s%s%s\n",
+              done ? "done" : "cut", store_.entries().size(), store_.sources().size(), walked, dirs,
+              (long long)((mono_ns() - walk_t0_) / 1000000), (long long)raw_ms_, (long long)sync_ms_,
+              !done || store_.walk_kept() ? "kept" : failed ? "write failed" : "written", sum ? ", sum written" : "",
+              pass_why_.empty() ? "" : ", no raw pass: ", pass_why_.c_str());
 }
 
 bool ArtService::pass_a()
@@ -8575,9 +8576,9 @@ bool ArtService::pass_a()
     if (holding_.load() || store_.plan(a, pass_why_) != ArtWalk::Confirmed)
         return false;
     store_.confirm();
-    log_info("funeos: art index confirmed: %zu images, %zu sources, %zu dirs, raw %lld ms, sync %lld ms\n",
-             store_.entries().size(), store_.sources().size(), a.dirs.size(), (long long)raw_ms_,
-             (long long)sync_ms_);
+    log_event("funeos: art index confirmed: %zu images, %zu sources, %zu dirs, raw %lld ms, sync %lld ms\n",
+              store_.entries().size(), store_.sources().size(), a.dirs.size(), (long long)raw_ms_,
+              (long long)sync_ms_);
 #if FD_DEVCTL
     if (!dev_.empty() && access((dev_ + "/artmtime").c_str(), F_OK) == 0)
         store_.refresh_mtimes();

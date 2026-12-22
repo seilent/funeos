@@ -14,6 +14,7 @@
 #include <unistd.h>
 
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../lib/util.h"
 #include "bipsrv.h"
 #include "btart.h"
@@ -113,7 +114,7 @@ struct BtCover::State {
 
     void end(const std::string& why)
     {
-        log_info("funeos: bluetooth cover session down, %s\n", why.c_str());
+        log_event("funeos: bluetooth cover session down, %s\n", why.c_str());
         bip.reset();
         close_fd(fd);
         peer.clear();
@@ -167,7 +168,7 @@ struct BtCover::State {
                               : fd >= 0 && (!to_sink || same(peer, a)) ? "a session runs"
                                                                        : nullptr;
         if (refused) {
-            log_info("funeos: bluetooth cover refused, %s\n", refused);
+            log_event("funeos: bluetooth cover refused, %s\n", refused);
             close_fd(c);
             return;
         }
@@ -177,8 +178,8 @@ struct BtCover::State {
         peer = a;
         bip.reset(new BipServer(uint16_t(std::min<size_t>(li.imtu, kBipBuffer - 1)),
                                 std::min<size_t>(kBtCoverChunk, li.omtu)));
-        log_info("funeos: bluetooth cover session up, %s, imtu %u omtu %u\n", to_sink ? "sink" : "not the sink",
-                 li.imtu, li.omtu);
+        log_event("funeos: bluetooth cover session up, %s, imtu %u omtu %u\n", to_sink ? "sink" : "not the sink",
+                  li.imtu, li.omtu);
         post(true);
     }
 
@@ -462,7 +463,7 @@ void BtCover::got(GetDone& d, int64_t now)
     it->id = 0;
     if (d.code == GetCode::Busy) {
         it->retry_at = now + kBtCoverRetryMs;
-        log_info("funeos: bluetooth cover %016llx busy, try %d\n", (unsigned long long)it->key, it->tries);
+        log_event("funeos: bluetooth cover %016llx busy, try %d\n", (unsigned long long)it->key, it->tries);
         return;
     }
     int w = 0, h = 0;
@@ -475,7 +476,7 @@ void BtCover::got(GetDone& d, int64_t now)
     if (why) {
         it->none = d.code == GetCode::Ok;
         it->missed = !it->none;
-        log_info("funeos: bluetooth cover %016llx not served, %s\n", (unsigned long long)it->key, why);
+        log_event("funeos: bluetooth cover %016llx not served, %s\n", (unsigned long long)it->key, why);
         if (std::count_if(wants_.begin(), wants_.end(), [](const Want& x) { return x.none; }) > kMisses) {
             auto old = std::find_if(wants_.begin(), wants_.end(),
                                     [&](const Want& x) { return x.none && x.key != cur_ && x.key != next_; });
@@ -501,8 +502,8 @@ void BtCover::got(GetDone& d, int64_t now)
     e.handle = name;
     e.jpg = std::make_shared<const std::vector<uint8_t>>(std::move(d.jpg.bytes));
     e.side = w;
-    log_info("funeos: bluetooth cover %s for %016llx, %d px, %zu bytes\n", name, (unsigned long long)e.key, w,
-             e.jpg->size());
+    log_event("funeos: bluetooth cover %s for %016llx, %d px, %zu bytes\n", name, (unsigned long long)e.key, w,
+              e.jpg->size());
     kept_.push_back(std::move(e));
     publish();
 }

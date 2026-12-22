@@ -24,6 +24,7 @@
 #include "../bt/spawn.h"
 #include "../core/clock.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../lib/cards.h"
 #include "../lib/crc.h"
 #include "../lib/util.h"
@@ -488,11 +489,11 @@ void part_log(const SdJob& j)
 {
     static const char* const steps[] = {"", "backup array", "backup header", "primary array", "primary header"};
     if (j.part_logical)
-        log_info("funeos: sd partition %u is a logical partition, its type byte is kept\n", j.part_n);
+        log_event("funeos: sd partition %u is a logical partition, its type byte is kept\n", j.part_n);
     if (j.gpt_step == 0)
         fprintf(stderr, "funeos: sd partition %u type kept: %s\n", j.part_n, j.part_why);
     else if (j.gpt_step == 5)
-        log_info("funeos: sd partition %u type set to basic data\n", j.part_n);
+        log_event("funeos: sd partition %u type set to basic data\n", j.part_n);
     else if (j.gpt_step > 0)
         fprintf(stderr, "funeos: sd partition %u type to basic data: %s %s: %s\n", j.part_n, steps[j.gpt_step],
                 j.part_wrote == kWritten ? "written" : j.part_wrote == kWriteSent ? "write failed, maybe written"
@@ -501,8 +502,8 @@ void part_log(const SdJob& j)
     if (!j.part_to)
         return;
     if (!j.part_err) {
-        log_info("funeos: sd partition %u type %02x set to %02x, the volume is %s\n", j.part_n, j.part_was, j.part_to,
-                 j.part_to == 0x07 ? "exfat" : "fat32");
+        log_event("funeos: sd partition %u type %02x set to %02x, the volume is %s\n", j.part_n, j.part_was, j.part_to,
+                  j.part_to == 0x07 ? "exfat" : "fat32");
         return;
     }
     if (j.part_err == EILSEQ) {
@@ -1270,7 +1271,7 @@ void SdMachine::observe_mount(const MountLine& m, bool boot)
 void SdMachine::set(SdState s)
 {
     if (s != state_)
-        log_info("funeos: sd %s -> %s\n", sd_state_name(state_), sd_state_name(s));
+        log_event("funeos: sd %s -> %s\n", sd_state_name(state_), sd_state_name(s));
     if (s != SdState::Mounted)
         dir_key_.clear();
     if (s == SdState::Mounted) {
@@ -1717,9 +1718,9 @@ void SdMachine::probe_done(SdJob& j)
         mount_exit(SdState::Unmounted);
         return;
     }
-    log_info("funeos: sd %s layout %s\n", disk_.c_str(), card_layout_line(j.lay).c_str());
+    log_event("funeos: sd %s layout %s\n", disk_.c_str(), card_layout_line(j.lay).c_str());
     if (board::kRecoveryCard && !j.rec)
-        log_info("funeos: sd %s: recovery cannot read this card\n", disk_.c_str());
+        log_event("funeos: sd %s: recovery cannot read this card\n", disk_.c_str());
     part_ = j.lay.node.empty() ? "" : p_.dev + "/" + j.lay.node;
     rec_ = j.rec;
     cover_ = j.cover;
@@ -1787,7 +1788,7 @@ void SdMachine::node_ready()
             mount_exit(SdState::Unmounted);
             return;
         }
-        log_info("funeos: sd created %s %u:%u\n", part_.c_str(), maj, min);
+        log_event("funeos: sd created %s %u:%u\n", part_.c_str(), maj, min);
     }
     if (::mkdir(p_.mnt.c_str(), 0777) != 0) {
         int e = errno;
@@ -1970,8 +1971,8 @@ void SdMachine::mount_done(SdJob& j, const std::vector<std::pair<std::string, Mo
         const auto& t = tries[i];
         int e = j.rc[i];
         if (!e) {
-            log_info("funeos: sd mounted %s %s%s%s\n", part_.c_str(), t.first.c_str(), t.second.data.empty() ? "" : " ",
-                     t.second.data.c_str());
+            log_event("funeos: sd mounted %s %s%s%s\n", part_.c_str(), t.first.c_str(), t.second.data.empty() ? "" : " ",
+                      t.second.data.c_str());
             busy_logged_ = false;
             break;
         }
@@ -2034,7 +2035,7 @@ void SdMachine::mount_done(SdJob& j, const std::vector<std::pair<std::string, Mo
     } else {
         opened();
         if (wp) {
-            log_info("funeos: sd %s is write protected, mounted read only\n", disk_.c_str());
+            log_event("funeos: sd %s is write protected, mounted read only\n", disk_.c_str());
             hooks_.note(SdNote::ReadOnly);
             mode_ro();
         } else if (exfat_ro(tries[j.rc.size() - 1].first)) {
@@ -2078,7 +2079,7 @@ void SdMachine::adopt_done(SdJob& j, bool rw, bool mode, bool wp)
             check_own_ = false;
             check_until_ = ops_.now_ms() + j.vol.scale * kCheckMs + kCheckSlackMs;
             ro_noted_ = ro_by_check_ = !rw;
-            log_info("funeos: sd check %d still runs\n", (int)boot_run_);
+            log_event("funeos: sd check %d still runs\n", (int)boot_run_);
             append(AppendKind::Restart);
         } else if (exists(p_.check_marker)) {
             ro_noted_ = ro_by_check_ = !rw;
@@ -2112,7 +2113,7 @@ void SdMachine::adopt_done(SdJob& j, bool rw, bool mode, bool wp)
     }
     if (mode && !rw) {
         if (wp && !ro_noted_) {
-            log_info("funeos: sd %s is write protected, mounted read only\n", disk_.c_str());
+            log_event("funeos: sd %s is write protected, mounted read only\n", disk_.c_str());
             hooks_.note(SdNote::ReadOnly);
         }
         mode_ro();
@@ -2510,7 +2511,7 @@ void SdMachine::cancel()
 {
     if (state_ != SdState::Releasing || then_ != SdThen::Export || cancel_)
         return;
-    log_info("funeos: sd release cancelled\n");
+    log_event("funeos: sd release cancelled\n");
     if (phase_ == Phase::Hold) {
         back_mounted();
         hooks_.resume(false);
@@ -2633,7 +2634,7 @@ void SdMachine::power_release(int64_t bound, bool repair, bool recovery)
                 if (!write_atomic(p_.fix_want, want.data(), want.size()))
                     fprintf(stderr, "funeos: sd repair want %s not written\n", p_.fix_want.c_str());
                 else
-                    log_info("funeos: sd repair left to the launcher\n");
+                    log_event("funeos: sd repair left to the launcher\n");
             }
         }
     }
@@ -3003,7 +3004,7 @@ void SdMachine::check()
     switch (state_) {
     case SdState::Exported:
         if (!clearing_ && lun_empty()) {
-            log_info("funeos: sd lun empty, host eject\n");
+            log_event("funeos: sd lun empty, host eject\n");
             ejected_ = true;
             set(SdState::Unmounted);
             begin_mount(Adopt::None, RunTrigger::ExportEnd);
@@ -3228,8 +3229,8 @@ int SdMachine::format(FormatFs fs)
         return ENOENT;
     }
     if (whole && n != vol_node())
-        log_info("funeos: sd format: a partition above %s covers it, the whole card %s is formatted\n",
-                 part_.c_str(), d.c_str());
+        log_event("funeos: sd format: a partition above %s covers it, the whole card %s is formatted\n",
+                  part_.c_str(), d.c_str());
     fmt_whole_ = whole;
     fmt_live_ = true;
     fmt_spawned_ = false;
@@ -3340,7 +3341,7 @@ int SdMachine::format_tail()
     disk_ = d;
     left_ = true;
     set(SdState::Formatting);
-    log_info("funeos: sd format %s, pid %d\n", part.c_str(), (int)pid);
+    log_event("funeos: sd format %s, pid %d\n", part.c_str(), (int)pid);
     return 0;
 }
 
@@ -3373,8 +3374,8 @@ int SdMachine::format_table(const std::string& d, const std::string& cid, uint64
     fmt_table_ = true;
     set(SdState::Formatting);
     if (table)
-        log_info("funeos: sd format %s: partition table, partition 1 from sector %llu, type %02x\n", node.c_str(),
-                 (unsigned long long)start, type);
+        log_event("funeos: sd format %s: partition table, partition 1 from sector %llu, type %02x\n", node.c_str(),
+                  (unsigned long long)start, type);
     io("table",
        [node, block, d, seqf, mseq, start, total, type, table, wipe](SysOps& ops, SdJob& j) {
            table_job(ops, node, block, d, seqf, mseq, start, total, type, table, wipe, j);
@@ -3410,13 +3411,13 @@ void SdMachine::table_done(SdJob& j, const std::string& d, uint64_t start)
         return;
     }
     if (table) {
-        log_info("funeos: sd format: %s partition table written, layout %s\n", d.c_str(),
-                 card_layout_line(j.lay).c_str());
+        log_event("funeos: sd format: %s partition table written, layout %s\n", d.c_str(),
+                  card_layout_line(j.lay).c_str());
         part_ = p_.dev + "/" + p1;
         rec_ = cover_ = false;
     } else {
         if (j.part_wrote)
-            log_info("funeos: sd format: %s old partition table cleared\n", d.c_str());
+            log_event("funeos: sd format: %s old partition table cleared\n", d.c_str());
         fmt_disk_ = true;
     }
     format_tail();
@@ -3439,7 +3440,7 @@ void SdMachine::child()
 
 void SdMachine::formatted(int code)
 {
-    log_info("funeos: sd format ended, %s %d\n", mkfs_ > 0 ? "exit" : "orphan", code);
+    log_event("funeos: sd format ended, %s %d\n", mkfs_ > 0 ? "exit" : "orphan", code);
     bool own = mkfs_ > 0;
     if (own && code == 0)
         hooks_.card_formatted(ident_, ident_cid_);
@@ -3461,7 +3462,7 @@ void SdMachine::formatted(int code)
                     }
                 closedir(d);
             }
-            log_info("funeos: sd format: the old card's pending repair dropped\n");
+            log_event("funeos: sd format: the old card's pending repair dropped\n");
         }
     }
     fmt_type_ = true;
@@ -3525,7 +3526,7 @@ bool SdMachine::fmt_gate(SdJob& j)
     case FatFmtGate::None:
         return true;
     case FatFmtGate::Dropped:
-        log_info("funeos: sd %s sector 0 as before its format, the format.pend line dropped\n", part_.c_str());
+        log_event("funeos: sd %s sector 0 as before its format, the format.pend line dropped\n", part_.c_str());
         return true;
     case FatFmtGate::DropFailed:
         fprintf(stderr, "funeos: sd %s: the line of %s not dropped: %s, mounted\n", p_.fmt_pend.c_str(),
@@ -3602,7 +3603,7 @@ void SdMachine::pend_begin(const SdJob& j, const FatFmtLine& l)
     }
     pend_ = pid;
     pend_until_ = ops_.now_ms() + ms + kCheckSlackMs;
-    log_info("funeos: sd check %s after a format that did not finish, pid %d\n", part_.c_str(), (int)pid);
+    log_event("funeos: sd check %s after a format that did not finish, pid %d\n", part_.c_str(), (int)pid);
 }
 
 void SdMachine::pend_poll()
@@ -3642,7 +3643,7 @@ void SdMachine::pend_poll()
 void SdMachine::pend_end(bool pass, bool seen, const std::string& why)
 {
     if (pass) {
-        log_info("funeos: sd %s whole after a format that did not finish (%s)\n", part_.c_str(), why.c_str());
+        log_event("funeos: sd %s whole after a format that did not finish (%s)\n", part_.c_str(), why.c_str());
         fmt_drop(pend_line_.cid);
         pend_ok_ = true;
         read_volume();
@@ -3703,7 +3704,7 @@ void SdMachine::reconcile()
     if (orphan()) {
         disk_ = disk();
         set(SdState::Formatting);
-        log_info("funeos: sd mkfs %d still runs, formatting\n", (int)orphan_);
+        log_event("funeos: sd mkfs %d still runs, formatting\n", (int)orphan_);
         return;
     }
     std::string d = disk();
@@ -3844,7 +3845,7 @@ bool SdMachine::start_check(const std::string& part)
     check_own_ = true;
     check_until_ = ops_.now_ms() + ms + kCheckSlackMs;
     ioend_check_ = ioend_pending_ ? pid : 0;
-    log_info("funeos: sd check %s, pid %d, card read only\n", part.c_str(), (int)pid);
+    log_event("funeos: sd check %s, pid %d, card read only\n", part.c_str(), (int)pid);
     return true;
 }
 
@@ -3852,7 +3853,7 @@ void SdMachine::stop_check()
 {
     if (check_ <= 0)
         return;
-    log_info("funeos: sd check %d stopped\n", (int)check_);
+    log_event("funeos: sd check %d stopped\n", (int)check_);
     ops_.stop(check_);
     if (check_own_)
         stopped_.push_back(check_);
@@ -3925,7 +3926,7 @@ void SdMachine::check_end(char stopped)
                 found += (found.empty() ? "" : ", ") + v + " " + k;
     }
     bool mt = (state_ == SdState::Mounted || (state_ == SdState::Releasing && phase_ == Phase::Hold)) && mounted();
-    log_info("funeos: sd check ended, class %d\n", cls);
+    log_event("funeos: sd check ended, class %d\n", cls);
     if (!mt) {
         fprintf(stderr, "funeos: sd check ended class %d with the card gone\n", cls);
         return;
@@ -3984,7 +3985,7 @@ void SdMachine::check_end(char stopped)
         bool clean = cls == kFatClean && !dirty;
         if (was.fixfail >= 2 && was.veto == "spent" && ((!crc.empty() && crc != was.veto_crc) || clean)) {
             if (was.rerun != state) {
-                log_info("funeos: sd repair runs once more for this card state\n");
+                log_event("funeos: sd repair runs once more for this card state\n");
                 rec(vol_, [&](FatRecord& r) {
                     r.fixfail = 1;
                     r.veto = r.veto_crc = "";
@@ -3996,7 +3997,7 @@ void SdMachine::check_end(char stopped)
                 }
                 return;
             }
-            log_info("funeos: sd repair ran once more for this card state, not run again\n");
+            log_event("funeos: sd repair ran once more for this card state, not run again\n");
         }
         fprintf(stderr, "funeos: sd check ended %d with a repair pending, card read only\n", cls);
         mark(cls == kFatReport ? "reported" : dirty ? "checked" : "deep");
@@ -4012,9 +4013,9 @@ void SdMachine::check_end(char stopped)
         return;
     }
     if (rearm)
-        log_info("funeos: sd repair runs once more for this card state\n");
+        log_event("funeos: sd repair runs once more for this card state\n");
     else if (moved)
-        log_info("funeos: sd repair ran once more for this card state, not run again\n");
+        log_event("funeos: sd repair ran once more for this card state, not run again\n");
     auto held = [this, cls, forced] {
         fprintf(stderr, "funeos: sd check ended %d with a repair pending, card read only\n", cls);
         append(AppendKind::Restart);
@@ -4129,7 +4130,7 @@ void SdMachine::remount_rw(std::function<void(bool)> after)
         return;
     }
     if (exfat_ro(m.type)) {
-        log_info("funeos: sd exfat card stays read only\n");
+        log_event("funeos: sd exfat card stays read only\n");
         if (after)
             after(false);
         mode_ro();
@@ -4146,7 +4147,7 @@ void SdMachine::remount_rw(std::function<void(bool)> after)
                ro_noted_ = false;
            } else {
                ro_by_check_ = ro_noted_ = false;
-               log_info("funeos: sd remounted rw\n");
+               log_event("funeos: sd remounted rw\n");
                hooks_.card_writable(true);
            }
            if (after)
@@ -4372,7 +4373,7 @@ void SdMachine::repair_claimed(SdJob& j)
         if (!write_atomic(p_.check_seen, seen_text.data(), seen_text.size()))
             fprintf(stderr, "funeos: sd check %s not written\n", p_.check_seen.c_str());
     }
-    log_info("funeos: sd repair %s, pid %d\n", part_.c_str(), (int)pid);
+    log_event("funeos: sd repair %s, pid %d\n", part_.c_str(), (int)pid);
 }
 
 void SdMachine::repair_poll()
@@ -4571,7 +4572,7 @@ int SdMachine::fold(const std::string& res, const FatVolume& v, bool* ro_only, b
     else if (!why.empty())
         fprintf(stderr, "funeos: sd repair ended %d: %s\n", cls, why.c_str());
     else
-        log_info("funeos: sd repair ended %d\n", cls);
+        log_event("funeos: sd repair ended %d\n", cls);
     return cls;
 }
 
@@ -4579,7 +4580,7 @@ void SdMachine::stop_fix(bool ask)
 {
     if (fix_ <= 0)
         return;
-    log_info("funeos: sd repair %d stopped\n", (int)fix_);
+    log_event("funeos: sd repair %d stopped\n", (int)fix_);
     if (ask)
         ops_.term(fix_);
     else
@@ -4632,7 +4633,7 @@ void SdMachine::fold_cut()
                        (cls == kFatBlocking && (why == "time" || why == "exfat")) ||
                        (cls == kFatIo && (why == "exfat" || why == "readback" || why == "neighbour"));
         if (settled && res.find("\nvol " + fat_vol(v.serial, v.total) + "\n") != std::string::npos) {
-            log_info("funeos: sd repair cut at the launcher's bound, its result counts\n");
+            log_event("funeos: sd repair cut at the launcher's bound, its result counts\n");
         } else {
             count_fail(v);
             fprintf(stderr, "funeos: sd repair cut at the launcher's bound, counted\n");
@@ -4736,7 +4737,7 @@ bool SdMachine::adopt_fix()
     set(SdState::Mounting);
     if (::mkdir(p_.mnt.c_str(), 0777) != 0 && errno != EEXIST)
         fprintf(stderr, "funeos: sd mkdir %s: %s\n", p_.mnt.c_str(), strerror(errno));
-    log_info("funeos: sd repair %d still runs\n", (int)pid);
+    log_event("funeos: sd repair %d still runs\n", (int)pid);
     return true;
 }
 
@@ -4795,7 +4796,7 @@ void SdMachine::run_begin(RunTrigger t)
     run_.trigger = t;
     run_.start = now();
     run_moved_ = now();
-    log_info("funeos: sd run %u starts, trigger %d\n", run_.id, (int)t);
+    log_event("funeos: sd run %u starts, trigger %d\n", run_.id, (int)t);
 }
 
 void SdMachine::run_step(RunStep s)
@@ -4817,8 +4818,8 @@ void SdMachine::run_end(const char* why)
     keep_ = false;
     if (!run_.live)
         return;
-    log_info("funeos: sd run %u ends in %s: %s, %lld ms\n", run_.id, run_step_name(run_.step), why,
-             (long long)(now() - run_.start));
+    log_event("funeos: sd run %u ends in %s: %s, %lld ms\n", run_.id, run_step_name(run_.step), why,
+              (long long)(now() - run_.start));
     run_.live = false;
 }
 

@@ -11,6 +11,7 @@
 #include "../board/board.h"
 #include "../core/ifaces.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../lib/cards.h"
 #include "../lib/util.h"
 #include "a105update.h"
@@ -142,7 +143,7 @@ void Sys::start(int64_t now)
     std::string rel = trim(read_small(sd_.paths().release));
     ::unlink(sd_.paths().release.c_str());
     sd_.reconcile();
-    log_info("funeos: sd start %s, disk %s\n", sd_state_name(sd_.state()), sd_.disk().c_str());
+    log_event("funeos: sd start %s, disk %s\n", sd_state_name(sd_.state()), sd_.disk().c_str());
     if (!rel.empty())
         died(rel.substr(0, rel.find(' ')));
     if constexpr (board::a105_card(board::kUpdateKind)) {
@@ -184,7 +185,7 @@ void Sys::start(int64_t now)
                 set_pl_went("");
             back = false;
             ::unlink((data_ + "/player.allow").c_str());
-            log_info("funeos: the go back did not install, player.allow removed\n");
+            log_event("funeos: the go back did not install, player.allow removed\n");
         }
         FwMark k;
         for (bool go : {true, false})
@@ -194,7 +195,7 @@ void Sys::start(int64_t now)
             }
         SysEvent q{SysEvent::PlEnded};
         if (!line.empty() && fw_quiet_line(line, q.quiet)) {
-            log_info("funeos: quiet result %s\n", line.c_str());
+            log_event("funeos: quiet result %s\n", line.c_str());
             if (q.quiet.word == "ok")
                 q.quiet.keep = keep;
             push(q);
@@ -215,10 +216,10 @@ void Sys::start(int64_t now)
         }
         std::string mark = run_ + "/funeos.quiet", got = read_mark(mark);
         if (!got.empty() && fw_quiet_mark(got, q.quiet)) {
-            log_info("funeos: quiet mark %s %s %u\n", q.quiet.word.c_str(), q.quiet.version.c_str(), q.quiet.seq);
+            log_event("funeos: quiet mark %s %s %u\n", q.quiet.word.c_str(), q.quiet.version.c_str(), q.quiet.seq);
             push(q);
         } else if (!got.empty()) {
-            log_info("funeos: quiet mark not read: %s\n", got.c_str());
+            log_event("funeos: quiet mark not read: %s\n", got.c_str());
         }
         ::unlink(mark.c_str());
         ::unlink((run_ + "/funeos.screen").c_str());
@@ -308,7 +309,7 @@ void Sys::note(SdNote n)
         khold_ = false;
         return;
     }
-    log_info("funeos: toast %s\n", note_name(n));
+    log_event("funeos: toast %s\n", note_name(n));
     push({SysEvent::Toast, n});
 }
 
@@ -341,7 +342,7 @@ int Sys::format(FormatFs fs)
             return EBUSY;
     }
     if (sd_.formattable() && !battery_ok()) {
-        log_info("funeos: toast battery under %d%%, charge or plug in first\n", update_battery_min());
+        log_event("funeos: toast battery under %d%%, charge or plug in first\n", update_battery_min());
         push({SysEvent::Toast, SdNote::RepairBattery});
         return EAGAIN;
     }
@@ -409,7 +410,7 @@ void Sys::prepped(const KDone& d)
 {
     kfresh_ = d.fresh;
     if (d.end == KEnd::Seed) {
-        log_info("funeos: format K: seed of %s %s\n", d.twin.c_str(), d.fresh ? "written" : "kept");
+        log_event("funeos: format K: seed of %s %s\n", d.twin.c_str(), d.fresh ? "written" : "kept");
         kphase_ = KPhase::Format;
         int rc = sd_.format(kfs_);
         if (rc != 0 && kphase_ == KPhase::Format) {
@@ -439,17 +440,17 @@ void Sys::prepped(const KDone& d)
 void Sys::kept(const KDone& d)
 {
     if (d.end == KEnd::Placed)
-        log_info("funeos: format K: %s placed as K\n", d.twin.c_str());
+        log_event("funeos: format K: %s placed as K\n", d.twin.c_str());
     else if (d.end == KEnd::Dropped)
         fprintf(stderr, "funeos: format K: %s: %s, the seed dropped, no K\n", d.twin.c_str(), d.why.c_str());
     else if (d.end == KEnd::Kept)
         fprintf(stderr, "funeos: format K: %s: %s, the seed stays for the next mount\n", d.twin.c_str(), d.why.c_str());
     else
-        log_info("funeos: format K: %s cut, the seed stays for the next mount\n", d.twin.c_str());
+        log_event("funeos: format K: %s cut, the seed stays for the next mount\n", d.twin.c_str());
     bool screen = kscreen_;
     keep_reset();
     if (screen) {
-        log_info("funeos: toast %s\n", note_name(SdNote::Formatted));
+        log_event("funeos: toast %s\n", note_name(SdNote::Formatted));
         push({SysEvent::Toast, SdNote::Formatted});
     }
 }
@@ -461,7 +462,7 @@ void Sys::keep_start(bool screen)
         fprintf(stderr, "funeos: format K: the card is not mounted rw or the battery is low, K waits for a mount\n");
         keep_reset();
         if (screen) {
-            log_info("funeos: toast %s\n", note_name(SdNote::Formatted));
+            log_event("funeos: toast %s\n", note_name(SdNote::Formatted));
             push({SysEvent::Toast, SdNote::Formatted});
         }
         return;
@@ -547,12 +548,12 @@ void Sys::usb_dac_scan()
     if (c == usb_card_)
         return;
     if (usb_card_ >= 0) {
-        log_info("funeos: usb audio card %d out\n", usb_card_);
+        log_event("funeos: usb audio card %d out\n", usb_card_);
         push({SysEvent::UsbAudioOut});
     }
     usb_card_ = c;
     if (c >= 0) {
-        log_info("funeos: usb audio card %d in\n", c);
+        log_event("funeos: usb audio card %d in\n", c);
         push({SysEvent::UsbAudioIn});
     }
 }
@@ -597,10 +598,10 @@ void Sys::collect()
         SysEvent::Type t = u.type == UsbEvent::Dialog        ? SysEvent::UsbDialog
                            : u.type == UsbEvent::DialogClose ? SysEvent::UsbDialogClose
                                                              : SysEvent::ConfirmClose;
-        log_info("funeos: usb %s\n",
-                t == SysEvent::UsbDialog        ? "dialog"
-                : t == SysEvent::UsbDialogClose ? "dialog closed"
-                                                : "confirm closed");
+        log_event("funeos: usb %s\n",
+                 t == SysEvent::UsbDialog        ? "dialog"
+                 : t == SysEvent::UsbDialogClose ? "dialog closed"
+                                                 : "confirm closed");
         push({t});
     }
     BatteryEvent b;
@@ -708,7 +709,7 @@ bool Sys::pl_refused(FwRefused& r) const
         return false;
     if (!fw_refused(line, r)) {
         if (line != refused_bad_)
-            log_info("funeos: player.refused not read: %s\n", line.c_str());
+            log_event("funeos: player.refused not read: %s\n", line.c_str());
         refused_bad_ = line;
         return false;
     }
@@ -742,7 +743,7 @@ bool Sys::pl_refuse(const std::string& line)
         return ::unlink(p.c_str()) == 0 || errno == ENOENT;
     FwRefused was, r;
     if (pl_refused(was) && fw_refused(line, r) && r.seq < was.seq && (fw_fixable(r.word) || !fw_fixable(was.word))) {
-        log_info("funeos: refusal %u %s kept over %u %s\n", was.seq, was.word.c_str(), r.seq, r.word.c_str());
+        log_event("funeos: refusal %u %s kept over %u %s\n", was.seq, was.word.c_str(), r.seq, r.word.c_str());
         return true;
     }
     std::string t = line + "\n";
@@ -765,9 +766,9 @@ bool Sys::pl_went(sig::WentLine& w) const
         return false;
     if (!sig::went_parse(line, w)) {
         if (line != went_bad_ && fw_plain(line))
-            log_info("funeos: player.went not read: %s\n", line.c_str());
+            log_event("funeos: player.went not read: %s\n", line.c_str());
         else if (line != went_bad_)
-            log_info("funeos: player.went not read, %zu bytes\n", line.size());
+            log_event("funeos: player.went not read, %zu bytes\n", line.size());
         went_bad_ = line;
         return false;
     }
@@ -875,7 +876,7 @@ void Sys::poll_update()
     bool was = false;
     if (fw_.take(fl, fi, fr, was)) {
         if (fr == UptCheck::Cancelled && !was) {
-            log_info("funeos: firmware list cancelled\n");
+            log_event("funeos: firmware list cancelled\n");
             fl = FwList{};
             fl.busy = true;
         }
@@ -911,7 +912,7 @@ void Sys::poll_update()
                 recovery_ = poweroff_ = true;
             }
         } else if (why == "copy cancelled" && power_wait_) {
-            log_info("funeos: update copy cancelled\n");
+            log_event("funeos: update copy cancelled\n");
             SysEvent ce{SysEvent::UpdateCancelled};
             ce.upt.why = why;
             push(ce);
@@ -932,7 +933,7 @@ void Sys::poll_update()
     if (!upt_.take(r, stamp, info))
         return;
     if (r == UptCheck::Cancelled) {
-        log_info("funeos: update check cancelled\n");
+        log_event("funeos: update check cancelled\n");
         push({SysEvent::UpdateCancelled});
         return;
     }
@@ -957,7 +958,7 @@ void Sys::poll_update()
         if (info.running || (info.sign != UptSign::Unsigned && info.seq && info.seq == image_floor())) {
             info.title = upt_same_title(info);
             info.other = upt_same_text(info);
-            log_info("funeos: update same as the running firmware, %s\n", upt_sign_name(info.sign));
+            log_event("funeos: update same as the running firmware, %s\n", upt_sign_name(info.sign));
             update_note(UpdateNote::Result, info);
             return;
         }
@@ -974,7 +975,7 @@ void Sys::poll_update()
             return;
         }
     }
-    log_info("funeos: update check ok, %s %s\n", info.name.c_str(), upt_sign_name(info.sign));
+    log_event("funeos: update check ok, %s %s\n", info.name.c_str(), upt_sign_name(info.sign));
     upt_ok_ = true;
     upt_stamp_ = stamp;
     upt_info_ = info;

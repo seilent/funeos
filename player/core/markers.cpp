@@ -11,6 +11,7 @@
 #include "clock.h"
 #include "crash.h"
 #include "log.h"
+#include "logevent.h"
 
 namespace fd {
 
@@ -82,7 +83,7 @@ void Markers::heartbeat(int64_t now)
         healthy_ = put(dir_ + "/funeos.healthy", "");
         if (healthy_) {
             crash::mark("healthy");
-            log_info("funeos: healthy after %d s\n", healthy_s_);
+            log_event("funeos: healthy after %d s\n", healthy_s_);
         }
     }
 }

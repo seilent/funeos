@@ -18,6 +18,7 @@
 #include "../board/board.h"
 #include "../core/ifaces.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../ui/tokens.h"
 #include "artid.h"
 #include "section.h"
@@ -696,9 +697,9 @@ std::shared_ptr<const Snapshot> Library::switch_to(const CardReq& r, uint32_t ge
         }
     }
     if (s)
-        log_info("funeos: library %u tracks from %s\n", s->tracks(), dir_.c_str());
+        log_event("funeos: library %u tracks from %s\n", s->tracks(), dir_.c_str());
     else if (!dir_.empty())
-        log_info("funeos: library none in %s, %s\n", dir_.c_str(), id_.fs.empty() ? "no card id" : err.c_str());
+        log_event("funeos: library none in %s, %s\n", dir_.c_str(), id_.fs.empty() ? "no card id" : err.c_str());
     if (!publish(s ? s : Snapshot::empty(), gen, false, s != nullptr))
         return nullptr;
     return s;
@@ -758,7 +759,7 @@ void Library::run()
         dir_ = o_.data_dir;
         cur = Snapshot::load(o_.data_dir, &err);
         if (cur) {
-            log_info("funeos: library %u tracks from %s\n", cur->tracks(), o_.data_dir.c_str());
+            log_event("funeos: library %u tracks from %s\n", cur->tracks(), o_.data_dir.c_str());
             publish(cur, 0, false, true);
         } else {
             fprintf(stderr, "funeos: library.bin %s, scanning from scratch\n", err.c_str());
@@ -900,21 +901,21 @@ void Library::run()
                           : st.raw_failed
                               ? ", raw pass failed, " + std::to_string(st.raw_fails) + " since start: " + st.raw_why
                               : ", no raw pass: " + st.raw_why;
-        log_info("funeos: scan%s %s: %u tracks, %u parsed, %u reused, %u removed, %u not read, %u unplayable in %lld "
-                 "ms, raw %lld ms, %u changed dirs, peak anon %ld kB, %u books, %u to split, %u mp3 walks in %lld "
-                 "ms%s%s%s%s%s%s%s%s\n",
-                of.c_str(),
-                st.status != ScanStatus::Done ? (st.status == ScanStatus::CardOut ? "card out" : "failed")
-                : st.confirmed                ? "unchanged (confirmed)"
-                : st.unchanged                ? "unchanged"
-                                              : "done",
-                st.tracks, st.parsed, st.reused, st.removed, not_read_count(st.not_read, st.not_read_held),
-                st.unplayable,
-                (long long)st.ms, (long long)st.raw_ms, st.changed_dirs, st.peak_anon_kb,
-                next ? next->albums() - next->music_albums() : 0, st.reparse, st.walks, (long long)st.walk_ms,
-                st.sum_written ? ", tree.sum written" : "", st.sum_why.empty() ? "" : ", tree.sum not written: ",
-                st.sum_why.c_str(), raw.c_str(), st.unplayable ? ", unplayable first " : "",
-                st.unplayable_first.c_str(), st.error.empty() ? "" : ", ", st.error.c_str());
+        log_event("funeos: scan%s %s: %u tracks, %u parsed, %u reused, %u removed, %u not read, %u unplayable in %lld "
+                  "ms, raw %lld ms, %u changed dirs, peak anon %ld kB, %u books, %u to split, %u mp3 walks in %lld "
+                  "ms%s%s%s%s%s%s%s%s\n",
+                 of.c_str(),
+                 st.status != ScanStatus::Done ? (st.status == ScanStatus::CardOut ? "card out" : "failed")
+                 : st.confirmed                ? "unchanged (confirmed)"
+                 : st.unchanged                ? "unchanged"
+                                               : "done",
+                 st.tracks, st.parsed, st.reused, st.removed, not_read_count(st.not_read, st.not_read_held),
+                 st.unplayable,
+                 (long long)st.ms, (long long)st.raw_ms, st.changed_dirs, st.peak_anon_kb,
+                 next ? next->albums() - next->music_albums() : 0, st.reparse, st.walks, (long long)st.walk_ms,
+                 st.sum_written ? ", tree.sum written" : "", st.sum_why.empty() ? "" : ", tree.sum not written: ",
+                 st.sum_why.c_str(), raw.c_str(), st.unplayable ? ", unplayable first " : "",
+                 st.unplayable_first.c_str(), st.error.empty() ? "" : ", ", st.error.c_str());
         bool fresh = next && next != cur;
         std::vector<uint32_t> nw;
         std::shared_ptr<const Folders> fs;
@@ -1136,10 +1137,10 @@ void Library::art_ids(std::shared_ptr<const Snapshot>& cur, uint32_t gen)
         if (publish_ids(ids, gen))
             cur = ids;
     }
-    log_info("funeos: scan art ids %u albums, read %u, %llu bytes, carried %u, failed %u, pending %u, %u io errors in "
-             "%lld ms%s\n",
-             p.albums, p.read, (unsigned long long)p.bytes, p.carried, p.failed, p.pending, p.io, p.ms,
-             p.stopped ? ", stopped" : "");
+    log_event("funeos: scan art ids %u albums, read %u, %llu bytes, carried %u, failed %u, pending %u, %u io errors in "
+              "%lld ms%s\n",
+              p.albums, p.read, (unsigned long long)p.bytes, p.carried, p.failed, p.pending, p.io, p.ms,
+              p.stopped ? ", stopped" : "");
     {
         std::lock_guard<std::mutex> l(mu_);
         hashing_ = false;

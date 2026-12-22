@@ -21,6 +21,7 @@
 
 #include "../board/board.h"
 #include "../core/log.h"
+#include "../core/logevent.h"
 #include "../lib/util.h"
 #include "../svc/spawn.h"
 #include "../web/host.h"
@@ -253,7 +254,7 @@ bool UsbNet::bring_up()
     if (!sysctls() || !address() || !dhcp())
         return false;
     up_ = true;
-    log_info("funeos: usb net %s up, udhcpd %d\n", if_.c_str(), (int)pid_);
+    log_event("funeos: usb net %s up, udhcpd %d\n", if_.c_str(), (int)pid_);
     return true;
 }
 
@@ -447,7 +448,7 @@ void UsbNet::stop()
     if (pid_ <= 0)
         clean();
     if (was)
-        log_info("funeos: usb net down\n");
+        log_event("funeos: usb net down\n");
 }
 
 }

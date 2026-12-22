@@ -466,6 +466,7 @@ struct Gpu {
     EGLDisplay dpy = nullptr;
     EGLContext ctx = nullptr;
     Prog fill, tex, expo, strip, cover, ground, reground, box, scrim, mix, mixn[3];
+    std::vector<Prog> linked;
     bool strip_on = true, snap_on = true, own_log = false, no_clear = false, slot_read = false;
     int draw_time = 0, timed = 0, frame_time = 0, frame_lines = 0, tail_lines = 0, own_lines = 0, own_made = 0;
     GLint max_tex = 0;
@@ -546,8 +547,9 @@ GLuint compile(Gl& gl, GLenum type, const char* src)
     return s;
 }
 
-Prog make_prog(Gl& gl, const char* fs, const char* vs = kVs)
+Prog make_prog(Gpu& g, const char* fs, const char* vs = kVs)
 {
+    Gl& gl = g.gl;
     Prog p;
     p.id = gl.CreateProgram();
     gl.AttachShader(p.id, compile(gl, GL_VERTEX_SHADER, vs));
@@ -589,6 +591,7 @@ Prog make_prog(Gl& gl, const char* fs, const char* vs = kVs)
         gl.Uniform1i(p.s1, 1);
     if (p.s2 >= 0)
         gl.Uniform1i(p.s2, 2);
+    g.linked.push_back(p);
     return p;
 }
 
@@ -1111,6 +1114,49 @@ void warm(Gpu& g)
     d.op = GlOp::Box;
     d.fmt = fd::GlFmt::Premul;
     draw(g, d);
+    for (const Prog& p : g.linked) {
+        use(g, p);
+        g.gl.UniformMatrix4fv(p.m, 1, 0, d.m);
+        const GLint st[] = {p.st0, p.st1, p.st2}, cl[] = {p.c0, p.c1, p.c2};
+        for (int k = 0; k < fd::kGlSrcs; k++) {
+            bind_unit(g, k, g.bufs[0], GL_NEAREST);
+            sub_rect(g, st[k], g.bufs[0], d.sub[0]);
+            tap_rect(g, cl[k], g.bufs[0], d.sub[0], false);
+        }
+        g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    }
+    Buf o;
+    o.tex = src;
+    o.w = fd::board::kScreenW + 2;
+    o.h = fd::board::kScreenH + 2;
+    if constexpr (fd::board::kGlOwnCopy) {
+        if (!own_copy(g, o))
+            init_fail(gp::kErrWarm, "warm up own texture failed");
+        o.owned = true;
+        g.gl.BindFramebuffer(GL_FRAMEBUFFER, fbo);
+        g.gl.Viewport(0, 0, n, n);
+        g.vw = g.vh = (float)n;
+        scissor(g, fd::GlRect{0, 0, n, n});
+    }
+    g.bufs[1] = o;
+    GlDraw x;
+    x.op = GlOp::Mix;
+    x.blend = fd::GlBlend::Copy;
+    fd::gl_rect(x.m, 2, 2, 8, 8, n, n);
+    for (int k = 0; k < fd::kGlSrcs; k++) {
+        x.src[k] = 1;
+        x.sub[k] = fd::GlRect{0, 0, (int32_t)o.w, (int32_t)o.h};
+        x.sf[k] = fd::GlFmt::Opaque;
+    }
+    for (GlFilter f : {GlFilter::Nearest, GlFilter::Linear}) {
+        x.filter = f;
+        for (int k = 0; k < fd::kGlSrcs; k++) {
+            x.sa[k] = fd::kGlAlphaOne;
+            draw_mix(g, x, false);
+        }
+        std::fill(std::begin(x.sa), std::end(x.sa), 0u);
+    }
+    g.bufs.erase(1);
     g.bufs.erase(0);
     if constexpr (kNative) {
         int f = gl_end(g, Buf{});
@@ -1136,6 +1182,10 @@ void warm(Gpu& g)
     g.gl.BindFramebuffer(GL_FRAMEBUFFER, 0);
     if (g.gl.DeleteFramebuffers)
         g.gl.DeleteFramebuffers(1, &fbo);
+    if (o.own_fbo && g.gl.DeleteFramebuffers)
+        g.gl.DeleteFramebuffers(1, &o.own_fbo);
+    if (o.own)
+        g.gl.DeleteTextures(1, &o.own);
     GLuint ts[] = {src, dst};
     g.gl.DeleteTextures(2, ts);
     for (int k = 0; k < kUnits; k++)
@@ -1222,18 +1272,18 @@ void up(Gpu& g)
             init_fail(gp::kErrEgl, "no GL_EXT_texture_format_BGRA8888");
     }
     g.gl.GetIntegerv(GL_MAX_TEXTURE_SIZE, &g.max_tex);
-    g.fill = make_prog(g.gl, kFsFill);
-    g.tex = make_prog(g.gl, fd::board::kGlFragHigh ? kFsTex : kFsTexX);
-    g.expo = make_prog(g.gl, kFsExpo);
-    g.strip = make_prog(g.gl, fd::board::kGlFragHigh ? kFsStrip : kFsStripX);
-    g.cover = make_prog(g.gl, kFsCover);
-    g.ground = make_prog(g.gl, kFsGround);
-    g.reground = make_prog(g.gl, kFsReground);
-    g.box = make_prog(g.gl, kFsBox, kVsBox);
-    g.scrim = make_prog(g.gl, fd::board::kGlFragHigh ? kFsScrim : kFsScrimX);
-    g.mix = make_prog(g.gl, fd::board::kGlFragHigh ? kFsStripMix : kFsStripMixX);
+    g.fill = make_prog(g, kFsFill);
+    g.tex = make_prog(g, fd::board::kGlFragHigh ? kFsTex : kFsTexX);
+    g.expo = make_prog(g, kFsExpo);
+    g.strip = make_prog(g, fd::board::kGlFragHigh ? kFsStrip : kFsStripX);
+    g.cover = make_prog(g, kFsCover);
+    g.ground = make_prog(g, kFsGround);
+    g.reground = make_prog(g, kFsReground);
+    g.box = make_prog(g, kFsBox, kVsBox);
+    g.scrim = make_prog(g, fd::board::kGlFragHigh ? kFsScrim : kFsScrimX);
+    g.mix = make_prog(g, fd::board::kGlFragHigh ? kFsStripMix : kFsStripMixX);
     if constexpr (kWin) {
-        win().copy = make_prog(g.gl, kFsCopy);
+        win().copy = make_prog(g, kFsCopy);
         win().pack.reserve(kPackMax);
     }
     for (int n = 0; n < 3; n++) {
@@ -1241,7 +1291,7 @@ void up(Gpu& g)
         for (int k = 0; k <= n; k++)
             fs += kFsMixSrc[k];
         fs += kFsMixEnd;
-        g.mixn[n] = make_prog(g.gl, fs.c_str(), kVsMix);
+        g.mixn[n] = make_prog(g, fs.c_str(), kVsMix);
         if (g.mixn[n].wt < 0 || g.mixn[n].scr < 0 || g.mixn[n].st0 < 0 || g.mixn[n].c0 < 0 ||
             (n == 2 && (g.mixn[n].st2 < 0 || g.mixn[n].c2 < 0 || g.mixn[n].s2 < 0)))
             init_fail(gp::kErrGl, "program locations");

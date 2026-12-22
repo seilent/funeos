@@ -27,8 +27,9 @@ case ${BOARD:-ap80} in
         esac
         ;;
 esac
-mkfs_patch=
+mkfs_patch= udhcpc_patch=
 [[ $bb_ver != 1.31.1 ]] || mkfs_patch=$repo/build/pkg/busybox-mkfs-vfat.patch
+[[ $bb_ver != 1.31.1 ]] || udhcpc_patch=$repo/build/pkg/busybox-udhcpc-len.patch
 relay_patch=
 [[ ${BOARD:-ap80} == ap80 ]] || relay_patch=$repo/build/pkg/busybox-udhcpd-relay.patch
 stock=${FUNEOS_BUSYBOX_STOCK:-$stock}
@@ -99,7 +100,9 @@ ccid() {
         echo "$tc_sha"
     fi
 }
-stamp=$( (echo "$bb_sha"; echo "$list"; echo "$fopts"; ccid; echo "${cpu[*]}"; cat "$0" ${cfg:+"$cfg"} ${mkfs_patch:+"$mkfs_patch"} ${relay_patch:+"$relay_patch"}) | sha256sum | cut -c1-16)
+stamp=$( (echo "$bb_sha"; echo "$list"; echo "$fopts"; ccid; echo "${cpu[*]}"
+    cat "$0" ${cfg:+"$cfg"} ${mkfs_patch:+"$mkfs_patch"} ${relay_patch:+"$relay_patch"} \
+        ${udhcpc_patch:+"$udhcpc_patch"}) | sha256sum | cut -c1-16)
 lock=$dst.lock
 dst=$dst-$stamp
 fresh() { [[ -x $dst/bin/busybox ]]; }
@@ -138,6 +141,10 @@ if [[ -n $mkfs_patch ]]; then
 fi
 if [[ -n $relay_patch ]]; then
     patch -p1 -s -F0 --no-backup-if-mismatch < "$relay_patch" || { echo "busybox.sh: $relay_patch does not apply" >&2; exit 1; }
+fi
+if [[ -n $udhcpc_patch ]]; then
+    patch -p1 -s -F0 --no-backup-if-mismatch < "$udhcpc_patch" ||
+        { echo "busybox.sh: $udhcpc_patch does not apply" >&2; exit 1; }
 fi
 [[ -z $cfg && $target == host ]] || export KCONFIG_NOTIMESTAMP=1
 if [[ -n $cfg ]]; then

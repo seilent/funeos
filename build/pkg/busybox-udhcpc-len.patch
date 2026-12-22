@@ -1,0 +1,10 @@
+--- a/networking/udhcp/dhcpc.c
++++ b/networking/udhcp/dhcpc.c
+@@ -927,6 +927,7 @@
+ 	 || packet.ip.version != IPVERSION
+ 	 || packet.ip.ihl != (sizeof(packet.ip) >> 2)
+ 	 || packet.udp.dest != htons(CLIENT_PORT)
++	 || bytes < (int) (sizeof(packet.ip) + sizeof(packet.udp))
+ 	/* || bytes > (int) sizeof(packet) - can't happen */
+ 	 || ntohs(packet.udp.len) != (uint16_t)(bytes - sizeof(packet.ip))
+ 	) {

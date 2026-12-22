@@ -86,6 +86,7 @@ public:
         kParts
     };
     static constexpr int kPlateParts = PExit;
+    static constexpr int kPlateSteps = 6;
 
     void show(int64_t now, int percent, bool playing, const std::string& artist, const std::string& title);
     void dismiss()
@@ -120,8 +121,9 @@ public:
     int64_t wake_at(int64_t now) const;
     fx opacity(int64_t now) const;
     void prepare(Fonts& f, GlyphCache& g, int percent, bool playing, const std::string& artist,
-                 const std::string& title, int64_t now);
+                 const std::string& title, int64_t now, int groups);
     bool prepared(int percent, const std::string& artist, const std::string& title, bool faces) const;
+    bool waits(const Fonts& f) const { return wait_ && f.worker() && f.landed() == wait_landed_; }
     void step(Fonts& f, GlyphCache& g, int64_t now);
     void ops(Frame& fr, int64_t now, uint16_t first) const;
     int op_count(int64_t now) const;
@@ -330,7 +332,7 @@ private:
     void build_exit_glow(Fonts& f);
     void build_value(int i, Fonts& f, int value);
     void near_values(int percent, int* out) const;
-    void numbers(Fonts& f, bool spare);
+    bool numbers(Fonts& f, bool spare, bool& owed);
     void cross_lines(int64_t c, Line* line, Line* old) const;
     void look_key(const Look& l, int* out) const;
     void build_text(int i, Fonts& f, const TextStyle& st, const std::string& s, int x64, int base, Rect keep);
@@ -338,7 +340,9 @@ private:
     bool place_lines(Fonts& f, int& artist, int& title, int& tpx, Shrink& s, bool& owed) const;
     void build_line(int i, Fonts& f, const std::string& s);
     void build_readout(Fonts& f);
-    void build(Fonts& f, GlyphCache& g, bool spare);
+    void build_glow(GlyphCache& g, int k);
+    bool build_lines(Fonts& f);
+    bool build(Fonts& f, GlyphCache& g, bool spare, int groups);
     fx press_k(int64_t now) const;
     int part_alpha(int i, const Look& l, fx pk) const;
     void anchor_of(int i, int& ax, int& ay) const;
@@ -366,7 +370,10 @@ private:
     int64_t seek_to_ = 0;
     Pos at_;
     std::string readout_;
-    bool tilt_ = false, tilt_tap_ = false, built_ = false, plate_moved_ = false, blank_ = false;
+    bool tilt_ = false, tilt_tap_ = false, plate_moved_ = false, blank_ = false;
+    int plate_ = 0;
+    uint32_t wait_landed_ = 0;
+    bool wait_ = false;
     double rx_ = 0, ry_ = 0, frx_ = 0, fry_ = 0;
     int64_t up_at_ = -1, up_from_ = -1, tilt_down_ = -1, in_from_ = -1;
     fx tx_ = 0, ty_ = 0, drawn_tx_ = 0, drawn_ty_ = 0, drawn_k_ = 0, tilt_from_ = 0, tilt_lift_ = kOne;

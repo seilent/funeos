@@ -13415,6 +13415,8 @@ void App::vol_prep(int64_t now)
     vol_owed_ = vol_owed_ || moved;
     if (!(vol_owed_ || vol_retry_) || off_ || over_ == Over::Volume || !page_settled() || animating(false))
         return;
+    if (!vol_owed_ && vol_.waits(fonts_))
+        return;
     vol_owed_ = false;
     near();
     std::string artist, title;
@@ -13425,7 +13427,11 @@ void App::vol_prep(int64_t now)
     vol_retry_ = !vol_.prepared(pct, artist, title, faces);
     if (!vol_retry_)
         return;
-    vol_.prepare(fonts_, glyphs_, pct, vol_playing(), artist, title, now);
+    int budget = fonts_.budget(), press = fonts_.press_budget();
+    if (fonts_.worker())
+        fonts_.set_budget(0, 0);
+    vol_.prepare(fonts_, glyphs_, pct, vol_playing(), artist, title, now, 1);
+    fonts_.set_budget(budget, press);
     vol_retry_ = !vol_.prepared(pct, artist, title, faces);
 }
 
@@ -20984,6 +20990,7 @@ uint32_t App::ask_rescan()
         return 0;
     fonts_.drop_warm();
     warm_idle_.clear();
+    vol_owed_ = true;
     uint32_t n = rescan_();
     scan_req_ = std::max(scan_req_, n);
     return n;
@@ -21055,6 +21062,7 @@ uint32_t App::ask_rebuild()
         return 0;
     fonts_.drop_warm();
     warm_idle_.clear();
+    vol_owed_ = true;
     uint32_t n = rebuild_();
     scan_req_ = std::max(scan_req_, n);
     return n;
@@ -29595,6 +29603,7 @@ void App::tick_at(int64_t now)
         rescan_at_ = -1;
         fonts_.drop_warm();
         warm_idle_.clear();
+        vol_owed_ = true;
         if (rescan_paths_)
             rescan_paths_(deleted_);
         deleted_.clear();
@@ -47795,6 +47804,7 @@ void App::apply_library(int64_t now)
         card_dir_ = pending_card_.dir;
         fonts_.drop_warm();
         warm_idle_.clear();
+        vol_owed_ = true;
         if (marks_)
             marks_->attach_card(card_dir_);
         if (favs_)

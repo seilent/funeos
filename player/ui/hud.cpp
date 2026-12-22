@@ -7,6 +7,7 @@
 #include "../core/curves.h"
 #include "../core/gesture.h"
 #include "../core/log.h"
+#include "../core/prof.h"
 #include "../gfx/compose.h"
 #include "../gfx/fontkey.h"
 #include "../gfx/xform.h"
@@ -1300,7 +1301,7 @@ void VolumeHud::near_values(int percent, int* out) const
         out[i] = near_[i] < 0 ? std::clamp(percent + k[i] * step_, 0, 100) : near_[i];
 }
 
-void VolumeHud::numbers(Fonts& f, bool spare)
+bool VolumeHud::numbers(Fonts& f, bool spare, bool& owed)
 {
     auto ready = [&](int i, int v) { return part_[i].value == v && !part_[i].owed; };
     constexpr int kSlots[] = {PNumber, PNumLo, PNumHi, PNumLo2, PNumHi2};
@@ -1313,9 +1314,15 @@ void VolumeHud::numbers(Fonts& f, bool spare)
                 part_[kSlots[s]].ver = ++ver_seq_;
                 part_[kSlots[o]].ver = ++ver_seq_;
             }
+    bool built = false;
+    owed = false;
     for (int s = 0; s < n; s++)
-        if (!ready(kSlots[s], want[s]))
+        if (!ready(kSlots[s], want[s])) {
             build_value(kSlots[s], f, want[s]);
+            built = true;
+            owed = owed || part_[kSlots[s]].owed;
+        }
+    return built;
 }
 
 void VolumeHud::build_readout(Fonts& f)
@@ -1345,13 +1352,58 @@ void VolumeHud::build_seek(Fonts& f)
     part_seek_r_ = seek_right_;
 }
 
-void VolumeHud::build(Fonts& f, GlyphCache& g, bool spare)
+void VolumeHud::build_glow(GlyphCache& g, int k)
+{
+    int cx = kPortraitW / 2, ry = px(tok::vol_ringY);
+    int spx = px(tok::vol_skip), gx = px(tok::vol_skipX), rpx = px(tok::vol_ring), stroke = px(tok::vol_ringStroke);
+    int skip = px(tok::vol_glowSkip);
+    Coverage glow;
+    switch (k) {
+    case 0:
+        glow_coverage(g.glyph("skipPrevious", spx), skip, glow);
+        build_glyph(PGlowPrev, glow, cx - gx, ry);
+        break;
+    case 1:
+        glow_coverage(g.ring(rpx, stroke), px(tok::vol_glowRing), glow, rpx / 2);
+        build_glyph(PGlowRing, glow, cx, ry);
+        break;
+    case 2:
+        glow_coverage(g.glyph("skipNext", spx), skip, glow);
+        build_glyph(PGlowNext, glow, cx + gx, ry);
+        break;
+    case 3:
+        glow_coverage(g.glyph("plus", px(tok::vol_plus)), skip, glow);
+        build_glyph(PGlowPlus, glow, cx, px(tok::vol_plusY));
+        break;
+    default:
+        glow_coverage(g.glyph("minus", px(tok::vol_minus)), skip, glow);
+        build_glyph(PGlowMinus, glow, cx, px(tok::vol_minusY));
+        break;
+    }
+}
+
+bool VolumeHud::build(Fonts& f, GlyphCache& g, bool spare, int groups)
 {
     Scope scope(Fit::Kept, "vol");
+    static constexpr const char* kGlows[] = {"glow-prev", "glow-ring", "glow-next", "glow-plus", "glow-minus"};
+    bool lap = groups >= 0 && log_info_on();
+    prof::Use u0 = lap ? prof::use_now() : prof::Use{};
+    int64_t w0 = lap ? prof::mono_ns() : 0;
+    auto done = [&](const char* what, bool owed) {
+        if (lap) {
+            prof::Use u = prof::use_now();
+            int64_t w = prof::mono_ns();
+            log_info("funeos: vol-prep %s wall %.2f cpu %.2f minflt %ld majflt %ld%s\n", what, (w - w0) / 1e6,
+                     (u.cpu - u0.cpu) / 1e6, u.minflt - u0.minflt, u.majflt - u0.majflt, owed ? " owed" : "");
+            u0 = u;
+            w0 = w;
+        }
+        return !owed && groups > 0 && --groups == 0;
+    };
     int cx = kPortraitW / 2, ry = px(tok::vol_ringY);
-    if (!built_) {
+    if (plate_ == 0) {
         int spx = px(tok::vol_skip), gx = px(tok::vol_skipX), rpx = px(tok::vol_ring), stroke = px(tok::vol_ringStroke);
-        int d = rpx - 2 * stroke, skip = px(tok::vol_glowSkip);
+        int d = rpx - 2 * stroke;
         build_glyph(PPlus, g.glyph("plus", px(tok::vol_plus)), cx, px(tok::vol_plusY));
         build_glyph(PMinus, g.glyph("minus", px(tok::vol_minus)), cx, px(tok::vol_minusY));
         build_glyph(PPrev, g.glyph("skipPrevious", spx), cx - gx, ry);
@@ -1360,34 +1412,41 @@ void VolumeHud::build(Fonts& f, GlyphCache& g, bool spare)
         build_glyph(PPlay, g.glyph("play", play_px()), cx, ry);
         build_glyph(PPause, g.glyph("pauseWide", pause_px()), cx, ry);
         build_glyph(PDisc, g.ring(d, d / 2), cx, ry);
-        Coverage glow;
-        glow_coverage(g.glyph("skipPrevious", spx), skip, glow);
-        build_glyph(PGlowPrev, glow, cx - gx, ry);
-        glow_coverage(g.ring(rpx, stroke), px(tok::vol_glowRing), glow, rpx / 2);
-        build_glyph(PGlowRing, glow, cx, ry);
-        glow_coverage(g.glyph("skipNext", spx), skip, glow);
-        build_glyph(PGlowNext, glow, cx + gx, ry);
-        glow_coverage(g.glyph("plus", px(tok::vol_plus)), skip, glow);
-        build_glyph(PGlowPlus, glow, cx, px(tok::vol_plusY));
-        glow_coverage(g.glyph("minus", px(tok::vol_minus)), skip, glow);
-        build_glyph(PGlowMinus, glow, cx, px(tok::vol_minusY));
-        built_ = true;
+        plate_ = 1;
+        if (done("plate", false))
+            return true;
     }
+    while (plate_ < kPlateSteps) {
+        int k = plate_ - 1;
+        build_glow(g, k);
+        plate_++;
+        if (done(kGlows[k], false))
+            return true;
+    }
+    bool lw = false;
     if (!part_[PLabel].ver || part_[PLabel].owed) {
         int base;
         TextStyle ls = label_style(base);
         label_px_ = ls.px;
         build_text(PLabel, f, ls, "volume", cx * 64 - f.width64(ls, "volume") / 2, base, kScreen);
+        lw = true;
     }
     if (!part_[PExit].ver || part_[PExit].owed) {
         TextStyle es = role::volExit.style();
         int ex64, ebase;
         exit_place(f, es, ex64, ebase);
         build_text(PExit, f, es, "exit", ex64, ebase, kScreen);
+        lw = true;
     }
-    if (!part_[PExitGlow].ver || part_[PExitGlow].owed)
+    if (!part_[PExitGlow].ver || part_[PExitGlow].owed) {
         build_exit_glow(f);
-    numbers(f, spare);
+        lw = true;
+    }
+    if (lw && done("label", part_[PLabel].owed || part_[PExit].owed || part_[PExitGlow].owed))
+        return true;
+    bool nowed = false;
+    if (numbers(f, spare, nowed) && done("numbers", nowed))
+        return true;
     if (seeking_ && (part_readout_ != readout_ || part_[PReadout].owed))
         build_readout(f);
     if (seek_in_ >= 0 && (part_seek_l_ != seek_left_ || part_seek_r_ != seek_right_ || part_[PSeek].owed))
@@ -1401,11 +1460,17 @@ void VolumeHud::build(Fonts& f, GlyphCache& g, bool spare)
         part_title_.clear();
         cross_swap_ = false;
     }
-    bool moved = false, ready = f.faces_ready();
+    return build_lines(f) && done("lines", part_[PArtist].owed || part_[PTitle].owed || !lift_set_);
+}
+
+bool VolumeHud::build_lines(Fonts& f)
+{
+    bool moved = false, ready = f.faces_ready(), work = false;
     bool fresh = title_ != lift_for_ || artist_ != lift_artist_ || ready != lift_ready_;
     if (fresh || (!lift_set_ && !part_[PArtist].owed && !part_[PTitle].owed)) {
         int ab, tb, tp;
         bool owed = false;
+        work = true;
         auto wrap = [&](bool t, size_t most) {
             wrap_block(f, (t ? hud_title() : hud_artist()).style(), t ? title_ : artist_,
                        text_right() * 64 - to64(tok::vol_textX), {1, most, Break::Greedy, 0, false, false, false, true},
@@ -1435,17 +1500,22 @@ void VolumeHud::build(Fonts& f, GlyphCache& g, bool spare)
                 part_artist_.clear();
                 part_title_.clear();
             }
-            return;
+            return true;
         }
         moved = broke || ab != artist_base_ || tb != title_base_ || tp != title_px_;
         artist_base_ = ab;
         title_base_ = tb;
         title_px_ = tp;
     }
-    if (moved || part_artist_ != artist_ || part_[PArtist].owed || (artist_.empty() && !part_[PArtist].r.empty()))
+    if (moved || part_artist_ != artist_ || part_[PArtist].owed || (artist_.empty() && !part_[PArtist].r.empty())) {
         build_line(PArtist, f, artist_);
-    if (moved || part_title_ != title_ || part_[PTitle].owed || (title_.empty() && !part_[PTitle].r.empty()))
+        work = true;
+    }
+    if (moved || part_title_ != title_ || part_[PTitle].owed || (title_.empty() && !part_[PTitle].r.empty())) {
         build_line(PTitle, f, title_);
+        work = true;
+    }
+    return work;
 }
 
 bool VolumeHud::prepared(int percent, const std::string& artist, const std::string& title, bool faces) const
@@ -1453,7 +1523,7 @@ bool VolumeHud::prepared(int percent, const std::string& artist, const std::stri
     int near[4];
     near_values(percent, near);
     auto ready = [&](int i, int v) { return part_[i].value == v && !part_[i].owed; };
-    return built_ && ready(PNumber, percent) && ready(PNumLo, near[0]) && ready(PNumHi, near[1]) &&
+    return plate_ == kPlateSteps && ready(PNumber, percent) && ready(PNumLo, near[0]) && ready(PNumHi, near[1]) &&
            ready(PNumLo2, near[2]) && ready(PNumHi2, near[3]) && part_artist_ == artist && part_title_ == title &&
            !part_[PArtist].owed && !part_[PTitle].owed && part_[PLabel].ver && !part_[PLabel].owed &&
            part_[PExit].ver && !part_[PExit].owed && part_[PExitGlow].ver && !part_[PExitGlow].owed && lift_set_ &&
@@ -1461,7 +1531,7 @@ bool VolumeHud::prepared(int percent, const std::string& artist, const std::stri
 }
 
 void VolumeHud::prepare(Fonts& f, GlyphCache& g, int percent, bool playing, const std::string& artist,
-                        const std::string& title, int64_t now)
+                        const std::string& title, int64_t now, int groups)
 {
     if (visible(now))
         return;
@@ -1475,7 +1545,8 @@ void VolumeHud::prepare(Fonts& f, GlyphCache& g, int percent, bool playing, cons
     seek_in_ = seek_end_ = seek_out_ = num_cut_ = -1;
     seek_dir_ = 0;
     release();
-    build(f, g, true);
+    wait_ = !build(f, g, true, groups);
+    wait_landed_ = f.landed();
 }
 
 void VolumeHud::step(Fonts& f, GlyphCache& g, int64_t now)
@@ -1493,7 +1564,7 @@ void VolumeHud::step(Fonts& f, GlyphCache& g, int64_t now)
         tilt_ = false;
         up_at_ = -1;
     }
-    build(f, g, !visible(now) || now >= end_at());
+    build(f, g, !visible(now) || now >= end_at(), -1);
 }
 
 bool VolumeHud::part(int i, Surface& s, const uint8_t*& mask, Rect& r) const

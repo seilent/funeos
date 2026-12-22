@@ -447,6 +447,23 @@ bool load_volume(const std::string& dir, int& volume, int& gain, int* number, in
     return true;
 }
 
+std::string encode_phone(int n)
+{
+    char buf[32];
+    snprintf(buf, sizeof buf, "{\"phoneVolume\":%d}\n", std::clamp(n, 0, 255));
+    return buf;
+}
+
+bool load_phone(const std::string& dir, int& n)
+{
+    std::string s;
+    uint64_t v = 0;
+    if (!read_all(dir + "/phone.json", s) || !find_number(s, "phoneVolume", v) || v > 255)
+        return false;
+    n = int(v);
+    return true;
+}
+
 namespace {
 
 constexpr uint32_t kIdxHead = 20;

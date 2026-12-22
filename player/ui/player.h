@@ -235,6 +235,8 @@ public:
     int percent_after(int detents) const;
     void set_volume(int v, int64_t now, bool dac = false);
     void set_number(int p, int64_t now);
+    void set_phone_number(int p, int64_t now);
+    void set_phone_volume(int n, int64_t now);
     void set_headset_volume(int n);
     void set_volume_step(int pct) { step_pct_ = pct; }
     void set_max_volume(int pct);
@@ -419,6 +421,11 @@ public:
     fa::Repeat repeat() const { return q_.repeat(); }
     uint32_t crossfades() const { return fades_; }
     int volume() const { return vol_; }
+    int phone_level() const { return phone_vol_ >= 0 ? phone_vol_ : vol_; }
+    int phone_number() const
+    {
+        return phone_vol_ < 0 ? shown_percent() : board::kVolumeCurve ? phone_num_ : volume_percent(phone_vol_);
+    }
     int headset_start() const;
     int volume_cap() const { return full_ ? fa::kMaxVolume : max_; }
     int percent() const { return board::kVolumeCurve && !headset() ? num_ : volume_percent(vol_); }
@@ -696,6 +703,7 @@ private:
     int saved_vol_ = fa::kSafeVolume;
     int num_ = 0, saved_num_ = 0;
     int headset_vol_ = -1;
+    int phone_vol_ = -1, phone_num_ = 0, phone_wrote_ = -1;
     bool clamped_ = false;
     int step_pct_ = (int)(tok::volume_stepDefault >> kFxBits);
     int max_ = fa::kMaxVolume;

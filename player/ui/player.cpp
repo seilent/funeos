@@ -550,6 +550,14 @@ void Player::start_volume(bool headphones, int power_on, int max_pct, int gain)
     num_ = number_of(vol_, vol_ == saved_vol_ ? saved_num_ : -1);
     clamped_ = vol_ < saved_vol_;
     fs_ = eff;
+    if constexpr (board::kHybrid) {
+        int pv = -1;
+        if (saved && fa::load_phone(dir_, pv)) {
+            phone_wrote_ = pv;
+            phone_vol_ = snap(std::min(known ? pv : std::min(pv, fa::kSafeVolume), max_));
+            phone_num_ = number_of(phone_vol_, -1);
+        }
+    }
     if (eng_) {
         eng_->set_dac_cap(max_);
         eng_->set_volume(vol_, true);
@@ -585,6 +593,13 @@ void Player::set_max_volume(int pct)
         set_volume(max_, now_);
     if (max_ != was && !headset())
         keep_number();
+    if (phone_vol_ > volume_cap()) {
+        phone_vol_ = volume_cap();
+        phone_num_ = number_of(phone_vol_, phone_num_);
+        vol_changed_ = now_;
+        if (eng_ && mix_scope())
+            eng_->set_phone_level(phone_vol_);
+    }
 }
 
 void Player::set_full_range(bool on, bool keep)
@@ -737,6 +752,17 @@ bool Player::set_mix_scope(bool on)
         if (!eng_)
             return false;
         eng_->set_mix_scope(on);
+        if (on && !host_) {
+            if (phone_vol_ < 0) {
+                phone_vol_ = vol_;
+                phone_num_ = percent();
+            }
+            eng_->set_phone_level(phone_vol_);
+            log_event("funeos: two levels on, music N %d, phone N %d\n", vol_, phone_vol_);
+        } else if (!on && !host_) {
+            eng_->set_phone_level(-1);
+            log_event("funeos: two levels off, N %d\n", vol_);
+        }
         if (!on) {
             bool d = dop_wanted();
             if (d != dop_) {
@@ -2597,6 +2623,41 @@ void Player::set_number(int p, int64_t now)
         eng_->set_volume(vol_, true);
 }
 
+void Player::set_phone_number(int p, int64_t now)
+{
+    if constexpr (board::kHybrid) {
+        p = std::clamp(p, 0, 100);
+        int v = std::min(scale_n(p, board::kVolumeCurve ? max_ : fa::kMaxVolume), volume_cap());
+        phone_num_ = board::kVolumeCurve ? p : volume_percent(v);
+        vol_changed_ = now;
+        if (v == phone_vol_)
+            return;
+        phone_vol_ = v;
+        if (eng_ && mix_scope_)
+            eng_->set_phone_level(phone_vol_);
+    } else {
+        (void)p;
+        (void)now;
+    }
+}
+
+void Player::set_phone_volume(int n, int64_t now)
+{
+    if constexpr (board::kHybrid) {
+        int v = snap(std::min(n, volume_cap()));
+        vol_changed_ = now;
+        if (v == phone_vol_)
+            return;
+        phone_vol_ = v;
+        phone_num_ = number_of(v, -1);
+        if (eng_ && mix_scope_)
+            eng_->set_phone_level(phone_vol_);
+    } else {
+        (void)n;
+        (void)now;
+    }
+}
+
 int Player::headset_start() const
 {
     if (headset_vol_ < 0)
@@ -4065,6 +4126,11 @@ void Player::save_state()
     if (board::kHasFullScale)
         st.gain = fs_;
     persist_->write(dir_ + "/state.json", bytes(fa::encode_state(st)), "", board::kDataMode);
+    if constexpr (board::kHybrid)
+        if (phone_vol_ >= 0 && phone_vol_ != phone_wrote_) {
+            persist_->write(dir_ + "/phone.json", bytes(fa::encode_phone(phone_vol_)), "", board::kDataMode);
+            phone_wrote_ = phone_vol_;
+        }
 }
 
 uint32_t Player::resolve(uint32_t row) const

@@ -272,6 +272,7 @@ trait kReceiverPeriod 512
 trait kReceiverPeriods 40
 trait kReceiverStart 2048
 trait kHybrid 0
+trait kVolumeRamp 0
 trait kPcmRateMin 44100
 trait kPcmRateMax 192000
 trait kInternalCardId "sonysoccard"

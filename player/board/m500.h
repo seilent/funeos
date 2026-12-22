@@ -269,6 +269,7 @@ constexpr int kSaverSlotLeadMs = 0;
 constexpr bool kSaverDropBehind = false;
 constexpr bool kBtCleared = true;
 constexpr bool kHybrid = false;
+constexpr bool kVolumeRamp = false;
 constexpr uint32_t kReceiverPeriod = 512;
 constexpr uint32_t kReceiverPeriods = 4;
 constexpr uint32_t kReceiverStart = 0;

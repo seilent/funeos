@@ -270,6 +270,7 @@ trait kReceiverPeriod 512
 trait kReceiverPeriods 4
 trait kReceiverStart 0
 trait kHybrid 0
+trait kVolumeRamp 1
 trait kPcmRateMin 0
 trait kPcmRateMax 384000
 trait kInternalCardId "hibysoundcard"

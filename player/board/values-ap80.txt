@@ -162,6 +162,7 @@ trait kVolumeFloorDb2 0
 trait kEqCost {band=0.0106,pcm=0.0375,dsd={23.62,30.45,44.46,63.53},out={1.5,2.6,4.7,8.3,8.9},pipe={3.31,5.84,12.86,27.49,28.76},codec={11.4,11.4,11.4,11.4,11.4},budget=60,phone=0}
 trait kWvCost {base=-0.0017,term=0.0056,dsd={1.76,9.29,34.78},dop=3.77,line=58}
 trait kPcmCleared 1
+trait kAudioAgm 0
 trait kUsbCleared 1
 trait kAdbdKick 1
 trait kUsbDac 1

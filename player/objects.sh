@@ -6,6 +6,14 @@ rm -r "$slots"
 printf "%${jobs}s" "" >&"$jobfd"
 repro_epoch=1703156807
 fun_repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+ar_out=$fun_repo/build/pkg/out-a64/audioreach
+ar_link=(-Wl,--start-group "$ar_out"/lib/{libagm,libsndcardparser,libar-gsl,libar-acdb,libar-ats,libar-gpr,libar-osal,libar-util}.a
+    "$ar_out"/lib/{libar-spfhdrs,libtinyalsa,libexpat}.a -Wl,--end-group)
+
+ar_check() {
+    ((lsmode)) || [[ -f $ar_out/lib/libagm.a ]] ||
+        { echo "build.sh: no libagm.a in $ar_out, run build/m500/audioreach.sh" >&2; exit 1; }
+}
 
 repro_check() {
     local paths=() day clock bad f s

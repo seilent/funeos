@@ -159,6 +159,17 @@ libs=(libagm libsndcardparser libar-acdb libar-ats libar-gpr libar-gsl libar-osa
 for l in "${libs[@]}"; do
     cp "$st/usr/lib/$l.a" "$dst.part/lib/"
 done
+nm=$bin/$tc_host-nm
+"$nm" -g --defined-only "$dst.part/lib/libtinyalsa.a" | awk 'NF == 3 {print $3, "fd_ar_" $3}' | sort -u > "$src/tinyalsa.syms"
+grep -qx 'pcm_open fd_ar_pcm_open' "$src/tinyalsa.syms" && grep -qx 'mixer_open fd_ar_mixer_open' "$src/tinyalsa.syms" ||
+    { echo "$me: libtinyalsa.a defines no pcm_open or mixer_open" >&2; exit 1; }
+for l in "${libs[@]}"; do
+    "$bin/$tc_host-objcopy" --redefine-syms="$src/tinyalsa.syms" "$dst.part/lib/$l.a"
+done
+left=$("$nm" -A "$dst.part/lib/"*.a | grep -cE ' [TU] (pcm|mixer)_open$' || true)
+[[ $left == 0 ]] || { echo "$me: $left tinyalsa names left unrenamed in the libraries" >&2; exit 1; }
+[[ $("$nm" -A "$dst.part/lib/libagm.a" | grep -cE ' U fd_ar_' || true) != 0 ]] ||
+    { echo "$me: libagm.a calls no renamed tinyalsa name" >&2; exit 1; }
 cp -r "$st/usr/include" "$dst.part/include"
 cp "$src/pd-mapper/pd-mapper" "$src/fastrpc/adsprpcd" "$dst.part/bin/"
 cp "$src/graphservices/LICENSE" "$dst.part/licenses/audioreach-graphservices.txt"

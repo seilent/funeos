@@ -5,6 +5,7 @@ SECTIONS
         __rt_start = .;
         */fa/output.o(.text .text.* .rodata .rodata.*)
         */fa/alsa.o(.text .text.* .rodata .rodata.*)
+        */fa/agmsink.o(.text .text.* .rodata .rodata.*)
         */fa/pipesink.o(.text .text.* .rodata .rodata.*)
         */fa/resample.o(.text .text.* .rodata .rodata.*)
         */fa/ratestage.o(.text .text.* .rodata .rodata.*)

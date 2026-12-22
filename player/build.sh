@@ -947,6 +947,7 @@ audio() {
     [[ $board == dx160 ]] && aobjs+=("$a/fa/sysmixer.o")
     [[ $board == pb && $target == "$arch" ]] && aobjs+=("$a/fa/alsalib.o")
     [[ $target == "$arch" && $board != pb ]] && aobjs+=("$a/fa/alsa.o" "$a/fa/alsamixer.o")
+    [[ $target == "$arch" && $board == m500 ]] && aobjs+=("$a/fa/agmsink.o" "${ar_link[@]}")
     local more=("$a/@find:fdk,mad,alac,ogg,tremor,opus,opusfile,demac,wavpack")
     ((lsmode)) || mapfile -t more < <(find "$a/fdk" "$a/mad" "$a/alac" "$a/ogg" "$a/tremor" "$a/opus" "$a/opusfile" "$a/demac" \
         "$a/wavpack" -name '*.o' | sort)

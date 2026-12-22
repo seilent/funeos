@@ -151,6 +151,7 @@
 #include "devctl.h"
 #endif
 #if defined(FD_ALSA) && !defined(FD_BOARD_PB)
+#include "../audio/src/agmsink.h"
 #include "../audio/src/alsa.h"
 #endif
 #if defined(FD_ALSA) && defined(FD_BOARD_PB)
@@ -15571,7 +15572,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     }
 
 #if defined(FD_ALSA) && !defined(FD_BOARD_PB)
-    std::unique_ptr<fa::AlsaSink> sink;
+    std::unique_ptr<fa::Sink> sink;
     std::unique_ptr<fa::AlsaSink> coax;
     std::unique_ptr<fa::RouteSink> wired;
     std::unique_ptr<fa::AlsaSink> usb_dac;
@@ -15589,7 +15590,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     std::unique_ptr<fa::NullSink> null_sink;
 #if defined(FD_ALSA) && !defined(FD_BOARD_PB)
     if (FD_DEV_ENV("FUNEOS_NO_AUDIO", "0") == "0" && access((paths().dev + "/noaudio").c_str(), F_OK) != 0) {
-        sink = std::make_unique<fa::AlsaSink>(board::kPcmCard, board::kPcmDevice);
+        if constexpr (board::kAudioAgm)
+            sink = fa::agm_sink();
+        else
+            sink = std::make_unique<fa::AlsaSink>(board::kPcmCard, board::kPcmDevice);
         fa::Sink* dac = sink.get();
         if constexpr (board::kOutputPortCoax >= 0) {
             coax = std::make_unique<fa::AlsaSink>(board::kCoaxCard, board::kCoaxDevice);

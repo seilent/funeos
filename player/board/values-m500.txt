@@ -80,7 +80,7 @@ trait kCodecPcmMuteMs 0
 trait kCodecRampMuteMs 0
 trait kCodecDsdMuteMs 0
 trait kPrepareAtWrite 0
-trait kCtlPort ""
+trait kCtlPort "Output Select"
 trait kCodecKernel ""
 trait kCodecTables {{"","",0}}
 trait kCtlFilter ""
@@ -162,12 +162,13 @@ trait kVolumeCurve 1
 trait kVolumeFloorDb2 -141
 trait kEqCost {band=0.0096,pcm=0.0317,dsd={21.93,28.62,42.46,60.83},out={2.6,4.3,7.4,9.7,10.6},pipe={2.76,4.82,10,15.69,19.96},codec={10.4,10.4,10.4,10.4,10.4},budget=60,phone=6.4}
 trait kWvCost {base=0,term=0,dsd={0,0,0},dop=0,line=0}
-trait kPcmCleared 0
+trait kPcmCleared 1
+trait kAudioAgm 1
 trait kUsbCleared 1
 trait kAdbdKick 0
 trait kUsbDac 0
-trait kOutputPortPcm 1
-trait kOutputPortDop 1
+trait kOutputPortPcm 2
+trait kOutputPortDop 2
 trait kOutputPortOff -1
 trait kOutputPortLine -1
 trait kOutputPortCoax -1
@@ -187,13 +188,13 @@ trait kWakeIrqRtc {}
 trait kWakeIrqBt {}
 trait kWakeIrqKey {}
 trait kSleepWithRoute 0
-trait kLpaLong 0
+trait kLpaLong 1
 trait kLpaIdleWake 0
 trait kLpaBufferMs 20000
-trait kLpaRingBytes 0
-trait kLpaPeriodBytes 0
+trait kLpaRingBytes 16777216
+trait kLpaPeriodBytes 8192
 trait kLpaRingMinBytes 0
-trait kLpaShallowBytes 0
+trait kLpaShallowBytes 65536
 trait kPcmDrainState 0
 trait kLpaPeriodMs 23
 trait kLpaWakeMarginMs 4000

@@ -407,6 +407,10 @@ build() {
                 list+=("$cc|$tinyalsa/src/$s.c|$obj/tinyalsa/$s.o|-std=gnu23 -w $tinc")
             done
             list+=("$cxx|$here/src/play.cpp|$obj/fa/play.o|-std=c++17 -Wextra -Wno-unused-parameter $inc -I$tinyalsa/include")
+            if [[ $board == m500 ]]; then
+                ar_check
+                list+=("$cxx|$here/src/agmsink.cpp|$obj/fa/agmsink.o|-std=c++17 -fno-exceptions -fno-rtti -Wextra -Wno-unused-parameter $inc -I$ar_out/include")
+            fi
             list+=("$cxx|$repo/player/lib/util.cpp|$obj/lib/util.o|-std=c++17 -Wextra -Wno-unused-parameter $fadef $inc")
         fi
     fi
@@ -444,16 +448,18 @@ build() {
         local tobjs=("$obj/@find:tinyalsa")
         ((lsmode)) || mapfile -t tobjs < <(find "$obj/tinyalsa" -name '*.o' | sort)
         local play_objs=("$obj/fa/play.o" "$obj/lib/util.o" "$obj/fa/alsa.o" "$obj/fa/alsamixer.o" "${fa_objs[@]}" "${libobjs[@]}" "${tobjs[@]}")
+        [[ $board != m500 ]] || play_objs+=("$obj/fa/agmsink.o" "${ar_link[@]}")
         linkto "$out/$target/funeos-play" "$cxx" $arch_flags "${play_objs[@]}" "${ldflags[@]}" \
             -Wl,-Map,"$out/$target/funeos-play.map"
         local roots=(-Wl,-u,@roots) sym vobjs=("$obj/fa/alsa.o" "$obj/fa/pipesink.o" "$obj/fa/alsamixer.o")
         [[ " ${fa_srcs[*]} " != *" sysmixer "* ]] || vobjs+=("$obj/fa/sysmixer.o")
+        [[ $board != m500 ]] || vobjs+=("$obj/fa/agmsink.o")
         if ((lsmode == 0)); then
             roots=()
             while read -r sym; do
                 roots+=("-Wl,-u,$sym")
             done < <("${strip%strip}objdump" -r "${vobjs[@]}" |
-                awk -v r="$tc_reloc" '/^RELOCATION RECORDS FOR/ {v = /_ZTVN2fa(8AlsaSink|8PipeSink|8NullSink|9RouteSink)E/
+                awk -v r="$tc_reloc" '/^RELOCATION RECORDS FOR/ {v = /_ZTVN2fa(8AlsaSink|7AgmSink|8PipeSink|8NullSink|9RouteSink)E/
                     m = /_ZTVN2fa(9AlsaMixer|8SysMixer)E/} (v || (m && $3 ~ /10route_kept/)) && $2 == r {print $3}' |
                 grep -vE 'D[012]Ev')
         fi

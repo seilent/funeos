@@ -1801,6 +1801,8 @@ void Engine::output_loop()
         int64_t ns = lp_period_ns();
         if (lp_ramp)
             ns = int64_t(kVolTickMs) * 1000000;
+        else if (use_fd)
+            ns = sink_->deep_wait_ns(ns);
 #ifdef FD_LPA_FALLS
         else if (on_fd && !use_fd && lp_steps)
             ns = lpa_refill_wait_ns(Engine::clock_ns(CLOCK_BOOTTIME), lp_step_boot, ns);
@@ -2019,14 +2021,14 @@ void Engine::output_loop()
                     break;
                 }
 #ifdef FD_LPA_FALLS
-                if (out_w_.wait(0, backstop(lp_period_ns()), [&]() { return quit_.load(); }, sink_->poll_fd(),
-                                POLLOUT) == WaitEnd::FdError) {
+                if (out_w_.wait(0, backstop(sink_->deep_wait_ns(lp_period_ns())), [&]() { return quit_.load(); },
+                                sink_->poll_fd(), POLLOUT) == WaitEnd::FdError) {
                     poll_trace(1);
                     break;
                 }
 #else
                 lpa_idle_set(false);
-                int64_t until = backstop(lp_period_ns());
+                int64_t until = backstop(sink_->deep_wait_ns(lp_period_ns()));
                 bool err = out_w_.wait(0, until, [&]() { return quit_.load(); }, sink_->poll_fd(), POLLOUT) ==
                            WaitEnd::FdError;
                 lp_overslept(until);

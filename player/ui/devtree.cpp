@@ -279,6 +279,7 @@ struct DevTree::Surf {
     static void settings_id(App& a, const char* sc, int i, Id& id);
     static void tile_id(const Quickplay& q, int i, Id& id);
     static uint16_t tile_cls(App& a, const QpTile* t);
+    static uint16_t transport_cls(App& a);
     static const char* ring_name(const NowPlaying& p, int i);
     static bool press(App& a, Id& id);
     static bool over_press(App& a, Id& id);
@@ -1228,7 +1229,10 @@ void DevTree::Surf::pull()
     for (int i = 0; i < PullDown::kItems; i++) {
         Id id("pull");
         id.part(kPullNames[i]);
-        DevEl* e = emit(id, p.rect_of(i), cls_pull(i), 0, {SPull, i});
+        uint16_t c = cls_pull(i);
+        if (i == PullDown::Prev || i == PullDown::Play || i == PullDown::Next)
+            c |= transport_cls(app);
+        DevEl* e = emit(id, p.rect_of(i), c, 0, {SPull, i});
         if (!e)
             continue;
         const PullDown::Info& f = p.info();
@@ -1481,10 +1485,24 @@ void DevTree::Surf::tile_id(const Quickplay& q, int i, Id& id)
 
 uint16_t DevTree::Surf::tile_cls(App& a, const QpTile* t)
 {
-    if (!t || !t->svc)
+    if (!t)
         return 0;
+    uint16_t c = t->section == kPlayingSection || a.qp_same(*t) ? transport_cls(a) : 0;
+    if (!t->svc)
+        return c;
     const TrackView* v = a.svc_hist_ ? a.svc_hist_->view(t->svc) : nullptr;
-    return v && a.svc_recent(v->service) ? kClsNet : kClsBt;
+    return c | (v && a.svc_recent(v->service) ? kClsNet : kClsBt);
+}
+
+uint16_t DevTree::Surf::transport_cls(App& a)
+{
+    uint16_t c = a.phone_.active || (a.phone_.player && a.hold_phone()) ? kClsBt : 0;
+    if (a.web_track())
+        c |= kClsNet;
+    if (a.player_)
+        for (const std::string& p : a.player_->remote_paths())
+            c |= p.compare(0, 6, "phone:") ? kClsNet : kClsBt;
+    return c;
 }
 
 void DevTree::Surf::qp()
@@ -2108,17 +2126,18 @@ int64_t DevTree::scroll(App& app, const char* scope)
 uint16_t DevTree::key_cls(App& app, int ev_kind)
 {
     Ev k = (Ev)ev_kind;
+    uint16_t c = k == Ev::Play || k == Ev::Prev || k == Ev::Next ? Surf::transport_cls(app) : 0;
     bool select = k == Ev::KnobSelect || k == Ev::SelectDown || k == Ev::SelectUp;
     if (style_on(app))
-        return select ? kClsUnclassed : 0;
+        return c | (select ? kClsUnclassed : 0);
     if (app.over_ == Over::Adjust && !app.adj_hud_.closing())
-        return Surf::adj_cls(app);
+        return c | Surf::adj_cls(app);
     if (app.settings_.editing())
-        return cls_setting((int)app.settings_.edit_key());
+        return c | cls_setting((int)app.settings_.edit_key());
     EqPane* q = app.phase_ == Phase::Page ? app.eq_pane() : nullptr;
     if (q && q->editing())
-        return app.top() == PageId::Bt ? kClsVol | kClsBt : kClsVol;
-    return select ? Surf::focus_cls(app) : 0;
+        return c | (app.top() == PageId::Bt ? kClsVol | kClsBt : kClsVol);
+    return c | (select ? Surf::focus_cls(app) : 0);
 }
 
 bool DevTree::secret(App& app) { return app.kbd_.secret_text() || app.pair_code_open(); }

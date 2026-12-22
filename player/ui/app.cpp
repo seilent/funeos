@@ -33761,8 +33761,7 @@ const FrameSources* App::AppSrc::of(uint16_t id) const
     if constexpr (board::kStyleUi)
         if (layer_in(LayerBlock::Style, id))
             return &app.style_.src();
-    if (id == kRestPage || id == kRestGround || id == kPageList || layer_in(LayerBlock::Press, id) ||
-        layer_in(LayerBlock::Lift, id))
+    if (id == kRestPage || id == kRestGround || id == kPageList || press_layer(id))
         return &app.rest_src_;
     if (layer_in(LayerBlock::Sys, id))
         return &app.sys_src_;
@@ -46045,9 +46044,7 @@ bool App::OverSrc::extent(uint16_t id, PaintedExt& e) const
     int k = fan_sheet(id);
     if (k < 0)
         return app->jump_extent(id, e) || app->toast_src_.extent(id, e) ||
-               ((id == kPageList || id == kRestGround || layer_in(LayerBlock::Press, id) ||
-                 layer_in(LayerBlock::Lift, id)) &&
-                app->rest_src_.extent(id, e));
+               ((id == kPageList || id == kRestGround || press_layer(id)) && app->rest_src_.extent(id, e));
     if (!app->kbd_.fan_cov(k))
         return false;
     Surface v = Keyboard::fan_view(k);
@@ -46070,8 +46067,7 @@ Painted App::OverSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
         return app->panel_content(id, v, c, ox, oy, a);
     int k = fan_sheet(id);
     if (k < 0)
-        return id == kPageList || layer_in(LayerBlock::Press, id) || layer_in(LayerBlock::Lift, id)
-                   ? app->rest_src_.content(id, v, c, ox, oy, a)
+        return id == kPageList || press_layer(id) ? app->rest_src_.content(id, v, c, ox, oy, a)
                    : app->toast_src_.content(id, v, c, ox, oy, a);
     const uint8_t* m = app->kbd_.fan_cov(k);
     if (!m || v != app->kbd_.fan_seq(k))
@@ -51386,11 +51382,12 @@ static_assert(kPressStepIds <= (int)FrameScratch::kFadeSlots, "a fade slot per p
 bool App::RestSrc::extent(uint16_t id, PaintedExt& e) const
 {
     const App& a = *app;
-    if (layer_in(LayerBlock::Press, id) || layer_in(LayerBlock::Lift, id)) {
+    if (press_layer(id)) {
         int k = press_part_of(id);
-        if (k >= kPressAll || a.press_part_[k].row < 0 || !a.press_part_[k].layer)
+        if (k >= kPartsAll || a.press_part_[k].row < 0 || !a.press_part_[k].layer)
             return false;
-        bool step = layer_in(LayerBlock::Lift, id) || (id >= kPressStep && id < kPressStep + kPressStepIds);
+        bool step = layer_in(LayerBlock::Lift, id) || layer_in(LayerBlock::ListStep, id) ||
+                    (id >= kPressStep && id < kPressStep + kPressStepIds);
         e.r = a.press_part_[k].r;
         e.version = a.press_part_[k].ver;
         e.bind = PaintedBind::Whole;
@@ -51444,7 +51441,7 @@ Canvas origin_canvas(const Canvas& c, int ox, int oy)
 Painted App::RestSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const
 {
     App& p = *app;
-    if (layer_in(LayerBlock::Press, id) || layer_in(LayerBlock::Lift, id))
+    if (press_layer(id))
         return p.press_content(id, v, c, ox, oy, a);
     if (id == kPageList)
         return ox || a < 256 ? Painted::Gone : p.list_content(v, c, oy);
@@ -52802,11 +52799,11 @@ Painted App::press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, i
         return Painted::Done;
     }
     PageId pg = stack_.empty() ? PageId::Np : top();
-    bool list = k >= 0 && k < kPressAll && press_part_[k].list;
+    bool list = k >= 0 && k < kPartsAll && press_part_[k].list;
     ListView* l = list ? rest_list(pg) : press_list(pg);
     bool set = pg == PageId::Settings;
     bool rows = !list && with_row_page(pg, [](auto&) {});
-    if (k < 0 || k >= kPressAll || (!l && !set && !rows) || press_part_[k].row < 0 || !press_part_[k].layer ||
+    if (k < 0 || k >= kPartsAll || (!l && !set && !rows) || press_part_[k].row < 0 || !press_part_[k].layer ||
         v != press_part_[k].ver)
         return Painted::Gone;
     const PressPart& q = press_part_[k];
@@ -53087,7 +53084,7 @@ int App::list_pure(PageId id, ListView& v, int row, Rect box, const RestLook& lo
 
 int App::list_newest(int row, uint64_t base, bool lift) const
 {
-    int best = -1, lo = lift ? kPressParts : kPressStepPart, hi = lift ? kPressAll : kPressStepPart + kPressStepIds;
+    int best = -1, lo = lift ? kPressParts : kStepPart, hi = lift ? kPressAll : kPartsAll;
     for (int i = lo; i < hi; i++) {
         const PressPart& p = press_part_[i];
         if (p.list && p.fade == row && p.base == base && backend_.layer_whole(press_id(i), p.ver) &&
@@ -53100,7 +53097,7 @@ int App::list_newest(int row, uint64_t base, bool lift) const
 int App::list_layer(int row, Rect rows, Rect box, int view, const RestLook& look, int step, fx mix, uint64_t key,
                     uint64_t base, bool* used, int fade, bool lift)
 {
-    int k = -1, lo = lift ? kPressParts : kPressStepPart, hi = lift ? kPressAll : kPressStepPart + kPressStepIds;
+    int k = -1, lo = lift ? kPressParts : kStepPart, hi = lift ? kPressAll : kPartsAll;
     for (int i = lo; i < hi && k < 0; i++)
         if (!used[i] && press_part_[i].list && press_part_[i].key == key)
             k = i;
@@ -53177,12 +53174,12 @@ bool App::list_scan(PageId id, int64_t now, const ListGeom& g, bool build)
     Scope scope(page_fit(id), "list");
     int count = v->model()->count(), rows[4] = {live.row, fading ? v->prev_row() : -1, look.rest, look.row};
     int b = px(tok::focus_border), layers = 0;
-    bool used[kPressParts] = {};
+    bool used[kPartsAll] = {};
     uint64_t base = stamp_mix({(uint64_t)scheme_gen(), (uint64_t)(accent(ui_scheme()) & 0xFFFFFFu),
                                (uint64_t)accent_off(), (uint64_t)rest_gen_, (uint64_t)v->gen(), list_ver_});
     auto layer = [&](int r, Rect rows_r, Rect clip, const RestLook& lk, int step, fx mix, int a, Rect box, int fade) {
         if (!build)
-            return ++layers <= kPressStepIds;
+            return ++layers <= kListSteps;
         int top = v->row_px(r);
         uint64_t key = stamp_mix({base, (uint64_t)r, (uint64_t)(int64_t)rows_r.x0, (uint64_t)(int64_t)rows_r.x1,
                                   (uint64_t)(int64_t)(rows_r.y0 - top), (uint64_t)(int64_t)(rows_r.y1 - top),
@@ -53191,7 +53188,7 @@ bool App::list_scan(PageId id, int64_t now, const ListGeom& g, bool build)
         int k = list_layer(r, rows_r, box, g.view, lk, step, mix, key, base, used, fade);
         if (k < 0 && fade < 0)
             return false;
-        bool whole = k >= 0 && backend_.layer_whole((uint16_t)(kPressHalo + k), press_part_[k].ver);
+        bool whole = k >= 0 && backend_.layer_whole(press_id(k), press_part_[k].ver);
         if (!whole && fade >= 0) {
             int p = list_newest(fade, base);
             if (p >= 0 && p != k && !used[p]) {
@@ -53303,13 +53300,15 @@ bool App::list_scan(PageId id, int64_t now, const ListGeom& g, bool build)
                     list_steps_.push_back({1, -1, 256, q.intersect(strip)});
     }
     if (build) {
-        uint16_t ids[kPressParts];
+        uint16_t ids[kListSteps];
         int n = 0;
         for (int k = 0; k < kPressParts; k++)
+            press_part_[k].row = -1;
+        for (int k = kStepPart; k < kPartsAll; k++)
             if (!used[k])
                 press_part_[k].row = -1;
             else
-                ids[n++] = (uint16_t)(kPressHalo + k);
+                ids[n++] = press_id(k);
         press_warm(ids, n);
     }
     return true;

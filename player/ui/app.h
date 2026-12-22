@@ -291,6 +291,7 @@ enum class LayerBlock : uint8_t {
     Nav,
     Lift,
     Word,
+    ListStep,
     Count
 };
 
@@ -300,7 +301,7 @@ inline constexpr OpIds kLayerIds[(int)LayerBlock::Count] = {{1, 15},   {16, 16},
                                                             {382, 42}, {180, 8},  {188, 3},  {347, 2},
                                                             {274, 11}, {285, 8},  {293, 4},  {349, 12},
                                                             {kReadPage0, kReadPages}, {364, 1}, {424, 6},
-                                                            {313, 20}};
+                                                            {313, 20}, {333, 6}};
 
 constexpr OpIds layer_ids(LayerBlock b) { return kLayerIds[(int)b]; }
 
@@ -357,13 +358,26 @@ constexpr int kPressAll = kPressParts + kLiftRows;
 static_assert(layer_ids(LayerBlock::Lift).first == kLiftRow && layer_ids(LayerBlock::Lift).count == kLiftRows,
               "the lift rows are the Lift block: a layer for each row in play (live, previous and two rest rows) "
               "and a whole one more for each of the two that fade");
+constexpr uint16_t kListStep = 333;
+constexpr int kListSteps = 6, kStepPart = kPressAll, kPartsAll = kPressAll + kListSteps;
+static_assert(layer_ids(LayerBlock::ListStep).first == kListStep && layer_ids(LayerBlock::ListStep).count == kListSteps,
+              "the list steps are the ListStep block: the live and previous rows' title and ring steps and the "
+              "version's rest and focus rows");
 constexpr uint16_t press_id(int k)
 {
-    return (uint16_t)(k < kPressParts ? kPressHalo + k : kLiftRow + k - kPressParts);
+    return (uint16_t)(k < kPressParts ? kPressHalo + k
+                      : k < kPressAll ? kLiftRow + k - kPressParts
+                                      : kListStep + k - kPressAll);
 }
 constexpr int press_part_of(uint16_t id)
 {
-    return layer_in(LayerBlock::Lift, id) ? kPressParts + id - kLiftRow : id - kPressHalo;
+    return layer_in(LayerBlock::Lift, id)       ? kPressParts + id - kLiftRow
+           : layer_in(LayerBlock::ListStep, id) ? kStepPart + id - kListStep
+                                                : id - kPressHalo;
+}
+constexpr bool press_layer(uint16_t id)
+{
+    return layer_in(LayerBlock::Press, id) || layer_in(LayerBlock::Lift, id) || layer_in(LayerBlock::ListStep, id);
 }
 template <class P, class = void> inline constexpr bool kRestFramed = false;
 template <class P> inline constexpr bool kRestFramed<P, std::void_t<decltype(P::kRestFrame)>> = P::kRestFrame;
@@ -6159,7 +6173,7 @@ private:
         bool up = false, hide = false, lit = false, tq = false;
     };
     std::vector<Rect> press_holes_;
-    PressPart press_part_[kPressAll];
+    PressPart press_part_[kPartsAll];
     TileText press_text_;
     std::vector<GlowText> press_glow_;
     struct HideTest {

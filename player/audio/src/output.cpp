@@ -23,6 +23,7 @@ constexpr int kRampMs = 300;
 constexpr int kMixWaitUs = 200000;
 constexpr int kPowerWaitMs = 3000;
 constexpr int kPortHoldMs = 1000;
+constexpr int kUsbGoneMs = 500;
 constexpr uint32_t kKeepStepMs = 100, kKeepStepMaxMs = 1000;
 constexpr uint32_t kNosMaxRate = 352800;
 constexpr int kVolTickMs = 20;
@@ -576,7 +577,7 @@ void Engine::output_loop()
         if (s && (!loss_seq || seq_after(s, loss_seq)))
             loss_seq = s;
     uint64_t dl_hw = 0;
-    int64_t dl_set = 0, dl_move = 0, dl_open = 0, dl_first = -1;
+    int64_t dl_set = 0, dl_move = 0, dl_open = 0, dl_first = -1, stuck_at = 0;
     auto next_seq = [&]() {
         loss_seq = (loss_seq + 1) & 0xffffff;
         if (!loss_seq)
@@ -1606,22 +1607,25 @@ void Engine::output_loop()
             int64_t step = Engine::clock_ns(CLOCK_BOOTTIME) - lp_step_boot;
             fprintf(stderr,
                     "funeos: output stuck at %s: %u Hz%s %u bit, %lld ms since the open, %lld ms since the last step, "
-                    "%u steps since the wake, count %u, trip %u, written %llu, queued %d, xruns %u, broken %d\n",
+                    "%u steps since the wake, count %u, trip %u, written %llu, queued %d, xruns %u, broken %d, "
+                    "stalled at %lld ms monotonic\n",
                     kStuckWhy[stuck_why], fmt.rate, to, bits, (long long)((now - dl_open) / 1000000),
                     (long long)(step / 1000000), lp_steps - (lp_woke ? lp_wake_steps : 0), tr_n[kind], tr_trip,
-                    (unsigned long long)written, pos ? int(delay) : -1, sink_->xruns(), sink_->broken() ? 1 : 0);
+                    (unsigned long long)written, pos ? int(delay) : -1, sink_->xruns(), sink_->broken() ? 1 : 0,
+                    (long long)(stuck_at / 1000000));
             stuck_lines_.fetch_add(1, std::memory_order_relaxed);
             return;
         }
 #endif
         fprintf(stderr,
                 "funeos: output stuck at %s: %u Hz%s%s %u bit, %lld ms since the open, %lld ms since the last move, "
-                "first move %lld ms, written %llu, owed %u, queued %d, xruns %u, broken %d\n",
+                "first move %lld ms, written %llu, owed %u, queued %d, xruns %u, broken %d, "
+                "stalled at %lld ms monotonic\n",
                 kStuckWhy[stuck_why], fmt.rate, to, dop ? " dop" : "",
                 info.format == OutFormat::S16 ? 16u : info.format == OutFormat::S24 ? 24u : 32u,
                 (long long)((now - dl_open) / 1000000), (long long)((now - (dl_moved ? dl_move : dl_set)) / 1000000),
                 (long long)(dl_first < 0 ? -1 : dl_first / 1000000), (unsigned long long)written, owed,
-                pos ? int(delay) : -1, sink_->xruns(), sink_->broken() ? 1 : 0);
+                pos ? int(delay) : -1, sink_->xruns(), sink_->broken() ? 1 : 0, (long long)(stuck_at / 1000000));
         stuck_lines_.fetch_add(1, std::memory_order_relaxed);
     };
     auto stuck_mark = [&](uint32_t why) {
@@ -1629,6 +1633,7 @@ void Engine::output_loop()
             return;
         stuck = true;
         stuck_why = why;
+        stuck_at = dl_now();
     };
     auto dl_check = [&]() {
         if (!dl_own || !open || lng || stuck)
@@ -4618,7 +4623,7 @@ void Engine::output_loop()
             lpa_on_.store(open && lng, std::memory_order_relaxed);
         if (stuck && open) {
             bool gone = jack_gone();
-            bool usb_gone = usb_on && sink_->last_errno() == ENODEV;
+            bool usb_gone = usb_on && (sink_->last_errno() == ENODEV || sink_->card_gone());
             if (jack_out_.load(std::memory_order_acquire) || (gone && sink_->dac()) || usb_gone) {
                 sink_lost(usb_gone ? LostJackOut : jack_why());
                 continue;
@@ -4628,6 +4633,14 @@ void Engine::output_loop()
                 lpa_idle_set(false);
 #endif
                 out_w_.wait_deadline(WakeCmd, grace_end, [&]() { return quit_.load(); });
+                continue;
+            }
+            int64_t usb_end = stuck_at + int64_t(kUsbGoneMs) * 1000000;
+            if (usb_on && dl_now() < usb_end) {
+#ifndef FD_LPA_FALLS
+                lpa_idle_set(false);
+#endif
+                out_w_.wait_deadline(WakeCmd, usb_end, [&]() { return quit_.load() || sink_->card_gone(); });
                 continue;
             }
             stuck_lost();

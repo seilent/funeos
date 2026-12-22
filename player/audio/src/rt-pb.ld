@@ -21,7 +21,7 @@ SECTIONS
         */fa/xfeed.o(.text._ZN2fa9xfeed_run* .text._ZN2fa11xfeed_reset* .text._ZN2fa10xfeed_step*)
         *(.text*._ZN2fa4Sink10down_ratioERKNS_9PcmFormatE)
         *(.text*._ZNK2fa8PcmRingT*10peak_ahead* .text*._ZN2fa9Resampler8servo_atEj)
-        *(.text*._ZNK2fa4Sink12stream_stateEv .text*._ZNK2fa4Sink10last_errnoEv)
+        *(.text*._ZNK2fa4Sink12stream_stateEv .text*._ZNK2fa4Sink10last_errnoEv .text*._ZNK2fa4Sink9card_goneEv)
         *(.text*._ZN2fa4Sink4stopEv)
         */fa/width.o(.text._ZN2fa9width_run* .text._ZN2fa10width_coef* .text._ZN2fa13width_between* .text._ZN2fa10width_step*)
         */fa/tube.o(.text .text.* .rodata .rodata.*)

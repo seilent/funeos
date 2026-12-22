@@ -201,6 +201,7 @@ public:
     virtual bool broken() const { return false; }
     virtual int stream_state() const { return -1; }
     virtual int last_errno() const { return 0; }
+    virtual bool card_gone() const { return false; }
     virtual void bind_quit(const std::atomic<bool>*) {}
     virtual void time_start(StartCost*) {}
     virtual void bind_recover(void (*)(void*, uint32_t), void*) {}

@@ -403,6 +403,11 @@ int AlsaSink::last_errno() const
     return last_err_;
 }
 
+bool AlsaSink::card_gone() const
+{
+    return usb_ && !fd::usb_playback_card(sound_dir_.c_str(), card_);
+}
+
 bool AlsaSink::prepare()
 {
     if (!pcm_)

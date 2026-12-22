@@ -168,6 +168,7 @@ public:
     bool broken() const override { return cur_->broken(); }
     int stream_state() const override { return cur_->stream_state(); }
     int last_errno() const override { return cur_->last_errno(); }
+    bool card_gone() const override { return cur_->card_gone(); }
     void time_start(StartCost* c) override
     {
         a_->time_start(c);

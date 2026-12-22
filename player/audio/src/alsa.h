@@ -71,6 +71,7 @@ public:
     bool broken() const override;
     int stream_state() const override;
     int last_errno() const override;
+    bool card_gone() const override;
     const char* error() const { return error_; }
     static void set_test_cleared(bool on) { test_cleared_ = on; }
     std::string params() const;

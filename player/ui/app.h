@@ -4212,7 +4212,7 @@ private:
     void pull_snap_shown(const Frame& f, const FrameSources& src, int64_t now, bool gpu);
     void pull_snap_post();
     void pull_snap_take(const char* owed);
-    const char* pull_snap_open(const char* owed);
+    const char* pull_snap_open(const char* owed, bool always);
     void pull_snap_drop();
     bool np_rest_lag() const;
     bool home_check_live() const;
@@ -4328,7 +4328,8 @@ private:
     uint32_t pull_panel_ver(bool) const { return over_ver_; }
     static constexpr bool pull_same_shape(bool, uint32_t) { return true; }
     static constexpr void pull_rest_take(const PullDown::Info&, int64_t) {}
-    static constexpr const char* pull_snap_open(const char* owed) { return owed; }
+    static constexpr const char* pull_snap_open(const char* owed, bool) { return owed; }
+    static constexpr void pull_snap_take(const char*) {}
     static Rect pull_panel_moved() { return {}; }
     static constexpr bool panel_extent(uint16_t, PaintedExt&) { return false; }
     static constexpr Painted panel_content(uint16_t, uint32_t, Canvas&, int, int, int) { return Painted::Gone; }

@@ -11451,6 +11451,7 @@ int App::lift_page_dy() const
 
 void App::begin_overlay(Over k, int64_t now)
 {
+    const char* owed = k == Over::Jump ? animating_term(false) : nullptr;
     over_seq_++;
     albcol_drop();
     land_np_fade();
@@ -11458,6 +11459,8 @@ void App::begin_overlay(Over k, int64_t now)
     cancel_touch();
     press_clear();
     reset_presses();
+    if (k == Over::Jump)
+        owed = pull_snap_open(owed, true);
     ensure_sprites(now);
     over_ = k;
     guard_down_at_ = -1;
@@ -11497,6 +11500,8 @@ void App::begin_overlay(Over k, int64_t now)
     fbands_.band = 0;
     page_state(now, k == Over::Dialog || k == Over::Guard,
                k == Over::Sheet || k == Over::Dialog || k == Over::Guard || k == Over::Keyboard);
+    if (k == Over::Jump)
+        pull_snap_take(owed);
 }
 
 void App::lift_opener(int64_t now)
@@ -32803,7 +32808,7 @@ void App::open_pulldown(int64_t now)
     strip_.drop();
     cancel_touch();
     reset_presses();
-    owed = pull_snap_open(owed);
+    owed = pull_snap_open(owed, false);
     toast_drawn_ = false;
     over_ = Over::PullDown;
     over_closing_ = over_moving_ = false;
@@ -46597,7 +46602,8 @@ bool App::page_whole(uint32_t v) const
 {
 #ifdef FD_GL
     const PullSnap& s = pull_snap_;
-    if (over_ == Over::PullDown && s.named && v == s.under && backend_.held(s.key, s.named, s.label))
+    if ((over_ == Over::PullDown || over_ == Over::Jump) && s.named && v == s.under &&
+        backend_.held(s.key, s.named, s.label))
         return true;
 #endif
     return backend_.layer_whole(kOvPage, v);
@@ -46641,7 +46647,7 @@ uint32_t App::Twins::page_snap(const Op& o, int& key, uint32_t& label) const
 {
     const PullSnap& s = app->pull_snap_;
     if (o.kind != OpKind::Quad || o.layer != kOvPage || (o.id != kOverPage && o.id != kOverBandPage) ||
-        app->over_ != Over::PullDown || o.version != s.under)
+        (app->over_ != Over::PullDown && app->over_ != Over::Jump) || o.version != s.under)
         return 0;
     key = s.key;
     label = s.label;
@@ -46794,10 +46800,10 @@ void App::pull_snap_take(const char* owed)
     page_t_ = s.t;
 }
 
-const char* App::pull_snap_open(const char* owed)
+const char* App::pull_snap_open(const char* owed, bool always)
 {
     PullSnap& s = pull_snap_;
-    if (owed != kTermPress || phase_ != Phase::Page || !s.ok || !s.fr || !s.next || !s.fsrc)
+    if ((owed != kTermPress && (owed || !always)) || phase_ != Phase::Page || !s.ok || !s.fr || !s.next || !s.fsrc)
         return owed;
     if (!s.cmp)
         s.cmp = std::make_unique<Frame>();

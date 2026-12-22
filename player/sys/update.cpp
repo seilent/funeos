@@ -636,8 +636,8 @@ UptCheck part_in(const std::string& dir, const std::string& name, const std::str
         m.word = p.word == "bound" ? "bound" : "keep";
         return UptCheck::Bad;
     }
-    if ((::unlink(to.c_str()) != 0 && errno != ENOENT) || !fsync_dir(dir) || rename(part.c_str(), to.c_str()) != 0 ||
-        !fsync_dir(dir) || !sync_file(to))
+    if ((::unlink(to.c_str()) != 0 && errno != ENOENT) || !fsync_dir(dir) ||
+        rename_sync(part.c_str(), to.c_str()) != 0 || !fsync_dir(dir) || !sync_file(to))
         return stage_fail(m, "rename", part);
     return kept(m, dir, name);
 }

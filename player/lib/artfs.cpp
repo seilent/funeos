@@ -29,7 +29,7 @@ public:
 
     bool replace(const std::string& from, const std::string& to) override
     {
-        return ::rename(from.c_str(), to.c_str()) == 0;
+        return rename_sync(from.c_str(), to.c_str()) == 0;
     }
 
     bool exists(const std::string& path) override { return access(path.c_str(), F_OK) == 0; }

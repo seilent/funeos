@@ -82,7 +82,7 @@ bool svc_art_put(const std::string& path, const std::vector<uint8_t>& b, int64_t
     struct timespec ts[2] = {{(time_t)t, 0}, {(time_t)t, 0}};
     ok = ok && fsync(fd) == 0 && futimens(fd, ts) == 0;
     ok = ::close(fd) == 0 && ok;
-    if (!ok || rename(part.c_str(), path.c_str()) != 0) {
+    if (!ok || rename_sync(part.c_str(), path.c_str()) != 0) {
         unlink(part.c_str());
         return false;
     }

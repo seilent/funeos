@@ -8,6 +8,7 @@
 #include <unistd.h>
 
 #include "../lib/upt.h"
+#include "../lib/util.h"
 #include "update.h"
 #include "upttext.h"
 
@@ -55,7 +56,7 @@ int dir_space(const std::string& dir, uint64_t& avail, uint64_t& total);
 struct UptKeepIo {
     int (*space)(const std::string& dir, uint64_t& avail, uint64_t& total) = dir_space;
     int (*sync)(int fd) = ::fsync;
-    int (*rename)(const char* from, const char* to) = ::rename;
+    int (*rename)(const char* from, const char* to) = rename_sync;
     const std::atomic<bool>* cancel = nullptr;
 };
 

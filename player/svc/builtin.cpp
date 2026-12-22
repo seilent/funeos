@@ -12,6 +12,7 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "../lib/util.h"
 #include "proto.h"
 
 namespace fd {
@@ -24,7 +25,6 @@ constexpr int kTreeDepth = 16;
 constexpr int kDirFlags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
 constexpr int kFileFlags = O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
 constexpr int kHeldFlags = O_NOFOLLOW | O_NONBLOCK | O_NOCTTY | O_CLOEXEC;
-constexpr long kMsdosMagic = 0x4d44;
 constexpr const char* kRetired[] = {"bin",           "floor.bin",     "index.seq",       "index.cache",
                                     "index.host",    "floor.bin.tmp", "index.seq.tmp",   "index.cache.tmp",
                                     "index.host.tmp"};

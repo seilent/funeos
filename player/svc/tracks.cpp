@@ -624,7 +624,7 @@ bool SvcTracks::save()
     ok = ok && write_all(out, buf.data(), buf.size()) && fsync(out) == 0;
     if (in >= 0)
         ::close(in);
-    ok = ::close(out) == 0 && ok && rename(tmp.c_str(), path_.c_str()) == 0;
+    ok = ::close(out) == 0 && ok && rename_sync(tmp.c_str(), path_.c_str()) == 0;
     if (!ok) {
         unlink(tmp.c_str());
         return false;

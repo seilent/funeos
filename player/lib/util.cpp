@@ -12,6 +12,7 @@
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <sys/uio.h>
+#include <sys/vfs.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -240,6 +241,58 @@ bool fsync_file(int dir, const std::string& name)
     return ok;
 }
 
+bool on_card_fs(int dir, const char* name)
+{
+    struct statfs s;
+    int r = dir == AT_FDCWD ? statfs(name, &s) : fstatfs(dir, &s);
+    return r == 0 && ((long)s.f_type == kMsdosMagic || (long)s.f_type == kExfatMagic);
+}
+
+bool sync_moved(int dir, const char* name)
+{
+    if (!on_card_fs(dir, name))
+        return true;
+    int fd = ::openat(dir, name, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    bool ok = fd >= 0 && fsync(fd) == 0;
+    int e = errno;
+    if (!ok)
+        fprintf(stderr, "funeos: fsync %s: %s\n", name, strerror(e));
+    if (fd >= 0)
+        ::close(fd);
+    errno = e;
+    return ok;
+}
+
+namespace {
+
+void sync_parent(int dir, const std::string& p)
+{
+    int fd = ::openat(dir, p.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0 || (fsync(fd) != 0 && errno != EINVAL))
+        fprintf(stderr, "funeos: fsync %s: %s\n", p.c_str(), strerror(errno));
+    if (fd >= 0)
+        ::close(fd);
+}
+
+}
+
+int renameat_sync(int from_dir, const char* from, int to_dir, const char* to)
+{
+    if (::renameat(from_dir, from, to_dir, to) != 0)
+        return -1;
+    int e = errno;
+    if (on_card_fs(to_dir, to) && sync_moved(to_dir, to)) {
+        std::string a = dir_of(to), b = dir_of(from);
+        sync_parent(to_dir, a);
+        if (from_dir != to_dir || a != b)
+            sync_parent(from_dir, b);
+    }
+    errno = e;
+    return 0;
+}
+
+int rename_sync(const char* from, const char* to) { return renameat_sync(AT_FDCWD, from, AT_FDCWD, to); }
+
 namespace {
 
 bool write_segs(int fd, const std::vector<Segment>& segs)
@@ -338,7 +391,9 @@ bool write_atomic(const std::string& path, const std::vector<Segment>& segs, con
     }
     if (landed)
         *landed = true;
-    bool synced = form != WriteForm::Synced || fsync_file(AT_FDCWD, path);
+    bool synced = form == WriteForm::Synced    ? fsync_file(AT_FDCWD, path)
+                  : form == WriteForm::Replace ? sync_moved(AT_FDCWD, path.c_str())
+                                               : true;
     int e = errno;
     bool dir_ok = (fresh && !had) || fsync_dir(dir_of(path));
     if (!synced)

@@ -31,8 +31,6 @@ namespace fd {
 namespace {
 
 constexpr int kDirOpen = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
-constexpr long kMsdosMagic = 0x4d44;
-constexpr long kExfatMagic = 0x2011BAB0;
 constexpr const char* kRootLocks[] = {"playlists", "eq", "backup", "funeos-backup", "funeos-logs", "funeos-player",
                                       "wifi.txt"};
 constexpr const char* kRootTails[] = {".upt", ".sig", ".k", ".push", ".fnpl"};
@@ -181,6 +179,13 @@ int sync_rename(WebCardOps& o, int from, const std::string& a, int to, const std
         return errno;
     if (landed)
         *landed = true;
+    int moved = o.openat(to, b.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0);
+    if (moved < 0)
+        return errno;
+    int e = o.fsync(moved) != 0 ? errno : 0;
+    o.close(moved);
+    if (e)
+        return e;
     if (o.fsync(to) != 0)
         return errno;
     if (to != from && o.fsync(from) != 0)

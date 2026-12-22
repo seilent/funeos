@@ -3143,7 +3143,7 @@ void ArtService::copy_step()
     bool ok = fsync(c.out) == 0;
     ok = ::close(c.out) == 0 && ok;
     c.out = -1;
-    ok = ok && rename((base + ".new.part").c_str(), part.c_str()) == 0 && fsync_dir(dir_of(part));
+    ok = ok && rename_sync((base + ".new.part").c_str(), part.c_str()) == 0 && fsync_dir(dir_of(part));
     if (!ok) {
         copy_end(false, errno ? errno : EIO);
         return;
@@ -3379,7 +3379,7 @@ UpdCode ArtService::upd_store(const std::string& sig, const std::string& md5, st
             return UpdCode::Busy;
         }
         std::string sigd = dst + ".sig";
-        ok = (unlink(sigd.c_str()) == 0 || errno == ENOENT) && rename(part.c_str(), dst.c_str()) == 0 &&
+        ok = (unlink(sigd.c_str()) == 0 || errno == ENOENT) && rename_sync(part.c_str(), dst.c_str()) == 0 &&
              fsync_dir(upd_dir()) && write_atomic(sigd, sig.data(), sig.size(), "", 0600);
         if (!ok)
             return errno == ENOSPC ? UpdCode::NoSpace : UpdCode::WriteError;
@@ -3438,7 +3438,7 @@ UpdCode ArtService::upd_store(const std::string& sig, const std::string& md5, st
     std::string line = base_of(dst) + " " + md5 + "\n", sigd = dst + ".sig";
     ok = ok && (!slot || write_atomic(sent_record(card_root_), line.data(), line.size()));
     ok = ok && (unlink(sigd.c_str()) == 0 || errno == ENOENT) && fsync_dir(dir);
-    ok = ok && rename(part.c_str(), dst.c_str()) == 0;
+    ok = ok && rename_sync(part.c_str(), dst.c_str()) == 0;
     if (ok && !fsync_dir(dir))
         fprintf(stderr, "funeos: %s not synced\n", dir.c_str());
     ok = ok && write_atomic(sigd, sig.data(), sig.size());
@@ -3725,7 +3725,7 @@ UpdCode ArtService::pkg_store(UpdDone& d, uint32_t min_seq)
     }
     if (ok && upd_hold_.load())
         return UpdCode::Busy;
-    ok = ok && mkdirs(dir) && rename(part.c_str(), dst.c_str()) == 0;
+    ok = ok && mkdirs(dir) && rename_sync(part.c_str(), dst.c_str()) == 0;
     UpdCode code = ok ? UpdCode::Ok : errno == EROFS ? UpdCode::ReadOnly : UpdCode::WriteError;
     if (ok) {
         unlink((base + ".inf").c_str());

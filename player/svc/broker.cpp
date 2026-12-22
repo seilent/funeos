@@ -327,7 +327,7 @@ SvcFileReply SvcBroker::rename(const LinkBody& b)
     int at = parent(to, lt, ot);
     int rc = -1, e = errno;
     if (at >= 0) {
-        rc = renameat(af, lf.c_str(), at, lt.c_str());
+        rc = renameat_sync(af, lf.c_str(), at, lt.c_str());
         e = errno;
     }
     if (rc == 0)

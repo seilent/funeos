@@ -509,7 +509,7 @@ bool FetchTable::merge(int today)
     bool ok = read && wrote && pwrite_all(out, h, kHead, 0) && fsync(out) == 0;
     int err = errno;
     ok = ::close(out) == 0 && ok;
-    if (!ok || rename(part.c_str(), path_.c_str()) != 0) {
+    if (!ok || rename_sync(part.c_str(), path_.c_str()) != 0) {
         err = ok ? errno : err;
         unlink(part.c_str());
         errno = err;

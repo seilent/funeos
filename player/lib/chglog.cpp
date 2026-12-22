@@ -340,7 +340,7 @@ public:
         bool ok = ok_ && fsync(fd_) == 0;
         ok = ::close(fd_) == 0 && ok;
         fd_ = -1;
-        if (!ok || ::rename(tmp_.c_str(), path_.c_str()) != 0) {
+        if (!ok || rename_sync(tmp_.c_str(), path_.c_str()) != 0) {
             ::unlink(tmp_.c_str());
             return false;
         }
@@ -976,7 +976,7 @@ std::string aside(const std::string& files, const char* name, uint64_t epoch)
     char tag[24];
     snprintf(tag, sizeof tag, "%016llx", (unsigned long long)epoch);
     std::string to = from + ".bad-" + tag;
-    if (::rename(from.c_str(), to.c_str()) == 0)
+    if (rename_sync(from.c_str(), to.c_str()) == 0)
         return to;
     if (errno != ENOENT)
         fprintf(stderr, "funeos: chglog: %s not kept aside: %s\n", from.c_str(), strerror(errno));

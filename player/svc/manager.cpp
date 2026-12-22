@@ -418,7 +418,7 @@ bool SvcOps::read_only(const std::string& path)
 
 bool SvcOps::rename_path(const std::string& from, const std::string& to)
 {
-    return ::rename(from.c_str(), to.c_str()) == 0;
+    return rename_sync(from.c_str(), to.c_str()) == 0;
 }
 
 SvcFileRead SvcUids::load(const std::string& path, int base, int count, int base2, int count2)

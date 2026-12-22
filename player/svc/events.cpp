@@ -169,7 +169,7 @@ bool SvcEvents::load(const std::string& path, uint64_t boot)
     }
     if (v != kSvcEventsVersion) {
         std::string aside = path + ".v" + std::to_string(v);
-        bool moved = ::rename(path.c_str(), aside.c_str()) == 0;
+        bool moved = rename_sync(path.c_str(), aside.c_str()) == 0;
         fprintf(stderr, "funeos: svc: events.bin version %u, %s\n", v, moved ? "moved aside" : "not moved aside");
         return false;
     }

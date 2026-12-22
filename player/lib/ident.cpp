@@ -456,7 +456,7 @@ CardPlan Ident::plan(const std::string& root, const CardId& c) const
 CardIdState Ident::put_card(const std::string& dir, const CardPlan& plan) const
 {
     std::string path = dir + "/" + kCardIdName;
-    if (plan.aside && ::rename(path.c_str(), (dir + "/" + kCardIdBad).c_str()) != 0) {
+    if (plan.aside && rename_sync(path.c_str(), (dir + "/" + kCardIdBad).c_str()) != 0) {
         int e = errno;
         if (e == EROFS)
             return CardIdState::Bad;

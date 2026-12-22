@@ -102,6 +102,12 @@ bool urandom_read(void* out, size_t n);
 bool fail_record(const std::string& path, const char* area, const std::string& what);
 bool fsync_dir(const std::string& path);
 bool fsync_file(int dir, const std::string& name);
+constexpr long kMsdosMagic = 0x4d44;
+constexpr long kExfatMagic = 0x2011BAB0;
+bool on_card_fs(int dir, const char* name);
+bool sync_moved(int dir, const char* name);
+int renameat_sync(int from_dir, const char* from, int to_dir, const char* to);
+int rename_sync(const char* from, const char* to);
 
 inline ssize_t pwrite_at(int fd, const void* p, size_t n, off_t at) { return plat::pwrite_at(fd, p, n, at); }
 

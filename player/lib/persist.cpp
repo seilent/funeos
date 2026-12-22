@@ -867,7 +867,7 @@ std::string commit_dir(const std::string& tmp, const std::string& base, int& err
         }
         if (before)
             before(path);
-        if (::rename(tmp.c_str(), path.c_str()) == 0) {
+        if (rename_sync(tmp.c_str(), path.c_str()) == 0) {
             fsync_dir(dir);
             err = 0;
             return name;

@@ -1,10 +1,14 @@
 #pragma once
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <dirent.h>
 #include <functional>
 #include <string>
+#include <unistd.h>
+#include <vector>
 
 #include "../lib/util.h"
 
@@ -89,19 +93,48 @@ private:
         return b;
     }
 
-    std::string line(const char* why, const BatterySample& s, const BatteryClock& c) const
+    std::string field(const char* name)
     {
+        std::string own = supply_ + "/" + name;
+        if (access(own.c_str(), R_OK) == 0)
+            return own;
+        std::string dir = supply_.substr(0, supply_.rfind('/'));
+        std::vector<std::string> names;
+        if (DIR* d = opendir(dir.c_str())) {
+            while (dirent* e = readdir(d))
+                if (e->d_name[0] != '.')
+                    names.push_back(e->d_name);
+            closedir(d);
+        }
+        std::sort(names.begin(), names.end());
+        for (const std::string& n : names) {
+            std::string p = dir + "/" + n + "/" + name;
+            if (trim(read_small(dir + "/" + n + "/type")) == "Battery" && access(p.c_str(), R_OK) == 0)
+                return p;
+        }
+        return own;
+    }
+
+    std::string line(const char* why, const BatterySample& s, const BatteryClock& c)
+    {
+        if (!found_) {
+            found_ = true;
+            mv_ = field("voltage_now");
+            ma_ = field("current_now");
+            temp_ = field("temp");
+        }
         std::string st = trim(read_small(supply_ + "/status"));
         auto bit = [](bool on) { return on ? " 1" : " 0"; };
         return std::to_string(c.wall) + " up " + secs(c.up_ms) + " awake " + secs(c.awake_ms) + " " + why + " " +
                (s.capacity < 0 ? std::string("-") : std::to_string(s.capacity)) + "% " + (st.empty() ? "-" : st) +
-               " " + scaled(supply_ + "/voltage_now", 1000, false, "mV") + " " +
-               scaled(supply_ + "/current_now", 1000, false, "mA") + " " + scaled(supply_ + "/temp", 10, true, "C") +
-               " ext" + bit(s.external) + " cable" + bit(s.cable) + " charging" + bit(s.charging) + " screen" +
-               bit(s.screen) + " play" + bit(s.playing) + " bt" + bit(s.bt) + " wifi" + bit(s.wifi);
+               " " + scaled(mv_, 1000, false, "mV") + " " + scaled(ma_, 1000, false, "mA") + " " +
+               scaled(temp_, 10, true, "C") + " ext" + bit(s.external) + " cable" + bit(s.cable) + " charging" +
+               bit(s.charging) + " screen" + bit(s.screen) + " play" + bit(s.playing) + " bt" + bit(s.bt) + " wifi" +
+               bit(s.wifi);
     }
 
-    std::string supply_;
+    std::string supply_, mv_, ma_, temp_;
+    bool found_ = false;
     std::function<void(std::string)> write_;
     std::function<BatteryClock()> clock_;
     BatterySample last_;

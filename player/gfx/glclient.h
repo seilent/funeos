@@ -20,7 +20,7 @@ constexpr uint64_t kGlAsBytes = board::kGlAsFloorKb << 10;
 constexpr uint64_t kGlLogCap = 65536;
 constexpr uint64_t kGlNproc = 8;
 constexpr size_t kGlInFlight = 4;
-constexpr size_t kGlSockBurst = 144;
+constexpr size_t kGlSockBurst = 160;
 constexpr size_t kGlSockNeed = kGlInFlight * 2 * glproto::kMsgMax + kGlSockBurst * 1024;
 
 enum class GlState { Off, Starting, Up, Gone };

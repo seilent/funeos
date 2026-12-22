@@ -2432,7 +2432,7 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
         GpuWrite w;
         if (budget < row || !write(key, id, l.ver, both && !cur, w, true, d, false, both && cur))
             return false;
-        bool cols = gpu_key_def(key).kind == GpuKind::Master;
+        bool cols = gpu_key_def(key).kind == GpuKind::Master || key == gl::MvB1;
         SpanRows sr = span_rows(w, l.t.w, l.t.h, shape(key), budget, row, cols);
         prof::Scope pc(prof::Copy);
         int64_t up = 0;

@@ -9,6 +9,7 @@
 #include <cstring>
 #include <iterator>
 #include <pthread.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <unistd.h>
@@ -615,8 +616,15 @@ void Library::boot_nice(int nice)
     pid_t t = tid_.load();
     if (!boot_ || !t || nice == boot_nice_)
         return;
+    int was = boot_nice_;
     boot_nice_ = nice;
-    plat::set_nice(t, nice);
+    int rc = plat::set_nice(t, nice);
+    if ((nice == 19 || was == 19) && log_info_on()) {
+        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            std::chrono::steady_clock::now().time_since_epoch());
+        log_info("funeos: library boot nice %d to %d rc %d reads %d at %lld ms\n", was, nice, rc,
+                 ::getpriority(PRIO_PROCESS, (id_t)t), (long long)ms.count());
+    }
 }
 
 std::shared_ptr<const Snapshot> Library::switch_to(const CardReq& r, uint32_t gen)

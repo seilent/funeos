@@ -15,6 +15,7 @@
 #include <sys/utsname.h>
 #include <unistd.h>
 
+#include "../board/board.h"
 #include "../core/log.h"
 #include "../core/plat.h"
 #include "index.h"
@@ -564,7 +565,7 @@ void EnterPages::end()
         pages += v.size();
         runs += rs.size();
     }
-    if (!write_atomic(file_, out.data(), out.size())) {
+    if (!write_atomic(file_, out.data(), out.size(), "", board::kDataMode)) {
         fprintf(stderr, "funeos: enter pages: %s: %s\n", file_.c_str(), strerror(errno));
         return;
     }

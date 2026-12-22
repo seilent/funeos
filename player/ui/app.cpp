@@ -29414,7 +29414,7 @@ void App::tick_at(int64_t now)
         rt.down = down_tick_;
         rt.input = input_waiting_ && input_waiting_();
         rt.held = held || np_cold_pend_;
-        rt.rest_wait = rest_wait_;
+        rt.rest_wait = rest_wait_ || (list_run_ && !backend_.layer_whole(kRestPage, list_rest_ver_));
         rt.direct = frame_direct_;
         if (!style_on()) {
             tick_lag_ = lag;
@@ -51003,16 +51003,16 @@ void App::rest_bump(Rect r, Rect also, bool list)
                  rest_cut_stale(lg, g.r);
     Rect out[2 * kRestCut];
     if (int k = rest_cut(parts, n, out)) {
-        bool keep = !whole && rest_bound() && rest_shown_ == rest_ver_ && backend_.rest_keep(kRestPage, rest_ver_);
-        bool carry = !whole && rest_prev_ && rest_shown_ == rest_prev_ && backend_.rest_keep(kRestPage, rest_prev_);
+        bool keep = !whole && rest_bound() && backend_.rest_keep(kRestPage, rest_ver_);
+        bool carry = !whole && rest_prev_ && rest_shown_ <= rest_prev_ && backend_.rest_keep(kRestPage, rest_prev_);
         rest_log_.add(rest_ver_, rest_ver_ + 1, out, k);
-        rest_ver_++;
         if (keep) {
-            rest_prev_ = rest_shown_;
+            rest_prev_ = rest_ver_;
             rest_prev_look_ = rest_look_;
         } else if (!carry) {
             rest_prev_ = 0;
         }
+        rest_ver_++;
     }
     rest_at_ = now_;
     rest_look_.ring = rest_ring(rest_id_);
@@ -51133,10 +51133,17 @@ void App::rest_drew(Rect r)
     rest_bump(r);
     list_lead(&r, 1);
     rest_prev_ = 0;
+    rest_say_shown(rest_ver_, now_, "draw", true);
     rest_shown_ = rest_ver_;
     if (list_shown_ == lv)
         list_shown_ = list_ver_;
     press_ring_was_ = press_ring_was_.unite(ring_owed(top(), now_));
+}
+
+void App::rest_say_shown(uint32_t v, int64_t now, const char* by, bool cpu) const
+{
+    if (v > rest_shown_ && log_info_on())
+        log_info("funeos: rest shown ver %u at %lld ms, %s frame, %s\n", v, (long long)now, by, cpu ? "cpu" : "gpu");
 }
 
 void App::rest_art(PageId id)
@@ -51954,7 +51961,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     if (rest_cut_stale(list, g.r))
         rest_bump(kScreen, {}, false);
     bool moved = list && list_shown_ != list_ver_;
-    bool owned = rest_prev_ && rest_shown_ == rest_prev_ && rest_logged(rest_prev_, rest_ver_);
+    bool owned = rest_prev_ && rest_shown_ <= rest_prev_ && rest_logged(rest_prev_, rest_ver_);
     bool swap = owned && backend_.layer_whole(kRestPage, rest_ver_), toast = rest_toast(now);
     if (!(fade && fade->fading(now)) && !rest_due_ && !page_full_ && !change && !toast && !press && !swap &&
         rest_shown_ == rest_ver_ && !moved && !nav_due(now))
@@ -52060,6 +52067,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     m.thumb = t;
     m.at = now;
     page_mark(id, m, true);
+    rest_say_shown(qv, now, "rest", s == fd::Shown::Cpu);
     rest_shown_ = qv;
     if (list) {
         list_shown_ = list_ver_;
@@ -53725,11 +53733,18 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
     }
     bool stepped = stamp != list_step_stamp_;
     if (run) {
+        bool start = !list_run_;
         list_run_ = true;
-        bool owned = rest_prev_ && rest_shown_ == rest_prev_ && rest_logged(rest_prev_, rest_ver_);
-        list_rest_ver_ = backend_.layer_whole(kRestPage, rest_ver_)             ? rest_ver_
-                         : owned && backend_.layer_whole(kRestPage, rest_prev_) ? rest_prev_
-                                                                                : rest_ver_;
+        bool owned = rest_prev_ && rest_shown_ <= rest_prev_ && rest_logged(rest_prev_, rest_ver_);
+        bool vw = backend_.layer_whole(kRestPage, rest_ver_);
+        bool pw = rest_prev_ && backend_.layer_whole(kRestPage, rest_prev_);
+        list_rest_ver_ = vw ? rest_ver_ : owned && pw ? rest_prev_ : rest_ver_;
+        const uint32_t said[] = {rest_ver_, rest_prev_, rest_shown_, vw, pw};
+        if (log_info_on() && (start || !std::equal(std::begin(said), std::end(said), list_said_))) {
+            std::copy(std::begin(said), std::end(said), list_said_);
+            log_info("funeos: list rest ver %u prev %u shown %u whole %u %u\n", said[0], said[1], said[2], said[3],
+                     said[4]);
+        }
         list_run_ver_ = list_ver_;
         if (!list_look_due_)
             list_look_ = rest_look_;
@@ -53786,6 +53801,7 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
     if (full)
         page_full_ = false;
     list_cpu_ = s == fd::Shown::Cpu && !list_due_;
+    rest_say_shown(list_rest_ver_, now, "list", s == fd::Shown::Cpu);
     rest_shown_ = list_rest_ver_;
     list_shown_ = list_run_ver_;
     list_step_stamp_ = stamp;

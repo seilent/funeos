@@ -6271,6 +6271,7 @@ private:
     int rest_cut(const Rect* in, int n, Rect* out);
     void rest_bump(Rect r, Rect also = {}, bool list = true);
     void rest_drew(Rect r);
+    void rest_say_shown(uint32_t v, int64_t now, const char* by, bool cpu) const;
     void page_rest(int64_t now);
     void rest_bind(PageId id, size_t depth, uint64_t key);
     void rest_arrive(PageId id, int64_t now);
@@ -6345,6 +6346,7 @@ private:
     ListWait list_waits_[kListWaits];
     int list_waits_n_ = 0;
     uint32_t list_ver_ = 1, list_rest_ver_ = 0, list_run_ver_ = 0, list_shown_ = 0;
+    uint32_t list_said_[5] = {};
     RestLook list_look_;
     uint32_t list_seq_ = 0;
     int64_t list_check_at_ = -1;

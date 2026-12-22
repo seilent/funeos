@@ -617,7 +617,7 @@ void BtCore::link_cut(int64_t now)
     cut_due_ = false;
     if (!m_.link || m_.role != BtRole::Receiver)
         return;
-    log_info("funeos: bluetooth page exit, linked phone kept\n");
+    log_event("funeos: bluetooth page exit, linked phone kept\n");
     if (m_.window != BtWindow::None && m_.window != BtWindow::Companion)
         close_window();
     end_bonding();

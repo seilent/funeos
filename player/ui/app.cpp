@@ -49001,7 +49001,7 @@ void App::hybrid_off()
         return;
     play_owed_ = 0;
     player_->pause();
-    log_info("funeos: mix phone audio off, the card player paused\n");
+    log_event("funeos: mix phone audio off, the card player paused\n");
 }
 
 void App::bt_want(bool page)

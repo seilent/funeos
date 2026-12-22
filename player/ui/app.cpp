@@ -22704,22 +22704,64 @@ void App::hold_presses(int64_t now)
     svc_album_.hold_presses(now);
 }
 
-bool App::presses_rest(int64_t now) const
+bool App::presses_rest(int64_t now) const { return !press_busy(now); }
+
+bool App::page_presses_rest(int64_t now) const { return !page_press_busy(now); }
+
+const char* App::press_busy(int64_t now) const
 {
-    return home_press_.rest(now) && home_items_.rest(now) && qp_.presses().rest(now) && np_.presses_rest(now) &&
-           page_presses_rest(now);
+    if (!home_press_.rest(now))
+        return "homepress";
+    if (!home_items_.rest(now))
+        return "homeitems";
+    if (!qp_.presses().rest(now))
+        return "qp";
+    if (!np_.presses_rest(now))
+        return "np";
+    return page_press_busy(now);
 }
 
-bool App::page_presses_rest(int64_t now) const
+const char* App::page_press_busy(int64_t now) const
 {
-    return hub_.presses_rest(now) && search_hub_.presses_rest(now) && hits_hub_.presses_rest(now) &&
-           books_hub_.presses_rest(now) && artist_.presses_rest(now) && album_.presses_rest(now) &&
-           albcol_.presses_rest(now) &&
-           queue_.presses_rest(now) && playlists_.presses_rest(now) && list_page_.presses_rest(now) &&
-           history_.presses_rest(now) &&
-           stream_page_.presses_rest(now) && apps_page_.presses_rest(now) &&
-           bt_page_.presses_rest(now) && pair_page_.presses_rest(now) && wifi_page_.presses_rest(now) &&
-           svc_page_.presses_rest(now) && svc_artist_.presses_rest(now) && svc_album_.presses_rest(now);
+    if (!hub_.presses_rest(now))
+        return "hub";
+    if (!search_hub_.presses_rest(now))
+        return "search";
+    if (!hits_hub_.presses_rest(now))
+        return "hits";
+    if (!books_hub_.presses_rest(now))
+        return "books";
+    if (!artist_.presses_rest(now))
+        return "artist";
+    if (!album_.presses_rest(now))
+        return "album";
+    if (!albcol_.presses_rest(now))
+        return "albcol";
+    if (!queue_.presses_rest(now))
+        return "queue";
+    if (!playlists_.presses_rest(now))
+        return "playlists";
+    if (!list_page_.presses_rest(now))
+        return "list";
+    if (!history_.presses_rest(now))
+        return "history";
+    if (!stream_page_.presses_rest(now))
+        return "stream";
+    if (!apps_page_.presses_rest(now))
+        return "apps";
+    if (!bt_page_.presses_rest(now))
+        return "bt";
+    if (!pair_page_.presses_rest(now))
+        return "pair";
+    if (!wifi_page_.presses_rest(now))
+        return "wifi";
+    if (!svc_page_.presses_rest(now))
+        return "svc";
+    if (!svc_artist_.presses_rest(now))
+        return "svcartist";
+    if (!svc_album_.presses_rest(now))
+        return "svcalbum";
+    return nullptr;
 }
 
 int App::play_state() const
@@ -29317,6 +29359,7 @@ void App::tick_at(int64_t now)
         rt.down = down_tick_;
         rt.input = input_waiting_ && input_waiting_();
         rt.held = held || np_cold_pend_;
+        rt.rest_wait = rest_wait_;
         rt.direct = frame_direct_;
         if (!style_on()) {
             tick_lag_ = lag;
@@ -51214,7 +51257,7 @@ void App::page_rest(int64_t now)
         backend_.warm_layers(WarmBy::RestPage, settled ? fd::Warm::Rest : fd::Warm::Under, &rest_src_, ids,
                              rest_warm_on_ ? 2 : 0);
     }
-    bool drag = page && screen && touch_down_ && over_ == Over::None && !move_.live() && !kbd_.active() &&
+    bool drag = page && screen && finger_ && over_ == Over::None && !move_.live() && !kbd_.active() &&
                 !saver_.shown();
     if (drag != list_drag_on_) {
         list_drag_on_ = drag;
@@ -51444,23 +51487,35 @@ Painted App::RestSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
         return p.press_content(id, v, c, ox, oy, a);
     if (id == kPageList)
         return ox || a < 256 ? Painted::Gone : p.list_content(v, c, oy);
-    PaintedExt e;
-    if (id != kRestPage || !extent(id, e) || ox || a < 256)
-        return Painted::Gone;
-    bool prev = v != e.version;
-    if (prev && (!p.rest_prev_ || v != p.rest_prev_ || !p.rest_logged(v, e.version)))
-        return Painted::Gone;
-    PageId pg = p.rest_id_;
-    ListView* hv = pg == PageId::Settings ? nullptr : p.list_view(pg);
-    int hid = pg == PageId::Settings ? p.settings_.hide_row : hv ? hv->hide_title : -1;
-    p.albcol_hide_clear();
-    p.hide_row_word(pg, -1);
-    const RestLook& look = prev ? p.rest_prev_look_ : p.rest_look_;
-    Canvas o = oy ? origin_canvas(c, 0, oy) : c;
-    Painted r = p.rest_render(o, pg, look, -1, false, -1, false, p.rest_at_);
-    p.hide_row_word(pg, hid);
-    if (p.move_.live())
-        p.albcol_hide(pg);
+    auto page = [&] {
+        PaintedExt e;
+        if (id != kRestPage || !extent(id, e) || ox || a < 256)
+            return Painted::Gone;
+        bool prev = v != e.version;
+        if (prev && (!p.rest_prev_ || v != p.rest_prev_ || !p.rest_logged(v, e.version)))
+            return Painted::Gone;
+        PageId pg = p.rest_id_;
+        ListView* hv = pg == PageId::Settings ? nullptr : p.list_view(pg);
+        int hid = pg == PageId::Settings ? p.settings_.hide_row : hv ? hv->hide_title : -1;
+        p.albcol_hide_clear();
+        p.hide_row_word(pg, -1);
+        const RestLook& look = prev ? p.rest_prev_look_ : p.rest_look_;
+        Canvas o = oy ? origin_canvas(c, 0, oy) : c;
+        Painted r = p.rest_render(o, pg, look, -1, false, -1, false, p.rest_at_);
+        p.hide_row_word(pg, hid);
+        if (p.move_.live())
+            p.albcol_hide(pg);
+        return r;
+    };
+    Painted r = page();
+    if (id == kRestPage && log_info_on() && (v != p.rest_said_ver_ || r != p.rest_said_)) {
+        static const char* const kAnswers[] = {"done", "owed", "gone"};
+        const char* busy = p.press_busy(p.now_);
+        p.rest_said_ver_ = v;
+        p.rest_said_ = r;
+        log_info("funeos: rest page paint ver %u %s, move %d, press %s\n", v, kAnswers[(int)r], (int)p.move_.live(),
+                 busy ? busy : "rest");
+    }
     return r;
 }
 

@@ -3303,6 +3303,8 @@ private:
     void hold_presses(int64_t now);
     bool presses_rest(int64_t now) const;
     bool page_presses_rest(int64_t now) const;
+    const char* press_busy(int64_t now) const;
+    const char* page_press_busy(int64_t now) const;
     int play_state() const;
     void reset_presses();
     void reset_page_presses();
@@ -6140,7 +6142,8 @@ private:
     } rest_art_;
     bool rest_flat_ = false, rest_due_ = false, rest_wait_ = false, rest_warm_on_ = false, rest_switch_ = false;
     bool rest_switch_on_ = false, rest_arrive_ = false, rest_warm_under_ = false;
-    uint32_t rest_prev_ = 0;
+    uint32_t rest_prev_ = 0, rest_said_ver_ = 0;
+    Painted rest_said_ = Painted::Done;
     struct RestLook {
         int rest = -1, row = -1, col = 0, ring = -1;
         bool operator!=(const RestLook& o) const { return rest != o.rest || row != o.row || col != o.col; }

@@ -1701,10 +1701,10 @@ void GlBackend::rest_step(const RestTick& tick)
     bool own = run_.path == GpuPath::None && held_key() != 0 && in_sets(hl),
          run = run_.seq != 0 && run_.uploads && !own;
     int gate = 0;
-    if ((run || tick.press) && !tick.held && !tick.pan_wait) {
+    if ((run || tick.press) && !tick.held && !tick.pan_wait && !tick.rest_wait) {
         rest_at_ = std::max(rest_at_, tick.now + kGpuAheadMs);
         gate = run ? 1 : 2;
-    } else if (!tick.held && !tick.pan_wait && (tick.down || tick.input || tick.now < rest_at_)) {
+    } else if (!tick.held && !tick.pan_wait && !tick.rest_wait && (tick.down || tick.input || tick.now < rest_at_)) {
         gate = tick.down ? 3 : 4;
     }
     if (gate) {
@@ -3362,7 +3362,7 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
             r.calls++;
             left = std::max<int64_t>(left - bytes, 0);
             painted_add(bytes);
-            r.waits = a != Painted::Done;
+            r.waits = a == Painted::Gone;
             r.gone = a == Painted::Gone;
             r.wait_ver = e.version;
             r.wait_land = landed_;
@@ -3507,7 +3507,7 @@ void GlBackend::paint_twin(int key, PaintRec& r, const FrameSources& src, int64_
             r.calls++;
             r.secret = r.secret || e.secret;
             r.dirty = true;
-            r.waits = a != Painted::Done;
+            r.waits = a == Painted::Gone;
             r.gone = a == Painted::Gone;
             r.wait_ver = r.want;
             r.wait_land = landed_;

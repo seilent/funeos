@@ -159,6 +159,11 @@ public:
         a_->bind_recover(fn, ctx);
         b_->bind_recover(fn, ctx);
     }
+    void bind_quit(const std::atomic<bool>* q) override
+    {
+        a_->bind_quit(q);
+        b_->bind_quit(q);
+    }
     bool next_dac() const override { return (want_alt_.load() ? b_ : a_)->dac(); }
     bool own_dac() const override { return (want_alt_.load() ? b_ : a_)->own_dac(); }
     bool lpa() const override { return (want_alt_.load() ? b_ : a_)->lpa(); }
@@ -168,6 +173,7 @@ public:
         return (want_alt_.load() ? b_ : a_)->down_ratio(f, top);
     }
     int poll_fd() const override { return cur_->poll_fd(); }
+    int64_t deep_wait_ns(int64_t period_ns) override { return cur_->deep_wait_ns(period_ns); }
     bool broken() const override { return cur_->broken(); }
     int stream_state() const override { return cur_->stream_state(); }
     int last_errno() const override { return cur_->last_errno(); }

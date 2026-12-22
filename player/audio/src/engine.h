@@ -153,11 +153,13 @@ inline SinkRequest lpa_geometry(uint32_t rate)
     return r;
 }
 
-inline uint32_t lpa_shallow(uint32_t rate, uint32_t period, uint32_t buffer, const SinkRequest& plain)
+inline uint32_t lpa_shallow(uint32_t rate, uint32_t card_rate, uint32_t period, uint32_t buffer,
+                            const SinkRequest& plain)
 {
-    SinkGeometry g = sink_geometry(rate, plain, 0, 0, 0, 0);
+    SinkGeometry g = sink_geometry(card_rate, plain, 0, 0, 0, 0);
     constexpr uint32_t floor_frames = fd::board::kLpaShallowBytes / kLpaFrameBytes;
-    return std::min(buffer, std::max({3 * period, g.period * g.count, floor_frames}));
+    uint32_t card = uint32_t(uint64_t(std::max(g.period * g.count, floor_frames)) * rate / card_rate);
+    return std::min(buffer, std::max(3 * period, card));
 }
 
 inline int64_t lpa_refill_wait_ns(int64_t now, int64_t step_at, int64_t period)

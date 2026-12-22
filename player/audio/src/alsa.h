@@ -66,6 +66,7 @@ public:
         return f.rate >= fd::board::kPcmRateMin && (!fd::board::kPcmRateMax || f.rate <= fd::board::kPcmRateMax) &&
                !gap_rate(f.rate);
     }
+    uint32_t out_rate(const PcmFormat& f) const override;
     uint32_t down_ratio(const PcmFormat& f, uint32_t top) override;
     int poll_fd() const override;
     bool broken() const override;

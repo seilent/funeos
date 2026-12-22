@@ -1410,8 +1410,11 @@ void Engine::output_loop()
 
     auto want_long = [&]() { return fd::board::kLpaLong && long_want_.load(std::memory_order_relaxed); };
     auto can_long = [&](const PcmFormat& f) {
-        return fd::board::kLpaLong && !(f.pad & (kLiveFlag | kDopFlag)) && !mix_scope() && sink_->lpa() &&
-               sink_->native_rate(f);
+        if (!fd::board::kLpaLong || (f.pad & (kLiveFlag | kDopFlag)) || mix_scope() || !sink_->lpa())
+            return false;
+        PcmFormat o = f;
+        o.rate = sink_->out_rate(f);
+        return o.rate && sink_->native_rate(o);
     };
     auto lp_period_ns = [&]() { return int64_t(info.period) * 1000000000 / std::max(1u, orate); };
     const int64_t lp_nostep_ns = int64_t(fd::board::kLpaNoStepMs) * 1000000;
@@ -2384,7 +2387,8 @@ void Engine::output_loop()
     auto lp_open = [&](const PcmFormat& f, SinkInfo& si, bool lw) {
         SinkRequest plain{req_period_, req_count_};
         plain.start_one = out_pace_.load(std::memory_order_relaxed) && !(f.pad & kDopFlag);
-        SinkRequest deep = lpa_geometry(f.rate);
+        uint32_t card_rate = lw ? sink_->out_rate(f) : f.rate;
+        SinkRequest deep = lpa_geometry(card_rate);
         if (lw)
             tr_next();
         bool ok = dac_open(f, si, lw ? deep : plain);
@@ -2400,13 +2404,14 @@ void Engine::output_loop()
             refused = false;
         }
         if (ok && lw) {
+            start_frames = uint32_t(uint64_t(deep.start) * f.rate / card_rate);
             uint32_t fam = f.rate % 11025 ? 1 : 2;
             tr_opens++;
             tr_cold = tr_opens == 1 || fam != tr_fam;
             tr_fam = fam;
         }
         if (ok)
-            lp_shallow = lw ? lpa_shallow(f.rate, si.period, si.buffer, plain) : si.buffer;
+            lp_shallow = lw ? lpa_shallow(f.rate, card_rate, si.period, si.buffer, plain) : si.buffer;
         return ok;
     };
 

@@ -147,6 +147,17 @@ bool AlsaSink::gap_rate(uint32_t rate)
     return rate && !listed;
 }
 
+uint32_t AlsaSink::out_rate(const PcmFormat& f) const
+{
+    if (native_rate(f))
+        return f.rate;
+    if ((f.pad & kDopFlag) || f.channels > 2)
+        return 0;
+    auto fits = [](uint32_t r, uint32_t t) { return !gap_rate(t) && RateStage::fits(r, t); };
+    uint32_t up[kStdRateCount];
+    return fa::up_rates(f.rate, fd::board::kPcmRateMin, fd::board::kPcmRateMax, fits, up) ? up[0] : 0;
+}
+
 uint32_t AlsaSink::target(const PcmFormat& in, uint32_t channels) const
 {
     if (ceil_ && in.rate > ceil_)
@@ -323,7 +334,10 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
     uint32_t n = direct ? 1 : 0;
     tries[0] = in.rate;
     if (req.exact) {
-        if (!direct)
+        uint32_t up = direct ? 0 : out_rate(in);
+        if (up > in.rate)
+            tries[n++] = up;
+        else if (!direct)
             set_error("exact geometry needs the input rate");
     } else if (down) {
         tries[n++] = down;

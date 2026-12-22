@@ -4675,7 +4675,7 @@ private:
     void pivot_settle(PageId id, int64_t now);
     void drop_unpress();
     void pane_seen(int64_t now);
-    void pivot_lock_note(PageId id, int rule, int k, bool held, int64_t now);
+    void pivot_lock_note(PageId id, int rule, int k, bool held, int64_t now, int64_t put = -1, int64_t tick = 0);
     bool pivot_scene(PageId id) const;
     int head_slot(PageId id);
     void pivot_lead(PageId id, int64_t now, ShowOpts& o);
@@ -6083,6 +6083,7 @@ private:
     int pivot_hold_pane() const;
     bool pivot_hold_lag() const;
     void pivot_hold_put(int64_t& budget);
+    int64_t pane_prep(int k, int64_t budget);
     bool album_rest(int64_t& budget);
     bool album_lag() const;
     int pivot_target(PageId id, int target, int fslot);

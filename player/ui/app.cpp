@@ -29516,12 +29516,8 @@ void App::tick_at(int64_t now)
         bool up = gpu_p_ && gpu_p_->gpu_up(), moving = rest_animating();
         backend_.tick(!rest_tick_);
         if (!style_on()) {
-            if (pivot_hold_lag()) {
-                uint64_t sent = backend_.stats().upload;
-                int64_t budget = backend_.tick_budget() - hold_take_ - backend_.ahead_used();
-                pivot_hold_put(budget);
-                backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Prep);
-            }
+            if (pivot_hold_lag())
+                pane_prep(pivot_hold_pane(), backend_.tick_budget() - hold_take_ - backend_.ahead_used());
         }
         bool lag = up && gpu_lag(),
              run = backend_.run_seq() != 0 && backend_.run_uploads(),
@@ -50748,11 +50744,11 @@ void App::pane_seen(int64_t now)
             pane_at_[k] = {buf_gen(*bufs[k]), now};
 }
 
-void App::pivot_lock_note(PageId id, int rule, int k, bool held, int64_t now)
+void App::pivot_lock_note(PageId id, int rule, int k, bool held, int64_t now, int64_t put, int64_t tick)
 {
     if (!log_info_on())
         return;
-    char slot[32] = "held";
+    char slot[80] = "held";
 #ifdef FD_GL
     if (!held && k < 2) {
         LayerBuf& b = k ? content_ : layer_[0];
@@ -50769,6 +50765,10 @@ void App::pivot_lock_note(PageId id, int rule, int k, bool held, int64_t now)
         } else if (buf_gen(b) == piv_lseen_[k])
             rows = h - std::max(backend_.rows(role, layer, piv_lver_[k]), 0);
         snprintf(slot, sizeof slot, "owed rows %d", rows);
+    }
+    if (put >= 0) {
+        size_t n = std::strlen(slot);
+        snprintf(slot + n, sizeof slot - n, ", lock put %lld of %lld bytes", (long long)put, (long long)tick);
     }
     char twin[480] = "stale";
     if (backend_.page_twin((int)id))
@@ -50794,6 +50794,8 @@ void App::pivot_lock_note(PageId id, int rule, int k, bool held, int64_t now)
 #else
     (void)id;
     (void)held;
+    (void)put;
+    (void)tick;
     const char* twin = "stale";
 #endif
     log_info("funeos: pivot lock %s rule %d slot %s twin %s since %lld\n", page_name(), rule, slot, twin,
@@ -50881,7 +50883,17 @@ void App::pivot_settle(PageId id, int64_t now)
         }
         bool flip = block_need(id, 1) && !block_need(id, 0);
         LayerBuf& in = flip ? content_ : layer_[0];
+        int64_t put = -1, tick = 0;
 #ifdef FD_GL
+        if (hit >= 0 && pane_diffs()) {
+            tick = backend_.tick_budget();
+            put = pane_prep(hit, tick);
+            if (held(hit)) {
+                pivot_lock_note(id, 1, hit, true, now, put, tick);
+                take(hit);
+                return;
+            }
+        }
         if (!live && backend_.page_twin((int)id)) {
             pivot_lock_note(id, 2, 2, true, now);
             if (m.out().px != leave_twin_.surface().px || m.in().px != in.surface().px)
@@ -50892,7 +50904,7 @@ void App::pivot_settle(PageId id, int64_t now)
         }
 #endif
         if (hit >= 0) {
-            pivot_lock_note(id, 1, hit, false, now);
+            pivot_lock_note(id, 1, hit, false, now, put, tick);
             take(hit);
             return;
         }
@@ -51151,6 +51163,18 @@ void App::pivot_hold_put(int64_t& budget)
         return;
     pane_bind(k);
     pane_put(k, budget);
+}
+
+int64_t App::pane_prep(int k, int64_t budget)
+{
+    uint64_t sent = backend_.stats().upload;
+    if (k >= 0 && budget > 0) {
+        pane_bind(k);
+        pane_put(k, budget);
+    }
+    int64_t up = (int64_t)(backend_.stats().upload - sent);
+    backend_.spend(up, Backend::Spend::Prep);
+    return up;
 }
 
 bool App::pane_diffs() const { return gpu_p_ && gpu_p_->gpu_up() && !gpu_bad_ && !off_; }

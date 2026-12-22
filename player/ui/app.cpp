@@ -36467,7 +36467,8 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
             budget = std::min(budget, room);
         }
         a.np_band_put(n, budget, slack);
-        if (!a.np_delta_ok_ && a.np_snap_tries_ > 0 && a.np_.by_ops() && !a.np_.backdrop_fading(a.now_)) {
+        if (!a.np_delta_ok_ && a.np_snap_tries_ > 0 && a.np_.by_ops() && !a.np_.backdrop_fading(a.now_) &&
+            (board::kGlUpSpans == 0 || !a.mv_.subs_drawn)) {
             a.np_snap_tries_--;
             int64_t rest = std::min<int64_t>({slack - (int64_t)(a.backend_.stats().upload - sent),
                                               a.gpu_rest_tick_ - a.backend_.ahead_used(), budget});

@@ -85,9 +85,10 @@ constexpr fx kLeaveWordS1 = F(1.0 + 0.00462 * kLeaveOut), kLeaveRise = F(-0.681 
 constexpr Key kT3List[] = {{0, F(1.0)}, {117, F(1.11)}, {200, F(1.19)}};
 constexpr Key kT3ListA[] = {{0, F(1.0)}, {33, F(0.94)}, {83, F(0.65)}, {150, F(0.35)}, {200, F(0.14)}, {233, 0}};
 constexpr Key kT3Thumb[] = {{33, 0}, {100, F(0.4306)}, {200, F(0.7222)}, {300, F(0.9167)}, {383, F(1.0)}};
-constexpr Key kT3PivRow[] = {{267, F(0.63)},  {283, F(0.68)},  {300, F(0.75)},  {317, F(0.82)}, {333, F(0.876)},
-                             {350, F(0.924)}, {367, F(0.959)}, {383, F(0.979)}, {400, F(1.0)}};
-constexpr int kT3PivRowIn = 267, kT3PivRowLand = 400, kT3PivContent = 400;
+constexpr Key kT3PivRow[] = {{267, F(0.49)}, {283, F(0.55)}, {300, F(0.63)}, {317, F(0.68)},
+                             {333, F(0.75)}, {350, F(0.82)}, {367, F(0.86)}, {383, F(0.90)},
+                             {400, F(0.95)}, {417, F(0.97)}, {433, F(0.99)}, {450, F(1.0)}};
+constexpr int kT3PivRowIn = 267, kT3PivRowLand = 400, kT3PivContent = 567;
 constexpr fx kT3PivRowA0 = F(0.20), kT3PivRowX = F(0.59), kT3PivRowY = F(0.46);
 
 constexpr Key kT4RowDx[] = {{0, F(3.3)}, {33, F(7.9)}, {67, F(11.2)}, {100, F(13.9)}};

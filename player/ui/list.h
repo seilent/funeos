@@ -258,30 +258,21 @@ public:
     {
         fx l = rest_ ? 0 : press_.look(item(row, col), now);
         bool ring = ring_down_ && row == down_row_;
-        if (ring)
-            press_.drew(item(row, col));
         slot(row).ring_lit = ring ? l : 0;
         return kOne;
     }
     fx press_scale(int row, int col, int64_t now) const { return press_.scale(item(row, col), now); }
     fx press_frame(int row, int col, int64_t now)
     {
-        press_.drew(item(row, col));
         fx l = rest_ ? 0 : press_.look(item(row, col), now);
         return press_.ring(item(row, col), now) > 0 ? l : 0;
     }
-    fx press_look(int row, int col, int64_t now)
-    {
-        press_.drew(item(row, col));
-        return rest_ ? 0 : press_.look(item(row, col), now);
-    }
+    fx press_look(int row, int col, int64_t now) { return rest_ ? 0 : press_.look(item(row, col), now); }
     void press_record(int row, int col, int64_t now)
     {
         if (!rest_)
             press_.look(item(row, col), now);
     }
-    void press_drew(int row, int col) { press_.drew(item(row, col)); }
-    bool press_shown(int64_t now) const;
     bool press_stale(int64_t now) const;
     bool press_stale_row(int row, int64_t now) const { return press_.stale(item(row, 0), now); }
     int64_t press_due(int64_t now) const { return press_.due(now); }

@@ -218,6 +218,7 @@ public:
     void glow_holes(std::vector<Rect>& out) override;
     bool search_row(int row) const override { return rows_[pivot_].query_row && row == 0; }
     int ring_press(int64_t now, int focus, RingAt* at, fx* lit, int cap) override;
+    bool focus_ring(int row, RingAt& at) override;
     bool ring_presses_rest(int64_t now) const override { return rings_.rest(now); }
     int ring_focus() const override { return mode_ == Mode::Artist && rings_.on ? rings_.ring : -1; }
     void rings_shown(int64_t now) override { rings_.shown(now); }

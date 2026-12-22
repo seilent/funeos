@@ -714,15 +714,6 @@ bool ListView::press_stale(int64_t now) const
     return false;
 }
 
-bool ListView::press_shown(int64_t now) const
-{
-    const PressSlots::Slot& s = press_.on;
-    int r = s.item < 0 ? -1 : s.item / 4;
-    bool bare = r >= 0 && !s.drawn && r != ring_row() && !s.p.held() && s.p.release_at < 0 && s.p.t.done(now) &&
-                s.p.scale(now) == kOne;
-    return !(PressSlots::rest(s, now) || bare) || !PressSlots::rest(press_.back, now);
-}
-
 void ListView::key_down(int64_t now)
 {
     if (!press_rows)

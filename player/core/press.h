@@ -210,20 +210,12 @@ struct PressSlots {
     struct Slot {
         Press p;
         int item = -1;
-        bool drawn = false;
     };
     Slot on, back;
     bool key = false;
 
     static bool rest(const Slot& s, int64_t now) { return s.item < 0 || (!s.p.moving(now) && s.p.scale(now) == kOne); }
     bool rest(int64_t now) const { return rest(on, now) && rest(back, now); }
-    void drew(int item)
-    {
-        if (item >= 0 && item == on.item)
-            on.drawn = true;
-        if (item >= 0 && item == back.item)
-            back.drawn = true;
-    }
 
     void down(int item, int64_t now)
     {

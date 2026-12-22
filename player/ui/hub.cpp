@@ -1758,7 +1758,7 @@ void Hub::press_rows(int64_t now, HeldRows& out) const
     panes_[pivot_].owe_rows(drawn, body, out, now);
 }
 
-Rect Hub::thumbs_rect(int row)
+Rect Hub::thumbs_rect(int row, bool cut)
 {
     ListView& pane = panes_[pivot_];
     Row& r = pane.slot(row);
@@ -1767,17 +1767,18 @@ Rect Hub::thumbs_rect(int row)
         return u;
     int y = row_thumbs_top(r, pane.row_px(row));
     each_row_thumb(r, [&](uint32_t, int x, int side) { u = u.unite(Rect{x, y, x + side, y + side}); });
-    return u.intersect(content_area());
+    return cut ? u.intersect(content_area()) : u;
 }
 
-void Hub::draw_thumbs(Canvas& c, int row, int ox, int oy)
+void Hub::draw_thumbs(Canvas& c, int row, int ox, int oy, bool cut)
 {
     ListView& pane = panes_[pivot_];
     Row& r = pane.slot(row);
     if (!thumbs_row(r, grid_pivot(pivot_)))
         return;
     Rect a = content_area(), keep = c.clip();
-    c.set_clip(Rect{a.x0 + ox, a.y0 + oy, a.x1 + ox, a.y1 + oy}.intersect(keep));
+    if (cut)
+        c.set_clip(Rect{a.x0 + ox, a.y0 + oy, a.x1 + ox, a.y1 + oy}.intersect(keep));
     int y = row_thumbs_top(r, pane.row_px(row)) + oy;
     each_row_thumb(r, [&](uint32_t album, int x, int side) {
         if (const Image* img = album != hidden_ ? tiles_.peek(album, side) : nullptr)

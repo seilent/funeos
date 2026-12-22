@@ -33,6 +33,7 @@ ui/app.cpp|o->rgb = kWhite;|16
 ui/app.cpp|o->rgb = press_cover(id) && !q.arc ? kWhite : 0;|1
 ui/app.cpp|o->rgb = press_cover(id) ? kWhite : 0;|1
 ui/app.cpp|o->rgb = s.kind == 1 ? kWhite : bg;|1
+ui/app.cpp|o->rgb = press_cover(o->layer) && !press_part_[s.k].arc ? kWhite : 0;|1
 ui/app.cpp|l.v = mip_view(b->surface(), opaque ? nullptr : mask_of(*b), kScreen,|1
 ui/app.cpp|l.v = mip_view(content_.surface(), nullptr, kScreen, tok::key_layer);|1
 ui/app.cpp|l.v = mip_view(content_.surface(), opaque ? nullptr : mask_of(content_), kScreen,|1

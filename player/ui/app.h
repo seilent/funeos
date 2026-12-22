@@ -350,7 +350,8 @@ static_assert(layer_ids(LayerBlock::Press).first == kPressHalo && kPressStep == 
               "the press layers fill the Press block: two halos, the steps, the ring parts, two over parts, two cells");
 constexpr bool press_cover(uint16_t id)
 {
-    return id < kPressStep || (id >= kPressRingHalo && id < kPressOver) || id >= kPressCell;
+    return id < kPressStep || (id >= kPressRingHalo && id < kPressOver) ||
+           (id >= kPressCell && id < kPressHalo + kPressParts);
 }
 constexpr uint16_t kLiftRow = 424;
 constexpr int kLiftScan = 4, kLiftFades = 2, kLiftRows = kLiftScan + kLiftFades;
@@ -359,7 +360,7 @@ static_assert(layer_ids(LayerBlock::Lift).first == kLiftRow && layer_ids(LayerBl
               "the lift rows are the Lift block: a layer for each row in play (live, previous and two rest rows) "
               "and a whole one more for each of the two that fade");
 constexpr uint16_t kListStep = 333;
-constexpr int kListSteps = 6, kStepPart = kPressAll, kPartsAll = kPressAll + kListSteps;
+constexpr int kListSteps = 6, kStepPart = kPressAll, kPartsAll = kPressAll + kListSteps, kListStepOps = 24;
 static_assert(layer_ids(LayerBlock::ListStep).first == kListStep && layer_ids(LayerBlock::ListStep).count == kListSteps,
               "the list steps are the ListStep block: the live and previous rows' title and ring steps and the "
               "version's rest and focus rows");
@@ -6149,7 +6150,7 @@ private:
         bool up = false, layer = false, lit = false, arc = false;
         uint64_t key = 0, geo = 0, whole_geo = 0;
         uint32_t ver = 0, whole_ver = 0;
-        Rect r, clip, title, part[2];
+        Rect r, clip, title, part[2], cut;
         int part_a[2] = {};
         std::vector<GlowText> t;
         size_t n = 0;
@@ -6160,7 +6161,7 @@ private:
         RestLook look;
         int step = -1, fade = -1;
         fx mix = 0;
-        bool list = false, still = false;
+        bool list = false, still = false, rows = false;
         uint32_t drawn = 0, seq = 0;
         uint64_t base = 0;
         int64_t at = -1;
@@ -6192,7 +6193,9 @@ private:
     int ink_next_ = 0;
     std::vector<Pix> hide_px_;
     std::vector<uint8_t> hide_m_;
-    uint16_t press_warm_ids_[kPressParts] = {};
+    uint16_t press_warm_ids_[kPressParts + kListSteps] = {};
+    uint16_t press_list_ids_[kPressParts] = {};
+    int press_list_n_ = 0;
     int press_warm_n_ = 0;
     uint16_t lift_warm_ids_[kLiftRows] = {};
     int lift_warm_n_ = 0;
@@ -6211,8 +6214,8 @@ private:
     int press_ring(PageId id, ListView* v, int count, int64_t now, const RestLook& named, RingAt& row, fx& row_lit,
                    int& rr, RingAt* at, fx* lit);
     Rect press_ink_box(const GlowText& t);
-    bool press_parts(PageId id, int64_t now, uint32_t qv);
-    template <class V> bool press_parts_on(PageId id, V* v, int64_t now, uint32_t qv);
+    bool press_parts(PageId id, int64_t now, uint32_t qv, bool list = false);
+    template <class V> bool press_parts_on(PageId id, V* v, int64_t now, uint32_t qv, bool list);
     bool press_step_row(PageId id, ListView& v, int r, int64_t now, const RestLook& named, Rect body, PressRow& pr);
     bool press_tile_row(DetailPage& d, ListView& v, int r, int64_t now, const RestLook& named, Rect band,
                         PressRow& pr);
@@ -6234,7 +6237,8 @@ private:
     };
     SetParts set_parts_[8];
     uint32_t parts_pass_ = 0;
-    void press_ops(Frame& f) const;
+    uint32_t press_shown_ver(int k) const;
+    void press_ops(Frame& f, int view, Rect clip) const;
     void press_warm(const uint16_t* ids, int n);
     void lift_warm(bool on, fd::Warm by);
     bool press_hide(PageId id, int row, Rect box, uint64_t what, const RestLook& look);

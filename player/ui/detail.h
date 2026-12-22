@@ -303,6 +303,12 @@ public:
         (void)at;
         return false;
     }
+    virtual bool focus_ring(int row, RingAt& at)
+    {
+        (void)row;
+        (void)at;
+        return false;
+    }
     virtual bool ring_presses_rest(int64_t now) const
     {
         (void)now;
@@ -447,6 +453,7 @@ public:
     void glow_holes(std::vector<Rect>& out) override;
     int ring_press(int64_t now, int focus, RingAt* at, fx* lit, int cap) override;
     bool row_ring(int row, bool focused, RingAt& at) override;
+    bool focus_ring(int row, RingAt& at) override { return pivot_ == 0 && row_ring(row, true, at); }
     bool ring_presses_rest(int64_t now) const override { return rings_.rest(now); }
     int ring_focus() const override { return rings_.on ? rings_.ring : -1; }
     void rings_shown(int64_t now) override { rings_.shown(now); }

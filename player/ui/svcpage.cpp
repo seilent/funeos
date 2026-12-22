@@ -1377,6 +1377,22 @@ int SvcPage::ring_press(int64_t now, int focus, RingAt* at, fx* lit, int cap)
     return rings_.lit_row(px(tok::detailRingTop) + ring / 2, ring, focus, now, at, lit, cap);
 }
 
+bool SvcPage::focus_ring(int row, RingAt& at)
+{
+    Rect t;
+    int side = 0;
+    const SvcRow* sr = nullptr;
+    if (!tile_rows() || !tile_at(row, 0, t, side, sr))
+        return false;
+    Scope scope(Fit::Std, "svc.albums");
+    at.d = px(tok::detailRing);
+    at.stroke = px(tok::ringStrokeFocused);
+    at.cx = t.x0 + side - px(tok::detailRingInset) - at.d / 2;
+    at.cy = t.y0 + px(tok::detailRingInset) + at.d / 2;
+    at.clip = content_rect();
+    return true;
+}
+
 void SvcPage::block_rings(Canvas& c, int dy, bool focused)
 {
     Scope scope(Fit::Std, "svc.block");

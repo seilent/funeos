@@ -236,8 +236,8 @@ public:
     bool press_served(int64_t now);
     bool search_row(int r) const { return query_row(r); }
     void press_rows(int64_t now, HeldRows& out) const;
-    Rect thumbs_rect(int row);
-    void draw_thumbs(Canvas& c, int row, int ox, int oy);
+    Rect thumbs_rect(int row, bool cut = true);
+    void draw_thumbs(Canvas& c, int row, int ox, int oy, bool cut = true);
     bool cell_glow(int row, int col, bool focused, fx level, GlowRec& g);
     void glow_holes(std::vector<Rect>& out);
     Rect focus_box(int row, int col);

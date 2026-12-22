@@ -16216,7 +16216,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     walk.percent = [&player] { return player.percent(); };
     DevCtl devctl(app, in, dirs.run, dev_dir);
     devctl.playing = [&player] { return player.playing(); };
-    devctl.volume = [&player] { return player.volume(); };
+    devctl.volume = [&player] {
+        return player.mix_scope() ? std::max(player.volume(), player.phone_level()) : player.volume();
+    };
     devctl.period = [&p] { return p.period_ms(); };
     devctl.seams = [&] { return walk.live || drag.live || next_step < script.size() || cycles > 0; };
     devctl.hold = [&app] { return app.hold_lock(app.switch_held()) != 0; };

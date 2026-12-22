@@ -90,6 +90,13 @@ constexpr Key kT3PivRow[] = {{267, F(0.49)}, {283, F(0.55)}, {300, F(0.63)}, {31
                              {400, F(0.95)}, {417, F(0.97)}, {433, F(0.99)}, {450, F(1.0)}};
 constexpr int kT3PivRowIn = 267, kT3PivRowLand = 400, kT3PivContent = 567;
 constexpr fx kT3PivRowA0 = F(0.20), kT3PivRowX = F(0.59), kT3PivRowY = F(0.46);
+constexpr Key kT4mLeaveA[] = {{0, F(1.0)},    {17, F(1.0)},   {33, F(0.90)},  {50, F(0.78)},  {67, F(0.63)},
+                              {83, F(0.53)},   {100, F(0.43)}, {117, F(0.33)}, {133, F(0.25)}, {150, F(0.18)},
+                              {167, F(0.10)},  {183, F(0.05)}, {200, F(0.03)}, {217, F(0.01)}, {233, 0}};
+constexpr Key kT4mLeaveS[] = {{0, F(1.0)},     {17, F(0.992)},  {33, F(0.975)},  {50, F(0.963)},
+                              {67, F(0.956)},  {83, F(0.949)},  {100, F(0.941)}, {117, F(0.935)},
+                              {133, F(0.928)}, {150, F(0.923)}, {167, F(0.920)}, {183, F(0.915)}};
+constexpr fx kT4mLeaveX = F(0.478), kT4mLeaveY = F(0.542);
 
 constexpr Key kT4RowDx[] = {{0, F(3.3)}, {33, F(7.9)}, {67, F(11.2)}, {100, F(13.9)}};
 
@@ -1306,6 +1313,19 @@ void PageMove::leave_rise(const MoveEnds& e)
     set(Part::LeaveWord, Prop::PY, e.lhead_base);
 }
 
+void PageMove::t4m_leave(const MoveEnds& e)
+{
+    for (Part p : {Part::Leave, Part::LeaveHeader, Part::LeavePivots})
+        keys(p, Prop::A, kT4mLeaveA, nkeys(kT4mLeaveA));
+    keys(Part::Leave, Prop::S, kT4mLeaveS, nkeys(kT4mLeaveS));
+    set(Part::Leave, Prop::PX, fx_mul(kT4mLeaveX, e.sw));
+    set(Part::Leave, Prop::PY, fx_mul(kT4mLeaveY, e.sh));
+    if (e.grounds)
+        keys(Part::LeaveGround, Prop::A, kT4mLeaveA, nkeys(kT4mLeaveA));
+    else
+        set(Part::LeaveGround, Prop::A, kOne);
+}
+
 void PageMove::t3_pivots(const MoveEnds& e)
 {
     keys(Part::Pivots, Prop::S, kT3PivRow, nkeys(kT3PivRow));
@@ -1462,6 +1482,8 @@ void PageMove::start(MoveKind k, int64_t t0, const MoveEnds& e, const MoveForms&
                 ramp(Part::LeaveGround, Prop::A, kOne, 0, 0, f.leave_fade ? leave : 0, Curve::Linear);
             else
                 set(Part::LeaveGround, Prop::A, kOne);
+        } else if (k == MoveKind::T4m && f.leave_fade) {
+            t4m_leave(e);
         } else {
             leave_page(leave, true);
             if (f.leave_fade)

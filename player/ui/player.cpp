@@ -708,12 +708,72 @@ void Player::set_crossfade(int seconds)
         requeue();
 }
 
-bool Player::dop_wanted() const { return board::kDop && dop_route_ && dsd_output_ == DsdOutput::Dop; }
+bool Player::dop_wanted() const
+{
+    return board::kDop && dop_route_ && dsd_output_ == DsdOutput::Dop && !mix_scope_;
+}
 
 bool Player::set_dop(bool on)
 {
     dop_route_ = on;
     return apply_dop();
+}
+
+bool Player::set_mix_scope(bool on)
+{
+    if constexpr (!board::kHybrid) {
+        (void)on;
+        return false;
+    } else {
+        if (on == mix_scope_)
+            return false;
+        uint64_t at = eng_ ? session_.position() : 0;
+        uint32_t rate = eng_ ? session_.position_rate() : 0;
+        uint32_t was = file_rate();
+        if (!rate)
+            rate = was;
+        mix_scope_ = on;
+        if (!eng_)
+            return false;
+        eng_->set_mix_scope(on);
+        if (!on) {
+            bool d = dop_wanted();
+            if (d != dop_) {
+                dop_ = d;
+                eng_->set_dop(d);
+            }
+            if (std::exchange(lane_mute_, false)) {
+                push_live_gain();
+                if (!line_muted_)
+                    eng_->mute_line(true);
+                line_muted_ = true;
+            }
+            if (!q_.empty())
+                requeue();
+            return false;
+        }
+        if (apply_dop())
+            return true;
+        fa::Session::Status st = session_.status();
+        if (st == fa::Session::Status::Stopped || session_.yielded() || q_.empty())
+            return false;
+        uint32_t now = file_rate();
+        if (now == was && now <= board::kMixRateMax && (!now || now >= 44100)) {
+            requeue();
+            return false;
+        }
+        start_drop("new");
+        session_.play_slot(q_.current_slot(), at, st == fa::Session::Status::Paused, rate);
+        rate_key_ = 0;
+        return true;
+    }
+}
+
+void Player::push_live_gain()
+{
+    if constexpr (board::kHybrid)
+        if (eng_)
+            eng_->set_lane_gain(fa::MixLaneId::Live, lane_mute_ ? 0 : fa::kUnityGain);
 }
 
 bool Player::set_dsd_output(DsdOutput o)
@@ -747,6 +807,8 @@ void Player::set_jack_output(JackOutput o)
     line_ask_ = line_live_ask_ = line_play_ = line_pass_ = line_muted_ = line_plug_ = false;
     if (muted)
         eng_->mute_line(false);
+    if (std::exchange(lane_mute_, false))
+        push_live_gain();
 }
 
 void Player::set_usb_out(bool in)
@@ -768,6 +830,13 @@ bool Player::line_hold()
     bool hold = line_jack() && !playing() && !std::exchange(line_pass_, false);
     line_play_ = hold;
     line_ask_ = hold || (line_ask_ && line_live_ask_);
+    if (board::kHybrid && !hold && mix_scope_ && line_muted_ && eng_) {
+        line_muted_ = false;
+        if (!line_plug_)
+            eng_->mute_line(false);
+        lane_mute_ = true;
+        push_live_gain();
+    }
     return hold;
 }
 
@@ -796,9 +865,14 @@ void Player::line_live()
 {
     if (!line_jack() || !eng_)
         return;
-    if (!line_muted_)
-        eng_->mute_line(true);
-    line_muted_ = true;
+    if (board::kHybrid && mix_scope_ && (playing() || will_play())) {
+        lane_mute_ = true;
+        push_live_gain();
+    } else {
+        if (!line_muted_)
+            eng_->mute_line(true);
+        line_muted_ = true;
+    }
     if (!line_live_ask_)
         line_ask_ = line_live_ask_ = true;
 }
@@ -819,6 +893,8 @@ void Player::line_keep()
     bool live = std::exchange(line_live_ask_, false) && std::exchange(line_muted_, false);
     if ((std::exchange(line_plug_, false) || live) && !line_muted_)
         eng_->mute_line(false);
+    if (std::exchange(lane_mute_, false))
+        push_live_gain();
     if (!std::exchange(line_play_, false))
         return;
     if (build_) {
@@ -3257,7 +3333,7 @@ uint32_t Player::rate_of(uint32_t t) const
     const LibTrack& lt = snap_->track(t);
     if (lt.depth != 1)
         return lt.rate;
-    return dop_ && fa::dop_rate(lt.rate) ? fa::dop_rate(lt.rate) : fa::dsd_pcm_rate(lt.rate, false);
+    return dop_ && fa::dop_rate(lt.rate) ? fa::dop_rate(lt.rate) : fa::dsd_pcm_rate(lt.rate, mix_scope_);
 }
 
 void Player::drain()

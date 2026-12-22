@@ -273,6 +273,7 @@ public:
     int64_t fill_hold() const { return fill_hold_; }
 #endif
     bool set_dop(bool on);
+    bool set_mix_scope(bool on);
     bool set_dsd_output(DsdOutput o);
     void set_jack_output(JackOutput o);
     void set_usb_out(bool in);
@@ -586,6 +587,7 @@ private:
     Commit finish();
     void insert(const Held& a);
     bool apply_dop();
+    void push_live_gain();
     bool line_jack() const { return kJackOutputRow && line_ && !usb_ && (!eng_ || eng_->next_dac()); }
     bool line_hold();
     bool line_stopped(bool next);
@@ -730,12 +732,12 @@ private:
     bool fading_seen_ = false;
     fa::OutFormat out_format_ = fa::OutFormat::S16;
     bool out_dop_ = false;
-    bool dop_ = false, dop_route_ = false;
+    bool dop_ = false, dop_route_ = false, mix_scope_ = false;
     DsdOutput dsd_output_ = DsdOutput::Dop;
     int port_sent_ = -1, jack_port_ = board::kOutputPortPcm;
     bool usb_ = false;
     bool fixed_ = false, line_ = false, line_ask_ = false, line_pass_ = false, line_muted_ = false,
-         line_live_ask_ = false, line_play_ = false, line_plug_ = false;
+         line_live_ask_ = false, line_play_ = false, line_plug_ = false, lane_mute_ = false;
     uint32_t rng_ = 1;
     uint32_t saved_rev_ = 0;
     bool queue_saved_ = false, queue_gone_ = false;

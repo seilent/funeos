@@ -450,24 +450,45 @@ void block_room(TextBlock& b, size_t n)
     b.runs.reserve(n);
 }
 
-bool draw_block(Canvas& c, Fonts& f, const TextStyle& st, std::string_view s, const TextBlock& b, int x64,
-                int first_base, int gap, Rect clip, bool right, uint32_t rgb, int a256, size_t from)
+template <class Line>
+static bool block_lines(std::string_view s, const TextBlock& b, int x64, int first_base, int gap, bool right,
+                        size_t from, Line line)
 {
     thread_local std::string probe;
-    Rect keep = c.clip();
-    c.set_clip(clip.intersect(keep));
     bool ok = b.complete;
     for (size_t i = from; i < b.lines.size(); i++) {
         int x = right ? x64 - b.width64[i] : x64, base = first_base + (int)i * gap;
         if (i < b.runs.size()) {
-            ok = f.draw(c, b.runs[i], x, base, rgb, a256) && ok;
+            ok = line(&b.runs[i], nullptr, x, base) && ok;
             continue;
         }
         probe.assign(s.substr(b.lines[i].first, b.lines[i].second - b.lines[i].first));
-        ok = f.draw(c, st, probe.c_str(), x, base, rgb, a256) && ok;
+        ok = line(nullptr, probe.c_str(), x, base) && ok;
     }
+    return ok;
+}
+
+bool draw_block(Canvas& c, Fonts& f, const TextStyle& st, std::string_view s, const TextBlock& b, int x64,
+                int first_base, int gap, Rect clip, bool right, uint32_t rgb, int a256, size_t from)
+{
+    Rect keep = c.clip();
+    c.set_clip(clip.intersect(keep));
+    auto line = [&](const GlyphRun* r, const char* t, int x, int base) {
+        return r ? f.draw(c, *r, x, base, rgb, a256) : f.draw(c, st, t, x, base, rgb, a256);
+    };
+    bool ok = block_lines(s, b, x64, first_base, gap, right, from, line);
     c.set_clip(keep);
     return ok;
+}
+
+bool cover_block(AlphaRows& o, Fonts& f, const TextStyle& st, std::string_view s, const TextBlock& b, int x64,
+                 int first_base, int gap, Rect clip, bool right, size_t from)
+{
+    AlphaRows in{o.rows, o.stride, clip.intersect(o.clip)};
+    auto line = [&](const GlyphRun* r, const char* t, int x, int base) {
+        return r ? f.cover(in, *r, x, base) : f.cover(in, st, t, x, base);
+    };
+    return block_lines(s, b, x64, first_base, gap, right, from, line);
 }
 
 }

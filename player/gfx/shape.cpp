@@ -1310,12 +1310,39 @@ VerticalLine Fonts::vertical(const TextStyle& st, std::string_view s, int max64,
 
 bool Fonts::draw(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32_t rgb, int a)
 {
-    return draw_run(c, r, x64, baseline, rgb, a, nullptr);
+    return lay_run({&c, nullptr, c.clip()}, r, x64, baseline, rgb, a, nullptr);
 }
 
 bool Fonts::draw(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32_t rgb, int a, const Zoom& z)
 {
-    return draw_run(c, r, x64, baseline, rgb, a, z.on() ? &z : nullptr);
+    return lay_run({&c, nullptr, c.clip()}, r, x64, baseline, rgb, a, z.on() ? &z : nullptr);
+}
+
+bool Fonts::cover(AlphaRows& o, const GlyphRun& r, int x64, int baseline)
+{
+    return lay_run({nullptr, &o, o.clip}, r, x64, baseline, 0, 256, nullptr);
+}
+
+bool Fonts::sink_puts(const Sink& k, uint32_t rgb, int a) { return k.c ? blend_puts(*k.c, rgb, a) : cover_puts(*k.o); }
+
+bool Fonts::cover_puts(AlphaRows& o)
+{
+    bool all = true;
+    for (const Put& p : run_puts_) {
+        Cache& cache = key_bucket(p.key) ? scaled_ : plain_;
+        auto it = cache.map.find(p.key);
+        const Glyph* g = it == cache.map.end() || it->second.w <= 0 ? nullptr : &it->second;
+        all = all && g;
+        if (!g)
+            continue;
+        Rect s = Rect{p.x, p.y, p.x + g->w, p.y + g->h}.intersect(o.clip);
+        for (int y = s.y0; y < s.y1; y++)
+            for (int x = s.x0; x < s.x1; x++) {
+                uint8_t& m = o.rows[(size_t)y * (size_t)o.stride + (size_t)x];
+                m = union8(m, g->rot[LiveL::index(g->w, g->h, x - p.x, y - p.y)]);
+            }
+    }
+    return all;
 }
 
 bool Fonts::blend_puts(Canvas& c, uint32_t rgb, int a)
@@ -1443,13 +1470,13 @@ bool Fonts::blend_puts(Canvas& c, uint32_t rgb, int a)
     return all;
 }
 
-bool Fonts::draw_run(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32_t rgb, int a, const Zoom* z)
+bool Fonts::lay_run(const Sink& k, const GlyphRun& r, int x64, int baseline, uint32_t rgb, int a, const Zoom* z)
 {
     if (r.is_plain)
-        return z ? draw(c, r.st, r.plain.c_str(), x64, baseline, rgb, a, *z)
-                 : draw(c, r.st, r.plain.c_str(), x64, baseline, rgb, a);
+        return z ? draw(*k.c, r.st, r.plain.c_str(), x64, baseline, rgb, a, *z)
+                 : lay(k, r.st, r.plain.c_str(), x64, baseline, rgb, a);
     prof::Scope ps(prof::Glyph);
-    Rect clip = c.clip();
+    Rect clip = k.clip;
     int px = r.st.px;
     int bucket = z ? press_bucket(px, z->s) : 0;
     int base = z ? (z->y(baseline * 64) + 32) >> 6 : baseline;
@@ -1493,7 +1520,7 @@ bool Fonts::draw_run(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32
         gap = true;
     bool show = !hold || (!miss && (z ? !gap : complete));
     if (show && merge)
-        complete = blend_puts(c, rgb, a) && complete;
+        complete = sink_puts(k, rgb, a) && complete;
     if ((miss && need_ == Need::Visible) || (subst && (budget_ < 0 || need_ == Need::Visible)))
         owed_epoch_++;
     if (a > 0 && x0 <= x1)

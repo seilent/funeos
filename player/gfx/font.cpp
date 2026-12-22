@@ -2036,15 +2036,25 @@ TextStyle Fonts::capped(const TextStyle& st, std::string_view s)
 
 bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int baseline, uint32_t rgb, int a)
 {
+    return lay({&c, nullptr, c.clip()}, st, s, x64, baseline, rgb, a);
+}
+
+bool Fonts::cover(AlphaRows& o, const TextStyle& st, const char* s, int x64, int baseline)
+{
+    return lay({nullptr, &o, o.clip}, st, s, x64, baseline, 0, 256);
+}
+
+bool Fonts::lay(const Sink& k, const TextStyle& st, const char* s, int x64, int baseline, uint32_t rgb, int a)
+{
     if (st.ink_cap)
-        return draw(c, capped(st, s), s, x64, baseline, rgb, a);
+        return lay(k, capped(st, s), s, x64, baseline, rgb, a);
 #ifndef FD_ALSA
     if (draws_)
-        draws_->push_back({x64, baseline, width64(st, s), st.px, c.clip()});
+        draws_->push_back({x64, baseline, width64(st, s), st.px, k.clip});
 #endif
     if (runs_ && !printable(s) && !bidi_plain(s, Dir::Auto)) {
         run_into(*text_run_, st, s, Dir::Auto);
-        return draw(c, *text_run_, x64, baseline, rgb, a);
+        return lay_run(k, *text_run_, x64, baseline, rgb, a, nullptr);
     }
     prof::Scope ps(prof::Glyph);
     bool hold = th_.joinable() && (budget_ >= 0 || band_) && a > 0 && !printable(s);
@@ -2055,7 +2065,7 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
     uint32_t d0 = deferrals_;
     int pen = x64, prev_face = -1, prev_gid = 0;
     uint32_t prev_cp = 0;
-    Rect clip = c.clip();
+    Rect clip = k.clip;
     if (th_.joinable() && outside(clip, baseline, st, s))
         return true;
     int right = (clip.x1 + st.px) * 64, ay = inside(baseline - st.px / 2, clip.y0, clip.y1);
@@ -2097,7 +2107,7 @@ bool Fonts::draw(Canvas& c, const TextStyle& st, const char* s, int x64, int bas
     if (deferrals_ != d0)
         complete = false;
     if (merge && (!hold || (!miss && complete)))
-        complete = blend_puts(c, rgb, a) && complete;
+        complete = sink_puts(k, rgb, a) && complete;
     if (miss && need_ == Need::Visible)
         owed_epoch_++;
     if (a > 0)

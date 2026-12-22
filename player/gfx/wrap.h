@@ -44,5 +44,7 @@ void wrap_block(Fonts& f, const TextStyle& st, std::string_view s, int width64, 
 void block_room(TextBlock& b, size_t n);
 bool draw_block(Canvas& c, Fonts& f, const TextStyle& st, std::string_view s, const TextBlock& b, int x64,
                 int first_base, int gap, Rect clip, bool right, uint32_t rgb, int a256, size_t from = 0);
+bool cover_block(AlphaRows& o, Fonts& f, const TextStyle& st, std::string_view s, const TextBlock& b, int x64,
+                 int first_base, int gap, Rect clip, bool right, size_t from = 0);
 
 }

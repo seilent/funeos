@@ -179,6 +179,12 @@ inline void warm_add(std::vector<WarmText>& out, const TextStyle& st, const std:
         out.push_back({st, s, 0, d, true});
 }
 
+struct AlphaRows {
+    uint8_t* rows = nullptr;
+    int stride = 0;
+    Rect clip;
+};
+
 class Fonts {
 public:
     static constexpr uint64_t kCopyItem = 0xFFull << 56;
@@ -290,6 +296,7 @@ public:
     bool draw(Canvas& c, const TextStyle& st, const char* utf8, int x64, int baseline, uint32_t rgb, int a256);
     bool draw(Canvas& c, const TextStyle& st, const char* utf8, int x64, int baseline, uint32_t rgb, int a256,
               const Zoom& z);
+    bool cover(AlphaRows& o, const TextStyle& st, const char* utf8, int x64, int baseline);
     static int press_buckets(int px);
     static int press_bucket(int px, fx s);
     static std::vector<std::pair<size_t, size_t>> lock_ranges(const uint8_t* data, size_t len, bool shaped = false);
@@ -328,6 +335,7 @@ public:
     bool prefix64(const TextStyle& st, const TextLayout& l, TextPrefix& p);
     bool draw(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32_t rgb, int a256);
     bool draw(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32_t rgb, int a256, const Zoom& z);
+    bool cover(AlphaRows& o, const GlyphRun& r, int x64, int baseline);
     bool warm(const TextStyle& st, std::string_view s, Dir d, Need n, int bucket = 0);
     bool cached(const TextStyle& st, std::string_view s, Dir d, int bucket = 0);
     static constexpr int kPhaseSteps = 4;
@@ -524,8 +532,16 @@ private:
     void lru_link(int16_t i, bool front);
     void lru_unlink(int16_t i);
     void lru_drop(int16_t i);
-    bool draw_run(Canvas& c, const GlyphRun& r, int x64, int baseline, uint32_t rgb, int a, const Zoom* z);
+    struct Sink {
+        Canvas* c;
+        AlphaRows* o;
+        Rect clip;
+    };
+    bool lay(const Sink& k, const TextStyle& st, const char* s, int x64, int baseline, uint32_t rgb, int a);
+    bool lay_run(const Sink& k, const GlyphRun& r, int x64, int baseline, uint32_t rgb, int a, const Zoom* z);
+    bool sink_puts(const Sink& k, uint32_t rgb, int a);
     bool blend_puts(Canvas& c, uint32_t rgb, int a);
+    bool cover_puts(AlphaRows& o);
     void drop_hb();
     int place(const TextStyle& st, const TextLayout& l, const std::vector<int>& order,
               std::vector<std::pair<int, int>>& at, std::vector<std::pair<int, int>>* starts = nullptr);

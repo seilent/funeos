@@ -1344,10 +1344,7 @@ DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
             list_touch(e, now, row);
             if (p.pressed() && rings_.on) {
                 rings_.on = false;
-                if (pivot_ == 0)
-                    ring_flip_ = true;
-                else
-                    dirty_ = true;
+                ring_flip_ = true;
             }
         }
         return Act::None;
@@ -2236,7 +2233,7 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
             list_touch(e, now, row);
             if (list_.pressed_row() >= 0 && rings_.on) {
                 rings_.on = false;
-                dirty_ = true;
+                ring_flip_ = true;
             }
         }
         return Act::None;

@@ -51977,21 +51977,29 @@ void App::rest_flip(PageId id)
     DetailPage* d = rest_detail(id);
     if (!d || !d->take_ring_flip())
         return;
-    rest_bump(d->ring_area(), {}, false);
+    Rect ring = d->ring_area();
+    rest_bump(ring, {}, false);
     ListView& v = d->pane();
+    ListGeom g;
     int count = v.model() ? v.model()->count() : 0;
-    Rect spans[4];
-    int n = 0;
-    for (int r : {rest_look_.rest, rest_look_.row, v.focus_row(), v.prev_row()}) {
-        if (r < 0 || r >= count)
-            continue;
-        Rect s{0, v.row_px(r), kPortraitW, v.row_px(r + 1)};
-        if (r == rest_look_.row)
-            s = s.unite(rest_focus_box(id, v, r, rest_look_.col));
-        spans[n++] = s;
-    }
-    if (n)
-        list_bump(spans, n, true);
+    if (!count || !list_geom(id, g))
+        return;
+    auto band = [&](int r) { return Rect{0, v.row_px(r), kPortraitW, v.row_px(r + 1)}; };
+    std::vector<Rect> spans;
+    for (int r : {rest_look_.rest, rest_look_.row, v.focus_row(), v.prev_row()})
+        if (r >= 0 && r < count)
+            spans.push_back(r == rest_look_.row ? band(r).unite(rest_focus_box(id, v, r, rest_look_.col)) : band(r));
+    if (!ring.intersect(g.r).empty())
+        spans.push_back(Rect{0, ring.y0, kPortraitW, ring.y1});
+    int y0 = g.r.y0 - g.lead, y1 = g.r.y1 + g.lead, first = std::clamp(v.first_visible(), 0, count - 1);
+    for (int r = first - 1; r >= 0 && v.row_px(r + 1) > y0; r--)
+        if (v.slot(r).accent)
+            spans.push_back(band(r));
+    for (int r = first; r < count && v.row_px(r) < y1; r++)
+        if (v.slot(r).accent)
+            spans.push_back(band(r));
+    if (!spans.empty())
+        list_bump(spans.data(), (int)spans.size(), true);
 }
 
 void App::rest_say_shown(uint32_t v, int64_t now, const char* by, bool cpu) const

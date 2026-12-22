@@ -15960,7 +15960,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         bt_art = std::make_unique<BtArt>();
         bt_cover = std::make_unique<BtCover>();
     }
-    bool bt_up = false, bt_off = false;
+    bool bt_up = false, bt_off = false, bt_scan = false, wifi_join = false;
+    const char* wifi_end = "wifi down";
     BtLink bt_link(bt.get(), engine.get(), &player, route.get(), &bt_pipe, &in);
     std::string uac_path = FD_DEV_ENV("FUNEOS_SYS_ROOT", "") + "/dev/uac_sa";
     RealUacDev uac_dev(uac_path);
@@ -17620,8 +17621,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 uac.on_event(nms);
             } else if (wifi && fd == wifi->event_fd()) {
                 WifiModel m;
-                if (wifi->take(m))
+                if (wifi->take(m)) {
                     app.wifi_model(m, nms);
+                    wifi_join = (m.starting || m.up) && m.ip.empty();
+                    wifi_end = m.ip.empty() ? "wifi down" : "lease";
+                }
             } else if (bt && fd == bt->event_fd()) {
                 BtModel m;
                 bool pos_only = false;
@@ -18019,6 +18023,17 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         if (phone_hub) {
             phone_hub->set_paused(!player.playing() && !player.buffering(), nms);
             phone_hub->set_screen_off(!app.screen_on());
+        }
+        if constexpr (board::kRadioNoCoex) {
+            bool scan = wifi_join && !player.playing() && !player.buffering();
+            if (bt && scan != bt_scan) {
+                bt_scan = scan;
+                BtCommand c;
+                c.type = BtCommand::WifiScan;
+                c.n = scan ? 1 : 0;
+                c.value = scan ? "" : wifi_join ? "playing" : wifi_end;
+                bt->post(c);
+            }
         }
 #if FD_NET
         if (web) {

@@ -135,6 +135,7 @@ constexpr int kRescueKey = KEY_PLAYPAUSE;
 constexpr const char* kRescueKeyDev = "gpio-keys";
 constexpr LogCopy kLogCopy = LogCopy::Datafw;
 constexpr bool kHasWifi = false;
+constexpr bool kRadioNoCoex = false;
 constexpr bool kWifi24Only = false;
 constexpr int kWifiHelperMs = 10000;
 constexpr int kAicWifiHelperMs = kWifiHelperMs;

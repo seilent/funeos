@@ -141,6 +141,7 @@ trait kRescueKeyDev ""
 trait kLogCopy Datafw
 trait kMsgDrm 0
 trait kHasWifi 1
+trait kRadioNoCoex 0
 trait kWifi24Only 0
 trait kWifiHelperMs 20000
 trait kAicWifiHelperMs 20000

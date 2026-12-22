@@ -163,6 +163,7 @@ constexpr bool kRescueMenu = true;
 constexpr int kRescueKey = -1;
 constexpr LogCopy kLogCopy = LogCopy::Datafw;
 constexpr bool kHasWifi = true;
+constexpr bool kRadioNoCoex = true;
 constexpr bool kWifi24Only = false;
 constexpr int kWifiHelperMs = 20000;
 constexpr int kAicWifiHelperMs = kWifiHelperMs;

@@ -141,6 +141,7 @@ trait kRescueKeyDev "gpio-keys-hiby"
 trait kLogCopy Datafw
 trait kMsgDrm 1
 trait kHasWifi 0
+trait kRadioNoCoex 0
 trait kWifi24Only 0
 trait kWifiHelperMs 20000
 trait kAicWifiHelperMs 20000

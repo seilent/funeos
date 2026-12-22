@@ -32,6 +32,18 @@ const uint16_t kConnected = 1;
 const uint32_t kLinkAuth = 0x0002;
 const uint32_t kLinkEncrypt = 0x0004;
 const unsigned long kGetConnInfo = _IOR('H', 213, int);
+const int kSolHci = 0;
+const int kHciFilter = 2;
+const uint8_t kCommandPkt = 0x01;
+const uint8_t kEventPkt = 0x04;
+const uint8_t kEvCmdStatus = 0x0f;
+const uint8_t kEvModeChange = 0x14;
+const uint16_t kOpSniff = 0x0803;
+const uint16_t kOpExitSniff = 0x0804;
+const uint16_t kSniffMax = 800;
+const uint16_t kSniffMin = 80;
+const uint16_t kSniffAttempt = 4;
+const uint16_t kSniffTimeout = 1;
 
 struct __attribute__((packed)) Bdaddr {
     uint8_t b[6];
@@ -82,6 +94,12 @@ struct ConnInfoReq {
     uint8_t spare[256];
 };
 
+struct HciFilter {
+    uint32_t type_mask;
+    uint32_t event_mask[2];
+    uint16_t opcode;
+};
+
 int fail(int s, L2capInfo& info, int e)
 {
     info.error = e;
@@ -130,6 +148,82 @@ bool bt_acl_up(const std::string& address)
 {
     ConnInfo c = {};
     return acl_info(address, c);
+}
+
+bool bt_acl_handle(const std::string& address, uint16_t& handle)
+{
+    ConnInfo c = {};
+    if (!acl_info(address, c))
+        return false;
+    handle = c.handle;
+    return true;
+}
+
+int bt_hci_open()
+{
+    int s = socket(kAfBluetooth, SOCK_RAW | SOCK_CLOEXEC | SOCK_NONBLOCK, kProtoHci);
+    if (s < 0)
+        return -1;
+    SockaddrHci a = {};
+    a.family = kAfBluetooth;
+    a.dev = 0;
+    a.channel = kChannelRaw;
+    HciFilter f = {};
+    f.type_mask = 1u << kEventPkt;
+    f.event_mask[0] = (1u << kEvCmdStatus) | (1u << kEvModeChange);
+    if (bind(s, (sockaddr*)&a, sizeof a) < 0 || setsockopt(s, kSolHci, kHciFilter, &f, sizeof f) < 0) {
+        int e = errno;
+        close(s);
+        errno = e;
+        return -1;
+    }
+    return s;
+}
+
+bool bt_hci_sniff(int fd, uint16_t handle, bool on)
+{
+    uint16_t op = on ? kOpSniff : kOpExitSniff;
+    uint16_t v[5] = {handle, kSniffMax, kSniffMin, kSniffAttempt, kSniffTimeout};
+    int n = on ? 10 : 2;
+    uint8_t p[14];
+    p[0] = kCommandPkt;
+    p[1] = uint8_t(op);
+    p[2] = uint8_t(op >> 8);
+    p[3] = uint8_t(n);
+    for (int i = 0; i < n / 2; i++) {
+        p[4 + 2 * i] = uint8_t(v[i]);
+        p[5 + 2 * i] = uint8_t(v[i] >> 8);
+    }
+    return write(fd, p, 4 + n) == 4 + n;
+}
+
+int bt_hci_read(int fd, BtHciEvent& e)
+{
+    uint8_t b[260];
+    ssize_t n = read(fd, b, sizeof b);
+    if (n <= 0)
+        return -1;
+    if (n < 3 || b[0] != kEventPkt || b[2] + 3 > n)
+        return 0;
+    const uint8_t* p = b + 3;
+    e = BtHciEvent();
+    if (b[1] == kEvCmdStatus && b[2] >= 4) {
+        uint16_t op = uint16_t(p[2] | p[3] << 8);
+        if (op != kOpSniff && op != kOpExitSniff)
+            return 0;
+        e.type = op == kOpSniff ? BtHciEvent::SniffStatus : BtHciEvent::ExitStatus;
+        e.status = p[0];
+        return 1;
+    }
+    if (b[1] == kEvModeChange && b[2] >= 6) {
+        e.type = BtHciEvent::ModeChange;
+        e.status = p[0];
+        e.handle = uint16_t((p[1] | p[2] << 8) & 0x0fff);
+        e.mode = p[3];
+        e.interval = uint16_t(p[4] | p[5] << 8);
+        return 1;
+    }
+    return 0;
 }
 
 bool bt_acl_auth(const std::string& address, bool& listed)

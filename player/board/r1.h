@@ -132,6 +132,7 @@ constexpr bool kRescueMenu = true;
 constexpr int kRescueKey = KEY_PLAYPAUSE;
 constexpr LogCopy kLogCopy = LogCopy::Cardfw;
 constexpr bool kHasWifi = true;
+constexpr bool kRadioNoCoex = false;
 constexpr bool kWifi24Only = true;
 constexpr int kWifiHelperMs = 10000;
 constexpr int kAicWifiHelperMs = 25000;

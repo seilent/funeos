@@ -29,6 +29,11 @@ ConCfg make_con_cfg(const BtOptions& o)
 
 namespace {
 
+const int64_t kScanWindowMs = 60000;
+const int64_t kSniffDrainMs = 3000;
+const int kSniffSends = 4;
+const uint8_t kModeSniff = 2;
+
 void kick(int fd)
 {
     uint64_t one = 1;
@@ -83,6 +88,8 @@ void Bt::stop()
         kick(wake_);
     if (th_.joinable())
         th_.join();
+    scan_close("stop", bt_now_ms());
+    hci_close();
     if (o_.settings.hosted) {
         core_.host_background();
         dbus_.pump();
@@ -372,6 +379,12 @@ void Bt::command(const BtCommand& c, int64_t now)
     case BtCommand::Radio:
         core_.set_radio(c.n != 0);
         break;
+    case BtCommand::WifiScan:
+        if (c.n)
+            scan_open(now);
+        else
+            scan_close(c.value.empty() ? "wifi" : c.value.c_str(), now);
+        break;
     case BtCommand::PhoneSelect:
         core_.phone_select(c.path, now);
         break;
@@ -415,6 +428,133 @@ void Bt::command(const BtCommand& c, int64_t now)
     }
     }
     core_.user_act(false);
+}
+
+void Bt::hci_close()
+{
+    if (hci_ >= 0)
+        ::close(hci_);
+    hci_ = -1;
+    sniff_.clear();
+}
+
+void Bt::scan_open(int64_t now)
+{
+    if (o_.settings.hosted || scan_)
+        return;
+    scan_ = true;
+    scan_until_ = now + kScanWindowMs;
+    for (auto& l : sniff_)
+        l.sends = 0;
+    log_info("funeos: bluetooth scan window open\n");
+    scan_tick(now);
+}
+
+void Bt::scan_close(const char* why, int64_t now)
+{
+    if (!scan_)
+        return;
+    scan_ = false;
+    if (sniff_.empty()) {
+        log_info("funeos: bluetooth scan window closed (%s), no link\n", why);
+        hci_close();
+        return;
+    }
+    int exits = 0;
+    for (auto& l : sniff_) {
+        l.pend = l.sniff && bt_hci_sniff(hci_, l.handle, false);
+        if (l.pend)
+            exits++;
+        else if (l.sniff)
+            printf("funeos: bluetooth exit sniff on handle %u not sent: %s\n", l.handle, strerror(errno));
+    }
+    printf("funeos: bluetooth scan window closed (%s), %zu links, %d exit sniff sent\n", why, sniff_.size(), exits);
+    drain_until_ = now + kSniffDrainMs;
+    if (!exits)
+        hci_close();
+}
+
+void Bt::scan_tick(int64_t now)
+{
+    if (!scan_) {
+        if (hci_ >= 0 && now >= drain_until_)
+            hci_close();
+        return;
+    }
+    if (now >= scan_until_) {
+        scan_close("cap", now);
+        return;
+    }
+    const std::vector<BtDevice>& devs = core_.model().devices;
+    sniff_.erase(std::remove_if(sniff_.begin(), sniff_.end(),
+                                [&devs](const SniffLink& l) {
+                                    return std::none_of(devs.begin(), devs.end(), [&l](const BtDevice& d) {
+                                        return d.connected && d.address == l.address;
+                                    });
+                                }),
+                 sniff_.end());
+    if (core_.transport_active())
+        return;
+    for (const BtDevice& d : devs) {
+        if (!d.connected)
+            continue;
+        auto it =
+            std::find_if(sniff_.begin(), sniff_.end(), [&d](const SniffLink& l) { return l.address == d.address; });
+        if (it == sniff_.end()) {
+            SniffLink l;
+            l.address = d.address;
+            if (!bt_acl_handle(d.address, l.handle))
+                continue;
+            sniff_.push_back(l);
+            it = sniff_.end() - 1;
+        }
+        if (it->sniff || it->pend || it->sends >= kSniffSends)
+            continue;
+        if (hci_ < 0) {
+            hci_ = bt_hci_open();
+            if (hci_ < 0) {
+                printf("funeos: bluetooth scan window closed, hci socket: %s\n", strerror(errno));
+                scan_ = false;
+                sniff_.clear();
+                return;
+            }
+        }
+        it->sends++;
+        it->pend = bt_hci_sniff(hci_, it->handle, true);
+        if (it->pend)
+            log_info("funeos: bluetooth sniff mode sent on handle %u, send %d\n", it->handle, it->sends);
+        else
+            printf("funeos: bluetooth sniff mode on handle %u not sent: %s\n", it->handle, strerror(errno));
+    }
+}
+
+void Bt::scan_in()
+{
+    BtHciEvent e;
+    int r;
+    while ((r = bt_hci_read(hci_, e)) >= 0) {
+        if (!r)
+            continue;
+        if (e.type != BtHciEvent::ModeChange) {
+            if (e.status) {
+                printf("funeos: bluetooth %s refused, status 0x%02x\n",
+                       e.type == BtHciEvent::SniffStatus ? "sniff mode" : "exit sniff", e.status);
+                for (auto& l : sniff_)
+                    l.pend = false;
+            }
+            continue;
+        }
+        auto it = std::find_if(sniff_.begin(), sniff_.end(), [&e](const SniffLink& l) { return l.handle == e.handle; });
+        if (it == sniff_.end())
+            continue;
+        printf("funeos: bluetooth mode change on handle %u: status 0x%02x, mode %u, interval %u\n", e.handle, e.status,
+               e.mode, e.interval);
+        it->pend = false;
+        if (!e.status)
+            it->sniff = e.mode == kModeSniff;
+    }
+    if (!scan_ && std::none_of(sniff_.begin(), sniff_.end(), [](const SniffLink& l) { return l.pend; }))
+        hci_close();
 }
 
 void Bt::publish()
@@ -461,14 +601,24 @@ void Bt::loop()
         log_info("funeos: %s\n", tag);
     publish();
     for (;;) {
-        pollfd p[4] = {{wake_, POLLIN, 0}, {dbus_.fd(), POLLIN, 0}, {mgmt_.fd(), POLLIN, 0},
-                       {con_.status_fd(), POLLIN, 0}};
+        pollfd p[5] = {{wake_, POLLIN, 0}, {dbus_.fd(), POLLIN, 0}, {mgmt_.fd(), POLLIN, 0},
+                       {con_.status_fd(), POLLIN, 0}, {hci_, POLLIN, 0}};
         int64_t now = bt_now_ms(), at = core_.next_at(), cat = con_.next_at();
         if (cat >= 0 && (at < 0 || cat < at))
             at = cat;
+        int64_t sat = scan_ ? scan_until_ : drain_until_;
+        if ((scan_ || hci_ >= 0) && (at < 0 || sat < at))
+            at = sat;
         int timeout = at < 0 ? -1 : (int)std::max<int64_t>(0, std::min<int64_t>(at - now, 60000));
-        poll(p, 4, timeout);
+        poll(p, 5, timeout);
         drain(wake_);
+        if (p[4].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            printf("funeos: bluetooth hci socket lost, scan window closed\n");
+            scan_ = false;
+            hci_close();
+        } else if (p[4].revents & POLLIN) {
+            scan_in();
+        }
         if (p[2].revents & (POLLERR | POLLHUP | POLLNVAL)) {
             mgmt_.close();
             if (keys_ && !reopened_ && core_.key_idle()) {
@@ -508,6 +658,7 @@ void Bt::loop()
         core_.tick(bt_now_ms());
         dbus_.pump();
         deliver(bt_now_ms());
+        scan_tick(bt_now_ms());
         publish();
         if (core_.stop_due()) {
             int64_t t0 = bt_now_ms();

@@ -10,7 +10,17 @@ struct L2capInfo {
     uint8_t mode = 0;
 };
 
+struct BtHciEvent {
+    enum Type { SniffStatus, ExitStatus, ModeChange } type = ModeChange;
+    uint8_t status = 0, mode = 0;
+    uint16_t handle = 0, interval = 0;
+};
+
 bool bt_bdaddr(const std::string& s, uint8_t out[6]);
+bool bt_acl_handle(const std::string& address, uint16_t& handle);
+int bt_hci_open();
+bool bt_hci_sniff(int fd, uint16_t handle, bool on);
+int bt_hci_read(int fd, BtHciEvent& e);
 bool bt_acl_up(const std::string& address);
 bool bt_acl_auth(const std::string& address, bool& listed);
 bool bt_acl_encrypted(const std::string& address);

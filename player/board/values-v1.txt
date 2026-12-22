@@ -140,6 +140,7 @@ trait kRescueKeyDev "jz adc keyboard"
 trait kLogCopy Cardfw
 trait kMsgDrm 0
 trait kHasWifi 1
+trait kRadioNoCoex 0
 trait kWifi24Only 1
 trait kWifiHelperMs 10000
 trait kAicWifiHelperMs 10000

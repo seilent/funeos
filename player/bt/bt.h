@@ -19,7 +19,7 @@ struct BtCommand {
     enum Type {
         Role, Connect, Disconnect, Forget, Pairing, Search, Pair, CloseWindow, Volume, Codec, Page, Player, PlayerSet,
         Suspend, Resume, Open, Release, Ready, ClientDelay, Track, Scope, Companion, CompanionPair, PairConfirm, Want,
-        Output, PhoneSelect, PhoneWake, Background, PairPin, Radio
+        Output, PhoneSelect, PhoneWake, Background, PairPin, Radio, WifiScan
     } type = Page;
     static constexpr int kPanelNo = 2;
     BtRole role = BtRole::Receiver;
@@ -88,9 +88,21 @@ private:
     int con_probe(const std::string& addr, int channel) override { return con_probe_bind(addr, channel); }
     bool reserve_pipe() override { return !o_.reserve_pipe || o_.reserve_pipe(); }
     bool link_auth(const std::string& address, bool& listed) override { return bt_acl_auth(address, listed); }
+    struct SniffLink {
+        std::string address;
+        uint16_t handle = 0;
+        int sends = 0;
+        bool pend = false, sniff = false;
+    };
+
     void loop();
     void deliver(int64_t now);
     void command(const BtCommand& c, int64_t now);
+    void scan_open(int64_t now);
+    void scan_close(const char* why, int64_t now);
+    void scan_tick(int64_t now);
+    void scan_in();
+    void hci_close();
     void con_profile_input(uint32_t token, const std::string& method, const std::string& device, int fd, int64_t now);
     void publish();
 
@@ -105,7 +117,10 @@ private:
     std::deque<BtEvent> out_;
     BtModel model_;
     bool fresh_ = false, pos_only_ = false, quit_ = false, keys_ = false, reopened_ = false;
-    int efd_ = -1, wake_ = -1;
+    int efd_ = -1, wake_ = -1, hci_ = -1;
+    bool scan_ = false;
+    int64_t scan_until_ = 0, drain_until_ = 0;
+    std::vector<SniffLink> sniff_;
     std::atomic<bool> playing_{false}, transport_{false}, down_{false};
     std::atomic<bool> con_working_{false}, con_busy_{false};
 };

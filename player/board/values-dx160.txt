@@ -328,6 +328,7 @@ trait kGpuCountsTileGlow 4
 trait kGpuCountsHomeGlow 4
 trait kGpuCountsHomeItem 16
 trait kGpuCountsHomeSub 16
+trait kGpuCountsPress {2,2,2}
 trait kGpuCountsStyle {0,0,0}
 trait kSetupDisk ""
 trait kGlId 1030

@@ -412,7 +412,7 @@ constexpr int64_t kGlOpenSpanNs = 0;
 constexpr int64_t kGlOpenRowNs = 0;
 constexpr int64_t kGlOpenCopyNs = 0;
 constexpr int64_t kGlOpenUpTick = 0;
-constexpr int kGpuCounts[] = {17, 3, 3, 2, 2, 3, 4, 0, 4, 2, 6, 2, 6, 2, 2, 2, 4, 4, 2, 2, 2, 2, 2, 2, 0, 1, 1, 1, 1,
+constexpr int kGpuCounts[] = {17, 2, 3, 2, 2, 3, 4, 0, 4, 2, 6, 2, 6, 1, 2, 2, 4, 4, 2, 2, 2, 2, 2, 2, 0, 1, 1, 1, 1,
                                3, 2, 1, 2, 2, 2, 1, 2, 2};
 constexpr int kGpuCountsTileGlow = 4;
 constexpr int kGpuCountsHomeGlow = 4;

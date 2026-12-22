@@ -1,5 +1,5 @@
 class 0 482x802 alloc 482x802 bufs 17 buffer 1548288
-class 1 370x802 alloc 370x802 bufs 3 buffer 1187840
+class 1 370x802 alloc 370x802 bufs 2 buffer 1187840
 class 2 186x402 alloc 186x402 bufs 3 buffer 303104
 class 3 242x402 alloc 242x402 bufs 2 buffer 393216
 class 4 728x60 alloc 728x60 bufs 2 buffer 176128
@@ -11,7 +11,7 @@ class 9 482x128 alloc 482x128 bufs 2 buffer 249856
 class 10 962x65 alloc 962x65 bufs 6 buffer 253952
 class 11 74x74 alloc 74x21 bufs 2 buffer 8192
 class 12 116x116 alloc 116x31 bufs 6 buffer 16384
-class 13 109x248 alloc 109x248 bufs 2 buffer 110592
+class 13 109x248 alloc 109x248 bufs 1 buffer 110592
 class 14 482x200 alloc 482x52 bufs 2 buffer 102400
 class 15 208x208 alloc 208x208 bufs 2 buffer 176128
 class 16 482x60 alloc 482x60 bufs 4 buffer 118784
@@ -38,12 +38,15 @@ class 36 722x994 alloc 722x994 bufs 1 buffer 2871296
 class 37 482x184 alloc 482x48 bufs 4 buffer 94208
 class 38 482x184 alloc 482x48 bufs 16 buffer 94208
 class 39 482x86 alloc 482x24 bufs 16 buffer 49152
-class 40 482x802 alloc 482x802 bufs 2 buffer 1548288
-class 41 240x400 alloc 240x400 bufs 2 buffer 385024
+class 40 142x142 alloc 142x142 bufs 0 buffer 81920
+class 41 208x103 alloc 208x103 bufs 0 buffer 86016
+class 42 434x356 alloc 434x356 bufs 2 buffer 618496
+class 43 482x802 alloc 482x802 bufs 2 buffer 1548288
+class 44 240x400 alloc 240x400 bufs 2 buffer 385024
 targets 3 480x800 buffer 1536000
 home item canvases 8 of 388x182 and 8 of 366x84 at 1 byte a pixel, 792 KiB
 screen layers 2 480x800 buffer 1536000
 readback buffers 2 480x800 buffer 1536000
 cpu written buffers count 2 copies, the file and its texture
-buffer files 90520 KiB, two sets 181040 KiB, tmpfs 193540 KiB
-pool 186316 KiB bound 192516 KiB
+buffer files 90460 KiB, two sets 180920 KiB, tmpfs 193540 KiB
+pool 186196 KiB bound 192516 KiB

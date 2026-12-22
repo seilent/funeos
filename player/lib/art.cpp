@@ -13,6 +13,7 @@
 #include <pthread.h>
 #include <sys/eventfd.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
 #include <time.h>
@@ -6747,10 +6748,28 @@ void ArtService::backdrop(uint64_t key, uint32_t crc, uint64_t keep, bool ahead)
 
 void ArtService::art_nice(int n)
 {
+    std::lock_guard<std::mutex> l(nice_mu_);
+    nice_want_ = n;
+    if (enter_on_)
+        return;
     if (opts_.set_nice)
         opts_.set_nice(n);
     else
         lower_priority(n, false);
+}
+
+void ArtService::enter_nice(bool on)
+{
+    std::lock_guard<std::mutex> l(nice_mu_);
+    pid_t t = tid_.load();
+    if (!t || on == enter_on_)
+        return;
+    enter_on_ = on;
+    int n = on ? 19 : nice_want_;
+    int rc = plat::set_nice(t, n);
+    if (log_info_on())
+        log_info("funeos: art enter nice %d rc %d reads %d at %lld ms\n", n, rc, ::getpriority(PRIO_PROCESS, (id_t)t),
+                 (long long)(mono_ns() / 1000000));
 }
 
 void ArtService::decode_backdrop_job(uint64_t key, uint32_t crc, bool ahead)

@@ -520,6 +520,7 @@ public:
     void set_writable(bool on);
     void set_screen(bool on);
     void set_ui_fifo(const std::atomic<bool>* f) { ui_fifo_.store(f, std::memory_order_release); }
+    void enter_nice(bool on);
     int event_fd() const { return efd_; }
     bool take(ArtResult& r);
     bool same_as(const ArtSource& track, const ArtSource& album);
@@ -1169,6 +1170,9 @@ private:
     std::shared_ptr<ArtFlushLeft> batch_left_ = std::make_shared<ArtFlushLeft>();
     std::atomic<uint32_t> gen_{0}, ack_{0}, mount_{0};
     std::atomic<pid_t> tid_{0};
+    std::mutex nice_mu_;
+    int nice_want_ = 10;
+    bool enter_on_ = false;
     bool bd_raised_ = false;
     std::atomic<const std::atomic<bool>*> ui_fifo_{nullptr};
     ArtOptions opts_;

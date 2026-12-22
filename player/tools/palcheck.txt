@@ -29,7 +29,7 @@ ui/app.cpp|np_source(now, false, tok::color_black);|2
 ui/app.cpp|f.reset(tok::color_black, label, phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, 0);|1
 ui/app.cpp|r.key = tok::color_black;|1
 ui/app.cpp|buf_ground(b) = tok::color_black;|1
-ui/app.cpp|o->rgb = kWhite;|16
+ui/app.cpp|o->rgb = kWhite;|17
 ui/app.cpp|o->rgb = press_cover(id) && !q.arc ? kWhite : 0;|1
 ui/app.cpp|o->rgb = press_cover(id) ? kWhite : 0;|1
 ui/app.cpp|o->rgb = s.kind == 1 ? kWhite : bg;|1
@@ -53,8 +53,8 @@ ui/app.cpp|np_.render(wc, now, false, false, kWhite);|1
 ui/app.cpp|draw_centered(c, glyphs_.ring(size, stroke), cx, cy, kWhite, a);|1
 ui/app.cpp|draw_centered(c, glyphs_.glyph("play", size / 2), cx, cy, kWhite, a);|1
 ui/app.cpp|return fonts_.draw(c, role::watermark.style(), kOsName, x64, base, kWhite, a);|1
-ui/app.cpp|return fonts_.draw(c, role::homeItem.style(), it.name, x64, base, kWhite, a);|1
-ui/app.cpp|base + item_sub_drop(it), it.sub_gap, c.clip(), false, kWhite, a);|1
+ui/app.cpp|return c ? fonts_.draw(*c, role::homeItem.style(), it.name, x64, base, kWhite, a)|1
+ui/app.cpp|return c ? draw_block(*c, fonts_, ss, it.sub, it.sub_b, sx, sy, it.sub_gap, c->clip(), false, kWhite, a)|1
 ui/app.cpp|Rect{b.x0 + ox, b.y0 + oy, b.x1 + ox, b.y1 + oy}, {}, tok::color_pageHeader)|1
 ui/app.cpp|c.coverage(r.cov.data(), r.w, r.h, 0, 0, kWhite, 256);|1
 ui/app.cpp|mip_build(r.cov.data(), (size_t)r.w, area, kWhite, r.l1);|1

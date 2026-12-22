@@ -15014,6 +15014,7 @@ int run_pool()
     }
     printf("targets 3 %dx%d buffer %llu\n", kPortraitW, kPortraitH,
            (unsigned long long)gpu_dumb_bytes(kPortraitW, kPortraitH));
+    printf("%s\n", App::home_canvas_line().c_str());
     if constexpr (kGpuWinLayers > 0)
         printf("screen layers %d %dx%d buffer %llu\n", kGpuWinLayers, kPortraitW, kPortraitH,
                (unsigned long long)gpu_dumb_bytes(kPortraitW, kPortraitH));

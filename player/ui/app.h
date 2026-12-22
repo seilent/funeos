@@ -1811,6 +1811,7 @@ public:
     static std::vector<GpuSlotSize> gpu_classes(bool probe = false, const int* counts = kGpuClassCounts.data(),
                                                 bool fold = true);
     static std::string gpu_misfit(Fonts& fonts);
+    static std::string home_canvas_line();
     static const HudLayout& hud_layout(bool adjust);
     static constexpr int kHudPad = 2;
     static bool hud_slot_src(int atlas, int slot, Rect r, GlSrc& s);
@@ -2456,6 +2457,9 @@ private:
     void feature_tick(int64_t now);
     void radio_leave(PageId id, bool on_top, int64_t now);
     void home_item(const char* name, const char* sub, bool on, int64_t now, const char* by);
+    void home_item_done(int64_t now, const char* by);
+    void home_aside_land(int64_t now);
+    Item* home_named(const char* name);
     void apps_tick(int64_t now);
     void apps_home(int64_t now);
     bool apps_waiting() const;
@@ -3963,6 +3967,7 @@ private:
     void draw_home_peek(Canvas& c, int64_t now, int pa, int ox, int oy);
     bool draw_home_mark(Canvas& c, int x64, int base, int a);
     bool draw_home_item(Canvas& c, size_t i, int part, int x64, int base, int a);
+    bool item_part(Canvas* c, AlphaRows* o, const Item& it, int part, int x64, int base, int a);
     bool draw_home_glow(Canvas& c, PressGlow& g, size_t i, int x64, int base, Rect r, int a);
     fx peek_alpha(int64_t now) const;
     void knob_focus(int64_t now, bool on);
@@ -4041,7 +4046,8 @@ private:
     void item_versions();
     void item_bump(int rank, int part);
     int item_rank(size_t i) const;
-    int item_at_rank(int rank) const;
+    const Item* item_of_rank(int rank) const;
+    uint32_t rank_ver(int rank, int part) const;
     uint32_t item_ver(size_t i, int part) const;
     uint16_t item_layer(size_t i, int part) const;
     void home_scratch(int64_t now);
@@ -4748,6 +4754,7 @@ private:
     bool search_kbd_ = false, search_push_ = false, search_clear_ = false;
     std::vector<uint32_t> go_artists_;
     std::vector<Item> items_;
+    std::vector<Item> items_aside_;
     Phase phase_ = Phase::HomeEnter;
     int focus_ = 0;
     int64_t phase_start_ = 0, home_at_ = 0;

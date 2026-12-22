@@ -703,6 +703,8 @@ void App::home_warm_paint()
     TextStyle ts = role::homeItem.style(), ss = role::homeSubtitle.style();
     for (Item& it : items_)
         item_measure(it);
+    for (Item& it : items_aside_)
+        item_measure(it);
     layer0_gen_++;
     Canvas warm(layer_[0].surface());
     for (Item& it : items_) {
@@ -4206,6 +4208,18 @@ Rect qp_class_rect() { return Rect{0, 0, px(tok::qpW), kPortraitH}; }
 
 }
 
+std::string App::home_canvas_line()
+{
+    int x1 = kPortraitW - (to64(kHome.text_x) >> 6);
+    int nw = x1 + item_pad(), nh = item_layer_h(role::homeItem);
+    int sw = x1 - (to64(tok::homeSubtitleX) >> 6) + item_pad(), sh = item_sub_layer_h();
+    int64_t bytes = (int64_t)kHomeRanks * ((int64_t)nw * nh + (int64_t)sw * sh);
+    char b[160];
+    std::snprintf(b, sizeof b, "home item canvases %d of %dx%d and %d of %dx%d at 1 byte a pixel, %lld KiB", kHomeRanks,
+                  nw, nh, kHomeRanks, sw, sh, (long long)((bytes + 1023) >> 10));
+    return b;
+}
+
 std::string App::gpu_misfit(Fonts& fonts)
 {
     std::vector<GpuSlotSize> cls = gpu_classes();
@@ -4264,6 +4278,9 @@ std::string App::gpu_misfit(Fonts& fonts)
     bad = bad.empty() ? held("quickplay page", px(tok::qpW) + 2, kPortraitH + 2, GpuKind::Band, 0, false) : bad;
     int gw = kPortraitW - (to64(kHome.text_x) >> 6) + item_pad() + 2;
     bad = bad.empty() ? held("home glow", gw, item_layer_h(role::homeItem) + 2, GpuKind::Painted, 2, true) : bad;
+    bad = bad.empty() ? held("home item", gw, item_layer_h(role::homeItem) + 2, GpuKind::Painted, 2, true) : bad;
+    int sw = kPortraitW - (to64(kHome.text_x) >> 6) - (to64(tok::homeSubtitleX) >> 6) + item_pad() + 2;
+    bad = bad.empty() ? held("home subtitle", sw, item_sub_layer_h() + 2, GpuKind::Painted, 2, true) : bad;
     {
         Scope qp(Fit::Kept, "qp");
         int side = px(Quickplay::playing_art()) + 2 * tile_glow_reach() + 2;
@@ -4309,7 +4326,9 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsItem] = {kPortraitW + 2, h0 + 2};
     s[kClsGlow] = {kPortraitW + 2, h0 + 2};
     s[kClsHomeGlow] = {kPortraitW + 2, h0 + 2};
+    s[kClsHomeItem] = {kPortraitW + 2, h0 + 2};
     s[kClsSub] = {kPortraitW + 2, item_sub_layer_h() + 2};
+    s[kClsHomeSub] = {kPortraitW + 2, item_sub_layer_h() + 2};
     s[kClsWord] = {word_slot().x1, word_slot().y1 + word_slot(1).y1};
     s[kClsWord].top = word_slot().y1;
     s[kClsHead] = {gl::kScreenSlotW, std_px(tok::pivotTop) + 2};
@@ -4319,7 +4338,7 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsPeek] = {pk.x1 - pk.x0 + 4, pk.y1 - pk.y0 + 4};
     s[kClsToast] = {kPortraitW + 2, Toast::height_max() + 2};
     s[kClsToastGlow] = {kPortraitW + 2, Toast::height_max() + 2};
-    for (int c : {kClsPanRing, kClsHomeRing, kClsToast, kClsToastGlow, kClsHomeGlow})
+    for (int c : {kClsPanRing, kClsHomeRing, kClsToast, kClsToastGlow, kClsHomeGlow, kClsHomeItem, kClsHomeSub})
         s[(size_t)c].fold = fold ? 4 : 0;
     s[kClsGroup] = {gl::kScreenSlotW, gl::kScreenSlotH, true};
     s[kClsGroup].group = true;
@@ -5893,11 +5912,10 @@ void App::stream_row_sub(int64_t now)
         return;
     }
     stream_sub_ = sub;
-    for (Item& it : items_)
-        if (strcmp(it.name, "streaming") == 0) {
-            it.sub = stream_sub_.c_str();
-            item_measure(it);
-        }
+    if (Item* it = home_named("streaming")) {
+        it->sub = stream_sub_.c_str();
+        item_measure(*it);
+    }
     menu_stale_ = pan_stale_ = staled("stream_sub");
     full_ = true;
 }
@@ -5931,15 +5949,11 @@ void App::apps_sub()
     }
     apps_sub_ = sub;
     apps_rev_++;
-    bool shown = false;
-    for (Item& it : items_)
-        if (strcmp(it.name, "apps") == 0) {
-            it.sub = apps_sub_.c_str();
-            item_measure(it);
-            shown = true;
-        }
-    if (!shown)
+    Item* it = home_named("apps");
+    if (!it)
         return;
+    it->sub = apps_sub_.c_str();
+    item_measure(*it);
     menu_stale_ = pan_stale_ = staled("apps_sub");
     full_ = true;
 }
@@ -7332,11 +7346,10 @@ void App::books_tick(int64_t now)
     if (books_item_ && n && sub != books_sub_ && !home_rows_wait(now)) {
         Scope scope(Fit::Std, "home");
         books_sub_ = sub;
-        for (Item& it : items_)
-            if (strcmp(it.name, "books") == 0) {
-                it.sub = books_sub_.c_str();
-                item_measure(it);
-            }
+        if (Item* it = home_named("books")) {
+            it->sub = books_sub_.c_str();
+            item_measure(*it);
+        }
         if (faces_warmed_)
             warm_home();
         menu_stale_ = pan_stale_ = staled("books_sub");
@@ -7472,25 +7485,65 @@ void App::feature_tick(int64_t now)
 void App::home_item(const char* name, const char* sub, bool on, int64_t now, const char* by)
 {
     Scope scope(Fit::Std, "home");
-    int at = 0;
-    while (at < (int)items_.size() && home_rank(items_[(size_t)at].name) < home_rank(name))
-        at++;
     if (on) {
         Item it{name, sub};
         item_measure(it);
         it.enter.set(kOne);
         it.alpha.set(tok::type_homeItem_alphaDim);
+        items_aside_.push_back(it);
+        item_versions();
+        home_aside_land(now);
+        return;
+    }
+    items_aside_.erase(std::remove_if(items_aside_.begin(), items_aside_.end(),
+                                      [&](const Item& it) { return strcmp(it.name, name) == 0; }),
+                       items_aside_.end());
+    int at = 0;
+    while (at < (int)items_.size() && home_rank(items_[(size_t)at].name) < home_rank(name))
+        at++;
+    if (at >= (int)items_.size() || strcmp(items_[(size_t)at].name, name) != 0) {
+        item_versions();
+        return;
+    }
+    if (focus_ >= at)
+        focus_--;
+    items_.erase(items_.begin() + at);
+    items_[(size_t)focus_].alpha.set(tok::type_homeItem_alpha);
+    home_item_done(now, by);
+}
+
+void App::home_aside_land(int64_t now)
+{
+    for (size_t k = 0; k < items_aside_.size();) {
+        const Item& it = items_aside_[k];
+        int r = home_rank(it.name);
+        if (!backend_.layer_whole((uint16_t)(kLayerItem + 2 * r), name_ver_[r]) ||
+            (*it.sub && !backend_.layer_whole((uint16_t)(kLayerItem + 2 * r + 1), sub_ver_[r]))) {
+            k++;
+            continue;
+        }
+        int at = 0;
+        while (at < (int)items_.size() && home_rank(items_[(size_t)at].name) < r)
+            at++;
         items_.insert(items_.begin() + at, it);
+        items_aside_.erase(items_aside_.begin() + (std::ptrdiff_t)k);
         if (focus_ >= at)
             focus_++;
-    } else {
-        if (at >= (int)items_.size() || strcmp(items_[(size_t)at].name, name) != 0)
-            return;
-        if (focus_ >= at)
-            focus_--;
-        items_.erase(items_.begin() + at);
-        items_[(size_t)focus_].alpha.set(tok::type_homeItem_alpha);
+        home_item_done(now, "home_aside_land");
     }
+}
+
+App::Item* App::home_named(const char* name)
+{
+    for (std::vector<Item>* l : {&items_, &items_aside_})
+        for (Item& it : *l)
+            if (strcmp(it.name, name) == 0)
+                return &it;
+    return nullptr;
+}
+
+void App::home_item_done(int64_t now, const char* by)
+{
     item_versions();
     home_items_.reset();
     home_press_.drop();
@@ -12498,12 +12551,11 @@ void App::lists_sub()
         home_rows_owed_ |= kRowsLists;
         return;
     }
-    for (Item& it : items_)
-        if (strcmp(it.name, "playlists") == 0) {
-            it.sub = sub;
-            if (!same)
-                item_measure(it);
-        }
+    if (Item* it = home_named("playlists")) {
+        it->sub = sub;
+        if (!same)
+            item_measure(*it);
+    }
     if (same)
         return;
     lists_shown_ = sub;
@@ -28247,8 +28299,9 @@ void App::warm_home()
 {
     Scope scope(Fit::Std, "home");
     std::vector<WarmText> l;
-    for (const Item& it : items_)
-        warm_add(l, role::homeSubtitle.style(), it.sub);
+    for (const std::vector<Item>* items : {&items_, &items_aside_})
+        for (const Item& it : *items)
+            warm_add(l, role::homeSubtitle.style(), it.sub);
     warm_list(std::move(l), Need::Warm);
 }
 
@@ -28277,6 +28330,8 @@ void App::home_measure(int64_t now)
         item_measure(it);
         dropped = dropped || it.drop != was || it.extra != more || it.sub_b.lines != cut;
     }
+    for (Item& it : items_aside_)
+        item_measure(it);
     if (dropped) {
         menu_stale_ = pan_stale_ = staled("home_measure");
         full_ = true;
@@ -29436,6 +29491,7 @@ void App::tick_at(int64_t now)
     rt.spare = rest_tick_ ? band_spare() : 0;
     rt.landed = fonts_.landed();
     backend_.rest_step(rt);
+    home_aside_land(now);
     if (!style_on()) {
         lend_back();
     }
@@ -33600,11 +33656,19 @@ bool App::draw_home_mark(Canvas& c, int x64, int base, int a)
 [[gnu::section(".saverstart.draw_home_item")]]
 bool App::draw_home_item(Canvas& c, size_t i, int part, int x64, int base, int a)
 {
-    const Item& it = items_[i];
-    if (part)
-        return draw_block(c, fonts_, role::homeSubtitle.style(), it.sub, it.sub_b, x64 + to64(tok::homeSubtitleX),
-                          base + item_sub_drop(it), it.sub_gap, c.clip(), false, kWhite, a);
-    return fonts_.draw(c, role::homeItem.style(), it.name, x64, base, kWhite, a);
+    return item_part(&c, nullptr, items_[i], part, x64, base, a);
+}
+
+bool App::item_part(Canvas* c, AlphaRows* o, const Item& it, int part, int x64, int base, int a)
+{
+    if (part) {
+        TextStyle ss = role::homeSubtitle.style();
+        int sx = x64 + to64(tok::homeSubtitleX), sy = base + item_sub_drop(it);
+        return c ? draw_block(*c, fonts_, ss, it.sub, it.sub_b, sx, sy, it.sub_gap, c->clip(), false, kWhite, a)
+                 : cover_block(*o, fonts_, ss, it.sub, it.sub_b, sx, sy, it.sub_gap, o->clip, false);
+    }
+    return c ? fonts_.draw(*c, role::homeItem.style(), it.name, x64, base, kWhite, a)
+             : fonts_.cover(*o, role::homeItem.style(), it.name, x64, base);
 }
 
 [[gnu::section(".saverstart.draw_home_glow")]]
@@ -34384,10 +34448,11 @@ bool App::HomeSrc::extent(uint16_t id, PaintedExt& e) const
         e.fmt = PaintedFmt::Cover;
         return true;
     }
-    int k = id - kLayerItem, i = layer_in(LayerBlock::HomeItems, id) ? a.item_at_rank(k / 2) : -1;
-    if (i < 0)
+    int k = id - kLayerItem;
+    const Item* at = layer_in(LayerBlock::HomeItems, id) ? a.item_of_rank(k / 2) : nullptr;
+    if (!at)
         return false;
-    const Item& it = a.items_[(size_t)i];
+    const Item& it = *at;
     if (k & 1) {
         if (!*it.sub)
             return false;
@@ -34396,7 +34461,9 @@ bool App::HomeSrc::extent(uint16_t id, PaintedExt& e) const
     } else {
         e.r = name;
     }
-    e.version = a.item_ver((size_t)i, k & 1);
+    e.version = a.rank_ver(k / 2, k & 1);
+    e.bind = PaintedBind::Twin;
+    e.fmt = PaintedFmt::Cover;
     return true;
 }
 
@@ -34411,7 +34478,10 @@ static GlowRec glow_local(const GlowRec& at, const std::vector<Rect>& from, int 
     return g;
 }
 
-bool App::HomeSrc::covers(uint16_t id) const { return id == kLayerTileGlow || id == kLayerTileGlow + 1; }
+bool App::HomeSrc::covers(uint16_t id) const
+{
+    return id == kLayerTileGlow || id == kLayerTileGlow + 1 || layer_in(LayerBlock::HomeItems, id);
+}
 
 Painted App::HomeSrc::cover(uint16_t id, uint32_t v, uint8_t* rows, int stride, Rect clip, int ox, int oy) const
 {
@@ -34420,6 +34490,15 @@ Painted App::HomeSrc::cover(uint16_t id, uint32_t v, uint8_t* rows, int stride, 
     PaintedExt e;
     if (!covers(id) || !extent(id, e) || e.version != v)
         return Painted::Gone;
+    if (layer_in(LayerBlock::HomeItems, id)) {
+        int k = id - kLayerItem, frac = to64(kHome.text_x) & 63;
+        uint32_t misses = p.fonts_.fallback_misses();
+        AlphaRows o{rows, stride, clip};
+        bool ok = p.item_part(nullptr, &o, *p.item_of_rank(k / 2), k & 1, frac + 64 * ox, oy, 256);
+        if (!ok || p.fonts_.fallback_misses() != misses)
+            p.home_missed_ |= 1u << k;
+        return ok ? Painted::Done : Painted::Owed;
+    }
     const TileGlowRec& t = p.tile_glow_[id - kLayerTileGlow];
     GlowRec g = glow_local(t.g, t.holes, ox, oy, p.tile_holes_);
     paint_press_glow_cover(rows, stride, clip, g, p.tile_holes_);
@@ -34476,7 +34555,7 @@ Painted App::HomeSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
         part = 1u << (kMissGlow + (id - kLayerGlow));
     } else {
         int k = id - kLayerItem;
-        ok = p.draw_home_item(c, (size_t)p.item_at_rank(k / 2), k & 1, frac + 64 * ox, oy, a);
+        ok = p.item_part(&c, nullptr, *p.item_of_rank(k / 2), k & 1, frac + 64 * ox, oy, a);
         part = 1u << k;
     }
     if (!ok || p.fonts_.fallback_misses() != misses)
@@ -35292,9 +35371,8 @@ void App::item_versions()
         above += it.extra;
     }
     uint32_t ranks = 0;
-    for (size_t i = 0; i < n; i++) {
-        const Item& it = items_[i];
-        int r = item_rank(i);
+    auto keyed = [&](const Item& it) {
+        int r = home_rank(it.name);
         bool fresh = !((item_ranks_ >> r) & 1);
         ranks |= 1u << r;
         uint64_t cut = it.sub_b.lines.empty() ? 0 : it.sub_b.lines[0].second;
@@ -35308,6 +35386,12 @@ void App::item_versions()
             sub_key_[r] = sub;
             item_bump(r, 1);
         }
+        return name;
+    };
+    for (const Item& it : items_aside_)
+        keyed(it);
+    for (size_t i = 0; i < n; i++) {
+        uint64_t name = keyed(items_[i]);
         if (name == item_key_[i])
             continue;
         item_key_[i] = name;
@@ -35322,15 +35406,18 @@ void App::item_bump(int rank, int part) { (part ? sub_ver_ : name_ver_)[rank]++;
 
 int App::item_rank(size_t i) const { return home_rank(items_[i].name); }
 
-int App::item_at_rank(int rank) const
+const App::Item* App::item_of_rank(int rank) const
 {
-    for (size_t i = 0; i < items_.size(); i++)
-        if (item_rank(i) == rank)
-            return (int)i;
-    return -1;
+    for (const std::vector<Item>* l : {&items_, &items_aside_})
+        for (const Item& it : *l)
+            if (home_rank(it.name) == rank)
+                return &it;
+    return nullptr;
 }
 
-uint32_t App::item_ver(size_t i, int part) const { return (part ? sub_ver_ : name_ver_)[item_rank(i)]; }
+uint32_t App::rank_ver(int rank, int part) const { return (part ? sub_ver_ : name_ver_)[rank]; }
+
+uint32_t App::item_ver(size_t i, int part) const { return rank_ver(item_rank(i), part); }
 
 uint16_t App::item_layer(size_t i, int part) const { return (uint16_t)(kLayerItem + 2 * item_rank(i) + part); }
 
@@ -35443,12 +35530,15 @@ void App::home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, 
             if (!o)
                 break;
             o->layer = layer;
+            o->rgb = kWhite;
             o->xf = xf;
             o->a = part ? r.v : r.a;
             o->src = box;
             o->bounds = r.r;
             o->clip = kNoClip;
-            o->version = item_ver(i, part);
+            uint32_t cur = item_ver(i, part), was = backend_.layer_held(layer);
+            o->version = cur;
+            o->stand = was != cur ? was : 0;
         }
     }
     f.add(OpKind::End, 0);
@@ -40366,6 +40456,10 @@ void App::home_rest_warm()
             for (int part = 0; part < 2; part++)
                 if (!part || *items_[i].sub)
                     ids[n++] = item_layer(i, part);
+        for (size_t i = 0; i < items_aside_.size() && (int)(items_.size() + i) < kItemIds / 2; i++)
+            for (int part = 0; part < 2; part++)
+                if (!part || *items_aside_[i].sub)
+                    ids[n++] = (uint16_t)(kLayerItem + 2 * home_rank(items_aside_[i].name) + part);
         if (phase_ == Phase::Home && prefs().quickplay) {
             ids[n++] = kLayerPeek;
             for (uint16_t id : kPan)
@@ -54553,11 +54647,10 @@ void App::refresh_bt_sub(int64_t now)
         return;
     }
     bt_sub_ = sub;
-    for (Item& it : items_)
-        if (strcmp(it.name, "bluetooth") == 0) {
-            it.sub = bt_sub_.c_str();
-            item_measure(it);
-        }
+    if (Item* it = home_named("bluetooth")) {
+        it->sub = bt_sub_.c_str();
+        item_measure(*it);
+    }
     if (faces_warmed_)
         warm_home();
     menu_stale_ = pan_stale_ = staled("refresh_bt_sub");

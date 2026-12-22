@@ -321,9 +321,11 @@ trait kPlayerPkg 1
 trait kPlayerFile "a30-player.fnpl"
 trait kPlayerKeepData 1
 trait kUsbMaker "fune"
-trait kGpuCounts {17,3,3,2,2,11,4,9,4,2,6,2,6,2,2,2,4,4,2,2,2,2,2,2,0,1,1,1,1,3,2,1,2,2,2,1,2,2}
+trait kGpuCounts {17,3,3,2,2,3,4,0,4,2,6,2,6,2,2,2,4,4,2,2,2,2,2,2,0,1,1,1,1,3,2,1,2,2,2,1,2,2}
 trait kGpuCountsTileGlow 4
 trait kGpuCountsHomeGlow 4
+trait kGpuCountsHomeItem 16
+trait kGpuCountsHomeSub 16
 trait kGpuCountsStyle {0,0,0}
 trait kGlId 1030
 trait kSetupForm Format

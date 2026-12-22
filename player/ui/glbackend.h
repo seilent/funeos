@@ -78,6 +78,8 @@ enum GpuClass : int {
     kClsTileGlow,
     kClsMvSubs,
     kClsHomeGlow,
+    kClsHomeItem,
+    kClsHomeSub,
     kGpuClasses
 };
 
@@ -123,15 +125,15 @@ constexpr int kGpuPageBand = 160;
 inline constexpr std::array<GpuKeyDef, 78> kGpuBaseDefs{{
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
-    {kClsPeek, 1, false, GpuKind::Scratch},     {kClsSub, 1, false, GpuKind::Scratch},
-    {kClsSub, 1, false, GpuKind::Scratch},      {kClsSub, 1, false, GpuKind::Scratch},
-    {kClsSub, 1, false, GpuKind::Scratch},      {kClsSub, 1, false, GpuKind::Scratch},
-    {kClsSub, 1, false, GpuKind::Scratch},      {kClsSub, 1, false, GpuKind::Scratch},
-    {kClsSub, 1, false, GpuKind::Scratch},      {kClsItem, 1, false, GpuKind::Scratch},
-    {kClsItem, 1, false, GpuKind::Scratch},     {kClsItem, 1, false, GpuKind::Scratch},
-    {kClsItem, 1, false, GpuKind::Scratch},     {kClsItem, 1, false, GpuKind::Scratch},
-    {kClsItem, 1, false, GpuKind::Scratch},     {kClsItem, 1, false, GpuKind::Scratch},
-    {kClsItem, 1, false, GpuKind::Scratch},     {kClsHomeGlow, 2, false, GpuKind::Painted},
+    {kClsPeek, 1, false, GpuKind::Scratch},     {kClsHomeSub, 2, false, GpuKind::Painted},
+    {kClsHomeSub, 2, false, GpuKind::Painted},  {kClsHomeSub, 2, false, GpuKind::Painted},
+    {kClsHomeSub, 2, false, GpuKind::Painted},  {kClsHomeSub, 2, false, GpuKind::Painted},
+    {kClsHomeSub, 2, false, GpuKind::Painted},  {kClsHomeSub, 2, false, GpuKind::Painted},
+    {kClsHomeSub, 2, false, GpuKind::Painted},  {kClsHomeItem, 2, false, GpuKind::Painted},
+    {kClsHomeItem, 2, false, GpuKind::Painted}, {kClsHomeItem, 2, false, GpuKind::Painted},
+    {kClsHomeItem, 2, false, GpuKind::Painted}, {kClsHomeItem, 2, false, GpuKind::Painted},
+    {kClsHomeItem, 2, false, GpuKind::Painted}, {kClsHomeItem, 2, false, GpuKind::Painted},
+    {kClsHomeItem, 2, false, GpuKind::Painted}, {kClsHomeGlow, 2, false, GpuKind::Painted},
     {kClsHomeGlow, 2, false, GpuKind::Painted}, {kClsScreen, 2, false, GpuKind::Painted},
     {kClsStrip1, 1, false, GpuKind::Strip},     {kClsScreen, 1, false, GpuKind::Band},
     {kClsScreen, 1, false, GpuKind::Band},      {kClsScreen, 2, false, GpuKind::Master},
@@ -362,6 +364,8 @@ constexpr std::array<int, kGpuClassesAll> gpu_class_counts()
                        : c >= kClsStyArt   ? board::kGpuCountsStyle[c - kClsStyArt]
                        : c == kClsTileGlow ? board::kGpuCountsTileGlow
                        : c == kClsHomeGlow ? board::kGpuCountsHomeGlow
+                       : c == kClsHomeItem ? board::kGpuCountsHomeItem
+                       : c == kClsHomeSub  ? board::kGpuCountsHomeSub
                                            : board::kGpuCounts[i++];
     return n;
 }
@@ -388,10 +392,11 @@ constexpr int gpu_pool_bufs()
 
 constexpr int kGlFdBase = 5, kGlFdPerImage = 0;
 
-static_assert(sizeof board::kGpuCounts / sizeof board::kGpuCounts[0] + 2 + kStyleClasses + kCopyClasses ==
+static_assert(sizeof board::kGpuCounts / sizeof board::kGpuCounts[0] + 4 + kStyleClasses + kCopyClasses ==
                   kGpuClassesAll,
               "a count per pool class, the tile glow's in kGpuCountsTileGlow, the home glow's in kGpuCountsHomeGlow, "
-              "the style tail's in kGpuCountsStyle and the rest copy target's one");
+              "the home items' in kGpuCountsHomeItem and kGpuCountsHomeSub, the style tail's in kGpuCountsStyle and "
+              "the rest copy target's one");
 static_assert(gpu_counts_hold(), "every class holds the buffers of its resident keys");
 
 constexpr int gpu_piece_rows(int cls)

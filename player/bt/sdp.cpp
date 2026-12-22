@@ -134,7 +134,15 @@ bool sdp_tg_query(int fd, int timeout_ms, std::vector<uint8_t>& lists, std::stri
             why = strerror(ECANCELED);
             return false;
         }
-        ssize_t n = left > 0 && r > 0 && pf[0].revents ? recv(fd, buf, sizeof buf, 0) : -1;
+        iovec io = {buf, sizeof buf};
+        msghdr m = {};
+        m.msg_iov = &io;
+        m.msg_iovlen = 1;
+        ssize_t n = left > 0 && r > 0 && pf[0].revents ? recvmsg(fd, &m, 0) : -1;
+        if (n > 0 && (m.msg_flags & MSG_TRUNC)) {
+            why = "reply truncated";
+            return false;
+        }
         if (n < 7 || buf[0] != 0x07) {
             char b[64];
             snprintf(b, sizeof b, "reply %zd bytes pdu 0x%02x", n, n > 0 ? buf[0] : 0);

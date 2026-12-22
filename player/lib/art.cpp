@@ -1860,6 +1860,7 @@ void ArtService::stop()
         std::lock_guard<std::mutex> l(mu_);
         quit_ = true;
         holding_ = true;
+        enter_hold_ = false;
         for (std::atomic<bool>& d : decode_stop_)
             d = true;
     }
@@ -6760,16 +6761,33 @@ void ArtService::art_nice(int n)
 
 void ArtService::enter_nice(bool on)
 {
-    std::lock_guard<std::mutex> l(nice_mu_);
-    pid_t t = tid_.load();
-    if (!t || on == enter_on_)
-        return;
-    enter_on_ = on;
-    int n = on ? 19 : nice_want_;
-    int rc = plat::set_nice(t, n);
+    {
+        std::lock_guard<std::mutex> l(nice_mu_);
+        pid_t t = tid_.load();
+        if (!t || on == enter_on_)
+            return;
+        enter_on_ = on;
+        int n = on ? 19 : nice_want_;
+        int rc = plat::set_nice(t, n);
+        if (log_info_on())
+            log_info("funeos: art enter nice %d rc %d reads %d at %lld ms\n", n, rc,
+                     ::getpriority(PRIO_PROCESS, (id_t)t), (long long)(mono_ns() / 1000000));
+    }
+    {
+        std::lock_guard<std::mutex> l(mu_);
+        enter_hold_ = on;
+    }
+    cv_.notify_all();
+}
+
+void ArtService::enter_wait(std::unique_lock<std::mutex>& l)
+{
+    int64_t t0 = mono_ns();
+    cv_.wait(l, [this] { return quit_ || !enter_hold_ || (held_ && ack_.load() != gen_.load()); });
+    int64_t t1 = mono_ns();
     if (log_info_on())
-        log_info("funeos: art enter nice %d rc %d reads %d at %lld ms\n", n, rc, ::getpriority(PRIO_PROCESS, (id_t)t),
-                 (long long)(mono_ns() / 1000000));
+        log_info("funeos: art enter held %lld ms, free at %lld ms\n", (long long)((t1 - t0) / 1000000),
+                 (long long)(t1 / 1000000));
 }
 
 void ArtService::decode_backdrop_job(uint64_t key, uint32_t crc, bool ahead)
@@ -8631,6 +8649,10 @@ void ArtService::run()
             if (!held_)
                 break;
             if (boot_file()) {
+                if (enter_hold_) {
+                    enter_wait(l);
+                    continue;
+                }
                 BootJob bj = std::move(boots_.front());
                 boots_.pop_front();
                 l.unlock();
@@ -8698,6 +8720,8 @@ void ArtService::run()
             fly_stop_ = false;
             visible_idle_ = !visible_queued_locked();
             cv_.notify_all();
+            if (enter_hold_ && !quit_ && !(held_ && ack_.load() != gen_.load()))
+                enter_wait(l);
             auto pushes = [this] {
                 PushJob::Kind k = pushes_.empty() ? PushJob::Begin : pushes_.front().kind;
                 return !pushes_.empty() && !(decode_hold_.load() && (k == PushJob::Import || k == PushJob::UnitImport));

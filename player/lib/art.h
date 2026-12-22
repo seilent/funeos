@@ -793,6 +793,7 @@ private:
     void publish_read();
     void decode_backdrop_job(uint64_t key, uint32_t crc, bool ahead = false);
     void art_nice(int n);
+    void enter_wait(std::unique_lock<std::mutex>& l);
     bool ui_fifo() const
     {
         const std::atomic<bool>* f = ui_fifo_.load(std::memory_order_acquire);
@@ -1177,7 +1178,7 @@ private:
     std::atomic<const std::atomic<bool>*> ui_fifo_{nullptr};
     ArtOptions opts_;
     std::atomic<bool> quit_{false};
-    bool sync_ = false, held_ = false, busy_ = false;
+    bool sync_ = false, held_ = false, busy_ = false, enter_hold_ = false;
     int efd_ = -1;
     std::atomic<uint32_t> decoded_{0}, bd_decoded_{0};
     std::atomic<long> peak_anon_{0};

@@ -46749,6 +46749,8 @@ void App::pull_snap_take(const char* owed)
         why += " form";
     if (!over_src_.extent(kOvPage, e) || e.secret || e.wiped)
         why += " secret";
+    if (backend_.layer_whole(kOvPage, page_ver_))
+        why += " layer";
     if (owed)
         log_info("funeos: pull snap absent owed %s\n", owed);
     if (why.empty() && !owed && !np && !backend_.snap_carry(kGpuPageSnapKey, s.id, page_ver_))

@@ -5,7 +5,7 @@ r=${FUNEOS_ROOT:-}
 boot_rec() {
     local up x
     read up x < /proc/uptime
-    echo "$up $*" >> "$r/tmp/funeos-boot"
+    echo "$up $*" >> "$r/tmp/funeos/funeos-boot"
 }
 
 nand_rec() {
@@ -44,10 +44,11 @@ nand_rec() {
                 echo "$up mtdpart short $seen ${c:-unread}"
             fi
             echo "$up nandid ${id:-unread}"
-        } 2> /dev/null >> "$r/tmp/funeos-boot"
+        } 2> /dev/null >> "$r/tmp/funeos/funeos-boot"
 }
 
 source "$r/etc/profile"
+mkdir -m 755 "$r/tmp/funeos" 2> /dev/null
 nand_rec
 for i in "$r"/etc/init.d/S??*; do
     [ ! -f "$i" ] && continue

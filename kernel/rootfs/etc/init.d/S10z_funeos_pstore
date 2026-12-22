@@ -3,8 +3,8 @@
 r=${FUNEOS_ROOT:-}
 f=$r/usr/data/funeos
 kc=$f/kcrash
-ks=$r/tmp/funeos-kernel-state
-s=$r/tmp/funeos-pstore-state
+ks=$r/tmp/funeos/funeos-kernel-state
+s=$r/tmp/funeos/funeos-pstore-state
 ps=$r/sys/fs/pstore
 pid=$r/tmp/funeos/funeos-wdt.pid
 wdt=$r/usr/bin/funeos-wdt

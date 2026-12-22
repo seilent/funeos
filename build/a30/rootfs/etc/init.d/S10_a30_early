@@ -9,7 +9,6 @@ say() {
 
 update() {
     local out rc
-    mkdir -m 755 "$t" 2> /dev/null
     out=$(FUNEOS_RUN_DIR=$t "$r/usr/bin/funeos-writer" early 2>&1)
     rc=$?
     echo "$out" | while IFS= read -r l; do
@@ -51,6 +50,7 @@ wmt() {
 }
 
 start() {
+    mkdir -m 755 "$t" 2> /dev/null
     wdk
     echo /tmp/core 2> /dev/null > "$r/proc/sys/kernel/core_pattern" || say "core pattern not set"
     echo 1220608 2> /dev/null > "$r/proc/sys/net/core/rmem_max" || say "rmem_max not set"

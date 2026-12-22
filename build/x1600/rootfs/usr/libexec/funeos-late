@@ -2,7 +2,7 @@
 
 r=${FUNEOS_ROOT:-}
 t=$r/tmp/funeos
-b=$r/tmp/funeos-boot
+b=$r/tmp/funeos/funeos-boot
 late_s=10
 card=hibysoundcard
 rows=

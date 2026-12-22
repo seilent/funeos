@@ -145,6 +145,7 @@ $B mount -t configfs none /sys/kernel/config
 $B mount -t pstore pstore /sys/fs/pstore
 $B mkdir -p /tmp
 $B mount -t tmpfs tmpfs /tmp
+$B mkdir -m 755 /tmp/funeos
 $B --install -s /bin
 $B ln -s $B /system/bin/sh
 $B ln -s $B /bin/busybox
@@ -183,8 +184,8 @@ nodeloop() {
 nodeloop < /dev/null &
 bounded_run 8 log /dev/kmsg true $RESC --held
 KEY=0
-[ -f /tmp/funeos-rescue.key ] && KEY=1
-$B rm -f /tmp/funeos-rescue.key /tmp/funeos-rescue.done
+[ -f /tmp/funeos/funeos-rescue.key ] && KEY=1
+$B rm -f /tmp/funeos/funeos-rescue.key /tmp/funeos/funeos-rescue.done
 UM=0
 FRESH=0
 REQ=

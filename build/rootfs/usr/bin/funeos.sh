@@ -7,7 +7,7 @@ t=$r/tmp/funeos
 lock=$t/funeos.launcher.lock
 tick=$t/funeos.tick
 log=$t/funeos.log
-boot=$r/tmp/funeos-boot
+boot=$t/funeos-boot
 late_s=30
 glp=$t/funeos-gl.pid
 dlmp=$t/funeos-dlm.pid
@@ -564,7 +564,7 @@ crash_sign() {
             kind) k=$b ;;
             record) x=$b ;;
         esac
-    done 2> /dev/null < "$r/tmp/funeos-pstore-state"
+    done 2> /dev/null < "$t/funeos-pstore-state"
     case $k in
         panic | lockup | oops | wdt | dreboot) return 0 ;;
         unknown) [ -n "$x" ] && [ "$x" != none ] && return 0 ;;
@@ -593,7 +593,7 @@ pmu_boot() {
     echo 00 2> /dev/null > "$axp"
     while read -r x v; do
         [ "$x" = kind ] && k=$v
-    done 2> /dev/null < "$r/tmp/funeos-pstore-state"
+    done 2> /dev/null < "$t/funeos-pstore-state"
     if [ -n "$a" ] && [ -n "$b" ]; then
         tell "pmu on 0x$a off 0x$b kind ${k:-none}"
     else
@@ -2948,8 +2948,8 @@ gadget_mt() {
 gadget() {
     local fn=mass_storage,adb a=on
     if [ $fam = mt8590 ]; then
-        rm -f "$r/tmp/start.ok"
-        gadget_mt && { true > "$r/tmp/start.ok" || say "gadget restored, start mark not written"; }
+        rm -f "$t/start.ok"
+        gadget_mt && { true > "$t/start.ok" || say "gadget restored, start mark not written"; }
         return 0
     fi
     [ $fam != ap80 ] && { gadget_v1; return 0; }
@@ -3234,7 +3234,7 @@ data_here() {
 data_mt() {
     local s= w= h=$hung
     data_on && return 0
-    read -r s w 2> /dev/null < "$r/tmp/funeos-data"
+    read -r s w 2> /dev/null < "$t/funeos-data"
     [ "$s" = format ] || return 0
     tell "internal storage $w, format"
     echo $blv 2> /dev/null > "$bl"
@@ -3248,7 +3248,7 @@ data_mt() {
         say "funeos-data format ended"
     fi
     data_on && return 0
-    read -r s w 2> /dev/null < "$r/tmp/funeos-data"
+    read -r s w 2> /dev/null < "$t/funeos-data"
     tell "internal storage ${w:-not read}, the format page"
 }
 
@@ -3350,15 +3350,15 @@ rescue_ok() {
 rdone() {
     local i=0 w=30
     [ -e "$r/etc/funeos/rescue.logo" ] && w=150
-    while [ ! -e "$r/tmp/funeos-rescue.done" ] && [ $i -lt $w ]; do
+    while [ ! -e "$t/funeos-rescue.done" ] && [ $i -lt $w ]; do
         sleep 0.1
         i=$((i + 1))
     done
-    [ -e "$r/tmp/funeos-rescue.done" ] || say "rescue key not read after $((w / 10)) s"
+    [ -e "$t/funeos-rescue.done" ] || say "rescue key not read after $((w / 10)) s"
 }
 
 rkey() {
-    local f=$r/tmp/funeos-rescue.key x= y
+    local f=$t/funeos-rescue.key x= y
     { [ $fam = x1600 ] || [ $fam = ap80 ]; } || return 0
     if [ "$1" = 1 ] && rescue_ok && [ -f "$r/etc/init.d/S12z_funeos_rescue" ]; then
         rdone
@@ -4649,7 +4649,7 @@ launch() {
             fi
             if [ "$d" = "$t/data" ]; then
                 FUNEOS_DATA_MODE=choice
-                read -r s FUNEOS_DATA_LINE 2> /dev/null < "$r/tmp/funeos-data"
+                read -r s FUNEOS_DATA_LINE 2> /dev/null < "$t/funeos-data"
                 FUNEOS_DATA_DIR=$d
                 FUNEOS_DEV_DIR=$d/dev
                 export FUNEOS_DATA_MODE FUNEOS_DATA_LINE FUNEOS_DATA_DIR FUNEOS_DEV_DIR

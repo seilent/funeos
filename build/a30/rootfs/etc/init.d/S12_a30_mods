@@ -16,7 +16,7 @@ nvp() {
 }
 
 start() {
-    local n
+    local n k
     n=$(nvp)
     if [ -n "$n" ]; then
         "$r/sbin/insmod" "$r/lib/modules/icx_nvp_emmc.ko" storage_name="$n" || say "icx_nvp_emmc.ko not loaded"
@@ -30,7 +30,8 @@ start() {
     "$r/sbin/insmod" "$r/lib/modules/icx_usbscsi.ko" || say "icx_usbscsi.ko not loaded"
     "$r/sbin/insmod" "$r/lib/modules/exfat.ko" || say "exfat.ko not loaded"
     if [ -e "$r/etc/funeos/devroot" ]; then
-        ( umask 077; set -C; rm -f "$r/tmp/funeos-boot.kmsg" && dmesg > "$r/tmp/funeos-boot.kmsg" ) 2> /dev/null ||
+        k=$r/tmp/funeos/funeos-boot.kmsg
+        ( umask 077; set -C; rm -f "$k" && dmesg > "$k" ) 2> /dev/null ||
             say "boot kmsg not saved"
     fi
 }

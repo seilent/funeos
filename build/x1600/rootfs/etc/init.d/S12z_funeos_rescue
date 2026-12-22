@@ -5,7 +5,7 @@ b=$r/usr/bin/funeos-rescue
 
 case "$1" in
     start)
-        rm -f "$r/tmp/funeos-rescue.key" "$r/tmp/funeos-rescue.done"
+        rm -f "$r/tmp/funeos/funeos-rescue.key" "$r/tmp/funeos/funeos-rescue.done"
         if [ -e "$r/etc/funeos/rescue.logo" ]; then
             ( setsid -- "$b" --held --logo < /dev/null > /dev/null 2>> "$r/dev/kmsg" & )
         else

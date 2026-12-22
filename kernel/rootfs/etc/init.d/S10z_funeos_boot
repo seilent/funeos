@@ -3,7 +3,7 @@
 r=${FUNEOS_ROOT:-}
 d=$r/usr/data
 f=$d/funeos
-s=$r/tmp/funeos-kernel-state
+s=$r/tmp/funeos/funeos-kernel-state
 w=50
 
 wait_for() {

@@ -146,7 +146,7 @@ rfs() {
 }
 
 pstore() {
-    local s=$r/tmp/funeos-pstore-state
+    local s=$r/tmp/funeos/funeos-pstore-state
     {
         echo "kind none"
         echo "record none"

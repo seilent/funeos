@@ -732,7 +732,7 @@ int run_held(const HeldEnv& e)
     kmsg(e.root, line);
     if (r.held) {
         std::string body = std::string(form) + "\n";
-        if (!write_atomic(e.root + "/tmp/funeos-rescue.key", body.data(), body.size()))
+        if (!write_atomic(e.root + "/tmp/funeos/funeos-rescue.key", body.data(), body.size()))
             fprintf(stderr, "funeos-rescue: key file not written\n");
         std::string msg = e.root + "/usr/bin/funeos-fbmsg", font = e.root + "/usr/share/funeos/fonts/selawk.ttf";
         pid_t pid = fork();
@@ -749,7 +749,7 @@ int run_held(const HeldEnv& e)
         b.percent(tok::settings_brightnessDefault >> 16);
         b.on();
     }
-    if (!write_atomic(e.root + "/tmp/funeos-rescue.done", "", 0))
+    if (!write_atomic(e.root + "/tmp/funeos/funeos-rescue.done", "", 0))
         fprintf(stderr, "funeos-rescue: done file not written\n");
     return 0;
 }

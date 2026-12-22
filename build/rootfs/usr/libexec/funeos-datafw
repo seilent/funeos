@@ -13,7 +13,7 @@ t=$r/tmp/funeos
 lk=$t/funeos-datafw.lock
 tab=$r/etc/funeos/datatable
 mk=$r/usr/libexec/funeos-logmask.sed
-tw=$r/tmp/funeos-datafw.$$.w
+tw=$t/funeos-datafw.$$.w
 locked=0
 run=0
 left=0
@@ -719,7 +719,7 @@ copy_logs() {
     local p=$1 c=$2 f k s u
     ( umask 077 && mkdir "$tw" ) || return 1
     for f in "$d/crash.log" "$d/crash.log.1" "$d/hang.log" "$d/hang.log.1" "$t/funeos.log" "$t/funeos.log.1" \
-        "$r/tmp/funeos-boot" "$r/tmp/funeos-kernel-state" "$d/runs" "$d/crashnet" "$d/crashnet.build" \
+        "$t/funeos-boot" "$t/funeos-kernel-state" "$d/runs" "$d/crashnet" "$d/crashnet.build" \
         "$d/cardfw.flashed"; do
         one "$f" "$p/${f##*/}" "$c" || return 1
     done
@@ -775,7 +775,7 @@ copy_full() {
         done
     fi
     for f in "$t/funeos-wifi.log" "$d/fatfix.log" "$d/fatfix.log.1" "$d/fatfix.out" "$t/funeos.fatck.out" \
-        "$t/funeos.fatfix.out" "$d/sleep.log" "$r/tmp/funeos-pstore-state" "$r/tmp/funeos-rescue.key" "$d/dreboot" \
+        "$t/funeos.fatfix.out" "$d/sleep.log" "$t/funeos-pstore-state" "$t/funeos-rescue.key" "$d/dreboot" \
         "$d/taintreboot" "$d/crash.seen" "$d/shutdown.id" "$d/kstrike" "$d/fatcheck.vol" "$d/sd.writer" "$d/sd.close" \
         "$t/funeos.crashes" "$d/gpufail" "$t/gpuhung" "$t/funeos-gl.log" "$t/funeos-gl.log.1"; do
         one "$f" "$p/${f##*/}" "$c" || return 1

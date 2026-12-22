@@ -1,8 +1,8 @@
 #!/bin/sh
 
 r=${FUNEOS_ROOT:-}
-rec=$r/tmp/funeos-wmt
-log=$r/tmp/funeos-wmt.log
+rec=$r/tmp/funeos/funeos-wmt
+log=$r/tmp/funeos/funeos-wmt.log
 LD_LIBRARY_PATH=$r/system/lib
 export LD_LIBRARY_PATH
 

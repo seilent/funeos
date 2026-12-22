@@ -1,8 +1,8 @@
 #!/bin/sh
 
 r=${FUNEOS_ROOT:-}
-out=$r/tmp/funeos-data
-w=$r/tmp/funeos-data.d
+out=$r/tmp/funeos/funeos-data
+w=$r/tmp/funeos/funeos-data.d
 bta=$w/btaddr
 stage=$w/new
 old=$w/usrdata

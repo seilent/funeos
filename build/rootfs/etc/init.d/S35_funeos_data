@@ -14,7 +14,7 @@ real() {
 start() {
     echo 1 > "$r/proc/sys/fs/protected_symlinks"
     echo 1 > "$r/proc/sys/fs/protected_hardlinks"
-    mkdir -m 755 "$r/tmp/funeos"
+    mkdir -m 755 "$r/tmp/funeos" 2> /dev/null
     [ ! -e "$r/tmp/funeos/funeos-data-done" ] || return
     d=$(readlink -f "$r/data") || return
     grep -q "^[^ ]* $d ubifs " "$r/proc/mounts" || return

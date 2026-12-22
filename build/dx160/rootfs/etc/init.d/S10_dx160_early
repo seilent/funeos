@@ -159,7 +159,7 @@ has() {
 }
 
 pstore() {
-    local s=$r/tmp/funeos-pstore-state kind=none pst=none seen= x
+    local s=$r/tmp/funeos/funeos-pstore-state kind=none pst=none seen= x
     "$r/bin/mount" -t pstore pstore "$ps" && pst=mounted
     for x in "$ps"/dmesg-ramoops-*; do
         [ -f "$x" ] && seen=$(cat "$ps"/dmesg-ramoops-* | md5sum | cut -c1-32)

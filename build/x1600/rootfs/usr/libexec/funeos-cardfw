@@ -1334,7 +1334,7 @@ id_agrees() {
 rootfs_of() {
     local b=$1 part=$2 rel=$3 v=$4 w=${5:-not installed} ch
     bd= bl= sq= x= cf=no rs=no
-    pm=$r/tmp/cardfw.iso.$$
+    pm=$t/cardfw.iso.$$
     mkdir "$pm" || { pm=; say "no mount dir"; return 1; }
     "$r/bin/mount" -t iso9660 -o loop,ro "$part" "$pm" || { say "$v $w: file damaged"; return 1; }
     set --
@@ -1346,7 +1346,7 @@ rootfs_of() {
     mkdir -p "$c/.funeos/rescue" || { say "no .funeos/rescue on the card"; return 1; }
     pp=$c/.funeos/rescue/$b.upt.rootfs.part.$$
     cat "$@" > "$pp" || { say "$v $w: file damaged"; return 1; }
-    pm2=$r/tmp/cardfw.rootfs.$$
+    pm2=$t/cardfw.rootfs.$$
     mkdir "$pm2" || { pm2=; say "no mount dir"; return 1; }
     "$r/bin/mount" -t squashfs -o loop,ro "$pp" "$pm2" || { say "$v $w: file damaged"; return 1; }
     read -r bd 2> /dev/null < "$pm2/etc/funeos/board"
@@ -1662,7 +1662,7 @@ kcrash_state() {
 }
 
 mod_state() {
-    local o=$r/etc/funeos/modules.order b=$r/tmp/funeos-boot stage f kind x bad audio
+    local o=$r/etc/funeos/modules.order b=$t/funeos-boot stage f kind x bad audio
     [ -f "$o" ] && [ -f "$b" ] || { echo none; return 0; }
     while read -r stage f kind; do
         case $stage in boot | late) ;; *) continue ;; esac
@@ -1809,7 +1809,7 @@ cmd_stopped() {
         say "card probe exit $rc"
         return 3
     fi
-    mnt=$r/tmp/cardfw.mnt.$$
+    mnt=$t/cardfw.mnt.$$
     mkdir "$mnt" || { mnt=; say "no mount dir"; return 1; }
     o=
     read -r o 2> /dev/null < "$r/etc/funeos/$x"

@@ -83,10 +83,10 @@ hook_kernel() {
             done
             ;;
         ramdisk)
-            local img=$1
+            local img=$1 comp=${5:-gzip}
             stage_ramdisk "$2" "$3" "$4"
-            python3 "$repo/build/lib/cpio.py" write "$2" "$3" "$epoch" "$img" || die "${img##*/}: cpio.py write failed"
-            echo "fw-a105: recovery ramdisk ${img##*/} $(stat -c %s "$img") bytes, $(wc -l < "$2") entries"
+            python3 "$repo/build/lib/cpio.py" write "$2" "$3" "$epoch" "$img" "$comp" || die "${img##*/}: cpio.py write failed"
+            echo "fw-a105: recovery ramdisk ${img##*/} $comp, $(stat -c %s "$img") bytes, $(wc -l < "$2") entries"
             ;;
         bootb)
             local have
@@ -127,7 +127,7 @@ EOF
             mkdir -p "$dir" "$out"
             printf 'other=funeos\nown=stock\n' > "$dir/ab-b.conf"
             hook_kernel ramdisk "$dir/ramdisk.img" "$dir/ramdisk.files" "$dir/rd" "$repo/build/a105/rootfs/etc/funeos/ab.conf"
-            hook_kernel ramdisk "$dir/ramdisk-b.img" "$dir/ramdisk-b.files" "$dir/rd-b" "$dir/ab-b.conf"
+            hook_kernel ramdisk "$dir/ramdisk-b.img" "$dir/ramdisk-b.files" "$dir/rd-b" "$dir/ab-b.conf" lzma
             hook_kernel bootb
             python3 "$avb/mkbootimg.py" --header_version 1 --kernel "$kernel/Image" --ramdisk "$dir/ramdisk.img" \
                 --base "$bootbase" --kernel_offset 0x80000 --ramdisk_offset 0x3200000 --second_offset 0x3000000 \
@@ -173,10 +173,11 @@ EOF
             sed 's/^/fw-a105:   /' "$out/md5.txt"
             ;;
         rdcheck)
-            local mk sq
+            local mk sq lz=()
             mk=$(testkey_mark "$o")
             sq=$(cat "$o/seq")
-            python3 "$repo/build/lib/cpio.py" check "$2" "$1" "$epoch" || die "${1##*/}: recovery ramdisk check failed"
+            [[ ${4:-gzip} == lzma ]] && lz=(lzma)
+            python3 "$repo/build/lib/cpio.py" check "$2" "$1" "$epoch" "${lz[@]}" || die "${1##*/}: recovery ramdisk check failed"
             python3 - "${1##*/}" "$2" "$3" "$adbd/licenses" "$mk" "$sq" "$repo/kernel/COPYING" \
                 "$repo/build/a105/stock.txt" <<'EOF' || die "${1##*/}: recovery ramdisk check failed"
 import os, sys
@@ -285,7 +286,7 @@ if os.path.exists(stock):
 print(f"fw-a105: boot.img v1, kernel equal to the output Image, ramdisk {rsz} bytes, {len(d)} of {cap} bytes{note}")
 EOF
             hook_kernel rdcheck "$out/boot.img" "$dir/ramdisk.files" other=stock
-            hook_kernel rdcheck "$outb/boot_b.img" "$dir/ramdisk-b.files" other=funeos,own=stock
+            hook_kernel rdcheck "$outb/boot_b.img" "$dir/ramdisk-b.files" other=funeos,own=stock lzma
             hook_kernel bootbcheck
             python3 - "$out/dtbo.img" "$kernel/dtb" "$dtbo_max" "$stock/dtbo.img" <<'EOF' || die "dtbo.img check failed"
 import os, struct, sys

@@ -92,9 +92,10 @@ def read(img, lz=True):
     return got, rsz, len(blob), kind
 
 
-def check(manifest, img, epoch, machine=183, root=False):
+def check(manifest, img, epoch, machine=183, root=False, lz=False):
     arch, cls = {183: ("aarch64", 2), 40: ("arm", 1)}[machine]
-    got, rsz, size, kind = read(img, root)
+    got, rsz, size, kind = read(img, root or lz)
+    assert not lz or kind == "lzma", f"{os.path.basename(img)} ramdisk is {kind}, built lzma"
     want = rows(manifest)
     stock = {c[0][2:] for c in (line.split(" ", 4) for line in open(manifest)) if c[3] == "stock"} if root else set()
     assert set(got) == set(want), f"entries differ: {sorted(set(got) ^ set(want))[:10]}"
@@ -149,11 +150,13 @@ elif verb == "find" and len(args) >= 2:
         for t in args[1:]:
             if t.encode() in data:
                 print(f"{name} {t}")
-elif verb == "check" and len(args) >= 3 and args[3:] in ([], ["183"], ["40"], ["root"], ["183", "root"], ["40", "root"]):
+elif verb == "check" and len(args) >= 3 and args[3:] in ([], ["183"], ["40"], ["root"], ["183", "root"], ["40", "root"],
+                                                         ["lzma"], ["183", "lzma"], ["40", "lzma"]):
     root = len(args) > 3 and args[-1] == "root"
-    check(args[0], args[1], int(args[2]), *map(int, args[3:len(args) - root]), root=root)
+    lz = len(args) > 3 and args[-1] == "lzma"
+    check(args[0], args[1], int(args[2]), *map(int, args[3:len(args) - (root or lz)]), root=root, lz=lz)
 else:
     print("usage: cpio.py write MANIFEST STAGE EPOCH OUT [gzip|lzma] | read IMG | find IMG TEXT... | unpack IMG DIR"
-          " | check MANIFEST IMG EPOCH [MACHINE] [root]",
+          " | check MANIFEST IMG EPOCH [MACHINE] [root|lzma]",
           file=sys.stderr)
     sys.exit(2)

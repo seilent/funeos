@@ -503,15 +503,16 @@ EOF
 
 rd_seq() {
     python3 - "$1" "${2:-etc/funeos/seq}" <<'EOF'
-import gzip, struct, sys
+import gzip, lzma, struct, sys
 d = open(sys.argv[1], "rb").read()
 if d[:8] != b"ANDROID!":
     sys.exit("not a boot image")
 ksz, rsz, page = struct.unpack_from("<I", d, 8)[0], struct.unpack_from("<I", d, 16)[0], struct.unpack_from("<I", d, 36)[0]
 at = page + -(-ksz // page) * page
+r = d[at:at + rsz]
 try:
-    blob = gzip.decompress(d[at:at + rsz])
-except OSError:
+    blob = gzip.decompress(r) if r[:2] == b"\x1f\x8b" else lzma.decompress(r, lzma.FORMAT_ALONE)
+except (OSError, lzma.LZMAError):
     print("none")
     sys.exit(0)
 at = 0

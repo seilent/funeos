@@ -46674,6 +46674,7 @@ void App::pull_snap_shown(const Frame& f, const FrameSources& src, int64_t now, 
     if (!s.next)
         s.next = std::make_unique<Frame>();
     ground_first(*s.next, f);
+    s.shown++;
     int part = press_chrome_ ? press_chrome_->pressed() : Chrome::kNoPress;
     s.due = gpu && !draws_page(f) && (part == Chrome::kNoPress || !press_chrome_->lit(part, now));
     if (!s.due)
@@ -46718,6 +46719,7 @@ void App::pull_snap_post()
     s.ver = page_ver_;
     s.seq = backend_.snap_seq();
     s.lost = lost;
+    s.kept = s.shown;
     s.ok = true;
     s.due = false;
 }
@@ -46743,7 +46745,7 @@ void App::pull_snap_take(const char* owed)
         why += " snap";
     } else {
         bool kept = backend_.snap_held(kGpuPageSnapKey, s.id, s.ver) && gpu_p_->gpu_lost_gen() == s.lost;
-        if (!frame_damage(*s.fr, *s.next, AppSrc(*this, *s.fsrc)).empty())
+        if (s.kept != s.shown && !frame_damage(*s.fr, *s.next, AppSrc(*this, *s.fsrc)).empty())
             why += " frame";
         if (backend_.drawn_directs() != s.directs)
             why += " direct";
@@ -46802,6 +46804,7 @@ const char* App::pull_snap_open(const char* owed)
     PageId id = top();
     rest_frame_ops(*s.cmp, id, now_, rest_shown_);
     ground_first(*s.next, *s.cmp);
+    s.kept = 0;
     if (!frame_damage(*s.fr, *s.next, AppSrc(*this, rest_src_)).empty())
         return owed;
     return page_animating(id, now_, false) ? kTermPageMoving : nullptr;

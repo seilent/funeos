@@ -5867,6 +5867,7 @@ private:
         const FrameSources* fsrc = nullptr;
         int64_t t = -1, at = -1;
         uint32_t id = 0, ver = 0, seq = 0, lost = 0, named = 0, label = 0, under = 0, directs = 0, at_directs = 0;
+        uint32_t shown = 0, kept = 0;
         int key = 0;
         bool ok = false, due = false;
     } pull_snap_;

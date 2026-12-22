@@ -52089,9 +52089,9 @@ bool App::press_step_row(PageId id, ListView& v, int r, int64_t now, const RestL
     bool query = hub ? hub->search_row(r) : d && d->search_row(r);
     if (!query && (row.kind != Row::Item || row.hide || (row.accent && row.ring)))
         return false;
-    bool bold = hub && !query && row.bold;
-    pr.hi = bold ? tok::type_listPlaylist_alpha : tok::type_listPrimary_alpha;
-    pr.lo = bold ? tok::type_listPlaylist_alphaDim : tok::type_listPrimary_alphaDim;
+    bool bold = hub && !query && row.bold, drew = row.listed && row.pair_hi >= 0;
+    pr.hi = drew ? row.pair_hi : bold ? tok::type_listPlaylist_alpha : tok::type_listPrimary_alpha;
+    pr.lo = drew ? row.pair_lo : bold ? tok::type_listPlaylist_alphaDim : tok::type_listPrimary_alphaDim;
     pr.live = v.row_alpha(r, now, pr.hi, pr.lo);
     pr.at = r == named.rest ? pr.hi : pr.lo;
     if (alpha256(pr.live) == alpha256(pr.at) || pr.hi == pr.lo)
@@ -53217,7 +53217,7 @@ bool App::list_scan(PageId id, int64_t now, const ListGeom& g, bool build)
             continue;
         Row& row = v->slot(r);
         bool lf = r == look.row, nf = r == live.row, fade = fading && !focus_binary(row) && (nf || r == v->prev_row());
-        bool search = hub && hub->search_row(r), item = row.kind == Row::Item && !row.ring;
+        bool search = hub && hub->search_row(r);
         if (row.kind == Row::Item && (row.hide || (row.accent && row.ring)))
             continue;
         if (hub && row.kind == Row::Grid && (lf || nf) && !(lf && nf && look.col == live.col)) {
@@ -53244,21 +53244,18 @@ bool App::list_scan(PageId id, int64_t now, const ListGeom& g, bool build)
             }
         }
         bool drew = row.listed && row.pair_hi >= 0;
-        if (fade && (!(item && (drew || pair)) || search))
+        DetailPage* dp = hub ? nullptr : rest_detail(id);
+        bool own = dp && (!dp->row_steps() || dp->tile_rows()), query = search || (dp && dp->search_row(r));
+        bool ringed = row.ring || (dp && dp->row_steps() && dp->tile_rows());
+        if (fade && (ringed || (!own && !query && (row.kind != Row::Item || !(drew || pair)))))
             return false;
         if (fade) {
-            bool bold = hub && row.bold;
-            fx hi = drew ? row.pair_hi : bold ? tok::type_listPlaylist_alpha : tok::type_listPrimary_alpha;
-            fx lo = drew ? row.pair_lo : bold ? tok::type_listPlaylist_alphaDim : tok::type_listPrimary_alphaDim;
-            fx at = r == look.rest ? hi : lo, liv = v->row_alpha(r, now, hi, lo);
-            if (alpha256(liv) == alpha256(at) || hi == lo)
+            PressRow pr;
+            if (!press_step_row(id, *v, r, now, look, g.r, pr) || pr.test.empty())
                 continue;
-            GlowText gt;
-            Rect clip = list_primary_run(fonts_, row, v->row_px(r), row.ring, 0, gt);
-            Rect box = press_ink_box(gt).intersect(clip).intersect(band);
-            if (box.empty())
-                continue;
-            bool up = liv > at;
+            fx hi = pr.hi, lo = pr.lo, at = pr.at, liv = pr.live;
+            Rect box = pr.test;
+            bool up = pr.up;
             Rect rows_r{g.r.x0, box.y0, g.r.x1, box.y1};
             if (alpha256(liv) == alpha256(up ? hi : lo)) {
                 if (!layer(r, rows_r, rows_r, look, r, up ? kOne : 0, 256, {}, -1))

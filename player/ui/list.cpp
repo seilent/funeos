@@ -292,7 +292,7 @@ fx ListView::row_flat(int row, fx a) const
 {
     for (const Row& s : slots_)
         if (s.index == row && s.gen == gen_) {
-            s.pair_hi = s.pair_lo = -1;
+            s.pair_hi = s.pair_lo = a;
             break;
         }
     return a;

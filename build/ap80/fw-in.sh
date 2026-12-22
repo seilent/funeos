@@ -178,7 +178,9 @@ cmd_pack() {
     local bad
     bad=$(find "$stage" -perm /6000 -printf '/%P\n')
     [[ -z $bad ]] || die "setuid or setgid in the $variant stage: ${bad//$'\n'/ }"
-    chown -R -h 1001:1001 "$stage"
+    local owner=1001:1001
+    [[ $variant != player ]] || owner=0:0
+    chown -R -h "$owner" "$stage"
     local xattrs
     xattrs=$(getfattr -R -h -d -m - "$stage" 2>/dev/null || true)
     [[ -z $xattrs ]] || die "xattrs in staging tree: ${xattrs:0:200}"

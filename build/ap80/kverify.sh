@@ -106,8 +106,10 @@ for v in "${variants[@]}"; do
         done
     done < "$out/$v.files" | LC_ALL=C sort -u > "$out/$v.parents"
 
+    owner="1001 1001"
+    [[ $v != player ]] || owner="0 0"
     mask() {
-        awk -F'\t' -v OFS='\t' 'FILENAME == ARGV[1] {p[$0] = 1; next} ($1 in p) {$6 = "*"; $7 = "*"} {print}' "$out/$v.parents" "$1"
+        awk -F'\t' -v OFS='\t' -v owner="${2:-}" 'FILENAME == ARGV[1] {p[$0] = 1; next} owner != "" {split(owner, o, " "); $4 = o[1]; $5 = o[2]} ($1 in p) {$6 = "*"; $7 = "*"} {print}' "$out/$v.parents" "$1"
     }
     unexpected() {
         lines "$1" "$2" | awk -v col="$3" '
@@ -117,13 +119,13 @@ for v in "${variants[@]}"; do
     }
 
     bad=$(
-        unexpected <(mask "$out/orig.list") <(mask "$out/$v.list") list
+        unexpected <(mask "$out/orig.list" "$owner") <(mask "$out/$v.list") list
         unexpected "$out/orig.sha" "$out/$v.sha" sha
         lines "$out/orig.links" "$out/$v.links"
         lines "$out/orig.xattr" "$out/$v.xattr"
         while read -r p type mode from; do
             got=$(awk -F'\t' -v p="$p" '$1 == p {print $2, $3, $4, $5}' "$out/$v.list")
-            [[ $got == "$type $mode 1001 1001" ]] || echo "overlay $p: image has '$got', expected '$type $mode 1001 1001'"
+            [[ $got == "$type $mode $owner" ]] || echo "overlay $p: image has '$got', expected '$type $mode $owner'"
             if [[ $type == f ]]; then
                 want=$(sha256sum < "$work/overlay/$from/${p#./}" | cut -c1-64)
                 have=$(awk -v p="$p" '$2 == p {print $1}' "$out/$v.sha")

@@ -3342,7 +3342,6 @@ quiet_mark() {
 rescue_ok() {
     local u
     u=$(id -u)
-    [ $fam != ap80 ] || u=1001
     { [ $fam = x1600 ] || [ $fam = ap80 ] || [ $fam = mt8590 ]; } && [ -f "$rbin" ] && [ ! -L "$rbin" ] &&
         [ -x "$rbin" ] && [ "$(find "$rbin" -maxdepth 0 -type f -user "$u" 2> /dev/null)" = "$rbin" ]
 }

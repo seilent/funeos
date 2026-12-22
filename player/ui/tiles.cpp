@@ -62,9 +62,16 @@ constexpr uint32_t track_sizes()
     return w;
 }
 
-std::vector<CoverNote>::iterator cover_at(std::vector<CoverNote>& v, uint64_t key)
+std::vector<CoverNote>::iterator cover_at(std::vector<CoverNote>& v, uint64_t key, bool area)
 {
-    return std::lower_bound(v.begin(), v.end(), key, [](const CoverNote& n, uint64_t k) { return n.key < k; });
+    return std::lower_bound(v.begin(), v.end(), std::make_pair(key, area), [](const CoverNote& n, auto k) {
+        return n.key < k.first || (n.key == k.first && n.area < k.second);
+    });
+}
+
+bool cover_is(std::vector<CoverNote>::iterator c, const std::vector<CoverNote>& v, uint64_t key, bool area)
+{
+    return c != v.end() && c->key == key && c->area == area;
 }
 
 long long pct(std::vector<int64_t> v, int q)
@@ -210,12 +217,13 @@ const ArtSource* TileCache::source(uint32_t album)
             s.id = art_id(rel, a.art_off);
         } else if (!a.art_kind && svc_ && !covers_.empty()) {
             uint64_t k = album_key(*snap_, album);
+            bool area = *board::kUserArea && album_area(*snap_, album);
             cover_albums_.emplace(k, album);
-            auto c = cover_at(covers_, k);
-            if (c != covers_.end() && c->key == k) {
-                if (card_dir_.empty())
+            auto c = cover_at(covers_, k, area);
+            if (cover_is(c, covers_, k, area)) {
+                if (card_dir_.empty() && !area)
                     card_dir_ = svc_->card_dir();
-                s.path = cover_store_path(card_dir_, k);
+                s.path = cover_store_path(area ? svc_->area_dir() : card_dir_, k);
                 s.len = c->size;
                 s.kind = ArtKind::Jpeg;
                 s.mtime = c->mtime;
@@ -987,8 +995,8 @@ bool TileCache::pump()
         if (reset)
             covers_.clear();
         for (const CoverNote& n : notes) {
-            auto c = cover_at(covers_, n.key);
-            bool had = c != covers_.end() && c->key == n.key;
+            auto c = cover_at(covers_, n.key, n.area);
+            bool had = cover_is(c, covers_, n.key, n.area);
             if (had && !n.size)
                 covers_.erase(c);
             else if (had)

@@ -27,6 +27,7 @@ namespace fd {
 constexpr uint32_t kJoinMax = 40000;
 
 uint64_t album_key(const Snapshot& s, uint32_t album);
+bool album_area(const Snapshot& s, uint32_t album);
 std::vector<uint32_t> newest_albums(const Snapshot& s, const std::string& dir, size_t n);
 std::vector<std::string> old_track_artists(const Snapshot& s, uint32_t track);
 std::vector<uint64_t> keep_keys(const Snapshot& s);

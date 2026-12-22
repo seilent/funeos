@@ -272,6 +272,7 @@ enum class FetchRoom : uint8_t { Unknown, Full, Room };
 struct CoverNote {
     uint64_t key = 0;
     uint32_t size = 0, mtime = 0;
+    bool area = false;
 };
 
 struct CardPut {
@@ -535,13 +536,13 @@ public:
     LyricsFound lyrics_for(const TrackView& v, bool* sink = nullptr);
     void set_plays(std::vector<uint64_t> history, uint64_t playing, std::shared_ptr<const Snapshot> snap,
                    uint64_t lyric = 0);
-    FetchRoom fetch_room();
+    FetchRoom fetch_room(bool area = false);
     bool fetch_stopped();
-    uint64_t lrc_cap();
+    uint64_t lrc_cap(bool area = false);
     bool lrc_filled() const { return lrc_filled_.load(); }
     bool marks_full() const { return marks_full_.load(); }
     bool lrc_ready() const { return lrc_ready_.load(); }
-    uint64_t cover_cap();
+    uint64_t cover_cap(bool area = false);
     bool cover_filled() const { return cover_filled_.load(); }
     bool take_covers(std::vector<CoverNote>& out, bool& reset);
     bool holding()
@@ -682,6 +683,7 @@ public:
     void set_card(const std::string& root);
     void set_card(const std::string& root, const std::string& dir);
     std::string card_dir();
+    const std::string& area_dir() const { return area_dir_; }
     void card_stat();
     void set_card_id(const std::string& id, const std::string& sum = "");
     void set_log(ChgLog* l) { log_ = l; }
@@ -743,6 +745,11 @@ private:
         uint32_t playing = ~0u;
         bool ok = false;
         std::vector<std::pair<uint32_t, uint32_t>> hist;
+    };
+    struct Stores {
+        StoreIndex lrc, cover;
+        StoreCut lrc_cut, cover_cut{FetchKind::Cover};
+        bool due = true;
     };
     void run();
     bool queue(const ArtSource& s, int px, const ArtSource* alt, bool first, bool pane);
@@ -851,20 +858,31 @@ private:
     void lrc_job(LrcJob& j);
     void lrc_cut_log(uint64_t id);
     LrcCode unit_put(const LrcJob& j, const Snapshot& s, uint32_t t, const PathRec& pr);
-    void phone_put(uint64_t key, uint64_t was, uint64_t now, uint32_t t, const Snapshot* s);
-    void phone_del(uint64_t key, uint64_t was);
+    void phone_put(uint64_t key, uint64_t was, uint64_t now, uint32_t t, const Snapshot* s, bool area);
+    void phone_del(uint64_t key, uint64_t was, bool area);
     void skip_job(const LrcJob& j, LrcDone& d);
     bool fetch_job(LrcJob& j, LrcDone& d);
     void fetch_recs(uint8_t kind, uint64_t key, uint32_t at, LrcDone& d);
     void ask_state(const FetchRec& a, uint32_t at, LrcDone& d);
     bool store_room(StoreIndex& ix, StoreCut& c, uint64_t cap, uint64_t keep, uint64_t add, const Snapshot* s);
-    bool stores_ready() const { return lrc_ix_.ready() && cover_ix_.ready() && !naming_; }
+    int sets() const { return *board::kUserArea ? 2 : 1; }
+    Stores& stores(bool area) { return st_[area && *board::kUserArea]; }
+    const std::string& set_dir(int i) const { return i ? area_dir_ : card_dir_; }
+    const std::string& store_dir(bool area) const { return set_dir(area && *board::kUserArea); }
+    bool set_ready(int i) const { return st_[i].lrc.ready() && st_[i].cover.ready(); }
+    bool all_ready() const { return set_ready(0) && (sets() < 2 || set_ready(1)); }
+    bool stores_ready(bool area) const { return set_ready(area && *board::kUserArea) && !naming_; }
+    bool covers_ready() const { return st_[0].cover.ready() && (sets() < 2 || st_[1].cover.ready()); }
+    bool ix_due() const { return st_[0].due || (sets() > 1 && st_[1].due); }
+    bool ix_walking() const;
+    void rename_all();
+    static bool album_in_area(const Snapshot& s, uint32_t album);
     LrcCode cover_put(LrcJob& j);
-    void cover_note(uint64_t key, uint32_t size, uint32_t mtime);
+    void cover_note(uint64_t key, uint32_t size, uint32_t mtime, bool area);
     void post_covers();
     bool evict_one(StoreIndex& ix, StoreCut& c, uint64_t keep, const Snapshot* s);
     bool evict_key(StoreIndex& ix, FetchKind kind, uint64_t key, bool evicted = true);
-    uint64_t track_store_key(const Snapshot& s, uint32_t t);
+    uint64_t track_store_key(const Snapshot& s, uint32_t t, bool* area = nullptr);
     bool card_is(const std::string& key);
     void take_plays();
     void ix_step();
@@ -880,7 +898,7 @@ private:
     void tag_art();
     bool ix_work() const
     {
-        return ix_due_ || lrc_ix_.walking() || cover_ix_.walking() || naming_ || !lrc_moves_.empty() || tag_new_ ||
+        return ix_due() || ix_walking() || naming_ || !lrc_moves_.empty() || tag_new_ ||
                tag_at_ < tag_work_.size() ||
                (!tag_arts_.empty() && (!artists_ || (!unsettled_ && store_.settled() && !store_.walk_failed())));
     }
@@ -1058,13 +1076,15 @@ private:
     std::deque<LrcDone> lrc_done_;
     FetchTabs tabs_;
     int64_t tabs_at_ = -1;
-    StoreIndex lrc_ix_, cover_ix_;
+    Stores st_[2];
+    const std::string area_dir_ = *board::kUserArea ? std::string(board::kUserArea) + "/" + kCardDir : std::string();
+    uint32_t area_free_ = 0, area_total_ = 0;
+    bool area_known_ = false;
     int today_ = -1;
     std::string fetch_card_;
     std::atomic<bool> fetch_ro_{false}, lrc_filled_{false}, marks_full_{false}, lrc_ready_{false}, cover_filled_{false};
-    bool ix_due_ = true, naming_ = false, named_ok_ = false, plays_new_ = false;
+    bool naming_ = false, named_ok_ = false, plays_new_ = false;
     uint32_t name_at_ = 0;
-    StoreCut lrc_cut_, cover_cut_{FetchKind::Cover};
     std::vector<CoverNote> cover_news_;
     bool cover_reset_ = false;
     std::vector<uint64_t> plays_in_, plays_;

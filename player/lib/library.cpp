@@ -1377,6 +1377,15 @@ uint64_t album_key(const Snapshot& s, uint32_t album)
     return hash64(std::string(s.str(a.title)) + '\n' + s.str(a.artist) + '\n' + s.str(a.scope));
 }
 
+bool album_area(const Snapshot& s, uint32_t album)
+{
+    if (area_rel(s.prefix()))
+        return true;
+    PathRec pr;
+    const LibAlbum& a = s.album(album);
+    return s.prefix().empty() && a.count && s.path(s.album_track(a.first), pr) && area_rel(pr.path);
+}
+
 namespace {
 
 uint32_t old_album_artist(const Snapshot& s, const LibTrack& tr)

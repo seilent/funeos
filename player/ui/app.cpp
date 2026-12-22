@@ -55429,6 +55429,10 @@ LinkSig App::link_sig(int64_t now, bool card_cause) const
     if (const TrackView* pv = phone_row(i)) {
         phone_parse(pv->path, s.phone_address, s.phone_file);
         s.ahead_ms = player_->ring_ms();
+        if (s.phone_file && lyrics_.track == i && !lyrics_.pending && !lyrics_.unread)
+            s.lyrics = (int)(lyrics_.timed ? LrcHave::Synced : lrc_have({}, lyrics_.plain));
+        if (s.lyrics > (int)LrcHave::None)
+            s.lyrics_crc = lyrics_.crc;
     }
     s.scan_failed = scan_failed_;
     std::shared_ptr<const Folders> f = hub_.folders();
@@ -55564,19 +55568,20 @@ LinkSig App::link_state(LinkWriter& w, uint32_t lib_rev, const LinkTime& at, boo
     }
     if (books && s.sleep_end)
         w.flag(t::sleepEnd, true);
-    if (!chapter && s.lyrics >= 0)
+    bool lyr = !chapter && !s.phone_file;
+    if (lyr && s.lyrics >= 0)
         w.flag(t::lyrics, s.lyrics == (int)LrcHave::Synced).flag(t::lyricsPlain, s.lyrics == (int)LrcHave::Plain);
-    if (!chapter && s.lyrics > (int)LrcHave::None)
+    if (lyr && s.lyrics > (int)LrcHave::None)
         w.u32(t::lyricsCrc, s.lyrics_crc);
-    if (!chapter && syl && s.lyrics > (int)LrcHave::None)
+    if (lyr && syl && s.lyrics > (int)LrcHave::None)
         w.u32(t::lyricsCrcFull, s.lyrics_crc_full);
-    if (!chapter && syl && s.lyrics_syl >= 0)
+    if (lyr && syl && s.lyrics_syl >= 0)
         w.u8(t::lyricsSyl, (uint8_t)s.lyrics_syl);
-    if (!chapter && syl && !s.isrc.empty())
+    if (lyr && syl && !s.isrc.empty())
         w.str(t::isrc, s.isrc);
-    if (!chapter && fetch && s.lyrics > (int)LrcHave::None && s.lyrics_from >= 0)
+    if (lyr && fetch && s.lyrics > (int)LrcHave::None && s.lyrics_from >= 0)
         w.u8(t::lyricsFrom, (uint8_t)s.lyrics_from).flag(t::lyricsWant, s.lyrics_want);
-    if (!chapter && s.lyrics_offset)
+    if (lyr && s.lyrics_offset)
         w.i32(t::lyricsOffsetMs, s.lyrics_offset);
     if (s.favorite >= 0)
         w.flag(t::favorite, s.favorite != 0);

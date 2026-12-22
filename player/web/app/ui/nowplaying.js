@@ -24,6 +24,10 @@ function way(ms) {
   return Math.abs(ms) + ' ms' + (ms > 0 ? ' ahead' : ms < 0 ? ' behind' : '');
 }
 
+function lyrKey(s) {
+  return s.track !== undefined ? s.track : s.phoneFile !== undefined ? 'p' + s.phoneFile : undefined;
+}
+
 export class NowPlaying {
   constructor(app) {
     this.app = app;
@@ -232,7 +236,7 @@ export class NowPlaying {
     const l = this.lyr;
     if (this.panel !== 'lyrics' || !l || !l.done)
       return;
-    const pushed = this.lyrState() !== this.lyrSig && !this.app.browser() && l.track === s.track;
+    const pushed = this.lyrState() !== this.lyrSig && !this.app.browser() && l.track === lyrKey(s);
     if (pushed || (l.failed && performance.now() - l.asked >= RETRY_MS)) {
       this.lyr = null;
       this.lyrics();
@@ -243,7 +247,7 @@ export class NowPlaying {
 
   lyrState() {
     const s = this.app.state || {};
-    return [s.track, s.lyrics, s.lyricsPlain, s.lyricsCrc, s.lyricsOffsetMs].join(',');
+    return [s.track, s.phoneFile, s.lyrics, s.lyricsPlain, s.lyricsCrc, s.lyricsOffsetMs].join(',');
   }
 
   drawPanel(show, keep) {
@@ -488,19 +492,21 @@ export class NowPlaying {
 
   async lyrics() {
     const s = this.app.view();
-    const track = s.track;
+    const track = lyrKey(s);
     if (track === undefined)
       return;
+    const phoneFile = s.track === undefined ? s.phoneFile : undefined;
     const old = this.lyr;
     if (old && old.done && old.track === track && !this.app.browser() && this.lyrState() !== this.lyrSig)
       this.lyr = null;
     if (!this.lyr || this.lyr.track !== track) {
-      const l = { track, lines: [], kind: null, offsetMs: 0, want: 0, done: false, failed: false, asked: performance.now() };
+      const l = { track, phone: phoneFile !== undefined, lines: [], kind: null, offsetMs: 0, want: 0, done: false,
+        failed: false, asked: performance.now() };
       this.lyr = l;
       this.lyrSig = this.lyrState();
       let crc;
       for (let restarts = 0; restarts < 3 && !l.done && this.lyr === l;) {
-        const body = { track, offset: l.lines.length };
+        const body = l.phone ? { phoneFile, offset: l.lines.length } : { track, offset: l.lines.length };
         if (crc !== undefined)
           body.have = crc;
         let r;
@@ -562,7 +568,7 @@ export class NowPlaying {
     if (!box)
       return;
     clear(box);
-    const on = !!l && l.kind === 'synced';
+    const on = !!l && l.kind === 'synced' && !l.phone;
     if (this.lyrH !== undefined)
       place(this.lyrBody, 4, on ? 20 + ROW : 20, this.rowsW, on ? this.lyrH - ROW : this.lyrH);
     if (!on)

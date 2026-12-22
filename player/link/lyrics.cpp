@@ -582,7 +582,15 @@ void LinkServer::lyr_get(Peer& p, LinkCommand& c, int64_t now)
         code = proto::err::refused;
     else if (!art_)
         code = proto::err::busy;
-    else if (phone)
+    else if (phone && p.cls == LinkClass::web) {
+        LinkSig sig = app_.link_sig(now, card_cause());
+        if (c.body.has("track"))
+            code = proto::err::badValue;
+        else if (!sig.phone_file || sig.phone_address.empty() || c.body.u("phoneFile") != sig.phone_file)
+            code = proto::err::notFound;
+        else
+            rel = phone_path(sig.phone_address, sig.phone_file);
+    } else if (phone)
         code = phone_lrc(p, c, false, rel);
     else if (!c.body.has("track"))
         code = proto::err::badValue;

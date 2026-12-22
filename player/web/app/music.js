@@ -37,6 +37,7 @@ export class Music {
     this.snap = undefined;
     this.lib = undefined;
     this.track = undefined;
+    this.phoneFile = undefined;
     app.on('STATE', (s) => this.state(s));
     app.on('lost', () => this.reset());
   }
@@ -57,6 +58,7 @@ export class Music {
     this.snap = undefined;
     this.lib = undefined;
     this.track = undefined;
+    this.phoneFile = undefined;
     this.qp = undefined;
     this.queueRev = undefined;
     this.art.forget();
@@ -80,8 +82,9 @@ export class Music {
       if (!first)
         this.emit('lib');
     }
-    if (s.track !== this.track) {
+    if (s.track !== this.track || s.phoneFile !== this.phoneFile) {
       this.track = s.track;
+      this.phoneFile = s.phoneFile;
       this.emit('track');
     }
     if (s.qpRev !== this.qp) {

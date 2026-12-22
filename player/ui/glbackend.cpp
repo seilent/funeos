@@ -3680,7 +3680,7 @@ int64_t GlBackend::paint(const Frame& f, const FrameSources& src, const uint16_t
                             (int64_t)sizeof(uint32_t);
             picks[j].rem = bytes;
             bool fits = rise_paint + cost <= 2 * paint_tick_ && rise_up + bytes <= 2 * tick_ - ahead_used_;
-            if (lay == kLayerTileGlow || lay == kLayerTileGlow + 1) {
+            if (lay == kLayerTileGlow || lay == kLayerTileGlow + 1 || lay == kLayerGlow || lay == kLayerGlow + 1) {
                 fresh_glow = fresh && fits;
                 if ((cost > paint_tick_ || bytes > budget) && fits) {
                     picks[j].cost = cost;

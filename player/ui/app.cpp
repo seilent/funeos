@@ -4262,6 +4262,8 @@ std::string App::gpu_misfit(Fonts& fonts)
     Rect nav = NavBar::band();
     bad = bad.empty() ? held("nav band", nav.x1 - nav.x0 + 2, nav.y1 - nav.y0 + 2, GpuKind::Painted, 2, false) : bad;
     bad = bad.empty() ? held("quickplay page", px(tok::qpW) + 2, kPortraitH + 2, GpuKind::Band, 0, false) : bad;
+    int gw = kPortraitW - (to64(kHome.text_x) >> 6) + item_pad() + 2;
+    bad = bad.empty() ? held("home glow", gw, item_layer_h(role::homeItem) + 2, GpuKind::Painted, 2, true) : bad;
     {
         Scope qp(Fit::Kept, "qp");
         int side = px(Quickplay::playing_art()) + 2 * tile_glow_reach() + 2;
@@ -4306,6 +4308,7 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsMark] = {kPortraitW + 4 + kPortraitW / 2 + 4, 2 * role::watermark.style().px + 4};
     s[kClsItem] = {kPortraitW + 2, h0 + 2};
     s[kClsGlow] = {kPortraitW + 2, h0 + 2};
+    s[kClsHomeGlow] = {kPortraitW + 2, h0 + 2};
     s[kClsSub] = {kPortraitW + 2, item_sub_layer_h() + 2};
     s[kClsWord] = {word_slot().x1, word_slot().y1 + word_slot(1).y1};
     s[kClsWord].top = word_slot().y1;
@@ -4316,7 +4319,7 @@ std::vector<GpuSlotSize> App::gpu_classes(bool probe, const int* counts, bool fo
     s[kClsPeek] = {pk.x1 - pk.x0 + 4, pk.y1 - pk.y0 + 4};
     s[kClsToast] = {kPortraitW + 2, Toast::height_max() + 2};
     s[kClsToastGlow] = {kPortraitW + 2, Toast::height_max() + 2};
-    for (int c : {kClsPanRing, kClsHomeRing, kClsToast, kClsToastGlow})
+    for (int c : {kClsPanRing, kClsHomeRing, kClsToast, kClsToastGlow, kClsHomeGlow})
         s[(size_t)c].fold = fold ? 4 : 0;
     s[kClsGroup] = {gl::kScreenSlotW, gl::kScreenSlotH, true};
     s[kClsGroup].group = true;
@@ -34336,6 +34339,8 @@ bool App::HomeSrc::extent(uint16_t id, PaintedExt& e) const
             return false;
         e.r = name;
         e.version = a.glow_ver_[id - kLayerGlow];
+        e.bind = PaintedBind::Twin;
+        e.fmt = PaintedFmt::Cover;
         return true;
     }
     size_t k = (size_t)(id - kLayerItem);
@@ -35358,6 +35363,7 @@ void App::home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, 
             if (glow_at[g] == (int)i && glow_a[g] > 0)
                 if (Op* o = f.add(OpKind::Quad, (uint16_t)(kOpGlow + g))) {
                     o->layer = (uint16_t)(kLayerGlow + g);
+                    o->rgb = kWhite;
                     o->src = Rect{box.x0 - reach, box.y0, box.x1, box.y1};
                     o->bounds = Rect{r.r.x0 - reach, r.r.y0, r.r.x1, r.r.y1};
                     o->xf = xf;

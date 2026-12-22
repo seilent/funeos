@@ -21,8 +21,8 @@ namespace absent {
 struct None {
 };
 constexpr None kColumnW{}, kCtlRouteKept{}, kExfatTreePass{}, kExfatUtf8Charset{}, kGlId{}, kGpuCounts{},
-    kGpuCountsStyle{}, kGpuCountsTileGlow{}, kHoldSpan{}, kJackWakeCount{}, kPcmCard{}, kPcmDevice{}, kRecBusybox{},
-    kSetupDisk{};
+    kGpuCountsStyle{}, kGpuCountsTileGlow{}, kGpuCountsHomeGlow{}, kHoldSpan{}, kJackWakeCount{}, kPcmCard{},
+    kPcmDevice{}, kRecBusybox{}, kSetupDisk{};
 constexpr None kGlLibDir{}, kGlLibs{}, kGlVersion{}, kGlOom{}, kGlAsBaseKb{}, kGlAsFloorKb{}, kGlNofile{}, kGlLateNs{},
     kGlHungNs{}, kGlReapNs{}, kGlHelperNodes{}, kGlPlayerRefuse{}, kGpuUpRate{}, kGpuFrameUs{}, kGpuDelta0KiB{},
     kGpuRestMs{}, kGpuUpTick{}, kGpuPaintRate{}, kGpuPaintTick{}, kGpuBeginMs{}, kGpuHolds{}, kGpuPoolKb{},
@@ -566,8 +566,8 @@ int values()
     FD_TRAIT(kUpdateFile) FD_TRAIT(kSignFile) FD_TRAIT(kUpdateOther) FD_TRAIT(kRecoveryNames) FD_TRAIT(kRecNames)
     FD_TRAIT(kNvpModel) FD_TRAIT(kRecoveryCardRw)
     FD_TRAIT(kUpdateProduct) FD_TRAIT(kDeviceName) FD_TRAIT(kPlayerPkg) FD_TRAIT(kPlayerFile) FD_TRAIT(kPlayerKeepData)
-    FD_TRAIT(kUsbMaker) FD_TRAIT(kGpuCounts) FD_TRAIT(kGpuCountsTileGlow) FD_TRAIT(kGpuCountsStyle)
-    FD_TRAIT(kSetupDisk) FD_TRAIT(kGlId)
+    FD_TRAIT(kUsbMaker) FD_TRAIT(kGpuCounts) FD_TRAIT(kGpuCountsTileGlow) FD_TRAIT(kGpuCountsHomeGlow)
+    FD_TRAIT(kGpuCountsStyle) FD_TRAIT(kSetupDisk) FD_TRAIT(kGlId)
     FD_TRAIT(kSetupForm)
     FD_TRAIT(kGlLibDir) FD_TRAIT(kGlLibs) FD_TRAIT(kGlVersion) FD_TRAIT(kGlOom) FD_TRAIT(kGlAsBaseKb)
     FD_TRAIT(kGlAsFloorKb) FD_TRAIT(kGlNofile) FD_TRAIT(kGlLateNs) FD_TRAIT(kGlHungNs) FD_TRAIT(kGlReapNs)

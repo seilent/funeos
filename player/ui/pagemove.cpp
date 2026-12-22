@@ -78,11 +78,10 @@ constexpr Key kT3OldHeader[] = {{0, F(1.0)}, {17, F(1.10)}, {33, F(1.13)}, {50, 
 constexpr fx kT3OldHeaderX = F(0.4), kT3OldRise = F(-55.8);
 constexpr int kT3OldOut = 83;
 
-constexpr Key kT3PivHeader[] = {{0, F(1.0)}, {17, F(1.07)}, {33, F(1.15)}, {50, F(1.25)}, {67, F(1.37)}};
-constexpr Key kT3PivHeaderA[] = {{0, F(1.0)},  {17, F(0.86)},  {33, F(0.66)},  {50, F(0.52)},
-                                 {67, F(0.45)}, {83, F(0.20)}, {100, F(0.10)}, {117, 0}};
-constexpr fx kT3PivHeaderX = F(0.38), kT3PivRise = F(-74.1);
-constexpr int kT3PivRiseEnd = 100;
+constexpr int kLeaveHold = 14, kLeaveOut = 100;
+constexpr Key kLeaveWordA[] = {
+    {0, F(1.0)}, {kLeaveHold, F(1.0)}, {kLeaveOut, F(1.0 - 0.0078 * (kLeaveOut - kLeaveHold))}, {kLeaveOut, 0}};
+constexpr fx kLeaveWordS1 = F(1.0 + 0.00462 * kLeaveOut), kLeaveRise = F(-0.681 * kLeaveOut), kLeaveWordX = F(0.367);
 constexpr Key kT3List[] = {{0, F(1.0)}, {117, F(1.11)}, {200, F(1.19)}};
 constexpr Key kT3ListA[] = {{0, F(1.0)}, {33, F(0.94)}, {83, F(0.65)}, {150, F(0.35)}, {200, F(0.14)}, {233, 0}};
 constexpr Key kT3Thumb[] = {{33, 0}, {100, F(0.4306)}, {200, F(0.7222)}, {300, F(0.9167)}, {383, F(1.0)}};
@@ -1049,7 +1048,9 @@ void PageMove::col_legs(const MoveEnds& e, const MoveForms& f)
     swap_ = ms(tok::motion_swap);
     cut_ = true;
     step(Part::Leave, Prop::A, kOne, 0, 0);
-    if (f.leave_fade)
+    if (e.lhead)
+        leave_rise(e);
+    else if (f.leave_fade)
         ramp(Part::LeaveHeader, Prop::A, kOne, 0, 0, ms(tok::motion_leave), Curve::Linear);
     else
         step(Part::LeaveHeader, Prop::A, kOne, 0, 0);
@@ -1263,16 +1264,10 @@ void PageMove::pivot_push(const MoveEnds& e, const MoveForms& f)
         step(Part::Leave, Prop::A, kOne, 0, 0);
     }
     step(Part::LeavePivots, Prop::A, kOne, 0, 0);
-    if (e.lhead) {
+    if (e.lhead)
+        leave_rise(e);
+    else if (e.morph_header_out)
         step(Part::LeaveHeader, Prop::A, kOne, 0, 0);
-        keys(Part::LeaveWord, Prop::S, kT3PivHeader, nkeys(kT3PivHeader));
-        ramp(Part::LeaveWord, Prop::Y, 0, fx_mul(kT3PivRise, e.px_u), 0, kT3PivRiseEnd, Curve::Linear);
-        keys(Part::LeaveWord, Prop::A, kT3PivHeaderA, nkeys(kT3PivHeaderA));
-        set(Part::LeaveWord, Prop::PX, fx_mul(kT3PivHeaderX, e.sw));
-        set(Part::LeaveWord, Prop::PY, e.lhead_base);
-    } else if (e.morph_header_out) {
-        step(Part::LeaveHeader, Prop::A, kOne, 0, 0);
-    }
     if (e.grounds) {
         ramp(Part::LeaveGround, Prop::A, kOne, 0, 0, f.leave_fade ? ms(tok::motion_leave) : 0, Curve::Linear);
         ramp(Part::Ground, Prop::A, 0, kOne, ms(tok::motion_groundDelay), ms(tok::motion_ground), Curve::Linear);
@@ -1298,6 +1293,16 @@ void PageMove::pivot_push(const MoveEnds& e, const MoveForms& f)
         t3_pivots(e);
     step(Part::Content, Prop::A, 0, kOne, kT3PivContent);
     set(Part::Content, Prop::S, kOne);
+}
+
+void PageMove::leave_rise(const MoveEnds& e)
+{
+    step(Part::LeaveHeader, Prop::A, kOne, 0, 0);
+    ramp(Part::LeaveWord, Prop::S, kOne, kLeaveWordS1, 0, kLeaveOut, Curve::Linear);
+    ramp(Part::LeaveWord, Prop::Y, 0, fx_mul(kLeaveRise, e.px_u), 0, kLeaveOut, Curve::Linear);
+    keys(Part::LeaveWord, Prop::A, kLeaveWordA, nkeys(kLeaveWordA));
+    set(Part::LeaveWord, Prop::PX, fx_mul(kLeaveWordX, e.sw));
+    set(Part::LeaveWord, Prop::PY, e.lhead_base);
 }
 
 void PageMove::t3_pivots(const MoveEnds& e)
@@ -1486,7 +1491,9 @@ void PageMove::start(MoveKind k, int64_t t0, const MoveEnds& e, const MoveForms&
     case MoveKind::T3m: {
         swap_ = ms(tok::motion_swap);
         step(Part::Leave, Prop::A, kOne, 0, 0);
-        if (f.leave_fade)
+        if (e.lhead)
+            leave_rise(e);
+        else if (f.leave_fade)
             ramp(Part::LeaveHeader, Prop::A, kOne, 0, 0, leave, Curve::Linear);
         else
             step(Part::LeaveHeader, Prop::A, kOne, 0, 0);

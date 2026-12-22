@@ -41290,6 +41290,9 @@ bool App::word_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
         word_want(m.word, m.word_st, id, false);
         e.col_back = pop && from == PageId::AlbumCol;
         if (!pop) {
+            const char* lw = header_word(from);
+            if (lw && *lw)
+                leave_head(from, lw, m, e);
             e.zoom = false;
             e.tile_s0 = m.tile_rect.x1 > m.tile_rect.x0 ? fx_int(m.tile_rect.x1 - m.tile_rect.x0) : kOne;
             e.tile_x0 = fx_int(m.tile_rect.x0 + m.tile_rect.x1) / 2;
@@ -41304,6 +41307,17 @@ bool App::word_ends(MoveKind k, MoveCtx& m, MoveEnds& e)
     }
     albcol_tile_ends(k, m, e);
     return true;
+}
+
+void App::leave_head(PageId from, const char* word, MoveCtx& m, MoveEnds& e)
+{
+    e.lhead = true;
+    m.leave_word = word;
+    m.leave_word_st = header_style(from);
+    header_rest(from, m.leave_pen, m.leave_base);
+    m.leave_path = WordPath{m.leave_pen, kOne, m.leave_pen, kOne, true};
+    e.lhead_base = m.leave_base;
+    word_want(m.leave_word, m.leave_word_st, m.seq, false, m.leave_path);
 }
 
 void App::scroll_land_move(MoveCtx& m)
@@ -41499,15 +41513,8 @@ void App::move_start(MoveKind k, int64_t now)
             word_want(m.word, m.word_st, id, false, m.morph_path);
             if (push && (rows || a.kind == MorphSide::Kind::Pivot)) {
                 const char* hw = header_word(from);
-                if (hw && *hw && (rows || std::string(hw) != m.word)) {
-                    e.lhead = true;
-                    m.leave_word = hw;
-                    m.leave_word_st = header_style(from);
-                    header_rest(from, m.leave_pen, m.leave_base);
-                    m.leave_path = WordPath{m.leave_pen, kOne, m.leave_pen, kOne, true};
-                    e.lhead_base = m.leave_base;
-                    word_want(m.leave_word, m.leave_word_st, id, false, m.leave_path);
-                }
+                if (hw && *hw && (rows || std::string(hw) != m.word))
+                    leave_head(from, hw, m, e);
             }
             if (push && !rows) {
                 Scope scope(page_fit(from), "move");

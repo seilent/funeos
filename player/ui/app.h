@@ -5659,6 +5659,7 @@ private:
     void albcol_hide_clear();
     void albcol_remap();
     bool word_ends(MoveKind k, MoveCtx& m, MoveEnds& e);
+    void leave_head(PageId from, const char* word, MoveCtx& m, MoveEnds& e);
     bool np_ends(MoveKind k, MoveCtx& m, MoveEnds& e);
     NpCuts np_cuts(bool t8, MoveCtx& m);
     void tile_retarget(PageMove& n);

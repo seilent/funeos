@@ -240,6 +240,7 @@ private:
     void row_push(const MoveEnds& e, const MoveForms& f);
     void pivot_push(const MoveEnds& e, const MoveForms& f);
     void t2_pivots(const MoveEnds& e);
+    void leave_rise(const MoveEnds& e);
     void t3_pivots(const MoveEnds& e);
     void row_pop(const MoveEnds& e, const MoveForms& f);
     void pivot_pop(const MoveEnds& e, const MoveForms& f);

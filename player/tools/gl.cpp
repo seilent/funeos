@@ -209,7 +209,7 @@ const char* kFsScrim = FRAG("uniform sampler2D s0;\n"
                             "uniform vec4 c0;\n"
                             "varying highp vec2 v0;\n"
                             "void main() { vec4 t = texture2D(s0, clamp(v0, c0.xy, c0.zw));\n"
-                            "  vec4 c = vec4(t.rgb * (1.0 - col.a) + col.rgb * col.a * t.a, t.a) * a;\n"
+                            "  vec4 c = vec4(t.rgb * col.a + col.rgb * t.a, t.a) * a;\n"
                             "  gl_FragColor = vec4(c.rgb, c.a * k); }\n");
 
 const char* kFsTexX = "precision mediump float;\n"
@@ -845,6 +845,8 @@ void draw(Gpu& g, const GlDraw& d)
         float bl = (d.color & 0xFF) / 255.0f;
         if (d.op == GlOp::Fill)
             g.gl.Uniform4f(q.col, r * ca * a, gr * ca * a, bl * ca * a, ca * a);
+        else if (fd::board::kGlFragHigh && &q == &g.scrim)
+            g.gl.Uniform4f(q.col, r * ca, gr * ca, bl * ca, 1.0f - ca);
         else if (q.col >= 0)
             g.gl.Uniform4f(q.col, r, gr, bl, ca);
         if (q.rec >= 0)

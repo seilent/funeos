@@ -4725,8 +4725,14 @@ void Engine::output_loop()
                         usb_route_->use_alt(fd::board::kOutputPortUsb >= 0 && port_cur == fd::board::kOutputPortUsb);
                     if constexpr (fd::board::kHybrid)
                         mx_route();
-                    if (open && sink_->dac())
+                    if (open && sink_->dac()) {
                         reroute();
+                    } else if (fd::board::kOutputPortUsb >= 0 && !open && !kept && mixer_ &&
+                               port_held == fd::board::kOutputPortUsb && sink_->next_dac()) {
+                        mix_sync(MixMute, 1);
+                        mix_sync(MixPort, port_cur);
+                        port_held = port_cur;
+                    }
                 }
                 continue;
             }

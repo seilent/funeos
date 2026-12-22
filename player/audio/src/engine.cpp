@@ -1458,6 +1458,7 @@ void Engine::mixer_loop()
     mix_tid_ = thread_id();
     int last = -1;
     bool gated = false;
+    bool usb_port = false;
     int filter = -1;
     int balance = 0;
     int trim = 0;
@@ -1469,6 +1470,8 @@ void Engine::mixer_loop()
         return (f >= 0 && f != filter) || balance_want_.load() != balance || dop_trim_.load() != trim;
     };
     auto dac_prefs = [&]() {
+        if (usb_port)
+            return;
         int f = filter_want_.load();
         if (f >= 0 && f != filter) {
             mixer_->set_filter(f);
@@ -1553,7 +1556,8 @@ void Engine::mixer_loop()
         if (mc_on)
             MixCost::begin(c0, w0);
         if (op == MixMute) {
-            mixer_->set_mute(arg != 0);
+            if (!usb_port)
+                mixer_->set_mute(arg != 0);
         } else if (op == MixDop) {
             mix_dop_ok_.store(mixer_->set_dop(arg != 0), std::memory_order_relaxed);
         } else if (op == MixDre) {
@@ -1564,17 +1568,26 @@ void Engine::mixer_loop()
             dac_prefs();
             mixer_->set_nos(arg != 0);
         } else if (op == MixPort) {
+            bool left_usb = false;
+            if constexpr (fd::board::kOutputPortUsb >= 0) {
+                left_usb = usb_port && arg != fd::board::kOutputPortUsb;
+                usb_port = arg == fd::board::kOutputPortUsb;
+            }
             if (!mixer_->set_port(arg) && fd::board::kMixerStrict)
                 fprintf(stderr, "funeos: output port %d not set\n", arg);
-            if (filter >= 0)
+            if (left_usb)
+                mixer_->set_mute(true);
+            if (filter >= 0 && !usb_port)
                 mixer_->set_filter(filter);
         } else if (op == MixFade && arg == FadeIn) {
-            int v = mix_want_.load();
-            if (v < 0)
-                v = orig_volume_;
-            if (gated && v > 0 && !closing())
-                fade(v, true);
-            gated = false;
+            if (!usb_port) {
+                int v = mix_want_.load();
+                if (v < 0)
+                    v = orig_volume_;
+                if (gated && v > 0 && !closing())
+                    fade(v, true);
+                gated = false;
+            }
         } else if (op == MixSettled) {
             settled();
         } else if (op == MixPower) {
@@ -1592,14 +1605,16 @@ void Engine::mixer_loop()
                         n < 0 ? strerror(errno) : "empty");
             drop_wait_ms_.store(n <= 0 ? -1 : ramp ? ramp_mute_ms_ : pcm_mute_ms_, std::memory_order_relaxed);
         } else if (op == MixFade) {
-            if (!gated && last > 0 && arg == FadeOut) {
-                fade(last, false);
-            } else if (!gated && last != 0) {
-                mixer_->set_volume(0);
-                last = 0;
+            if (!usb_port) {
+                if (!gated && last > 0 && arg == FadeOut) {
+                    fade(last, false);
+                } else if (!gated && last != 0) {
+                    mixer_->set_volume(0);
+                    last = 0;
+                }
+                gated = true;
             }
-            gated = true;
-        } else if (!gated) {
+        } else if (!gated && !usb_port) {
             mixer_->set_volume(w(arg));
             last = arg;
         }
@@ -1619,7 +1634,8 @@ void Engine::mixer_loop()
         bool watch = settle_watch_.load(std::memory_order_relaxed);
         mix_w_.wait(WakeCmd | WakePrefs, watch ? mono_ns() + kSettlePollNs : second_backstop(), [&]() {
             int v = mix_want_.load();
-            return mix_quit_.load() || !mix_q_.empty() || prefs_moved() || (!gated && v >= 0 && v != last);
+            return mix_quit_.load() || !mix_q_.empty() ||
+                   (!usb_port && (prefs_moved() || (!gated && v >= 0 && v != last)));
         });
         mc_on = debug_.load(std::memory_order_relaxed);
         bool moved = mc_on && prefs_moved();
@@ -1640,7 +1656,7 @@ void Engine::mixer_loop()
                 mc.add(MixCost::OpOther, c0, w0);
         }
         int v = mix_want_.load();
-        if (!gated && v >= 0 && v != last) {
+        if (!gated && !usb_port && v >= 0 && v != last) {
             mc_on = debug_.load(std::memory_order_relaxed);
             if (mc_on)
                 MixCost::begin(c0, w0);

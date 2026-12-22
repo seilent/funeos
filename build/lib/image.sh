@@ -424,7 +424,7 @@ player_files() {
         ((fsckid == 0)) || echo "fsck:x:$fsckid:$fsckid:fsck:/:/bin/false"; } > "$g/etc/passwd"
     { cat "$u/rootfs/etc/group"; echo "mtp:x:$id:"; echo "web:x:$web:"; ((dhcp == 0)) || echo "dhcp:x:$dhcp:"
         ((fsckid == 0)) || echo "fsck:x:$fsckid:"; } > "$g/etc/group"
-    chmod 664 "$g/etc/passwd" "$g/etc/group"
+    chmod 644 "$g/etc/passwd" "$g/etc/group"
     sudo -n awk -F: -v OFS=: '$2 == "" {$2 = "*"} {print}' "$u/rootfs/etc/shadow" > "$g/etc/shadow"
     chmod 600 "$g/etc/shadow"
     for d in "$o/licenses" "$o/audio/$b/licenses" "$bt/licenses" "$mtp/licenses" "$adbd/licenses" "$mtd/licenses" \

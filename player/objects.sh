@@ -11,8 +11,12 @@ ar_link=(-Wl,--start-group "$ar_out"/lib/{libagm,libsndcardparser,libar-gsl,liba
     "$ar_out"/lib/{libar-spfhdrs,libtinyalsa,libexpat}.a -Wl,--end-group)
 
 ar_check() {
-    ((lsmode)) || [[ -f $ar_out/lib/libagm.a ]] ||
-        { echo "build.sh: no libagm.a in $ar_out, run build/m500/audioreach.sh" >&2; exit 1; }
+    if ((lsmode)) || [[ -f $ar_out/lib/libagm.a ]]; then
+        return 0
+    fi
+    echo "build.sh: no libagm.a in $ar_out, building it with build/m500/audioreach.sh" >&2
+    bash "$fun_repo/build/m500/audioreach.sh" >&2 || { echo "build.sh: build/m500/audioreach.sh failed" >&2; exit 1; }
+    [[ -f $ar_out/lib/libagm.a ]] || { echo "build.sh: build/m500/audioreach.sh left no libagm.a in $ar_out" >&2; exit 1; }
 }
 
 repro_check() {

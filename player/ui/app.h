@@ -1729,6 +1729,7 @@ public:
     bool frames_hidden() const { return board::kHosted && background_ && !mini_; }
     bool slices_owed() const { return peek_run_.stage || menu_run_.stage || qp_run_.stage; }
     bool home_enter_on() const { return phase_ == Phase::HomeEnter && (enter_wait_.on || home_entering(now_)); }
+    bool enter_waiting() const { return phase_ == Phase::HomeEnter && enter_wait_.on; }
     bool take_sliced()
     {
         bool s = sliced_;

@@ -15,6 +15,8 @@
 #include <sys/utsname.h>
 #include <unistd.h>
 
+#include "../core/log.h"
+#include "../core/plat.h"
 #include "index.h"
 #include "search.h"
 #include "util.h"
@@ -372,5 +374,205 @@ void snapshot_regions(const Snapshot& s, std::vector<MemRegion>& out)
 }
 
 void search_regions(const SearchIndex& x, std::vector<MemRegion>& out) { mem_region(out, "search", x.text()); }
+
+EnterPages::~EnterPages()
+{
+    if (th_.joinable())
+        th_.join();
+}
+
+std::string EnterPages::exe_key()
+{
+    struct stat st;
+    if (stat("/proc/self/exe", &st) != 0)
+        return "";
+    char b[96];
+    snprintf(b, sizeof b, "%llu %llu %lld %lld", (unsigned long long)st.st_dev, (unsigned long long)st.st_ino,
+             (long long)st.st_size, (long long)st.st_mtime);
+    return b;
+}
+
+std::vector<EnterPages::Map> EnterPages::maps()
+{
+    std::vector<Map> out;
+    const uintptr_t page = (uintptr_t)sysconf(_SC_PAGESIZE);
+    std::string s = read_proc("/proc/self/maps");
+    for (size_t p = 0; p < s.size();) {
+        size_t e = s.find('\n', p);
+        if (e == std::string::npos)
+            e = s.size();
+        std::string l = s.substr(p, e - p);
+        p = e + 1;
+        unsigned long a, b, off, ino;
+        char perm[8];
+        int at = 0;
+        if (sscanf(l.c_str(), "%lx-%lx %7s %lx %*s %lu %n", &a, &b, perm, &off, &ino, &at) < 5 || b <= a ||
+            b - a > kLineCap || !ino || at <= 0 || perm[0] != 'r' || perm[1] == 'w')
+            continue;
+        std::string path = l.substr((size_t)at);
+        if (path.empty() || path[0] != '/' || !path.compare(0, 5, "/dev/") || !path.compare(0, 6, "/proc/") ||
+            !path.compare(0, 5, "/sys/") || path.find(" (deleted)") != std::string::npos)
+            continue;
+        Map m{a, b, off, ino, std::move(path), std::vector<uint8_t>((b - a) / page)};
+        if (mincore((void*)a, b - a, m.res.data()) == 0)
+            out.push_back(std::move(m));
+    }
+    return out;
+}
+
+void EnterPages::begin()
+{
+    if (begun_)
+        return;
+    begun_ = true;
+    int64_t t0 = mono_us();
+    key_ = exe_key();
+    if (key_.empty()) {
+        fprintf(stderr, "funeos: enter pages: /proc/self/exe: %s\n", strerror(errno));
+        return;
+    }
+    std::string s;
+    int fd = ::open(file_.c_str(), O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        ::close(fd);
+        s = read_proc(file_.c_str());
+    } else if (errno != ENOENT) {
+        fprintf(stderr, "funeos: enter pages: %s: %s\n", file_.c_str(), strerror(errno));
+    }
+    std::string head = "enterpages 1 " + key_ + "\n";
+    std::vector<Fill> list;
+    size_t pages = 0;
+    bool keyed = s.compare(0, head.size(), head) == 0, bad = false;
+    for (size_t p = head.size(); keyed && !bad && p < s.size();) {
+        size_t e = s.find('\n', p);
+        if (e == std::string::npos)
+            e = s.size();
+        std::string l = s.substr(p, e - p);
+        p = e + 1;
+        unsigned long long off = 0;
+        size_t n = 0;
+        int at = 0;
+        bad = sscanf(l.c_str(), "%llx %zu %n", &off, &n, &at) < 2 || at <= 0 || !n || (size_t)at >= l.size();
+        if (!bad) {
+            list.push_back({l.substr((size_t)at), off, n});
+            pages += n;
+        }
+    }
+    if (bad)
+        fprintf(stderr, "funeos: enter pages: %s: a bad line, recorded again\n", file_.c_str());
+    if (!keyed || bad) {
+        start_ = maps();
+        start_ms_ = (double)(mono_us() - t0) / 1000.0;
+        recording_ = true;
+        return;
+    }
+    if (list.empty())
+        return;
+    if (log_info_on())
+        log_info("funeos: enter prefault %zu pages listed, read %.2f ms, start at %lld ms\n", pages,
+                 (double)(mono_us() - t0) / 1000.0, (long long)(mono_us() / 1000));
+    th_ = std::thread(fill, std::move(list));
+    plat::name_thread(th_.native_handle(), "fd-enterpg");
+}
+
+void EnterPages::fill(std::vector<Fill> list)
+{
+    int64_t t0 = mono_us();
+    const size_t page = (size_t)sysconf(_SC_PAGESIZE);
+    std::vector<char> buf(16 * page);
+    size_t pages = 0, files = 0, misses = 0;
+    std::string at;
+    int fd = -1;
+    for (const Fill& f : list) {
+        if (f.path != at) {
+            if (fd >= 0)
+                ::close(fd);
+            at = f.path;
+            fd = ::open(at.c_str(), O_RDONLY | O_CLOEXEC);
+            files += fd >= 0;
+        }
+        if (fd < 0) {
+            misses++;
+            continue;
+        }
+        for (size_t i = 0; i < f.pages;) {
+            size_t n = std::min(f.pages - i, buf.size() / page);
+            ssize_t r = pread(fd, buf.data(), n * page, (off_t)(f.off + i * page));
+            if (r < 0 && errno == EINTR)
+                continue;
+            if (r <= 0) {
+                misses++;
+                break;
+            }
+            size_t got = ((size_t)r + page - 1) / page;
+            pages += got;
+            i += got;
+            if ((size_t)r < n * page)
+                break;
+        }
+    }
+    if (fd >= 0)
+        ::close(fd);
+    if (misses)
+        fprintf(stderr, "funeos: enter prefault: %zu of %zu runs unread\n", misses, list.size());
+    if (log_info_on())
+        log_info("funeos: enter prefault %zu pages of %zu files in %.2f ms, %zu misses, done at %lld ms\n", pages,
+                 files, (double)(mono_us() - t0) / 1000.0, misses, (long long)(mono_us() / 1000));
+}
+
+void EnterPages::end()
+{
+    if (!recording_)
+        return;
+    recording_ = false;
+    int64_t t0 = mono_us();
+    const uint64_t page = (uint64_t)sysconf(_SC_PAGESIZE);
+    std::vector<Map> now = maps();
+    std::map<std::string, std::vector<uint64_t>> offs;
+    size_t opened = 0, dropped = 0;
+    for (const Map& m : now) {
+        const Map* was = nullptr;
+        for (const Map& w : start_)
+            if (w.a == m.a && w.b == m.b && w.ino == m.ino && w.off == m.off) {
+                was = &w;
+                break;
+            }
+        for (size_t i = 0; i < m.res.size(); i++) {
+            if (!(m.res[i] & 1) || (was && (was->res[i] & 1)))
+                continue;
+            if (was)
+                offs[m.path].push_back(m.off + i * page);
+            else
+                dropped++;
+        }
+        opened += !was;
+    }
+    std::vector<Map>().swap(start_);
+    std::string out = "enterpages 1 " + key_ + "\n";
+    size_t pages = 0, runs = 0;
+    for (auto& [path, v] : offs) {
+        std::sort(v.begin(), v.end());
+        v.erase(std::unique(v.begin(), v.end()), v.end());
+        std::vector<MemRes::Run> rs;
+        for (uint64_t o : v)
+            MemRes::run_add(rs, o, (size_t)page);
+        for (const MemRes::Run& r : rs) {
+            char b[48];
+            snprintf(b, sizeof b, "%llx %zu ", (unsigned long long)r.off, r.pages);
+            out += b + path + "\n";
+        }
+        pages += v.size();
+        runs += rs.size();
+    }
+    if (!write_atomic(file_, out.data(), out.size())) {
+        fprintf(stderr, "funeos: enter pages: %s: %s\n", file_.c_str(), strerror(errno));
+        return;
+    }
+    if (log_info_on())
+        log_info("funeos: enter pages recorded %zu pages in %zu runs of %zu files, %zu maps opened in the enter with "
+                 "%zu pages not kept, at %lld ms, cost %.2f and %.2f ms\n",
+                 pages, runs, offs.size(), opened, dropped, (long long)(mono_us() / 1000), start_ms_,
+                 (double)(mono_us() - t0) / 1000.0);
+}
 
 }

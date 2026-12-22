@@ -16151,6 +16151,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     log_info("funeos: nohead %d\n", !player.head());
     MemRes memres;
     memres.set_on(log_info_on() && FD_DEV_FLAG(dev_dir, "memres"));
+    EnterPages enter_pages(paths().data + "/enter.pages");
     if constexpr (board::kStyleUi)
         app.set_key_down([&in](bool on) { in.want_key_down(on); });
     app.set_input_waiting([&in] {
@@ -18369,6 +18370,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         library.boot_nice(entering ? 19 : anim || app.slices_owed() ? 5 : 0);
         library.boot_hold(entering && app.screen_on());
         art.enter_nice(entering && app.screen_on());
+        if (app.enter_waiting())
+            enter_pages.begin();
 #ifdef FD_SCREEN_OFF_IDLE
         bool still = !anim || app.frame_held(nms) || app.frames_hidden() || (low && low->hold());
         bool wake = app.screen_on() && !lit && !app.frame_held(now_ns() / 1000000) && !(low && low->hold());
@@ -18661,6 +18664,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             for (const std::string& l : memres.pass(app.probe_rest() && in.all_up(), named, now_ns() / 1000000))
                 log_info("%s\n", l.c_str());
         }
+        if (enter_pages.recording() && !app.home_enter_on() && app.probe_rest() && in.all_up())
+            enter_pages.end();
         bool frame_wait = false;
 #ifdef FD_BOARD_PB
         frame_wait = p.wayland() && want_frame;

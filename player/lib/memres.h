@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <functional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace fd {
@@ -60,6 +61,39 @@ private:
     uintptr_t bias_ = 0;
     std::vector<Span> last_;
     std::vector<uint8_t> last_vec_;
+};
+
+class EnterPages {
+public:
+    explicit EnterPages(std::string file) : file_(std::move(file)) {}
+    EnterPages(const EnterPages&) = delete;
+    EnterPages& operator=(const EnterPages&) = delete;
+    ~EnterPages();
+    void begin();
+    void end();
+    bool recording() const { return recording_; }
+
+private:
+    struct Map {
+        uintptr_t a, b;
+        uint64_t off, ino;
+        std::string path;
+        std::vector<uint8_t> res;
+    };
+    struct Fill {
+        std::string path;
+        uint64_t off;
+        size_t pages;
+    };
+    static std::vector<Map> maps();
+    static std::string exe_key();
+    static void fill(std::vector<Fill> list);
+
+    std::string file_, key_;
+    std::vector<Map> start_;
+    double start_ms_ = 0;
+    bool begun_ = false, recording_ = false;
+    std::thread th_;
 };
 
 }

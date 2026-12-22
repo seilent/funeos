@@ -281,7 +281,7 @@ UptCheck pl_check(const std::string& path, FwImage& m, const std::atomic<bool>* 
 
 constexpr char kDatafw[] = "/usr/libexec/funeos-datafw";
 constexpr char kCardfw[] = "/usr/libexec/funeos-cardfw";
-constexpr int64_t kPlFitMs = 5000, kPlBatteryMs = 10000, kLogsMs = 120000, kLogsFullMs = 240000, kLogsTermMs = 5000;
+constexpr int64_t kPlFitMs = 5000, kPlBatteryMs = 10000, kLogsMs = 240000, kLogsTermMs = 5000;
 
 std::string logs_line(const std::string& out)
 {
@@ -954,30 +954,27 @@ void LogCopier::stop()
         th_.join();
 }
 
-bool LogCopier::start(bool full)
+bool LogCopier::start()
 {
     if (board::kLogCopy == board::LogCopy::None || th_.joinable())
         return false;
     done_ = false;
     cancel_ = false;
     done_logs_ = LogsDone{};
-    done_logs_.full = full;
-    th_ = std::thread([this, full] {
+    th_ = std::thread([this] {
         lower_priority(10, true);
         constexpr bool cardfw = board::kLogCopy == board::LogCopy::Cardfw;
         const char* helper = cardfw ? kCardfw : kDatafw;
         std::vector<std::string> argv = {kCardfw, "logs"};
         if (!cardfw)
             argv = {"/bin/sh", kDatafw, "logs", std::string(board::kMount) + "/funeos-logs"};
-        if (full)
-            argv.push_back("full");
         std::string out;
         bool cut = false;
-        done_logs_.rc = spawn_for(argv, full ? kLogsFullMs : kLogsMs, &cancel_, out, cut, nullptr, kLogsTermMs);
+        done_logs_.rc = spawn_for(argv, kLogsMs, &cancel_, out, cut, nullptr, kLogsTermMs);
         done_logs_.line = logs_line(out);
         if (done_logs_.rc != 0)
-            fprintf(stderr, "funeos: %s logs%s exit %d%s, %s\n", helper, full ? " full" : "", done_logs_.rc,
-                    cut ? ", stopped" : "", done_logs_.line.empty() ? "no line" : done_logs_.line.c_str());
+            fprintf(stderr, "funeos: %s logs exit %d%s, %s\n", helper, done_logs_.rc, cut ? ", stopped" : "",
+                    done_logs_.line.empty() ? "no line" : done_logs_.line.c_str());
         done_ = true;
     });
     return true;

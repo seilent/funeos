@@ -236,13 +236,6 @@ data_off() {
 }
 
 copy_logs() {
-    case ${1:-} in
-        '' | full) ;;
-        *)
-            echo "logs takes full or nothing"
-            return 1
-            ;;
-    esac
     case $(sed -n 1p "$t/funeos-rescue.card" 2> /dev/null) in
         rw*) ;;
         *)
@@ -258,7 +251,7 @@ copy_logs() {
         echo "logs not copied: storage not mounted"
         return 1
     }
-    FUNEOS_ROOT=$r "$datafw" logs "$card/funeos-logs" ${1:+"$1"}
+    FUNEOS_ROOT=$r "$datafw" logs "$card/funeos-logs"
     return $?
 }
 
@@ -398,11 +391,11 @@ run() {
 
 case ${1:-} in
     run) run "${2:-}" ;;
-    logs) copy_logs "${2:-}" ;;
+    logs) copy_logs ;;
     install) install_image "${2:-m500.upt}" "${3:-}" ;;
     repair) repair_storage "${2:-}" ;;
     *)
-        echo "usage: funeos-m500-rec run nostart|crash|memory|key | logs [full] | install FILE [--older] |" \
+        echo "usage: funeos-m500-rec run nostart|crash|memory|key | logs | install FILE [--older] |" \
             "repair [boot]" >&2
         exit 2
         ;;

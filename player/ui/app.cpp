@@ -18277,7 +18277,7 @@ SettingsInfo App::settings_info() const
     about_info(i);
     i.logs = board::kLogCopy != board::LogCopy::None && i.sys && i.card;
     i.card_why = card_why();
-    i.logs_busy = sys_ && sys_->logs_copying() ? logs_full_ ? 2 : 1 : 0;
+    i.logs_busy = sys_ && sys_->logs_copying();
     i.usb_dac = usb_dac_on();
     i.usb_failed = sys_ && (sys_->usb_switch_failed() || (web_usb_on() && web_m_.latched));
     i.usb_web = web_usb_on();
@@ -18480,8 +18480,7 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         open_backup_sheet(now);
         return;
     case SettingsPage::Act::CopyLogs:
-    case SettingsPage::Act::CopyFullLogs:
-        copy_logs(a == SettingsPage::Act::CopyFullLogs, now);
+        copy_logs(now);
         return;
     case SettingsPage::Act::UsbMode:
         usb_mode_to(settings_.usb_draft(), now);

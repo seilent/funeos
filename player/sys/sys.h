@@ -240,7 +240,7 @@ public:
     bool pl_go() const { return exists(data_ + "/player.go"); }
     bool pl_mark(bool go, FwMark& k) const;
     bool pl_dark() const;
-    bool logs_copy(bool full);
+    bool logs_copy();
     bool logs_copying() const { return logs_.running(); }
     void logs_stop() { logs_.stop(); }
     std::string run_note(const std::string& name) const;

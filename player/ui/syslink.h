@@ -161,11 +161,7 @@ public:
         (void)k;
         return false;
     }
-    virtual bool logs_copy(bool full)
-    {
-        (void)full;
-        return false;
-    }
+    virtual bool logs_copy() { return false; }
     virtual bool logs_copying() const { return false; }
     virtual std::string run_note(const std::string& name) const
     {
@@ -282,7 +278,7 @@ public:
     bool pl_dev() const override { return s_.pl_dev(); }
     bool pl_go() const override { return s_.pl_go(); }
     bool pl_mark(bool go, FwMark& k) const override { return s_.pl_mark(go, k); }
-    bool logs_copy(bool full) override { return s_.logs_copy(full); }
+    bool logs_copy() override { return s_.logs_copy(); }
     bool logs_copying() const override { return s_.logs_copying(); }
     std::string run_note(const std::string& name) const override { return s_.run_note(name); }
     bool set_run_note(const std::string& name, const std::string& text) override

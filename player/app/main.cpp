@@ -799,7 +799,7 @@ struct ShotSys : SysLink {
     bool card_checking() const override { return card_check; }
     int check_card() override { return 0; }
     bool usb_adb_down() const override { return adb_down; }
-    bool logs_copy(bool) override { return logs = true; }
+    bool logs_copy() override { return logs = true; }
     bool logs_copying() const override { return logs; }
     std::string fw_build() const override { return fw_bld; }
     bool usb_web_up() const override { return web_up; }
@@ -3685,7 +3685,7 @@ int run_recovery(Fonts& fonts)
         if (why.empty()) {
             LogCopier copier;
             LogsDone done;
-            if (!copier.start(false)) {
+            if (!copier.start()) {
                 why = "logs not copied";
             } else {
                 while (!copier.take(done))
@@ -7455,22 +7455,21 @@ std::string fonts_dir();
                 pr.output_priority = OutputPriority::Bluetooth;
                 shot_prefs.set(pr, 0);
                 app.set_prefs(&shot_prefs);
-            } else if (which == "logs" || which == "logscopying" || which == "logsfullcopying") {
+            } else if (which == "logs" || which == "logscopying") {
                 shot_sys.logs = which == "logscopying";
                 app.set_sys(&shot_sys);
-                fk = which == "logsfullcopying" ? K::CopyFullLogs : K::CopyLogs;
+                fk = K::CopyLogs;
             } else if (which == "logscopied" || which == "logsfull" || which == "logsbusy") {
                 app.set_sys(&shot_sys);
                 acts.push_back({at - 100, [&app, which](int t) {
                                     SysEvent e{SysEvent::LogsCopied};
                                     e.logs.rc = which == "logscopied" ? 0 : 1;
-                                    e.logs.full = which == "logsfull";
-                                    e.logs.line = which == "logsfull"   ? "card free 900 KB, the logs need 24576 KB"
+                                    e.logs.line = which == "logsfull"   ? "card free 900 KB, the logs need 25600 KB"
                                                   : which == "logsbusy" ? "card writer lock held by 812"
                                                                         : "";
                                     app.sys_event(e, t);
                                 }});
-                fk = which == "logsfull" ? K::CopyFullLogs : K::CopyLogs;
+                fk = K::CopyLogs;
             } else if (which == "cardnone" || which == "cardunfinished" || which == "cardbad" ||
                        which == "cardnonedim") {
                 shot_sys.out = which == "cardnone" || which == "cardnonedim";
@@ -7483,8 +7482,6 @@ std::string fonts_dir();
                 return 2;
             }
             acts.push_back({at, [&app, fk](int t) { app.settings_page().focus_on(fk, t); }});
-            if (which == "logsfullcopying")
-                key(at + 20, Ev::KnobSelect);
             at += 600;
         } else if (how == "rate") {
             uint32_t rate = (uint32_t)num(3, 44100);

@@ -678,11 +678,11 @@ bool Sys::pl_job(PlJob j)
     return pl_.start(j);
 }
 
-bool Sys::logs_copy(bool full)
+bool Sys::logs_copy()
 {
     if (card_changing() || card_keeping() || sd_.state() != SdState::Mounted)
         return false;
-    return logs_.start(full);
+    return logs_.start();
 }
 
 bool Sys::exists(const std::string& p)

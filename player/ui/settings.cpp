@@ -620,8 +620,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     if (!host && info_.card && info_.backups)
         row(Key::ImportSettings, "import settings", "", true);
     if (!host && info_.logs) {
-        row(Key::CopyLogs, "copy logs", info_.logs_busy == 1 ? "copying" : "", true);
-        row(Key::CopyFullLogs, "copy full logs", info_.logs_busy == 2 ? "copying" : "", true);
+        row(Key::CopyLogs, "copy logs", info_.logs_busy ? "copying" : "", true);
     }
     if (board::kCompanionCleared && prefs_.bt_radio)
         row(Key::Companion, "phone app", prefs_.companion ? "on" : "off", false);
@@ -668,7 +667,7 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
         r.words = values(r.key).words;
         if (r.key == Key::CheckCard)
             r.words.push_back("checking");
-        else if (r.key == Key::CopyLogs || r.key == Key::CopyFullLogs)
+        else if (r.key == Key::CopyLogs)
             r.words.push_back("copying");
         else if (r.key == Key::CardState)
             r.words.assign(std::begin(kCardWords) + 1, std::end(kCardWords));
@@ -2138,8 +2137,8 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
         return Act::ExportSettings;
     if (r.key == Key::ImportSettings)
         return Act::ImportSettings;
-    if (r.key == Key::CopyLogs || r.key == Key::CopyFullLogs)
-        return info_.logs_busy ? Act::None : r.key == Key::CopyLogs ? Act::CopyLogs : Act::CopyFullLogs;
+    if (r.key == Key::CopyLogs)
+        return info_.logs_busy ? Act::None : Act::CopyLogs;
     if (r.key == Key::Format)
         return Act::Format;
 #ifdef FD_BOARD_A105

@@ -340,7 +340,6 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
     if (d.rc == 0) {
         line = id == "backup"        ? "backed up"
                : id == "logs"        ? "logs copied"
-               : id == "fulllogs"    ? "full logs copied"
                : id == "restoretar"  ? "restored"
                : id == "keepold"     ? "using the older copy"
                : id == "factory"     ? "factory reset done"
@@ -350,10 +349,10 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
                : id == "builtin"     ? "switched to the built in player"
                : id == "repair"      ? "storage repaired"
                                      : title + " done";
-        sub = id == "logs" || id == "fulllogs" ? "in funeos-logs on the card"
-              : id == "restoretar" || id == "builtin" ? "start fune to use it"
-              : id == "keepold"                ? "the newer copy stays on the dap"
-              : id == "usbdebug"               ? "from the next start"
+        sub = id == "logs"                               ? "in funeos-logs on the card"
+              : id == "restoretar" || id == "builtin"    ? "start fune to use it"
+              : id == "keepold"                          ? "the newer copy stays on the dap"
+              : id == "usbdebug"                         ? "from the next start"
               : id == "resetdevice" || id == "resetuser" ? "from the next start"
                                                          : "";
         if (id == "backup" && head(l, "backup ")) {
@@ -365,7 +364,6 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
     line = id == "backup"        ? "not backed up"
            : id == "logs"        ? "logs not copied"
            : id == "repair"      ? "storage not repaired"
-           : id == "fulllogs"    ? "full logs not copied"
            : id == "restoretar"  ? "not restored"
            : id == "keepold"     ? "older copy not used"
            : id == "resetdevice" ? "settings not reset"
@@ -375,7 +373,7 @@ bool rescue_toast(const std::string& id, const std::string& title, const VerbDon
                                  : title + " not done";
     bool busy = head(l, "data dir busy") || head(l, "card writer lock held by");
     bool part = has(" not moved") || head(l, "funeos.new not marked complete");
-    if (id == "backup" || id == "logs" || id == "fulllogs") {
+    if (id == "backup" || id == "logs") {
         bool full = head(l, "card free ") && (has(", the backup needs ") || has(", the logs need "));
         sub = busy                                                  ? "try again in a minute"
               : full                                                ? "card full"
@@ -978,7 +976,7 @@ void Rescue::working(int64_t now)
     bool card = verb_id_ == "restoretar" || verb_id_ == "plinstall" ||
                 (verb_id_ == "plback" && !board::kPlayerKeepData) ||
                 (r && r->helper && (strcmp(r->helper, kCardfw) == 0 || strcmp(r->helper, kM500Rec) == 0)) ||
-                ((verb_id_ == "logs" || verb_id_ == "fulllogs") && (rescue_board() & (kRescueAp80 | kRescueNw)));
+                (verb_id_ == "logs" && (rescue_board() & (kRescueAp80 | kRescueNw)));
     std::string line = verb_id_ == "plbattery" ? "working"
                      : !run_.writing()         ? "reading the card"
                      : "working " + std::to_string(s) + " s" + (card ? ". keep the card in" : "");

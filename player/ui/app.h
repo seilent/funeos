@@ -2817,7 +2817,7 @@ private:
     void open_format_sheet(FormatFs focus, int64_t now);
     void format_confirm(int64_t now);
     void export_settings(int64_t now);
-    void copy_logs(bool full, int64_t now);
+    void copy_logs(int64_t now);
     void logs_done(const LogsDone& d, int64_t now);
     void apply_backup(const EqBackupRead& b, int64_t now);
     void boot_post(BootJob::Kind k, const std::string& path = "");
@@ -6530,7 +6530,6 @@ private:
     bool boot_started_ = false, boot_valid_ = false, boot_listing_ = false, boot_converting_ = false, boot_pick_ = false,
          boot_down_ = false;
     uint64_t backup_seq_ = 0;
-    bool logs_full_ = false;
     EqPane::ERow eq_value_;
     int eq_value_out_ = 0;
     SettingsPage::Key settings_value_ = SettingsPage::Key::None;

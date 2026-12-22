@@ -357,9 +357,8 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                                                   : "top";
     if (sheet)
         head = "settings";
-    bool full = head == "toast" && (tail == "fulllogs" || tail == "fulllogsfull");
-    bool copied = head == "toast" && (tail == "logs" || tail == "logsro" || tail == "logsbusy");
-    RescuePage at = (copied || full) && rescue_board() == kRescueNw ? RescuePage::Logs
+    bool copied = head == "toast" && (tail == "logs" || tail == "logsro" || tail == "logsbusy" || tail == "logsfull");
+    RescuePage at = copied && (rescue_board() & (kRescueNw | kRescueVR)) ? RescuePage::Logs
                     : head == "settings" ? RescuePage::Settings
                     : head == "data"     ? RescuePage::Data
                     : head == "reset"    ? RescuePage::Reset
@@ -541,9 +540,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                                      : rescue_fit_rows(page, rows, 0, line).rows;
     }
     int focus = 0;
-    const char* want = at == RescuePage::Logs ? (full ? "fulllogs" : "logs")
-                       : copied               ? "logs"
-                                              : rescue_focus(a, v.start, false);
+    const char* want = at == RescuePage::Logs || copied ? "logs" : rescue_focus(a, v.start, false);
     if (at == RescuePage::Top || at == RescuePage::Logs)
         for (int i = 0; i < (int)rows.size(); i++)
             if (strcmp(rows[(size_t)i].id, want) == 0)
@@ -570,11 +567,11 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                          {{stem == "install" ? "installing v0.6.0" : "installing fune v0.5.1", ""}});
     } else if (head == "toast") {
         VerbDone d;
-        bool logs = tail == "fulllogs" || tail == "fulllogsfull", pl = tail == "player", kk = tail == "keepk";
+        bool pl = tail == "player", kk = tail == "keepk";
         bool bi = tail == "builtin" || tail == "builtinfail";
-        bool copy = tail == "logs" || tail == "logsro" || tail == "logsbusy";
-        d.rc = tail == "fail" || tail == "flash" || kk || tail == "fulllogsfull" || pl || tail == "builtinfail" ? 1 : 0;
-        if (tail == "logsro" || tail == "logsbusy")
+        bool copy = tail == "logs" || tail == "logsro" || tail == "logsbusy" || tail == "logsfull";
+        d.rc = tail == "fail" || tail == "flash" || kk || pl || tail == "builtinfail" ? 1 : 0;
+        if (tail == "logsro" || tail == "logsbusy" || tail == "logsfull")
             d.rc = 1;
         std::string bn = board::kName;
         d.out = tail == "fail"           ? "datafw: data dir busy\n"
@@ -583,9 +580,8 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                 : pl                     ? "space\n"
                 : tail == "builtin"      ? "removed\n"
                 : tail == "builtinfail"  ? "busy\n"
-                : tail == "fulllogs"     ? "datafw: logs " + bn + "-full-20261124-101500, 41 files\n"
-                : tail == "fulllogsfull" ? "datafw: card free 900 KB, the logs need 24576 KB\n"
-                : tail == "logs"         ? "datafw: logs " + bn + "-20261220-101500, 12 files\n"
+                : tail == "logsfull"     ? "datafw: card free 900 KB, the logs need 25600 KB\n"
+                : tail == "logs"         ? "datafw: logs " + bn + "-20261220-101500, 41 files\n"
                 : tail == "logsro"       ? "datafw: card /mnt/sd_0 not mounted rw\n"
                 : tail == "logsbusy"     ? "datafw: data dir busy\n"
                                          : "datafw: backup v1-20261114-101500.tar, md5 0f3c9a71, 18 files\n";
@@ -595,14 +591,12 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                      : pl            ? "plinstall"
                      : bi            ? "builtin"
                      : copy          ? "logs"
-                     : logs          ? "fulllogs"
                                      : "backup",
                      tail == "flash" ? "v0.6.0"
                      : kk            ? "v0.5.3.1-12-g1a2b3c4"
                      : pl            ? "fune v0.5.1"
                      : bi            ? "built in player"
                      : copy          ? "copy logs"
-                     : logs          ? "copy full logs"
                                      : "back up to the card",
                      d, l, sub);
         page.toast(l, sub, 0);

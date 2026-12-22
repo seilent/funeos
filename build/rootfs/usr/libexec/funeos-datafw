@@ -31,7 +31,7 @@ say() {
 usage() {
     cat >&2 << EOF
 usage: funeos-datafw journal [mark]
-       funeos-datafw backup DIR | logs DIR [full] | restore TAR | takeold | reset device|user | factory | battery
+       funeos-datafw backup DIR | logs DIR | restore TAR | takeold | reset device|user | factory | battery
        funeos-datafw usbdebug on | set KEY VALUE
 EOF
     exit 1
@@ -805,8 +805,8 @@ copy_full() {
 }
 
 cmd_logs() {
-    local out=${1:-} f=${2:-} x free m y o z= g p
-    case $#$f in 1 | 2full) ;; *) usage ;; esac
+    local out=${1:-} x free m y o z= g p
+    [ $# = 1 ] || usage
     [ -s "$mk" ] || { say "no log mask $mk"; return 1; }
     if ! awk '$2 == "/data" && ("," $4 ",") ~ /,ro,/ { f = 1 } END { exit !f }' "$pr/mounts" 2> /dev/null; then
         begin
@@ -832,24 +832,16 @@ cmd_logs() {
         live "$p" && continue
         rm -rf "${g:?}" && say "part ${g##*/} of a writer that is gone removed"
     done
-    if [ -n "$f" ]; then
-        free=$(df -k "$out" 2> /dev/null | awk 'NR == 2 {print $4}')
-        case $free in '' | *[!0-9]*) say "card free space not read"; return 1 ;; esac
-        if [ "$free" -lt 25600 ]; then
-            say "card free ${free} KB, the logs need 25600 KB"
-            return 1
-        fi
-        x=$(stamp "$out" "$board-full" "")
-    else
-        x=$(stamp "$out" "$board" "")
+    free=$(df -k "$out" 2> /dev/null | awk 'NR == 2 {print $4}')
+    case $free in '' | *[!0-9]*) say "card free space not read"; return 1 ;; esac
+    if [ "$free" -lt 25600 ]; then
+        say "card free ${free} KB, the logs need 25600 KB"
+        return 1
     fi
+    x=$(stamp "$out" "$board" "")
     part=$x.part.$$
     mkdir "$part" || { say "${part##*/} not made"; part=; return 1; }
-    if [ -n "$f" ]; then
-        step 170 copy_full "$part" || { say "logs not copied"; return 1; }
-    else
-        step 55 copy_logs "$part" 262144 || { say "logs not copied"; return 1; }
-    fi
+    step 170 copy_full "$part" || { say "logs not copied"; return 1; }
     none "$x" && mv "$part" "$x" || { say "${x##*/} not placed"; return 1; }
     part=
     sync

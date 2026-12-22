@@ -48,7 +48,7 @@ struct SettingsInfo {
     bool usb_debug_held = false, web = false, adb_off = false, scrob_parked = false, package = false, unit_low = false;
     bool news = false, logs = false, go_back = false, go_checking = false;
     std::string go_why;
-    int logs_busy = 0;
+    bool logs_busy = false;
     uint32_t held = 0;
     CardWhy card_why = CardWhy::None;
     std::string firmware;
@@ -106,7 +106,6 @@ public:
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, EarEq, Codec, Sleep, Format, CompanionPair,
         KeyboardTest, Wifi, Led, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings,
         BootPicture, Service, ThroughPick, Jack, UsbDebug, WebUi, PowerSuspend, PowerRecovery, Wb, CopyLogs,
-        CopyFullLogs,
 #ifdef FD_BOARD_A105
         RestoreAndroid, PowerReboot,
 #endif
@@ -255,7 +254,6 @@ public:
         JackOutput,
         SleepLost,
         CopyLogs,
-        CopyFullLogs,
         OnlineLyrics,
         OnlinePhotos,
         UiStyle,

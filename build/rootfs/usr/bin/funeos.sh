@@ -2035,7 +2035,7 @@ EOF
 }
 
 dead_logs() {
-    local f x m y c=$asd o w= ty= k=0 mk=$r/usr/libexec/funeos-logmask.sed own=
+    local x m y c=$asd o w= ty= mk=$r/usr/libexec/funeos-logmask.sed own=
     if [ $fam = mt8590 ] && ! lun_set && ! sd_rw "$c" && mt_card dead; then
         c=$cmnt
         [ "$c" = "$asd" ] || own=1
@@ -2055,27 +2055,9 @@ dead_logs() {
     elif [ $hung != 0 ]; then
         w="a bounded call left running"
     fi
-    if [ -z "$w" ]; then
-        bounded mkdir -p "$o" || w="no funeos-logs dir"
+    if [ -z "$w" ] && ! bounded_for 60 sh "$r/usr/libexec/funeos-datafw" logs "$o"; then
+        w="datafw logs failed"
     fi
-    for f in crash.log hang.log; do
-        [ -z "$w" ] || continue
-        if [ ! -e "$d/$f" ]; then
-            bounded rm -f "$o/$f"
-            continue
-        fi
-        [ -f "$d/$f" ] && [ ! -L "$d/$f" ] || continue
-        if bounded sh -c 'umask 077; e=; [ "$(wc -c < "$1")" -le 65536 ] || e=1d
-            tail -c 65536 "$1" > "$4.in" && sed ${e:+-e "$e"} -f "$3" "$4.in" > "$4" && cp "$4" "$2.tmp" &&
-                cmp -s "$4" "$2.tmp" && mv -f "$2.tmp" "$2" && sync && rm -f "$4.in" "$4" && exit 0
-            rm -f "$2.tmp" "$4.in" "$4"
-            exit 1' sh "$d/$f" "$o/$f" "$mk" "$t/dead.$f.$$"; then
-            k=$((k + 1))
-        else
-            w="$f not written"
-        fi
-    done
-    [ -n "$w" ] || [ $k -gt 0 ] || w="no crash.log or hang.log"
     if [ -n "$own" ]; then
         bounded "$r/bin/umount" "$c" || say "dead end card $c not unmounted"
     fi

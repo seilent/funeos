@@ -131,7 +131,6 @@ uint16_t DevTree::cls_setting(int key)
     case K::ImportSettings:
     case K::ExportSettings:
     case K::CopyLogs:
-    case K::CopyFullLogs:
     case K::BootLogo:
     case K::CheckCard:
     case K::Folders:

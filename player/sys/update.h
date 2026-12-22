@@ -120,7 +120,6 @@ private:
 };
 
 struct LogsDone {
-    bool full = false;
     int rc = -1;
     std::string line;
 };
@@ -128,7 +127,7 @@ struct LogsDone {
 class LogCopier {
 public:
     ~LogCopier();
-    bool start(bool full);
+    bool start();
     void cancel() { cancel_ = true; }
     void stop();
     bool running() const { return th_.joinable(); }

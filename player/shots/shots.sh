@@ -65,6 +65,7 @@ shot_list=(home home:full home:full:off home:full:wrapbt home:full:wrapbtpast qp
     settings:500:format:done settings:500:format:fail settings:500:format:large settings:500:format:capped
     settings:500:format:unfinished hub:500:unfinished settings:500:check settings:500:check:confirm
     settings:500:check:checking note:500:8 note:500:9 note:500:10 note:500:11 note:500:17
+    settings:500:eject settings:500:eject:ejecting settings:500:eject:ejected note:500:19 note:500:8:named
     settings:500:offkeys settings:110:folders settings:500:export settings:500:importsheet settings:500:importconfirm
     settings:500:imported
     home:full:slide:50 home:full:slideup:50

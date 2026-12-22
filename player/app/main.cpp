@@ -751,7 +751,11 @@ struct ShotSys : SysLink {
     bool exp = false, offered = false, unread = false, out = false, asked = false;
     bool exported() const override { return exp; }
     bool card_out() const override { return out; }
-    bool mounted() const override { return !exp && !unread && !fmt && !rel && !out; }
+    bool mounted() const override { return !exp && !unread && !fmt && !rel && !out && !ejected; }
+    bool card_ejected() const override { return ejected; }
+    std::string card_named() const override { return named; }
+    bool ejected = false;
+    std::string named;
     bool releasing() const override { return rel; }
     SdThen releasing_then() const override { return rel_then; }
     bool card_changing() const override { return rel; }
@@ -789,7 +793,10 @@ struct ShotSys : SysLink {
     bool fw_list() override { return checking = true; }
     bool update_checking() const override { return checking; }
     bool update_run() override { return true; }
-    bool formattable() const override { return !exp && !fmt && !keep; }
+    bool formattable() const override
+    {
+        return !exp && !fmt && !keep && !ejected && !(rel && rel_then == SdThen::Eject);
+    }
     bool format_too_large() const override { return large; }
     bool card_unfinished() const override { return held; }
     FormatFs card_fs() const override { return fs; }
@@ -797,7 +804,7 @@ struct ShotSys : SysLink {
     bool formatting() const override { return fmt || keep; }
     int format(FormatFs) override { return 0; }
     bool card_keeping() const override { return keep; }
-    bool card_checkable() const override { return !exp && !fmt && !keep && !card_check; }
+    bool card_checkable() const override { return formattable() && !card_check; }
     bool card_checking() const override { return card_check; }
     bool card_errors() const override { return card_errs; }
     int check_card() override { return 0; }
@@ -7104,6 +7111,8 @@ std::string fonts_dir();
             }
         } else if (kind == "note") {
             int n = num(2, 0);
+            if (f.size() > 3 && f[3] == "named")
+                shot_sys.named = "/Music/Old Town Hall/Symphony No. 9/04 Presto, Allegro assai.flac";
             acts.push_back({1000, [&app, n](int t) { app.sys_event({SysEvent::Toast, (SdNote)n}, t); }});
             end = 1000 + ms;
         } else if (kind == "lowbatt") {
@@ -8173,6 +8182,18 @@ std::string fonts_dir();
                 key(at, Ev::KnobSelect);
             else if (m == "checking")
                 acts.push_back({at, [&](int) { shot_sys.card_check = true; }});
+        } else if (how == "eject") {
+            app.set_sys(&shot_sys);
+            std::string m = f.size() > 3 ? f[3] : "";
+            if (m == "ejecting") {
+                shot_sys.rel = true;
+                shot_sys.rel_then = SdThen::Eject;
+            }
+            shot_sys.ejected = m == "ejected";
+            tab(at, Ev::Next, false);
+            at += 1000;
+            acts.push_back({at, [&app](int t) { app.settings_page().focus_on(K::EjectCard, t); }});
+            at += 300;
         } else if (how == "priority") {
             std::string which = f.size() > 3 ? f[3] : "";
             Prefs pr = shot_prefs.get();

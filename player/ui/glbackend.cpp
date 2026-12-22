@@ -3020,9 +3020,11 @@ void GlBackend::ahead_open(const uint16_t* layers, int n, bool on)
         for (int i = 0; i < n; i++)
             if (int key = gpu_painted_key(layers[i]) ? gpu_painted_key(layers[i]) : gpu_master_key(layers[i]))
                 table_.ahead_open(key, on);
-        issue_on_ = on && log_frames_on();
-        issue_go_ = false;
-        issue_np_ = 4;
+        if (on) {
+            issue_on_ = log_frames_on();
+            issue_go_ = false;
+            issue_np_ = 4;
+        }
     } else {
         (void)layers;
         (void)n;

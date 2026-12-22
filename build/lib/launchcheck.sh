@@ -16,8 +16,8 @@ while IFS= read -r l; do
     fail "etc/inittab:$l: names the launcher on the launch chain"
 done < <(grep -nE 'funeos\.sh|usr/bin/funeos' "$root/etc/inittab" 2> /dev/null)
 s92=$root/etc/init.d/S92_03_start_music_player
-grep -qF '( setsid /usr/bin/funeos.sh' "$s92" 2> /dev/null ||
-    fail "etc/init.d/S92_03_start_music_player: no ( setsid /usr/bin/funeos.sh on the launch chain"
+grep -qF '( setsid -- /usr/bin/funeos.sh' "$s92" 2> /dev/null ||
+    fail "etc/init.d/S92_03_start_music_player: no ( setsid -- /usr/bin/funeos.sh on the launch chain"
 while IFS= read -r f; do
     fail "${f#"$root"/}: a second S92 script on the launch chain"
 done < <(find "$root/etc/init.d" -maxdepth 1 -name 'S92*' ! -name S92_03_start_music_player)

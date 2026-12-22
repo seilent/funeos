@@ -9,7 +9,7 @@ case "$1" in
             "$r/etc/init.d/K90adb" start > /dev/null 2>&1 &
         fi
     elif grep -qw configfs "$r/proc/filesystems"; then
-        ( setsid sh "$r/usr/libexec/funeos-adb" start < /dev/null > /dev/null 2>&1 & )
+        ( setsid -- sh "$r/usr/libexec/funeos-adb" start < /dev/null > /dev/null 2>&1 & )
     fi
     ;;
 esac

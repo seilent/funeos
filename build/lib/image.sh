@@ -762,7 +762,7 @@ EOF
     echo "fw-$b: no setuid or setgid files ($(wc -l < "$dir/$b.modes") stripped from stock), no xattrs," \
         "root password locked, no mtd0 write helper or its marker"
     s92=$(sudo -n cat "$t/rn/etc/init.d/S92_03_start_music_player" "$t/rn/etc/funeos/board")
-    grep -qF '( setsid /usr/bin/funeos.sh' <<< "$s92" && grep -qx "$b" <<< "$s92" ||
+    grep -qF '( setsid -- /usr/bin/funeos.sh' <<< "$s92" && grep -qx "$b" <<< "$s92" ||
         die "S92 does not start the launcher with the $b board"
     sudo -n grep -qF '"$r/usr/bin/adbon"' "$t/rn/usr/bin/funeos.sh" || die "the launcher does not start adb"
     [[ -z $(sudo -n find "$t/rn/etc/init.d" -maxdepth 1 -name 'S92*' ! -name S92_03_start_music_player) ]] ||

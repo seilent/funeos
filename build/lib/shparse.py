@@ -303,7 +303,7 @@ def sh_command(words, funcs, more=False):
             k += 1
         elif n == "setsid":
             k += 1
-            while more and k < len(words) and not words[k][1] and words[k][0].startswith("-"):
+            while k < len(words) and not words[k][1] and words[k][0].startswith("-") and (more or words[k][0] == "--"):
                 k += 1
         elif n == "command" and k + 1 < len(words) and words[k + 1][0] not in ("-v", "-V"):
             k += 1

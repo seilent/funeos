@@ -731,7 +731,7 @@ lp_undo() {
 dlm_watch() {
     local i=0
     rm -f "$dlmp"
-    setsid sh "$0" dlm $$ "$@" 3>&- < /dev/null >> "$log" 2>&1 &
+    setsid -- sh "$0" dlm $$ "$@" 3>&- < /dev/null >> "$log" 2>&1 &
     while [ ! -s "$dlmp" ] && [ $i -lt 50 ]; do
         sleep 0.1
         i=$((i + 1))
@@ -984,7 +984,7 @@ wd_open() {
     [ $fam = a105 ] || return 0
     wd_feed
     wdt_pid > /dev/null && return 0
-    ( setsid "$r/usr/bin/funeos-wdt" "$wd" "$t/funeos-wdt.pid" 60 1000 "$t/funeos.wdfeed" 10 \
+    ( setsid -- "$r/usr/bin/funeos-wdt" "$wd" "$t/funeos-wdt.pid" 60 1000 "$t/funeos.wdfeed" 10 \
         < /dev/null >> "$log" 2>&1 & )
     ( wd_up & )
 }
@@ -1209,7 +1209,7 @@ late() {
     fi
     mkdir "$t/funeos.late.run" 2> /dev/null || return 0
     rec late start $why
-    ( setsid sh -c 'echo 0 > "$FUNEOS_ROOT/proc/self/oom_score_adj"; exec "$FUNEOS_ROOT/usr/libexec/funeos-late"' \
+    ( setsid -- sh -c 'echo 0 > "$FUNEOS_ROOT/proc/self/oom_score_adj"; exec "$FUNEOS_ROOT/usr/libexec/funeos-late"' \
         < /dev/null > /dev/null 2>> "$log" 3>&- & )
 }
 
@@ -1275,7 +1275,7 @@ a105_off() {
             say "$1, held $i s, restart"
             true > "$t/funeos.restart" || { put_n 0; put "$crashes" 0; put "$memx" 0; }
             rm -rf "$lock"
-            nohup setsid sh "$0" > /dev/null 2>&1 < /dev/null 3>&- &
+            nohup setsid -- sh "$0" > /dev/null 2>&1 < /dev/null 3>&- &
             exit 0
         fi
         sleep 1
@@ -1480,7 +1480,7 @@ plslot() {
     shift
     pline=
     rm -f "$o"
-    bounded_for "$s" setsid sh -c '"$@" > "$0"' "$o" "$r/usr/bin/funeos-plslot" "$@" || rc=$?
+    bounded_for "$s" setsid -- sh -c '"$@" > "$0"' "$o" "$r/usr/bin/funeos-plslot" "$@" || rc=$?
     hung=$h
     if [ -n "$bleft" ]; then
         rc=124
@@ -2124,7 +2124,7 @@ cardfw_mark() {
     ! pending || return 0
     mkdir "$t/funeos.cardfw.run" 2> /dev/null || return 0
     (
-        setsid nice -n 19 sh "$r/usr/libexec/funeos-cardfw" restore "$build" < /dev/null >> "$log" 2>&1 3>&- &
+        setsid -- nice -n 19 sh "$r/usr/libexec/funeos-cardfw" restore "$build" < /dev/null >> "$log" 2>&1 3>&- &
         echo $! > "$t/funeos.cardfw.run/pid"
     )
 }
@@ -4901,7 +4901,7 @@ cmd_restart() {
         launcher_gone 5 || { echo "funeos.sh: launcher still stopping" >&2; exit 1; }
     fi
     true > "$t/funeos.restart" || { put_n 0; put "$crashes" 0; put "$memx" 0; }
-    nohup setsid sh "$0" > /dev/null 2>&1 < /dev/null &
+    nohup setsid -- sh "$0" > /dev/null 2>&1 < /dev/null &
     for i in 1 2 3 4 5 6 7 8 9 10; do
         sleep 1
         live_launcher && exit 0

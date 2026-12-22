@@ -88,7 +88,7 @@ write() {
 
 case "$1" in
     start)
-        ( setsid sh "$0" write < /dev/null > /dev/null 2>&1 & )
+        ( setsid -- sh "$0" write < /dev/null > /dev/null 2>&1 & )
         ;;
     write)
         write

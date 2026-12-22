@@ -55,8 +55,8 @@ start() {
     [ -c "$wd" ] && [ -x "$r/usr/bin/funeos-wdt" ] || return 0
     mkdir -m 755 "$t" 2> /dev/null
     [ -d "$t" ] || { say "no $t, no petter"; return 0; }
-    ( setsid "$r/usr/bin/funeos-wdt" "$wd" "$t/funeos-wdt.pid" 120 1000 < /dev/null > /dev/null 2>> "$r/dev/kmsg" & )
-    ( setsid sh "$0" watch < /dev/null > /dev/null 2>&1 & )
+    ( setsid -- "$r/usr/bin/funeos-wdt" "$wd" "$t/funeos-wdt.pid" 120 1000 < /dev/null > /dev/null 2>> "$r/dev/kmsg" & )
+    ( setsid -- sh "$0" watch < /dev/null > /dev/null 2>&1 & )
 }
 
 case "$1" in

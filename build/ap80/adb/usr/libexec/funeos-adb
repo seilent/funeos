@@ -65,7 +65,7 @@ on() {
     functions on || return 1
     [ -n "$(pidof adbserver.sh)" ] && return 0
     echo -1000 2> /dev/null > "$r/proc/self/oom_score_adj"
-    ( setsid "$r/sbin/adbserver.sh" < /dev/null > /dev/null 2>&1 & )
+    ( setsid -- "$r/sbin/adbserver.sh" < /dev/null > /dev/null 2>&1 & )
     while [ -z "$(pidof adbd)" ] && [ $i -lt 25 ]; do
         sleep 0.2
         i=$((i + 1))

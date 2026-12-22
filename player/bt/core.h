@@ -474,6 +474,7 @@ private:
     void agent_sync();
     bool key_sync();
     bool asks(const BtDevice& d) const;
+    bool ask_unresolved(const BtDevice& d) const;
     void ask_bond(BtDevice& d, bool replaces = false);
     void ask_raise(BtDevice& d, bool replaces, bool stored);
     void ask_stored(BtDevice& d, int64_t now);
@@ -495,7 +496,7 @@ private:
     enum class BondKey { Code, None, Unread };
     BondKey code_key(const std::string& path, int& err) const;
     std::string key_why(BondKey key, int err) const;
-    void refuse_held();
+    void refuse_held(const char* why);
     void drop_held();
     void held_reset();
     bool source_held() const;

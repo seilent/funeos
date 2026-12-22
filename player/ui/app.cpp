@@ -19524,6 +19524,11 @@ void App::row_accept(int64_t now)
                         "this dap has fune " + (sys_ ? fw_shown(sys_->fw_version(), sys_->fw_build(), "") : ""));
             return;
         }
+        if (!keep && (m->package || (m->cls == FwClass::Signed && !m->damaged)) && m->seq &&
+            m->seq == sig::running_seq()) {
+            toast_.show(now, m->title + " not installed", kSameRunning);
+            return;
+        }
         if (m->word == "older") {
             toast_.show(now, m->title + " not installed", "older than installed");
             return;

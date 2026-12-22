@@ -292,11 +292,7 @@ private:
     }
     static bool exists(const std::string& p);
     uint32_t left_seq() const;
-    uint32_t image_floor() const
-    {
-        uint32_t top = std::max(upt_floor_, fw_seq_);
-        return top == UINT32_MAX ? top : top + 1;
-    }
+    uint32_t image_floor() const { return std::max(upt_floor_, fw_seq_); }
     bool charge_cable();
     void hold(HoldKind k) override
     {

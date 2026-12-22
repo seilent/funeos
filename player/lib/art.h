@@ -1123,7 +1123,7 @@ private:
     std::atomic<bool> upd_hold_{false}, minor_{false};
     std::atomic<uint32_t> upd_mark_{0}, upd_ack_{0};
     void upd_acked(uint32_t mark);
-    std::atomic<uint32_t> upd_floor_{sig::running_seq()}, upd_verifies_{0};
+    std::atomic<uint32_t> upd_floor_{sig::running_seq() ? sig::running_seq() + 1 : 0}, upd_verifies_{0};
     bool upd_sweep_ = true, sent_due_ = false, thumb_sweep_ = true;
     int thumb_bucket_ = -1;
     std::vector<std::string> thumb_stale_;

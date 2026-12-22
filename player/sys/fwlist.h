@@ -16,6 +16,7 @@ constexpr const char* kSettingsBack = "some settings may reset";
 constexpr const char* kImageTest = "it will install only if it has a recovery menu";
 constexpr const char* kNoRecordBody = "no safe version to fall back to";
 constexpr const char* kNoWayBack = "no way back after this update";
+constexpr const char* kSameRunning = "same as the running firmware";
 
 enum class FwClass : uint8_t { Signed, UnknownKey, Unsigned, Hidden, Unread };
 enum class FwHide : uint8_t { None, Old, NoCardfw, Board, NoForm, Disagree };

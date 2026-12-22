@@ -295,6 +295,7 @@ UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel
         return UptCheck::Bad;
     info->sign = s.sign;
     info->version = s.version;
+    info->seq = s.seq;
     info->why = e == UptError::Ok ? s.why : upt_error_name(e);
     info->changes = head.changes;
     return UptCheck::Ok;
@@ -417,12 +418,12 @@ std::string upt_confirm_text(const UptInfo& info)
 
 std::string upt_same_title(const UptInfo& info)
 {
-    return upt_confirm(info).empty() ? "no update" : "same as the running firmware";
+    return upt_confirm(info).empty() ? "no update" : kSameRunning;
 }
 
 std::string upt_same_text(const UptInfo& info)
 {
-    return upt_confirm(info).empty() ? "same as the running firmware" : upt_confirm_text(info);
+    return upt_confirm(info).empty() ? kSameRunning : upt_confirm_text(info);
 }
 
 bool upt_drop_on_ok(const std::string& word, const std::string& dir)

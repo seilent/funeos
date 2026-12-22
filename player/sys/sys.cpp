@@ -936,7 +936,7 @@ void Sys::poll_update()
         return;
     }
     if constexpr (board::card_image(board::kUpdateKind)) {
-        if (info.running) {
+        if (info.running || (info.sign != UptSign::Unsigned && info.seq && info.seq == image_floor())) {
             info.title = upt_same_title(info);
             info.other = upt_same_text(info);
             log_info("funeos: update same as the running firmware, %s\n", upt_sign_name(info.sign));
@@ -1003,7 +1003,7 @@ bool Sys::update_check(const std::string& path)
     if constexpr (board::card_stage(board::kUpdateKind))
         env = stage_env(sd_.paths());
     if (card_changing() || card_run() ||
-        !upt_.start(upt_root_, board::kUpdateKind == board::UpdateKind::RkRec ? image_floor() : upt_floor_, env, at))
+        !upt_.start(upt_root_, board::card_image(board::kUpdateKind) ? image_floor() : upt_floor_, env, at))
         return false;
     upt_want_ = at;
     return true;

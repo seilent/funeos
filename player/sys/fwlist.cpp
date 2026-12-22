@@ -381,7 +381,7 @@ std::pair<std::string, std::string> fw_body(const FwImage& m, const std::string&
     if (m.damaged)
         return {"the file does not match its signature", kSettingsBack};
     if (m.running && sg)
-        return {"same as the running firmware", ""};
+        return {kSameRunning, ""};
     if (!record)
         return {kNoRecordBody, two};
     if (!sg)

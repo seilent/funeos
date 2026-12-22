@@ -1763,7 +1763,7 @@ void GlBackend::rest_step(const RestTick& tick)
     } else if (!tick.held && !tick.pan_wait && !tick.rest_wait && (tick.down || tick.input || tick.now < rest_at_)) {
         gate = tick.down ? 3 : 4;
     }
-    bool drag = gate == 2 && warm_owed(WarmBy::PageDrag);
+    bool drag = (gate == 2 || (gate == 1 && !run)) && warm_owed(WarmBy::PageDrag);
     if (gate && !drag) {
         if (gate != rest_gate_ && log_info_on())
             log_info("funeos: gl rest: spent 0 of 0, owed %d, stood down %s\n", sets_owed(), kRestGates[gate]);

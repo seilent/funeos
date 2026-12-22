@@ -29108,7 +29108,7 @@ void App::tick_at(int64_t now)
         }
         bool lag = up && gpu_lag(),
              run = backend_.run_seq() != 0 && backend_.run_uploads(),
-             press = moving && !presses_rest(now), first = moving && undrawn_ < 2 && backend_.run_seq() == 0;
+             press = moving && !presses_rest(now), first = moving && !backend_.motion_shown();
         rt.moving = moving;
         rt.drawing = finger_ || motion_term() != nullptr || (moving && undrawn_ < 2);
         rt.press = press;

@@ -3946,7 +3946,8 @@ void SdMachine::check_end(char stopped)
     bool ex = have_vol_ && vol_.fs == "exfat";
     bool art = cls == kFatBlocking && repairable && !ex;
     bool trimmed = art && (found.find(" short_chain") != std::string::npos ||
-                           found.find(" into_free") != std::string::npos);
+                           found.find(" into_free") != std::string::npos ||
+                           found.find(" revisit") != std::string::npos);
     std::string state = fat_rerun_state(cls, dirty, crc);
     bool stale = was.veto == "cap" && !crc.empty() && was.veto_crc == crc && (cls == kFatClean || cls == kFatReport) &&
                  repairable && few && was.cap_rerun != state;

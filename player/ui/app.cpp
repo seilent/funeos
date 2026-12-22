@@ -66,6 +66,7 @@ constexpr int64_t kWebMovedMs = 1000;
 constexpr const char* kOsName = "fune";
 constexpr const char* kHomeOrder[] = {"music",     "books",   "streaming", "bluetooth",
                                      "playlists", "history", "apps",      "settings"};
+static_assert(sizeof kHomeOrder / sizeof kHomeOrder[0] == kHomeRanks, "every Home order name has its rank");
 constexpr int kSubLines = (int)(sizeof kHomeOrder / sizeof kHomeOrder[0]) * (int)(tok::nameLines >> kFxBits);
 constexpr const char* kMusicSub = "albums artists playlists songs genres";
 constexpr const char* kMusicSubNoLists = "albums artists songs genres";
@@ -847,11 +848,10 @@ Rect home_ring_rect(int view, bool halo = true)
 [[gnu::section(".saverstart.home_glow_reach")]]
 int home_glow_reach() { return px(tok::homeGlowDilate) + px(tok::homeGlow); }
 
-constexpr int kMissGlow = 8, kMissMark = kMissGlow + 2;
+constexpr int kMissGlow = 2 * kHomeRanks, kMissMark = kMissGlow + 2;
 constexpr uint8_t kRowsStream = 1, kRowsApps = 2, kRowsLists = 4, kRowsBt = 8, kRowsMissed = 16, kRowsMeasure = 32;
 
-static_assert(layer_ids(LayerBlock::HomeItems).count / 2 <= kMissGlow,
-              "a missed glyph bit for each Home item below the glows' and the watermark's");
+static_assert(kMissMark < 32, "a missed glyph bit for each Home item layer below the glows' and the watermark's");
 
 [[gnu::section(".saverstart.ring_part_a")]]
 int ring_part_a(uint16_t id, fx lit, int a)
@@ -28782,9 +28782,9 @@ void App::home_missed_apply()
         return;
     }
     uint32_t m = std::exchange(home_missed_, 0u);
-    for (size_t i = 0; i < item_ver_.size() && i < (size_t)kMissGlow; i++)
-        if ((m >> i) & 1)
-            item_moved(i);
+    for (int b = 0; b < kMissGlow; b++)
+        if ((m >> b) & 1)
+            item_bump(b / 2, b & 1);
     for (int g = 0; g < 2; g++)
         glow_ver_[g] += (m >> (kMissGlow + g)) & 1;
     mark_ver_ += (m >> kMissMark) & 1;
@@ -34384,10 +34384,10 @@ bool App::HomeSrc::extent(uint16_t id, PaintedExt& e) const
         e.fmt = PaintedFmt::Cover;
         return true;
     }
-    size_t k = (size_t)(id - kLayerItem);
-    if (!layer_in(LayerBlock::HomeItems, id) || k / 2 >= a.items_.size() || k / 2 >= a.item_ver_.size())
+    int k = id - kLayerItem, i = layer_in(LayerBlock::HomeItems, id) ? a.item_at_rank(k / 2) : -1;
+    if (i < 0)
         return false;
-    const Item& it = a.items_[k / 2];
+    const Item& it = a.items_[(size_t)i];
     if (k & 1) {
         if (!*it.sub)
             return false;
@@ -34396,7 +34396,7 @@ bool App::HomeSrc::extent(uint16_t id, PaintedExt& e) const
     } else {
         e.r = name;
     }
-    e.version = a.item_ver_[k / 2];
+    e.version = a.item_ver((size_t)i, k & 1);
     return true;
 }
 
@@ -34475,9 +34475,9 @@ Painted App::HomeSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
         ok = p.draw_home_glow(c, g, k, frac + 64 * ox, oy, Rect{r.x0 + ox, r.y0 + oy, r.x1 + ox, r.y1 + oy}, a);
         part = 1u << (kMissGlow + (id - kLayerGlow));
     } else {
-        size_t k = (size_t)(id - kLayerItem);
-        ok = p.draw_home_item(c, k / 2, (int)(k & 1), frac + 64 * ox, oy, a);
-        part = 1u << (k / 2);
+        int k = id - kLayerItem;
+        ok = p.draw_home_item(c, (size_t)p.item_at_rank(k / 2), k & 1, frac + 64 * ox, oy, a);
+        part = 1u << k;
     }
     if (!ok || p.fonts_.fallback_misses() != misses)
         p.home_missed_ |= part;
@@ -35285,32 +35285,54 @@ void App::lend_menu()
 void App::item_versions()
 {
     size_t n = items_.size();
-    item_ver_.resize(n);
     item_key_.resize(n);
     fx above = 0;
     for (Item& it : items_) {
         it.above = above;
         above += it.extra;
     }
+    uint32_t ranks = 0;
     for (size_t i = 0; i < n; i++) {
         const Item& it = items_[i];
+        int r = item_rank(i);
+        bool fresh = !((item_ranks_ >> r) & 1);
+        ranks |= 1u << r;
         uint64_t cut = it.sub_b.lines.empty() ? 0 : it.sub_b.lines[0].second;
         uint64_t look = (uint64_t)(uint32_t)it.drop | cut << 32, more = (uint64_t)it.sub_more;
-        uint64_t key = hash64(it.name, hash64(it.sub, look) ^ more);
-        if (key == item_key_[i])
+        uint64_t name = hash64(it.name), sub = hash64(it.name, hash64(it.sub, look) ^ more);
+        if (fresh || name != name_key_[r]) {
+            name_key_[r] = name;
+            item_bump(r, 0);
+        }
+        if (fresh || sub != sub_key_[r]) {
+            sub_key_[r] = sub;
+            item_bump(r, 1);
+        }
+        if (name == item_key_[i])
             continue;
-        item_key_[i] = key;
-        item_moved(i);
+        item_key_[i] = name;
+        for (int g = 0; g < 2; g++)
+            if (glow_key_[g] == (int)i)
+                glow_ver_[g]++;
     }
+    item_ranks_ = ranks;
 }
 
-void App::item_moved(size_t i)
+void App::item_bump(int rank, int part) { (part ? sub_ver_ : name_ver_)[rank]++; }
+
+int App::item_rank(size_t i) const { return home_rank(items_[i].name); }
+
+int App::item_at_rank(int rank) const
 {
-    item_ver_[i]++;
-    for (int g = 0; g < 2; g++)
-        if (glow_key_[g] == (int)i)
-            glow_ver_[g]++;
+    for (size_t i = 0; i < items_.size(); i++)
+        if (item_rank(i) == rank)
+            return (int)i;
+    return -1;
 }
+
+uint32_t App::item_ver(size_t i, int part) const { return (part ? sub_ver_ : name_ver_)[item_rank(i)]; }
+
+uint16_t App::item_layer(size_t i, int part) const { return (uint16_t)(kLayerItem + 2 * item_rank(i) + part); }
 
 void App::home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, int ra)
 {
@@ -35323,9 +35345,10 @@ void App::home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, 
     fx scroll = fx_int(-home_view_px());
     int lit = home_items_.held() ? home_items_.on.item : -1;
     bool retry = home_retry_ && !home_rows_wait(now);
-    for (size_t i = 0; i < recs.size(); i++)
-        if (retry)
-            item_ver_[i]++;
+    if (retry)
+        for (size_t i = 0; i < recs.size(); i++)
+            for (int part = 0; part < 2; part++)
+                item_bump(item_rank(i), part);
     if (watermark_owed_)
         mark_ver_++;
     lit_drawn_ = lit;
@@ -35415,16 +35438,17 @@ void App::home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, 
         for (int part = 0; part < 2; part++) {
             if (part && !*items_[i].sub)
                 continue;
-            Op* o = f.add(OpKind::Quad, (uint16_t)(kOpItem + 2 * i + part));
+            uint16_t layer = item_layer(i, part);
+            Op* o = f.add(OpKind::Quad, (uint16_t)(kOpItem + (layer - kLayerItem)));
             if (!o)
                 break;
-            o->layer = (uint16_t)(kLayerItem + 2 * i + part);
+            o->layer = layer;
             o->xf = xf;
             o->a = part ? r.v : r.a;
             o->src = box;
             o->bounds = r.r;
             o->clip = kNoClip;
-            o->version = item_ver_[i];
+            o->version = item_ver(i, part);
         }
     }
     f.add(OpKind::End, 0);
@@ -37851,14 +37875,15 @@ template <int K> bool App::np_flat_subs(const std::vector<Rec>& recs)
     for (size_t i = 0; i < recs.size() && (int)i < kItemIds / 2; i++) {
         if (!*items_[i].sub || home_sub_row(recs[i], items_[i]).empty())
             continue;
-        if (Op* q = f.add(OpKind::Quad, (uint16_t)(kMoveHomeParts + 5 + 2 * i + 1))) {
-            q->layer = (uint16_t)(kLayerItem + 2 * i + 1);
+        uint16_t layer = item_layer(i, 1);
+        if (Op* q = f.add(OpKind::Quad, (uint16_t)(kMoveHomeParts + 5 + (layer - kLayerItem)))) {
+            q->layer = layer;
             q->rgb = kWhite;
             q->src = item_rect(items_[i], frac, 0);
             q->xf = Xform::at(fx_int(x), fx_int(recs[i].base));
             q->a = a;
             q->clip = kNoClip;
-            q->version = item_ver_[i];
+            q->version = item_ver(i, 1);
         }
     }
     uint32_t ver = l.ver + 1;
@@ -40337,9 +40362,10 @@ void App::home_rest_warm()
     if (on) {
         for (uint16_t id : kFirst)
             ids[n++] = id;
-        for (int k = 0; k < kItemIds && k < 2 * (int)items_.size(); k++)
-            if (!(k & 1) || *items_[(size_t)k / 2].sub)
-                ids[n++] = (uint16_t)(kLayerItem + k);
+        for (size_t i = 0; i < items_.size() && (int)i < kItemIds / 2; i++)
+            for (int part = 0; part < 2; part++)
+                if (!part || *items_[i].sub)
+                    ids[n++] = item_layer(i, part);
         if (phase_ == Phase::Home && prefs().quickplay) {
             ids[n++] = kLayerPeek;
             for (uint16_t id : kPan)
@@ -42908,9 +42934,9 @@ void App::move_home_ops(Frame& f)
         Xform xf = Xform::at(fx_int(r.x64 >> 6), fx_int(r.base));
         for (int part = 0; part < 2; part++) {
             int al = part ? (*items_[i].sub ? sv : 0) : ia;
-            uint16_t layer = (uint16_t)(kLayerItem + 2 * i + (size_t)part);
+            uint16_t layer = item_layer(i, part);
             if (al > 0)
-                quad((uint16_t)(kMoveHomeParts + 5 + 2 * i + (size_t)part), layer, box, xf, al, item_ver_[i]);
+                quad((uint16_t)(kMoveHomeParts + 5 + (layer - kLayerItem)), layer, box, xf, al, item_ver(i, part));
         }
     }
 }

@@ -348,6 +348,9 @@ static_assert(layer_ids(LayerBlock::Press).first == kPressHalo && kPressStep == 
                   kPressRingHalo == kPressStep + kPressStepIds && kPressOver == kPressRingDisc + 1 &&
                   kPressCell == kPressOver + 2 && layer_ids(LayerBlock::Press).count == kPressParts,
               "the press layers fill the Press block: two halos, the steps, the ring parts, two over parts, two cells");
+constexpr int kHomeRanks = 8;
+static_assert(2 * kHomeRanks <= layer_ids(LayerBlock::HomeItems).count,
+              "every Home rank has its name and subtitle layers in the Home items block");
 constexpr bool press_cover(uint16_t id)
 {
     return id < kPressStep || (id >= kPressRingHalo && id < kPressOver) ||
@@ -4036,7 +4039,11 @@ private:
     fd::Shown show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now, FrameHooks& h, ShowOpts o = {});
     void home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, int ra);
     void item_versions();
-    void item_moved(size_t i);
+    void item_bump(int rank, int part);
+    int item_rank(size_t i) const;
+    int item_at_rank(int rank) const;
+    uint32_t item_ver(size_t i, int part) const;
+    uint16_t item_layer(size_t i, int part) const;
     void home_scratch(int64_t now);
     const char* home_held(const std::vector<Rec>& recs, Rect* rs, int& n, int cap);
     bool home_snap(Canvas& c, int64_t now, const std::vector<Rec>& recs);
@@ -6424,7 +6431,9 @@ private:
     bool tile_warm_done_ = false, tile_warm_more_ = false;
     std::vector<Rec> paint_recs_;
     uint32_t peek_ver_ = 0, mark_ver_ = 0;
-    std::vector<uint32_t> item_ver_;
+    uint32_t name_ver_[kHomeRanks] = {}, sub_ver_[kHomeRanks] = {};
+    uint64_t name_key_[kHomeRanks] = {}, sub_key_[kHomeRanks] = {};
+    uint32_t item_ranks_ = 0;
     std::vector<uint64_t> item_key_;
     uint32_t glow_ver_[2] = {};
     int glow_key_[2] = {-1, -1};

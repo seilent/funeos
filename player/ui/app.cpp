@@ -9294,6 +9294,18 @@ void App::card_gone(int64_t now)
     pop_page(now, false);
 }
 
+void App::artist_gone(int64_t now)
+{
+    if (stack_.empty() || top() != PageId::Artist || artist_.artist() != kNone) {
+        artist_pop_ = false;
+        return;
+    }
+    if (phase_ != Phase::Page || over_ != Over::None || !page_settled())
+        return;
+    artist_pop_ = false;
+    pop_page(now);
+}
+
 void App::lyrics_loaded()
 {
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
@@ -24776,10 +24788,8 @@ void App::delete_tick(int64_t now)
     }
 }
 
-void App::delete_exits(int64_t now)
+void App::delete_exits(std::vector<std::pair<uint64_t, uint64_t>> exits, int64_t now)
 {
-    std::vector<std::pair<uint64_t, uint64_t>> exits;
-    exits.swap(delete_exits_);
     if (phase_ != Phase::Page && phase_ != Phase::Np && phase_ != Phase::Home)
         return;
     std::shared_ptr<const Snapshot> lib = hub_.library();
@@ -24806,7 +24816,9 @@ void App::delete_exits(int64_t now)
         else
             stack_erase(i, i + 1);
     }
-    if (pop)
+    if (pop && over_ != Over::None)
+        delete_waits_.insert(delete_waits_.end(), exits.begin(), exits.end());
+    else if (pop)
         pop_page(now);
 }
 
@@ -29997,6 +30009,10 @@ void App::tick_at(int64_t now)
     }
     if (gone_pop_)
         card_gone(now);
+    if (artist_pop_)
+        artist_gone(now);
+    if (!delete_waits_.empty() && over_ == Over::None && page_settled())
+        delete_exits(std::exchange(delete_waits_, {}), now);
     if (pair_due_)
         pair_leave(now);
     if (eqs_.poll()) {
@@ -48679,6 +48695,7 @@ void App::apply_library(int64_t now)
     if (pending_card_.gen != lib_gen_) {
         delete_owed_.clear();
         delete_exits_.clear();
+        delete_waits_.clear();
     }
     lib_gen_ = pending_card_.gen;
     lib_card_ = sys_ ? sys_->card_id() : "";
@@ -48716,7 +48733,7 @@ void App::apply_library(int64_t now)
             marks_->drop_pin(pin.kind, pin.key);
     page_full_ = true;
     if (!delete_exits_.empty())
-        delete_exits(now);
+        delete_exits(std::exchange(delete_exits_, {}), now);
     if (play_owed_ && lib_gen_ >= play_owed_) {
         bool owed = lib_gen_ == play_owed_ && !phone_.active && !dac_held();
         play_owed_ = 0;
@@ -48760,8 +48777,8 @@ void App::artists_changed(int64_t now)
         for (size_t i = stack_.size(); i-- > 1;)
             if (stack_[i - 1].id == PageId::Artist && stack_[i - 1].key == various)
                 stack_erase(i - 1, i);
-        if (top() == PageId::Artist && artist_.artist() == kNone)
-            pop_page(now);
+        artist_pop_ = true;
+        artist_gone(now);
     }
     lib_seq_++;
     rebuild_quickplay();

@@ -2605,7 +2605,7 @@ private:
     };
     void delete_song(int64_t now);
     void delete_album(int64_t now);
-    void delete_exits(int64_t now);
+    void delete_exits(std::vector<std::pair<uint64_t, uint64_t>> exits, int64_t now);
     DelWhy delete_check(const std::string& card, uint32_t gen);
     DelWhy delete_paths(const DelAsk& a, DelOrigin o, std::vector<uint32_t>& tracks, std::vector<std::string>& rel);
     DelWhy delete_run(const DelAsk& a, DelOrigin o, uint64_t& token);
@@ -3385,6 +3385,7 @@ private:
     CardWhy card_why() const;
     std::string card_status() const;
     void card_gone(int64_t now);
+    void artist_gone(int64_t now);
     void lyrics_loaded();
     void lyrics_text();
     void lyrics_offset_changed();
@@ -5026,6 +5027,7 @@ private:
     CardView pending_card_;
     std::string card_dir_, status_, lib_card_;
     bool gone_pop_ = false;
+    bool artist_pop_ = false;
     std::function<uint32_t()> card_gen_;
     std::function<MountSeq()> mount_seq_;
     int64_t first_draw_ = -1;
@@ -6720,7 +6722,7 @@ private:
     std::vector<LinkDel> link_dels_;
     std::vector<LinkPlay> link_plays_;
     std::vector<std::string> deleted_;
-    std::vector<std::pair<uint64_t, uint64_t>> delete_owed_, delete_exits_;
+    std::vector<std::pair<uint64_t, uint64_t>> delete_owed_, delete_exits_, delete_waits_;
     std::function<void(const std::vector<std::string>&)> rescan_paths_;
     std::function<int(const char*, int)> root_access_;
     uint64_t debug_seq_ = 0;

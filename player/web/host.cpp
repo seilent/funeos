@@ -562,21 +562,31 @@ static WebTrash web_trash_of(const WebTrashSum& t)
     return {t.entries, t.files, t.gone, t.bytes, t.card, t.gen, t.read};
 }
 
-WebModel WebHost::model()
+void WebHost::model(WebModel& m)
 {
-    WebModel m;
+    bool ready = held_ && auth_ && auth_->ready();
+    if (!ready && m.ready)
+        m = WebModel();
     m.address = address_;
     m.running = running_;
     m.latched = latched_;
-    if (!held_ || !auth_ || !auth_->ready())
-        return m;
+    if (!ready)
+        return;
     m.ready = true;
     m.unsaved = auth_->unsaved();
     if (const WebAccount* a = auth_->account())
         m.user = a->user;
-    for (const WebToken& t : auth_->tokens())
-        m.browsers.push_back({t.id, t.label});
+    else
+        m.user.clear();
+    const std::vector<WebToken>& ts = auth_->tokens();
+    m.browsers.resize(ts.size());
+    for (size_t i = 0; i < ts.size(); i++) {
+        m.browsers[i].id = ts[i].id;
+        m.browsers[i].label = ts[i].label;
+    }
     size_t tries = 0;
+    m.wait = 0;
+    m.ips.clear();
     m.slowed = link_.web_slowed(tries, m.wait, m.ips);
     m.tries = (int)tries;
     m.armed = link_.web_armed();
@@ -590,9 +600,15 @@ WebModel WebHost::model()
     m.trashed = link_.web_trashed();
     m.usb_made = link_.web_usb_made();
     m.usb_label = link_.web_usb_label();
-    if (const WebAsk* k = link_.web_ask())
-        m.ask = {k->gen, k->label, k->ip, k->sas, k->reset};
-    return m;
+    if (const WebAsk* k = link_.web_ask()) {
+        m.ask.gen = k->gen;
+        m.ask.label = k->label;
+        m.ask.ip = k->ip;
+        m.ask.sas = k->sas;
+        m.ask.reset = k->reset;
+    } else {
+        m.ask = WebPairAsk();
+    }
 }
 
 void WebHost::arm()

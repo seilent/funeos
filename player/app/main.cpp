@@ -16374,6 +16374,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     }
     companion.set_scrob(scrob.get());
     std::unique_ptr<WebHost> web;
+    WebModel web_model;
     std::unique_ptr<WebCards> cards;
     bool web_mark = false, web_mark_said = false;
     if (net && kWebUi) {
@@ -18011,7 +18012,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #if FD_NET
         if (web) {
             web->tick(app.web_want(), nms);
-            app.set_web_model(web->model(), nms);
+            web->model(web_model);
+            app.set_web_model(web_model, nms);
             if (app.web_mark() != web_mark) {
                 std::string f = dirs.run + "/funeos.web";
                 if (!web_mark ? write_atomic(f, "", 0) : (unlink(f.c_str()) == 0 || errno == ENOENT)) {

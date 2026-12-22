@@ -80,7 +80,7 @@ public:
     int listen_fd() const { return lfd_; }
     pid_t pid() const { return pid_; }
     int64_t next_at(int64_t now) const;
-    WebModel model();
+    void model(WebModel& m);
     const WebAuth* auth() const { return auth_.get(); }
     const std::string& address() const { return address_; }
     uint32_t builds() const { return builds_; }

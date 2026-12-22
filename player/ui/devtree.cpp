@@ -761,6 +761,13 @@ uint16_t DevTree::Surf::list_cls(App& a, PageId pg, int r, uint16_t base)
         const std::vector<StreamRow>& rows = a.stream_page_.rows();
         return r >= 0 && r < (int)rows.size() ? svc_row_cls(a, rows[(size_t)r].id) : base;
     }
+    if (pg == PageId::History) {
+        uint64_t id = 0;
+        if (!a.history_.remote_row(r, id))
+            return base;
+        const TrackView* v = a.svc_hist_ ? a.svc_hist_->view(id) : nullptr;
+        return v && a.svc_recent(v->service) ? kClsNet : kClsBt;
+    }
     return base;
 }
 
@@ -1888,6 +1895,8 @@ uint16_t DevTree::Surf::focus_cls(App& a)
     case Route::Page:
         if (a.top() == PageId::Settings)
             return cls_setting((int)a.settings_.focus_key());
+        if (a.top() == PageId::History)
+            return list_cls(a, PageId::History, a.history_.pane().focus_row(), row_cls(PageId::History));
         return row_cls(a.top());
     default:
         return 0;

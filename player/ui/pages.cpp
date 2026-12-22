@@ -773,6 +773,20 @@ bool HistoryPage::svc_target(uint64_t& id) const
     return true;
 }
 
+#if FD_DEVCTL
+bool HistoryPage::remote_row(int row, uint64_t& id) const
+{
+    const HistoryRows& h = rows_[pivot_];
+    if (row < 0 || row >= h.count())
+        return false;
+    uint32_t i = h.items[(size_t)row];
+    if (!remote_track(i))
+        return false;
+    id = h.svc[i - kRemoteBase].id;
+    return true;
+}
+#endif
+
 bool HistoryPage::selection(std::vector<uint32_t>& tracks, uint32_t& start) const
 {
     tracks.clear();

@@ -220,6 +220,9 @@ public:
     Rect pane_area() const { return content_rect(); }
     bool row_target(Kind& k, uint32_t& index) const;
     bool svc_target(uint64_t& id) const;
+#if FD_DEVCTL
+    bool remote_row(int row, uint64_t& id) const;
+#endif
     void reset_presses() override
     {
         panes_[0].reset_presses();

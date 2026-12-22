@@ -23,6 +23,8 @@ dev=$board_data/funeos/dev
 out=${FUNEOS_PLAYER_OUT:-$repo/player/out}
 [[ $board_out == . ]] || out+=/$board_out
 arch=$board_arch
+garch=$arch
+[[ $board != a30 && $board != a40 && $board != a50 ]] || garch=a32g
 [[ $owner =~ ^[A-Za-z0-9._-]+$ ]] || { echo "dev.sh: bad FUNEOS_DEVLOCK_OWNER '$owner'" >&2; exit 2; }
 [[ -z $svc || ($board != ap80 && $svc =~ ^[a-z0-9]{1,12}$) ]] ||
     { echo "dev.sh: --svc $svc, want a helper id on the v1 or r1" >&2; exit 2; }
@@ -107,8 +109,8 @@ if [[ -f $out/devctl && $(cat "$out/devctl") == 1 ]]; then
     cwant=$(md5sum < "$out/$arch/funeos-devctl" | cut -c1-32)
 fi
 gwant=
-if [[ -f $out/$arch/funeos-gl ]]; then
-    gwant=$(md5sum < "$out/$arch/funeos-gl" | cut -c1-32)
+if [[ -f $out/$garch/funeos-gl ]]; then
+    gwant=$(md5sum < "$out/$garch/funeos-gl" | cut -c1-32)
 fi
 a shell "umask 077; mkdir -p $dev"
 a push "$out/$arch/funeos" "$dev/funeos.tmp"
@@ -124,7 +126,7 @@ else
     ctl="rm -f $dev/funeos-devctl 2>&1"
 fi
 if [[ -n $gwant ]]; then
-    a push "$out/$arch/funeos-gl" "$dev/funeos-gl.tmp"
+    a push "$out/$garch/funeos-gl" "$dev/funeos-gl.tmp"
     have=$(a shell "md5sum $dev/funeos-gl.tmp" | cut -c1-32)
     [[ $have == "$gwant" ]] || { echo "dev.sh: pushed funeos-gl md5 $have, local $gwant" >&2; exit 1; }
     ctl+=" && chmod 755 $dev/funeos-gl.tmp && chown 0:0 $dev/funeos-gl.tmp"

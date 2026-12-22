@@ -9432,6 +9432,8 @@ void App::page_model()
             return;
     }
     page_form(page_hide_, page_covered_, page_chrome_, true, site);
+    if (lift_ops_)
+        list_bump(&site, 1, true);
     if (over_ != Over::PullDown)
         over_dirty_ = true;
 }

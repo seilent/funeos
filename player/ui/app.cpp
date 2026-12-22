@@ -36876,14 +36876,18 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
     }
     int64_t slack = std::max<int64_t>(0, budget) + kGpuUpRate * spare / 1000000;
     int roles[2] = {a.move_role(kMvArrive), a.move_role(kMvLeave)};
-    bool later = roles[0] == gl::MvB1 && a.move_.at(Part::Content, Prop::A, a.now_) <= 0;
+    bool pane = roles[0] == gl::MvB1, later = pane && a.move_.at(Part::Content, Prop::A, a.now_) <= 0;
+    bool hub = pane && !later && a.hub_page(a.mv_.to) && !a.move_.reversed();
     for (int i = 0; i < 2; i++) {
         int role = roles[i];
         if (!role || (i == 1 && role == roles[0]) || (i == 0 && later))
             continue;
         GpuLayer& m = a.gpu_mv_[role - gl::MvB0];
-        if (m.painted && !m.over && m.rows < std::min(m.t.h, m.avail))
-            a.backend_.upload(role, m, slack);
+        bool both = i == 0 && hub && m.rows >= m.t.h;
+        GpuSpan sp{nullptr, kScreen, Rect{0, 0, m.t.w, m.t.h}};
+        SlotDamage d = sp.damage();
+        if (m.painted && !m.over && (both || m.rows < std::min(m.t.h, m.avail)))
+            a.backend_.upload(role, m, slack, both, both ? &d : nullptr);
     }
     a.move_chrome_ahead(slack);
     GpuLayer& m = a.gpu_mv_[gl::MvB1 - gl::MvB0];

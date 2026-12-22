@@ -92,11 +92,11 @@ bool AlsaSink::held()
     return true;
 }
 
-uint32_t AlsaSink::down_rate(const PcmFormat& in, uint32_t channels, uint32_t top) const
+uint32_t AlsaSink::down_rate(const PcmFormat& in, uint32_t channels, uint32_t top, uint32_t shifts) const
 {
     if (!top || in.rate <= top || (in.pad & kDopFlag) || channels != 2)
         return 0;
-    for (uint32_t s = 1; s <= 2; s++) {
+    for (uint32_t s = 1; s <= shifts; s++) {
         uint32_t t = in.rate >> s;
         if (t << s != in.rate || t > top)
             continue;
@@ -108,11 +108,15 @@ uint32_t AlsaSink::down_rate(const PcmFormat& in, uint32_t channels, uint32_t to
     return 0;
 }
 
-uint32_t AlsaSink::down_ratio(const PcmFormat& in)
+uint32_t AlsaSink::down_ratio(const PcmFormat& in, uint32_t top)
 {
-    if (!loader_ || in.rate <= kEngineDownAbove || in.channels > 2 || (in.pad & kLiveFlag) || !internal_card())
+    if (!loader_ || in.channels > 2 || (in.pad & kLiveFlag))
         return 1;
-    uint32_t t = down_rate(in, 2, fd::board::kPcmRateMax);
+    uint32_t t = 0;
+    if (top && in.rate > top && internal_card())
+        t = down_rate(in, 2, top, 3);
+    if (!t && in.rate > kEngineDownAbove && internal_card())
+        t = down_rate(in, 2, fd::board::kPcmRateMax, 2);
     return t ? in.rate / t : 1;
 }
 
@@ -143,7 +147,7 @@ bool AlsaSink::gap_rate(uint32_t rate)
 uint32_t AlsaSink::target(const PcmFormat& in, uint32_t channels) const
 {
     if (ceil_ && in.rate > ceil_)
-        return down_rate(in, channels, ceil_);
+        return down_rate(in, channels, ceil_, 2);
     if (in.rate >= lo_ && !(gaps_ && gap_rate(in.rate)))
         return in.rate;
     uint32_t up[kStdRateCount];
@@ -304,7 +308,7 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
     lo_ = std::max(rmin, floor);
     hi_ = ceil_ && (!rmax || rmax > ceil_) ? ceil_ : rmax;
     nrefused_ = 0;
-    uint32_t down = down_rate(in, channels, ceil_);
+    uint32_t down = down_rate(in, channels, ceil_, 2);
     if (ceil_ && in.rate > ceil_ && !down && !(in.pad & kDopFlag)) {
         if (pp)
             pcm_params_free(pp);
@@ -322,12 +326,12 @@ bool AlsaSink::open(const PcmFormat& in, SinkInfo& info, const SinkRequest& req)
             set_error("exact geometry needs the input rate");
     } else if (down) {
         tries[n++] = down;
-        uint32_t quarter = usb_ ? down_rate(in, channels, down - 1) : 0;
+        uint32_t quarter = usb_ ? down_rate(in, channels, down - 1, 2) : 0;
         if (quarter && quarter >= lo_)
             tries[n++] = quarter;
     } else {
         n += up_rates(in, channels, tries + n);
-        uint32_t half = usb_ && direct ? down_rate(in, channels, in.rate - 1) : 0;
+        uint32_t half = usb_ && direct ? down_rate(in, channels, in.rate - 1, 2) : 0;
         if (half && half >= lo_)
             tries[n++] = half;
     }

@@ -51,6 +51,35 @@ double ts_sec(const timespec& t)
     return double(t.tv_sec) + double(t.tv_nsec) * 1e-9;
 }
 
+struct Stage {
+    uint32_t num = 1, den = 1;
+    bool staged() const { return num != den; }
+    uint32_t rate(uint32_t in) const { return uint32_t(uint64_t(in) * den / num); }
+    uint32_t need(uint32_t out) const { return uint32_t((uint64_t(out) * num + den - 1) / den); }
+    uint32_t made(uint32_t in) const { return uint32_t((uint64_t(in) * den + num - 1) / num); }
+    bool operator!=(const Stage& o) const { return num != o.num || den != o.den; }
+};
+
+uint32_t up_ratio(const PcmFormat& f)
+{
+    if (f.rate >= 44100 || f.channels > 2 || (f.pad & (kLiveFlag | kDopFlag)) || dsd_class(f))
+        return 1;
+    switch (f.rate) {
+    case 8000:
+        return 6;
+    case 11025:
+    case 12000:
+        return 4;
+    case 16000:
+    case 32000:
+        return 3;
+    case 22050:
+    case 24000:
+        return 2;
+    }
+    return 1;
+}
+
 struct Fit {
     double n = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
     void add(double x, double y)
@@ -479,13 +508,23 @@ void Engine::output_loop()
         uint32_t stream;
         uint16_t speed = kStretchUnity;
         bool fresh;
-        uint32_t ratio = 1, lead = 0;
+        Stage ratio{};
+        uint32_t lead = 0;
     } bounds[kMaxBounds];
     uint32_t nb = 0;
     Bound playing{};
     bool have_playing = false;
     auto source_at = [](const Bound& b, uint64_t hw) {
-        return b.start_frame + ((hw - b.pos) * b.ratio + b.lead) * b.speed / kStretchUnity;
+        return b.start_frame +
+               ((hw - b.pos) * b.ratio.num + b.lead) * b.speed / (uint64_t(b.ratio.den) * kStretchUnity);
+    };
+    auto stage_for = [this](const PcmFormat& f) {
+        uint32_t top = mix_scope() ? fd::board::kMixRateMax : 0;
+        Stage s;
+        s.num = sink_->down_ratio(f, top);
+        if (s.num == 1 && top)
+            s.den = up_ratio(f);
+        return s;
     };
 
     bool open = false, user_flush = false, at_start = false;
@@ -533,7 +572,8 @@ void Engine::output_loop()
     bool have_resume = false, replay_dac = false;
     uint32_t replay = 0;
     PcmFormat fmt{};
-    uint32_t ratio = 1, orate = 0;
+    Stage ratio{};
+    uint32_t orate = 0;
     SinkInfo info{};
     uint32_t block = 0;
     uint32_t fill = 0;
@@ -2208,7 +2248,7 @@ void Engine::output_loop()
         if (!stage_rs_.active())
             return;
         int32_t held = stage_rs_.held();
-        uint32_t left = held > 0 ? (uint32_t(held) + ratio - 1) / ratio : 0;
+        uint32_t left = held > 0 ? ratio.made(uint32_t(held)) : 0;
         if (block - fill < left && write_block(fill, blk_bypass))
             fill = 0;
         if (block - fill >= left)
@@ -2371,9 +2411,9 @@ void Engine::output_loop()
         }
         if (ph)
             cost.add(StartCost::PhMix, pc, pw);
-        ratio = sink_->down_ratio(f);
+        ratio = stage_for(f);
         PcmFormat o = f;
-        o.rate = f.rate / ratio;
+        o.rate = ratio.rate(f.rate);
         if (!sink_->open(o, si, req)) {
             pcm_refused = true;
             refused = sink_->open_refused();
@@ -2857,9 +2897,9 @@ void Engine::output_loop()
         memcpy(rec_eqb, r->eqb, sizeof rec_eqb);
         if constexpr (fd::board::kHybrid)
             memcpy(mx_.eqb, r->eqb_mix, sizeof mx_.eqb);
-        orate = fmt.rate / ratio;
+        orate = ratio.rate(fmt.rate);
         stage_rs_.setup(fmt.rate, orate);
-        if (ratio > 1 && debug_.load(std::memory_order_relaxed))
+        if (ratio.staged() && debug_.load(std::memory_order_relaxed))
             fprintf(stderr, "funeos: sink rate %u to %u, fold %s\n", fmt.rate, orate,
                     stage_rs_.halved() ? "half" : stage_rs_.folded() ? "on" : "off");
         sink_period_ns_.store(uint32_t(lp_period_ns()), std::memory_order_relaxed);
@@ -3245,7 +3285,7 @@ void Engine::output_loop()
         have_resume = resume_wait = false;
         uint32_t step = t_step;
         end_keep();
-        if (sink_->down_ratio(fmt) != ratio) {
+        if (stage_for(fmt) != ratio) {
 #ifdef FD_LPA_FALLS
             rebuffer(LpaPause);
 #else
@@ -3479,8 +3519,9 @@ void Engine::output_loop()
             uint64_t ahead = written + replay;
             uint64_t pos = bounds[i].pos;
             if (pos >= ahead + fill) {
-                int64_t cut = int64_t(stage_rs_.held()) - int64_t(bounds[i].ratio) * int64_t(pos - ahead - fill) +
-                              bounds[i].lead;
+                int64_t kept = int64_t(bounds[i].ratio.num) * int64_t(pos - ahead - fill) - bounds[i].lead;
+                int64_t den = bounds[i].ratio.den;
+                int64_t cut = int64_t(stage_rs_.held()) - (kept > 0 ? (kept + den - 1) / den : kept);
                 if (stage_rs_.active() && cut > 0)
                     stage_rs_.cut(uint32_t(cut));
             } else if (pos >= ahead) {
@@ -3682,7 +3723,7 @@ void Engine::output_loop()
         if (!start_two)
             return false;
         bool end = false;
-        uint32_t want = consumed + ratio * (2 * std::max(info.period, b) - b);
+        uint32_t want = consumed + ratio.need(2 * std::max(info.period, b) - b);
         auto two = [&]() { return ring_.frames_held(want, end) >= want || end; };
         if (two()) {
             start_two = false;
@@ -4174,7 +4215,7 @@ void Engine::output_loop()
         uint32_t seen = 0, pl = 0, pv = 0;
         bool dl = false, dv = false;
         if (!m.l_paused && !m.l_silent && !stalled && (!quiet || quiet_left)) {
-            pl = ring_.peak_ahead(consumed, block * ratio + stage_rs_.taps(), dead, seen, dl);
+            pl = ring_.peak_ahead(consumed, ratio.need(block) + stage_rs_.taps(), dead, seen, dl);
             pl = std::max(pl, stage_rs_.held_peak());
         }
         if (m.joined && !m.wait) {
@@ -4185,7 +4226,7 @@ void Engine::output_loop()
             if (m.conv)
                 pv = std::max(pv, conv(m.conv).held_peak());
         }
-        uint32_t lp = lane_peak(pl, gain_local_.load(std::memory_order_relaxed), ratio > 1 ? kMixMarginLocal : 0);
+        uint32_t lp = lane_peak(pl, gain_local_.load(std::memory_order_relaxed), ratio.staged() ? kMixMarginLocal : 0);
         uint32_t lv = lane_peak(pv, gain_live_.load(std::memory_order_relaxed), kMixMarginLive);
         m.l_head = dl && lp && lv;
         m.ramp_in = m.ramp_in || (dv && lp && lv);
@@ -4240,7 +4281,7 @@ void Engine::output_loop()
             return 0u;
         uint32_t ch = info.channels, left = h->frames - consumed;
         const uint8_t* src = rec_payload(h) + size_t(consumed) * frame_bytes(h->fmt);
-        if (ratio == 1) {
+        if (!ratio.staged()) {
             uint32_t n = std::min(len, left);
             copy_work(src, h->fmt, n, out, ch);
             if (h->gain_q != kUnityGain)
@@ -4249,7 +4290,7 @@ void Engine::output_loop()
         }
         uint32_t room = 0;
         int32_t* w = stage_rs_.window(room);
-        int64_t need = int64_t(ratio) * len + stage_rs_.taps() / 2 + 1 - stage_rs_.held();
+        int64_t need = int64_t(ratio.need(len)) + stage_rs_.taps() / 2 + 1 - stage_rs_.held();
         uint32_t n = uint32_t(std::min<int64_t>(std::max<int64_t>(need, 0), std::min(room, left)));
         copy_work(src, h->fmt, n, w, ch);
         if (h->gain_q != kUnityGain)
@@ -4338,7 +4379,7 @@ void Engine::output_loop()
         for (int i = 0; i < kEqRates; i++)
             if (kEqRateList[i] == fmt.rate)
                 m.eqb[int(EqOut::Dac)] = eq_live_[i][dsd_class(fmt)];
-        orate = fmt.rate / ratio;
+        orate = ratio.rate(fmt.rate);
         stage_rs_.setup(fmt.rate, orate);
         sink_period_ns_.store(uint32_t(lp_period_ns()), std::memory_order_relaxed);
         block = std::max(1u, std::min(info.period ? info.period : 1024u, kMaxBlock));
@@ -4569,7 +4610,9 @@ void Engine::output_loop()
             return true;
         }
         if (!m.joined) {
-            if (lng || dop || info.channels != 2 || !m.rate) {
+            bool over = !m.pcm_live && (orate > fd::board::kMixRateMax || orate < 44100 ||
+                                        (dsd_class(fmt) && fmt.rate > fd::board::kMixRateMax));
+            if (lng || dop || info.channels != 2 || !m.rate || over) {
                 m.tied = false;
                 if (m.rate && live_eof_.load()) {
                     live_drop(m.gen, m.gen + 2);
@@ -4579,7 +4622,7 @@ void Engine::output_loop()
                     if (hold && !paused)
                         do_pause();
                 }
-                return mx_hold(!m.rate);
+                return mx_hold(!m.rate && !over);
             }
             mx_join();
         }
@@ -5140,10 +5183,10 @@ void Engine::output_loop()
             if (stuck)
                 continue;
             int64_t t0 = debug_.load(std::memory_order_relaxed) ? mono_ns() : 0;
-            uint32_t next = sink_->down_ratio(r->fmt);
+            Stage next = stage_for(r->fmt);
             PcmFormat o = r->fmt;
-            o.rate = r->fmt.rate / next;
-            bool kept_rate = !lng && (ratio > 1 || next > 1) && o.rate == orate &&
+            o.rate = next.rate(r->fmt.rate);
+            bool kept_rate = !lng && (ratio.staged() || next.staged()) && o.rate == orate &&
                              std::max<uint32_t>(2, r->fmt.channels) == info.channels;
             if (!dop && !(r->fmt.pad & kDopFlag) && (kept_rate || sink_->retune(o, si))) {
                 fmt = r->fmt;
@@ -5290,10 +5333,10 @@ void Engine::output_loop()
                 nb--;
             }
             int32_t held = stage_rs_.held();
-            uint32_t made = held > 0 ? (uint32_t(held) + ratio - 1) / ratio : 0;
+            uint32_t made = held > 0 ? ratio.made(uint32_t(held)) : 0;
             bounds[nb++] = Bound{written + fill + made, r->start_frame + uint64_t(consumed) * r->speed / kStretchUnity,
                                  r->gen, r->track, r->fmt, r->stream, r->speed, r->fresh != 0, ratio,
-                                 uint32_t(int64_t(made) * ratio - held)};
+                                 uint32_t(int64_t(made) * ratio.num - int64_t(held) * ratio.den)};
             last_gen = r->gen;
             written_gen_ = r->gen;
             at_start = false;
@@ -5408,7 +5451,7 @@ void Engine::output_loop()
             continue;
         }
         out_w_.worked();
-        bool want_bypass = dop || (ratio == 1 && row == nullptr && pre_cur < 0 && r->gain_q == kUnityGain &&
+        bool want_bypass = dop || (!ratio.staged() && row == nullptr && pre_cur < 0 && r->gain_q == kUnityGain &&
                                    !xf_needed() && !wd_needed() && !tb_needed() && !usb_cut());
         if constexpr (fd::board::kHybrid)
             if (!dop && (mx_.joined || mx_.have || mx_.lim != kUnityGain || mx_.l_ramp_in))
@@ -5439,11 +5482,11 @@ void Engine::output_loop()
             blk_bypass = want_bypass;
             blk_tube = r->tube;
         }
-        if (ratio > 1) {
+        if (ratio.staged()) {
             uint32_t h = stage_rs_.taps() / 2;
             n = 0;
             while (fill < block && consumed + n < r->frames) {
-                int64_t need = int64_t(ratio) * (block - fill - 1) + h + 1 - stage_rs_.held();
+                int64_t need = int64_t(ratio.need(block - fill - 1)) + h + 1 - stage_rs_.held();
                 uint32_t room = 0;
                 int32_t* w = stage_rs_.window(room);
                 uint32_t left = std::min(std::min(room, kStageChunk), r->frames - consumed - n);

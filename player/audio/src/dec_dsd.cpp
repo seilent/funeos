@@ -34,23 +34,6 @@ uint8_t reverse(uint8_t b)
     return uint8_t((b & 0xaa) >> 1 | (b & 0x55) << 1);
 }
 
-constexpr uint32_t kFirTaps = sizeof kDsd512Fir / sizeof kDsd512Fir[0];
-static_assert(kFirTaps % 32 == 0, "each half of the taps fills whole table pairs");
-
-bool fir512(uint32_t k, uint32_t d)
-{
-    return d < 2 && k >= 8;
-}
-
-uint32_t table_bytes(uint32_t k, uint32_t d)
-{
-    if (fir512(k, d))
-        return kFirTaps / 8;
-    if (d >= 2)
-        return k >= 8 ? 160 : k >= 4 ? 80 : k >= 2 ? 40 : 24;
-    return k >= 4 ? 48 : k >= 2 ? 32 : 24;
-}
-
 std::vector<double> dsd_coefs(uint32_t rate, uint32_t k, uint32_t d)
 {
     const uint32_t n = table_bytes(k, d) * 8;
@@ -330,9 +313,9 @@ bool open_dff(DsdHead& h, std::string& err)
 template <typename Ix>
 class DsdCore : public Decoder {
 public:
-    DsdCore(bool dop, DsdProbe* probe, const DsdHead& h)
-        : probe_(probe), dsf_(h.dsf), lsb_(h.lsb), want_dop_(dop), channels_(h.channels), dsd_rate_(h.dsd_rate),
-          block_(h.block), data_(h.data), bytes_(h.bytes)
+    DsdCore(bool dop, bool mix, DsdProbe* probe, const DsdHead& h)
+        : probe_(probe), dsf_(h.dsf), lsb_(h.lsb), want_dop_(dop), mix_(mix), channels_(h.channels),
+          dsd_rate_(h.dsd_rate), block_(h.block), data_(h.data), bytes_(h.bytes)
     {
     }
     bool open(Source* src, std::string& err) override
@@ -342,9 +325,9 @@ public:
         if (!k_ || !channels_ || channels_ > 2)
             return fail(err, "dsd rate or channels");
         dop_ = want_dop_ && dop_rate(dsd_rate_);
-        uint32_t d = dop_ ? 1 : dsd_decim(dsd_rate_);
+        uint32_t d = dop_ ? 1 : dsd_decim(dsd_rate_, mix_);
         step_ = dop_ ? 2 : k_ * d;
-        fmt_.rate = dop_ ? dop_rate(dsd_rate_) : dsd_pcm_rate(dsd_rate_);
+        fmt_.rate = dop_ ? dop_rate(dsd_rate_) : dsd_pcm_rate(dsd_rate_, mix_);
         fmt_.channels = uint8_t(channels_);
         fmt_.bytes = 4;
         fmt_.bits = 24;
@@ -870,7 +853,7 @@ private:
 
     Source* src_ = nullptr;
     DsdProbe* probe_ = nullptr;
-    bool dsf_ = false, lsb_ = false, blk_ok_ = false, want_dop_ = false, dop_ = false;
+    bool dsf_ = false, lsb_ = false, blk_ok_ = false, want_dop_ = false, mix_ = false, dop_ = false;
     uint32_t channels_ = 0, dsd_rate_ = 0, block_ = 0, k_ = 0, step_ = 0, taps_ = 0;
     uint64_t data_ = 0, bytes_ = 0, pos_ = 0, out_ = 0;
     uint32_t fill_ = 0, at_ = 0, skip_ = 0, within_ = 0, blk_at_ = 0, run_[2] = {0, 0};
@@ -903,19 +886,19 @@ private:
 };
 
 
-std::unique_ptr<Decoder> dsd_core(bool dop, DsdProbe* probe, const DsdHead& h)
+std::unique_ptr<Decoder> dsd_core(bool dop, bool mix, DsdProbe* probe, const DsdHead& h)
 {
     bool use = dop && dop_rate(h.dsd_rate);
-    bool wide = offsets(use ? 2 : dsd_rate_ratio(h.dsd_rate) * dsd_decim(h.dsd_rate), use);
+    bool wide = offsets(use ? 2 : dsd_rate_ratio(h.dsd_rate) * dsd_decim(h.dsd_rate, mix), use);
     if constexpr (kOffsets)
         if (wide)
-            return std::unique_ptr<Decoder>(new DsdCore<uint16_t>(dop, probe, h));
-    return std::unique_ptr<Decoder>(new DsdCore<uint8_t>(dop, probe, h));
+            return std::unique_ptr<Decoder>(new DsdCore<uint16_t>(dop, mix, probe, h));
+    return std::unique_ptr<Decoder>(new DsdCore<uint8_t>(dop, mix, probe, h));
 }
 
 class DsdDecoder : public Decoder {
 public:
-    DsdDecoder(bool dop, DsdProbe* probe) : probe_(probe), want_dop_(dop) {}
+    DsdDecoder(bool dop, bool mix, DsdProbe* probe) : probe_(probe), want_dop_(dop), mix_(mix) {}
     bool open(Source* src, std::string& err) override
     {
         DsdHead h;
@@ -928,7 +911,7 @@ public:
                                           : fail(err, "dsd header");
         if (!ok)
             return false;
-        core_ = dsd_core(want_dop_, probe_, h);
+        core_ = dsd_core(want_dop_, mix_, probe_, h);
         if (!core_->open(src, err))
             return false;
         fmt_ = core_->format();
@@ -941,24 +924,24 @@ public:
 
 private:
     DsdProbe* probe_ = nullptr;
-    bool want_dop_ = false;
+    bool want_dop_ = false, mix_ = false;
     std::unique_ptr<Decoder> core_;
 };
 
 }
 
-std::unique_ptr<Decoder> make_dsd(bool dop, DsdProbe* probe)
+std::unique_ptr<Decoder> make_dsd(bool dop, bool mix, DsdProbe* probe)
 {
-    return std::unique_ptr<Decoder>(new DsdDecoder(dop, probe));
+    return std::unique_ptr<Decoder>(new DsdDecoder(dop, mix, probe));
 }
 
-std::unique_ptr<Decoder> make_dsd_stream(bool dop, uint32_t channels, uint32_t dsd_rate, uint64_t bytes)
+std::unique_ptr<Decoder> make_dsd_stream(bool dop, bool mix, uint32_t channels, uint32_t dsd_rate, uint64_t bytes)
 {
     DsdHead h;
     h.channels = channels;
     h.dsd_rate = dsd_rate;
     h.bytes = bytes;
-    return dsd_core(dop, nullptr, h);
+    return dsd_core(dop, mix, nullptr, h);
 }
 
 }

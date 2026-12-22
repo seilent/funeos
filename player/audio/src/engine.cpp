@@ -956,6 +956,17 @@ void Engine::set_long_buffer(bool on)
     out_w_.wake(WakeCmd);
 }
 
+void Engine::set_mix_scope(bool on)
+{
+    if constexpr (fd::board::kHybrid) {
+        mix_scope_ = on;
+        dec_w_.wake(WakeCmd);
+        out_w_.wake(WakeCmd);
+    } else {
+        (void)on;
+    }
+}
+
 bool Engine::lpa_sample(LpaSample& s) const
 {
     uint32_t w[16];
@@ -1300,7 +1311,7 @@ void Engine::prime_loop()
         std::shared_ptr<StreamSource> src;
         std::string path;
         uint32_t begin_ms;
-        bool dop;
+        bool dop, mix;
         {
             std::unique_lock<std::mutex> lk(prime_mu_);
             prime_cv_.wait(lk, [&]() { return quit_.load() || prime_next_; });
@@ -1313,6 +1324,7 @@ void Engine::prime_loop()
             path = std::move(prime_path_);
             begin_ms = prime_begin_ms_;
             dop = prime_dop_;
+            mix = prime_mix_;
         }
         auto gone = [&]() { return quit_.load() || prime_want_.load() != id; };
         FnWaiter waiter([&](StreamSource& s, int64_t off, int64_t n) {
@@ -1334,7 +1346,7 @@ void Engine::prime_loop()
             int64_t head = src->size() >= 0 ? std::min<int64_t>(kPrimeHead, src->size()) : kPrimeHead;
             if (waiter.wait(*src, 0, head)) {
                 fd::crash::PathScope at(path.c_str());
-                dec = make_decoder(src.get(), err, dop);
+                dec = make_decoder(src.get(), err, dop, nullptr, false, mix);
                 if (!dec && err.empty())
                     err = "open failed";
                 if (dec && begin_ms && !dec->seek(uint64_t(begin_ms) * dec->format().rate / 1000)) {
@@ -1371,7 +1383,7 @@ void Engine::prime_loop()
 }
 
 void Engine::prime_post(uint32_t id, std::shared_ptr<StreamSource> src, const std::string& path, uint32_t begin_ms,
-                        bool dop)
+                        bool dop, bool mix)
 {
     std::unique_ptr<Decoder> old;
     std::string named = path;
@@ -1386,6 +1398,7 @@ void Engine::prime_post(uint32_t id, std::shared_ptr<StreamSource> src, const st
         prime_path_.swap(named);
         prime_begin_ms_ = begin_ms;
         prime_dop_ = dop;
+        prime_mix_ = mix;
     }
     old.reset();
     prime_cv_.notify_all();
@@ -1779,8 +1792,18 @@ void Engine::decode_loop()
         uint64_t at;
         uint32_t rate, speed;
         bool dead;
+        uint8_t mode;
     } hist[32] = {};
     uint32_t hn = 0;
+    struct DecFlags {
+        bool dop, mix;
+        uint8_t mode;
+    };
+    auto dec_flags = [&]() {
+        bool dop = dop_.load();
+        bool mix = mix_scope() && !dop;
+        return DecFlags{dop, mix, dsd_mode_of(dop, mix)};
+    };
     bool held = false;
     uint32_t held_track = 0;
     uint64_t held_frame = 0;
@@ -2070,7 +2093,7 @@ void Engine::decode_loop()
         if (dec) {
             gen = next_gen++;
             hist[hn++ % 32] = Hist{gen, cur, key_of(cur), frame, dec->format().rate,
-                                   cur < queue.size() ? queue[cur].speed : kStretchUnity, false};
+                                   cur < queue.size() ? queue[cur].speed : kStretchUnity, false, dec->dsd_mode()};
         }
         return true;
     };
@@ -2345,7 +2368,8 @@ void Engine::decode_loop()
         gen_fresh = announced;
         gain_q = queue[i].gain ? db_to_q(queue[i].gain / 100.0) : kUnityGain;
         tube_k = queue[i].tube;
-        hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at, dec ? dec->format().rate : 0, queue[i].speed, false};
+        hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at, dec ? dec->format().rate : 0, queue[i].speed, false,
+                               dec ? dec->dsd_mode() : uint8_t(0)};
         frame = at;
         stall_key = key_of(i);
         stage_open(i, at);
@@ -2412,7 +2436,8 @@ void Engine::decode_loop()
             prime_key = key_of(i + 1);
             prime_src = src;
             prime_index = i + 1;
-            prime_post(prime_job, src, e.path, e.begin_ms, dop_.load());
+            DecFlags f = dec_flags();
+            prime_post(prime_job, src, e.path, e.begin_ms, f.dop, f.mix);
             return;
         }
         prime_drop();
@@ -2497,7 +2522,8 @@ void Engine::decode_loop()
             std::string err;
             if (o->open_current(e.path)) {
                 fade_sd = slot_for(o, e);
-                d = make_decoder(o->current(), err, dop_.load(), fade_sd, e.exact);
+                DecFlags f = dec_flags();
+                d = make_decoder(o->current(), err, f.dop, fade_sd, e.exact, f.mix);
             }
             if (d && !d->route(!next_dac(), pipe_codec())) {
                 err = d->error();
@@ -2655,8 +2681,10 @@ void Engine::decode_loop()
             std::unique_ptr<Decoder> handed;
             bool ok;
             StreamSource* now_src = ra->current_stream();
+            DecFlags f = dec_flags();
             bool reuse = keep_dec && now_src && now_src == keep_src && now_src->timed() &&
-                         now_src->ready(1) != Ready::Changed && ra->current_path() == p && !primed_for(i);
+                         now_src->ready(1) != Ready::Changed && ra->current_path() == p && !primed_for(i) &&
+                         (!keep_dec->dsd_mode() || keep_dec->dsd_mode() == f.mode);
             if (!reuse)
                 keep_dec.reset();
             if (reuse) {
@@ -2665,6 +2693,8 @@ void Engine::decode_loop()
             } else if (stream && primed_for(i)) {
                 std::shared_ptr<StreamSource> src = std::move(prime_src);
                 handed = prime_take(prime_job);
+                if (handed && handed->dsd_mode() && handed->dsd_mode() != f.mode)
+                    handed.reset();
                 prime_job = 0;
                 prime_path.clear();
                 ok = src != nullptr;
@@ -2695,7 +2725,7 @@ void Engine::decode_loop()
             name_dec(&p);
             dec = primed  ? std::move(handed)
                   : reuse ? std::move(keep_dec)
-                          : make_decoder(ra->current(), err, dop_.load(), sd, queue[i].exact);
+                          : make_decoder(ra->current(), err, f.dop, sd, queue[i].exact, f.mix);
             if (dec && !dec->route(!next_dac(), pipe_codec())) {
                 err = dec->error();
                 dec.reset();
@@ -2906,12 +2936,13 @@ void Engine::decode_loop()
                 } else {
                     skipped = true;
                     uint32_t last = keep, at = c.index;
+                    uint8_t mode = dec_flags().mode;
                     for (uint32_t j = 0; j < 32 && c.index + 1 < queue.size(); j++) {
                         Hist& h = hist[(hn + j) % 32];
                         const QueueEntry& e = queue[c.index + 1];
                         if (h.gen <= last || h.dead)
                             continue;
-                        if (h.key != key_of(c.index + 1) || h.speed != e.speed)
+                        if (h.key != key_of(c.index + 1) || h.speed != e.speed || (h.mode && h.mode != mode))
                             break;
                         if (last == keep) {
                             uint32_t wk = h.track < was_keys.size() ? was_keys[h.track] : h.track;
@@ -2984,7 +3015,8 @@ void Engine::decode_loop()
                     gen = next_gen++;
                     gen_fresh = false;
                     post_index(dec_sd, cur);
-                    hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at, dec->format().rate, queue[cur].speed, false};
+                    hist[hn++ % 32] =
+                        Hist{gen, cur, key_of(cur), at, dec->format().rate, queue[cur].speed, false, dec->dsd_mode()};
                     frame = at;
                     reach = at;
                     stage_open(cur, at);

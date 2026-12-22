@@ -2,6 +2,7 @@
 #include <cstdint>
 
 #include "../../board/board.h"
+#include "dsd512fir.h"
 
 namespace fa {
 
@@ -16,18 +17,54 @@ constexpr uint32_t dsd_out_rate(uint32_t top)
     return fd::board::kPcmRateMax && top > fd::board::kPcmRateMax && top > 44100 ? dsd_out_rate(top / 2) : top;
 }
 
+constexpr uint32_t dsd_mix_rate(uint32_t top)
+{
+    return top > fd::board::kMixRateMax && top > 44100 ? dsd_mix_rate(top / 2) : top;
+}
+
 constexpr uint32_t kDsdOut441 = dsd_out_rate(352800), kDsdOut48 = dsd_out_rate(384000);
 static_assert(!fd::board::kPcmRateMax || (kDsdOut441 <= fd::board::kPcmRateMax && kDsdOut48 <= fd::board::kPcmRateMax),
               "both DSD families convert at or under the PCM ceiling");
+constexpr uint32_t kDsdMix441 = dsd_mix_rate(352800), kDsdMix48 = dsd_mix_rate(384000);
+constexpr uint32_t kDsdMaxStep = 16;
 
-inline uint32_t dsd_pcm_rate(uint32_t dsd_rate)
+constexpr uint32_t kFirTaps = sizeof kDsd512Fir / sizeof kDsd512Fir[0];
+static_assert(kFirTaps % 32 == 0, "each half of the taps fills whole table pairs");
+
+constexpr bool fir512(uint32_t k, uint32_t d)
 {
-    return !dsd_rate_ratio(dsd_rate) ? 0 : dsd_rate % 2822400 == 0 ? kDsdOut441 : kDsdOut48;
+    return d < 2 && k >= 8;
 }
 
-inline uint32_t dsd_decim(uint32_t dsd_rate)
+constexpr uint32_t table_bytes(uint32_t k, uint32_t d)
 {
-    return dsd_rate % 2822400 == 0 ? 352800 / kDsdOut441 : 384000 / kDsdOut48;
+    if (fir512(k, d))
+        return kFirTaps / 8;
+    if (d >= 4)
+        return 56 * k;
+    if (d >= 2)
+        return k >= 8 ? 160 : k >= 4 ? 80 : k >= 2 ? 40 : 24;
+    return k >= 4 ? 48 : k >= 2 ? 32 : 24;
+}
+
+inline uint32_t dsd_decim(uint32_t dsd_rate, bool mix)
+{
+    bool f441 = dsd_rate % 2822400 == 0;
+    uint32_t d = f441 ? 352800 / kDsdOut441 : 384000 / kDsdOut48;
+    if (!mix)
+        return d;
+    uint32_t m = f441 ? 352800 / kDsdMix441 : 384000 / kDsdMix48;
+    uint32_t k = dsd_rate_ratio(dsd_rate);
+    while (m > d && k * m > kDsdMaxStep)
+        m /= 2;
+    return m;
+}
+
+inline uint32_t dsd_pcm_rate(uint32_t dsd_rate, bool mix)
+{
+    if (!dsd_rate_ratio(dsd_rate))
+        return 0;
+    return (dsd_rate % 2822400 == 0 ? 352800 : 384000) / dsd_decim(dsd_rate, mix);
 }
 
 constexpr uint8_t kDsdIdle = 0x69;

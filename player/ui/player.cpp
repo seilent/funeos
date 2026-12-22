@@ -3257,7 +3257,7 @@ uint32_t Player::rate_of(uint32_t t) const
     const LibTrack& lt = snap_->track(t);
     if (lt.depth != 1)
         return lt.rate;
-    return dop_ && fa::dop_rate(lt.rate) ? fa::dop_rate(lt.rate) : fa::dsd_pcm_rate(lt.rate);
+    return dop_ && fa::dop_rate(lt.rate) ? fa::dop_rate(lt.rate) : fa::dsd_pcm_rate(lt.rate, false);
 }
 
 void Player::drain()

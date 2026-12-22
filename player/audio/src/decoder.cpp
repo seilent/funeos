@@ -133,14 +133,14 @@ static std::unique_ptr<Decoder> open_dsd(FileSource& src, bool dop)
         return nullptr;
     std::unique_ptr<Decoder> d;
     if (is_dsd(h)) {
-        d = make_dsd(dop);
+        d = make_dsd(dop, false);
     } else {
         uint8_t after[10];
         memcpy(after, h, sizeof after);
         int64_t at = past_id3(&src, after, false);
         if (memcmp(after, "wvpk", 4) || !wavpack_dsd(src, at))
             return nullptr;
-        d = make_wavpack(dop, at);
+        d = make_wavpack(dop, false, at);
     }
     std::string err;
     return d->open(&src, err) ? std::move(d) : nullptr;
@@ -167,7 +167,7 @@ uint32_t dsd_pcm_file_rate(const std::string& path)
 }
 
 static std::unique_ptr<Decoder> make_format(Source* src, std::string& err, bool dop, SeekData* seek = nullptr,
-                                            bool exact = false)
+                                            bool exact = false, bool mix = false)
 {
     uint8_t h[64] = {};
     if (src->pread(h, sizeof h, 0) < 4) {
@@ -185,7 +185,7 @@ static std::unique_ptr<Decoder> make_format(Source* src, std::string& err, bool 
         d = make_ape();
         c = Container::Ape;
     } else if (is_dsd(h)) {
-        d = make_dsd(dop);
+        d = make_dsd(dop, mix);
         c = Container::Dsd;
     } else if (!memcmp(h, "fLaC", 4)) {
         d = make_flac();
@@ -216,10 +216,10 @@ static std::unique_ptr<Decoder> make_format(Source* src, std::string& err, bool 
         d = make_adts();
         c = Container::Adts;
     } else if (!memcmp(h, "wvpk", 4)) {
-        d = make_wavpack(dop);
+        d = make_wavpack(dop, mix);
         c = Container::WavPack;
     } else if (!memcmp(after, "wvpk", 4)) {
-        d = make_wavpack(dop, at);
+        d = make_wavpack(dop, mix, at);
         c = Container::WavPack;
     } else if (!memcmp(h, "ID3", 3) || is_mp3_sync(h)) {
         d = make_mp3(mp3_at);
@@ -261,7 +261,8 @@ namespace {
 
 class TimedDecoder : public Decoder {
 public:
-    TimedDecoder(StreamSource* src, std::unique_ptr<Decoder> in, bool dop) : src_(src), in_(std::move(in)), dop_(dop)
+    TimedDecoder(StreamSource* src, std::unique_ptr<Decoder> in, bool dop, bool mix)
+        : src_(src), in_(std::move(in)), dop_(dop), mix_(mix)
     {
         fmt_ = in_->format();
         dsd_ = in_->dsd();
@@ -311,7 +312,7 @@ public:
         if (src_->seek_ms(uint32_t(std::min<uint64_t>(ms, UINT32_MAX))) < 0)
             return false;
         std::string err;
-        std::unique_ptr<Decoder> d = make_format(src_, err, dop_);
+        std::unique_ptr<Decoder> d = make_format(src_, err, dop_, nullptr, false, mix_);
         if (!d) {
             err_ = err;
             return false;
@@ -358,7 +359,7 @@ public:
 private:
     StreamSource* src_;
     std::unique_ptr<Decoder> in_;
-    bool dop_;
+    bool dop_, mix_;
     bool broken_ = false, held_ = false;
     uint64_t pos_ = 0;
     std::vector<uint8_t> scratch_, last_;
@@ -366,13 +367,21 @@ private:
 
 }
 
-std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err, bool dop, SeekData* seek, bool exact)
+std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err, bool dop, SeekData* seek, bool exact, bool mix)
 {
-    std::unique_ptr<Decoder> d = make_format(src, err, dop, seek, exact);
+    if (dop && mix) {
+        err = "dop and mix";
+        return nullptr;
+    }
+    std::unique_ptr<Decoder> d = make_format(src, err, dop, seek, exact, mix);
+    if (d)
+        d->set_mode(dsd_mode_of(dop, mix));
     StreamSource* s = d ? dynamic_cast<StreamSource*>(src) : nullptr;
     if (!s || !s->timed())
         return d;
-    return std::unique_ptr<Decoder>(new TimedDecoder(s, std::move(d), dop));
+    std::unique_ptr<Decoder> t(new TimedDecoder(s, std::move(d), dop, mix));
+    t->set_mode(dsd_mode_of(dop, mix));
+    return t;
 }
 
 }

@@ -2,6 +2,7 @@
 #include <string>
 
 #include "../audio/src/decoder.h"
+#include "../audio/src/dsd512fir.h"
 #include "../audio/src/dsdrate.h"
 #include "../audio/src/eq.h"
 #include "../audio/src/format.h"

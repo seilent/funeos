@@ -616,7 +616,14 @@ double eq_fixed(bool pipe, PipeCodec codec, uint32_t rate, int dsd)
                 return v[i - 1] + (v[i] - v[i - 1]) * (rate - at[i - 1]) / (at[i] - at[i - 1]);
         return v[4] * rate / at[4];
     };
-    double dec = dsd ? c.dsd[std::min(dsd, 4) - 1] * rate / kDsdOut441 : c.pcm * rate / 1000;
+    double dec = c.pcm * rate / 1000;
+    if (dsd) {
+        int cls = std::min(dsd, 4);
+        uint32_t k = 1u << (cls - 1), top = rate % 11025 == 0 ? 352800 : 384000;
+        uint32_t d = rate && top % rate == 0 ? top / rate : 0, own = 352800 / kDsdOut441;
+        double taps = d && d != own ? double(table_bytes(k, d)) / table_bytes(k, own) : 1.0;
+        dec = c.dsd[cls - 1] * rate / kDsdOut441 * taps;
+    }
     return dec + curve(c.out) + (pipe ? curve(c.pipe) + c.codec[int(codec)] : 0);
 }
 

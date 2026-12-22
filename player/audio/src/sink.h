@@ -196,7 +196,7 @@ public:
     virtual bool lpa() const { return false; }
     virtual bool codec_paths() const { return false; }
     virtual bool native_rate(const PcmFormat&) const { return true; }
-    virtual uint32_t down_ratio(const PcmFormat&) { return 1; }
+    virtual uint32_t down_ratio(const PcmFormat&, uint32_t) { return 1; }
     virtual int poll_fd() const { return -1; }
     virtual bool broken() const { return false; }
     virtual int stream_state() const { return -1; }

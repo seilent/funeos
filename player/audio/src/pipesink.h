@@ -163,7 +163,10 @@ public:
     bool own_dac() const override { return (want_alt_.load() ? b_ : a_)->own_dac(); }
     bool lpa() const override { return (want_alt_.load() ? b_ : a_)->lpa(); }
     bool native_rate(const PcmFormat& f) const override { return (want_alt_.load() ? b_ : a_)->native_rate(f); }
-    uint32_t down_ratio(const PcmFormat& f) override { return (want_alt_.load() ? b_ : a_)->down_ratio(f); }
+    uint32_t down_ratio(const PcmFormat& f, uint32_t top) override
+    {
+        return (want_alt_.load() ? b_ : a_)->down_ratio(f, top);
+    }
     int poll_fd() const override { return cur_->poll_fd(); }
     bool broken() const override { return cur_->broken(); }
     int stream_state() const override { return cur_->stream_state(); }

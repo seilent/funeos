@@ -1,4 +1,5 @@
 audio/src/decoder.h
+audio/src/dsd512fir.h
 audio/src/dsdrate.h
 audio/src/eq.cpp
 audio/src/eq.h

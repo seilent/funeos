@@ -66,7 +66,7 @@ public:
         return f.rate >= fd::board::kPcmRateMin && (!fd::board::kPcmRateMax || f.rate <= fd::board::kPcmRateMax) &&
                !gap_rate(f.rate);
     }
-    uint32_t down_ratio(const PcmFormat& f) override;
+    uint32_t down_ratio(const PcmFormat& f, uint32_t top) override;
     int poll_fd() const override;
     bool broken() const override;
     int stream_state() const override;
@@ -91,7 +91,7 @@ private:
     bool usb_card();
     bool holder() const;
     bool held();
-    uint32_t down_rate(const PcmFormat& in, uint32_t channels, uint32_t top) const;
+    uint32_t down_rate(const PcmFormat& in, uint32_t channels, uint32_t top, uint32_t shifts) const;
     uint32_t up_rates(const PcmFormat& in, uint32_t channels, uint32_t* out) const;
     bool refused(uint32_t rate) const;
     static bool gap_rate(uint32_t rate);

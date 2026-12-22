@@ -498,6 +498,8 @@ public:
     void lower_volume_now(int value);
     void set_refill_batch(bool screen_off);
     void set_long_buffer(bool on);
+    void set_mix_scope(bool on);
+    bool mix_scope() const { return fd::board::kHybrid && mix_scope_.load(std::memory_order_relaxed); }
     void raise_ring(uint32_t ms);
     bool ring_raised() const;
     bool long_buffer() const { return lpa_on_.load(); }
@@ -697,7 +699,7 @@ private:
     void prime_loop();
     void stop_prime();
     void prime_post(uint32_t id, std::shared_ptr<StreamSource> src, const std::string& path, uint32_t begin_ms,
-                    bool dop);
+                    bool dop, bool mix);
     void prime_cancel();
     bool prime_peek(uint32_t id, PcmFormat& fmt, uint64_t& length, bool& dsd);
     std::string prime_error(uint32_t id);
@@ -901,6 +903,7 @@ private:
     std::atomic<uint32_t> sink_period_ns_{0};
     std::atomic<bool> tap_{false};
     std::atomic<bool> dop_{false};
+    std::atomic<bool> mix_scope_{false};
     size_t rt_bytes_ = 0;
     size_t locked_bytes_ = 0;
     std::atomic<bool> quit_{false};
@@ -926,7 +929,7 @@ private:
     std::shared_ptr<StreamSource> prime_src_;
     std::string prime_path_;
     uint32_t prime_begin_ms_ = 0;
-    bool prime_dop_ = false;
+    bool prime_dop_ = false, prime_mix_ = false;
     std::unique_ptr<Decoder> prime_dec_;
     std::string prime_err_;
     std::atomic<uint32_t> primes_{0};

@@ -302,6 +302,7 @@ struct RingAt {
 };
 RingAt list_ring_at(const Row& r, int top, bool focused, int left = 0);
 void list_row_lines(Fonts& f, const Row& r, RowLines& out);
+void fit_label_path(Fonts& f, Row& r);
 bool draw_label_row(Canvas& c, Fonts& f, const Row& r, int top);
 Rect list_primary_run(Fonts& f, const Row& r, int top, bool ring, int left, GlowText& t);
 Rect list_primary_lines(Fonts& f, const Row& r, int top, bool ring, int left, std::vector<GlowText>& t, size_t& n);

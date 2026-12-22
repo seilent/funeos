@@ -439,8 +439,8 @@ public:
 class FolderModel : public Sectioned {
 public:
     FolderModel(std::shared_ptr<const Snapshot> s, std::shared_ptr<const Folders> f, uint32_t d, const Player* p,
-                const Playing* np)
-        : Sectioned(std::move(s)), f_(std::move(f)), d_(d), player_(p), lit_(np)
+                const Playing* np, Fonts* fonts)
+        : Sectioned(std::move(s)), f_(std::move(f)), d_(d), player_(p), lit_(np), fonts_(fonts)
     {
         if (!f_)
             return;
@@ -478,6 +478,8 @@ public:
             out.primary.clear();
             for (uint32_t x = d_; x; x = f_->dir(x).parent)
                 out.primary = std::string(f_->name(x)) + (out.primary.empty() ? "" : " / " + out.primary);
+            if (fonts_)
+                fit_label_path(*fonts_, out);
             return;
         }
         if (rows_[row].div) {
@@ -551,6 +553,7 @@ private:
     uint32_t d_;
     const Player* player_;
     const Playing* lit_;
+    Fonts* fonts_;
 };
 
 class QueryModel : public SectionModel {
@@ -737,7 +740,7 @@ void Hub::build(int64_t now, const uint64_t* keys)
         lists->rows.player = player_;
         lists->rows.favs = favs_;
         next[kListPivot] = std::move(lists);
-        next[kFolderPivot] = std::make_unique<FolderModel>(snap_, folders_, folder_, playing_, &lit_);
+        next[kFolderPivot] = std::make_unique<FolderModel>(snap_, folders_, folder_, playing_, &lit_, &fonts_);
     }
     for (int i = 0; i < pivots(); i++) {
         bool grid = grid_pivot(i);
@@ -838,7 +841,7 @@ bool Hub::on_folder() const
 void Hub::show_folder(uint32_t d, uint32_t focus, int64_t now, const FolderLevel* at)
 {
     folder_ = d;
-    auto m = std::make_unique<FolderModel>(snap_, folders_, d, playing_, &lit_);
+    auto m = std::make_unique<FolderModel>(snap_, folders_, d, playing_, &lit_, &fonts_);
     ListView& pane = panes_[kFolderPivot];
     pane.reset_model(m.get(), now, 0);
     int row = m->row_of_folder(focus), back = -1, c = 0;

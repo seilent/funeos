@@ -939,6 +939,32 @@ void list_row_lines(Fonts& f, const Row& r, RowLines& out)
     keep(1, ss);
 }
 
+void fit_label_path(Fonts& f, Row& r)
+{
+    if (r.kind != Row::Label || kRowLines < 2)
+        return;
+    LabelAt l = label_at(f, r, 0);
+    thread_local TextBlock b;
+    auto fits = [&](std::string_view s) {
+        wrap_block(f, l.st, s, l.w64, {1, SIZE_MAX, Break::Greedy, 0, true}, b, 0);
+        return b.lines.size() <= (size_t)kRowLines;
+    };
+    const std::string& p = r.primary;
+    if (fits(p))
+        return;
+    thread_local std::string out;
+    for (size_t at = p.find(" / "); at != std::string::npos; at = p.find(" / ", at + 3)) {
+        out.assign("...").append(p, at, std::string::npos);
+        if (fits(out)) {
+            r.primary.swap(out);
+            return;
+        }
+    }
+    size_t last = p.rfind(" / ");
+    if (last != std::string::npos)
+        r.primary.erase(0, last + 3);
+}
+
 bool draw_label_row(Canvas& c, Fonts& f, const Row& r, int top)
 {
     LabelAt l = label_at(f, r, top);

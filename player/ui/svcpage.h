@@ -54,6 +54,7 @@ std::string svc_state_word(const SvcFeed& f, bool unfinished);
 class SvcRows : public ListModel {
 public:
     const SvcFeed* feed = nullptr;
+    Fonts* fonts = nullptr;
     bool grid = false, query_row = false, filtered = false, album = false, unfinished = false;
     std::string query, path;
     std::vector<uint32_t> pick;

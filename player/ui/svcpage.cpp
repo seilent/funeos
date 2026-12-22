@@ -282,6 +282,8 @@ void SvcRows::fill(int row, Row& out) const
     if (label(row)) {
         out.kind = Row::Label;
         out.primary = path;
+        if (fonts)
+            fit_label_path(*fonts, out);
         return;
     }
     if (grid) {
@@ -456,6 +458,7 @@ void SvcPage::bind(int p, int64_t now, uint64_t key)
     SvcRows& m = rows_[p];
     const std::vector<Level>& lv = levels_[mode_ == Mode::Artist ? 0 : (size_t)p];
     m.feed = &lv.back().feed;
+    m.fonts = &fonts_;
     if (mode_ == Mode::Hub) {
         m.query_row = p == search_pivot_ && lv.size() == 1;
         m.path.clear();

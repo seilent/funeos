@@ -234,6 +234,7 @@ const std::vector<DataPath>& data_paths()
         {"hang.log*", T},
         {"crash.log*", T},
         {"crash.rec", T},
+        {"funeos.log.kept*", T},
         {"gpufail", T},
         {"svc/", T},
         {"svc/uids.bin", T},

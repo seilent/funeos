@@ -433,6 +433,24 @@ hexok() {
     return 0
 }
 
+log_keep() {
+    local k=$d/funeos.log.kept
+    [ "$log" != /dev/null ] || return 0
+    if ( umask 077 && cat "$log.1" "$log" 2> /dev/null | tail -c 262144 > "$k.$$.tmp" ) && mv -f "$k.$$.tmp" "$k"; then
+        return 0
+    fi
+    rm -f "$k.$$.tmp"
+    say "funeos.log not kept in $d"
+    return 1
+}
+
+log_turn() {
+    [ -f "$d/funeos.log.kept" ] || return 0
+    mv -f "$d/funeos.log.kept" "$d/funeos.log.kept.1" && return 0
+    say "funeos.log.kept not moved to funeos.log.kept.1"
+    return 1
+}
+
 crash_take() {
     local f=$d/crash.rec l=$d/crash.log tmp=$t/crash.take kind=exit up x m hdr pl=0 s= p= a b z tok=0 ge=
     crec=0
@@ -4229,6 +4247,7 @@ rexit() {
         esac
     fi
     crash_take "$status" "$n" "$c"
+    log_keep
     lun_clear
     rums=0
     if [ -n "$rq" ]; then
@@ -4440,6 +4459,7 @@ launch() {
         [ $rc = 11 ] && chargewait
     fi
     crash_take left
+    [ $first = 0 ] || log_turn
     taint_notice
     [ $first = 0 ] || pmu_boot
     p=
@@ -4652,6 +4672,7 @@ launch() {
         child=
         taint_check
         crash_take "$status" $((n + 1)) "$c"
+        log_keep
         lp_undo
         cpu_floor
         gpu_floor

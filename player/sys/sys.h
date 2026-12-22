@@ -231,6 +231,7 @@ public:
     bool pl_drop_marks(bool& any);
     bool pl_prev(sig::PrevLine& p) const;
     bool pl_allow(const std::string& line);
+    bool pl_allow_drop(const std::string& line) const { return fd::pl_allow_drop(data_, line); }
     bool card_rw() const { return kwritable_; }
     bool pl_left(sig::LeftLine& l) const;
     std::string pl_back_dir() const;

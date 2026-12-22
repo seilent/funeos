@@ -38,6 +38,7 @@ std::string md5_hex(const void* data, size_t n);
 bool upt_stamp(const std::string& path, UptStamp& out);
 std::vector<std::string> recovery_pick(const std::string& card_root);
 const char* upt_sign_name(UptSign s);
+bool pl_allow_drop(const std::string& data, const std::string& line);
 UptCheck check_upt(const std::string& path, const std::atomic<bool>* cancel = nullptr, UptStamp* stamp = nullptr,
                    UptInfo* info = nullptr, uint32_t floor = 0, const UpdEnv* env = nullptr);
 
@@ -52,7 +53,7 @@ public:
     bool list(const std::string& card, uint32_t floor, uint32_t left, const std::string& running,
               const std::string& data = "");
     bool check(const std::string& card, const FwImage& m, uint32_t floor, const std::string& data = "",
-               uint64_t need = 0, bool writable = false, uint32_t image = 0);
+               uint64_t need = 0, bool writable = false, uint32_t image = 0, const std::string& build = "");
     void cancel() { cancel_ = true; }
     void stop();
     bool running() const { return th_.joinable() && !done_.load(); }

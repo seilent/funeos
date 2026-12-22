@@ -7839,7 +7839,7 @@ std::string fonts_dir();
                 pk.push_back(r);
             }
             FwList fl;
-            fw_packages(fl, pk);
+            fw_packages(fl, pk, 0, 5001002);
             if (m == "devrow") {
                 FwImage d;
                 int n = std::clamp(num(4, 0), 0, 21);

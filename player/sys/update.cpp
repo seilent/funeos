@@ -332,6 +332,29 @@ bool pl_statement(const std::string& path, FwImage& m, sig::PlStatement& st, std
     return true;
 }
 
+UptCheck pl_allow_check(const std::string& path, FwImage& m, const std::string& data, const std::string& build,
+                        const std::atomic<bool>* cancel)
+{
+    m.allow.clear();
+    UptCheck c = pl_check(path, m, cancel);
+    if (c != UptCheck::Bad || m.word != "older" || !fw_hex32(build))
+        return c;
+    FwImage s;
+    sig::PlStatement st;
+    std::string sha, allow = data + "/player.allow";
+    if (!pl_statement(path, s, st, sha))
+        return c;
+    std::string line = sig::allow_text({build, st.version, sha, st.seq}) + "\n";
+    if (!write_atomic(allow, line.data(), line.size(), allow + ".tmp", 0600))
+        return c;
+    c = pl_check(path, m, cancel);
+    if (c == UptCheck::Ok)
+        m.allow = line;
+    else
+        pl_allow_drop(data, line);
+    return c;
+}
+
 bool pl_store_name(const std::string& n) { return !sig::pl_store_version(n, board::kName).empty(); }
 
 void pl_prune(const PlJob& j, PlDone& d, const std::atomic<bool>* cancel)
@@ -788,7 +811,7 @@ PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
             m.word = "running";
             break;
         }
-        d.ok = pl_check(path, m, cancel) == UptCheck::Ok &&
+        d.ok = pl_allow_check(path, m, j.data, j.build, cancel) == UptCheck::Ok &&
                pl_stage(j.card, j.data, j.writable, j.need, j.image, path, m, cancel) == UptCheck::Ok;
         break;
     case PlJob::Image: {
@@ -818,7 +841,8 @@ PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
             m.word = "changed";
             break;
         }
-        if (pl_check(path, m, cancel) != UptCheck::Ok || !pl_room(st, j.need, m, cancel))
+        if (pl_allow_check(path, m, j.data, j.build, cancel) != UptCheck::Ok ||
+            !pl_room(st, j.need, m, cancel))
             break;
         d.ok = pl_stage(j.card, j.data, j.writable, j.need, j.image, path, m, cancel) == UptCheck::Ok;
         break;
@@ -842,8 +866,9 @@ PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
         std::vector<std::string> ls;
         if (spawn_for({kPlslot, "list", path}, kFwBudgetMs, cancel, out, cut) == 0)
             ls = lines(out);
-        d.ok = !ls.empty() && fw_pl_read(ls[0], c) && c.word == "ok" && c.version == m.version && c.seq == m.seq &&
-               m.seq >= j.seq;
+        bool read = !ls.empty() && fw_pl_read(ls[0], c);
+        bool above = c.word == "ok" || (c.word == "older" && c.seq > sig::running_seq());
+        d.ok = read && above && c.version == m.version && c.seq == m.seq && m.seq >= j.seq;
         m.word = d.ok ? "ok" : !c.word.empty() ? c.word : cut ? "bound" : "file";
         break;
     }
@@ -878,6 +903,10 @@ PlDone pl_job(const PlJob& j, const std::atomic<bool>* cancel)
     }
     if (m.package && m.version.empty())
         m.version = sig::pl_store_version(m.name, board::kName);
+    if (!m.allow.empty() && !d.ok) {
+        pl_allow_drop(j.data, m.allow);
+        m.allow.clear();
+    }
     d.cancelled = j.kind != PlJob::Drop && cancel && cancel->load();
     return d;
 }
@@ -968,6 +997,17 @@ std::string md5_hex(const void* data, size_t n)
     Md5 m;
     m.update(data, n);
     return m.hex();
+}
+
+bool pl_allow_drop(const std::string& data, const std::string& line)
+{
+    std::string allow = data + "/player.allow";
+    if (line.empty() || read_small(allow) != line)
+        return true;
+    if (unlink(allow.c_str()) == 0 || errno == ENOENT)
+        return true;
+    fprintf(stderr, "funeos: %s not removed: %s\n", allow.c_str(), strerror(errno));
+    return false;
 }
 
 const char* upt_sign_name(UptSign s)
@@ -1082,7 +1122,7 @@ FwList fw_list(const std::string& card, const char* board, uint32_t floor, uint3
             L.recovery_row = true;
         }
         if constexpr (board::kPlayerPkg)
-            fw_packages(L, pl_list(w, cancel, L), left);
+            fw_packages(L, pl_list(w, cancel, L), left, sig::running_seq());
         return L;
     }
     int64_t t0 = now();
@@ -1110,7 +1150,7 @@ FwList fw_list(const std::string& card, const char* board, uint32_t floor, uint3
     }
     fw_collect(L, got, kok ? &k : nullptr, running, ksize);
     if constexpr (board::kPlayerPkg)
-        fw_packages(L, pl_list(w, cancel, L), left);
+        fw_packages(L, pl_list(w, cancel, L), left, sig::running_seq());
     return L;
 }
 
@@ -1151,21 +1191,25 @@ bool FwLister::list(const std::string& card, uint32_t floor, uint32_t left, cons
 }
 
 bool FwLister::check(const std::string& card, const FwImage& m, uint32_t floor, const std::string& data,
-                     uint64_t need, bool writable, uint32_t image)
+                     uint64_t need, bool writable, uint32_t image, const std::string& build)
 {
     if (!begin())
         return false;
     checking_ = true;
     off_card_ = m.back && board::kPlayerKeepData;
     img_ = m;
-    th_ = std::thread([this, card, floor, data, need, writable, image] {
+    th_ = std::thread([this, card, floor, data, need, writable, image, build] {
         lower_priority(10, true);
         std::string path = (img_.back ? pl_back_dir(card, data) : card) + "/" + img_.name;
         checked_ = img_.back      ? pl_back_check(path, data, need, img_, &cancel_)
-                   : img_.package ? pl_check(path, img_, &cancel_)
+                   : img_.package ? pl_allow_check(path, img_, data, build, &cancel_)
                                   : fw_check(path, floor, img_, &cancel_);
         if (img_.package && !img_.back && checked_ == UptCheck::Ok)
             checked_ = pl_stage(card, data, writable, need, image, path, img_, &cancel_);
+        if (!img_.allow.empty() && checked_ != UptCheck::Ok) {
+            pl_allow_drop(data, img_.allow);
+            img_.allow.clear();
+        }
         done_ = true;
     });
     return true;

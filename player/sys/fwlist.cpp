@@ -351,6 +351,8 @@ std::string fw_value(const FwImage& m)
 
 std::string fw_title(const FwImage& m)
 {
+    if (m.package && m.older && !m.running)
+        return "install older " + bare_title(m.title) + "?";
     if (m.package)
         return m.running ? "reinstall player update?" : "install player update?";
     if (m.known && !signed_row(m))
@@ -601,7 +603,7 @@ std::pair<std::string, std::string> fw_pl_result(const std::string& line, int ba
     return {line.substr(0, c), fw_pl_why(w, "not for this firmware")};
 }
 
-void fw_packages(FwList& L, std::vector<FwImage> got, uint32_t left)
+void fw_packages(FwList& L, std::vector<FwImage> got, uint32_t left, uint32_t running)
 {
     std::vector<FwImage> pk;
     for (FwImage& m : got) {
@@ -609,8 +611,8 @@ void fw_packages(FwList& L, std::vector<FwImage> got, uint32_t left)
             (m.word == "file" ? L.not_read : L.not_listed)++;
             continue;
         }
-        m.older = m.word == "older";
-        m.skipped = m.word == "ok" && left && m.seq == left;
+        m.older = m.word == "older" && m.seq < running;
+        m.skipped = m.word != "pin" && left && m.seq == left;
         m.title = "fune " + m.version;
         pk.push_back(m);
     }

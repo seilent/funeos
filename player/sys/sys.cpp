@@ -644,7 +644,7 @@ bool Sys::fw_check(const FwImage& m)
     bool card = !m.back || !board::kPlayerKeepData;
     if ((card && (card_changing() || card_run())) || upt_.running())
         return false;
-    return fw_.check(upt_root_, m, upt_floor_, data_, cards_need(data_), kwritable_, fw_seq_);
+    return fw_.check(upt_root_, m, upt_floor_, data_, cards_need(data_), kwritable_, fw_seq_, fw_build_);
 }
 
 bool Sys::pl_job(PlJob j)
@@ -728,10 +728,7 @@ bool Sys::set_run_note(const std::string& name, const std::string& text)
 
 uint32_t Sys::pl_min_seq(bool refused) const
 {
-    std::vector<sig::FloorLine> lines;
-    uint64_t top = sig::running_seq();
-    if (sig::floor_load(data_ + "/player.floor", lines, nullptr) > 0)
-        top = std::max<uint64_t>(top, sig::floor_seq(lines, fw_build_));
+    uint64_t top = std::max(sig::running_seq(), left_seq());
     FwRefused r;
     if (refused && pl_refused(r))
         top = std::max<uint64_t>(top, r.seq);

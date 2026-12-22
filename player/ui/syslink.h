@@ -146,6 +146,11 @@ public:
         (void)line;
         return false;
     }
+    virtual bool pl_allow_drop(const std::string& line)
+    {
+        (void)line;
+        return false;
+    }
     virtual bool card_rw() const { return false; }
     virtual bool pl_locked() const { return false; }
     virtual bool pl_dev() const { return false; }
@@ -271,6 +276,7 @@ public:
     bool pl_left(sig::LeftLine& l) const override { return s_.pl_left(l); }
     std::string pl_back_dir() const override { return s_.pl_back_dir(); }
     bool pl_allow(const std::string& line) override { return s_.pl_allow(line); }
+    bool pl_allow_drop(const std::string& line) override { return s_.pl_allow_drop(line); }
     bool card_rw() const override { return s_.card_rw(); }
     bool pl_locked() const override { return s_.pl_locked(); }
     bool pl_dev() const override { return s_.pl_dev(); }

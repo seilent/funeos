@@ -10030,6 +10030,13 @@ bool pkg_why(const std::string& w, uint8_t& v)
 
 }
 
+void App::pl_kept()
+{
+    if (sys_ && !sys_->pl_allow_drop(fw_pick_.allow))
+        log_info("funeos: player.allow not removed\n");
+    pl_went(fw_pick_.version, fw_pick_.seq, "kept");
+}
+
 bool App::pl_went(const std::string& version, uint32_t seq, std::string w)
 {
     uint8_t v = 0;
@@ -11988,7 +11995,7 @@ void App::dialog_accept(int64_t now)
         if (item == kYes)
             fw_go(dialog_ == DialogKind::FwKeep, now);
         else if (item == kNo && dialog_ == DialogKind::FwPick && fw_pick_.package)
-            pl_went(fw_pick_.version, fw_pick_.seq, "kept");
+            pl_kept();
         return;
     }
     if (dialog_ == DialogKind::BuiltIn) {
@@ -19529,10 +19536,6 @@ void App::row_accept(int64_t now)
             toast_.show(now, m->title + " not installed", kSameRunning);
             return;
         }
-        if (m->word == "older") {
-            toast_.show(now, m->title + " not installed", "older than installed");
-            return;
-        }
         if (!sys_ || !sys_->fw_check(*m)) {
             toast_.show(now, m->title + (keep ? " not kept" : " not installed"), "card busy, pick it again");
             return;
@@ -25652,7 +25655,7 @@ void App::overlay_back(int64_t now)
         keyboard_act(kbd_.event({Ev::KnobDouble, now}, now), now);
     else if (over_ == Over::Dialog) {
         if (dialog_ == DialogKind::FwPick && fw_pick_.package)
-            pl_went(fw_pick_.version, fw_pick_.seq, "kept");
+            pl_kept();
         format_back_ = dialog_ == DialogKind::Format && *board::kMkfsExfat && !board::kExfatReadOnly;
         dialog_dismiss(now);
     } else if (over_ == Over::Sheet && sheet_.value)

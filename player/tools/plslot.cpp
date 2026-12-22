@@ -633,6 +633,15 @@ bool prev_allows(const Unit& u, const PlStatement& st)
     return prev_parse(line_of(data + "/player.prev"), p) && allowed(u, st, p);
 }
 
+bool named_allowed(const Unit& u, const PlStatement& st, std::string& line)
+{
+    PrevLine a;
+    if (!allow_parse(line_of(data + "/player.allow"), a) || !allowed(u, st, a))
+        return false;
+    line = allow_text(a) + "\n";
+    return true;
+}
+
 bool back_allowed(const Unit& u, const PlStatement& st, std::string& line)
 {
     PrevLine a, p;
@@ -803,6 +812,9 @@ int check(int argc, char** argv)
     close(fd);
     if (rc == kOk && !(back ? prev_allows(u, st) : running && runs(st)))
         rc = seq_rc(u, st.seq);
+    std::string allow;
+    if (rc == kOlder && !back && !running && named_allowed(u, st, allow))
+        rc = kOk;
     if (rc != kOk)
         return done(rc, word(rc));
     printf("ok %s\n%s", named(st).c_str(), notes.c_str());
@@ -1248,6 +1260,8 @@ int install_locked(const Job& j)
         rc = notes_check(in, st, notes);
     if (rc == kOk && !(j.back && back_allowed(u, st, allow)))
         rc = seq_rc(u, st.seq);
+    if (rc == kOlder && !j.back && named_allowed(u, st, allow))
+        rc = kOk;
     if (rc == kOk && (st.version != j.version || st.seq != j.seq))
         rc = kChanged;
     uint64_t need = std::max<uint64_t>(j.need, fd::kCardFloor + fd::kLauncherMargin);
@@ -1271,8 +1285,8 @@ int install_locked(const Job& j)
     idle_hold("1");
     PlStatement was;
     std::string old, next = data + "/player.prev.next";
-    bool had = slot_read(was, old), prev = had && was.seq < st.seq && allow.empty();
-    bool ok = allow.empty() || !had || left_add({hex(was.pin, kPinLen), was.version, was.seq});
+    bool had = slot_read(was, old), up = had && was.seq < st.seq, prev = up && (allow.empty() || !j.back);
+    bool ok = allow.empty() || !had || (up && !j.back) || left_add({hex(was.pin, kPinLen), was.version, was.seq});
     if (ok && prev) {
         uint8_t h[kShaLen];
         sha256(old.data(), old.size(), h);
@@ -1427,6 +1441,8 @@ int install(int argc, char** argv)
     hold = line_of(data + "/dev/plhold");
     int rc = lock();
     rc = rc == kOk ? install_locked(j) : refuse(rc, "install " + j.version);
+    if (held && !rm_entry("player.allow"))
+        note("install " + j.version + ": player.allow not removed");
     unlock();
     return rc;
 }

@@ -2772,6 +2772,7 @@ private:
     void pl_end(FwQuiet q, const std::string& name, const std::string& pin, int64_t now, bool go = false,
                 bool first = false);
     bool pl_went(const std::string& version, uint32_t seq, std::string w);
+    void pl_kept();
     void pl_fail(const std::string& version, uint32_t seq, const std::string& w, bool went = true);
     void pl_picked(const std::string& version, const std::string& w);
     std::string pl_stored(bool go) const;

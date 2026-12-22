@@ -4417,7 +4417,12 @@ template <class P> int run_format(Fonts& fonts, P& p, bool up_probe)
             tell("formatting");
             lp.work([&rc, &line, root] {
                 int x = spawn_wait({root + "/usr/libexec/funeos-data", "erase"});
-                std::string l = trim(read_small(root + "/tmp/funeos-data"));
+                std::string dl = root + "/tmp/funeos/funeos-data", old = root + "/tmp/funeos-data";
+                struct stat ds;
+                if (access(dl.c_str(), F_OK) != 0 && lstat(old.c_str(), &ds) == 0 && S_ISREG(ds.st_mode) &&
+                    ds.st_uid == 0)
+                    dl = old;
+                std::string l = trim(read_small(dl));
                 rc = x == 0 && l == "formatted" ? 0 : 1;
                 if (rc != 0)
                     line = l.rfind("choice ", 0) == 0 && l != "choice format failed" ? l.substr(7)

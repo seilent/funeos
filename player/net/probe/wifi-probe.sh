@@ -779,7 +779,10 @@ p18() {
 P=${1:-none}
 shift
 panic_set
-say "probe $P start, MemAvailable $(mem) kB, $(uname -v), $(tr '\n' ' ' 2>/dev/null < /tmp/funeos-kernel-state || echo no kernel state)"
+ks=/tmp/funeos/funeos-kernel-state
+[ -e "$ks" ] || [ "$(find /tmp/funeos-kernel-state -maxdepth 0 -type f -user 0 2> /dev/null)" != \
+    /tmp/funeos-kernel-state ] || ks=/tmp/funeos-kernel-state
+say "probe $P start, MemAvailable $(mem) kB, $(uname -v), $(tr '\n' ' ' 2>/dev/null < "$ks" || echo no kernel state)"
 case $P in
     p1) guard 600 ;;
     p5) guard 400 ;;

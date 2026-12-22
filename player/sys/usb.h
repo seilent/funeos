@@ -40,8 +40,8 @@ inline std::vector<UsbMode> usb_picks()
 enum class UsbLeave { Manual, Charge, PowerOff, Other, Audio, Mtp, Web };
 
 struct UsbPaths {
-    std::string gadget, udc, online, session, charge, start_ok, feedback, inquiry, ffs, proc, script, fail, role,
-        composite, ntb;
+    std::string gadget, udc, online, session, charge, start_ok, start_ok_old, feedback, inquiry, ffs, proc, script,
+        fail, role, composite, ntb;
     static UsbPaths at(const std::string& root, const std::string& run_dir, const std::string& dev_dir);
 };
 

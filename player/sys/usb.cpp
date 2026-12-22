@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <dirent.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
 #include <vector>
@@ -21,6 +22,12 @@ namespace fd {
 namespace {
 
 bool exists(const std::string& p) { return access(p.c_str(), F_OK) == 0; }
+
+bool root_file(const std::string& p)
+{
+    struct stat st;
+    return lstat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == 0;
+}
 
 const char* functions_of(UsbMode m, bool adb = true)
 {
@@ -119,7 +126,8 @@ UsbPaths UsbPaths::at(const std::string& root, const std::string& run_dir, const
     p.online = root + board::kUsbOnline;
     p.session = run_dir + "/funeos.usb";
     p.charge = dev_dir + "/charge";
-    p.start_ok = root + "/tmp/start.ok";
+    p.start_ok = root + "/tmp/funeos/start.ok";
+    p.start_ok_old = root + "/tmp/start.ok";
     p.feedback = root + "/sys/class/uac_sa/uac_sa/dynamic_feedback";
     p.inquiry = root + board::kernel().gadget_inquiry;
     p.ffs = root + "/dev/usb-ffs/adb";
@@ -145,7 +153,7 @@ std::string Usb::answer() const { return trim(read_small(p_.session)); }
 bool Usb::gadget_ready() const
 {
     if (board::kernel().gadget == board::Gadget::AndroidUsb)
-        return exists(p_.start_ok);
+        return exists(p_.start_ok) || root_file(p_.start_ok_old);
     if (!board::kAdbToggle)
         return exists(p_.gadget + "/functions/ffs.adb") && bound();
     if (!debug_)
@@ -303,7 +311,8 @@ bool Usb::mark_waits()
         return false;
     }
     if (!mark_waits_)
-        log_info("funeos: usb adb waits, gadget not restored, no %s\n", p_.start_ok.c_str());
+        log_info("funeos: usb adb waits, gadget not restored, no %s nor a root owned %s\n", p_.start_ok.c_str(),
+                 p_.start_ok_old.c_str());
     mark_waits_ = true;
     adb_down_ = want_debug_;
     if (!want_debug_ && !adb_stopped_) {

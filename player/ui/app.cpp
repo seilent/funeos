@@ -3955,14 +3955,20 @@ void App::draw_pan(int64_t now, Presenter& p)
     pan_stop(now);
 }
 
-void App::gpu_cpu_tick()
+void App::gpu_cpu_layers()
 {
-    if (!backend_.after())
-        return;
     over_dirty_ = over_dirty_ || over_ != Over::None;
     lock_sheet_ = lock_under_ = true;
     saver_.invalidate();
     lock_.invalidate();
+    backend_.full_redraw();
+}
+
+void App::gpu_cpu_tick()
+{
+    if (!backend_.after())
+        return;
+    gpu_cpu_layers();
     full_redraw("gpu_cpu_tick");
 }
 
@@ -38069,10 +38075,7 @@ void App::rest_sync(Presenter& p)
     if (sync_bands_)
         return;
     page_rows_rest(id, now_);
-    DrawMark m;
-    page_mark(id, m, false);
-    gpu_cpu_tick();
-    page_mark(id, m, true);
+    gpu_cpu_layers();
     target_stale_ = false;
     backend_.direct(kScreen);
     p.gpu_resync();

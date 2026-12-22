@@ -4043,6 +4043,7 @@ private:
     void pan_ops(Frame& f, int64_t now, fx t);
     void pan_compose(const Frame& f, const Surface& dst);
     MipForm pan_tap(Rect s, const Projection& pr, Rect busy, MipForm fm) const;
+    void gpu_cpu_layers();
     void gpu_cpu_tick();
     Rect pan_watermark(fx t);
     int mark_alpha(fx t) const;

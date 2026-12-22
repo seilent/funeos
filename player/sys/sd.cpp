@@ -1543,6 +1543,7 @@ void SdMachine::begin_mount(Adopt a, RunTrigger t)
         return;
     if (a != Adopt::Kept && !(t == RunTrigger::Insert && busy_logged_))
         run_begin(t);
+    named_.clear();
     kick_ = false;
     mount_failed_ = false;
     io_failed_ = false;
@@ -3936,6 +3937,18 @@ void SdMachine::reap_checks()
     check_end(s);
 }
 
+namespace {
+
+std::string user_entry(const std::vector<std::string>& named)
+{
+    for (auto& s : named)
+        if (s.compare(0, 5, "user ") == 0 || s.compare(0, 5, "dead ") == 0)
+            return s.substr(5);
+    return {};
+}
+
+}
+
 void SdMachine::check_end(char stopped)
 {
     bool commit = ioend_check_ > 0 && ioend_check_ == check_;
@@ -3977,6 +3990,7 @@ void SdMachine::check_end(char stopped)
     log_event("funeos: sd check ended, class %d\n", cls);
     for (auto& s : named)
         fprintf(stderr, "funeos: sd check found: %s\n", s.c_str());
+    named_ = user_entry(named);
     if (!mt) {
         fprintf(stderr, "funeos: sd check ended class %d with the card gone\n", cls);
         return;
@@ -4559,6 +4573,7 @@ int SdMachine::fold(const std::string& res, const FatVolume& v, bool* ro_only, b
         else if (k == "art_drop" || k == "art_cut")
             art = true;
     }
+    named_ = user_entry(named);
     bool refused = cls == kFatBlocking && art &&
                    (why == "veto" || why == "cap" || why == "lostdir" || why == "onefat" || why == "budget");
     bool veto = (why == "veto" || why == "lostdir" || why == "cap" || refused) && !crc.empty(), pending = pend_has(v);

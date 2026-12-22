@@ -12351,6 +12351,14 @@ void App::show_note(SdNote n, int64_t now)
         toast_.show(now, "card ejected", "you can remove it");
         return;
     }
+    if (n == SdNote::CheckErrors && sys_) {
+        std::string f = sys_->card_named();
+        f.erase(0, f.rfind('/') + 1);
+        if (!f.empty()) {
+            toast_.show(now, "card has errors", "check " + f + " on a computer");
+            return;
+        }
+    }
     int k = (int)n;
     toast_.show(now, kNote[k][0], kNote[k][1]);
 }

@@ -215,6 +215,7 @@ public:
         return sd_.remount_card();
     }
     bool card_ejected() const { return sd_.held_out(); }
+    const std::string& card_named() const { return sd_.check_named(); }
     void on_child()
     {
         sd_.child();

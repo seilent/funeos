@@ -297,6 +297,7 @@ public:
     bool eject_card();
     bool remount_card();
     bool held_out() const { return out_; }
+    const std::string& check_named() const { return named_; }
     bool unmounted_export() const;
     bool unexport(bool remount, bool quiet);
     bool clearing() const { return clearing_; }
@@ -496,7 +497,7 @@ private:
     bool have_vol_ = false, left_ = true, clearing_ = false, clear_refused_ = false, detaching_ = false;
     bool ejected_ = false;
     bool detached_present_ = false, held_logged_ = false;
-    std::string refused_, made_;
+    std::string refused_, made_, named_;
     std::vector<std::string> made_links_;
     bool reused_ = false, reuse_wait_ = false, noted_ = false, made_drop_ = false, made_try_ = false;
     bool busy_noted_ = false;

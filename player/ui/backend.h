@@ -147,7 +147,7 @@ public:
     Rect cpu(const Frame& f, const FrameSources& src, Presenter& p, FrameHooks& h, bool sole = false);
     void shown(Frame& f, bool commit, Rect drawn);
     void owe(Frame& f) const;
-    void direct(Rect r)
+    void direct(Rect r, bool = false)
     {
         pend_ = pend_.unite(r);
         owed_ = {};

@@ -38425,7 +38425,7 @@ void App::rest_sync(Presenter& p)
     page_rows_rest(id, now_);
     gpu_cpu_layers();
     target_stale_ = false;
-    backend_.direct(kScreen);
+    backend_.direct(kScreen, true);
     p.gpu_resync();
 }
 
@@ -46657,7 +46657,7 @@ void App::pull_snap_shown(const Frame& f, const FrameSources& src, int64_t now, 
         return;
     s.src = &src;
     s.at = now;
-    s.at_directs = backend_.directs();
+    s.at_directs = backend_.drawn_directs();
 }
 
 void App::pull_snap_post()
@@ -46722,7 +46722,7 @@ void App::pull_snap_take(const char* owed)
         bool kept = backend_.snap_held(kGpuPageSnapKey, s.id, s.ver) && gpu_p_->gpu_lost_gen() == s.lost;
         if (!frame_damage(*s.fr, *s.next, AppSrc(*this, *s.fsrc)).empty())
             why += " frame";
-        if (backend_.directs() != s.directs)
+        if (backend_.drawn_directs() != s.directs)
             why += " direct";
         if (!kept)
             why += " lost";

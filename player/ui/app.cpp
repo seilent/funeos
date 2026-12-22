@@ -52484,7 +52484,7 @@ bool App::press_step_row(PageId, V& e, int r, int64_t now, const RestLook& named
     Rect band = p.band.intersect(body);
     if (band.empty())
         return false;
-    pr.box = p.title.unite(p.value).intersect(band);
+    pr.box = p.title.unite(p.value).unite(p.sub).intersect(band);
     if (pr.box.empty())
         return false;
     pr.hi = kOne;
@@ -52506,6 +52506,8 @@ bool App::press_step_row(PageId, V& e, int r, int64_t now, const RestLook& named
     };
     if (!lit)
         part(p.title, title(m), title(kOne));
+    part(p.sub, fx_lerp(tok::type_settingsSub_alphaDim, tok::type_settingsSub_alpha, m),
+         tok::type_settingsSub_alpha);
     part(p.value, value(m), value(kOne));
     pr.what = e.row_stamp(r);
     return true;

@@ -365,6 +365,13 @@ bool draw_settings_row(Canvas& c, Fonts& f, const Role& role, const std::string&
                        fx focus, const std::vector<std::string>& words = {}, bool lit = false, PressGlow* glow = nullptr,
                        int64_t now = 0, bool edit = false, bool mixed = false, int h = -1,
                        size_t most = (size_t)(tok::textLines >> kFxBits), const SettingsLines* laid = nullptr);
+int settings_drawn_h(Fonts& f, const Role& role, size_t title_lines, size_t value_lines);
+int settings_sub_lay(Fonts& f, const Role& role, const char* sub, int drawn, int block, size_t most,
+                     std::vector<std::string>& lines, int& pad, int& sub_y);
+Rect settings_sub_box(Fonts& f, const std::vector<std::string>& lines, int top, int sub_y, Rect clip,
+                      const LineBox& box = {});
+bool draw_settings_sub(Canvas& c, Fonts& f, const std::vector<std::string>& lines, int top, int sub_y, Rect clip,
+                       int a256);
 Zoom tile_zoom(Rect t, fx press);
 void draw_art_tile(Canvas& c, const Image* img, Rect t, int border, const Zoom& z);
 bool draw_art_tile(Canvas& c, Fonts& f, const Image* img, bool box, const std::string& name, Rect t, int border,

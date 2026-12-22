@@ -324,6 +324,7 @@ private:
     {
         return i == settings_rows() - 1 ? codec_ : (hybrid_row() ? hybrid_ : audio_) ? "on" : "off";
     }
+    const char* row_sub(int i) const;
     void lay() const;
     fx settings_mix(int row, int64_t now) const;
     void settings_touch(HeldRows& out, int64_t now) const;
@@ -355,8 +356,9 @@ private:
     int was_phone_ = -1;
     bool audio_ = true, hybrid_ = false;
     mutable std::vector<fx> tops_ = {0};
-    mutable std::vector<int> heights_;
+    mutable std::vector<int> heights_, pads_, bands_, sub_ys_;
     mutable std::vector<SettingsLines> row_lines_;
+    mutable std::vector<std::vector<std::string>> sub_lines_;
     mutable uint64_t laid_key_ = 0;
     mutable bool laid_ = false;
     Tween settings_mix_;

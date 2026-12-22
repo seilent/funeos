@@ -207,6 +207,7 @@ ui/rows.cpp|ok = f.draw(c, ts, r.primary.c_str(), x64, base, r.accent ? accent(u
 ui/rows.cpp|kWhite) &&|1
 ui/rows.cpp|search_box_frame(c, in.grow(w), kWhite);|1
 ui/rows.cpp|return draw_clipped(c, f, t.st, t.s, t.x64, t.base, alpha256(alpha), clip, {}, kWhite) && ok;|1
+ui/rows.cpp|clip, {}, kWhite) &&|1
 ui/rows.cpp|draw_centered(c, g.glyph(kWifiParts[i], size), cx, cy, kWhite,|1
 ui/rows.cpp|draw_centered(c, g.glyph(n, size, scale), cx, cy, kWhite, a);|1
 ui/rows.cpp|ok = draw_clipped(c, f, ts, lines[l], to64(tok::hubEdge), base + (int)l * pitch, a256, clip, {}, kWhite) && ok;|1
@@ -243,7 +244,6 @@ ui/saver.cpp|c.fill(r, g ? ground_under(now) : scene ? palette(dark_scheme()).bg
 ui/saver.cpp|under_ = st == Stage::Scene || st == Stage::Whoosh || st == Stage::Gap ? palette(dark_scheme()).bg : tok::color_black;|1
 ui/scrollbar.cpp|c.blend(t.r, kWhite, alpha256(t.a));|1
 ui/settings.cpp|ok = draw_settings_value(c, fonts_, role::pageRowTitle, wide, v, y, edit ? accent(ui_scheme()) : kWhite,|1
-ui/settings.cpp|{}, kWhite) &&|1
 ui/setuppage.cpp|fonts_.draw(c, role::hubHeader.style(), "setup", to64(tok::hubEdge), px(tok::headerXHeightBottom), kWhite,|1
 ui/setuppage.cpp|fonts_.ascent(ts.px) + fonts_.descent(ts.px), clip, false, kWhite,|1
 ui/menuframe.cpp|if (Op* o = fill(kSetupOpToastScrim, t.strip, tok::color_black, t.scrim))|1

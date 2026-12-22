@@ -81,6 +81,7 @@ const char* key_sub(SettingsPage::Key k)
     case K::OffKeys: return "keys that work while the screen is off";
     case K::Hold: return "what the hold switch locks";
     case K::UsbMode: return "what to do when you plug in USB";
+    case K::BtHybrid: return board::kLpaLong ? "shorter battery life with a phone connected" : nullptr;
     case K::UsbDebug:
         return board::kAdbAtStart ? "adb shell over USB, from the next start" : "adb shell over the USB cable";
     case K::Companion: return "let funeCOMP connect over Bluetooth";
@@ -759,11 +760,10 @@ void SettingsPage::measure(SRow& r, const std::vector<std::string>& cands) const
     r.sub_y = 0;
     r.height = sz().settingsPitch;
     r.sub_lines.clear();
-    TextStyle ts = role::pageRowTitle.style(), vs = sz().settingsValue.style(), ss = sz().settingsSub.style();
+    TextStyle ts = role::pageRowTitle.style(), vs = sz().settingsValue.style();
     int title = fonts_.ascent(ts.px) + fonts_.descent(ts.px), value = fonts_.ascent(vs.px) + fonts_.descent(vs.px);
     int two_title = title + px(sz().settingsTitlePitch);
     int two_value = 2 * value;
-    int drawn = r.lines.size() > 1 ? two_title : title;
     const std::string& wide = settings_wide_line(fonts_, role::pageRowTitle, r.lines);
     size_t most = (size_t)(tok::textLines >> kFxBits), n = 1;
     bool split = r.lines.size() > 1;
@@ -771,8 +771,7 @@ void SettingsPage::measure(SRow& r, const std::vector<std::string>& cands) const
         n = std::max(n, settings_value_shown(fonts_, role::pageRowTitle, wide, v, editable(r), false, most, split)
                             .size());
     r.value_lines = settings_value_shown(fonts_, role::pageRowTitle, wide, r.value, editable(r), false, most, split);
-    if (n > 1)
-        drawn = std::max(drawn, (int)n * value);
+    int drawn = settings_drawn_h(fonts_, role::pageRowTitle, r.lines.size(), n);
     if (!r.sub) {
         int h = settings_rows_h(fonts_, n);
         if (h > pitch) {
@@ -782,17 +781,8 @@ void SettingsPage::measure(SRow& r, const std::vector<std::string>& cands) const
         return;
     }
     int block = r.key == Key::EarEq ? std::max({two_title, two_value, drawn}) : drawn;
-    thread_local TextBlock sb;
-    wrap_block(fonts_, ss, r.sub, to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge), {1, most}, sb);
-    for (const std::pair<size_t, size_t>& l : sb.lines)
-        r.sub_lines.emplace_back(r.sub + l.first, l.second - l.first);
-    if (r.sub_lines.empty())
-        r.sub_lines.push_back(r.sub);
-    int gap = px(kOne), sub = (fonts_.ascent(ss.px) + fonts_.descent(ss.px)) * (int)r.sub_lines.size();
-    int h = block + gap + sub + 2 * fx_floor(ts.px * tok::settingsSubPad);
-    r.pad = (h - drawn - gap - sub) / 2;
+    int h = settings_sub_lay(fonts_, role::pageRowTitle, r.sub, drawn, block, most, r.sub_lines, r.pad, r.sub_y);
     r.band = drawn;
-    r.sub_y = r.pad + drawn + gap;
     r.height = fx_div(fx_int(h), ppu());
 }
 
@@ -2359,15 +2349,9 @@ void SettingsPage::row_parts(int i, int top, SettingsParts& p, const LineBox& bo
                                      (size_t)(tok::textLines >> kFxBits), &r.value_lines);
         p.value = settings_value_box(fonts_, vt, p.band, box);
     }
-    if (r.sub) {
-        TextStyle ss = sz().settingsSub.style();
-        int line_h = fonts_.ascent(ss.px) + fonts_.descent(ss.px);
-        std::vector<GlowText> st;
-        for (size_t k = 0; k < r.sub_lines.size(); k++)
-            st.push_back({ss, r.sub_lines[k].c_str(), to64(tok::hubEdge),
-                          top + r.sub_y + fonts_.ascent(ss.px) + (int)k * line_h});
-        p.sub = settings_text_box(fonts_, st, Rect{0, top, right64 >> 6, top + px(r.height)}.intersect(p.band), box);
-    }
+    if (r.sub)
+        p.sub = settings_sub_box(fonts_, r.sub_lines, top, r.sub_y,
+                                 Rect{0, top, right64 >> 6, top + px(r.height)}.intersect(p.band), box);
     settings_glow_text(fonts_, role::pageRowTitle, r.lines, y, clip_x, h, to64(tok::hubEdge), p.glow, p.glow_clip);
     p.title = settings_text_box(fonts_, p.glow, p.glow_clip, box);
 }
@@ -2491,16 +2475,10 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
                  ok;
         }
     }
-    if (r.sub) {
-        TextStyle ss = sz().settingsSub.style();
-        Rect clip{0, top, right64 >> 6, top + px(r.height)};
-        int line_h = fonts_.ascent(ss.px) + fonts_.descent(ss.px);
-        for (size_t k = 0; k < r.sub_lines.size(); k++)
-            ok = draw_clipped(c, fonts_, ss, r.sub_lines[k], to64(tok::hubEdge),
-                              top + r.sub_y + fonts_.ascent(ss.px) + (int)k * line_h, alpha256(sub_alpha(i, now)), clip,
-                              {}, kWhite) &&
-                 ok;
-    }
+    if (r.sub)
+        ok = draw_settings_sub(c, fonts_, r.sub_lines, top, r.sub_y, Rect{0, top, right64 >> 6, top + px(r.height)},
+                               alpha256(sub_alpha(i, now))) &&
+             ok;
     bool bare = rest_ || lift_;
     if (!bare && glow_.key() == i && !lit && !glow_.live(now))
         glow_.clear();

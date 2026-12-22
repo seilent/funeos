@@ -1370,6 +1370,56 @@ bool draw_settings_row(Canvas& c, Fonts& f, const Role& role, const std::string&
     return draw_settings_title(c, f, role, lines, top, alpha256(ta), clip_x, h, glow, now) && ok;
 }
 
+int settings_drawn_h(Fonts& f, const Role& role, size_t title_lines, size_t value_lines)
+{
+    TextStyle ts = role.style(), vs = sz().settingsValue.style();
+    int title = f.ascent(ts.px) + f.descent(ts.px), value = f.ascent(vs.px) + f.descent(vs.px);
+    int drawn = title_lines > 1 ? title + px(sz().settingsTitlePitch) : title;
+    return value_lines > 1 ? std::max(drawn, (int)value_lines * value) : drawn;
+}
+
+int settings_sub_lay(Fonts& f, const Role& role, const char* sub, int drawn, int block, size_t most,
+                     std::vector<std::string>& lines, int& pad, int& sub_y)
+{
+    TextStyle ts = role.style(), ss = sz().settingsSub.style();
+    thread_local TextBlock sb;
+    wrap_block(f, ss, sub, to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge), {1, most}, sb);
+    lines.clear();
+    for (const std::pair<size_t, size_t>& l : sb.lines)
+        lines.emplace_back(sub + l.first, l.second - l.first);
+    if (lines.empty())
+        lines.push_back(sub);
+    int gap = px(kOne), text = (f.ascent(ss.px) + f.descent(ss.px)) * (int)lines.size();
+    int h = block + gap + text + 2 * fx_floor(ts.px * tok::settingsSubPad);
+    pad = (h - drawn - gap - text) / 2;
+    sub_y = pad + drawn + gap;
+    return h;
+}
+
+Rect settings_sub_box(Fonts& f, const std::vector<std::string>& lines, int top, int sub_y, Rect clip,
+                      const LineBox& box)
+{
+    TextStyle ss = sz().settingsSub.style();
+    int line_h = f.ascent(ss.px) + f.descent(ss.px);
+    std::vector<GlowText> st;
+    for (size_t k = 0; k < lines.size(); k++)
+        st.push_back({ss, lines[k].c_str(), to64(tok::hubEdge), top + sub_y + f.ascent(ss.px) + (int)k * line_h});
+    return settings_text_box(f, st, clip, box);
+}
+
+bool draw_settings_sub(Canvas& c, Fonts& f, const std::vector<std::string>& lines, int top, int sub_y, Rect clip,
+                       int a256)
+{
+    TextStyle ss = sz().settingsSub.style();
+    int line_h = f.ascent(ss.px) + f.descent(ss.px);
+    bool ok = true;
+    for (size_t k = 0; k < lines.size(); k++)
+        ok = draw_clipped(c, f, ss, lines[k], to64(tok::hubEdge), top + sub_y + f.ascent(ss.px) + (int)k * line_h, a256,
+                          clip, {}, kWhite) &&
+             ok;
+    return ok;
+}
+
 Zoom tile_zoom(Rect t, fx press) { return {press, (t.x0 + t.x1) * 32, (t.y0 + t.y1) * 32}; }
 
 void draw_art_tile(Canvas& c, const Image* img, Rect t, int b, const Zoom& z)

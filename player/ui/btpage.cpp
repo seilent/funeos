@@ -6,6 +6,7 @@
 #include "../lib/util.h"
 #include "accent.h"
 #include "prefs.h"
+#include "settings.h"
 #include "size.h"
 
 namespace fd {
@@ -800,6 +801,11 @@ int BtPage::settings_hit(fx x, fx y) const
     return -1;
 }
 
+const char* BtPage::row_sub(int i) const
+{
+    return hybrid_row() && i == 0 ? SettingsPage::sub_of(SettingsPage::Key::BtHybrid) : nullptr;
+}
+
 void BtPage::lay() const
 {
     int n = settings_rows();
@@ -809,11 +815,26 @@ void BtPage::lay() const
         return;
     laid_ = true;
     laid_key_ = key;
+    size_t most = (size_t)(tok::textLines >> kFxBits);
     heights_.assign((size_t)n, 0);
+    pads_.assign((size_t)n, 0);
+    bands_.assign((size_t)n, 0);
+    sub_ys_.assign((size_t)n, 0);
     row_lines_.assign((size_t)n, SettingsLines{});
-    for (int i = 0; i < n; i++)
-        heights_[(size_t)i] = settings_row_h(fonts_, role::pageRowTitle, settings_title(i), settings_value(i), {},
-                                             false, (size_t)(tok::textLines >> kFxBits), &row_lines_[(size_t)i]);
+    sub_lines_.assign((size_t)n, {});
+    for (int i = 0; i < n; i++) {
+        size_t k = (size_t)i;
+        int h = settings_row_h(fonts_, role::pageRowTitle, settings_title(i), settings_value(i), {}, false, most,
+                               &row_lines_[k]);
+        bands_[k] = h;
+        if (const char* s = row_sub(i)) {
+            const SettingsLines& l = row_lines_[k];
+            bands_[k] = settings_drawn_h(fonts_, role::pageRowTitle, l.title.size(), l.value.size());
+            h = settings_sub_lay(fonts_, role::pageRowTitle, s, bands_[k], bands_[k], most, sub_lines_[k], pads_[k],
+                                 sub_ys_[k]);
+        }
+        heights_[k] = h;
+    }
     settings_tops(heights_, tops_);
 }
 
@@ -830,9 +851,16 @@ void BtPage::draw_settings(Canvas& c, int64_t now)
             continue;
         PressGlow* g = rest_ ? nullptr : glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr;
         int top = row_px(i);
-        if (!draw_settings_row(c, fonts_, role::pageRowTitle, settings_title(i), settings_value(i), top,
-                               settings_mix(i, now), {}, false, g, now, false, false, heights_[(size_t)i],
-                               (size_t)(tok::textLines >> kFxBits), &row_lines_[(size_t)i]))
+        size_t k = (size_t)i;
+        fx mix = settings_mix(i, now);
+        if (!draw_settings_row(c, fonts_, role::pageRowTitle, settings_title(i), settings_value(i), top + pads_[k],
+                               mix, {}, false, g, now, false, false, bands_[k], (size_t)(tok::textLines >> kFxBits),
+                               &row_lines_[k]))
+            retry_ = true;
+        if (!sub_lines_[k].empty() &&
+            !draw_settings_sub(c, fonts_, sub_lines_[k], top, sub_ys_[k],
+                               Rect{0, top, to64(canvas_w() - tok::hubEdge) >> 6, row_px(i + 1)},
+                               alpha256(fx_lerp(tok::type_settingsSub_alphaDim, tok::type_settingsSub_alpha, mix))))
             retry_ = true;
     }
 }
@@ -864,8 +892,13 @@ void BtPage::row_parts(int i, int top, SettingsParts& p, const LineBox& box) con
 {
     int h = row_px(i + 1) - row_px(i);
     size_t k = (size_t)std::clamp(i, 0, (int)heights_.size() - 1);
-    p = settings_row_parts(fonts_, role::pageRowTitle, settings_title(i), settings_value(i), top, top + h, {},
-                           false, false, box, heights_[k], (size_t)(tok::textLines >> kFxBits), &row_lines_[k]);
+    p = settings_row_parts(fonts_, role::pageRowTitle, settings_title(i), settings_value(i), top + pads_[k], top + h,
+                           {}, false, false, box, bands_[k], (size_t)(tok::textLines >> kFxBits), &row_lines_[k]);
+    if (sub_lines_[k].empty())
+        return;
+    p.band = Rect{0, top, kPortraitW, top + h};
+    p.sub = settings_sub_box(fonts_, sub_lines_[k], top, sub_ys_[k],
+                             Rect{0, top, to64(canvas_w() - tok::hubEdge) >> 6, top + h}.intersect(p.band), box);
 }
 
 bool BtPage::press_served(int64_t now) const

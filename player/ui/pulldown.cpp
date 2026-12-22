@@ -137,7 +137,7 @@ Rect PullDown::dirty(int64_t now) const
         return kScreen;
     Rect d;
     for (int i = 0; i < kItems; i++)
-        if (has(i) && (press_.lit(i, now) != drawn_lit_[i] || value_changed(i)))
+        if (has(i) && (press_.lit(i, now) != drawn_lit_[i] || press_.stale(i, now) || value_changed(i)))
             d = d.unite(box_of(i));
     return d;
 }

@@ -227,20 +227,30 @@ struct Trim {
     bool cut;
 };
 
+constexpr uint32_t kReviveCands = 4;
+
+struct Revive {
+    uint64_t off;
+    uint8_t e[32];
+    uint32_t start[kReviveCands], size[kReviveCands], n;
+};
+
 struct Scan {
-    List lost, mirror, heads, tail, into;
+    List lost, mirror, heads, tail, into, split;
     uint32_t ends[kFatFixHeads], from[kFatFixHeads], slots = 0, longs = 0;
     uint32_t order[kFatFixHeads], orders = 0;
     Slot del[kFatFixHeads * (kLfnMax + 1)];
     uint32_t dels = 0;
     Trim trims[kFatFixHeads];
     uint32_t ntrims = 0, twins = 0;
+    Revive revives[kFatFixHeads];
+    uint32_t nrevives = 0;
     bool entry1 = false, lostdir = false, cycle = false, knot = false;
     const char* veto = nullptr;
     bool make(FatAlloc& a)
     {
         return lost.make(a, kFatFixClusters) && mirror.make(a, kFatFixClusters) && heads.make(a, kFatFixFew) &&
-               tail.make(a, kFatFixClusters) && into.make(a, kFatFixClusters);
+               tail.make(a, kFatFixClusters) && into.make(a, kFatFixClusters) && split.make(a, kFatFixFew);
     }
     void drop(FatAlloc& a)
     {
@@ -249,6 +259,7 @@ struct Scan {
         heads.b.drop(a);
         tail.b.drop(a);
         into.b.drop(a);
+        split.b.drop(a);
     }
     uint32_t cuts() const { return slots < kFatFixHeads ? slots : kFatFixHeads; }
     void end(uint32_t keep, uint32_t at)
@@ -286,6 +297,20 @@ public:
     uint32_t* crc1() { return crc_.p; }
     uint32_t* crc2() { return crc2_.p; }
     const uint8_t* fsinfo() const { return fsinfo_; }
+    bool lost_chain(uint32_t start, uint64_t want, std::vector<uint32_t>& out)
+    {
+        uint32_t c = start, v = 0, bad = bad_value(g_.bits);
+        for (uint64_t n = 1;; n++) {
+            if (c < 2 || c >= g_.max_cluster || !lost_at(c) || out.size() >= kFatFixClusters || !fat(c, &v))
+                return false;
+            out.push_back(c);
+            if (v > bad)
+                return n == want;
+            if (v == 0 || v == bad || n >= want)
+                return false;
+            c = v;
+        }
+    }
 
 private:
     bool fail(int code, const char* why)
@@ -360,11 +385,12 @@ private:
     void order();
     bool cut_to(uint32_t c, uint32_t w) const;
     bool lost_at(uint32_t c) const;
-    bool file(uint32_t start, uint32_t size, uint8_t place, uint64_t off, const uint8_t* e);
+    int file(uint32_t start, uint32_t size, uint8_t place, uint64_t off, const uint8_t* e);
     void trim(uint64_t off, const uint8_t* e, uint32_t keep, uint32_t kept, bool cut);
     void note(const char* form, uint32_t i);
     void path_of(uint32_t i, std::string& out);
     void twin(const Level& l, uint32_t i, const uint8_t* e);
+    void revive(const Level& l, uint32_t i, uint32_t n, const uint8_t* e);
     bool enter(uint32_t start, uint8_t place, uint64_t at, uint32_t at_i);
     bool drop(const Level& l, uint32_t i, const uint8_t* e);
     bool load(const Level& l, uint32_t* n);
@@ -611,7 +637,7 @@ void Checker::trim(uint64_t off, const uint8_t* e, uint32_t keep, uint32_t kept,
     t.cut = cut;
 }
 
-bool Checker::file(uint32_t start, uint32_t size, uint8_t place, uint64_t off, const uint8_t* e)
+int Checker::file(uint32_t start, uint32_t size, uint8_t place, uint64_t off, const uint8_t* e)
 {
     bool ours = place == kAtSvc || place == kAtArt;
     if (!pass_) {
@@ -622,15 +648,15 @@ bool Checker::file(uint32_t start, uint32_t size, uint8_t place, uint64_t off, c
     if (start == 0) {
         if (size > 0)
             c_.start0_size++;
-        return false;
+        return 0;
     }
     if (start < 2 || start >= g_.max_cluster) {
         c_.start_range++;
-        return false;
+        return 0;
     }
     if (seen(start)) {
         c_.revisit++;
-        return true;
+        return 1;
     }
     see(start);
     reached_++;
@@ -653,8 +679,10 @@ bool Checker::file(uint32_t start, uint32_t size, uint8_t place, uint64_t off, c
         scan_->tail.n = from;
     if (!stop_ && !end && !pass_ && n >= 2 && n - 1 < want && c_.into_free > frees)
         trim(off, e, prev, (uint32_t)(n - 1), true);
+    if (!stop_ && !end && !pass_ && n == 1 && c_.into_free > frees)
+        return 2;
     if (stop_ || !end || pass_)
-        return false;
+        return 0;
     if (size == 0)
         c_.size0_start++;
     else if (n < want) {
@@ -672,7 +700,7 @@ bool Checker::file(uint32_t start, uint32_t size, uint8_t place, uint64_t off, c
             scan_->longs++;
         }
     }
-    return false;
+    return 0;
 }
 
 bool Checker::enter(uint32_t start, uint8_t place, uint64_t at, uint32_t at_i)
@@ -913,6 +941,70 @@ void Checker::twin(const Level& l, uint32_t i, const uint8_t* e)
     }
 }
 
+bool short_lead(int b)
+{
+    return b == 0x05 || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') ||
+           (b > 0x20 && b < 0x7F && strchr("!#$%&'()-@^_`{}~", b));
+}
+
+size_t gone_name(const uint8_t* unit, uint32_t j, uint16_t* out)
+{
+    static const int at[13] = {1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30};
+    const uint8_t* e = unit + (size_t)j * 32;
+    if (j == 0 || unit[(size_t)(j - 1) * 32 + 11] != 0x0F)
+        return 0;
+    uint8_t sum = unit[(size_t)(j - 1) * 32 + 13], t[11];
+    memcpy(t, e, 11);
+    bool named = false;
+    for (int b = 1; b < 256 && !named; b++) {
+        t[0] = (uint8_t)b;
+        named = alias_sum(t) == sum && short_lead(b);
+    }
+    if (!named)
+        return 0;
+    size_t len = 0;
+    for (uint32_t k = 1; k <= kLfnMax; k++) {
+        const uint8_t* x = k <= j ? unit + (size_t)(j - k) * 32 : nullptr;
+        if (!x || x[11] != 0x0F || x[0] != 0xE5 || x[13] != sum)
+            return len && len % 13 == 0 ? len : 0;
+        for (int c = 0; c < 13; c++) {
+            uint16_t v = le16(x + at[c]);
+            if (v == 0 || v == 0xFFFF)
+                return len;
+            out[len++] = v;
+        }
+    }
+    return 0;
+}
+
+void Checker::revive(const Level& l, uint32_t i, uint32_t n, const uint8_t* e)
+{
+    uint16_t a[kLfnMax * 13], b[kLfnMax * 13];
+    uint32_t ra = 0;
+    size_t la = long_name(unit_.p, i, a, &ra);
+    Revive r{};
+    for (uint32_t j = 0; la && j < n && r.n < kReviveCands; j++) {
+        const uint8_t* x = unit_.p + (size_t)j * 32;
+        if (j == i || x[0] != 0xE5 || x[11] == 0x0F || (x[11] & 0x18))
+            continue;
+        uint32_t start = entry_start(x, g_.bits), size = le32(x + 28);
+        size_t lb = size && start >= 2 && start < g_.max_cluster ? gone_name(unit_.p, j, b) : 0;
+        if (!lb || !temp_of(b, lb, a, la))
+            continue;
+        r.start[r.n] = start;
+        r.size[r.n++] = size;
+    }
+    if (!r.n)
+        return;
+    c_.twin_dead++;
+    note("revive", i);
+    if (!scan_ || scan_->nrevives >= kFatFixHeads)
+        return;
+    r.off = unit_off(l) + (uint64_t)i * 32;
+    memcpy(r.e, e, 32);
+    scan_->revives[scan_->nrevives++] = r;
+}
+
 int named(Level& l, const uint8_t* e, const char* const* want, int n)
 {
     int lfn = l.name;
@@ -963,9 +1055,11 @@ bool Checker::scan(Level& l, uint32_t n)
             if (hit)
                 (k == 2 ? art_hit_ : hit_[top_])[i >> 3] |= (uint8_t)(1 << (i & 7));
         } else {
-            if (file(entry_start(e, g_.bits), le32(e + 28), l.place, unit_off(l) + (uint64_t)i * 32, e) && !pass_ &&
-                l.cluster)
+            int r = file(entry_start(e, g_.bits), le32(e + 28), l.place, unit_off(l) + (uint64_t)i * 32, e);
+            if (r == 1 && !pass_ && l.cluster)
                 twin(l, i, e);
+            else if (r == 2 && l.cluster)
+                revive(l, i, n, e);
         }
     }
     bool zero = !live && l.cluster;
@@ -1202,6 +1296,8 @@ void Checker::phase_l()
                     scan_->veto = "veto";
                 } else if (v == 0) {
                     scan_->mirror.add(c);
+                } else {
+                    scan_->split.add(c);
                 }
             }
             if (c < 2 || v == 0 || v == bad || seen(c))
@@ -2871,7 +2967,8 @@ void Repair::repair(Checker& ck, Scan& scan)
                c_.why.empty() && !c_.long_chain && !c_.long_svc && !c_.size0_start && !c_.erased && !c_.backup_boot &&
                !c_.fsinfo_sig;
     bool fixes = !second_ && !art && !c_.partial && c_.exit == kFatBlocking && c_.why.empty() &&
-                 (scan.ntrims || scan.twins) && c_.short_chain == c_.cut_short && c_.into_free == c_.cut_free &&
+                 (scan.ntrims || scan.twins || scan.nrevives) && c_.short_chain == c_.cut_short &&
+                 c_.into_free == c_.cut_free + c_.twin_dead && scan.nrevives == c_.twin_dead &&
                  scan.ntrims == c_.cut_short + c_.cut_free && c_.revisit == c_.twin_temp &&
                  scan.twins == c_.twin_temp && !c_.through_bad && !c_.start_range && !c_.start0_size &&
                  !c_.range_reached && !c_.depth && !c_.bad_bpb && !c_.art_drop && !c_.art_cut && !c_.long_svc &&
@@ -2928,6 +3025,33 @@ void Repair::repair(Checker& ck, Scan& scan)
             ends_.push_back(x.keep);
         edits_.push_back({x.off, entry_start(x.e, g.bits), (uint32_t)(held < had ? held : had)});
     }
+    uint32_t revived = 0;
+    for (uint32_t t = 0; fixes && t < scan.nrevives; t++) {
+        const Revive& x = scan.revives[t];
+        std::vector<uint32_t> keep, chain;
+        uint32_t pick = kReviveCands;
+        for (uint32_t k = 0; k < x.n; k++) {
+            chain.clear();
+            if (!std::binary_search(scan.heads.begin(), scan.heads.end(), x.start[k]) ||
+                !ck.lost_chain(x.start[k], ((uint64_t)x.size[k] + g.csize() - 1) / g.csize(), chain))
+                continue;
+            if (pick != kReviveCands)
+                return refuse("veto");
+            pick = k;
+            keep.swap(chain);
+        }
+        if (pick == kReviveCands || scan.split.n > scan.split.cap)
+            return refuse("veto");
+        edits_.push_back({x.off, x.start[pick], x.size[pick]});
+        for (uint32_t c : keep) {
+            if (std::binary_search(scan.split.begin(), scan.split.end(), c))
+                return refuse("veto");
+            auto at = std::lower_bound(targets_.begin(), targets_.end(), c);
+            if (at != targets_.end() && *at == c)
+                targets_.erase(at);
+        }
+        revived += (uint32_t)keep.size();
+    }
     std::sort(ends_.begin(), ends_.end());
     std::sort(edits_.begin(), edits_.end(), edit_before);
     entry1_ = !art && (c_.dirty_fat1 || scan.entry1);
@@ -2959,7 +3083,7 @@ void Repair::repair(Checker& ck, Scan& scan)
     for (uint32_t i : secs)
         if (std::find(order.begin(), order.end(), unit(i)) == order.end())
             order.push_back(unit(i));
-    fi_free_ = c_.free + (art ? 0 : c_.lost) + scan.tail.n;
+    fi_free_ = c_.free + (art ? 0 : c_.lost - revived) + scan.tail.n;
     fi_next_ = c_.fsinfo_next;
     std::vector<Item> items, late;
     std::vector<Pl> plan, seen;
@@ -2992,6 +3116,9 @@ void Repair::repair(Checker& ck, Scan& scan)
                 return false;
         for (uint32_t j = 0; j < scan.ntrims; j++)
             if (scan.trims[j].off / 512 == s && memcmp(cur + scan.trims[j].off % 512, scan.trims[j].e, 32))
+                return false;
+        for (uint32_t j = 0; j < scan.nrevives; j++)
+            if (scan.revives[j].off / 512 == s && memcmp(cur + scan.revives[j].off % 512, scan.revives[j].e, 32))
                 return false;
         return true;
     };
@@ -3182,13 +3309,14 @@ void Repair::repair(Checker& ck, Scan& scan)
     }
     if (o_.progress)
         o_.progress->end(items.size());
-    c_.fix_lost = art ? 0 : scan.lost.n;
+    c_.fix_lost = art ? 0 : scan.lost.n - revived;
     c_.fix_mirror = art ? 0 : scan.mirror.n;
     c_.fix_long = scan.longs;
     c_.fix_drop = art ? c_.art_drop : 0;
     c_.fix_cut = art ? c_.art_cut : 0;
     c_.fix_trim = fixes ? scan.ntrims : 0;
     c_.fix_twin = fixes ? scan.twins : 0;
+    c_.fix_revive = fixes ? scan.nrevives : 0;
     c_.fix_dirty_state = !art && c_.dirty_state;
     c_.fix_dirty_fat1 = entry1_ && c_.dirty_fat1;
     if (info && fsinfo) {
@@ -3627,6 +3755,7 @@ std::string fat_results(const FatCheck& c)
     n("cut_short", c.cut_short);
     n("cut_free", c.cut_free);
     n("twin_temp", c.twin_temp);
+    n("twin_dead", c.twin_dead);
     n("erased", c.erased);
     n("erased_art", c.erased_art);
     n("fat2_sectors", c.fat2_sectors);
@@ -3661,6 +3790,7 @@ std::string fat_results(const FatCheck& c)
     n("fix_cut", c.fix_cut);
     n("fix_trim", c.fix_trim);
     n("fix_twin", c.fix_twin);
+    n("fix_revive", c.fix_revive);
     n("fix_dirty_state", c.fix_dirty_state);
     n("fix_dirty_fat1", c.fix_dirty_fat1);
     n("fix_fsinfo_free", c.fix_fsinfo_free);
@@ -4163,7 +4293,7 @@ bool fat_repairable(const std::string& results, bool* few)
         return false;
     bool trig = false, art = false, two = false;
     uint64_t drops = 0, cuts = 0, lost = 0, chains = 0, shorts = 0, frees = 0, cut_shorts = 0, cut_frees = 0;
-    uint64_t visits = 0, twins = 0;
+    uint64_t visits = 0, twins = 0, deads = 0;
     static const char* const kNo[] = {"why",         "bad_bpb",     "media_both", "media_fat1", "long_chain",
                                       "size0_start", "backup_boot", "fsinfo_sig", "partial"};
     static const char* const kOut[] = {"through_bad", "start_range", "start0_size", "range_reached",
@@ -4202,10 +4332,13 @@ bool fat_repairable(const std::string& results, bool* few)
             visits = v;
         else if (w[0] == "twin_temp")
             twins = v;
+        else if (w[0] == "twin_dead")
+            deads = v;
     }
     bool found = shorts || frees || visits;
-    bool fixes = cls == kFatBlocking && !art && found && shorts == cut_shorts && frees == cut_frees &&
-                 shorts + frees <= kFatFixHeads && visits == twins && twins <= kFatFixHeads;
+    bool fixes = cls == kFatBlocking && !art && found && shorts == cut_shorts && frees == cut_frees + deads &&
+                 shorts + cut_frees <= kFatFixHeads && deads <= kFatFixHeads && visits == twins &&
+                 twins <= kFatFixHeads;
     if (cls == kFatBlocking && found && !fixes)
         return false;
     art = art && drops <= kFatFixHeads && cuts <= kFatFixHeads;

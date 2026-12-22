@@ -3902,6 +3902,7 @@ void SdMachine::check_end(char stopped)
     std::string res = read_small(p_.check_out), why, found, crc, rvol;
     int cls = !res.empty() && res[0] >= '0' && res[0] <= '9' ? atoi(res.c_str()) : -1;
     bool dirty = false;
+    std::vector<std::string> named;
     static const char* const kFound[] = {"bad_bpb",    "media_both", "media_fat1",    "revisit",     "into_free",
                                          "through_bad", "short_chain", "start_range", "start0_size", "range_reached",
                                          "depth",      "art_drop",   "art_cut",       "lost",        "lost_chains",
@@ -3921,12 +3922,16 @@ void SdMachine::check_end(char stopped)
             crc = v;
         else if (k == "vol")
             rvol = v;
+        else if (k == "entry")
+            named.push_back(v);
         for (const char* f : kFound)
             if (k == f)
                 found += (found.empty() ? "" : ", ") + v + " " + k;
     }
     bool mt = (state_ == SdState::Mounted || (state_ == SdState::Releasing && phase_ == Phase::Hold)) && mounted();
     log_event("funeos: sd check ended, class %d\n", cls);
+    for (auto& s : named)
+        fprintf(stderr, "funeos: sd check found: %s\n", s.c_str());
     if (!mt) {
         fprintf(stderr, "funeos: sd check ended class %d with the card gone\n", cls);
         return;
@@ -3940,6 +3945,8 @@ void SdMachine::check_end(char stopped)
     bool few = false, repairable = fat_repairable(res, &few);
     bool ex = have_vol_ && vol_.fs == "exfat";
     bool art = cls == kFatBlocking && repairable && !ex;
+    bool trimmed = art && (found.find(" short_chain") != std::string::npos ||
+                           found.find(" into_free") != std::string::npos);
     std::string state = fat_rerun_state(cls, dirty, crc);
     bool stale = was.veto == "cap" && !crc.empty() && was.veto_crc == crc && (cls == kFatClean || cls == kFatReport) &&
                  repairable && few && was.cap_rerun != state;
@@ -4049,7 +4056,11 @@ void SdMachine::check_end(char stopped)
         return;
     case kFatBlocking:
     case kFatMismatch:
-        if (art) {
+        if (trimmed) {
+            fprintf(stderr, "funeos: sd check errors: %s, card read only%s\n", found.c_str(),
+                    fix ? " until repaired" : "");
+            mark("errors");
+        } else if (art) {
             fprintf(stderr, "funeos: sd check errors only in the art cache: %s, card read only%s\n", found.c_str(),
                     fix ? " until repaired" : "");
             mark("errors");
@@ -4471,7 +4482,8 @@ void SdMachine::repair_end()
 int SdMachine::fold(const std::string& res, const FatVolume& v, bool* ro_only, bool* need, bool* card)
 {
     int cls = !res.empty() && res[0] >= '0' && res[0] <= '9' ? atoi(res.c_str()) : -1;
-    std::string why, crc, lost = "0", writes = "0", drops = "0", cuts = "0";
+    std::string why, crc, lost = "0", writes = "0", drops = "0", cuts = "0", more;
+    std::vector<std::string> named;
     bool dirty = false, dropped = false, art = false;
     for (size_t a = res.find('\n'); a != std::string::npos && a + 1 < res.size();) {
         size_t b = res.find('\n', a + 1);
@@ -4490,6 +4502,10 @@ int SdMachine::fold(const std::string& res, const FatVolume& v, bool* ro_only, b
             drops = val;
         else if (k == "fix_cut")
             cuts = val;
+        else if (k.compare(0, 4, "fix_") == 0)
+            more += ", " + line;
+        else if (k == "entry")
+            named.push_back(val);
         else if (k == "writes")
             writes = val;
         else if (k == "redo_drop")
@@ -4562,10 +4578,12 @@ int SdMachine::fold(const std::string& res, const FatVolume& v, bool* ro_only, b
     *ro_only = cls == kFatBlocking || cls == kFatMismatch;
     *need = cls == kFatRepaired || (cls != kFatClean && cls != kFatReport && cls != kFatNotChecked && !*ro_only) ||
             (cls == kFatNotChecked && kept == "deep");
-    if (cls == kFatRepaired)
-        fprintf(stderr, "funeos: sd repair: %s art folders dropped, %s cut, %s lost freed, %s writes\n", drops.c_str(),
-                cuts.c_str(), lost.c_str(), writes.c_str());
-    else if (cls == kFatBlocking && why == "torn")
+    if (cls == kFatRepaired) {
+        fprintf(stderr, "funeos: sd repair: %s art folders dropped, %s cut, %s lost freed, %s writes%s\n",
+                drops.c_str(), cuts.c_str(), lost.c_str(), writes.c_str(), more.c_str());
+        for (auto& s : named)
+            fprintf(stderr, "funeos: sd repair fixed: %s\n", s.c_str());
+    } else if (cls == kFatBlocking && why == "torn")
         fprintf(stderr, "funeos: sd repair stopped: a torn sector, card read only\n");
     else if (cls < 0)
         fprintf(stderr, "funeos: sd repair ended with no result\n");

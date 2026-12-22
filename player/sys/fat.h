@@ -101,8 +101,9 @@ struct FatCheck {
     bool fsinfo_sig = false, fsinfo_free = false, fsinfo_next = false, backup_boot = false, backup_fsinfo = false;
     uint32_t revisit = 0, into_free = 0, through_bad = 0, short_chain = 0, start_range = 0, start0_size = 0;
     uint32_t range_reached = 0, depth = 0, art_drop = 0, art_cut = 0, erased = 0, erased_art = 0;
-    bool bad_bpb = false, media_both = false, media_fat1 = false;
+    bool bad_bpb = false, media_both = false, media_fat1 = false, partial = false;
     uint32_t lost = 0, lost_chains = 0, range_lost = 0, long_chain = 0, long_svc = 0, long_art = 0, size0_start = 0;
+    uint32_t cut_short = 0, cut_free = 0;
     uint32_t range[64] = {};
     uint32_t range_n = 0;
     uint64_t walk_bytes = 0, walk_reads = 0, budget = 0, files = 0, dirs = 0;
@@ -110,10 +111,11 @@ struct FatCheck {
     size_t heap_peak = 0;
     bool has_crc = false;
     uint32_t fat_crc = 0;
-    uint32_t fix_lost = 0, fix_mirror = 0, fix_long = 0, fix_drop = 0, fix_cut = 0;
+    uint32_t fix_lost = 0, fix_mirror = 0, fix_long = 0, fix_drop = 0, fix_cut = 0, fix_trim = 0;
     uint32_t redo = 0, restored = 0, writes = 0, guard = 0;
     bool fix_dirty_state = false, fix_dirty_fat1 = false, fix_fsinfo_free = false, fix_fsinfo_next = false;
     std::string redo_drop, fp, vol;
+    std::vector<std::string> named;
     bool dirty() const { return dirty_state || dirty_fat1; }
     bool blocking() const;
     bool report() const;
@@ -163,11 +165,17 @@ struct FatFileStore : FatStore {
     std::vector<std::string> list(const std::string& dir) override;
 };
 
+struct FatEdit {
+    uint64_t off;
+    uint32_t start, size;
+};
+
 struct FatGuard {
     FatGeom g;
     std::vector<uint32_t> entries, ends;
     std::vector<std::pair<uint32_t, uint32_t>> olds;
     std::vector<uint64_t> dels;
+    std::vector<FatEdit> edits;
     std::vector<std::pair<uint64_t, uint64_t>> windows;
     bool entry1 = false;
     uint32_t fires = 0;

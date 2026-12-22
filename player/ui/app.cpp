@@ -8087,6 +8087,7 @@ void App::style_switch(int64_t now)
             backend_.warm_layers(WarmBy::OvPage, fd::Warm::Rest, &over_src_, nullptr, 0);
             backend_.warm_layers(WarmBy::Pull, fd::Warm::Rest, &over_src_, nullptr, 0);
             backend_.warm_layers(WarmBy::Fan, fd::Warm::Rest, &over_src_, nullptr, 0);
+            backend_.warm_layers(WarmBy::KbAhead, fd::Warm::Ahead, &over_src_, nullptr, 0);
             press_warm(nullptr, 0);
             home_warm_.clear();
             qp_warm_on_ = rest_warm_on_ = rest_switch_on_ = rest_arrive_ = rest_warm_under_ = list_drag_on_ = false;
@@ -10938,7 +10939,7 @@ uint32_t App::page_screen() const
         return kPageSaver;
     if (storage_)
         return 6;
-    uint64_t s = lock_sig();
+    uint64_t s = lock_sig(true);
     return (uint32_t)(s ^ (s >> 32)) | 8u;
 }
 
@@ -15451,11 +15452,11 @@ void App::lock_text()
     lock_.set_clock(clock_text());
 }
 
-uint64_t App::lock_sig() const
+uint64_t App::lock_sig(bool page) const
 {
     uint64_t h = 1469598103934665603ull;
     auto mix = [&h](uint64_t v) { h = (h ^ v) * 1099511628211ull; };
-    mix((uint64_t)phase_);
+    mix((uint64_t)(page && phase_ == Phase::PageEnter ? Phase::Page : phase_));
     mix(qp_front_);
     for (const StackEntry& e : stack_)
         mix((uint64_t)e.id + 1);
@@ -24124,6 +24125,8 @@ void App::search_tick(int64_t now)
     }
     if (search_kbd_ && phase_ == Phase::Page && top() != PageId::Search)
         search_kbd_ = false;
+    if (prep1_.ahead && !search_kbd_)
+        prep1_ = {};
     if (search_kbd_ && phase_ == Phase::Page && over_ == Over::None && !storage_) {
         own_open_ = true;
         search_keyboard(now);
@@ -27006,7 +27009,7 @@ void App::run_event(const Event& e, int64_t now)
         kbd_down_x_ = e.x;
         kbd_down_y_ = e.y;
         kbd_touch(now);
-    } else if (prep1_.kind == Over::Keyboard &&
+    } else if (prep1_.kind == Over::Keyboard && !prep1_.ahead &&
                (e.kind == Ev::TouchUp || (e.kind == Ev::TouchMove && !touch_tap(kbd_down_x_, kbd_down_y_, e.x, e.y)))) {
         prep1_ = {};
     }
@@ -27616,7 +27619,7 @@ void App::handle(Event e, int64_t now)
         }
         if (e.kind == Ev::TouchDown && phase_ == Phase::Page && hub_page(top()) && hub_at(top()).letter_pressed())
             jump_prepare(now);
-        if (e.kind == Ev::TouchUp)
+        if (e.kind == Ev::TouchUp && !prep1_.ahead)
             prep1_ = {};
         if (prep)
             press_start(now);
@@ -32451,7 +32454,8 @@ bool App::pull_event(const Event& e, int64_t now)
         return true;
     }
     if (e.kind == Ev::TouchUp) {
-        prep1_ = {};
+        if (!prep1_.ahead)
+            prep1_ = {};
         pd_arm_ = false;
         if (touch_tap(pd_x_, pd_y_, e.x, e.y) && e.ms - pd_at_ < ms(tok::input_keyHoldMs)) {
             if (over_ == Over::PullDown)
@@ -41667,6 +41671,7 @@ void App::move_swap(int64_t at)
     } else {
         phase_ = Phase::PageEnter;
         show_page_thumb(at);
+        kbd_ahead(at);
     }
     phase_start_ = held > 0 ? at : move_.swap_at();
     phase_end_ = move_.end_at();
@@ -46127,10 +46132,12 @@ void App::kbd_warm()
             k->keys_refresh();
     }
     kbd_step();
-    const uint16_t ids[] = {kOvKeys, kOvFan, kOvRing};
+    const uint16_t ids[] = {kOvKeys, kOvFan, kOvRing}, ahead[] = {kOvPage, kOvKeys};
+    bool kb = prep && prep1_.ahead;
     fd::Warm owner = prep ? fd::Warm::Press : kbd_.fan_ahead() ? fd::Warm::Ahead : fd::Warm::Rest;
-    int n = prep || wipe ? 1 : on ? 2 + kbd_.fan_ringed() : 0;
+    int n = kb ? 0 : prep || wipe ? 1 : on ? 2 + kbd_.fan_ringed() : 0;
     backend_.warm_layers(WarmBy::Fan, owner, &over_src_, ids, n);
+    backend_.warm_layers(WarmBy::KbAhead, fd::Warm::Ahead, &over_src_, ahead, kb ? 2 : 0);
     if (!on)
         kbd_prep_ = Keyboard();
 }
@@ -47464,6 +47471,20 @@ void App::kbd_prepare(KbRequest r, const std::string& word, int64_t now)
     }
     over_preps_++;
     prep1_ = {Over::Keyboard, 0, std::move(key)};
+}
+
+void App::kbd_ahead(int64_t now)
+{
+    if constexpr (Backend::kWarm) {
+        if (!search_kbd_ || stack_.empty() || top() != PageId::Search || over_ != Over::None || storage_ ||
+            kbd_.active())
+            return;
+        kbd_prepare(search_request(), search_open_word(), now);
+        if (prep1_.kind != Over::Keyboard)
+            return;
+        prep1_.ahead = true;
+        page_form(false, true, true, false, Rect{});
+    }
 }
 
 void App::pull_layer_prep(int64_t now)

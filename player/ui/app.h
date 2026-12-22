@@ -3159,7 +3159,7 @@ private:
     void lock_hide();
     void lock_end();
     void lock_text();
-    uint64_t lock_sig() const;
+    uint64_t lock_sig(bool page = false) const;
     uint64_t lock_gen() const;
     void lock_check();
     bool lock_keeps() const;
@@ -3828,6 +3828,7 @@ private:
     void kbd_long(int64_t now);
     bool touch_keyboard(KbRequest& r, std::string& word);
     void kbd_prepare(KbRequest r, const std::string& word, int64_t now);
+    void kbd_ahead(int64_t now);
     void pull_layer_prep(int64_t now);
     bool prep_take(Over kind, const std::string& key);
     void vol_ops(int64_t now, Presenter& p);
@@ -4906,6 +4907,7 @@ private:
         Over kind = Over::None;
         uint32_t gen = 0;
         std::string key;
+        bool ahead = false;
     };
     LayerPrep prep1_;
     Rect jdeco_at_[JumpGrid::kDecos];

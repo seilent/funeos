@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "49"},
+    {"minor", "50"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -804,6 +804,7 @@ inline constexpr Tag kTags[] = {
     {"LRC_PUT", 4, "crc", "u32", Kind::U32, false},
     {"LRC_PUT", 5, "snapRev", "u32", Kind::U32, false},
     {"LRC_PUT", 6, "phoneFile", "u64", Kind::U64, false},
+    {"LRC_PUT", 7, "src", "FETCH_SRC", Kind::Enum, false},
     {"LRC_PUT.reply", 1, "lyrics", "bool", Kind::Bool, false},
     {"LRC_PUT.reply", 2, "lyricsPlain", "bool", Kind::Bool, false},
     {"LRC_PUT.reply", 3, "lyricsSyl", "u8", Kind::U8, false},
@@ -1182,6 +1183,7 @@ inline constexpr Tag kTags[] = {
     {"LRC_DOC", 4, "rawBytes", "u32", Kind::U32, false},
     {"LRC_DOC", 5, "data", "bytes", Kind::Bytes, false},
     {"LRC_DOC", 6, "crc", "u32", Kind::U32, false},
+    {"LRC_DOC", 7, "src", "FETCH_SRC", Kind::Enum, false},
     {"LRC_DOC.reply", 1, "lyrics", "bool", Kind::Bool, false},
     {"LRC_DOC.reply", 2, "lyricsPlain", "bool", Kind::Bool, false},
     {"LRC_DOC.reply", 3, "lyricsSyl", "u8", Kind::U8, false},
@@ -1385,12 +1387,12 @@ inline constexpr Tag kTags[] = {
     {"SkipRec", 6, "req", "u64", Kind::U64, false},
     {"SkipRec", 7, "ageS", "u32", Kind::U32, false},
 };
-inline constexpr int kTagCount = 848;
+inline constexpr int kTagCount = 850;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 49;
+inline constexpr int64_t minor = 50;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -2272,6 +2274,7 @@ inline constexpr uint8_t text = 3;
 inline constexpr uint8_t crc = 4;
 inline constexpr uint8_t snapRev = 5;
 inline constexpr uint8_t phoneFile = 6;
+inline constexpr uint8_t src = 7;
 }
 namespace LRC_PUT_reply {
 inline constexpr uint8_t lyrics = 1;
@@ -2878,6 +2881,7 @@ inline constexpr uint8_t snapRev = 3;
 inline constexpr uint8_t rawBytes = 4;
 inline constexpr uint8_t data = 5;
 inline constexpr uint8_t crc = 6;
+inline constexpr uint8_t src = 7;
 }
 namespace LRC_DOC_reply {
 inline constexpr uint8_t lyrics = 1;

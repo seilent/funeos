@@ -106,6 +106,8 @@ void LinkServer::lyrics(Peer& p, LinkCommand& c, int64_t now)
         code = proto::err::busy;
     else if ((card = card_cause()))
         code = card_err(p);
+    else if (put && c.body.has("src") && c.body.u("src") > (uint64_t)FetchSrc::Hand)
+        code = proto::err::badValue;
     else if (c.body.has("phoneFile"))
         code = doc || off < -proto::lyrOffsetMaxMs || off > proto::lyrOffsetMaxMs ? (uint8_t)proto::err::badValue
                                                                                    : phone_lrc(p, c, put, rel);
@@ -142,6 +144,8 @@ void LinkServer::lyrics(Peer& p, LinkCommand& c, int64_t now)
     if (rel.empty())
         j.tracks.push_back(t);
     j.rel = rel;
+    if (put && c.body.has("src"))
+        j.src = (FetchSrc)c.body.u("src");
     if (doc) {
         j.doc = true;
         j.data = text->s;

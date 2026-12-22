@@ -4356,6 +4356,14 @@ std::vector<uint32_t> play_tracks(const Snapshot& s, const std::vector<uint64_t>
     return out;
 }
 
+bool hand_copy(const std::string& path)
+{
+    std::vector<uint8_t> b;
+    FetchSrc src = FetchSrc::None;
+    bool ro = false;
+    return read_file(path, b, kLrcCap) && lrc_prov(b.data(), b.size(), src, ro) && src == FetchSrc::Hand;
+}
+
 }
 
 void ArtService::lrc_job(LrcJob& j)
@@ -4410,8 +4418,13 @@ void ArtService::lrc_job(LrcJob& j)
         else
             j.text = std::move(raw);
     }
-    if (j.kind == LrcJob::Put)
+    if (j.kind == LrcJob::Put) {
         lrc_prov_strip(j.text);
+        if (j.src != FetchSrc::None && !j.text.empty())
+            j.text = lrc_prov_line(j.src, false) + j.text;
+        if (doc == LrcCode::Ok && j.text.size() > kLrcCap)
+            doc = LrcCode::TooBig;
+    }
     if (!j.rel.empty()) {
         std::string path = lrc_store_path(card_dir_, j.rel);
         uint64_t key = lrc_store_key(j.rel), was = 0;
@@ -6042,7 +6055,7 @@ void ArtService::tag_one(size_t i, LrcDone& d)
                 continue;
             struct stat st;
             PathRec pr;
-            if (stat(lrc_ix_.path(keys[k]).c_str(), &st) == 0) {
+            if (stat(lrc_ix_.path(keys[k]).c_str(), &st) == 0 && !hand_copy(lrc_ix_.path(keys[k]))) {
                 if (!had && tag_snap_->path(m.track, pr)) {
                     LrcSource src = lyrics_for(*tag_snap_, m.track, lrc_path(card_root_ + "/" + pr.path)).source;
                     shown = src != LrcSource::Beside && src != LrcSource::Tag;

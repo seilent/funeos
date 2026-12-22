@@ -25845,6 +25845,8 @@ void App::overlay_drop(int64_t now)
 {
     if (over_ == Over::Dialog)
         dialog_dismiss(now);
+    else if (over_ == Over::PullDown)
+        pull_dismiss();
     if (kbd_.active())
         kbd_.close();
     close_value_sheet(true, true, now);

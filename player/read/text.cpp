@@ -2,6 +2,7 @@
 
 #include <cstring>
 
+#include "../lib/hidden.h"
 #include "../lib/util.h"
 
 namespace fd {
@@ -141,12 +142,13 @@ void Shown::add(std::string_view s)
             space = n > 0;
             continue;
         }
-        if (text_hidden(c))
+        if (text_mark(c))
             continue;
         char u[4];
         uint32_t k = utf8_emit(c, u);
+        uint32_t t = c == 0x1f3f4 ? (uint32_t)text_flag_tags((const char*)p, (const char*)end) : 0;
         uint32_t lead = space ? 1 : 0;
-        if (n + lead + k > cap) {
+        if (n + lead + k + t > cap) {
             full = true;
             break;
         }
@@ -155,6 +157,9 @@ void Shown::add(std::string_view s)
         space = false;
         memcpy(b + n, u, k);
         n += k;
+        memcpy(b + n, p, t);
+        n += t;
+        p += t;
     }
 }
 

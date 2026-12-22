@@ -23,6 +23,32 @@ export function utf8(s) {
   return Uint8Array.from(out);
 }
 
+function hiddenMark(c) {
+  return c < 0x20 || c === 0x7f || (c >= 0x80 && c < 0xa0) || c === 0xad || c === 0x61c || c === 0x180e ||
+    c === 0x200b || c === 0x200e || c === 0x200f || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x2069) ||
+    c === 0xfeff || (c >= 0xfff9 && c <= 0xfffb) || (c >= 0xe0000 && c <= 0xe007f);
+}
+
+export function marks(s) {
+  const cps = Array.from(s);
+  const out = [];
+  for (let i = 0; i < cps.length; i++) {
+    const c = cps[i].codePointAt(0);
+    if (c === 0x1f3f4) {
+      let j = i + 1;
+      while (j < cps.length && cps[j].codePointAt(0) >= 0xe0020 && cps[j].codePointAt(0) <= 0xe007e)
+        j++;
+      if (j > i + 1 && j < cps.length && cps[j].codePointAt(0) === 0xe007f) {
+        out.push({ text: cps.slice(i, j + 1).join(''), hidden: false });
+        i = j;
+        continue;
+      }
+    }
+    out.push({ text: cps[i], hidden: hiddenMark(c) });
+  }
+  return out;
+}
+
 export function text(b) {
   let s = '';
   for (let i = 0; i < b.length;) {

@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <unistd.h>
 
+#include "../lib/hidden.h"
 #include "../lib/util.h"
 #include "text.h"
 
@@ -106,9 +107,13 @@ bool shown_ok(const BlobStr& s, const char* pool, uint32_t pool_n, uint32_t max)
     if (!str_ok(s, pool, pool_n, 0, max))
         return false;
     const uint8_t* p = (const uint8_t*)pool + s.off;
-    for (const uint8_t* e = p + s.len; p < e;)
-        if (text_hidden(utf8_take(p, e)))
+    for (const uint8_t* e = p + s.len; p < e;) {
+        uint32_t c = utf8_take(p, e);
+        if (c == 0x1f3f4)
+            p += text_flag_tags((const char*)p, (const char*)e);
+        else if (text_mark(c))
             return false;
+    }
     return true;
 }
 

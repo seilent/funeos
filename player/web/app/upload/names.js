@@ -1,3 +1,5 @@
+import { marks } from '../bytes.js';
+
 export const DEPTH = 64;
 export const UNITS = 255;
 export const VFAT_MAX = 4294967295;
@@ -31,12 +33,9 @@ export function nameWhy(name, vfat) {
     return 'empty name';
   if (name.length > UNITS)
     return 'name over ' + UNITS + ' characters';
-  for (const ch of name) {
-    const c = ch.codePointAt(0);
-    if (c < 0x20 || c === 0x7f || (c >= 0x80 && c < 0xa0) || BAD.includes(ch))
-      return 'a character the card does not take';
-    if ((c >= 0xd800 && c < 0xe000) || c === 0x200b || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x2069) ||
-      c === 0xfeff)
+  for (const m of marks(name)) {
+    const c = m.text.codePointAt(0);
+    if (m.hidden || BAD.includes(m.text) || (c >= 0xd800 && c < 0xe000))
       return 'a character the card does not take';
   }
   if (name.endsWith('.') || name.endsWith(' '))

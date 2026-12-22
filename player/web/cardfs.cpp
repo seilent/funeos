@@ -15,6 +15,7 @@
 
 #include "../core/log.h"
 #include "../lib/art.h"
+#include "../lib/hidden.h"
 #include "../lib/index.h"
 #include "../lib/m3u.h"
 #include "../lib/persist.h"
@@ -357,7 +358,9 @@ bool web_name_ok(const std::string& name, bool vfat)
     const char* end = p + name.size();
     while (p < end) {
         uint32_t c = utf8_next(p, end);
-        if (text_hidden(c) || (c < 0x80 && strchr("\"*:<>?\\|/", (int)c)))
+        if (c == 0x1f3f4)
+            p += text_flag_tags(p, end);
+        else if (text_mark(c) || (c < 0x80 && strchr("\"*:<>?\\|/", (int)c)))
             return false;
     }
     if (name.back() == '.' || name.back() == ' ')

@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "../lib/chglog.h"
+#include "../lib/hidden.h"
 #include "../lib/persist.h"
 #include "../lib/section.h"
 #include "../lib/util.h"
@@ -34,7 +35,9 @@ bool playlist_name_ok(const std::string& n)
     const char* end = p + n.size();
     while (p < end) {
         uint32_t c = utf8_next(p, end);
-        if (text_hidden(c) || (c < 0x80 && strchr("/\\:*?\"<>|", (int)c)))
+        if (c == 0x1f3f4)
+            p += text_flag_tags(p, end);
+        else if (text_mark(c) || (c < 0x80 && strchr("/\\:*?\"<>|", (int)c)))
             return false;
     }
     std::string stem = n.substr(0, n.find('.'));

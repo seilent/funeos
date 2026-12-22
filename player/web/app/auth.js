@@ -4,22 +4,20 @@ import { sha256 } from './crypto/sha256.js';
 import { Hmac, hmac, hkdf } from './crypto/hmac.js';
 import { x25519, BASE } from './crypto/x25519.js';
 import * as spake from './crypto/spake2.js';
-import { utf8, concat, le, random, same, wipe } from './bytes.js';
+import { utf8, concat, le, random, same, wipe, marks } from './bytes.js';
 
 export const ITERATIONS = 600000;
 
 export function clean(s) {
   let out = '';
   let n = 0;
-  for (const ch of s) {
-    const c = ch.codePointAt(0);
-    const hidden = c === 0x200b || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x2069) || c === 0xfeff;
-    if (c < 0x20 || c === 0x7f || (c >= 0x80 && c < 0xa0) || hidden)
+  for (const m of marks(s)) {
+    if (m.hidden)
       continue;
-    const b = utf8(ch).length;
+    const b = utf8(m.text).length;
     if (n + b > L.C.webLabelMaxBytes)
       break;
-    out += ch;
+    out += m.text;
     n += b;
   }
   return out;

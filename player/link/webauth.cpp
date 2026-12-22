@@ -19,6 +19,7 @@ extern "C" {
 
 #include "../core/ifaces.h"
 #include "../core/rand.h"
+#include "../lib/hidden.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
 #include "frame.h"
@@ -824,10 +825,15 @@ std::string web_clean(const std::string& s, size_t most)
     const char* end = p + s.size();
     while (p < end) {
         uint32_t c = utf8_next(p, end);
-        if (text_hidden(c))
+        if (text_mark(c))
             continue;
         one.clear();
         utf8_put(one, c);
+        if (c == 0x1f3f4) {
+            size_t n = text_flag_tags(p, end);
+            one.append(p, n);
+            p += n;
+        }
         if (out.size() + one.size() > most)
             break;
         out += one;

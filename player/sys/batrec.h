@@ -1,0 +1,112 @@
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <functional>
+#include <string>
+
+#include "../lib/util.h"
+
+namespace fd {
+
+constexpr size_t kBatteryLogCap = 128 * 1024;
+constexpr int64_t kBatteryLogMs = 300000, kBatteryLevelGapMs = 60000, kBatteryCheckMs = 1000;
+constexpr int64_t kBatterySleptMs = 60000;
+
+struct BatterySample {
+    int capacity = -1;
+    bool charging = false, external = false, cable = false, screen = false, playing = false, bt = false, wifi = false;
+    bool operator==(const BatterySample& o) const
+    {
+        return capacity == o.capacity && charging == o.charging && external == o.external && cable == o.cable &&
+               screen == o.screen && playing == o.playing && bt == o.bt && wifi == o.wifi;
+    }
+};
+
+struct BatteryClock {
+    int64_t wall = 0, up_ms = 0, awake_ms = 0;
+};
+
+class BatteryRecord {
+public:
+    BatteryRecord(std::string supply, std::function<void(std::string)> write, std::function<BatteryClock()> clock)
+        : supply_(std::move(supply)), write_(std::move(write)), clock_(std::move(clock))
+    {
+    }
+
+    bool due(int64_t now_ms) const { return !seen_ || now_ms >= check_; }
+
+    void tick(int64_t now_ms, const BatterySample& s)
+    {
+        BatteryClock c = clock_();
+        int64_t slept = c.up_ms - c.awake_ms;
+        BatterySample was = last_;
+        was.capacity = s.capacity;
+        const char* why = nullptr;
+        if (!seen_)
+            why = "start";
+        else if (slept - slept_ms_ >= kBatterySleptMs)
+            why = "wake";
+        else if (!(s == was))
+            why = "state";
+        else if (s.capacity != last_.capacity && now_ms - at_ >= kBatteryLevelGapMs)
+            why = "level";
+        else if (now_ms - at_ >= kBatteryLogMs)
+            why = "tick";
+        seen_ = true;
+        check_ = now_ms + kBatteryCheckMs;
+        slept_ms_ = slept;
+        if (!why)
+            return;
+        last_ = s;
+        at_ = now_ms;
+        write_(line(why, s, c));
+    }
+
+    void mark(const char* why, const BatterySample& s) { write_(line(why, s, clock_())); }
+
+private:
+    static std::string scaled(const std::string& path, long long div, bool tenths, const char* unit)
+    {
+        std::string s = trim(read_small(path));
+        char* end = nullptr;
+        long long v = s.empty() || s.size() > 12 ? 0 : strtoll(s.c_str(), &end, 10);
+        if (!end || *end)
+            return std::string("-") + unit;
+        char b[32];
+        if (tenths)
+            snprintf(b, sizeof b, "%.1f%s", (double)v / (double)div, unit);
+        else
+            snprintf(b, sizeof b, "%lld%s", v / div, unit);
+        return b;
+    }
+
+    static std::string secs(int64_t ms)
+    {
+        char b[24];
+        snprintf(b, sizeof b, "%lld.%lld", (long long)(ms / 1000), (long long)(ms % 1000 / 100));
+        return b;
+    }
+
+    std::string line(const char* why, const BatterySample& s, const BatteryClock& c) const
+    {
+        std::string st = trim(read_small(supply_ + "/status"));
+        auto bit = [](bool on) { return on ? " 1" : " 0"; };
+        return std::to_string(c.wall) + " up " + secs(c.up_ms) + " awake " + secs(c.awake_ms) + " " + why + " " +
+               (s.capacity < 0 ? std::string("-") : std::to_string(s.capacity)) + "% " + (st.empty() ? "-" : st) +
+               " " + scaled(supply_ + "/voltage_now", 1000, false, "mV") + " " +
+               scaled(supply_ + "/current_now", 1000, false, "mA") + " " + scaled(supply_ + "/temp", 10, true, "C") +
+               " ext" + bit(s.external) + " cable" + bit(s.cable) + " charging" + bit(s.charging) + " screen" +
+               bit(s.screen) + " play" + bit(s.playing) + " bt" + bit(s.bt) + " wifi" + bit(s.wifi);
+    }
+
+    std::string supply_;
+    std::function<void(std::string)> write_;
+    std::function<BatteryClock()> clock_;
+    BatterySample last_;
+    int64_t at_ = -1, check_ = 0, slept_ms_ = 0;
+    bool seen_ = false;
+};
+
+}

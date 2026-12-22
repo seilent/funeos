@@ -774,7 +774,7 @@ copy_full() {
             one "$t/funeos-bt/$f" "$p/funeos-bt/$f" "$c" || return 1
         done
     fi
-    for f in "$d/funeos.log.kept" "$d/funeos.log.kept.1" \
+    for f in "$d/funeos.log.kept" "$d/funeos.log.kept.1" "$d/battery.log" \
         "$t/funeos-wifi.log" "$d/fatfix.log" "$d/fatfix.log.1" "$d/fatfix.out" "$t/funeos.fatck.out" \
         "$t/funeos.fatfix.out" "$d/sleep.log" "$t/funeos-pstore-state" "$t/funeos-rescue.key" "$d/dreboot" \
         "$d/taintreboot" "$d/crash.seen" "$d/shutdown.id" "$d/kstrike" "$d/fatcheck.vol" "$d/sd.writer" "$d/sd.close" \

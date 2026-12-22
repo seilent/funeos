@@ -241,6 +241,7 @@ const std::vector<DataPath>& data_paths()
         {"scrob/", T},
         {"art.*", T},
         {"sleep.log", T},
+        {"battery.log", T},
         {"clean", T},
         {"dev/", T},
         {"update/", T},

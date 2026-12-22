@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <sys/types.h>
 #include <vector>
 
 namespace fd {
@@ -36,6 +37,8 @@ enum class SleepLast : uint8_t { None, Lost, Battery };
 
 constexpr size_t kSleepLogCap = 64 * 1024;
 constexpr int kSleepBatteryDead = 5;
+
+bool capped_append(const std::string& path, const std::string& line, size_t cap, mode_t mode);
 
 class Sleeper {
 public:

@@ -261,23 +261,29 @@ bool Sleeper::tty_wake() { return !p_.tty_wake.empty() && trim(io_.get(p_.tty_wa
 
 std::string Sleeper::tty_count() { return p_.tty_count.empty() ? "" : trim(io_.get(p_.tty_count)); }
 
-void Sleeper::log(const std::string& line)
+bool capped_append(const std::string& path, const std::string& line, size_t cap, mode_t mode)
 {
     struct stat st{};
-    if (stat(p_.log.c_str(), &st) == 0 && (size_t)st.st_size >= kSleepLogCap) {
-        std::string all = slurp(p_.log);
+    if (stat(path.c_str(), &st) == 0 && (size_t)st.st_size >= cap) {
+        std::vector<uint8_t> in;
+        std::string all = read_file(path, in, 4 * cap) ? std::string(in.begin(), in.end()) : "";
         size_t from = all.find('\n', all.size() / 2);
         std::string keep = from == std::string::npos ? "" : all.substr(from + 1);
-        write_atomic(p_.log, keep.data(), keep.size(), "", board::kDataMode);
+        write_atomic(path, keep.data(), keep.size(), "", mode);
     }
-    std::string out = std::to_string(io_.wall()) + " " + line + "\n";
-    int fd = ::open(p_.log.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, board::kDataMode);
+    std::string out = line + "\n";
+    int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, mode);
     if (fd < 0)
-        return;
-    ssize_t n = write(fd, out.data(), out.size());
-    (void)n;
-    fsync(fd);
+        return false;
+    bool ok = write(fd, out.data(), out.size()) == (ssize_t)out.size();
+    ok = fsync(fd) == 0 && ok;
     ::close(fd);
+    return ok;
+}
+
+void Sleeper::log(const std::string& line)
+{
+    capped_append(p_.log, std::to_string(io_.wall()) + " " + line, kSleepLogCap, board::kDataMode);
 }
 
 }

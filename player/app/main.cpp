@@ -92,6 +92,7 @@
 #include "../svc/proto.h"
 #include "../sys/a105upt.h"
 #include "../sys/backlight.h"
+#include "../sys/batrec.h"
 #include "../sys/cpuboost.h"
 #include "../sys/fatdir.h"
 #include "../sys/gpufloor.h"
@@ -15459,6 +15460,14 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
         rd.hold(HoldKind::Release);
     }
+    std::unique_ptr<BatteryRecord> batrec;
+    if (sys)
+        batrec = std::make_unique<BatteryRecord>(
+            FD_DEV_ENV("FUNEOS_SYS_ROOT", "") + board::kBatterySupply,
+            [&persist, path = dirs.data + "/battery.log"](std::string l) {
+                persist.call([path, l] { capped_append(path, l, kBatteryLogCap, board::kDataMode); });
+            },
+            [io = RealSleepIo{}]() mutable { return BatteryClock{io.wall(), io.boot_ms(), io.mono_ms()}; });
     std::optional<HostPower> host_power;
     if constexpr (board::kHosted) {
         host_power.emplace(BatteryPaths::at("", dev_dir));
@@ -16718,6 +16727,20 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
     } panel(p, light, st);
     PowerDown pdown(mk, p, panel);
+    auto battery_sample = [&] {
+        BatterySample s;
+        s.capacity = sys->battery_capacity();
+        s.charging = sys->charging();
+        s.external = sys->external_power();
+        s.cable = sys->cable();
+        s.screen = app.screen_on();
+        s.playing = player.playing();
+        s.bt = app.bt_glyph();
+#if FD_NET
+        s.wifi = net && net->link_up();
+#endif
+        return s;
+    };
     auto power_off = [&]() {
         printf("funeos: power off\n");
         p.flush();
@@ -16742,6 +16765,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
 #endif
         sys->mtp_off(1000);
         sys->logs_stop();
+        if (batrec)
+            batrec->mark("off", battery_sample());
         persist.stop();
         ident.log().hold(true);
         rd.pause_at(SdStep::Poweroff);
@@ -18099,6 +18124,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
         if (sys) {
             sys->tick(nms);
+            if (batrec && batrec->due(nms))
+                batrec->tick(nms, battery_sample());
 #if FD_NET
             sys->set_netoff(!net || !net->up() || net->netoff());
             if (svc) {
@@ -18717,6 +18744,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         prefs.flush();
         app.eq_store().flush();
         marks.flush();
+        if (batrec)
+            batrec->mark("exit", battery_sample());
         persist.stop();
     }
 #if FD_NET

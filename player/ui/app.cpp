@@ -32785,9 +32785,7 @@ void App::open_pulldown(int64_t now)
     if ((over_ != Over::None && !(over_ == Over::PullDown && pull_.closing())) || storage_ || !page_settled())
         return;
     now_ = now;
-#ifdef FD_GL
     const char* owed = animating_term(false);
-#endif
     land_np_fade();
     strip_.drop();
     cancel_touch();
@@ -33552,10 +33550,14 @@ const char* App::animating_term(bool pan) const
     if (list_shown_ != list_ver_ && !list_rows_.empty() && page_gate() && !list_wait_ &&
         backend_.layer_whole(kPageList, list_ver_, list_rows_))
         return "list_shown_ != list_ver_ && !list_rows_.empty() && page_gate() && !...";
-    if (phase_ == Phase::Page || phase_ == Phase::Np)
-        return (page_full_ || (phase_ == Phase::Page && press_stale()) || page_animating(top(), now_, pan))
-                   ? "phase_ == Phase::Page || phase_ == Phase::Np: page_full_ || (phase_..."
-                   : nullptr;
+    if (phase_ == Phase::Page || phase_ == Phase::Np) {
+        if (page_full_)
+            return "phase_ == Phase::Page || phase_ == Phase::Np: page_full_";
+        if (phase_ == Phase::Page && press_stale())
+            return "phase_ == Phase::Page || phase_ == Phase::Np: press_stale()";
+        return page_animating(top(), now_, pan) ? "phase_ == Phase::Page || phase_ == Phase::Np: page_animating()"
+                                                : nullptr;
+    }
     if (phase_ != Phase::Home)
         return "phase_ != Phase::Home";
     if (full_)

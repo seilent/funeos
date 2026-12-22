@@ -48299,7 +48299,7 @@ void App::draw_overlay(int64_t now, Presenter& p)
         bool own = true;
 #endif
         bool whole = over_dirty_ || !own || layer1_gen_ != over_gen_;
-        Rect d = whole ? kScreen : pull_.dirty(now), pg, lit = pull_.lit_dirty(now), at = pull_.lit_box(now);
+        Rect d = whole ? kScreen : pull_.dirty(now), pg, lit = pull_.lit_dirty(now), at = pull_.lit_box(fonts_, now);
         if (pull_.closing())
             at = at.unite(pull_lit_r_);
         Rect moved = same_rect(at, pull_lit_r_) ? Rect{} : at.unite(pull_lit_r_);

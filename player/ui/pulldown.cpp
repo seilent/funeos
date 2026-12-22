@@ -142,14 +142,45 @@ Rect PullDown::dirty(int64_t now) const
     return d;
 }
 
-Rect PullDown::lit_box(int64_t now) const
+Rect PullDown::lit_box(Fonts& f, int64_t now) const
 {
     Scope scope(Fit::Kept, "pull");
     Rect r;
     for (int i : {press_.on.item, press_.back.item})
         if (shown_ && has(i) && press_.lit(i, now) > 0)
-            r = r.unite(box_of(i));
+            r = r.unite(i == Track ? track_lit(f) : box_of(i));
     return r.intersect(kScreen);
+}
+
+int PullDown::track_inks(Fonts& f, Rect* out, Rect& text, bool& whole) const
+{
+    int firsts[2] = {};
+    track_firsts(f, firsts[0], firsts[1], text);
+    const TextStyle st[2] = {track_title().style(), track_artist().style()};
+    const std::string* s[2] = {&info_.title, &info_.artist};
+    int n = 0;
+    whole = true;
+    for (int i : {1, 0})
+        for (size_t k = 0; k < track_b_[i].lines.size() && k < kNameLines; k++) {
+            const std::pair<size_t, size_t>& l = track_b_[i].lines[k];
+            if (l.first >= l.second)
+                continue;
+            bool inked = false;
+            out[n++] = line_ink_box(f, st[i], s[i]->substr(l.first, l.second - l.first), to64(tok::edge),
+                                    firsts[i] + (int)k * track_box_[i], &inked);
+            whole = whole && inked;
+        }
+    return n;
+}
+
+Rect PullDown::track_lit(Fonts& f) const
+{
+    Rect lines[2 * kNameLines], text, u;
+    bool whole = false;
+    int n = track_inks(f, lines, text, whole);
+    for (int i = 0; i < n; i++)
+        u = u.unite(lines[i]);
+    return u.empty() ? u : u.grow(px(tok::pressGlowDilate) + px(tok::pressGlow) + 2).intersect(box_of(Track));
 }
 
 Rect PullDown::lit_reach(LitFit fit)

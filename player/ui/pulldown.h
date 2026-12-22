@@ -74,7 +74,7 @@ public:
     int64_t press_due(int64_t now) const { return press_.due(now); }
     Rect damage(int64_t now) const;
     Rect dirty(int64_t now) const;
-    Rect lit_box(int64_t now) const;
+    Rect lit_box(Fonts& f, int64_t now) const;
     static Rect lit_reach(LitFit fit);
     int item_rects(Fonts& f, Rect* out) const;
     Rect lit_dirty(int64_t now) const;
@@ -103,6 +103,8 @@ private:
     void lay_track(Fonts& f) const;
     Rect exit_box(Fonts& f, int& x64, int& base) const;
     void track_firsts(Fonts& f, int& tfirst, int& afirst, Rect& text) const;
+    int track_inks(Fonts& f, Rect* out, Rect& text, bool& whole) const;
+    Rect track_lit(Fonts& f) const;
     PressGlow* glow_of(int item, fx lit, int64_t now);
     void draw_tile(Canvas& c, Fonts& f, GlyphCache& g, int item, int64_t now, bool press);
     void draw_player(Canvas& c, Fonts& f, GlyphCache& g, int64_t now, Rect d, bool press);

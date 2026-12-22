@@ -75,6 +75,8 @@ public:
     Rect damage(int64_t now) const;
     Rect dirty(int64_t now) const;
     Rect lit_box(Fonts& f, int64_t now) const;
+    bool lit_same(int64_t a, int64_t b) const;
+    bool lit_lasts(int64_t now) const;
     static Rect lit_reach(LitFit fit);
     int item_rects(Fonts& f, GlyphCache& g, Rect* out) const;
     Rect lit_dirty(int64_t now) const;

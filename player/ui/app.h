@@ -3793,6 +3793,8 @@ private:
     }
     void pull_ops(Frame& f, const PullDown& pd, int64_t now, Rect lit = {});
     void pull_lit_draw(Rect at, int64_t now);
+    void pull_lit_ahead(int64_t now);
+    bool pull_lit_take(Rect at, int64_t now);
     Painted pull_lit_content(uint32_t v, Canvas& c, int ox, int oy, int a);
     void over_tail_ops(Frame& f, bool toast, int64_t now);
     void over_show(Presenter& p, int64_t now, Rect clip = kScreen);
@@ -4962,8 +4964,9 @@ private:
     uint32_t over_renders_ = 0, over_preps_ = 0;
     PanelLook kb_from_, pull_drawn_;
     uint32_t pull_page_ = 0, pull_lit_ver_ = 0;
-    LayerBuf pull_lit_{0, 0};
-    Rect pull_lit_r_;
+    LayerBuf pull_lit_{0, 0}, pull_ahead_{0, 0};
+    Rect pull_lit_r_, pull_ahead_r_;
+    int64_t pull_ahead_t_ = -1;
     SheetLook sheet_from_;
     bool lift_open_ = false, lifting_ = false, lift_owed_ = false, lift_ops_ = false;
     Rect lift_band_{};

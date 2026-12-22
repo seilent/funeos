@@ -152,6 +152,24 @@ Rect PullDown::lit_box(Fonts& f, int64_t now) const
     return r.intersect(kScreen);
 }
 
+bool PullDown::lit_same(int64_t a, int64_t b) const
+{
+    for (int i : {press_.on.item, press_.back.item})
+        if (i >= 0 && (press_.lit(i, a) != press_.lit(i, b) || press_.ring(i, a) != press_.ring(i, b) ||
+                       press_step(press_.scale(i, a)) != press_step(press_.scale(i, b)) ||
+                       press_.framed(i, a) != press_.framed(i, b)))
+            return false;
+    return true;
+}
+
+bool PullDown::lit_lasts(int64_t now) const
+{
+    for (int i : {press_.on.item, press_.back.item})
+        if (i >= 0 && press_.lit(i, now) == 0 && !press_.framed(i, now))
+            return false;
+    return true;
+}
+
 int PullDown::track_inks(Fonts& f, Rect* out, Rect& text, bool& whole) const
 {
     int firsts[2] = {};

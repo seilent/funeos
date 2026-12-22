@@ -11209,12 +11209,7 @@ struct App::DrawMarks {
     }
     ~DrawMarks()
     {
-        for (auto i = presses.rbegin(); i != presses.rend(); ++i) {
-            i->p->shown = i->shown;
-            i->p->lit_shown = i->lit;
-            i->p->ring_shown = i->ring;
-            i->p->framed_shown = i->framed;
-        }
+        Press::undo(presses);
         Press::marks = was;
         a.retry_ = retry;
         a.watermark_owed_ = owed;
@@ -32959,7 +32954,9 @@ void App::pull_dismiss()
 {
     pull_.dismiss();
     pull_lit_ = LayerBuf(0, 0);
+    pull_ahead_ = LayerBuf(0, 0);
     pull_lit_r_ = {};
+    pull_ahead_t_ = -1;
 }
 
 void App::drop_pulldown(int64_t land)
@@ -37601,7 +37598,7 @@ void App::copies_scan()
                       ring_.held_bytes() + mark_.held_bytes() + np_ring_.held_bytes() + np_ticks_.held_bytes() +
                       np_status_.held_bytes() + mem::block(hide_px_.capacity() * sizeof(Pix)) +
                       mem::block(hide_m_.capacity()) + kbd_.held_bytes() + kbd_prep_.held_bytes() +
-                      np_.fit_held_bytes() + pull_lit_.held_bytes();
+                      np_.fit_held_bytes() + pull_lit_.held_bytes() + pull_ahead_.held_bytes();
         for (const LayerBuf* b : {jparts_.get(), jcell_.get()})
             if (b)
                 held += b->held_bytes();
@@ -47272,6 +47269,44 @@ void App::pull_lit_draw(Rect at, int64_t now)
     fonts_.begin_frame(kGlyphCap);
 }
 
+void App::pull_lit_ahead(int64_t now)
+{
+    pull_ahead_t_ = -1;
+    int64_t t = now + period_ns_ / 1000000;
+    Rect at = pull_.lit_box(fonts_, t).unite(pull_lit_r_);
+    if (!pull_.closing() || at.empty() || !pull_.lit_lasts(t))
+        return;
+    Surface s = pull_ahead_.surface();
+    if (s.w != at.x1 - at.x0 || s.h != at.y1 - at.y0) {
+        pull_ahead_ = LayerBuf(at.x1 - at.x0, at.y1 - at.y0);
+        s = pull_ahead_.surface();
+    }
+    s.x0 = at.x0;
+    s.y0 = at.y0;
+    Canvas c(s, mask_of(pull_ahead_));
+    std::vector<Press::Mark> marks;
+    std::vector<Press::Mark>* was = std::exchange(Press::marks, &marks);
+    fonts_.begin_frame(-1);
+    pull_.render(c, fonts_, glyphs_, t, at, true);
+    fonts_.begin_frame(kGlyphCap);
+    Press::undo(marks);
+    Press::marks = was;
+    pull_ahead_r_ = at;
+    pull_ahead_t_ = t;
+}
+
+bool App::pull_lit_take(Rect at, int64_t now)
+{
+    bool ok = pull_ahead_t_ >= 0 && same_rect(at, pull_ahead_r_) && pull_.lit_same(pull_ahead_t_, now);
+    pull_ahead_t_ = -1;
+    if (!ok)
+        return false;
+    std::swap(pull_lit_, pull_ahead_);
+    pull_lit_r_ = at;
+    pull_lit_ver_++;
+    return true;
+}
+
 Painted App::pull_lit_content(uint32_t v, Canvas& c, int ox, int oy, int a)
 {
     Rect at = pull_lit_r_;
@@ -48330,13 +48365,15 @@ void App::draw_overlay(int64_t now, Presenter& p)
                 over_ver_++;
             }
         }
-        if (!lit.empty() || !moved.empty() || !d.intersect(at).empty())
+        bool inside = !d.intersect(at).empty();
+        if ((!lit.empty() || !moved.empty() || inside) && (inside || !pull_lit_take(at, now)))
             pull_lit_draw(at, now);
         pull_.lit_mark(now);
         pull_drawn_ = l;
         over_panel_ = kScreen;
         pull_ops(over_fr_, pull_, now, pull_lit_r_);
         over_show(p, now, slid ? kScreen : d.unite(lit).unite(pg).unite(moved).unite(pn));
+        pull_lit_ahead(now);
         pull_page_ = pv;
         over_dirty_ = false;
         return;

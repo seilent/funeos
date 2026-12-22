@@ -28,6 +28,15 @@ struct Press {
         bool framed;
     };
     static inline std::vector<Mark>* marks = nullptr;
+    static void undo(const std::vector<Mark>& ms)
+    {
+        for (auto i = ms.rbegin(); i != ms.rend(); ++i) {
+            i->p->shown = i->shown;
+            i->p->lit_shown = i->lit;
+            i->p->ring_shown = i->ring;
+            i->p->framed_shown = i->framed;
+        }
+    }
 
     Tween t, g;
     int64_t release_at = -1, cut_at = -1;

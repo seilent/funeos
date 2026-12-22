@@ -220,7 +220,7 @@ Rect PullDown::lit_dirty(int64_t now) const
     Scope scope(Fit::Kept, "pull");
     Rect d;
     for (int i = 0; shown_ && i < kItems; i++)
-        if (has(i) && press_.lit(i, now) != drawn_lit_[i])
+        if (has(i) && (press_.lit(i, now) != drawn_lit_[i] || press_.stale(i, now)))
             d = d.unite(box_of(i));
     return d;
 }

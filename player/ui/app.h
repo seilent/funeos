@@ -6406,7 +6406,7 @@ private:
     uint64_t home_seq_ = 0;
     std::vector<uint16_t> home_warm_;
     std::vector<uint16_t> style_rest_ids_, style_move_ids_;
-    bool home_retry_ = false, home_rest_ = false, home_built_ = false;
+    bool home_retry_ = false, home_rest_ = false;
     uint8_t home_rows_owed_ = 0;
     Rect menu_ink_;
     bool peek_stale_ = true, menu_stale_ = true;

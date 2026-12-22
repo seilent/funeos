@@ -35248,7 +35248,6 @@ void App::item_moved(size_t i)
 void App::home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, int ra)
 {
     Scope scope(Fit::Std, "home");
-    home_built_ = true;
     bool full = full_ || drawn_.size() != recs.size();
     bool still = phase_ == Phase::Home && !home_moving(now) && !home_scroll_.moving() && !home_drag_ &&
                  presses_rest(now) && peek_enter_.done(now);
@@ -48029,7 +48028,7 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
         none_ticks_ += tick_nones_ && !tick_shown_;
         frame_ns_ = prof::mono_ns() - f0;
         still_tick(p);
-        home_rest_ = !std::exchange(home_built_, false) || !animating();
+        home_rest_ = (style_on() && !zune_over()) || !animating();
 #ifdef FD_GL
         frame_direct_ = backend_.directs() != directs;
         down_tick_ = down_tick_ && !backend_.framed() && !frame_direct_;
@@ -48052,7 +48051,7 @@ void App::frame(int64_t now, Presenter& p, int64_t motion)
     none_ticks_ += tick_nones_ && !tick_shown_;
     frame_ns_ = prof::mono_ns() - f0;
     still_tick(p);
-    home_rest_ = !std::exchange(home_built_, false) || !animating();
+    home_rest_ = (style_on() && !zune_over()) || !animating();
 #ifdef FD_GL
     step_frames_[step_n_ % 4] = {p.posted_seq(), t};
 #endif

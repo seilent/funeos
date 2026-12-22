@@ -29525,7 +29525,8 @@ void App::tick_at(int64_t now)
         }
         bool lag = up && gpu_lag(),
              run = backend_.run_seq() != 0 && backend_.run_uploads(),
-             press = moving && !presses_rest(now), held = gpu_held_slot();
+             press = moving && !presses_rest(now), held = gpu_held_slot(),
+             first = moving && undrawn_ < 2 && backend_.run_seq() == 0;
         rt.moving = moving;
         rt.drawing = finger_ || motion_term() != nullptr || (moving && undrawn_ < 2);
         rt.press = press;
@@ -29538,13 +29539,14 @@ void App::tick_at(int64_t now)
         rt.held = held || np_cold_pend_;
         rt.rest_wait = rest_wait_ || (list_run_ && !backend_.layer_whole(kRestPage, list_rest_ver_));
         rt.direct = frame_direct_;
+        rt.first = first;
         if (!style_on()) {
             tick_lag_ = lag;
             tick_stale_ = log_info_on() && backend_.warm_owed();
             tick_ahead_ = false;
             if (lag && (run || press) && !held && !pan_wait_.on) {
                 gpu_ahead_at_ = std::max(gpu_ahead_at_, now + kGpuAheadMs);
-            } else if (held || (lag && (pan_wait_.on || (now >= gpu_ahead_at_ && !down_tick_)))) {
+            } else if (!first && (held || (lag && (pan_wait_.on || (now >= gpu_ahead_at_ && !down_tick_))))) {
                 tick_ahead_ = true;
                 uint64_t sent = backend_.stats().upload;
                 uint32_t skips = backend_.table_skips();

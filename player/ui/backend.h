@@ -69,7 +69,7 @@ struct RestTick {
     uint32_t landed = 0;
     bool pan = false, moving = false, press = false, pan_wait = false, home_hold = false, finger = false,
          np_touch = false, down = false, input = false, held = false, direct = false, drawing = false,
-         rest_wait = false;
+         rest_wait = false, first = false;
 };
 
 struct AheadMark {

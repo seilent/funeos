@@ -1758,9 +1758,9 @@ void GlBackend::rest_step(const RestTick& tick)
     bool own = run_.path == GpuPath::None && held_key() != 0 && in_sets(hl),
          run = run_.seq != 0 && run_.uploads && !own;
     int gate = 0;
-    if ((run || tick.press) && !tick.held && !tick.pan_wait && !tick.rest_wait) {
+    if ((run || tick.first || tick.press) && !tick.held && !tick.pan_wait && !tick.rest_wait) {
         rest_at_ = std::max(rest_at_, tick.now + kGpuAheadMs);
-        gate = run ? 1 : 2;
+        gate = run || tick.first ? 1 : 2;
     } else if (!tick.held && !tick.pan_wait && !tick.rest_wait && (tick.down || tick.input || tick.now < rest_at_)) {
         gate = tick.down ? 3 : 4;
     }
@@ -4578,6 +4578,9 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         run.waited = true;
     else if (std::exchange(run.waited, false))
         run.at = now;
+    if (fresh && log_info_on())
+        log_info("funeos: gl run start %s: budget %lld of %lld, ahead %lld, prep %lld\n", f.label,
+                 (long long)ups_.budget, (long long)tick_, (long long)ups_.ahead, (long long)ups_.tick_prep);
     ahead_used_ = rest_up_ = 0;
     std::fill_n(spent_, 4, 0);
     framed_ = true;

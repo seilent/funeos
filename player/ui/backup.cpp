@@ -195,10 +195,13 @@ void App::logs_done(const LogsDone& d, int64_t now)
     const std::string& l = d.line;
     auto has = [&](const char* x) { return l.find(x) != std::string::npos; };
     auto head = [&](const char* x) { return l.rfind(x, 0) == 0; };
+    bool ro = head("card ") && has(" not mounted rw");
     toast_.show(now, "logs not copied",
                 head("data dir busy") || head("card writer lock held by") ? "try again in a minute"
                 : head("card free ") && has(", the logs need ")            ? "card full"
-                : head("card ") && has(" not mounted rw")                  ? "card read only"
+                : ro && sys_ && sys_->card_checking()                      ? "checking the card"
+                : ro && sys_ && sys_->card_errors()                        ? "card has errors"
+                : ro                                                       ? "card read only"
                                                                            : "");
 }
 

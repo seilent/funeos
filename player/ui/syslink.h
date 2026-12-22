@@ -190,6 +190,7 @@ public:
     virtual bool card_keeping() const { return false; }
     virtual bool card_checkable() const = 0;
     virtual bool card_checking() const = 0;
+    virtual bool card_errors() const { return false; }
     virtual int check_card() = 0;
 };
 
@@ -301,6 +302,7 @@ public:
     bool card_keeping() const override { return s_.card_keeping(); }
     bool card_checkable() const override { return s_.checkable(); }
     bool card_checking() const override { return s_.checking(); }
+    bool card_errors() const override { return s_.card_errors(); }
     int check_card() override { return s_.check_card(); }
 
 private:

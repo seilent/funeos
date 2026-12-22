@@ -317,6 +317,7 @@ public:
     FormatFs card_fs() const;
     bool checking() const { return check_ > 0; }
     bool checkable() const { return formattable() && !checking(); }
+    bool errors_held() const;
     int check_card();
     void stop_check();
     void cancel();

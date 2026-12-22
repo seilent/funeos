@@ -798,6 +798,7 @@ struct ShotSys : SysLink {
     bool card_keeping() const override { return keep; }
     bool card_checkable() const override { return !exp && !fmt && !keep && !card_check; }
     bool card_checking() const override { return card_check; }
+    bool card_errors() const override { return card_errs; }
     int check_card() override { return 0; }
     bool usb_adb_down() const override { return adb_down; }
     bool logs_copy() override { return logs = true; }
@@ -813,7 +814,7 @@ struct ShotSys : SysLink {
     std::string fw_version() const override { return fw_ver; }
     bool fw_check(const FwImage&) override { return fw_checks; }
     bool checking = false, fmt = false, keep = false, large = false, card_check = false, rel = false, adb_down = false;
-    bool held = false;
+    bool held = false, card_errs = false;
     FormatFs fs = FormatFs::Fat32;
     bool fw_checks = false, logs = false;
     std::string fw_ver, fw_bld;
@@ -7460,14 +7461,19 @@ std::string fonts_dir();
                 shot_sys.logs = which == "logscopying";
                 app.set_sys(&shot_sys);
                 fk = K::CopyLogs;
-            } else if (which == "logscopied" || which == "logsfull" || which == "logsbusy") {
+            } else if (which == "logscopied" || which == "logsfull" || which == "logsbusy" ||
+                       which == "logschecking" || which == "logserrors") {
+                shot_sys.card_check = which == "logschecking";
+                shot_sys.card_errs = which == "logserrors";
                 app.set_sys(&shot_sys);
                 acts.push_back({at - 100, [&app, which](int t) {
                                     SysEvent e{SysEvent::LogsCopied};
                                     e.logs.rc = which == "logscopied" ? 0 : 1;
                                     e.logs.line = which == "logsfull"   ? "card free 900 KB, the logs need 25600 KB"
                                                   : which == "logsbusy" ? "card writer lock held by 812"
-                                                                        : "";
+                                                  : which == "logschecking" || which == "logserrors"
+                                                      ? "card /mnt/sd_0 not mounted rw"
+                                                      : "";
                                     app.sys_event(e, t);
                                 }});
                 fk = K::CopyLogs;

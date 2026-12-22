@@ -4655,6 +4655,8 @@ bool SdMachine::hw_ro() const
     return trim(read_small(p_.block + "/" + disk() + "/ro")) == "1";
 }
 
+bool SdMachine::errors_held() const { return ro_by_check_ && !checking() && have_vol_ && pend_has(vol_); }
+
 bool SdMachine::adopt_fix()
 {
     pid_t pid = (pid_t)atoi(trim(read_small(p_.fix_marker)).c_str());

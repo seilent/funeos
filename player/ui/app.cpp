@@ -48957,18 +48957,26 @@ void App::bt_scope_edge(int64_t now)
 
 void App::link_hold(int64_t now)
 {
-    (void)now;
-    if constexpr (!board::kHybrid)
+    if constexpr (!board::kHybrid) {
+        (void)now;
         return;
+    }
     const BtDevice* d = bt_.role == BtRole::Receiver ? bt_audio_peer(bt_) : nullptr;
     bool peer = hybrid_on() && prefs().bt_radio && !held(PageId::UsbDac) && d && d->path == bt_.last_phone;
     bool page = bt_scope();
-    if (page)
+    if (page) {
         link_held_ = false;
-    else if (page_seen_ && peer)
+    } else if (page_seen_ && peer) {
         link_held_ = true;
-    else if (!peer)
+        if (board::kSleep && !awake_told_ && !off_) {
+            awake_told_ = true;
+            toast_.show(now, d->alias.empty() ? d->address : d->alias, "keeping the player on, shorter battery life");
+        }
+    } else if (!peer) {
         link_held_ = false;
+    }
+    if (!d)
+        awake_told_ = false;
     page_seen_ = page;
 }
 

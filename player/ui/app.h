@@ -6933,7 +6933,7 @@ private:
     bool link_glyph_ = false;
     std::string link_name_;
     bool force_scope_ = false, rx_hold_seen_ = false, was_playing_ = false, output_sent_ = true;
-    bool link_held_ = false, page_seen_ = false;
+    bool link_held_ = false, page_seen_ = false, awake_told_ = false;
     int scope_sent_ = 0;
     BtPhone phone_, phone_view_, nudge_phone_;
     bool phone_track_ = false, flip_owed_ = false, flip_np_ = false, flip_hold_ = false;

@@ -225,7 +225,8 @@ inline std::string rk_compose(const uint8_t* boot, size_t n, const uint8_t* ramd
 }
 
 inline bool rk_writer_listed(const uint8_t* boot, size_t n, const uint8_t* ramdisk, size_t rn, const std::string& rows,
-                             const RkSha1& sha1, std::vector<uint8_t>& out, uint8_t* sha, std::string& why)
+                             const RkSha1& sha1, std::vector<uint8_t>& out, uint8_t* sha, std::string& why,
+                             std::string* fw = nullptr)
 {
     why = rk_compose(boot, n, ramdisk, rn, sha1, out);
     if (!why.empty())
@@ -237,8 +238,11 @@ inline bool rk_writer_listed(const uint8_t* boot, size_t n, const uint8_t* ramdi
         if (nl == std::string::npos)
             nl = rows.size();
         std::vector<std::string> w = spaced(rows.substr(at, nl - at));
-        if (w.size() == 3 && w[1] == bytes && w[2] == want)
+        if (w.size() == 3 && w[1] == bytes && w[2] == want) {
+            if (fw)
+                *fw = w[0];
             return true;
+        }
     }
     out.clear();
     return false;

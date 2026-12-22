@@ -1842,8 +1842,8 @@ recovery_gate() {
 }
 
 arm() {
-    if bounded_for 120 "$r/usr/bin/funeos-abrefill" arm --player-off "$1" "$2"; then
-        say "$3, $1 armed from $2, reboot"
+    if bounded_for 120 "$r/usr/bin/funeos-abrefill" arm --player-off ${4:+"$4"} "$1" "$2"; then
+        say "$3, $1${4:+ $4} armed from $2, reboot"
         fix_card cut
         rm -rf "$lock"
         "$r/sbin/reboot"
@@ -4568,7 +4568,8 @@ launch() {
             safe1=0
         fi
         rm -f "$t/funeos.stop" "$t/funeos.healthy" "$t/funeos.n0" "$t/funeos.poweroff" \
-            "$t/funeos.recovery" "$t/funeos.hb" "$t/funeos.memgate.exit" "$t/funeos.home" "$t/funeos.reboot" \
+            "$t/funeos.recovery" "$t/funeos.older" "$t/funeos.hb" "$t/funeos.memgate.exit" "$t/funeos.home" \
+            "$t/funeos.reboot" \
             "$t/funeos.rtkill" "$t/funeos.rtkill.tmp" "$t/funeos.rescue" "$t/funeos.player" "$t/funeos.plgl" \
             "$t/funeos.scanned"
         [ $webkeep = 1 ] || rm -f "$t/funeos.web"
@@ -4735,12 +4736,15 @@ launch() {
             say "exit $status, player mark refused"
         fi
         if [ -e "$t/funeos.recovery" ] && [ $fam = a105 ]; then
-            rm -f "$t/funeos.recovery" "$t/funeos.stop"
+            o=
+            [ "$(find "$t/funeos.older" -maxdepth 0 -type f -user "$(id -u)" 2> /dev/null)" = "$t/funeos.older" ] &&
+                [ "$(head -c 1024 "$t/funeos.older" 2> /dev/null | head -n 1)" = older ] && o=--older
+            rm -f "$t/funeos.recovery" "$t/funeos.stop" "$t/funeos.older"
             put_n 0
             f=$d/update/$board.upt
             [ -f "$f" ] || f=$asd/$board.upt
             why=$(($(wc -l < "$log") + 1))
-            arm update "$f" "exit $status"
+            arm update "$f" "exit $status" $o
             why=$(sed -n "$why,\$ s/^funeos-abrefill: arm refused: //p" "$log" | tail -n 1)
             put "$t/funeos.update" "arm${why:+ $why}"
             continue

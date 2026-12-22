@@ -24,7 +24,7 @@ int usage()
 {
     fprintf(stderr, "usage: funeos-abrefill [--misc DEV] [show|reset|unbootable|recovery|bootloader|clear|result|early|entry|"
                     "install-exit]\n"
-                    "       funeos-abrefill [--misc DEV] arm [--player-off] update|reflash FILE\n"
+                    "       funeos-abrefill [--misc DEV] arm [--player-off] [--older] update|reflash FILE\n"
                     "       funeos-abrefill [--misc DEV] crash [package] [adb]\n"
                     "       funeos-abrefill md5 NAME [BYTES] | md5 disk OFFSET BYTES\n"
                     "       funeos-abrefill dump NAME MD5FILE | dump disk OFFSET BYTES MD5FILE\n"
@@ -292,13 +292,15 @@ void show_sector(const uint8_t* s)
     char sha[65];
     for (int i = 0; i < 32; i++)
         snprintf(sha + 2 * i, 3, "%02x", r.file_sha[i]);
-    printf("record v%u %s %s stage %s count %u target %c source%s%s seq %llu floor %llu file %s size %llu sha256 %s\n",
+    printf("record v%u %s %s stage %s count %u target %c source%s%s%s seq %llu floor %llu file %s size %llu "
+           "sha256 %s\n",
            r.version,
            r.kind == fd::RecKind::Update    ? "update"
            : r.kind == fd::RecKind::Reflash ? "reflash"
                                             : "install",
            r.state == fd::RecState::Armed ? "armed" : "writing", fd::rec_stage_name(r.stage), r.count, 'a' + r.target,
-           r.source & fd::kRecData ? " data" : "", r.source & fd::kRecCard ? " card" : "", (unsigned long long)r.seq,
+           r.source & fd::kRecData ? " data" : "", r.source & fd::kRecCard ? " card" : "",
+           r.source & fd::kRecOlder ? " older" : "", (unsigned long long)r.seq,
            (unsigned long long)r.floor, r.file.c_str(), (unsigned long long)r.file_size, sha);
 }
 
@@ -322,6 +324,8 @@ int main(int argc, char** argv)
         return i + 2 == argc ? setup_gpt(argv[i], argv[i + 1]) : usage();
     bool off = op == "arm" && i < argc && strcmp(argv[i], "--player-off") == 0;
     i += off;
+    bool older = op == "arm" && i < argc && strcmp(argv[i], "--older") == 0;
+    i += older;
     bool pkg = op == "crash" && i < argc && strcmp(argv[i], "package") == 0;
     bool adb = op == "crash" && i + pkg + 1 == argc && strcmp(argv[i + pkg], "adb") == 0;
     if (op == "arm" ? !update || i + 2 != argc : i + pkg + adb != argc)
@@ -374,10 +378,11 @@ int main(int argc, char** argv)
             }
             if (op == "arm") {
                 std::string kind = argv[i];
-                if (kind != "update" && kind != "reflash")
+                if ((kind != "update" && kind != "reflash") || (older && kind != "update"))
                     return usage();
                 std::string why = fd::upd_arm(env, kind == "update" ? fd::RecKind::Update : fd::RecKind::Reflash,
-                                              argv[i + 1], off ? player_off : std::function<std::string()>());
+                                              argv[i + 1], off ? player_off : std::function<std::string()>(),
+                                              nullptr, older);
                 if (!why.empty()) {
                     fprintf(stderr, "funeos-abrefill: arm refused: %s\n", why.c_str());
                     return 1;

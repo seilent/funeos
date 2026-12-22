@@ -183,6 +183,19 @@ std::string rk_boot(const std::string& path, UptHeader& h, const std::string& te
     return "no boot row is the record's boot";
 }
 
+std::string rk_back(const std::string& path, UptHeader& h, const std::string& text, const std::string& fw)
+{
+    const UptEntry* boots = nullptr;
+    std::vector<DX160Head> rows;
+    std::string why = heads_of(h, text, boots, rows);
+    if (!why.empty())
+        return why;
+    for (const DX160Head& r : rows)
+        if (r.kind == "boot" && r.fw == fw)
+            return rk_slice(path, h, *boots, r);
+    return "firmware " + fw + " has no boot row";
+}
+
 std::string rk_running(const UpdEnv& env, const std::string& path, const UptHeader& head,
                        const std::atomic<bool>* cancel)
 {
@@ -284,7 +297,7 @@ std::string rk_boot_rule(const UpdEnv& env)
 
 namespace {
 
-bool writer_compose(const std::string& root, std::vector<uint8_t>& out, uint8_t* sha)
+bool writer_compose(const std::string& root, std::vector<uint8_t>& out, uint8_t* sha, std::string* fw = nullptr)
 {
     std::string sum = root + kWriterSum, ramdisk = root + kRkWriterRamdisk, why;
     struct stat st;
@@ -298,7 +311,7 @@ bool writer_compose(const std::string& root, std::vector<uint8_t>& out, uint8_t*
     else if (!read_boot(emmc_part("boot"), boot))
         why = "boot does not read as a boot image";
     else if (!rk_writer_listed(boot.data(), boot.size(), rd.data(), rd.size(), std::string(rows.begin(), rows.end()),
-                               rk_sha1, out, sha, why) &&
+                               rk_sha1, out, sha, why, fw) &&
              why.empty())
         why = "the composed writer is no row of " + sum;
     if (why.empty())
@@ -309,10 +322,10 @@ bool writer_compose(const std::string& root, std::vector<uint8_t>& out, uint8_t*
 
 }
 
-int rk_writer(const std::string& root, uint64_t& size, uint8_t* sha)
+int rk_writer(const std::string& root, uint64_t& size, uint8_t* sha, std::string* fw)
 {
     std::vector<uint8_t> out;
-    if (!writer_compose(root, out, sha))
+    if (!writer_compose(root, out, sha, fw))
         return -1;
     int fd = (int)syscall(SYS_memfd_create, "funeos-writer", MFD_CLOEXEC);
     if (fd < 0 || !pwrite_full(fd, out.data(), out.size(), 0)) {

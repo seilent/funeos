@@ -20,7 +20,8 @@ class RecoveryRun {
 public:
     struct Io {
         std::function<UpdData(std::string& line)> builtin;
-        std::function<std::string()> install, logs;
+        std::function<std::string(bool older, std::string& version)> install;
+        std::function<std::string()> logs;
         std::function<void()> wake;
     };
 
@@ -52,8 +53,8 @@ private:
     std::thread worker_;
     std::atomic<bool> finished_{false};
     UpdData result_ = UpdData::Failed;
-    std::string line_, menu_line_, why_;
-    int menu_focus_ = 0;
+    std::string line_, menu_line_, why_, older_v_;
+    int menu_focus_ = 0, older_row_ = -1;
     std::vector<RecoveryPage::Row> menu_rows_;
 };
 

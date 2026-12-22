@@ -103,7 +103,8 @@ std::string init_arm(const std::string& dir, const std::string& path, const UptI
         return std::string("statvfs: ") + strerror(e);
     if (avail < head.e[kRootfs].size * kM500UnpackFactor)
         return "no room";
-    std::string line = "apply " + std::to_string(info.seq) + " " + info.sha + "\n";
+    std::string line =
+        "apply " + std::to_string(info.seq) + " " + info.sha + (info.sign == UptSign::Older ? " older" : "") + "\n";
     if (!gone(dir + "/" + kInitTries) || !write_atomic(dir + "/" + kInitApply, line.data(), line.size(), "", 0600))
         return "record not written";
     return "";

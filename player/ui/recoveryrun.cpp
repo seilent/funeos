@@ -38,7 +38,12 @@ void RecoveryRun::act(RecoveryPage::Act a, int64_t now)
         return;
     }
     if (a == RecoveryPage::Act::Install && io_.install) {
-        start(Job::Install, "checking the card", [this] { why_ = io_.install(); });
+        bool older = older_row_ >= 0;
+        if (older)
+            page_.set_row(older_row_, menu_rows_[(size_t)older_row_].value, menu_rows_[(size_t)older_row_].asks);
+        older_row_ = -1;
+        older_v_.clear();
+        start(Job::Install, "checking the card", [this, older] { why_ = io_.install(older, older_v_); });
         return;
     }
     if (a == RecoveryPage::Act::Logs && io_.logs) {
@@ -91,6 +96,10 @@ void RecoveryRun::menu_back(int64_t now, const std::string& line, const std::str
 
 void RecoveryRun::tick(int64_t now)
 {
+    if (older_row_ >= 0 && !worker_.joinable() && !page_.confirming()) {
+        page_.set_row(older_row_, menu_rows_[(size_t)older_row_].value, menu_rows_[(size_t)older_row_].asks);
+        older_row_ = -1;
+    }
     if (!worker_.joinable() || !finished_.load())
         return;
     worker_.join();
@@ -100,9 +109,18 @@ void RecoveryRun::tick(int64_t now)
         if (why_.empty()) {
             page_.working("restarting");
             done_ = "funeos.reboot";
-        } else {
-            menu_back(now, "install failed", why_);
+            return;
         }
+        if (!older_v_.empty())
+            for (size_t i = 0; i < menu_rows_.size(); i++)
+                if (menu_rows_[i].act == RecoveryPage::Act::Install) {
+                    page_.menu(menu_line_, menu_rows_, menu_focus_);
+                    page_.set_row((int)i, menu_rows_[i].value, {"install older " + older_v_ + "?"});
+                    page_.ask((int)i, now);
+                    older_row_ = (int)i;
+                    return;
+                }
+        menu_back(now, "install failed", why_);
         return;
     }
     if (j == Job::Logs) {

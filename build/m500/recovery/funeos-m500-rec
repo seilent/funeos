@@ -284,7 +284,11 @@ install_image() {
         echo "$1 not installed: battery"
         return 1
     }
-    "$flasher" install "$f"
+    if [ "${2:-}" = --older ]; then
+        "$flasher" install --older "$f"
+    else
+        "$flasher" install "$f"
+    fi
     return $?
 }
 
@@ -395,10 +399,11 @@ run() {
 case ${1:-} in
     run) run "${2:-}" ;;
     logs) copy_logs "${2:-}" ;;
-    install) install_image "${2:-m500.upt}" ;;
+    install) install_image "${2:-m500.upt}" "${3:-}" ;;
     repair) repair_storage "${2:-}" ;;
     *)
-        echo "usage: funeos-m500-rec run nostart|crash|memory|key | logs [full] | install FILE | repair [boot]" >&2
+        echo "usage: funeos-m500-rec run nostart|crash|memory|key | logs [full] | install FILE [--older] |" \
+            "repair [boot]" >&2
         exit 2
         ;;
 esac

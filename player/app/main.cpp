@@ -3673,8 +3673,8 @@ int run_recovery(Fonts& fonts)
                line.empty() ? "" : ", ", line.c_str());
         return r;
     };
-    rio.install = [&e, run] {
-        std::string why = upd_recovery_install(e, run + "/mnt-card");
+    rio.install = [&e, run](bool older, std::string& version) {
+        std::string why = upd_recovery_install(e, run + "/mnt-card", older, &version);
         printf("funeos: recovery install from the card%s%s\n", why.empty() ? " armed" : ", ", why.c_str());
         return why;
     };
@@ -15557,6 +15557,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         art.set_card(dirs.root);
     if (!getenv("FUNEOS_ART_DIR"))
         dirs.art = art.card_dir() + "/art";
+    if (sys)
+        art.set_update_floor(sys->link_floor());
     bool art_up = art.start(dirs.art, dirs.data, &persist);
     if (art_up) {
         tiles.set_service(&art, dirs.root);

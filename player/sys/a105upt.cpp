@@ -279,6 +279,13 @@ UptCheck a105_check_upt(const std::string& path, const std::atomic<bool>* cancel
                 : !why.empty()            ? SlotMatch::Failed
                 : !kRk && seq == head.seq ? SlotMatch::Same
                                           : SlotMatch::Other;
+        } else if (s.sign == UptSign::Older) {
+            const UpdEnv& ue = env ? *env : upd_env();
+            if constexpr (kRk)
+                why = rk_layout(ue);
+            else
+                why = nwa_fit(ue, head);
+            m = why.empty() ? SlotMatch::Other : SlotMatch::Failed;
         }
     } else {
         m = slot_same(head, env, cancel, why);
@@ -311,14 +318,7 @@ int dir_space(const std::string& dir, uint64_t& avail, uint64_t& total)
     return 0;
 }
 
-std::string upt_confirm(const UptInfo& info)
-{
-    if (info.sign == UptSign::Unsigned)
-        return "unsigned";
-    if (info.sign == UptSign::Older)
-        return "older";
-    return "";
-}
+std::string upt_confirm(const UptInfo& info) { return info.sign == UptSign::Unsigned ? "unsigned" : ""; }
 
 namespace {
 
@@ -407,8 +407,6 @@ std::string upt_keep_text(const std::string& why)
 
 std::string upt_confirm_text(const UptInfo& info)
 {
-    if (info.sign == UptSign::Older)
-        return upt_result_text("seq");
     if (info.why == "statement key")
         return std::string(board::kUpdateFile) + " is signed with an unknown key";
     if (info.why == upt_error_name(UptError::Seq))

@@ -296,7 +296,7 @@ std::vector<RecoveryPage::Row> rescue_rows(RescuePage page, const RescueView& v)
                 out.back().body = "too old to come back from";
         } else if (strcmp(r.id, "install") == 0 && !v.upt.empty()) {
             out.back().title = "install " + v.upt;
-            out.back().asks = {"install " + v.upt + "?"};
+            out.back().asks = {v.upt_older.empty() ? "install " + v.upt + "?" : "install older " + v.upt_older + "?"};
         } else if (strcmp(r.id, "usbdebug") == 0) {
             out.back().value = v.usb_on ? "on" : "off";
             if (v.usb_on)

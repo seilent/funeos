@@ -204,10 +204,12 @@ int RecoveryPage::row_top(size_t i) const
     return px(tok::contentTop + extra_ + tops_[std::min(i, tops_.size() - 1)]);
 }
 
-void RecoveryPage::open_confirm(int64_t now)
+void RecoveryPage::open_confirm(int64_t now) { ask(confirm_row_, now); }
+
+void RecoveryPage::ask(int row, int64_t now)
 {
-    if (confirm_row_ >= 0 && confirm_row_ < (int)rows_.size() && !rows_[confirm_row_].asks.empty())
-        open_ask(confirm_row_, 0, now);
+    if (row >= 0 && row < (int)rows_.size() && !rows_[(size_t)row].asks.empty())
+        open_ask(row, 0, now);
 }
 
 void RecoveryPage::open_ask(int row, int at, int64_t now)

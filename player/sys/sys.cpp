@@ -819,6 +819,25 @@ uint32_t Sys::left_seq() const
     return pl_left(l) && l.seq > sig::running_seq() ? l.seq : 0;
 }
 
+uint32_t Sys::link_floor() const
+{
+    std::string t = read_mark(data_ + "/fw.left");
+    uint64_t left = !t.empty() && t.size() <= 10 && t.find_first_not_of("0123456789") == std::string::npos
+                        ? strtoull(t.c_str(), nullptr, 10)
+                        : 0;
+    uint64_t top = std::max<uint64_t>(sig::running_seq(), std::min<uint64_t>(left, 0xfffffffeull));
+    return top ? (uint32_t)(top + 1) : 0;
+}
+
+bool Sys::image_left()
+{
+    std::string p = data_ + "/fw.left", t = std::to_string(image_floor()) + "\n";
+    if (write_atomic(p, t.data(), t.size(), p + ".tmp", 0600))
+        return true;
+    log_info("funeos: %s not written\n", p.c_str());
+    return false;
+}
+
 std::string Sys::pl_back_dir() const
 {
     return fd::pl_back_dir(upt_root_, data_);
@@ -845,6 +864,8 @@ bool Sys::fw_hand(const FwImage& m, bool keep, std::string& line, bool quiet)
             update_note(UpdateNote::Bad, "file changed since the check");
         return false;
     }
+    if (!m.package && !m.known && !keep && m.older)
+        image_left();
     line = m.package ? fw_pl_handoff(m, cards_need(data_), quiet) : keep ? fw_keep_handoff(m) : fw_handoff(m);
     return true;
 }
@@ -979,9 +1000,10 @@ bool Sys::image_arm(const std::string& file, std::function<std::string()> copy)
 {
     if (!card_writer().empty())
         return false;
+    bool older = upt_info_.sign == UptSign::Older;
     if constexpr (board::card_stage(board::kUpdateKind))
-        return arm_.start(root_, file, fw_seq_, stage_env(sd_.paths()), std::move(copy));
-    return arm_.start(root_, file, fw_seq_, upd_env_, std::move(copy));
+        return arm_.start(root_, file, fw_seq_, stage_env(sd_.paths()), std::move(copy), older);
+    return arm_.start(root_, file, fw_seq_, upd_env_, std::move(copy), older);
 }
 
 bool Sys::update_check(const std::string& path)
@@ -1034,12 +1056,20 @@ bool Sys::update_run()
         update_note(UpdateNote::Battery, "battery low at confirm");
         return false;
     }
+    if (upt_info_.sign == UptSign::Older)
+        image_left();
 #ifdef FD_BOARD_A105
     std::string why = upt_data_ ? "" : upt_keep(upt_path_, sd_.paths().fix_side + "/update", keep_io_);
     if (!why.empty()) {
         UptInfo info;
         info.other = upt_keep_text(why);
         update_note(UpdateNote::Result, ("data copy, " + why).c_str(), info);
+        return false;
+    }
+    if (!set_run_note("funeos.older", upt_info_.sign == UptSign::Older ? "older" : "")) {
+        UptInfo info;
+        info.other = upt_result_text("arm");
+        update_note(UpdateNote::Result, "older note not written", info);
         return false;
     }
 #endif

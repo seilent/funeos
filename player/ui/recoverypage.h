@@ -68,6 +68,7 @@ public:
     void status_page(const std::string& title, const std::string& line,
                      const std::vector<std::pair<std::string, std::string>>& rows);
     void open_confirm(int64_t now);
+    void ask(int row, int64_t now);
     void toast(const std::string& line, const std::string& sub, int64_t now);
     Act event(const Event& e, int64_t now);
     Act tap_row(int row, int64_t now);

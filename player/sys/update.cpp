@@ -433,10 +433,10 @@ bool upd_writer(const std::string& root)
     return true;
 }
 
-int upd_writer_same(const std::string& root, uint64_t& size, uint8_t* sha)
+int upd_writer_same(const std::string& root, uint64_t& size, uint8_t* sha, std::string* fw)
 {
     if constexpr (board::kUpdateKind == board::UpdateKind::RkRec)
-        return rk_writer(root, size, sha);
+        return rk_writer(root, size, sha, fw);
     std::string want;
     int fd = writer_open(root, want, size);
     if (fd < 0)
@@ -1262,7 +1262,7 @@ void ImageArmer::stop()
 }
 
 bool ImageArmer::start(const std::string& root, const std::string& file, uint32_t image_seq, const UpdEnv* env,
-                       std::function<std::string()> copy)
+                       std::function<std::string()> copy, bool older)
 {
     if (th_.joinable() && !done_.load())
         return false;
@@ -1270,7 +1270,7 @@ bool ImageArmer::start(const std::string& root, const std::string& file, uint32_
         th_.join();
     done_ = false;
     copying_ = (bool)copy;
-    th_ = std::thread([this, root, file, image_seq, env, copy] {
+    th_ = std::thread([this, root, file, image_seq, env, copy, older] {
         lower_priority(10, true);
         std::string kept = copy ? copy() : "";
         copying_ = false;
@@ -1281,8 +1281,8 @@ bool ImageArmer::start(const std::string& root, const std::string& file, uint32_
                 UpdWriter w;
                 UpdEnv e = env ? *env : upd_env();
                 e.image_seq = image_seq;
-                w.fd = upd_writer_same(root, w.size, w.sha);
-                why_ = w.fd < 0 ? "writer differs from its sum" : upd_arm(e, RecKind::Update, file, {}, &w);
+                w.fd = upd_writer_same(root, w.size, w.sha, &w.fw);
+                why_ = w.fd < 0 ? "writer differs from its sum" : upd_arm(e, RecKind::Update, file, {}, &w, older);
                 if (w.fd >= 0)
                     ::close(w.fd);
             }

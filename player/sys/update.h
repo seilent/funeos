@@ -98,7 +98,7 @@ std::string pl_back_dir(const std::string& card, const std::string& data);
 constexpr char kWriterImage[] = "/usr/libexec/funeos-writer/recovery.img";
 constexpr uint64_t kWriterImageMax = 0x1000000;
 bool upd_writer(const std::string& root);
-int upd_writer_same(const std::string& root, uint64_t& size, uint8_t* sha);
+int upd_writer_same(const std::string& root, uint64_t& size, uint8_t* sha, std::string* fw = nullptr);
 
 class PlWorker {
 public:
@@ -172,7 +172,7 @@ class ImageArmer {
 public:
     ~ImageArmer();
     bool start(const std::string& root, const std::string& file, uint32_t image_seq, const UpdEnv* env = nullptr,
-               std::function<std::string()> copy = {});
+               std::function<std::string()> copy = {}, bool older = false);
     void stop();
     bool running() const { return th_.joinable() && !done_.load(); }
     bool arming() const { return th_.joinable(); }

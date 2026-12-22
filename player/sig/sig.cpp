@@ -779,6 +779,13 @@ FwCheck fw_read(int fd, uint64_t size, const char* sidecar, const char* board, F
     return checked(st, board, size);
 }
 
+bool fw_sidecar(const char* path, FwStatement& st)
+{
+    uint8_t buf[kFwStatementMax + 1];
+    ssize_t got = read_sidecar(path, buf, sizeof buf);
+    return got >= 0 && parse_fw(buf, (size_t)got, st);
+}
+
 PlCheck pl_read(int fd, uint64_t size, const char* board, bool gl, PlStatement& st, uint64_t& elf_size)
 {
     st = PlStatement();

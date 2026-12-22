@@ -84,6 +84,7 @@ std::string fw_problem(const uint8_t* p, size_t n, const char* board, uint64_t s
                        FwStatement& st);
 FwCheck fw_read(int fd, uint64_t size, const char* sidecar, const char* board, FwStatement& st, uint64_t& image_size,
                 FwForm& form, bool trailer = true);
+bool fw_sidecar(const char* path, FwStatement& st);
 
 struct SvcStatement {
     uint8_t id[kIdLen] = {};

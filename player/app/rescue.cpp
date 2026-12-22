@@ -825,6 +825,12 @@ void Rescue::refresh()
         if (view_.upt.empty() && regular(env_.card + "/" + n))
             view_.upt = n;
     view_.image = !view_.upt.empty();
+    view_.upt_older.clear();
+    sig::FwStatement s;
+    if (board::kUpdateKind == board::UpdateKind::InitUpt && view_.image &&
+        sig::fw_sidecar((env_.card + "/" + view_.upt + ".sig").c_str(), s) && s.seq < sig::running_seq() &&
+        fw_name_ok(s.version))
+        view_.upt_older = s.version;
     bool marker = !board::kAdbAtStart && (!board::kAdbToggle || first_one(path("/etc/funeos/testkey")));
     view_.usb_on =
         usb_debug_value(settings_trusted(env_.data) ? read_small(env_.data + "/settings.ini") : "", marker) == "on";
@@ -1590,6 +1596,8 @@ void Rescue::pick(const std::string& id, int64_t now)
             then_.clear();
             verb(Job::KeepRoot, rescue_row("keeproot"), {}, r->title, now);
         }
+        else if (strcmp(r->id, "install") == 0 && !view_.upt_older.empty())
+            verb(Job::Write, r, {"--older"}, r->title, now);
         else
             verb(Job::Write, r, {}, r->title, now);
         return;

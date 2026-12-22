@@ -35,6 +35,7 @@ struct UpdWriter {
     int fd = -1;
     uint64_t size = 0;
     uint8_t sha[32] = {};
+    std::string fw;
 };
 
 enum class Early { Nothing, Cleared, Rearm, Exited, Charge };
@@ -106,7 +107,8 @@ bool rec_stale(const UpdRecord& r, const uint8_t* boot_sha);
 bool charger_boot(const std::string& cmdline);
 std::string upd_player_off(const char* tag);
 std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
-                    const std::function<std::string()>& before = {}, const UpdWriter* writer = nullptr);
+                    const std::function<std::string()>& before = {}, const UpdWriter* writer = nullptr,
+                    bool older = false);
 Early upd_early(const UpdEnv& env, std::string& word, std::string& why,
                 const std::function<std::string(const std::string&)>& before = {});
 const char* rec_entry(const uint8_t* sector);
@@ -131,7 +133,8 @@ UpdData upd_builtin(const UpdEnv& env, const std::string& at, const UpdHooks& h,
 bool upd_mount_card(const UpdEnv& env, const std::string& at, const std::function<void()>& feed,
                     const std::function<void(int)>& sleep_ms);
 std::string upd_mount_card_rw(const UpdEnv& env, const std::string& at, const std::string& data);
-std::string upd_recovery_install(const UpdEnv& env, const std::string& at);
+std::string upd_recovery_install(const UpdEnv& env, const std::string& at, bool older = false,
+                                 std::string* version = nullptr);
 AbError upd_setup_gpt(const UpdEnv& env, const std::string& name, const std::string& at, int out,
                       const std::string& sums);
 
@@ -143,6 +146,7 @@ std::string rk_heads(const UpdEnv& env, const std::string& path, UptHeader& h, c
                      const std::vector<std::pair<std::string, std::string>>& seen = {},
                      const std::atomic<bool>* cancel = nullptr);
 std::string rk_boot(const std::string& path, UptHeader& h, const std::string& text, const uint8_t* sha);
+std::string rk_back(const std::string& path, UptHeader& h, const std::string& text, const std::string& fw);
 std::string rk_running(const UpdEnv& env, const std::string& path, const UptHeader& head,
                        const std::atomic<bool>* cancel = nullptr);
 std::string nwa_running(const UpdEnv& env, const std::string& path, const UptHeader& head, uint64_t& seq,
@@ -152,7 +156,7 @@ std::string rk_logo(const UptHeader& h);
 std::string rk_misc_rest(const UpdEnv& env, uint8_t* sector = nullptr);
 std::string rk_zero_head(const UpdEnv& env);
 std::string rk_boot_rule(const UpdEnv& env);
-int rk_writer(const std::string& root, uint64_t& size, uint8_t* sha);
+int rk_writer(const std::string& root, uint64_t& size, uint8_t* sha, std::string* fw = nullptr);
 bool rk_writer_ok(const std::string& root);
 const char* rk_loader_line();
 

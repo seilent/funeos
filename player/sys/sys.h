@@ -222,6 +222,8 @@ public:
     bool pl_job(PlJob j);
     bool pl_running() const { return pl_.running(); }
     uint32_t pl_min_seq(bool refused = true) const;
+    uint32_t link_floor() const;
+    bool image_left();
     bool pl_refuse(const std::string& line);
     bool pl_refused(FwRefused& r) const;
     bool set_pl_went(const std::string& line);

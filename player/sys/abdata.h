@@ -42,7 +42,7 @@ enum class RecKind : uint8_t { Update = 1, Reflash = 2, Install = 3 };
 enum class RecState : uint8_t { Armed = 1, Writing = 2 };
 enum class RecStage : uint8_t { None = 0 };
 enum class RecRead { None, Mine, Unknown };
-constexpr uint8_t kRecData = 1, kRecCard = 2, kRecHoldDone = 1, kRecWriterHeld = 2, kRecWriterTry = 4;
+constexpr uint8_t kRecData = 1, kRecCard = 2, kRecOlder = 4, kRecHoldDone = 1, kRecWriterHeld = 2, kRecWriterTry = 4;
 
 constexpr RecStage rec_stage(size_t entry) { return (RecStage)(entry + 1); }
 constexpr RecStage kRecReset = rec_stage(kRecEntries);

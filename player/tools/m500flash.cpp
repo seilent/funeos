@@ -75,11 +75,12 @@ struct Pack {
 struct Record {
     uint32_t seq = 0;
     uint8_t sha[kShaLen] = {};
+    bool older = false;
 };
 
 int usage()
 {
-    fprintf(stderr, "usage: funeos-m500-flash install FILE\n"
+    fprintf(stderr, "usage: funeos-m500-flash install [--older] FILE\n"
                     "       funeos-m500-flash apply DATADIR\n");
     return kUsage;
 }
@@ -449,7 +450,7 @@ int floor_of(uint32_t& floor)
     return kOk;
 }
 
-int check_pack(int in, const std::string& file, Pack& k)
+int check_pack(int in, const std::string& file, Pack& k, bool older)
 {
     struct stat fs;
     if (fstat(in, &fs) != 0 || !S_ISREG(fs.st_mode))
@@ -501,7 +502,7 @@ int check_pack(int in, const std::string& file, Pack& k)
         return fail(kStatement, "statement seq " + std::to_string(k.st.seq) + ", container seq " +
                                     std::to_string(k.head.seq));
     uint32_t floor = 0;
-    int rc = floor_of(floor);
+    int rc = older ? kOk : floor_of(floor);
     if (rc == kOk && check_seq(k.st, floor) != FwCheck::Ok)
         rc = fail(kStatement,
                   "seq " + std::to_string(k.st.seq) + " is below the installed seq " + std::to_string(floor));
@@ -773,12 +774,19 @@ int swap()
     return kOk;
 }
 
-int install_fd(int in, const std::string& file, const Record* rec)
+int install_fd(int in, const std::string& file, const Record* rec, bool older)
 {
     Pack k;
-    int rc = check_pack(in, file, k);
+    int rc = check_pack(in, file, k, older);
     if (rc != kOk)
         return rc;
+    uint32_t left = 0;
+    std::string lf = data + "/funeos/fw.left", ls;
+    if (older && floor_of(left) == kOk && left > k.st.seq) {
+        ls = std::to_string(left) + "\n";
+        if (!fd::write_atomic(lf, ls.data(), ls.size(), lf + ".tmp", 0600))
+            say(err("write " + lf));
+    }
     if (rec && (memcmp(rec->sha, k.sha, kShaLen) != 0 || rec->seq != k.st.seq))
         return fail(kRecord, upd + "/apply names other bytes than " + file);
     std::string slot;
@@ -836,12 +844,12 @@ int install_fd(int in, const std::string& file, const Record* rec)
     return kOk;
 }
 
-int install_locked(const std::string& file, const Record* rec)
+int install_locked(const std::string& file, const Record* rec, bool older)
 {
     int in = open_pack(file);
     if (in < 0)
         return kFile;
-    int rc = install_fd(in, file, rec);
+    int rc = install_fd(in, file, rec, older);
     close(in);
     return rc;
 }
@@ -869,11 +877,12 @@ int apply_locked(const std::string& rec)
     if (read_reg(rec, 4096, line) > 0) {
         std::vector<std::string> f = split_words(fd::trim(line.substr(0, line.find('\n'))).c_str());
         bool seq = f.size() >= 2 && seq_of(f[1], want.seq);
-        parsed = seq && f.size() == 3 && f[0] == "apply" && unhex(f[2], want.sha);
+        want.older = f.size() == 4 && f[3] == "older";
+        parsed = seq && (f.size() == 3 || want.older) && f[0] == "apply" && unhex(f[2], want.sha);
     }
-    int rc = parsed ? next_try(tries) : fail(kRecord, rec + " not read as apply SEQ SHA256");
+    int rc = parsed ? next_try(tries) : fail(kRecord, rec + " not read as apply SEQ SHA256 [older]");
     if (rc == kOk)
-        rc = install_locked(upd + "/" + kPack.file, &want);
+        rc = install_locked(upd + "/" + kPack.file, &want, want.older);
     std::string out = (rc == kOk ? std::string("ok ") : std::string("fail ") + word(rc) + " ") +
                       std::to_string(want.seq) + "\n";
     if (!fd::write_atomic(upd + "/result", out.data(), out.size(), upd + "/result.tmp", 0600))
@@ -905,9 +914,12 @@ int apply_verb()
 
 int main(int argc, char** argv)
 {
-    if (argc != 3)
+    bool older = argc == 4 && !strcmp(argv[2], "--older");
+    if (argc != 3 && !older)
         return usage();
-    std::string verb = argv[1], arg = argv[2];
+    std::string verb = argv[1], arg = argv[argc - 1];
+    if (older && verb != "install")
+        return usage();
     if (verb == "apply") {
         if (!abs_ok(arg))
             return usage();
@@ -925,7 +937,7 @@ int main(int argc, char** argv)
         return apply_verb();
     int rc = lock();
     if (rc == kOk) {
-        rc = install_locked(arg, nullptr);
+        rc = install_locked(arg, nullptr, older);
         unlock();
     }
     return finish(rc);

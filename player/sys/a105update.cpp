@@ -413,7 +413,7 @@ std::string nwa_fit(const UpdEnv& env, const UptHeader& head)
 }
 
 std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
-                    const std::function<std::string()>& before, const UpdWriter* writer)
+                    const std::function<std::string()>& before, const UpdWriter* writer, bool older)
 {
     int fs = 0;
     if constexpr (kAb) {
@@ -473,12 +473,15 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         floor = top + 1;
     }
     UptSig sg;
-    if (upt_sig(file + ".sig", r.file_sha, (uint64_t)st.st_size, h.seq, floor, sg) != UptError::Ok)
+    if (upt_sig(file + ".sig", r.file_sha, (uint64_t)st.st_size, h.seq, older ? 0 : floor, sg) != UptError::Ok)
         return "statement seq differs from the container";
     if (sg.sign == UptSign::Unsigned)
         return "unsigned, " + sg.why;
     if (sg.sign == UptSign::Older)
         return "older";
+    bool back = older && sg.seq < floor;
+    if (back)
+        floor = sg.seq;
     if (env.recovery && sg.sign == UptSign::TestSigned && !env.test_ok)
         return "unsigned, test key on a release unit";
     int pick = 0;
@@ -498,7 +501,10 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
         if (!m.empty())
             return "model: " + m;
         if constexpr (kRk) {
-            std::string w = arm_heads(env, file, h, heads, texted);
+            std::string w = back ? (texted ? rk_back(file, h, heads, writer->fw) : "heads entry not read")
+                                 : arm_heads(env, file, h, heads, texted);
+            if (back && !w.empty())
+                w = "heads: " + w;
             if (w.empty())
                 w = rk_logo(h);
             if (!w.empty())
@@ -532,12 +538,14 @@ std::string upd_arm(const UpdEnv& env, RecKind kind, const std::string& file,
     if (!r.source)
         return kAb ? "file not in " + env.data_dir + " or on the card" : "file not in " + env.data_dir;
     if constexpr (kNw) {
-        std::string w = arm_heads(env, file, h, heads, texted);
+        std::string w = back ? "" : arm_heads(env, file, h, heads, texted);
         if (w.empty())
             w = nwa_tee(env, h, {});
         if (!w.empty())
             return w;
     }
+    if (back)
+        r.source |= kRecOlder;
     r.kind = kind;
     r.target = (uint8_t)fs;
     r.file_size = (uint64_t)st.st_size;
@@ -1220,6 +1228,7 @@ bool Engine::source(std::string& why)
         return false;
     }
     uint32_t floor = (uint32_t)r_.floor;
+    bool back = r_.source & kRecOlder;
     if constexpr (kNw || kRk) {
         if constexpr (kNw) {
             std::string m = nwa_model(env_);
@@ -1230,8 +1239,9 @@ bool Engine::source(std::string& why)
             }
         }
         std::string w;
-        if (r_.state == RecState::Writing) {
-            log("writing, the staged file is the record's, heads not checked, floor " + std::to_string(floor));
+        if (r_.state == RecState::Writing || back) {
+            log(std::string(back ? "older, the record's boot and floor" : "writing, the staged file is the record's") +
+                ", heads not checked, floor " + std::to_string(floor));
             if constexpr (kRk)
                 w = texted ? rk_boot(copy_, head_, heads, r_.e[kRecBoot].sha) : "heads entry not read";
         } else {
@@ -1251,9 +1261,10 @@ bool Engine::source(std::string& why)
             why = "heads";
             return false;
         }
-        floor = std::max(floor, env_.own_seq == UINT32_MAX ? UINT32_MAX : env_.own_seq + 1);
+        if (!back)
+            floor = std::max(floor, env_.own_seq == UINT32_MAX ? UINT32_MAX : env_.own_seq + 1);
     }
-    if (cfg_.self == SlotRole::Funeos && cfg_.own == fs_)
+    if (!back && cfg_.self == SlotRole::Funeos && cfg_.own == fs_)
         floor = std::max(floor, env_.own_seq);
     UptSig sg;
     if (upt_sig(copy_ + ".sig", sha, r_.file_size, head_.seq, floor, sg) != UptError::Ok || sg.sign == UptSign::Older) {
@@ -1747,7 +1758,8 @@ UpdCard card_file(const UpdEnv& env, const UpdRecord& r, const std::string& f, c
     if (memcmp(sha, r.file_sha, 32) != 0)
         return UpdCard::Other;
     UptSig sg;
-    if (upt_sig(f + ".sig", sha, n, r.seq, std::max((uint32_t)r.floor, env.own_seq), sg) != UptError::Ok ||
+    uint32_t floor = r.source & kRecOlder ? (uint32_t)r.floor : std::max((uint32_t)r.floor, env.own_seq);
+    if (upt_sig(f + ".sig", sha, n, r.seq, floor, sg) != UptError::Ok ||
         sg.sign == UptSign::Older)
         return UpdCard::Other;
     return sg.sign == UptSign::Unsigned || (sg.sign == UptSign::TestSigned && !env.test_ok) ? UpdCard::NotSigned
@@ -2126,7 +2138,7 @@ std::string upd_mount_card_rw(const UpdEnv& env, const std::string& at, const st
     return why.empty() ? "no card" : why;
 }
 
-std::string upd_recovery_install(const UpdEnv& env, const std::string& at)
+std::string upd_recovery_install(const UpdEnv& env, const std::string& at, bool older, std::string* version)
 {
     if (!card_in(env))
         return "no card";
@@ -2138,10 +2150,16 @@ std::string upd_recovery_install(const UpdEnv& env, const std::string& at)
     std::string file = at + "/" + board::kUpdateFile, why;
     AbConfig cfg;
     int fs = ab_config(env.ab_conf, env.cmdline, cfg) ? funeos_slot(cfg) : -1;
-    why = upd_arm(e, RecKind::Update, file, [&] {
-        AbError r = fs < 0 ? AbError::Slot : ab_write(env.misc, fs, AbEdit::Reset, env.io);
-        return r == AbError::Ok ? std::string() : std::string("boot setting not saved");
-    });
+    why = upd_arm(
+        e, RecKind::Update, file,
+        [&] {
+            AbError r = fs < 0 ? AbError::Slot : ab_write(env.misc, fs, AbEdit::Reset, env.io);
+            return r == AbError::Ok ? std::string() : std::string("boot setting not saved");
+        },
+        nullptr, older);
+    sig::FwStatement s;
+    if (why == "older" && version && sig::fw_sidecar((file + ".sig").c_str(), s) && fw_name_ok(s.version))
+        *version = s.version;
     if (umount(at.c_str()) != 0)
         fprintf(stderr, "funeos-update: card not unmounted, %s\n", strerror(errno));
     if (why.empty())

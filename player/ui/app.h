@@ -2445,6 +2445,7 @@ private:
     void apps_ask(const std::string& title, std::vector<std::string> leads, const std::string& yes,
                   const std::string& no, DialogKind k, bool focus_yes, int64_t now);
     void apps_sub();
+    void stream_row_sub(int64_t now);
     std::vector<AppsRow> apps_rows() const;
     const SvcView* svc_view(const std::string& id) const;
     bool svc_gone(const std::string& id) const;
@@ -2900,6 +2901,7 @@ private:
     void mode_pause(PageId id);
     void apply_lists(int64_t now);
     void show_lists(int64_t now);
+    void lists_count();
     void lists_sub();
     const Playlist* shown_list(const std::string& source) const;
     bool list_sheet(const Playlist* pl, SheetTarget& t);
@@ -4434,6 +4436,10 @@ private:
     void warm_track(uint32_t t, uint32_t ahead, Need n, bool toast);
     void warm_hub();
     void warm_home();
+    void home_measure(int64_t now);
+    bool home_rows_wait(int64_t now) const;
+    void home_rows_replay(int64_t now);
+    void home_missed_apply();
     void warm_tick(int64_t now);
     void warm_pass(std::deque<Warm>& q, bool idle);
     bool warm_idle_due() const;
@@ -6396,6 +6402,7 @@ private:
     std::vector<uint16_t> home_warm_;
     std::vector<uint16_t> style_rest_ids_, style_move_ids_;
     bool home_retry_ = false;
+    uint8_t home_rows_owed_ = 0;
     Rect menu_ink_;
     bool peek_stale_ = true, menu_stale_ = true;
     const char* stale_by_ = "start";

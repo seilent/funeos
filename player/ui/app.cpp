@@ -848,6 +848,7 @@ Rect home_ring_rect(int view, bool halo = true)
 int home_glow_reach() { return px(tok::homeGlowDilate) + px(tok::homeGlow); }
 
 constexpr int kMissGlow = 8, kMissMark = kMissGlow + 2;
+constexpr uint8_t kRowsStream = 1, kRowsApps = 2, kRowsLists = 4, kRowsBt = 8, kRowsMissed = 16, kRowsMeasure = 32;
 
 static_assert(layer_ids(LayerBlock::HomeItems).count / 2 <= kMissGlow,
               "a missed glyph bit for each Home item below the glows' and the watermark's");
@@ -5800,22 +5801,7 @@ void App::stream_model(const StreamModel& m, int64_t now)
     stream_m_ = m;
     if (m.keys.id.empty())
         keys_done_.clear();
-    {
-        Scope scope(Fit::Std, "home");
-        TextStyle hs = role::homeSubtitle.style();
-        std::string sub = stream_home_sub(m.rows, to64(canvas_w()) - to64(kHome.text_x + tok::homeSubtitleX),
-                                          [&](const std::string& x) { return fonts_.width64(hs, x.c_str()); });
-        if (sub != stream_sub_) {
-            stream_sub_ = sub;
-            for (Item& it : items_)
-                if (strcmp(it.name, "streaming") == 0) {
-                    it.sub = stream_sub_.c_str();
-                    item_measure(it);
-                }
-            menu_stale_ = pan_stale_ = staled("stream_sub");
-            full_ = true;
-        }
-    }
+    stream_row_sub(now);
     stream_page_.set_rows(m.rows, now);
     bool kept = false;
     for (const StreamRow& r : m.rows)
@@ -5828,6 +5814,28 @@ void App::stream_model(const StreamModel& m, int64_t now)
     if (started_ && had != !m.rows.empty())
         settings_.set_info(settings_info(), now);
     stream_tick(now);
+}
+
+void App::stream_row_sub(int64_t now)
+{
+    Scope scope(Fit::Std, "home");
+    TextStyle hs = role::homeSubtitle.style();
+    std::string sub = stream_home_sub(stream_m_.rows, to64(canvas_w()) - to64(kHome.text_x + tok::homeSubtitleX),
+                                      [&](const std::string& x) { return fonts_.width64(hs, x.c_str()); });
+    if (sub == stream_sub_)
+        return;
+    if (home_rows_wait(now)) {
+        home_rows_owed_ |= kRowsStream;
+        return;
+    }
+    stream_sub_ = sub;
+    for (Item& it : items_)
+        if (strcmp(it.name, "streaming") == 0) {
+            it.sub = stream_sub_.c_str();
+            item_measure(it);
+        }
+    menu_stale_ = pan_stale_ = staled("stream_sub");
+    full_ = true;
 }
 
 std::vector<AppsRow> App::apps_rows() const
@@ -5853,6 +5861,10 @@ void App::apps_sub()
                                     [&](const std::string& x) { return fonts_.width64(hs, x.c_str()); });
     if (sub == apps_sub_)
         return;
+    if (home_rows_wait(now_)) {
+        home_rows_owed_ |= kRowsApps;
+        return;
+    }
     apps_sub_ = sub;
     apps_rev_++;
     bool shown = false;
@@ -6014,7 +6026,7 @@ void App::apps_home(int64_t now)
     for (const AppsRow& r : apps_m_.rows)
         apps = apps || r.installed;
     apps = apps && board::kHasWifi && board::kSvcBoard != 0 && prefs().apps;
-    if (apps != apps_item_ && !(started_ && (phase_ == Phase::HomeEnter || phase_ == Phase::HomeExit))) {
+    if (apps != apps_item_ && !home_rows_wait(now)) {
         apps_item_ = apps;
         home_item("apps", apps_sub_.c_str(), apps, now, "apps_home");
     }
@@ -7233,7 +7245,7 @@ void App::stream_tick(int64_t now)
             return;
         pop_page(now);
     }
-    if (started_ && (phase_ == Phase::HomeEnter || phase_ == Phase::HomeExit))
+    if (home_rows_wait(now))
         return;
     stream_ = on;
     home_item("streaming", stream_sub_.c_str(), on, now, "stream_tick");
@@ -7253,7 +7265,7 @@ void App::books_tick(int64_t now)
         persist_->write(home_record_, home_encode(n), "", board::kDataMode);
     }
     std::string sub = n ? count_label(n, "book", "books") : std::string();
-    if (books_item_ && n && sub != books_sub_) {
+    if (books_item_ && n && sub != books_sub_ && !home_rows_wait(now)) {
         Scope scope(Fit::Std, "home");
         books_sub_ = sub;
         for (Item& it : items_)
@@ -7266,7 +7278,7 @@ void App::books_tick(int64_t now)
         menu_stale_ = pan_stale_ = staled("books_sub");
         full_ = true;
     }
-    if ((n > 0) == books_item_ || (started_ && (phase_ == Phase::HomeEnter || phase_ == Phase::HomeExit)))
+    if ((n > 0) == books_item_ || home_rows_wait(now))
         return;
     books_item_ = n > 0;
     books_sub_ = sub;
@@ -7276,7 +7288,7 @@ void App::books_tick(int64_t now)
 void App::radio_tick(int64_t now)
 {
     bool bt = board::kBtCleared && prefs().bt_radio;
-    if (bt != bt_item_ && !(started_ && (phase_ == Phase::HomeEnter || phase_ == Phase::HomeExit))) {
+    if (bt != bt_item_ && !home_rows_wait(now)) {
         bt_item_ = bt;
         home_item("bluetooth", bt_sub_.c_str(), bt, now, "radio_tick");
     }
@@ -7371,7 +7383,7 @@ void App::feature_tick(int64_t now)
         if (!stack_.empty() && top() == PageId::Hub)
             full_redraw("feature_tick");
     }
-    if (started_ && (phase_ == Phase::HomeEnter || phase_ == Phase::HomeExit))
+    if (home_rows_wait(now))
         return;
     if (lists != lists_item_) {
         lists_item_ = lists;
@@ -12409,6 +12421,10 @@ void App::lists_sub()
     Scope scope(Fit::Std, "home");
     const char* sub = idx_wait_ ? "" : lists_sub_.c_str();
     bool same = lists_shown_ == sub;
+    if (!same && home_rows_wait(now_)) {
+        home_rows_owed_ |= kRowsLists;
+        return;
+    }
     for (Item& it : items_)
         if (strcmp(it.name, "playlists") == 0) {
             it.sub = sub;
@@ -12424,15 +12440,25 @@ void App::lists_sub()
     full_ = true;
 }
 
+void App::lists_count()
+{
+    if (!shown_lists_)
+        return;
+    size_t n = shown_lists_->lists.size();
+    std::string sub = n ? std::to_string(n) + (n == 1 ? " playlist" : " playlists") : kListsNone;
+    if (sub != lists_sub_ && home_rows_wait(now_)) {
+        home_rows_owed_ |= kRowsLists;
+        return;
+    }
+    lists_sub_ = sub;
+    lists_sub();
+}
+
 void App::show_lists(int64_t now)
 {
     pled_rev_ = pled_.rev();
     shown_lists_ = pled_.merge(lists_);
-    if (shown_lists_) {
-        size_t n = shown_lists_->lists.size();
-        lists_sub_ = n ? std::to_string(n) + (n == 1 ? " playlist" : " playlists") : kListsNone;
-        lists_sub();
-    }
+    lists_count();
     hub_.set_playlists(shown_lists_, now);
     if (in_stack(PageId::Playlists))
         playlists_.set_playlists(shown_lists_, now);
@@ -28115,6 +28141,52 @@ bool App::warm_due() const
            (faces_warmed_ && !on_hub_ && phase_ == Phase::Page && (top() == PageId::Hub || top() == PageId::Books));
 }
 
+void App::home_measure(int64_t now)
+{
+    if (home_rows_wait(now)) {
+        home_rows_owed_ |= kRowsMeasure;
+        return;
+    }
+    bool dropped = false;
+    for (Item& it : items_) {
+        fx was = it.drop, more = it.extra;
+        std::vector<std::pair<size_t, size_t>> cut = it.sub_b.lines;
+        item_measure(it);
+        dropped = dropped || it.drop != was || it.extra != more || it.sub_b.lines != cut;
+    }
+    if (dropped) {
+        menu_stale_ = pan_stale_ = staled("home_measure");
+        full_ = true;
+    }
+}
+
+bool App::home_rows_wait(int64_t now) const
+{
+    return started_ && (phase_ == Phase::HomeEnter || phase_ == Phase::HomeExit ||
+                        (phase_ == Phase::Home && !peek_enter_.done(now)));
+}
+
+void App::home_rows_replay(int64_t now)
+{
+    if (!home_rows_owed_ || home_rows_wait(now))
+        return;
+    uint8_t owed = std::exchange(home_rows_owed_, (uint8_t)0);
+    if (owed & kRowsStream)
+        stream_row_sub(now);
+    if (owed & kRowsApps)
+        apps_sub();
+    if (owed & kRowsLists) {
+        lists_count();
+        lists_sub();
+    }
+    if (owed & kRowsBt)
+        refresh_bt_sub(now);
+    if (owed & kRowsMissed)
+        home_missed_apply();
+    if (owed & kRowsMeasure)
+        home_measure(now);
+}
+
 void App::warm_tick(int64_t now)
 {
     if (!fonts_.worker())
@@ -28128,17 +28200,7 @@ void App::warm_tick(int64_t now)
             return;
     if (preloaded_ && !faces_warmed_ && fonts_.faces_ready()) {
         faces_warmed_ = true;
-        bool dropped = false;
-        for (Item& it : items_) {
-            fx was = it.drop, more = it.extra;
-            std::vector<std::pair<size_t, size_t>> cut = it.sub_b.lines;
-            item_measure(it);
-            dropped = dropped || it.drop != was || it.extra != more || it.sub_b.lines != cut;
-        }
-        if (dropped) {
-            menu_stale_ = pan_stale_ = staled("home_measure");
-            full_ = true;
-        }
+        home_measure(now);
         if (player_ && !off_) {
             warm_cur_ = player_->track();
             warm_rev_ = player_->queue_rev();
@@ -28588,6 +28650,23 @@ void App::style_mark(int key, uint32_t shows)
     }
 }
 
+void App::home_missed_apply()
+{
+    if (!home_missed_)
+        return;
+    if (home_rows_wait(now_)) {
+        home_rows_owed_ |= kRowsMissed;
+        return;
+    }
+    uint32_t m = std::exchange(home_missed_, 0u);
+    for (size_t i = 0; i < item_ver_.size() && i < (size_t)kMissGlow; i++)
+        if ((m >> i) & 1)
+            item_moved(i);
+    for (int g = 0; g < 2; g++)
+        glow_ver_[g] += (m >> (kMissGlow + g)) & 1;
+    mark_ver_ += (m >> kMissMark) & 1;
+}
+
 void App::fonts_ready()
 {
     art_ready();
@@ -28655,14 +28734,7 @@ void App::fonts_ready()
     }
     if (Keyboard* k = keypad(); std::exchange(keys_missed_, false) && k)
         k->keys_refresh();
-    if (uint32_t m = std::exchange(home_missed_, 0u)) {
-        for (size_t i = 0; i < item_ver_.size() && i < (size_t)kMissGlow; i++)
-            if ((m >> i) & 1)
-                item_moved(i);
-        for (int g = 0; g < 2; g++)
-            glow_ver_[g] += (m >> (kMissGlow + g)) & 1;
-        mark_ver_ += (m >> kMissMark) & 1;
-    }
+    home_missed_apply();
     if constexpr (board::kReader)
         if (std::exchange(read_owed_, false))
             read_.retry_chrome();
@@ -29279,6 +29351,7 @@ void App::tick_at(int64_t now)
         po_queue_.erase(po_queue_.begin());
         sys_event(e, now);
     }
+    home_rows_replay(now);
     stream_tick(now);
     books_tick(now);
     radio_tick(now);
@@ -33528,7 +33601,7 @@ Rect App::draw_home(int64_t now, Presenter& p)
     shown_home_ = (f.flags & kFrameFull) || f.damage.empty() ? kScreen : f.damage;
     toast_tailed_ = true;
     peek_drawn_ = pa;
-    home_retry_ = retry_;
+    home_retry_ = home_retry_ || retry_;
     drawn_ = recs;
     home_drawn_off_ = home_scroll_.pos();
     full_ = false;
@@ -35122,13 +35195,14 @@ void App::home_ops(Frame& f, int64_t now, const std::vector<Rec>& recs, int pa, 
             (full ? kFrameFull : 0u) | kFrameParts | (still ? kFrameRest : 0u));
     fx scroll = fx_int(-home_view_px());
     int lit = home_items_.held() ? home_items_.on.item : -1;
+    bool retry = home_retry_ && !home_rows_wait(now);
     for (size_t i = 0; i < recs.size(); i++)
-        if (home_retry_)
+        if (retry)
             item_ver_[i]++;
     if (watermark_owed_)
         mark_ver_++;
     lit_drawn_ = lit;
-    home_retry_ = false;
+    home_retry_ = home_retry_ && !retry;
     PressGlow* glows[2] = {&home_glow_, &home_back_glow_};
     int glow_at[2] = {-1, -1}, glow_a[2] = {0, 0};
     for (size_t i = 0; i < recs.size(); i++) {
@@ -54217,6 +54291,10 @@ void App::refresh_bt_sub(int64_t now)
     std::string sub = bt_home_sub(bt_, bt_present_, bt_lost_, now, bt_scope());
     if (sub == bt_sub_)
         return;
+    if (home_rows_wait(now)) {
+        home_rows_owed_ |= kRowsBt;
+        return;
+    }
     bt_sub_ = sub;
     for (Item& it : items_)
         if (strcmp(it.name, "bluetooth") == 0) {

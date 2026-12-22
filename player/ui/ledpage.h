@@ -140,6 +140,7 @@ private:
     ListView list_;
     uint64_t shape_ = 0;
     std::vector<uint64_t> stamps_;
+    std::vector<int> heights_;
     bool dirty_ = true, retry_ = false, twin_ = false, rest_ = false, lift_ = false, press_dirty_ = false,
          step_lit_ = false;
     bool lit_drawn_ = false;

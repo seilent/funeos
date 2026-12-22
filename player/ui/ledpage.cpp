@@ -24,6 +24,12 @@ void LedPage::start()
 {
     chrome_.measure(fonts_, title_, {});
     chrome_.set_header_look(tok::page_headerX, tok::page_settingsHeaderAlpha);
+    list_.set_fonts(&fonts_, [this](Fonts& f, int row, const Row&, RowLines& l) {
+        const LRow& r = rows_.v[(size_t)row];
+        int h = settings_row_h(f, role::pageRowTitle, r.title, r.value, r.words, r.mixed);
+        heights_[(size_t)row] = h;
+        l.add[0] = (int16_t)(h - px(sz().settingsPitch));
+    });
     list_.attach(&rows_, sz().settingsPitch, tok::page_contentTop, content_bottom());
 }
 
@@ -44,6 +50,7 @@ void LedPage::set_rows(const std::vector<LRow>& rows, int64_t now)
     uint64_t key = list_.focus_key();
     int was = rows_.count();
     rows_.v = rows;
+    heights_.assign(rows_.v.size(), -1);
     shape_ = rows_.v.size();
     for (const LRow& r : rows_.v)
         shape_ = stamp_mix({shape_, (uint64_t)r.key});
@@ -105,7 +112,9 @@ bool LedPage::draw_content(Canvas& c, int64_t now)
     if (rows_.v.empty())
         return true;
     bool ok = true;
+    list_.settle_view();
     for (int i = list_.first_visible(); i <= list_.last_visible(); i++) {
+        list_.slot(i);
         int top = list_.row_px(i);
         if (rest_ && i == hide_whole_)
             continue;
@@ -118,7 +127,8 @@ bool LedPage::draw_content(Canvas& c, int64_t now)
             back_glow_.clear();
         PressGlow* g = bare ? nullptr : glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr;
         ok = draw_settings_row(c, fonts_, role::pageRowTitle, r.title, r.value, top, list_.row_alpha(i, now, kOne, 0),
-                               r.words, lit, g, now, r.key == edit_, r.mixed, -1, 2) &&
+                               r.words, lit, g, now, r.key == edit_, r.mixed, heights_[(size_t)i],
+                               (size_t)(tok::textLines >> kFxBits)) &&
              ok;
     }
     return ok;
@@ -206,7 +216,7 @@ void LedPage::row_parts(int i, int top, SettingsParts& p, const LineBox& box) co
 {
     const LRow& r = rows_.v[(size_t)i];
     p = settings_row_parts(fonts_, role::pageRowTitle, r.title, r.value, top, list_.row_px(i + 1), r.words, false,
-                           r.mixed, box, -1, 2);
+                           r.mixed, box, heights_[(size_t)i], (size_t)(tok::textLines >> kFxBits));
 }
 
 void LedPage::touch_rows(HeldRows& out, int64_t now) const
@@ -295,7 +305,7 @@ Rect LedPage::update(Canvas& c, int64_t now)
         render(c, now, 0, false);
         return kScreen;
     }
-    bool content = animating(now) || animating(drawn_at_) || list_.offset() != drawn_off_;
+    bool content = list_.settle_view() || animating(now) || animating(drawn_at_) || list_.offset() != drawn_off_;
     Thumb t = thumb(now);
     if (!content && t == thumb_)
         return {};

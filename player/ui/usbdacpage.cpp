@@ -623,7 +623,8 @@ Rect UsbDacPage::update(Canvas& c, int64_t now)
         render(c, now, 0, false);
         return kScreen;
     }
-    bool content = animating(now) || animating(drawn_at_);
+    bool grew = pivot_ == Eq && eq_.list().settle_view();
+    bool content = grew || animating(now) || animating(drawn_at_);
     Thumb t = thumb(now);
     if (!content && t == thumb_)
         return {};

@@ -277,6 +277,21 @@ bool Scroll::shift(pos64 by)
     return true;
 }
 
+void Scroll::carry(pos64 by, pos64 aim, pos64 reach)
+{
+    pos_ += by;
+    start_pos_ += by;
+    to_ += aim;
+    from_ = anim_ && anim_c_ < kOne ? (pos_ * kOne - to_ * anim_c_) / (kOne - anim_c_) : from_ + by;
+    glide_to_ += by;
+    if (reach_)
+        reach_ += anim_ ? reach : by;
+    if (fit_at_ >= 0) {
+        fit_at_ += by;
+        rest_ += by;
+    }
+}
+
 void Scroll::stop()
 {
     if (back_)
@@ -432,6 +447,7 @@ void Scroll::animate(int64_t now, pos64 to, int ms, Curve c)
     to_ = to;
     anim_start_ = now;
     anim_ms_ = ms;
+    anim_c_ = 0;
     curve_ = c;
     anim_ = true;
 }
@@ -446,7 +462,8 @@ bool Scroll::step(int64_t now)
             settle();
         } else if (e > 0) {
             fx t = (fx)(e * kOne / anim_ms_);
-            pos_ = from_ + (((to_ - from_) * curve(curve_, t)) >> kFxBits);
+            anim_c_ = curve(curve_, t);
+            pos_ = from_ + (((to_ - from_) * anim_c_) >> kFxBits);
         }
         return true;
     }

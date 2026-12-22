@@ -672,8 +672,8 @@ bool DevTree::Surf::list_rect(ListView& v, int r, int c, bool ring, Rect& out)
 {
     bool box, line;
     fx h = v.hit_h(r, box, line);
-    pos64 y0 = (pos64)v.top() + (pos64)r * v.pitch() - v.scroll().pos_in();
-    pos64 y1 = std::min<pos64>(y0 + (h ? h : v.pitch()), v.bottom());
+    pos64 y0 = (pos64)v.top() + v.row_top(r) - v.scroll().pos_in();
+    pos64 y1 = std::min<pos64>(y0 + (h ? h : v.row_h(r)), v.bottom());
     y0 = std::max<pos64>(y0, (pos64)v.top() - v.lift());
     fx x0 = 0, x1 = canvas_w();
     if (box) {

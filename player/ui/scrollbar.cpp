@@ -98,8 +98,7 @@ Thumb thumb_of(const ListView& l)
         return {};
     pos64 off = std::min(s.pos(), s.base()), lift = std::clamp<pos64>(off, 0, l.collapse());
     pos64 top = (pos64)l.top() - lift;
-    return thumb_of(px64(top), px64(l.bottom()), (pos64)l.bottom() - top, (pos64)l.model()->count() * l.pitch(),
-                    off - lift);
+    return thumb_of(px64(top), px64(l.bottom()), (pos64)l.bottom() - top, l.row_top(l.model()->count()), off - lift);
 }
 
 void draw_thumb(Canvas& c, const Thumb& t)

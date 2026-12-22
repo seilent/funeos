@@ -62,6 +62,7 @@ bool ServiceRows::find(uint64_t k, int& row, int& col) const
 void StreamPage::start()
 {
     chrome_.measure(fonts_, "streaming", {});
+    list_.set_fonts(&fonts_);
     list_.attach(&rows_, sz().rowHeight, tok::page_contentTop, content_bottom());
     list_.press_rows = true;
 }
@@ -118,6 +119,7 @@ void StreamPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
 {
     (void)hide_focus;
     page_ground(c, content_rect(), ui_scheme());
+    list_.settle_view();
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
         int top = list_.row_px(r);
         Row& row = list_.slot(r);

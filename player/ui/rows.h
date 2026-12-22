@@ -246,18 +246,17 @@ public:
     fx alpha(int64_t now) const;
     int dx(int64_t now) const;
     Thumb thumb(const Thumb& out, const Thumb& in, int64_t now) const;
-    void compose(Canvas& c, Rect area, pos64 top, fx pitch, pos64 off, int first, int last, int64_t now,
-                 PaneGround ground = {}) const;
     void compose(Canvas& c, Rect area, pos64 top, const std::vector<fx>& tops, const std::vector<fx>& heights,
                  pos64 off, int first, int last, int64_t now, PaneGround ground = {}) const;
     void compose(Canvas& c, Rect area, const Rect* rows, int n, int64_t now, PaneGround ground = {}) const;
     static Rect row_rect(Rect clip, pos64 y, fx h) { return row_rect(clip, 0, y, h); }
     static Rect row_rect(Rect clip, int view, pos64 y, fx h);
-    template <class Fn> void rows(Rect area, pos64 top, fx pitch, pos64 off, int first, int last, Fn&& fn) const
+    template <class Fn>
+    void rows(Rect area, pos64 top, const ListView& v, pos64 off, int first, int last, Fn&& fn) const
     {
         int view = px64(top - off);
         for (int r = first; r <= last; r++)
-            fn(row_rect(area, view, (pos64)r * pitch, pitch));
+            fn(row_rect(area, view, v.row_top(r), (fx)v.row_h(r)));
     }
     template <class Fn>
     void rows(Rect area, pos64 top, const std::vector<fx>& tops, const std::vector<fx>& heights, pos64 off, int first,
@@ -302,8 +301,12 @@ struct RingAt {
     Rect clip;
 };
 RingAt list_ring_at(const Row& r, int top, bool focused, int left = 0);
+void list_row_lines(Fonts& f, const Row& r, RowLines& out);
+bool draw_label_row(Canvas& c, Fonts& f, const Row& r, int top);
 Rect list_primary_run(Fonts& f, const Row& r, int top, bool ring, int left, GlowText& t);
+Rect list_primary_lines(Fonts& f, const Row& r, int top, bool ring, int left, std::vector<GlowText>& t, size_t& n);
 bool list_glow_text(Fonts& f, const Row& r, int top, bool ring, int left, GlowText& t, Rect& clip);
+size_t list_glow_lines(Fonts& f, const Row& r, int top, bool ring, int left, std::vector<GlowText>& t, Rect& clip);
 Rect line_ink_box(Fonts& f, const TextStyle& st, const std::string& s, int x64, int base, bool* whole = nullptr);
 void search_glow_text(Fonts& f, const std::string& q, int top, fx l, fx r, GlowText& t, Rect& clip);
 bool focus_binary(const Row& r);
@@ -317,7 +320,8 @@ bool list_row_word(Fonts& f, ListView& v, int row, std::string& text, TextStyle&
                    int* cut = nullptr);
 void warm_list_row(const Row& r, std::vector<WarmText>& out);
 std::vector<std::string> settings_value_lines(Fonts& f, const Role& role, const std::string& title,
-                                              const std::string& value, bool editable = true, bool mixed = false);
+                                              const std::string& value, bool editable = true, bool mixed = false,
+                                              size_t most = 2);
 std::vector<std::string> settings_value_shown(Fonts& f, const Role& role, const std::string& title,
                                               const std::string& value, bool editable, bool mixed, size_t most,
                                               bool split = false);

@@ -2162,11 +2162,6 @@ namespace {
 
 const Role& toast_role(bool typed, int i) { return i ? toast_title() : typed ? toast_line() : toast_artist(); }
 
-int face_box(int px)
-{
-    return (kFaceAscent * px + kFaceUpem - 1) / kFaceUpem + (kFaceDescent * px + kFaceUpem - 1) / kFaceUpem;
-}
-
 }
 
 Toast::Toast()

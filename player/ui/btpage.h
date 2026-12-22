@@ -29,6 +29,7 @@ public:
     };
     enum Pivot { Phone, Pairing, Headphones, Eq, Settings };
     static constexpr bool kRestFrame = true;
+    fx phones_top() const;
     struct HRow {
         std::string path, name, state;
         bool connected = false, search = false, found = false, audio = false, connecting = false;
@@ -40,7 +41,7 @@ public:
         bool operator!=(const HRow& o) const { return !(*this == o); }
     };
 
-    BtPage(Fonts& f, GlyphCache& g) : fonts_(f), glyphs_(g), eq_(f) { glow_text_room(phone_text_, 1); }
+    BtPage(Fonts& f, GlyphCache& g) : fonts_(f), glyphs_(g), eq_(f) { glow_text_room(phone_text_, kRowLines); }
     void start();
     void set_send(BtSend* s) { send_ = s; }
     void set_eq(EqStore* s) { eqs_ = s; }
@@ -295,7 +296,6 @@ private:
     void headset_action(int row);
     void phone_action(int row);
     std::string codec_of(const std::string& path, const char* transport) const;
-    fx phones_top() const;
     Act header_action();
     Act eq_event(const Event& e, int64_t now);
     int eq_output() const { return m_.role == BtRole::Receiver ? 0 : 1; }
@@ -326,6 +326,7 @@ private:
     }
     const char* row_sub(int i) const;
     void lay() const;
+    const Row& phone_laid() const;
     fx settings_mix(int row, int64_t now) const;
     void settings_touch(HeldRows& out, int64_t now) const;
     void phone_touch(HeldRows& out, int64_t now) const;
@@ -359,8 +360,9 @@ private:
     mutable std::vector<int> heights_, pads_, bands_, sub_ys_;
     mutable std::vector<SettingsLines> row_lines_;
     mutable std::vector<std::vector<std::string>> sub_lines_;
-    mutable uint64_t laid_key_ = 0;
+    mutable uint64_t laid_key_ = 0, phone_key_ = 0;
     mutable bool laid_ = false;
+    mutable Row phone_row_;
     Tween settings_mix_;
     Rows rows_, phones_;
     ListView list_, phones_list_;

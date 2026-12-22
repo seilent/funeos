@@ -108,7 +108,7 @@ void AlbumColPage::open(std::shared_ptr<const Snapshot> s, const Hub* hub, int s
 void AlbumColPage::place(int row, int64_t now)
 {
     list_.set_focus(row, 0, now, false);
-    list_.scroll().set((pos64)row * list_.pitch());
+    list_.scroll().set(list_.row_top(row));
     dirty_ = true;
 }
 

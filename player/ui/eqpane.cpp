@@ -56,7 +56,15 @@ bool EqPane::Rows::find(uint64_t k, int& row, int& col) const
     return false;
 }
 
-void EqPane::start() { list_.attach(&rows_, sz().settingsPitch, tok::page_contentTop, content_bottom()); }
+void EqPane::start()
+{
+    list_.set_fonts(&fonts_, [this](Fonts& f, int row, const Row&, RowLines& l) {
+        const std::string& v = rows_.v[(size_t)row].value;
+        size_t n = 1 + (size_t)std::count(v.begin(), v.end(), '\n');
+        l.add[0] = (int16_t)(settings_rows_h(f, n) - px(sz().settingsPitch));
+    });
+    list_.attach(&rows_, sz().settingsPitch, tok::page_contentTop, content_bottom());
+}
 
 void EqPane::open(EqStore* store, int output, int64_t now)
 {
@@ -166,9 +174,12 @@ void EqPane::build(int64_t now, uint64_t focus)
         out.push_back(head);
     for (ERow& r : out)
         if (r.kind != ERow::Band && r.value.find('\n') == std::string::npos) {
-            std::vector<std::string> l = settings_value_lines(fonts_, role::pageRowTitle, r.title, r.value);
-            if (l.size() == 2)
-                r.value = l[0] + "\n" + l[1];
+            std::vector<std::string> l =
+                settings_value_lines(fonts_, role::pageRowTitle, r.title, r.value, true, false, Geo::kLines);
+            for (size_t k = 1; k < l.size(); k++)
+                l[0] += "\n" + l[k];
+            if (l.size() > 1)
+                r.value = l[0];
         }
     uint64_t key = focus ? focus : list_.focus_key();
     int was = rows_.count();
@@ -605,12 +616,13 @@ fx EqPane::row_dim(int i, int64_t now) const { return dim_of(rows_.v[(size_t)i],
 
 void EqPane::geo(const ERow& r, int top, int shift, bool edit, Geo& g) const
 {
-    g.h = px(sz().settingsPitch);
+    const std::string& v = r.value;
+    size_t n = 1 + (size_t)std::count(v.begin(), v.end(), '\n');
+    g.h = settings_rows_h(fonts_, n);
     g.ts = role::pageRowTitle.style();
     int asc = fonts_.ascent(g.ts.px);
     g.base = top + (g.h - asc - fonts_.descent(g.ts.px)) / 2 + asc;
     g.x64 = to64(tok::hubEdge) + shift;
-    const std::string& v = r.value;
     g.vs = sz().settingsValue.style();
     if (edit)
         accent_bold(g.vs);
@@ -629,14 +641,13 @@ void EqPane::geo(const ERow& r, int top, int shift, bool edit, Geo& g) const
         return;
     const std::string& wide = settings_wide_line(fonts_, role::pageRowTitle, g.tl);
     g.slot_x = ((g.x64 + fonts_.width64(g.ts, wide.c_str())) >> 6) + px(tok::eqValueGap);
-    size_t nl = v.find('\n');
-    g.lines[0] = v.substr(0, nl);
-    g.lines[1] = nl == std::string::npos ? "" : v.substr(nl + 1);
-    g.bases[0] = g.bases[1] = g.base;
-    if (nl != std::string::npos) {
-        int pitch = px(tok::saverAlbumPitch), vasc = fonts_.ascent(g.vs.px);
-        g.bases[0] = top + (g.h - vasc - pitch - fonts_.descent(g.vs.px)) / 2 + vasc;
-        g.bases[1] = g.bases[0] + pitch;
+    int pitch = px(tok::saverAlbumPitch), vasc = fonts_.ascent(g.vs.px), span = (int)(n - 1) * pitch;
+    size_t from = 0;
+    for (int l = 0; l < Geo::kLines; l++) {
+        size_t nl = from > v.size() ? std::string::npos : v.find('\n', from);
+        g.lines[l] = from > v.size() ? std::string() : v.substr(from, nl - from);
+        from = nl == std::string::npos ? v.size() + 1 : nl + 1;
+        g.bases[l] = n < 2 ? g.base : top + (g.h - vasc - span - fonts_.descent(g.vs.px)) / 2 + vasc + l * pitch;
     }
 }
 
@@ -681,7 +692,7 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
     c.set_clip(Rect{g.slot_x, top, kPortraitW, top + h}.intersect(keep));
     const std::string* lines = g.lines;
     const int* bases = g.bases;
-    for (int l = 0; l < 2 && !c.clip().empty(); l++)
+    for (int l = 0; l < Geo::kLines && !c.clip().empty(); l++)
         if (!lines[l].empty())
             ok = fonts_.draw(c, vs, lines[l].c_str(), right64 - fonts_.width64(vs, lines[l].c_str()), bases[l],
                              edit ? accent(ui_scheme()) : kWhite, alpha256(a)) &&
@@ -702,7 +713,7 @@ void EqPane::row_parts(int i, int top, SettingsParts& p, const LineBox& box) con
     if (r.value.empty())
         return;
     std::vector<GlowText> vt;
-    for (int l = 0; l < 2; l++)
+    for (int l = 0; l < Geo::kLines; l++)
         if (!g.lines[l].empty())
             vt.push_back({g.vs, g.lines[l], g.right64 - fonts_.width64(g.vs, g.lines[l].c_str()), g.bases[l]});
     p.value = settings_text_box(fonts_, vt, Rect{g.slot_x, top, kPortraitW, top + g.h}, box);
@@ -777,7 +788,9 @@ bool EqPane::draw_content(Canvas& c, int64_t now, bool hide_focus)
     if (n == 0)
         return true;
     bool ok = true;
+    list_.settle_view();
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
+        list_.slot(r);
         int top = list_.row_px(r);
         if (!draw_row(c, r, top, now, r == list_.focus_row()))
             ok = false;

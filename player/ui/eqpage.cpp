@@ -170,7 +170,7 @@ int EqPage::pivot_rows(int64_t now, Rect* out, int cap) const
     };
     const ListView& p = panes_[motion_.entering(now) ? pivot_ : from_pivot_].list();
     if (p.model() && p.model()->count())
-        motion_.rows(content_rect(), p.top(), p.pitch(), p.offset(), p.first_visible(), p.last_visible(), put);
+        motion_.rows(content_rect(), p.top(), p, p.offset(), p.first_visible(), p.last_visible(), put);
     return n;
 }
 
@@ -262,7 +262,7 @@ Rect EqPage::update(Canvas& c, int64_t now)
         return kScreen;
     }
     ListView& l = pane();
-    bool content = animating(now) || animating(drawn_at_) || l.offset() != drawn_off_;
+    bool content = l.settle_view() || animating(now) || animating(drawn_at_) || l.offset() != drawn_off_;
     Thumb t = thumb(now);
     if (!content && t == thumb_)
         return {};

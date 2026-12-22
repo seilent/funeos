@@ -1,6 +1,7 @@
 #pragma once
 #include <algorithm>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -30,6 +31,14 @@ struct Cell {
     uint32_t album = 0xFFFFFFFFu;
 };
 
+constexpr int kRowLines = (int)(tok::nameLines >> kFxBits);
+
+struct RowLines {
+    uint16_t cut[2][std::max(1, 2 * (kRowLines - 1))] = {};
+    uint8_t n[2] = {1, 1};
+    int16_t add[2] = {};
+};
+
 struct Row {
     enum Kind { Item, Divider, Grid, Label };
     int index = -1;
@@ -41,6 +50,7 @@ struct Row {
     bool collection = false, lib_sub = false;
     bool song = false;
     std::string album;
+    RowLines lines;
     mutable int album_x64 = 0, album_px = 0;
     mutable fx pair_hi = -1, pair_lo = -1;
     mutable bool listed = false;
@@ -70,6 +80,7 @@ struct GlowText {
 
 void glow_text_room(std::vector<GlowText>& out, size_t n);
 void copy_glow_text(const std::vector<GlowText>& src, size_t n, std::vector<GlowText>& out);
+int grown_line_px();
 void reserve_press_glow();
 
 struct GlowMask : Coverage {
@@ -200,10 +211,21 @@ struct AskRows {
     }
 };
 
+using RowMeasure = std::function<void(Fonts&, int, const Row&, RowLines&)>;
+
 class ListView {
 public:
     void attach(const ListModel* m, fx pitch, fx top, fx bottom, fx collapse = 0);
     void set_bottom(fx bottom);
+    void set_top(fx top);
+    void set_fonts(Fonts* f, RowMeasure m = {});
+    bool table_owed() const { return owed_ > 0 || (fonts_ && !ready_ && fonts_->faces_ready()); }
+    bool table_step(int64_t now);
+    uint32_t table_ver() const { return table_ver_; }
+    uint32_t view_ver() const { return view_ver_; }
+    bool settle_view(bool take = true);
+    void set_view(pos64 off);
+    void table_view(int anchor);
     void reset_model(const ListModel* m, int64_t now) { reset_model(m, now, focus_key()); }
     void reset_model(const ListModel* m, int64_t now, uint64_t key);
     bool keep_motion(const ListModel* m, int was, uint64_t key);
@@ -221,6 +243,7 @@ public:
     void ensure_visible(int64_t now);
     bool lift_focus(fx y, int64_t now);
     bool to_top(int64_t now);
+    void scroll_to(int64_t now, pos64 to, int row, int ms, Curve c);
 
     void press(fx x, fx y, int64_t at, int64_t now);
     int hit(fx x, fx y, int& col, bool& ring);
@@ -335,7 +358,9 @@ public:
     }
     void end_paint() { paint_ = false; }
     bool painting() const { return paint_; }
-    int row_px(int row) const { return px64((pos64)row * pitch_) + view_px(); }
+    pos64 row_top(int row) const { return add_.empty() || row <= 0 ? (pos64)row * pitch_ : grown_top(row); }
+    pos64 row_h(int row) const { return pitch_ + (row >= 0 && (size_t)row < add_.size() ? add_[(size_t)row] : 0); }
+    int row_px(int row) const { return px64(row_top(row)) + view_px(); }
     uint32_t gen() const { return gen_; }
     pos64 lift() const { return lift_at(scroll_.pos()); }
     Scroll& scroll() { return scroll_; }
@@ -379,16 +404,30 @@ private:
     Rect row_band(int row, int pad, bool drawn) const;
     void held_band(HeldRows& out, int64_t now, bool drawn) const;
     void clamp_focus();
+    void refit();
     void sync_limit();
     void focus_after_scroll(int64_t now);
-    void scroll_into(pos64 top, pos64 extent, int64_t now);
+    void scroll_into(int row, int64_t now);
     static int item(int row, int col) { return row * 4 + col; }
     bool pressable(int row, int col);
     void arm_glow(int row, int64_t now);
+    pos64 grown_top(int row) const;
+    int row_of(pos64 c) const;
+    int row_from(pos64 c) const;
+    int hold_row() const;
+    void table_start();
+    void table_rows(int from, int to, int anchor);
+    void table_fit();
+    bool table_epoch(int64_t now);
+    bool table_slice(int64_t now);
+    bool table_row(int row, int anchor, pos64& shift, pos64& aim, pos64& reach);
+    bool table_put(int row, const Row& r, uint32_t key, int anchor, pos64& shift, pos64& aim, pos64& reach);
+    void table_settle(pos64 shift, pos64 aim, pos64 reach);
 
     const ListModel* m_ = nullptr;
     fx pitch_ = 0, top_ = 0, bottom_ = 0, collapse_ = 0, above_ = 0;
     Scroll scroll_{ScrollKind::List};
+    int aim_row_ = 0, reach_row_ = 0;
     int row_ = 0, col_ = 0;
     int prev_row_ = -1;
     int64_t focus_at_ = -1000000;
@@ -411,6 +450,17 @@ private:
     fx step_t_ = 0;
     int rest_row_ = -1, step_row_ = -1, rest_frow_ = -1, rest_fcol_ = 0, paint_view_ = 0;
     pos64 paint_lo_ = 0, paint_hi_ = 0;
+    Fonts* fonts_ = nullptr;
+    RowMeasure measure_;
+    std::vector<uint32_t> keys_;
+    std::vector<RowLines> lines_;
+    std::vector<fx> add_;
+    std::vector<pos64> pre_;
+    Row scratch_;
+    int lo_ = -1, hi_ = 0, owed_ = 0;
+    uint32_t table_ver_ = 0, view_ver_ = 0, view_drawn_ = 0;
+    bool ready_ = true, bold_ = false;
+    int64_t table_ns_ = 0, table_at_ = -1000000;
 };
 
 }

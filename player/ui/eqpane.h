@@ -172,11 +172,12 @@ private:
     bool enter_new(const std::vector<uint64_t>& was, int64_t now);
     bool draw_row(Canvas& c, int i, int top, int64_t now, bool focused);
     struct Geo {
+        static constexpr int kLines = (int)(tok::textLines >> kFxBits);
         std::vector<std::string> tl;
         TextStyle ts, vs;
-        std::string lines[2];
+        std::string lines[kLines];
         int x64 = 0, right64 = 0, tbase = 0, tpitch = 0, base = 0, slot_x = 0, h = 0;
-        int bases[2] = {};
+        int bases[kLines] = {};
         Rect gc;
     };
     void geo(const ERow& r, int top, int shift, bool edit, Geo& g) const;

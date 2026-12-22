@@ -508,8 +508,9 @@ App::App(Fonts& fonts, TileCache& tiles)
     press_text_.ys.reserve((size_t)(tok::detailTitleLines >> kFxBits));
     press_glow_.reserve((size_t)(tok::detailTitleLines >> kFxBits));
     reserve_press_glow();
-    int step_h = std::max({px(tok::detailRow), px(tok::albcolPitch), px(grid_lay().pitch), px(tok::rowCollection),
-                           px(tok::rowSong), px(sz().rowHeight), px(sz().settingsPitch)});
+    int step_h = std::max({px(tok::detailRow), px(tok::albcolPitch), px(grid_lay().pitch),
+                           px(tok::rowCollection) + 2 * (kRowLines - 1) * grown_line_px(), px(tok::rowSong),
+                           px(sz().rowHeight), px(sz().settingsPitch)});
     backend_.fade_reserve((size_t)kPortraitW * (size_t)(step_h + 1 + 2 * px(tok::focus_border)));
     hub_.set_genres(&genre_cache_);
     kbd_.set_qwerty(board::kQwerty);
@@ -10962,8 +10963,8 @@ bool App::walk_point(WalkTarget t, int index, fx& x, fx& y)
         const ListModel* m = lv ? lv->model() : nullptr;
         if (!m || index < 0 || index >= m->count())
             return false;
-        pos64 h = lv->cell_h ? lv->cell_h : lv->pitch();
-        pos64 row = (pos64)lv->top() + (pos64)index * lv->pitch() - lv->offset();
+        pos64 h = lv->cell_h ? lv->cell_h : lv->row_h(index);
+        pos64 row = (pos64)lv->top() + lv->row_top(index) - lv->offset();
         y = (fx)std::clamp<pos64>(row + h / 2, -reach, reach);
         return row >= (pos64)lv->top() - lv->lift() && row + h <= lv->bottom() && lv->row_at(y) == index;
     }
@@ -24835,15 +24836,7 @@ std::vector<std::string> App::info_text(const Snapshot& lib, uint32_t track, int
 
 std::vector<std::string> App::info_lines(const Snapshot& lib, uint32_t track, int& path_row)
 {
-    std::vector<std::string> lines = info_text(lib, track, path_row);
-    if (path_row < 0)
-        return lines;
-    TextStyle is = sz().dialogItem.style();
-    is.tcase = Case::Mixed;
-    std::string& shown = lines[(size_t)path_row];
-    shown = fit_path(shown, to64(canvas_w() - tok::edge) - to64(tok::edge), "...",
-                     [&](const std::string& x) { return fonts_.width64(is, x.c_str()); });
-    return lines;
+    return info_text(lib, track, path_row);
 }
 
 void App::open_info(int64_t now)
@@ -28337,7 +28330,7 @@ void App::warm_track(uint32_t t, uint32_t ahead, Need n, bool toast)
     }
     np_.warm(v.artist, v.album, v.title, next, l);
     tag(Fonts::SrcNp);
-    Hub::warm_track(v.title, v.artist, v.album, l);
+    Hub::warm_track(fonts_, v.title, v.artist, v.album, l);
     tag(Fonts::SrcHub);
     VolumeHud::warm(v.artist, v.title, l);
     tag(Fonts::SrcVol);
@@ -28530,6 +28523,40 @@ void App::warm_tick(int64_t now)
 bool App::warm_idle_due() const
 {
     return !warm_idle_.empty() && !off_ && !animating(false) && fonts_.faces_ready() && fonts_.queued() < kWarmBacklog;
+}
+
+bool App::list_table_due() const
+{
+    if (off_ || phase_ != Phase::Page || stack_.empty() || !fonts_.faces_ready())
+        return false;
+    App& a = *const_cast<App*>(this);
+    const ListView* v = a.rest_list(top());
+    return v && v->table_owed() && !animating(false);
+}
+
+void App::list_table_pass(int64_t now)
+{
+    Scope scope(page_fit(top()), "table");
+    if (ListView* v = rest_list(top()))
+        v->table_step(now);
+    list_table_seen();
+}
+
+void App::list_table_seen()
+{
+    const ListView* v = rest_bound() ? rest_list(rest_id_) : nullptr;
+    uint32_t ver = v ? v->view_ver() : 0;
+    bool same = v == list_table_of_;
+    if (same && ver == list_table_ver_)
+        return;
+    list_table_of_ = v;
+    list_table_ver_ = ver;
+    if (!same)
+        return;
+    list_log_.clear();
+    list_owe_ = false;
+    list_owed_n_ = 0;
+    list_ver_++;
 }
 
 void App::warm_pass(std::deque<Warm>& q, bool idle)
@@ -29647,6 +29674,8 @@ void App::tick_at(int64_t now)
             front_bands(now);
         else if (icon_due() && quiet && icon_at_ < icon_press_at_)
             icon_step();
+        else if (quiet && list_table_due())
+            list_table_pass(now);
         else if (warm_idle_due() && quiet) {
             fonts_.set_idle_ahead(true);
             warm_pass(warm_idle_, true);
@@ -30475,7 +30504,7 @@ int64_t App::wake_step() const
         take(now_ + 1);
     if (!style_on())
         take(sprite_wake_);
-    if (!style_on() && (icon_due() || warm_idle_due() || ahead_wait_ || np_touch_due()))
+    if (!style_on() && (icon_due() || warm_idle_due() || ahead_wait_ || np_touch_due() || list_table_due()))
         take(std::max(now_ + 16, last_input_ + kPrebuildMs));
     if (!style_on() && ahead_due_ >= 0)
         take(ahead_due_);
@@ -41771,8 +41800,8 @@ void App::move_start(MoveKind k, int64_t now)
                 e.tap_y = fx_int(kPortraitH / 2);
                 ListView* v = list_view(from);
                 if (v && pending_entry_.from && pending_entry_.src == from && pending_entry_.row >= 0)
-                    e.tap_y = to_px((fx)((pos64)v->top() + (pos64)pending_entry_.row * v->pitch() - v->offset()) +
-                                    v->pitch() / 2);
+                    e.tap_y = to_px((fx)((pos64)v->top() + v->row_top(pending_entry_.row) - v->offset()) +
+                                    (fx)(v->row_h(pending_entry_.row) / 2));
                 Rect th, t;
                 uint32_t album = kNone;
                 const Image* img = nullptr;
@@ -50761,8 +50790,7 @@ bool App::album_ahead(AlbumPage& ap, const AlbumQuads& q, int64_t now)
         (w.on && w.version == v && w.gen == buf_gen(layer_[0])))
         return true;
     int f = ap.pane().focus_row();
-    fx pitch = ap.pane().pitch();
-    int y0 = px64((pos64)f * pitch), n = px64((pos64)(f + 1) * pitch) - y0;
+    int y0 = px64(ap.pane().row_top(f)), n = px64(ap.pane().row_top(f + 1)) - y0;
     uint32_t owed = fonts_.owed_epoch();
     int budget = fonts_.budget(), press = fonts_.press_budget();
     fonts_.begin_frame(-1);
@@ -51405,6 +51433,7 @@ void App::page_rest(int64_t now)
         list_settle(page && rest_owns(id) && page_key(id) == rest_key_, now);
     if (page && (id != rest_id_ || stack_.size() != rest_depth_ || page_key(id) != rest_key_))
         rest_bind(id, stack_.size(), page_key(id));
+    list_table_seen();
     if (list_wait_ && (!page || backend_.layer_whole(kRestPage, rest_ver_)))
         list_wait_ = false;
     if (list_look_due_ && !list_wait_ && !list_run_) {
@@ -52424,9 +52453,12 @@ bool App::press_step_row(PageId id, ListView& v, int r, int64_t now, const RestL
         Rect ink = press_ink_box(t);
         box = Rect{0, ink.y0, kPortraitW, ink.y1};
     } else {
-        GlowText t;
-        Rect clip = list_primary_run(fonts_, row, v.row_px(r), row.ring, 0, t);
-        box = press_ink_box(t).intersect(clip);
+        thread_local std::vector<GlowText> t;
+        size_t n = 0;
+        Rect clip = list_primary_lines(fonts_, row, v.row_px(r), row.ring, 0, t, n);
+        for (size_t k = 0; k < n; k++)
+            box = box.unite(press_ink_box(t[k]));
+        box = box.intersect(clip);
     }
     box = box.intersect(band);
     pr.box = Rect{0, box.y0, kPortraitW, box.y1}.intersect(band);
@@ -52603,12 +52635,12 @@ bool App::press_glow_row(PageId id, ListView& v, int g, int64_t now, std::vector
         return true;
     }
     glow_text_room(t, 1);
+    n = 1;
     if (hub_page(id) ? hub_at(id).search_row(r) : d && d->search_row(r))
         search_glow_text(fonts_, row.primary, top, v.box_l, v.box_r, t[0], clip);
-    else if (!list_glow_text(fonts_, row, top, row.ring, 0, t[0], clip))
-        return false;
-    n = 1;
-    return true;
+    else
+        n = list_glow_lines(fonts_, row, top, row.ring, 0, t, clip);
+    return n > 0;
 }
 
 bool App::press_glow_row(PageId, SettingsPage& s, int g, int64_t now, std::vector<GlowText>& t, size_t& n, Rect& clip,
@@ -53858,6 +53890,8 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
         Scope scope(page_fit(id), "list");
         pivot_book(id, now);
         with_list_page(id, [&](auto& pg) { pg.step(now); });
+        if (ListView* v = id == PageId::Settings ? nullptr : rest_list(id))
+            v->settle_view(false);
         run = list_moving(id);
         off = list_offset(id);
     }
@@ -54059,8 +54093,7 @@ bool App::album_window(AlbumPage& ap, const AlbumQuads& q, int64_t now, bool fra
         m.top = std::max(m.top, m.bottom - m.h);
     }
     auto row = [&](int r) {
-        fx pitch = ap.pane().pitch();
-        int y0 = std::max(m.top, px64((pos64)r * pitch)), y1 = std::min(m.bottom, px64((pos64)(r + 1) * pitch));
+        int y0 = std::max(m.top, px64(ap.pane().row_top(r))), y1 = std::min(m.bottom, px64(ap.pane().row_top(r + 1)));
         if (r >= 0 && y0 < y1)
             ok = album_paint(ap, y0, y1, now, q.rows_focus) && ok;
         if (r == alb_ahead_row_)
@@ -54232,7 +54265,7 @@ void App::album_ops(Frame& f, AlbumPage& ap, const AlbumQuads& q, int64_t now)
     }
     if (alb_ahead_live_) {
         Rect s = alb_ahead_at_;
-        int y = q.pane_y + px64((pos64)alb_ahead_row_ * ap.pane().pitch()) + alb_ahead_d0_;
+        int y = q.pane_y + px64(ap.pane().row_top(alb_ahead_row_)) + alb_ahead_d0_;
         if (y < q.rows_clip.y1 && y + s.y1 - s.y0 > q.rows_clip.y0)
             quad(21, s, 0, y - s.y0, q.rows_clip, 256);
     }

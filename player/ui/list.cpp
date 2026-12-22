@@ -1,11 +1,15 @@
 #include "list.h"
 
 #include <algorithm>
+#include <cstring>
 
 #include "../core/curves.h"
 #include "../core/gesture.h"
 #include "../core/log.h"
+#include "../core/prof.h"
 #include "../lib/util.h"
+#include "accent.h"
+#include "hud.h"
 #include "roles.h"
 #include "rows.h"
 #include "size.h"
@@ -21,6 +25,34 @@ constexpr int kGlowMasks = 4;
 Buffer glow_buf(0, 0);
 Coverage glow_src, glow_dil;
 std::vector<uint8_t> glow_masks[kGlowMasks];
+
+void reset_row(Row& r)
+{
+    r.ncells = 0;
+    r.count_line = r.accent = r.bold = r.ring = false;
+    r.collection = r.lib_sub = r.song = false;
+    r.ring_lit = 0;
+    r.thumbs = nullptr;
+    r.primary.clear();
+    r.secondary.clear();
+    r.number.clear();
+    r.trailing.clear();
+    r.album.clear();
+    r.album_px = 0;
+    r.pair_hi = r.pair_lo = -1;
+    r.listed = false;
+    r.lines = {};
+}
+
+uint32_t row_key(const Row& r)
+{
+    uint64_t h = (uint64_t)r.kind | (uint64_t)r.accent << 4 | (uint64_t)r.bold << 5 | (uint64_t)r.song << 6 |
+                 (uint64_t)r.collection << 7 | (uint64_t)r.lib_sub << 8 | (uint64_t)r.count_line << 9 |
+                 (uint64_t)r.ring << 10 | (uint64_t)(r.accent && accent_off()) << 11;
+    for (const std::string* s : {&r.primary, &r.secondary, &r.album, &r.number, &r.trailing})
+        h = hash64(*s, h);
+    return (uint32_t)(h ^ h >> 32) | 1u;
+}
 
 }
 
@@ -39,11 +71,18 @@ void copy_glow_text(const std::vector<GlowText>& src, size_t n, std::vector<Glow
         out[i] = src[i];
 }
 
+int grown_line_px()
+{
+    constexpr fx kTall = std::max({tok::type_listCollection_size, tok::type_listSong_size,
+                                   tok::type_listPlaylist_size, tok::type_listPrimary_size});
+    return face_box(px(kTall));
+}
+
 void reserve_press_glow()
 {
     int r = px(tok::pressGlowDilate) + px(tok::pressGlow);
     auto area = [r](int w, int h) { return (size_t)(w + 2 * r) * (size_t)(h + 2 * r); };
-    size_t n = std::max(area(kPortraitW, px(tok::rowCollection)),
+    size_t n = std::max(area(kPortraitW, px(tok::rowCollection) + (kRowLines - 1) * grown_line_px()),
                         area(kPortraitW - px(tok::detailTextX), px(tok::detailRow)));
     auto fill = [n](std::vector<uint8_t>& v) {
         v.assign(n, 0);
@@ -105,12 +144,25 @@ void ListView::attach(const ListModel* m, fx pitch, fx top, fx bottom, fx collap
     row_ = col_ = 0;
     prev_row_ = was_row_ = -1;
     scroll_.set(0);
+    table_start();
     sync_limit();
     clamp_focus();
     alpha_in_.set(kOne);
     alpha_out_.set(0);
     press_.reset();
     invalidate();
+    table_view(0);
+}
+
+void ListView::set_fonts(Fonts* f, RowMeasure m)
+{
+    fonts_ = f;
+    measure_ = std::move(m);
+    table_start();
+    if (!m_)
+        return;
+    table_view(hold_row());
+    sync_limit();
 }
 
 void ListView::set_bottom(fx bottom)
@@ -118,21 +170,34 @@ void ListView::set_bottom(fx bottom)
     if (bottom == bottom_)
         return;
     bottom_ = bottom;
+    refit();
+}
+
+void ListView::set_top(fx top)
+{
+    if (top == top_)
+        return;
+    top_ = top;
+    refit();
+}
+
+void ListView::refit()
+{
     if (!pitch_)
         return;
-    size_t n = (size_t)((bottom - top_ + collapse_ + pitch_ - 1) / pitch_) + 2;
+    size_t n = (size_t)((bottom_ - top_ + collapse_ + pitch_ - 1) / pitch_) + 2;
     if (n > slots_.size())
         slots_.resize(n);
     int count = m_ ? m_->count() : 0;
     pos64 view = bottom_ - top_;
-    scroll_.fit((pos64)count * pitch_ - view, row_ < count ? (pos64)(row_ + 1) * pitch_ - view : 0, INT64_MAX);
+    scroll_.fit(row_top(count) - view, row_ < count ? row_top(row_ + 1) - view : 0, INT64_MAX);
     invalidate();
 }
 
 void ListView::sync_limit()
 {
     int n = m_ ? m_->count() : 0;
-    scroll_.set_limit((pos64)n * pitch_ - (bottom_ - top_));
+    scroll_.set_limit(row_top(n) - (bottom_ - top_));
 }
 
 void ListView::clamp_focus()
@@ -151,6 +216,7 @@ void ListView::invalidate()
     gen_++;
     for (Row& r : slots_)
         r.index = -1;
+    table_fit();
 }
 
 void ListView::refill(int row)
@@ -158,6 +224,12 @@ void ListView::refill(int row)
     for (Row& r : slots_)
         if (r.index == row)
             r.index = -1;
+    if (row >= 0 && (size_t)row < keys_.size() && keys_[(size_t)row]) {
+        keys_[(size_t)row] = 0;
+        if (!owed_)
+            table_ns_ = 0;
+        owed_++;
+    }
 }
 
 bool ListView::keep_motion(const ListModel* m, int was, uint64_t key)
@@ -165,25 +237,34 @@ bool ListView::keep_motion(const ListModel* m, int was, uint64_t key)
     int r = 0, c = 0;
     if (!scroll_.moving() || !key || m->count() < was || !m->find(key, r, c) || r != row_ || c != col_)
         return false;
+    pos64 at = row_top(row_);
     m_ = m;
+    table_start();
+    scroll_.shift(row_top(row_) - at);
     sync_limit();
     invalidate();
+    table_view(hold_row());
     return true;
 }
 
 void ListView::reset_model(const ListModel* m, int64_t, uint64_t key)
 {
-    pos64 screen = (pos64)row_ * pitch_ - scroll_.pos_in();
-    int was = row_, r = 0, c = 0;
+    pos64 at = row_top(row_), screen = at - scroll_.pos_in();
+    int r = 0, c = 0;
     m_ = m;
     bool found = key && m_->find(key, r, c);
-    bool carried = found && scroll_.shift((pos64)(r - was) * pitch_);
+    table_start();
+    bool carried = found && scroll_.shift(row_top(r) - at);
+    if (carried) {
+        aim_row_ += r - row_;
+        reach_row_ += r - row_;
+    }
     sync_limit();
     if (found) {
         row_ = r;
         col_ = c;
         if (!carried)
-            scroll_.set((pos64)row_ * pitch_ - screen);
+            scroll_.set(row_top(row_) - screen);
     } else {
         clamp_focus();
         scroll_.set(scroll_.pos());
@@ -194,18 +275,55 @@ void ListView::reset_model(const ListModel* m, int64_t, uint64_t key)
     glow_.clear();
     back_glow_.clear();
     invalidate();
+    table_view(hold_row());
+}
+
+pos64 ListView::grown_top(int row) const
+{
+    int n = std::min(row, (int)add_.size()), b = n >> 6;
+    pos64 y = (pos64)row * pitch_ + pre_[(size_t)b];
+    for (int r = b << 6; r < n; r++)
+        y += add_[(size_t)r];
+    return y;
+}
+
+int ListView::row_of(pos64 c) const
+{
+    if (add_.empty() || c < 0)
+        return (int)(c / pitch_);
+    int lo = 0, hi = (int)pre_.size() - 1;
+    while (lo < hi) {
+        int mid = (lo + hi + 1) / 2;
+        if ((pos64)(mid << 6) * pitch_ + pre_[(size_t)mid] <= c)
+            lo = mid;
+        else
+            hi = mid - 1;
+    }
+    int r = lo << 6, n = (int)add_.size();
+    pos64 y = (pos64)r * pitch_ + pre_[(size_t)lo];
+    for (; r < n && y + pitch_ + add_[(size_t)r] <= c; r++)
+        y += pitch_ + add_[(size_t)r];
+    return r < n ? r : n + (int)((c - y) / pitch_);
+}
+
+int ListView::row_from(pos64 c) const
+{
+    if (add_.empty())
+        return (int)((c + pitch_ - 1) / pitch_);
+    int r = row_of(c);
+    return row_top(r) < c ? r + 1 : r;
 }
 
 int ListView::first_visible() const
 {
-    return paint_ ? (int)std::max<pos64>(0, (paint_lo_ - lift()) / pitch_) : first_at(scroll_.pos());
+    return paint_ ? std::max(0, row_of(paint_lo_ - lift())) : first_at(scroll_.pos());
 }
 
-int ListView::first_at(pos64 off) const { return (int)std::max<pos64>(0, (off - lift_at(off)) / pitch_); }
+int ListView::first_at(pos64 off) const { return std::max(0, row_of(off - lift_at(off))); }
 
 int ListView::first_drawn() const
 {
-    return (int)std::max<pos64>(0, ((paint_ ? paint_lo_ : scroll_.pos()) - lift() - above_) / pitch_);
+    return std::max(0, row_of((paint_ ? paint_lo_ : scroll_.pos()) - lift() - above_));
 }
 
 int ListView::last_visible() const { return last_at(paint_ ? paint_hi_ - (bottom_ - top_) : scroll_.pos()); }
@@ -214,7 +332,230 @@ int ListView::last_at(pos64 off) const
 {
     int n = m_ ? m_->count() : 0;
     pos64 end = off + (bottom_ - top_);
-    return std::min(n - 1, (int)((end - 1) / pitch_));
+    return std::min(n - 1, row_of(end - 1));
+}
+
+int ListView::hold_row() const { return row_ >= first_visible() && row_ <= last_visible() ? row_ : first_visible(); }
+
+void ListView::table_start()
+{
+    keys_.clear();
+    lines_.clear();
+    add_.clear();
+    pre_.clear();
+    owed_ = 0;
+    table_ns_ = 0;
+    table_ver_++;
+    if (!fonts_ || !m_)
+        return;
+    keys_.assign((size_t)m_->count(), 0u);
+    owed_ = (int)keys_.size();
+    ready_ = fonts_->faces_ready();
+    bold_ = accent_off();
+}
+
+void ListView::table_fit()
+{
+    size_t n = fonts_ && m_ ? (size_t)m_->count() : 0, was = keys_.size();
+    if (!fonts_ || !m_ || n == was)
+        return;
+    for (size_t r = n; r < was; r++)
+        owed_ -= !keys_[r];
+    if (!owed_ && n > was)
+        table_ns_ = 0;
+    owed_ += n > was ? (int)(n - was) : 0;
+    keys_.resize(n, 0u);
+    table_ver_++;
+    lo_ = std::min(lo_, (int)n - 1);
+    hi_ = std::min(hi_, (int)n);
+    if (lines_.empty())
+        return;
+    lines_.resize(n);
+    add_.resize(n, 0);
+    pre_.assign(n / 64 + 1, 0);
+    pos64 s = 0;
+    for (size_t r = 0; r < n; r++) {
+        if (!(r & 63))
+            pre_[r >> 6] = s;
+        s += add_[r];
+    }
+    if (!(n & 63))
+        pre_[n >> 6] = s;
+}
+
+void ListView::table_view(int anchor)
+{
+    table_fit();
+    if (!owed_)
+        return;
+    int n = (int)keys_.size();
+    lo_ = std::min(row_, n) - 1;
+    hi_ = std::min(row_, n);
+    table_rows(first_drawn(), last_visible(), anchor);
+}
+
+void ListView::table_rows(int from, int to, int anchor)
+{
+    table_fit();
+    if (!owed_)
+        return;
+    pos64 shift = 0, aim = 0, reach = 0;
+    bool moved = false;
+    for (int r = std::max(0, from), last = std::min(to, (int)keys_.size() - 1); r <= last; r++)
+        if (!keys_[(size_t)r])
+            moved = table_row(r, anchor, shift, aim, reach) || moved;
+    if (moved)
+        table_settle(shift, aim, reach);
+}
+
+bool ListView::table_epoch(int64_t now)
+{
+    if (!fonts_ || ready_ || !fonts_->faces_ready())
+        return false;
+    ready_ = true;
+    std::fill(keys_.begin(), keys_.end(), 0u);
+    if (!owed_)
+        table_ns_ = 0;
+    owed_ = (int)keys_.size();
+    table_view(hold_row());
+    view_ver_++;
+    table_at_ = now;
+    return true;
+}
+
+bool ListView::table_step(int64_t now)
+{
+    bool epoch = table_epoch(now);
+    return table_slice(now) || epoch;
+}
+
+bool ListView::table_slice(int64_t now)
+{
+    table_fit();
+    if (!owed_ || drag_)
+        return false;
+    int n = (int)keys_.size(), anchor = first_visible();
+    int64_t v = scroll_.velocity(), t0 = prof::mono_ns(), t1 = t0;
+    pos64 shift = 0, aim = 0, reach = 0;
+    uint32_t was = view_ver_;
+    bool moved = false, again = false;
+    while (owed_ > 0 && t1 - t0 < kWarmPassNs) {
+        if (lo_ < 0 && hi_ >= n) {
+            if (again)
+                break;
+            again = true;
+            lo_ = std::min(row_, n) - 1;
+            hi_ = std::min(row_, n);
+        }
+        bool up = lo_ >= 0 && (hi_ >= n || (v ? v < 0 : row_ - lo_ < hi_ - row_));
+        int r = up ? lo_-- : hi_++;
+        if (keys_[(size_t)r])
+            continue;
+        moved = table_row(r, anchor, shift, aim, reach) || moved;
+        t1 = prof::mono_ns();
+    }
+    table_ns_ += t1 - t0;
+    if (moved)
+        table_settle(shift, aim, reach);
+    if (!owed_ && log_info_on())
+        log_info("funeos: list table %zu rows, %.1f ms\n", keys_.size(), (double)table_ns_ / 1e6);
+    if (view_ver_ == was)
+        return false;
+    table_at_ = now;
+    return true;
+}
+
+bool ListView::table_row(int row, int anchor, pos64& shift, pos64& aim, pos64& reach)
+{
+    reset_row(scratch_);
+    m_->fill(row, scratch_);
+    return table_put(row, scratch_, row_key(scratch_), anchor, shift, aim, reach);
+}
+
+bool ListView::table_put(int row, const Row& r, uint32_t key, int anchor, pos64& shift, pos64& aim, pos64& reach)
+{
+    RowLines l;
+    if (!(box_row && row == 0)) {
+        if (measure_)
+            measure_(*fonts_, row, r, l);
+        else
+            list_row_lines(*fonts_, r, l);
+    }
+    if (!keys_[(size_t)row])
+        owed_--;
+    keys_[(size_t)row] = key;
+    bool tall = l.n[0] > 1 || l.n[1] > 1 || l.add[0] || l.add[1];
+    if (lines_.empty() && !tall)
+        return false;
+    if (lines_.empty()) {
+        lines_.assign(keys_.size(), RowLines{});
+        add_.assign(keys_.size(), 0);
+        pre_.assign(keys_.size() / 64 + 1, 0);
+    }
+    for (Row& s : slots_)
+        if (s.index == row && s.gen == gen_) {
+            s.lines = l;
+            s.album_px = 0;
+        }
+    if (!memcmp(&lines_[(size_t)row], &l, sizeof l))
+        return false;
+    lines_[(size_t)row] = l;
+    table_ver_++;
+    int grow = l.add[0] + l.add[1];
+    fx u = grow ? fx_div(fx_int(grow), ppu()) : 0;
+    pos64 d = (pos64)u - add_[(size_t)row];
+    if (!d)
+        return false;
+    if (scroll_.animating() && row < aim_row_)
+        aim += d;
+    if (scroll_.animating() && row < reach_row_)
+        reach += d;
+    add_[(size_t)row] = u;
+    for (size_t b = (size_t)row / 64 + 1; b < pre_.size(); b++)
+        pre_[b] += d;
+    if (row < anchor)
+        shift += d;
+    if (row < anchor || row <= last_at(scroll_.pos() + shift))
+        view_ver_++;
+    return true;
+}
+
+void ListView::table_settle(pos64 shift, pos64 aim, pos64 reach)
+{
+    scroll_.carry(shift, aim, reach);
+    sync_limit();
+}
+
+bool ListView::settle_view(bool take)
+{
+    if (fonts_ && !paint_ && bold_ != accent_off()) {
+        bold_ = accent_off();
+        invalidate();
+    }
+    if (!m_ || keys_.empty())
+        return false;
+    uint32_t ver;
+    do {
+        ver = table_ver_;
+        for (int r = first_drawn(), last = last_visible(); r <= last; r++)
+            slot(r);
+    } while (ver != table_ver_);
+    bool moved = view_ver_ != view_drawn_;
+    if (!paint_ && take)
+        view_drawn_ = view_ver_;
+    return moved;
+}
+
+void ListView::set_view(pos64 off)
+{
+    pos64 place = row_top(row_) - off;
+    scroll_.set(off);
+    table_view(hold_row());
+    for (pos64 was = -1; scroll_.pos() != row_top(row_) - place && scroll_.pos() != was;) {
+        was = scroll_.pos();
+        scroll_.set(row_top(row_) - place);
+        table_view(hold_row());
+    }
 }
 
 bool ListView::slow() const
@@ -383,7 +724,15 @@ bool ListView::move_col(int delta, int64_t now)
 
 bool ListView::page_by(int dir, int64_t now)
 {
-    return move_row(dir * (int)std::max<pos64>(1, (bottom_ - top_) / pitch_), now);
+    int n = m_ ? m_->count() : 0, k = 0;
+    pos64 view = bottom_ - top_, h = 0;
+    if (n && dir > 0)
+        table_rows(row_, last_at(row_top(row_)), first_at(scroll_.pos()));
+    else if (n)
+        table_rows(row_of(row_top(row_ + 1) - view), row_, first_at(scroll_.pos()));
+    for (int r = row_; r >= 0 && r < n && h + row_h(r) <= view; r += dir, k++)
+        h += row_h(r);
+    return move_row(dir * std::max(1, k), now);
 }
 
 bool ListView::to_top(int64_t now)
@@ -391,23 +740,39 @@ bool ListView::to_top(int64_t now)
     if (!m_ || m_->count() == 0 || (row_ == 0 && col_ == 0 && scroll_.pos() == 0 && !scroll_.moving()))
         return false;
     set_focus(0, 0, now, false);
-    scroll_.animate(now, 0, ms_of(tok::motion_scroll), Curve::EaseIn);
+    scroll_to(now, 0, 0, ms_of(tok::motion_scroll), Curve::EaseIn);
     return true;
 }
 
-void ListView::ensure_visible(int64_t now) { scroll_into((pos64)row_ * pitch_, pitch_, now); }
+void ListView::scroll_to(int64_t now, pos64 to, int row, int ms, Curve c)
+{
+    if (to > scroll_.pos()) {
+        pos64 at = row_top(row);
+        table_rows(first_at(to), std::min(row - 1, last_at(to)), first_at(scroll_.pos()));
+        to += row_top(row) - at;
+    }
+    aim_row_ = row;
+    scroll_.animate(now, to, ms, c);
+}
+
+void ListView::ensure_visible(int64_t now)
+{
+    if (m_ && row_ >= 0 && row_ < m_->count())
+        slot(row_);
+    scroll_into(row_, now);
+}
 
 bool ListView::lift_focus(fx y, int64_t now)
 {
-    pos64 top = (pos64)row_ * pitch_, off = scroll_.target();
-    pos64 by = (pos64)top_ + top + pitch_ - off - y;
+    pos64 top = row_top(row_), off = scroll_.target();
+    pos64 by = (pos64)top_ + top + row_h(row_) - off - y;
     if (by - (top - off) > tok::gutter)
         return false;
     by = std::min(by, top - off);
     if (!m_ || row_ >= m_->count() || by <= 0)
         return false;
-    pos64 to = (off + by + pitch_ - 1) / pitch_ * pitch_;
-    scroll_.lift(now, to - off, ms_of(tok::motion_scroll), Curve::EaseIn);
+    aim_row_ = reach_row_ = row_from(off + by);
+    scroll_.lift(now, row_top(aim_row_) - off, ms_of(tok::motion_scroll), Curve::EaseIn);
     return true;
 }
 
@@ -418,12 +783,12 @@ void ListView::focus_after_scroll(int64_t now)
         return;
     pos64 off = scroll_.pos_in();
     pos64 view = bottom_ - top_;
-    pos64 top = (pos64)row_ * pitch_;
+    pos64 top = row_top(row_);
     pos64 band = off - lift_at(off);
-    if (top >= band && top + pitch_ <= off + view)
+    if (top >= band && top + row_h(row_) <= off + view)
         return;
-    int first = (int)((band + pitch_ - 1) / pitch_);
-    int last = (int)((off + view) / pitch_) - 1;
+    int first = row_from(band);
+    int last = row_of(off + view) - 1;
     if (last < first)
         last = first;
     int r = std::clamp(top < band ? first : last, 0, n - 1);
@@ -444,7 +809,7 @@ fx ListView::hit_h(int row, bool& box, bool& line)
 {
     box = box_row && row == 0;
     line = !box && !cell_x.empty() && m_->cells(row) == 1 && slot(row).kind != Row::Grid;
-    return box ? box_h : line ? sz().rowHeight : cell_h;
+    return box ? box_h : line ? sz().rowHeight + (fx)(row_h(row) - pitch_) : cell_h;
 }
 
 int ListView::hit(fx x, fx y, int& col, bool& ring)
@@ -453,13 +818,13 @@ int ListView::hit(fx x, fx y, int& col, bool& ring)
     if ((pos64)y < (pos64)top_ - lift() || y >= bottom_ || n == 0)
         return -1;
     pos64 c = (pos64)(y - top_) + scroll_.pos_in();
-    int r = (int)(c / pitch_);
+    int r = row_of(c);
     if (r >= n)
         return -1;
     bool box, line;
     fx h = hit_h(r, box, line);
     col = box || line ? 0 : col_at(x);
-    if (col < 0 || col >= m_->cells(r) || (h && c - (pos64)r * pitch_ >= h) || (box && (x < box_l || x >= box_r)))
+    if (col < 0 || col >= m_->cells(r) || (h && c - row_top(r) >= h) || (box && (x < box_l || x >= box_r)))
         return -1;
     const Row& at = slot(r);
     ring = at.collection && at.ring && std::abs((int64_t)x - tok::rowPlayRingX) * 2 <= tok::rowPlayRing;
@@ -568,21 +933,24 @@ bool ListView::release(fx x, fx y, int64_t at, int64_t now, int& tap_row, int& t
     was_row_ = -1;
     tap_row = down_row_;
     tap_col = down_col_;
-    scroll_into((pos64)tap_row * pitch_, pitch_, now);
+    scroll_into(tap_row, now);
     return true;
 }
 
-void ListView::scroll_into(pos64 top, pos64 extent, int64_t now)
+void ListView::scroll_into(int row, int64_t now)
 {
     pos64 view = bottom_ - top_;
     pos64 off = scroll_.target();
-    pos64 want = off;
-    if (top < off - lift_at(off) || (top == 0 && off > 0 && !first_docks))
+    pos64 top = row_top(row), want = off;
+    int at = row;
+    if (top < off - lift_at(off) || (top == 0 && off > 0 && !first_docks)) {
         want = top || first_docks ? top + collapse_ : 0;
-    else if (top + extent > off + view)
-        want = top + extent - view;
+    } else if (top + row_h(row) > off + view) {
+        want = top + row_h(row) - view;
+        at = row + 1;
+    }
     if (want != off)
-        scroll_.animate(now, want, ms_of(tok::motion_scroll), Curve::EaseIn);
+        scroll_to(now, want, at, ms_of(tok::motion_scroll), Curve::EaseIn);
 }
 
 bool ListView::step(int64_t now)
@@ -595,10 +963,13 @@ bool ListView::step(int64_t now)
         landed_ = first_at(scroll_.target());
         grabbed_ = false;
     }
-    return moved;
+    return table_epoch(now) || moved;
 }
 
-bool ListView::animating(int64_t now) const { return scroll_.moving() || focus_moving(now) || press_stale(now); }
+bool ListView::animating(int64_t now) const
+{
+    return scroll_.moving() || focus_moving(now) || press_stale(now) || now <= table_at_;
+}
 
 bool ListView::focus_moving(int64_t now) const
 {
@@ -781,22 +1152,18 @@ Row& ListView::slot(int row)
         pick = &slots_[0];
     pick->index = row;
     pick->gen = gen_;
-    pick->ncells = 0;
-    pick->count_line = pick->accent = pick->bold = pick->ring = false;
-    pick->collection = pick->lib_sub = pick->song = false;
-    pick->ring_lit = 0;
-    pick->thumbs = nullptr;
-    pick->primary.clear();
-    pick->secondary.clear();
-    pick->number.clear();
-    pick->trailing.clear();
-    pick->album.clear();
-    pick->album_px = 0;
-    pick->pair_hi = pick->pair_lo = -1;
-    pick->listed = false;
+    reset_row(*pick);
     m_->fill(row, *pick);
     pick->hide = row == hide_title;
     fills_++;
+    if ((size_t)row < keys_.size()) {
+        uint32_t key = row_key(*pick);
+        pos64 shift = 0, aim = 0, reach = 0;
+        if (keys_[(size_t)row] != key && table_put(row, *pick, key, first_at(scroll_.pos()), shift, aim, reach))
+            table_settle(shift, aim, reach);
+        if (!lines_.empty())
+            pick->lines = lines_[(size_t)row];
+    }
     return *pick;
 }
 
@@ -805,7 +1172,7 @@ int ListView::row_at(fx y) const
     int n = m_ ? m_->count() : 0;
     if (y < top_ || y >= bottom_ || n == 0)
         return -1;
-    int r = (int)(((pos64)(y - top_) + scroll_.pos()) / pitch_);
+    int r = row_of((pos64)(y - top_) + scroll_.pos());
     return r < n ? r : -1;
 }
 

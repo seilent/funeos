@@ -19,6 +19,11 @@ namespace fd {
 constexpr int kHudInkTopMille = 1322, kHudInkBottomMille = 549;
 constexpr int kFaceAscent = 2027, kFaceDescent = 431, kFaceUpem = 2048;
 
+constexpr int face_box(int px)
+{
+    return (kFaceAscent * px + kFaceUpem - 1) / kFaceUpem + (kFaceDescent * px + kFaceUpem - 1) / kFaceUpem;
+}
+
 Surface cov_view(int w, int h);
 
 struct VolLay {

@@ -77,6 +77,8 @@ void BtPage::start()
         chrome_.measure(fonts_, "bluetooth", {"transmitter"});
     else
         chrome_.measure(fonts_, "bluetooth", {"receiver", "pairing", "transmitter", "eq", "settings"});
+    list_.set_fonts(&fonts_);
+    phones_list_.set_fonts(&fonts_);
     list_.attach(&rows_, sz().rowHeight, tok::page_contentTop, content_bottom());
     list_.press_rows = true;
     phones_list_.attach(&phones_, sz().rowHeight, phones_top(), content_bottom());
@@ -93,7 +95,7 @@ Rect BtPage::phone_rect() const
     if (!phone_.active)
         return {};
     int reach = phone_glow_.reach();
-    return Rect{0, px(row_top()) - reach, kPortraitW, px(row_top() + sz().rowHeight) + reach}.intersect(kScreen);
+    return Rect{0, px(row_top()) - reach, kPortraitW, px(phones_top()) + reach}.intersect(kScreen);
 }
 
 void BtPage::set_model(const BtModel& m, bool present, bool lost, int64_t now)
@@ -280,17 +282,15 @@ void BtPage::build(int64_t now)
         ph.push_back(h);
     }
     std::stable_sort(ph.begin(), ph.end(), [](const HRow& a, const HRow& b) { return lower(a.name) < lower(b.name); });
-    bool phones_changed = ph != phones_.v || phones_list_.top() != phones_top();
-    if (phones_list_.top() != phones_top()) {
-        phones_.v = std::move(ph);
-        phones_list_.attach(&phones_, sz().rowHeight, phones_top(), content_bottom());
-        phones_list_.invalidate();
-    } else if (phones_changed) {
+    bool moved = phones_list_.top() != phones_top(), phones_changed = ph != phones_.v || moved;
+    if (ph != phones_.v) {
         uint64_t key = phones_list_.model() && phones_list_.model()->count() ? phones_list_.focus_key() : 0;
         phones_.v = std::move(ph);
         phones_list_.reset_model(&phones_, now, key);
         phones_list_.invalidate();
     }
+    if (moved)
+        phones_list_.set_top(phones_top());
     rows_changed_ = v != rows_.v || phones_changed;
     if (v != rows_.v) {
         uint64_t key = list_.model() && list_.model()->count() ? list_.focus_key() : 0;
@@ -364,7 +364,26 @@ std::string BtPage::codec_of(const std::string& path, const char* transport) con
     return "";
 }
 
-fx BtPage::phones_top() const { return row_top() + (phone_.active ? sz().rowHeight : 0); }
+fx BtPage::phones_top() const
+{
+    if (!phone_.active)
+        return row_top();
+    const RowLines& l = phone_laid().lines;
+    int add = l.add[0] + l.add[1];
+    return row_top() + sz().rowHeight + (add ? fx_div(fx_int(add), ppu()) : 0);
+}
+
+const Row& BtPage::phone_laid() const
+{
+    uint64_t key = stamp_mix({hash64(phone_.title), hash64(phone_.artist), (uint64_t)fonts_.faces_ready(),
+                              (uint64_t)(uint32_t)ppu()});
+    if (key != phone_key_) {
+        phone_key_ = key;
+        phone_row_ = phone_row(phone_);
+        list_row_lines(fonts_, phone_row_, phone_row_.lines);
+    }
+    return phone_row_;
+}
 
 bool BtPage::pressed_item() const
 {
@@ -457,6 +476,10 @@ void BtPage::cancel_touch()
 
 bool BtPage::step(int64_t now)
 {
+    if (phones_list_.top() != phones_top()) {
+        phones_list_.set_top(phones_top());
+        dirty_ = true;
+    }
     bool moved = list_.step(now);
     moved = phones_list_.step(now) || moved;
     return pivot_ == Eq ? eq_.list().step(now) || moved : moved;
@@ -737,7 +760,7 @@ void BtPage::draw_phone(Canvas& c, int64_t now, bool hide_focus)
                   alpha256(sz().listCount.alpha), Rect{0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}) &&
              ok;
     if (phone_.active) {
-        Row r = phone_row(phone_);
+        const Row& r = phone_laid();
         bool f = phone_focus_ == 1;
         fx a = f ? tok::type_listPrimary_alpha : tok::type_listPrimary_alphaDim;
         PressGlow* glow = rest_ ? nullptr : phone_glow_.follow(0, phone_press_.look(now), phone_press_.framed(now));
@@ -747,6 +770,7 @@ void BtPage::draw_phone(Canvas& c, int64_t now, bool hide_focus)
     int n = phones_.count();
     Rect keep = c.clip();
     c.set_clip(Rect{0, px(l.top()), kPortraitW, px(content_bottom())}.intersect(keep));
+    l.settle_view();
     for (int r = l.first_visible(); r <= l.last_visible() && r < n; r++) {
         int top = l.row_px(r);
         const Row& row = l.slot(r);
@@ -776,6 +800,7 @@ void BtPage::draw_headphones(Canvas& c, int64_t now, bool hide_focus)
 {
     ListView& l = list_;
     int n = rows_.count();
+    l.settle_view();
     for (int r = l.first_visible(); r <= l.last_visible() && r < n; r++) {
         int top = l.row_px(r);
         Row row = l.slot(r);
@@ -928,12 +953,13 @@ PressGlow* BtPage::phone_glow(int64_t now, size_t& n, Rect& clip, int& a)
     if (pivot_ != Phone || !phone_.active)
         return nullptr;
     PressGlow* g = phone_glow_.follow(0, phone_press_.lit(now), phone_press_.framed(now));
-    if (!g || !list_glow_text(fonts_, phone_row(phone_), px(row_top()), true, 0, phone_text_[0], clip))
+    size_t k = g ? list_glow_lines(fonts_, phone_laid(), px(row_top()), true, 0, phone_text_, clip) : 0;
+    if (!k)
         return nullptr;
     a = g->alpha_at(g->level_at(now), now);
     if (a <= 0)
         return nullptr;
-    n = 1;
+    n = k;
     return g;
 }
 
@@ -1279,12 +1305,14 @@ Rect BtPage::update(Canvas& c, int64_t now)
         render(c, now, 0, false);
         return kScreen;
     }
-    bool content = animating(now) || animating(drawn_at_);
+    ListView* shown = rest_list();
+    bool grew = shown && shown->settle_view();
+    bool content = grew || animating(now) || animating(drawn_at_);
     Thumb t = thumb(now);
     if (!content && t == thumb_)
         return {};
-    bool secs = content && !retry_ && !in_motion(now) && !in_motion(drawn_at_) && m_.window != BtWindow::None &&
-                bt_seconds(m_, now) != drawn_secs_;
+    bool secs = content && !grew && !retry_ && !in_motion(now) && !in_motion(drawn_at_) &&
+                m_.window != BtWindow::None && bt_seconds(m_, now) != drawn_secs_;
     retry_ = false;
     Rect area = content ? content_rect() : thumb_column(t, thumb_).intersect(content_rect());
     if (secs)
@@ -1418,7 +1446,7 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
             move_phone(2, now);
             phones_list_.press(e.x, e.y, e.ms, now);
             phones_list_.set_unpress(wr, wc);
-        } else if (pivot_ == Phone && !blocked && e.y >= row_top() && e.y < row_top() + sz().rowHeight && phone_.active) {
+        } else if (pivot_ == Phone && !blocked && e.y >= row_top() && e.y < phones_top() && phone_.active) {
             move_phone(1, now);
             phone_press_.down(now);
         }
@@ -1491,7 +1519,7 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
             return Act::None;
         }
         if (pivot_ == Phone) {
-            if (phone_.active && y >= row_top() && y < row_top() + sz().rowHeight)
+            if (phone_.active && y >= row_top() && y < phones_top())
                 return Act::NowPlaying;
             if (x < canvas_w() - tok::hubEdge && y >= name_cap_top() && y < state_base())
                 return block_action();

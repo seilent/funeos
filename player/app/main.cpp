@@ -2362,7 +2362,8 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
     app.set_artist_list(album_artist_list(snap));
     std::vector<std::pair<int, std::function<void(int)>>> acts;
     auto row_y = [&](int row) {
-        return app.hub().pane().top() + app.hub().pane().pitch() * row + app.hub().pane().pitch() / 2;
+        const ListView& p = app.hub().pane();
+        return (fx)((pos64)p.top() + p.row_top(row) + p.row_h(row) / 2);
     };
     bool nosong = false;
     auto song_y = [&] {
@@ -5335,7 +5336,7 @@ std::string fonts_dir();
     auto focus_tile = [](Hub& h, int r, int c, int t) {
         ListView& pane = h.pane();
         pane.set_focus(r, c, t, false);
-        pane.scroll().set(std::min<pos64>((pos64)r * pane.pitch(), pane.scroll().limit()));
+        pane.scroll().set(std::min<pos64>(pane.row_top(r), pane.scroll().limit()));
         h.invalidate();
     };
     auto pick = [&](int at, const std::string& who) {
@@ -5376,7 +5377,7 @@ std::string fonts_dir();
                             }
                             l.set_focus(r, 0, t, false);
                             l.scroll().set(how == "@end" ? l.scroll().limit()
-                                                         : std::min<pos64>((pos64)r * l.pitch(), l.scroll().limit()));
+                                                         : std::min<pos64>(l.row_top(r), l.scroll().limit()));
                             redraw();
                         }});
         return at + 120;
@@ -5721,8 +5722,8 @@ std::string fonts_dir();
             else
                 acts.push_back({at, [&app](int t) {
                                     const ListView& l = app.stream_page().pane();
-                                    fx y = (fx)((pos64)l.top() + (pos64)l.focus_row() * l.pitch() - l.offset() +
-                                                l.pitch() / 2);
+                                    fx y = (fx)((pos64)l.top() + l.row_top(l.focus_row()) - l.offset() +
+                                                l.row_h(l.focus_row()) / 2);
                                     app.event({Ev::TouchDown, t, canvas_w() / 2, y}, t);
                                 }});
         } else if (how == "toastfling") {
@@ -5823,7 +5824,7 @@ std::string fonts_dir();
         } else if (how == "rowtap") {
             auto touch = [&app](Ev k, int t) {
                 const ListView& l = app.apps_page().pane();
-                fx y = (fx)((pos64)l.top() + (pos64)l.focus_row() * l.pitch() - l.offset() + l.pitch() / 2);
+                fx y = (fx)((pos64)l.top() + l.row_top(l.focus_row()) - l.offset() + l.row_h(l.focus_row()) / 2);
                 app.event({k, t, canvas_w() / 2, y}, t);
             };
             acts.push_back({at, [touch](int t) { touch(Ev::TouchDown, t); }});
@@ -6079,7 +6080,7 @@ std::string fonts_dir();
                     acts.push_back({at, [&app, pt, on_land](int t) {
                                         const ListView& l = app.svc_album().pane();
                                         pt->first = canvas_w() / 2;
-                                        pt->second = (fx)((pos64)l.top() - l.offset() + l.pitch() / 2);
+                                        pt->second = (fx)((pos64)l.top() - l.offset() + l.row_h(0) / 2);
                                         if (on_land)
                                             app.shot_leave_restart();
                                         app.event({Ev::TouchDown, t, pt->first, pt->second}, t);
@@ -6907,7 +6908,7 @@ std::string fonts_dir();
                     acts.push_back({k + 500 + i * kStep, [&app, y, i](int t) {
                                         if (i == 0) {
                                             const ListView& l = app.album_page().pane();
-                                            *y = (fx)((pos64)l.top() + (pos64)l.pitch() * 3 / 2 - l.offset());
+                                            *y = (fx)((pos64)l.top() + l.row_top(1) + l.row_h(1) / 2 - l.offset());
                                         }
                                         Ev e = i == 0 ? Ev::TouchDown : i < 4 ? Ev::TouchMove : Ev::TouchUp;
                                         app.event({e, t, canvas_w() / 2, *y - fx_int(10 * std::min(i, 3))}, t);
@@ -9348,7 +9349,7 @@ std::string fonts_dir();
                                     if (!on)
                                         continue;
                                     if (r >= l.last_visible())
-                                        l.scroll().set(std::min<pos64>((pos64)(r - 1) * l.pitch(), l.scroll().limit()));
+                                        l.scroll().set(std::min<pos64>(l.row_top(r - 1), l.scroll().limit()));
                                     app.hub().invalidate();
                                     break;
                                 }
@@ -10984,7 +10985,7 @@ std::string fonts_dir();
         fx hx = fx_int(120);
         acts.push_back({2800, [&app, hx](int t) {
                             ListView& l = app.hub().pane();
-                            fx hy = (fx)((pos64)l.top() + 2 * (pos64)l.pitch() - l.offset() + l.pitch() / 2);
+                            fx hy = (fx)((pos64)l.top() + l.row_top(2) - l.offset() + l.row_h(2) / 2);
                             app.event({Ev::TouchDown, t, hx, hy}, t);
                         }});
         end = 2800 + num(1, 500);
@@ -11649,7 +11650,7 @@ std::string fonts_dir();
         int at = 0;
         std::function<void(fx&, fx&)> where;
         auto row_y = [](const ListView& l, int r) {
-            return (fx)((pos64)l.top() + (pos64)r * l.pitch() - l.offset() + l.pitch() / 2);
+            return (fx)((pos64)l.top() + l.row_top(r) - l.offset() + l.row_h(r) / 2);
         };
         auto list_row = [&](std::function<ListView&()> pane, int row, bool last) {
             where = [pane, row, last, row_y](fx& x, fx& y) {
@@ -11671,7 +11672,7 @@ std::string fonts_dir();
                     for (int c = l.slot(r).ncells - 1; c >= 0; c--)
                         if (l.slot(r).cells[c].letter == letter) {
                             x = l.cell_x[(size_t)c] + kept_u(l.cell_w) / 2;
-                            y = (fx)((pos64)l.top() + (pos64)r * l.pitch() - l.offset()) + kept_u(l.cell_w) / 2;
+                            y = (fx)((pos64)l.top() + l.row_top(r) - l.offset()) + kept_u(l.cell_w) / 2;
                             return;
                         }
             };
@@ -11730,7 +11731,7 @@ std::string fonts_dir();
             where = [&app](fx& x, fx& y) {
                 ListView& l = app.svc_page().pane();
                 x = l.cell_x.empty() ? 0 : l.cell_x[0] + tok::gridTile / 2;
-                y = (fx)((pos64)l.top() + (pos64)l.first_visible() * l.pitch() - l.offset()) + tok::gridTile / 2;
+                y = (fx)((pos64)l.top() + l.row_top(l.first_visible()) - l.offset()) + tok::gridTile / 2;
             };
         } else if (item == "apps") {
             at = knob(1000, home_at("apps")) + 120;
@@ -11768,7 +11769,7 @@ std::string fonts_dir();
                     bool letter = col.album_at(r) == kNone;
                     if (letter != (pick == 1) || (letter && !l.slot(r).cells[0].letter))
                         continue;
-                    fx top = (fx)((pos64)l.top() + (pos64)r * l.pitch() - l.offset());
+                    fx top = (fx)((pos64)l.top() + l.row_top(r) - l.offset());
                     if (pick == 1) {
                         x = tok::tileL - tok::albcolLetter / 2;
                         y = top + tok::tileL - tok::albcolLetter / 2;
@@ -12202,9 +12203,11 @@ std::string fonts_dir();
                 end = 2600 + ms;
             }
             if (has(fl, "rowsheet")) {
-                fx hx = fx_int(120), hy = tok::page_contentTop + sz().btRowDrop + (has(fl, "active") ? sz().rowHeight : 0) +
-                                          sz().rowHeight / 2;
-                acts.push_back({2600, [&app, hx, hy](int t) { app.event({Ev::TouchDown, t, hx, hy}, t); }});
+                fx hx = fx_int(120);
+                acts.push_back({2600, [&app, hx](int t) {
+                                    fx hy = app.bt_page().phones_top() + sz().rowHeight / 2;
+                                    app.event({Ev::TouchDown, t, hx, hy}, t);
+                                }});
                 end = 2600 + (int)(tok::input_keyHoldMs >> kFxBits) + ms;
             }
             if (has(fl, "unkept") || has(fl, "nowatch")) {

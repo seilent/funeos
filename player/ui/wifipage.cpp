@@ -74,6 +74,7 @@ void WifiPage::start()
 {
     chrome_.measure(fonts_, "wi-fi", {"networks", "saved"});
     chrome_.set_header_look(tok::page_headerX, tok::page_settingsHeaderAlpha);
+    list_.set_fonts(&fonts_);
     list_.attach(&rows_, sz().rowHeight, tok::page_contentTop, content_bottom());
     list_.press_rows = true;
 }
@@ -581,6 +582,7 @@ void WifiPage::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
     ListView& l = list_;
     int n = rows_.count();
+    l.settle_view();
     for (int r = l.first_visible(); r <= l.last_visible() && r < n; r++) {
         int top = l.row_px(r);
         Row row = l.slot(r);
@@ -723,7 +725,7 @@ Rect WifiPage::update(Canvas& c, int64_t now)
         render(c, now, 0, false);
         return kScreen;
     }
-    bool content = animating(now) || animating(drawn_at_);
+    bool content = list_.settle_view() || animating(now) || animating(drawn_at_);
     Thumb t = thumb(now);
     if (!content && t == thumb_)
         return {};

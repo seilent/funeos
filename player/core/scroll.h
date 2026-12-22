@@ -47,6 +47,7 @@ public:
     void set(pos64 p);
     void fit(pos64 limit, pos64 lo, pos64 hi);
     bool shift(pos64 by);
+    void carry(pos64 by, pos64 aim, pos64 reach);
 
     void begin(fx finger);
     void drag(fx finger, int64_t v_finger = 0);
@@ -89,6 +90,7 @@ private:
     pos64 from_ = 0, to_ = 0, glide_to_ = 0;
     int64_t anim_start_ = 0;
     int anim_ms_ = 0;
+    fx anim_c_ = 0;
     Curve curve_ = Curve::Linear;
 };
 

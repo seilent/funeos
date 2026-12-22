@@ -42,8 +42,6 @@ Role caption_role() { return role::gridCaption; }
 
 const Role& letter_role() { return role::letterGlyph; }
 
-const Role& label_role() { return role::sectionLabel; }
-
 void warm_grid_row(const Row& r, TileCache& tiles, std::vector<WarmText>& out)
 {
     Scope scope(Fit::Std, "hub.grid");
@@ -69,33 +67,6 @@ void warm_grid_row(const Row& r, TileCache& tiles, std::vector<WarmText>& out)
 std::string count_label(uint32_t n, const char* one, const char* many)
 {
     return std::to_string(n) + " " + (n == 1 ? one : many);
-}
-
-void fit_path(std::string& out, const std::string& path, int max64, const std::string& dots,
-              const std::function<int(const std::string&)>& width64)
-{
-    if (width64(path) <= max64) {
-        out.assign(path);
-        return;
-    }
-    for (size_t at = path.find(" / "); at != std::string::npos; at = path.find(" / ", at + 3)) {
-        out.assign(dots).append(path, at, std::string::npos);
-        if (width64(out) <= max64)
-            return;
-    }
-    size_t last = path.rfind(" / ");
-    if (last == std::string::npos)
-        out.assign(path);
-    else
-        out.assign(path, last + 3, std::string::npos);
-}
-
-std::string fit_path(const std::string& path, int max64, const std::string& dots,
-                     const std::function<int(const std::string&)>& width64)
-{
-    std::string out;
-    fit_path(out, path, max64, dots, width64);
-    return out;
 }
 
 namespace {
@@ -641,8 +612,9 @@ Hub::Hub(Fonts& f, TileCache& t, GlyphCache& g, HubSet set, bool box)
     : fonts_(f), tiles_(t), glyphs_(g), set_(set), box_(box), lift_ys_(2)
 {
     grow_runs(lift_runs_, 2);
-    label_.reserve(kRunReserve);
     line_.reserve(kRunReserve);
+    for (ListView& p : panes_)
+        p.set_fonts(&fonts_);
 }
 
 Hub::~Hub() = default;
@@ -774,13 +746,13 @@ void Hub::build(int64_t now, const uint64_t* keys)
                        : next[i]->collection() ? tok::rowCollection
                        : next[i]->song()       ? tok::rowSong
                                                : sz().rowHeight;
+            panes_[i].box_row = boxed();
             panes_[i].attach(next[i].get(), pitch, tok::page_contentTop, content_bottom());
             panes_[i].set_above(tok::page_contentTop - clip_top());
             panes_[i].press_rows = true;
             panes_[i].box_l = tok::hubEdge - tok::searchBoxInset;
             panes_[i].box_r = canvas_w() - tok::hubEdge;
             panes_[i].box_h = tok::searchBoxH;
-            panes_[i].box_row = boxed();
             if (grid) {
                 panes_[i].cell_h = kept_u(kGrid.cell_h);
                 panes_[i].cell_w = kGrid.tile;
@@ -870,18 +842,28 @@ void Hub::show_folder(uint32_t d, uint32_t focus, int64_t now, const FolderLevel
     ListView& pane = panes_[kFolderPivot];
     pane.reset_model(m.get(), now, 0);
     int row = m->row_of_folder(focus), back = -1, c = 0;
-    bool kept = at && m->find(at->key, back, c) && (pos64)back * pane.pitch() >= at->offset &&
-                (pos64)(back + 1) * pane.pitch() <= at->offset + (pane.bottom() - pane.top());
+    pos64 view = pane.bottom() - pane.top();
+    bool kept = at && m->find(at->key, back, c) && at->place >= 0 && at->place + pane.row_h(back) <= view;
     if (kept)
         row = back;
     else if (row < 0)
         row = m->lead();
     models_[kFolderPivot] = std::move(m);
     pane.set_focus(row, 0, now, false);
-    if (kept)
-        pane.scroll().set(at->offset);
-    else
-        pane.scroll().set(std::max<pos64>(0, (pos64)(pane.focus_row() + 1) * pane.pitch() - (pane.bottom() - pane.top())));
+    if (kept) {
+        pane.set_view(pane.row_top(back) - at->place);
+    } else {
+        int f = pane.focus_row();
+        pane.slot(f);
+        pos64 off = pane.row_top(f + 1) - view;
+        if (off <= 0) {
+            pane.scroll().set(0);
+            pane.table_view(0);
+            off = pane.row_top(f + 1) - view;
+        }
+        if (off > 0)
+            pane.set_view(off);
+    }
     dirty_ = true;
 }
 
@@ -914,7 +896,7 @@ bool Hub::enter(int64_t now)
         return false;
     ListView& pane = panes_[kFolderPivot];
     auto* m = static_cast<const FolderModel*>(models_[kFolderPivot].get());
-    levels_.push_back({pane.offset(), pane.focus_key()});
+    levels_.push_back({pane.row_top(pane.focus_row()) - pane.offset(), pane.focus_key()});
     show_folder(m->folder_at(pane.focus_row()), kNone, now);
     return true;
 }
@@ -1062,6 +1044,7 @@ template <class F> void Hub::each_art(F&& f, const AskRows& asks)
     if (hub_status_shown() || !pane.model() || scan_shown() || pane.model()->count() <= 0)
         return;
     bool grid = grid_pivot(pivot_);
+    pane.settle_view();
     int first = pane.first_visible(), last = pane.last_visible(), cols = (int)pane.cell_x.size();
     int thumb_rank = 0, band_rank = kBandRank;
     for (int r = pane.first_drawn(); r <= last; r++) {
@@ -1272,7 +1255,7 @@ bool Hub::letter_tile(int row, Rect& r)
 
 void Hub::draw_row_thumbs(Canvas& c, const Row& r, int top, int64_t now, int& rank, fx press)
 {
-    int h = px(tok::rowCollection), y = row_thumbs_top(r, top);
+    int h = px(tok::rowCollection) + r.lines.add[0] + r.lines.add[1], y = row_thumbs_top(r, top);
     Zoom z{press, kPortraitW * 32, top * 64 + h * 32};
     ListView& pane = panes_[pivot_];
     each_row_thumb(r, [&](uint32_t album, int x, int side) {
@@ -1310,6 +1293,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
     ListView& pane = panes_[pivot_];
     int n = pane.model() && !scan_shown() ? pane.model()->count() : 0;
     if (n > 0) {
+        pane.settle_view();
         int first = pane.first_visible(), drawn = pane.first_drawn(), last = pane.last_visible();
         bool grid = grid_pivot(pivot_);
         if (grid && !twin_ && pane.offset() != grid_off_)
@@ -1334,14 +1318,10 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
                 c.set_clip((top >= area.y0 ? edge : area).intersect(keep));
                 draw_grid_row(c, row, top, r, hide_focus, now, r < first ? -1 : asks.rank_of(r) * cols, hidden_);
                 c.set_clip(area.intersect(keep));
-            } else if (row.kind == Row::Label)
-                draw_text(c, label_role().style(), label_text(row.primary), to64(tok::hubEdge),
-                          top + px(sz().rowHeight) - px(sz().settingsLabelBaselineInset),
-                          alpha256(label_role().alpha),
-                          {0, top, px(canvas_w() - tok::hubEdge),
-                           px64((pos64)r * pane.pitch() + sz().rowHeight) + pane.view_px()},
-                          {}, kWhite);
-            else if (!draw_list_row(c, fonts_, &glyphs_, row, top,
+            } else if (row.kind == Row::Label) {
+                if (!draw_label_row(c, fonts_, row, top))
+                    retry_ = true;
+            } else if (!draw_list_row(c, fonts_, &glyphs_, row, top,
                                     row.bold ? pane.row_alpha(r, now, tok::type_listPlaylist_alpha, tok::type_listPlaylist_alphaDim)
                                              : pane.row_alpha(r, now, tok::type_listPrimary_alpha, tok::type_listPrimary_alphaDim),
                                     !hide_focus && r == pane.focus_row(), pane.glow(r, now),
@@ -1358,7 +1338,7 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
     if (set_ == HubSet::Search && hits_ && pane.model() && !scan_shown() && !hit_rows(pivot_)) {
         std::string word = std::string("no ") + chrome_.name(pivot_) + " found";
         draw_hint(c, word,
-                  boxed() ? px64((pos64)pane.pitch() + tok::qpHintDrop) + pane.view_px()
+                  boxed() ? px64(pane.row_h(0) + tok::qpHintDrop) + pane.view_px()
                           : px64((pos64)tok::page_contentTop + tok::qpHintDrop),
                   area);
     }
@@ -1435,25 +1415,19 @@ void Hub::list_live(int64_t now)
         grid_bottom(pane.last_visible(), n);
 }
 
-void Hub::warm_track(const std::string& title, const std::string& artist, const std::string& album,
+void Hub::warm_track(Fonts& f, const std::string& title, const std::string& artist, const std::string& album,
                      std::vector<WarmText>& out)
 {
     Row r;
     r.primary = title;
     r.secondary = artist;
     r.accent = true;
+    list_row_lines(f, r, r.lines);
     warm_list_row(r, out);
     r.song = true;
     r.album = album;
+    list_row_lines(f, r, r.lines);
     warm_list_row(r, out);
-}
-
-const std::string& Hub::label_text(const std::string& path)
-{
-    TextStyle ls = label_role().style();
-    fit_path(label_, path, to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge), "...",
-             [&](const std::string& s) { return fonts_.width64(ls, s.c_str()); });
-    return label_;
 }
 
 void Hub::warm_playing(std::vector<WarmText>& out) const
@@ -1465,7 +1439,7 @@ void Hub::warm_playing(std::vector<WarmText>& out) const
         return;
     const LibTrack& tr = snap_->track(t);
     const char* album = tr.album < snap_->albums() ? snap_->str(snap_->album(tr.album).title) : "";
-    warm_track(snap_->str(tr.title), snap_->str(tr.artist), album, out);
+    warm_track(fonts_, snap_->str(tr.title), snap_->str(tr.artist), album, out);
 }
 
 std::vector<int> Hub::warm_order() const
@@ -1498,8 +1472,6 @@ void Hub::warm_rows(int p, int r0, int r1, std::vector<WarmText>& out)
                 warm_search_box(row.primary, out);
         } else if (grid_pivot(p))
             warm_grid_row(row, tiles_, out);
-        else if (row.kind == Row::Label)
-            warm_add(out, label_role().style(), label_text(row.primary));
         else
             warm_list_row(row, out);
     }
@@ -1638,10 +1610,9 @@ int Hub::pivot_rows(int64_t now, Rect* out, int cap) const
     int shown = motion_.entering(now) ? pivot_ : from_pivot_;
     const ListView& pane = panes_[shown];
     if (pane.model() && pane.model()->count())
-        motion_.rows(area, tok::page_contentTop, pane.pitch(), pane.offset(), pane.first_drawn(), pane.last_visible(),
-                     put);
+        motion_.rows(area, tok::page_contentTop, pane, pane.offset(), pane.first_drawn(), pane.last_visible(), put);
     else if (hub_status_shown() || !line(shown).empty())
-        motion_.rows(area, tok::page_contentTop, pane.pitch(), 0, 0, 0, put);
+        motion_.rows(area, tok::page_contentTop, pane, 0, 0, 0, put);
     return n;
 }
 
@@ -1702,7 +1673,9 @@ Rect Hub::update(Canvas& c, int64_t now)
 {
     ListView& pane = panes_[pivot_];
     bool stale = scan_stale(now);
-    bool content = pane.animating(now) || pane.animating(drawn_at_) || retry_ || pane.offset() != drawn_off_ || stale;
+    bool grew = pane.model() && !scan_shown() && pane.settle_view();
+    bool content = grew || pane.animating(now) || pane.animating(drawn_at_) || retry_ || pane.offset() != drawn_off_ ||
+                   stale;
     rows_drew_ = false;
     if (dirty_) {
         render(c, now, 0, false);
@@ -1714,7 +1687,7 @@ Rect Hub::update(Canvas& c, int64_t now)
         return {};
     Rect body{0, px(clip_top()) - px(tok::focus_border), kPortraitW, px(content_bottom())};
     rows_owed_.clear();
-    rows_drew_ = content && !grid_pivot(pivot_) && !retry_ && !stale && !pane.moving() && !pane.ring_down() &&
+    rows_drew_ = content && !grew && !grid_pivot(pivot_) && !retry_ && !stale && !pane.moving() && !pane.ring_down() &&
                  pane.offset() == drawn_off_;
     pane.owe_rows(rows_drawn_, body, rows_owed_, now);
     if (!rows_drew_)
@@ -1998,7 +1971,7 @@ int Hub::jump_span(int section, pos64& start, pos64& to)
         return -1;
     ListView& pane = panes_[pivot_];
     const Scroll& s = pane.scroll();
-    to = std::clamp<pos64>((pos64)row * pane.pitch() - tok::motion_jumpScrollRest, 0, s.limit());
+    to = std::clamp<pos64>(pane.row_top(row) - tok::motion_jumpScrollRest, 0, s.limit());
     pos64 cut = tok::motion_jumpScrollCut;
     start = s.pos();
     if (to - start > cut)
@@ -2019,7 +1992,7 @@ void Hub::jump(int section, int64_t now)
     Scroll& s = pane.scroll();
     if (start != s.pos())
         s.set(start);
-    s.animate(now, to, tok::motion_jumpScroll >> kFxBits, Curve::Decel);
+    pane.scroll_to(now, to, row, tok::motion_jumpScroll >> kFxBits, Curve::Decel);
     dirty_ = true;
 }
 
@@ -2062,9 +2035,9 @@ bool Hub::pad(PadKey k, int64_t now)
     if (t >= 0 && t < m->count())
         pane.move_row(t - r, now);
     else if (d < 0)
-        pane.scroll().animate(now, 0, tok::motion_scroll >> kFxBits, Curve::EaseIn);
+        pane.scroll_to(now, 0, 0, tok::motion_scroll >> kFxBits, Curve::EaseIn);
     if (pivot_ == kFolderPivot && skip_label(now))
-        pane.scroll().animate(now, 0, tok::motion_scroll >> kFxBits, Curve::EaseIn);
+        pane.scroll_to(now, 0, 0, tok::motion_scroll >> kFxBits, Curve::EaseIn);
     return true;
 }
 
@@ -2084,7 +2057,7 @@ Hub::Act Hub::event(const Event& e, int64_t now)
     case Ev::KnobCcw:
         pane.move(e.kind == Ev::KnobCw ? 1 : -1, now);
         if (pivot_ == kFolderPivot && skip_label(now))
-            pane.scroll().animate(now, 0, tok::motion_scroll >> kFxBits, Curve::EaseIn);
+            pane.scroll_to(now, 0, 0, tok::motion_scroll >> kFxBits, Curve::EaseIn);
         return Act::None;
     case Ev::KnobSelect:
         if (m && on_query())

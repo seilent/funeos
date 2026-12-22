@@ -4489,6 +4489,9 @@ private:
     void warm_tick(int64_t now);
     void warm_pass(std::deque<Warm>& q, bool idle);
     bool warm_idle_due() const;
+    bool list_table_due() const;
+    void list_table_pass(int64_t now);
+    void list_table_seen();
     bool text_ready(const std::vector<WarmText>& l);
     void hold_text(TextHold& h, std::vector<WarmText> text, int64_t now);
     void hold_np(int64_t now);
@@ -6357,9 +6360,10 @@ private:
     static constexpr int kListWaits = 32;
     ListWait list_waits_[kListWaits];
     int list_waits_n_ = 0;
-    uint32_t list_ver_ = 1, list_rest_ver_ = 0, list_run_ver_ = 0, list_shown_ = 0;
     uint32_t list_said_[5] = {};
     int rest_why_ = 0;
+    uint32_t list_ver_ = 1, list_rest_ver_ = 0, list_run_ver_ = 0, list_shown_ = 0, list_table_ver_ = 0;
+    const ListView* list_table_of_ = nullptr;
     RestLook list_look_;
     uint32_t list_seq_ = 0;
     int64_t list_check_at_ = -1;

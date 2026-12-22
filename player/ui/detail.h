@@ -673,6 +673,7 @@ public:
     static constexpr fx kDock = tok::albumArtTop - tok::npTextTop + fx_mul(tok::capHeight, tok::type_npArtist_size);
     void start()
     {
+        list_.set_fonts(&fonts_);
         attach_rows(true);
         list_.press_rows = true;
     }

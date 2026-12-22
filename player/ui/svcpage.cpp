@@ -406,6 +406,8 @@ void SvcPage::start()
     if (mode_ == Mode::Artist)
         chrome_.measure(fonts_, "artist", {"albums", "songs"});
     bottom_ = content_bottom();
+    for (int p = mode_ == Mode::Artist ? 1 : 0; p < kPivotsMax; p++)
+        panes_[p].set_fonts(&fonts_);
 }
 
 SvcFeed& SvcPage::cur() { return levels_[mode_ == Mode::Artist ? 0 : (size_t)pivot_].back().feed; }
@@ -1248,13 +1250,14 @@ void SvcPage::draw_rows(Canvas& c, int64_t now, bool hide_focus)
     int n = p.model() ? p.model()->count() : 0;
     std::string status = rows_[pivot_].status();
     if (!status.empty())
-        draw_line(c, (pos64)rows_[pivot_].lead() * p.pitch(), status, p.view_px());
+        draw_line(c, p.row_top(rows_[pivot_].lead()), status, p.view_px());
     if (n == 0)
         return;
     const SvcRows& m = rows_[pivot_];
     bool focus_shown = !hide_focus && !(mode_ == Mode::Artist && rings_.on) && !m.grid && !m.label(p.focus_row());
     glows_.clear();
     glow_holes_.clear();
+    p.settle_view();
     for (int r = p.first_visible(); r <= p.last_visible(); r++) {
         int top = p.row_px(r);
         Row& row = p.slot(r);
@@ -1263,13 +1266,7 @@ void SvcPage::draw_rows(Canvas& c, int64_t now, bool hide_focus)
             continue;
         }
         if (row.kind == Row::Label) {
-            TextStyle ls = role::sectionLabel.style();
-            fit_path(label_, row.primary, to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge), "...",
-                     [&](const std::string& x) { return fonts_.width64(ls, x.c_str()); });
-            if (!draw_clipped(c, fonts_, ls, label_, to64(tok::hubEdge),
-                              top + px(sz().rowHeight) - px(sz().settingsLabelBaselineInset),
-                              alpha256(role::sectionLabel.alpha),
-                              {0, top, px(canvas_w() - tok::hubEdge), top + px(sz().rowHeight)}, {}, kWhite))
+            if (!draw_label_row(c, fonts_, row, top))
                 retry_ = true;
             continue;
         }
@@ -1333,6 +1330,7 @@ void SvcPage::list_live(int64_t now)
     if (!p.model() || p.model()->count() == 0)
         return;
     const SvcRows& m = rows_[pivot_];
+    p.settle_view();
     for (int r = p.first_visible(); r <= p.last_visible(); r++) {
         int top = p.row_px(r);
         Row& row = p.slot(r);

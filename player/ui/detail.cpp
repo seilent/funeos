@@ -333,7 +333,8 @@ bool AlbumRows::find(uint64_t k, int& row, int& col) const
 Rect DetailPage::update(Canvas& c, int64_t now)
 {
     ListView& p = pane();
-    bool content = p.animating(now) || p.animating(drawn_at_) || retry_ || p.offset() != drawn_off_ ||
+    bool grew = p.settle_view();
+    bool content = grew || p.animating(now) || p.animating(drawn_at_) || retry_ || p.offset() != drawn_off_ ||
                    !rows_due_.empty();
     rows_drew_ = false;
     if (dirty_) {
@@ -347,7 +348,8 @@ Rect DetailPage::update(Canvas& c, int64_t now)
     if (content || t != thumb_) {
         Rect body = content_rect();
         rows_owed_.clear();
-        rows_drew_ = content && rows_local() && !retry_ && !p.moving() && !p.ring_down() && p.offset() == drawn_off_;
+        rows_drew_ = content && !grew && rows_local() && !retry_ && !p.moving() && !p.ring_down() &&
+                     p.offset() == drawn_off_;
         rows_drawn_.insert(rows_drawn_.end(), rows_due_.begin(), rows_due_.end());
         rows_due_.clear();
         p.owe_rows(rows_drawn_, body, rows_owed_, now);
@@ -478,6 +480,7 @@ DetailPage::Act DetailPage::list_touch(const Event& e, int64_t now, int& row)
 void ArtistPage::start()
 {
     chrome_.measure(fonts_, "artists", {"albums", "songs"});
+    panes_[1].set_fonts(&fonts_);
     panes_[0].attach(&albums_, kept_u(tok::detailRow), rows_top_u(), content_bottom());
     panes_[1].attach(&songs_, tok::rowSong, rows_top_u(), content_bottom());
     panes_[0].press_rows = panes_[1].press_rows = true;
@@ -702,7 +705,7 @@ int ArtistPage::pivot_rows(int64_t now, Rect* out, int cap) const
     };
     const ListView& p = panes_[motion_.entering(now) ? pivot_ : from_pivot_];
     if (p.model() && p.model()->count())
-        motion_.rows(content_rect(), p.top(), p.pitch(), p.offset(), p.first_visible(), p.last_visible(), put);
+        motion_.rows(content_rect(), p.top(), p, p.offset(), p.first_visible(), p.last_visible(), put);
     return n;
 }
 
@@ -906,6 +909,7 @@ void ArtistPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cove
     if (track)
         rows_off_ = p.offset();
     bool down = pivot_ == 0 && !rows_up_ && p.moving();
+    p.settle_view();
     int first = p.first_visible(), last = p.last_visible();
     AskRows asks = pivot_ == 0 ? p.asks(down, rows_up_, kAheadRows, kTileLAsk) : AskRows{};
     glows_.clear();
@@ -1992,10 +1996,10 @@ bool AlbumPage::paint_rows(Canvas& c, int y0, int y1, int at, int64_t now, bool 
     c.set_clip(Rect{0, at, kPortraitW, at + y1 - y0}.intersect(keep));
     bool ok = true;
     for (int r = 0; r < n; r++) {
-        int top = px64((pos64)r * list_.pitch());
+        int top = px64(list_.row_top(r));
         if (top >= y1)
             break;
-        if (px64((pos64)(r + 1) * list_.pitch()) <= y0)
+        if (px64(list_.row_top(r + 1)) <= y0)
             continue;
         ok = paint_row(c, r, at + top - y0, now, focus_shown, rings_off) && ok;
     }
@@ -2031,12 +2035,12 @@ int AlbumPage::fade_rows(int64_t now, int* rows, int cap)
     return k;
 }
 
-int AlbumPage::rows_reach() const { return px64((pos64)rows_.count() * list_.pitch()); }
+int AlbumPage::rows_reach() const { return px64(list_.row_top(rows_.count())); }
 
 uint64_t AlbumPage::rows_base_version() const
 {
-    return stamp_mix({(uint64_t)list_.gen(), (uint64_t)ui_scheme(), (uint64_t)accent_hue(), (uint64_t)accent_off(),
-                      (uint64_t)(int64_t)list_.hide_title});
+    return stamp_mix({(uint64_t)list_.gen(), (uint64_t)list_.table_ver(), (uint64_t)ui_scheme(), (uint64_t)accent_hue(),
+                      (uint64_t)accent_off(), (uint64_t)(int64_t)list_.hide_title});
 }
 
 uint64_t AlbumPage::rows_version() const
@@ -2127,6 +2131,7 @@ void AlbumPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cover
     prof::Scope ps(prof::AlbRows);
     Rect keep = c.clip();
     c.set_clip(Rect{px(kAlbum.rows_x), px64(rows_top()), kPortraitW, px(content_bottom())}.intersect(keep));
+    list_.settle_view();
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
         int top = list_.row_px(r);
         if (!paint_row(c, r, top, now, !hide_focus && !covered))
@@ -2265,7 +2270,7 @@ DetailPage::Act AlbumPage::event(const Event& e, int64_t now)
             return Act::Back;
         pos64 docked = std::min<pos64>(list_.collapse(), list_.scroll().limit());
         if (tap && art && list_.scroll().target() < docked) {
-            list_.scroll().animate(now, docked, tok::motion_scroll >> kFxBits, Curve::EaseIn);
+            list_.scroll_to(now, docked, 0, tok::motion_scroll >> kFxBits, Curve::EaseIn);
             dirty_ = true;
         }
         return Act::None;
@@ -2302,6 +2307,7 @@ bool QueueRows::find(uint64_t k, int& row, int& col) const
 void QueuePage::start()
 {
     chrome_.measure(fonts_, "queue", {});
+    list_.set_fonts(&fonts_);
     list_.attach(&rows_, sz().rowHeight, tok::queueRowsTop, content_bottom());
     list_.press_rows = true;
 }
@@ -2344,7 +2350,7 @@ void QueuePage::open(std::shared_ptr<const Snapshot> s, const Player* p, int64_t
     list_.reset_model(&rows_, now, 0);
     if (p && p->slots()) {
         list_.set_focus((int)p->slot(), 0, now, false);
-        pos64 want = (pos64)p->slot() * list_.pitch();
+        pos64 want = list_.row_top((int)p->slot());
         list_.scroll().set(std::min<pos64>(want, list_.scroll().limit()));
     }
     rev_ = p ? p->queue_rev() : 0;
@@ -2401,6 +2407,7 @@ void QueuePage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cover
             draw_line(c, (pos64)list_.top(), "nothing here");
         return;
     }
+    list_.settle_view();
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
         int top = list_.row_px(r);
         Row& row = list_.slot(r);

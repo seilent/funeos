@@ -88,6 +88,7 @@ bool PlaylistRows::find(uint64_t k, int& row, int& col) const
 void PlaylistsPage::start()
 {
     chrome_.measure(fonts_, "playlists", {});
+    list_.set_fonts(&fonts_);
     list_.attach(&rows_, tok::rowCollection, tok::queueRowsTop, content_bottom());
     list_.press_rows = true;
 }
@@ -154,6 +155,7 @@ void PlaylistsPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool c
         draw_card_status(c, (pos64)list_.top());
         return;
     }
+    list_.settle_view();
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
         int top = list_.row_px(r);
         Row& row = list_.slot(r);
@@ -245,6 +247,7 @@ DetailPage::Act PlaylistsPage::event(const Event& e, int64_t now)
 
 void ListPage::start()
 {
+    list_.set_fonts(&fonts_);
     list_.attach(&rows_, sz().rowHeight, tok::queueRowsTop, content_bottom());
     list_.press_rows = true;
 }
@@ -316,6 +319,7 @@ void ListPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covere
             draw_line(c, (pos64)list_.top(), "nothing here");
         return;
     }
+    list_.settle_view();
     for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
         int top = list_.row_px(r);
         Row& row = list_.slot(r);
@@ -459,6 +463,7 @@ void HistoryPage::start()
     rows_[1].albums = true;
     rows_[0].lit = rows_[1].lit = &lit_;
     for (int i = 0; i < 2; i++) {
+        panes_[i].set_fonts(&fonts_);
         panes_[i].attach(&rows_[i], sz().rowHeight, tok::page_contentTop, content_bottom());
         panes_[i].press_rows = true;
     }
@@ -674,9 +679,9 @@ int HistoryPage::pivot_rows(int64_t now, Rect* out, int cap) const
     Rect area = content_rect();
     const ListView& p = panes_[motion_.entering(now) ? pivot_ : from_pivot_];
     if (p.model() && p.model()->count())
-        motion_.rows(area, p.top(), p.pitch(), p.offset(), p.first_visible(), p.last_visible(), put);
+        motion_.rows(area, p.top(), p, p.offset(), p.first_visible(), p.last_visible(), put);
     else if (!status_.empty() || ready_)
-        motion_.rows(area, p.top(), p.pitch(), 0, 0, 0, put);
+        motion_.rows(area, p.top(), p, 0, 0, 0, put);
     return n;
 }
 
@@ -713,6 +718,7 @@ void HistoryPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool cov
             draw_line(c, (pos64)p.top(), pivot_ == 0 ? "nothing played yet" : "nothing here");
         return;
     }
+    p.settle_view();
     for (int r = p.first_visible(); r <= p.last_visible(); r++) {
         int top = p.row_px(r);
         Row& row = p.slot(r);

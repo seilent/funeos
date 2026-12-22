@@ -720,15 +720,6 @@ Thumb PivotMotion::thumb(const Thumb& out, const Thumb& in, int64_t now) const
     return (entering(now) ? in : out).faded(alpha(now));
 }
 
-void PivotMotion::compose(Canvas& c, Rect area, pos64 top, fx pitch, pos64 off, int first, int last, int64_t now,
-                          PaneGround ground) const
-{
-    Rect clip = area.intersect(c.clip());
-    Pix g[kMaxDim];
-    const Pix* gr = fill_ground(c, clip, ground, g);
-    rows(clip, top, pitch, off, first, last, [&](Rect b) { blend_row(c, b, now, gr); });
-}
-
 void PivotMotion::compose(Canvas& c, Rect area, pos64 top, const std::vector<fx>& tops, const std::vector<fx>& heights,
                           pos64 off, int first, int last, int64_t now, PaneGround ground) const
 {
@@ -800,6 +791,164 @@ int collection_ring_base(int top, const TextStyle& name)
     return top + (d + cap + 1) / 2;
 }
 
+namespace {
+
+bool row_part(const RowLines& l, int t, int k, size_t from, size_t size, size_t& b, size_t& e)
+{
+    size_t lb = k ? l.cut[t][2 * k - 1] : 0, le = k + 1 < l.n[t] ? l.cut[t][2 * k] : SIZE_MAX;
+    b = std::clamp(lb, from, from + size) - from;
+    e = std::max(std::clamp(le, from, from + size) - from, b);
+    return e > b;
+}
+
+const std::string& row_part_text(const std::string& s, size_t b, size_t e)
+{
+    if (b == 0 && e == s.size())
+        return s;
+    thread_local std::string part;
+    part.assign(s, b, e - b);
+    return part;
+}
+
+bool draw_row_part(Canvas& c, Fonts& f, const TextStyle& st, const std::string& s, const RowLines& l, int t, int k,
+                   size_t from, int x64, int base, int a, Rect clip, uint32_t rgb)
+{
+    size_t b = 0, e = s.size();
+    if (l.n[t] > 1 && !row_part(l, t, k, from, s.size(), b, e))
+        return true;
+    if (l.n[t] < 2 || bidi_plain(s, Dir::Auto))
+        return draw_clipped(c, f, st, row_part_text(s, b, e), x64, base, a, clip, {}, rgb);
+    std::string_view p = s;
+    size_t at = 0;
+    while (p.size() > kBidiParaMax) {
+        std::string_view h = bidi_head(p);
+        size_t skip = p[h.size()] == ' ' ? h.size() + 1 : h.size();
+        if (b < at + skip) {
+            p = h;
+            break;
+        }
+        at += skip;
+        p.remove_prefix(skip);
+    }
+    thread_local GlyphRun run;
+    std::shared_ptr<const TextLayout> lay = f.layout(st, p, Dir::Auto);
+    f.run_into(run, st, *lay, b - at, std::min(e - at, p.size()));
+    Rect keep = c.clip();
+    c.set_clip(clip.intersect(keep));
+    bool ok = c.clip().empty() || f.draw(c, run, x64, base, rgb, a);
+    c.set_clip(keep);
+    return ok;
+}
+
+void more_lines(Fonts& f, const Row& r, std::vector<GlowText>& t, size_t n)
+{
+    int gap = f.ascent(t[0].st.px) + f.descent(t[0].st.px);
+    for (size_t k = 1; k < n; k++) {
+        size_t b = 0, e = 0;
+        row_part(r.lines, 0, (int)k, 0, r.primary.size(), b, e);
+        t[k].st = t[0].st;
+        t[k].s.assign(r.primary, b, e - b);
+        t[k].x64 = t[0].x64;
+        t[k].base = t[0].base + (int)k * gap;
+    }
+}
+
+struct LabelAt {
+    TextStyle st;
+    int x64 = 0, w64 = 0, base = 0, gap = 0;
+    Rect clip;
+};
+
+LabelAt label_at(Fonts& f, const Row& r, int top)
+{
+    LabelAt l;
+    l.st = role::sectionLabel.style();
+    l.x64 = to64(tok::hubEdge);
+    l.w64 = to64(canvas_w() - tok::hubEdge) - l.x64;
+    l.base = top + px(sz().rowHeight) - px(sz().settingsLabelBaselineInset);
+    l.gap = f.ascent(l.st.px) + f.descent(l.st.px);
+    l.clip = {0, top, px(canvas_w() - tok::hubEdge), top + px(sz().rowHeight) + r.lines.add[0]};
+    return l;
+}
+
+}
+
+void list_row_lines(Fonts& f, const Row& r, RowLines& out)
+{
+    out = {};
+    size_t most = (size_t)kRowLines, at = r.secondary.size() + 1;
+    bool label = r.kind == Row::Label;
+    if ((r.kind != Row::Item && !label) || most < 2 || r.primary.size() + at + r.album.size() >= 0xFFFF)
+        return;
+    thread_local TextBlock b;
+    std::pair<size_t, size_t> ln[kRowLines];
+    size_t k = 0;
+    auto take = [&](std::string_view s, const TextStyle& st, int w64, size_t from, size_t lines) {
+        wrap_block(f, st, s, w64, {1, lines, Break::Greedy, 0, label}, b, 0);
+        for (size_t i = 0; i < b.lines.size() && k < most; i++)
+            ln[k++] = {from + b.lines[i].first, from + b.lines[i].second};
+    };
+    auto keep = [&](int t, const TextStyle& st) {
+        out.n[t] = (uint8_t)std::max<size_t>(1, k);
+        for (size_t i = 1; i < k; i++) {
+            out.cut[t][2 * i - 2] = (uint16_t)ln[i - 1].second;
+            out.cut[t][2 * i - 1] = (uint16_t)ln[i].first;
+        }
+        out.add[t] = (int16_t)((out.n[t] - 1) * (f.ascent(st.px) + f.descent(st.px)));
+        k = 0;
+    };
+    if (label) {
+        LabelAt l = label_at(f, r, 0);
+        take(r.primary, l.st, l.w64, 0, most);
+        keep(0, l.st);
+        return;
+    }
+    TextStyle ps = primary_role(r).style(), ss = (r.collection ? role::listCollectionCount : secondary_role(r)).style();
+    if (r.accent)
+        accent_bold(ps);
+    int x64 = row_title_x64(f, r, r.ring), right64 = px(canvas_w() - tok::hubEdge) * 64, primary64 = right64;
+    if (!r.trailing.empty())
+        primary64 = (((right64 - f.width64(count_role().style(), r.trailing.c_str())) >> 6) - px(tok::gutter)) * 64;
+    take(r.primary, ps, primary64 - x64, 0, most);
+    keep(0, ps);
+    if (!r.secondary.empty())
+        take(r.secondary, ss, right64 - x64, 0, most);
+    if (r.song && !r.album.empty()) {
+        int il = 0, ir = 0, al = 0, ar = 0, room = 0;
+        if (k) {
+            f.ink64(ss, r.secondary.c_str() + ln[k - 1].first, il, ir);
+            f.ink64(ss, r.album.c_str(), al, ar);
+            room = right64 - x64 - (ir + to64(tok::gutter) - al);
+        }
+        if (k && room > 0 && k < most)
+            wrap_block(f, ss, r.album, room, {1, 2}, b, 0);
+        bool joins = k && room > 0 && k < most && !b.lines.empty() && b.width64[0] <= room;
+        size_t rest = joins && b.lines.size() > 1 ? b.lines[1].first : r.album.size();
+        if (joins && rest < r.album.size() && rest == b.lines[0].second)
+            joins = false;
+        if (k == most) {
+            ln[k - 1].second = at + r.album.size();
+        } else if (joins) {
+            ln[k - 1].second = at + (rest < r.album.size() ? b.lines[0].second : r.album.size());
+            if (rest < r.album.size())
+                take(std::string_view(r.album).substr(rest), ss, right64 - x64, at + rest, most - k);
+        } else {
+            take(r.album, ss, right64 - x64, at, most - k);
+        }
+    }
+    keep(1, ss);
+}
+
+bool draw_label_row(Canvas& c, Fonts& f, const Row& r, int top)
+{
+    LabelAt l = label_at(f, r, top);
+    int a = alpha256(role::sectionLabel.alpha);
+    bool ok = true;
+    for (int k = 0; k < r.lines.n[0]; k++)
+        ok = draw_row_part(c, f, l.st, r.primary, r.lines, 0, k, 0, l.x64, l.base + k * l.gap, a, l.clip, kWhite) && ok;
+    return ok;
+}
+
 int list_row_base(Fonts& f, const Row& r, int top, const TextStyle& name)
 {
     int h = px(sz().rowHeight);
@@ -816,7 +965,7 @@ int list_row_base(Fonts& f, const Row& r, int top, const TextStyle& name)
 
 int row_thumbs_top(const Row& r, int top)
 {
-    return collection_ring_base(top, primary_role(r).style()) + px(tok::rowThumbDrop);
+    return collection_ring_base(top, primary_role(r).style()) + px(tok::rowThumbDrop) + r.lines.add[0];
 }
 
 int row_thumbs_x(Fonts& f, const Row& r)
@@ -843,7 +992,7 @@ RingAt list_ring_at(const Row& r, int top, bool focused, int left)
     at.cx = px(tok::hubEdge) + at.d / 2;
     at.cy = r.collection ? top + at.d / 2 : top + h / 2;
     at.stroke = px(focused ? tok::ringStrokeFocused : tok::ringStrokeIdle);
-    at.clip = Rect{left, top, kPortraitW, top + h}.grow(ring_halo(at.d));
+    at.clip = Rect{left, top, kPortraitW, top + h + r.lines.add[0] + r.lines.add[1]}.grow(ring_halo(at.d));
     return at;
 }
 
@@ -858,8 +1007,19 @@ Rect list_primary_run(Fonts& f, const Row& r, int top, bool ring, int left, Glow
         primary_right = ((right * 64 - f.width64(count_role().style(), r.trailing.c_str())) >> 6) - px(tok::gutter);
     if (r.accent)
         accent_bold(t.st);
-    t.s = r.primary;
-    return Rect{t.x64 >> 6, top, primary_right, top + h};
+    size_t b = 0, e = 0;
+    row_part(r.lines, 0, 0, 0, r.primary.size(), b, e);
+    t.s.assign(r.primary, b, e - b);
+    return Rect{t.x64 >> 6, top, primary_right, top + h + r.lines.add[0] + r.lines.add[1]};
+}
+
+Rect list_primary_lines(Fonts& f, const Row& r, int top, bool ring, int left, std::vector<GlowText>& t, size_t& n)
+{
+    n = r.lines.n[0];
+    glow_text_room(t, n);
+    Rect clip = list_primary_run(f, r, top, ring, left, t[0]);
+    more_lines(f, r, t, n);
+    return clip;
 }
 
 bool list_glow_text(Fonts& f, const Row& r, int top, bool ring, int left, GlowText& t, Rect& clip)
@@ -868,6 +1028,16 @@ bool list_glow_text(Fonts& f, const Row& r, int top, bool ring, int left, GlowTe
         return false;
     clip = list_primary_run(f, r, top, ring, left, t);
     return true;
+}
+
+size_t list_glow_lines(Fonts& f, const Row& r, int top, bool ring, int left, std::vector<GlowText>& t, Rect& clip)
+{
+    size_t n = r.lines.n[0];
+    glow_text_room(t, n);
+    if (!list_glow_text(f, r, top, ring, left, t[0], clip))
+        return 0;
+    more_lines(f, r, t, n);
+    return n;
 }
 
 Rect line_ink_box(Fonts& f, const TextStyle& st, const std::string& s, int x64, int base, bool* whole)
@@ -890,9 +1060,10 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
 {
     bool ok = true;
     r.listed = left == 0;
+    const RowLines& l = r.lines;
     int h = px(r.collection ? tok::rowCollection : r.song ? tok::rowSong : sz().rowHeight);
-    int right = px(canvas_w() - tok::hubEdge);
-    Rect band{left, top, kPortraitW, top + h};
+    int right = px(canvas_w() - tok::hubEdge), bottom = top + h + l.add[0] + l.add[1];
+    Rect band{left, top, kPortraitW, bottom};
     if (r.kind == Row::Divider) {
         TextStyle st = divider_role().style();
         int w = 0;
@@ -949,44 +1120,57 @@ bool draw_list_row(Canvas& c, Fonts& f, GlyphCache* g, const Row& r, int top, fx
         ok = draw_clipped(c, f, ts, r.trailing, tx64, base, alpha256(count_role().alpha), band, {}, kWhite) && ok;
         primary_right = (tx64 >> 6) - px(tok::gutter);
     }
-    Rect clip{x64 >> 6, top, primary_right, top + h};
-    Rect keep = c.clip();
+    Rect clip{x64 >> 6, top, primary_right, bottom}, sub{x64 >> 6, top, right, bottom};
     TextStyle ts = ps;
     if (r.accent)
         accent_bold(ts);
-    GlowText gt;
+    thread_local std::vector<GlowText> gt;
     Rect gc;
-    if (glow && list_glow_text(f, r, top, r.ring && g, left, gt, gc))
-        ok = glow->draw(c, f, {gt}, 1, gc, {}, now) && ok;
-    c.set_clip(clip.intersect(keep));
-    if (!c.clip().empty() && !r.hide)
-        ok = f.draw(c, ts, r.primary.c_str(), x64, base, r.accent ? accent(ui_scheme()) : kWhite,
-                    r.accent && (!focus_shown || (r.ring && g)) ? 256 : alpha256(alpha)) && ok;
-    c.set_clip(keep);
+    size_t gn = glow ? list_glow_lines(f, r, top, r.ring && g, left, gt, gc) : 0;
+    if (gn)
+        ok = glow->draw(c, f, gt, gn, gc, {}, now) && ok;
+    int pgap = l.n[0] > 1 ? f.ascent(ps.px) + f.descent(ps.px) : 0;
+    int sgap = l.n[1] > 1 ? f.ascent(ss.px) + f.descent(ss.px) : 0;
+    for (int k = 0; k < l.n[0] && !r.hide; k++)
+        ok = draw_row_part(c, f, ts, r.primary, l, 0, k, 0, x64, base + k * pgap,
+                           r.accent && (!focus_shown || (r.ring && g)) ? 256 : alpha256(alpha), clip,
+                           r.accent ? accent(ui_scheme()) : kWhite) &&
+             ok;
     if (r.song) {
-        Rect sub{x64 >> 6, top, right, top + h};
-        int sb = base + px(tok::songSubDrop);
-        if (!r.secondary.empty())
-            ok = draw_clipped(c, f, ss, r.secondary, x64, sb, alpha256(sr.alpha), sub, {}, kWhite) && ok;
+        int sb = base + px(tok::songSubDrop) + l.add[0];
+        size_t at = r.secondary.size() + 1, b = 0, e = 0, ab = 0, ae = 0;
+        auto part = [&](const std::string& s, int k, size_t from, size_t& pb, size_t& pe) {
+            pb = 0;
+            pe = s.size();
+            return !s.empty() && (l.n[1] < 2 || row_part(l, 1, k, from, s.size(), pb, pe));
+        };
         if (!r.album.empty() && r.album_px != ss.px) {
-            int il = 0, ir = 0, al, ar;
-            if (!r.secondary.empty())
-                f.ink64(ss, r.secondary.c_str(), il, ir);
-            f.ink64(ss, r.album.c_str(), al, ar);
-            r.album_x64 = r.secondary.empty() ? 0 : ir + to64(tok::gutter) - al;
+            int il = 0, ir = 0, al = 0, ar = 0;
+            r.album_x64 = 0;
+            for (int k = 0; k < l.n[1]; k++)
+                if (part(r.secondary, k, 0, b, e) && part(r.album, k, at, ab, ae)) {
+                    f.ink64(ss, r.secondary.c_str() + b, il, ir);
+                    f.ink64(ss, r.album.c_str(), al, ar);
+                    r.album_x64 = ir + to64(tok::gutter) - al;
+                }
             r.album_px = ss.px;
         }
-        if (!r.album.empty() && x64 + r.album_x64 < right * 64)
-            ok = draw_clipped(c, f, ss, r.album, x64 + r.album_x64, sb, alpha256(sr.alpha), sub, {}, kWhite) && ok;
+        for (int k = 0; k < l.n[1]; k++) {
+            int y = sb + k * sgap, ax = x64 + (part(r.secondary, k, 0, b, e) ? r.album_x64 : 0);
+            if (!r.secondary.empty())
+                ok = draw_row_part(c, f, ss, r.secondary, l, 1, k, 0, x64, y, alpha256(sr.alpha), sub, kWhite) && ok;
+            if (!r.album.empty() && ax < right * 64)
+                ok = draw_row_part(c, f, ss, r.album, l, 1, k, at, ax, y, alpha256(sr.alpha), sub, kWhite) && ok;
+        }
         return ok;
     }
     if (!r.secondary.empty()) {
-        int sb = r.collection ? base + px(tok::rowCountDrop) + fx_round(fx_mul(tok::capHeight, fx_int(ss.px)))
-                              : top + h - px(sz().rowTextInset) - f.descent(ss.px);
+        int sb = (r.collection ? base + px(tok::rowCountDrop) + fx_round(fx_mul(tok::capHeight, fx_int(ss.px)))
+                               : top + h - px(sz().rowTextInset) - f.descent(ss.px)) +
+                 l.add[0];
         fx sa = r.lib_sub ? role::listLibSecondary.alpha : sr.alpha;
-        ok = draw_clipped(c, f, ss, r.secondary, x64, sb, alpha256(sa), Rect{x64 >> 6, top, right, top + h}, {},
-                          kWhite) &&
-             ok;
+        for (int k = 0; k < l.n[1]; k++)
+            ok = draw_row_part(c, f, ss, r.secondary, l, 1, k, 0, x64, sb + k * sgap, alpha256(sa), sub, kWhite) && ok;
     }
     return ok;
 }
@@ -1038,11 +1222,11 @@ bool list_row_word(Fonts& f, ListView& v, int row, std::string& text, TextStyle&
     bool box = v.box_row && row == 0;
     if (!v.model() || row < 0 || row >= v.model()->count() || (!v.cell_x.empty() && !box))
         return false;
-    pos64 y = (pos64)v.top() + (pos64)row * v.pitch() - v.offset();
-    if (y < (pos64)v.top() || y + v.pitch() > (pos64)v.bottom())
+    pos64 y = (pos64)v.top() + v.row_top(row) - v.offset();
+    if (y < (pos64)v.top() || y + v.row_h(row) > (pos64)v.bottom())
         return false;
     const Row& r = v.slot(row);
-    if (r.kind != Row::Item || r.accent || r.primary.empty())
+    if (r.kind != Row::Item || r.accent || r.primary.empty() || r.lines.n[0] > 1)
         return false;
     int top = v.row_px(row);
     if (box) {
@@ -1075,14 +1259,25 @@ void warm_list_row(const Row& r, std::vector<WarmText>& out)
         warm_add(out, divider_role().style(), r.primary);
         return;
     }
+    auto lines = [&](const TextStyle& st, const std::string& s, int t, size_t from) {
+        for (int k = 0; k < r.lines.n[t]; k++) {
+            size_t b = 0, e = s.size();
+            if (r.lines.n[t] < 2 || row_part(r.lines, t, k, from, s.size(), b, e))
+                warm_add(out, st, row_part_text(s, b, e));
+        }
+    };
+    if (r.kind == Row::Label) {
+        lines(role::sectionLabel.style(), r.primary, 0, 0);
+        return;
+    }
     warm_add(out, count_role().style(), r.number);
     warm_add(out, count_role().style(), r.trailing);
     TextStyle ps = primary_role(r).style();
-    warm_add(out, ps, r.primary);
+    lines(ps, r.primary, 0, 0);
     if (r.accent && accent_bold(ps))
-        warm_add(out, ps, r.primary);
-    warm_add(out, (r.collection ? role::listCollectionCount : secondary_role(r)).style(), r.secondary);
-    warm_add(out, secondary_role(r).style(), r.album);
+        lines(ps, r.primary, 0, 0);
+    lines((r.collection ? role::listCollectionCount : secondary_role(r)).style(), r.secondary, 1, 0);
+    lines(secondary_role(r).style(), r.album, 1, r.secondary.size() + 1);
 }
 
 const char* const kWifiParts[] = {"wifiDot", "wifiArc1", "wifiArc2"};
@@ -1114,7 +1309,7 @@ void mic_icons(std::vector<Icon>& out, int size)
 }
 
 std::vector<std::string> settings_value_lines(Fonts& f, const Role& role, const std::string& title,
-                                              const std::string& value, bool editable, bool mixed)
+                                              const std::string& value, bool editable, bool mixed, size_t most)
 {
     TextStyle ts = role.style(), vs = sz().settingsValue.style();
     if (editable)
@@ -1124,7 +1319,7 @@ std::vector<std::string> settings_value_lines(Fonts& f, const Role& role, const 
     int room64 = to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge) - f.width64(ts, title.c_str()) -
                  (px(tok::gutter) << 6);
     thread_local TextBlock b;
-    wrap_block(f, vs, value, room64, {1, 2, Break::Even, room64, false, false, true, true}, b);
+    wrap_block(f, vs, value, room64, {1, most, Break::Even, room64, false, false, true, true}, b);
     return block_strings(value, b);
 }
 

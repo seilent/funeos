@@ -33,6 +33,12 @@ bool set_once(struct mixer_ctl* c, int value, int& last)
 
 bool tables_written = false;
 
+#if defined(FD_BOARD_A30) || defined(FD_BOARD_A40) || defined(FD_BOARD_A50)
+constexpr bool kRouteKept = true;
+#else
+constexpr bool kRouteKept = false;
+#endif
+
 }
 
 AlsaMixer::AlsaMixer(unsigned card, const std::string& table_root) : card_(card), table_root_(table_root) { open(); }
@@ -98,7 +104,7 @@ bool AlsaMixer::open()
     fs_ = fd::board::kHasFullScale ? find_ctl(mixer_, fd::board::kCtlFullScale, 0) : nullptr;
     hard_mute_ = fd::board::kMuteByVolume && mute_;
     struct mixer_ctl* kept = *fd::board::kCtlRouteKept ? find_ctl(mixer_, fd::board::kCtlRouteKept, 0) : nullptr;
-    route_kept_ = kept && mixer_ctl_get_value(kept, 0) == 1;
+    route_kept_ = kRouteKept || (kept && mixer_ctl_get_value(kept, 0) == 1);
     if (fd::board::kMixerStrict &&
         !(left_ && (right_ || !*fd::board::kCtlRight) && (mute_ || !*fd::board::kCtlMute) && port_ &&
           (filter_ || !*fd::board::kCtlFilter) && (dop_ || !*fd::board::kCtlDop) && (dre_ || !fd::board::kHasDre) &&

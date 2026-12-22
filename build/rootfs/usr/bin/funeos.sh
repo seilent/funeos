@@ -161,6 +161,7 @@ rtook=0
 rran=0
 safe1=0
 webkeep=0
+dmarkfail=0
 
 say() {
     local up x
@@ -202,6 +203,12 @@ put() {
     esac && mv -f "$1.$$.tmp" "$1" && return 0
     rm -f "$1.$$.tmp"
     return 1
+}
+
+dead_mark() {
+    put "$t/funeos.deadend" "$1 $2" && return 0
+    [ $dmarkfail = 1 ] || tell "dead end mark $1 $2 not written"
+    dmarkfail=1
 }
 
 vol_reopen() {
@@ -290,6 +297,7 @@ gl_restart() {
             [ -e "$lock/stop" ] && quit "exit $status, $y$s, stopped"
             say "exit $status, $y$s, power off"
             rm -rf "$lock"
+            dead_mark poweroff gl
             mt_off "$w"
             exit 0
             ;;
@@ -834,6 +842,7 @@ dreboot() {
     card_close 5 hang
     say dreboot
     if [ $fam = mt8590 ]; then
+        dead_mark poweroff hang
         mt_off "not responding"
         return 0
     fi
@@ -1329,6 +1338,7 @@ recovery() {
     local a b c rc=0 why= rk= lty lnode lrec rw=
     if [ $fam = mt8590 ]; then
         rm -rf "$lock"
+        dead_mark poweroff recovery
         mt_off "no recovery menu"
         exit 0
     fi
@@ -1404,6 +1414,7 @@ recovery() {
 $(fix_words)
 EOF
         [ -z "$rk" ] || cpend=$rk
+        dead_mark deadend recovery
         card_close 30 deadend:recovery
         bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "stopped" \
             "recovery does not start" "$a" ${b:+"$b"} ${c:+"$c"}
@@ -1527,6 +1538,7 @@ mt_back() {
                 return 1
             fi
             say "$1, held $h s, power off"
+            dead_mark poweroff hold
             mt_off "$2"
             quit "$1, power off failed"
         fi
@@ -1733,6 +1745,7 @@ gate_msg() {
     if [ -n "${3:-}" ]; then
         a=
         [ $fam != mt8590 ] || a="hold power for 12 s to restart"
+        dead_mark deadend gate
         card_close 30 deadend:gate
         bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "$2" "$3" ${a:+"$a"}
         return 1
@@ -1740,6 +1753,7 @@ gate_msg() {
     { read -r a; read -r b; read -r c; } << EOF
 $(fix_words)
 EOF
+    dead_mark deadend gate
     card_close 30 deadend:gate
     bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "start failed" "$2" "$a" \
         ${b:+"$b"} ${c:+"$c"}
@@ -1862,10 +1876,12 @@ to_rec() {
     local i=0 rc=0 l2="$2" e="$4"
     if ! put_n 0; then
         say "$1, runs not reset"
+        dead_mark deadend torec
         card_close 30 deadend:torec
         a105_msg "$l2" "hold volume down at power on" "then pick BOOT ANDROID"
         quit "$3" off
     fi
+    dead_mark countdown torec
     if [ -n "$e" ]; then
         a105_msg "$l2" "recovery starts in 10 s" "pick BUILT IN PLAYER"
     else
@@ -1896,10 +1912,12 @@ to_rec() {
     fi
     if [ $rc = 3 ]; then
         say "$1, crash net, no boot try left"
+        dead_mark deadend torec
         card_close 30 deadend:torec
         a105_msg "$l2" "android starts at the next power on"
     else
         say "$1, crash net, recovery not written"
+        dead_mark deadend torec
         card_close 30 deadend:torec
         a105_msg "$l2" "hold volume down at power on" "then pick BOOT ANDROID"
     fi
@@ -2005,6 +2023,7 @@ crash_dead() {
 $(fix_words)
 EOF
     echo $blv 2> /dev/null > "$bl"
+    dead_mark deadend crash
     card_close 30 deadend:crash
     if [ $fam = mt8590 ] && [ -n "$dlm" ]; then
         dlm_watch "${3:-start failed}" "${2:-}" "$lm" "$cnm"
@@ -3199,6 +3218,7 @@ data_here() {
         mkdir -m 700 "$p" 2> /dev/null
         if ! data_pick; then
             tell "data dir $p not usable, not started"
+            dead_mark deadend data
             echo $blv 2> /dev/null > "$bl"
             bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "start failed" \
                 "internal storage not ready"
@@ -3246,6 +3266,7 @@ settle() {
         return 0
     fi
     echo $blv 2> /dev/null > "$bl"
+    dead_mark deadend settle
     card_close 30 deadend:settle
     bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "start failed" \
         "data repair failed"
@@ -4378,7 +4399,7 @@ launch() {
         fi
     fi
     if ! run_dir && { [ -n "$rdkeep" ] || { mtp_strays; ! run_dir; }; }; then
-        say "run dir $t not usable, not started"
+        tell "run dir $t not usable, not started, deadend rundir"
         scr="turn it off and on again"
         [ $fam != mt8590 ] || scr="hold power for 12 s to restart"
         echo $blv 2> /dev/null > "$bl"
@@ -4392,11 +4413,13 @@ launch() {
         [ -e "$r/etc/funeos/board" ] || why="no board file" scr="player model not set"
         tell "$why, not started"
         [ $b1 = 1 ] && [ -x "$rbin" ] && [ -f "$r/etc/init.d/S12z_funeos_rescue" ] && rdone
+        dead_mark deadend board
         echo $blv 2> /dev/null > "$bl"
         bounded_for 5 "$r/usr/bin/funeos-fbmsg" "$r/usr/share/funeos/fonts/selawk.ttf" "start failed" "$scr"
         exit 1
     fi
     lock_take || exit 0
+    rm -f "$t/funeos.deadend"
     if [ -e "$t/funeos.cardro" ]; then
         bounded "$r/bin/mount" -o remount,rw "$asd" || say "card $asd not remounted rw after its close"
         rm -f "$t/funeos.cardro"
@@ -4571,7 +4594,7 @@ launch() {
             "$t/funeos.recovery" "$t/funeos.older" "$t/funeos.hb" "$t/funeos.memgate.exit" "$t/funeos.home" \
             "$t/funeos.reboot" \
             "$t/funeos.rtkill" "$t/funeos.rtkill.tmp" "$t/funeos.rescue" "$t/funeos.player" "$t/funeos.plgl" \
-            "$t/funeos.scanned"
+            "$t/funeos.scanned" "$t/funeos.deadend"
         [ $webkeep = 1 ] || rm -f "$t/funeos.web"
         webkeep=0
         seen_h=0
@@ -4783,6 +4806,7 @@ launch() {
             say "exit $status, update armed, power off"
             fix_card off
             rm -rf "$lock"
+            dead_mark poweroff update
             mt_off
             exit 0
         fi
@@ -4803,6 +4827,7 @@ launch() {
             say "exit $status, poweroff"
             fix_card off
             rm -rf "$lock"
+            dead_mark poweroff menu
             mt_off
             exit 0
         fi

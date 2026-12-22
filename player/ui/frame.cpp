@@ -1964,7 +1964,10 @@ void solid_rows(const Op& o, const LayerRef& l, Rect clip, int h, FrameScratch& 
 }
 
 #ifndef FD_RESCUE
-bool plan_pan(const Frame& f, const Tgt& t, const FrameSources& src, int first, Plan& pl)
+const FrameScratch::Window* pan_window(const Op& q, const PaintedExt& e, const FrameSources& src, FrameScratch& sc);
+MipView window_view(FrameScratch& sc, const FrameScratch::Window& w, uint32_t ground);
+
+bool plan_pan(const Frame& f, const Tgt& t, const FrameSources& src, FrameScratch& sc, int first, Plan& pl)
 {
     if (!(f.flags & kFramePan))
         return false;
@@ -1994,8 +1997,30 @@ bool plan_pan(const Frame& f, const Tgt& t, const FrameSources& src, int first, 
         if (q.kind != OpKind::Quad)
             return miss(i, "not a quad");
         if (!src.layer(q.layer, l)) {
-            if (src.extent(q.layer, e))
+            if (!src.extent(q.layer, e))
+                continue;
+            const FrameScratch::Window* w = pan_window(q, e, src, sc);
+            if (!w)
                 return miss(i, "painted layer");
+            MipView v = window_view(sc, *w, e.ground);
+            if (q.cut) {
+                if (p.cut >= 0 || !v.m)
+                    return miss(i, "cut");
+                sc.pan_cut = {mip_cover(v.m, v.stride, v.src, q.rgb), MipView{}};
+                sc.pan_cut.l0.r = v.r;
+                sc.pan_cut.l0.ox = v.ox;
+                sc.pan_cut.l0.oy = v.oy;
+                p.cut = i;
+                p.cl = LayerRef{};
+                p.cl.fmt = LayerFmt::Cover;
+                p.cl.mip = &sc.pan_cut;
+                continue;
+            }
+            sc.pan_qp = {v, MipView{}};
+            p.qp = i;
+            p.ql = LayerRef{};
+            p.ql.fmt = LayerFmt::Mip;
+            p.ql.mip = &sc.pan_qp;
             continue;
         }
         if (l.fmt == LayerFmt::Cover && l.mip && p.cut < 0) {
@@ -2040,10 +2065,11 @@ void pan_draw(const Frame& f, const PanPair& p, Tgt& t, FrameScratch& sc)
     ink.l0.src = ink.l0.src.intersect(m.src);
     if (!sc.mip)
         sc.mip = std::make_unique<MipScratch>();
+    Projection pc = p.cut >= 0 ? f.ops[p.cut].xf.projection() : q.xf.projection();
     mip_pan(*p.ql.mip, ink, t.s, q.xf.projection(), mip_alpha<LiveF>(q.a), form(q), q.level, m.xf.projection(),
             mip_alpha<LiveF>(m.a), form(m), m.level, f.ground, *sc.mip, r ? *p.rl.mip : MipLayer{},
             r ? mip_alpha<LiveF>(r->a) : 0, p.ring > p.qp, p.cut >= 0 ? *p.cl.mip : MipLayer{}, p.fills, p.nfill,
-            p.mark >= 0 ? *p.kl.mip : MipLayer{}, p.mark >= 0 ? mip_alpha<LiveF>(f.ops[p.mark].a) : 0);
+            p.mark >= 0 ? *p.kl.mip : MipLayer{}, p.mark >= 0 ? mip_alpha<LiveF>(f.ops[p.mark].a) : 0, &pc);
 }
 
 void cover_rows(const Op& o, const LayerRef& l, Rect clip, int h, FrameScratch& sc, Plan& pl)
@@ -2071,7 +2097,7 @@ void plan_frame(const Frame& f, const Tgt& t, const FrameSources& src, FrameScra
     if (first < f.n && (f.flags & kFramePan))
         cut_path(f.ops[first]);
 #else
-    if (plan_pan(f, t, src, first, pl))
+    if (plan_pan(f, t, src, sc, first, pl))
         return;
 #endif
     if (!sc.occlude || t.m || clip.empty() || first >= f.n)
@@ -2446,7 +2472,7 @@ bool window_quad(const Frame& f, bool first, const Op& q, const PaintedExt& e, T
     if (!sc.windows_on || !window_kind(e))
         return false;
     FrameScratch::Window* w = sc.window(q.layer);
-    if (w && (w->gen != e.gen || !same_rect(w->r, e.r) || w->opaque != e.opaque)) {
+    if (w && !window_extent(sc, *w, e)) {
         sc.window_drop(q.layer);
         w = nullptr;
     }
@@ -2499,6 +2525,57 @@ bool window_quad(const Frame& f, bool first, const Op& q, const PaintedExt& e, T
     }
     return true;
 }
+
+#ifndef FD_RESCUE
+const FrameScratch::Window* pan_window(const Op& q, const PaintedExt& e, const FrameSources& src, FrameScratch& sc)
+{
+    if ((!sc.windows_on && !e.pieces) || !window_kind(e))
+        return nullptr;
+    Rect s = q.src.intersect(e.r);
+    FrameScratch::Window* w = sc.window(q.layer);
+    if (w && !window_extent(sc, *w, e)) {
+        sc.window_drop(q.layer);
+        w = nullptr;
+    }
+    if (!w) {
+        int n = std::min(e.r.y1 - e.r.y0, kPortraitH);
+        int y0 = std::clamp(s.y0, e.r.y0, e.r.y1 - n);
+        if (s.y1 - s.y0 > n || !(w = window_place(sc, q.layer, e, y0, n, window_own(e), true)))
+            return nullptr;
+        w->version = q.version;
+    }
+    w->used = sc.win_frame;
+    if ((s.y0 < w->y0 || s.y1 > w->y0 + w->n) && !window_move(sc, *w, s))
+        return nullptr;
+    owe_rows(*w, w->o0, w->o1);
+    w->o0 = w->o1 = 0;
+    Painted out = window_paint(sc, *w, src, q.version, e.epoch, INT_MAX);
+    while (out != Painted::Gone && w->p0 < w->p1) {
+        Painted a = window_paint(sc, *w, src, q.version, e.epoch, INT_MAX);
+        out = a == Painted::Done ? out : a;
+    }
+    if (out == Painted::Gone) {
+        sc.window_drop(q.layer);
+        return nullptr;
+    }
+    if (w->drawn != sc.win_frame) {
+        w->drawn = sc.win_frame;
+        sc.win_held++;
+    }
+    return w;
+}
+
+MipView window_view(FrameScratch& sc, const FrameScratch::Window& w, uint32_t ground)
+{
+    FrameScratch::Window& m = const_cast<FrameScratch::Window&>(w);
+    int width = w.r.x1 - w.r.x0;
+    MipView v = mip_view(surface_of(window_px(sc, m), width, w.n), window_mask(sc, m), Rect{0, 0, width, w.n}, ground);
+    v.ox = w.r.x0;
+    v.oy = w.y0;
+    v.r = v.src = Rect{w.r.x0, w.y0, w.r.x1, w.y0 + w.n};
+    return v;
+}
+#endif
 
 Painted painted_quad(const Frame& f, bool first, const Op& q, const PaintedExt& e, Tgt& t, Rect oc,
                      const FrameSources& src, FrameScratch& sc, const Op* next, Rect nc, const Plan* pl, bool& fused)
@@ -3318,6 +3395,17 @@ void owned_ground(const Frame& f, Tgt& t, const Plan& pl, const FrameScratch& sc
 
 bool window_kind(const PaintedExt& e) { return !e.nowindow && (e.bind == PaintedBind::Band || e.hold || e.resident); }
 
+bool window_extent(FrameScratch& sc, FrameScratch::Window& w, const PaintedExt& e)
+{
+    if (w.gen != e.gen || w.opaque != e.opaque || w.r.x0 != e.r.x0 || w.r.x1 != e.r.x1 || w.n > e.r.y1 - e.r.y0)
+        return false;
+    if (same_rect(w.r, e.r))
+        return true;
+    w.r = e.r;
+    int y0 = std::clamp(w.y0, e.r.y0, e.r.y1 - w.n);
+    return y0 == w.y0 || window_move(sc, w, Rect{w.r.x0, y0, w.r.x1, y0 + w.n});
+}
+
 FrameScratch::Window* window_place(FrameScratch& sc, uint16_t layer, const PaintedExt& e, int y0, int n, bool own,
                                    bool frame)
 {
@@ -3438,7 +3526,8 @@ bool Op::same(const Op& o) const
            xf == o.xf && a == o.a && same_rect(clip, o.clip) && sample == o.sample && blend == o.blend &&
            rgb == o.rgb && gain == o.gain && lift == o.lift && post_a == o.post_a && post_v == o.post_v &&
            frozen == o.frozen && part == o.part && rest == o.rest && join == o.join && copy == o.copy &&
-           covers == o.covers && level == o.level && area == o.area && over_of == o.over_of && stand == o.stand;
+           covers == o.covers && cut == o.cut && level == o.level && area == o.area && over_of == o.over_of &&
+           stand == o.stand;
 }
 
 Rect op_bounds(const Op& o) { return o.bounds.empty() ? geom(o) : o.bounds; }
@@ -4845,6 +4934,8 @@ void hash_op(Fnv& h, const Op& o, bool member, int depth)
     h.put(o.level);
     if (o.area)
         h.put(o.area);
+    if (o.cut)
+        h.put(o.cut);
     if (o.over_of)
         h.put(o.over_of);
     h.put(member ? o.version : 0u);

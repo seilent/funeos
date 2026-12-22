@@ -125,7 +125,7 @@ struct GpuKeyDef {
 constexpr int kGpuPackW = kPortraitW / 2, kGpuPackH = kPortraitH / 2, kGpuPacks = 4;
 constexpr int kGpuPageBand = 160;
 
-inline constexpr std::array<GpuKeyDef, 80> kGpuBaseDefs{{
+inline constexpr std::array<GpuKeyDef, 82> kGpuBaseDefs{{
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsHomeRing, 1, false, GpuKind::Scratch}, {kClsHomeRing, 1, false, GpuKind::Scratch},
     {kClsPeek, 1, false, GpuKind::Scratch},     {kClsHomeSub, 2, false, GpuKind::Painted},
@@ -166,6 +166,8 @@ inline constexpr std::array<GpuKeyDef, 80> kGpuBaseDefs{{
     {kClsQph, 1, false, GpuKind::Master, 0, false, false, true},
     {kClsQph, 1, false, GpuKind::Master, 0, false, false, true},
     {kClsQph, 1, false, GpuKind::Master, 0, false, false, true},
+    {kClsPanel, 1, false, GpuKind::Band, 0, false, false, true},
+    {kClsPanel, 1, false, GpuKind::Band, 0, false, false, true},
     {kClsScreen, 2, false, GpuKind::Painted},   {kClsScreen, 2, false, GpuKind::Painted},
     {kClsStrip1, 1, false, GpuKind::Strip},     {kClsStrip0, 1, false, GpuKind::Strip},
     {kClsStrip0, 1, false, GpuKind::Strip},     {kClsPress, 2, false, GpuKind::Painted},
@@ -228,8 +230,6 @@ constexpr GpuKeyDef gpu_key_def(int key)
     if (key >= gl::NpArt0 && key <= gl::NpArt2)
         return {kClsNpArt, 1, true, GpuKind::Master, (uint16_t)(kNpArt0 + (key - gl::NpArt0))};
     switch (key) {
-    case gl::QpL0:
-        return {kClsPanel, 2};
     case gl::MvB0:
     case gl::MvB1:
     case kGpuProbeKey:
@@ -477,6 +477,10 @@ static_assert(gpu_kind_rows_fit(), "a class holds a buffer for every id row of o
 
 static_assert(gpu_piece_rows(kClsQph) <= kGlPieces && gpu_piece_rows(kClsQph) <= kGpuClassCounts[(size_t)kClsQph],
               "the quickplay level's piece rows each bind a buffer of their class and fit one layer's pieces");
+static_assert(gpu_piece_rows(kClsPanel) >= 2 && gpu_piece_rows(kClsPanel) <= kGlPieces &&
+                  gpu_piece_rows(kClsPanel) <= kGpuClassCounts[(size_t)kClsPanel],
+              "quickplay level 0's piece rows each bind a buffer of their class, and two of a screen's rows each "
+              "hold any screen of the list");
 static_assert(gpu_painted_key(kTailToast) == gl::Toast && gpu_painted_key(kTailToastGlow) == gl::ToastGlow &&
                   gpu_painted_key(kTailProbe) == kGpuTwinKey && gpu_painted_key(kNpRest) == gl::NpRest &&
                   gpu_painted_key(kTailNpRest1) == gl::NpRest1 &&
@@ -573,7 +577,6 @@ struct GlTwins {
     virtual int key(uint16_t layer) const = 0;
     virtual int op_key(const Op& o) const = 0;
     virtual void evicted(uint16_t key, bool flat) = 0;
-    virtual bool bad() const = 0;
     virtual bool page_twin(int) const { return false; }
     virtual bool mix_recipe(uint32_t, GpuMix&) const { return false; }
     virtual int refused(const Op&) const { return 0; }
@@ -587,7 +590,6 @@ struct GlNoTwins final : GlTwins {
     int key(uint16_t) const override { return 0; }
     int op_key(const Op&) const override { return 0; }
     void evicted(uint16_t, bool) override {}
-    bool bad() const override { return false; }
 };
 
 struct GlUps {
@@ -595,10 +597,6 @@ struct GlUps {
     int64_t warm = 0, room = 0, room_used = 0;
     uint32_t warmmiss = 0, skips = 0, bindhold = 0;
     int miss_key = 0, miss_rows = -1, miss_h = 0;
-};
-
-struct GlPanUps {
-    int64_t ahead = 0, visible = 0, press = 0, press_owed = 0;
 };
 
 struct GlHeld {
@@ -678,7 +676,7 @@ public:
     void scheme_end() { scheme_hold_ = scheme_held_ = false; }
     bool after() const { return p_ && p_->gpu_after(); }
     int64_t post_end(int64_t t0) const;
-    bool gpu_off() const { return (p_ && p_->gpu_off()) || (twins_ && twins_->bad()); }
+    bool gpu_off() const { return p_ && p_->gpu_off(); }
     bool gpu_ready() const { return p_ && p_->gpu_up(); }
     bool holds_down() const { return board::kGlLoss == board::GlLoss::End && !(p_ && p_->gpu_up()); }
     void lost();

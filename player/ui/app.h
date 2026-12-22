@@ -954,14 +954,8 @@ public:
             style_.hold_still(on);
     }
     void shot_builtin_ask() { builtin_ask_ = true; }
-    Surface shot_qp_layer()
-    {
-        qp_back();
-        return qp_layer().surface();
-    }
     Surface shot_menu_layer() { return layer_[1].surface(); }
     const MipView& shot_pan_ring_view() const { return lr_.l0; }
-    const uint8_t* shot_qp_mask();
     const MipLevel& shot_qp_level() const { return qp1_; }
     int shot_qp_renders() const { return qp_renders_; }
     int shot_menu_renders() const { return menu_renders_; }
@@ -1028,7 +1022,6 @@ public:
     void shot_sprite_bands(int n) { sprite_bands_ = n; }
     int shot_qp_stage() const { return qp_run_.stage; }
     uint32_t qp_runs() const { return qp_runs_; }
-    const MipBlocks& shot_qp_blocks() const { return qp0_; }
     bool shot_qpb_owed() const { return qpb_owed_; }
     uint32_t shot_qpb_layout() const { return qpb_layout_; }
     size_t shot_qpb_recs() const { return qpb_recs_.size(); }
@@ -1543,7 +1536,6 @@ public:
     bool shot_menu_levels_ok() const { return menu_level_ok_; }
     void shot_menu_run_rows(int rows) { menu_run_.rows = rows; }
     void shot_menu_band(int band) { menu_band_ = band; }
-    void shot_qp_whole(int64_t now, bool active);
     void shot_pan_frame(int64_t now, fx t, const Surface& dst) { pan_frame(now, t, dst); }
     const FrameSources& shot_frame_sources() const { return home_src_; }
     size_t shot_frame_scratch() const { return backend_.scratch().bytes(); }
@@ -1597,11 +1589,9 @@ public:
     }
     const auto& shot_move_ctx() const { return mv_; }
     uint64_t shot_frame_seq() const { return frame_seq_; }
-    void shot_pan_qp_at(int64_t at, bool presses);
     void shot_pan_menu_at(int64_t at, int64_t press_at);
     void shot_press_return(bool on) { press_return_on_ = on; }
     void shot_home_enter(int64_t now) { begin_home_enter(now, 0); }
-    void shot_pan_project(int64_t now, fx t, const Surface& dst) { pan_frame_project(now, t, dst); }
     fx shot_pan_peek(int64_t now) const { return peek_enter_.at(now); }
     void shot_pan_form(const PanForm& f)
     {
@@ -1854,7 +1844,6 @@ public:
     uint32_t table_skips() const { return backend_.table_skips(); }
     uint32_t ahead_tskips() const { return ahead_tskips_; }
     GlHeld gpu_held() const { return backend_.held(); }
-    GlPanUps gpu_pan_ups() const { return pan_ups_; }
     void shot_gpu_off(bool on) { shot_gpu_off_ = on; }
     bool shot_gpu_lag() const { return gpu_lag(); }
     int64_t shot_gpu_ahead_wake() const { return gpu_ahead_wake(); }
@@ -1969,7 +1958,6 @@ public:
         return 0;
     }
     uint32_t shot_peek_gen() const { return peek_gen_; }
-    void shot_gpu_bad(bool on) { gpu_bad_ = on; }
     Rect shot_toast_rect() const { return toast_.rect(); }
     const Toast::Look& shot_toast_look() const { return toast_look_; }
     bool shot_toast_on() const { return toast_on_ && toast_seq_ == frame_seq_; }
@@ -2057,7 +2045,6 @@ public:
     Rect menu_ink() const { return menu_ink_; }
     Surface menu_layer() { return layer_[1].surface(); }
     const uint8_t* menu_mask();
-    const uint8_t* qp_mask();
     bool page_idle(PageId id, int64_t now) const;
     bool page_in_motion(PageId id, int64_t now) const;
     bool page_still(PageId id, int64_t now) const;
@@ -2150,7 +2137,6 @@ public:
     bool probe_rest() const { return !animating() && !saver_shown(); }
     bool np_buffers() const { return fade_alpha_bytes() != 0; }
     const Saver& saver() const { return saver_; }
-    const void* qp_pix_data();
     const void* content_mask_data();
     uint64_t shot_lay_key() const { return lay_key_; }
     uint64_t shot_want_photo() const { return want_photo(); }
@@ -3996,10 +3982,9 @@ private:
     void render_front(Canvas& c, int64_t now, bool hide_focus, bool presses = true);
     void draw_pan(int64_t now, Presenter& p);
     void pan_frame(int64_t now, fx t, const Surface& dst);
-    void pan_frame_project(int64_t now, fx t, const Surface& dst);
+    void pan_frame_project(int64_t now, fx t, const Surface& dst, LayerBuf& l0);
     struct HomeSrc : FrameSources {
         App* app = nullptr;
-        mutable MipLayer cut;
         bool layer(uint16_t id, LayerRef& r) const override;
         bool rects(uint16_t id, const Rect*& out, int& n) const override;
         bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& out) const override;
@@ -4020,6 +4005,8 @@ private:
     int qp_page_of(uint16_t id) const;
     uint64_t qp_base() const;
     uint32_t qp_page_ver(int p) const;
+    uint32_t qp0_ver() const;
+    void pan_press_warm(bool on);
     uint32_t qp_stand(int p, uint16_t id, uint32_t cur) const;
     void qp_paint_note(int p, uint32_t ver);
     int qp_art_match(int p, uint32_t ver) const;
@@ -4093,7 +4080,7 @@ private:
     bool qp1_ready() const;
     void pan_head(Frame& f);
     void pan_ops(Frame& f, int64_t now, fx t);
-    void pan_compose(const Frame& f, const Surface& dst);
+    void pan_glow_ops(Frame& f);
     MipForm pan_tap(Rect s, const Projection& pr, Rect busy, MipForm fm) const;
     void gpu_cpu_layers();
     void gpu_cpu_tick();
@@ -4119,7 +4106,6 @@ private:
         int key(uint16_t layer) const override;
         int op_key(const Op& o) const override;
         void evicted(uint16_t key, bool flat) override;
-        bool bad() const override { return app->gpu_bad_; }
         bool page_twin(int page) const override;
         bool mix_recipe(uint32_t ver, GpuMix& out) const override;
         int refused(const Op& o) const override;
@@ -4284,29 +4270,12 @@ private:
     GpuSlotSize gpu_size(int key) const { return backend_.shape(key); }
     int64_t gpu_ahead_room() const;
     bool qp_panel_owed() const;
-    void pan_glow_ops(Frame& f);
     void gpu_pan_masters(const Frame& f);
     int gpu_pan_prep(int64_t now, fx t, Presenter& p);
-    void gpu_pan_bands();
-    bool gpu_fill(int s, const MipView& v, int avail, int budget);
-    bool gpu_put(int s, const MipView& v, const Rect* rs, int n, bool both);
-    int gpu_rest_rows() const;
-    bool gpu_rest_ready(bool l0 = true) const;
-    bool gpu_rest_held() const;
     bool qp_art_latch() const { return qp_art_latch_; }
     bool ring_rest_owed() const;
     bool menu_l0_now() const;
     bool pan_ring_rest();
-    bool gpu_held_slot() const;
-    bool gpu_held_put();
-    struct SliceFill {
-        bool on = false;
-        int64_t t0 = -1, t1 = -1, bytes = 0;
-    };
-    void slice_add(SliceFill& f, uint64_t u0, int64_t t0);
-    void slices_say(const char* what, SliceFill& f);
-    bool gpu_pan_lag(bool l0 = true) const;
-    void qp_l0_arm(bool front, int64_t now);
     bool gpu_lag() const;
     bool gpu_focus_due() const;
     int64_t gpu_ahead_wake() const;
@@ -4335,7 +4304,6 @@ private:
     static constexpr bool panel_extent(uint16_t, PaintedExt&) { return false; }
     static constexpr Painted panel_content(uint16_t, uint32_t, Canvas&, int, int, int) { return Painted::Gone; }
     static constexpr bool qp_art_latch() { return false; }
-    static constexpr void qp_l0_arm(bool, int64_t) {}
     struct MoveHooks : FrameHooks {
         explicit MoveHooks(App&) {}
     };
@@ -4347,7 +4315,7 @@ private:
     void level_start(MipLevel& lv, Rect src, bool coverage, uint32_t key, int& done);
     bool level_bands(MipLevel& lv, int& done, const Surface& s, const uint8_t* m, uint32_t key, MipBlocks* b0,
                      bool all, int bands = kMipBands);
-    void qp_level(bool all, int bands = kMipBands);
+    void qp_level();
     int64_t pan_now(int64_t now) const
     {
 #ifdef FD_GL
@@ -4383,24 +4351,16 @@ private:
     void prebuild_menu(int64_t now);
     bool icon_due() const;
     void icon_step();
-    const char* qp_miss(bool active, bool l0 = false) const;
+    const char* qp_miss(bool active) const;
     bool qp_art_moved(int64_t now);
     bool qp_ready(bool active) const { return !qp_miss(active); }
     int64_t prebuild_at() const;
-    int qp_slices(int64_t now, bool active, int64_t room, const char* by, int ran = 0);
+    int qp_slices(int64_t now, bool active, const char* by, int ran = 0);
+    void qp_level_band(bool active, Rect b, int& done);
     uint64_t qp_run_key(bool active, const QpView& v, uint64_t art) const;
-    bool qp_lv_owed() const { return qp_run_.kept && qp_run_.stage != 0; }
 #ifdef FD_GL
     void qp_land_form(int64_t now);
 #endif
-    LayerBuf& qp_layer()
-    {
-        if constexpr (board::kMipPan)
-            return qpl_;
-        else
-            return layer_[0];
-    }
-    void qp_layer_render(int64_t now, bool active, pos64 off, bool presses, Rect band);
     bool preload_quiet(int64_t now) const;
     void pan_finish(int64_t now);
     void menu_level();
@@ -4414,7 +4374,8 @@ private:
     uint64_t menu_sig(int64_t now, bool glows = true);
     bool peek_holds(int64_t now);
     bool menu_holds(int64_t now);
-    void build_peek(int64_t now, LayerBuf& l, const char* site);
+    void build_peek(int64_t now, const char* site);
+    bool peek_banded();
     void move_peek(int64_t now);
     void peek_live(int64_t now);
     bool sprite_due(int64_t now);
@@ -4845,13 +4806,14 @@ private:
     LayerBuf leave_page_{1, 1};
     uint32_t leave_page_gen_ = 0, leave_page_ground_ = tok::key_layer;
     bool leave_took_ = false;
-    LayerBuf qpl_{1, 1};
+    std::vector<Pix> qp_band_px_;
+    std::vector<uint8_t> qp_band_m_;
+    std::unique_ptr<FrameScratch> pan_sc_;
     struct QpBuilt {
         bool ok = false, active = false;
         uint32_t gen = 0;
         QpView view;
         uint64_t art = 0, rev = 0;
-        bool l0 = false;
     } qpb_;
 #ifdef FD_GL
     QpBuilt qp_land_;
@@ -5333,11 +5295,8 @@ private:
     struct PanPress {
         int layer = 0, item = -1;
         int64_t drawn = 0;
-        int gpu = 0;
         Rect r;
         int64_t at = 0;
-        pos64 off = 0;
-        Rect box;
         uint64_t seen = 0;
         uint32_t gen = 0;
         int glow[2] = {-1, -1};
@@ -5364,13 +5323,8 @@ private:
     bool press_return_on_ = true, pan_clip_on_ = true;
     bool pan_cut_on_ = true, pan_ring_on_ = true;
 #ifdef FD_GL
-    bool pan_cut_op_ = false;
-    SliceFill qp_fill_;
     int64_t menu_l0_ = -1;
-    const char* pass_term_ = nullptr;
-    bool pass_capped_ = false;
-    bool qp_l0_kept_ = false, qp_put_ = false;
-    int qp_part_ = -1, menu_part_ = -1;
+    int menu_part_ = -1;
     std::vector<Rect> menu_rs_;
     bool pan_step_ = false, motion_step_ = false;
     int pan_step_n_ = 0;
@@ -5399,7 +5353,7 @@ private:
     };
     StepFrame step_frames_[4];
 #endif
-    int menu_band_ = 0, qp_band_ = -1;
+    int menu_band_ = 0;
     bool menu_level_ok_ = false, focus_ahead_ = false;
     uint32_t menu_moved_ = 0;
     std::vector<Rec> recs_, menu_recs_;
@@ -5800,9 +5754,9 @@ private:
     uint32_t menu1_gen_ = 1, pan_ring_gen_ = 1, mark_gen_ = 1, qp1_gen_ = 1;
     DamageLog menu_log_[2];
     MipLayer rm_, rq_;
-    MipBlocks menu0_, qp0_;
+    MipBlocks menu0_;
     MipScratch mip_sc_;
-    MipLayer lq_, lm_, lr_, lk_;
+    MipLayer lm_, lr_, lk_;
     Layer ring_{0, 0}, mark_{0, 0};
     Rect mark_at_{};
     uint32_t mark_built_ = 0;
@@ -5828,7 +5782,7 @@ private:
     Presenter* gpu_p_ = nullptr;
     int64_t gpu_ahead_at_ = -1;
     bool gpu_ahead_due_ = false;
-    bool gpu_bad_ = false, menu_master_ = true, shot_gpu_off_ = false, up_probe_on_ = false;
+    bool menu_master_ = true, shot_gpu_off_ = false, up_probe_on_ = false;
     bool fold_on_ = true;
     const FrameSources* gpu_show_src_ = nullptr;
     bool qp_art_latch_ = true;
@@ -5910,16 +5864,6 @@ private:
     uint32_t np_band_sent_ = 0;
     int64_t gpu_first_tick_ = kGpuFirstTick, gpu_rest_tick_ = kGpuRestTick;
     uint32_t ahead_hud_ = 0, ahead_page_ = 0, ahead_np_ = 0;
-    GlPanUps pan_ups_;
-    struct PostCost {
-        int64_t ns = 0, lo = 0;
-        void took(int64_t v)
-        {
-            ns = v;
-            lo = lo ? std::min(lo, v) : v;
-        }
-        void next() { ns = std::exchange(lo, 0); }
-    } pan_unit_, pan_bin_;
     uint32_t content_ver_ = 0, leave_ver_ = 0;
     int content_rows_ = 0, leave_rows_ = 0, prep_row_ = -1, twin_focus_ = -1, gprep_holds_ = 0;
     bool twin_on_ = false, twin_delta_ = false, twin_settle_ = false, twin_cpath_ = false, twin_rest_done_ = false,
@@ -6556,10 +6500,8 @@ private:
         int stage = 0, row = 0, done = 0, rows = 0;
         uint64_t sig = 0;
         uint32_t gen = 0;
-        bool retry = false, owed = false, kept = false;
-        int64_t ns[4] = {}, top[4] = {}, was[4] = {}, was2[2] = {};
-        pos64 at = 0;
-        int dir = 0;
+        bool retry = false, owed = false;
+        int64_t ns[4] = {}, top[4] = {}, was[4] = {};
     } peek_run_, menu_run_, qp_run_;
     struct WarmBands {
         int band = 0, wa = 0, done = 0, throws = 0, thrown = 0, restarts = 0;

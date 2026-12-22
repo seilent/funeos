@@ -191,7 +191,7 @@ void CpuBackend::warm_layers(WarmBy by, Warm owner, const FrameSources* src, con
             const FrameScratch::Window* w = sc_.window(id);
             PaintedExt e;
             return src->extent(id, e) && !e.r.empty() && window_kind(e) &&
-                   (w && w->place == FrameScratch::kOwnPlace) != e.resident;
+                   (w && w->place == FrameScratch::kOwnPlace) != window_own(e);
         });
         if (moved)
             place();
@@ -228,17 +228,16 @@ void CpuBackend::place(const WarmSet& s, uint16_t id)
         return o.owner == Warm::Press && std::find(o.ids.begin(), o.ids.end(), id) != o.ids.end();
     });
     int h = e.r.y1 - e.r.y0, n = press ? h : std::min(h, kPortraitH), y0 = std::clamp(0, e.r.y0, e.r.y1 - n);
-    if (w && (w->gen != e.gen || !same_rect(w->r, e.r) || w->n != n || w->opaque != e.opaque ||
-              (w->place == FrameScratch::kOwnPlace) != e.resident)) {
+    if (w && (w->n != n || (w->place == FrameScratch::kOwnPlace) != window_own(e) || !window_extent(sc_, *w, e))) {
         sc_.window_drop(id);
         w = nullptr;
     }
     if (!w)
-        w = window_place(sc_, id, e, y0, n, e.resident, false);
+        w = window_place(sc_, id, e, y0, n, window_own(e), false);
     size_t need = (size_t)(e.r.x1 - e.r.x0) * (size_t)n;
     for (int p : {2, 0, 1}) {
         const FramePlane& l = sc_.lent[p];
-        if (w || e.resident || !l.px || (!l.mask && !e.opaque) || sc_.lent_used[p])
+        if (w || window_own(e) || !l.px || (!l.mask && !e.opaque) || sc_.lent_used[p])
             continue;
         size_t end = 0;
         for (const FrameScratch::Window& o : sc_.windows)
@@ -283,7 +282,7 @@ void CpuBackend::rest_step(const RestTick& tick)
                 if (!w || !w->warm || !s.src->extent(id, e))
                     continue;
                 visited_.push_back(id);
-                if (w->gen != e.gen || !same_rect(w->r, e.r) || w->opaque != e.opaque || !window_kind(e)) {
+                if (!window_kind(e) || !window_extent(sc_, *w, e)) {
                     sc_.window_drop(id);
                     place(s, id);
                     if (!(w = sc_.window(id)))

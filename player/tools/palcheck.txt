@@ -23,7 +23,6 @@ ui/app.cpp|fonts_.draw(warm, ss, it.sub, 0, 100, kWhite, 256);|1
 ui/app.cpp|fonts_.draw(warm, role::watermark.style(), kOsName, 0, 100, kWhite, 256);|1
 ui/app.cpp|fonts_.draw(lc, ws, kOsName, to64(kHome.text_x), wb, kWhite, mark_alpha(t));|1
 ui/app.cpp|bool drawn = fonts_.draw(mc, ws, kOsName, to64(kHome.text_x) - 64 * at.x0, wb - at.y0, kWhite, 256);|1
-ui/app.cpp|key.l0.m = key.l1.m = nullptr;|1
 ui/app.cpp|np_source(now, true, tok::color_black);|2
 ui/app.cpp|np_source(now, false, tok::color_black);|2
 ui/app.cpp|f.reset(tok::color_black, label, phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, 0);|1

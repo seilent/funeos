@@ -44,6 +44,7 @@ struct Op {
     bool copy = false;
     bool area = false;
     bool covers = false;
+    bool cut = false;
     int level = 0;
 
     bool same(const Op& o) const;
@@ -494,6 +495,7 @@ struct FrameScratch {
     std::vector<int16_t> col_q, col_y0, col_y1;
     std::vector<int> over_x, over_y;
     std::unique_ptr<MipScratch> mip;
+    MipLayer pan_qp, pan_cut;
     std::unique_ptr<LinearScratch> lin;
     std::unique_ptr<CoverRows> mv_rows, mv_off;
     std::unique_ptr<FrameWalks> walks;
@@ -601,6 +603,8 @@ extern bool frame_group_hash_force;
 #endif
 void frame_mark_owed(Frame& f, const std::bitset<Frame::kOps>& owed);
 bool window_kind(const PaintedExt& e);
+inline bool window_own(const PaintedExt& e) { return e.resident || e.pieces; }
+bool window_extent(FrameScratch& sc, FrameScratch::Window& w, const PaintedExt& e);
 FrameScratch::Window* window_place(FrameScratch& sc, uint16_t layer, const PaintedExt& e, int y0, int n, bool own,
                                    bool frame);
 Painted window_paint(FrameScratch& sc, FrameScratch::Window& w, const FrameSources& src, uint32_t version,

@@ -25,8 +25,9 @@ constexpr int64_t kGpuBeginBytes = ((kGpuBeginMs * 1000000 + kFrameNs - 1) / kFr
 constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Jump", "Press",      "NpUnder", "NpAhead",
                                        "QpPages",  "Fan",      "BootLogo",   "Lock", "PageArrive", "PageDrag",
                                        "OvPage",   "StyleRest", "StyleMove", "Read", "JumpAhead", "Nav", "Lift",
-                                       "HomeSubs", "MovePrep",  "WordRest",  "MoveWords", "AlbumArt", "Pull"};
-static_assert(std::size(kWarmByName) == (size_t)WarmBy::Pull + 1, "a log name for every warm set tag");
+                                       "HomeSubs", "MovePrep",  "WordRest",  "MoveWords", "AlbumArt", "Pull",
+                                       "PanPress"};
+static_assert(std::size(kWarmByName) == (size_t)WarmBy::PanPress + 1, "a log name for every warm set tag");
 constexpr const char* kRestGates[] = {"none", "run", "press", "down", "wait", "none, the drag set through the press"};
 constexpr const char* kDrawNames[] = {"pinned", "whole", "stand", "stale", "hold"};
 constexpr int kSaidGpuRun = 60;
@@ -754,8 +755,6 @@ void GlBackend::evict(int key, int by)
     evictions_++;
     pool_gen_++;
     table_.release(key);
-    if (key == gl::QpL0)
-        pan_stale(0);
     if (key < (int)ink_.size())
         std::fill(ink_[(size_t)key].begin(), ink_[(size_t)key].end(), (uint8_t)2);
     if (key < (int)groups_.size()) {
@@ -2362,7 +2361,8 @@ int GlBackend::Src::pieces(const Op& o, GlSrc* out, int cap) const
         Rect v = mine ? r.e.r : Rect{q.x0, b * hp, q.x1, (b + 1) * hp};
         GlSrc& s = out[m++];
         s = GlSrc{(uint32_t)key, 0, 0, v.x1 - v.x0 + 2, v.y1 - v.y0 + 2, (double)(v.x0 - 1) * st,
-                  (double)(v.y0 - 1) * st, (double)st, r.e.fmt == PaintedFmt::Cover ? GlFmt::Cover : GlFmt::Premul};
+                  (double)(v.y0 - 1) * st, (double)st,
+                  r.e.fmt == PaintedFmt::Cover || o.cut ? GlFmt::Cover : GlFmt::Premul};
         if (int fold = gpu_fold_rows(gl->shape(key))) {
             s.fold = fold;
             s.fmt = GlFmt::Cover;
@@ -2667,7 +2667,7 @@ bool GlBackend::painted_source(int key, const Op& o, GlSrc& s) const
     const PaintedExt& e = h ? h->e : r.e;
     Rect v = e.r;
     s = GlSrc{(uint32_t)key, 0, 0, v.x1 - v.x0 + 2, v.y1 - v.y0 + 2, (double)v.x0 - 1, (double)v.y0 - 1, 1,
-              e.fmt == PaintedFmt::Cover ? GlFmt::Cover : e.opaque ? GlFmt::Opaque : GlFmt::Premul};
+              e.fmt == PaintedFmt::Cover || o.cut ? GlFmt::Cover : e.opaque ? GlFmt::Opaque : GlFmt::Premul};
     uint32_t id = gpu_painted_id(key, e.gen);
     Draw d = draw_of(key, o.version, o.stand);
     static_assert(std::size(kDrawNames) == (size_t)Draw::Hold + 1, "a log name for every draw kind");
@@ -4128,7 +4128,7 @@ GlBackend::Try GlBackend::attempt(Frame& f, const FrameSources& src, Presenter& 
     int g = h.gpu(p);
     ups_.hook = (int64_t)(table_.upload() - sent);
     why_ = g == 0 ? 1 : 2;
-    if (g == 0 || twins_->bad())
+    if (g == 0)
         return Try::Slot;
     int64_t budget = std::max(tick_, hold_tick_) - ahead_used_, cap = tick_ - ahead_used_ - ups_.hook;
     ups_.room = on_time_room(p);
@@ -4212,7 +4212,7 @@ void GlBackend::say_cpu(const Frame& f, Try t, const GlStale* stale)
 
 int GlBackend::say_key(Try t, int why) { return kSayTry + 16 * (int)t + why; }
 
-int GlBackend::down_of(const Presenter& p) const { return twins_->bad() ? 0 : !p.gpu_up() ? 1 : 2; }
+int GlBackend::down_of(const Presenter& p) const { return !p.gpu_up() ? 1 : 2; }
 
 void GlBackend::say_down(const Frame& f, int cause) const
 {
@@ -4449,7 +4449,7 @@ bool GlBackend::probe_none(const Frame& f, Presenter& p, uint32_t epoch)
         probe_ = epoch;
         probe_none_ = !any;
     }
-    if (probe_none_ && !twins_->bad() && p.gpu_up()) {
+    if (probe_none_ && p.gpu_up()) {
         count(Try::Slot);
         tally(Cls::NoForm);
     } else if (probe_none_) {
@@ -4551,7 +4551,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
     run.seq = o.seq;
     if (open_)
         flats_lost();
-    bool bad = twins_->bad(), up = !bad && this->up();
+    bool up = this->up();
     GlStale stale;
     why_ = 0;
     miss_ = GlMiss{};
@@ -4660,10 +4660,8 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
 #endif
     if (!up) {
         first_up_ = unshown_ = true;
-        tally(bad && p.gpu_up() ? Cls::Failed : Cls::Down, kFailTwins);
+        tally(Cls::Down, kFailTwins);
     }
-    if (bad && p.gpu_up())
-        return end(kGpuFailName[kFailTwins]);
     if (crash::ended() || (!up && (gl_route(board::GlKey::NotUp) != board::GlRoute::CpuSession || !p.gpu_off())))
         return held();
     if (up && std::exchange(first_up_, false)) {
@@ -5032,7 +5030,7 @@ Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t n
         if (s == Shown::Gpu && gpu_said_run_ < kSaidGpuRun && ++gpu_said_run_ == kSaidGpuRun)
             said_n_ = 0;
     } else if (p_) {
-        bool other = p_ != &p, down = !other && (twins_->bad() || !p.gpu_up());
+        bool other = p_ != &p, down = !other && !p.gpu_up();
         int cause = down ? down_of(p) : 0;
         if (cpu_onset(f, other ? kSayOther : down ? kSayDown + cause : say_key(Try::Slot, kWhyNoQuad))) {
             if (other) {

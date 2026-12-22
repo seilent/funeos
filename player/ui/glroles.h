@@ -79,8 +79,7 @@ constexpr int64_t kGpuBeginMs = 50;
 namespace gl {
 
 enum Key : int {
-    QpL0 = 1,
-    Toast
+    Toast = 1
 };
 
 enum MoveKey : int {

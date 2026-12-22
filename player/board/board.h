@@ -102,6 +102,9 @@ static_assert((fd::board::kJackKind == fd::board::JackKind::Extcon) == (*fd::boa
 static_assert(!fd::board::kJackDetectMs || (fd::board::kPcmNeedsJack && fd::board::kOutputPortOff >= 0),
               "a codec jack detect wait needs the jack gate and a route off value");
 static_assert(!fd::board::kPcmRateMax || fd::board::kPcmRateMax >= 192000, "a PCM ceiling keeps 192 kHz");
+static_assert(fd::board::kMixRateMax >= 48000, "a mix rate keeps 48 kHz");
+static_assert(!fd::board::kPcmRateMax || fd::board::kMixRateMax <= fd::board::kPcmRateMax,
+              "the mix rate stays at or under the PCM ceiling");
 static_assert(!fd::board::kLpaSleep || fd::board::kLpaLong, "a play sleep board plays the long buffer");
 static_assert(!fd::board::kLpaIdleWake || fd::board::kLpaLong, "an idle wake board plays the long buffer");
 static_assert(!fd::board::kLpaShallowBytes || fd::board::kLpaLong, "a shallow floor board plays the long buffer");

@@ -294,6 +294,7 @@ constexpr uint32_t kReceiverPeriods = 40;
 constexpr uint32_t kReceiverStart = 2048;
 constexpr uint32_t kPcmRateMin = 44100;
 constexpr uint32_t kPcmRateMax = 192000;
+constexpr uint32_t kMixRateMax = 192000;
 constexpr uint32_t kPcmRateGaps[] = {0};
 constexpr const char* kInternalCardId = "sonysoccard";
 constexpr bool kCompanionCleared = true;

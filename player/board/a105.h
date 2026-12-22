@@ -283,6 +283,7 @@ constexpr uint32_t kReceiverPeriods = 4;
 constexpr uint32_t kReceiverStart = 0;
 constexpr uint32_t kPcmRateMin = 11025;
 constexpr uint32_t kPcmRateMax = 192000;
+constexpr uint32_t kMixRateMax = 192000;
 constexpr uint32_t kPcmRateGaps[] = {12000, 16000, 24000, 32000, 64000};
 constexpr const char* kInternalCardId = "imxaudiocxd3778";
 constexpr bool kCompanionCleared = true;

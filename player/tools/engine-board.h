@@ -43,6 +43,7 @@ constexpr bool kPcmCleared = true;
 constexpr const char* kPcmName = "";
 constexpr bool kPcmNeedsJack = false;
 constexpr uint32_t kPcmRateMax = 0;
+constexpr uint32_t kMixRateMax = 96000;
 constexpr bool kPrepareAtWrite = false;
 constexpr int kStartCostPct = 0;
 constexpr bool kStartPace = false;

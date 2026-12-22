@@ -252,6 +252,7 @@ constexpr uint32_t kReceiverPeriods = 4;
 constexpr uint32_t kReceiverStart = 0;
 constexpr uint32_t kPcmRateMin = 0;
 constexpr uint32_t kPcmRateMax = 0;
+constexpr uint32_t kMixRateMax = 192000;
 constexpr uint32_t kPcmRateGaps[] = {0};
 constexpr const char* kInternalCardId = "";
 constexpr bool kCompanionCleared = false;

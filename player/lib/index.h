@@ -29,6 +29,8 @@ constexpr uint8_t kNoAlbumTag = 32;
 constexpr const char* kAreaPrefix = ":internal/";
 constexpr size_t kAreaPrefixLen = 10;
 constexpr const char* kAreaDir = "internal/media";
+constexpr const char* kJoinDir = "internal/join";
+constexpr const char* kQueueSrcFile = "queue.src";
 
 bool area_rel(std::string_view rel);
 bool in_dir(const std::string& dir, const std::string& path);

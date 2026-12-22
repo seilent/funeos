@@ -80,6 +80,44 @@ void thread_use(int64_t& sys_us, int64_t& minflt)
     minflt = u.ru_minflt;
 }
 
+constexpr size_t kQueueRead = size_t(64) << 20;
+
+fa::PlayState card_part(const fa::PlayState& st, const std::string& area)
+{
+    fa::PlayState out;
+    size_t n = st.paths.size();
+    std::vector<uint32_t> at(n, kNone);
+    for (size_t i = 0; i < n; i++) {
+        if (in_dir(area, st.paths[i]))
+            continue;
+        at[i] = (uint32_t)out.paths.size();
+        out.paths.push_back(st.paths[i]);
+        if (st.spans.size() == n)
+            out.spans.push_back(st.spans[i]);
+        if (st.entry_origin.size() == n)
+            out.entry_origin.push_back(st.entry_origin[i]);
+    }
+    for (uint32_t o : st.order)
+        if (o < n && at[o] != kNone)
+            out.order.push_back(at[o]);
+    out.origins = st.origins;
+    out.rev = st.rev;
+    for (size_t i = st.index; i < n; i++)
+        if (at[i] != kNone) {
+            out.index = at[i];
+            break;
+        }
+    return out;
+}
+
+std::string tail_crc(const std::vector<uint8_t>& b)
+{
+    uint32_t c = 0;
+    if (b.size() >= 4)
+        memcpy(&c, b.data() + b.size() - 4, 4);
+    return std::to_string(c) + "\n";
+}
+
 void boot_secs(int64_t us, char* b, size_t n)
 {
     if (us < 0)
@@ -991,6 +1029,8 @@ bool Player::restore(Resume mode)
     if (cards_) {
         resume_ = mode;
         restore_open_ = eng_ && mode != Resume::Off;
+        if (card_.empty())
+            area_tried_ = false;
         std::vector<uint8_t> b;
         uint32_t rev = 0;
         if (eng_ && read_file(dir_ + "/state.json", b, 4096) &&
@@ -1065,6 +1105,7 @@ void Player::attach_card(const std::string& dir, bool adopted)
         return;
     }
     adopt_ = false;
+    bool keep = false;
     if (dir != card_) {
         frozen_.save = 0;
         veto(building());
@@ -1073,13 +1114,17 @@ void Player::attach_card(const std::string& dir, bool adopted)
             first_ = false;
         if (paths_)
             own_paths();
-        if (!card_.empty() && !q_.empty()) {
+        keep = keep_area_queue();
+        bool fresh = !q_.empty() && area_row(q_.current_row()) && !keep;
+        if (!q_.empty() && !fresh && (!card_.empty() || home() == Home::Area)) {
             save_queue();
             save_state();
         }
         drop_paths();
         stashed_ = false;
-        if (!q_.empty()) {
+        if (keep) {
+            drop_card_rows();
+        } else if (!q_.empty()) {
             bool from_book = book_queue();
             retire(kHeadMin);
             q_.set({}, 0, false);
@@ -1103,12 +1148,27 @@ void Player::attach_card(const std::string& dir, bool adopted)
         card_ = dir;
         queue_saved_ = false;
         queue_gone_ = false;
+        area_tried_ = true;
         if (marks_)
             save_ = std::max(save_, marks_->books_save());
     }
+    if (keep) {
+        restore_open_ = false;
+        save_queue();
+        save_state();
+        return;
+    }
     fa::PlayState st;
     art_restore(true);
-    if (card_.empty() || !eng_ || !fa::load_state(card_, st, kSpotFile)) {
+    if (card_.empty() && q_.empty()) {
+        art_restore(false);
+        restore_open_ = false;
+        load_area();
+        if (q_.empty())
+            save_state();
+        return;
+    }
+    if (card_.empty() || !eng_ || !load_saved(st)) {
         restore_open_ = false;
         art_restore(false);
         save_state();
@@ -1183,6 +1243,8 @@ void Player::restore_spot(fa::PlayState st)
     last_key_ = current_key();
     idle_key_ = books_on() && spot_ahead() ? current_key() : 0;
     restores_++;
+    area_rev_ = q_.rev();
+    area_pos_ = session_.position();
     log_event("funeos: restored %u tracks at %u, %llu frames, paused, %s\n", q_.count(), q_.current_row(),
               (unsigned long long)frozen_.position, card_.c_str());
     restore_open_ = false;
@@ -1197,6 +1259,8 @@ void Player::set_library(std::shared_ptr<const Snapshot> s, std::vector<std::str
     std::vector<uint32_t>().swap(by_id_);
     if (eng_ && (rg_ != ReplayGain::Off || tube_ != Tube::Off))
         session_.regain();
+    if (cards_ && !area_tried_ && card_.empty() && q_.empty() && snap_ && area_rel(snap_->prefix()))
+        load_area();
 }
 
 void Player::set_play_through(PlayThrough m)
@@ -4032,26 +4096,147 @@ void Player::land_paths()
     art_hold();
 }
 
+bool Player::area_row(uint32_t row) const
+{
+    return *board::kUserArea && row < q_.count() && !owed(row) && in_dir(board::kUserArea, q_.path(row));
+}
+
+Player::Home Player::home() const
+{
+    if (!*board::kUserArea || !cards_)
+        return Home::Card;
+    if (home_rev_ != q_.rev() || home_n_ != q_.count()) {
+        home_area_ = home_other_ = false;
+        for (uint32_t r = 0; r < q_.count() && !(home_area_ && home_other_); r++)
+            (area_row(r) ? home_area_ : home_other_) = true;
+        home_rev_ = q_.rev();
+        home_n_ = q_.count();
+    }
+    if (!home_area_)
+        return Home::Card;
+    return home_other_ && !card_.empty() ? Home::Mixed : Home::Area;
+}
+
+std::string Player::area_dir() const { return *board::kUserArea ? dir_ + "/" + kAreaDir : std::string(); }
+
+std::string Player::join_dir() const
+{
+    return *board::kUserArea && !card_.empty() ? dir_ + "/" + kJoinDir + "/" + base_of(card_) : std::string();
+}
+
+bool Player::load_saved(fa::PlayState& st)
+{
+    fa::PlayState c, a;
+    bool hc = !card_.empty() && fa::load_state(card_, c, kSpotFile);
+    std::string jd = join_dir(), ad = area_dir();
+    std::vector<uint8_t> q, src;
+    fa::PlayState j;
+    if (hc && !jd.empty() && read_file(card_ + "/queue.bin", q, kQueueRead) &&
+        read_file(jd + "/" + kQueueSrcFile, src, 32) && std::string(src.begin(), src.end()) == tail_crc(q) &&
+        fa::load_state(jd, j, kSpotFile)) {
+        if (j.save != c.save) {
+            uint32_t k = 0, row = kNone;
+            for (uint32_t r = 0; r < j.paths.size() && row == kNone; r++)
+                if (!in_dir(board::kUserArea, j.paths[r]) && k++ == c.index)
+                    row = r;
+            j.index = row == kNone ? 0 : row;
+            j.position = c.position;
+            j.rate = c.rate;
+            j.shuffle = c.shuffle;
+            j.repeat = c.repeat;
+            j.playing = c.playing;
+            j.save = c.save;
+        }
+        c = std::move(j);
+    }
+    if (!ad.empty() && fa::load_state(ad, a, kSpotFile) && (!hc || a.save > c.save)) {
+        st = std::move(a);
+        return true;
+    }
+    if (!hc)
+        return false;
+    st = std::move(c);
+    return true;
+}
+
+bool Player::keep_area_queue() const
+{
+    if (q_.empty() || !area_row(q_.current_row()))
+        return false;
+    return q_.rev() != area_rev_ || session_.status() == fa::Session::Status::Playing ||
+           session_.position() != area_pos_;
+}
+
+void Player::drop_card_rows()
+{
+    bool gone = false;
+    for (uint32_t s = q_.count(); s-- > 0;) {
+        uint32_t row = q_.row_at(s);
+        if (owed(row) || area_row(row) || !in_dir(root_, q_.path(row)) || !q_.remove_slot(s))
+            continue;
+        if (row < rows_.size())
+            rows_.erase(rows_.begin() + row);
+        gone = true;
+    }
+    if (!gone)
+        return;
+    missing_.clear();
+    link_rev_up();
+    if (eng_)
+        requeue();
+}
+
+void Player::load_area()
+{
+    if (!eng_)
+        return;
+    area_tried_ = true;
+    fa::PlayState st;
+    std::string ad = area_dir();
+    if (ad.empty() || !q_.empty() || !fa::load_state(ad, st, kSpotFile))
+        return;
+    restore_spot(std::move(st));
+}
+
 uint64_t Player::save_queue(std::vector<uint8_t>* built)
 {
-    std::string qd = cards_ ? card_ : dir_;
+    Home h = q_.empty() ? saved_home_ : home();
+    std::string qd = h == Home::Area ? area_dir() : cards_ ? card_ : dir_;
     if (batch_ || paths_ || !persist_ || !eng_ || qd.empty())
         return 0;
     if (q_.empty()) {
         if (queue_gone_) {
             persist_->remove(qd + "/queue.bin", qd);
+            if (h == Home::Mixed && !join_dir().empty())
+                persist_->remove(join_dir() + "/" + kQueueSrcFile, join_dir());
             if (queue_hook_)
                 queue_hook_(queue_card(), {});
         }
         queue_gone_ = false;
         return 0;
     }
-    if (queue_saved_ && q_.rev() == saved_rev_)
+    if (queue_saved_ && q_.rev() == saved_rev_ && h == saved_home_)
         return 0;
     if (!built && encode_hook_)
         encode_hook_();
-    uint64_t seq =
-        persist_->write(qd + "/queue.bin", built ? std::move(*built) : fa::encode_queue(q_), "", board::kDataMode);
+    std::vector<uint8_t> b = built ? std::move(*built) : fa::encode_queue(q_);
+    uint64_t seq;
+    if (h == Home::Mixed) {
+        seq = persist_->call([b = std::move(b), qd, jd = join_dir(), area = std::string(board::kUserArea)] {
+            fa::PlayState st;
+            if (!fa::decode_queue(std::string(b.begin(), b.end()), st))
+                return;
+            std::vector<uint8_t> sub = fa::encode_queue(card_part(st, area));
+            std::string src = tail_crc(sub);
+            if (!write_atomic(qd + "/queue.bin", sub.data(), sub.size(), "", board::kDataMode) ||
+                !write_atomic(jd + "/queue.bin", b.data(), b.size(), "", board::kDataMode) ||
+                !write_atomic(jd + "/" + kQueueSrcFile, src.data(), src.size(), "", board::kDataMode))
+                fprintf(stderr, "funeos: queue for %s not saved: %s\n", jd.c_str(), strerror(errno));
+        });
+    } else {
+        seq = persist_->write(qd + "/queue.bin", std::move(b), "", board::kDataMode);
+    }
+    saved_home_ = h;
     saved_rev_ = q_.rev();
     queue_saved_ = true;
     queue_gone_ = false;
@@ -4137,8 +4322,31 @@ void Player::save_state()
         frozen_.save = 0;
     }
     st.save = kept ? frozen_.save : ++save_;
-    if (cards_ && !card_.empty() && !stashed_)
+    Home h = home();
+    if (h == Home::Area && !stashed_) {
+        persist_->write(area_dir() + "/" + kSpotFile, bytes(fa::encode_state(st)), "", board::kDataMode);
+    } else if (h == Home::Mixed && !stashed_) {
+        persist_->write(join_dir() + "/" + kSpotFile, bytes(fa::encode_state(st)), "", board::kDataMode);
+        fa::PlayState cs = st;
+        uint32_t cur = q_.current_row(), k = 0;
+        cs.index = 0;
+        for (uint32_t r = 0; r < q_.count(); r++) {
+            if (area_row(r))
+                continue;
+            if (r >= cur) {
+                cs.index = k;
+                break;
+            }
+            k++;
+        }
+        if (area_row(cur)) {
+            cs.position = 0;
+            cs.rate = 0;
+        }
+        persist_->write(card_ + "/" + kSpotFile, bytes(fa::encode_state(cs)), "", board::kDataMode);
+    } else if (cards_ && !card_.empty() && !stashed_) {
         persist_->write(card_ + "/" + kSpotFile, bytes(fa::encode_state(st)), "", board::kDataMode);
+    }
     legacy_on_ = legacy_on_ && access((dir_ + "/queue.bin").c_str(), F_OK) == 0;
     if (cards_ && legacy_on_) {
         st.index = legacy_.index;

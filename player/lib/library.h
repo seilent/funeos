@@ -24,7 +24,6 @@
 
 namespace fd {
 
-constexpr const char* kJoinDir = "internal/join";
 constexpr uint32_t kJoinMax = 40000;
 
 uint64_t album_key(const Snapshot& s, uint32_t album);

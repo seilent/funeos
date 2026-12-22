@@ -647,6 +647,15 @@ private:
     void save_state();
     uint64_t save_queue(std::vector<uint8_t>* built = nullptr);
     void restore_spot(fa::PlayState st);
+    enum class Home : uint8_t { Card, Mixed, Area };
+    Home home() const;
+    bool area_row(uint32_t row) const;
+    std::string area_dir() const;
+    std::string join_dir() const;
+    bool load_saved(fa::PlayState& st);
+    bool keep_area_queue() const;
+    void drop_card_rows();
+    void load_area();
     void art_hold();
     void lost_pause(const char* why);
     void art_restore(bool on);
@@ -754,6 +763,12 @@ private:
     uint32_t rng_ = 1;
     uint32_t saved_rev_ = 0;
     bool queue_saved_ = false, queue_gone_ = false;
+    mutable uint32_t home_rev_ = ~0u, home_n_ = 0;
+    mutable bool home_area_ = false, home_other_ = false;
+    Home saved_home_ = Home::Card;
+    uint32_t area_rev_ = ~0u;
+    uint64_t area_pos_ = 0;
+    bool area_tried_ = true;
     std::shared_ptr<Build> build_, job_;
     std::shared_ptr<Append> append_, append_job_;
     std::vector<Garbage> garbage_;

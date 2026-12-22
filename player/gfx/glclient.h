@@ -185,6 +185,6 @@ int gl_read_count(const std::string& path);
 bool gl_execs(mode_t mode, uid_t fu, gid_t fg, uid_t uid, gid_t gid);
 bool gl_write_count(const std::string& path, int v);
 bool gl_write_down(const std::string& data_dir, const std::string& boot_id);
-uint64_t gl_as_bytes(uint64_t pool_kb, uint64_t layer_kb);
+uint64_t gl_as_bytes(uint64_t pool_kb, uint64_t owned_kb);
 
 }

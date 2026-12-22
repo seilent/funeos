@@ -1570,7 +1570,7 @@ void on_import(Gpu& g, const gp::Import& m, int fd)
     if (!ok)
         say("import %u %ux%u pitch %u fourcc 0x%x failed egl 0x%x", m.id, m.w, m.h, m.pitch, m.fourcc,
             g.egl.GetError());
-    if (ok && fd::board::kGlOwnCopy && !kUp && b.role == gp::Role::Layer)
+    if (ok && fd::board::kGlOwnCopy && !kUp && (b.role == gp::Role::Layer || b.role == gp::Role::Group))
         b.owned = true;
     if (ok)
         g.bufs[m.id] = b;
@@ -1972,7 +1972,7 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         if (sum)
             own_sum(g, f.seq);
     }
-    const Buf& t = g.bufs[c.target];
+    Buf& t = g.bufs[c.target];
     double i_pre = issue ? mono_us() : 0;
     double at = 0;
     if (g.draw_time) {
@@ -2025,6 +2025,10 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         draw_timed(g, i + 1, at);
         if (issue)
             g.issue_us[i] = (float)(mono_us() - i_at);
+    }
+    if (t.owned && !own_copy(g, t, t.own ? &c.damage : nullptr)) {
+        say("own copy of group %u at frame %u failed, the helper ends", c.target, f.seq);
+        _exit(6);
     }
     if (issue)
         issue_say(g, c, f.seq, i_own, i_pre, i_draws, mono_us());

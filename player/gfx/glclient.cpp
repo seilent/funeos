@@ -210,9 +210,9 @@ static_assert((board::kGlOwnCopy && board::kGlUpSpans == 0) == (board::kGlOwnCop
 static_assert(!board::kGlOwnCopy || board::kDisplay != board::Display::Fbdev,
               "the scan copy window's layers are not in the owned copy count, so an fbdev board has no owned copies");
 
-uint64_t gl_as_bytes(uint64_t pool_kb, uint64_t layer_kb)
+uint64_t gl_as_bytes(uint64_t pool_kb, uint64_t owned_kb)
 {
-    uint64_t own_kb = layer_kb * board::kGlOwnCopyPermille / 1000;
+    uint64_t own_kb = owned_kb * board::kGlOwnCopyPermille / 1000;
     return std::max(kGlAsBytes, (board::kGlAsBaseKb + pool_kb + own_kb + 32768) << 10);
 }
 

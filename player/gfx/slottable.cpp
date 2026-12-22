@@ -631,7 +631,7 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
             for (int j : {sl.band, sl.pend, sl.cur}) {
                 Rec* b = j >= 0 && !own ? &sl.b[j] : nullptr;
                 if (!b || b->packed || !b->prefix || b->last == seq || b->cols <= 0 || b->ahead >= b->rows ||
-                    (j == sl.cur && !b->dirty))
+                    (j == sl.cur && !b->dirty) || std::find(owed_.begin(), owed_.end(), b->id) != owed_.end())
                     continue;
                 own = b;
                 y0 = b->ahead;

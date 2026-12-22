@@ -1327,7 +1327,7 @@ case $v in
     backup | logs | restore | factory | set)
         case $v:$board in
             "$v":v1 | "$v":r1 | "$v":a105) ;;
-            logs:dx160 | logs:a30 | logs:a40 | logs:a50 | logs:ap80 | logs:m500) ;;
+            logs:dx160 | logs:a30 | logs:a40 | logs:a50 | logs:ap80 | logs:m500 | logs:r4) ;;
             *)
                 if [ -e "$r/etc/funeos/board" ]; then say "board file says '$board'"; else say "no board file"; fi
                 exit 1

@@ -6260,6 +6260,7 @@ private:
     void press_warm(const uint16_t* ids, int n);
     void lift_warm(bool on, fd::Warm by);
     bool press_hide(PageId id, int row, Rect box, uint64_t what, const RestLook& look);
+    void press_chrome_drew();
     void press_drew(PageId id, int64_t now);
     Painted press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a);
     Painted rest_render(Canvas& c, PageId pg, const RestLook& look, int step, bool up, int hide, bool lit = false,
@@ -6347,6 +6348,7 @@ private:
     int list_waits_n_ = 0;
     uint32_t list_ver_ = 1, list_rest_ver_ = 0, list_run_ver_ = 0, list_shown_ = 0;
     uint32_t list_said_[5] = {};
+    int rest_why_ = 0;
     RestLook list_look_;
     uint32_t list_seq_ = 0;
     int64_t list_check_at_ = -1;

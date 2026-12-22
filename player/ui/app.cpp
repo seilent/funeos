@@ -51947,8 +51947,15 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
         }
         return false;
     };
-    if (!rest_draws(now))
+    rest_why_ = 0;
+    if (!rest_draws(now)) {
+        if (log_info_on()) {
+            bool gate = page_gate();
+            rest_why_ = 16 | (int)gate | (int)list_wait_ << 1 |
+                        (gate ? (int)rest_busy(top(), now) << 2 | (int)rest_moving(top(), now) << 3 : 0);
+        }
         return refuse();
+    }
     PageId id = top();
     bool press = press_due(id, now) || press_stale();
     const ThumbFade* fade = page_fade(id);
@@ -52971,10 +52978,15 @@ bool App::press_hide(PageId id, int row, Rect box, uint64_t what, const RestLook
     return strip;
 }
 
-void App::press_drew(PageId id, int64_t now)
+void App::press_chrome_drew()
 {
     press_drawn_c_ = press_chrome_;
     press_drawn_ = press_chrome_ ? press_chrome_->pressed() : Chrome::kNoPress;
+}
+
+void App::press_drew(PageId id, int64_t now)
+{
+    press_chrome_drew();
     press_ring_was_ = press_ring_;
     ListView* v = press_list(id);
     if (id == PageId::Settings)
@@ -53169,7 +53181,7 @@ bool App::lift_list(int64_t now)
 
 bool App::list_draws(int64_t now)
 {
-    if (!page_gate() || press_stale())
+    if (!page_gate())
         return false;
     PageId id = top();
     ListGeom g;
@@ -53745,14 +53757,17 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
             log_info("funeos: list rest ver %u prev %u shown %u whole %u %u\n", said[0], said[1], said[2], said[3],
                      said[4]);
         }
+        if (start && (rest_why_ & 16) && log_info_on())
+            log_info("funeos: list run start: rest refused gate %d wait %d busy %d moving %d, press stale %d\n",
+                     rest_why_ & 1, rest_why_ >> 1 & 1, rest_why_ >> 2 & 1, rest_why_ >> 3 & 1, (int)press_stale());
         list_run_ver_ = list_ver_;
         if (!list_look_due_)
             list_look_ = rest_look_;
     }
     rest_wait_ = list_wait_ && !list_run_;
-    bool moved = m.off != off || list_due_, full = page_full_, toast = rest_toast(now);
-    if (!moved && !stepped && !rest_due_ && !full && t == m.thumb && !toast && list_rest_ver_ == rest_shown_ &&
-        !nav_due(now)) {
+    bool moved = m.off != off || list_due_, full = page_full_, toast = rest_toast(now), press = press_stale();
+    if (!moved && !stepped && !rest_due_ && !full && t == m.thumb && !toast && !press &&
+        list_rest_ver_ == rest_shown_ && !nav_due(now)) {
         tick_nones_ += !backend_.due() && !list_wait_;
         return true;
     }
@@ -53787,6 +53802,12 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
         l.add(thumb_column(t, m.thumb));
     if (toast)
         l.add((toast_.visible(now) ? toast_.rect() : Rect{}).unite(toast_drawn_ ? toast_drawn_rect_ : Rect{}));
+    if (press) {
+        if (press_drawn_c_)
+            l.add(press_drawn_c_->press_rect(press_drawn_));
+        if (press_chrome_)
+            l.add(press_chrome_->press_rect(press_chrome_->pressed()));
+    }
     nav_damage(f, nv);
     if (f.damage.empty()) {
         tick_nones_ += !backend_.due();
@@ -53796,6 +53817,8 @@ bool App::list_frame(int64_t now, Presenter& p, Rect& d)
     fd::Shown s = show(f, rest_src_, p, now, hooks);
     rest_due_ = s != fd::Shown::Cpu && backend_.due();
     list_due_ = s == fd::Shown::Cpu && backend_.due();
+    if (press && (s == fd::Shown::Cpu || s == fd::Shown::Gpu))
+        press_chrome_drew();
     if (s != fd::Shown::Cpu && s != fd::Shown::Gpu)
         return true;
     if (full)

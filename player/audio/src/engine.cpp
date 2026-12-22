@@ -963,6 +963,16 @@ void Engine::set_mix_scope(bool on)
     }
 }
 
+void Engine::set_phone_level(int n)
+{
+    if constexpr (fd::board::kHybrid) {
+        phone_want_.store(n < 0 ? -1 : std::min(n, kMaxVolume));
+        out_w_.wake(WakeCmd);
+    } else {
+        (void)n;
+    }
+}
+
 bool Engine::lpa_sample(LpaSample& s) const
 {
     uint32_t w[16];

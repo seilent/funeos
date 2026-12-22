@@ -27,6 +27,9 @@ constexpr int kUsbGoneMs = 500;
 constexpr uint32_t kKeepStepMs = 100, kKeepStepMaxMs = 1000;
 constexpr uint32_t kNosMaxRate = 352800;
 constexpr int kVolTickMs = 20;
+constexpr uint32_t kLevelDues = 8;
+static_assert(!fd::board::kHybrid || fd::board::kVolumeRamp,
+              "two levels write N in one step, so a board that mixes needs a codec that ramps its own volume writes");
 constexpr std::array<int32_t, kMaxVolume + 1> kUsbGain = [] {
     std::array<int32_t, kMaxVolume + 1> t{};
     double g = double(kUnityGain);
@@ -290,6 +293,8 @@ inline uint32_t lane_peak(uint32_t peak, int32_t gain, uint32_t margin)
     return uint32_t(std::min<uint64_t>(p, UINT32_MAX / 2));
 }
 
+inline int32_t lane_gain(int32_t a, int32_t b) { return int32_t((int64_t(a) * b) >> kCoefFrac); }
+
 }
 
 inline void Engine::mix_block(int32_t* w, uint32_t frames, uint32_t ch)
@@ -301,11 +306,17 @@ inline void Engine::mix_block(int32_t* w, uint32_t frames, uint32_t ch)
     m.l_ramp_in = false;
     m.l_late = m.l_head;
     m.l_head = false;
-    int32_t gl = gain_local_.load(std::memory_order_relaxed);
+    int32_t gl = lane_gain(gain_local_.load(std::memory_order_relaxed), m.lvl_l);
     if (gl != kUnityGain || m.gain_l != kUnityGain)
         gain_ramp(m.gain_l, gl, w, frames, ch);
     m.gain_l = gl;
     uint32_t n = std::min(frames, m.have), samples = frames * ch, peak = 0, lo = 0, lv = 0;
+    if (n) {
+        if (m.lvl_v != kUnityGain || m.gain_lv != kUnityGain)
+            gain_ramp(m.gain_lv, m.lvl_v, mix_out_, n, ch);
+        m.gain_lv = m.lvl_v;
+    }
+    m.v_in = n != 0;
     for (uint32_t i = 0; i < n * ch; i++) {
         lo |= uint32_t(w[i]);
         lv |= uint32_t(mix_out_[i]);
@@ -772,6 +783,12 @@ void Engine::output_loop()
     int vol_target = -1, vol_set = -1;
     int vol_cur = -1;
     int vol_step = 1;
+    int phone_set = -1;
+    struct LevelDue {
+        uint64_t at;
+        int n;
+    } lv_due[kLevelDues] = {};
+    uint32_t lv_dues = 0;
     bool usb_on = false, gain_on = false;
     int32_t usb_g[2] = {-1, -1}, usb_hist[2] = {kUnityGain, kUnityGain};
     uint64_t fade_at = 0, fade_sent = 0;
@@ -1196,6 +1213,138 @@ void Engine::output_loop()
         return written > q ? written - q : 0;
     };
 
+    auto lv_played = [&](uint64_t& hw) {
+        uint32_t delay = 0;
+        timespec ts{};
+        if (!open || !sink_->position(delay, ts))
+            return false;
+        uint64_t q = uint64_t(delay) + owed;
+        hw = written > q ? written - q : 0;
+        return true;
+    };
+
+    auto lv_level = [](int n) {
+        n = std::clamp(n, 0, kMaxVolume);
+        if constexpr (sizeof fd::board::kVolumeIndexDb2 / sizeof fd::board::kVolumeIndexDb2[0] > 1)
+            return n ? std::max(0, kMaxVolume + fd::board::kVolumeIndexDb2[volume_index(n)]) : 0;
+        return n;
+    };
+
+    auto lv_cut = [lv_level](int top, int n) {
+        int d = lv_level(top) - lv_level(n);
+        return d <= 0 ? kUnityGain : d >= kMaxVolume ? 0 : kUsbGain[size_t(kMaxVolume - d)];
+    };
+
+    auto lv_top = [&]() {
+        if (phone_set < 0 || vol_set < 0)
+            return vol_set;
+        return std::min(std::max(vol_set, phone_set), dac_cap_.load());
+    };
+
+    auto lv_gains = [&, lv_cut](int top, bool fixed) {
+        if constexpr (fd::board::kHybrid) {
+            bool two = phone_set >= 0 && top >= 0 && !dop;
+            mx_.lvl_l = two && !fixed ? lv_cut(top, vol_set) : kUnityGain;
+            mx_.lvl_v = two ? lv_cut(top, phone_set) : kUnityGain;
+        } else {
+            (void)top;
+            (void)fixed;
+        }
+    };
+
+    auto lv_move = [&](int t) {
+        bool ramping = vol_cur >= 0 && vol_target >= 0 && vol_cur != vol_target;
+        vol_target = t;
+        if (vol_cur < 0 || (ramping && vol_cur <= t) || vol_cur == t)
+            return;
+        vol_cur = t;
+        if (mixer_)
+            want_volume(vol_cur);
+    };
+
+    auto lv_quiet = [&](bool local) {
+        uint64_t hw = 0;
+        if (!lv_played(hw))
+            return false;
+        if (local)
+            return mx_.l_silent && mx_.span_from + block <= hw;
+        return !mx_.joined && !mx_.have && mx_.v_to <= hw;
+    };
+
+    auto mx_busy = [&]() {
+        return mx_.joined || mx_.have || mx_.lim != kUnityGain || mx_.l_ramp_in || mx_.lvl_l != kUnityGain ||
+               mx_.gain_l != kUnityGain;
+    };
+
+    auto lv_flush = [&]() {
+        if (lv_dues)
+            lv_move(lv_due[lv_dues - 1].n);
+        lv_dues = 0;
+    };
+
+    auto lv_tick = [&]() {
+        uint64_t hw = 0;
+        if (!lv_played(hw))
+            return;
+        uint32_t k = 0;
+        while (k < lv_dues && lv_due[k].at <= hw)
+            k++;
+        if (!k)
+            return;
+        int n = lv_due[k - 1].n;
+        for (uint32_t i = k; i < lv_dues; i++)
+            lv_due[i - k] = lv_due[i];
+        lv_dues -= k;
+        lv_move(n);
+    };
+
+    auto lv_change = [&, lv_top, lv_gains, lv_move, lv_quiet]() {
+        bool fixed = open && sink_->dac() && line_level();
+        int t = fixed ? kMaxVolume : lv_top();
+        lv_gains(t, fixed);
+        if (t < 0)
+            return;
+        bool direct = (fade_at || warm_due || !open) && !(live && open) && !(mx_.pcm_live && open);
+        if (vol_cur < 0 || direct) {
+            lv_dues = 0;
+            vol_target = t;
+            if (vol_cur >= 0) {
+                vol_cur = t;
+                if (fade_at || warm_due)
+                    want_volume(vol_cur);
+            }
+            return;
+        }
+        int prev = vol_target;
+        if (t <= prev) {
+            lv_dues = 0;
+            lv_move(t);
+            return;
+        }
+        uint32_t k = 0;
+        for (uint32_t i = 0; i < lv_dues; i++) {
+            int n = std::min(lv_due[i].n, t);
+            if (n > prev) {
+                lv_due[k++] = LevelDue{lv_due[i].at, n};
+                prev = n;
+            }
+        }
+        lv_dues = k;
+        if (t <= prev)
+            return;
+        bool music = fixed || vol_set >= t;
+        bool phone = phone_set >= t;
+        if ((music && phone) || lv_quiet(!music)) {
+            lv_dues = 0;
+            lv_move(t);
+            return;
+        }
+        if (lv_dues == kLevelDues)
+            lv_due[kLevelDues - 1] = LevelDue{written, t};
+        else
+            lv_due[lv_dues++] = LevelDue{written, t};
+    };
+
     uint32_t grace_id = 0;
     int64_t grace_end = 0;
     auto jack_gone = [&]() {
@@ -1224,7 +1373,8 @@ void Engine::output_loop()
     auto cmd_ready = [&]() {
         bool eq_due = !retire_pending && (eq_next_[0].load() || eq_next_[1].load());
         bool jack_out = jack_gone();
-        return !ui_out_.empty() || vol_want_.load() >= 0 || nos_want_.load() >= 0 || !dec_out_.empty() || eq_due ||
+        return !ui_out_.empty() || vol_want_.load() >= 0 || nos_want_.load() >= 0 ||
+               (fd::board::kHybrid && phone_want_.load() != kPhoneIdle) || !dec_out_.empty() || eq_due ||
                (retire_pending && !retired_.full()) || quit_.load() ||
                (!kept && port_on && !(open && sink_->dac()) && jack_out && !jack_waiting()) || route_due();
     };
@@ -2024,7 +2174,7 @@ void Engine::output_loop()
             keep_input(bypass ? nullptr : w, frames);
         uint32_t mixed = 0;
         if constexpr (fd::board::kHybrid) {
-            mixed = (mx_.joined || mx_.have || mx_.lim != kUnityGain || mx_.l_ramp_in) && !bypass && !dop ? frames : 0;
+            mixed = mx_busy() && !bypass && !dop ? frames : 0;
             if (mixed && quiet && quiet_left) {
                 for (uint32_t i = 0; i < frames; i++) {
                     int64_t g = quiet_left > i ? int64_t(quiet_left - i) * 32768 / mx_.quiet_len : 0;
@@ -2033,8 +2183,11 @@ void Engine::output_loop()
                 }
                 quiet_left -= std::min(quiet_left, frames);
             }
-            if (mixed)
+            if (mixed) {
                 mix_block(w, frames, ch);
+                if (mx_.v_in)
+                    mx_.v_to = written + frames;
+            }
         }
         if (!bypass) {
             tb_block(w, frames);
@@ -2099,8 +2252,12 @@ void Engine::output_loop()
             std::fill(reinterpret_cast<int32_t*>(outbuf_), reinterpret_cast<int32_t*>(outbuf_) + samples, idle_word());
         else if (silent_)
             memset(outbuf_, 0, size_t(samples) * out_bytes(info.format));
-        if (!fade_at && !lng)
+        if (!fade_at && !lng) {
+            if constexpr (fd::board::kHybrid)
+                if (lv_dues)
+                    lv_tick();
             apply_volume();
+        }
         if (cost_dsp)
             cost.set(StartCost::Dsp, cost_cpu0, cost_wall0);
         if (warm_log)
@@ -2337,7 +2494,11 @@ void Engine::output_loop()
             vol_cur = std::min(vol_cur, dac_cap_.load());
         }
         bool fixed = on_dac && vol_set >= 0 && line_level();
-        vol_target = fixed ? kMaxVolume : vol_set;
+        vol_target = fixed ? kMaxVolume : on_dac ? lv_top() : vol_set;
+        if constexpr (fd::board::kHybrid) {
+            lv_dues = 0;
+            lv_gains(on_dac ? vol_target : -1, fixed);
+        }
         if (fixed)
             vol_cur = kMaxVolume;
         else if (vol_target >= 0)
@@ -2807,6 +2968,8 @@ void Engine::output_loop()
         live = false;
         at_start = true;
         first_due = false;
+        if constexpr (fd::board::kHybrid)
+            lv_flush();
         written = 0;
         owed = 0;
         fill = 0;
@@ -3359,6 +3522,8 @@ void Engine::output_loop()
                         rs_mark();
                         for (uint32_t j = 0; j < i; j++)
                             bounds[j].pos = bounds[j].pos > written ? bounds[j].pos - written : 0;
+                        if constexpr (fd::board::kHybrid)
+                            lv_flush();
                         written = 0;
                         owed = 0;
                         anchored = false;
@@ -3927,8 +4092,9 @@ void Engine::output_loop()
             if (m.conv)
                 pv = std::max(pv, conv(m.conv).held_peak());
         }
-        uint32_t lp = lane_peak(pl, gain_local_.load(std::memory_order_relaxed), ratio.staged() ? kMixMarginLocal : 0);
-        uint32_t lv = lane_peak(pv, gain_live_.load(std::memory_order_relaxed), kMixMarginLive);
+        uint32_t lp = lane_peak(pl, lane_gain(gain_local_.load(std::memory_order_relaxed), m.lvl_l),
+                                ratio.staged() ? kMixMarginLocal : 0);
+        uint32_t lv = lane_peak(pv, lane_gain(gain_live_.load(std::memory_order_relaxed), m.lvl_v), kMixMarginLive);
         m.l_head = dl && lp && lv;
         m.ramp_in = m.ramp_in || (dv && lp && lv);
         m.peak_l = lp && lv ? lp : 0;
@@ -4419,6 +4585,8 @@ void Engine::output_loop()
                 vol_held_ = -1;
             } else if (nos_want_.load() >= 0) {
                 oc = OutputCmd{OutputCmd::Nos, 0, 0, false, nos_want_.exchange(-1)};
+            } else if (fd::board::kHybrid && phone_want_.load() != kPhoneIdle) {
+                oc = OutputCmd{OutputCmd::Phone, 0, 0, false, phone_want_.exchange(kPhoneIdle)};
             } else if (!ui_out_.pop(oc)) {
                 break;
             } else if (oc.volume >= 0) {
@@ -4481,21 +4649,32 @@ void Engine::output_loop()
                 }
                 continue;
             }
+            if (oc.type == OutputCmd::Phone) {
+                if constexpr (fd::board::kHybrid) {
+                    phone_set = oc.value;
+                    lv_change();
+                }
+                continue;
+            }
             if (oc.type == OutputCmd::Volume) {
                 vol_set = oc.value;
                 if (open && sink_->dac())
                     vol_set = std::min(vol_set, dac_cap_.load());
-                vol_target = open && sink_->dac() && line_level() ? kMaxVolume : vol_set;
-                if (vol_cur >= 0 && (fade_at || warm_due || !open) && !(live && open) &&
-                    !(fd::board::kHybrid && mx_.pcm_live && open)) {
-                    vol_cur = vol_target;
-                    if (fade_at || warm_due)
+                if (fd::board::kHybrid && phone_set >= 0) {
+                    lv_change();
+                } else {
+                    vol_target = open && sink_->dac() && line_level() ? kMaxVolume : vol_set;
+                    if (vol_cur >= 0 && (fade_at || warm_due || !open) && !(live && open) &&
+                        !(fd::board::kHybrid && mx_.pcm_live && open)) {
+                        vol_cur = vol_target;
+                        if (fade_at || warm_due)
+                            want_volume(vol_cur);
+                    } else if (oc.flush && vol_cur > vol_target) {
+                        vol_cur = vol_target;
                         want_volume(vol_cur);
-                } else if (oc.flush && vol_cur > vol_target) {
-                    vol_cur = vol_target;
-                    want_volume(vol_cur);
+                    }
+                    ramp_step();
                 }
-                ramp_step();
             } else if (oc.type == OutputCmd::Pause && !stale(oc)) {
                 if (!oc.value)
                     quiet = false;
@@ -5129,7 +5308,7 @@ void Engine::output_loop()
         bool want_bypass = dop || (!ratio.staged() && row == nullptr && pre_cur < 0 && r->gain_q == kUnityGain &&
                                    !xf_needed() && !wd_needed() && !tb_needed() && !usb_cut());
         if constexpr (fd::board::kHybrid)
-            if (!dop && (mx_.joined || mx_.have || mx_.lim != kUnityGain || mx_.l_ramp_in))
+            if (!dop && mx_busy())
                 want_bypass = false;
         int tb_drive = tube_want_.load(std::memory_order_relaxed);
         bool tb_split = !want_bypass && !blk_bypass && tb_slot() >= 0 &&

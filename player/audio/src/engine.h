@@ -365,7 +365,7 @@ enum class UiGate : uint8_t { Ok, Floor, Queued, Opening, Restart };
 
 struct OutputCmd {
     enum Type : uint8_t {
-        Drop, Volume, Pause, Resume, Reroute, FullScale, Nos, Stall, Unstall, Quiet, Port, LineMute
+        Drop, Volume, Pause, Resume, Reroute, FullScale, Nos, Stall, Unstall, Quiet, Port, LineMute, Phone
     } type;
     uint32_t lo;
     uint32_t hi;
@@ -480,6 +480,7 @@ public:
     void set_refill_batch(bool screen_off);
     void set_long_buffer(bool on);
     void set_mix_scope(bool on);
+    void set_phone_level(int n);
     bool mix_scope() const { return fd::board::kHybrid && mix_scope_.load(std::memory_order_relaxed); }
     void raise_ring(uint32_t ms);
     bool ring_raised() const;
@@ -863,6 +864,8 @@ private:
                   "a stamped volume fits a positive int");
     std::atomic<int> vol_want_{-1};
     std::atomic<int> nos_want_{-1};
+    static constexpr int kPhoneIdle = -2;
+    std::atomic<int> phone_want_{kPhoneIdle};
     int vol_held_ = -1;
     bool rt_ = false;
     bool rt_required_ = false;
@@ -1002,8 +1005,10 @@ private:
         uint32_t tok = 0, gen = 0, rate = 0, consumed = 0, have = 0, conv = 0, t = 0, cap = 0, planned = 0;
         uint32_t orate = 0, epoch = 0, pub = 0, splices = 0, end_gen = 0, end_why = 0, pre_ms = 0;
         uint32_t nspan = 0, peak_l = 0, peak_v = 0, quiet_len = 0;
-        uint64_t settle_to = 0, prime_to = 0, end_at = 0, span_from = 0, clean_at = 0, gap_from = 0;
+        uint64_t settle_to = 0, prime_to = 0, end_at = 0, span_from = 0, clean_at = 0, gap_from = 0, v_to = 0;
         int32_t gain_l = kUnityGain, gain_v = kUnityGain, lim = kUnityGain;
+        int32_t lvl_l = kUnityGain, lvl_v = kUnityGain, gain_lv = kUnityGain;
+        bool v_in = false;
         int8_t eqb[kEqOuts] = {};
         LiveParams lp{};
         LiveServo servo;

@@ -145,6 +145,7 @@ public:
     pid_t tid() const { return tid_.load(); }
     bool cpu_clock(clockid_t& id);
     void boot_nice(int nice);
+    void boot_hold(bool on);
     int event_fd() const { return plat::wake_fd(efd_); }
     std::shared_ptr<const Snapshot> take(std::vector<uint32_t>* newest = nullptr,
                                          std::shared_ptr<const Folders>* folders = nullptr,
@@ -180,6 +181,7 @@ private:
     std::shared_ptr<const AlbumArtistList> artists_for(const std::shared_ptr<const Snapshot>& s);
     void publish_artists(const std::shared_ptr<const Snapshot>& s);
     void boot_done();
+    void boot_gate(const char* at);
 
     ScanOptions o_;
     Persist* persist_ = nullptr;
@@ -239,7 +241,8 @@ private:
     std::atomic<uint32_t> gen_{0}, ack_{0};
     std::atomic<pid_t> tid_{0};
     std::mutex boot_mu_;
-    bool boot_ = true;
+    std::condition_variable boot_cv_;
+    bool boot_ = true, boot_hold_ = false;
     int boot_nice_ = 0;
     plat::WakeFd efd_ = plat::kNoWake;
 };

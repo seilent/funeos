@@ -18365,9 +18365,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 }
                 rt.decide(ri);
             }
-        bool anim = app.animating(), sliced = app.take_sliced();
-        library.boot_nice(app.home_enter_on() ? 19 : anim || app.slices_owed() ? 5 : 0);
-        art.enter_nice(app.home_enter_on());
+        bool anim = app.animating(), sliced = app.take_sliced(), entering = app.home_enter_on();
+        library.boot_nice(entering ? 19 : anim || app.slices_owed() ? 5 : 0);
+        library.boot_hold(entering && app.screen_on());
+        art.enter_nice(entering);
 #ifdef FD_SCREEN_OFF_IDLE
         bool still = !anim || app.frame_held(nms) || app.frames_hidden() || (low && low->hold());
         bool wake = app.screen_on() && !lit && !app.frame_held(now_ns() / 1000000) && !(low && low->hold());

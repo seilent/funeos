@@ -123,6 +123,11 @@ void Library::stop()
         cancel_ = true;
     }
     cv_.notify_all();
+    {
+        std::lock_guard<std::mutex> l(boot_mu_);
+        boot_hold_ = false;
+    }
+    boot_cv_.notify_all();
     if (th_.joinable())
         th_.join();
     if (plat::wake_ok(efd_)) {
@@ -554,9 +559,11 @@ ScanStats Library::last() const
 
 bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bool adopted, bool indexed)
 {
+    boot_gate("publish");
     std::vector<uint32_t> nw;
     std::shared_ptr<const Folders> fs;
     std::shared_ptr<const KeyTable> ks = key_table(s);
+    boot_gate("keys");
     PlaylistSet set;
     bool lists = false;
     std::vector<std::string> eq;
@@ -564,8 +571,11 @@ bool Library::publish(const std::shared_ptr<const Snapshot>& s, uint32_t gen, bo
         load_eq_files(dir_, eq);
     if (s->tracks() && !dir_.empty()) {
         nw = newest_albums(*s, dir_, kNewest);
+        boot_gate("newest");
         fs = Folders::build(*s, dir_ + "/" + kPathsFile);
+        boot_gate("folders");
         lists = load_playlists(dir_, s->head().paths_stamp, set);
+        boot_gate("lists");
     }
     std::shared_ptr<const AlbumArtistList> al = s->tracks() ? artists_for(s) : nullptr;
     {
@@ -627,6 +637,32 @@ void Library::boot_nice(int nice)
     }
 }
 
+void Library::boot_hold(bool on)
+{
+    {
+        std::lock_guard<std::mutex> l(boot_mu_);
+        if (on == boot_hold_)
+            return;
+        boot_hold_ = on;
+    }
+    boot_cv_.notify_all();
+}
+
+void Library::boot_gate(const char* at)
+{
+    std::unique_lock<std::mutex> l(boot_mu_);
+    if (!boot_ || !boot_hold_)
+        return;
+    auto t0 = std::chrono::steady_clock::now();
+    boot_cv_.wait(l, [this] { return !boot_ || !boot_hold_; });
+    auto t1 = std::chrono::steady_clock::now();
+    l.unlock();
+    if (log_info_on())
+        log_info("funeos: library boot held %lld ms at %s, free at %lld ms\n",
+                 (long long)std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count(), at,
+                 (long long)std::chrono::duration_cast<std::chrono::milliseconds>(t1.time_since_epoch()).count());
+}
+
 std::shared_ptr<const Snapshot> Library::switch_to(const CardReq& r, uint32_t gen)
 {
     id_ = r.id;
@@ -644,8 +680,10 @@ std::shared_ptr<const Snapshot> Library::switch_to(const CardReq& r, uint32_t ge
     }
     signal_fd(efd_);
     std::shared_ptr<const Snapshot> s;
-    if (known)
+    if (known) {
+        boot_gate("load");
         s = Snapshot::load(dir_, &err);
+    }
     if (s)
         log_info("funeos: library %u tracks from %s\n", s->tracks(), dir_.c_str());
     else if (!dir_.empty())

@@ -4678,7 +4678,7 @@ private:
     bool tab_tap(int up, int pivot, int64_t at, int64_t now, bool loop = true);
     void apply_bt_prefs(int64_t now);
     void pair_confirm(const BtEvent& e, int64_t now);
-    void pair_answer(bool yes);
+    void pair_answer(bool yes, bool hand = false);
     void open_pair_ask(int64_t now);
     void open_pair_code(int64_t now);
     void open_pin_entry(int64_t now);

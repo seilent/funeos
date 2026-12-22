@@ -203,6 +203,7 @@ const std::vector<DataPath>& data_paths()
         {"dev/funecon*", S},
         {"bt/funecon.bonds", S},
         {"bt/pairing.pending", S},
+        {"bt/pairing.ask", S},
         {"player/", S},
         {"player.new/", S},
         {"player.gone/", S},

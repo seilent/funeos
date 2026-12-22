@@ -287,7 +287,7 @@ bool BtCore::list_targeted() const
 
 bool BtCore::trust_want(const BtDevice& d) const
 {
-    if (!trust_phones() || bt_sink_only(d) || pend(d.path))
+    if (!trust_phones() || bt_sink_only(d) || unanswered(d.path))
         return false;
     return d.bonded && (d.path == m_.last_phone || (d.window_paired && d.path == m_.bonding));
 }
@@ -762,9 +762,14 @@ void BtCore::refuse_held()
     if (held_bond_) {
         if (ask_auth_)
             port_.agent_reply(ask_auth_, false, "");
-        if (BtDevice* d = dev(held_dev_))
-            d->window_paired = false;
-        remove_device(held_dev_, "not confirmed on the panel");
+        if (held_stored_) {
+            log_info("funeos: bluetooth pairing from %s not answered, asked again later\n",
+                     bt_masked(held_dev_).c_str());
+        } else {
+            if (BtDevice* d = dev(held_dev_))
+                d->window_paired = false;
+            remove_device(held_dev_, "not confirmed on the panel");
+        }
     } else {
         port_.agent_reply(held_, false, "");
     }
@@ -784,7 +789,7 @@ void BtCore::held_reset()
     held_win_ = BtWindow::None;
     held_ask_ = BtAsk::Code;
     held_by_ = -1;
-    held_bond_ = false;
+    held_bond_ = held_stored_ = false;
     ask_auth_ = 0;
     ask_uuid_.clear();
 }
@@ -927,7 +932,7 @@ void BtCore::key_missing(const std::string& path, bool user)
 bool BtCore::companion_bond(BtDevice& d, int64_t now)
 {
     if (d.path != approved_) {
-        if (!kept(d.path) || pend(d.path))
+        if (!kept(d.path) || unanswered(d.path))
             remove_device(d.path, "window not approved");
         return false;
     }
@@ -1006,6 +1011,8 @@ void BtCore::bond_gone(const std::string& path, bool record)
 {
     if (record) {
         pend_set(path, false);
+        ask_set(path, false);
+        ask_quiet_.erase(path);
         remove_owed_.erase(con::path_addr(path));
     }
     code_hinted_.erase(path);
@@ -1017,7 +1024,7 @@ void BtCore::bond_gone(const std::string& path, bool record)
     }
 }
 
-void BtCore::pair_confirm(uint32_t token, bool yes, int64_t now)
+void BtCore::pair_confirm(uint32_t token, bool yes, int64_t now, bool hand)
 {
     if (!held_ || token != held_) {
         printf("funeos: bluetooth confirm answer %s after the request ended\n", yes ? "yes" : "no");
@@ -1031,6 +1038,10 @@ void BtCore::pair_confirm(uint32_t token, bool yes, int64_t now)
         held_reset();
         source_end(now);
         dirty_ = true;
+        return;
+    }
+    if (held_bond_ && held_stored_ && !yes && !hand) {
+        refuse_held();
         return;
     }
     if (held_bond_) {
@@ -1178,9 +1189,26 @@ void BtCore::ask_bond(BtDevice& d, bool replaces)
         ev_.push_back(e);
         return;
     }
+    ask_raise(d, replaces, false);
+}
+
+void BtCore::ask_stored(BtDevice& d, int64_t now)
+{
+    auto q = ask_quiet_.find(d.path);
+    if (held_ || !d.paired || !asked(d.path) || bt_sink_only(d) || (q != ask_quiet_.end() && now < q->second) ||
+        pend(d.path) || removing_.count(d.path) || m_.window == BtWindow::Receiver ||
+        m_.pending == BtWindow::Receiver || !trust_phones() || gated())
+        return;
+    ask_quiet_[d.path] = now + 2 * kBtAgentMs;
+    ask_raise(d, true, true);
+}
+
+void BtCore::ask_raise(BtDevice& d, bool replaces, bool stored)
+{
     held_ = kAskTokens | ++ask_seq_;
     held_dev_ = d.path;
     held_bond_ = true;
+    held_stored_ = stored;
     BtEvent e;
     e.type = BtEvent::Confirm;
     e.path = d.path;
@@ -1198,7 +1226,9 @@ void BtCore::bond_answer(bool yes, int64_t now)
 {
     std::string path = held_dev_, uuid = ask_uuid_;
     uint32_t auth = ask_auth_;
+    bool stored = held_stored_;
     held_reset();
+    ask_quiet_.erase(path);
     BtDevice* d = dev(path);
     log_info("funeos: bluetooth pairing from %s %s\n",
              bt_masked(d && !d->address.empty() ? d->address.c_str() : path.c_str()).c_str(),
@@ -1209,7 +1239,7 @@ void BtCore::bond_answer(bool yes, int64_t now)
         remove_device(path, "refused on the panel");
         return;
     }
-    if (!pend_set(path, false)) {
+    if (!pend_set(path, false) || !ask_set(path, false)) {
         if (auth)
             port_.agent_reply(auth, false, "");
         remove_device(path, "pairing record not cleared");
@@ -1218,6 +1248,15 @@ void BtCore::bond_answer(bool yes, int64_t now)
         e.path = path;
         e.value = "pairing not saved";
         ev_.push_back(e);
+        return;
+    }
+    if (stored) {
+        dirty_ = true;
+        for (BtPcm& c : m_.pcms)
+            if (c.device == path)
+                pcm_ready(c);
+        if (auth)
+            port_.agent_reply(auth, authorize(path, uuid), "");
         return;
     }
     remove_owed_.erase(con::path_addr(path));
@@ -1253,7 +1292,7 @@ bool BtCore::authorize(const std::string& device, const std::string& uuid)
                                                                    (allowed_headset_.empty() || !saved_up())));
     bool other = (!m_.last_phone.empty() && device != m_.last_phone && audio_up(m_.last_phone)) ||
                  (!handoff_.old.empty() && device == handoff_.old);
-    bool gone = removing_.count(device) != 0 || pend(device) || unkept_.count(device);
+    bool gone = removing_.count(device) != 0 || unanswered(device) || unkept_.count(device);
     bool bonded = d && d->bonded;
     bool who = !gone && (m_.role == BtRole::Receiver
                              ? !none_role() && !other && bonded && !bt_sink_only(*d)
@@ -1322,6 +1361,59 @@ void BtCore::pend_sweep()
             remove_device(d.path, "pairing not answered before a restart");
         else if (d.paired && !removing_.count(d.path) && remove_owed_.count(d.address))
             remove_device(d.path, "removal owed from before");
+}
+
+bool BtCore::asked(const std::string& path) const
+{
+    std::string a = con::path_addr(path);
+    return !a.empty() && std::find(ask_.begin(), ask_.end(), a) != ask_.end();
+}
+
+bool BtCore::unanswered(const std::string& path) const
+{
+    if (pend(path))
+        return true;
+    if (!asked(path))
+        return false;
+    for (const BtDevice& d : m_.devices)
+        if (d.path == path)
+            return !bt_sink_only(d);
+    return true;
+}
+
+bool BtCore::ask_set(const std::string& path, bool on)
+{
+    std::string a = con::path_addr(path);
+    if (a.empty())
+        return false;
+    if ((std::find(ask_.begin(), ask_.end(), a) != ask_.end()) == on)
+        return true;
+    std::vector<std::string> next = ask_;
+    if (on)
+        next.push_back(a);
+    else
+        next.erase(std::remove(next.begin(), next.end(), a), next.end());
+    if (!con::write_list(con_paths().data() + "/bt/pairing.ask", con_uid_, next)) {
+        printf("funeos: bluetooth pairing ask list write failed\n");
+        return false;
+    }
+    ask_ = next;
+    return true;
+}
+
+void BtCore::ask_join(const BtDevice& d)
+{
+    if (!d.paired || kept(d.path) || pend(d.path) || asked(d.path))
+        return;
+    if (!ask_set(d.path, true)) {
+        std::string a = con::path_addr(d.path);
+        if (a.empty())
+            return;
+        ask_.push_back(a);
+        ask_lost_ = true;
+    }
+    log_info("funeos: bluetooth %s asks again, pairing record unread\n",
+             bt_masked(d.address.empty() ? d.path.c_str() : d.address.c_str()).c_str());
 }
 
 void BtCore::repair_end(bool dropped, const char* why)
@@ -1406,7 +1498,7 @@ void BtCore::on_profile(uint32_t token, const std::string& method, const std::st
     conns_.push_back(now);
     int kerr = 0;
     BondKey key = d ? code_key(device, kerr) : BondKey::None;
-    bool code = key == BondKey::Code && !pend(device) && !unkept_.count(device) &&
+    bool code = key == BondKey::Code && !unanswered(device) && !unkept_.count(device) &&
                 !(d->window_paired && device != m_.bonding);
     bool ok = m_.companion && m_.profile && !gated() && d && d->paired && rate && code;
     bool window = ok && m_.window == BtWindow::Companion;
@@ -1722,6 +1814,8 @@ void BtCore::drop_stack(bool lost, const char* end)
     close_companion("", false);
     repair_end(false, "stack down");
     port_.close();
+    if (listed_)
+        pend_bad_ = false;
     connected_ = bluez_ = ready_ = adapter_seen_ = listed_ = false;
     companion_gone_.clear();
     companion_gone_at_ = -1;
@@ -2075,7 +2169,16 @@ void BtCore::on_bus_lost(int64_t now)
         fail(BtRow::Bus, now);
 }
 
-void BtCore::on_listed() { listed_ = true; }
+void BtCore::on_listed()
+{
+    listed_ = true;
+    if (!pend_bad_ || ask_lost_)
+        return;
+    std::string dir = con_paths().data() + "/bt/";
+    if (!con::write_list(dir + "pairing.ask", con_uid_, ask_) ||
+        !con::write_list(dir + "pairing.pending", con_uid_, pend_))
+        printf("funeos: bluetooth pairing record write failed\n");
+}
 
 void BtCore::on_name(const std::string& name, const std::string& owner, int64_t now)
 {
@@ -3633,7 +3736,7 @@ void BtCore::refuse_stray(const std::string& device)
 
 bool BtCore::blocked(const BtPcm& c) const
 {
-    if (pend(c.device) || unkept_.count(c.device))
+    if (unanswered(c.device) || unkept_.count(c.device))
         return true;
     if (removing_.count(c.device))
         return true;
@@ -3980,6 +4083,8 @@ void BtCore::open_pairing(int64_t now)
     }
     if (m_.role != BtRole::Receiver)
         set_role(BtRole::Receiver, "", now);
+    if (held_ && held_stored_)
+        refuse_held();
     if (sw_.active) {
         sw_.window = m_.pending = BtWindow::Receiver;
         dirty_ = true;
@@ -4106,7 +4211,7 @@ void BtCore::close_window()
 }
 
 void BtCore::on_agent(uint32_t token, const std::string& method, const std::string& device, const std::string& uuid,
-                      uint32_t passkey)
+                      uint32_t passkey, int64_t now)
 {
     if (method == "Release" || method == "Cancel") {
         port_.agent_reply(token, true, "");
@@ -4146,6 +4251,8 @@ void BtCore::on_agent(uint32_t token, const std::string& method, const std::stri
         BtDevice* d = dev(device);
         if (d && asks(*d))
             ask_bond(*d);
+        else if (d)
+            ask_stored(*d, now);
         if (held_bond_ && device == held_dev_) {
             ask_auth_ = token;
             ask_uuid_ = uuid;
@@ -4497,6 +4604,8 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
     if (new_uuids)
         was_uuids = d.uuids;
     strs(p, "UUIDs", d.uuids);
+    if (fresh && pend_bad_)
+        ask_join(d);
     bool keyed = fresh && keyed_.erase(d.address) != 0;
     if (d.bonded && (keyed || (!was_bonded && !fresh)) && !in_flow(d.path) && !pend_set(d.path, true)) {
         remove_device(d.path, "pairing record not written");
@@ -4525,6 +4634,7 @@ void BtCore::apply_device(BtDevice& d, const BtProps& p, int64_t now, bool fresh
             if (uint32_t id = call(kBluez, d.path, "org.bluez.Device1", "Disconnect"))
                 disconnects_[id] = d.path;
         }
+        ask_stored(d, now);
     }
     if (!d.connected) {
         if (was_conn) {
@@ -4973,7 +5083,7 @@ std::vector<uint8_t> BtCore::volume_bytes(const BtPcm& c, int n) const
 
 void BtCore::peer_volume(BtPcm& c, const std::vector<uint8_t>& v, int64_t now)
 {
-    if (v.empty() || stray(c) || pend(c.device) || unkept_.count(c.device) ||
+    if (v.empty() || stray(c) || unanswered(c.device) || unkept_.count(c.device) ||
         (sink_gated() && c.transport == "A2DP-sink"))
         return;
     if (removing_.count(c.device))
@@ -6125,12 +6235,15 @@ void BtCore::set_con_env(const std::string& root, uid_t uid, std::function<int64
         bool ok = false;
         struct stat st;
         out.clear();
-        if (con::read_list(f, con_uid_, true, v, ok) && ok)
+        if (con::read_list(f, con_uid_, true, v, ok) && ok) {
             out = v;
-        else if (lstat(f.c_str(), &st) == 0)
+        } else if (lstat(f.c_str(), &st) == 0) {
             printf("funeos: bluetooth %s dropped, not a trusted address list\n", f.c_str());
+            pend_bad_ = true;
+        }
     };
     list("pairing.pending", pend_);
+    list("pairing.ask", ask_);
 }
 
 void BtCore::set_con_live(bool live, int64_t now)

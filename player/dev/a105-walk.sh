@@ -412,7 +412,7 @@ $r
 dtag() {
     case $1 in
     ident/unit | cards/*/chglog.seen) echo state ;;
-    svc/*.store* | svc/*.format* | svc/*.floor | svc/apps/* | apps/floor.bin | bt/companion.token* | bt/lib/* | bt/funecon.bonds | bt/pairing.pending | scrob/auth* | web/* | wifi* | settings.ini.pin | bootlogo.* | dev/funecon* | ident/* | cards/*/chglog.*) echo secret ;;
+    svc/*.store* | svc/*.format* | svc/*.floor | svc/apps/* | apps/floor.bin | bt/companion.token* | bt/lib/* | bt/funecon.bonds | bt/pairing.pending | bt/pairing.ask | scrob/auth* | web/* | wifi* | settings.ini.pin | bootlogo.* | dev/funecon* | ident/* | cards/*/chglog.*) echo secret ;;
     svc/uids.bin | cards/*/library.bin | cards/*/paths.bin | cards/*/playlists.bin) echo state ;;
     settings.ini | eqear.ini | eq/* | eq-* | state.json | cards/*/queue.bin | cards/*/spot.json | cards/*/history.bin | cards/*/pins.bin | cards/*/lyroff.bin | cards/*/books.bin | cards/*/through.txt | cards/*/reads.bin | playlog.bin | playlog.bin.svc | cardlog.bin | cardlog.bin.svc | art/* | svc/*.prefs | svc/events.bin) echo user ;;
     .funeos-dir | sdmnt-stray.* | setup/* | model) echo keep ;;

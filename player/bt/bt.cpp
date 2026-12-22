@@ -245,7 +245,7 @@ void Bt::deliver(int64_t now)
             core_.on_reply(in.id, in.reply, now);
             break;
         case BtInput::Agent:
-            core_.on_agent(in.id, in.name, in.device, in.uuid, in.passkey);
+            core_.on_agent(in.id, in.name, in.device, in.uuid, in.passkey, now);
             break;
         case BtInput::Remote:
             core_.on_remote(in.name);
@@ -388,7 +388,8 @@ void Bt::command(const BtCommand& c, int64_t now)
         if (c.value == "0" && !c.path.empty())
             core_.show_cancel(c.path);
         else
-            core_.pair_confirm((uint32_t)std::strtoul(c.value.c_str(), nullptr, 10), c.n != 0, now);
+            core_.pair_confirm((uint32_t)std::strtoul(c.value.c_str(), nullptr, 10), c.n == 1, now,
+                               c.n != BtCommand::kPanelNo);
         break;
     case BtCommand::PairPin:
         core_.pair_pin((uint32_t)std::strtoul(c.value.c_str(), nullptr, 10), c.pin, now);

@@ -11899,7 +11899,7 @@ void App::dialog_accept(int64_t now)
         return;
     }
     if (dialog_ == DialogKind::PairCode) {
-        pair_answer(item == kYes);
+        pair_answer(item == kYes, true);
         return;
     }
     if (dialog_ == DialogKind::LineOut) {
@@ -54989,7 +54989,7 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
     if (storage_ || busy || !prefs().bt_radio || (e.ask == BtAsk::Pin && kbd_.active())) {
         BtCommand c;
         c.type = BtCommand::PairConfirm;
-        c.n = 0;
+        c.n = BtCommand::kPanelNo;
         c.value = std::to_string(e.token);
         if (e.ask == BtAsk::Show)
             c.path = e.path;
@@ -55180,7 +55180,7 @@ void App::open_pair_code(int64_t now)
         open_dialog(DialogKind::PairCode, pair_title_.c_str(), {kYes, kNo}, 1, now);
 }
 
-void App::pair_answer(bool yes)
+void App::pair_answer(bool yes, bool hand)
 {
     BtCommand c;
     c.type = BtCommand::PairConfirm;
@@ -55194,7 +55194,7 @@ void App::pair_answer(bool yes)
     }
     if (!pair_token_)
         return;
-    c.n = yes ? 1 : 0;
+    c.n = yes ? 1 : hand ? 0 : BtCommand::kPanelNo;
     c.value = std::to_string(pair_token_);
     pair_token_ = 0;
     pair_yes_ = yes && !pair_source_;

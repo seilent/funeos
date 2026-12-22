@@ -214,7 +214,7 @@ public:
     void on_reply(uint32_t id, const BtReply& r, int64_t now);
     void on_gone(const std::string& path, const std::string& reason, int64_t now);
     void on_agent(uint32_t token, const std::string& method, const std::string& device, const std::string& uuid,
-                  uint32_t passkey = 0);
+                  uint32_t passkey, int64_t now);
     void on_key(const std::string& address, bool stored, int64_t now);
     void on_auth_failed(const std::string& address);
     void on_link_down(const std::string& address);
@@ -223,7 +223,7 @@ public:
     void on_profile(uint32_t token, const std::string& method, const std::string& device, int fd, int64_t now);
     void set_companion(bool on, const std::string& phone, int64_t now);
     void companion_pairing(bool open, int64_t now);
-    void pair_confirm(uint32_t token, bool yes, int64_t now);
+    void pair_confirm(uint32_t token, bool yes, int64_t now, bool hand = true);
     void pair_pin(uint32_t token, const std::string& pin, int64_t now);
     void show_cancel(const std::string& path);
     void tick(int64_t now);
@@ -475,6 +475,8 @@ private:
     bool key_sync();
     bool asks(const BtDevice& d) const;
     void ask_bond(BtDevice& d, bool replaces = false);
+    void ask_raise(BtDevice& d, bool replaces, bool stored);
+    void ask_stored(BtDevice& d, int64_t now);
     void bond_answer(bool yes, int64_t now);
     bool authorize(const std::string& device, const std::string& uuid);
     void key_unkept(BtDevice& d);
@@ -485,6 +487,10 @@ private:
     bool pend_set(const std::string& path, bool on);
     bool pend_addr(const std::string& a, bool on);
     void pend_sweep();
+    bool asked(const std::string& path) const;
+    bool ask_set(const std::string& path, bool on);
+    void ask_join(const BtDevice& d);
+    bool unanswered(const std::string& path) const;
     void repair_end(bool dropped, const char* why);
     enum class BondKey { Code, None, Unread };
     BondKey code_key(const std::string& path, int& err) const;
@@ -651,7 +657,9 @@ private:
     bool hosted_ = false, trust_own_ = false, agent_on_ = false, user_ = false;
     uint32_t agent_call_ = 0;
     std::string agent_cap_;
-    std::vector<std::string> pend_;
+    std::vector<std::string> pend_, ask_;
+    std::map<std::string, int64_t> ask_quiet_;
+    bool pend_bad_ = false, ask_lost_ = false;
     std::set<std::string> code_hinted_;
     std::vector<std::string> own_pairs_;
     bool hosted_call(const std::string& dest, const std::string& path, const std::string& iface,
@@ -665,7 +673,7 @@ private:
     bool player_up_ = false;
     bool starting_ = false, exiting_ = false, stop_due_ = false, ready_due_ = false;
     uint32_t held_ = 0, ask_auth_ = 0, ask_seq_ = 0;
-    bool held_bond_ = false, keys_ = false, key_owed_ = false;
+    bool held_bond_ = false, held_stored_ = false, keys_ = false, key_owed_ = false;
     std::string ask_uuid_;
     BtWindow held_win_ = BtWindow::None;
     BtAsk held_ask_ = BtAsk::Code;

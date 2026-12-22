@@ -682,7 +682,18 @@ std::shared_ptr<const Snapshot> Library::switch_to(const CardReq& r, uint32_t ge
     std::shared_ptr<const Snapshot> s;
     if (known) {
         boot_gate("load");
+        auto t0 = std::chrono::steady_clock::now();
+        if (log_info_on())
+            log_info("funeos: library load start at %lld ms\n",
+                     (long long)std::chrono::duration_cast<std::chrono::milliseconds>(t0.time_since_epoch()).count());
         s = Snapshot::load(dir_, &err);
+        if (log_info_on()) {
+            auto t1 = std::chrono::steady_clock::now();
+            log_info("funeos: library load end at %lld ms, %lld ms, %s\n",
+                     (long long)std::chrono::duration_cast<std::chrono::milliseconds>(t1.time_since_epoch()).count(),
+                     (long long)std::chrono::duration_cast<std::chrono::milliseconds>(t1 - t0).count(),
+                     s ? "loaded" : "none");
+        }
     }
     if (s)
         log_info("funeos: library %u tracks from %s\n", s->tracks(), dir_.c_str());

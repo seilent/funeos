@@ -144,6 +144,7 @@ private:
     GlRefuse send_spans(const void* head, size_t n);
     GlRefuse sent_why();
     void track(uint32_t seq, int64_t t);
+    void fence_say(const Pend& p, int64_t t);
     void close_fences();
     const Pend* find(uint32_t seq) const;
 
@@ -151,7 +152,7 @@ private:
     GlState state_ = GlState::Off;
     GlFault fault_ = GlFault::None;
     std::string why_;
-    int sock_ = -1, send_errno_ = 0;
+    int sock_ = -1, send_errno_ = 0, fence_lines_ = 0;
     pid_t pid_ = -1;
     bool reaped_ = true, hung_written_ = false, pend_on_ = false, pend_flush_ = false, decayed_ = false,
          fence_named_ = false, was_up_ = false;

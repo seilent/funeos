@@ -154,6 +154,8 @@ private:
     }
     void gpu_bump();
     void gpu_done_store();
+    void gpu_own_at(int i);
+    int gpu_open_rows() const;
     void gpu_mixed(const char* what);
     bool gpu_kept(const GlClient& g) const;
     int ntgt() const { return ngb_; }
@@ -200,6 +202,8 @@ private:
     void gpu_split(GlFrameCmd& c, GlPostParts& parts, const Rect* up, int un);
     int64_t gpost_[3] = {}, gready_[3] = {}, gdone_at_[3] = {}, gsent_at_[3] = {}, flip_gpu_ns_ = -1;
     int64_t flip_ready_ns_ = -1, flip_post_ns_ = -1, flip_done_ns_ = -1, flip_sent_ns_ = -1;
+    int64_t gready_last_ = 0;
+    std::atomic<int64_t> gown_ns_{-1};
     uint32_t flip_seq_ = 0;
     std::vector<PoolBuf> pool_;
     SlotTable* table_ = nullptr;

@@ -3295,6 +3295,7 @@ private:
     void exit_stack();
     void turn_land(int64_t now);
     void np_end();
+    void np_open_ahead(bool on);
     void playing_rows();
     bool np_commit_due(int64_t now) const;
     bool postpone_now() const;

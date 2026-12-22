@@ -11,6 +11,7 @@
 #include <set>
 #include <dirent.h>
 #include <fcntl.h>
+#include <linux/sync_file.h>
 #include <sys/ioctl.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
@@ -29,6 +30,8 @@ namespace fd {
 namespace gp = glproto;
 
 namespace {
+
+constexpr int kFenceLines = 1024;
 
 int64_t mono_ns()
 {
@@ -925,6 +928,8 @@ void GlClient::service()
         if (p.done && !p.signaled) {
             pollfd q = {p.fence, POLLIN, 0};
             p.signaled = ::poll(&q, 1, 0) == 1 && (q.revents & POLLIN);
+            if (p.signaled && log_frames_on())
+                fence_say(p, t);
         }
     if (state_ == GlState::Starting && t >= init_at_)
         fail(GlFault::Init, "no HELLO in " + std::to_string(cfg_.init_ns / 1000000) + " ms");
@@ -1169,6 +1174,22 @@ void GlClient::track(uint32_t seq, int64_t t)
     stats_.frames++;
     inflight_++;
     busy_at_ = t;
+}
+
+void GlClient::fence_say(const Pend& p, int64_t t)
+{
+    if (fence_lines_ >= kFenceLines)
+        return;
+    sync_fence_info f{};
+    sync_file_info s{};
+    s.num_fences = 1;
+    s.sync_fence_info = (uint64_t)(uintptr_t)&f;
+    int64_t sig = ::ioctl(p.fence, SYNC_IOC_FILE_INFO, &s) == 0 && f.status > 0 ? (int64_t)f.timestamp_ns : -1;
+    auto ms = [&](int64_t at) { return at >= 0 && p.sent_at >= 0 ? (double)(at - p.sent_at) / 1e6 : -1.0; };
+    log_info("funeos: gl seq %u fence: sent at %lld us, done %.1f, signal %.1f, seen %.1f ms\n", p.seq,
+             (long long)(p.sent_at / 1000), ms(p.done_at), ms(sig), ms(t));
+    if (++fence_lines_ == kFenceLines)
+        log_info("funeos: gl seq fence: %d lines logged, no more\n", kFenceLines);
 }
 
 const GlClient::Pend* GlClient::find(uint32_t seq) const

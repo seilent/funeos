@@ -84,7 +84,7 @@ template <> struct SlotTail<0> {
 
 enum class GpuDefer : uint8_t { None, Run, Named };
 
-constexpr uint8_t kSlotRest = 1, kSlotAhead = 2;
+constexpr uint8_t kSlotRest = 1, kSlotAhead = 2, kSlotOpen = 4, kSlotWatch = 8;
 constexpr int kGpuCopyRows = 320;
 constexpr int kOwedEvery = 4;
 
@@ -155,6 +155,10 @@ public:
     bool rest_copy(uint32_t seq, GlDraw& d, int slot = 0, uint32_t layer = 0, uint32_t version = 0);
     bool rest_owed() const;
     bool copy_owed(int slot, uint32_t layer, uint32_t version) const { return copy_at(slot, layer, version) >= 0; }
+    bool edge_owed(const GlFrameCmd& c, uint32_t since, int& slot, uint32_t& layer, uint32_t& version) const;
+    void ahead_open(int slot, bool on);
+    void open_rows(int rows) { open_rows_ = rows; }
+    uint32_t commits() const { return commits_; }
     void redirty(const uint32_t* ids, size_t n);
     void spans(int slot, Rect dirty, const Rect* paid, int fold);
     void respan(const glproto::Span* s, size_t n);
@@ -174,7 +178,7 @@ public:
 
 private:
     struct Rec : SlotBuf, SlotSpans<board::kGlUpSpans> {
-        uint32_t last = 0;
+        uint32_t last = 0, wrote_at = 0;
         bool dirty = false, whole = false;
         uint32_t layer = 0, version = 0;
         int rows = 0, first = 0, gx = 0;
@@ -207,7 +211,7 @@ private:
     void span_ring(int slot, int j);
     int wipe_take(int room, int64_t& left);
     void copy_say(const char* how, uint32_t seq, const Rec& b, int y0, int y1);
-    static bool rest_ok(const Slot& sl, int j);
+    static bool rest_ok(const Slot& sl, int j, bool packed = false);
     template <class Slots> static auto rest_pick(Slots& slots, int pass) -> decltype(&slots.front().b[0]);
     int copy_at(int slot, uint32_t layer, uint32_t version) const;
     int owed_pick() const;
@@ -217,9 +221,9 @@ private:
     bool owed_go_ = false;
     int owed_rest_ = 0, owed_forced_ = 0, owed_skips_ = 0;
     Rec* used_[kGlMaxDraws][kGlSrcs] = {};
-    uint32_t skips_ = 0, guard_ = 0;
+    uint32_t skips_ = 0, guard_ = 0, commits_ = 0;
     uint64_t upload_ = 0;
-    int copy_lines_ = 0;
+    int copy_lines_ = 0, open_rows_ = board::kGlOwnAhead;
 };
 
 enum class GpuLand { Wait, Shown, Gone };

@@ -398,7 +398,7 @@ bool GlBackend::open()
         GpuKeyDef d = gpu_key_def(k);
         live[(size_t)k - 1] = std::max(1, d.bufs);
         if (kinds.empty() || d.cls < 0 || d.cls >= (int)classes_.size() || classes_[(size_t)d.cls].group ||
-            d.kind == GpuKind::Group || d.packed)
+            d.kind == GpuKind::Group)
             continue;
         kinds[(size_t)k - 1] = (uint8_t)(kSlotRest | (d.kind == GpuKind::Band && !d.piece ? kSlotAhead : 0));
     }
@@ -1684,6 +1684,9 @@ void GlBackend::rest_step(const RestTick& tick)
     }
     if (log_info_on())
         warm_said();
+    edge_quiet_ = !(tick.input || tick.finger || tick.down || tick.press);
+    if (!edge_quiet_)
+        edge_end("input");
     if (!tick.pan && !tick.drawing && !tick.press && !tick.pan_wait && !tick.down && !tick.input && !tick.finger &&
         !run_.in_hold)
         rest_post(0, 0, 0);
@@ -3011,6 +3014,22 @@ void GlBackend::master_warm(const FrameSources& src, uint16_t layer, uint32_t ve
     master_ink(key);
 }
 
+void GlBackend::ahead_open(const uint16_t* layers, int n, bool on)
+{
+    if constexpr (kCopyClasses > 0) {
+        for (int i = 0; i < n; i++)
+            if (int key = gpu_painted_key(layers[i]) ? gpu_painted_key(layers[i]) : gpu_master_key(layers[i]))
+                table_.ahead_open(key, on);
+        issue_on_ = on && log_frames_on();
+        issue_go_ = false;
+        issue_np_ = 4;
+    } else {
+        (void)layers;
+        (void)n;
+        (void)on;
+    }
+}
+
 void GlBackend::masters_ahead(const FrameSources& src, int64_t& budget)
 {
     for (int key = 1; key < (int)master_.size() && budget > 0; key++) {
@@ -3065,6 +3084,14 @@ bool GlBackend::rest_post(int slot, uint32_t layer, uint32_t version)
         (void)version;
     }
     return false;
+}
+
+void GlBackend::edge_end(const char* why)
+{
+    if (!std::exchange(edge_, false) || !edge_holds_)
+        return;
+    issue_go_ = issue_on_;
+    log_info("funeos: gl edge %s %s: %d copies in %d holds\n", edge_label_, why, edge_copies_, edge_holds_);
 }
 
 int GlBackend::master_copy_slot(const FrameSources& src, uint16_t layer, uint32_t version, uint32_t& id) const
@@ -4399,6 +4426,16 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
     bool quiet = false, fresh = !joins(f, o.seq);
     rest_ = false;
     if (fresh) {
+        uint32_t from = std::exchange(run_from_, table_.commits());
+        if (!edge_ || !edge_holds_ || std::strcmp(edge_label_, f.label) != 0) {
+            edge_end("frame");
+            if constexpr (kCopyClasses > 0) {
+                edge_ = edge_quiet_;
+                edge_label_ = f.label;
+                edge_holds_ = edge_copies_ = 0;
+                edge_since_ = from;
+            }
+        }
         run = Run{};
         run.label = f.label;
         run.phase = f.phase;
@@ -4639,6 +4676,26 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         owed_ = owed_.unite(owe());
         return Shown::Held;
     };
+    if (post && edge_) {
+        int slot = 0;
+        uint32_t layer = 0, version = 0;
+        if (edge_holds_ >= kGpuEdgeHolds) {
+            edge_end("bound");
+        } else if (table_.edge_owed(cmd_, edge_since_, slot, layer, version)) {
+            if (!edge_holds_)
+                log_info("funeos: gl edge %s armed seq %llu: slot %d layer %u ver %u\n", edge_label_,
+                         (unsigned long long)o.seq, slot, (unsigned)layer, (unsigned)version);
+            bool sent = rest_post(slot, layer, version);
+            edge_holds_++;
+            edge_copies_ += sent;
+            log_info("funeos: gl edge %s copy %d: slot %d layer %u ver %u, posted %d\n", edge_label_, edge_holds_, slot,
+                     (unsigned)layer, (unsigned)version, sent ? 1 : 0);
+            ahead_back();
+            return held();
+        } else {
+            edge_end("done");
+        }
+    }
     if (post && flat_.used) {
         uint32_t fseq = 0;
         if (GpuPost fr = p.gpu_flatten(flat_.cmd, flat_.key, flat_.buf, fseq); fr != GpuPost::Posted)
@@ -4654,7 +4711,11 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         if (!same_rect(Rect{cmd_.damage.x0, cmd_.damage.y0, cmd_.damage.x1, cmd_.damage.y1}, f.damage))
             pp.n = 0;
         pp.covers = pp.n && gl_solid_covers(cmd_, kScreen, kPortraitW, kPortraitH);
+        if (issue_on_)
+            cmd_.flags |= kGlCmdIssue;
         GpuPost r = p.gpu_present(cmd_, pp, seq);
+        if (issue_on_ && issue_go_ && r == GpuPost::Posted && --issue_np_ <= 0)
+            issue_on_ = false;
         ahead_back();
         int64_t lower_ns = prof::mono_ns() - lower_at_;
         if constexpr (kGlPartLayer)

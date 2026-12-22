@@ -469,8 +469,11 @@ struct Gpu {
     std::vector<Prog> linked;
     bool strip_on = true, snap_on = true, own_log = false, no_clear = false, slot_read = false;
     int draw_time = 0, timed = 0, frame_time = 0, frame_lines = 0, tail_lines = 0, own_lines = 0, own_made = 0;
+    int issue_slow = 0;
     GLint max_tex = 0;
     std::vector<double> draw_us;
+    std::vector<float> issue_us;
+    std::vector<std::string> issue_last;
     Buf mixh;
     float lin_off = fd::kGlLinOff, tie = 0, vw = 0, vh = 0;
     std::map<uint32_t, Buf> bufs;
@@ -1027,6 +1030,36 @@ void frame_say(Gpu& g, uint32_t seq, double recv, double issued, double end)
     say("frametime seq %u recv %.0f issued %.0f end %.0f sent %.0f", seq, recv, issued - recv, end - recv, sent - recv);
     if (++g.frame_lines == kFrameLines)
         say("frametime: %d frames logged, no more", kFrameLines);
+}
+
+constexpr int kIssueSlow = 12;
+constexpr size_t kIssueLast = 4;
+constexpr double kIssueUs = 4000;
+
+void issue_say(Gpu& g, const fd::GlFrameCmd& c, uint32_t seq, double own, double pre, double draws, double end)
+{
+    char b[128];
+    snprintf(b, sizeof b, "seq %u: own %.0f pre %.0f draws %.0f us:", seq, pre - own, draws - pre, end - draws);
+    std::string line = b;
+    for (uint32_t i = 0; i < c.count && i < g.issue_us.size(); i++) {
+        snprintf(b, sizeof b, " d%u op%u/%u %.0f", i, (unsigned)c.draws[i].op, c.draws[i].src[0], g.issue_us[i]);
+        line += b;
+    }
+    if (end - own >= kIssueUs && g.issue_slow < kIssueSlow) {
+        g.issue_slow++;
+        say("drawissue %s", line.c_str());
+        return;
+    }
+    g.issue_last.push_back(std::move(line));
+    if (g.issue_last.size() > kIssueLast)
+        g.issue_last.erase(g.issue_last.begin());
+}
+
+void issue_flush(Gpu& g)
+{
+    for (const std::string& l : g.issue_last)
+        say("drawissue %s", l.c_str());
+    g.issue_last.clear();
 }
 
 int gl_end(Gpu& g, const Buf&)
@@ -1833,6 +1866,10 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
     if ((c.flags & fd::kGlCmdSlotRead) &&
         (!g.slot_read || (int64_t)(c.damage.x1 - c.damage.x0) * (c.damage.y1 - c.damage.y0) > (int64_t)kPx))
         bad("slot read", f.type, (ssize_t)n);
+    bool issue = g.own_log && (c.flags & fd::kGlCmdIssue);
+    if (g.own_log && !issue && !g.issue_last.empty())
+        issue_flush(g);
+    double i_own = issue ? mono_us() : 0;
     std::set<uint32_t> fresh;
     bool dirty = gp::rebinds(c, [&](uint32_t id) { fresh.insert(id); });
     if constexpr (kUp) {
@@ -1892,6 +1929,7 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
             own_sum(g, f.seq);
     }
     const Buf& t = g.bufs[c.target];
+    double i_pre = issue ? mono_us() : 0;
     double at = 0;
     if (g.draw_time) {
         g.gl.Finish();
@@ -1923,12 +1961,16 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
     g.gl.ClearColor((c.ground >> 16 & 0xFF) / 255.0f, (c.ground >> 8 & 0xFF) / 255.0f, (c.ground & 0xFF) / 255.0f, 0);
     if (!g.no_clear && !(c.flags & fd::kGlCmdNoClear))
         g.gl.Clear(GL_COLOR_BUFFER_BIT);
+    double i_draws = issue ? mono_us() : 0;
+    if (issue)
+        g.issue_us.assign(c.count, 0.0f);
     for (uint32_t i = 0; i < c.count; i++) {
         const GlDraw& d = c.draws[i];
         fd::GlRect r{std::max(d.clip.x0, c.damage.x0), std::max(d.clip.y0, c.damage.y0),
                      std::min(d.clip.x1, c.damage.x1), std::min(d.clip.y1, c.damage.y1)};
         if (r.x0 >= r.x1 || r.y0 >= r.y1)
             continue;
+        double i_at = issue ? mono_us() : 0;
         scissor(g, r);
         if (d.op == GlOp::Mix && (d.mode & fd::kGlMixHalf))
             mix_upscale(g, d);
@@ -1937,7 +1979,11 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         else
             draw(g, d);
         draw_timed(g, i + 1, at);
+        if (issue)
+            g.issue_us[i] = (float)(mono_us() - i_at);
     }
+    if (issue)
+        issue_say(g, c, f.seq, i_own, i_pre, i_draws, mono_us());
     draw_times_say(g, c);
     double issued = g.frame_time ? mono_us() : 0;
     tail_say(g, f, n, recv, issued);

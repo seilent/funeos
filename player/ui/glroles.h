@@ -66,6 +66,7 @@ constexpr int64_t kGpuUpTick = board::kGpuUpTick;
 constexpr int64_t kGpuUpOver = kGpuUpTick + kGpuUpTick * 3 / 100;
 constexpr int64_t kGpuBeginMs = board::kGpuBeginMs;
 constexpr int kGpuHolds = board::kGpuHolds;
+constexpr int kGpuEdgeHolds = board::kGpuEdgeHolds;
 constexpr int64_t kGpuPaintRate = board::kGpuPaintRate;
 constexpr int64_t kGpuPaintTick = board::kGpuPaintTick;
 constexpr int64_t kGpuPostSlackNs = 1000000;

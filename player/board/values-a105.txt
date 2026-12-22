@@ -350,6 +350,11 @@ trait kGpuPaintRate 0
 trait kGpuPaintTick 552960
 trait kGpuBeginMs 50
 trait kGpuHolds 3
+trait kGpuEdgeHolds 2
+trait kGlOpenSpanNs 13400000
+trait kGlOpenRowNs 15000
+trait kGlOpenCopyNs 1300000
+trait kGlOpenUpTick 1386240
 trait kGpuPoolKb 262144
 trait kGlRoutes {CpuSession,CpuSession,CpuRun,CpuRun,CpuFrame,CpuRun,CpuFrame,LastWhole}
 trait kGlLoss Cpu

@@ -352,6 +352,7 @@ void GpuDevice::gpu_service()
                     gst_[i] = s.scan_dark() ? GState::Free : GState::Ready;
                     gstats_.drops += s.scan_dark();
                     gready_[i] = now_ns();
+                    gpu_own_at(i);
                     tlast_[i] = gidx_[i];
                     tfull_[i] = false;
                 }
@@ -433,6 +434,20 @@ void GpuDevice::gpu_flip()
     flip_sent_ns_ = gsent_at_[best] >= gpost_[best] ? gsent_at_[best] - gpost_[best] : -1;
     s.scan_flipped();
     gstats_.flips++;
+}
+
+void GpuDevice::gpu_own_at(int i)
+{
+    gown_ns_.store(gready_[i] - std::max(gpost_[i], gready_last_), std::memory_order_relaxed);
+    gready_last_ = gready_[i];
+}
+
+int GpuDevice::gpu_open_rows() const
+{
+    int64_t own = gown_ns_.load(std::memory_order_relaxed);
+    if (own < 0 || board::kGlOpenRowNs <= 0)
+        return board::kGlOwnAhead;
+    return (int)std::max<int64_t>((board::kGlOpenSpanNs - own) / std::max<int64_t>(board::kGlOpenRowNs, 1), 0);
 }
 
 void GpuDevice::gpu_bump()
@@ -597,6 +612,7 @@ GpuPost GpuDevice::gpu_present(const GlFrameCmd& cmd, GlPostParts& parts, uint32
     gidx_[i] = idx;
     seq = s.scan_screen_seq();
     gpu_seq_ = seq;
+    table_->open_rows(gpu_open_rows());
     table_->commit(seq, c);
     if constexpr (Presenter::kScanCopy) {
         gpu_part_srcs(&c);
@@ -667,6 +683,7 @@ GpuPost GpuDevice::gpu_flatten(const GlFrameCmd& cmd, int slot, int buf, uint32_
     }
     seq = s.scan_next_seq();
     flat_seq_ = seq;
+    table_->open_rows(gpu_open_rows());
     table_->commit(seq, c);
     flat_.push_back(seq);
     gpu_done_store();

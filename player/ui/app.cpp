@@ -8838,6 +8838,7 @@ void App::np_end()
     mv_.np_glyph_r = mv_.np_leave_r = Rect{};
     mv_.np_glyph_q.clear();
     mv_.np_leave_q.clear();
+    np_open_ahead(false);
 #ifdef FD_GL
     if (!np_pose_)
         np_band_drop();
@@ -31839,6 +31840,7 @@ void App::open_now_playing(int64_t now, bool knob)
     mv_.np_nav_look = nav_drawn_;
     phase_ = Phase::NpEnter;
     move_start(MoveKind::T7, now);
+    np_open_ahead(true);
     if (pend) {
         np_wait_ = true;
         move_.hold(kNpInGroup);
@@ -36699,10 +36701,11 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
         if (n.band && n.painted && n.rows < std::min(n.t.h, n.avail))
             a.backend_.upload(gl::Np, n, budget);
         a.np_band_put(n, budget, slack);
+        int64_t more = a.backend_.open_more();
         int64_t rest = std::min<int64_t>({slack - (int64_t)(a.backend_.stats().upload - sent),
-                                          a.gpu_rest_tick_ - a.backend_.ahead_used(), budget});
+                                          a.gpu_rest_tick_ - a.backend_.ahead_used(), budget + more});
         if (rest > 0 && !a.np_pend_ && a.np_.by_ops())
-            a.np_fill(rest, -1);
+            a.np_fill(rest, more > 0 ? a.backend_.paint_budget() + more : -1);
         return;
     }
     if (a.move_.kind() == MoveKind::T8) {
@@ -37334,6 +37337,15 @@ void App::np_pose_end()
     for (Rect r : std::exchange(mv_.np_owed, {}))
         np_band_add(r);
     np_band_drop();
+}
+
+void App::np_open_ahead(bool on)
+{
+    backend_.ahead_open(kNpRestLayers, (int)(sizeof kNpRestLayers / sizeof kNpRestLayers[0]), on);
+    for (uint16_t i = 0; i < kNpArts; i++) {
+        uint16_t art = (uint16_t)(kNpArt0 + i);
+        backend_.ahead_open(&art, 1, on);
+    }
 }
 
 void App::np_fill(int64_t& budget, int64_t allow)

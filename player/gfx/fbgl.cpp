@@ -607,6 +607,7 @@ void GpuDevice::gpu_win_done(GlClient& g)
         gst_[i] = GState::Free;
         int64_t now = now_ns();
         gready_[i] = now;
+        gpu_own_at(i);
         tlast_[i] = gidx_[i];
         tfull_[i] = false;
         if (gframe_[i]) {

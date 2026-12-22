@@ -709,6 +709,7 @@ public:
         copy = std::exchange(scratch_copy_ns_, 0);
     }
     void masters_ahead(const FrameSources& src, int64_t& budget);
+    void ahead_open(const uint16_t* layers, int n, bool on);
     void master_ink(int key);
     void master_warm(const FrameSources& src, uint16_t layer, uint32_t version, int64_t& budget, bool both = false);
     void touch(const FrameSources& src, uint16_t layer, const PaintedExt& e);
@@ -774,6 +775,7 @@ public:
     int64_t twins_owed() const { return twins_owed_; }
     void set_paint_budget(int64_t bytes) { paint_tick_ = bytes; }
     int64_t paint_budget() const { return paint_tick_; }
+    static constexpr int64_t open_more() { return std::max<int64_t>(0, board::kGlOpenUpTick - kGpuUpTick); }
     void joint(bool on) { joint_ = on; }
     void rest_paint(bool on) { rest_paint_ = on; }
     bool holding() const { return run_.in_hold; }
@@ -1039,6 +1041,7 @@ private:
     int master_key(uint16_t layer) const;
     int master_copy_slot(const FrameSources& src, uint16_t layer, uint32_t version, uint32_t& id) const;
     bool rest_post(int slot, uint32_t layer, uint32_t version);
+    void edge_end(const char* why);
     uint16_t layer_of(int key) const;
     int set_key(uint16_t layer) const;
     bool in_sets(uint16_t layer) const;
@@ -1163,6 +1166,10 @@ private:
     uint32_t posted_seq_ = 0, frame_ = 0, pool_gen_ = 0, stamp_ = 0;
     int64_t rest_up_ = 0, rest_at_ = -1;
     int rest_gate_ = 0;
+    bool edge_ = false, edge_quiet_ = true, issue_on_ = false, issue_go_ = false;
+    const char* edge_label_ = "";
+    int edge_holds_ = 0, edge_copies_ = 0, issue_np_ = 0;
+    uint32_t edge_since_ = 0, run_from_ = 0;
     uint64_t warm_aside_ = 0;
     bool rest_due_ = false, no_key_ = false, src_said_ = false, in_run_ = false, warm_bind_ = false, busy_now_ = false;
     bool parts_said_ = false;

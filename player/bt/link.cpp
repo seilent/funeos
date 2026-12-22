@@ -442,7 +442,7 @@ void BtLink::on_event(BtEvent& e, int64_t now)
         }
         if (e.path == refused_)
             refused_.clear();
-        if (e.sink && player_)
+        if (e.sink && player_ && !player_->mix_scope())
             player_->yield_to_live();
         if (!e.sink && wired_) {
             skipped_path_ = e.path;
@@ -480,7 +480,8 @@ void BtLink::on_event(BtEvent& e, int64_t now)
                 send_delay(fa::live_plan(live_rate_, fa::live_at(lp, live_rate_, lp.period), fa::live_sink_frames(lp)));
             if (player_)
                 player_->line_live();
-            live_token_ = engine_->live(e.pcm_fd, pcm_format(e.format, e.rate, e.channels), lp);
+            live_token_ = engine_->live(e.pcm_fd, pcm_format(e.format, e.rate, e.channels), lp,
+                                        player_ && player_->mix_scope());
             last_volume_ = last_sent_ = -1;
             log_info("funeos: bluetooth receive %s, format 0x%04x, %u Hz at %lld ms\n", bt_masked(e.path).c_str(),
                      e.format, e.rate, (long long)now);
@@ -629,7 +630,8 @@ void BtLink::on_event(BtEvent& e, int64_t now)
             log_info("funeos: bluetooth remote %s dropped, usb dac\n", e.value.c_str());
             break;
         }
-        if ((e.value == "Play" || e.value == "PlayPause") && phone_active())
+        if ((e.value == "Play" || e.value == "PlayPause") && phone_active() &&
+            !(player_->mix_scope() && player_->playing()))
             break;
         if (e.value == "Play")
             player_->resume();

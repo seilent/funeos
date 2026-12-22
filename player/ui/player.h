@@ -274,6 +274,7 @@ public:
 #endif
     bool set_dop(bool on);
     bool set_mix_scope(bool on);
+    bool mix_scope() const { return board::kHybrid && mix_scope_; }
     bool set_dsd_output(DsdOutput o);
     void set_jack_output(JackOutput o);
     void set_usb_out(bool in);

@@ -842,7 +842,8 @@ struct Walk {
             return stop(now, "resume has no player state");
         if (!acted && app.phase() != Phase::Np)
             return stop(now, "resume needs Now Playing");
-        if (!acted && (app.receiver_hold() || app.phone_track()))
+        bool rx = app.hybrid_on() ? app.receiver_link() && !playing() : app.receiver_hold();
+        if (!acted && (rx || app.phone_track()))
             return stop(now, "resume is refused in the receiver role");
         if (playing())
             return done(now, kHoldMs);
@@ -869,7 +870,7 @@ struct Walk {
         std::string r = app.now_playing().repeat_word();
         if (r == "one")
             return done(now, kHoldMs);
-        if (!acted && (app.receiver_hold() || app.phone_track()))
+        if (!acted && ((app.receiver_hold() && !app.hybrid_on()) || app.phone_track()))
             return stop(now, "repeat is refused in the receiver role");
         if (!book_queue)
             return stop(now, "repeat has no player state");
@@ -939,7 +940,7 @@ struct Walk {
         }
         if (app.phase() != Phase::Home || !app.quickplay_front())
             return stop(now, "Quickplay is not in front");
-        if (app.receiver_hold() || app.phone_track())
+        if ((app.receiver_hold() && !app.hybrid_on()) || app.phone_track())
             return stop(now, "quickplay playing is refused in the receiver role");
         if (!app.quickplay().playing_shown())
             return skip(now, "nothing is playing");

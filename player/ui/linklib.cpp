@@ -823,7 +823,7 @@ LinkResult App::link_action(const LinkCommand& c, int64_t now, LogBy by)
             rescan_n_ = n;
         return LinkResult{};
     case a::shuffleLibrary:
-        if (receiver_hold())
+        if (receiver_hold() && !hybrid_on())
             return LinkResult{proto::err::refused, kLinkReceiver};
         if (dac_held())
             return LinkResult{proto::err::refused, kLinkUsbDac};

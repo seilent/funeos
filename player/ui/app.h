@@ -1042,6 +1042,9 @@ public:
     int shot_press_layer() const { return pan_press_.layer; }
     bool bt_scope() const;
     bool receiver_hold() const;
+    bool hybrid_on() const { return board::kHybrid && prefs().bt_hybrid; }
+    bool link_scope() const { return bt_scope() || (hybrid_on() && link_held_); }
+    bool receiver_link() const { return bt_present_ && bt_.role == BtRole::Receiver && link_scope(); }
     bool phone_track() const;
     bool hold_phone() const;
     bool web_track() const { return web_now_.play != 0 && !phone_.active && !dac_held(); }
@@ -2332,7 +2335,7 @@ public:
     int64_t sleep_alarm_ms(int64_t now, bool* timer = nullptr) const;
     bool bt_holds_sleep() const;
     bool bt_link_holds() const;
-    bool bt_audio_connected() const { return bt_connected(bt_, bt_scope()) != nullptr; }
+    bool bt_audio_connected() const { return bt_connected(bt_, link_scope()) != nullptr; }
     bool route_holds_sleep() const;
     bool sleep_log_due(SleepBlock b);
     void note_off_input(int64_t now)
@@ -2870,6 +2873,8 @@ private:
     void usb_debug_changed(bool on);
     void debug_tick(int64_t now);
     bool usb_audio_refused() const;
+    bool bt_holds_dac() const;
+    bool guard_gated() const;
     bool enter_usb_dac(int64_t now);
     void usb_dac_take(int64_t now);
     void leave_usb_dac(int64_t now);
@@ -4661,6 +4666,8 @@ private:
     void swipe_take(fx x, int64_t now);
     void refresh_bt_sub(int64_t now);
     void bt_scope_edge(int64_t now);
+    void link_hold(int64_t now);
+    void hybrid_off();
     void bt_want(bool page);
     enum class RxDo : uint8_t { Answer, Pick, Leave, Switch, Push };
     RxDo rx_ask_rows(bool take, LinkResult& r) const;
@@ -6925,7 +6932,9 @@ private:
     uint32_t jack_hits_ = 0;
     bool link_glyph_ = false;
     std::string link_name_;
-    bool force_scope_ = false, scope_sent_ = false, rx_hold_seen_ = false, was_playing_ = false, output_sent_ = true;
+    bool force_scope_ = false, rx_hold_seen_ = false, was_playing_ = false, output_sent_ = true;
+    bool link_held_ = false, page_seen_ = false;
+    int scope_sent_ = 0;
     BtPhone phone_, phone_view_, nudge_phone_;
     bool phone_track_ = false, flip_owed_ = false, flip_np_ = false, flip_hold_ = false;
     int64_t flip_at_ = -1, phone_out_at_ = -1;

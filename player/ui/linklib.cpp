@@ -117,7 +117,7 @@ void App::link_present(int64_t work_us, uint32_t budget_us)
 DelWhy App::link_delete(const std::shared_ptr<const Snapshot>& snap, bool album, uint32_t index, uint32_t count,
                         uint64_t& token)
 {
-    DelWhy w = delete_check(lib_card_, lib_gen_);
+    DelWhy w = delete_check(lib_card_, lib_gen_, snap && area_target(*snap, album, index));
     if (w != DelWhy::Ok)
         return w;
     if (!snap || index >= (album ? snap->albums() : snap->tracks()))
@@ -129,7 +129,7 @@ DelWhy App::link_delete(const std::shared_ptr<const Snapshot>& snap, bool album,
 DelWhy App::link_trash(const std::shared_ptr<const Snapshot>& snap, bool album, uint32_t index, uint32_t count,
                        std::vector<uint32_t>& tracks, std::vector<std::string>& rel)
 {
-    DelWhy w = delete_check(lib_card_, lib_gen_);
+    DelWhy w = delete_check(lib_card_, lib_gen_, snap && area_target(*snap, album, index));
     if (w != DelWhy::Ok)
         return w;
     if (!snap || index >= (album ? snap->albums() : snap->tracks()))

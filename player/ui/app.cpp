@@ -24417,7 +24417,7 @@ void App::delete_song(int64_t now)
     }
     if (file)
         title = rec.path.substr(rec.path.rfind('/') + 1);
-    if (delete_refused(what, title, delete_check(delete_card_, delete_gen_), now))
+    if (delete_refused(what, title, delete_check(delete_card_, delete_gen_, area_rel(rec.path)), now))
         return;
     uint64_t token = 0;
     DelAsk ask{lib, false, track, file ? delete_count_ : 1, delete_card_, title, file};
@@ -24429,10 +24429,21 @@ bool card_rel(const std::string& rel)
     return !rel.empty() && rel[0] != '/' && rel[0] != '.' && rel.find("/.") == std::string::npos;
 }
 
-DelWhy App::delete_check(const std::string& card, uint32_t gen)
+bool area_target(const Snapshot& lib, bool album, uint32_t index)
 {
-    if ((sys_ && sys_->card_id() != card) || gen != lib_gen_ || (card_gen_ && card_gen_() != lib_gen_))
+    uint32_t t = !album ? index
+                 : index < lib.albums() && lib.album(index).count ? lib.album_track(lib.album(index).first)
+                                                                  : kNone;
+    PathRec rec;
+    return t < lib.tracks() && lib.path(t, rec) && area_rel(rec.path);
+}
+
+DelWhy App::delete_check(const std::string& card, uint32_t gen, bool area)
+{
+    if ((sys_ && !area && sys_->card_id() != card) || gen != lib_gen_ || (card_gen_ && card_gen_() != lib_gen_))
         return DelWhy::Changed;
+    if (area)
+        return persist_ ? DelWhy::Ok : DelWhy::Card;
     if (!card_ok())
         return DelWhy::Card;
     errno = 0;
@@ -24499,8 +24510,9 @@ DelWhy App::delete_paths(const DelAsk& a, DelOrigin o, std::vector<uint32_t>& tr
     std::vector<uint8_t> ok;
     bool clean = (!a.album || album_deletable(lib, a.index, tracks)) && lib->paths(tracks, rel, ok) &&
                  std::find(ok.begin(), ok.end(), 0) == ok.end();
+    bool area = !rel.empty() && area_rel(rel[0]);
     for (size_t i = 0; clean && i < rel.size(); i++)
-        clean = card_rel(rel[i]);
+        clean = card_rel(rel[i]) && area_rel(rel[i]) == area;
     return clean ? DelWhy::Ok : DelWhy::Path;
 }
 
@@ -24512,19 +24524,23 @@ DelWhy App::delete_run(const DelAsk& a, DelOrigin o, uint64_t& token)
     std::vector<uint32_t> at;
     if (DelWhy w = delete_paths(a, o, tracks, rel); w != DelWhy::Ok)
         return w;
+    bool area = !rel.empty() && area_rel(rel[0]);
+    std::string root = area ? std::string(board::kUserArea) : root_;
     for (const std::string& r : rel) {
-        std::string p = root_ + "/" + r;
+        std::string p = media_path(root_, board::kUserArea, r);
         auto f = std::find(paths.begin(), paths.end(), p);
         at.push_back((uint32_t)(f - paths.begin()));
         if (f == paths.end())
             paths.push_back(p);
     }
     for (size_t i = 0; a.album && i < rel.size(); i++) {
-        const std::string& r = rel[i];
+        std::string_view r = rel[i];
+        if (area)
+            r.remove_prefix(kAreaPrefixLen);
         size_t k = r.rfind('/');
         if (k == std::string::npos || fold_lower(r.substr(0, r.find('/'))) == "playlists")
             continue;
-        std::string d = root_ + "/" + r.substr(0, k);
+        std::string d = root + "/" + std::string(r.substr(0, k));
         if (std::find(dirs.begin(), dirs.end(), d) == dirs.end())
             dirs.push_back(d);
     }
@@ -24537,7 +24553,10 @@ DelWhy App::delete_run(const DelAsk& a, DelOrigin o, uint64_t& token)
         player_->drop_track(tracks[0], paths[0]);
     std::string id = a.card;
     std::function<std::string()> cid = sys_ ? sys_->card_cid() : nullptr;
-    token = persist_->remove_batch(root_, paths, dirs, [id, cid] { return !cid || cid() == id; });
+    std::function<bool()> same;
+    if (!area)
+        same = [id, cid] { return !cid || cid() == id; };
+    token = persist_->remove_batch(root, paths, dirs, std::move(same));
     DelBatch b{token, 0, 0, o, a.album, a.title, std::move(paths), std::move(dirs), {}, std::move(at)};
     for (uint32_t t : tracks) {
         b.ids.push_back(lib->track(t).id);
@@ -24561,12 +24580,14 @@ void App::delete_album(int64_t now)
     std::string title = delete_title_;
     const char* what = delete_book_ ? "book not deleted" : "album not deleted";
     delete_book_ = false;
-    if (!persist_ || !lib || delete_refused(what, title, delete_check(delete_card_, delete_gen_), now))
+    if (!persist_ || !lib)
         return;
     uint32_t album = kNone;
     for (uint32_t i = 0; i < lib->albums() && album == kNone; i++)
         if (album_key(*lib, i) == delete_key_)
             album = i;
+    if (delete_refused(what, title, delete_check(delete_card_, delete_gen_, area_target(*lib, true, album)), now))
+        return;
     if (album == kNone) {
         toast_.show(now, what, title);
         return;

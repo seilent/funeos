@@ -107,6 +107,7 @@ struct WordPath {
 };
 
 bool card_rel(const std::string& rel);
+bool area_target(const Snapshot& lib, bool album, uint32_t index);
 Canvas origin_canvas(const Canvas& c, int ox, int oy);
 
 enum class DelWhy : uint8_t { Ok, Changed, Card, ReadOnly, Missing, Count, Cue, Path, Running };
@@ -2611,7 +2612,7 @@ private:
     void delete_song(int64_t now);
     void delete_album(int64_t now);
     void delete_exits(std::vector<std::pair<uint64_t, uint64_t>> exits, int64_t now);
-    DelWhy delete_check(const std::string& card, uint32_t gen);
+    DelWhy delete_check(const std::string& card, uint32_t gen, bool area);
     DelWhy delete_paths(const DelAsk& a, DelOrigin o, std::vector<uint32_t>& tracks, std::vector<std::string>& rel);
     DelWhy delete_run(const DelAsk& a, DelOrigin o, uint64_t& token);
     bool delete_refused(const char* what, const std::string& title, DelWhy w, int64_t now);

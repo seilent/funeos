@@ -257,10 +257,11 @@ inline void start_line(const char* meminfo)
     } else if (kb[0] < 0 || kb[1] < 0) {
         fprintf(stderr, "funeos: mem no %s in %s, this build is sized for %ld kB of MemTotal less CmaTotal\n",
                 kb[0] < 0 ? "MemTotal" : "CmaTotal", meminfo, u);
-    } else if (kb[0] - kb[1] < u) {
+    } else if (kb[0] - kb[1] < board::budget_floor_kb(u)) {
         fprintf(stderr,
-                "funeos: mem MemTotal %ld kB less CmaTotal %ld kB is under the %ld kB this build is sized for\n",
-                kb[0], kb[1], u);
+                "funeos: mem MemTotal %ld kB less CmaTotal %ld kB is under the %ld kB this build's budgets need, "
+                "sized for %ld kB\n",
+                kb[0], kb[1], board::budget_floor_kb(u), u);
     }
 }
 

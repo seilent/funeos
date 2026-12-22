@@ -98,17 +98,27 @@ struct MemBudget {
     size_t copies = 0;
 };
 
+constexpr uint64_t kTileShare = 8, kGlyphShare = 256, kSearchShare = 512;
+static_assert(kGlyphShare % kTileShare == 0 && kSearchShare % kTileShare == 0,
+              "the glyph and search shares step in whole tile share steps");
+
+constexpr long budget_floor_kb(long net_kb)
+{
+    constexpr long step = long(kTileShare) * 1024;
+    return net_kb / step * step;
+}
+
 constexpr MemBudget ram_budget(MemBudget base, long cma_kb, long outside_kb)
 {
     constexpr uint64_t kMiB = 1 << 20;
     uint64_t u = uint64_t(base.ram_kb - cma_kb) * 1024;
     auto share = [u](uint64_t d) { return size_t(u / d / kMiB * kMiB); };
     MemBudget m = base;
-    m.tiles = share(8);
-    m.prefetch = share(8);
-    m.glyphs = share(256);
+    m.tiles = share(kTileShare);
+    m.prefetch = share(kTileShare);
+    m.glyphs = share(kGlyphShare);
     m.glyphs_scaled = m.glyphs / 4;
-    m.search_bytes = share(512);
+    m.search_bytes = share(kSearchShare);
     uint64_t sum = uint64_t(m.tiles) + m.glyphs + m.glyphs_scaled + m.search_bytes + m.art_source + m.bt_art_source +
                    m.copies + uint64_t(m.read_ahead) * 2 + uint64_t(outside_kb + base.gate_net_kb) * 1024;
     m.gate_total_kb = long((sum + kMiB - 1) / kMiB * 1024);

@@ -614,14 +614,17 @@ void BtLink::on_event(BtEvent& e, int64_t now)
         if (!bt_audio())
             break;
         if (player_) {
-            if (e.sink && board::kVolumeCurve)
+            if (e.sink && two_levels())
+                player_->set_phone_number(e.volume, now);
+            else if (e.sink && board::kVolumeCurve)
                 player_->set_number(e.volume, now);
             else
                 player_->set_volume(e.volume, now);
-            last_volume_ = last_sent_ = player_->volume();
-            last_num_ = player_->shown_percent();
+            last_volume_ = player_->volume();
+            last_sent_ = level();
+            last_num_ = level_number();
             if (!clamped_.empty())
-                bt_n_ = last_volume_;
+                bt_n_ = last_sent_;
         }
         break;
     case BtEvent::Remote:
@@ -674,17 +677,27 @@ void BtLink::first_audio(const std::string& path, int64_t now)
     if (key == clamped_ || path == clamped_) {
         if (bt_n_ < 0)
             return;
-        if (player_->volume() > bt_n_)
-            player_->set_volume(bt_n_, now);
+        if (level() > bt_n_) {
+            if (two_levels())
+                player_->set_phone_volume(bt_n_, now);
+            else
+                player_->set_volume(bt_n_, now);
+        }
     }
     clamped_ = key;
     bt_n_ = bt_level();
 }
 
+bool BtLink::two_levels() const { return player_ && player_->mix_scope() && m_.role == BtRole::Receiver; }
+
+int BtLink::level() const { return two_levels() ? player_->phone_level() : player_->volume(); }
+
+int BtLink::level_number() const { return two_levels() ? player_->phone_number() : player_->shown_percent(); }
+
 int BtLink::bt_level() const
 {
     if (m_.role != BtRole::Headphones || (route_ && route_->alt()))
-        return player_->volume();
+        return level();
     return back_n_ >= 0 ? back_n_ : player_->headset_start();
 }
 
@@ -697,7 +710,7 @@ int BtLink::peer_volume() const
 int BtLink::peer_number() const
 {
     int v = peer_volume();
-    return v == player_->volume() ? player_->shown_percent() : scale_p(v, player_->volume_cap());
+    return v == level() ? level_number() : scale_p(v, player_->volume_cap());
 }
 
 void BtLink::send_volume()

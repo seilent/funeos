@@ -100,6 +100,9 @@ private:
     void send_volume();
     void send_delay(uint32_t frames);
     void full_range();
+    bool two_levels() const;
+    int level() const;
+    int level_number() const;
     int bt_level() const;
     int peer_volume() const;
     int peer_number() const;

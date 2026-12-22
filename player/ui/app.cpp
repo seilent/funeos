@@ -55376,6 +55376,8 @@ void App::bt_event(const BtEvent& e, int64_t now)
         return;
     }
     if (e.type == BtEvent::Volume) {
+        if (e.sink && player_ && player_->mix_scope())
+            return;
         int k = over_ == Over::Volume ? vol_.keep() : -1;
         if (k >= 0 && player_) {
             if (player_->percent() != k)

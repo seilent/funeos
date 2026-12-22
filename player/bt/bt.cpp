@@ -368,7 +368,7 @@ void Bt::command(const BtCommand& c, int64_t now)
         core_.track(c.track);
         break;
     case BtCommand::Scope:
-        core_.scope(c.n != 0);
+        core_.scope(c.n);
         break;
     case BtCommand::Want:
         core_.want(now);

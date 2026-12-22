@@ -113,7 +113,7 @@ struct BtPlayer {
 
 struct BtModel {
     bool safe = false, up = false, off = false, switching = false, role_switch = false;
-    bool live = false, stopped = false, output_bt = true, radio = true;
+    bool live = false, link = false, stopped = false, output_bt = true, radio = true;
     BtRole role = BtRole::Receiver;
     BtCodec receiver_codec = BtCodec::Auto, headphones_codec = BtCodec::Auto;
     std::string adapter, address, alias;
@@ -271,7 +271,7 @@ public:
     void on_remote(const std::string& method);
     bool suspend(int64_t now);
     void resume(int64_t now);
-    void scope(bool live);
+    void scope(int n);
     void want(int64_t now);
     void set_output(bool on, int64_t now);
     void set_radio(bool on);
@@ -543,6 +543,7 @@ private:
     void trust_drop(const std::string& path);
     void sink_again();
     void retarget(int64_t now);
+    void link_cut(int64_t now);
     void after_retarget(int64_t now);
     void go_none(int64_t now);
     void profile(bool on);
@@ -646,7 +647,7 @@ private:
     Run run_;
     int unknown_acl_ = 0;
     int64_t want_at_ = -1, fast_until_ = -1, wake_at_ = -1;
-    bool entry_ = false, rx_a2dp_ = false;
+    bool entry_ = false, rx_a2dp_ = false, cut_due_ = false;
     bool fast_ = false, fast_ok_ = true;
     std::string allowed_headset_, search_resume_, phone_held_, redo_target_, relink_;
     std::function<int64_t(int64_t)> jitter_;

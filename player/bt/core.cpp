@@ -611,6 +611,35 @@ void BtCore::retarget(int64_t now)
     after_retarget(now);
 }
 
+void BtCore::link_cut(int64_t now)
+{
+    cut_due_ = false;
+    if (!m_.link || m_.role != BtRole::Receiver)
+        return;
+    log_info("funeos: bluetooth page exit, linked phone kept\n");
+    if (m_.window != BtWindow::None && m_.window != BtWindow::Companion)
+        close_window();
+    end_bonding();
+    if (m_.pending != BtWindow::Companion)
+        m_.pending = BtWindow::None;
+    m_.pair_target.clear();
+    for (auto& d : m_.devices)
+        if (d.window_paired && !(d.source_paired && d.paired_at >= 0 && now - d.paired_at < kBtResolveMs)) {
+            d.window_paired = d.source_paired = false;
+            if (d.path != m_.last_phone)
+                remove_device(d.path, "scope exit before its services");
+        }
+    if (run_.active && run_.target != m_.last_phone)
+        run_clear();
+    handoff_ = Handoff();
+    for (auto& d : m_.devices)
+        if (d.connected && d.path != m_.last_phone && !candidate(d)) {
+            src_unbook(d.path);
+            call(kBluez, d.path, "org.bluez.Device1", "Disconnect");
+        }
+    dirty_ = true;
+}
+
 void BtCore::after_retarget(int64_t now)
 {
     if (none_role() && !none_ && !bals_window_) {
@@ -1293,9 +1322,9 @@ bool BtCore::authorize(const std::string& device, const std::string& uuid)
     bool other = (!m_.last_phone.empty() && device != m_.last_phone && audio_up(m_.last_phone)) ||
                  (!handoff_.old.empty() && device == handoff_.old);
     bool gone = removing_.count(device) != 0 || unanswered(device) || unkept_.count(device);
-    bool bonded = d && d->bonded;
+    bool bonded = d && d->bonded, linked = !m_.link || device == m_.last_phone;
     bool who = !gone && (m_.role == BtRole::Receiver
-                             ? !none_role() && !other && bonded && !bt_sink_only(*d)
+                             ? !none_role() && linked && !other && bonded && !bt_sink_only(*d)
                              : !device.empty() && (saved || device == m_.pair_target ||
                                                    (m_.output_bt && d && d->paired && has(d->uuids, kBtSinkUuid) &&
                                                     !candidate(*d) && !saved_up())));
@@ -1313,6 +1342,8 @@ bool BtCore::authorize(const std::string& device, const std::string& uuid)
             why = "not the headset";
         else if (none_role())
             why = "receiver off";
+        else if (!linked)
+            why = "linked phone only";
         else if (!handoff_.old.empty() && device == handoff_.old)
             why = "handed off";
         else if (other)
@@ -1997,23 +2028,29 @@ bool BtCore::refused(const char* what, BtRole want) const
     return true;
 }
 
-void BtCore::scope(bool live)
+void BtCore::scope(int n)
 {
-    if (live == m_.live)
+    bool live = n != 0, link = n == 2;
+    if (live == m_.live && link == m_.link)
         return;
+    bool was = m_.live;
+    cut_due_ = was && link && !m_.link;
     m_.live = live;
+    m_.link = link;
     dirty_ = true;
-    if (live)
-        phone_held_.clear();
-    entry_ = live && m_.role == BtRole::Receiver;
-    log_info("funeos: bluetooth scope %d\n", live ? 1 : 0);
+    if (live != was) {
+        if (live)
+            phone_held_.clear();
+        entry_ = live && !link && m_.role == BtRole::Receiver;
+    }
+    log_info("funeos: bluetooth scope %d\n", n);
 }
 
 bool BtCore::wanted(int64_t now)
 {
     int n = 0;
     if (port_.queued_scope(n))
-        scope(n != 0);
+        scope(n);
     if (port_.queued_radio(n))
         set_radio(n != 0);
     if (!gated())
@@ -2042,6 +2079,8 @@ void BtCore::converge(int64_t now)
         policy(false, now);
     else if (enabled() && !m_.stopped && ready_ && !sw_.active && pol_.phase == 0 && !list_targeted())
         retarget(now);
+    else if (enabled() && !m_.stopped && ready_ && !sw_.active && pol_.phase == 0 && cut_due_)
+        link_cut(now);
     else if (trust_ready() && !trust_targeted())
         trust_sync(now);
     if (kept_ != Kept::None && !source_busy() && !kept_held())
@@ -2160,7 +2199,7 @@ void BtCore::finish_exit()
     exiting_ = false;
     int n = 0;
     if (port_.queued_scope(n))
-        scope(n != 0);
+        scope(n);
 }
 
 void BtCore::on_bus_lost(int64_t now)
@@ -3010,7 +3049,8 @@ void BtCore::begin_switch(BtRole r, const std::string& target, bool boot, int64_
     sw_.target = target;
     sw_.boot = boot;
     const BtDevice* sel = dev(m_.last_phone);
-    sw_.reconnect = !boot && r == BtRole::Receiver && m_.role == BtRole::Receiver && m_.live && sel && sel->connected;
+    sw_.reconnect = !boot && r == BtRole::Receiver && m_.role == BtRole::Receiver && m_.live && !m_.link && sel &&
+                    sel->connected;
     sw_.bals = bals;
     sw_.want = run_uuids(r, bals);
     sw_.phase = 1;
@@ -3213,7 +3253,7 @@ void BtCore::on_gone(const std::string& path, const std::string& reason, int64_t
         }
         run_start(Kind::Loss, path, now + kRunGaps[0], now);
     } else {
-        if (!m_.live || none_role() || path != m_.last_phone || path == phone_held_)
+        if (!m_.live || m_.link || none_role() || path != m_.last_phone || path == phone_held_)
             return;
         run_start(Kind::Phone, path, now + kRunGaps[0], now);
     }
@@ -3357,8 +3397,8 @@ bool BtCore::learned(const std::string& path) const
 bool BtCore::phone_run(Origin o, int64_t now, bool a2dp)
 {
     const std::string& p = m_.last_phone;
-    if (m_.role != BtRole::Receiver || !m_.live || none_role() || !ready_ || sw_.active || gated() || suspended_ ||
-        suspending() || p.empty() || !dev(p) || !dev(p)->paired || audio_up(p) || audio_up("") ||
+    if (m_.role != BtRole::Receiver || !m_.live || m_.link || none_role() || !ready_ || sw_.active || gated() ||
+        suspended_ || suspending() || p.empty() || !dev(p) || !dev(p)->paired || audio_up(p) || audio_up("") ||
         (run_.active && run_.target == p))
         return false;
     if (o != Origin::Tap && o != Origin::Recover && p == phone_held_)

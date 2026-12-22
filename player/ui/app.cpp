@@ -52711,7 +52711,11 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
     bool moved = list && list_shown_ != list_ver_;
     bool owned = rest_prev_ && rest_shown_ <= rest_prev_ && rest_logged(rest_prev_, rest_ver_);
     bool swap = owned && backend_.layer_whole(kRestPage, rest_ver_), toast = rest_toast(now);
-    if (!(fade && fade->fading(now)) && !rest_due_ && !page_full_ && !change && !toast && !press && !swap &&
+    bool fading = fade && fade->fading(now);
+    DrawMark was;
+    page_mark(id, was, false);
+    bool thumb_off = !fading && was.thumb.on() && !rest_thumb(id, now).on();
+    if (!fading && !rest_due_ && !page_full_ && !change && !toast && !press && !swap && !thumb_off &&
         rest_shown_ == rest_ver_ && !moved && !nav_due(now))
         return refuse();
     d = {};
@@ -52725,7 +52729,7 @@ bool App::rest_frame(int64_t now, Presenter& p, Rect& d)
         return true;
     }
     if (!rest_due_ && !page_full_ && qv == rest_shown_ && !moved && !toast_.visible(now) && !toast_drawn_ &&
-        !rest_thumb(id, now).on() && !press && !nav_due(now))
+        !was.thumb.on() && !rest_thumb(id, now).on() && !press && !nav_due(now))
         return true;
     DrawMark m;
     page_mark(id, m, false);

@@ -13,7 +13,7 @@ struct Thumb {
     Rect r;
     fx a = 0;
 
-    bool on() const { return !r.empty() && a > 0; }
+    bool on() const { return !r.empty() && alpha256(a) > 0; }
     Thumb faded(fx f) const { return {r, fx_mul(a, f)}; }
     bool operator==(const Thumb& o) const
     {

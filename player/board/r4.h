@@ -64,6 +64,7 @@ constexpr const char* kCtlLeft = "";
 constexpr const char* kCtlRight = "";
 constexpr const char* kCtlBalanceL = "";
 constexpr const char* kCtlBalanceR = "";
+constexpr bool kBalanceSamples = false;
 constexpr const char* kCtlMute = "";
 constexpr const char* kCodecSys = "";
 constexpr const char* kCodecPower = "";

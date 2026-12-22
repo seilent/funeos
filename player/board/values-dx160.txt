@@ -68,6 +68,7 @@ trait kCtlLeft "codec_vol"
 trait kCtlRight ""
 trait kCtlBalanceL "codec_diff"
 trait kCtlBalanceR ""
+trait kBalanceSamples 0
 trait kCodecSys "/sys/class/codec"
 trait kCodecPower "analog_power"
 trait kCodecGain "codec_gain"

@@ -65,6 +65,7 @@ constexpr const char* kCtlLeft = "codec_vol";
 constexpr const char* kCtlRight = "";
 constexpr const char* kCtlBalanceL = "codec_diff";
 constexpr const char* kCtlBalanceR = "";
+constexpr bool kBalanceSamples = false;
 constexpr const char* kCtlMute = "codec_mute";
 constexpr const char* kCodecSys = "/sys/class/codec";
 constexpr const char* kCodecPower = "analog_power";

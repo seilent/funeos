@@ -69,6 +69,7 @@ trait kCtlLeft "master volume"
 trait kCtlRight ""
 trait kCtlBalanceL "l balance volume"
 trait kCtlBalanceR "r balance volume"
+trait kBalanceSamples 0
 trait kCodecSys ""
 trait kCodecPower ""
 trait kCodecGain ""

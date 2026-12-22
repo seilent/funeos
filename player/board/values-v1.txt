@@ -68,6 +68,7 @@ trait kCtlLeft "Left Playback Volume"
 trait kCtlRight "Right Playback Volume"
 trait kCtlBalanceL ""
 trait kCtlBalanceR ""
+trait kBalanceSamples 0
 trait kCodecSys ""
 trait kCodecPower ""
 trait kCodecGain ""

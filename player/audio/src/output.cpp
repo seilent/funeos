@@ -772,7 +772,7 @@ void Engine::output_loop()
     int vol_target = -1, vol_set = -1;
     int vol_cur = -1;
     int vol_step = 1;
-    bool usb_on = false;
+    bool usb_on = false, gain_on = false;
     int32_t usb_g[2] = {-1, -1}, usb_hist[2] = {kUnityGain, kUnityGain};
     uint64_t fade_at = 0, fade_sent = 0;
     uint32_t start_frames = 0;
@@ -820,7 +820,7 @@ void Engine::output_loop()
     int64_t lp_step_boot = 0, lp_ref_mono = 0, lp_wake_mono = 0, lp_off = 0, lp_wlog_off = 0, lp_wlog_mono = 0;
     int64_t lp_step_gap = 0;
     uint64_t lp_step_hw = 0, lp_last_hw = 0, lp_wlog_hw = 0;
-    int xf_seen = 0, wd_seen = kWidthOff, tb_seen = 0;
+    int xf_seen = 0, wd_seen = kWidthOff, tb_seen = 0, bl_seen = 0;
     uint32_t tr_n[kTraceKinds] = {}, tr_trip = 0, tr_seen = 0, tr_opens = 0, tr_fam = 0, lp_step_q = 0, tr_xq = 0;
     uint64_t tr_xhw = 0, tr_cut = UINT64_MAX;
     int64_t tr_from = 0, tr_start = 0, tr_rec = 0;
@@ -1441,6 +1441,7 @@ void Engine::output_loop()
         xf_seen = xfeed_want_.load(std::memory_order_relaxed);
         wd_seen = width_want_.load(std::memory_order_relaxed);
         tb_seen = tube_want_.load(std::memory_order_relaxed);
+        bl_seen = balance_want_.load(std::memory_order_relaxed);
     };
 
     auto lp_track = [&](uint64_t hw) {
@@ -1981,12 +1982,13 @@ void Engine::output_loop()
     auto usb_target = [&](uint32_t ch, int32_t (&t)[2]) {
         auto at = [](int v) { return v <= 0 ? 0 : kUsbGain[size_t(std::min(v, kMaxVolume))]; };
         int b = ch == 2 ? balance_want_.load(std::memory_order_relaxed) : 0;
-        t[0] = at(vol_cur - std::max(0, b));
-        t[1] = at(vol_cur - std::max(0, -b));
+        int v = usb_on ? vol_cur : kMaxVolume;
+        t[0] = at(v - std::max(0, b));
+        t[1] = at(v - std::max(0, -b));
     };
 
     auto usb_cut = [&]() {
-        if (!usb_on || dop)
+        if (!gain_on || dop)
             return false;
         int32_t t[2];
         usb_target(info.channels, t);
@@ -2059,7 +2061,7 @@ void Engine::output_loop()
                 }
                 cur_stat.dsp_frames += frames;
             }
-            if (usb_on && !dop)
+            if (gain_on && !dop)
                 usb_gain(w, frames, ch);
             if (info.format == OutFormat::S16) {
                 int16_t* o = reinterpret_cast<int16_t*>(outbuf_);
@@ -2074,7 +2076,7 @@ void Engine::output_loop()
                 for (uint32_t i = 0; i < samples; i++)
                     o[i] = int32_t(uint32_t(sat(w[i], -(1 << 27), (1 << 27) - 1)) << 4);
             }
-        } else if (usb_on && !dop) {
+        } else if (gain_on && !dop) {
             usb_g[0] = usb_g[1] = kUnityGain;
         }
         if (quiet && quiet_left && !mixed) {
@@ -2118,8 +2120,8 @@ void Engine::output_loop()
             reopen_from = 0;
         }
         keep_history(outbuf_, frames);
-        usb_hist[0] = usb_on && !bypass && !dop ? usb_g[0] : kUnityGain;
-        usb_hist[1] = usb_on && !bypass && !dop ? usb_g[1] : kUnityGain;
+        usb_hist[0] = gain_on && !bypass && !dop ? usb_g[0] : kUnityGain;
+        usb_hist[1] = gain_on && !bypass && !dop ? usb_g[1] : kUnityGain;
         if constexpr (fd::board::kHybrid)
             if (mixed)
                 mx_.clean_at = written + mixed + kHistFrames;
@@ -2306,6 +2308,7 @@ void Engine::output_loop()
         rs_xr = sink_->xruns();
         bool on_dac = sink_->dac();
         usb_on = usb && on_dac;
+        gain_on = usb_on || (fd::board::kBalanceSamples && on_dac);
         usb_g[0] = usb_g[1] = -1;
         one_start = start_two = req.start_one && on_dac;
         if (dac_route_.exchange(on_dac) != on_dac)
@@ -3138,7 +3141,7 @@ void Engine::output_loop()
             if constexpr (fd::board::kHybrid)
                 mixed = mx_.hist;
             int32_t hist_want[2] = {kUnityGain, kUnityGain};
-            if (usb_on && !dop)
+            if (gain_on && !dop)
                 usb_target(info.channels, hist_want);
             bool usb_moved = hist_want[0] != usb_hist[0] || hist_want[1] != usb_hist[1];
             if (!dop && (sink_->eq_dac() != replay_dac || mixed || usb_moved))
@@ -3563,11 +3566,13 @@ void Engine::output_loop()
         bool stale = lp_woke && lp_steps == lp_wake_steps && mono - lp_wake_mono < lp_nostep_ns;
         int xf = xfeed_want_.load(std::memory_order_relaxed), wd = width_want_.load(std::memory_order_relaxed),
             tb = tube_want_.load(std::memory_order_relaxed);
-        if (dsp_moved || xf != xf_seen || wd != wd_seen || tb != tb_seen) {
+        int bl = fd::board::kBalanceSamples && gain_on ? balance_want_.load(std::memory_order_relaxed) : bl_seen;
+        if (dsp_moved || xf != xf_seen || wd != wd_seen || tb != tb_seen || bl != bl_seen) {
             dsp_moved = false;
             xf_seen = xf;
             wd_seen = wd;
             tb_seen = tb;
+            bl_seen = bl;
             if (written > lp_est() + lp_shallow + block) {
 #ifdef FD_LPA_FALLS
                 rebuffer(!long_want_.load(std::memory_order_relaxed));

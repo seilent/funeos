@@ -65,6 +65,7 @@ trait kCtlLeft ""
 trait kCtlRight ""
 trait kCtlBalanceL ""
 trait kCtlBalanceR ""
+trait kBalanceSamples 0
 trait kCodecSys ""
 trait kCodecPower ""
 trait kCodecGain ""

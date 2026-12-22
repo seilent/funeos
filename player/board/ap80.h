@@ -67,6 +67,7 @@ constexpr const char* kCtlLeft = "Left Playback Volume";
 constexpr const char* kCtlRight = "Right Playback Volume";
 constexpr const char* kCtlBalanceL = "";
 constexpr const char* kCtlBalanceR = "";
+constexpr bool kBalanceSamples = false;
 constexpr const char* kCtlMute = "Hardware Mute";
 constexpr const char* kCodecSys = "";
 constexpr const char* kCodecPower = "";

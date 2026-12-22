@@ -86,7 +86,7 @@ public:
         kParts
     };
     static constexpr int kPlateParts = PExit;
-    static constexpr int kPlateSteps = 6;
+    static constexpr int kPlateIcons = 8, kPlateSteps = kPlateIcons + 5;
 
     void show(int64_t now, int percent, bool playing, const std::string& artist, const std::string& title);
     void dismiss()
@@ -340,6 +340,7 @@ private:
     bool place_lines(Fonts& f, int& artist, int& title, int& tpx, Shrink& s, bool& owed) const;
     void build_line(int i, Fonts& f, const std::string& s);
     void build_readout(Fonts& f);
+    void build_plate(GlyphCache& g, int k);
     void build_glow(GlyphCache& g, int k);
     bool build_lines(Fonts& f);
     bool build(Fonts& f, GlyphCache& g, bool spare, int groups);

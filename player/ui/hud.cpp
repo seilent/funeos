@@ -1352,6 +1352,39 @@ void VolumeHud::build_seek(Fonts& f)
     part_seek_r_ = seek_right_;
 }
 
+void VolumeHud::build_plate(GlyphCache& g, int k)
+{
+    int cx = kPortraitW / 2, ry = px(tok::vol_ringY);
+    int spx = px(tok::vol_skip), gx = px(tok::vol_skipX), rpx = px(tok::vol_ring), stroke = px(tok::vol_ringStroke);
+    int d = rpx - 2 * stroke;
+    switch (k) {
+    case 0:
+        build_glyph(PPlus, g.glyph("plus", px(tok::vol_plus)), cx, px(tok::vol_plusY));
+        break;
+    case 1:
+        build_glyph(PMinus, g.glyph("minus", px(tok::vol_minus)), cx, px(tok::vol_minusY));
+        break;
+    case 2:
+        build_glyph(PPrev, g.glyph("skipPrevious", spx), cx - gx, ry);
+        break;
+    case 3:
+        build_glyph(PNext, g.glyph("skipNext", spx), cx + gx, ry);
+        break;
+    case 4:
+        build_glyph(PRing, g.ring(rpx, stroke), cx, ry);
+        break;
+    case 5:
+        build_glyph(PPlay, g.glyph("play", play_px()), cx, ry);
+        break;
+    case 6:
+        build_glyph(PPause, g.glyph("pauseWide", pause_px()), cx, ry);
+        break;
+    default:
+        build_glyph(PDisc, g.ring(d, d / 2), cx, ry);
+        break;
+    }
+}
+
 void VolumeHud::build_glow(GlyphCache& g, int k)
 {
     int cx = kPortraitW / 2, ry = px(tok::vol_ringY);
@@ -1385,7 +1418,10 @@ void VolumeHud::build_glow(GlyphCache& g, int k)
 bool VolumeHud::build(Fonts& f, GlyphCache& g, bool spare, int groups)
 {
     Scope scope(Fit::Kept, "vol");
+    static constexpr const char* kIcons[] = {"plate-plus", "plate-minus", "plate-prev", "plate-next",
+                                             "plate-ring", "plate-play", "plate-pause", "plate-disc"};
     static constexpr const char* kGlows[] = {"glow-prev", "glow-ring", "glow-next", "glow-plus", "glow-minus"};
+    static_assert(std::size(kIcons) == kPlateIcons && std::size(kGlows) == kPlateSteps - kPlateIcons);
     bool lap = groups >= 0 && log_info_on();
     prof::Use u0 = lap ? prof::use_now() : prof::Use{};
     int64_t w0 = lap ? prof::mono_ns() : 0;
@@ -1400,26 +1436,16 @@ bool VolumeHud::build(Fonts& f, GlyphCache& g, bool spare, int groups)
         }
         return !owed && groups > 0 && --groups == 0;
     };
-    int cx = kPortraitW / 2, ry = px(tok::vol_ringY);
-    if (plate_ == 0) {
-        int spx = px(tok::vol_skip), gx = px(tok::vol_skipX), rpx = px(tok::vol_ring), stroke = px(tok::vol_ringStroke);
-        int d = rpx - 2 * stroke;
-        build_glyph(PPlus, g.glyph("plus", px(tok::vol_plus)), cx, px(tok::vol_plusY));
-        build_glyph(PMinus, g.glyph("minus", px(tok::vol_minus)), cx, px(tok::vol_minusY));
-        build_glyph(PPrev, g.glyph("skipPrevious", spx), cx - gx, ry);
-        build_glyph(PNext, g.glyph("skipNext", spx), cx + gx, ry);
-        build_glyph(PRing, g.ring(rpx, stroke), cx, ry);
-        build_glyph(PPlay, g.glyph("play", play_px()), cx, ry);
-        build_glyph(PPause, g.glyph("pauseWide", pause_px()), cx, ry);
-        build_glyph(PDisc, g.ring(d, d / 2), cx, ry);
-        plate_ = 1;
-        if (done("plate", false))
+    int cx = kPortraitW / 2;
+    while (plate_ < kPlateIcons) {
+        int k = plate_++;
+        build_plate(g, k);
+        if (done(kIcons[k], false))
             return true;
     }
     while (plate_ < kPlateSteps) {
-        int k = plate_ - 1;
+        int k = plate_++ - kPlateIcons;
         build_glow(g, k);
-        plate_++;
         if (done(kGlows[k], false))
             return true;
     }

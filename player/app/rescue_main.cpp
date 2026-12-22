@@ -580,7 +580,7 @@ int shot(Fonts& fonts, const std::string& path, const std::string& name)
                 : pl                     ? "space\n"
                 : tail == "builtin"      ? "removed\n"
                 : tail == "builtinfail"  ? "busy\n"
-                : tail == "logsfull"     ? "datafw: card free 900 KB, the logs need 25600 KB\n"
+                : tail == "logsfull"     ? "datafw: card free 900 KB, the logs need 26624 KB\n"
                 : tail == "logs"         ? "datafw: logs " + bn + "-20261220-101500, 41 files\n"
                 : tail == "logsro"       ? "datafw: card /mnt/sd_0 not mounted rw\n"
                 : tail == "logsbusy"     ? "datafw: data dir busy\n"

@@ -835,8 +835,8 @@ cmd_logs() {
     done
     free=$(df -k "$out" 2> /dev/null | awk 'NR == 2 {print $4}')
     case $free in '' | *[!0-9]*) say "card free space not read"; return 1 ;; esac
-    if [ "$free" -lt 25600 ]; then
-        say "card free ${free} KB, the logs need 25600 KB"
+    if [ "$free" -lt 26624 ]; then
+        say "card free ${free} KB, the logs need 26624 KB"
         return 1
     fi
     x=$(stamp "$out" "$board" "")

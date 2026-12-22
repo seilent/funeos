@@ -7469,7 +7469,7 @@ std::string fonts_dir();
                 acts.push_back({at - 100, [&app, which](int t) {
                                     SysEvent e{SysEvent::LogsCopied};
                                     e.logs.rc = which == "logscopied" ? 0 : 1;
-                                    e.logs.line = which == "logsfull"   ? "card free 900 KB, the logs need 25600 KB"
+                                    e.logs.line = which == "logsfull"   ? "card free 900 KB, the logs need 26624 KB"
                                                   : which == "logsbusy" ? "card writer lock held by 812"
                                                   : which == "logschecking" || which == "logserrors"
                                                       ? "card /mnt/sd_0 not mounted rw"

@@ -593,9 +593,15 @@ static const char *gate(const char *unit, const char *md5) {
         return "unit record has no socid";
     if (urec(unit, "nandid", unand, sizeof unand) != 0)
         return "unit record has no nandid";
-    FILE *bf = fopen("/tmp/funeos-boot", "r");
+    struct stat bs;
+    int bold = 0;
+    FILE *bf = fopen("/tmp/funeos/funeos-boot", "r");
+    if (!bf && errno == ENOENT && lstat("/tmp/funeos-boot", &bs) == 0 && S_ISREG(bs.st_mode) && bs.st_uid == 0) {
+        bold = 1;
+        bf = fopen("/tmp/funeos-boot", "r");
+    }
     if (!bf)
-        return "cannot read /tmp/funeos-boot";
+        return bold ? "cannot read /tmp/funeos-boot" : "cannot read /tmp/funeos/funeos-boot";
     char blin[512], lastsoc[64], nandval[64];
     int nnand = 0, mtdbad = 0;
     lastsoc[0] = nandval[0] = 0;
@@ -614,11 +620,11 @@ static const char *gate(const char *unit, const char *md5) {
     }
     fclose(bf);
     if (strcmp(lastsoc, usoc) != 0)
-        return "/tmp/funeos-boot socid is not the unit record socid";
+        return "boot record socid is not the unit record socid";
     if (nnand != 1 || strcmp(nandval, unand) != 0)
-        return "/tmp/funeos-boot nandid is not the unit record nandid";
+        return "boot record nandid is not the unit record nandid";
     if (mtdbad)
-        return "/tmp/funeos-boot has a mtdpart short or unread row";
+        return "boot record has a mtdpart short or unread row";
 
     char frozen[1024];
     if (urec(unit, "frozen", frozen, sizeof frozen) != 0 || !frozen[0])

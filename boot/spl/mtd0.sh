@@ -16,12 +16,16 @@ marker=funeos-mtd0-writer
 
 d=/data/funeos
 holdf=$d/dev/holdreboot
-bootrec=/tmp/funeos-boot
+bootrec=/tmp/funeos/funeos-boot
+[ -e "$bootrec" ] || [ "$(find /tmp/funeos-boot -maxdepth 0 -type f -user 0 2> /dev/null)" != /tmp/funeos-boot ] ||
+    bootrec=/tmp/funeos-boot
 cmdline=/proc/cmdline
 cmdparts=/sys/module/ingenic_sfc_nand/parameters/cmdline_parts
 boardf=/etc/funeos/board
 launcher=/usr/bin/funeos.sh
-pstore=/tmp/funeos-pstore-state
+pstore=/tmp/funeos/funeos-pstore-state
+[ -e "$pstore" ] || [ "$(find /tmp/funeos-pstore-state -maxdepth 0 -type f -user 0 2> /dev/null)" != \
+    /tmp/funeos-pstore-state ] || pstore=/tmp/funeos-pstore-state
 bootidf=/proc/sys/kernel/random/boot_id
 gcfg=/sys/kernel/config/usb_gadget
 mtdsys=/sys/class/mtd
@@ -142,14 +146,14 @@ done
 [ "$ser" = "$u_serial" ] || refuse "gadget serial '$ser' is not the record serial $u_serial"
 
 socid=$(awk '$2 == "socid" { v = $3 } END { print v }' "$bootrec" 2> /dev/null)
-[ "$socid" = "$u_socid" ] || refuse "last /tmp/funeos-boot socid '$socid' is not $u_socid"
+[ "$socid" = "$u_socid" ] || refuse "last $bootrec socid '$socid' is not $u_socid"
 
 nc=$(awk '$2 == "nandid" { n++ } END { print n + 0 }' "$bootrec" 2> /dev/null)
 nv=$(awk '$2 == "nandid" { v = $3 " " $4 } END { print v }' "$bootrec" 2> /dev/null)
-[ "$nc" = 1 ] || refuse "not exactly one /tmp/funeos-boot nandid row ($nc)"
-[ "$nv" = "$u_nandid" ] || refuse "/tmp/funeos-boot nandid '$nv' is not $u_nandid"
+[ "$nc" = 1 ] || refuse "not exactly one $bootrec nandid row ($nc)"
+[ "$nv" = "$u_nandid" ] || refuse "$bootrec nandid '$nv' is not $u_nandid"
 awk '$2 == "mtdpart" && ($3 == "short" || $3 == "unread") { bad = 1 } END { exit bad + 0 }' "$bootrec" 2> /dev/null ||
-    refuse "a /tmp/funeos-boot mtdpart short or unread row"
+    refuse "a $bootrec mtdpart short or unread row"
 
 [ "$(cat "$mtdsys/mtd0/name" 2> /dev/null)" = uboot ] || refuse "mtd0 is not uboot"
 [ "$(cat "$mtdsys/mtd0/size" 2> /dev/null)" = 524288 ] || refuse "mtd0 size is not 0x80000"

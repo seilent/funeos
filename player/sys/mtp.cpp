@@ -318,7 +318,7 @@ int Mtp::start(int64_t now, const std::string& serial, const std::string& card_d
     }
     fcntl(sv[0], F_SETFL, fcntl(sv[0], F_GETFL) | O_NONBLOCK);
     setpriority(PRIO_PROCESS, (id_t)pid, 10);
-    ops_.put(p_.proc + "/" + std::to_string(pid) + "/oom_score_adj", "500");
+    ops_.put(p_.proc + "/" + std::to_string(pid) + "/oom_score_adj", "0");
     std::string ps = std::to_string(pid) + "\n";
     if (!write_atomic(p_.pidfile, ps.data(), ps.size()))
         fprintf(stderr, "funeos: mtp pid file %s not written\n", p_.pidfile.c_str());

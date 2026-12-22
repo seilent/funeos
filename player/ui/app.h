@@ -4331,6 +4331,7 @@ private:
     static constexpr const char* pull_snap_open(const char* owed, bool) { return owed; }
     static constexpr void pull_snap_take(const char*) {}
     static Rect pull_panel_moved() { return {}; }
+    static constexpr bool pane_diffs() { return false; }
     static constexpr bool panel_extent(uint16_t, PaintedExt&) { return false; }
     static constexpr Painted panel_content(uint16_t, uint32_t, Canvas&, int, int, int) { return Painted::Gone; }
     static constexpr bool qp_art_latch() { return false; }
@@ -4668,6 +4669,9 @@ private:
     void block_lock(PageId id);
     void block_ops(Frame& f, PageId id, uint16_t in);
     PaneMark pane_mark(PageId id);
+    void pane_arrive();
+    int pane_unkey(Rect r);
+    bool pane_keyed();
     void pivot_settle(PageId id, int64_t now);
     void drop_unpress();
     void pane_seen(int64_t now);
@@ -5946,12 +5950,14 @@ private:
     int twin_debt_tries_ = 0;
     uint32_t peek_gen_ = 0;
     int64_t gpu_lead_ = 0;
+    bool pane_arrive_key();
 #ifndef FD_ALSA
     int64_t shot_pt_ = -1;
     fx shot_t_ = 0;
     std::vector<std::unique_ptr<std::string>> shot_subs_;
 #endif
 #else
+    static constexpr bool pane_arrive_key() { return true; }
     static constexpr bool np_stage_take(bool&) { return false; }
     static constexpr bool np_stage_parts(MoveCtx&) { return false; }
     static constexpr void np_stage_end() {}
@@ -6053,6 +6059,8 @@ private:
     uint32_t over_seq_ = 0;
     DamageLog piv_log_[2];
     uint32_t piv_lver_[2] = {}, piv_lgen_[2] = {}, piv_lseen_[2] = {};
+    bool piv_took_ = false;
+    uint32_t pane_keyed_gen_ = 0;
 #ifdef FD_GL
     GpuLayer gpu_pane_a_;
     uint64_t over_land_seq_ = 0;

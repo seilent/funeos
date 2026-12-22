@@ -49442,6 +49442,7 @@ void App::frame_at(int64_t now, Presenter& p)
             if ((phase_ == Phase::PageEnter || phase_ == Phase::HomeEnter || np) && late &&
                 (!move_held_ || at - move_held_at_ >= kGpuBeginMs)) {
                 move_drop_held();
+                pane_arrive();
                 move_stop();
                 if (np) {
                     np_pose_take();
@@ -50435,6 +50436,77 @@ App::PaneMark App::pane_mark(PageId id)
     return m;
 }
 
+void App::pane_arrive()
+{
+    MoveCtx& m = mv_;
+    PageId id = m.to;
+    uint32_t bg = palette(ui_scheme()).bg;
+    bool keyed = !m.arrive_opaque;
+    pane_keyed_gen_ = 0;
+    if (phase_ != Phase::PageEnter || move_.reversed() || !hub_page(id) || stack_.empty() || top() != id || !m.arrive ||
+        !m.arrive_ok || m.arrive_owed || (keyed && (!pane_diffs() || !mask_of(content_))) ||
+        !(m.stamp == page_warm(id)) || (m.hide_page == id && m.hide_row >= 0) ||
+        LiveF::pack(bg) == LiveF::pack(tok::key_layer) || !pane_arrive_key())
+        return;
+    Scope scope(page_fit(id), "pivot");
+    Rect area = Hub::content_area();
+    Rect col{px(canvas_w() - tok::scrollbar_width), area.y0 - px(tok::focus_border), kPortraitW, area.y1};
+    piv_lseen_[1] = buf_gen(content_);
+    piv_log_[1].clear();
+    if (keyed) {
+        int64_t t0 = log_info_on() ? prof::mono_ns() : 0;
+        int n = pane_unkey(Rect{0, col.y0, col.x0, col.y1});
+        if (t0)
+            log_info("funeos: pane arrive fill %d px in %.2f ms\n", n, (prof::mono_ns() - t0) / 1e6);
+    }
+    {
+        Canvas c = layer_canvas(content_);
+        c.set_bound(col);
+        c.set_clip(col);
+        c.set_keyed(false, bg);
+        DrawMarks keep(*this, true, id);
+        Hub& h = hub_at(id);
+        fonts_.begin_frame(-1);
+        tiles_.mute(true);
+        h.set_twin(true);
+        h.list_paint(c, now_);
+        h.set_twin(false);
+        tiles_.mute(false);
+        fonts_.begin_frame(kGlyphCap);
+    }
+    pane_log(content_, col);
+    pane_mark_[1] = pane_mark(id);
+    pane_mark_[1].gen = buf_gen(content_);
+    if (keyed)
+        pane_keyed_gen_ = buf_gen(content_);
+}
+
+int App::pane_unkey(Rect r)
+{
+    Surface s = content_.surface();
+    uint8_t* mk = mask_of(content_);
+    uint32_t k = buf_key(content_, mk);
+    Canvas g(s);
+    r = r.intersect(s.rect());
+    int n = 0;
+    for (int y = r.y0; y < r.y1; y++) {
+        Pix gp = page_ground_row(g, ui_scheme(), y);
+        uint32_t gr = LiveF::unpack(gp);
+        Pix* p = s.row(y) + (r.x0 - s.x0);
+        uint8_t* q = mk + s.index(r.x0, y);
+        for (int x = 0; x < r.x1 - r.x0; x++) {
+            if (q[x] == 255)
+                continue;
+            p[x] = q[x] ? LiveF::pack(over_ground256(gr, LiveF::unpack(p[x]), q[x], k, 256)) : gp;
+            q[x] = 255;
+            n++;
+        }
+    }
+    return n;
+}
+
+bool App::pane_keyed() { return pane_keyed_gen_ && pane_keyed_gen_ == buf_gen(content_); }
+
 void App::pane_log(LayerBuf& b, Rect r, bool album)
 {
     int k = &b == &layer_[0] ? 0 : &b == &content_ ? 1 : -1;
@@ -50763,6 +50835,7 @@ void App::pivot_settle(PageId id, int64_t now)
         PivotMotion& m = pg.pivot_motion();
         if ((pdrag_ && pdrag_id_ == id) || m.active(now) || !m.split())
             return;
+        piv_took_ = false;
         PaneMark want = pane_mark(id);
         bool live = pg.pane_live(now);
         auto held = [&](int k) {
@@ -50791,6 +50864,7 @@ void App::pivot_settle(PageId id, int64_t now)
                 m.set_views(o.surface(), b.surface());
             pg.keep_leave(now);
             piv_seen_ = PaneSeen{};
+            piv_took_ = true;
         };
         if (hit >= 0 && held(hit)) {
             pivot_lock_note(id, 1, hit, true, now);
@@ -50989,8 +51063,11 @@ void App::pane_bind(int k)
         piv_lgen_[k]++;
         piv_lseen_[k] = buf_gen(b);
     }
+    bool keyed = k && pane_keyed();
     l.sprite = nullptr;
     l.v = mip_view(b.surface(), nullptr, kScreen, tok::key_layer);
+    if (keyed)
+        l.v = mip_view(b.surface(), mask_of(b), kScreen, buf_key(b, mask_of(b)));
     l.t = gl_pan_geom(l.v);
     l.at = l.v.r;
     l.ver = piv_lver_[k];
@@ -50999,7 +51076,7 @@ void App::pane_bind(int k)
         base.id = gpu_key((uint16_t)role, l);
         base.open = false;
     }
-    l.opaque = true;
+    l.opaque = !keyed;
     l.band = false;
     l.stamp = 0;
     GpuSlotSize want = backend_.shape(role);
@@ -51018,6 +51095,17 @@ void App::pane_put(int k, int64_t& budget)
     backend_.upload(role, l, budget, false, &d);
     if (backend_.held(role, gpu_key((uint16_t)role, l), l.ver))
         l.rows = l.t.h;
+}
+
+bool App::pane_arrive_key()
+{
+    int role = pivot_role(kPivPaneC);
+    const GpuLayer& l = *pivot_gpu(role);
+    if (!l.painted || l.over || !backend_.held(role, gpu_key((uint16_t)role, l), l.ver))
+        return false;
+    piv_lgen_[1] = l.gen;
+    piv_lver_[1] = l.ver;
+    return true;
 }
 
 int App::pivot_hold_pane() const
@@ -51303,8 +51391,9 @@ void App::PivHooks::after(Presenter&, int64_t& budget)
             a.twin_wait_at_ = -1;
         }
     }
-    for (int k = 0; k < (album ? 1 : 2) && budget > 0; k++)
-        a.pane_put(k, budget);
+    int first = !album && a.piv_took_ && leave == kPivPaneC ? 1 : 0;
+    for (int i = 0; i < (album ? 1 : 2) && budget > 0; i++)
+        a.pane_put(first ^ i, budget);
     a.pivot_ahead(budget);
 }
 

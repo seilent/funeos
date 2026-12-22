@@ -103,12 +103,12 @@ inline bool lpa_trace_error(const EngineEvent& ev)
 
 bool lpa_trace_line(const EngineEvent& ev, char* out, size_t n);
 
-enum LpaWhy : uint32_t { LpaPause, LpaEdit, LpaDsp, LpaNoStep, LpaXrun, LpaRefused, LpaAhead };
+enum LpaWhy : uint32_t { LpaPause, LpaEdit, LpaDsp, LpaNoStep, LpaXrun, LpaRefused, LpaAhead, LpaScope };
 
 inline const char* lpa_why_name(uint32_t why)
 {
-    static const char* const names[] = {"pause", "edit", "dsp", "no step", "xrun", "open refused", "ahead"};
-    return why <= LpaAhead ? names[why] : "?";
+    static const char* const names[] = {"pause", "edit", "dsp", "no step", "xrun", "open refused", "ahead", "scope"};
+    return why <= LpaScope ? names[why] : "?";
 }
 
 enum LostWhy : uint32_t { LostPipe, LostJackOut, LostJackUnknown, LostAhead, LostStuck, LostOpen, LostWait };

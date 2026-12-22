@@ -1439,7 +1439,8 @@ void Engine::output_loop()
     auto want_long = [&]() { return fd::board::kLpaLong && long_want_.load(std::memory_order_relaxed); };
 #endif
     auto can_long = [&](const PcmFormat& f) {
-        return fd::board::kLpaLong && !(f.pad & (kLiveFlag | kDopFlag)) && sink_->lpa() && sink_->native_rate(f);
+        return fd::board::kLpaLong && !(f.pad & (kLiveFlag | kDopFlag)) && !mix_scope() && sink_->lpa() &&
+               sink_->native_rate(f);
     };
 #ifdef FD_LPA_FALLS
     auto lp_allowed = [&](const PcmFormat& f) {
@@ -3076,7 +3077,7 @@ void Engine::output_loop()
         rb_words_.store(w);
         rb_hold = true;
 #ifdef FD_LPA_FALLS
-        if (why >= LpaNoStep) {
+        if (why >= LpaNoStep && why != LpaScope) {
             EngineEvent fe;
             fe.type = EngineEvent::LpaFallback;
             fe.token = why;
@@ -4978,6 +4979,14 @@ void Engine::output_loop()
             lpa_idle_set(false);
 #endif
             out_w_.wait(WakeCmd, second_backstop(), cmd_ready);
+            continue;
+        }
+        if (open && lng && mix_scope()) {
+#ifdef FD_LPA_FALLS
+            rebuffer(LpaScope);
+#else
+            rebuffer();
+#endif
             continue;
         }
         if (open && lng && lp_gate())

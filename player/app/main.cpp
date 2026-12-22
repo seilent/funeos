@@ -3101,10 +3101,10 @@ int run_recovery_shot(Fonts& fonts, const std::string& path, const std::string& 
         page.toast("install failed", sub.empty() ? "no a105.upt" : sub, 0);
     } else if (how == "logsdone") {
         page.menu(line, "", false, !slot_b, "copylogs");
-        page.toast("logs copied", "funeos-logs on the card", 0);
+        page.toast("logs copied", "in funeos-logs on the card", 0);
     } else if (how == "logsfailed") {
         page.menu(line, "", false, !slot_b, "copylogs");
-        page.toast("copy failed", sub.empty() ? "no card" : sub, 0);
+        page.toast("logs not copied", sub.empty() ? "no card" : sub, 0);
     } else if (how == "crash") {
         crash_toast(page, 0);
     } else if (how == "builtin") {

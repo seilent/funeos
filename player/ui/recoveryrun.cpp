@@ -124,15 +124,17 @@ void RecoveryRun::tick(int64_t now)
         return;
     }
     if (j == Job::Logs) {
+        const std::string fail = "logs not copied";
         auto head = [&](const char* x) { return why_.rfind(x, 0) == 0; };
         auto has = [&](const char* x) { return why_.find(x) != std::string::npos; };
         if (why_.empty())
-            menu_back(now, "logs copied", "funeos-logs on the card");
+            menu_back(now, "logs copied", "in funeos-logs on the card");
         else
-            menu_back(now, "copy failed",
+            menu_back(now, fail,
                       head("data dir busy") || head("card writer lock held by") ? "try again in a minute"
                       : head("card free ") && has(", the logs need ")            ? "card full"
                       : head("card ") && has(" not mounted rw")                  ? "card read only"
+                      : why_ == fail                                             ? ""
                                                                                  : why_);
         return;
     }

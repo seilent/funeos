@@ -1645,7 +1645,7 @@ DetailPage::Act SvcPage::event(const Event& e, int64_t now)
             p.press(e.x, e.y, e.ms, now);
             if (mode_ == Mode::Artist && rings_.on && p.pressed()) {
                 rings_.on = false;
-                dirty_ = true;
+                ring_flip_ = true;
             }
         }
         return Act::None;

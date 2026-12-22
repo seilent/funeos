@@ -6351,6 +6351,7 @@ private:
     bool rest_cut_stale(bool list, const Rect& l) const;
     int rest_cut(const Rect* in, int n, Rect* out);
     void rest_bump(Rect r, Rect also = {}, bool list = true);
+    void rest_flip(PageId id);
     void rest_drew(Rect r);
     void rest_say_shown(uint32_t v, int64_t now, const char* by, bool cpu) const;
     void page_rest(int64_t now);

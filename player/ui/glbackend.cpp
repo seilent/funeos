@@ -27,7 +27,7 @@ constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Ju
                                        "OvPage",   "StyleRest", "StyleMove", "Read", "JumpAhead", "Nav", "Lift",
                                        "HomeSubs", "MovePrep",  "WordRest",  "MoveWords", "AlbumArt", "Pull"};
 static_assert(std::size(kWarmByName) == (size_t)WarmBy::Pull + 1, "a log name for every warm set tag");
-constexpr const char* kRestGates[] = {"none", "run", "press", "down", "wait"};
+constexpr const char* kRestGates[] = {"none", "run", "press", "down", "wait", "none, the drag set through the press"};
 constexpr const char* kDrawNames[] = {"pinned", "whole", "stand", "stale", "hold"};
 constexpr int kSaidGpuRun = 60;
 
@@ -1633,7 +1633,9 @@ int64_t GlBackend::warm_up(int64_t& budget, int64_t left, bool frame, int64_t en
     warm_end_ = end;
     for (Warm owner : kWarmOrder)
         for (WarmSet& w : sets_)
-            for (size_t i = 0; w.owner == owner && i < w.ids.size() && budget > 0 && !warm_late(budget, 0, 0); i++) {
+            for (size_t i = 0; w.owner == owner && (!drag_pass_ || w.by == WarmBy::PageDrag) && i < w.ids.size() &&
+                               budget > 0 && !warm_late(budget, 0, 0);
+                 i++) {
                 if (w.miss[i] == pool_gen_ + 1)
                     continue;
                 int k = set_key(w.ids[i]);
@@ -1762,14 +1764,17 @@ void GlBackend::rest_step(const RestTick& tick)
     } else if (!tick.held && !tick.pan_wait && !tick.rest_wait && (tick.down || tick.input || tick.now < rest_at_)) {
         gate = tick.down ? 3 : 4;
     }
-    if (gate) {
+    bool drag = gate == 2 && warm_owed(WarmBy::PageDrag);
+    if (gate && !drag) {
         if (gate != rest_gate_ && log_info_on())
             log_info("funeos: gl rest: spent 0 of 0, owed %d, stood down %s\n", sets_owed(), kRestGates[gate]);
         rest_gate_ = gate;
         return;
     }
     rest_at_ = tick.now + kGpuAheadMs;
+    drag_pass_ = drag;
     warm_rest(tick);
+    drag_pass_ = false;
 }
 
 int GlBackend::sets_owed(bool landing) const
@@ -1805,10 +1810,11 @@ void GlBackend::warm_rest(const RestTick& tick)
         if (table_.ahead_owed() && !tick.input && !tick.finger &&
             (!posted_seq_ || (int32_t)(p_->gpu_done_seq() - posted_seq_) >= 0) && p_->gpu_flats_idle())
             span_post();
-    if ((up > 0 && log_frames_on()) || (rest_gate_ && log_info_on()))
+    int gate = drag_pass_ ? 5 : 0;
+    if ((up > 0 && log_frames_on()) || (rest_gate_ != gate && log_info_on()))
         log_info("funeos: gl rest: spent %lld of %lld, owed %d, stood down %s\n", (long long)up, (long long)cap,
-                 sets_owed(), kRestGates[0]);
-    rest_gate_ = 0;
+                 sets_owed(), kRestGates[gate]);
+    rest_gate_ = gate;
 }
 
 bool GlBackend::refill_owed() const

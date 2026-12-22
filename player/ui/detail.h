@@ -337,7 +337,13 @@ public:
     bool content_due(int64_t now) const
     {
         (void)now;
-        return dirty_ || retry_ || !rows_due_.empty();
+        return dirty_ || retry_ || ring_flip_ || !rows_due_.empty();
+    }
+    bool take_ring_flip()
+    {
+        bool f = ring_flip_;
+        ring_flip_ = false;
+        return f;
     }
     Thumb rest_thumb(int64_t now) { return thumb(now); }
     ArtCells& art_cells() { return art_cells_; }
@@ -400,7 +406,7 @@ protected:
     GlyphCache& glyphs_;
     std::shared_ptr<const Snapshot> snap_;
     std::string status_;
-    bool ready_ = false, dirty_ = true, retry_ = false, twin_ = false, rest_ = false;
+    bool ready_ = false, dirty_ = true, retry_ = false, twin_ = false, rest_ = false, ring_flip_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
     Thumb thumb_, from_thumb_;

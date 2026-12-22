@@ -29456,6 +29456,8 @@ void App::tick_at(int64_t now)
             np_cold_open(now);
         }
         qp_page_tick();
+        if (page_gate() && !rest_moving(top(), now))
+            rest_flip(top());
         if (rest_draws(now) && rest_change(top(), now)) {
             rest_bump(rest_take(top(), now));
         } else if (list_run_ && list_draws(now) && rest_change(top(), now)) {
@@ -51968,6 +51970,28 @@ void App::rest_drew(Rect r)
     if (list_shown_ == lv)
         list_shown_ = list_ver_;
     press_ring_was_ = press_ring_was_.unite(ring_owed(top(), now_));
+}
+
+void App::rest_flip(PageId id)
+{
+    DetailPage* d = rest_detail(id);
+    if (!d || !d->take_ring_flip())
+        return;
+    rest_bump(d->ring_area(), {}, false);
+    ListView& v = d->pane();
+    int count = v.model() ? v.model()->count() : 0;
+    Rect spans[4];
+    int n = 0;
+    for (int r : {rest_look_.rest, rest_look_.row, v.focus_row(), v.prev_row()}) {
+        if (r < 0 || r >= count)
+            continue;
+        Rect s{0, v.row_px(r), kPortraitW, v.row_px(r + 1)};
+        if (r == rest_look_.row)
+            s = s.unite(rest_focus_box(id, v, r, rest_look_.col));
+        spans[n++] = s;
+    }
+    if (n)
+        list_bump(spans, n, true);
 }
 
 void App::rest_say_shown(uint32_t v, int64_t now, const char* by, bool cpu) const

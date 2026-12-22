@@ -337,6 +337,8 @@ Rect DetailPage::update(Canvas& c, int64_t now)
     bool content = grew || p.animating(now) || p.animating(drawn_at_) || retry_ || p.offset() != drawn_off_ ||
                    !rows_due_.empty();
     rows_drew_ = false;
+    if (take_ring_flip())
+        dirty_ = true;
     if (dirty_) {
         rows_due_.clear();
         render(c, now, 0, false);
@@ -383,8 +385,8 @@ Rect DetailPage::update(Canvas& c, int64_t now)
 bool DetailPage::animating(int64_t now) const
 {
     const ListView& p = pane();
-    return dirty_ || retry_ || p.animating(now) || p.animating(drawn_at_) || p.dragging() || pressing(now) ||
-           !rows_due_.empty();
+    return dirty_ || retry_ || ring_flip_ || p.animating(now) || p.animating(drawn_at_) || p.dragging() ||
+           pressing(now) || !rows_due_.empty();
 }
 
 bool DetailPage::idle(int64_t now) const
@@ -1342,7 +1344,10 @@ DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
             list_touch(e, now, row);
             if (p.pressed() && rings_.on) {
                 rings_.on = false;
-                dirty_ = true;
+                if (pivot_ == 0)
+                    ring_flip_ = true;
+                else
+                    dirty_ = true;
             }
         }
         return Act::None;

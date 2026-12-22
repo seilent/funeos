@@ -30,6 +30,7 @@ struct SettingsInfo {
     bool jack_detect = board::kJackKind != board::JackKind::None;
     bool jack_reads = board::kJackKind != board::JackKind::None;
     bool formattable = false, kbd_test = false, card_checkable = false, card_checking = false, usb_dac = false;
+    bool card_ejectable = false, card_ejecting = false, card_ejected = false;
     bool scan_failed = false;
     int songs = 0, not_read = 0, wifi_saved = -1;
     bool scanning = false, usb_failed = false, usb_web = false;
@@ -66,6 +67,8 @@ struct SettingsInfo {
                jack_detect == o.jack_detect && jack_reads == o.jack_reads && updating == o.updating && sys == o.sys &&
                formattable == o.formattable &&
                card_checkable == o.card_checkable && card_checking == o.card_checking && usb_dac == o.usb_dac &&
+               card_ejectable == o.card_ejectable && card_ejecting == o.card_ejecting &&
+               card_ejected == o.card_ejected &&
                kbd_test == o.kbd_test && songs == o.songs && not_read == o.not_read && wifi_saved == o.wifi_saved &&
                scanning == o.scanning && usb_failed == o.usb_failed && usb_web == o.usb_web &&
                scan_failed == o.scan_failed &&
@@ -105,7 +108,7 @@ public:
     enum class Act {
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, EarEq, Codec, Sleep, Format, CompanionPair,
         KeyboardTest, Wifi, Led, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings,
-        BootPicture, Service, ThroughPick, Jack, UsbDebug, WebUi, PowerSuspend, PowerRecovery, Wb, CopyLogs,
+        BootPicture, Service, ThroughPick, Jack, UsbDebug, WebUi, PowerSuspend, PowerRecovery, Wb, CopyLogs, EjectCard,
 #ifdef FD_BOARD_A105
         RestoreAndroid, PowerReboot,
 #endif
@@ -265,6 +268,7 @@ public:
         Apps,
         CardState,
         JackDetect,
+        EjectCard,
         Count
     };
     enum class Pivot : uint8_t { General, Output, Effects, Library, Display, Screens, Power, Connect, System, Count };

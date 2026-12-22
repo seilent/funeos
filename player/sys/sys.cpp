@@ -74,6 +74,8 @@ const char* note_name(SdNote n)
         return "format not finished";
     case SdNote::StorageWaits:
         return "usb storage waiting, card busy";
+    case SdNote::Ejected:
+        return "card ejected";
     }
     return "?";
 }

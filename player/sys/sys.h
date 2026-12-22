@@ -204,6 +204,17 @@ public:
         next_ = 0;
         return sd_.check_card();
     }
+    bool eject_card()
+    {
+        next_ = 0;
+        return sd_.eject_card();
+    }
+    bool remount_card()
+    {
+        next_ = 0;
+        return sd_.remount_card();
+    }
+    bool card_ejected() const { return sd_.held_out(); }
     void on_child()
     {
         sd_.child();

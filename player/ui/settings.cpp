@@ -500,6 +500,9 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
         true);
     if (!host && (info_.card_checkable || info_.card_checking))
         row(Key::CheckCard, "check card", info_.card_checking ? "checking" : "", true);
+    if (!host && (info_.card_ejectable || info_.card_ejecting || info_.card_ejected))
+        row(Key::EjectCard, info_.card_ejected ? "read card" : "eject card", info_.card_ejecting ? "ejecting" : "",
+            true);
     if (!host && info_.formattable)
         row(Key::Format, "format card", "", true);
     row(Key::Artists, "artists", artists_shown(prefs_.artists), false);
@@ -668,6 +671,8 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
         r.words = values(r.key).words;
         if (r.key == Key::CheckCard)
             r.words.push_back("checking");
+        else if (r.key == Key::EjectCard)
+            r.words.push_back("ejecting");
         else if (r.key == Key::CopyLogs)
             r.words.push_back("copying");
         else if (r.key == Key::CardState)
@@ -2147,6 +2152,8 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
 #endif
     if (r.key == Key::CheckCard)
         return info_.card_checking ? Act::None : Act::CheckCard;
+    if (r.key == Key::EjectCard)
+        return info_.card_ejecting ? Act::None : Act::EjectCard;
     if (r.key == Key::CompanionPair)
         return Act::CompanionPair;
     if (r.key == Key::KeyboardTest)

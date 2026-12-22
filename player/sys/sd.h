@@ -21,7 +21,7 @@
 namespace fd {
 
 enum class SdState { Mounted, Unmounted, CardOut, Exported, Formatting, Releasing, Mounting };
-enum class SdThen { Export, Format, Check };
+enum class SdThen { Export, Format, Check, Eject };
 enum class FormatFs { Fat32, Exfat };
 enum class SdStep { Rmdir, LunWrite, LunClear, Mkdir, Poweroff };
 enum class SdNote {
@@ -43,7 +43,8 @@ enum class SdNote {
     FormatUnitReadOnly,
     FormatCapped,
     FormatUnfinished,
-    StorageWaits
+    StorageWaits,
+    Ejected
 };
 enum class DevMatch { Same, Different, Unknown };
 constexpr int kNotWritten = 0, kWriteSent = 1, kWritten = 2;
@@ -293,6 +294,9 @@ public:
     void reconcile();
     bool mount();
     bool export_card();
+    bool eject_card();
+    bool remount_card();
+    bool held_out() const { return out_; }
     bool unmounted_export() const;
     bool unexport(bool remount, bool quiet);
     bool clearing() const { return clearing_; }
@@ -533,7 +537,7 @@ private:
     int64_t fix_until_ = 0, fix_ms_ = 0;
     FatVolume fix_vol_;
     SdRun run_;
-    bool keep_ = false;
+    bool keep_ = false, out_ = false;
     pid_t pend_ = 0;
     int64_t pend_until_ = 0;
     FatFmtLine pend_line_;

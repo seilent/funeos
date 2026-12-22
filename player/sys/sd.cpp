@@ -557,6 +557,8 @@ const char* sd_then_name(SdThen t)
         return "format";
     case SdThen::Check:
         return "check";
+    case SdThen::Eject:
+        return "eject";
     }
     return "?";
 }
@@ -1537,7 +1539,7 @@ bool SdMachine::mount()
 void SdMachine::begin_mount(Adopt a, RunTrigger t)
 {
     ioend_pending_ = false;
-    if (observe() || parked_ || state_ == SdState::Formatting)
+    if (observe() || parked_ || out_ || state_ == SdState::Formatting)
         return;
     if (a != Adopt::Kept && !(t == RunTrigger::Insert && busy_logged_))
         run_begin(t);
@@ -2277,6 +2279,9 @@ void SdMachine::then_note()
     case SdThen::Check:
         hooks_.note(SdNote::NotChecked);
         return;
+    case SdThen::Eject:
+        hooks_.note(SdNote::Busy);
+        return;
     }
 }
 
@@ -2376,6 +2381,14 @@ void SdMachine::release_tail()
         format_tail();
         return;
     }
+    if (then_ == SdThen::Eject) {
+        hold(HoldKind::Gone);
+        left_ = out_ = true;
+        set(SdState::Unmounted);
+        log_event("funeos: sd card ejected\n");
+        hooks_.note(SdNote::Ejected);
+        return;
+    }
     if (mounted() || !lun_empty()) {
         begin_mount(Adopt::None, RunTrigger::ExportEnd);
         return;
@@ -2465,6 +2478,35 @@ bool SdMachine::export_card()
         return false;
     }
     return begin_release(SdThen::Export);
+}
+
+bool SdMachine::eject_card()
+{
+    if (observe())
+        return false;
+    if (state_ == SdState::Releasing && then_ == SdThen::Eject && !ui_end_)
+        return true;
+    if (state_ == SdState::Unmounted && out_) {
+        hooks_.note(SdNote::Ejected);
+        return true;
+    }
+    if (state_ != SdState::Mounted) {
+        hooks_.note(state_ == SdState::CardOut     ? SdNote::CardOut
+                    : state_ == SdState::Exported  ? SdNote::EjectFirst
+                    : state_ == SdState::Unmounted ? SdNote::CardError
+                                                   : SdNote::Busy);
+        return false;
+    }
+    return begin_release(SdThen::Eject);
+}
+
+bool SdMachine::remount_card()
+{
+    if (observe() || state_ != SdState::Unmounted || !out_)
+        return false;
+    out_ = false;
+    begin_mount(Adopt::None, RunTrigger::ExportEnd);
+    return true;
 }
 
 bool SdMachine::unexport(bool remount, bool quiet)
@@ -3040,6 +3082,9 @@ void SdMachine::check()
             advance_mount();
         return;
     case SdState::Unmounted:
+        if (out_ && pres && !mt && !changed)
+            return;
+        out_ = false;
         if (detaching_ || (io_failed_ && !kick) || holding(mt ? &m : nullptr, pres))
             return;
         if (mt && pres && !moved && dev_match(d, n) == DevMatch::Same && !exists(p_.marker))

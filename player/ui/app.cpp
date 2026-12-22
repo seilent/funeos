@@ -12347,6 +12347,10 @@ void App::show_note(SdNote n, int64_t now)
         toast_.show(now, "usb storage waiting", "card busy");
         return;
     }
+    if (n == SdNote::Ejected) {
+        toast_.show(now, "card ejected", "you can remove it");
+        return;
+    }
     int k = (int)n;
     toast_.show(now, kNote[k][0], kNote[k][1]);
 }
@@ -18358,6 +18362,9 @@ SettingsInfo App::settings_info() const
         i.formattable = sys_->formattable();
         i.card_checkable = sys_->card_checkable();
         i.card_checking = sys_->card_checking();
+        i.card_ejecting = sys_->releasing() && sys_->releasing_then() == SdThen::Eject;
+        i.card_ejected = sys_->card_ejected();
+        i.card_ejectable = board::kSdManaged && sys_->mounted() && !i.card_ejecting;
         i.usb_debug_held = sys_->usb_debug_held();
     }
     about_info(i);
@@ -18624,6 +18631,12 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         format_mounted_ = sys_->mounted();
         format_card_ = sys_->card_id();
         open_dialog(DialogKind::Check, "check card?", {kYes, kNo}, 1, now);
+        return;
+    case SettingsPage::Act::EjectCard:
+        if (sys_ && sys_->card_ejected())
+            sys_->remount_card();
+        else if (sys_)
+            sys_->eject_card();
         return;
     case SettingsPage::Act::Format:
         if (!sys_ || !sys_->formattable())

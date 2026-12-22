@@ -133,6 +133,7 @@ uint16_t DevTree::cls_setting(int key)
     case K::CopyLogs:
     case K::BootLogo:
     case K::CheckCard:
+    case K::EjectCard:
     case K::Folders:
     case K::Folder:
     case K::Rescan:

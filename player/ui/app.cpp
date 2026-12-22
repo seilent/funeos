@@ -7586,6 +7586,7 @@ void App::item_open(PageId id, int64_t now)
         bt_page_.open(bt_.role == BtRole::Headphones ? BtPage::Headphones : BtPage::Phone, now);
         bt_page_.set_codec(codec_value());
         bt_page_.set_audio(prefs().bt_audio);
+        bt_page_.set_hybrid(prefs().bt_hybrid);
     } else if (id == PageId::Stream) {
         stream_page_.open(now);
     } else if (id == PageId::Apps) {
@@ -11135,7 +11136,8 @@ bool App::walk_clear(fx x, fx y) const
         return true;
     using K = SettingsPage::Key;
     K k = settings_.key_at(settings_.touch_row(y));
-    return k != K::Companion && k != K::CompanionPair && k != K::OutputPriority && k != K::BtCodec && k != K::BtAudio;
+    return k != K::Companion && k != K::CompanionPair && k != K::OutputPriority && k != K::BtCodec && k != K::BtAudio &&
+           k != K::BtHybrid;
 }
 #endif
 
@@ -18457,6 +18459,17 @@ void App::open_audio_sheet(int64_t now)
     show_value_sheet(now, "bluetooth");
 }
 
+void App::open_hybrid_sheet(int64_t now)
+{
+    if (!board::kHybrid || !page_settled() || over_ != Over::None || bt_.role != BtRole::Receiver)
+        return;
+    settings_.set_prefs(prefs(), now);
+    settings_.set_info(settings_info(), now);
+    if (!settings_.begin_key_pick(SettingsPage::Key::BtHybrid, now))
+        return;
+    show_value_sheet(now, kHybridTitle);
+}
+
 void App::open_codec_sheet(int64_t now)
 {
     if (!page_settled() || over_ != Over::None)
@@ -20901,6 +20914,9 @@ bool App::shared_event(PageId id, const Event& e, int64_t now, bool by_key, bool
             break;
         case BtPage::Act::Bluetooth:
             open_audio_sheet(now);
+            break;
+        case BtPage::Act::Hybrid:
+            open_hybrid_sheet(now);
             break;
         case BtPage::Act::EqBand:
             eq_sheet_act(EqPane::Act::Band, now);
@@ -29804,6 +29820,7 @@ void App::tick_at(int64_t now)
     if (at_top(PageId::Bt)) {
         bt_page_.set_codec(codec_value());
         bt_page_.set_audio(prefs().bt_audio);
+        bt_page_.set_hybrid(prefs().bt_hybrid);
         if (over_ == Over::Sheet && sheet_.value)
             settings_.set_info(settings_info(), now);
     }

@@ -1069,6 +1069,7 @@ void SettingsPage::end_edit(bool revert, int64_t now)
         prefs_.bt_pick = keep.bt_pick;
         prefs_.companion = keep.companion;
         prefs_.bt_audio = keep.bt_audio;
+        prefs_.bt_hybrid = keep.bt_hybrid;
         prefs_.bt_radio = keep.bt_radio;
         prefs_.wifi_radio = keep.wifi_radio;
         prefs_.companion_phone = keep.companion_phone;
@@ -1179,6 +1180,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
     case Key::UsbMode:
     case Key::BtCodec:
     case Key::BtAudio:
+    case Key::BtHybrid:
     case Key::Gain:
     case Key::DsdOutput:
     case Key::JackOutput:
@@ -1276,6 +1278,7 @@ std::vector<int> SettingsPage::codes(Key k) const
     case Key::DsdOutput:
     case Key::StatusVolume:
     case Key::BtAudio:
+    case Key::BtHybrid:
     case Key::ScreenLock:
     case Key::OnlineLyrics:
     case Key::OnlinePhotos:
@@ -1451,6 +1454,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return (int)p.scrobble;
     case Key::BtAudio:
         return p.bt_audio;
+    case Key::BtHybrid:
+        return p.bt_hybrid;
     case Key::ScreenLock:
         return p.screen_lock;
     case Key::SaverLyricsScene:
@@ -1616,6 +1621,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::BtAudio:
         p.bt_audio = v != 0;
+        break;
+    case Key::BtHybrid:
+        p.bt_hybrid = v != 0;
         break;
     case Key::UsbFeedback:
         p.usb_feedback = v != 0;

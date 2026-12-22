@@ -97,6 +97,7 @@ const std::vector<DataKey>& data_keys()
         {"btCodec", D},
         {"btCodecHeadphones", D},
         {"btAudio", D, false, true},
+        {"btHybrid", D},
         {"btRadio", D, false, true},
         {"digitalFilter", D, true},
         {"outputGain", D, true, false, true},

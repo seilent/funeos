@@ -2764,6 +2764,7 @@ private:
     void show_value_sheet(int64_t now, const std::string& title = "");
     void open_codec_sheet(int64_t now);
     void open_audio_sheet(int64_t now);
+    void open_hybrid_sheet(int64_t now);
     void about_card(int64_t now);
     std::string codec_value() const;
     void value_menu(int keep, int64_t now);

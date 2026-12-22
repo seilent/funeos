@@ -153,6 +153,7 @@ uint16_t DevTree::cls_setting(int key)
         return kClsData | kClsNet | kClsSys;
     case K::BtCodec:
     case K::BtAudio:
+    case K::BtHybrid:
     case K::Companion:
     case K::CompanionPair:
         return kClsBt;
@@ -456,6 +457,7 @@ uint16_t DevTree::cls_page(int page, int act)
         case B::Played:
         case B::Codec:
         case B::Bluetooth:
+        case B::Hybrid:
             return kClsBt;
         case B::EqChanged:
             return kClsBt | kClsVol | kClsData;

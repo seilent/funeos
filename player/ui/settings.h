@@ -115,6 +115,7 @@ public:
         VolumeStep,
         BtCodec,
         BtAudio,
+        BtHybrid,
         SampleRate,
         Replaygain,
         Crossfade,

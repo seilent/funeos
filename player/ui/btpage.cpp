@@ -803,8 +803,8 @@ int BtPage::settings_hit(fx x, fx y) const
 void BtPage::lay() const
 {
     int n = settings_rows();
-    uint64_t key = stamp_mix({hash64(codec_), (uint64_t)audio_, (uint64_t)n, (uint64_t)fonts_.faces_ready(),
-                              (uint64_t)(uint32_t)ppu()});
+    uint64_t key = stamp_mix({hash64(codec_), (uint64_t)audio_, (uint64_t)hybrid_, (uint64_t)n,
+                              (uint64_t)m_.role, (uint64_t)fonts_.faces_ready(), (uint64_t)(uint32_t)ppu()});
     if (laid_ && key == laid_key_)
         return;
     laid_ = true;
@@ -817,7 +817,10 @@ void BtPage::lay() const
     settings_tops(heights_, tops_);
 }
 
-BtPage::Act BtPage::settings_act(int row) const { return row == settings_rows() - 1 ? Act::Codec : Act::Bluetooth; }
+BtPage::Act BtPage::settings_act(int row) const
+{
+    return row == settings_rows() - 1 ? Act::Codec : hybrid_row() ? Act::Hybrid : Act::Bluetooth;
+}
 
 void BtPage::draw_settings(Canvas& c, int64_t now)
 {

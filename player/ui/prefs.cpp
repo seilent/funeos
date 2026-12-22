@@ -446,6 +446,8 @@ std::string prefs_text(const Prefs& p)
     kv("btCodec", kCodecs[(int)p.bt_codec]);
     kv("btCodecHeadphones", kCodecs[(int)p.bt_codec_headphones]);
     kv("btAudio", p.bt_audio ? "on" : "off");
+    if (board::kHybrid)
+        kv("btHybrid", p.bt_hybrid ? "on" : "off");
     if (board::kBtCleared)
         kv("btRadio", p.bt_radio ? "on" : "off");
     kv("digitalFilter", std::to_string(p.filter));
@@ -658,6 +660,8 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
         } else if (k == "btAudio") {
             r.bt_audio = true;
             p.bt_audio = v != "off";
+        } else if (k == "btHybrid") {
+            p.bt_hybrid = board::kHybrid && v == "on";
         } else if (k == "btRadio") {
             if (board::kBtCleared)
                 p.bt_radio = v != "off";

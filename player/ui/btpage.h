@@ -19,11 +19,13 @@
 
 namespace fd {
 
+inline constexpr const char* kHybridTitle = "mix phone audio";
+
 class BtPage {
 public:
     enum class Act {
-        None, Back, NowPlaying, NoPhone, Played, EqChanged, EqDelete, EqRename, Codec, Bluetooth, EqBand, EqBandAdded,
-        EqImport, EqPick, EqExport, EqUpdate, EqReset
+        None, Back, NowPlaying, NoPhone, Played, EqChanged, EqDelete, EqRename, Codec, Bluetooth, Hybrid, EqBand,
+        EqBandAdded, EqImport, EqPick, EqExport, EqUpdate, EqReset
     };
     enum Pivot { Phone, Pairing, Headphones, Eq, Settings };
     static constexpr bool kRestFrame = true;
@@ -231,6 +233,13 @@ public:
             dirty_ = true;
         }
     }
+    void set_hybrid(bool on)
+    {
+        if (on != hybrid_) {
+            hybrid_ = on;
+            dirty_ = true;
+        }
+    }
     int settings_focus() const { return std::min(settings_focus_, settings_rows() - 1); }
     void land();
     int pivot() const { return pivot_; }
@@ -305,9 +314,16 @@ private:
     void draw_headphones(Canvas& c, int64_t now, bool hide_focus);
     void draw_settings(Canvas& c, int64_t now);
     int settings_hit(fx x, fx y) const;
-    int settings_rows() const { return m_.role == BtRole::Headphones ? 2 : 1; }
-    std::string settings_title(int i) const { return i == settings_rows() - 1 ? "codec" : "bluetooth"; }
-    std::string settings_value(int i) const { return i == settings_rows() - 1 ? codec_ : audio_ ? "on" : "off"; }
+    bool hybrid_row() const { return board::kHybrid && m_.role == BtRole::Receiver; }
+    int settings_rows() const { return m_.role == BtRole::Headphones || hybrid_row() ? 2 : 1; }
+    std::string settings_title(int i) const
+    {
+        return i == settings_rows() - 1 ? "codec" : hybrid_row() ? kHybridTitle : "bluetooth";
+    }
+    std::string settings_value(int i) const
+    {
+        return i == settings_rows() - 1 ? codec_ : (hybrid_row() ? hybrid_ : audio_) ? "on" : "off";
+    }
     void lay() const;
     fx settings_mix(int row, int64_t now) const;
     void settings_touch(HeldRows& out, int64_t now) const;
@@ -337,7 +353,7 @@ private:
     int64_t ring_pulse_ = -1000000;
     int phone_focus_ = 0, settings_focus_ = 0, settings_prev_ = -1;
     int was_phone_ = -1;
-    bool audio_ = true;
+    bool audio_ = true, hybrid_ = false;
     mutable std::vector<fx> tops_ = {0};
     mutable std::vector<int> heights_;
     mutable std::vector<SettingsLines> row_lines_;

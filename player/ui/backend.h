@@ -135,7 +135,6 @@ public:
     static constexpr bool spans() { return false; }
     static constexpr int painted_key(uint16_t) { return 0; }
     static constexpr void master_warm(const FrameSources&, uint16_t, uint32_t, int64_t&, bool = false) {}
-    static constexpr void ahead_open(const uint16_t*, int, bool) {}
     static constexpr void span_keys(const uint16_t*, int, bool) {}
     static constexpr int64_t paint_unspent(const FrameSources&, const uint16_t*, int) { return 0; }
     static constexpr AheadMark ahead_mark() { return {}; }

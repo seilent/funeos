@@ -8847,8 +8847,8 @@ void App::np_end()
     mv_.np_glyph_r = mv_.np_leave_r = Rect{};
     mv_.np_glyph_q.clear();
     mv_.np_leave_q.clear();
-    np_open_ahead(false);
 #ifdef FD_GL
+    np_open_ahead(false);
     if (!np_pose_)
         np_band_drop();
     if (phase_ == Phase::NpExit && qp_front_ && peek_run_.stage && !peek_run_.rows && peek_home_next()) {
@@ -31916,13 +31916,13 @@ void App::open_now_playing(int64_t now, bool knob)
     mv_.np_nav_look = nav_drawn_;
     phase_ = Phase::NpEnter;
     move_start(MoveKind::T7, now);
-    np_open_ahead(true);
     if (pend) {
         np_wait_ = true;
         move_.hold(kNpInGroup);
     }
     phase_end_ = move_.end_at();
 #ifdef FD_GL
+    np_open_ahead(true);
     if (!home)
         up_probe(layer_[0], leave_ns, false);
     int64_t p3 = prof::mono_ns();

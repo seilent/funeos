@@ -66,6 +66,7 @@ public:
     bool animating() const { return anim_; }
     bool returning() const { return back_; }
     bool moving() const { return fling_ || anim_ || back_; }
+    bool to_end() const { return dropping_ && drop_end_; }
     int64_t velocity() const { return v_; }
     pos64 target() const { return anim_ ? to_ : back_ ? end() : pos_; }
     pos64 rest() const { return fling_ ? (glide_to_ < 0 ? 0 : glide_to_ > limit_ ? limit_ : glide_to_) : target(); }
@@ -81,7 +82,7 @@ private:
     ScrollEdge edge_;
     bool back_ = false, held_ = false, past_ = false;
     pos64 pos_ = 0, limit_ = 0, base_ = 0, reach_ = 0, rest_ = 0, fit_at_ = -1;
-    bool dropping_ = false;
+    bool dropping_ = false, drop_end_ = false;
     pos64 start_pos_ = 0;
     fx start_finger_ = 0;
     bool fling_ = false, anim_ = false, from_move_ = false;

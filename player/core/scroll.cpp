@@ -224,6 +224,7 @@ void Scroll::drop(int64_t now, int ms, Curve c)
         return;
     }
     dropping_ = true;
+    drop_end_ = target() >= base_;
     animate(now, std::min(target(), base_), ms, c);
     if (!anim_)
         settle();

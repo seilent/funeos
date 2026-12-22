@@ -506,7 +506,7 @@ bool ListView::table_put(int row, const Row& r, uint32_t key, int anchor, pos64&
     pos64 d = (pos64)u - add_[(size_t)row];
     if (!d)
         return false;
-    if (scroll_.animating() && row < aim_row_)
+    if (scroll_.animating() && (row < aim_row_ || scroll_.to_end()))
         aim += d;
     if (scroll_.animating() && row < reach_row_)
         reach += d;

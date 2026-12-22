@@ -47220,7 +47220,7 @@ void App::pull_ops(Frame& f, const PullDown& pd, int64_t now, Rect lit)
     bool by_id = panel_draws();
     uint32_t v = pull_panel_ver(by_id);
     Rect items[PullDown::kRects], parts[kPullParts];
-    int m = pd.item_rects(fonts_, items), n = pull_same_shape(by_id, v) ? 0 : -1;
+    int m = pd.item_rects(fonts_, glyphs_, items), n = pull_same_shape(by_id, v) ? 0 : -1;
     for (int i = 0; i < m && n >= 0; i++)
         n = cut_onto(parts, n, kPullParts, items[i], lit);
     for (int i = 0; i < (n < 0 ? 1 : n); i++)

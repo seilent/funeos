@@ -212,7 +212,7 @@ Rect PullDown::lit_reach(LitFit fit)
     return {0, 0, w, h};
 }
 
-int PullDown::item_rects(Fonts& f, Rect* out) const
+int PullDown::item_rects(Fonts& f, GlyphCache& g, Rect* out) const
 {
     Scope scope(Fit::Kept, "pull");
     int n = 0, ex = 0, eb = 0;
@@ -225,9 +225,22 @@ int PullDown::item_rects(Fonts& f, Rect* out) const
     for (int i = Bluetooth; i <= Brightness; i++)
         if (has(i))
             put(box_of(i));
-    put(box_of(Prev).unite(cell(Play).grow(1)).unite(box_of(Next)));
+    int cx = kPortraitW / 2, ry = px(ring_y()), gpx = px(tok::overlayGlyph);
+    for (int i : {Prev, Next}) {
+        const Coverage& cv = g.glyph(i == Prev ? "previous" : "next", gpx);
+        int x0 = cx + (i - Play) * px(tok::overlayGlyphOffset) - cv.w / 2, y0 = ry - cv.h / 2;
+        put(cv.w > 0 ? Rect{x0, y0, x0 + cv.w, y0 + cv.h}.grow(1) : box_of(i));
+    }
+    put(cell(Play).grow(1));
+    Rect lines[2 * kNameLines], text;
+    bool whole = false;
+    int nl = track_inks(f, lines, text, whole);
+    if (whole && track_b_[0].runs.empty() && track_b_[1].runs.empty()) {
+        for (int i = 0; i < nl; i++)
+            put(lines[i].intersect(text));
+        return n;
+    }
     int firsts[2] = {};
-    Rect text;
     track_firsts(f, firsts[0], firsts[1], text);
     const TextStyle st[2] = {track_title().style(), track_artist().style()};
     Rect u;

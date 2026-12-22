@@ -76,7 +76,7 @@ public:
     Rect dirty(int64_t now) const;
     Rect lit_box(Fonts& f, int64_t now) const;
     static Rect lit_reach(LitFit fit);
-    int item_rects(Fonts& f, Rect* out) const;
+    int item_rects(Fonts& f, GlyphCache& g, Rect* out) const;
     Rect lit_dirty(int64_t now) const;
     void lit_mark(int64_t now);
     int64_t next_change(int64_t now) const;

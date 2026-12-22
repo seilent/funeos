@@ -3098,6 +3098,41 @@ void GlBackend::master_copy(const FrameSources& src, uint16_t layer, uint32_t ve
         rest_post(k, id, version);
 }
 
+bool GlBackend::pieces_owed(const FrameSources& src, uint16_t layer) const
+{
+    int keys[kGlPieces], n = open_ && p_ && p_->gpu_up() && !p_->gpu_off() ? piece_keys(layer, keys) : 0;
+    if (n > 0 && master_owes(keys[0], src, false))
+        return true;
+    for (int i = 0; i < n; i++) {
+        const PaintRec& r = paint_[(size_t)keys[i]];
+        if (r.known && table_.copy_owed(keys[i], gpu_painted_id(keys[i], r.e.gen), r.e.version))
+            return true;
+    }
+    return false;
+}
+
+void GlBackend::pieces_copy(uint16_t layer)
+{
+    int keys[kGlPieces], n = open_ ? piece_keys(layer, keys) : 0;
+    for (int i = 0; i < n; i++) {
+        const PaintRec& r = paint_[(size_t)keys[i]];
+        uint32_t id = gpu_painted_id(keys[i], r.e.gen);
+        if (r.known && table_.copy_owed(keys[i], id, r.e.version) && rest_post(keys[i], id, r.e.version))
+            return;
+    }
+}
+
+bool GlBackend::pan_copy_owed(int s) const
+{
+    return open_ && p_ && p_->gpu_up() && !p_->gpu_off() && table_.copy_owed(s + 1, (uint32_t)s + 1, pan_ver_[s]);
+}
+
+void GlBackend::pan_copy(int s)
+{
+    if (pan_copy_owed(s))
+        rest_post(s + 1, (uint32_t)s + 1, pan_ver_[s]);
+}
+
 void GlBackend::paint_scratch(int key, PaintRec& r, const FrameSources& src, int64_t& budget, int64_t& left,
                               bool lead)
 {

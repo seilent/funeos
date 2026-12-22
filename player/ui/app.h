@@ -4366,6 +4366,7 @@ private:
     void pan_stop(int64_t now);
     void pan_drop();
     void pan_end(bool commit, int64_t now);
+    const char* pan_wait_owed(bool front, int64_t now, bool art);
     const char* pan_wait_why(bool front, int64_t now, bool art);
     void pan_wait_view(bool front, int64_t now);
     bool pan_wait(bool front, bool drag, fx x, int64_t now);

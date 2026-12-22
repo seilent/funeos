@@ -2488,18 +2488,26 @@ void App::pan_begin(fx x, int64_t now)
     pan_.set(qp_front_ ? kOne : 0);
 }
 
-const char* App::pan_wait_why(bool front, int64_t now, bool art)
+const char* App::pan_wait_owed(bool front, int64_t now, bool art)
 {
     const char* why = qp_miss(front, true);
     if (!why && art && qp_art_moved(now))
         why = "art";
     if (!why && ((qp_run_.kept && qp_run_.stage == 2) || !qp1_.built))
         why = "level";
-#ifdef FD_GL
     if (!why && qpb_.l0)
         why = "level";
+    return why;
+}
+
+const char* App::pan_wait_why(bool front, int64_t now, bool art)
+{
+    const char* why = pan_wait_owed(front, now, art);
+#ifdef FD_GL
     if (!why && pan_wait_.menu && !*menu_refusal() && backend_.master_owed(home_src_, kLayerMenu, layer1_gen_))
         why = "menu";
+    if (!why && pan_wait_.on && (backend_.pan_copy_owed(0) || backend_.pieces_owed(home_src_, kLayerQp)))
+        why = "qp copy";
 #endif
     return why;
 }
@@ -2571,7 +2579,8 @@ void App::pan_wait_tick(int64_t now)
         room = backend_.tick_budget() - hold_take_ - backend_.ahead_used();
 #endif
         reserve_off_ = true;
-        w.bands += qp_slices(now, w.front, room, "pan wait");
+        if (pan_wait_owed(w.front, now, false))
+            w.bands += qp_slices(now, w.front, room, "pan wait");
         reserve_off_ = false;
 #ifdef FD_GL
         if (w.menu && !*menu_refusal()) {
@@ -2579,6 +2588,10 @@ void App::pan_wait_tick(int64_t now)
             backend_.master_warm(home_src_, kLayerMenu, layer1_gen_, left);
             backend_.master_copy(home_src_, kLayerMenu, layer1_gen_);
         }
+        int64_t qp_left = room - (int64_t)(backend_.stats().upload - sent);
+        backend_.master_pieces(home_src_, kLayerQp, pan_qp(), qp_left);
+        backend_.pan_copy(0);
+        backend_.pieces_copy(kLayerQp);
         backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Prep);
 #endif
         why = pan_wait_why(w.front, now, false);

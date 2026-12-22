@@ -717,6 +717,11 @@ public:
     bool master_whole(const FrameSources& src, uint16_t layer, uint32_t version) const;
     bool master_owed(const FrameSources& src, uint16_t layer, uint32_t version) const;
     void master_copy(const FrameSources& src, uint16_t layer, uint32_t version);
+    void master_pieces(const FrameSources& src, uint16_t layer, Rect at, int64_t& budget);
+    bool pieces_owed(const FrameSources& src, uint16_t layer) const;
+    void pieces_copy(uint16_t layer);
+    bool pan_copy_owed(int s) const;
+    void pan_copy(int s);
     int rows(int key, uint32_t layer, uint32_t version, int* first = nullptr) const;
     bool bound(int key) const { return open_ && table_.bound(key); }
     int buf_key(uint32_t id) const;
@@ -1066,7 +1071,6 @@ private:
     void master_sync(int key, const LayerRef& r, uint32_t version);
     bool master_owes(int key, const FrameSources& src, bool follow) const;
     bool master_ext(int key, const LayerRef& r, Rect view);
-    void master_pieces(const FrameSources& src, uint16_t layer, Rect at, int64_t& budget);
     bool upload_half(int key, MasterRec& m, int64_t& budget);
     bool mix_flatten(int key, MasterRec& m, uint32_t version);
     void masters(const Frame& f, const FrameSources& src, int64_t& budget);

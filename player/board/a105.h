@@ -286,6 +286,7 @@ constexpr uint32_t kPcmRateMin = 11025;
 constexpr uint32_t kPcmRateMax = 192000;
 constexpr uint32_t kMixRateMax = 192000;
 constexpr uint32_t kPcmRateGaps[] = {12000, 16000, 24000, 32000, 64000};
+constexpr uint32_t kPcmRateList[] = {44100, 48000, 88200, 96000, 176400, 192000, 352800, 384000};
 constexpr const char* kInternalCardId = "imxaudiocxd3778";
 constexpr bool kCompanionCleared = true;
 constexpr int kPhoneRingKb = 32768;

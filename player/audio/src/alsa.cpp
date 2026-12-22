@@ -141,7 +141,10 @@ bool AlsaSink::gap_rate(uint32_t rate)
     for (uint32_t g : fd::board::kPcmRateGaps)
         if (rate && g == rate)
             return true;
-    return false;
+    bool listed = !fd::board::kPcmRateList[0];
+    for (uint32_t c : fd::board::kPcmRateList)
+        listed = listed || c == rate;
+    return rate && !listed;
 }
 
 uint32_t AlsaSink::target(const PcmFormat& in, uint32_t channels) const

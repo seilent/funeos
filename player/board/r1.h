@@ -283,6 +283,7 @@ constexpr uint32_t kPcmRateMin = 0;
 constexpr uint32_t kPcmRateMax = 384000;
 constexpr uint32_t kMixRateMax = 96000;
 constexpr uint32_t kPcmRateGaps[] = {64000};
+constexpr uint32_t kPcmRateList[] = {0};
 constexpr const char* kInternalCardId = "hibysoundcard";
 constexpr bool kCompanionCleared = true;
 constexpr int kPhoneRingKb = 5120;

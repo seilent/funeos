@@ -275,6 +275,7 @@ trait kInternalCardId "RKRK3368I2S"
 trait kCompanionCleared 1
 trait kPcmRateGaps {0}
 trait kMixRateMax 192000
+trait kPcmRateList {0}
 trait kPhoneRingKb 5120
 trait kStreamPoolChunks 80
 trait kStreamMoovKb 16384

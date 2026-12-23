@@ -47371,6 +47371,78 @@ uint32_t App::page_quad_ver()
     return page_named_;
 }
 
+namespace {
+
+constexpr int kListHoles = 4, kListBands = 13;
+
+int hole_put(Rect* h, int n, Rect r)
+{
+    if (r.empty())
+        return n;
+    auto area = [](Rect q) { return (int64_t)(q.x1 - q.x0) * (q.y1 - q.y0); };
+    for (int i = 0; i < n;) {
+        if (r.intersect(h[i]).empty()) {
+            i++;
+            continue;
+        }
+        r = r.unite(h[i]);
+        h[i] = h[--n];
+        i = 0;
+    }
+    if (n == kListHoles) {
+        int near = 0;
+        for (int i = 1; i < n; i++)
+            if (area(r.unite(h[i])) - area(h[i]) < area(r.unite(h[near])) - area(h[near]))
+                near = i;
+        r = r.unite(h[near]);
+        h[near] = h[--n];
+        return hole_put(h, n, r);
+    }
+    h[n++] = r;
+    return n;
+}
+
+int hole_bands(const Rect* h, int n, Rect* out)
+{
+    int ys[2 * kListHoles + 2] = {0, kPortraitH}, m = 2, k = 0, from = 0;
+    for (int i = 0; i < n; i++)
+        for (int y : {h[i].y0, h[i].y1})
+            ys[m++] = std::clamp(y, 0, kPortraitH);
+    std::sort(ys, ys + m);
+    for (int i = 0; i + 1 < m; i++) {
+        int y0 = ys[i], y1 = ys[i + 1], at = k;
+        for (int x = 0; y0 < y1 && x < kPortraitW;) {
+            int x1 = kPortraitW, next = kPortraitW;
+            for (int j = 0; j < n; j++)
+                if (h[j].y0 <= y0 && h[j].y1 >= y1 && h[j].x1 > x && h[j].x0 < x1) {
+                    x1 = std::max(x, h[j].x0);
+                    next = h[j].x1;
+                }
+            if (x1 > x) {
+                if (k == kListBands)
+                    return -1;
+                out[k++] = {x, y0, x1, y1};
+            }
+            x = next;
+        }
+        if (y0 == y1)
+            continue;
+        bool same = at > from && k - at == at - from;
+        for (int j = 0; same && j < k - at; j++)
+            same = out[at + j].x0 == out[from + j].x0 && out[at + j].x1 == out[from + j].x1 && out[from + j].y1 == y0;
+        if (!same) {
+            from = at;
+            continue;
+        }
+        for (int j = from; j < at; j++)
+            out[j].y1 = y1;
+        k = at;
+    }
+    return k;
+}
+
+}
+
 #ifdef FD_GL
 namespace {
 
@@ -47589,13 +47661,17 @@ void App::pull_snap_drop()
     pull_snap_.named = 0;
 }
 
-Rect App::snap_hole(Rect r, int view, uint32_t pv, Rect live) const
+int App::snap_holes(Rect r, int view, uint32_t pv, Rect* h, int n) const
 {
     const PullSnap& s = pull_snap_;
+    auto whole = [&] {
+        h[0] = r;
+        return 1;
+    };
     if (phase_ != Phase::Page || backend_.cpu_run() || backend_.snap_barred() || page_gen_ == kPageSaver ||
         page_snapped() || !s.named || pv != s.under || !s.fr || !same_rect(s.live, r) ||
         !backend_.held(s.key, s.named, s.label))
-        return r;
+        return whole();
     const Frame& f = *s.fr;
     auto holds = [&](Rect c) { return same_rect(c.intersect(r), r); };
     Op ground, strip, rows;
@@ -47615,8 +47691,7 @@ Rect App::snap_hole(Rect r, int view, uint32_t pv, Rect live) const
     };
     bool flat = !page_gradient(top()), on_strip = flat, on_rows = false;
     if (flat && (palette(ui_scheme()).bg & 0xFFFFFF) != ground.rgb)
-        return r;
-    Rect h = live;
+        return whole();
     for (int i = 0; i < f.n; i++) {
         const Op& o = f.ops[i];
         auto like = [&](Op w) {
@@ -47629,7 +47704,7 @@ Rect App::snap_hole(Rect r, int view, uint32_t pv, Rect live) const
             return o.same(w) && holds(o.clip);
         };
         if (o.kind == OpKind::Group || o.kind == OpKind::End)
-            return r;
+            return whole();
         if (i == 0 && o.kind == OpKind::Fill && like(ground))
             continue;
         if (!on_strip && !on_rows && o.kind == OpKind::Strip && o.version == rest_ground_ver() && like(strip)) {
@@ -47638,18 +47713,18 @@ Rect App::snap_hole(Rect r, int view, uint32_t pv, Rect live) const
         }
         if (on_strip && !on_rows && o.kind == OpKind::Quad && like(rows) && !list_owe_ && list_owed_n_ == 0) {
             Rect b[DamageList::kMax];
-            if (int k = list_log_.bands(o.version, list_ver_, b, DamageList::kMax); k >= 0) {
+            if (int k = list_log_.bands(o.version, list_ver_, b, DamageList::kMax, true); k >= 0) {
                 on_rows = true;
                 for (int j = 0; j < k; j++)
-                    h = h.unite(Rect{b[j].x0, b[j].y0 + view, b[j].x1, b[j].y1 + view}.intersect(r));
+                    n = hole_put(h, n, Rect{b[j].x0, b[j].y0 + view, b[j].x1, b[j].y1 + view}.intersect(r));
                 continue;
             }
         }
         if (i == 0)
-            return r;
-        h = h.unite(op_bounds(o).intersect(r));
+            return whole();
+        n = hole_put(h, n, op_bounds(o).intersect(r));
     }
-    return on_strip && on_rows ? h.intersect(r) : r;
+    return on_strip && on_rows ? n : whole();
 }
 #endif
 
@@ -47905,41 +47980,40 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
             o->rest = rest;
         }
     };
-    auto list_page = [&](const ListGeom& g, Rect hole, int scrim) {
-        const Rect bands[4] = {{0, 0, kPortraitW, hole.y0},
-                               {0, hole.y1, kPortraitW, kPortraitH},
-                               {0, hole.y0, hole.x0, hole.y1},
-                               {hole.x1, hole.y0, kPortraitW, hole.y1}};
-        for (int k = 0; k < 4; k++) {
-            uint16_t id = k ? (uint16_t)(kOverLiftBand + k - 1) : kOverPage;
+    auto list_page = [&](const ListGeom& g, const Rect* holes, int n, int scrim) {
+        Rect bands[kListBands];
+        for (int k = 0, m = hole_bands(holes, n, bands); k < m; k++) {
+            uint16_t id = k ? (uint16_t)(kOverLiftBand + std::min(k - 1, 2)) : kOverPage;
             if (Op* o = quad(id, kOvPage, kScreen, Xform{}, 256))
-                o->clip = bands[k].intersect(kScreen);
+                o->clip = bands[k];
             if (Op* o = scrim > 0 ? fill(id, kScreen, under, scrim) : nullptr)
-                o->clip = bands[k].intersect(kScreen);
+                o->clip = bands[k];
         }
-        if (!page_gradient(top()))
-            fill(kOverLiftGround, hole, palette(ui_scheme()).bg, 256);
-        else if (Op* o = f.add(OpKind::Strip, kOverLiftGround)) {
-            o->layer = kRestGround;
-            o->version = rest_ground_ver();
-            o->src = kScreen;
-            o->clip = hole;
-            o->a = 256;
-            o->rest = rest;
-        }
-        if (Op* o = f.add_rows(kOverLift, g.view)) {
-            o->layer = kPageList;
-            o->src = Rect{g.r.x0, g.r.y0 - g.view, g.r.x1, g.r.y1 - g.view};
-            o->a = 256;
-            o->rest = rest;
-            o->version = list_ver_;
-            o->clip = hole;
+        for (int k = 0; k < n; k++) {
+            if (!page_gradient(top()))
+                fill(kOverLiftGround, holes[k], palette(ui_scheme()).bg, 256);
+            else if (Op* o = f.add(OpKind::Strip, kOverLiftGround)) {
+                o->layer = kRestGround;
+                o->version = rest_ground_ver();
+                o->src = kScreen;
+                o->clip = holes[k];
+                o->a = 256;
+                o->rest = rest;
+            }
+            if (Op* o = f.add_rows(kOverLift, g.view)) {
+                o->layer = kPageList;
+                o->src = Rect{g.r.x0, g.r.y0 - g.view, g.r.x1, g.r.y1 - g.view};
+                o->a = 256;
+                o->rest = rest;
+                o->version = list_ver_;
+                o->clip = holes[k];
+            }
         }
         list_step_ops(f, g, kOverFan, Keyboard::kFanOps, !page_gradient(top()));
         if (Thumb t = rest_thumb(top(), now); t.on())
             fill(kOverLiftThumb, t.r, kWhite, alpha256(t.a));
-        if (scrim > 0)
-            fill(kOverScrim, hole, under, scrim);
+        for (int k = 0; scrim > 0 && k < n; k++)
+            fill(kOverScrim, holes[k], under, scrim);
     };
     int b = menu_.bottom_px();
     over_panel_ = {};
@@ -47949,7 +48023,7 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         int h = menu_.panel_h(), dy = fx_round(fx_mul(kOne - l.rise, fx_int(h))), a = alpha256(l.alpha);
         ListGeom g;
         if (lift_ops_ && list_geom(top(), g))
-            list_page(g, g.r, 0);
+            list_page(g, &g.r, 1, 0);
         else
             quad(kOverPage, kOvPage, kScreen, Xform{}, 256);
         lifted();
@@ -48101,9 +48175,10 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         ListGeom lg;
         if (pa > 0 && jump_list_ && list_geom(top(), lg)) {
             bool split = false;
-            Rect hole = jump_hole(lg, pv, now, split);
-            jump_cut_ = !same_rect(hole, lg.r);
-            list_page(lg, hole, split ? 256 - pa : 0);
+            Rect holes[kListHoles];
+            int n = jump_holes(lg, pv, now, holes, split);
+            jump_cut_ = n != 1 || !same_rect(holes[0], lg.r);
+            list_page(lg, holes, n, split ? 256 - pa : 0);
             if (!split && pa < 256)
                 fill(kOverScrim, kScreen, under, 256 - pa);
         } else if (pa > 0) {
@@ -55092,14 +55167,28 @@ bool App::jump_list(int64_t now)
            list_steps_.size() <= (size_t)Keyboard::kFanOps;
 }
 
-Rect App::jump_hole(const ListGeom& g, uint32_t pv, int64_t now, bool& split)
+int App::jump_holes(const ListGeom& g, uint32_t pv, int64_t now, Rect* h, bool& split)
 {
-    Rect live = rest_thumb(top(), now).r;
+    int n = 0;
+    split = true;
+    auto live = [&](Rect r) {
+        split = split && (r.empty() || same_rect(r.intersect(g.r), r));
+        n = hole_put(h, n, r);
+    };
+    live(rest_thumb(top(), now).r);
     for (const ListStep& s : list_steps_)
-        live = live.unite(s.clip);
-    split = live.empty() || same_rect(live.intersect(g.r), live);
-    Rect h = split ? snap_hole(g.r, g.view, pv, live) : g.r;
-    return h.empty() ? Rect{g.r.x0, g.r.y0, g.r.x1, g.r.y0} : h;
+        live(s.clip);
+    if (!split) {
+        h[0] = g.r;
+        return 1;
+    }
+    n = snap_holes(g.r, g.view, pv, h, n);
+    Rect bands[kListBands];
+    while (n > 1 && hole_bands(h, n, bands) < 0) {
+        n -= 2;
+        n = hole_put(h, n, h[n].unite(h[n + 1]));
+    }
+    return n;
 }
 
 bool App::list_draws(int64_t now)

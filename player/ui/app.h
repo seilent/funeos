@@ -4294,7 +4294,7 @@ private:
     void pull_snap_take(const char* owed);
     const char* pull_snap_open(const char* owed, bool always);
     void pull_snap_drop();
-    Rect snap_hole(Rect r, int view, uint32_t pv, Rect live) const;
+    int snap_holes(Rect r, int view, uint32_t pv, Rect* h, int n) const;
     bool np_rest_lag() const;
     bool home_check_live() const;
     bool np_ops_owed() const;
@@ -4394,7 +4394,11 @@ private:
     static constexpr const char* pull_snap_open(const char* owed, bool) { return owed; }
     static constexpr void pull_snap_take(const char*) {}
     static constexpr void pull_snap_drop() {}
-    static Rect snap_hole(Rect r, int, uint32_t, Rect) { return r; }
+    static int snap_holes(Rect r, int, uint32_t, Rect* h, int)
+    {
+        h[0] = r;
+        return 1;
+    }
     static Rect pull_panel_moved() { return {}; }
     static constexpr bool pane_diffs() { return false; }
     static constexpr bool panel_extent(uint16_t, PaintedExt&) { return false; }
@@ -6469,7 +6473,7 @@ private:
     bool list_draws(int64_t now);
     bool lift_list(int64_t now);
     bool jump_list(int64_t now);
-    Rect jump_hole(const ListGeom& g, uint32_t pv, int64_t now, bool& split);
+    int jump_holes(const ListGeom& g, uint32_t pv, int64_t now, Rect* h, bool& split);
     Painted list_content(uint32_t v, Canvas& c, int oy);
     Painted list_render(Canvas& c, int oy, const RestLook& look, int step, fx mix, int hide, int64_t at = -1);
     struct ListStep {

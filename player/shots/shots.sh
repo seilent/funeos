@@ -157,7 +157,10 @@ shot_list=(home home:full home:full:off home:full:wrapbt home:full:wrapbtpast qp
     pledit:500:pick pledit:500:many pledit:500:new pledit:500:sheet pledit:500:delete plview:500 plview:500:play
     pledit:500:delete:through history:500:sheet:remove sheet:500:qp:history fav:500:ro queue:1500:gone
     queue:1500:gone:tap settings:1200:pivot:library:history settings:500:clearhistory settings:500:updated:1:busy
-    settings:500:clock:edgeback throughgone:1500
+    settings:500:clock:edgeback throughgone:1500 throughunread:1500 throughunread:1500:fav pledit:500:full
+    pledit:500:favfull fav:500:full playlists:500:unread playlists:500:unreadopen playlists:500:favunread
+    plview:500:favunread settings:500:playthrough:favunread settings:500:playthrough:favunreadoff
+    settings:500:playthrough:favunreadpick playlists:500:unreadrow fav:500:unread
     plview:500:sheet plview:500:fav plview:500:fav:play songdel:500 songdel:500:sheet songdel:500:long albumdel:500 albumdel:500:sheet props:500:flac props:500:mp3
     props:500:dsd
     props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus props:500:flac:np props:500:mp3:np props:500:dsd:np

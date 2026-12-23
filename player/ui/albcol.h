@@ -59,7 +59,12 @@ public:
     uint32_t album_at(int row) const { return rows_.album(row); }
     void move_key(const AlbumMoves& moves);
     void leave_tiles() { tiles_.leave(&list_); }
-    bool header_hit(fx x, fx y) const { return album_header_hit(fonts_, x, y, word()); }
+    HeaderBox header_box() const { return album_header_box(fonts_, word()); }
+    bool header_hit(fx x, fx y) const { return header_box().hit(x, y); }
+#if FD_DEVCTL
+    bool header_at(fx x, fx y) const { return y < list_.top() && header_hit(x, y); }
+    bool header_pressed() const { return touch_down_ && !touch_list_ && header_hit(touch_x_, touch_y_); }
+#endif
     bool books() const { return books_; }
     const char* word() const { return books_ ? "books" : "albums"; }
     void hide_album(uint32_t album) { hidden_ = album; }

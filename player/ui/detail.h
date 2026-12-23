@@ -131,6 +131,8 @@ struct RingRow {
     Press press[3];
 
     int cx(int i, int size) const { return lefts ? px(xs[i]) + size / 2 : px(xs[i]); }
+    void box_x(int i, fx& x0, fx& x1) const;
+    void box_y(fx& y0, fx& y1) const;
     int hit(fx sx) const;
     int hit(fx x, fx y) const;
     void draw(Canvas& c, GlyphCache& g, int cy, int size, int focused, int64_t now, bool lit, int a256 = 256);
@@ -147,6 +149,20 @@ struct RingRow {
     void untap(int64_t now);
     void key_up(int64_t now);
     void turn(int to, bool key, int64_t now);
+};
+
+struct HeaderBox {
+    int x0 = 0, x1 = 0;
+    fx y1 = 0;
+
+    bool hit(fx x, fx y) const
+    {
+        int64_t x64 = (int64_t)to_px(x) >> 10;
+        return y < y1 && x64 >= x0 && x64 < x1;
+    }
+#if FD_DEVCTL
+    Rect rect() const { return {(x0 + 63) >> 6, 0, (x1 + 63) >> 6, -fx_floor(-to_px(y1))}; }
+#endif
 };
 
 class DetailPage {
@@ -575,6 +591,12 @@ public:
     bool draw_name(Canvas& c, int dy, int dx = 0);
     int name_dy(int* top = nullptr) const;
     int name_grow() const { return name_.grow; }
+#if FD_DEVCTL
+    int ring_at(fx x, fx y) const { return y >= rows_top_u() ? -1 : rings_.hit(x, y - grow_u()); }
+    int ring_pressed() const { return touch_down_ && !touch_list_ ? rings_.touch : -1; }
+    const RingRow& ring_row() const { return rings_; }
+    fx ring_dy() const { return grow_u(); }
+#endif
     int block_bands(Rect* out, int cap) const;
     Rect name_prev_{};
     Rect ring_band() const;
@@ -699,10 +721,18 @@ public:
             if (key_ == m.first)
                 key_ = m.second;
     }
+    HeaderBox header_box() const;
     bool header_hit(fx x, fx y) const;
     bool head_hit(fx x, fx y) const;
     bool art_hit(fx x, fx y) const;
     Rect art_rect() const;
+    Rect lines_rect() const;
+#if FD_DEVCTL
+    bool header_pressed() const { return touch_down_ && !touch_list_ && header_hit(touch_x_, touch_y_); }
+    bool art_touched() const { return art_touch_; }
+    bool head_touched() const { return head_touch_; }
+    const RingRow& ring_row() const { return rings_; }
+#endif
     const Image* art_image() const;
     void hide_art(bool on) { no_art_ = on; }
     int artist_grow() const { return artist_l_.grow; }
@@ -734,6 +764,7 @@ public:
                                       content_bottom());
     }
     int ring_alpha() const;
+    bool ring_box_y(pos64& y0, pos64& y1) const;
     int ring_hit(fx x, fx y) const;
     bool ring_px(int i, int& x, int& y) const;
     Rect ring_area() const override;
@@ -913,7 +944,7 @@ void back_ring_press_icons(std::vector<Icon>& out, const BackRing& r = kBackRing
 bool back_ring_hit(fx x, fx y, const BackRing& r = kBackRing);
 bool lib_book(const Snapshot* s, uint32_t album);
 bool draw_album_header(Canvas& c, Fonts& f, const char* word = "albums", fx right = tok::canvasW);
-bool album_header_hit(Fonts& f, fx x, fx y, const char* word = "albums", fx right = tok::canvasW);
+HeaderBox album_header_box(Fonts& f, const char* word = "albums", fx right = tok::canvasW);
 void album_leave_bands(Fonts& f, const char* artist, const char* album, Rect art, int rows, const ListView& list,
                        std::vector<Rect>& r, std::vector<Part>& p, int grow = 0);
 int name_drop(Fonts& f, const Chrome& ch, const std::string& name, int* top = nullptr);

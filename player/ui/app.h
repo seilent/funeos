@@ -2709,6 +2709,7 @@ private:
     void rescan_event(const Event& e, int64_t now);
     void open_wb(int64_t now);
     Rect wb_band();
+    Rect wb_slide();
     bool draw_wb_band(Canvas& c, Rect band);
     void render_wb(Canvas& c);
     Rect update_wb(Canvas& c);

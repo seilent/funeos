@@ -1679,7 +1679,7 @@ DetailPage::Act SvcPage::event(const Event& e, int64_t now)
         if (!tap)
             return Act::None;
         if (mode_ == Mode::Album)
-            return album_header_hit(fonts_, touch_x_, touch_y_) ? Act::Back : Act::None;
+            return header_box().hit(touch_x_, touch_y_) ? Act::Back : Act::None;
         if (i >= 0) {
             dirty_ = true;
             want_ = i == 0 ? Want::Play : i == 1 ? Want::Add : Want::Shuffle;

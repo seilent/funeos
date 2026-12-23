@@ -47,13 +47,29 @@ void tile_glow_text(const TileText& t, std::vector<GlowText>& out)
     }
 }
 
-int RingRow::hit(fx sx) const
+void RingRow::box_x(int i, fx& x0, fx& x1) const
 {
     fx half = (tok::detailBlockRing + tok::detailRingGap) / 2;
+    fx c = lefts ? xs[i] + tok::detailBlockRing / 2 : xs[i];
+    x0 = c - half;
+    x1 = c + half;
+}
+
+void RingRow::box_y(fx& y0, fx& y1) const
+{
+    fx half = (tok::detailBlockRing + tok::detailRingGap) / 2;
+    fx cy = tok::detailRingTop + tok::detailBlockRing / 2;
+    y0 = cy - half;
+    y1 = cy + half;
+}
+
+int RingRow::hit(fx sx) const
+{
     int h = -1;
     for (int i = 0; i < count; i++) {
-        fx c = lefts ? xs[i] + tok::detailBlockRing / 2 : xs[i];
-        if (sx >= c - half && sx < c + half)
+        fx x0, x1;
+        box_x(i, x0, x1);
+        if (sx >= x0 && sx < x1)
             h = i;
     }
     return h;
@@ -61,9 +77,9 @@ int RingRow::hit(fx sx) const
 
 int RingRow::hit(fx x, fx y) const
 {
-    fx half = (tok::detailBlockRing + tok::detailRingGap) / 2;
-    fx cy = tok::detailRingTop + tok::detailBlockRing / 2, sy = to_std(y);
-    return sy >= cy - half && sy < cy + half ? hit(to_std(x)) : -1;
+    fx y0, y1, sy = to_std(y);
+    box_y(y0, y1);
+    return sy >= y0 && sy < y1 ? hit(to_std(x)) : -1;
 }
 
 void RingRow::draw(Canvas& c, GlyphCache& g, int cy, int size, int focused, int64_t now, bool lit, int a256)
@@ -237,12 +253,10 @@ bool draw_album_header(Canvas& c, Fonts& f, const char* word, fx right)
                         {0, 0, std::min(kPortraitW, std_px(right)), band}, {}, tok::color_pageHeader);
 }
 
-bool album_header_hit(Fonts& f, fx x, fx y, const char* word, fx right)
+HeaderBox album_header_box(Fonts& f, const char* word, fx right)
 {
-    int64_t x64 = (int64_t)to_px(x) >> 10;
     int hx = std64(tok::page_albumHeaderX);
-    int end = std::min(hx + f.width64(role::albumHeader.std_style(), word), std64(right));
-    return y < kept_u(tok::headerBand) && x64 >= hx && x64 < end;
+    return {hx, std::min(hx + f.width64(role::albumHeader.std_style(), word), std64(right)), kept_u(tok::headerBand)};
 }
 
 void TrackRows::fill(int row, Row& out) const
@@ -1646,7 +1660,9 @@ void AlbumPage::draw_art(Canvas& c)
     c.set_clip(keep);
 }
 
-bool AlbumPage::header_hit(fx x, fx y) const { return album_header_hit(fonts_, x, y, word(), kAlbum.header_right); }
+HeaderBox AlbumPage::header_box() const { return album_header_box(fonts_, word(), kAlbum.header_right); }
+
+bool AlbumPage::header_hit(fx x, fx y) const { return header_box().hit(x, y); }
 
 bool AlbumPage::art_hit(fx x, fx y) const
 {
@@ -1655,15 +1671,21 @@ bool AlbumPage::art_hit(fx x, fx y) const
     return hx >= art.x0 && hx < art.x1 && hy >= art.y0 && hy < art.y1;
 }
 
+Rect AlbumPage::lines_rect() const
+{
+    int lx = px64(text_x()), top = lines_top();
+    Scope scope(Fit::Std, "album.block");
+    return {lx, top, px(canvas_w() - tok::edge), lines_bottom()};
+}
+
 bool AlbumPage::head_hit(fx x, fx y) const
 {
     if (header_hit(x, y))
         return false;
-    int hx = px(x), hy = px(y), lx = px64(text_x()), top = lines_top();
+    int hx = px(x), hy = px(y);
     bool art = art_hit(x, y);
-    Scope scope(Fit::Std, "album.block");
-    int right = px(canvas_w() - tok::edge), bottom = lines_bottom();
-    return art || (hx >= lx && hx < right && hy >= top && hy < bottom);
+    Rect l = lines_rect();
+    return art || (hx >= l.x0 && hx < l.x1 && hy >= l.y0 && hy < l.y1);
 }
 
 void AlbumPage::leave_bands(std::vector<Rect>& r, std::vector<Part>& p) const
@@ -1784,10 +1806,17 @@ int AlbumPage::ring_press(int64_t now, int focus, RingAt* at, fx* lit, int cap)
     return n;
 }
 
+bool AlbumPage::ring_box_y(pos64& y0, pos64& y1) const
+{
+    y0 = rows_top();
+    y1 = std::min<pos64>(ring_bottom(), content_bottom());
+    return ring_alpha() > 0;
+}
+
 int AlbumPage::ring_hit(fx x, fx y) const
 {
-    pos64 bottom = std::min<pos64>(ring_bottom(), content_bottom());
-    if (ring_alpha() <= 0 || (pos64)y < rows_top() || (pos64)y >= bottom)
+    pos64 y0, y1;
+    if (!ring_box_y(y0, y1) || (pos64)y < y0 || (pos64)y >= y1)
         return -1;
     return rings_.hit(to_std(x));
 }

@@ -21174,17 +21174,22 @@ void App::wb_set(int step, int64_t now)
     wb_dirty_ = true;
 }
 
-void App::wb_event(const Event& e, int64_t now)
+Rect App::wb_slide()
 {
     Rect band = wb_band();
-    int row = band.y1 - px(tok::edge) - px(sz().settingsPitch);
+    return {0, band.y1 - px(tok::edge) - px(sz().settingsPitch), kPortraitW, band.y1};
+}
+
+void App::wb_event(const Event& e, int64_t now)
+{
+    Rect band = wb_band(), slide = wb_slide();
     switch (e.kind) {
     case Ev::KnobCw:
     case Ev::KnobCcw:
         wb_set(prefs().wb + (e.kind == Ev::KnobCw ? 1 : -1), now);
         break;
     case Ev::TouchDown:
-        wb_touch_ = px(e.y) >= row && px(e.y) < band.y1;
+        wb_touch_ = px(e.y) >= slide.y0 && px(e.y) < slide.y1;
         wb_field_ = px(e.y) < band.y0;
         wb_x_ = e.x;
         wb_y_ = e.y;

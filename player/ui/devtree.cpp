@@ -29,6 +29,7 @@ const char* const kPullNames[] = {"bluetooth", "wifi", "gain", "sleep", "dimmer"
 const char* const kAdjNames[] = {"exit", "up0", "down0", "up1", "down1"};
 const char* const kRingNames[3][3] = {
     {"shuffle", "repeat", "favorite"}, {"play", "shuffle", "repeat"}, {"skipback", "speed", "skipahead"}};
+const char* const kDetailRings[] = {"play", "add", "shuffle"};
 
 static_assert(sizeof(kNavNames) / sizeof(*kNavNames) == NavBar::kSlots, "one name per nav slot");
 static_assert(sizeof(kButtonNames) / sizeof(*kButtonNames) == kNavButtons, "one name per nav button");
@@ -197,9 +198,11 @@ struct DevTree::Surf {
         SNp,
         SPair,
         SPan,
-        SAct
+        SAct,
+        SPart
     };
     enum NpPart { NpTitle = NowPlaying::kMarkPress + 1, NpArt, NpSeek };
+    enum PagePart { PHeader, PRing, PArt, PHead, PSlide, PField };
     enum PanKind { PanBand, PanContent, PanScreen, PanMenu };
     enum class Route { Off, Lock, Guard, Saver, Over, Storage, Home, Qp, Np, Page, None };
     struct Hit {
@@ -241,6 +244,8 @@ struct DevTree::Surf {
     void chrome(const char* sc);
     void ring(const char* sc);
     void login(const char* sc);
+    void own(const char* sc);
+    void rings(const char* sc, const RingRow& r, int y0, int y1, uint16_t cls);
     void content(const char* sc);
     void band();
     void screen();
@@ -257,6 +262,7 @@ struct DevTree::Surf {
     static Hit nav_hit(App& a, int64_t now, const Event& in, bool& took);
     static Hit over_hit(App& a, int64_t now, const Event& e);
     static Hit page_hit(App& a, const Event& e);
+    static Hit own_hit(App& a, PageId pg, const Event& in);
     static Hit np_hit(App& a, int64_t now, const Event& in);
     static int chrome_part(App& a, const Chrome& c, fx x, fx y);
     static bool list_rect(ListView& v, int r, int c, bool ring, Rect& out);
@@ -284,6 +290,7 @@ struct DevTree::Surf {
     static bool press(App& a, Id& id);
     static bool over_press(App& a, Id& id);
     static bool page_press(App& a, Id& id);
+    static bool own_press(App& a, PageId pg, const char* sc, Id& id);
     static bool np_press(App& a, Id& id);
     static bool offscreen(App& a, const char* id, DevOff& off);
     static uint16_t focus_cls(App& a);
@@ -630,6 +637,9 @@ DevTree::Surf::Hit DevTree::Surf::page_hit(App& a, const Event& in)
         return d->ring_hit(e.x, e.y) ? Hit{SPair} : Hit{};
     if (pg == PageId::SvcLogin)
         return e.y >= tok::page_contentTop ? Hit{SAct} : Hit{};
+    Hit own = own_hit(a, pg, in);
+    if (own.surf != SNone)
+        return own;
     ListView* v = page_list(a, pg);
     bool gate = App::hub_page(pg) || (pg == PageId::Bt && a.bt_page_.pivot() == BtPage::Headphones);
     if (!v || (gate && e.y < tok::page_contentTop))
@@ -637,9 +647,51 @@ DevTree::Surf::Hit DevTree::Surf::page_hit(App& a, const Event& in)
     int col = 0;
     bool ring = false;
     int r = v->hit(e.x, e.y, col, ring);
+    if (r < 0 && pg == PageId::Album) {
+        int i = a.album_.ring_hit(in.x, in.y);
+        return i >= 0 ? Hit{SPart, PRing, i} : Hit{};
+    }
     if (r < 0)
         return {};
     return ring ? Hit{SRing, r, 0} : Hit{SList, r, col};
+}
+
+DevTree::Surf::Hit DevTree::Surf::own_hit(App& a, PageId pg, const Event& in)
+{
+    fx x = in.x, y = in.y;
+    int i = -1;
+    switch (pg) {
+    case PageId::Album: {
+        const AlbumPage& p = a.album_;
+        if ((pos64)y >= p.rows_top())
+            return {};
+        if (p.header_hit(x, y))
+            return {SPart, PHeader};
+        if (!p.head_hit(x, y))
+            return {};
+        return {SPart, p.art_hit(x, y) ? PArt : PHead};
+    }
+    case PageId::AlbumCol:
+        return a.albcol_.header_at(x, y) ? Hit{SPart, PHeader} : Hit{};
+    case PageId::SvcAlbum:
+        return a.svc_album_.header_at(x, y) ? Hit{SPart, PHeader} : Hit{};
+    case PageId::Artist:
+        i = a.artist_.ring_at(x, y);
+        break;
+    case PageId::SvcArtist:
+        i = a.svc_artist_.ring_at(x, y);
+        break;
+    case PageId::Wb: {
+        Rect band = a.wb_band(), slide = a.wb_slide();
+        int py = px(y);
+        if (py >= slide.y0 && py < slide.y1)
+            return {SPart, PSlide};
+        return py < band.y0 ? Hit{SPart, PField} : Hit{};
+    }
+    default:
+        break;
+    }
+    return i >= 0 ? Hit{SPart, PRing, i} : Hit{};
 }
 
 DevTree::Surf::Hit DevTree::Surf::np_hit(App& a, int64_t now, const Event& in)
@@ -1299,6 +1351,7 @@ void DevTree::Surf::page()
     if (!wants(sc.s))
         return;
     chrome(sc.s);
+    own(sc.s);
     PageId pg = app.top();
     bool blocked = page_blocked(app, pg);
     if (pg == PageId::Settings)
@@ -1334,6 +1387,66 @@ void DevTree::Surf::login(const char* sc)
     Id id(sc);
     id.part("login");
     emit(id, unit_rect(0, tok::page_contentTop, canvas_w(), y1), kClsNet, 0, {SAct});
+}
+
+void DevTree::Surf::own(const char* sc)
+{
+    App& a = app;
+    PageId pg = a.top();
+    uint16_t cls = page_cls(pg);
+    Scope scope(Fit::Page, "devtree.own");
+    bool svc = pg == PageId::SvcAlbum && a.svc_album_.shown();
+    if (pg == PageId::Album || pg == PageId::AlbumCol || svc) {
+        HeaderBox b = pg == PageId::Album      ? a.album_.header_box()
+                      : pg == PageId::AlbumCol ? a.albcol_.header_box()
+                                               : a.svc_album_.header_box();
+        Id id(sc);
+        id.part("header");
+        if (DevEl* e = emit(id, b.rect(), cls, 0, {SPart, PHeader}))
+            set_text(*e, a.album_word(pg));
+    }
+    if (pg == PageId::Album) {
+        const AlbumPage& p = a.album_;
+        Id art(sc);
+        art.part("art");
+        emit(art, p.art_rect(), cls, 0, {SPart, PArt});
+        Id head(sc);
+        head.part("head");
+        emit(head, p.lines_rect(), cls, 0, {SPart, PHead});
+        pos64 y0, y1;
+        if (p.ring_box_y(y0, y1))
+            rings(sc, p.ring_row(), edge64(y0), edge64(y1), cls);
+    } else if (pg == PageId::Artist || (pg == PageId::SvcArtist && a.svc_artist_.shown())) {
+        const RingRow& r = pg == PageId::Artist ? a.artist_.ring_row() : a.svc_artist_.ring_row();
+        fx y0, y1, d = pg == PageId::Artist ? to_std(a.artist_.ring_dy()) : 0;
+        r.box_y(y0, y1);
+        Scope std_scope(Fit::Std, "devtree.rings");
+        rings(sc, r, edge_px(y0 + d), edge_px(y1 + d), cls);
+    } else if (pg == PageId::Wb) {
+        Rect band = a.wb_band();
+        Id slide(sc);
+        slide.part("slider");
+        if (DevEl* e = emit(slide, a.wb_slide(), cls, 0, {SPart, PSlide}))
+            set_text(*e, wb_word(a.prefs().wb));
+        Id field(sc);
+        field.part("field");
+        emit(field, {0, 0, kPortraitW, band.y0}, cls, 0, {SPart, PField});
+    }
+}
+
+void DevTree::Surf::rings(const char* sc, const RingRow& r, int y0, int y1, uint16_t cls)
+{
+    Scope scope(Fit::Std, "devtree.rings");
+    for (int i = 0; i < r.count && i < 3 && !done(); i++) {
+        fx x0, x1;
+        r.box_x(i, x0, x1);
+        Id id(sc);
+        id.part("ring");
+        id.part(kDetailRings[i]);
+        uint8_t fl = r.on && r.ring == i ? kElFocus : 0;
+        if (DevEl* e = emit(id, {edge_px(x0), y0, edge_px(x1), y1}, cls, fl, {SPart, PRing, i}))
+            set_text(*e, kDetailRings[i]);
+    }
 }
 
 void DevTree::Surf::chrome(const char* sc)
@@ -1705,6 +1818,8 @@ bool DevTree::Surf::page_press(App& a, Id& id)
         }
         return true;
     }
+    if (own_press(a, pg, sc.s, id))
+        return true;
     if (pg == PageId::Settings) {
         int i = a.settings_.pressed_row();
         if (i < 0 || i >= a.settings_.row_count())
@@ -1739,6 +1854,48 @@ bool DevTree::Surf::page_press(App& a, Id& id)
     e.key = m->key(r, e.c);
     id.add(sc.s);
     list_id(*v, e, cell_keyed(pg, *v), id);
+    return true;
+}
+
+bool DevTree::Surf::own_press(App& a, PageId pg, const char* sc, Id& id)
+{
+    const char* part = nullptr;
+    int ring = -1;
+    switch (pg) {
+    case PageId::Album: {
+        const AlbumPage& p = a.album_;
+        ring = p.ring_row().touch;
+        part = p.art_touched() ? "art" : p.head_touched() ? "head" : p.header_pressed() ? "header" : nullptr;
+        break;
+    }
+    case PageId::AlbumCol:
+        part = a.albcol_.header_pressed() ? "header" : nullptr;
+        break;
+    case PageId::SvcAlbum:
+        part = a.svc_album_.header_pressed() ? "header" : nullptr;
+        break;
+    case PageId::Artist:
+        ring = a.artist_.ring_pressed();
+        break;
+    case PageId::SvcArtist:
+        ring = a.svc_artist_.ring_pressed();
+        break;
+    case PageId::Wb:
+        part = a.wb_touch_ ? "slider" : a.wb_field_ ? "field" : nullptr;
+        break;
+    default:
+        break;
+    }
+    if (ring >= 0 && ring < 3) {
+        id.add(sc);
+        id.part("ring");
+        id.part(kDetailRings[ring]);
+        return true;
+    }
+    if (!part)
+        return false;
+    id.add(sc);
+    id.part(part);
     return true;
 }
 

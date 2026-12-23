@@ -79,10 +79,24 @@ public:
     static constexpr bool kRestFrame = true;
 
     SvcPage(Fonts& f, TileCache& t, GlyphCache& g, Mode m) : DetailPage(f, t, g), mode_(m) {}
+    HeaderBox header_box() const { return album_header_box(fonts_); }
     bool header_hit(fx x, fx y) const
     {
-        return mode_ == Mode::Album ? album_header_hit(fonts_, x, y) : chrome_.header_hit(x, y);
+        return mode_ == Mode::Album ? header_box().hit(x, y) : chrome_.header_hit(x, y);
     }
+#if FD_DEVCTL
+    bool header_at(fx x, fx y) const { return shown() && mode_ == Mode::Album && y < rows_top() && header_hit(x, y); }
+    bool header_pressed() const
+    {
+        return touch_down_ && !touch_list_ && mode_ == Mode::Album && header_hit(touch_x_, touch_y_);
+    }
+    int ring_at(fx x, fx y) const
+    {
+        return shown() && mode_ == Mode::Artist && y < rows_top() ? rings_.hit(x, y) : -1;
+    }
+    int ring_pressed() const { return touch_down_ && !touch_list_ ? rings_.touch : -1; }
+    const RingRow& ring_row() const { return rings_; }
+#endif
     const Chrome& chrome() const { return chrome_; }
     void start();
     void set_send(SvcSend* s) { send_ = s; }

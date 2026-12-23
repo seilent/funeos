@@ -2116,6 +2116,8 @@ void LinkServer::eq_exported(const PersistMade& m, int64_t now)
         p->s->reply(w.c, r, now);
     } else if (m.err == EROFS) {
         p->s->fail(w.c, proto::err::readOnly, "card read only", now, {}, "check it on a computer");
+    } else if (m.err == ENOSPC) {
+        p->s->fail(w.c, proto::err::noSpace, "card full", now);
     } else {
         fail_card(*p, w.c, now);
     }

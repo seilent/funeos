@@ -3430,6 +3430,7 @@ private:
     std::string card_status() const;
     std::string card_step() const;
     void card_gone(int64_t now);
+    void card_look(const std::string& status, int64_t now);
     void artist_gone(int64_t now);
     void lyrics_loaded();
     void lyrics_text();

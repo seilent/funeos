@@ -669,6 +669,7 @@ void App::start(int64_t now)
     scrob_send_.calls = &scrob_calls_;
     svc_login_.set_send(&scrob_send_);
     pair_page_.set_model(bt_, bt_send_ != nullptr, bt_lost_, now);
+    card_look(card_status(), now);
     refresh_bt_sub(now);
     radio_tick(now);
     feature_tick(now);
@@ -1586,7 +1587,7 @@ void App::peek_slices(int64_t now, bool all)
         bool hold = enter_wait_.on;
         if (!sig && !all && !hold)
             return;
-        if (!r.stage || (r.sig != sig && !hold)) {
+        if (!r.stage || (r.sig != sig && (!hold || now - enter_wait_.at < kEnterReadCapMs))) {
             r.stage = 1;
             r.row = 0;
             r.sig = sig;
@@ -9197,6 +9198,39 @@ std::string App::card_step() const
         break;
     }
     return "";
+}
+
+void App::card_look(const std::string& status, int64_t now)
+{
+    if (status != status_) {
+        status_ = status;
+        turn_bump(TurnSite::Card);
+        std::string step = card_step();
+        hub_.set_status(status, step);
+        books_hub_.set_status(status, step);
+        playlists_.set_status(status, step);
+        history_.set_status(status, step);
+        queue_.set_status(status, step);
+        qp_.set_status(status);
+        qp_pages_dirty();
+        gone_pop_ = !status.empty();
+        if (!status.empty())
+            read_release(now);
+        bool unfinished = sys_ && sys_->card_unfinished();
+        svc_page_.set_unfinished(unfinished);
+        svc_artist_.set_unfinished(unfinished);
+        svc_album_.set_unfinished(unfinished);
+        eqs_.set_card_unfinished(unfinished);
+    }
+    if (style_on())
+        return;
+    bool wait = mounted_or_changing() && !lib_ready_;
+    if (wait != idx_wait_) {
+        idx_wait_ = wait;
+        qp_.set_waiting(wait);
+        qp_pages_dirty();
+        lists_sub();
+    }
 }
 
 void App::card_gone(int64_t now)
@@ -30231,38 +30265,12 @@ void App::tick_at(int64_t now)
     std::string status = card_status();
     if (lib_scanned_ && (!status.empty() || (card_gen_ && card_gen_() != lib_gen_)))
         lib_scanned_ = false;
-    if (status != status_) {
-        status_ = status;
-        turn_bump(TurnSite::Card);
-        std::string step = card_step();
-        hub_.set_status(status, step);
-        books_hub_.set_status(status, step);
-        playlists_.set_status(status, step);
-        history_.set_status(status, step);
-        queue_.set_status(status, step);
-        qp_.set_status(status);
-        qp_pages_dirty();
-        gone_pop_ = !status.empty();
-        if (!status.empty())
-            read_release(now);
-        bool unfinished = sys_ && sys_->card_unfinished();
-        svc_page_.set_unfinished(unfinished);
-        svc_artist_.set_unfinished(unfinished);
-        svc_album_.set_unfinished(unfinished);
-        eqs_.set_card_unfinished(unfinished);
-    }
+    card_look(status, now);
     bool mounted = !sys_ || sys_->mounted();
     if (fail_.mounted && !mounted)
         fail_card_out(now);
     fail_.mounted = mounted;
     if (!style_on()) {
-        bool wait = mounted_or_changing() && !lib_ready_;
-        if (wait != idx_wait_) {
-            idx_wait_ = wait;
-            qp_.set_waiting(wait);
-            qp_pages_dirty();
-            lists_sub();
-        }
         if (hub_.ready() != (mounted && lib_ready_) || queue_.ready() != mounted)
             turn_bump(TurnSite::Ready);
         hub_.set_ready(mounted && lib_ready_);

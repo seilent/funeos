@@ -14540,10 +14540,12 @@ std::shared_ptr<Image> App::loan_new()
     auto img = std::make_shared<Image>();
     img->w = kPortraitW;
     img->h = kPortraitH;
-    if (qp_loan_)
+    if (qp_loan_) {
         pix_move(qp_loan_->mem, img->mem);
-    else
+    } else {
+        backend_.scratch().window_drop(kLayerQp0);
         img->mem.resize((size_t)kPortraitW * kPortraitH);
+    }
     qp_loan_ = img;
     lay_key_ = loan_cover_ = 0;
     loan_shown_ = false;

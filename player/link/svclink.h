@@ -7,6 +7,7 @@
 namespace fd {
 
 constexpr int kLinkWait = -1;
+constexpr size_t kLinkScrobTokenMax = 128;
 
 struct LinkSvcLogin {
     std::string service, uri, host, code, authorize, redirect_prefix, reason;
@@ -98,6 +99,31 @@ public:
     virtual bool uncertain(uint64_t log, uint32_t seq) const = 0;
     virtual void served(uint64_t log, uint32_t up_to) = 0;
     virtual void phone_ack(const std::string& key, uint32_t up_to) = 0;
+};
+
+struct LinkScrobRow {
+    uint8_t row = 0;
+    std::string user;
+};
+
+struct LinkScrobState {
+    LinkScrobRow svc[2];
+    bool pair = false, online = false;
+    uint8_t sign = 0;
+    uint32_t token_gen = 0;
+    int64_t expires_at = 0;
+};
+
+class LinkScrobSign {
+public:
+    virtual ~LinkScrobSign() {}
+    virtual uint32_t web_seq() const = 0;
+    virtual LinkScrobState web_state() const = 0;
+    virtual bool web_link(std::string& key, std::string& token) const = 0;
+    virtual uint8_t web_lastfm(bool start) = 0;
+    virtual int web_lb(std::string& token) = 0;
+    virtual int web_lb_result(std::string& user) = 0;
+    virtual uint8_t web_out(int service) = 0;
 };
 
 }

@@ -16931,6 +16931,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     std::unique_ptr<Fetch> fetch;
     std::unique_ptr<ScrobSend> scrob;
     std::unique_ptr<ScrobSignIn> sign;
+    std::unique_ptr<ScrobWeb> sign_web;
     if (net) {
         ScrobOptions so;
         so.dir = dirs.data + "/" + kScrobDir;
@@ -16958,6 +16959,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         sgo.hold = [n = net.get()](bool on) { n->hold(kNetHoldSign, on); };
         sign = std::make_unique<ScrobSignIn>(sgo);
         watch(sign->event_fd());
+        sign_web = std::make_unique<ScrobWeb>(*scrob, *sign);
         ScrobCalls calls;
         calls.start = [s = sign.get()] { return s->start(false); };
         calls.cancel = [s = sign.get()] { s->cancel(); };
@@ -16993,6 +16995,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         });
     }
     companion.set_scrob(scrob.get());
+    companion.set_scrob_sign(sign_web.get());
     std::unique_ptr<WebHost> web;
     WebModel web_model;
     std::unique_ptr<WebCards> cards;
@@ -18724,7 +18727,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
         if (scrob && sign && !scrob_viewed) {
             scrob_viewed = true;
-            app.set_scrob_view(scrob_ui_view(*scrob, *sign, sign_facts.up), nms);
+            ScrobView sv = scrob_ui_view(*scrob, *sign, sign_facts.up);
+            sign_web->note(sv);
+            app.set_scrob_view(sv, nms);
+            companion.scrob_web(nms);
         }
         if (fetch && (fetch_woke || fetch->kicked() || nms >= fetch_next)) {
             fetch_woke = false;

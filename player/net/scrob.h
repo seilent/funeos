@@ -152,13 +152,17 @@ public:
     ~ScrobAuthSink() override;
     void put(const uint8_t* p, size_t n) override { feed(p, n); }
     void wipe();
-    bool has_error = false;
+    bool has_error = false, has_valid = false, valid = false;
     int64_t error = 0;
-    std::string token, name, sk;
+    std::string token, name, sk, user_name;
 
 protected:
     void value(JsonTok t, const std::string& text) override;
 };
+
+enum class ScrobLbAns : uint8_t { Ok, Invalid, Retry, Unknown };
+
+ScrobLbAns scrob_lb_check_result(const NetDone& d, const ScrobAuthSink& s);
 
 enum class ScrobAuthAns : uint8_t { Ok, Wait, Retry, Back, Expired, Fail, Unknown };
 

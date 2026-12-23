@@ -128,6 +128,11 @@ int group_of(uint8_t type)
     case m::WEB_PLAYED:
     case m::WEB_PLAY_END:
     case m::WEB_REMOTE:
+    case m::WEB_SCROB_GET:
+    case m::WEB_SCROB_LASTFM:
+    case m::WEB_SCROB_LB:
+    case m::WEB_SCROB_OUT:
+    case m::WEB_SCROB:
         return proto::feature::web;
     case m::STORAGE_GET:
     case m::CARD_LIST:
@@ -178,6 +183,8 @@ bool slow_reply(uint8_t type)
     case m::CARD_LIST:
     case m::STORAGE_GET:
     case m::TRASH_LIST:
+    case m::WEB_SCROB_LASTFM:
+    case m::WEB_SCROB_LB:
         return true;
     default:
         return false;
@@ -750,6 +757,7 @@ void LinkSession::unseal(LinkCommand& c, int64_t now)
     x.type = f.type;
     x.flags = f.flags;
     x.seq = f.seq;
+    x.ctr = ctr_;
     x.sealed = true;
     LinkFault r = link_decode_frame(f, x.body);
     link_wipe(f.body.data(), f.body.size());

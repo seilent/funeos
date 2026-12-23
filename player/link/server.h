@@ -289,6 +289,8 @@ public:
     void set_phone_flag(const std::string& flag) { phone_flag_ = flag; }
     void set_svc(LinkSvc* s);
     void set_scrob(LinkScrob* s);
+    void set_scrob_sign(LinkScrobSign* s) { sign_ = s; }
+    void scrob_web(int64_t now);
     bool svc_phone() const;
     bool linked(uint32_t gen) const;
     void set_pull_sink(LinkPull::Sink s) { pull_.set_sink(std::move(s)); }
@@ -430,6 +432,8 @@ private:
         WebSeal* seal = nullptr;
         std::shared_ptr<WebOp> op;
         LinkCommand c;
+        uint32_t scrob_seq = 0;
+        bool scrob_on = false;
 
         ~WebPeer()
         {
@@ -617,6 +621,13 @@ private:
     void svc_keys(Peer& p, LinkCommand& c, int64_t now);
     void scrob_auth(Peer& p, LinkCommand& c, int64_t now);
     void scrob_poll(int64_t now);
+    void scrob_get(Peer& p, LinkCommand& c, int64_t now);
+    void scrob_lastfm(Peer& p, LinkCommand& c, int64_t now);
+    void scrob_lb(Peer& p, LinkCommand& c, int64_t now);
+    void scrob_out(Peer& p, LinkCommand& c, int64_t now);
+    void scrob_reply(Peer& p, const LinkCommand& c, int64_t now);
+    void scrob_tick(int64_t now, bool flush);
+    LinkWriter scrob_body(const LinkScrobState& st, int64_t now) const;
     bool scrob_bit(const Peer& p) const
     {
         return comp(p) && scrob_ && feature(proto::feature::scrobWifi) && p.s->app_bit(proto::feature::scrobWifi);
@@ -1037,6 +1048,13 @@ private:
     uint32_t scrob_gen_ = 0;
     LinkCommand scrob_c_;
     int64_t scrob_drop_at_ = 0;
+    struct ScrobAsk {
+        uint32_t gen = 0;
+        LinkCommand c;
+        int64_t drop_at = 0;
+    };
+    LinkScrobSign* sign_ = nullptr;
+    ScrobAsk lfm_ask_, lb_ask_;
     WebAuth* web_ = nullptr;
     WebAsk web_ask_;
     std::shared_ptr<WebOp> web_login_;

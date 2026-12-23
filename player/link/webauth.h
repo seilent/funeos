@@ -30,6 +30,7 @@ constexpr size_t kWebCapGuesses = 10;
 constexpr int64_t kWebCapWindowMs = 600000;
 constexpr int64_t kWebCapRefillMs = 900000;
 constexpr const char* kWebContext = "funeos-web login 1";
+constexpr size_t kWebPadMax = 256;
 constexpr int kWebFailMac = 1;
 constexpr int kWebFailDerive = 2;
 constexpr int kWebFailRandom = 4;
@@ -135,15 +136,16 @@ private:
 
 class WebSeal : public LinkSeal {
 public:
-    WebSeal(const WebKey& key, bool hold) : key_(key), hold_(hold) {}
+    WebSeal(const WebKey& key, bool hold);
     ~WebSeal() override;
     bool check(uint32_t ctr, const std::string& frame, const std::string& mac) override;
     bool held() const override { return hold_; }
     void release() { hold_ = false; }
+    bool pad(uint8_t dir, uint32_t ctr, uint8_t tag, uint8_t* p, size_t n) const;
 
 private:
-    WebKey key_;
-    bool hold_;
+    WebKey key_, pad_key_{};
+    bool hold_, pad_ok_ = false;
 };
 
 class WebRandom {

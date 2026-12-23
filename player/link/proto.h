@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "51"},
+    {"minor", "52"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -431,8 +431,24 @@ inline constexpr EnumValue kEnums[] = {
     {"PROV_BY", 3, "service"},
     {"PROV_BY", 4, "dev"},
     {"PROV_BY", 5, "web"},
+    {"WEB_SCROB_ROW", 0, "hidden"},
+    {"WEB_SCROB_ROW", 1, "signedOut"},
+    {"WEB_SCROB_ROW", 2, "signingIn"},
+    {"WEB_SCROB_ROW", 3, "user"},
+    {"WEB_SCROB_ROW", 4, "again"},
+    {"WEB_SCROB_ROW", 5, "paused"},
+    {"WEB_SCROB_ROW", 6, "phoneInUse"},
+    {"WEB_SCROB_ROW", 7, "waiting"},
+    {"WEB_SCROB_ROW", 8, "phoneUser"},
+    {"WEB_SCROB_SIGN", 0, "none"},
+    {"WEB_SCROB_SIGN", 1, "starting"},
+    {"WEB_SCROB_SIGN", 2, "pending"},
+    {"WEB_SCROB_SIGN", 3, "done"},
+    {"WEB_SCROB_SIGN", 4, "failed"},
+    {"WEB_SCROB_SIGN", 5, "offline"},
+    {"WEB_SCROB_SIGN", 6, "cancelled"},
 };
-inline constexpr int kEnumCount = 214;
+inline constexpr int kEnumCount = 230;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "app", "req"},
@@ -526,6 +542,11 @@ inline constexpr Msg kMsgs[] = {
     {"UPD_NOTICE", 0x6f, "app", "req"},
     {"UPD_WANT", 0x70, "dev", "req"},
     {"UPD_WANT_FAIL", 0x71, "app", "push"},
+    {"WEB_SCROB_GET", 0x72, "app", "req"},
+    {"WEB_SCROB_LASTFM", 0x73, "app", "req"},
+    {"WEB_SCROB_LB", 0x74, "app", "req"},
+    {"WEB_SCROB_OUT", 0x75, "app", "req"},
+    {"WEB_SCROB", 0x76, "dev", "push"},
     {"PKG_BEGIN", 0x7b, "app", "req"},
     {"PKG_DATA", 0x7c, "app", "push"},
     {"PKG_END", 0x7d, "app", "req"},
@@ -533,7 +554,7 @@ inline constexpr Msg kMsgs[] = {
     {"LRC_DOC", 0x7f, "app", "req"},
     {"FETCH_SKIP", 0x80, "app", "req"},
 };
-inline constexpr int kMsgCount = 97;
+inline constexpr int kMsgCount = 102;
 
 inline constexpr Tag kTags[] = {
     {"HELLO", 1, "magic", "u32", Kind::U32, false},
@@ -1165,6 +1186,26 @@ inline constexpr Tag kTags[] = {
     {"UPD_WANT_FAIL", 1, "version", "str", Kind::Str, false},
     {"UPD_WANT_FAIL", 2, "seq", "u32", Kind::U32, false},
     {"UPD_WANT_FAIL", 3, "code", "u8", Kind::U8, false},
+    {"WEB_SCROB_GET.reply", 1, "svc", "ScrobSvcRow", Kind::Rec, true},
+    {"WEB_SCROB_GET.reply", 2, "pair", "bool", Kind::Bool, false},
+    {"WEB_SCROB_GET.reply", 3, "online", "bool", Kind::Bool, false},
+    {"WEB_SCROB_GET.reply", 4, "sign", "WEB_SCROB_SIGN", Kind::Enum, false},
+    {"WEB_SCROB_GET.reply", 5, "tokenGen", "u32", Kind::U32, false},
+    {"WEB_SCROB_GET.reply", 6, "leftMs", "u32", Kind::U32, false},
+    {"WEB_SCROB_LASTFM", 1, "start", "bool", Kind::Bool, false},
+    {"WEB_SCROB_LASTFM.reply", 1, "sign", "WEB_SCROB_SIGN", Kind::Enum, false},
+    {"WEB_SCROB_LASTFM.reply", 2, "tokenGen", "u32", Kind::U32, false},
+    {"WEB_SCROB_LASTFM.reply", 3, "leftMs", "u32", Kind::U32, false},
+    {"WEB_SCROB_LASTFM.reply", 4, "link", "bytes", Kind::Bytes, false},
+    {"WEB_SCROB_LB", 1, "token", "bytes", Kind::Bytes, false},
+    {"WEB_SCROB_LB.reply", 1, "user", "str", Kind::Str, false},
+    {"WEB_SCROB_OUT", 1, "service", "u8", Kind::U8, false},
+    {"WEB_SCROB", 1, "svc", "ScrobSvcRow", Kind::Rec, true},
+    {"WEB_SCROB", 2, "pair", "bool", Kind::Bool, false},
+    {"WEB_SCROB", 3, "online", "bool", Kind::Bool, false},
+    {"WEB_SCROB", 4, "sign", "WEB_SCROB_SIGN", Kind::Enum, false},
+    {"WEB_SCROB", 5, "tokenGen", "u32", Kind::U32, false},
+    {"WEB_SCROB", 6, "leftMs", "u32", Kind::U32, false},
     {"PKG_BEGIN", 1, "board", "str", Kind::Str, false},
     {"PKG_BEGIN", 2, "size", "u32", Kind::U32, false},
     {"PKG_BEGIN", 3, "sha", "bytes", Kind::Bytes, false},
@@ -1386,13 +1427,16 @@ inline constexpr Tag kTags[] = {
     {"SkipRec", 5, "src", "FETCH_SRC", Kind::Enum, false},
     {"SkipRec", 6, "req", "u64", Kind::U64, false},
     {"SkipRec", 7, "ageS", "u32", Kind::U32, false},
+    {"ScrobSvcRow", 1, "service", "u8", Kind::U8, false},
+    {"ScrobSvcRow", 2, "row", "WEB_SCROB_ROW", Kind::Enum, false},
+    {"ScrobSvcRow", 3, "user", "str", Kind::Str, false},
 };
-inline constexpr int kTagCount = 850;
+inline constexpr int kTagCount = 873;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 51;
+inline constexpr int64_t minor = 52;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -1653,6 +1697,11 @@ inline constexpr uint8_t WEB_REMOTE = 0x6e;
 inline constexpr uint8_t UPD_NOTICE = 0x6f;
 inline constexpr uint8_t UPD_WANT = 0x70;
 inline constexpr uint8_t UPD_WANT_FAIL = 0x71;
+inline constexpr uint8_t WEB_SCROB_GET = 0x72;
+inline constexpr uint8_t WEB_SCROB_LASTFM = 0x73;
+inline constexpr uint8_t WEB_SCROB_LB = 0x74;
+inline constexpr uint8_t WEB_SCROB_OUT = 0x75;
+inline constexpr uint8_t WEB_SCROB = 0x76;
 inline constexpr uint8_t PKG_BEGIN = 0x7b;
 inline constexpr uint8_t PKG_DATA = 0x7c;
 inline constexpr uint8_t PKG_END = 0x7d;
@@ -1951,6 +2000,26 @@ inline constexpr uint8_t unit = 2;
 inline constexpr uint8_t service = 3;
 inline constexpr uint8_t dev = 4;
 inline constexpr uint8_t web = 5;
+}
+namespace WEB_SCROB_ROW {
+inline constexpr uint8_t hidden = 0;
+inline constexpr uint8_t signedOut = 1;
+inline constexpr uint8_t signingIn = 2;
+inline constexpr uint8_t user = 3;
+inline constexpr uint8_t again = 4;
+inline constexpr uint8_t paused = 5;
+inline constexpr uint8_t phoneInUse = 6;
+inline constexpr uint8_t waiting = 7;
+inline constexpr uint8_t phoneUser = 8;
+}
+namespace WEB_SCROB_SIGN {
+inline constexpr uint8_t none = 0;
+inline constexpr uint8_t starting = 1;
+inline constexpr uint8_t pending = 2;
+inline constexpr uint8_t done = 3;
+inline constexpr uint8_t failed = 4;
+inline constexpr uint8_t offline = 5;
+inline constexpr uint8_t cancelled = 6;
 }
 }
 
@@ -2852,6 +2921,40 @@ inline constexpr uint8_t version = 1;
 inline constexpr uint8_t seq = 2;
 inline constexpr uint8_t code = 3;
 }
+namespace WEB_SCROB_GET_reply {
+inline constexpr uint8_t svc = 1;
+inline constexpr uint8_t pair = 2;
+inline constexpr uint8_t online = 3;
+inline constexpr uint8_t sign = 4;
+inline constexpr uint8_t tokenGen = 5;
+inline constexpr uint8_t leftMs = 6;
+}
+namespace WEB_SCROB_LASTFM {
+inline constexpr uint8_t start = 1;
+}
+namespace WEB_SCROB_LASTFM_reply {
+inline constexpr uint8_t sign = 1;
+inline constexpr uint8_t tokenGen = 2;
+inline constexpr uint8_t leftMs = 3;
+inline constexpr uint8_t link = 4;
+}
+namespace WEB_SCROB_LB {
+inline constexpr uint8_t token = 1;
+}
+namespace WEB_SCROB_LB_reply {
+inline constexpr uint8_t user = 1;
+}
+namespace WEB_SCROB_OUT {
+inline constexpr uint8_t service = 1;
+}
+namespace WEB_SCROB {
+inline constexpr uint8_t svc = 1;
+inline constexpr uint8_t pair = 2;
+inline constexpr uint8_t online = 3;
+inline constexpr uint8_t sign = 4;
+inline constexpr uint8_t tokenGen = 5;
+inline constexpr uint8_t leftMs = 6;
+}
 namespace PKG_BEGIN {
 inline constexpr uint8_t board = 1;
 inline constexpr uint8_t size = 2;
@@ -3146,6 +3249,11 @@ inline constexpr uint8_t album = 4;
 inline constexpr uint8_t src = 5;
 inline constexpr uint8_t req = 6;
 inline constexpr uint8_t ageS = 7;
+}
+namespace ScrobSvcRow {
+inline constexpr uint8_t service = 1;
+inline constexpr uint8_t row = 2;
+inline constexpr uint8_t user = 3;
 }
 }
 

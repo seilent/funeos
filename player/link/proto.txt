@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 51
+const minor 52
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -377,6 +377,22 @@ enum PROV_BY 2 unit
 enum PROV_BY 3 service
 enum PROV_BY 4 dev
 enum PROV_BY 5 web
+enum WEB_SCROB_ROW 0 hidden
+enum WEB_SCROB_ROW 1 signedOut
+enum WEB_SCROB_ROW 2 signingIn
+enum WEB_SCROB_ROW 3 user
+enum WEB_SCROB_ROW 4 again
+enum WEB_SCROB_ROW 5 paused
+enum WEB_SCROB_ROW 6 phoneInUse
+enum WEB_SCROB_ROW 7 waiting
+enum WEB_SCROB_ROW 8 phoneUser
+enum WEB_SCROB_SIGN 0 none
+enum WEB_SCROB_SIGN 1 starting
+enum WEB_SCROB_SIGN 2 pending
+enum WEB_SCROB_SIGN 3 done
+enum WEB_SCROB_SIGN 4 failed
+enum WEB_SCROB_SIGN 5 offline
+enum WEB_SCROB_SIGN 6 cancelled
 msg HELLO 0x01 app req
 tag HELLO 1 magic u32 one
 tag HELLO 2 major u16 one
@@ -1097,6 +1113,31 @@ msg UPD_WANT_FAIL 0x71 app push
 tag UPD_WANT_FAIL 1 version str one
 tag UPD_WANT_FAIL 2 seq u32 one
 tag UPD_WANT_FAIL 3 code u8 one
+msg WEB_SCROB_GET 0x72 app req
+tag WEB_SCROB_GET.reply 1 svc ScrobSvcRow list
+tag WEB_SCROB_GET.reply 2 pair bool one
+tag WEB_SCROB_GET.reply 3 online bool one
+tag WEB_SCROB_GET.reply 4 sign WEB_SCROB_SIGN one
+tag WEB_SCROB_GET.reply 5 tokenGen u32 one
+tag WEB_SCROB_GET.reply 6 leftMs u32 one
+msg WEB_SCROB_LASTFM 0x73 app req
+tag WEB_SCROB_LASTFM 1 start bool one
+tag WEB_SCROB_LASTFM.reply 1 sign WEB_SCROB_SIGN one
+tag WEB_SCROB_LASTFM.reply 2 tokenGen u32 one
+tag WEB_SCROB_LASTFM.reply 3 leftMs u32 one
+tag WEB_SCROB_LASTFM.reply 4 link bytes one
+msg WEB_SCROB_LB 0x74 app req
+tag WEB_SCROB_LB 1 token bytes one
+tag WEB_SCROB_LB.reply 1 user str one
+msg WEB_SCROB_OUT 0x75 app req
+tag WEB_SCROB_OUT 1 service u8 one
+msg WEB_SCROB 0x76 dev push
+tag WEB_SCROB 1 svc ScrobSvcRow list
+tag WEB_SCROB 2 pair bool one
+tag WEB_SCROB 3 online bool one
+tag WEB_SCROB 4 sign WEB_SCROB_SIGN one
+tag WEB_SCROB 5 tokenGen u32 one
+tag WEB_SCROB 6 leftMs u32 one
 msg PKG_BEGIN 0x7b app req
 tag PKG_BEGIN 1 board str one
 tag PKG_BEGIN 2 size u32 one
@@ -1324,3 +1365,6 @@ tag SkipRec 4 album str one
 tag SkipRec 5 src FETCH_SRC one
 tag SkipRec 6 req u64 one
 tag SkipRec 7 ageS u32 one
+tag ScrobSvcRow 1 service u8 one
+tag ScrobSvcRow 2 row WEB_SCROB_ROW one
+tag ScrobSvcRow 3 user str one

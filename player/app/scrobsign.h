@@ -7,13 +7,14 @@
 #include <string>
 #include <utility>
 
+#include "../link/svclink.h"
 #include "../net/scrob.h"
+#include "../ui/scrobview.h"
 
 namespace fd {
 
 class App;
 class ScrobSend;
-struct ScrobView;
 
 constexpr int64_t kScrobSignFastMs = 5000;
 constexpr int64_t kScrobSignSlowMs = 15000;
@@ -32,6 +33,8 @@ constexpr uint64_t kScrobSignCap = 16 * 1024;
 
 enum class ScrobSignState : uint8_t { None, Starting, Pending, Done, Failed };
 enum class ScrobSignWhy : uint8_t { None, Code, Expired, NoNetwork, Stopped, Unknown, Store, Cancelled };
+enum class ScrobLbState : uint8_t { None, Checking, Ok, Invalid, NoNetwork, Failed, Store };
+enum class ScrobLbStart : uint8_t { Started, Busy, Bad };
 
 struct ScrobSignFacts {
     bool up = false, radio_ok = false, storage = false, screen_on = true, sleep = false;
@@ -49,7 +52,7 @@ class ScrobSignIn;
 ScrobView scrob_ui_view(const ScrobSend& send, const ScrobSignIn& sign, bool online);
 
 struct ScrobSignOptions {
-    std::string lastfm = kScrobLastFmUrl, version;
+    std::string lastfm = kScrobLastFmUrl, lb = kScrobListenBrainzUrl, version;
     NetService* net = nullptr;
     ScrobSend* send = nullptr;
     std::function<void(bool)> hold;
@@ -83,9 +86,14 @@ public:
     uint32_t seq() const { return seq_; }
     int64_t expires_at() const { return state_ == ScrobSignState::Pending ? expires_at_ : 0; }
     std::string url() const;
+    bool link(std::string& key, std::string& token) const;
+
+    ScrobLbStart lb_check(std::string& token);
+    ScrobLbState lb_state() const { return lb_state_; }
+    bool lb_take(ScrobLbState& st, std::string& user);
 
 private:
-    enum class Kind : uint8_t { None, Token, Session };
+    enum class Kind : uint8_t { None, Token, Session, Lb };
     struct Inbox {
         std::mutex mu;
         std::deque<std::pair<NetDone, std::shared_ptr<ScrobAuthSink>>> done;
@@ -100,7 +108,12 @@ private:
         bool cancelled = false;
     };
 
+    uint64_t submit(HttpRequest r);
     void send(int64_t now, Kind k);
+    void send_lb(int64_t now);
+    void lb_tick(int64_t now, const ScrobSignFacts& f);
+    void lb_end(ScrobLbState st);
+    void got_lb(const NetDone& d, ScrobAuthSink& s);
     void got(int64_t now, const NetDone& d, ScrobAuthSink& s);
     void got_token(int64_t now, const ScrobAuthOut& o, ScrobAuthSink& s);
     void got_session(int64_t now, const ScrobAuthOut& o, ScrobAuthSink& s);
@@ -116,13 +129,34 @@ private:
     std::shared_ptr<Inbox> box_;
     ScrobSignState state_ = ScrobSignState::None;
     ScrobSignWhy why_ = ScrobSignWhy::None;
-    Req req_;
-    std::string token_, key_;
+    ScrobLbState lb_state_ = ScrobLbState::None;
+    Req req_, lb_req_;
+    std::string token_, key_, lb_token_, lb_user_;
     int code_ = 0, tries_ = 0, unknown_ = 0;
     uint32_t gen_ = 0, tok_gen_ = 0, seq_ = 0;
     int64_t next_at_ = 0, got_at_ = -1, expires_at_ = 0, down_at_ = -1, back_ms_ = 0;
     bool has_pair_ = false, web_ = false, renewed_ = false, paused_ = false, held_ = false, kick_ = false;
     bool up_ = false, quiet_ = false;
+};
+
+class ScrobWeb : public LinkScrobSign {
+public:
+    ScrobWeb(ScrobSend& send, ScrobSignIn& sign) : send_(send), sign_(sign) {}
+    void note(const ScrobView& v);
+    uint32_t web_seq() const override { return seq_; }
+    LinkScrobState web_state() const override;
+    bool web_link(std::string& key, std::string& token) const override { return sign_.link(key, token); }
+    uint8_t web_lastfm(bool start) override;
+    int web_lb(std::string& token) override;
+    int web_lb_result(std::string& user) override;
+    uint8_t web_out(int service) override;
+
+private:
+    ScrobSend& send_;
+    ScrobSignIn& sign_;
+    ScrobView view_;
+    bool noted_ = false;
+    uint32_t seq_ = 1;
 };
 
 }

@@ -57,6 +57,7 @@ struct LinkHello {
 struct LinkCommand {
     uint8_t type = 0, flags = 0;
     uint16_t seq = 0;
+    uint32_t ctr = 0;
     LinkBody body;
     bool deferred = false, sealed = false;
 

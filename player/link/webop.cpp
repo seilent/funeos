@@ -29,6 +29,7 @@ LinkOp link_web_op(uint8_t type)
     case m::STORAGE_GET:
     case m::TRASH_LIST:
     case m::CARD_DATA:
+    case m::WEB_SCROB_GET:
         return LinkOp::read;
     case m::TRANSPORT:
     case m::VOLUME:
@@ -54,6 +55,9 @@ LinkOp link_web_op(uint8_t type)
     case m::WEB_PLAY:
     case m::WEB_PLAYED:
     case m::WEB_PLAY_END:
+    case m::WEB_SCROB_LASTFM:
+    case m::WEB_SCROB_LB:
+    case m::WEB_SCROB_OUT:
         return LinkOp::sealed;
     default:
         return LinkOp::refused;
@@ -86,6 +90,11 @@ bool link_comp_op(uint8_t type)
     case m::WEB_PLAYED:
     case m::WEB_PLAY_END:
     case m::WEB_REMOTE:
+    case m::WEB_SCROB_GET:
+    case m::WEB_SCROB_LASTFM:
+    case m::WEB_SCROB_LB:
+    case m::WEB_SCROB_OUT:
+    case m::WEB_SCROB:
         return false;
     default:
         return true;

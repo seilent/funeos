@@ -494,12 +494,18 @@ void ScrobAuthSink::wipe()
     svc_wipe(token);
     svc_wipe(name);
     svc_wipe(sk);
+    svc_wipe(user_name);
     r_.wipe();
 }
 
 void ScrobAuthSink::value(JsonTok t, const std::string& text)
 {
     bool ok = false;
+    if (path_.size() == 1 && key_ == "valid" && (t == JsonTok::True || t == JsonTok::False)) {
+        has_valid = true;
+        valid = t == JsonTok::True;
+        return;
+    }
     if (path_.size() == 1 && key_ == "error") {
         int64_t v = number(t, text, r_, ok);
         if (ok) {
@@ -512,6 +518,8 @@ void ScrobAuthSink::value(JsonTok t, const std::string& text)
         return;
     if (path_.size() == 1 && key_ == "token")
         token = text;
+    else if (path_.size() == 1 && key_ == "user_name")
+        user_name = text;
     else if (path_.size() == 2 && path_[1] == "session" && key_ == "key")
         sk = text;
     else if (path_.size() == 2 && path_[1] == "session" && key_ == "name")
@@ -574,6 +582,22 @@ ScrobAuthOut scrob_auth_result(const NetDone& d, const ScrobAuthSink& s, bool se
                        : auth_text_ok(s.token, kScrobTokenMax));
     o.a = ok ? ScrobAuthAns::Ok : ScrobAuthAns::Unknown;
     return o;
+}
+
+ScrobLbAns scrob_lb_check_result(const NetDone& d, const ScrobAuthSink& s)
+{
+    if (d.result != NetResult::Ok)
+        return ScrobLbAns::Retry;
+    int st = d.resp.status;
+    if (st == 429 || st >= 500)
+        return ScrobLbAns::Retry;
+    if (st == 400 || st == 401)
+        return ScrobLbAns::Invalid;
+    if (st < 200 || st >= 300 || s.bad() || !s.done() || !s.has_valid)
+        return ScrobLbAns::Unknown;
+    if (!s.valid)
+        return ScrobLbAns::Invalid;
+    return auth_text_ok(s.user_name, kScrobAuthTextMax) ? ScrobLbAns::Ok : ScrobLbAns::Unknown;
 }
 
 ScrobRead scrob_read_result(const NetDone& d, const ScrobReadSink& s, bool lastfm)

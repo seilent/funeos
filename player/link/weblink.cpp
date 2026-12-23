@@ -179,6 +179,18 @@ bool LinkServer::web_command(Peer& p, LinkCommand& c, int64_t now)
     case m::WEB_PLAY_END:
         web_play_end(p, c);
         return true;
+    case m::WEB_SCROB_GET:
+        scrob_get(p, c, now);
+        return true;
+    case m::WEB_SCROB_LASTFM:
+        scrob_lastfm(p, c, now);
+        return true;
+    case m::WEB_SCROB_LB:
+        scrob_lb(p, c, now);
+        return true;
+    case m::WEB_SCROB_OUT:
+        scrob_out(p, c, now);
+        return true;
     default:
         return false;
     }
@@ -2093,12 +2105,208 @@ void LinkServer::web_done(Peer& p, int64_t now)
     }
 }
 
+LinkWriter LinkServer::scrob_body(const LinkScrobState& st, int64_t now) const
+{
+    namespace t = proto::tag::WEB_SCROB;
+    namespace g = proto::tag::WEB_SCROB_GET_reply;
+    namespace r = proto::tag::ScrobSvcRow;
+    static_assert(t::svc == g::svc && t::pair == g::pair && t::online == g::online && t::sign == g::sign &&
+                  t::tokenGen == g::tokenGen && t::leftMs == g::leftMs);
+    LinkWriter w;
+    for (int s = 0; s < 2; s++) {
+        LinkWriter x;
+        x.u8(r::service, (uint8_t)s).u8(r::row, st.svc[s].row);
+        if (!st.svc[s].user.empty())
+            x.str(r::user, st.svc[s].user);
+        w.rec(t::svc, x);
+    }
+    w.flag(t::pair, st.pair).flag(t::online, st.online).u8(t::sign, st.sign).u32(t::tokenGen, st.token_gen);
+    if (st.expires_at > now)
+        w.u32(t::leftMs, (uint32_t)std::min<int64_t>(st.expires_at - now, UINT32_MAX));
+    return w;
+}
+
+void LinkServer::scrob_get(Peer& p, LinkCommand& c, int64_t now)
+{
+    if (!sign_) {
+        p.s->fail(c, proto::err::off, link_err_text(proto::err::off), now);
+        return;
+    }
+    p.web->scrob_on = true;
+    p.web->scrob_seq = sign_->web_seq();
+    p.s->reply(c, scrob_body(sign_->web_state(), now), now);
+}
+
+void LinkServer::scrob_reply(Peer& p, const LinkCommand& c, int64_t now)
+{
+    namespace t = proto::tag::WEB_SCROB_LASTFM_reply;
+    LinkScrobState st = sign_->web_state();
+    LinkWriter w;
+    w.u8(t::sign, st.sign).u32(t::tokenGen, st.token_gen);
+    if (st.expires_at > now)
+        w.u32(t::leftMs, (uint32_t)std::min<int64_t>(st.expires_at - now, UINT32_MAX));
+    std::string key, token;
+    if (st.sign == proto::val::WEB_SCROB_SIGN::pending && p.web && p.web->seal && sign_->web_link(key, token)) {
+        std::string l;
+        l.reserve(key.size() + token.size());
+        l.append(key).append(token);
+        if (l.size() <= kWebPadMax && p.web->seal->pad(1, c.ctr, t::link, (uint8_t*)&l[0], l.size()))
+            w.bytes(t::link, l.data(), l.size());
+        else
+            fprintf(stderr, "funeos: web scrobble lastfm link not padded, sent without it\n");
+        link_wipe(&l[0], l.size());
+    }
+    link_wipe(&key[0], key.size());
+    link_wipe(&token[0], token.size());
+    p.s->reply(c, w, now);
+}
+
+void LinkServer::scrob_lastfm(Peer& p, LinkCommand& c, int64_t now)
+{
+    if (!sign_) {
+        p.s->fail(c, proto::err::off, link_err_text(proto::err::off), now);
+        return;
+    }
+    bool start = c.body.u("start") != 0;
+    uint8_t r = sign_->web_lastfm(start);
+    if (r) {
+        p.s->fail(c, r, link_err_text(r), now);
+        return;
+    }
+    if (start && !lfm_ask_.gen && sign_->web_state().sign == proto::val::WEB_SCROB_SIGN::starting) {
+        lfm_ask_.gen = p.gen;
+        lfm_ask_.c = LinkCommand();
+        lfm_ask_.c.type = c.type;
+        lfm_ask_.c.flags = c.flags;
+        lfm_ask_.c.seq = c.seq;
+        lfm_ask_.c.ctr = c.ctr;
+        lfm_ask_.drop_at = now + proto::svcReplyMs - kLinkSvcMarginMs;
+        c.deferred = true;
+        return;
+    }
+    scrob_reply(p, c, now);
+}
+
+void LinkServer::scrob_lb(Peer& p, LinkCommand& c, int64_t now)
+{
+    const LinkField* f = c.body.get("token");
+    uint8_t code = 0;
+    if (!sign_)
+        code = proto::err::off;
+    else if (!c.sealed || !p.web->seal)
+        code = proto::err::refused;
+    else if (!f || f->s.empty() || f->s.size() > kLinkScrobTokenMax)
+        code = proto::err::badValue;
+    else if (lb_ask_.gen)
+        code = proto::err::busy;
+    std::string token;
+    if (!code) {
+        token = f->s;
+        if (!p.web->seal->pad(0, c.ctr, proto::tag::WEB_SCROB_LB::token, (uint8_t*)&token[0], token.size()))
+            code = proto::err::refused;
+    }
+    for (LinkField& x : c.body.fields)
+        link_wipe(&x.s[0], x.s.size());
+    int r = code ? code : sign_->web_lb(token);
+    link_wipe(&token[0], token.size());
+    if (r == kLinkWait) {
+        lb_ask_.gen = p.gen;
+        lb_ask_.c = LinkCommand();
+        lb_ask_.c.type = c.type;
+        lb_ask_.c.flags = c.flags;
+        lb_ask_.c.seq = c.seq;
+        lb_ask_.drop_at = now + proto::svcReplyMs - kLinkSvcMarginMs;
+        c.deferred = true;
+        return;
+    }
+    if (r)
+        p.s->fail(c, (uint8_t)r, link_err_text((uint8_t)r), now);
+    else
+        p.s->reply(c, LinkWriter(), now);
+}
+
+void LinkServer::scrob_out(Peer& p, LinkCommand& c, int64_t now)
+{
+    uint8_t r = sign_ ? sign_->web_out((int)c.body.u("service")) : proto::err::off;
+    if (r)
+        p.s->fail(c, r, link_err_text(r), now);
+    else
+        p.s->reply(c, LinkWriter(), now);
+}
+
+void LinkServer::scrob_web(int64_t now) { scrob_tick(now, true); }
+
+void LinkServer::scrob_tick(int64_t now, bool flush)
+{
+    if (!sign_ || !web_)
+        return;
+    auto live = [&](uint32_t gen) {
+        Peer* p = peer(gen);
+        return p && !p->s->closed() ? p : nullptr;
+    };
+    auto sent = [&](Peer& p) {
+        if (flush && !ticking_ && p.s->open())
+            tick(p, now);
+    };
+    if (lfm_ask_.gen) {
+        Peer* p = live(lfm_ask_.gen);
+        if (!p || sign_->web_state().sign != proto::val::WEB_SCROB_SIGN::starting || now >= lfm_ask_.drop_at) {
+            LinkCommand c = lfm_ask_.c;
+            lfm_ask_ = ScrobAsk();
+            if (p) {
+                scrob_reply(*p, c, now);
+                sent(*p);
+            }
+        }
+    }
+    if (lb_ask_.gen) {
+        Peer* p = live(lb_ask_.gen);
+        std::string user;
+        int r = sign_->web_lb_result(user);
+        if (r != kLinkWait || !p || now >= lb_ask_.drop_at) {
+            LinkCommand c = lb_ask_.c;
+            lb_ask_ = ScrobAsk();
+            if (r == kLinkWait)
+                r = proto::err::busy;
+            if (p && r) {
+                p->s->fail(c, (uint8_t)r, link_err_text((uint8_t)r), now);
+                sent(*p);
+            } else if (p) {
+                LinkWriter w;
+                w.str(proto::tag::WEB_SCROB_LB_reply::user, user);
+                p->s->reply(c, w, now);
+                sent(*p);
+            }
+        }
+    }
+    uint32_t seq = sign_->web_seq();
+    LinkWriter w;
+    bool made = false;
+    std::vector<uint32_t> told;
+    for (auto& p : peers_) {
+        if (!p->web || !p->web->scrob_on || p->web->scrob_seq == seq || p->s->closed() || p->s->ending() ||
+            p->s->web_pending())
+            continue;
+        if (!made) {
+            w = scrob_body(sign_->web_state(), now);
+            made = true;
+        }
+        p->s->push(proto::msg::WEB_SCROB, w, now);
+        p->web->scrob_seq = seq;
+        told.push_back(p->gen);
+    }
+    for (uint32_t g : told)
+        if (Peer* p = live(g))
+            sent(*p);
+}
+
 void LinkServer::web_poll(int64_t now)
 {
     if (!web_)
         return;
     card_poll(now);
     web_waits(now);
+    scrob_tick(now, false);
     if (!plays_.empty()) {
         uint32_t g = app_.audible_gen();
         end_plays([g](const WebPlay& w) { return w.play_gen != g; }, "a play start on the device");
@@ -2157,6 +2365,9 @@ void LinkServer::web_wake(int64_t now)
         t = t < 0 ? now + 50 : std::min(t, now + 50);
     if (run_.open && !run_.jobs && !up_)
         t = t < 0 ? run_.last + kBatchQuietMs : std::min(t, run_.last + kBatchQuietMs);
+    for (const ScrobAsk* a : {&lfm_ask_, &lb_ask_})
+        if (a->gen)
+            t = t < 0 ? a->drop_at : std::min(t, a->drop_at);
     if (up_ && up_->open)
         t = t < 0 ? up_->last + kWebUploadIdleMs : std::min(t, up_->last + kWebUploadIdleMs);
     for (const auto& p : peers_) {

@@ -242,7 +242,38 @@ WebAccount::~WebAccount()
     link_wipe(L.data(), L.size());
 }
 
-WebSeal::~WebSeal() { link_wipe(key_.data(), key_.size()); }
+WebSeal::WebSeal(const WebKey& key, bool hold) : key_(key), hold_(hold)
+{
+    static const char info[] = "funeos-web pad key 1";
+    pad_ok_ = mbedtls_hkdf_expand(sha(), key_.data(), key_.size(), (const uint8_t*)info, sizeof info - 1,
+                                  pad_key_.data(), pad_key_.size()) == 0;
+}
+
+WebSeal::~WebSeal()
+{
+    link_wipe(key_.data(), key_.size());
+    link_wipe(pad_key_.data(), pad_key_.size());
+}
+
+bool WebSeal::pad(uint8_t dir, uint32_t ctr, uint8_t tag, uint8_t* p, size_t n) const
+{
+    if (!pad_ok_ || n > kWebPadMax)
+        return false;
+    static const char head[] = "funeos-web scrob pad 1";
+    uint8_t info[sizeof head - 1 + 6];
+    memcpy(info, head, sizeof head - 1);
+    uint8_t* q = info + sizeof head - 1;
+    q[0] = dir;
+    for (int i = 0; i < 4; i++)
+        q[1 + i] = (uint8_t)(ctr >> (8 * i));
+    q[5] = tag;
+    uint8_t k[kWebPadMax];
+    bool ok = mbedtls_hkdf_expand(sha(), pad_key_.data(), pad_key_.size(), info, sizeof info, k, n) == 0;
+    for (size_t i = 0; ok && i < n; i++)
+        p[i] ^= k[i];
+    link_wipe(k, sizeof k);
+    return ok;
+}
 
 bool WebSeal::check(uint32_t ctr, const std::string& frame, const std::string& mac)
 {

@@ -1390,10 +1390,14 @@ int64_t GlBackend::id_owed() const
             owed += piece_owed(k, version);
             continue;
         }
+        Rect band;
+        bool banded = false;
         if (gpu_key_def(k).kind == GpuKind::Master) {
             const MasterRec& m = master_[(size_t)k];
-            if (held(k, gpu_key(k, m.l), version))
+            if (held(k, gpu_key(k, m.l), version) ||
+                (open_ && p_->gpu_up() && table_.pend_done(k, gpu_key(k, m.l), version)))
                 continue;
+            banded = open_ && p_->gpu_up() && m.known && table_.owed_rect(k, gpu_key(k, m.l), version, band);
             w = m.known ? m.l.t.w : w;
             h = m.known ? m.l.t.h : h;
         } else {
@@ -1401,11 +1405,15 @@ int64_t GlBackend::id_owed() const
             uint32_t id = gpu_painted_id(k, r.e.gen);
             if (r.known && held(k, id, version))
                 continue;
+            banded = open_ && p_->gpu_up() && r.known && table_.owed_rect(k, id, version, band);
             w = r.known ? r.e.r.x1 - r.e.r.x0 + 2 : w;
             h = r.known ? r.e.r.y1 - r.e.r.y0 + 2 : h;
             done = r.known ? std::max(rows(k, id, version), 0) : 0;
         }
-        owed += w * std::max<int64_t>(h - done, 0) * (int64_t)sizeof(uint32_t);
+        if (banded)
+            owed += band.empty() ? 0 : (int64_t)(band.x1 - band.x0) * (band.y1 - band.y0) * (int64_t)sizeof(uint32_t);
+        else
+            owed += w * std::max<int64_t>(h - done, 0) * (int64_t)sizeof(uint32_t);
     }
     return owed;
 }
@@ -4744,7 +4752,8 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                         gl_route(board::GlKey::Part) == board::GlRoute::Layer) &&
                        gl_route(board::GlKey::Lost) == board::GlRoute::End),
                   "an end board holds the begin, lead and hold moves and ends on a cap or a loss");
-    bool owed_cold = !run.rest && (o.cold || (run.path == GpuPath::None && id_owed() > kGpuBeginBytes));
+    int64_t begin_owed = !run.rest && !o.cold && run.path == GpuPath::None ? id_owed() : 0;
+    bool owed_cold = !run.rest && (o.cold || (run.path == GpuPath::None && begin_owed > kGpuBeginBytes));
     bool cold = run.path == GpuPath::None && owed_cold && now - run.at < kGpuBeginMs;
     if constexpr (board::kGlLoss == board::GlLoss::End) {
         if (run.path != GpuPath::Cpu &&
@@ -4790,8 +4799,13 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                             run.label, (unsigned long long)((sent - c.first) / 1024), (long long)(now - c.start));
             }
         }
-        if (wait && now - run.at < kGpuBeginMs && !owed_cold)
+        if (wait && now - run.at < kGpuBeginMs && !owed_cold) {
+            if (!run.in_hold && log_info_on())
+                log_info("funeos: gl begin wait %s: %lld B owed, %lld parts of %lld B\n", run.label,
+                         (long long)begin_owed, (long long)((begin_owed + kGpuUpTick - 1) / kGpuUpTick),
+                         (long long)kGpuUpTick);
             return held();
+        }
         paths_.begin50 += wait && !owed_cold;
     } else if (run.path == GpuPath::Gpu) {
         bool lead = o.lead >= 0 && (t == Try::Hold || t == Try::Stale);

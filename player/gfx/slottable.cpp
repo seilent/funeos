@@ -345,13 +345,17 @@ bool SlotTable::writes(int slot, uint32_t& layer, uint32_t& version) const
     return true;
 }
 
-bool SlotTable::pend_whole(int slot, uint32_t layer, uint32_t version) const
+bool SlotTable::pend_done(int slot, uint32_t layer, uint32_t version) const
 {
     if (!bound(slot))
         return false;
     const Slot& sl = slots_[slot - 1];
-    return sl.named && sl.pend >= 0 && sl.b[sl.pend].whole && sl.b[sl.pend].layer == layer &&
-           sl.b[sl.pend].version == version;
+    return sl.pend >= 0 && sl.b[sl.pend].whole && sl.b[sl.pend].layer == layer && sl.b[sl.pend].version == version;
+}
+
+bool SlotTable::pend_whole(int slot, uint32_t layer, uint32_t version) const
+{
+    return pend_done(slot, layer, version) && slots_[slot - 1].named;
 }
 
 bool SlotTable::pend_held(int slot, uint32_t layer, uint32_t version) const
@@ -452,6 +456,20 @@ int64_t SlotTable::owed_px(int slot, uint32_t layer, uint32_t version, int rows)
         px += o.empty() ? 0 : (int64_t)(o.x1 - o.x0) * (o.y1 - o.y0);
     }
     return px;
+}
+
+bool SlotTable::owed_rect(int slot, uint32_t layer, uint32_t version, Rect& out) const
+{
+    if (!layer || !bound(slot))
+        return false;
+    const Slot& sl = slots_[slot - 1];
+    if (sl.band < 0 || sl.band == sl.pin)
+        return false;
+    const Rec& b = sl.b[sl.band];
+    if (b.layer != layer || b.version != version || b.whole)
+        return false;
+    out = b.owed.unite(b.wait);
+    return true;
 }
 
 uint32_t SlotTable::buf_id(int slot, int j) const

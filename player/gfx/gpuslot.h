@@ -131,6 +131,7 @@ public:
     void land();
     bool writes(int slot, uint32_t& layer, uint32_t& version) const;
     bool named(int slot) const { return bound(slot) && slots_[slot - 1].named; }
+    bool pend_done(int slot, uint32_t layer, uint32_t version) const;
     bool pend_whole(int slot, uint32_t layer, uint32_t version) const;
     bool pend_held(int slot, uint32_t layer, uint32_t version) const;
     void land_pend(int slot, uint32_t layer, uint32_t version);
@@ -143,6 +144,7 @@ public:
     bool pinned(int slot) const { return bound(slot) && slots_[slot - 1].pin >= 0; }
     bool held_src(int slot, uint32_t layer, uint32_t version) const;
     int64_t owed_px(int slot, uint32_t layer, uint32_t version, int rows) const;
+    bool owed_rect(int slot, uint32_t layer, uint32_t version, Rect& out) const;
     uint32_t buf_id(int slot, int j) const;
     bool buf_sampled(int slot, int j, uint32_t done) const;
     void flat(int slot, int j, uint32_t seq);

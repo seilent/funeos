@@ -91,7 +91,7 @@ struct GlFrameCmd {
 struct GlPostParts {
     GlRect in[4];
     int n = 0;
-    bool covers = false;
+    bool covers = false, screen = false;
     GlRect out[4];
     int posted = 0;
     GlRect united;

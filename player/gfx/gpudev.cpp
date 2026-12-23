@@ -586,6 +586,8 @@ GpuPost GpuDevice::gpu_present(const GlFrameCmd& cmd, GlPostParts& parts, uint32
                 pr[pn++] = e.parts[k];
         }
     sc = whole ? kScreen : sc.intersect(kScreen);
+    if ((c.flags & kGlCmdNoClear) && !same_rect(sc, own) && !parts.screen)
+        c.flags &= ~kGlCmdNoClear;
     GpuHist own_hist{own, {}, 0};
     for (int k = 0; k < parts.n; k++)
         own_hist.parts[own_hist.n++] = pr[pn++] = Rect{parts.in[k].x0, parts.in[k].y0, parts.in[k].x1, parts.in[k].y1};

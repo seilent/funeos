@@ -4826,7 +4826,8 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         GlPostParts pp = parts;
         if (!same_rect(Rect{cmd_.damage.x0, cmd_.damage.y0, cmd_.damage.x1, cmd_.damage.y1}, f.damage))
             pp.n = 0;
-        pp.covers = pp.n && gl_solid_covers(cmd_, kScreen, kPortraitW, kPortraitH);
+        pp.screen = gl_solid_covers(cmd_, kScreen, kPortraitW, kPortraitH);
+        pp.covers = pp.n && pp.screen;
         if (issue_on_)
             cmd_.flags |= kGlCmdIssue;
         GpuPost r = p.gpu_present(cmd_, pp, seq);

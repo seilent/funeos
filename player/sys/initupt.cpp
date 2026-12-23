@@ -113,6 +113,7 @@ std::string init_arm(const std::string& dir, const std::string& path, const UptI
 bool init_result(const std::string& dir, std::string& line, UptInfo& info)
 {
     std::string res = dir + "/" + kInitResult, rec = dir + "/" + kInitApply, tries = dir + "/" + kInitTries, word;
+    std::string seen = dir + "/" + kInitResultSeen;
     struct stat st;
     if (lstat(res.c_str(), &st) != 0) {
         if (lstat(rec.c_str(), &st) != 0)
@@ -127,7 +128,8 @@ bool init_result(const std::string& dir, std::string& line, UptInfo& info)
     line = read_mark(res);
     uint32_t seq = 0;
     bool read = result_line(line, word, seq), ok = read && word == "ok", again = read && word == "part";
-    if ((!again && (!gone(rec) || !gone(tries))) || (ok && !upt_drop_on_ok(word, dir)) || !gone(res))
+    if ((!again && (!gone(rec) || !gone(tries))) || (ok && !upt_drop_on_ok(word, dir)) ||
+        rename(res.c_str(), seen.c_str()) != 0)
         fprintf(stderr, "funeos: %s not cleared after the result, %s\n", dir.c_str(), strerror(errno));
     if (!read) {
         fprintf(stderr, "funeos: %s not read, %s\n", res.c_str(), line.empty() ? "empty" : line.c_str());

@@ -1189,8 +1189,8 @@ Flow::Step Flow::m5_push(Adb& a, const Seen& s)
     std::string sig_sha = sha256_file(r.sig), out, why;
     int rc = -1;
     std::string cmd = "mkdir -p " + quoted(dir) + " && chmod 700 " + quoted(dir) + " && rm -f " + quoted(apply) + " " +
-                      quoted(apply + ".tmp") + " " + quoted(dir + "/result") + " " + quoted(dir + "/tries") + " " +
-                      quoted(dir + "/tries.tmp");
+                      quoted(apply + ".tmp") + " " + quoted(dir + "/result") + " " + quoted(dir + "/result.seen") +
+                      " " + quoted(dir + "/tries") + " " + quoted(dir + "/tries.tmp");
     for (const std::string& n : names)
         cmd += " " + quoted(n) + " " + quoted(n + ".part");
     bool ran = sh(a, cmd + " && df -Pk " + quoted(dir), out, rc);
@@ -1265,8 +1265,9 @@ bool Flow::m5_armed(Adb& a)
     if (j_.get("pushed") != m5_.rel.sha_hex || j_.get("apply") != rec.substr(6))
         return false;
     std::string dir = kM500UpdateDir;
-    std::string held = sh_text(a, "rm -f " + quoted(dir + "/result") + " " + quoted(dir + "/tries") + " " +
-                                      quoted(dir + "/tries.tmp") + " && cat " + quoted(dir + "/apply"));
+    std::string held = sh_text(a, "rm -f " + quoted(dir + "/result") + " " + quoted(dir + "/result.seen") + " " +
+                                      quoted(dir + "/tries") + " " + quoted(dir + "/tries.tmp") + " && cat " +
+                                      quoted(dir + "/apply"));
     SyncStat st;
     bool there = held == rec && a.sync_start() && a.stat(dir + "/" + kM500Board.file, st) &&
                  (st.mode & 0170000) == 0100000 && st.size == (uint32_t)m5_.rel.size;
@@ -1353,7 +1354,8 @@ Flow::Step Flow::m5_check(const Seen& s, bool over)
         return lost() ? reconnect() : session_lost(s);
     word = st.start ? "funeos" : word;
     std::string dir = kM500UpdateDir, seq = st.start ? sh_text(a, "cat " + quoted(kM500Seq)) : "";
-    std::string result = sh_text(a, "cat " + quoted(dir + "/result"));
+    std::string result =
+        sh_text(a, "cat " + quoted(dir + "/result") + " 2> /dev/null || cat " + quoted(dir + "/result.seen"));
     std::string held = sh_text(a, "cat " + quoted(dir + "/apply"));
     uint64_t n = 0;
     bool have = fb_number(seq, n), good = have && n == m5_.rel.seq && swapped(j_, st.inode);

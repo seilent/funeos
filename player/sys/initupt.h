@@ -10,6 +10,7 @@ namespace fd {
 
 constexpr const char* kInitApply = "apply";
 constexpr const char* kInitResult = "result";
+constexpr const char* kInitResultSeen = "result.seen";
 constexpr const char* kInitTries = "tries";
 
 UptCheck init_check_upt(const std::string& path, const std::atomic<bool>* cancel, UptStamp* stamp, UptInfo* info,

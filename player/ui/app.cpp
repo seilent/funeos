@@ -32822,12 +32822,26 @@ void App::close_now_playing(int64_t now)
     }
 #ifdef FD_GL
     np_snap_failed_ = false;
-    uint32_t ver = gpu_mv_[gl::Np - gl::MvB0].ver;
     np_stage_.snap_took = np_stage_.snap_ran && np_snap_current(true);
-    np_delta_ok_ = np_snap_now(true);
-    if (np_snap_failed_)
-        fprintf(stderr, "funeos: t8 now playing snapshot failed: %s\n", backend_.snap_why().c_str());
-    np_snap_tries_ = np_delta_ok_ || gpu_mv_[gl::Np - gl::MvB0].ver != ver ? 0 : kGpuHolds;
+    NpOwed owed = np_snap_owed();
+    if (int64_t room = backend_.tick_budget() - backend_.ahead_used(); owed.n && room > 0) {
+        uint64_t sent = backend_.stats().upload;
+        backend_.paint_ahead(np_rest_src_, owed.ids, owed.n, room);
+        backend_.spend((int64_t)(backend_.stats().upload - sent));
+    }
+    NpOwed rest = owed.n ? np_snap_owed() : NpOwed{};
+    int left = rest.n;
+    np_delta_ok_ = !left && np_snap_now(true);
+    std::string why = np_snap_failed_ ? backend_.snap_why() : left ? "still owed" : "no snapshot";
+    if (owed.n || np_snap_failed_)
+        fprintf(stderr,
+                "funeos: t8 now playing close: layer %u want %u held %u bound %d, %d owed, %s; nav bar %d, companion %d, "
+                "%s, screen on %lld ms\n",
+                (unsigned)owed.ids[0], owed.want, owed.held, (int)owed.bound, owed.n,
+                np_delta_ok_ ? "painted" : why.c_str(), (int)prefs().nav_bar, (int)prefs().companion,
+                player_ ? player_->paused_by() : "no player", (long long)(on_at_ < 0 ? -1 : now - on_at_));
+    np_snap_tries_ = left && !rest.art ? kGpuHolds : 0;
+    np_snap_bare_ = left ? np_snap_ver(np_snap_ops(true)) : 0;
     if (!np_delta_ok_ && gpu_p_ && gpu_p_->gpu_up()) {
         GpuPaths& g = backend_.paths();
         g.npstale++;
@@ -33617,7 +33631,7 @@ void App::wake(int64_t now)
     if (player_)
         player_->set_screen_off(false);
     flip_owed_ = false;
-    last_input_ = now;
+    last_input_ = on_at_ = now;
     input_by_ = "wake";
     if (pair_due_)
         pair_lit_ = now;
@@ -37257,12 +37271,52 @@ int App::MoveHooks::warm(uint16_t* ids, int cap)
     return n;
 }
 
+void App::MoveHooks::first(Presenter&, int64_t& budget)
+{
+    if (a.move_.kind() != MoveKind::T8 || a.np_delta_ok_ || a.np_snap_tries_ <= 0)
+        return;
+    GpuLayer& n = a.gpu_mv_[gl::Np - gl::MvB0];
+    bool same = a.np_.by_ops() && a.np_snap_ver(a.np_snap_ops(true)) == a.np_snap_bare_;
+    bool shown = a.backend_.path() != GpuPath::None || a.mv_.subs_drawn;
+    bool stop = !same || shown || (n.painted && n.rows >= n.t.h);
+    if (!stop && budget <= 0)
+        return;
+    a.np_snap_tries_ = stop ? 0 : a.np_snap_tries_ - 1;
+    NpOwed owed = a.np_snap_owed();
+    if (owed.n && !stop) {
+        a.backend_.paint_ahead(a.np_rest_src_, owed.ids, owed.n, budget);
+        owed = a.np_snap_owed();
+    }
+    std::string why = !same ? "page changed" : shown ? "move shown" : stop ? "page copy up" : "still owed";
+    if (!stop && !owed.n) {
+        MipView v = n.v;
+        uint32_t stamp = n.stamp, ver = n.ver;
+        a.np_snap_tries_ = 0;
+        a.np_delta_ok_ = !owed.art && a.np_snap_now(true);
+        why = owed.art ? "art owed" : "no snapshot";
+        if (a.np_delta_ok_ && board::kGlUpSpans == 0)
+            a.mv_.np_owed = a.mv_.np_cuts;
+        if (!a.np_delta_ok_ && n.ver != ver) {
+            why = a.backend_.snap_why();
+            n.v = v;
+            n.t = gl_pan_geom(v);
+            n.at = v.r;
+            n.stamp = stamp;
+            a.backend_.fit(n, gl::Np);
+        }
+    }
+    if (!a.np_delta_ok_ && a.np_snap_tries_ == 0)
+        fprintf(stderr, "funeos: t8 now playing close: the leave draws its own page copy, layer %u, %d owed, %s\n",
+                (unsigned)owed.ids[0], owed.n, why.c_str());
+}
+
 void App::MoveHooks::after(Presenter&, int64_t& budget)
 {
     int64_t spare = a.shot_spare_ >= 0 ? a.shot_spare_ : std::max<int64_t>(0, a.period_ns_ - a.frame_ns_) / 2;
+    auto slack_of = [&] { return std::max<int64_t>(0, budget) + kGpuUpRate * spare / 1000000; };
+    GpuLayer& n = a.gpu_mv_[gl::Np - gl::MvB0];
     if (a.move_.kind() == MoveKind::T7) {
-        GpuLayer& n = a.gpu_mv_[gl::Np - gl::MvB0];
-        int64_t slack = std::max<int64_t>(0, budget) + kGpuUpRate * spare / 1000000;
+        int64_t slack = slack_of();
         uint64_t sent = a.backend_.stats().upload;
         if (n.band && n.painted && n.rows < std::min(n.t.h, n.avail))
             a.backend_.upload(gl::Np, n, budget);
@@ -37275,33 +37329,13 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
         return;
     }
     if (a.move_.kind() == MoveKind::T8) {
-        GpuLayer& n = a.gpu_mv_[gl::Np - gl::MvB0];
-        int64_t slack = std::max<int64_t>(0, budget) + kGpuUpRate * spare / 1000000;
-        uint64_t sent = a.backend_.stats().upload;
+        int64_t slack = slack_of();
         if (!a.np_delta_ok_ && n.painted && n.rows < std::min(n.t.h, n.avail)) {
             int64_t room = slack;
             a.backend_.upload(gl::Np, n, room);
             budget = std::min(budget, room);
         }
         a.np_band_put(n, budget, slack);
-        if (!a.np_delta_ok_ && a.np_snap_tries_ > 0 && a.np_.by_ops() && !a.np_.backdrop_fading(a.now_) &&
-            (board::kGlUpSpans == 0 || !a.mv_.subs_drawn)) {
-            a.np_snap_tries_--;
-            int64_t rest = std::min<int64_t>({slack - (int64_t)(a.backend_.stats().upload - sent),
-                                              a.gpu_rest_tick_ - a.backend_.ahead_used(), budget});
-            if (rest > 0)
-                a.backend_.paint_ahead(a.np_rest_src_, kNpRestLayers,
-                                       (int)(sizeof kNpRestLayers / sizeof kNpRestLayers[0]), rest);
-            uint32_t ver = n.ver;
-            a.np_snap_failed_ = false;
-            a.np_delta_ok_ = a.np_snap_now(true);
-            if (board::kGlUpSpans == 0 && n.ver != ver)
-                a.mv_.np_owed = a.mv_.np_cuts;
-            if (a.np_delta_ok_ || n.ver != ver)
-                a.np_snap_tries_ = 0;
-            if (a.np_snap_failed_)
-                fprintf(stderr, "funeos: t8 now playing snapshot failed: %s\n", a.backend_.snap_why().c_str());
-        }
         return;
     }
     if (np_move(a.move_.kind()))
@@ -37311,7 +37345,7 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
         a.gpu_put_rects(gl::MvB0, l, a.leave_owed_, budget, false);
         a.twin_debt_tries_ = 0;
     }
-    int64_t slack = std::max<int64_t>(0, budget) + kGpuUpRate * spare / 1000000;
+    int64_t slack = slack_of();
     int roles[2] = {a.move_role(kMvArrive), a.move_role(kMvLeave)};
     bool pane = roles[0] == gl::MvB1, later = pane && a.move_.at(Part::Content, Prop::A, a.now_) <= 0;
     bool hub = pane && !later && a.hub_page(a.mv_.to) && !a.move_.reversed();
@@ -37472,6 +37506,32 @@ bool App::np_snap_current(bool bare) const
     uint32_t ver = bare ? np_snap_ver(f) : np_ops_ver_;
     return l.painted && l.rows >= l.t.h && l.stamp == np_snap_stamp(ver, bare) && !l.owed &&
            backend_.held(gl::Np, gpu_key((uint16_t)gl::Np, l), l.ver);
+}
+
+App::NpOwed App::np_snap_owed() const
+{
+    static_assert(std::size(kNpRestLayers) <= sizeof(NpOwed::ids) / sizeof(uint16_t), "a slot for every rest layer");
+    NpOwed o;
+    if (!gpu_p_ || !gpu_p_->gpu_up() || !np_.by_ops() || np_snap_current(true))
+        return o;
+    const Frame& f = np_snap_ops(true);
+    for (int i = 0; i < f.n; i++) {
+        const Op& q = f.ops[i];
+        if (q.kind != OpKind::Quad || backend_.layer_whole(q.layer, q.version) ||
+            std::find(o.ids, o.ids + o.n, q.layer) != o.ids + o.n)
+            continue;
+        if (std::find(std::begin(kNpRestLayers), std::end(kNpRestLayers), q.layer) == std::end(kNpRestLayers)) {
+            o.art = true;
+            continue;
+        }
+        if (!o.n) {
+            o.want = q.version;
+            o.held = backend_.layer_held(q.layer);
+            o.bound = backend_.bound(backend_.painted_key(q.layer));
+        }
+        o.ids[o.n++] = q.layer;
+    }
+    return o;
 }
 
 bool App::np_snap_now(bool bare)
@@ -50890,7 +50950,7 @@ void App::jack_pause()
     if (phone_.active)
         bt_post(BtCommand::Player, "", "Pause");
     if ((!phone_.active || both) && player_ && !bt_sending_ && !bt_holding_)
-        player_->pause();
+        player_->pause("headset");
 }
 
 void App::settle_jack()

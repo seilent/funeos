@@ -2377,7 +2377,7 @@ void Player::toggle()
         press_word_ = eng_->loss_word();
     if (build_) {
         if (will_play())
-            pause();
+            pause("key");
         else
             resume();
         return;
@@ -2398,6 +2398,8 @@ void Player::toggle()
         }
         step_back();
     }
+    if (playing())
+        paused_by_ = "key";
     if (eng_)
         session_.toggle();
     else
@@ -2412,15 +2414,18 @@ void Player::yield_to_live()
     end_clear();
     hold({Held::Yield});
     start_drop("yield");
+    if (playing())
+        paused_by_ = "yield";
     session_.yield();
     save_state();
 }
 
-void Player::pause()
+void Player::pause(const char* by)
 {
     hold({Held::Pause});
     if (!playing())
         return;
+    paused_by_ = by;
     if (eng_)
         session_.pause();
     else
@@ -2431,7 +2436,7 @@ void Player::pause()
 void Player::lost_pause(const char* why)
 {
     fprintf(stderr, "funeos: output lost (%s), paused at %lld ms\n", why, (long long)position_ms());
-    pause();
+    pause(why);
 }
 
 void Player::resume()
@@ -3646,6 +3651,7 @@ void Player::drain()
             } else {
                 fprintf(stderr, "funeos: stream stalled, paused at %lld ms\n", (long long)position_ms());
                 if (playing()) {
+                    paused_by_ = "stream stall";
                     session_.pause();
                     save_state();
                 }
@@ -3658,6 +3664,7 @@ void Player::drain()
             if (session_.postponed()) {
                 post_due_ = true;
             } else {
+                paused_by_ = "park";
                 session_.park(ev.track);
                 save_state();
             }

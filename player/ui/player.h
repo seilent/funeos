@@ -224,7 +224,8 @@ public:
     bool clear_origin(const std::string& source);
     bool rename_origin(const std::string& from, const std::string& to);
     void toggle();
-    void pause();
+    void pause(const char* by = "app");
+    const char* paused_by() const { return playing() ? "playing" : stopped() ? "stopped" : paused_by_; }
     void resume();
     void yield_to_live();
     Skip next();
@@ -826,6 +827,7 @@ private:
     fa::PlayState stash_, legacy_;
     int64_t now_ = 0, last_save_ = 0, vol_changed_ = -1, idle_pos_ = 0, idle_at_ = 0;
     uint32_t lost_done_ = 0, press_word_ = 0, word_seq_ = 0;
+    const char* paused_by_ = "start";
     uint32_t word_raw_[2] = {};
     std::function<int64_t()> shot_now_;
     std::vector<int64_t> shot_durs_;

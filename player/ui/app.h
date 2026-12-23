@@ -4197,6 +4197,7 @@ private:
         void bind(const Frame& f, Presenter& p) override { a.gpu_move_bind(f, p); }
         int warm(uint16_t* ids, int cap) override;
         int land(uint16_t* keys, int cap) override;
+        void first(Presenter& p, int64_t& budget) override;
         void after(Presenter& p, int64_t& budget) override;
     };
     struct OverHooks : FrameHooks {
@@ -4273,6 +4274,13 @@ private:
     bool np_snap_current(bool bare = false) const;
     bool np_snap_now(bool bare = false);
     bool np_snap_step(bool leaving = false, bool bare = false);
+    struct NpOwed {
+        uint16_t ids[8] = {};
+        int n = 0;
+        uint32_t want = 0, held = 0;
+        bool bound = false, art = false;
+    };
+    NpOwed np_snap_owed() const;
     bool pull_snap_gate() const;
     void pull_snap_shown(const Frame& f, const FrameSources& src, int64_t now, bool gpu);
     void pull_snap_post();
@@ -5285,7 +5293,7 @@ private:
     Scheme scheme_want_ = Scheme::Dark;
     SleepFacts sleep_facts_;
     PreloadFacts pre_facts_;
-    int64_t off_at_ = 0, sleep_from_ = 0;
+    int64_t off_at_ = 0, sleep_from_ = 0, on_at_ = -1;
     std::vector<size_t> scratch_caps_;
     bool sleep_logged_ = false, menu_sleep_ = false;
     bool toast_drawn_ = false, hold_drawn_ = false;
@@ -5948,6 +5956,7 @@ private:
     uint32_t warmed_gen_ = 0, np_t8_gen_ = 0;
     bool np_delta_ok_ = false, np_snap_failed_ = false;
     int np_snap_tries_ = 0;
+    uint32_t np_snap_bare_ = 0;
     struct NpStage {
         static constexpr int kParts = 2, kSteps = board::kGlUpSpans > 0 ? kParts + 1 : kParts;
         int step = 0;

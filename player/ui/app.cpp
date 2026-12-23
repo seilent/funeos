@@ -52233,7 +52233,12 @@ void App::page_rest(int64_t now)
     if (page && !list_run_) {
         auto move = [&](auto* v) {
             using V = std::remove_pointer_t<decltype(v)>;
-            RestLook to{v->focus_moving(now) ? v->rest_row() : v->focus_row(), v->focus_row(), v->focus_col()};
+            bool hold = v->focus_moving(now);
+            if constexpr (std::is_same_v<V, ListView>) {
+                DetailPage* d = hub_page(id) ? nullptr : rest_detail(id);
+                hold = hold || (v->pressed() && d && d->tile_rows());
+            }
+            RestLook to{hold ? v->rest_row() : v->focus_row(), v->focus_row(), v->focus_col()};
             if (to != rest_look_ && !lifts) {
                 const RestLook at = rest_look_;
                 Rect parts[4], spans[4];
@@ -53546,7 +53551,7 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
     auto to_list = [&](Rect r) { return Rect{r.x0, r.y0 - dy, r.x1, r.y1 - dy}; };
     rest_flat_ = !page_gradient(id);
     int count = v ? press_count(*v) : 0;
-    const RestLook& named = qv == rest_ver_ ? rest_look_ : rest_prev_look_;
+    const RestLook& named = list ? list_look_ : qv == rest_ver_ ? rest_look_ : rest_prev_look_;
     int rest = named.rest;
     int rows[8], n = !v || id == PageId::AlbumCol ? 0 : press_rows_in(*v, now, rest, rows);
     auto take = [&](int lo, int hi, int row) {
@@ -53579,13 +53584,17 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
     uint64_t look = stamp_mix({(uint64_t)scheme_gen(), (uint64_t)(accent(ui_scheme()) & 0xFFFFFFu),
                                (uint64_t)accent_off(), (uint64_t)rest_gen_, (uint64_t)(v ? v->gen() : 0)});
     auto weight = [](fx live, fx at) { return 256 - (int)(((int64_t)live * 256 + at / 2) / at); };
-    for (int i = 0; i < n && !list; i++) {
+    for (int i = 0; i < n; i++) {
         int r = rows[i];
         PressRow pr;
         if (r >= count || !press_step_row(id, *v, r, now, named, body, pr))
             continue;
         bool strip = !pr.up && pr.hide &&
                      press_hide(id, r, pr.test, stamp_mix({(uint64_t)v->gen(), pr.what}), named);
+        DetailPage* dp = hub ? nullptr : rest_detail(id);
+        bool on_rows = rows_on && !strip && !pr.lit && dp && dp->tile_rows();
+        if (list && !on_rows)
+            continue;
         int k = take(kPressStepPart, kPressStepPart + kPressStepIds, r);
         if (k < 0)
             return end(false);
@@ -53595,9 +53604,12 @@ template <class V> bool App::press_parts_on(PageId id, V* v, int64_t now, uint32
             a = to == pr.at ? 0 : (int)(((int64_t)(pr.live - pr.at) * 256 + (to - pr.at) / 2) / (to - pr.at));
         else if (pr.strips)
             a = weight(pr.slive[0], pr.sat[0]);
-        uint64_t key = stamp_mix({look, (uint64_t)r, (uint64_t)pr.box.x0, (uint64_t)pr.box.y0, (uint64_t)pr.box.x1,
-                                  (uint64_t)pr.box.y1, (uint64_t)pr.up, (uint64_t)strip, pr.what, (uint64_t)pr.ta});
-        set(k, r, key, strip ? pr.strip[0] : pr.box, std::clamp(a, 0, 256));
+        Rect box = on_rows ? to_list(pr.box) : pr.box;
+        uint64_t key = stamp_mix({look, (uint64_t)r, (uint64_t)box.x0, (uint64_t)box.y0, (uint64_t)box.x1,
+                                  (uint64_t)box.y1, (uint64_t)pr.up, (uint64_t)strip, pr.what, (uint64_t)pr.ta});
+        set(k, r, key, strip ? pr.strip[0] : box, std::clamp(a, 0, 256));
+        pp[k].rows = on_rows;
+        pp[k].cut = body;
         pp[k].up = pr.up;
         pp[k].layer = !strip;
         pp[k].look = named;
@@ -54074,7 +54086,9 @@ Painted App::press_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, i
     if (id < kPressRingHalo) {
         if (a < 256)
             return Painted::Gone;
-        Canvas o = ox || oy ? origin_canvas(c, ox, oy) : c;
+        ListGeom lg;
+        int view = q.rows && list_geom(pg, lg) ? lg.view : 0;
+        Canvas o = ox || oy != view ? origin_canvas(c, ox, oy - view) : c;
         bool was = tiles_.muted();
         tiles_.mute(true);
         Painted r = rest_render(o, pg, q.look, q.row, q.up, l ? l->hide_title : -1, q.lit);
@@ -54496,6 +54510,14 @@ bool App::list_scan(PageId id, int64_t now, const ListGeom& g, bool build)
         uint64_t art = hub ? hub->row_thumb_stamp(r) : dp ? dp->row_art(r) : 0;
         return box.empty() || layer(r, box, box, live, -1, 0, 256, {}, -1, art);
     };
+    auto step_covers = [&](int r) {
+        for (int k = kPressStepPart; k < kPressStepPart + kPressStepIds; k++) {
+            const PressPart& q = press_part_[k];
+            if (q.row == r && q.rows && q.layer && backend_.layer_whole(press_id(k), q.ver))
+                return true;
+        }
+        return false;
+    };
     for (int i = 0; i < 4 && moved; i++) {
         int r = rows[i];
         if (r < 0 || r >= count || std::find(rows, rows + i, r) != rows + i)
@@ -54505,6 +54527,8 @@ bool App::list_scan(PageId id, int64_t now, const ListGeom& g, bool build)
             continue;
         Row& row = v->slot(r);
         bool lf = r == look.row, nf = r == live.row, fade = fading && !focus_binary(row) && (nf || r == v->prev_row());
+        if (lf == nf && !(nf && look.col != live.col) && step_covers(r))
+            continue;
         bool search = hub && hub->search_row(r);
         if (row.kind == Row::Item && (row.hide || (row.accent && row.ring)))
             continue;

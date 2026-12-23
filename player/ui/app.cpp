@@ -52226,10 +52226,10 @@ void App::page_rest(int64_t now)
                 const RestLook at = rest_look_;
                 Rect parts[4], spans[4];
                 int n = 0, ns = 0;
-                auto add = [&](Rect r, int row) {
+                auto add = [&](Rect r, int row, bool full = true) {
                     Rect span = r;
                     if constexpr (std::is_same_v<V, ListView>)
-                        if (row >= 0 && row < (v->model() ? v->model()->count() : 0))
+                        if (full && row >= 0 && row < (v->model() ? v->model()->count() : 0))
                             span = span.unite(Rect{0, v->row_px(row), kPortraitW, v->row_px(row + 1)});
                     if (!span.empty())
                         spans[ns++] = span;
@@ -52250,9 +52250,16 @@ void App::page_rest(int64_t now)
                     add(v->row_rect(to.rest, 0), to.rest);
                 }
                 if constexpr (std::is_same_v<V, ListView>) {
+                    auto box = [&](const RestLook& lk) {
+                        Rect ring;
+                        if (rest_focus_ring(id, *v, lk.row, ring))
+                            add(ring, lk.row, false);
+                        else
+                            add(rest_focus_box(id, *v, lk.row, lk.col), lk.row);
+                    };
                     if (to.row != at.row || to.col != at.col) {
-                        add(rest_focus_box(id, *v, at.row, at.col), at.row);
-                        add(rest_focus_box(id, *v, to.row, to.col), to.row);
+                        box(at);
+                        box(to);
                     }
                 }
                 v->set_rest_row(to.rest);
@@ -53107,6 +53114,17 @@ Rect App::rest_focus_box(PageId id, ListView& v, int row, int col)
     if (SvcPage* s = svc_on(id))
         return s->focus_box(row, col);
     return id == PageId::Queue ? Rect{} : v.row_rect(row, 0);
+}
+
+bool App::rest_focus_ring(PageId id, ListView& v, int row, Rect& box)
+{
+    DetailPage* d = hub_page(id) ? nullptr : rest_detail(id);
+    RingAt at;
+    if (!d || !d->tile_rows() || !d->focus_ring(row, at))
+        return false;
+    int h = at.d / 2 + 1;
+    box = Rect{at.cx - h, at.cy - h, at.cx + h + 1, at.cy + h + 1}.intersect(v.row_rect(row, 0));
+    return true;
 }
 
 template <class V> int App::press_rows_in(V& v, int64_t now, int rest, int* rows)

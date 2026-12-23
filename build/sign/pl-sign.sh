@@ -15,6 +15,8 @@ usage() {
 }
 . "$repo/build/sign/signer.sh"
 . "$repo/build/lib/identity.sh"
+. "$repo/build/lib/lfmkeys.sh"
+[[ -z ${FUNEOS_LASTFM_PROPS:-} ]] || die "FUNEOS_LASTFM_PROPS is for dev builds only"
 mode=sign
 if [[ ${1:-} == --helpers ]]; then
     [[ $# == 4 ]] || usage
@@ -503,6 +505,9 @@ cls=$(python3 "$repo/player/sig/keys.py" --trust "$a/build/sign" "$elf") || die 
 [[ $cls == release ]] || die "$elf is a $cls build, want release"
 [[ -f $a/$board_outdir/trust && $(< "$a/$board_outdir/trust") == "$cls" ]] ||
     die "$elf is a $cls build, $a/$board_outdir/trust says $(cat "$a/$board_outdir/trust" 2> /dev/null || echo nothing)"
+if [[ -f $a/$board_outdir/gen/scrobkey_data.cpp ]]; then
+    FUNEOS_LASTFM_NEED=1 lfm_holds "$elf" || die "$elf holds no Last.fm pair"
+fi
 imagesh hooks_check "$elf" "$elf" || die "$elf fails hooks_check"
 devctl_check "$elf" "$elf" 0
 ver=$(imagesh tag_of "$elf")
@@ -660,6 +665,9 @@ awk -v t="$tag" '$1 == t' "$w/notes" > "$w/notes.txt"
     die "$review/$tag/notes.txt is not the $tag lines of build/release/changes.txt; read it"
 hx=()
 [[ -z $gs ]] || hx=(--helper "$hf")
+pay=("$elf" "$w/notes")
+[[ -z $gs ]] || pay+=("$hf")
+FUNEOS_LASTFM_NEED=1 lfm_scan "${pay[@]}" || die "the raw Last.fm pair is in the package's files"
 python3 "${st[@]}" plsign --key "$key" --board "$board" --version "$tag" --seq "$seq" --pin "$pinb" --pinver "$pin" \
     --elf "$elf" --notes "$w/notes" "${hx[@]}" ${gs:+--gl} --out "$w/$pname.sig"
 python3 "${st[@]}" plembed --elf "$elf" --statement "$w/$pname.sig" --notes "$w/notes" "${hx[@]}" --out "$w/$pname"

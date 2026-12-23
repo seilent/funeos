@@ -41,6 +41,10 @@ for m in "$a" "$b"; do
     read -r rh rf < "$m/$name.sha256" &&
         [[ $(wc -l < "$m/$name.sha256") == 1 && $rh == "$sa" && ${rf##*/} == "$name" ]] ||
         die "$m/$name.sha256 is not the sum $sa of the mirrors' $name: release-build.sh did not build it"
+    [[ -f $m/$name.keyscan && ! -L $m/$name.keyscan ]] || die "no $m/$name.keyscan, the Last.fm scan record"
+    read -r kh kf kr < "$m/$name.keyscan" &&
+        [[ $(wc -l < "$m/$name.keyscan") == 1 && $kh == "$sa" && $kf == "$name" && $kr == "lastfm stages scanned" ]] ||
+        die "$m/$name.keyscan is not the Last.fm scan record of $sa"
 done
 kind_devroot "$img"
 st=("$repo/build/sign/fwstate.py")

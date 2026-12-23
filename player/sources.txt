@@ -248,6 +248,7 @@ lib lib/seal.cpp net
 lib net/api.cpp net
 lib net/fetchnames.cpp net
 lib net/scrob.cpp net
+lib net/scrobkey.cpp net
 lib app/scrobsend.cpp net
 lib app/fetch.cpp net
 lib app/fetchlyrics.cpp net

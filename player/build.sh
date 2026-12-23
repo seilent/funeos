@@ -886,6 +886,12 @@ if [[ $board == a105 ]] && ((lsmode == 0)); then
     cmp -s "$out/gen/a105-stock.inc.tmp" "$out/gen/a105-stock.inc" || mv "$out/gen/a105-stock.inc.tmp" "$out/gen/a105-stock.inc"
     rm -f "$out/gen/a105-stock.inc.tmp"
 fi
+if ((lsmode == 0)) && [[ $what == host || $what == dev || $what == "$arch" || $what == all ]] &&
+    [[ " ${lib[*]} " == *" net/scrobkey.cpp "* ]]; then
+    source "$repo/build/lib/lfmkeys.sh"
+    mkdir -p "$out/gen"
+    lfm_write_src "$out/gen/scrobkey_data.cpp" || exit 1
+fi
 pixman_c=(pixman pixman-access pixman-access-accessors pixman-arm pixman-bits-image pixman-combine32 pixman-combine-float
     pixman-conical-gradient pixman-edge pixman-edge-accessors pixman-fast-path pixman-filter pixman-glyph pixman-general
     pixman-gradient-walker pixman-image pixman-implementation pixman-linear-gradient pixman-matrix pixman-mips pixman-noop
@@ -1195,8 +1201,18 @@ compile() {
         [[ $s == tools/* || $s == svc/demo/* || $s == svc/canvastest/* || $s == gfx/fblogo.cpp || $s == gfx/bgal.cpp || $s == gfx/bgalsyms-a105.cpp || $s == gfx/bgalsyms-dx160.cpp || $s == con/exec.cpp || $s == con/helper.cpp || $s == web/srv/* ]] ||
             [[ " ${rescue_only[*]} " == *" $s "* ]] || objs+=("$o")
     done
+    if [[ " ${lib[*]} " == *" net/scrobkey.cpp "* ]]; then
+        local um
+        um=$(umask)
+        umask 077
+        CCACHE_DISABLE=1 pool object "$dir/obj/scrobkey_data.o" "$cxx" "${flags[@]}" "$@" -w \
+            -c "$out/gen/scrobkey_data.cpp"
+        umask "$um"
+        objs+=("$dir/obj/scrobkey_data.o")
+    fi
     ((con)) && pool object "$dir/obj/con_main.cpp.o" "$cxx" "${flags[@]}" -DFD_CON "$@" -c "$here/con/main.cpp"
     drain
+    [[ ! -f $dir/obj/scrobkey_data.o ]] || chmod 600 "$dir/obj/scrobkey_data.o"
     local ob=$dir/obj web_objs=()
     for s in "${web_srv[@]}"; do
         web_objs+=("$ob/${s//\//_}.o")

@@ -23,6 +23,8 @@ need() {
 
 . "$repo/build/lib/identity.sh"
 . "$repo/build/lib/cardhost.sh"
+. "$repo/build/lib/lfmkeys.sh"
+lfm_gen=${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b/gen/scrobkey_data.cpp
 
 need container
 read -r -a cfiles <<< "$(conf container)"
@@ -533,6 +535,7 @@ cmd_pack() {
     "${pm[@]}" image exists "$image" || "${pm[@]}" build -q -t "$image" "$repo/build/lib/container" > /dev/null
     "${spm[@]}" image exists "$image" || "${pm[@]}" save "$image" | "${spm[@]}" load -q > /dev/null
     sudo -n find "$stage" -exec touch -h -d "@$epoch" {} +
+    LFM_SUDO=1 lfm_scan_stage "$stage" "$lfm_gen" || die "the Last.fm scan of $stage failed"
     "${spm[@]}" run --rm "${ctr[@]}" --network none -v "$dir:/w" "$image" mksquashfs /w/stage /w/rootfs.new -comp "$comp" \
         -b "$block" -noappend -no-xattrs -quiet -no-progress -all-time "$epoch" -mkfs-time "$epoch" > /dev/null
     sudo -n chown "$(id -u):$(id -g)" "$t"
@@ -1034,6 +1037,7 @@ e2fs_host() {
 ext4_pack() {
     local stage=$1 img=$2 size=$3 journal=$4 stamp=$5 h u s o=()
     (( size > 0 && size % 4096 == 0 )) || die "${img##*/}: size $size is not a whole number of 4096 byte blocks"
+    lfm_scan_stage "$stage" "$lfm_gen" || die "the Last.fm scan of $stage failed"
     h=$( (cd "$stage" && find . -printf '%p %y %m %l\n' | LC_ALL=C sort && find . -type f -print0 | LC_ALL=C sort -z |
         xargs -0 -r md5sum) | sha256sum | cut -c1-64)
     u=${h:0:8}-${h:8:4}-${h:12:4}-${h:16:4}-${h:20:12}
@@ -1453,6 +1457,7 @@ stage_rootfs() {
         awk -v p="$d" '$1 == p {f = 1} END {exit !f}' "$manifest" || echo "$d d 755 build" >> "$manifest"
     done
     find "$stage" -exec touch -h -d "@$epoch" {} +
+    [[ $fs == ext4 ]] || lfm_scan_stage "$stage" "$lfm_gen" || die "the Last.fm scan of $stage failed"
     if [[ $fs == cpio ]]; then
         echo "fw-$b: stage $(du -s -B 1 "$stage" | cut -f1) bytes, $(wc -l < "$manifest") entries, the root" \
             "${rdir#"$repo"/}/fw.sh pack puts in the boot ramdisk"
@@ -1510,6 +1515,7 @@ stage_ramdisk() {
     (cd "$stage" && find . -mindepth 1 -type d | LC_ALL=C sort) | while IFS= read -r d; do
         awk -v p="$d" '$1 == p {f = 1} END {exit !f}' "$manifest" || echo "$d d 755 build" >> "$manifest"
     done
+    lfm_scan_stage "$stage" "$lfm_gen" || die "the Last.fm scan of $stage failed"
 }
 
 tar_rows() {

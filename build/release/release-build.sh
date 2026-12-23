@@ -36,6 +36,11 @@ want=$(awk '$1 == "board" {$1 = ""; print substr($0, 2)}' "$f")
 [[ ${FUNEOS_R4_DEVROOT:-0} == 0 ]] || die "FUNEOS_R4_DEVROOT '$FUNEOS_R4_DEVROOT' builds a dev root image, not a release"
 [[ -z ${FUNEOS_SIG_TESTKEY:-} ]] || die "FUNEOS_SIG_TESTKEY '$FUNEOS_SIG_TESTKEY' is for test builds only"
 [[ ${FUNEOS_DEVCTL:-0} == 0 ]] || die "FUNEOS_DEVCTL '$FUNEOS_DEVCTL' builds the dev control, not a release"
+[[ -z ${FUNEOS_LASTFM_PROPS:-} ]] || die "FUNEOS_LASTFM_PROPS is for dev builds only"
+. "$repo/build/lib/lfmkeys.sh"
+export FUNEOS_LASTFM_NEED=1
+lfm_load || die "no Last.fm pair to embed: $(lfm_path)"
+lfm_wipe
 unset FUNEOS_PLAYER_OUT
 stock=${FUNEOS_STOCK_WORK:?set FUNEOS_STOCK_WORK to the dir that holds the stock paths the recipes name}
 ledger=$HOME/keystores/ledger/signed.txt siteconf=$HOME/.config/funeos/site.conf kept=
@@ -164,13 +169,25 @@ for b in "${boards[@]}"; do
     board_facts "$b"
     step player/dev/mapkeep.sh --class image "$board_outdir/$board_arch"
     elfs+=("$repo/$board_outdir/$board_arch/funeos")
+    if [[ -f $repo/$board_outdir/gen/scrobkey_data.cpp ]]; then
+        lfm_holds "$repo/$board_outdir/$board_arch/funeos" || die "$b's player holds no Last.fm pair"
+    fi
 done
+scan=()
+for e in "$repo"/* "$repo"/.[!.]*; do
+    if [[ -e $e && ${e##*/} != work && ${e##*/} != .git ]]; then
+        scan+=("$e")
+    fi
+done
+lfm_scan "${scan[@]}" || die "the raw Last.fm pair is in the mirror's files"
+echo "release-build: no raw Last.fm pair in the mirror's files outside work" | tee -a "$log"
 if ((player)); then
     echo "release-build: $version rev $rev, players ${elfs[*]}"
     exit 0
 fi
 for u in "${upts[@]}"; do
     sha256sum "$repo/work/out/$u" | tee "$repo/$u.sha256"
+    printf '%s %s lastfm stages scanned\n' "$(sha256sum < "$repo/work/out/$u" | cut -c1-64)" "$u" > "$repo/$u.keyscan"
 done
 grep -E '^fw-[a-z0-9]+: warn: ' "$log" | LC_ALL=C sort -u | sed 's/^/release-build: /' || true
 echo "release-build: $version rev $rev, ${upts[*]/#/$repo/work/out/}"

@@ -4387,6 +4387,7 @@ private:
     int64_t sprite_tail() const;
     int64_t sprite_left(bool whole) const;
     void still_tick(Presenter& p);
+    void still_held();
     bool peek_home_next() const;
     bool peek_t8() const;
     const char* peek_whole(int64_t now);

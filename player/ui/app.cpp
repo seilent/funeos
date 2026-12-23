@@ -1386,6 +1386,12 @@ void App::still_tick(Presenter& p)
     still_ = moved || !animating() ? 0 : still_ + 1;
 }
 
+void App::still_held()
+{
+    still_ = animating() ? still_ + 1 : 0;
+    fitted_ = floored_ = false;
+}
+
 int64_t App::sprite_tail() const { return slicing_ ? std::max({tick_tail_ns_, tail_top_, tail_was_}) : 0; }
 
 int64_t App::sprite_left(bool whole) const
@@ -5368,6 +5374,7 @@ void App::enter_wait_tick(int64_t now)
     EnterWait& w = enter_wait_;
     if (enter_waits()) {
         w.ticks++;
+        still_held();
         if (!peek_run_.stage && qp_rebuild_due())
             rebuild_quickplay();
         peek_slices(now, false);

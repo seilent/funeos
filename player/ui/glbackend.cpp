@@ -4079,6 +4079,8 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
     ups_.skips = table_.skips() - skips;
     h.after(p, budget);
     budget = std::min(budget, cap - (int64_t)(table_.upload() - at));
+    if (!run_.rest)
+        budget = std::min(budget, std::max<int64_t>(ups_.room - (int64_t)(table_.upload() - at), 0));
     left = std::min(left, paint_tick_ - (painted_ - p0));
     ups_.warm = warm_up(budget, left, true);
 }

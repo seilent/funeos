@@ -16518,7 +16518,7 @@ bool App::usb_dac_on() const
 
 bool App::audio_off() const { return !prefs().bt_radio || (bt_.role == BtRole::Headphones && !prefs().bt_audio); }
 
-bool App::route_in(JackState s) const { return !jack_detect_ || s == JackState::In; }
+bool App::route_in(JackState s) const { return !jack_detect_ || jack_open_ || s == JackState::In; }
 
 bool App::bt_wired() const { return phone_jack() || route_wired(); }
 

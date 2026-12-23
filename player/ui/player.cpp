@@ -608,6 +608,18 @@ void Player::start_volume(bool headphones, int power_on, int max_pct, int gain)
         log_event("funeos: volume %d (%s, clamped to %d, max %d)\n", vol_, from, snap(fa::kSafeVolume), max_);
 }
 
+void Player::start_jack_in()
+{
+    if (!clamped_)
+        return;
+    vol_ = saved_vol_;
+    num_ = saved_num_;
+    clamped_ = false;
+    if (eng_)
+        eng_->set_volume(vol_, true);
+    log_event("funeos: volume %d (jack in after the start)\n", vol_);
+}
+
 void Player::audio_up()
 {
     if (!has_full_scale() && fs_ != fa::kFullScaleHigh)

@@ -16201,6 +16201,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         fd::jack_to_engine(*engine, s);
     };
     jack_to_engine();
+    bool jack_open = board::kJackNeedsAwake && jack_used() && jack.state() != JackState::In;
+    int64_t jack_open_at = -1;
     player.start_volume(!jack_used() || jack.state() == JackState::In, prefs.get().power_on_volume,
                         prefs.get().max_volume, (int)prefs.get().output_gain);
     player.set_dsd_output(prefs.get().dsd_output);
@@ -16229,7 +16231,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         bo.settings.last_phone = bt_path(pp.bt_last_phone);
         bo.settings.last_phone_name = pp.bt_last_phone_name;
         bo.settings.live = bt_scope;
-        bo.settings.output_bt = boot_output_bt(pp, !jack_used() || jack.state() == JackState::In, jack_used());
+        bo.settings.output_bt =
+            boot_output_bt(pp, jack_open || !jack_used() || jack.state() == JackState::In, jack_used());
         bo.settings.last_headset = bt_path(pp.bt_last_headset);
         bo.settings.last_headset_adapter = pp.bt_last_headset_adapter;
         bo.settings.companion = pp.companion;
@@ -16528,7 +16531,22 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     if constexpr (board::kHasHold)
         app.switch_pos(sw_held, start_ms);
     app.force_bt_scope(bt_scope);
+    app.set_jack_open(jack_open);
     app.jack_edge(jack.state(), start_ms);
+    auto jack_settle = [&](int64_t ms) {
+        jack_open = false;
+        if (jack.state() == JackState::In)
+            player.start_jack_in();
+        app.set_jack_open(false);
+        app.jack_wake(jack.state(), ms);
+    };
+    auto jack_change = [&](int64_t ms) {
+        jack_to_engine();
+        if (jack_open)
+            jack_settle(ms);
+        else
+            app.jack_edge(jack.state(), ms);
+    };
     app.set_bt(bt.get(), board::kBtCleared);
     app.set_bt_held([&bt_link](const std::string& p) { return bt_link.held(p); });
     app.set_wifi(wifi.get());
@@ -16910,7 +16928,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             bool changed = jack.reread();
             if (changed) {
                 jack_to_engine();
-                app.jack_wake(jack.state(), now_ns() / 1000000);
+                if (jack_open)
+                    jack_settle(now_ns() / 1000000);
+                else
+                    app.jack_wake(jack.state(), now_ns() / 1000000);
             }
             jack_watch();
             return changed;
@@ -17501,6 +17522,10 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         in.set_touch_quiet(app.password_up());
         int64_t now = now_ns();
         int64_t nms = now / 1000000;
+        if (jack_open && jack_open_at < 0 && engine && engine->port_up())
+            jack_open_at = nms + board::kJackDetectMs;
+        if (jack_open && jack_open_at >= 0 && nms >= jack_open_at)
+            jack_settle(nms);
         app.fonts_ui(nms);
 #ifdef FD_BOARD_PB
         in.set_pad_keys(app.pad_keyboard(), nms);
@@ -17559,6 +17584,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             limit(start_ms + secs * 1000);
         if (app.wake_at() >= 0)
             limit(app.wake_at());
+        if (jack_open && jack_open_at >= 0)
+            limit(jack_open_at);
         if (host_power)
             limit(host_power->due());
         if (light_at >= 0)
@@ -17915,10 +17942,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                     if (afd >= 0)
                         watch(afd);
                 }
-                if (jack.reread()) {
-                    jack_to_engine();
-                    app.jack_edge(jack.state(), nms);
-                }
+                if (jack.reread())
+                    jack_change(nms);
                 jack_watch();
                 if (engine && engine->xruns() != xruns_seen) {
                     xruns_seen = engine->xruns();
@@ -17975,10 +18000,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                     log_event("funeos: volume %d\n", volume_seen);
                 }
             } else if (fd == jack.fd()) {
-                if (jack.handle()) {
-                    jack_to_engine();
-                    app.jack_edge(jack.state(), nms);
-                }
+                if (jack.handle())
+                    jack_change(nms);
                 jack_watch();
             } else if (fd == library.event_fd()) {
                 rt.give();

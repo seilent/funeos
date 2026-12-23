@@ -1804,6 +1804,7 @@ public:
         jack_detect_ = reads && prefs().jack_detect;
     }
     void set_jack_send(std::function<void()> f) { jack_send_ = std::move(f); }
+    void set_jack_open(bool open) { jack_open_ = open; }
     void set_style_faces(bool on) { style_faces_ = on; }
     void cancel_touch();
     void touch_cut(int64_t now);
@@ -6695,7 +6696,7 @@ private:
     std::string version_, binary_, root_;
     JackState jack_ = JackState::Unknown, jack_settled_ = JackState::Unknown;
     int64_t jack_at_ = -1;
-    bool newest_jack_ = false, pick_up_ = false, pick_gone_ = false;
+    bool newest_jack_ = false, pick_up_ = false, pick_gone_ = false, jack_open_ = false;
     bool jack_detect_ = board::kJackKind != board::JackKind::None;
     bool jack_reads_ = board::kJackKind != board::JackKind::None;
     std::function<void()> jack_send_;

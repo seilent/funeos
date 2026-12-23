@@ -189,6 +189,7 @@ constexpr unsigned kCoaxCard = 0, kCoaxDevice = 0;
 constexpr bool kPcmNeedsJack = true;
 constexpr int kRunAheadMs = 1000;
 constexpr int kJackDetectMs = 2500;
+constexpr bool kJackNeedsAwake = false;
 constexpr bool kLpaSleep = true;
 constexpr bool kLpaLong = true;
 constexpr bool kLpaIdleWake = false;

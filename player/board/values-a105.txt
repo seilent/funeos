@@ -183,6 +183,7 @@ trait kUnitIdFile ""
 trait kPcmNeedsJack 1
 trait kRunAheadMs 1000
 trait kJackDetectMs 2500
+trait kJackNeedsAwake 0
 trait kLpaSleep 1
 trait kBtRidesSleep 1
 trait kBtUart "ttymxc0"

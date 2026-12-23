@@ -158,6 +158,7 @@ public:
     bool restore_open() const { return restore_open_; }
     void restore_close() { restore_open_ = false; }
     void start_volume(bool headphones, int power_on_pct = 0, int max_pct = 100, int gain = fa::kFullScaleHigh);
+    void start_jack_in();
     void audio_up();
     bool restore(Resume mode = Resume::Position);
     void set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read = {});

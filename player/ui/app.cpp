@@ -11446,6 +11446,12 @@ void App::open_eq_reset(int64_t now)
     open_dialog(DialogKind::EqReset, "reset custom?", {kYes, kNo}, 1, now);
 }
 
+void App::eq_rows_enter(int out, int64_t now)
+{
+    if (EqPane* q = eq_pane(); q && q->output() == out)
+        q->enter_build(now, true);
+}
+
 void App::eq_export(int64_t now)
 {
     EqPane* q = eq_pane();
@@ -11780,17 +11786,22 @@ void App::dialog_accept(int64_t now)
         return;
     }
     if (dialog_ == DialogKind::EqUpdate) {
-        if (item == kYes && eqs_.forks(eq_update_out_) != eq_update_fork_)
+        if (item == kYes && eqs_.forks(eq_update_out_) != eq_update_fork_) {
             toast_.show(now, "preset not saved", eq_update_name_);
-        else if (item == kYes && eqs_.update_preset(eq_update_out_, eq_update_mode_, eq_update_, eq_update_name_, now))
+        } else if (item == kYes &&
+                   eqs_.update_preset(eq_update_out_, eq_update_mode_, eq_update_, eq_update_name_, now)) {
+            eq_rows_enter(eq_update_out_, now);
             eq_changed(now);
+        }
         return;
     }
     if (dialog_ == DialogKind::EqReset) {
-        if (item == kYes && eqs_.forks(eq_reset_out_) != eq_reset_fork_)
+        if (item == kYes && eqs_.forks(eq_reset_out_) != eq_reset_fork_) {
             toast_.show(now, "custom not reset", "");
-        else if (item == kYes && eqs_.reset_custom(eq_reset_out_, now))
+        } else if (item == kYes && eqs_.reset_custom(eq_reset_out_, now)) {
+            eq_rows_enter(eq_reset_out_, now);
             eq_changed(now);
+        }
         return;
     }
     if (dialog_ == DialogKind::FwPick || dialog_ == DialogKind::FwKeep) {
@@ -48781,11 +48792,8 @@ void App::draw_overlay(int64_t now, Presenter& p)
         }
         if (!done)
             return;
-        if (!overlay_settle(now)) {
-            if (EqPane* q = over_ == Over::None ? eq_pane() : nullptr)
-                q->run_rows(now);
+        if (!overlay_settle(now))
             return;
-        }
     }
     if (rise_end_ < 0 && bar_kind())
         rise_end_ = std::max(now, over_start_ + overlay_dur());
@@ -49489,11 +49497,13 @@ void App::frame_at(int64_t now, Presenter& p)
     fonts_.begin_frame(land_glyphs_ ? -1 : kGlyphCap);
     land_glyphs_ = false;
     uint32_t deferrals = fonts_.deferrals();
+    if (EqPane* q = over_ == Over::None && !over_land_ ? eq_pane() : nullptr)
+        q->run_rows(now);
     if (over_ != over_drawn_) {
         if (over_ == Over::None && over_drawn_ != Over::Volume && over_drawn_ != Over::Adjust)
             show_page_thumb(now);
         if (EqPane* q = over_ == Over::None ? eq_pane() : nullptr)
-            q->run_rows(now);
+            q->ready_rows();
         over_drawn_ = over_;
     }
     bool nav_was = nav_shown_;

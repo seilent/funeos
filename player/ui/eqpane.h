@@ -27,6 +27,7 @@ public:
     void set_stages(bool on) { stages_ = on; }
     int stage() const { return output_ >= kEqOutputs; }
     void sync(int64_t now);
+    bool enter_build(int64_t now, bool held = false);
     void close(int64_t now);
     void land() { stage_at_ = -1; }
     void reset(int64_t now);
@@ -69,6 +70,7 @@ public:
     bool held(int64_t now, int64_t drawn_at, HeldRows& out) const;
     fx enter_of(int row, int64_t now) const;
     void land_rows();
+    void ready_rows() { enter_ready_ = enter_held_; }
     void run_rows(int64_t now);
     bool touch_held() const { return touch_down_ && !touch_list_; }
     bool settled() const { return !list_.moving() && !list_.pressed() && !touch_down_; }
@@ -169,6 +171,7 @@ private:
     void begin_edit();
     Act activate(int64_t now);
     bool resize(bool add, int64_t now);
+    std::vector<uint64_t> row_keys() const;
     bool enter_new(const std::vector<uint64_t>& was, int64_t now);
     bool draw_row(Canvas& c, int i, int top, int64_t now, bool focused);
     struct Geo {
@@ -195,7 +198,7 @@ private:
     std::vector<uint64_t> stamps_;
     std::string peak_line_;
     int64_t enter_at_ = -1, stage_at_ = -1;
-    bool enter_held_ = false;
+    bool enter_held_ = false, enter_ready_ = false;
     int enter_from_ = -1, enter_to_ = -1;
     std::vector<uint64_t> enter_skip_;
     bool editing_ = false;

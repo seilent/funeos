@@ -2642,6 +2642,7 @@ private:
     void open_eq_delete(int64_t now);
     void open_eq_update(int64_t now);
     void open_eq_reset(int64_t now);
+    void eq_rows_enter(int out, int64_t now);
     void eq_export(int64_t now);
     void open_eq_rename(int64_t now);
     bool eq_rename_request(KbRequest& r, std::string& path);

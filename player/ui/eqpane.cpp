@@ -89,6 +89,16 @@ void EqPane::sync(int64_t now)
         build(now);
 }
 
+bool EqPane::enter_build(int64_t now, bool held)
+{
+    std::vector<uint64_t> was = row_keys();
+    build(now);
+    bool in = enter_new(was, now);
+    enter_ready_ = enter_ready_ && !(held && in);
+    enter_held_ = (held && in) || enter_held_;
+    return in;
+}
+
 void EqPane::close(int64_t now)
 {
     editing_ = field_on_ = pick_on_ = false;
@@ -249,11 +259,7 @@ bool EqPane::step_value(int delta, bool coarse, int64_t now)
         ok = store_->step_preamp(p, delta, coarse, now);
     if (!ok)
         return false;
-    std::vector<uint64_t> was;
-    for (const ERow& w : rows())
-        was.push_back(row_key(w));
-    build(now);
-    enter_new(was, now);
+    enter_build(now);
     return true;
 }
 
@@ -299,9 +305,7 @@ bool EqPane::apply(const ERow& r, int value, int64_t now)
                                      : store_->set_band(output_, r.band, r.field, value, now);
     if (!ok)
         return false;
-    std::vector<uint64_t> was;
-    for (const ERow& w : rows())
-        was.push_back(row_key(w));
+    std::vector<uint64_t> was = row_keys();
     build(now, row_key(r));
     enter_new(was, now);
     return true;
@@ -449,11 +453,7 @@ bool EqPane::pick_set(int i, int64_t now)
     if (!ok)
         return false;
     pick_moved_ = true;
-    std::vector<uint64_t> was;
-    for (const ERow& w : rows())
-        was.push_back(row_key(w));
-    build(now);
-    enter_held_ = enter_new(was, now) || enter_held_;
+    enter_build(now, true);
     return true;
 }
 
@@ -482,15 +482,21 @@ bool EqPane::resize(bool add, int64_t now)
     int n = store_->shown(output_).count;
     if (!(add ? store_->add_band(output_, now) : store_->remove_band(output_, now)))
         return false;
-    std::vector<uint64_t> was;
-    for (const ERow& r : rows())
-        was.push_back(row_key(r));
+    std::vector<uint64_t> was = row_keys();
     ERow to{add ? ERow::Band : n - 1 > 1 ? ERow::RemoveBand : ERow::AddBand, add ? n : -1, EqField::Type, "", ""};
     build(now, row_key(to));
     enter_new(was, now);
     if (add)
         list_.ensure_visible(now);
     return true;
+}
+
+std::vector<uint64_t> EqPane::row_keys() const
+{
+    std::vector<uint64_t> out;
+    for (const ERow& r : rows())
+        out.push_back(row_key(r));
+    return out;
 }
 
 bool EqPane::enter_new(const std::vector<uint64_t>& was, int64_t now)
@@ -537,7 +543,7 @@ EqPane::Act EqPane::activate(int64_t now)
     if (r.kind == ERow::SavePreset) {
         if (!store_ || !store_->save_preset(output_, now))
             return Act::None;
-        build(now);
+        enter_build(now);
         return Act::Changed;
     }
     if (r.kind == ERow::Import)
@@ -800,7 +806,7 @@ bool EqPane::draw_content(Canvas& c, int64_t now, bool hide_focus)
 
 bool EqPane::animating(int64_t now, int64_t drawn_at) const
 {
-    return dirty_ || press_dirty_ || in_motion(now, drawn_at);
+    return dirty_ || press_dirty_ || (enter_held_ && enter_ready_) || in_motion(now, drawn_at);
 }
 
 bool EqPane::rest_busy(int64_t now, int64_t drawn_at) const
@@ -856,9 +862,9 @@ void EqPane::land_rows()
 
 void EqPane::run_rows(int64_t now)
 {
-    if (!enter_held_)
+    if (!enter_held_ || !enter_ready_)
         return;
-    enter_held_ = false;
+    enter_held_ = enter_ready_ = false;
     enter_at_ = now;
     dirty_ = true;
 }

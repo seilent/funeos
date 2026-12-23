@@ -145,6 +145,9 @@ shot_list=(home home:full home:full:off home:full:wrapbt home:full:wrapbtpast qp
     bt:500:pairing:two:open:code:long bt:500:pairing:two:open:code:cancel:long
     bt:500:pairing:two:open:unkept bt:500:pairing:two:nowatch
     pledit:500:pick pledit:500:many pledit:500:new pledit:500:sheet pledit:500:delete plview:500 plview:500:play
+    pledit:500:delete:through history:500:sheet:remove sheet:500:qp:history fav:500:ro queue:1500:gone
+    queue:1500:gone:tap settings:1200:pivot:library:history settings:500:clearhistory settings:500:updated:1:busy
+    settings:500:clock:edgeback throughgone:1500
     plview:500:sheet plview:500:fav plview:500:fav:play songdel:500 songdel:500:sheet songdel:500:long albumdel:500 albumdel:500:sheet props:500:flac props:500:mp3
     props:500:dsd
     props:500:flac+live+Encore_Sessions_Recorded_Live_In_Osaka+Bonus props:500:flac:np props:500:mp3:np props:500:dsd:np
@@ -218,7 +221,8 @@ shot_list+=(vol:300:lines:marks vol:300:lines:markplain vol:300:lines:marklatin 
     settings:500:package:rows:bottom settings:500:package:longrun:bottom settings:500:package:longrun:root
     settings:500:about:sysnews:navon)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:package:prompt:turn settings:500:package:prompt16:back
-    settings:500:package:record settings:500:fwpick settings:500:fwkeep settings:500:updated:2:long)
+    settings:500:package:record settings:500:fwpick settings:500:fwkeep settings:500:updated:2:long
+    settings:500:fwpick:busy)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(settings:500:package:imagelong settings:500:package:imageunsigned
     settings:500:package:image3
     settings:500:package:image:norescue:turn settings:500:package:image:norescue:turn2
@@ -318,6 +322,7 @@ shot_list+=(home:btoff settings:1200:pivot:system:btoff)
     poweroff:500:holdfmt:menuoff storage:500:hold:menuoff storage:500:hold poweroff:500:holdfmt storage:500:working:hold
     storage:500:working:card:hold mount:500:wait+hold rescan:500:hold storage:500:hold:mount settings:1200:powermenu
     settings:1200:powermenu:menuoff settings:500:editkey:powermenu:menuoff settings:1200:pivot:power:bottom:navon
+    settings:1200:powerhold
     settings:1200:pivot:power:bottom:menuoff:navon)
 [[ $board == r1 || $board == a105 ]] && shot_list+=(settings:500:editkey:powermenu:navon)
 [[ $board == v1 || $board == a105 ]] && shot_list+=(settings:1200:pivot:power:bottom:menuoff:sleepflag
@@ -599,7 +604,8 @@ tidal_list=()
 for h in favorites albums album artists artist artistsongs playlists playlist mixes mix search np npbuffering \
     npnooutput npnooutputpaused queue \
     lyrics npheart npheartoff npheartadd npheartnonet npheartsignedout npheartcard npheartfail \
-    settings quality npphoto artsheet keysheet qp history qp:4 history:play history:kana history:kananfc artistring; do
+    settings quality npphoto artsheet keysheet keysheet:offset lyricshold qp history qp:4 history:play history:kana \
+    history:kananfc artistring; do
     tidal_list+=("tidal:500:$h")
 done
 [[ $board == v1 ]] && shot_list+=(tidal:500:artistringkey tidal:500:mixkey tidal:500:albumskey tidal:500:artistkey)

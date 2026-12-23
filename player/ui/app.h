@@ -111,7 +111,19 @@ bool area_target(const Snapshot& lib, bool album, uint32_t index);
 Canvas origin_canvas(const Canvas& c, int ox, int oy);
 
 enum class DelWhy : uint8_t { Ok, Changed, Card, ReadOnly, Missing, Count, Cue, Path, Running };
-enum class ListEdit : uint8_t { Ok, Card, ReadOnly, FavsUnreadable, Unreadable, TooBig, NoSongs, Failed, Gone, End };
+enum class ListEdit : uint8_t {
+    Ok,
+    Card,
+    ReadOnly,
+    FavsUnreadable,
+    Unreadable,
+    FavsFull,
+    Full,
+    NoSongs,
+    Failed,
+    Gone,
+    End
+};
 
 struct StackEntry {
     PageId id = PageId::Hub;
@@ -175,6 +187,9 @@ constexpr int64_t kMvRandWaitMs = 1000;
 constexpr int64_t kLyrOffsetSaveMs = 1000;
 constexpr LogBy kPrefsApplied = LogBy::Unknown;
 constexpr const char* kFavsUnreadable = "favorites unreadable";
+constexpr const char* kPlaylistUnreadable = "playlist unreadable";
+constexpr const char* kFavsFull = "favorites full";
+constexpr const char* kPlaylistFull = "playlist full";
 constexpr const char* kFavsUnchanged = "favorites not changed";
 constexpr const char* kQueueUnchanged = "queue not changed";
 constexpr const char* kAddToast = "Songs added to now playing.";
@@ -833,9 +848,9 @@ public:
     void web_play_log(PlayEntry& e, int64_t boot) { write_play(e, boot, false); }
     std::vector<std::string> web_busy() const;
     std::vector<uint32_t> web_queue() const;
-    uint32_t web_relink(const std::vector<M3uMove>& moved, bool fold, LogBy by)
+    uint32_t web_relink(const std::vector<M3uMove>& moved, bool fold, LogBy by, uint32_t& refused)
     {
-        return pled_.relink(moved, fold, by);
+        return pled_.relink(moved, fold, by, refused);
     }
     std::vector<std::string> web_lists_held() const { return pled_.held(); }
     uint32_t web_drop(const std::vector<uint32_t>& tracks, const std::vector<std::string>& paths);
@@ -2961,8 +2976,8 @@ private:
     void list_stamp();
     ListEdit card_write_check() const;
     ListEdit list_check(const std::string& src);
-    ListEdit list_add(const std::string& src, const std::vector<uint32_t>& tracks, size_t cap, std::string& name,
-                      int& added, LogBy by);
+    ListEdit list_add(const std::string& src, const std::vector<uint32_t>& tracks, std::string& name, int& added,
+                      LogBy by);
     ListEdit list_row(const std::string& src, size_t row, uint32_t track, int d, bool exact, long& to, LogBy by,
                       long dest = -1);
     ListEdit list_drop(const std::string& src, LogBy by);

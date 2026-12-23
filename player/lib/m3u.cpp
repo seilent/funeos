@@ -174,6 +174,14 @@ std::vector<uint8_t> m3u_bytes(const M3u& m)
     return out;
 }
 
+size_t m3u_size(const M3u& m)
+{
+    size_t n = m.bom.size();
+    for (const M3uItem& it : m.items)
+        n += it.text.size();
+    return n;
+}
+
 std::string m3u_relative(const std::string& rel, const std::string& dir)
 {
     std::string d = clean_rel(dir), up;

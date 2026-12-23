@@ -32,6 +32,7 @@ std::string m3u_tail(const std::string& text);
 M3u m3u_parse(const std::vector<uint8_t>& raw, const std::string& dir, const std::string& root);
 std::vector<std::string> m3u_rows(const M3u& m);
 std::vector<uint8_t> m3u_bytes(const M3u& m);
+size_t m3u_size(const M3u& m);
 std::string m3u_relative(const std::string& rel, const std::string& dir);
 size_t m3u_insert(M3u& m, size_t before, const std::string& rel, const std::string& dir, int cue = 0);
 size_t m3u_unit(const M3u& m, size_t i);

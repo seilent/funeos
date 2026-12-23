@@ -667,8 +667,10 @@ LinkResult list_result(ListEdit w)
         return LinkResult(proto::err::busy, "favorites not readable");
     case ListEdit::Unreadable:
         return LinkResult(proto::err::busy, "playlist not readable");
-    case ListEdit::TooBig:
-        return LinkResult(proto::err::tooBig);
+    case ListEdit::FavsFull:
+        return LinkResult(proto::err::tooBig, kFavsFull);
+    case ListEdit::Full:
+        return LinkResult(proto::err::tooBig, kPlaylistFull);
     case ListEdit::NoSongs:
     case ListEdit::End:
         return LinkResult(proto::err::badValue);
@@ -696,7 +698,7 @@ LinkResult App::link_list_edit(LinkListEdit& e, int64_t now, LogBy by)
     int added = 0;
     long to = 0;
     if (e.op == op::add || e.op == op::create)
-        w = list_add(e.op == op::create ? std::string() : src, e.tracks, kListReadMax, e.name, added, by);
+        w = list_add(e.op == op::create ? std::string() : src, e.tracks, e.name, added, by);
     else if (e.op == op::remove || e.op == op::move)
         w = list_row(src, e.row, e.track, e.op == op::move ? e.step : 0, true, to, by, e.op == op::move ? e.dest : -1);
     else if (e.op == op::drop)
@@ -851,7 +853,10 @@ LinkResult App::link_action(const LinkCommand& c, int64_t now, LogBy by)
         if (ListEdit w = list_check(favs_->list().source); w != ListEdit::Ok)
             return list_result(w);
         bool on = false;
-        if (!favs_->toggle(t, on, by))
+        long r = favs_->toggle(t, on, by);
+        if (r == kListFull)
+            return list_result(ListEdit::FavsFull);
+        if (r < 0)
             return LinkResult{proto::err::busy, kCardUnavailable};
         if (t == np_.shown_track())
             np_.favorite_changed();

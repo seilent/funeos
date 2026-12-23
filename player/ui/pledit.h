@@ -22,7 +22,6 @@ struct ListLog {
     uint32_t queued = 0;
 };
 
-size_t m3u_size(const M3u& m);
 void list_logged(ListLog& st, std::vector<std::string> rows);
 void log_list(Persist* p, ChgLog* log, const std::string& path, const std::string& list, std::shared_ptr<ListLog> st,
               std::vector<std::string> now, bool gone, LogBy by, const std::string& from = "", uint32_t crc = 0,
@@ -74,7 +73,7 @@ public:
     void set_log(ChgLog* l) { log_ = l; }
     void set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read = {});
     void reread();
-    uint32_t relink(const std::vector<M3uMove>& moved, bool fold, LogBy by);
+    uint32_t relink(const std::vector<M3uMove>& moved, bool fold, LogBy by, uint32_t& refused);
     std::vector<std::string> held() const;
     uint32_t rev() const { return rev_; }
     std::shared_ptr<const PlaylistSet> merge(const std::shared_ptr<const PlaylistSet>& scanned) const;
@@ -84,7 +83,7 @@ public:
     size_t add_bytes(const std::string& source, const std::vector<uint32_t>& tracks);
     int add(const std::string& source, const std::vector<uint32_t>& tracks, LogBy by);
     int create(const PlaylistSet* shown, const std::vector<uint32_t>& tracks, std::string& name, LogBy by);
-    bool remove_row(const std::string& source, size_t row, uint32_t track, LogBy by);
+    long remove_row(const std::string& source, size_t row, uint32_t track, LogBy by);
     long move_row(const std::string& source, size_t row, uint32_t track, int d, LogBy by);
     long move_to(const std::string& source, size_t row, uint32_t track, size_t to, LogBy by);
     bool drop(const std::string& source, LogBy by, bool unlink_file = true);

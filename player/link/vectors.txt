@@ -7243,14 +7243,14 @@ dec pl_edit_ro 0.body.code 11
 dec pl_edit_ro 0.body.text card read only
 act pl_edit_ro accept
 vec pl_edit_big dev
-hex pl_edit_big 0d005503790001010005020600746f6f426967
+hex pl_edit_big 15005503790001010005020e006661766f72697465732066756c6c
 re pl_edit_big pl_edit_fav
-dec pl_edit_big 0.len 13
+dec pl_edit_big 0.len 21
 dec pl_edit_big 0.type PL_EDIT
 dec pl_edit_big 0.flags 0x03
 dec pl_edit_big 0.seq 121
 dec pl_edit_big 0.body.code 5
-dec pl_edit_big 0.body.text tooBig
+dec pl_edit_big 0.body.text favorites full
 act pl_edit_big accept
 vec pl_edit_waiting dev
 hex pl_edit_waiting 13005503790001010003020c00656469742077616974696e67

@@ -881,7 +881,8 @@ void LinkServer::card_done(CardWait& cw, int64_t now)
     if (cur)
         run_.last = now;
     drain_due_ = drain_due_ || job.more;
-    uint32_t lists = job.lists + (job.moved.empty() ? 0 : app_.web_relink(job.moved, job.fold, cw.by));
+    uint32_t refused = 0;
+    uint32_t lists = job.lists + (job.moved.empty() ? 0 : app_.web_relink(job.moved, job.fold, cw.by, refused));
     std::vector<uint32_t> tracks = job.drop_tracks;
     if (c.type == m::LIB_DELETE && job.count)
         tracks.insert(tracks.end(), cw.tracks.begin(), cw.tracks.end());
@@ -932,7 +933,7 @@ void LinkServer::card_done(CardWait& cw, int64_t now)
         p->s->reply(c, w, now);
         return;
     }
-    p->s->reply(c, op_body(job.count, job.failed, job.failed_paths, job.failed_why, dropped, lists), now);
+    p->s->reply(c, op_body(job.count, job.failed + refused, job.failed_paths, job.failed_why, dropped, lists), now);
 }
 
 bool LinkServer::web_trash(Peer& p, LinkCommand& c, int64_t now)

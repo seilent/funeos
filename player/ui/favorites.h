@@ -33,9 +33,9 @@ public:
     bool ready() const { return ready_ && waiting_ == 0; }
     bool failed() const { return failed_ && waiting_ == 0; }
     bool has(uint32_t track) const;
-    bool toggle(uint32_t track, bool& on, LogBy by);
+    long toggle(uint32_t track, bool& on, LogBy by);
     bool add(const std::vector<uint32_t>& tracks, int& added, LogBy by);
-    bool remove_row(size_t row, uint32_t track, LogBy by);
+    long remove_row(size_t row, uint32_t track, LogBy by);
     long move_row(size_t row, uint32_t track, int d, LogBy by);
     long move_to(size_t row, uint32_t track, size_t to, LogBy by);
     const Playlist& list() const { return d_.list; }

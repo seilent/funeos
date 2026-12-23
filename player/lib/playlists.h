@@ -27,6 +27,7 @@ struct PlaylistSet {
 constexpr const char* kPlaylistsFile = "playlists.bin";
 constexpr const char* kFavoritesFile = "Playlists/favorites.m3u8";
 constexpr size_t kListReadMax = 1048576;
+constexpr long kListFull = -2;
 constexpr const char* kLibraryOrigin = ":library";
 constexpr const char* kBookOrigin = ":book:";
 
@@ -59,13 +60,16 @@ public:
     void index();
     uint32_t fold_passes() const { return fold_passes_; }
     int add(const Snapshot& s, const std::vector<uint32_t>& tracks, bool top, bool unique);
-    bool remove_row(size_t row, uint32_t track);
+    long remove_row(size_t row, uint32_t track);
     long move_row(size_t row, uint32_t track, int d);
     long move_to(size_t row, uint32_t track, size_t to);
 
 private:
     long entry_of(size_t row, uint32_t track) const;
+    std::vector<int> cues_of(long i) const;
     long unfold(long i, uint32_t track);
+    size_t split_grow(long i) const;
+    template <class F> long capped(long i, bool move, F edit);
     size_t row_of(size_t i) const;
 
     const Snapshot* snap_ = nullptr;

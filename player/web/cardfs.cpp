@@ -2134,6 +2134,11 @@ void OpRun::lists(int root)
             if (!m3u_relink(m, t.name, job.moved, job.fold))
                 continue;
             std::vector<uint8_t> out = m3u_bytes(m);
+            if (out.size() > kListReadMax) {
+                fprintf(stderr, "funeos: web playlist %s not saved: %s\n", source.c_str(), strerror(EFBIG));
+                job.failed++;
+                continue;
+            }
             bool landed = false;
             if (write_atomic(path, out.data(), out.size(), "", 0644, WriteForm::Synced, &landed)) {
                 job.lists++;

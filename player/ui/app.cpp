@@ -10370,8 +10370,9 @@ void App::toggle_favorite(int64_t now)
     if (!favs_ || !lib || t >= lib->tracks() || list_refused(list_check(favs_->list().source), "", now))
         return;
     bool on = false;
-    if (!favs_->toggle(t, on, LogBy::Unit)) {
-        toast_.show(now, kCardUnavailable, "");
+    long r = favs_->toggle(t, on, LogBy::Unit);
+    if (r < 0) {
+        toast_.show(now, r == kListFull ? kFavsFull : kCardUnavailable, "");
         return;
     }
     np_.favorite_changed();
@@ -11493,7 +11494,7 @@ void App::run_list_rename(const std::string& name, int64_t now)
     std::string id = list_rename_card_;
     std::function<std::string()> cid = sys_ ? sys_->card_cid() : nullptr;
     if (pled_.rename(from, name, [id, cid] { return !cid || cid() == id; }, to, LogBy::Unit) < 0) {
-        toast_.show(now, "playlist unreadable", was);
+        toast_.show(now, kPlaylistUnreadable, was);
         return;
     }
     repoint_list(from, to, name, now);
@@ -24794,26 +24795,26 @@ ListEdit App::list_check(const std::string& src)
     return ListEdit::Ok;
 }
 
-ListEdit App::list_add(const std::string& src, const std::vector<uint32_t>& tracks, size_t cap, std::string& name,
-                       int& added, LogBy by)
+ListEdit App::list_add(const std::string& src, const std::vector<uint32_t>& tracks, std::string& name, int& added,
+                       LogBy by)
 {
     added = 0;
     ListEdit w = list_check(src);
     if (w != ListEdit::Ok)
         return w;
     if (src.empty()) {
-        if (cap && pled_.add_bytes("", tracks) > cap)
-            return ListEdit::TooBig;
+        if (pled_.add_bytes("", tracks) > kListReadMax)
+            return ListEdit::Full;
         added = pled_.create(shown_lists_.get(), tracks, name, by);
         return added == -1 ? ListEdit::NoSongs : added < 0 ? ListEdit::Failed : ListEdit::Ok;
     }
     if (favs_ && src == favs_->list().source) {
-        if (cap && favs_->bytes() + favs_->add_bytes(tracks) > cap)
-            return ListEdit::TooBig;
+        if (favs_->bytes() + favs_->add_bytes(tracks) > kListReadMax)
+            return ListEdit::FavsFull;
         return favs_->add(tracks, added, by) ? ListEdit::Ok : ListEdit::Card;
     }
-    if (cap && pled_.bytes(src) + pled_.add_bytes(src, tracks) > cap)
-        return ListEdit::TooBig;
+    if (pled_.bytes(src) + pled_.add_bytes(src, tracks) > kListReadMax)
+        return ListEdit::Full;
     added = pled_.add(src, tracks, by);
     return added < 0 ? ListEdit::Failed : ListEdit::Ok;
 }
@@ -24840,7 +24841,9 @@ ListEdit App::list_row(const std::string& src, size_t row, uint32_t track, int d
         to = fav ? favs_->move_to(row, track, (size_t)dest, by) : pled_.move_to(src, row, track, (size_t)dest, by);
     else
         to = d ? (fav ? favs_->move_row(row, track, d, by) : pled_.move_row(src, row, track, d, by))
-               : ((fav ? favs_->remove_row(row, track, by) : pled_.remove_row(src, row, track, by)) ? 0 : -1);
+               : (fav ? favs_->remove_row(row, track, by) : pled_.remove_row(src, row, track, by));
+    if (to == kListFull)
+        return fav ? ListEdit::FavsFull : ListEdit::Full;
     return to < 0 ? ListEdit::Failed : ListEdit::Ok;
 }
 
@@ -24867,7 +24870,11 @@ bool App::list_refused(ListEdit w, const std::string& name, int64_t now)
     else if (w == ListEdit::FavsUnreadable)
         toast_.show(now, kFavsUnreadable, "");
     else if (w == ListEdit::Unreadable)
-        toast_.show(now, "playlist unreadable", name);
+        toast_.show(now, kPlaylistUnreadable, name);
+    else if (w == ListEdit::FavsFull)
+        toast_.show(now, kFavsFull, "");
+    else if (w == ListEdit::Full)
+        toast_.show(now, kPlaylistFull, name);
     return w != ListEdit::Ok;
 }
 
@@ -24881,7 +24888,8 @@ void App::run_pick(int i, int64_t now)
         tracks = {tracks[sheet_.start]};
     std::string name = sheet_verbs_[(size_t)i];
     int n = 0;
-    if (list_refused(list_add(pick_sources_[(size_t)i], tracks, 0, name, n, LogBy::Unit), name, now))
+    std::string src = pick_sources_[(size_t)i];
+    if (list_refused(list_add(src, tracks, name, n, LogBy::Unit), src.empty() ? sheet_.title : name, now))
         return;
     show_lists(now);
     toast_.show(now, "added to " + name, sheet_.title);

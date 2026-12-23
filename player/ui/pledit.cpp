@@ -119,35 +119,23 @@ void log_list(Persist* p, ChgLog* log, const std::string& path, const std::strin
         });
 }
 
-size_t m3u_size(const M3u& m)
-{
-    size_t n = m.bom.size();
-    for (const M3uItem& it : m.items)
-        n += it.text.size();
-    return n;
-}
-
 size_t list_add_bytes(const ListDoc& d, const Snapshot& s, const std::vector<uint32_t>& tracks, bool top, bool unique)
 {
     std::unordered_set<uint32_t> have;
     if (unique)
         have.insert(d.list.tracks.begin(), d.list.tracks.end());
-    M3u scratch;
-    scratch.eol = d.doc.eol;
     PathRec rec;
-    size_t n = 0;
+    size_t n = 0, bytes = 0, eol = d.doc.eol.size();
     for (uint32_t t : tracks) {
         if (t >= s.tracks() || (unique && !have.insert(t).second) || !s.path(t, rec))
             continue;
-        m3u_insert(scratch, top ? (size_t)n : SIZE_MAX, rec.path, d.dir, track_sub(s.track(t)));
+        int cue = track_sub(s.track(t));
+        bytes += (cue ? strlen(kCueDirective) + std::to_string(cue).size() + eol : 0) +
+                 m3u_relative(rec.path, d.dir).size() + eol;
         n++;
     }
     if (!n)
         return 0;
-    size_t bytes = 0;
-    for (const M3uItem& it : scratch.items)
-        if (it.entry)
-            bytes += it.text.size();
     bool entries = std::any_of(d.doc.items.begin(), d.doc.items.end(), [](const M3uItem& it) { return it.entry; });
     if (d.doc.items.empty() && d.doc.bom.empty())
         bytes += strlen("#EXTM3U") + d.doc.eol.size();
@@ -453,13 +441,14 @@ int PlaylistEdits::create(const PlaylistSet* shown, const std::vector<uint32_t>&
     return -2;
 }
 
-bool PlaylistEdits::remove_row(const std::string& source, size_t row, uint32_t track, LogBy by)
+long PlaylistEdits::remove_row(const std::string& source, size_t row, uint32_t track, LogBy by)
 {
     Edit* e = load(source);
-    if (!e || !e->d.remove_row(row, track))
-        return false;
+    long r = e ? e->d.remove_row(row, track) : -1;
+    if (r < 0)
+        return r;
     save(*e, by);
-    return true;
+    return r;
 }
 
 long PlaylistEdits::move_row(const std::string& source, size_t row, uint32_t track, int d, LogBy by)
@@ -467,7 +456,7 @@ long PlaylistEdits::move_row(const std::string& source, size_t row, uint32_t tra
     Edit* e = load(source);
     long to = e ? e->d.move_row(row, track, d) : -1;
     if (to < 0)
-        return -1;
+        return to;
     save(*e, by);
     return to;
 }
@@ -477,7 +466,7 @@ long PlaylistEdits::move_to(const std::string& source, size_t row, uint32_t trac
     Edit* e = load(source);
     long at = e ? e->d.move_to(row, track, to) : -1;
     if (at < 0)
-        return -1;
+        return at;
     save(*e, by);
     return at;
 }
@@ -502,15 +491,25 @@ bool PlaylistEdits::drop(const std::string& source, LogBy by, bool unlink_file)
     return true;
 }
 
-uint32_t PlaylistEdits::relink(const std::vector<M3uMove>& moved, bool fold, LogBy by)
+uint32_t PlaylistEdits::relink(const std::vector<M3uMove>& moved, bool fold, LogBy by, uint32_t& refused)
 {
     uint32_t n = 0;
-    for (auto& e : edits_)
-        if (!e.second.gone && m3u_relink(e.second.d.doc, e.second.d.dir, moved, fold)) {
-            e.second.d.resolve(snap_.get(), data_, not_read_);
-            save(e.second, by);
-            n++;
+    for (auto& e : edits_) {
+        if (e.second.gone)
+            continue;
+        M3u doc = e.second.d.doc;
+        if (!m3u_relink(doc, e.second.d.dir, moved, fold))
+            continue;
+        if (m3u_size(doc) > kListReadMax) {
+            fprintf(stderr, "funeos: playlist %s not relinked: %s\n", e.second.d.list.source.c_str(), strerror(EFBIG));
+            refused++;
+            continue;
         }
+        e.second.d.doc = std::move(doc);
+        e.second.d.resolve(snap_.get(), data_, not_read_);
+        save(e.second, by);
+        n++;
+    }
     return n;
 }
 

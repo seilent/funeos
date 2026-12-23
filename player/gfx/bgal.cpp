@@ -341,6 +341,52 @@ bool init_ok(const Image& im, uint64_t lo, uint64_t hi, const uint64_t* xlo, con
     return true;
 }
 
+bool hash_count(Image& im, const uint32_t* sysv, const uint32_t* h, uint64_t lo, uint64_t hi)
+{
+    if (sysv) {
+        uint64_t at = (uint64_t)((const uint8_t*)sysv - im.base);
+        if ((at & 3) || at < lo || at > hi - 8) {
+            set_err("%s: hash outside the image", im.name);
+            return false;
+        }
+        im.sym_count = sysv[1];
+        return true;
+    }
+    if (!h) {
+        set_err("%s: no DT_HASH or DT_GNU_HASH", im.name);
+        return false;
+    }
+    uint64_t at = (uint64_t)((const uint8_t*)h - im.base);
+    if ((at & 3) || at < lo || at > hi - 16) {
+        set_err("%s: gnu hash outside the image", im.name);
+        return false;
+    }
+    uint32_t nbucket = h[0], symoffset = h[1], bloom = h[2];
+    uint64_t chain = at + 16 + (uint64_t)bloom * 8 + (uint64_t)nbucket * 4;
+    if (chain > hi) {
+        set_err("%s: gnu hash buckets outside the image", im.name);
+        return false;
+    }
+    const uint32_t* bucket = h + 4 + (size_t)bloom * 2;
+    uint32_t last = 0;
+    for (uint32_t i = 0; i < nbucket; i++)
+        last = std::max(last, bucket[i]);
+    if (last < symoffset) {
+        im.sym_count = symoffset;
+        return true;
+    }
+    for (uint64_t c = chain + (uint64_t)(last - symoffset) * 4;; c += 4, last++) {
+        if (c > hi - 4) {
+            set_err("%s: gnu hash chain outside the image", im.name);
+            return false;
+        }
+        if (*(const uint32_t*)(im.base + c) & 1)
+            break;
+    }
+    im.sym_count = (size_t)last + 1;
+    return true;
+}
+
 bool seg_protect(const Image& im, const Elf64_Phdr& p, uint64_t lo, uint64_t hi, int prot, const char* what)
 {
     if (p.p_vaddr < lo || p.p_vaddr > hi || p.p_memsz > hi - p.p_vaddr) {
@@ -441,11 +487,15 @@ bool map_image(const char* path, Image& im)
     const uint64_t* relr = nullptr;
     size_t relrsz = 0;
     size_t relrent = 0;
+    const uint32_t* sysvhash = nullptr;
+    const uint32_t* gnuhash = nullptr;
     for (const Elf64_Dyn* d = dyn; d && d->d_tag != DT_NULL; d++) {
         switch (d->d_tag) {
         case DT_SYMTAB: im.sym = (Elf64_Sym*)(im.base + d->d_un.d_ptr); break;
         case DT_STRTAB: im.str = (const char*)(im.base + d->d_un.d_ptr); break;
         case DT_STRSZ: break;
+        case DT_HASH: sysvhash = (const uint32_t*)(im.base + d->d_un.d_ptr); break;
+        case DT_GNU_HASH: gnuhash = (const uint32_t*)(im.base + d->d_un.d_ptr); break;
         case DT_JMPREL: jmprel = (Elf64_Rela*)(im.base + d->d_un.d_ptr); break;
         case DT_PLTRELSZ: pltrelsz = d->d_un.d_val; break;
         case DT_RELA: rela = (Elf64_Rela*)(im.base + d->d_un.d_ptr); break;
@@ -464,13 +514,11 @@ bool map_image(const char* path, Image& im)
         case DT_INIT_ARRAYSZ: im.init_count = d->d_un.d_val / sizeof(void*); break;
         }
     }
-    if (im.sym && im.str)
-        im.sym_count = (size_t)((uint8_t*)im.str - (uint8_t*)im.sym) / sizeof(Elf64_Sym);
+    bool ok = hash_count(im, sysvhash, gnuhash, lo, hi);
 
     dbg("%s: base=%p span=%zx sym=%p str=%p count=%zu android=%p/%zx plt=%p/%zu", im.name, im.base, im.span,
         (void*)im.sym, (void*)im.str, im.sym_count, (void*)android, androidsz, (void*)jmprel, pltrelsz);
-    bool ok = true;
-    if (android && androidsz) {
+    if (ok && android && androidsz) {
         dbg("%s: applying packed", im.name);
         ok = apply_packed(im, android, androidsz, relacount);
     }

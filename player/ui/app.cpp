@@ -5435,7 +5435,8 @@ void App::move_focus(int to, int64_t now, bool animate)
     to = std::clamp(to, 0, (int)items_.size() - 1);
     if (to == focus_)
         return;
-    if (board::kMipPan && !qp_front_ && menu_level_ok_ && !menu_stale_ && items_.size() <= 32)
+    if (board::kMipPan && !qp_front_ && (menu_level_ok_ || menu_gen_ == layer1_gen_) && !menu_stale_ &&
+        items_.size() <= 32)
         menu_moved_ |= 1u << focus_ | 1u << to;
     else
         menu_stale_ = staled("move_focus");

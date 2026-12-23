@@ -83,7 +83,7 @@ bool screen_rect(const float* m, float tw, float th, Rect& r)
     const float uv[4][2] = {{0, 0}, {1, 0}, {0, 1}, {1, 1}};
     float x[4], y[4];
     for (int k = 0; k < 4; k++)
-        if (!gl_corner(m, uv[k][0], uv[k][1], tw, th, &x[k], &y[k]))
+        if (m[3] * uv[k][0] + m[7] * uv[k][1] + m[15] <= 0 || !gl_corner(m, uv[k][0], uv[k][1], tw, th, &x[k], &y[k]))
             return false;
     auto near = [](float a, float b) { return std::fabs(a - b) < 1e-3f; };
     r = {(int)std::lround(x[0]), (int)std::lround(y[0]), (int)std::lround(x[3]), (int)std::lround(y[3])};
@@ -114,6 +114,14 @@ Rect centres(const Box& b)
 }
 
 Rect rect_of(const GlRect& r) { return {r.x0, r.y0, r.x1, r.y1}; }
+
+bool solid(const GlDraw& g)
+{
+    return g.alpha == kGlAlphaOne &&
+           ((g.op == GlOp::Mix && g.fmt == GlFmt::Opaque) || (g.op == GlOp::Quad && g.fmt == GlFmt::Opaque) ||
+            ((g.op == GlOp::ScrimMix || g.op == GlOp::ScrimOver) && g.fmt == GlFmt::Opaque) ||
+            (g.op == GlOp::Fill && (g.color >> 24) == 255));
+}
 
 void fuse(GlFrameCmd& c, float tw, float th, int skip)
 {
@@ -156,7 +164,8 @@ void fuse_over(GlFrameCmd& c, float tw, float th, int skip)
         a.sub[1].x0 < a.sub[1].x1)
         return;
     if (b.op != GlOp::Quad || (b.fmt != GlFmt::Premul && b.fmt != GlFmt::Opaque) || b.blend != GlBlend::Over ||
-        b.filter != GlFilter::Nearest || b.gain != kGlAlphaOne || b.lift || b.src[0] == 0 || b.sub[1].x0 < b.sub[1].x1)
+        b.filter != GlFilter::Nearest || b.gain != kGlAlphaOne || b.lift || b.src[0] == 0 ||
+        b.sub[1].x0 < b.sub[1].x1 || solid(b))
         return;
     Rect ra, rb;
     if (!screen_rect(a.m, tw, th, ra) || !screen_rect(b.m, tw, th, rb) || ra.x0 != rb.x0 || ra.x1 != rb.x1)
@@ -195,7 +204,7 @@ void fuse_over(GlFrameCmd& c, float tw, float th, int skip)
     b.clip = gl_of(cr);
 }
 
-bool covered(Rect d, const std::vector<Rect>& rs)
+Rect open_box(Rect d, const std::vector<Rect>& rs, bool any = false)
 {
     std::vector<int> xs{d.x0, d.x1}, ys{d.y0, d.y1};
     for (const Rect& r : rs) {
@@ -206,6 +215,7 @@ bool covered(Rect d, const std::vector<Rect>& rs)
     }
     std::sort(xs.begin(), xs.end());
     std::sort(ys.begin(), ys.end());
+    Rect box;
     for (size_t a = 0; a + 1 < ys.size(); a++)
         for (size_t b = 0; b + 1 < xs.size(); b++) {
             if (ys[a] == ys[a + 1] || xs[b] == xs[b + 1])
@@ -214,10 +224,13 @@ bool covered(Rect d, const std::vector<Rect>& rs)
             bool in = false;
             for (const Rect& r : rs)
                 in = in || (x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1);
-            if (!in)
-                return false;
+            if (in)
+                continue;
+            box = box.unite(Rect{xs[b], ys[a], xs[b + 1], ys[a + 1]});
+            if (any)
+                return box;
         }
-    return true;
+    return box;
 }
 
 }
@@ -227,19 +240,51 @@ bool gl_solid_covers(const GlFrameCmd& c, Rect area, float tw, float th)
     std::vector<Rect> rs;
     for (uint32_t i = 0; i < c.count; i++) {
         const GlDraw& g = c.draws[i];
-        bool solid = g.alpha == kGlAlphaOne && ((g.op == GlOp::Mix && g.fmt == GlFmt::Opaque) ||
-                                                (g.op == GlOp::Quad && g.fmt == GlFmt::Opaque) ||
-                                                ((g.op == GlOp::ScrimMix || g.op == GlOp::ScrimOver) &&
-                                                 g.fmt == GlFmt::Opaque) ||
-                                                (g.op == GlOp::Fill && (g.color >> 24) == 255));
         Rect r;
-        if (solid && screen_rect(g.m, tw, th, r))
+        if (solid(g) && screen_rect(g.m, tw, th, r))
             rs.push_back(r.intersect(rect_of(g.clip)));
     }
-    return !rs.empty() && covered(area, rs);
+    return !rs.empty() && open_box(area, rs, true).empty();
 }
 
 namespace {
+
+constexpr size_t kCoverRects = 8;
+
+void drop_covered(GlFrameCmd& c, float tw, float th)
+{
+    std::vector<Rect> over, hit;
+    bool gone[kGlMaxDraws] = {};
+    for (int i = (int)c.count - 1; i >= 0; i--) {
+        GlDraw& g = c.draws[i];
+        Rect r;
+        if (!screen_rect(g.m, tw, th, r))
+            continue;
+        Rect d = r.intersect(rect_of(g.clip));
+        if (d.empty())
+            continue;
+        hit.clear();
+        for (const Rect& o : over)
+            if (!o.intersect(d).empty())
+                hit.push_back(o);
+        if (!hit.empty() && hit.size() <= kCoverRects) {
+            Rect box = open_box(d, hit);
+            if (box.empty()) {
+                gone[i] = true;
+                continue;
+            }
+            if (!same(box, d) && !(g.op == GlOp::Mix && (g.mode & kGlMixHalf)))
+                g.clip = gl_of(box);
+        }
+        if (solid(g))
+            over.push_back(d);
+    }
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < c.count; i++)
+        if (!gone[i])
+            c.draws[n++] = c.draws[i];
+    c.count = n;
+}
 
 void no_clear(GlFrameCmd& c, float tw, float th)
 {
@@ -1096,8 +1141,10 @@ GlLowered gl_lower(const Frame& f, const FrameSources& fs, const GlSources& s, G
         if constexpr (kGlPartLayer)
             if (flat)
                 part_pass(*flat, l, cut);
-        if (l.r == GlLowered::Ok)
+        if (l.r == GlLowered::Ok) {
+            drop_covered(out, l.tw, l.th);
             no_clear(out, l.tw, l.th);
+        }
         used = l.cut_used;
         if (stale)
             *stale = l.stale;
@@ -1128,8 +1175,10 @@ GlLowered gl_lower_into(const Frame& f, const FrameSources& fs, const GlSources&
     l.cuts = s.cut();
     Rect local{1, 1, w - 1, h - 1};
     l.range(0, f.n, kId, fx_int(1), fx_int(1), (int)kGlAlphaOne, local, local);
-    if (l.r == GlLowered::Ok)
+    if (l.r == GlLowered::Ok) {
+        drop_covered(out, l.tw, l.th);
         no_clear(out, l.tw, l.th);
+    }
     if (stale)
         *stale = l.stale;
     if (miss)

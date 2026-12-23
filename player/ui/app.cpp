@@ -8924,7 +8924,8 @@ void App::lyrics_loaded()
 {
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
     bool in = lib && lyrics_.track < lib->tracks();
-    lyrics_.offset_ms = in ? lyric_live(lib->track(lyrics_.track).id) : 0;
+    uint64_t id = offset_id(lyrics_.track);
+    lyrics_.offset_ms = id ? lyric_live(id) : 0;
     lyrics_.lines = lyrics_shift(lyrics_.src, lyrics_.offset_ms);
     if (lyrics_.span && in) {
         const LibTrack& tr = lib->track(lyrics_.track);
@@ -8948,18 +8949,49 @@ int32_t App::lyric_live(uint64_t id) const
     return sheet_.lyrics && lyr_field_.editing() && lyr_field_.id() == id ? lyr_field_.value() : lyric_offset(id);
 }
 
-uint64_t App::lyrics_id() const
+uint64_t App::offset_id(uint32_t t) const
 {
     std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
-    return lib && lyrics_.track < lib->tracks() ? lib->track(lyrics_.track).id : 0;
+    if (lib && t < lib->tracks())
+        return lib->track(t).id;
+    if (!player_ || !remote_track(t))
+        return 0;
+    TrackView v = player_->info(t);
+    uint64_t key = 0;
+    if (!v.valid || v.kind != RemoteKind::Service || !svc_path_key(v.service, v.path, key))
+        return 0;
+    return hash64("svc:" + v.service + ":" + std::to_string(key));
+}
+
+uint64_t App::lyrics_id() const { return offset_id(lyrics_.track); }
+
+std::vector<std::string> App::svc_info_lines(const TrackView& v) const
+{
+    std::vector<std::string> lines;
+    if (!v.album.empty())
+        lines.push_back(v.album);
+    if (v.rate)
+        lines.push_back(std::to_string(v.rate) + " hz");
+    if (v.dsd && v.rate)
+        lines.push_back("dsd" + std::to_string(v.rate / 44100));
+    if (v.dur_ms) {
+        char d[32];
+        snprintf(d, sizeof d, "%u:%02u", v.dur_ms / 60000, v.dur_ms / 1000 % 60);
+        lines.push_back(d);
+    }
+    const SvcView* sv = v.service.empty() ? nullptr : svc_view(v.service);
+    if (sv && !sv->name.empty())
+        lines.push_back(sv->name);
+    else if (!v.service.empty())
+        lines.push_back(v.service);
+    return lines;
 }
 
 void App::set_lyric_offset(uint32_t t, int32_t ms, bool link, int64_t now, LogBy by)
 {
-    std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
-    if (!marks_ || !lib || t >= lib->tracks())
+    uint64_t id = offset_id(t);
+    if (!marks_ || !id)
         return;
-    uint64_t id = lib->track(t).id;
     bool shown = sheet_.lyrics && lyr_field_.id() == id, draft = shown && lyr_field_.editing();
     if (shown) {
         lyr_field_.set_external(ms);
@@ -8970,7 +9002,7 @@ void App::set_lyric_offset(uint32_t t, int32_t ms, bool link, int64_t now, LogBy
         return;
     if (changed && link)
         lyr_save_at_ = now + kLyrOffsetSaveMs;
-    if (changed && link_)
+    if (changed && link_ && !remote_track(t))
         link_->lyrics_offset_set(id);
     if (lyrics_.track == t)
         lyrics_offset_changed();
@@ -21619,6 +21651,17 @@ bool App::sheet_target(SheetTarget& t)
     if (phase_ == Phase::Np) {
         std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
         uint32_t track = np_.shown_track();
+        if (player_ && remote_track(track)) {
+            TrackView v = player_->info(track);
+            if (!v.valid || v.kind != RemoteKind::Service)
+                return false;
+            t.title = v.title;
+            t.info = true;
+            t.named = true;
+            sheet_path_row_ = -1;
+            sheet_verbs_ = svc_info_lines(v);
+            return !sheet_verbs_.empty();
+        }
         if (!lib || track >= lib->tracks())
             return false;
         t.title = lib->str(lib->track(track).title);
@@ -23363,10 +23406,15 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
             std::shared_ptr<const Snapshot> lib = player_ ? player_->library() : nullptr;
             int32_t v = 0;
             uint32_t i = row_return_.index;
-            if (lib && (i >= lib->tracks() || lib->track(i).id != row_return_.track))
-                i = link_tracks(*lib, {row_return_.track})[0];
-            if (lyr_offset_parse(text, v) && lib && i < lib->tracks())
-                set_lyric_offset(i, v, false, now);
+            if (remote_track(i)) {
+                if (lyr_offset_parse(text, v) && offset_id(i) == row_return_.track)
+                    set_lyric_offset(i, v, false, now);
+            } else {
+                if (lib && (i >= lib->tracks() || lib->track(i).id != row_return_.track))
+                    i = link_tracks(*lib, {row_return_.track})[0];
+                if (lyr_offset_parse(text, v) && lib && i < lib->tracks())
+                    set_lyric_offset(i, v, false, now);
+            }
         }
         if (target == KbTarget::Balance && edited) {
             int h = 0, b = settings_.prefs().balance;

@@ -1479,6 +1479,8 @@ public:
     bool lyrics_hidden() const { return lyr_hidden_; }
     uint32_t lyrics_texts() const { return lyr_texts_; }
     int32_t lyric_offset(uint64_t id) const;
+    uint64_t offset_id(uint32_t t) const;
+    std::vector<std::string> svc_info_lines(const TrackView& v) const;
     void set_lyric_offset(uint32_t t, int32_t ms, bool link, int64_t now, LogBy by = LogBy::Unit);
     enum class LyricsForm : uint8_t { Normal, Text, Mv, Zune };
     bool lyrics_key() const;

@@ -11253,7 +11253,10 @@ bool App::open_leave(UsbLeave why, int64_t now)
     if (!page_settled() || over_ != Over::None)
         return false;
     leave_why_ = why;
-    open_dialog(DialogKind::Leave, "leave usb storage?", {kYes, kNo}, 1, now);
+    if (why == UsbLeave::PowerOff)
+        open_dialog(DialogKind::Leave, "power off?", {"usb storage ends first", kYes, kNo}, 2, now, 1);
+    else
+        open_dialog(DialogKind::Leave, "leave usb storage?", {kYes, kNo}, 1, now);
     return true;
 }
 

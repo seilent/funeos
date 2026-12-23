@@ -11770,6 +11770,8 @@ void App::dialog_accept(int64_t now)
         } else if (item == kYes) {
             fprintf(stderr, "funeos: update refused\n");
             upd_hold_ = false;
+            if (sys_ && (sys_->exported() || sys_->card_changing() || sys_->card_run()))
+                toast_.show(now, "update firmware", "card busy, try again");
         }
         return;
     }
@@ -18838,6 +18840,12 @@ void App::fw_go(bool keep, int64_t now)
 {
     std::string line;
     bool hand = sys_ && (board::kRescue || fw_pick_.package);
+    if (hand && (!fw_pick_.back || !board::kPlayerKeepData) &&
+        (sys_->exported() || sys_->card_changing() || sys_->card_run())) {
+        upd_hold_ = false;
+        toast_.show(now, "update firmware", "card busy, try again");
+        return;
+    }
     UptStamp ks;
     if (hand && fw_pick_.package && !fw_pick_.kept.empty() &&
         !(upt_stamp(sys_->pl_back_dir() + "/" + fw_pick_.kept, ks) && ks.size == fw_pick_.kept_size &&

@@ -37899,8 +37899,11 @@ Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, 
     }
     if (thumbed)
         put(page_thumb_rect(id));
-    if (hide_focus != page_hide_ || covered != page_covered_)
+    if (hide_focus != page_hide_ || covered != page_covered_) {
         put(page_focus_band(id, focus, clip));
+        if (DetailPage* d = rest_ring(id) >= 0 ? rest_detail(id) : nullptr)
+            put(d->ring_area());
+    }
     if (chrome != page_chrome_ && bar_here())
         put(NavBar::band());
     for (int i = 0; i < was_n; i++)

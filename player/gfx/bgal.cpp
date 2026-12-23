@@ -840,12 +840,15 @@ void* sh_dlopen(const char* name, int)
 {
     if (!name)
         return &g_global_handle;
-    Image* im = find_image(name);
-    dbg("dlopen %s %s at %s %u", name, im ? "loaded" : "absent", g_at.load(std::memory_order_relaxed),
+    void* h = find_image(name);
+    const BoardLib* own = board_lib();
+    if (!h && own && strcmp(own->name, base_name(name)) == 0)
+        h = (void*)own;
+    dbg("dlopen %s %s at %s %u", name, h ? "loaded" : "absent", g_at.load(std::memory_order_relaxed),
         g_at_id.load(std::memory_order_relaxed));
-    if (!im)
+    if (!h)
         snprintf(g_dlerr, sizeof g_dlerr, "bgal: %s is not loaded", base_name(name));
-    return im;
+    return h;
 }
 
 char* sh_dlerror()
@@ -894,6 +897,9 @@ void* sh_dlsym(void* h, const char* name)
     for (int i = 0; i < g_count; i++)
         if (h == &g_img[i])
             return find_export(g_img[i], name);
+    const BoardLib* own = board_lib();
+    if (own && h == own)
+        return own->sym(name);
     return find_any(name);
 }
 int sh_dlclose(void*) { return 0; }

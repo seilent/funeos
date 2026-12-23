@@ -3,6 +3,7 @@
 #include <cerrno>
 #include <cmath>
 #include <cstdarg>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -11,6 +12,7 @@
 #include <fcntl.h>
 #include <locale.h>
 #include <malloc.h>
+#include <new>
 #include <poll.h>
 #include <pthread.h>
 #include <sched.h>
@@ -461,7 +463,165 @@ const Entry kTable[] = {
     {"wmemset", (void*)wmemset},
 };
 
+constexpr int32_t kEglSuccess = 0x3000, kEglBadAlloc = 0x3003, kEglNone = 0x3038, kAny = -1;
+constexpr int32_t kNativeRenderable = 0x302D, kNativeVisualId = 0x302E, kNativeVisualType = 0x302F,
+                  kSurfaceType = 0x3033, kMatchNativePixmap = 0x3041, kRecordable = 0x3142, kFbTarget = 0x3147;
+
+struct EglSub {
+    void* const* vt;
+    int32_t index;
+};
+static_assert(sizeof(EglSub) == 16 && offsetof(EglSub, index) == 8);
+
+struct EglNative {
+    void* const* vt;
+};
+
+struct EglNativeConfig {
+    void* const* vt;
+    int32_t renderable, visual_type, pixmap, recordable, fb_target;
+};
+
+enum class EglObj { Sub, Display, Config };
+
+template <EglObj O, int Off>
+[[noreturn]] void egl_off_path()
+{
+    const char* n = O == EglObj::Sub ? "subdriver" : O == EglObj::Display ? "native display" : "native config";
+    fprintf(stderr, "bgal: egl %s slot 0x%x is not implemented\n", n, Off);
+    abort();
 }
+
+int32_t cfg_get(const EglNativeConfig* c, int32_t attr, int32_t* out)
+{
+    switch (attr) {
+    case kNativeRenderable: *out = c->renderable; return 1;
+    case kNativeVisualId:
+    case kSurfaceType: *out = 0; return 1;
+    case kNativeVisualType: *out = c->visual_type; return 1;
+    case kMatchNativePixmap: *out = c->pixmap; return 1;
+    case kRecordable: *out = c->recordable; return 1;
+    case kFbTarget: *out = c->fb_target; return 1;
+    }
+    return 0;
+}
+
+int32_t cfg_set(EglNativeConfig* c, int32_t attr, int32_t v)
+{
+    bool flag = v >= kAny && v <= 1;
+    switch (attr) {
+    case kNativeRenderable: c->renderable = flag ? v : c->renderable; return flag;
+    case kNativeVisualType: c->visual_type = v; return 1;
+    case kMatchNativePixmap: c->pixmap = v != kAny ? v : c->pixmap; return v != kAny;
+    case kRecordable: c->recordable = flag ? v : c->recordable; return flag;
+    case kFbTarget: c->fb_target = flag ? v : c->fb_target; return flag;
+    }
+    return 0;
+}
+
+int32_t cfg_match(const EglNativeConfig* want, const EglNativeConfig* c)
+{
+    auto eq = [](int32_t w, int32_t v) { return w == kAny || w == v; };
+    return eq(want->renderable, c->renderable) && eq(want->visual_type, c->visual_type) &&
+        eq(want->pixmap, c->pixmap) && eq(want->recordable, c->recordable) && eq(want->fb_target, c->fb_target);
+}
+
+int32_t cfg_destroy(EglNativeConfig* c)
+{
+    delete c;
+    return 1;
+}
+
+void* const kConfigVt[] = {
+    (void*)cfg_get,
+    (void*)cfg_set,
+    (void*)cfg_match,
+    (void*)cfg_destroy,
+    (void*)egl_off_path<EglObj::Config, 0x20>,
+    (void*)egl_off_path<EglObj::Config, 0x28>,
+};
+static_assert(sizeof kConfigVt == 0x30);
+
+int32_t display_ok(EglNative*) { return 1; }
+
+void* const kDisplayVt[] = {
+    (void*)display_ok,
+    (void*)display_ok,
+    (void*)display_ok,
+    (void*)egl_off_path<EglObj::Display, 0x18>,
+    (void*)egl_off_path<EglObj::Display, 0x20>,
+    (void*)egl_off_path<EglObj::Display, 0x28>,
+    (void*)egl_off_path<EglObj::Display, 0x30>,
+    (void*)egl_off_path<EglObj::Display, 0x38>,
+    (void*)egl_off_path<EglObj::Display, 0x40>,
+};
+static_assert(sizeof kDisplayVt == 0x48);
+
+EglNative g_egl_display{kDisplayVt};
+
+int32_t sub_display(EglSub*, void*, EglNative** out)
+{
+    *out = &g_egl_display;
+    return kEglSuccess;
+}
+
+int32_t sub_config(EglSub*, EglNative*, int32_t fmt, int32_t, EglNativeConfig** out)
+{
+    *out = fmt ? new (std::nothrow) EglNativeConfig{kConfigVt, 0, kEglNone, kEglNone, 0, 0}
+               : new (std::nothrow) EglNativeConfig{kConfigVt, kAny, kAny, kEglNone, kAny, kAny};
+    return *out ? kEglSuccess : kEglBadAlloc;
+}
+
+const char* sub_extensions(EglSub*) { return nullptr; }
+char* sub_more_extensions(EglSub*) { return nullptr; }
+int32_t sub_destroy(EglSub*) { return kEglSuccess; }
+
+void* const kSubVt[] = {
+    (void*)sub_display,
+    (void*)egl_off_path<EglObj::Sub, 0x08>,
+    (void*)egl_off_path<EglObj::Sub, 0x10>,
+    (void*)egl_off_path<EglObj::Sub, 0x18>,
+    (void*)egl_off_path<EglObj::Sub, 0x20>,
+    (void*)sub_config,
+    (void*)egl_off_path<EglObj::Sub, 0x30>,
+    (void*)egl_off_path<EglObj::Sub, 0x38>,
+    (void*)egl_off_path<EglObj::Sub, 0x40>,
+    (void*)egl_off_path<EglObj::Sub, 0x48>,
+    (void*)egl_off_path<EglObj::Sub, 0x50>,
+    (void*)sub_extensions,
+    (void*)sub_more_extensions,
+    (void*)sub_destroy,
+    (void*)egl_off_path<EglObj::Sub, 0x70>,
+    (void*)egl_off_path<EglObj::Sub, 0x78>,
+    (void*)egl_off_path<EglObj::Sub, 0x80>,
+    (void*)egl_off_path<EglObj::Sub, 0x88>,
+};
+static_assert(sizeof kSubVt == 0x90);
+
+EglSub g_egl_sub{kSubVt, kAny};
+
+void sub_version(uint32_t v[2])
+{
+    v[0] = 1;
+    v[1] = 0;
+}
+
+EglSub* sub_create() { return &g_egl_sub; }
+
+void* sub_sym(const char* name)
+{
+    if (strcmp(name, "GetSubDriverVersion") == 0)
+        return (void*)sub_version;
+    if (strcmp(name, "CreateSubDriver") == 0)
+        return (void*)sub_create;
+    return nullptr;
+}
+
+constexpr BoardLib kEglSubLib{"eglSubDriverAndroid.so", sub_sym};
+
+}
+
+const BoardLib* board_lib() { return &kEglSubLib; }
 
 void* board_shim_lookup(const char* name)
 {

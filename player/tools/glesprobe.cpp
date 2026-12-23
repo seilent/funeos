@@ -2001,6 +2001,27 @@ void item_k(const char* stage)
     fclose(fp);
 }
 
+int item_sl(Ctx& c)
+{
+    int bad = 1;
+    if (!c.egl.MakeCurrent(c.dpy, nullptr, nullptr, c.ctx)) {
+        printf("RESULT sl surfaceless make current fail err 0x%x\n", c.egl.GetError());
+    } else {
+        printf("RESULT sl surfaceless make current ok\n");
+        std::vector<uint32_t> got(kPx);
+        c.gl.BindTexture(GL_TEXTURE_2D, c.tsrc);
+        tex_params(c.gl, GL_NEAREST, GL_NEAREST);
+        draw_copy(c, c.tsrc);
+        c.gl.ReadPixels(0, 0, kW, kH, GL_RGBA, GL_UNSIGNED_BYTE, got.data());
+        bad = compare("draw", got.data(), c.src->data(), 0xFFFFFFFF, "sl match") > 0;
+    }
+    if (!c.egl.MakeCurrent(c.dpy, c.surf, c.surf, c.ctx)) {
+        printf("RESULT sl restore context fail err 0x%x\n", c.egl.GetError());
+        bad = 1;
+    }
+    return bad;
+}
+
 }
 
 int main(int argc, char** argv)
@@ -2188,9 +2209,9 @@ int main(int argc, char** argv)
     } items[] = {{"a", item_a},   {"b", item_b},   {"c", item_c},   {"d", item_d},   {"f", item_f},
                  {"g", item_g},   {"i", item_i},   {"j", item_j},   {"n", item_n},   {"r", item_r},
                  {"r2", item_r2}, {"r3", item_r3}, {"r4", item_r4}, {"r5", item_r5}, {"r6", item_r6},
-                 {"m", item_m},   {"ramp", item_ramp}};
+                 {"m", item_m},   {"ramp", item_ramp}, {"sl", item_sl}};
     for (const auto& it : items) {
-        if (!picked(it.name, strcmp(it.name, "i") != 0))
+        if (!picked(it.name, strcmp(it.name, "i") != 0 && strcmp(it.name, "sl") != 0))
             continue;
         reset(c);
         g_item = it.name;

@@ -27,6 +27,13 @@ void* board_shim_lookup(const char* name);
 
 void* bionic_shim_lookup(const char* name);
 
+struct BoardLib {
+    const char* name;
+    void* (*sym)(const char* name);
+};
+
+const BoardLib* board_lib();
+
 extern uintptr_t stack_guard;
 
 bool load(const char* gal_path, const char* g2d_path, G2dApi* api);

@@ -32826,23 +32826,25 @@ void App::mem_regions(std::vector<MemRegion>& out) const
     mem_region(out, "menu1.mask", menu1_.m);
     mem_region(out, "qp1", qp1_.v);
     mem_region(out, "qp1.mask", qp1_.m);
-    auto level = [&](const char* kind, int i, const MipView& v, uint32_t gen) {
-        if (v.src.empty() || v.src.y0 < v.oy)
+    auto level = [&](const char* kind, int i, const char* part, const MipView& v, uint32_t gen) {
+        if (v.r.empty() || v.r.y0 < v.oy)
             return;
-        size_t at = (size_t)(v.src.y0 - v.oy) * v.stride, n = (size_t)(v.src.y1 - v.src.y0) * v.stride;
-        std::string name = std::string("mip.") + kind + "." + std::to_string(i);
+        size_t at = (size_t)(v.r.y0 - v.oy) * v.stride, n = (size_t)(v.r.y1 - v.r.y0) * v.stride;
+        std::string name = std::string("mip.") + kind + "." + std::to_string(i) + part;
         char tag[48];
-        snprintf(tag, sizeof tag, ":%dx%d:%u", v.src.x1 - v.src.x0, v.src.y1 - v.src.y0, gen);
+        snprintf(tag, sizeof tag, ":%dx%d:%u", v.r.x1 - v.r.x0, v.r.y1 - v.r.y0, gen);
         if (v.v)
             out.push_back({name + tag, v.v + at, n * sizeof(*v.v)});
         if (v.m)
             out.push_back({name + ".mask" + tag, v.m + at, n});
     };
-    level("menu", 0, lm_.l0, layer1_gen_);
-    level("menu", 1, lm_.l1, layer1_gen_);
+    level("menu", 0, "", lm_.l0, layer1_gen_);
+    level("menu", 1, "", lm_.l1, layer1_gen_);
     MipLayer ql = ring_layer(qp1_, MipView{});
-    level("qp", 1, ql.l1, qp_gen_);
-    level("qp", 1, ql.l1b, qp_gen_);
+    if (!ql.l1b.r.empty())
+        ql.l1.r.y1 = ql.l1b.r.y0;
+    level("qp", 1, "", ql.l1, qp_gen_);
+    level("qp", 1, "b", ql.l1b, qp_gen_);
     mem_region(out, "peek_sprite", peek_sprite_.px);
     const ArtKeep<Canvas::T>& keep = qp_.art_keep();
     char ktag[16];

@@ -65,6 +65,7 @@ const VerbCls kVerbs[] = {
     {"remove download", kClsData},
     {"remove downloads", kClsData},
     {"remove from favorites", kClsData | kClsNet},
+    {"remove from history", kClsData},
     {"rename playlist", kClsData},
     {"reset settings", kClsData},
     {"restart app", kClsSys},

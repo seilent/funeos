@@ -52673,7 +52673,8 @@ bool App::page_on() const
 bool App::page_gate() const
 {
     return page_on() && over_ == Over::None && !over_land_ &&
-           (press_from_ == PressFrom::None || press_from_ == PressFrom::Page);
+           (press_from_ == PressFrom::None || press_from_ == PressFrom::Page ||
+            (press_from_ == PressFrom::Edge && prep_page_ == top()));
 }
 
 bool App::rest_draws(int64_t now) { return page_gate() && !list_wait_ && !rest_moving(top(), now); }

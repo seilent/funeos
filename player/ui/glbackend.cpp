@@ -4047,12 +4047,14 @@ void GlBackend::uploads(const Frame& f, const FrameSources& src, Presenter& p, i
     strips(f, src, budget);
     uint64_t sent = table_.upload();
     uint32_t misses = paths_.warmmiss, skips = table_.skips();
-    for (int pass = 0; pass < 2 && budget > 0; pass++)
+    for (int pass = 0; pass < 3 && budget > 0; pass++)
         for (int k = 0; k < n && budget > 0; k++) {
             GpuLayer* l = twins_->twin(ids[k]);
             int key = twins_->key(ids[k]);
             bool fresh = !whole(key, gpu_key((uint16_t)key, *l));
-            if (fresh != (pass == 0))
+            bool fit = key != gl::MvB1 && !l->band &&
+                       (int64_t)(l->t.h - l->rows) * l->t.w * (int64_t)sizeof(uint32_t) <= budget;
+            if (pass != (fit ? 0 : fresh ? 1 : 2))
                 continue;
             int64_t was = budget;
             upload(key, *l, budget);

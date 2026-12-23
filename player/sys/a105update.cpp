@@ -18,6 +18,7 @@
 #include "../bt/spawn.h"
 #include "../lib/hex.h"
 #include "../lib/nwa.h"
+#include "../lib/nwaset.h"
 #include "../lib/util.h"
 #include "../sig/sig.h"
 #include "a105upt.h"
@@ -290,17 +291,75 @@ bool nvp_node(const UpdEnv& env, const NvpNode& n, std::vector<uint8_t>& out, Nv
     return ok;
 }
 
+std::string conf_file(const std::string& at, uint64_t size, std::vector<uint8_t>& out)
+{
+    int d = ::open((at + "/stock").c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (d < 0)
+        return "no stock";
+    struct stat st;
+    int fd = -1;
+    std::string why;
+    if (fstatat(d, "conf_bk", &st, AT_SYMLINK_NOFOLLOW) != 0)
+        why = "no conf_bk";
+    else if (!S_ISREG(st.st_mode) || (fd = openat(d, "conf_bk", O_RDONLY | O_NOFOLLOW | O_CLOEXEC)) < 0)
+        why = "not a file";
+    close(d);
+    if (!why.empty())
+        return why;
+    std::string f;
+    if (fstat(fd, &st) == 0 && (uint64_t)st.st_size == size) {
+        f.assign(size, '\0');
+        if (pread(fd, &f[0], f.size(), 0) != (ssize_t)f.size())
+            why = "not read";
+    }
+    close(fd);
+    if (why.empty())
+        why = a30_conf_bytes(f, size);
+    if (why.empty())
+        out.assign(f.begin(), f.end());
+    return why;
+}
+
+std::string nwa_conf(const UpdEnv& env, std::vector<uint8_t>& out)
+{
+    out.clear();
+    std::string dev = emmc_part("option2", env.sys_block, env.dev_dir), nvp = slot_part(env, "nvp", 0);
+    if (dev.empty())
+        return "no option2 partition";
+    std::string at = env.run_dir + "/option2.XXXXXX";
+    if (!mkdirs(env.run_dir) || !mkdtemp(&at[0]))
+        return "no mount dir";
+    std::string why = "no ext4";
+    if (env.mount(dev.c_str(), at.c_str(), "ext4", MS_RDONLY | MS_NODEV | MS_NOSUID | MS_NOEXEC, "noload") == 0) {
+        why = conf_file(at, nvp.empty() ? 0 : part_bytes(env, nvp), out);
+        umount(at.c_str());
+    }
+    rmdir(at.c_str());
+    return why;
+}
+
 std::string nwa_model(const UpdEnv& env)
 {
-    if constexpr (kRk)
+    if constexpr (!kNw)
         return "";
-    std::vector<uint8_t> fpi;
-    NvpAt at = NvpAt::Bad;
-    if (!nvp_node(env, kNvpFpi, fpi, at))
+    std::vector<uint8_t> mid, kas, conf;
+    NvpAt am = NvpAt::Bad, ak = NvpAt::Bad;
+    if (!nvp_node(env, kNvpMid, mid, am) || !nvp_node(env, kNvpKas, kas, ak))
         return "nvp not read";
-    if (at == NvpAt::Bad)
-        return "nvp fpi entry out of range or nvp store not version 1";
-    return nvp_fpi_is(fpi, board::kNvpModel) ? "" : std::string("nvp fpi is not ") + board::kNvpModel;
+    std::vector<A30SetKey> keys;
+    for (const board::NvpSet& s : board::kNvpSets)
+        if (*s.name)
+            keys.push_back({s.name, s.kas, s.mid});
+    std::string conf_why;
+    A30Series r = a30_series(keys, -1, mid, kas, conf_why, conf);
+    if (r.need) {
+        conf_why = nwa_conf(env, conf);
+        r = a30_series(keys, -1, mid, kas, conf_why, conf);
+    }
+    if (r.set == board::kNvpSet)
+        return "";
+    return "nvp series " + (r.set.empty() ? std::string("none") : r.set) + " from " + r.from + ": " +
+           (r.why.empty() ? std::string("not the ") + board::kNvpSet + " set" : r.why);
 }
 
 bool nwa_fup(const UpdEnv& env)

@@ -348,16 +348,21 @@ constexpr UpdateKind kUpdateKind = UpdateKind::NwRec;
 #if defined(FD_BOARD_A50)
 constexpr const char* kUpdateFile = "a50.upg";
 constexpr const char* kSignFile = "a50.upg";
-constexpr const char* kNvpModel = "NW-A50Series";
+constexpr const char* kNvpSet = "a50";
 #elif defined(FD_BOARD_A40)
 constexpr const char* kUpdateFile = "a40.upg";
 constexpr const char* kSignFile = "a40.upg";
-constexpr const char* kNvpModel = "NW-A40Series";
+constexpr const char* kNvpSet = "a40";
 #else
 constexpr const char* kUpdateFile = "a30.upg";
 constexpr const char* kSignFile = "a30.upg";
-constexpr const char* kNvpModel = "NW-A30Series";
+constexpr const char* kNvpSet = "a30";
 #endif
+constexpr NvpSet kNvpSets[] = {
+    {"a30", 0x220000, "fe5f7a1a05e842653c760a21a48aa2bb893b4738aafb10c539b36ba4e605b1d4"},
+    {"a50", 0x250000, "d40898f02ed4ca1172987dcdf23245b71e6790c506fa16cba574726ac98948b8"},
+    {"a40", 0x240000, "bc7cbe190fcd291d503322b085d1ce7ea23d0735a31ea888db5a25eca8b731f1"},
+};
 constexpr const char* kUpdateOther = "";
 constexpr const char* kRecoveryNames[] = {""};
 constexpr bool kRecoveryCardRw = false;

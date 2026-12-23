@@ -314,7 +314,8 @@ trait kSignFile "ap80.upt"
 trait kUpdateOther "update.upt"
 trait kRecoveryNames {"ap80.upt","update.upt"}
 trait kRecNames {""}
-trait kNvpModel ""
+trait kNvpSet ""
+trait kNvpSets {{"",0,""}}
 trait kRecoveryCardRw 1
 trait kUpdateProduct "name=ap80"
 trait kDeviceName "fune ap80"

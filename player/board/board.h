@@ -67,7 +67,8 @@ constexpr const Kernel& kernel() { return kKernels[0]; }
 constexpr const char* kBlockDir = "/dev";
 constexpr bool kCardNodesMdev = false;
 constexpr std::array<const char*, 1> kRecNames{""};
-constexpr const char* kNvpModel = "";
+constexpr const char* kNvpSet = "";
+constexpr NvpSet kNvpSets[] = {{"", 0, ""}};
 constexpr const char* kFsckExfat = "";
 constexpr int kFsckId = 0;
 constexpr bool kMsgDrm = false;

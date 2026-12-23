@@ -80,6 +80,12 @@ struct CodecTable {
     size_t bytes;
 };
 
+struct NvpSet {
+    const char* name;
+    uint64_t mid;
+    const char* kas;
+};
+
 struct IdleNodes {
     const char* dpidle;
     const char* cpulimit;

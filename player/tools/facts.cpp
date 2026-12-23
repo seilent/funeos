@@ -351,6 +351,11 @@ std::string fmt(const board::CodecTable& v)
     return "{" + fmt(v.file) + "," + fmt(v.port) + "," + fmt(v.bytes) + "}";
 }
 
+std::string fmt(const board::NvpSet& v)
+{
+    return "{" + fmt(v.name) + "," + fmt(v.mid) + "," + fmt(v.kas) + "}";
+}
+
 std::string fmt(const board::IdleNodes& v)
 {
     return "{dpidle=" + fmt(v.dpidle) + ",cpulimit=" + fmt(v.cpulimit) + "}";
@@ -568,7 +573,7 @@ int values()
     FD_TRAIT(kFatClusterCap) FD_TRAIT(kFormatK) FD_TRAIT(kFormatTable) FD_TRAIT(kRecoveryCard) FD_TRAIT(kMkfsExfat)
     FD_TRAIT(kFsckExfat) FD_TRAIT(kFsckId) FD_TRAIT(kUpdateKind)
     FD_TRAIT(kUpdateFile) FD_TRAIT(kSignFile) FD_TRAIT(kUpdateOther) FD_TRAIT(kRecoveryNames) FD_TRAIT(kRecNames)
-    FD_TRAIT(kNvpModel) FD_TRAIT(kRecoveryCardRw)
+    FD_TRAIT(kNvpSet) FD_TRAIT(kNvpSets) FD_TRAIT(kRecoveryCardRw)
     FD_TRAIT(kUpdateProduct) FD_TRAIT(kDeviceName) FD_TRAIT(kPlayerPkg) FD_TRAIT(kPlayerFile) FD_TRAIT(kPlayerKeepData)
     FD_TRAIT(kUsbMaker) FD_TRAIT(kGpuCounts) FD_TRAIT(kGpuCountsTileGlow) FD_TRAIT(kGpuCountsHomeGlow)
     FD_TRAIT(kGpuCountsHomeItem) FD_TRAIT(kGpuCountsHomeSub) FD_TRAIT(kGpuCountsPress) FD_TRAIT(kGpuCountsStyle)

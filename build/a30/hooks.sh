@@ -493,10 +493,16 @@ hook_pack() {
             echo "fw-$b: $upg $(stat -c %s "$upg") bytes, seq $seq, version $ver, unsigned until build/sign/fw-sign.sh signs a tagged release"
             ;;
         verify)
-            local m
-            m=$(sed -n 's/^trait kNvpModel "\(.*\)"$/\1/p' "$repo/player/board/values-$b.txt")
-            [[ -n $m && $m == "$(sed -n "s/^set $b [^ ]* \([^ ]*\) .*/\1/p" "$here/installer.txt")" ]] ||
-                die "kNvpModel of player/board/values-$b.txt is not the fpi of its build/a30/installer.txt set row"
+            local m= n i k
+            while read -r _ n i _; do
+                k=$(awk -v n="$n" '$1 == "kas" && $2 == n {print $3}' "$here/installer.txt")
+                [[ -n $k ]] || die "no kas row for set $n in build/a30/installer.txt"
+                m+="${m:+,}{\"$n\",$((i)),\"$k\"}"
+            done < <(awk '$1 == "set"' "$here/installer.txt")
+            [[ -n $m && $(sed -n 's/^trait kNvpSets //p' "$repo/player/board/values-$b.txt") == "{$m}" ]] ||
+                die "kNvpSets of player/board/values-$b.txt is not the set and kas rows of build/a30/installer.txt"
+            [[ $(sed -n 's/^trait kNvpSet "\(.*\)"$/\1/p' "$repo/player/board/values-$b.txt") == "$b" ]] ||
+                die "kNvpSet of player/board/values-$b.txt is not $b"
             if [[ $devroot == 1 ]]; then
                 [[ ! -e $upg && -f $out/sums.txt ]] || die "$upg beside a dev root build, or no $out/sums.txt"
                 (cd "$out" && sha256sum -c --quiet sums.txt) || die "$out/sums.txt does not match the images"

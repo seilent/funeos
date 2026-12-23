@@ -316,7 +316,8 @@ trait kSignFile "a50.upg"
 trait kUpdateOther ""
 trait kRecoveryNames {""}
 trait kRecNames {"bootimg","android"}
-trait kNvpModel "NW-A50Series"
+trait kNvpSet "a50"
+trait kNvpSets {{"a30",2228224,"fe5f7a1a05e842653c760a21a48aa2bb893b4738aafb10c539b36ba4e605b1d4"},{"a50",2424832,"d40898f02ed4ca1172987dcdf23245b71e6790c506fa16cba574726ac98948b8"},{"a40",2359296,"bc7cbe190fcd291d503322b085d1ce7ea23d0735a31ea888db5a25eca8b731f1"}}
 trait kRecoveryCardRw 0
 trait kUpdateProduct ""
 trait kDeviceName "fune a50"

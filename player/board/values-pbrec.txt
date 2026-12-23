@@ -309,7 +309,8 @@ trait kUpdateFile ""
 trait kUpdateOther ""
 trait kRecoveryNames {""}
 trait kRecNames {""}
-trait kNvpModel ""
+trait kNvpSet ""
+trait kNvpSets {{"",0,""}}
 trait kRecoveryCardRw 0
 trait kUpdateProduct ""
 trait kDeviceName "fune pb"

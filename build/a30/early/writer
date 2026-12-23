@@ -17,7 +17,7 @@ mdev -s
 mount -t tmpfs -o mode=1777,nodev,nosuid tmpfs /tmp
 say up
 i=0
-for p in misc bootimg recovery tee1 tee2 android nvp contents; do
+for p in misc bootimg recovery tee1 tee2 android nvp option2 contents; do
     until a=$(readlink "/emmc@$p") && [ -b "$a" ] || [ $i -ge 100 ]; do
         sleep 0.1
         i=$((i + 1))

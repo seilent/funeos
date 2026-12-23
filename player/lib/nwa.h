@@ -39,12 +39,6 @@ inline NvpAt nvp_at(const uint8_t* tab, uint64_t nvp_size, const NvpNode& n, uin
     return v < (n.sectored ? kNvpSmallFirst : 4) || v >= nvp_size / unit ? NvpAt::Bad : NvpAt::At;
 }
 
-inline bool nvp_fpi_is(const std::vector<uint8_t>& fpi, const std::string& want)
-{
-    size_t n = want.size();
-    return n <= fpi.size() && memcmp(fpi.data(), want.data(), n) == 0 && (n == fpi.size() || fpi[n] == 0);
-}
-
 inline bool nvp_fup_set(const std::vector<uint8_t>& fup)
 {
     return fup.size() >= 4 && ((uint32_t)fup[0] | (uint32_t)fup[1] << 8 | (uint32_t)fup[2] << 16 |

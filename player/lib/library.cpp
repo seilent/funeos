@@ -649,6 +649,7 @@ void Library::boot_done()
     if (!boot_)
         return;
     boot_ = false;
+    booted_.store(true, std::memory_order_release);
     lower_priority(19, true);
 }
 

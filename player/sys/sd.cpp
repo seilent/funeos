@@ -25,6 +25,7 @@
 #include "../core/clock.h"
 #include "../core/log.h"
 #include "../core/logevent.h"
+#include "../core/plat.h"
 #include "../lib/cards.h"
 #include "../lib/crc.h"
 #include "../lib/util.h"
@@ -975,9 +976,12 @@ int RealOps::flush(const std::string& part)
     return e;
 }
 
-pid_t RealOps::spawn(const std::vector<std::string>& argv, int keep, bool oom)
+pid_t RealOps::spawn(const std::vector<std::string>& argv, int keep, bool oom, bool idle)
 {
-    return fd::spawn(argv, -1, keep, 0, oom);
+    pid_t pid = fd::spawn(argv, -1, keep, idle ? 19 : 0, oom);
+    if (idle && pid > 0)
+        plat::set_io_idle(pid);
+    return pid;
 }
 
 bool RealOps::reap(pid_t pid, int* code)
@@ -3862,6 +3866,20 @@ bool SdMachine::start_check(const std::string& part)
         });
     append(AppendKind::Restart);
     ::unlink(p_.check_out.c_str());
+    if (settled_)
+        return spawn_check(part);
+    if (!write_atomic(p_.check_marker, "0\n", 2)) {
+        fprintf(stderr, "funeos: sd check: marker %s not written, check not started\n", p_.check_marker.c_str());
+        forced_ = false;
+        return false;
+    }
+    due_ = part;
+    log_event("funeos: sd check %s waits for the start to end, card read only\n", part.c_str());
+    return true;
+}
+
+bool SdMachine::spawn_check(const std::string& part)
+{
     int fd = -1;
     int e = ops_.open_ro(part, &fd);
     if (e) {
@@ -3870,7 +3888,7 @@ bool SdMachine::start_check(const std::string& part)
         return false;
     }
     int64_t ms = (have_vol_ ? vol_.scale : 1) * kCheckMs;
-    pid_t pid = ops_.spawn({kFatck, "--bound", std::to_string(ms), "--out", p_.check_out}, fd, true);
+    pid_t pid = ops_.spawn({kFatck, "--bound", std::to_string(ms), "--out", p_.check_out}, fd, true, true);
     ops_.drop(fd);
     if (pid <= 0) {
         fprintf(stderr, "funeos: sd check: spawn %s failed\n", kFatck);
@@ -3895,8 +3913,31 @@ bool SdMachine::start_check(const std::string& part)
     return true;
 }
 
+void SdMachine::settle()
+{
+    settled_ = true;
+}
+
+void SdMachine::due_run()
+{
+    std::string part;
+    part.swap(due_);
+    if (spawn_check(part))
+        return;
+    ::unlink(p_.check_marker.c_str());
+    if (have_vol_ && pend_has(vol_))
+        return;
+    remount_rw(nullptr);
+}
+
 void SdMachine::stop_check()
 {
+    if (!due_.empty()) {
+        log_event("funeos: sd check %s dropped before it started\n", due_.c_str());
+        due_.clear();
+        forced_ = false;
+        ::unlink(p_.check_marker.c_str());
+    }
     if (check_ <= 0)
         return;
     log_event("funeos: sd check %d stopped\n", (int)check_);
@@ -3917,6 +3958,10 @@ void SdMachine::reap_checks()
             stopped_.erase(stopped_.begin() + (long)i);
         else
             i++;
+    }
+    if (settled_ && !due_.empty() && state_ == SdState::Mounted) {
+        due_run();
+        return;
     }
     if (check_ <= 0)
         return;

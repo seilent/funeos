@@ -28,6 +28,7 @@ fs=
 kb= kid= ktwin= kmd5= kbuild= kx= kline=
 pword= pkept=0
 kc= kw=
+closedev=
 
 say() {
     echo "cardfw: $*"
@@ -1737,14 +1738,25 @@ gone() {
     done
 }
 
+closerec() {
+    local fk=$r/usr/bin/funeos-fatck rc=0
+    [ "${FUNEOS_FATCK:-}" != "$r/data/funeos-flash/funeos-fatck" ] || fk=$FUNEOS_FATCK
+    "$fk" --close "$closedev" --record "$d/fatcheck.vol" 2> /dev/null || rc=$?
+    say "card check record closed after the umount: funeos-fatck --close exit $rc"
+    closedev=
+    return 0
+}
+
 unpark() {
     "$r/bin/umount" "$mnt" 2> /dev/null
     if gone "$mnt"; then
         rmdir "${mnt:?}" 2> /dev/null
+        [ -z "$closedev" ] || closerec
     else
         say "card still mounted at $mnt, dir kept"
     fi
     mnt=
+    return 0
 }
 
 on_exit() {
@@ -1808,6 +1820,8 @@ cmd_stopped() {
     elif [ $rc != 0 ]; then
         say "card probe exit $rc"
         return 3
+    else
+        closedev=$dev
     fi
     mnt=$t/cardfw.mnt.$$
     mkdir "$mnt" || { mnt=; say "no mount dir"; return 1; }

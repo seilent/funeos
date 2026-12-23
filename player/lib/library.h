@@ -150,6 +150,7 @@ public:
     bool cpu_clock(clockid_t& id);
     void boot_nice(int nice);
     void boot_hold(bool on);
+    bool booted() const { return booted_.load(std::memory_order_acquire); }
     int event_fd() const { return plat::wake_fd(efd_); }
     std::shared_ptr<const Snapshot> take(std::vector<uint32_t>* newest = nullptr,
                                          std::shared_ptr<const Folders>* folders = nullptr,
@@ -262,6 +263,7 @@ private:
     std::mutex boot_mu_;
     std::condition_variable boot_cv_;
     bool boot_ = true, boot_hold_ = false;
+    std::atomic<bool> booted_{false};
     int boot_nice_ = 0;
     plat::WakeFd efd_ = plat::kNoWake;
 };

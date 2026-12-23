@@ -37,6 +37,7 @@ int usage()
                     "       funeos-fatck --repair --vol SERIAL:TOTAL [--start SECTOR] --log FILE --pend FILE\n"
                     "                    --side DIR [--claim PATH] [--out FILE] [--progress FILE] [--bound MS] [--fs exfat]\n"
                     "       funeos-fatck --probe PATH --record FILE [--pend FILE]\n"
+                    "       funeos-fatck --close PATH --record FILE\n"
                     "       funeos-fatck --key PATH\n"
                     "       funeos-fatck --fmtpend FILE --dev PATH --cid CID\n"
                     "       funeos-fatck --repairable FILE [--record FILE]\n"
@@ -380,6 +381,38 @@ int probe(const std::string& path, const std::string& record, const std::string&
     return fd::fat_probe(v, std::string(text.begin(), text.end()), p);
 }
 
+int close_record(const std::string& path, const std::string& record)
+{
+    int f = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+    if (f < 0)
+        return fd::kFatIo;
+    uint64_t size = 0;
+    int rc = size_of(f, &size, false);
+    if (rc) {
+        close(f);
+        return rc;
+    }
+    fd::FatFdReader r(f);
+    fd::FatVolume v;
+    rc = fd::fat_volume(r, size, &v);
+    close(f);
+    if (rc == fd::kFatIo)
+        return fd::kFatIo;
+    if (rc != fd::kFatClean || v.dirty)
+        return fd::kFatProbeCheck;
+    std::vector<uint8_t> text;
+    fd::read_file(record, text, 64 << 10);
+    std::string old(text.begin(), text.end());
+    fd::FatRecord rec = fd::fat_record(fd::fat_line(old, v));
+    if ((rec.cls != "checked" && rec.cls != "reported" && rec.cls != "partial") || rec.fix)
+        return fd::kFatProbeCheck;
+    rec.closed = v.fp;
+    std::string put = fd::fat_put(old, v, fd::fat_record_text(rec));
+    if (put != old && !fd::write_atomic(record, put.data(), put.size(), "", fd::board::kDataMode))
+        return fd::kFatIo;
+    return fd::kFatClean;
+}
+
 int key(const std::string& path)
 {
     int f = open(path.c_str(), O_RDONLY | O_CLOEXEC);
@@ -590,7 +623,7 @@ bool read_only(int f)
 int main(int argc, char** argv)
 {
     std::string claim, out, probe_path, record, vol, start, pend, log, side, progress, key_path, fmt_path, dev, cid;
-    std::string bound, rep_path, layout_path, fs;
+    std::string bound, rep_path, layout_path, fs, close_path;
     bool fix = false;
     for (int i = 1; i < argc; i++) {
         std::string a = argv[i];
@@ -635,6 +668,8 @@ int main(int argc, char** argv)
             layout_path = v;
         else if (a == "--fs" && v == "exfat")
             fs = v;
+        else if (a == "--close" && !v.empty())
+            close_path = v;
         else if (a == "--bound" && !v.empty() && v.size() < 20 &&
                  v.find_first_not_of("0123456789") == std::string::npos)
             bound = v;
@@ -647,6 +682,14 @@ int main(int argc, char** argv)
     }
     if (!fs.empty() && !fix)
         return usage();
+    if (!close_path.empty()) {
+        if (fix || record.empty() || !claim.empty() || !out.empty() || !probe_path.empty() || !vol.empty() ||
+            !start.empty() || !pend.empty() || !log.empty() || !side.empty() || !progress.empty() ||
+            !key_path.empty() || !fmt_path.empty() || !dev.empty() || !cid.empty() || !bound.empty() ||
+            !rep_path.empty() || !layout_path.empty() || !fs.empty())
+            return usage();
+        return close_record(close_path, record);
+    }
     if (!layout_path.empty()) {
         if (fix || !rep_path.empty() || !record.empty() || !claim.empty() || !out.empty() || !probe_path.empty() ||
             !vol.empty() || !start.empty() || !pend.empty() || !log.empty() || !side.empty() || !progress.empty() ||

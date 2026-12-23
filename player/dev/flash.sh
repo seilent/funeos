@@ -57,9 +57,9 @@ flash_tree, flash_stock; FUNEOS_FLASH_CONF names another file) or the FUNEOS_FLA
 flash_plslot and flash_fatck name a funeos-flock, a funeos-plslot and a funeos-fatck on the build host by absolute
 path, each pinned by its md5 in flash_flock_md5, flash_plslot_md5 and flash_fatck_md5. One is pushed, with the unit on
 the build host's adb, only to a unit whose image lacks it (for funeos-plslot, one that removes every go back record;
-for funeos-fatck, one that reads the card layout) and only when this tree's player/out (or FUNEOS_PLAYER_OUT) holds no
-build of it. A unit whose funeos-cardfw differs from this tree's gets this tree's funeos-cardfw and funeos-bounded.sh
-pushed together.
+for funeos-fatck, one that reads the card layout and closes the check record) and only when this tree's player/out
+(or FUNEOS_PLAYER_OUT) holds no build of it. A unit whose funeos-cardfw differs from this tree's gets this tree's
+funeos-cardfw and funeos-bounded.sh pushed together.
 EOF
     exit 2
 }
@@ -279,10 +279,11 @@ helper() {
         tool_put funeos-flock $rd/funeos-flock "no funeos-flock on the unit for the pushed funeos-cardfw"
         HE="${HE}FUNEOS_FLOCK=$R$rd/funeos-flock "
     fi
-    have=$(D "tr '\000' '\n' < $R/usr/bin/funeos-fatck | grep -q -F -e 'funeos-fatck --layout DISK' && echo yes; true") ||
+    have=$(D "tr '\000' '\n' < $R/usr/bin/funeos-fatck | grep -q -F -e 'funeos-fatck --close PATH' && echo yes; true") ||
         die "the unit's funeos-fatck not read over adb"
     [[ $have != yes ]] || return 0
-    tool_put funeos-fatck $rd/funeos-fatck "the unit's funeos-fatck reads no card layout for the pushed funeos-cardfw"
+    tool_put funeos-fatck $rd/funeos-fatck \
+        "the unit's funeos-fatck reads no card layout or closes no check record for the pushed funeos-cardfw"
     HE="${HE}FUNEOS_FATCK=$R$rd/funeos-fatck "
 }
 

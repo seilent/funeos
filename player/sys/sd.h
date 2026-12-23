@@ -120,7 +120,7 @@ public:
     virtual void sync() = 0;
     virtual void syncfs(const std::string& path) = 0;
     virtual int flush(const std::string& part) = 0;
-    virtual pid_t spawn(const std::vector<std::string>& argv, int keep, bool oom = false) = 0;
+    virtual pid_t spawn(const std::vector<std::string>& argv, int keep, bool oom = false, bool idle = false) = 0;
     virtual bool reap(pid_t pid, int* code) = 0;
     virtual void stop(pid_t pid) = 0;
     virtual void term(pid_t pid) = 0;
@@ -156,7 +156,7 @@ public:
     void sync() override;
     void syncfs(const std::string& path) override;
     int flush(const std::string& part) override;
-    pid_t spawn(const std::vector<std::string>& argv, int keep, bool oom) override;
+    pid_t spawn(const std::vector<std::string>& argv, int keep, bool oom, bool idle) override;
     bool reap(pid_t pid, int* code) override;
     void stop(pid_t pid) override;
     void term(pid_t pid) override;
@@ -293,6 +293,7 @@ public:
     SdIo& io() { return io_; }
     void set_clock(std::function<int64_t()> c) { clock_ = std::move(c); }
     void reconcile();
+    void settle();
     bool mount();
     bool export_card();
     bool eject_card();
@@ -321,7 +322,7 @@ public:
     bool format_too_small() const;
     bool format_capped() const;
     FormatFs card_fs() const;
-    bool checking() const { return check_ > 0; }
+    bool checking() const { return check_ > 0 || !due_.empty(); }
     bool checkable() const { return formattable() && !checking(); }
     bool errors_held() const;
     int check_card();
@@ -451,6 +452,8 @@ private:
     }
     bool wants_check(const std::string& disk, int vol_rc, const FatVolume& v);
     bool start_check(const std::string& part);
+    bool spawn_check(const std::string& part);
+    void due_run();
     void reap_checks();
     void check_end(char stopped = 0);
     void remount_rw(std::function<void(bool)> after);
@@ -504,8 +507,9 @@ private:
     bool busy_noted_ = false;
     FatVolume vol_;
     pid_t mkfs_ = 0, orphan_ = 0, check_ = 0;
+    std::string due_;
     int64_t check_until_ = 0;
-    bool restart_check_ = false;
+    bool restart_check_ = false, settled_ = false;
     AppendKind mount_kind_ = AppendKind::Restart;
     std::vector<pid_t> stopped_;
     SdThen then_ = SdThen::Export;

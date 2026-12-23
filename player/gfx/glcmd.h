@@ -45,6 +45,8 @@ constexpr int gl_lane_byte(int lane) { return lane == 3 ? 3 : 2 - lane; }
 constexpr uint32_t kGlAlphaOne = 256;
 constexpr uint32_t kGlGainMax = 4 * kGlAlphaOne;
 constexpr uint32_t kGlMaxDraws = board::kFrameOps;
+constexpr uint32_t kGlCells = 160;
+constexpr uint32_t kGlCellsDrawn = 4 * kGlCells;
 constexpr int kGlSrcs = 3;
 constexpr uint32_t kGlMixHalf = 1;
 constexpr uint32_t kGlCmdNoClear = 1;
@@ -79,6 +81,21 @@ struct GlDraw {
     uint32_t rec = 0;
 };
 
+struct GlCell {
+    uint16_t x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+};
+
+constexpr uint32_t gl_cells(const GlDraw& d) { return d.op == GlOp::Quad ? d.mode & 0xFFFF : 0; }
+
+constexpr uint32_t gl_cell_at(const GlDraw& d) { return d.op == GlOp::Quad ? d.mode >> 16 : 0; }
+
+constexpr uint32_t gl_cell_mode(uint32_t at, uint32_t n) { return at << 16 | n; }
+
+inline bool gl_upright(const float* m)
+{
+    return m[1] == 0 && m[4] == 0 && m[3] == 0 && m[7] == 0 && m[15] == 1 && m[0] != 0 && m[5] != 0;
+}
+
 struct GlFrameCmd {
     uint32_t target = 0;
     uint32_t ground = 0;
@@ -86,7 +103,17 @@ struct GlFrameCmd {
     uint32_t flags = 0;
     GlRect damage;
     GlDraw draws[kGlMaxDraws];
+    GlCell cells[kGlCells];
 };
+
+inline uint32_t gl_cells_end(const GlFrameCmd& c)
+{
+    uint32_t end = 0;
+    for (uint32_t i = 0; i < c.count && i < kGlMaxDraws; i++)
+        if (uint32_t n = gl_cells(c.draws[i]); n && gl_cell_at(c.draws[i]) + n > end)
+            end = gl_cell_at(c.draws[i]) + n;
+    return end;
+}
 
 struct GlPostParts {
     GlRect in[4];

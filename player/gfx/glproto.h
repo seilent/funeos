@@ -10,8 +10,8 @@
 
 namespace fd::glproto {
 
-constexpr uint32_t kProtoRaised = 19;
-constexpr uint32_t kProto = board::kFrameOps == 96 ? 16 : kProtoRaised;
+constexpr uint32_t kProtoCells = 20;
+constexpr uint32_t kProto = kProtoCells;
 
 constexpr uint32_t kCapFence = 1;
 constexpr uint32_t kCapSurfaceless = 2;
@@ -133,7 +133,15 @@ constexpr size_t kFrameHead = offsetof(Frame, cmd) + offsetof(GlFrameCmd, draws)
 constexpr size_t kSpansMax = spans_max<board::kGlUpSpans>();
 constexpr size_t kMsgMax = sizeof(Frame) + kSpansMax;
 
-inline size_t frame_bytes(uint32_t count) { return kFrameHead + count * sizeof(GlDraw); }
+inline size_t frame_bytes(uint32_t count, uint32_t cells = 0)
+{
+    return kFrameHead + count * sizeof(GlDraw) + cells * sizeof(GlCell);
+}
+
+inline const GlCell* frame_cells(const Frame& f)
+{
+    return (const GlCell*)((const unsigned char*)&f + frame_bytes(f.cmd.count));
+}
 
 inline bool rect_in(const GlRect& r, uint32_t w, uint32_t h, bool empty_ok)
 {
@@ -141,12 +149,44 @@ inline bool rect_in(const GlRect& r, uint32_t w, uint32_t h, bool empty_ok)
            (empty_ok || (r.x0 < r.x1 && r.y0 < r.y1));
 }
 
+inline bool cells_ok(const GlDraw& d, const GlCell* cells)
+{
+    if (!d.mode)
+        return true;
+    const GlRect &s = d.sub[0], &t = d.sub[1];
+    uint32_t n = gl_cells(d);
+    if (!n || d.fmt != GlFmt::Premul || d.blend != GlBlend::Over || d.filter != GlFilter::Nearest ||
+        (t.x0 < t.x1 && t.y0 < t.y1) || !gl_upright(d.m))
+        return false;
+    int32_t y = 0;
+    for (const GlCell *k = cells + gl_cell_at(d), *end = k + n; k < end; k++) {
+        if (k->x0 >= k->x1 || k->y0 >= k->y1 || k->x0 < s.x0 || k->y0 < s.y0 || k->x1 > s.x1 || k->y1 > s.y1 ||
+            k->y0 < y)
+            return false;
+        y = k->y0;
+        for (const GlCell* j = k + 1; j < end && j->y0 < k->y1; j++)
+            if (j->x0 < k->x1 && k->x0 < j->x1)
+                return false;
+    }
+    return true;
+}
+
 template <class InfoOf>
-bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
+bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of, const GlCell* cells = nullptr)
 {
     const GlFrameCmd& c = f.cmd;
-    if (c.count > kGlMaxDraws || bytes != frame_bytes(c.count))
+    if (c.count > kGlMaxDraws || bytes < frame_bytes(c.count))
         return false;
+    uint32_t end = gl_cells_end(c);
+    if (end > kGlCells || bytes != frame_bytes(c.count, end))
+        return false;
+    uint32_t drawn = 0;
+    for (uint32_t i = 0; i < c.count; i++)
+        drawn += gl_cells(c.draws[i]);
+    if (drawn > kGlCellsDrawn)
+        return false;
+    if (!cells)
+        cells = frame_cells(f);
     BufInfo t = info_of(c.target);
     if ((t.role != Role::Target && t.role != Role::Group) || !rect_in(c.damage, t.w, t.h, false) ||
         (c.flags & ~(kGlCmdNoClear | kGlCmdIssue | (kReadback ? kGlCmdReadback | kGlCmdSlotRead : 0u))) ||
@@ -192,7 +232,8 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
             if (d.op == GlOp::ScrimOver &&
                 (d.fmt != GlFmt::Opaque || d.filter != GlFilter::Nearest || d.blend != GlBlend::Over))
                 return false;
-            if (d.scrim || d.scrim_k || d.mode || (d.fmt == GlFmt::Reground ? d.rec >> 24 : d.rec))
+            if (d.scrim || d.scrim_k || (d.op != GlOp::Quad && d.mode) ||
+                (d.fmt == GlFmt::Reground ? d.rec >> 24 : d.rec))
                 return false;
         }
         int n = gl_srcs(d.op);
@@ -217,6 +258,8 @@ bool frame_ok(const Frame& f, size_t bytes, InfoOf info_of)
         for (float v : d.m)
             if (!std::isfinite(v))
                 return false;
+        if (d.op == GlOp::Quad && !cells_ok(d, cells))
+            return false;
     }
     return true;
 }
@@ -260,11 +303,13 @@ template <class Out> bool rebinds(const GlFrameCmd& c, Out out)
     return any;
 }
 
-static_assert(kProto == (kGlMaxDraws == 96 ? 16 : kProtoRaised) && kGlMaxDraws == board::kFrameOps &&
+static_assert(kProto == 20 && kGlMaxDraws == board::kFrameOps && kGlCells == 160 && sizeof(GlCell) == 8 &&
                   sizeof(GlDraw) == 216 && offsetof(Hello, proto) == 4 && sizeof(Hello) == 84 &&
                   sizeof(Import) == 28 && sizeof(Ack) == 12 && sizeof(Forget) == 8 && sizeof(Done) == 16 &&
                   sizeof(Quit) == 4 && kFrameHead == 40 &&
-                  sizeof(Frame) == kFrameHead + kGlMaxDraws * sizeof(GlDraw) && sizeof(SpanMsg) == 8 &&
+                  sizeof(Frame) == kFrameHead + kGlMaxDraws * sizeof(GlDraw) + kGlCells * sizeof(GlCell) &&
+                  offsetof(GlCell, y0) == 2 && offsetof(GlCell, x1) == 4 && offsetof(GlCell, y1) == 6 &&
+                  sizeof(SpanMsg) == 8 &&
                   offsetof(SpanMsg, seq) == 4,
               "the wire layout: a layout change needs a kProto bump");
 static_assert(sizeof(Span) == 16 && offsetof(Span, y0) == 4 && offsetof(Span, y1) == 6 && offsetof(Span, x0) == 8 &&

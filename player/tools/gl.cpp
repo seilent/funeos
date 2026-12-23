@@ -617,7 +617,7 @@ Prog make_prog(Gpu& g, const char* fs, const char* vs = kVs)
     p.sel = gl.GetUniformLocation(p.id, "sel");
     p.ex = gl.GetUniformLocation(p.id, "ex");
     p.rec = gl.GetUniformLocation(p.id, "rec");
-    if (p.p < 0 || p.m < 0 || p.k < 0)
+    if (p.p < 0 || p.m < 0 || p.k < 0 || (!g.linked.empty() && p.p != g.linked[0].p))
         init_fail(gp::kErrGl, "program locations");
     gl.UseProgram(p.id);
     if (p.s0 >= 0)
@@ -739,11 +739,6 @@ bool blend_of(const GlDraw& d)
 
 float grid(float v) { return std::ceil(v * 16.0f - 0.5f) / 16.0f; }
 
-bool aligned(const float* m)
-{
-    return m[1] == 0 && m[4] == 0 && m[3] == 0 && m[7] == 0 && m[15] == 1 && m[0] != 0 && m[5] != 0;
-}
-
 bool own_copy(Gpu& g, Buf& b, const fd::GlRect* rect = nullptr)
 {
     if (!b.own) {
@@ -809,7 +804,24 @@ void draw_box(Gpu& g, const GlDraw& d)
     g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
-void draw(Gpu& g, const GlDraw& d)
+void draw_cells(Gpu& g, const Prog& p, const GlDraw& d, const fd::GlCell* cells)
+{
+    static float at[fd::kGlCells * 12];
+    const fd::GlRect& s = d.sub[0];
+    float w = (float)(s.x1 - s.x0), h = (float)(s.y1 - s.y0), *v = at;
+    uint32_t n = fd::gl_cells(d);
+    for (const fd::GlCell *c = cells + fd::gl_cell_at(d), *end = c + n; c < end; c++) {
+        float x0 = (float)(c->x0 - s.x0) / w, x1 = (float)(c->x1 - s.x0) / w;
+        float y0 = (float)(c->y0 - s.y0) / h, y1 = (float)(c->y1 - s.y0) / h;
+        const float two[12] = {x0, y0, x1, y0, x0, y1, x1, y0, x1, y1, x0, y1};
+        v = std::copy(two, two + 12, v);
+    }
+    g.gl.VertexAttribPointer((GLuint)p.p, 2, GL_FLOAT, 0, 0, at);
+    g.gl.DrawArrays(GL_TRIANGLES, 0, (GLsizei)(6 * n));
+    g.gl.VertexAttribPointer((GLuint)p.p, 2, GL_FLOAT, 0, 0, kQuad);
+}
+
+void draw(Gpu& g, const GlDraw& d, const fd::GlCell* cells = nullptr)
 {
     if (d.op == GlOp::Box) {
         draw_box(g, d);
@@ -822,7 +834,7 @@ void draw(Gpu& g, const GlDraw& d)
     float m[16];
     std::copy(d.m, d.m + 16, m);
     float lo[2] = {0, 0}, span[2] = {1, 1};
-    bool snap = g.snap_on && d.op != GlOp::Fill && &p != &g.strip && aligned(d.m) && g.vw > 0 && g.vh > 0;
+    bool snap = g.snap_on && d.op != GlOp::Fill && &p != &g.strip && fd::gl_upright(d.m) && g.vw > 0 && g.vh > 0;
     if (snap) {
         for (int ax = 0; ax < 2; ax++) {
             float size = ax ? g.vh : g.vw, sc = d.m[ax ? 5 : 0], at = d.m[ax ? 13 : 12];
@@ -885,7 +897,10 @@ void draw(Gpu& g, const GlDraw& d)
     };
     setup(p);
     blend(g, on);
-    g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    if (fd::gl_cells(d))
+        draw_cells(g, p, d, cells);
+    else
+        g.gl.DrawArrays(GL_TRIANGLE_STRIP, 0, 4);
 }
 
 int mix_used(const GlDraw& d)
@@ -1172,6 +1187,14 @@ void warm(Gpu& g)
             d.fmt = fmt;
             draw(g, d);
         }
+    const fd::GlCell two[] = {{0, 0, n, 1}, {0, 2, 1, n}};
+    d.op = GlOp::Quad;
+    d.fmt = fd::GlFmt::Premul;
+    d.filter = GlFilter::Nearest;
+    d.mode = fd::gl_cell_mode(0, 2);
+    draw(g, d, two);
+    d.mode = 0;
+    d.filter = GlFilter::Linear;
     d.op = GlOp::ScrimOver;
     d.fmt = fd::GlFmt::Opaque;
     d.sa[1] = 128;
@@ -1840,7 +1863,9 @@ void await_msg(Gpu& g)
 
 size_t frame_head(const gp::Frame& f, size_t n)
 {
-    return f.cmd.count <= fd::kGlMaxDraws ? std::min(n, gp::frame_bytes(f.cmd.count)) : n;
+    return f.cmd.count <= fd::kGlMaxDraws && n >= gp::frame_bytes(f.cmd.count)
+               ? std::min(n, gp::frame_bytes(f.cmd.count, fd::gl_cells_end(f.cmd)))
+               : n;
 }
 
 uint64_t undrawn_bytes(const unsigned char* t, const fd::GlFrameCmd* c)
@@ -1920,7 +1945,7 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
     bool dirty = gp::rebinds(c, [&](uint32_t id) { fresh.insert(id); });
     if constexpr (kUp) {
         drawn_ids(c, win().drawn);
-        upload(g, (const unsigned char*)&f + gp::frame_bytes(f.cmd.count), &win().drawn, true);
+        upload(g, (const unsigned char*)&f + frame_head(f, n), &win().drawn, true);
     } else {
         bool sum = g.own_log && g.sum.lines < kSumLines;
         std::set<uint32_t> made;
@@ -2023,7 +2048,7 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
         else if (d.op == GlOp::Mix)
             draw_mix(g, d, false);
         else
-            draw(g, d);
+            draw(g, d, gp::frame_cells(f));
         draw_timed(g, i + 1, at);
         if (issue)
             g.issue_us[i] = (float)(mono_us() - i_at);
@@ -2040,7 +2065,7 @@ void on_frame(Gpu& g, const gp::Frame& f, size_t n)
     if constexpr (!kNative) {
         queue(g, f.seq, c, recv, issued);
         if constexpr (kUp)
-            upload(g, (const unsigned char*)&f + gp::frame_bytes(f.cmd.count), &win().drawn, false);
+            upload(g, (const unsigned char*)&f + frame_head(f, n), &win().drawn, false);
         return;
     }
     int fence = gl_end(g, t);

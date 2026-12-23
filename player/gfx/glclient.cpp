@@ -1120,9 +1120,11 @@ GlRefuse GlClient::frame(uint32_t seq, const GlFrameCmd& cmd)
     gp::Frame& f = out_;
     f.seq = seq;
     f.cmd = cmd;
-    size_t n = gp::frame_bytes(cmd.count);
-    if (cmd.count > kGlMaxDraws || !gp::frame_ok(f, n, info_of))
+    uint32_t cells = gl_cells_end(cmd);
+    size_t n = gp::frame_bytes(cmd.count, cells);
+    if (cmd.count > kGlMaxDraws || cells > kGlCells || !gp::frame_ok(f, n, info_of, cmd.cells))
         return GlRefuse::Bad;
+    memcpy((unsigned char*)&f + gp::frame_bytes(cmd.count), cmd.cells, cells * sizeof(GlCell));
     int64_t t = now();
     {
         std::lock_guard<std::mutex> l(wmu_);

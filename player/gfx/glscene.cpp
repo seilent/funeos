@@ -28,7 +28,11 @@ void put32(std::vector<uint8_t>& v, uint32_t x)
 
 uint32_t set_draws(uint32_t proto) { return proto == 2 ? 64 : kGlMaxDraws; }
 
-size_t set_cmd(uint32_t proto) { return offsetof(GlFrameCmd, draws) + set_draws(proto) * sizeof(GlDraw); }
+size_t set_cmd(uint32_t proto)
+{
+    return proto >= glproto::kProtoCells ? sizeof(GlFrameCmd)
+                                         : offsetof(GlFrameCmd, draws) + set_draws(proto) * sizeof(GlDraw);
+}
 
 size_t set_frame(uint32_t proto) { return kFrameRaw - sizeof(GlFrameCmd) + set_cmd(proto); }
 

@@ -3800,7 +3800,7 @@ void App::gpu_cpu_tick()
     if (!backend_.after())
         return;
     gpu_cpu_layers();
-    full_redraw("gpu_cpu_tick");
+    page_redraw("gpu_cpu_tick");
 }
 
 namespace {
@@ -7079,7 +7079,7 @@ void App::feature_tick(int64_t now)
                 stack_[i].word = hub_.chrome().name(stack_[i].pivot);
             }
         if (!stack_.empty() && top() == PageId::Hub)
-            full_redraw("feature_tick");
+            page_redraw("feature_tick");
     }
     if (home_rows_wait(now))
         return;
@@ -8120,7 +8120,7 @@ void App::style_switch(int64_t now)
             home_under(now);
             phase_ = Phase::Home;
             motion_end(now);
-            full_redraw("style");
+            page_redraw("style");
             land_saver();
             mv_end(now);
             if (key_down_)
@@ -8142,7 +8142,7 @@ void App::style_switch(int64_t now)
             if (key_down_)
                 key_down_(style_on());
             if (back.empty()) {
-                full_redraw("style");
+                page_redraw("style");
             } else {
                 stack_root(back[0]);
                 if (back.size() > 1)
@@ -25716,7 +25716,7 @@ void App::adjust_close(bool revert, int64_t now)
     }
     over_ = Over::None;
     over_moving_ = over_closing_ = false;
-    full_redraw("adjust_close");
+    page_redraw("adjust_close");
 }
 
 void App::adjust_tick(int64_t now)
@@ -28633,7 +28633,7 @@ void App::fonts_ready()
         if (std::exchange(read_owed_, false))
             read_.retry_chrome();
     vol_owed_ = vol_owed_ || over_ != Over::Volume;
-    full_redraw("fonts_ready");
+    page_redraw("fonts_ready");
 }
 
 void App::set_background(bool on, int64_t now)
@@ -28654,7 +28654,7 @@ void App::set_background(bool on, int64_t now)
     over_dirty_ = over_dirty_ || over_ != Over::None;
     saver_.invalidate();
     lock_.invalidate();
-    full_redraw("set_background");
+    page_redraw("set_background");
 }
 
 void App::host_drop(int64_t now)
@@ -28764,6 +28764,12 @@ void App::full_redraw(const char* site)
         saver_.invalidate();
 }
 
+void App::page_redraw(const char* site)
+{
+    page_dirty_gen_++;
+    full_redraw(site);
+}
+
 Scheme App::pref_scheme(const Prefs& p)
 {
     return board::kBackgroundRow && p.background == Background::Black ? Scheme::Black : Scheme::Dark;
@@ -28791,7 +28797,7 @@ void App::scheme_switch(Scheme s)
     bd_shown_ = 0;
     bd_ask_ = true;
     bd_drop_ahead();
-    full_redraw("background");
+    page_redraw("background");
     if (started_)
         backend_.scheme_hold();
 }
@@ -32942,7 +32948,7 @@ void App::wake(int64_t now)
     lock_warm_due_ = false;
     bool keep = lock_keep(), same = keep && lock_gen() == lock_gen_;
     lock_warm_ = false;
-    full_redraw("wake");
+    page_redraw("wake");
     if (lock_armed_ && lock_on() && !storage_)
         lock_show(now, keep, same);
     lock_warm_set();
@@ -34994,7 +35000,7 @@ void App::gpu_lost()
     gpu_panel_.painted = false;
 #endif
     backend_.lost();
-    full_redraw("gpu_lost");
+    page_redraw("gpu_lost");
 }
 
 fd::Shown App::show(Frame& f, const FrameSources& ops, Presenter& p, int64_t now, FrameHooks& h, ShowOpts o)
@@ -37323,14 +37329,14 @@ Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, 
     int focus = page_focus(id), thumb = thumb_key(id), was = warm_focus_;
     PrepStamp key = twin_key(id), a = key, b = warm_key_;
     a.scroll = b.scroll;
-    bool same = gen == page_gen_ && warm_page_ == id && warm_full_ == full_gen_ && a == b && was != -2;
+    bool same = gen == page_gen_ && warm_page_ == id && warm_dirty_ == page_dirty_gen_ && a == b && was != -2;
     bool scrolled = key.scroll != warm_key_.scroll, twin = leave_gen_ != warm_leave_,
          told = twin && leave_gen_ - warm_leave_ == moves, thumbed = thumb != warm_thumb_;
     warm_page_ = id;
     warm_focus_ = focus;
     warm_thumb_ = thumb;
     warm_leave_ = leave_gen_;
-    warm_full_ = full_gen_;
+    warm_dirty_ = page_dirty_gen_;
     warm_key_ = key;
     Rect was_timed[DamageLog::kParts];
     int was_n = timed_n_;
@@ -56987,7 +56993,7 @@ void App::nav_layout()
     settings_.fit_bottom();
     drawn_.clear();
     menu_stale_ = peek_stale_ = staled("nav_layout");
-    full_redraw("nav_layout");
+    page_redraw("nav_layout");
 }
 
 unsigned App::nav_set_of(bool home, PageId id) const

@@ -3695,6 +3695,7 @@ private:
     TextStyle home_zoom_style() const;
     void track_text(std::string& artist, std::string& title) const;
     void full_redraw(const char* site);
+    void page_redraw(const char* site);
     void scheme_switch(Scheme s);
     void snapshot_page(int64_t now, bool hide_focus, bool covered, bool chrome = true);
     void snapshot_lift_end(int64_t now);
@@ -7077,7 +7078,7 @@ private:
     PrepStamp warm_key_;
     PageId warm_page_ = PageId::Hub;
     int warm_focus_ = -2, warm_thumb_ = -2;
-    uint64_t warm_full_ = 0;
+    uint64_t warm_dirty_ = 0, page_dirty_gen_ = 0;
     Rect page_twin_owe_;
     HeldRows damage_rows_;
     Rect timed_rows_[DamageLog::kParts];

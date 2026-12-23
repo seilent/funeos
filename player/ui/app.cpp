@@ -29814,6 +29814,8 @@ void App::tick_at(int64_t now)
         if (phase_ != Phase::NpEnter && np_.drop_held() && np_.unhold_drop())
             np_.invalidate("drop_owed", true);
     }
+    if (EqPane* q = over_ == Over::Sheet && (!over_moving_ || over_closing_) ? eq_pane() : nullptr)
+        q->settle_rows(now);
     tick_ns_ = prof::mono_ns();
     tick_from_ = wake_ns_ > 0 && wake_ns_ <= tick_ns_ ? wake_ns_ : tick_ns_;
     wake_ns_ = 0;

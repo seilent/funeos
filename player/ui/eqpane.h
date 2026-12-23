@@ -72,6 +72,7 @@ public:
     void land_rows();
     void ready_rows() { enter_ready_ = enter_held_; }
     void run_rows(int64_t now);
+    void settle_rows(int64_t now);
     bool touch_held() const { return touch_down_ && !touch_list_; }
     bool settled() const { return !list_.moving() && !list_.pressed() && !touch_down_; }
     bool still(int64_t now) const
@@ -176,6 +177,13 @@ private:
         int at = 0;
         Look from;
     };
+    struct Fade {
+        enum How { Rise, Hold, Fall } how = Fall;
+        uint64_t key = 0;
+        fx from = 0;
+        int64_t since = 0;
+        int at = 0;
+    };
     struct Drawn {
         ERow row;
         int top = 0, h = 0;
@@ -185,6 +193,7 @@ private:
     };
     struct Was {
         std::vector<uint64_t> keys;
+        uint64_t focus = 0;
         std::vector<Drawn> rows;
         Thumb thumb;
     };
@@ -199,6 +208,7 @@ private:
     Look look_of(int row, int64_t now) const;
     Look left_of(const Drawn& d, int64_t now) const;
     int drift(int row, int64_t now) const;
+    fx mix_of(int row, int64_t now) const;
     int drawn_row(fx y, int64_t now) const;
     void end_change();
     bool draw_row(Canvas& c, int i, int top, int64_t now, bool focused);
@@ -232,6 +242,7 @@ private:
     int out_ = 0, end_ = 0;
     std::vector<Step> enter_;
     std::vector<Drawn> leave_;
+    std::vector<Fade> fade_;
     std::vector<int> move_;
     Thumb was_thumb_;
     bool editing_ = false;

@@ -215,9 +215,13 @@ void EqPane::build(int64_t now, uint64_t focus)
     bool same = out.size() == rows_.v.size() &&
                 std::equal(out.begin(), out.end(), rows_.v.begin(),
                            [](const ERow& a, const ERow& b) { return row_key(a) == row_key(b); });
+    uint64_t lit = lit_.row >= 0 && lit_.row < was ? row_key(rows_.v[(size_t)lit_.row]) : 0;
     rows_.v = std::move(out);
-    if (!same)
+    if (!same) {
         end_change();
+        int row = 0, col = 0;
+        lit_.row = lit && rows_.find(lit, row, col) ? row : -1;
+    }
     shape_ = rows_.v.size();
     for (const ERow& r : rows_.v)
         shape_ = stamp_mix({shape_, row_key(r)});
@@ -517,6 +521,10 @@ bool EqPane::resize(bool add, int64_t now)
     if (enter_new(was, now) && add) {
         enter_held_ = true;
         enter_ready_ = false;
+        lit_.reset();
+        int row = list_.focus_row();
+        list_.set_focus(row > 0 ? row - 1 : row + 1, 0, now, false);
+        list_.set_focus(row, 0, now, false);
     }
     return true;
 }
@@ -524,6 +532,7 @@ bool EqPane::resize(bool add, int64_t now)
 EqPane::Was EqPane::was_rows(int64_t now) const
 {
     Was w;
+    w.focus = list_.focus_key();
     w.thumb = thumb(now);
     int e = change_ms(now);
     for (int i = 0; i < (int)rows_.v.size(); i++) {
@@ -534,8 +543,9 @@ EqPane::Was EqPane::was_rows(int64_t now) const
             continue;
         const Step* s = step_of(i);
         int top = list_.row_px(i);
-        w.rows.push_back({rows_.v[(size_t)i], top + drift(i, now), list_.row_px(i + 1) - top,
-                          list_.row_alpha(i, now, kOne, 0), look, s ? Step{k, s->at - e, s->from} : Step{}});
+        fx mix = lit_.on(i, now) && rows_.v[(size_t)i].value.empty() ? kOne : mix_of(i, now);
+        w.rows.push_back({rows_.v[(size_t)i], top + drift(i, now), list_.row_px(i + 1) - top, mix, look,
+                          s ? Step{k, s->at - e, s->from} : Step{}});
     }
     for (const Drawn& d : leave_) {
         Look look = left_of(d, now);
@@ -590,10 +600,26 @@ bool EqPane::enter_new(const Was& was, int64_t now)
         }
         enter.push_back({row_key(rows_.v[(size_t)i]), out + wait, {0, tok::motion_listChangeShift}});
     }
-    for (const Step& s : enter)
+    uint64_t focus = list_.focus_key();
+    int in = 0;
+    for (const Step& s : enter) {
         end = std::max(end, s.at + run);
+        if (s.key == focus)
+            in = std::max(0, s.at);
+    }
+    std::vector<Fade> fade;
+    for (const Drawn& d : was.rows) {
+        uint64_t k = row_key(d.row);
+        if (!rows_.find(k, row, col) || (k == focus ? d.mix >= list_.row_alpha(row, now, kOne, 0) : d.mix <= 0))
+            continue;
+        Fade::How how = k == focus ? Fade::Rise : k == was.focus ? Fade::Hold : Fade::Fall;
+        int at = how == Fade::Hold ? in : 0;
+        fade.push_back({how, k, d.mix, now, at});
+        end = std::max(end, at + ms_of(tok::motion_focusAlpha));
+    }
     enter_ = std::move(enter);
     leave_ = std::move(leave);
+    fade_ = std::move(fade);
     move_ = moves ? std::move(off) : std::vector<int>();
     was_thumb_ = was.thumb;
     out_ = out;
@@ -639,6 +665,25 @@ int EqPane::drift(int row, int64_t now) const
     return slid(move_[(size_t)row], change_ms(now) - out_);
 }
 
+fx EqPane::mix_of(int row, int64_t now) const
+{
+    fx mix = list_.row_alpha(row, now, kOne, 0);
+    if (enter_at_ < 0 || fade_.empty())
+        return mix;
+    uint64_t k = row_key(rows_.v[(size_t)row]);
+    int e = change_ms(now), d = ms_of(tok::motion_focusAlpha);
+    for (const Fade& f : fade_) {
+        if (f.key != k)
+            continue;
+        fx by = (fx)(std::clamp<int64_t>(now - f.since, 0, d) * kOne / d);
+        fx up = std::min(kOne, f.from + by), down = (fx)((int64_t)std::clamp(e - f.at, 0, d) * kOne / d);
+        mix = f.how == Fade::Rise   ? std::min(mix, up)
+              : f.how == Fade::Hold ? std::max(mix, up - down)
+                                    : std::max(mix, f.from - by);
+    }
+    return mix;
+}
+
 Thumb EqPane::thumb(int64_t now) const
 {
     Thumb t = thumb_of(list_);
@@ -668,6 +713,7 @@ void EqPane::end_change()
     enter_at_ = -1;
     enter_.clear();
     leave_.clear();
+    fade_.clear();
     move_.clear();
 }
 
@@ -797,7 +843,7 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
         return true;
     const ERow& r = rows_.v[(size_t)i];
     Look look = look_of(i, now);
-    fx mix = list_.row_alpha(i, now, kOne, 0), dim = dim_of(r, now);
+    fx mix = mix_of(i, now), dim = dim_of(r, now);
     bool lit = rest_ ? i == step_row_ && step_lit_ : lift_ ? lit_.up_on(i, now) : lit_.on(i, now);
     fx ta = lit ? tok::alpha_full : title_alpha(mix, dim);
     bool edit = editing_ && focused;
@@ -808,6 +854,8 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
     bool bare = rest_ || lift_;
     if (!bare && glow_.key() == i && !lit && !glow_.live(now))
         glow_.clear();
+    if (!bare && key_glow_ && glow_.key() == i && look.in < kOne)
+        glow_.down(i, now);
     if (!bare && back_glow_.key() == i && !back_glow_.live(now))
         back_glow_.clear();
     if (PressGlow* p = bare || look.in < kOne     ? nullptr
@@ -1023,6 +1071,17 @@ void EqPane::run_rows(int64_t now)
     dirty_ = true;
 }
 
+void EqPane::settle_rows(int64_t now)
+{
+    auto over = [now](const Fade& f) {
+        return f.how == Fade::Fall && now - f.since >= ms_of(tok::motion_focusAlpha);
+    };
+    if (!enter_held_ || std::none_of(fade_.begin(), fade_.end(), over))
+        return;
+    fade_.erase(std::remove_if(fade_.begin(), fade_.end(), over), fade_.end());
+    list_.invalidate();
+}
+
 EqPane::Act EqPane::event(const Event& e, int64_t now)
 {
     dirty_ = dirty_ || stage_drawn_;
@@ -1030,7 +1089,9 @@ EqPane::Act EqPane::event(const Event& e, int64_t now)
     switch (e.kind) {
     case Ev::KnobCw:
     case Ev::KnobCcw: {
-        list_.move(e.kind == Ev::KnobCw ? 1 : -1, now);
+        if (list_.move(e.kind == Ev::KnobCw ? 1 : -1, now))
+            for (Fade& f : fade_)
+                f.at = std::min(f.at, change_ms(now));
         if (key_glow_ && glow_.key() >= 0 && glow_.key() != list_.focus_row()) {
             std::swap(glow_, back_glow_);
             back_glow_.fade(now);
@@ -1044,7 +1105,8 @@ EqPane::Act EqPane::event(const Event& e, int64_t now)
         return activate(now);
     case Ev::TouchDown: {
         int row = ListView::kByPlace;
-        if (enter_at_ >= 0) {
+        bool mid = enter_at_ >= 0;
+        if (mid) {
             row = drawn_row(e.y, now);
             enter_held_ = enter_ready_ = false;
             end_change();
@@ -1059,6 +1121,10 @@ EqPane::Act EqPane::event(const Event& e, int64_t now)
         if (touch_list_) {
             list_.press(e.x, e.y, e.ms, now, row);
             if (list_.pressed_row() >= 0) {
+                if (mid) {
+                    list_.ensure_visible(now);
+                    list_.scroll().land();
+                }
                 lit_.down(list_.pressed_row(), list_.focus_end());
                 glow_.down(list_.pressed_row(), now);
             }

@@ -4769,8 +4769,7 @@ std::string fonts_dir();
     if ((sf_at("pledit", "full") && !shot_pad(dirs.root + "/Road Trip.m3u8", kListReadMax - 4)) ||
         ((sf_at("pledit", "favfull") || sf_at("fav", "full")) &&
          !shot_pad(dirs.root + "/" + kFavoritesFile, kListReadMax - 4)) ||
-        ((sf_at("playlists", "favunread") || sf_at("fav", "unread")) &&
-         !shot_pad(dirs.root + "/" + kFavoritesFile, kListReadMax + 1)) ||
+        (sf_at("playlists", "favunread") && !shot_pad(dirs.root + "/" + kFavoritesFile, kListReadMax + 1)) ||
         (big_list && !shot_pad(dirs.root + "/Playlists/too big.m3u8", kListReadMax + 1))) {
         fprintf(stderr, "funeos: shot %s: a list fixture under %s not written\n", screen.c_str(), dirs.root.c_str());
         return 1;
@@ -10833,18 +10832,29 @@ std::string fonts_dir();
         std::string how = f.size() > 2 ? f[2] : "";
         if (how == "card")
             acts.push_back({at - 10, [&favs](int) { favs.reload(); }});
-        if (how == "unread")
-            acts.push_back({at - 10, [&favs](int) {
-                                favs.reload();
-                                favs.loaded(-EFBIG, {}, 0);
-                            }});
         if (how == "ro")
             app.set_root_access([](const char*, int) {
                 errno = EROFS;
                 return -1;
             });
         std_tap(at, tok::npRingX2, tok::npRingY);
-        if (how == "off") {
+        if (how == "unread") {
+            acts.push_back({at + 3980, [&player, &favs, &broken](int) {
+                                if (!favs.has(player.track())) {
+                                    fprintf(stderr, "funeos: shot fav: the heart is not lit before the failed read\n");
+                                    broken = true;
+                                }
+                            }});
+            acts.push_back({at + 3990, [&favs, &broken, &dirs, shot_pad](int) {
+                                if (!shot_pad(dirs.root + "/" + kFavoritesFile, kListReadMax + 1)) {
+                                    fprintf(stderr, "funeos: shot fav: favorites not padded\n");
+                                    broken = true;
+                                }
+                                favs.reload();
+                                favs.loaded(-EFBIG, {}, 0);
+                            }});
+        }
+        if (how == "off" || how == "unread") {
             at += 4000;
             std_tap(at, tok::npRingX2, tok::npRingY);
         }
@@ -10852,9 +10862,9 @@ std::string fonts_dir();
         if (how == "full")
             acts.push_back({end - 50, [toast_check](int) { toast_check(kFavsFull); }});
         if (how == "unread")
-            acts.push_back({end - 50, [toast_check, &broken, &favs](int) {
-                                if (!favs.unreadable()) {
-                                    fprintf(stderr, "funeos: shot fav: favorites read\n");
+            acts.push_back({end - 50, [toast_check, &broken, &favs, &player](int) {
+                                if (!favs.unreadable() || favs.has(player.track())) {
+                                    fprintf(stderr, "funeos: shot fav: favorites read or the heart still lit\n");
                                     broken = true;
                                 }
                                 toast_check(kFavsUnreadable);

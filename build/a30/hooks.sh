@@ -345,10 +345,11 @@ hook_kernel() {
             done
             ;;
         boot)
-            local n
+            local n name=ROOTFS
+            [[ ${6:-} != writer ]] || name=RECOVERY
             stage_ramdisk "$1" "$2" "${@:6}"
             python3 "$repo/build/lib/cpio.py" write "$1" "$2" "$epoch" "$3" || die "${3##*/}: cpio.py write failed"
-            python3 -I "$here/mkboot.py" own "$u/$kern/part/2.bin" "$3" "$4" > "$5" ||
+            python3 -I "$here/mkboot.py" own "$u/$kern/part/2.bin" "$3" "$4" "$name" > "$5" ||
                 { cat "$5" >&2; die "mkboot.py own of ${4##*/} failed"; }
             n=$(stat -c %s "$4")
             (( n <= boot_max )) || die "${4##*/} $n bytes, over boot_max $boot_max"
@@ -375,7 +376,8 @@ hook_kernel() {
             ;;
         ramdisk_check)
             local f p
-            python3 -I "$here/mkboot.py" check "$u/$kern/part/2.bin" "$2" "$3" "$boot_max" || die "${3##*/} check failed"
+            python3 -I "$here/mkboot.py" check "$u/$kern/part/2.bin" "$2" "$3" "$boot_max" "$4" ||
+                die "${3##*/} check failed"
             python3 "$repo/build/lib/cpio.py" check "$1" "$3" "$epoch" 40 || die "${3##*/} ramdisk check failed"
             ! grep -qE '^\./(usr/bin/adbd|etc/init\.d/S05adb|usr/bin/funeos) ' "$1" ||
                 die "the ${3##*/} ramdisk holds adbd, S05adb or the player"
@@ -400,7 +402,7 @@ hook_kernel() {
                 die "no $dir/recovery.img, writer.img or writer.files, run BOARD=$b build/a30/fw.sh rootfs"
             rm -rf "${t:?}"
             mkdir -p "$t"
-            hook_kernel ramdisk_check "$dir/ramdisk.files" "$dir/ramdisk.img" "$out/boot.img"
+            hook_kernel ramdisk_check "$dir/ramdisk.files" "$dir/ramdisk.img" "$out/boot.img" ROOTFS
             [[ $(sha256sum < "$out/tz.img" | cut -c1-64) == $(awk -v i="$tee" '$1 == i && $2 == "5.bin" {print $4}' "$here/stock.txt") ]] ||
                 die "tz.img is not $tee 5.bin"
             if [[ $devroot == 1 ]]; then
@@ -412,7 +414,7 @@ hook_kernel() {
             echo "fw-$b: boot.img the $kern boot but ramdisk_size and id, its ramdisk our early stage" \
                 "($([[ $devroot == 1 ]] && echo "dev root" || echo "the stamped android partition")), no adbd, S05adb," \
                 "player, guarded script$([[ $devroot == 1 ]] || echo " or dev root"); tz.img $tee 5.bin"
-            hook_kernel ramdisk_check "$dir/writer.files" "$dir/writer.img" "$dir/recovery.img"
+            hook_kernel ramdisk_check "$dir/writer.files" "$dir/writer.img" "$dir/recovery.img" RECOVERY
             p=$(python3 "$repo/build/lib/cpio.py" find "$dir/recovery.img" funeos-root) ||
                 die "the recovery.img ramdisk not read"
             [[ -z $p ]] || die "${p%% *} in the recovery.img ramdisk names the dev root funeos-root"
@@ -435,9 +437,9 @@ hook_kernel() {
                     die "the recovery.img ramdisk's funeos-writer lacks the firmware test key of a $tc build"
             fi
             echo "fw-$b: recovery.img the $kern boot but ramdisk_size and id, within boot_max $boot_max, its ramdisk" \
-                "the writer: build/a30/early/writer as init, whose one power command is its" \
-                "funeos-writer run; sync; poweroff -f, the $tc build's funeos-writer, no adbd, S05adb, player, dev root" \
-                "or guarded script"
+                "under a MediaTek header named RECOVERY, the writer: build/a30/early/writer as init, whose one power" \
+                "command is its funeos-writer run; sync; poweroff -f, the $tc build's funeos-writer, no adbd, S05adb," \
+                "player, dev root or guarded script"
             ;;
         name)
             echo "$(awk '$1 == "banner" {print $4}' "$kpins"), Sony $kern"

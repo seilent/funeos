@@ -36993,8 +36993,12 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
     if (!later || !m.painted)
         return;
     a.gpu_bind_arrive(m, a.mv_.arrive_opaque);
-    if (!m.over && m.rows < std::min(m.t.h, m.avail))
-        a.backend_.upload(gl::MvB1, m, slack);
+    bool fill = !m.over && m.rows < std::min(m.t.h, m.avail);
+    bool both = !m.over && m.rows >= m.t.h && a.mv_.swapped && a.hub_page(a.mv_.to) && !a.move_.reversed();
+    GpuSpan sp{nullptr, kScreen, Rect{0, 0, m.t.w, m.t.h}};
+    SlotDamage d = sp.damage();
+    if (fill || both)
+        a.backend_.upload(gl::MvB1, m, slack, both, both ? &d : nullptr);
 }
 
 namespace {

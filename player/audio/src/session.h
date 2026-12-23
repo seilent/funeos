@@ -154,6 +154,8 @@ private:
     mutable uint64_t pos_last_ = 0;
     mutable uint32_t pos_speed_ = kStretchUnity;
     uint32_t cur_speed_ = kStretchUnity;
+    int32_t cur_gain_ = 0;
+    int8_t cur_tube_ = kTubeUntagged;
     uint32_t stop_count_ = 0, stop_key_ = 0;
     bool stale_started_ = false, stop_hit_ = false;
     uint32_t took_live_ = 0, guards_ = 0, held_cur_ = 0, held_dec_ = 0;

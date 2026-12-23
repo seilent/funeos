@@ -147,6 +147,9 @@ ThroughEnd through_tracks(const Snapshot& snap, const Folders* folders, const Th
 
 inline constexpr char kLoudFile[] = "loudness.bin";
 constexpr size_t kLoudMax = 65535;
+constexpr int32_t kLevelTarget[2] = {-1800, -2300};
+constexpr int32_t kLevelStart[2] = {-500, -1000};
+constexpr size_t kLevelFloor = 16;
 
 struct LoudRec {
     uint64_t id;
@@ -273,6 +276,8 @@ public:
     bool has_nos() const { return eng_ ? eng_->has_nos() : board::kNosFilter >= 0; }
     void set_balance(int half_db);
     void set_replaygain(ReplayGain mode);
+    void set_level(Normalization level);
+    int32_t level_gain(const LibTrack& t) const;
     void set_crossfade(int seconds);
     void set_crossfeed(Crossfeed c);
     void set_tube(Tube t);
@@ -636,6 +641,7 @@ private:
     bool in_root(const std::string& p) const;
     int32_t gain_of(uint32_t row) const;
     int8_t tube_of(uint32_t row) const;
+    bool loud_wanted(uint32_t row) const;
     void paths_of(const std::vector<uint32_t>& tracks, std::vector<std::string>& paths, std::vector<fa::Span>& spans,
                   std::vector<uint32_t>& rows) const;
     bool move_one(uint32_t slot, int dir);
@@ -703,6 +709,8 @@ private:
     void save_loud();
     const LoudRec* find_loud(uint64_t id) const;
     void put_loud(const LoudRec& r);
+    bool set_gains();
+    void take_louds();
 
     fa::Engine* eng_ = nullptr;
     Persist* persist_ = nullptr;
@@ -757,6 +765,8 @@ private:
     int64_t fill_hold_ = 0;
 #endif
     ReplayGain rg_ = ReplayGain::Off;
+    Normalization level_ = Normalization::Off;
+    int32_t set_gain_[2] = {kLevelStart[0], kLevelStart[1]};
     Tube tube_ = Tube::Off;
     int xfade_s_ = 0;
     std::thread eq_th_;

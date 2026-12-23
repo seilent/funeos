@@ -864,6 +864,7 @@ public:
     bool web_card_playing() const;
     int link_usb() const { return sys_ ? (int)sys_->usb_row() : -1; }
     LinkResult web_play_gate(bool& paused);
+    int32_t web_level_gain(const LibTrack& t) const { return player_ ? player_->level_gain(t) : 0; }
     void web_play_resume(const char* why);
     void web_play_log(PlayEntry& e, int64_t boot) { write_play(e, boot, false); }
     std::vector<std::string> web_busy() const;

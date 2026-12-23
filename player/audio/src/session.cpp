@@ -32,6 +32,12 @@ void Session::feed(bool fresh, uint64_t frame, uint32_t rate, bool start)
     uint32_t row = q_->row_at(slot);
     entries.push_back(entry(row));
     keys.push_back(q_->key(row));
+    if (!fresh && keys[0] == cur_key_) {
+        entries[0].gain = cur_gain_;
+        entries[0].tube = cur_tube_;
+    }
+    cur_gain_ = entries[0].gain;
+    cur_tube_ = entries[0].tube;
     last_slot_ = slot;
     std::vector<uint32_t> ahead = q_->follow(slot, kFeedAhead);
     if (stop_key_ && stop_key_ != keys[0]) {
@@ -138,7 +144,7 @@ bool Session::fed_changed() const
         if (k != stop_key_ && refused_.count(k))
             continue;
         auto it = fed_.find(k);
-        if (it != fed_.end() && it->first != decoding_key_) {
+        if (it != fed_.end() && (k != decoding_key_ || k == cur_key_)) {
             QueueEntry e = entry(r, prev);
             if (e.gain != it->second.gain || e.tube != it->second.tube || e.gapless != it->second.gapless ||
                 e.speed != it->second.speed)
@@ -518,6 +524,7 @@ bool Session::handle(const EngineEvent& ev)
             (expecting_ && ev.track != cur_key_ && !fed_.count(ev.track)))
             return false;
         expecting_ = false;
+        bool again = pos_valid_ && !ev.frame;
         pos_valid_ = true;
         stream_rate_ = ev.fmt.rate;
         pos_gen_ = ev.gen;
@@ -525,9 +532,16 @@ bool Session::handle(const EngineEvent& ev)
         pos_speed_ = ev.speed;
         refused_.clear();
         if (q_->select_key(ev.track)) {
-            if (ev.track != cur_key_) {
-                auto it = fed_.find(ev.track);
-                cur_speed_ = it != fed_.end() ? it->second.speed : speed_ ? speed_(q_->current_row()) : kStretchUnity;
+            auto it = fed_.find(ev.track);
+            if (it != fed_.end() && (ev.track != cur_key_ || again)) {
+                cur_speed_ = it->second.speed;
+                cur_gain_ = it->second.gain;
+                cur_tube_ = it->second.tube;
+            } else if (ev.track != cur_key_) {
+                QueueEntry e = entry(q_->current_row());
+                cur_speed_ = e.speed;
+                cur_gain_ = e.gain;
+                cur_tube_ = e.tube;
             }
             cur_key_ = ev.track;
         }

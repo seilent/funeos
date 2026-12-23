@@ -109,6 +109,7 @@ export class Player {
     this.wired = null;
     this.nodes = [];
     this.rg = 'off';
+    this.level = 'off';
     this.mode = 'off';
     this.thru = null;
     this.thruKey = null;
@@ -125,7 +126,14 @@ export class Player {
         this.thruKey = null;
       this.mode = mode;
       this.regain();
-      this.through();
+      const level = setting(b.text, 'normalization');
+      if (level !== this.level) {
+        this.level = level;
+        this.dropPre();
+        this.prefetch();
+      } else {
+        this.through();
+      }
     });
     app.eq.on(() => this.wire());
     app.on('lost', (why) => {
@@ -475,6 +483,7 @@ export class Player {
     if (!row || this.waitLead)
       return;
     let rep;
+    const level = this.level;
     try {
       rep = await this.ask(row);
     } catch (e) {
@@ -488,7 +497,7 @@ export class Player {
       this.waitLead = !late;
       return;
     }
-    this.pre = { row, rep };
+    this.pre = { row, rep, dead: level !== this.level };
     this.spare.src = this.url(rep);
   }
 
@@ -627,7 +636,7 @@ export class Player {
     const begin = rep.beginMs || 0;
     const end = rep.endMs || 0;
     this.play = { id: rep.playId, begin, end, dur: rep.durationMs || 0, mime: rep.mime, gainTrack: rep.gainTrack || 0,
-      gainAlbum: rep.gainAlbum || 0, from: begin + at };
+      gainAlbum: rep.gainAlbum || 0, untagged: !!rep.untagged, from: begin + at };
     this.regain();
     this.sentAt = 0;
     if (pre) {
@@ -1043,7 +1052,7 @@ export class Player {
 
   replay() {
     const p = this.play;
-    const mb = !p ? 0 : this.rg === 'track' ? p.gainTrack : this.rg === 'album' ? p.gainAlbum : 0;
+    const mb = !p ? 0 : p.untagged || this.rg === 'track' ? p.gainTrack : this.rg === 'album' ? p.gainAlbum : 0;
     return 10 ** (Math.max(-GAIN_MB, Math.min(GAIN_MB, mb)) / 2000);
   }
 

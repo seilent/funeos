@@ -165,6 +165,25 @@ int tube_steps(double ref, int applied)
 
 bool loud_below(const LoudRec& r, uint64_t id) { return r.id < id; }
 
+bool rg_tagged(const LibTrack& t) { return t.track_gain != kNoGain || t.album_gain != kNoGain; }
+
+int32_t rec_gain(const LoudRec& r, int32_t target)
+{
+    if (r.lufs == fa::kLoudSilent)
+        return 0;
+    int lim = (int)std::floor(-2000.0 * std::log10((double)(r.peak ? r.peak : kPeakOne) / kPeakOne));
+    return std::min({target - r.lufs, lim, kGainCap});
+}
+
+void log_loud(const std::string& path, int16_t lufs, uint16_t peak, uint32_t ms)
+{
+    if (lufs == fa::kLoudSilent)
+        log_info("funeos: loudness %s: silent, %u ms\n", bt_masked(path).c_str(), ms);
+    else
+        log_info("funeos: loudness %s: %.2f LUFS, peak %.4f, %u ms\n", bt_masked(path).c_str(), lufs / 100.0,
+                 (double)peak / kPeakOne, ms);
+}
+
 }
 
 void keep_rows(PlayReq& r, const std::vector<uint8_t>& keep)
@@ -301,6 +320,7 @@ Player::Player(fa::Engine* eng, uint32_t seed) : eng_(eng), q_(seed), session_(e
         uint32_t a;
         return books_on() && chapter_of(track_of_row(row), a);
     });
+    session_.set_loud([this](uint32_t row) { return loud_wanted(row); });
     session_.set_start_hook([this] {
         start_failed_ = false;
         if (start_hook_)
@@ -724,7 +744,7 @@ void Player::set_tube(Tube t)
     if (!eng_)
         return;
     eng_->set_tube((int)t);
-    if (rg_ == ReplayGain::Off && was != (t != Tube::Off))
+    if ((rg_ == ReplayGain::Off || !loud_.empty()) && was != (t != Tube::Off))
         session_.regain();
 }
 
@@ -745,14 +765,35 @@ void Player::set_replaygain(ReplayGain mode)
         session_.regain();
 }
 
+void Player::set_level(Normalization level)
+{
+    if (level == level_)
+        return;
+    level_ = level;
+    if (eng_)
+        session_.regain();
+}
+
+int32_t Player::level_gain(const LibTrack& t) const
+{
+    if (level_ == Normalization::Off || rg_tagged(t) || t.depth == 1)
+        return 0;
+    int l = (int)level_ - 1;
+    const LoudRec* r = find_loud(t.id);
+    return r && r->dur_ms == t.dur_ms ? rec_gain(*r, kLevelTarget[l]) : set_gain_[l];
+}
+
 int32_t Player::gain_of(uint32_t row) const
 {
-    if (rg_ == ReplayGain::Off)
+    if (rg_ == ReplayGain::Off && level_ == Normalization::Off)
         return 0;
     uint32_t t = track_of_row(row);
     if (const TrackView* v = remote_.get(t))
-        return replay_gain(*v, rg_);
-    return t == kNone || !snap_ || t >= snap_->tracks() ? 0 : replay_gain(snap_->track(t), rg_);
+        return rg_ == ReplayGain::Off ? 0 : replay_gain(*v, rg_);
+    if (t == kNone || !snap_ || t >= snap_->tracks())
+        return 0;
+    const LibTrack& tr = snap_->track(t);
+    return rg_tagged(tr) || tr.depth == 1 ? replay_gain(tr, rg_) : level_gain(tr);
 }
 
 int8_t Player::tube_of(uint32_t row) const
@@ -762,7 +803,27 @@ int8_t Player::tube_of(uint32_t row) const
     uint32_t t = track_of_row(row);
     if (const TrackView* v = remote_.get(t))
         return int8_t(tube_offset(*v, rg_));
-    return int8_t(t == kNone || !snap_ || t >= snap_->tracks() ? fa::kTubeUntagged : tube_offset(snap_->track(t), rg_));
+    if (t == kNone || !snap_ || t >= snap_->tracks())
+        return fa::kTubeUntagged;
+    const LibTrack& tr = snap_->track(t);
+    if (tube_ == Tube::Off || rg_tagged(tr) || tr.depth == 1)
+        return int8_t(tube_offset(tr, rg_));
+    int32_t applied = level_gain(tr);
+    const LoudRec* r = find_loud(tr.id);
+    bool measured = r && r->dur_ms == tr.dur_ms && r->lufs != fa::kLoudSilent;
+    return int8_t(measured ? tube_steps(-1800 - r->lufs, applied) : tube_steps(-1200, applied));
+}
+
+bool Player::loud_wanted(uint32_t row) const
+{
+    if (level_ == Normalization::Off)
+        return false;
+    uint32_t t = track_of_row(row);
+    if (t == kNone || remote_track(t) || !snap_ || t >= snap_->tracks())
+        return false;
+    const LibTrack& tr = snap_->track(t);
+    const LoudRec* r = find_loud(tr.id);
+    return !rg_tagged(tr) && tr.depth != 1 && (!tr.dur_ms || tr.dur_ms >= 400) && !(r && r->dur_ms == tr.dur_ms);
 }
 
 void Player::set_crossfade(int seconds)
@@ -1168,6 +1229,7 @@ void Player::attach_card(const std::string& dir, bool adopted)
         idx_miss_.clear();
         card_ = dir;
         load_loud(card_);
+        set_gains();
         queue_saved_ = false;
         queue_gone_ = false;
         area_tried_ = true;
@@ -1286,9 +1348,11 @@ void Player::set_library(std::shared_ptr<const Snapshot> s, std::vector<std::str
     not_read_ = std::move(not_read);
     std::fill(rows_.begin(), rows_.end(), kUnresolved);
     std::vector<uint32_t>().swap(by_id_);
-    if (!cards_ && loud_dir_ != dir_)
+    if (!cards_ && loud_dir_ != dir_) {
         load_loud(dir_);
-    if (eng_ && (rg_ != ReplayGain::Off || tube_ != Tube::Off))
+        set_gains();
+    }
+    if (eng_ && (rg_ != ReplayGain::Off || level_ != Normalization::Off || tube_ != Tube::Off))
         session_.regain();
     if (cards_ && !area_tried_ && card_.empty() && q_.empty() && snap_ && area_rel(snap_->prefix()))
         load_area();
@@ -3775,6 +3839,7 @@ bool Player::tick(int64_t now)
         if (session_.stop_hit())
             cancel_append();
         take_indexes();
+        take_louds();
         if (loud_dirty_ && now - loud_saved_ >= kLoudSaveMs)
             save_loud();
         uint32_t w = eng_->loss_word(), first = eng_->first_word();
@@ -4837,6 +4902,48 @@ void Player::move_loud(const std::vector<std::pair<uint64_t, uint64_t>>& moves)
     loud_.erase(std::unique(loud_.begin(), loud_.end(), [](const LoudRec& a, const LoudRec& b) { return a.id == b.id; }),
                 loud_.end());
     loud_dirty_ = true;
+}
+
+bool Player::set_gains()
+{
+    bool moved = false;
+    for (int l = 0; l < 2; l++) {
+        int32_t g = kLevelStart[l];
+        if (loud_.size() >= kLevelFloor) {
+            std::vector<int32_t> gs;
+            gs.reserve(loud_.size());
+            for (const LoudRec& r : loud_)
+                gs.push_back(rec_gain(r, kLevelTarget[l]));
+            auto mid = gs.begin() + (long)(gs.size() - 1) / 2;
+            std::nth_element(gs.begin(), mid, gs.end());
+            g = std::min(*mid, -1);
+        }
+        moved = moved || g != set_gain_[l];
+        set_gain_[l] = g;
+    }
+    return moved;
+}
+
+void Player::take_louds()
+{
+    bool any = false;
+    fa::LoudDone d;
+    while (eng_->take_loud(d)) {
+        int row = q_.row_of_key(d.key);
+        uint32_t t = row < 0 ? kNone : track_of_row((uint32_t)row);
+        if (t == kNone || remote_track(t) || !snap_ || t >= snap_->tracks())
+            continue;
+        const LibTrack& tr = snap_->track(t);
+        fa::Span sp = q_.span((uint32_t)row);
+        if (sp.begin_ms != d.begin_ms || sp.end_ms != d.end_ms || rg_tagged(tr) || tr.depth == 1)
+            continue;
+        put_loud(LoudRec{tr.id, tr.dur_ms, d.lufs, d.peak});
+        any = true;
+        if (log_info_on())
+            log_loud(q_.path((uint32_t)row), d.lufs, d.peak, tr.dur_ms);
+    }
+    if (any && session_.fed_changed())
+        requeue();
 }
 
 void Player::take_words(uint32_t loss, uint32_t first)

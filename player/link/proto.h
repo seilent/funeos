@@ -43,7 +43,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "6238ed73-a581-4335-9d8a-df1ecf688118"},
     {"magic", "0x50434446"},
     {"major", "1"},
-    {"minor", "53"},
+    {"minor", "54"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "16384"},
@@ -1153,6 +1153,7 @@ inline constexpr Tag kTags[] = {
     {"WEB_PLAY.reply", 8, "gainTrack", "i32", Kind::I32, false},
     {"WEB_PLAY.reply", 9, "gainAlbum", "i32", Kind::I32, false},
     {"WEB_PLAY.reply", 10, "handoffMs", "u32", Kind::U32, false},
+    {"WEB_PLAY.reply", 11, "untagged", "bool", Kind::Bool, false},
     {"WEB_PLAYED", 1, "playId", "u32", Kind::U32, false},
     {"WEB_PLAYED", 2, "positionMs", "u32", Kind::U32, false},
     {"WEB_PLAYED", 3, "playing", "bool", Kind::Bool, false},
@@ -1439,12 +1440,12 @@ inline constexpr Tag kTags[] = {
     {"ScrobSvcRow", 2, "row", "WEB_SCROB_ROW", Kind::Enum, false},
     {"ScrobSvcRow", 3, "user", "str", Kind::Str, false},
 };
-inline constexpr int kTagCount = 875;
+inline constexpr int kTagCount = 876;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x50434446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 53;
+inline constexpr int64_t minor = 54;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 16384;
@@ -2875,6 +2876,7 @@ inline constexpr uint8_t endMs = 7;
 inline constexpr uint8_t gainTrack = 8;
 inline constexpr uint8_t gainAlbum = 9;
 inline constexpr uint8_t handoffMs = 10;
+inline constexpr uint8_t untagged = 11;
 }
 namespace WEB_PLAYED {
 inline constexpr uint8_t playId = 1;

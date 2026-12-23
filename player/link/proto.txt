@@ -1,7 +1,7 @@
 const uuid 6238ed73-a581-4335-9d8a-df1ecf688118
 const magic 0x50434446
 const major 1
-const minor 53
+const minor 54
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 16384
@@ -1072,6 +1072,7 @@ tag WEB_PLAY.reply 7 endMs u32 one
 tag WEB_PLAY.reply 8 gainTrack i32 one
 tag WEB_PLAY.reply 9 gainAlbum i32 one
 tag WEB_PLAY.reply 10 handoffMs u32 one
+tag WEB_PLAY.reply 11 untagged bool one
 msg WEB_PLAYED 0x6a app push
 tag WEB_PLAYED 1 playId u32 one
 tag WEB_PLAYED 2 positionMs u32 one

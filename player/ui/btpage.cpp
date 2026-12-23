@@ -968,6 +968,28 @@ Rect BtPage::row_rect(int i, int pad) const
     return Rect{0, row_px(i) - pad, kPortraitW, row_px(i + 1) + pad}.intersect(kScreen);
 }
 
+int BtPage::focus_part() const
+{
+    if (pivot_ == Settings)
+        return 3 + settings_focus();
+    if (pivot_ == Pairing)
+        return 2;
+    return pivot_ == Phone && phone_focus_ != 2 ? phone_focus_ : -1;
+}
+
+Rect BtPage::focus_part_rect(int part, int pad) const
+{
+    if (part > 2)
+        return row_rect(part - 3, pad);
+    if (part == 1)
+        return phone_rect();
+    if (part)
+        return {};
+    fx x1, y0, y1;
+    block_box(x1, y0, y1);
+    return Rect{0, px(y0) - pad, kPortraitW, px(y1) + pad}.intersect(kScreen);
+}
+
 uint64_t BtPage::row_stamp(int i) const { return stamp_mix({hash64(settings_title(i)), hash64(settings_value(i))}); }
 
 void BtPage::row_parts(int i, int top, SettingsParts& p, const LineBox& box) const

@@ -266,6 +266,8 @@ public:
     std::string pairing_state(int64_t now) const;
     bool bond_pending() const;
     int focus_row() const { return pivot_ == Settings ? settings_focus() : list_.focus_row(); }
+    int focus_part() const;
+    Rect focus_part_rect(int part, int pad) const;
     EqPane& eq_pane() { return eq_; }
     const EqPane& eq_pane() const { return eq_; }
     bool settings_box(int i, fx& x1, fx& y0, fx& y1) const;

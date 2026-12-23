@@ -3948,7 +3948,7 @@ int item_sub_layer_h()
     return item_layer_h(role::homeSubtitle) + ((tok::nameLines >> kFxBits) - 1) * hud_text_h(role::homeSubtitle);
 }
 
-constexpr int kFocusCols = 256;
+constexpr int kFocusCols = 256, kPartFocus = -3;
 
 }
 
@@ -37799,7 +37799,7 @@ void App::np_page_land(PageId id)
 
 void App::np_page_focus(PageId id, int64_t at)
 {
-    ListView* v = id == PageId::Settings ? nullptr : list_view(id);
+    ListView* v = id == PageId::Settings ? nullptr : rest_list(id);
     int was = np_page_focus_, to = page_focus(id), n = 0, ns = -1;
     Rect parts[4], spans[4], rows[4];
     if (v && was >= 0 && to >= 0) {
@@ -38215,7 +38215,9 @@ int App::page_focus(PageId id)
 {
     if (id == PageId::Settings)
         return settings_.focus_row() * kFocusCols;
-    ListView* v = list_view(id);
+    if (int part = id == PageId::Bt ? bt_page_.focus_part() : -1; part >= 0)
+        return kPartFocus - part;
+    ListView* v = rest_list(id);
     return v ? v->focus_row() * kFocusCols + v->focus_col() : -1;
 }
 
@@ -38312,17 +38314,18 @@ Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, 
 
 Rect App::page_focus_band(PageId id, int focus, Rect clip)
 {
+    Scope scope(page_fit(id), "move");
+    int reach = px(tok::pressGlowDilate) + px(tok::pressGlow) + 2;
+    if (focus <= kPartFocus)
+        return bt_page_.focus_part_rect(kPartFocus - focus, reach).intersect(clip);
     if (focus < 0)
         return kScreen;
     Rect r = press_rows(id, focus / kFocusCols);
     if (!r.empty())
         return r.intersect(clip);
-    ListView* v = id == PageId::Settings ? nullptr : list_view(id);
+    ListView* v = id == PageId::Settings ? nullptr : rest_list(id);
     r = v ? rest_focus_box(id, *v, focus / kFocusCols, focus % kFocusCols) : Rect{};
-    if (r.empty())
-        return kScreen;
-    Scope scope(page_fit(id), "move");
-    return r.grow(px(tok::pressGlowDilate) + px(tok::pressGlow) + 2).intersect(clip);
+    return r.empty() ? kScreen : r.grow(reach).intersect(clip);
 }
 
 bool App::rows_in_clip(PageId id)
@@ -38431,7 +38434,7 @@ Rect App::press_rows(PageId id, int row)
         int y1 = px64((pos64)settings_.row_top(row) + settings_.row_height(row)) + settings_.view_px();
         return Rect{0, settings_.row_px(row) - reach, kPortraitW, y1 + reach}.intersect(kScreen);
     }
-    ListView* v = list_view(id);
+    ListView* v = rest_list(id);
     if (!v || !v->cell_x.empty() || v->pitch() <= 0)
         return {};
     if (v->art_rows)

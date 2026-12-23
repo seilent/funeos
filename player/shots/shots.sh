@@ -133,6 +133,7 @@ shot_list=(home home:full home:full:off home:full:wrapbt home:full:wrapbtpast qp
     btpair:500:refused btpair:500:ask btpair:500:ringask btpair:17:ringclose btpair:317:ringclose btpair:500:yes
     bt:500:phone:none:tap
     bt:500:phone:last:tap bt:500:phone:two bt:500:phone:two:active bt:500:phone:two:other bt:500:phone:two:row
+    bt:500:phone:two:active:code
     bt:500:phone:phones:active bt:500:phone:two:waits bt:500:phone:two:pickagain bt:500:phone:two:rowsheet bt:500:pairing:two:open:code
     bt:500:pairing:two:open:nocode bt:500:pairing:two:open:refused bt:500:pairing:two:open:code:yes
     bt:500:pairing:two:open:code:yes:bond bt:500:pairing:two:open:code:yes:bond:link

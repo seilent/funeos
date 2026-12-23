@@ -9,6 +9,7 @@
 #include "../lib/md5.h"
 #include "../lib/playlog.h"
 #include "../lib/util.h"
+#include "../svc/store.h"
 #include "api.h"
 
 namespace fd {
@@ -52,6 +53,16 @@ int64_t number(JsonTok t, const std::string& text, JsonReader& r, bool& ok)
         v = (int64_t)x;
     }
     return v;
+}
+
+bool auth_text_ok(const std::string& s, size_t max)
+{
+    if (s.empty() || s.size() > max)
+        return false;
+    for (unsigned char c : s)
+        if (c <= ' ' || c > '~')
+            return false;
+    return true;
 }
 
 }
@@ -128,6 +139,17 @@ std::string scrob_sign(const std::map<std::string, std::string>& params, const s
     return hex;
 }
 
+std::string scrob_lastfm_body(std::map<std::string, std::string>& p, const std::string& secret)
+{
+    std::string sig = scrob_sign(p, secret), out;
+    for (const auto& kv : p)
+        out += (out.empty() ? "" : "&") + api_enc(kv.first) + "=" + api_enc(kv.second);
+    out += "&api_sig=" + sig + "&format=json";
+    for (auto& kv : p)
+        std::fill(kv.second.begin(), kv.second.end(), 0);
+    return out;
+}
+
 std::string scrob_lastfm_form(const std::vector<ScrobListen>& batch, const std::string& key, const std::string& secret,
                               const std::string& session)
 {
@@ -149,13 +171,7 @@ std::string scrob_lastfm_form(const std::vector<ScrobListen>& batch, const std::
         if (l.track_no)
             p["trackNumber" + n] = std::to_string(l.track_no);
     }
-    std::string sig = scrob_sign(p, secret), out;
-    for (const auto& kv : p)
-        out += (out.empty() ? "" : "&") + api_enc(kv.first) + "=" + api_enc(kv.second);
-    out += "&api_sig=" + sig + "&format=json";
-    for (auto& kv : p)
-        std::fill(kv.second.begin(), kv.second.end(), 0);
-    return out;
+    return scrob_lastfm_body(p, secret);
 }
 
 std::string scrob_lb_body(const std::vector<ScrobListen>& batch, const std::string& version)
@@ -468,6 +484,95 @@ ScrobPostOut scrob_lb_result(const NetDone& d)
           : st == 400 ? ScrobSent::Skip
           : st == 429 || st >= 500 ? ScrobSent::Retry
                                    : ScrobSent::Hold;
+    return o;
+}
+
+ScrobAuthSink::~ScrobAuthSink() { wipe(); }
+
+void ScrobAuthSink::wipe()
+{
+    svc_wipe(token);
+    svc_wipe(name);
+    svc_wipe(sk);
+    r_.wipe();
+}
+
+void ScrobAuthSink::value(JsonTok t, const std::string& text)
+{
+    bool ok = false;
+    if (path_.size() == 1 && key_ == "error") {
+        int64_t v = number(t, text, r_, ok);
+        if (ok) {
+            has_error = true;
+            error = v;
+        }
+        return;
+    }
+    if (t != JsonTok::String)
+        return;
+    if (path_.size() == 1 && key_ == "token")
+        token = text;
+    else if (path_.size() == 2 && path_[1] == "session" && key_ == "key")
+        sk = text;
+    else if (path_.size() == 2 && path_[1] == "session" && key_ == "name")
+        name = text;
+}
+
+ScrobAuthOut scrob_auth_result(const NetDone& d, const ScrobAuthSink& s, bool session)
+{
+    ScrobAuthOut o;
+    if (d.result != NetResult::Ok) {
+        o.a = ScrobAuthAns::Retry;
+        return o;
+    }
+    int st = d.resp.status;
+    o.wait_s = api_wait_s(d.resp, false);
+    if (st >= 500) {
+        o.a = ScrobAuthAns::Retry;
+        return o;
+    }
+    if (st == 429) {
+        o.a = ScrobAuthAns::Back;
+        return o;
+    }
+    if (s.bad() || !s.done()) {
+        o.a = ScrobAuthAns::Retry;
+        return o;
+    }
+    if (s.has_error) {
+        o.code = (int)s.error;
+        switch (o.code) {
+        case 8:
+        case 11:
+        case 16:
+            o.a = ScrobAuthAns::Retry;
+            break;
+        case 29:
+            o.a = ScrobAuthAns::Back;
+            break;
+        case 10:
+        case 13:
+        case 26:
+            o.a = ScrobAuthAns::Fail;
+            break;
+        case 4:
+            o.a = session ? ScrobAuthAns::Fail : ScrobAuthAns::Unknown;
+            break;
+        case 14:
+            o.a = session ? ScrobAuthAns::Wait : ScrobAuthAns::Unknown;
+            break;
+        case 15:
+            o.a = session ? ScrobAuthAns::Expired : ScrobAuthAns::Unknown;
+            break;
+        default:
+            o.a = ScrobAuthAns::Unknown;
+        }
+        return o;
+    }
+    bool ok = st >= 200 && st < 300 &&
+              (session ? auth_text_ok(s.sk, kScrobAuthTextMax) && auth_text_ok(s.name, kScrobAuthTextMax)
+                       : auth_text_ok(s.token, kScrobTokenMax));
+    o.a = ok ? ScrobAuthAns::Ok : ScrobAuthAns::Unknown;
     return o;
 }
 

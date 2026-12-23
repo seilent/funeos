@@ -75,6 +75,7 @@
 #include "fetchart.h"
 #include "fetchlyrics.h"
 #include "scrobsend.h"
+#include "scrobsign.h"
 #include "../sig/sig.h"
 #include "../svc/admit.h"
 #include "../svc/builtin.h"
@@ -16823,6 +16824,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     uint32_t ring_scrob = 0, ring_fetch = 0;
     std::unique_ptr<Fetch> fetch;
     std::unique_ptr<ScrobSend> scrob;
+    std::unique_ptr<ScrobSignIn> sign;
     if (net) {
         ScrobOptions so;
         so.dir = dirs.data + "/" + kScrobDir;
@@ -16843,6 +16845,13 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         };
         scrob = std::make_unique<ScrobSend>(so);
         watch(scrob->event_fd());
+        ScrobSignOptions sgo;
+        sgo.version = FUNEOS_VERSION;
+        sgo.net = net.get();
+        sgo.send = scrob.get();
+        sgo.hold = [n = net.get()](bool on) { n->hold(kNetHoldSign, on); };
+        sign = std::make_unique<ScrobSignIn>(sgo);
+        watch(sign->event_fd());
         FetchOptions fo;
         fo.net = net.get();
         fo.art = &art;
@@ -16925,6 +16934,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         bool only = FD_DEV_FLAG(dev_dir, "fetchonly");
         bool form = quiet && FD_DEV_FLAG(dev_dir, "fetchwake");
         scrob->set_quiet(quiet || only);
+        if (sign)
+            sign->set_quiet(quiet);
         scrob->set_form(form);
         scrob->set_probe(FD_DEV_FLAG(dev_dir, "scrobprobe"));
         scrob->set_hour(atoll(trim(FD_DEV_READ(dev_dir, "scrobhour")).c_str()));
@@ -16932,8 +16943,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             fetch->set_dev(quiet, form);
     };
     scrob_dev();
-    bool scrob_woke = false, fetch_woke = false;
-    int64_t scrob_next = 0, fetch_next = 0;
+    bool scrob_woke = false, fetch_woke = false, sign_woke = false;
+    int64_t scrob_next = 0, fetch_next = 0, sign_next = 0;
+    ScrobSignFacts sign_facts;
 #endif
     int link_dev = -1;
     if (FD_DEV_FLAG(dev_dir, "linksock")) {
@@ -17641,6 +17653,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             limit(svc->next_at(nms));
         if (scrob && scrob->due(nms) >= 0)
             limit(scrob->due(nms));
+        if (sign && sign->due(nms) >= 0)
+            limit(sign->due(nms));
         if (fetch && fetch->due(nms) >= 0)
             limit(fetch->due(nms));
         if (web && web->next_at(nms) >= 0)
@@ -18117,6 +18131,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             } else if (scrob && fd == scrob->event_fd()) {
                 scrob->drain();
                 scrob_woke = true;
+            } else if (sign && fd == sign->event_fd()) {
+                sign->drain();
+                sign_woke = true;
             } else if (fetch && fd == fetch->event_fd()) {
                 fetch->drain();
                 fetch_woke = true;
@@ -18577,6 +18594,16 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             scrob->tick(nms, facts);
             int64_t d = scrob->due(nms);
             scrob_next = std::min(d >= 0 ? d : INT64_MAX, nms + kScrobPollMs);
+        }
+        if (sign) {
+            ScrobSignFacts sgf = scrob_sign_facts(app, net.get());
+            if (sign_woke || sign->kicked() || nms >= sign_next || sgf != sign_facts) {
+                sign_woke = false;
+                sign_facts = sgf;
+                sign->tick(nms, sgf);
+                int64_t d = sign->due(nms);
+                sign_next = d >= 0 ? d : INT64_MAX;
+            }
         }
         if (fetch && (fetch_woke || fetch->kicked() || nms >= fetch_next)) {
             fetch_woke = false;

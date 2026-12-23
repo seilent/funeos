@@ -32,6 +32,9 @@ constexpr int kScrobReadRetries = 3;
 constexpr int64_t kScrobReadRetryS = 3600;
 constexpr const char* kScrobLastFmUrl = "https://ws.audioscrobbler.com/2.0/";
 constexpr const char* kScrobListenBrainzUrl = "https://api.listenbrainz.org";
+constexpr const char* kScrobLastFmAuthUrl = "https://www.last.fm/api/auth/";
+constexpr size_t kScrobTokenMax = 64;
+constexpr size_t kScrobAuthTextMax = 128;
 
 struct ScrobListen {
     uint32_t seq = 0;
@@ -49,6 +52,7 @@ ScrobMap scrob_map(const PlayEntry& e, bool log_zone, int32_t log_zone_s, int64_
 
 std::string scrob_quote(const std::string& s);
 std::string scrob_sign(const std::map<std::string, std::string>& params, const std::string& secret);
+std::string scrob_lastfm_body(std::map<std::string, std::string>& params, const std::string& secret);
 std::string scrob_lastfm_form(const std::vector<ScrobListen>& batch, const std::string& key, const std::string& secret,
                               const std::string& session);
 std::string scrob_lb_body(const std::vector<ScrobListen>& batch, const std::string& version);
@@ -141,6 +145,30 @@ struct ScrobPostOut {
 
 ScrobPostOut scrob_lastfm_result(const NetDone& d, const ScrobPostSink& s);
 ScrobPostOut scrob_lb_result(const NetDone& d);
+
+class ScrobAuthSink : public NetSink, public ScrobJson {
+public:
+    ScrobAuthSink() : ScrobJson(16 * 1024) {}
+    ~ScrobAuthSink() override;
+    void put(const uint8_t* p, size_t n) override { feed(p, n); }
+    void wipe();
+    bool has_error = false;
+    int64_t error = 0;
+    std::string token, name, sk;
+
+protected:
+    void value(JsonTok t, const std::string& text) override;
+};
+
+enum class ScrobAuthAns : uint8_t { Ok, Wait, Retry, Back, Expired, Fail, Unknown };
+
+struct ScrobAuthOut {
+    ScrobAuthAns a = ScrobAuthAns::Unknown;
+    int code = 0;
+    int64_t wait_s = 0;
+};
+
+ScrobAuthOut scrob_auth_result(const NetDone& d, const ScrobAuthSink& s, bool session);
 
 enum class ScrobRead : uint8_t { Ok, Retry, Counted, Permanent };
 ScrobRead scrob_read_result(const NetDone& d, const ScrobReadSink& s, bool lastfm);

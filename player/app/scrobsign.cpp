@@ -1,0 +1,420 @@
+#include "scrobsign.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <map>
+#include <sys/eventfd.h>
+#include <unistd.h>
+
+#include "../core/log.h"
+#include "../core/logevent.h"
+#include "../net/api.h"
+#include "../net/scrobkey.h"
+#include "../svc/store.h"
+#include "../ui/app.h"
+#include "scrobsend.h"
+
+namespace fd {
+
+ScrobSignFacts scrob_sign_facts(const App& app, const NetService* net)
+{
+    ScrobSignFacts f;
+    f.up = net && net->link_up() && !net->netoff();
+    f.radio_ok = app.radio_possible();
+    f.storage = app.storage_shown();
+    f.screen_on = app.screen_on();
+    f.sleep = app.sleep_facts().running;
+    return f;
+}
+
+ScrobSignIn::Inbox::~Inbox()
+{
+    if (fd >= 0)
+        ::close(fd);
+}
+
+ScrobSignIn::ScrobSignIn(const ScrobSignOptions& o) : o_(o), box_(std::make_shared<Inbox>())
+{
+    box_->fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    std::string k, s;
+    has_pair_ = scrob_lfm_pair(k, s);
+    svc_wipe(k);
+    svc_wipe(s);
+}
+
+ScrobSignIn::~ScrobSignIn()
+{
+    drop_req();
+    set_hold(false);
+    svc_wipe(token_);
+    svc_wipe(key_);
+}
+
+void ScrobSignIn::drain()
+{
+    uint64_t v;
+    if (box_ && box_->fd >= 0) {
+        ssize_t r = read(box_->fd, &v, sizeof v);
+        (void)r;
+    }
+}
+
+bool ScrobSignIn::start(bool web)
+{
+    if (!has_pair_ || !o_.net || !o_.send)
+        return false;
+    kick_ = true;
+    if (active()) {
+        if (web && !web_) {
+            web_ = true;
+            changed();
+        }
+        return true;
+    }
+    drop_req();
+    svc_wipe(token_);
+    state_ = ScrobSignState::Starting;
+    why_ = ScrobSignWhy::None;
+    code_ = tries_ = unknown_ = 0;
+    gen_++;
+    tok_gen_++;
+    web_ = web;
+    renewed_ = paused_ = false;
+    next_at_ = 0;
+    got_at_ = -1;
+    expires_at_ = 0;
+    down_at_ = -1;
+    back_ms_ = 0;
+    changed();
+    log_event("funeos: scrobble lastfm sign in started%s\n", web ? ", web" : "");
+    return true;
+}
+
+void ScrobSignIn::cancel()
+{
+    if (!active())
+        return;
+    kick_ = true;
+    end(ScrobSignState::None, ScrobSignWhy::Cancelled, 0, "cancelled");
+}
+
+std::string ScrobSignIn::url() const
+{
+    if (state_ != ScrobSignState::Pending || token_.empty() || key_.empty())
+        return {};
+    return std::string(kScrobLastFmAuthUrl) + "?api_key=" + api_enc(key_) + "&token=" + api_enc(token_);
+}
+
+void ScrobSignIn::set_hold(bool on)
+{
+    if (held_ == on)
+        return;
+    held_ = on;
+    if (o_.hold)
+        o_.hold(on);
+}
+
+void ScrobSignIn::drop_req()
+{
+    if (req_.id && !req_.cancelled && o_.net)
+        o_.net->cancel(req_.id);
+    req_ = Req();
+}
+
+void ScrobSignIn::end(ScrobSignState st, ScrobSignWhy why, int code, const char* note)
+{
+    drop_req();
+    set_hold(false);
+    svc_wipe(token_);
+    svc_wipe(key_);
+    state_ = st;
+    why_ = why;
+    code_ = code;
+    paused_ = false;
+    down_at_ = -1;
+    back_ms_ = 0;
+    changed();
+    if (st == ScrobSignState::Done)
+        log_event("funeos: scrobble lastfm signed in\n");
+    else if (st == ScrobSignState::None)
+        log_event("funeos: scrobble lastfm sign in %s\n", note);
+    else if (why == ScrobSignWhy::Code)
+        fprintf(stderr, "funeos: scrobble lastfm sign in failed, code %d\n", code);
+    else
+        fprintf(stderr, "funeos: scrobble lastfm sign in %s\n", note);
+}
+
+void ScrobSignIn::renew(int64_t now)
+{
+    drop_req();
+    svc_wipe(token_);
+    if (renewed_) {
+        end(ScrobSignState::Failed, ScrobSignWhy::Expired, 0, "failed, token expired");
+        return;
+    }
+    log_event("funeos: scrobble lastfm token expired, a new one\n");
+    renewed_ = true;
+    state_ = ScrobSignState::Starting;
+    tok_gen_++;
+    tries_ = unknown_ = 0;
+    back_ms_ = 0;
+    got_at_ = -1;
+    expires_at_ = 0;
+    next_at_ = now;
+    changed();
+}
+
+void ScrobSignIn::back(int64_t now, int64_t wait_s)
+{
+    back_ms_ = back_ms_ ? std::min(back_ms_ * 2, kScrobSignBackMaxMs) : kScrobSignBackMs;
+    next_at_ = now + std::max(back_ms_, wait_s * 1000);
+}
+
+int64_t ScrobSignIn::gap(int64_t now) const
+{
+    return got_at_ >= 0 && now - got_at_ < kScrobSignFastForMs ? kScrobSignFastMs : kScrobSignSlowMs;
+}
+
+void ScrobSignIn::send(int64_t now, Kind k)
+{
+    std::string secret;
+    if (!scrob_lfm_pair(key_, secret)) {
+        svc_wipe(secret);
+        end(ScrobSignState::Failed, ScrobSignWhy::Unknown, 0, "failed, no pair");
+        return;
+    }
+    std::map<std::string, std::string> p;
+    p["api_key"] = key_;
+    p["method"] = k == Kind::Token ? "auth.getToken" : "auth.getSession";
+    if (k == Kind::Session)
+        p["token"] = token_;
+    HttpRequest r;
+    r.method = "POST";
+    r.url = o_.lastfm;
+    r.cls = NetClass::Api;
+    r.prio = kPrioCatalog;
+    r.same_host = true;
+    r.connect_ms = 10000;
+    r.first_byte_ms = 15000;
+    r.total_ms = (int)kScrobSignRequestMs;
+    r.redirects = 0;
+    r.anchor = true;
+    r.body_cap = kScrobSignCap;
+    r.headers.emplace_back("User-Agent", scrob_agent(o_.version));
+    r.headers.emplace_back("Content-Type", "application/x-www-form-urlencoded");
+    r.body = scrob_lastfm_body(p, secret);
+    svc_wipe(secret);
+    std::shared_ptr<ScrobAuthSink> sink = std::make_shared<ScrobAuthSink>();
+    std::shared_ptr<Inbox> box = box_;
+    uint64_t id = o_.net->submit(std::move(r), sink, [box, sink](const NetDone& d) {
+        sink->end();
+        {
+            std::lock_guard<std::mutex> l(box->mu);
+            box->done.emplace_back(d, sink);
+        }
+        uint64_t one = 1;
+        if (box->fd >= 0) {
+            ssize_t w = ::write(box->fd, &one, sizeof one);
+            (void)w;
+        }
+    });
+    req_ = Req();
+    req_.id = id;
+    req_.kind = k;
+    req_.gen = gen_;
+    req_.tok = tok_gen_;
+    req_.deadline = now + kScrobSignRequestMs + kScrobSignDeadlineMs;
+}
+
+void ScrobSignIn::got(int64_t now, const NetDone& d, ScrobAuthSink& s)
+{
+    if (!req_.id || d.id != req_.id || req_.gen != gen_ || req_.tok != tok_gen_ || !active()) {
+        s.wipe();
+        return;
+    }
+    Kind k = req_.kind;
+    req_ = Req();
+    ScrobAuthOut o = scrob_auth_result(d, s, k == Kind::Session);
+    if (o.a == ScrobAuthAns::Unknown)
+        fprintf(stderr, "funeos: scrobble lastfm sign in answer unknown, %s, error %d, http %d\n",
+                net_result_name(d.result), o.code, d.resp.status);
+    if (k == Kind::Token)
+        got_token(now, o, s);
+    else
+        got_session(now, o, s);
+    s.wipe();
+}
+
+void ScrobSignIn::got_token(int64_t now, const ScrobAuthOut& o, ScrobAuthSink& s)
+{
+    if (o.a == ScrobAuthAns::Ok) {
+        svc_wipe(token_);
+        token_ = s.token;
+        state_ = ScrobSignState::Pending;
+        got_at_ = now;
+        expires_at_ = now + kScrobSignTokenMs - kScrobSignMarginMs;
+        next_at_ = now + kScrobSignFastMs;
+        tries_ = unknown_ = 0;
+        back_ms_ = 0;
+        changed();
+        return;
+    }
+    if (o.a == ScrobAuthAns::Fail) {
+        end(ScrobSignState::Failed, ScrobSignWhy::Code, o.code, nullptr);
+        return;
+    }
+    if (++tries_ > kScrobSignTokenRetries) {
+        if (o.code)
+            end(ScrobSignState::Failed, ScrobSignWhy::Code, o.code, nullptr);
+        else
+            end(ScrobSignState::Failed, ScrobSignWhy::Unknown, 0, "failed, no token");
+        return;
+    }
+    next_at_ = now + std::max(kScrobSignRetryMs, o.wait_s * 1000);
+}
+
+void ScrobSignIn::got_session(int64_t now, const ScrobAuthOut& o, ScrobAuthSink& s)
+{
+    if (o.a != ScrobAuthAns::Unknown)
+        unknown_ = 0;
+    if (o.a != ScrobAuthAns::Back)
+        back_ms_ = 0;
+    switch (o.a) {
+    case ScrobAuthAns::Ok: {
+        ScrobLogin l;
+        l.has = true;
+        l.user = s.name;
+        l.secret = s.sk;
+        scrob_lfm_pair(l.key, l.api_secret);
+        s.wipe();
+        if (!o_.send->device_login(kScrobLastFm, std::move(l))) {
+            end(ScrobSignState::Failed, ScrobSignWhy::Store, 0, "failed, the login not stored");
+            return;
+        }
+        end(ScrobSignState::Done, ScrobSignWhy::None, 0, nullptr);
+        return;
+    }
+    case ScrobAuthAns::Wait:
+    case ScrobAuthAns::Retry:
+        next_at_ = now + gap(now);
+        return;
+    case ScrobAuthAns::Back:
+        back(now, o.wait_s);
+        return;
+    case ScrobAuthAns::Expired:
+        renew(now);
+        return;
+    case ScrobAuthAns::Fail:
+        end(ScrobSignState::Failed, ScrobSignWhy::Code, o.code, nullptr);
+        return;
+    case ScrobAuthAns::Unknown:
+        if (++unknown_ >= kScrobSignUnknown) {
+            end(ScrobSignState::Failed, ScrobSignWhy::Unknown, o.code, "failed, 3 unknown answers");
+            return;
+        }
+        next_at_ = now + gap(now);
+        return;
+    }
+}
+
+void ScrobSignIn::tick(int64_t now, const ScrobSignFacts& f)
+{
+    kick_ = false;
+    up_ = f.up;
+    for (;;) {
+        std::pair<NetDone, std::shared_ptr<ScrobAuthSink>> d;
+        {
+            std::lock_guard<std::mutex> l(box_->mu);
+            if (box_->done.empty())
+                break;
+            d = std::move(box_->done.front());
+            box_->done.pop_front();
+        }
+        got(now, d.first, *d.second);
+    }
+    if (!active()) {
+        set_hold(false);
+        return;
+    }
+    if (quiet_) {
+        log_info("funeos: scrobble lastfm sign in sends nothing under dev/noscrob\n");
+        end(ScrobSignState::Failed, ScrobSignWhy::NoNetwork, 0, "stopped, no network");
+        return;
+    }
+    if (f.storage || !f.radio_ok) {
+        end(ScrobSignState::Failed, ScrobSignWhy::Stopped, 0,
+            f.storage ? "stopped, usb storage" : "stopped, wi-fi off");
+        return;
+    }
+    bool pause = !web_ && (!f.screen_on || f.sleep);
+    if (pause != paused_) {
+        paused_ = pause;
+        if (!pause && !back_ms_)
+            next_at_ = std::min(next_at_, now);
+        changed();
+        log_event("funeos: scrobble lastfm sign in %s\n", pause ? "paused" : "resumed");
+    }
+    set_hold(!paused_);
+    if (!held_ || f.up) {
+        down_at_ = -1;
+    } else if (down_at_ < 0) {
+        down_at_ = now;
+    } else if (now - down_at_ >= kScrobSignLinkMs) {
+        end(ScrobSignState::Failed, ScrobSignWhy::NoNetwork, 0, "failed, no link for 45 s");
+        return;
+    }
+    if (req_.id) {
+        if (!req_.cancelled && now >= req_.deadline) {
+            o_.net->cancel(req_.id);
+            req_.cancelled = true;
+            req_.deadline = now + kScrobSignDeadlineMs;
+            fprintf(stderr, "funeos: scrobble lastfm sign in request past its deadline, cancelled\n");
+        } else if (req_.cancelled && now >= req_.deadline) {
+            Kind k = req_.kind;
+            req_ = Req();
+            ScrobAuthSink none;
+            ScrobAuthOut o;
+            o.a = ScrobAuthAns::Retry;
+            if (k == Kind::Token)
+                got_token(now, o, none);
+            else
+                got_session(now, o, none);
+        }
+        return;
+    }
+    if (paused_)
+        return;
+    if (state_ == ScrobSignState::Pending && now >= expires_at_) {
+        renew(now);
+        if (!active())
+            return;
+    }
+    if (!f.up || now < next_at_)
+        return;
+    send(now, state_ == ScrobSignState::Starting ? Kind::Token : Kind::Session);
+}
+
+int64_t ScrobSignIn::due(int64_t now) const
+{
+    if (!active())
+        return -1;
+    int64_t w = -1;
+    auto take = [&](int64_t t) {
+        t = std::max(t, now);
+        if (w < 0 || t < w)
+            w = t;
+    };
+    if (req_.id)
+        take(req_.deadline);
+    if (held_ && down_at_ >= 0)
+        take(down_at_ + kScrobSignLinkMs);
+    if (paused_ || req_.id)
+        return w;
+    if (state_ == ScrobSignState::Pending)
+        take(expires_at_);
+    if (up_)
+        take(next_at_);
+    return w;
+}
+
+}

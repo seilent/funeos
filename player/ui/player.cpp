@@ -1300,8 +1300,10 @@ void Player::play_through()
     ThroughEnd e = through_tracks(*snap_, folders_.get(), f, more, origin);
     if (e == ThroughEnd::Wait)
         return;
-    if (e == ThroughEnd::Gone)
+    if (e == ThroughEnd::Gone) {
         fprintf(stderr, "funeos: play through: playlist %s not found\n", origin.c_str());
+        through_gone_ = true;
+    }
     if (e != ThroughEnd::Ready) {
         through_key_ = tail;
         return;

@@ -23965,8 +23965,17 @@ void App::accept_menu(int64_t now, bool knob)
             over_ = Over::None;
             over_moving_ = over_closing_ = false;
             full_redraw("accept_menu_7");
-            if (verb == "delete playlist")
-                open_dialog(DialogKind::Delete, "delete playlist?", {kYes, kNo}, 1, now);
+            if (verb == "delete playlist") {
+                std::vector<std::string> items = {sheet_.title};
+                if (marks_ && m3u_fold(marks_->through()) == m3u_fold(sheet_.source))
+                    items.push_back("play through pick cleared");
+                int lead = (int)items.size();
+                items.push_back(kYes);
+                items.push_back(kNo);
+                open_dialog(DialogKind::Delete, "delete playlist?", items, lead + 1, now, lead,
+                            {songs_label(sheet_.tracks.size())});
+                menu_.cells({}, std::vector<bool>((size_t)lead, true), -1);
+            }
             if (plays) {
                 play_via_ = "sheet";
                 run_sheet_verb(verb, now, knob);
@@ -24676,6 +24685,8 @@ ListEdit App::list_drop(const std::string& src, LogBy by)
         return w;
     if (!pled_.drop(src, by))
         return ListEdit::Failed;
+    if (marks_ && m3u_fold(marks_->through()) == m3u_fold(src))
+        marks_->set_through("");
     if (player_)
         player_->clear_origin(src);
     return ListEdit::Ok;
@@ -28944,6 +28955,9 @@ void App::poll_player(int64_t now)
         play_end(play_gen_, player_->outcome(play_gen_));
     if (player_->take_refused())
         play_refused(now);
+    bool through_gone = player_->take_through_gone();
+    if (through_gone)
+        toast_.show(now, "play through", "playlist not found");
     if (player_->take_jack_out() && !(toast_.visible(now) && toast_.artist() == "no headphones"))
         toast_.show(now, "no headphones", "plug them in to play");
     bool playing = player_->playing();
@@ -29019,7 +29033,8 @@ void App::poll_player(int64_t now)
     TrackView v = player_->info(player_->track());
     if (!v.valid)
         return;
-    track_toast(now, v.artist, v.title);
+    if (!through_gone)
+        track_toast(now, v.artist, v.title);
     if (held >= 0)
         style_mark(held, shows);
 }

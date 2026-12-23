@@ -202,6 +202,7 @@ public:
     Commit start_release(const char* why);
     void start_drop(const char* why, bool stop = false);
     bool take_refused() { return std::exchange(post_refused_, false); }
+    bool take_through_gone() { return std::exchange(through_gone_, false); }
     bool take_jack_out() { return std::exchange(jack_out_, false); }
     bool loss_clear() const { return !eng_ || session_.loss_clear(); }
     const char* start_why() const { return post_why_; }
@@ -788,7 +789,7 @@ private:
     std::vector<fa::EngineEvent> held_fails_;
     int64_t start_bind_us_ = -1, post_up_us_ = -1, post_bind_us_ = -1, post_cap_ = -1;
     BindStamp start_stamp_, post_stamp_;
-    bool start_post_ = false, post_due_ = false, post_refused_ = false, jack_out_ = false;
+    bool start_post_ = false, post_due_ = false, post_refused_ = false, jack_out_ = false, through_gone_ = false;
     uint32_t guards_seen_ = 0;
     const char* post_why_ = "";
     int start_ms_[8] = {}, start_n_ = 0;

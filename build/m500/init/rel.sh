@@ -284,15 +284,21 @@ if [ $UM = 1 ]; then
   $B chmod 700 $UD/funeos/update
   [ $FRESH = 1 ] && : > $UD/funeos/install-window && $B sync
   if [ "$REQ" != key ] && [ -e $UD/funeos/update/apply ]; then
-    $B rm -f $UD/funeos/update/result $UD/funeos/update/result.seen
-    T0=
-    [ -e $UD/funeos/update/tries ] && read T0 < $UD/funeos/update/tries
-    $FLASH apply $UD
-    RES=
-    [ -e $UD/funeos/update/result ] && read RES < $UD/funeos/update/result
-    log "apply ${RES:-ended with no result}"
+    while true; do
+      $B rm -f $UD/funeos/update/result $UD/funeos/update/result.seen
+      T0=
+      [ -e $UD/funeos/update/tries ] && read T0 < $UD/funeos/update/tries
+      $FLASH apply $UD
+      RES=
+      [ -e $UD/funeos/update/result ] && read RES < $UD/funeos/update/result
+      log "apply ${RES:-ended with no result}"
+      case "$RES" in
+        "fail part"*) ;;
+        *) break ;;
+      esac
+    done
     case "$RES" in
-      ok* | "fail part"*) down ;;
+      ok*) down ;;
       '')
         T1=
         [ -e $UD/funeos/update/tries ] && read T1 < $UD/funeos/update/tries

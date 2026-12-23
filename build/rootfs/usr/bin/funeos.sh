@@ -453,8 +453,10 @@ log_turn() {
 
 crash_take() {
     local f=$d/crash.rec l=$d/crash.log tmp=$t/crash.take kind=exit up x m hdr pl=0 s= p= a b z tok=0 ge=
+    local none="no player record"
     crec=0
     [ -L "$f" ] && f=
+    [ "$1" = 3 ] && [ -e "$t/funeos.memgate.exit" ] && none="memory gate"
     if [ "$1" = left ] || [ "$1" = 0 ]; then
         [ -n "$f" ] && [ -s "$f" ] || return 0
     fi
@@ -483,7 +485,7 @@ crash_take() {
                 printf '%s\n' "$a"
             done < "$tmp"
         else
-            echo "no player record"
+            echo "$none"
         fi
         if [ "$1" != left ] && [ "$1" -gt 128 ]; then
             "$r/bin/dmesg" < /dev/null 2> /dev/null | tail -n 40 | sed 's/^/kernel /'
@@ -511,7 +513,7 @@ crash_take() {
     elif gl_fam && [ -n "$ge" ]; then
         say "exit $1, $ge in crash.log"
     else
-        say "exit $1, no player record in crash.log"
+        say "exit $1, $none in crash.log"
     fi
     [ $tok = 1 ] && [ -n "$f" ] && [ -f "$f" ] && true > "$f"
     rm -f "$tmp"

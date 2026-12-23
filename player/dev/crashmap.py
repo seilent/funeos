@@ -123,8 +123,8 @@ def parse(path):
             continue
         if cur is None:
             continue
-        if line == 'no player record':
-            cur['none'] = True
+        if line in ('no player record', 'memory gate') or rec is None and line.startswith('anon '):
+            cur['none'] = line
             continue
         r = re.match(r'^crash 1 (\S+)$', line)
         if r:
@@ -226,7 +226,7 @@ def load(path):
 def show(blk, forced):
     print(blk['head'])
     if blk['none'] and not blk['recs']:
-        print('  no player record')
+        print('  ' + blk['none'])
     for rec in blk['recs']:
         key, by_version = (None, False) if forced else find_key(blk, rec)
         mp = None

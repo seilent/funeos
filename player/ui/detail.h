@@ -122,16 +122,6 @@ struct TileText {
 
 void tile_glow_text(const TileText& t, std::vector<GlowText>& out);
 
-struct HeadLines {
-    std::string text, first;
-    TextBlock b;
-    int px = 0, w64 = 0, grow = 0;
-    bool ready = false;
-
-    bool lay(Fonts& f, const TextStyle& st, std::string_view s, int width64);
-    bool draw(Canvas& c, Fonts& f, const TextStyle& st, int x64, int base, int a, Rect clip) const;
-};
-
 struct RingRow {
     const char* const* glyphs = nullptr;
     const fx* xs = nullptr;

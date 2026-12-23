@@ -327,6 +327,9 @@ private:
     const char* row_sub(int i) const;
     void lay() const;
     const Row& phone_laid() const;
+    void lay_name();
+    fx state_base() const;
+    fx row_top() const;
     fx settings_mix(int row, int64_t now) const;
     void settings_touch(HeldRows& out, int64_t now) const;
     void phone_touch(HeldRows& out, int64_t now) const;
@@ -363,6 +366,7 @@ private:
     mutable uint64_t laid_key_ = 0, phone_key_ = 0;
     mutable bool laid_ = false;
     mutable Row phone_row_;
+    HeadLines name_l_;
     Tween settings_mix_;
     Rows rows_, phones_;
     ListView list_, phones_list_;
@@ -376,7 +380,7 @@ private:
     int drawn_secs_ = -1;
     BtWindow shown_window_ = BtWindow::None;
     bool shown_switching_ = false, shown_down_ = false, rows_changed_ = true, visible_ = false;
-    std::string shown_name_;
+    std::string shown_name_, shown_alias_;
     bool dirty_ = true, retry_ = false, jack_first_ = false, usb_first_ = false, no_output_ = false, twin_ = false,
          rest_ = false;
     int64_t drawn_at_ = -1;

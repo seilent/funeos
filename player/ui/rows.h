@@ -3,6 +3,7 @@
 #include <functional>
 #include <initializer_list>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "../core/event.h"
@@ -11,6 +12,7 @@
 #include "../gfx/canvas.h"
 #include "../gfx/font.h"
 #include "../gfx/glyph.h"
+#include "../gfx/wrap.h"
 #include "list.h"
 #include "palette.h"
 #include "roles.h"
@@ -388,6 +390,15 @@ bool lift_lines(Fonts& f, const std::vector<GlyphRun>& runs, std::vector<int>& b
                 bool rtl = false);
 int mark_drop(Fonts& f, const TextStyle& ts, const std::string& s, int x64, Rect clip, int base, int above,
               int* top = nullptr);
+struct HeadLines {
+    std::string text, first;
+    TextBlock b;
+    int px = 0, w64 = 0, grow = 0;
+    bool ready = false;
+
+    bool lay(Fonts& f, const TextStyle& st, std::string_view s, int width64);
+    bool draw(Canvas& c, Fonts& f, const TextStyle& st, int x64, int base, int a, Rect clip) const;
+};
 bool draw_box_tile(Canvas& c, Fonts& f, const Role& role, const std::string& name, Rect t, int lines);
 struct GlowRec {
     Rect r;

@@ -1319,7 +1319,7 @@ void DevTree::Surf::ring(const char* sc)
     if (!d)
         return;
     Scope scope(Fit::Page, "devtree.ring");
-    fx half = tok::backRing / 2, cx = canvas_w() / 2, cy = kPairRingY - fx_div(fx_int(d->ring_lift()), ppu());
+    fx half = tok::backRing / 2, cx = canvas_w() / 2, cy = kPairRingY + fx_div(fx_int(d->ring_dy()), ppu());
     Id id(sc);
     id.part("ring");
     uint16_t cls = pg == PageId::Bt ? cls_page((int)pg, (int)BtPage::Act::None)

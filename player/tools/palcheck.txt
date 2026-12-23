@@ -85,7 +85,6 @@ ui/detail.cpp|draw_centered(c, g.glyph(glyph, size / 2), cx, cy, kWhite, a);|1
 ui/detail.cpp|lit ? 256 : alpha256(al), clip, {}, lit ? accent(ui_scheme()) : kWhite))|1
 ui/detail.cpp|alpha256(role::detailSub.alpha), {tx, top, right, top + px(tok::detailRow)}, {}, kWhite))|1
 ui/detail.cpp|px(tok::detailLabelBaseline) + name_.grow, kWhite, alpha256(role::detailLabel.alpha)))|1
-ui/detail.cpp|draw_block(c, f, st, text, b, x64, base, f.ascent(st.px) + f.descent(st.px), clip, false, kWhite, a);|1
 ui/detail.cpp|c.fill({ax, ay, ax + side, ay + side}, tok::color_tile);|1
 ui/detail.cpp|kWhite, alpha256(role::listCount.alpha)))|1
 ui/detail.cpp|px(tok::detailLabelBaseline) + name_.grow, kWhite, alpha256(role::detailLabel.alpha)) &&|1
@@ -210,6 +209,7 @@ ui/rows.cpp|clip, {}, kWhite) &&|1
 ui/rows.cpp|draw_centered(c, g.glyph(kWifiParts[i], size), cx, cy, kWhite,|1
 ui/rows.cpp|draw_centered(c, g.glyph(n, size, scale), cx, cy, kWhite, a);|1
 ui/rows.cpp|ok = draw_clipped(c, f, ts, lines[l], to64(tok::hubEdge), base + (int)l * pitch, a256, clip, {}, kWhite) && ok;|1
+ui/rows.cpp|draw_block(c, f, st, text, b, x64, base, f.ascent(st.px) + f.descent(st.px), clip, false, kWhite, a);|1
 ui/rows.cpp|edit ? accent(ui_scheme()) : kWhite, alpha256(edit ? kOne : va), clip_x, true, h, edit,|1
 ui/rows.cpp|c.fill(t, tok::color_tile);|2
 ui/rows.cpp|c.fill_aa(Rect64::of(t.grow(b), z), kWhite, 256);|1

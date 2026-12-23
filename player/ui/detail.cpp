@@ -47,28 +47,6 @@ void tile_glow_text(const TileText& t, std::vector<GlowText>& out)
     }
 }
 
-bool HeadLines::lay(Fonts& f, const TextStyle& st, std::string_view s, int width64)
-{
-    bool now_ready = f.faces_ready();
-    if (s != text || st.px != px || width64 != w64 || (now_ready && !ready) || !b.complete) {
-        text.assign(s);
-        px = st.px;
-        w64 = width64;
-        ready = now_ready;
-        wrap_block(f, st, text, width64, {1, (size_t)(tok::nameLines >> kFxBits)}, b);
-        first = b.lines.empty() ? text : text.substr(b.lines[0].first, b.lines[0].second - b.lines[0].first);
-    }
-    int was = grow;
-    grow = (std::max(1, (int)b.lines.size()) - 1) * (f.ascent(st.px) + f.descent(st.px));
-    return grow != was;
-}
-
-bool HeadLines::draw(Canvas& c, Fonts& f, const TextStyle& st, int x64, int base, int a, Rect clip) const
-{
-    return clip.intersect(c.clip()).empty() ||
-           draw_block(c, f, st, text, b, x64, base, f.ascent(st.px) + f.descent(st.px), clip, false, kWhite, a);
-}
-
 int RingRow::hit(fx sx) const
 {
     fx half = (tok::detailBlockRing + tok::detailRingGap) / 2;

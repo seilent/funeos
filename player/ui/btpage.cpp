@@ -17,8 +17,6 @@ int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr int ms_of(fx t) { return t >> kFxBits; }
 
 constexpr fx kNameBase = tok::page_contentTop + tok::btNameDrop;
-fx state_base() { return tok::page_contentTop + sz().btStateDrop; }
-fx row_top() { return tok::page_contentTop + sz().btRowDrop; }
 
 fx name_cap_top() { return kNameBase - fx_mul(tok::capHeight, tok::type_npArtist_size); }
 
@@ -131,11 +129,12 @@ void BtPage::set_model(const BtModel& m, bool present, bool lost, int64_t now)
     shown_window_ = m_.window;
     shown_switching_ = m_.switching;
     shown_down_ = down_;
-    if (!shown || rows_changed_ || name_ != shown_name_ || bond_changed) {
+    if (!shown || rows_changed_ || name_ != shown_name_ || m_.alias != shown_alias_ || bond_changed) {
         rev_++;
         dirty_ = true;
     }
     shown_name_ = name_;
+    shown_alias_ = m_.alias;
 }
 
 void BtPage::set_jack_first(bool on, bool usb, int64_t now)
@@ -174,6 +173,7 @@ void BtPage::build(int64_t now)
         name_.clear();
         path_.clear();
     }
+    lay_name();
     const BtDevice* bd = bt_device(m_, path_);
     bool rx = m_.role == BtRole::Receiver, tx = m_.role == BtRole::Headphones;
     bool role_switch = m_.switching && m_.role_switch;
@@ -385,6 +385,23 @@ const Row& BtPage::phone_laid() const
     return phone_row_;
 }
 
+void BtPage::lay_name()
+{
+    name_l_.lay(fonts_, role::npArtist.style(), name_, px(canvas_w() - tok::hubEdge) * 64 - to64(tok::hubEdge));
+}
+
+fx BtPage::state_base() const
+{
+    int g = name_l_.grow;
+    return tok::page_contentTop + sz().btStateDrop + (g ? fx_div(fx_int(g), ppu()) : 0);
+}
+
+fx BtPage::row_top() const
+{
+    int g = name_l_.grow;
+    return tok::page_contentTop + sz().btRowDrop + (g ? fx_div(fx_int(g), ppu()) : 0);
+}
+
 bool BtPage::pressed_item() const
 {
     if (pivot_ == Eq)
@@ -476,6 +493,7 @@ void BtPage::cancel_touch()
 
 bool BtPage::step(int64_t now)
 {
+    lay_name();
     if (phones_list_.top() != phones_top()) {
         phones_list_.set_top(phones_top());
         dirty_ = true;
@@ -744,10 +762,11 @@ void BtPage::warm_phone(const BtPhone& p, std::vector<WarmText>& out) { warm_lis
 void BtPage::draw_phone(Canvas& c, int64_t now, bool hide_focus)
 {
     Rect clip{px(tok::hubEdge), px(tok::page_contentTop), px(canvas_w() - tok::hubEdge), px(content_bottom())};
-    int d = mark_drop(fonts_, role::npArtist.style(), name_, to64(tok::hubEdge), clip, px(kNameBase), clip.y0);
+    const HeadLines& nl = name_l_;
+    int d = mark_drop(fonts_, role::npArtist.style(), nl.first, to64(tok::hubEdge), clip, px(kNameBase), clip.y0);
     fx na = phone_focus_ == 0 ? role::npArtist.alpha : tok::type_listPrimary_alphaDim;
-    bool ok = text(c, role::npArtist.style(), name_, to64(tok::hubEdge), px(kNameBase) + std::max(0, d), alpha256(na),
-                   clip) &&
+    bool ok = nl.draw(c, fonts_, role::npArtist.style(), to64(tok::hubEdge), px(kNameBase) + std::max(0, d),
+                      alpha256(na), clip) &&
               d >= 0;
     bool bare = name_.empty() && phones_.v.empty() && !phone_.active;
     if (bare && (down_ || (!starting() && !m_.switching)))
@@ -1336,7 +1355,7 @@ Rect BtPage::seconds_rect() const
 {
     if (pivot_ == Pairing) {
         TextStyle st = sz().listCount.style();
-        int base = px(tok::page_contentTop + sz().btStateDrop);
+        int base = px(tok::page_contentTop + sz().btStateDrop) + pairing_.name_grow();
         Rect state{0, base - fonts_.ascent(st.px), kPortraitW, base + fonts_.descent(st.px)};
         return state.unite(pairing_.ring_rect());
     }

@@ -28,9 +28,11 @@ public:
     bool ring_hit(fx x, fx y) const;
     Rect ring_rect() const;
     RingAt press_ring() const;
-    int ring_lift() const { return lift_; }
+    int ring_dy() const { return name_l_.grow - lift_; }
+    int name_grow() const { return name_l_.grow; }
 
 private:
+    HeadLines name_l_;
     int lift_ = 0;
     std::vector<std::string> hint_lines_;
     std::string hint_for_;

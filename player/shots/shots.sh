@@ -101,12 +101,15 @@ shot_list=(home home:full home:full:off home:full:wrapbt home:full:wrapbtpast qp
     bt:500:phone:active:codec:nooutput bt:500:phone:active:codec:ldac:nooutput
     bt:500:phone:last bt:500:phone:none bt:500:phone:headphones bt:500:phone:off bt:500:phone:switch bt:500:pairing:none
     bt:500:pairing:open bt:500:pairing:off bt:400:pairing:pulse bt:500:pairing:none:companion
+    bt:500:pairing:open:longown bt:500:pairing:none:longown bt:500:pairing:open:longown:navon
+    bt:400:pairing:pulse:longown:navon btpair:500:open:longown
     bt:500:pairing:open:companion bt:400:pairing:pulse:companion bt:500:headphones:headphones
     bt:500:headphones:headphones:active bt:500:headphones:headphones:open bt:500:headphones:headphones:many
     bt:500:headphones:headphones:empty bt:500:headphones:headphones:row bt:500:headphones:headphones:open:found
     bt:500:headphones:headphones:open:foundmany bt:500:headphones:headphones:open:found:long
     bt:500:headphones:headphones:open:found:pairing bt:500:headphones:headphones:open:found:failed
     bt:500:headphones:headphones:open:empty bt:500:headphones:off bt:150:headphones:t5 bt:500:headphones:headphones:idle
+    bt:500:phone:long:active:navon bt:500:phone:long:two bt:500:phone:markone:active bt:500:phone:marktwo:active
     bt:450:pairing:t5 bt:500:phone:start bt:500:phone:start:long btsheet:500 btnp:1000 btnp:1000:nodur btnp:1000:art btnp:1000:artother
     btnp:1000:long btnp:1000:paused:shuffle:one btnp:1000:paused:nostream:art btvar:150:in btvar:450:in btvar:200:out
     btvar:600:out bttoast:150

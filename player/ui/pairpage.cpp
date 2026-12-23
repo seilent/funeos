@@ -40,7 +40,7 @@ std::string bt_own_name(const BtModel& m) { return m.alias.empty() ? board::kDev
 
 bool PairingDraw::ring_hit(fx x, fx y) const
 {
-    fx half = tok::backRing / 2, cy = kPairRingY - fx_div(fx_int(lift_), ppu());
+    fx half = tok::backRing / 2, cy = kPairRingY + fx_div(fx_int(ring_dy()), ppu());
     return x >= canvas_w() / 2 - half && x < canvas_w() / 2 + half && y >= cy - half && y < cy + half;
 }
 
@@ -50,7 +50,7 @@ RingAt PairingDraw::press_ring() const
     at.d = px(tok::backRing);
     at.stroke = px(tok::ringStrokeFocused);
     at.cx = px(canvas_w() / 2);
-    at.cy = px(kPairRingY) - lift_;
+    at.cy = px(kPairRingY) + ring_dy();
     at.clip = kScreen;
     return at;
 }
@@ -58,7 +58,7 @@ RingAt PairingDraw::press_ring() const
 Rect PairingDraw::ring_rect() const
 {
     int base = px(tok::backRing), r = fx_round((base / 2 + ring_halo(base) + 1) * tok::motion_pulse_s2);
-    int cx = px(canvas_w() / 2), cy = px(kPairRingY) - lift_;
+    int cx = px(canvas_w() / 2), cy = px(kPairRingY) + ring_dy();
     return Rect{cx - r, cy - r, cx + r, cy + r}.intersect(kScreen);
 }
 
@@ -66,7 +66,10 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
                        const std::string& h, int sweep, fx scale, fx lit)
 {
     Rect clip{px(tok::hubEdge), px(tok::page_contentTop), px(canvas_w() - tok::hubEdge), px(content_bottom())};
-    int drop = mark_drop(fonts, role::npArtist.style(), name, to64(tok::hubEdge), clip, px(kPairNameBase), clip.y0);
+    name_l_.lay(fonts, role::npArtist.style(), name, px(canvas_w() - tok::hubEdge) * 64 - to64(tok::hubEdge));
+    int g = name_l_.grow;
+    int drop =
+        mark_drop(fonts, role::npArtist.style(), name_l_.first, to64(tok::hubEdge), clip, px(kPairNameBase), clip.y0);
     int nb = px(kPairNameBase) + std::max(0, drop);
     auto text = [&](const TextStyle& st, const std::string& s, int x64, int base, int a) {
         Rect keep = c.clip();
@@ -75,17 +78,19 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
         c.set_clip(keep);
         return ok;
     };
-    bool ok = text(role::npArtist.style(), name, to64(tok::hubEdge), nb, alpha256(role::npArtist.alpha)) && drop >= 0;
+    bool ok = name_l_.draw(c, fonts, role::npArtist.style(), to64(tok::hubEdge), nb, alpha256(role::npArtist.alpha),
+                           clip) &&
+              drop >= 0;
+    int sb = px(tok::page_contentTop + sz().btStateDrop) + g;
     if (!state.empty())
-        ok = text(sz().listCount.style(), state, to64(tok::hubEdge), px(tok::page_contentTop + sz().btStateDrop),
-                  alpha256(sz().listCount.alpha)) && ok;
+        ok = text(sz().listCount.style(), state, to64(tok::hubEdge), sb, alpha256(sz().listCount.alpha)) && ok;
     int base = px(tok::backRing), stroke = px(tok::ringStrokeFocused);
     int d = fx_round(base * scale);
-    int cx = px(canvas_w() / 2), cy = px(kPairRingY);
-    int above = state.empty() ? nb + fonts.descent(role::npArtist.style().px)
-                              : px(tok::page_contentTop + sz().btStateDrop) + fonts.descent(sz().listCount.style().px);
+    int cx = px(canvas_w() / 2), cy = px(kPairRingY) + g;
+    int above = state.empty() ? nb + g + fonts.descent(role::npArtist.style().px)
+                              : sb + fonts.descent(sz().listCount.style().px);
     TextStyle st = role::listCount.style();
-    auto line_base = [&](size_t i) { return px(kPairHintBase + (fx)i * tok::qpHintPitch); };
+    auto line_base = [&](size_t i) { return px(kPairHintBase + (fx)i * tok::qpHintPitch) + g; };
     if (h != hint_for_) {
         hint_for_ = h;
         hint_lines_ = pair_hint_lines(fonts, st, h);

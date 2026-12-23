@@ -1632,6 +1632,8 @@ BtModel shot_bt(const std::vector<std::string>& flags, int t)
     m.powered = true;
     if (has("cases"))
         m.alias = "Écoute de Zoë";
+    if (has("longown"))
+        m.alias = "An Extremely Long Player Name That Clips";
     m.role = has("headphones") ? BtRole::Headphones : BtRole::Receiver;
     auto dev = [&](const char* addr, const char* alias, bool headset, bool connected) {
         BtDevice d;
@@ -1647,9 +1649,11 @@ BtModel shot_bt(const std::vector<std::string>& flags, int t)
     if (!has("none")) {
         bool phone = m.role == BtRole::Receiver && !has("last");
         std::string ph = dev("AA:BB:CC:00:00:01",
-                             has("long")    ? "An Extremely Long Phone Name That Clips"
-                             : has("cases") ? "Téléphone de Zoë"
-                                            : "Pixel 8",
+                             has("markone")   ? "An Êxtremely Long Phone Name That Clips"
+                             : has("marktwo") ? "An Extremely Long Phône Name That Clips"
+                             : has("long")    ? "An Extremely Long Phone Name That Clips"
+                             : has("cases")   ? "Téléphone de Zoë"
+                                              : "Pixel 8",
                              false, phone);
         m.last_phone = ph;
         if (has("active") && phone) {
@@ -9353,7 +9357,7 @@ std::string fonts_dir();
             at = 3400;
             if (what == "pairpress")
                 acts.push_back({at, [&app](int t) {
-                                    fx y = kPairRingY - fx_div(fx_int(app.bt_page().pairing().ring_lift()), ppu());
+                                    fx y = kPairRingY + fx_div(fx_int(app.bt_page().pairing().ring_dy()), ppu());
                                     app.event({Ev::TouchDown, t, canvas_w() / 2, y}, t);
                                 }});
         } else if (what == "np" || what == "reveal" || what == "queue" || what == "lyrics" || what == "bt" ||
@@ -11721,8 +11725,8 @@ std::string fonts_dir();
                 app.event(e, t);
                 return;
             }
-            int lift = app_ring ? app.pair_page().pairing().ring_lift() : app.bt_page().pairing().ring_lift();
-            Event e{k, t, x, kept ? y : y - fx_div(fx_int(lift), ppu())};
+            int dy = app_ring ? app.pair_page().pairing().ring_dy() : app.bt_page().pairing().ring_dy();
+            Event e{k, t, x, kept ? y : y + fx_div(fx_int(dy), ppu())};
             app.event(kept ? std_event(e) : e, t);
         };
         if (phase != "rest")
@@ -12631,10 +12635,13 @@ std::string fonts_dir();
             app.set_prefs(&shot_prefs);
             app.set_sys(&shot_sys);
             bool ask = how == "ask" || how == "ringask" || how == "ringclose";
+            bool own_long = std::find(f.begin(), f.end(), "longown") != f.end();
             auto pair_model = [&](int at, bool open, bool off, bool bound) {
-                acts.push_back({at, [&app, open, off, bound, ask](int t) {
+                acts.push_back({at, [&app, open, off, bound, ask, own_long](int t) {
                                     BtModel m = ask ? shot_bt({"headphones", "active", "running"}, t)
                                                     : shot_bt({"none"}, t);
+                                    if (own_long)
+                                        m.alias = "An Extremely Long Player Name That Clips";
                                     m.companion = true;
                                     m.off = off;
                                     if (open) {
@@ -12712,7 +12719,7 @@ std::string fonts_dir();
                 key(at + 120, Ev::KnobSelect);
                 at += 1920;
                 auto touch = [&app](Ev k, int t) {
-                    fx y = kPairRingY - fx_div(fx_int(app.pair_page().pairing().ring_lift()), ppu());
+                    fx y = kPairRingY + fx_div(fx_int(app.pair_page().pairing().ring_dy()), ppu());
                     app.event({k, t, canvas_w() / 2, y}, t);
                 };
                 acts.push_back({at, [touch](int t) { touch(Ev::TouchDown, t); }});

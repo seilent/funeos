@@ -29,6 +29,7 @@ constexpr uint32_t kSeekIdxVersion = 1;
 constexpr char kHistMagic[8] = {'F', 'D', 'H', 'I', 'S', 'T', '1', 0};
 constexpr char kPinsMagic[8] = {'F', 'D', 'P', 'I', 'N', 'S', '1', 0};
 constexpr char kLyrOffMagic[8] = {'F', 'D', 'L', 'Y', 'O', 'F', '1', 0};
+constexpr char kLoudMagic[8] = {'F', 'D', 'L', 'O', 'U', 'D', '1', 0};
 constexpr char kBooksMagic[8] = {'F', 'D', 'B', 'O', 'O', 'K', 'S', 0};
 constexpr uint32_t kBooksVersion = 1;
 constexpr char kHomeMagic[8] = {'F', 'D', 'H', 'O', 'M', 'E', '1', 0};
@@ -124,6 +125,7 @@ constexpr IfaceRow kIfaces[] = {
     FD_IFACE(kHistMagic),
     FD_IFACE(kPinsMagic),
     FD_IFACE(kLyrOffMagic),
+    FD_IFACE(kLoudMagic),
     FD_IFACE(kBooksMagic),
     FD_IFACE(kBooksVersion),
     FD_IFACE(kHomeMagic),

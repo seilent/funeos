@@ -145,6 +145,17 @@ struct ThroughFrom {
 ThroughEnd through_tracks(const Snapshot& snap, const Folders* folders, const ThroughFrom& f,
                           std::vector<uint32_t>& more, std::string& origin);
 
+inline constexpr char kLoudFile[] = "loudness.bin";
+constexpr size_t kLoudMax = 65535;
+
+struct LoudRec {
+    uint64_t id;
+    uint32_t dur_ms;
+    int16_t lufs;
+    uint16_t peak;
+};
+static_assert(sizeof(LoudRec) == 16, "a loudness.bin record is 16 bytes");
+
 class Player {
 public:
     explicit Player(fa::Engine* eng, uint32_t seed = (uint32_t)time(nullptr));
@@ -168,6 +179,7 @@ public:
     void audio_up();
     bool restore(Resume mode = Resume::Position);
     void set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read = {});
+    void move_loud(const std::vector<std::pair<uint64_t, uint64_t>>& moves);
     void set_folders(std::shared_ptr<const Folders> f) { folders_ = std::move(f); }
     void set_play_through(PlayThrough m);
     void set_through_list(std::function<ThroughList()> f) { through_list_ = std::move(f); }
@@ -687,6 +699,10 @@ private:
     void take_indexes();
     void take_words(uint32_t loss, uint32_t first);
     void write_indexes(const std::string& qd);
+    void load_loud(const std::string& dir);
+    void save_loud();
+    const LoudRec* find_loud(uint64_t id) const;
+    void put_loud(const LoudRec& r);
 
     fa::Engine* eng_ = nullptr;
     Persist* persist_ = nullptr;
@@ -856,6 +872,10 @@ private:
     std::vector<fa::Mp3Index> idx_new_;
     std::vector<fa::FileKey> idx_miss_, idx_used_;
     uint64_t idx_job_ = 0;
+    std::vector<LoudRec> loud_;
+    std::string loud_dir_;
+    bool loud_dirty_ = false;
+    int64_t loud_saved_ = 0;
 };
 
 }

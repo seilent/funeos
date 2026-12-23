@@ -19,6 +19,7 @@
 #include "../board/board.h"
 #include "../core/clock.h"
 #include "../core/fx.h"
+#include "../core/ifaces.h"
 #include "../core/log.h"
 #include "../core/logevent.h"
 #include "../lib/cards.h"
@@ -27,6 +28,7 @@
 #include "../lib/playlists.h"
 #include "../lib/tags.h"
 #include "../lib/util.h"
+#include "fileframe.h"
 #include "marks.h"
 #include "tokens.h"
 
@@ -49,6 +51,7 @@ constexpr size_t kIdxKept = 17;
 constexpr int64_t kStepBackMs = 5000;
 constexpr int64_t kStepAfterMs = 600000;
 constexpr int kGainCap = 1200;
+constexpr int64_t kLoudSaveMs = 60000;
 constexpr int64_t kJackWaitMs = 2000;
 std::vector<uint8_t> bytes(const std::string& s) { return std::vector<uint8_t>(s.begin(), s.end()); }
 
@@ -159,6 +162,8 @@ int tube_steps(double ref, int applied)
 {
     return (int)std::max(-4.0, std::min(4.0, std::round((ref - applied) / (2000.0 * std::log10(2.0)))));
 }
+
+bool loud_below(const LoudRec& r, uint64_t id) { return r.id < id; }
 
 }
 
@@ -1156,11 +1161,13 @@ void Player::attach_card(const std::string& dir, bool adopted)
         }
         if (!idx_new_.empty() && persist_ && (!card_.empty() || *board::kUserArea))
             write_indexes(card_);
+        save_loud();
         idx_.clear();
         idx_new_.clear();
         idx_used_.clear();
         idx_miss_.clear();
         card_ = dir;
+        load_loud(card_);
         queue_saved_ = false;
         queue_gone_ = false;
         area_tried_ = true;
@@ -1279,6 +1286,8 @@ void Player::set_library(std::shared_ptr<const Snapshot> s, std::vector<std::str
     not_read_ = std::move(not_read);
     std::fill(rows_.begin(), rows_.end(), kUnresolved);
     std::vector<uint32_t>().swap(by_id_);
+    if (!cards_ && loud_dir_ != dir_)
+        load_loud(dir_);
     if (eng_ && (rg_ != ReplayGain::Off || tube_ != Tube::Off))
         session_.regain();
     if (cards_ && !area_tried_ && card_.empty() && q_.empty() && snap_ && area_rel(snap_->prefix()))
@@ -3766,6 +3775,8 @@ bool Player::tick(int64_t now)
         if (session_.stop_hit())
             cancel_append();
         take_indexes();
+        if (loud_dirty_ && now - loud_saved_ >= kLoudSaveMs)
+            save_loud();
         uint32_t w = eng_->loss_word(), first = eng_->first_word();
         if (w != lost_done_) {
             lost_done_ = w;
@@ -3985,6 +3996,7 @@ bool Player::state_dirty() const
 
 void Player::save_now(bool wait)
 {
+    save_loud();
     if (wait)
         write_spot(-1, true);
     if (paths_) {
@@ -4741,6 +4753,90 @@ void Player::take_indexes()
     const std::string& qd = cards_ ? card_ : dir_;
     if (!idx_job_ && !idx_new_.empty() && persist_ && (!qd.empty() || *board::kUserArea))
         write_indexes(qd);
+}
+
+void Player::load_loud(const std::string& dir)
+{
+    loud_.clear();
+    loud_dirty_ = false;
+    loud_dir_ = dir;
+    std::vector<uint8_t> b;
+    uint32_t n;
+    const uint8_t* body;
+    if (dir.empty() || !read_file(dir + "/" + kLoudFile, b, 16 + kLoudMax * sizeof(LoudRec)) ||
+        !unframe(b, kLoudMagic, sizeof(LoudRec), n, body))
+        return;
+    loud_.resize(n);
+    memcpy(loud_.data(), body, (size_t)n * sizeof(LoudRec));
+    for (size_t i = 1; i < loud_.size(); i++)
+        if (loud_[i].id <= loud_[i - 1].id) {
+            loud_.clear();
+            return;
+        }
+}
+
+void Player::save_loud()
+{
+    if (!loud_dirty_ || !persist_ || loud_dir_.empty())
+        return;
+    std::vector<uint8_t> body(loud_.size() * sizeof(LoudRec));
+    if (!body.empty())
+        memcpy(body.data(), loud_.data(), body.size());
+    persist_->write(loud_dir_ + "/" + kLoudFile, frame(kLoudMagic, (uint32_t)loud_.size(), body), "",
+                    board::kDataMode);
+    loud_dirty_ = false;
+    loud_saved_ = now_;
+}
+
+const LoudRec* Player::find_loud(uint64_t id) const
+{
+    auto it = std::lower_bound(loud_.begin(), loud_.end(), id, loud_below);
+    return it != loud_.end() && it->id == id ? &*it : nullptr;
+}
+
+void Player::put_loud(const LoudRec& r)
+{
+    auto it = std::lower_bound(loud_.begin(), loud_.end(), r.id, loud_below);
+    if (it != loud_.end() && it->id == r.id) {
+        *it = r;
+        loud_dirty_ = true;
+        return;
+    }
+    if (loud_.size() >= kLoudMax && snap_) {
+        std::vector<uint64_t> ids(snap_->tracks());
+        for (uint32_t i = 0; i < snap_->tracks(); i++)
+            ids[i] = snap_->track(i).id;
+        std::sort(ids.begin(), ids.end());
+        auto gone = [&](const LoudRec& x) { return !std::binary_search(ids.begin(), ids.end(), x.id); };
+        loud_.erase(std::remove_if(loud_.begin(), loud_.end(), gone), loud_.end());
+        it = std::lower_bound(loud_.begin(), loud_.end(), r.id, loud_below);
+    }
+    if (loud_.size() >= kLoudMax)
+        return;
+    loud_.insert(it, r);
+    loud_dirty_ = true;
+}
+
+void Player::move_loud(const std::vector<std::pair<uint64_t, uint64_t>>& moves)
+{
+    if (moves.empty() || loud_.empty())
+        return;
+    std::unordered_map<uint64_t, uint64_t> moved(moves.begin(), moves.end());
+    bool any = false;
+    for (LoudRec& r : loud_) {
+        auto it = moved.find(r.id);
+        if (it != moved.end()) {
+            r.id = it->second;
+            any = true;
+        }
+    }
+    if (!any)
+        return;
+    auto by_id = [](const LoudRec& a, const LoudRec& b) { return a.id < b.id; };
+    std::stable_sort(loud_.begin(), loud_.end(), by_id);
+    loud_.erase(std::unique(loud_.begin(), loud_.end(), [](const LoudRec& a, const LoudRec& b) { return a.id == b.id; }),
+                loud_.end());
+    loud_dirty_ = true;
 }
 
 void Player::take_words(uint32_t loss, uint32_t first)

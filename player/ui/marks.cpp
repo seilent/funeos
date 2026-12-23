@@ -20,6 +20,7 @@
 #include "../lib/chglog.h"
 #include "../lib/persist.h"
 #include "../lib/util.h"
+#include "fileframe.h"
 #include "tokens.h"
 
 namespace fd {
@@ -49,15 +50,6 @@ template <class T> std::string le_text(T v)
     std::vector<uint8_t> b;
     put_le(b, v);
     return std::string(b.begin(), b.end());
-}
-
-std::vector<uint8_t> frame(const char* magic, uint32_t n, const std::vector<uint8_t>& body)
-{
-    std::vector<uint8_t> out(magic, magic + 8);
-    put(out, n);
-    out.insert(out.end(), body.begin(), body.end());
-    put(out, crc32(out.data(), out.size()));
-    return out;
 }
 
 template <class T> void take(const uint8_t*& p, T& v)
@@ -162,21 +154,6 @@ bool keep_aside(Persist& p, const std::string& dir, std::string& name, int& err)
             return false;
     }
     return false;
-}
-
-bool unframe(const std::vector<uint8_t>& in, const char* magic, size_t rec, uint32_t& n, const uint8_t*& body)
-{
-    if (in.size() < 16 || memcmp(in.data(), magic, 8) != 0)
-        return false;
-    memcpy(&n, in.data() + 8, 4);
-    if (n > (in.size() - 16) / rec || in.size() != 16 + (size_t)n * rec)
-        return false;
-    uint32_t crc;
-    memcpy(&crc, in.data() + in.size() - 4, 4);
-    if (crc != crc32(in.data(), in.size() - 4))
-        return false;
-    body = in.data() + 12;
-    return true;
 }
 
 constexpr const char* kMarksDir = "marks";

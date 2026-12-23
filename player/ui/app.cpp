@@ -18597,6 +18597,11 @@ SettingsInfo App::settings_info() const
     i.wall = wall_ ? wall_() : (int64_t)time(nullptr);
     i.zone_known = playlog_ && playlog_->has_zone();
     i.zone_s = i.zone_known ? playlog_->zone_s() : 0;
+    if (place_ >= 0) {
+        const auto& z = tzdata::kZones[place_];
+        const auto& k = tzdata::kCountries[z.country];
+        i.zone_place = k.count > 1 ? z.city : k.name;
+    }
     i.kbd_test = dev_kbd_;
     i.streaming = !stream_m_.rows.empty();
     i.fetch_full = lyrics_src_ && lyrics_src_->fetch_room() == FetchRoom::Full;
@@ -18934,10 +18939,6 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
     case SettingsPage::Act::Clock:
         apply_clock(now);
         return;
-    case SettingsPage::Act::Zone:
-        if (apply_zone(settings_.zone_draft(), now) && place_ >= 0)
-            place_drop();
-        return;
     case SettingsPage::Act::ValueSheet:
         open_value_sheet(now);
         return;
@@ -19148,7 +19149,7 @@ void App::close_value_sheet(bool revert, bool instant, int64_t now)
 std::vector<std::string> App::sheet_values() const
 {
     std::vector<std::string> out;
-    if (rows_open() && !sheet_.type && !sheet_.choice && !sheet_.led)
+    if (rows_open() && !sheet_.type && !sheet_.choice && !sheet_.led && !sheet_.zone)
         for (const RowItem& it : row_items_)
             out.push_back(it.value);
     return out;
@@ -19664,6 +19665,8 @@ void App::row_tick(int64_t now)
         if (sheet_.type || sheet_.choice)
             return;
     }
+    if (sheet_.zone)
+        return;
     std::vector<RowItem> items = row_group();
     if (items.empty()) {
         close_row_sheet(false, now);
@@ -19711,6 +19714,7 @@ void App::close_row_sheet(bool instant, int64_t now)
     bool draft = sheet_.lyrics && lyr_field_.editing();
     sheet_.row = sheet_.band = sheet_.import = sheet_.type = sheet_.choice = sheet_.backups = sheet_.lyrics =
         sheet_.pictures = sheet_.playlists = sheet_.firmware = sheet_.led = sheet_.format = false;
+    sheet_.zone = 0;
 #ifdef FD_BOARD_A105
     reboot_sheet_ = false;
 #endif
@@ -19767,6 +19771,10 @@ void App::row_accept(int64_t now)
     }
     if (sheet_.type) {
         type_close(true, true, now);
+        return;
+    }
+    if (sheet_.zone) {
+        zone_pick(now);
         return;
     }
     if (sheet_.choice) {
@@ -19938,6 +19946,10 @@ void App::row_accept(int64_t now)
         open_news(now);
         return;
     }
+    if (it.key == SettingsPage::Key::Zone) {
+        open_zone_sheet(now);
+        return;
+    }
     if (it.key == SettingsPage::Key::Update) {
         if (!settings_info().updating)
             settings_act(SettingsPage::Act::Update, now);
@@ -19955,6 +19967,11 @@ void App::row_step(int d, int64_t now)
     }
     if (sheet_.type || sheet_.choice) {
         type_step(d, nav_rep_ != 0, now);
+        return;
+    }
+    if (sheet_.zone) {
+        if (menu_.step(d, now, nav_rep_ != 0))
+            over_dirty_ = true;
         return;
     }
     if (row_field()) {
@@ -19994,7 +20011,8 @@ void App::row_tap(int i, int64_t now)
 bool App::row_typed(int i) const
 {
     if (!rows_open() || sheet_.import || sheet_.backups || sheet_.pictures || sheet_.playlists || sheet_.type ||
-        sheet_.choice || sheet_.firmware || sheet_.led || sheet_.format || i < 0 || i >= (int)row_items_.size() ||
+        sheet_.choice || sheet_.zone || sheet_.firmware || sheet_.led || sheet_.format || i < 0 ||
+        i >= (int)row_items_.size() ||
         row_items_[(size_t)i].line)
         return false;
     const RowItem& it = row_items_[(size_t)i];
@@ -20054,6 +20072,8 @@ void App::row_back(int64_t now)
         led_form_close(false, true, now);
     else if (sheet_.type)
         type_close(false, true, now);
+    else if (sheet_.zone)
+        zone_back(now);
     else if (sheet_.choice)
         choice_close(false, now);
     else if (row_field())
@@ -20111,6 +20131,89 @@ void App::type_close(bool keep, bool motion, int64_t now)
     sheet_.title = std::to_string(sheet_.band_no + 1);
     row_items_ = row_group();
     row_menu({SettingsPage::Key::None, EqField::Type}, now);
+    over_dirty_ = true;
+    if (motion) {
+        over_closing_ = false;
+        over_moving_ = true;
+        over_start_ = now;
+        motion_begin(now);
+    }
+}
+
+void App::open_zone_sheet(int64_t now)
+{
+    sheet_.zone = 1;
+    sheet_.zone_country = -1;
+    zone_menu(-1, now);
+    over_closing_ = false;
+    over_moving_ = over_dirty_ = true;
+    over_start_ = now;
+    motion_begin(now);
+}
+
+void App::zone_menu(int focus, int64_t now)
+{
+    sheet_verbs_.clear();
+    int mark = -1;
+    if (sheet_.zone == 1) {
+        sheet_.title = "zone";
+        for (const auto& k : tzdata::kCountries)
+            sheet_verbs_.push_back(k.name);
+        mark = place_ >= 0 ? tzdata::kZones[place_].country : -1;
+    } else {
+        const auto& k = tzdata::kCountries[sheet_.zone_country];
+        sheet_.title = k.name;
+        for (int i = 0; i < k.count; i++) {
+            const auto& z = tzdata::kZones[k.first + i];
+            bool note = *z.note && strcmp(z.note, z.city) != 0;
+            sheet_verbs_.push_back(note ? std::string(z.city) + " (" + z.note + ")" : std::string(z.city));
+        }
+        mark = place_ >= k.first && place_ < k.first + k.count ? place_ - k.first : -1;
+    }
+    menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, false, -1, sheet_.zone == 2);
+    menu_.set_whole_rows(true);
+    menu_.value(focus >= 0 ? focus : std::max(mark, 0), mark, false, now);
+}
+
+void App::zone_pick(int64_t now)
+{
+    int i = menu_.focus();
+    if (sheet_.zone == 1 && i >= 0 && tzdata::kCountries[i].count > 1) {
+        sheet_.zone = 2;
+        sheet_.zone_country = i;
+        zone_menu(-1, now);
+        over_dirty_ = true;
+        return;
+    }
+    int z = sheet_.zone == 1 ? (i >= 0 ? tzdata::kCountries[i].first : -1)
+                             : tzdata::kCountries[sheet_.zone_country].first + i;
+    if (z >= 0)
+        apply_place(z, now);
+    zone_close(true, now);
+}
+
+void App::zone_back(int64_t now)
+{
+    if (sheet_.zone == 2) {
+        int c = sheet_.zone_country;
+        sheet_.zone = 1;
+        sheet_.zone_country = -1;
+        zone_menu(c, now);
+        over_dirty_ = true;
+        return;
+    }
+    zone_close(true, now);
+}
+
+void App::zone_close(bool motion, int64_t now)
+{
+    sheet_.zone = 0;
+    sheet_.zone_country = -1;
+    sheet_.title = lower(settings_.title_of(sheet_.row_key));
+    row_items_ = row_group();
+    RowItem focus;
+    focus.key = SettingsPage::Key::Zone;
+    row_menu(focus, now);
     over_dirty_ = true;
     if (motion) {
         over_closing_ = false;
@@ -26483,7 +26586,7 @@ void App::adjust_check(int64_t now)
         return;
     }
     if (over_ == Over::Sheet && !over_moving_ && rows_open() && !sheet_.type && !sheet_.choice && !sheet_.led &&
-        row_field())
+        !sheet_.zone && row_field())
         open_adjust(Adj::Field, now);
 }
 
@@ -26550,7 +26653,7 @@ std::vector<AdjustHud::Col> App::adjust_cols(std::string& line1, std::string& li
         SettingsPage::Key k = settings_.field();
         for (const SettingsPage::Item& it : settings_.group(SettingsPage::Key::DateTime))
             if (it.key == k)
-                c.push_back({row_upper(it.value), it.title, settings_.field_can(1), settings_.field_can(-1)});
+                c.push_back({row_upper(it.value), it.title, true, true});
         line1 = "date/time";
         line2 = settings_.value_of(SettingsPage::Key::DateTime);
         return c;
@@ -50729,7 +50832,7 @@ void App::frame_services(int64_t now)
             bool shut = over_ == Over::Volume     ? vol_.closing(now)
                         : over_ == Over::PullDown ? pull_.closing()
                                                   : over_closing_;
-            bool edit = over_ == Over::Sheet && (sheet_.led || sheet_.type || sheet_.choice || row_field());
+            bool edit = over_ == Over::Sheet && (sheet_.led || sheet_.type || sheet_.choice || sheet_.zone || row_field());
             if (over_ == Over::Adjust && adj_ != Adj::Field)
                 adjust_close(false, now);
             else if (over_ == Over::Sheet && sheet_.value)

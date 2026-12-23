@@ -2452,7 +2452,7 @@ private:
              format = false, read = false, lists = false, scrob = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
-        int band_no = -1, band_out = 0;
+        int band_no = -1, band_out = 0, zone = 0, zone_country = -1;
         uint32_t index = kNone, slot = 0, start = 0, book = kNone;
         uint64_t key = 0;
         int lead = 0, mark = -1;
@@ -2956,6 +2956,11 @@ private:
     void open_type_sheet(int64_t now);
     void type_step(int d, bool hold, int64_t now);
     void type_close(bool keep, bool motion, int64_t now);
+    void open_zone_sheet(int64_t now);
+    void zone_menu(int focus, int64_t now);
+    void zone_pick(int64_t now);
+    void zone_back(int64_t now);
+    void zone_close(bool motion, int64_t now);
     void open_choice_sheet(int64_t now);
     void choice_close(bool keep, int64_t now);
     bool clock_busy() const;

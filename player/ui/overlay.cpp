@@ -115,7 +115,7 @@ void Menu::open(Form f, const std::string& title, const std::vector<std::string>
     serial_++;
     form_ = f;
     read_only_ = read_only;
-    title_clip_ = false;
+    title_clip_ = whole_rows_ = false;
     value_ = wrap_ = cells_ = false;
     mark_ = edit_ = -1;
     values_.clear();
@@ -243,7 +243,7 @@ void Menu::layout(Fonts& f)
         int si = i - lead_;
         const TextStyle& s = row_style(y, i);
         const std::string& t = model_.items[u];
-        size_t most = line ? text : name;
+        size_t most = line ? text : whole_rows_ ? SIZE_MAX : name;
         int slot64 = end64, vh = 0;
         if (si >= 0 && (size_t)si < swatches_.size()) {
             wrap_block(f, s, t, INT_MAX, {1, 1}, row_b_[u], 0);

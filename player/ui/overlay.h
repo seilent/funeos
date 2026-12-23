@@ -143,6 +143,11 @@ public:
         title_clip_ = on;
         laid_ = false;
     }
+    void set_whole_rows(bool on)
+    {
+        whole_rows_ = on;
+        laid_ = false;
+    }
     bool title_shown() const { return title_shown_; }
     Rect title_rect() const { return title_rect_; }
     int shown() const { return shown_; }
@@ -247,7 +252,7 @@ private:
     int drawn_first_ = 0, drawn_skip_ = 0;
     bool held_ = false;
     bool free_ = false, flow_ = false, relayout_ = false;
-    bool title_shown_ = false, title_clip_ = false;
+    bool title_shown_ = false, title_clip_ = false, whole_rows_ = false;
     int press_ = -1;
     bool unglow_ = false;
     PressGlow glow_;

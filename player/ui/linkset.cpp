@@ -235,14 +235,16 @@ void App::link_cancel(int64_t now)
 {
     now = step_time(now);
     idle_from_ = std::max(idle_from_, now);
-    bool any = sheet_.value || sheet_.type || sheet_.choice || sheet_.led || sheet_.playlists || row_field() ||
-               over_ == Over::Adjust;
+    bool any = sheet_.value || sheet_.type || sheet_.choice || sheet_.led || sheet_.playlists || sheet_.zone ||
+               row_field() || over_ == Over::Adjust;
     adjust_close(true, now);
     close_value_sheet(true, true, now);
     if (sheet_.choice || sheet_.playlists)
         close_row_sheet(true, now);
     else if (sheet_.type)
         type_close(false, false, now);
+    else if (sheet_.zone)
+        zone_close(false, now);
     else if (sheet_.led)
         led_form_close(false, false, now);
     else if (row_field())

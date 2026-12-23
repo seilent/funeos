@@ -47922,7 +47922,7 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
     done = e >= dur;
     bool rest = !over_closing_ && done;
     uint32_t under = palette(over_scheme()).bg;
-    f.reset(under, "overlay", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, 0);
+    f.reset(under, over_ == Over::Jump ? "jump" : "overlay", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, 0);
     jump_cut_ = false;
     uint32_t pv = page_quad_ver();
     bool by_id = panel_draws();

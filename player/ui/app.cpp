@@ -65,6 +65,8 @@ constexpr int64_t kEnterReadCapMs = 600;
 constexpr int kVolUpPivot = -1;
 constexpr int kWebVolStep = 5;
 constexpr int64_t kWebMovedMs = 1000;
+constexpr int kSpriteBands = 16;
+constexpr int kQpRing = (kPortraitH / 2 + (((kPortraitH + kSpriteBands - 1) / kSpriteBands + 1) & ~1) / 2 + 15) & ~15;
 constexpr const char* kOsName = "fune";
 constexpr const char* kHomeOrder[] = {"music",     "books",   "streaming", "bluetooth",
                                      "playlists", "history", "apps",      "settings"};
@@ -580,7 +582,7 @@ void App::start(int64_t now)
     if (!style_on())
         home_warm_paint();
     if constexpr (board::kMipPan) {
-        mip_alloc(qp1_, pan_qp(), true);
+        ring_alloc(qp1_, pan_qp(), kQpRing, true);
         mip_alloc(menu1_, kScreen, true);
     }
     hub_.start();
@@ -875,7 +877,6 @@ int ring_part_a(uint16_t id, fx lit, int a)
 static_assert(tok::qpPeekScale >= kOne / 4 && tok::motion_quickplayScale >= kOne / 4,
               "pan scales under 0.25 need a second mip level");
 
-constexpr int kSpriteBands = 16;
 constexpr int kNpTicksRows = std::max(60, std_px(fx_div(fx_int(60), fx_int(3))) + 2);
 constexpr int kNpStrips = np_strip_parts(), kNpStripRows = np_strip_rows(), kNpRoleParts = 255;
 static_assert(NowPlaying::kParts <= 32 && NowPlaying::kParts < kNpRoleParts,
@@ -1028,20 +1029,39 @@ const uint8_t* App::peek_mask(LayerBuf& b)
     return LiveF::pack(palette(ui_scheme()).bg) == LiveF::pack(tok::key_layer) ? nullptr : mask_of(b);
 }
 
+static void sprite_parts(const MipLayer& l, const Projection& pr, MipForm form, int level, MipScratch& sc, Sprite& out,
+                         int from = 0, int to = INT_MAX)
+{
+    if (level <= 0 || (!l.l1b.v && !l.l1b.m)) {
+        mip_sprite(l, pr, form, level, sc, out, from, to);
+        return;
+    }
+    Rect o = projected_bounds(l.l0.src, pr).intersect(kScreen);
+    int ys = mip_split(l, pr, form, o) - o.y0;
+    MipLayer a{l.l0, l.l1, {}}, b{l.l0, l.l1b, {}};
+    if (from <= 0 || from < ys)
+        mip_sprite(a, pr, form, level, sc, out, from, std::min(to, ys));
+    if (std::max(from, ys) < to)
+        mip_sprite(b, pr, form, level, sc, out, std::max(from, ys), to);
+}
+
 void App::sprite_peek(const Surface& s, const uint8_t* m, const PanForm& f, Sprite& out)
 {
     if constexpr (board::kMipPan) {
         Rect panel = pan_qp();
         {
             prof::Scope pb(prof::MipBuild);
-            mip_build(s, m, panel, qp_key(m), qp1_);
+            int top = qp_view_top(), e = top - (top & 1);
+            Surface ls = s;
+            ls.y0 = e;
+            qp1_write(ls, m, Rect{panel.x0, panel.y0 + e, panel.x1, panel.y1 + e}, top);
             qp1_gen_++;
             qpb_.ok = false;
         }
-        MipLayer l{mip_view(s, m, panel, qp_key(m)), mip_view(qp1_)};
+        MipLayer l = mip_lift(ring_layer(qp1_, mip_view(s, m, panel, qp_key(m))), qp1_.e / 2);
         Projection pr = qp_projection(0);
         prof::Scope ps(prof::MipSprite);
-        mip_sprite(l, pr, f.qp, mip_pick(panel, pr, f.sw), mip_sc_, out);
+        sprite_parts(l, pr, f.qp, mip_pick(panel, pr, f.sw), mip_sc_, out);
         peek_off_ = qp_.offset();
     } else {
         (void)m;
@@ -1602,11 +1622,12 @@ void App::peek_slices(int64_t now, bool all)
                     r.gen = qp_gen_;
                 }
                 Rect b{0, r.row, kPortraitW, all ? kPortraitH : std::min(kPortraitH, r.row + band)};
+                bool ok = true;
                 {
                     prof::Scope pl(prof::Layer1);
-                    qp_level_band(false, b, r.done);
+                    ok = qp_level_band(false, b, r.done);
                 }
-                r.retry = r.retry || qp_.retrying();
+                r.retry = r.retry || !ok;
                 r.row = b.y1;
                 if (r.row >= kPortraitH) {
                     r.stage = 3;
@@ -1621,7 +1642,7 @@ void App::peek_slices(int64_t now, bool all)
                     r.retry = false;
                     continue;
                 }
-                MipLayer l{level_src(panel), mip_view(qp1_)};
+                MipLayer l = mip_lift(ring_layer(qp1_, level_src(panel)), qp1_.e / 2);
                 if (r.row == 0)
                     peek_side_on_ = phase_ == Phase::Home && stack_.empty() && !qp_front_ &&
                                     !peek_sprite_.px.empty() &&
@@ -1631,7 +1652,7 @@ void App::peek_slices(int64_t now, bool all)
                 int to = all || whole ? INT_MAX : r.row + rows;
                 {
                     prof::Scope ps(prof::MipSprite);
-                    mip_sprite(l, pr, pan_form_.qp, mip_pick(panel, pr, pan_form_.sw), mip_sc_, out, r.row, to);
+                    sprite_parts(l, pr, pan_form_.qp, mip_pick(panel, pr, pan_form_.sw), mip_sc_, out, r.row, to);
                 }
                 int h = out.r.y1 - out.r.y0;
                 r.row = std::min(to, h);
@@ -1902,7 +1923,7 @@ bool App::pan_layers(bool front, int64_t now)
             prof::Scope pl(prof::Layer1);
             Owed o(fonts_, owed);
             int done = 0;
-            qp_level_band(front, kScreen, done);
+            qp_.set_retry(!qp_level_band(front, kScreen, done));
             qp1_gen_++;
         }
 #ifdef FD_GL
@@ -2507,7 +2528,9 @@ void App::pan_wait_tick(int64_t now)
         reserve_off_ = false;
 #ifdef FD_GL
         int64_t qp_left = room - (int64_t)(backend_.stats().upload - sent);
-        backend_.master_pieces(home_src_, kLayerQp, pan_qp(), qp_left);
+        Rect panel = pan_qp();
+        int e = qp_view_top() - qp1_.ph;
+        backend_.master_pieces(home_src_, kLayerQp, Rect{panel.x0, panel.y0 + e, panel.x1, panel.y1 + e}, qp_left);
         backend_.pieces_copy(kLayerQp0);
         backend_.pieces_copy(kLayerQp);
         backend_.spend((int64_t)(backend_.stats().upload - sent), Backend::Spend::Prep);
@@ -2860,19 +2883,20 @@ void App::qp_level()
         if (!qp1_.built) {
             prof::Scope pb(prof::MipBuild);
             int done = 0;
-            qp_level_band(pan_front_, kScreen, done);
+            qp_.set_retry(!qp_level_band(pan_front_, kScreen, done));
             qp1_gen_++;
         }
 }
 
-void App::qp_level_band(bool active, Rect b, int& done)
+bool App::qp_level_band(bool active, Rect b, int& done)
 {
+    bool ok = true;
     if constexpr (board::kMipPan) {
         b = b.intersect(kScreen);
         b.y0 &= ~1;
         b.y1 = std::min(kPortraitH, (b.y1 + 1) & ~1);
         if (b.y1 <= b.y0)
-            return;
+            return ok;
         int band = ((kPortraitH + kSpriteBands - 1) / kSpriteBands + 1) & ~1;
         size_t n = (size_t)kPortraitW * (size_t)band;
         if (qp_band_px_.size() < n) {
@@ -2880,9 +2904,9 @@ void App::qp_level_band(bool active, Rect b, int& done)
             qp_band_m_.resize(n);
         }
         Rect panel = pan_qp();
-        pos64 off = active ? qp_.visible_pos() : qp_.offset();
+        int top = qp_view_top(), ph = top & 1, e = top - ph;
         for (int y = b.y0; y < b.y1; y += band) {
-            Rect r{b.x0, y, b.x1, std::min(b.y1, y + band)};
+            Rect r{b.x0, e + y, b.x1, e + std::min(b.y1, y + band)};
             std::fill_n(qp_band_m_.data(), (size_t)kPortraitW * (size_t)(r.y1 - r.y0), 0);
             Surface s;
             s.px = qp_band_px_.data();
@@ -2895,12 +2919,77 @@ void App::qp_level_band(bool active, Rect b, int& done)
             c.set_clip(r);
             qp_ground_ = flat_ground(c, ui_scheme());
             c.ground(r, qp_ground_);
-            qp_.render_at(c, now_, active, false, off, false, qp_rows());
-            if (r.y0 <= panel.y0)
-                level_start(qp1_, panel, true, qp_key(m), done);
-            mip_update(s, m, r, qp1_);
+            if (y <= panel.y0)
+                qp_.look_ahead(now_, active, true);
+            uint32_t owe = fonts_.owed_epoch(), deferred = fonts_.deferrals();
+            bool drawn = qp_.render_page(c, ph);
+            if (!drawn || fonts_.owed_epoch() != owe || fonts_.deferrals() != deferred)
+                for (int pg = fdiv(r.y0 + ph, kPortraitH); pg <= fdiv(r.y1 - 1 + ph, kPortraitH); pg++)
+                    qp_page_owe(pg);
+            ok = ok && drawn;
+            qp1_write(s, m, Rect{panel.x0, r.y0, panel.x1, r.y1}, top);
         }
         done = (b.y1 + 1) >> 1;
+    }
+    return ok;
+}
+
+void App::qp1_write(const Surface& s, const uint8_t* m, Rect band, int top)
+{
+    if constexpr (board::kMipPan) {
+        int ph = top & 1, e = top - ph, lo = qp1_.lo, hi = qp1_.hi;
+        uint64_t h = stamp_mix({qp_base(), (uint64_t)ph, (uint64_t)(m != nullptr)});
+        uint32_t ver = (uint32_t)(h ^ h >> 32);
+        ver = ver ? ver : 1;
+        if (ver != qp1_ver_) {
+            ring_start(qp1_, qp_key(m), ph, m != nullptr);
+            qp1_ver_ = ver;
+            qp1_pvn_ = 0;
+            lo = hi = 0;
+        }
+        int a = band.y0 >> 1, z = band.y1 >> 1;
+        auto page = [](int c) { return fdiv(c, kPortraitH); };
+        auto held = [&](int p) -> QpPv* {
+            for (int i = 0; i < qp1_pvn_; i++)
+                if (qp1_pv_[i].page == p)
+                    return &qp1_pv_[i];
+            return nullptr;
+        };
+        int p0 = page(2 * a + ph), pn = std::min(page(2 * z - 1 + ph) - p0 + 1, 3);
+        uint32_t live[3] = {};
+        for (int i = 0; i < pn; i++) {
+            live[i] = qp_page_ver(p0 + i);
+            if (QpPv* v = held(p0 + i); v && v->ver != live[i]) {
+                if (page(2 * z + ph) == p0 + i)
+                    hi = std::min(hi, z);
+                if (page(2 * a - 1 + ph) == p0 + i)
+                    lo = std::max(lo, a);
+            }
+        }
+        bool reset = hi <= lo || a > hi || z < lo;
+        lo = reset ? a : std::min(lo, a);
+        hi = reset ? z : std::max(hi, z);
+        if (hi - lo > qp1_.n) {
+            int v0 = e / 2, v1 = v0 + kPortraitH / 2;
+            if (v0 - lo > hi - v1)
+                lo = hi - qp1_.n;
+            else
+                hi = lo + qp1_.n;
+        }
+        QpPv pv[3];
+        int k = 0;
+        for (int p = page(2 * lo + ph); p <= page(2 * hi - 1 + ph) && k < 3; p++)
+            if (p >= p0 && p < p0 + pn)
+                pv[k++] = {p, live[p - p0]};
+            else if (QpPv* v = held(p))
+                pv[k++] = *v;
+        std::copy(pv, pv + k, qp1_pv_);
+        qp1_pvn_ = k;
+        qp1_.lo = lo;
+        qp1_.hi = hi;
+        qp1_.e = e;
+        qp1_.built = true;
+        ring_update(s, m, band, qp1_);
     }
 }
 
@@ -3395,7 +3484,7 @@ void App::qp_land_form(int64_t now)
         f.rev != tiles_.rev() || f.art != qp_.stamp(now, v.pos, false, qp_rows()))
         return;
     qpb_ = f;
-    qpb_recs_ = qp_.recs();
+    qpb_recs_ = qp_.look_ahead(now, false, true);
     qpb_layout_ = qp_.layout_gen();
     qpb_owed_ = false;
     if (!qp_run_.stage)
@@ -3419,7 +3508,7 @@ int App::qp_slices(int64_t now, bool active, const char* by, int ran)
             r.stage = 1;
             r.row = 0;
             r.sig = key;
-            r.owed = false;
+            r.owed = r.retry = false;
             for (int i = 0; i < 4; i++) {
                 if (r.top[i])
                     r.was[i] = r.top[i];
@@ -3444,12 +3533,13 @@ int App::qp_slices(int64_t now, bool active, const char* by, int ran)
             {
                 prof::Scope pl(prof::Layer1);
                 Owed o(fonts_, owed);
-                qp_level_band(active, b, r.done);
+                r.retry = !qp_level_band(active, b, r.done) || r.retry;
             }
+            qp_.set_retry(r.retry);
             r.owed = r.owed || owed || fonts_.fallback_misses() != misses || fonts_.deferrals() != deferred;
             r.row = b.y1;
             if (r.row >= kPortraitH) {
-                qpb_recs_ = qp_.recs();
+                qpb_recs_ = qp_.look_ahead(now, active, true);
                 qpb_layout_ = qp_.layout_gen();
                 qp1_gen_++;
                 qpb_owed_ = r.owed;
@@ -3713,9 +3803,9 @@ void App::pan_finish(int64_t now)
             Projection pr = qp_projection(0);
             if (mip_pick(panel, pr, pan_form_.sw)) {
                 qp_level();
-                MipLayer key{level_src(panel), mip_view(qp1_)};
+                MipLayer key = mip_lift(ring_layer(qp1_, level_src(panel)), qp1_.e / 2);
                 prof::Scope ps(prof::MipSprite);
-                mip_sprite(key, pr, pan_form_.qp, 1, mip_sc_, peek_sprite_);
+                sprite_parts(key, pr, pan_form_.qp, 1, mip_sc_, peek_sprite_);
             } else {
                 fonts_.begin_frame(-1);
                 build_peek(now, "pan end");
@@ -14320,6 +14410,9 @@ void App::home_drop(int64_t now)
         qp = page_drop(qp1_.v.data(), qp1_.v.capacity() * sizeof(qp1_.v[0])) +
              page_drop(qp1_.m.data(), qp1_.m.capacity());
         mip_drop(qp1_);
+        qp1_.lo = qp1_.hi = 0;
+        qp1_ver_ = 0;
+        qp1_pvn_ = 0;
     }
     if (peek_stale_ && !peek_run_.stage && !peek_run_.rows && !peek_sprite_.px.empty() && !peek_holds(now)) {
         peek = page_drop(peek_sprite_.px.data(), peek_sprite_.px.capacity() * sizeof(peek_sprite_.px[0]));
@@ -32747,7 +32840,9 @@ void App::mem_regions(std::vector<MemRegion>& out) const
     };
     level("menu", 0, lm_.l0, layer1_gen_);
     level("menu", 1, lm_.l1, layer1_gen_);
-    level("qp", 1, mip_view(qp1_), qp_gen_);
+    MipLayer ql = ring_layer(qp1_, MipView{});
+    level("qp", 1, ql.l1, qp_gen_);
+    level("qp", 1, ql.l1b, qp_gen_);
     mem_region(out, "peek_sprite", peek_sprite_.px);
     const ArtKeep<Canvas::T>& keep = qp_.art_keep();
     char ktag[16];
@@ -34249,9 +34344,23 @@ bool App::HomeSrc::layer(uint16_t id, LayerRef& r) const
     }
     if (id == kLayerQp) {
         bool ready = app->qp1_ready();
+        const MipRing& q = app->qp1_;
         MipView l0;
-        l0.r = l0.src = app->pan_qp();
-        app->rq_ = {l0, ready ? mip_view(app->qp1_) : MipView{}};
+        l0.r = l0.src = moved_by(app->pan_qp(), app->qp_view_top() - q.ph);
+        app->rq_ = ready ? ring_layer(q, l0) : MipLayer{l0, {}, {}};
+        int hp = kPortraitH / 2;
+        r.band0 = fdiv(q.lo, hp);
+        r.bands = app->backend_.reads_bands() && q.hi > q.lo ? std::min(fdiv(q.hi - 1, hp) - r.band0 + 1, 3) : 0;
+        for (int i = 0; i < r.bands; i++) {
+            uint64_t h = app->qp1_ver_;
+            for (int p = r.band0 + i; p <= r.band0 + i + q.ph; p++) {
+                const QpPv* at = std::find_if(app->qp1_pv_, app->qp1_pv_ + app->qp1_pvn_,
+                                              [p](const QpPv& x) { return x.page == p; });
+                h = stamp_mix({h, at != app->qp1_pv_ + app->qp1_pvn_ ? at->ver : app->qp_page_ver(p)});
+            }
+            uint32_t v = (uint32_t)(h ^ h >> 32);
+            r.band_ver[i] = v ? v : 1;
+        }
         r.key = app->qp_ground_;
         r.fmt = LayerFmt::Mip;
         r.mip = &app->rq_;
@@ -36384,9 +36493,10 @@ void App::pan_ops(Frame& f, int64_t now, fx t)
         }
     }
     if (Op* o = f.add(OpKind::Quad, kOpQp)) {
+        int e = top - qp1_.ph;
         o->layer = lq ? kLayerQp : kLayerQp0;
-        o->src = lq ? panel : qsrc;
-        o->xf = lq ? Xform::of(pq) : qx;
+        o->src = lq ? moved_by(panel, e) : qsrc;
+        o->xf = lq ? layer_up(Xform::of(pq), e) : qx;
         o->a = aq;
         o->sample = sq;
         o->level = lq;
@@ -36401,7 +36511,7 @@ void App::pan_glow_ops(Frame& f)
     const Op* q = op_of(f, kOpQp);
     if (!q || q->xf.hom || q->xf.swivel)
         return;
-    Xform x = q->layer == kLayerQp0 ? q->xf : layer_up(q->xf, qp_view_top());
+    Xform x = layer_up(q->xf, qp_view_top() - q->xf.eye);
     for (int g = 0; g < 2; g++) {
         const TileGlowRec& t = tile_glow_[g];
         if (t.g.level <= 0 || t.g.r.empty())

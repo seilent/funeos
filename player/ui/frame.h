@@ -197,6 +197,8 @@ struct LayerRef {
     bool over = false;
     uint8_t level = 0;
     bool pieces = false, copy = false, stale_ok = false;
+    int band0 = 0, bands = 0;
+    uint32_t band_ver[3] = {};
 };
 
 struct InkCols {

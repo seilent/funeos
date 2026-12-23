@@ -268,6 +268,17 @@ const MipView* mip_level(const LayerRef& r)
     return r.fmt == LayerFmt::Mip && r.mip ? r.level ? &r.mip->l1 : &r.mip->l0 : nullptr;
 }
 
+const MipView* mip_part(const LayerRef& r)
+{
+    return r.fmt == LayerFmt::Mip && r.mip && r.level && (r.mip->l1b.v || r.mip->l1b.m) ? &r.mip->l1b : nullptr;
+}
+
+uint32_t band_ver(const LayerRef& r, int b)
+{
+    int i = b - r.band0;
+    return i >= 0 && i < r.bands ? r.band_ver[i] : r.gen;
+}
+
 bool maskless_cover(const LayerRef& r) { return r.fmt == LayerFmt::Cover && !r.mask; }
 
 bool opaque_bytes(const LayerRef& r) { return opaque_fmt(r.fmt) || maskless_cover(r); }
@@ -1258,7 +1269,7 @@ int GlBackend::piece_make(uint16_t layer, GpuKind kind, int w)
     return piece_keys(layer, keys) > 0 ? keys[0] : 0;
 }
 
-bool GlBackend::piece_ext(int key, const PaintedExt& e, Rect view)
+bool GlBackend::piece_ext(int key, const PaintedExt& e, Rect view, const LayerRef* bands)
 {
     int keys[kGlPieces], n = piece_keys(layer_of(key), keys), j = 0, hp = shape(key).h - 2;
     while (j < n && keys[j] != key)
@@ -1285,12 +1296,18 @@ bool GlBackend::piece_ext(int key, const PaintedExt& e, Rect view)
         }
     if (!found)
         return false;
-    if (!r.known || band != r.band || e.gen != r.lgen || e.r.x0 != r.e.r.x0 || e.r.x1 != r.e.r.x1) {
+    uint32_t ver = bands ? band_ver(*bands, band) : e.gen;
+    auto holds = [&](int y) { return y >= e.r.y0 && y < e.r.y1; };
+    bool edge = r.known && band == r.band && ((r.edge0 && holds(band * hp - 1)) || (r.edge1 && holds((band + 1) * hp)));
+    if (!r.known || band != r.band || ver != r.lgen || e.r.x0 != r.e.r.x0 || e.r.x1 != r.e.r.x1 || edge) {
         r.band = band;
-        r.lgen = e.gen;
+        r.lgen = ver;
         r.pgen++;
+        r.edge0 = r.edge1 = false;
     }
     r.e = e;
+    if (bands)
+        r.e.version = ver;
     r.e.gen = r.pgen;
     r.e.r = Rect{e.r.x0, band * hp, e.r.x1, (band + 1) * hp};
     r.known = true;
@@ -1305,6 +1322,8 @@ int64_t GlBackend::piece_owed(int key, uint32_t version) const
     const PaintRec& r = paint_[(size_t)key];
     if (j == n || hp <= 0 || r.view.empty() || r.reach.empty())
         return 0;
+    if (gpu_key_def(key).kind == GpuKind::Master)
+        version = r.e.version;
     for (int b = fdiv(r.view.y0, hp); b <= fdiv(r.view.y1 - 1, hp); b++) {
         int lo = std::max(r.reach.y0, b * hp), hi = std::min(r.reach.y1, (b + 1) * hp), first = 0;
         if (wrap(b, n) != j || hi <= lo)
@@ -1344,7 +1363,7 @@ bool GlBackend::band_whole(int key, int b, Rect reach, int hp, uint32_t version)
     return done >= 0 && first <= y0 && done >= y1;
 }
 
-bool GlBackend::pieces_whole(const int* keys, int n, uint32_t version, Rect rows) const
+bool GlBackend::pieces_whole(const int* keys, int n, uint32_t version, Rect rows, const LayerRef* bands) const
 {
     Rect reach = paint_[(size_t)keys[0]].reach;
     int hp = shape(keys[0]).h - 2;
@@ -1356,7 +1375,7 @@ bool GlBackend::pieces_whole(const int* keys, int n, uint32_t version, Rect rows
     if (hp <= 0 || reach.empty())
         return false;
     for (int b = fdiv(reach.y0, hp); b <= fdiv(reach.y1 - 1, hp); b++)
-        if (!band_whole(keys[wrap(b, n)], b, reach, hp, version))
+        if (!band_whole(keys[wrap(b, n)], b, reach, hp, bands ? band_ver(*bands, b) : version))
             return false;
     return true;
 }
@@ -2355,7 +2374,8 @@ int GlBackend::Src::pieces(const Op& o, GlSrc* out, int cap) const
     if (!n || hp <= 0 || o.src.empty() || twins->op_key(o))
         return 0;
     int st = 1;
-    for (int i = 0; i < n && gpu_key_def(keys[0]).kind == GpuKind::Master && st == 1; i++) {
+    bool master = gpu_key_def(keys[0]).kind == GpuKind::Master;
+    for (int i = 0; i < n && master && st == 1; i++) {
         const GlPanTex& pt = gl->paint_[(size_t)keys[i]].t;
         st = pt.w > 0 ? (int)(pt.sw / pt.w) : 1;
     }
@@ -2388,9 +2408,9 @@ int GlBackend::Src::pieces(const Op& o, GlSrc* out, int cap) const
             s.hold = true;
             continue;
         }
-        uint32_t id = gpu_painted_id(key, r.e.gen);
-        int got = mine ? gl->rows(key, id, o.version, &first) : -1;
-        if (s.hold || !mine || (!gl->held(key, id, o.version) && got < 0)) {
+        uint32_t id = gpu_painted_id(key, r.e.gen), ver = master ? r.e.version : o.version;
+        int got = mine ? gl->rows(key, id, ver, &first) : -1;
+        if (s.hold || !mine || (!gl->held(key, id, ver) && got < 0)) {
             s.hold = true;
         } else if (got >= 0) {
             s.slot |= kGpuBandSrc;
@@ -2946,7 +2966,7 @@ bool GlBackend::master_owes(int key, const FrameSources& src, bool follow) const
             return false;
     if (int keys[kGlPieces], n = gpu_key_def(key).piece ? piece_keys(layer_of(key), keys) : 0; n > 0)
         return keys[0] == key && src.layer(layer_of(key), r) && layer_px(r) && r.bind != LayerBind::None &&
-               !pieces_whole(keys, n, r.gen);
+               !pieces_whole(keys, n, r.gen, {}, &r);
     if (!src.layer(layer_of(key), r) || !layer_px(r) || unbound(key, r) || m.l.over)
         return false;
     bool at = m.known && m.ver == r.gen, held_at = at && held(key, gpu_key((uint16_t)key, m.l), m.l.ver);
@@ -3055,12 +3075,13 @@ bool GlBackend::master_ext(int key, const LayerRef& r, Rect view)
     const MipView* v = mip_level(r);
     if (!v || !v->v)
         return false;
+    const MipView* b = mip_part(r);
     PaintedExt e;
-    e.r = v->r;
+    e.r = b ? v->r.unite(b->r) : v->r;
     e.version = e.gen = r.gen;
     e.bind = PaintedBind::Band;
     e.pieces = true;
-    if (!piece_ext(key, e, view))
+    if (!piece_ext(key, e, view, &r))
         return false;
     paint_[(size_t)key].t = gl_pan_geom(*v);
     return true;
@@ -3393,6 +3414,7 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
     const MipView* lv = master && src.layer(layer, ref) ? mip_level(ref) : nullptr;
     if (master && !(lv && lv->v))
         return;
+    const MipView* lb = master ? mip_part(ref) : nullptr;
     if (!master && (band_.buf.w != w || band_.buf.h != kGpuPageBand))
         band_ = Layer(w, kGpuPageBand);
     int lo = std::clamp(r.reach.y0 - e.r.y0, 0, h), hi = std::clamp(r.reach.y1 - e.r.y0, 0, h);
@@ -3517,9 +3539,18 @@ void GlBackend::paint_band(int key, PaintRec& r, const FrameSources& src, int64_
         const MipView& v = master ? *lv : pv;
         prof::Scope pc(prof::Copy);
         int gx = e.ground_x1 > 0 && !wr.fold && !master && !piece ? std::min(e.ground_x1, w) : 0;
+        Rect tx{e.r.x0 - 1, e.r.y0 - 1 + r0, e.r.x1 + 1, e.r.y0 - 1 + r1};
+        int tw = lb ? lb->r.y0 : tx.y1;
         int64_t up = gl_pan_cover_at(v, e.r.y0, slot.h, master ? lv->r.y1 - lv->oy : band_.buf.h,
-                                     Rect{e.r.x0 - 1, e.r.y0 - 1 + r0, e.r.x1 + 1, e.r.y0 - 1 + r1}, wr.px, wr.n,
-                                     wr.stride, wr.fold, gx, e.ground & 0xFFFFFF);
+                                     Rect{tx.x0, tx.y0, tx.x1, std::min(tx.y1, tw)}, wr.px, wr.n, wr.stride, wr.fold,
+                                     gx, e.ground & 0xFFFFFF);
+        if (tx.y1 > tw)
+            up += gl_pan_cover_at(*lb, e.r.y0, slot.h, lb->r.y1 - lb->oy,
+                                  Rect{tx.x0, std::max(tx.y0, tw), tx.x1, tx.y1}, wr.px, wr.n, wr.stride, wr.fold, gx,
+                                  e.ground & 0xFFFFFF);
+        auto outside = [&](int j) { return j < r.reach.y0 || j >= r.reach.y1; };
+        r.edge0 = r.edge0 || (master && r0 == 0 && outside(tx.y0));
+        r.edge1 = r.edge1 || (master && r1 == h + 2 && outside(tx.y1 - 1));
         int64_t t2 = prof::mono_ns();
         scratch_copy_ns_ += t2 - t1;
         copy_ns_ = t2 - t1;

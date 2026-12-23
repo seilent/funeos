@@ -2065,8 +2065,16 @@ void pan_draw(const Frame& f, const PanPair& p, Tgt& t, FrameScratch& sc)
     ink.l0.src = ink.l0.src.intersect(m.src);
     if (!sc.mip)
         sc.mip = std::make_unique<MipScratch>();
-    Projection pc = p.cut >= 0 ? f.ops[p.cut].xf.projection() : q.xf.projection();
-    mip_pan(*p.ql.mip, ink, t.s, q.xf.projection(), mip_alpha<LiveF>(q.a), form(q), q.level, m.xf.projection(),
+    Projection pc = p.cut >= 0 ? f.ops[p.cut].xf.projection() : q.xf.projection(), pq = q.xf.projection();
+    MipLayer ql = *p.ql.mip;
+    if (p.ql.level) {
+        int eye = q.xf.eye;
+        pq.y += fx_mul(pq.scale, fx_int(eye));
+        ql.l0.r = Rect{ql.l0.r.x0, ql.l0.r.y0 - eye, ql.l0.r.x1, ql.l0.r.y1 - eye};
+        ql.l0.src = Rect{ql.l0.src.x0, ql.l0.src.y0 - eye, ql.l0.src.x1, ql.l0.src.y1 - eye};
+        ql = mip_lift(ql, eye / 2);
+    }
+    mip_pan(ql, ink, t.s, pq, mip_alpha<LiveF>(q.a), form(q), q.level, m.xf.projection(),
             mip_alpha<LiveF>(m.a), form(m), m.level, f.ground, *sc.mip, r ? *p.rl.mip : MipLayer{},
             r ? mip_alpha<LiveF>(r->a) : 0, p.ring > p.qp, p.cut >= 0 ? *p.cl.mip : MipLayer{}, p.fills, p.nfill,
             p.mark >= 0 ? *p.kl.mip : MipLayer{}, p.mark >= 0 ? mip_alpha<LiveF>(f.ops[p.mark].a) : 0, &pc);

@@ -920,6 +920,7 @@ public:
     static constexpr bool holds_twins() { return true; }
     static constexpr bool composes_ground() { return true; }
     static constexpr bool paints_covers() { return true; }
+    static constexpr bool reads_bands() { return true; }
     void drop_secret(uint16_t layer, uint32_t version);
     uint64_t run_seq() const { return run_.seq; }
     bool motion_shown() const { return run_.seq != 0 && !run_.rest; }
@@ -1009,7 +1010,7 @@ private:
         int flat = -1, band = -1;
         Rect reach, view;
         uint32_t wait_land = 0, left_ver = 0;
-        bool waits = false, gone = false, keep_all = false;
+        bool waits = false, gone = false, keep_all = false, edge0 = false, edge1 = false;
         bool waits_at(uint32_t v, uint32_t land) const { return waits && wait_ver == v && (gone || wait_land == land); }
         Rect keep;
         GpuBandList left, acc;
@@ -1073,9 +1074,9 @@ private:
     int id_make(uint16_t layer, GpuKind kind, int w, int h, int bufs, bool cover, bool pieces, bool tight = false);
     int piece_keys(uint16_t layer, int* keys) const;
     int piece_make(uint16_t layer, GpuKind kind, int w);
-    bool piece_ext(int key, const PaintedExt& e, Rect view);
+    bool piece_ext(int key, const PaintedExt& e, Rect view, const LayerRef* bands = nullptr);
     bool band_whole(int key, int b, Rect reach, int hp, uint32_t version) const;
-    bool pieces_whole(const int* keys, int n, uint32_t version, Rect rows = {}) const;
+    bool pieces_whole(const int* keys, int n, uint32_t version, Rect rows = {}, const LayerRef* bands = nullptr) const;
     int64_t piece_owed(int key, uint32_t version) const;
     int64_t id_owed() const;
     int master_key(uint16_t layer) const;

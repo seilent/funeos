@@ -44,6 +44,10 @@ template <class F> struct MipLevelT {
     }
 };
 
+template <class F> struct MipRingT : MipLevelT<F> {
+    int n = 0, lo = 0, hi = 0, ph = 0, e = 0;
+};
+
 template <class F> struct MipViewT {
     using T = typename F::T;
     const T* v = nullptr;
@@ -56,7 +60,7 @@ template <class F> struct MipViewT {
 };
 
 template <class F> struct MipLayerT {
-    MipViewT<F> l0, l1;
+    MipViewT<F> l0, l1, l1b;
 };
 
 #ifdef FD_MIP_X888
@@ -67,6 +71,7 @@ constexpr bool kMipX888 = false;
 template <class F> using MipT = std::conditional_t<kMipX888, F, R565>;
 
 using MipLevel = MipLevelT<MipT<LiveF>>;
+using MipRing = MipRingT<MipT<LiveF>>;
 using MipView = MipViewT<MipT<LiveF>>;
 using MipLayer = MipLayerT<MipT<LiveF>>;
 
@@ -128,6 +133,13 @@ MipViewT<X888> mip_view(const MipLevelT<X888>& l);
 void mip_build(const uint8_t* cov, size_t stride, Rect r, uint32_t tint, MipLevelT<X888>& out);
 #endif
 void mip_blocks(const uint8_t* cov, size_t stride, Rect r, Rect dirty, MipBlocks& out);
+template <class F> void ring_alloc(MipRingT<F>& out, Rect r0, int n, bool coverage);
+template <class F> void ring_start(MipRingT<F>& out, uint32_t key, int ph, bool coverage);
+template <class F = LiveF, class L = LiveL>
+void ring_update(const SurfaceT<F, L>& src, const uint8_t* mask, Rect band, MipRingT<MipT<F>>& out);
+template <class F> MipLayerT<F> ring_layer(const MipRingT<F>& l, const MipViewT<F>& l0);
+template <class F> MipLayerT<F> mip_lift(MipLayerT<F> l, int d);
+template <class F> int mip_split(const MipLayerT<F>& l, const Projection& pr, MipForm form, Rect o);
 template <class F = MipT<LiveF>>
 MipViewT<F> mip_cover(const uint8_t* cov, size_t stride, Rect r, uint32_t tint, const MipBlocks* blocks = nullptr);
 fx mip_step(Rect src, const Projection& pr);

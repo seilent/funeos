@@ -4421,7 +4421,8 @@ private:
     bool qp_ready(bool active) const { return !qp_miss(active); }
     int64_t prebuild_at() const;
     int qp_slices(int64_t now, bool active, const char* by, int ran = 0);
-    void qp_level_band(bool active, Rect b, int& done);
+    bool qp_level_band(bool active, Rect b, int& done);
+    void qp1_write(const Surface& s, const uint8_t* m, Rect band, int top);
     uint64_t qp_run_key(bool active, const QpView& v, uint64_t art) const;
 #ifdef FD_GL
     void qp_land_form(int64_t now);
@@ -5829,8 +5830,14 @@ private:
     uint32_t warm_tracks_ = 0;
     int warm_line_ = -2;
     std::function<int64_t()> warm_clock_;
-    MipLevel qp1_, menu1_, mark1_;
-    uint32_t menu1_gen_ = 1, pan_ring_gen_ = 1, mark_gen_ = 1, qp1_gen_ = 1;
+    MipRing qp1_;
+    MipLevel menu1_, mark1_;
+    uint32_t menu1_gen_ = 1, pan_ring_gen_ = 1, mark_gen_ = 1, qp1_gen_ = 1, qp1_ver_ = 0;
+    struct QpPv {
+        int page = 0;
+        uint32_t ver = 0;
+    } qp1_pv_[3];
+    int qp1_pvn_ = 0;
     DamageLog menu_log_[2];
     MipLayer rm_, rq_;
     MipBlocks menu0_;

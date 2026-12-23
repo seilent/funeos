@@ -33693,6 +33693,81 @@ bool App::item_part(Canvas* c, AlphaRows* o, const Item& it, int part, int x64, 
              : fonts_.cover(*o, role::homeItem.style(), it.name, x64, base);
 }
 
+bool App::home_mask_fill(HomeMask& m, const Item& it, int k, uint32_t v, Rect er, int frac)
+{
+    int64_t t0 = prof::mono_ns();
+    int w = er.x1 - er.x0, h = er.y1 - er.y0;
+    m.ok = false;
+    if (w <= 0 || h <= 0)
+        return false;
+    TextStyle st = (k & 1 ? role::homeSubtitle : role::homeItem).style();
+    uint32_t gen = fonts_.face_gen(), misses = fonts_.fallback_misses(), owe = fonts_.owed_epoch(),
+             deferred = fonts_.deferrals();
+    std::vector<uint8_t> rows((size_t)w * h, 0);
+    AlphaRows o{rows.data(), w, Rect{0, 0, w, h}};
+    if (!item_part(nullptr, &o, it, k & 1, frac - 64 * er.x0, -er.y0, 256) || fonts_.fallback_misses() != misses ||
+        fonts_.owed_epoch() != owe || fonts_.deferrals() != deferred || fonts_.face_gen() != gen) {
+        m.missed = true;
+        m.miss_ver = v;
+        m.miss_landed = fonts_.landed();
+        return false;
+    }
+    m.missed = false;
+    int x0 = w, y0 = h, x1 = 0, y1 = 0;
+    size_t ink = 0;
+    for (int y = 0; y < h; y++)
+        for (int x = 0; x < w; x++)
+            if (rows[(size_t)y * w + x]) {
+                ink++;
+                x0 = std::min(x0, x);
+                x1 = std::max(x1, x + 1);
+                y0 = std::min(y0, y);
+                y1 = std::max(y1, y + 1);
+            }
+    m.w = std::max(0, x1 - x0);
+    m.h = std::max(0, y1 - y0);
+    m.x = m.w ? x0 : 0;
+    m.y = m.h ? y0 : 0;
+    m.m.assign((size_t)m.w * m.h, 0);
+    for (int y = 0; y < m.h; y++)
+        std::copy_n(rows.data() + (size_t)(m.y + y) * w + m.x, m.w, m.m.data() + (size_t)y * m.w);
+    m.er = er;
+    m.ver = v;
+    m.gen = gen;
+    m.px = st.px;
+    m.track64 = st.track64;
+    m.weight = st.weight;
+    m.ok = true;
+    log_info("funeos: home text mask rank %d part %d, %dx%d of %dx%d, ink %zu px, %zu B, %.2f ms\n", k / 2, k & 1,
+             m.w, m.h, w, h, ink, m.m.size(), (prof::mono_ns() - t0) / 1e6);
+    return true;
+}
+
+bool App::home_mask_draw(Canvas& c, const Item& it, int k, uint32_t v, Rect er, int frac, int ox, int oy, int a)
+{
+    HomeMask& m = home_masks_[k];
+    TextStyle st = (k & 1 ? role::homeSubtitle : role::homeItem).style();
+    bool kept = m.ok && m.ver == v && m.gen == fonts_.face_gen() && m.px == st.px && m.track64 == st.track64 &&
+                m.weight == st.weight && same_rect(m.er, er);
+    if (!kept) {
+        bool wait = m.missed && m.miss_ver == v && m.miss_landed == fonts_.landed();
+        if (wait || !home_mask_fill(m, it, k, v, er, frac))
+            return item_part(&c, nullptr, it, k & 1, frac + 64 * ox, oy, a);
+    }
+    if (!m.w || a <= 0)
+        return true;
+    prof::Scope pb(prof::GlyphBlend);
+    uint32_t aa_of[256];
+    const uint32_t* tab = nullptr;
+    if (std::is_same_v<LiveF, R565> && !c.mask()) {
+        for (int q = 0; q < 256; q++)
+            aa_of[q] = (uint32_t)((q + 1) * a >> 8);
+        tab = aa_of;
+    }
+    c.coverage(m.m.data(), m.w, m.h, er.x0 + m.x + ox, er.y0 + m.y + oy, kWhite, a, tab);
+    return true;
+}
+
 [[gnu::section(".saverstart.draw_home_glow")]]
 bool App::draw_home_glow(Canvas& c, PressGlow& g, size_t i, int x64, int base, Rect r, int a)
 {
@@ -34609,7 +34684,7 @@ Painted App::HomeSrc::content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy
         part = 1u << (kMissGlow + (id - kLayerGlow));
     } else {
         int k = id - kLayerItem;
-        ok = p.item_part(&c, nullptr, *p.item_of_rank(k / 2), k & 1, frac + 64 * ox, oy, a);
+        ok = p.home_mask_draw(c, *p.item_of_rank(k / 2), k, v, e.r, frac, ox, oy, a);
         part = 1u << k;
     }
     if (!ok || p.fonts_.fallback_misses() != misses)

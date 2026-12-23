@@ -3989,6 +3989,16 @@ private:
     bool draw_home_mark(Canvas& c, int x64, int base, int a);
     bool draw_home_item(Canvas& c, size_t i, int part, int x64, int base, int a);
     bool item_part(Canvas* c, AlphaRows* o, const Item& it, int part, int x64, int base, int a);
+    struct HomeMask {
+        std::vector<uint8_t> m;
+        Rect er;
+        int x = 0, y = 0, w = 0, h = 0, px = 0, track64 = 0;
+        Weight weight = Weight::Regular;
+        uint32_t ver = 0, gen = 0, miss_ver = 0, miss_landed = 0;
+        bool ok = false, missed = false;
+    };
+    bool home_mask_fill(HomeMask& m, const Item& it, int k, uint32_t v, Rect er, int frac);
+    bool home_mask_draw(Canvas& c, const Item& it, int k, uint32_t v, Rect er, int frac, int ox, int oy, int a);
     bool draw_home_glow(Canvas& c, PressGlow& g, size_t i, int x64, int base, Rect r, int a);
     fx peek_alpha(int64_t now) const;
     void knob_focus(int64_t now, bool on);
@@ -6493,6 +6503,7 @@ private:
     std::vector<Rec> paint_recs_;
     uint32_t peek_ver_ = 0, mark_ver_ = 0;
     uint32_t name_ver_[kHomeRanks] = {}, sub_ver_[kHomeRanks] = {};
+    HomeMask home_masks_[2 * kHomeRanks];
     uint64_t name_key_[kHomeRanks] = {}, sub_key_[kHomeRanks] = {};
     uint32_t item_ranks_ = 0;
     std::vector<uint64_t> item_key_;

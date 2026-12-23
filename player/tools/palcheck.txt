@@ -54,6 +54,7 @@ ui/app.cpp|draw_centered(c, glyphs_.glyph("play", size / 2), cx, cy, kWhite, a);
 ui/app.cpp|return fonts_.draw(c, role::watermark.style(), kOsName, x64, base, kWhite, a);|1
 ui/app.cpp|return c ? fonts_.draw(*c, role::homeItem.style(), it.name, x64, base, kWhite, a)|1
 ui/app.cpp|return c ? draw_block(*c, fonts_, ss, it.sub, it.sub_b, sx, sy, it.sub_gap, c->clip(), false, kWhite, a)|1
+ui/app.cpp|c.coverage(m.m.data(), m.w, m.h, er.x0 + m.x + ox, er.y0 + m.y + oy, kWhite, a, tab);|1
 ui/app.cpp|Rect{b.x0 + ox, b.y0 + oy, b.x1 + ox, b.y1 + oy}, {}, tok::color_pageHeader)|1
 ui/app.cpp|c.coverage(r.cov.data(), r.w, r.h, 0, 0, kWhite, 256);|1
 ui/app.cpp|mip_build(r.cov.data(), (size_t)r.w, area, kWhite, r.l1);|1

@@ -29335,11 +29335,14 @@ void App::tick_at(int64_t now)
     } else if (eq_waiting_ && now - eq_wait_at_ >= kEqWaitMs && player_) {
         eq_waiting_ = false;
         eq_wait_over_ = true;
-        if (!bt_sending_ && !player_->hosted_volume())
-            player_->lower_volume_now(snap_volume(fa::kSafeVolume, 0), now);
+        int safe = snap_volume(fa::kSafeVolume, 0);
+        if (!bt_sending_ && !player_->hosted_volume() && player_->volume() > safe) {
+            player_->lower_volume_now(safe, now);
+            toast_.show(now, kEqNotFound, kVolumeLowered);
+        }
         player_->wait_dac_eq(false);
-        printf("funeos: headphones eq not listed after %lld ms, playing at volume %d\n", (long long)kEqWaitMs,
-               player_->volume());
+        log_info("funeos: headphones eq not listed after %lld ms, playing at volume %d\n", (long long)kEqWaitMs,
+                 player_->volume());
     }
     post_wifi_block();
     bool wifi_hold = wifi_send_ && held(PageId::Wifi) && !storage_ && prefs().wifi_radio;

@@ -144,7 +144,7 @@ int SlotTable::target(int slot, uint32_t layer, uint32_t version, bool band, uin
 }
 
 bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band, uint32_t done,
-                      const SlotDamage* d, bool cells, bool range, bool copy)
+                      const SlotDamage* d, bool cells, bool range, bool copy, int64_t room)
 {
     if (!writable(slot))
         return false;
@@ -192,6 +192,20 @@ bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, Gpu
         skips_++;
         return false;
     }
+    bool here = false;
+    if (room > 0 && band && d && !both && !range && sl.n == 2 && sl.cur >= 0 && sl.pin < 0 && sl.pend < 0) {
+        const Rec& c = sl.b[sl.cur];
+        auto full = [](Rect r, const Rec& b) { return r.x0 <= 0 && r.y0 <= 0 && r.x1 >= b.w && r.y1 >= b.h; };
+        bool span = false;
+        Rect bs[kGpuBands], wait, o{0, 0, c.w, c.h};
+        int nb = 0;
+        if (c.whole && c.layer == layer && c.version != version && !buf_sampled(slot, sl.cur, done) &&
+            full(owed(sl.b[k], span, bs, nb, wait), sl.b[k]))
+            o = owed(c, span, bs, nb, wait);
+        int64_t bytes = o.empty() ? 0 : (int64_t)(o.x1 - o.x0) * (o.y1 - o.y0) * (int64_t)sizeof(uint32_t);
+        here = !full(o, c) && bytes <= room;
+        k = here ? sl.cur : k;
+    }
     if (sl.named) {
         sl.pend = -1;
         sl.named = false;
@@ -202,10 +216,12 @@ bool SlotTable::write(int slot, uint32_t layer, uint32_t version, bool both, Gpu
         int m = both ? j : k;
         w.px[j] = sl.b[m].px;
         w.owed[j] = sl.wbase[m] = owed(sl.b[m], sl.wspan[m], w.band[j], w.bands[j], sl.wwait[m]);
+        if (here)
+            w.bands[j] = 0;
     }
     w.stride = sl.b[0].stride;
     sl.writing = both ? 0 : k;
-    sl.cur = sl.n == 1 ? -1 : sl.cur;
+    sl.cur = sl.n == 1 || here ? -1 : sl.cur;
     sl.both = both;
     sl.wrange = range;
     sl.wcopy = copy;

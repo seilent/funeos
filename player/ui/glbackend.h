@@ -693,7 +693,7 @@ public:
     GpuSlotSize shape(int key) const;
     bool up();
     bool write(int key, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band = false,
-               const SlotDamage* d = nullptr, bool cells = false, bool copy = false);
+               const SlotDamage* d = nullptr, bool cells = false, bool copy = false, int64_t room = 0);
     void wrote(int key, Rect dirty, bool whole, int64_t bytes = 0, const Rect* paid = nullptr, int gx = 0,
                uint32_t gnd = 0, const Rect* owe = nullptr);
     int ink_scan(int key, const MipView& v, std::initializer_list<const std::vector<Rect>*> owed, uint32_t layer,

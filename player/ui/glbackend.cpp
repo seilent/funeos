@@ -1874,11 +1874,11 @@ void GlBackend::warm_spans()
 }
 
 bool GlBackend::write(int key, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band,
-                      const SlotDamage* d, bool cells, bool copy)
+                      const SlotDamage* d, bool cells, bool copy, int64_t room)
 {
     uint32_t done;
     if (!slot_ready(key, done) ||
-        !table_.write(key, layer, version, both, w, band, done, d, cells, gpu_key_def(key).piece, copy))
+        !table_.write(key, layer, version, both, w, band, done, d, cells, gpu_key_def(key).piece, copy, room))
         return false;
     w.fold = gpu_fold_rows(shape(key));
     return true;
@@ -2428,10 +2428,14 @@ bool GlBackend::upload(int key, GpuLayer& l, int64_t& budget, bool both, const S
         if (cur && (!both || kept))
             return true;
         int64_t row = (int64_t)l.t.w * (int64_t)sizeof(uint32_t) * (both && !cur ? 2 : 1);
-        GpuWrite w;
-        if (budget < row || !write(key, id, l.ver, both && !cur, w, true, d, false, both && cur))
-            return false;
         bool cols = gpu_key_def(key).kind == GpuKind::Master || key == gl::MvB1;
+        auto drawn = [&](const auto& o) { return o.first == key && table_.held(key, id, o.second); };
+        bool alone = !in_run_ || (key >= kGpuIdKey0 && std::none_of(id_ops_.begin(), id_ops_.end(), drawn));
+        GpuWrite w;
+        if (budget < row ||
+            !write(key, id, l.ver, both && !cur, w, true, d, false, both && cur,
+                   alone && cols && !gpu_fold_rows(shape(key)) ? budget : 0))
+            return false;
         SpanRows sr = span_rows(w, l.t.w, l.t.h, shape(key), budget, row, cols);
         prof::Scope pc(prof::Copy);
         int64_t up = 0;

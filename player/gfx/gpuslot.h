@@ -121,7 +121,8 @@ public:
     bool sampled(int slot, uint32_t done) const;
     bool id_busy(uint32_t id, uint32_t done) const;
     bool write(int slot, uint32_t layer, uint32_t version, bool both, GpuWrite& w, bool band, uint32_t done,
-               const SlotDamage* d = nullptr, bool cells = false, bool range = false, bool copy = false);
+               const SlotDamage* d = nullptr, bool cells = false, bool range = false, bool copy = false,
+               int64_t room = 0);
     int target(int slot, uint32_t layer, uint32_t version, bool band, uint32_t done) const;
     void skip(int slot) { skips_ += writable(slot); }
     void wrote(int slot, Rect dirty, bool whole, int64_t bytes, const Rect* paid, GpuDefer defer, int gx = 0,

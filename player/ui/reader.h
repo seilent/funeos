@@ -10,6 +10,7 @@
 #include "../gfx/flow.h"
 #include "../read/owner.h"
 #include "rows.h"
+#include "size.h"
 
 namespace fd {
 
@@ -144,6 +145,22 @@ public:
     bool slicing() const { return opened_ && !failed_ && busy_ && loading_ == kReadNone; }
     bool loading() const { return loading_ != kReadNone; }
     Act event(const Event& e, int64_t now);
+    fx cut(int i) const
+    {
+        fx w = canvas_w();
+        return i == 0 ? w / 3 : w - w / 3;
+    }
+#if FD_DEVCTL
+    bool chrome_shown() const { return chrome_; }
+    bool rtl() const { return rtl_; }
+    const Chrome& head() const { return head_; }
+    bool held_at(fx& x, fx& y) const
+    {
+        x = tx_;
+        y = ty_;
+        return touch_;
+    }
+#endif
     void cancel_touch() { touch_ = false; }
     bool touching() const { return touch_; }
     bool turn(int dir);

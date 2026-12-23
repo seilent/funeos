@@ -247,6 +247,7 @@ public:
 
     void press(fx x, fx y, int64_t at, int64_t now);
     int hit(fx x, fx y, int& col, bool& ring);
+    bool ring_in(int row, fx x, fx y, int rx, int ry, int rr) const;
     fx hit_h(int row, bool& box, bool& line);
     void unpress_focus(int64_t now);
     void set_unpress(int row, int col)

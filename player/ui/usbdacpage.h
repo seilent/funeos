@@ -165,6 +165,11 @@ public:
     const std::string& state() const { return state_; }
     EqPane& eq_pane() { return eq_; }
     const EqPane& eq_pane() const { return eq_; }
+    bool row_box(int i, fx& x1, fx& y0, fx& y1) const;
+    int row_hit(fx x, fx y) const;
+#if FD_DEVCTL
+    int row_pressed() const { return touch_down_ && pivot_ == Settings ? row_hit(touch_x_, touch_y_) : -1; }
+#endif
     ThumbFade& thumb_fade() { return fade_; }
     const ThumbFade& thumb_fade() const { return fade_; }
     DrawMark draw_mark() const { return {thumb_, fade_, drawn_at_, 0, drawn_off_, -1, dirty_, retry_}; }
@@ -188,7 +193,6 @@ private:
     void touch_rows(HeldRows& out, int64_t now) const;
     Act eq_event(const Event& e, int64_t now);
     void move_row(int to, int64_t now);
-    int row_hit(fx x, fx y) const;
     void lay() const;
     void draw_content(Canvas& c, int64_t now, bool hide_focus);
     void draw_host(Canvas& c, int64_t now);

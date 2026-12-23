@@ -591,7 +591,9 @@ public:
     bool draw_name(Canvas& c, int dy, int dx = 0);
     int name_dy(int* top = nullptr) const;
     int name_grow() const { return name_.grow; }
+    void ring_spot(int& x, int& y, int& r) const;
 #if FD_DEVCTL
+    bool ring_pane(const ListView& v) const { return &v == &panes_[0]; }
     int ring_at(fx x, fx y) const { return y >= rows_top_u() ? -1 : rings_.hit(x, y - grow_u()); }
     int ring_pressed() const { return touch_down_ && !touch_list_ ? rings_.touch : -1; }
     const RingRow& ring_row() const { return rings_; }

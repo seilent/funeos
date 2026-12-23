@@ -833,16 +833,54 @@ void BtPage::draw_headphones(Canvas& c, int64_t now, bool hide_focus)
     }
 }
 
+bool BtPage::settings_box(int i, fx& x1, fx& y0, fx& y1) const
+{
+    lay();
+    if (i < 0 || i >= settings_rows() || i + 1 >= (int)tops_.size())
+        return false;
+    x1 = canvas_w() - tok::hubEdge;
+    y0 = tok::page_contentTop + (i ? tops_[(size_t)i] : 0);
+    y1 = tok::page_contentTop + tops_[(size_t)i + 1];
+    return true;
+}
+
 int BtPage::settings_hit(fx x, fx y) const
 {
-    if (x >= canvas_w() - tok::hubEdge || y < tok::page_contentTop)
-        return -1;
-    lay();
-    fx t = y - tok::page_contentTop;
-    for (int i = 0; i < settings_rows() && i + 1 < (int)tops_.size(); i++)
-        if (t < tops_[(size_t)i + 1])
+    fx x1, y0, y1;
+    for (int i = 0; settings_box(i, x1, y0, y1); i++) {
+        if (x >= x1 || y < y0)
+            return -1;
+        if (y < y1)
             return i;
+    }
     return -1;
+}
+
+bool BtPage::phone_box(fx& y0, fx& y1) const
+{
+    y0 = row_top();
+    y1 = phones_top();
+    return phone_.active;
+}
+
+bool BtPage::phone_hit(fx y) const
+{
+    fx y0, y1;
+    return phone_box(y0, y1) && y >= y0 && y < y1;
+}
+
+void BtPage::block_box(fx& x1, fx& y0, fx& y1) const
+{
+    x1 = canvas_w() - tok::hubEdge;
+    y0 = name_cap_top();
+    y1 = state_base();
+}
+
+bool BtPage::block_hit(fx x, fx y) const
+{
+    fx x1, y0, y1;
+    block_box(x1, y0, y1);
+    return x < x1 && y >= y0 && y < y1;
 }
 
 const char* BtPage::row_sub(int i) const
@@ -1465,12 +1503,11 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
             move_phone(2, now);
             phones_list_.press(e.x, e.y, e.ms, now);
             phones_list_.set_unpress(wr, wc);
-        } else if (pivot_ == Phone && !blocked && e.y >= row_top() && e.y < phones_top() && phone_.active) {
+        } else if (pivot_ == Phone && !blocked && phone_hit(e.y)) {
             move_phone(1, now);
             phone_press_.down(now);
         }
-        else if (pivot_ == Phone && !blocked && e.x < canvas_w() - tok::hubEdge && e.y >= name_cap_top() &&
-                 e.y < state_base()) {
+        else if (pivot_ == Phone && !blocked && block_hit(e.x, e.y)) {
             move_phone(0, now);
             touch_block_ = true;
         }
@@ -1538,9 +1575,9 @@ BtPage::Act BtPage::event(const Event& e, int64_t now)
             return Act::None;
         }
         if (pivot_ == Phone) {
-            if (phone_.active && y >= row_top() && y < phones_top())
+            if (phone_hit(y))
                 return Act::NowPlaying;
-            if (x < canvas_w() - tok::hubEdge && y >= name_cap_top() && y < state_base())
+            if (block_hit(x, y))
                 return block_action();
         } else if (pivot_ == Pairing && pairing_.ring_hit(x, y)) {
             ring_action();

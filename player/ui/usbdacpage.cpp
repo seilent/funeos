@@ -159,15 +159,26 @@ void UsbDacPage::move_row(int to, int64_t now)
     }
 }
 
+bool UsbDacPage::row_box(int i, fx& x1, fx& y0, fx& y1) const
+{
+    lay();
+    if (i < 0 || (size_t)i >= rows_.size() || (size_t)i + 1 >= tops_.size())
+        return false;
+    x1 = canvas_w() - tok::hubEdge;
+    y0 = tok::page_contentTop + (i ? tops_[(size_t)i] : 0);
+    y1 = tok::page_contentTop + tops_[(size_t)i + 1];
+    return true;
+}
+
 int UsbDacPage::row_hit(fx x, fx y) const
 {
-    if (x >= canvas_w() - tok::hubEdge || y < tok::page_contentTop)
-        return -1;
-    lay();
-    fx t = y - tok::page_contentTop;
-    for (size_t i = 0; i < rows_.size() && i + 1 < tops_.size(); i++)
-        if (t < tops_[i + 1])
-            return (int)i;
+    fx x1, y0, y1;
+    for (int i = 0; row_box(i, x1, y0, y1); i++) {
+        if (x >= x1 || y < y0)
+            return -1;
+        if (y < y1)
+            return i;
+    }
     return -1;
 }
 

@@ -996,10 +996,9 @@ ReaderPage::Act ReaderPage::event(const Event& e, int64_t)
         if (touch_tap(tx_, ty_, e.x, e.y)) {
             if (chrome_ && head_.header_hit(tx_, ty_))
                 return Act::Back;
-            fx w = canvas_w();
-            if (tx_ >= w / 3 && tx_ < w - w / 3)
+            if (tx_ >= cut(0) && tx_ < cut(1))
                 return Act::Chrome;
-            turn((tx_ < w / 3) == rtl_ ? 1 : -1);
+            turn((tx_ < cut(0)) == rtl_ ? 1 : -1);
             return Act::None;
         }
         Swipe s = edge_ ? Swipe::None : swipe_of((int64_t)e.x - tx_, (int64_t)e.y - ty_);

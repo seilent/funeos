@@ -202,7 +202,7 @@ struct DevTree::Surf {
         SPart
     };
     enum NpPart { NpTitle = NowPlaying::kMarkPress + 1, NpArt, NpSeek };
-    enum PagePart { PHeader, PRing, PArt, PHead, PSlide, PField };
+    enum PagePart { PHeader, PRing, PArt, PHead, PSlide, PField, PRow, PPhone, PBlock, PMiddle, PPrev, PNext };
     enum PanKind { PanBand, PanContent, PanScreen, PanMenu };
     enum class Route { Off, Lock, Guard, Saver, Over, Storage, Home, Qp, Np, Page, None };
     struct Hit {
@@ -265,14 +265,15 @@ struct DevTree::Surf {
     static Hit own_hit(App& a, PageId pg, const Event& in);
     static Hit np_hit(App& a, int64_t now, const Event& in);
     static int chrome_part(App& a, const Chrome& c, fx x, fx y);
-    static bool list_rect(ListView& v, int r, int c, bool ring, Rect& out);
+    static bool list_rect(ListView& v, int r, int c, bool ring, const int* spot, Rect& out);
+    static bool ring_spot(App& a, PageId pg, const ListView& v, int* spot);
     static bool cell_keyed(PageId pg, const ListView& v);
     static void list_id(const ListView& v, const LEnt& e, bool keyed, Id& id);
     static ListView* page_list(App& a, PageId pg);
     static bool page_blocked(App& a, PageId pg);
     static const PairingDraw* pair_draw(App& a, PageId pg);
     static uint16_t page_cls(PageId pg);
-    static uint16_t row_cls(PageId pg);
+    static uint16_t row_cls(App& a, PageId pg);
     static uint16_t list_cls(App& a, PageId pg, int r, uint16_t base);
     static uint16_t svc_row_cls(App& a, const std::string& id);
     static uint16_t chrome_cls(PageId pg, int part);
@@ -641,12 +642,16 @@ DevTree::Surf::Hit DevTree::Surf::page_hit(App& a, const Event& in)
     if (own.surf != SNone)
         return own;
     ListView* v = page_list(a, pg);
-    bool gate = App::hub_page(pg) || (pg == PageId::Bt && a.bt_page_.pivot() == BtPage::Headphones);
+    int bp = a.bt_page_.pivot();
+    bool gate = App::hub_page(pg) || (pg == PageId::Bt && (bp == BtPage::Headphones || bp == BtPage::Eq)) ||
+                pg == PageId::UsbDac;
     if (!v || (gate && e.y < tok::page_contentTop))
         return {};
-    int col = 0;
+    int col = 0, sp[3];
     bool ring = false;
     int r = v->hit(e.x, e.y, col, ring);
+    if (r >= 0 && !ring && v->ring_r == 0 && ring_spot(a, pg, *v, sp))
+        ring = v->ring_in(r, e.x, e.y, sp[0], sp[1], sp[2]);
     if (r < 0 && pg == PageId::Album) {
         int i = a.album_.ring_hit(in.x, in.y);
         return i >= 0 ? Hit{SPart, PRing, i} : Hit{};
@@ -688,6 +693,31 @@ DevTree::Surf::Hit DevTree::Surf::own_hit(App& a, PageId pg, const Event& in)
             return {SPart, PSlide};
         return py < band.y0 ? Hit{SPart, PField} : Hit{};
     }
+    case PageId::Bt: {
+        const BtPage& p = a.bt_page_;
+        if (p.pivot() == BtPage::Settings) {
+            int r = p.settings_hit(x, y);
+            return r >= 0 ? Hit{SPart, PRow, r} : Hit{};
+        }
+        if (p.pivot() != BtPage::Phone)
+            return {};
+        if (p.phone_hit(y))
+            return {SPart, PPhone};
+        return p.block_hit(x, y) ? Hit{SPart, PBlock} : Hit{};
+    }
+    case PageId::UsbDac: {
+        const UsbDacPage& p = a.usb_dac_page_;
+        int r = p.pivot() == UsbDacPage::Settings ? p.row_hit(x, y) : -1;
+        return r >= 0 ? Hit{SPart, PRow, r} : Hit{};
+    }
+    case PageId::Read: {
+        const ReaderPage& p = a.read_;
+        if (p.chrome_shown() && p.head().header_hit(x, y))
+            return {SPart, PHeader};
+        if (x >= p.cut(0) && x < p.cut(1))
+            return {SPart, PMiddle};
+        return {SPart, (x < p.cut(0)) == p.rtl() ? PNext : PPrev};
+    }
     default:
         break;
     }
@@ -720,7 +750,7 @@ DevTree::Surf::Hit DevTree::Surf::np_hit(App& a, int64_t now, const Event& in)
     return p.art_hit(x, y) ? Hit{SNp, NpArt} : Hit{};
 }
 
-bool DevTree::Surf::list_rect(ListView& v, int r, int c, bool ring, Rect& out)
+bool DevTree::Surf::list_rect(ListView& v, int r, int c, bool ring, const int* spot, Rect& out)
 {
     bool box, line;
     fx h = v.hit_h(r, box, line);
@@ -741,8 +771,8 @@ bool DevTree::Surf::list_rect(ListView& v, int r, int c, bool ring, Rect& out)
     if (ring) {
         const Row& row = v.slot(r);
         Rect g;
-        if (v.ring_r > 0) {
-            int cx = v.ring_x, cy = v.row_px(r) + v.ring_y, rr = v.ring_r;
+        if (spot) {
+            int cx = spot[0], cy = v.row_px(r) + spot[1], rr = spot[2];
             g = {cx - rr, cy - rr, cx + rr + 1, cy + rr + 1};
         } else if (row.collection && row.ring) {
             g = unit_rect(tok::rowPlayRingX - tok::rowPlayRing / 2, 0, tok::rowPlayRingX + tok::rowPlayRing / 2 + 1, 0);
@@ -781,8 +811,12 @@ uint16_t DevTree::Surf::page_cls(PageId pg)
     return u;
 }
 
-uint16_t DevTree::Surf::row_cls(PageId pg)
+uint16_t DevTree::Surf::row_cls(App& a, PageId pg)
 {
+    if (pg == PageId::Bt && a.bt_page_.pivot() == BtPage::Eq)
+        return (uint16_t)(kClsBt | page_cls(PageId::Eq));
+    if (pg == PageId::UsbDac && a.usb_dac_page_.pivot() == UsbDacPage::Eq)
+        return page_cls(PageId::Eq);
     return pg == PageId::Bt ? cls_page((int)pg, (int)BtPage::Act::None) : page_cls(pg);
 }
 
@@ -836,7 +870,27 @@ uint16_t DevTree::Surf::chrome_cls(PageId pg, int part)
 
 ListView* DevTree::Surf::page_list(App& a, PageId pg)
 {
-    return pg == PageId::Bt ? a.bt_page_.press_list() : a.list_view(pg);
+    if (pg == PageId::Bt)
+        return a.bt_page_.pivot() == BtPage::Eq ? &a.bt_page_.eq_pane().list() : a.bt_page_.press_list();
+    if (pg == PageId::UsbDac)
+        return a.usb_dac_page_.pivot() == UsbDacPage::Eq ? &a.usb_dac_page_.eq_pane().list() : nullptr;
+    return a.list_view(pg);
+}
+
+bool DevTree::Surf::ring_spot(App& a, PageId pg, const ListView& v, int* spot)
+{
+    if (v.ring_r > 0) {
+        spot[0] = v.ring_x;
+        spot[1] = v.ring_y;
+        spot[2] = v.ring_r;
+    } else if (pg == PageId::Artist && a.artist_.ring_pane(v)) {
+        a.artist_.ring_spot(spot[0], spot[1], spot[2]);
+    } else if (pg == PageId::AlbumCol) {
+        a.albcol_.ring_spot(spot[0], spot[1], spot[2]);
+    } else {
+        return false;
+    }
+    return true;
 }
 
 bool DevTree::Surf::page_blocked(App& a, PageId pg)
@@ -1431,6 +1485,63 @@ void DevTree::Surf::own(const char* sc)
         Id field(sc);
         field.part("field");
         emit(field, {0, 0, kPortraitW, band.y0}, cls, 0, {SPart, PField});
+    } else if (pg == PageId::Bt && !page_blocked(a, pg)) {
+        const BtPage& p = a.bt_page_;
+        uint16_t bt = cls_page((int)pg, (int)BtPage::Act::None);
+        fx x1, y0, y1;
+        if (p.pivot() == BtPage::Settings) {
+            for (int i = 0; i < p.settings_count() && !done() && p.settings_box(i, x1, y0, y1); i++) {
+                Id id(sc);
+                id.part("row");
+                id.key(p.settings_name(i));
+                uint8_t fl = p.focus_row() == i ? kElFocus : 0;
+                if (DevEl* e = emit(id, unit_rect(0, y0, x1, y1), bt, fl, {SPart, PRow, i}))
+                    set_text(*e, p.settings_name(i));
+            }
+        } else if (p.pivot() == BtPage::Phone) {
+            if (p.phone_box(y0, y1)) {
+                Id id(sc);
+                id.part("phone");
+                id.part("track");
+                emit(id, unit_rect(0, y0, canvas_w(), y1), bt, 0, {SPart, PPhone});
+            }
+            p.block_box(x1, y0, y1);
+            Id id(sc);
+            id.part("phone");
+            id.part("name");
+            if (DevEl* e = emit(id, unit_rect(0, y0, x1, y1), bt, 0, {SPart, PBlock}))
+                set_text(*e, p.phone_name());
+        }
+    } else if (pg == PageId::UsbDac && a.usb_dac_page_.pivot() == UsbDacPage::Settings) {
+        const UsbDacPage& p = a.usb_dac_page_;
+        fx x1, y0, y1;
+        for (int i = 0; i < (int)p.rows().size() && !done() && p.row_box(i, x1, y0, y1); i++) {
+            const UsbDacPage::SRow& row = p.rows()[(size_t)i];
+            Id id(sc);
+            id.part("row");
+            id.key(row.title);
+            uint8_t fl = p.focus_row() == i ? kElFocus : 0;
+            if (DevEl* e = emit(id, unit_rect(0, y0, x1, y1), cls_page((int)pg, (int)row.act), fl, {SPart, PRow, i}))
+                set_text(*e, row.title);
+        }
+    } else if (pg == PageId::Read) {
+        const ReaderPage& p = a.read_;
+        fx c0 = p.cut(0), c1 = p.cut(1), h = canvas_h();
+        if (p.chrome_shown() && p.head().header_w64() > 0) {
+            Id id(sc);
+            id.part("header");
+            if (DevEl* e = emit(id, p.head().rect_of(Chrome::kHeader), cls, 0, {SPart, PHeader}))
+                set_text(*e, p.head().word());
+        }
+        Id mid(sc);
+        mid.part("middle");
+        emit(mid, unit_rect(c0, 0, c1, h), cls, 0, {SPart, PMiddle});
+        Id lo(sc);
+        lo.part(p.rtl() ? "next" : "prev");
+        emit(lo, unit_rect(0, 0, c0, h), cls, 0, {SPart, p.rtl() ? PNext : PPrev});
+        Id hi(sc);
+        hi.part(p.rtl() ? "prev" : "next");
+        emit(hi, unit_rect(c1, 0, canvas_w(), h), cls, 0, {SPart, p.rtl() ? PPrev : PNext});
     }
 }
 
@@ -1518,13 +1629,15 @@ void DevTree::Surf::list(const char* sc)
         return;
     Scope scope(Fit::Page, "devtree.list");
     bool keyed = cell_keyed(pg, *v);
-    uint16_t cls = row_cls(pg);
+    uint16_t cls = row_cls(app, pg);
+    int sp[3];
+    const int* spot = ring_spot(app, pg, *v, sp) ? sp : nullptr;
     LEnt ents[kDevEls];
     int ne = 0, last = std::min(v->last_visible(), m->count() - 1);
     for (int r = std::max(0, v->first_visible()); r <= last && ne < (int)kDevEls; r++) {
         int nc = m->cells(r);
         const Row& row = v->slot(r);
-        bool ring = row.kind == Row::Item && (v->ring_r > 0 || (row.collection && row.ring));
+        bool ring = row.kind == Row::Item && (spot != nullptr || (row.collection && row.ring));
         for (int c = 0; c <= nc && ne < (int)kDevEls; c++) {
             bool rg = c == nc;
             if (rg && !ring)
@@ -1535,7 +1648,7 @@ void DevTree::Surf::list(const char* sc)
             e.c = rg ? 0 : c;
             e.ring = rg;
             e.key = m->key(r, e.c);
-            if (list_rect(*v, r, e.c, rg, e.rect))
+            if (list_rect(*v, r, e.c, rg, spot, e.rect))
                 ne++;
         }
     }
@@ -1883,6 +1996,43 @@ bool DevTree::Surf::own_press(App& a, PageId pg, const char* sc, Id& id)
     case PageId::Wb:
         part = a.wb_touch_ ? "slider" : a.wb_field_ ? "field" : nullptr;
         break;
+    case PageId::Bt: {
+        const BtPage& p = a.bt_page_;
+        if (page_blocked(a, pg))
+            return false;
+        int r = p.settings_pressed();
+        if (r >= 0) {
+            id.add(sc);
+            id.part("row");
+            id.key(p.settings_name(r));
+            return true;
+        }
+        part = p.phone_pressed() ? "phone.track" : p.block_pressed() ? "phone.name" : nullptr;
+        break;
+    }
+    case PageId::UsbDac: {
+        const UsbDacPage& p = a.usb_dac_page_;
+        int r = p.row_pressed();
+        if (r < 0)
+            return false;
+        id.add(sc);
+        id.part("row");
+        id.key(p.rows()[(size_t)r].title);
+        return true;
+    }
+    case PageId::Read: {
+        const ReaderPage& p = a.read_;
+        fx x, y;
+        if (!p.held_at(x, y))
+            return false;
+        if (p.chrome_shown() && p.head().header_hit(x, y))
+            part = "header";
+        else if (x >= p.cut(0) && x < p.cut(1))
+            part = "middle";
+        else
+            part = (x < p.cut(0)) == p.rtl() ? "next" : "prev";
+        break;
+    }
     default:
         break;
     }
@@ -2082,8 +2232,8 @@ uint16_t DevTree::Surf::focus_cls(App& a)
         if (a.top() == PageId::Settings)
             return cls_setting((int)a.settings_.focus_key());
         if (a.top() == PageId::History)
-            return list_cls(a, PageId::History, a.history_.pane().focus_row(), row_cls(PageId::History));
-        return row_cls(a.top());
+            return list_cls(a, PageId::History, a.history_.pane().focus_row(), row_cls(a, PageId::History));
+        return row_cls(a, a.top());
     case Route::Qp:
         return a.qp_.key_focus() ? tile_cls(a, a.qp_.tile(a.qp_.focus())) : 0;
     default:

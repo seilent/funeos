@@ -59,6 +59,7 @@ public:
     uint32_t album_at(int row) const { return rows_.album(row); }
     void move_key(const AlbumMoves& moves);
     void leave_tiles() { tiles_.leave(&list_); }
+    void ring_spot(int& x, int& y, int& r) const;
     HeaderBox header_box() const { return album_header_box(fonts_, word()); }
     bool header_hit(fx x, fx y) const { return header_box().hit(x, y); }
 #if FD_DEVCTL

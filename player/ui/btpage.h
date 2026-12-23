@@ -268,6 +268,19 @@ public:
     int focus_row() const { return pivot_ == Settings ? settings_focus() : list_.focus_row(); }
     EqPane& eq_pane() { return eq_; }
     const EqPane& eq_pane() const { return eq_; }
+    bool settings_box(int i, fx& x1, fx& y0, fx& y1) const;
+    int settings_hit(fx x, fx y) const;
+    bool phone_box(fx& y0, fx& y1) const;
+    bool phone_hit(fx y) const;
+    void block_box(fx& x1, fx& y0, fx& y1) const;
+    bool block_hit(fx x, fx y) const;
+#if FD_DEVCTL
+    int settings_count() const { return settings_rows(); }
+    std::string settings_name(int i) const { return settings_title(i); }
+    int settings_pressed() const { return touch_down_ && pivot_ == Settings ? settings_hit(touch_x_, touch_y_) : -1; }
+    bool phone_pressed() const { return touch_down_ && pivot_ == Phone && !touch_phones_ && phone_hit(touch_y_); }
+    bool block_pressed() const { return touch_down_ && touch_block_; }
+#endif
     DrawMark draw_mark() const { return {thumb_, fade_, drawn_at_, 0, drawn_off_, drawn_secs_, dirty_, retry_}; }
     void set_draw_mark(const DrawMark& m)
     {
@@ -313,7 +326,6 @@ private:
     int pairing_sweep(int64_t now) const;
     void draw_headphones(Canvas& c, int64_t now, bool hide_focus);
     void draw_settings(Canvas& c, int64_t now);
-    int settings_hit(fx x, fx y) const;
     bool hybrid_row() const { return board::kHybrid && m_.role == BtRole::Receiver; }
     int settings_rows() const { return m_.role == BtRole::Headphones || hybrid_row() ? 2 : 1; }
     std::string settings_title(int i) const

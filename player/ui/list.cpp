@@ -833,11 +833,15 @@ int ListView::hit(fx x, fx y, int& col, bool& ring)
         return -1;
     const Row& at = slot(r);
     ring = at.collection && at.ring && std::abs((int64_t)x - tok::rowPlayRingX) * 2 <= tok::rowPlayRing;
-    if (ring_r > 0) {
-        int64_t dx = px(x) - ring_x, dy = px(y) - row_px(r) - ring_y;
-        ring = ring || dx * dx + dy * dy <= (int64_t)ring_r * ring_r;
-    }
+    if (ring_r > 0)
+        ring = ring || ring_in(r, x, y, ring_x, ring_y, ring_r);
     return r;
+}
+
+bool ListView::ring_in(int row, fx x, fx y, int rx, int ry, int rr) const
+{
+    int64_t dx = px(x) - rx, dy = px(y) - row_px(row) - ry;
+    return dx * dx + dy * dy <= (int64_t)rr * rr;
 }
 
 void ListView::press(fx x, fx y, int64_t at, int64_t now)

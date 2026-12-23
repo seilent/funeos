@@ -1261,6 +1261,14 @@ bool ArtistPage::pad(PadKey k, int64_t now)
     return true;
 }
 
+void ArtistPage::ring_spot(int& x, int& y, int& r) const
+{
+    int ring = std_px(tok::detailRing);
+    x = std_px(tok::hubEdge) + std_px(tok::tileL) - std_px(tok::detailRingInset) - ring / 2;
+    y = std_px(tok::detailRingInset) + ring / 2;
+    r = ring / 2 + std_px((tok::rowPlayRing - tok::rowRing) / 2);
+}
+
 DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
 {
     if (motion_.lands(e, now))
@@ -1329,10 +1337,8 @@ DetailPage::Act ArtistPage::event(const Event& e, int64_t now)
             rings_.press[rings_.ring].down(now);
             dirty_ = true;
         } else if (touch_list_) {
-            int row, ring = std_px(tok::detailRing);
-            panes_[0].ring_x = std_px(tok::hubEdge) + std_px(tok::tileL) - std_px(tok::detailRingInset) - ring / 2;
-            panes_[0].ring_y = std_px(tok::detailRingInset) + ring / 2;
-            panes_[0].ring_r = ring / 2 + std_px((tok::rowPlayRing - tok::rowRing) / 2);
+            int row;
+            ring_spot(panes_[0].ring_x, panes_[0].ring_y, panes_[0].ring_r);
             list_touch(e, now, row);
             if (p.pressed() && rings_.on) {
                 rings_.on = false;

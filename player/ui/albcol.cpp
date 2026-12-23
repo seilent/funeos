@@ -470,6 +470,14 @@ DetailPage::Act AlbumColPage::activate(int row)
     return Act::Open;
 }
 
+void AlbumColPage::ring_spot(int& x, int& y, int& r) const
+{
+    int ring = std_px(tok::albcolRing);
+    x = std_px(tok::tileL) - std_px(tok::albcolRingInset);
+    y = std_px(tok::albcolRingDrop);
+    r = ring / 2 + std_px((tok::rowPlayRing - tok::rowRing) / 2);
+}
+
 DetailPage::Act AlbumColPage::event(const Event& e, int64_t now)
 {
     switch (e.kind) {
@@ -485,10 +493,8 @@ DetailPage::Act AlbumColPage::event(const Event& e, int64_t now)
         touch_y_ = e.y;
         touch_list_ = e.y >= list_.top();
         if (touch_list_) {
-            int row, ring = std_px(tok::albcolRing);
-            list_.ring_x = std_px(tok::tileL) - std_px(tok::albcolRingInset);
-            list_.ring_y = std_px(tok::albcolRingDrop);
-            list_.ring_r = ring / 2 + std_px((tok::rowPlayRing - tok::rowRing) / 2);
+            int row;
+            ring_spot(list_.ring_x, list_.ring_y, list_.ring_r);
             list_touch(e, now, row);
         }
         return Act::None;

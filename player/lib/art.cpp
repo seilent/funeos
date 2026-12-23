@@ -6824,18 +6824,23 @@ void ArtService::art_nice(int n)
 
 void ArtService::enter_nice(bool on)
 {
+    bool flip = false;
     {
         std::lock_guard<std::mutex> l(nice_mu_);
+        flip = on != enter_ask_;
+        enter_ask_ = on;
         pid_t t = tid_.load();
-        if (!t || on == enter_on_)
-            return;
-        enter_on_ = on;
-        int n = on ? 19 : nice_want_;
-        int rc = plat::set_nice(t, n);
-        if (log_info_on())
-            log_info("funeos: art enter nice %d rc %d reads %d at %lld ms\n", n, rc,
-                     ::getpriority(PRIO_PROCESS, (id_t)t), (long long)(mono_ns() / 1000000));
+        if (t && on != enter_on_) {
+            enter_on_ = on;
+            int n = on ? 19 : nice_want_;
+            int rc = plat::set_nice(t, n);
+            if (log_info_on())
+                log_info("funeos: art enter nice %d rc %d reads %d at %lld ms\n", n, rc,
+                         ::getpriority(PRIO_PROCESS, (id_t)t), (long long)(mono_ns() / 1000000));
+        }
     }
+    if (!flip)
+        return;
     {
         std::lock_guard<std::mutex> l(mu_);
         enter_hold_ = on;

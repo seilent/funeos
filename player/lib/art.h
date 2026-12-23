@@ -1193,7 +1193,7 @@ private:
     std::atomic<pid_t> tid_{0};
     std::mutex nice_mu_;
     int nice_want_ = 10;
-    bool enter_on_ = false;
+    bool enter_on_ = false, enter_ask_ = false;
     bool bd_raised_ = false;
     std::atomic<const std::atomic<bool>*> ui_fifo_{nullptr};
     ArtOptions opts_;

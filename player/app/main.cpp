@@ -16133,6 +16133,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         dirs.art = art.card_dir() + "/art";
     if (sys)
         art.set_update_floor(sys->link_floor());
+    art.enter_nice(true);
     bool art_up = art.start(dirs.art, dirs.data, &persist);
     if (art_up) {
         tiles.set_service(&art, dirs.root);

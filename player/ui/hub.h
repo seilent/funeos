@@ -195,11 +195,12 @@ public:
     void land();
     bool switching(int64_t now) const { return motion_.active(now); }
     void set_scan(bool scanning, int found);
-    void set_status(const std::string& s)
+    void set_status(const std::string& s, const std::string& step)
     {
-        if (s != status_)
+        if (s != status_ || step != card_step_)
             dirty_ = true;
         status_ = s;
+        card_step_ = step;
     }
     const std::string& status() const { return status_; }
     bool ready() const { return ready_; }
@@ -210,6 +211,7 @@ public:
         ready_ = r;
     }
     const std::string& line(int pivot) const;
+    std::string next_step() const;
     static std::string empty_line(HubSet set, int pivot);
     bool scanning() const { return scanning_; }
     int found() const { return found_; }
@@ -394,7 +396,7 @@ private:
     template <class F> void each_art(F&& f, const AskRows& asks = {});
     void draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip,
                    const Zoom& z, uint32_t color);
-    void draw_hint(Canvas& c, const std::string& s, int base, Rect clip);
+    void draw_hint(Canvas& c, const std::string& s, int base, Rect clip, size_t k = 0);
 
     Fonts& fonts_;
     TileCache& tiles_;
@@ -456,10 +458,11 @@ private:
     std::vector<GlyphRun> lift_runs_;
     std::vector<int> lift_ys_;
     mutable std::string line_;
-    std::string hint_s_;
-    TextBlock hint_b_;
-    int hint_px_ = 0;
-    bool hint_ready_ = false;
+    std::string card_step_;
+    std::string hint_s_[2];
+    TextBlock hint_b_[2];
+    int hint_px_[2] = {};
+    bool hint_ready_[2] = {};
 };
 
 }

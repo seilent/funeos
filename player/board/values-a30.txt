@@ -384,6 +384,7 @@ trait kFilterRow 0
 trait kAdbToggle 1
 trait kAdbScript "/usr/libexec/funeos-adb"
 trait kAdbAtStart 0
+trait kMusicHint "copy music over usb"
 trait kHasHold 1
 trait kGetrandom 0
 trait kExecveat 0

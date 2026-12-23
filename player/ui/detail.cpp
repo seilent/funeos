@@ -430,6 +430,26 @@ void DetailPage::draw_line(Canvas& c, pos64 top, const std::string& text, int vi
         retry_ = true;
 }
 
+void DetailPage::draw_card_status(Canvas& c, pos64 top)
+{
+    draw_line(c, top, status_);
+    if (card_step_.empty())
+        return;
+    TextStyle st = role::quickplayHint.style();
+    bool ready = fonts_.faces_ready();
+    if (card_step_ != step_s_ || ready != step_ready_ || st.px != step_px_) {
+        wrap_block(fonts_, st, card_step_, to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge),
+                   {1, (size_t)(tok::hubStepLines >> kFxBits)}, step_b_);
+        step_s_ = card_step_;
+        step_ready_ = ready;
+        step_px_ = st.px;
+    }
+    if (!draw_block(c, fonts_, st, card_step_, step_b_, to64(tok::hubEdge),
+                    px64(top + tok::qpHintDrop) + px(tok::qpHintPitch), px(tok::qpHintPitch), content_rect(), false,
+                    kWhite, alpha256(role::quickplayHint.alpha)))
+        retry_ = true;
+}
+
 bool DetailPage::lift_tile(TileText& t, int top)
 {
     if (t.ys.size() < t.n)

@@ -8923,7 +8923,21 @@ std::string App::card_status() const
     case CardWhy::Unfinished:
         return "format not finished";
     case CardWhy::Error:
-        return "card error";
+        return sys_->card_ejected() ? "card ejected" : "card error";
+    case CardWhy::None:
+        break;
+    }
+    return "";
+}
+
+std::string App::card_step() const
+{
+    switch (card_why()) {
+    case CardWhy::Out:
+        return "insert a card";
+    case CardWhy::Error:
+        return sys_->card_ejected() ? "" : "check card or format card in settings";
+    case CardWhy::Unfinished:
     case CardWhy::None:
         break;
     }
@@ -29933,11 +29947,12 @@ void App::tick_at(int64_t now)
     if (status != status_) {
         status_ = status;
         turn_bump(TurnSite::Card);
-        hub_.set_status(status);
-        books_hub_.set_status(status);
-        playlists_.set_status(status);
-        history_.set_status(status);
-        queue_.set_status(status);
+        std::string step = card_step();
+        hub_.set_status(status, step);
+        books_hub_.set_status(status, step);
+        playlists_.set_status(status, step);
+        history_.set_status(status, step);
+        queue_.set_status(status, step);
         qp_.set_status(status);
         qp_pages_dirty();
         gone_pop_ = !status.empty();

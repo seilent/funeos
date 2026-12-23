@@ -3411,6 +3411,7 @@ private:
     void card_back();
     CardWhy card_why() const;
     std::string card_status() const;
+    std::string card_step() const;
     void card_gone(int64_t now);
     void artist_gone(int64_t now);
     void lyrics_loaded();

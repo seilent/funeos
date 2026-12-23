@@ -338,6 +338,7 @@ trait kFilterRow 0
 trait kAdbToggle 0
 trait kAdbScript ""
 trait kAdbAtStart 1
+trait kMusicHint "copy music over usb"
 trait kHasHold 1
 trait kGetrandom 1
 trait kExecveat 1

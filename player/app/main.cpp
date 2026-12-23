@@ -5093,11 +5093,12 @@ std::string fonts_dir();
         shot_sys.offered = true;
         app.set_sys(&shot_sys);
     }
-    bool nocard = kind == "nocard" || kind == "cardbad";
+    bool nocard = kind == "nocard" || kind == "cardbad" || kind == "cardejected";
     std::string target = nocard && f.size() > 2 ? f[2] : "";
     bool empty_hub = kind == "hub" && f.size() > 3 && f[2] == "empty";
     bool held_hub = kind == "hub" && f.size() == 3 && f[2] == "unfinished";
-    bool keep_lib = (!nocard || target == "queue") && !empty_hub && !held_hub;
+    bool books_hub = kind == "hub" && f.size() == 3 && f[2] == "booksonly";
+    bool keep_lib = (!nocard || target == "queue") && !empty_hub && !held_hub && !books_hub;
     bool boot = kind == "mount" && f.size() > 2 && f[2].compare(0, 4, "boot") == 0;
     bool many = kind == "bookpage" && f.size() > 2 && f[2] == "six";
     bool book_names = kind == "bookpage" && f.size() > 2 && f[2] == "names";
@@ -5112,8 +5113,18 @@ std::string fonts_dir();
         return 1;
     }
     std::shared_ptr<const Snapshot> snap = kind == "scan" || !keep_lib ? nullptr : Snapshot::load(dirs.data, &err);
-    if (!keep_lib)
+    if (books_hub) {
+        std::string bo = dirs.data + "/booksonly";
+        std::shared_ptr<const Snapshot> books;
+        if (!mkdirs(bo + "/data") || !shot_books(bo + "/root", bo + "/data", false, false, false) ||
+            !(books = Snapshot::load(bo + "/data", &err)) || books->music_tracks() || !books->tracks()) {
+            fprintf(stderr, "funeos: shot hub booksonly: no library of books alone under %s\n", bo.c_str());
+            return 1;
+        }
+        app.set_library(books);
+    } else if (!keep_lib) {
         app.set_library(Snapshot::empty());
+    }
     if (snap && !boot) {
         bool no_new = kind == "history" && f.size() > 3 && f[3] == "new";
         CardView cv;
@@ -8443,6 +8454,10 @@ std::string fonts_dir();
             }
             if (std::find(f.begin(), f.end(), "sys") != f.end())
                 app.set_sys(&shot_sys);
+            if (std::find(f.begin(), f.end(), "ejected") != f.end()) {
+                shot_sys.ejected = true;
+                app.set_sys(&shot_sys);
+            }
             if (std::find(f.begin(), f.end(), "history") != f.end())
                 seed("full");
             if (std::find(f.begin(), f.end(), "usbmodeweb") != f.end()) {
@@ -9550,7 +9565,10 @@ std::string fonts_dir();
         }
         end = at + num(1, 500);
     } else if (kind == "hub") {
-        int pivot = held_hub ? kArtistPivot : f.size() > 1 ? pivot_of(empty_hub ? f[3] : f[1]) : kArtistPivot;
+        int pivot = held_hub    ? kArtistPivot
+                    : books_hub ? kAlbumPivot
+                    : f.size() > 1 ? pivot_of(empty_hub ? f[3] : f[1])
+                                   : kArtistPivot;
         if (pivot < 0) {
             fprintf(stderr, "funeos: hub pivot %s unknown\n", f[1].c_str());
             return 2;
@@ -9595,6 +9613,14 @@ std::string fonts_dir();
                 key(end + 1000, Ev::KnobCcw);
                 end += 2000;
             }
+            if (books_hub)
+                acts.push_back({end - 50, [&app, &broken](int) {
+                                    if (app.hub().line(kAlbumPivot).empty() ||
+                                        app.hub().next_step() != board::kMusicHint) {
+                                        fprintf(stderr, "funeos: shot hub booksonly: no empty line or no hint\n");
+                                        broken = true;
+                                    }
+                                }});
         }
     } else if (kind == "folders") {
         enter_hub(kFolderPivot);
@@ -11198,7 +11224,9 @@ std::string fonts_dir();
         }
     } else if (nocard) {
         app.set_sys(&shot_sys);
-        bool* state = kind == "nocard" ? &shot_sys.out : &shot_sys.unread;
+        bool* state = kind == "nocard"        ? &shot_sys.out
+                      : kind == "cardejected" ? &shot_sys.ejected
+                                              : &shot_sys.unread;
         bool t5 = f.size() > 3 && f[3] == "t5";
         if (t5 && (target == "qp" || target == "plpage" || target == "queue")) {
             fprintf(stderr, "funeos: %s:MS:%s takes no t5, only a hub pivot or history does\n", kind.c_str(),
@@ -14499,9 +14527,9 @@ std::string fonts_dir();
 #endif
         }
     } else {
-        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED[:wrapbt|wrapbtpast]], bookhome[:SEED[:off]], qp:MS[:SEED[:N[:play[:homeknob:K]]]], qpx:MS[:SEED[:N[:play[:homeknob:K]]]], qpswipe:MS[:low|band], heldask:MS:pair|pairmove|usb, hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, "
+        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED[:wrapbt|wrapbtpast]], bookhome[:SEED[:off]], qp:MS[:SEED[:N[:play[:homeknob:K]]]], qpx:MS[:SEED[:N[:play[:homeknob:K]]]], qpswipe:MS[:low|band], heldask:MS:pair|pairmove|usb, hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, hub:MS:booksonly, "
                         "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS[:hub][:play][:cancel][:unplug], storage:MS[:leave|poweroff|hold[:mount|:close]|working[:card][:hold]], rescan:MS[:N|end|fail|nocard|rebuild|hold[:close]], mount:MS[:wait|repair|scannew|checkcard[+hold][+vol][:N]|bootknown|bootapply|bootnew], poweroff:MS:update|wait|abandon|holdfmt, note:MS:N, lowbatt:MS, powerusb:MS[:usb], "
-                        "settings:MS[:N|edit[:N]|npback|editkey:ROW[:N|parked|hold|wrap]|focus:ROW[:earlong|earsplit|earthree]|bgpick|led[:N[:sheet|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|favunread|favunreadoff|favunreadpick|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv][:usbmodeweb][:webfailed]|pivot:N|update|updated|updatefail:N|fwpick|fwkeep|format[:confirm|unread|screen|done|fail]|recovery|powermenu|suspend[:jackin]|reboot], "
+                        "settings:MS[:N|edit[:N]|npback|editkey:ROW[:N|parked|hold|wrap]|focus:ROW[:earlong|earsplit|earthree]|bgpick|led[:N[:sheet|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|favunread|favunreadoff|favunreadpick|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv][:usbmodeweb][:webfailed][:ejected]|pivot:N|update|updated|updatefail:N|fwpick|fwkeep|format[:confirm|unread|screen|done|fail]|recovery|powermenu|suspend[:jackin]|reboot], "
                         "playlists:MS[:N|sheet|none|play|unread|unreadopen|unreadrow|favunread], pledit:MS:pick|many|new|full|favfull|sheet|delete, plview:MS[:sheet|fav|play|fav:play|favunread|empty|head:ja|ar|th|en|@TITLE (no play)], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]|th], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum|th][:nextMS][:volMS][:voltouchMS][:hideMS], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo[:light]]][:nextMS][:volMS][:voltouchMS][:hideMS][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "
                         "queue:MS[:N|empty|gone[:tap]], queuex:MS, queuesheet:MS[:N], sheet:MS[:artist|album|albums|songs|genres|playlists|folders|qp[:history]|qplong], hold:MS, "
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "

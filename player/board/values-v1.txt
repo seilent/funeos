@@ -335,6 +335,7 @@ trait kFilterRow 1
 trait kAdbToggle 1
 trait kAdbScript "/etc/init.d/adb/S440adb"
 trait kAdbAtStart 0
+trait kMusicHint "copy music to the card over usb"
 trait kHasHold 0
 trait kGetrandom 1
 trait kExecveat 1

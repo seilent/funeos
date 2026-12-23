@@ -1013,18 +1013,18 @@ void Hub::draw_text(Canvas& c, const TextStyle& st, const std::string& s, int x6
         retry_ = true;
 }
 
-void Hub::draw_hint(Canvas& c, const std::string& s, int base, Rect clip)
+void Hub::draw_hint(Canvas& c, const std::string& s, int base, Rect clip, size_t k)
 {
     TextStyle st = role::quickplayHint.style();
     bool ready = fonts_.faces_ready();
-    if (s != hint_s_ || ready != hint_ready_ || st.px != hint_px_) {
+    if (s != hint_s_[k] || ready != hint_ready_[k] || st.px != hint_px_[k]) {
         wrap_block(fonts_, st, s, to64(canvas_w() - tok::hubEdge) - to64(tok::hubEdge),
-                   {1, (size_t)(tok::textLines >> kFxBits)}, hint_b_);
-        hint_s_ = s;
-        hint_ready_ = ready;
-        hint_px_ = st.px;
+                   {1, (size_t)((k ? tok::hubStepLines : tok::textLines) >> kFxBits)}, hint_b_[k]);
+        hint_s_[k] = s;
+        hint_ready_[k] = ready;
+        hint_px_[k] = st.px;
     }
-    if (!draw_block(c, fonts_, st, s, hint_b_, to64(tok::hubEdge), base, px(tok::qpHintPitch), clip, false, kWhite,
+    if (!draw_block(c, fonts_, st, s, hint_b_[k], to64(tok::hubEdge), base, px(tok::qpHintPitch), clip, false, kWhite,
                     alpha256(role::quickplayHint.alpha)))
         retry_ = true;
 }
@@ -1168,6 +1168,18 @@ std::string Hub::empty_line(HubSet set, int p)
     return std::string("no ") + (set == HubSet::Books ? kBookNames[0] : kPivotNames[p]);
 }
 
+std::string Hub::next_step() const
+{
+    if (set_ == HubSet::Search)
+        return {};
+    if (!status_.empty())
+        return card_step_;
+    if (set_ == HubSet::Music && pivot_ != kGenrePivot && snap_ && !snap_->music_tracks() && !scan_shown() &&
+        !line(pivot_).empty())
+        return board::kMusicHint;
+    return {};
+}
+
 void Hub::set_scan(bool scanning, int found)
 {
     if (scanning != scanning_)
@@ -1280,14 +1292,22 @@ void Hub::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered)
     c.set_clip(edge.intersect(keep));
     page_ground(c, edge, ui_scheme());
     c.set_clip(area.intersect(keep));
+    auto step = [&] {
+        std::string s = next_step();
+        int base = px64((pos64)tok::page_contentTop + tok::qpHintDrop);
+        if (!s.empty())
+            draw_hint(c, s, base + (int)hint_b_[0].lines.size() * px(tok::qpHintPitch), area, 1);
+    };
     if (hub_status_shown()) {
         draw_hint(c, status_, px64((pos64)tok::page_contentTop + tok::qpHintDrop), area);
+        step();
         c.set_clip(keep);
         return;
     }
     const std::string& text = line(pivot_);
     if (!text.empty()) {
         draw_hint(c, text, px64((pos64)tok::page_contentTop + tok::qpHintDrop), area);
+        step();
         if (scan_shown() && !twin_) {
             found_drawn_ = found_;
             scan_at_ = now;

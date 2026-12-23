@@ -25,6 +25,7 @@ constexpr bool kDrmDisableFirst = true;
 constexpr bool kFlipStampNow = true;
 constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
 constexpr bool kHosted = false;
+constexpr const char* kMusicHint = "copy music over usb";
 constexpr bool kGetrandom = true;
 constexpr bool kExecveat = true;
 

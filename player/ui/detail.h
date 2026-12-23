@@ -214,11 +214,12 @@ public:
         pane().set_bottom(b);
         dirty_ = true;
     }
-    void set_status(const std::string& s)
+    void set_status(const std::string& s, const std::string& step)
     {
-        if (s != status_)
+        if (s != status_ || step != card_step_)
             dirty_ = true;
         status_ = s;
+        card_step_ = step;
     }
     const std::string& status() const { return status_; }
     bool ready() const { return ready_; }
@@ -404,7 +405,7 @@ protected:
     }
     void draw_ring(Canvas& c, const char* glyph, int cx, int cy, int size, bool focused, fx lit = 0);
     Act list_touch(const Event& e, int64_t now, int& row);
-    void draw_card_status(Canvas& c, pos64 top) { draw_line(c, top, status_); }
+    void draw_card_status(Canvas& c, pos64 top);
     void draw_line(Canvas& c, pos64 top, const std::string& text, int view = 0);
     bool lift_tile(TileText& t, int top);
     const std::vector<GlowText>& glow_text(const TileText& t);
@@ -413,7 +414,10 @@ protected:
     TileCache& tiles_;
     GlyphCache& glyphs_;
     std::shared_ptr<const Snapshot> snap_;
-    std::string status_;
+    std::string status_, card_step_, step_s_;
+    TextBlock step_b_;
+    int step_px_ = 0;
+    bool step_ready_ = false;
     bool ready_ = false, dirty_ = true, retry_ = false, twin_ = false, rest_ = false, ring_flip_ = false;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;

@@ -33,6 +33,7 @@ constexpr int64_t kFbLatchNs = 13420000;
 constexpr Display kDisplay = Display::Fbdev;
 constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
 constexpr bool kHosted = false;
+constexpr const char* kMusicHint = "copy music over usb";
 constexpr bool kGetrandom = false;
 constexpr bool kExecveat = false;
 

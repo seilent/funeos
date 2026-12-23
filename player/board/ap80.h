@@ -26,6 +26,7 @@ constexpr uint32_t kFrameBudgetUs = 16240;
 constexpr Display kDisplay = Display::Fbdev;
 constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
 constexpr bool kHosted = false;
+constexpr const char* kMusicHint = "copy music to the card over usb";
 constexpr bool kGetrandom = false;
 constexpr bool kExecveat = false;
 

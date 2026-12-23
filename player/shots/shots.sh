@@ -88,7 +88,8 @@ shot_list=(home home:full home:full:off home:full:wrapbt home:full:wrapbtpast qp
     settings:150:pivot:output settings:450:pivot:output settings:500:autobt playlists:500 playlists:500:1 playlists:500:2 playlists:500:none playlists:500:3 playlists:500:sheet
     playlists:500:play artist:2500:1:play
     history:500 history:500:3 history:500:3:play history:500:empty history:500:empty:new history:150:t5 history:500:new history:500:new:play history:500:sheet
-    hub:500:empty:artists hub:500:empty:albums hub:500:empty:songs hub:500:empty:genres hub:500:empty:folders queue:500:empty
+    hub:500:empty:artists hub:500:empty:albums hub:500:empty:songs hub:500:empty:genres hub:500:empty:folders hub:500:booksonly
+    queue:500:empty
     plview:500:empty plview:500:head:ja plview:500:head:ar plview:500:head:th plview:500:head:en eq:500
     eq:500:custom eq:500:pick eq:500:modepick eq:500:band eq:500:type eq:500:typestep eq:500:edit eq:500:fieldedit eq:500:file eq:150:t5 eq:500:graphic eq:500:gband
     eq:500:gtop eq:500:gpreset eq:500:bands eq:500:addband eq:500:fullbands eq:500:save eq:500:saved eq:500:delete eq:500:kept eq:500:keptao eq:500:keptlist eq:500:gkept eq:500:full
@@ -357,7 +358,8 @@ shot_list+=(settings:1200:pivot:screens:saveroff settings:1200:pivot:power:off10
     settings:500:focus:playthrough settings:500:editkey:saver:1:saveroff settings:500:editkey:screenoff:1:off10)
 card_list=(nocard:500:artists nocard:500:albums nocard:500:songs nocard:500:genres nocard:500:playlists
     nocard:500:folders cardbad:500:artists cardbad:500:albums cardbad:500:songs nocard:500:qp nocard:500:queue
-    nocard:500:plpage nocard:500:history cardbad:500:history
+    nocard:500:plpage nocard:500:history cardbad:500:history cardbad:500:plpage cardbad:500:queue
+    cardejected:500:albums cardejected:500:history settings:1200:pivot:system:ejected
     nocard:0:artists:t5 nocard:500:history:t5)
 shot_list+=("${card_list[@]}")
 

@@ -23,6 +23,7 @@ constexpr uint32_t kFrameBudgetUs = 0;
 constexpr Display kDisplay = Display::Drm;
 constexpr int kOutputW = kScreenW, kOutputH = kScreenH;
 constexpr bool kHosted = false;
+constexpr const char* kMusicHint = "copy music over usb";
 constexpr bool kGetrandom = true;
 constexpr bool kExecveat = true;
 

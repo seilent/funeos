@@ -23,6 +23,7 @@ constexpr uint32_t kFrameBudgetUs = 0;
 constexpr Display kDisplay = Display::Wayland;
 constexpr int kOutputW = 960, kOutputH = 720;
 constexpr bool kHosted = true;
+constexpr const char* kMusicHint = "copy music to the music folder";
 constexpr bool kGetrandom = true;
 constexpr bool kExecveat = true;
 

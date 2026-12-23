@@ -335,6 +335,7 @@ trait kFilterRow 0
 trait kAdbToggle 0
 trait kAdbScript ""
 trait kAdbAtStart 0
+trait kMusicHint "copy music to the music folder"
 trait kHasHold 0
 trait kGetrandom 1
 trait kExecveat 1

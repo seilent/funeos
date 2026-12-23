@@ -14179,7 +14179,7 @@ void App::home_drop(int64_t now)
     home_show_ = saver_.shown_at();
     home_ask_ = saver_.ask_from();
     size_t qp = 0, peek = 0, art = qp_.drop_stale_art();
-    if (qp1_.built && qp_run_.stage < 2 && (!qpb_.ok || qpb_.gen != qp_gen_)) {
+    if (qp1_.built && qp_run_.stage == 0 && peek_run_.stage != 1 && (!qpb_.ok || qpb_.gen != qp_gen_)) {
         qp = page_drop(qp1_.v.data(), qp1_.v.capacity() * sizeof(qp1_.v[0])) +
              page_drop(qp1_.m.data(), qp1_.m.capacity());
         mip_drop(qp1_);

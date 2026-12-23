@@ -2,6 +2,14 @@ import { el, add, clear, icon } from './dom.js';
 import * as themes from './themes.js';
 import { ROW, scrollbar } from './list.js';
 import { gridMilliHz } from '../eq.js';
+import * as L from '../link.js';
+import { utf8, text } from '../bytes.js';
+
+const LFM_AUTH = 'https://www.last.fm/api/auth/';
+const LFM_KEY = 32;
+const SCROB_ROWS = new Map([['signedOut', 'Signed out'], ['again', 'Refused'], ['signingIn', 'Signing in'],
+  ['paused', 'Paused'], ['phoneInUse', 'On phone'], ['waiting', 'Waiting'], ['phoneUser', 'From the phone app']]);
+const NO_WIFI = 'The device needs Wi-Fi for this.';
 
 const THEMES = [['system', 'follow system'], ['dark', 'dark'], ['light', 'light']];
 const GROUPS = [['software', 'software'], ['device', 'device']];
@@ -28,6 +36,20 @@ function lines(text) {
       out.set(ln.slice(0, at), ln.slice(at + 1));
   }
   return out;
+}
+
+function nameParts(cls, s) {
+  const d = el('div', cls);
+  let at = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s[i] === '.' || s[i] === '_' || s[i] === '-') {
+      d.appendChild(document.createTextNode(s.slice(at, i + 1)));
+      d.appendChild(document.createElement('wbr'));
+      at = i + 1;
+    }
+  }
+  d.appendChild(document.createTextNode(s.slice(at)));
+  return d;
 }
 
 function choice(cls, label, on, pick, disabled, key) {
@@ -167,6 +189,8 @@ export class Settings {
       this.redraw();
     });
     app.eq.on(() => this.redraw());
+    app.on('authed', () => this.scrobGet());
+    app.on('WEB_SCROB', (b) => this.scrobSet(b));
     app.on('lost', () => {
       this.reset();
       this.redraw();
@@ -182,6 +206,11 @@ export class Settings {
     this.live = new Map();
     this.sending = new Map();
     this.gen = (this.gen || 0) + 1;
+    this.scrob = null;
+    this.lfm = { want: false, asking: false, link: '', gen: 0, err: '' };
+    this.lb = { busy: false, err: '', shown: false };
+    if (this.lbInput)
+      this.lbInput.value = '';
     this.drop();
   }
 
@@ -231,6 +260,8 @@ export class Settings {
 
   groups() {
     const device = this.pivots.filter(Boolean).map((p) => [p.name, p.name]);
+    if (this.scrob && (this.scrob.svc || []).some((r) => r.row !== 'hidden'))
+      device.push(['scrobbling', 'scrobbling']);
     if (this.app.hello && (this.app.hello.eqSlot || []).length)
       device.push(['eq', 'eq']);
     return { software: [['theme', 'theme'], ...(themes.scaleAuto() ? [['general', 'general']] : [])], device };
@@ -286,6 +317,8 @@ export class Settings {
         this.general(body);
       else if (cur === 'eq')
         this.eq(body);
+      else if (cur === 'scrobbling')
+        this.scrobbling(body);
       else if (cur)
         this.form(body, this.pivots.find((p) => p && p.name === cur));
       else
@@ -568,6 +601,205 @@ export class Settings {
       out.appendChild(row);
     });
     return out;
+  }
+
+  scrobGet() {
+    const gen = this.gen;
+    this.app.request('WEB_SCROB_GET').then((b) => {
+      if (gen === this.gen)
+        this.scrobSet(b);
+    }, () => {
+      if (gen !== this.gen)
+        return;
+      this.scrob = null;
+      this.redraw();
+    });
+  }
+
+  scrobSet(b) {
+    const l = this.lfm;
+    this.scrob = b;
+    if (l.link && (b.sign !== 'pending' || b.tokenGen !== l.gen))
+      l.link = '';
+    if (l.want && (b.sign === 'failed' || b.sign === 'offline')) {
+      l.want = false;
+      l.err = b.sign === 'offline' ? NO_WIFI : 'Sign in failed';
+    } else if (l.want && b.sign !== 'starting' && b.sign !== 'pending') {
+      l.want = false;
+    }
+    if (l.want && b.sign === 'pending' && !l.link && !l.asking)
+      this.lfmJoin();
+    this.redraw();
+  }
+
+  scrobWhy(e, lb) {
+    if (e.code === L.E.offline)
+      return NO_WIFI;
+    if (lb && e.code === L.E.badValue)
+      return 'Token not valid';
+    if (e.code === L.E.busy)
+      return 'Busy, try again';
+    return sentence(this.app.why(e));
+  }
+
+  lfmJoin() {
+    const l = this.lfm;
+    const gen = this.gen;
+    l.want = true;
+    l.asking = true;
+    l.err = '';
+    this.redraw();
+    this.app.request('WEB_SCROB_LASTFM', { start: true }, { unpad: ['link'] }).then((r) => {
+      if (gen !== this.gen)
+        return;
+      l.asking = false;
+      if (r.sign === 'pending' && r.link instanceof Uint8Array && r.link.length > LFM_KEY) {
+        const s = text(r.link);
+        l.link = LFM_AUTH + '?api_key=' + encodeURIComponent(s.slice(0, LFM_KEY)) + '&token=' +
+          encodeURIComponent(s.slice(LFM_KEY));
+        l.gen = r.tokenGen;
+      }
+      if (r.link instanceof Uint8Array)
+        r.link.fill(0);
+      this.redraw();
+    }, (e) => {
+      if (gen !== this.gen)
+        return;
+      l.asking = false;
+      l.want = false;
+      l.err = this.scrobWhy(e, false);
+      this.redraw();
+    });
+  }
+
+  lfmCancel() {
+    this.lfm.want = false;
+    this.lfm.link = '';
+    this.app.request('WEB_SCROB_LASTFM', { start: false }).catch((e) => this.app.fail('Last.fm', e));
+  }
+
+  lbSave() {
+    const input = this.lbInput;
+    const raw = utf8(input.value.trim());
+    if (!raw.length || this.lb.busy)
+      return;
+    const gen = this.gen;
+    input.value = '';
+    this.lb.busy = true;
+    this.lb.shown = false;
+    this.lb.err = '';
+    const done = this.app.request('WEB_SCROB_LB', { token: raw }, { pad: ['token'] });
+    raw.fill(0);
+    done.then(() => {
+      if (gen !== this.gen)
+        return;
+      this.lb.busy = false;
+      this.redraw();
+    }, (e) => {
+      if (gen !== this.gen)
+        return;
+      this.lb.busy = false;
+      this.lb.err = this.scrobWhy(e, true);
+      this.redraw();
+    });
+    this.redraw();
+  }
+
+  scrobOut(service, name) {
+    this.app.request('WEB_SCROB_OUT', { service }).catch((e) => this.app.fail(name, e));
+  }
+
+  scrobButton(label, key, fn, off) {
+    const b = el('button', 'btn f-b7 press', label);
+    b.dataset.key = key;
+    b.disabled = !!off;
+    b.onclick = fn;
+    return b;
+  }
+
+  tokenInput() {
+    if (!this.lbInput) {
+      const input = el('input', 'edit');
+      input.type = 'password';
+      input.autocomplete = 'off';
+      input.spellcheck = false;
+      input.setAttribute('autocapitalize', 'off');
+      input.id = 'scrob-lbtoken';
+      input.dataset.key = 'scrob:lbtoken';
+      input.onkeydown = (e) => {
+        if (e.key === 'Enter')
+          this.lbSave();
+      };
+      input.oninput = () => this.lbSaveSync();
+      this.lbInput = input;
+    }
+    this.lbInput.type = this.lb.shown ? 'text' : 'password';
+    this.lbInput.readOnly = this.lb.busy;
+    return this.lbInput;
+  }
+
+  lbSaveSync() {
+    const b = this.lbSaveBtn;
+    if (b)
+      b.disabled = this.lb.busy || !this.scrob || !this.scrob.online || !this.lbInput.value.trim();
+  }
+
+  scrobbling(body) {
+    const st = this.scrob;
+    this.lbSaveBtn = null;
+    for (const r of (st && st.svc) || []) {
+      if (r.row === 'hidden')
+        continue;
+      const lfm = r.service === 0;
+      const name = lfm ? 'Last.fm' : 'ListenBrainz';
+      const key = 'scrob:' + (lfm ? 'lfm' : 'lb') + ':';
+      const box = el('div', 'srowbox');
+      box.appendChild(el('div', 'slabel f-sb14', name));
+      const signedOut = r.row === 'signedOut' || r.row === 'again';
+      if (r.row !== 'signedOut' && r.row !== 'signingIn') {
+        const who = add(el('div', 'sline sacct'), nameParts('slabel f-sb14', r.user || ''));
+        if (r.row !== 'phoneUser')
+          who.appendChild(this.scrobButton('Sign out', key + 'out', () => this.scrobOut(r.service, name)));
+        box.appendChild(who);
+      }
+      if (SCROB_ROWS.has(r.row))
+        box.appendChild(el('div', 'sval f-sb10' + (lfm && signedOut ? ' sgap' : ''), SCROB_ROWS.get(r.row)));
+      if (lfm && r.row === 'signingIn') {
+        if (this.lfm.link) {
+          const a = el('a', 'link', 'Open Last.fm to approve');
+          a.href = this.lfm.link;
+          a.target = '_blank';
+          a.rel = 'noopener noreferrer';
+          a.dataset.key = key + 'open';
+          box.appendChild(a);
+        }
+        const btns = el('div', 'sline');
+        if (!this.lfm.link && !this.lfm.want)
+          btns.appendChild(this.scrobButton('Sign in here', key + 'in', () => this.lfmJoin(), this.lfm.asking));
+        btns.appendChild(this.scrobButton('Cancel sign in', key + 'cancel', () => this.lfmCancel()));
+        box.appendChild(btns);
+      } else if (lfm && signedOut) {
+        box.appendChild(this.scrobButton('Sign in', key + 'in', () => this.lfmJoin(), this.lfm.asking || !st.online));
+      } else if (signedOut) {
+        const label = el('label', 'sval f-sb10', 'User token');
+        label.htmlFor = 'scrob-lbtoken';
+        const show = choice('check', 'Show token', this.lb.shown, () => {
+          this.lb.shown = !this.lb.shown;
+          this.redraw();
+        }, this.lb.busy, key + 'show');
+        this.lbSaveBtn = this.scrobButton('Save', key + 'save', () => this.lbSave(), true);
+        add(box, label, add(el('div', 'scol'), this.tokenInput(), show), this.lbSaveBtn);
+        this.lbSaveSync();
+        if (this.lb.busy)
+          box.appendChild(el('div', 'sval f-sb10', 'Checking'));
+      }
+      const err = lfm ? this.lfm.err : this.lb.err;
+      if (signedOut && !st.online)
+        box.appendChild(el('div', 'note f-sb10', NO_WIFI));
+      else if (signedOut && err)
+        box.appendChild(el('div', 'err f-sb10', err));
+      body.appendChild(box);
+    }
   }
 
   theme(body) {

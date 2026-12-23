@@ -2,7 +2,7 @@ import * as L from './link.js';
 
 const SLOW = new Set(['WEB_PAIR_BEGIN', 'WEB_PAIR_END', 'WEB_AUTH', 'WEB_ACCOUNT', 'WEB_LOGIN_BEGIN', 'WEB_LOGIN_END',
   'WEB_PLAY', 'CARD_OP', 'CARD_PLAN', 'CARD_PUT', 'CARD_MARK', 'CARD_END', 'CARD_LIST', 'STORAGE_GET', 'TRASH_LIST',
-  'ART_GET']);
+  'ART_GET', 'WEB_SCROB_LASTFM', 'WEB_SCROB_LB']);
 const MARGIN_MS = 2000;
 
 export const APP_FEATURES = ['settings', 'eq', 'library', 'queue', 'art', 'lyrics', 'eqPresets', 'lyricsGet', 'stateClock',
@@ -94,22 +94,33 @@ export class Session {
     return this.seq;
   }
 
-  raw(name, flags, seq, body, plain) {
+  raw(name, flags, seq, body, plain, pad) {
     const m = L.msg(name);
+    const sealed = this.sealer && !plain && !(flags & L.REPLY);
+    if (pad && pad.length) {
+      if (!sealed)
+        throw new LinkError(name, 0, 'not sealed');
+      const at = this.sealer.peek();
+      body = Object.assign({}, body);
+      for (const k of pad)
+        if (body[k] !== undefined)
+          body[k] = this.sealer.pad(0, at, L.tagNum(name, k), body[k]);
+    }
     const f = L.frame(m.id, flags, seq, L.encode(flags & L.REPLY ? name + '.reply' : name, body));
-    if (this.sealer && !plain && !(flags & L.REPLY)) {
+    if (sealed) {
       if (flags & L.WANT)
         this.sealed.add(seq);
       const w = this.sealer.wrap(f);
       if (!w) {
         this.close('seal counter at its end');
-        return;
+        return 0;
       }
       const s = L.msg('WEB_SEALED');
       this.ws.send(L.frame(s.id, 0, this.next(), L.encode('WEB_SEALED', w)));
-    } else {
-      this.ws.send(f);
+      return w.ctr;
     }
+    this.ws.send(f);
+    return 0;
   }
 
   request(name, body = {}, opt = {}) {
@@ -124,9 +135,10 @@ export class Session {
         reject(new LinkError(name, 0, 'no answer from the device'));
         this.tick();
       }, ms);
-      this.open.set(seq, { name, resolve, reject, t });
+      const o = { name, resolve, reject, t, unpad: opt.unpad, ctr: 0 };
+      this.open.set(seq, o);
       try {
-        this.raw(name, L.WANT, seq, body, opt.plain);
+        o.ctr = this.raw(name, L.WANT, seq, body, opt.plain, opt.pad);
       } catch (e) {
         clearTimeout(t);
         this.open.delete(seq);
@@ -193,10 +205,14 @@ export class Session {
         fn();
       }
       clearTimeout(o.t);
-      if (f.flags & L.ERROR)
+      if (f.flags & L.ERROR) {
         o.reject(new LinkError(o.name, body.code, body.text, body.refused));
-      else
-        o.resolve(body);
+        return;
+      }
+      for (const k of (o.ctr && this.sealer && o.unpad) || [])
+        if (body[k] instanceof Uint8Array)
+          body[k] = this.sealer.pad(1, o.ctr, L.tagNum(o.name + '.reply', k), body[k]);
+      o.resolve(body);
       return;
     }
     if (!this.hello) {

@@ -1,7 +1,7 @@
 import * as L from './link.js';
 import * as store from './store.js';
 import { sha256 } from './crypto/sha256.js';
-import { Hmac, hmac, hkdf } from './crypto/hmac.js';
+import { Hmac, hmac, hkdf, expand } from './crypto/hmac.js';
 import { x25519, BASE } from './crypto/x25519.js';
 import * as spake from './crypto/spake2.js';
 import { utf8, concat, le, random, same, wipe, marks } from './bytes.js';
@@ -61,6 +61,7 @@ export function label(ua) {
 
 export function sealer(key) {
   const h = new Hmac(key);
+  const padKey = h.mac(new Uint8Array(0), utf8('funeos-web pad key 1'), Uint8Array.of(1));
   let ctr = 0;
   return {
     wrap(frame) {
@@ -69,8 +70,21 @@ export function sealer(key) {
       ctr++;
       return { ctr, frame, mac: h.mac(le(ctr, 4), frame).slice(0, L.C.webMacBytes) };
     },
+    peek() {
+      return ctr + 1;
+    },
+    pad(dir, at, tag, data) {
+      const info = concat(utf8('funeos-web scrob pad 1'), Uint8Array.of(dir), le(at, 4), Uint8Array.of(tag));
+      const k = expand(padKey, info, data.length);
+      const out = new Uint8Array(data.length);
+      for (let i = 0; i < data.length; i++)
+        out[i] = data[i] ^ k[i];
+      k.fill(0);
+      return out;
+    },
     drop() {
       h.wipe();
+      padKey.fill(0);
     },
   };
 }

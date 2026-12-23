@@ -55,4 +55,12 @@
 .sline { display: flex; align-items: center; gap: 5px; }
 .swatch { flex: none; width: 13px; height: 13px; background: var(--hue); }
 .sbody .note { color: var(--text-soft); }
+.sbody .err { color: var(--error); }
+.sbody .edit { width: 328px; max-width: 100%; }
+.sbody .sgap { margin-bottom: 8px; }
+.scol { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; max-width: 100%; }
+.scol > .check { margin-left: -3px; }
+.sacct { align-items: flex-start; flex-wrap: wrap; row-gap: 0; max-width: 100%; }
+.sacct > .slabel { min-width: 0; overflow-wrap: anywhere; }
+.sacct > .btn { margin-top: 5px; }
 .sbtns { position: absolute; right: 62px; bottom: 33px; display: flex; gap: 9px; }

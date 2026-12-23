@@ -193,6 +193,13 @@ function put(out, def, v) {
     out.push(x);
 }
 
+export function tagNum(scope, field) {
+  const def = scopes[scope] && scopes[scope].field.get(field);
+  if (!def)
+    throw new Error(scope + ' has no field ' + field);
+  return def.num;
+}
+
 export function encode(scope, body = {}) {
   const s = scopes[scope];
   for (const k of Object.keys(body))

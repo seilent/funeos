@@ -47556,9 +47556,14 @@ Rect App::snap_hole(Rect r, int view, uint32_t pv, Rect live) const
             on_strip = true;
             continue;
         }
-        if (on_strip && !on_rows && o.kind == OpKind::Quad && o.version == list_ver_ && like(rows)) {
-            on_rows = true;
-            continue;
+        if (on_strip && !on_rows && o.kind == OpKind::Quad && like(rows) && !list_owe_ && list_owed_n_ == 0) {
+            Rect b[DamageList::kMax];
+            if (int k = list_log_.bands(o.version, list_ver_, b, DamageList::kMax); k >= 0) {
+                on_rows = true;
+                for (int j = 0; j < k; j++)
+                    h = h.unite(Rect{b[j].x0, b[j].y0 + view, b[j].x1, b[j].y1 + view}.intersect(r));
+                continue;
+            }
         }
         if (i == 0)
             return r;

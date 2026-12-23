@@ -8803,26 +8803,38 @@ std::string fonts_dir();
                                 app.tick(t);
                             }
                         }});
-        if (f.size() > 2 && f[2] == "remove") {
-            acts.push_back({at + 50, [&app](int t) {
+        if (f.size() > 2 && (f[2] == "remove" || f[2] == "add")) {
+            bool add = f[2] == "add";
+            int gap = add ? 0 : num(3, 0);
+            EqPane::ERow::Kind row = add ? EqPane::ERow::AddBand : EqPane::ERow::RemoveBand;
+            acts.push_back({at + 50, [&app, add](int t) {
                                 EqStore& st = app.eq_store();
                                 EqSnap u = st.snapshot(0);
                                 u.key = "custom";
                                 u.custom = eq_flat();
+                                if (add)
+                                    u.custom.count = 5;
                                 st.restore(0, u, t);
                                 app.shot_eq_changed(t);
                             }});
-            acts.push_back({at + 300, [&app](int t) {
+            acts.push_back({at + 300, [&app, row](int t) {
                                 EqPane& q = app.eq_page().eq_pane();
                                 int to = -1;
                                 for (int i = 0; i < (int)q.rows().size(); i++)
-                                    if (q.rows()[(size_t)i].kind == EqPane::ERow::RemoveBand)
+                                    if (q.rows()[(size_t)i].kind == row)
                                         to = i;
                                 for (int i = 0; i < 40 && to >= 0 && q.list().focus_row() != to; i++)
                                     app.event({q.list().focus_row() < to ? Ev::KnobCw : Ev::KnobCcw, t}, t);
                             }});
             key(at + 1500, Ev::KnobSelect);
-            end = at + 1500 + num(1, 0);
+            if (gap > 0)
+                acts.push_back({at + 1500 + gap, [&app](int t) { app.event({Ev::KnobSelect, t}, t); }});
+            at += 1500 + gap;
+            if (std::find(f.begin() + 3, f.end(), "close") != f.end()) {
+                at += 1200;
+                acts.push_back({at, [&app](int t) { app.close_overlay(t); }});
+            }
+            end = at + num(1, 0);
         } else if (f.size() > 2 && (f[2] == "save" || f[2] == "update" || f[2] == "reset")) {
             bool save = f[2] == "save";
             bool top = std::find(f.begin() + 3, f.end(), "top") != f.end();
@@ -8861,6 +8873,45 @@ std::string fonts_dir();
                 key(at + 600, Ev::KnobCcw);
                 key(at + 900, Ev::KnobSelect);
                 at += 900;
+            }
+            auto has = [&](const char* w) { return std::find(f.begin() + 3, f.end(), w) != f.end(); };
+            if (has("key")) {
+                acts.push_back({at + 50, [&app](int t) { app.event({Ev::SelectDown, t}, t); }});
+                acts.push_back({at + 600, [&app](int t) { app.event({Ev::SelectUp, t}, t); }});
+            }
+            const char* hand = has("kept")       ? "kept"
+                               : has("leaving")  ? "leaving"
+                               : has("entering") ? "entering"
+                                                 : nullptr;
+            if (hand) {
+                auto y = std::make_shared<fx>(-1);
+                bool fresh = has("entering");
+                std::vector<EqPane::ERow::Kind> to = {EqPane::ERow::ExportPreset};
+                if (has("kept"))
+                    to = {EqPane::ERow::Preamp, EqPane::ERow::Mode};
+                else if (has("leaving"))
+                    to = {save ? EqPane::ERow::ResetCustom : EqPane::ERow::UpdatePreset};
+                int down = at + (fresh ? 250 : 50);
+                acts.push_back({fresh ? down - 1 : at - 1, [&app, y, to](int) {
+                                    EqPane& q = app.eq_page().eq_pane();
+                                    for (EqPane::ERow::Kind k : to)
+                                        for (int i = 0; i < (int)q.rows().size() && *y < 0; i++) {
+                                            Rect r = q.row_rect(i, 0);
+                                            bool whole = !r.empty() && r.y1 <= px(q.list().bottom());
+                                            if (whole && q.rows()[(size_t)i].kind == k)
+                                                *y = fx_div(fx_int((r.y0 + r.y1) / 2), ppu());
+                                        }
+                                }});
+                for (Ev k : {Ev::TouchDown, Ev::TouchUp})
+                    acts.push_back({k == Ev::TouchDown ? down : down + 60, [&app, y, k, hand](int t) {
+                                        app.event({k, t, canvas_w() / 2, *y}, t);
+                                        EqPane& q = app.eq_page().eq_pane();
+                                        int r = q.list().pressed_row(), n = q.focus_row();
+                                        log_info("funeos: eqrows %s %s y %d px: pressed %s focus %s\n", hand,
+                                                 k == Ev::TouchDown ? "down" : "up", px(*y),
+                                                 r < 0 ? "none" : q.rows()[(size_t)r].title.c_str(),
+                                                 n < 0 ? "none" : q.rows()[(size_t)n].title.c_str());
+                                    }});
             }
             end = at + num(1, 0);
         } else {
@@ -14683,7 +14734,7 @@ std::string fonts_dir();
                         "t5:MS[:PIVOT[:FROM[:N|@ROW|tap]]], t5artist:MS, gswipe:MS[:hub|cancel|clip[:right]|clipback[:right]|clipstop[:right]|edge|edger|np|nppair:@TITLE:@TITLE|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|closedrag[:play]|closeback[:play]|closescrolled[:play]|turn[:play]|openscrolled[:play]|artist|artiststop|hubwrap|hubwrapback|settingswrap|settingswrapback|artistwrap|searchwrap|edgeturn], scan:N[:PIVOT], "
                         "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump|jumpsearch:rest|down|held|tap|up|cancel|pan|capture|np[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings], t4n:MS, t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
-                        "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:remove], eqrows:MS:save|update|reset[:top][:press], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]], t12:MS[:close|edge|thumb], "
+                        "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:add[:close]|:remove[:GAP]], eqrows:MS:save|update|reset[:top][:press][:key|:kept|:leaving|:entering], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]], t12:MS[:close|edge|thumb], "
                         "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast|tap], np[:MS[:N[:ring1]]], fav:MS[:tap|off|card|ro|full|unread], bookkeys:MS[:slow|:long][:speed], bookpage:MS[:long|:six|:names|:kana[:tag]][:rows|:last|:delsheet|:delfile[:ask[:turns|:turnup]]|:delbook|:sheet][:he|:cjk|:ar][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N[:pause|next|nextfade|nextlive|touchback|queue]], t9:MS[:N], "
                         "t8home:MS, t8artist:MS, npopen:MS[:home|hub|back|knob|lift|ring][:padright][:ring][:photo], play-open:MS:hub-row|album-row|artist-row|artist-ring|sheet|navshuffle[:late][:back][:song][:photo], qpnp:MS[:glyph|:glyphctl][:photo], t8qp:MS[:photo], "
                         "qptile:MS:new|pin|history[:late][:end|:part][:glyph|:glyphctl], qpknob:MS, qpknob2:MS, "

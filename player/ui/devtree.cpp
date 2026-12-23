@@ -377,7 +377,7 @@ DevTree::Surf::Route DevTree::Surf::route(App& a)
         return Route::Lock;
     if (a.over_ == Over::Guard)
         return Route::Guard;
-    if (a.saver_.shown() && a.over_ == Over::None)
+    if ((a.saver_.shown() || a.saver_touch_) && a.over_ == Over::None)
         return Route::Saver;
     if (a.over_ != Over::None)
         return Route::Over;

@@ -57193,6 +57193,7 @@ void App::draw_np_variant(int64_t now, Presenter& p)
         draw_strip(dc, now);
     }
     p.present_warp();
+    backend_.page_cpu("np variant");
     backend_.direct(kScreen);
     if (done) {
         end_np_fade();

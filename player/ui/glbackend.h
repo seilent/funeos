@@ -743,7 +743,6 @@ public:
     bool snapshot(const Frame& f, const FrameSources& src, int key, uint32_t layer, uint32_t version, Rect damage,
                   bool ring);
     bool snap_held(int key, uint32_t layer, uint32_t version);
-    bool snap_ready(int key, uint32_t layer, uint32_t version, uint32_t seq);
     bool snap_carry(int key, uint32_t layer, uint32_t version);
     void snap_drop(int key);
     void snap_gone();

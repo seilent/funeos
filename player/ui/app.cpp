@@ -46331,7 +46331,7 @@ void App::pull_snap_take(const char* owed)
         } else {
             if (backend_.drawn_directs() != np_snap_directs_)
                 why += " direct";
-            if (!backend_.snap_ready(gl::Np, np_snap_id_, np_snap_ver_, np_snap_seq_))
+            if (!backend_.snap_held(gl::Np, np_snap_id_, np_snap_ver_))
                 why += " lost";
         }
     } else if (!s.ok || !s.fr || !s.next || !s.fsrc || !gpu_p_) {
@@ -46390,6 +46390,8 @@ void App::pull_snap_take(const char* owed)
 const char* App::pull_snap_open(const char* owed, bool always)
 {
     PullSnap& s = pull_snap_;
+    if (phase_ == Phase::Np && !owed && !np_snap_current(false))
+        np_snap_now(false);
     if ((owed != kTermPress && (owed || !always)) || phase_ != Phase::Page || !s.ok || !s.fr || !s.next || !s.fsrc)
         return owed;
     if (!s.cmp)

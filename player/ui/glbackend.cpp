@@ -861,11 +861,6 @@ bool GlBackend::snap_held(int key, uint32_t layer, uint32_t version)
     return held(key, layer, version);
 }
 
-bool GlBackend::snap_ready(int key, uint32_t layer, uint32_t version, uint32_t seq)
-{
-    return snap_held(key, layer, version) && p_ && (int32_t)(seq - p_->gpu_done_seq()) <= 0;
-}
-
 bool GlBackend::snap_carry(int key, uint32_t layer, uint32_t version)
 {
     if (!open_ || pinned(key))

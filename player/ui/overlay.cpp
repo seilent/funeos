@@ -20,7 +20,7 @@ int to64(fx u) { return (to_px(u) + 512) >> 10; }
 constexpr JumpLay kJump = jump_lay();
 constexpr int kSlots = kJump.cols;
 constexpr int kExitCells = kJump.search_cell ? 2 : 1;
-constexpr int kSlotCount = kSectionCount + kExitCells;
+constexpr int kSlotCount = JumpGrid::kSlotCount;
 constexpr int kRows = (kSlotCount + kSlots - 1) / kSlots;
 constexpr fx kPitch = kJump.pitch;
 constexpr fx kTile = kJump.pitch - kJump.gap;
@@ -1114,12 +1114,54 @@ Thumb JumpGrid::track_thumb(int64_t now, bool held)
 
 void JumpGrid::draw_exit(Canvas& c, Fonts& f)
 {
-    Rect e = cell_rect(kExit);
     TextStyle es = role::jumpExit.style();
-    int ex64 = to64(tok::jumpExitCx) - f.width64(es, "exit") / 2 - dx_ * 64;
-    int ebase = e.y0 - dy_ + px(tok::jumpExitTop - tok::jumpTop) + fx_round(fx_mul(fx_int(es.px), tok::capHeight));
+    int ex64, ebase;
+    exit_pen(f, cell_rect(kExit).y0, ex64, ebase);
+    ex64 -= dx_ * 64;
+    ebase -= dy_;
     bool focused = deco_ && focus_ == kExit && !lifted_;
     f.draw(c, es, "exit", ex64, ebase, kWhite, alpha256(focused ? tok::alpha_full : role::jumpExit.alpha));
+}
+
+void JumpGrid::exit_pen(Fonts& f, int top, int& x64, int& base)
+{
+    TextStyle es = role::jumpExit.style();
+    x64 = to64(tok::jumpExitCx) - f.width64(es, "exit") / 2;
+    base = top + px(tok::jumpExitTop - tok::jumpTop) + fx_round(fx_mul(fx_int(es.px), tok::capHeight));
+}
+
+void JumpGrid::letter_pen(Fonts& f, Rect t, const char* l, int& x64, int& base)
+{
+    x64 = (t.x1 - px(tok::jumpLetterInsetX)) * 64 - f.width64(letter_role().style(), l);
+    base = t.y1 - px(tok::jumpLetterInsetBaseline);
+}
+
+int JumpGrid::ink(Fonts& f, Rect out[kInk]) const
+{
+    Scope scope(Fit::Kept, "jump");
+    int n = 0, tile = std_px(kTile), bw = px(tok::letterTileBorder);
+    for (int row = 0; row * kSlots < kSlotCount; row++) {
+        int s0 = row * kSlots, s1 = std::min(s0 + kSlots, kSlotCount), y0 = px((fx)row_top(s0)), y1 = y0 + tile;
+        int x0 = px(cell_x(s0)), x1 = px(cell_x(s1 - 1)) + tile;
+        out[n++] = {x0, y0, x1, y0 + bw};
+        out[n++] = {x0, y1 - bw, x1, y1};
+        for (int s = s0; s < s1; s++) {
+            int i = item_of(s), x = px(cell_x(s)), x64, base;
+            Rect t{x, y0, x + tile, y1}, in = t.grow(-bw), b = in;
+            bool exit = i == kExit;
+            const char* l = exit ? "exit" : i == kSearch ? "" : section_letter(i);
+            if (exit)
+                exit_pen(f, y0, x64, base);
+            else
+                letter_pen(f, t, l, x64, base);
+            if (!*l || !f.line_box((exit ? role::jumpExit : letter_role()).style(), l, x64, base, b))
+                b = in;
+            out[n++] = {t.x0, in.y0, in.x0, in.y1};
+            out[n++] = {in.x1, in.y0, t.x1, in.y1};
+            out[n++] = b.intersect(in);
+        }
+    }
+    return n;
 }
 
 int JumpGrid::decos(int out[kDecos]) const
@@ -1243,8 +1285,8 @@ void JumpGrid::draw_cell(Canvas& c, Fonts& f, int i, int64_t now)
 void JumpGrid::draw_letter(Canvas& c, Fonts& f, Rect t, int i, const char* l, fx a, fx lit, int64_t now)
 {
     TextStyle ls = letter_role().style();
-    int x64 = (t.x1 - px(tok::jumpLetterInsetX)) * 64 - f.width64(ls, l);
-    int base = t.y1 - px(tok::jumpLetterInsetBaseline);
+    int x64, base;
+    letter_pen(f, t, l, x64, base);
     Rect keep = c.clip();
     c.set_clip(t.intersect(keep));
     PressGlow* g = !deco_                  ? nullptr

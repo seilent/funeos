@@ -15922,6 +15922,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
         gl_env(dev, gc.env);
 #endif
+        static_assert(JumpGrid::kInkShown <= (int)kGlCells, "the jump grid's cells on a screen fit one draw");
         p.gpu_open(gc, App::gpu_classes(up_probe), FD_DEV_FLAG(dev, "nogpu"), third);
         if constexpr (board::kGlLoss == board::GlLoss::End || board::kPlayerPkg)
             if (crash::ended())

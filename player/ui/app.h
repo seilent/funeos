@@ -3886,6 +3886,13 @@ private:
     void jump_release();
     bool jump_extent(uint16_t id, PaintedExt& e) const;
     Painted jump_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a);
+#if FD_DEVCTL || !defined(FD_ALSA)
+    void jump_ink_check(const Canvas& c, Rect band, int ox, int oy) const;
+#endif
+#ifndef FD_ALSA
+    void jump_ink_whole();
+    uint32_t jink_checked_ = 0;
+#endif
     bool jump_trails() const;
     Rect jump_damage() const;
     void kbd_touch(int64_t now);
@@ -5008,6 +5015,9 @@ private:
     JumpContentKey jcontent_key_;
     uint32_t jcontent_ver_ = 1, jcontent_gen_ = 0, jcontent_shown_ = 0, jcontent_last_ = 0;
     int jcontent_at_ = 0, jcontent_tries_ = 0;
+    Rect jink_[JumpGrid::kInk], jink_op_[JumpGrid::kInk];
+    int jink_n_ = 0;
+    fx jink_ppu_ = 0;
     bool jcontent_owed_ = false;
     int64_t jcontent_owed_at_ = -1;
     std::unique_ptr<LayerBuf> jparts_, jcell_;
@@ -5778,6 +5788,7 @@ private:
         LayerBuf* panel = nullptr;
         bool layer(uint16_t id, LayerRef& r) const override;
         bool strip(uint16_t id, int row, uint32_t& rgb, int& a) const override;
+        bool rects(uint16_t id, const Rect*& out, int& n) const override;
         bool extent(uint16_t id, PaintedExt& e) const override;
         Painted content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, int a) const override;
         bool damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const override;

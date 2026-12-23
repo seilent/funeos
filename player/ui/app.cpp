@@ -47743,6 +47743,15 @@ bool App::OverSrc::strip(uint16_t id, int row, uint32_t& rgb, int& a) const
     return true;
 }
 
+bool App::OverSrc::rects(uint16_t id, const Rect*& out, int& n) const
+{
+    if ((id != kOvGridA && id != kOvGridB) || !app->jink_n_)
+        return false;
+    out = app->jink_op_;
+    n = app->jink_n_;
+    return true;
+}
+
 int App::over_ms(Over k, bool closing) const
 {
     if (k == Over::Keyboard)
@@ -48063,6 +48072,8 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         Rect cb = cut.intersect(Rect{0, h - pos + l.dy, kPortraitW, std::min(c, pos + h) - pos + l.dy});
         for (Rect& d : jdeco_drawn_)
             d = {};
+        for (int i = 0; i < jink_n_; i++)
+            jink_op_[i] = Rect{jink_[i].x0, jink_[i].y0 - at, jink_[i].x1, jink_[i].y1 - at};
         auto grid = [&] {
             if (Op* o = quad(kOverPanel, kOvGridA, sa, gx, ga))
                 o->clip = cut;
@@ -48872,6 +48883,10 @@ void App::jump_take(const JumpGrid& g)
     jcontent_key_ = k;
     jcontent_ver_++;
     jcontent_gen_ += geom;
+    if (jink_ppu_ != k.ppu) {
+        jink_n_ = jcontent_.ink(fonts_, jink_);
+        jink_ppu_ = k.ppu;
+    }
     jcontent_owed_ = false;
     jcontent_tries_ = 0;
     if (over_ == Over::Jump)
@@ -49050,8 +49065,67 @@ Painted App::jump_content(uint16_t id, uint32_t v, Canvas& c, int ox, int oy, in
     }
     log_info("funeos: jump paint %c rows %d-%d v %u %lld us\n", id == kOvGridA ? 'a' : 'b', band.y0, band.y1, v,
              (long long)((prof::mono_ns() - t0) / 1000));
+#ifndef FD_ALSA
+    if (std::exchange(jink_checked_, jcontent_ver_) != jcontent_ver_)
+        jump_ink_whole();
+#elif FD_DEVCTL
+    if (c.keyed() && log_info_on())
+        jump_ink_check(c, band, ox, oy - at);
+#endif
     return Painted::Done;
 }
+
+#ifndef FD_ALSA
+void App::jump_ink_whole()
+{
+    Rect all{0, 0, kPortraitW, jcontent_.content_px()};
+    Layer l(all.x1, all.y1);
+    Canvas c(l);
+    c.set_keyed(true);
+    fonts_.begin_frame(-1);
+    jcontent_.render_content(c, fonts_, now_, all, 0, 0);
+    fonts_.begin_frame(kGlyphCap);
+    jump_ink_check(c, all, 0, 0);
+}
+#endif
+
+#if FD_DEVCTL || !defined(FD_ALSA)
+void App::jump_ink_check(const Canvas& c, Rect band, int ox, int oy) const
+{
+    Surface s = c.surface();
+    const uint8_t* m = c.mask();
+    const Pix k = LiveF::pack(tok::key_layer);
+    Rect r = Rect{band.x0 + ox, band.y0 + oy, band.x1 + ox, band.y1 + oy}.intersect(c.clip());
+    int64_t ink = 0, out = 0, twice = 0, area = 0;
+    int bx = -1, by = -1;
+    std::vector<uint8_t> in((size_t)(r.x1 - r.x0));
+    for (int y = r.y0; y < r.y1; y++) {
+        std::fill(in.begin(), in.end(), (uint8_t)0);
+        for (int i = 0; i < jink_n_; i++)
+            if (y - oy >= jink_[i].y0 && y - oy < jink_[i].y1)
+                for (int x = std::max(r.x0, jink_[i].x0 + ox); x < std::min(r.x1, jink_[i].x1 + ox); x++) {
+                    twice += in[(size_t)(x - r.x0)];
+                    in[(size_t)(x - r.x0)] = 1;
+                    area++;
+                }
+        for (int x = r.x0; x < r.x1; x++) {
+            if (m ? m[s.index(x, y)] == 0 : s.at(x, y) == k)
+                continue;
+            ink++;
+            if (in[(size_t)(x - r.x0)])
+                continue;
+            if (!out++) {
+                bx = x - ox;
+                by = y - oy;
+            }
+        }
+    }
+    fprintf(stderr,
+            "funeos: jump ink %s: rows %d-%d, %d rects %lld px, ink %lld px, outside %lld first %d,%d, twice %lld\n",
+            out || twice ? "WRONG" : "ok", r.y0 - oy, r.y1 - oy, jink_n_, (long long)area, (long long)ink,
+            (long long)out, bx, by, (long long)twice);
+}
+#endif
 
 Rect App::jump_damage() const
 {

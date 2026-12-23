@@ -273,6 +273,13 @@ public:
     bool step(int delta, int64_t now);
     bool pad(PadKey k, int64_t now);
     static constexpr int kDecos = 3;
+    static constexpr JumpLay kLay = jump_lay();
+    static constexpr int kSlotCount = kSectionCount + (kLay.search_cell ? 2 : 1);
+    static constexpr int kRowInk = 2 + 3 * kLay.cols;
+    static constexpr int kInk = (kSlotCount + kLay.cols - 1) / kLay.cols * kRowInk;
+    static constexpr int kRowsShown = (tok::canvasH + kLay.pitch - kLay.gap) / kLay.pitch + 1;
+    static constexpr int kInkShown = kRowsShown * kRowInk + 3 * kLay.cols + 2;
+    int ink(Fonts& f, Rect out[kInk]) const;
     void render_content(Canvas& c, Fonts& f, int64_t now, Rect band, int ox, int oy);
     int content_px() const;
     Rect deco_cell(int i) const;
@@ -335,6 +342,8 @@ public:
 private:
     fx cell_x(int slot) const;
     void draw_exit(Canvas& c, Fonts& f);
+    static void exit_pen(Fonts& f, int top, int& x64, int& base);
+    static void letter_pen(Fonts& f, Rect t, const char* l, int& x64, int& base);
     fx cell_y(int slot) const;
     Rect cell_rect(int i) const;
     void draw_cell(Canvas& c, Fonts& f, int i, int64_t now);

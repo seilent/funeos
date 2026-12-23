@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <utility>
 #include <vector>
 
+#include "../core/log.h"
 #include "../gfx/xform.h"
 
 namespace fd {
@@ -563,6 +565,49 @@ struct Lower {
         }
     }
 
+    bool cells(const Op& o, const GlSrc& src, const GlRect& sub, const double* fw)
+    {
+        GlDraw& g = c.draws[c.count - 1];
+        const Rect* rs = nullptr;
+        int n = 0, dx = (int)std::lround(fw[2]), dy = (int)std::lround(fw[5]);
+        const double at1[9] = {1, 0, (double)dx, 0, 1, (double)dy, 0, 0, 1};
+        if (into || src.step != 1 || g.fmt != GlFmt::Premul || g.blend != GlBlend::Over ||
+            g.filter != GlFilter::Nearest || !std::equal(fw, fw + 9, at1) || !fs.rects(o.layer, rs, n))
+            return false;
+        int tx = src.tx - (int)src.x0, ty = src.ty - (int)src.y0;
+        Rect in = shifted(rect_of(g.clip), fx_int(tx - dx), fx_int(ty - dy)).intersect(rect_of(sub));
+        uint32_t from = gl_cells_end(c), k = from;
+        for (int i = 0; i < n; i++) {
+            Rect t = Rect{rs[i].x0 + tx, rs[i].y0 + ty, rs[i].x1 + tx, rs[i].y1 + ty}.intersect(in);
+            if (t.empty())
+                continue;
+            if (k == kGlCells) {
+                static bool said = false;
+                if (!std::exchange(said, true))
+                    log_info("funeos: gl cells: layer %u needs more than %u, drawn whole\n", (unsigned)o.layer,
+                             kGlCells);
+                return false;
+            }
+            c.cells[k++] = GlCell{(uint16_t)t.x0, (uint16_t)t.y0, (uint16_t)t.x1, (uint16_t)t.y1};
+        }
+        if (k == from) {
+            c.count--;
+            return true;
+        }
+        GlDraw* p = c.count > 1 ? &c.draws[c.count - 2] : nullptr;
+        if (p && gl_cells(*p) && gl_cell_at(*p) + gl_cells(*p) == from && p->src[0] == g.src[0] &&
+            p->alpha == g.alpha && same(rect_of(p->sub[0]), rect_of(sub)) && std::equal(p->m, p->m + 16, g.m)) {
+            from = gl_cell_at(*p);
+            p->clip = gl_of(rect_of(p->clip).unite(rect_of(g.clip)));
+            c.count--;
+        } else {
+            p = &g;
+        }
+        p->mode = gl_cell_mode(from, k - from);
+        std::sort(c.cells + from, c.cells + k, [](const GlCell& a, const GlCell& b) { return a.y0 < b.y0; });
+        return true;
+    }
+
     void pane(const GlSrc& src, const GlRect& sub)
     {
         int gi = (int)c.count - 1;
@@ -1038,6 +1083,8 @@ struct Lower {
                 }
             }
             if (folds == 1) {
+                if (cells(o, src, sub, fw))
+                    continue;
                 pane(src, sub);
                 fuse_over(c, tw, th, composed_at);
                 continue;

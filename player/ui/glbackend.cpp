@@ -4919,23 +4919,33 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
                     }
                 if (x1 > x0 && y1 > y0)
                     c = c.intersect(Rect{(int)x0, (int)y0, (int)x1 + 1, (int)y1 + 1});
-                int64_t a = c.empty() ? 0 : (int64_t)(c.x1 - c.x0) * (c.y1 - c.y0);
+                int64_t a = 0;
+                auto add = [&](Rect r) {
+                    a += r.empty() ? 0 : (int64_t)(r.x1 - r.x0) * (r.y1 - r.y0);
+                    for (int k = 0; k < ins; k++)
+                        if (Rect q = r.intersect(in[k]); !q.empty())
+                            drawn += (int64_t)(q.x1 - q.x0) * (q.y1 - q.y0);
+                };
+                uint32_t cells = gl_cells(g);
+                int ox = (int)std::lround(x0) - g.sub[0].x0, oy = (int)std::lround(y0) - g.sub[0].y0;
+                for (const GlCell *k = cmd_.cells + gl_cell_at(g), *end = k + cells; k < end; k++)
+                    add(Rect{k->x0 + ox, k->y0 + oy, k->x1 + ox, k->y1 + oy}.intersect(c));
+                if (!cells)
+                    add(c);
                 px += a;
-                for (int k = 0; k < ins; k++)
-                    if (Rect q = c.intersect(in[k]); !q.empty())
-                        drawn += (int64_t)(q.x1 - q.x0) * (q.y1 - q.y0);
                 bool solid = g.op == GlOp::Fill ? (g.color >> 24) == 255 : g.fmt == GlFmt::Opaque;
                 bool blend = g.blend == GlBlend::Over && (g.alpha < kGlAlphaOne || !solid);
                 if (blend)
                     blended += a;
+                std::string of = cells ? " cells " + std::to_string(cells) : "";
                 if (list)
                     log_info("funeos: gl draw %s %d %u: op %u key %d fmt %u blend %u alpha %u clip %d,%d,%d,%d "
-                             "kpx %lld%s%s%s\n",
+                             "kpx %lld%s%s%s%s\n",
                              run.label, run.posts - 1, d, (unsigned)g.op,
                              g.op == GlOp::Fill ? 0 : (int)(g.src[0] & ~(kGpuBandSrc | kGpuHeldSrc)), (unsigned)g.fmt,
                              (unsigned)g.blend, g.alpha, c.x0, c.y0, c.x1, c.y1, (long long)(a / 1000),
                              blend ? " blended" : "", g.op != GlOp::Fill && (g.src[0] & kGpuBandSrc) ? " band 1" : "",
-                             g.op != GlOp::Fill && (g.src[0] & kGpuHeldSrc) ? " held 1" : "");
+                             g.op != GlOp::Fill && (g.src[0] & kGpuHeldSrc) ? " held 1" : "", of.c_str());
                 linear += g.filter == GlFilter::Linear;
                 fills += g.op == GlOp::Fill;
             }

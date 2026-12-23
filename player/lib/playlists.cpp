@@ -1,6 +1,7 @@
 #include "playlists.h"
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -36,12 +37,16 @@ bool ends_with_ci(const char* s, const char* tail)
     return true;
 }
 
-bool fs_read(const TreeFs& fs, const std::string& path, std::vector<uint8_t>& out, size_t cap)
+int fs_read(const TreeFs& fs, const std::string& path, std::vector<uint8_t>& out, size_t cap)
 {
     TreeRes r = fs.read(path, out, cap);
     if (r.cls == TreeErr::Gone)
         r = fs.read(path + ".tmp", out, cap);
-    return r.cls == TreeErr::Ok && out.size() <= cap;
+    if (r.cls == TreeErr::Gone)
+        return 0;
+    if (r.cls != TreeErr::Ok)
+        return -(r.err ? r.err : EIO);
+    return out.size() <= cap ? 1 : -EFBIG;
 }
 
 template <class T> void put(std::vector<uint8_t>& out, const T& v)
@@ -245,6 +250,7 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
 {
     PlaylistSet set;
     set.stamp = s.head().paths_stamp;
+    set.scanned = true;
     std::vector<std::pair<uint32_t, uint32_t>> at(s.tracks());
     for (uint32_t i = 0; i < s.tracks(); i++)
         at[i] = {s.track(i).path, i};
@@ -278,13 +284,19 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
             continue;
         std::vector<uint8_t> raw;
         std::string path = root + "/" + rel;
-        if (fs ? !fs_read(*fs, path, raw, kListReadMax) : read_or_tmp(path, raw, kListReadMax) <= 0)
+        int st = fs ? fs_read(*fs, path, raw, kListReadMax) : read_or_tmp(path, raw, kListReadMax);
+        if (st == 0)
             continue;
         Playlist pl;
         pl.source = rel;
         std::string base = base_of(rel);
         size_t dot = base.rfind('.');
         pl.name = dot == std::string::npos ? base : base.substr(0, dot);
+        if (st < 0) {
+            fprintf(stderr, "funeos: playlist %s: %s\n", rel.c_str(), strerror(-st));
+            set.unread.push_back({pl.name, rel, -st});
+            continue;
+        }
         std::string dir = rel.find('/') == std::string::npos ? "" : dir_of(rel);
         std::vector<Entry> es;
         for (const M3uEntry& e : m3u_entries(m3u_text(raw, ends_with_ci(rel.c_str(), ".m3u8")), dir, root)) {
@@ -334,11 +346,24 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
         set.lists.erase(std::remove_if(set.lists.begin(), set.lists.end(),
                                        [](const Playlist& pl) { return pl.tracks.empty() && !own_list(pl.source); }),
                         set.lists.end());
-    std::sort(set.lists.begin(), set.lists.end(), [](const Playlist& x, const Playlist& y) {
-        std::string a = section_key(x.name, false).sort, b = section_key(y.name, false).sort;
-        return a != b ? a < b : x.source < y.source;
-    });
+    sort_lists(set);
     return set;
+}
+
+bool list_before(const std::string& name, const std::string& source, const std::string& other_name,
+                 const std::string& other_source)
+{
+    std::string a = section_key(name, false).sort, b = section_key(other_name, false).sort;
+    return a != b ? a < b : source < other_source;
+}
+
+void sort_lists(PlaylistSet& set)
+{
+    std::sort(set.lists.begin(), set.lists.end(),
+              [](const Playlist& x, const Playlist& y) { return list_before(x.name, x.source, y.name, y.source); });
+    std::sort(set.unread.begin(), set.unread.end(), [](const UnreadList& x, const UnreadList& y) {
+        return list_before(x.name, x.source, y.name, y.source);
+    });
 }
 
 std::vector<uint8_t> playlists_bytes(const PlaylistSet& set)

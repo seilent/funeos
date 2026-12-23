@@ -736,7 +736,7 @@ void Hub::build(int64_t now, const uint64_t* keys)
         next[kSongPivot] = std::make_unique<SongModel>(snap_, playing_);
         next[kGenrePivot] = std::make_unique<GenreModel>(snap_, genres_ ? genres_->get(snap_) : nullptr, &lit_);
         auto lists = std::make_unique<ListsModel>();
-        lists->rows.set = lists_;
+        lists->rows.take(lists_);
         lists->rows.player = player_;
         lists->rows.favs = favs_;
         next[kListPivot] = std::move(lists);
@@ -1916,6 +1916,14 @@ const Playlist* Hub::focused_list() const
         return nullptr;
     auto* m = static_cast<const ListsModel*>(models_[kListPivot].get());
     return m ? m->rows.list(panes_[kListPivot].focus_row()) : nullptr;
+}
+
+const UnreadList* Hub::focused_unread() const
+{
+    if (set_ != HubSet::Music || pivot_ != kListPivot)
+        return nullptr;
+    auto* m = static_cast<const ListsModel*>(models_[kListPivot].get());
+    return m ? m->rows.unread(panes_[kListPivot].focus_row()) : nullptr;
 }
 
 bool Hub::pressed_item() const

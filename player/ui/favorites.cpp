@@ -44,6 +44,9 @@ void Favorites::loaded(int status, const std::vector<uint8_t>& raw, unsigned lef
         fprintf(stderr, "funeos: favorites %s: %s\n", file().c_str(), strerror(-status));
         ready_ = false;
         failed_ = true;
+        d_.doc = M3u{};
+        d_.index();
+        index();
         return;
     }
     failed_ = false;

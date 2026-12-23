@@ -3780,8 +3780,10 @@ bool ChgLog::recon_lists(Recon& r)
                 continue;
             std::vector<uint8_t> raw;
             int st = read_or_tmp(r.s->root + "/" + list, raw, kListReadMax);
-            if (st < 0)
+            if (st < 0) {
+                fprintf(stderr, "funeos: playlist %s: %s\n", list.c_str(), strerror(-st));
                 continue;
+            }
             LogItem li;
             li.name = list;
             LogProv pv = r.prov(list);

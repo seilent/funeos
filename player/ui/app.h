@@ -2964,6 +2964,8 @@ private:
     void lists_count();
     void lists_sub();
     const Playlist* shown_list(const std::string& source) const;
+    bool list_unread(const Playlist* pl, const UnreadList* u, int64_t now);
+    bool unread_hold(int64_t now);
     bool list_sheet(const Playlist* pl, SheetTarget& t);
     bool eq_sheet(SheetTarget& t);
     bool card_ok() const { return !storage_ && card_mounted(); }

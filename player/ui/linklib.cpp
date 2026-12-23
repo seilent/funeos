@@ -643,8 +643,9 @@ void App::link_lists_current(int64_t now)
 
 LinkResult App::link_favs_ready()
 {
-    if (favs_ && favs_->failed()) {
-        favs_->retry();
+    if (favs_ && favs_->unreadable()) {
+        if (favs_->failed())
+            favs_->retry();
         return LinkResult(proto::err::busy, "favorites not readable");
     }
     if (!favs_ || !favs_->ready())

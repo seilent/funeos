@@ -144,6 +144,7 @@ public:
         return set_ == HubSet::Music && pivot_ == kListPivot && panes_[pivot_].focus_row() == 0;
     }
     const Playlist* focused_list() const;
+    const UnreadList* focused_unread() const;
 
     void render(Canvas& c, int64_t now, bool bare, bool hide_focus, bool covered = false);
     void set_scratch(Surface s, Surface leave = {})

@@ -32,6 +32,7 @@ public:
     void set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read = {});
     bool ready() const { return ready_ && waiting_ == 0; }
     bool failed() const { return failed_ && waiting_ == 0; }
+    bool unreadable() const { return failed_; }
     bool has(uint32_t track) const;
     long toggle(uint32_t track, bool& on, LogBy by);
     bool add(const std::vector<uint32_t>& tracks, int& added, LogBy by);

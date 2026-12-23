@@ -123,12 +123,12 @@ enum class Commit : uint8_t { Done, Wanted, Card, None, Dropped };
 enum class Skip : uint8_t { Moved, Deferred, Refused };
 
 struct ThroughList {
-    enum State : uint8_t { None, Wait, Gone, Ready } state = None;
+    enum State : uint8_t { None, Wait, Gone, Unreadable, Ready } state = None;
     std::string source;
     std::vector<uint32_t> tracks;
 };
 
-enum class ThroughEnd : uint8_t { Mark, Wait, Gone, Ready };
+enum class ThroughEnd : uint8_t { Mark, Wait, Gone, Unreadable, Ready };
 
 struct ThroughFrom {
     PlayThrough mode = PlayThrough::Off;
@@ -203,6 +203,7 @@ public:
     void start_drop(const char* why, bool stop = false);
     bool take_refused() { return std::exchange(post_refused_, false); }
     bool take_through_gone() { return std::exchange(through_gone_, false); }
+    std::string take_through_unread() { return std::exchange(through_unread_, std::string()); }
     bool take_jack_out() { return std::exchange(jack_out_, false); }
     bool loss_clear() const { return !eng_ || session_.loss_clear(); }
     const char* start_why() const { return post_why_; }
@@ -805,6 +806,7 @@ private:
     int64_t start_bind_us_ = -1, post_up_us_ = -1, post_bind_us_ = -1, post_cap_ = -1;
     BindStamp start_stamp_, post_stamp_;
     bool start_post_ = false, post_due_ = false, post_refused_ = false, jack_out_ = false, through_gone_ = false;
+    std::string through_unread_;
     uint32_t guards_seen_ = 0;
     const char* post_why_ = "";
     int start_ms_[8] = {}, start_n_ = 0;

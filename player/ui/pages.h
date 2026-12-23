@@ -10,15 +10,19 @@
 
 namespace fd {
 
+constexpr const char* kListUnreadable = "unreadable";
+
 std::string songs_label(size_t n);
 
 class PlaylistRows : public ListModel {
 public:
-    std::shared_ptr<const PlaylistSet> set;
     const Player* player = nullptr;
     const Favorites* favs = nullptr;
-    int count() const override { return 1 + (favs ? 1 : 0) + (set ? (int)set->lists.size() : 0); }
+    int count() const override { return 1 + (favs ? 1 : 0) + (int)order_.size(); }
+    size_t listed() const { return order_.size(); }
     const Playlist* list(int row) const;
+    const UnreadList* unread(int row) const;
+    void take(std::shared_ptr<const PlaylistSet> p);
     void fill(int row, Row& out) const override;
     uint64_t key(int row, int) const override;
     bool find(uint64_t key, int& row, int& col) const override;
@@ -27,6 +31,10 @@ public:
     void follow(const std::string& from, const std::string& to);
 
 private:
+    long slot(int row) const;
+
+    std::shared_ptr<const PlaylistSet> set_;
+    std::vector<int32_t> order_;
     uint64_t held_ = 0, gap_ = 0, from_ = 0, to_ = 0;
 };
 
@@ -57,6 +65,7 @@ public:
     bool page_moving(int64_t now) const override { return chrome_.moving(now); }
     bool on_now_playing() const { return list_.focus_row() == 0; }
     const Playlist* focused() const;
+    const UnreadList* focused_unread() const { return rows_.unread(list_.focus_row()); }
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;
@@ -84,7 +93,7 @@ public:
     void start();
     void open(std::shared_ptr<const Snapshot> s, const Playlist& p, int64_t now);
     void set_library(std::shared_ptr<const Snapshot> s, int64_t now) override;
-    void refresh(const Playlist* p, int64_t now);
+    void refresh(const Playlist* p, int64_t now, bool unreadable = false);
     void rename(const std::string& source, const std::string& name);
     const std::string& source() const { return source_; }
     const std::string& name() const { return name_; }
@@ -108,7 +117,7 @@ private:
 
     Chrome chrome_;
     std::string name_, source_;
-    bool writable_ = false;
+    bool writable_ = false, unreadable_ = false;
     TrackRows rows_;
     ListView list_;
     std::string shown_count_;

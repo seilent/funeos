@@ -19,9 +19,16 @@ struct Playlist {
     std::vector<uint32_t> tracks;
 };
 
+struct UnreadList {
+    std::string name, source;
+    int err = 0;
+};
+
 struct PlaylistSet {
     uint64_t stamp = 0;
+    bool scanned = false;
     std::vector<Playlist> lists;
+    std::vector<UnreadList> unread;
 };
 
 constexpr const char* kPlaylistsFile = "playlists.bin";
@@ -45,6 +52,9 @@ std::vector<M3uEntry> m3u_entries(const std::string& text, const std::string& di
 PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, const std::string& root,
                             const std::vector<std::string>& files, const TreeFs* fs = nullptr,
                             const std::vector<std::string>& not_read = {});
+bool list_before(const std::string& name, const std::string& source, const std::string& other_name,
+                 const std::string& other_source);
+void sort_lists(PlaylistSet& set);
 std::vector<uint8_t> playlists_bytes(const PlaylistSet& set);
 bool parse_playlists(const std::vector<uint8_t>& in, PlaylistSet& out);
 bool load_playlists(const std::string& data_dir, uint64_t stamp, PlaylistSet& out);

@@ -1291,9 +1291,9 @@ ThroughEnd through_tracks(const Snapshot& snap, const Folders* folders, const Th
         ThroughList l = f.list ? f.list() : ThroughList{};
         if (l.state == ThroughList::Wait)
             return ThroughEnd::Wait;
-        if (l.state == ThroughList::Gone) {
+        if (l.state == ThroughList::Gone || l.state == ThroughList::Unreadable) {
             origin = std::move(l.source);
-            return ThroughEnd::Gone;
+            return l.state == ThroughList::Gone ? ThroughEnd::Gone : ThroughEnd::Unreadable;
         }
         if (l.state != ThroughList::Ready || l.tracks.empty() || m3u_fold(std::string(f.origin)) == m3u_fold(l.source))
             return ThroughEnd::Mark;
@@ -1367,6 +1367,9 @@ void Player::play_through()
     if (e == ThroughEnd::Gone) {
         fprintf(stderr, "funeos: play through: playlist %s not found\n", origin.c_str());
         through_gone_ = true;
+    } else if (e == ThroughEnd::Unreadable) {
+        fprintf(stderr, "funeos: play through: playlist %s unreadable\n", origin.c_str());
+        through_unread_ = origin;
     }
     if (e != ThroughEnd::Ready) {
         through_key_ = tail;

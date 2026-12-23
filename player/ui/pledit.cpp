@@ -13,7 +13,6 @@
 #include "../lib/chglog.h"
 #include "../lib/hidden.h"
 #include "../lib/persist.h"
-#include "../lib/section.h"
 #include "../lib/util.h"
 
 namespace fd {
@@ -286,17 +285,19 @@ std::shared_ptr<const PlaylistSet> PlaylistEdits::merge(const std::shared_ptr<co
         return scanned;
     auto out = std::make_shared<PlaylistSet>();
     out->stamp = scanned ? scanned->stamp : snap_ ? snap_->head().paths_stamp : 0;
-    if (scanned)
+    out->scanned = scanned && scanned->scanned;
+    if (scanned) {
         for (const Playlist& p : scanned->lists)
             if (edits_.find(m3u_fold(p.source)) == edits_.end())
                 out->lists.push_back(p);
+        for (const UnreadList& u : scanned->unread)
+            if (edits_.find(m3u_fold(u.source)) == edits_.end())
+                out->unread.push_back(u);
+    }
     for (const auto& e : edits_)
         if (!e.second.gone)
             out->lists.push_back(e.second.d.list);
-    std::sort(out->lists.begin(), out->lists.end(), [](const Playlist& x, const Playlist& y) {
-        std::string a = section_key(x.name, false).sort, b = section_key(y.name, false).sort;
-        return a != b ? a < b : x.source < y.source;
-    });
+    sort_lists(*out);
     return out;
 }
 
@@ -423,6 +424,9 @@ int PlaylistEdits::create(const PlaylistSet* shown, const std::vector<uint32_t>&
         if (shown)
             for (const Playlist& p : shown->lists)
                 used = used || m3u_fold(p.source) == m3u_fold(source) || m3u_fold(p.name) == m3u_fold(nm);
+        if (shown)
+            for (const UnreadList& u : shown->unread)
+                used = used || m3u_fold(u.source) == m3u_fold(source) || m3u_fold(u.name) == m3u_fold(nm);
         if (used || taken(root_ + "/" + source) || taken(root_ + "/" + source + ".tmp"))
             continue;
         Edit e;
@@ -559,10 +563,14 @@ std::string PlaylistEdits::rename_refusal(const PlaylistSet* shown, const std::s
         return "";
     if (!playlist_name_ok(name))
         return "name not allowed";
-    if (shown)
+    if (shown) {
         for (const Playlist& p : shown->lists)
             if (m3u_fold(p.source) != m3u_fold(source) && m3u_fold(p.name) == m3u_fold(name))
                 return "name taken";
+        for (const UnreadList& u : shown->unread)
+            if (m3u_fold(u.name) == m3u_fold(name))
+                return "name taken";
+    }
     if (m3u_fold(source.substr(0, source.size() - base.size())) == m3u_fold(dir_of(kFavoritesFile) + "/") &&
         m3u_fold(name + ext) == m3u_fold(base_of(kFavoritesFile)))
         return "name taken";

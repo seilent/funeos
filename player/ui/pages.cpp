@@ -28,20 +28,52 @@ void PlaylistRows::fill(int row, Row& out) const
         return;
     }
     const Playlist* p = list(row);
-    out.primary = p ? p->name : "";
-    out.secondary = songs_label(p ? p->tracks.size() : 0);
-    out.accent = p && player && !player->empty() && !player->origin().empty() &&
-                 m3u_fold(p->source) == m3u_fold(player->origin());
+    const UnreadList* u = p ? nullptr : unread(row);
+    const std::string* src = p ? &p->source : u ? &u->source : nullptr;
+    bool bad = u || (favs && row == 1 && favs->unreadable());
+    out.primary = p ? p->name : u ? u->name : "";
+    out.secondary = bad ? kListUnreadable : songs_label(p ? p->tracks.size() : 0);
+    out.accent = src && player && !player->empty() && !player->origin().empty() &&
+                 m3u_fold(*src) == m3u_fold(player->origin());
+}
+
+long PlaylistRows::slot(int row) const
+{
+    if (row <= 0 || (favs && row == 1))
+        return -1;
+    size_t i = (size_t)row - (favs ? 2 : 1);
+    return set_ && i < order_.size() ? (long)i : -1;
 }
 
 const Playlist* PlaylistRows::list(int row) const
 {
-    if (row <= 0)
-        return nullptr;
     if (favs && row == 1)
         return &favs->list();
-    size_t i = (size_t)row - (favs ? 2 : 1);
-    return set && i < set->lists.size() ? &set->lists[i] : nullptr;
+    long i = slot(row);
+    return i >= 0 && order_[(size_t)i] >= 0 ? &set_->lists[(size_t)order_[(size_t)i]] : nullptr;
+}
+
+const UnreadList* PlaylistRows::unread(int row) const
+{
+    long i = slot(row);
+    return i >= 0 && order_[(size_t)i] < 0 ? &set_->unread[(size_t)(-order_[(size_t)i] - 1)] : nullptr;
+}
+
+void PlaylistRows::take(std::shared_ptr<const PlaylistSet> p)
+{
+    set_ = std::move(p);
+    order_.clear();
+    if (!set_)
+        return;
+    const std::vector<Playlist>& l = set_->lists;
+    const std::vector<UnreadList>& u = set_->unread;
+    order_.reserve(l.size() + u.size());
+    size_t i = 0, k = 0;
+    while (i < l.size() || k < u.size())
+        if (k == u.size() || (i < l.size() && list_before(l[i].name, l[i].source, u[k].name, u[k].source)))
+            order_.push_back((int32_t)i++);
+        else
+            order_.push_back(-(int32_t)++k);
 }
 
 void PlaylistRows::replace(ListView& v, const ListModel* m, std::shared_ptr<const PlaylistSet> p, int64_t now)
@@ -52,8 +84,8 @@ void PlaylistRows::replace(ListView& v, const ListModel* m, std::shared_ptr<cons
     if (from_ && key == from_)
         key = to_;
     from_ = to_ = 0;
-    held_ = p ? 0 : set ? key : held_;
-    set = std::move(p);
+    held_ = p ? 0 : set_ ? key : held_;
+    take(std::move(p));
     v.reset_model(m, now, key);
     gap_ = v.focus_key();
 }
@@ -71,7 +103,8 @@ uint64_t PlaylistRows::key(int row, int) const
     if (favs && row == 1)
         return 4;
     const Playlist* p = list(row);
-    return p ? hash64(p->source) | 2 : 0;
+    const UnreadList* u = p ? nullptr : unread(row);
+    return p ? hash64(p->source) | 2 : u ? hash64(u->source) | 2 : 0;
 }
 
 bool PlaylistRows::find(uint64_t k, int& row, int& col) const
@@ -95,7 +128,7 @@ void PlaylistsPage::start()
 
 std::string PlaylistsPage::count_text() const
 {
-    size_t n = rows_.set ? rows_.set->lists.size() : 0;
+    size_t n = rows_.listed();
     return std::to_string(n) + (n == 1 ? " playlist" : " playlists");
 }
 
@@ -103,7 +136,7 @@ void PlaylistsPage::open(std::shared_ptr<const Snapshot> s, std::shared_ptr<cons
                          int64_t now)
 {
     snap_ = std::move(s);
-    rows_.set = std::move(p);
+    rows_.take(std::move(p));
     rows_.forget();
     rows_.player = pl;
     slots_ = pl ? pl->slots() : 0;
@@ -260,6 +293,7 @@ void ListPage::open(std::shared_ptr<const Snapshot> s, const Playlist& p, int64_
     name_ = p.name;
     source_ = p.source;
     writable_ = writable_list(p.source) || m3u_fold(p.source) == m3u_fold(kFavoritesFile);
+    unreadable_ = false;
     chrome_.measure(fonts_, name_.c_str(), {});
     list_.reset_model(&rows_, now, 0);
     list_.set_focus(0, 0, now, false);
@@ -284,18 +318,19 @@ void ListPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)
     dirty_ = true;
 }
 
-void ListPage::refresh(const Playlist* p, int64_t now)
+void ListPage::refresh(const Playlist* p, int64_t now, bool unreadable)
 {
-    std::vector<uint32_t> next = p ? p->tracks : std::vector<uint32_t>{};
-    if (next == rows_.tracks)
+    std::vector<uint32_t> next = p && !unreadable ? p->tracks : std::vector<uint32_t>{};
+    if (next == rows_.tracks && unreadable == unreadable_)
         return;
+    unreadable_ = unreadable;
     int focus = list_.focus_row();
     rows_.tracks = std::move(next);
     list_.reset_model(&rows_, now, 0);
     if (rows_.count())
         list_.set_focus(std::clamp(focus, 0, rows_.count() - 1), 0, now, false);
     list_.ensure_visible(now);
-    shown_count_ = songs_label(rows_.tracks.size());
+    shown_count_ = unreadable_ ? kListUnreadable : songs_label(rows_.tracks.size());
     dirty_ = true;
 }
 
@@ -315,7 +350,7 @@ void ListPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covere
 {
     page_ground(c, content_rect(), ui_scheme());
     if (rows_.count() == 0) {
-        if (ready_)
+        if (ready_ && !unreadable_)
             draw_line(c, (pos64)list_.top(), "nothing here");
         return;
     }
@@ -332,7 +367,7 @@ void ListPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool covere
 
 void ListPage::draw_count(Canvas& c)
 {
-    if (ready_ && rows_.count() == 0)
+    if (ready_ && rows_.count() == 0 && !unreadable_)
         return;
     if (!fonts_.draw(c, role::listCount.style(), shown_count_.c_str(), to64(tok::hubEdge), px(tok::page_countBaseline),
                      kWhite, alpha256(role::listCount.alpha)))

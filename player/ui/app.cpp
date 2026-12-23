@@ -8778,6 +8778,8 @@ void App::hub_select(int64_t now, bool knob)
         return;
     if (!hub.target(k, idx)) {
         const Playlist* pl = hub.focused_list();
+        if (list_unread(pl, hub.focused_unread(), now))
+            return;
         if (hub.on_now_playing())
             open_now_playing(now, knob);
         else if (pl && pl->tracks.empty())
@@ -10502,6 +10504,8 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now, bool knob)
             }, now, player_->info(row), knob);
             return;
         }
+        if (&pg == &playlists_ && list_unread(playlists_.focused(), playlists_.focused_unread(), now))
+            return;
         if (&pg == &playlists_ && playlists_.focused() && playlists_.focused()->tracks.empty()) {
             open_list(*playlists_.focused(), playlists_.pane().focus_row(), now);
             return;
@@ -12315,7 +12319,7 @@ void App::lists_count()
 {
     if (!shown_lists_)
         return;
-    size_t n = shown_lists_->lists.size();
+    size_t n = shown_lists_->lists.size() + shown_lists_->unread.size();
     std::string sub = n ? std::to_string(n) + (n == 1 ? " playlist" : " playlists") : kListsNone;
     if (sub != lists_sub_ && home_rows_wait(now_)) {
         home_rows_owed_ |= kRowsLists;
@@ -12335,7 +12339,9 @@ void App::show_lists(int64_t now)
         playlists_.set_playlists(shown_lists_, now);
     if (in_stack(PageId::List)) {
         list_favs_rev_ = favs_ ? favs_->rev() : 0;
-        list_page_.refresh(shown_list(list_page_.source()), now);
+        const std::string& src = list_page_.source();
+        list_page_.refresh(shown_list(src), now,
+                           favs_ && m3u_fold(src) == m3u_fold(favs_->list().source) && favs_->unreadable());
     }
 }
 
@@ -18534,7 +18540,10 @@ ThroughList App::through_list() const
     if (!lib || !player_ || player_->library() != lib)
         return l;
     if (favs_ && m3u_fold(favs_->list().source) == want) {
-        if (favs_->ready()) {
+        if (favs_->failed()) {
+            l.state = ThroughList::Unreadable;
+            l.source = favs_->list().source;
+        } else if (favs_->ready()) {
             l.state = ThroughList::Ready;
             l.source = favs_->list().source;
             l.tracks = favs_->list().tracks;
@@ -18550,6 +18559,13 @@ ThroughList App::through_list() const
             l.source = p.source;
             l.tracks = p.tracks;
         }
+    for (const UnreadList& u : shown_lists_->unread)
+        if (m3u_fold(u.source) == want) {
+            l.state = ThroughList::Unreadable;
+            l.source = u.source;
+        }
+    if (l.state == ThroughList::Gone && !shown_lists_->scanned)
+        l.state = ThroughList::Wait;
     return l;
 }
 
@@ -18725,10 +18741,13 @@ std::vector<App::RowItem> App::row_group()
         if (!card_mounted())
             out.push_back({SettingsPage::Key::None, EqField::Type,
                            sys_->card_unfinished() ? "format not finished" : "no card", "", "", true});
-        else if ((favs_ && !favs_->ready()) || !lib || !shown_lists_ || shown_lists_->stamp != lib->head().paths_stamp)
+        else if ((favs_ && !favs_->ready() && !favs_->unreadable()) || !lib || !shown_lists_ ||
+                 shown_lists_->stamp != lib->head().paths_stamp)
             out.push_back({SettingsPage::Key::None, EqField::Type, "loading", "", "", true});
         else {
-            if (favs_)
+            if (favs_ && favs_->unreadable())
+                out.push_back({SettingsPage::Key::None, EqField::Type, kFavsUnreadable, "", "", true});
+            else if (favs_)
                 out.push_back({SettingsPage::Key::None, EqField::Type, favs_->list().name, "", favs_->list().source,
                                false, true});
             if (prefs().playlists)
@@ -22268,6 +22287,31 @@ void App::link_want_end(const LinkAnswer& a, const std::string& version)
     fprintf(stderr, "funeos: fune %s not sent from the phone: %s\n", version.c_str(), why);
 }
 
+bool App::list_unread(const Playlist* pl, const UnreadList* u, int64_t now)
+{
+    if (u) {
+        toast_.show(now, kPlaylistUnreadable, u->name);
+        return true;
+    }
+    if (!pl || !favs_ || pl != &favs_->list() || !favs_->unreadable())
+        return false;
+    if (favs_->failed())
+        favs_->retry();
+    toast_.show(now, kFavsUnreadable, "");
+    return true;
+}
+
+bool App::unread_hold(int64_t now)
+{
+    if (phase_ != Phase::Page || stack_.empty())
+        return false;
+    if (top() == PageId::Playlists)
+        return list_unread(playlists_.focused(), playlists_.focused_unread(), now);
+    Hub& hub = hub_at(top());
+    return top() == PageId::Hub && hub.pivot() == kListPivot &&
+           list_unread(hub.focused_list(), hub.focused_unread(), now);
+}
+
 bool App::list_sheet(const Playlist* pl, SheetTarget& t)
 {
     if (!pl)
@@ -22314,7 +22358,7 @@ void App::open_sheet(int64_t now)
     }
     if (rebuild_hold(now))
         return;
-    if (!page_settled() || over_ != Over::None || !sheet_target(sheet_))
+    if (!page_settled() || over_ != Over::None || unread_hold(now) || !sheet_target(sheet_))
         return;
     menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, sheet_.info, sheet_.info ? sheet_path_row_ : -1,
                sheet_.wifi || sheet_.stream || sheet_.apps || sheet_.named, sheet_.lead);
@@ -23138,7 +23182,7 @@ void App::long_press(int64_t now)
     }
     if (!pressed_item())
         return;
-    if (rebuild_hold(now)) {
+    if (rebuild_hold(now) || (page_settled() && over_ == Over::None && unread_hold(now))) {
         cancel_touch();
         return;
     }
@@ -24783,8 +24827,9 @@ ListEdit App::list_check(const std::string& src)
         return w;
     list_stamp();
     if (favs_ && src == favs_->list().source) {
-        if (favs_->failed()) {
-            favs_->retry();
+        if (favs_->unreadable()) {
+            if (favs_->failed())
+                favs_->retry();
             return ListEdit::FavsUnreadable;
         }
         if (!favs_->ready())
@@ -29139,8 +29184,14 @@ void App::poll_player(int64_t now)
     if (player_->take_refused())
         play_refused(now);
     bool through_gone = player_->take_through_gone();
+    std::string unread = player_->take_through_unread();
     if (through_gone)
         toast_.show(now, "play through", "playlist not found");
+    else if (!unread.empty())
+        toast_.show(now, "play through",
+                    favs_ && m3u_fold(unread) == m3u_fold(favs_->list().source) ? kFavsUnreadable
+                                                                                 : kPlaylistUnreadable);
+    through_gone = through_gone || !unread.empty();
     if (player_->take_jack_out() && !(toast_.visible(now) && toast_.artist() == "no headphones"))
         toast_.show(now, "no headphones", "plug them in to play");
     bool playing = player_->playing();
@@ -41314,6 +41365,8 @@ void App::load_list(const Playlist& pl, int64_t now)
 {
     list_favs_rev_ = favs_ ? favs_->rev() : 0;
     list_page_.open(hub_.library(), pl, now);
+    if (favs_ && m3u_fold(pl.source) == m3u_fold(favs_->list().source) && favs_->unreadable())
+        list_page_.refresh(&pl, now, true);
 }
 
 void App::open_list(const Playlist& pl, int row, int64_t now)

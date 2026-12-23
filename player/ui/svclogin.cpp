@@ -144,6 +144,12 @@ int SvcLoginPage::count_left(int64_t now) const
     return minutes_ && left >= kSvcLoginMinutesFrom ? left / 60 : left;
 }
 
+int SvcLoginPage::seconds_left(int64_t now) const
+{
+    int left = svc_login_left(login_, now);
+    return minutes_ && left >= kSvcLoginMinutesFrom ? left - left % 60 : left;
+}
+
 TextStyle SvcLoginPage::hint_style(int64_t now) const
 {
     return shown(now) == SvcLoginShown::Done && own_done_ ? mixed(role::listCount) : role::listCount.style();

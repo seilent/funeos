@@ -1491,6 +1491,10 @@ Rect AlbumPage::spot_tick()
     Rect owed;
     if (!find_spot())
         return owed;
+    if (was != rows_.spot) {
+        list_.invalidate();
+        dirty_ = true;
+    }
     for (int r : {was, rows_.spot})
         if (r >= 0) {
             list_.refill(r);

@@ -77,6 +77,7 @@ public:
         drawn_left_ = m.left;
         drawn_shown_ = (SvcLoginShown)m.shown;
     }
+    int seconds_left(int64_t now) const;
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;

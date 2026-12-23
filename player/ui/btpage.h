@@ -268,6 +268,11 @@ public:
     int focus_row() const { return pivot_ == Settings ? settings_focus() : list_.focus_row(); }
     int focus_part() const;
     Rect focus_part_rect(int part, int pad) const;
+    int seconds_left(int64_t now) const
+    {
+        return pivot_ != Eq && m_.window != BtWindow::None ? bt_seconds(m_, now) : -1;
+    }
+    Rect seconds_rect() const;
     EqPane& eq_pane() { return eq_; }
     const EqPane& eq_pane() const { return eq_; }
     bool settings_box(int i, fx& x1, fx& y0, fx& y1) const;
@@ -355,7 +360,6 @@ private:
     Thumb thumb(int64_t now);
     bool text(Canvas& c, const TextStyle& st, const std::string& s, int x64, int base, int a, Rect clip);
     Rect content_rect() const;
-    Rect seconds_rect() const;
 
     Fonts& fonts_;
     GlyphCache& glyphs_;

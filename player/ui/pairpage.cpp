@@ -357,7 +357,7 @@ Rect PairPage::update(Canvas& c, int64_t now)
         render(c, now, 0, false);
         return kScreen;
     }
-    Rect area = count_rect().unite(pairing_.ring_rect()), bound = c.bound(), keep = c.clip();
+    Rect area = seconds_rect(), bound = c.bound(), keep = c.clip();
     c.set_bound(area.intersect(bound));
     render(c, now, 0, false);
     c.set_bound(bound);
@@ -398,6 +398,8 @@ bool PairPage::in_motion(int64_t now) const
 {
     return chrome_.moving(now) || now - ring_pulse_ < ms_of(tok::motion_pulse_t4) || press_.stale(now);
 }
+
+int PairPage::seconds_left(int64_t now) const { return m_.window != BtWindow::None ? bt_seconds(m_, now) : -1; }
 
 int64_t PairPage::wake_at(int64_t now) const
 {

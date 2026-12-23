@@ -1147,7 +1147,8 @@ const std::string& Hub::line(int p) const
 {
     line_.clear();
     if (scan_shown()) {
-        line_.assign("scanning ").append(count_label((uint32_t)found_, "song", "songs"));
+        int found = found_held_ && found_drawn_ >= 0 ? found_drawn_ : found_;
+        line_.assign("scanning ").append(count_label((uint32_t)found, "song", "songs"));
         return line_;
     }
     if (!status_.empty() || set_ == HubSet::Search || !ready_ || !snap_ || (set_ == HubSet::Music && p == kListPivot))
@@ -1184,6 +1185,8 @@ void Hub::set_scan(bool scanning, int found)
 {
     if (scanning != scanning_)
         dirty_ = true;
+    if (scanning != scanning_ || found < found_)
+        found_drawn_ = -1;
     scanning_ = scanning;
     found_ = found;
 }

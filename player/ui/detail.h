@@ -720,6 +720,8 @@ public:
     bool spot_stale() const;
     Rect spot_tick();
     int spot_row() const { return rows_.spot; }
+    int spot_secs() const { return rows_.spot >= 0 ? (int)spot_left(rows_.spot, rows_.spot_ms) : -1; }
+    Rect spot_rect() const { return list_.row_rect(rows_.spot, 0); }
     uint32_t spot_rev() const { return spot_rev_; }
     void move_key(const AlbumMoves& moves)
     {

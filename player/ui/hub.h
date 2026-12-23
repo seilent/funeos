@@ -211,6 +211,8 @@ public:
             dirty_ = true;
         ready_ = r;
     }
+    int found_shown() const { return scan_shown() ? found_drawn_ : -1; }
+    void hold_found(bool on) { found_held_ = on; }
     const std::string& line(int pivot) const;
     std::string next_step() const;
     static std::string empty_line(HubSet set, int pivot);
@@ -440,7 +442,7 @@ private:
 
     Chrome chrome_;
     PivotMotion motion_;
-    bool scanning_ = false, ready_ = false;
+    bool scanning_ = false, ready_ = false, found_held_ = false;
     int found_ = 0, found_drawn_ = -1;
     std::string status_;
     int64_t scan_at_ = -1000000;

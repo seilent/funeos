@@ -7634,9 +7634,13 @@ void App::render_page(PageId id, Canvas& c, int64_t now, bool bare, bool hide_fo
     case PageId::Hub:
     case PageId::Search:
     case PageId::SearchHits:
-    case PageId::Books:
-        hub_at(id).render(c, now, bare, hide_focus, covered);
+    case PageId::Books: {
+        Hub& hub = hub_at(id);
+        hub.hold_found(page_pure_);
+        hub.render(c, now, bare, hide_focus, covered);
+        hub.hold_found(false);
         break;
+    }
     case PageId::Artist:
         artist_.render(c, now, bare, hide_focus, covered);
         break;
@@ -38256,7 +38260,8 @@ Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, 
         return kScreen;
     }
     PageId id = top();
-    int focus = page_focus(id), thumb = thumb_key(id), was = warm_focus_;
+    int focus = page_focus(id), thumb = thumb_key(id), was = warm_focus_, left = page_left(id, now_);
+    bool counted = std::exchange(warm_left_, left) != left;
     PrepStamp key = twin_key(id), a = key, b = warm_key_;
     a.scroll = b.scroll;
     bool same = gen == page_gen_ && warm_page_ == id && warm_dirty_ == page_dirty_gen_ && a == b && was != -2;
@@ -38291,6 +38296,8 @@ Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, 
     }
     if (thumbed)
         put(page_thumb_rect(id));
+    if (counted)
+        put(page_left_rect(id));
     if (hide_focus != page_hide_ || covered != page_covered_) {
         put(page_focus_band(id, focus, clip));
         if (DetailPage* d = rest_ring(id) >= 0 ? rest_detail(id) : nullptr)
@@ -38310,6 +38317,34 @@ Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, 
     }
     page_form_only_ = !scrolled && site.empty() && !twin && !thumbed && was_n == 0 && timed_n_ == 0;
     return r;
+}
+
+int App::page_left(PageId id, int64_t at)
+{
+    if (hub_page(id))
+        return hub_at(id).found_shown();
+    switch (id) {
+    case PageId::Album:
+        return album_.spot_secs();
+    case PageId::Bt:
+        return bt_page_.seconds_left(at);
+    case PageId::CompanionPair:
+        return pair_page_.seconds_left(at);
+    case PageId::SvcLogin:
+        return svc_login_.seconds_left(at);
+    default:
+        return -1;
+    }
+}
+
+Rect App::page_left_rect(PageId id)
+{
+    Scope scope(page_fit(id), "move");
+    return hub_page(id)                  ? hub_at(id).pane_area()
+           : id == PageId::Album         ? album_.spot_rect()
+           : id == PageId::Bt            ? bt_page_.seconds_rect()
+           : id == PageId::CompanionPair ? pair_page_.seconds_rect()
+                                         : kScreen;
 }
 
 Rect App::page_focus_band(PageId id, int focus, Rect clip)
@@ -47637,6 +47672,8 @@ void App::pull_snap_take(const char* owed)
     s.label = s.ver;
     s.named = s.id;
     page_t_ = s.t;
+    if (phase_ == Phase::Page)
+        warm_left_ = page_left(top(), s.t);
 }
 
 const char* App::pull_snap_open(const char* owed, bool always)

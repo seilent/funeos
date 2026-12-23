@@ -1419,9 +1419,11 @@ void App::still_held()
 
 int64_t App::sprite_tail() const { return slicing_ ? std::max({tick_tail_ns_, tail_top_, tail_was_}) : 0; }
 
+int64_t App::tick_used() const { return prof::mono_ns() - tick_from_ + sprite_tail(); }
+
 int64_t App::sprite_left(bool whole) const
 {
-    int64_t used = prof::mono_ns() - tick_from_ + sprite_tail();
+    int64_t used = tick_used();
     if (!rest_animating())
         return period_ns_ - (whole || reserve_off_ ? 0 : std::min(move_ns_, period_ns_ / 2)) - used;
     return period_ns_ - frame_ns_ - used;
@@ -5411,6 +5413,7 @@ void App::enter_wait_tick(int64_t now)
         if (!peek_run_.stage && qp_rebuild_due())
             rebuild_quickplay();
         peek_slices(now, false);
+        home_mask_prefill();
         return;
     }
     w.on = false;
@@ -33748,17 +33751,45 @@ bool App::home_mask_fill(HomeMask& m, const Item& it, int k, uint32_t v, Rect er
     return true;
 }
 
+bool App::home_mask_kept(const HomeMask& m, int k, uint32_t v, Rect er) const
+{
+    TextStyle st = (k & 1 ? role::homeSubtitle : role::homeItem).style();
+    return m.ok && m.ver == v && m.gen == fonts_.face_gen() && m.px == st.px && m.track64 == st.track64 &&
+           m.weight == st.weight && same_rect(m.er, er);
+}
+
+bool App::home_mask_waits(const HomeMask& m, uint32_t v) const
+{
+    return m.missed && m.miss_ver == v && m.miss_landed == fonts_.landed();
+}
+
+void App::home_mask_prefill()
+{
+    if (backend_.paints_covers())
+        return;
+    int frac = to64(kHome.text_x) & 63;
+    fonts_.begin_frame(-1);
+    for (int k = 0; k < 2 * kHomeRanks; k++) {
+        PaintedExt e;
+        if (!home_src_.extent(kLayerItem + k, e))
+            continue;
+        HomeMask& m = home_masks_[k];
+        if (home_mask_kept(m, k, e.version, e.r) || home_mask_waits(m, e.version))
+            continue;
+        if ((input_waiting_ && input_waiting_()) || period_ns_ - tick_used() <= mask_fill_ns_)
+            break;
+        int64_t t0 = prof::mono_ns();
+        home_mask_fill(m, *item_of_rank(k / 2), k, e.version, e.r, frac);
+        mask_fill_ns_ = prof::mono_ns() - t0;
+    }
+    fonts_.begin_frame(kGlyphCap);
+}
+
 bool App::home_mask_draw(Canvas& c, const Item& it, int k, uint32_t v, Rect er, int frac, int ox, int oy, int a)
 {
     HomeMask& m = home_masks_[k];
-    TextStyle st = (k & 1 ? role::homeSubtitle : role::homeItem).style();
-    bool kept = m.ok && m.ver == v && m.gen == fonts_.face_gen() && m.px == st.px && m.track64 == st.track64 &&
-                m.weight == st.weight && same_rect(m.er, er);
-    if (!kept) {
-        bool wait = m.missed && m.miss_ver == v && m.miss_landed == fonts_.landed();
-        if (wait || !home_mask_fill(m, it, k, v, er, frac))
-            return item_part(&c, nullptr, it, k & 1, frac + 64 * ox, oy, a);
-    }
+    if (!home_mask_kept(m, k, v, er) && (home_mask_waits(m, v) || !home_mask_fill(m, it, k, v, er, frac)))
+        return item_part(&c, nullptr, it, k & 1, frac + 64 * ox, oy, a);
     if (!m.w || a <= 0)
         return true;
     prof::Scope pb(prof::GlyphBlend);

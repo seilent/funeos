@@ -912,6 +912,7 @@ public:
     bool gpu_on() const { return gpu_ready() && !gpu_off(); }
     static constexpr bool holds_twins() { return true; }
     static constexpr bool composes_ground() { return true; }
+    static constexpr bool paints_covers() { return true; }
     void drop_secret(uint16_t layer, uint32_t version);
     uint64_t run_seq() const { return run_.seq; }
     bool motion_shown() const { return run_.seq != 0 && !run_.rest; }

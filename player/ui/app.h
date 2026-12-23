@@ -4000,6 +4000,9 @@ private:
     };
     bool home_mask_fill(HomeMask& m, const Item& it, int k, uint32_t v, Rect er, int frac);
     bool home_mask_draw(Canvas& c, const Item& it, int k, uint32_t v, Rect er, int frac, int ox, int oy, int a);
+    bool home_mask_kept(const HomeMask& m, int k, uint32_t v, Rect er) const;
+    bool home_mask_waits(const HomeMask& m, uint32_t v) const;
+    void home_mask_prefill();
     bool draw_home_glow(Canvas& c, PressGlow& g, size_t i, int x64, int base, Rect r, int a);
     fx peek_alpha(int64_t now) const;
     void knob_focus(int64_t now, bool on);
@@ -4410,6 +4413,7 @@ private:
     bool sprite_floor(int bands, bool whole) const;
     bool sprite_room(int64_t cost, int bands, bool whole) const;
     int64_t sprite_tail() const;
+    int64_t tick_used() const;
     int64_t sprite_left(bool whole) const;
     void still_tick(Presenter& p);
     void still_held();
@@ -6505,6 +6509,7 @@ private:
     uint32_t peek_ver_ = 0, mark_ver_ = 0;
     uint32_t name_ver_[kHomeRanks] = {}, sub_ver_[kHomeRanks] = {};
     HomeMask home_masks_[2 * kHomeRanks];
+    int64_t mask_fill_ns_ = 0;
     uint64_t name_key_[kHomeRanks] = {}, sub_key_[kHomeRanks] = {};
     uint32_t item_ranks_ = 0;
     std::vector<uint64_t> item_key_;

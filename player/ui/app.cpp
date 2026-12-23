@@ -30859,18 +30859,34 @@ void App::backdrop_tick(int64_t now)
     fold_tick(now);
 }
 
-bool App::np_gpu_ahead() const
+bool App::np_ahead_up() const
 {
 #ifdef FD_GL
-    return !style_on() && ahead_on_ && phase_ == Phase::Np && gpu_p_ && gpu_p_->gpu_up();
+    return !style_on() && ahead_on_ && gpu_p_ && gpu_p_->gpu_up();
 #else
     return false;
 #endif
 }
 
+bool App::np_gpu_ahead() const { return phase_ == Phase::Np && np_ahead_up(); }
+
+bool App::np_enter_ahead() const
+{
+    return phase_ == Phase::NpEnter && move_.live() && move_.kind() == MoveKind::T7 && np_ahead_up();
+}
+
 bool App::bd_stage_on() const
 {
-    return np_gpu_ahead() && np_.by_ops();
+    return (np_gpu_ahead() || np_enter_ahead()) && np_.by_ops();
+}
+
+bool App::bd_stage_whole() const
+{
+    uint16_t layer = 0;
+    uint32_t ver = 0;
+    if (!np_.stage_layer(0, layer, ver) || !backend_.master_whole(np_rest_src_, layer, ver))
+        return false;
+    return !np_.stage_layer(2, layer, ver) || backend_.master_whole(np_rest_src_, layer, ver);
 }
 
 bool App::bd_stage_owed() const
@@ -30914,9 +30930,8 @@ void App::bd_hand(std::shared_ptr<BdImage> img, uint64_t key, uint32_t crc, bool
     }
     if (img && !cut && at < 0 && bd_stage_on()) {
         np_.stage(0, img->plain);
-        uint16_t layer = 0;
-        uint32_t ver = 0;
-        if (!np_.stage_layer(0, layer, ver) || !backend_.master_whole(np_rest_src_, layer, ver)) {
+        bd_keep_left();
+        if (!bd_stage_whole()) {
             bd_stage_.key = key;
             bd_stage_.crc = crc;
             bd_stage_.img = std::move(img);
@@ -30952,7 +30967,8 @@ void App::bd_set(std::shared_ptr<BdImage> img, uint64_t key, uint32_t crc, bool 
 void App::bd_keep_left()
 {
     std::shared_ptr<BdImage> b = np_.backdrop_shared();
-    bool keep = np_gpu_ahead() && bd_shown_ && b && b->plain && b->key == (bd_shown_ ^ (uint64_t)bd_shown_crc_ << 32);
+    bool keep = (np_gpu_ahead() || np_enter_ahead()) && bd_shown_ && b && b->plain &&
+                b->key == (bd_shown_ ^ (uint64_t)bd_shown_crc_ << 32);
     bd_ahead_[1] = BdAhead{};
     if (keep) {
         bd_ahead_[1].key = bd_shown_;
@@ -30966,9 +30982,7 @@ void App::bd_stage_tick(int64_t now)
 {
     if (!bd_stage_.img)
         return;
-    uint16_t layer = 0;
-    uint32_t ver = 0;
-    bool whole = np_.stage_layer(0, layer, ver) && backend_.master_whole(np_rest_src_, layer, ver);
+    bool whole = bd_stage_whole();
     bool cut = saver_.shown() || (board::kSaverGroundCut && lock_shown_);
     if (!whole && !cut && bd_stage_on()) {
         if (!bd_stage_said_ && over_ == Over::None && now - bd_stage_at_ >= kBdStageSayMs) {
@@ -30980,7 +30994,10 @@ void App::bd_stage_tick(int64_t now)
     }
     log_info("funeos: backdrop %016llx staged %lld ms until %s\n", (unsigned long long)bd_stage_.key,
              (long long)(now - bd_stage_at_),
-             whole ? "resident" : cut ? "a cut" : np_gpu_ahead() ? "the lyrics" : "Now Playing left the GPU");
+             whole                                ? "resident"
+             : cut                                ? "a cut"
+             : np_gpu_ahead() || np_enter_ahead() ? "the lyrics"
+                                                  : "Now Playing left the GPU");
     std::shared_ptr<BdImage> img = std::move(bd_stage_.img);
     uint64_t key = bd_stage_.key;
     uint32_t crc = bd_stage_.crc;
@@ -31020,7 +31037,7 @@ void App::bd_ahead_tick(int64_t now)
     };
     for (int s = 0; s < 2; s++) {
         BdAhead& a = bd_ahead_[s];
-        if (!a.key || near(a))
+        if (!a.key || near(a) || (s == 1 && bd_stage_.img))
             continue;
         if (a.img)
             log_info("funeos: backdrop %016llx %s dropped, %s\n", (unsigned long long)a.key, s ? "kept" : "ahead",

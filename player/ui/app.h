@@ -3433,8 +3433,11 @@ private:
     void end_np_fade();
     void np_back(int64_t now);
     void backdrop_tick(int64_t now);
+    bool np_ahead_up() const;
     bool np_gpu_ahead() const;
+    bool np_enter_ahead() const;
     bool bd_stage_on() const;
+    bool bd_stage_whole() const;
     bool bd_stage_owed() const;
     void bd_key_of(const std::vector<std::string>& artists, uint64_t& want, uint32_t& crc) const;
     void bd_hand(std::shared_ptr<BdImage> img, uint64_t key, uint32_t crc, bool ok, int64_t now, const char* how);

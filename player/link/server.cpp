@@ -2369,7 +2369,8 @@ LinkResult LinkServer::phone_play(const Peer& p, LinkCommand& c, int64_t now)
     if (res.code)
         return res;
     r.start = (uint32_t)c.body.u("start");
-    r.shuffle = c.body.u("shuffle") != 0;
+    r.intent = c.body.u("shuffle") != 0 ? PlayIntent::Shuffle : PlayIntent::InOrder;
+    r.keep_shuffle = p.s->app_minor() < kLinkPlayOrderMinor;
     uint32_t gen = 0;
     res = app_.link_play(std::move(r), now, &gen);
     if (!res.code) {
@@ -3201,8 +3202,8 @@ LinkResult LinkServer::play(const Peer& p, LinkCommand& c, int64_t now)
         return LinkResult(proto::err::badValue);
     if (book)
         r.start = 0;
-    r.shuffle = !book && c.body.u("shuffle") != 0;
-    r.exact = !book && c.body.has("startMs");
+    r.intent = !book && c.body.u("shuffle") != 0 ? PlayIntent::Shuffle : PlayIntent::InOrder;
+    r.keep_shuffle = p.s->app_minor() < kLinkPlayOrderMinor && !c.body.has("startMs");
     if (r.origin.empty() && r.start < r.entry_origin.size() && r.entry_origin[r.start] < r.origins.size())
         r.origin = r.origins[r.entry_origin[r.start]];
     if (log_info_on()) {

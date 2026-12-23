@@ -2388,7 +2388,7 @@ int run_ffrev(Fonts& fonts, const std::string& out, const std::vector<std::strin
     };
     int from = 0, to = 0;
     if (cs != "open" && cs != "fling")
-        acts.push_back({200, [&](int) { player.play(order, 0); }});
+        acts.push_back({200, [&](int) { player.play(order, 0, PlayIntent::InOrder); }});
     if (cs == "track") {
         acts.push_back({5000, [&](int) { player.play_at(6); }});
         from = 4900, to = 6500;
@@ -2800,7 +2800,7 @@ int run_mvclip(Fonts& fonts, const std::string& out, const std::vector<std::stri
         if (from < 0 && t >= 1000) {
             from = t;
             k0 = k;
-            player.play(std::vector<uint32_t>{0}, 0);
+            player.play(std::vector<uint32_t>{0}, 0, PlayIntent::InOrder);
             app.shot_lyrics_load(l);
             app.open_now_playing(t);
         }
@@ -5145,7 +5145,7 @@ std::string fonts_dir();
     }
     if (track_first && snap && snap->albums())
         acts.push_back({500, [&player, snap](int) {
-                            player.play({snap->album_track(snap->album(0).first)}, 0);
+                            player.play({snap->album_track(snap->album(0).first)}, 0, PlayIntent::InOrder);
                             player.pause();
                         }});
     int end = 1000, run = 0;
@@ -5441,7 +5441,7 @@ std::string fonts_dir();
             }
             list.push_back(i);
         }
-        acts.push_back({500, [&player, list](int) { player.play(list, 0); }});
+        acts.push_back({500, [&player, list](int) { player.play(list, 0, PlayIntent::InOrder); }});
         acts.push_back({1200, [&app](int t) { app.open_now_playing(t); }});
         return 2400;
     };
@@ -5801,7 +5801,7 @@ std::string fonts_dir();
                                 v.artist = "Harbor";
                                 v.artists = {"Harbor"};
                                 v.dur_ms = 245000;
-                                player.play({player.remote().add(RemoteKind::Service, v)}, 0);
+                                player.play({player.remote().add(RemoteKind::Service, v)}, 0, PlayIntent::InOrder);
                             }});
         if (how == "streamtoast")
             pick(0);
@@ -6227,7 +6227,8 @@ std::string fonts_dir();
             if (f.size() > 3 && f[3] == "play")
                 acts.push_back({900, [&player, &shot_hist, harbor](int) {
                                     if (const TrackView* v = shot_hist.view(harbor))
-                                        player.play({player.remote().add(RemoteKind::Service, *v)}, 0);
+                                        player.play({player.remote().add(RemoteKind::Service, *v)}, 0,
+                                                    PlayIntent::InOrder);
                                 }});
             int at = knob(1000, 4) + 120;
             key(at, Ev::KnobSelect);
@@ -6434,7 +6435,7 @@ std::string fonts_dir();
         if (qp_play && snap && snap->music_albums())
             acts.push_back({500, [&player, snap](int) {
                                 uint32_t a = snap->album_order(snap->music_albums() > 1 ? 1 : 0);
-                                player.play({snap->album_track(snap->album(a).first)}, 0);
+                                player.play({snap->album_track(snap->album(a).first)}, 0, PlayIntent::InOrder);
                             }});
         int hk = f.size() > 6 && f[5] == "homeknob" ? atoi(f[6].c_str()) : 0;
         int pan = hk > 0 ? knob(1000, hk) + 800 : 1000;
@@ -6519,7 +6520,7 @@ std::string fonts_dir();
                             }});
         if (snap && snap->albums())
             acts.push_back({500, [&player, snap](int) {
-                                player.play({snap->album_track(snap->album(0).first)}, 0);
+                                player.play({snap->album_track(snap->album(0).first)}, 0, PlayIntent::InOrder);
                                 player.pause();
                             }});
         if (from == "knob") {
@@ -6619,7 +6620,7 @@ std::string fonts_dir();
         if (snap && snap->music_albums())
             acts.push_back({500, [&player, snap](int) {
                                 uint32_t a = snap->album_order(snap->music_albums() > 1 ? 1 : 0);
-                                player.play({snap->album_track(snap->album(a).first)}, 0);
+                                player.play({snap->album_track(snap->album(a).first)}, 0, PlayIntent::InOrder);
                             }});
         std_tap(1000, peek_x, peek_y);
         bool glyph = std::find(f.begin() + std::min<size_t>(2, f.size()), f.end(), "glyph") != f.end();
@@ -6664,7 +6665,7 @@ std::string fonts_dir();
         if (snap && snap->music_albums())
             acts.push_back({500, [&player, snap](int) {
                                 uint32_t a = snap->album_order(snap->music_albums() > 1 ? 1 : 0);
-                                player.play({snap->album_track(snap->album(a).first)}, 0);
+                                player.play({snap->album_track(snap->album(a).first)}, 0, PlayIntent::InOrder);
                             }});
         std_tap(1000, peek_x, peek_y);
         auto pt = std::make_shared<std::pair<fx, fx>>(0, 0);
@@ -6704,7 +6705,7 @@ std::string fonts_dir();
         if (snap && snap->music_albums())
             acts.push_back({500, [&player, snap](int) {
                                 uint32_t a = snap->album_order(snap->music_albums() > 1 ? 1 : 0);
-                                player.play({snap->album_track(snap->album(a).first)}, 0);
+                                player.play({snap->album_track(snap->album(a).first)}, 0, PlayIntent::InOrder);
                             }});
         std_tap(1000, peek_x, peek_y);
         auto shown = [part](const Rect& r) {
@@ -6793,7 +6794,7 @@ std::string fonts_dir();
         if (snap && snap->music_albums())
             acts.push_back({500, [&player, snap](int) {
                                 uint32_t a = snap->album_order(snap->music_albums() > 1 ? 1 : 0);
-                                player.play({snap->album_track(snap->album(a).first)}, 0);
+                                player.play({snap->album_track(snap->album(a).first)}, 0, PlayIntent::InOrder);
                             }});
         std_tap(1000, peek_x, peek_y);
         auto want = std::make_shared<int>(-1);
@@ -6844,7 +6845,9 @@ std::string fonts_dir();
         int tile = f.size() > 3 ? num(2, 0) : 0;
         seed("full");
         if (snap && snap->albums())
-            acts.push_back({500, [&player, snap](int) { player.play({snap->album_track(snap->album(0).first)}, 0); }});
+            acts.push_back({500, [&player, snap](int) {
+                                player.play({snap->album_track(snap->album(0).first)}, 0, PlayIntent::InOrder);
+                            }});
         std_tap(1000, peek_x, peek_y);
         auto pt = std::make_shared<std::pair<fx, fx>>(0, 0);
         acts.push_back({2600, [&app, &broken, pt, tile](int t) {
@@ -6906,7 +6909,7 @@ std::string fonts_dir();
             acts.push_back({at + 600, [&app, &player, snap](int) {
                                 uint32_t a = app.artist_page().artist();
                                 if (snap && a < snap->artists())
-                                    player.play({snap->artist_track(snap->artist(a).first)}, 0);
+                                    player.play({snap->artist_track(snap->artist(a).first)}, 0, PlayIntent::InOrder);
                             }});
         if (kind.back() == 'x') {
             fx bx = art ? fx_int(40) : fx_int(10), by = art ? fx_int(40) : fx_int(10);
@@ -7107,8 +7110,9 @@ std::string fonts_dir();
             if (has("hub"))
                 enter_hub(kAlbumPivot);
             if (has("play") && snap && snap->albums())
-                acts.push_back(
-                    {500, [&player, snap](int) { player.play({snap->album_track(snap->album(0).first)}, 0); }});
+                acts.push_back({500, [&player, snap](int) {
+                                    player.play({snap->album_track(snap->album(0).first)}, 0, PlayIntent::InOrder);
+                                }});
             acts.push_back({open, [&](int t) {
                                 shot_sys.asked = true;
                                 app.sys_event({SysEvent::UsbDialog}, t);
@@ -7326,7 +7330,7 @@ std::string fonts_dir();
         } else if (how == "npback") {
             if (snap && snap->albums())
                 acts.push_back({at - 1000, [&player, snap](int) {
-                                    player.play({snap->album_track(snap->album(0).first)}, 0);
+                                    player.play({snap->album_track(snap->album(0).first)}, 0, PlayIntent::InOrder);
                                     player.pause();
                                 }});
             nav_tap(at);
@@ -7584,7 +7588,7 @@ std::string fonts_dir();
             std::string mode = f.size() > 5 ? f[5] : "";
             at = std::max(at, 3000);
             int out_at = mode == "swap" ? at + 1000 : 700;
-            acts.push_back({600, [&player](int) { player.play({0}, 0); }});
+            acts.push_back({600, [&player](int) { player.play({0}, 0, PlayIntent::InOrder); }});
             acts.push_back({out_at, [&player, rate, dop](int) { player.shot_output(rate, fa::OutFormat::S24, dop); }});
             K fk = mode == "unf" ? K::Replaygain : K::SampleRate;
             acts.push_back({at, [&app, fk](int t) { app.settings_page().focus_on(fk, t); }});
@@ -7732,7 +7736,7 @@ std::string fonts_dir();
 #endif
                 shot_sys.adb_down = m == "adboff";
                 app.set_sys(&shot_sys);
-                acts.push_back({600, [&player](int) { player.play({0}, 0); }});
+                acts.push_back({600, [&player](int) { player.play({0}, 0, PlayIntent::InOrder); }});
                 acts.push_back({700, [&player](int) { player.shot_output(44100, fa::OutFormat::S24); }});
                 at = std::max(at, 5000);
                 if (m == "checking")
@@ -8489,7 +8493,9 @@ std::string fonts_dir();
         std::string how = f.size() > ms_at + 1 ? f[ms_at + 1] : "";
         int play = 1000;
         if (how == "home" && snap && snap->albums())
-            acts.push_back({500, [&player, snap](int) { player.play({snap->album_track(snap->album(0).first)}, 0); }});
+            acts.push_back({500, [&player, snap](int) {
+                                player.play({snap->album_track(snap->album(0).first)}, 0, PlayIntent::InOrder);
+                            }});
         else
             play = now_playing(kAlbumPivot, interlude ? 4 : 1);
         int at = play + (int)(tok::settings_saverStart >> kFxBits) * 1000;
@@ -8641,7 +8647,7 @@ std::string fonts_dir();
         if (home) {
             if (snap && snap->albums())
                 acts.push_back({900, [&player, snap](int) {
-                                    player.play({snap->album_track(snap->album(0).first)}, 0);
+                                    player.play({snap->album_track(snap->album(0).first)}, 0, PlayIntent::InOrder);
                                 }});
             acts.push_back({np, [&app](int t) { app.open_now_playing(t); }});
         } else {
@@ -8853,14 +8859,14 @@ std::string fonts_dir();
                                 app.shot_eq_changed(t);
                             }});
         if (how == "headroom" && f.size() > 3 && f[3] == "dsd") {
-            acts.push_back({600, [&player](int) { player.play({0}, 0); }});
+            acts.push_back({600, [&player](int) { player.play({0}, 0, PlayIntent::InOrder); }});
             acts.push_back({700, [&player](int) {
                                 player.shot_output(352800, fa::OutFormat::S24);
                                 player.shot_eq_cap(fa::eq_cap(2, 352800, 3));
                             }});
         }
         if ((how == "headroom" || corr) && f.size() > 3 && f[3] == "dop") {
-            acts.push_back({600, [&player](int) { player.play({0}, 0); }});
+            acts.push_back({600, [&player](int) { player.play({0}, 0, PlayIntent::InOrder); }});
             acts.push_back({700, [&player](int) {
                                 player.shot_output(176400, fa::OutFormat::S24, true);
                                 player.shot_dop_trim(1);
@@ -9564,7 +9570,7 @@ std::string fonts_dir();
             acts.push_back({900, [&player, snap, pivot](int) {
                                 uint32_t t = lit_track(snap, pivot);
                                 if (t != kNone)
-                                    player.play({t}, 0);
+                                    player.play({t}, 0, PlayIntent::InOrder);
                             }});
             acts.push_back({2900, [&app](int) {
                                 ListView& l = app.hub().pane();
@@ -9941,7 +9947,7 @@ std::string fonts_dir();
                 }
                 list.push_back(i);
             }
-            acts.push_back({500, [&player, list](int) { player.play(list, 0); }});
+            acts.push_back({500, [&player, list](int) { player.play(list, 0, PlayIntent::InOrder); }});
             acts.push_back({1200, [&app](int t) { app.open_now_playing(t); }});
             at = 5328;
             drag(at, 190, 150, line(190, 150, 70, 150, 4));
@@ -10000,7 +10006,7 @@ std::string fonts_dir();
             if (f.size() > 3 && f[3] == "play" && snap && snap->music_albums())
                 acts.push_back({500, [&player, snap](int) {
                                     uint32_t a = snap->album_order(snap->music_albums() > 1 ? 1 : 0);
-                                    player.play({snap->album_track(snap->album(a).first)}, 0);
+                                    player.play({snap->album_track(snap->album(a).first)}, 0, PlayIntent::InOrder);
                                 }});
             at = 1008;
             std::vector<std::pair<int, int>> pts = line(40, 200, 196, 200, 12);
@@ -10017,7 +10023,7 @@ std::string fonts_dir();
             if (f.size() > 3 && f[3] == "play" && snap && snap->music_albums())
                 acts.push_back({500, [&player, snap](int) {
                                     uint32_t a = snap->album_order(snap->music_albums() > 1 ? 1 : 0);
-                                    player.play({snap->album_track(snap->album(a).first)}, 0);
+                                    player.play({snap->album_track(snap->album(a).first)}, 0, PlayIntent::InOrder);
                                 }});
             bool back = how != "turn" && how != "openscrolled";
             if (back)
@@ -10304,7 +10310,8 @@ std::string fonts_dir();
                     acts.push_back({at + 200, [&app, &player, snap](int) {
                                         std::shared_ptr<const SearchHits> h = app.search_hub().hits();
                                         if (snap && h && !h->albums.empty())
-                                            player.play({snap->album_track(snap->album(h->albums[0]).first)}, 0);
+                                            player.play({snap->album_track(snap->album(h->albums[0]).first)}, 0,
+                                                        PlayIntent::InOrder);
                                     }});
                 at += 800;
                 if (how == "sheet" || how == "sheetend") {
@@ -10525,7 +10532,7 @@ std::string fonts_dir();
             two_tracks("bdnext", ta, tb);
             acts.push_back({at + 500, [&player, ta, tb](int) {
                                 if (tb != kNone)
-                                    player.play({ta, tb}, 0);
+                                    player.play({ta, tb}, 0, PlayIntent::InOrder);
                             }});
             push_second(at + 3500, tb);
             key(at + 4500, Ev::Next);
@@ -10585,7 +10592,7 @@ std::string fonts_dir();
                                     size_t n = strlen(artist);
                                     bool plain = n > 0 && n <= 20 && !*snap->str(tr.mbid) && !strchr(artist, ',');
                                     if (split ? !strcmp(artist, "Gemma, Hal") : longname ? n > 40 : plain) {
-                                        player.play({i}, 0);
+                                        player.play({i}, 0, PlayIntent::InOrder);
                                         return;
                                     }
                                 }
@@ -10752,7 +10759,7 @@ std::string fonts_dir();
                     shot_backdrops(art, *snap, env("FUNEOS_SHOT_BACKDROP", ""));
                 acts.push_back({at + 500, [&player, ta, tb](int) {
                                     if (tb != kNone)
-                                        player.play({ta, tb}, 0);
+                                        player.play({ta, tb}, 0, PlayIntent::InOrder);
                                 }});
                 bool live = opt == "nextlive";
                 push_second(at + (live ? 1500 : 3500), tb);
@@ -10809,7 +10816,7 @@ std::string fonts_dir();
     } else if (kind == "t8home") {
         if (snap && snap->albums())
             acts.push_back({900, [&player, snap](int) {
-                                player.play({snap->album_track(snap->album(0).first)}, 0);
+                                player.play({snap->album_track(snap->album(0).first)}, 0, PlayIntent::InOrder);
                                 player.pause();
                             }});
         acts.push_back({1000, [&app](int t) { app.open_now_playing(t); }});
@@ -10821,7 +10828,7 @@ std::string fonts_dir();
         key(at, Ev::KnobSelect);
         if (snap && snap->albums())
             acts.push_back({at + 1100, [&player, snap](int) {
-                                player.play({snap->album_track(snap->album(0).first)}, 0);
+                                player.play({snap->album_track(snap->album(0).first)}, 0, PlayIntent::InOrder);
                                 player.pause();
                             }});
         acts.push_back({at + 1200, [&app](int t) { app.open_now_playing(t); }});
@@ -10880,7 +10887,7 @@ std::string fonts_dir();
         }
         std::string origin = book_origin(album_key(*snap, book));
         acts.push_back({900, [&player, chapters, origin](int) {
-                            player.play(chapters, 0, false, origin);
+                            player.play(chapters, 0, PlayIntent::InOrder, origin);
                             player.seek_ms(12000);
                         }});
         acts.push_back({1000, [&app](int t) { app.open_now_playing(t); }});
@@ -10933,7 +10940,7 @@ std::string fonts_dir();
         }
         std::string origin = book_origin(album_key(*snap, book));
         acts.push_back({900, [&player, chapters, origin](int) {
-                            player.play(chapters, 0, false, origin);
+                            player.play(chapters, 0, PlayIntent::InOrder, origin);
                             player.seek_ms(12000);
                             player.set_book_speed(player.book_speed());
                             player.pause();
@@ -10941,7 +10948,7 @@ std::string fonts_dir();
         if (other)
             acts.push_back({950, [&player, music](int) {
                                 player.seek_ms(12000);
-                                player.play({music}, 0);
+                                player.play({music}, 0, PlayIntent::InOrder);
                                 player.pause();
                             }});
         int at = knob(1000, 1) + 120;
@@ -11435,7 +11442,7 @@ std::string fonts_dir();
         }
         acts.push_back({500, [&player, q](int) {
                             if (q.size() == 4)
-                                player.play(q, 0);
+                                player.play(q, 0, PlayIntent::InOrder);
                         }});
         acts.push_back({600, [&player](int) { player.seek_ms(5000); }});
         if (how != "open")
@@ -11501,7 +11508,7 @@ std::string fonts_dir();
                                     if (track_sub(snap->track(i)))
                                         q.push_back(i);
                                 if (q.size() > 2)
-                                    player.play(q, 2);
+                                    player.play(q, 2, PlayIntent::InOrder);
                             }});
             acts.push_back({1200, [&app](int t) { app.open_now_playing(t); }});
             at = 2400;
@@ -11528,7 +11535,7 @@ std::string fonts_dir();
                                 if (track_sub(snap->track(i)))
                                     cue.push_back(i);
                             if (start < cue.size())
-                                player.play(cue, start);
+                                player.play(cue, start, PlayIntent::InOrder);
                         }});
         acts.push_back({1200, [&app](int t) { app.open_now_playing(t); }});
         int at = 2400;
@@ -11858,7 +11865,7 @@ std::string fonts_dir();
             seed("");
             if (ring == "hometrack" && snap && snap->albums())
                 acts.push_back({500, [&player, snap](int) {
-                                    player.play({snap->album_track(snap->album(0).first)}, 0);
+                                    player.play({snap->album_track(snap->album(0).first)}, 0, PlayIntent::InOrder);
                                     player.pause();
                                 }});
             at = 1000;
@@ -12186,7 +12193,8 @@ std::string fonts_dir();
             }
             if (playing != kNone)
                 acts.push_back({500, [&player, snap, playing](int) {
-                                    player.play({snap->album_track(snap->album(playing).first)}, 0);
+                                    player.play({snap->album_track(snap->album(playing).first)}, 0,
+                                                PlayIntent::InOrder);
                                     player.pause();
                                 }});
             std_tap(1000, peek_x, peek_y);
@@ -13004,7 +13012,7 @@ std::string fonts_dir();
                             } else if (cover) {
                                 v.art = "shotcover";
                             }
-                            player.play({player.remote().add(RemoteKind::Phone, v)}, 0);
+                            player.play({player.remote().add(RemoteKind::Phone, v)}, 0, PlayIntent::InOrder);
                         }});
         if (has("buffering"))
             acts.push_back({at + 300, [&player](int) { player.shot_buffering(true); }});
@@ -13496,7 +13504,7 @@ std::string fonts_dir();
         std::string how = f.size() > 2 ? f[2] : "list";
         bool np = how == "np", ask = how == "forgetask";
         if (np) {
-            acts.push_back({500, [&player](int) { player.play({0, 1, 2}, 0); }});
+            acts.push_back({500, [&player](int) { player.play({0, 1, 2}, 0, PlayIntent::InOrder); }});
             how = "list";
         }
         if (ask)
@@ -13862,7 +13870,7 @@ std::string fonts_dir();
             bf.push_back("headphones");
         acts.push_back({300, [&app, bf](int t) { app.bt_model(shot_bt(bf, t), t); }});
         if (!phone) {
-            acts.push_back({600, [&player](int) { player.play({0}, 0); }});
+            acts.push_back({600, [&player](int) { player.play({0}, 0, PlayIntent::InOrder); }});
             acts.push_back({700, [&app](int) { app.set_bt_sending(true); }});
         }
         acts.push_back({1000, [&app](int t) { app.open_power_menu(t); }});
@@ -13882,7 +13890,8 @@ std::string fonts_dir();
         }
         if (snap && snap->music_albums())
             acts.push_back({500, [&player, snap](int) {
-                                player.play({snap->album_track(snap->album(snap->album_order(0)).first)}, 0);
+                                player.play({snap->album_track(snap->album(snap->album_order(0)).first)}, 0,
+                                            PlayIntent::InOrder);
                             }});
         end = 500 + num(1, 1500);
         if (kind == "throughunread")
@@ -13893,7 +13902,7 @@ std::string fonts_dir();
         shot_prefs.set(pr, 0);
         app.set_prefs(&shot_prefs);
         player.set_volume(200, 0);
-        acts.push_back({600, [&player](int) { player.play({0}, 0); }});
+        acts.push_back({600, [&player](int) { player.play({0}, 0, PlayIntent::InOrder); }});
         end = 600 + num(1, 1000);
     } else if (kind == "toast" && f.size() > 2 &&
                (f[2] == "wrap" || f[2] == "wrap3" || f[2] == "line" || f[2] == "shrink" || f[2] == "press3" ||
@@ -14108,7 +14117,7 @@ std::string fonts_dir();
             bool playing = std::find(f.begin() + 1, f.end(), "play") != f.end();
             if (!idle)
                 acts.push_back({500, [&player, snap, playing, mix, n](int) {
-                                    player.play(style_tracks(*snap, n, mix), 0);
+                                    player.play(style_tracks(*snap, n, mix), 0, PlayIntent::InOrder);
                                     if (!playing)
                                         player.pause();
                                 }});

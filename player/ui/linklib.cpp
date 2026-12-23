@@ -292,7 +292,7 @@ LinkResult App::link_play_service(const std::string& service, uint64_t key, int6
     local_play([this, row, origin, t](int64_t at) {
         if (uint32_t g = player_->building())
             play_veto(g, LinkResult(proto::err::refused, kLinkNewerPlay));
-        bool ok = player_->play({row}, 0, false, origin);
+        bool ok = player_->play({row}, 0, PlayIntent::InOrder, origin);
         if (!ok)
             log_info("funeos: nothing to play\n");
         token_end(t, ok ? LinkResult()

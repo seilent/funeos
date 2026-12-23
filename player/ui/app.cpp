@@ -4642,7 +4642,7 @@ void App::play_tile(int64_t now, bool knob)
         np_commit_ = [this, row, origin](int64_t at) {
             player_->start_from(np_up_us_, postpone_now());
             local_play([this, row, origin](int64_t at2) {
-                np_none_ = !player_->play({row}, 0, false, origin);
+                np_none_ = !player_->play({row}, 0, PlayIntent::InOrder, origin);
                 if (np_none_)
                     log_event("funeos: nothing to play\n");
                 poll_player(at2);
@@ -4854,7 +4854,8 @@ PlayReq App::qp_play_req(const QpTile& t, std::vector<uint32_t> tracks) const
 {
     const Snapshot* lib = qp_lists_.snap.get();
     bool book = books_on() && t.kind == Kind::Album && lib && t.index < lib->albums() && lib->book_album(t.index);
-    return {std::move(tracks), 0, false, !book, book ? book_origin(album_key(*lib, t.index)) : std::string(), true};
+    return {std::move(tracks), 0, PlayIntent::InOrder, !book, book ? book_origin(album_key(*lib, t.index)) : std::string(),
+            true};
 }
 
 void App::play_unhold()
@@ -4954,7 +4955,7 @@ uint32_t App::row_take(const PlayReq& r)
     if (!row_req_)
         return 0;
     const PlayReq& p = row_play_;
-    if (top() != row_req_page_ || r.start != p.start || r.shuffle != p.shuffle || r.whole != p.whole ||
+    if (top() != row_req_page_ || r.start != p.start || r.intent != p.intent || r.whole != p.whole ||
         r.origin != p.origin || r.tracks != p.tracks || r.from_start != p.from_start || r.start_ms != p.start_ms) {
         row_veto();
         return 0;
@@ -6465,7 +6466,8 @@ void App::svc_play(SvcPage& pg, DetailPage::Act a, int64_t now, bool knob)
     }
     bool shuffle = a == DetailPage::Act::Shuffle;
     play_open([this, q, start, shuffle, origin](int64_t at) {
-        bool ok = shuffle ? player_->play_source(q, true, origin) : player_->play(q, start, false, origin);
+        bool ok = shuffle ? player_->play_source(q, PlayIntent::Shuffle, origin)
+                          : player_->play(q, start, PlayIntent::InOrder, origin);
         if (!ok)
             log_event("funeos: nothing to play\n");
         poll_player(at);
@@ -6538,7 +6540,8 @@ void App::svc_row_play(const std::string& id, const std::vector<SvcRow>& rows, u
         return;
     }
     auto play = [this, q, start, shuffle, origin](int64_t at) {
-        bool ok = shuffle ? player_->play_source(q, true, origin) : player_->play(q, start, false, origin);
+        bool ok = shuffle ? player_->play_source(q, PlayIntent::Shuffle, origin)
+                          : player_->play(q, start, PlayIntent::InOrder, origin);
         if (!ok)
             log_event("funeos: nothing to play\n");
         poll_player(at);
@@ -10497,7 +10500,7 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now, bool knob)
             if (row == kNone)
                 return;
             play_open([this, row, origin](int64_t at) {
-                bool ok = player_->play({row}, 0, false, origin);
+                bool ok = player_->play({row}, 0, PlayIntent::InOrder, origin);
                 if (!ok)
                     log_event("funeos: nothing to play\n");
                 poll_player(at);
@@ -10549,7 +10552,8 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now, bool knob)
     case DetailPage::Act::Shuffle:
         if (player_ && pg.selection(tracks, start)) {
             std::string origin = list_origin(pg);
-            play_open({tracks, 0, true, true, origin}, [this](bool, int64_t at) { poll_player(at); }, now, knob);
+            play_open({tracks, 0, PlayIntent::Shuffle, true, origin}, [this](bool, int64_t at) { poll_player(at); },
+                      now, knob);
         }
         return;
     case DetailPage::Act::Add:
@@ -10568,7 +10572,7 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now, bool knob)
             return;
         bool book = lib && lib_book(lib.get(), pg.target());
         std::string origin = book ? book_origin(album_key(*lib, pg.target())) : std::string();
-        play_open({std::move(t.tracks), 0, false, !book, origin}, [this](bool ok, int64_t at) {
+        play_open({std::move(t.tracks), 0, PlayIntent::InOrder, !book, origin}, [this](bool ok, int64_t at) {
             if (!ok)
                 log_event("funeos: nothing to play\n");
             poll_player(at);
@@ -10591,13 +10595,13 @@ PlayReq App::detail_req(const DetailPage& pg, std::vector<uint32_t> tracks, uint
         bool row = &pg == &album_ && !album_.on_rings() && start < tracks.size();
         if (row)
             tracks = {tracks[start]};
-        PlayReq r{std::move(tracks), 0, false, false, book_origin(album_key(*lib, a))};
+        PlayReq r{std::move(tracks), 0, PlayIntent::InOrder, false, book_origin(album_key(*lib, a))};
         r.from_start = row;
         return r;
     }
     bool whole = (&pg == &artist_ && artist_.on_rings()) || (&pg == &album_ && album_.on_rings()) || &pg == &playlists_ ||
                  &pg == &history_;
-    return {std::move(tracks), start, false, whole, list_origin(pg)};
+    return {std::move(tracks), start, PlayIntent::InOrder, whole, list_origin(pg)};
 }
 
 std::string App::list_origin(const DetailPage& pg) const
@@ -20893,6 +20897,7 @@ void App::style_play(int64_t now)
             return;
         PlayReq req;
         req.start = a.row;
+        req.intent = PlayIntent::InOrder;
         if (a.screen == style::Screen::Album) {
             if (a.item >= lib->albums())
                 return;
@@ -22418,16 +22423,16 @@ void App::run_sheet_verb(const std::string& verb, int64_t now, bool knob)
     };
     std::shared_ptr<const Snapshot> lib = hub_.library();
     if (sheet_.book != kNone && lib && sheet_.book < lib->albums() && (verb == "play" || verb == "start over")) {
-        PlayReq req{sheet_.kind == Kind::Song ? one : sheet_.tracks, 0, false, false,
+        PlayReq req{sheet_.kind == Kind::Song ? one : sheet_.tracks, 0, PlayIntent::InOrder, false,
                     book_origin(album_key(*lib, sheet_.book))};
         req.from_start = verb == "start over" || sheet_.kind == Kind::Song;
         play_open(std::move(req), then, now, knob);
     } else if (verb == "play") {
-        play_open({sheet_.tracks, sheet_.start, false, !sheet_.startable, whole}, then, now, knob);
+        play_open({sheet_.tracks, sheet_.start, PlayIntent::InOrder, !sheet_.startable, whole}, then, now, knob);
     } else if (verb == "play next" || verb == "add to now playing") {
         add_tracks(one, verb == "play next", now, sheet_.source);
     } else if (verb == "shuffle") {
-        play_open({sheet_.tracks, 0, true, true, whole}, then, now, knob);
+        play_open({sheet_.tracks, 0, PlayIntent::Shuffle, true, whole}, then, now, knob);
     } else if (verb == "remove from history") {
         if (marks_ && lib && sheet_.kind == Kind::Song && sheet_.index < lib->tracks())
             marks_->forget(lib->track(sheet_.index).id);
@@ -25586,7 +25591,7 @@ bool App::hub_req(PlayReq& r)
     bool whole = !hub.target(k, idx);
     const Playlist* list = hub.focused_list();
     std::string origin = list ? list->source : hub.whole_songs() ? kLibraryOrigin : std::string();
-    r = {std::move(tracks), start, false, whole, std::move(origin)};
+    r = {std::move(tracks), start, PlayIntent::InOrder, whole, std::move(origin)};
     return true;
 }
 
@@ -25610,7 +25615,7 @@ void App::shuffle_library(int64_t now, bool open, bool knob)
     std::vector<uint32_t> tracks(lib->music_tracks());
     for (uint32_t i = 0; i < lib->music_tracks(); i++)
         tracks[i] = lib->song_order(i);
-    PlayReq req{std::move(tracks), 0, true, true, kLibraryOrigin};
+    PlayReq req{std::move(tracks), 0, PlayIntent::Shuffle, true, kLibraryOrigin};
     auto then = [this](bool ok, int64_t at) {
         if (ok)
             poll_player(at);

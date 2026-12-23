@@ -1501,18 +1501,18 @@ void Player::paths_of(const std::vector<uint32_t>& tracks, std::vector<std::stri
     fill_paths(*snap_, root_, tracks, [this](uint32_t t) { return remote_.get(t); }, paths, spans, rows);
 }
 
-bool Player::play_source(const std::vector<uint32_t>& tracks, bool shuffle, const std::string& origin)
+bool Player::play_source(const std::vector<uint32_t>& tracks, PlayIntent intent, const std::string& origin)
 {
     if (tracks.empty() || !card_ready())
         return false;
     uint32_t start = 0;
-    if (shuffle || q_.shuffle()) {
+    if (intent == PlayIntent::Shuffle) {
         rng_ ^= rng_ << 13;
         rng_ ^= rng_ >> 17;
         rng_ ^= rng_ << 5;
         start = rng_ % (uint32_t)tracks.size();
     }
-    return play(tracks, start, shuffle, origin);
+    return play(tracks, start, intent, origin);
 }
 
 int Player::add(const std::vector<uint32_t>& tracks, bool next, const std::string& origin)
@@ -1573,7 +1573,7 @@ void Player::insert(const Held& a)
     save_state();
 }
 
-bool Player::play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuffle, const std::string& origin)
+bool Player::play(const std::vector<uint32_t>& tracks, uint32_t start, PlayIntent intent, const std::string& origin)
 {
     if (!snap_ || tracks.empty() || start >= tracks.size() || !card_ready()) {
         start_up_us_ = -1;
@@ -1600,7 +1600,7 @@ bool Player::play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuf
     rows_.clear();
     missing_.clear();
     paths_of(list, paths, spans, rows_);
-    q_.set(std::move(paths), (int)start, !book && (shuffle || q_.shuffle()), spans, origin);
+    q_.set(std::move(paths), (int)start, !book && intent == PlayIntent::Shuffle, spans, origin);
     end_clear();
     if (book) {
         if (!from_book)
@@ -1662,13 +1662,16 @@ uint32_t Player::request(PlayReq r)
     b->hold_art = r.hold_art;
     bool ok = !r.tracks.empty() && card_ready();
     bool book = books_on() && is_book_origin(r.origin);
-    if (is_book_origin(r.origin))
-        on = r.shuffle = r.whole = false;
+    if (is_book_origin(r.origin)) {
+        r.intent = PlayIntent::InOrder;
+        on = r.whole = false;
+    }
     if (ok && book && snap_)
         ok = book_start(r.tracks, r.start, r.start_ms, r.from_start);
+    bool shuffled = r.intent == PlayIntent::Shuffle || (on && r.keep_shuffle);
     if (ok && r.whole) {
         r.start = 0;
-        if (r.shuffle || on) {
+        if (shuffled) {
             rng_ ^= rng_ << 13;
             rng_ ^= rng_ >> 17;
             rng_ ^= rng_ << 5;
@@ -1676,7 +1679,7 @@ uint32_t Player::request(PlayReq r)
         }
     }
     b->valid = ok && snap_ && r.start < r.tracks.size();
-    b->shuffle = b->valid ? r.shuffle || (on && !r.exact) : on;
+    b->shuffle = b->valid ? shuffled : on;
     int kept = was ? was->kept : -1;
     bool from_book = books_on() && (was ? is_book_origin(was->origin) : book_queue());
     if (b->valid && book) {

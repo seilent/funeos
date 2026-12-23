@@ -102,16 +102,18 @@ bool album_continues(const LibTrack& a, const LibTrack& b, const char* title);
 
 bool wall_year_ok(int64_t wall);
 
+enum class PlayIntent : uint8_t { InOrder, Shuffle };
+
 struct PlayReq {
     std::vector<uint32_t> tracks;
     uint32_t start = 0;
-    bool shuffle = false;
+    PlayIntent intent;
     bool whole = false;
     std::string origin;
     bool hold_art = false;
     uint32_t start_ms = 0;
     bool from_start = false;
-    bool paused = false, exact = false;
+    bool paused = false, keep_shuffle = false;
     std::vector<uint32_t> order;
     std::vector<std::string> origins;
     std::vector<uint16_t> entry_origin;
@@ -164,8 +166,8 @@ public:
     void set_through_list(std::function<ThroughList()> f) { through_list_ = std::move(f); }
     void through_changed();
 
-    bool play(const std::vector<uint32_t>& tracks, uint32_t start, bool shuffle = false, const std::string& origin = {});
-    bool play_source(const std::vector<uint32_t>& tracks, bool shuffle, const std::string& origin = {});
+    bool play(const std::vector<uint32_t>& tracks, uint32_t start, PlayIntent intent, const std::string& origin = {});
+    bool play_source(const std::vector<uint32_t>& tracks, PlayIntent intent, const std::string& origin = {});
     bool play_file(const std::string& path);
     uint32_t request(PlayReq r);
     Commit commit(uint32_t gen);

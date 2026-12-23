@@ -55,6 +55,8 @@ int64_t ThumbFade::hold_end() const { return seen_ + kHold; }
 
 fx ThumbFade::at(int64_t now) const
 {
+    if (!on_)
+        return 0;
     int64_t end = hold_end();
     if (held_ || now < end)
         return in_.at(now);

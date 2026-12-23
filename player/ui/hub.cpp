@@ -1932,6 +1932,18 @@ bool Hub::target(Kind& k, uint32_t& index) const
     return m && m->count() && m->item(pane.focus_row(), pane.focus_col(), k, index);
 }
 
+bool Hub::opens(Kind& k, uint32_t& index) const
+{
+    if (target(k, index) && (k == Kind::Artist || k == Kind::Album))
+        return true;
+    const ListView& pane = panes_[pivot_];
+    const SectionModel* m = models_[pivot_].get();
+    for (int row = pane.first_visible(); m && m->count() && row >= 0 && row <= pane.last_visible(); row++)
+        if (m->item(row, 0, k, index) && (k == Kind::Artist || k == Kind::Album))
+            return true;
+    return false;
+}
+
 bool Hub::grid_tile(Rect& r, uint32_t& album, fx& press, int64_t now)
 {
     Kind k;

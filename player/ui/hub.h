@@ -350,6 +350,7 @@ public:
     bool query_pressed() const;
     bool selection(std::vector<uint32_t>& tracks, uint32_t& start) const;
     bool target(Kind& k, uint32_t& index) const;
+    bool opens(Kind& k, uint32_t& index) const;
     bool grid_tile(Rect& r, uint32_t& album, fx& press, int64_t now);
     void hide_tile(uint32_t album) { hidden_ = album; }
     void prewarm(int64_t now);

@@ -38927,7 +38927,7 @@ void App::words_rest(int64_t now)
             }
             Kind k;
             uint32_t idx;
-            if (quiet && hub_page(top()) && hub_at(top()).target(k, idx) && (k == Kind::Artist || k == Kind::Album)) {
+            if (quiet && hub_page(top()) && hub_at(top()).opens(k, idx)) {
                 PageId to = k == Kind::Artist ? PageId::Artist : PageId::Album;
                 bool book = to == PageId::Album && lib_book(hub_at(top()).library().get(), idx);
                 const char* hw = to == PageId::Album ? (book ? "books" : "albums") : header_word(to);

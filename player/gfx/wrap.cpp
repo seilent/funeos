@@ -134,6 +134,21 @@ struct Even {
         out.push_back({start(a), s.size()});
         wide.push_back(span(a, cut.size()));
     }
+
+    void pack(size_t k, size_t a, int w64, Ranges& out, std::vector<int>& wide)
+    {
+        size_t m = cut.size();
+        for (; k > 1; k--) {
+            size_t j = a;
+            while (j + k - 1 < m && span(a, j + 1) <= w64)
+                j++;
+            out.push_back({start(a), stop(j)});
+            wide.push_back(span(a, j));
+            a = j + 1;
+        }
+        out.push_back({start(a), s.size()});
+        wide.push_back(span(a, m));
+    }
 };
 
 bool comma_lines(std::string_view s, int width64, const WrapSpec& w, const Width& width, Ranges& out,
@@ -164,7 +179,10 @@ bool comma_lines(std::string_view s, int width64, const WrapSpec& w, const Width
         return false;
     out.push_back({0, e.cut[bj]});
     wide.push_back(e.span(0, bj));
-    e.take(bk, bj + 1, out, wide);
+    if (w.pack)
+        e.pack(bk, bj + 1, top, out, wide);
+    else
+        e.take(bk, bj + 1, out, wide);
     return true;
 }
 
@@ -199,7 +217,10 @@ void block_ranges(Ranges& out, std::vector<int>& wide, std::string_view s, int w
             comma_lines(s, width64, w, width, out, wide, k))
             return;
         if (k <= e.rows) {
-            e.take(k, 0, out, wide);
+            if (w.pack)
+                e.pack(k, 0, e.lines(k, 0), out, wide);
+            else
+                e.take(k, 0, out, wide);
             return;
         }
         if (fits || w.whole) {

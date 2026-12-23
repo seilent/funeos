@@ -149,13 +149,18 @@ bool PairingDraw::draw(Canvas& c, Fonts& fonts, GlyphCache& glyphs, const std::s
     return ok;
 }
 
-std::vector<std::string> pair_hint_lines(Fonts& fonts, const TextStyle& st, const std::string& h)
+std::vector<std::string> pair_hint_lines(Fonts& fonts, const TextStyle& st, const std::string& h, bool* whole)
 {
     std::vector<std::string> lines;
     TextBlock b;
-    wrap_block(fonts, st, h, to64(canvas_w() - 2 * tok::hubEdge), {1, (size_t)(tok::textLines >> kFxBits)}, b);
+    int w64 = to64(canvas_w() - 2 * tok::hubEdge);
+    WrapSpec w{1, (size_t)(tok::textLines >> kFxBits), Break::Even, w64};
+    w.gt = w.pack = true;
+    wrap_block(fonts, st, h, w64, w, b);
     for (const std::pair<size_t, size_t>& r : b.lines)
         lines.push_back(h.substr(r.first, r.second - r.first));
+    if (whole)
+        *whole = b.complete;
     return lines;
 }
 

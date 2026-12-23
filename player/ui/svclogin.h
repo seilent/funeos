@@ -83,6 +83,12 @@ protected:
     Rect content_rect() const override;
 
 private:
+    struct HintLines {
+        std::string text;
+        Case tcase;
+        std::vector<std::string> lines;
+    };
+
     Act act(int64_t now);
     int count_left(int64_t now) const;
     TextStyle hint_style(int64_t now) const;
@@ -97,6 +103,8 @@ private:
     QrGrid qr_;
     bool code_fits_ = true, phone_ = false, phone_ok_ = true, online_ = true, minutes_ = false, own_done_ = false;
     std::vector<std::string> code_lines_;
+    mutable std::vector<HintLines> hints_;
+    mutable int hints_px_ = -1, hints_w_ = -1;
     int drawn_left_ = -1;
     SvcLoginShown drawn_shown_ = SvcLoginShown::Starting;
     SvcRows empty_;

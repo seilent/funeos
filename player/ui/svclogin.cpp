@@ -14,6 +14,7 @@ namespace {
 int to64(fx u) { return (to_px(u) + 512) >> 10; }
 const char* kPendingHint = "scan the code or open the address on your phone";
 const char* kPhoneHint = "finish signing in on your phone";
+constexpr size_t kHintsKept = 4;
 
 std::string ascii_lower(const std::string& s)
 {
@@ -262,7 +263,23 @@ Rect SvcLoginPage::content_rect() const { return {0, px(tok::page_contentTop), k
 
 std::vector<std::string> SvcLoginPage::hint_lines(const std::string& h, const TextStyle& st) const
 {
-    return pair_hint_lines(fonts_, st, h);
+    int w = to64(canvas_w() - 2 * tok::hubEdge);
+    if (st.px != hints_px_ || w != hints_w_) {
+        hints_.clear();
+        hints_px_ = st.px;
+        hints_w_ = w;
+    }
+    for (const HintLines& e : hints_)
+        if (e.tcase == st.tcase && e.text == h)
+            return e.lines;
+    bool whole = true;
+    std::vector<std::string> lines = pair_hint_lines(fonts_, st, h, &whole);
+    if (!whole)
+        return lines;
+    if (hints_.size() >= kHintsKept)
+        hints_.clear();
+    hints_.push_back({h, st.tcase, lines});
+    return lines;
 }
 
 fx SvcLoginPage::url_base(size_t hints) const

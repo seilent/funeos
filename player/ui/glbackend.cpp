@@ -28,7 +28,8 @@ constexpr const char* kWarmByName[] = {"HomeRest", "RestPage", "RestSwitch", "Ju
                                        "HomeSubs", "MovePrep",  "WordRest",  "MoveWords", "AlbumArt", "Pull",
                                        "PanPress", "KbAhead"};
 static_assert(std::size(kWarmByName) == (size_t)WarmBy::KbAhead + 1, "a log name for every warm set tag");
-constexpr const char* kRestGates[] = {"none", "run", "press", "down", "wait", "none, the drag set through the press"};
+constexpr const char* kRestGates[] = {"none", "run", "press", "down", "wait", "none, the drag set through the press",
+                                      "finger"};
 constexpr const char* kDrawNames[] = {"pinned", "whole", "stand", "stale", "hold"};
 constexpr int kSaidGpuRun = 60;
 
@@ -1757,8 +1758,10 @@ void GlBackend::rest_step(const RestTick& tick)
         gate = run || tick.first ? 1 : 2;
     } else if (!tick.held && !tick.pan_wait && !tick.rest_wait && (tick.down || tick.input || tick.now < rest_at_)) {
         gate = tick.down ? 3 : 4;
+    } else if (tick.finger && !tick.held && !tick.pan_wait && !tick.np_touch) {
+        gate = 6;
     }
-    bool drag = (gate == 2 || (gate == 1 && !run)) && warm_owed(WarmBy::PageDrag);
+    bool drag = (gate == 2 || gate == 6 || (gate == 1 && !run)) && warm_owed(WarmBy::PageDrag);
     if (gate && !drag) {
         if (gate != rest_gate_ && log_info_on())
             log_info("funeos: gl rest: spent 0 of 0, owed %d, stood down %s\n", sets_owed(), kRestGates[gate]);
@@ -1778,7 +1781,8 @@ int GlBackend::sets_owed(bool landing) const
 
 void GlBackend::warm_rest(const RestTick& tick)
 {
-    bool joint = tick.np_touch || (tick.moving && (tick.direct || (directed_ && !run_.in_hold))),
+    bool joint = tick.np_touch || (drag_pass_ && tick.finger) ||
+                 (tick.moving && (tick.direct || (directed_ && !run_.in_hold))),
          hold = tick.home_hold && !tick.finger && !tick.down && run_.in_hold && !tick.input;
     int64_t budget = joint ? std::max<int64_t>(tick_ - ahead_used_, 0)
                            : kGpuRestTick - (hold ? std::min(twins_owed_, kGpuRestTick) : 0) - ahead_used_;

@@ -103,8 +103,13 @@ EOF
             local ar
             ar=$("$repo/build/m500/audioreach.sh") || die "build/m500/audioreach.sh failed"
             add 755 "$ar/bin/pd-mapper" usr/bin/pd-mapper audioreach
-            add 644 "$ar/licenses/pd-mapper.txt" usr/share/doc/funeos/licenses/pd-mapper.txt audioreach
-            add 644 "$ar/licenses/qrtr.txt" usr/share/doc/funeos/licenses/qrtr.txt audioreach
+            for f in pd-mapper qrtr xz-liblzma audioreach-graphservices audioreach-graphservices-gpr \
+                audioreach-graphservices-spf audioreach-graphmgr audioreach-graphmgr-notice audioreach-conf \
+                audioreach-kernel; do
+                add 644 "$ar/licenses/$f.txt" "usr/share/doc/funeos/licenses/$f.txt" audioreach
+            done
+            add 644 "$ar/licenses/tinyalsa.txt" usr/share/doc/funeos/licenses/audioreach-tinyalsa.txt audioreach
+            add 644 "$ar/licenses/expat.txt" usr/share/doc/funeos/licenses/audioreach-expat.txt audioreach
             ;;
         inputs | dirs) ;;
         *)

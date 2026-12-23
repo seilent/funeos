@@ -18,6 +18,12 @@ funeOS's own code, nothing more. Each image carries the license texts of its com
 | opusfile | 0.12 | BSD-3-Clause | https://opus-codec.org/ | `opusfile-0.12.tar.gz` |
 | WavPack | 5.9.0 | BSD-3-Clause | https://github.com/dbry/WavPack | `wavpack-5.9.0.tar.xz` (sha256 `b5291bc4e6d69ebbd3da3800c5bf4a70f19bb92679b23e09b3b612c1e648d1ff`) |
 | tinyalsa, patched (`player/audio/build.sh`) | 2.0.0 | BSD-3-Clause | https://github.com/tinyalsa/tinyalsa | `tinyalsa-2.0.0.tar.gz` |
+| AudioReach graphservices, the GSL, ACDB, GPR, OSAL and utility libraries and the SPF API headers (HiBy M500) | `0f183f47` | BSD-3-Clause; the `gpr` and `spf` directories also carry an Apache-2.0 LICENSE file | https://github.com/Audioreach/audioreach-graphservices | `graphservices-0f183f475a0130f9318a5b022cac2489fa2162a2.tar.gz` (built by `build/m500/audioreach.sh`) |
+| AudioReach graphmgr, AGM and its sound card parser (HiBy M500) | `220b3880` | BSD-3-Clause; `service/inc/agm_list.h` Apache-2.0 | https://github.com/Audioreach/audioreach-graphmgr | `graphmgr-220b3880b7fdc88f61ae9ffdad334e4de557720d.tar.gz` |
+| AudioReach conf (HiBy M500) | `caf6f021` | BSD-3-Clause | https://github.com/Audioreach/audioreach-conf | `conf-caf6f02155926ce4ce65da887f41710e8ac47477.tar.gz` |
+| AudioReach kernel, the `msm_audio.h` UAPI header only, two ioctl numbers changed (HiBy M500) | `08683c72` | GPL-2.0 WITH Linux-syscall-note | https://github.com/Audioreach/audioreach-kernel | `kernel-08683c726d2bb61e85c1e7b84f48207b64f802c7.tar.gz` |
+| tinyalsa for AGM, its global names prefixed `fd_ar_` (HiBy M500) | `0310596b` | BSD-3-Clause | https://github.com/tinyalsa/tinyalsa | `tinyalsa-0310596b6a50ac413fb8bfaa66385c4f01e8debb.tar.gz` |
+| Expat for AGM (HiBy M500) | `ae760097` | MIT | https://github.com/libexpat/libexpat | `expat-ae760097b8f845ad9f169d509c249e4d5cccf176.tar.gz` |
 | libjpeg-turbo | 2.1.5.1 | IJG and BSD-3-Clause | https://github.com/libjpeg-turbo/libjpeg-turbo | `libjpeg-turbo-2.1.5.1.tar.gz` |
 | libspng | 0.7.4 | BSD-2-Clause | https://github.com/randy408/libspng | `libspng-0.7.4.tar.gz` |
 | zlib | 1.3.1 | Zlib | https://zlib.net/ | `zlib-1.3.1.tar.gz` |

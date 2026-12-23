@@ -6441,7 +6441,7 @@ std::string fonts_dir();
                 at += 1000;
             }
             if (heart && how != "npheart" && how != "npheartoff") {
-                std_tap(at, np_lay().ring_x[2], np_lay().ring_y);
+                std_tap(at, np_lay().ring_x[2], np_lay().slot_y[2]);
                 at += 1000;
             }
 #ifndef FD_ALSA
@@ -6471,8 +6471,8 @@ std::string fonts_dir();
             }
             if (how == "artsheet") {
                 at += 1000;
-                std_ev(at, Ev::TouchDown, fx_int(200), fx_int(150));
-                std_ev(at + 500, Ev::TouchUp, fx_int(200), fx_int(150));
+                std_ev(at, Ev::TouchDown, fx_int(160), fx_int(150));
+                std_ev(at + 500, Ev::TouchUp, fx_int(160), fx_int(150));
                 at += 500;
             }
         }
@@ -9097,7 +9097,7 @@ std::string fonts_dir();
             fx x = canvas_w() / 2, y = canvas_h() / 2;
             acts.push_back({at, [&app, x, y](int t) { app.event({Ev::TouchDown, t, x, y}, t); }});
             acts.push_back({at + 16, [&app, x, y](int t) { app.event({Ev::TouchUp, t, x, y}, t); }});
-            std_tap(at + 33, tok::npRingCx1, tok::npRingY);
+            std_tap(at + 33, np_lay().ring_x[1], np_lay().slot_y[1]);
         } else {
             tap(at, canvas_w() / 2, canvas_h() / 2);
         }
@@ -10193,8 +10193,9 @@ std::string fonts_dir();
                                     fx y = kPairRingY + fx_div(fx_int(app.bt_page().pairing().ring_dy()), ppu());
                                     app.event({Ev::TouchDown, t, canvas_w() / 2, y}, t);
                                 }});
-        } else if (what == "np" || what == "reveal" || what == "queue" || what == "lyrics" || what == "bt" ||
-                   what == "playing") {
+        } else if (what == "np" || what == "reveal" || what == "queue" || what == "lyrics" || what == "mark" ||
+                   what == "bt" || what == "playing") {
+            bool lyr = what == "lyrics" || what == "mark";
             if (what == "bt") {
                 app.set_bt(&shot_bt_send);
                 acts.push_back({0, [&app](int t) { shot_model(app, {"active"}, t); }});
@@ -10202,12 +10203,13 @@ std::string fonts_dir();
                 key(2600, Ev::PlayDouble);
                 at = 3600;
             } else {
-                at = now_playing(kAlbumPivot, what == "lyrics" ? 3 : 1) + 1000;
+                at = now_playing(kAlbumPivot, lyr ? 3 : 1) + 1000;
             }
 #ifndef FD_ALSA
-            if (what == "lyrics") {
+            if (lyr) {
+                bool mode = what == "lyrics";
                 acts.push_back({at, [&player](int) { player.seek_ms(5000); }});
-                acts.push_back({at + 100, [&app](int) { app.shot_lyrics(shot_lyric("short"), true); }});
+                acts.push_back({at + 100, [&app, mode](int) { app.shot_lyrics(shot_lyric("short"), mode); }});
                 at += 1100;
             }
 #endif
@@ -11352,8 +11354,8 @@ std::string fonts_dir();
                                     app.event({Ev::KnobCw, t}, t);
                             }});
         } else {
-            std_ev(at + 2400, Ev::TouchDown, fx_int(200), fx_int(150));
-            std_ev(at + 2900, Ev::TouchUp, fx_int(200), fx_int(150));
+            std_ev(at + 2400, Ev::TouchDown, fx_int(160), fx_int(150));
+            std_ev(at + 2900, Ev::TouchUp, fx_int(160), fx_int(150));
         }
         end = at + 2900 + num(1, 500);
         bool sheet = how == "sheet" || how == "one" || how == "long" || how == "bt" || how == "photo" ||
@@ -11406,8 +11408,8 @@ std::string fonts_dir();
             int shown = how == "posted" ? 0 : 1;
             int reply = at + 3500;
             if (how == "asking") {
-                std_ev(at + 4000, Ev::TouchDown, fx_int(200), fx_int(150));
-                std_ev(at + 4500, Ev::TouchUp, fx_int(200), fx_int(150));
+                std_ev(at + 4000, Ev::TouchDown, fx_int(160), fx_int(150));
+                std_ev(at + 4500, Ev::TouchUp, fx_int(160), fx_int(150));
                 reply = at + 5000;
             }
             if (how == "timeout") {
@@ -11572,7 +11574,7 @@ std::string fonts_dir();
                 errno = EROFS;
                 return -1;
             });
-        std_tap(at, tok::npRingX2, tok::npRingY);
+        std_tap(at, np_lay().ring_x[2], np_lay().slot_y[2]);
         if (how == "unread") {
             acts.push_back({at + 3980, [&player, &favs, &broken](int) {
                                 if (!favs.has(player.track())) {
@@ -11591,7 +11593,7 @@ std::string fonts_dir();
         }
         for (int more = how == "off" ? 2 : how == "unread" || how == "broken" ? 1 : 0; more > 0; more--) {
             at += 4000;
-            std_tap(at, tok::npRingX2, tok::npRingY);
+            std_tap(at, np_lay().ring_x[2], np_lay().slot_y[2]);
         }
         end = at + num(1, 500);
         if (how == "broken")
@@ -11623,8 +11625,12 @@ std::string fonts_dir();
                             player.seek_ms(12000);
                         }});
         acts.push_back({1000, [&app](int t) { app.open_now_playing(t); }});
-        key(2600, Ev::PlayHold);
-        end = 3800 + num(1, 500);
+        if (which == "rings") {
+            end = 2600 + num(1, 500);
+        } else {
+            key(2600, Ev::PlayHold);
+            end = 3800 + num(1, 500);
+        }
         if (std::find(f.begin() + std::min<size_t>(f.size(), 2), f.end(), "speed") != f.end()) {
             acts.push_back({3400, [&app](int t) {
                                 const std::vector<std::string>& v = app.sheet_verbs();
@@ -12651,11 +12657,11 @@ std::string fonts_dir();
             key(2600, Ev::PlayDouble);
             at = 3600;
             x = np_x[ring.back() - '0'];
-            y = np_lay().ring_y;
+            y = np_lay().slot_y[ring.back() - '0'];
         } else if (ring.rfind("np", 0) == 0 || ring == "backnp") {
             at = now_playing(kAlbumPivot, 1) + 1000;
             x = ring == "backnp" ? back_x : np_x[ring.back() - '0'];
-            y = ring == "backnp" ? back_y : np_lay().ring_y;
+            y = ring == "backnp" ? back_y : np_lay().slot_y[ring.back() - '0'];
 #ifndef FD_ALSA
         } else if (ring.rfind("lymode", 0) == 0) {
             at = now_playing(kAlbumPivot, 3) + 1000;
@@ -12663,7 +12669,7 @@ std::string fonts_dir();
             acts.push_back({at + 100, [&app](int) { app.shot_lyrics(shot_lyric("short"), true); }});
             at += 1100;
             x = np_x[ring.back() - '0'];
-            y = np_lay().ring_y;
+            y = np_lay().slot_y[ring.back() - '0'];
 #endif
         } else if (ring == "backalbum") {
             at = detail(kAlbumPivot, "1") + 1000;
@@ -13159,11 +13165,31 @@ std::string fonts_dir();
         acts.push_back(
             {at, [&app, hour](int) { app.shot_np_view(hour ? "" : "Wayfare, Ray-K (Tomes)", hour ? 3601000 : 0); }});
         end = at + num(1, 1000);
+    } else if (kind == "npalbum") {
+        std::string how = f.size() > 2 ? f[2] : "", album = f.size() > 3 && !f[3].empty() ? f[3].substr(1) : "";
+        bool title = how == "title";
+        if ((how != "clear" && how != "cut" && !title) || album.empty()) {
+            fprintf(stderr, "funeos: npalbum wants npalbum:MS:clear|cut:@ALBUM or npalbum:MS:title:@TITLE\n");
+            return 2;
+        }
+        std::replace(album.begin(), album.end(), '_', ' ');
+        int at = now_playing(kAlbumPivot, 1) + 1000;
+        acts.push_back({at, [&app, album, title](int) {
+                            NowPlaying& np = app.shot_now_playing();
+                            title ? np.shot_text(album, "", false) : np.shot_album(album);
+                        }});
+        end = at + num(1, 1000);
+        acts.push_back({end - 50, [&app, &broken, how, title](int) {
+                            if (!title && app.now_playing().shot_album_cut() != (how == "cut")) {
+                                fprintf(stderr, "funeos: npalbum: the album is not %s at the ring\n", how.c_str());
+                                broken = true;
+                            }
+                        }});
 #endif
     } else if (kind == "npone") {
         int at = now_playing(kAlbumPivot, 1) + 1000;
-        std_tap(at, np_lay().ring_x[1], np_lay().ring_y);
-        std_tap(at + 700, np_lay().ring_x[1], np_lay().ring_y);
+        std_tap(at, np_lay().ring_x[1], np_lay().slot_y[1]);
+        std_tap(at + 700, np_lay().ring_x[1], np_lay().slot_y[1]);
         end = at + 750 + num(1, 0);
 #ifndef FD_ALSA
     } else if (kind == "npstrip") {
@@ -13181,8 +13207,8 @@ std::string fonts_dir();
             std_ev(at, Ev::TouchDown, np_lay().text_x + fx_int(106), np_lay().title_y - fx_int(8));
             end = at + num(1, 1000);
         } else {
-            std_tap(at, np_lay().ring_x[1], np_lay().ring_y);
-            std_tap(at + 600, np_lay().ring_x[1], np_lay().ring_y);
+            std_tap(at, np_lay().ring_x[1], np_lay().slot_y[1]);
+            std_tap(at + 600, np_lay().ring_x[1], np_lay().slot_y[1]);
             end = at + 650 + num(1, 0);
         }
     } else if (kind.rfind("bt", 0) == 0) {
@@ -15453,10 +15479,10 @@ std::string fonts_dir();
                         "folders:MS[:DIR[+DIR...][:N[:play]|:jump]], props:MS:DIR[+DIR...][:row|np], "
                         "find:MS:vol|sheet|title|artist|loading|results|nothing|nonet|cardfull|failed[:DETENTS], "
                         "t5:MS[:PIVOT[:FROM[:N|@ROW|tap]]], t5artist:MS, gswipe:MS[:hub|cancel|clip[:right]|clipback[:right]|clipstop[:right]|edge|edger|np|nppair:@TITLE:@TITLE|npup|npcancel|npjitter|npjitterart|npvert|follow[:play]|followback[:play]|closedrag[:play]|closeback[:play]|closescrolled[:play]|turn[:play]|openscrolled[:play]|artist|artiststop|hubwrap|hubwrapback|settingswrap|settingswrapback|artistwrap|searchwrap|edgeturn], scan:N[:PIVOT], "
-                        "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
+                        "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, npalbum:MS:clear|cut:@ALBUM, npalbum:MS:title:@TITLE, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubalbumslong|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump|jumpsearch:rest|down|held|tap|up|cancel|pan|capture|np[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings|playlists[:in]], t4n:MS, t4nback:MS[:artist|album][:key|in][:qpoff], t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
                         "t3c:MS[:back], albcol:MS:@ALBUM, t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:add[:tap][:close]|:remove[:GAP|:two|:five][:tap|:cut|:turn]|:pick:profile|preset|mode], eqrows:MS:save|update|reset[:cut][:top][:press][:key|:kept|:leaving|:entering], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]], t12:MS[:close|edge|thumb], "
-                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast|tap], np[:MS[:N[:ring1]]], fav:MS[:tap|broken|off|card|ro|full|unread], bookkeys:MS[:slow|:long][:speed], bookpage:MS[:long|:six|:names|:kana[:tag]][:rows|:last|:delsheet|:delfile[:ask[:turns|:turnup]]|:delbook|:sheet][:he|:cjk|:ar][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N[:pause|next|nextfade|nextlive|touchback|queue]], t9:MS[:N], "
+                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast|tap], np[:MS[:N[:ring1]]], fav:MS[:tap|broken|off|card|ro|full|unread], bookkeys:MS[:slow|:long|:rings][:speed], bookpage:MS[:long|:six|:names|:kana[:tag]][:rows|:last|:delsheet|:delfile[:ask[:turns|:turnup]]|:delbook|:sheet][:he|:cjk|:ar][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N[:pause|next|nextfade|nextlive|touchback|queue]], t9:MS[:N], "
                         "t8home:MS, t8artist:MS, npopen:MS[:home|hub|back|knob|lift|ring][:padright][:ring][:photo][:late[:turn|:swap|:vol]], play-open:MS:hub-row|album-row|artist-row|artist-ring|sheet|navshuffle[:late][:back][:song][:photo], qpnp:MS[:glyph|:glyphctl][:photo], t8qp:MS[:photo], "
                         "qptile:MS:new|pin|history[:late][:end|:part][:glyph|:glyphctl], qpknob:MS, qpknob2:MS, "
                         "qppin:MS, bdre:MS, qprelease:MS, qpscroll:MS:DY[:glide][:in], homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur][:home], saverbd:MS[:blur|:zune], "

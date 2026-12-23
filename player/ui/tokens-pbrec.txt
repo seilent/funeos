@@ -802,6 +802,7 @@ npRingX2 208.8 u
 npRingCx0 31.9 u
 npRingCx1 119.9 u
 npRingCx2 207.4 u
+npRingColumn 0 bool
 npBtGlyph 64 u
 seekStepMs 10000 ms
 seekHoldMs 400 ms

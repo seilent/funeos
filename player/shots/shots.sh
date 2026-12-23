@@ -21,7 +21,7 @@ shot_list=(home home:full home:full:off home:full:wrapbt home:full:wrapbtpast qp
     sheet:500:album sheet:500:albums sheet:500:qp sheet:500:qplong sheet:500:songs sheet:500:genres
     sheet:500:playlists hold:300 hold:600 t13:120 t13:400
     t13x:80 t14:50:albums t14:100:albums t14:150:albums t14:500:albums t14:50:songs t14:100:songs t14:150:songs t14:500:songs t14x:60:albums t14x:120:albums t14x:60:songs t14x:120:songs np np:1000:4 np:7000:saveroff npartist:1000 nphour:1000 nptitle:1000 npswap:100
-    npswap:250 fav:500 fav:500:tap fav:500:broken fav:500:off fav:500:card np:1000:1:low queue:150 queue:1500 queue:1500:@1 queue:2500:7 queuex:150 queuex:500 queuesheet:500:3
+    npswap:250 gswipe:48:np fav:500 fav:500:tap fav:500:broken fav:500:off fav:500:card np:1000:1:low queue:150 queue:1500 queue:1500:@1 queue:2500:7 queuex:150 queuex:500 queuesheet:500:3
     queuesheet:500:0 queuesheet:500:1 t8:150:4 t9:250:4 vol:300 vol:3000 vol:300:home vol:300:tilt:200:60 vol:300:tiltup:200:60:250 usbdialog:150
     usbdialog:500 storage:500 storage:500:leave storage:500:poweroff storage:500:working storage:500:working:card
     mount:500:wait mount:500:repair mount:500:scannew mount:500:checkcard mount:500:scannew+vol mount:500:scannew:99999
@@ -269,7 +269,10 @@ shot_list+=(vol:300:lines:marks vol:300:lines:markplain vol:300:lines:marklatin 
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bt:500:headphones:none)
 shot_list+=(btnp:1000:noshuffle:norepeat btnp:1000:noshuffle btnp:1000:norepeat)
 [[ $board == v1 ]] && shot_list+=(btnp:500:keys:noshuffle)
-[[ $board == v1 || $board == r1 ]] && shot_list+=(bookkeys:500 bookkeys:500:slow)
+[[ $board == v1 || $board == r1 ]] && shot_list+=(bookkeys:500 bookkeys:500:slow bookkeys:500:rings)
+[[ $board == v1 ]] && shot_list+=(btnp:1000:cases gswipe:48:nppair:@Lyrics_Busy:@Lyrics_Bright
+    npalbum:1000:clear:@Köln_Köln_Köln_Köln npalbum:1000:cut:@Ģirģa_Ģirģa_Ģirģa_Ģirģa
+    npalbum:1000:title:@Ễ_Ấ_Ễ_Ấ_Ễ_Ấ_Ễ_Ấ_Ễ_Ấ_Ễ_Ấ_Ễ_Ấ)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bookpage:2500 bookpage:2500:long bookhist:1000 bookhist:500:sheet
     bookhist:500:sheet:qpoff)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(bookpage:1000:rows bookpage:1000:long:rows bookhist:1000:sheet:end
@@ -575,10 +578,11 @@ lyind_list=(lyind:1000:short lyind:1000:longtitle lyind:1000:longnext lyind:1000
     lyind:1000:plain lyind:1000:none lyind:1000:idle:saveroff lyind:1000:mode lyind:1000:bt lyind:1000:white
     lyind:1000:fullstatus lyind:1000:fullstatus:nopct lyind:1000:fullstatus:vol
     lyind:1000:fullstatus:vol:nopct lyind:1000:fullstatus:link lyind:1000:fullstatus:vol:link lyind:1000:press
-    lyind:1000:tap lyind:1000:wrap lyind:1000:wrappast)
+    lyind:120:press lyind:1000:tap lyind:1000:wrap lyind:1000:wrappast)
 shot_list+=("${lyind_list[@]}")
 ringpress_list=()
 for r in home np0 np1 np2 npbt0 lymode1 backnp backalbum artist0 artist2 pairbt pairapp; do
+    [[ $board == v1 && $r == lymode1 ]] && continue
     for ph in rest down held tap up; do ringpress_list+=("ringpress:0:$r:$ph"); done
 done
 shot_list+=("${ringpress_list[@]}")
@@ -832,6 +836,7 @@ nav_list=(home=home:navon qp=qp:1000:navon hub=hub:navon hub-songs=hub:songs:9:n
     jump=jump:500:top:navon
     np=np:navon np-longnext=lyind:1000:longnext:navon np-wrap=lyind:1000:wrap:navon
     np-wrappast=lyind:1000:wrappast:navon np-shown=navbar:1000:reveal:navon np-lyrics=navbar:1000:lyrics:navon
+    np-mark=navbar:1000:mark:navon
     np-playing=navbar:1000:playing:navon np-queue=navbar:1000:queue:navon saver=saver:500:navon
     home-settings=navbar:500:settings home-settings-on=navbar:500:settings:navon home-live-on=navbar:500:liveon
     home-trip=navbar:500:trip about=settings:500:about:full:navon)

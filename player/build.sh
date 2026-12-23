@@ -2282,8 +2282,8 @@ shot() {
     local bd=$out/fixtures/img/bd${bdw}
     [[ $screen == props:* ]] && d=$out/demo-props
     [[ $screen == style:* ]] && d=$out/demo-style
-    [[ ($screen == lybg:* && $screen != lybg:*:tidal) || $screen == lydim:* || $screen == lyscene:lyplain* ]] &&
-        d=$out/demo-lybg
+    [[ ($screen == lybg:* && $screen != lybg:*:tidal) || $screen == lydim:* || $screen == lyscene:lyplain* ||
+        $screen == gswipe:*:nppair:@Lyrics_* ]] && d=$out/demo-lybg
     [[ $screen == lycue:* || $screen == lyslide:*:cue* ]] && d=$out/demo-cue
     [[ $screen == big:* ]] && d=$out/demo-big screen=${screen#big:}
     [[ $screen == group:* ]] && d=$out/demo-group screen=${screen#group:}

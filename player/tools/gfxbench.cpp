@@ -4111,8 +4111,8 @@ struct ZmNp {
         for (const Rect& r : rows)
             ink.push_back(zk_glyphs(r.x1 - r.x0, r.y1 - r.y0));
         ring_coverage(px(tok::npRing), px(tok::npRingStroke), ring);
-        for (fx cx : {l.ring_x[0], l.ring_x[1], l.ring_x[2]}) {
-            int x = px(cx) - ring.w / 2, y = px(l.ring_y) - ring.h / 2;
+        for (int i = 0; i < 3; i++) {
+            int x = px(l.ring_x[i]) - ring.w / 2, y = px(l.slot_y[i]) - ring.h / 2;
             rings.push_back(Rect{x, y, x + ring.w, y + ring.h}.intersect(kScreen));
         }
         parts.push_back(art);

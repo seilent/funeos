@@ -770,15 +770,15 @@ npArtistY 88 u
 npAlbumY 113.4 u
 npFromBaseline 68 u
 npArtTop 118.7 u
-npArt 91.5 u
-npProgressY 210.5 u
+npArt 118.4 u
+npProgressY 237.4 u
 npProgressThick 2 u
 npTimeDrop 14 u
 npBarHeight 2.91 u
 npBarGap 0.88 u
 npBarTrack 0.15 alpha
 npTimeBaseline 15.9 u
-npTitleY 249.7 u
+npTitleY 276.6 u
 npTextX 14.3 u
 npArtX 14.1 u
 npTextRight 221.5 u
@@ -802,6 +802,7 @@ npRingX2 208.8 u
 npRingCx0 31.9 u
 npRingCx1 119.9 u
 npRingCx2 207.4 u
+npRingColumn 1 bool
 npBtGlyph 64 u
 seekStepMs 10000 ms
 seekHoldMs 400 ms
@@ -2140,8 +2141,8 @@ homeRingHalo 5.5 u
 homeRingHaloSpread 5 u
 homeRingHaloAlpha 0.85 alpha
 npSeekBandX0 6.1 u
-npSeekBandX1 113.6 u
-npSeekBandBottom 235.49 u
+npSeekBandX1 140.5 u
+npSeekBandBottom 262.39 u
 npMarkHit 54 u
 npLyricPitch 31.2 u
 npLyricBottom 256 u

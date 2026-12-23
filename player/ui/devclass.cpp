@@ -134,6 +134,7 @@ uint16_t DevTree::cls_setting(int key)
     case K::BootLogo:
     case K::CheckCard:
     case K::EjectCard:
+    case K::ClearHistory:
     case K::Folders:
     case K::Folder:
     case K::Rescan:
@@ -356,6 +357,8 @@ uint16_t DevTree::cls_dialog(int kind, const char* item)
         return dismiss(item, "not now");
     case K::LineOut:
         return is(item, "keep playing") ? kClsVol | kClsAsk : dismiss(item, "pause");
+    case K::ClearHistory:
+        return yes_no(item, kClsData);
 #ifdef FD_BOARD_A105
     case K::Restore:
         if (is(item, "erase and restore"))

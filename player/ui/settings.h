@@ -32,7 +32,7 @@ struct SettingsInfo {
     bool formattable = false, kbd_test = false, card_checkable = false, card_checking = false, usb_dac = false;
     bool card_ejectable = false, card_ejecting = false, card_ejected = false;
     bool scan_failed = false;
-    int songs = 0, not_read = 0, wifi_saved = -1;
+    int songs = 0, not_read = 0, wifi_saved = -1, history = 0;
     bool scanning = false, usb_failed = false, usb_web = false;
     uint32_t pcm_rate = 0;
     std::string pcm_format, version, binary, root, eq, ear_eq;
@@ -70,7 +70,7 @@ struct SettingsInfo {
                card_ejectable == o.card_ejectable && card_ejecting == o.card_ejecting &&
                card_ejected == o.card_ejected &&
                kbd_test == o.kbd_test && songs == o.songs && not_read == o.not_read && wifi_saved == o.wifi_saved &&
-               scanning == o.scanning && usb_failed == o.usb_failed && usb_web == o.usb_web &&
+               history == o.history && scanning == o.scanning && usb_failed == o.usb_failed && usb_web == o.usb_web &&
                scan_failed == o.scan_failed &&
                pcm_rate == o.pcm_rate && pcm_format == o.pcm_format &&
                version == o.version && binary == o.binary && root == o.root && eq == o.eq && ear_eq == o.ear_eq && wall / 60 == o.wall / 60 &&
@@ -109,6 +109,7 @@ public:
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, EarEq, Codec, Sleep, Format, CompanionPair,
         KeyboardTest, Wifi, Led, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings,
         BootPicture, Service, ThroughPick, Jack, UsbDebug, WebUi, PowerSuspend, PowerRecovery, Wb, CopyLogs, EjectCard,
+        ClearHistory,
 #ifdef FD_BOARD_A105
         RestoreAndroid, PowerReboot,
 #endif
@@ -239,6 +240,7 @@ public:
         WebChanges,
         WebTrash,
         CardSpace,
+        ClearHistory,
 #ifdef FD_BOARD_A105
         RestoreAndroid,
         PowerReboot,

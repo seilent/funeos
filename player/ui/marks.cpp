@@ -662,6 +662,25 @@ void Marks::played(uint64_t id)
     log_played(id);
 }
 
+void Marks::forget(uint64_t id)
+{
+    auto it = std::find(history_.begin(), history_.end(), id);
+    if (it == history_.end())
+        return;
+    history_.erase(it);
+    rev_++;
+    save_history();
+}
+
+void Marks::clear_history()
+{
+    if (history_.empty())
+        return;
+    history_.clear();
+    rev_++;
+    save_history();
+}
+
 bool Marks::pinned(Kind k, uint64_t key) const { return std::find(pins_.begin(), pins_.end(), Pin{k, key}) != pins_.end(); }
 
 void Marks::pin(Kind k, uint64_t key, bool on, LogBy by)

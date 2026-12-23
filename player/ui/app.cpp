@@ -11568,6 +11568,7 @@ bool App::confirm_dialog() const
     case DialogKind::DeleteSong:
     case DialogKind::DeleteAlbum:
     case DialogKind::Delete:
+    case DialogKind::ClearHistory:
     case DialogKind::Format:
     case DialogKind::Check:
     case DialogKind::Recovery:
@@ -11812,6 +11813,11 @@ void App::dialog_accept(int64_t now)
     if (dialog_ == DialogKind::Delete) {
         if (item == kYes && !list_refused(list_drop(sheet_.source, LogBy::Unit), "", now))
             show_lists(now);
+        return;
+    }
+    if (dialog_ == DialogKind::ClearHistory) {
+        if (item == kYes && marks_)
+            marks_->clear_history();
         return;
     }
     if (dialog_ == DialogKind::DeleteSong) {
@@ -18061,6 +18067,7 @@ SettingsInfo App::settings_info() const
     std::shared_ptr<const Snapshot> lib = hub_.library();
     i.songs = lib ? (int)lib->music_tracks() : 0;
     i.not_read = (int)scan_not_read_;
+    i.history = marks_ ? (int)marks_->history().size() : 0;
     i.scan_failed = scan_status_ == ScanStatus::Failed;
     i.scanning = hub_.scanning();
     i.eq = eqs_.on(eq_output()) ? eqs_.profile_text(eq_output()) : "off";
@@ -18334,6 +18341,12 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         if (!shown(PageId::Settings) || over_ != Over::None)
             return;
         pair_window(false, now);
+        return;
+    case SettingsPage::Act::ClearHistory:
+        if (!marks_ || marks_->history().empty())
+            return;
+        open_dialog(DialogKind::ClearHistory, "clear history?", {songs_label(marks_->history().size()), kYes, kNo}, 2,
+                    now, 1);
         return;
     case SettingsPage::Act::Service: {
         open_svc_sheet(settings_.service(), now);
@@ -21665,6 +21678,8 @@ bool App::sheet_target(SheetTarget& t)
         sheet_verbs_ = {"play next", "add to now playing"};
         if (prefs().quickplay)
             sheet_verbs_.insert(sheet_verbs_.begin(), pinned ? "unpin" : "pin to quickplay");
+        if (q->section == 1 && q->kind == Kind::Song)
+            sheet_verbs_.push_back("remove from history");
         return true;
     }
     if (phase_ == Phase::Np) {
@@ -21916,6 +21931,8 @@ bool App::sheet_target(SheetTarget& t)
             sheet_verbs_.push_back("go to album");
         if (!go_targets(*lib, t.index).empty())
             sheet_verbs_.push_back("go to artist");
+        if (top() == PageId::History && marks_)
+            sheet_verbs_.push_back("remove from history");
         sheet_verbs_.push_back("delete");
     } else if (t.album && album_deletable(lib, t.index, t.tracks)) {
         sheet_verbs_.push_back("delete");
@@ -22241,6 +22258,9 @@ void App::run_sheet_verb(const std::string& verb, int64_t now, bool knob)
         add_tracks(one, verb == "play next", now, sheet_.source);
     } else if (verb == "shuffle") {
         play_open({sheet_.tracks, 0, true, true, whole}, then, now, knob);
+    } else if (verb == "remove from history") {
+        if (marks_ && lib && sheet_.kind == Kind::Song && sheet_.index < lib->tracks())
+            marks_->forget(lib->track(sheet_.index).id);
     } else if (marks_ && lib && sheet_.book != kNone && sheet_.book < lib->albums() &&
                (verb == "pin to quickplay" || verb == "unpin from quickplay")) {
         bool on = verb == "pin to quickplay";
@@ -48265,7 +48285,8 @@ void App::close_card_overlays(int64_t now)
         break;
     case Over::Dialog:
         close = dialog_ == DialogKind::Delete || dialog_ == DialogKind::DeleteSong ||
-                dialog_ == DialogKind::DeleteAlbum || dialog_ == DialogKind::ImportSettings;
+                dialog_ == DialogKind::DeleteAlbum || dialog_ == DialogKind::ImportSettings ||
+                dialog_ == DialogKind::ClearHistory;
         break;
     default:
         break;

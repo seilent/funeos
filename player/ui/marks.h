@@ -60,6 +60,8 @@ public:
     void set_synced(LogKind kind, bool on);
     void load();
     void played(uint64_t track_id);
+    void forget(uint64_t track_id);
+    void clear_history();
     bool pinned(Kind k, uint64_t key) const;
     void pin(Kind k, uint64_t key, bool on, LogBy by = LogBy::Unit);
     void drop_pin(Kind k, uint64_t key);

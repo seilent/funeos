@@ -27,6 +27,7 @@ effects|replaygain|replaygain|choice|REPLAYGAIN|off,track,album|OFF,TRACK,ALBUM|
 effects|crossfade|crossfade|steps|CROSSFADE|0,1,2,3,5|OFF,1 S,2 S,3 S,5 S||||
 library|folders|-|info|LIBRARY FOLDERS||||||readOnly
 library|rescan|-|action|RESCAN LIBRARY||SCANNING,123456 SONGS||||
+library|clearHistory|-|action|CLEAR HISTORY||||||readOnly
 library|checkCard|-|action|CHECK CARD||CHECKING||||readOnly
 library|format|-|info|FORMAT CARD||||||readOnly
 library|artists|artists|choice|ARTISTS|album,track|ALBUM ARTIST,TRACK ARTIST||||

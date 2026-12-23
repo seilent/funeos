@@ -498,6 +498,8 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
         : info_.not_read    ? unread
                             : std::to_string(info_.songs) + (info_.songs == 1 ? " song" : " songs"),
         true);
+    if (info_.history > 0)
+        row(Key::ClearHistory, "clear history", "", true);
     if (!host && (info_.card_checkable || info_.card_checking))
         row(Key::CheckCard, "check card", info_.card_checking ? "checking" : "", true);
     if (!host && (info_.card_ejectable || info_.card_ejecting || info_.card_ejected))
@@ -2130,6 +2132,8 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
         return Act::EarEq;
     if (r.key == Key::Rescan)
         return Act::Rescan;
+    if (r.key == Key::ClearHistory)
+        return Act::ClearHistory;
     if (r.key == Key::UsbStorage)
         return Act::UsbStorage;
     if (r.key == Key::PowerSuspend)

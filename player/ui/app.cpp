@@ -55003,7 +55003,9 @@ void App::swipe_watch(const Event& in, int64_t now)
         if (over_ != Over::None) {
             Gesture::Edge edge = gestures_on() ? edge_band(e.x) : Gesture::Edge::None;
             bool kind = over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Jump ||
-                        (over_ == Over::PullDown && !pull_.moving(now));
+                        (over_ == Over::PullDown && !pull_.moving(now)) ||
+                        (over_ == Over::Adjust && !adj_hud_.closing() && adj_hud_.hit(in.x, in.y) == AdjustHud::None &&
+                         adj_hud_.number_at(in.x, in.y) < 0);
             if (kind && !over_moving_ && edge != Gesture::Edge::None && !(bar_over() && e.y >= NavBar::top())) {
                 swipe_over_ = over_;
                 swipe_.arm(e.x, e.y, edge, false, false, e.ms);

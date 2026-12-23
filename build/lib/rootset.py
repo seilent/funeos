@@ -47,7 +47,7 @@ R4_ROOTS = [p for p in DX160_ROOTS if "funeos-bt" not in p and p not in (
     "etc/init.d/S02_r4_dev", "etc/init.d/S10_r4_early", "etc/init.d/S20_r4_qcom", "sbin/mdev"]
 R4_RUNTIME = ("proc/", "sys/", "dev/", "tmp/", "data/", "mnt/", "run/", "vendor/firmware_mnt/", "vendor/bt_firmware/")
 A30_ROOTS = [p for p in STAGE_ROOTS if p not in ("sbin/usb_adb_enable.sh", "usr/bin/adbon")] + [
-    "usr/libexec/funeos-adb", "usr/libexec/funeos-data", "sbin/tune2fs", "sbin/mdev", "sbin/insmod",
+    "usr/libexec/funeos-adb", "usr/libexec/funeos-data", "sbin/tune2fs", "sbin/mdev", "sbin/insmod", "usr/bin/umtprd",
     "usr/libexec/funeos-bt/funeos-bt", "usr/libexec/funeos-bt/bluetoothd", "usr/libexec/funeos-bt/bluealsad",
     "usr/libexec/funeos-bt/funeos-stpbt", "usr/bin/btattach", "usr/bin/btmgmt", "usr/bin/dbus-daemon",
     "usr/libexec/funeos-wifi/funeos-wifi", "usr/libexec/funeos-wifi/udhcpc.script", "usr/sbin/wpa_supplicant",

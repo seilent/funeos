@@ -20193,10 +20193,8 @@ void App::apply_clock(int64_t now)
                                  SettingsPage::kZoneStepS * SettingsPage::kZoneStepS;
         int64_t m = z + q;
         bool ok = true;
-        if (held && date)
-            toast_.show(now, "clock not set", "the date comes from internet time");
-        else if (held && !q && s != t)
-            toast_.show(now, "clock not set", "the time comes from internet time");
+        if (held && (date || (!q && s != t)))
+            toast_.show(now, "clock not set", "");
         else if (q && (m < SettingsPage::kZoneMinS || m > SettingsPage::kZoneMaxS))
             toast_.show(now, "clock not set",
                         "zone past " + zone_word(m < 0 ? SettingsPage::kZoneMinS : SettingsPage::kZoneMaxS));

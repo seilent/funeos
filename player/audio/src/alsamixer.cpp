@@ -1,6 +1,8 @@
 #include "alsa.h"
 #include "engine.h"
+#include "thread.h"
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <tinyalsa/asoundlib.h>
@@ -9,6 +11,8 @@
 namespace fa {
 
 namespace {
+
+constexpr long kFineRiseUs = 50000;
 
 struct mixer_ctl* find_ctl(struct mixer* m, const char* name, unsigned numid)
 {
@@ -157,10 +161,21 @@ bool AlsaMixer::write_volume(int value)
         balance_raw(0, balance_, l, r);
         bool a = !bal_l_ || set_once(bal_l_, std::min(l, mixer_ctl_get_range_max(bal_l_)), bal_set_[0]);
         bool b = !bal_r_ || set_once(bal_r_, std::min(r, mixer_ctl_get_range_max(bal_r_)), bal_set_[1]);
-        int i = volume_index(value);
-        bool c = set_once(left_, i, index_set_[0]);
-        bool d = !*fd::board::kCtlRight || set_once(right_, i, index_set_[1]);
-        return c && d && a && b;
+        if constexpr (kDspFineGain) {
+            int i = volume_index_up(value);
+            int db2 = fd::board::kVolumeIndexDb2[i] + kMaxVolume - std::clamp(value, 0, kMaxVolume);
+            if (i > index_set_[0]) {
+                bool more = db2 > fine_set_;
+                if (!write_fine(db2))
+                    return false;
+                if (more)
+                    sleep_us(kFineRiseUs);
+                return write_index(i) && a && b;
+            }
+            bool c = write_index(i);
+            return write_fine(db2) && c && a && b;
+        }
+        return write_index(volume_index(value)) && a && b;
     }
     int raw = kMaxVolume - std::clamp(value, 0, kMaxVolume);
     int l = 0, r = 0;
@@ -168,6 +183,23 @@ bool AlsaMixer::write_volume(int value)
     bool a = mixer_ctl_set_value(left_, 0, l) == 0;
     bool b = mixer_ctl_set_value(right_, 0, r) == 0;
     return a && b;
+}
+
+bool AlsaMixer::write_index(int i)
+{
+    bool c = set_once(left_, i, index_set_[0]);
+    bool d = !*fd::board::kCtlRight || set_once(right_, i, index_set_[1]);
+    return c && d;
+}
+
+bool AlsaMixer::write_fine(int db2)
+{
+    if (db2 == fine_set_)
+        return true;
+    if (!fine_ || !fine_->set_fine_gain(uint32_t(std::lround(8192.0 * std::pow(10.0, -db2 / 40.0)))))
+        return false;
+    fine_set_ = db2;
+    return true;
 }
 
 bool AlsaMixer::paths_settled(uint32_t& v)

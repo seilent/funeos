@@ -17575,6 +17575,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         }
         route = std::make_unique<fa::RouteSink>(dac, &bt_pipe);
         mixer = std::make_unique<fa::BoardMixer>(board::kPcmCard);
+        mixer->bind_fine(sink.get());
         engine = fa::board_engine(route.get(), mixer.get());
         if (engine) {
             engine->set_coax_route(wired.get());

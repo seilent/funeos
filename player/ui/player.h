@@ -84,7 +84,8 @@ inline int scale_n(int p, int top)
         int n = kVolumeSteps[(size_t)s];
         if (r)
             n += r * (kVolumeSteps[(size_t)s + 1] - n) / 99;
-        if constexpr (board::kVolumeLaw == board::VolumeLaw::Index && std::size(board::kVolumeIndexDb2) > 1)
+        if constexpr (board::kVolumeLaw == board::VolumeLaw::Index && std::size(board::kVolumeIndexDb2) > 1 &&
+                      !fa::kDspFineGain)
             n = fa::kMaxVolume + board::kVolumeIndexDb2[fa::volume_index(n)];
         return n;
     }

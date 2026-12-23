@@ -231,6 +231,11 @@ public:
         (void)size;
         return 0;
     }
+    virtual bool set_fine_gain(uint32_t q13)
+    {
+        (void)q13;
+        return false;
+    }
 };
 
 class Mixer {
@@ -256,6 +261,7 @@ public:
     virtual int port_found() const { return -1; }
     virtual bool route_kept() const { return false; }
     virtual bool paths_settled(uint32_t&) { return false; }
+    virtual void bind_fine(Sink*) {}
 };
 
 inline uint32_t out_bytes(OutFormat f)

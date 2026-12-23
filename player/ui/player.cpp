@@ -2829,7 +2829,7 @@ int Player::curve_target(int num, int vol, int detents) const
     } else {
         do
             p = std::clamp(p + detents * step_pct_, 0, 100);
-        while (p > 0 && p < 100 && scale_n(p, max_) == vol);
+        while (!fa::kDspFineGain && p > 0 && p < 100 && scale_n(p, max_) == vol);
     }
     return p;
 }

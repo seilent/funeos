@@ -1,5 +1,6 @@
 #include "agmsink.h"
 #include "../../board/board.h"
+#include "engine.h"
 #include "ratestage.h"
 #include <agm/agm_api.h>
 #include <algorithm>
@@ -8,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <ctime>
+#include <poll.h>
 #include <pthread.h>
 #include <sys/eventfd.h>
 #include <sys/mman.h>
@@ -25,8 +27,10 @@ constexpr const char* kIntf = "MI2S-LPAIF_VA-RX-PRIMARY";
 constexpr uint32_t kKeyStream = 0xA1000000, kKeyDevice = 0xA2000000, kKeyVolume = 0xA4000000, kKeyRate = 0xA5000000,
                    kKeyBits = 0xA6000000, kKeyInstance = 0xAB000000, kKeyGain = 0xD2000000;
 constexpr uint32_t kStreamUll = 0xA1000011, kDeviceHeadphone = 0xA2000002, kInstance = 1;
-constexpr uint32_t kTagShmemEp = 0xC0000001, kTagHwEpRx = 0xC0000004, kTagPcmConv = 0xC0000010;
-constexpr uint32_t kParamPcmOut = 0x08001008, kParamPowerMode = 0x08001176, kEventWatermark = 0x0800101C;
+constexpr uint32_t kTagShmemEp = 0xC0000001, kTagHwEpRx = 0xC0000004, kTagPcmConv = 0xC0000010,
+                   kTagVolume = 0xC000000D;
+constexpr uint32_t kParamPcmOut = 0x08001008, kParamPowerMode = 0x08001176, kEventWatermark = 0x0800101C,
+                   kParamGain = 0x08001035;
 constexpr uint32_t kMediaPcm = 0x09001000, kPowerModeXoOff = 1;
 constexpr uint32_t kMaxAifs = 64;
 constexpr size_t kCtlStack = 1 << 20;
@@ -163,6 +167,7 @@ public:
         stage_.require(required);
         return 0;
     }
+    bool set_fine_gain(uint32_t q13) override;
 
 private:
     static void* ctl_main(void* self);
@@ -173,6 +178,7 @@ private:
     bool agm_up();
     int do_open();
     void do_close();
+    int put_gain();
     bool read_index(uint32_t& index) const;
     bool start();
     void refresh();
@@ -182,13 +188,15 @@ private:
     int put_frames(const uint8_t* p, uint32_t frames);
 
     RateStage stage_;
-    int efd_ = -1, req_fd_ = -1, done_fd_ = -1;
+    int efd_ = -1, req_fd_ = -1, done_fd_ = -1, greq_fd_ = -1, gdone_fd_ = -1;
     pthread_t ctl_{};
     bool ctl_ok_ = false;
     std::atomic<uint32_t> op_{0};
     std::atomic<int> rc_{0};
+    std::atomic<int> grc_{0};
+    std::atomic<uint32_t> gain_q13_{8192};
     bool inited_ = false, connected_ = false, session_ = false;
-    uint32_t aif_ = 0, want_period_ = 0, want_count_ = 0;
+    uint32_t aif_ = 0, want_period_ = 0, want_count_ = 0, vol_miid_ = 0;
     uint64_t handle_ = 0;
     uint8_t* ring_ = nullptr;
     PosBuf* pos_ = nullptr;
@@ -214,7 +222,9 @@ AgmSink::AgmSink() : stage_(kStageCap)
     efd_ = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     req_fd_ = eventfd(0, EFD_CLOEXEC);
     done_fd_ = eventfd(0, EFD_CLOEXEC);
-    if (efd_ < 0 || req_fd_ < 0 || done_fd_ < 0) {
+    greq_fd_ = eventfd(0, EFD_CLOEXEC);
+    gdone_fd_ = eventfd(0, EFD_CLOEXEC);
+    if (efd_ < 0 || req_fd_ < 0 || done_fd_ < 0 || greq_fd_ < 0 || gdone_fd_ < 0) {
         fprintf(stderr, "funeos: agm eventfd failed: %s\n", strerror(errno));
         return;
     }
@@ -235,7 +245,7 @@ AgmSink::~AgmSink()
         call(Op::Quit);
         pthread_join(ctl_, nullptr);
     }
-    for (int fd : {efd_, req_fd_, done_fd_})
+    for (int fd : {efd_, req_fd_, done_fd_, greq_fd_, gdone_fd_})
         if (fd >= 0)
             ::close(fd);
 }
@@ -244,7 +254,23 @@ void* AgmSink::ctl_main(void* self)
 {
     AgmSink* s = static_cast<AgmSink*>(self);
     for (;;) {
+        pollfd p[2] = {{s->req_fd_, POLLIN, 0}, {s->greq_fd_, POLLIN, 0}};
+        if (poll(p, 2, -1) < 0) {
+            if (errno == EINTR)
+                continue;
+            return nullptr;
+        }
         uint64_t v = 0;
+        if (p[1].revents & POLLIN) {
+            if (!read_all(s->greq_fd_, v))
+                return nullptr;
+            s->grc_.store(s->put_gain(), std::memory_order_release);
+            v = 1;
+            ssize_t r = ::write(s->gdone_fd_, &v, sizeof v);
+            (void)r;
+        }
+        if (!(p[0].revents & POLLIN))
+            continue;
         if (!read_all(s->req_fd_, v))
             return nullptr;
         Op op = Op(s->op_.load(std::memory_order_acquire));
@@ -273,6 +299,28 @@ int AgmSink::call(Op op)
     if (::write(req_fd_, &v, sizeof v) != ssize_t(sizeof v) || !read_all(done_fd_, v))
         return -EIO;
     return rc_.load(std::memory_order_acquire);
+}
+
+int AgmSink::put_gain()
+{
+    if (!session_ || !vol_miid_)
+        return 0;
+    uint32_t g = gain_q13_.load(std::memory_order_acquire);
+    int rc = aif_param(aif_, vol_miid_, kParamGain, &g, sizeof g);
+    if (rc)
+        fail("volume gain", rc);
+    return rc;
+}
+
+bool AgmSink::set_fine_gain(uint32_t q13)
+{
+    gain_q13_.store(q13, std::memory_order_release);
+    if (!ctl_ok_)
+        return false;
+    uint64_t v = 1;
+    if (::write(greq_fd_, &v, sizeof v) != ssize_t(sizeof v) || !read_all(gdone_fd_, v))
+        return false;
+    return grc_.load(std::memory_order_acquire) == 0;
 }
 
 void AgmSink::on_event(uint32_t, agm_event_cb_params* p, void* self)
@@ -356,7 +404,8 @@ int AgmSink::do_open()
         step = "tag info";
     uint32_t ep = step ? 0 : miid_of(tags_, tsize, kTagShmemEp), hw = step ? 0 : miid_of(tags_, tsize, kTagHwEpRx),
              conv = step ? 0 : miid_of(tags_, tsize, kTagPcmConv);
-    if (!step && (!ep || !hw)) {
+    vol_miid_ = step || !kDspFineGain ? 0 : miid_of(tags_, tsize, kTagVolume);
+    if (!step && (!ep || !hw || (kDspFineGain && !vol_miid_))) {
         rc = -ENOENT;
         step = "graph modules";
     }
@@ -366,6 +415,9 @@ int AgmSink::do_open()
         session_ = true;
     if (!step && conv && (rc = pcm_out(aif_, conv)))
         step = "pcm converter";
+    uint32_t g = gain_q13_.load(std::memory_order_acquire);
+    if (!step && vol_miid_ && (rc = aif_param(aif_, vol_miid_, kParamGain, &g, sizeof g)))
+        step = "volume gain";
     uint32_t pm = kPowerModeXoOff;
     if (!step && (rc = aif_param(aif_, hw, kParamPowerMode, &pm, sizeof pm)))
         step = "power mode";
@@ -453,6 +505,7 @@ void AgmSink::do_close()
     pos_ = nullptr;
     ring_bytes_ = 0;
     handle_ = 0;
+    vol_miid_ = 0;
     session_ = connected_ = false;
 }
 

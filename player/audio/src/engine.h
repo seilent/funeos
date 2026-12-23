@@ -52,6 +52,19 @@ inline int volume_index(int value)
     return i;
 }
 
+inline constexpr bool kDspFineGain = fd::board::kAudioAgm && fd::board::kVolumeLaw == fd::board::VolumeLaw::Index &&
+                                     sizeof fd::board::kVolumeIndexDb2 / sizeof fd::board::kVolumeIndexDb2[0] > 1;
+
+inline int volume_index_up(int value)
+{
+    int db2 = std::max(0, std::min(kMaxVolume, value)) - kMaxVolume;
+    int last = int(sizeof fd::board::kVolumeIndexDb2 / sizeof fd::board::kVolumeIndexDb2[0]) - 1;
+    int i = 0;
+    while (i < last && fd::board::kVolumeIndexDb2[i] < db2)
+        i++;
+    return i;
+}
+
 enum class LiveEnd : uint32_t { None, Eof, ReadError, PollError, Fionread, Command, Lock };
 
 inline const char* live_end_name(uint32_t why)

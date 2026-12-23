@@ -157,9 +157,12 @@ public:
     bool hard_mute() const override { return mixer_ && hard_mute_; }
     bool route_kept() const override { return mixer_ && route_kept_; }
     bool paths_settled(uint32_t& v) override;
+    void bind_fine(Sink* s) override { fine_ = s; }
 
 private:
     bool write_volume(int value);
+    bool write_index(int i);
+    bool write_fine(int db2);
 
     unsigned card_ = 0;
     std::string table_root_;
@@ -178,6 +181,8 @@ private:
     struct mixer_ctl* bal_r_ = nullptr;
     int bal_set_[2] = {-1, -1};
     int index_set_[2] = {-1, -1};
+    Sink* fine_ = nullptr;
+    int fine_set_ = 0;
     int balance_ = 0;
     int volume_ = 0;
     bool muted_ = false;

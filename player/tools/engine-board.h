@@ -4,6 +4,7 @@
 
 namespace fd::board {
 
+constexpr bool kAudioAgm = false;
 constexpr BackendKind kBackend = BackendKind::Cpu;
 constexpr bool kBtCleared = true;
 constexpr long kCmaKb = 0;
@@ -55,6 +56,7 @@ constexpr bool kOutPace = false;
 constexpr uint32_t kStreamMoovKb = 2048;
 constexpr bool kUsbDac = true;
 constexpr int kVolumeIndexDb2[] = {-255};
+constexpr VolumeLaw kVolumeLaw = VolumeLaw::Attenuation;
 constexpr bool kVolumeRamp = true;
 constexpr WvCost kWvCost{-0.0014, 0.0047, {1.49, 7.85, 29.40}, 3.19, 58};
 constexpr uint32_t kApeExtraMax = 96000;

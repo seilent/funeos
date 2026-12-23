@@ -175,6 +175,7 @@ uint16_t DevTree::cls_setting(int key)
     case K::Eq:
     case K::EarEq:
     case K::Replaygain:
+    case K::Normalization:
         return kClsVol;
     case K::ChargeLimit:
     case K::ChargeSpeed:

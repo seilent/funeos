@@ -129,6 +129,7 @@ public:
         BtHybrid,
         SampleRate,
         Replaygain,
+        Normalization,
         Crossfade,
         Eq,
         Folders,

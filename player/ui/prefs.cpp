@@ -31,6 +31,7 @@ const char* kBackgrounds[] = {"gray", "black"};
 const char* kUiStyles[] = {"fune", "rail", "flood", "strip", "stripOnBlack"};
 const char* kColorSchemes[] = {"teal", "red"};
 const char* kReplayGains[] = {"off", "track", "album"};
+const char* kNormalizations[] = {"off", "normal", "quiet"};
 const char* kCrossfeeds[] = {"off", "default", "chuMoy", "janMeier"};
 const char* kTubes[] = {"off", "low", "mid", "high"};
 const char* kPlayThrough[] = {"off", "folders", "albums", "playlist", "library"};
@@ -536,6 +537,7 @@ std::string prefs_text(const Prefs& p)
     kv("powerOnVolume", std::to_string(listed));
     kv("powerOnScale", std::to_string(p.power_on_volume));
     kv("replaygain", kReplayGains[(int)p.replaygain]);
+    kv("normalization", kNormalizations[(int)p.normalization]);
     kv("crossfade", std::to_string(p.crossfade_s));
     kv("crossfeed", kCrossfeeds[(int)p.crossfeed]);
     kv("tube", kTubes[(int)p.tube]);
@@ -948,6 +950,10 @@ Prefs parse_prefs(const std::string& text, PrefsRead* read)
             for (int i = 0; i < 3; i++)
                 if (v == kReplayGains[i])
                     p.replaygain = (ReplayGain)i;
+        } else if (k == "normalization") {
+            for (int i = 0; i < 3; i++)
+                if (v == kNormalizations[i])
+                    p.normalization = (Normalization)i;
         } else if (k == "crossfeed") {
             for (int i = 0; i <= fa::kXfeedPresets; i++)
                 if (v == kCrossfeeds[i])

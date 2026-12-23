@@ -136,6 +136,8 @@ RowDesc desc(K k, BtRole role)
         return fixed("sampleRate", kind::info, {flag::readOnly});
     case K::Replaygain:
         return words("replaygain", kind::choice, true, {"off", "track", "album"}, {"OFF", "TRACK", "ALBUM"});
+    case K::Normalization:
+        return words("normalization", kind::choice, true, {"off", "normal", "quiet"}, {"OFF", "NORMAL", "QUIET"});
     case K::BtAudio:
         return words("btAudio", kind::toggle, true, toggle, toggle_words);
     case K::BtHybrid: {
@@ -438,6 +440,7 @@ bool web_row(K k)
     case K::Tube:
     case K::Width:
     case K::Replaygain:
+    case K::Normalization:
     case K::Crossfade:
     case K::Rescan:
     case K::Artists:

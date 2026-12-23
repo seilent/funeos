@@ -46,7 +46,8 @@ shot_list=(home home:full home:full:off home:full:wrapbt home:full:wrapbtpast qp
     settings:500:editkey:filter:1 settings:500:editkey:filter:2 settings:500:editkey:filter:3
     settings:500:editkey:filter:4 settings:500:editkey:filter:5 settings:500:editkey:filter:6
     settings:500:editkey:filter:7 settings:500:editkey:replaygain settings:500:editkey:replaygain:1
-    settings:500:editkey:replaygain:2 settings:500:editkey:crossfade settings:500:editkey:crossfade:2
+    settings:500:editkey:replaygain:2 settings:500:editkey:normalization settings:500:editkey:normalization:1
+    settings:500:editkey:crossfade settings:500:editkey:crossfade:2
     settings:500:editkey:crossfade:4 settings:500:editkey:crossfeed settings:500:editkey:crossfeed:1
     settings:500:editkey:crossfeed:2 settings:500:editkey:crossfeed:3 settings:500:editkey:tube settings:500:editkey:tube:1
     settings:500:editkey:tube:2 settings:500:editkey:tube:3 settings:500:editkey:width settings:500:editkey:width:1
@@ -212,6 +213,7 @@ if [[ $qwerty == 1 ]]; then
         kb:300:cycle kb:500:cycle)
 fi
 [[ $board == r1 ]] && shot_list+=(settings:500:editkey:priority:navon settings:500:editkey:replaygain:navon
+    settings:500:editkey:normalization:navon
     settings:500:editkey:resume:navon settings:500:editkey:saver:navon settings:500:editkey:offkeys:navon
     settings:500:editkey:gain:navon settings:500:editkey:chargespeed:navon)
 shot_list+=(settings:500:priority:bluetooth settings:500:priority:headphones settings:500:editkey:priority
@@ -278,7 +280,9 @@ shot_list+=(btnp:1000:noshuffle:norepeat btnp:1000:noshuffle btnp:1000:norepeat)
     reader:500:chrome reader:500:sheet reader:500:turn reader:500:turns)
 [[ $board == v1 ]] && shot_list+=(album:2500:2:1)
 shot_list+=("${kb_list[@]}")
-accentoff_list=(settings:500:accent:accentoff settings:500:editkey:replaygain:1:accentoff hub:songs:9:play:accentoff
+accentoff_list=(settings:500:accent:accentoff settings:500:editkey:replaygain:1:accentoff
+    settings:500:editkey:normalization:normal:accentoff settings:500:focus:normalization:normal:accentoff
+    hub:songs:9:play:accentoff
     hub:albums:play:accentoff album:2500:2:2:play:accentoff "$kb_shade:accentoff" bt:500:pairing:open:accentoff
     btpair:500:open:accentoff hub:songs:@夢に見せる:play:up:accentoff)
 shot_list+=("${accentoff_list[@]}")
@@ -364,7 +368,8 @@ fi
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(usbdialog:500:cancel)
 [[ $board == dx160 ]] && shot_list+=(np:500:1:lineout vol:300:lineout clock:1000:vol:lineout)
 sub_list=(settings:500:focus:priority settings:500:focus:gain settings:500:focus:dsdoutput settings:500:focus:crossfeed
-    settings:500:focus:tube settings:500:focus:width settings:500:focus:replaygain settings:500:focus:resume
+    settings:500:focus:tube settings:500:focus:width settings:500:focus:replaygain settings:500:focus:normalization
+    settings:500:focus:normalization:normal settings:500:focus:normalization:quiet settings:500:focus:resume
     settings:500:focus:quickplay settings:500:focus:artistphoto settings:500:focus:npwhenidle settings:500:focus:kanakeys settings:500:focus:samplerate:nooutput
     settings:500:focus:lockknob settings:500:focus:offkeys settings:500:focus:usbmode settings:500:focus:phoneapp
     settings:500:focus:scrobble settings:500:focus:format settings:500:focus:eareq:earlong

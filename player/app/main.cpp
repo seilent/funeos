@@ -7392,6 +7392,12 @@ std::string fonts_dir();
                                 app.event(std_event({Ev::TouchUp, t + 50, x, y}), t + 50);
                             }});
         };
+        if (f.size() > 4 && f[3] == "normalization" && (f[4] == "normal" || f[4] == "quiet")) {
+            Prefs pr = shot_prefs.get();
+            pr.normalization = f[4] == "quiet" ? Normalization::Quiet : Normalization::Normal;
+            shot_prefs.set(pr, 0);
+            app.set_prefs(&shot_prefs);
+        }
         if (how == "edit") {
             key(at, Ev::KnobSelect);
             at = knob(at + 500, num(3, 1)) - 120;
@@ -7427,6 +7433,7 @@ std::string fonts_dir();
                 {"balance", K::Balance},         {"filter", K::Filter},       {"clock", K::ClockFormat},
                 {"percent", K::BatteryPercent},  {"statvol", K::StatusVolume}, {"quickplay", K::Quickplay}, {"brightness", K::Brightness},
                 {"artistphoto", K::ArtistPhoto}, {"npwhenidle", K::NpWhenIdle}, {"kanakeys", K::KanaKeys}, {"replaygain", K::Replaygain},
+                {"normalization", K::Normalization},
                 {"crossfade", K::Crossfade},     {"crossfeed", K::Crossfeed}, {"tube", K::Tube}, {"playthrough", K::PlayThrough},
                 {"resume", K::Resume},
                 {"whenidle", K::WhenIdle},       {"volume", K::VolumeStep},
@@ -7673,6 +7680,7 @@ std::string fonts_dir();
                 {"samplerate", K::SampleRate},
                 {"width", K::Width},
                 {"replaygain", K::Replaygain},   {"resume", K::Resume},
+                {"normalization", K::Normalization},
                 {"quickplay", K::Quickplay},
                 {"artistphoto", K::ArtistPhoto}, {"npwhenidle", K::NpWhenIdle}, {"kanakeys", K::KanaKeys}, {"lockknob", K::LockKnob}, {"offkeys", K::OffKeys},
                 {"powermenu", K::PowerMenu},

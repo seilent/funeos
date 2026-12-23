@@ -28,6 +28,7 @@ enum class FourthKey : uint8_t { Play, Previous };
 enum class ClockMode : uint8_t { H24, H12, Off };
 enum class Background : uint8_t { Gray, Black };
 enum class ReplayGain : uint8_t { Off, Track, Album };
+enum class Normalization : uint8_t { Off, Normal, Quiet };
 enum class Crossfeed : uint8_t { Off, Default, ChuMoy, JanMeier };
 enum class Tube : uint8_t { Off, Low, Mid, High };
 enum class LyricsStyle : uint8_t { Text, MV };
@@ -78,7 +79,8 @@ constexpr const char* kSyncKeys[] = {"volumeStep", "crossfeed", "tube", "stereoW
                                      "playThrough", "resume", "accentHue", "accentOff", "clock", "batteryPercent",
                                      "statusVolume", "saverMode", "screenLock", "saverLyricsScene", "saverBlur",
                                      "quickplay", "artistPhoto", "navBar", "navOrder", "navButton", "screenOffSeconds",
-                                     "idleShutdownMinutes", "screenOffKeys", "lockKnob", "inlineRemote", "kanaKeys"};
+                                     "idleShutdownMinutes", "screenOffKeys", "lockKnob", "inlineRemote", "kanaKeys",
+                                     "normalization"};
 constexpr const char* kSyncExtra[] = {"eqModeHeadphones", "eqModeBluetooth", "eqOnHeadphones", "eqOnBluetooth",
                                       "eqHeadphones", "eqBluetooth", "eqGraphicHeadphones", "eqGraphicBluetooth"};
 
@@ -157,6 +159,7 @@ struct Prefs {
     int max_volume = (int)(tok::settings_maxVolumeDefault >> kFxBits);
     int power_on_volume = 0;
     ReplayGain replaygain = ReplayGain::Off;
+    Normalization normalization = Normalization::Off;
     int crossfade_s = (int)(tok::settings_crossfadeDefault >> kFxBits);
     Crossfeed crossfeed = Crossfeed::Off;
     Tube tube = Tube::Off;
@@ -193,7 +196,7 @@ struct Prefs {
                bt_phones_a2dp == o.bt_phones_a2dp && bt_pick == o.bt_pick && filter == o.filter &&
                output_gain == o.output_gain && led == o.led && led_map == o.led_map && led_levels == o.led_levels &&
                dsd_output == o.dsd_output && jack_output == o.jack_output && balance == o.balance &&
-               max_volume == o.max_volume && power_on_volume == o.power_on_volume && replaygain == o.replaygain && crossfade_s == o.crossfade_s &&
+               max_volume == o.max_volume && power_on_volume == o.power_on_volume && replaygain == o.replaygain && normalization == o.normalization && crossfade_s == o.crossfade_s &&
                crossfeed == o.crossfeed && tube == o.tube && width == o.width && resume == o.resume &&
                companion == o.companion && companion_phone == o.companion_phone && dev_name == o.dev_name &&
                bt_audio == o.bt_audio && bt_hybrid == o.bt_hybrid && bt_radio == o.bt_radio &&

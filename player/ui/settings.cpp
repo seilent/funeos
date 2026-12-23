@@ -58,6 +58,7 @@ const char* key_sub(SettingsPage::Key k)
     case K::Tube: return "add tube harmonics on the jack";
     case K::Width: return "widen or narrow the stereo on the jack";
     case K::Replaygain: return "even out volume with ReplayGain tags";
+    case K::Normalization: return "even out songs with no ReplayGain tags";
     case K::Format: return "erases everything on the card";
     case K::Artists: return "who shows on the artists page";
     case K::PlayThrough: return "what plays when the queue ends";
@@ -117,6 +118,7 @@ const char* kBackgroundNames[] = {"gray", "black"};
 const char* kStyleNames[] = {"fune", "rail", "flood", "strip", "strip dark"};
 const char* kSchemeNames[] = {"teal", "red"};
 const char* kReplayGainNames[] = {"off", "track", "album"};
+const char* kNormalizationNames[] = {"off", "normal", "quiet"};
 const char* kCrossfeedNames[] = {"off", "default", "chu moy", "jan meier"};
 const char* kTubeNames[] = {"off", "low", "mid", "high"};
 static_assert(sizeof board::kFilters / sizeof *board::kFilters == (size_t)(tok::settings_filterCount >> kFxBits),
@@ -319,6 +321,7 @@ bool SettingsPage::editable(const SRow& r) const
     case Key::DsdOutput:
     case Key::JackOutput:
     case Key::Replaygain:
+    case Key::Normalization:
     case Key::Crossfade:
     case Key::Crossfeed:
     case Key::Tube:
@@ -474,6 +477,7 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     row(Key::Tube, "tube", kTubeNames[(int)prefs_.tube], false);
     row(Key::Width, "stereo width", prefs_.width == kWidths[0] ? "off" : std::to_string(prefs_.width) + "%", false);
     row(Key::Replaygain, "replaygain", kReplayGainNames[(int)prefs_.replaygain], false);
+    row(Key::Normalization, "normalization", kNormalizationNames[(int)prefs_.normalization], false);
     row(Key::Crossfade, "crossfade", off_or(prefs_.crossfade_s, "s"), false);
     pv = Pivot::Library;
     row(Key::Folders, "library folders", "", true);
@@ -1181,6 +1185,7 @@ SettingsPage::RowKind SettingsPage::row_kind(Key k) const
         return RowKind::Live;
     case Key::MaxVolume:
     case Key::Replaygain:
+    case Key::Normalization:
     case Key::Crossfeed:
     case Key::Tube:
     case Key::Width:
@@ -1256,6 +1261,7 @@ std::vector<int> SettingsPage::codes(Key k) const
         n = 3;
         break;
     case Key::Replaygain:
+    case Key::Normalization:
     case Key::Resume:
     case Key::Saver:
     case Key::ClockFormat:
@@ -1387,6 +1393,8 @@ int SettingsPage::get(Key k, const Prefs& p) const
         return p.filter;
     case Key::Replaygain:
         return (int)p.replaygain;
+    case Key::Normalization:
+        return (int)p.normalization;
     case Key::Crossfade:
         return p.crossfade_s;
     case Key::Crossfeed:
@@ -1554,6 +1562,9 @@ void SettingsPage::put(Key k, Prefs& p, int v) const
         break;
     case Key::Replaygain:
         p.replaygain = (ReplayGain)v;
+        break;
+    case Key::Normalization:
+        p.normalization = (Normalization)v;
         break;
     case Key::Crossfade:
         p.crossfade_s = v;

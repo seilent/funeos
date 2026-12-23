@@ -131,6 +131,24 @@ std::vector<uint8_t> scrob_state_bytes(const ScrobState& s);
 bool scrob_state_parse(const std::vector<uint8_t>& b, ScrobState& s);
 void scrob_state_clamp(ScrobState& s, int64_t wall);
 
+struct ScrobDevSvc {
+    uint32_t rev = 0;
+    bool refused = false;
+    uint32_t refused_rev = 0, parked_rev = 0;
+    int64_t parked_until = 0;
+};
+
+struct ScrobDevState {
+    uint32_t next_rev = 1;
+    ScrobDevSvc svc[kScrobSvcs];
+};
+
+std::vector<uint8_t> scrob_devstate_bytes(const ScrobDevState& s);
+bool scrob_devstate_parse(const std::vector<uint8_t>& b, ScrobDevState& s);
+void scrob_devstate_fit(ScrobDevState& s, const ScrobAuthSet& dev);
+bool scrob_authdev_seal(const SealKey& key, const std::string& plain, std::string& sealed);
+bool scrob_authdev_open(const SealKey& key, const std::string& sealed, std::string& plain);
+
 class ScrobSend : public LinkScrob {
 public:
     explicit ScrobSend(const ScrobOptions& o);
@@ -160,6 +178,13 @@ public:
     int64_t confirmed_s() const { return set_.confirmed_s; }
     uint8_t enabled() const { return set_.enabled; }
     uint64_t inflight() const { return req_.id; }
+    bool loaded() const { return loaded_; }
+    bool device_in_use() const { return phone_.empty(); }
+    const ScrobAuthSet& device_set() const { return dev_; }
+    uint8_t device_refused() const;
+    uint8_t device_parked() const;
+    bool device_login(int s, ScrobLogin l);
+    bool device_logout(int s);
 
     int auth(const std::string& device, uint32_t rev, bool confirm, uint8_t enabled,
              std::vector<LinkScrobLogin>& logins) override;
@@ -183,10 +208,11 @@ private:
     struct Job {
         std::mutex mu;
         bool done = false, ok = false;
-        ScrobAuthSet set;
+        ScrobAuthSet set, dev;
         ScrobState state;
+        ScrobDevState stdev;
         ScrobOwnRec own[kScrobSvcs];
-        bool has_set = false, has_state = false, own_doubt = false;
+        bool has_set = false, has_state = false, own_doubt = false, has_dev = false, has_stdev = false;
     };
     struct Entry {
         uint32_t seq = 0;
@@ -196,8 +222,8 @@ private:
     };
     struct Win {
         bool open = false, bringup = false, pass = false, checked = false, checking = false, sending = false;
-        bool own_ready = false, placed = false;
-        uint32_t gen = 0, own_fails = 0, stamps = 0;
+        bool own_ready = false, placed = false, dev = false;
+        uint32_t gen = 0, own_fails = 0, stamps = 0, rev = 0;
         std::string key;
         uint64_t log = 0;
         std::vector<Entry> e;
@@ -214,9 +240,9 @@ private:
         uint64_t id = 0, log = 0;
         Kind kind = Kind::None;
         int svc = 0;
-        uint32_t gen = 0, last = 0;
+        uint32_t gen = 0, last = 0, rev = 0;
         int64_t deadline = -1, orphan = -1;
-        bool cancelled = false;
+        bool cancelled = false, dev = false;
         std::vector<size_t> batch;
         std::vector<uint32_t> seqs;
         size_t seg_a = 0, seg_b = 0;
@@ -227,11 +253,17 @@ private:
         int64_t at = -1, ring_from = -1;
     };
 
+    const ScrobAuthSet& use() const { return phone_.empty() ? dev_ : set_; }
+    uint32_t use_rev(int s) const { return phone_.empty() ? stdev_.svc[s].rev : set_.rev; }
+    uint32_t set_rev() const { return phone_.empty() ? dev_.rev : set_.rev; }
     bool usable(int64_t wall) const;
     int64_t utc(int64_t wall) const;
     void clamp(int64_t wall);
-    bool refused_now(int s) const;
-    bool parked_now(int s, int64_t wall) const;
+    bool refused_now(bool dev, int s) const;
+    bool parked_now(bool dev, int s, int64_t wall) const;
+    void refuse(int s, bool dev, uint32_t rev);
+    void park(int s, bool dev, uint32_t rev, int64_t until);
+    void write_dev(bool auth);
     ScrobMarks& marks(uint64_t log);
     const ScrobMarks* find_marks(uint64_t log) const;
     void load_done(int64_t now, const ScrobFacts& f);
@@ -273,9 +305,12 @@ private:
     bool loaded_ = false, quiet_ = false, probe_ = false, held_ = false, own_dirty_ = false, check_off_[kScrobSvcs] = {};
     bool fetch_ = false, form_ = false;
     int auth_code_ = -2;
-    ScrobAuthSet set_, pending_;
+    ScrobAuthSet set_, pending_, dev_;
     int64_t disk_confirmed_ = 0;
     ScrobState st_;
+    ScrobDevState stdev_;
+    std::shared_ptr<std::atomic<uint32_t>> dev_failed_ = std::make_shared<std::atomic<uint32_t>>(0);
+    uint32_t dev_failed_seen_ = 0;
     ScrobOwnRec own_[kScrobSvcs];
     Win win_;
     Req req_;

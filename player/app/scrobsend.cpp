@@ -30,6 +30,9 @@ namespace {
 
 constexpr const char* kAuthContext = "scrob/auth.bin";
 constexpr SealKind kAuthSeal{kScrobAuthSealId, kScrobAuthSealLabel};
+constexpr const char* kAuthDevContext = "scrob/authdev.bin";
+constexpr SealKind kAuthDevSeal{kScrobAuthDevSealId, kScrobAuthDevSealLabel};
+constexpr uint8_t kStateDevVersion = 1;
 constexpr int64_t kDayS = 86400;
 const int kOrder[kScrobSvcs] = {kScrobLastFm, kScrobListenBrainz};
 const char* const kSvcName[kScrobSvcs] = {"lastfm", "listenbrainz"};
@@ -104,6 +107,56 @@ void wipe_bytes(std::vector<uint8_t>& v)
 }
 
 bool contains(const std::vector<uint32_t>& v, uint32_t x) { return std::find(v.begin(), v.end(), x) != v.end(); }
+
+void login_wipe(ScrobLogin& l)
+{
+    svc_wipe(l.user);
+    svc_wipe(l.secret);
+    svc_wipe(l.key);
+    svc_wipe(l.api_secret);
+    l.has = false;
+}
+
+bool open_set(const std::string& dir, const char* kn, const char* bn, bool dev, ScrobAuthSet& set)
+{
+    std::vector<uint8_t> key, sealed;
+    bool ok = false;
+    if (read_file(file(dir, kn), key, 64) && key.size() == kSealKeyBytes &&
+        read_file(file(dir, bn), sealed, 64 * 1024)) {
+        SealKey v;
+        std::string plain, s(sealed.begin(), sealed.end());
+        v.set(key.data(), key.size());
+        if (dev ? scrob_authdev_open(v, s, plain) : scrob_auth_open(v, s, plain))
+            ok = scrob_auth_parse(plain, set);
+        svc_wipe(plain);
+    }
+    wipe_bytes(key);
+    return ok;
+}
+
+bool seal_set(const std::string& dir, const char* kn, const char* bn, bool dev, ScrobAuthSet& set)
+{
+    own_dir(dir);
+    std::vector<uint8_t> key;
+    std::string kp = file(dir, kn);
+    if (!read_file(kp, key, 64) || key.size() != kSealKeyBytes) {
+        key.assign(kSealKeyBytes, 0);
+        if (!seal_random(key.data(), key.size()) || !write_secret(kp, key.data(), key.size())) {
+            wipe_bytes(key);
+            scrob_auth_wipe(set);
+            return false;
+        }
+    }
+    SealKey v;
+    v.set(key.data(), key.size());
+    wipe_bytes(key);
+    std::string plain = scrob_auth_bytes(set), sealed;
+    scrob_auth_wipe(set);
+    bool ok = (dev ? scrob_authdev_seal(v, plain, sealed) : scrob_auth_seal(v, plain, sealed)) &&
+              write_secret(file(dir, bn), sealed.data(), sealed.size());
+    svc_wipe(plain);
+    return ok;
+}
 
 }
 
@@ -200,13 +253,8 @@ bool scrob_auth_parse(const std::string& b, ScrobAuthSet& a)
 
 void scrob_auth_wipe(ScrobAuthSet& a)
 {
-    for (ScrobLogin& l : a.login) {
-        svc_wipe(l.user);
-        svc_wipe(l.secret);
-        svc_wipe(l.key);
-        svc_wipe(l.api_secret);
-        l.has = false;
-    }
+    for (ScrobLogin& l : a.login)
+        login_wipe(l);
     a.rev = 0;
     a.enabled = 0;
     a.confirmed_s = 0;
@@ -221,6 +269,66 @@ bool scrob_auth_seal(const SealKey& key, const std::string& plain, std::string& 
 bool scrob_auth_open(const SealKey& key, const std::string& sealed, std::string& plain)
 {
     return key.open(kAuthSeal, kAuthContext, sealed, plain);
+}
+
+bool scrob_authdev_seal(const SealKey& key, const std::string& plain, std::string& sealed)
+{
+    return key.seal(kAuthDevSeal, kAuthDevContext, plain, sealed);
+}
+
+bool scrob_authdev_open(const SealKey& key, const std::string& sealed, std::string& plain)
+{
+    return key.open(kAuthDevSeal, kAuthDevContext, sealed, plain);
+}
+
+std::vector<uint8_t> scrob_devstate_bytes(const ScrobDevState& s)
+{
+    std::vector<uint8_t> b;
+    put(b, kScrobStateDevMagic);
+    put(b, kStateDevVersion);
+    put(b, s.next_rev);
+    for (const ScrobDevSvc& v : s.svc) {
+        put(b, v.rev);
+        put(b, (uint8_t)v.refused);
+        put(b, v.refused_rev);
+        put(b, v.parked_rev);
+        put(b, v.parked_until);
+    }
+    return b;
+}
+
+bool scrob_devstate_parse(const std::vector<uint8_t>& b, ScrobDevState& s)
+{
+    Reader r{b.data(), b.size()};
+    ScrobDevState x;
+    if (r.get<uint32_t>() != kScrobStateDevMagic || r.get<uint8_t>() != kStateDevVersion)
+        return false;
+    x.next_rev = r.get<uint32_t>();
+    for (ScrobDevSvc& v : x.svc) {
+        v.rev = r.get<uint32_t>();
+        v.refused = r.get<uint8_t>() != 0;
+        v.refused_rev = r.get<uint32_t>();
+        v.parked_rev = r.get<uint32_t>();
+        v.parked_until = r.get<int64_t>();
+    }
+    if (!r.ok || r.at != b.size() || !x.next_rev)
+        return false;
+    s = x;
+    return true;
+}
+
+void scrob_devstate_fit(ScrobDevState& s, const ScrobAuthSet& dev)
+{
+    uint32_t top = dev.rev;
+    for (int k = 0; k < kScrobSvcs; k++) {
+        ScrobDevSvc& v = s.svc[k];
+        if (!dev.login[k].has)
+            v = ScrobDevSvc();
+        else if (!v.rev)
+            v.rev = dev.rev;
+        top = std::max(top, v.rev);
+    }
+    s.next_rev = std::max(s.next_rev, top + 1);
 }
 
 std::vector<uint8_t> scrob_state_bytes(const ScrobState& s)
@@ -339,6 +447,7 @@ ScrobSend::~ScrobSend()
         o_.hold(false);
     scrob_auth_wipe(set_);
     scrob_auth_wipe(pending_);
+    scrob_auth_wipe(dev_);
 }
 
 void ScrobSend::drain()
@@ -358,30 +467,28 @@ void ScrobSend::start(int64_t now)
     std::string dir = o_.dir;
     auto job = [j, dir]() {
         own_dir(dir);
-        for (const char* n : {"auth.key", "auth.bin", "state.bin", "own.bin"})
+        for (const char* n :
+             {"auth.key", "auth.bin", "state.bin", "own.bin", "authdev.key", "authdev.bin", "statedev.bin"})
             chmod(file(dir, n).c_str(), 0600);
-        std::vector<uint8_t> key, sealed, state, own;
-        ScrobAuthSet set;
+        std::vector<uint8_t> state, own, stdev;
+        ScrobAuthSet set, dev;
         ScrobState st;
+        ScrobDevState sd;
         ScrobOwnRec rec[kScrobSvcs];
-        bool has_set = false;
-        if (read_file(file(dir, "auth.key"), key, 64) && key.size() == kSealKeyBytes &&
-            read_file(file(dir, "auth.bin"), sealed, 64 * 1024)) {
-            SealKey v;
-            std::string plain;
-            v.set(key.data(), key.size());
-            if (scrob_auth_open(v, std::string(sealed.begin(), sealed.end()), plain))
-                has_set = scrob_auth_parse(plain, set);
-            svc_wipe(plain);
-        }
-        wipe_bytes(key);
+        bool has_set = open_set(dir, "auth.key", "auth.bin", false, set);
+        bool has_dev = open_set(dir, "authdev.key", "authdev.bin", true, dev);
         bool has_state = read_file(file(dir, "state.bin"), state, 256 * 1024) && scrob_state_parse(state, st);
+        bool has_stdev = read_file(file(dir, "statedev.bin"), stdev, 4096) && scrob_devstate_parse(stdev, sd);
         bool doubt = !(read_file(file(dir, "own.bin"), own, 512 * 1024) && scrob_own_parse(own, rec));
         std::lock_guard<std::mutex> l(j->mu);
         j->set = std::move(set);
         j->has_set = has_set;
+        j->dev = std::move(dev);
+        j->has_dev = has_dev;
         j->state = std::move(st);
         j->has_state = has_state;
+        j->stdev = sd;
+        j->has_stdev = has_stdev;
         for (int s = 0; s < kScrobSvcs; s++)
             j->own[s] = std::move(rec[s]);
         j->own_doubt = doubt;
@@ -409,6 +516,11 @@ void ScrobSend::load_done(int64_t now, const ScrobFacts& f)
     }
     if (j->has_state)
         st_ = std::move(j->state);
+    if (j->has_dev)
+        dev_ = std::move(j->dev);
+    if (j->has_stdev)
+        stdev_ = j->stdev;
+    scrob_devstate_fit(stdev_, dev_);
     for (int s = 0; s < kScrobSvcs; s++) {
         if (!j->own_doubt)
             own_[s] = std::move(j->own[s]);
@@ -441,7 +553,12 @@ void ScrobSend::load_done(int64_t now, const ScrobFacts& f)
         save_state();
     edge_at_ = now;
     dirty_ = true;
-    log_event("funeos: scrobble login %s, %zu logs\n", set_.rev ? "held" : "none", st_.logs.size());
+    std::string dl;
+    for (int s = 0; s < kScrobSvcs; s++)
+        if (dev_.login[s].has)
+            dl += std::string(dl.empty() ? "" : " ") + kSvcName[s];
+    log_event("funeos: scrobble login %s, device login %s, %zu logs\n", set_.rev ? "held" : "none",
+              dl.empty() ? "none" : dl.c_str(), st_.logs.size());
 }
 
 void ScrobSend::poll_jobs()
@@ -466,13 +583,21 @@ void ScrobSend::poll_jobs()
     }
 }
 
-bool ScrobSend::refused_now(int s) const
+bool ScrobSend::refused_now(bool dev, int s) const
 {
+    if (dev) {
+        const ScrobDevSvc& v = stdev_.svc[s];
+        return dev_.login[s].has && v.rev && v.refused && v.refused_rev == v.rev;
+    }
     return set_.rev && st_.svc[s].refused && st_.svc[s].refused_rev == set_.rev;
 }
 
-bool ScrobSend::parked_now(int s, int64_t wall) const
+bool ScrobSend::parked_now(bool dev, int s, int64_t wall) const
 {
+    if (dev) {
+        const ScrobDevSvc& v = stdev_.svc[s];
+        return dev_.login[s].has && v.rev && v.parked_rev == v.rev && v.parked_until > wall;
+    }
     return set_.rev && st_.svc[s].parked_rev == set_.rev && st_.svc[s].parked_until > wall;
 }
 
@@ -480,7 +605,7 @@ uint8_t ScrobSend::refused() const
 {
     uint8_t b = 0;
     for (int s = 0; s < kScrobSvcs; s++)
-        if (refused_now(s))
+        if (refused_now(false, s))
             b |= (uint8_t)(1u << s);
     return b;
 }
@@ -489,9 +614,111 @@ uint8_t ScrobSend::parked() const
 {
     uint8_t b = 0;
     for (int s = 0; s < kScrobSvcs; s++)
-        if (parked_now(s, wall_))
+        if (parked_now(false, s, wall_))
             b |= (uint8_t)(1u << s);
     return b;
+}
+
+uint8_t ScrobSend::device_refused() const
+{
+    uint8_t b = 0;
+    for (int s = 0; s < kScrobSvcs; s++)
+        if (refused_now(true, s))
+            b |= (uint8_t)(1u << s);
+    return b;
+}
+
+uint8_t ScrobSend::device_parked() const
+{
+    uint8_t b = 0;
+    for (int s = 0; s < kScrobSvcs; s++)
+        if (parked_now(true, s, wall_))
+            b |= (uint8_t)(1u << s);
+    return b;
+}
+
+void ScrobSend::refuse(int s, bool dev, uint32_t rev)
+{
+    if (dev) {
+        stdev_.svc[s].refused = true;
+        stdev_.svc[s].refused_rev = rev;
+        write_dev(false);
+        return;
+    }
+    st_.svc[s].refused = true;
+    st_.svc[s].refused_rev = rev;
+}
+
+void ScrobSend::park(int s, bool dev, uint32_t rev, int64_t until)
+{
+    if (dev) {
+        stdev_.svc[s].parked_rev = rev;
+        stdev_.svc[s].parked_until = until;
+        write_dev(false);
+        return;
+    }
+    st_.svc[s].parked_rev = rev;
+    st_.svc[s].parked_until = until;
+}
+
+void ScrobSend::write_dev(bool auth)
+{
+    std::vector<uint8_t> st = scrob_devstate_bytes(stdev_);
+    std::shared_ptr<ScrobAuthSet> set;
+    if (auth)
+        set = std::shared_ptr<ScrobAuthSet>(new ScrobAuthSet(dev_), [](ScrobAuthSet* p) {
+            scrob_auth_wipe(*p);
+            delete p;
+        });
+    std::string dir = o_.dir;
+    std::shared_ptr<std::atomic<uint32_t>> failed = dev_failed_;
+    auto job = [st = std::move(st), set, dir, failed]() {
+        own_dir(dir);
+        bool ok = write_secret(file(dir, "statedev.bin"), st.data(), st.size());
+        if (set)
+            ok = seal_set(dir, "authdev.key", "authdev.bin", true, *set) && ok;
+        if (!ok)
+            failed->fetch_add(1);
+    };
+    if (o_.persist)
+        o_.persist->call(std::move(job));
+    else
+        job();
+}
+
+bool ScrobSend::device_login(int s, ScrobLogin l)
+{
+    if (!loaded_ || s < 0 || s >= kScrobSvcs || !l.has || l.secret.empty() ||
+        (s == kScrobLastFm && (l.key.empty() || l.api_secret.empty()))) {
+        login_wipe(l);
+        return false;
+    }
+    uint32_t r = stdev_.next_rev++;
+    login_wipe(dev_.login[s]);
+    dev_.login[s] = std::move(l);
+    dev_.enabled |= (uint8_t)(1u << s);
+    dev_.rev = r;
+    stdev_.svc[s] = ScrobDevSvc();
+    stdev_.svc[s].rev = r;
+    write_dev(true);
+    dirty_ = true;
+    first_rise_ = true;
+    log_event("funeos: scrobble device login %s, rev %u\n", kSvcName[s], r);
+    return true;
+}
+
+bool ScrobSend::device_logout(int s)
+{
+    if (!loaded_ || s < 0 || s >= kScrobSvcs || !dev_.login[s].has)
+        return false;
+    login_wipe(dev_.login[s]);
+    dev_.enabled &= (uint8_t)~(1u << s);
+    dev_.rev = stdev_.next_rev++;
+    stdev_.svc[s] = ScrobDevSvc();
+    write_dev(true);
+    dirty_ = true;
+    log_event("funeos: scrobble device login %s signed out\n", kSvcName[s]);
+    return true;
 }
 
 int64_t ScrobSend::utc(int64_t wall) const
@@ -504,6 +731,8 @@ int64_t ScrobSend::utc(int64_t wall) const
 void ScrobSend::clamp(int64_t wall)
 {
     scrob_state_clamp(st_, wall);
+    for (ScrobDevSvc& v : stdev_.svc)
+        v.parked_until = std::min(v.parked_until, wall + kScrobParkS);
     int64_t now_s = utc(wall);
     for (ScrobOwnRec& r : own_)
         if (r.from_s != INT64_MAX / 2)
@@ -512,10 +741,12 @@ void ScrobSend::clamp(int64_t wall)
 
 bool ScrobSend::usable(int64_t wall) const
 {
-    if (!set_.rev || !set_.enabled)
+    bool dev = device_in_use();
+    const ScrobAuthSet& a = use();
+    if (!a.rev || !a.enabled)
         return false;
     for (int s = 0; s < kScrobSvcs; s++)
-        if ((set_.enabled >> s & 1) && (!set_.login[s].has || refused_now(s) || parked_now(s, wall)))
+        if ((a.enabled >> s & 1) && (!a.login[s].has || refused_now(dev, s) || parked_now(dev, s, wall)))
             return false;
     return true;
 }
@@ -709,26 +940,7 @@ void ScrobSend::write_set(const ScrobAuthSet& set)
     std::string dir = o_.dir;
     auto job = [j, dir]() {
         std::lock_guard<std::mutex> l(j->mu);
-        own_dir(dir);
-        std::vector<uint8_t> key;
-        std::string kp = file(dir, "auth.key");
-        if (!read_file(kp, key, 64) || key.size() != kSealKeyBytes) {
-            key.assign(kSealKeyBytes, 0);
-            if (!seal_random(key.data(), key.size()) || !write_secret(kp, key.data(), key.size())) {
-                wipe_bytes(key);
-                scrob_auth_wipe(j->set);
-                j->done = true;
-                return;
-            }
-        }
-        SealKey v;
-        v.set(key.data(), key.size());
-        wipe_bytes(key);
-        std::string plain = scrob_auth_bytes(j->set), sealed;
-        scrob_auth_wipe(j->set);
-        j->ok = scrob_auth_seal(v, plain, sealed) &&
-                write_secret(file(dir, "auth.bin"), sealed.data(), sealed.size());
-        svc_wipe(plain);
+        j->ok = seal_set(dir, "auth.key", "auth.bin", false, j->set);
         j->done = true;
     };
     auth_job_ = j;
@@ -862,6 +1074,8 @@ bool ScrobSend::open_window(int64_t now, const ScrobFacts& f)
     win_ = Win();
     win_.open = true;
     win_.gen = ++win_gen_;
+    win_.dev = device_in_use();
+    win_.rev = set_rev();
     win_.key = f.key;
     win_.log = o_.log->sub_id(f.key);
     win_.stamps = o_.log->store().stamp_gen();
@@ -986,6 +1200,8 @@ uint64_t ScrobSend::submit(int64_t now, HttpRequest r, std::shared_ptr<NetSink> 
     req_.deadline = now + total + kScrobDeadlineMs;
     req_.gen = win_.gen;
     req_.log = win_.log;
+    req_.dev = device_in_use();
+    req_.rev = use_rev(svc);
     req_.sink = std::move(sink);
     next_at_[svc] = now + kScrobSpacingMs[svc];
     return id;
@@ -1037,7 +1253,7 @@ bool ScrobSend::path1_due(int64_t now, const ScrobFacts& f) const
     if (!o_.net || !o_.net->up() || o_.net->down() || f.netoff)
         return false;
     for (int s = 0; s < kScrobSvcs; s++)
-        if ((set_.enabled >> s & 1) && st_.svc[s].retry_at > f.wall)
+        if ((use().enabled >> s & 1) && st_.svc[s].retry_at > f.wall)
             return false;
     return first_rise_ || sendable_ >= kScrobWaitEntries || (head_at_ >= 0 && now - head_at_ >= kScrobWaitMs);
 }
@@ -1081,7 +1297,7 @@ bool ScrobSend::bringup_due(int64_t now, const ScrobFacts& f) const
         if (!usable(f.wall) || !sendable_)
             return false;
         for (int s = 0; s < kScrobSvcs; s++)
-            if ((set_.enabled >> s & 1) && st_.svc[s].retry_at > f.wall + kScrobBringupMs / 1000)
+            if ((use().enabled >> s & 1) && st_.svc[s].retry_at > f.wall + kScrobBringupMs / 1000)
                 return false;
     }
     return f.wall - st_.bringup_s >= gap();
@@ -1133,7 +1349,7 @@ void ScrobSend::read_ask(int64_t now, const ScrobFacts& f)
     }
     if (!may_request(now, f) || now < next_at_[s] || st_.svc[s].retry_at > f.wall)
         return;
-    const ScrobLogin& l = set_.login[s];
+    const ScrobLogin& l = use().login[s];
     HttpRequest r = base(now, false);
     if (s == kScrobLastFm) {
         r.url = scrob_lastfm_read(o_.lastfm, l.user, l.key, ask.a, ask.at);
@@ -1171,7 +1387,7 @@ void ScrobSend::begin_check(int64_t now, const ScrobFacts& f)
     }
     win_.verdict.assign(win_.e.size(), ScrobVerdict::Send);
     win_.checked = true;
-    if (!in.e.empty() && !check_off_[s] && set_.login[s].user.empty()) {
+    if (!in.e.empty() && !check_off_[s] && use().login[s].user.empty()) {
         check_off_[s] = true;
         fprintf(stderr, "funeos: scrobble %s check off this boot: no user\n", kSvcName[s]);
     }
@@ -1302,7 +1518,7 @@ void ScrobSend::next_segment(int64_t now, const ScrobFacts& f)
             if (!may_request(now, f) || now < next_at_[s] || st_.svc[s].retry_at > f.wall)
                 return;
             clock_read_ = true;
-            const ScrobLogin& l = set_.login[s];
+            const ScrobLogin& l = use().login[s];
             int64_t t = utc(f.wall);
             HttpRequest r = base(now, false);
             if (s == kScrobLastFm) {
@@ -1339,7 +1555,7 @@ void ScrobSend::next_segment(int64_t now, const ScrobFacts& f)
         std::vector<ScrobListen> ls;
         for (size_t i : batch)
             ls.push_back(win_.e[i].l);
-        const ScrobLogin& l = set_.login[s];
+        const ScrobLogin& l = use().login[s];
         HttpRequest r = base(now, true);
         r.method = "POST";
         if (s == kScrobLastFm) {
@@ -1464,8 +1680,7 @@ void ScrobSend::got_post(int64_t now, const ScrobFacts& f, const NetDone& d, con
         break;
     case ScrobSent::Reauth:
     case ScrobSent::Key:
-        v.refused = true;
-        v.refused_rev = set_.rev;
+        refuse(s, req_.dev, req_.rev);
         fprintf(stderr, "funeos: scrobble %s refused, %s %d\n", kSvcName[s], out.r == ScrobSent::Key ? "key" : "login",
                 out.code);
         save_state();
@@ -1473,8 +1688,7 @@ void ScrobSend::got_post(int64_t now, const ScrobFacts& f, const NetDone& d, con
     case ScrobSent::Hold:
         backoff(s, f.wall, out.wait_s);
         if (++v.holds >= kScrobHolds) {
-            v.parked_until = f.wall + kScrobParkS;
-            v.parked_rev = set_.rev;
+            park(s, req_.dev, req_.rev, f.wall + kScrobParkS);
             v.holds = 0;
             fprintf(stderr, "funeos: scrobble %s parked for 24 h, code %d\n", kSvcName[s], out.code);
         }
@@ -1507,7 +1721,8 @@ void ScrobSend::step(int64_t now, const ScrobFacts& f)
 {
     if (req_.id)
         return;
-    bool moved = f.key != win_.key || (f.mtp && win_.placed) || o_.log->store().stamp_gen() != win_.stamps;
+    bool moved = f.key != win_.key || (f.mtp && win_.placed) || o_.log->store().stamp_gen() != win_.stamps ||
+                 win_.dev != device_in_use() || win_.rev != set_rev();
     bool stop = quiet_ || f.defer || !usable(f.wall) || !f.timed || moved ||
                 (!win_.pass && (win_.bringup ? !bring_.on : !f.up));
     if (stop) {
@@ -1517,7 +1732,7 @@ void ScrobSend::step(int64_t now, const ScrobFacts& f)
     while (win_.svc < kScrobSvcs) {
         int s = kOrder[win_.svc];
         ScrobMarks& m = marks(win_.log);
-        if (!(set_.enabled >> s & 1) || m.sent[s] >= win_.e.back().seq) {
+        if (!(use().enabled >> s & 1) || m.sent[s] >= win_.e.back().seq) {
             win_.svc++;
             win_.checked = win_.sending = win_.checking = false;
             continue;
@@ -1537,9 +1752,9 @@ void ScrobSend::step(int64_t now, const ScrobFacts& f)
             return;
     }
     const ScrobMarks& m = marks(win_.log);
-    bool all = set_.enabled != 0;
+    bool all = use().enabled != 0;
     for (int s = 0; s < kScrobSvcs; s++)
-        if ((set_.enabled >> s & 1) && m.sent[s] < win_.e.back().seq)
+        if ((use().enabled >> s & 1) && m.sent[s] < win_.e.back().seq)
             all = false;
     if (all)
         ack_window(now, f);
@@ -1614,6 +1829,11 @@ void ScrobSend::tick(int64_t now, const ScrobFacts& f)
     if (set_.rev && f.phone != set_.phone)
         wipe(f.phone.empty() ? "no companion phone" : "companion phone changed");
     own_doubt();
+    uint32_t dn = dev_failed_->load();
+    if (dn != dev_failed_seen_) {
+        dev_failed_seen_ = dn;
+        fprintf(stderr, "funeos: scrobble device login write failed\n");
+    }
     if (set_.rev && f.timed && !auth_job_ && (stamp_owed_ || !set_.confirmed_s || set_.confirmed_s > f.wall)) {
         set_.confirmed_s = f.wall;
         stamp_owed_ = false;

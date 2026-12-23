@@ -3636,7 +3636,7 @@ void LinkServer::card_log(Peer& p, LinkCommand& c, int64_t now)
         }
         LinkWriter r;
         link_play_entry_rec(e, r);
-        if (log->exposed(e) || (scrob_ && scrob_->uncertain(id, e.seq)))
+        if (log->exposed(e) || (scrob_ && (scrob_->uncertain(id, e.seq) || (!wifi && scrob_->sent_to(id, e.seq)))))
             r.flag(proto::tag::PlayEntry::exposed, true);
         uint8_t to = wifi ? scrob_->sent_to(id, e.seq) : 0;
         if (to)

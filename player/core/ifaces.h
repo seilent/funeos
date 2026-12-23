@@ -59,6 +59,9 @@ constexpr uint32_t kScrobStateMagic = 0x31535346;
 constexpr uint32_t kScrobOwnMagic = 0x314f5346;
 constexpr uint8_t kScrobAuthSealId = 7;
 constexpr char kScrobAuthSealLabel[] = "funeos scrob auth.bin 1";
+constexpr uint8_t kScrobAuthDevSealId = 8;
+constexpr char kScrobAuthDevSealLabel[] = "funeos scrob authdev.bin 1";
+constexpr uint32_t kScrobStateDevMagic = 0x31445346;
 constexpr char kWebTokensMagic[] = "fwt2";
 constexpr char kWebLoginMagic[] = "fwl1";
 constexpr char kWebSlotMagic[] = "FWTRASH1";
@@ -151,6 +154,9 @@ constexpr IfaceRow kIfaces[] = {
     FD_IFACE(kScrobOwnMagic),
     FD_IFACE(kScrobAuthSealId),
     FD_IFACE(kScrobAuthSealLabel),
+    FD_IFACE(kScrobAuthDevSealId),
+    FD_IFACE(kScrobAuthDevSealLabel),
+    FD_IFACE(kScrobStateDevMagic),
     FD_IFACE(kWebTokensMagic),
     FD_IFACE(kWebLoginMagic),
     FD_IFACE(kWebSlotMagic),

@@ -5405,7 +5405,7 @@ bool App::enter_waits(int64_t now)
            !off_ && !po_ && !storage_ && !lock_shown_ && !saver_.shown() && prefs().quickplay && prebuild_on_ &&
            sprite_bands_ != 0 && qp_back() &&
            ((!peek_builds_ && !peek_runs_) ||
-            (enter_reading_ && enter_wait_.on && now - enter_wait_.at < kEnterReadCapMs));
+            ((enter_reading_ || peek_run_.stage) && enter_wait_.on && now - enter_wait_.at < kEnterReadCapMs));
 }
 
 void App::enter_wait_tick(int64_t now)
@@ -5416,7 +5416,8 @@ void App::enter_wait_tick(int64_t now)
         still_held();
         if (!peek_run_.stage && qp_rebuild_due())
             rebuild_quickplay();
-        peek_slices(now, false);
+        if (peek_run_.stage || peek_stale_ || (!peek_builds_ && !peek_runs_))
+            peek_slices(now, false);
         home_mask_prefill();
         return;
     }

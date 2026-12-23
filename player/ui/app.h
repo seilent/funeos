@@ -6365,6 +6365,8 @@ private:
                         int64_t at = -1);
     Rect rest_focus_box(PageId id, ListView& v, int row, int col);
     bool rest_focus_ring(PageId id, ListView& v, int row, Rect& box);
+    template <class V>
+    void look_rects(PageId id, V& v, const RestLook& at, const RestLook& to, Rect* parts, int& n, Rect* spans, int& ns);
     uint32_t ground_ver(bool flat) const;
     uint32_t rest_ground_ver() const;
     bool rest_cut_stale(bool list, const Rect& l) const;

@@ -36686,6 +36686,48 @@ uint16_t App::pane_id(bool arrive) const
     return arrive ? kMvArrive : kMvLeave;
 }
 
+template <class V>
+void App::look_rects(PageId id, V& v, const RestLook& at, const RestLook& to, Rect* parts, int& n, Rect* spans, int& ns)
+{
+    n = ns = 0;
+    auto add = [&](Rect r, int row, bool full = true) {
+        Rect span = r;
+        if constexpr (std::is_same_v<V, ListView>)
+            if (full && row >= 0 && row < (v.model() ? v.model()->count() : 0))
+                span = span.unite(Rect{0, v.row_px(row), kPortraitW, v.row_px(row + 1)});
+        if (!span.empty())
+            spans[ns++] = span;
+        if (!(r = r.intersect(kScreen)).empty())
+            parts[n++] = r;
+    };
+    auto alpha_row = [&](int r) {
+        if constexpr (std::is_same_v<V, ListView>) {
+            int count = v.model() ? v.model()->count() : 0;
+            return r >= 0 && r < count &&
+                   (v.slot(r).kind == Row::Item || (hub_page(id) && hub_at(id).search_row(r)));
+        } else {
+            return !v.row_rect(r, 0).empty();
+        }
+    };
+    if (to.rest != at.rest && id != PageId::AlbumCol && (alpha_row(at.rest) || alpha_row(to.rest))) {
+        add(v.row_rect(at.rest, 0), at.rest);
+        add(v.row_rect(to.rest, 0), to.rest);
+    }
+    if constexpr (std::is_same_v<V, ListView>) {
+        auto box = [&](const RestLook& lk) {
+            Rect ring;
+            if (rest_focus_ring(id, v, lk.row, ring))
+                add(ring, lk.row, false);
+            else
+                add(rest_focus_box(id, v, lk.row, lk.col), lk.row);
+        };
+        if (to.row != at.row || to.col != at.col) {
+            box(at);
+            box(to);
+        }
+    }
+}
+
 #ifdef FD_GL
 int App::move_role(uint16_t id) const
 {
@@ -37346,15 +37388,17 @@ void App::np_page_land(PageId id)
 void App::np_page_focus(PageId id, int64_t at)
 {
     ListView* v = id == PageId::Settings ? nullptr : list_view(id);
-    int was = np_page_focus_, to = page_focus(id);
-    Rect a = v && was >= 0 ? rest_focus_box(id, *v, was / kFocusCols, was % kFocusCols) : Rect{};
-    Rect b = v && to >= 0 ? rest_focus_box(id, *v, to / kFocusCols, to % kFocusCols) : Rect{};
-    if (a.empty() || b.empty()) {
-        np_page_paint(id, kScreen, at);
-    } else {
-        np_page_paint(id, a, at);
-        np_page_paint(id, b, at);
+    int was = np_page_focus_, to = page_focus(id), n = 0, ns = -1;
+    Rect parts[4], spans[4], rows[4];
+    if (v && was >= 0 && to >= 0) {
+        look_rects(id, *v, {was / kFocusCols, was / kFocusCols, was % kFocusCols},
+                   {to / kFocusCols, to / kFocusCols, to % kFocusCols}, parts, n, spans, ns);
+        ns = row_merge(spans, ns, rows, 4);
     }
+    if (ns < 0)
+        np_page_paint(id, kScreen, at);
+    for (int i = 0; i < ns; i++)
+        np_page_paint(id, rows[i], at);
     np_page_focus_ = to;
 }
 
@@ -52347,42 +52391,7 @@ void App::page_rest(int64_t now)
                 const RestLook at = rest_look_;
                 Rect parts[4], spans[4];
                 int n = 0, ns = 0;
-                auto add = [&](Rect r, int row, bool full = true) {
-                    Rect span = r;
-                    if constexpr (std::is_same_v<V, ListView>)
-                        if (full && row >= 0 && row < (v->model() ? v->model()->count() : 0))
-                            span = span.unite(Rect{0, v->row_px(row), kPortraitW, v->row_px(row + 1)});
-                    if (!span.empty())
-                        spans[ns++] = span;
-                    if (!(r = r.intersect(kScreen)).empty())
-                        parts[n++] = r;
-                };
-                auto alpha_row = [&](int r) {
-                    if constexpr (std::is_same_v<V, ListView>) {
-                        int count = v->model() ? v->model()->count() : 0;
-                        return r >= 0 && r < count &&
-                               (v->slot(r).kind == Row::Item || (hub_page(id) && hub_at(id).search_row(r)));
-                    } else {
-                        return !v->row_rect(r, 0).empty();
-                    }
-                };
-                if (to.rest != at.rest && id != PageId::AlbumCol && (alpha_row(at.rest) || alpha_row(to.rest))) {
-                    add(v->row_rect(at.rest, 0), at.rest);
-                    add(v->row_rect(to.rest, 0), to.rest);
-                }
-                if constexpr (std::is_same_v<V, ListView>) {
-                    auto box = [&](const RestLook& lk) {
-                        Rect ring;
-                        if (rest_focus_ring(id, *v, lk.row, ring))
-                            add(ring, lk.row, false);
-                        else
-                            add(rest_focus_box(id, *v, lk.row, lk.col), lk.row);
-                    };
-                    if (to.row != at.row || to.col != at.col) {
-                        box(at);
-                        box(to);
-                    }
-                }
+                look_rects(id, *v, at, to, parts, n, spans, ns);
                 v->set_rest_row(to.rest);
                 to.ring = rest_look_.ring;
                 rest_look_ = to;

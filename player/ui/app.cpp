@@ -10435,6 +10435,10 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now, bool knob)
         if (!player_ || !pg.selection(tracks, start))
             return;
         if (&pg == &queue_) {
+            if (std::string m = player_->missing_name(start); !m.empty()) {
+                toast_.show(now, kNotOnCard, m);
+                return;
+            }
             uint32_t key = player_->key_at(start);
             if (player_->card_ready()) {
                 play_drop(kLinkQueueJump);

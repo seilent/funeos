@@ -3365,6 +3365,20 @@ uint32_t Player::track_rate() const
     return snap_ && t < snap_->tracks() ? snap_->track(t).rate : 0;
 }
 
+std::string Player::missing_name(uint32_t slot) const
+{
+    if (!snap_ || slot >= q_.count())
+        return {};
+    uint32_t t = track_at(slot);
+    std::string p = q_.path(q_.row_at(slot));
+    if (remote_track(t) || t < snap_->tracks() || !in_root(p))
+        return {};
+    size_t s = p.find_last_of('/');
+    std::string n = s == std::string::npos ? p : p.substr(s + 1);
+    size_t d = n.find_last_of('.');
+    return d == std::string::npos || d == 0 ? n : n.substr(0, d);
+}
+
 TrackView Player::info(uint32_t t) const
 {
     if (remote_track(t)) {

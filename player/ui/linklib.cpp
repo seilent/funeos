@@ -521,8 +521,10 @@ bool App::link_queue_item(uint32_t slot, LinkQueueItem& out) const
             phone_parse(v.path, out.phone_address, out.phone_file);
         return true;
     }
-    if (!lib || t >= lib->tracks())
-        return false;
+    if (!lib || t >= lib->tracks()) {
+        out.title = player_ ? player_->missing_name(slot) : std::string();
+        return !out.title.empty();
+    }
     const LibTrack& tr = lib->track(t);
     out.id = tr.id;
     out.title = play_text(lib->str(tr.title));

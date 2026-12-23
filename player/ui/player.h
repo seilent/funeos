@@ -441,6 +441,7 @@ public:
     bool position_held() const;
     int64_t file_ms() const;
     std::string path() const;
+    std::string missing_name(uint32_t slot) const;
     std::shared_ptr<const Snapshot> library() const { return snap_; }
     uint32_t resolves() const { return resolves_; }
     uint32_t track_rate() const;

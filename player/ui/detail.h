@@ -26,6 +26,8 @@
 
 namespace fd {
 
+constexpr const char* kNotOnCard = "not on the card";
+
 struct ArtistLay {
     fx name_right, ring_top, label_x, label_y, rows_top, list_x, block_right;
 };

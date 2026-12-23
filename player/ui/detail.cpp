@@ -2292,6 +2292,9 @@ void QueueRows::fill(int row, Row& out) const
     if (v.valid) {
         out.primary = v.title;
         out.secondary = v.artist;
+    } else if (std::string m = player->missing_name((uint32_t)row); !m.empty()) {
+        out.primary = m;
+        out.secondary = kNotOnCard;
     }
     out.accent = (uint32_t)row == player->slot();
 }

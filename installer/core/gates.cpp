@@ -622,7 +622,7 @@ const char* const kDX160RestoreStopped = "Writing iBasso's firmware stopped ({0}
 const char* const kDX160Restoring = "Writing iBasso's firmware to the player: {0} of {1} MB. Keep the cable in.";
 const char* const kDX160StateIbasso = "iBasso's firmware is on the player.";
 const char* const kM500StartedRestart =
-    "funeOS {0} started on the player. The player restarts once to finish the install.";
+    "funeOS {0} is installed on the player. The player is restarting, then funeOS starts.";
 const char* const kM500LostWriting = "The connection to the player was lost while writing. Connect it again, then run "
                                      "the installer again to finish or to restore HiBy's firmware.";
 const char* const kM500Locked = "This player's bootloader is locked. funeOS cannot be installed on it.";

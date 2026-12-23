@@ -181,6 +181,51 @@ down() {
   $B sync
   $B reboot -f
 }
+adboff() {
+  [ -n "$AP" ] || return 0
+  echo "" > $G/UDC || log "udc unbind fail"
+  $B kill $AP 2> /dev/null
+  WN=0
+  while [ $WN -lt 5 ] && read -r A1 A2 A3 A4 2> /dev/null < /proc/$AP/stat && [ "$A3" != Z ]; do
+    $B sleep 1
+    WN=$((WN + 1))
+  done
+  if [ $WN -ge 5 ]; then
+    $B kill -9 $AP 2> /dev/null
+    log "adbd $AP killed"
+  fi
+  wait $AP
+  $B umount /dev/usb-ffs/adb || log "functionfs unmount fail"
+  $B rm -f $G/configs/c.1/ffs.adb || log "adb unlink fail"
+  AP=
+  log "adb closed"
+}
+windowhold() {
+  WI=0
+  WN=0
+  S=
+  while { [ -e $UD/funeos/install-window ] || [ -e $UD/funeos/install-window.used ]; } && [ $WI -lt 900 ] &&
+    [ $WN -lt 10 ]; do
+    S=
+    [ -n "$UDC" ] && read -r S 2> /dev/null < /sys/class/udc/$UDC/state
+    if [ "$S" = configured ]; then
+      WN=0
+    else
+      WN=$((WN + 1))
+    fi
+    $B sleep 1
+    WI=$((WI + 1))
+  done
+  if [ -e $UD/funeos/install-window ] || [ -e $UD/funeos/install-window.used ]; then
+    $B rm -f $UD/funeos/install-window $UD/funeos/install-window.used
+    $B sync
+    log "install window closed after $WI s, usb ${S:-unread}"
+  else
+    log "install window removed by the installer after $WI s"
+    $B sleep 15
+  fi
+  [ $UDBG = 1 ] || adboff
+}
 $B mkdir -p /dev/pts /dev/usb-ffs/adb /dev/block/by-name /dev/input /dev/dri /dev/snd /bin /system/bin
 $B mount -t devpts devpts /dev/pts
 $B mount -t configfs none /sys/kernel/config
@@ -319,13 +364,19 @@ done
 RS=0
 [ -x $UD/rootfs/start ] && RS=1
 ADB=0
+HOLD=0
 if [ -e $UD/funeos/install-window ]; then
   ADB=1
-  [ $RS = 1 ] && $B mv -f $UD/funeos/install-window $UD/funeos/install-window.used && $B sync
+  if [ $RS = 1 ]; then
+    HOLD=1
+    $B mv -f $UD/funeos/install-window $UD/funeos/install-window.used && $B sync
+  fi
 elif [ $RS = 1 ]; then
   $B rm -f $UD/funeos/install-window.used
 fi
-usbdebug && ADB=1
+UDBG=0
+usbdebug && UDBG=1 && ADB=1
+AP=
 UDC=
 I=0
 while [ $I -lt 30 ]; do
@@ -350,6 +401,7 @@ if [ $ADB = 1 ] && [ -n "$UDC" ]; then
   $B ln -s $G/functions/ffs.adb $G/configs/c.1/ffs.adb
   $B mount -t functionfs adb /dev/usb-ffs/adb
   /m500w/adbd < /dev/null > /dev/null 2>&1 &
+  AP=$!
   $B sleep 1
   echo $UDC > $G/UDC
   log "bound $UDC"
@@ -381,6 +433,7 @@ if [ -e /sys/kernel/boot_adsp/boot ]; then
 else
   log "adsp loader missing"
 fi
+[ $HOLD = 1 ] && windowhold
 if [ $RS = 1 ]; then
   pdstart
   acdb

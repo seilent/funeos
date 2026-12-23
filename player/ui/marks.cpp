@@ -491,20 +491,38 @@ void Marks::pin_book(uint64_t key, uint64_t name, bool on, LogBy by)
     log_book(*b, by);
 }
 
-void Marks::repin_books(const Snapshot& s, size_t cap)
+bool Marks::books_owed() const
+{
+    return books_on() && std::any_of(books_.begin(), books_.end(), [this](const BookSpot& b) {
+               return (b.flags & kBookPinned) && !pinned(Kind::Album, b.key);
+           });
+}
+
+void Marks::repin_books(const Snapshot& s, size_t cap, const std::vector<Pin>& dormant)
 {
     auto owed = [this](const BookSpot& b) { return (b.flags & kBookPinned) && !pinned(Kind::Album, b.key); };
-    if (!books_on() || std::none_of(books_.begin(), books_.end(), owed))
+    if (!books_owed())
         return;
     std::unordered_set<uint64_t> keys;
     for (uint32_t i = s.music_albums(); i < s.albums(); i++)
         keys.insert(album_key(s, s.album_order(i)));
     bool moved = false;
-    for (const BookSpot& b : books_)
-        if (owed(b) && keys.count(b.key) && pins_.size() < cap) {
+    size_t d = 0;
+    for (const BookSpot& b : books_) {
+        if (!owed(b) || !keys.count(b.key))
+            continue;
+        while (pins_.size() >= cap && d < dormant.size()) {
+            auto it = std::find(pins_.begin(), pins_.end(), dormant[d++]);
+            if (it != pins_.end()) {
+                pins_.erase(it);
+                moved = true;
+            }
+        }
+        if (pins_.size() < cap) {
             pins_.push_back({Kind::Album, b.key});
             moved = true;
         }
+    }
     if (!moved)
         return;
     rev_++;

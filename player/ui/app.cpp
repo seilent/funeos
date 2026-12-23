@@ -738,6 +738,25 @@ QpKeys App::qp_keys() const
     return k;
 }
 
+bool App::pin_room(Kind k, uint64_t key)
+{
+    if (!marks_ || marks_->pinned(k, key) || marks_->pins().size() < kQpPinMax)
+        return true;
+    if (!lib_scanned_)
+        return false;
+    const std::vector<Pin>& dormant = qp_lists().unresolved;
+    bool keep_various = !artist_list();
+    uint64_t various = hash64(kVariousArtists);
+    for (const Pin& p : marks_->pins())
+        if (!(keep_various && p.kind == Kind::Artist && p.key == various) &&
+            std::find(dormant.begin(), dormant.end(), p) != dormant.end()) {
+            Pin old = p;
+            marks_->drop_pin(old.kind, old.key);
+            return true;
+        }
+    return false;
+}
+
 bool App::qp_res_stale(const QpKeys& k) const
 {
     return !qp_res_ok_ || k.marks != qp_res_keys_.marks || k.rev != qp_res_keys_.rev || k.lib != qp_res_keys_.lib;
@@ -22225,11 +22244,20 @@ void App::run_sheet_verb(const std::string& verb, int64_t now, bool knob)
     } else if (marks_ && lib && sheet_.book != kNone && sheet_.book < lib->albums() &&
                (verb == "pin to quickplay" || verb == "unpin from quickplay")) {
         bool on = verb == "pin to quickplay";
-        marks_->pin_book(album_key(*lib, sheet_.book), book_name(*lib, sheet_.book), on);
+        uint64_t key = album_key(*lib, sheet_.book);
+        if (on && !pin_room(Kind::Album, key)) {
+            toast_.show(now, "quickplay full", sheet_.title);
+            return;
+        }
+        marks_->pin_book(key, book_name(*lib, sheet_.book), on);
         toast_.show(now, on ? kPinToast : kUnpinToast, "", false, true);
     } else if (marks_ && lib && (verb == "pin to quickplay" || verb == "unpin from quickplay" || verb == "unpin")) {
         uint64_t key = mark_key(*lib, sheet_.kind, sheet_.index);
         bool on = verb == "pin to quickplay";
+        if (on && !pin_room(sheet_.kind, key)) {
+            toast_.show(now, "quickplay full", sheet_.title);
+            return;
+        }
         if (books_on() && sheet_.kind == Kind::Album && sheet_.index < lib->albums() && lib->book_album(sheet_.index))
             marks_->pin_book(key, book_name(*lib, sheet_.index), on);
         else
@@ -24419,6 +24447,13 @@ void App::delete_tick(int64_t now)
             toast_.show(now, what, it->title);
         else if (k)
             toast_.show(now, some + " not deleted", it->title);
+        if (marks_) {
+            for (size_t i = 0; i < it->ids.size() && i < it->at.size(); i++)
+                if (it->at[i] < b.errs.size() && b.errs[it->at[i]] == 0)
+                    marks_->drop_pin(Kind::Song, it->ids[i]);
+            if (!k && (it->is_album || it->whole))
+                marks_->drop_pin(Kind::Album, it->album);
+        }
         if (!k && (it->is_album || it->whole))
             delete_owed_.push_back({it->album, it->artist});
         if (it->is_album || !k) {
@@ -24439,14 +24474,17 @@ void App::delete_tick(int64_t now)
 
 void App::delete_exits(std::vector<std::pair<uint64_t, uint64_t>> exits, int64_t now)
 {
-    if (phase_ != Phase::Page && phase_ != Phase::Np && phase_ != Phase::Home)
-        return;
     std::shared_ptr<const Snapshot> lib = hub_.library();
     std::shared_ptr<const AlbumArtistList> al = artist_list();
     auto no_albums = [&](uint64_t key) {
         uint32_t a = lib ? artist_of_key(*lib, al.get(), key) : kNone;
         return a == kNone || artist_albums(*lib, al.get(), a).empty();
     };
+    for (const auto& e : exits)
+        if (marks_ && no_albums(e.second) && (al || e.second != hash64(kVariousArtists)))
+            marks_->drop_pin(Kind::Artist, e.second);
+    if (phase_ != Phase::Page && phase_ != Phase::Np && phase_ != Phase::Home)
+        return;
     auto leaves = [&](const StackEntry& s) {
         for (const auto& e : exits) {
             if (s.id == PageId::Album && s.key == e.first)
@@ -29629,6 +29667,8 @@ void App::tick_at(int64_t now)
         card_back();
     }
     std::string status = card_status();
+    if (lib_scanned_ && (!status.empty() || (card_gen_ && card_gen_() != lib_gen_)))
+        lib_scanned_ = false;
     if (status != status_) {
         status_ = status;
         turn_bump(TurnSite::Card);
@@ -48245,46 +48285,6 @@ void App::close_card_overlays(int64_t now)
         pop_page(now);
 }
 
-namespace {
-
-std::vector<uint32_t> mark_tracks(const Snapshot& s, Kind k, uint32_t i)
-{
-    std::vector<uint32_t> v;
-    if (k == Kind::Song)
-        v.push_back(i);
-    for (uint32_t j = 0; k == Kind::Album && j < s.album(i).count; j++)
-        v.push_back(s.album_track(s.album(i).first + j));
-    for (uint32_t j = 0; k == Kind::Artist && j < s.artist(i).count; j++)
-        v.push_back(s.artist_track(s.artist(i).first + j));
-    return v;
-}
-
-}
-
-std::vector<Pin> App::unpinned(const Snapshot* was)
-{
-    std::vector<Pin> out = qp_lists().unresolved;
-    if (!artist_list())
-        out.erase(std::remove_if(out.begin(), out.end(),
-                                 [various = hash64(kVariousArtists)](const Pin& p) {
-                                     return p.kind == Kind::Artist && p.key == various;
-                                 }),
-                  out.end());
-    if (pending_not_read_.empty())
-        return out;
-    QpResolved at;
-    qp_resolve(was, marks_, at);
-    const std::vector<Pin>& pins = marks_->pins();
-    std::vector<Pin> gone;
-    for (const Pin& p : out) {
-        size_t i = (size_t)(std::find(pins.begin(), pins.end(), p) - pins.begin());
-        uint32_t k = i < at.pins.size() ? at.pins[i] : kNone;
-        if (k != kNone && !not_read_tracks(*was, mark_tracks(*was, p.kind, k), pending_not_read_))
-            gone.push_back(p);
-    }
-    return gone;
-}
-
 void App::apply_library(int64_t now)
 {
     rt_give();
@@ -48385,7 +48385,20 @@ void App::apply_library(int64_t now)
         marks_->move_ids(pending_ids_);
         if (!pending_card_.gen || pending_card_.scanned)
             marks_->rekey_books(*pending_, was.get(), pending_not_read_);
-        marks_->repin_books(*pending_, kQpPinMax);
+        std::vector<Pin> dormant;
+        if ((!pending_card_.gen || pending_card_.scanned) && pending_->tracks() > 0 && pending_not_read_.empty() &&
+            marks_->pins().size() >= kQpPinMax && marks_->books_owed()) {
+            QpResolved at;
+            qp_resolve(pending_.get(), marks_, at);
+            bool keep_various = !artist_list();
+            uint64_t various = hash64(kVariousArtists);
+            for (size_t i = 0; i < at.pins.size() && i < marks_->pins().size(); i++) {
+                const Pin& p = marks_->pins()[i];
+                if (at.pins[i] == kNone && !(keep_various && p.kind == Kind::Artist && p.key == various))
+                    dormant.push_back(p);
+            }
+        }
+        marks_->repin_books(*pending_, kQpPinMax, dormant);
     }
     pending_moves_.clear();
     pending_ids_.clear();
@@ -48408,9 +48421,8 @@ void App::apply_library(int64_t now)
     lib_seq_++;
     history_.refresh(marks_, newest_, now, recent());
     rebuild_quickplay();
-    if (marks_ && hub_.library()->tracks() > 0 && (!pending_card_.gen || pending_card_.scanned))
-        for (Pin pin : unpinned(was.get()))
-            marks_->drop_pin(pin.kind, pin.key);
+    lib_scanned_ = hub_.library()->tracks() > 0 && (!pending_card_.gen || pending_card_.scanned) &&
+                   pending_not_read_.empty();
     page_full_ = true;
     if (!delete_exits_.empty())
         delete_exits(std::exchange(delete_exits_, {}), now);

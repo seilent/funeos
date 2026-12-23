@@ -406,7 +406,7 @@ LinkResult App::link_pin(uint8_t kind, const std::string& key, bool on, bool sam
     if (index == kNone)
         return LinkResult(proto::err::staleRev);
     uint64_t mkey = mark_key(*s, mk, index);
-    if (on && !marks_->pinned(mk, mkey) && marks_->pins().size() >= kQpPinMax)
+    if (on && !pin_room(mk, mkey))
         return LinkResult(proto::err::noSpace);
     if (books_on() && mk == Kind::Album && s->book_album(index))
         marks_->pin_book(mkey, book_name(*s, index), on, by);

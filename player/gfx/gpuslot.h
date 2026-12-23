@@ -161,6 +161,7 @@ public:
     bool copy_owed(int slot, uint32_t layer, uint32_t version) const { return copy_at(slot, layer, version) >= 0; }
     bool edge_owed(const GlFrameCmd& c, uint32_t since, int& slot, uint32_t& layer, uint32_t& version) const;
     void ahead_open(int slot, bool on);
+    void ahead_once(int slot) { once_ = slot; }
     void open_rows(int rows) { open_rows_ = rows; }
     uint32_t commits() const { return commits_; }
     void redirty(const uint32_t* ids, size_t n);
@@ -219,6 +220,7 @@ private:
     template <class Slots> static auto rest_pick(Slots& slots, int pass) -> decltype(&slots.front().b[0]);
     int copy_at(int slot, uint32_t layer, uint32_t version) const;
     int owed_pick() const;
+    static void kind_set(Slot& sl, uint8_t bits, bool on);
 
     std::vector<Slot> slots_;
     std::vector<uint32_t> last_, owed_;
@@ -227,7 +229,7 @@ private:
     Rec* used_[kGlMaxDraws][kGlSrcs] = {};
     uint32_t skips_ = 0, guard_ = 0, commits_ = 0;
     uint64_t upload_ = 0;
-    int copy_lines_ = 0, open_rows_ = board::kGlOwnAhead;
+    int copy_lines_ = 0, open_rows_ = board::kGlOwnAhead, once_ = 0;
 };
 
 enum class GpuLand { Wait, Shown, Gone };

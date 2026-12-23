@@ -742,6 +742,11 @@ public:
     }
     void masters_ahead(const FrameSources& src, int64_t& budget);
     void ahead_open(const uint16_t* layers, int n, bool on);
+    void ahead_once(int key)
+    {
+        if (kCopyClasses > 0 && table_.dirty(key))
+            table_.ahead_once(key);
+    }
     void master_ink(int key);
     void master_warm(const FrameSources& src, uint16_t layer, uint32_t version, int64_t& budget, bool both = false);
     void touch(const FrameSources& src, uint16_t layer, const PaintedExt& e);

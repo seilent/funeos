@@ -37315,28 +37315,31 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
     int roles[2] = {a.move_role(kMvArrive), a.move_role(kMvLeave)};
     bool pane = roles[0] == gl::MvB1, later = pane && a.move_.at(Part::Content, Prop::A, a.now_) <= 0;
     bool hub = pane && !later && a.hub_page(a.mv_.to) && !a.move_.reversed();
+    bool shown = pane && a.mv_.swapped && !a.move_.reversed();
+    auto put = [&](int role, GpuLayer& m, bool both) {
+        if (!m.painted || m.over)
+            return;
+        GpuSpan sp{nullptr, kScreen, Rect{0, 0, m.t.w, m.t.h}};
+        SlotDamage d = sp.damage();
+        bool fill = m.rows < std::min(m.t.h, m.avail);
+        int64_t was = slack;
+        bool done = !(fill || both) || a.backend_.upload(role, m, slack, both, both ? &d : nullptr);
+        if (shown && role == roles[0] && done && m.rows >= m.t.h && slack == was)
+            a.backend_.ahead_once(role);
+    };
     for (int i = 0; i < 2; i++) {
         int role = roles[i];
         if (!role || (i == 1 && role == roles[0]) || (i == 0 && later))
             continue;
         GpuLayer& m = a.gpu_mv_[role - gl::MvB0];
-        bool both = i == 0 && hub && m.rows >= m.t.h;
-        GpuSpan sp{nullptr, kScreen, Rect{0, 0, m.t.w, m.t.h}};
-        SlotDamage d = sp.damage();
-        if (m.painted && !m.over && (both || m.rows < std::min(m.t.h, m.avail)))
-            a.backend_.upload(role, m, slack, both, both ? &d : nullptr);
+        put(role, m, i == 0 && hub && m.rows >= m.t.h);
     }
     a.move_chrome_ahead(slack);
     GpuLayer& m = a.gpu_mv_[gl::MvB1 - gl::MvB0];
     if (!later || !m.painted)
         return;
     a.gpu_bind_arrive(m, a.mv_.arrive_opaque);
-    bool fill = !m.over && m.rows < std::min(m.t.h, m.avail);
-    bool both = !m.over && m.rows >= m.t.h && a.mv_.swapped && a.hub_page(a.mv_.to) && !a.move_.reversed();
-    GpuSpan sp{nullptr, kScreen, Rect{0, 0, m.t.w, m.t.h}};
-    SlotDamage d = sp.damage();
-    if (fill || both)
-        a.backend_.upload(gl::MvB1, m, slack, both, both ? &d : nullptr);
+    put(gl::MvB1, m, m.rows >= m.t.h && shown && a.hub_page(a.mv_.to));
 }
 
 namespace {

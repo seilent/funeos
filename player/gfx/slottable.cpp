@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <ctime>
+#include <utility>
 
 #include "../core/log.h"
 
@@ -58,8 +59,12 @@ void SlotTable::ahead_open(int slot, bool on)
 {
     if (slot < 1 || slot > (int)slots_.size())
         return;
-    Slot& sl = slots_[slot - 1];
-    sl.kind = on ? (uint8_t)(sl.kind | kSlotOpen | kSlotWatch) : (uint8_t)(sl.kind & ~kSlotOpen);
+    kind_set(slots_[slot - 1], kSlotOpen | (on ? kSlotWatch : 0), on);
+}
+
+void SlotTable::kind_set(Slot& sl, uint8_t bits, bool on)
+{
+    sl.kind = on ? (uint8_t)(sl.kind | bits) : (uint8_t)(sl.kind & ~bits);
     for (int j = 0; j < sl.n; j++)
         sl.b[j].kind = sl.kind;
 }
@@ -644,6 +649,10 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
     commits_++;
     if constexpr (board::kGlUpSpans > 0)
         span_emit(c, seq);
+    int once = std::exchange(once_, 0);
+    Slot* opened = bound(once) && !(slots_[once - 1].kind & kSlotOpen) ? &slots_[once - 1] : nullptr;
+    if (opened)
+        kind_set(*opened, kSlotOpen, true);
     Rec* own = nullptr;
     int y0 = 0, y1 = 0;
     bool room = c.count < kGlMaxDraws && !(c.flags & kGlCmdSlotRead);
@@ -719,6 +728,8 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
             }
         }
     }
+    if (opened)
+        kind_set(*opened, kSlotOpen, false);
     for (uint32_t d = 0; d < c.count && !owed_.empty(); d++)
         for (int k = 0; k < gl_srcs(c.draws[d].op); k++)
             if (auto at = std::find(owed_.begin(), owed_.end(), c.draws[d].src[k]); at != owed_.end()) {

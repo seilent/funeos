@@ -662,7 +662,7 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
             Slot& sl = slots_[s % slots_.size()];
             bool wholes = s < slots_.size();
             if (!sl.on || !(sl.kind & (kSlotAhead | kSlotOpen)) || (open && !(sl.kind & kSlotOpen)) ||
-                ((sl.kind & kSlotOpen) && left <= kFixed) || (wholes && !(sl.kind & kSlotOpen)))
+                left <= kFixed || (wholes && !(sl.kind & kSlotOpen)))
                 continue;
             int both = (sl.kind & kSlotOpen) && sl.n == 2 && sl.cur < 0 && sl.band < 0 && sl.pend < 0 ? 0 : -1;
             for (int j : {sl.band, sl.pend, sl.cur, both}) {
@@ -672,8 +672,7 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                     std::find(owed_.begin(), owed_.end(), b->id) != owed_.end())
                     continue;
                 int a = b->ahead;
-                int cap = (sl.kind & kSlotOpen) ? std::min(left - kFixed, board::kGlOwnAhead) : board::kGlOwnAhead;
-                b->ahead = std::min(b->rows, b->ahead + cap);
+                b->ahead = std::min(b->rows, b->ahead + std::min(left - kFixed, board::kGlOwnAhead));
                 if (j != both)
                     b->last = seq;
                 if ((sl.kind & kSlotOpen) && b->whole && b->ahead >= b->rows)

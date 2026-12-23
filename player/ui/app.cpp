@@ -1102,7 +1102,8 @@ const char* App::menu_refusal() const
 
 bool App::menu_hold_due() const
 {
-    if (home_glow_.key() >= 0 || home_back_glow_.key() >= 0 || home_drag_ || press_mask_ ||
+    auto lit = [this](const PressGlow& g) { return g.key() >= 0 && home_items_.lit(g.key(), now_) > 0; };
+    if (lit(home_glow_) || lit(home_back_glow_) || home_drag_ || press_mask_ ||
         home_scroll_.pos() != home_scroll_.target())
         return false;
     const char* why = menu_refusal();
@@ -2493,17 +2494,17 @@ void App::pan_wait_tick(int64_t now)
 #ifdef FD_GL
         uint64_t sent = backend_.stats().upload;
         int64_t room = backend_.tick_budget() - hold_take_ - backend_.ahead_used();
+        if (w.menu && !*menu_refusal()) {
+            int64_t left = room;
+            backend_.master_warm(home_src_, kLayerMenu, layer1_gen_, left);
+            backend_.master_copy(home_src_, kLayerMenu, layer1_gen_);
+        }
 #endif
         reserve_off_ = true;
         if (pan_wait_owed(w.front, now, false))
             w.bands += qp_slices(now, w.front, "pan wait");
         reserve_off_ = false;
 #ifdef FD_GL
-        if (w.menu && !*menu_refusal()) {
-            int64_t left = room - (int64_t)(backend_.stats().upload - sent);
-            backend_.master_warm(home_src_, kLayerMenu, layer1_gen_, left);
-            backend_.master_copy(home_src_, kLayerMenu, layer1_gen_);
-        }
         int64_t qp_left = room - (int64_t)(backend_.stats().upload - sent);
         backend_.master_pieces(home_src_, kLayerQp, pan_qp(), qp_left);
         backend_.pieces_copy(kLayerQp0);

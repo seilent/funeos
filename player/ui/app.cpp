@@ -37904,15 +37904,6 @@ int App::move_chrome_layers(bool leave, uint16_t* ls, int cap)
     return n;
 }
 
-uint16_t App::word_fits(int set, int k, int level)
-{
-    word_cuts(set, k);
-    const MipLayer* ml = word_cut_view(words_[(size_t)set].r[k]);
-    const Rect& v = level ? ml->l1.r : ml->l0.r;
-    Rect slot = word_slot(level);
-    return v.x1 - v.x0 + 2 <= slot.x1 && v.y1 - v.y0 + 2 <= slot.y1 ? word_id(set, k, level) : 0;
-}
-
 int App::word_prep_sets(int (&want)[2]) const
 {
     int n = 0;
@@ -37947,6 +37938,9 @@ void App::move_words_warm(const Frame& f)
     if (row >= 0 && words_[(size_t)row].ready &&
         (mv_.shown < mv_.morph_end || mv_.arrive_kind == MorphSide::Kind::Row))
         add(word_fits(row, 0, 0));
+    if (int set = word_set(0); set >= 0)
+        for (int level = 0; level < 2; level++)
+            add(word_fits(set, 0, level));
     word_warm(WarmBy::MoveWords, fd::Warm::Move, move_words_, ids + drawn, n - drawn);
     if (!log_info_on())
         return;
@@ -39620,6 +39614,28 @@ Rect App::word_slot(int level)
 {
     Scope scope(Fit::Std, "move");
     return Rect{0, 0, slot_unit(1680), slot_unit(level ? 289 : 575)};
+}
+
+uint16_t App::word_fits(int set, int k, int level)
+{
+    word_cuts(set, k);
+    const MipLayer* ml = word_cut_view(words_[(size_t)set].r[k]);
+    const Rect& v = level ? ml->l1.r : ml->l0.r;
+    Rect slot = word_slot(level);
+    return v.x1 - v.x0 + 2 <= slot.x1 && v.y1 - v.y0 + 2 <= slot.y1 ? word_id(set, k, level) : 0;
+}
+
+bool App::move_word_up()
+{
+    int set = !backend_.gpu_on() || np_move(move_.kind()) ? -1 : word_set(0);
+    if (set < 0)
+        return true;
+    const WordSet& w = words_[(size_t)set];
+    for (int level = 0; level < 2; level++)
+        if (uint16_t id = word_fits(set, 0, level);
+            id && !backend_.layer_whole(id, word_img(w, 0, level, w.r[0].cut[level])))
+            return false;
+    return true;
 }
 
 int App::slot_unit(int l) { return std::max(l, std_px(fx_div(fx_int(l), fx_int(3)))); }
@@ -41995,7 +42011,7 @@ void App::move_words(int64_t at)
 {
     if (!move_.held(Part::Word) && !move_.held(Part::LeaveWord))
         return;
-    if (!words_ready() && at - move_.t0() < ms(tok::motion_wordHoldMax))
+    if ((!words_ready() || !move_word_up()) && at - move_.t0() < ms(tok::motion_wordHoldMax))
         return;
     mv_.morph_end += move_.release_words(at);
 }

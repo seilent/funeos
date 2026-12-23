@@ -4266,7 +4266,6 @@ private:
     void np_page_step(Presenter& p);
     void move_chrome_ahead(int64_t& budget);
     int move_chrome_layers(bool leave, uint16_t* ls, int cap);
-    uint16_t word_fits(int set, int k, int level);
     int word_prep_sets(int (&want)[2]) const;
     void move_words_warm(const Frame& f);
     void gpu_bind_twin(GpuLayer& l);
@@ -5563,6 +5562,8 @@ private:
     int64_t word_end(int g) const;
     int word_poses(int g, int64_t t, fx (&x)[2], fx (&s)[2]) const;
     static Rect word_slot(int level = 0);
+    uint16_t word_fits(int set, int k, int level);
+    bool move_word_up();
     static int slot_unit(int l);
     int word_set(int g) const;
     void word_cuts(int set, int k);

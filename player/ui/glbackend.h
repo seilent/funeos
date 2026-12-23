@@ -87,7 +87,7 @@ enum GpuClass : int {
 };
 
 constexpr int kClsNpFlat = kGpuClasses, kClsNpMixFlat = kGpuClasses + 1;
-constexpr int kNpFlatClasses = board::kGlUpSpans > 0 ? 2 : 0;
+constexpr int kNpFlatClasses = board::kGlUpSpans > 0 ? 2 : 1;
 constexpr int kClsStyArt = kGpuClasses + kNpFlatClasses, kClsStyMark = kClsStyArt + 1, kClsStyText = kClsStyArt + 2;
 constexpr int kStyleClasses = board::kStyleTail ? 3 : 0;
 static_assert(!board::kStyleListed || board::kStyleTail, "a board that lists the style has its tail classes");
@@ -171,7 +171,7 @@ inline constexpr std::array<GpuKeyDef, 82> kGpuBaseDefs{{
     {kClsScreen, 2, false, GpuKind::Painted},   {kClsScreen, 2, false, GpuKind::Painted},
     {kClsStrip1, 1, false, GpuKind::Strip},     {kClsStrip0, 1, false, GpuKind::Strip},
     {kClsStrip0, 1, false, GpuKind::Strip},     {kClsPress, 2, false, GpuKind::Painted},
-    {board::kGlUpSpans > 0 ? kClsNpFlat : kClsNpSnap, 1, false, GpuKind::Group},
+    {kClsNpFlat, 1, false, GpuKind::Group},
 }};
 inline constexpr std::array<GpuKeyDef, 3> kGpuStyleDefs{{
     {kClsStyArt, 2, false, GpuKind::Master},
@@ -319,17 +319,19 @@ inline void gpu_copy_class(std::vector<GpuSlotSize>& s)
 
 inline void gpu_twin_classes(std::vector<GpuSlotSize>& s)
 {
-    if constexpr (board::kGlUpSpans > 0)
-        for (auto [twin, of] : {std::pair{kClsNpFlat, kClsNpSnap}, std::pair{kClsNpMixFlat, kClsNpMix}}) {
-            GpuSlotSize& t = s[(size_t)twin];
-            const GpuSlotSize& o = s[(size_t)of];
-            t.w = o.w;
-            t.h = o.h;
-            t.opaque = o.opaque;
-            t.fold = o.fold;
-            t.group = true;
+    constexpr std::pair<int, int> pairs[] = {{kClsNpFlat, kClsNpSnap}, {kClsNpMixFlat, kClsNpMix}};
+    for (int i = 0; i < kNpFlatClasses; i++) {
+        auto [twin, of] = pairs[i];
+        GpuSlotSize& t = s[(size_t)twin];
+        const GpuSlotSize& o = s[(size_t)of];
+        t.w = o.w;
+        t.h = o.h;
+        t.opaque = o.opaque;
+        t.fold = o.fold;
+        t.group = true;
+        if constexpr (board::kGlUpSpans > 0)
             s[(size_t)of].group = false;
-        }
+    }
 }
 
 constexpr int gpu_painted_key(uint16_t layer)

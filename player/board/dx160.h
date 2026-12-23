@@ -122,7 +122,7 @@ constexpr bool kWordNamed = true;
 constexpr bool kMoveMaskResident = true;
 constexpr bool kPressArriveHome = false;
 constexpr int kGpuCounts[] = {17, 2, 3, 2, 2, 3, 4, 0, 4, 2, 6, 2, 6, 1, 2, 2, 4, 4, 2, 2, 2, 2, 2, 2, 0, 1, 1, 1, 1,
-                               3, 2, 1, 2, 1, 2, 1};
+                               3, 2, 1, 2, 1, 2, 1, 1};
 constexpr int kGpuCountsTileGlow = 4;
 constexpr int kGpuCountsHomeGlow = 4;
 constexpr int kGpuCountsHomeItem = 16;

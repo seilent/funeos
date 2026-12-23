@@ -41,6 +41,7 @@ class 39 1082x185 alloc 1088x49 bufs 16 buffer 217088
 class 40 316x316 alloc 320x316 bufs 0 buffer 405504
 class 41 466x230 alloc 480x230 bufs 0 buffer 442368
 class 42 968x912 alloc 976x912 bufs 2 buffer 3563520
+class 43 1082x1922 alloc 1088x1922 bufs 1 buffer 8368128
 targets 3 1080x1920 buffer 8355840
 home item canvases 8 of 870x406 and 8 of 821x183 at 1 byte a pixel, 3934 KiB
-pool 374328 KiB bound 391168 KiB
+pool 382500 KiB bound 391168 KiB

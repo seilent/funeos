@@ -1356,6 +1356,8 @@ std::pair<std::string, std::string> eq_card_note(int err, bool unfinished)
 {
     if (err == EROFS)
         return {"card read only", "check it on a computer"};
+    if (err == ENOSPC)
+        return {"card full", ""};
     return {unfinished ? "format not finished" : "card not available", ""};
 }
 

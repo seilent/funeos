@@ -846,14 +846,9 @@ LinkResult App::link_action(const LinkCommand& c, int64_t now, LogBy by)
             return LinkResult{proto::err::refused};
         if (!favs_)
             return LinkResult{proto::err::busy};
-        if (sys_ && !sys_->mounted())
-            return LinkResult{proto::err::busy, kCardUnavailable};
-        if (favs_->failed()) {
-            favs_->retry();
-            return LinkResult{proto::err::busy, "favorites not readable"};
-        }
+        if (ListEdit w = list_check(favs_->list().source); w != ListEdit::Ok)
+            return list_result(w);
         bool on = false;
-        list_stamp();
         if (!favs_->toggle(t, on, by))
             return LinkResult{proto::err::busy, kCardUnavailable};
         if (t == np_.shown_track())

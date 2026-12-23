@@ -10294,17 +10294,10 @@ void App::toggle_favorite(int64_t now)
         svc_favorite(now);
         return;
     }
-    if (!favs_ || !lib || t >= lib->tracks())
+    if (!favs_ || !lib || t >= lib->tracks() || list_refused(list_check(favs_->list().source), "", now))
         return;
     bool on = false;
-    if (!storage_ && (!sys_ || sys_->mounted()) && favs_->failed()) {
-        toast_.show(now, kFavsUnreadable, "");
-        favs_->retry();
-        return;
-    }
-    if (!storage_ && (!sys_ || sys_->mounted()))
-        list_stamp();
-    if (storage_ || (sys_ && !sys_->mounted()) || !favs_->toggle(t, on, LogBy::Unit)) {
+    if (!favs_->toggle(t, on, LogBy::Unit)) {
         toast_.show(now, kCardUnavailable, "");
         return;
     }

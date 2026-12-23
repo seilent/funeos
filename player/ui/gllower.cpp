@@ -119,6 +119,7 @@ bool solid(const GlDraw& g)
 {
     return g.alpha == kGlAlphaOne &&
            ((g.op == GlOp::Mix && g.fmt == GlFmt::Opaque) || (g.op == GlOp::Quad && g.fmt == GlFmt::Opaque) ||
+            (g.op == GlOp::Strip && g.fmt == GlFmt::Opaque) ||
             ((g.op == GlOp::ScrimMix || g.op == GlOp::ScrimOver) && g.fmt == GlFmt::Opaque) ||
             (g.op == GlOp::Fill && (g.color >> 24) == 255));
 }

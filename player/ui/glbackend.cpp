@@ -2290,10 +2290,17 @@ bool GlBackend::Src::source(const Op& o, GlSrc& s) const
 {
     int snap = 0;
     uint32_t label = 0;
-    if (uint32_t id = twins->page_snap(o, snap, label); id && gl->held(snap, id, label)) {
-        if (!gl->table_.held(snap, id, label))
+    uint32_t sid = twins->page_snap(o, snap, label);
+    if (sid && gl->held(snap, sid, label)) {
+        if (!gl->table_.held(snap, sid, label))
             snap = snap_twin(snap);
         s = GlSrc{(uint32_t)snap, 0, 0, gl::kScreenSlotW, gl::kScreenSlotH, -1, -1, 1, GlFmt::Opaque};
+        return true;
+    }
+    if (gl->snap_only_ && twins->page_band(o)) {
+        if (!std::exchange(gl->snap_missed_, true))
+            fprintf(stderr, "funeos: gl held: a cut frame's page snapshot is gone, the next draws uncut\n");
+        s.hold = true;
         return true;
     }
     int pk = gl->painted_key(o.layer), mk = pk ? 0 : gpu_master_key(o.layer);
@@ -4993,6 +5000,11 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
         t = run.lost ? Try::Gone : Try::Moved;
         why_ = 0;
     }
+    if (o.snap_only) {
+        fprintf(stderr, "funeos: gl %s held: a frame cut for the page snapshot has no cpu form, the next draws uncut\n",
+                f.label);
+        return held();
+    }
     if (!cls_)
         tally_try(f, t, cold);
     if (up && !quiet)
@@ -5038,12 +5050,20 @@ Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t n
         hold_n_ = 0;
     if (p_ == &p && !(o.probe && probe_none(f, p, o.probe))) {
         in_run_ = true;
+        snap_only_ = o.snap_only;
+        snap_missed_ = snap_bar_ = false;
         s = run(f, src, p, now, h, o, parts);
-        in_run_ = false;
+        in_run_ = snap_only_ = false;
         table_.land();
         drop_gone();
         if (s == Shown::Gpu && gpu_said_run_ < kSaidGpuRun && ++gpu_said_run_ == kSaidGpuRun)
             said_n_ = 0;
+    } else if (p_ && o.snap_only) {
+        fprintf(stderr, "funeos: gl %s held: a frame cut for the page snapshot is not run, the next draws uncut\n",
+                f.label);
+        snap_bar_ = true;
+        due_ = true;
+        s = Shown::Held;
     } else if (p_) {
         bool other = p_ != &p, down = !other && !p.gpu_up();
         int cause = down ? down_of(p) : 0;

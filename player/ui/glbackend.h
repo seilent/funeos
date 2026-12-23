@@ -582,6 +582,7 @@ struct GlTwins {
     virtual int refused(const Op&) const { return 0; }
     virtual bool unready(const Op&) const { return false; }
     virtual uint32_t page_snap(const Op&, int&, uint32_t&) const { return 0; }
+    virtual bool page_band(const Op&) const { return false; }
 };
 
 struct GlNoTwins final : GlTwins {
@@ -914,6 +915,7 @@ public:
     GpuPath path() const { return run_.path; }
     bool lands() const { return run_.path == GpuPath::Gpu; }
     bool cpu_run() const { return run_.path == GpuPath::Cpu; }
+    bool snap_barred() const { return snap_bar_; }
     bool gpu_on() const { return gpu_ready() && !gpu_off(); }
     static constexpr bool holds_twins() { return true; }
     static constexpr bool composes_ground() { return true; }
@@ -1213,6 +1215,7 @@ private:
     uint32_t edge_since_ = 0, run_from_ = 0;
     uint64_t warm_aside_ = 0;
     bool rest_due_ = false, no_key_ = false, src_said_ = false, in_run_ = false, warm_bind_ = false, busy_now_ = false;
+    bool snap_only_ = false, snap_missed_ = false, snap_bar_ = false;
     bool parts_said_ = false;
     mutable bool fmt_said_ = false, stand_used_ = false, stand_on_ = false, stand_said_ = false;
     mutable QpSaid qp_said_[kQpPageIds];

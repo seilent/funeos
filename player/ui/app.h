@@ -4171,6 +4171,7 @@ private:
         int refused(const Op& o) const override;
         bool unready(const Op& o) const override;
         uint32_t page_snap(const Op& o, int& key, uint32_t& label) const override;
+        bool page_band(const Op& o) const override;
     };
     struct MoveHooks : FrameHooks {
         App& a;
@@ -4260,6 +4261,7 @@ private:
     void pull_snap_take(const char* owed);
     const char* pull_snap_open(const char* owed, bool always);
     void pull_snap_drop();
+    Rect snap_hole(Rect r, int view, uint32_t pv, Rect live) const;
     bool np_rest_lag() const;
     bool home_check_live() const;
     bool np_ops_owed() const;
@@ -4359,6 +4361,7 @@ private:
     static constexpr const char* pull_snap_open(const char* owed, bool) { return owed; }
     static constexpr void pull_snap_take(const char*) {}
     static constexpr void pull_snap_drop() {}
+    static Rect snap_hole(Rect r, int, uint32_t, Rect) { return r; }
     static Rect pull_panel_moved() { return {}; }
     static constexpr bool pane_diffs() { return false; }
     static constexpr bool panel_extent(uint16_t, PaintedExt&) { return false; }
@@ -4988,7 +4991,7 @@ private:
     Rect jdeco_drawn_[JumpGrid::kDecos + 1], jdeco_shown_[JumpGrid::kDecos + 1];
     uint16_t jwarm_ids_[3] = {};
     int jwarm_n_ = 0, jrest_focus_ = -1;
-    bool jrest_on_ = false, jahead_ = false, jheld_ = false;
+    bool jrest_on_ = false, jahead_ = false, jheld_ = false, jump_cut_ = false;
     PageId jrest_page_ = PageId::Hub;
     bool jfocus_ = false, jsearch_lit_ = false;
     PullDown::Info pull_prep_;
@@ -5466,12 +5469,12 @@ private:
     Rect press_rows(PageId id, int row);
     PrepStamp twin_key(PageId id);
     Rect page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, Rect site, Rect* parts, int& n);
-    Rect page_focus_band(PageId id, int focus);
+    Rect page_focus_band(PageId id, int focus, Rect clip);
     static bool rows_in_clip(PageId id);
     Rect rows_clip(PageId id);
     Rect page_thumb_rect(PageId id);
-    int page_timed(PageId id, Rect* out);
-    int page_accents(PageId id, Rect* out);
+    int page_timed(PageId id, Rect* out, Rect clip);
+    int page_accents(PageId id, Rect* out, Rect clip);
     static bool page_covers(PageId id);
 #ifdef FD_GL
     void np_page_land(PageId id);
@@ -5901,6 +5904,7 @@ private:
         int64_t t = -1, at = -1;
         uint32_t id = 0, ver = 0, seq = 0, lost = 0, named = 0, label = 0, under = 0, directs = 0, at_directs = 0;
         uint32_t shown = 0, kept = 0;
+        Rect live;
         int key = 0;
         bool ok = false, due = false;
     } pull_snap_;
@@ -6411,6 +6415,7 @@ private:
     bool list_draws(int64_t now);
     bool lift_list(int64_t now);
     bool jump_list(int64_t now);
+    Rect jump_hole(const ListGeom& g, uint32_t pv, int64_t now, bool& split);
     Painted list_content(uint32_t v, Canvas& c, int oy);
     Painted list_render(Canvas& c, int oy, const RestLook& look, int step, fx mix, int hide, int64_t at = -1);
     struct ListStep {

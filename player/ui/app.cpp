@@ -37879,7 +37879,8 @@ Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, 
     Rect was_timed[DamageLog::kParts];
     int was_n = timed_n_;
     std::copy(timed_rows_, timed_rows_ + was_n, was_timed);
-    timed_n_ = page_timed(id, timed_rows_);
+    Rect clip = rows_clip(id);
+    timed_n_ = page_timed(id, timed_rows_, clip);
     bool shown = !hide_focus && !covered;
     if (!same || (scrolled && site.empty()) || (twin && !told))
         return kScreen;
@@ -37893,13 +37894,13 @@ Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, 
     if (twin)
         put(bands);
     if (focus != was) {
-        put(page_focus_band(id, was));
-        put(page_focus_band(id, focus));
+        put(page_focus_band(id, was, clip));
+        put(page_focus_band(id, focus, clip));
     }
     if (thumbed)
         put(page_thumb_rect(id));
     if (hide_focus != page_hide_ || covered != page_covered_)
-        put(page_focus_band(id, focus));
+        put(page_focus_band(id, focus, clip));
     if (chrome != page_chrome_ && bar_here())
         put(NavBar::band());
     for (int i = 0; i < was_n; i++)
@@ -37908,7 +37909,7 @@ Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, 
         put(timed_rows_[i]);
     if (shown != (!page_hide_ && !page_covered_)) {
         Rect accents[DamageLog::kParts];
-        int k = page_accents(id, accents);
+        int k = page_accents(id, accents, clip);
         for (int i = 0; i < k; i++)
             put(accents[i]);
     }
@@ -37916,19 +37917,19 @@ Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, 
     return r;
 }
 
-Rect App::page_focus_band(PageId id, int focus)
+Rect App::page_focus_band(PageId id, int focus, Rect clip)
 {
     if (focus < 0)
         return kScreen;
     Rect r = press_rows(id, focus / kFocusCols);
     if (!r.empty())
-        return r.intersect(rows_clip(id));
+        return r.intersect(clip);
     ListView* v = id == PageId::Settings ? nullptr : list_view(id);
     r = v ? rest_focus_box(id, *v, focus / kFocusCols, focus % kFocusCols) : Rect{};
     if (r.empty())
         return kScreen;
     Scope scope(page_fit(id), "move");
-    return r.grow(px(tok::pressGlowDilate) + px(tok::pressGlow) + 2).intersect(kScreen).intersect(rows_clip(id));
+    return r.grow(px(tok::pressGlowDilate) + px(tok::pressGlow) + 2).intersect(clip);
 }
 
 bool App::rows_in_clip(PageId id)
@@ -37975,11 +37976,10 @@ Rect App::page_thumb_rect(PageId id)
     return r.empty() ? kScreen : r;
 }
 
-int App::page_timed(PageId id, Rect* out)
+int App::page_timed(PageId id, Rect* out, Rect clip)
 {
     Scope scope(page_fit(id), "move");
     int n = 0;
-    Rect clip = rows_clip(id);
     if (id == PageId::Settings) {
         bool fading = settings_.focus_fading(now_);
         PressGlow& a = settings_.glow_at(0);
@@ -38012,7 +38012,7 @@ bool App::page_covers(PageId id)
            id == PageId::Playlists || id == PageId::History || id == PageId::List;
 }
 
-int App::page_accents(PageId id, Rect* out)
+int App::page_accents(PageId id, Rect* out, Rect clip)
 {
     ListView* v = page_covers(id) ? list_view(id) : nullptr;
     if (!v)
@@ -38020,7 +38020,6 @@ int App::page_accents(PageId id, Rect* out)
     Scope scope(page_fit(id), "move");
     damage_rows_.clear();
     v->accent_rows(damage_rows_);
-    Rect clip = rows_clip(id);
     int n = 0;
     for (const Rect& r : damage_rows_)
         n = damage_put(out, n, r.intersect(clip));
@@ -46844,12 +46843,19 @@ void ground_first(Frame& to, const Frame& f)
 uint32_t App::Twins::page_snap(const Op& o, int& key, uint32_t& label) const
 {
     const PullSnap& s = app->pull_snap_;
-    if (o.kind != OpKind::Quad || o.layer != kOvPage || (o.id != kOverPage && o.id != kOverBandPage) ||
+    bool band = app->jump_cut_ && o.id >= kOverLiftBand && o.id < kOverLiftBand + 3;
+    if (o.kind != OpKind::Quad || o.layer != kOvPage || (o.id != kOverPage && o.id != kOverBandPage && !band) ||
         (app->over_ != Over::PullDown && app->over_ != Over::Jump) || o.version != s.under)
         return 0;
     key = s.key;
     label = s.label;
     return s.named;
+}
+
+bool App::Twins::page_band(const Op& o) const
+{
+    return o.kind == OpKind::Quad && o.layer == kOvPage && app->over_ == Over::Jump &&
+           (o.id == kOverPage || (o.id >= kOverLiftBand && o.id < kOverLiftBand + 3));
 }
 
 bool App::pull_snap_gate() const
@@ -47000,6 +47006,7 @@ void App::pull_snap_take(const char* owed)
         return;
     }
     log_info("funeos: pull snap used seq %u v %u to %u\n", s.seq, s.ver, page_ver_);
+    s.live = live;
     s.ver = page_ver_;
     s.key = kGpuPageSnapKey;
     s.label = s.ver;
@@ -47030,6 +47037,64 @@ void App::pull_snap_drop()
     backend_.snap_drop(kGpuPageSnapKey);
     pull_snap_.ok = pull_snap_.due = false;
     pull_snap_.named = 0;
+}
+
+Rect App::snap_hole(Rect r, int view, uint32_t pv, Rect live) const
+{
+    const PullSnap& s = pull_snap_;
+    if (phase_ != Phase::Page || backend_.cpu_run() || backend_.snap_barred() || page_gen_ == kPageSaver ||
+        page_snapped() || !s.named || pv != s.under || !s.fr || !same_rect(s.live, r) ||
+        !backend_.held(s.key, s.named, s.label))
+        return r;
+    const Frame& f = *s.fr;
+    auto holds = [&](Rect c) { return same_rect(c.intersect(r), r); };
+    Op ground, strip, rows;
+    ground.src = kScreen;
+    ground.rgb = palette(over_scheme()).bg & 0xFFFFFF;
+    strip.kind = OpKind::Strip;
+    strip.layer = kRestGround;
+    strip.src = kScreen;
+    rows.kind = OpKind::Quad;
+    rows.layer = kPageList;
+    rows.src = Rect{r.x0, r.y0 - view, r.x1, r.y1 - view};
+    const Xform base{};
+    auto rows_xf = [&](const Xform& x) {
+        return x.rows_y() == view && x.plain() && x.x == base.x && x.y == base.y && x.hinge == base.hinge &&
+               x.d == base.d && x.swivel == base.swivel && x.eye == base.eye && x.z == base.z &&
+               x.camera() == base.camera();
+    };
+    bool flat = !page_gradient(top()), on_strip = flat, on_rows = false;
+    if (flat && (palette(ui_scheme()).bg & 0xFFFFFF) != ground.rgb)
+        return r;
+    Rect h = live;
+    for (int i = 0; i < f.n; i++) {
+        const Op& o = f.ops[i];
+        auto like = [&](Op w) {
+            w.id = o.id;
+            w.clip = o.clip;
+            w.rest = o.rest;
+            if (w.layer == kPageList && !rows_xf(o.xf))
+                return false;
+            w.xf = w.layer == kPageList ? o.xf : w.xf;
+            return o.same(w) && holds(o.clip);
+        };
+        if (o.kind == OpKind::Group || o.kind == OpKind::End)
+            return r;
+        if (i == 0 && o.kind == OpKind::Fill && like(ground))
+            continue;
+        if (!on_strip && !on_rows && o.kind == OpKind::Strip && o.version == rest_ground_ver() && like(strip)) {
+            on_strip = true;
+            continue;
+        }
+        if (on_strip && !on_rows && o.kind == OpKind::Quad && o.version == list_ver_ && like(rows)) {
+            on_rows = true;
+            continue;
+        }
+        if (i == 0)
+            return r;
+        h = h.unite(op_bounds(o).intersect(r));
+    }
+    return on_strip && on_rows ? h.intersect(r) : r;
 }
 #endif
 
@@ -47219,6 +47284,7 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
     bool rest = !over_closing_ && done;
     uint32_t under = palette(over_scheme()).bg;
     f.reset(under, "overlay", phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, 0);
+    jump_cut_ = false;
     uint32_t pv = page_quad_ver();
     bool by_id = panel_draws();
     uint16_t sheet = by_id ? kOvLayerId : kOvLayer, card = by_id ? kOvCoverId : kOvCover;
@@ -47275,15 +47341,25 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
             o->rest = rest;
         }
     };
-    auto list_page = [&](const ListGeom& g) {
-        around(kOverPage, kOverLiftBand, kOvPage, kScreen, Xform{}, 256, g.r, kScreen);
+    auto list_page = [&](const ListGeom& g, Rect hole, int scrim) {
+        const Rect bands[4] = {{0, 0, kPortraitW, hole.y0},
+                               {0, hole.y1, kPortraitW, kPortraitH},
+                               {0, hole.y0, hole.x0, hole.y1},
+                               {hole.x1, hole.y0, kPortraitW, hole.y1}};
+        for (int k = 0; k < 4; k++) {
+            uint16_t id = k ? (uint16_t)(kOverLiftBand + k - 1) : kOverPage;
+            if (Op* o = quad(id, kOvPage, kScreen, Xform{}, 256))
+                o->clip = bands[k].intersect(kScreen);
+            if (Op* o = scrim > 0 ? fill(id, kScreen, under, scrim) : nullptr)
+                o->clip = bands[k].intersect(kScreen);
+        }
         if (!page_gradient(top()))
-            fill(kOverLiftGround, g.r, palette(ui_scheme()).bg, 256);
+            fill(kOverLiftGround, hole, palette(ui_scheme()).bg, 256);
         else if (Op* o = f.add(OpKind::Strip, kOverLiftGround)) {
             o->layer = kRestGround;
             o->version = rest_ground_ver();
             o->src = kScreen;
-            o->clip = g.r;
+            o->clip = hole;
             o->a = 256;
             o->rest = rest;
         }
@@ -47293,11 +47369,13 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
             o->a = 256;
             o->rest = rest;
             o->version = list_ver_;
-            o->clip = g.r;
+            o->clip = hole;
         }
         list_step_ops(f, g, kOverFan, Keyboard::kFanOps, !page_gradient(top()));
         if (Thumb t = rest_thumb(top(), now); t.on())
             fill(kOverLiftThumb, t.r, kWhite, alpha256(t.a));
+        if (scrim > 0)
+            fill(kOverScrim, hole, under, scrim);
     };
     int b = menu_.bottom_px();
     over_panel_ = {};
@@ -47307,7 +47385,7 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         int h = menu_.panel_h(), dy = fx_round(fx_mul(kOne - l.rise, fx_int(h))), a = alpha256(l.alpha);
         ListGeom g;
         if (lift_ops_ && list_geom(top(), g))
-            list_page(g);
+            list_page(g, g.r, 0);
         else
             quad(kOverPage, kOvPage, kScreen, Xform{}, 256);
         lifted();
@@ -47409,8 +47487,11 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         };
         ListGeom lg;
         if (pa > 0 && jump_list_ && list_geom(top(), lg)) {
-            list_page(lg);
-            if (pa < 256)
+            bool split = false;
+            Rect hole = jump_hole(lg, pv, now, split);
+            jump_cut_ = !same_rect(hole, lg.r);
+            list_page(lg, hole, split ? 256 - pa : 0);
+            if (!split && pa < 256)
                 fill(kOverScrim, kScreen, under, 256 - pa);
         } else if (pa > 0) {
             quad(kOverPage, kOvPage, kScreen, Xform{}, pa);
@@ -47446,6 +47527,7 @@ void App::pull_ops(Frame& f, const PullDown& pd, int64_t now, Rect lit)
     Scope scope(Fit::Kept, "pull");
     PanelLook l = pd.look(now);
     f.reset(palette(over_scheme()).bg, "pull", phase_ == Phase::Home ? -1 : (int)phase_, (int)Over::PullDown, 0);
+    jump_cut_ = false;
     if (Op* o = f.add(OpKind::Quad, kOverPage)) {
         o->layer = kOvPage;
         o->version = page_quad_ver();
@@ -47594,6 +47676,7 @@ void App::over_show(Presenter& p, int64_t now, Rect clip)
 #else
     FrameHooks h;
 #endif
+    o.snap_only = over_ == Over::Jump && jump_cut_;
     fd::Shown shown = show(over_fr_, over_src_, p, now, h, o);
     over_shown_ver_ = over_ver_;
     if (pid) {
@@ -54332,6 +54415,16 @@ bool App::jump_list(int64_t now)
         return false;
     return backend_.paint_whole(rest_src_, kPageList, list_ver_) && !list_look_due_ && list_steps(id, now, g, true) &&
            list_steps_.size() <= (size_t)Keyboard::kFanOps;
+}
+
+Rect App::jump_hole(const ListGeom& g, uint32_t pv, int64_t now, bool& split)
+{
+    Rect live = rest_thumb(top(), now).r;
+    for (const ListStep& s : list_steps_)
+        live = live.unite(s.clip);
+    split = live.empty() || same_rect(live.intersect(g.r), live);
+    Rect h = split ? snap_hole(g.r, g.view, pv, live) : g.r;
+    return h.empty() ? Rect{g.r.x0, g.r.y0, g.r.x1, g.r.y0} : h;
 }
 
 bool App::list_draws(int64_t now)

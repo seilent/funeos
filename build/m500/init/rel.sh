@@ -102,10 +102,11 @@ nodes() {
 cnodes() {
   for D in /sys/class/tty/ttyHS0 /sys/class/bt-dev/btpower /sys/class/dma_heap/qcom,system-uncached \
     /sys/class/dma_heap/system /sys/class/misc/ashmem /sys/class/audio-pkt/aud_pasthru_adsp \
-    /sys/class/msm_audio_ion/msm_audio_ion /sys/class/msm_audio_ion_cma/msm_audio_ion_cma; do
+    /sys/class/msm_audio_ion/msm_audio_ion /sys/class/msm_audio_ion_cma/msm_audio_ion_cma /sys/class/misc/device-mapper; do
     [ -e $D/dev ] || continue
     case "$D" in
       */dma_heap/*) T=/dev/dma_heap/${D##*/} ;;
+      */device-mapper) T=/dev/mapper/control ;;
       *) T=/dev/${D##*/} ;;
     esac
     [ -e $T ] && continue
@@ -136,6 +137,19 @@ pdcheck() {
   fi
   wait $PD
   alog "pd-mapper exited rc $?: $($B tail -n 1 /tmp/funeos/pd-mapper.log)"
+}
+acdb() {
+  V=$UD/rootfs/usr/bin/funeos-m500vendor
+  if [ -z "$SUF" ]; then
+    alog "acdb copy not run: no slot suffix in bootconfig"
+    return
+  fi
+  if [ ! -x $V ]; then
+    alog "acdb copy not run: no $V"
+    return
+  fi
+  bounded_run 30 alog /tmp/funeos/acdb.log true $V acdb $SUF /tmp/funeos/acdb/bengal_idp
+  alog "acdb copy rc $?: $($B tr '\n' ' ' < /tmp/funeos/acdb.log)"
 }
 trusted() {
   [ ! -L $1 ] && [ -O $1 ] || return 1
@@ -363,7 +377,7 @@ else
 fi
 if [ $RS = 1 ]; then
   pdstart
-  $B sleep 1
+  acdb
   pdcheck
   $B mkdir -p $UD/rootfs/dev $UD/rootfs/proc $UD/rootfs/sys $UD/rootfs/tmp $UD/rootfs/data/funeos
   $B mount --bind /dev $UD/rootfs/dev

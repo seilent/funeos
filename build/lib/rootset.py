@@ -93,7 +93,7 @@ OWN = {
         "machine": 183, "class": 2, "arch": "aarch64", "roots": M500_ROOTS, "runtime": M500_RUNTIME,
         "markers": DX160_MARKERS, "outside": M500_RUNTIME, "init": ("init", ["init"]), "flags": (),
         "files": ["etc/inittab", "etc/funeos/board", "etc/funeos/testkey", "etc/passwd", "etc/group", "etc/shadow"],
-        "links": {}, "dirs": ["dev", "proc", "sys", "tmp", "run", "data", "mnt/sd_0", "root"],
+        "links": {"etc/acdbdata": "/tmp/funeos/acdb"}, "dirs": ["dev", "proc", "sys", "tmp", "run", "data", "mnt/sd_0", "root"],
     },
 }
 OWN["a50"] = {**OWN["a30"], "header": "a30"}

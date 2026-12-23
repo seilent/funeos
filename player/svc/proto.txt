@@ -1,7 +1,7 @@
 const uuid acea834d-5b8f-48c8-bacf-193072b2d711
 const magic 0x56534446
 const major 1
-const minor 15
+const minor 16
 const headerBytes 6
 const tlvHeaderBytes 3
 const maxPayload 61434
@@ -115,6 +115,7 @@ enum HOLD_REASON 2 api
 enum HOLD_REASON 3 login
 enum HOLD_REASON 4 art
 enum HOLD_REASON 5 report
+enum HOLD_REASON 6 dlmove
 enum LOGIN_KIND 0 deviceCode
 enum LOGIN_KIND 1 pkce
 enum LOGIN_STATUS 0 pending
@@ -266,6 +267,7 @@ tag SET_SECRET 2 value bytes one 4096
 tag SET_UPDATE 1 due bool one
 tag NET_HOLD 1 hold bool one
 tag NET_HOLD 2 reason HOLD_REASON one
+tag NET_HOLD 3 reasons u32 one
 tag LOGIN_START 1 kind LOGIN_KIND one
 tag LOGIN_STATE 1 status LOGIN_STATUS one
 tag LOGIN_STATE 2 kind LOGIN_KIND one

@@ -16,7 +16,7 @@ inline constexpr Const kConsts[] = {
     {"uuid", "acea834d-5b8f-48c8-bacf-193072b2d711"},
     {"magic", "0x56534446"},
     {"major", "1"},
-    {"minor", "15"},
+    {"minor", "16"},
     {"headerBytes", "6"},
     {"tlvHeaderBytes", "3"},
     {"maxPayload", "61434"},
@@ -142,6 +142,7 @@ inline constexpr EnumValue kEnums[] = {
     {"HOLD_REASON", 3, "login"},
     {"HOLD_REASON", 4, "art"},
     {"HOLD_REASON", 5, "report"},
+    {"HOLD_REASON", 6, "dlmove"},
     {"LOGIN_KIND", 0, "deviceCode"},
     {"LOGIN_KIND", 1, "pkce"},
     {"LOGIN_STATUS", 0, "pending"},
@@ -201,7 +202,7 @@ inline constexpr EnumValue kEnums[] = {
     {"INPUT_KIND", 4, "keyUp"},
     {"INPUT_KIND", 5, "turn"},
 };
-inline constexpr int kEnumCount = 95;
+inline constexpr int kEnumCount = 96;
 
 inline constexpr Msg kMsgs[] = {
     {"HELLO", 0x01, "helper", "req"},
@@ -301,6 +302,7 @@ inline constexpr Tag kTags[] = {
     {"SET_UPDATE", 1, "due", "bool", Kind::Bool, false},
     {"NET_HOLD", 1, "hold", "bool", Kind::Bool, false},
     {"NET_HOLD", 2, "reason", "HOLD_REASON", Kind::Enum, false},
+    {"NET_HOLD", 3, "reasons", "u32", Kind::U32, false},
     {"LOGIN_START", 1, "kind", "LOGIN_KIND", Kind::Enum, false},
     {"LOGIN_STATE", 1, "status", "LOGIN_STATUS", Kind::Enum, false},
     {"LOGIN_STATE", 2, "kind", "LOGIN_KIND", Kind::Enum, false},
@@ -532,12 +534,12 @@ inline constexpr Tag kTags[] = {
     {"error", 1, "code", "u8", Kind::U8, false},
     {"error", 2, "text", "str", Kind::Str, false, 64u, 0},
 };
-inline constexpr int kTagCount = 264;
+inline constexpr int kTagCount = 265;
 
 inline constexpr const char* uuid = kConsts[0].value;
 inline constexpr int64_t magic = 0x56534446;
 inline constexpr int64_t major = 1;
-inline constexpr int64_t minor = 15;
+inline constexpr int64_t minor = 16;
 inline constexpr int64_t headerBytes = 6;
 inline constexpr int64_t tlvHeaderBytes = 3;
 inline constexpr int64_t maxPayload = 61434;
@@ -730,6 +732,7 @@ inline constexpr uint8_t api = 2;
 inline constexpr uint8_t login = 3;
 inline constexpr uint8_t art = 4;
 inline constexpr uint8_t report = 5;
+inline constexpr uint8_t dlmove = 6;
 }
 namespace LOGIN_KIND {
 inline constexpr uint8_t deviceCode = 0;
@@ -877,6 +880,7 @@ inline constexpr uint8_t due = 1;
 namespace NET_HOLD {
 inline constexpr uint8_t hold = 1;
 inline constexpr uint8_t reason = 2;
+inline constexpr uint8_t reasons = 3;
 }
 namespace LOGIN_START {
 inline constexpr uint8_t kind = 1;

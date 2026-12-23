@@ -18239,6 +18239,9 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             }
         }
         app.set_idle_hold(uac.live() || (sys && sys->external_power()));
+#if FD_NET
+        app.set_download_hold(svc && svc->download_hold(nms));
+#endif
         app.set_quiet_hold(uac.live());
         if (sys && sys->mtp_seen() != mtp_seen) {
             mtp_seen = sys->mtp_seen();

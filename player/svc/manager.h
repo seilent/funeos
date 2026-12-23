@@ -113,6 +113,8 @@ struct SvcOptions {
     std::function<int64_t()> boot_ms;
     std::string boot_id = kSvcBootId;
     int64_t play_wait_ms = kSvcPlayWaitMs, play_sent_ms = kSvcPlaySentMs;
+    std::string download_id = "tidal";
+    int64_t download_ms = 90000;
     int cover_px = 0, picture_px = 0;
     int art_first_ms = 45000, art_next_ms = (int)svcproto::requestTimeoutMs, art_busy_ms = 30000;
     int64_t art_miss_ms = 24ll * 3600 * 1000, lyric_miss_ms = 24ll * 3600 * 1000;
@@ -340,6 +342,7 @@ public:
     SvcInfo info(const std::string& id) const;
     const SvcUids& uids() const { return uids_; }
     uint32_t rev() const { return rev_; }
+    bool download_hold(int64_t now);
     size_t io_peak() const
     {
         std::lock_guard<std::mutex> l(jmu_);

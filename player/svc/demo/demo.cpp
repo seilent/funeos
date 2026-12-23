@@ -387,6 +387,22 @@ void start(const std::string& mode)
         LinkWriter z;
         z.flag(sp::tag::NET_HOLD::hold, false).u8(sp::tag::NET_HOLD::reason, sp::val::HOLD_REASON::report);
         send(sp::msg::NET_HOLD, 0, ++seq, z);
+    } else if (mode == "netdl" || mode == "netradio" || mode == "netstream" || mode == "netold" || mode == "netoff" ||
+               mode == "netmix" || mode == "netsplit") {
+        namespace hr = sp::val::HOLD_REASON;
+        uint32_t move = uint32_t(1) << hr::dlmove, dl = uint32_t(1) << hr::download, st = uint32_t(1) << hr::stream;
+        uint8_t why = mode == "netstream" || mode == "netmix"  ? hr::stream
+                      : mode == "netsplit" || mode == "netold" ? hr::dlmove
+                                                               : hr::download;
+        uint32_t set = mode == "netdl"                              ? dl | move
+                       : mode == "netradio"                         ? dl
+                       : mode == "netstream" || mode == "netsplit" ? st
+                                                                    : st | move;
+        LinkWriter w;
+        w.flag(sp::tag::NET_HOLD::hold, mode != "netoff").u8(sp::tag::NET_HOLD::reason, why);
+        if (mode != "netold" && mode != "netoff")
+            w.u32(sp::tag::NET_HOLD::reasons, set);
+        send(sp::msg::NET_HOLD, 0, ++seq, w);
     } else if (mode == "card" || mode == "fsize" || mode == "spinwrite") {
         open_card(mode == "card" ? "hog.bin" : mode == "fsize" ? "big.bin" : "grow.bin", sp::val::FILE_MODE::create);
     } else if (mode == "spin") {
@@ -1054,7 +1070,7 @@ void handle(const SvcMessage& m, int f)
             prefs_now[b.str("key")] = b.str("value");
             if (w != was.end() && w->second == b.str("value"))
                 continue;
-            if (b.str("key") == "hog" && hog.empty())
+            if (b.str("key") == "hog" && (hog.empty() || !hog.compare(0, 3, "net")))
                 start(b.str("value"));
             if (b.str("key") == "stream")
                 stream_pref(b.str("value"));

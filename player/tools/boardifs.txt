@@ -1,5 +1,5 @@
 app/devctl.cpp 2 warn
-app/main.cpp 75 warn
+app/main.cpp 77 warn
 app/stats.h 1 warn
 audio/src/prefetch.h 2 warn
 gfx/drm.cpp 1 warn

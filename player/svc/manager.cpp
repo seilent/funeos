@@ -639,6 +639,8 @@ struct SvcManager::Run {
     int64_t hello_by = 0, ping_at = 0, pong_by = 0, quit_by = 0, reap_by = 0, hup_by = 0;
     uint16_t seq = 0, ping_seq = 0;
     bool ping_out = false, touched = false, exited = false, counted = false, net_hold = false, stuck = false;
+    uint32_t net_reasons = 0;
+    int64_t net_dl_at = -1;
     bool hup = false;
     int status = 0;
     std::string why;
@@ -1004,8 +1006,28 @@ void SvcManager::mem_poll(int64_t now)
     stop(*v, "lowmem", sp::val::QUIT_REASON::lowMemory, false, now);
 }
 
+bool SvcManager::download_hold(int64_t now)
+{
+    bool held = false;
+    for (auto& p : runs_) {
+        Run& r = *p;
+        if (r.exited || !r.net_hold || r.id != o_.download_id || !(r.net_reasons >> sp::val::HOLD_REASON::dlmove & 1))
+            continue;
+        if (r.net_dl_at >= 0 && now - r.net_dl_at > o_.download_ms) {
+            fprintf(stderr, "funeos: svc: %s download hold dropped, no set for %lld s\n", r.id.c_str(),
+                    (long long)((now - r.net_dl_at) / 1000));
+            r.net_reasons &= ~(uint32_t(1) << sp::val::HOLD_REASON::dlmove);
+            continue;
+        }
+        held = true;
+    }
+    return held;
+}
+
 void SvcManager::net_drop(Run& r)
 {
+    r.net_reasons = 0;
+    r.net_dl_at = -1;
     if (!r.net_hold)
         return;
     r.net_hold = false;
@@ -2786,6 +2808,8 @@ void SvcManager::handle(Run& r, SvcMessage& m, int64_t now)
         return;
     case sp::msg::NET_HOLD: {
         bool on = m.body.u("hold") != 0;
+        uint64_t bit = m.body.has("reason") ? m.body.u("reason") : 32;
+        uint32_t reasons = m.body.has("reasons") ? (uint32_t)m.body.u("reasons") : bit < 32 ? uint32_t(1) << bit : 0;
         if (on != r.net_hold) {
             const char* why = "none";
             for (const proto::EnumValue& e : sp::kEnums)
@@ -2799,6 +2823,10 @@ void SvcManager::handle(Run& r, SvcMessage& m, int64_t now)
                 if (net_holds_++ == 0 && o_.net_hold)
                     o_.net_hold(true);
             }
+        }
+        if (on && r.net_hold) {
+            r.net_reasons = reasons;
+            r.net_dl_at = reasons >> sp::val::HOLD_REASON::dlmove & 1 ? now : -1;
         }
         return;
     }

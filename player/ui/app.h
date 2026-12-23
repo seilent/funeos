@@ -5465,6 +5465,8 @@ private:
     PrepStamp twin_key(PageId id);
     Rect page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, Rect site, Rect* parts, int& n);
     Rect page_focus_band(PageId id, int focus);
+    static bool rows_in_clip(PageId id);
+    Rect rows_clip(PageId id);
     Rect page_thumb_rect(PageId id);
     int page_timed(PageId id, Rect* out);
     int page_accents(PageId id, Rect* out);

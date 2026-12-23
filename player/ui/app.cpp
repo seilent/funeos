@@ -37854,13 +37854,50 @@ Rect App::page_focus_band(PageId id, int focus)
         return kScreen;
     Rect r = press_rows(id, focus / kFocusCols);
     if (!r.empty())
-        return r;
+        return r.intersect(rows_clip(id));
     ListView* v = id == PageId::Settings ? nullptr : list_view(id);
     r = v ? rest_focus_box(id, *v, focus / kFocusCols, focus % kFocusCols) : Rect{};
     if (r.empty())
         return kScreen;
     Scope scope(page_fit(id), "move");
-    return r.grow(px(tok::pressGlowDilate) + px(tok::pressGlow) + 2).intersect(kScreen);
+    return r.grow(px(tok::pressGlowDilate) + px(tok::pressGlow) + 2).intersect(kScreen).intersect(rows_clip(id));
+}
+
+bool App::rows_in_clip(PageId id)
+{
+    switch (id) {
+    case PageId::Hub:
+    case PageId::Search:
+    case PageId::SearchHits:
+    case PageId::Books:
+    case PageId::Artist:
+    case PageId::AlbumCol:
+    case PageId::Queue:
+    case PageId::Playlists:
+    case PageId::List:
+    case PageId::History:
+    case PageId::Stream:
+    case PageId::Apps:
+    case PageId::Service:
+    case PageId::SvcArtist:
+    case PageId::SvcAlbum:
+    case PageId::SvcLogin:
+    case PageId::Eq:
+    case PageId::Led:
+    case PageId::Web:
+    case PageId::Settings:
+    case PageId::UsbDac:
+    case PageId::Wifi:
+        return true;
+    default:
+        return false;
+    }
+}
+
+Rect App::rows_clip(PageId id)
+{
+    ListGeom g;
+    return rows_in_clip(id) && list_geom(id, g) ? g.r : kScreen;
 }
 
 Rect App::page_thumb_rect(PageId id)
@@ -37874,13 +37911,14 @@ int App::page_timed(PageId id, Rect* out)
 {
     Scope scope(page_fit(id), "move");
     int n = 0;
+    Rect clip = rows_clip(id);
     if (id == PageId::Settings) {
         bool fading = settings_.focus_fading(now_);
         PressGlow& a = settings_.glow_at(0);
         PressGlow& b = settings_.glow_at(1);
         for (int r : {fading ? settings_.prev_row() : -1, fading ? settings_.focus_row() : -1,
                       a.live(now_) ? a.key() : -1, b.live(now_) ? b.key() : -1, settings_.lit_row(now_)})
-            n = damage_put(out, n, press_rows(id, r));
+            n = damage_put(out, n, press_rows(id, r).intersect(clip));
     } else {
         damage_rows_.clear();
         if (id == PageId::Bt)
@@ -37889,7 +37927,7 @@ int App::page_timed(PageId id, Rect* out)
             if (ListView* v = list_view(id))
                 v->timed_rows(damage_rows_, now_);
         for (const Rect& r : damage_rows_)
-            n = damage_put(out, n, r);
+            n = damage_put(out, n, r.intersect(clip));
     }
     if (const Chrome* c = header_chrome(id); c && c->moving(now_))
         n = damage_put(out, n, c->label_band());
@@ -37914,9 +37952,10 @@ int App::page_accents(PageId id, Rect* out)
     Scope scope(page_fit(id), "move");
     damage_rows_.clear();
     v->accent_rows(damage_rows_);
+    Rect clip = rows_clip(id);
     int n = 0;
     for (const Rect& r : damage_rows_)
-        n = damage_put(out, n, r);
+        n = damage_put(out, n, r.intersect(clip));
     return n;
 }
 

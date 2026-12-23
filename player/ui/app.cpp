@@ -48484,7 +48484,10 @@ void App::draw_overlay(int64_t now, Presenter& p)
             if (jump_held_ && !jump_list_) {
                 jump_held_ = false;
                 pull_snap_drop();
-                log_info("funeos: jump frame: the page's list left the live path, the page snapshot is dropped\n");
+                page_redraw("jump_drop");
+                page_count(now, false, false);
+                over_dirty_ = true;
+                log_info("funeos: jump frame: the page's list left the live path, the page is drawn again\n");
             }
             if (lift_ && over_ == Over::Sheet && !over_closing_ && !lift_ops_ && log_info_on())
                 log_info("funeos: lift frame at %lld ms has no list ops\n", (long long)(now - over_start_));

@@ -133,6 +133,9 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `dbus-daemon` | Expat | 2.9.0 | MIT | https://libexpat.github.io/ | `expat-2.9.0.tar.xz` |
 | `hciattach` (DX160) | BlueZ tools, `hciattach` only | 5.87 | GPL-2.0-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` (built by `player/bt/build.sh` with `BOARD=dx160`) |
 | `hciattach` (DX160) | libbluetooth (BlueZ) | 5.87 | GPL-2.0-or-later | https://www.bluez.org/ | `bluez-5.87.tar.xz` |
+| `pd-mapper` (HiBy M500) | pd-mapper | git 34ae9570a7ab | BSD-3-Clause | https://github.com/linux-msm/pd-mapper | `pd-mapper-34ae9570a7ab70850c84ba65bcc6994a73eabc79.tar.gz` (built by `build/m500/audioreach.sh`) |
+| `pd-mapper` (HiBy M500) | libqrtr (qrtr) | git 29e36ae16438 | BSD-3-Clause | https://github.com/linux-msm/qrtr | `qrtr-29e36ae164389580a0f8ea7a7fdb728140ae978d.tar.gz` |
+| `pd-mapper` (HiBy M500) | liblzma (XZ Utils) | 5.8, git 59fe283691c0 | 0BSD | https://github.com/tukaani-project/xz | `xz-59fe283691c0d18793e3aad43cdf45ea700a3972.tar.gz` |
 | all | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | all | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 

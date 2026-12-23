@@ -99,7 +99,14 @@ EOF
         imglist)
             echo "$out/boot.img $out/init_boot.img $out/rootfs.tgz $out/md5.txt $out/build.txt $out/verified.txt"
             ;;
-        inputs | dirs | files) ;;
+        files)
+            local ar
+            ar=$("$repo/build/m500/audioreach.sh") || die "build/m500/audioreach.sh failed"
+            add 755 "$ar/bin/pd-mapper" usr/bin/pd-mapper audioreach
+            add 644 "$ar/licenses/pd-mapper.txt" usr/share/doc/funeos/licenses/pd-mapper.txt audioreach
+            add 644 "$ar/licenses/qrtr.txt" usr/share/doc/funeos/licenses/qrtr.txt audioreach
+            ;;
+        inputs | dirs) ;;
         *)
             die "hook_kernel: no step $op"
             ;;

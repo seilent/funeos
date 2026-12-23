@@ -97,7 +97,12 @@ nodes() {
     read MM < $D/dev
     $B mknod $T c ${MM%:*} ${MM#*:}
   done
-  for D in /sys/class/tty/ttyHS0 /sys/class/bt-dev/btpower /sys/class/dma_heap/qcom,system-uncached; do
+  cnodes
+}
+cnodes() {
+  for D in /sys/class/tty/ttyHS0 /sys/class/bt-dev/btpower /sys/class/dma_heap/qcom,system-uncached \
+    /sys/class/dma_heap/system /sys/class/misc/ashmem /sys/class/audio-pkt/aud_pasthru_adsp \
+    /sys/class/msm_audio_ion/msm_audio_ion /sys/class/msm_audio_ion_cma/msm_audio_ion_cma; do
     [ -e $D/dev ] || continue
     case "$D" in
       */dma_heap/*) T=/dev/dma_heap/${D##*/} ;;
@@ -106,8 +111,31 @@ nodes() {
     [ -e $T ] && continue
     $B mkdir -p ${T%/*}
     read MM < $D/dev
-    $B mknod -m 600 $T c ${MM%:*} ${MM#*:}
+    $B mknod -m 600 $T c ${MM%:*} ${MM#*:} 2> /dev/null || [ -e $T ] || log "node $T not made"
   done
+}
+alog() {
+  log "$*"
+  echo "$*" >> /tmp/funeos/m500audio
+}
+pdstart() {
+  PD=
+  P=$UD/rootfs/usr/bin/pd-mapper
+  if [ ! -x $P ]; then
+    alog "pd-mapper not started: no $P"
+    return
+  fi
+  $P < /dev/null > /tmp/funeos/pd-mapper.log 2>&1 &
+  PD=$!
+}
+pdcheck() {
+  [ -n "$PD" ] || return
+  if $B kill -0 $PD 2> /dev/null; then
+    alog "pd-mapper pid $PD"
+    return
+  fi
+  wait $PD
+  alog "pd-mapper exited rc $?: $($B tail -n 1 /tmp/funeos/pd-mapper.log)"
 }
 trusted() {
   [ ! -L $1 ] && [ -O $1 ] || return 1
@@ -318,6 +346,7 @@ else
   log "download mode switch missing"
 fi
 mods /m500w/audio.list
+cnodes
 while read S D T O; do
   [ -n "$S" ] || continue
   $B mkdir -p $D
@@ -333,6 +362,9 @@ else
   log "adsp loader missing"
 fi
 if [ $RS = 1 ]; then
+  pdstart
+  $B sleep 1
+  pdcheck
   $B mkdir -p $UD/rootfs/dev $UD/rootfs/proc $UD/rootfs/sys $UD/rootfs/tmp $UD/rootfs/data/funeos
   $B mount --bind /dev $UD/rootfs/dev
   $B mount --bind /tmp $UD/rootfs/tmp

@@ -4354,7 +4354,7 @@ cmd_rcard() {
 }
 
 launch() {
-    local n c mx mode bin arg p u first=0 why scr b1=0 hand ul gm
+    local n c mx mode bin arg p u first=0 why scr b1=0 hand ul gm ia
     cd /
     umask 022
     echo 1 2> /dev/null > "$r/proc/sys/fs/protected_symlinks"
@@ -4477,6 +4477,15 @@ launch() {
         [ "$(num "$runs")" != 0 ] && ! crash_sign; then
         say "n $(num "$runs") from the last boot, no crash sign, n 0"
         put_n 0
+    fi
+    if [ $fam = m500 ] && [ $first = 1 ]; then
+        if [ -r "$t/m500audio" ]; then
+            while IFS= read -r ia; do
+                say "init audio: $ia"
+            done < "$t/m500audio"
+        else
+            say "init audio: no $t/m500audio, the init started no audio userland"
+        fi
     fi
     if [ $fam = mt8590 ] && [ $first = 1 ] && [ -e "$cnb" ]; then
         n=$(num "$runs")

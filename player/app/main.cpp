@@ -8822,6 +8822,46 @@ std::string fonts_dir();
                             }});
             key(at + 1500, Ev::KnobSelect);
             end = at + 1500 + num(1, 0);
+        } else if (f.size() > 2 && (f[2] == "save" || f[2] == "update" || f[2] == "reset")) {
+            bool save = f[2] == "save";
+            bool top = std::find(f.begin() + 3, f.end(), "top") != f.end();
+            bool press = std::find(f.begin() + 3, f.end(), "press") != f.end();
+            EqPane::ERow::Kind row = save              ? EqPane::ERow::SavePreset
+                                     : f[2] == "update" ? EqPane::ERow::UpdatePreset
+                                                        : EqPane::ERow::ResetCustom;
+            acts.push_back({at + 50, [&app, save](int t) {
+                                EqStore& st = app.eq_store();
+                                EqSnap u = st.snapshot(0);
+                                u.key = "custom";
+                                u.custom = eq_flat();
+                                st.restore(0, u, t);
+                                if (!save && st.save_preset(0, t))
+                                    st.set_band(0, 0, EqField::Gain, st.shown(0).bands[0].gain10 + 30, t);
+                                app.shot_eq_changed(t);
+                            }});
+            acts.push_back({at + 300, [&app, row, top](int t) {
+                                EqPane& q = app.eq_page().eq_pane();
+                                int to = -1, last = (int)q.rows().size() - 1;
+                                for (int i = 0; i < (int)q.rows().size(); i++)
+                                    if (q.rows()[(size_t)i].kind == row)
+                                        to = i;
+                                for (int i = 0; i < 40 && top && q.list().focus_row() != last; i++)
+                                    app.event({Ev::KnobCw, t}, t);
+                                for (int i = 0; i < 40 && to >= 0 && q.list().focus_row() != to; i++)
+                                    app.event({q.list().focus_row() < to ? Ev::KnobCw : Ev::KnobCcw, t}, t);
+                            }});
+            if (press) {
+                acts.push_back({at + 1350, [&app](int t) { app.event({Ev::SelectDown, t}, t); }});
+                acts.push_back({at + 1500, [&app](int t) { app.event({Ev::SelectUp, t}, t); }});
+            }
+            key(at + 1500, Ev::KnobSelect);
+            at += 1500;
+            if (!save) {
+                key(at + 600, Ev::KnobCcw);
+                key(at + 900, Ev::KnobSelect);
+                at += 900;
+            }
+            end = at + num(1, 0);
         } else {
             knob(at + 100, 2);
             key(at + 500, Ev::KnobSelect);

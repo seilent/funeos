@@ -32,6 +32,8 @@ audio/src/eqfit.cpp
 audio/src/format.h
 audio/src/jack.h
 audio/src/live.h
+audio/src/loud.cpp
+audio/src/loud.h
 audio/src/mp4.cpp
 audio/src/mp4.h
 audio/src/output.cpp

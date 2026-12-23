@@ -2360,6 +2360,46 @@ void Engine::decode_loop()
         stage_at = at;
         stage_eof = false;
     };
+    auto range_len = [&](const Decoder& d, const QueueEntry& e) {
+        uint64_t rate = d.format().rate;
+        uint64_t lo = uint64_t(e.begin_ms) * rate / 1000;
+        uint64_t hi = e.end_ms ? uint64_t(e.end_ms) * rate / 1000 : d.length();
+        return hi > lo ? hi - lo : uint64_t(0);
+    };
+    struct LoudSlot {
+        LoudMeter m;
+        uint32_t key = 0, begin_ms = 0, end_ms = 0;
+    };
+    std::unique_ptr<LoudSlot[]> meters(new LoudSlot[2]);
+    std::unique_ptr<int32_t[]> meter_work(new int32_t[kLoudChunk * kEqMaxChannels]);
+    uint32_t meter_at = 0;
+    auto loud_end = [&](LoudSlot& s, uint64_t slack, bool ended) {
+        LoudMeter& m = s.m;
+        if (m.on() && m.counted() && (m.want() ? m.count() + slack >= m.want() : ended)) {
+            LoudDone d{s.key, s.begin_ms, s.end_ms, 0, 0};
+            m.result(d.lufs, d.peak);
+            if (loud_done_.push(d))
+                note_event();
+            else
+                fprintf(stderr, "funeos: loudness queue full, a measure is dropped\n");
+        }
+        m.stop();
+    };
+    auto loud_cur_end = [&]() {
+        LoudSlot& s = meters[meter_at];
+        if (s.m.count() != frame)
+            s.m.stop();
+        loud_end(s, dec->end_slack(), true);
+    };
+    auto loud_feed = [&](const void* p, int64_t n) {
+        LoudMeter& m = meters[meter_at].m;
+        if (!m.on())
+            return;
+        if (m.count() != frame)
+            m.stop();
+        else
+            m.feed(p, dec->format().bytes, uint32_t(n), meter_work.get());
+    };
     auto begin_track = [&](uint32_t i, uint64_t at, bool announced) {
         pace.end_track();
         wrote = false;
@@ -2371,6 +2411,15 @@ void Engine::decode_loop()
         gen_fresh = announced;
         gain_q = queue[i].gain ? db_to_q(queue[i].gain / 100.0) : kUnityGain;
         tube_k = queue[i].tube;
+        LoudSlot& ls = meters[meter_at];
+        ls.m.stop();
+        if (!at && queue[i].loud && dec && !dec->dsd() && !bs) {
+            ls.key = key_of(i);
+            ls.begin_ms = queue[i].begin_ms;
+            ls.end_ms = queue[i].end_ms;
+            if (!ls.m.start(dec->format().rate, dec->format().channels, range_len(*dec, queue[i])))
+                fprintf(stderr, "funeos: loudness: no K filter at %u Hz\n", dec->format().rate);
+        }
         hist[hn++ % 32] = Hist{gen, cur, key_of(cur), at, dec ? dec->format().rate : 0, queue[i].speed, false,
                                dec ? dec->dsd_mode() : uint8_t(0)};
         frame = at;
@@ -2477,6 +2526,7 @@ void Engine::decode_loop()
     auto drop_tail = [&]() {
         if (!tail)
             return;
+        loud_end(meters[meter_at ^ 1], tail->end_slack(), false);
         tail.reset();
         tail_ra->close_all();
         tail_ra = nullptr;
@@ -2484,12 +2534,6 @@ void Engine::decode_loop()
         prime_after = false;
         if (StreamSource* c = ra->current_stream())
             c->set_role(StreamRole::Current);
-    };
-    auto range_len = [&](const Decoder& d, const QueueEntry& e) {
-        uint64_t rate = d.format().rate;
-        uint64_t lo = uint64_t(e.begin_ms) * rate / 1000;
-        uint64_t hi = e.end_ms ? uint64_t(e.end_ms) * rate / 1000 : d.length();
-        return hi > lo ? hi - lo : uint64_t(0);
     };
     auto start_fade = [&](uint64_t len) {
         const QueueEntry& e = queue[cur + 1];
@@ -2559,6 +2603,9 @@ void Engine::decode_loop()
             o->close_all();
             return false;
         }
+        if (meters[meter_at].m.count() != frame)
+            meters[meter_at].m.stop();
+        meter_at ^= 1;
         tail = std::move(dec);
         tail_ra = ra;
         tail_gen = gen;
@@ -2608,11 +2655,21 @@ void Engine::decode_loop()
             if (m == kReadAgain)
                 continue;
             if (m <= 0) {
-                if (m < 0)
+                if (m < 0) {
                     fprintf(stderr, "funeos: fade %s: %s, fade cut\n", tail_ra->current_path().c_str(),
                             tail->error().empty() ? "read failed" : tail->error().c_str());
+                    meters[meter_at ^ 1].m.stop();
+                } else {
+                    loud_end(meters[meter_at ^ 1], tail->end_slack(), true);
+                }
                 x_eof = ended = true;
                 break;
+            }
+            LoudMeter& tail_m = meters[meter_at ^ 1].m;
+            if (tail_m.on()) {
+                uint64_t w = tail_m.want();
+                uint64_t k = w ? std::min<uint64_t>(uint64_t(m), w - std::min(w, tail_m.count())) : uint64_t(m);
+                tail_m.feed(x_buf_ + size_t(got) * fb, f.bytes, uint32_t(k), meter_work.get());
             }
             got += uint32_t(m);
         }
@@ -2653,6 +2710,7 @@ void Engine::decode_loop()
     };
     auto open_track = [&](uint32_t i, uint64_t at, uint32_t at_rate, bool announce) {
         drop_tail();
+        meters[meter_at].m.stop();
         if (dec && ra->current_stream() && ra->current_stream()->timed()) {
             keep_dec = std::move(dec);
             keep_src = ra->current_stream();
@@ -2873,6 +2931,7 @@ void Engine::decode_loop()
                 bool over = shut && lane && !dec && cur >= queue.size() && (plays || (!h && (end_gen || end_pending)));
                 if (lane && dec && cur < queue.size() && in_area(queue[cur].path)) {
                     if (tail && !in_area(tail_ra->current_path())) {
+                        loud_end(meters[meter_at ^ 1], tail->end_slack(), false);
                         tail = std::make_unique<CutTail>();
                         tail_ra->close_all();
                     }
@@ -3088,6 +3147,7 @@ void Engine::decode_loop()
                 }
                 bool deferred = prime_after;
                 drop_tail();
+                meters[meter_at].m.stop();
                 flush_all(cur < queue.size());
                 if (c.req)
                     req_done_.store(c.req, std::memory_order_release);
@@ -3242,6 +3302,7 @@ void Engine::decode_loop()
         if (queue[cur].end_ms) {
             uint64_t from = at_ms(queue[cur].begin_ms) + frame, to = at_ms(queue[cur].end_ms);
             if (from >= to && !st) {
+                loud_cur_end();
                 if (!wrote)
                     dry_up(key_of(cur));
                 if (joins(cur)) {
@@ -3456,6 +3517,8 @@ void Engine::decode_loop()
                         ending = true;
                         continue;
                     }
+                    if (n > 0)
+                        loud_feed(in, n);
                     got = stage.run(uint32_t(n), out + size_t(m) * fb, rec - m);
                     frame += uint64_t(n);
                     if (!got && !k)
@@ -3519,12 +3582,15 @@ void Engine::decode_loop()
                 fprintf(stderr, "funeos: decode %s: %s at frame %llu\n", fd::bt_masked(queue[cur].path).c_str(),
                         dec->error().empty() ? "read failed" : dec->error().c_str(), (unsigned long long)frame);
                 event(EngineEvent::DecodeFailed, key_of(cur), cs && stream_fails);
+                meters[meter_at].m.stop();
                 if (cs && stream_fails) {
                     drop_tail();
                     park(cur);
                     continue;
                 }
                 stream_fails = cs ? 1 : 0;
+            } else {
+                loud_cur_end();
             }
             if (tail) {
                 uint32_t m = uint32_t(std::min<uint64_t>(
@@ -3551,6 +3617,7 @@ void Engine::decode_loop()
             open_track(cur + 1, 0, 0, true);
             continue;
         }
+        loud_feed(rec_payload(r), n);
         bool mixed = tail != nullptr;
         if (mixed)
             mix_tail(rec_payload(r), uint32_t(n), f);

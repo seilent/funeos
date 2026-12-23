@@ -14,6 +14,7 @@
 #include "../audio/src/format.h"
 #include "../audio/src/jack.h"
 #include "../audio/src/live.h"
+#include "../audio/src/loud.h"
 #include "../audio/src/mp4.h"
 #include "../audio/src/pipesink.h"
 #include "../audio/src/prefetch.h"

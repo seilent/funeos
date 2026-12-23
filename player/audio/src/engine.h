@@ -14,6 +14,7 @@
 #include "format.h"
 #include "jack.h"
 #include "live.h"
+#include "loud.h"
 #include "prefetch.h"
 #include "ratestage.h"
 #include "resample.h"
@@ -334,6 +335,7 @@ struct QueueEntry {
     int8_t tube = kTubeUntagged;
     bool gapless = false;
     bool exact = false;
+    bool loud = false;
     uint32_t speed = kStretchUnity;
     std::shared_ptr<const Mp3Index> index;
 
@@ -650,6 +652,7 @@ public:
         Mp3Index* x = nullptr;
         return built_.pop(x) ? x : nullptr;
     }
+    bool take_loud(LoudDone& d) { return loud_done_.pop(d); }
     size_t rt_bytes() const { return rt_bytes_; }
     size_t locked_bytes() const { return locked_bytes_; }
 
@@ -817,6 +820,7 @@ private:
     SpscQueue<LiveCmd, 8> live_cmds_;
     SpscQueue<LiveGap, 64> live_gaps_;
     SpscQueue<Mp3Index*, 16> built_;
+    SpscQueue<LoudDone, 16> loud_done_;
     SpscQueue<EqSet*, 16> retired_;
     std::atomic<EqSet*> eq_next_[kEqOuts] = {};
     EqSet* eq_out_[kEqOuts] = {};

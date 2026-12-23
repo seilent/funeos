@@ -46,6 +46,7 @@ public:
     void set_resolve(std::function<void(uint32_t)> f) { resolve_ = std::move(f); }
     void set_index(std::function<std::shared_ptr<const Mp3Index>(uint32_t)> f) { index_ = std::move(f); }
     void set_exact(std::function<bool(uint32_t)> f) { exact_ = std::move(f); }
+    void set_loud(std::function<bool(uint32_t)> f) { loud_ = std::move(f); }
     void set_start_hook(std::function<void()> f) { start_hook_ = std::move(f); }
     void set_hold(std::function<bool(uint32_t)> f) { hold_ = std::move(f); }
     void set_cut(std::function<bool(uint32_t)> f) { cut_ = std::move(f); }
@@ -107,6 +108,7 @@ private:
         e.exact = e.begin_ms || e.end_ms || (exact_ && exact_(row));
         if (e.exact && index_)
             e.index = index_(row);
+        e.loud = loud_ && loud_(row);
         if (speed_)
             e.speed = speed_(row);
         return e;
@@ -121,6 +123,7 @@ private:
     std::function<void(uint32_t)> resolve_;
     std::function<std::shared_ptr<const Mp3Index>(uint32_t)> index_;
     std::function<bool(uint32_t)> exact_;
+    std::function<bool(uint32_t)> loud_;
     std::function<void()> start_hook_;
     std::function<bool(uint32_t)> hold_, cut_;
     std::function<bool(uint32_t, bool)> jack_;

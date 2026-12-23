@@ -25,7 +25,7 @@ case $board in
     *) echo "build.sh: BOARD $board, want ap80, v1, r1, a105, pb, dx160, a30, a40, a50, r4 or m500" >&2; exit 2 ;;
 esac
 
-fa_srcs=(eq eqfit source chunks decoder dec_dr dec_mp3 dec_mp4 dec_adts aac_fdk aac_core dec_caf dec_ogg dec_ape dec_wv dec_dsd alac mp4 caf engine output
+fa_srcs=(eq eqfit loud source chunks decoder dec_dr dec_mp3 dec_mp4 dec_adts aac_fdk aac_core dec_caf dec_ogg dec_ape dec_wv dec_dsd alac mp4 caf engine output
     queue session state jack resample ratestage pipesink xfeed width tube stretch)
 [[ $board == a105 ]] && fa_srcs+=(jackext prefetch)
 [[ $board == pb ]] && fa_srcs+=(namedsink hostvolume)

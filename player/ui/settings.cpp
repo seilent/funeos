@@ -383,8 +383,20 @@ std::string SettingsPage::usb_live() const
     return std::string(kUsbNames[(int)um]) + (info_.usb_failed ? " (failed)" : "");
 }
 
+std::string zone_word(int32_t zone_s)
+{
+    int32_t a = zone_s < 0 ? -zone_s : zone_s;
+    return std::string(zone_s < 0 ? "-" : "+") + two(a / 3600) + ":" + two(a / 60 % 60);
+}
+
 std::string SettingsPage::clock_value(Key k) const
 {
+    if (k == Key::Zone) {
+        bool draft = field_ == Key::Zone;
+        if (draft ? zone_unset_ : !info_.zone_known)
+            return "not set";
+        return zone_word(draft ? zone_draft_ : info_.zone_s);
+    }
     std::tm t = k == field_ ? clock_ : wall_tm(info_.wall);
     switch (k) {
     case Key::Year:
@@ -1986,8 +1998,8 @@ std::vector<SettingsPage::Item> SettingsPage::group(Key opener) const
         out = about_items(info_, fonts_);
         break;
     case Key::DateTime: {
-        const char* names[] = {"year", "month", "day", "hour", "minute"};
-        for (int i = 0; i < 5; i++) {
+        const char* names[] = {"year", "month", "day", "hour", "minute", "zone"};
+        for (int i = 0; i < 6; i++) {
             Key k = (Key)((int)Key::Year + i);
             out.push_back({k, names[i], clock_value(k)});
         }
@@ -2008,26 +2020,41 @@ std::vector<SettingsPage::Item> SettingsPage::group(Key opener) const
 
 bool SettingsPage::begin_field(Key k)
 {
-    if (k < Key::Year || k > Key::Minute)
+    if (k < Key::Year || k > Key::Zone)
         return false;
     clock_ = wall_tm(info_.wall);
+    zone_draft_ = info_.zone_known ? info_.zone_s : 0;
+    zone_unset_ = !info_.zone_known;
+    field_from_ = clock_value(k);
     field_ = k;
     return true;
 }
 
 void SettingsPage::field_step(int d)
 {
-    if (field_ != Key::None)
+    if (field_ == Key::Zone && zone_unset_)
+        zone_unset_ = false;
+    else if (field_ == Key::Zone)
+        zone_draft_ = std::max(kZoneMinS, std::min(kZoneMaxS, zone_draft_ + d * kZoneStepS));
+    else if (field_ != Key::None)
         clock_step(field_, d);
+}
+
+bool SettingsPage::field_can(int d) const
+{
+    if (field_ != Key::Zone || zone_unset_)
+        return true;
+    return d > 0 ? zone_draft_ < kZoneMaxS : zone_draft_ > kZoneMinS;
 }
 
 SettingsPage::Act SettingsPage::apply_field()
 {
     if (field_ == Key::None)
         return Act::None;
+    bool zone = field_ == Key::Zone, same = clock_value(field_) == field_from_;
     clock_key_ = field_;
     field_ = Key::None;
-    return Act::Clock;
+    return same ? Act::None : zone ? Act::Zone : Act::Clock;
 }
 
 std::tm SettingsPage::clock_apply(int64_t wall) const

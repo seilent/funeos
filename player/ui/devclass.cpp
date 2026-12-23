@@ -191,6 +191,7 @@ uint16_t DevTree::cls_setting(int key)
     case K::Day:
     case K::Hour:
     case K::Minute:
+    case K::Zone:
     case K::UiStyle:
         return kClsSys;
     case K::None:

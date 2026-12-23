@@ -194,7 +194,7 @@ bool PlayLog::new_log()
     if (!urandom_read(&id, sizeof id))
         return false;
     id_ = id ? id : 1;
-    next_ = 1;
+    next_ = step_from_ = 1;
     entries_.clear();
     edits_++;
     disk_->size = -1;
@@ -267,7 +267,7 @@ void PlayLog::load()
     edits_++;
     load_side();
     load_phone();
-    next_ = std::max(next, low) + (uint32_t)((in.size() - at) / play_record(PlayEntry()).size());
+    next_ = step_from_ = std::max(next, low) + (uint32_t)((in.size() - at) / play_record(PlayEntry()).size());
     durable_->store(next_ - 1);
     if (at != in.size()) {
         fprintf(stderr, "funeos: %s cut at byte %zu of %zu, %zu entries kept\n", name_.c_str(), at, in.size(),
@@ -580,21 +580,23 @@ void PlayLog::zone(bool has, int32_t z)
     want_rewrite();
 }
 
-void PlayLog::clock_set(int64_t wall_s, int64_t boot_ms, bool has_zone, int32_t z)
+void PlayLog::clock_set(int64_t wall_s, int64_t boot_ms, bool has_zone, int32_t z, int64_t step_s)
 {
     zone(has_zone, z);
     uint32_t stamp = 0;
     for (PlayEntry& e : entries_) {
-        if (!e.this_boot || e.timed || e.boot_open < 0)
+        bool step = step_s && e.timed && e.seq >= step_from_;
+        if (!step && (!e.this_boot || e.timed || e.boot_open < 0))
             continue;
         if (!stamp)
             stamp = ++gen_;
         e.timed = true;
-        e.start_local_s = wall_s - (boot_ms - e.boot_open) / 1000;
+        e.start_local_s = step ? e.start_local_s + step_s : wall_s - (boot_ms - e.boot_open) / 1000;
         e.has_zone = has_zone;
         e.zone_s = has_zone ? z : 0;
         e.stamp = stamp;
     }
+    step_from_ = next_;
     if (stamp) {
         edits_++;
         want_rewrite();

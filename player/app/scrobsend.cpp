@@ -864,6 +864,7 @@ bool ScrobSend::open_window(int64_t now, const ScrobFacts& f)
     win_.gen = ++win_gen_;
     win_.key = f.key;
     win_.log = o_.log->sub_id(f.key);
+    win_.stamps = o_.log->store().stamp_gen();
     win_.e = std::move(win_cand_);
     for (const Entry& e : win_.e)
         win_.placed = win_.placed || e.placed;
@@ -883,12 +884,15 @@ void ScrobSend::close_window(int64_t now, bool acked)
 {
     if (!win_.open)
         return;
-    if (o_.log)
+    if (o_.log) {
         o_.log->window(win_.key, {});
+        if (bring_.on && o_.log->store().stamp_gen() != win_.stamps)
+            stamp_wait_ = o_.log->store().stamp_gen();
+    }
     log_event("funeos: scrobble window closed%s\n", acked ? ", acked" : "");
     win_ = Win();
     dirty_ = true;
-    if (bring_.on)
+    if (bring_.on && !stamp_wait_)
         bringup_end(now, true);
 }
 
@@ -945,6 +949,7 @@ HttpRequest ScrobSend::base(int64_t now, bool post) const
         total = std::min(total, bring_.at + kScrobBringupMs - now);
     r.total_ms = (int)std::max<int64_t>(1, total);
     r.redirects = 0;
+    r.anchor = true;
     r.max_idle_ms = post ? kScrobPostIdleMs : 0;
     r.body_cap = kScrobPageCap;
     r.headers.emplace_back("User-Agent", scrob_agent(o_.version));
@@ -1272,6 +1277,12 @@ void ScrobSend::after_check(int64_t now, const ScrobFacts& f, ScrobRead how, boo
 
 void ScrobSend::next_segment(int64_t now, const ScrobFacts& f)
 {
+    if (o_.log->store().stamp_gen() != win_.stamps) {
+        close_window(now, false);
+        return;
+    }
+    if (f.clock_owed)
+        return;
     int s = kOrder[win_.svc];
     ScrobMarks& m = marks(win_.log);
     while (!win_.segs.empty()) {
@@ -1286,6 +1297,22 @@ void ScrobSend::next_segment(int64_t now, const ScrobFacts& f)
             win_.own_ready = false;
             save_state();
             continue;
+        }
+        if (f.clock_off && !clock_read_) {
+            if (!may_request(now, f) || now < next_at_[s] || st_.svc[s].retry_at > f.wall)
+                return;
+            clock_read_ = true;
+            const ScrobLogin& l = set_.login[s];
+            int64_t t = utc(f.wall);
+            HttpRequest r = base(now, false);
+            if (s == kScrobLastFm) {
+                r.url = scrob_lastfm_read(o_.lastfm, l.user, l.key, t, t);
+            } else {
+                r.url = scrob_lb_read(o_.lb, l.user, t, 1);
+                r.headers.emplace_back("Authorization", "Token " + trim(l.secret));
+            }
+            submit(now, std::move(r), std::make_shared<Drop>(), Kind::Clock, s);
+            return;
         }
         if (!win_.own_ready) {
             for (size_t i : batch) {
@@ -1469,6 +1496,8 @@ void ScrobSend::got(int64_t now, const ScrobFacts& f, NetDone& d, std::shared_pt
         got_read(now, f, d, sink);
     else if (k == Kind::Probe)
         log_event("funeos: scrobble probe %s, http %d\n", net_result_name(d.result), d.resp.status);
+    else if (k == Kind::Clock)
+        log_event("funeos: scrobble clock read %s, http %d\n", net_result_name(d.result), d.resp.status);
     req_ = Req();
     if (k == Kind::Probe)
         bringup_end(now, true);
@@ -1478,7 +1507,7 @@ void ScrobSend::step(int64_t now, const ScrobFacts& f)
 {
     if (req_.id)
         return;
-    bool moved = f.key != win_.key || (f.mtp && win_.placed);
+    bool moved = f.key != win_.key || (f.mtp && win_.placed) || o_.log->store().stamp_gen() != win_.stamps;
     bool stop = quiet_ || f.defer || !usable(f.wall) || !f.timed || moved ||
                 (!win_.pass && (win_.bringup ? !bring_.on : !f.up));
     if (stop) {
@@ -1606,6 +1635,7 @@ void ScrobSend::tick(int64_t now, const ScrobFacts& f)
     if (f.up && !was_up_) {
         up_since_ = now;
         first_rise_ = true;
+        clock_read_ = false;
         again_at_ = 0;
         if (bring_.on)
             bring_.linked = true;
@@ -1644,6 +1674,11 @@ void ScrobSend::tick(int64_t now, const ScrobFacts& f)
             bring_.ring_from = now;
         if (bring_.on && f.ring)
             bring_.ring_from = -1;
+    }
+    if (stamp_wait_) {
+        dirty_ = true;
+        if (!bring_.on || o_.log->store().landed() >= stamp_wait_)
+            stamp_wait_ = 0;
     }
     if (win_.open) {
         step(now, f);
@@ -1687,7 +1722,7 @@ void ScrobSend::tick(int64_t now, const ScrobFacts& f)
         }
         return;
     }
-    if (bring_.on && bring_.linked && !sendable_) {
+    if (bring_.on && bring_.linked && !sendable_ && !stamp_wait_) {
         bringup_end(now, true);
         return;
     }

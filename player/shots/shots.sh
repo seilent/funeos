@@ -72,6 +72,13 @@ shot_list=(home home:full home:full:off home:full:wrapbt home:full:wrapbtpast qp
     settings:500:folders settings:500:about settings:500:clock settings:500:type:sheet settings:500:type:year
     settings:500:type:minute settings:500:type:day settings:500:type:hour12 settings:500:about:full
     settings:500:about:checking settings:500:about:long settings:500:clock:edit settings:500:clock:tapstep settings:500:type:return
+    settings:500:type:zone settings:500:type:zone:known settings:500:type:zone:west settings:500:type:zonestep
+    settings:500:type:zonestep:max settings:500:type:hourzone:known settings:500:type:hourzone:max
+    settings:500:type:return:known:net settings:500:type:day:known:net settings:500:type:zonestep:open
+    settings:500:type:zonestep:known settings:500:type:zonestep:min settings:500:type:zonestep:accept
+    settings:500:type:zonestep:known:accept settings:500:type:zonestep:hold settings:500:type:zone:navon
+    settings:500:type:hourzone:min settings:500:type:hourzone:known:net settings:500:type:hourzone:known:fail
+    settings:500:type:hourstep:known
     settings:500:update settings:500:updated settings:500:updated:0 settings:500:updated:0:key settings:500:updated:2 settings:500:updated:3
     settings:500:updatefail:0 settings:500:updatefail:1 settings:500:updatefail:2 settings:500:updatefail:3
     settings:1200:pivot:general settings:1200:pivot:general:navon settings:1200:pivot:output settings:1200:pivot:output:bottom settings:1200:pivot:effects settings:1200:pivot:library settings:1200:pivot:display settings:1200:pivot:screens settings:1200:pivot:power settings:1200:pivot:system settings:500:focus:eareq eq:500:correction eq:500:correction:top eq:500:headroom eq:500:headroom:dsd eq:500:peak eq:500:peakzero eq:500:peakedit

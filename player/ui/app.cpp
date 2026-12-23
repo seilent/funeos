@@ -558,6 +558,7 @@ void App::start(int64_t now)
     now_ = now;
     last_input_ = now;
     input_by_ = "start";
+    wall_timed_ = wall_year_ok(wall_ ? wall_() : (int64_t)time(nullptr));
     if (size_t n = backend_.lock_saver_code())
         log_info("funeos: motion text locked, %zu KiB\n", n >> 10);
     if constexpr (!board::kMoveMaskResident)
@@ -5349,17 +5350,27 @@ void App::link_comp(const std::string& device, uint8_t comp)
         cardlog_->set_comp(comp);
 }
 
-bool App::clock_to(int64_t s, bool has_zone, int32_t zone)
+bool App::clock_to(int64_t s, bool has_zone, int32_t zone, int64_t step_s)
 {
     if (!set_clock_ || !set_clock_(s))
         return false;
     if (playlog_)
-        playlog_->clock_set(s, boot_now(), has_zone, zone);
+        playlog_->clock_set(s, boot_now(), has_zone, zone, step_s);
     if (cardlog_)
-        cardlog_->store().clock_set(s, boot_now(), has_zone, zone);
+        cardlog_->store().clock_set(s, boot_now(), has_zone, zone, step_s);
     if (bd_src_)
         bd_src_->set_zone(has_zone, zone);
     return true;
+}
+
+void App::zone_to(bool has_zone, int32_t zone)
+{
+    if (playlog_)
+        playlog_->zone(has_zone, zone);
+    if (cardlog_)
+        cardlog_->store().zone(has_zone, zone);
+    if (bd_src_)
+        bd_src_->set_zone(has_zone, zone);
 }
 
 void App::begin_home_enter(int64_t now, int stagger)
@@ -18088,6 +18099,8 @@ SettingsInfo App::settings_info() const
     i.speed = speed_ok_;
     i.root = root_;
     i.wall = wall_ ? wall_() : (int64_t)time(nullptr);
+    i.zone_known = playlog_ && playlog_->has_zone();
+    i.zone_s = i.zone_known ? playlog_->zone_s() : 0;
     i.kbd_test = dev_kbd_;
     i.streaming = !stream_m_.rows.empty();
     i.fetch_full = lyrics_src_ && lyrics_src_->fetch_room() == FetchRoom::Full;
@@ -18419,6 +18432,9 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         return;
     case SettingsPage::Act::Clock:
         apply_clock(now);
+        return;
+    case SettingsPage::Act::Zone:
+        apply_zone(now);
         return;
     case SettingsPage::Act::ValueSheet:
         open_value_sheet(now);
@@ -19646,11 +19662,85 @@ bool App::end_track_ok() const
 
 void App::apply_clock(int64_t now)
 {
-    int64_t s = wall_secs(settings_.clock_apply(wall_ ? wall_() : (int64_t)time(nullptr)));
-    if (s == -1 || (set_clock_ && !clock_to(s, false, 0))) {
+    using K = SettingsPage::Key;
+    int64_t w = wall_ ? wall_() : (int64_t)time(nullptr);
+    int64_t s = wall_secs(settings_.clock_apply(w));
+    bool zone = playlog_ && playlog_->has_zone();
+    int32_t z = zone ? playlog_->zone_s() : 0;
+    if (zone && s != -1) {
+        K k = settings_.clock_key();
+        bool date = k == K::Year || k == K::Month || k == K::Day, held = net_agreed_ && net_agreed_();
+        int64_t u = net_utc_ ? net_utc_() : -1;
+        bool off = u >= 0 && std::llabs(u + z - w) >= 2, moves = !date && (u >= 0 || wall_timed_);
+        int64_t t = off ? u + z : w;
+        int64_t d = (((s - t) % 86400) + 86400 + 43200) % 86400 - 43200;
+        int64_t q = !moves ? 0
+                           : (d >= 0 ? d + SettingsPage::kZoneStepS / 2 : d - SettingsPage::kZoneStepS / 2) /
+                                 SettingsPage::kZoneStepS * SettingsPage::kZoneStepS;
+        int64_t m = z + q;
+        bool ok = true;
+        if (held && date)
+            toast_.show(now, "clock not set", "the date comes from internet time");
+        else if (held && !q && s != t)
+            toast_.show(now, "clock not set", "the time comes from internet time");
+        else if (q && (m < SettingsPage::kZoneMinS || m > SettingsPage::kZoneMaxS))
+            toast_.show(now, "clock not set",
+                        "zone past " + zone_word(m < 0 ? SettingsPage::kZoneMinS : SettingsPage::kZoneMaxS));
+        else if (q && set_clock_ && clock_to(t + q, true, (int32_t)m, off ? t + q - w : 0)) {
+            wall_timed_ = true;
+            toast_.show(now, "zone set to " + zone_word((int32_t)m), "");
+        } else if (q && set_clock_)
+            ok = false;
+        else if (!held && set_clock_)
+            ok = clock_to(s, true, z);
+        if (!ok) {
+            fprintf(stderr, "funeos: set clock failed\n");
+            toast_.show(now, "clock not set", "");
+        }
+        settings_.set_info(settings_info(), now);
+        return;
+    }
+    if (s == -1 || (set_clock_ && !clock_to(s, zone, z))) {
         fprintf(stderr, "funeos: set clock failed\n");
         toast_.show(now, "clock not set", "");
     }
+    settings_.set_info(settings_info(), now);
+}
+
+void App::apply_zone(int64_t now)
+{
+    int32_t n = settings_.zone_draft();
+    bool zone = playlog_ && playlog_->has_zone();
+    int32_t z = zone ? playlog_->zone_s() : 0;
+    int64_t u = net_utc_ ? net_utc_() : -1, w = wall_ ? wall_() : (int64_t)time(nullptr);
+    bool off = u >= 0 && (!zone || std::llabs(u + z - w) >= 2);
+    int64_t s = (off ? u + z : w) + n - z;
+    if (!set_clock_ || !(off || (zone && (u >= 0 || wall_timed_)))) {
+        zone_to(true, n);
+    } else if (clock_to(s, true, n, s - w)) {
+        wall_timed_ = true;
+    } else {
+        fprintf(stderr, "funeos: set clock failed\n");
+        toast_.show(now, "clock not set", "");
+    }
+    settings_.set_info(settings_info(), now);
+}
+
+void App::sntp_clock(int64_t s, int32_t zone, int64_t now)
+{
+    int64_t w = wall_ ? wall_() : (int64_t)time(nullptr);
+    if (clock_busy())
+        return;
+    if (!clock_to(s, true, zone, s - w)) {
+        if (!sntp_failed_ || std::llabs(s - w - sntp_fail_d_) > 1)
+            fprintf(stderr, "funeos: set clock failed\n");
+        sntp_failed_ = true;
+        sntp_fail_d_ = s - w;
+        return;
+    }
+    sntp_failed_ = false;
+    wall_timed_ = true;
+    log_event("funeos: clock set from internet time, %+lld s\n", (long long)(s - w));
     settings_.set_info(settings_info(), now);
 }
 
@@ -25670,7 +25760,7 @@ std::vector<AdjustHud::Col> App::adjust_cols(std::string& line1, std::string& li
         SettingsPage::Key k = settings_.field();
         for (const SettingsPage::Item& it : settings_.group(SettingsPage::Key::DateTime))
             if (it.key == k)
-                c.push_back({it.value, it.title, true, true});
+                c.push_back({row_upper(it.value), it.title, settings_.field_can(1), settings_.field_can(-1)});
         line1 = "date/time";
         line2 = settings_.value_of(SettingsPage::Key::DateTime);
         return c;
@@ -25928,7 +26018,7 @@ void App::adjust_event(const Event& e, int64_t now)
 
 void App::adjust_typed(int side, int64_t now)
 {
-    if (over_ != Over::Adjust || adj_hud_.closing())
+    if (over_ != Over::Adjust || adj_hud_.closing() || (adj_ == Adj::Field && !row_typed(menu_.edit())))
         return;
     Adj k = adj_;
     adj_ = Adj::None;

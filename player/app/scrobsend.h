@@ -62,6 +62,7 @@ struct ScrobFacts {
     bool defer = false, reader = false, card_peer = false;
     bool up = false, radio_busy = false, netoff = false, radio_ok = false, storage = false;
     bool idle = false, idle_long = false, mtp = false, sleep = false, ring = true, bt_audio = false, fetch = false;
+    bool clock_off = false, clock_owed = false;
     uint8_t idle_terms = 0;
     int battery = -1;
 };
@@ -172,7 +173,7 @@ public:
     void phone_ack(const std::string& key, uint32_t up_to) override;
 
 private:
-    enum class Kind : uint8_t { None, Read, Post, Probe };
+    enum class Kind : uint8_t { None, Read, Post, Probe, Clock };
     struct Inbox {
         std::mutex mu;
         std::deque<std::pair<NetDone, std::shared_ptr<NetSink>>> done;
@@ -196,7 +197,7 @@ private:
     struct Win {
         bool open = false, bringup = false, pass = false, checked = false, checking = false, sending = false;
         bool own_ready = false, placed = false;
-        uint32_t gen = 0, own_fails = 0;
+        uint32_t gen = 0, own_fails = 0, stamps = 0;
         std::string key;
         uint64_t log = 0;
         std::vector<Entry> e;
@@ -283,7 +284,8 @@ private:
             edge_at_ = -1, wall_ = 0, again_at_ = 0;
     uint32_t head_seq_ = 0, newest_ = 0, win_gen_ = 0;
     bool first_rise_ = true, dirty_ = true, reader_ = false, was_up_ = false, mtp_ = false, probe_sent_ = false;
-    bool timed_ = false, stamp_owed_ = false, clamp_owed_ = false;
+    bool timed_ = false, stamp_owed_ = false, clamp_owed_ = false, clock_read_ = false;
+    uint32_t stamp_wait_ = 0;
     std::shared_ptr<std::atomic<uint32_t>> own_failed_ = std::make_shared<std::atomic<uint32_t>>(0);
     uint32_t own_failed_seen_ = 0;
     size_t sendable_ = 0;

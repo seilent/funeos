@@ -37,6 +37,8 @@ struct SettingsInfo {
     uint32_t pcm_rate = 0;
     std::string pcm_format, version, binary, root, eq, ear_eq;
     int64_t wall = 0;
+    bool zone_known = false;
+    int32_t zone_s = 0;
     BtRole bt_role = BtRole::Receiver;
     bool headset = false, full_scale = false, led = false, nos = board::kNosFilter >= 0;
     bool no_output = false;
@@ -74,6 +76,7 @@ struct SettingsInfo {
                scan_failed == o.scan_failed &&
                pcm_rate == o.pcm_rate && pcm_format == o.pcm_format &&
                version == o.version && binary == o.binary && root == o.root && eq == o.eq && ear_eq == o.ear_eq && wall / 60 == o.wall / 60 &&
+               zone_known == o.zone_known && zone_s == o.zone_s &&
                bt_role == o.bt_role && headset == o.headset &&
                nos == o.nos &&
                full_scale == o.full_scale && led == o.led && sleep_left == o.sleep_left && sleep_end == o.sleep_end &&
@@ -100,6 +103,7 @@ struct SettingsInfo {
 };
 
 std::string card_size_word(uint64_t mib);
+std::string zone_word(int32_t zone_s);
 
 class SettingsPage {
 public:
@@ -109,7 +113,7 @@ public:
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, EarEq, Codec, Sleep, Format, CompanionPair,
         KeyboardTest, Wifi, Led, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings,
         BootPicture, Service, ThroughPick, Jack, UsbDebug, WebUi, PowerSuspend, PowerRecovery, Wb, CopyLogs, EjectCard,
-        ClearHistory,
+        ClearHistory, Zone,
 #ifdef FD_BOARD_A105
         RestoreAndroid, PowerReboot,
 #endif
@@ -141,6 +145,7 @@ public:
         Day,
         Hour,
         Minute,
+        Zone,
         About,
         Version,
         Credit,
@@ -387,6 +392,10 @@ public:
     Act apply_field();
     void end_field() { field_ = Key::None; }
     Key field() const { return field_; }
+    int32_t zone_draft() const { return zone_draft_; }
+    Key clock_key() const { return clock_key_; }
+    bool field_can(int d) const;
+    static constexpr int32_t kZoneMinS = -12 * 3600, kZoneMaxS = 14 * 3600, kZoneStepS = 15 * 60;
     std::vector<Shown> shown() const;
     std::vector<Shown> listed(const Prefs& p, const SettingsInfo& info);
     uint32_t layouts() const { return layouts_; }
@@ -603,6 +612,9 @@ private:
     int boot_draft_ = 0, through_draft_ = 0;
     std::tm clock_{};
     Key clock_key_ = Key::None, field_ = Key::None;
+    int32_t zone_draft_ = 0;
+    bool zone_unset_ = false;
+    std::string field_from_;
     Scroll scroll_{ScrollKind::List};
     Velocity vel_;
     int focus_ = 0, prev_focus_ = -1;

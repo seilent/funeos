@@ -21,14 +21,17 @@ public:
     bool anchor(int64_t utc_s);
     bool sntp(int64_t utc_ms);
     bool bootstrap(int64_t utc_s);
+    void new_link();
     int64_t tls_now() const;
     int64_t utc_ms(ClockSource& src) const;
     bool tls_known() const;
     ClockSource source() const;
-    int64_t lock_now() const;
-    bool has_anchor() const;
+    bool agreed_once() const;
+    int64_t anchor_s() const;
     bool sntp_agrees() const;
-    bool wall_settable(int64_t utc_s) const;
+    int64_t agreed_s() const;
+    int64_t wall_target(int64_t wall_s) const;
+    bool sntp_off(int64_t wall_s) const;
     bool distrust();
     int64_t floor_s() const { return floor_; }
 
@@ -46,13 +49,15 @@ private:
     int64_t at(const Mark& m, int64_t boot_now) const { return m.utc_ms + (boot_now - m.boot_ms); }
     ClockSource pick(int64_t boot_now, int64_t& ms) const;
     bool wall(int64_t& ms) const;
+    int64_t sntp_s(bool agreed) const;
 
     int64_t floor_;
     ClockSeam seam_;
     mutable std::mutex mu_;
     Mark anchor_, sntp_, boot_strap_;
-    bool zone_known_ = false, sntp_agrees_ = false, distrusted_ = false;
+    bool zone_known_ = false, sntp_agrees_ = false, distrusted_ = false, agreed_once_ = false;
     int32_t zone_ = 0;
+    uint32_t link_ = 0, sntp_link_ = 0;
 };
 
 constexpr int kSntpBytes = 48;

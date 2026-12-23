@@ -392,7 +392,8 @@ RowDesc desc(K k, BtRole role)
     case K::Month:
     case K::Day:
     case K::Hour:
-    case K::Minute: {
+    case K::Minute:
+    case K::Zone: {
         RowDesc d = fixed("dateTime", kind::draft, {});
         d.draft = dk::clock;
         return d;

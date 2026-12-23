@@ -74,7 +74,7 @@ public:
     void tick(int64_t now);
     int64_t due(int64_t now) const;
     bool retrying(int64_t now) const { return retry_at_ >= 0 && now < retry_at_; }
-    void clock_set(int64_t wall_s, int64_t boot_ms, bool has_zone, int32_t zone);
+    void clock_set(int64_t wall_s, int64_t boot_ms, bool has_zone, int32_t zone, int64_t step_s = 0);
     void zone(bool has, int32_t zone);
     bool has_zone() const { return zone_known_; }
     int32_t zone_s() const { return zone_; }
@@ -99,6 +99,8 @@ public:
     void set_meta(std::vector<uint8_t> m);
     size_t file_bytes() const { return bytes_; }
     bool rewriting() const { return job_ != 0; }
+    uint32_t stamp_gen() const { return gen_; }
+    uint32_t landed() const { return landed_->load(); }
 
 private:
     struct Disk {
@@ -119,7 +121,7 @@ private:
     PlayLogIo io_;
     size_t cap_entries_ = kPlayLogEntries, cap_bytes_ = kPlayLogBytes;
     uint64_t id_ = 0;
-    uint32_t next_ = 1, gen_ = 0, edits_ = 0;
+    uint32_t next_ = 1, gen_ = 0, edits_ = 0, step_from_ = 0;
     mutable uint32_t served_d_ = 0, served_l_ = 0, served_edits_ = 0;
     mutable size_t served_n_ = 0;
     mutable bool served_ok_ = false;

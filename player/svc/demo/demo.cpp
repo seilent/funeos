@@ -1161,6 +1161,9 @@ void handle(const SvcMessage& m, int f)
     case sp::msg::ART_GET:
         art(m);
         break;
+    case sp::msg::SET_CLOCK:
+        fprintf(stderr, "setclock anchor %lld\n", (long long)m.body.i("anchorUnixS"));
+        break;
     case sp::msg::SET_LINK:
         if (!m.body.u("up") && art_netwait) {
             art_netwait = false;

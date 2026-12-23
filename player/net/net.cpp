@@ -665,6 +665,7 @@ void NetService::commands()
                 cache_.clear();
                 ip_ = c.text;
                 sntp_reset();
+                clock_->new_link();
                 line("link %s gen %u", ip_.empty() ? "down" : "up", c.gen);
             }
             gen_ = c.gen;
@@ -1751,7 +1752,7 @@ void NetService::lookup_end(Lookup* l, int rc, uint32_t addr, const std::string&
 
 void NetService::sntp_start()
 {
-    if (o_.sntp_host.empty() || sntp_done_ || clock_->has_anchor())
+    if (o_.sntp_host.empty() || sntp_done_)
         return;
     sntp_done_ = true;
     sntp_send();
@@ -1922,7 +1923,7 @@ void NetService::timers(int64_t now)
         sntp_end(false, "no answer");
     if (sntp_retry_at_ >= 0 && now >= sntp_retry_at_) {
         sntp_retry_at_ = -1;
-        if (link_.load() && !off_ && sntp_fd_ < 0 && !clock_->has_anchor())
+        if (link_.load() && !off_ && sntp_fd_ < 0)
             sntp_send();
     }
 }

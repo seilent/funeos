@@ -4745,6 +4745,7 @@ std::string fonts_dir();
     ShotBt shot_bt_send;
     ShotWifi shot_wifi_send;
     ShotWeb shot_web_send;
+    PlayLog shot_log;
     app.set_player(&player);
     app.set_marks(&marks);
     Favorites favs;
@@ -7748,19 +7749,60 @@ std::string fonts_dir();
                 shot_prefs.set(pr, 0);
                 app.set_prefs(&shot_prefs);
             }
-            int field = m == "minute" || m == "return" ? 4 : m == "day" ? 2 : m == "hour12" ? 3 : 0;
+            bool zone = m == "zone" || m == "zonestep";
+            auto fh = [&f](const char* x) { return std::find(f.begin() + 3, f.end(), x) != f.end(); };
+            bool zmax = fh("max"), zmin = fh("min"), zwest = fh("west"), net = fh("net"), fail = fh("fail");
+            bool fixture = zmax || zmin || zwest || net || fail || fh("known");
+            if (zone || fixture)
+                app.set_play_log(&shot_log);
+            if (fixture) {
+                int32_t z = zmax ? 14 * 3600 : zmin ? -12 * 3600 : zwest ? -(3 * 3600 + 1800) : 9 * 3600;
+                shot_log.zone(true, z);
+                app.set_clock([&shot_wall] { return shot_wall; }, [&shot_wall, fail](int64_t s) {
+                    if (!fail)
+                        shot_wall = s;
+                    return !fail;
+                });
+                if (net)
+                    app.set_net_time([&shot_wall, z] { return shot_wall - z; }, [] { return true; });
+            }
+            bool step = m == "zonestep" || m == "hourstep";
+            int field = zone ? 5 : m == "minute" || m == "return" ? 4 : m == "day" ? 2 : m == "hour12" ? 3 : 0;
+            if (m == "hourzone" || m == "hourstep")
+                field = 3;
             open(at, K::DateTime);
             for (int i = 0; i < field; i++)
                 key(at + 600 + i * 120, Ev::KnobCw);
             at += 600 + field * 120;
-            if (m != "sheet") {
+            if (step) {
+                key(at + 200, Ev::KnobSelect);
+                at += 200;
+                if (!fh("open")) {
+                    key(at + 200, zmax ? Ev::KnobCcw : Ev::KnobCw);
+                    at += 200;
+                }
+                if (fh("accept") || m == "hourstep") {
+                    key(at + 200, Ev::KnobSelect);
+                    at += 200;
+                }
+                if (fh("hold")) {
+                    key(at + 200, Ev::PlayHold);
+                    at += 200;
+                }
+                at += 200;
+            } else if (m != "sheet" && !zone) {
                 acts.push_back({at + 200, [&app](int t) { app.shot_row_keyboard(t); }});
                 at += 1000;
-                for (char c : std::string(m == "minute" || m == "return" ? "45" : m == "day" ? "31" : ""))
+                std::string typed = m == "minute" || m == "return" ? "45" : m == "day" ? "31" : "";
+                if (m == "hourzone")
+                    typed = zmin ? "12" : "14";
+                else if (m == "day" && net)
+                    typed = "12";
+                for (char c : typed)
                     at = flick(at, c - '0', KbDir::Tap, true);
-                if (m == "day" || m == "return")
+                if (m == "day" || m == "return" || m == "hourzone")
                     at = flick(at, Keyboard::Done, KbDir::Tap, true);
-                if (m == "return")
+                if (m == "return" || m == "hourzone" || net)
                     at += 800;
             }
         } else if (how == "update" || how == "updated" || how == "updatefail") {
@@ -16438,6 +16480,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                   [](int64_t s) { return !board::kHosted && set_wall(s, "/dev/rtc0", clock_settime, rtc_ioctl); });
     if constexpr (board::kHosted)
         app.set_zone_of(host_zone_s);
+    app.set_net_time([&net_clock] { return net_clock.agreed_s(); }, [&net_clock] { return net_clock.agreed_once(); });
     app.set_battery_source([&] { return sys ? sys->battery_capacity() : read_battery(battery); });
     app.start(start_ms);
     app.start_icons();
@@ -17607,9 +17650,13 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                     mk.heartbeat(nms);
                     net_clock.set_zone(playlog.has_zone(), playlog.zone_s());
 #if FD_NET
+                    if (int64_t ws = net_clock.wall_target((int64_t)time(nullptr)); ws >= 0)
+                        app.sntp_clock(ws, playlog.zone_s(), nms);
+                    else if (playlog.has_zone() && net_clock.agreed_s() >= 0)
+                        app.clock_agreed();
                     if (svc)
                         svc->set_clock(net_clock.tls_now() * 1000, (uint8_t)net_clock.source(),
-                                       net_clock.has_anchor() ? net_clock.lock_now() : 0);
+                                       net_clock.anchor_s());
 #endif
                     if constexpr (mem::kChargeCopies)
                         app.copies_beat();
@@ -18231,6 +18278,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             bool ring = !engine || !player.playing() || engine->ring_raised();
             ScrobFacts facts = scrob_facts(app, companion, net.get(), sys.get(), nms, ring);
             facts.fetch = fetch && fetch->wake_wants();
+            facts.clock_off = net_clock.sntp_off(facts.wall);
+            facts.clock_owed = net_clock.wall_target(facts.wall) >= 0 && !app.sntp_failing();
             scrob->tick(nms, facts);
             int64_t d = scrob->due(nms);
             scrob_next = std::min(d >= 0 ? d : INT64_MAX, nms + kScrobPollMs);

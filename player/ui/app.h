@@ -1430,7 +1430,10 @@ public:
     void set_play_log(PlayLog* l) { playlog_ = l; }
     void set_card_log(CardLog* l) { cardlog_ = l; }
     void set_boot_clock(std::function<int64_t()> f) { boot_ = std::move(f); }
-    bool clock_to(int64_t s, bool has_zone, int32_t zone);
+    bool clock_to(int64_t s, bool has_zone, int32_t zone, int64_t step_s = 0);
+    void sntp_clock(int64_t s, int32_t zone, int64_t now);
+    bool sntp_failing() const { return sntp_failed_; }
+    void clock_agreed() { wall_timed_ = true; }
     void set_favorites(Favorites* f);
     void set_lyrics_source(ArtService* a) { lyrics_src_ = a; }
     void set_backdrops(ArtService* a)
@@ -1802,6 +1805,11 @@ public:
             player_->set_wall(wall_);
     }
     void set_zone_of(std::function<int32_t(int64_t)> f) { zone_of_ = std::move(f); }
+    void set_net_time(std::function<int64_t()> utc, std::function<bool()> agreed)
+    {
+        net_utc_ = std::move(utc);
+        net_agreed_ = std::move(agreed);
+    }
     void set_rescan(std::function<uint32_t()> f) { rescan_ = std::move(f); }
     void set_rescan_paths(std::function<void(const std::vector<std::string>&)> f) { rescan_paths_ = std::move(f); }
     void set_root_access(std::function<int(const char*, int)> f) { root_access_ = std::move(f); }
@@ -2621,6 +2629,8 @@ private:
     void open_clock_keyboard(SettingsPage::Key k, int64_t now);
     bool clock_request(SettingsPage::Key k, KbRequest& r);
     void apply_clock(int64_t now);
+    void apply_zone(int64_t now);
+    void zone_to(bool has_zone, int32_t zone);
     bool open_leave(UsbLeave why, int64_t now);
     void show_note(SdNote n, int64_t now);
     void render_form(Canvas& c, const char* header, const char* line);
@@ -6628,6 +6638,10 @@ private:
     std::function<int64_t()> wall_;
     std::function<bool(int64_t)> set_clock_;
     std::function<int32_t(int64_t)> zone_of_;
+    std::function<int64_t()> net_utc_;
+    std::function<bool()> net_agreed_;
+    bool sntp_failed_ = false, wall_timed_ = false;
+    int64_t sntp_fail_d_ = 0;
     std::function<uint32_t()> rescan_, rebuild_;
     uint32_t scan_req_ = 0, scan_done_ = 0, rescan_n_ = 0, rebuild_n_ = 0, scan_not_read_ = 0, scan_fails_ = 0;
     std::vector<std::string> errors_shown_;

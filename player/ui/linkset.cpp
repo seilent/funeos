@@ -532,7 +532,8 @@ uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now, bool web)
         int64_t unix_s = b.i("unixS"), zone_s = b.i("zoneS");
         if (unix_s < 0 || unix_s > (int64_t)UINT32_MAX || std::llabs(zone_s) > 50400)
             return proto::err::badValue;
-        int32_t zone = (int32_t)zone_s;
+        bool has_zone = b.has("zoneS") || (playlog_ && playlog_->has_zone());
+        int32_t zone = b.has("zoneS") ? (int32_t)zone_s : has_zone ? playlog_->zone_s() : 0;
         int64_t s = unix_s + zone;
         time_t ts = (time_t)s;
         std::tm t{};
@@ -543,16 +544,13 @@ uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now, bool web)
             return proto::err::refused;
         if (automatic && wall_ && std::llabs(s - wall_()) < 2) {
             log_info("funeos: companion clock within 2 s, not set\n");
-            if (playlog_)
-                playlog_->zone(b.has("zoneS"), zone);
-            if (cardlog_)
-                cardlog_->store().zone(b.has("zoneS"), zone);
-            if (bd_src_)
-                bd_src_->set_zone(b.has("zoneS"), zone);
+            zone_to(has_zone, zone);
+            wall_timed_ = true;
             return 0;
         }
-        if (!clock_to(s, b.has("zoneS"), zone))
+        if (!clock_to(s, has_zone, zone))
             return proto::err::busy;
+        wall_timed_ = true;
         settings_.set_info(settings_info(), now);
         return 0;
     }

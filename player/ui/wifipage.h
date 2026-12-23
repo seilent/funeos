@@ -80,8 +80,8 @@ public:
     {
         bool press = list_.focus_moving(now) || list_.focus_moving(drawn_at_) || list_.press_stale(now) ||
                      list_.press_stale(drawn_at_) || !list_.presses().rest(now) || list_.glow_live(now);
-        return motion_.active(now) || motion_.active(drawn_at_) || chrome_.moving(now) || chrome_.moving(drawn_at_) ||
-               list_.moving() || list_.offset() != drawn_off_ || (press && !press_served(now));
+        return motion_.active(now) || chrome_.moving(now) || list_.moving() || list_.offset() != drawn_off_ ||
+               (press && !press_served(now));
     }
     bool press_served(int64_t now) { return list_.presses_on_items(now); }
     Rect body() const { return content_rect(); }

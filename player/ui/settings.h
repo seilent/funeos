@@ -414,8 +414,7 @@ public:
     {
         bool press = press_stale(now) || focus_fading(now) || focus_fading(drawn_at_) || glow_.live(now) ||
                      back_glow_.live(now) || lit_.on(lit_.row, now);
-        return scroll_.moving() || drag_ || motion_.active(now) || motion_.active(drawn_at_) || chrome_.moving(now) ||
-               chrome_.moving(drawn_at_) || (press && !press_served(now));
+        return scroll_.moving() || drag_ || motion_.active(now) || chrome_.moving(now) || (press && !press_served(now));
     }
     bool list_lit(int64_t now) const { return glow_.live(now) || back_glow_.live(now) || lit_.on(lit_.row, now); }
     bool content_due(int64_t now) const

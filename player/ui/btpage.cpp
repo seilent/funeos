@@ -1265,8 +1265,7 @@ bool BtPage::idle(int64_t now) const
 bool BtPage::rest_busy(int64_t now)
 {
     int64_t pulse = ms_of(tok::motion_pulse_t4);
-    if (motion_.active(now) || motion_.active(drawn_at_) || chrome_.moving(now) || chrome_.moving(drawn_at_) ||
-        now - ring_pulse_ < pulse || drawn_at_ - ring_pulse_ < pulse)
+    if (motion_.active(now) || chrome_.moving(now) || now - ring_pulse_ < pulse || drawn_at_ - ring_pulse_ < pulse)
         return true;
     if (pivot_ == Settings) {
         bool press = press_stale(now) || focus_moving(now) || focus_moving(drawn_at_) || glow_.live(now) ||

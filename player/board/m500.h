@@ -104,6 +104,10 @@ constexpr int kNpStartMs = 120;
 constexpr int kFlingTailPx = 0;
 constexpr int kTouchReportMs = 0;
 constexpr BackendKind kBackend = BackendKind::Cpu;
+constexpr const char* kGlLibDir = "/vendor/lib64";
+constexpr const char* kGlLibs[] = {"libc++.so", "libgsl.so", "libadreno_utils.so", "libllvm-glnext.so",
+                                   "libllvm-qgl.so", "egl/libGLESv2_adreno.so", "egl/libEGL_adreno.so"};
+constexpr bool kGlProcAddr = false;
 constexpr bool kRowsOut = false;
 constexpr bool kGlyphsAhead = false;
 constexpr bool kFontCopyLock = false;

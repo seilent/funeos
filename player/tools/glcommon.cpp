@@ -217,7 +217,11 @@ char seen(const uint32_t* mem, uint32_t want)
 bool load_libs(const char* dir, Egl& egl, Gl& gl)
 {
     std::string why;
-    for (const char* l : {"libGAL.so", "libg2d.so"}) {
+    std::vector<const char*> pre;
+#ifdef FD_BOARD_A105
+    pre = {"libGAL.so", "libg2d.so"};
+#endif
+    for (const char* l : pre) {
         char path[256];
         snprintf(path, sizeof path, "%s/%s", dir, l);
         if (!gl_open(path, why)) {

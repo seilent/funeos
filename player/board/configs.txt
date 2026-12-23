@@ -12006,6 +12006,7 @@ dx160-host o @out/host/obj/tools_glcommon.cpp.o = -c @repo/player/tools/glcommon
 dx160-host o @out/host/obj/tools_glhelper.cpp.o = -c @repo/player/tools/glhelper.cpp
 dx160-host o @out/host/obj/gfx_bgal.cpp.o = -c @repo/player/gfx/bgal.cpp
 dx160-host o @out/host/obj/gfx_bgalsyms-dx160.cpp.o = -c @repo/player/gfx/bgalsyms-dx160.cpp
+dx160-host o @out/host/obj/gfx_bgalsyms-bionic.cpp.o = -c @repo/player/gfx/bgalsyms-bionic.cpp
 dx160-host o @out/host/obj/tools_glload_bgal.cpp.o = -c @repo/player/tools/glload_bgal.cpp
 dx160-host o @out/host/obj/tools_glload.cpp.o = -c @repo/player/tools/glload.cpp
 dx160-host o @out/host/obj/tools_gl.cpp.o = -c @repo/player/tools/gl.cpp
@@ -12417,6 +12418,7 @@ dx160-asan o @out/asan/obj/tools_glcommon.cpp.o = -c @repo/player/tools/glcommon
 dx160-asan o @out/asan/obj/tools_glhelper.cpp.o = -c @repo/player/tools/glhelper.cpp
 dx160-asan o @out/asan/obj/gfx_bgal.cpp.o = -c @repo/player/gfx/bgal.cpp
 dx160-asan o @out/asan/obj/gfx_bgalsyms-dx160.cpp.o = -c @repo/player/gfx/bgalsyms-dx160.cpp
+dx160-asan o @out/asan/obj/gfx_bgalsyms-bionic.cpp.o = -c @repo/player/gfx/bgalsyms-bionic.cpp
 dx160-asan o @out/asan/obj/tools_glload_bgal.cpp.o = -c @repo/player/tools/glload_bgal.cpp
 dx160-asan o @out/asan/obj/tools_glload.cpp.o = -c @repo/player/tools/glload.cpp
 dx160-asan o @out/asan/obj/tools_gl.cpp.o = -c @repo/player/tools/gl.cpp
@@ -12828,6 +12830,7 @@ dx160-tsan o @out/tsan/obj/tools_glcommon.cpp.o = -c @repo/player/tools/glcommon
 dx160-tsan o @out/tsan/obj/tools_glhelper.cpp.o = -c @repo/player/tools/glhelper.cpp
 dx160-tsan o @out/tsan/obj/gfx_bgal.cpp.o = -c @repo/player/gfx/bgal.cpp
 dx160-tsan o @out/tsan/obj/gfx_bgalsyms-dx160.cpp.o = -c @repo/player/gfx/bgalsyms-dx160.cpp
+dx160-tsan o @out/tsan/obj/gfx_bgalsyms-bionic.cpp.o = -c @repo/player/gfx/bgalsyms-bionic.cpp
 dx160-tsan o @out/tsan/obj/tools_glload_bgal.cpp.o = -c @repo/player/tools/glload_bgal.cpp
 dx160-tsan o @out/tsan/obj/tools_glload.cpp.o = -c @repo/player/tools/glload.cpp
 dx160-tsan o @out/tsan/obj/tools_gl.cpp.o = -c @repo/player/tools/gl.cpp
@@ -13175,6 +13178,7 @@ dx160-host-con o @out/host/obj/tools_glcommon.cpp.o = -c @repo/player/tools/glco
 dx160-host-con o @out/host/obj/tools_glhelper.cpp.o = -c @repo/player/tools/glhelper.cpp
 dx160-host-con o @out/host/obj/gfx_bgal.cpp.o = -c @repo/player/gfx/bgal.cpp
 dx160-host-con o @out/host/obj/gfx_bgalsyms-dx160.cpp.o = -c @repo/player/gfx/bgalsyms-dx160.cpp
+dx160-host-con o @out/host/obj/gfx_bgalsyms-bionic.cpp.o = -c @repo/player/gfx/bgalsyms-bionic.cpp
 dx160-host-con o @out/host/obj/tools_glload_bgal.cpp.o = -c @repo/player/tools/glload_bgal.cpp
 dx160-host-con o @out/host/obj/tools_glload.cpp.o = -c @repo/player/tools/glload.cpp
 dx160-host-con o @out/host/obj/tools_gl.cpp.o = -c @repo/player/tools/gl.cpp
@@ -13555,6 +13559,7 @@ dx160-a64 o @out/a64/obj/tools_glcommon.cpp.o = -c @repo/player/tools/glcommon.c
 dx160-a64 o @out/a64/obj/tools_glhelper.cpp.o = -c @repo/player/tools/glhelper.cpp
 dx160-a64 o @out/a64/obj/gfx_bgal.cpp.o = -c @repo/player/gfx/bgal.cpp
 dx160-a64 o @out/a64/obj/gfx_bgalsyms-dx160.cpp.o = -c @repo/player/gfx/bgalsyms-dx160.cpp
+dx160-a64 o @out/a64/obj/gfx_bgalsyms-bionic.cpp.o = -c @repo/player/gfx/bgalsyms-bionic.cpp
 dx160-a64 o @out/a64/obj/tools_glload_bgal.cpp.o = -c @repo/player/tools/glload_bgal.cpp
 dx160-a64 o @out/a64/obj/tools_glload.cpp.o = -c @repo/player/tools/glload.cpp
 dx160-a64 o @out/a64/obj/tools_gl.cpp.o = -c @repo/player/tools/gl.cpp
@@ -13592,7 +13597,7 @@ dx160-a64 l @out/a64/funeos-tornprobe @cache/aarch64--musl--stable-2026.08-1/bin
 dx160-a64 l @out/a64/funeos-devctl @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/a64/obj/tools_devctl.cpp.o
 dx160-a64 l @out/a64/funeos-render @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/a64/obj/tools_render.cpp.o @out/a64/obj/lib_render.cpp.o @out/a64/obj/lib_arena.cpp.o @out/a64/obj/lib_util.cpp.o @out/a64/obj/jpeg_*.o @out/a64/obj/jmemarena.o
 dx160-a64 l @out/a64/funeos-writer @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/a64/obj/tools_writer.cpp.o @out/a64/obj/sys_abdata.cpp.o @out/a64/obj/sys_avb.cpp.o @out/a64/obj/sys_partro.cpp.o @out/a64/obj/lib_util.cpp.o @out/a64/obj/bt_spawn.cpp.o @out/a64/obj/sys_a105update.cpp.o @out/a64/obj/sys_a105upt.cpp.o @out/a64/obj/sys_upttext.cpp.o @out/a64/obj/sys_cardlayout.cpp.o @out/a64/obj/sys_cardparts.cpp.o @out/a64/obj/sys_fat.cpp.o @out/a64/obj/sys_fatdir.cpp.o @out/a64/obj/sys_fatid.cpp.o @out/a64/obj/sys_rkupdate.cpp.o @out/a64/obj/sig0_sig.cpp.o @out/a64/obj/mbt0_*.o @out/a64/obj/mbt0_mbedtls_alt.o @out/a64/obj/net_randfill.cpp.o -Wl,--gc-sections -lpthread
-dx160-a64 l @out/a64/funeos-gl @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/a64/obj/gfx_bgal.cpp.o @out/a64/obj/gfx_bgalsyms-dx160.cpp.o @out/a64/obj/tools_glload_bgal.cpp.o @out/a64/obj/tools_glload.cpp.o @out/a64/obj/tools_gl.cpp.o @out/a64/obj/tools_glcommon.cpp.o @out/a64/obj/uncompr.o @out/a64/obj/zlib_*.o -lpthread -lm
+dx160-a64 l @out/a64/funeos-gl @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/a64/obj/gfx_bgal.cpp.o @out/a64/obj/gfx_bgalsyms-dx160.cpp.o @out/a64/obj/gfx_bgalsyms-bionic.cpp.o @out/a64/obj/tools_glload_bgal.cpp.o @out/a64/obj/tools_glload.cpp.o @out/a64/obj/tools_gl.cpp.o @out/a64/obj/tools_glcommon.cpp.o @out/a64/obj/uncompr.o @out/a64/obj/zlib_*.o -lpthread -lm
 dx160-a64 l @out/a64/funeos-early @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/a64/obj/tools_early.cpp.o @out/a64/obj/sys_partro.cpp.o
 dx160-a64 l @out/a64/funeos-svcprobe @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/a64/obj/tools_svcprobe.cpp.o
 dx160-a64 l @out/a64/funeos-svcdemo @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/a64/obj/svc_demo_demo.cpp.o @out/a64/obj/svc_demo_streams.cpp.o @out/a64/obj/svc_demo_manifest.cpp.o @out/a64/obj/svc_ipc.cpp.o @out/a64/obj/svc_manifest.cpp.o @out/a64/obj/link_frame.cpp.o @out/a64/obj/net_url.cpp.o @aout/a64/obj/fa/eq.o -lpthread
@@ -13915,6 +13920,7 @@ dx160-a64-con o @out/a64/obj/tools_glcommon.cpp.o = -c @repo/player/tools/glcomm
 dx160-a64-con o @out/a64/obj/tools_glhelper.cpp.o = -c @repo/player/tools/glhelper.cpp
 dx160-a64-con o @out/a64/obj/gfx_bgal.cpp.o = -c @repo/player/gfx/bgal.cpp
 dx160-a64-con o @out/a64/obj/gfx_bgalsyms-dx160.cpp.o = -c @repo/player/gfx/bgalsyms-dx160.cpp
+dx160-a64-con o @out/a64/obj/gfx_bgalsyms-bionic.cpp.o = -c @repo/player/gfx/bgalsyms-bionic.cpp
 dx160-a64-con o @out/a64/obj/tools_glload_bgal.cpp.o = -c @repo/player/tools/glload_bgal.cpp
 dx160-a64-con o @out/a64/obj/tools_glload.cpp.o = -c @repo/player/tools/glload.cpp
 dx160-a64-con o @out/a64/obj/tools_gl.cpp.o = -c @repo/player/tools/gl.cpp
@@ -14243,6 +14249,7 @@ dx160-a64-rel o @out/a64/obj/tools_glcommon.cpp.o = -c @repo/player/tools/glcomm
 dx160-a64-rel o @out/a64/obj/tools_glhelper.cpp.o = -c @repo/player/tools/glhelper.cpp
 dx160-a64-rel o @out/a64/obj/gfx_bgal.cpp.o = -c @repo/player/gfx/bgal.cpp
 dx160-a64-rel o @out/a64/obj/gfx_bgalsyms-dx160.cpp.o = -c @repo/player/gfx/bgalsyms-dx160.cpp
+dx160-a64-rel o @out/a64/obj/gfx_bgalsyms-bionic.cpp.o = -c @repo/player/gfx/bgalsyms-bionic.cpp
 dx160-a64-rel o @out/a64/obj/tools_glload_bgal.cpp.o = -c @repo/player/tools/glload_bgal.cpp
 dx160-a64-rel o @out/a64/obj/tools_glload.cpp.o = -c @repo/player/tools/glload.cpp
 dx160-a64-rel o @out/a64/obj/tools_gl.cpp.o = -c @repo/player/tools/gl.cpp
@@ -14575,6 +14582,7 @@ dx160-a64-nodevctl o @out/a64/obj/tools_glcommon.cpp.o = -c @repo/player/tools/g
 dx160-a64-nodevctl o @out/a64/obj/tools_glhelper.cpp.o = -c @repo/player/tools/glhelper.cpp
 dx160-a64-nodevctl o @out/a64/obj/gfx_bgal.cpp.o = -c @repo/player/gfx/bgal.cpp
 dx160-a64-nodevctl o @out/a64/obj/gfx_bgalsyms-dx160.cpp.o = -c @repo/player/gfx/bgalsyms-dx160.cpp
+dx160-a64-nodevctl o @out/a64/obj/gfx_bgalsyms-bionic.cpp.o = -c @repo/player/gfx/bgalsyms-bionic.cpp
 dx160-a64-nodevctl o @out/a64/obj/tools_glload_bgal.cpp.o = -c @repo/player/tools/glload_bgal.cpp
 dx160-a64-nodevctl o @out/a64/obj/tools_glload.cpp.o = -c @repo/player/tools/glload.cpp
 dx160-a64-nodevctl o @out/a64/obj/tools_gl.cpp.o = -c @repo/player/tools/gl.cpp
@@ -26959,6 +26967,13 @@ m500-host o @out/host/obj/tools_fblogo.cpp.o = -c @repo/player/tools/fblogo.cpp
 m500-host o @out/host/obj/tools_generic.cpp.o = -c @repo/player/tools/generic.cpp
 m500-host o @out/host/obj/gfx_fblogo.cpp.o = -c @repo/player/gfx/fblogo.cpp
 m500-host o @out/host/obj/tools_m500flash.cpp.o = -c @repo/player/tools/m500flash.cpp
+m500-host o @out/host/obj/tools_glesprobe.cpp.o = -c @repo/player/tools/glesprobe.cpp
+m500-host o @out/host/obj/tools_glcommon.cpp.o = -c @repo/player/tools/glcommon.cpp
+m500-host o @out/host/obj/gfx_bgal.cpp.o = -c @repo/player/gfx/bgal.cpp
+m500-host o @out/host/obj/gfx_bgalsyms-bionic.cpp.o = -c @repo/player/gfx/bgalsyms-bionic.cpp
+m500-host o @out/host/obj/gfx_bgalsyms-m500.cpp.o = -c @repo/player/gfx/bgalsyms-m500.cpp
+m500-host o @out/host/obj/tools_glload_bgal.cpp.o = -c @repo/player/tools/glload_bgal.cpp
+m500-host o @out/host/obj/tools_glload.cpp.o = -c @repo/player/tools/glload.cpp
 m500-host o @out/host/obj/tools_devctl.cpp.o = -c @repo/player/tools/devctl.cpp
 m500-host o @out/host/obj/ui_recoverypage.cpp.o = -c @repo/player/ui/recoverypage.cpp
 m500-host o @out/host/obj/ui_menuframe.cpp.o = -c @repo/player/ui/menuframe.cpp
@@ -27310,6 +27325,13 @@ m500-asan o @out/asan/obj/tools_fblogo.cpp.o = -c @repo/player/tools/fblogo.cpp
 m500-asan o @out/asan/obj/tools_generic.cpp.o = -c @repo/player/tools/generic.cpp
 m500-asan o @out/asan/obj/gfx_fblogo.cpp.o = -c @repo/player/gfx/fblogo.cpp
 m500-asan o @out/asan/obj/tools_m500flash.cpp.o = -c @repo/player/tools/m500flash.cpp
+m500-asan o @out/asan/obj/tools_glesprobe.cpp.o = -c @repo/player/tools/glesprobe.cpp
+m500-asan o @out/asan/obj/tools_glcommon.cpp.o = -c @repo/player/tools/glcommon.cpp
+m500-asan o @out/asan/obj/gfx_bgal.cpp.o = -c @repo/player/gfx/bgal.cpp
+m500-asan o @out/asan/obj/gfx_bgalsyms-bionic.cpp.o = -c @repo/player/gfx/bgalsyms-bionic.cpp
+m500-asan o @out/asan/obj/gfx_bgalsyms-m500.cpp.o = -c @repo/player/gfx/bgalsyms-m500.cpp
+m500-asan o @out/asan/obj/tools_glload_bgal.cpp.o = -c @repo/player/tools/glload_bgal.cpp
+m500-asan o @out/asan/obj/tools_glload.cpp.o = -c @repo/player/tools/glload.cpp
 m500-asan o @out/asan/obj/tools_devctl.cpp.o = -c @repo/player/tools/devctl.cpp
 m500-asan o @out/asan/obj/ui_recoverypage.cpp.o = -c @repo/player/ui/recoverypage.cpp
 m500-asan o @out/asan/obj/ui_menuframe.cpp.o = -c @repo/player/ui/menuframe.cpp
@@ -27661,6 +27683,13 @@ m500-tsan o @out/tsan/obj/tools_fblogo.cpp.o = -c @repo/player/tools/fblogo.cpp
 m500-tsan o @out/tsan/obj/tools_generic.cpp.o = -c @repo/player/tools/generic.cpp
 m500-tsan o @out/tsan/obj/gfx_fblogo.cpp.o = -c @repo/player/gfx/fblogo.cpp
 m500-tsan o @out/tsan/obj/tools_m500flash.cpp.o = -c @repo/player/tools/m500flash.cpp
+m500-tsan o @out/tsan/obj/tools_glesprobe.cpp.o = -c @repo/player/tools/glesprobe.cpp
+m500-tsan o @out/tsan/obj/tools_glcommon.cpp.o = -c @repo/player/tools/glcommon.cpp
+m500-tsan o @out/tsan/obj/gfx_bgal.cpp.o = -c @repo/player/gfx/bgal.cpp
+m500-tsan o @out/tsan/obj/gfx_bgalsyms-bionic.cpp.o = -c @repo/player/gfx/bgalsyms-bionic.cpp
+m500-tsan o @out/tsan/obj/gfx_bgalsyms-m500.cpp.o = -c @repo/player/gfx/bgalsyms-m500.cpp
+m500-tsan o @out/tsan/obj/tools_glload_bgal.cpp.o = -c @repo/player/tools/glload_bgal.cpp
+m500-tsan o @out/tsan/obj/tools_glload.cpp.o = -c @repo/player/tools/glload.cpp
 m500-tsan o @out/tsan/obj/tools_devctl.cpp.o = -c @repo/player/tools/devctl.cpp
 m500-tsan o @out/tsan/obj/ui_recoverypage.cpp.o = -c @repo/player/ui/recoverypage.cpp
 m500-tsan o @out/tsan/obj/ui_menuframe.cpp.o = -c @repo/player/ui/menuframe.cpp
@@ -27937,6 +27966,13 @@ m500-host-con o @out/host/obj/tools_fblogo.cpp.o = -c @repo/player/tools/fblogo.
 m500-host-con o @out/host/obj/tools_generic.cpp.o = -c @repo/player/tools/generic.cpp
 m500-host-con o @out/host/obj/gfx_fblogo.cpp.o = -c @repo/player/gfx/fblogo.cpp
 m500-host-con o @out/host/obj/tools_m500flash.cpp.o = -c @repo/player/tools/m500flash.cpp
+m500-host-con o @out/host/obj/tools_glesprobe.cpp.o = -c @repo/player/tools/glesprobe.cpp
+m500-host-con o @out/host/obj/tools_glcommon.cpp.o = -c @repo/player/tools/glcommon.cpp
+m500-host-con o @out/host/obj/gfx_bgal.cpp.o = -c @repo/player/gfx/bgal.cpp
+m500-host-con o @out/host/obj/gfx_bgalsyms-bionic.cpp.o = -c @repo/player/gfx/bgalsyms-bionic.cpp
+m500-host-con o @out/host/obj/gfx_bgalsyms-m500.cpp.o = -c @repo/player/gfx/bgalsyms-m500.cpp
+m500-host-con o @out/host/obj/tools_glload_bgal.cpp.o = -c @repo/player/tools/glload_bgal.cpp
+m500-host-con o @out/host/obj/tools_glload.cpp.o = -c @repo/player/tools/glload.cpp
 m500-host-con o @out/host/obj/ui_recoverypage.cpp.o = -c @repo/player/ui/recoverypage.cpp
 m500-host-con o @out/host/obj/ui_menuframe.cpp.o = -c @repo/player/ui/menuframe.cpp
 m500-host-con o @out/host/obj/ui_rescuerows.cpp.o = -c @repo/player/ui/rescuerows.cpp
@@ -28000,6 +28036,7 @@ m500-a64 o @out/a64/obj/zlib_inflate.o @cache/aarch64--musl--stable-2026.08-1/bi
 m500-a64 o @out/a64/obj/zlib_inftrees.o @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-gcc -std=gnu23 -O2 -w -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DSPNG_DISABLE_OPT -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -c @cache/src/zlib-1.3.1/inftrees.c
 m500-a64 o @out/a64/obj/zlib_trees.o @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-gcc -std=gnu23 -O2 -w -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DSPNG_DISABLE_OPT -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -c @cache/src/zlib-1.3.1/trees.c
 m500-a64 o @out/a64/obj/zlib_zutil.o @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-gcc -std=gnu23 -O2 -w -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DSPNG_DISABLE_OPT -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -c @cache/src/zlib-1.3.1/zutil.c
+m500-a64 o @out/a64/obj/uncompr.o @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-gcc -std=gnu23 -O2 -w -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DSPNG_DISABLE_OPT -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -c @cache/src/zlib-1.3.1/uncompr.c
 m500-a64 o @out/a64/obj/spng.o @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-gcc -std=gnu23 -O2 -w -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DSPNG_DISABLE_OPT -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -c @cache/src/libspng-0.7.4/spng/spng.c
 m500-a64 o @out/a64/obj/qrcodegen.o @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-gcc -std=gnu23 -O2 -w -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DSPNG_DISABLE_OPT -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -c @cache/src/qrcodegen-720f62bd/qrcodegen.c
 m500-a64 o @out/a64/obj/jmemarena.o @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-gcc -std=gnu23 -O2 -Wall -Wno-unused-parameter -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include -c @repo/player/lib/jmemarena.c
@@ -28259,6 +28296,13 @@ m500-a64 o @out/a64/obj/tools_fblogo.cpp.o = -c @repo/player/tools/fblogo.cpp
 m500-a64 o @out/a64/obj/tools_generic.cpp.o = -c @repo/player/tools/generic.cpp
 m500-a64 o @out/a64/obj/gfx_fblogo.cpp.o = -c @repo/player/gfx/fblogo.cpp
 m500-a64 o @out/a64/obj/tools_m500flash.cpp.o = -c @repo/player/tools/m500flash.cpp
+m500-a64 o @out/a64/obj/tools_glesprobe.cpp.o = -c @repo/player/tools/glesprobe.cpp
+m500-a64 o @out/a64/obj/tools_glcommon.cpp.o = -c @repo/player/tools/glcommon.cpp
+m500-a64 o @out/a64/obj/gfx_bgal.cpp.o = -c @repo/player/gfx/bgal.cpp
+m500-a64 o @out/a64/obj/gfx_bgalsyms-bionic.cpp.o = -c @repo/player/gfx/bgalsyms-bionic.cpp
+m500-a64 o @out/a64/obj/gfx_bgalsyms-m500.cpp.o = -c @repo/player/gfx/bgalsyms-m500.cpp
+m500-a64 o @out/a64/obj/tools_glload_bgal.cpp.o = -c @repo/player/tools/glload_bgal.cpp
+m500-a64 o @out/a64/obj/tools_glload.cpp.o = -c @repo/player/tools/glload.cpp
 m500-a64 o @out/a64/obj/tools_devctl.cpp.o = -c @repo/player/tools/devctl.cpp
 m500-a64 o @out/a64/obj/ui_recoverypage.cpp.o = -c @repo/player/ui/recoverypage.cpp
 m500-a64 o @out/a64/obj/ui_menuframe.cpp.o = -c @repo/player/ui/menuframe.cpp
@@ -28293,6 +28337,7 @@ m500-a64 l @out/a64/funeos-tornprobe @cache/aarch64--musl--stable-2026.08-1/bin/
 m500-a64 l @out/a64/funeos-devctl @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/a64/obj/tools_devctl.cpp.o
 m500-a64 l @out/a64/funeos-render @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/a64/obj/tools_render.cpp.o @out/a64/obj/lib_render.cpp.o @out/a64/obj/lib_arena.cpp.o @out/a64/obj/lib_util.cpp.o @out/a64/obj/jpeg_*.o @out/a64/obj/jmemarena.o
 m500-a64 l @out/a64/funeos-m500-flash @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/a64/obj/tools_m500flash.cpp.o @out/a64/obj/lib_util.cpp.o @out/a64/obj/sig0_sig.cpp.o @out/a64/obj/mbs_asn1parse.o @out/a64/obj/mbs_asn1write.o @out/a64/obj/mbs_bignum.o @out/a64/obj/mbs_bignum_core.o @out/a64/obj/mbs_bignum_mod.o @out/a64/obj/mbs_bignum_mod_raw.o @out/a64/obj/mbs_constant_time.o @out/a64/obj/mbs_ecdsa.o @out/a64/obj/mbs_ecp.o @out/a64/obj/mbs_ecp_curves.o @out/a64/obj/mbs_ecp_curves_new.o @out/a64/obj/mbs_platform_util.o @out/a64/obj/mbs_sha256.o -Wl,--gc-sections
+m500-a64 l @out/a64/funeos-glesprobe @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/a64/obj/gfx_bgal.cpp.o @out/a64/obj/gfx_bgalsyms-m500.cpp.o @out/a64/obj/gfx_bgalsyms-bionic.cpp.o @out/a64/obj/tools_glload_bgal.cpp.o @out/a64/obj/tools_glload.cpp.o @out/a64/obj/tools_glesprobe.cpp.o @out/a64/obj/tools_glcommon.cpp.o @out/a64/obj/uncompr.o @out/a64/obj/zlib_*.o -lpthread -lm
 m500-a64 l @out/a64/funeos-mipbench @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/a64/obj/tools_mipbench.cpp.o @out/a64/obj/gfx_backdrop.cpp.o @out/a64/obj/gfx_canvas.cpp.o @out/a64/obj/gfx_compose.cpp.o @out/a64/obj/gfx_glyph.cpp.o @out/a64/obj/gfx_mip.cpp.o @out/a64/obj/gfx_present.cpp.o @out/a64/obj/gfx_warp.cpp.o @out/a64/obj/gfx_xform.cpp.o @out/a64/obj/core_curves.cpp.o -lpthread
 m500-a64 l @out/a64/funeos-wdt @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include @out/a64/obj/tools_wdt.cpp.o
 m500-a64-con f @cache/aarch64--musl--stable-2026.08-1/bin/aarch64-linux-g++ -std=c++17 -O2 -Wall -Wextra -Wno-missing-field-initializers -I@cache/stb-aac5646b2ff0 -I@cache/inc -I@repo/player/audio/src -I@aout/gen -I@cache/src/libjpeg-turbo-2.1.5.1 -I@cache/src/libspng-0.7.4/spng -I@cache/src/zlib-1.3.1 -I@cache/src/qrcodegen-720f62bd -I@repo/player/lib -DSPNG_STATIC -DFD_BOARD_M500 -DFD_NET=0 -mcpu=cortex-a53 -mfix-cortex-a53-835769 -mfix-cortex-a53-843419 -mno-outline-atomics -static -DFD_ALSA -ffile-prefix-map=@repo=. -ffile-prefix-map=@cache=cache -I@btout/sysroot/usr/include/dbus-1.0 -I@btout/sysroot/usr/@lib/dbus-1.0/include
@@ -28533,6 +28578,13 @@ m500-a64-con o @out/a64/obj/tools_fblogo.cpp.o = -c @repo/player/tools/fblogo.cp
 m500-a64-con o @out/a64/obj/tools_generic.cpp.o = -c @repo/player/tools/generic.cpp
 m500-a64-con o @out/a64/obj/gfx_fblogo.cpp.o = -c @repo/player/gfx/fblogo.cpp
 m500-a64-con o @out/a64/obj/tools_m500flash.cpp.o = -c @repo/player/tools/m500flash.cpp
+m500-a64-con o @out/a64/obj/tools_glesprobe.cpp.o = -c @repo/player/tools/glesprobe.cpp
+m500-a64-con o @out/a64/obj/tools_glcommon.cpp.o = -c @repo/player/tools/glcommon.cpp
+m500-a64-con o @out/a64/obj/gfx_bgal.cpp.o = -c @repo/player/gfx/bgal.cpp
+m500-a64-con o @out/a64/obj/gfx_bgalsyms-bionic.cpp.o = -c @repo/player/gfx/bgalsyms-bionic.cpp
+m500-a64-con o @out/a64/obj/gfx_bgalsyms-m500.cpp.o = -c @repo/player/gfx/bgalsyms-m500.cpp
+m500-a64-con o @out/a64/obj/tools_glload_bgal.cpp.o = -c @repo/player/tools/glload_bgal.cpp
+m500-a64-con o @out/a64/obj/tools_glload.cpp.o = -c @repo/player/tools/glload.cpp
 m500-a64-con o @out/a64/obj/ui_recoverypage.cpp.o = -c @repo/player/ui/recoverypage.cpp
 m500-a64-con o @out/a64/obj/ui_menuframe.cpp.o = -c @repo/player/ui/menuframe.cpp
 m500-a64-con o @out/a64/obj/ui_rescuerows.cpp.o = -c @repo/player/ui/rescuerows.cpp
@@ -28780,6 +28832,13 @@ m500-a64-rel o @out/a64/obj/tools_fblogo.cpp.o = -c @repo/player/tools/fblogo.cp
 m500-a64-rel o @out/a64/obj/tools_generic.cpp.o = -c @repo/player/tools/generic.cpp
 m500-a64-rel o @out/a64/obj/gfx_fblogo.cpp.o = -c @repo/player/gfx/fblogo.cpp
 m500-a64-rel o @out/a64/obj/tools_m500flash.cpp.o = -c @repo/player/tools/m500flash.cpp
+m500-a64-rel o @out/a64/obj/tools_glesprobe.cpp.o = -c @repo/player/tools/glesprobe.cpp
+m500-a64-rel o @out/a64/obj/tools_glcommon.cpp.o = -c @repo/player/tools/glcommon.cpp
+m500-a64-rel o @out/a64/obj/gfx_bgal.cpp.o = -c @repo/player/gfx/bgal.cpp
+m500-a64-rel o @out/a64/obj/gfx_bgalsyms-bionic.cpp.o = -c @repo/player/gfx/bgalsyms-bionic.cpp
+m500-a64-rel o @out/a64/obj/gfx_bgalsyms-m500.cpp.o = -c @repo/player/gfx/bgalsyms-m500.cpp
+m500-a64-rel o @out/a64/obj/tools_glload_bgal.cpp.o = -c @repo/player/tools/glload_bgal.cpp
+m500-a64-rel o @out/a64/obj/tools_glload.cpp.o = -c @repo/player/tools/glload.cpp
 m500-a64-rel o @out/a64/obj/ui_recoverypage.cpp.o = -c @repo/player/ui/recoverypage.cpp
 m500-a64-rel o @out/a64/obj/ui_menuframe.cpp.o = -c @repo/player/ui/menuframe.cpp
 m500-a64-rel o @out/a64/obj/ui_rescuerows.cpp.o = -c @repo/player/ui/rescuerows.cpp
@@ -29031,6 +29090,13 @@ m500-a64-nodevctl o @out/a64/obj/tools_fblogo.cpp.o = -c @repo/player/tools/fblo
 m500-a64-nodevctl o @out/a64/obj/tools_generic.cpp.o = -c @repo/player/tools/generic.cpp
 m500-a64-nodevctl o @out/a64/obj/gfx_fblogo.cpp.o = -c @repo/player/gfx/fblogo.cpp
 m500-a64-nodevctl o @out/a64/obj/tools_m500flash.cpp.o = -c @repo/player/tools/m500flash.cpp
+m500-a64-nodevctl o @out/a64/obj/tools_glesprobe.cpp.o = -c @repo/player/tools/glesprobe.cpp
+m500-a64-nodevctl o @out/a64/obj/tools_glcommon.cpp.o = -c @repo/player/tools/glcommon.cpp
+m500-a64-nodevctl o @out/a64/obj/gfx_bgal.cpp.o = -c @repo/player/gfx/bgal.cpp
+m500-a64-nodevctl o @out/a64/obj/gfx_bgalsyms-bionic.cpp.o = -c @repo/player/gfx/bgalsyms-bionic.cpp
+m500-a64-nodevctl o @out/a64/obj/gfx_bgalsyms-m500.cpp.o = -c @repo/player/gfx/bgalsyms-m500.cpp
+m500-a64-nodevctl o @out/a64/obj/tools_glload_bgal.cpp.o = -c @repo/player/tools/glload_bgal.cpp
+m500-a64-nodevctl o @out/a64/obj/tools_glload.cpp.o = -c @repo/player/tools/glload.cpp
 m500-a64-nodevctl o @out/a64/obj/ui_recoverypage.cpp.o = -c @repo/player/ui/recoverypage.cpp
 m500-a64-nodevctl o @out/a64/obj/ui_menuframe.cpp.o = -c @repo/player/ui/menuframe.cpp
 m500-a64-nodevctl o @out/a64/obj/ui_rescuerows.cpp.o = -c @repo/player/ui/rescuerows.cpp

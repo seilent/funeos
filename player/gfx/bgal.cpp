@@ -98,11 +98,18 @@ void set_err(const char* fmt, ...)
 
 constexpr uint32_t kDtAndroidRela = 0x60000011;
 constexpr uint32_t kDtAndroidRelaSz = 0x60000012;
+constexpr uint32_t kDtRelrSz = 35;
+constexpr uint32_t kDtRelr = 36;
+constexpr uint32_t kDtRelrEnt = 37;
+constexpr uint32_t kDtAndroidRelr = 0x6fffe000;
+constexpr uint32_t kDtAndroidRelrSz = 0x6fffe001;
+constexpr uint32_t kDtAndroidRelrEnt = 0x6fffe003;
 
 using InitFn = void (*)(int, char**, char**);
 
 struct Image {
     uint8_t* base = nullptr;
+    uint8_t* low = nullptr;
     size_t span = 0;
     Elf64_Sym* sym = nullptr;
     const char* str = nullptr;
@@ -257,6 +264,45 @@ bool apply_packed(const Image& im, const uint8_t* p, size_t sz, uint64_t relacou
     return true;
 }
 
+bool relr_word(const Image& im, uint64_t at, uint64_t lo, uint64_t hi)
+{
+    if ((at & 7) || at < lo || at > hi - 8) {
+        set_err("%s: relr target %llx outside the image", im.name, (unsigned long long)at);
+        return false;
+    }
+    *(uint64_t*)(im.base + at) += (uint64_t)im.base;
+    return true;
+}
+
+bool apply_relr(const Image& im, const uint64_t* r, size_t n, uint64_t lo, uint64_t hi, size_t& done)
+{
+    uint64_t at = 0;
+    bool started = false;
+    for (size_t i = 0; i < n; i++) {
+        uint64_t e = r[i];
+        if (!(e & 1)) {
+            if (!relr_word(im, e, lo, hi))
+                return false;
+            done++;
+            at = e + 8;
+            started = true;
+            continue;
+        }
+        if (!started) {
+            set_err("%s: relr bitmap before its first address", im.name);
+            return false;
+        }
+        for (int b = 1; b < 64; b++)
+            if ((e >> b) & 1) {
+                if (!relr_word(im, at + (uint64_t)(b - 1) * 8, lo, hi))
+                    return false;
+                done++;
+            }
+        at += 63 * 8;
+    }
+    return true;
+}
+
 constexpr int kMaxText = 4;
 
 bool no_init(InitFn f) { return !f || (uintptr_t)f == (uintptr_t)-1; }
@@ -350,6 +396,7 @@ bool map_image(const char* path, Image& im)
         return false;
     }
     im.base = region - lo;
+    im.low = region;
 
     for (int i = 0; i < eh->e_phnum; i++) {
         const Elf64_Phdr& p = ph[i];
@@ -391,6 +438,9 @@ bool map_image(const char* path, Image& im)
     const uint8_t* android = nullptr;
     size_t androidsz = 0;
     uint64_t relacount = 0;
+    const uint64_t* relr = nullptr;
+    size_t relrsz = 0;
+    size_t relrent = 0;
     for (const Elf64_Dyn* d = dyn; d && d->d_tag != DT_NULL; d++) {
         switch (d->d_tag) {
         case DT_SYMTAB: im.sym = (Elf64_Sym*)(im.base + d->d_un.d_ptr); break;
@@ -403,6 +453,12 @@ bool map_image(const char* path, Image& im)
         case DT_RELACOUNT: relacount = d->d_un.d_val; break;
         case kDtAndroidRela: android = (const uint8_t*)(im.base + d->d_un.d_ptr); break;
         case kDtAndroidRelaSz: androidsz = d->d_un.d_val; break;
+        case kDtRelr:
+        case kDtAndroidRelr: relr = (const uint64_t*)(im.base + d->d_un.d_ptr); break;
+        case kDtRelrSz:
+        case kDtAndroidRelrSz: relrsz = d->d_un.d_val; break;
+        case kDtRelrEnt:
+        case kDtAndroidRelrEnt: relrent = d->d_un.d_val; break;
         case DT_INIT: im.dt_init = (InitFn)(im.base + d->d_un.d_ptr); break;
         case DT_INIT_ARRAY: im.init = (InitFn*)(im.base + d->d_un.d_ptr); break;
         case DT_INIT_ARRAYSZ: im.init_count = d->d_un.d_val / sizeof(void*); break;
@@ -417,6 +473,18 @@ bool map_image(const char* path, Image& im)
     if (android && androidsz) {
         dbg("%s: applying packed", im.name);
         ok = apply_packed(im, android, androidsz, relacount);
+    }
+    if (ok && (relr || relrsz)) {
+        size_t done = 0;
+        uint64_t at = relr ? (uint64_t)((uintptr_t)relr - (uintptr_t)im.base) : 0;
+        if (!relr || (relrent && relrent != sizeof(uint64_t)) || (relrsz % sizeof(uint64_t)) || at < lo || at > hi ||
+            relrsz > hi - at) {
+            set_err("%s: relr table %llx size %zu entry %zu", im.name, (unsigned long long)at, relrsz, relrent);
+            ok = false;
+        } else {
+            ok = apply_relr(im, relr, relrsz / sizeof(uint64_t), lo, hi, done);
+        }
+        dbg("%s: relr %zu words, %zu relocations, ok=%d", im.name, relrsz / sizeof(uint64_t), done, ok);
     }
     if (ok && rela && relasz) {
         dbg("%s: applying rela", im.name);
@@ -588,10 +656,16 @@ SigFn sh_signal(int sig, SigFn fn)
 
 std::atomic<uint32_t> g_raised[2];
 
+#ifdef FD_GL
+constexpr bool kRaiseEnds = fd::board::kGlLoss == fd::board::GlLoss::End;
+#else
+constexpr bool kRaiseEnds = true;
+#endif
+
 int sh_raise(int sig)
 {
     trace_add("raise %d", sig);
-    if constexpr (fd::board::kGlLoss == fd::board::GlLoss::End) {
+    if constexpr (kRaiseEnds) {
         emit("bgal: vendor raise %d", sig);
         return raise(sig);
     }
@@ -712,6 +786,7 @@ int* sh_errno() { return &errno; }
 pid_t sh_gettid() { return (pid_t)syscall(SYS_gettid); }
 
 char g_global_handle;
+char g_dlerr[160];
 
 void* sh_dlopen(const char* name, int)
 {
@@ -720,7 +795,51 @@ void* sh_dlopen(const char* name, int)
     Image* im = find_image(name);
     dbg("dlopen %s %s at %s %u", name, im ? "loaded" : "absent", g_at.load(std::memory_order_relaxed),
         g_at_id.load(std::memory_order_relaxed));
+    if (!im)
+        snprintf(g_dlerr, sizeof g_dlerr, "bgal: %s is not loaded", base_name(name));
     return im;
+}
+
+char* sh_dlerror()
+{
+    static char out[sizeof g_dlerr];
+    if (!g_dlerr[0])
+        return nullptr;
+    memcpy(out, g_dlerr, sizeof out);
+    g_dlerr[0] = 0;
+    return out;
+}
+
+struct DlInfo {
+    const char* fname;
+    void* fbase;
+    const char* sname;
+    void* saddr;
+};
+
+int sh_dladdr(const void* addr, DlInfo* info)
+{
+    const uint8_t* a = (const uint8_t*)addr;
+    for (int i = 0; i < g_count; i++) {
+        const Image& im = g_img[i];
+        if (a < im.low || a >= im.low + im.span)
+            continue;
+        info->fname = im.name;
+        info->fbase = im.low;
+        info->sname = nullptr;
+        info->saddr = nullptr;
+        uint64_t off = (uint64_t)(a - im.base), best = 0;
+        for (size_t k = 0; k < im.sym_count; k++) {
+            const Elf64_Sym& s = im.sym[k];
+            if (s.st_shndx == SHN_UNDEF || s.st_value > off || s.st_value < best || !s.st_value)
+                continue;
+            best = s.st_value;
+            info->sname = im.str + s.st_name;
+            info->saddr = im.base + s.st_value;
+        }
+        return 1;
+    }
+    return 0;
 }
 void* sh_dlsym(void* h, const char* name)
 {
@@ -1073,6 +1192,8 @@ const Entry kShim[] = {
     {"dlopen", (void*)sh_dlopen},
     {"dlsym", (void*)sh_dlsym},
     {"dlclose", (void*)sh_dlclose},
+    {"dlerror", (void*)sh_dlerror},
+    {"dladdr", (void*)sh_dladdr},
     {"sync_wait", (void*)sh_sync_wait},
     {"__memcpy_chk", (void*)sh_memcpy_chk},
     {"__memset_chk", (void*)sh_memset_chk},

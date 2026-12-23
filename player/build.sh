@@ -1114,7 +1114,7 @@ compile() {
         pool object "$dir/obj/zlib_$c.o" "$cc" "${cflags[@]}" "$@" -c "$zlib_dir/$c.c"
         objs+=("$dir/obj/zlib_$c.o")
     done
-    [[ $board == dx160 && $dir != "$host" ]] && pool object "$dir/obj/uncompr.o" "$cc" "${cflags[@]}" "$@" -c "$zlib_dir/uncompr.c"
+    [[ ($board == dx160 || $board == m500) && $dir != "$host" ]] && pool object "$dir/obj/uncompr.o" "$cc" "${cflags[@]}" "$@" -c "$zlib_dir/uncompr.c"
     pool object "$dir/obj/spng.o" "$cc" "${cflags[@]}" "$@" -c "$spng_dir/spng/spng.c"
     pool object "$dir/obj/qrcodegen.o" "$cc" "${cflags[@]}" "$@" -c "$qr_dir/qrcodegen.c"
     pool object "$dir/obj/jmemarena.o" "$cc" -std=gnu23 -O2 -Wall -Wno-unused-parameter "${img_inc[@]}" "$@" -c "$here/lib/jmemarena.c"
@@ -1204,7 +1204,7 @@ compile() {
             o=$dir/obj/ui1_overlay.cpp.o
             pool object "$o" "$cxx" "${flags[@]}" "$@" "${extra[@]}" -DFD_PATH_WRAP -c "$here/$s"
         fi
-        [[ $s == tools/* || $s == svc/demo/* || $s == svc/canvastest/* || $s == gfx/fblogo.cpp || $s == gfx/bgal.cpp || $s == gfx/bgalsyms-a105.cpp || $s == gfx/bgalsyms-dx160.cpp || $s == con/exec.cpp || $s == con/helper.cpp || $s == web/srv/* ]] ||
+        [[ $s == tools/* || $s == svc/demo/* || $s == svc/canvastest/* || $s == gfx/fblogo.cpp || $s == gfx/bgal.cpp || $s == gfx/bgalsyms-a105.cpp || $s == gfx/bgalsyms-dx160.cpp || $s == gfx/bgalsyms-bionic.cpp || $s == gfx/bgalsyms-m500.cpp || $s == con/exec.cpp || $s == con/helper.cpp || $s == web/srv/* ]] ||
             [[ " ${rescue_only[*]} " == *" $s "* ]] || objs+=("$o")
     done
     if [[ " ${lib[*]} " == *" net/scrobkey.cpp "* ]]; then
@@ -1339,9 +1339,12 @@ compile() {
         "$ob"/{gfx_bgal,gfx_bgalsyms-a105,tools_glload_bgal,tools_glload,tools_gl,tools_glcommon}.cpp.o \
         -lpthread -lm
     [[ $board == dx160 && $dir != "$host" ]] && pool binary "$dir/funeos-gl" "$cxx" "$@" \
-        "$ob"/{gfx_bgal,gfx_bgalsyms-dx160,tools_glload_bgal,tools_glload,tools_gl,tools_glcommon}.cpp.o \
+        "$ob"/{gfx_bgal,gfx_bgalsyms-dx160,gfx_bgalsyms-bionic,tools_glload_bgal,tools_glload,tools_gl,tools_glcommon}.cpp.o \
         "$ob/uncompr.o" "$ob"/zlib_*.o \
         -lpthread -lm
+    [[ $board == m500 && $dir != "$host" ]] && pool binary "$dir/funeos-glesprobe" "$cxx" "$@" \
+        "$ob"/{gfx_bgal,gfx_bgalsyms-m500,gfx_bgalsyms-bionic,tools_glload_bgal,tools_glload,tools_glesprobe}.cpp.o \
+        "$ob/tools_glcommon.cpp.o" "$ob/uncompr.o" "$ob"/zlib_*.o -lpthread -lm
     [[ $board == dx160 || $board == r4 ]] && pool binary "$dir/funeos-early" "$cxx" "$@" "$ob/tools_early.cpp.o" \
         "$ob/sys_partro.cpp.o"
     [[ $board == a105 && $dir != "$host" ]] && pool binary "$dir/funeos-gltest" "$cxx" "$@" \

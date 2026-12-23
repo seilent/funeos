@@ -1528,7 +1528,7 @@ plfail() {
         return 0
     fi
     [ $fam = a105 ] && to_rec "$1" "$2" "$1" package
-    if [ $fam = mt8590 ]; then
+    if [ $fam = mt8590 ] || [ $fam = m500 ]; then
         mt_back "$1" "$2" "$3"
         return 0
     fi
@@ -1557,20 +1557,31 @@ mt_back() {
             fi
             say "$1, held $h s, power off"
             dead_mark poweroff hold
-            mt_off "$2"
+            if [ $fam = m500 ]; then
+                echo $blv 2> /dev/null > "$bl"
+                bounded "$r/usr/bin/funeos-syncfs" "$r/data"
+                "$r/sbin/poweroff" -n -f < /dev/null >> "$log" 2>&1
+                say "power off failed, exit $?"
+            else
+                mt_off "$2"
+            fi
             quit "$1, power off failed"
         fi
         wd_feed
         sleep 1
         s=
-        read -r s 2> /dev/null < "$r/sys/class/power_supply/battery/status"
-        case $s in
-            Charging | Full)
-                [ "$(cat "$r/sys/class/power_supply/usb/online" 2> /dev/null)" = 1 ] ||
-                    [ "$(cat "$r/sys/class/power_supply/dc/online" 2> /dev/null)" = 1 ] || s=
-                ;;
-            *) s= ;;
-        esac
+        if [ $fam = m500 ]; then
+            [ "$(cat "$r/sys/class/power_supply/mp2731-charger/online" 2> /dev/null)" = 1 ] && s=online
+        else
+            read -r s 2> /dev/null < "$r/sys/class/power_supply/battery/status"
+            case $s in
+                Charging | Full)
+                    [ "$(cat "$r/sys/class/power_supply/usb/online" 2> /dev/null)" = 1 ] ||
+                        [ "$(cat "$r/sys/class/power_supply/dc/online" 2> /dev/null)" = 1 ] || s=
+                    ;;
+                *) s= ;;
+            esac
+        fi
         [ -n "$s" ] || devlock_on || i=$((i + 1))
     done
     wait "$p" || rc=$?
@@ -1955,6 +1966,11 @@ crashnet() {
         if devbin && devtrust; then
             say "$w, dev binary, no recovery"
             return 0
+        fi
+        if slot player; then
+            [ $e != memory ] || l="used too much memory 3 times"
+            plfail "$w, crash net, player update" "player update $l"
+            return 1
         fi
         dlogs=0
         dead_logs && dlogs=1
@@ -4610,7 +4626,7 @@ launch() {
             continue
         fi
         if [ $n -ge 3 ] && { [ $fam = x1600 ] || [ $fam = dx160 ] || [ $fam = m500 ] || [ $fam = r4 ]; }; then
-            crashnet $n
+            crashnet $n || [ $fam != m500 ] || continue
             n=$(num "$runs")
         elif [ $fam = a105 ] && { [ $n -ge 3 ] || { [ $c -ge 3 ] && [ ! -e "$t/funeos.refilled" ]; }; }; then
             crashnet $n
@@ -4642,7 +4658,7 @@ launch() {
                 quit "crash net"
             fi
         elif [ $mx -ge 3 ]; then
-            crashnet $mx memory
+            crashnet $mx memory || [ $fam != m500 ] || continue
             [ $fam != mt8590 ] || continue
         fi
         if gl_fam && [ "$(num "$gls")" -ge 2 ]; then

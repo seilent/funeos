@@ -1080,45 +1080,57 @@ bool hit_is(const Hit& h, const std::string& id)
     return h.id == id || (h.id == "kbd.key" && pre(id, "kbd.key."));
 }
 
-int confirm_tap(const std::string& mark, const std::string& id)
+int confirm_tap(std::string& mark, const std::string& id)
 {
     int st = 0;
-    return confirmed(scan(mark, mono_ns() + kConfirmMs * kNsMs,
-                          [&](const Words& w, const std::string& l) {
-                              if (int b = bad(w, l))
-                                  return b;
-                              Hit h;
-                              if (!hit_of(w, h))
-                                  return 0;
-                              show(l);
-                              if (h.a != (st ? 0 : 1) || !hit_is(h, id))
-                                  return -1;
-                              return st++ ? 1 : 0;
-                          }),
-                     "hit down and up", kConfirmMs);
+    std::string at = mark;
+    int k = confirmed(scan(mark, mono_ns() + kConfirmMs * kNsMs,
+                           [&](const Words& w, const std::string& l) {
+                               if (int b = bad(w, l))
+                                   return b;
+                               Hit h;
+                               if (!hit_of(w, h))
+                                   return 0;
+                               show(l);
+                               if (h.a != (st ? 0 : 1) || !hit_is(h, id))
+                                   return -1;
+                               at = w[0];
+                               return st++ ? 1 : 0;
+                           }),
+                      "hit down and up", kConfirmMs);
+    if (!k)
+        mark = at;
+    return k;
 }
 
-int confirm_long(const std::string& mark, const std::string& id)
+int confirm_long(std::string& mark, const std::string& id)
 {
     int st = 0;
-    return confirmed(scan(mark, mono_ns() + kConfirmMs * kNsMs,
-                          [&](const Words& w, const std::string& l) {
-                              if (int b = bad(w, l))
-                                  return b;
-                              if (st && (w[1] == "page" || w[1] == "overlay")) {
-                                  show(l);
-                                  return 1;
-                              }
-                              Hit h;
-                              if (!hit_of(w, h) || (st && h.a == 0))
-                                  return 0;
-                              show(l);
-                              if (st || h.a != 1 || !hit_is(h, id))
-                                  return -1;
-                              st = 1;
-                              return 0;
-                          }),
-                     "page or overlay record after the hit down", kConfirmMs);
+    std::string prev = mark, at = mark;
+    int k = confirmed(scan(mark, mono_ns() + kConfirmMs * kNsMs,
+                           [&](const Words& w, const std::string& l) {
+                               std::string was = prev;
+                               prev = w[0];
+                               if (int b = bad(w, l))
+                                   return b;
+                               if (st && (w[1] == "page" || w[1] == "overlay")) {
+                                   show(l);
+                                   at = was;
+                                   return 1;
+                               }
+                               Hit h;
+                               if (!hit_of(w, h) || (st && h.a == 0))
+                                   return 0;
+                               show(l);
+                               if (st || h.a != 1 || !hit_is(h, id))
+                                   return -1;
+                               st = 1;
+                               return 0;
+                           }),
+                      "page or overlay record after the hit down", kConfirmMs);
+    if (!k)
+        mark = at;
+    return k;
 }
 
 int confirm_swipe(const std::string& mark, const std::string& id, double dx, double dy, const Opts& o)
@@ -1151,19 +1163,24 @@ int confirm_swipe(const std::string& mark, const std::string& id, double dx, dou
                      o.then.empty() ? "scroll record of the swipe's scope" : "--then record", ms);
 }
 
-int confirm_keys(const std::string& mark, long n)
+int confirm_keys(std::string& mark, long n)
 {
     long got = 0;
-    return confirmed(scan(mark, mono_ns() + kConfirmMs * kNsMs,
-                          [&](const Words& w, const std::string& l) {
-                              if (int b = bad(w, l))
-                                  return b;
-                              if (!key_rec(w))
-                                  return 0;
-                              show(l);
-                              return ++got >= n ? 1 : 0;
-                          }),
-                     "board key record", kConfirmMs);
+    std::string at = mark;
+    int k = confirmed(scan(mark, mono_ns() + kConfirmMs * kNsMs,
+                           [&](const Words& w, const std::string& l) {
+                               if (int b = bad(w, l))
+                                   return b;
+                               if (!key_rec(w))
+                                   return 0;
+                               show(l);
+                               at = w[0];
+                               return ++got >= n ? 1 : 0;
+                           }),
+                      "board key record", kConfirmMs);
+    if (!k)
+        mark = at;
+    return k;
 }
 
 int then(const Opts& o, const std::string& mark)

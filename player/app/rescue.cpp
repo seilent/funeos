@@ -728,10 +728,13 @@ int run_held(const HeldEnv& e)
     snprintf(line, sizeof line, "funeos-rescue: %s, %s form, %s%s, %lld ms", r.held ? "key held" : "no key", form,
              r.opened ? "input open" : "no input", r.logo_seen ? ", logo seen" : "", (long long)r.end);
     kmsg(e.root, line);
+    const std::string run = e.root + "/tmp/funeos";
+    if (!mkdirs(run, 0755))
+        fprintf(stderr, "funeos-rescue: %s not made: %s\n", run.c_str(), strerror(errno));
     if (r.held) {
         std::string body = std::string(form) + "\n";
-        if (!write_atomic(e.root + "/tmp/funeos/funeos-rescue.key", body.data(), body.size()))
-            fprintf(stderr, "funeos-rescue: key file not written\n");
+        if (!write_atomic(run + "/funeos-rescue.key", body.data(), body.size()))
+            fprintf(stderr, "funeos-rescue: %s/funeos-rescue.key not written: %s\n", run.c_str(), strerror(errno));
         std::string msg = e.root + "/usr/bin/funeos-fbmsg", font = e.root + "/usr/share/funeos/fonts/selawk.ttf";
         pid_t pid = fork();
         if (pid == 0) {
@@ -747,8 +750,8 @@ int run_held(const HeldEnv& e)
         b.percent(tok::settings_brightnessDefault >> 16);
         b.on();
     }
-    if (!write_atomic(e.root + "/tmp/funeos/funeos-rescue.done", "", 0))
-        fprintf(stderr, "funeos-rescue: done file not written\n");
+    if (!write_atomic(run + "/funeos-rescue.done", "", 0))
+        fprintf(stderr, "funeos-rescue: %s/funeos-rescue.done not written: %s\n", run.c_str(), strerror(errno));
     return 0;
 }
 

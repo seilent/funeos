@@ -1737,6 +1737,7 @@ public:
     bool slices_owed() const { return peek_run_.stage || menu_run_.stage || qp_run_.stage; }
     bool home_enter_on() const { return phase_ == Phase::HomeEnter && (enter_wait_.on || home_entering(now_)); }
     bool enter_waiting() const { return phase_ == Phase::HomeEnter && enter_wait_.on; }
+    void set_enter_reading(bool on) { enter_reading_ = on; }
     bool take_sliced()
     {
         bool s = sliced_;
@@ -4454,7 +4455,7 @@ private:
     bool pan_wait(bool front, bool drag, fx x, int64_t now);
     void pan_wait_tick(int64_t now);
     void pan_wait_drop(const char* why);
-    bool enter_waits();
+    bool enter_waits(int64_t now);
     void enter_wait_tick(int64_t now);
     void quickplay_event(const Event& e, int64_t now);
     bool quickplay_touch(const Event& e, int64_t now);
@@ -5364,6 +5365,7 @@ private:
         int64_t at = 0;
         int ticks = 0;
     } enter_wait_;
+    bool enter_reading_ = false;
     bool pan_held_ = false;
     int64_t pan_held_at_ = -1;
     bool press_return_on_ = true, pan_clip_on_ = true;

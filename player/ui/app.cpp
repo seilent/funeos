@@ -61,6 +61,7 @@ constexpr int64_t kQuietIdleMs = 30000;
 constexpr int64_t kSvcGuardMs = 1000;
 constexpr int64_t kSvcAskMs = 60000;
 constexpr int64_t kReadDotsMs = 500;
+constexpr int64_t kEnterReadCapMs = 600;
 constexpr int kVolUpPivot = -1;
 constexpr int kWebVolStep = 5;
 constexpr int64_t kWebMovedMs = 1000;
@@ -675,7 +676,7 @@ void App::start(int64_t now)
     if (style_on()) {
         phase_ = Phase::Home;
         motion_end(now);
-    } else if (enter_waits()) {
+    } else if (enter_waits(now)) {
         enter_wait_ = {true, now, 0};
     } else {
         begin_home_enter(now, ms(tok::motion_homeEnterStagger));
@@ -5398,17 +5399,19 @@ void App::begin_home_enter(int64_t now, int stagger)
     full_ = true;
 }
 
-bool App::enter_waits()
+bool App::enter_waits(int64_t now)
 {
     return board::kMipPan && phase_ == Phase::HomeEnter && stack_.empty() && !qp_front_ && over_ == Over::None &&
            !off_ && !po_ && !storage_ && !lock_shown_ && !saver_.shown() && prefs().quickplay && prebuild_on_ &&
-           sprite_bands_ != 0 && qp_back() && !peek_builds_ && !peek_runs_;
+           sprite_bands_ != 0 && qp_back() &&
+           ((!peek_builds_ && !peek_runs_) ||
+            (enter_reading_ && enter_wait_.on && now - enter_wait_.at < kEnterReadCapMs));
 }
 
 void App::enter_wait_tick(int64_t now)
 {
     EnterWait& w = enter_wait_;
-    if (enter_waits()) {
+    if (enter_waits(now)) {
         w.ticks++;
         still_held();
         if (!peek_run_.stage && qp_rebuild_due())
@@ -5418,8 +5421,8 @@ void App::enter_wait_tick(int64_t now)
         return;
     }
     w.on = false;
-    log_info("funeos: home enter held %lld ms, %d ticks, peek %s\n", (long long)(now - w.at), w.ticks,
-             peek_runs_ ? "banded" : peek_builds_ ? "whole" : "unbuilt");
+    log_info("funeos: home enter held %lld ms, %d ticks, peek %s, read %s\n", (long long)(now - w.at), w.ticks,
+             peek_runs_ ? "banded" : peek_builds_ ? "whole" : "unbuilt", enter_reading_ ? "on" : "off");
     if (phase_ == Phase::HomeEnter) {
         begin_home_enter(now, ms(tok::motion_homeEnterStagger));
         motion_begin(now);

@@ -18,6 +18,7 @@
 #include "../board/board.h"
 #include "../core/log.h"
 #include "../core/plat.h"
+#include "../core/prof.h"
 #include "index.h"
 #include "search.h"
 #include "util.h"
@@ -472,13 +473,18 @@ void EnterPages::begin()
     if (log_info_on())
         log_info("funeos: enter prefault %zu pages listed, read %.2f ms, start at %lld ms\n", pages,
                  (double)(mono_us() - t0) / 1000.0, (long long)(mono_us() / 1000));
-    th_ = std::thread(fill, std::move(list));
+    reading_.store(true, std::memory_order_release);
+    th_ = std::thread([this, l = std::move(list)]() mutable {
+        fill(std::move(l));
+        reading_.store(false, std::memory_order_release);
+    });
     plat::name_thread(th_.native_handle(), "fd-enterpg");
 }
 
 void EnterPages::fill(std::vector<Fill> list)
 {
     int64_t t0 = mono_us();
+    prof::Use u0 = prof::use_now();
     const size_t page = (size_t)sysconf(_SC_PAGESIZE);
     std::vector<char> buf(16 * page);
     size_t pages = 0, files = 0, misses = 0;
@@ -516,9 +522,13 @@ void EnterPages::fill(std::vector<Fill> list)
         ::close(fd);
     if (misses)
         fprintf(stderr, "funeos: enter prefault: %zu of %zu runs unread\n", misses, list.size());
-    if (log_info_on())
-        log_info("funeos: enter prefault %zu pages of %zu files in %.2f ms, %zu misses, done at %lld ms\n", pages,
-                 files, (double)(mono_us() - t0) / 1000.0, misses, (long long)(mono_us() / 1000));
+    if (log_info_on()) {
+        prof::Use u1 = prof::use_now();
+        log_info("funeos: enter prefault %zu pages of %zu files in %.2f ms, %zu misses, cpu %.2f ms, sys %.2f ms, done "
+                 "at %lld ms\n",
+                 pages, files, (double)(mono_us() - t0) / 1000.0, misses, (double)(u1.cpu - u0.cpu) / 1e6,
+                 (double)(u1.stime - u0.stime) / 1e6, (long long)(mono_us() / 1000));
+    }
 }
 
 void EnterPages::end()

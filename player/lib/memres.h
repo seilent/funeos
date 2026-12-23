@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -72,6 +73,7 @@ public:
     void begin();
     void end();
     bool recording() const { return recording_; }
+    bool reading() const { return reading_.load(std::memory_order_acquire); }
 
 private:
     struct Map {
@@ -93,6 +95,7 @@ private:
     std::vector<Map> start_;
     double start_ms_ = 0;
     bool begun_ = false, recording_ = false;
+    std::atomic<bool> reading_{false};
     std::thread th_;
 };
 

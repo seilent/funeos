@@ -1875,7 +1875,8 @@ Rect Hub::focus_box(int row, int col)
         return {};
     RingAt at = list_ring_at(r, top, true);
     int s = px(tok::ringStrokeFocused), h = at.d / 2 + s + 1;
-    return Rect{at.cx - h, at.cy - h, at.cx + h + 1, at.cy + h + 1}.intersect(pane.row_rect(row, 0));
+    return Rect{at.cx - h, at.cy - h, at.cx + h + 1, at.cy + h + 1}.intersect(
+        Rect{0, top, kPortraitW, pane.row_px(row + 1)});
 }
 
 bool Hub::step(int64_t now)

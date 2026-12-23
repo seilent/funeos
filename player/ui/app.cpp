@@ -37078,7 +37078,7 @@ void App::look_rects(PageId id, V& v, const RestLook& at, const RestLook& to, Re
             if (rest_focus_ring(id, v, lk.row, ring))
                 add(ring, lk.row, false);
             else
-                add(rest_focus_box(id, v, lk.row, lk.col), lk.row);
+                add(rest_focus_box(id, v, lk.row, lk.col), lk.row, !hub_page(id));
         };
         if (to.row != at.row || to.col != at.col) {
             box(at);

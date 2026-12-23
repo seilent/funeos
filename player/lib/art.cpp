@@ -9369,7 +9369,7 @@ void ArtService::run()
             fr.source = fr.lines.empty() && fr.plain.empty() ? LrcSource::None : LrcSource::Beside;
             fr.bytes.clear();
         } else {
-            fr.status = read_or_tmp(fr.path, fr.bytes, 1u << 20);
+            fr.status = read_or_tmp(fr.path, fr.bytes, kListReadMax);
             if (fr.status > 0)
                 fr.left = (uint8_t)leftovers(fr.path);
         }

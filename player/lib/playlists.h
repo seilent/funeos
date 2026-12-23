@@ -26,6 +26,7 @@ struct PlaylistSet {
 
 constexpr const char* kPlaylistsFile = "playlists.bin";
 constexpr const char* kFavoritesFile = "Playlists/favorites.m3u8";
+constexpr size_t kListReadMax = 1048576;
 constexpr const char* kLibraryOrigin = ":library";
 constexpr const char* kBookOrigin = ":book:";
 

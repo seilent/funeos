@@ -3779,7 +3779,7 @@ bool ChgLog::recon_lists(Recon& r)
             if (!r.listed.insert(lk).second)
                 continue;
             std::vector<uint8_t> raw;
-            int st = read_or_tmp(r.s->root + "/" + list, raw, 1u << 20);
+            int st = read_or_tmp(r.s->root + "/" + list, raw, kListReadMax);
             if (st < 0)
                 continue;
             LogItem li;

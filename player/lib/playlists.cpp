@@ -278,7 +278,7 @@ PlaylistSet build_playlists(const Snapshot& s, const std::string& data_dir, cons
             continue;
         std::vector<uint8_t> raw;
         std::string path = root + "/" + rel;
-        if (fs ? !fs_read(*fs, path, raw, 1u << 20) : read_or_tmp(path, raw, 1u << 20) <= 0)
+        if (fs ? !fs_read(*fs, path, raw, kListReadMax) : read_or_tmp(path, raw, kListReadMax) <= 0)
             continue;
         Playlist pl;
         pl.source = rel;

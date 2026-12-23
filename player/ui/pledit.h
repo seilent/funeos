@@ -16,8 +16,6 @@ namespace fd {
 class ChgLog;
 class Persist;
 
-constexpr size_t kListReadMax = 1048576;
-
 struct ListLog {
     std::mutex mu;
     std::vector<std::string> rows;

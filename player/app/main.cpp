@@ -7417,7 +7417,8 @@ std::string fonts_dir();
                 if (which == "loaded")
                     acts.push_back({at + 300, [&favs](int) {
                                         std::vector<uint8_t> raw;
-                                        favs.loaded(read_or_tmp(favs.file(), raw, 1u << 20), raw, leftovers(favs.file()));
+                                        favs.loaded(read_or_tmp(favs.file(), raw, kListReadMax), raw,
+                                                    leftovers(favs.file()));
                                     }});
                 at += 100;
             } else {

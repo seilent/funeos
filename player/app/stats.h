@@ -48,11 +48,12 @@ enum : uint8_t {
     kWhyPath,
     kWhyDirect,
     kWhyPool,
+    kWhyPage,
     kWhys,
     kWhyBegin50 = 128
 };
 
-constexpr uint8_t kWhyMask = 7, kWhyMoveShift = 3, kWhyMoveMask = 0x78;
+constexpr uint8_t kWhyMask = 15;
 
 enum : uint8_t {
     kMoveNone,
@@ -71,8 +72,7 @@ enum : uint8_t {
 inline constexpr const char* kMoveName[kMoves] = {"",   "t10", "slide", "press", "f4",
                                                   "f5", "art", "lyr",   "dim",   "other"};
 
-static_assert(kWhys <= kWhyMask + 1, "the reasons fit bits 0 to 2 of why");
-static_assert(kMoves <= (kWhyMoveMask >> kWhyMoveShift) + 1, "a motion fits bits 3 to 6 of why");
+static_assert(kWhys <= kWhyMask + 1, "the reasons fit bits 0 to 3 of why");
 
 #ifdef FD_GL
 struct GpuTick {
@@ -485,8 +485,7 @@ struct FrameRing {
         f.label = (uint8_t)id;
         f.run = (uint8_t)cur;
         f.flags = (uint8_t)(flags | (held ? (int)kRecHeld : 0));
-        f.why = (uint8_t)((reason < kWhys ? reason : 0) | (why & kWhyBegin50) |
-                          (mv ? (motion << kWhyMoveShift) & kWhyMoveMask : 0));
+        f.why = (uint8_t)((reason < kWhys ? reason : 0) | (why & kWhyBegin50));
         take(r, f, t, period_us, flags, held, misses, leave_us, warmmiss, spans, gaps, inked, inked_of, inplace,
              cpu_hold, tally, mip);
         if (mv)
@@ -657,11 +656,11 @@ struct FrameRing {
         int a = snprintf(b + k, n - (size_t)k,
                          ", gpuf %u, cpuf %u (cap %u, paint %u, slot %u, lost %u, path %u), held %u, hold run %u, to "
                          "cpu %u, to gpu %u, stale %u, mixed %u, fault %u, begin %s ms, begin50 %u, arrivemiss %u, "
-                         "direct %u, pool %u, warmmiss %u, parts %u, part px %llu, stand-in %u",
+                         "direct %u, pool %u, page %u, warmmiss %u, parts %u, part px %llu, stand-in %u",
                          r.gpuf, r.cpuf, r.why[kWhyCap], r.why[kWhyPaint], r.why[kWhySlot], r.why[kWhyLost],
                          r.why[kWhyPath], r.held, r.hold_run, r.to_cpu, r.to_gpu, r.stale, r.mixed, r.fault, bg,
-                         r.begin50, r.arrivemiss, r.why[kWhyDirect], r.why[kWhyPool], r.warmmiss, r.cls.parts,
-                         (unsigned long long)r.cls.part_px, r.cls.stand);
+                         r.begin50, r.arrivemiss, r.why[kWhyDirect], r.why[kWhyPool], r.why[kWhyPage], r.warmmiss,
+                         r.cls.parts, (unsigned long long)r.cls.part_px, r.cls.stand);
         k += a < 0 ? 0 : (size_t)a >= n - (size_t)k ? (int)(n - (size_t)k) - 1 : a;
         a = snprintf(b + k, n - (size_t)k, ", noform %u, moved %u, down %u, failed %u", r.cls.noform, r.cls.moved,
                      r.cls.down, r.cls.failed);
@@ -817,7 +816,7 @@ struct PhaseStats {
     std::vector<int> gpu_us, ready_us, begin_us, flip_us;
     int skips = 0, tskips = 0, gpuf = 0, cpuf = 0, cap = 0, paint = 0, slot = 0, lostf = 0, path = 0, hold = 0;
     int stale = 0, mixed = 0;
-    int npstale = 0, npwarm = 0, npstale_lyr = 0, npstale_var = 0, direct = 0, pool = 0, warmmiss = 0;
+    int npstale = 0, npwarm = 0, npstale_lyr = 0, npstale_var = 0, direct = 0, pool = 0, page = 0, warmmiss = 0;
     int noform = 0, moved = 0, down = 0, failed[kGpuFails] = {};
     int64_t upload = 0, npdelta = 0;
     bool lost = false;
@@ -1242,6 +1241,7 @@ struct Stats {
                 s.npwarm += (int)(a.npwarm - paths_last.npwarm);
                 s.direct += (int)(a.direct - paths_last.direct);
                 s.pool += (int)(a.pool - paths_last.pool);
+                s.page += (int)(a.page - paths_last.page);
                 s.warmmiss += (int)(a.warmmiss - paths_last.warmmiss);
                 s.noform += (int)(a.noform - paths_last.noform);
                 s.moved += (int)(a.moved - paths_last.moved);
@@ -1261,6 +1261,7 @@ struct Stats {
                        : a.slot != paths_last.slot     ? kWhySlot
                        : a.lost != paths_last.lost     ? kWhyLost
                        : a.path != paths_last.path     ? kWhyPath
+                       : a.page != paths_last.page     ? kWhyPage
                                                        : kWhyNone;
             tick_warmmiss += a.warmmiss - paths_last.warmmiss;
             tick_cls = GpuTick{};
@@ -1310,7 +1311,7 @@ struct Stats {
                " kB, npstale " + std::to_string(s.npstale) + " (lyrics " + std::to_string(s.npstale_lyr) + ", variant " +
                std::to_string(s.npstale_var) + "), npwarm " + std::to_string(s.npwarm) +
                (s.lost ? ", lost" : "") + ", direct " + std::to_string(s.direct) + ", pool " + std::to_string(s.pool) +
-               ", warmmiss " + std::to_string(s.warmmiss) + classes(s);
+               ", page " + std::to_string(s.page) + ", warmmiss " + std::to_string(s.warmmiss) + classes(s);
     }
 
     static std::string classes(const PhaseStats& s)

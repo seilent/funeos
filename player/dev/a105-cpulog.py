@@ -12,7 +12,7 @@ work_part = re.compile(r"\bwork avg ([\d.]+) p50 ([\d.]+) p95 ([\d.]+)")
 prof_line = re.compile(r"funeos: prof-frame ([a-z0-9-]+) (\d+): (.*)")
 win_prof = re.compile(r"funeos: prof ([a-z0-9-]+): .*, cpu ([\d.]+)/[\d.]+/[\d.]+")
 cpuf_part = re.compile(r"\bcpuf (\d+) \(cap (\d+), paint (\d+), slot (\d+), lost (\d+), path (\d+)\)")
-path_part = re.compile(r"\bdirect (\d+), pool (\d+)")
+path_part = re.compile(r"\bdirect (\d+), pool (\d+)(?:, page (\d+))?")
 class_part = re.compile(r"\bnoform (\d+), moved (\d+), down (\d+), failed (\d+)(?: \(([^)]*)\))?")
 
 
@@ -22,7 +22,7 @@ def gl_cols(rest):
     if c:
         why += [f"{n}:{v}" for n, v in zip(("cap", "paint", "slot", "lost", "path"), c.groups()[1:]) if v != "0"]
     if p:
-        why += [f"{n}:{v}" for n, v in zip(("direct", "pool"), p.groups()) if v != "0"]
+        why += [f"{n}:{v}" for n, v in zip(("direct", "pool", "page"), p.groups()) if v and v != "0"]
     cols = [c.group(1) if c else "-", ",".join(why) or "-"]
     if k:
         fails = ",".join(x.replace(" ", ":") for x in (k.group(5) or "").split(", ") if x)

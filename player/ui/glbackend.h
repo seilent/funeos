@@ -654,6 +654,7 @@ public:
         directs_ += !r.empty();
         syncs_ += sync && !r.empty();
     }
+    void page_cpu(const char* why);
     bool directed() const { return directed_; }
     uint32_t directs() const { return directs_; }
     uint32_t drawn_directs() const { return directs_ - syncs_; }
@@ -932,7 +933,7 @@ public:
 private:
     enum class Try : uint8_t { Ok, Stale, Hold, Cap, Paint, Slot, Gone, Moved, Direct, Pool };
     enum class Cls : uint8_t { NoForm, Moved, Down, Failed };
-    enum : int { kSayTry = 0, kSayDown = 256, kSayMixed = 512, kSayOther = 768 };
+    enum : int { kSayTry = 0, kSayDown = 256, kSayMixed = 512, kSayOther = 768, kSayPage = 1024 };
     static constexpr uint8_t kWhyNoQuad = 7;
     struct Said {
         const char* label = "";
@@ -1037,7 +1038,7 @@ private:
     static int say_key(Try t, int why);
     int down_of(const Presenter& p) const;
     void say_down(const Frame& f, int cause) const;
-    bool cpu_onset(const Frame& f, int key);
+    bool cpu_onset(const char* label, int key);
     void supersede(Rect r);
     bool open();
     bool resident(int key) const;

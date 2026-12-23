@@ -165,6 +165,7 @@ public:
     static constexpr bool after() { return false; }
     static constexpr bool holds_down() { return false; }
     void lost() {}
+    void page_cpu(const char*) {}
     FrameScratch& scratch() { return sc_; }
     const FrameScratch& scratch() const { return sc_; }
     void fade_reserve(size_t n) { sc_.fade_reserve(n); }

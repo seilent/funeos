@@ -45851,6 +45851,7 @@ Rect App::draw_page(int64_t now, Presenter& p)
         page_rows_rest(top(), now);
         page_full_ = target_stale_ = false;
         frames_page_ = -1;
+        backend_.page_cpu(why);
         backend_.direct(kScreen);
         rest_drew(kScreen);
         return kScreen;
@@ -45886,8 +45887,10 @@ Rect App::draw_page(int64_t now, Presenter& p)
             page_full_ = true;
     }
     d = d.unite(pr);
-    if (!d.empty())
+    if (!d.empty()) {
         frames_page_ = -1;
+        backend_.page_cpu("parts");
+    }
     backend_.direct(d);
     rest_drew(d);
     return d;

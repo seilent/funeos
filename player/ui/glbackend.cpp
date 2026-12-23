@@ -4217,15 +4217,15 @@ void GlBackend::say_down(const Frame& f, int cause) const
     fprintf(stderr, "funeos: gl cpu %s: not up, %s\n", f.label, kDown[cause]);
 }
 
-bool GlBackend::cpu_onset(const Frame& f, int key)
+bool GlBackend::cpu_onset(const char* label, int key)
 {
     gpu_said_run_ = 0;
     int n = (int)std::size(said_);
     for (int i = 0; i < std::min(said_n_, n); i++)
-        if (said_[i].key == key && std::strcmp(said_[i].label, f.label) == 0)
+        if (said_[i].key == key && std::strcmp(said_[i].label, label) == 0)
             return false;
     if (said_n_ < n) {
-        said_[said_n_++] = Said{f.label, key};
+        said_[said_n_++] = Said{label, key};
         return true;
     }
     if (said_n_ == n) {
@@ -4233,6 +4233,13 @@ bool GlBackend::cpu_onset(const Frame& f, int key)
         fprintf(stderr, "funeos: gl cpu: %d reasons said, the rest unsaid until a run of gpu frames\n", n);
     }
     return false;
+}
+
+void GlBackend::page_cpu(const char* why)
+{
+    paths_.page++;
+    if (cpu_onset("page", kSayPage))
+        fprintf(stderr, "funeos: gl cpu page: %s, drawn by the page on the cpu\n", why);
 }
 
 void GlBackend::tally(Cls c, GpuFail r)
@@ -4980,7 +4987,7 @@ Shown GlBackend::run(Frame& f, const FrameSources& src, Presenter& p, int64_t no
     if (up && !quiet)
         count(t);
     int cause = up ? 0 : down_of(p);
-    if (cpu_onset(f, !up ? kSayDown + cause : quiet ? kSayMixed : say_key(t, why_))) {
+    if (cpu_onset(f.label, !up ? kSayDown + cause : quiet ? kSayMixed : say_key(t, why_))) {
         if (!up)
             say_down(f, cause);
         else if (quiet)
@@ -5029,7 +5036,7 @@ Shown GlBackend::show(Frame& f, const FrameSources& src, Presenter& p, int64_t n
     } else if (p_) {
         bool other = p_ != &p, down = !other && !p.gpu_up();
         int cause = down ? down_of(p) : 0;
-        if (cpu_onset(f, other ? kSayOther : down ? kSayDown + cause : say_key(Try::Slot, kWhyNoQuad))) {
+        if (cpu_onset(f.label, other ? kSayOther : down ? kSayDown + cause : say_key(Try::Slot, kWhyNoQuad))) {
             if (other) {
                 fprintf(stderr, "funeos: gl cpu %s: not run, other presenter\n", f.label);
             } else if (down) {

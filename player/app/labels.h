@@ -108,6 +108,9 @@ inline int state_fill(App& app, char* buf, size_t cap)
     case Over::Adjust:
         over = "adjust";
         break;
+    case Over::Picker:
+        over = "picker";
+        break;
     }
     const char* win = "none";
     switch (app.bt_page().window()) {

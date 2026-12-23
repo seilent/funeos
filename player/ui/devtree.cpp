@@ -27,6 +27,7 @@ const char* const kVolNames[] = {"exit", "plus", "minus", "prev", "ring", "next"
 const char* const kPullNames[] = {"bluetooth", "wifi", "gain", "sleep", "dimmer", "brighter",
                                   "brightness", "prev", "play", "next", "track"};
 const char* const kAdjNames[] = {"exit", "up0", "down0", "up1", "down1"};
+const char* const kPickerSlots[] = {"done", "cancel"};
 const char* const kRingNames[3][3] = {
     {"shuffle", "repeat", "favorite"}, {"play", "shuffle", "repeat"}, {"skipback", "speed", "skipahead"}};
 const char* const kDetailRings[] = {"play", "add", "shuffle"};
@@ -36,6 +37,7 @@ static_assert(sizeof(kButtonNames) / sizeof(*kButtonNames) == kNavButtons, "one 
 static_assert(sizeof(kVolNames) / sizeof(*kVolNames) == VolumeHud::Next + 1, "one name per volume part");
 static_assert(sizeof(kPullNames) / sizeof(*kPullNames) == PullDown::kItems, "one name per pulldown item");
 static_assert(sizeof(kAdjNames) / sizeof(*kAdjNames) == AdjustHud::Down1 + 1, "one name per adjust part");
+static_assert(sizeof(kPickerSlots) / sizeof(*kPickerSlots) == ClockPicker::kSlots, "one name per picker band slot");
 
 struct Id {
     char s[kDevIdMax] = {};
@@ -187,6 +189,7 @@ struct DevTree::Surf {
         SPull,
         SAdjust,
         SNum,
+        SPicker,
         SToast,
         SChrome,
         SSet,
@@ -239,6 +242,7 @@ struct DevTree::Surf {
     void vol();
     void pull();
     void adjust();
+    void picker();
     void toast();
     void page();
     void chrome(const char* sc);
@@ -546,6 +550,17 @@ DevTree::Surf::Hit DevTree::Surf::over_hit(App& a, int64_t now, const Event& e)
             return {SAdjust, h};
         int i = a.adj_hud_.number_at(e.x, e.y);
         return i >= 0 ? Hit{SNum, i} : Hit{};
+    }
+    case Over::Picker: {
+        if (a.over_moving_)
+            return {};
+        Scope scope(Fit::Kept, "devtree.picker");
+        Event k = scoped(e);
+        const ClockPicker& p = a.picker_;
+        int s = p.slot_at(k.x, k.y), c = s < 0 ? p.col_at(k.x, k.y) : -1;
+        if (s >= 0)
+            return {SPicker, ClockPicker::kCols + s};
+        return c >= 0 ? Hit{SPicker, c, p.item_at(c, k.y, now)} : Hit{};
     }
     case Over::PullDown: {
         if (a.pull_.closing())
@@ -1033,6 +1048,8 @@ const char* DevTree::Surf::over_scope(App& a)
         return "pull";
     case Over::Adjust:
         return "adjust";
+    case Over::Picker:
+        return "picker";
     case Over::Guard:
         return "guard";
     case Over::None:
@@ -1121,6 +1138,9 @@ void DevTree::Surf::overlay()
         return;
     case Over::Adjust:
         adjust();
+        return;
+    case Over::Picker:
+        picker();
         return;
     case Over::Guard:
     case Over::None:
@@ -1375,6 +1395,28 @@ void DevTree::Surf::adjust()
         if (DevEl* e = emit(id, h.number_rect(i), cls, 0, {SNum, i}))
             set_text(*e, cols[(size_t)i].num);
     }
+}
+
+void DevTree::Surf::picker()
+{
+    const ClockPicker& p = app.picker_;
+    if (!wants("picker") || app.over_moving_ || !p.shown())
+        return;
+    Scope scope(Fit::Kept, "devtree.picker");
+    uint16_t cls = cls_setting((int)SettingsPage::Key::DateTime);
+    for (int s = 0; s < ClockPicker::kSlots; s++) {
+        Id id("picker");
+        id.part(kPickerSlots[s]);
+        emit(id, p.slot_rect(s), cls, 0, {SPicker, ClockPicker::kCols + s});
+    }
+    for (int c = 0; c < p.cols(); c++)
+        for (int k = -ClockPicker::kReach; k <= ClockPicker::kReach; k++) {
+            Id id("picker");
+            id.num(".col", c);
+            id.num(".item", k);
+            if (DevEl* e = emit(id, p.item_rect(c, k, now), cls, 0, {SPicker, c, k}))
+                set_text(*e, p.number(c, k));
+        }
 }
 
 void DevTree::Surf::toast()
@@ -1876,6 +1918,21 @@ bool DevTree::Surf::over_press(App& a, Id& id)
         else
             return false;
         return true;
+    case Over::Picker: {
+        Scope scope(Fit::Kept, "devtree.picker");
+        int c = 0, k = 0;
+        if (a.picker_.pressed() >= 0) {
+            id.add("picker");
+            id.part(kPickerSlots[a.picker_.pressed()]);
+            return true;
+        }
+        if (!a.picker_.held_item(a.time_now(), c, k))
+            return false;
+        id.add("picker");
+        id.num(".col", c);
+        id.num(".item", k);
+        return true;
+    }
     case Over::Guard:
     case Over::None:
         return false;
@@ -2411,6 +2468,8 @@ bool DevTree::still(App& app, const char* scope, int64_t now)
         return !a.pull_.moving(now);
     if (is("adjust"))
         return !a.adj_hud_.moving(now);
+    if (is("picker"))
+        return a.over_ == Over::Picker && !a.over_moving_ && !a.picker_.moving(now);
     if (is("nav")) {
         for (const Tween& t : a.nav_fade_)
             if (!t.done(now))
@@ -2463,6 +2522,8 @@ uint16_t DevTree::key_cls(App& app, int ev_kind)
         return c | (select ? kClsUnclassed : 0);
     if (app.over_ == Over::Adjust && !app.adj_hud_.closing())
         return c | Surf::adj_cls(app);
+    if (app.over_ == Over::Picker)
+        return c | cls_setting((int)SettingsPage::Key::DateTime);
     if (app.settings_.editing())
         return c | cls_setting((int)app.settings_.edit_key());
     EqPane* q = app.phase_ == Phase::Page ? app.eq_pane() : nullptr;
@@ -2479,6 +2540,7 @@ void DevTree::touch_cut(App& app, int64_t since)
     a.adj_down_ = false;
     a.adj_hit_ = -1;
     a.adj_lp_at_ = -1;
+    a.picker_.cut(a.time_now());
     int seg = a.held_seg_, before = 0;
     size_t wait = 0, k = 0;
     for (size_t i = 0; i < a.held_.size(); i++) {

@@ -86,4 +86,11 @@ int64_t wall_secs(std::tm t)
         return (int64_t)timegm(&t);
 }
 
+int days_in(int year, int mon)
+{
+    static const int kDays[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
+    bool leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    return mon == 1 && leap ? 29 : kDays[mon];
+}
+
 }

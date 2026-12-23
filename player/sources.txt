@@ -145,6 +145,7 @@ lib ui/overlay.cpp
 lib ui/pages.cpp
 lib ui/pagemove.cpp
 lib ui/pairpage.cpp
+lib ui/picker.cpp
 lib ui/player.cpp
 lib ui/playing.cpp
 lib ui/pledit.cpp

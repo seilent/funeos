@@ -145,15 +145,6 @@ std::string two(int v)
     return b;
 }
 
-int days_in(int year, int mon)
-{
-    static const int kDays[] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    bool leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
-    return mon == 1 && leap ? 29 : kDays[mon];
-}
-
-int wrap(int v, int lo, int hi) { return v < lo ? hi : v > hi ? lo : v; }
-
 Rect swatch_box(int y, int h)
 {
     int s = px(tok::settingsSwatch);
@@ -240,7 +231,7 @@ void SettingsPage::open(const Prefs& p, const SettingsInfo& info, int64_t now)
     prefs_ = p;
     info_ = info;
     editing_ = false;
-    edit_key_ = field_ = Key::None;
+    edit_key_ = Key::None;
     motion_.end();
     pivot_ = 0;
     chrome_.set_active(0);
@@ -411,46 +402,18 @@ std::string SettingsPage::clock_value(Key k) const
             return "not set";
         return info_.zone_place.empty() ? zone_word(info_.zone_s) : info_.zone_place;
     }
-    std::tm t = k == field_ ? clock_ : wall_tm(info_.wall);
-    switch (k) {
-    case Key::Year:
-        return std::to_string(t.tm_year + 1900);
-    case Key::Month:
-        return two(t.tm_mon + 1);
-    case Key::Day:
-        return two(t.tm_mday);
-    case Key::Hour:
-        return two(t.tm_hour);
-    case Key::Minute:
-        return two(t.tm_min);
-    default:
-        return "";
+    std::tm t = wall_tm(info_.wall);
+    char b[32];
+    if (k == Key::SelectDate) {
+        snprintf(b, sizeof b, "%04d-%02d-%02d", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday);
+    } else if (prefs_.clock == ClockMode::H12) {
+        char half[8];
+        strftime(half, sizeof half, "%p", &t);
+        snprintf(b, sizeof b, "%d:%02d %s", (t.tm_hour + 11) % 12 + 1, t.tm_min, half);
+    } else {
+        snprintf(b, sizeof b, "%02d:%02d", t.tm_hour, t.tm_min);
     }
-}
-
-void SettingsPage::clock_step(Key k, int d)
-{
-    std::tm& t = clock_;
-    switch (k) {
-    case Key::Year:
-        t.tm_year = wrap(t.tm_year + 1900 + d, tok::settings_yearMin >> kFxBits, tok::settings_yearMax >> kFxBits) - 1900;
-        break;
-    case Key::Month:
-        t.tm_mon = wrap(t.tm_mon + d, 0, 11);
-        break;
-    case Key::Day:
-        t.tm_mday = wrap(t.tm_mday + d, 1, days_in(t.tm_year + 1900, t.tm_mon));
-        break;
-    case Key::Hour:
-        t.tm_hour = wrap(t.tm_hour + d, 0, 23);
-        break;
-    case Key::Minute:
-        t.tm_min = wrap(t.tm_min + d, 0, 59);
-        break;
-    default:
-        break;
-    }
-    t.tm_mday = std::min(t.tm_mday, days_in(t.tm_year + 1900, t.tm_mon));
+    return b;
 }
 
 std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
@@ -461,11 +424,8 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
     auto held = [this](Key k) { return (info_.held & held_bit(k)) != 0; };
 
     constexpr bool host = board::kHosted;
-    std::tm w = wall_tm(info_.wall);
-    char dt[64];
-    snprintf(dt, sizeof dt, "%04d-%02d-%02d %02d:%02d", w.tm_year + 1900, w.tm_mon + 1, w.tm_mday, w.tm_hour, w.tm_min);
     if (!host)
-        row(Key::DateTime, "date/time", dt, true);
+        row(Key::DateTime, "date/time", clock_value(Key::SelectDate) + " " + clock_value(Key::SelectTime), true);
     row(Key::ClockFormat, "clock", kClockNames[(int)prefs_.clock], false);
     row(Key::NavBar, "nav bar", prefs_.nav_bar ? "on" : "off", false);
     if (editing_ && edit_key_ == Key::NavBar ? original_.nav_bar : prefs_.nav_bar) {
@@ -2046,14 +2006,11 @@ std::vector<SettingsPage::Item> SettingsPage::group(Key opener) const
     case Key::About:
         out = about_items(info_, fonts_);
         break;
-    case Key::DateTime: {
-        const char* names[] = {"year", "month", "day", "hour", "minute", "zone"};
-        for (int i = 0; i < 6; i++) {
-            Key k = (Key)((int)Key::Year + i);
-            out.push_back({k, names[i], clock_value(k)});
-        }
+    case Key::DateTime:
+        out.push_back({Key::SelectDate, "select date", clock_value(Key::SelectDate)});
+        out.push_back({Key::SelectTime, "select time", clock_value(Key::SelectTime)});
+        out.push_back({Key::Zone, "zone", clock_value(Key::Zone)});
         break;
-    }
     case Key::Hold:
         out.push_back({Key::None, sub_of(opener), "", true, true});
         for (size_t i = 0; i < std::size(kHoldClasses); i++)
@@ -2071,114 +2028,6 @@ std::vector<SettingsPage::Item> SettingsPage::group(Key opener) const
         break;
     }
     return out;
-}
-
-bool SettingsPage::begin_field(Key k)
-{
-    if (k < Key::Year || k > Key::Minute)
-        return false;
-    clock_ = wall_tm(info_.wall);
-    field_from_ = clock_value(k);
-    field_ = k;
-    return true;
-}
-
-void SettingsPage::field_step(int d)
-{
-    if (field_ != Key::None)
-        clock_step(field_, d);
-}
-
-SettingsPage::Act SettingsPage::apply_field()
-{
-    if (field_ == Key::None)
-        return Act::None;
-    bool same = clock_value(field_) == field_from_;
-    clock_key_ = field_;
-    field_ = Key::None;
-    return same ? Act::None : Act::Clock;
-}
-
-std::tm SettingsPage::clock_apply(int64_t wall) const
-{
-    std::tm t = wall_tm(wall);
-    switch (clock_key_) {
-    case Key::Year:
-        t.tm_year = clock_.tm_year;
-        break;
-    case Key::Month:
-        t.tm_mon = clock_.tm_mon;
-        break;
-    case Key::Day:
-        t.tm_mday = clock_.tm_mday;
-        break;
-    case Key::Hour:
-        t.tm_hour = clock_.tm_hour;
-        break;
-    case Key::Minute:
-        t.tm_min = clock_.tm_min;
-        break;
-    default:
-        break;
-    }
-    t.tm_mday = std::min(t.tm_mday, days_in(t.tm_year + 1900, t.tm_mon));
-    t.tm_isdst = -1;
-    return t;
-}
-
-std::string SettingsPage::clock_refusal(Key k, const std::string& s, int64_t wall) const
-{
-    std::tm w = wall_tm(wall);
-    int lo = 0, hi = 0;
-    switch (k) {
-    case Key::Year:
-        lo = tok::settings_yearMin >> kFxBits;
-        hi = tok::settings_yearMax >> kFxBits;
-        break;
-    case Key::Month:
-        lo = 1;
-        hi = 12;
-        break;
-    case Key::Day:
-        lo = 1;
-        hi = days_in(w.tm_year + 1900, w.tm_mon);
-        break;
-    case Key::Hour:
-        hi = 23;
-        break;
-    case Key::Minute:
-        hi = 59;
-        break;
-    default:
-        return "";
-    }
-    bool digits = !s.empty() && s.find_first_not_of("0123456789") == std::string::npos;
-    int v = digits ? atoi(s.c_str()) : -1;
-    return v >= lo && v <= hi ? "" : std::to_string(lo) + " to " + std::to_string(hi);
-}
-
-void SettingsPage::clock_typed(Key k, int v)
-{
-    clock_key_ = k;
-    switch (k) {
-    case Key::Year:
-        clock_.tm_year = v - 1900;
-        break;
-    case Key::Month:
-        clock_.tm_mon = v - 1;
-        break;
-    case Key::Day:
-        clock_.tm_mday = v;
-        break;
-    case Key::Hour:
-        clock_.tm_hour = v;
-        break;
-    case Key::Minute:
-        clock_.tm_min = v;
-        break;
-    default:
-        break;
-    }
 }
 
 SettingsPage::Act SettingsPage::activate(int64_t now)

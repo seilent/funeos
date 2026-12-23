@@ -163,7 +163,8 @@ struct Depth {
 };
 
 constexpr Depth kDepths[] = {{"pan", 1}, {"home", 1}, {"move", 1}, {"vol", 1}, {"overlay", 1},
-                             {"np", 2},  {"list", 2}, {"pull", 2}, {"jump", 2}, {"kbd", 2}};
+                             {"np", 2},  {"list", 2}, {"pull", 2}, {"jump", 2}, {"kbd", 2},
+                             {"turn", 2}};
 
 constexpr bool depth2_any()
 {

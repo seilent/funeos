@@ -69,16 +69,24 @@ shot_list=(home home:full home:full:off home:full:wrapbt home:full:wrapbtpast qp
     settings:500:offkeys settings:110:folders settings:500:export settings:500:importsheet settings:500:importconfirm
     settings:500:imported
     home:full:slide:50 home:full:slideup:50
-    settings:500:folders settings:500:about settings:500:clock settings:500:type:sheet settings:500:type:year
-    settings:500:type:minute settings:500:type:day settings:500:type:hour12 settings:500:about:full
-    settings:500:about:checking settings:500:about:long settings:500:clock:edit settings:500:clock:tapstep settings:500:type:return
+    settings:500:folders settings:500:about settings:500:clock settings:500:type:sheet settings:500:type:date
+    settings:500:type:time settings:500:type:date:expand:col2:nov settings:500:type:time:12h settings:500:about:full
+    settings:500:about:checking settings:500:about:long settings:500:clock:edit settings:500:clock:tapstep settings:500:type:time:done
+    settings:500:type:date:done settings:500:type:sheet:12h settings:500:type:date:collapsed
     settings:500:type:zone settings:500:type:zone:known settings:500:type:zone:west settings:500:type:zonestep
-    settings:500:type:zonestep:max settings:500:type:hourzone:known settings:500:type:hourzone:max
-    settings:500:type:return:known:net settings:500:type:day:known:net settings:500:type:zonestep:open
+    settings:500:type:zone:city:ID settings:500:type:zone:city:BR settings:500:type:zone:city:US:known
+    settings:500:type:zone:at:S settings:500:type:zone:at:GS settings:500:type:zone:city:MX
+    settings:500:type:zone:city:KZ settings:500:type:zone:city:GL settings:500:type:row:12h
+    settings:500:type:zonestep:max settings:500:type:time:done:known settings:500:type:time:done:known:max
+    settings:500:type:date:refused:known:net settings:500:type:date:refused:known:net:col2 settings:500:type:zonestep:open
     settings:500:type:zonestep:known settings:500:type:zonestep:min settings:500:type:zonestep:accept
     settings:500:type:zonestep:known:accept settings:500:type:zonestep:hold settings:500:type:zone:navon
-    settings:500:type:hourzone:min settings:500:type:hourzone:known:net settings:500:type:hourzone:known:fail
-    settings:500:type:hourstep:known
+    settings:500:type:time:done:known:min settings:500:type:time:done:known:net settings:500:type:time:done:known:fail
+    settings:500:type:date:expand settings:500:type:date:step settings:500:type:time:expand:12h
+    settings:500:type:date:expand:y2000 settings:500:type:date:expand:y2099 settings:500:type:date:step:d31
+    settings:500:type:time:expand:12h:noon settings:500:type:time:expand:accentoff
+    settings:500:type:date:expand:accentoff settings:500:type:time:expand:12h:accentoff settings:500:type:date:navon
+    settings:500:type:time:expand:navon settings:500:type:date:cancel settings:500:type:date:expand:col1:flick
     settings:500:update settings:500:updated settings:500:updated:0 settings:500:updated:0:key settings:500:updated:2 settings:500:updated:3
     settings:500:updatefail:0 settings:500:updatefail:1 settings:500:updatefail:2 settings:500:updatefail:3
     settings:1200:pivot:general settings:1200:pivot:general:navon settings:1200:pivot:output settings:1200:pivot:output:bottom settings:1200:pivot:effects settings:1200:pivot:library settings:1200:pivot:display settings:1200:pivot:screens settings:1200:pivot:power settings:1200:pivot:system settings:500:focus:eareq eq:500:correction eq:500:correction:top eq:500:headroom eq:500:headroom:dsd eq:500:peak eq:500:peakzero eq:500:peakedit

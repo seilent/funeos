@@ -236,8 +236,9 @@ void App::link_cancel(int64_t now)
     now = step_time(now);
     idle_from_ = std::max(idle_from_, now);
     bool any = sheet_.value || sheet_.type || sheet_.choice || sheet_.led || sheet_.playlists || sheet_.zone ||
-               row_field() || over_ == Over::Adjust;
+               row_field() || over_ == Over::Adjust || over_ == Over::Picker;
     adjust_close(true, now);
+    picker_close();
     close_value_sheet(true, true, now);
     if (sheet_.choice || sheet_.playlists)
         close_row_sheet(true, now);

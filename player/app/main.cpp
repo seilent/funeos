@@ -56,6 +56,8 @@
 #include "../lib/library.h"
 #include "../lib/memres.h"
 #include "../lib/persist.h"
+#include "../lib/tz.h"
+#include "../lib/tzdata.h"
 #include "../lib/util.h"
 #include "../lib/watch.h"
 #ifdef FD_BOARD_PB
@@ -183,6 +185,10 @@ constexpr size_t kNewest = (size_t)(tok::history_rows >> kFxBits);
 constexpr int64_t kShotWall = 1791726660;
 constexpr int64_t kShotOldWall = 1530590760;
 constexpr int64_t kShotNovWall = 1794405060;
+constexpr int64_t kShotD31Wall = 1793454660;
+constexpr int64_t kShotNoonWall = 1791720000;
+constexpr int64_t kShotY2000Wall = 971272260;
+constexpr int64_t kShotY2099Wall = 4095409860;
 std::atomic<bool> shot_fit_go{false};
 
 static_assert(board::kHasWifi == bool(FD_NET));
@@ -7353,6 +7359,39 @@ std::string fonts_dir();
             acts.push_back({when, [&app, k](int t) { app.settings_page().focus_on(k, t); }});
             key(when + 20, Ev::KnobSelect);
         };
+        auto pick_tap = [&](int when, int col, int item) {
+            auto pt = std::make_shared<std::pair<fx, fx>>(-1, -1);
+            acts.push_back({when, [&app, &broken, pt, col, item](int t) {
+                                Scope scope(Fit::Kept, "shot.picker");
+                                const ClockPicker& p = app.picker();
+                                bool got = app.overlay() == Over::Picker;
+                                if (got && col < 0)
+                                    p.slot_center(-1 - col, pt->first, pt->second);
+                                else if (got)
+                                    got = p.center(col, item, t, pt->first, pt->second);
+                                if (!got) {
+                                    fprintf(stderr, "funeos: shot: no picker part %d item %d\n", col, item);
+                                    broken = true;
+                                    return;
+                                }
+                                app.event(std_event({Ev::TouchDown, t, pt->first, pt->second}), t);
+                            }});
+            acts.push_back({when + 50, [&app, pt](int t) {
+                                if (pt->first >= 0)
+                                    app.event(std_event({Ev::TouchUp, t, pt->first, pt->second}), t);
+                            }});
+        };
+        auto pick_expand = [&](int when, int col) {
+            acts.push_back({when, [&app, col](int t) {
+                                Scope scope(Fit::Kept, "shot.picker");
+                                fx x = 0, y = 0;
+                                if (app.overlay() != Over::Picker || app.picker().expanded() == col ||
+                                    !app.picker().center(col, 0, t, x, y))
+                                    return;
+                                app.event(std_event({Ev::TouchDown, t, x, y}), t);
+                                app.event(std_event({Ev::TouchUp, t + 50, x, y}), t + 50);
+                            }});
+        };
         if (how == "edit") {
             key(at, Ev::KnobSelect);
             at = knob(at + 500, num(3, 1)) - 120;
@@ -7810,51 +7849,65 @@ std::string fonts_dir();
                 at += 600;
             }
             if (how == "clock") {
-                key(at + 600, Ev::KnobCw);
-                key(at + 720, Ev::KnobSelect);
-                key(at + 1000, Ev::KnobCw);
-                at += 1000;
-                if (m == "edit" || m == "tapstep" || m == "edgeback") {
-                    key(at + 100, Ev::KnobDouble);
-                    key(at + 600, Ev::KnobCcw);
-                    key(at + 720, Ev::KnobSelect);
-                    at += 720;
-                }
+                key(at + 600, Ev::KnobSelect);
+                key(at + 1100, Ev::KnobCw);
+                at += 1100;
                 if (m == "edit") {
-                    key(at + 120, Ev::KnobCcw);
-                    at += 120;
+                    key(at + 100, Ev::KnobDouble);
+                    key(at + 1000, Ev::KnobCw);
+                    key(at + 1120, Ev::KnobSelect);
+                    key(at + 1620, Ev::KnobCcw);
+                    at += 1620;
                 } else if (m == "edgeback") {
                     gestures_on();
-                    key(at + 120, Ev::KnobCcw);
                     at = drag(at + 400, 2, 160, line(2, 160, 120, 160, 6));
                 } else if (m == "tapstep") {
-                    acts.push_back({at + 300, [&app](int t) {
-                                        fx x = 0, y = 0;
-                                        app.adjust().center(AdjustHud::Up0, x, y);
-                                        app.event({Ev::TouchDown, t, x, y}, t);
-                                        app.event({Ev::TouchUp, t + 50, x, y}, t + 50);
-                                    }});
-                    at += 500;
+                    pick_expand(at + 300, 0);
+                    pick_tap(at + 800, 0, 1);
+                    at += 1400;
                 }
             }
         } else if (how == "type") {
             std::string m = f.size() > 3 ? f[3] : "";
-            if (m == "day")
+            auto fh = [&f](const char* x) { return std::find(f.begin() + 3, f.end(), x) != f.end(); };
+            if (fh("nov"))
                 shot_wall = kShotNovWall;
-            if (m == "hour12") {
+            if (fh("d31"))
+                shot_wall = kShotD31Wall;
+            if (fh("noon"))
+                shot_wall = kShotNoonWall;
+            if (fh("y2000"))
+                shot_wall = kShotY2000Wall;
+            if (fh("y2099"))
+                shot_wall = kShotY2099Wall;
+            if (fh("12h")) {
                 Prefs pr = shot_prefs.get();
                 pr.clock = ClockMode::H12;
                 shot_prefs.set(pr, 0);
                 app.set_prefs(&shot_prefs);
             }
-            bool zone = m == "zone" || m == "zonestep";
-            auto fh = [&f](const char* x) { return std::find(f.begin() + 3, f.end(), x) != f.end(); };
+            bool zone = m == "zone" || m == "zonestep", page = m == "date" || m == "time";
+            bool city = m == "zone" && f.size() > 5 && f[4] == "city";
+            bool list_at = m == "zone" && f.size() > 5 && f[4] == "at";
+            int ctry = -1;
+            for (int i = 0; (city || list_at) && ctry < 0 && i < (int)std::size(tzdata::kCountries); i++)
+                if (f[5].size() == 1 ? tzdata::kCountries[i].name[0] == f[5][0] : f[5] == tzdata::kCountries[i].code)
+                    ctry = i;
+            if ((city || list_at) && ctry < 0) {
+                fprintf(stderr, "funeos: shot: no country %s in tzdata %s\n", f[5].c_str(), tzdata::kRelease);
+                broken = true;
+            }
             bool zmax = fh("max"), zmin = fh("min"), zwest = fh("west"), net = fh("net"), fail = fh("fail");
             bool fixture = zmax || zmin || zwest || net || fail || fh("known");
+            int place = -1;
+            if (city && ctry >= 0 && fh("known"))
+                place = tzdata::kCountries[ctry].first + tzdata::kCountries[ctry].count / 2;
             if (zone || fixture)
                 app.set_play_log(&shot_log);
             if (fixture) {
                 int32_t z = zmax ? 14 * 3600 : zmin ? -12 * 3600 : zwest ? -(3 * 3600 + 1800) : 9 * 3600;
+                if (place >= 0)
+                    z = tz::offset_at(place, shot_wall);
                 shot_log.zone(true, z);
                 app.set_clock([&shot_wall] { return shot_wall; }, [&shot_wall, fail](int64_t s) {
                     if (!fail)
@@ -7863,23 +7916,32 @@ std::string fonts_dir();
                 });
                 if (net)
                     app.set_net_time([&shot_wall, z] { return shot_wall - z; }, [] { return true; });
+                if (place >= 0) {
+                    shot_log.set_meta(tz::place_meta({tzdata::kZones[place].id, shot_wall - z}));
+                    app.zone_boot();
+                }
+            } else if (page && fh("done")) {
+                app.set_clock([&shot_wall] { return shot_wall; }, [&shot_wall](int64_t s) {
+                    shot_wall = s;
+                    return true;
+                });
             }
-            bool step = m == "zonestep" || m == "hourstep";
-            int field = zone ? 5 : m == "minute" || m == "return" ? 4 : m == "day" ? 2 : m == "hour12" ? 3 : 0;
-            if (m == "hourzone" || m == "hourstep")
-                field = 3;
-            open(at, K::DateTime);
+            int field = zone ? 2 : m == "time" ? 1 : 0;
+            if (m == "row")
+                acts.push_back({at, [&app](int t) { app.settings_page().focus_on(K::DateTime, t); }});
+            else
+                open(at, K::DateTime);
             for (int i = 0; i < field; i++)
                 key(at + 600 + i * 120, Ev::KnobCw);
             at += 600 + field * 120;
-            if (step) {
+            if (m == "zonestep") {
                 key(at + 200, Ev::KnobSelect);
                 at += 200;
                 if (!fh("open")) {
                     key(at + 200, zmax ? Ev::KnobCcw : Ev::KnobCw);
                     at += 200;
                 }
-                if (fh("accept") || m == "hourstep") {
+                if (fh("accept")) {
                     key(at + 200, Ev::KnobSelect);
                     at += 200;
                 }
@@ -7888,20 +7950,99 @@ std::string fonts_dir();
                     at += 200;
                 }
                 at += 200;
-            } else if (m != "sheet" && !zone) {
-                acts.push_back({at + 200, [&app](int t) { app.shot_row_keyboard(t); }});
-                at += 1000;
-                std::string typed = m == "minute" || m == "return" ? "45" : m == "day" ? "31" : "";
-                if (m == "hourzone")
-                    typed = zmin ? "12" : "14";
-                else if (m == "day" && net)
-                    typed = "12";
-                for (char c : typed)
-                    at = flick(at, c - '0', KbDir::Tap, true);
-                if (m == "day" || m == "return" || m == "hourzone")
-                    at = flick(at, Keyboard::Done, KbDir::Tap, true);
-                if (m == "return" || m == "hourzone" || net)
-                    at += 800;
+            } else if ((city || list_at) && ctry >= 0) {
+                key(at + 200, Ev::KnobSelect);
+                at += 700 + app.over_ms(Over::Sheet, false);
+                acts.push_back({at, [&app, ctry](int t) {
+                                    if (app.overlay() == Over::Sheet && app.menu().title() == "zone")
+                                        app.shot_sheet_focus(ctry > 0 ? ctry - 1 : 1, t);
+                                }});
+                key(at + 20, ctry > 0 ? Ev::KnobCw : Ev::KnobCcw);
+                at += 400;
+                if (city) {
+                    key(at, Ev::KnobSelect);
+                    at += 400;
+                }
+                acts.push_back({at + 100, [&app, &broken, ctry, city](int) {
+                                    const Menu& u = app.menu();
+                                    const auto& k = tzdata::kCountries[ctry];
+                                    if (app.overlay() != Over::Sheet || u.title() != (city ? k.name : "zone") ||
+                                        (!city && u.focus() != ctry)) {
+                                        fprintf(stderr, "funeos: shot: the %s sheet did not open on %s\n",
+                                                city ? "city" : "zone", k.code);
+                                        broken = true;
+                                    }
+                                }});
+                at += 200;
+            } else if (page) {
+                bool refused = fh("refused"), done = refused || fh("done"), step = done || fh("step");
+                int col = fh("col2") ? 2 : (fh("col1") || fh("d31")) ? 1 : 0;
+                key(at + 200, Ev::KnobSelect);
+                at += 500 + app.over_ms(Over::Picker, false);
+                if (fh("collapsed")) {
+                    acts.push_back({at, [&app](int t) {
+                                        Scope scope(Fit::Kept, "shot.picker");
+                                        int c = app.overlay() == Over::Picker ? app.picker().expanded() : -1;
+                                        fx x = 0, y = 0;
+                                        if (c < 0 || !app.picker().center(c, 0, t, x, y))
+                                            return;
+                                        app.event(std_event({Ev::TouchDown, t, x, y}), t);
+                                        app.event(std_event({Ev::TouchUp, t + 50, x, y}), t + 50);
+                                    }});
+                    acts.push_back({at + 400, [&app, &broken](int) {
+                                        if (app.overlay() != Over::Picker || app.picker().expanded() >= 0) {
+                                            fprintf(stderr, "funeos: shot: the picker kept a column expanded\n");
+                                            broken = true;
+                                        }
+                                    }});
+                    at += 500;
+                }
+                if (step || fh("expand")) {
+                    pick_expand(at, col);
+                    at += 500;
+                }
+                if (fh("flick")) {
+                    auto pt = std::make_shared<std::pair<fx, fx>>(-1, -1);
+                    auto move = [&](int when, Ev type, fx dy) {
+                        acts.push_back({when, [&app, pt, type, dy](int t) {
+                                            if (pt->first >= 0)
+                                                app.event(std_event({type, t, pt->first, pt->second + dy}), t);
+                                        }});
+                    };
+                    acts.push_back({at, [&app, &broken, pt, col](int t) {
+                                        Scope scope(Fit::Kept, "shot.picker");
+                                        if (app.overlay() != Over::Picker ||
+                                            !app.picker().center(col, 0, t, pt->first, pt->second)) {
+                                            fprintf(stderr, "funeos: shot: no picker column %d to flick\n", col);
+                                            broken = true;
+                                        }
+                                    }});
+                    move(at + 1, Ev::TouchDown, 0);
+                    for (int i = 1; i <= 5; i++)
+                        move(at + 1 + 16 * i, Ev::TouchMove, -fx_int(12 * i));
+                    move(at + 97, Ev::TouchUp, -fx_int(60));
+                    at += 4000;
+                }
+                if (step) {
+                    pick_tap(at, col, zmin ? -1 : 1);
+                    at += 700;
+                }
+                if (done) {
+                    pick_tap(at, -1 - ClockPicker::Done, 0);
+                    at += 300;
+                }
+                if (fh("cancel")) {
+                    pick_tap(at, -1 - ClockPicker::Cancel, 0);
+                    at += 300;
+                }
+                if (refused)
+                    acts.push_back({at + 100, [&app, &broken](int) {
+                                        if (app.overlay() != Over::Picker || !app.shot_toast_shown()) {
+                                            fprintf(stderr, "funeos: shot: the refused done left no picker toast\n");
+                                            broken = true;
+                                        }
+                                    }});
+                at += 200;
             }
         } else if (how == "update" || how == "updated" || how == "updatefail") {
             app.set_sys(&shot_sys);
@@ -11970,26 +12111,27 @@ std::string fonts_dir();
             at += 1800;
             acts.push_back({at, [&app](int t) { app.settings_page().focus_on(SettingsPage::Key::DateTime, t); }});
             key(at + 20, Ev::KnobSelect);
-            for (int i = 0; i < 2; i++)
-                key(at + 600 + i * 120, Ev::KnobCw);
-            at += 840;
+            at += 600;
             auto hy = std::make_shared<fx>(-1);
-            acts.push_back({at + 100, [&app, hy](int) {
+            acts.push_back({at, [&app, hy](int) {
                                 int lo = -1, hi = -1;
                                 for (int y = 0; y < (int)(canvas_h() >> kFxBits); y++)
-                                    if (app.menu().hit(fx_int(y)) == 3) {
+                                    if (app.menu().hit(fx_int(y)) == 1) {
                                         lo = lo < 0 ? y : lo;
                                         hi = y;
                                     }
                                 *hy = lo < 0 ? (fx)-1 : fx_int((lo + hi) / 2);
                             }});
-            acts.push_back({at + 200, [&app](int t) { app.shot_row_keyboard(t); }});
-            at += 1000;
-            for (char ch : std::string("12"))
-                at = flick(at, ch - '0', KbDir::Tap, true);
-            s = at;
-            flick(s, Keyboard::Done, KbDir::Tap, true);
-            in = fwd ? -1 : s + app.over_ms(Over::Keyboard, true) + app.over_ms(Over::Sheet, false) * n / 100;
+            key(at + 100, Ev::KnobSelect);
+            s = at + 600 + app.over_ms(Over::Picker, false);
+            acts.push_back({s, [&app](int t) {
+                                Scope scope(Fit::Kept, "shot.picker");
+                                fx x = 0, y = 0;
+                                app.picker().slot_center(ClockPicker::Done, x, y);
+                                app.event(std_event({Ev::TouchDown, t, x, y}), t);
+                                app.event(std_event({Ev::TouchUp, t + 50, x, y}), t + 50);
+                            }});
+            in = fwd ? -1 : s + 50 + app.over_ms(Over::Picker, true) + app.over_ms(Over::Sheet, false) * n / 100;
             if (in >= 0) {
                 acts.push_back({in, [&app, hy](int t) { app.event({Ev::TouchDown, t, fx_int(120), *hy}, t); }});
                 acts.push_back({in + 50, [&app, hy](int t) { app.event({Ev::TouchUp, t, fx_int(120), *hy}, t); }});

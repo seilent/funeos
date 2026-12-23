@@ -65,6 +65,7 @@
 #include "pageid.h"
 #include "pagemove.h"
 #include "pages.h"
+#include "picker.h"
 #include "pledit.h"
 #include "pulldown.h"
 #include "marks.h"
@@ -91,7 +92,7 @@
 namespace fd {
 
 enum class Phase { HomeEnter, Home, HomeExit, PageEnter, Page, PageExit, NpEnter, Np, NpExit };
-enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown, Guard, Adjust };
+enum class Over { None, Sheet, Dialog, Jump, Volume, Keyboard, PullDown, Guard, Adjust, Picker };
 enum class StoreForm { Usb, Formatting, WorkingUsb, WorkingCard, Mounting };
 constexpr uint8_t kIdleInput = 1, kIdleFinger = 2, kIdleSettle = 4, kIdleOver = 8, kIdleHome = 16, kIdlePage = 32,
                   kIdleNp = 64, kIdleSaver = 128;
@@ -618,9 +619,11 @@ public:
     bool menu_read_only() const { return menu_.read_only(); }
     const std::vector<uint32_t>& sheet_swatches() const { return menu_.swatches(); }
     void shot_row_keyboard(int64_t now) { row_keyboard(menu_.focus(), now); }
+    void shot_sheet_focus(int i, int64_t now) { menu_.value(i, menu_.mark(), false, now); }
     void shot_eq_changed(int64_t now) { eq_changed(now); }
     bool row_sheet() const { return over_ == Over::Sheet && rows_open(); }
     const AdjustHud& adjust() const { return adj_hud_; }
+    const ClockPicker& picker() const { return picker_; }
     const VolumeHud& volume_hud() const { return vol_; }
     const AdjustHud& adjust_hud() const { return adj_hud_; }
     const FrameScratch& frame_scratch() const { return backend_.scratch(); }
@@ -2499,7 +2502,6 @@ private:
     };
     struct RowReturn {
         int kind = 0;
-        SettingsPage::Key key = SettingsPage::Key::None;
         int band = -1, out = 0;
         EqField field = EqField::Type;
         uint64_t track = 0;
@@ -2713,9 +2715,7 @@ private:
     void rename_tick(int64_t now);
     void open_eq_value(int64_t now);
     bool eq_value_request(const EqPane::ERow& row, int out, KbRequest& r);
-    void open_clock_keyboard(SettingsPage::Key k, int64_t now);
-    bool clock_request(SettingsPage::Key k, KbRequest& r);
-    void apply_clock(int64_t now);
+    bool apply_clock(int64_t now);
     bool apply_zone(int32_t n, int64_t now);
     void apply_place(int zone, int64_t now);
     void place_write(int64_t utc);
@@ -3470,6 +3470,7 @@ private:
     void adjust_accept(int64_t now);
     void adjust_back(int64_t now);
     void adjust_sheet(int64_t now);
+    void sheet_back(int64_t now);
     void adjust_close(bool revert, int64_t now);
     void adjust_event(const Event& e, int64_t now);
     void adjust_typed(int side, int64_t now);
@@ -3477,6 +3478,16 @@ private:
     KbRequest balance_request(int s) const;
     void adjust_tick(int64_t now);
     bool adjust_coarse() const;
+    void open_clock_picker(bool date, int64_t now);
+    Xform picker_xform(int64_t e) const;
+    void picker_event(const Event& e, int64_t now);
+    void picker_done(int64_t now);
+    void picker_close();
+    void picker_sheet(int64_t now);
+    void picker_tick(int64_t now);
+    bool picker_keys() const;
+    uint32_t picker_whole(int sheet) const;
+    void picker_ops(Frame& f, const Xform& turn, bool rest, int64_t now);
     void overlay_back(int64_t now);
     void overlay_drop(int64_t now);
     void poll_player(int64_t now);
@@ -4330,6 +4341,8 @@ private:
     bool over_pass(bool both, int64_t& cap);
     void over_put(int64_t& budget, const OverHooks& h);
     bool kbd_hold();
+    bool picker_hold();
+    void picker_warm();
     bool over_land_post(int64_t now, Presenter& p, Rect& d);
     bool hud_land(int64_t now);
     GpuLayer* gpu_twin_key(int key);
@@ -5087,6 +5100,10 @@ private:
     fx adj_x_ = 0, adj_y_ = 0;
     int64_t adj_lp_at_ = -1;
     bool adj_down_ = false;
+    ClockPicker picker_;
+    fx picker_a0_ = 0;
+    bool picker_hold_ = false, picker_warmed_ = false;
+    bool pick_old_ = false;
     bool over_closing_ = false, over_moving_ = false, over_dirty_ = false, over_show_ = false, deco_dirty_ = false,
          over_nav_ = false, over_room_ = false, over_owed_ = false;
     Over over_drawn_ = Over::None;
@@ -6849,7 +6866,6 @@ private:
     uint64_t backup_seq_ = 0;
     EqPane::ERow eq_value_;
     int eq_value_out_ = 0;
-    SettingsPage::Key settings_value_ = SettingsPage::Key::None;
     std::vector<RowItem> row_items_;
     RowReturn row_return_;
     int row_lp_ = -1;

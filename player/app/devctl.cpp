@@ -76,6 +76,8 @@ const char* over_word(Over o)
         return "guard";
     case Over::Adjust:
         return "adjust";
+    case Over::Picker:
+        return "picker";
     }
     return "?";
 }

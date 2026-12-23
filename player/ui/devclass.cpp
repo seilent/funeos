@@ -195,11 +195,8 @@ uint16_t DevTree::cls_setting(int key)
     case K::Gpu:
 #endif
     case K::DateTime:
-    case K::Year:
-    case K::Month:
-    case K::Day:
-    case K::Hour:
-    case K::Minute:
+    case K::SelectDate:
+    case K::SelectTime:
     case K::Zone:
     case K::UiStyle:
         return kClsSys;
@@ -593,8 +590,6 @@ uint16_t DevTree::cls_kbd(int target)
         return kClsData;
     case KbTarget::EqValue:
         return kClsVol;
-    case KbTarget::ClockField:
-        return kClsSys;
     case KbTarget::Balance:
         return cls_setting((int)SettingsPage::Key::Balance);
     case KbTarget::BtPin:

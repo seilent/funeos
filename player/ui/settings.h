@@ -113,7 +113,7 @@ public:
     static constexpr bool kRestFrame = true;
     static constexpr bool kRestSync = true;
     enum class Act {
-        None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, EarEq, Codec, Sleep, Format, CompanionPair,
+        None, Back, Changed, Rescan, UsbStorage, UsbMode, Update, Eq, EarEq, Codec, Sleep, Format, CompanionPair,
         KeyboardTest, Wifi, Led, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings,
         BootPicture, Service, ThroughPick, Jack, UsbDebug, WebUi, PowerSuspend, PowerRecovery, Wb, CopyLogs, EjectCard,
         ClearHistory, Scrob,
@@ -143,11 +143,8 @@ public:
         UsbMode,
         UsbStorage,
         DateTime,
-        Year,
-        Month,
-        Day,
-        Hour,
-        Minute,
+        SelectDate,
+        SelectTime,
         Zone,
         About,
         Version,
@@ -376,10 +373,6 @@ public:
     BtCodec codec_draft() const { return codec_draft_; }
     OutputGain gain_draft() const { return gain_draft_; }
     int sleep_draft() const { return sleep_draft_; }
-    const std::tm& clock_draft() const { return clock_; }
-    std::tm clock_apply(int64_t wall) const;
-    std::string clock_refusal(Key k, const std::string& s, int64_t wall) const;
-    void clock_typed(Key k, int v);
     void confirm(int64_t now);
     void fit_bottom();
     bool cancel(int64_t now);
@@ -396,12 +389,6 @@ public:
     Key edit_key() const { return edit_key_; }
     std::vector<Item> group(Key opener) const;
     static std::vector<Item> about_items(const SettingsInfo& info, Fonts& fonts);
-    bool begin_field(Key k);
-    void field_step(int d);
-    Act apply_field();
-    void end_field() { field_ = Key::None; }
-    Key field() const { return field_; }
-    Key clock_key() const { return clock_key_; }
     static constexpr int32_t kZoneMinS = -12 * 3600, kZoneMaxS = 14 * 3600, kZoneStepS = 15 * 60;
     std::vector<Shown> shown() const;
     std::vector<Shown> listed(const Prefs& p, const SettingsInfo& info);
@@ -592,7 +579,6 @@ private:
     {
         return info_.bt_role == BtRole::Receiver ? prefs_.bt_codec : prefs_.bt_codec_headphones;
     }
-    void clock_step(Key k, int delta);
     Rect content_rect() const;
     pos64 view() const;
 
@@ -620,9 +606,6 @@ private:
     OutputGain gain_draft_ = OutputGain::High;
     int sleep_draft_ = 0;
     int boot_draft_ = 0, through_draft_ = 0;
-    std::tm clock_{};
-    Key clock_key_ = Key::None, field_ = Key::None;
-    std::string field_from_;
     Scroll scroll_{ScrollKind::List};
     Velocity vel_;
     int focus_ = 0, prev_focus_ = -1;

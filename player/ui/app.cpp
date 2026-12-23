@@ -3680,6 +3680,7 @@ void App::start_icons()
     }
     back_ring_icons(icons_);
     JumpGrid::icons(icons_);
+    ClockPicker::icons(icons_);
     icon_press_at_ = icons_.size();
     std::vector<Icon> pressed;
     back_ring_press_icons(pressed);
@@ -3687,6 +3688,7 @@ void App::start_icons()
     PullDown::press_icons(pressed);
     if (nav_on())
         NavBar::press_icons(pressed, prefs().nav_button);
+    ClockPicker::press_icons(pressed);
     {
         Scope scope(Fit::Std, "home");
         int home = px(tok::homeRingSize), stroke = px(tok::homeRingStroke), in = home - 2 * stroke;
@@ -6310,6 +6312,7 @@ void App::take_overlays(int64_t now)
     if (kbd_.active())
         kbd_.close();
     adjust_close(true, now);
+    picker_close();
     close_value_sheet(true, true, now);
     close_row_sheet(true, now);
     over_ = Over::None;
@@ -8311,6 +8314,7 @@ void App::pop_page(int64_t now, bool morph)
         over_moving_ = over_closing_ = false;
     }
     adjust_close(false, now);
+    picker_close();
     close_value_sheet(false, true, now);
     pd_value_ = SettingsPage::Key::None;
     if (EqPane* q = sheet_.choice ? band_pane() : nullptr)
@@ -8431,6 +8435,7 @@ void App::style_switch(int64_t now)
             vol_due_ = false;
             close_guard(now, false);
             adjust_close(true, now);
+            picker_close();
             close_value_sheet(true, true, now);
             bool shared = over_ == Over::Sheet && (sheet_.firmware || reboot_sheet_open());
             if (!shared)
@@ -8474,6 +8479,8 @@ void App::style_switch(int64_t now)
             backend_.warm_layers(WarmBy::Pull, fd::Warm::Rest, &over_src_, nullptr, 0);
             backend_.warm_layers(WarmBy::Fan, fd::Warm::Rest, &over_src_, nullptr, 0);
             backend_.warm_layers(WarmBy::KbAhead, fd::Warm::Ahead, &over_src_, nullptr, 0);
+            backend_.warm_layers(WarmBy::Picker, fd::Warm::Rest, &over_src_, nullptr, 0);
+            picker_warmed_ = false;
             press_warm(nullptr, 0);
             home_warm_.clear();
             qp_warm_on_ = rest_warm_on_ = rest_switch_on_ = rest_arrive_ = rest_warm_under_ = list_drag_on_ = false;
@@ -11772,6 +11779,7 @@ void App::close_for_power_off(int64_t now)
 {
     kbd_.close();
     adjust_close(true, now);
+    picker_close();
     close_value_sheet(true, true, now);
     close_row_sheet(true, now);
     row_return_ = {};
@@ -11986,33 +11994,6 @@ bool App::eq_value_request(const EqPane::ERow& row, int out, KbRequest& r)
     r.validate = [f, preamp](const std::string& s) {
         int x = 0;
         return eq_parse(f, preamp, s, x) ? std::string() : eq_range_text(f, preamp);
-    };
-    return true;
-}
-
-void App::open_clock_keyboard(SettingsPage::Key k, int64_t now)
-{
-    KbRequest r;
-    if (top() != PageId::Settings || settings_.field() != SettingsPage::Key::None || !clock_request(k, r))
-        return;
-    settings_value_ = k;
-    open_keyboard(std::move(r), now);
-}
-
-bool App::clock_request(SettingsPage::Key k, KbRequest& r)
-{
-    std::vector<SettingsPage::Item> g = settings_.group(SettingsPage::Key::DateTime);
-    auto it = std::find_if(g.begin(), g.end(), [k](const SettingsPage::Item& i) { return i.key == k; });
-    if (it == g.end())
-        return false;
-    r.target = KbTarget::ClockField;
-    r.kind = KbKind::Number;
-    r.title = it->title;
-    r.hint = it->value;
-    r.min = 1;
-    r.max = k == SettingsPage::Key::Year ? 4 : 2;
-    r.validate = [this, k](const std::string& s) {
-        return settings_.clock_refusal(k, s, wall_ ? wall_() : (int64_t)time(nullptr));
     };
     return true;
 }
@@ -16094,6 +16075,8 @@ void App::lock_drop(int64_t now)
     } else if (over_ == Over::Adjust) {
         adj_ = Adj::None;
         adj_hud_.drop();
+    } else if (over_ == Over::Picker) {
+        picker_.drop();
     } else if (over_ == Over::Jump) {
         jump_.stop_scroll();
     } else if (over_ == Over::Dialog) {
@@ -18282,6 +18265,7 @@ void App::web_tick(int64_t now)
             last_input_ = now;
             input_by_ = "webpair";
             adjust_close(true, now);
+            picker_close();
             close_value_sheet(true, true, now);
             close_row_sheet(true, now);
             row_return_ = {};
@@ -18936,9 +18920,6 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         }
         settings_.set_info(settings_info(), now);
         return;
-    case SettingsPage::Act::Clock:
-        apply_clock(now);
-        return;
     case SettingsPage::Act::ValueSheet:
         open_value_sheet(now);
         return;
@@ -19277,8 +19258,6 @@ int App::row_edit(const std::vector<RowItem>& items)
     for (size_t i = 0; i < items.size(); i++) {
         if (items[i].line)
             continue;
-        if (sheet_.row && settings_.field() != SettingsPage::Key::None && items[i].key == settings_.field())
-            return (int)i;
         if (f && items[i].field == f->field)
             return (int)i;
     }
@@ -19701,7 +19680,6 @@ void App::close_row_sheet(bool instant, int64_t now)
 {
     if (!rows_open())
         return;
-    settings_.end_field();
     if (sheet_.led) {
         settings_.end_pick(true, now);
         settings_apply(now);
@@ -19744,8 +19722,6 @@ bool App::row_field()
 {
     if (sheet_.lyrics)
         return lyr_field_.editing();
-    if (sheet_.row)
-        return settings_.field() != SettingsPage::Key::None;
     EqPane* q = sheet_.band && !sheet_.type ? band_pane() : nullptr;
     return q && q->field();
 }
@@ -19756,7 +19732,6 @@ void App::row_drop(int64_t now)
         lyr_field_.drop();
         lyrics_offset_changed();
     }
-    settings_.end_field();
     EqPane* q = sheet_.band ? band_pane() : nullptr;
     if (q && q->end_field(now))
         eq_changed(now);
@@ -19799,9 +19774,7 @@ void App::row_accept(int64_t now)
     }
     EqPane* q = band_pane();
     if (row_field()) {
-        if (sheet_.row)
-            settings_act(settings_.apply_field(), now);
-        else if (q)
+        if (q)
             q->apply_field();
         row_tick(now);
         return;
@@ -19950,12 +19923,12 @@ void App::row_accept(int64_t now)
         open_zone_sheet(now);
         return;
     }
-    if (it.key == SettingsPage::Key::Update) {
-        if (!settings_info().updating)
-            settings_act(SettingsPage::Act::Update, now);
-    } else {
-        settings_.begin_field(it.key);
+    if (it.key == SettingsPage::Key::SelectDate || it.key == SettingsPage::Key::SelectTime) {
+        open_clock_picker(it.key == SettingsPage::Key::SelectDate, now);
+        return;
     }
+    if (it.key == SettingsPage::Key::Update && !settings_info().updating)
+        settings_act(SettingsPage::Act::Update, now);
     row_tick(now);
 }
 
@@ -19977,8 +19950,6 @@ void App::row_step(int d, int64_t now)
     if (row_field()) {
         if (sheet_.lyrics) {
             lyrics_step(-d, false, now);
-        } else if (sheet_.row) {
-            settings_.field_step(-d);
         } else if (EqPane* q = band_pane(); q && q->field_step(-d, false, now)) {
             eq_changed(now);
         }
@@ -20001,9 +19972,7 @@ void App::row_coarse(int d, int64_t now)
 void App::row_tap(int i, int64_t now)
 {
     menu_.list().set_focus(i, 0, now, false);
-    if (sheet_.row)
-        settings_act(settings_.apply_field(), now);
-    else if (EqPane* q = band_pane())
+    if (EqPane* q = band_pane())
         q->apply_field();
     row_tick(now);
 }
@@ -20018,9 +19987,7 @@ bool App::row_typed(int i) const
     const RowItem& it = row_items_[(size_t)i];
     if (sheet_.lyrics)
         return true;
-    if (sheet_.band)
-        return it.field != EqField::Type;
-    return it.key >= SettingsPage::Key::Year && it.key <= SettingsPage::Key::Minute;
+    return sheet_.band && it.field != EqField::Type;
 }
 
 bool App::typed_request(int i, KbRequest& r)
@@ -20032,8 +19999,6 @@ bool App::typed_request(int i, KbRequest& r)
         r = lyrics_request();
         return true;
     }
-    if (sheet_.row)
-        return clock_request(it.key, r);
     return eq_value_request({EqPane::ERow::Sub, sheet_.band_no, it.field, it.title, it.value}, sheet_.band_out, r);
 }
 
@@ -20052,15 +20017,9 @@ void App::row_keyboard(int i, int64_t now)
         open_lyrics_keyboard(now);
         return;
     }
-    if (sheet_.row) {
-        close_row_sheet(true, now);
-        row_return_ = {1, it.key};
-        open_clock_keyboard(it.key, now);
-        return;
-    }
     int band = sheet_.band_no, out = sheet_.band_out;
     close_row_sheet(true, now);
-    row_return_ = {2, SettingsPage::Key::None, band, out, it.field};
+    row_return_ = {2, band, out, it.field};
     eq_value_ = {EqPane::ERow::Sub, band, it.field, it.title, it.value};
     eq_value_out_ = out;
     open_eq_value(now);
@@ -20259,8 +20218,8 @@ void App::choice_close(bool keep, int64_t now)
 
 bool App::clock_busy() const
 {
-    return ((over_ == Over::Sheet || over_ == Over::Adjust) && sheet_.row && sheet_.row_key == SettingsPage::Key::DateTime) ||
-           row_return_.kind == 1 || (kbd_.active() && kbd_.request().target == KbTarget::ClockField);
+    return (over_ == Over::Sheet || over_ == Over::Picker) && sheet_.row &&
+           sheet_.row_key == SettingsPage::Key::DateTime;
 }
 
 void App::start_sleep(int minutes, int64_t now)
@@ -20280,31 +20239,34 @@ bool App::end_track_ok() const
            !dac_held();
 }
 
-void App::apply_clock(int64_t now)
+bool App::apply_clock(int64_t now)
 {
-    using K = SettingsPage::Key;
+    bool date = picker_.kind() == ClockPicker::Kind::Date;
     int64_t w = wall_ ? wall_() : (int64_t)time(nullptr);
-    int64_t s = wall_secs(settings_.clock_apply(w));
+    int64_t s = wall_secs(picker_.apply(wall_tm(w)));
     bool zone = playlog_ && playlog_->has_zone();
     int32_t z = zone ? playlog_->zone_s() : 0;
+    int64_t u = zone && net_utc_ ? net_utc_() : -1;
+    bool off = u >= 0 && std::llabs(u + z - w) >= 2;
+    int64_t t = off ? u + z : w;
+    if (!date && s != -1)
+        s = t + (((s - t) % 86400) + 86400 + 43200) % 86400 - 43200;
     if (zone && s != -1) {
-        K k = settings_.clock_key();
-        bool date = k == K::Year || k == K::Month || k == K::Day, held = net_agreed_ && net_agreed_();
-        int64_t u = net_utc_ ? net_utc_() : -1;
-        bool off = u >= 0 && std::llabs(u + z - w) >= 2, moves = place_ < 0 && !date && (u >= 0 || wall_timed_);
-        int64_t t = off ? u + z : w;
-        int64_t d = (((s - t) % 86400) + 86400 + 43200) % 86400 - 43200;
+        bool held = net_agreed_ && net_agreed_(), moves = place_ < 0 && !date && (u >= 0 || wall_timed_);
+        int64_t d = s - t;
         int64_t q = !moves ? 0
                            : (d >= 0 ? d + SettingsPage::kZoneStepS / 2 : d - SettingsPage::kZoneStepS / 2) /
                                  SettingsPage::kZoneStepS * SettingsPage::kZoneStepS;
         int64_t m = z + q;
-        bool ok = true;
-        if (held && (date || (!q && s != t)))
+        bool ok = true, refused = false;
+        if (held && (date || (!q && s != t))) {
+            refused = true;
             toast_.show(now, "clock not set", "");
-        else if (q && (m < SettingsPage::kZoneMinS || m > SettingsPage::kZoneMaxS))
+        } else if (q && (m < SettingsPage::kZoneMinS || m > SettingsPage::kZoneMaxS)) {
+            refused = true;
             toast_.show(now, "clock not set",
                         "zone past " + zone_word(m < 0 ? SettingsPage::kZoneMinS : SettingsPage::kZoneMaxS));
-        else if (q && set_clock_ && clock_to(t + q, true, (int32_t)m, off ? t + q - w : 0)) {
+        } else if (q && set_clock_ && clock_to(t + q, true, (int32_t)m, off ? t + q - w : 0)) {
             wall_timed_ = true;
             toast_.show(now, "zone set to " + zone_word((int32_t)m), "");
         } else if (q && set_clock_)
@@ -20321,13 +20283,15 @@ void App::apply_clock(int64_t now)
             toast_.show(now, "clock not set", "");
         }
         settings_.set_info(settings_info(), now);
-        return;
+        return ok && !refused;
     }
-    if (s == -1 || (set_clock_ && !clock_to(s, zone, z))) {
+    bool ok = s != -1 && (!set_clock_ || clock_to(s, zone, z));
+    if (!ok) {
         fprintf(stderr, "funeos: set clock failed\n");
         toast_.show(now, "clock not set", "");
     }
     settings_.set_info(settings_info(), now);
+    return ok;
 }
 
 bool App::apply_zone(int32_t n, int64_t now)
@@ -24074,7 +24038,7 @@ void App::close_overlay(int64_t now)
         overlay_land(now);
         return;
     }
-    if (over_motion() && now <= over_start_) {
+    if ((over_motion() && now <= over_start_) || (over_ == Over::Picker && picker_hold_)) {
         over_closing_ = true;
         overlay_settle(now);
         return;
@@ -24104,6 +24068,8 @@ void App::close_overlay(int64_t now)
         kb_from_ = over_moving_ ? kb_look(now - over_start_) : PanelLook{0, kOne};
     } else if (over_ == Over::Sheet) {
         sheet_from_ = over_moving_ ? sheet_look(now - over_start_) : SheetLook{};
+    } else if (over_ == Over::Picker) {
+        picker_a0_ = picker_xform(now - over_start_).angle;
     }
     over_closing_ = true;
     over_moving_ = true;
@@ -24121,7 +24087,7 @@ bool App::overlay_settle(int64_t now)
 {
     over_moving_ = false;
     if (over_closing_) {
-        bool jump = over_ == Over::Jump, kbd = over_ == Over::Keyboard;
+        bool jump = over_ == Over::Jump, kbd = over_ == Over::Keyboard, picked = over_ == Over::Picker;
 #ifdef FD_GL
         bool land = (over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Guard) && over_page_ok() &&
                     backend_.after() && pane_diffs() && !frames_hidden() && !toast_.visible(now);
@@ -24151,6 +24117,8 @@ bool App::overlay_settle(int64_t now)
         }
 #endif
         motion_end(now);
+        if (picked)
+            picker_sheet(now);
         return false;
     }
     bool owed = std::exchange(lift_owed_, false);
@@ -24204,8 +24172,6 @@ bool App::row_reopen(int64_t now)
     RowReturn r = row_return_;
     row_return_ = {};
     own_open_ = true;
-    if (r.kind == 1 && phase_ == Phase::Page && top() == PageId::Settings)
-        open_row_sheet(SettingsPage::Key::DateTime, r.key, now);
     if (r.kind == 2 && phase_ == Phase::Page)
         open_band_sheet(r.band, r.out, r.field, now);
     if (r.kind == 3 && r.track && lyrics_id() == r.track)
@@ -24429,10 +24395,6 @@ void App::keyboard_act(Keyboard::Act a, int64_t now)
                 if (settings_.set_balance(b, now))
                     settings_act(SettingsPage::Act::Changed, now);
             }
-        }
-        if (target == KbTarget::ClockField && settings_value_ != SettingsPage::Key::None) {
-            settings_.clock_typed(settings_value_, atoi(text.c_str()));
-            apply_clock(now);
         }
         return;
     }
@@ -25774,6 +25736,10 @@ void App::overlay_event(const Event& e, int64_t now)
     }
     if (over_moving_)
         return;
+    if (over_ == Over::Picker) {
+        picker_event(e, now);
+        return;
+    }
     if (over_ == Over::Keyboard) {
         keyboard_act(kbd_.event(e, now), now);
         return;
@@ -26649,15 +26615,6 @@ std::vector<AdjustHud::Col> App::adjust_cols(std::string& line1, std::string& li
         line2 = lyr_field_.text();
         return c;
     }
-    if (sheet_.row) {
-        SettingsPage::Key k = settings_.field();
-        for (const SettingsPage::Item& it : settings_.group(SettingsPage::Key::DateTime))
-            if (it.key == k)
-                c.push_back({row_upper(it.value), it.title, true, true});
-        line1 = "date/time";
-        line2 = settings_.value_of(SettingsPage::Key::DateTime);
-        return c;
-    }
     EqPane* q = band_pane();
     const EqPane::ERow* f = q ? q->field() : nullptr;
     int v = 0;
@@ -26774,6 +26731,11 @@ void App::adjust_sheet(int64_t now)
     over_ = Over::None;
     over_moving_ = over_closing_ = false;
     full_redraw("adjust_sheet");
+    sheet_back(now);
+}
+
+void App::sheet_back(int64_t now)
+{
     if (!rows_open())
         return;
     int f = menu_.focus();
@@ -26803,7 +26765,7 @@ void App::adjust_close(bool revert, int64_t now)
         over_moving_ = over_closing_ = false;
         over_dirty_ = true;
         EqPane* q = sheet_.band ? band_pane() : nullptr;
-        if (revert || sheet_.row || (sheet_.lyrics && !lyrics_sheet_ok())) {
+        if (revert || (sheet_.lyrics && !lyrics_sheet_ok())) {
             row_drop(now);
         } else if (sheet_.lyrics && lyr_field_.editing()) {
             int32_t v = lyr_field_.value();
@@ -26918,10 +26880,7 @@ void App::adjust_typed(int side, int64_t now)
     adj_hud_.drop();
     if (k == Adj::Field) {
         int i = menu_.edit();
-        if (sheet_.row)
-            row_drop(now);
-        else
-            row_accept(now);
+        row_accept(now);
         over_ = Over::Sheet;
         over_moving_ = over_closing_ = false;
         row_keyboard(i, now);
@@ -26980,6 +26939,101 @@ KbRequest App::balance_request(int s) const
     };
     return r;
 }
+
+void App::open_clock_picker(bool date, int64_t now)
+{
+    int64_t w = wall_ ? wall_() : (int64_t)time(nullptr);
+    picker_.open(date ? ClockPicker::Kind::Date : ClockPicker::Kind::Time, wall_tm(w),
+                 prefs().clock == ClockMode::H12, board::kHasNav, now);
+    begin_overlay(Over::Picker, now);
+}
+
+Xform App::picker_xform(int64_t e) const
+{
+    Xform xf;
+    if (!over_moving_)
+        return xf;
+    Scope scope(Fit::Std, "picker");
+    fx t = progress(e, overlay_dur());
+    xf.swivel = xf.cam = true;
+    xf.hinge = kPortraitH / 2;
+    xf.cx = fx_round(fx_mul(tok::motion_t7EyeX, fx_int(kPortraitW)));
+    xf.angle = over_closing_ ? fx_lerp(picker_a0_, tok::motion_pickerCloseAngle, curve(Curve::ExpIn2, t))
+                             : fx_lerp(tok::motion_pickerOpenAngle, 0, t);
+    xf.d = std::max(1, fx_round(to_px(over_closing_ ? tok::motion_perspective : tok::motion_t7Persp)));
+    return xf;
+}
+
+void App::picker_event(const Event& e, int64_t now)
+{
+    switch (e.kind) {
+    case Ev::KnobCw:
+    case Ev::KnobCcw:
+        if (board::kHasNav) {
+            picker_.key_step(e.kind == Ev::KnobCw ? 1 : -1, now);
+            over_dirty_ = true;
+        }
+        return;
+    case Ev::KnobSelect:
+        if (board::kHasNav)
+            picker_done(now);
+        return;
+    case Ev::TouchDown:
+    case Ev::TouchMove:
+    case Ev::TouchUp: {
+        ClockPicker::Act a = ClockPicker::Act::None;
+        {
+            Scope scope(Fit::Kept, "picker");
+            a = picker_.event(scoped(e), now);
+        }
+        over_dirty_ = true;
+        if (a == ClockPicker::Act::Done)
+            picker_done(now);
+        else if (a == ClockPicker::Act::Cancel)
+            close_overlay(now);
+        return;
+    }
+    default:
+        return;
+    }
+}
+
+void App::picker_done(int64_t now)
+{
+    if (picker_.changed() && !apply_clock(now)) {
+        over_dirty_ = true;
+        return;
+    }
+    close_overlay(now);
+}
+
+void App::picker_close()
+{
+    if (over_ != Over::Picker)
+        return;
+    picker_.drop();
+    over_ = Over::Sheet;
+    over_moving_ = over_closing_ = false;
+    over_dirty_ = true;
+}
+
+void App::picker_sheet(int64_t now)
+{
+    picker_.drop();
+    sheet_back(now);
+}
+
+void App::picker_tick(int64_t now)
+{
+    if (over_ != Over::Picker || over_closing_)
+        return;
+    bool was = picker_.stale(now) || pick_old_;
+    picker_.tick(now);
+    if (was || picker_.stale(now))
+        over_dirty_ = true;
+}
+
+bool App::picker_keys() const { return board::kHasNav && over_ == Over::Picker && !over_moving_; }
 
 void App::knob_back(int64_t now)
 {
@@ -27329,6 +27383,7 @@ void App::mode_leave(int64_t now)
     if (kbd_.active())
         kbd_.close();
     adjust_close(true, now);
+    picker_close();
     close_value_sheet(true, true, now);
     close_row_sheet(true, now);
     over_ = Over::None;
@@ -28197,6 +28252,11 @@ bool App::tab_tap(int up, int pivot, int64_t at, int64_t now, bool loop)
         adjust_step(adj_side_, up, true, now);
         return true;
     }
+    if (picker_keys()) {
+        picker_.key_col(up, now);
+        over_dirty_ = true;
+        return true;
+    }
     if (!tab_context())
         return false;
     pivot_key({pivot < 0 ? Ev::Prev : Ev::Next, at}, now, loop);
@@ -28253,7 +28313,7 @@ bool App::nav_event(Event& e, int64_t now)
         int v = e.kind == Ev::VolDown;
         if (!e.nav)
             return vol_tab_[v];
-        vol_tab_[v] = board::kHasNav && (tab_context() || adjust_coarse());
+        vol_tab_[v] = board::kHasNav && (tab_context() || adjust_coarse() || picker_keys());
         vol_held_[v] = false;
         return vol_tab_[v];
     }
@@ -29794,6 +29854,7 @@ void App::host_drop(int64_t now)
         pull_dismiss();
     kbd_.close();
     adjust_close(true, now);
+    picker_close();
     close_value_sheet(true, true, now);
     close_row_sheet(true, now);
     row_return_ = {};
@@ -30331,6 +30392,7 @@ void App::tick_at(int64_t now)
     }
     pull_warm(now);
     page_warm_set();
+    picker_warm();
     pull_snap_post();
     np_stage_tick();
 #endif
@@ -30389,6 +30451,7 @@ void App::tick_at(int64_t now)
     power_sync(now);
     if (!style_on()) {
         adjust_tick(now);
+        picker_tick(now);
     }
     if (!style_on() || vol_.visible(now)) {
         vol_prep(now);
@@ -31180,7 +31243,7 @@ void App::tick_at(int64_t now)
             if (style_.take_landed())
                 motion_end(now);
             if (!off_ && !po_) {
-                toast_.set_nav(nav_here() && !mini_);
+                toast_.set_nav((nav_here() || over_ == Over::Picker) && !mini_);
                 toast_.set_place(toast_place(now), now);
             }
         }
@@ -34031,6 +34094,7 @@ void App::screen_off(int64_t now)
     vol_tab_[0] = vol_tab_[1] = vol_held_[0] = vol_held_[1] = vol_guard_[0] = vol_guard_[1] = false;
     close_guard(now, false);
     adjust_close(false, now);
+    picker_close();
     close_value_sheet(false, true, now);
     if (EqPane* q = sheet_.choice ? band_pane() : nullptr)
         q->keep_pick();
@@ -34267,6 +34331,9 @@ const char* App::animating_term(bool pan) const
                toast_drawn_ != toast_.visible(now_) || (sheet_.lyrics && phase_ == Phase::Np && np_.animating(now_)))
                    ? "over_ == Over::Adjust: over_dirty_ || adj_hud_.moving(now_) || !adj..."
                    : nullptr;
+    if (over_ == Over::Picker &&
+        (picker_.stale(now_) || pick_old_ || toast_.moving(now_) || toast_drawn_ != toast_.visible(now_)))
+        return "over_ == Over::Picker && (picker_.stale(now_) || toast_.moving(now_...";
     if (over_ == Over::Keyboard && (toast_.moving(now_) || toast_drawn_ != toast_.visible(now_) || usb_pending_ ||
                                     storage_wanted() != storage_))
         return "over_ == Over::Keyboard && (toast_.moving(now_) || toast_drawn_ != ...";
@@ -34417,6 +34484,8 @@ const char* App::motion_term() const
         return "pulldown";
     if (over_ == Over::Adjust && adj_hud_.moving(now_))
         return "adjust";
+    if (over_ == Over::Picker && picker_.moving(now_))
+        return "picker";
     if (over_ != Over::None && (over_moving_ || menu_moving(now_) || over_thumb_fading(now_) || kbd_owed(now_)))
         return "overlay";
     if (bar_over() && nav_moving(now_))
@@ -47663,6 +47732,29 @@ void App::over_whole()
 void App::overlay_layer(int64_t now)
 {
     over_banded_ = false;
+    if (over_ == Over::Picker) {
+        if (backend_.moves_tiles()) {
+            prof::Scope pl(prof::Layer1);
+            Scope scope(Fit::Kept, "picker");
+            fonts_.begin_frame(-1);
+            picker_.sheet_sync(fonts_, glyphs_, now);
+            fonts_.begin_frame(kGlyphCap);
+        } else if (over_dirty_) {
+            prof::Scope pl(prof::Layer1);
+            over_renders_++;
+            fonts_.begin_frame(-1);
+            menu_scratch();
+            {
+                Scope scope(Fit::Kept, "picker");
+                Canvas lc = layer_canvas(layer_[1]);
+                picker_.render(lc, fonts_, glyphs_, now);
+            }
+            over_whole();
+            fonts_.begin_frame(kGlyphCap);
+        }
+        over_dirty_ = over_press_ = false;
+        return;
+    }
     if (over_ == Over::Jump || over_ == Over::Keyboard) {
         if (over_ == Over::Jump && over_dirty_) {
             jump_take(jump_);
@@ -47735,13 +47827,29 @@ Toast::Place App::toast_place(int64_t now) const
 namespace {
 
 constexpr uint16_t kOvPage = 64, kOvLayer = 65, kOvCover = 66, kOvGround = 67, kOvParts = 68, kOvLayerId = 69,
-                   kOvCoverId = 70, kOvPress = 71, kOvGridA = 73, kOvGridB = 74, kOvFan = 75, kOvRing = 76,
-                   kOvKeys = 77, kOvSaver = 78;
+                   kOvCoverId = 70, kOvPress = 71, kOvPick = 72, kOvGridA = 73, kOvGridB = 74, kOvFan = 75, kOvRing = 76,
+                   kOvKeys = 77, kOvSaver = 78, kOvPickText = 79;
 
-static_assert(layer_in(LayerBlock::Overlay, kOvPage) && layer_in(LayerBlock::Overlay, kOvSaver) &&
-                  kOvParts < kOvLayerId && kOvCoverId < kOvPress && kOvPress < kOvGridA && kOvGridB < kOvFan &&
-                  kOvFan + 1 == kOvRing && kOvRing + 1 == kOvKeys,
+static_assert(layer_in(LayerBlock::Overlay, kOvPage) && layer_in(LayerBlock::Overlay, kOvPickText) &&
+                  kOvParts < kOvLayerId && kOvCoverId < kOvPress && kOvPress < kOvPick && kOvPick < kOvGridA &&
+                  kOvGridB < kOvFan && kOvFan + 1 == kOvRing && kOvRing + 1 == kOvKeys && kOvKeys < kOvSaver &&
+                  kOvSaver < kOvPickText,
               "the overlay layer ids sit in the Overlay block");
+
+int pick_sheet(uint16_t id)
+{
+    return id == kOvPick ? (int)ClockPicker::Page : id == kOvPickText ? (int)ClockPicker::Text : -1;
+}
+
+constexpr uint16_t pick_op(int n)
+{
+    for (uint16_t id = App::kOverPage + 1; id <= App::kOverPress; id++)
+        if (id != App::kOverToast && id != App::kOverToastQuad && id != App::kOverToastGlow && n-- == 0)
+            return id;
+    return 0;
+}
+
+static_assert(pick_op(ClockPicker::kQuads) != 0, "the clock pages' ops fit the overlay op block beside the toast");
 
 int fan_sheet(uint16_t id) { return id == kOvFan || id == kOvRing ? id - kOvFan : -1; }
 
@@ -47803,6 +47911,8 @@ bool App::OverSrc::damage(uint16_t id, uint32_t v0, uint32_t v1, Rect& r) const
         return app->page_log_.span(v0, v1, r);
     if (id == kOvParts)
         return app->jparts_log_.span(v0, v1, r);
+    if (int k = pick_sheet(id); k >= 0)
+        return app->picker_.sheet_log(k).span(v0, v1, r);
     if (id == kPageList)
         return app->rest_src_.damage(id, v0, v1, r);
     if (id == kOvKeys) {
@@ -47818,6 +47928,8 @@ int App::OverSrc::damage_bands(uint16_t id, uint32_t v0, uint32_t v1, Rect* out,
         return app->page_log_.bands(v0, v1, out, cap);
     if (id == kOvParts)
         return app->jparts_log_.bands(v0, v1, out, cap, true);
+    if (int k = pick_sheet(id); k >= 0)
+        return app->picker_.sheet_log(k).bands(v0, v1, out, cap, true);
     if (id == kPageList)
         return app->rest_src_.damage_bands(id, v0, v1, out, cap);
     if (id == kOvKeys) {
@@ -48473,6 +48585,18 @@ bool App::OverSrc::layer(uint16_t id, LayerRef& r) const
         r.bind = LayerBind::Live;
         return true;
     }
+    if (int k = pick_sheet(id); k >= 0) {
+        Layer* l = app->picker_.sheet(k);
+        if (!l)
+            return false;
+        r.s = l->surface();
+        r.mask = l->mask.data();
+        r.key = tok::key_layer;
+        r.fmt = LayerFmt::Masked;
+        r.gen = app->picker_.sheet_ver(k);
+        r.bind = LayerBind::Live;
+        return true;
+    }
     if (int k = fan_sheet(id); k >= 0) {
         r.s = Keyboard::fan_view(k);
         r.mask = app->kbd_.fan_cov(k);
@@ -48531,6 +48655,8 @@ int App::over_ms(Over k, bool closing) const
         return closing ? sheet_out_ms() : sheet_in_ms();
     if (k == Over::Dialog || k == Over::Guard)
         return ms(closing ? tok::motion_dialogHide : tok::motion_dialog);
+    if (k == Over::Picker)
+        return ms(closing ? tok::motion_pickerClose : tok::motion_pickerOpen);
     if (closing)
         return jump_lead() + std::max({ms(tok::motion_jumpCloseIn), ms(tok::motion_jumpOut),
                                        ms(tok::motion_jumpPageInDelay + tok::motion_jumpPageIn)});
@@ -48618,7 +48744,8 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
     done = e >= dur;
     bool rest = !over_closing_ && done;
     uint32_t under = palette(over_scheme()).bg;
-    f.reset(under, over_ == Over::Jump ? "jump" : over_ == Over::Keyboard ? "kbd" : "overlay",
+    bool turns = over_ == Over::Picker && over_moving_ && !picker_hold_;
+    f.reset(under, over_ == Over::Jump ? "jump" : over_ == Over::Keyboard ? "kbd" : turns ? "turn" : "overlay",
             phase_ == Phase::Home ? -1 : (int)phase_, (int)over_, 0);
     jump_cut_ = false;
     uint32_t pv = page_quad_ver();
@@ -48826,6 +48953,18 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
             auto at = [&](int v, fx from) { return fx_round(from + fx_mul(s, fx_int(v))); };
             fill(kOverThumb, Rect{at(th.r.x0, xf.x), at(th.r.y0, xf.y), at(th.r.x1, xf.x), at(th.r.y1, xf.y)}, kWhite,
                  alpha256(fx_mul(th.a, o)));
+        }
+    } else if (over_ == Over::Picker) {
+        Xform xf = picker_xform(e);
+        if (over_moving_)
+            quad(kOverPage, kOvPage, kScreen, Xform{}, 256);
+        if (backend_.moves_tiles()) {
+            if (!picker_hold_ && (!over_moving_ || xf.front()))
+                picker_ops(f, xf, rest, now);
+        } else {
+            over_panel_ = kScreen;
+            if (!over_moving_ || xf.front())
+                quad(kOverPanel, kOvLayer, kScreen, xf, 256);
         }
     } else {
         jump_shown();
@@ -49083,6 +49222,72 @@ void App::over_show(Presenter& p, int64_t now, Rect clip)
         over_show_ = true;
 }
 
+uint32_t App::picker_whole(int sheet) const
+{
+    uint16_t id = sheet == ClockPicker::Page ? kOvPick : kOvPickText;
+    uint32_t v = picker_.sheet_ver(sheet), from = picker_.sheet_from(sheet);
+    if (!backend_.gpu_on() || backend_.cpu_run())
+        return v;
+    for (uint32_t back = 0; back < DamageLog::kDepth && v - back >= from && v > back; back++)
+        if (backend_.layer_whole(id, v - back))
+            return v - back;
+    uint32_t held = backend_.layer_held(id);
+    return held && held >= from && backend_.layer_whole(id, held) ? held : 0;
+}
+
+void App::picker_ops(Frame& f, const Xform& turn, bool rest, int64_t now)
+{
+    Scope scope(Fit::Kept, "picker");
+    uint32_t page = picker_whole(ClockPicker::Page), text = picker_whole(ClockPicker::Text);
+    pick_old_ = page != picker_.sheet_ver(ClockPicker::Page) || text != picker_.sheet_ver(ClockPicker::Text);
+    if (picker_.rising() >= 0)
+        picker_.rise(!picker_.rise_ready(text, now), now);
+    page = page ? page : picker_.sheet_ver(ClockPicker::Page);
+    ClockPicker::Quad qs[ClockPicker::kQuads];
+    int n = picker_.sheet_quads(text, over_moving_ && !over_closing_, now, qs);
+    if (turn.plain()) {
+        if (Op* o = f.add(OpKind::Fill, pick_op(0))) {
+            o->src = kScreen;
+            o->rgb = palette(ui_scheme()).elevated;
+            o->rest = rest;
+        }
+    } else {
+        Rect g = picker_.sheet_ground();
+        double t[9], m[9], sx = (double)kPortraitW / (g.x1 - g.x0), sy = (double)kPortraitH / (g.y1 - g.y0);
+        const double fit[9] = {sx, 0, -g.x0 * sx, 0, sy, -g.y0 * sy, 0, 0, 1};
+        turn.forward(t);
+        mat3_mul(t, fit, m);
+        const Hom* h = f.homography(m);
+        if (Op* o = h ? f.add(OpKind::Quad, pick_op(0)) : nullptr) {
+            o->layer = kOvPick;
+            o->version = page;
+            o->src = g;
+            o->xf = Xform::homography(h);
+            o->rest = rest;
+        }
+    }
+    for (int i = 0; i < n; i++) {
+        const ClockPicker::Quad& q = qs[i];
+        Op* o = f.add(OpKind::Quad, pick_op(i + 1));
+        if (!o)
+            return;
+        bool word = q.sheet == ClockPicker::Text;
+        int dx = q.x - q.src.x0, dy = q.y - q.src.y0;
+        o->layer = word ? kOvPickText : kOvPick;
+        o->version = !word ? page : q.up ? text : picker_.sheet_ver(ClockPicker::Text);
+        o->src = q.src;
+        o->a = q.a;
+        o->rest = rest;
+        if (!turn.plain()) {
+            o->xf = turn;
+            o->xf.hinge -= dy;
+            o->xf.cx -= dx;
+        }
+        o->xf.x = fx_int(dx);
+        o->xf.y = fx_int(dy);
+    }
+}
+
 #ifdef FD_GL
 int App::over_role(uint16_t layer)
 {
@@ -49097,7 +49302,7 @@ App::GpuLayer* App::over_gpu(int role)
 bool App::over_lowers() const
 {
     return over_landing_ || over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Guard ||
-           over_ == Over::Keyboard || over_ == Over::Jump || over_ == Over::PullDown;
+           over_ == Over::Keyboard || over_ == Over::Jump || over_ == Over::PullDown || over_ == Over::Picker;
 }
 
 bool App::over_page_ok() const
@@ -49348,6 +49553,8 @@ bool App::panel_bind(Rect at)
         l.opaque = !m;
         l.gen++;
         backend_.fit(l, gl::OvPanel);
+        log_info("funeos: gl over panel %d,%d to %d,%d, over %d, opaque %d\n", v.r.x0, v.r.y0, v.r.x1, v.r.y1,
+                 (int)over_, (int)l.opaque);
     }
     l.ver = over_ver_;
     l.rows = l.t.h;
@@ -49396,6 +49603,24 @@ bool App::kbd_hold()
     kbd_hold_ = over_ == Over::Keyboard && !over_closing_ && !kbd_fan_ && !keys_named_ && backend_.gpu_on() &&
                 !backend_.layer_whole(kOvKeys, kbd_.keys_seq()) && !backend_.warm_miss(kOvKeys);
     return kbd_hold_;
+}
+
+bool App::picker_hold()
+{
+    picker_hold_ = over_ == Over::Picker && over_moving_ && !over_closing_ && backend_.gpu_on() &&
+                   !backend_.cpu_run() && !(picker_.sheet(ClockPicker::Page) && picker_whole(ClockPicker::Page)) &&
+                   !backend_.warm_miss(kOvPick);
+    return picker_hold_;
+}
+
+void App::picker_warm()
+{
+    bool on = over_ == Over::Picker && picker_.sheet(ClockPicker::Page);
+    if (!on && !picker_warmed_)
+        return;
+    picker_warmed_ = on;
+    const uint16_t ids[] = {kOvPick, kOvPickText};
+    backend_.warm_layers(WarmBy::Picker, fd::Warm::Rest, &over_src_, ids, on ? 2 : 0);
 }
 
 bool App::over_land_post(int64_t now, Presenter& p, Rect& d)
@@ -50113,6 +50338,8 @@ void App::draw_overlay(int64_t now, Presenter& p)
         }
         over_start_ = std::max(over_start_, now);
     }
+    if (over_ == Over::Picker && picker_hold())
+        over_start_ = std::max(over_start_, now);
 #else
     gpu_cpu_tick();
 #endif
@@ -50208,7 +50435,8 @@ void App::draw_overlay(int64_t now, Presenter& p)
         if (step)
             lifting_ = lift_->step(now) && lift_->moving();
         bool dlg = over_ == Over::Dialog || over_ == Over::Guard, hold = dlg && hold_toast_up(now);
-        bool drawn = ((over_ == Over::Keyboard || over_ == Over::Sheet || (over_ == Over::Dialog && over_closing_)) &&
+        bool drawn = ((over_ == Over::Keyboard || over_ == Over::Sheet || over_ == Over::Picker ||
+                       (over_ == Over::Dialog && over_closing_)) &&
                       toast_.visible(now)) ||
                      hold;
         if (!over_closing_ && now - over_start_ >= overlay_dur()) {
@@ -50251,7 +50479,8 @@ void App::draw_overlay(int64_t now, Presenter& p)
         return;
     }
     bool dlg = over_ == Over::Dialog || over_ == Over::Guard, hold = dlg && hold_toast_up(now);
-    bool toasted = over_ == Over::Keyboard || over_ == Over::Sheet || hold || (dlg && hold_drawn_);
+    bool toasted =
+        over_ == Over::Keyboard || over_ == Over::Sheet || over_ == Over::Picker || hold || (dlg && hold_drawn_);
     bool drawn = dlg ? hold_drawn_ : toast_drawn_, up = dlg ? hold : toast_.visible(now);
     bool toast = toasted && (((!dlg || hold) && toast_.moving(now)) || drawn != up);
     if (toasted && drawn != up)
@@ -50737,6 +50966,7 @@ bool App::frame_storage(int64_t now)
         }
         if (wanted) {
             adjust_close(true, now);
+            picker_close();
             close_value_sheet(true, true, now);
             close_row_sheet(true, now);
             row_return_ = {};
@@ -51003,7 +51233,7 @@ void App::frame_at(int64_t now, Presenter& p)
             style_page(now, p);
             return;
         }
-    toast_.set_nav(nav_here() && !mini_);
+    toast_.set_nav((nav_here() || over_ == Over::Picker) && !mini_);
     toast_.set_place(toast_place(now), now);
     if (!style_on() && qp_rebuild_due())
         rebuild_quickplay();
@@ -57178,7 +57408,7 @@ void App::swipe_watch(const Event& in, int64_t now)
         swipe_over_ = Over::None;
         if (over_ != Over::None) {
             Gesture::Edge edge = gestures_on() ? edge_band(e.x) : Gesture::Edge::None;
-            bool kind = over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Jump ||
+            bool kind = over_ == Over::Sheet || over_ == Over::Dialog || over_ == Over::Jump || over_ == Over::Picker ||
                         (over_ == Over::PullDown && !pull_.moving(now)) ||
                         (over_ == Over::Adjust && !adj_hud_.closing() && adj_hud_.hit(in.x, in.y) == AdjustHud::None &&
                          adj_hud_.number_at(in.x, in.y) < 0);
@@ -58175,6 +58405,7 @@ void App::pair_confirm(const BtEvent& e, int64_t now)
     last_input_ = now;
     input_by_ = "pair";
     adjust_close(true, now);
+    picker_close();
     close_value_sheet(true, true, now);
     close_row_sheet(true, now);
     row_return_ = {};

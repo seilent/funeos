@@ -31,7 +31,9 @@ namespace {
 #define FD_SIG_TRUST "release"
 #endif
 
+#ifndef FD_SIG_NOMARK
 __attribute__((used)) const volatile char kTrustMark[] = "\nfuneos-trust " FD_SIG_TRUST "\n";
+#endif
 
 constexpr char kFwMagic[] = "FNFWSIG1";
 constexpr char kFwEnd[] = "FNFWEND1";
@@ -162,9 +164,15 @@ bool test_key(Purpose p, const uint8_t* id) { return in(release_table(p), id) ==
 
 std::string trust_mark()
 {
+#ifdef FD_SIG_NOMARK
+    std::string s = "\nfuneos-trust ";
+    s += FD_SIG_TRUST;
+    s += '\n';
+#else
     std::string s;
     for (size_t i = 0; i + 1 < sizeof kTrustMark; i++)
         s += kTrustMark[i];
+#endif
     return s;
 }
 

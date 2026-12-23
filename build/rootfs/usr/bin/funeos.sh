@@ -1471,7 +1471,14 @@ devtrust() {
     local want= got
     read -r want 2> /dev/null < "$r/etc/funeos/trust"
     [ -n "$want" ] || return 0
-    got=$(grep -x -F -e "funeos-trust release" -e "funeos-trust fwtest" -e "funeos-trust testkey" "$d/dev/funeos" 2> /dev/null)
+    got=$(tail -c 64 "$d/dev/funeos" 2> /dev/null | tail -n 1)
+    case $got in
+        "funeos-trust release" | "funeos-trust fwtest" | "funeos-trust testkey") ;;
+        *)
+            [ -z "$1" ] || say "dev binary ends in no trust line, its trust read by a whole file grep"
+            got=$(grep -x -F -e "funeos-trust release" -e "funeos-trust fwtest" -e "funeos-trust testkey" "$d/dev/funeos" 2> /dev/null)
+            ;;
+    esac
     got=${got#funeos-trust }
     [ "$got" = "$want" ] && return 0
     case $got in

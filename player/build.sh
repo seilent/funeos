@@ -975,10 +975,11 @@ if [[ $what == arch ]]; then
 fi
 
 binary() {
-    local b=$1 f x c k new=0 pad=0
+    local b=$1 f x c k new=0 pad=0 pl=0
     local -a h=()
     shift
     k=${b%/*}/obj/${b##*/}.link
+    [[ ${b##*/} != funeos ]] || pl=1
     for f in "$@"; do
         case $f in
             -L*)
@@ -992,7 +993,8 @@ binary() {
         esac
     done
     c=$(printf '%s\n' "$@"; ((${#h[@]} == 0)) || md5sum "${h[@]}" 2>&1)
-    if [[ -f $b && -f $k ]] && [[ $(< "$k") == "$c" ]]; then
+    ((pl == 0)) || c+=$'\n'"trust trailer $trust"
+    if [[ -f $b && -f $k ]] && [[ $(< "$k") == "$c" ]] && { ((pl == 0)) || trust_end "$b"; }; then
         for f in "$@"; do
             [[ $f == *.o ]] || continue
             [[ -f $f && ! $f -nt $b ]] || { new=1; break; }
@@ -1002,7 +1004,22 @@ binary() {
     mkdir -p "${k%/*}"
     $ccache "$@" -o "$b.$BASHPID.tmp" &&
         { ((pad == 0)) || "$here/tools/tlspad.sh" "$cache/$tc_name/bin/$tc_host-readelf" "$b.$BASHPID.tmp" "$b"; } &&
+        { ((pl == 0)) || trust_line >> "$b.$BASHPID.tmp"; } &&
         mv "$b.$BASHPID.tmp" "$b" && printf '%s\n' "$c" > "$k"
+}
+
+trust_line() {
+    printf '\nfuneos-trust %s\n' "$trust"
+}
+
+trust_end() {
+    cmp -s <(tail -c $((${#trust} + 15)) "$1") <(trust_line)
+}
+
+trust_tail() {
+    trust_end "$1" && return 0
+    echo "build.sh: $1 does not end in its trust line funeos-trust $trust" >&2
+    return 1
 }
 
 stale() {
@@ -1140,7 +1157,9 @@ compile() {
     pool object "$dir/obj/sig0_sig.cpp.o" "$cxx" "${flags[@]}" "${sflags[@]}" -I"$out/sig" -DFD_NET_TEST=0 -DFUNEOS_SEQ="$seq" "${skey[@]}" \
         "$@" -c "$here/sig/sig.cpp"
     local sobj0=("$dir/obj/sig0_sig.cpp.o")
-    nobj+=("${sobj0[@]}" "${mobj0[@]}")
+    pool object "$dir/obj/sig1_sig.cpp.o" "$cxx" "${flags[@]}" "${sflags[@]}" -I"$out/sig" -DFD_NET_TEST=0 -DFUNEOS_SEQ="$seq" "${skey[@]}" \
+        -DFD_SIG_NOMARK "$@" -c "$here/sig/sig.cpp"
+    nobj+=("$dir/obj/sig1_sig.cpp.o" "${mobj0[@]}")
     for s in "${lib[@]}" "${con_helper[@]}" "${web_srv[@]}" gfx/stb.cpp app/main.cpp "${tools[@]}" "${rescue_only[@]}"; do
         local o=$dir/obj/${s//\//_}.o
         local extra=()
@@ -1344,6 +1363,7 @@ compile() {
             tc=$(python3 "$here/sig/keys.py" --trust "$repo/build/sign" "$dir/$f") || return 1
             [[ $tc == "$trust" ]] || { echo "build.sh: $dir/$f is a $tc build, want $trust" >&2; return 1; }
         done
+        trust_tail "$dir/funeos" || return 1
     fi
     return 0
 }
@@ -1833,6 +1853,12 @@ build_dev() {
             "$d/funeos-gcprobe" "$d/funeos-gc2d" "$d/funeos-blitbench" "$d/funeos-gl" "$d/funeos-gltest" "$d/funeos-glerr"
         ((net)) && "$bin/$tc_host-strip" "$d/funeos-svcprobe" "$d/funeos-svcexe" "$d/funeos-svcdemo" \
             "$d/funeos-canvastest" "$d/funeos-web"
+        trust_line >> "$d/funeos" && trust_tail "$d/funeos" || { rm -f "${d:?}/funeos"; exit 1; }
+        [[ $(python3 "$here/sig/keys.py" --trust "$repo/build/sign" "$d/funeos") == "$trust" ]] || {
+            echo "build.sh: $d/funeos is not a $trust build with one trust mark after its strip, removed" >&2
+            rm -f "${d:?}/funeos"
+            exit 1
+        }
         [[ ${pred[reader]} == 1 ]] && no_host_form "$d"
         local outs
         mapfile -t outs < <(find "$d" -maxdepth 1 -type f -name 'funeos*' ! -name '*.map' | sort)

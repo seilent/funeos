@@ -7,7 +7,11 @@ tr -d '\000' 2> /dev/null < "$bin" | grep -q -F 'funeos: auto step' ||
 want=
 read -r want 2> /dev/null < /etc/funeos/trust
 if [ -n "$want" ] && [ "$bin" != /usr/bin/funeos ]; then
-    got=$(grep -x -F -e "funeos-trust release" -e "funeos-trust fwtest" -e "funeos-trust testkey" "$bin" 2> /dev/null)
+    got=$(tail -c 64 "$bin" 2> /dev/null | tail -n 1)
+    case $got in
+        "funeos-trust release" | "funeos-trust fwtest" | "funeos-trust testkey") ;;
+        *) got=$(grep -x -F -e "funeos-trust release" -e "funeos-trust fwtest" -e "funeos-trust testkey" "$bin" 2> /dev/null) ;;
+    esac
     got=${got#funeos-trust }
     case $got in
         release | fwtest | testkey) ;;

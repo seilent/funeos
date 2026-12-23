@@ -1116,6 +1116,13 @@ void App::menu_hold_render(int64_t now)
     fonts_.begin_frame(-1);
     render_menu_layer(now, 0, -1);
     menu_level();
+    if constexpr (board::kMipPan && !kPanFront) {
+        uint8_t* m = mask_of(layer_[1]);
+        mip_blocks(layer_[1].surface(), m, kScreen, menu_key(m), kScreen, menu0_);
+    }
+    menu_whole_ = true;
+    menu_whole_gen_ = layer1_gen_;
+    menu_whole_sig_ = menu_sig(now, false);
     menu_sig_ = menu_owed_ ? 0 : menu_sig(now);
     menu_builds_++;
     menu_stale_ = false;
@@ -1158,9 +1165,7 @@ bool App::menu_held(int64_t now, int watermark_a)
         else if (hg)
             hg->level(0);
     }
-#ifdef FD_GL
     menu_rs_.assign(rs, rs + n);
-#endif
     if (n > 0) {
         prof::Scope pl(prof::Layer1);
         Owed o(fonts_, menu_owed_);
@@ -1855,23 +1860,24 @@ bool App::pan_layers(bool front, int64_t now)
     if (front)
         qp_.ensure_visible(now, 0);
     fonts_.begin_frame(-1);
-#ifdef FD_GL
-    int menu_part = front && menu_run_.stage >= 2 && menu_run_.gen == layer1_gen_ &&
-                            menu_run_.sig == menu_sig(now, false)
-                        ? menu_band_
-                        : -1;
-#endif
+    bool run = front && menu_run_.stage >= 2 && menu_run_.gen == layer1_gen_,
+         whole = front && menu_whole_ && menu_whole_gen_ == layer1_gen_ && menu1_.built && menu_band_ >= menu1_.r.y1;
+    uint64_t msig = run || whole ? menu_sig(now, false) : 0;
+    int menu_part = (run && menu_run_.sig == msig) || (whole && menu_whole_sig_ == msig) ? menu_band_ : -1;
+    menu_whole_ = false;
     bool held = menu_held(now, 0);
     if (!held)
         render_menu_layer(now, 0, board::kMipPan ? -1 : now);
-#ifdef FD_GL
     menu_part_ = held ? menu_part : -1;
     if (menu_part_ >= 0) {
-        for (Rect r : menu_rs_)
-            mip_update(layer_[1].surface(), mask_of(layer_[1]), r, menu1_);
+        uint8_t* mm = mask_of(layer_[1]);
+        for (Rect r : menu_rs_) {
+            mip_update(layer_[1].surface(), mm, r, menu1_);
+            if constexpr (board::kMipPan && !kPanFront)
+                mip_blocks(layer_[1].surface(), mm, kScreen, menu_key(mm), r, menu0_);
+        }
         menu1_touch(menu_rs_.data(), (int)menu_rs_.size());
     }
-#endif
     const char* miss = qp_miss(front);
     if (!miss && !pan_held_ && qp_art_moved(now))
         miss = "art";
@@ -2750,13 +2756,10 @@ void App::pan_levels()
             lm_ = {mip_view(ms, mm, kScreen, menu_key(mm), &menu0_), mip_view(menu1_)};
         } else if (pan_front_) {
             menu_level_ok_ = false;
-            int part = -1;
-#ifdef FD_GL
-            part = menu_part_;
+            int part = menu_part_;
             if (part >= 0)
                 log_info("funeos: pan menu level kept rows %d of %d\n", part - menu1_.r.y0,
                          menu1_.r.y1 - menu1_.r.y0);
-#endif
             if (part < 0) {
                 level_start(menu1_, kScreen, true, menu_key(mm), menu_band_);
             } else if (part >= menu1_.r.y1) {

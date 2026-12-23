@@ -5341,10 +5341,13 @@ private:
     int64_t pan_held_at_ = -1;
     bool press_return_on_ = true, pan_clip_on_ = true;
     bool pan_cut_on_ = true, pan_ring_on_ = true;
-#ifdef FD_GL
-    int64_t menu_l0_ = -1;
     int menu_part_ = -1;
     std::vector<Rect> menu_rs_;
+    bool menu_whole_ = false;
+    uint32_t menu_whole_gen_ = 0;
+    uint64_t menu_whole_sig_ = 0;
+#ifdef FD_GL
+    int64_t menu_l0_ = -1;
     bool pan_step_ = false, motion_step_ = false;
     int pan_step_n_ = 0;
 #endif

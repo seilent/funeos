@@ -764,6 +764,19 @@ bool mix_quad(const Op& q, const LayerRef& l)
 
 template <class S, class Fn> void rect_rows(const S& s, Rect r, Fn fn);
 
+bool swivel_quad(const Op& q, const LayerRef& l, Tgt& t, Rect c)
+{
+    const Xform& xf = q.xf;
+    bool px_whole = (xf.x & (kOne - 1)) == 0 && (xf.y & (kOne - 1)) == 0,
+         masked = l.fmt == LayerFmt::Masked && l.mask;
+    if (q.sample != Sample::Nearest || toned(q) || xf.d <= 0 || !xf.front() || xf.scale != kOne || !px_whole ||
+        (!masked && l.fmt != LayerFmt::Opaque))
+        return false;
+    swivel_part(l.s, l.ox, l.oy, masked ? l.mask : nullptr, l.key, q.src, t.s, c, xf.angle, xf.hinge, xf.d,
+                xf.camera(), xf.x >> kFxBits, (xf.y >> kFxBits) + xf.rows_y(), q.a, l.under, l.mix);
+    return true;
+}
+
 bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t, Rect clip, FrameScratch& sc,
               const Band* band = nullptr, const ColSpan* skip = nullptr, bool bare = false)
 {
@@ -777,6 +790,12 @@ bool run_quad(const Frame& f, bool first, const Op& q, const LayerRef& l, Tgt& t
 #endif
     )
         return affine_quad(q, l, t, c, sc) || hom_mix(q, l, t, c, sc) || (!toned(q) && hom_quad(q, l, t, c));
+    if (xf.swivel
+#ifdef FD_RESCUE
+        && cut_path(q)
+#endif
+        && swivel_quad(q, l, t, c))
+        return true;
     if (q.part && (l.keyed || l.fmt == LayerFmt::Opaque)
 #ifdef FD_RESCUE
         && cut_path(q)

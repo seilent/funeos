@@ -1964,7 +1964,7 @@ rec_deps() {
     fetch "$qr_url/qrcodegen.h" "$qr_dir/qrcodegen.h" "$qr_h_sha"
     fetch "$font_url" "$cache/Selawik_Release.zip" "$font_sha"
     mkdir -p "$out/fonts"
-    unzip -o -q -j "$cache/Selawik_Release.zip" selawkl.ttf selawk.ttf selawkb.ttf selawksl.ttf -d "$out/fonts"
+    unzip -o -q -j "$cache/Selawik_Release.zip" selawkl.ttf selawk.ttf selawkb.ttf selawksl.ttf selawksb.ttf -d "$out/fonts"
     fetch "$ofl_url" "$cache/Selawik-LICENSE.txt" "$ofl_sha"
     cp "$cache/Selawik-LICENSE.txt" "$out/fonts/OFL.txt"
     shaper_src

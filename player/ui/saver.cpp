@@ -1424,7 +1424,7 @@ const std::vector<Saver::Spec>& Saver::specs()
         FD_LANX(E, E2, 0, Album, Title, kReg, kBold, tok::saverRowE, true, Plain, 0, 0, 0, 0, 0, tok::saverE2Period,
                 0, 0, 0, 0, 0, false, false, true, 0, 0, true),
         FD_LANX(E, E3, 0, Artist, None, kSemi, kSemi, tok::saverSmallE, true, Plain, 0, 0, 0, 2, 0, 0, tok::saverE3Gap),
-        named(Spec{E, 0, S::Title, S::Time, weight_of(tok::type_saverFourth_style), kBold, tok::type_saverFourth_size,
+        named(Spec{E, 0, S::Title, S::Time, role::saverFourth.weight, kBold, tok::type_saverFourth_size,
                    tok::motion_saverE4Speed, tok::motion_saverE4In, tok::saverFourthBaseline,
                    tok::motion_saverE4Whoosh, true, Look::Plain, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, false, false,
                    0, 0, false, false, true},

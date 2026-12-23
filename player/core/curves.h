@@ -10,6 +10,8 @@ enum class Curve {
     ExpIn1,
     ExpOut1,
     ExpIn15,
+    ExpIn2,
+    ExpInOut2,
     Decel,
     Strip,
     Sine,
@@ -32,6 +34,7 @@ enum class Curve {
 };
 
 fx curve(Curve c, fx t);
+fx exp_in(fx k, fx t);
 fx sin_deg(fx deg);
 fx cos_deg(fx deg);
 

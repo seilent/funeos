@@ -68,7 +68,7 @@ struct Xform {
     bool plain() const { return scale == kOne && angle == 0 && !hom; }
     int rows_y() const { return rows_y_; }
     bool still() const { return x == 0 && y == 0 && rows_y_ == 0; }
-    int camera() const { return cam ? cx : hinge; }
+    int camera() const { return cam ? cx : swivel ? 0 : hinge; }
     bool front() const;
     bool operator==(const Xform& o) const
     {

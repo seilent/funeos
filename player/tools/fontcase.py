@@ -123,7 +123,7 @@ def sources():
     rescue = fallback_faces(read(RESCUE_CPP), RESCUE_CPP)
     if rescue != fall:
         die('the fallback faces differ: %s in %s, %s in %s' % (' '.join(fall), MAIN_CPP, ' '.join(rescue), RESCUE_CPP))
-    if len(prim) != 4 or not fall:
+    if len(prim) != 5 or not fall:
         die('%d kFaceFiles names in %s and %d fallback faces in %s' % (len(prim), FONT_CPP, len(fall), MAIN_CPP))
     return prim, serif, fall, (han_files, tables[han_name]), saver
 

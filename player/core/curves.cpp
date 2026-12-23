@@ -70,6 +70,8 @@ enum Tab {
     TExpIn1,
     TExpOut1,
     TExpIn15,
+    TExpIn2,
+    TExpInOut2,
     TDecel,
     TStrip,
     TSine,
@@ -100,6 +102,10 @@ constexpr double eval(int k, double t)
         return 1 - (cexp(1 - t) - 1) / (cexp(1) - 1);
     case TExpIn15:
         return (cexp(15 * t) - 1) / (cexp(15) - 1);
+    case TExpIn2:
+        return (cexp(2 * t) - 1) / (cexp(2) - 1);
+    case TExpInOut2:
+        return t < 0.5 ? (cexp(4 * t) - 1) / (cexp(2) - 1) / 2 : 1 - (cexp(4 * (1 - t)) - 1) / (cexp(2) - 1) / 2;
     case TDecel:
         return bezier(0.1, 0.9, 0.2, 1.0, t);
     case TStrip:
@@ -198,6 +204,10 @@ fx curve(Curve c, fx t)
         return lookup(TExpOut1, t);
     case Curve::ExpIn15:
         return lookup(TExpIn15, t);
+    case Curve::ExpIn2:
+        return lookup(TExpIn2, t);
+    case Curve::ExpInOut2:
+        return lookup(TExpInOut2, t);
     case Curve::Decel:
         return lookup(TDecel, t);
     case Curve::Strip:
@@ -245,6 +255,15 @@ fx curve(Curve c, fx t)
         return lookup(TLevel, t);
     }
     return t;
+}
+
+fx exp_in(fx k, fx t)
+{
+    t = fx_clamp(t, 0, kOne);
+    if (k == 0)
+        return t;
+    double e = (double)k / kOne, y = (cexp(e * t / kOne) - 1) / (cexp(e) - 1);
+    return (fx)(y * kOne + 0.5);
 }
 
 fx sin_deg(fx deg)

@@ -55,9 +55,9 @@ constexpr unsigned long kSquashfsMagic = 0x73717368;
 constexpr uint64_t kCopyBlock = 131072;
 constexpr size_t kTableCap = 64;
 
-const char* kFaceFiles[Fonts::kPrimFaces] = {"selawkl.ttf", "selawk.ttf", "selawkb.ttf", "selawksl.ttf"};
+const char* kFaceFiles[Fonts::kPrimFaces] = {"selawkl.ttf", "selawk.ttf", "selawkb.ttf", "selawksl.ttf", "selawksb.ttf"};
 const char* kSerifFace = "NotoSerifJP-Regular.otf";
-static_assert((int)Weight::SemiLight + 1 == Fonts::kPrimFaces);
+static_assert((int)Weight::SemiBold + 1 == Fonts::kPrimFaces);
 const char* kStyleFiles[Fonts::kStyleFaces] = {"Gabarito-Regular.ttf", "Gabarito-Medium.ttf", "Gabarito-SemiBold.ttf",
                                                "Gabarito-Bold.ttf", "Gabarito-ExtraBold.ttf"};
 static_assert((int)Weight::StyleRegular == Fonts::kPrimFaces);

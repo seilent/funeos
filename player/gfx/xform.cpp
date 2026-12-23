@@ -31,6 +31,8 @@ bool mat3_invert(const double* a, double* out)
 
 bool Xform::front() const
 {
+    if (swivel)
+        return cos_deg(angle) > 0;
     return turn_lift(cos_deg(angle), sin_deg(angle), camera(), hinge, d ? d : 1, -z) > 0;
 }
 
@@ -43,7 +45,7 @@ void Xform::inverse(double* m, bool kernel) const
             std::fill(m, m + 9, 0.0);
         return;
     }
-    if (swivel ? cam : ((camera() != hinge || z) && !front())) {
+    if (!swivel && (camera() != hinge || z) && !front()) {
         std::fill(m, m + 9, 0.0);
         return;
     }
@@ -60,7 +62,8 @@ void Xform::inverse(double* m, bool kernel) const
                     h * c - h + h * cam_x * s / dd + cam_x * cz * (1 - c) / dd + cz * s, -es,
                     c + (cam_x - h) * s / dd + cz * (1 - c) / dd, es * h - eye * cz * (1 - c) / dd, -s / dd, 0,
                     c + cam_x * s / dd};
-    double ax[9] = {c, 0, 0, 0, 1 - h * s / dd, h * c - h + h * h * s / dd, 0, -s / dd, c + h * s / dd};
+    double ax[9] = {c, -cam_x * s / dd, cam_x * h * s / dd, 0, 1 - h * s / dd, h * c - h + h * h * s / dd, 0, -s / dd,
+                    c + h * s / dd};
     mat3_mul(swivel ? ax : ay, sm, m);
 }
 

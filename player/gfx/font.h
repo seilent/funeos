@@ -41,6 +41,7 @@ enum class Weight {
     Regular,
     Bold,
     SemiLight,
+    SemiBold,
     StyleRegular,
     StyleMedium,
     StyleSemiBold,
@@ -48,7 +49,7 @@ enum class Weight {
     StyleExtraBold
 };
 constexpr uint16_t weight_bit(Weight w) { return (uint16_t)(1u << (int)w); }
-constexpr uint16_t kAllWeights = 0x1FF;
+constexpr uint16_t kAllWeights = 0x3FF;
 static_assert(kAllWeights == (1u << ((int)Weight::StyleExtraBold + 1)) - 1, "kAllWeights holds one bit per Weight");
 enum class Case { Lower, Upper, Mixed };
 enum class Need { Hold, Visible, Predicted, Warm };
@@ -192,7 +193,7 @@ struct AlphaRows {
 class Fonts {
 public:
     static constexpr uint64_t kCopyItem = 0xFFull << 56;
-    static constexpr int kPrimFaces = 4;
+    static constexpr int kPrimFaces = 5;
     static constexpr int kStyleFaces = 5;
 
     Fonts();
@@ -580,7 +581,7 @@ private:
     static float factor(int px, int bucket);
 
     Face prim_[kPrimFaces];
-    int prim_at_[kPrimFaces + kStyleFaces] = {0, 1, 2, 3, (int)Weight::Regular, (int)Weight::Regular,
+    int prim_at_[kPrimFaces + kStyleFaces] = {0, 1, 2, 3, 4, (int)Weight::Regular, (int)Weight::Regular,
                                               (int)Weight::Bold, (int)Weight::Bold, (int)Weight::Bold};
     std::deque<Face> fall_;
     size_t saver_at_ = 0;

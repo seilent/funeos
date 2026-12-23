@@ -1270,24 +1270,59 @@ template <class F, class L> void draw_sprite(CanvasT<F, L>& c, const SpriteT<F, 
     }
 }
 
+namespace {
+
+bool swivel_at(fx c, fx sn, int hinge, int d, int ys, int& sy, int64_t& w)
+{
+    int64_t den = c + (int64_t)ys * sn / d;
+    if (den <= 0)
+        return false;
+    sy = hinge + (int)(((int64_t)ys * kOne * kOne / den + kHalf) >> kFxBits);
+    w = ((int64_t)c << kFxBits) / den;
+    return true;
+}
+
+struct SwivelRun {
+    int src = 0, x0 = 0, n = 0;
+    uint32_t acc = 0, step = 0;
+};
+
+bool swivel_run(fx c, fx sn, int hinge, int d, int cam, int tx, int ty, int ox, int y, Rect part, Rect clip,
+                SwivelRun& r)
+{
+    int sy;
+    int64_t w;
+    if (!swivel_at(c, sn, hinge, d, y - ty - hinge, sy, w) || sy < part.y0 || sy >= part.y1 || w <= 0)
+        return false;
+    int64_t at = (int64_t)cam * (kOne - w) + kHalf - (int64_t)tx * w;
+    int64_t lo = -floor_div(at - ((int64_t)part.x0 << kFxBits), w);
+    int64_t hi = -floor_div(at - ((int64_t)part.x1 << kFxBits), w);
+    int x0 = (int)std::clamp<int64_t>(lo, clip.x0, clip.x1), x1 = (int)std::clamp<int64_t>(hi, x0, clip.x1);
+    if (x0 >= x1)
+        return false;
+    r.src = sy;
+    r.x0 = x0;
+    r.n = x1 - x0;
+    r.acc = (uint32_t)(at + x0 * w - ((int64_t)ox << kFxBits));
+    r.step = (uint32_t)w;
+    return true;
+}
+
+}
+
 void swivel_cols(fx angle, int hinge, int d, SwivelCol* cols)
 {
     fx c = cos_deg(angle), sn = sin_deg(angle);
     for (int y = 0; y < kPortraitH; y++) {
         SwivelCol& k = cols[y];
-        int ys = y - hinge;
-        int64_t den = c + (int64_t)ys * sn / d;
-        if (den <= 0) {
-            k.src = -1;
-            continue;
-        }
-        int sy = hinge + (int)(((int64_t)ys * kOne * kOne / den + kHalf) >> kFxBits);
-        if (sy < 0 || sy >= kPortraitH) {
+        int sy;
+        int64_t w;
+        if (!swivel_at(c, sn, hinge, d, y - hinge, sy, w) || sy < 0 || sy >= kPortraitH) {
             k.src = -1;
             continue;
         }
         k.src = sy;
-        k.w = (fx)(((int64_t)c << kFxBits) / den);
+        k.w = (fx)w;
     }
 }
 
@@ -1305,6 +1340,74 @@ void swivel(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, const uint8
 {
     prof::Scope ps(prof::Swivel);
     swivel_into(page, layer, mask, dst, cols, bg, base_a, a, motion);
+}
+
+template <class F, class L>
+void swivel_part(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, uint32_t key, Rect part,
+                 const SurfaceT<F, L>& dst, Rect clip, fx angle, int hinge, int d, int cam, int tx, int ty, int a,
+                 uint32_t under, int mix)
+{
+    static_assert(!std::is_same_v<L, Rot>);
+    prof::Scope ps(prof::Swivel);
+    using T = typename F::T;
+    part = part.intersect(Rect{ox, oy, ox + src.w, oy + src.h});
+    clip = clip.intersect(dst.rect());
+    if (part.empty() || clip.empty() || a <= 0 || d <= 0)
+        return;
+    a = std::min(a, 256);
+    mix = std::clamp(mix, 0, 256);
+    fx c = cos_deg(angle), sn = -sin_deg(angle);
+    int k5 = alpha5(a);
+    T kp = F::pack(key), up = F::pack(under);
+    auto mixed = [&](T v) { return mix < 256 ? F::blend(up, v, mix) : v; };
+    auto opaque = [&](T o, const T* s, const uint8_t*, int sx) -> T {
+        T v = mixed(s[sx]);
+        if (a >= 256)
+            return v;
+        if constexpr (std::is_same_v<F, R565>)
+            return lerp565(o, v, k5);
+        else
+            return F::blend(o, v, a);
+    };
+    auto masked = [&](T o, const T* s, const uint8_t* m, int sx) -> T {
+        int k = m[sx];
+        if (!k)
+            return o;
+        T v = mixed(s[sx]);
+        if (k >= 255 && a >= 256)
+            return v;
+        if constexpr (std::is_same_v<F, R565>)
+            return over_ground5q(o, v, k, kp, k5);
+        else
+            return over_ground256q(o, v, k, kp, a);
+    };
+    auto rows = [&](auto px) {
+        for (int y = clip.y0; y < clip.y1; y++) {
+            SwivelRun r;
+            if (!swivel_run(c, sn, hinge, d, cam, tx, ty, ox, y, part, clip, r))
+                continue;
+            size_t at = (size_t)(r.src - oy) * src.stride;
+            const T* s = src.px + at;
+            const uint8_t* m = mask ? mask + at : nullptr;
+            T* o = dst.row(y) + (r.x0 - dst.x0);
+            uint32_t acc = r.acc, step = r.step;
+            auto tap = [&](int i) -> T {
+                int sx = (int)(acc >> kFxBits);
+                acc += step;
+                return px(o[i], s, m, sx);
+            };
+            if constexpr (std::is_same_v<T, uint16_t>) {
+                pair_span(o, 0, r.n, tap);
+            } else {
+                for (int i = 0; i < r.n; i++)
+                    o[i] = tap(i);
+            }
+        }
+    };
+    if (mask)
+        rows(masked);
+    else
+        rows(opaque);
 }
 
 using SR = SurfaceT<X888, Rows>;
@@ -1334,5 +1437,9 @@ template void project_sprite<R565, Rows>(const S16&, const uint8_t*, Rect, const
 template void draw_sprite<R565, Rows>(CanvasT<R565, Rows>&, const SpriteT<R565, Rows>&, int, int, int);
 template void swivel<R565, Rows>(const S16&, const S16&, const uint8_t*, const S16&, const SwivelCol*, uint32_t, int,
                                  int, bool);
+template void swivel_part<R565, Rows>(const S16&, int, int, const uint8_t*, uint32_t, Rect, const S16&, Rect, fx, int,
+                                      int, int, int, int, int, uint32_t, int);
+template void swivel_part<X888, Rows>(const SR&, int, int, const uint8_t*, uint32_t, Rect, const SR&, Rect, fx, int,
+                                      int, int, int, int, int, uint32_t, int);
 
 }

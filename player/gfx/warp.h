@@ -133,5 +133,9 @@ void swivel(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, const Surfa
 template <class F = LiveF, class L = LiveL>
 void swivel(const SurfaceT<F, L>& page, const SurfaceT<F, L>& layer, const uint8_t* mask, const SurfaceT<F, L>& dst,
             const SwivelCol* cols, uint32_t bg, int base_a256, int a256, bool motion = false);
+template <class F = LiveF, class L = LiveL>
+void swivel_part(const SurfaceT<F, L>& src, int ox, int oy, const uint8_t* mask, uint32_t key, Rect part,
+                 const SurfaceT<F, L>& dst, Rect clip, fx angle_deg, int hinge_px, int d_px, int cam_px, int tx,
+                 int ty, int a256, uint32_t under, int mix);
 
 }

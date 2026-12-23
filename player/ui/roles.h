@@ -6,7 +6,7 @@
 namespace fd {
 
 inline constexpr int kStemUpem = 2048;
-inline constexpr int kStem[Fonts::kPrimFaces] = {92, 164, 316, 128};
+inline constexpr int kStem[] = {92, 164, 316, 128};
 
 constexpr fx stem_px(Weight w, int px) { return (fx)((int64_t)kStem[(int)w] * fx_int(px) / kStemUpem); }
 
@@ -50,13 +50,21 @@ struct Role {
     }
 };
 
+Weight unknown_weight_word(std::string_view s);
+
 constexpr Weight weight_of(std::string_view s)
 {
     if (s == "Light")
         return Weight::Light;
+    if (s == "Regular")
+        return Weight::Regular;
     if (s == "Bold")
         return Weight::Bold;
-    return s == "SemiLight" ? Weight::SemiLight : Weight::Regular;
+    if (s == "SemiLight")
+        return Weight::SemiLight;
+    if (s == "SemiBold")
+        return Weight::SemiBold;
+    return unknown_weight_word(s);
 }
 constexpr Case case_of(const char* s) { return s[0] == 'l' ? Case::Lower : s[0] == 'u' ? Case::Upper : Case::Mixed; }
 

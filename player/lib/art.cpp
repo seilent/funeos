@@ -8647,8 +8647,13 @@ void ArtService::run()
                 ack_ = gen_.load();
             if (quit_)
                 return;
-            if (!held_)
+            if (!held_) {
+                if (enter_hold_) {
+                    enter_wait(l);
+                    continue;
+                }
                 break;
+            }
             if (boot_file()) {
                 if (enter_hold_) {
                     enter_wait(l);
@@ -8765,6 +8770,8 @@ void ArtService::run()
             waiting_ = false;
             if (quit_)
                 break;
+            if (enter_hold_ && !(held_ && ack_.load() != gen_.load()))
+                continue;
             if (held_ && ack_.load() != gen_.load()) {
                 uint32_t g = gen_.load();
                 bool release = !gone_;

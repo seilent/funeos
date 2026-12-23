@@ -16483,6 +16483,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     app.set_net_time([&net_clock] { return net_clock.agreed_s(); }, [&net_clock] { return net_clock.agreed_once(); });
     app.set_battery_source([&] { return sys ? sys->battery_capacity() : read_battery(battery); });
     app.start(start_ms);
+    art.enter_nice(app.home_enter_on() && app.screen_on());
     app.start_icons();
     if (app.search_fd() >= 0)
         watch(app.search_fd());

@@ -1018,6 +1018,8 @@ void draw_times_say(Gpu& g, const fd::GlFrameCmd& c)
     char b[64];
     for (size_t i = 0; i < g.draw_us.size(); i++) {
         const char* what = i == 0 ? "half" : i - 1 < c.count ? nullptr : "?";
+        if (i > c.count && g.draw_us[i] == 0)
+            continue;
         if (what)
             snprintf(b, sizeof b, " %s %.0f", what, g.draw_us[i] / g.timed);
         else

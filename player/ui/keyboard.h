@@ -97,6 +97,8 @@ public:
     void keys_step(bool toast);
     void keys_take(const Keyboard& k);
     uint32_t keys_seq() const { return keys_seq_; }
+    Rect drawn_field() const { return keys_look_.field; }
+    Rect drawn_keys() const { return keys_look_.keys.unite(keys_look_.press); }
     void keys_refresh() { keys_fresh_ = true; }
     bool keys_toast() const { return keys_look_.toast; }
     bool keys_span(uint32_t v0, uint32_t v1, Rect& r) const { return keys_log_.span(v0, v1, r); }

@@ -1195,6 +1195,9 @@ public:
                               kOverLift = kOverLiftGround + 1, kOverLiftThumb = kOverLift + 1,
                               kOverPress = kOverLiftThumb + 1;
     static_assert(op_ids(OpFamily::Overlay).has(kOverPress), "the overlay ops fit the overlay op block");
+    static constexpr uint16_t kOverKeysBand = kOverFan;
+    static_assert(kOverKeysBand + 13 <= kOverFan + Keyboard::kFanOps,
+                  "a keyboard frame's fade bands take the fan's op ids and run only with no fan");
     static constexpr int kPullParts = 1 + kOverPress - kOverDeco;
     static_assert(kOverPanel < kOverDeco && kOverScrim < kOverDeco && kOverBandPage < kOverDeco,
                   "the pull down's panel parts take kOverPanel and the ids from kOverDeco below kOverPress");

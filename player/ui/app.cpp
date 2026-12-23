@@ -47541,14 +47541,61 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
             Scope scope(Fit::Kept, "kbd");
             kdy = px(l.dy);
         }
-        quad(kOverPage, kOvPage, kScreen, Xform{}, 256);
-        lifted();
-        fill(kOverScrim, kScreen, under, alpha256(fx_mul(l.alpha, tok::motion_sheetScrim)));
-        if (kbd_fan_)
-            fill(kOverPanel, Rect{0, 0, kPortraitW, b}, kbd_.ground(), 256);
-        else if (int ka = alpha256(l.alpha); ka > 0 || !kbd_hold_)
-            if (Op* o = quad(kOverPanel, kOvKeys, Rect{0, 0, kPortraitW, b}, Xform::at(0, fx_int(kdy)), ka))
-                o->version = keys_named_ = keys_version();
+        int ka = alpha256(l.alpha), sa = alpha256(fx_mul(l.alpha, tok::motion_sheetScrim));
+        Rect keys = Rect{0, kdy, kPortraitW, b + kdy}.intersect(kScreen), bands[2];
+        int nb = 0;
+        for (Rect q : {kbd_.drawn_field(), kbd_.drawn_keys()}) {
+            Rect r = Rect{0, q.y0 + kdy, kPortraitW, q.y1 + kdy}.intersect(keys);
+            if (r.empty())
+                continue;
+            if (nb && r.y0 <= bands[0].y1 && bands[0].y0 <= r.y1)
+                bands[0] = bands[0].unite(r);
+            else
+                bands[nb++] = r;
+        }
+        if (nb == 2 && bands[1].y0 < bands[0].y0)
+            std::swap(bands[0], bands[1]);
+        if (backend_.gpu_on() && !backend_.cpu_run() && !kbd_fan_ && ka > 0 && ka < 256 && nb > 0 &&
+            lift_page_dy() <= 0 && keys_version() == kbd_.keys_seq()) {
+            int fa = 256 - ((256 - sa) * (256 - ka) + 128) / 256;
+            auto mix = [&](int sh) {
+                int64_t u = (under >> sh) & 255, g = (kbd_.ground() >> sh) & 255, d = (int64_t)fa * 256;
+                return (uint32_t)std::min<int64_t>((u * sa * (256 - ka) + g * ka * 256 + d / 2) / d, 255) << sh;
+            };
+            uint32_t fc = mix(16) | mix(8) | mix(0);
+            Rect b1 = nb == 2 ? bands[1] : Rect{0, bands[0].y1, kPortraitW, bands[0].y1};
+            const int ys[8] = {0, keys.y0, bands[0].y0, bands[0].y1, b1.y0, b1.y1, keys.y1, kPortraitH};
+            int n = 0, nk = 0;
+            for (int k = 0; k < 7; k++) {
+                Rect r{0, ys[k], kPortraitW, ys[k + 1]};
+                if (r.empty())
+                    continue;
+                bool lit = k == 2 || k == 4, folded = k == 1 || k == 3 || k == 5;
+                uint16_t pid = n ? (uint16_t)(kOverKeysBand + n - 1) : kOverPage;
+                uint16_t fid = n ? (uint16_t)(kOverKeysBand + 5 + n) : kOverScrim;
+                n++;
+                if (Op* o = quad(pid, kOvPage, kScreen, Xform{}, 256))
+                    o->clip = r;
+                if (Op* o = fill(fid, kScreen, folded ? fc : under, folded ? fa : sa))
+                    o->clip = r;
+                if (!lit)
+                    continue;
+                uint16_t kid = nk++ ? (uint16_t)(kOverKeysBand + 12) : kOverPanel;
+                if (Op* o = quad(kid, kOvKeys, Rect{0, 0, kPortraitW, b}, Xform::at(0, fx_int(kdy)), ka)) {
+                    o->version = keys_named_ = keys_version();
+                    o->clip = r;
+                }
+            }
+        } else {
+            quad(kOverPage, kOvPage, kScreen, Xform{}, 256);
+            lifted();
+            fill(kOverScrim, kScreen, under, sa);
+            if (kbd_fan_)
+                fill(kOverPanel, Rect{0, 0, kPortraitW, b}, kbd_.ground(), 256);
+            else if (ka > 0 || !kbd_hold_)
+                if (Op* o = quad(kOverPanel, kOvKeys, Rect{0, 0, kPortraitW, b}, Xform::at(0, fx_int(kdy)), ka))
+                    o->version = keys_named_ = keys_version();
+        }
     } else if (over_ == Over::Dialog || over_ == Over::Guard) {
         bool back = over_closing_ && back_ms_ >= 0;
         fx t = progress(e, back ? ms(tok::motion_dialogHide) : dur);

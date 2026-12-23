@@ -5201,6 +5201,8 @@ private:
     int64_t toast_at_ = 0;
     bool off_ = false, black_pending_ = false, black_held_ = false, black_posted_ = false, led_ok_ = false,
          charge_ok_ = false, speed_ok_ = false;
+    bool power_owed_ = false;
+    Phase power_phase_ = Phase::Home;
     Scheme scheme_want_ = Scheme::Dark;
     SleepFacts sleep_facts_;
     PreloadFacts pre_facts_;

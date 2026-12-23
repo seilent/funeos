@@ -27369,6 +27369,8 @@ void App::handle(Event e, int64_t now)
     if ((e.kind == Ev::Next || e.kind == Ev::Prev) && move_.live() && log_info_on())
         log_info("funeos: move key %s %lld ms, move %u\n", e.kind == Ev::Next ? "next" : "prev", (long long)now,
                  mv_.seq);
+    if (e.kind != Ev::PowerHold)
+        power_owed_ = false;
     if (over_ == Over::Adjust && adj_hud_.closing()) {
         adj_ = Adj::None;
         adj_hud_.drop();
@@ -27464,6 +27466,13 @@ void App::handle(Event e, int64_t now)
         case Ev::KnobDouble:
         case Ev::PowerTap:
             wake(now);
+            break;
+        case Ev::PowerHold:
+            if (!board::kHosted) {
+                wake(now);
+                power_owed_ = true;
+                power_phase_ = phase_;
+            }
             break;
         case Ev::Play:
         case Ev::Prev:
@@ -29137,6 +29146,12 @@ void App::tick_at(int64_t now)
     slices_end_ = -1;
     if (undrawn_ && !animating())
         undrawn_ = 0;
+    if (power_owed_ && (off_ || phase_ != power_phase_))
+        power_owed_ = false;
+    if (power_owed_ && page_settled() && over_ == Over::None) {
+        power_owed_ = false;
+        open_power_menu(now);
+    }
     if (!style_on()) {
         if (over_ != Over::Volume)
             vol_mv_end();
@@ -33026,6 +33041,7 @@ void App::screen_off(int64_t now)
     if (ramp_.on() && seek_holds_)
         ramp_.release(now);
     seek_holds_ = 0;
+    power_owed_ = false;
     off_ = true;
     off_at_ = sleep_from_ = now;
     sleep_logged_ = false;

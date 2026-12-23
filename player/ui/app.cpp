@@ -52053,16 +52053,28 @@ void App::rest_flip(PageId id)
         return;
     auto band = [&](int r) { return Rect{0, v.row_px(r), kPortraitW, v.row_px(r + 1)}; };
     std::vector<Rect> spans;
-    for (int r : {rest_look_.rest, rest_look_.row, v.focus_row(), v.prev_row()})
-        if (r >= 0 && r < count)
-            spans.push_back(r == rest_look_.row ? band(r).unite(rest_focus_box(id, v, r, rest_look_.col)) : band(r));
+    if (d->tile_rows()) {
+        int rest = rest_look_.rest, row = rest_look_.row;
+        if (rest >= 0 && rest < count) {
+            Rect t = tile_title_rows(*d, v, rest, now_);
+            spans.push_back(t.empty() ? band(rest) : t);
+        }
+        Rect rb;
+        if (row >= 0 && row < count)
+            spans.push_back(rest_focus_ring(id, v, row, rb) ? rb : band(row));
+    } else {
+        for (int r : {rest_look_.rest, rest_look_.row, v.focus_row(), v.prev_row()})
+            if (r >= 0 && r < count)
+                spans.push_back(r == rest_look_.row ? band(r).unite(rest_focus_box(id, v, r, rest_look_.col))
+                                                    : band(r));
+    }
     if (!ring.intersect(g.r).empty())
         spans.push_back(Rect{0, ring.y0, kPortraitW, ring.y1});
     int y0 = g.r.y0 - g.lead, y1 = g.r.y1 + g.lead, first = std::clamp(v.first_visible(), 0, count - 1);
-    for (int r = first - 1; r >= 0 && v.row_px(r + 1) > y0; r--)
+    for (int r = first - 1; !d->tile_rows() && r >= 0 && v.row_px(r + 1) > y0; r--)
         if (v.slot(r).accent)
             spans.push_back(band(r));
-    for (int r = first; r < count && v.row_px(r) < y1; r++)
+    for (int r = first; !d->tile_rows() && r < count && v.row_px(r) < y1; r++)
         if (v.slot(r).accent)
             spans.push_back(band(r));
     if (!spans.empty())
@@ -53271,6 +53283,22 @@ bool App::press_step_row(PageId id, ListView& v, int r, int64_t now, const RestL
     pr.sat[0] = pr.at;
     pr.what = stamp_mix({hash64(row.primary), hash64(row.secondary), art, (uint64_t)(row.ring && r == named.row)});
     return true;
+}
+
+Rect App::tile_title_rows(DetailPage& d, ListView& v, int r, int64_t now)
+{
+    TileText& tt = press_text_;
+    if (!d.tile_text(r, v.row_px(r), now, tt) || !tt.n)
+        return {};
+    tile_glow_text(tt, press_glow_);
+    Rect box;
+    for (size_t i = 0; i < tt.n; i++) {
+        Rect ink = press_ink_box(press_glow_[i]);
+        box = box.empty() ? ink : box.unite(ink);
+    }
+    Rect band = v.row_rect(r, 0);
+    box = box.intersect(tt.clip).intersect(band);
+    return box.empty() ? Rect{} : Rect{0, box.y0, kPortraitW, box.y1}.intersect(band);
 }
 
 bool App::press_tile_row(DetailPage& d, ListView& v, int r, int64_t now, const RestLook& named, Rect band,

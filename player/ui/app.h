@@ -6311,6 +6311,7 @@ private:
     bool press_parts(PageId id, int64_t now, uint32_t qv, bool list = false);
     template <class V> bool press_parts_on(PageId id, V* v, int64_t now, uint32_t qv, bool list);
     bool press_step_row(PageId id, ListView& v, int r, int64_t now, const RestLook& named, Rect body, PressRow& pr);
+    Rect tile_title_rows(DetailPage& d, ListView& v, int r, int64_t now);
     bool press_tile_row(DetailPage& d, ListView& v, int r, int64_t now, const RestLook& named, Rect band,
                         PressRow& pr);
     bool press_step_row(PageId id, SettingsPage& s, int r, int64_t now, const RestLook& named, Rect body,

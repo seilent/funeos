@@ -460,7 +460,7 @@ log_copy=$("$repo/build/lib/trait.sh" "$board" kLogCopy) || { echo "build.sh: no
 [[ $board == ap80 ]] && shot_list+=(settings:500:rate:352800:pcm)
 [[ $board == v1 ]] && shot_list+=("${rate_list[@]}" settings:150:rate:705600:dop:swap settings:450:rate:705600:dop:swap)
 [[ $board == v1 || $board == r1 || $board == a105 || $board == dx160 ]] && shot_list+=(jump:500:top jump:500:mid jump:500:end
-    jump:500:exit jump:500:books jump:500:toast jump:2100:top)
+    jump:500:exit jump:500:books jump:500:toast jump:2100:top jump:40:tap jump:60:tap jump:300:tap)
 [[ $board == v1 || $board == r1 ]] && shot_list+=(jump:50:fling jump:120:fling)
 [[ $board == v1 || $board == a105 || $board == dx160 ]] && shot_list+=(jump:1500:strip)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(folders:500::jump)

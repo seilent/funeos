@@ -1050,6 +1050,7 @@ public:
     EqStore& eq_store() { return eqs_; }
     void set_playlists(std::shared_ptr<const PlaylistSet> p) { pending_lists_ = std::move(p); }
     Over overlay() const { return over_; }
+    bool jump_listed() const { return jump_list_; }
     bool overlay_moving() const { return over_ != Over::None && over_moving_; }
     bool overlay_closing() const { return overlay_moving() && over_closing_; }
     bool overlay_unprompted() const { return rise_tag_ && bar_kind(); }
@@ -4330,6 +4331,7 @@ private:
     static constexpr void pull_rest_take(const PullDown::Info&, int64_t) {}
     static constexpr const char* pull_snap_open(const char* owed, bool) { return owed; }
     static constexpr void pull_snap_take(const char*) {}
+    static constexpr void pull_snap_drop() {}
     static Rect pull_panel_moved() { return {}; }
     static constexpr bool pane_diffs() { return false; }
     static constexpr bool panel_extent(uint16_t, PaintedExt&) { return false; }
@@ -4970,7 +4972,8 @@ private:
     Rect pull_lit_r_, pull_ahead_r_;
     int64_t pull_ahead_t_ = -1;
     SheetLook sheet_from_;
-    bool lift_open_ = false, lifting_ = false, lift_owed_ = false, lift_ops_ = false;
+    bool lift_open_ = false, lifting_ = false, lift_owed_ = false, lift_ops_ = false, jump_list_ = false;
+    bool jump_held_ = false;
     Rect lift_band_{};
     Buffer lift_ground_{1, kPortraitH};
     uint32_t lift_ground_ver_ = 0;
@@ -6373,6 +6376,7 @@ private:
     bool list_busy(PageId id, int64_t now, bool lift = false);
     bool list_draws(int64_t now);
     bool lift_list(int64_t now);
+    bool jump_list(int64_t now);
     Painted list_content(uint32_t v, Canvas& c, int oy);
     Painted list_render(Canvas& c, int oy, const RestLook& look, int step, fx mix, int hide, int64_t at = -1);
     struct ListStep {

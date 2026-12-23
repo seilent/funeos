@@ -10277,7 +10277,41 @@ std::string fonts_dir();
                                 }});
             }
 #endif
-            acts.push_back({open, [&](int t) { app.open_jump(t); }});
+            if (how == "tap") {
+                key(open, Ev::KnobCw);
+                auto pt = std::make_shared<std::pair<fx, fx>>(0, 0);
+                acts.push_back({open + 400, [&app, &broken, pt](int t) {
+                                    ListView& l = app.hub().pane();
+                                    const SectionModel* m = app.hub().model();
+                                    Rect area = Hub::content_area();
+                                    int row = -1, y = 0;
+                                    for (int r = l.first_visible(); m && r <= l.last_visible() && row < 0; r++) {
+                                        y = (l.row_px(r) + l.row_px(r + 1)) / 2;
+                                        if (r != l.focus_row() && m->is_letter(r, 0) && y >= area.y0 && y < area.y1)
+                                            row = r;
+                                    }
+                                    if (row < 0) {
+                                        fprintf(stderr, "funeos: shot jump: no letter row off the focus\n");
+                                        broken = true;
+                                        return;
+                                    }
+                                    *pt = {canvas_w() / 2, fx_div(fx_int(y), ppu())};
+                                    app.event({Ev::TouchDown, t, pt->first, pt->second}, t);
+                                }});
+                at = open + 462;
+                acts.push_back({at, [&app, pt](int t) { app.event({Ev::TouchUp, t, pt->first, pt->second}, t); }});
+                acts.push_back({at + num(1, 0) - 5, [&app, &broken](int) {
+                                    if (app.overlay() != Over::Jump) {
+                                        fprintf(stderr, "funeos: shot jump: the letter row tap opened no grid\n");
+                                        broken = true;
+                                    } else if (!app.jump_listed()) {
+                                        fprintf(stderr, "funeos: shot jump: the grid drew no live list\n");
+                                        broken = true;
+                                    }
+                                }});
+            } else {
+                acts.push_back({open, [&](int t) { app.open_jump(t); }});
+            }
         }
         if (how == "end") {
             at = drag(at, 120, 250, line(120, 250, 120, 0, 10));
@@ -14318,7 +14352,7 @@ std::string fonts_dir();
                         "nptitle:MS, npswap:MS, npartist:MS, nphour:MS, ringpress:MS:home|np0|np1|np2|npbt0|lymode1|backnp|backalbum|album0|album1|album2|artist0|artist2|pairbt|pairapp:rest|down|held|tap|up[:series], "
                         "rowpress:MS:hubsongs|hubsongsend|hubalbums|hubletter|hubletterfocus|artistsongs|artistart|album|queue|playlists|history|favorites|btphone|bthead|btarc|btpulse|wifi|home|quickplay|quickplayr|qpplaying|qpplayingbox|svcgrid|apps|albcol|albcolletter|albcolring|jump|jumpsearch:rest|down|held|tap|up|cancel|pan|capture|np[:series], press:MS:header|pivot|home|setting|eq|dialog|volexit[:down|held|up], lyind:MS[:CASE], lyslide:MS[:CASE[:GAP]], lystick:MS[:CASE], seek:MS[:X], t2:MS, t2n:MS, t4:MS[:settings|N], t4h:MS[:settings], t4n:MS, t3:MS[:settings|N], t3m:MS, t4m:MS, t4mtile:MS, "
                         "t3c:MS[:back], t3a:MS[:back], t3aartist:MS[:back], t3zartist:MS[:back], t2settings:MS, ao1:MS, eqrows:MS[:remove], fling:PIVOT:MS[:SPEED[:FROM[:GAP[:LAG[:MOVES[:PHASE[:START]]]]]]], t12:MS[:close|edge|thumb], "
-                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast], np[:MS[:N[:ring1]]], fav:MS[:tap|off|card|ro], bookkeys:MS[:slow|:long][:speed], bookpage:MS[:long|:six|:names|:kana[:tag]][:rows|:last|:delsheet|:delfile[:ask[:turns|:turnup]]|:delbook|:sheet][:he|:cjk|:ar][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N[:pause|next|nextfade|nextlive|touchback|queue]], t9:MS[:N], "
+                        "t13:MS, t13x:MS, t14:MS[:PIVOT], t14x:MS[:PIVOT], t14p:MS:songs, t14back:MS[:PIVOT], jump:MS[:top|mid|end|exit|search|books|fling|strip|toast|tap], np[:MS[:N[:ring1]]], fav:MS[:tap|off|card|ro], bookkeys:MS[:slow|:long][:speed], bookpage:MS[:long|:six|:names|:kana[:tag]][:rows|:last|:delsheet|:delfile[:ask[:turns|:turnup]]|:delbook|:sheet][:he|:cjk|:ar][:other], bookhist:MS[:sheet[:qpoff][:end|:pin]], t8:MS[:N[:pause|next|nextfade|nextlive|touchback|queue]], t9:MS[:N], "
                         "t8home:MS, t8artist:MS, npopen:MS[:home|hub|back|knob|lift|ring][:padright][:ring][:photo], play-open:MS:hub-row|album-row|artist-row|artist-ring|sheet|navshuffle[:late][:back][:song][:photo], qpnp:MS[:glyph|:glyphctl][:photo], t8qp:MS[:photo], "
                         "qptile:MS:new|pin|history[:late][:end|:part][:glyph|:glyphctl], qpknob:MS, qpknob2:MS, "
                         "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur][:home], "

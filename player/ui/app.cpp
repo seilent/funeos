@@ -9216,7 +9216,7 @@ void App::page_model()
             return;
     }
     page_form(page_hide_, page_covered_, page_chrome_, true, site);
-    if (lift_ops_)
+    if (lift_ops_ || jump_list_)
         list_bump(&site, 1, true);
     if (over_ != Over::PullDown)
         over_dirty_ = true;
@@ -11181,13 +11181,16 @@ void App::begin_overlay(Over k, int64_t now)
     jump_pick_ = -1;
     over_dirty_ = true;
     lift_open_ = k == Over::Sheet && (sheet_.value || sheet_.choice || sheet_.eq);
-    lifting_ = lift_owed_ = lift_ops_ = false;
+    lifting_ = lift_owed_ = lift_ops_ = jump_held_ = false;
     lift_band_ = {};
     fbands_.band = 0;
     page_state(now, k == Over::Dialog || k == Over::Guard,
                k == Over::Sheet || k == Over::Dialog || k == Over::Guard || k == Over::Keyboard);
-    if (k == Over::Jump)
+    jump_held_ = jump_list_ = jump_list(now);
+    if (k == Over::Jump) {
+        log_info("funeos: jump open: the page's list draws %s\n", jump_list_ ? "live" : "from kOvPage");
         pull_snap_take(owed);
+    }
 }
 
 void App::lift_opener(int64_t now)
@@ -23296,6 +23299,7 @@ bool App::overlay_settle(int64_t now)
 #endif
         over_ = Over::None;
         over_closing_ = rise_tag_ = lift_owed_ = hold_drawn_ = lift_ops_ = lift_open_ = false;
+        jump_list_ = jump_held_ = false;
         lift_band_ = {};
         if (kbd && !kbd_.active() && kbd_.secret_text()) {
             kbd_.wipe();
@@ -24163,7 +24167,7 @@ void App::open_search(int64_t now)
     if (over_ == Over::Jump) {
         jump_.stop_scroll();
         over_ = Over::None;
-        over_moving_ = over_closing_ = false;
+        over_moving_ = over_closing_ = jump_list_ = jump_held_ = false;
         full_redraw("open_search");
     }
     if (phase_ != Phase::Page || (!hub_page(top()) && top() != PageId::AlbumCol) || top() == PageId::SearchHits ||
@@ -46735,6 +46739,11 @@ void App::pull_snap_take(const char* owed)
     PaintedExt e;
     std::string why;
     bool np = phase_ == Phase::Np;
+    ListGeom lg;
+    Rect live = over_ == Over::Jump && jump_list_ && list_geom(top(), lg) ? lg.r : Rect{};
+    auto in_live = [&](Rect d) { return !live.empty() && same_rect(d.intersect(live), d); };
+    if (owed == kTermPageMoving && !live.empty())
+        owed = nullptr;
     if (np) {
         if (!np_snap_current(false)) {
             why += " snap";
@@ -46748,7 +46757,8 @@ void App::pull_snap_take(const char* owed)
         why += " snap";
     } else {
         bool kept = backend_.snap_held(kGpuPageSnapKey, s.id, s.ver) && gpu_p_->gpu_lost_gen() == s.lost;
-        if (s.kept != s.shown && !frame_damage(*s.fr, *s.next, AppSrc(*this, *s.fsrc)).empty())
+        Rect seen = s.kept != s.shown ? frame_damage(*s.fr, *s.next, AppSrc(*this, *s.fsrc)) : Rect{};
+        if (!seen.empty() && !in_live(seen))
             why += " frame";
         if (backend_.drawn_directs() != s.directs)
             why += " direct";
@@ -46763,7 +46773,10 @@ void App::pull_snap_take(const char* owed)
         else if (kept && backend_.sampled(kGpuPageSnapKey))
             why += " sampled";
     }
-    if (phase_ == Phase::Page && !page_form_only_)
+    Rect pd;
+    bool form_only = page_form_only_ ||
+                     (!live.empty() && page_log_.span(s.ver, page_ver_, pd) && (pd.empty() || in_live(pd)));
+    if (phase_ == Phase::Page && !form_only)
         why += " content";
     if (page_hide_ || page_covered_ || !page_chrome_)
         why += " form";
@@ -47065,6 +47078,30 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
             o->rest = rest;
         }
     };
+    auto list_page = [&](const ListGeom& g) {
+        around(kOverPage, kOverLiftBand, kOvPage, kScreen, Xform{}, 256, g.r, kScreen);
+        if (!page_gradient(top()))
+            fill(kOverLiftGround, g.r, palette(ui_scheme()).bg, 256);
+        else if (Op* o = f.add(OpKind::Strip, kOverLiftGround)) {
+            o->layer = kRestGround;
+            o->version = rest_ground_ver();
+            o->src = kScreen;
+            o->clip = g.r;
+            o->a = 256;
+            o->rest = rest;
+        }
+        if (Op* o = f.add_rows(kOverLift, g.view)) {
+            o->layer = kPageList;
+            o->src = Rect{g.r.x0, g.r.y0 - g.view, g.r.x1, g.r.y1 - g.view};
+            o->a = 256;
+            o->rest = rest;
+            o->version = list_ver_;
+            o->clip = g.r;
+        }
+        list_step_ops(f, g, kOverFan, Keyboard::kFanOps, !page_gradient(top()));
+        if (Thumb t = rest_thumb(top(), now); t.on())
+            fill(kOverLiftThumb, t.r, kWhite, alpha256(t.a));
+    };
     int b = menu_.bottom_px();
     over_panel_ = {};
     over_need_ = 0;
@@ -47072,32 +47109,10 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
         SheetLook l = over_closing_ ? sheet_out(e, sheet_from_) : sheet_look(e);
         int h = menu_.panel_h(), dy = fx_round(fx_mul(kOne - l.rise, fx_int(h))), a = alpha256(l.alpha);
         ListGeom g;
-        if (lift_ops_ && list_geom(top(), g)) {
-            around(kOverPage, kOverLiftBand, kOvPage, kScreen, Xform{}, 256, g.r, kScreen);
-            if (!page_gradient(top()))
-                fill(kOverLiftGround, g.r, palette(ui_scheme()).bg, 256);
-            else if (Op* o = f.add(OpKind::Strip, kOverLiftGround)) {
-                o->layer = kRestGround;
-                o->version = rest_ground_ver();
-                o->src = kScreen;
-                o->clip = g.r;
-                o->a = 256;
-                o->rest = rest;
-            }
-            if (Op* o = f.add_rows(kOverLift, g.view)) {
-                o->layer = kPageList;
-                o->src = Rect{g.r.x0, g.r.y0 - g.view, g.r.x1, g.r.y1 - g.view};
-                o->a = 256;
-                o->rest = rest;
-                o->version = list_ver_;
-                o->clip = g.r;
-            }
-            list_step_ops(f, g, kOverFan, Keyboard::kFanOps, !page_gradient(top()));
-            if (Thumb t = rest_thumb(top(), now); t.on())
-                fill(kOverLiftThumb, t.r, kWhite, alpha256(t.a));
-        } else {
+        if (lift_ops_ && list_geom(top(), g))
+            list_page(g);
+        else
             quad(kOverPage, kOvPage, kScreen, Xform{}, 256);
-        }
         lifted();
         fill(kOverScrim, kScreen, under, alpha256(fx_mul(l.scrim, tok::motion_sheetScrim)));
         Rect pr{0, b - h, kPortraitW, b}, vis{pr.x0, pr.y0, pr.x1, std::min(pr.y1, kPortraitH - dy)};
@@ -47195,8 +47210,14 @@ void App::overlay_ops(Frame& f, int64_t now, int64_t e, bool toast, bool& done)
             part((uint16_t)(kOverDeco + k), Rect{k * (cw + 1), 0, k * (cw + 1) + cw, dc.y1 - dc.y0}, jump_.deco_cell(i),
                  jump_.deco_rect(i), k);
         };
-        if (pa > 0)
+        ListGeom lg;
+        if (pa > 0 && jump_list_ && list_geom(top(), lg)) {
+            list_page(lg);
+            if (pa < 256)
+                fill(kOverScrim, kScreen, under, 256 - pa);
+        } else if (pa > 0) {
             quad(kOverPage, kOvPage, kScreen, Xform{}, pa);
+        }
         if (!over_moving_) {
             grid();
             for (int k = 0; k < ps->n; k++)
@@ -48459,6 +48480,12 @@ void App::draw_overlay(int64_t now, Presenter& p)
             done = true;
         } else {
             lift_ops_ = lift_list(now);
+            jump_list_ = jump_held_ && jump_list(now);
+            if (jump_held_ && !jump_list_) {
+                jump_held_ = false;
+                pull_snap_drop();
+                log_info("funeos: jump frame: the page's list left the live path, the page snapshot is dropped\n");
+            }
             if (lift_ && over_ == Over::Sheet && !over_closing_ && !lift_ops_ && log_info_on())
                 log_info("funeos: lift frame at %lld ms has no list ops\n", (long long)(now - over_start_));
             overlay_ops(over_fr_, now, now - over_start_, drawn, done);
@@ -52161,7 +52188,8 @@ void App::page_rest(int64_t now)
             list_ver_++;
         }
     }
-    bool lifts = page && over_ == Over::Sheet && (lift_ || lift_open_) && over_moving_ && !over_closing_;
+    bool lifts = page && ((over_ == Over::Sheet && (lift_ || lift_open_) && over_moving_ && !over_closing_) ||
+                          (over_ == Over::Jump && jump_held_));
     if (page && !list_run_) {
         auto move = [&](auto* v) {
             using V = std::remove_pointer_t<decltype(v)>;
@@ -54060,12 +54088,25 @@ bool App::lift_list(int64_t now)
     ListGeom g;
     if (lift_ != s || !list_geom(id, g) || list_busy(id, now, true))
         return false;
-    backend_.paint_since(rest_src_, &kPageList, 1, backend_.ahead_mark());
-    if (list_look_due_ || !backend_.layer_whole(kPageList, list_ver_))
+    if (!backend_.paint_whole(rest_src_, kPageList, list_ver_) || list_look_due_)
         return false;
     lift_scan(id, now, g, true);
     lift_warm(true, fd::Warm::Press);
     return true;
+}
+
+bool App::jump_list(int64_t now)
+{
+    if (!page_on() || over_ != Over::Jump || !hub_page(top()) || rest_stale())
+        return false;
+    PageId id = top();
+    ListView* l = rest_list(id);
+    ListGeom g;
+    if (!l || (!l->focus_moving(now) && !jump_held_) || !hub_at(id).rows_only(now) || !list_geom(id, g) ||
+        list_busy(id, now, true))
+        return false;
+    return backend_.paint_whole(rest_src_, kPageList, list_ver_) && !list_look_due_ && list_steps(id, now, g, true) &&
+           list_steps_.size() <= (size_t)Keyboard::kFanOps;
 }
 
 bool App::list_draws(int64_t now)
@@ -54308,7 +54349,7 @@ bool App::list_scan(PageId id, int64_t now, const ListGeom& g, bool build)
         return true;
     const RestLook& look = list_run_ || list_wait_ ? list_look_ : rest_look_;
     RestLook live{v->focus_row(), v->focus_row(), v->focus_col()};
-    bool alpha = id != PageId::AlbumCol, fading = v->focus_moving(now);
+    bool alpha = id != PageId::AlbumCol, fading = jump_held_ || v->focus_moving(now);
     bool moved = live.row != look.row || live.col != look.col || (alpha && look.rest != live.row) || fading;
     Hub* hub = hub_page(id) ? &hub_at(id) : nullptr;
     bool pair = hub || id == PageId::Queue;

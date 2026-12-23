@@ -15709,7 +15709,28 @@ void gl_env(const std::string& dev, std::vector<std::string>& env)
 constexpr uint64_t kShotFloor = 64ull << 20;
 #endif
 
-size_t frame_dump(Presenter& p, App& app, const std::string& fb, const std::string& state, mode_t mode)
+struct Secrets {
+    int n = 0;
+    Rect r[App::kSecrets];
+};
+
+void black_secrets(Surface s, const App& app, const Secrets& last, bool whole)
+{
+    Canvas c(s);
+    Secrets at;
+    at.n = app.secrets(at.r);
+    if (whole) {
+        at.n = 1;
+        at.r[0] = kScreen;
+    }
+    const Secrets* all[] = {&last, &at};
+    for (const Secrets* q : all)
+        for (int k = 0; k < q->n; k++)
+            c.fill(q->r[k], tok::color_black);
+}
+
+size_t frame_dump(Presenter& p, App& app, const Secrets& last, const std::string& fb, const std::string& state,
+                  mode_t mode)
 {
     p.flush();
     bool trail = false;
@@ -15737,9 +15758,7 @@ size_t frame_dump(Presenter& p, App& app, const std::string& fb, const std::stri
             log_info("funeos: frame dump seq %u%s blacked\n", seq, after == seq ? "" : " torn");
     }
 #endif
-    Rect secret[App::kSecrets] = {kScreen};
-    for (int k = 0, hid = trail ? 1 : app.secrets(secret); k < hid; k++)
-        Canvas(out).fill(secret[k], tok::color_black);
+    black_secrets(out, app, last, trail);
     size_t n = copy.pix.size() * sizeof(Pix);
     std::string line = state_line(app);
     bool ok = write_atomic(fb, copy.pix.data(), n, "", 0600);
@@ -16798,6 +16817,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     std::string drag_path = dev_dir + "/drag";
 #endif
     uint32_t frames_drawn = 0;
+    Secrets hid;
 #ifdef FD_GL
     uint32_t ahead_tskips_seen = 0;
     uint64_t carry_up = 0;
@@ -16860,7 +16880,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             return;
         }
         int64_t t0 = now_ns();
-        size_t n = frame_dump(p, app, fb, state, 0600);
+        size_t n = frame_dump(p, app, hid, fb, state, 0600);
         if (!n) {
             fprintf(stderr, "funeos: walk shot %s not written\n", fb.c_str());
             return;
@@ -17457,6 +17477,11 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         md_begin[i] = app.motion((App::MotionId)i).begin;
     App::MotionId md_id = App::MotionId::Pan;
     int md_n = -1, md_every = 1, md_seen = 0;
+    struct Hid {
+        uint32_t seq = 0;
+        Secrets s;
+    } md_hid[4];
+    size_t md_hids = 0;
     auto motiondump_done = [&](const PanDone& d) {
         if (md_n < 0 || md_n >= kMotionDumpMax)
             return;
@@ -17467,12 +17492,19 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         md_px.resize((size_t)kPortraitW * kPortraitH);
         for (int y = 0; y < kPortraitH; y++)
             copy_px(&md_px[(size_t)y * kPortraitW], s.row(y), kPortraitW);
-        Rect secret[App::kSecrets];
-        for (int k = 0, hid = app.secrets(secret); k < hid; k++) {
-            Rect r = secret[k].intersect(kScreen);
-            for (int y = r.y0; y < r.y1; y++)
-                std::fill_n(md_px.begin() + (ptrdiff_t)((size_t)y * kPortraitW + r.x0), r.x1 - r.x0, tok::color_black);
-        }
+        auto hide = [&](const Secrets& q) {
+            for (int k = 0; k < q.n; k++) {
+                Rect r = q.r[k].intersect(kScreen);
+                for (int y = r.y0; y < r.y1; y++)
+                    std::fill_n(&md_px[(size_t)y * kPortraitW + (size_t)r.x0], r.x1 - r.x0, tok::color_black);
+            }
+        };
+        Secrets at;
+        at.n = app.secrets(at.r);
+        hide(at);
+        for (const Hid& h : md_hid)
+            if ((int32_t)(h.seq - d.seq) >= 0)
+                hide(h.s);
         char name[16];
         snprintf(name, sizeof name, "/f%04d.raw", md_n);
         if (!write_atomic(md_dir + name, md_px.data(), md_px.size() * sizeof(uint32_t), "", 0600)) {
@@ -17905,7 +17937,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 signalfd_siginfo si;
                 if (read(sfd, &si, sizeof si) == sizeof si) {
                     if (si.ssi_signo == SIGUSR1) {
-                        frame_dump(p, app, dirs.run + "/funeos.fb", dirs.run + "/funeos.state", 0644);
+                        frame_dump(p, app, hid, dirs.run + "/funeos.fb", dirs.run + "/funeos.state", 0644);
 #ifdef FD_GL
                         if constexpr (board::kGlLoss == board::GlLoss::End)
                             if (log_info_on()) {
@@ -17929,9 +17961,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                                 }
                                 if (got) {
                                     bool trail = after != seq || seq != p.posted_seq();
-                                    Rect secret[App::kSecrets] = {kScreen};
-                                    for (int k = 0, hid = trail ? 1 : app.secrets(secret); k < hid; k++)
-                                        Canvas(so).fill(secret[k], tok::color_black);
+                                    black_secrets(so, app, hid, trail);
                                     write_atomic(dirs.run + "/funeos.scan", scan.pix.data(),
                                                  scan.pix.size() * sizeof(Pix), "", 0600);
                                     log_info("funeos: scan dump seq %u %s%s%s in %lld ms\n", seq,
@@ -19123,6 +19153,16 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             st.flip(ph, now_ns() - fa);
 #else
             p.flip();
+#endif
+#ifdef FD_GL
+            if (app.none_ticks() != none0 || p.posted_seq() != q)
+#endif
+                hid.n = app.secrets(hid.r);
+#ifdef FD_GL
+            Hid& mh = md_hid[md_hids % std::size(md_hid)];
+            mh.seq = p.posted_seq();
+            mh.s = hid;
+            md_hids += hid.n > 0;
 #endif
             if constexpr (board::kMem.ledger)
                 mem::frame();

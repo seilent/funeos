@@ -151,8 +151,10 @@ TextStyle SvcLoginPage::hint_style(int64_t now) const
 
 Rect SvcLoginPage::secret_rect() const
 {
+    if (phone_)
+        return {};
     Rect b = qr_box();
-    int top = b.y1 > b.y0 ? b.y0 : px(tok::page_contentTop);
+    int top = login_.code.empty() && b.y1 > b.y0 ? b.y0 : px(tok::page_contentTop);
     return {0, top, kPortraitW, px(content_bottom())};
 }
 
@@ -221,6 +223,12 @@ bool SvcLoginPage::qr_shown() const
 void SvcLoginPage::leave()
 {
     bool open = login_.status == SvcLoginStatus::Starting || login_.status == SvcLoginStatus::Pending;
+    qr_ = QrGrid();
+    qr_for_.clear();
+    login_.uri.clear();
+    login_.code.clear();
+    login_.authorize.clear();
+    code_lines_.clear();
     if (id_.empty() || !open)
         return;
     if (send_)

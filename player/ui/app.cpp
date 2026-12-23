@@ -23824,8 +23824,13 @@ int App::secrets(Rect out[kSecrets]) const
         out[n++] = over_moving_ ? kScreen : Rect{0, t.y0, kPortraitW, t.y1};
     }
     SvcLoginStatus ls = svc_login_.login().status;
-    if (lfm_login() && shown(PageId::SvcLogin) && (ls == SvcLoginStatus::Starting || ls == SvcLoginStatus::Pending))
-        out[n++] = phase_ != Phase::Page || top() != PageId::SvcLogin ? kScreen : svc_login_.secret_rect();
+    bool live = ls == SvcLoginStatus::Starting || ls == SvcLoginStatus::Pending,
+         moves = style_on() ? (live && held(PageId::SvcLogin)) || entering(PageId::SvcLogin) || leaving(PageId::SvcLogin)
+                            : move_.live() && (mv_.from == PageId::SvcLogin || mv_.to == PageId::SvcLogin);
+    if (moves)
+        out[n++] = kScreen;
+    else if (live && shown(PageId::SvcLogin))
+        out[n++] = svc_login_.secret_rect();
     return n;
 }
 

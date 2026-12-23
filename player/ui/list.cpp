@@ -335,7 +335,12 @@ int ListView::last_at(pos64 off) const
     return std::min(n - 1, row_of(end - 1));
 }
 
-int ListView::hold_row() const { return row_ >= first_visible() && row_ <= last_visible() ? row_ : first_visible(); }
+int ListView::hold_row() const
+{
+    if (!pitch_)
+        return row_;
+    return row_ >= first_visible() && row_ <= last_visible() ? row_ : first_visible();
+}
 
 void ListView::table_start()
 {
@@ -386,7 +391,7 @@ void ListView::table_fit()
 void ListView::table_view(int anchor)
 {
     table_fit();
-    if (!owed_)
+    if (!owed_ || !pitch_)
         return;
     int n = (int)keys_.size();
     lo_ = std::min(row_, n) - 1;
@@ -432,7 +437,7 @@ bool ListView::table_step(int64_t now)
 bool ListView::table_slice(int64_t now)
 {
     table_fit();
-    if (!owed_ || drag_)
+    if (!owed_ || drag_ || !pitch_)
         return false;
     int n = (int)keys_.size(), anchor = first_visible();
     int64_t v = scroll_.velocity(), t0 = prof::mono_ns(), t1 = t0;

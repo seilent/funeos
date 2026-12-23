@@ -7,6 +7,7 @@
 
 #include "../board/board.h"
 #include "../core/log.h"
+#include "../lib/tz.h"
 #include "../lib/util.h"
 #include "app.h"
 #include "rowdesc.h"
@@ -550,15 +551,18 @@ uint8_t App::link_draft(const LinkBody& b, bool& pending, int64_t now, bool web)
             return proto::err::badValue;
         if (automatic && clock_busy())
             return proto::err::refused;
+        bool keep = !b.has("zoneS") || (place_ >= 0 && zone == tz::offset_at(place_, unix_s));
         if (automatic && wall_ && std::llabs(s - wall_()) < 2) {
             log_info("funeos: companion clock within 2 s, not set\n");
             zone_to(has_zone, zone);
             wall_timed_ = true;
+            keep ? place_write(unix_s) : place_drop();
             return 0;
         }
         if (!clock_to(s, has_zone, zone))
             return proto::err::busy;
         wall_timed_ = true;
+        keep ? place_write(unix_s) : place_drop();
         settings_.set_info(settings_info(), now);
         return 0;
     }

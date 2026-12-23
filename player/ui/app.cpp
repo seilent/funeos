@@ -28,6 +28,8 @@
 #include "../lib/playlists.h"
 #include "../lib/sizeword.h"
 #include "../lib/tags.h"
+#include "../lib/tz.h"
+#include "../lib/tzdata.h"
 #include "../lib/util.h"
 #include "../svc/proto.h"
 #include "../sys/memgate.h"
@@ -18933,7 +18935,8 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         apply_clock(now);
         return;
     case SettingsPage::Act::Zone:
-        apply_zone(now);
+        if (apply_zone(settings_.zone_draft(), now) && place_ >= 0)
+            place_drop();
         return;
     case SettingsPage::Act::ValueSheet:
         open_value_sheet(now);
@@ -20185,7 +20188,7 @@ void App::apply_clock(int64_t now)
         K k = settings_.clock_key();
         bool date = k == K::Year || k == K::Month || k == K::Day, held = net_agreed_ && net_agreed_();
         int64_t u = net_utc_ ? net_utc_() : -1;
-        bool off = u >= 0 && std::llabs(u + z - w) >= 2, moves = !date && (u >= 0 || wall_timed_);
+        bool off = u >= 0 && std::llabs(u + z - w) >= 2, moves = place_ < 0 && !date && (u >= 0 || wall_timed_);
         int64_t t = off ? u + z : w;
         int64_t d = (((s - t) % 86400) + 86400 + 43200) % 86400 - 43200;
         int64_t q = !moves ? 0
@@ -20203,7 +20206,12 @@ void App::apply_clock(int64_t now)
             toast_.show(now, "zone set to " + zone_word((int32_t)m), "");
         } else if (q && set_clock_)
             ok = false;
-        else if (!held && set_clock_)
+        else if (!held && set_clock_ && place_ >= 0) {
+            tz::Local r = tz::from_local(place_, s);
+            ok = clock_to(r.utc + r.off, true, r.off);
+            if (ok)
+                place_write(r.utc);
+        } else if (!held && set_clock_)
             ok = clock_to(s, true, z);
         if (!ok) {
             fprintf(stderr, "funeos: set clock failed\n");
@@ -20219,13 +20227,12 @@ void App::apply_clock(int64_t now)
     settings_.set_info(settings_info(), now);
 }
 
-void App::apply_zone(int64_t now)
+bool App::apply_zone(int32_t n, int64_t now)
 {
-    int32_t n = settings_.zone_draft();
     bool zone = playlog_ && playlog_->has_zone();
     int32_t z = zone ? playlog_->zone_s() : 0;
     int64_t u = net_utc_ ? net_utc_() : -1, w = wall_ ? wall_() : (int64_t)time(nullptr);
-    bool off = u >= 0 && (!zone || std::llabs(u + z - w) >= 2);
+    bool off = u >= 0 && (!zone || std::llabs(u + z - w) >= 2), ok = true;
     int64_t s = (off ? u + z : w) + n - z;
     if (!set_clock_ || !(off || (zone && (u >= 0 || wall_timed_)))) {
         zone_to(true, n);
@@ -20234,7 +20241,77 @@ void App::apply_zone(int64_t now)
     } else {
         fprintf(stderr, "funeos: set clock failed\n");
         toast_.show(now, "clock not set", "");
+        ok = false;
     }
+    settings_.set_info(settings_info(), now);
+    return ok;
+}
+
+void App::apply_place(int zone, int64_t now)
+{
+    bool known = playlog_ && playlog_->has_zone();
+    int64_t u = net_utc_ ? net_utc_() : -1, w = wall_ ? wall_() : (int64_t)time(nullptr);
+    int64_t utc = u >= 0 ? u : w - (known ? playlog_->zone_s() : 0);
+    if (!apply_zone(tz::offset_at(zone, utc), now))
+        return;
+    place_ = zone;
+    place_write(utc);
+    settings_.set_info(settings_info(), now);
+}
+
+void App::place_write(int64_t utc)
+{
+    if (playlog_ && place_ >= 0)
+        playlog_->set_meta(tz::place_meta({tzdata::kZones[place_].id, utc}));
+}
+
+void App::place_drop()
+{
+    place_ = -1;
+    if (playlog_)
+        playlog_->set_meta({});
+}
+
+void App::zone_boot()
+{
+    if (!playlog_)
+        return;
+    tz::Place p = tz::meta_place(playlog_->meta());
+    if (p.id.empty())
+        return;
+    place_ = tz::zone_of(p.id);
+    if (place_ < 0 || !playlog_->has_zone()) {
+        if (place_ < 0)
+            fprintf(stderr, "funeos: zone %s is not in tzdata %s, not kept\n", p.id.c_str(), tzdata::kRelease);
+        else
+            fprintf(stderr, "funeos: zone %s has no zone offset, not kept\n", p.id.c_str());
+        place_drop();
+        return;
+    }
+    int64_t w = wall_ ? wall_() : (int64_t)time(nullptr), u = w - playlog_->zone_s();
+    if (u >= p.at && tz::offset_at(place_, u) != playlog_->zone_s() && tz::next_change(place_, p.at) > u) {
+        log_info("funeos: zone %s dropped, its offset was set by hand\n", p.id.c_str());
+        place_drop();
+    }
+}
+
+void App::zone_tick(int64_t now)
+{
+    if (place_ < 0 || !playlog_ || !playlog_->has_zone() || !set_clock_)
+        return;
+    int64_t w = wall_ ? wall_() : (int64_t)time(nullptr);
+    int32_t z = playlog_->zone_s(), o = tz::offset_at(place_, w - z);
+    if (o == z)
+        return;
+    if (!clock_to(w - z + o, true, o, o - z)) {
+        if (!step_failed_)
+            fprintf(stderr, "funeos: set clock failed\n");
+        step_failed_ = true;
+        return;
+    }
+    step_failed_ = false;
+    place_write(w - z);
+    log_event("funeos: zone %s steps to %s\n", tzdata::kZones[place_].id, zone_word(o).c_str());
     settings_.set_info(settings_info(), now);
 }
 

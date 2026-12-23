@@ -1473,6 +1473,9 @@ public:
     bool sntp_failing() const { return sntp_failed_; }
     void clock_agreed() { wall_timed_ = true; }
     void set_favorites(Favorites* favs, Favorites* dislikes);
+    void zone_boot();
+    void zone_tick(int64_t now);
+    int place() const { return place_; }
     void set_lyrics_source(ArtService* a) { lyrics_src_ = a; }
     void set_backdrops(ArtService* a)
     {
@@ -2713,7 +2716,10 @@ private:
     void open_clock_keyboard(SettingsPage::Key k, int64_t now);
     bool clock_request(SettingsPage::Key k, KbRequest& r);
     void apply_clock(int64_t now);
-    void apply_zone(int64_t now);
+    bool apply_zone(int32_t n, int64_t now);
+    void apply_place(int zone, int64_t now);
+    void place_write(int64_t utc);
+    void place_drop();
     void zone_to(bool has_zone, int32_t zone);
     bool open_leave(UsbLeave why, int64_t now);
     void show_note(SdNote n, int64_t now);
@@ -6878,8 +6884,9 @@ private:
     std::function<int32_t(int64_t)> zone_of_;
     std::function<int64_t()> net_utc_;
     std::function<bool()> net_agreed_;
-    bool sntp_failed_ = false, wall_timed_ = false;
+    bool sntp_failed_ = false, wall_timed_ = false, step_failed_ = false;
     int64_t sntp_fail_d_ = 0;
+    int place_ = -1;
     std::function<uint32_t()> rescan_, rebuild_;
     uint32_t scan_req_ = 0, scan_done_ = 0, rescan_n_ = 0, rebuild_n_ = 0, scan_not_read_ = 0, scan_fails_ = 0;
     std::vector<std::string> errors_shown_;

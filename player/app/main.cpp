@@ -17000,6 +17000,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     if constexpr (board::kHosted)
         app.set_zone_of(host_zone_s);
     app.set_net_time([&net_clock] { return net_clock.agreed_s(); }, [&net_clock] { return net_clock.agreed_once(); });
+    app.zone_boot();
     app.set_battery_source([&] { return sys ? sys->battery_capacity() : read_battery(battery); });
     app.start(start_ms);
     art.enter_nice(app.home_enter_on() && app.screen_on());
@@ -18216,6 +18217,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 uint64_t x;
                 if (read(hfd, &x, sizeof x) > 0) {
                     mk.heartbeat(nms);
+                    app.zone_tick(nms);
                     net_clock.set_zone(playlog.has_zone(), playlog.zone_s());
 #if FD_NET
                     if (int64_t ws = net_clock.wall_target((int64_t)time(nullptr)); ws >= 0)

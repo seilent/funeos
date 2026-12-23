@@ -1184,7 +1184,7 @@ std::string Hub::next_step() const
 void Hub::set_scan(bool scanning, int found)
 {
     if (scanning != scanning_)
-        dirty_ = true;
+        text_changed();
     if (scanning != scanning_ || found < found_)
         found_drawn_ = -1;
     scanning_ = scanning;

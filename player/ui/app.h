@@ -7230,7 +7230,7 @@ private:
     uint32_t leave_gen_ = 0, chrome_gen_ = 0, warm_leave_ = 0, page_twin_moves_ = 0;
     PrepStamp warm_key_;
     PageId warm_page_ = PageId::Hub;
-    int warm_focus_ = -2, warm_thumb_ = -2, warm_left_ = -1;
+    int warm_focus_ = -2, warm_thumb_ = -2, warm_left_ = -1, warm_ring_ = -1;
     uint64_t warm_dirty_ = 0, page_dirty_gen_ = 0;
     Rect page_twin_owe_;
     HeldRows damage_rows_;

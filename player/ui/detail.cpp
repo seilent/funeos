@@ -2435,7 +2435,10 @@ void QueuePage::sync(int64_t now)
         list_.reset_model(&rows_, now);
         sum_left();
     }
-    shown_count_ = count_text();
+    std::string count = count_text();
+    if (count != shown_count_)
+        text_changed();
+    shown_count_ = std::move(count);
     dirty_ = true;
 }
 

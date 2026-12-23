@@ -135,7 +135,7 @@ void SvcLoginPage::set_hints(const std::string& pending, const std::string& done
     pending_hint_ = pending;
     done_hint_ = done;
     own_done_ = true;
-    dirty_ = true;
+    text_changed();
 }
 
 int SvcLoginPage::count_left(int64_t now) const
@@ -182,7 +182,7 @@ void SvcLoginPage::open(const SvcView& v, int64_t now, bool phone, bool start)
     if (start)
         ask_login();
     set_login(login_, v.online, now);
-    dirty_ = true;
+    text_changed();
 }
 
 void SvcLoginPage::ask_login()
@@ -199,7 +199,7 @@ void SvcLoginPage::set_login(const SvcLogin& l, bool online, int64_t now)
     if (l.status == SvcLoginStatus::None)
         return;
     if (l != login_)
-        dirty_ = true;
+        text_changed();
     if (l.status == SvcLoginStatus::Failed && login_.status != SvcLoginStatus::Failed)
         online_ = online;
     login_ = l;
@@ -241,7 +241,7 @@ void SvcLoginPage::leave()
         send_->login_cancel(id_);
     login_ = SvcLogin();
     login_.status = SvcLoginStatus::Cancelled;
-    dirty_ = true;
+    text_changed();
 }
 
 void SvcLoginPage::tick(int64_t now)
@@ -383,7 +383,7 @@ DetailPage::Act SvcLoginPage::act(int64_t now)
         return Act::None;
     if (phone_ && !phone_ok_) {
         phone_ = false;
-        dirty_ = true;
+        text_changed();
     }
     if (send_ && phone_)
         send_->login_phone(id_);

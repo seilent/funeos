@@ -307,7 +307,7 @@ void ListPage::rename(const std::string& source, const std::string& name)
     source_ = source;
     name_ = name;
     chrome_.measure(fonts_, name_.c_str(), {});
-    dirty_ = true;
+    text_changed();
 }
 
 void ListPage::set_library(std::shared_ptr<const Snapshot> s, int64_t now)

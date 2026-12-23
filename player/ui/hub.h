@@ -199,7 +199,7 @@ public:
     void set_status(const std::string& s, const std::string& step)
     {
         if (s != status_ || step != card_step_)
-            dirty_ = true;
+            text_changed();
         status_ = s;
         card_step_ = step;
     }
@@ -208,9 +208,10 @@ public:
     void set_ready(bool r)
     {
         if (r != ready_)
-            dirty_ = true;
+            text_changed();
         ready_ = r;
     }
+    uint32_t text_rev() const { return text_rev_; }
     int found_shown() const { return scan_shown() ? found_drawn_ : -1; }
     void hold_found(bool on) { found_held_ = on; }
     const std::string& line(int pivot) const;
@@ -439,10 +440,16 @@ private:
     bool skip_label(int64_t now);
     bool on_label(int row) const;
     void build(int64_t now, const uint64_t* keys = nullptr);
+    void text_changed()
+    {
+        text_rev_++;
+        dirty_ = true;
+    }
 
     Chrome chrome_;
     PivotMotion motion_;
     bool scanning_ = false, ready_ = false, found_held_ = false;
+    uint32_t text_rev_ = 0;
     int found_ = 0, found_drawn_ = -1;
     std::string status_;
     int64_t scan_at_ = -1000000;

@@ -38261,7 +38261,8 @@ Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, 
     }
     PageId id = top();
     int focus = page_focus(id), thumb = thumb_key(id), was = warm_focus_, left = page_left(id, now_);
-    bool counted = std::exchange(warm_left_, left) != left;
+    int ring = rest_ring(id);
+    bool counted = std::exchange(warm_left_, left) != left, rung = std::exchange(warm_ring_, ring) != ring;
     PrepStamp key = twin_key(id), a = key, b = warm_key_;
     a.scroll = b.scroll;
     bool same = gen == page_gen_ && warm_page_ == id && warm_dirty_ == page_dirty_gen_ && a == b && was != -2;
@@ -38298,9 +38299,9 @@ Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, 
         put(page_thumb_rect(id));
     if (counted)
         put(page_left_rect(id));
-    if (hide_focus != page_hide_ || covered != page_covered_) {
+    if (rung || hide_focus != page_hide_ || covered != page_covered_) {
         put(page_focus_band(id, focus, clip));
-        if (DetailPage* d = rest_ring(id) >= 0 ? rest_detail(id) : nullptr)
+        if (DetailPage* d = rung || ring >= 0 ? rest_detail(id) : nullptr)
             put(d->ring_area());
     }
     if (chrome != page_chrome_ && bar_here())
@@ -38309,7 +38310,7 @@ Rect App::page_damage(uint32_t gen, bool hide_focus, bool covered, bool chrome, 
         put(was_timed[i]);
     for (int i = 0; i < timed_n_; i++)
         put(timed_rows_[i]);
-    if (shown != (!page_hide_ && !page_covered_)) {
+    if (rung || shown != (!page_hide_ && !page_covered_)) {
         Rect accents[DamageLog::kParts];
         int k = page_accents(id, accents, clip);
         for (int i = 0; i < k; i++)
@@ -41025,6 +41026,14 @@ App::PrepStamp App::prep_stamp(PageId id)
         s.rev += (uint32_t)wifi_page_.pane_stamp();
     else if (id == PageId::UsbDac)
         s.rev += (uint32_t)usb_dac_page_.pane_stamp();
+    else if (hub_page(id))
+        s.rev += hub_at(id).text_rev();
+    else if (id == PageId::CompanionPair)
+        s.rev += pair_page_.text_rev();
+    else if (id == PageId::SvcLogin)
+        s.rev += svc_login_.text_rev();
+    else if (DetailPage* d = rest_detail(id))
+        s.rev += d->text_rev();
     if constexpr (board::kReader)
         if (id == PageId::Read)
             s.rev = (uint32_t)stamp_mix({s.rev, read_.ver(read_.shown()), (uint64_t)read_.shown()});
@@ -41036,8 +41045,7 @@ App::PrepStamp App::prep_stamp(PageId id)
     s.lib = lib_seq_;
     s.role = (int)bt_.role;
     s.eq = eq_output();
-    if (hub_page(id))
-        s.pivot = hub_at(id).pivot();
+    with_pivot_page(id, [&](auto& pg) { s.pivot = pg.pivot(); });
     return s;
 }
 

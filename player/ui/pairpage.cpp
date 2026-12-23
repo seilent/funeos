@@ -2,6 +2,7 @@
 
 #include "../board/board.h"
 #include "../gfx/wrap.h"
+#include "../lib/util.h"
 #include "accent.h"
 #include "btstate.h"
 #include "roles.h"
@@ -397,6 +398,11 @@ int PairPage::press_ring(int64_t now, RingAt& at, fx& lit) const
 bool PairPage::in_motion(int64_t now) const
 {
     return chrome_.moving(now) || now - ring_pulse_ < ms_of(tok::motion_pulse_t4) || press_.stale(now);
+}
+
+uint32_t PairPage::text_rev() const
+{
+    return (uint32_t)stamp_mix({hash64(word_of(count())), hash64(hint()), hash64(bt_own_name(m_))});
 }
 
 int PairPage::seconds_left(int64_t now) const { return m_.window != BtWindow::None ? bt_seconds(m_, now) : -1; }

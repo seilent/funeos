@@ -217,7 +217,7 @@ public:
     void set_status(const std::string& s, const std::string& step)
     {
         if (s != status_ || step != card_step_)
-            dirty_ = true;
+            text_changed();
         status_ = s;
         card_step_ = step;
     }
@@ -226,9 +226,10 @@ public:
     void set_ready(bool r)
     {
         if (r != ready_)
-            dirty_ = true;
+            text_changed();
         ready_ = r;
     }
+    uint32_t text_rev() const { return text_rev_; }
     virtual void playing_changed()
     {
         pane().invalidate();
@@ -410,6 +411,12 @@ protected:
     bool lift_tile(TileText& t, int top);
     const std::vector<GlowText>& glow_text(const TileText& t);
 
+    void text_changed()
+    {
+        text_rev_++;
+        dirty_ = true;
+    }
+
     Fonts& fonts_;
     TileCache& tiles_;
     GlyphCache& glyphs_;
@@ -419,6 +426,7 @@ protected:
     int step_px_ = 0;
     bool step_ready_ = false;
     bool ready_ = false, dirty_ = true, retry_ = false, twin_ = false, rest_ = false, ring_flip_ = false;
+    uint32_t text_rev_ = 0;
     int64_t drawn_at_ = -1;
     pos64 drawn_off_ = 0;
     Thumb thumb_, from_thumb_;

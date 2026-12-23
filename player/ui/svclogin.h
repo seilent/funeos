@@ -43,7 +43,8 @@ public:
     bool done_hint() const { return own_done_; }
     void set_minutes(bool on)
     {
-        dirty_ = dirty_ || on != minutes_;
+        if (on != minutes_)
+            text_changed();
         minutes_ = on;
     }
     Rect secret_rect() const;

@@ -101,6 +101,7 @@ public:
     }
     void key_up(int64_t now) { press_.cancel(now); }
     int64_t wake_at(int64_t now) const;
+    uint32_t text_rev() const;
     int seconds_left(int64_t now) const;
     Rect seconds_rect() const { return count_rect().unite(pairing_.ring_rect()); }
     bool header_hit(fx x, fx y) const { return chrome_.header_hit(x, y); }

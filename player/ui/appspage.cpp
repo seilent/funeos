@@ -151,6 +151,8 @@ void AppsPage::prepare()
         } else {
             fprintf(stderr, "funeos: apps: %s icon not decoded: %s\n", r.id.c_str(), why.c_str());
         }
+        if (ic.ok && i >= list_.first_visible() && i <= list_.last_visible())
+            text_changed();
         dirty_ = true;
         return;
     }

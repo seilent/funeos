@@ -67,6 +67,7 @@ enum class SleepBlock : uint8_t {
     Check,
     Refill,
     Route,
+    Loud,
     Input
 };
 

@@ -23,9 +23,9 @@ namespace fd {
 
 namespace {
 
-enum { kEngine, kPersist, kLog, kEq, kArt, kLibrary, kWifi, kSvc, kWeb, kReaders };
+enum { kEngine, kPersist, kLog, kEq, kArt, kLibrary, kWifi, kSvc, kWeb, kLoud, kReaders };
 
-const char* const kNames[kReaders] = {"engine", "persist", "log", "eq", "art", "library", "wifi", "svc", "web"};
+const char* const kNames[kReaders] = {"engine", "persist", "log", "eq", "art", "library", "wifi", "svc", "web", "loud"};
 
 }
 
@@ -52,6 +52,8 @@ void Readers::hold(HoldKind k)
         chglog->hold(k == HoldKind::Gone);
     if (engine)
         engine->hold();
+    if (loud)
+        loud->card_hold();
     log_event("funeos: sd readers hold%s\n", k == HoldKind::Gone ? ", card gone" : "");
 }
 
@@ -59,6 +61,8 @@ void Readers::hold_engine()
 {
     if (holding && engine)
         engine->hold();
+    if (holding && loud)
+        loud->card_hold();
 }
 
 bool Readers::acked(int r) const
@@ -82,6 +86,8 @@ bool Readers::acked(int r) const
         return !svc || svc->card_held();
     case kWeb:
         return !web || web->card_held();
+    case kLoud:
+        return !loud || loud->card_held();
     }
     return true;
 }
@@ -112,6 +118,7 @@ std::vector<SdTask> Readers::unheld()
                     : r == kWifi    ? wifi->tid()
                     : r == kSvc     ? svc->card_holder()
                     : r == kWeb     ? web->card_holder()
+                    : r == kLoud    ? loud->card_holder()
                                     : 0;
         if constexpr (fd::board::kMem.prefetch > 0)
             if (r == kEngine && fa::prefetch::open_fds() > 0)
@@ -163,6 +170,10 @@ void Readers::release(int r)
     case kWeb:
         if (web)
             web->card_resume();
+        return;
+    case kLoud:
+        if (loud)
+            loud->card_resume();
         return;
     }
 }

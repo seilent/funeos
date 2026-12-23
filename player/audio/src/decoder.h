@@ -55,7 +55,7 @@ constexpr uint8_t dsd_mode_of(bool dop, bool mix)
 }
 
 std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err, bool dop = false, SeekData* seek = nullptr,
-                                      bool exact = false, bool mix = false);
+                                      bool exact = false, bool mix = false, bool limited = true);
 bool dop_file(const std::string& path);
 uint32_t dsd_pcm_file_rate(const std::string& path);
 

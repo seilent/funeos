@@ -26286,6 +26286,8 @@ void App::power_tick(int64_t now)
         (sys_ && (sys_->formatting() || sys_->exported() || sys_->usb_mtp_up())) || card || storage_ ||
         over_ != Over::None || kbd_.active())
         quiet_from_ = now;
+    if (player_)
+        player_->loud_gate(pass_gate(now, pass_wait_));
     int64_t idle_ms = (int64_t)idle_after_min() * 60000;
     if (idle_ms <= 0 || sleep_off_at_ >= 0)
         return;
@@ -26299,13 +26301,42 @@ void App::power_tick(int64_t now)
     }
 }
 
+const char* App::pass_gate(int64_t now, bool& wait) const
+{
+    wait = false;
+    if (prefs().normalization == Normalization::Off)
+        return "setting";
+    if (!sys_ || !pass_power_)
+        return "power";
+    if (!off_)
+        return "screen";
+    if (player_->playing())
+        return "play";
+    if (phone_.active)
+        return "phone";
+    if (link_scope() && bt_.role == BtRole::Receiver)
+        return "bt scope";
+    if (usb_audio_)
+        return "usb audio";
+    if (link_ && (link_->web_active() || link_->latched()))
+        return "web";
+    if (sys_->usb_mtp_up())
+        return "mtp";
+    if (hub_.scanning())
+        return "scan";
+    if (!hub_.library())
+        return "library";
+    wait = now - std::max(off_at_, last_input_) < kSleepAfterMs;
+    return wait ? "input" : nullptr;
+}
+
 const char* sleep_block_name(SleepBlock b)
 {
     static const char* const names[] = {"none",      "board",  "flag",    "poweroff", "disabled", "healthy",
                                         "screen",    "wait",   "playing", "phone",    "btscope",  "linkhold",
                                         "bluetooth", "link",   "storage", "copy",     "format",   "usbaudio",
                                         "update",    "cable",  "wifi",    "scan",     "fade",     "keyboard",
-                                        "alarm",     "check",  "refill",  "route",    "input"};
+                                        "alarm",     "check",  "refill",  "route",    "loudness", "input"};
     static_assert(sizeof names / sizeof *names == int(SleepBlock::Input) + 1, "sleep block names");
     return names[(int)b];
 }
@@ -26375,6 +26406,8 @@ SleepBlock App::sleep_ready(int64_t now, bool menu) const
         return SleepBlock::BtScope;
     if (f.link_hold)
         return SleepBlock::LinkHold;
+    if (f.loud_hold)
+        return SleepBlock::Loud;
     if (con_active_)
         return SleepBlock::Bluetooth;
     if (board::kBtRidesSleep && link_ && link_->latched())
@@ -31640,6 +31673,8 @@ int64_t App::wake_step() const
     }
     if (off_ && board::kSleep && sleep_facts_.flag && prefs().when_idle == WhenIdle::Sleep)
         take(std::max(off_at_, sleep_from_) + kSleepAfterMs);
+    if (off_ && pass_wait_)
+        take(std::max(off_at_, last_input_) + kSleepAfterMs);
     if (off_)
         return w;
     if (mount_shown() && over_ == Over::None && mount_band_.fill >= 0) {

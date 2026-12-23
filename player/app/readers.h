@@ -40,6 +40,7 @@ struct Readers : SysReaders {
     Wifi* wifi = nullptr;
     CardUser* svc = nullptr;
     CardUser* web = nullptr;
+    CardUser* loud = nullptr;
     std::string prefix, pause_file;
     bool safe = false, holding = false, stopped = false;
     std::atomic<bool> raw_ok_{true};

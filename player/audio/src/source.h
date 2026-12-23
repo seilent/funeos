@@ -1,9 +1,11 @@
 #pragma once
 #include <atomic>
 #include <cstdint>
+#include <fcntl.h>
 #include <functional>
 #include <memory>
 #include <string>
+#include <unistd.h>
 #include "../../board/board.h"
 #include "format.h"
 #include "waker.h"
@@ -19,6 +21,40 @@ public:
     virtual int64_t size() const = 0;
     virtual int64_t pread(void* dst, int64_t n, int64_t off) = 0;
     virtual const uint8_t* borrow(int64_t) { return nullptr; }
+};
+
+class FileSource : public Source {
+public:
+    explicit FileSource(const std::string& path) : fd_(::open(path.c_str(), O_RDONLY | O_CLOEXEC))
+    {
+        if (fd_ >= 0)
+            size_ = ::lseek(fd_, 0, SEEK_END);
+    }
+    ~FileSource() override
+    {
+        if (fd_ >= 0)
+            ::close(fd_);
+    }
+    bool ok() const { return fd_ >= 0 && size_ >= 0; }
+    int64_t read(void* dst, int64_t n) override
+    {
+        int64_t got = pread(dst, n, pos_);
+        if (got > 0)
+            pos_ += got;
+        return got;
+    }
+    bool seek(int64_t pos) override
+    {
+        pos_ = pos;
+        return pos >= 0 && pos <= size_;
+    }
+    int64_t tell() const override { return pos_; }
+    int64_t size() const override { return size_; }
+    int64_t pread(void* dst, int64_t n, int64_t off) override { return ::pread(fd_, dst, size_t(n), off); }
+
+private:
+    int fd_;
+    int64_t size_ = -1, pos_ = 0;
 };
 
 enum class Ready : uint8_t { Yes, Wait, End, Failed, Moved, Changed };

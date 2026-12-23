@@ -23,6 +23,7 @@
 #include "../board/board.h"
 #include "../core/fx.h"
 #include "../lib/folders.h"
+#include "../lib/hold.h"
 #include "../lib/index.h"
 #include "../lib/playlog.h"
 #include "../lib/remote.h"
@@ -159,7 +160,18 @@ struct LoudRec {
 };
 static_assert(sizeof(LoudRec) == 16, "a loudness.bin record is 16 bytes");
 
-class Player {
+struct LoudPass {
+    std::atomic<bool> stop{false}, busy{false}, running{true};
+    std::atomic<uint32_t> hold{0}, acked{0};
+    std::atomic<pid_t> tid{0};
+    std::mutex mu;
+    std::vector<LoudRec> done;
+    std::vector<uint64_t> failed;
+    int wake = -1;
+    ~LoudPass();
+};
+
+class Player : private CardUser {
 public:
     explicit Player(fa::Engine* eng, uint32_t seed = (uint32_t)time(nullptr));
     ~Player();
@@ -183,6 +195,9 @@ public:
     bool restore(Resume mode = Resume::Position);
     void set_library(std::shared_ptr<const Snapshot> s, std::vector<std::string> not_read = {});
     void move_loud(const std::vector<std::pair<uint64_t, uint64_t>>& moves);
+    CardUser* loud_card() { return this; }
+    void loud_gate(const char* closed);
+    bool loud_hold() const;
     void set_folders(std::shared_ptr<const Folders> f) { folders_ = std::move(f); }
     void set_play_through(PlayThrough m);
     void set_through_list(std::function<ThroughList()> f) { through_list_ = std::move(f); }
@@ -708,9 +723,24 @@ private:
     void load_loud(const std::string& dir);
     void save_loud();
     const LoudRec* find_loud(uint64_t id) const;
-    void put_loud(const LoudRec& r);
+    bool put_loud(const LoudRec& r);
+    std::string loud_home() const;
+    bool pass_stuck() const;
     bool set_gains();
     void take_louds();
+    void loud_changed(int32_t gain_was, int8_t tube_was);
+    std::vector<uint32_t> pass_work() const;
+    void pass_start();
+    void pass_take();
+    void pass_stop(const char* why);
+    void card_hold() override;
+    bool card_held() override;
+    pid_t card_holder() override;
+    void card_resume() override;
+    void card_dir(const std::string& path) override { (void)path; }
+    void card_writable(bool on) override { (void)on; }
+    void card_masked(bool on) override { (void)on; }
+    void card_key(uint64_t key) override { (void)key; }
 
     fa::Engine* eng_ = nullptr;
     Persist* persist_ = nullptr;
@@ -886,6 +916,12 @@ private:
     std::string loud_dir_;
     bool loud_dirty_ = false;
     int64_t loud_saved_ = 0;
+    std::shared_ptr<LoudPass> pass_;
+    std::string pass_dir_;
+    std::unordered_set<uint64_t> pass_failed_;
+    bool pass_on_ = false, pass_held_ = false, pass_late_ = false;
+    uint32_t pass_none_ = 0, pass_done_ = 0, pass_fails_ = 0;
+    int64_t pass_from_ = 0, pass_stop_ms_ = 0;
 };
 
 }

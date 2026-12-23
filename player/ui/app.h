@@ -166,7 +166,7 @@ struct PanForm {
 
 struct SleepFacts {
     bool flag = false, healthy = false, lost = false, disabled = false, cable = true, usb_audio = false;
-    bool link_hold = false, ride = false;
+    bool link_hold = false, ride = false, loud_hold = false;
     bool lpa_on = false, lpa_ready = false;
     bool route_up = false, jack_in = false, route_kept = false;
     bool menu_wait = false, menu_pending = false, running = false;
@@ -2390,6 +2390,11 @@ public:
     void screen_off(int64_t now);
     void wake(int64_t now);
     void set_sleep_facts(const SleepFacts& f) { sleep_facts_ = f; }
+    void set_pass_facts(bool power, bool usb_audio)
+    {
+        pass_power_ = power;
+        usb_audio_ = usb_audio;
+    }
     const SleepFacts& sleep_facts() const { return sleep_facts_; }
     void set_preload_facts(const PreloadFacts& f) { pre_facts_ = f; }
     bool preload_idle(int64_t now) const;
@@ -2869,6 +2874,7 @@ private:
     void power_sync(int64_t now);
     void leave_power_off();
     void power_tick(int64_t now);
+    const char* pass_gate(int64_t now, bool& wait) const;
     void auto_power_off(const char* why);
     static int hold_bit(Ev k);
     void settings_act(SettingsPage::Act a, int64_t now);
@@ -5512,6 +5518,7 @@ private:
     Scheme scheme_want_ = Scheme::Dark;
     SleepFacts sleep_facts_;
     PreloadFacts pre_facts_;
+    bool pass_power_ = false, usb_audio_ = false, pass_wait_ = false;
     int64_t off_at_ = 0, sleep_from_ = 0, on_at_ = -1;
     std::vector<size_t> scratch_caps_;
     bool sleep_logged_ = false, menu_sleep_ = false;

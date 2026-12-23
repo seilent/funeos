@@ -8,6 +8,7 @@
 #include <cstring>
 #include <cstdio>
 #include <ctime>
+#include <fcntl.h>
 #include <pthread.h>
 #include <sys/eventfd.h>
 #include <sys/resource.h>
@@ -22,6 +23,7 @@
 #include "../core/ifaces.h"
 #include "../core/log.h"
 #include "../core/logevent.h"
+#include "../core/plat.h"
 #include "../lib/cards.h"
 #include "../lib/m3u.h"
 #include "../lib/persist.h"
@@ -1228,7 +1230,7 @@ void Player::attach_card(const std::string& dir, bool adopted)
         idx_used_.clear();
         idx_miss_.clear();
         card_ = dir;
-        load_loud(card_);
+        load_loud(loud_home());
         set_gains();
         queue_saved_ = false;
         queue_gone_ = false;
@@ -1348,8 +1350,9 @@ void Player::set_library(std::shared_ptr<const Snapshot> s, std::vector<std::str
     not_read_ = std::move(not_read);
     std::fill(rows_.begin(), rows_.end(), kUnresolved);
     std::vector<uint32_t>().swap(by_id_);
-    if (!cards_ && loud_dir_ != dir_) {
-        load_loud(dir_);
+    pass_failed_.clear();
+    if (std::string d = loud_home(); d != loud_dir_) {
+        load_loud(d);
         set_gains();
     }
     if (eng_ && (rg_ != ReplayGain::Off || level_ != Normalization::Off || tube_ != Tube::Off))
@@ -3840,6 +3843,7 @@ bool Player::tick(int64_t now)
             cancel_append();
         take_indexes();
         take_louds();
+        pass_take();
         if (loud_dirty_ && now - loud_saved_ >= kLoudSaveMs)
             save_loud();
         uint32_t w = eng_->loss_word(), first = eng_->first_word();
@@ -4061,6 +4065,7 @@ bool Player::state_dirty() const
 
 void Player::save_now(bool wait)
 {
+    pass_stop("save");
     save_loud();
     if (wait)
         write_spot(-1, true);
@@ -4828,17 +4833,23 @@ void Player::load_loud(const std::string& dir)
     std::vector<uint8_t> b;
     uint32_t n;
     const uint8_t* body;
-    if (dir.empty() || !read_file(dir + "/" + kLoudFile, b, 16 + kLoudMax * sizeof(LoudRec)) ||
-        !unframe(b, kLoudMagic, sizeof(LoudRec), n, body))
+    if (dir.empty() || !read_file(dir + "/" + kLoudFile, b, 16 + kLoudMax * sizeof(LoudRec)))
         return;
-    loud_.resize(n);
-    memcpy(loud_.data(), body, (size_t)n * sizeof(LoudRec));
-    for (size_t i = 1; i < loud_.size(); i++)
-        if (loud_[i].id <= loud_[i - 1].id) {
-            loud_.clear();
-            return;
-        }
+    bool ok = unframe(b, kLoudMagic, sizeof(LoudRec), n, body);
+    if (ok) {
+        loud_.resize(n);
+        memcpy(loud_.data(), body, (size_t)n * sizeof(LoudRec));
+        for (size_t i = 1; ok && i < loud_.size(); i++)
+            ok = loud_[i].id > loud_[i - 1].id;
+    }
+    if (!ok) {
+        loud_.clear();
+        fprintf(stderr, "funeos: %s/%s of %zu bytes is damaged, its loudness measures are dropped\n", dir.c_str(),
+                kLoudFile, b.size());
+    }
 }
+
+std::string Player::loud_home() const { return !cards_ ? dir_ : card_.empty() ? area_dir() : card_; }
 
 void Player::save_loud()
 {
@@ -4859,13 +4870,15 @@ const LoudRec* Player::find_loud(uint64_t id) const
     return it != loud_.end() && it->id == id ? &*it : nullptr;
 }
 
-void Player::put_loud(const LoudRec& r)
+bool Player::put_loud(const LoudRec& r)
 {
     auto it = std::lower_bound(loud_.begin(), loud_.end(), r.id, loud_below);
     if (it != loud_.end() && it->id == r.id) {
-        *it = r;
-        loud_dirty_ = true;
-        return;
+        if (memcmp(&*it, &r, sizeof r)) {
+            *it = r;
+            loud_dirty_ = true;
+        }
+        return true;
     }
     if (loud_.size() >= kLoudMax && snap_) {
         std::vector<uint64_t> ids(snap_->tracks());
@@ -4877,9 +4890,10 @@ void Player::put_loud(const LoudRec& r)
         it = std::lower_bound(loud_.begin(), loud_.end(), r.id, loud_below);
     }
     if (loud_.size() >= kLoudMax)
-        return;
+        return false;
     loud_.insert(it, r);
     loud_dirty_ = true;
+    return true;
 }
 
 void Player::move_loud(const std::vector<std::pair<uint64_t, uint64_t>>& moves)
@@ -4944,6 +4958,265 @@ void Player::take_louds()
     }
     if (any && session_.fed_changed())
         requeue();
+}
+
+void Player::loud_changed(int32_t gain_was, int8_t tube_was)
+{
+    if (!eng_ || q_.empty())
+        return;
+    uint32_t row = q_.current_row();
+    if (session_.status() == fa::Session::Status::Paused && (gain_of(row) != gain_was || tube_of(row) != tube_was))
+        session_.regain();
+    else if (session_.fed_changed())
+        requeue();
+}
+
+LoudPass::~LoudPass()
+{
+    if (wake >= 0)
+        close(wake);
+}
+
+namespace {
+
+constexpr uint32_t kPassBytes = 32 * 1024;
+constexpr int64_t kPassStopMs = 10000;
+
+bool pass_live(const LoudPass& p, uint32_t gen) { return !p.stop.load() && p.hold.load() == gen; }
+
+void pass_wake(const LoudPass& p)
+{
+    if (p.wake >= 0)
+        plat::wake_signal(p.wake);
+}
+
+bool pass_file(LoudPass& p, uint32_t gen, const Snapshot& snap, const std::string& root, const uint32_t* t, size_t n,
+               fa::LoudMeter& m, std::vector<uint8_t>& buf, std::vector<int32_t>& work)
+{
+    if (!pass_live(p, gen))
+        return false;
+    p.busy = true;
+    if (!pass_live(p, gen)) {
+        p.busy = false;
+        return false;
+    }
+    std::vector<LoudRec> got;
+    PathRec rec;
+    std::string path = snap.path(t[0], rec) ? media_path(root, board::kUserArea, rec.path) : std::string();
+    bool live = true, failed = path.empty();
+    if (!failed) {
+        fa::FileSource src(path);
+        std::string err;
+        std::unique_ptr<fa::Decoder> d = src.ok() ? fa::make_decoder(&src, err, false, nullptr, false, false, false)
+                                                  : nullptr;
+        failed = !d || d->dsd();
+        if (failed && log_info_on())
+            log_info("funeos: loudness %s: %s\n", bt_masked(path).c_str(), err.empty() ? "not opened" : err.c_str());
+        uint64_t pos = 0;
+        for (size_t k = 0; k < n && !failed && live; k++) {
+            const fa::PcmFormat& f = d->format();
+            const LibTrack& tr = snap.track(t[k]);
+            bool sub = track_sub(tr) != 0;
+            bool last = t[k] + 1 >= snap.tracks() || snap.track(t[k] + 1).path != tr.path;
+            uint64_t from = sub ? uint64_t(tr.begin_ms) * f.rate / 1000 : 0;
+            uint64_t to = sub && !last ? (uint64_t(tr.begin_ms) + tr.dur_ms) * f.rate / 1000 : 0;
+            if ((from != pos && !d->seek(from)) || (to && to <= from) ||
+                !m.start(f.rate, f.channels, to ? to - from : 0)) {
+                failed = true;
+                break;
+            }
+            pos = from;
+            uint32_t chunk = kPassBytes / fa::frame_bytes(f);
+            for (;;) {
+                if (!pass_live(p, gen)) {
+                    live = false;
+                    break;
+                }
+                uint32_t want = to ? uint32_t(std::min<uint64_t>(chunk, to - pos)) : chunk;
+                if (!want)
+                    break;
+                int64_t r = d->read(buf.data(), want);
+                if (r == fa::kReadAgain)
+                    continue;
+                uint64_t len = d->length();
+                if (r < 0 || (!r && (to || (len && pos < len && len - pos > d->end_slack())))) {
+                    failed = true;
+                    break;
+                }
+                if (!r)
+                    break;
+                m.feed(buf.data(), f.bytes, uint32_t(r), work.data());
+                pos += uint64_t(r);
+            }
+            if (failed || !live)
+                break;
+            if (!m.counted()) {
+                failed = true;
+                break;
+            }
+            LoudRec lr{tr.id, tr.dur_ms, 0, 0};
+            m.result(lr.lufs, lr.peak);
+            got.push_back(lr);
+            if (log_info_on())
+                log_loud(path, lr.lufs, lr.peak, tr.dur_ms);
+        }
+    }
+    p.busy = false;
+    {
+        std::lock_guard<std::mutex> l(p.mu);
+        p.done.insert(p.done.end(), got.begin(), got.end());
+        for (size_t k = got.size(); failed && live && k < n; k++)
+            p.failed.push_back(snap.track(t[k]).id);
+    }
+    pass_wake(p);
+    return live;
+}
+
+void pass_run(std::shared_ptr<LoudPass> p, std::shared_ptr<const Snapshot> snap, std::string root,
+              std::vector<uint32_t> tracks)
+{
+    plat::enter_thread("fd-loud", plat::Role::Worker);
+    p->tid = self_tid();
+    lower_priority(19, true);
+    uint32_t gen = p->hold.load();
+    std::unique_ptr<fa::LoudMeter> m(new fa::LoudMeter());
+    std::vector<uint8_t> buf(kPassBytes);
+    std::vector<int32_t> work(fa::kLoudChunk * fa::kEqMaxChannels);
+    for (size_t i = 0; i < tracks.size();) {
+        size_t j = i + 1;
+        while (j < tracks.size() && snap->track(tracks[j]).path == snap->track(tracks[i]).path)
+            j++;
+        if (!pass_file(*p, gen, *snap, root, tracks.data() + i, j - i, *m, buf, work))
+            break;
+        i = j;
+    }
+    p->acked = p->hold.load();
+    p->running = false;
+    pass_wake(*p);
+}
+
+}
+
+std::vector<uint32_t> Player::pass_work() const
+{
+    std::vector<uint32_t> w;
+    for (int books = 0; books < 2; books++)
+        for (uint32_t t = 0; t < snap_->tracks(); t++) {
+            const LibTrack& tr = snap_->track(t);
+            if ((tr.kind != 0) != (books != 0) || rg_tagged(tr) || tr.depth == 1 || tr.codec == (uint8_t)Codec::Ape ||
+                tr.codec == (uint8_t)Codec::WavPack || (tr.dur_ms && tr.dur_ms < 400) || pass_failed_.count(tr.id))
+                continue;
+            const LoudRec* r = find_loud(tr.id);
+            if (!r || r->dur_ms != tr.dur_ms)
+                w.push_back(t);
+        }
+    return w;
+}
+
+void Player::pass_start()
+{
+    std::vector<uint32_t> work = pass_work();
+    if (work.empty()) {
+        pass_none_ = snap_->gen();
+        return;
+    }
+    auto p = std::make_shared<LoudPass>();
+    p->wake = build_fd_ >= 0 ? fcntl(build_fd_, F_DUPFD_CLOEXEC, 0) : -1;
+    pass_ = p;
+    pass_dir_ = loud_dir_;
+    pass_on_ = true;
+    pass_late_ = false;
+    pass_done_ = pass_fails_ = 0;
+    pass_from_ = clock_ms(CLOCK_MONOTONIC);
+    log_event("funeos: loudness pass on, %zu untagged without a measure of %u tracks\n", work.size(), snap_->tracks());
+    std::thread th(pass_run, std::move(p), snap_, root_, std::move(work));
+    pthread_setname_np(th.native_handle(), "fd-loud");
+    th.detach();
+}
+
+void Player::pass_take()
+{
+    if (!pass_)
+        return;
+    std::vector<LoudRec> done;
+    std::vector<uint64_t> failed;
+    {
+        std::lock_guard<std::mutex> l(pass_->mu);
+        done.swap(pass_->done);
+        failed.swap(pass_->failed);
+    }
+    pass_fails_ += (uint32_t)failed.size();
+    pass_failed_.insert(failed.begin(), failed.end());
+    if (done.empty() || pass_dir_ != loud_dir_)
+        return;
+    uint32_t row = q_.current_row();
+    int32_t g = q_.empty() ? 0 : gain_of(row);
+    int8_t tb = q_.empty() ? 0 : tube_of(row);
+    for (const LoudRec& r : done)
+        if (!put_loud(r))
+            pass_failed_.insert(r.id);
+    pass_done_ += (uint32_t)done.size();
+    loud_changed(g, tb);
+}
+
+void Player::pass_stop(const char* why)
+{
+    if (!pass_on_)
+        return;
+    pass_on_ = false;
+    pass_->stop = true;
+    pass_stop_ms_ = clock_ms(CLOCK_MONOTONIC);
+    pass_take();
+    uint32_t row = q_.current_row();
+    int32_t g = q_.empty() ? 0 : gain_of(row);
+    int8_t tb = q_.empty() ? 0 : tube_of(row);
+    if (set_gains())
+        loud_changed(g, tb);
+    save_loud();
+    log_event("funeos: loudness pass off: %s, %u measured, %u failed in %lld s, set gain normal %.2f dB quiet %.2f dB\n",
+              why, pass_done_, pass_fails_, (long long)((clock_ms(CLOCK_MONOTONIC) - pass_from_) / 1000),
+              set_gain_[0] / 100.0, set_gain_[1] / 100.0);
+}
+
+bool Player::pass_stuck() const
+{
+    return pass_ && !pass_on_ && pass_->busy.load() && clock_ms(CLOCK_MONOTONIC) - pass_stop_ms_ >= kPassStopMs;
+}
+
+void Player::loud_gate(const char* closed)
+{
+    if (!pass_late_ && pass_stuck()) {
+        pass_late_ = true;
+        fprintf(stderr, "funeos: loudness pass: stop not acknowledged in 10 s\n");
+    }
+    if (pass_on_ && !pass_->running.load())
+        pass_stop("done");
+    if (pass_on_ && closed)
+        pass_stop(closed);
+    if (pass_on_ || closed || pass_held_ || (pass_ && pass_->running.load()) || !snap_ || snap_->gen() == pass_none_)
+        return;
+    pass_start();
+}
+
+bool Player::loud_hold() const { return pass_ && pass_->busy.load() && !pass_stuck(); }
+
+void Player::card_hold()
+{
+    pass_held_ = true;
+    if (pass_)
+        pass_->hold++;
+    pass_stop("card");
+}
+
+bool Player::card_held() { return !pass_ || !pass_->running.load() || pass_->acked.load() == pass_->hold.load(); }
+
+pid_t Player::card_holder() { return pass_ && pass_->running.load() ? pass_->tid.load() : 0; }
+
+void Player::card_resume()
+{
+    pass_held_ = false;
+    pass_failed_.clear();
+    pass_none_ = 0;
 }
 
 void Player::take_words(uint32_t loss, uint32_t first)

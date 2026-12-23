@@ -2,51 +2,11 @@
 #include <algorithm>
 #include <climits>
 #include <cstring>
-#include <fcntl.h>
-#include <unistd.h>
 #include <vector>
 #include "../../core/crashpath.h"
 #include "../../lib/flacseek.h"
 
 namespace fa {
-
-namespace {
-
-class FileSource : public Source {
-public:
-    explicit FileSource(const std::string& path) : fd_(::open(path.c_str(), O_RDONLY | O_CLOEXEC))
-    {
-        if (fd_ >= 0)
-            size_ = ::lseek(fd_, 0, SEEK_END);
-    }
-    ~FileSource() override
-    {
-        if (fd_ >= 0)
-            ::close(fd_);
-    }
-    bool ok() const { return fd_ >= 0 && size_ >= 0; }
-    int64_t read(void* dst, int64_t n) override
-    {
-        int64_t got = pread(dst, n, pos_);
-        if (got > 0)
-            pos_ += got;
-        return got;
-    }
-    bool seek(int64_t pos) override
-    {
-        pos_ = pos;
-        return pos >= 0 && pos <= size_;
-    }
-    int64_t tell() const override { return pos_; }
-    int64_t size() const override { return size_; }
-    int64_t pread(void* dst, int64_t n, int64_t off) override { return ::pread(fd_, dst, size_t(n), off); }
-
-private:
-    int fd_;
-    int64_t size_ = -1, pos_ = 0;
-};
-
-}
 
 static bool is_mp3_sync(const uint8_t* b)
 {
@@ -167,7 +127,7 @@ uint32_t dsd_pcm_file_rate(const std::string& path)
 }
 
 static std::unique_ptr<Decoder> make_format(Source* src, std::string& err, bool dop, SeekData* seek = nullptr,
-                                            bool exact = false, bool mix = false)
+                                            bool exact = false, bool mix = false, bool limited = true)
 {
     uint8_t h[64] = {};
     if (src->pread(h, sizeof h, 0) < 4) {
@@ -227,6 +187,10 @@ static std::unique_ptr<Decoder> make_format(Source* src, std::string& err, bool 
     }
     if (!d) {
         err = "unknown format";
+        return nullptr;
+    }
+    if (!limited && (c == Container::Ape || c == Container::WavPack)) {
+        err = "ape or wavpack, measured when it plays";
         return nullptr;
     }
     if (ss && !ss->container_ok(c)) {
@@ -367,13 +331,14 @@ private:
 
 }
 
-std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err, bool dop, SeekData* seek, bool exact, bool mix)
+std::unique_ptr<Decoder> make_decoder(Source* src, std::string& err, bool dop, SeekData* seek, bool exact, bool mix,
+                                      bool limited)
 {
     if (dop && mix) {
         err = "dop and mix";
         return nullptr;
     }
-    std::unique_ptr<Decoder> d = make_format(src, err, dop, seek, exact, mix);
+    std::unique_ptr<Decoder> d = make_format(src, err, dop, seek, exact, mix, limited);
     if (d)
         d->set_mode(dsd_mode_of(dop, mix));
     StreamSource* s = d ? dynamic_cast<StreamSource*>(src) : nullptr;

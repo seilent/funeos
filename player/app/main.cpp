@@ -16609,6 +16609,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
     if (sys)
         player.use_cards();
     rd.player = &player;
+    rd.loud = player.loud_card();
     rd.engine = engine.get();
     if (sys)
         rd.hold_engine();
@@ -19250,6 +19251,8 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         ls.usb_live = uac.live();
         ls.usb_rate = uac.rate();
         led.show(led_id(ls));
+        if (sys)
+            app.set_pass_facts(sys->charging() && sys->cable() && sys->external_power(), uac.live() || sys->usb_audio());
         if (sleep_run && running && !powered_off && !app.power_shown()) {
             if (nms >= sleep_flag_at) {
                 sf.flag = access(sleep_flag.c_str(), F_OK) == 0;
@@ -19259,6 +19262,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             sf.lost = sleeper->lost();
             sf.disabled = sleep_run->disabled();
             sf.link_hold = bt_link.holding();
+            sf.loud_hold = player.loud_hold();
             sf.usb_audio = uac.live() || sys->usb_audio();
             sf.cable = app.screen_on() || sys->cable();
             sf.lpa_on = engine && engine->long_buffer();

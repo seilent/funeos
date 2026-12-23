@@ -379,6 +379,7 @@ public:
     }
     uint32_t key() const { return current_key(); }
     bool ended() const { return eng_ && session_.ended(); }
+    bool at_end() const { return ended() && session_.current_key() == current_key(); }
     bool track_moved() const { return current_key() != last_key_; }
     bool event_wakes() const { return eng_ && eng_->event_fd() >= 0; }
     void save_now(bool wait = false);

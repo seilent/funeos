@@ -2308,6 +2308,10 @@ void Player::toggle()
         if (line_hold())
             return;
         fail_reset();
+        if (at_end()) {
+            play_entry(key_at(0));
+            return;
+        }
         step_back();
     }
     if (eng_)
@@ -2876,6 +2880,17 @@ void Player::seek_ms(int64_t ms, bool follow)
     if (!eng_ && !q_.empty()) {
         idle_pos_ = std::max<int64_t>(0, ms);
         idle_at_ = shot_now_ ? shot_now_() : 0;
+    }
+    if (at_end() && card_ready()) {
+        if (uint32_t rate = file_rate()) {
+            edge(PlayEdge::Seek, current_key(), position_ms());
+            start_drop("new");
+            session_.play_slot(q_.current_slot(), (uint64_t)std::max<int64_t>(0, ms) * rate / 1000, true, rate);
+            if (!follow)
+                write_spot(std::max<int64_t>(0, ms), false);
+            save_state();
+        }
+        return;
     }
     if (!eng_ || q_.empty() || session_.status() == fa::Session::Status::Stopped)
         return;

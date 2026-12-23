@@ -3,6 +3,9 @@ umask 077
 me=$0
 pidf=/tmp/funeos-drain.pid
 logf=/tmp/funeos-drain.log
+mixd=/data/funeos-drain
+mix=amixer
+[ -x /usr/bin/amixer ] || mix="ALSA_CONFIG_DIR=$mixd/alsa $mixd/bin/amixer"
 
 prog='
 function rd(f,   v) {
@@ -205,7 +208,7 @@ function pcm(   i, s, r, l, c, cmd) {
 function mixer(n,   cmd, l, v) {
     if (R != "")
         return "-"
-    cmd = "amixer cget name=\"" n "\" 2>/dev/null"
+    cmd = mix " cget name=\"" n "\" 2>/dev/null"
     v = "-"
     while ((cmd | getline l) > 0)
         if (l ~ /^ *: values=/) {
@@ -332,11 +335,11 @@ run)
     while :; do
         feed ""
         sleep "$iv" || break
-    done | awk -v out="$out" -v mnt="${out%/funeos/drain/*}" -v self=$$ -v data="${FUNEOS_DATA_DIR:-/data/funeos}" "$prog"
+    done | awk -v mix="$mix" -v out="$out" -v mnt="${out%/funeos/drain/*}" -v self=$$ -v data="${FUNEOS_DATA_DIR:-/data/funeos}" "$prog"
     ;;
 test)
     shift
-    feed "$@" | awk -v out=- -v self="${FUNEOS_DRAIN_SELF:-$$}" -v data=/data/funeos "$prog"
+    feed "$@" | awk -v mix="$mix" -v out=- -v self="${FUNEOS_DRAIN_SELF:-$$}" -v data=/data/funeos "$prog"
     ;;
 start)
     iv=${2:-60}

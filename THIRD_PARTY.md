@@ -75,7 +75,7 @@ funeOS's own code, nothing more. Each image carries the license texts of its com
 | musl | 1.2.6 | MIT | https://musl.libc.org/ | `musl-1.2.6.tar.gz` |
 | libgcc | GCC 15.3.0 | GPL-3.0-or-later with the GCC Runtime Library Exception | https://gcc.gnu.org/ | not attached |
 
-## amixer (`/usr/bin/amixer`, TempoTec V1, HiBy R1 and Hidizs AP80)
+## amixer (`/usr/bin/amixer`, Hidizs AP80, and TempoTec V1 and HiBy R1 development images)
 
 | Component | Version | License | Upstream | Source asset |
 |---|---|---|---|---|
@@ -280,7 +280,7 @@ An image with a rebuilt `umtprd` installs from the V1 and R1 recovery after its 
 | `/etc/funeos-bt/system.d/bluetooth.conf` | BlueZ 5.87 `src/bluetooth.conf` | GPL-2.0-or-later |
 | `/etc/funeos-bt/main.conf.in` | BlueZ 5.87 `src/main.conf` | GPL-2.0-or-later |
 | `/etc/funeos-bt/system.d/org.bluealsa.conf` | bluez-alsa 5.0.0 `src/bluealsa.conf.in` | MIT |
-| `/usr/share/alsa/` (V1, R1, AP80) | alsa-lib 1.2.16.1 `src/conf/` | LGPL-2.1-or-later |
+| `/usr/share/alsa/` (AP80, and V1 and R1 development images) | alsa-lib 1.2.16.1 `src/conf/` | LGPL-2.1-or-later |
 | `/etc/inittab` (V1, R1) | Buildroot 2020.02.1 `package/busybox/inittab` (Copyright (C) 2001 Erik Andersen) | GPL-2.0-or-later |
 | `/etc/mdev.conf` (V1, R1) | Buildroot 2020.02.1 `package/busybox/mdev.conf` | GPL-2.0-or-later |
 | `/usr/libexec/funeos-wifi/udhcpc.script` (V1, R1, NW-A105, DX160, NW-A30, NW-A40 and NW-A50 series, HiBy M500, HiBy R4) | Buildroot 2020.02.1 `package/busybox/udhcpc.script` | GPL-2.0-or-later |
@@ -307,7 +307,6 @@ UI carries its own copies of four Selawik faces in `/usr/libexec/funeos-web/font
 | Gabarito Regular, Medium, SemiBold, Bold and ExtraBold (NW-A105, HiBy M500) | 1.000, gabarito `1f3fb39d` | OFL-1.1 | https://github.com/naipefoundry/gabarito | `Gabarito-OFL.txt` installed next to the faces |
 | Noto Sans S Chinese DemiLight (`/usr/resource/fonts/default.otf`; the stock file on the V1, R1 and AP80) | 1.000, noto-cjk `a384263c` | Apache-2.0 | https://github.com/googlefonts/noto-cjk | `noto-cjk-a384263c-LICENSE` |
 | NanumGothic Bold (`/usr/resource/fonts/Korean.ttf`; Debian fonts-nanum 20140930-1 on the NW-A105, DX160, HiBy M500, HiBy R4 and the NW-A30, NW-A40 and NW-A50 series, the stock file on the AP80, a modified subset of the stock file named funeOS Hangul on the V1 and R1) | 3.020 | OFL-1.1 | https://sources.debian.org/src/fonts-nanum/20140930-1/ | `fonts-nanum-20140930-1-copyright` |
-| CS ChatThaiUI (`/usr/resource/fonts/Thai.ttf`; the stock file on the V1 and R1, not loaded) | v1 | CC-BY-4.0 | http://boonuni.org | not attached (the stock file, unchanged) |
 
 - Copyright 2015, Microsoft Corporation (www.microsoft.com), with Reserved Font Name Selawik.
 - Noto Sans Arabic: Copyright 2022 The Noto Project Authors (https://github.com/notofonts/arabic).
@@ -318,8 +317,6 @@ UI carries its own copies of four Selawik faces in `/usr/libexec/funeos-web/font
 - Noto Sans CJK: Copyright © 2014 Adobe Systems Incorporated.
 - NanumGothic Bold, the stock file: Copyright 2011 NHN Corporation. Font designed by Sandoll Communications Inc.
   funeOS Hangul is a modified version of it under the same license.
-- CS ChatThaiUI: Copyright (c) 2014 by Chanok Samiti (http://boonuni.org), under CC BY 4.0
-  (https://creativecommons.org/licenses/by/4.0/).
 - Copyright (c) 2010, NAVER Corporation (http://www.nhncorp.com), with Reserved Font Name Nanum, Naver Nanum,
   NanumGothic, Naver NanumGothic, NanumMyeongjo, Naver NanumMyeongjo, NanumBrush, Naver NanumBrush, NanumPen, Naver
   NanumPen, Naver NanumGothicEco, NanumGothicEco, Naver NanumMyeongjoEco, NanumMyeongjoEco, Naver NanumGothicLight,
@@ -489,7 +486,7 @@ Each file in `/usr/share/doc/funeos/licenses/` is named after its component: `mu
 `libopenaptx.txt`, `libopenaptx-readme.txt`, `ldacBT.txt`, `libldac.txt`, `libldac-notice.txt`, `libldac-dec.txt`,
 `libldac-dec-notice.txt`, `umtprd.txt`, `mbedtls.txt`, `mtd-utils.txt`, `busybox.txt`, `linux.txt`, `android-tools.txt`,
 `mincrypt.txt`, `e2fsprogs.txt`, `exfatprogs.txt`, `wpa_supplicant.txt`, `libnl.txt`,
-`expat.txt`, `readline.txt`, `ncurses.txt`, `ca-certificates.txt`, `noto-cjk.txt`, `nanum.txt`, `chatthai.txt`,
+`expat.txt`, `readline.txt`, `ncurses.txt`, `ca-certificates.txt`, `noto-cjk.txt`, `nanum.txt`,
 `qcacld.txt`, `glibc.txt`, `libgcc.txt`, `aosp-libglibc_bridge.txt`,
 `aosp-libcutils-liblog.txt`.
 `unicode.txt` covers the Unicode data in the FriBidi and HarfBuzz tables and in the tables funeOS generates

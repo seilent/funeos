@@ -1853,7 +1853,7 @@ build_dev() {
         "$bin/$tc_host-strip" "$d/funeos" "$d/funeos-gen" \
             "$d/funeos-btcheck" "$d/funeos-bipcheck" "$d/funeos-fbprobe" "$d/funeos-fbband" \
             "$d/funeos-fbmsg" "$d/funeos-fblogo" "$d/funeos-fatck" "$d/funeos-fatls" "$d/funeos-gfxbench" \
-            "$d/funeos-fwsig" "$d/funeos-socid" "$d/funeos-flock" \
+            "$d/funeos-fwsig" "$d/funeos-socid" "$d/funeos-flock" "$d/funeos-syncfs" \
             "$d/funeos-flipprobe" "$d/funeos-tornprobe" "$d/funeos-wdt" "$d/funeos-render" \
             "$d/funeos-generic"
         [[ ${pred[pkg]} == 1 ]] && "$bin/$tc_host-strip" "$d/funeos-plslot"

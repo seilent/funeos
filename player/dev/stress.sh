@@ -26,6 +26,13 @@ case $mode in
     none | dac | ldac | phone | soak) ;;
     *) echo "MODE is none, dac, ldac, phone or soak"; exit 2 ;;
 esac
+mixer=/usr/bin/amixer
+if [ "$mode" = dac ] && { [ ! -x $mixer ] || [ ! -f /usr/share/alsa/alsa.conf ]; }; then
+    [ -x "$PWD/amixer" ] && [ -f "$PWD/alsa/alsa.conf" ] ||
+        { echo "no amixer in this image: push player/bt/out/bin/amixer and player/bt/out/alsa to $PWD, not run"; exit 2; }
+    mixer=$PWD/amixer
+    export ALSA_CONFIG_DIR="$PWD/alsa"
+fi
 case $xfade in
     "" | 0 | 1 | 2 | 3 | 5) ;;
     *) echo "XFADE is 0, 1, 2, 3 or 5"; exit 2 ;;
@@ -152,7 +159,7 @@ while [ -d /proc/$pid ] && [ "$(cut -d' ' -f3 /proc/$pid/stat)" != Z ]; do
                 echo "A $n $(awk '/^Anonymous:/ {s += $2} END {print s + 0}' /proc/$p/smaps 2>/dev/null)"
             done
         done
-        [ "$mode" = dac ] && echo "V $(amixer cget name='Left Playback Volume' 2>/dev/null | sed -n 's/.*: values=//p')"
+        [ "$mode" = dac ] && echo "V $("$mixer" cget name='Left Playback Volume' 2>/dev/null | sed -n 's/.*: values=//p')"
     } >> "$out.samples"
     sleep "$every"
 done

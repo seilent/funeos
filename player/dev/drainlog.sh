@@ -7,6 +7,7 @@ repo=$(cd "$here/../.." && pwd)
 serial=${ANDROID_SERIAL:-}
 owner=${FUNEOS_DEVLOCK_OWNER:-drainlog}
 dev=/data/funeos/dev
+mixd=/data/funeos-drain
 remote=${FUNEOS_ADB_HOST:-}
 rdir=${FUNEOS_ADB_DIR:-}
 
@@ -90,6 +91,33 @@ push() {
     [[ -z $res ]] || { echo "drainlog.sh: $res" >&2; exit 1; }
 }
 
+push_mixer() {
+    local bt=${FUNEOS_BT_OUT:-$repo/player/bt/out} tar want have free
+    [[ $(D "[ -x /usr/bin/amixer ] && [ -f /usr/share/alsa/alsa.conf ] && echo yes; true") != yes ]] || return 0
+    [[ -x $bt/bin/amixer && -f $bt/alsa/alsa.conf ]] ||
+        { echo "drainlog.sh: no amixer in the image and none in $bt, run player/bt/build.sh" >&2; exit 1; }
+    free=$(D "df -k /data | tail -n 1 | sed 's/.* \([0-9][0-9]*\)  *[0-9][0-9]*% .*/\1/'")
+    [[ $free =~ ^[0-9]+$ ]] && ((free >= 3072)) ||
+        { echo "drainlog.sh: /data has '$free' kB free, amixer needs 3072" >&2; exit 1; }
+    tar=$(mktemp)
+    tar -C "$bt" --owner=0 --group=0 -cf "$tar" bin/amixer alsa || { rm -f "$tar"; exit 1; }
+    want=$(md5sum < "$tar" | cut -c1-32)
+    D "rm -rf $mixd; mkdir -m 700 $mixd; true"
+    if [[ $at == local ]]; then
+        a push "$tar" "$mixd/set.tar" > /dev/null || true
+    else
+        ssh "$remote" "mkdir -p $rdir && cat > $rdir/set.tar" < "$tar" &&
+            ssh "$remote" "adb -s $serial push $rdir/set.tar $mixd/set.tar > /dev/null; rm -f $rdir/set.tar" < /dev/null || true
+    fi
+    rm -f "$tar"
+    have=$(D "md5sum $mixd/set.tar" | cut -c1-32)
+    [[ $have == "$want" && $(D "cd $mixd && tar -xf set.tar && rm set.tar && ALSA_CONFIG_DIR=$mixd/alsa bin/amixer info > /dev/null 2>&1 && echo ok; true") == ok ]] || {
+        D "rm -rf $mixd; true"
+        echo "drainlog.sh: amixer was not placed or does not run in $mixd (pushed md5 $have, local $want)" >&2
+        exit 1
+    }
+}
+
 case $cmd in
 start)
     lock
@@ -97,11 +125,13 @@ start)
     [[ $(D "sh $dev/drain.sh status 2>/dev/null | head -n 1; true") != running* ]] ||
         { echo "drainlog.sh: already running on $serial" >&2; D "sh $dev/drain.sh status"; exit 1; }
     push
+    push_mixer
     D "sh $dev/drain.sh start $iv"
     ;;
 stop)
     lock
     D "[ -f $dev/drain.sh ] && sh $dev/drain.sh stop || echo 'drainlog.sh: no drain.sh on the device'"
+    D "rm -rf $mixd; true"
     ;;
 status)
     echo "drainlog.sh: $serial on $at"

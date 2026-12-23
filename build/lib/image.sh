@@ -14,6 +14,10 @@ die() {
     exit 1
 }
 
+dev_paths() {
+    [[ $(cat "${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b/devctl") == 1 ]] || conf devonly | tr ' ' '\n'
+}
+
 need() {
     local k
     for k in "$@"; do
@@ -391,8 +395,10 @@ player_files() {
         [[ -f $bt/bin/$f ]] || die "no $bt/bin/$f, run player/bt/build.sh"
         install -D -m 775 -t "$g/usr/libexec/funeos-bt" "$bt/bin/$f"
     done
-    install -D -m 775 -t "$g/usr/bin" "$bt/bin/amixer"
-    alsa_tree "$u/rootfs" "$bt" "$(conf alsa)" "$(conf delete)" "$g"
+    if [[ $(cat "$o/devctl") == 1 ]]; then
+        install -D -m 775 -t "$g/usr/bin" "$bt/bin/amixer"
+        alsa_tree "$u/rootfs" "$bt" "$(conf alsa)" "$(conf delete)" "$g"
+    fi
     "$repo/build/lib/svcpack.sh" pack "$b" "$o" "$g"
     wr=$("$repo/build/lib/trait.sh" "$b" kWebRoot) || die "no kWebRoot in the $b board facts"
     [[ $wr == /usr/share/funeos ]] ||
@@ -494,7 +500,7 @@ cmd_pack() {
         [[ ! -L $(dirname "$stage/$p") ]] || die "delete path $p crosses a symlink"
         (cd "$stage" && sudo -n find "./$p" -printf '%p %y\n') >> "$dir/$b.deleted"
         sudo -n rm -rf "${stage:?}/$p"
-    done < "$repo/$(conf delete)"
+    done < <(cat "$repo/$(conf delete)" && dev_paths)
     : > "$dir/$b.overlay"
     while read -r base p from; do
         src=$base/$p
@@ -772,7 +778,9 @@ EOF
         die "another S92 script"
     launch_check "$t/rn" sudo
     host_check "$t/rn" sudo
+    absent=$(dev_paths)
     for p in "${execs[@]}"; do
+        ! grep -qxF -- "$p" <<< "$absent" || continue
         sudo -n test -x "$t/rn/$p" || die "$p not executable in the image"
     done
     "$repo/build/lib/adbdcheck.sh" "$t/rn/usr/bin/adbd" "$arch" || die "usr/bin/adbd fails adbdcheck"
@@ -828,6 +836,13 @@ EOF
     f=${FUNEOS_PLAYER_OUT:-$repo/player/out}/$b/devctl
     [[ -f $f ]] || die "no $f, run BOARD=$b player/build.sh $arch"
     devctl_check "$t/rn/usr/bin/funeos" usr/bin/funeos "$(cat "$f")"
+    for p in $(conf devonly); do
+        if [[ $(cat "$f") == 1 ]]; then
+            sudo -n test -e "$t/rn/$p" || die "$p is not in the dev control image"
+        else
+            ! sudo -n test -e "$t/rn/$p" || die "$p is in an image without the dev control"
+        fi
+    done
     [[ $(sudo -n cat "$t/rn/etc/funeos/card.opts") == "$("$repo/build/lib/vfatopts.sh" "$b" group)" ]] ||
         die "card.opts differs from kCardGroup"
     sudo -n "$repo/build/lib/buscheck.sh" "$t/rn/etc/funeos-bt" || die "the system bus policy lets another uid in"

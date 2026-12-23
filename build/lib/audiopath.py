@@ -272,10 +272,20 @@ def scan(p, b, e, idx):
         bad.append(f"{p}+0x{j:x}: {end - j + WINDOW} bytes as {label} {where}, no allow row")
 
 
+recipe = os.path.join(repo, "build", board, "image.conf")
+absent = set()
+if os.path.isfile(recipe) and not os.path.lexists(os.path.join(root, "usr/bin/funeos-devctl")):
+    with open(recipe) as f:
+        absent = {w for line in f if line.startswith("devonly ") for w in line.split()[1:]}
+
+
 def listed():
     for p in paths:
-        yield p
+        if p not in absent:
+            yield p
     for t in trees:
+        if t.rstrip("/") in absent:
+            continue
         top = os.path.join(root, t)
         if not os.path.isdir(top):
             bad.append(f"{t}: listed, not in the image")

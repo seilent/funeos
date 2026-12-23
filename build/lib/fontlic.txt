@@ -7,4 +7,3 @@ usr/share/funeos/fonts/NotoSerifJP-*.otf usr/share/funeos/fonts/NotoSerifJP-OFL.
 usr/share/funeos/fonts/Gabarito-*.ttf usr/share/funeos/fonts/Gabarito-OFL.txt
 usr/resource/fonts/default.otf usr/share/doc/funeos/licenses/noto-cjk.txt
 usr/resource/fonts/Korean.ttf usr/share/doc/funeos/licenses/nanum.txt
-usr/resource/fonts/Thai.ttf usr/share/doc/funeos/licenses/chatthai.txt

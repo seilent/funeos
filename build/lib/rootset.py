@@ -517,6 +517,7 @@ NAMED_OK = {
 SVC_DIR = "usr/libexec/funeos-svc"
 SVC_VARIANTS = set()
 NESTED = set()
+DEVONLY = set()
 repo = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 recipe = os.path.join(repo, "build", variant, "image.conf")
 if os.path.isfile(recipe):
@@ -531,6 +532,7 @@ if os.path.isfile(recipe):
         return [w for row in conf.get(k, []) for w in row]
 
     ROOTS[variant] = words("rootset_roots")
+    DEVONLY = set(words("devonly"))
     DIRS[variant] = words("rootset_dirs")
     BOOT[variant] = words("rootset_boot")
     REPLACED_OK[variant] = set(words("rootset_replaced"))
@@ -605,6 +607,8 @@ with open(deleted_file) as f:
 required = set()
 todo = [p for p in scripts if p not in overlay and p not in deleted and os.path.isfile(full(p))]
 for r in ROOTS[variant]:
+    if r in DEVONLY and r in deleted:
+        continue
     if not os.path.lexists(full(r)):
         print(f"rootset: root {r} not in the stock rootfs")
         sys.exit(1)

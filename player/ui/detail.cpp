@@ -2040,9 +2040,14 @@ int AlbumPage::fade_rows(int64_t now, int* rows, int cap)
                 put(r);
         }
     if (list_.press_stale(now))
-        for (int r = list_.first_drawn(); r <= list_.last_visible() && r < n; r++)
-            if (list_.press_stale_row(r, now))
+        for (int r = list_.first_drawn(); r <= list_.last_visible() && r < n; r++) {
+            if (!list_.press_stale_row(r, now))
+                continue;
+            if (list_.press_drawn(r))
                 put(r);
+            else
+                list_.press_draw(r, 0, now);
+        }
     if (list_.glow_live(now))
         for (int r = list_.first_visible(); r <= list_.last_visible() && r < n; r++)
             if (list_.glow(r, now))

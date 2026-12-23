@@ -285,6 +285,7 @@ public:
         slot(row).ring_lit = ring ? l : 0;
         return kOne;
     }
+    bool press_drawn(int row) { return ring_down_ && row == down_row_ && slot(row).ring; }
     fx press_scale(int row, int col, int64_t now) const { return press_.scale(item(row, col), now); }
     fx press_frame(int row, int col, int64_t now)
     {

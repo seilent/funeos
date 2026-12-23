@@ -424,7 +424,7 @@ uint64_t UsbDacPage::pane_version() const
 Thumb UsbDacPage::thumb(int64_t now)
 {
     const ListView& l = eq_.list();
-    Thumb t = pivot_ == Eq ? thumb_of(l) : Thumb{};
+    Thumb t = pivot_ == Eq ? eq_.thumb(now) : Thumb{};
     fade_.track(t.on(), pivot_ == Eq && l.moving(), now);
     return motion_.thumb(from_thumb_, t.faded(fade_.at(now)), now);
 }

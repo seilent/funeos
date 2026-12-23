@@ -195,7 +195,7 @@ uint64_t EqPage::pane_version() const
 Thumb EqPage::thumb(int64_t now)
 {
     const ListView& l = pane();
-    Thumb t = thumb_of(l);
+    Thumb t = eq_pane().thumb(now);
     fade_.track(t.on(), l.moving(), now);
     return motion_.thumb(from_thumb_, t.faded(fade_.at(now)), now);
 }

@@ -1167,7 +1167,7 @@ Thumb BtPage::thumb(int64_t now)
                         : pivot_ == Headphones ? &list_
                         : pivot_ == Eq         ? &eq_.list()
                                                : nullptr;
-    Thumb t = l ? thumb_of(*l) : Thumb{};
+    Thumb t = pivot_ == Eq ? eq_.thumb(now) : l ? thumb_of(*l) : Thumb{};
     fade_.track(t.on(), l && l->moving(), now);
     return motion_.thumb(from_thumb_, t.faded(fade_.at(now)), now);
 }

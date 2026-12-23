@@ -245,7 +245,8 @@ public:
     bool to_top(int64_t now);
     void scroll_to(int64_t now, pos64 to, int row, int ms, Curve c);
 
-    void press(fx x, fx y, int64_t at, int64_t now);
+    static constexpr int kByPlace = -2;
+    void press(fx x, fx y, int64_t at, int64_t now, int row = kByPlace);
     int hit(fx x, fx y, int& col, bool& ring);
     bool ring_in(int row, fx x, fx y, int rx, int ry, int rr) const;
     fx hit_h(int row, bool& box, bool& line);

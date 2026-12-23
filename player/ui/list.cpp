@@ -844,7 +844,7 @@ bool ListView::ring_in(int row, fx x, fx y, int rx, int ry, int rr) const
     return dx * dx + dy * dy <= (int64_t)rr * rr;
 }
 
-void ListView::press(fx x, fx y, int64_t at, int64_t now)
+void ListView::press(fx x, fx y, int64_t at, int64_t now, int row)
 {
     bool flung = scroll_.flinging();
     bool caught = scroll_.grab(at);
@@ -863,7 +863,7 @@ void ListView::press(fx x, fx y, int64_t at, int64_t now)
         return;
     int col = 0;
     bool ring = false;
-    int r = hit(x, y, col, ring);
+    int r = row == kByPlace ? hit(x, y, col, ring) : row;
     if (r < 0)
         return;
     down_row_ = r;

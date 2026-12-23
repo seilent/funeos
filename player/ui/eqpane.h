@@ -56,7 +56,7 @@ public:
         pick_on_ = false;
         if (enter_held_) {
             enter_held_ = false;
-            enter_at_ = -1;
+            end_change();
             dirty_ = true;
         }
         return pick_moved_;
@@ -68,7 +68,7 @@ public:
     bool animating(int64_t now, int64_t drawn_at) const;
     bool in_motion(int64_t now, int64_t drawn_at) const;
     bool held(int64_t now, int64_t drawn_at, HeldRows& out) const;
-    fx enter_of(int row, int64_t now) const;
+    Thumb thumb(int64_t now) const;
     void land_rows();
     void ready_rows() { enter_ready_ = enter_held_; }
     void run_rows(int64_t now);
@@ -168,11 +168,39 @@ private:
         return (r.kind == ERow::EarStage && output_ < kEqOutputs) ||
                (r.kind == ERow::UserStage && output_ >= kEqOutputs);
     }
+    struct Look {
+        fx in = kOne, x = 0;
+    };
+    struct Step {
+        uint64_t key = 0;
+        int at = 0;
+        Look from;
+    };
+    struct Drawn {
+        ERow row;
+        int top = 0, h = 0;
+        fx mix = 0;
+        Look look;
+        Step step;
+    };
+    struct Was {
+        std::vector<uint64_t> keys;
+        std::vector<Drawn> rows;
+        Thumb thumb;
+    };
+
     void begin_edit();
     Act activate(int64_t now);
     bool resize(bool add, int64_t now);
-    std::vector<uint64_t> row_keys() const;
-    bool enter_new(const std::vector<uint64_t>& was, int64_t now);
+    Was was_rows(int64_t now) const;
+    bool enter_new(const Was& was, int64_t now);
+    int change_ms(int64_t now) const;
+    const Step* step_of(int row) const;
+    Look look_of(int row, int64_t now) const;
+    Look left_of(const Drawn& d, int64_t now) const;
+    int drift(int row, int64_t now) const;
+    int drawn_row(fx y, int64_t now) const;
+    void end_change();
     bool draw_row(Canvas& c, int i, int top, int64_t now, bool focused);
     struct Geo {
         static constexpr int kLines = (int)(tok::textLines >> kFxBits);
@@ -184,6 +212,8 @@ private:
         Rect gc;
     };
     void geo(const ERow& r, int top, int shift, bool edit, Geo& g) const;
+    bool draw_text(Canvas& c, const ERow& r, const Geo& g, int top, fx ta, fx va, bool edit) const;
+    bool draw_leave(Canvas& c, const Drawn& d, int64_t now) const;
     fx dim_of(const ERow& r, int64_t now) const;
     void touch_rows(HeldRows& out, int64_t now) const;
 
@@ -199,8 +229,11 @@ private:
     std::string peak_line_;
     int64_t enter_at_ = -1, stage_at_ = -1;
     bool enter_held_ = false, enter_ready_ = false;
-    int enter_from_ = -1, enter_to_ = -1;
-    std::vector<uint64_t> enter_skip_;
+    int out_ = 0, end_ = 0;
+    std::vector<Step> enter_;
+    std::vector<Drawn> leave_;
+    std::vector<int> move_;
+    Thumb was_thumb_;
     bool editing_ = false;
     uint64_t edit_key_ = 0;
     EqSnap edit_, field_snap_;

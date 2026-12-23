@@ -26,6 +26,25 @@ uint64_t row_key(const EqPane::ERow& r)
     return (uint64_t)r.kind * 1000 + (uint64_t)(r.band + 1) * 10 + (uint64_t)r.field + 1;
 }
 
+fx title_alpha(fx mix, fx dim)
+{
+    return fx_lerp(fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix),
+                   fx_lerp(tok::alpha_low, tok::alpha_high, mix), dim);
+}
+
+fx value_alpha(fx mix, fx dim)
+{
+    return fx_lerp(fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, mix), tok::settingsValueDim, dim);
+}
+
+fx change_ease(int e)
+{
+    int d = ms_of(tok::motion_listChange);
+    return e <= 0 ? 0 : e >= d ? kOne : curve(Curve::EaseOut, (fx)((int64_t)e * kOne / d));
+}
+
+int slid(int off, int e) { return fx_round(fx_mul(fx_int(off), kOne - change_ease(e))); }
+
 std::string field_text(const EqBandI& b, EqField f)
 {
     switch (f) {
@@ -72,7 +91,7 @@ void EqPane::open(EqStore* store, int output, int64_t now)
         end_field(now);
     store_ = store;
     output_ = output;
-    enter_at_ = -1;
+    end_change();
     enter_held_ = editing_ = field_on_ = pick_on_ = false;
     stage_at_ = -1;
     rows_.v.clear();
@@ -91,7 +110,7 @@ void EqPane::sync(int64_t now)
 
 bool EqPane::enter_build(int64_t now, bool held)
 {
-    std::vector<uint64_t> was = row_keys();
+    Was was = was_rows(now);
     build(now);
     bool in = enter_new(was, now);
     enter_ready_ = enter_ready_ && !(held && in);
@@ -193,7 +212,12 @@ void EqPane::build(int64_t now, uint64_t focus)
         }
     uint64_t key = focus ? focus : list_.focus_key();
     int was = rows_.count();
+    bool same = out.size() == rows_.v.size() &&
+                std::equal(out.begin(), out.end(), rows_.v.begin(),
+                           [](const ERow& a, const ERow& b) { return row_key(a) == row_key(b); });
     rows_.v = std::move(out);
+    if (!same)
+        end_change();
     shape_ = rows_.v.size();
     for (const ERow& r : rows_.v)
         shape_ = stamp_mix({shape_, row_key(r)});
@@ -305,7 +329,7 @@ bool EqPane::apply(const ERow& r, int value, int64_t now)
                                      : store_->set_band(output_, r.band, r.field, value, now);
     if (!ok)
         return false;
-    std::vector<uint64_t> was = row_keys();
+    Was was = was_rows(now);
     build(now, row_key(r));
     enter_new(was, now);
     return true;
@@ -467,6 +491,7 @@ bool EqPane::end_pick(int64_t now)
     store_->restore(output_, field_snap_, now);
     build(now);
     enter_held_ = false;
+    end_change();
     return true;
 }
 
@@ -482,43 +507,168 @@ bool EqPane::resize(bool add, int64_t now)
     int n = store_->shown(output_).count;
     if (!(add ? store_->add_band(output_, now) : store_->remove_band(output_, now)))
         return false;
-    std::vector<uint64_t> was = row_keys();
+    Was was = was_rows(now);
     ERow to{add ? ERow::Band : n - 1 > 1 ? ERow::RemoveBand : ERow::AddBand, add ? n : -1, EqField::Type, "", ""};
     build(now, row_key(to));
-    enter_new(was, now);
-    if (add)
+    if (add) {
         list_.ensure_visible(now);
+        list_.scroll().land();
+    }
+    if (enter_new(was, now) && add) {
+        enter_held_ = true;
+        enter_ready_ = false;
+    }
     return true;
 }
 
-std::vector<uint64_t> EqPane::row_keys() const
+EqPane::Was EqPane::was_rows(int64_t now) const
 {
-    std::vector<uint64_t> out;
-    for (const ERow& r : rows())
-        out.push_back(row_key(r));
-    return out;
+    Was w;
+    w.thumb = thumb(now);
+    int e = change_ms(now);
+    for (int i = 0; i < (int)rows_.v.size(); i++) {
+        uint64_t k = row_key(rows_.v[(size_t)i]);
+        w.keys.push_back(k);
+        Look look = look_of(i, now);
+        if (look.in == 0)
+            continue;
+        const Step* s = step_of(i);
+        int top = list_.row_px(i);
+        w.rows.push_back({rows_.v[(size_t)i], top + drift(i, now), list_.row_px(i + 1) - top,
+                          list_.row_alpha(i, now, kOne, 0), look, s ? Step{k, s->at - e, s->from} : Step{}});
+    }
+    for (const Drawn& d : leave_) {
+        Look look = left_of(d, now);
+        if (look.in > 0)
+            w.rows.push_back({d.row, d.top + list_.view_px(), d.h, d.mix, look, {row_key(d.row), 0, look}});
+    }
+    return w;
 }
 
-bool EqPane::enter_new(const std::vector<uint64_t>& was, int64_t now)
+bool EqPane::enter_new(const Was& was, int64_t now)
 {
-    int from = -1, last = -1;
-    std::vector<uint64_t> kept;
-    for (int i = 0; i < (int)rows().size(); i++) {
-        uint64_t k = row_key(rows()[(size_t)i]);
-        if (std::find(was.begin(), was.end(), k) != was.end()) {
-            kept.push_back(k);
+    int n = (int)rows_.v.size();
+    bool same = (int)was.keys.size() == n, moves = false;
+    for (int i = 0; same && i < n; i++)
+        same = was.keys[(size_t)i] == row_key(rows_.v[(size_t)i]);
+    if (same && enter_at_ >= 0)
+        return false;
+    std::vector<Step> enter;
+    std::vector<int> fresh, off((size_t)n, 0);
+    for (int i = 0; i < n; i++) {
+        uint64_t k = row_key(rows_.v[(size_t)i]);
+        auto w = std::find_if(was.rows.begin(), was.rows.end(), [k](const Drawn& d) { return row_key(d.row) == k; });
+        if (w == was.rows.end()) {
+            fresh.push_back(i);
             continue;
         }
-        from = from < 0 ? i : from;
-        last = i;
+        if (w->look.in < kOne)
+            enter.push_back(w->step);
+        off[(size_t)i] = w->top - list_.row_px(i);
+        moves = moves || off[(size_t)i] != 0;
     }
-    if (from < 0)
+    std::vector<Drawn> leave;
+    int row = 0, col = 0, out = 0, run = ms_of(tok::motion_listChange);
+    for (const Drawn& d : was.rows)
+        if (!rows_.find(row_key(d.row), row, col)) {
+            leave.push_back(d);
+            leave.back().top -= list_.view_px();
+            out = std::max(out, (int)(((int64_t)d.look.in * ms_of(tok::motion_pivotOut) + kOne - 1) / kOne));
+        }
+    bool slides = moves || was.thumb != thumb_of(list_);
+    if (fresh.empty() && enter.empty() && leave.empty() && !slides) {
+        end_change();
         return false;
-    enter_skip_ = std::move(kept);
+    }
+    int end = slides ? out + run : out;
+    for (int i : fresh) {
+        int y0 = list_.row_px(i), y1 = list_.row_px(i + 1), wait = 0;
+        for (int r = 0; moves && r < n; r++) {
+            int o = off[(size_t)r], gap = o < 0 ? list_.row_px(r) - y1 : y0 - list_.row_px(r + 1);
+            while (o && gap >= 0 && std::abs(slid(o, wait)) > gap)
+                wait++;
+        }
+        enter.push_back({row_key(rows_.v[(size_t)i]), out + wait, {0, tok::motion_listChangeShift}});
+    }
+    for (const Step& s : enter)
+        end = std::max(end, s.at + run);
+    enter_ = std::move(enter);
+    leave_ = std::move(leave);
+    move_ = moves ? std::move(off) : std::vector<int>();
+    was_thumb_ = was.thumb;
+    out_ = out;
+    end_ = end;
     enter_at_ = now;
-    enter_from_ = from;
-    enter_to_ = last;
     return true;
+}
+
+int EqPane::change_ms(int64_t now) const
+{
+    return enter_at_ < 0 || enter_held_ ? 0 : (int)std::clamp<int64_t>(now - enter_at_, 0, end_);
+}
+
+const EqPane::Step* EqPane::step_of(int row) const
+{
+    if (enter_at_ < 0 || row < 0 || row >= (int)rows_.v.size())
+        return nullptr;
+    uint64_t k = row_key(rows_.v[(size_t)row]);
+    auto s = std::find_if(enter_.begin(), enter_.end(), [k](const Step& w) { return w.key == k; });
+    return s == enter_.end() ? nullptr : &*s;
+}
+
+EqPane::Look EqPane::look_of(int row, int64_t now) const
+{
+    const Step* s = step_of(row);
+    if (!s)
+        return {};
+    fx p = change_ease(change_ms(now) - s->at);
+    return {fx_lerp(s->from.in, kOne, p), fx_mul(s->from.x, kOne - p)};
+}
+
+EqPane::Look EqPane::left_of(const Drawn& d, int64_t now) const
+{
+    int64_t e = change_ms(now);
+    return {(fx)std::max<int64_t>(0, d.look.in - e * kOne / ms_of(tok::motion_pivotOut)),
+            d.look.x - (fx)(tok::motion_pivotPaneSpeed * e / 1000)};
+}
+
+int EqPane::drift(int row, int64_t now) const
+{
+    if (enter_at_ < 0 || row < 0 || row >= (int)move_.size())
+        return 0;
+    return slid(move_[(size_t)row], change_ms(now) - out_);
+}
+
+Thumb EqPane::thumb(int64_t now) const
+{
+    Thumb t = thumb_of(list_);
+    if (enter_at_ < 0)
+        return t;
+    int e = change_ms(now) - out_;
+    if (!t.on() || !was_thumb_.on())
+        return e > 0 ? t : was_thumb_;
+    t.r.y0 += slid(was_thumb_.r.y0 - t.r.y0, e);
+    t.r.y1 += slid(was_thumb_.r.y1 - t.r.y1, e);
+    return t;
+}
+
+int EqPane::drawn_row(fx y, int64_t now) const
+{
+    int at = px(y);
+    for (int i = 0; y < list_.bottom() && i < (int)rows_.v.size(); i++) {
+        int off = drift(i, now);
+        if (at >= list_.row_px(i) + off && at < list_.row_px(i + 1) + off && look_of(i, now).in > 0)
+            return i;
+    }
+    return -1;
+}
+
+void EqPane::end_change()
+{
+    enter_at_ = -1;
+    enter_.clear();
+    leave_.clear();
+    move_.clear();
 }
 
 EqPane::Act EqPane::activate(int64_t now)
@@ -593,22 +743,6 @@ void EqPane::cancel_touch()
     key_glow_ = false;
 }
 
-fx EqPane::enter_of(int row, int64_t now) const
-{
-    if (enter_at_ < 0 || row < enter_from_ || row > enter_to_ || row >= (int)rows_.v.size() ||
-        std::find(enter_skip_.begin(), enter_skip_.end(), row_key(rows_.v[(size_t)row])) != enter_skip_.end())
-        return kOne;
-    if (enter_held_)
-        return 0;
-    int64_t e = now - enter_at_;
-    int d = ms_of(tok::motion_listChange);
-    if (e <= 0)
-        return 0;
-    if (e >= d)
-        return kOne;
-    return curve(Curve::EaseOut, (fx)(e * kOne / d));
-}
-
 fx EqPane::dim_of(const ERow& r, int64_t now) const
 {
     if (r.kind != ERow::EarStage && r.kind != ERow::UserStage)
@@ -662,20 +796,13 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
     if (rest_ && i == hide_whole_)
         return true;
     const ERow& r = rows_.v[(size_t)i];
-    fx enter = enter_of(i, now);
-    int shift = enter < kOne ? to64(fx_mul(kOne - enter, tok::motion_listChangeShift)) : 0;
+    Look look = look_of(i, now);
     fx mix = list_.row_alpha(i, now, kOne, 0), dim = dim_of(r, now);
     bool lit = rest_ ? i == step_row_ && step_lit_ : lift_ ? lit_.up_on(i, now) : lit_.on(i, now);
-    fx ta = lit ? tok::alpha_full
-                : fx_lerp(fx_lerp(tok::type_settingsItem_alphaDim, tok::type_settingsItem_alpha, mix),
-                          fx_lerp(tok::alpha_low, tok::alpha_high, mix), dim);
+    fx ta = lit ? tok::alpha_full : title_alpha(mix, dim);
     bool edit = editing_ && focused;
     Geo g;
-    geo(r, top, shift, edit, g);
-    const std::vector<std::string>& tl = g.tl;
-    const TextStyle& ts = g.ts;
-    const TextStyle& vs = g.vs;
-    int x64 = g.x64, right64 = g.right64, tbase = g.tbase, tpitch = g.tpitch, h = g.h;
+    geo(r, top, to64(look.x), edit, g);
     Rect gc = g.gc;
     bool ok = true;
     bool bare = rest_ || lift_;
@@ -683,28 +810,48 @@ bool EqPane::draw_row(Canvas& c, int i, int top, int64_t now, bool focused)
         glow_.clear();
     if (!bare && back_glow_.key() == i && !back_glow_.live(now))
         back_glow_.clear();
-    if (PressGlow* p = bare ? nullptr : glow_.key() == i ? &glow_ : back_glow_.key() == i ? &back_glow_ : nullptr) {
+    if (PressGlow* p = bare || look.in < kOne     ? nullptr
+                       : glow_.key() == i      ? &glow_
+                       : back_glow_.key() == i ? &back_glow_
+                                               : nullptr) {
         std::vector<GlowText> gt;
-        settings_glow_text(fonts_, role::pageRowTitle, tl, top, kPortraitW, h, x64, gt, gc);
+        settings_glow_text(fonts_, role::pageRowTitle, g.tl, top, kPortraitW, g.h, g.x64, gt, gc);
         ok = p->draw(c, fonts_, gt, gt.size(), gc, {}, now);
     }
-    for (size_t l = 0; l < tl.size(); l++)
-        ok = fonts_.draw(c, ts, tl[l].c_str(), x64, tbase + (int)l * tpitch, kWhite, alpha256(fx_mul(ta, enter))) && ok;
+    fx va = edit ? kOne : value_alpha(mix, dim);
+    return draw_text(c, r, g, top, fx_mul(ta, look.in), fx_mul(va, look.in), edit) && ok;
+}
+
+bool EqPane::draw_text(Canvas& c, const ERow& r, const Geo& g, int top, fx ta, fx va, bool edit) const
+{
+    bool ok = true;
+    for (size_t l = 0; l < g.tl.size(); l++)
+        ok = fonts_.draw(c, g.ts, g.tl[l].c_str(), g.x64, g.tbase + (int)l * g.tpitch, kWhite, alpha256(ta)) && ok;
     if (r.value.empty())
         return ok;
-    fx va = fx_lerp(fx_lerp(tok::settingsValueDim, tok::settingsValueFocused, mix), tok::settingsValueDim, dim);
-    fx a = fx_mul(edit ? kOne : va, enter);
     Rect keep = c.clip();
-    c.set_clip(Rect{g.slot_x, top, kPortraitW, top + h}.intersect(keep));
-    const std::string* lines = g.lines;
-    const int* bases = g.bases;
+    c.set_clip(Rect{g.slot_x, top, kPortraitW, top + g.h}.intersect(keep));
     for (int l = 0; l < Geo::kLines && !c.clip().empty(); l++)
-        if (!lines[l].empty())
-            ok = fonts_.draw(c, vs, lines[l].c_str(), right64 - fonts_.width64(vs, lines[l].c_str()), bases[l],
-                             edit ? accent(ui_scheme()) : kWhite, alpha256(a)) &&
+        if (!g.lines[l].empty())
+            ok = fonts_.draw(c, g.vs, g.lines[l].c_str(), g.right64 - fonts_.width64(g.vs, g.lines[l].c_str()),
+                             g.bases[l], edit ? accent(ui_scheme()) : kWhite, alpha256(va)) &&
                  ok;
     c.set_clip(keep);
     return ok;
+}
+
+bool EqPane::draw_leave(Canvas& c, const Drawn& d, int64_t now) const
+{
+    int top = d.top + list_.view_px();
+    Rect clip = c.clip();
+    Look look = left_of(d, now);
+    if (look.in == 0 || top >= clip.y1 || top + d.h <= clip.y0)
+        return true;
+    Geo g;
+    geo(d.row, top, to64(look.x), false, g);
+    fx dim = dim_of(d.row, now);
+    return draw_text(c, d.row, g, top, fx_mul(title_alpha(d.mix, dim), look.in),
+                     fx_mul(value_alpha(d.mix, dim), look.in), false);
 }
 
 void EqPane::row_parts(int i, int top, SettingsParts& p, const LineBox& box) const
@@ -788,16 +935,23 @@ void EqPane::timed_rows(HeldRows& out, int64_t now) const
 bool EqPane::draw_content(Canvas& c, int64_t now, bool hide_focus)
 {
     (void)hide_focus;
-    if (!rest_ && enter_at_ >= 0 && enter_of(enter_to_, now) >= kOne)
-        enter_at_ = -1;
+    if (!rest_ && enter_at_ >= 0 && !enter_held_ && change_ms(now) >= end_)
+        end_change();
     int n = list_.model()->count();
     if (n == 0)
         return true;
     bool ok = true;
     list_.settle_view();
-    for (int r = list_.first_visible(); r <= list_.last_visible(); r++) {
-        list_.slot(r);
-        int top = list_.row_px(r);
+    for (const Drawn& d : leave_)
+        ok = draw_leave(c, d, now) && ok;
+    bool moving = enter_at_ >= 0 && !move_.empty();
+    Rect clip = c.clip();
+    for (int r = moving ? 0 : list_.first_visible(); r <= (moving ? n - 1 : list_.last_visible()); r++) {
+        if (r >= list_.first_visible() && r <= list_.last_visible())
+            list_.slot(r);
+        int off = drift(r, now), top = list_.row_px(r) + off;
+        if (moving && (top >= clip.y1 || list_.row_px(r + 1) + off <= clip.y0))
+            continue;
         if (!draw_row(c, r, top, now, r == list_.focus_row()))
             ok = false;
     }
@@ -857,7 +1011,7 @@ bool EqPane::held(int64_t now, int64_t drawn_at, HeldRows& out) const
 void EqPane::land_rows()
 {
     if (!enter_held_)
-        enter_at_ = -1;
+        end_change();
 }
 
 void EqPane::run_rows(int64_t now)
@@ -888,7 +1042,14 @@ EqPane::Act EqPane::event(const Event& e, int64_t now)
     }
     case Ev::KnobSelect:
         return activate(now);
-    case Ev::TouchDown:
+    case Ev::TouchDown: {
+        int row = ListView::kByPlace;
+        if (enter_at_ >= 0) {
+            row = drawn_row(e.y, now);
+            enter_held_ = enter_ready_ = false;
+            end_change();
+            dirty_ = true;
+        }
         touch_down_ = true;
         touch_x_ = e.x;
         touch_y_ = e.y;
@@ -896,13 +1057,14 @@ EqPane::Act EqPane::event(const Event& e, int64_t now)
         lit_.up();
         press_dirty_ = glow_.off() || press_dirty_;
         if (touch_list_) {
-            list_.press(e.x, e.y, e.ms, now);
+            list_.press(e.x, e.y, e.ms, now, row);
             if (list_.pressed_row() >= 0) {
                 lit_.down(list_.pressed_row(), list_.focus_end());
                 glow_.down(list_.pressed_row(), now);
             }
         }
         return Act::None;
+    }
     case Ev::TouchMove:
         if (!touch_tap(touch_x_, touch_y_, e.x, e.y)) {
             lit_.up();

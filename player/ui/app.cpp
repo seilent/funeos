@@ -19468,6 +19468,8 @@ void App::eq_sheet_act(EqPane::Act a, int64_t now)
         open_import_sheet(now);
     else
         open_band_sheet(q->focus_band(), q->output(), EqField::Type, now);
+    if (a == EqPane::Act::BandAdded && over_ == Over::None)
+        q->ready_rows();
 }
 
 void App::row_menu(const RowItem& focus, int64_t now)

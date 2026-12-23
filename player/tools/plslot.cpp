@@ -1144,18 +1144,41 @@ bool drop_caches()
     return ok;
 }
 
-int drop_fonts()
+constexpr const char* kFontFiles[] = {"default.otf", "default.otf.src", "default.otf.tmp", "default.otf.src.tmp"};
+
+int fonts_dir()
 {
     int dir = open((data + "/fonts").c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    if (dir < 0)
-        return errno == ENOENT ? 0 : -1;
     struct stat st;
-    if (fstat(dir, &st) != 0 || st.st_uid != geteuid()) {
+    if (dir >= 0 && (fstat(dir, &st) != 0 || st.st_uid != geteuid())) {
         close(dir);
+        errno = EPERM;
         return -1;
     }
+    return dir;
+}
+
+uint64_t font_bytes()
+{
+    int dir = fonts_dir();
+    if (dir < 0)
+        return 0;
+    uint64_t n = 0;
+    struct stat st;
+    for (const char* p : kFontFiles)
+        if (fstatat(dir, p, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(st.st_mode))
+            n += (uint64_t)st.st_blocks * 512;
+    close(dir);
+    return n;
+}
+
+int drop_fonts()
+{
+    int dir = fonts_dir();
+    if (dir < 0)
+        return errno == ENOENT ? 0 : -1;
     int n = 0;
-    for (const char* p : {"default.otf", "default.otf.src", "default.otf.tmp", "default.otf.src.tmp"})
+    for (const char* p : kFontFiles)
         n += unlinkat(dir, p, 0) == 0;
     bool ok = n == 0 || fsync(dir) == 0;
     close(dir);
@@ -1216,7 +1239,8 @@ int fit(uint64_t size, uint64_t need)
     } else {
         used = 0;
     }
-    if (__builtin_add_overflow(f0, used, &have) || __builtin_add_overflow(grow, need, &want) ||
+    if (__builtin_add_overflow(f0, used, &have) || __builtin_add_overflow(have, font_bytes(), &have) ||
+        __builtin_add_overflow(grow, need, &want) ||
         __builtin_add_overflow(want, fd::kPlayerGrowth + fd::kStageReserve, &want))
         return kSpace;
     return have >= want ? kOk : kSpace;

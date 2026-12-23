@@ -4951,7 +4951,7 @@ std::string fonts_dir();
                                return std::find(std::begin(nav_flags), std::end(nav_flags), w) != std::end(nav_flags);
                            }),
             f.end());
-    for (const char* w : {"btoff", "wifioff", "listsoff", "booksoff", "historyoff", "appsoff"})
+    for (const char* w : {"btoff", "wifioff", "jackoff", "listsoff", "booksoff", "historyoff", "appsoff"})
         f.erase(std::remove(f.begin() + 1, f.end(), std::string(w)), f.end());
     if (f[0] == "style")
         for (const char* w : {"teal", "red", "pic", "gone", "text", "sub", "long"})

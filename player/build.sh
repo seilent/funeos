@@ -714,6 +714,12 @@ deps() {
     cp "$fb_dir/COPYING" "$out/licenses/fribidi.txt"
     cat "$hb_dir/COPYING" "$hb_dir/src/ms-use/COPYING" > "$out/licenses/harfbuzz.txt"
     sed -n '1,/^SPDX-License-Identifier: Unicode-3.0$/p' "$cache/icu-$uni_rev-LICENSE" > "$out/licenses/unicode.txt"
+    {
+        printf 'IANA Time Zone Database 2026f, the zone rules and the country and city tables in /usr/bin/funeos\n'
+        printf '(https://www.iana.org/time-zones), its LICENSE file:\n\n'
+        printf 'Unless specified below, all files in the tz code and data (including\n'
+        printf 'this LICENSE file) are in the public domain.\n'
+    } > "$out/licenses/tzdata.txt"
     local up=(/usr/bin/funeos) ups exf t i
     case $board in
         a30 | a40 | a50) up+=(/lib/modules/exfat.ko) ;;

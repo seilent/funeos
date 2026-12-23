@@ -80,6 +80,7 @@ lib lib/search.cpp
 lib lib/section.cpp
 lib lib/svcplay.cpp
 lib lib/tags.cpp
+lib lib/tz.cpp
 lib lib/util.cpp
 lib lib/watch.cpp
 lib sys/backlight.cpp

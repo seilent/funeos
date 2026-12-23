@@ -479,3 +479,6 @@ saverstart v1,r1,a105 first-ink saver:{500+61}:accentoff
 undersheet v1,r1,a105,a30 apps-sheet-rows apps:{-400+48}:sheetrows:accentoff apps:{600+30}:sheetrows:accentoff
 sheetthumb v1,r1,a105,a30 t12-thumb t12:{-3000+30}:thumb:accentoff t12:{-1500+45}:thumb:accentoff t12:{-300+54}:thumb:accentoff
 pullpage v1,r1,a105,a30 pulldown-page pulldown:{-40+25}:page:accentoff pulldown:{0+19}:pageclose:series:accentoff pulldown:{-40+25}:accentoff pulldown:{0+19}:close:series:accentoff
+dragpress v1,r1 artistart-cancel rowpress:{0+22}:artistart:cancel:series:accentoff rowpress:1500:artistart:cancel:series:accentoff
+dragpress v1,r1 album-cancel rowpress:{0+22}:album:cancel:series:accentoff rowpress:1500:album:cancel:series:accentoff
+dragpress v1,r1 artistart-held rowpress:{0+22}:artistart:held:series:accentoff rowpress:1500:artistart:held:series:accentoff

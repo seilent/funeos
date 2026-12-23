@@ -158,6 +158,7 @@ public:
     bool row_thumb(int row, Rect& r, uint32_t& album);
     uint64_t thumb_stamp();
     uint64_t row_thumb_stamp(int row);
+    uint64_t row_art_stamp(int row);
 #ifndef FD_ALSA
     std::vector<uint32_t> shot_art_albums();
 #endif

@@ -32102,7 +32102,7 @@ void App::open_now_playing(int64_t now, bool knob)
             np_page_glyph_ = {};
             np_page_band_ = {};
             np_page_paint(top(), kScreen, shown);
-            np_page_held_ = {stack_.back().serial, np_page_key(top())};
+            np_page_hold(top(), stack_.back().serial);
             np_page_focus_ = page_focus(top());
             np_page_thumb_ = thumb_key(top());
         }
@@ -37747,12 +37747,14 @@ void App::np_page_step(Presenter&)
         np_page_ = LayerBuf{};
         np_page_on_ = false;
     }
-    if (!np_page_holds(*e, np)) {
+    UnderKey k;
+    bool built = false;
+    if (!np_page_holds(*e, np) && !np_page_rows(id, e->serial, k, built)) {
         np_page_glyph_ = {};
         np_page_band_ = {};
         np_page_on_ = true;
         np_page_paint(id, kScreen, now_);
-        np_page_held_ = {e->serial, np_page_key(id)};
+        np_page_hold(id, e->serial, built ? &k : nullptr);
         under_base_ = under_ver();
         if (!np) {
             np_page_focus_ = page_focus(id);
@@ -40325,7 +40327,9 @@ bool App::np_page_mute(PageId id)
 App::PrepStamp App::np_page_key(PageId id)
 {
     PrepStamp s = prep_stamp(id);
-    s.gen = 0;
+    ListView* v = id == PageId::Settings ? nullptr : list_view(id);
+    s.gen = v ? v->gen() : 0;
+    s.rev -= s.gen;
     return s;
 }
 
@@ -40337,6 +40341,150 @@ bool App::np_page_holds(const StackEntry& e, bool whole)
     if (!whole && np_page_mute(e.id))
         s.warm.playing = h.warm.playing = false;
     return h == s;
+}
+
+bool App::np_page_banded(PageId id)
+{
+    switch (id) {
+    case PageId::Hub:
+    case PageId::Search:
+    case PageId::SearchHits:
+    case PageId::Books:
+    case PageId::Album:
+    case PageId::Queue:
+    case PageId::Playlists:
+    case PageId::List:
+    case PageId::History:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool App::np_page_layout(PrepStamp a, const PrepStamp& b)
+{
+    a.warm.art = b.warm.art;
+    a.warm.track = b.warm.track;
+    a.warm.queue = b.warm.queue;
+    a.warm.slot = b.warm.slot;
+    a.warm.favs = b.warm.favs;
+    a.warm.playing = b.warm.playing;
+    a.gen = b.gen;
+    return a == b;
+}
+
+namespace {
+
+uint64_t np_row_stamp(const Row& r)
+{
+    uint64_t h = stamp_mix({(uint64_t)r.kind, (uint64_t)r.count_line, (uint64_t)r.accent, (uint64_t)r.bold,
+                            (uint64_t)r.ring, (uint64_t)r.ring_toggle, (uint64_t)r.ring_on, (uint64_t)r.ring_bare,
+                            (uint64_t)r.hide, (uint64_t)r.collection, (uint64_t)r.lib_sub, (uint64_t)r.song,
+                            (uint64_t)(int64_t)r.level, (uint64_t)(int64_t)r.ring_scale, (uint64_t)(int64_t)r.ring_lit,
+                            (uint64_t)(int64_t)r.ncells});
+    for (const std::string* s : {&r.primary, &r.secondary, &r.number, &r.trailing, &r.album})
+        h = hash64(*s, h);
+    h = hash64(r.glyph ? r.glyph : "", h);
+    h = hash64(std::string_view((const char*)&r.lines, sizeof r.lines), h);
+    for (int i = 0; i < r.ncells; i++) {
+        const Cell& c = r.cells[i];
+        h = hash64(c.title, stamp_mix({h, (uint64_t)c.letter, (uint64_t)c.accent, c.album}));
+        h = hash64(c.sub, h);
+    }
+    return h;
+}
+
+}
+
+void App::np_page_stamps(PageId id, UnderKey& k)
+{
+    k.n = -1;
+    ListView* v = np_page_banded(id) ? list_view(id) : nullptr;
+    Hub* hub = v && hub_page(id) ? &hub_at(id) : nullptr;
+    DetailPage* d = v && !hub ? rest_detail(id) : nullptr;
+    if (!v || !v->model() || v->pitch() <= 0 || (!hub && !d))
+        return;
+    Scope scope(page_fit(id), "np_page");
+    v->settle_view(false);
+    k.count = v->model()->count();
+    k.first = v->first_drawn();
+    int last = v->last_visible();
+    const std::string* shown = id == PageId::Queue       ? &queue_.shown_count()
+                               : id == PageId::Playlists ? &playlists_.shown_count()
+                               : id == PageId::List      ? &list_page_.shown_count()
+                                                         : nullptr;
+    k.frame = stamp_mix({hash64(hub ? hub->status() : d->status()), (uint64_t)(hub ? hub->ready() : d->ready()),
+                         (uint64_t)(hub && hub->hub_status_shown()), (uint64_t)(hub && hub->scan_shown()),
+                         hub ? hash64(hub->line(hub->pivot())) : 0, (uint64_t)(hub && hub->hits()),
+                         shown ? hash64(*shown) : 0, (uint64_t)(uintptr_t)v, (uint64_t)(int64_t)v->top(),
+                         (uint64_t)(int64_t)v->bottom(), (uint64_t)(int64_t)v->row_px(k.first),
+                         (uint64_t)(int64_t)v->row_px(last + 1)});
+    if (id == PageId::Album) {
+        uint32_t album = album_.album(), grid = 0, large = 0;
+        CoverTile g = tiles_.album_cover(album, std_px(kGridTile), &grid);
+        CoverTile l = tiles_.album_cover(album, std_px(tok::tileL), &large);
+        k.frame = stamp_mix({k.frame, album, (uint64_t)g, grid, (uint64_t)l, large, (uint64_t)album_.head_u()});
+    }
+    if (k.count <= 0 || last - k.first + 1 > kUnderRows)
+        return;
+    for (int r = k.first; r <= last; r++) {
+        uint64_t look = np_row_stamp(v->slot(r)), art = hub ? hub->row_art_stamp(r) : d->row_art(r);
+        k.rows[r - k.first] =
+            stamp_mix({look, art, (uint64_t)(int64_t)v->row_px(r), (uint64_t)(int64_t)v->row_px(r + 1)});
+    }
+    k.n = std::max(0, last - k.first + 1);
+}
+
+void App::np_page_hold(PageId id, uint32_t serial, const UnderKey* built)
+{
+    if (built) {
+        np_page_held_ = *built;
+        return;
+    }
+    np_page_held_.serial = serial;
+    PrepStamp before = np_page_key(id);
+    np_page_stamps(id, np_page_held_);
+    np_page_held_.stamp = np_page_key(id);
+    if (!(np_page_held_.stamp == before)) {
+        np_page_held_.stamp = before;
+        np_page_held_.n = -1;
+    }
+}
+
+bool App::np_page_rows(PageId id, uint32_t serial, UnderKey& k, bool& built)
+{
+    const UnderKey& h = np_page_held_;
+    built = false;
+    if (!np_page_on_ || h.serial != serial || h.n < 0)
+        return false;
+    k.serial = serial;
+    np_page_stamps(id, k);
+    k.stamp = np_page_key(id);
+    built = true;
+    if (k.n != h.n || k.first != h.first || k.count != h.count || k.frame != h.frame ||
+        !np_page_layout(h.stamp, k.stamp))
+        return false;
+    ListView& v = *list_view(id);
+    Rect spans[kUnderRows], rows[4], all;
+    int ns = 0;
+    {
+        Scope scope(page_fit(id), "np_page");
+        Rect clip = rows_clip(id);
+        for (int i = 0; i < k.n; i++)
+            if (k.rows[i] != h.rows[i]) {
+                spans[ns] = Rect{0, v.row_px(k.first + i), kPortraitW, v.row_px(k.first + i + 1)}.intersect(clip);
+                all = all.unite(spans[ns++]);
+            }
+    }
+    int m = row_merge(spans, ns, rows, 4);
+    if (m < 0) {
+        rows[0] = all;
+        m = 1;
+    }
+    for (int i = 0; i < m; i++)
+        np_page_paint(id, rows[i], now_);
+    np_page_held_ = k;
+    return true;
 }
 
 void App::np_page_paint(PageId id, Rect r, int64_t at)
@@ -45325,8 +45473,10 @@ bool App::np_slice(int64_t at, bool all)
             move_renders_++;
             if (!home) {
                 under_base_ = under_ver();
-                if (const StackEntry* served = np_served(); served && served->id == m.to)
-                    np_page_held_ = {served->serial, np_page_key(m.to)};
+                if (const StackEntry* served = np_served(); served && served->id == m.to) {
+                    np_page_hold(m.to, served->serial);
+                    np_page_held_.n = -1;
+                }
             }
         }
         return true;

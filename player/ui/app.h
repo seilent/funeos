@@ -5483,6 +5483,8 @@ private:
     PrepStamp np_page_key(PageId id);
     static bool np_page_mute(PageId id);
     bool np_page_holds(const StackEntry& e, bool whole);
+    static bool np_page_banded(PageId id);
+    static bool np_page_layout(PrepStamp a, const PrepStamp& b);
     int page_focus(PageId id);
     Rect press_rows(PageId id, int row);
     PrepStamp twin_key(PageId id);
@@ -5868,10 +5870,17 @@ private:
     uint32_t np_art_gen_ = 0, band_d0_ = 0, band_def_[kBandKinds] = {};
     int band_kind_ = BandNp;
     bool art_layer_on_ = true, art_mask_ = false;
+    static constexpr int kUnderRows = 36;
     struct UnderKey {
         uint32_t serial = 0;
         PrepStamp stamp;
+        uint64_t frame = 0;
+        int first = 0, n = -1, count = 0;
+        uint64_t rows[kUnderRows] = {};
     };
+    void np_page_stamps(PageId id, UnderKey& k);
+    void np_page_hold(PageId id, uint32_t serial, const UnderKey* built = nullptr);
+    bool np_page_rows(PageId id, uint32_t serial, UnderKey& k, bool& built);
     LayerBuf np_page_{1, 1};
     UnderKey np_page_held_;
     Rect np_page_band_, np_page_glyph_;

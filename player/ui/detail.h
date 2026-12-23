@@ -918,6 +918,7 @@ public:
         return p.scroll().moving() || p.dragging() || (press && !press_served(now));
     }
     bool press_served(int64_t now) override;
+    const std::string& shown_count() const { return shown_count_; }
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;

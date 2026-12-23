@@ -64,6 +64,7 @@ public:
     const ListView& pane() const override { return list_; }
     bool page_moving(int64_t now) const override { return chrome_.moving(now); }
     bool on_now_playing() const { return list_.focus_row() == 0; }
+    const std::string& shown_count() const { return shown_count_; }
     const Playlist* focused() const;
     const UnreadList* focused_unread() const { return rows_.unread(list_.focus_row()); }
 
@@ -107,6 +108,7 @@ public:
     const ListView& pane() const override { return list_; }
     bool page_moving(int64_t now) const override { return chrome_.moving(now); }
     bool row_target(uint32_t& row, uint32_t& track) const;
+    const std::string& shown_count() const { return shown_count_; }
 
 protected:
     void draw_content(Canvas& c, int64_t now, bool hide_focus, bool covered) override;

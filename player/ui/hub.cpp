@@ -1247,6 +1247,26 @@ uint64_t Hub::row_thumb_stamp(int row)
     return h;
 }
 
+uint64_t Hub::row_art_stamp(int row)
+{
+    ListView& pane = panes_[pivot_];
+    if (!grid_row(row, grid_pivot(pivot_)))
+        return row_thumb_stamp(row);
+    Row& r = pane.slot(row);
+    bool ranked = row >= pane.first_visible();
+    Scope scope(Fit::Std, "hub.grid");
+    int tile = std_px(kGrid.tile);
+    uint64_t h = hidden_;
+    for (int i = 0; i < r.ncells; i++) {
+        if (!grid_art(r.cells[i], ranked))
+            continue;
+        uint32_t gen = 0;
+        CoverTile cover = tiles_.album_cover(r.cells[i].album, tile, &gen);
+        h = stamp_mix({h, r.cells[i].album, (uint64_t)cover, gen});
+    }
+    return h;
+}
+
 #ifndef FD_ALSA
 std::vector<uint32_t> Hub::shot_art_albums()
 {

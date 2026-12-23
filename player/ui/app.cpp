@@ -10442,7 +10442,12 @@ void App::detail_act(DetailPage& pg, DetailPage::Act a, int64_t now, bool knob)
             }
             int np = stack_last(PageId::Np);
             play_open([this, key](int64_t at) {
-                bool ok = player_->play_entry(key);
+                bool same = player_->key() == key && !player_->ended();
+                bool ok = same || player_->play_entry(key);
+                if (same) {
+                    player_->start_from(-1);
+                    player_->resume();
+                }
                 poll_player(at);
                 queue_.sync(at);
                 return ok;

@@ -13448,6 +13448,112 @@ std::string fonts_dir();
                                 }});
         }
         end = at + num(1, 0);
+    } else if (kind == "lastfm") {
+        std::string how = f.size() > 2 ? f[2] : "pending";
+        bool rows = how == "settings" || how == "users" || how == "phone" || how == "held" || how == "paused" ||
+                    how == "signing" || how == "lbheld" || how == "lbpaused" || how == "nouser";
+        bool lbrow = how == "longsheet" || how == "lbconfirm" || how == "lbagainin";
+        bool second = how == "confirm" || how == "lbconfirm" || how == "againin" || how == "againnolink" ||
+                      how == "lbagainin";
+        bool page = how == "pending" || how == "pendingsec" || how == "starting" || how == "expired" ||
+                    how == "done" || how == "donenouser" || how == "failed" || how == "nonet" || how == "cancelled";
+        ScrobView base;
+        base.pair = true;
+        base.online = how != "nolink" && how != "againnolink";
+        ScrobRowView& lf = base.svc[kScrobRowLastFm];
+        ScrobRowView& lb = base.svc[kScrobRowListenBrainz];
+        lf.row = ScrobRow::SignedOut;
+        lb.row = kWebUi ? ScrobRow::SignedOut : ScrobRow::Hidden;
+        auto put = [](ScrobRowView& r, ScrobRow row, const char* user) {
+            r.row = row;
+            r.user = user;
+        };
+        if (how == "users" || how == "sheet" || how == "confirm" || how == "longsheet" || how == "lbconfirm") {
+            put(lf, ScrobRow::User, "listener_name15");
+            put(lb, ScrobRow::User, "a.listener.with.a.much.longer.name");
+        } else if (how == "phone") {
+            put(lf, ScrobRow::PhoneUser, "phoneuser");
+            put(lb, ScrobRow::PhoneInUse, "deviceuser");
+        } else if (how == "held" || how == "paused" || how == "againsheet" || how == "againin" ||
+                   how == "againnolink") {
+            put(lf, how == "paused" ? ScrobRow::Paused : ScrobRow::Again, "listener");
+            put(lb, ScrobRow::Waiting, "brainz");
+        } else if (how == "lbheld" || how == "lbpaused" || how == "lbagainin") {
+            put(lf, ScrobRow::Waiting, "listener");
+            put(lb, how == "lbpaused" ? ScrobRow::Paused : ScrobRow::Again, "brainz");
+        } else if (how == "nouser" || how == "nousersheet") {
+            put(lf, ScrobRow::User, "");
+            put(lb, ScrobRow::User, "");
+        } else if (how == "signing") {
+            lf.row = ScrobRow::SigningIn;
+        }
+        auto sent = std::make_shared<std::vector<std::string>>();
+        ScrobCalls calls;
+        calls.start = [sent] {
+            sent->push_back("start");
+            return true;
+        };
+        calls.cancel = [sent] { sent->push_back("cancel"); };
+        calls.sign_out = [sent](int s) {
+            sent->push_back("sign out " + std::to_string(s));
+            return true;
+        };
+        app.set_scrob_calls(std::move(calls));
+        app.set_wifi(&shot_wifi_send);
+        if (how == "lbagainin")
+            app.set_web(&shot_web_send);
+        acts.push_back({500, [&app](int t) { app.wifi_model(shot_web_wifi(), t); }});
+        acts.push_back({500, [&app, base](int t) { app.set_scrob_view(base, t); }});
+        int at = knob(1000, 5) + 120;
+        key(at, Ev::KnobSelect);
+        at += 1800;
+        SettingsPage::Key row = lbrow ? SettingsPage::Key::ListenBrainz : SettingsPage::Key::LastFm;
+        acts.push_back({at, [&app, row](int t) { app.settings_page().focus_on(row, t); }});
+        if (!rows) {
+            key(at + 20, Ev::KnobSelect);
+            at += 1800;
+        }
+        if (second) {
+            key(at + 20, Ev::KnobSelect);
+            at += 1800;
+        }
+        if (page) {
+            bool done = how == "done" || how == "donenouser";
+            ScrobView v = base;
+            v.svc[kScrobRowLastFm].row = ScrobRow::SigningIn;
+            SvcLogin& l = v.login;
+            l.seq = 1;
+            l.status = how == "starting" ? SvcLoginStatus::Starting : SvcLoginStatus::Pending;
+            if (how != "starting") {
+                l.uri = "https://www.last.fm/api/auth/?api_key=0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+                        "&token=Ab3_xY7-Qm2Lp9Rt4Wv6Zc8Nd1Ke5Hs0";
+                l.expires_at = at + (how == "expired"      ? 400
+                                     : how == "pendingsec" ? kScrobLfmCloseMs + 570000
+                                                           : kScrobLfmCloseMs + 3540000);
+            }
+            acts.push_back({at, [&app, v](int t) { app.set_scrob_view(v, t); }});
+            at += 800;
+            if (done || how == "failed" || how == "nonet" || how == "cancelled") {
+                ScrobView e = base;
+                e.login.seq = 2;
+                e.login.status = done                ? SvcLoginStatus::Done
+                                 : how == "cancelled" ? SvcLoginStatus::Cancelled
+                                                      : SvcLoginStatus::Failed;
+                if (how == "nonet")
+                    e.login.reason = "no network";
+                if (done) {
+                    e.svc[kScrobRowLastFm].row = ScrobRow::User;
+                    e.svc[kScrobRowLastFm].user = how == "done" ? "listener" : "";
+                }
+                acts.push_back({at, [&app, e](int t) { app.set_scrob_view(e, t); }});
+                at += 400;
+            }
+        }
+        acts.push_back({at + num(1, 0), [sent](int) {
+                            for (const std::string& s : *sent)
+                                fprintf(stderr, "funeos: shot lastfm sent %s\n", s.c_str());
+                        }});
+        end = at + num(1, 0);
     } else if (kind == "webnp") {
         std::string how = f.size() > 2 ? f[2] : "";
         app.set_web(&shot_web_send);
@@ -14584,7 +14690,7 @@ std::string fonts_dir();
                         "qppin:MS, bdre:MS, qprelease:MS, homedrag:MS, npone:MS, npstrip:MS, saverwake:MS[:photo][:tap2][:blur][:home], "
                         "t16page:MS[:PIVOT], "
                         "selkey:MS[:HOLD], qppress:MS[:TILE]:down|hold|act|slop|pan, "
-                        "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|lines:CASE|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|page|wifi|sleep|sleep999|wrap|wrappast|close[:series]|pageclose[:series]|press:ITEM|cancel:ITEM|tap:ITEM[:REST[:left|left999]]|hometap:ITEM[:REST[:left|left999]]|hold:bt|hold:wifi|guard:bt], toast:MS[:press|wrap|wrap3|line|shrink|press3|intl|long], eqmissing:MS, throughgone:MS, throughunread:MS[:fav], jackout:MS, usbdac:MS[:host|pull|eq|wrap|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums|jumptap:PIVOT|jumptapdone:PIVOT|blank|hits:SUB|toheader[:SUB]|clear|cleared[:cancel]|switch[:none]|switchlate], wifi:MS[:STATE], webui:MS[:row|erase|rise|forgetall|dropaccount|emptytrash|trashchanged|leave[:no]|pair|pairreset|rownolabel|erasenolabel|toastnolabel|erasing|trash], webui:MS:address:starting|failed|stopped|notready|port80busy|usb|usblong|toast|waiting|slowed|playing|unitlow|unitlowtoast|pair|nochanges|cardlong|nonetwork|labellong, webnp:MS[:paused|rings|long|volume|fav|gone|noart|vol0|vol100|wide|saver|savergone|lock|lockgone|locknolabel|nav|volpaused|volgone|volnone|seek|statusvol|nolabel|volnolabel|line|linenolabel|sheet|pull|pullnolabel], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold, style:SCREEN[:MS[:N[:DIR[+DIR...]]]][:none|short|empty|recentK[:aheadP]][:play][:mix][:onalbums][:phone[:art]][:web|webidle|rx|rxstay|signin][:shrink|reload][:tap:item|hero|recentnp|row|header[:K]][:idle][:moves:CASE[:still]][:volcap][:sleep999][:prevhold][:nextdown|playdown][:pagetap:header|pivot:NAME|row:style|row:wifi|sheet:K][:runN][:pic|gone][:text|long][:sub][:teal|red] (a board with the Style UI; SCREEN home, music, albums, artists, songs, genres, folders, playlists, audiobooks, album, np, artist, genre or playlist; N the album row played, from 72 s when its track runs longer, the album page's, and the artist, genre or playlist row the page opens; shrink a list set without that playlist swapped in at 800 ms; reload the library swapped at 800 ms for the same one with a new paths stamp, so the list set resets, and the set back at 1200; tap a touch at 900 and its lift at 950 on the centre of Home's item K, its playing hero, Recent cover K (recentnp: its song plays and Now Playing opens), row K or the header (the album and playlist pages' title block); idle the idle bands and the Now Playing bar moving in every frame, where a shot holds them at their start pose; moves:CASE the case's inputs from 1200 ms, with its frames at 60 fps from 1200 ms to the case's end, the idle bands and the bar moving unless still follows (CASE rest: no input, 1000 ms; nav: taps on Music at 600, on Albums at 1800 and on album row 1 at 3100, edge swipes at 4700 and 6400 and the header at 7600, 8600 ms; homenp, from Home with album row 1 playing: a tap on the hero at 600 and an edge swipe at 1800, 3000 ms; homescroll, from Home with album row 1 playing: a slow drag 840 px up at 600, one 840 px down at 2400 and an upward fling at 4200, 6600 ms; homenext, from Home with album row 1 playing: Next at 600, 3000 ms; homeend, from Home with album row 1 playing: the track sought to 1 s before its end at the case's start and Next at 1000, the host's stand in for a song's end, 4000 ms; homeprev, the same start: Next at 600 and Prev at 2400, 4200 ms; homenextmix, from Home with a mixed queue: Next at 600, 3000 ms; homebatch, from a mixed queue: Next at 600, 720 and 840, 3600 ms; hometwo: Next at 600 and 2400, 4200 ms; hometwoback: a tap on item row 0 at 600, an edge swipe at 1800 and Next at 2100 and 2200, 4200 ms; homepull: a drag 120 px down at 600, 3000 ms; edgeright: a tap on Home's Music item at 600 and a right edge swipe from x 716 to 428 at y 640 at 1800, 3400 ms; homeup, from Albums: a tap on album row 1 at 600 and a bottom edge swipe from y 1276 to 988 at x 360 at 1800, 3400 ms; homeupmusic: a tap on Home's Music item at 600 and that swipe at 1800, 3400 ms; homeupnp: a tap on the hero at 600 and that swipe at 1800, 3000 ms; homeupdeep and homeupdeepphone (the latter with phone in the shot word), from Music with album row 1 playing: taps on its Albums row at 600 and album row 1 at 1800, PlayDouble at 3100 and that swipe at 4400, 6000 ms; bandtap, from Albums: a tap at x 660, y 600 at 600, 2400 ms; banddrag: a drag at x 660 from y 900 to 500 at 600, 2400 ms; homeband: a drag 300 px up at 600 and a drag at x 360 from y 1260 to 900 at 1800, 3600 ms; bandfling, from Albums: an upward fling at 600 and a tap at x 360, y 1260 at 900, 3000 ms; sharedband: a tap on Home's Settings item at 600, a tap at x 660 on the Settings page's first row at 2200, a drag at x 660 from y 700 to 400 at 3000, a tap at x 360, y 1260 at 4200, EQ opened at 5400, a custom profile set at 5800 (in graphic mode every band stepped up one), a tap on its first preamp or gain row at 6200 and a right edge swipe at 6800, 8200 ms; homeupshared: a tap on Home's Settings item at 600, Albums opened over it at 2000 and the bottom edge swipe at 3000, 4600 ms; homeupguard, with phone in the shot word: the Bluetooth page opened at 600 and the bottom edge swipe at 1800, 3400 ms; corner, from Albums: a swipe up from x 700, y 1260 at 600, a tap on Home's Music item at 2200 and a swipe left from there at 3600, 5000 ms; hold, from Albums: a key press with hold on at 600, 1400 and 2500, 5000 ms; holdhome, from Home with album row 1 playing: a key press with hold on at 600, a tap on the hero at 3000 and a key press with hold on at 4400, 7000 ms; holdskip, from Albums with album row 1 playing: Next at 600, a key press with hold on at 1000 and Next at 2200, 5200 ms; holdtap, from Albums: a key press with hold on at 600 and a tap at x 404, y 1065 on the hold card at 1400, 3400 ms; scrub, from Songs, and scrubalbums, from Albums: a drag down the right edge at x 716 from y 700 to y 1200 in 50 moves at 600 and one up from y 1200 to y 330 in 60 moves at 2400, 4200 ms; homeclear: the history cleared at 600, 2400 ms; homeclearlimit: a fling at 600 and the history cleared at 2600, 4400 ms; hometapmove, hometaparrive and hometapsplit: Next at 600, a tap on Recent cover 1, 0 or 3 at 860 and an edge swipe at 2600, 4000 ms; homemovemid: Next at 600, a tap on item row 0 at 860 and an edge swipe at 2600, 4000 ms; homeswitch: the base UI at 600 and RAIL again at 1800, 4200 ms; homerescan: Next at 600 and a library reload at 800, 3000 ms; homelimitnext: a fling at 600 and Next at 2600, 4400 ms; homegrowlimit: a fling at 600, a tap on Recent cover 6 at 2600 and an edge swipe at 4000, 5400 ms; homeheroscroll and homeherosmall, from Home paused: a drag 200 or 100 px up at 600, a tap on the hero at 1800 and an edge swipe at 3200, 4600 ms; homebands: a drag 480 px up at 600, a tap on item row 0 at 1800 and an edge swipe at 3200, 4600 ms; homekeyscroll: a drag 300 px up at 600, Next at 1800, a tap on item row 1 at 3400 and an edge swipe at 4600, 6000 ms; idle: from Home playing, Music at 1000, back at 2400 and Next at 11000, 30000 ms; fling, from Albums: an upward fling at 600 and a tap at x 340, y 600 at 2712 that opens the album there, 4200 ms; barnp, from Home with nothing playing: taps on Music at 4200, the header at 5400 and Recent cover 0 at 9200, which plays its song and opens Now Playing, 10300 ms; album, from Albums: taps on album row 1 at 600 and on its track row 1 at 2200, an edge swipe at 3800 and the header at 5410, 6910 ms; keys, from Albums with the mix from row 1 paused: PlayDouble at 0, Next at 1800 and 3300, Prev at 4600, Play at 5900 and 7100, PlayDouble at 8300, Next at 9510, the header at 12310 and 13110, Next at 13910, PlayDown at 15110 and VOL+ at 16310 and 16460, 18260 ms; rapid, on Now Playing with the mix from row 1 paused: Next at 500, 620, 740 and 960 and Prev at 2240 and 2340, 3840 ms; homerapid: rapid's keys on Home, 3840 ms; volume, on Now Playing over Albums with album row 0 paused: VOL+ six times 150 ms apart from 500, VOL- at 1800, VOL- four times 180 ms apart from 3350, PlayDouble at 5590, VOL+ three times 150 ms apart from 6190, PlayDown at 6900 and 8900 with PlayHold 400 ms after each, VOL+ at 10600, 12100 ms; homekey, from Home with album row 1 paused: PlayDouble at 600 and an edge swipe at 1800, 3000 ms; plnp, from playlist N: a tap on its track row 0 at 600 and an edge swipe at 1800, 3000 ms; songsnp, from Songs: a tap on row 1 at 600 and an edge swipe at 1800, 3000 ms; songsoff: songsnp's tap, Next eight times 120 ms apart from 1800 and an edge swipe at 4000, 5500 ms; ringnp, from Albums with album row 1 playing: PlayDouble at 600 and an edge swipe at 1800, 3000 ms; recentnp, from Home: a tap on Recent cover 0 at 600, which plays its song and opens Now Playing, and an edge swipe at 1800 that shrinks it to the hero, 3500 ms; plback, from Playlists: a tap on row 0 at 600 and an edge swipe at 1800, 3470 ms; npnone, from Home with nothing playing: PlayDouble at 600 and an edge swipe at 1800, 3000 ms; settings, from Home: a tap on the Settings row at 600 and an edge swipe at 1800, 3000 ms; homerise, musicrise, musicdeep, artistrise and genrerise: a tap on Home's Music item, the Music list's Albums row, its Folders row, Artists row 0 or Genres row 0 at 600 and an edge swipe at 1800, 3400 ms; ringfall, from Music with album row 0 playing: a tap on the Albums row at 600 and an edge swipe at 1800, 3400 ms; folderrise, from Folders: a tap on folder row 0 at 600 and an edge swipe at 1800, 3400 ms); volcap the volume set to the top at 500 ms and a VOL+ at 1000; sleep999 a 999 min bedtime timer started at 500 ms; prevhold Prev pressed at 1100 and held at 1500; nextdown and playdown Next or Play pressed at 1100 with no hold; pagetap taps on the open Settings page: header its header word at 2000; pivot:NAME eight taps 800 ms apart from 2000, each on the pivot label NAME once it is wholly on screen, else on the last wholly shown label before it; row:style or row:wifi the same steps to the display or connect pivot, then the STYLE or wi-fi row at 8400, wifi with the shots' Wi-Fi model set at 500; sheet:K those, then value sheet row K at 9200; each point taken from the page's own layout, inside the screen and checked against the page's own hit test; mix the first track of each of the 8 album rows from N queued in place of row N's tracks; onalbums Albums under the screen opened; runN N frames at 60 fps from 600 + MS; DIR the folder the folders screen opens; empty no play history; recentK the first tracks of the K album rows after N in the play history, the one right after N played last; aheadP plays rows 2 to P + 1 after N again after them, so the row right after N stands at place P; play keeps it playing; phone a phone's track, art with the phone's art; web, rx and signin a Web UI, receiver or sign in take and its leave, webidle a Web UI take and its idle close after 30 min, rxstay a receiver take that stays, with no sign in; pic, gone, text, long and sub set the nothing playing card: a picture copied into the card's Pictures folder, a picture name not on the card, TEXT, a long TEXT, SUBTEXT); "
+                        "vol:MS[:home|seek|full|next|close|plus|minus|plusat:D|lines:CASE|tilt:X:Y|tiltup:X:Y:UP|swipe:X:Y|swipelong:X:Y|holdkey|holdfull|holdglyph|holdprev|holdrunin|holdlinger|lingervol|lingerhold], pulldown:MS[:rest|home|page|wifi|sleep|sleep999|wrap|wrappast|close[:series]|pageclose[:series]|press:ITEM|cancel:ITEM|tap:ITEM[:REST[:left|left999]]|hometap:ITEM[:REST[:left|left999]]|hold:bt|hold:wifi|guard:bt], toast:MS[:press|wrap|wrap3|line|shrink|press3|intl|long], eqmissing:MS, throughgone:MS, throughunread:MS[:fav], jackout:MS, usbdac:MS[:host|pull|eq|wrap|settings[:STATE[:RATE]]], abl:MS[:sheet|one|long|bt|ok|wrong|stale|notfound|refused|busy|timeout|closed|nolink|nolinkok|nolinkstale|nolinkfull|nolinklong|nolinklongok|keys], apk:MS[:photo|photoold|pickonly|bt|shown|posted|refused|busy|timeout|closed|one|multi|artists|asking], kb:MS[:STATE[:ARGS]][:lime|yellow], search:MS[:kb|kblong|kana|artists|albums|songs|empty|long|longalbums|longq|sheet|sheetend|play|playalbums|jumptap:PIVOT|jumptapdone:PIVOT|blank|hits:SUB|toheader[:SUB]|clear|cleared[:cancel]|switch[:none]|switchlate], wifi:MS[:STATE], lastfm:MS[:settings|users|phone|held|paused|signing|lbheld|lbpaused|nouser|sheet|againsheet|nousersheet|longsheet|confirm|lbconfirm|againin|againnolink|lbagainin|nolink|starting|pending|pendingsec|expired|done|donenouser|failed|nonet|cancelled], webui:MS[:row|erase|rise|forgetall|dropaccount|emptytrash|trashchanged|leave[:no]|pair|pairreset|rownolabel|erasenolabel|toastnolabel|erasing|trash], webui:MS:address:starting|failed|stopped|notready|port80busy|usb|usblong|toast|waiting|slowed|playing|unitlow|unitlowtoast|pair|nochanges|cardlong|nonetwork|labellong, webnp:MS[:paused|rings|long|volume|fav|gone|noart|vol0|vol100|wide|saver|savergone|lock|lockgone|locknolabel|nav|volpaused|volgone|volnone|seek|statusvol|nolabel|volnolabel|line|linenolabel|sheet|pull|pullnolabel], nav:MS:home|hub|grid|quickplay|letter|jump|settings|settingsedit|sheet|dialog|eqedit|power|storage|volhold, style:SCREEN[:MS[:N[:DIR[+DIR...]]]][:none|short|empty|recentK[:aheadP]][:play][:mix][:onalbums][:phone[:art]][:web|webidle|rx|rxstay|signin][:shrink|reload][:tap:item|hero|recentnp|row|header[:K]][:idle][:moves:CASE[:still]][:volcap][:sleep999][:prevhold][:nextdown|playdown][:pagetap:header|pivot:NAME|row:style|row:wifi|sheet:K][:runN][:pic|gone][:text|long][:sub][:teal|red] (a board with the Style UI; SCREEN home, music, albums, artists, songs, genres, folders, playlists, audiobooks, album, np, artist, genre or playlist; N the album row played, from 72 s when its track runs longer, the album page's, and the artist, genre or playlist row the page opens; shrink a list set without that playlist swapped in at 800 ms; reload the library swapped at 800 ms for the same one with a new paths stamp, so the list set resets, and the set back at 1200; tap a touch at 900 and its lift at 950 on the centre of Home's item K, its playing hero, Recent cover K (recentnp: its song plays and Now Playing opens), row K or the header (the album and playlist pages' title block); idle the idle bands and the Now Playing bar moving in every frame, where a shot holds them at their start pose; moves:CASE the case's inputs from 1200 ms, with its frames at 60 fps from 1200 ms to the case's end, the idle bands and the bar moving unless still follows (CASE rest: no input, 1000 ms; nav: taps on Music at 600, on Albums at 1800 and on album row 1 at 3100, edge swipes at 4700 and 6400 and the header at 7600, 8600 ms; homenp, from Home with album row 1 playing: a tap on the hero at 600 and an edge swipe at 1800, 3000 ms; homescroll, from Home with album row 1 playing: a slow drag 840 px up at 600, one 840 px down at 2400 and an upward fling at 4200, 6600 ms; homenext, from Home with album row 1 playing: Next at 600, 3000 ms; homeend, from Home with album row 1 playing: the track sought to 1 s before its end at the case's start and Next at 1000, the host's stand in for a song's end, 4000 ms; homeprev, the same start: Next at 600 and Prev at 2400, 4200 ms; homenextmix, from Home with a mixed queue: Next at 600, 3000 ms; homebatch, from a mixed queue: Next at 600, 720 and 840, 3600 ms; hometwo: Next at 600 and 2400, 4200 ms; hometwoback: a tap on item row 0 at 600, an edge swipe at 1800 and Next at 2100 and 2200, 4200 ms; homepull: a drag 120 px down at 600, 3000 ms; edgeright: a tap on Home's Music item at 600 and a right edge swipe from x 716 to 428 at y 640 at 1800, 3400 ms; homeup, from Albums: a tap on album row 1 at 600 and a bottom edge swipe from y 1276 to 988 at x 360 at 1800, 3400 ms; homeupmusic: a tap on Home's Music item at 600 and that swipe at 1800, 3400 ms; homeupnp: a tap on the hero at 600 and that swipe at 1800, 3000 ms; homeupdeep and homeupdeepphone (the latter with phone in the shot word), from Music with album row 1 playing: taps on its Albums row at 600 and album row 1 at 1800, PlayDouble at 3100 and that swipe at 4400, 6000 ms; bandtap, from Albums: a tap at x 660, y 600 at 600, 2400 ms; banddrag: a drag at x 660 from y 900 to 500 at 600, 2400 ms; homeband: a drag 300 px up at 600 and a drag at x 360 from y 1260 to 900 at 1800, 3600 ms; bandfling, from Albums: an upward fling at 600 and a tap at x 360, y 1260 at 900, 3000 ms; sharedband: a tap on Home's Settings item at 600, a tap at x 660 on the Settings page's first row at 2200, a drag at x 660 from y 700 to 400 at 3000, a tap at x 360, y 1260 at 4200, EQ opened at 5400, a custom profile set at 5800 (in graphic mode every band stepped up one), a tap on its first preamp or gain row at 6200 and a right edge swipe at 6800, 8200 ms; homeupshared: a tap on Home's Settings item at 600, Albums opened over it at 2000 and the bottom edge swipe at 3000, 4600 ms; homeupguard, with phone in the shot word: the Bluetooth page opened at 600 and the bottom edge swipe at 1800, 3400 ms; corner, from Albums: a swipe up from x 700, y 1260 at 600, a tap on Home's Music item at 2200 and a swipe left from there at 3600, 5000 ms; hold, from Albums: a key press with hold on at 600, 1400 and 2500, 5000 ms; holdhome, from Home with album row 1 playing: a key press with hold on at 600, a tap on the hero at 3000 and a key press with hold on at 4400, 7000 ms; holdskip, from Albums with album row 1 playing: Next at 600, a key press with hold on at 1000 and Next at 2200, 5200 ms; holdtap, from Albums: a key press with hold on at 600 and a tap at x 404, y 1065 on the hold card at 1400, 3400 ms; scrub, from Songs, and scrubalbums, from Albums: a drag down the right edge at x 716 from y 700 to y 1200 in 50 moves at 600 and one up from y 1200 to y 330 in 60 moves at 2400, 4200 ms; homeclear: the history cleared at 600, 2400 ms; homeclearlimit: a fling at 600 and the history cleared at 2600, 4400 ms; hometapmove, hometaparrive and hometapsplit: Next at 600, a tap on Recent cover 1, 0 or 3 at 860 and an edge swipe at 2600, 4000 ms; homemovemid: Next at 600, a tap on item row 0 at 860 and an edge swipe at 2600, 4000 ms; homeswitch: the base UI at 600 and RAIL again at 1800, 4200 ms; homerescan: Next at 600 and a library reload at 800, 3000 ms; homelimitnext: a fling at 600 and Next at 2600, 4400 ms; homegrowlimit: a fling at 600, a tap on Recent cover 6 at 2600 and an edge swipe at 4000, 5400 ms; homeheroscroll and homeherosmall, from Home paused: a drag 200 or 100 px up at 600, a tap on the hero at 1800 and an edge swipe at 3200, 4600 ms; homebands: a drag 480 px up at 600, a tap on item row 0 at 1800 and an edge swipe at 3200, 4600 ms; homekeyscroll: a drag 300 px up at 600, Next at 1800, a tap on item row 1 at 3400 and an edge swipe at 4600, 6000 ms; idle: from Home playing, Music at 1000, back at 2400 and Next at 11000, 30000 ms; fling, from Albums: an upward fling at 600 and a tap at x 340, y 600 at 2712 that opens the album there, 4200 ms; barnp, from Home with nothing playing: taps on Music at 4200, the header at 5400 and Recent cover 0 at 9200, which plays its song and opens Now Playing, 10300 ms; album, from Albums: taps on album row 1 at 600 and on its track row 1 at 2200, an edge swipe at 3800 and the header at 5410, 6910 ms; keys, from Albums with the mix from row 1 paused: PlayDouble at 0, Next at 1800 and 3300, Prev at 4600, Play at 5900 and 7100, PlayDouble at 8300, Next at 9510, the header at 12310 and 13110, Next at 13910, PlayDown at 15110 and VOL+ at 16310 and 16460, 18260 ms; rapid, on Now Playing with the mix from row 1 paused: Next at 500, 620, 740 and 960 and Prev at 2240 and 2340, 3840 ms; homerapid: rapid's keys on Home, 3840 ms; volume, on Now Playing over Albums with album row 0 paused: VOL+ six times 150 ms apart from 500, VOL- at 1800, VOL- four times 180 ms apart from 3350, PlayDouble at 5590, VOL+ three times 150 ms apart from 6190, PlayDown at 6900 and 8900 with PlayHold 400 ms after each, VOL+ at 10600, 12100 ms; homekey, from Home with album row 1 paused: PlayDouble at 600 and an edge swipe at 1800, 3000 ms; plnp, from playlist N: a tap on its track row 0 at 600 and an edge swipe at 1800, 3000 ms; songsnp, from Songs: a tap on row 1 at 600 and an edge swipe at 1800, 3000 ms; songsoff: songsnp's tap, Next eight times 120 ms apart from 1800 and an edge swipe at 4000, 5500 ms; ringnp, from Albums with album row 1 playing: PlayDouble at 600 and an edge swipe at 1800, 3000 ms; recentnp, from Home: a tap on Recent cover 0 at 600, which plays its song and opens Now Playing, and an edge swipe at 1800 that shrinks it to the hero, 3500 ms; plback, from Playlists: a tap on row 0 at 600 and an edge swipe at 1800, 3470 ms; npnone, from Home with nothing playing: PlayDouble at 600 and an edge swipe at 1800, 3000 ms; settings, from Home: a tap on the Settings row at 600 and an edge swipe at 1800, 3000 ms; homerise, musicrise, musicdeep, artistrise and genrerise: a tap on Home's Music item, the Music list's Albums row, its Folders row, Artists row 0 or Genres row 0 at 600 and an edge swipe at 1800, 3400 ms; ringfall, from Music with album row 0 playing: a tap on the Albums row at 600 and an edge swipe at 1800, 3400 ms; folderrise, from Folders: a tap on folder row 0 at 600 and an edge swipe at 1800, 3400 ms); volcap the volume set to the top at 500 ms and a VOL+ at 1000; sleep999 a 999 min bedtime timer started at 500 ms; prevhold Prev pressed at 1100 and held at 1500; nextdown and playdown Next or Play pressed at 1100 with no hold; pagetap taps on the open Settings page: header its header word at 2000; pivot:NAME eight taps 800 ms apart from 2000, each on the pivot label NAME once it is wholly on screen, else on the last wholly shown label before it; row:style or row:wifi the same steps to the display or connect pivot, then the STYLE or wi-fi row at 8400, wifi with the shots' Wi-Fi model set at 500; sheet:K those, then value sheet row K at 9200; each point taken from the page's own layout, inside the screen and checked against the page's own hit test; mix the first track of each of the 8 album rows from N queued in place of row N's tracks; onalbums Albums under the screen opened; runN N frames at 60 fps from 600 + MS; DIR the folder the folders screen opens; empty no play history; recentK the first tracks of the K album rows after N in the play history, the one right after N played last; aheadP plays rows 2 to P + 1 after N again after them, so the row right after N stands at place P; play keeps it playing; phone a phone's track, art with the phone's art; web, rx and signin a Web UI, receiver or sign in take and its leave, webidle a Web UI take and its idle close after 30 min, rxstay a receiver take that stays, with no sign in; pic, gone, text, long and sub set the nothing playing card: a picture copied into the card's Pictures folder, a picture name not on the card, TEXT, a long TEXT, SUBTEXT); "
                         "a sleepflag field sets the sleep dev flag, a sleeplost field a last sleep that did not wake, a chargeon field CHARGE LIMIT 4.20 V, a speed300 field CHARGE SPEED 300 MA, a max30 field MAX VOLUME 30, a lineout field JACK OUTPUT LINE OUT (np opens the line out prompt), a saveroff field "
                         "SAVER OFF, an off10 field SCREEN OFF AFTER 10 S, an accentoff field ACCENT OFF, a menuoff field POWER MENU OFF, a black field BACKGROUND BLACK, a collide field SAVER COLLIDE with its report in SHOT.collide.txt, a bgdefault field the board's default BACKGROUND, an accentdefault field the default ACCENT, "
                         "a btoff field the pull down BLUETOOTH OFF, a wifioff field the pull down WI-FI OFF, "
@@ -16852,6 +16958,15 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
         sgo.hold = [n = net.get()](bool on) { n->hold(kNetHoldSign, on); };
         sign = std::make_unique<ScrobSignIn>(sgo);
         watch(sign->event_fd());
+        ScrobCalls calls;
+        calls.start = [s = sign.get()] { return s->start(false); };
+        calls.cancel = [s = sign.get()] { s->cancel(); };
+        calls.sign_out = [s = sign.get(), sc = scrob.get()](int svc) {
+            if (svc == kScrobLastFm)
+                s->cancel();
+            return sc->device_logout(svc);
+        };
+        app.set_scrob_calls(std::move(calls));
         FetchOptions fo;
         fo.net = net.get();
         fo.art = &art;
@@ -16943,7 +17058,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             fetch->set_dev(quiet, form);
     };
     scrob_dev();
-    bool scrob_woke = false, fetch_woke = false, sign_woke = false;
+    bool scrob_woke = false, fetch_woke = false, sign_woke = false, scrob_viewed = false;
     int64_t scrob_next = 0, fetch_next = 0, sign_next = 0;
     ScrobSignFacts sign_facts;
 #endif
@@ -18594,6 +18709,7 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
             scrob->tick(nms, facts);
             int64_t d = scrob->due(nms);
             scrob_next = std::min(d >= 0 ? d : INT64_MAX, nms + kScrobPollMs);
+            scrob_viewed = false;
         }
         if (sign) {
             ScrobSignFacts sgf = scrob_sign_facts(app, net.get());
@@ -18603,7 +18719,12 @@ __attribute__((noinline)) static int player_main(int argc, char** argv)
                 sign->tick(nms, sgf);
                 int64_t d = sign->due(nms);
                 sign_next = d >= 0 ? d : INT64_MAX;
+                scrob_viewed = false;
             }
+        }
+        if (scrob && sign && !scrob_viewed) {
+            scrob_viewed = true;
+            app.set_scrob_view(scrob_ui_view(*scrob, *sign, sign_facts.up), nms);
         }
         if (fetch && (fetch_woke || fetch->kicked() || nms >= fetch_next)) {
             fetch_woke = false;

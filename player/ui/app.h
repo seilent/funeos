@@ -79,6 +79,7 @@
 #include "settings.h"
 #include "streampage.h"
 #include "style.h"
+#include "scrobview.h"
 #include "svclogin.h"
 #include "svcpage.h"
 #include "syslink.h"
@@ -698,6 +699,9 @@ public:
     bool scrob_idle(int64_t now, int64_t quiet_ms) const;
     uint8_t scrob_idle_terms(int64_t now, int64_t quiet_ms, bool all) const;
     void set_scrob_parked(uint8_t bits, int64_t now);
+    void set_scrob_view(const ScrobView& v, int64_t now);
+    void set_scrob_calls(ScrobCalls c) { scrob_calls_ = std::move(c); }
+    const ScrobView& scrob_view() const { return scrob_v_; }
     static bool wall_known(int64_t wall);
     int wifi_glyph() const { return wifi_glyph_; }
     void set_bt(BtSend* s, bool page = true);
@@ -2235,7 +2239,7 @@ public:
     static KbRequest kbtest_request();
     static KbRequest svc_search_request(const SvcPage& pg);
     Keyboard& keyboard() { return kbd_; }
-    static constexpr int kSecrets = 4;
+    static constexpr int kSecrets = 5;
     int secrets(Rect out[kSecrets]) const;
     bool password_up() const;
     bool pad_keyboard() const;
@@ -2416,7 +2420,7 @@ private:
         PairAsk, BootLogo, SvcClear, SvcReset, SvcKeys, Rebuild, SvcRemove, AppInstall, AppError, AppRemove, AppStopped,
         AppAsk, AppClear, AppReset, Keep, DeleteAlbum, EqUpdate, EqReset, FwPick, FwKeep, WebPair, WebForgetAll,
         WebDrop, WebEmpty, WebLeave, SvcSignOut, WifiForget, Recovery, BuiltIn, GoBack, AutoNotice, LineOut,
-        ClearHistory,
+        ClearHistory, ScrobSignOut,
 #ifdef FD_BOARD_A105
         Restore,
 #endif
@@ -2428,7 +2432,7 @@ private:
              svc = false, svc_value = false, svc_row = false, library = false, playlists = false, apps = false,
              album = false, np_keys = false, firmware = false, web = false, led = false, named = false, speed = false,
              np_book = false, np_speed = false, np_variant = false, np_shuffle = false, np_repeat = false,
-             format = false, read = false, lists = false;
+             format = false, read = false, lists = false, scrob = false;
         Kind kind = Kind::Song;
         SettingsPage::Key row_key = SettingsPage::Key::None;
         int band_no = -1, band_out = 0;
@@ -2530,6 +2534,14 @@ private:
     void svc_open(const std::string& id, int64_t now);
     void svc_act(SvcPage& pg, DetailPage::Act a, int64_t now, bool knob);
     void svc_login_act(DetailPage::Act a, int64_t now);
+    bool lfm_login() const { return svc_login_.id() == kScrobLfmPage; }
+    SvcView lfm_view() const;
+    void lfm_open(int64_t now, bool warm);
+    void lfm_tick(int64_t now);
+    void scrob_row(int s, int64_t now);
+    bool scrob_can_sign_in(int s) const;
+    void scrob_sign_in(int s, int64_t now);
+    void scrob_sheet_pick(int i, int64_t now);
     void svc_play(SvcPage& pg, DetailPage::Act a, int64_t now, bool knob);
     std::vector<uint32_t> svc_queue(const std::string& id, const std::vector<SvcRow>& rows);
     SvcPage* svc_on(PageId id);
@@ -6836,6 +6848,12 @@ private:
     int64_t apps_ask_by_ = -1;
     SvcPage svc_page_, svc_artist_, svc_album_;
     SvcLoginPage svc_login_;
+    ScrobView scrob_v_;
+    ScrobCalls scrob_calls_;
+    ScrobLoginSend scrob_send_;
+    ScrobRowView scrob_sheet_v_;
+    int scrob_target_ = 0;
+    int64_t lfm_done_at_ = -1;
     struct ReadSrc : FrameSources {
         App* app = nullptr;
         bool extent(uint16_t id, PaintedExt& e) const override;

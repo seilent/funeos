@@ -13,6 +13,7 @@ namespace fd {
 
 class App;
 class ScrobSend;
+struct ScrobView;
 
 constexpr int64_t kScrobSignFastMs = 5000;
 constexpr int64_t kScrobSignSlowMs = 15000;
@@ -43,6 +44,9 @@ struct ScrobSignFacts {
 };
 
 ScrobSignFacts scrob_sign_facts(const App& app, const NetService* net);
+
+class ScrobSignIn;
+ScrobView scrob_ui_view(const ScrobSend& send, const ScrobSignIn& sign, bool online);
 
 struct ScrobSignOptions {
     std::string lastfm = kScrobLastFmUrl, version;

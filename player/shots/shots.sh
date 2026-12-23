@@ -400,6 +400,13 @@ keys_list=(keys:500:txt keys:500:txtone keys:500:txtbad keys:500:txtfail)
     webui:500:forgetall webui:500:dropaccount webui:500:emptytrash webui:500:trashchanged webui:500:leave
     webui:500:leave:no webui:500:pair webui:500:pairreset webui:500:rownolabel webui:500:erasenolabel
     webui:500:toastnolabel webui:500:erasing webui:500:trash)
+[[ $board == v1 || $board == r1 || $board == a105 || $board == a30 || $board == dx160 ]] &&
+    shot_list+=(lastfm:500:settings lastfm:500:users lastfm:500:phone lastfm:500:held lastfm:500:paused
+    lastfm:500:signing lastfm:500:lbheld lastfm:500:lbpaused lastfm:500:nouser lastfm:500:sheet lastfm:500:againsheet
+    lastfm:500:nousersheet lastfm:500:longsheet lastfm:500:confirm lastfm:500:lbconfirm lastfm:500:againin
+    lastfm:500:againnolink lastfm:500:lbagainin lastfm:500:nolink lastfm:500:starting lastfm:500:pending
+    lastfm:500:pendingsec lastfm:500:expired lastfm:500:done lastfm:500:donenouser lastfm:500:failed lastfm:500:nonet
+    lastfm:500:cancelled)
 [[ $board == v1 || $board == r1 || $board == a105 ]] && shot_list+=(webnp:1000 webnp:1000:paused webnp:1000:rings
     webnp:1000:long webnp:1000:volume webnp:1000:fav webnp:1000:gone webnp:1000:noart webnp:1000:vol0
     webnp:1000:vol100 webnp:1000:wide webnp:1000:saver webnp:1000:savergone webnp:1000:lock webnp:1000:lockgone

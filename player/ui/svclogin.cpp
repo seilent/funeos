@@ -62,13 +62,16 @@ int svc_login_left(const SvcLogin& l, int64_t now)
     return (int)((l.expires_at - now + 999) / 1000);
 }
 
-std::string svc_login_count(const SvcLogin& l, int64_t now)
+std::string svc_login_count(const SvcLogin& l, int64_t now, bool minutes)
 {
+    int left = svc_login_left(l, now);
     switch (svc_login_shown(l, now)) {
     case SvcLoginShown::Starting:
         return "starting";
     case SvcLoginShown::Pending:
-        return "signing in " + std::to_string(svc_login_left(l, now));
+        if (minutes && left >= kSvcLoginMinutesFrom)
+            return "signing in " + std::to_string(left / 60) + " min";
+        return "signing in " + std::to_string(left);
     case SvcLoginShown::Expired:
         return "expired";
     case SvcLoginShown::Done:
@@ -114,8 +117,49 @@ std::string svc_login_address(const std::string& uri)
 
 void SvcLoginPage::start() { list_.attach(&empty_, sz().rowHeight, tok::page_contentTop, content_bottom()); }
 
+std::string SvcLoginPage::hint(int64_t now) const
+{
+    SvcLoginShown st = shown(now);
+    if (st == SvcLoginShown::Pending && !phone_ && !pending_hint_.empty())
+        return pending_hint_;
+    if (st == SvcLoginShown::Done && own_done_)
+        return done_hint_;
+    return svc_login_hint(login_, name_, now, phone_, online_);
+}
+
+void SvcLoginPage::set_hints(const std::string& pending, const std::string& done)
+{
+    if (own_done_ && pending == pending_hint_ && done == done_hint_)
+        return;
+    pending_hint_ = pending;
+    done_hint_ = done;
+    own_done_ = true;
+    dirty_ = true;
+}
+
+int SvcLoginPage::count_left(int64_t now) const
+{
+    int left = svc_login_left(login_, now);
+    return minutes_ && left >= kSvcLoginMinutesFrom ? left / 60 : left;
+}
+
+TextStyle SvcLoginPage::hint_style(int64_t now) const
+{
+    return shown(now) == SvcLoginShown::Done && own_done_ ? mixed(role::listCount) : role::listCount.style();
+}
+
+Rect SvcLoginPage::secret_rect() const
+{
+    Rect b = qr_box();
+    int top = b.y1 > b.y0 ? b.y0 : px(tok::page_contentTop);
+    return {0, top, kPortraitW, px(content_bottom())};
+}
+
 void SvcLoginPage::open(const SvcView& v, int64_t now, bool phone, bool start)
 {
+    pending_hint_.clear();
+    done_hint_.clear();
+    own_done_ = minutes_ = false;
     id_ = v.id;
     phone_ = phone;
     name_ = v.name.empty() ? v.id : v.name;
@@ -189,7 +233,7 @@ void SvcLoginPage::tick(int64_t now)
 {
     if (id_.empty())
         return;
-    if (shown(now) != drawn_shown_ || svc_login_left(login_, now) != drawn_left_)
+    if (shown(now) != drawn_shown_ || count_left(now) != drawn_left_)
         dirty_ = true;
 }
 
@@ -216,9 +260,9 @@ bool SvcLoginPage::selection(std::vector<uint32_t>& tracks, uint32_t& start) con
 
 Rect SvcLoginPage::content_rect() const { return {0, px(tok::page_contentTop), kPortraitW, px(content_bottom())}; }
 
-std::vector<std::string> SvcLoginPage::hint_lines(const std::string& h) const
+std::vector<std::string> SvcLoginPage::hint_lines(const std::string& h, const TextStyle& st) const
 {
-    return pair_hint_lines(fonts_, role::listCount.style(), h);
+    return pair_hint_lines(fonts_, st, h);
 }
 
 fx SvcLoginPage::url_base(size_t hints) const
@@ -230,7 +274,8 @@ Rect SvcLoginPage::qr_box() const
 {
     int lines = std::max<int>(1, (int)code_lines_.size());
     int top = px(kPairNameBase + tok::qpHintDrop) + (lines - 1) * code_pitch();
-    int bottom = px(url_base(hint_lines(kPendingHint).size()) - tok::qpHintDrop);
+    size_t hints = hint_lines(pending_hint_.empty() ? kPendingHint : pending_hint_, role::listCount.style()).size();
+    int bottom = px(url_base(hints) - tok::qpHintDrop);
     int side = std::min(px(canvas_w() - 2 * tok::hubEdge), bottom - top);
     if (side <= 0)
         return {};
@@ -250,9 +295,9 @@ void SvcLoginPage::draw_content(Canvas& c, int64_t now, bool hide_focus, bool)
         if (!ok)
             retry_ = true;
     };
-    TextStyle hs = role::listCount.style();
+    TextStyle hs = hint_style(now);
     int center64 = to64(canvas_w() / 2), limit = to64(canvas_w() - 2 * tok::hubEdge);
-    std::vector<std::string> hints = hint_lines(hint(now));
+    std::vector<std::string> hints = hint_lines(hint(now), hs);
     fx first = url_base(hints.size()) + tok::qpHintPitch;
     for (size_t i = 0; i < hints.size(); i++) {
         int w = fonts_.width64(hs, hints[i].c_str());
@@ -285,14 +330,14 @@ void SvcLoginPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus, bo
     page_ground(c, kScreen, ui_scheme());
     if (!bare && !chrome_.draw(c, fonts_, now))
         retry_ = true;
-    std::string count = svc_login_count(login_, now);
+    std::string count = svc_login_count(login_, now, minutes_);
     if (!fonts_.draw(c, role::listCount.style(), count.c_str(), to64(tok::hubEdge), px(tok::page_countBaseline), kWhite,
                      alpha256(role::listCount.alpha)))
         retry_ = true;
     c.set_clip(content_rect());
     draw_content(c, now, hide_focus, covered);
     c.set_clip(kScreen);
-    drawn_left_ = svc_login_left(login_, now);
+    drawn_left_ = count_left(now);
     drawn_shown_ = shown(now);
     drawn_at_ = now;
     dirty_ = retry_ || chrome_.moving(now);
@@ -302,7 +347,7 @@ DetailPage::Act SvcLoginPage::act(int64_t now)
 {
     SvcLoginShown st = shown(now);
     if (st == SvcLoginShown::Done)
-        return Act::Open;
+        return own_done_ ? Act::None : Act::Open;
     if (st != SvcLoginShown::Expired && st != SvcLoginShown::Failed && st != SvcLoginShown::Cancelled)
         return Act::None;
     if (phone_ && !phone_ok_) {

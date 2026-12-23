@@ -181,6 +181,7 @@ public:
     bool loaded() const { return loaded_; }
     bool device_in_use() const { return phone_.empty(); }
     const ScrobAuthSet& device_set() const { return dev_; }
+    const ScrobAuthSet& phone_set() const { return set_; }
     uint8_t device_refused() const;
     uint8_t device_parked() const;
     bool device_login(int s, ScrobLogin l);

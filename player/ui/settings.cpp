@@ -92,6 +92,21 @@ const char* key_sub(SettingsPage::Key k)
     default: return nullptr;
     }
 }
+std::string scrob_word(const ScrobRowView& v)
+{
+    switch (v.row) {
+    case ScrobRow::SignedOut: return "signed out";
+    case ScrobRow::SigningIn: return "signing in";
+    case ScrobRow::User:
+    case ScrobRow::PhoneUser: return v.user.empty() ? "signed in" : v.user;
+    case ScrobRow::Again: return "refused";
+    case ScrobRow::Paused: return "paused";
+    case ScrobRow::PhoneInUse: return "on phone";
+    case ScrobRow::Waiting: return "waiting";
+    case ScrobRow::Hidden: break;
+    }
+    return "";
+}
 const char* kOffKeyNames[] = {"all", "play only", "none"};
 const char* kBootLogoNames[] = {"fune", "picture"};
 const char* kHoldNames[] = {"screen only", "keys only", "both"};
@@ -647,6 +662,12 @@ std::vector<SettingsPage::SRow> SettingsPage::listed_rows(bool phone) const
         row(Key::CompanionPair, "pair phone app", "", true);
     row(Key::Scrobble, "scrobble",
         scrobble_shown(prefs_.scrobble, info_.scrob_parked && !(editing_ && edit_key_ == Key::Scrobble)), false);
+    for (int s = 0; board::kHasWifi && s < kScrobRowSvcs; s++) {
+        bool lfm = s == kScrobRowLastFm;
+        if (info_.scrob[s].row != ScrobRow::Hidden)
+            row(lfm ? Key::LastFm : Key::ListenBrainz, lfm ? "last.fm" : "listenbrainz", scrob_word(info_.scrob[s]),
+                true);
+    }
     if (info_.kbd_test)
         row(Key::KeyboardTest, "keyboard test", "", true);
 #ifdef FD_BOARD_A105
@@ -679,7 +700,8 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
     for (SRow& r : out) {
         r.lines = {r.title};
         r.sub = key_sub(r.key);
-        if (r.swatch) {
+        r.cut = scrob_named(r.key);
+        if (r.swatch || r.cut) {
             measure(r, {});
             continue;
         }
@@ -727,7 +749,8 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
         shape_ = stamp_mix({shape_, (uint64_t)rows_[i].key, hash64(rows_[i].svc),
                             (uint64_t)(uint32_t)rows_[i].height});
         stamps_[i] = stamp_mix({hash64(r.value), r.sub ? hash64(r.sub) : 0, (uint64_t)r.swatch, (uint64_t)editable(r),
-                                (uint64_t)(uint32_t)r.pad, (uint64_t)(uint32_t)r.band, (uint64_t)(uint32_t)r.sub_y});
+                                (uint64_t)(uint32_t)r.pad, (uint64_t)(uint32_t)r.band, (uint64_t)(uint32_t)r.sub_y,
+                                (uint64_t)r.cut});
         for (const std::string& l : r.lines)
             stamps_[i] = stamp_mix({stamps_[i], hash64(l)});
         for (const std::string& l : r.sub_lines)
@@ -754,9 +777,9 @@ void SettingsPage::build(int64_t now, Key keep, const std::string& keep_svc)
     }
     auto same = [](const SRow& a, const SRow& b) {
         return a.key == b.key && a.title == b.title && a.value == b.value && a.read_only == b.read_only &&
-               a.swatch == b.swatch && a.words == b.words && a.lines == b.lines && a.svc == b.svc && a.sub == b.sub &&
-               a.sub_lines == b.sub_lines && a.pad == b.pad && a.band == b.band && a.sub_y == b.sub_y &&
-               a.height == b.height;
+               a.swatch == b.swatch && a.cut == b.cut && a.words == b.words && a.lines == b.lines && a.svc == b.svc &&
+               a.sub == b.sub && a.sub_lines == b.sub_lines && a.pad == b.pad && a.band == b.band &&
+               a.sub_y == b.sub_y && a.height == b.height;
     };
     if (!scope_ || dirty_ || rows_.size() != was_rows.size() || tops_ != was_tops) {
         dirty_ = true;
@@ -773,6 +796,15 @@ pos64 SettingsPage::overflow() const
     return px64(over) <= 1 ? 0 : over;
 }
 
+bool SettingsPage::scrob_named(Key k) const
+{
+    int s = k == Key::LastFm ? kScrobRowLastFm : k == Key::ListenBrainz ? kScrobRowListenBrainz : -1;
+    if (s < 0)
+        return false;
+    const ScrobRowView& v = info_.scrob[s];
+    return (v.row == ScrobRow::User || v.row == ScrobRow::PhoneUser) && !v.user.empty();
+}
+
 void SettingsPage::measure(SRow& r, const std::vector<std::string>& cands) const
 {
     int pitch = px(sz().settingsPitch);
@@ -781,6 +813,10 @@ void SettingsPage::measure(SRow& r, const std::vector<std::string>& cands) const
     r.sub_y = 0;
     r.height = sz().settingsPitch;
     r.sub_lines.clear();
+    if (r.cut && !r.sub) {
+        r.value_lines = {r.value};
+        return;
+    }
     TextStyle ts = role::pageRowTitle.style(), vs = sz().settingsValue.style();
     int title = fonts_.ascent(ts.px) + fonts_.descent(ts.px), value = fonts_.ascent(vs.px) + fonts_.descent(vs.px);
     int two_title = title + px(sz().settingsTitlePitch);
@@ -2203,6 +2239,10 @@ SettingsPage::Act SettingsPage::activate(int64_t now)
         service_ = r.svc;
         return Act::Service;
     }
+    if (r.key == Key::LastFm || r.key == Key::ListenBrainz) {
+        scrob_ = r.key == Key::LastFm ? kScrobRowLastFm : kScrobRowListenBrainz;
+        return Act::Scrob;
+    }
     return Act::None;
 }
 
@@ -2386,7 +2426,7 @@ void SettingsPage::row_parts(int i, int top, SettingsParts& p, const LineBox& bo
         const std::string& wide = settings_wide_line(fonts_, role::pageRowTitle, r.lines);
         clip_x = settings_value_text(fonts_, role::pageRowTitle, wide, r.value, y, vt, true, h,
                                      editing_ && r.key == edit_key_, editable(r), (int)r.lines.size(), false,
-                                     (size_t)(tok::textLines >> kFxBits), &r.value_lines);
+                                     (size_t)(tok::textLines >> kFxBits), &r.value_lines, r.cut);
         p.value = settings_value_box(fonts_, vt, p.band, box);
     }
     if (r.sub)
@@ -2511,7 +2551,7 @@ bool SettingsPage::draw_row(Canvas& c, int i, int top, int64_t now)
             const std::string& wide = settings_wide_line(fonts_, role::pageRowTitle, r.lines);
             ok = draw_settings_value(c, fonts_, role::pageRowTitle, wide, v, y, edit ? accent(ui_scheme()) : kWhite,
                                      alpha256(a), clip_x, true, h, edit, editable(r), (int)r.lines.size(), false,
-                                     (size_t)(tok::textLines >> kFxBits), &r.value_lines) &&
+                                     (size_t)(tok::textLines >> kFxBits), &r.value_lines, r.cut) &&
                  ok;
         }
     }

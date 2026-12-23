@@ -13,6 +13,7 @@
 #include "../gfx/font.h"
 #include "prefs.h"
 #include "rows.h"
+#include "scrobrow.h"
 
 namespace fd {
 
@@ -56,6 +57,7 @@ struct SettingsInfo {
     CardWhy card_why = CardWhy::None;
     std::string firmware;
     std::vector<SettingsService> services;
+    ScrobRowView scrob[kScrobRowSvcs];
 #ifdef FD_BOARD_A105
     bool restorable = false;
 #endif
@@ -89,7 +91,7 @@ struct SettingsInfo {
                scrob_parked == o.scrob_parked && package == o.package && unit_low == o.unit_low && news == o.news &&
                logs == o.logs && logs_busy == o.logs_busy && held == o.held && firmware == o.firmware &&
                card_why == o.card_why &&
-               services == o.services &&
+               services == o.services && scrob[0] == o.scrob[0] && scrob[1] == o.scrob[1] &&
                go_back == o.go_back && go_checking == o.go_checking && go_why == o.go_why
 #ifdef FD_BOARD_A105
                && restorable == o.restorable
@@ -113,7 +115,7 @@ public:
         None, Back, Changed, Rescan, UsbStorage, UsbMode, Clock, Update, Eq, EarEq, Codec, Sleep, Format, CompanionPair,
         KeyboardTest, Wifi, Led, ValueSheet, FullScale, RowSheet, CheckCard, ExportSettings, ImportSettings,
         BootPicture, Service, ThroughPick, Jack, UsbDebug, WebUi, PowerSuspend, PowerRecovery, Wb, CopyLogs, EjectCard,
-        ClearHistory, Zone,
+        ClearHistory, Zone, Scrob,
 #ifdef FD_BOARD_A105
         RestoreAndroid, PowerReboot,
 #endif
@@ -276,6 +278,8 @@ public:
         CardState,
         JackDetect,
         EjectCard,
+        LastFm,
+        ListenBrainz,
         Count
     };
     enum class Pivot : uint8_t { General, Output, Effects, Library, Display, Screens, Power, Connect, System, Count };
@@ -481,6 +485,7 @@ public:
     const std::string& title_of(Key k, const std::string& svc = std::string()) const;
     const std::string& value_of(Key k, const std::string& svc = std::string()) const;
     const std::string& service() const { return service_; }
+    int scrob() const { return scrob_; }
     pos64 offset() const { return scroll_.pos(); }
     int view_px() const { return paint_ ? paint_view_ : px64((pos64)tok::page_contentTop - scroll_.pos()); }
     int row_px(int i) const { return px64(tops_[(size_t)i]) + view_px(); }
@@ -528,6 +533,7 @@ private:
         std::string title, value;
         bool read_only = false;
         bool swatch = false;
+        bool cut = false;
         std::vector<std::string> words, lines, sub_lines, value_lines;
         std::string svc;
         const char* sub = nullptr;
@@ -550,6 +556,7 @@ private:
     std::vector<SRow> listed_rows(bool phone = false) const;
     void build(int64_t now, Key keep, const std::string& keep_svc = std::string());
     void measure(SRow& r, const std::vector<std::string>& cands) const;
+    bool scrob_named(Key k) const;
     pos64 overflow() const;
     void show_pivot(int p, int64_t now);
     void draw_motion(Canvas& c, int64_t now);
@@ -619,6 +626,7 @@ private:
     int focus_ = 0, prev_focus_ = -1;
     int was_focus_ = -1;
     std::string service_;
+    int scrob_ = 0;
     Tween alpha_in_, alpha_out_;
     bool down_ = false, drag_ = false, touch_header_ = false;
     fx down_x_ = 0, down_y_ = 0;

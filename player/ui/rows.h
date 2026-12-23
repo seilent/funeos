@@ -345,7 +345,7 @@ int settings_value_text(Fonts& f, const Role& role, const std::string& title, co
                         std::vector<GlowText>& t, bool split = true, int h = -1, bool edit = false,
                         bool editable = true, int title_lines = 1, bool mixed = false,
                         size_t most = (size_t)(tok::textLines >> kFxBits),
-                        const std::vector<std::string>* shown = nullptr);
+                        const std::vector<std::string>* shown = nullptr, bool cut = false);
 int settings_rows_h(Fonts& f, size_t lines);
 void settings_tops(const std::vector<int>& heights, std::vector<fx>& tops);
 int settings_row_h(Fonts& f, const Role& role, const std::string& title, const std::string& value,
@@ -365,7 +365,7 @@ bool draw_settings_value(Canvas& c, Fonts& f, const Role& role, const std::strin
                          int top, uint32_t rgb, int a256, int& clip_x, bool split = true, int h = -1,
                          bool edit = false, bool editable = true, int title_lines = 1, bool mixed = false,
                          size_t most = (size_t)(tok::textLines >> kFxBits),
-                         const std::vector<std::string>* shown = nullptr);
+                         const std::vector<std::string>* shown = nullptr, bool cut = false);
 bool draw_settings_title(Canvas& c, Fonts& f, const Role& role, const std::vector<std::string>& lines, int top, int a256,
                          int clip_x, int h = -1, PressGlow* glow = nullptr, int64_t now = 0);
 bool draw_settings_row(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value, int top,

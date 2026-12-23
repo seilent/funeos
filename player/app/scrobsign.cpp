@@ -27,6 +27,68 @@ ScrobSignFacts scrob_sign_facts(const App& app, const NetService* net)
     return f;
 }
 
+ScrobView scrob_ui_view(const ScrobSend& send, const ScrobSignIn& sign, bool online)
+{
+    static_assert(kScrobRowSvcs == kScrobSvcs && kScrobRowLastFm == kScrobLastFm &&
+                  kScrobRowListenBrainz == kScrobListenBrainz);
+    ScrobView v;
+    v.pair = sign.pair();
+    v.online = online;
+    bool phone = !send.device_in_use();
+    const ScrobAuthSet& d = send.device_set();
+    const ScrobAuthSet& p = send.phone_set();
+    uint8_t held = (uint8_t)(send.device_refused() | send.device_parked());
+    auto dev = [&d](int s) { return d.login[s].has && (d.enabled >> s & 1); };
+    for (int s = 0; s < kScrobSvcs; s++) {
+        ScrobRowView& r = v.svc[s];
+        bool mine = dev(s), lfm = s == kScrobLastFm;
+        if (mine)
+            r.user = d.login[s].user;
+        if (lfm && sign.active()) {
+            r.row = ScrobRow::SigningIn;
+        } else if (phone && p.login[s].has && (p.enabled >> s & 1)) {
+            r.row = ScrobRow::PhoneUser;
+            r.user = p.login[s].user;
+        } else if (mine && phone) {
+            r.row = ScrobRow::PhoneInUse;
+        } else if (mine && (send.device_refused() >> s & 1)) {
+            r.row = ScrobRow::Again;
+        } else if (mine && (send.device_parked() >> s & 1)) {
+            r.row = ScrobRow::Paused;
+        } else if (mine && dev(1 - s) && (held >> (1 - s) & 1)) {
+            r.row = ScrobRow::Waiting;
+        } else if (mine) {
+            r.row = ScrobRow::User;
+        } else if (lfm ? v.pair : kWebUi) {
+            r.row = ScrobRow::SignedOut;
+        }
+    }
+    SvcLogin& l = v.login;
+    l.seq = sign.seq();
+    switch (sign.state()) {
+    case ScrobSignState::None:
+        l.status = sign.why() == ScrobSignWhy::Cancelled ? SvcLoginStatus::Cancelled : SvcLoginStatus::None;
+        break;
+    case ScrobSignState::Starting:
+        l.status = SvcLoginStatus::Starting;
+        break;
+    case ScrobSignState::Pending:
+        l.status = SvcLoginStatus::Pending;
+        l.uri = sign.url();
+        l.expires_at = sign.expires_at();
+        break;
+    case ScrobSignState::Done:
+        l.status = SvcLoginStatus::Done;
+        break;
+    case ScrobSignState::Failed:
+        l.status = SvcLoginStatus::Failed;
+        if (sign.why() == ScrobSignWhy::NoNetwork || sign.why() == ScrobSignWhy::Stopped)
+            l.reason = "no network";
+        break;
+    }
+    return v;
+}
+
 ScrobSignIn::Inbox::~Inbox()
 {
     if (fd >= 0)

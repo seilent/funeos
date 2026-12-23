@@ -666,6 +666,8 @@ void App::start(int64_t now)
     svc_artist_.start();
     svc_album_.start();
     svc_login_.start();
+    scrob_send_.calls = &scrob_calls_;
+    svc_login_.set_send(&scrob_send_);
     pair_page_.set_model(bt_, bt_send_ != nullptr, bt_lost_, now);
     refresh_bt_sub(now);
     radio_tick(now);
@@ -5950,7 +5952,8 @@ void App::set_svc_send(SvcSend* s)
     svc_page_.set_send(s);
     svc_artist_.set_send(s);
     svc_album_.set_send(s);
-    svc_login_.set_send(s);
+    scrob_send_.inner = s;
+    svc_login_.set_send(&scrob_send_);
 }
 
 void App::set_svc_art(SvcArt* a)
@@ -6271,6 +6274,8 @@ void App::svc_sign_out(const std::string& id, int64_t now)
 
 bool App::svc_gone(const std::string& id) const
 {
+    if (id == kScrobLfmPage)
+        return false;
     const SvcView* v = svc_view(id);
     return !v || !prefs().services_on() || (v->needs_card && !card_mounted());
 }
@@ -6431,6 +6436,8 @@ void App::svc_sheet_tick(int64_t now)
 void App::svc_tick(int64_t now)
 {
     svc_fetch_tick(now);
+    lfm_tick(now);
+    bool login = held(PageId::SvcLogin) && !lfm_login();
     if (over_ == Over::Sheet && (sheet_.svc || sheet_.svc_value) && !over_closing_ && prefs().services_on())
         svc_sheet_tick(now);
     if (over_ == Over::Dialog && dialog_ == DialogKind::SvcSignOut && !over_closing_ &&
@@ -6447,13 +6454,12 @@ void App::svc_tick(int64_t now)
             close_overlay(now);
         if (over_ == Over::Keyboard && kbd_.request().target == KbTarget::SvcSearch && !over_closing_)
             close_keyboard(now);
-        if (held(PageId::Service) || held(PageId::SvcArtist) || held(PageId::SvcAlbum) ||
-            held(PageId::SvcLogin)) {
+        if (held(PageId::Service) || held(PageId::SvcArtist) || held(PageId::SvcAlbum) || login) {
             if constexpr (board::kStyleUi)
                 if (style_on()) {
                     if (paged() && over_ == Over::None)
                         for (PageId p : {PageId::Service, PageId::SvcArtist, PageId::SvcAlbum, PageId::SvcLogin})
-                            if (style_.holds(p))
+                            if (style_.holds(p) && (p != PageId::SvcLogin || login))
                                 style_left(style_.remove(p), now);
                     return;
                 }
@@ -6482,7 +6488,8 @@ void App::svc_tick(int64_t now)
         svc_artist_.tick(now, shown(PageId::SvcArtist));
     if (held(PageId::SvcAlbum))
         svc_album_.tick(now, shown(PageId::SvcAlbum));
-    if (in_stack(PageId::SvcLogin) || (phase_ == Phase::PageExit && pending_page_ == PageId::SvcLogin)) {
+    if (!lfm_login() &&
+        (in_stack(PageId::SvcLogin) || (phase_ == Phase::PageExit && pending_page_ == PageId::SvcLogin))) {
         const SvcView* lv = svc_view(svc_login_.id());
         svc_login_.set_phone_ok(lv && lv->phone && link_ && link_->svc_phone());
         svc_login_.tick(now);
@@ -6853,12 +6860,170 @@ void App::svc_act(SvcPage& pg, DetailPage::Act a, int64_t now, bool knob)
     }
 }
 
+SvcView App::lfm_view() const
+{
+    SvcView v;
+    v.id = kScrobLfmPage;
+    v.name = "last.fm";
+    v.online = scrob_v_.online;
+    v.can_login = scrob_v_.pair;
+    v.signed_in = scrob_v_.svc[kScrobRowLastFm].device() ? 1 : 0;
+    v.login = scrob_v_.login;
+    return v;
+}
+
+void App::lfm_open(int64_t now, bool warm)
+{
+    if (warm)
+        svc_login_.ask_login();
+    else
+        svc_login_.open(lfm_view(), now, false, true);
+    svc_login_.set_hints("scan to sign in", "");
+    svc_login_.set_minutes(true);
+    SvcLoginStatus st = scrob_v_.login.status;
+    if (st == SvcLoginStatus::Starting || st == SvcLoginStatus::Pending)
+        svc_login_.set_login(scrob_v_.login, scrob_v_.online, now);
+    lfm_done_at_ = -1;
+}
+
+void App::lfm_tick(int64_t now)
+{
+    bool kept = in_stack(PageId::SvcLogin) || (phase_ == Phase::PageExit && pending_page_ == PageId::SvcLogin);
+    if (!lfm_login() || !kept)
+        return;
+    svc_login_.tick(now);
+    bool done = svc_login_.shown(now) == SvcLoginShown::Done;
+    if (!done) {
+        lfm_done_at_ = -1;
+        return;
+    }
+    if (lfm_done_at_ < 0)
+        lfm_done_at_ = now;
+    if (now - lfm_done_at_ >= kScrobLfmCloseMs && at_top(PageId::SvcLogin) && paged() && over_ == Over::None) {
+        lfm_done_at_ = -1;
+        pop_page(now);
+    }
+}
+
+void App::set_scrob_view(const ScrobView& v, int64_t now)
+{
+    if (v == scrob_v_)
+        return;
+    scrob_v_ = v;
+    if (lfm_login()) {
+        svc_login_.set_hints("scan to sign in", scrob_v_.svc[kScrobRowLastFm].user);
+        svc_login_.set_login(scrob_v_.login, scrob_v_.online, now);
+    }
+    auto verbs = [](const ScrobRowView& r) { return !r.device() ? 0 : r.row == ScrobRow::Again ? 2 : 1; };
+    const ScrobRowView& at = scrob_v_.svc[scrob_target_];
+    if (over_ == Over::Sheet && sheet_.scrob && !over_closing_ &&
+        (verbs(at) != verbs(scrob_sheet_v_) || at.user != scrob_sheet_v_.user)) {
+        cancel_touch();
+        close_overlay(now);
+    }
+    if (over_ == Over::Dialog && dialog_ == DialogKind::ScrobSignOut && !over_closing_ &&
+        !scrob_v_.svc[scrob_target_].device())
+        close_overlay(now);
+    if (shown(PageId::Settings))
+        settings_.set_info(settings_info(), now);
+}
+
+void App::scrob_row(int s, int64_t now)
+{
+    if (!shown(PageId::Settings) || over_ != Over::None || s < 0 || s >= kScrobRowSvcs)
+        return;
+    const ScrobRowView& r = scrob_v_.svc[s];
+    scrob_target_ = s;
+    if (r.device()) {
+        bool lfm = s == kScrobRowLastFm;
+        sheet_ = SheetTarget{};
+        sheet_.scrob = true;
+        sheet_.title = lfm ? "Last.fm" : "ListenBrainz";
+        sheet_verbs_.clear();
+        if (!r.user.empty())
+            sheet_verbs_.push_back(r.user);
+        sheet_.lead = (int)sheet_verbs_.size();
+        if (r.row == ScrobRow::Again && (lfm || kWebUi))
+            sheet_verbs_.push_back("sign in");
+        sheet_verbs_.push_back("sign out");
+        scrob_sheet_v_ = r;
+        menu_.open(Menu::Sheet, sheet_.title, sheet_verbs_, now, false, sheet_.lead ? 0 : -1, true, sheet_.lead);
+        begin_overlay(Over::Sheet, now);
+        return;
+    }
+    if (r.row == ScrobRow::SignedOut || r.row == ScrobRow::SigningIn)
+        scrob_sign_in(s, now);
+}
+
+bool App::scrob_can_sign_in(int s) const
+{
+    return s != kScrobRowListenBrainz || (kWebUi && web_send_ && (prefs().wifi_radio || web_usb_on()));
+}
+
+void App::scrob_sign_in(int s, int64_t now)
+{
+    using K = SettingsPage::Key;
+    if (!scrob_can_sign_in(s))
+        return;
+    if (s == kScrobRowListenBrainz) {
+        web_rows();
+        web_pop_ = false;
+        web_reopen_ = 0;
+        if (!press_take(PageId::Web, (int)K::ListenBrainz))
+            web_page_.open(now);
+        push_row_ = settings_.focus_row();
+        web_opening(now, true);
+        push_page(PageId::Web, now);
+        return;
+    }
+    if (!scrob_v_.online && wifi_send_ && prefs().wifi_radio) {
+        if (press_take(PageId::Wifi, (int)K::LastFm))
+            wifi_page_.scan();
+        else
+            wifi_page_.open(now);
+        push_row_ = settings_.focus_row();
+        push_page(PageId::Wifi, now);
+        return;
+    }
+    lfm_open(now, press_take(PageId::SvcLogin, (int)K::LastFm));
+    push_row_ = settings_.focus_row();
+    push_page(PageId::SvcLogin, now);
+}
+
+void App::scrob_sheet_pick(int i, int64_t now)
+{
+    int s = scrob_target_;
+    std::string verb = i >= sheet_.lead && i < (int)sheet_verbs_.size() ? sheet_verbs_[(size_t)i] : std::string();
+    if ((verb != "sign out" && verb != "sign in") || !scrob_v_.svc[s].device() ||
+        (verb == "sign in" && !scrob_can_sign_in(s))) {
+        close_overlay(now);
+        return;
+    }
+    over_ = Over::None;
+    over_moving_ = over_closing_ = false;
+    full_redraw("scrob_sheet_pick");
+    if (verb == "sign in") {
+        scrob_sign_in(s, now);
+        return;
+    }
+    const char* name = s == kScrobRowLastFm ? "Last.fm" : "ListenBrainz";
+    std::string title = std::string("sign out of ") + name + "?";
+    TextStyle ts = role::dialogTitle.std_style();
+    ts.tcase = Case::Mixed;
+    if (fonts_.width64(ts, title.c_str()) <= to64(canvas_w() - tok::edge) - to64(tok::edge))
+        open_dialog(DialogKind::ScrobSignOut, title.c_str(), {kYes, kNo}, 1, now, 0, {}, true);
+    else
+        svc_name_ask(DialogKind::ScrobSignOut, "sign out?", name, kYes, kNo, now);
+}
+
 void App::svc_login_act(DetailPage::Act a, int64_t now)
 {
     if (a == DetailPage::Act::Back) {
         pop_page(now);
         return;
     }
+    if (lfm_login())
+        return;
     const SvcView* v = svc_view(svc_login_.id());
     if (a != DetailPage::Act::Open || !v)
         return;
@@ -11735,6 +11900,7 @@ bool App::confirm_dialog() const
     case DialogKind::WebEmpty:
     case DialogKind::WebLeave:
     case DialogKind::SvcSignOut:
+    case DialogKind::ScrobSignOut:
     case DialogKind::WifiForget:
         return true;
     default:
@@ -12108,6 +12274,12 @@ void App::dialog_accept(int64_t now)
         const SvcView* v = svc_view(svc_target_);
         if (item == kYes && v && prefs().services_on() && v->signed_in == 1 && !v->logging_out)
             svc_sign_out(v->id, now);
+        return;
+    }
+    if (dialog_ == DialogKind::ScrobSignOut) {
+        int s = scrob_target_;
+        if (item == kYes && scrob_v_.svc[s].device() && scrob_calls_.sign_out)
+            scrob_calls_.sign_out(s);
         return;
     }
 #ifdef FD_BOARD_A105
@@ -18264,6 +18436,8 @@ SettingsInfo App::settings_info() const
     i.sleep_end = player_ && player_->end_armed();
     i.end_track = end_track_ok();
     i.scrob_parked = scrob_parked_ != 0;
+    for (int s = 0; s < kScrobRowSvcs; s++)
+        i.scrob[s] = scrob_v_.svc[s];
     i.held = ov_.mask;
     for (const SvcView& v : svc_views_)
         i.services.push_back({v.id, v.name.empty() ? v.id : v.name,
@@ -18518,6 +18692,9 @@ void App::settings_act(SettingsPage::Act a, int64_t now)
         open_svc_sheet(settings_.service(), now);
         return;
     }
+    case SettingsPage::Act::Scrob:
+        scrob_row(settings_.scrob(), now);
+        return;
 #ifdef FD_BOARD_A105
     case SettingsPage::Act::RestoreAndroid:
         if (!restore_)
@@ -23608,6 +23785,9 @@ int App::secrets(Rect out[kSecrets]) const
         Rect t = menu_.title_rect();
         out[n++] = over_moving_ ? kScreen : Rect{0, t.y0, kPortraitW, t.y1};
     }
+    SvcLoginStatus ls = svc_login_.login().status;
+    if (lfm_login() && shown(PageId::SvcLogin) && (ls == SvcLoginStatus::Starting || ls == SvcLoginStatus::Pending))
+        out[n++] = phase_ != Phase::Page || top() != PageId::SvcLogin ? kScreen : svc_login_.secret_rect();
     return n;
 }
 
@@ -24120,6 +24300,9 @@ void App::accept_menu(int64_t now, bool knob)
         svc_sheet_pick(i, now);
         if (chain || over_ != Over::Sheet || over_closing_)
             return;
+    } else if (over_ == Over::Sheet && sheet_.scrob) {
+        scrob_sheet_pick(i, now);
+        return;
     } else if (over_ == Over::Sheet && i >= 0 && i < (int)sheet_verbs_.size()) {
         const std::string& verb = sheet_verbs_[(size_t)i];
         if (sheet_.web && web_sheet_pick(i, verb, now))
@@ -30824,6 +31007,8 @@ int64_t App::wake_step() const
     }
     if (phase_ == Phase::Page && top() == PageId::SvcLogin)
         take(svc_login_.wake_at(now_));
+    if (phase_ == Phase::Page && top() == PageId::SvcLogin && lfm_login() && lfm_done_at_ >= 0)
+        take(lfm_done_at_ + kScrobLfmCloseMs);
     if (lp_armed_)
         take(lp_at_ + ms(tok::input_keyHoldMs));
     if constexpr (board::kStyleUi)
@@ -40688,14 +40873,21 @@ void App::move_prepare(int item, int row, int64_t now)
         bool pair = k == SettingsPage::Key::CompanionPair && !headset_streams();
         bool eq = k == SettingsPage::Key::Eq || k == SettingsPage::Key::EarEq, led = k == SettingsPage::Key::Led;
         bool web = k == SettingsPage::Key::WebUi && web_send_;
-        if (!eq && k != SettingsPage::Key::Wifi && !rescan && !pair && !led && !web)
+        ScrobRow lr = scrob_v_.svc[kScrobRowLastFm].row;
+        bool lfm = k == SettingsPage::Key::LastFm && (lr == ScrobRow::SignedOut || lr == ScrobRow::SigningIn);
+        bool lfm_wifi = lfm && !scrob_v_.online && wifi_send_ && prefs().wifi_radio;
+        bool lb_web = k == SettingsPage::Key::ListenBrainz && kWebUi && web_send_ &&
+                      scrob_v_.svc[kScrobRowListenBrainz].row == ScrobRow::SignedOut;
+        web = web || lb_web;
+        if (!eq && k != SettingsPage::Key::Wifi && !rescan && !pair && !led && !web && !lfm)
             return;
-        to = rescan  ? PageId::Rescan
-             : pair  ? PageId::CompanionPair
-             : eq    ? PageId::Eq
-             : led   ? PageId::Led
-             : web   ? PageId::Web
-                     : PageId::Wifi;
+        to = rescan            ? PageId::Rescan
+             : pair            ? PageId::CompanionPair
+             : eq              ? PageId::Eq
+             : led             ? PageId::Led
+             : web             ? PageId::Web
+             : lfm && !lfm_wifi ? PageId::SvcLogin
+                               : PageId::Wifi;
         key = (int)k;
         hs = header_style(to);
         TextStyle st;
@@ -40720,6 +40912,8 @@ void App::move_prepare(int item, int row, int64_t now)
                 } else if (to == PageId::Web) {
                     web_rows();
                     web_page_.open(now);
+                } else if (to == PageId::SvcLogin) {
+                    svc_login_.open(lfm_view(), now, false, false);
                 } else {
                     pair_page_.open(now, false);
                 }

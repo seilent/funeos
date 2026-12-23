@@ -160,7 +160,7 @@ const char* svc_manifest_error_name(SvcManifestError e)
 
 bool svc_id_ok(std::string_view id)
 {
-    static constexpr std::string_view kReserved[] = {"phone"};
+    static constexpr std::string_view kReserved[] = {"phone", "lastfm"};
     for (std::string_view r : kReserved)
         if (id == r)
             return false;

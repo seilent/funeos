@@ -1442,7 +1442,7 @@ void settings_tops(const std::vector<int>& heights, std::vector<fx>& tops)
 template <class L>
 static int settings_value_run(Fonts& f, const Role& role, const std::string& title, const std::string& value, int top,
                               bool split, int h, bool edit, bool editable, int title_lines, bool mixed, size_t most,
-                              const std::vector<std::string>* shown, L&& line)
+                              const std::vector<std::string>* shown, bool cut, L&& line)
 {
     if (h < 0)
         h = px(sz().settingsPitch);
@@ -1463,8 +1463,9 @@ static int settings_value_run(Fonts& f, const Role& role, const std::string& tit
     int lead = lines.size() < 2 && title_lines > 1 ? px(sz().settingsTitlePitch) : 0;
     int base = top + (h - asc - span - lead - desc) / 2 + asc;
     int left64 = right64, edge64 = to64(tok::hubEdge);
+    int from64 = cut ? ((edge64 + f.width64(ts, title.c_str()) + 63) & ~63) + (px(tok::gutter) << 6) : edge64;
     for (size_t l = 0; l < lines.size(); l++) {
-        int vx64 = std::max(edge64, right64 - f.width64(vs, lines[l].c_str()));
+        int vx64 = std::max(from64, right64 - f.width64(vs, lines[l].c_str()));
         left64 = std::min(left64, vx64);
         line(vs, lines[l], vx64, base + (int)l * pitch);
     }
@@ -1473,26 +1474,28 @@ static int settings_value_run(Fonts& f, const Role& role, const std::string& tit
 
 int settings_value_text(Fonts& f, const Role& role, const std::string& title, const std::string& value, int top,
                         std::vector<GlowText>& t, bool split, int h, bool edit, bool editable, int title_lines,
-                        bool mixed, size_t most, const std::vector<std::string>* shown)
+                        bool mixed, size_t most, const std::vector<std::string>* shown, bool cut)
 {
     t.clear();
     return settings_value_run(f, role, title, value, top, split, h, edit, editable, title_lines, mixed, most, shown,
-                              [&](const TextStyle& vs, const std::string& s, int x64, int base) {
+                              cut, [&](const TextStyle& vs, const std::string& s, int x64, int base) {
                                   t.push_back({vs, s, x64, base});
                               });
 }
 
 bool draw_settings_value(Canvas& c, Fonts& f, const Role& role, const std::string& title, const std::string& value,
                          int top, uint32_t rgb, int a256, int& clip_x, bool split, int h, bool edit, bool editable,
-                         int title_lines, bool mixed, size_t most, const std::vector<std::string>* shown)
+                         int title_lines, bool mixed, size_t most, const std::vector<std::string>* shown, bool cut)
 {
     bool ok = true;
     int edge64 = to64(tok::hubEdge), right = to64(canvas_w() - tok::hubEdge) >> 6;
     clip_x = settings_value_run(f, role, title, value, top, split, h, edit, editable, title_lines, mixed, most, shown,
-                                [&](const TextStyle& vs, const std::string& s, int x64, int base) {
-                                    ok = (x64 > edge64 ? f.draw(c, vs, s.c_str(), x64, base, rgb, a256)
-                                                       : draw_clipped(c, f, vs, s, x64, base, a256,
-                                                                      Rect{0, 0, right, kPortraitH}, {}, rgb)) &&
+                                cut, [&](const TextStyle& vs, const std::string& s, int x64, int base) {
+                                    bool whole =
+                                        x64 > edge64 && (!cut || x64 + f.width64(vs, s.c_str()) <= right << 6);
+                                    ok = (whole ? f.draw(c, vs, s.c_str(), x64, base, rgb, a256)
+                                                : draw_clipped(c, f, vs, s, x64, base, a256,
+                                                               Rect{0, 0, right, kPortraitH}, {}, rgb)) &&
                                          ok;
                                 });
     return ok;
@@ -1548,10 +1551,10 @@ Rect settings_text_box(Fonts& f, const std::vector<GlowText>& t, Rect clip, cons
 
 Rect settings_value_box(Fonts& f, const std::vector<GlowText>& t, Rect band, const LineBox& box)
 {
-    int edge64 = to64(tok::hubEdge);
+    int edge64 = to64(tok::hubEdge), right64 = to64(canvas_w() - tok::hubEdge);
     for (const GlowText& l : t)
-        if (l.x64 <= edge64)
-            band.x1 = std::min(band.x1, to64(canvas_w() - tok::hubEdge) >> 6);
+        if (l.x64 <= edge64 || l.x64 + f.width64(l.st, l.s.c_str()) > right64)
+            band.x1 = std::min(band.x1, right64 >> 6);
     return settings_text_box(f, t, band, box);
 }
 

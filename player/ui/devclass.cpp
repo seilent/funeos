@@ -144,6 +144,8 @@ uint16_t DevTree::cls_setting(int key)
     case K::Wifi:
     case K::Streaming:
     case K::Scrobble:
+    case K::LastFm:
+    case K::ListenBrainz:
     case K::Service:
     case K::WebUi:
     case K::WebPair:
@@ -322,6 +324,7 @@ uint16_t DevTree::cls_dialog(int kind, const char* item)
     case K::WebForgetAll:
     case K::WebLeave:
     case K::SvcSignOut:
+    case K::ScrobSignOut:
     case K::WifiForget:
         return yes_no(item, kClsData | kClsNet);
     case K::Discard:

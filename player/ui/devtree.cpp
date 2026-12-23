@@ -991,6 +991,8 @@ const char* DevTree::Surf::dialog_scope(App::DialogKind k)
         return "dialog.webleave";
     case K::SvcSignOut:
         return "dialog.svcsignout";
+    case K::ScrobSignOut:
+        return "dialog.scrobsignout";
     case K::WifiForget:
         return "dialog.wififorget";
     case K::Recovery:

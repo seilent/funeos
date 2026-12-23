@@ -12,9 +12,11 @@ namespace fd {
 
 enum class SvcLoginShown : uint8_t { Starting, Pending, Expired, Done, Failed, Cancelled };
 
+constexpr int kSvcLoginMinutesFrom = 600;
+
 SvcLoginShown svc_login_shown(const SvcLogin& l, int64_t now);
 int svc_login_left(const SvcLogin& l, int64_t now);
-std::string svc_login_count(const SvcLogin& l, int64_t now);
+std::string svc_login_count(const SvcLogin& l, int64_t now, bool minutes = false);
 std::string svc_login_hint(const SvcLogin& l, const std::string& name, int64_t now, bool phone = false,
                            bool online = true);
 std::string svc_login_address(const std::string& uri);
@@ -36,7 +38,15 @@ public:
     bool phone() const { return phone_; }
     const SvcLogin& login() const { return login_; }
     SvcLoginShown shown(int64_t now) const { return svc_login_shown(login_, now); }
-    std::string hint(int64_t now) const { return svc_login_hint(login_, name_, now, phone_, online_); }
+    std::string hint(int64_t now) const;
+    void set_hints(const std::string& pending, const std::string& done);
+    bool done_hint() const { return own_done_; }
+    void set_minutes(bool on)
+    {
+        dirty_ = dirty_ || on != minutes_;
+        minutes_ = on;
+    }
+    Rect secret_rect() const;
     const QrGrid& qr() const { return qr_; }
     Rect qr_box() const;
     int64_t wake_at(int64_t now) const;
@@ -74,16 +84,18 @@ protected:
 
 private:
     Act act(int64_t now);
-    std::vector<std::string> hint_lines(const std::string& hint) const;
+    int count_left(int64_t now) const;
+    TextStyle hint_style(int64_t now) const;
+    std::vector<std::string> hint_lines(const std::string& hint, const TextStyle& st) const;
     fx url_base(size_t hints) const;
     int code_pitch() const;
 
     SvcSend* send_ = nullptr;
-    std::string id_, name_, header_, qr_for_;
+    std::string id_, name_, header_, qr_for_, pending_hint_, done_hint_;
     Chrome chrome_;
     SvcLogin login_;
     QrGrid qr_;
-    bool code_fits_ = true, phone_ = false, phone_ok_ = true, online_ = true;
+    bool code_fits_ = true, phone_ = false, phone_ok_ = true, online_ = true, minutes_ = false, own_done_ = false;
     std::vector<std::string> code_lines_;
     int drawn_left_ = -1;
     SvcLoginShown drawn_shown_ = SvcLoginShown::Starting;

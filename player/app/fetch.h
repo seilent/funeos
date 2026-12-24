@@ -191,6 +191,7 @@ private:
         uint32_t track = kNone, album = kNone;
         FetchKind kind = FetchKind::Lyrics;
         bool queue = false, probed = false, done = false, failed = false, has_a = false, marked = false, toobig = false;
+        bool late = false;
         Probe p;
         size_t src = 0;
         std::shared_ptr<FetchChain> chain;

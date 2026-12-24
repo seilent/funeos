@@ -1536,7 +1536,10 @@ void Fetch::got(int64_t now, NetDone& d)
         return;
     }
     if (d.result != NetResult::Ok || st >= 500 || st < 100) {
-        if ((st == 503 || d.resend_refused) && retry(*w, s, d, now))
+        bool late = d.result == NetResult::Timeout;
+        bool again = late ? !w->late : st == 503 || d.resend_refused || d.peer_closed;
+        w->late = w->late || late;
+        if (again && retry(*w, s, d, now))
             return;
         fail(*w, !d.resend_refused, now);
         return;

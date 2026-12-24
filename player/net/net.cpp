@@ -147,7 +147,7 @@ struct NetService::Req {
     std::deque<std::string> sendq;
     HttpResponse resp;
     std::string suite, version;
-    bool resumed = false, over_cap = false, wrote = false, resend_refused = false;
+    bool resumed = false, over_cap = false, wrote = false, resend_refused = false, peer_closed = false;
     ~Req()
     {
         scrub(r.body);
@@ -995,6 +995,8 @@ void NetService::handshake(Conn* c)
         snprintf(f, sizeof f, " flags 0x%08x", c->t->flags());
         if (c->anchor && !c->bootstrap && c->t->time_only() && clock_->distrust())
             line("tls time refused by %s, back to the floor", c->host.c_str());
+        if (c->owner)
+            c->owner->peer_closed = io == TlsIo::Closed && !c->t->flags();
         conn_fail(c, NetResult::TlsError,
                   "handshake " + (io == TlsIo::Closed ? std::string("closed") : tls_error_text(c->t->error())) + f);
         return;
@@ -1436,6 +1438,7 @@ void NetService::finish(Req* r, NetResult res, const std::string& why)
     d.over_cap = r->over_cap;
     d.wrote = r->wrote;
     d.resend_refused = r->resend_refused;
+    d.peer_closed = r->peer_closed;
     if (r->st == Req::St::Queued) {
         auto it = std::find(queue_.begin(), queue_.end(), r);
         if (it != queue_.end())

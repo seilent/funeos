@@ -38673,6 +38673,8 @@ void App::MoveHooks::after(Presenter&, int64_t& budget)
         if (i == 0 && done)
             ahead(was);
     }
+    if (!a.mv_.sent_late && a.window_next() && !std::exchange(a.mv_.sent_skip, true))
+        a.mv_.sent_late = true;
     bool window = a.mv_.sent_late && a.window_next();
     for (int i = 0; i < a.word_dues_ && slack > 0 && !window; i++)
         a.backend_.warm_now(a.word_due_[i], slack);
@@ -38726,6 +38728,7 @@ void App::MoveHooks::fill(int64_t& budget)
     a.tile_send(budget);
     a.arrive_send(budget, true);
     a.mv_.sent_late = budget < was || a.window_open();
+    a.mv_.sent_skip = false;
 }
 
 void App::np_slice_after()

@@ -471,7 +471,7 @@ bool Scroll::step(int64_t now)
     const Tables& t = tab(kind_);
     if (back_) {
         int64_t dt = last_ == kNoTime ? 0 : std::max<int64_t>(0, now - last_);
-        last_ = now;
+        last_ = std::max(last_, now);
         pos64 e = end(), d = pos_ - e;
         for (; dt > 0 && abs64(d) >= kLand; dt -= kMaxStep)
             d = (d * t.back[std::min<int64_t>(dt, kMaxStep)]) >> kQ;
@@ -482,7 +482,7 @@ bool Scroll::step(int64_t now)
     if (!fling_)
         return settle();
     int64_t span = std::clamp<int64_t>(now - last_, 0, from_move_ ? kWindow + kMaxStep : kMaxStep);
-    last_ = now;
+    last_ = std::max(last_, now);
     from_move_ = false;
     while (span > 0) {
         int64_t was = v_;

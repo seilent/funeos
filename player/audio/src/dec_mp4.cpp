@@ -53,6 +53,7 @@ public:
                 err = "aac profile is not lc";
                 return false;
             }
+            packet_frames_ = ai.frame_length;
             fmt_.rate = ai.rate;
             fmt_.channels = uint8_t(ai.channels);
             fmt_.bits = 16;
@@ -64,6 +65,7 @@ public:
                 return false;
             }
             const AlacConfig& c = alac_cfg_;
+            packet_frames_ = c.frame_length;
             fmt_.rate = c.sample_rate;
             fmt_.channels = uint8_t(c.channels);
             fmt_.bits = uint8_t(c.bit_depth);
@@ -112,6 +114,8 @@ public:
         }
         return done;
     }
+
+    uint64_t end_slack() const override { return samples_.pos() < samples_.count() ? 0 : packet_frames_; }
 
     bool seek(uint64_t frame) override
     {
@@ -226,6 +230,7 @@ private:
     const uint8_t* pend_ = nullptr;
     uint32_t pend_frames_ = 0;
     uint32_t pend_pos_ = 0;
+    uint32_t packet_frames_ = 0;
     uint64_t skip_total_ = 0;
     uint64_t skip_left_ = 0;
     uint64_t out_left_ = 0;

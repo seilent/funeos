@@ -11,6 +11,14 @@ namespace fd {
 namespace {
 
 constexpr std::pair<int, int> kStaleAll{0, INT32_MAX};
+constexpr int64_t kTexelPs = 8500, kRowPs = std::max<int64_t>(board::kGlOpenRowNs, 1) * 1000;
+
+template <class B> int own_cols(const B& b) { return b.stacked && b.cols > 0 ? b.cols : b.w; }
+
+template <class B> int own_rows(const B& b, int rows)
+{
+    return b.stacked ? (int)(((int64_t)rows * own_cols(b) * kTexelPs + kRowPs - 1) / kRowPs) : rows;
+}
 
 }
 
@@ -535,6 +543,8 @@ void SlotTable::stale_cut(Rec& b, int y0, int y1)
 void SlotTable::stale_keep(const Rec& b)
 {
     if constexpr (board::kGlOwnAhead > 0) {
+        if (b.stacked)
+            return;
         if (b.id >= stale_.size())
             stale_.resize((size_t)b.id + 1, kStaleAll);
         stale_[b.id] = b.by_row ? std::pair<int, int>{b.stale0, b.stale1} : kStaleAll;
@@ -543,10 +553,10 @@ void SlotTable::stale_keep(const Rec& b)
 
 void SlotTable::stale_take(Rec& b) const
 {
-    b.by_row = !b.packed && b.bytes == (uint64_t)b.stride * sizeof(uint32_t) * (uint64_t)b.h;
-    bool known = b.by_row && b.id < stale_.size();
+    b.by_row = !b.packed && (b.stacked || b.bytes == (uint64_t)b.stride * sizeof(uint32_t) * (uint64_t)b.h);
+    bool known = b.by_row && !b.stacked && b.id < stale_.size();
     b.stale0 = known ? std::min(stale_[b.id].first, b.h) : 0;
-    b.stale1 = known ? std::min(stale_[b.id].second, b.h) : b.h;
+    b.stale1 = known ? std::min(stale_[b.id].second, b.h) : b.stacked ? 0 : b.h;
 }
 
 void SlotTable::spoil(int slot)
@@ -767,8 +777,9 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                     }
                     u->ahead = u->h;
                 }
-                if ((u->kind & kSlotRest) && u->by_row && u->h >= kGpuCopyRows && room && np < kGpuParts &&
-                    c.count + (uint32_t)np + 1 < kGlMaxDraws && u->stale1 - u->stale0 < u->h) {
+                if ((u->kind & kSlotRest) && u->by_row && room && np < kGpuParts &&
+                    c.count + (uint32_t)np + 1 < kGlMaxDraws &&
+                    (u->stacked || (u->h >= kGpuCopyRows && u->stale1 - u->stale0 < u->h))) {
                     if (u->stale1 > u->stale0) {
                         parts[np++] = {u, u->stale0, u->stale1};
                         copy_say("part", seq, *u, u->stale0, u->stale1);
@@ -786,7 +797,7 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
             Rec* u = used_[d][k];
             if constexpr (board::kGlOwnAhead > 0) {
                 bool copied = u->dirty && (c.draws[d].dirty >> k & 1);
-                if (copied && u != own && (u->kind & kSlotRest) && u->h >= kGpuCopyRows)
+                if (copied && u != own && (u->kind & kSlotRest) && (u->stacked || u->h >= kGpuCopyRows))
                     copy_say("whole", seq, *u, 0, u->h);
                 if (copied)
                     u->stale0 = u->stale1 = 0;
@@ -799,7 +810,7 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
             o = GlDraw{};
             o.op = GlOp::Own;
             o.src[0] = r.id;
-            o.sub[0] = GlRect{0, a, std::min(w, r.w), std::min(b, r.h)};
+            o.sub[0] = GlRect{r.ox, r.oy + a, r.ox + std::min(w, r.w), r.oy + std::min(b, r.h)};
         };
         constexpr int kFixed = (int)(board::kGlOpenCopyNs / std::max<int64_t>(board::kGlOpenRowNs, 1));
         constexpr int64_t kPaneSpareNs = 1400000, kPaneRowNs = 5000;
@@ -810,8 +821,8 @@ void SlotTable::commit(uint32_t seq, GlFrameCmd& c)
                 stale_cut(*own, y0, y1);
         }
         for (int i = 0; i < np; i++) {
-            emit(*parts[i].b, parts[i].y0, parts[i].y1, parts[i].b->w);
-            left -= parts[i].y1 - parts[i].y0 + kFixed;
+            emit(*parts[i].b, parts[i].y0, parts[i].y1, own_cols(*parts[i].b));
+            left -= own_rows(*parts[i].b, parts[i].y1 - parts[i].y0) + kFixed;
         }
         if (share > 0)
             left = std::max(left, share + kFixed);
@@ -909,8 +920,8 @@ bool SlotTable::edge_owed(const GlFrameCmd& c, uint32_t since, int& slot, uint32
                 const Rec& b = s.b[s.cur];
                 if (std::find(cut, cut + cuts, &b) != cut + cuts)
                     continue;
-                if (b.by_row && cuts < kGpuParts && rows + b.stale1 - b.stale0 <= board::kGlOwnAhead) {
-                    rows += b.stale1 - b.stale0;
+                if (b.by_row && cuts < kGpuParts && rows + own_rows(b, b.stale1 - b.stale0) <= board::kGlOwnAhead) {
+                    rows += own_rows(b, b.stale1 - b.stale0);
                     cut[cuts++] = &b;
                     continue;
                 }
@@ -996,7 +1007,7 @@ bool SlotTable::rest_copy(uint32_t seq, GlDraw& d, int slot, uint32_t layer, uin
     pick->last = seq;
     pick->ahead = pick->rows;
     pick->stale0 = pick->stale1 = 0;
-    if (pick->packed)
+    if (pick->packed || pick->stacked)
         for (Slot& sl : slots_)
             for (int j = 0; sl.on && j < sl.n; j++) {
                 Rec& b = sl.b[j];

@@ -612,6 +612,7 @@ bool GlBackend::bind_stacked(int key, int tiers, bool quiet)
     if (claimed)
         demand(cls, key);
     SlotBuf v = pool_[(size_t)pk.buf];
+    v.stacked = true;
     v.oy = lv ? c.top : 0;
     v.px += (size_t)v.oy * (size_t)v.stride;
     v.h = lv ? c.h - c.top : c.top;

@@ -4,6 +4,7 @@
 #include <initializer_list>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "../core/event.h"
@@ -239,6 +240,8 @@ public:
     Rect in_band(Rect area, int64_t now, uint64_t stamp);
     void band_done(Rect band, Rect area, bool ok);
     bool in_ready() const { return in_ready_; }
+    void serve() { served_ = true; }
+    bool take_serve() { return std::exchange(served_, false); }
     int64_t out_frames(int64_t now) const;
     void restage()
     {
@@ -290,7 +293,8 @@ private:
     uint64_t out_stamp_ = 0, in_stamp_ = 0;
     uint32_t in_ser_ = 0, out_ser_ = 0, run_ = 0, out_planes_ = 0;
     mutable uint32_t band_rows_ = 0, ground_rows_ = 0, extent_scans_ = 0;
-    bool drag_ = false, in_ready_ = false, in_final_ = false, out_ready_ = false, plain_ = false;
+    bool drag_ = false, in_ready_ = false, in_final_ = false, out_ready_ = false, plain_ = false,
+         served_ = false;
 };
 
 int row_title_x64(Fonts& f, const Row& r, bool ring);

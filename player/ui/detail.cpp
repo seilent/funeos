@@ -377,8 +377,8 @@ Rect DetailPage::update(Canvas& c, int64_t now)
 bool DetailPage::animating(int64_t now) const
 {
     const ListView& p = pane();
-    return dirty_ || retry_ || ring_flip_ || p.animating(now) || p.animating(drawn_at_) || p.dragging() ||
-           pressing(now) || !rows_due_.empty();
+    return dirty_ || retry_ || ring_flip_ || page_moving(now) || p.animating(now) || p.animating(drawn_at_) ||
+           p.dragging() || pressing(now) || !rows_due_.empty();
 }
 
 bool DetailPage::idle(int64_t now) const
@@ -730,7 +730,7 @@ Thumb ArtistPage::pivot_tick(int64_t now)
     thumb_ = thumb(now);
     drawn_off_ = pane().offset();
     drawn_at_ = now;
-    dirty_ = retry_ || motion_.active(now) || chrome_.moving(now);
+    dirty_ = (!motion_.take_serve() && dirty_) || retry_;
     return thumb_;
 }
 

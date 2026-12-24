@@ -846,7 +846,7 @@ Thumb SvcPage::pivot_tick(int64_t now)
     pivot_band(now);
     drawn_off_ = pane().offset();
     drawn_at_ = now;
-    dirty_ = retry_ || motion_.active(now) || chrome_.moving(now);
+    dirty_ = (!motion_.take_serve() && dirty_) || retry_;
     return Thumb{};
 }
 

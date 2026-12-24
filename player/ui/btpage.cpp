@@ -104,6 +104,7 @@ void BtPage::set_model(const BtModel& m, bool present, bool lost, int64_t now)
     bool bond_changed = m.bonding != m_.bonding;
     if (m.bonding.empty() && !m_.bonding.empty() && focus_path_ == m_.bonding)
         focus_path_.clear();
+    bool state = m.up == m_.up && m.companion == m_.companion;
     m_ = m;
     if (bonded)
         focus_path_ = m_.bonding;
@@ -123,7 +124,7 @@ void BtPage::set_model(const BtModel& m, bool present, bool lost, int64_t now)
     build(now);
     if (((had_window && m_.window == BtWindow::None && phone_.connected) || bonded) && pivot_ == Pairing)
         land_pivot(Phone, now);
-    bool shown = phone_.title == was.title && phone_.artist == was.artist && phone_.active == was.active &&
+    bool shown = state && phone_.title == was.title && phone_.artist == was.artist && phone_.active == was.active &&
                  phone_.connected == was.connected && m_.window == shown_window_ && m_.switching == shown_switching_ &&
                  down_ == shown_down_;
     shown_window_ = m_.window;
@@ -144,6 +145,7 @@ void BtPage::set_jack_first(bool on, bool usb, int64_t now)
     jack_first_ = on;
     usb_first_ = usb;
     build(now);
+    dirty_ = dirty_ || rows_changed_;
 }
 
 void BtPage::set_no_output(bool on, int64_t now)
@@ -811,7 +813,7 @@ int BtPage::pairing_sweep(int64_t now) const
 void BtPage::draw_pairing(Canvas& c, int64_t now)
 {
     if (!pairing_.draw(c, fonts_, glyphs_, bt_own_name(m_), pairing_state(now), hint(), pairing_sweep(now),
-                       pulse_scale(ring_pulse_, now), rest_ ? 0 : press_.look(now)))
+                       rest_ ? kOne : pulse_scale(ring_pulse_, now), rest_ ? 0 : press_.look(now)))
         retry_ = true;
 }
 
@@ -1166,8 +1168,10 @@ Thumb BtPage::pivot_tick(int64_t now)
     thumb_ = thumb(now);
     drawn_off_ = list_offset();
     drawn_at_ = now;
+    bool content = pivot_ == Eq && eq_.content_dirty();
     eq_.drawn();
-    dirty_ = retry_ || motion_.active(now) || chrome_.moving(now);
+    press_dirty_ = false;
+    dirty_ = (!motion_.take_serve() && (dirty_ || content)) || retry_;
     return thumb_;
 }
 

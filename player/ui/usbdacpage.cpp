@@ -411,8 +411,10 @@ Thumb UsbDacPage::pivot_tick(int64_t now)
     thumb_ = thumb(now);
     drawn_off_ = list_offset();
     drawn_at_ = now;
+    bool content = pivot_ == Eq && eq_.content_dirty();
     eq_.drawn();
-    dirty_ = retry_ || motion_.active(now) || chrome_.moving(now);
+    press_dirty_ = false;
+    dirty_ = (!motion_.take_serve() && (dirty_ || content)) || retry_;
     return thumb_;
 }
 
@@ -487,15 +489,15 @@ bool UsbDacPage::animating(int64_t now) const
 bool UsbDacPage::rest_busy(int64_t now) const
 {
     if (pivot_ == Eq)
-        return shell_moving(now) || shell_moving(drawn_at_) || press_busy(now) || press_busy(drawn_at_) ||
-               glow_.live(now) || back_glow_.live(now) || lit_.on(lit_.row, now) ||
+        return shell_moving(now) || press_busy(now) || press_busy(drawn_at_) || glow_.live(now) ||
+               back_glow_.live(now) || lit_.on(lit_.row, now) ||
                eq_.list().offset() != drawn_off_ || eq_.rest_busy(now, drawn_at_);
     if (pivot_ == Host)
-        return in_motion(now) || in_motion(drawn_at_) || glow_.live(now) || back_glow_.live(now) ||
-               lit_.on(lit_.row, now);
+        return in_motion(now) || glow_.moving(drawn_at_) || back_glow_.moving(drawn_at_) || glow_.live(now) ||
+               back_glow_.live(now) || lit_.on(lit_.row, now);
     bool press = press_stale(now) || focus_fading(now) || focus_fading(drawn_at_) || glow_.live(now) ||
                  back_glow_.live(now) || lit_.on(lit_.row, now);
-    return shell_moving(now) || shell_moving(drawn_at_) || (press && !press_served(now));
+    return shell_moving(now) || (press && !press_served(now));
 }
 
 bool UsbDacPage::press_served(int64_t now) const

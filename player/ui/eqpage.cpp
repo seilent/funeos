@@ -181,9 +181,10 @@ Thumb EqPage::pivot_tick(int64_t now)
     thumb_ = thumb(now);
     drawn_off_ = pane().offset();
     drawn_at_ = now;
+    bool content = eq_pane().content_dirty();
     for (EqPane& q : panes_)
         q.drawn();
-    dirty_ = retry_ || motion_.active(now) || chrome().moving(now);
+    dirty_ = (!motion_.take_serve() && (dirty_ || content)) || retry_;
     return thumb_;
 }
 
@@ -231,7 +232,10 @@ void EqPage::render(Canvas& c, int64_t now, bool bare, bool hide_focus)
     dirty_ = retry_ || moving;
 }
 
-bool EqPage::animating(int64_t now) const { return dirty_ || retry_ || eq_pane().animating(now, drawn_at_); }
+bool EqPage::animating(int64_t now) const
+{
+    return dirty_ || retry_ || motion_.active(now) || chrome().moving(now) || eq_pane().animating(now, drawn_at_);
+}
 
 bool EqPage::idle(int64_t now) const
 {

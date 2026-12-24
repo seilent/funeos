@@ -8443,6 +8443,10 @@ void App::style_switch(int64_t now)
             over_nav_ = false;
             backend_.warm_layers(WarmBy::HomeRest, fd::Warm::Rest, &home_src_, nullptr, 0);
             backend_.warm_layers(WarmBy::RestPage, fd::Warm::Rest, &rest_src_, nullptr, 0);
+            if (std::exchange(piv_early_on_, false)) {
+                const uint16_t early[] = {kRestPage, kPageList};
+                backend_.ahead_open(early, 2, false, false);
+            }
             backend_.warm_layers(WarmBy::RestSwitch, fd::Warm::Rest, &rest_src_, nullptr, 0);
             backend_.warm_layers(WarmBy::PageArrive, fd::Warm::Ahead, &rest_src_, nullptr, 0);
             backend_.warm_layers(WarmBy::PageDrag, fd::Warm::Press, &rest_src_, nullptr, 0);
@@ -53092,16 +53096,25 @@ bool App::pivot_frame(int64_t now, Presenter& p, Rect& d)
     }
     ShowOpts o;
     pivot_lead(id, now, o);
+    bool serve = false;
     {
         Scope scope(page_fit(id), "update_page");
         pivot_book(id, now);
         with_pivot_page(id, [&](auto& pg) {
             pg.step(now);
+            PivotMotion& m = pg.pivot_motion();
+            serve = backend_.after() && rest_owns(id) && m.run() != piv_early_run_ && m.entering(now) && m.in_ready();
+            if (serve) {
+                piv_early_run_ = m.run();
+                m.serve();
+            }
             piv_thumb_ = pg.pivot_tick(now);
             piv_flat_ = pg.pivot_ground().kind == PaneGround::Kind::Flat;
         });
         pane_check(id);
     }
+    if (serve)
+        rest_bump(kScreen);
     Frame& f = backend_.next();
     {
         Scope scope(page_fit(id), "pivot_ops");
@@ -53617,11 +53630,15 @@ void App::page_rest(int64_t now)
         press_part_[k].row = -1;
         press_part_[k].fade = -1;
     }
-    bool moving = false;
-    with_pivot_page(id, [&](auto& pg) { moving = pg.pivot_motion().active(now); });
+    bool moving = false, early = false;
+    with_pivot_page(id, [&](auto& pg) {
+        const PivotMotion& m = pg.pivot_motion();
+        moving = m.active(now);
+        early = moving && m.run() == piv_early_run_;
+    });
     const uint16_t ids[] = {kRestPage, kPageList};
     bool settled = page && screen && over_ == Over::None && !move_.live() && !touch_down_ && !kbd_.active() &&
-                   !saver_.shown() && !moving;
+                   !saver_.shown() && (!moving || early);
     bool covered = page && screen && rest_owns(id) && !move_.live() && !saver_.shown() && !moving &&
                    (over_ != Over::None || kbd_.active());
     if ((settled || covered) != rest_warm_on_ || covered != rest_warm_under_) {
@@ -53630,6 +53647,10 @@ void App::page_rest(int64_t now)
         backend_.warm_layers(WarmBy::RestPage, settled ? fd::Warm::Rest : fd::Warm::Under, &rest_src_, ids,
                              rest_warm_on_ ? 2 : 0);
     }
+    early = early && settled;
+    if (early || piv_early_on_)
+        backend_.ahead_open(ids, 2, early, false);
+    piv_early_on_ = early;
     bool drag = page && screen && finger_ && over_ == Over::None && !move_.live() && !kbd_.active() &&
                 !saver_.shown() && !moving;
     if (drag != list_drag_on_) {
@@ -53986,7 +54007,7 @@ Painted App::rest_render(Canvas& c, PageId pg, const RestLook& look, int step, b
     if (b)
         b->set_rest_row(look.rest);
     with_row_page(pg, [&](auto& v) { v.set_rest_step(step, up, lit, hide); });
-    bool owed = false, moving = move_.live();
+    bool owed = false, moving = move_.live() || piv_early_on_;
     uint32_t misses = fonts_.fallback_misses(), deferred = fonts_.deferrals();
     {
         DrawMarks keep(*this, true, pg, true);
@@ -55562,7 +55583,7 @@ Painted App::list_render(Canvas& c, int oy, const RestLook& look, int step, fx m
         b.set_bare(true);
         int budget = fonts_.budget(), press = fonts_.press_budget();
         if (!live) {
-            fonts_.begin_frame(list_run_ || move_.live() ? kWarmGlyphs : -1);
+            fonts_.begin_frame(list_run_ || move_.live() || piv_early_on_ ? kWarmGlyphs : -1);
             fonts_.set_need(Need::Predicted);
             pos64 lo = pos_of_px(cl.y0 - oy - 1), hi = pos_of_px(cl.y1 - oy + px(tok::focus_border) + 1);
             if (lv)

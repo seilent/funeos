@@ -6191,6 +6191,8 @@ private:
     DamageLog piv_log_[2];
     uint32_t piv_lver_[2] = {}, piv_lgen_[2] = {}, piv_lseen_[2] = {};
     bool piv_took_ = false;
+    uint32_t piv_early_run_ = 0;
+    bool piv_early_on_ = false;
     uint32_t pane_keyed_gen_ = 0;
 #ifdef FD_GL
     GpuLayer gpu_pane_a_;

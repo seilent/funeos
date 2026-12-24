@@ -3172,9 +3172,13 @@ void GlBackend::master_warm(const FrameSources& src, uint16_t layer, uint32_t ve
 void GlBackend::ahead_open(const uint16_t* layers, int n, bool on, bool issue)
 {
     if constexpr (kCopyClasses > 0) {
-        for (int i = 0; i < n; i++)
-            if (int key = set_key(layers[i]))
-                table_.ahead_open(key, on);
+        for (int i = 0; i < n; i++) {
+            int keys[kGlPieces], np = piece_keys(layers[i], keys);
+            if (int key = np ? 0 : set_key(layers[i]))
+                keys[np++] = key;
+            for (int j = 0; j < np; j++)
+                table_.ahead_open(keys[j], on);
+        }
         if (on && issue) {
             issue_on_ = log_frames_on();
             issue_go_ = false;

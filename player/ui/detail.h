@@ -341,7 +341,7 @@ public:
         bool press = p.focus_moving(now) || p.focus_moving(drawn_at_) || p.press_stale(now) ||
                      p.press_stale(drawn_at_) || p.glow_live(now) || !presses_rest(now) || pressing(now) ||
                      pressing(drawn_at_);
-        return p.moving() || page_moving(now) || page_moving(drawn_at_) || (press && !press_served(now));
+        return p.moving() || page_moving(now) || (press && !press_served(now));
     }
     virtual bool press_served(int64_t now);
     bool content_due(int64_t now) const

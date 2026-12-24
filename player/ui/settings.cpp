@@ -2705,7 +2705,7 @@ Thumb SettingsPage::pivot_tick(int64_t now)
     thumb_ = thumb(now);
     drawn_off_ = scroll_.pos();
     drawn_at_ = now;
-    dirty_ = retry_ || motion_.active(now) || chrome_.moving(now);
+    dirty_ = (!motion_.take_serve() && dirty_) || retry_;
     return thumb_;
 }
 

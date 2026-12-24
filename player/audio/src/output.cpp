@@ -2609,17 +2609,25 @@ void Engine::output_loop()
             cost.add(StartCost::PhShut, sc, sw);
     };
 
+    auto fade_in_late = [&]() {
+        if (!fade_at || !written)
+            return;
+        fade_at = 0;
+        if (lng && mixer_ && vol_target >= 0 && vol_cur != vol_target) {
+            vol_cur = vol_target;
+            want_volume(vol_cur);
+        }
+        fade_publish();
+        mix_sync(MixFade, FadeIn);
+    };
+
     auto dac_close = [&](bool drain) {
         if (drain) {
             bool ph = ph_pre();
             int64_t dc = 0, dw = 0;
             if (ph)
                 StartCost::now(dc, dw);
-            if (fade_at && written) {
-                fade_at = 0;
-                fade_publish();
-                mix_sync(MixFade, FadeIn);
-            }
+            fade_in_late();
             if (dop)
                 dop_idle(block);
             if (stuck)
@@ -3773,6 +3781,7 @@ void Engine::output_loop()
             lp_publish();
             return true;
         }
+        fade_in_late();
         if constexpr (fd::board::kPcmDrainState) {
             lpa_idle_set(false);
             sink_->drain();

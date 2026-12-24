@@ -1,5 +1,6 @@
 #pragma once
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
@@ -128,7 +129,7 @@ public:
         const Rec& b = slots_[slot - 1].b[cur(slot)];
         if (!b.dirty || !b.by_row || std::find(owed_.begin(), owed_.end(), b.id) != owed_.end())
             return 0;
-        return b.prefix && b.cols > 0 ? b.rows - b.ahead : b.stale1 - b.stale0;
+        return b.prefix && b.cols > 0 ? b.rows - b.ahead : b.stale1 - b.stale0 - (b.done1 - b.done0);
     }
     int stale_rows(int slot) const
     {
@@ -136,7 +137,11 @@ public:
             return 0;
         const Slot& sl = slots_[slot - 1];
         int j = sl.band >= 0 ? sl.band : sl.pend >= 0 ? sl.pend : sl.cur;
-        return j >= 0 && sl.b[j].dirty ? std::max(0, stale_end(sl.b[j]) - sl.b[j].stale0) : 0;
+        if (j < 0 || !sl.b[j].dirty)
+            return 0;
+        const Rec& b = sl.b[j];
+        int end = stale_end(b);
+        return std::max(0, end - b.stale0) - std::max(0, std::min(end, b.done1) - b.done0);
     }
     int stale_in(int slot, int y0, int y1) const
     {
@@ -144,7 +149,11 @@ public:
             return 0;
         const Slot& sl = slots_[slot - 1];
         int j = sl.band >= 0 ? sl.band : sl.pend >= 0 ? sl.pend : sl.cur;
-        return j >= 0 && sl.b[j].dirty ? std::max(0, std::min(y1, sl.b[j].stale1) - std::max(y0, sl.b[j].stale0)) : 0;
+        if (j < 0 || !sl.b[j].dirty)
+            return 0;
+        const Rec& b = sl.b[j];
+        auto in = [&](int a, int e) { return std::max(0, std::min(y1, e) - std::max(y0, a)); };
+        return in(b.stale0, b.stale1) - in(b.done0, b.done1);
     }
     bool sampled(int slot, uint32_t done) const;
     bool id_busy(uint32_t id, uint32_t done) const;
@@ -253,7 +262,7 @@ private:
         int rows = 0, first = 0, gx = 0;
         uint32_t gnd = 0;
         Rect owed, wait;
-        int ahead = 0, cols = 0, slot = 0, stale0 = 0, stale1 = 0;
+        int ahead = 0, cols = 0, slot = 0, stale0 = 0, stale1 = 0, done0 = 0, done1 = 0;
         int pw = 0, ph = 0;
         bool prefix = false, rung = false, by_row = true;
         uint8_t kind = 0;
@@ -295,8 +304,10 @@ private:
     static void kind_set(Slot& sl, uint8_t bits, bool on);
     static int stale_end(const Rec& b) { return b.whole ? b.stale1 : std::min(b.stale1, b.rows); }
     static void stale_add(Rec& b, int y0, int y1);
+    static void stale_none(Rec& b);
     static void stale_cut(Rec& b, int y0, int y1);
-    static std::pair<int, int> stale_part(const Rec& b, int y0, int y1);
+    using Parts = std::array<std::pair<int, int>, 2>;
+    static Parts stale_part(const Rec& b, int y0, int y1);
     void stale_keep(const Rec& b);
     void stale_take(Rec& b) const;
 

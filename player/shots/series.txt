@@ -78,6 +78,10 @@ h0 v1,r1,a105,pb 28-apps-close apps:{0+55}:close:accentoff
 h1 v1,r1,a105,pb 28-apps-close apps:{0+55}:close:accentoff
 h0 v1,r1,a105 53-t11 queue:{0+55}:accentoff
 h1 v1,r1,a105 53-t11 queue:{0+55}:accentoff
+h1 v1,r1,a105,dx160,a30 54-home-leave-drag homeleave:{-17+20}:drag:accentoff
+h1 v1,r1,a105,dx160,a30 55-home-leave-fling homeleave:{-17+20}:fling:accentoff
+h1 v1,r1,a105,dx160,a30 56-home-leave-rest homeleave:{-17+20}:rest:accentoff
+h1 v1,r1,a105,dx160,a30 57-home-leave-pull homeleave:{-17+20}:pull:accentoff
 h1 v1,r1,a105,pb 08-hub-pivot t5:{0+22}:accentoff
 h1 v1,r1,a105,pb 08-artist-pivot t5artist:{-80+46}:accentoff
 h1 v1,r1,a105,dx160,a30 08-artist-swipe gswipe:{-17+47}:artist:accentoff

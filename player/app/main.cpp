@@ -6505,6 +6505,44 @@ std::string fonts_dir();
                             app.event(std_event({Ev::TouchUp, t, x - fx_int(96), y}), t);
                         }});
         end = down + num(1, 500);
+    } else if (kind == "homeleave") {
+        std::string how = f.size() > 2 ? f[2] : "rest";
+        if (how != "drag" && how != "fling" && how != "rest" && how != "pull") {
+            fprintf(stderr, "funeos: homeleave takes drag[:X], fling, rest or pull\n");
+            return 2;
+        }
+        seed("full");
+        app.set_sys(&shot_sys);
+        int at = 2400, to = how == "drag" ? num(3, 128) : 196;
+        if (how == "drag" || how == "fling") {
+            std_ev(1008, Ev::TouchDown, fx_int(40), fx_int(200));
+            for (int i = 1; i <= 12; i++)
+                std_ev(1008 + kStep * i, Ev::TouchMove, fx_int(40 + (to - 40) * i / 12), fx_int(200));
+            if (how == "fling")
+                std_ev(1008 + kStep * 13, Ev::TouchUp, fx_int(to), fx_int(200));
+        }
+        if (how == "pull") {
+            auto touch = [&app](Ev k) {
+                return [&app, k](int t) {
+                    fx x = 0, y = 0;
+                    if (app.pulldown().center(PullDown::Brightness, x, y))
+                        app.event({k, t, x, y}, t);
+                };
+            };
+            std_tap(1000, peek_x, peek_y);
+            acts.push_back({1800, [&app](int t) { app.open_pulldown(t); }});
+            acts.push_back({at - 50, touch(Ev::TouchDown)});
+            acts.push_back({at, touch(Ev::TouchUp)});
+        } else {
+            acts.push_back({at, [&app](int t) { app.shot_open_page(PageId::UsbDac, t); }});
+        }
+        acts.push_back({at + kStep / 2, [&app, &broken, how](int) {
+                            if (app.phase() == Phase::HomeExit)
+                                return;
+                            fprintf(stderr, "funeos: homeleave %s: no page opened from home\n", how.c_str());
+                            broken = true;
+                        }});
+        end = at + num(1, 0);
     } else if (kind == "heldask") {
         std::string how = f.size() > 2 ? f[2] : "usb";
         bool pair = how != "usb", moving = how == "pairmove";
@@ -15017,7 +15055,7 @@ std::string fonts_dir();
 #endif
         }
     } else {
-        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED[:wrapbt|wrapbtpast]], bookhome[:SEED[:off]], qp:MS[:SEED[:N[:play[:homeknob:K]]]], qpx:MS[:SEED[:N[:play[:homeknob:K]]]], qpswipe:MS[:low|band], heldask:MS:pair|pairmove|usb, hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, hub:MS:booksonly, "
+        fprintf(stderr, "funeos: FUNEOS_SHOT_SCREEN is home[:SEED[:wrapbt|wrapbtpast]], bookhome[:SEED[:off]], qp:MS[:SEED[:N[:play[:homeknob:K]]]], qpx:MS[:SEED[:N[:play[:homeknob:K]]]], qpswipe:MS[:low|band], homeleave:MS[:drag[:X]|fling|rest|pull], heldask:MS:pair|pairmove|usb, hub[:PIVOT[:N[:play[:up]]]|:play]], hub:MS:empty:PIVOT, hub:MS:booksonly, "
                         "keep:MS[:paused|long] and mini:MS[:np][:toast] (pb), usbdialog:MS[:hub][:play][:cancel][:unplug], storage:MS[:leave|poweroff|hold[:mount|:close]|working[:card][:hold]], rescan:MS[:N|end|fail|nocard|rebuild|hold[:close]], mount:MS[:wait|repair|scannew|checkcard[+hold][+vol][:N]|bootknown|bootapply|bootnew], poweroff:MS:update|wait|abandon|holdfmt, note:MS:N, lowbatt:MS, powerusb:MS[:usb], "
                         "settings:MS[:N|edit[:N]|npback|editkey:ROW[:N|parked|hold|wrap|close]|focus:ROW[:earlong|earsplit|earthree|eqone|normal|quiet]|bgpick|led[:N[:sheet|color|bright]]|playthrough:row|rowlib|pick|long|loading|loaded|nocard|favunread|favunreadoff|favunreadpick|scrobble[:parked[:unfocused]]|autobt|row:btnp|row:eq|rate:RATE:pcm[:unf|swap]|rate:RATE:dop[:unf|swap]|accent|folders|about|clock|type:STATE|bottom|pivot:NAME[:N|bottom][:lyricsmv][:usbmodeweb][:webfailed][:ejected]|pivot:N|update|updated|updatefail:N|fwpick|fwkeep|format[:confirm|unread|screen|done|fail]|recovery|powermenu|hold[:pick|set|row]|suspend[:jackin]|reboot], "
                         "playlists:MS[:N|sheet|none|play|unread|unreadopen|unreadrow|favunread], pledit:MS:pick|many|new|full|favfull|sheet|delete, plview:MS[:sheet|fav|play|fav:play|favunread|empty|head:ja|ar|th|en|@TITLE (no play)], history:MS[:N[:play]|new[:play]|t5|sheet|empty[:new]|th], eq:MS[:custom|band|edit|file|bands|addband|fullbands|save|saved|delete|t5|graphic|gband|gtop|gpreset|gsave|gnamed|import|importing|imported|peak|peakzero|peakedit], saver:MS[:toast|dialog|photo|cjk|accent|qj|long|cjkalbum|th][:nextMS][:volMS][:voltouchMS][:hideMS], saver:a|b|d|e|f|h|s1|k|p|r|j|l|m|n|q|interlude:MS[:cjk|long|cjkalbum|qm4|3em|CASE[:pPOS][:photo[:light]]][:nextMS][:volMS][:voltouchMS][:hideMS][:runN], saver:gap, lyscene:CASE[:MS][:pPOS][:walk] (CASE lylatin, lycjk, ly4k, ly64k, lyplain, lyfew, lygap, lyrtl, lytrack), added:MS, artist:MS[:WHO[:N[:songs[:play]]|:play]], album:MS[:WHO[:N|0[:play|x[:LIFT|tap:MS]]]][:sheet|addfocus|press0|press1|press2|rowdrag], artistx:MS[:WHO], albumx:MS[:WHO], songdel:MS[:long|:sheet][:unread], "

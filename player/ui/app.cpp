@@ -49206,7 +49206,7 @@ Toast::Place App::toast_place(int64_t now) const
 
 namespace {
 
-constexpr int kCopyNear = 128, kSheetCopy = 200;
+constexpr int kCopyNear = 128, kSheetCopy = 200, kPageCopy = 330;
 constexpr uint16_t kOvPage = 64, kOvLayer = 65, kOvCover = 66, kOvGround = 67, kOvParts = 68, kOvLayerId = 69,
                    kOvCoverId = 70, kOvPress = 71, kOvPick = 72, kOvGridA = 73, kOvGridB = 74, kOvFan = 75, kOvRing = 76,
                    kOvKeys = 77, kOvSnap = 78, kOvPickText = 79;
@@ -51545,7 +51545,10 @@ void App::over_put(int64_t& budget, const OverHooks& h)
                  (sheet_live_ && sheet_lag_ && !touch_down_ && !first) ||
                  (first && sheet_apart() && sheet_up_.ver != over_ver_);
     budget -= was - cap;
-    if (over_moving_ && under_stands())
+    bool lifts = lift_open_ || lifting_ || lift_ops_;
+    if (over_moving_ && under_stands() && !lifts && backend_.layer_whole(kOvPage, page_ver_))
+        backend_.copy_stale(kOvPage, {}, kPageCopy);
+    else if (over_moving_ && under_stands())
         backend_.copy_ahead(kOvPage);
     else if (over_ == Over::PullDown && page_late_)
         backend_.copy_ahead(kOvPage);
